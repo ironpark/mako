@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/sidequestion"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -465,7 +466,7 @@ func TestSideQuestionCleanupScenario1CtxCancelClears(t *testing.T) {
 			// Cleanup must send exactly one Ctrl+U, zero Enter, zero forbidden keys,
 			// leave composer empty, and release ptyCleanup guard.
 			waitForWithin(t, 3*time.Second, "cleanup cleared composer and released guard", func() bool {
-				return !d.sideQuestions.ptyCleanupActive(s.ID()) &&
+				return !d.sideQuestions.pty.CleanupActive(s.ID()) &&
 					strings.Contains(readEventLog(logFile), "CTRL_U_LEGACY")
 			})
 			events := readEventLog(logFile)
@@ -509,7 +510,7 @@ func TestSideQuestionCleanupScenario2DialogPopupSendsNoKeys(t *testing.T) {
 
 	// Wait for bounded cleanup goroutine to time out cleanly.
 	waitForWithin(t, 3*time.Second, "bounded cleanup exited", func() bool {
-		return !d.sideQuestions.ptyCleanupActive(s.ID())
+		return !d.sideQuestions.pty.CleanupActive(s.ID())
 	})
 	events := readEventLog(logFile)
 	if strings.Contains(events, "ENTER_") || strings.Contains(events, "CTRL_U_") || strings.Contains(events, "BYTE:7f") {
@@ -537,7 +538,7 @@ func TestSideQuestionCleanupScenario3AnswerDialogAllowsPostDialogCleanup(t *test
 	}
 
 	// Confirm cleanup guard is active and zero Enter/clear keys were sent into the dialog.
-	if !d.sideQuestions.ptyCleanupActive(s.ID()) {
+	if !d.sideQuestions.pty.CleanupActive(s.ID()) {
 		t.Fatal("expected ptyCleanup guard to remain active while dialog is open")
 	}
 	time.Sleep(150 * time.Millisecond)
@@ -566,7 +567,7 @@ func TestSideQuestionCleanupScenario3AnswerDialogAllowsPostDialogCleanup(t *test
 	// After dialog closes and composer reappears holding "/btw what is running?",
 	// cleanup must send exactly 1 Ctrl+U and leave composer empty.
 	waitForWithin(t, 4*time.Second, "post-dialog cleanup cleared composer", func() bool {
-		return !d.sideQuestions.ptyCleanupActive(s.ID()) &&
+		return !d.sideQuestions.pty.CleanupActive(s.ID()) &&
 			strings.Contains(readEventLog(logFile), "CTRL_U_LEGACY")
 	})
 	events := readEventLog(logFile)
@@ -621,7 +622,7 @@ func TestSideQuestionCleanupScenario4UserWriteDuringPasteGapAbortsBoth(t *testin
 	}
 
 	time.Sleep(250 * time.Millisecond)
-	if d.sideQuestions.ptyCleanupActive(s.ID()) {
+	if d.sideQuestions.pty.CleanupActive(s.ID()) {
 		t.Fatal("cleanup guard should not run after direct user s.Write")
 	}
 	events := readEventLog(logFile)
@@ -668,7 +669,7 @@ func TestSideQuestionCleanupScenario5ClaudeNBSPAndScrollbackPreservesDraft(t *te
 	<-errCh
 
 	waitForWithin(t, 3*time.Second, "cleanup abstained and released guard", func() bool {
-		return !d.sideQuestions.ptyCleanupActive(s.ID())
+		return !d.sideQuestions.pty.CleanupActive(s.ID())
 	})
 	events := readEventLog(logFile)
 	if strings.Contains(events, "ENTER_") || strings.Contains(events, "CTRL_U_") || strings.Contains(events, "BYTE:7f") {
@@ -686,21 +687,21 @@ func TestSideQuestionCleanupScenario5ClaudeNBSPAndScrollbackPreservesDraft(t *te
 		t.Fatalf("active user draft corrupted: %+v", st)
 	}
 
-	// Verify NBSP blind-spot fix in maskVerifiedComposerEchoLower / verifySideQuestionSubmitSafe.
+	// Verify NBSP blind-spot fix in MaskVerifiedComposerEchoLower / VerifySubmitSafe.
 	cmd := "/btw what does Ctrl+E to explain do?"
 	nbspScreen := "✻ Pondering… (5s · esc to interrupt)\n" +
 		"────────────────────────────────────────────────\n" +
 		"❯\u00a0" + cmd + "\n" +
 		"────────────────────────────────────────────────\n" +
 		"  ? for shortcuts\n"
-	masked := maskVerifiedComposerEchoLower(nbspScreen, cmd)
+	masked := sidequestion.MaskVerifiedComposerEchoLower(nbspScreen, cmd)
 	if strings.Contains(masked, "ctrl+e to explain") {
-		t.Fatalf("maskVerifiedComposerEchoLower failed to mask NBSP prompt echo:\n%s", masked)
+		t.Fatalf("MaskVerifiedComposerEchoLower failed to mask NBSP prompt echo:\n%s", masked)
 	}
 	nbspWithFooter := nbspScreen + "  Ctrl+E to explain\n"
-	maskedFooter := maskVerifiedComposerEchoLower(nbspWithFooter, cmd)
+	maskedFooter := sidequestion.MaskVerifiedComposerEchoLower(nbspWithFooter, cmd)
 	if !strings.Contains(maskedFooter, "ctrl+e to explain") {
-		t.Fatalf("maskVerifiedComposerEchoLower over-masked real footer cue:\n%s", maskedFooter)
+		t.Fatalf("MaskVerifiedComposerEchoLower over-masked real footer cue:\n%s", maskedFooter)
 	}
 }
 
@@ -746,7 +747,7 @@ func TestSideQuestionCleanupScenario6VimNormalCaseEditMultilineAbstain(t *testin
 			<-errCh
 
 			waitForWithin(t, 3*time.Second, "cleanup abstained and released guard", func() bool {
-				return !d.sideQuestions.ptyCleanupActive(s.ID())
+				return !d.sideQuestions.pty.CleanupActive(s.ID())
 			})
 			events := readEventLog(logFile)
 			if strings.Contains(events, "ENTER_") || strings.Contains(events, "CTRL_U_") || strings.Contains(events, "BYTE:7f") {
@@ -790,7 +791,7 @@ func TestSideQuestionCleanupScenario7KittyModeEncoding(t *testing.T) {
 		<-errCh
 
 		waitForWithin(t, 3*time.Second, "kitty Ctrl+U cleared codex composer", func() bool {
-			return !d.sideQuestions.ptyCleanupActive(s.ID()) &&
+			return !d.sideQuestions.pty.CleanupActive(s.ID()) &&
 				strings.Contains(readEventLog(logFile), "CTRL_U_KITTY")
 		})
 		events := readEventLog(logFile)
@@ -855,7 +856,7 @@ func TestSideQuestionCleanupScenario8NonPTYUnblockedDuringCleanup(t *testing.T) 
 		t.Fatal("expected dialog refusal error")
 	}
 
-	if !d.sideQuestions.ptyCleanupActive(s.ID()) {
+	if !d.sideQuestions.pty.CleanupActive(s.ID()) {
 		t.Fatal("expected ptyCleanup guard to be active immediately after Request A returned (atomic handoff)")
 	}
 	d.sideQuestions.mu.Lock()
