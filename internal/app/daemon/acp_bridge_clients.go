@@ -902,6 +902,7 @@ func (d *Daemon) startACPSession(
 	requireResume := resumeACPID != "" && (omp || rewound)
 
 	var bridgeRef atomic.Pointer[acpBridge]
+	var runRef atomic.Pointer[sessionstore.Run]
 	s, err := session.StartHeadless(session.Spec{
 		ID:                   id,
 		NodeID:               d.config().NodeID,
@@ -918,6 +919,11 @@ func (d *Daemon) startACPSession(
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
 		Caps:                 acp.Caps,
+		OnProcessDown: func() {
+			if r := runRef.Load(); r != nil {
+				d.storeSessions().EndRunExec(r, sessionstore.ErrExecEnded)
+			}
+		},
 		OnDetach: func() error {
 			if b := bridgeRef.Load(); b != nil {
 				return b.Detach()
@@ -962,6 +968,7 @@ func (d *Daemon) startACPSession(
 		cleanup()
 		return nil, err
 	}
+	runRef.Store(run)
 	committed := false
 	defer func() {
 		if !committed && run != nil {

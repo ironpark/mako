@@ -131,6 +131,15 @@ type Spec struct {
 	// OnDetach, if set on a Headless session, is called once when Detach begins
 	// instead of OnClose so the protocol bridge can detach non-destructively.
 	OnDetach func() error
+	// OnProcessDown, if set, is called synchronously outside s.mu whenever the
+	// underlying process exits or begins teardown in Restart/Close/ExitHeadless
+	// (before prepareRestart runs, before output drain completes, and before
+	// lifecycle listeners observe exit). Must be safe to invoke idempotently.
+	OnProcessDown func()
+	// OnProcessUp, if set, is called synchronously outside s.mu when a newly
+	// started or restarted PTY process is ready with its OS PID (before s.proc
+	// exposes the replacement PID).
+	OnProcessUp func(pid int)
 	// Spawner, if set, launches the PTY process (for example via mako-core)
 	// instead of spawning a direct child process.
 	Spawner Spawner
@@ -369,6 +378,9 @@ func Start(spec Spec) (*Session, error) {
 		s.screen = &screenWatch{rules: d.ScreenRules()}
 		go s.watchScreen()
 	}
+	if spec.OnProcessUp != nil {
+		spec.OnProcessUp(p.pid())
+	}
 	go s.pump()
 	go s.writeReplies()
 	if wantsCheckpoint(p) {
@@ -451,6 +463,9 @@ func (s *Session) ExitHeadless(code int64) {
 	}
 	s.exitOnce.Do(func() {
 		defer close(s.done)
+		if !s.detached.Load() && s.spec.OnProcessDown != nil {
+			s.spec.OnProcessDown()
+		}
 		s.mu.Lock()
 		s.state = protocol.StateExited
 		s.clearApprovalLocked()
@@ -1692,8 +1707,12 @@ func (s *Session) Restart(prepare func(ctx context.Context) (argv []string, envO
 	}
 	s.pendingRestart = req
 	p := s.proc
+	onDown := s.spec.OnProcessDown
 	s.mu.Unlock()
 
+	if onDown != nil {
+		onDown()
+	}
 	if p != nil {
 		p.kill()
 	}
@@ -1788,7 +1807,11 @@ func (s *Session) Close() error {
 		}
 	}
 	p := s.proc
+	onDown := s.spec.OnProcessDown
 	s.mu.Unlock()
+	if !s.detached.Load() && onDown != nil {
+		onDown()
+	}
 	if s.headless {
 		var err error
 		s.closeHookOnce.Do(func() {
@@ -1837,6 +1860,9 @@ func (s *Session) pump() {
 		exited := make(chan int64, 1)
 		go func(p proc, scope string) {
 			code := p.wait()
+			if !s.Detached() && s.spec.OnProcessDown != nil {
+				s.spec.OnProcessDown()
+			}
 			if !p.sweepsInternally() && !s.Detached() {
 				sweep(scope, p.pid())
 			}
@@ -2020,8 +2046,29 @@ func (s *Session) runRestart(req *restartRequest) error {
 	}
 
 	s.mu.Lock()
+	closing := s.closing
+	onUp := s.spec.OnProcessUp
+	onDown := s.spec.OnProcessDown
+	s.mu.Unlock()
+	if closing {
+		if s.Detached() {
+			_ = newProc.detach()
+		} else {
+			newProc.kill()
+			_ = newProc.Close()
+		}
+		return errors.New("session: closed")
+	}
+	if onUp != nil {
+		onUp(newProc.pid())
+	}
+
+	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
+		if onDown != nil {
+			onDown()
+		}
 		if s.Detached() {
 			_ = newProc.detach()
 		} else {

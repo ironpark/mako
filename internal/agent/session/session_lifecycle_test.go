@@ -1,12 +1,15 @@
 package session
 
 import (
-	"github.com/ironpark/mako/internal/agent/detect"
+	"context"
+	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -121,4 +124,79 @@ func TestSessionLifecycleScreenAndTimer(t *testing.T) {
 			t.Fatal("timer transition missing")
 		}
 	})
+}
+
+func TestSessionProcessHooksOrdering(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell sleep fixture")
+	}
+	var mu sync.Mutex
+	var events []string
+	var upPIDs []int
+	record := func(ev string) {
+		mu.Lock()
+		events = append(events, ev)
+		mu.Unlock()
+	}
+
+	s, err := Start(Spec{
+		ID:      "hooks-order",
+		NodeID:  "node-1",
+		Agent:   "test",
+		Project: t.TempDir(),
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		OnProcessUp: func(pid int) {
+			mu.Lock()
+			upPIDs = append(upPIDs, pid)
+			events = append(events, "up")
+			mu.Unlock()
+		},
+		OnProcessDown: func() {
+			record("down")
+		},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer s.Close()
+
+	mu.Lock()
+	if len(events) != 1 || events[0] != "up" || len(upPIDs) != 1 || upPIDs[0] != s.PID() {
+		t.Fatalf("after Start: events=%v upPIDs=%v pid=%d", events, upPIDs, s.PID())
+	}
+	mu.Unlock()
+
+	err = s.Restart(func(_ context.Context) ([]string, map[string]string, error) {
+		record("prepare")
+		return []string{"/bin/sh", "-c", "sleep 30"}, nil, nil
+	})
+	if err != nil {
+		t.Fatalf("Restart: %v", err)
+	}
+
+	mu.Lock()
+	// Verify: initial "up", then "down" strictly BEFORE "prepare", then second "up"
+	// before Restart returns with the new PID.
+	firstDown := slices.Index(events, "down")
+	prepIdx := slices.Index(events, "prepare")
+	lastUp := len(events) - 1
+	for lastUp >= 0 && events[lastUp] != "up" {
+		lastUp--
+	}
+	if firstDown < 0 || prepIdx < 0 || !(0 < firstDown && firstDown < prepIdx && prepIdx < lastUp) {
+		t.Fatalf("invalid hook ordering during Restart: events=%v", events)
+	}
+	if len(upPIDs) != 2 || upPIDs[1] == 0 || upPIDs[1] == upPIDs[0] || upPIDs[1] != s.PID() {
+		t.Fatalf("unexpected upPIDs=%v final s.PID()=%d", upPIDs, s.PID())
+	}
+	mu.Unlock()
+
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	mu.Lock()
+	if events[len(events)-1] != "down" {
+		t.Fatalf("expected final down hook after Close, events=%v", events)
+	}
+	mu.Unlock()
 }

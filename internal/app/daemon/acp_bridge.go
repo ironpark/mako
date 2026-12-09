@@ -221,6 +221,7 @@ type acpBridge struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	procMu       sync.Mutex
+	exec         *sessionstore.Exec // current process/transport generation (guarded by procMu)
 	activePID    int
 	procExited   chan struct{}
 	watchStarted atomic.Bool
@@ -431,6 +432,9 @@ func (d *Daemon) startACPBridge(
 	b.agent = ra
 	b.protoVersion = protoVer
 	b.applyMu.Unlock()
+	// Selected transport now enters ScopeBootstrap for session/new handshake
+	// and Run* bindings; CommitRun promotes it to ScopeLive (Invariant I8, D2).
+	b.promoteBootstrapExec()
 
 	// Optional authentication if configured and advertised.
 	if authMethod := strings.TrimSpace(acpAuthMethod(launch.ACP)); authMethod != "" {
@@ -614,6 +618,9 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 	var spawnedCmds []*exec.Cmd
 	var cmdMu sync.Mutex
 	newCmd := func() *exec.Cmd {
+		// D2: Rotate *Exec with ScopeProbe on every direct child process attempt
+		// so rejected negotiation probes and the fallback child never share a generation.
+		_, _ = b.beginProbeExec("")
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = b.project
 		cmd.Env = childEnv
@@ -696,6 +703,7 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 		ra, err = spawnWith(agentspec.ACPVersionAuto)
 	}
 	if err != nil {
+		b.endCurrentExec(err)
 		cmdMu.Lock()
 		for _, c := range spawnedCmds {
 			if c.Process != nil {
@@ -1153,12 +1161,56 @@ func (b *acpBridge) nextSeq() int64 {
 	return now
 }
 
+func (b *acpBridge) beginProbeExec(coreID string) (*sessionstore.Exec, error) {
+	if b.run == nil || b.d == nil {
+		return nil, nil
+	}
+	exec, err := b.d.storeSessions().BeginExec(b.run, sessionstore.ScopeProbe, coreID, b.d.execOriginForRun(b.run))
+	if err != nil {
+		return nil, err
+	}
+	b.procMu.Lock()
+	b.exec = exec
+	b.procMu.Unlock()
+	return exec, nil
+}
+
+func (b *acpBridge) endCurrentExec(cause error) {
+	if b.d == nil {
+		return
+	}
+	b.procMu.Lock()
+	exec := b.exec
+	b.exec = nil
+	b.procMu.Unlock()
+	if exec != nil {
+		b.d.storeSessions().EndExec(exec, cause)
+	} else if b.run != nil {
+		b.d.storeSessions().EndRunExec(b.run, cause)
+	}
+}
+
+func (b *acpBridge) promoteBootstrapExec() {
+	b.procMu.Lock()
+	exec := b.exec
+	b.procMu.Unlock()
+	if exec != nil {
+		exec.PromoteScope(sessionstore.ScopeBootstrap)
+		if b.d != nil {
+			b.d.bindSessionTokensToExec(b.sessionID, exec.Ref())
+		}
+	}
+}
+
 func (b *acpBridge) watchProcess() {
 	err := b.agent.Wait()
 	close(b.procExited)
 	if b.detached.Load() {
 		return
 	}
+	// D3: Retire *Exec immediately on process exit observation before output
+	// flush or ExitHeadless / plugin listeners.
+	b.endCurrentExec(sessionstore.ErrExecEnded)
 	code := int64(0)
 	if err != nil {
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
@@ -1241,6 +1293,7 @@ func (b *acpBridge) deleteEphemeralSession() {
 // and closes the JSONL transcript writer. Safe to call multiple times.
 func (b *acpBridge) Close() error {
 	b.closeOnce.Do(func() {
+		b.endCurrentExec(sessionstore.ErrExecEnded)
 		b.termsMu.Lock()
 		b.closed = true
 		b.termsMu.Unlock()
@@ -1374,12 +1427,23 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 		b.execCore = nil
 	}
 	if len(argv) == 0 {
-		return dialACPEndpoint(ctx, meta)
+		probeExec, err := b.beginProbeExec("")
+		if err != nil {
+			return nil, err
+		}
+		t, err := dialACPEndpoint(ctx, meta)
+		if err != nil {
+			b.d.storeSessions().EndExec(probeExec, err)
+			return nil, err
+		}
+		return t, nil
 	}
 	run, err := b.d.runDir()
 	if err != nil {
 		return nil, err
 	}
+	// Retire any prior probe's *Exec before write-ahead persisting the next RunID.
+	b.endCurrentExec(sessionstore.ErrExecSuperseded)
 	runID := newSessionID()
 	if b.session() != nil && b.run != nil {
 		rp := b.run.Persist()
@@ -1400,15 +1464,21 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 			}
 		}
 	}
+	probeExec, err := b.beginProbeExec(runID)
+	if err != nil {
+		return nil, err
+	}
 	cfg := corewire.BootConfig{SessionID: b.sessionID, RunID: runID, Role: "acp", BuildHash: b.d.coreBuildHash, Argv: argv, Env: env, Dir: b.project, Scope: runID, ACP: &meta}
 	b.runID = runID
 	if meta.Transport == "stdio" {
 		peer, m, err := core.SpawnStdio(ctx, b.d.coreBinary, run, cfg)
 		if err != nil {
+			b.d.storeSessions().EndExec(probeExec, err)
 			return nil, err
 		}
 		if err := peer.Attach(0, false); err != nil {
 			_ = peer.Close(acpCloseGrace)
+			b.d.storeSessions().EndExec(probeExec, err)
 			return nil, err
 		}
 		b.agentPID, b.stdio = m.AgentPID, peer
@@ -1417,6 +1487,7 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 	cfg.Mode = corewire.ModeExec
 	client, m, err := core.Spawn(ctx, b.d.coreBinary, run, cfg)
 	if err != nil {
+		b.d.storeSessions().EndExec(probeExec, err)
 		return nil, err
 	}
 	b.execCore, b.agentPID = client, m.AgentPID
@@ -1426,9 +1497,15 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 	}
 	if err := b.attachExec(ctx, client); err != nil {
 		_ = client.Close(acpCloseGrace)
+		b.d.storeSessions().EndExec(probeExec, err)
 		return nil, err
 	}
-	return dialLocalACPEndpoint(ctx, &b.coreMeta, client)
+	t, err := dialLocalACPEndpoint(ctx, &b.coreMeta, client)
+	if err != nil {
+		b.d.storeSessions().EndExec(probeExec, err)
+		return nil, err
+	}
+	return t, nil
 }
 
 func (b *acpBridge) attachExec(ctx context.Context, client *core.Client) error {

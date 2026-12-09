@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -977,6 +978,7 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 	// Disk write succeeded: swap pointers into memory under short Store.mu.Lock,
 	// preserving any concurrent independent Update aspects with higher rev.
 	var followupGen uint64
+	var execCancels []context.CancelCauseFunc
 	s.mu.Lock()
 	for id := range tx.touchedRecords {
 		if tx.deletedRecords[id] {
@@ -1075,6 +1077,13 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 	}
 
 	for id := range tx.deletedRuns {
+		if r := s.runs[id]; r != nil && r.exec != nil {
+			r.exec.ended.Store(true)
+			if r.exec.cancel != nil {
+				execCancels = append(execCancels, r.exec.cancel)
+			}
+			r.exec = nil
+		}
 		delete(s.runs, id)
 	}
 	for id, upd := range tx.updatedRuns {
@@ -1086,6 +1095,18 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 				upd.run.stagedHint = HintSlot{}
 				upd.run.stagedProvider = nil
 				upd.run.stagedNames = AgentNames{}
+				if e := upd.run.exec; e != nil && !e.ended.Load() && ExecScope(e.scope.Load()) == ScopeBootstrap {
+					e.scope.Store(uint32(ScopeLive))
+				}
+			}
+			if upd.persist.Phase == PhaseStopping || upd.persist.Phase == PhaseClosing {
+				if e := upd.run.exec; e != nil {
+					e.ended.Store(true)
+					if e.cancel != nil {
+						execCancels = append(execCancels, e.cancel)
+					}
+					upd.run.exec = nil
+				}
 			}
 		}
 	}
@@ -1098,6 +1119,10 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 	}
 	s.mu.Unlock()
 	s.commitMu.Unlock()
+
+	for _, cancel := range execCancels {
+		cancel(ErrExecEnded)
+	}
 
 	if followupGen > 0 {
 		_ = s.flushJournal(followupGen)
@@ -1207,12 +1232,21 @@ func marshalFileV2(nodeID string, records map[string]*Record, runs map[string]Ru
 func (s *Store) ReattachRun(id string, rp RunPersist, live *session.Session) *Run {
 	cp := rp.Clone()
 	cp.SessionID = id
+	var cancel context.CancelCauseFunc
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if r, ok := s.runs[id]; ok {
 		r.persist = cp
 		r.sess = live
 		r.endedOnTransportLoss = false
+		if (cp.Phase == PhaseStopping || cp.Phase == PhaseClosing) && r.exec != nil {
+			r.exec.ended.Store(true)
+			cancel = r.exec.cancel
+			r.exec = nil
+		}
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel(ErrExecEnded)
+		}
 		return r
 	}
 	r := &Run{
@@ -1222,6 +1256,7 @@ func (s *Store) ReattachRun(id string, rp RunPersist, live *session.Session) *Ru
 		sess:      live,
 	}
 	s.runs[id] = r
+	s.mu.Unlock()
 	return r
 }
 
@@ -1241,16 +1276,27 @@ func (s *Store) RunAttachSession(r *Run, live *session.Session) bool {
 }
 
 // MarkTransportLost records that r's controller transport dropped without
-// confirming child exit (preserving runs[id] for unattached-core close).
+// confirming child exit (preserving runs[id] for unattached-core close) and
+// immediately retires any active *Exec on r (Invariant I7, D3).
 func (s *Store) MarkTransportLost(id string, r *Run) bool {
+	var cancel context.CancelCauseFunc
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	cur := s.runs[id]
 	if cur == nil || (r != nil && cur != r) {
+		s.mu.Unlock()
 		return false
 	}
 	cur.endedOnTransportLoss = true
 	cur.sess = nil
+	if cur.exec != nil {
+		cur.exec.ended.Store(true)
+		cancel = cur.exec.cancel
+		cur.exec = nil
+	}
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel(ErrExecEnded)
+	}
 	return true
 }
 

@@ -166,6 +166,11 @@ func sandboxSession(d *Daemon, id string) {
 		rp := run.Persist()
 		rp.Launch.Sandbox = agentspec.SandboxWorkspace
 		d.storeSessions().ReattachRun(id, rp, run.Session())
+		_, _ = d.storeSessions().BeginExec(run, sessionstore.ScopeLive, rp.Exec.RunID, sessionstore.ExecOrigin{
+			SandboxFloor: agentspec.SandboxWorkspace,
+			ParentID:     rp.Launch.ParentID,
+			ParentNodeID: rp.Launch.ParentNodeID,
+		})
 	}
 	d.storeSessions().Update(func(records map[string]*sessionstore.Record) bool {
 		rec := records[id]
@@ -781,11 +786,12 @@ func TestMetaPromptHostSnapshotsSandboxFloor(t *testing.T) {
 	}
 	sandboxSession(d, parent.ID())
 
-	// Snapshot floor while parent is sandboxed.
+	// Snapshot floor while parent is sandboxed (bound to immutable ExecOrigin).
 	h := d.newMetaPromptHost(&protocol.RunMetaPrompt{SessionId: parent.ID()}, project, "", nil, "")
-	if h.sandboxFloor != agentspec.SandboxWorkspace {
-		t.Fatalf("sandboxFloor = %q, want %q", h.sandboxFloor, agentspec.SandboxWorkspace)
+	if h.sandboxFloor() != agentspec.SandboxWorkspace {
+		t.Fatalf("sandboxFloor = %q, want %q", h.sandboxFloor(), agentspec.SandboxWorkspace)
 	}
+	hRemote := d.newMetaPromptHost(&protocol.RunMetaPrompt{SessionId: parent.ID(), NodeId: "elsewhere"}, project, "", nil, "")
 
 	// Replace parent's saved record with an UNSANDBOXED entry (same ID).
 	if run, ok := d.storeSessions().Run(parent.ID()); ok {
@@ -804,8 +810,8 @@ func TestMetaPromptHostSnapshotsSandboxFloor(t *testing.T) {
 		return true
 	})
 
-	// Both Spawn and Ask MUST still honor the snapshotted floor and refuse
-	// the unconfinable endpoint-only agent with 0 dials!
+	// Both Spawn and Ask MUST still honor the immutable ExecOrigin floor and
+	// refuse the unconfinable endpoint-only agent with 0 dials!
 	if _, err := h.Spawn(t.Context(), metaprompt.SpawnRequest{Agent: "remote", Prompt: "p"}); !errors.Is(err, errSandboxEndpoint) {
 		t.Fatalf("Spawn after parent sandbox cleared = %v, want errSandboxEndpoint", err)
 	}
@@ -820,10 +826,8 @@ func TestMetaPromptHostSnapshotsSandboxFloor(t *testing.T) {
 		t.Fatalf("snapshotted meta host dialed remote endpoint %d times", n)
 	}
 
-	// Remote forwarding on a host snapshotted as sandboxed MUST still be refused
-	// even after the parent's saved entry is cleared.
-	hRemote := d.newMetaPromptHost(&protocol.RunMetaPrompt{SessionId: parent.ID(), NodeId: "elsewhere"}, project, "", nil, "")
-	hRemote.sandboxFloor = agentspec.SandboxWorkspace
+	// Remote forwarding on a host bound to a sandboxed ExecOrigin MUST still be
+	// refused even after the parent's saved entry is cleared.
 	if _, err := hRemote.Spawn(t.Context(), metaprompt.SpawnRequest{Agent: "remote", Prompt: "p"}); !errors.Is(err, errSandboxRemote) {
 		t.Fatalf("remote Spawn with snapshotted floor = %v, want errSandboxRemote", err)
 	}

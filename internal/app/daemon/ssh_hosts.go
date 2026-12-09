@@ -1382,7 +1382,7 @@ func (d *Daemon) startDirectSSHSessionWithLease(ctx context.Context, lease *sess
 		}
 	}()
 
-	s, err := session.Start(session.Spec{
+	spec := session.Spec{
 		ID:                   id,
 		NodeID:               nodeID,
 		Agent:                req.GetAgent(),
@@ -1397,7 +1397,9 @@ func (d *Daemon) startDirectSSHSessionWithLease(ctx context.Context, lease *sess
 		OnChange:             d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
-	})
+	}
+	d.bindProcessHooks(&spec, run)
+	s, err := session.Start(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -1444,9 +1446,7 @@ func (d *Daemon) startDirectSSHSessionWithLease(ctx context.Context, lease *sess
 	go func() {
 		defer d.finishSessionCleanup(s, done)
 		<-s.Done()
-		if !s.Detached() && !s.TransportLost() {
-			d.pluginSessionExited(s)
-		}
+		// D3: Synchronously EndRun BEFORE plugin lifecycle listeners observe exit.
 		if registered, _ := d.sessions.get(id); registered == s {
 			now := time.Now().UTC()
 			_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
@@ -1455,6 +1455,9 @@ func (d *Daemon) startDirectSSHSessionWithLease(ctx context.Context, lease *sess
 					EndedAt:  &now,
 				})
 			})
+		}
+		if !s.Detached() && !s.TransportLost() {
+			d.pluginSessionExited(s)
 		}
 	}()
 	return s, nil

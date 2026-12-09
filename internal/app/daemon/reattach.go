@@ -407,6 +407,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 		InitialResumeHint:    initialHint,
 		Restored:             restoredFlag,
 	}
+	d.bindProcessHooks(&spec, activeRun)
 	if d.coreBinary != "" {
 		spec.Spawner = d.sessionSpawner(activeRun, run)
 	}
@@ -444,6 +445,17 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 		return false, ctx.Err()
 	}
 	pty.client = nil
+	reattachedExec, err := d.storeSessions().BeginExec(activeRun, sessionstore.ScopeBootstrap, rp.Exec.RunID, d.execOriginForRun(activeRun))
+	if err != nil {
+		_ = s.Detach()
+		return false, err
+	}
+	reattachOK := false
+	defer func() {
+		if !reattachOK {
+			d.storeSessions().EndExec(reattachedExec, sessionstore.ErrExecEnded)
+		}
+	}()
 	var bridge *codexBridge
 	nextExec := rp.Exec.Clone()
 	if server != nil {
@@ -551,10 +563,13 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 			return false, err
 		}
 		d.storeSessions().RunAttachSession(activeRun, s)
+		reattachedExec.PromoteScope(sessionstore.ScopeLive)
 		committedRec, _ = d.storeSessions().Get(id)
 	}
+	reattachOK = true
 
 	release := d.restoreSessionTokens(run, baseDef, launch, pty.meta)
+	d.bindSessionTokensToExec(id, reattachedExec.Ref())
 	done := d.wireLiveSession(s, committedRec)
 	d.pluginSessionStarted(s)
 	finalRP := activeRun.Persist()
@@ -582,9 +597,9 @@ func (tokens *sessionTokens) restore(id, path string) {
 	tokens.mu.Lock()
 	defer tokens.mu.Unlock()
 	if tokens.tokens == nil {
-		tokens.tokens = map[string]string{}
+		tokens.tokens = map[string]sessionTokenEntry{}
 	}
-	tokens.tokens[id] = string(raw)
+	tokens.tokens[id] = sessionTokenEntry{token: string(raw)}
 }
 
 func (d *Daemon) restoreSessionTokens(run string, def sessionstore.Definition, launch agentspec.Launch, m corewire.Metadata) func() {
@@ -957,11 +972,21 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach,
+		OnProcessDown: func() { d.storeSessions().EndRunExec(activeRun, sessionstore.ErrExecEnded) },
 	})
 	if err != nil {
 		b.cancel()
 		return false, err
 	}
+	reattachedExec, err := d.storeSessions().BeginExec(activeRun, sessionstore.ScopeBootstrap, rp.Exec.RunID, d.execOriginForRun(activeRun))
+	if err != nil {
+		b.cancel()
+		_ = s.Detach()
+		return false, err
+	}
+	b.procMu.Lock()
+	b.exec = reattachedExec
+	b.procMu.Unlock()
 	b.sess = s
 	s.SetConversation(b.conversationID, b.transcriptPath)
 	s.SetName(info.GetName())
@@ -976,6 +1001,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 	success := false
 	defer func() {
 		if !success {
+			b.endCurrentExec(sessionstore.ErrExecEnded)
 			if b.transport != nil {
 				_ = b.Detach()
 			} else {
@@ -1068,10 +1094,12 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 			})
 		}
 		d.storeSessions().RunAttachSession(activeRun, s)
+		reattachedExec.PromoteScope(sessionstore.ScopeLive)
 		committedRec, _ = d.storeSessions().Get(id)
 	}
 
 	release := d.restoreSessionTokens(run, baseDef, launch, m)
+	d.bindSessionTokensToExec(id, reattachedExec.Ref())
 	d.setACPBridge(id, b)
 	done := d.wireLiveSession(s, committedRec)
 	d.pluginSessionStarted(s)

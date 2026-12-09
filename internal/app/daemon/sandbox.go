@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/sys/homefs"
@@ -24,6 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
@@ -123,12 +125,40 @@ func (d *Daemon) catalogLimitFor(id string) catalogLimit {
 	return catalogLimit{cacheOnly: !known || mode != ""}
 }
 
+// catalogLimitForRef is the catalog limit bound to a specific ExecRef:
+// cache-only whenever the ExecRef is not active at ScopeLive or its immutable
+// Origin carries any sandbox floor (Invariants I7, I8).
+func (d *Daemon) catalogLimitForRef(ref sessionstore.ExecRef) catalogLimit {
+	if ref.Check(sessionstore.ScopeLive) != nil || ref.Origin().SandboxFloor != "" {
+		return catalogLimit{cacheOnly: true}
+	}
+	return catalogLimit{}
+}
+
 // catalogLimitOf is catalogLimitFor of s, the generation of its session
-// registered: no further than caches for one not (any longer) registered.
+// registered: no further than caches for one not (any longer) registered or
+// without an active ScopeLive ExecRef.
 func (d *Daemon) catalogLimitOf(s *session.Session) catalogLimit {
 	registered, _ := d.sessions.get(s.ID())
+	if registered != s {
+		return catalogLimit{cacheOnly: true}
+	}
+	if ref, err := d.storeSessions().LiveExecRef(s.ID()); err == nil {
+		return d.catalogLimitForRef(ref)
+	}
+	// If the session has an active Run in sessionstore (e.g. during bootstrap,
+	// restart, or after exit) without a ScopeLive ExecRef, stay cache-only.
+	if d.storeSessions().HasRun(s.ID()) {
+		return catalogLimit{cacheOnly: true}
+	}
+	// Fall back to sandbox check only if a session was registered in unit tests
+	// without going through sessionstore.BeginRun, while failing closed on
+	// exited sessions.
+	if s.Info().GetState() != protocol.StateRunning {
+		return catalogLimit{cacheOnly: true}
+	}
 	mode, known := d.storeSessions().Sandbox(s.ID())
-	return catalogLimit{cacheOnly: registered != s || !known || mode != ""}
+	return catalogLimit{cacheOnly: !known || mode != ""}
 }
 
 // mode is mode as far as l lets it go.

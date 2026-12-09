@@ -20,6 +20,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -223,6 +224,7 @@ func (p *projectAgents) claimWatch(callerID string) (string, func(), bool) {
 
 type agentPeer struct {
 	id, token, parent, parentNode string
+	execRef                       sessionstore.ExecRef // guarded by projectAgents.mu
 	ctx                           context.Context
 	cancel                        context.CancelFunc
 	ready                         chan struct{}
@@ -422,12 +424,39 @@ func (p *projectAgents) untrackServer(peer *agentPeer, srv *sdk.Server) {
 	delete(peer.servers, srv)
 }
 
+// bindExec binds the session's active peer (if any) to ref so retired
+// generations cannot authenticate via MCP/CLI sockets. When rotate is true
+// (e.g. replacement process on Session.Restart), a fresh 256-bit token is
+// issued and written atomically to agentTokenFile.
+func (p *projectAgents) bindExec(id string, ref sessionstore.ExecRef, rotate bool) {
+	if id == "" || ref.IsZero() {
+		return
+	}
+	var newTok, run string
+	p.mu.Lock()
+	if peer := p.peers[id]; peer != nil && peer.ctx.Err() == nil {
+		peer.execRef = ref
+		if rotate {
+			newTok = newRandomToken()
+			peer.token = newTok
+			run = p.tokenRun
+		}
+	}
+	p.mu.Unlock()
+	if newTok != "" && run != "" {
+		_ = writeTokenFile(agentTokenFile(run, id), newTok)
+	}
+}
+
 // byToken is the live session whose token is token, nil for none.
 func (p *projectAgents) byToken(token string) *agentPeer {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, peer := range p.peers {
 		if subtle.ConstantTimeCompare([]byte(peer.token), []byte(token)) == 1 && peer.ctx.Err() == nil {
+			if !peer.execRef.IsZero() && peer.execRef.Check(sessionstore.ScopeBootstrap) != nil {
+				continue
+			}
 			return peer
 		}
 	}
@@ -481,11 +510,28 @@ func (d *Daemon) serveAgentMCP(ctx context.Context, conn net.Conn) {
 		return
 	}
 	peer := d.projectAgents.peer(hello.Session)
-	if peer == nil || subtle.ConstantTimeCompare([]byte(peer.token), []byte(hello.Token)) != 1 {
+	d.projectAgents.mu.Lock()
+	var wantToken string
+	var execRef sessionstore.ExecRef
+	if peer != nil {
+		wantToken = peer.token
+		execRef = peer.execRef
+	}
+	d.projectAgents.mu.Unlock()
+	if peer == nil || subtle.ConstantTimeCompare([]byte(wantToken), []byte(hello.Token)) != 1 {
+		return
+	}
+	if !execRef.IsZero() && execRef.Check(sessionstore.ScopeBootstrap) != nil {
 		return
 	}
 	stopPeer := context.AfterFunc(peer.ctx, func() { _ = conn.Close() })
 	defer stopPeer()
+	if !execRef.IsZero() {
+		execCtx, cancelExec := execRef.Context(ctx)
+		defer cancelExec()
+		stopExec := context.AfterFunc(execCtx, func() { _ = conn.Close() })
+		defer stopExec()
+	}
 	select {
 	case <-peer.ready:
 	case <-peer.ctx.Done():

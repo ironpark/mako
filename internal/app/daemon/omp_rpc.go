@@ -172,6 +172,7 @@ func (b *ompRPCBridge) watchProcess(cmd *exec.Cmd) {
 		code = cmd.ProcessState.ExitCode()
 	}
 	if !b.closing.Load() {
+		b.d.noteOMPRPCTranscript(b)
 		if code != 0 {
 			b.session.PostNotice("OMP RPC disconnected", "The agent process stopped. Resume the session to reconnect.")
 		}

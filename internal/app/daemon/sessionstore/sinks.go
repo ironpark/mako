@@ -4,6 +4,16 @@ import (
 	"github.com/ironpark/mako/internal/agent/resume"
 )
 
+// execAllowsBootstrapLocked reports whether r's current Exec (if any) permits
+// session-local bootstrap/live callbacks. A ScopeProbe negotiation attempt is
+// strictly barred from mutating staged or committed session state (Invariant I8).
+func execAllowsBootstrapLocked(r *Run) bool {
+	if r.exec == nil {
+		return true
+	}
+	return !r.exec.ended.Load() && ExecScope(r.exec.scope.Load()) >= ScopeBootstrap
+}
+
 // RunSetHint routes a sanitized OSC 7577 resume hint (or explicit nil clear)
 // through the dual-phase Run sink:
 //   - If runs[id] != r: returns false (stale run no-op).
@@ -18,7 +28,7 @@ func (s *Store) RunSetHint(r *Run, hint *resume.Hint) (accepted bool, changed bo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.runs[r.sessionID] != r {
+	if s.runs[r.sessionID] != r || !execAllowsBootstrapLocked(r) {
 		return false, false
 	}
 	switch r.persist.Phase {
@@ -59,7 +69,7 @@ func (s *Store) RunReportProvider(r *Run, upd ProviderUpdate) bool {
 	}
 	var flushGen uint64
 	s.mu.Lock()
-	if s.runs[r.sessionID] != r {
+	if s.runs[r.sessionID] != r || !execAllowsBootstrapLocked(r) {
 		s.mu.Unlock()
 		return false
 	}
@@ -109,7 +119,7 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 		return false, nil
 	}
 	s.mu.Lock()
-	if s.runs[r.sessionID] != r {
+	if s.runs[r.sessionID] != r || !execAllowsBootstrapLocked(r) {
 		s.mu.Unlock()
 		return false, nil
 	}
@@ -191,7 +201,7 @@ func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 	}
 	var flushGen uint64
 	s.mu.Lock()
-	if s.runs[r.sessionID] != r {
+	if s.runs[r.sessionID] != r || !execAllowsBootstrapLocked(r) {
 		s.mu.Unlock()
 		return false
 	}

@@ -28,6 +28,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/zedhost"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/agentcli"
@@ -152,10 +153,25 @@ func gcTokenDir(dir, subdir string, keepSessionIDs map[string]bool) error {
 	return nil
 }
 
-// sessionTokens stores per-session 256-bit random hex tokens in memory.
+type sessionTokenEntry struct {
+	token string
+	ref   sessionstore.ExecRef
+}
+
+// sessionTokens stores per-session 256-bit random hex tokens in memory,
+// optionally bound to a process-generation ExecRef so retired generations
+// cannot authenticate.
 type sessionTokens struct {
 	mu     sync.Mutex
-	tokens map[string]string
+	tokens map[string]sessionTokenEntry
+}
+
+func newRandomToken() string {
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(buf[:])
 }
 
 func (t *sessionTokens) getOrCreate(session string) string {
@@ -164,19 +180,46 @@ func (t *sessionTokens) getOrCreate(session string) string {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if tok, ok := t.tokens[session]; ok && tok != "" {
-		return tok
+	if entry, ok := t.tokens[session]; ok && entry.token != "" {
+		return entry.token
 	}
-	var buf [32]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		panic(err)
-	}
-	tok := hex.EncodeToString(buf[:])
+	tok := newRandomToken()
 	if t.tokens == nil {
-		t.tokens = map[string]string{}
+		t.tokens = map[string]sessionTokenEntry{}
 	}
-	t.tokens[session] = tok
+	t.tokens[session] = sessionTokenEntry{token: tok}
 	return tok
+}
+
+func (t *sessionTokens) bindExec(session string, ref sessionstore.ExecRef) {
+	if session == "" || ref.IsZero() {
+		return
+	}
+	t.mu.Lock()
+	if entry, ok := t.tokens[session]; ok && entry.token != "" {
+		entry.ref = ref
+		t.tokens[session] = entry
+	}
+	t.mu.Unlock()
+}
+
+// rotateForExec replaces an existing session's token with a fresh 256-bit
+// secret bound to ref and returns the new token (or "" if the session has no
+// issued token).
+func (t *sessionTokens) rotateForExec(session string, ref sessionstore.ExecRef) string {
+	if session == "" || ref.IsZero() {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	entry, ok := t.tokens[session]
+	if !ok || entry.token == "" {
+		return ""
+	}
+	entry.token = newRandomToken()
+	entry.ref = ref
+	t.tokens[session] = entry
+	return entry.token
 }
 
 func (t *sessionTokens) match(session, token string) bool {
@@ -184,9 +227,15 @@ func (t *sessionTokens) match(session, token string) bool {
 		return false
 	}
 	t.mu.Lock()
-	want := t.tokens[session]
+	entry := t.tokens[session]
 	t.mu.Unlock()
-	return want != "" && subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1
+	if entry.token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(entry.token)) != 1 {
+		return false
+	}
+	if !entry.ref.IsZero() && entry.ref.Check(sessionstore.ScopeBootstrap) != nil {
+		return false
+	}
+	return true
 }
 
 func (t *sessionTokens) has(session string) bool {
@@ -194,9 +243,9 @@ func (t *sessionTokens) has(session string) bool {
 		return false
 	}
 	t.mu.Lock()
-	tok := t.tokens[session]
+	entry := t.tokens[session]
 	t.mu.Unlock()
-	return tok != ""
+	return entry.token != ""
 }
 
 func (t *sessionTokens) delete(session string) {
@@ -206,6 +255,35 @@ func (t *sessionTokens) delete(session string) {
 	t.mu.Lock()
 	delete(t.tokens, session)
 	t.mu.Unlock()
+}
+
+// bindSessionTokensToExec binds a session's hook, live, and agent-MCP/CLI
+// tokens to ref without changing the token strings already issued to the
+// starting or reattached process.
+func (d *Daemon) bindSessionTokensToExec(id string, ref sessionstore.ExecRef) {
+	if id == "" || ref.IsZero() {
+		return
+	}
+	d.hookTokens.bindExec(id, ref)
+	d.liveTokens.bindExec(id, ref)
+	d.projectAgents.bindExec(id, ref, false)
+}
+
+// rotateSessionTokensForExec rotates a session's hook, live, and agent-MCP/CLI
+// tokens on disk and in memory when a replacement process starts (e.g.
+// Session.Restart), preventing lingering processes from the previous generation
+// from authenticating under the new generation.
+func (d *Daemon) rotateSessionTokensForExec(id string, ref sessionstore.ExecRef) {
+	if id == "" || ref.IsZero() {
+		return
+	}
+	if tok := d.hookTokens.rotateForExec(id, ref); tok != "" && d.hookRun != "" {
+		_ = writeTokenFile(hookTokenFile(d.hookRun, id), tok)
+	}
+	if tok := d.liveTokens.rotateForExec(id, ref); tok != "" && d.liveRun != "" {
+		_ = writeTokenFile(liveTokenFile(d.liveRun, id), tok)
+	}
+	d.projectAgents.bindExec(id, ref, true)
 }
 
 // hookTokenFile is the file of session's hook token, for the hook socket

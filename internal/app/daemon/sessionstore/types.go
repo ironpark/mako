@@ -585,6 +585,7 @@ type Run struct {
 	stagedNames    AgentNames
 
 	// Non-persisted runtime state.
+	exec                 *Exec
 	endedOnTransportLoss bool
 	sess                 *session.Session
 }

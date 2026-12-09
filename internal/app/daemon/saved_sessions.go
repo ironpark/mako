@@ -1291,12 +1291,16 @@ func (d *Daemon) startSessionWithLease(ctx context.Context, lease *sessionstore.
 	spec.UsageAccount, spec.OnUsageReport = d.sessionUsage(req.GetAgent(), launch.Env, launch.Sandbox)
 	spec.InitialResumeHint = appliedHint.Clone()
 	spec.Restored = appliedHint != nil
+	d.bindProcessHooks(&spec, run)
 
 	var s *session.Session
 	var rpcBridge *ompRPCBridge
 	var rpcPeer *agentPeer
 	ompTranscriptExpected := false
 	if isOMPRPC {
+		if exec, berr := d.storeSessions().BeginExec(run, sessionstore.ScopeBootstrap, "", d.execOriginForRun(run)); berr == nil {
+			d.bindSessionTokensToExec(id, exec.Ref())
+		}
 		s, rpcBridge, rpcPeer, err = d.startOMPRPCSession(ctx, spec, rpcTarget)
 		if err == nil {
 			rpcBridge.run = run
@@ -1465,16 +1469,15 @@ func (d *Daemon) postWireLiveSession(s *session.Session, rec *sessionstore.Recor
 			if removed {
 				d.storeSessions().MarkTransportLost(id, run)
 				d.publishPluginSession(plugin.TopicSessionEnded, s.Info)
+			} else {
+				d.storeSessions().EndRunExec(run, sessionstore.ErrExecEnded)
 			}
 			return
 		}
-		d.pluginSessionExited(s)
-		if sbMode == "" && s.EndUntold() {
-			d.sessionEndHooks(s)
+		// Flush OMP RPC transcript expectation before EndRun deletes runs[id].
+		if b := d.ompRPCBridge(id); b != nil {
+			d.noteOMPRPCTranscript(b)
 		}
-		d.live.resetSuggestion(id)
-		cleanup()
-		d.releaseSession(id)
 		exitInfo := s.Info()
 		if title := exitInfo.GetTitle(); title != "" {
 			d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
@@ -1485,6 +1488,8 @@ func (d *Daemon) postWireLiveSession(s *session.Session, rec *sessionstore.Recor
 				return true
 			})
 		}
+		// D3: Synchronously EndRun (ending Exec and deleting runs[id]) BEFORE
+		// plugin lifecycle listeners or session end hooks observe exit.
 		if run != nil {
 			now := time.Now().UTC()
 			_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
@@ -1495,6 +1500,13 @@ func (d *Daemon) postWireLiveSession(s *session.Session, rec *sessionstore.Recor
 				})
 			})
 		}
+		d.pluginSessionExited(s)
+		if sbMode == "" && s.EndUntold() {
+			d.sessionEndHooks(s)
+		}
+		d.live.resetSuggestion(id)
+		cleanup()
+		d.releaseSession(id)
 	}()
 }
 
@@ -2010,6 +2022,48 @@ func resumable(info *protocol.SessionInfo) bool {
 	return ok && launches && logs
 }
 
+func (d *Daemon) execOriginForRun(run *sessionstore.Run) sessionstore.ExecOrigin {
+	if run == nil {
+		return sessionstore.ExecOrigin{}
+	}
+	rp := run.Persist()
+	return sessionstore.ExecOrigin{
+		SandboxFloor: rp.Launch.Sandbox,
+		ParentID:     rp.Launch.ParentID,
+		ParentNodeID: rp.Launch.ParentNodeID,
+	}
+}
+
+// bindProcessHooks wires pure stdlib OnProcessDown / OnProcessUp callbacks on
+// spec so *Exec generations track the exact OS process lifetime across start,
+// in-place Session.Restart (D1), and exit (D3).
+func (d *Daemon) bindProcessHooks(spec *session.Spec, run *sessionstore.Run) {
+	if spec == nil || run == nil {
+		return
+	}
+	spec.OnProcessDown = func() {
+		d.storeSessions().EndRunExec(run, sessionstore.ErrExecEnded)
+	}
+	spec.OnProcessUp = func(_ int) {
+		rp := run.Persist()
+		scope := sessionstore.ScopeBootstrap
+		rotateTokens := false
+		if rp.Phase == sessionstore.PhaseLive {
+			scope = sessionstore.ScopeLive
+			rotateTokens = true
+		}
+		exec, err := d.storeSessions().BeginExec(run, scope, rp.Exec.RunID, d.execOriginForRun(run))
+		if err != nil || exec == nil {
+			return
+		}
+		if rotateTokens {
+			d.rotateSessionTokensForExec(run.SessionID(), exec.Ref())
+		} else {
+			d.bindSessionTokensToExec(run.SessionID(), exec.Ref())
+		}
+	}
+}
+
 func (d *Daemon) codexWriteAhead(run *sessionstore.Run) func(string) error {
 	return func(runID string) error {
 		accepted, err := d.storeSessions().RunSetExec(run, func(ex *sessionstore.ExecState) {
@@ -2061,6 +2115,8 @@ func (j journaledSpawn[P]) Spawn(ctx context.Context, req session.SpawnRequest) 
 		return zero, fmt.Errorf("session %q no longer starting or live", req.SessionID)
 	}
 	if restart {
+		// Retire any previous Exec before write-ahead persisting the replacement RunID.
+		d.storeSessions().EndRunExec(run, sessionstore.ErrExecSuperseded)
 		// COW write-ahead: transition Run to PhaseStarting with next RunID
 		// before spawning; disk succeeds before memory updates (zero manual unjournal).
 		accepted, err := d.storeSessions().RunSetPhaseAndExec(run, sessionstore.PhaseStarting, func(ex *sessionstore.ExecState) {

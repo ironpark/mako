@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -43,19 +44,24 @@ var (
 type daemonMetaPromptHost struct {
 	d         *Daemon
 	sessionID string
-	// sandboxFloor is snapshotted at host creation time so parent closure or
-	// replacement cannot drop the sandbox floor on subsequent Spawn/Ask calls.
-	sandboxFloor string
-	nodeID       string
-	remoteNode   string
-	defAgent     string
-	defProfile   string
-	defProject   string
-	workDir      string
-	repoRoot     string
-	builtins     map[string]string
-	stream       *transport.Stream
-	envID        string
+	// sessionless is true ONLY when req.SessionId == "". An invalid, exited,
+	// or probing non-empty sessionID is NEVER promoted to sessionless.
+	sessionless bool
+	// ref is the process-generation ExecRef captured at host creation time
+	// when sessionID != "". Its immutable Origin supplies the sandbox floor
+	// for Spawn/Ask/Agents, eliminating parent-record TOCTOU (#187-3).
+	ref        sessionstore.ExecRef
+	refErr     error
+	nodeID     string
+	remoteNode string
+	defAgent   string
+	defProfile string
+	defProject string
+	workDir    string
+	repoRoot   string
+	builtins   map[string]string
+	stream     *transport.Stream
+	envID      string
 
 	mu      sync.Mutex
 	spawned []*protocol.SessionInfo
@@ -96,31 +102,82 @@ func (d *Daemon) newMetaPromptHost(req *protocol.RunMetaPrompt, projectDir, repo
 			workDir = abs
 		}
 	}
-	var sandboxFloor string
-	if sessionID != "" {
-		mode, known := d.storeSessions().Sandbox(sessionID)
-		if !known {
-			// Fail closed if the caller session is unknown at host creation time.
-			sandboxFloor = agentspec.SandboxWorkspace
-		} else {
-			sandboxFloor = mode
-		}
+	sessionless := sessionID == ""
+	var (
+		ref    sessionstore.ExecRef
+		refErr error
+	)
+	if !sessionless {
+		ref, refErr = d.storeSessions().LiveExecRef(sessionID)
 	}
 	return &daemonMetaPromptHost{
-		d:            d,
-		sessionID:    sessionID,
-		sandboxFloor: sandboxFloor,
-		nodeID:       nodeID,
-		remoteNode:   remoteNode,
-		defAgent:     defAgent,
-		defProfile:   defProfile,
-		defProject:   cmp.Or(defProject, workDir),
-		workDir:      workDir,
-		repoRoot:     repoRoot,
-		builtins:     builtins,
-		stream:       stream,
-		envID:        envID,
+		d:           d,
+		sessionID:   sessionID,
+		sessionless: sessionless,
+		ref:         ref,
+		refErr:      refErr,
+		nodeID:      nodeID,
+		remoteNode:  remoteNode,
+		defAgent:    defAgent,
+		defProfile:  defProfile,
+		defProject:  cmp.Or(defProject, workDir),
+		workDir:     workDir,
+		repoRoot:    repoRoot,
+		builtins:    builtins,
+		stream:      stream,
+		envID:       envID,
 	}
+}
+
+// actsFor validates that this host is authorized to execute operations on
+// behalf of its session (Invariants I7, I8). Explicit sessionless hosts
+// (sessionID == "") are permitted without an ExecRef; any host constructed for
+// a non-empty sessionID must hold an active ScopeLive ExecRef.
+func (h *daemonMetaPromptHost) actsFor() error {
+	if h.sessionless && h.sessionID == "" {
+		return nil
+	}
+	if h.sessionID == "" {
+		return sessionstore.ErrExecInvalid
+	}
+	if h.refErr != nil {
+		return fmt.Errorf("session %q is not active: %w", h.sessionID, h.refErr)
+	}
+	if err := h.ref.Check(sessionstore.ScopeLive); err != nil {
+		return fmt.Errorf("session %q is no longer active: %w", h.sessionID, err)
+	}
+	return nil
+}
+
+// sandboxFloor returns the immutable sandbox floor bound to this host's *Exec
+// Origin (closing #187-3 TOCTOU). Unbacked non-empty sessions fail closed.
+func (h *daemonMetaPromptHost) sandboxFloor() string {
+	if h.sessionless && h.sessionID == "" {
+		return ""
+	}
+	if h.ref.IsZero() {
+		return agentspec.SandboxWorkspace
+	}
+	return h.ref.Origin().SandboxFloor
+}
+
+// execContext binds parent to h.ref.Context so EndExec cancels in-flight
+// Spawn, Ask, and Agents operations immediately.
+func (h *daemonMetaPromptHost) execContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if h.sessionless && h.sessionID == "" {
+		return parent, func() {}
+	}
+	return h.ref.Context(parent)
+}
+
+func (h *daemonMetaPromptHost) catalogLimit() catalogLimit {
+	if h.sessionless && h.sessionID == "" {
+		return catalogLimit{}
+	}
+	return h.d.catalogLimitForRef(h.ref)
 }
 
 func (d *Daemon) metaPromptSessionModel(sessionID string) string {
@@ -193,16 +250,21 @@ func (h *daemonMetaPromptHost) Agents(ctx context.Context, agentName string, ref
 	// of it), here or on another node, outside the sandbox of a sandboxed
 	// caller: one is given the catalogs only as cached here, and none of
 	// another node's, which a request cannot keep from running its agents.
-	limit := h.d.catalogLimitFor(h.sessionID)
-	if h.sandboxFloor != "" {
-		limit.cacheOnly = true
+	if err := h.actsFor(); err != nil {
+		return metaprompt.AgentCatalog{}, err
 	}
+	limit := h.catalogLimit()
 	mode := limit.mode(agent.CatalogModeOf(refresh))
+	opCtx, cancel := h.execContext(ctx)
+	defer cancel()
 	infos := h.targetAgentInfos()
 	configured := h.d.agents()
 
 	out := metaprompt.AgentCatalog{NodeID: h.nodeID}
 	for _, ai := range infos {
+		if err := opCtx.Err(); err != nil {
+			return metaprompt.AgentCatalog{}, err
+		}
 		name := ai.GetName()
 		if agentName != "" && name != agentName {
 			continue
@@ -270,16 +332,20 @@ func (h *daemonMetaPromptHost) Agents(ctx context.Context, agentName string, ref
 
 		var models []*protocol.AgentModel
 		if h.remoteNode == "" {
-			if res, err := h.d.agentModels(ctx, &protocol.ListAgentModels{Agent: name}, mode); err == nil {
+			if res, err := h.d.agentModels(opCtx, &protocol.ListAgentModels{Agent: name}, mode); err == nil {
 				models = res.GetModels()
+			} else if opCtx.Err() != nil {
+				return metaprompt.AgentCatalog{}, opCtx.Err()
 			}
 		} else if !limit.cacheOnly {
-			if res, err := forward[*protocol.AgentModels](ctx, h.d, protocol.TypeListAgentModels, &protocol.ListAgentModels{
+			if res, err := forward[*protocol.AgentModels](opCtx, h.d, protocol.TypeListAgentModels, &protocol.ListAgentModels{
 				NodeId:  h.remoteNode,
 				Agent:   name,
 				Refresh: refresh,
 			}); err == nil {
 				models = res.GetModels()
+			} else if opCtx.Err() != nil {
+				return metaprompt.AgentCatalog{}, opCtx.Err()
 			}
 		}
 		for _, m := range models {
@@ -318,6 +384,12 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 	if err := h.d.denyPeerSSHTarget(ctx, h.nodeID, h.sessionID); err != nil {
 		return metaprompt.SpawnResult{}, err
 	}
+	if err := h.actsFor(); err != nil {
+		return metaprompt.SpawnResult{}, err
+	}
+	opCtx, cancel := h.execContext(ctx)
+	defer cancel()
+	floor := h.sandboxFloor()
 	agentName, profile := metaprompt.SplitTarget(req.Target, req.Agent, req.Profile)
 	if agentName == "" {
 		agentName = h.defAgent
@@ -329,7 +401,7 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 		return metaprompt.SpawnResult{}, errors.New("spawn requires an agent")
 	}
 	if h.remoteNode != "" {
-		if h.sandboxFloor != "" {
+		if floor != "" {
 			return metaprompt.SpawnResult{}, errSandboxRemote
 		}
 		if err := h.d.refuseRemoteFromSandbox(h.sessionID); err != nil {
@@ -362,20 +434,20 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 	switch {
 	case h.remoteNode == "":
 		var s *session.Session
-		s, err = h.d.openSession(withSandboxFloor(ctx, h.sandboxFloor), openReq)
+		s, err = h.d.openSession(withSandboxFloor(opCtx, floor), openReq)
 		if err == nil {
 			info = h.d.withHead(s.Info())
 		}
 	case h.d.isDirectSSH(h.remoteNode):
 		var s *session.Session
-		s, err = h.d.openDirectSSHSession(ctx, openReq)
+		s, err = h.d.openDirectSSHSession(opCtx, openReq)
 		if errors.Is(err, errSSHDirectModeEnded) {
-			info, err = forward[*protocol.SessionInfo](ctx, h.d, protocol.TypeOpenSession, openReq)
+			info, err = forward[*protocol.SessionInfo](opCtx, h.d, protocol.TypeOpenSession, openReq)
 		} else if err == nil {
 			info = h.d.withHead(s.Info())
 		}
 	default:
-		info, err = forward[*protocol.SessionInfo](ctx, h.d, protocol.TypeOpenSession, openReq)
+		info, err = forward[*protocol.SessionInfo](opCtx, h.d, protocol.TypeOpenSession, openReq)
 	}
 	if err != nil {
 		return metaprompt.SpawnResult{}, err
@@ -394,6 +466,12 @@ func (h *daemonMetaPromptHost) Ask(ctx context.Context, req metaprompt.AskReques
 	if err := h.d.denyPeerSSHTarget(ctx, h.nodeID, h.sessionID); err != nil {
 		return metaprompt.AskResult{}, err
 	}
+	if err := h.actsFor(); err != nil {
+		return metaprompt.AskResult{}, err
+	}
+	opCtx, cancel := h.execContext(ctx)
+	defer cancel()
+	floor := h.sandboxFloor()
 	agentName, profile := metaprompt.SplitTarget(req.Target, req.Agent, req.Profile)
 	if req.Target == "" && req.Agent == "" {
 		agentName = h.defAgent
@@ -432,11 +510,11 @@ func (h *daemonMetaPromptHost) Ask(ctx context.Context, req metaprompt.AskReques
 
 	var res *protocol.AgentPromptResult
 	if h.remoteNode == "" {
-		res, err = h.d.runAgentPromptWith(ctx, askReq, oneShotOptions{minSandbox: h.sandboxFloor})
-	} else if h.sandboxFloor != "" {
+		res, err = h.d.runAgentPromptWith(opCtx, askReq, oneShotOptions{minSandbox: floor})
+	} else if floor != "" {
 		err = errSandboxRemote
 	} else if err = h.d.refuseRemoteFromSandbox(h.sessionID); err == nil {
-		res, err = forward[*protocol.AgentPromptResult](ctx, h.d, protocol.TypeRunAgentPrompt, askReq)
+		res, err = forward[*protocol.AgentPromptResult](opCtx, h.d, protocol.TypeRunAgentPrompt, askReq)
 	}
 	if err != nil {
 		return metaprompt.AskResult{}, err
