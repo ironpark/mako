@@ -132,13 +132,8 @@ func EnsureAgyIsolatedHome(isolatedDir string) error {
 	}
 	realHome = filepath.Clean(realHome)
 	cleanIso := filepath.Clean(isolatedDir)
-	if cleanIso == realHome {
+	if cleanIso == realHome || sameFile(cleanIso, realHome) {
 		return nil
-	}
-	if resolvedIso, err1 := filepath.EvalSymlinks(cleanIso); err1 == nil {
-		if resolvedHome, err2 := filepath.EvalSymlinks(realHome); err2 == nil && filepath.Clean(resolvedIso) == filepath.Clean(resolvedHome) {
-			return nil
-		}
 	}
 
 	// Purge any top-level symlink in isolatedDir whose name is not in the
@@ -205,6 +200,74 @@ func EnsureAgyIsolatedHome(isolatedDir string) error {
 	return nil
 }
 
+// linkUserKeychains points isolatedDir's Library/Keychains at realHome's.
+// macOS finds a user's keychains under HOME, so agy run in an isolated HOME
+// finds none: its sign-in token store fails and macOS asks the user, again
+// and again, to create a keychain to store "antigravity" in. The isolated
+// home is the same user's, unsandboxed, so the link opens nothing that
+// process could not already reach; keychain items keep their own access
+// control. A sandbox home is never linked: what may leave a sandbox is the
+// sandbox profile's to say.
+//
+// It is best effort and reports nothing: a home it cannot link launches
+// as it did before, with whatever keychain setup it already has. Whatever
+// already reaches the user's keychains is kept, as is a home that is the
+// user's own; any other link is replaced, and an empty directory (one macOS
+// made when the lookup failed) gives way; a directory holding anything is
+// left alone. Launches that race here settle on the same link.
+func linkUserKeychains(isolatedDir, realHome string) {
+	realHome, err := filepath.Abs(realHome)
+	if err != nil {
+		return
+	}
+	isolatedDir, err = filepath.Abs(isolatedDir)
+	if err != nil || sameFile(isolatedDir, realHome) {
+		return
+	}
+	src := filepath.Join(realHome, "Library", "Keychains")
+	if info, err := os.Stat(src); err != nil || !info.IsDir() {
+		return
+	}
+	dst := filepath.Join(isolatedDir, "Library", "Keychains")
+	// Whatever already reaches the user's keychains, by any name or link
+	// (a case-insensitive alias, a Library shared through a link), stays.
+	if sameFile(dst, src) {
+		return
+	}
+	if info, err := homefs.Lstat(dst); err == nil {
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			if target, err := homefs.Readlink(dst); err == nil && filepath.Clean(target) == src {
+				return
+			}
+		case info.IsDir():
+			if entries, err := homefs.ReadDir(dst); err != nil || len(entries) > 0 {
+				return
+			}
+		default:
+			return
+		}
+		// Another launch may have removed it first; one that filled the
+		// directory meanwhile keeps it, as the link then cannot be made.
+		if err := homefs.Remove(dst); err != nil && !os.IsNotExist(err) {
+			return
+		}
+	}
+	if homefs.MkdirAll(filepath.Dir(dst), 0o700) != nil {
+		return
+	}
+	_ = homefs.Symlink(src, dst)
+}
+
+// sameFile reports whether a and b are one file or directory, following
+// links: the file system's identity, not the spelling, decides, so a
+// case-insensitive alias or a link anywhere along either path counts.
+func sameFile(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
+}
+
 // IsolatedHomeEnv returns the environment variable overrides needed to isolate
 // agent name's home directory, unless the relevant variable is already set in
 // existing. It also ensures the target directory structure exists.
@@ -224,6 +287,11 @@ func IsolatedHomeEnv(name string, existing map[string]string) (map[string]string
 		}
 		if err := EnsureAgyIsolatedHome(iso); err != nil {
 			return nil, err
+		}
+		if runtime.GOOS == "darwin" {
+			if realHome, err := os.UserHomeDir(); err == nil {
+				linkUserKeychains(iso, realHome)
+			}
 		}
 		return map[string]string{"HOME": iso}, nil
 	}
