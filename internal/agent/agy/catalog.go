@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"os"
@@ -62,15 +63,18 @@ var (
 	catalogCache = map[string]catalogEntry{}
 )
 
-// Catalog discovers agy's available models by running `agy models`, cached for
-// catalogCacheTTL per (HOME, SSH sign-in mode) unless refresh is true.
-func (a *Agent) Catalog(ctx context.Context, env map[string]string, refresh bool) ([]agent.ModelInfo, error) {
+// Catalog discovers agy's available models by running `<program> models`,
+// cached for catalogCacheTTL per (program, HOME, SSH sign-in mode) unless
+// Refresh is true.
+func (a *Agent) Catalog(ctx context.Context, req agent.CatalogRequest) ([]agent.ModelInfo, error) {
+	env := req.Env
+	bin := cmp.Or(req.Program, "agy")
 	sshVar, isSSH := DetectSSHSession(env)
-	key := env["HOME"] + "\x00" + sshVar
+	key := bin + "\x00" + env["HOME"] + "\x00" + sshVar
 	if isSSH && sshVar == "" {
 		key += "ssh"
 	}
-	if !refresh {
+	if !req.Refresh {
 		catalogMu.Lock()
 		entry, ok := catalogCache[key]
 		catalogMu.Unlock()
@@ -79,7 +83,6 @@ func (a *Agent) Catalog(ctx context.Context, env map[string]string, refresh bool
 		}
 	}
 
-	bin := "agy"
 	if p, err := agent.Find(bin); err == nil {
 		bin = p
 	}

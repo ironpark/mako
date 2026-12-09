@@ -316,3 +316,30 @@ func TestEnsureAgyIsolatedHomePurgesExternalAndMismatchedSymlinks(t *testing.T) 
 		t.Fatalf(".gitconfig symlink = %q (err=%v), want %q", target, err, realGitConfig)
 	}
 }
+
+// An agent's configured env reaches the readers of its account (usage,
+// model catalogs, skills) as a launch would give it to the agent: expanded,
+// an unset variable to empty.
+func TestIsolatedHomeEnvForAgentExpandsAsLaunch(t *testing.T) {
+	t.Setenv("MAKO_TEST_KEY", "sk-test")
+	t.Setenv("MAKO_TEST_UNSET", "")
+	agents := map[string]Agent{"claude": {
+		Command: []string{"claude"},
+		Env: map[string]string{
+			"ANTHROPIC_API_KEY":    "$MAKO_TEST_KEY",
+			"ANTHROPIC_AUTH_TOKEN": "${MAKO_TEST_UNSET}",
+			"CLAUDE_CONFIG_DIR":    "/cfg/$$literal",
+		},
+	}}
+	got := IsolatedHomeEnvForAgent("claude", false, agents)
+	want := map[string]string{
+		"ANTHROPIC_API_KEY":    "sk-test",
+		"ANTHROPIC_AUTH_TOKEN": "",
+		"CLAUDE_CONFIG_DIR":    "/cfg/$literal",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}

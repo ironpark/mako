@@ -746,7 +746,7 @@ func (d *Daemon) seedDynamicModels(s *session.Session) {
 	if !ok {
 		return
 	}
-	callEnv := agentspec.IsolatedHomeEnvForAgent(s.Agent(), d.isolateHome(), d.agents())
+	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), false)
 	parentCtx := d.ctx
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -756,7 +756,7 @@ func (d *Daemon) seedDynamicModels(s *session.Session) {
 		defer close(done)
 		ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
 		defer cancel()
-		models, err := cat.Catalog(ctx, callEnv, false)
+		models, err := cat.Catalog(ctx, req)
 		if err != nil || len(models) == 0 {
 			return
 		}
@@ -775,10 +775,11 @@ func (d *Daemon) ensureDynamicModelsForConfigure(ctx context.Context, s *session
 	if !ok {
 		return nil
 	}
-	callEnv := agentspec.IsolatedHomeEnvForAgent(s.Agent(), d.isolateHome(), d.agents())
-	models, err := cat.Catalog(ctx, callEnv, false)
+	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), false)
+	models, err := cat.Catalog(ctx, req)
 	if err != nil || !catalogContainsModel(models, wantModel) {
-		if refreshed, rerr := cat.Catalog(ctx, callEnv, true); rerr == nil && len(refreshed) > 0 {
+		req.Refresh = true
+		if refreshed, rerr := cat.Catalog(ctx, req); rerr == nil && len(refreshed) > 0 {
 			models, err = refreshed, nil
 		} else if err == nil && rerr != nil && len(models) == 0 {
 			err = rerr

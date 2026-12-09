@@ -30,6 +30,7 @@ mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 mako whoami [--json]          # current node, connection mode, session, and project
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
+mako routines                 # this daemon's scheduled and Forge-triggered agent runs
 ```
 
 ### Stopping and restarting the local daemon
@@ -181,6 +182,7 @@ logs read. Any other program runs as a plain terminal session.
 | Claude Code | Stable | Used daily: chat, subagents, hooks, approvals, status line, compaction |
 | Codex | Stable | Used daily; its subagents' display is read from Codex's source, not yet from a live run |
 | Antigravity (`agy`) | Beta | Hooks checked on a live run; chat read back from real transcripts |
+| ACP agents | Beta | Driven by in-repo fake ACP v1/v2 agents in tests; real third-party ACP CLIs not yet checked end to end (#81) |
 | pi, omp, omo | Experimental | Written from their published formats; the extension runs under Node in tests, not yet in the agents |
 | OpenCode, OmO on it | Experimental | Written from OpenCode's source; the plugin runs under Node in tests, not yet in OpenCode |
 | Shell | Stable | A terminal, nothing more to follow |
@@ -196,18 +198,22 @@ logs read. Any other program runs as a plain terminal session.
 | Agent | Command | Chat view | Status | Approvals in the app | MCP servers | Resumes with | Conversation ID |
 |---|---|---|---|---|---|---|---|
 | Claude Code | `claude` | ✓, with subagents | hooks, through `--settings`; status line for context and limits | ✓ | `--mcp-config` | `--resume` | set by mako (`--session-id`) |
-| Codex | `codex` | ✓, with subagents | hooks, through `-c` (versions with the hooks feature) | ✓ | `-c mcp_servers…` | `codex resume` | learned from its hook or log |
-| Antigravity | `agy` | ✓ | hooks, in agy's global `hooks.json` | — | — | `--conversation` | learned from its hook |
+| Codex | `codex` | ✓, with subagents | its managed `app-server`, when the CLI has one; hooks, through `-c` (versions with the hooks feature) | ✓ | `-c mcp_servers…` | `codex resume` | learned from its hook or log |
+| Antigravity | `agy` | ✓, with subagents | hooks, in agy's global `hooks.json`; status line, through `--settings`, for context, limits and waiting | its terminal's dialog, answered from Chat | in agy's global `mcp_config.json` | `--conversation` | learned from its hook |
 | pi | `pi` | ✓ | an extension mako writes (`--extension`) | — | the same extension | `--session` | set by mako (`--session-id`) |
-| oh-my-pi | `omp` | ✓ | an extension mako writes (`--extension`) | — | — | `--resume` | learned from its extension |
+| oh-my-pi | `omp` | ✓ | in its terminal, an extension mako writes (`--extension`); in OMP native RPC, its RPC events | in OMP native RPC, an extension's confirmations, as allow or deny; — in its terminal | in OMP native RPC, a `.mcp.json` under `--plugin-dir`; none in its terminal | `--resume` | learned from its extension |
 | OmO (own edition) | `omo` | ✓, with OmO's agent tools | an extension mako writes (`--extension`) | — | the same extension | `--session` | set by mako (`--session-id`) |
 | OpenCode, OmO on it | `opencode` | ✓, as mako's plugin writes it down | a plugin mako writes, in `OPENCODE_CONFIG_CONTENT` | — | the same variable | `--session` | learned from its plugin |
+| An ACP agent | any, with `"protocol": "acp"`: a command over stdio, or an `acp.endpoint` | ✓, with subagents, from mako's own transcript | ACP session updates | ✓ | `session/new` and resume, as far as its MCP transports go | `session/resume` (v1: `session/resume` or `session/load`, as it advertises) | set by mako |
 | Shell, anything else | `$SHELL`, any | — | — | — | — | — | — |
 
 Status is the session's dot: working, waiting for you, done, or error. Every
-agent above reports when it works and when its turn ends; only Claude
-also says when it waits on you. Plain shell and general CLI sessions also
-support the **Program Status Protocol (OSC 7501)**, allowing tools to report
+agent above reports when it works and when its turn ends. Claude, Codex
+(through its hooks or its app server), agy (through its status line), omp
+in OMP native RPC and ACP agents also say when they wait on you for an
+approval, and a dialog that the screen rules of Claude, Codex or agy see
+in the terminal shows as waiting too. Plain shell and general CLI
+sessions also support the **Program Status Protocol (OSC 7501)**, allowing tools to report
 `idle`, `working` (with optional `progress`), `blocked` (`permission`,
 `question`, `auth`), `done`, `error`, and `clear`, and to probe support with
 `\x1b]7501;?\x1b\\`.
@@ -216,20 +222,29 @@ support the **Program Status Protocol (OSC 7501)**, allowing tools to report
 
 - **Claude Code.** None beyond Claude's own; its approvals and status line
   need a launch that brings no `--settings` of its own.
-- **Codex.** Its log keeps a tool only once it has finished, so a running
-  tool does not show in Chat. It does not say when it waits on you.
-  Versions without the hooks feature are followed through their log alone.
+- **Codex.** When mako starts a managed `app-server` for the session
+  (the CLI needs `app-server --listen` and `--remote`; some launches skip
+  it, such as one passing its own `--remote`, `--fork`, `--last` or
+  `--worktree`, or the bare `codex resume` picker), the session reports running tools and when Codex waits on you.
+  Otherwise Codex runs in its terminal alone: its log keeps a tool only
+  once it has finished, so a running tool does not show in Chat, and a
+  version without the hooks feature is followed through its log and
+  screen, where its terminal screen or title can signal that it waits.
 - **Antigravity (`agy`).** agy takes hooks from no command line, so mako
   keeps an entry named `mako-…` in `~/.gemini/config/hooks.json`. It runs
   in every agy, does nothing outside mako's sessions, and stays if mako is
-  removed. agy's approvals are its own, in its terminal, and its subagents
-  do not show. Conversations older than agy's prompt history have no
-  working directory, so only their hook binds them.
+  removed. MCP servers go the same way, into
+  `~/.gemini/config/mcp_config.json`, beside your own entries, and mako
+  takes its own out again when the last session using them ends, unless
+  you have edited them. agy asks for approvals in its terminal; Chat
+  shows that dialog, read off the screen, with a button for each option. Conversations older than agy's prompt history
+  have no working directory, so only their hook binds them.
 - **pi, omp, omo.** A session's log keeps every branch taken back from an
   earlier message; Chat shows them in the order they were written, the
-  abandoned with the current. omp takes no MCP servers from a launch, and
-  on Linux and macOS a `$XDG_DATA_HOME/omp` that exists moves its
-  sessions where mako does not look.
+  abandoned with the current. omp in its terminal takes no MCP servers
+  from a launch (in OMP native RPC it does), and on Linux and macOS a
+  `$XDG_DATA_HOME/omp` that exists moves its sessions where mako does not
+  look.
 - **OpenCode and OmO.** OpenCode keeps conversations in a database mako
   does not read; mako's plugin writes each one down as it goes, in
   `$XDG_DATA_HOME/opencode/mako` (`~/.local/share/opencode/mako`). Chat
@@ -331,6 +346,36 @@ their inboxes.
   "my-server": {"command": {"path": "~/bin/my-mcp", "args": ["--stdio"]}}
 }
 ```
+
+**ACP agents.** An agent whose entry sets `"protocol": "acp"` is any
+program that speaks the [Agent Client Protocol](https://agentclientprotocol.com):
+over stdio by default, such as `copilot --acp`, or at an `acp.endpoint`
+with `acp.transport` `http`, `ws`, `unix` or `unix-http`, where an entry
+with no command connects to an agent already running, for interactive
+sessions only. mako drives it over
+ACP instead of a terminal and keeps its conversation itself. See
+[ACP agents](acp.md).
+
+**Permission policies.** Rules in `policies.json`, edited in Settings ▸
+Policies, allow or deny a tool call before its approval is shown: by
+`tool`, an optional `pattern` on what it acts on, and optionally the
+`agents` it applies to. A deny wins over an allow, and questions and
+plans are never decided by a rule. A repository can add deny rules in
+`.mako/policy.toml`; its allow rules are ignored. What the rules decided is
+logged in `policies-audit.json`, and shown on the same page.
+
+**Routines.** A routine is an agent run the daemon starts by itself, on a
+cron schedule or when the forge of its project has a new pull request or a
+failed CI run. Manage them in Settings ▸ Routines, with `mako routines`
+(`list`, `add`, `remove`, `enable`, `disable`, `run`, `history`); the
+Android app lists them, turns them on and off, and runs them. The daemon
+keeps them in `routines.json`; see [Routines](protocol.md#routines).
+
+**Agent Host Protocol.** An `ahp` section (`"ahp": {"listen":
+"127.0.0.1:8787"}`) has the daemon serve its sessions to
+[AHP](https://microsoft.github.io/agent-host-protocol/) clients such as VS
+Code. It is off by default. See [AHP endpoint](ahp.md) and
+[Connect VS Code](vscode.md).
 
 **Access.** The keys a machine lets in are in `authorized_keys` beside
 `config.json`, in OpenSSH's format: other machines' own keys, which

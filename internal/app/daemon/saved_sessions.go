@@ -946,7 +946,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	}
 	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
 	if launch.Sandbox != "" {
-		if err := sandbox.Supported(); err != nil {
+		if err := d.workspaceSandbox().Supported(); err != nil {
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(req.GetAgent(), req.GetProfile()), err)
 		}
 	}
@@ -1332,7 +1332,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	}
 	resumeWorkDir, appliedHint := d.applyResumeHint(ctx, id, req, &launch, previous, existed, launchHasSecrets, box, sandboxRoots(req.GetProject(), extraDirs))
 	if box != nil {
-		wrapped, err := sandbox.Command(*box, launch.Command)
+		wrapped, err := d.workspaceSandbox().Command(*box, launch.Command)
 		if err != nil {
 			cleanup()
 			return nil, err
@@ -1344,7 +1344,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	spec.WorkDir = resumeWorkDir
 	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(id, h) }
 	spec.LifecycleEventWanted, spec.OnLifecycleEvent = d.pluginLifecycleWanted, d.pluginLifecycleEvent
-	spec.OnUsageReport = d.sessionUsageReporter(req.GetAgent(), launch.Env, launch.Sandbox)
+	spec.UsageAccount, spec.OnUsageReport = d.sessionUsage(req.GetAgent(), launch.Env, launch.Sandbox)
 	spec.InitialResumeHint = appliedHint.Clone()
 	spec.Restored = appliedHint != nil
 	var s *session.Session

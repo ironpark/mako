@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -238,6 +239,9 @@ func TestCollectCodexUsageAndCredits(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer codex-tok" || r.Header.Get("ChatGPT-Account-Id") != "acct-42" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
+		}
+		if ua := r.Header.Get("User-Agent"); ua != "mako/"+config.Version {
+			t.Errorf("User-Agent = %q, want mako's own", ua)
 		}
 		_, _ = w.Write([]byte(`{
 			"plan_type": "pro",
@@ -551,8 +555,8 @@ func TestRecordSessionLimitsOverlayFallbackAndIsolation(t *testing.T) {
 
 	// 2. Session on a different config dir or custom endpoint must NOT pollute defaultEnv.
 	now = now.Add(30 * time.Second)
-	c.RecordSessionLimits("claude", otherEnv, []*protocol.RateLimit{{Minutes: 300, Used: 99, Resets: 1796396400}})
-	c.RecordSessionLimits("claude", customEnv, []*protocol.RateLimit{{Minutes: 300, Used: 98, Resets: 1796396400}})
+	c.RecordSessionLimits(AccountOf("claude", otherEnv), []*protocol.RateLimit{{Minutes: 300, Used: 99, Resets: 1796396400}})
+	c.RecordSessionLimits(AccountOf("claude", customEnv), []*protocol.RateLimit{{Minutes: 300, Used: 98, Resets: 1796396400}})
 	resIsolated := c.Collect(t.Context(), spec, false)
 	if got := resIsolated.GetAccounts()[0].GetLimits()[0].GetUsed(); got != 20 {
 		t.Fatalf("isolated account polluted: 5h used = %v, want 20", got)
@@ -561,7 +565,7 @@ func TestRecordSessionLimitsOverlayFallbackAndIsolation(t *testing.T) {
 	// 3. Matching live session updates 5h/Weekly in real time, preserves Plan & Opus,
 	// and avoids extra upstream API calls past the 2m TTL (up to maxOverlayRefreshAge).
 	now = now.Add(3 * time.Minute) // past 2m API TTL
-	c.RecordSessionLimits("claude", defaultEnv, []*protocol.RateLimit{
+	c.RecordSessionLimits(AccountOf("claude", defaultEnv), []*protocol.RateLimit{
 		{Minutes: 300, Used: 67.5, Resets: 1796396400},
 		{Minutes: 10080, Used: 55.0, Resets: 1796860800},
 	})
@@ -583,7 +587,7 @@ func TestRecordSessionLimitsOverlayFallbackAndIsolation(t *testing.T) {
 	c2.Now = func() time.Time { return now }
 	c2.ClaudeEndpoint = srv.URL
 	c2.ReadClaudeKeychain = c.ReadClaudeKeychain
-	c2.RecordSessionLimits("claude", defaultEnv, []*protocol.RateLimit{
+	c2.RecordSessionLimits(AccountOf("claude", defaultEnv), []*protocol.RateLimit{
 		{Minutes: 300, Used: 72, Resets: 1796396400},
 	})
 	resSynth := c2.Collect(t.Context(), spec, false)

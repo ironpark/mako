@@ -173,7 +173,7 @@ reply, as an attach, a tunnel or a claim, sets none.
 [`proto/mako/v2`](../proto/mako/v2) holds the schema, in files by area:
 `envelope.proto`, `mesh.proto`, `session.proto`, `files.proto`, `git.proto`
 and `chat.proto`. [buf](https://buf.build) lints it and generates the Go
-messages into `internal/protocol` itself (`make proto`); the generated code
+messages into `internal/wire/protocol` itself (`make proto`); the generated code
 is committed. The schema is the only definition of the messages: mako uses
 the generated types throughout, the daemon and the window alike, with no
 types of its own to convert to.
@@ -209,7 +209,7 @@ welcome { node: { ...the daemon's Node... } }
 
 | `Hello` field | |
 |---|---|
-| `name` | The caller's name: a daemon's node name, or `mako-cli` from the CLI and the app alike. |
+| `name` | The caller's name: a daemon's node name (`makod`, and the phone's own node, `mobiled`, as they dial a peer); `mako-cli` from everything built on `internal/mesh/client`, the CLI, the desktop app and the AHP endpoint alike; `mako-android` from the Android app to its phone's node. |
 | `version` | The caller's build. |
 | `hops` | On a peer's stream, how many daemons the requests went through before the one that sent them: 0 from the daemon whose front-end made them. See [Routing](#routing-across-the-mesh). |
 
@@ -539,7 +539,7 @@ is polled as before.
 | `subscribe_session` | `SubscribeSession` | `host_subscribed`, then `host_event`, a stream | Follows the session's host: its info, conversation, draft, queue and front-ends, with what a front-end missed replayed when it comes back. See [Session host](#session-host). Routed by `node_id`. Revision 54. |
 | `session_action` | `SessionAction` | `session_action_result` | Changes the session's host: sets its draft, sends or queues a prompt, cancels a queued one, or answers an approval, each action taken once. See [Session host](#session-host). Routed by `node_id`. Revision 54. |
 | `ask_side_question` | `AskSideQuestion` | `side_question_answer` | Asks a quick side question (`/side` or `/btw`) about a session without interrupting an active turn or adding the exchange to the session's history. Uses Codex's ephemeral forked thread on managed app-server sessions (`mode: "appserver"`), a fork of the session's own conversation by Claude Code's `mako-live` mod while it polls for one, asked whatever the terminal shows (`mode: "fork"`), the agent's native `/btw` or `/side` overlay on Claude Code, Codex, and agy when the screen allows it (`mode: "native"`), and a read-only one-shot call over the session's transcript for other agents or multi-turn `/side` follow-ups (`mode: "fallback"`). Optional `history` carries prior side-chat exchanges (revision 60). Refused when an approval, dialog, form, modal overlay, compaction, or another side-question overlay is active. Routed by `node_id`. Revision 59 (multi-turn `history` in revision 60). |
-| `switch_session_agent` | `SwitchSessionAgent` | `switch_session_agent_result` | Switches an existing session in place to another agent, profile, or model (`agent`, `profile`, `model`, `effort`). Archives the outgoing agent's conversation segment on the session, builds a deterministic token-budgeted context handoff slice directly from `internal/transcript` (default `16000` tokens, configurable via `config.handoff.budget_tokens` or `budget_tokens`) containing the original request, recent turns, key command outputs, and Mako MCP pointers (`read_agent(session_id=..., from_turn=..., to_turn=...)`) for omitted earlier turns, starts the replacement agent under the same session ID, and delivers the handoff prompt. Returns `SwitchSessionAgentResult` (`session`, `handoff`). Routed by `node_id`. Revision 60. |
+| `switch_session_agent` | `SwitchSessionAgent` | `switch_session_agent_result` | Switches an existing session in place to another agent, profile, or model (`agent`, `profile`, `model`, `effort`). Archives the outgoing agent's conversation segment on the session, builds a deterministic token-budgeted context handoff slice directly from `internal/agent/transcript` (default `16000` tokens, configurable via `config.handoff.budget_tokens` or `budget_tokens`) containing the original request, recent turns, key command outputs, and Mako MCP pointers (`read_agent(session_id=..., from_turn=..., to_turn=...)`) for omitted earlier turns, starts the replacement agent under the same session ID, and delivers the handoff prompt. Returns `SwitchSessionAgentResult` (`session`, `handoff`). Routed by `node_id`. Revision 60. |
 | `branch_session_from_turn` | `BranchSessionFromTurn` | `branch_session_result` | Non-destructively creates a new session branched from strictly before a verified user turn (`expected_conversation_id` — mandatory whenever the target segment has a known conversation ID, proto3 `optional uint32 segment_index`, proto3 `optional uint32 segment_user_turn`, `message_id`, `prompt_sha256`, optional `target_agent` / `target_profile`) without stopping, mutating, or truncating the source session. The owning node scans segments sequentially without eliding, stops folding messages, tool results, goals, and model metadata strictly before turn `T`'s record, rejects missing/mismatched `expected_conversation_id`, concurrent switches, or mismatched/ambiguous anchors with `CodeChanged`, hands off only turns strictly before the selected turn (`0..T-1`) together with any goal active at `T-1` with mutable source `read_agent` MCP pointers suppressed (`handoff.mcp_pointers = false`), starts a fresh provider conversation inheriting the source session's sandbox, and pre-populates the new session's shared composer draft with turn `T`'s raw prompt text (up to 64 KiB). Returns `BranchSessionResult` (`session`, `handoff`, `draft_prompt`). Envelope `217`..`218`. Routed by `node_id`. Revision 78. |
 | `list_meta_prompts` | `ListMetaPrompts` | `meta_prompts` | Lists resolved Meta Prompts (v2) across project (`<repo>/.mako/meta-prompts/*.md`), user (`~/.mako/meta-prompts/*.md`), and built-in (`meta`, `migrate`, `plugin`) scopes on `node_id` (using `project_dir` or `session_id`). Supports `include_content`, `include_shadowed`, and `include_migration` (which appends `MigrationItemInfo` entries for legacy v1 templates and `api = 1` plugins needing agent migration). Envelope `219`..`220`. Local clients and mutually trusted peers; routed by `node_id`. Revision 79 (`RevisionMetaPrompts`). |
 | `save_meta_prompt` | `SaveMetaPrompt` | `meta_prompt_saved` | Validates (front matter, static AST, shared-scope rules, and QuickJS syntax) and atomically writes a `"user"` (default) or `"project"` meta prompt on `node_id`, auto-trusting project writes via `repotrust`. With `check_only: true`, runs full validation without writing to disk. Existing names or built-ins require `replace: true`. Envelope `221`..`222`. Local clients and mutually trusted peers; routed by `node_id`. Revision 79. |
@@ -742,7 +742,7 @@ ECDH shared secret, the 32-byte X coordinate, with no salt (32 zero bytes)
 and info `"mako secret v1" || client_pub || secret_pub`, 32 bytes long. The
 nonce is random, and the additional data is `session_id || 0x00 ||
 approval_id`, in UTF-8. The plaintext is the secret as the user typed it,
-at most 8 KiB, not empty. `internal/secretseal` seals and opens it.
+at most 8 KiB, not empty. `internal/sys/secretseal` seals and opens it.
 
 A sealed secret that is missing, does not open, is empty or is longer is
 refused with an error, and the request stays for the user to try again;
@@ -1067,7 +1067,10 @@ on. The blocks plugins and agents draw, `watch_block`, `block_event` and
 to a node let in as to the node's own front-ends (revision 30): a node
 let in starts sessions there already, which run any program, so seeing
 a block and tapping it gives it nothing it lacked. That is how the
-Android app shows the blocks of the computer it shows. `changed` has
+Android app shows the blocks of the computer it shows, listing them by
+`list_panels` from revision 35. One exception: a peer can neither watch
+nor act on the block of an agent in a direct-SSH session, and
+`list_agent_blocks` leaves such blocks out. `changed` has
 `plugins` set when a plugin comes, goes, or changes how it stands, for
 the front-end to list them again.
 
@@ -1762,9 +1765,10 @@ its tabs; but for the panes, which a narrow screen shows in its own way,
 the window's own frame (`mako.sidebar`, `mako.header`), and nodes of a
 kind the reader does not know. A size, `grow`, collapsing and a stack's
 `active` mean nothing on a page. A document a window would not draw has
-the default's pages, as the window draws the default (`internal/layoutdoc`,
+the default's pages, as the window draws the default (`internal/wire/layoutdoc`,
 `Pages`). The app shows those it can draw, plugins' blocks, and after
-them the agents' blocks of the same node (`list_agent_blocks`): it has
+them the agents' blocks of the same node (`list_panels` from revision 35,
+`list_agent_blocks` before): it has
 screens of its own for the window's other blocks. The desktop window lists the
 pages of the document of the space it shows in Settings ▸ Spaces, *On a
 phone*, as the phone lists them, and lets the user move a page, hide one

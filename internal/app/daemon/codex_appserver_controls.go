@@ -235,7 +235,7 @@ func fetchCodexModelCatalog(ctx context.Context, client *appserver.AppServerClie
 			}
 		}
 	}
-	if cached, err := codex.New().Catalog(ctx, env, false); err == nil && len(cached) > 0 {
+	if cached, err := codex.New().Catalog(ctx, agent.CatalogRequest{Env: env}); err == nil && len(cached) > 0 {
 		return nil, cached, "", ""
 	}
 	return nil, nil, "", ""

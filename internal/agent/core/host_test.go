@@ -245,7 +245,12 @@ func TestExecModeStderrRingAndUpdateMeta(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateMeta: %v", err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// UPDATE_META is one-way; the core applies frames in order and Detach
+	// returns only after the core has drained them and closed the socket, so
+	// the metadata write is on disk once Detach returns.
+	if err := c1.Detach(); err != nil {
+		t.Fatal(err)
+	}
 
 	metaPath, _ := corewire.MetadataPath(runDir, cfg.SessionID, cfg.RunID)
 	rawMeta, err := os.ReadFile(metaPath)
@@ -261,10 +266,6 @@ func TestExecModeStderrRingAndUpdateMeta(t *testing.T) {
 	}
 	if updated.Codex == nil || updated.Codex.Addr != "ws://127.0.0.1:4321" {
 		t.Fatalf("Codex metadata not updated: %+v", updated.Codex)
-	}
-
-	if err := c1.Detach(); err != nil {
-		t.Fatal(err)
 	}
 
 	// Reattach and confirm stderr ring replay.

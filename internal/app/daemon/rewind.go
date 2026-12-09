@@ -19,7 +19,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/homefs"
-	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -303,7 +302,7 @@ func (d *Daemon) rewindCodexSession(
 		defer removeTemp()
 		launch.Command = appserver.WithoutOwnSandbox(launch.Command)
 		wrap = func(argv []string) ([]string, error) {
-			return sandbox.Command(*box, appserver.WithoutOwnSandbox(argv))
+			return d.workspaceSandbox().Command(*box, appserver.WithoutOwnSandbox(argv))
 		}
 	}
 	split := appserver.SplitRemoteLaunch(launch.Command)
@@ -335,7 +334,7 @@ func (d *Daemon) rewindCodexSession(
 	var res appserver.RewindThreadResult
 	if client := b.currentClient(); client != nil {
 		opts.ServerUserAgent = b.userAgent()
-		res, err = appserver.RewindThread(ctx, client, opts)
+		res, err = client.RewindThread(ctx, opts)
 	} else {
 		// The app-server is a process of this node's the agent's
 		// configuration starts: it reads its secret references.

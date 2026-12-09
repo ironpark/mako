@@ -35,6 +35,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"gosuda.org/ivnp"
+	"gosuda.org/ivnp/dataplane"
 
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -107,6 +108,10 @@ const (
 	frameAccessResp  byte = 7
 	framePing        byte = 8
 	framePong        byte = 9
+	// frameSuperseded precedes closing a control session that a newer
+	// session to the same peer replaced, so the peer waits for that session
+	// instead of reporting the link gone. Older hosts ignore it.
+	frameSuperseded byte = 10
 )
 
 // ErrReset reports an abortively reset peer stream (for example after trust revocation).
@@ -295,6 +300,7 @@ type Host struct {
 	ctrlMu      sync.Mutex
 	ctrlClosed  bool
 	ctrlPeers   map[PeerID]*ctrlSession
+	ctrlChanged chan struct{} // closed and replaced whenever ctrlPeers gains a session
 	ctrlDialing map[PeerID]*ctrlDialAttempt
 	peerHints   map[PeerID]string // peer ID -> last probed local host:port hint
 
@@ -379,6 +385,9 @@ type ctrlSession struct {
 
 	closed    chan struct{}
 	closeOnce sync.Once
+	// superseded is set when the peer announced that a newer control
+	// session replaces this one.
+	superseded atomic.Bool
 }
 
 func (s *ctrlSession) nextSeq() uint64 { return s.seq.Add(1) }
@@ -614,6 +623,7 @@ func New(ctx context.Context, cfg Config) (*Host, error) {
 		allowLoopback:     allowLoopback,
 		admittedLANIPs:    map[netip.Addr]struct{}{},
 		ctrlPeers:         map[PeerID]*ctrlSession{},
+		ctrlChanged:       make(chan struct{}),
 		ctrlDialing:       map[PeerID]*ctrlDialAttempt{},
 		peerHints:         map[PeerID]string{},
 		inbound:           map[PeerID]map[*Stream]struct{}{},
@@ -2292,12 +2302,43 @@ func (h *Host) linkTo(ctx context.Context, id string, addrs []string) (Peer, err
 	h.trust.begin(pid, sess)
 	p, err := h.trust.wait(ctx, pid, sess)
 	if errors.Is(err, errGone) {
-		if live := h.getControl(pid); live != nil && live != sess {
+		live := h.getControl(pid)
+		if sess.superseded.Load() {
+			// The peer replaced sess with a newer session it has already
+			// opened or accepted; it reaches this host's control
+			// listener or dialer shortly.
+			live = h.replacementControl(ctx, pid, sess)
+		}
+		if live != nil && live != sess {
 			h.trust.begin(pid, live)
 			return h.trust.wait(ctx, pid, live)
 		}
 	}
 	return p, err
+}
+
+// replacementControl waits, for at most trustTimeout, until p's control
+// session is one other than old.
+func (h *Host) replacementControl(ctx context.Context, p PeerID, old *ctrlSession) *ctrlSession {
+	timer := time.NewTimer(trustTimeout)
+	defer timer.Stop()
+	for {
+		h.ctrlMu.Lock()
+		cur, changed := h.ctrlPeers[p], h.ctrlChanged
+		h.ctrlMu.Unlock()
+		if cur != nil && cur != old {
+			return cur
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil
+		case <-h.done:
+			return nil
+		case <-timer.C:
+			return nil
+		}
+	}
 }
 
 // importPeerHints probes local host:port hints in addrs when "lan" is active
@@ -2433,7 +2474,17 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 			break
 		}
 		conn, err = h.dest.DialStream(dialCtx, addr)
-		if err == nil || !isRetryableNetDBLookupErr(err) || dialCtx.Err() != nil {
+		if err == nil || dialCtx.Err() != nil {
+			break
+		}
+		if isDisplacedPathErr(err) {
+			// The router replaced the transport session or route this dial
+			// was using before anything reached the peer, as when both
+			// routers dial each other at once. Dial again over the one that
+			// won, or take the control session the peer opened meanwhile.
+			continue
+		}
+		if !isRetryableNetDBLookupErr(err) {
 			break
 		}
 		timer := time.NewTimer(100 * time.Millisecond)
@@ -2466,6 +2517,12 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 	}
 	close(attempt.done)
 	h.ctrlMu.Unlock()
+}
+
+// isDisplacedPathErr reports a dial the router failed before delivery because
+// the session or prepared route under it went away.
+func isDisplacedPathErr(err error) bool {
+	return errors.Is(err, dataplane.RouterErrSessionUnavailable) || errors.Is(err, dataplane.RouterErrPreparedRouteMissing)
 }
 
 func isRetryableNetDBLookupErr(err error) bool {
@@ -2555,30 +2612,27 @@ func (h *Host) installControl(target PeerID, conn net.Conn, outbound bool) (*ctr
 			keepNew := (outbound && !preferInbound) || (!outbound && preferInbound)
 			if !keepNew {
 				h.ctrlMu.Unlock()
+				_ = conn.SetWriteDeadline(time.Now().Add(trustTimeout))
+				_ = writeFrame(conn, frameSuperseded, nil)
 				_ = conn.Close()
 				return old, nil
 			}
 		}
-		h.ctrlPeers[target] = sess
-		h.trust.bindSession(target, sess)
-		h.sessionWG.Add(1)
-		if !outbound && h.id > target {
-			if att := h.ctrlDialing[target]; att != nil {
-				cancelDial = att.cancel
-			}
+	}
+	h.ctrlPeers[target] = sess
+	close(h.ctrlChanged)
+	h.ctrlChanged = make(chan struct{})
+	h.trust.bindSession(target, sess)
+	h.sessionWG.Add(1)
+	if !outbound && h.id > target {
+		if att := h.ctrlDialing[target]; att != nil {
+			cancelDial = att.cancel
 		}
-		h.ctrlMu.Unlock()
+	}
+	h.ctrlMu.Unlock()
+	if old != nil {
+		_ = old.sendRaw(frameSuperseded, nil)
 		old.close()
-	} else {
-		h.ctrlPeers[target] = sess
-		h.trust.bindSession(target, sess)
-		h.sessionWG.Add(1)
-		if !outbound && h.id > target {
-			if att := h.ctrlDialing[target]; att != nil {
-				cancelDial = att.cancel
-			}
-		}
-		h.ctrlMu.Unlock()
 	}
 	if evicted != nil {
 		h.trust.forgetQuiet(evicted.remote, evicted)
@@ -2759,6 +2813,8 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 			default:
 			}
 		case framePong:
+		case frameSuperseded:
+			sess.superseded.Store(true)
 		}
 	}
 }

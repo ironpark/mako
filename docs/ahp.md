@@ -23,7 +23,7 @@ The endpoint is off by default.
 
 To rotate the token without restarting makod, atomically replace `ahp-token` with a new `0600` file (or use `ahp.RotateToken`); new WebSocket handshakes pick up the new token immediately.
 
-makod also serves the endpoint on `ahp.sock` in its run directory, without a token. The socket has mode `0600`, so only its owner can connect. Workspace sandboxes (`internal/sandbox`) deny access to `ahp.sock`, `ahp-token`, and loopback TCP connections to the AHP listen port. With `ahp.allow_remote`, they also deny TCP connections to that port on every host. The workspace sandbox runs only on macOS (Seatbelt).
+makod also serves the endpoint on `ahp.sock` in its run directory, without a token. The socket has mode `0600`, so only its owner can connect. Workspace sandboxes (`internal/sys/sandbox`) deny access to `ahp.sock`, `ahp-token`, and loopback TCP connections to the AHP listen port. With `ahp.allow_remote`, they also deny TCP connections to that port on every host. The workspace sandbox runs only on macOS (Seatbelt).
 
 | Key | What it does |
 |---|---|
@@ -50,7 +50,7 @@ Each running agent session in scope (`ahp.scope`) is mirrored as an AHP session.
 | Project folder | `workingDirectories` and `project` |
 | A user message and what follows it | A turn: the user message, then a markdown part for each reply text and a tool call for each call. |
 | The agent at work (`working`, `compacting`, `waiting`) | The turn stays active. When the agent stops, the turn completes after any trailing chat flush. |
-| A pending tool approval | A tool call `approval:<approval id>` that waits for confirmation. Window-only layout, template, and structured question approvals remain in Mako and are not exposed as generic allow/deny calls. |
+| A pending tool approval | A tool call `approval:<approval id>` that waits for confirmation. Window-only layout, meta prompt (`save_meta_prompt`), and structured question approvals remain in Mako and are not exposed as generic allow/deny calls. |
 | A pending secret request (`request_secret`) | A tool call `secret:<approval id>` that is already running and has nothing to confirm. Its message names the secret and says to give or decline it in the Mako app. The request's prompt, environment variable, session metadata, and key are not sent. The call completes when the request is answered in Mako (successfully only when the secret was given) or withdrawn. An AHP client cannot give a secret, and makod refuses its answer. |
 | The shared draft | The chat's `draft`, in both directions. |
 | The session's queue | The chat's queued messages, in the order of the session host's prompt queue (`HostState.queue`). Each has the ID `queued:<id>` (where `<id>` is the prompt's ID in the host queue) and carries `_meta["dev.ironpark.mako/queued"] = "<id>"` so the bridge can match a turn promoted from that queued item back to its host prompt. The `queued:` prefix is owned by the session; clients must not invent `queued:` IDs for new messages. The queue holds the prompts that every front-end of the session queued (AHP clients, Mako windows, and the phone) and is distinct from an OMP RPC session's native steering/follow-up queue (`omp_queue_count`). The message of a turn that waits in the queue is in the turn, not in the queued messages. |

@@ -257,12 +257,8 @@ func (d *Daemon) denyPeerBlockTarget(ctx context.Context, nodeID, block, scope s
 	if err := d.denyPeerSSHTarget(ctx, nodeID, ""); err != nil {
 		return err
 	}
-	trimmedBlock := strings.TrimSpace(block)
-	if rest, ok := strings.CutPrefix(trimmedBlock, "agent:"); ok {
-		sid, _, _ := strings.Cut(rest, "/")
-		if err := d.denyPeerSSHTarget(ctx, "", sid); err != nil {
-			return err
-		}
+	if d.hidesAgentBlock(ctx, agentBlockSession(block)) {
+		return errPeerSSHHostDenied
 	}
 	trimmedScope := strings.TrimSpace(scope)
 	if trimmedScope == "" {

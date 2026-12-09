@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -286,43 +287,34 @@ func TestParseOriginPatternsRequiresScheme(t *testing.T) {
 	}
 }
 
-func TestServeAuthOriginsHostRotationAndSocket(t *testing.T) {
+// startServe runs Serve on 127.0.0.1:0 with a bridge that has no daemon. It
+// returns the TCP address and a stop func that cancels Serve and returns its
+// result; stop also runs when the test ends.
+func startServe(t *testing.T, ep Endpoint) (addr string, stop func() error) {
+	t.Helper()
 	b, err := New(Options{Dial: func(context.Context) (*client.Client, error) { return nil, errors.New("no daemon") }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
-
-	// Use /tmp for short Unix socket path on macOS.
-	sockDir, err := os.MkdirTemp("", "ahp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	sockPath := filepath.Join(sockDir, "ahp.sock")
-	tokenPath := filepath.Join(t.TempDir(), "ahp-token")
-	tok1, err := Token(tokenPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { b.Close() })
 
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	addrCh := make(chan string, 1)
 	serveDone := make(chan error, 1)
-	go func() {
-		serveDone <- Serve(ctx, b, Endpoint{
-			Listen:    "127.0.0.1:0",
-			Socket:    sockPath,
-			TokenFile: tokenPath,
-			Origins:   []string{"https://trusted.example"},
-			MaxConns:  2,
-			ReadLimit: 4096,
-			OnListen:  func(addr string) { addrCh <- addr },
-		})
-	}()
+	ep.Listen = "127.0.0.1:0"
+	ep.OnListen = func(addr string) { addrCh <- addr }
+	go func() { serveDone <- Serve(ctx, b, ep) }()
+	stop = sync.OnceValue(func() error {
+		cancel()
+		select {
+		case err := <-serveDone:
+			return err
+		case <-time.After(5 * time.Second):
+			return errors.New("Serve did not shut down promptly")
+		}
+	})
+	t.Cleanup(func() { _ = stop() })
 
-	var addr string
 	select {
 	case addr = <-addrCh:
 	case err := <-serveDone:
@@ -330,6 +322,21 @@ func TestServeAuthOriginsHostRotationAndSocket(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for Serve to listen")
 	}
+	return addr, stop
+}
+
+func TestServeAuthOriginsHostAndRotation(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "ahp-token")
+	tok1, err := Token(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	addr, _ := startServe(t, Endpoint{
+		TokenFile: tokenPath,
+		Origins:   []string{"https://trusted.example"},
+		ReadLimit: 4096,
+	})
 
 	wsURL := "ws://" + addr + Path
 
@@ -426,9 +433,38 @@ func TestServeAuthOriginsHostRotationAndSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rotated token failed: %v", err)
 	}
+	_ = c1.Close(websocket.StatusNormalClosure, "")
+}
+
+// The unix socket needs no token and shares the MaxConns budget with TCP.
+// A connection the client closed keeps its slot until the server's handler
+// returns, so the test holds every connection it counts open.
+func TestServeSocketAndMaxConns(t *testing.T) {
+	// Use /tmp for short Unix socket path on macOS.
+	sockDir, err := os.MkdirTemp("", "ahp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "ahp.sock")
+	tok := strings.Repeat("b", 64)
+	ctx := t.Context()
+	addr, stop := startServe(t, Endpoint{
+		Socket:    sockPath,
+		Token:     tok,
+		MaxConns:  2,
+		ReadLimit: 4096,
+	})
+	wsURL := "ws://" + addr + Path
+
+	c1, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}},
+	})
+	if err != nil {
+		t.Fatalf("token dial failed: %v", err)
+	}
 	defer c1.CloseNow()
 
-	// 6. Unix socket (ahp.sock) connects without a token and respects MaxConns=2.
 	unixHTTP := &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
@@ -444,22 +480,16 @@ func TestServeAuthOriginsHostRotationAndSocket(t *testing.T) {
 	defer c2.CloseNow()
 
 	// 3rd concurrent connection exceeds MaxConns=2 -> 503.
-	_, resp, err = websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok2}},
+	_, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}},
 	})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("MaxConns exceeded: err=%v resp=%v, want 503", err, resp)
 	}
 
-	// 7. Cancelling ctx cancels BaseContext, closing active connections cleanly.
-	cancel()
-	select {
-	case err := <-serveDone:
-		if err != nil {
-			t.Fatalf("Serve error on shutdown: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Serve did not shut down promptly")
+	// Cancelling ctx cancels BaseContext, closing active connections cleanly.
+	if err := stop(); err != nil {
+		t.Fatalf("Serve on shutdown: %v", err)
 	}
 }
 

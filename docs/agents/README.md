@@ -69,9 +69,9 @@ Mako의 에이전트 추상화는 `internal/agent/agent.go`에 정의되어 있�
   - `Isolate()`: 로그 작성 프로세스를 세션 프로세스 트리 안에 묶어 두는 플래그(예: Codex의 `--no-daemon`)를 반환합니다.
 - **`agent.Flags`**: 대부분의 CLI 드라이버는 `agent.Flags` 테이블을 임베드해 `Launcher`, `Prompter`, `DirTaker`, `ModelFlag`, `EffortFlag`를 선언적으로 구현합니다.
 - **`ModelEffortNormalizer`**: `agy`처럼 모델 ID 자체에 effort 접미사가 포함될 수 있는 경우(`gemini-4-neon-high` + `--effort high`), CLI 충돌을 막기 위해 실행 전 `(model, effort)` 쌍을 정규화합니다.
-- **`OneShot`**: 프롬프트 템플릿의 `mako.ask`나 단발성 비대화형 호출을 위해 `PrepareOneShot(l, req, workDir, tempDir)`로 명령어·`Stdin`·출력 파서·정리 함수를 준비합니다.
+- **`OneShot`**: 메타 프롬프트의 `mako.ask`나 단발성 비대화형 호출을 위해 `PrepareOneShot(l, req, workDir, tempDir)`로 명령어·`Stdin`·출력 파서·정리 함수를 준비합니다.
 
-### 3.2 훅·승인·상태줄 (`internal/agent/hooks.go`, `internal/daemon/hook.go`)
+### 3.2 훅·승인·상태줄 (`internal/agent/hooks.go`, `internal/app/daemon/hook.go`)
 
 Mako 바이너리 자체는 멀티콜(multicall) 진입점 `daemon.HookMain()`을 제공하여 에이전트가 외부 셸 명령으로 Mako 바이너리를 직접 호출할 수 있습니다.
 
@@ -92,7 +92,7 @@ Mako 바이너리 자체는 멀티콜(multicall) 진입점 `daemon.HookMain()`�
 - **`PermissionRequest` 승인 생명주기**: `runHook`은 `PermissionRequest` 이벤트 시 데몬 응답을 무제한 대기(에이전트 타임아웃 `ApprovalTimeout = 24h`에 위임)하며, 사용자가 터미널에서 직접 응답해 훅 프로세스가 종료되면 `serveHook`이 소켓 EOF를 감지해 GUI 승인 카드를 즉시 철회합니다.
 - **`StatusLine` & `StatusLineEvents`**: 상태줄 페이로드에서 토큰/컨텍스트 윈도우/레이트리밋(`Status`)을 수집하며, `StatusLineEvents`를 구현한 드라이버(`agy`)는 훅이 발생하지 않는 도구 승인 대기(`tool_confirmation_pending`)나 작업 상태도 함께 반영합니다.
 
-### 3.3 실시간 응답 스트리밍 3가지 경로 (`internal/daemon/live.go`, `live_screen.go`, `codex_appserver.go`)
+### 3.3 실시간 응답 스트리밍 3가지 경로 (`internal/app/daemon/live.go`, `live_screen.go`, `codex_appserver.go`)
 
 Mako의 `liveHub`는 클라이언트의 `WatchChat` 스트림에 아직 디스크 로그에 기록되지 않은 진행 중 블록(`text`, `thinking`, `tool`, `input`)을 100ms(`liveTick`) 주기로 전달합니다. 에이전트 특성에 따라 3가지 공급 경로를 사용합니다.
 
@@ -119,9 +119,9 @@ flowchart LR
 2. **App-Server WebSocket 푸시 (Codex)**: 데몬이 관리하는 `codex app-server`의 JSON-RPC 알림(`turn/started`, `item/started`, `item/agentMessage/delta`, `item/reasoning/*Delta`, `turn/completed`)을 `codexBridge`가 직접 `liveHub.take`로 전달합니다.
 3. **PTY 화면 추출 (`agent.ScreenLive*` — Antigravity)**: `WatchChat` 구독자가 있을 때만 `screenLivePoller`가 PTY 출력이나 로그 크기가 변한 틱에 한해 언래핑된 화면에서 응답 텍스트(`ExtractLive`), 직전 턴 기준선(`ExtractBaseline`), 스피너 라벨(`ExtractStatus`), 백그라운드 Swarm/Agent 활동 행(`ExtractActivity`)을 추출합니다.
 
-### 3.4 멀티에이전트 메시징 및 도구 전달 계층 (`internal/daemon/agent_delivery.go`, `agent_cli.go`, `mcp.go`)
+### 3.4 멀티에이전트 메시징 및 도구 전달 계층 (`internal/app/daemon/agent_delivery.go`, `agent_cli.go`, `mcp.go`)
 
-모든 에이전트 세션에는 다음 표준 환경변수가 주입됩니다(`internal/daemon/saved_sessions.go`):
+모든 에이전트 세션에는 다음 표준 환경변수가 주입됩니다(`internal/app/daemon/saved_sessions.go`):
 - `AGENT_MAKO_SESSION`: 현재 Mako 세션 ID
 - `AGENT_MAKO_PROJECT`: 정규화된 프로젝트 경로
 - `AGENT_MAKO_MODE`: `main` 또는 `subagent`
@@ -153,10 +153,10 @@ flowchart LR
 
 ### 3.6 격리 홈 & 내장 스킬 자동 동기화
 
-- **격리 홈 (`internal/agentspec/isolate.go`)**: 전역 `isolate_home` 옵션이 켜지면 각 에이전트의 설정·대화 데이터를 `$MAKO_HOME/home/<agent>`(기본 `~/.mako/home/<agent>`)로 분리합니다.
+- **격리 홈 (`internal/agent/agentspec/isolate.go`)**: 전역 `isolate_home` 옵션이 켜지면 각 에이전트의 설정·대화 데이터를 `$MAKO_HOME/home/<agent>`(기본 `~/.mako/home/<agent>`)로 분리합니다.
   - `Place().RootEnv`가 있는 에이전트(`claude`=`CLAUDE_CONFIG_DIR`, `codex`=`CODEX_HOME`, `pi`/`omp`=`PI_CODING_AGENT_DIR`, `omo`=`OMO_CODING_AGENT_DIR`, `opencode`=`XDG_DATA_HOME`)는 해당 환경변수만 격리 디렉터리로 지정합니다.
   - 전용 루트 환경변수가 없는 `agy`(Unix)는 `HOME` 자체를 격리 디렉터리로 바꾸되 `.gemini`와 `.mako`를 제외한 실제 홈의 모든 최상위 항목을 심볼릭 링크해 `git`/`ssh`/클라우드 CLI가 정상 동작하게 유지합니다.
-- **내장 스킬 자동 동기화 (`internal/skills/skills.go`)**: 데몬 시작, 격리 홈 초기화, 세션 시작 시 `mako-template`과 `mako-plugin` 스킬을 각 에이전트의 스킬 디렉터리에 원자적으로 설치/갱신합니다. 파일 내 `<!-- mako-managed-skill -->` 마커가 없는 사용자 수정 파일은 절대 덮어쓰지 않습니다.
+- **내장 스킬 자동 동기화 (`internal/agent/skills/skills.go`)**: 데몬 시작, 격리 홈 초기화, 세션 시작 시 통합 `mako` 스킬(`internal/agent/skills/builtin/mako`: CLI, 메타 프롬프트, 플러그인)을 각 에이전트의 스킬 디렉터리에 원자적으로 설치/갱신하고, 이전의 관리형 `mako-template`·`mako-plugin` 사본은 정리합니다. 파일 내 `<!-- mako-managed-skill -->` 마커가 없는 사용자 수정 파일은 절대 덮어쓰지 않습니다.
 
 ---
 
@@ -198,4 +198,4 @@ sequenceDiagram
 2. `internal/agent.Flags`를 임베드해 `Launcher`/`Prompter`/`DirTaker`/`ModelFlag`를 구성하고, `Logs` + `Tools`를 구현해 Chat UI와 토큰 집계를 활성화합니다.
 3. 라이프사이클 훅(`Hooks`) 및 MCP 서버 주입(`Servers`)을 구현합니다. 훅 페이로드가 Claude Code 형식과 같으면 `agent.CommonHooks`를 임베드할 수 있습니다.
 4. `internal/agent/registry/registry.go`의 `all` 슬라이스에 드라이버를 등록합니다.
-5. 필요 시 격리 홈(`internal/agentspec/isolate.go`) 및 내장 스킬 경로(`internal/skills/skills.go`)를 추가하고 단위 테스트를 작성합니다.
+5. 필요 시 격리 홈(`internal/agent/agentspec/isolate.go`) 및 내장 스킬 경로(`internal/agent/skills/skills.go`)를 추가하고 단위 테스트를 작성합니다.

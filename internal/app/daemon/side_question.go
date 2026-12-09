@@ -20,7 +20,6 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
-	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 	"google.golang.org/protobuf/proto"
@@ -762,7 +761,7 @@ func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, 
 		parentSandbox = cfgBox
 	}
 	if parentSandbox != "" {
-		if err := sandbox.Supported(); err != nil {
+		if err := d.workspaceSandbox().Supported(); err != nil {
 			return "", fmt.Errorf("sandboxed session %q cannot run unsandboxed side question fallback: %w", sessionID, err)
 		}
 	}

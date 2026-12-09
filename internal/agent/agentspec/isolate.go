@@ -256,13 +256,15 @@ func ApplyIsolatedHome(name string, l *Launch) error {
 	return nil
 }
 
-// IsolatedHomeEnvForAgent returns the environment overrides for agent name when
-// global isolate is enabled (without clobbering explicit overrides in a.Env).
+// IsolatedHomeEnvForAgent returns the environment overrides agent name is
+// launched with, without a profile: its configured env, expanded as a launch
+// expands it, and its isolated home when global isolate is enabled (without
+// clobbering explicit overrides in a.Env).
 func IsolatedHomeEnvForAgent(name string, isolate bool, agents map[string]Agent) map[string]string {
 	a, ok := Lookup(name, agents)
 	var out map[string]string
 	if ok {
-		out = maps.Clone(a.Env)
+		out = expandEnv(a.Env)
 	}
 	if !isolate {
 		return out
@@ -276,6 +278,17 @@ func IsolatedHomeEnvForAgent(name string, isolate bool, agents map[string]Agent)
 	}
 	maps.Copy(out, iso)
 	return out
+}
+
+// CatalogRequestForAgent is the model catalog query for agent name as
+// configured: its own program, not whichever one of that name PATH finds,
+// and the home env IsolatedHomeEnvForAgent gives it.
+func CatalogRequestForAgent(name string, isolate bool, agents map[string]Agent, refresh bool) agent.CatalogRequest {
+	req := agent.CatalogRequest{Env: IsolatedHomeEnvForAgent(name, isolate, agents), Refresh: refresh}
+	if a, ok := Lookup(name, agents); ok && len(a.Command) > 0 {
+		req.Program = a.Command[0]
+	}
+	return req
 }
 
 // SandboxHomeBase returns the base directory of the agent homes sandboxed
