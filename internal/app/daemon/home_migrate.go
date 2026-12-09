@@ -52,10 +52,22 @@ type homeMigrateStore struct {
 	liveOld map[*session.Session]string
 }
 
+// RunningCount counts the sessions of agent running, and those of it a
+// start is under way of: a start resumes its conversation from where it
+// read it, in the home it read it in, and saves where it is
+// (startFields), so its home is not to move under it.
 func (s *homeMigrateStore) RunningCount(agent string) int {
 	n := 0
 	for _, info := range s.d.sessions.list() {
 		if info.GetAgent() == agent && info.GetState() == protocol.StateRunning {
+			n++
+		}
+	}
+	for id := range s.d.starting {
+		if l, live := s.d.sessions.get(id); live && l.Info().GetState() == protocol.StateRunning {
+			continue // counted
+		}
+		if s.d.saved[id].Info.GetAgent() == agent {
 			n++
 		}
 	}

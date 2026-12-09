@@ -204,6 +204,10 @@ type acpBridge struct {
 	box            *sandbox.Spec
 	conversationID string
 	transcriptPath string
+	// startTitle is the title the agent gave its session as the session's
+	// start was under way (setAgentAutoTitle). Guarded by the daemon's
+	// sessionMu.
+	startTitle string
 
 	protoVersion string // "v1" or "v2"
 	agent        *router.Agent

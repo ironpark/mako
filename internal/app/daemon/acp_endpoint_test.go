@@ -533,7 +533,7 @@ func TestSandboxedSessionReachesNoOtherNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	sandboxSession(d, parent.ID())
-	h := &daemonMetaPromptHost{d: d, sessionID: parent.ID(), remoteNode: "elsewhere", defProject: project}
+	h := &daemonMetaPromptHost{d: d, sessionID: parent.ID(), gen: d.sessionGenOf(parent.ID()), remoteNode: "elsewhere", defProject: project}
 	if _, err := h.Ask(t.Context(), metaprompt.AskRequest{Agent: "lead", Prompt: "p"}); !errors.Is(err, errSandboxRemote) {
 		t.Errorf("meta prompt ask on another node: %v, want errSandboxRemote", err)
 	}

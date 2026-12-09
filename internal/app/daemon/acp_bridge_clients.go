@@ -280,9 +280,7 @@ func (c *acpV1Client) SessionUpdate(_ context.Context, params *acp1.SessionNotif
 	case acp1.SessionUpdateConfigOptionUpdate:
 		b.applyV1ConfigOptions(u.ConfigOptions)
 	case acp1.SessionUpdateSessionInfoUpdate:
-		if title := strings.TrimSpace(u.GetTitle()); title != "" {
-			b.d.setSessionAutoTitle(b.sessionID, title)
-		}
+		b.d.setAgentAutoTitle(b, u.GetTitle())
 	case acp1.SessionUpdateUsageUpdate:
 		costUSD := 0.0
 		if c := u.GetCost(); c != nil && strings.EqualFold(c.Currency, "USD") {
@@ -521,9 +519,7 @@ func (c *acpV2Client) SessionUpdate(_ context.Context, params *acp2.UpdateSessio
 	case acp2.SessionUpdateConfigOptionUpdate:
 		b.applyV2ConfigOptions(u.ConfigOptions)
 	case acp2.SessionUpdateSessionInfoUpdate:
-		if title := strings.TrimSpace(u.GetTitle()); title != "" {
-			b.d.setSessionAutoTitle(b.sessionID, title)
-		}
+		b.d.setAgentAutoTitle(b, u.GetTitle())
 	case acp2.SessionUpdateUsageUpdate:
 		costUSD := 0.0
 		if cost := u.GetCost(); cost != nil && strings.EqualFold(cost.Currency, "USD") {
@@ -928,9 +924,14 @@ func (d *Daemon) startACPSession(
 	}
 	s.SetConversation(conversationID, transcriptPath)
 	if existed {
-		s.SetName(previous.Info.GetName())
-		s.SetAutoTitle(previous.Info.GetAutoTitle())
-		s.SetTitle(previous.Info.GetTitle())
+		// Listed by them as it starts, registered: the names saved, which
+		// the user's renames meanwhile change of it too.
+		d.sessionMu.Lock()
+		names := d.saved[id].Info
+		d.sessionMu.Unlock()
+		s.SetName(names.GetName())
+		s.SetAutoTitle(names.GetAutoTitle())
+		s.SetTitle(names.GetTitle())
 	}
 
 	entry := previous
@@ -1008,16 +1009,13 @@ func (d *Daemon) startACPSession(
 		_ = bridge.Close()
 		return nil, fmt.Errorf("session %q changed while it was starting", id)
 	}
-	if existed {
-		if prevName := curPrev.Info.GetName(); prevName != "" {
-			s.SetName(prevName)
-		}
-		if prevAuto := curPrev.Info.GetAutoTitle(); prevAuto != "" && s.AutoTitle() == "" {
-			s.SetAutoTitle(prevAuto)
-		}
-		if prevTitle := curPrev.Info.GetTitle(); prevTitle != "" && s.Info().GetTitle() == "" {
-			s.SetTitle(prevTitle)
-		}
+	// The session's names are as they are saved now, whatever the start
+	// read (a name cleared, a newer title), but for a title its agent gave
+	// it as it started, which the start alone kept (setAgentAutoTitle).
+	s.SetName(curPrev.Info.GetName())
+	s.SetAutoTitle(cmp.Or(bridge.startTitle, curPrev.Info.GetAutoTitle()))
+	if prevTitle := curPrev.Info.GetTitle(); prevTitle != "" && s.Info().GetTitle() == "" {
+		s.SetTitle(prevTitle)
 	}
 	// The entry as the start left it, with what changed while it ran: a
 	// name given, a core's run journaled.

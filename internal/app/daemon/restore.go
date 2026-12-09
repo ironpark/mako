@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/resume"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -180,21 +181,23 @@ func (d *Daemon) captureSessionsForShutdown() {
 	if killMode {
 		return
 	}
-
 	cfg := d.followed().restore
-	live := d.sessions.all()
-	if len(live) == 0 {
-		return
-	}
-	type snapshot struct {
-		id       string
-		project  string
-		isShell  bool
-		restored bool
-		hint     *resume.Hint
-	}
-	snaps := make([]snapshot, 0, len(live))
-	for _, s := range live {
+	d.applyShutdownCapture(cfg, d.collectShutdownCapture(cfg))
+}
+
+// A shutdownCapture is what a shutdown found of a session running: the
+// generation of it it found (its session registered), and its hint.
+type shutdownCapture struct {
+	s        *session.Session
+	isShell  bool
+	restored bool
+	hint     *resume.Hint
+}
+
+// collectShutdownCapture finds the sessions running, and their hints.
+func (d *Daemon) collectShutdownCapture(cfg config.Restore) []shutdownCapture {
+	var caps []shutdownCapture
+	for _, s := range d.sessions.all() {
 		info := s.Info()
 		if info.GetState() != protocol.StateRunning {
 			continue
@@ -216,45 +219,52 @@ func (d *Daemon) captureSessionsForShutdown() {
 				}
 			}
 		}
-		snaps = append(snaps, snapshot{
-			id:       s.ID(),
-			project:  info.GetProject(),
-			isShell:  isShell,
-			restored: s.Restored(),
-			hint:     hint,
-		})
+		caps = append(caps, shutdownCapture{s: s, isShell: isShell, restored: s.Restored(), hint: hint})
 	}
-	if len(snaps) == 0 {
+	return caps
+}
+
+// applyShutdownCapture saves the sessions caps found running as running,
+// to restore, each only while the generation of it found is the session's
+// still, and its own: still registered (not stopped deliberately since,
+// which unregisters it as it saves it stopped, nor undone, nor replaced),
+// and committed (no start of it under way, whose run is not the session's
+// until it commits, nor, should it fail, ever).
+func (d *Daemon) applyShutdownCapture(cfg config.Restore, caps []shutdownCapture) {
+	if len(caps) == 0 {
 		return
 	}
-
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
 	if d.shuttingDown {
 		return
 	}
 	changed := false
-	for _, snap := range snaps {
-		cur, ok := d.saved[snap.id]
-		if !ok {
+	for _, c := range caps {
+		id := c.s.ID()
+		if registered, _ := d.sessions.get(id); registered != c.s {
+			continue
+		}
+		cur, ok := d.saved[id]
+		if !ok || cur.StartID != "" {
 			continue
 		}
 		if !cur.WasRunning {
 			cur.WasRunning = true
 			changed = true
 		}
-		if cfg.Enabled && snap.isShell {
-			if snap.hint != nil {
-				if !cur.ResumeHint.Equal(snap.hint) {
-					cur.ResumeHint = snap.hint.Clone()
+		if cfg.Enabled && c.isShell {
+			if c.hint != nil {
+				if !cur.ResumeHint.Equal(c.hint) {
+					cur.ResumeHint = c.hint.Clone()
 					changed = true
 				}
-			} else if !snap.restored && cur.ResumeHint != nil {
+			} else if !c.restored && cur.ResumeHint != nil {
 				cur.ResumeHint = nil
 				changed = true
 			}
 		}
-		d.saved[snap.id] = cur
+		d.saved[id] = cur
 	}
 	if changed {
 		d.journalSessionsLocked()

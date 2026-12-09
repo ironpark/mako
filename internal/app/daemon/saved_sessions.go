@@ -2257,26 +2257,27 @@ func (d *Daemon) storeSessionLocked(id string, entry savedSession) error {
 // the saved sessions, from the moment it can call back. It is saved as
 // starting, and as this start's (StartID), which the start's commit, or
 // the returned func, finds it by whatever else changes meanwhile (a
-// rename, a core's run). The func, for a start that failed, undoes what
-// the start saved, if the entry is still this start's (undoStart). The
-// caller holds sessionMu, and the start's claim, which it releases only
-// once it has called the func, without sessionMu.
+// rename, a checkpoint, a core's run). Of a session saved, what is saved
+// is only the start's own fields (startFields), patched onto the entry as
+// it is; the func, for a start that failed, patches back what they were,
+// onto the entry as it is then, if it is still this start's, and leaves
+// every other field as its writers left it. Of a session not saved, the
+// entry is the start's alone, and the func deletes it. The caller holds
+// sessionMu, and the start's claim, which it releases only once it has
+// called the func, without sessionMu.
 func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish func()) {
 	if d.saved == nil {
 		d.saved = make(map[string]savedSession)
 	}
 	base, existed := d.saved[id]
-	if existed {
-		// The user's fields are theirs, as they are now, not as the start
-		// read them (start_undo.go).
-		info := proto.CloneOf(entry.Info)
-		if info == nil {
-			info = &protocol.SessionInfo{}
-		}
-		userOwned(info, base.Info)
-		entry.Info = info
-	}
 	entry.Intent, entry.StartID = "starting", newSessionID()
+	var undo startFields
+	if existed {
+		undo = startFieldsOf(base)
+		next := startFieldsOf(*entry)
+		next.restore = undo.restore
+		*entry = next.onto(base)
+	}
 	d.journalSessionLocked(id, *entry)
 	start := entry.StartID
 	return func() {
@@ -2287,7 +2288,7 @@ func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish f
 			return
 		}
 		if existed {
-			d.saved[id] = undoStart(base, cur)
+			d.saved[id] = undo.onto(cur)
 		} else {
 			delete(d.saved, id)
 		}

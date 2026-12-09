@@ -439,26 +439,56 @@ func (d *Daemon) setSessionAutoTitle(id, title string) {
 		return
 	}
 	d.sessionMu.Lock()
+	changed := d.setSessionAutoTitleLocked(id, title)
+	d.sessionMu.Unlock()
+	if changed {
+		d.changes.fire(true, false)
+		d.pokeStatus()
+	}
+}
+
+// setSessionAutoTitleLocked is setSessionAutoTitle for a caller holding
+// sessionMu, which fires no change: it reports whether there was one.
+func (d *Daemon) setSessionAutoTitleLocked(id, title string) bool {
 	entry, ok := d.saved[id]
 	s, live := d.sessions.get(id)
-	if !ok && !live {
-		d.sessionMu.Unlock()
-		return
-	}
-	liveChanged := false
+	changed := false
 	if live && s.AutoTitle() != title {
 		s.SetAutoTitle(title)
-		liveChanged = true
+		changed = true
 	}
-	savedChanged := false
 	if ok && entry.Info.GetAutoTitle() != title {
 		entry.Info = proto.CloneOf(entry.Info)
 		entry.Info.AutoTitle = title
 		d.journalSessionLocked(id, entry)
-		savedChanged = true
+		changed = true
+	}
+	return changed
+}
+
+// setAgentAutoTitle is setSessionAutoTitle of a title b's agent gave its
+// session. Given as the session's start is under way, the title is the
+// start's alone, as what it saves is (startFields): its live session's,
+// kept for its commit to save (acpBridge.startTitle), and gone with a
+// start that fails, which leaves the session as it was, titled as it was.
+func (d *Daemon) setAgentAutoTitle(b *acpBridge, title string) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return
+	}
+	d.sessionMu.Lock()
+	var changed bool
+	if d.saved[b.sessionID].StartID == "" {
+		changed = d.setSessionAutoTitleLocked(b.sessionID, title)
+	} else {
+		b.startTitle = title
+		if s := b.session(); s != nil && s.AutoTitle() != title {
+			s.SetAutoTitle(title)
+			changed = true
+		}
 	}
 	d.sessionMu.Unlock()
-	if liveChanged || savedChanged {
+	if changed {
 		d.changes.fire(true, false)
 		d.pokeStatus()
 	}

@@ -87,6 +87,11 @@ type hostHub struct {
 	n      uint64 // the events numbered this run
 	hosts  map[string]*sessionHost
 	drafts map[string]*protocol.HostDraft
+	// wrote numbers each session's last write of its draft, from writes,
+	// the drafts' writes this run: one that undoes a write of its own
+	// (unseedSessionDraft) knows by it that none has been made since.
+	wrote  map[string]uint64
+	writes uint64
 	// closed are the sessions closed for good, which no host is started
 	// for again; stopped, once the daemon stops, none is.
 	closed  map[string]bool
@@ -135,6 +140,7 @@ func (hub *hostHub) load(dir string, keep func(id string) bool) error {
 	hub.epoch = (f.Epoch + 1) << 32
 	hub.n = 0
 	hub.drafts = drafts
+	hub.wrote = nil
 	return hub.saveLocked()
 }
 
@@ -157,55 +163,68 @@ func (hub *hostHub) saveLocked() error {
 // setDraft keeps the draft of h's session, saved soon: while h is its
 // session's host, so that a host stopped as its session closes, whose
 // last action is still under way, does not bring the draft back.
-func (hub *hostHub) setDraft(h *sessionHost, dr *protocol.HostDraft, log func(error)) {
+// It returns the write's number (hostHub.wrote), 0 for none.
+func (hub *hostHub) setDraft(h *sessionHost, dr *protocol.HostDraft, log func(error)) uint64 {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	if hub.hosts[h.id] != h {
-		return
+		return 0
 	}
-	if hub.drafts == nil {
-		hub.drafts = map[string]*protocol.HostDraft{}
-	}
-	if dr.GetText() == "" {
-		delete(hub.drafts, h.id)
-	} else {
-		hub.drafts[h.id] = dr
-	}
+	write := hub.putDraftLocked(h.id, dr)
 	hub.saveSoonLocked(log)
+	return write
+}
+
+// putDraftLocked keeps dr as session id's draft (none, for an empty one),
+// and returns the number of the write.
+func (hub *hostHub) putDraftLocked(id string, dr *protocol.HostDraft) uint64 {
+	if dr.GetText() == "" {
+		delete(hub.drafts, id)
+	} else {
+		if hub.drafts == nil {
+			hub.drafts = map[string]*protocol.HostDraft{}
+		}
+		hub.drafts[id] = dr
+	}
+	if hub.wrote == nil {
+		hub.wrote = map[string]uint64{}
+	}
+	hub.writes++
+	hub.wrote[id] = hub.writes
+	return hub.writes
 }
 
 // seedSessionDraft pre-populates the shared composer draft of sessionID (for
 // example on a newly branched session) so every Desktop and Android client
 // subscribing to sessionID receives text ready to edit and send. It never
-// overwrites a draft that a user or subscriber has already written.
-func (d *Daemon) seedSessionDraft(sessionID, text string) {
+// overwrites a draft that a user or subscriber has already written. It
+// returns the number of the drafts' write it made (hostHub.wrote), 0 for
+// none, by which unseedSessionDraft takes it back.
+func (d *Daemon) seedSessionDraft(sessionID, text string) (write uint64) {
 	if sessionID == "" || strings.TrimSpace(text) == "" {
-		return
+		return 0
 	}
 	text = seedDraftText(text)
 	hub := &d.hosts
 	hub.mu.Lock()
 	if hub.stopped || hub.closed[sessionID] {
 		hub.mu.Unlock()
-		return
+		return 0
 	}
 	h := hub.hosts[sessionID]
 	if h == nil {
-		if hub.drafts == nil {
-			hub.drafts = map[string]*protocol.HostDraft{}
-		}
 		if hub.drafts[sessionID].GetText() == "" {
-			hub.drafts[sessionID] = &protocol.HostDraft{
+			write = hub.putDraftLocked(sessionID, &protocol.HostDraft{
 				Text: text,
 				At:   timestamppb.Now(),
-			}
+			})
 			hub.saveSoonLocked(func(err error) { d.log.Warn("session host: drafts not saved", "err", err) })
 		}
 		hub.mu.Unlock()
-		return
+		return write
 	}
 	hub.mu.Unlock()
-	h.seedInitialDraft(&protocol.HostOrigin{ClientId: "branch"}, text)
+	return h.seedInitialDraft(&protocol.HostOrigin{ClientId: "branch"}, text)
 }
 
 // seedDraftText is text as seedSessionDraft seeds it: cut to a draft's
@@ -222,24 +241,24 @@ func seedDraftText(text string) string {
 }
 
 // unseedSessionDraft takes back the draft seedSessionDraft seeded sessionID
-// with, text (for example when a branched session fails to launch): from
-// the drafts kept, and from the session's host, should a front-end hold
-// one, but for a draft written since.
-func (d *Daemon) unseedSessionDraft(sessionID, text string) {
-	if sessionID == "" || strings.TrimSpace(text) == "" {
+// with, its write (for example when a branched session fails to launch):
+// from the drafts kept, and from the session's host, should a front-end
+// hold one, if it is still the draft that write made. Any write since,
+// whatever its text, is kept.
+func (d *Daemon) unseedSessionDraft(sessionID string, write uint64) {
+	if sessionID == "" || write == 0 {
 		return
 	}
-	text = seedDraftText(text)
 	hub := &d.hosts
 	hub.mu.Lock()
-	if hub.drafts[sessionID].GetText() == text {
-		delete(hub.drafts, sessionID)
+	if hub.wrote[sessionID] == write {
+		hub.putDraftLocked(sessionID, nil)
 		hub.saveSoonLocked(func(err error) { d.log.Warn("session host: drafts not saved", "err", err) })
 	}
 	h := hub.hosts[sessionID]
 	hub.mu.Unlock()
 	if h != nil {
-		h.unseedDraft(text)
+		h.unseedDraft(write)
 	}
 }
 
@@ -348,14 +367,15 @@ func (d *Daemon) newHostLocked(s *session.Session) *sessionHost {
 	alive, stop := context.WithCancel(base)
 	h := &sessionHost{
 		d: d, id: s.ID(), s: s, alive: alive, stop: stop,
-		state:    &protocol.HostState{Seq: hub.epoch | hub.n, Draft: hub.drafts[s.ID()], Queue: &protocol.HostQueue{}, Clients: &protocol.HostClients{}},
-		floor:    hub.epoch | hub.n,
-		subs:     map[*hostSub]struct{}{},
-		clients:  map[string]*hostClient{},
-		known:    map[string]*hostKnown{},
-		returned: map[string][]chan struct{}{},
-		ready:    make(chan struct{}),
-		stopped:  make(chan struct{}),
+		state:      &protocol.HostState{Seq: hub.epoch | hub.n, Draft: hub.drafts[s.ID()], Queue: &protocol.HostQueue{}, Clients: &protocol.HostClients{}},
+		floor:      hub.epoch | hub.n,
+		draftWrite: hub.wrote[s.ID()],
+		subs:       map[*hostSub]struct{}{},
+		clients:    map[string]*hostClient{},
+		known:      map[string]*hostKnown{},
+		returned:   map[string][]chan struct{}{},
+		ready:      make(chan struct{}),
+		stopped:    make(chan struct{}),
 	}
 	hub.hosts[s.ID()] = h
 	return h
@@ -391,6 +411,7 @@ func (d *Daemon) forgetHost(id string) {
 		hub.closed = map[string]bool{}
 	}
 	hub.closed[id] = true
+	delete(hub.wrote, id)
 	if _, ok := hub.drafts[id]; ok {
 		delete(hub.drafts, id)
 		hub.saveSoonLocked(func(err error) { d.log.Warn("session host: drafts not saved", "err", err) })
@@ -453,7 +474,8 @@ type sessionHost struct {
 	ready       chan struct{} // closed once the host has its state
 	stopped     chan struct{} // closed when it stops
 	shut        bool
-	draftEdited bool // true once any draft mutation has been emitted on this host
+	draftEdited bool   // true once any draft mutation has been emitted on this host
+	draftWrite  uint64 // the drafts' write (hostHub.wrote) the host's draft is
 }
 
 type hostSub struct {
@@ -1288,25 +1310,27 @@ func (h *sessionHost) setDraft(origin *protocol.HostOrigin, text string) (*proto
 }
 
 // seedInitialDraft sets the initial draft on a live host only if no draft is
-// present and no draft edit has ever been emitted on this host.
-func (h *sessionHost) seedInitialDraft(origin *protocol.HostOrigin, text string) {
+// present and no draft edit has ever been emitted on this host. It returns
+// the drafts' write it made, 0 for none.
+func (h *sessionHost) seedInitialDraft(origin *protocol.HostOrigin, text string) uint64 {
 	if len(text) > hostDraftMax {
-		return
+		return 0
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.shut || h.draftEdited || h.state.GetDraft().GetText() != "" {
-		return
+		return 0
 	}
 	h.draftLocked(origin, text)
+	return h.draftWrite
 }
 
-// unseedDraft empties the draft of h, if it is still the one seeded,
-// text.
-func (h *sessionHost) unseedDraft(text string) {
+// unseedDraft empties the draft of h, if it is still the one a write of
+// the drafts made.
+func (h *sessionHost) unseedDraft(write uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.shut || h.state.GetDraft().GetText() != text {
+	if h.shut || h.draftWrite != write {
 		return
 	}
 	h.draftLocked(&protocol.HostOrigin{ClientId: "branch"}, "")
@@ -1316,7 +1340,7 @@ func (h *sessionHost) draftLocked(origin *protocol.HostOrigin, text string) uint
 	dr := &protocol.HostDraft{Text: text, ClientId: origin.GetClientId(), At: timestamppb.Now()}
 	h.draftEdited = true
 	h.state.Draft = dr
-	h.d.hosts.setDraft(h, dr, func(err error) { h.d.log.Warn("session host: drafts not saved", "err", err) })
+	h.draftWrite = h.d.hosts.setDraft(h, dr, func(err error) { h.d.log.Warn("session host: drafts not saved", "err", err) })
 	return h.emitLocked(origin, &protocol.HostEvent{Body: &protocol.HostEvent_Draft{Draft: dr}})
 }
 

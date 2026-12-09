@@ -43,8 +43,12 @@ var (
 )
 
 type daemonMetaPromptHost struct {
-	d          *Daemon
-	sessionID  string
+	d         *Daemon
+	sessionID string
+	// gen is the generation of the session the host was made for, which
+	// its meta prompt runs for: what the session's saved entry says (its
+	// sandbox) is said of it only while it is the session's (actsFor).
+	gen        sessionGen
 	nodeID     string
 	remoteNode string
 	defAgent   string
@@ -98,6 +102,7 @@ func (d *Daemon) newMetaPromptHost(req *protocol.RunMetaPrompt, projectDir, repo
 	return &daemonMetaPromptHost{
 		d:          d,
 		sessionID:  sessionID,
+		gen:        d.sessionGenOf(sessionID),
 		nodeID:     nodeID,
 		remoteNode: remoteNode,
 		defAgent:   defAgent,
@@ -176,12 +181,24 @@ func (h *daemonMetaPromptHost) targetAgentInfos() []*protocol.AgentInfo {
 	return nil
 }
 
+// actsFor refuses a meta prompt whose session is no longer the generation
+// of it the host was made for (replaced, a start of it undone, stopped):
+// the agents it starts would be the session's children, in what the
+// session's saved entry says it runs in, which is no longer what the
+// meta prompt's caller ran in.
+func (h *daemonMetaPromptHost) actsFor() error {
+	if h.sessionID != "" && h.d.sessionGenOf(h.sessionID) != h.gen {
+		return fmt.Errorf("session %q is no longer the run this meta prompt was started for", h.sessionID)
+	}
+	return nil
+}
+
 func (h *daemonMetaPromptHost) Agents(ctx context.Context, agentName string, refresh bool) (metaprompt.AgentCatalog, error) {
 	// A catalog that asks its agent runs it (an ACP probe makes a session
 	// of it), here or on another node, outside the sandbox of a sandboxed
 	// caller: one is given the catalogs only as cached here, and none of
 	// another node's, which a request cannot keep from running its agents.
-	limit := h.d.catalogLimitFor(strings.TrimSpace(h.sessionID))
+	limit := h.d.catalogLimitAt(h.sessionID, h.gen)
 	mode := limit.mode(agent.CatalogModeOf(refresh))
 	infos := h.targetAgentInfos()
 	configured := h.d.agents()
@@ -300,6 +317,9 @@ func (h *daemonMetaPromptHost) checkMetaPromptProfileAllowed(agentName, profile 
 }
 
 func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRequest) (metaprompt.SpawnResult, error) {
+	if err := h.actsFor(); err != nil {
+		return metaprompt.SpawnResult{}, err
+	}
 	if err := h.d.denyPeerSSHTarget(ctx, h.nodeID, h.sessionID); err != nil {
 		return metaprompt.SpawnResult{}, err
 	}
@@ -373,6 +393,9 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 }
 
 func (h *daemonMetaPromptHost) Ask(ctx context.Context, req metaprompt.AskRequest) (metaprompt.AskResult, error) {
+	if err := h.actsFor(); err != nil {
+		return metaprompt.AskResult{}, err
+	}
 	if err := h.d.denyPeerSSHTarget(ctx, h.nodeID, h.sessionID); err != nil {
 		return metaprompt.AskResult{}, err
 	}

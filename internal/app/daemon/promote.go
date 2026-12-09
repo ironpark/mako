@@ -72,7 +72,11 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}
 	defer release()
 
-	d.sessionMu.Lock()
+	// A start under way is the session's one word on what it runs, and
+	// where: the promotion is of the session that start leaves.
+	if err := d.lockAfterStart(ctx, sessionID); err != nil {
+		return nil, err
+	}
 	live, hasLive := d.sessions.get(sessionID)
 	saved, hasSaved := d.saved[sessionID]
 	childAtWork := d.childAtWorkLocked(sessionID)
@@ -465,9 +469,15 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}
 
 	// Step 9: Persist re-rooted session BEFORE cleaning main.
-	d.sessionMu.Lock()
+	if err := d.lockAfterStart(ctx, sessionID); err != nil {
+		_ = gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotPrefix)
+		return nil, err
+	}
 	prevSaved, hadPrev := d.saved[sessionID]
-	if hadPrev && prevSaved.Info != nil && prevSaved.Info.GetProject() != oldProject {
+	// Started since it was read (stopped, if it ran, above): of a run the
+	// promotion did not move.
+	_, startedSince := d.sessions.get(sessionID)
+	if startedSince || hadPrev && prevSaved.Info != nil && prevSaved.Info.GetProject() != oldProject {
 		d.sessionMu.Unlock()
 		_ = gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotPrefix)
 		return nil, errors.New("promote to worktree: session changed concurrently during promotion")

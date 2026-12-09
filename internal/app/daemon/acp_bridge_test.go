@@ -164,6 +164,21 @@ func (a *fakeACPV2Agent) NewSession(_ context.Context, params *acp2.NewSessionRe
 		}
 	}
 	a.mu.Unlock()
+	// Titles the session as it makes it, then, once a file exists (or a
+	// while has passed), refuses to.
+	if title := os.Getenv("MAKO_TEST_ACP_NEW_TITLE"); title != "" {
+		if err := a.conn.SessionUpdate(context.Background(), &acp2.UpdateSessionNotification{SessionID: id, Update: acp2.NewSessionUpdate(acp2.SessionUpdateSessionInfoUpdate{Title: optional.Of(title)})}); err != nil {
+			return nil, err
+		}
+		if gate := os.Getenv("MAKO_TEST_ACP_NEW_REFUSE"); gate != "" {
+			for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+			}
+			return nil, errors.New("the session was refused")
+		}
+	}
 	return &acp2.NewSessionResponse{
 		SessionID:     id,
 		ConfigOptions: a.configOptions(),

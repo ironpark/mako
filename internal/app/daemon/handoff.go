@@ -782,13 +782,13 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	if origName := strings.TrimSpace(info.GetName()); origName != "" {
 		branchName = origName + " (branch)"
 	}
-	d.seedSessionDraft(newID, draftPrompt)
+	seeded := d.seedSessionDraft(newID, draftPrompt)
 	// However the start is left (an error, a panic), the draft of a
 	// session it did not start is no session's.
 	branched := false
 	defer func() {
 		if !branched {
-			d.unseedSessionDraft(newID, draftPrompt)
+			d.unseedSessionDraft(newID, seeded)
 		}
 	}()
 
@@ -1189,17 +1189,25 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 // notifications or firing session_close_cmd. The caller must defer the returned
 // cleanup function until the transition finishes.
 func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Session) (func(), error) {
-	// Stopped deliberately, from its first durable record of stopping on:
-	// no image of it a boot could find has a restore start it again.
+	// Stopped deliberately, from its first durable record of stopping on,
+	// which unregisters it as one transition: no image of it a boot could
+	// find has a restore start it again, nor can a shutdown's capture of
+	// it, which saves only a generation still registered, save it to
+	// restore again (applyShutdownCapture).
 	d.sessionMu.Lock()
-	if entry, ok := d.saved[sessionID]; ok && entry.RunID != "" {
-		entry, _ = entry.clearRestoreState()
-		entry.Intent = "stopping"
-		if err := d.storeSessionLocked(sessionID, entry); err != nil {
-			d.sessionMu.Unlock()
-			return nil, err
+	if entry, ok := d.saved[sessionID]; ok {
+		next, changed := entry.clearRestoreState()
+		if next.RunID != "" {
+			next.Intent, changed = "stopping", true
+		}
+		if changed {
+			if err := d.storeSessionLocked(sessionID, next); err != nil {
+				d.sessionMu.Unlock()
+				return nil, err
+			}
 		}
 	}
+	d.sessions.remove(sessionID)
 	d.sessionMu.Unlock()
 	var liveStartedAt int64
 	if ts := live.Info().GetStartedAt(); ts != nil && ts.IsValid() {
@@ -1208,9 +1216,6 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 	endSwitchClose := d.beginSwitchClose(sessionID, liveStartedAt)
 	d.approvals.cancelSession(sessionID)
 	d.endSessionSecrets(sessionID)
-	d.sessionMu.Lock()
-	d.sessions.remove(sessionID)
-	d.sessionMu.Unlock()
 	_ = live.Close()
 	d.waitSessionCleanup(live)
 	d.live.forget(sessionID)
@@ -1219,19 +1224,12 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 		endSwitchClose()
 		return nil, err
 	}
-	// Stopped, core or none, as its record says, and stopped deliberately,
-	// for no restore to start again (its exit, the session removed, leaves
-	// it as it is): what a start replacing it leaves it as, should that
-	// start fail. A core's was so as it was durably stopping, above.
+	// Stopped, core or none, as its record says (its exit, the session
+	// removed, leaves it as it is): what a start replacing it leaves it
+	// as, should that start fail. A core's was so as it finished stopping.
 	d.sessionMu.Lock()
-	if entry, ok := d.saved[sessionID]; ok {
-		next, changed := entry.clearRestoreState()
-		if next.Info.GetState() != protocol.StateStopped {
-			next, changed = next.stopped(nil), true
-		}
-		if changed {
-			d.journalSessionLocked(sessionID, next)
-		}
+	if entry, ok := d.saved[sessionID]; ok && entry.Info.GetState() != protocol.StateStopped {
+		d.journalSessionLocked(sessionID, entry.stopped(nil))
 	}
 	d.sessionMu.Unlock()
 	return endSwitchClose, nil

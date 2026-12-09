@@ -128,6 +128,41 @@ func (d *Daemon) catalogLimitFor(id string) catalogLimit {
 	return catalogLimit{cacheOnly: !ok || e.Sandbox != ""}
 }
 
+// A sessionGen is a generation of a session, as one acting for it found
+// it: the start of it under way (its saved StartID), and the run of it
+// registered. A start's commit, or undo, a stop, a replacement, each makes
+// another.
+type sessionGen struct {
+	start string
+	live  *session.Session
+}
+
+// sessionGenLocked is session id's generation. The caller holds sessionMu.
+func (d *Daemon) sessionGenLocked(id string) sessionGen {
+	live, _ := d.sessions.get(id)
+	return sessionGen{start: d.saved[id].StartID, live: live}
+}
+
+// sessionGenOf is sessionGenLocked for a caller without sessionMu.
+func (d *Daemon) sessionGenOf(id string) sessionGen {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	return d.sessionGenLocked(id)
+}
+
+// catalogLimitAt is catalogLimitFor of session id's generation gen: no
+// further than caches, too, once gen is no longer the session's, whose
+// saved entry says no longer what gen runs in.
+func (d *Daemon) catalogLimitAt(id string, gen sessionGen) catalogLimit {
+	if id == "" {
+		return catalogLimit{}
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	e, ok := d.saved[id]
+	return catalogLimit{cacheOnly: !ok || e.Sandbox != "" || d.sessionGenLocked(id) != gen}
+}
+
 // catalogLimitOf is catalogLimitFor of s, the generation of its session
 // registered: no further than caches for one not (any longer) registered.
 func (d *Daemon) catalogLimitOf(s *session.Session) catalogLimit {
