@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -235,10 +235,29 @@ func fetchCodexModelCatalog(ctx context.Context, client *appserver.AppServerClie
 			}
 		}
 	}
-	if cached, err := codex.New().Catalog(ctx, agent.CatalogRequest{Env: env}); err == nil && len(cached) > 0 {
+	if cached := codexCachedCatalog(ctx, env); len(cached) > 0 {
 		return nil, cached, "", ""
 	}
 	return nil, nil, "", ""
+}
+
+// codexCachedCatalog asks the registered Codex driver's model catalog, which
+// reads Codex's local models cache, through the capability interface rather
+// than the concrete driver package.
+func codexCachedCatalog(ctx context.Context, env map[string]string) []agent.ModelInfo {
+	entry, ok := agentreg.Lookup("codex")
+	if !ok {
+		return nil
+	}
+	catalog, ok := entry.Driver.(agent.ModelCatalog)
+	if !ok {
+		return nil
+	}
+	models, err := catalog.Catalog(ctx, agent.CatalogRequest{Env: env})
+	if err != nil {
+		return nil
+	}
+	return models
 }
 
 func (b *codexBridge) isSandboxedLocked() bool {

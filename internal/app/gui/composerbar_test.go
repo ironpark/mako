@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -1442,5 +1443,24 @@ func TestComposerBarCodexControls(t *testing.T) {
 	p.Frame()
 	if sl, ok := p.Semantics().Find(ggui.RoleSlider, "Reasoning effort"); !ok || sl.Max != 3 {
 		t.Fatalf("expected 4-tier slider (Max=3) after switching to gpt-5.5, got ok=%v sl=%+v:\n%s", ok, sl, p.Semantics().String())
+	}
+}
+
+func TestSessionScopedControlsRereadsOnlySessionAppliedChanges(t *testing.T) {
+	catalog := &protocol.AgentControls{ModelCatalog: []*protocol.AgentModel{{Id: "gpt-5"}}}
+	for _, tc := range []struct {
+		name string
+		s    *protocol.SessionInfo
+		want bool
+	}{
+		{"codex app-server reports its catalog", &protocol.SessionInfo{Agent: "codex", Controls: catalog}, true},
+		{"codex without a session catalog", &protocol.SessionInfo{Agent: "codex"}, false},
+		{"acp", &protocol.SessionInfo{Agent: "my-acp", Caps: protocol.CapACP}, true},
+		{"omp rpc", &protocol.SessionInfo{Agent: "omp", AgentProtocol: agentspec.ProtocolOMPRPC}, true},
+		{"claude terminal", &protocol.SessionInfo{Agent: "claude", Controls: &protocol.AgentControls{Models: []string{"opus"}}}, false},
+	} {
+		if got := sessionScopedControls(tc.s); got != tc.want {
+			t.Errorf("%s: sessionScopedControls = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

@@ -640,7 +640,7 @@ func (m *model) configureAgent(id string, req *protocol.ConfigureAgent) {
 				cur.FastMode = updated.GetFastMode()
 				cur.Controls = proto.CloneOf(updated.GetControls())
 			})
-			if (isOMPStructuredSession(updated) || updated.GetAgent() == "codex" || updated.GetCaps()&protocol.CapACP != 0) &&
+			if sessionScopedControls(updated) &&
 				(req.GetModel() != "" || req.GetEffort() != "" || req.GetMode() != "") {
 				if state := m.chats[id]; state != nil {
 					state.reread = state.loading
@@ -650,6 +650,15 @@ func (m *model) configureAgent(id string, req *protocol.ConfigureAgent) {
 		}
 		m.link.pollNow()
 	})
+}
+
+// sessionScopedControls reports whether s applies model, effort and mode
+// changes inside its own session (OMP structured, ACP, or a backend that
+// reports its own model catalog, such as Codex app-server), whose chat then
+// shows the change and must be reread.
+func sessionScopedControls(s *protocol.SessionInfo) bool {
+	return isOMPStructuredSession(s) || s.GetCaps()&protocol.CapACP != 0 ||
+		len(s.GetControls().GetModelCatalog()) > 0
 }
 
 // modeLabel names a permission mode.
