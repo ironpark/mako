@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -231,11 +232,8 @@ func TestCodexTurnDoneRunsOnceWithItsStopHookOrWithout(t *testing.T) {
 		Def:   sessionstore.Definition{NodeID: info.GetNodeId(), Agent: info.GetAgent()},
 		Place: sessionstore.Place{Project: info.GetProject()},
 	})
-	b := &codexBridge{
-		ctx: t.Context(), epoch: 1, tid: "thr-1", bound: true,
-		itemIndices: map[string]int32{}, thinkingSeen: map[string]bool{}, fgItems: map[string]bool{},
-		fgProcesses: map[string]bool{}, ignored: map[string]bool{}, abandoned: map[string]bool{},
-	}
+	b := codexbridge.NewBridge(t.Context(), s.ID(), nil, nil, nil, nil)
+	b.SetThread("thr-1", true)
 	base := time.Now()
 	at := func(ms int) time.Time { return base.Add(time.Duration(ms) * 10 * time.Millisecond) }
 	turn := func(method, id string, when time.Time) {
@@ -244,7 +242,7 @@ func TestCodexTurnDoneRunsOnceWithItsStopHookOrWithout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d.handleCodexNotification(s, b, appserver.Notification{Method: method, Params: raw, EmittedAtMs: when.UnixMilli()}, 1)
+		d.codexMgr().HandleNotification(s, b, appserver.Notification{Method: method, Params: raw, EmittedAtMs: when.UnixMilli()}, 1)
 	}
 	stop := func(when time.Time) {
 		t.Helper()

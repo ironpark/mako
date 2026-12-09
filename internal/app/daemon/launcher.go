@@ -26,6 +26,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
@@ -940,11 +941,11 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		Project: req.GetProject(), Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()),
 		Worktree: req.GetWorktree(), OnChange: d.pokeStatus,
 	}
-	var opts codexCoreOptions
+	var opts codexbridge.CoreOptions
 	if prep.initialExec.RunID != "" {
 		spec.RunID = prep.initialExec.RunID
 		if prep.initialExec.CodexRunID != "" {
-			opts = codexCoreOptions{
+			opts = codexbridge.CoreOptions{
 				CoreBinary:      d.coreBinary,
 				BuildHash:       d.coreBuildHash,
 				CodexRunID:      prep.initialExec.CodexRunID,
@@ -962,7 +963,7 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	// rewrites st.checked.Command to `codex --remote`.
 	origCmd := slices.Clone(st.checked.Command())
 	conversationID, transcriptPath := prep.conversationID, prep.transcriptPath
-	var codexBridge *codexBridge
+	var codexBridge *codexbridge.Bridge
 	if l.managedCodex {
 		var stopCodex func()
 		st.checked, codexBridge, stopCodex = d.prepareCodexAppServerWithCore(ctx, id, st.checked, run, &conversationID, &transcriptPath, opts)

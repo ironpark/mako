@@ -1,4 +1,4 @@
-package daemon
+package codexbridge
 
 import (
 	"cmp"
@@ -13,19 +13,20 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
+func (m *Manager) runBridge(s *session.Session, b *Bridge) {
 	defer func() {
 		b.releaseTaskBridge(s)
-		if d.removeCodexBridge(s.ID(), b) {
-			d.refreshSessionDynamicCaps(s)
+		if m.Remove(s.ID(), b) {
+			m.hooks.RefreshDynamicCaps(s)
 		}
 	}()
 	var daemonDone <-chan struct{}
-	if d.ctx != nil {
-		daemonDone = d.ctx.Done()
+	if lt := m.runtime().Lifetime; lt != nil {
+		daemonDone = lt.Done()
 	}
 	for {
 		client, epoch, swapped, restarting := b.activeStream()
@@ -46,7 +47,7 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 				}
 				return
 			case <-daemonDone:
-				if b.hasCore() {
+				if b.HasCore() {
 					b.Detach()
 				} else {
 					b.Close()
@@ -68,7 +69,7 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 				if !b.isCurrentEpoch(epoch) {
 					goto nextClient
 				}
-				d.handleCodexNotification(s, b, n, epoch)
+				m.HandleNotification(s, b, n, epoch)
 			case <-swapped:
 				goto nextClient
 			case <-b.ctx.Done():
@@ -81,7 +82,7 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 				}
 				return
 			case <-daemonDone:
-				if b.hasCore() {
+				if b.HasCore() {
 					b.Detach()
 				} else {
 					b.Close()
@@ -93,11 +94,11 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 	}
 }
 
-func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n appserver.Notification, epoch uint64) {
+func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.Notification, epoch uint64) {
 	if !b.isCurrentEpoch(epoch) {
 		return
 	}
-	defer d.observeCodexAuthNotification(s, b, n, epoch)
+	defer m.ObserveAuthNotification(s, b, n, epoch)
 	switch n.Method {
 	case "thread/started":
 		var p appserver.ThreadStartedNotification
@@ -142,12 +143,12 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			b.mu.Unlock()
 			if reportUsage != nil && b.isCurrentEpoch(epoch) {
 				s.Report(reportUsage)
-				d.live.notifyChanged(s.ID())
+				m.hooks.NotifyLiveChanged(s.ID())
 			}
 			if shouldFlush {
 				go b.flushPendingSettings(s, epoch)
 			}
-			d.maybeBindCodexThread(s, b, epoch)
+			m.maybeBindThread(s, b, epoch)
 			return
 		}
 		// User switched to a new top-level conversation inside the TUI (e.g. /new).
@@ -179,11 +180,11 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		if b.isCurrentEpoch(epoch) {
 			if reportUsage != nil {
 				s.Report(reportUsage)
-				d.live.notifyChanged(s.ID())
+				m.hooks.NotifyLiveChanged(s.ID())
 			}
 			s.ClearGoal()
 			if p.Thread.Goal != nil {
-				canEdit, canClear := b.goalActionCapabilities()
+				canEdit, canClear := b.GoalActionCapabilities()
 				if goal := appserver.MapThreadGoal(p.Thread.Goal, p.Thread.ID, canEdit, canClear, time.Now()); goal != nil {
 					s.ReportBridgeGoal(goal)
 				}
@@ -192,9 +193,9 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		if shouldFlush {
 			go b.flushPendingSettings(s, epoch)
 		}
-		b.rebindTaskBridge(s, epoch)
-		d.maybeBindCodexThread(s, b, epoch)
-		b.scheduleBackgroundRefresh(s)
+		b.RebindTaskBridge(s, epoch)
+		m.maybeBindThread(s, b, epoch)
+		b.ScheduleBackgroundRefresh(s)
 
 	case "thread/status/changed":
 		var p appserver.ThreadStatusChangedNotification
@@ -235,7 +236,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			if p.Status.Type != "active" && (p.Status.Type != "idle" || abandoned) {
 				return
 			}
-			if !d.maybeSwitchCodexThread(s, b, p.ThreadID, p.Status.Type, epoch) {
+			if !m.maybeSwitchThread(s, b, p.ThreadID, p.Status.Type, epoch) {
 				return
 			}
 			curTID = p.ThreadID
@@ -246,11 +247,11 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 
 		if p.ThreadID == curTID && (p.Status.Type == "active" || p.Status.Type == "idle") {
 			if !subscribed {
-				d.trySubscribeCodexThread(s, b, p.ThreadID, epoch)
+				m.trySubscribeThread(s, b, p.ThreadID, epoch)
 			}
-			d.maybeBindCodexThread(s, b, epoch)
+			m.maybeBindThread(s, b, epoch)
 		}
-		if !b.isCurrentEpoch(epoch) || p.ThreadID != b.threadID() {
+		if !b.isCurrentEpoch(epoch) || p.ThreadID != b.ThreadID() {
 			return
 		}
 
@@ -279,7 +280,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			}
 			b.mu.Unlock()
 			if aborting && wasActive {
-				d.live.take(livePost{Session: s.ID(), Step: step, End: true})
+				m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step, End: true})
 				s.ReportStatus(protocol.AgentIdle, seq)
 			} else if s.Info().GetStatus() == protocol.AgentWaiting {
 				// Clear AgentWaiting once approval/input resolves without clobbering AgentDone.
@@ -294,7 +295,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			}
 			b.mu.Unlock()
 			if wasActive {
-				d.live.take(livePost{Session: s.ID(), Step: step, End: true})
+				m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step, End: true})
 			}
 			if s.Info().GetStatus() != protocol.AgentDone {
 				s.ReportStatus(protocol.AgentIdle, seq)
@@ -310,7 +311,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			w.setTurnID(p.Turn.ID)
 			return
 		}
-		if p.ThreadID != b.threadID() {
+		if p.ThreadID != b.ThreadID() {
 			return
 		}
 		step := cmp.Or(p.Turn.ID, "turn")
@@ -322,9 +323,9 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		b.resetTurnLocked(step)
 		b.noteTurnStartedLocked(p.Turn.ID)
 		b.mu.Unlock()
-		d.maybeBindCodexThread(s, b, epoch)
+		m.maybeBindThread(s, b, epoch)
 		s.ReportStatus(protocol.AgentWorking, b.seqFor(n.EmittedAtMs))
-		d.live.take(livePost{Session: s.ID(), Step: step})
+		m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step})
 
 	case "item/started":
 		var p appserver.ItemNotification
@@ -333,11 +334,11 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		}
 		if w := b.sideWaiter(p.ThreadID); w != nil {
 			if !isCodexSideAllowedItemType(p.Item.Type) {
-				b.failSideToolAttempt(b.currentClient(), w, p.ThreadID, p.TurnID, p.Item.Type)
+				b.failSideToolAttempt(b.CurrentClient(), w, p.ThreadID, p.TurnID, p.Item.Type)
 			}
 			return
 		}
-		if p.ThreadID != b.threadID() {
+		if p.ThreadID != b.ThreadID() {
 			return
 		}
 		b.mu.Lock()
@@ -347,37 +348,37 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		}
 		step := cmp.Or(p.TurnID, b.activeTurn, "turn")
 		idx := b.blockIndexLocked(p.Item.ID)
-		var pieces []livePiece
+		var pieces []bridgehost.LivePiece
 		switch p.Item.Type {
 		case "reasoning":
 			if !b.thinkingSeen[p.Item.ID] {
 				b.thinkingSeen[p.Item.ID] = true
-				pieces = append(pieces, livePiece{Kind: "thinking", Index: idx})
+				pieces = append(pieces, bridgehost.LivePiece{Kind: "thinking", Index: idx})
 			}
 		case "commandExecution":
 			b.fgItems[p.Item.ID] = true
 			if p.Item.ProcessID != "" {
 				b.fgProcesses[p.Item.ProcessID] = true
 			}
-			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: "Bash"})
+			pieces = append(pieces, bridgehost.LivePiece{Kind: "tool", Index: idx, Tool: "Bash"})
 			if p.Item.Command != "" {
-				pieces = append(pieces, livePiece{Kind: "input", Index: idx, Text: p.Item.Command})
+				pieces = append(pieces, bridgehost.LivePiece{Kind: "input", Index: idx, Text: p.Item.Command})
 			}
 		case "fileChange":
-			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: "Edit"})
+			pieces = append(pieces, bridgehost.LivePiece{Kind: "tool", Index: idx, Tool: "Edit"})
 		case "mcpToolCall":
-			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: cmp.Or(p.Item.Tool, p.Item.Server, "mcp")})
+			pieces = append(pieces, bridgehost.LivePiece{Kind: "tool", Index: idx, Tool: cmp.Or(p.Item.Tool, p.Item.Server, "mcp")})
 		case "webSearch":
-			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: "WebSearch"})
+			pieces = append(pieces, bridgehost.LivePiece{Kind: "tool", Index: idx, Tool: "WebSearch"})
 			if p.Item.Query != "" {
-				pieces = append(pieces, livePiece{Kind: "input", Index: idx, Text: p.Item.Query})
+				pieces = append(pieces, bridgehost.LivePiece{Kind: "input", Index: idx, Text: p.Item.Query})
 			}
 		case "collabAgentToolCall":
-			pieces = append(pieces, livePiece{Kind: "tool", Index: idx, Tool: cmp.Or(p.Item.Tool, "Agent")})
+			pieces = append(pieces, bridgehost.LivePiece{Kind: "tool", Index: idx, Tool: cmp.Or(p.Item.Tool, "Agent")})
 		}
 		b.mu.Unlock()
 		if len(pieces) > 0 {
-			d.live.take(livePost{Session: s.ID(), Step: step, Pieces: pieces})
+			m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step, Pieces: pieces})
 		}
 
 	case "item/agentMessage/delta":
@@ -389,7 +390,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			w.appendDelta(p.Delta)
 			return
 		}
-		if p.ThreadID != b.threadID() {
+		if p.ThreadID != b.ThreadID() {
 			return
 		}
 		b.mu.Lock()
@@ -400,15 +401,15 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		step := cmp.Or(p.TurnID, b.activeTurn, "turn")
 		idx := b.blockIndexLocked(cmp.Or(p.ItemID, "msg"))
 		b.mu.Unlock()
-		d.live.take(livePost{
+		m.hooks.TakeLive(bridgehost.LivePost{
 			Session: s.ID(),
 			Step:    step,
-			Pieces:  []livePiece{{Kind: "text", Index: idx, Text: p.Delta}},
+			Pieces:  []bridgehost.LivePiece{{Kind: "text", Index: idx, Text: p.Delta}},
 		})
 
 	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 		var p appserver.ReasoningDeltaNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.ThreadID() {
 			return
 		}
 		itemID := cmp.Or(p.ItemID, "reasoning")
@@ -421,10 +422,10 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		step := cmp.Or(p.TurnID, b.activeTurn, "turn")
 		idx := b.blockIndexLocked(itemID)
 		b.mu.Unlock()
-		d.live.take(livePost{
+		m.hooks.TakeLive(bridgehost.LivePost{
 			Session: s.ID(),
 			Step:    step,
-			Pieces:  []livePiece{{Kind: "thinking", Index: idx}},
+			Pieces:  []bridgehost.LivePiece{{Kind: "thinking", Index: idx}},
 		})
 
 	case "item/completed":
@@ -439,11 +440,11 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 					w.setFinal(p.Item.Text)
 				}
 			case !isCodexSideAllowedItemType(p.Item.Type):
-				b.failSideToolAttempt(b.currentClient(), w, p.ThreadID, p.TurnID, p.Item.Type)
+				b.failSideToolAttempt(b.CurrentClient(), w, p.ThreadID, p.TurnID, p.Item.Type)
 			}
 			return
 		}
-		if p.ThreadID != b.threadID() {
+		if p.ThreadID != b.ThreadID() {
 			return
 		}
 		if p.Item.Type == "commandExecution" {
@@ -455,7 +456,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 				}
 			}
 			b.mu.Unlock()
-			b.scheduleBackgroundRefresh(s)
+			b.ScheduleBackgroundRefresh(s)
 		}
 
 	case "turn/completed":
@@ -471,14 +472,14 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			}
 			return
 		}
-		if p.ThreadID != b.threadID() {
+		if p.ThreadID != b.ThreadID() {
 			return
 		}
-		d.completeCodexTurn(s, b, epoch, p.Turn.ID, p.Turn.Status == "completed", n.EmittedAtMs)
+		m.completeTurn(s, b, epoch, p.Turn.ID, p.Turn.Status == "completed", n.EmittedAtMs)
 
 	case "thread/tokenUsage/updated":
 		var p appserver.ThreadTokenUsageNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.ThreadID() {
 			return
 		}
 		u := tokenUsageToProto(p.TokenUsage)
@@ -491,7 +492,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		if json.Unmarshal(n.Params, &p) != nil {
 			return
 		}
-		d.handleCodexAccountUpdated(b, p, epoch)
+		m.handleAccountUpdated(b, p, epoch)
 
 	case "account/rateLimits/updated":
 		var p appserver.AccountRateLimitsUpdatedNotification
@@ -515,9 +516,9 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			fast = appserver.IsFastServiceTier(*p.ThreadSettings.ServiceTier)
 		}
 		u := &protocol.Usage{}
-		applyThreadMetadata(u, p.ThreadSettings.Model, p.ThreadSettings.Effort, p.ThreadSettings.ApprovalPolicy, p.ThreadSettings.SandboxPolicy, p.ThreadSettings.CollaborationMode)
-		approval := parseCodexApproval(p.ThreadSettings.ApprovalPolicy)
-		sandboxStr := normalizeCodexSandbox(p.ThreadSettings.SandboxPolicy)
+		ApplyThreadMetadata(u, p.ThreadSettings.Model, p.ThreadSettings.Effort, p.ThreadSettings.ApprovalPolicy, p.ThreadSettings.SandboxPolicy, p.ThreadSettings.CollaborationMode)
+		approval := ParseApproval(p.ThreadSettings.ApprovalPolicy)
+		sandboxStr := NormalizeSandbox(p.ThreadSettings.SandboxPolicy)
 		var collabMode string
 		if p.ThreadSettings.CollaborationMode != nil {
 			collabMode = strings.TrimSpace(p.ThreadSettings.CollaborationMode.Mode)
@@ -568,7 +569,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		}
 		if !u.IsZero() && b.isCurrentEpoch(epoch) {
 			s.Report(u)
-			d.live.notifyChanged(s.ID())
+			m.hooks.NotifyLiveChanged(s.ID())
 		}
 
 	case "thread/goal/updated":
@@ -590,7 +591,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		if n.EmittedAtMs > 0 {
 			observed = time.UnixMilli(n.EmittedAtMs)
 		}
-		canEdit, canClear := b.goalActionCapabilities()
+		canEdit, canClear := b.GoalActionCapabilities()
 		if goal := appserver.MapGoalUpdated(p, curTID, canEdit, canClear, observed); goal != nil && b.isCurrentEpoch(epoch) {
 			s.ReportBridgeGoal(goal)
 		}
@@ -642,7 +643,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 				p.ThreadID, p.ThreadIDSnake, p.ConversationID, p.ConvIDSnake,
 				p.Msg.ThreadID, p.Msg.ThreadIDV2, p.Msg.ConversationID, p.Msg.ConvIDV2,
 			)
-			if evTID != "" && evTID != b.threadID() {
+			if evTID != "" && evTID != b.ThreadID() {
 				return
 			}
 			turnID := cmp.Or(p.Msg.TurnID, p.Msg.TurnIDV2)
@@ -654,15 +655,15 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 				}
 				b.mu.Unlock()
 			case "task_complete":
-				d.completeCodexTurn(s, b, epoch, turnID, true, n.EmittedAtMs)
+				m.completeTurn(s, b, epoch, turnID, true, n.EmittedAtMs)
 			case "turn_aborted":
-				d.completeCodexTurn(s, b, epoch, turnID, false, n.EmittedAtMs)
+				m.completeTurn(s, b, epoch, turnID, false, n.EmittedAtMs)
 			}
 		}
 	}
 }
 
-func (d *Daemon) handleCodexAccountUpdated(b *codexBridge, p appserver.AccountUpdatedNotification, epoch uint64) {
+func (m *Manager) handleAccountUpdated(b *Bridge, p appserver.AccountUpdatedNotification, epoch uint64) {
 	if b == nil || !b.isCurrentEpoch(epoch) {
 		return
 	}
@@ -715,7 +716,7 @@ func (d *Daemon) handleCodexAccountUpdated(b *codexBridge, p appserver.AccountUp
 			reporter.ResolveImmediate(epoch, *profAuth)
 			return
 		}
-		client := b.currentClient()
+		client := b.CurrentClient()
 		if client == nil {
 			reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown})
 			return
@@ -737,7 +738,7 @@ func (d *Daemon) handleCodexAccountUpdated(b *codexBridge, p appserver.AccountUp
 	}
 }
 
-func (d *Daemon) completeCodexTurn(s *session.Session, b *codexBridge, epoch uint64, turnID string, completed bool, emittedAtMs int64) {
+func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turnID string, completed bool, emittedAtMs int64) {
 	b.mu.Lock()
 	if b.epoch != epoch {
 		b.mu.Unlock()
@@ -758,23 +759,23 @@ func (d *Daemon) completeCodexTurn(s *session.Session, b *codexBridge, epoch uin
 	b.fgProcesses = map[string]bool{}
 	b.mu.Unlock()
 
-	d.live.take(livePost{Session: s.ID(), Step: step, End: true})
-	d.maybeBindCodexThread(s, b, epoch)
-	b.scheduleBackgroundRefresh(s)
+	m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step, End: true})
+	m.maybeBindThread(s, b, epoch)
+	b.ScheduleBackgroundRefresh(s)
 	seq := b.seqFor(emittedAtMs)
 	if completed {
-		d.refreshActivity(s)
+		m.hooks.RefreshActivity(s)
 		// Told once, whether this or Codex's Stop hook tells of it first.
 		if s.ReportTurnEnd(seq) {
-			d.turnDoneHooks(s)
+			m.hooks.TurnDone(s)
 		}
 	} else {
 		s.ReportStatus(protocol.AgentIdle, seq)
 	}
 }
 
-func (d *Daemon) maybeSwitchCodexThread(s *session.Session, b *codexBridge, threadID, statusType string, epoch uint64) bool {
-	client := b.currentClient()
+func (m *Manager) maybeSwitchThread(s *session.Session, b *Bridge, threadID, statusType string, epoch uint64) bool {
+	client := b.CurrentClient()
 	if client == nil {
 		return false
 	}
@@ -838,32 +839,32 @@ func (d *Daemon) maybeSwitchCodexThread(s *session.Session, b *codexBridge, thre
 	if b.isCurrentEpoch(epoch) {
 		if !switchUsage.IsZero() && s != nil {
 			s.Report(switchUsage)
-			d.live.notifyChanged(s.ID())
+			m.hooks.NotifyLiveChanged(s.ID())
 		}
 		if reportFast && s != nil {
 			s.ReportFastMode(fastModeVal)
 		}
 		s.ClearGoal()
 		if res.Thread.Goal != nil {
-			canEdit, canClear := b.goalActionCapabilities()
+			canEdit, canClear := b.GoalActionCapabilities()
 			if goal := appserver.MapThreadGoal(res.Thread.Goal, threadID, canEdit, canClear, time.Now()); goal != nil {
 				s.ReportBridgeGoal(goal)
 			}
 		}
 	}
-	b.rebindTaskBridge(s, epoch)
-	b.scheduleBackgroundRefresh(s)
+	b.RebindTaskBridge(s, epoch)
+	b.ScheduleBackgroundRefresh(s)
 	return true
 }
 
-func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, threadID string, epoch uint64) {
-	client := b.currentClient()
+func (m *Manager) trySubscribeThread(s *session.Session, b *Bridge, threadID string, epoch uint64) {
+	client := b.CurrentClient()
 	if client == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(b.ctx, 3*time.Second)
 	defer cancel()
-	res, err := resumeCodexThread(ctx, client, appserver.ThreadResumeParams{
+	res, err := ResumeThread(ctx, client, appserver.ThreadResumeParams{
 		ThreadID:     threadID,
 		ExcludeTurns: true,
 	})
@@ -876,9 +877,9 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 		u           = &protocol.Usage{}
 	)
 	meta := &protocol.Usage{}
-	applyThreadMetadata(meta, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox, res.CollaborationMode)
-	approval := parseCodexApproval(res.ApprovalPolicy)
-	sandboxStr := normalizeCodexSandbox(res.Sandbox)
+	ApplyThreadMetadata(meta, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox, res.CollaborationMode)
+	approval := ParseApproval(res.ApprovalPolicy)
+	sandboxStr := NormalizeSandbox(res.Sandbox)
 	var collabMode string
 	if res.CollaborationMode != nil {
 		collabMode = strings.TrimSpace(res.CollaborationMode.Mode)
@@ -928,13 +929,13 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 	}
 	if !u.IsZero() && s != nil && b.isCurrentEpoch(epoch) {
 		s.Report(u)
-		d.live.notifyChanged(s.ID())
+		m.hooks.NotifyLiveChanged(s.ID())
 	}
 	if reportFast && s != nil && b.isCurrentEpoch(epoch) {
 		s.ReportFastMode(fastModeVal)
 	}
-	if res.Thread.Goal != nil && s != nil && b.isCurrentEpoch(epoch) && b.threadID() == threadID {
-		canEdit, canClear := b.goalActionCapabilities()
+	if res.Thread.Goal != nil && s != nil && b.isCurrentEpoch(epoch) && b.ThreadID() == threadID {
+		canEdit, canClear := b.GoalActionCapabilities()
 		if goal := appserver.MapThreadGoal(res.Thread.Goal, threadID, canEdit, canClear, time.Now()); goal != nil {
 			s.ReportBridgeGoal(goal)
 		}
@@ -943,7 +944,7 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 
 // maybeBindCodexThread binds the active thread's ConversationId and rollout path
 // once its rollout file actually exists on disk and verifies.
-func (d *Daemon) maybeBindCodexThread(s *session.Session, b *codexBridge, epoch uint64) {
+func (m *Manager) maybeBindThread(s *session.Session, b *Bridge, epoch uint64) {
 	b.mu.Lock()
 	if b.epoch != epoch {
 		b.mu.Unlock()
@@ -974,7 +975,7 @@ func (d *Daemon) maybeBindCodexThread(s *session.Session, b *codexBridge, epoch 
 	if verified == "" {
 		return
 	}
-	if err := d.bindConversation(s, tid, verified); err == nil {
+	if err := m.hooks.BindConversation(s, tid, verified); err == nil {
 		b.mu.Lock()
 		same := b.epoch == epoch && b.tid == tid
 		if same {
@@ -982,7 +983,7 @@ func (d *Daemon) maybeBindCodexThread(s *session.Session, b *codexBridge, epoch 
 		}
 		b.mu.Unlock()
 		if same {
-			b.scheduleBackgroundRefresh(s)
+			b.ScheduleBackgroundRefresh(s)
 		}
 	}
 }
@@ -1025,7 +1026,7 @@ func applyRateLimits(u *protocol.Usage, snap appserver.RateLimitSnapshot) {
 	}
 }
 
-func applyThreadMetadata(u *protocol.Usage, model, effort string, rawApproval, rawSandbox json.RawMessage, collab *appserver.CollaborationMode) {
+func ApplyThreadMetadata(u *protocol.Usage, model, effort string, rawApproval, rawSandbox json.RawMessage, collab *appserver.CollaborationMode) {
 	if model != "" {
 		u.Model = model
 	}
@@ -1039,11 +1040,11 @@ func applyThreadMetadata(u *protocol.Usage, model, effort string, rawApproval, r
 	if collab != nil {
 		collabMode = collab.Mode
 	}
-	if mode := codexPermissionMode(parseCodexApproval(rawApproval), normalizeCodexSandbox(rawSandbox), collabMode); mode != "" {
+	if mode := PermissionMode(ParseApproval(rawApproval), NormalizeSandbox(rawSandbox), collabMode); mode != "" {
 		u.PermissionMode = mode
 	}
 }
 
-func mergeEnvSlice(base []string, overrides map[string]string) []string {
+func MergeEnvSlice(base []string, overrides map[string]string) []string {
 	return agent.BuildChildEnv(base, overrides)
 }

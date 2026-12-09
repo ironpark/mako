@@ -20,6 +20,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -373,7 +374,7 @@ func (d *Daemon) deliverHandoffPrompt(s *session.Session, resolved agentspec.Lau
 		return
 	}
 	if b := d.codexBridge(id); b != nil {
-		if b.threadID() == "" {
+		if b.ThreadID() == "" {
 			go d.deliverCodexOrInitialPrompt(s, b, prompt)
 			return
 		}
@@ -1246,7 +1247,7 @@ func (d *Daemon) sessionAllTurns(
 	return all, len(curTurns), truncated
 }
 
-func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexBridge, prompt string) {
+func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexbridge.Bridge, prompt string) {
 	var ctxDone <-chan struct{}
 	if d.ctx != nil {
 		ctxDone = d.ctx.Done()
@@ -1257,7 +1258,7 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexBridge,
 	defer tick.Stop()
 	triedBridge := false
 	for {
-		if !triedBridge && d.codexBridge(s.ID()) == b && b.threadID() != "" {
+		if !triedBridge && d.codexBridge(s.ID()) == b && b.ThreadID() != "" {
 			triedBridge = true
 			if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
 				return

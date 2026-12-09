@@ -1,4 +1,4 @@
-package daemon
+package codexbridge
 
 import (
 	"encoding/json"
@@ -11,14 +11,14 @@ import (
 // structured provider authentication failures and subsequent recoveries on the
 // active top-level thread. Runs after handleCodexNotification has updated
 // bridge thread binding and turn status.
-func (d *Daemon) observeCodexAuthNotification(s *session.Session, b *codexBridge, n appserver.Notification, epoch uint64) {
+func (m *Manager) ObserveAuthNotification(s *session.Session, b *Bridge, n appserver.Notification, epoch uint64) {
 	if s == nil || b == nil || !b.isCurrentEpoch(epoch) {
 		return
 	}
 	switch n.Method {
 	case "error":
 		var p appserver.ErrorNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() || p.WillRetry {
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.ThreadID() || p.WillRetry {
 			return
 		}
 		if authErr := appserver.ClassifyTurnError(p.Error); authErr != nil {
@@ -27,7 +27,7 @@ func (d *Daemon) observeCodexAuthNotification(s *session.Session, b *codexBridge
 
 	case "turn/completed":
 		var p appserver.TurnCompletedErrorNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.ThreadID() {
 			return
 		}
 		if p.Turn.Status == "completed" {
@@ -42,7 +42,7 @@ func (d *Daemon) observeCodexAuthNotification(s *session.Session, b *codexBridge
 
 	case "turn/started":
 		var p appserver.TurnNotification
-		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.ThreadID() {
 			return
 		}
 		s.ClearAuthError(b.seqFor(n.EmittedAtMs))
@@ -52,7 +52,7 @@ func (d *Daemon) observeCodexAuthNotification(s *session.Session, b *codexBridge
 		if json.Unmarshal(n.Params, &p) != nil || p.Thread.ID == "" || p.Thread.Ephemeral || p.Thread.IsSubagent() {
 			return
 		}
-		if p.Thread.ID == b.threadID() {
+		if p.Thread.ID == b.ThreadID() {
 			s.ClearAuthError(b.seqFor(n.EmittedAtMs))
 		}
 

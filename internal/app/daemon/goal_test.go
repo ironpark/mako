@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -128,8 +129,8 @@ func TestCodexBridgeGoalNotificationsSubagentIsolationAndRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newCodexBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
-	b.setThread("thread-parent", true)
+	b := codexbridge.NewBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
+	b.SetThread("thread-parent", true)
 	d.attachCodexBridge(s, b)
 	t.Cleanup(b.Close)
 
@@ -283,8 +284,8 @@ func TestCodexBridgeGoalSurvivesConversationBindingAndThreadSwitch(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newCodexBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
-	b.setThread("thread-first", true)
+	b := codexbridge.NewBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
+	b.SetThread("thread-first", true)
 	d.attachCodexBridge(s, b)
 	t.Cleanup(b.Close)
 
@@ -660,8 +661,8 @@ func TestCapGoalAndGoalActionBackendEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cb := newCodexBridge(d.ctx, codexSess.ID(), wsClient, nil, nil, nil)
-	cb.setThread("thread-cap", true)
+	cb := codexbridge.NewBridge(d.ctx, codexSess.ID(), wsClient, nil, nil, nil)
+	cb.SetThread("thread-cap", true)
 	d.attachCodexBridge(codexSess, cb)
 	t.Cleanup(cb.Close)
 
@@ -761,7 +762,7 @@ func TestCapGoalAndGoalActionBackendEnforcement(t *testing.T) {
 	}
 
 	// Once Codex bridge marks goals unsupported, CapGoal must turn off immediately.
-	cb.markGoalUnsupported(codexSess)
+	cb.MarkGoalUnsupported(codexSess)
 	if got := d.computeDynamicSessionCaps(codexSess.Info(), nil, false, defaultAgents) & protocol.CapGoal; got != 0 {
 		t.Fatalf("CapGoal stayed set after Codex markGoalUnsupported: %#x", got)
 	}

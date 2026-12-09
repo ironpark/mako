@@ -644,7 +644,7 @@ func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, n
 		return false
 	}
 	if b := d.codexBridge(id); b != nil {
-		if b.threadID() != "" {
+		if b.ThreadID() != "" {
 			if st, _ := d.deliverViaCodexBridgeStatus(ctx, id, notice); st == DeliveryAccepted || st == DeliveryUncertain {
 				return true
 			}

@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
@@ -567,7 +568,7 @@ func withinAnySandboxRoot(dir string, roots []string) bool {
 // outside box.Temp, it is granted as a literal writable path and socket target
 // and the returned cleanup removes its private directory.
 func (d *Daemon) withCodexSocket(box *sandbox.Spec) (func(), error) {
-	sock, cleanup, err := codexSandboxSocketPath(box.Temp)
+	sock, cleanup, err := codexbridge.SandboxSocketPath(box.Temp)
 	if err != nil {
 		return nil, fmt.Errorf("workspace sandbox: codex socket: %w", err)
 	}
@@ -576,23 +577,6 @@ func (d *Daemon) withCodexSocket(box *sandbox.Spec) (func(), error) {
 		box.Sockets = append(box.Sockets, sock)
 	}
 	return cleanup, nil
-}
-
-// codexSandboxSockForSpec returns the socket path reserved for a sandboxed
-// Codex session in box, or "" for unsandboxed sessions.
-func codexSandboxSockForSpec(box *sandbox.Spec) string {
-	if box == nil {
-		return ""
-	}
-	for _, w := range box.Writable {
-		if strings.HasSuffix(w, ".sock") {
-			return w
-		}
-	}
-	if box.Temp != "" {
-		return filepath.Join(box.Temp, "codex.sock")
-	}
-	return ""
 }
 
 // isNative reports whether program runs agent name's own CLI.

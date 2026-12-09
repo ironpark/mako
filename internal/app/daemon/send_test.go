@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -300,15 +300,10 @@ func TestHandleSendRoutesCodexUserPromptViaBridgeWithFallback(t *testing.T) {
 
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
-	bctx, bcancel := context.WithCancel(t.Context())
-	defer bcancel()
-	d.attachCodexBridge(s, &codexBridge{
-		sessionID: "codex-gui",
-		client:    client,
-		ctx:       bctx,
-		cancel:    bcancel,
-		tid:       "thread-1",
-	})
+	b := codexbridge.NewBridge(t.Context(), "codex-gui", client, nil, nil, nil)
+	b.SetThread("thread-1", false)
+	defer b.Close()
+	d.attachCodexBridge(s, b)
 
 	send := func(text string, keys []byte) {
 		t.Helper()

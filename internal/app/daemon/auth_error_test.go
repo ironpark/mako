@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -220,18 +221,8 @@ func TestCodexAppServerAuthErrorLifecycle(t *testing.T) {
 	}
 	defer s.Close()
 
-	b := &codexBridge{
-		ctx:          t.Context(),
-		epoch:        1,
-		tid:          "thr-1",
-		bound:        true,
-		itemIndices:  map[string]int32{},
-		thinkingSeen: map[string]bool{},
-		fgItems:      map[string]bool{},
-		fgProcesses:  map[string]bool{},
-		ignored:      map[string]bool{},
-		abandoned:    map[string]bool{},
-	}
+	b := codexbridge.NewBridge(t.Context(), s.ID(), nil, nil, nil, nil)
+	b.SetThread("thr-1", true)
 
 	emitAtEpoch := func(epoch uint64, method string, params any) {
 		t.Helper()
@@ -239,7 +230,7 @@ func TestCodexAppServerAuthErrorLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d.handleCodexNotification(s, b, appserver.Notification{
+		d.codexMgr().HandleNotification(s, b, appserver.Notification{
 			Method: method,
 			Params: raw,
 		}, epoch)

@@ -1,4 +1,4 @@
-package daemon
+package codexbridge
 
 import (
 	"context"
@@ -14,29 +14,29 @@ import (
 )
 
 const (
-	// maxPendingCodexRateLimitWindows bounds buffered pre-resolution rate-limit
+	// MaxPendingRateLimitWindows bounds buffered pre-resolution rate-limit
 	// windows per session (at most 8 distinct Minutes windows, keeping the latest
 	// observation per window).
-	maxPendingCodexRateLimitWindows = 8
+	MaxPendingRateLimitWindows = 8
 
 	// codexAsyncAuthTimeout bounds asynchronous auth re-reads triggered by
 	// account/updated notifications or direct-PTY probes.
 	codexAsyncAuthTimeout = 8 * time.Second
 )
 
-// codexUsageReporter serializes effective-auth attribution for a single Codex
+// UsageReporter serializes effective-auth attribution for a single Codex
 // session across boot reads, live account/updated transitions, force-restarts,
 // and direct-PTY probes.
 //
 // Invariants:
 //   - Ordering: observations carry (epoch, seq). Stale epochs (epoch < curEpoch)
 //     and stale sequences (epoch == curEpoch && seq < curSeq) are ignored.
-//   - Bounded state: pending retains at most maxPendingCodexRateLimitWindows
+//   - Bounded state: pending retains at most MaxPendingRateLimitWindows
 //     windows (latest per Minutes) while unresolved; pre-transition pending
 //     windows are cleared on account/updated or epoch advance.
 //   - Non-blocking: Report never waits on RPCs or subprocess probes, and
 //     external callbacks (RecordSessionLimits, onAccount) always run outside mu.
-type codexUsageReporter struct {
+type UsageReporter struct {
 	mu sync.Mutex
 
 	collector *usage.Collector
@@ -56,8 +56,8 @@ type codexUsageReporter struct {
 	onAccount   func(encoded string)
 }
 
-func newCodexUsageReporter(collector *usage.Collector, baseAcct usage.Account) *codexUsageReporter {
-	return &codexUsageReporter{
+func NewUsageReporter(collector *usage.Collector, baseAcct usage.Account) *UsageReporter {
+	return &UsageReporter{
 		collector: collector,
 		baseAcct:  baseAcct,
 		epoch:     1,
@@ -67,7 +67,7 @@ func newCodexUsageReporter(collector *usage.Collector, baseAcct usage.Account) *
 // SetAccountSink registers a callback (typically (*session.Session).SetUsageAccount)
 // invoked whenever effective auth resolves or changes. If already resolved, fn
 // is called immediately with the current encoded account.
-func (r *codexUsageReporter) SetAccountSink(fn func(encoded string)) {
+func (r *UsageReporter) SetAccountSink(fn func(encoded string)) {
 	if r == nil {
 		return
 	}
@@ -90,7 +90,7 @@ func (r *codexUsageReporter) SetAccountSink(fn func(encoded string)) {
 
 // EncodedAccount returns the persisted usage.Account representation reflecting
 // the reporter's current state (ChatGPT, NoAccount, or Pending).
-func (r *codexUsageReporter) EncodedAccount() string {
+func (r *UsageReporter) EncodedAccount() string {
 	if r == nil {
 		return ""
 	}
@@ -99,7 +99,7 @@ func (r *codexUsageReporter) EncodedAccount() string {
 	return r.encodedLocked()
 }
 
-func (r *codexUsageReporter) encodedLocked() string {
+func (r *UsageReporter) encodedLocked() string {
 	if !r.resolved {
 		return r.baseAcct.WithPending().Encode()
 	}
@@ -110,7 +110,7 @@ func (r *codexUsageReporter) encodedLocked() string {
 }
 
 // CurrentAccount returns the currently attributable account, if resolved as ChatGPT.
-func (r *codexUsageReporter) CurrentAccount() (usage.Account, bool) {
+func (r *UsageReporter) CurrentAccount() (usage.Account, bool) {
 	if r == nil {
 		return usage.Account{}, false
 	}
@@ -127,7 +127,7 @@ func (r *codexUsageReporter) CurrentAccount() (usage.Account, bool) {
 // when transitioning away from an already-resolved account or advancing epoch),
 // buffered pre-transition limits are cleared so they can never flush into a
 // different account.
-func (r *codexUsageReporter) BeginResolve(epoch uint64, clearPending bool) (uint64, bool) {
+func (r *UsageReporter) BeginResolve(epoch uint64, clearPending bool) (uint64, bool) {
 	if r == nil {
 		return 0, false
 	}
@@ -166,7 +166,7 @@ func (r *codexUsageReporter) BeginResolve(epoch uint64, clearPending bool) (uint
 
 // StartAsyncResolve begins an asynchronous auth check bound to (epoch, seq) and
 // parentCtx, canceling any superseded probe immediately.
-func (r *codexUsageReporter) StartAsyncResolve(
+func (r *UsageReporter) StartAsyncResolve(
 	parentCtx context.Context,
 	epoch uint64,
 	clearPending bool,
@@ -221,7 +221,7 @@ func (r *codexUsageReporter) StartAsyncResolve(
 
 // Resolve applies an asynchronous auth observation for (epoch, seq) if it has
 // not been superseded by a newer epoch or sequence.
-func (r *codexUsageReporter) Resolve(epoch, seq uint64, auth appserver.EffectiveAuth) bool {
+func (r *UsageReporter) Resolve(epoch, seq uint64, auth appserver.EffectiveAuth) bool {
 	if r == nil {
 		return false
 	}
@@ -244,7 +244,7 @@ func (r *codexUsageReporter) Resolve(epoch, seq uint64, auth appserver.Effective
 
 // ResolveImmediate synchronously advances seq on epoch, cancels any in-flight
 // probe, and applies auth immediately.
-func (r *codexUsageReporter) ResolveImmediate(epoch uint64, auth appserver.EffectiveAuth) bool {
+func (r *UsageReporter) ResolveImmediate(epoch uint64, auth appserver.EffectiveAuth) bool {
 	if r == nil {
 		return false
 	}
@@ -264,7 +264,7 @@ func (r *codexUsageReporter) ResolveImmediate(epoch uint64, auth appserver.Effec
 
 // EnsureBootResolved binds boot auth on epoch if the reporter has not yet
 // resolved on epoch (no-op if already resolved on epoch or later).
-func (r *codexUsageReporter) EnsureBootResolved(epoch uint64, auth appserver.EffectiveAuth) bool {
+func (r *UsageReporter) EnsureBootResolved(epoch uint64, auth appserver.EffectiveAuth) bool {
 	if r == nil {
 		return false
 	}
@@ -287,7 +287,7 @@ func (r *codexUsageReporter) EnsureBootResolved(epoch uint64, auth appserver.Eff
 // superseded by a newer epoch or sequence. Used by forceRestartCodexBridge
 // after BeginResolve(targetEpoch, true) and BEFORE exposing the new app-server
 // client to runCodexBridge.
-func (r *codexUsageReporter) ResolveBoot(epoch, seq uint64, auth appserver.EffectiveAuth) bool {
+func (r *UsageReporter) ResolveBoot(epoch, seq uint64, auth appserver.EffectiveAuth) bool {
 	if r == nil {
 		return false
 	}
@@ -309,7 +309,7 @@ func (r *codexUsageReporter) ResolveBoot(epoch, seq uint64, auth appserver.Effec
 
 // applyAuthUnlock updates resolved/acct, drains pending, unlocks r.mu, and
 // invokes external callbacks outside mu. Caller must hold r.mu.
-func (r *codexUsageReporter) applyAuthUnlock(auth appserver.EffectiveAuth) bool {
+func (r *UsageReporter) applyAuthUnlock(auth appserver.EffectiveAuth) bool {
 	resolvedAcct := r.baseAcct.WithCodexAuth(auth)
 	if resolvedAcct.Attributable() {
 		r.acct = &resolvedAcct
@@ -342,7 +342,7 @@ func (r *codexUsageReporter) applyAuthUnlock(auth appserver.EffectiveAuth) bool 
 }
 
 // Report ingests live rate-limit windows from Session.Report without blocking.
-func (r *codexUsageReporter) Report(u *protocol.Usage) {
+func (r *UsageReporter) Report(u *protocol.Usage) {
 	if r == nil || u == nil || len(u.GetLimits()) == 0 {
 		return
 	}
@@ -369,10 +369,10 @@ func (r *codexUsageReporter) Report(u *protocol.Usage) {
 		}
 		mins := lim.GetMinutes()
 		if r.pending == nil {
-			r.pending = make(map[int64]*protocol.RateLimit, maxPendingCodexRateLimitWindows)
+			r.pending = make(map[int64]*protocol.RateLimit, MaxPendingRateLimitWindows)
 		}
 		if _, exists := r.pending[mins]; !exists {
-			if len(r.pending) >= maxPendingCodexRateLimitWindows && len(r.pendingOrder) > 0 {
+			if len(r.pending) >= MaxPendingRateLimitWindows && len(r.pendingOrder) > 0 {
 				evict := r.pendingOrder[0]
 				r.pendingOrder = r.pendingOrder[1:]
 				delete(r.pending, evict)
@@ -386,7 +386,7 @@ func (r *codexUsageReporter) Report(u *protocol.Usage) {
 
 // Close tears down the reporter on session exit, canceling any in-flight probe
 // and releasing all pending state.
-func (r *codexUsageReporter) Close() {
+func (r *UsageReporter) Close() {
 	if r == nil {
 		return
 	}
@@ -399,19 +399,19 @@ func (r *codexUsageReporter) Close() {
 	r.mu.Unlock()
 }
 
-func (r *codexUsageReporter) cancelProbeLocked() {
+func (r *UsageReporter) cancelProbeLocked() {
 	if r.probeCancel != nil {
 		r.probeCancel()
 		r.probeCancel = nil
 	}
 }
 
-func (r *codexUsageReporter) clearPendingLocked() {
+func (r *UsageReporter) clearPendingLocked() {
 	r.pending = nil
 	r.pendingOrder = nil
 }
 
-func (r *codexUsageReporter) drainPendingLocked() []*protocol.RateLimit {
+func (r *UsageReporter) drainPendingLocked() []*protocol.RateLimit {
 	if len(r.pending) == 0 {
 		return nil
 	}

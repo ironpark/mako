@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -873,11 +874,9 @@ func TestSwitchSessionAgentCodexBridgeHandoffDelivery(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 
 	exited := make(chan struct{})
-	b := newCodexBridge(t.Context(), s.ID(), wsClient, nil, exited, nil)
+	b := codexbridge.NewBridge(t.Context(), s.ID(), wsClient, nil, exited, nil)
 	t.Cleanup(b.Close)
-	d.codexMu.Lock()
-	d.codexBridges = map[string]*codexBridge{s.ID(): b}
-	d.codexMu.Unlock()
+	d.codexMgr().Register(s.ID(), b)
 
 	handoffPrompt := "# Handoff Context\nLarge handoff prompt delivered via Codex app-server."
 	done := make(chan struct{})
@@ -888,7 +887,7 @@ func TestSwitchSessionAgentCodexBridgeHandoffDelivery(t *testing.T) {
 
 	// Simulate the --remote TUI creating its thread shortly after switch.
 	time.Sleep(150 * time.Millisecond)
-	b.setThread("thr-handoff-1", true)
+	b.SetThread("thr-handoff-1", true)
 
 	select {
 	case <-done:

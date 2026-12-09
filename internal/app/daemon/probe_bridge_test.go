@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -17,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -57,8 +57,8 @@ func TestCodexBridgeDisconnectRefreshesDynamicCapsAndFastMode(t *testing.T) {
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
 
-	b := newCodexBridge(t.Context(), s.ID(), client, nil, nil, nil)
-	b.setThread("th-live-caps", true)
+	b := codexbridge.NewBridge(t.Context(), s.ID(), client, nil, nil, nil)
+	b.SetThread("th-live-caps", true)
 	d.attachCodexBridge(s, b)
 	defer b.Close()
 
@@ -142,8 +142,8 @@ func TestCodexBridgeTeardownDoesNotClobberNewerBridgeOrOMPRPC(t *testing.T) {
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
 
-	b1 := newCodexBridge(t.Context(), s.ID(), c1, nil, nil, nil)
-	b1.setThread("th-1", true)
+	b1 := codexbridge.NewBridge(t.Context(), s.ID(), c1, nil, nil, nil)
+	b1.SetThread("th-1", true)
 	d.attachCodexBridge(s, b1)
 	defer b1.Close()
 	d.refreshSessionDynamicCaps(s)
@@ -157,8 +157,8 @@ func TestCodexBridgeTeardownDoesNotClobberNewerBridgeOrOMPRPC(t *testing.T) {
 	})
 
 	// Attach newer bridge b2 while b1's teardown refresh is still pending!
-	b2 := newCodexBridge(t.Context(), s.ID(), c2, nil, nil, nil)
-	b2.setThread("th-2", true)
+	b2 := codexbridge.NewBridge(t.Context(), s.ID(), c2, nil, nil, nil)
+	b2.SetThread("th-2", true)
 	d.attachCodexBridge(s, b2)
 	defer b2.Close()
 
@@ -199,175 +199,8 @@ func TestCodexBridgeTeardownDoesNotClobberNewerBridgeOrOMPRPC(t *testing.T) {
 	}
 }
 
-// TestForceRestartCodexBridgeReleasesOldTaskEpochWhenClosedMidRestart verifies
-// that forceRestartCodexBridge does not leak its previous task-bridge epoch if
-// the bridge closes (or advances epoch) between clearing b.taskEpoch and
-// rebinding on the session — covering both the nil-session fallback and the
-// non-nil session `!rebound` (`b.closed` and `b.epoch != targetEpoch`) paths.
-func TestForceRestartCodexBridgeReleasesOldTaskEpochWhenClosedMidRestart(t *testing.T) {
-	t.Run("nil_session_releases_oldSess_epoch", func(t *testing.T) {
-		srv := startMockCodexWSServer(t, func(json.RawMessage, string, json.RawMessage, func(any)) {})
-		client, err := appserver.DialAppServerWS(t.Context(), srv.wsURL(), "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer client.Close()
-
-		s, err := session.Start(session.Spec{
-			ID:      "codex-restart-epoch-release-nil",
-			NodeID:  "test-node",
-			Agent:   "codex",
-			Project: t.TempDir(),
-			Command: testSleepCommand(),
-			Cols:    80,
-			Rows:    24,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer s.Close()
-
-		d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-		d.sessions.add(s)
-
-		s.SetConversation("th-epoch", "")
-		b := newCodexBridge(t.Context(), s.ID(), client, nil, nil, nil)
-		b.session = s
-		oldEpoch := s.BindTaskBridge()
-		b.mu.Lock()
-		b.taskEpoch = oldEpoch
-		b.mu.Unlock()
-
-		// Report a bridge task under oldEpoch; log fallback must stay suppressed
-		// while oldEpoch is bound.
-		s.ReportBridgeTasks("th-epoch", oldEpoch, []*protocol.BackgroundTask{{Id: "bridge-1", Status: "running"}})
-		s.ReportTasks("th-epoch", []*protocol.BackgroundTask{{Id: "log-1", Status: "running"}})
-		if got := s.Info().GetTasks(); len(got) != 1 || got[0].GetId() != "bridge-1" {
-			t.Fatalf("tasks while bridge epoch bound = %+v, want [bridge-1]", got)
-		}
-
-		// Passing nil session exercises the oldSess != nil && oldTaskEpoch != 0 release path.
-		b.restartServer = func(context.Context, string) (*codexRestartOutcome, error) {
-			b.Close()
-			return nil, context.Canceled
-		}
-		_, _ = d.forceRestartCodexBridge(nil, b)
-
-		// Old task epoch must be released so log task polling regains authority.
-		s.ReportTasks("th-epoch", []*protocol.BackgroundTask{{Id: "log-after-release", Status: "running"}})
-		if got := s.Info().GetTasks(); len(got) != 1 || got[0].GetId() != "log-after-release" {
-			t.Fatalf("tasks after oldTaskEpoch release = %+v, want [log-after-release]", got)
-		}
-	})
-
-	cases := []struct {
-		name   string
-		mutate func(b *codexBridge)
-	}{
-		{
-			name:   "not_rebound_when_bridge_closed_before_rebind",
-			mutate: func(b *codexBridge) { b.Close() },
-		},
-		{
-			name: "not_rebound_when_epoch_advanced_before_rebind",
-			mutate: func(b *codexBridge) {
-				b.mu.Lock()
-				b.epoch++
-				b.mu.Unlock()
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := startMockCodexWSServer(t, func(json.RawMessage, string, json.RawMessage, func(any)) {})
-			client, err := appserver.DialAppServerWS(t.Context(), srv.wsURL(), "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-
-			// Use a running headless session so s.Restart returns an error without
-			// tearing down s to StateExited, letting us verify post-return that
-			// line 1292's !rebound branch (and not b.Close or exit) released oldTaskEpoch.
-			s, err := session.StartHeadless(session.Spec{
-				ID:      "codex-not-rebound-" + tc.name,
-				NodeID:  "test-node",
-				Agent:   "codex",
-				Project: t.TempDir(),
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.ExitHeadless(0)
-
-			d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-			d.sessions.add(s)
-
-			s.SetConversation("th-not-rebound", "")
-			b := newCodexBridge(t.Context(), s.ID(), client, nil, nil, nil)
-			defer b.Close()
-			b.session = s
-			oldEpoch := s.BindTaskBridge()
-			b.mu.Lock()
-			b.taskEpoch = oldEpoch
-			b.ensureInitLocked()
-			swapped := b.swapped
-			b.mu.Unlock()
-			b.restartServer = func(context.Context, string) (*codexRestartOutcome, error) {
-				return nil, context.Canceled
-			}
-
-			s.ReportBridgeTasks("th-not-rebound", oldEpoch, []*protocol.BackgroundTask{{Id: "bridge-1", Status: "running"}})
-			s.ReportTasks("th-not-rebound", []*protocol.BackgroundTask{{Id: "log-1", Status: "running"}})
-			if got := s.Info().GetTasks(); len(got) != 1 || got[0].GetId() != "bridge-1" {
-				t.Fatalf("tasks while bridge epoch bound = %+v, want [bridge-1]", got)
-			}
-
-			// Hold d.live.mu so forceRestartCodexBridge(s, b) captures oldTaskEpoch,
-			// clears b.taskEpoch = 0, signals b.swapped, and deterministically pauses
-			// at d.live.clear(s.ID()) right before the !rebound check.
-			d.live.mu.Lock()
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				_, _ = d.forceRestartCodexBridge(s, b)
-			}()
-
-			select {
-			case <-swapped:
-			case <-time.After(3 * time.Second):
-				d.live.mu.Unlock()
-				t.Fatal("forceRestartCodexBridge did not reach swap barrier")
-			}
-
-			// Mutate b (close or advance epoch) while b.taskEpoch is already 0 so
-			// neither b.Close() nor the stale epoch can release oldTaskEpoch — only
-			// the `!rebound && oldTaskEpoch != 0` branch in forceRestartCodexBridge can!
-			tc.mutate(b)
-
-			// Confirm oldTaskEpoch is still bound before releasing d.live.mu.
-			s.ReportTasks("th-not-rebound", []*protocol.BackgroundTask{{Id: "log-still-blocked", Status: "running"}})
-			if got := s.Info().GetTasks(); len(got) != 1 || got[0].GetId() != "bridge-1" {
-				d.live.mu.Unlock()
-				t.Fatalf("oldTaskEpoch was unexpectedly released before !rebound branch: %+v", got)
-			}
-
-			d.live.mu.Unlock()
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("forceRestartCodexBridge did not finish")
-			}
-
-			// The !rebound branch must have released oldTaskEpoch so log tasks regain authority.
-			s.ReportTasks("th-not-rebound", []*protocol.BackgroundTask{{Id: "log-after-not-rebound", Status: "running"}})
-			if got := s.Info().GetTasks(); len(got) != 1 || got[0].GetId() != "log-after-not-rebound" {
-				t.Fatalf("tasks after !rebound release = %+v, want [log-after-not-rebound]", got)
-			}
-		})
-	}
-}
+// TestForceRestartCodexBridgeReleasesOldTaskEpochWhenClosedMidRestart moved to
+// internal/app/daemon/codexbridge/bridge_test.go alongside the bridge runtime.
 
 // TestDaemonProbesInvalidateOnBinaryUpgrade verifies that daemon runtime probe
 // helpers (supportsCodexAppServer, probeHookSupport, withOptionalFlag) share

@@ -31,6 +31,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/makoenv"
@@ -429,7 +430,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 			}
 		}
 	}
-	var codexUsageRep *codexUsageReporter
+	var codexUsageRep *codexbridge.UsageReporter
 	var bindUsage func(*session.Session)
 	var teardownUsage func()
 	spec.UsageAccount, spec.OnUsageReport, codexUsageRep, bindUsage, teardownUsage = d.reattachedSessionUsageForRestore(
@@ -472,7 +473,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 			d.storeSessions().EndExec(reattachedExec, sessionstore.ErrExecEnded)
 		}
 	}()
-	var bridge *codexBridge
+	var bridge *codexbridge.Bridge
 	nextExec := rp.Exec.Clone()
 	if server != nil {
 		serverRun := server.runDir
@@ -488,24 +489,24 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 			split = appserver.SplitRemoteLaunch(launchCmd)
 		}
 		serverEnv := maps.Clone(usageEnv)
-		cfg := codexServerLaunchConfig{
-			runDir: run, sessionID: id, project: spec.Project,
-			split:       split,
-			serverEnv:   serverEnv,
-			stateDirKey: codexStateDirKey(serverEnv),
+		cfg := codexbridge.ServerLaunchConfig{
+			RunDir: run, SessionID: id, Project: spec.Project,
+			Split:       split,
+			ServerEnv:   serverEnv,
+			StateDirKey: codexbridge.StateDirKey(serverEnv),
 			CoreBinary:  d.coreBinary, BuildHash: d.coreBuildHash,
 			CodexRunID: rp.Exec.CodexRunID, WriteAheadRunID: d.codexWriteAhead(activeRun),
-			sandboxed:      baseDef.Sandbox != "",
-			savedOverrides: rp.Exec.CodexOverrides,
-			run:            activeRun,
-			usageReporter:  codexUsageRep,
+			Sandboxed:      baseDef.Sandbox != "",
+			SavedOverrides: rp.Exec.CodexOverrides,
+			Run:            activeRun,
+			UsageReporter:  codexUsageRep,
 		}
 		bridge, err = d.reattachCodexBridge(ctx, s, info, server.meta, server.client, &cfg)
 		if err != nil {
 			_ = s.Detach()
 			return false, err
 		}
-		bridge.run = activeRun
+		bridge.SetRun(activeRun)
 		if !server.stopTimeout() {
 			bridge.Detach()
 			_ = s.Detach()
@@ -513,27 +514,16 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 		}
 		server.client = nil
 		endpoint := *server.meta.Codex
-		bridge.mu.Lock()
-		bridge.restartServer = func(ctx context.Context, threadID string) (*codexRestartOutcome, error) {
+		bridge.SetRestartServer(func(ctx context.Context, threadID string, overrides codexbridge.RestartOverrides) (*codexbridge.RestartOutcome, error) {
 			curRec, ok := d.savedRecord(id)
 			curRP, hasCurRun := d.storeSessions().RunPersist(id)
 			if !ok || !hasCurRun || curRP.Exec.CodexRunID == "" {
 				return nil, fmt.Errorf("missing Codex restart journal")
 			}
-			cfg := cfg
-			cfg.CodexRunID = curRP.Exec.CodexRunID
-			bridge.mu.Lock()
-			overrides := codexRestartOverrides{
-				model:       cmp.Or(bridge.modelOverride, bridge.model),
-				effort:      cmp.Or(bridge.effortOverride, bridge.effort),
-				approval:    bridge.approvalPolicy,
-				sandbox:     bridge.sandboxMode,
-				serviceTier: bridge.serviceTierOverride,
-			}
-			bridge.mu.Unlock()
-			return d.restartRecoveredCodex(ctx, curRec, endpoint, cfg, threadID, overrides)
-		}
-		bridge.mu.Unlock()
+			cfgCopy := cfg
+			cfgCopy.CodexRunID = curRP.Exec.CodexRunID
+			return d.restartRecoveredCodex(ctx, curRec, endpoint, cfgCopy, threadID, overrides)
+		})
 	} else {
 		nextExec.CodexRunID = ""
 	}
@@ -823,7 +813,7 @@ func validCodexEndpoint(run, id, sandboxMode string, endpoint *corewire.CodexMet
 	return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700 && dirOwnedByCurrentUser(st)
 }
 
-func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Record, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID string, overrides codexRestartOverrides) (*codexRestartOutcome, error) {
+func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Record, endpoint corewire.CodexMeta, cfg codexbridge.ServerLaunchConfig, threadID string, overrides codexbridge.RestartOverrides) (*codexbridge.RestartOutcome, error) {
 	r := rec.Def.Request
 	configured := d.agents()
 	rawLaunch, err := resolveOpenLaunch(r, r.GetEnv(), configured)
@@ -833,13 +823,13 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 	if len(rawLaunch.Command) == 0 || !isNative("codex", rawLaunch.Command[0]) {
 		return nil, fmt.Errorf("native Codex launch unavailable")
 	}
-	id := cfg.sessionID
-	extra := d.projectDirs(cfg.project)
+	id := cfg.SessionID
+	extra := d.projectDirs(cfg.Project)
 	cl, err := d.checkLaunchAndSandbox(ctx, rawLaunch, checkLaunchOpts{
 		RunID:     id,
 		AgentName: "codex",
 		Profile:   r.GetProfile(),
-		Dir:       cfg.project,
+		Dir:       cfg.Project,
 		ExtraDirs: extra,
 		Origin:    launchgate.SandboxOrigin{Prior: rec.Def.Sandbox, PriorPreserved: true},
 	})
@@ -859,17 +849,17 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 	launch.Command = withProjectDirs("codex", launch.Command, extra)
 	servers := d.resolveExternalServers(ctx, launch.ContextServers)
 	if d.sessionAgentMCPEnabled(sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)) && d.projectAgents.peer(id) != nil {
-		servers = append(servers, agent.Server{ID: agentMCPName, Command: d.hookBinary, Args: []string{agentMCPArg, filepath.Join(cfg.runDir, "agents.sock")}, Env: map[string]string{"MAKO_SESSION": id}})
-		launch.SetEnv("AGENT_MAKO_SOCKET", filepath.Join(cfg.runDir, agentCLISock))
+		servers = append(servers, agent.Server{ID: agentMCPName, Command: d.hookBinary, Args: []string{agentMCPArg, filepath.Join(cfg.RunDir, "agents.sock")}, Env: map[string]string{"MAKO_SESSION": id}})
+		launch.SetEnv("AGENT_MAKO_SOCKET", filepath.Join(cfg.RunDir, agentCLISock))
 	}
 	if srv, ok := agentreg.As[agent.Servers]("codex"); ok {
-		if _, err := srv.WithServers(&launch.Launch, d.withSecretShims(servers, id, true), cfg.runDir, id); err != nil {
+		if _, err := srv.WithServers(&launch.Launch, d.withSecretShims(servers, id, true), cfg.RunDir, id); err != nil {
 			return nil, err
 		}
 	}
 	if rec.Def.Sandbox != "" {
 		var box *sandbox.Spec
-		box, err = d.sandboxSpec(id, "codex", rec.Def.Sandbox, launchgate.Roots(cfg.project, extra), cl.SandboxHome())
+		box, err = d.sandboxSpec(id, "codex", rec.Def.Sandbox, launchgate.Roots(cfg.Project, extra), cl.SandboxHome())
 		if err != nil {
 			return nil, err
 		}
@@ -880,20 +870,20 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 			box.Sockets = append(box.Sockets, path)
 		}
 		launch.Command = appserver.WithoutOwnSandboxTopLevel(launch.Command)
-		cfg.sandbox = box
+		cfg.Sandbox = box
 		cl = cl.WithSandboxSpec(box)
 	}
 	cl = cl.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
-	cfg.checked = cl
-	cfg.sandboxed = rec.Def.Sandbox != ""
-	cfg.serverEnv = cl.Env()
-	cfg.split = appserver.SplitRemoteLaunch(cl.Command())
-	cfg.stateDirKey = codexStateDirKey(cfg.serverEnv)
+	cfg.Checked = cl
+	cfg.Sandboxed = rec.Def.Sandbox != ""
+	cfg.ServerEnv = cl.Env()
+	cfg.Split = appserver.SplitRemoteLaunch(cl.Command())
+	cfg.StateDirKey = codexbridge.StateDirKey(cfg.ServerEnv)
 	out, err := d.restartManagedCodexServer(ctx, cfg, threadID, overrides)
 	if err == nil {
-		env := maps.Clone(cfg.serverEnv)
-		maps.Copy(env, out.tuiEnv)
-		out.tuiEnv = env
+		env := maps.Clone(cfg.ServerEnv)
+		maps.Copy(env, out.TUIEnv)
+		out.TUIEnv = env
 	}
 	return out, err
 }

@@ -32,6 +32,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/dev/zedhost"
@@ -1146,7 +1147,7 @@ func TestUnsandboxedCodexSocketUsesPrivate0700DirWhenPathLong(t *testing.T) {
 		t.Skip("Unix socket path test")
 	}
 	longRun := filepath.Join(t.TempDir(), strings.Repeat("deep-run-segment-", 6))
-	sockPath, cleanup, err := codexSocketPath(longRun, "sess-long-id")
+	sockPath, cleanup, err := codexbridge.SocketPath(longRun, "sess-long-id")
 	if err != nil {
 		t.Fatalf("codexSocketPath: %v", err)
 	}
@@ -1155,9 +1156,9 @@ func TestUnsandboxedCodexSocketUsesPrivate0700DirWhenPathLong(t *testing.T) {
 		cleanup()
 		t.Fatalf("codexSocketPath placed socket directly in shared temp dir: %s", sockPath)
 	}
-	if len(sockPath) > maxUnixSocketPathLen {
+	if len(sockPath) > codexbridge.MaxUnixSocketPathLen {
 		cleanup()
-		t.Fatalf("codexSocketPath length %d > %d: %s", len(sockPath), maxUnixSocketPathLen, sockPath)
+		t.Fatalf("codexSocketPath length %d > %d: %s", len(sockPath), codexbridge.MaxUnixSocketPathLen, sockPath)
 	}
 	st, err := os.Lstat(dir)
 	if err != nil {

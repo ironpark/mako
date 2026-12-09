@@ -1,6 +1,6 @@
 //go:build !windows
 
-package daemon
+package codexbridge
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
-const maxUnixSocketPathLen = 96
+const MaxUnixSocketPathLen = 96
 
 type codexAppServerTransport struct {
 	sockPath        string
@@ -51,7 +51,7 @@ func newCodexAppServerTransport(runDir, sandboxSockPath, sessionID string) (*cod
 			return nil, err
 		}
 		var err error
-		sockPath, cleanupDir, err = codexSocketPath(runDir, sessionID)
+		sockPath, cleanupDir, err = SocketPath(runDir, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -70,15 +70,15 @@ func newCodexAppServerTransport(runDir, sandboxSockPath, sessionID string) (*cod
 	}, nil
 }
 
-// codexSandboxSocketPath returns the Unix socket path for a sandboxed Codex
+// SandboxSocketPath returns the Unix socket path for a sandboxed Codex
 // session: inside tempDir (the session's own 0700 Temp folder) whenever it
 // fits the Unix socket path limit, or inside a dedicated 0700 temp directory
 // under /tmp (which cleanup removes) when tempDir is too long. It never
 // places the socket inside Mako's run directory.
-func codexSandboxSocketPath(tempDir string) (sockPath string, cleanup func(), err error) {
+func SandboxSocketPath(tempDir string) (sockPath string, cleanup func(), err error) {
 	if tempDir != "" {
 		candidate := filepath.Join(tempDir, "codex.sock")
-		if len(candidate) <= maxUnixSocketPathLen {
+		if len(candidate) <= MaxUnixSocketPathLen {
 			return candidate, func() {}, nil
 		}
 	}
@@ -93,21 +93,21 @@ func codexSandboxSocketPath(tempDir string) (sockPath string, cleanup func(), er
 	return filepath.Join(dir, "s.sock"), func() { _ = os.RemoveAll(dir) }, nil
 }
 
-// codexSocketPath returns the Unix socket path for an unsandboxed Codex
-// app-server: inside runDir whenever it fits maxUnixSocketPathLen, or inside a
+// SocketPath returns the Unix socket path for an unsandboxed Codex
+// app-server: inside runDir whenever it fits MaxUnixSocketPathLen, or inside a
 // dedicated 0700 private temp directory (removed by cleanup) when runDir is
 // too long. It never binds directly in world-writable /tmp.
-func codexSocketPath(runDir, sessionID string) (sockPath string, cleanup func(), err error) {
+func SocketPath(runDir, sessionID string) (sockPath string, cleanup func(), err error) {
 	candidate := filepath.Join(runDir, "codex-"+sessionID+".sock")
 	// Unix domain socket paths are limited to 104 bytes on macOS and 108 on Linux.
-	if len(candidate) <= maxUnixSocketPathLen {
+	if len(candidate) <= MaxUnixSocketPathLen {
 		return candidate, func() {}, nil
 	}
 	dir, err := os.MkdirTemp("", "mako-codex-*")
 	if err != nil {
 		return "", nil, err
 	}
-	if len(filepath.Join(dir, "s.sock")) > maxUnixSocketPathLen {
+	if len(filepath.Join(dir, "s.sock")) > MaxUnixSocketPathLen {
 		_ = os.RemoveAll(dir)
 		dir, err = os.MkdirTemp("/tmp", "mako-codex-*")
 		if err != nil {
@@ -205,7 +205,7 @@ func (t *codexAppServerTransport) cleanupFiles() {
 	}
 }
 
-func configureCodexServerCmd(cmd *exec.Cmd) {
+func ConfigureServerCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 

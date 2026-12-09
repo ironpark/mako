@@ -1,4 +1,4 @@
-package daemon
+package codexbridge
 
 import (
 	"cmp"
@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -82,7 +83,7 @@ func codexCatalogEfforts(models []agent.ModelInfo) []string {
 	return out
 }
 
-func parseCodexApproval(raw json.RawMessage) string {
+func ParseApproval(raw json.RawMessage) string {
 	var approval string
 	if json.Unmarshal(raw, &approval) == nil {
 		return strings.TrimSpace(approval)
@@ -103,7 +104,7 @@ func normalizeCodexSandboxString(s string) string {
 	}
 }
 
-func normalizeCodexSandbox(raw json.RawMessage) string {
+func NormalizeSandbox(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
 	}
@@ -120,7 +121,7 @@ func normalizeCodexSandbox(raw json.RawMessage) string {
 	return ""
 }
 
-func codexPermissionMode(approval, sandbox, collabMode string) string {
+func PermissionMode(approval, sandbox, collabMode string) string {
 	sandbox = normalizeCodexSandboxString(sandbox)
 	approval = strings.TrimSpace(approval)
 	switch {
@@ -221,10 +222,10 @@ func codexDefaultEffortForModel(entries []appserver.ModelListEntry, m agent.Mode
 	return ""
 }
 
-// fetchCodexModelCatalog queries available models from the live app-server
+// FetchModelCatalog queries available models from the live app-server
 // client, falling back to Codex's local models_cache.json if the live query
 // fails or returns no models.
-func fetchCodexModelCatalog(ctx context.Context, client *appserver.AppServerClient, env map[string]string) (entries []appserver.ModelListEntry, models []agent.ModelInfo, defaultModel, defaultEffort string) {
+func FetchModelCatalog(ctx context.Context, client *appserver.AppServerClient, env map[string]string) (entries []appserver.ModelListEntry, models []agent.ModelInfo, defaultModel, defaultEffort string) {
 	if client != nil {
 		qctx, cancel := context.WithTimeout(ctx, codexModelListTimeout)
 		got, err := client.ListAllModels(qctx)
@@ -282,25 +283,45 @@ func (p persistedCodexOverrides) isZero() bool {
 	return p == (persistedCodexOverrides{})
 }
 
-func (b *codexBridge) isSandboxedLocked() bool {
+func (b *Bridge) isSandboxedLocked() bool {
 	if b.sandboxed {
 		return true
 	}
-	if b.launchCfg != nil && (b.launchCfg.sandboxed || b.launchCfg.sandbox != nil) {
+	if b.launchCfg != nil && (b.launchCfg.Sandboxed || b.launchCfg.Sandbox != nil) {
 		return true
 	}
 	if b.run != nil && b.run.Persist().Launch.Sandbox != "" {
 		return true
 	}
-	if b.d != nil && b.sessionID != "" {
-		if mode, known := b.d.storeSessions().Sandbox(b.sessionID); known && mode != "" {
+	if b.store != nil && b.sessionID != "" {
+		if mode, known := b.store.Sandbox(b.sessionID); known && mode != "" {
 			return true
 		}
 	}
 	return false
 }
 
-func (b *codexBridge) snapshotPersistedOverridesLocked() persistedCodexOverrides {
+// IsSandboxed reports whether this bridge runs under Mako's workspace sandbox.
+func (b *Bridge) IsSandboxed() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.isSandboxedLocked()
+}
+
+// ControlsSnapshot returns the current dynamic control options advertised by b.
+func (b *Bridge) ControlsSnapshot() (modes, modelIDs, efforts []string, protoCatalog []*protocol.AgentModel, ok bool) {
+	if b == nil {
+		return nil, nil, nil, nil, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.controlsSnapshotLocked()
+}
+
+func (b *Bridge) snapshotPersistedOverridesLocked() persistedCodexOverrides {
 	return persistedCodexOverrides{
 		Model:            b.modelOverride,
 		ModelDirty:       b.modelDirty,
@@ -315,8 +336,8 @@ func (b *codexBridge) snapshotPersistedOverridesLocked() persistedCodexOverrides
 	}
 }
 
-func (b *codexBridge) persistOverrides() {
-	if b == nil || b.d == nil || b.run == nil {
+func (b *Bridge) persistOverrides() {
+	if b == nil || b.store == nil || b.run == nil {
 		return
 	}
 	b.mu.Lock()
@@ -329,7 +350,7 @@ func (b *codexBridge) persistOverrides() {
 			raw = encoded
 		}
 	}
-	_, _ = b.d.storeSessions().RunSetExec(b.run, func(ex *sessionstore.ExecState) {
+	_, _ = b.store.RunSetExec(b.run, func(ex *sessionstore.ExecState) {
 		ex.CodexOverrides = raw
 	})
 }
@@ -338,7 +359,7 @@ func (b *codexBridge) persistOverrides() {
 // RunPersist.Exec.CodexOverrides during crash reattachment (#184-4). Any mode
 // disallowed under Mako's workspace sandbox is rejected so reattached sandboxed
 // sessions never inherit relaxed nested-sandbox modes.
-func (b *codexBridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *codexBootSnapshot) {
+func (b *Bridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *BootSnapshot) {
 	if len(raw) == 0 {
 		return
 	}
@@ -352,8 +373,8 @@ func (b *codexBridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *c
 		b.modelDirty = ov.ModelDirty
 		b.model = ov.Model
 		if snap != nil {
-			snap.model = ov.Model
-			snap.usage.Model = ov.Model
+			snap.Model = ov.Model
+			snap.Usage.Model = ov.Model
 		}
 	}
 	if ov.Effort != "" {
@@ -361,8 +382,8 @@ func (b *codexBridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *c
 		b.effortDirty = ov.EffortDirty
 		b.effort = ov.Effort
 		if snap != nil {
-			snap.effort = ov.Effort
-			snap.usage.Effort = ov.Effort
+			snap.Effort = ov.Effort
+			snap.Usage.Effort = ov.Effort
 		}
 	}
 	if ov.Mode != "" && slices.Contains(codexAllowedModes(sandboxed), ov.Mode) {
@@ -375,15 +396,15 @@ func (b *codexBridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *c
 			b.collabMode = "default"
 		}
 		if snap != nil {
-			snap.permMode = ov.Mode
-			snap.collabMode = b.collabMode
-			snap.usage.PermissionMode = ov.Mode
+			snap.PermMode = ov.Mode
+			snap.CollabMode = b.collabMode
+			snap.Usage.PermissionMode = ov.Mode
 		}
 	}
 	if ov.Approval != "" {
 		b.approvalPolicy = ov.Approval
 		if snap != nil {
-			snap.approval = ov.Approval
+			snap.Approval = ov.Approval
 		}
 	}
 	if ov.Sandbox != "" {
@@ -391,7 +412,7 @@ func (b *codexBridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *c
 		if !sandboxed || normSB == appserver.FullAccess {
 			b.sandboxMode = normSB
 			if snap != nil {
-				snap.sandbox = normSB
+				snap.Sandbox = normSB
 			}
 		}
 	}
@@ -401,27 +422,27 @@ func (b *codexBridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *c
 		b.fastMode = appserver.IsFastServiceTier(ov.ServiceTier)
 		b.initFastMode = b.fastMode
 		if snap != nil {
-			snap.fastMode = b.fastMode
-			snap.usage.FastMode = new(b.fastMode)
+			snap.FastMode = b.fastMode
+			snap.Usage.FastMode = new(b.fastMode)
 		}
 	}
 }
 
-func (b *codexBridge) writableRootsLocked() []string {
+func (b *Bridge) writableRootsLocked() []string {
 	if b.launchCfg == nil {
 		return nil
 	}
-	return slices.Clone(b.launchCfg.split.WritableRoots)
+	return slices.Clone(b.launchCfg.Split.WritableRoots)
 }
 
-func (b *codexBridge) serverEnvLocked() map[string]string {
+func (b *Bridge) serverEnvLocked() map[string]string {
 	if b.launchCfg == nil {
 		return nil
 	}
-	return b.launchCfg.serverEnv
+	return b.launchCfg.ServerEnv
 }
 
-func (b *codexBridge) controlsSnapshotLocked() (modes, modelIDs, efforts []string, protoCatalog []*protocol.AgentModel, ok bool) {
+func (b *Bridge) controlsSnapshotLocked() (modes, modelIDs, efforts []string, protoCatalog []*protocol.AgentModel, ok bool) {
 	if b.closed || (b.client == nil && len(b.modelCatalog) == 0) {
 		return nil, nil, nil, nil, false
 	}
@@ -429,12 +450,12 @@ func (b *codexBridge) controlsSnapshotLocked() (modes, modelIDs, efforts []strin
 	modelIDs = codexCatalogModelIDs(b.modelCatalog)
 	efforts = codexCatalogEfforts(b.modelCatalog)
 	if len(b.modelCatalog) > 0 {
-		protoCatalog = toProtoModels(b.modelCatalog)
+		protoCatalog = bridgehost.ToProtoModels(b.modelCatalog)
 	}
 	return modes, modelIDs, efforts, protoCatalog, true
 }
 
-func (b *codexBridge) publishControls(s *session.Session) {
+func (b *Bridge) publishControls(s *session.Session) {
 	if b == nil || s == nil {
 		return
 	}
@@ -445,22 +466,22 @@ func (b *codexBridge) publishControls(s *session.Session) {
 		return
 	}
 	s.SetDynamicControls(modes, modelIDs, efforts, protoCatalog)
-	if b.d != nil && b.run != nil {
-		b.d.storeSessions().RunReportProvider(b.run, sessionstore.ProviderUpdate{
+	if b.store != nil && b.run != nil {
+		b.store.RunReportProvider(b.run, sessionstore.ProviderUpdate{
 			Controls:    s.Info().GetControls(),
 			SetControls: true,
 		})
 	}
 }
 
-func (b *codexBridge) hasPendingSettingsLocked() bool {
+func (b *Bridge) hasPendingSettingsLocked() bool {
 	return (b.serviceTierDirty && b.serviceTierOverride != "") ||
 		(b.modelDirty && b.modelOverride != "") ||
 		(b.effortDirty && b.effortOverride != "") ||
 		(b.modeDirty && b.modeOverride != "")
 }
 
-func (b *codexBridge) applyTurnStartOverridesLocked(params *appserver.TurnStartParams) (sentModel, sentEffort, sentMode, sentTier string) {
+func (b *Bridge) applyTurnStartOverridesLocked(params *appserver.TurnStartParams) (sentModel, sentEffort, sentMode, sentTier string) {
 	if b.serviceTierDirty && b.serviceTierOverride != "" {
 		params.ServiceTier = b.serviceTierOverride
 		sentTier = b.serviceTierOverride
@@ -495,7 +516,7 @@ func (b *codexBridge) applyTurnStartOverridesLocked(params *appserver.TurnStartP
 	return sentModel, sentEffort, sentMode, sentTier
 }
 
-func (b *codexBridge) clearSentOverridesLocked(sentModel, sentEffort, sentMode, sentTier string) {
+func (b *Bridge) clearSentOverridesLocked(sentModel, sentEffort, sentMode, sentTier string) {
 	if sentTier != "" && b.serviceTierOverride == sentTier {
 		b.serviceTierDirty = false
 	}
@@ -514,7 +535,7 @@ func (b *codexBridge) clearSentOverridesLocked(sentModel, sentEffort, sentMode, 
 // permission/collaboration mode changes via `thread/settings/update`, falling
 // back to `thread/resume` or deferred `turn/start` overrides on older Codex
 // versions or unmaterialized threads. Global Codex config is never modified.
-func (b *codexBridge) configure(ctx context.Context, s *session.Session, mode, model, effort string) error {
+func (b *Bridge) Configure(ctx context.Context, s *session.Session, mode, model, effort string) error {
 	if mode == "" && model == "" && effort == "" {
 		return nil
 	}
@@ -559,7 +580,7 @@ func (b *codexBridge) configure(ctx context.Context, s *session.Session, mode, m
 	if model != "" {
 		matchedModel, hasMatchedModel = findCodexCatalogModel(catalog, model)
 		if !hasMatchedModel {
-			if freshEntries, freshModels, _, _ := fetchCodexModelCatalog(tctx, client, serverEnv); len(freshModels) > 0 {
+			if freshEntries, freshModels, _, _ := FetchModelCatalog(tctx, client, serverEnv); len(freshModels) > 0 {
 				entries, catalog = freshEntries, freshModels
 				b.mu.Lock()
 				if !b.closed && b.epoch == epoch {
@@ -711,7 +732,7 @@ func (b *codexBridge) configure(ctx context.Context, s *session.Session, mode, m
 			if effort != "" {
 				resumeParams.Config = map[string]any{"model_reasoning_effort": effort}
 			}
-			_, err := resumeCodexThread(tctx, client, resumeParams)
+			_, err := ResumeThread(tctx, client, resumeParams)
 			switch {
 			case err == nil:
 				dirty = false
@@ -783,7 +804,7 @@ func (b *codexBridge) configure(ctx context.Context, s *session.Session, mode, m
 
 // flushPendingSettings proactively pushes any settings configured before the
 // TUI created its initial thread as soon as `thread/started` binds b.tid.
-func (b *codexBridge) flushPendingSettings(s *session.Session, epoch uint64) {
+func (b *Bridge) flushPendingSettings(s *session.Session, epoch uint64) {
 	b.mu.Lock()
 	if b.closed || b.epoch != epoch || b.client == nil || b.tid == "" || b.settingsUpdateUnsupported {
 		b.mu.Unlock()

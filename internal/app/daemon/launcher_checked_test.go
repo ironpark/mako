@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -111,10 +112,10 @@ func TestCheckedLaunchGatesAndAux(t *testing.T) {
 		t.Fatal("supportsCodexAppServer returned true for zero launchgate.CheckedLaunch")
 	}
 	var cid, tp string
-	if _, b, _ := d.prepareCodexAppServerWithCore(t.Context(), "s1", zero, nil, &cid, &tp, codexCoreOptions{}); b != nil {
+	if _, b, _ := d.prepareCodexAppServerWithCore(t.Context(), "s1", zero, nil, &cid, &tp, codexbridge.CoreOptions{}); b != nil {
 		t.Fatal("prepareCodexAppServerWithCore returned non-nil bridge for zero launchgate.CheckedLaunch")
 	}
-	if _, _, err := buildCodexServerCommand(zero, appserver.RemoteLaunchSplit{Program: "codex"}, "", nil, nil); err == nil {
+	if _, _, err := codexbridge.BuildServerCommand(zero, appserver.RemoteLaunchSplit{Program: "codex"}, "", nil, nil); err == nil {
 		t.Fatal("buildCodexServerCommand accepted zero launchgate.CheckedLaunch")
 	}
 	if _, _, err := d.ompTreeForkSidecar(t.Context(), zero, &sessionstore.Record{}, dir, "e1"); err == nil {
@@ -851,22 +852,22 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DialAppServerWS: %v", err)
 	}
-	b1 := newCodexBridge(t.Context(), sid, c1, nil, nil, nil)
-	b1.d = d
-	b1.run = run
-	b1.sandboxed = true
-	b1.tid = "th-sb-1"
-	b1.modelCatalog = []agent.ModelInfo{{ID: "gpt-6.2-sol", Efforts: []string{"medium", "high"}}}
+	b1 := codexbridge.NewBridge(t.Context(), sid, c1, nil, nil, nil)
+	b1.SetStore(d.storeSessions())
+	b1.SetRun(run)
+	b1.SetSandboxed(true)
+	b1.SetThread("th-sb-1", false)
+	b1.SetModelCatalog([]agent.ModelInfo{{ID: "gpt-6.2-sol", Efforts: []string{"medium", "high"}}})
 	defer b1.Close()
 
-	if err := b1.configure(t.Context(), s, "plan", "gpt-6.2-sol", "high"); err != nil {
+	if err := b1.Configure(t.Context(), s, "plan", "gpt-6.2-sol", "high"); err != nil {
 		t.Fatalf("configure(plan/gpt-6.2-sol/high): %v", err)
 	}
-	if err := b1.setFastMode(t.Context(), s, true); err != nil {
+	if err := b1.SetFastMode(t.Context(), s, true); err != nil {
 		t.Fatalf("setFastMode(true): %v", err)
 	}
 	// Nested sandbox modes must be rejected on sandboxed session.
-	if err := b1.configure(t.Context(), s, "readOnly", "", ""); err == nil {
+	if err := b1.Configure(t.Context(), s, "readOnly", "", ""); err == nil {
 		t.Fatal("sandboxed Codex bridge unexpectedly allowed readOnly mode")
 	}
 
@@ -875,7 +876,7 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 		t.Fatalf("expected RunPersist.Exec.CodexOverrides to be persisted, got %+v", persistedRP.Exec)
 	}
 
-	// 2. Reattach into a fresh daemon/bridge with cfg.sandbox == nil (simulating crash reattach).
+	// 2. Reattach into a fresh daemon/bridge with cfg.Sandbox == nil (simulating crash reattach).
 	s2, err := session.StartHeadless(session.Spec{
 		ID: sid, NodeID: d.config().NodeID, Agent: "codex", Project: proj,
 	})
@@ -884,15 +885,15 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 	}
 	defer s2.Close()
 
-	cfg := &codexServerLaunchConfig{
-		runDir:         t.TempDir(),
-		sessionID:      sid,
-		project:        proj,
+	cfg := &codexbridge.ServerLaunchConfig{
+		RunDir:         t.TempDir(),
+		SessionID:      sid,
+		Project:        proj,
 		CodexRunID:     "run-codex-1",
-		sandbox:        nil, // deliberately nil as in reattach.go!
-		sandboxed:      rec.Def.Sandbox != "",
-		savedOverrides: persistedRP.Exec.CodexOverrides,
-		run:            run,
+		Sandbox:        nil, // deliberately nil as in reattach.go!
+		Sandboxed:      rec.Def.Sandbox != "",
+		SavedOverrides: persistedRP.Exec.CodexOverrides,
+		Run:            run,
 	}
 	meta := corewire.Metadata{
 		SessionID: sid,
@@ -905,11 +906,9 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 	}
 	defer b2.Close()
 
-	b2.mu.Lock()
-	sbLocked := b2.isSandboxedLocked()
-	modes, _, _, _, hasCtrls := b2.controlsSnapshotLocked()
-	gotModel, gotEffort, gotMode, gotFast := b2.model, b2.effort, b2.permissionMode, b2.fastMode
-	b2.mu.Unlock()
+	sbLocked := b2.IsSandboxed()
+	modes, _, _, _, hasCtrls := b2.ControlsSnapshot()
+	gotModel, gotEffort, gotMode, gotFast := b2.SettingsState()
 
 	if !sbLocked {
 		t.Fatal("reattached sandboxed Codex bridge reported isSandboxedLocked() == false")
@@ -925,19 +924,19 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 		t.Fatalf("restored overrides = (model=%q effort=%q mode=%q fast=%v), want (gpt-6.2-sol, high, plan, true)",
 			gotModel, gotEffort, gotMode, gotFast)
 	}
-	if err := b2.configure(t.Context(), s2, "acceptEdits", "", ""); err == nil {
+	if err := b2.Configure(t.Context(), s2, "acceptEdits", "", ""); err == nil {
 		t.Fatal("reattached sandboxed Codex bridge allowed acceptEdits mode")
 	}
-	if err := b2.configure(t.Context(), s2, "readOnly", "", ""); err == nil {
+	if err := b2.Configure(t.Context(), s2, "readOnly", "", ""); err == nil {
 		t.Fatal("reattached sandboxed Codex bridge allowed readOnly mode")
 	}
 
-	// 3. Even if cfg.sandboxed were accidentally false and cfg.sandbox == nil,
+	// 3. Even if cfg.Sandboxed were accidentally false and cfg.Sandbox == nil,
 	// authoritative Record.Def.Sandbox / Run.Persist().Launch.Sandbox keeps it locked!
-	b3 := &codexBridge{d: d, run: run, sessionID: sid}
-	b3.mu.Lock()
-	authSB := b3.isSandboxedLocked()
-	b3.mu.Unlock()
+	b3 := codexbridge.NewBridge(t.Context(), sid, nil, nil, nil, nil)
+	b3.SetStore(d.storeSessions())
+	b3.SetRun(run)
+	authSB := b3.IsSandboxed()
 	if !authSB {
 		t.Fatal("isSandboxedLocked() failed to derive authoritative sandbox state from Record/Run")
 	}
@@ -982,7 +981,7 @@ func TestCodexRewindServerCommand184(t *testing.T) {
 	defer removeTemp()
 
 	split := appserver.SplitRemoteLaunch(cl.Command())
-	argv, env, err := buildCodexServerCommand(cl, split, "", nil, nil)
+	argv, env, err := codexbridge.BuildServerCommand(cl, split, "", nil, nil)
 	if err != nil {
 		t.Fatalf("buildCodexServerCommand: %v", err)
 	}
@@ -1001,7 +1000,7 @@ func TestCodexRewindServerCommand184(t *testing.T) {
 
 	// ExternalRemote MUST be refused by buildCodexServerCommand.
 	extSplit := appserver.SplitRemoteLaunch([]string{"codex", "--remote", "ws://127.0.0.1:1234"})
-	if _, _, err := buildCodexServerCommand(cl, extSplit, "", nil, nil); err == nil {
+	if _, _, err := codexbridge.BuildServerCommand(cl, extSplit, "", nil, nil); err == nil {
 		t.Fatal("buildCodexServerCommand accepted ExternalRemote split")
 	}
 
