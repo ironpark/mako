@@ -331,7 +331,7 @@ func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 func pluginBlockRow(m *model, b *protocol.PluginBlock) ggui.Widget {
 	name, title := b.GetName(), b.GetTitle()
 	return ggui.Reactive(func() ggui.Widget {
-		doc := m.WinDoc.Get()
+		doc := m.layout.winDoc()
 		placed := doc != nil && doc.BlockPath(name) != nil
 		var controls []ggui.Widget
 		if placed {
@@ -742,7 +742,7 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 func pluginAskBar(m *model) ggui.Widget {
 	waiting := ggui.Derived(func() *protocol.PluginInfo {
 		later := m.plugins.Later.Get()
-		if m.LayoutStage.Get() != nil {
+		if m.layout.stage() != nil {
 			return nil // a layout change is answered first
 		}
 		for _, p := range m.plugins.List.Get() {
@@ -803,7 +803,7 @@ func pluginAskBar(m *model) ggui.Widget {
 // take the same place.
 func pluginAgentBar(m *model) ggui.Widget {
 	asking := ggui.Derived(func() *protocol.PluginInfo {
-		if m.LayoutStage.Get() != nil {
+		if m.layout.stage() != nil {
 			return nil
 		}
 		later := m.plugins.Later.Get()

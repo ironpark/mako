@@ -354,7 +354,7 @@ func (m *model) openDeepLink(rawURL string) bool {
 		m.pendingDeepLink = nil
 		return true
 	}
-	if !m.sessionsPolled {
+	if !m.layout.isSessionsPolled() {
 		m.pendingDeepLink = &dl
 		return true
 	}
@@ -367,7 +367,7 @@ func (m *model) flushPendingDeepLink() {
 		return
 	}
 	dl := *m.pendingDeepLink
-	if m.applyDeepLink(dl) || m.sessionsPolled {
+	if m.applyDeepLink(dl) || m.layout.isSessionsPolled() {
 		m.pendingDeepLink = nil
 	}
 }

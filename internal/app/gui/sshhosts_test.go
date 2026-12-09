@@ -32,7 +32,7 @@ func TestLaunchTabEnvironmentPickerShowsAddSSHHost(t *testing.T) {
 	m.Agents.Set([]string{"claude"})
 
 	l := m.openNew("studio", "/work/a")
-	tabID := ggui.Peek(m.Selected)
+	tabID := m.layout.peekActiveTab()
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return launchBox(m, tabID, l) }, ggui.Sz(760, 340))
 	defer p.Close()

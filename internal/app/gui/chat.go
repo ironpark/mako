@@ -186,7 +186,7 @@ func (m *model) setChatMode(id string, chat bool) {
 	m.ChatModes.Update(func(v map[string]bool) map[string]bool { v = maps.Clone(v); v[id] = chat; return v })
 }
 
-func (m *model) toggleChat() { m.toggleChatOf(ggui.Peek(m.Selected)) }
+func (m *model) toggleChat() { m.toggleChatOf(m.layout.peekActiveTab()) }
 
 // toggleChatOf switches session id between its terminal and its chat.
 func (m *model) toggleChatOf(id string) {
@@ -474,7 +474,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 		if chat {
 			return chatView(m, id, group)
 		}
-		focus := ggui.Peek(m.FocusGroup) == group
+		focus := m.layout.peekGroupFocused(group)
 		term := newTerminalView(m.conns[id], func() prefs { return ggui.Peek(m.Prefs) }, focus).
 			OnDrop(func(paths []string, typed func([]string)) { m.handOver(id, paths, typed) }).
 			OnPasteImage(func(png []byte, typed func([]string)) { m.pasteImage(id, png, typed) }).

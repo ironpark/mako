@@ -245,7 +245,7 @@ func TestFilesTreeContextMenuDeleteLabelLocalVsRemote(t *testing.T) {
 			m.Sessions.Set([]*protocol.SessionInfo{{
 				Id: "s1", NodeId: tc.node, Agent: "claude", Project: project, State: protocol.StateRunning,
 			}})
-			m.Selected.Set("s1")
+			m.layout.Selected.Set("s1")
 			m.files.Dirs.Set(map[string]dirListing{
 				dirKey(tc.node, project): {
 					Entries: []*protocol.DirEntry{{Name: "hello.txt"}},
@@ -289,7 +289,7 @@ func TestFilesTreeOutboundFileDrag(t *testing.T) {
 		m.Sessions.Set([]*protocol.SessionInfo{{
 			Id: "s1", NodeId: "local", Agent: "claude", Project: project, State: protocol.StateRunning,
 		}})
-		m.Selected.Set("s1")
+		m.layout.Selected.Set("s1")
 		m.files.Dirs.Set(map[string]dirListing{
 			dirKey("local", project): {
 				Entries: []*protocol.DirEntry{
@@ -346,7 +346,7 @@ func TestFilesTreeOutboundFileDrag(t *testing.T) {
 		m.Sessions.Set([]*protocol.SessionInfo{{
 			Id: "s1", NodeId: "remote-1", Agent: "claude", Project: "/srv/remote-proj", State: protocol.StateRunning,
 		}})
-		m.Selected.Set("s1")
+		m.layout.Selected.Set("s1")
 		m.files.Dirs.Set(map[string]dirListing{
 			dirKey("remote-1", "/srv/remote-proj"): {
 				Entries: []*protocol.DirEntry{{Name: "remote.txt"}},

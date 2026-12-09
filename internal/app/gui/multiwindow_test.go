@@ -19,9 +19,9 @@ func TestDetachedPanePreservesPersistedLayout(t *testing.T) {
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
-	m.setRatio(ggui.Peek(m.Layout).ID, 0.35)
+	m.setRatio(m.layout.peekTree().ID, 0.35)
 
-	groups := ggui.Peek(m.Layout).groups()
+	groups := m.layout.peekTree().groups()
 	if len(groups) != 2 {
 		t.Fatalf("got %d panes, want 2", len(groups))
 	}
@@ -29,7 +29,7 @@ func TestDetachedPanePreservesPersistedLayout(t *testing.T) {
 	p2 := paneRef{Key: m.ws.layoutKey, GroupID: groups[1].ID}
 
 	wantDoc, _ := json.Marshal(m.workspaceDocNow())
-	wantLayout, _ := json.Marshal(ggui.Peek(m.Layout))
+	wantLayout, _ := json.Marshal(m.layout.peekTree())
 
 	// Pop out pane 2: persisted data must stay byte-for-byte identical,
 	// while the view-only filter collapses the split to pane 1.
@@ -40,17 +40,17 @@ func TestDetachedPanePreservesPersistedLayout(t *testing.T) {
 	if got, _ := json.Marshal(m.workspaceDocNow()); !bytes.Equal(got, wantDoc) {
 		t.Fatalf("workspaceDocNow mutated on popoutPane:\ngot:  %s\nwant: %s", got, wantDoc)
 	}
-	if got, _ := json.Marshal(ggui.Peek(m.Layout)); !bytes.Equal(got, wantLayout) {
+	if got, _ := json.Marshal(m.layout.peekTree()); !bytes.Equal(got, wantLayout) {
 		t.Fatalf("m.Layout mutated on popoutPane:\ngot:  %s\nwant: %s", got, wantLayout)
 	}
-	vis := visibleLayoutNode(ggui.Peek(m.Layout), ggui.Peek(m.DetachedPanes), m.ws.layoutKey)
+	vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	if vis == nil || vis.Group == nil || vis.Group.ID != p1.GroupID {
 		t.Fatalf("visibleLayoutNode after detaching p2 = %+v, want single leaf p1 (%d)", vis, p1.GroupID)
 	}
 
 	// Pop out pane 1 as well: visible tree becomes nil, persisted data still untouched.
 	m.popoutPane(p1)
-	if visAll := visibleLayoutNode(ggui.Peek(m.Layout), ggui.Peek(m.DetachedPanes), m.ws.layoutKey); visAll != nil {
+	if visAll := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey); visAll != nil {
 		t.Fatalf("visibleLayoutNode when all panes detached = %+v, want nil", visAll)
 	}
 	if got, _ := json.Marshal(m.workspaceDocNow()); !bytes.Equal(got, wantDoc) {
@@ -60,7 +60,7 @@ func TestDetachedPanePreservesPersistedLayout(t *testing.T) {
 	// Return both panes: exact original split & divider ratio come back.
 	m.returnPane(p2)
 	m.returnPane(p1)
-	visRestored := visibleLayoutNode(ggui.Peek(m.Layout), ggui.Peek(m.DetachedPanes), m.ws.layoutKey)
+	visRestored := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	if visRestored == nil || visRestored.Group != nil || visRestored.Ratio != 0.35 || len(visRestored.groups()) != 2 {
 		t.Fatalf("restored visibleLayoutNode = %+v, want original 2-pane split at ratio 0.35", visRestored)
 	}
@@ -80,9 +80,9 @@ func TestDetachedPaneViewAndReturn(t *testing.T) {
 	m.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta", "s3": "gamma"})
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
-	m.moveTab("s3", ggui.Peek(m.Layout).groups()[1].ID, 1)
+	m.moveTab("s3", m.layout.peekTree().groups()[1].ID, 1)
 
-	groups := ggui.Peek(m.Layout).groups()
+	groups := m.layout.peekTree().groups()
 	key := m.ws.layoutKey
 	p1 := paneRef{Key: key, GroupID: groups[0].ID}
 	p2 := paneRef{Key: key, GroupID: groups[1].ID}
@@ -176,14 +176,14 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 	if sw == nil {
 		t.Fatal("openSpaceWindow returned nil")
 	}
-	if !ggui.Peek(m.SpaceWindows)["sp-oss"] {
+	if !ggui.Peek(m.layout.SpaceWindows)["sp-oss"] {
 		t.Fatal("sp-oss should be marked open in SpaceWindows")
 	}
 	// Main window must stay on sp-work.
 	if got := m.spacesNow().spaceID(m.spacesNow().Space); got != "sp-work" {
 		t.Fatalf("main window space changed to %q, want sp-work", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("main window selection changed to %q, want s-work", got)
 	}
 
@@ -200,7 +200,7 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 	// without disturbing the main window.
 	m.spaceWindowSelectSession(sw, "s-oss")
 	probe.Frame()
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("main window selection changed to %q after space window click, want s-work", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
@@ -214,7 +214,7 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 
 	// Closing the Space window removes it from SpaceWindows while preserving its layout.
 	m.closeSpaceWindow("sp-oss")
-	if ggui.Peek(m.SpaceWindows)["sp-oss"] {
+	if ggui.Peek(m.layout.SpaceWindows)["sp-oss"] {
 		t.Fatal("sp-oss should be cleared from SpaceWindows after close")
 	}
 	if root := m.workspaceDocNow().Layouts[ossKey]; root == nil || root.groupOf("s-oss") == nil {
@@ -233,7 +233,7 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 	m.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta"})
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
-	pane := paneRef{Key: m.ws.layoutKey, GroupID: ggui.Peek(m.Layout).groups()[1].ID}
+	pane := paneRef{Key: m.ws.layoutKey, GroupID: m.layout.peekTree().groups()[1].ID}
 	paneOwner := paneWindowOwner(pane)
 	killTitle := T("Kill this session?")
 
@@ -331,14 +331,14 @@ func TestMultiWindowCloseTabShortcutActsInItsWindow(t *testing.T) {
 	if !isPluginTab(tab) {
 		t.Fatalf("the Space window shows %q; want the plugin tab", tab)
 	}
-	mainBefore, _ := json.Marshal(ggui.Peek(m.Layout))
+	mainBefore, _ := json.Marshal(m.layout.peekTree())
 
 	m.closeTabByShortcut(sw.spaceID, sw, key, tab)
 	if root := m.peekLayoutForKey(key); root != nil && root.groupOf(tab) != nil {
 		t.Fatal("the plugin tab is still in the Space window's layout")
 	}
-	if got, _ := json.Marshal(ggui.Peek(m.Layout)); !bytes.Equal(got, mainBefore) || ggui.Peek(m.Selected) != "s-main" {
-		t.Fatalf("the main window changed: layout %s, selected %q", got, ggui.Peek(m.Selected))
+	if got, _ := json.Marshal(m.layout.peekTree()); !bytes.Equal(got, mainBefore) || m.layout.peekActiveTab() != "s-main" {
+		t.Fatalf("the main window changed: layout %s, selected %q", got, m.layout.peekActiveTab())
 	}
 
 	m.closeTabByShortcut(sw.spaceID, sw, key, "s-oss")

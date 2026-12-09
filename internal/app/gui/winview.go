@@ -15,7 +15,7 @@ import (
 // it changes. The default document draws the window as it was before
 // there was one: see internal/layoutdoc.
 func windowView(m *model) ggui.Widget {
-	return ggui.Keyed(m.ShownDoc, func(d *layoutdoc.Doc) ggui.Widget {
+	return ggui.Keyed(m.layout.ShownDoc, func(d *layoutdoc.Doc) ggui.Widget {
 		v := &layoutDraw{m: m}
 		return v.node(d.Root, true)
 	})
@@ -93,7 +93,7 @@ func isDynamicBlock(name string) bool {
 // If onMenu is non-nil, it receives the built blockView's Menu callback.
 func (v *layoutDraw) renderBlockNode(stackNode, child *layoutdoc.Node, at blockPlace, onMenu func(func() []ggui.Widget)) ggui.Widget {
 	build := func() ggui.Widget {
-		def, ok := v.m.blocks.lookup(child.Block)
+		def, ok := v.m.layout.blocks.lookup(child.Block)
 		if !ok {
 			if onMenu != nil {
 				onMenu(nil)
@@ -116,7 +116,7 @@ func (v *layoutDraw) renderBlockNode(stackNode, child *layoutdoc.Node, at blockP
 		return bv.Body
 	}
 	if isDynamicBlock(child.Block) {
-		return ggui.View(v.m.blocks.rev, func(int) ggui.Widget { return build() })
+		return ggui.View(v.m.layout.blocks.rev, func(int) ggui.Widget { return build() })
 	}
 	return build()
 }
@@ -197,7 +197,7 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 	if n.Kind == layoutdoc.KindBlock {
 		child = ggui.Component(func() ggui.Widget {
 			if !isDynamicBlock(n.Block) {
-				if def, ok := v.m.blocks.lookup(n.Block); ok {
+				if def, ok := v.m.layout.blocks.lookup(n.Block); ok {
 					bv := def.Build(v.m, n.Props, blockPlace{Solo: true})
 					body := bv.Body
 					if def.Chrome == chromePanel {
@@ -290,10 +290,10 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 	}
 	shown := ggui.Map(st.active, func(name string) int { return layoutdoc.StackIndex(n, name) })
 	labels := ggui.Derived(func() []string {
-		v.m.blocks.rev.Get() // a plugin's block's title comes with it
+		v.m.layout.blocks.rev.Get() // a plugin's block's title comes with it
 		out := make([]string, len(n.Children))
 		for i, c := range n.Children {
-			def, _ := v.m.blocks.lookup(c.Block)
+			def, _ := v.m.layout.blocks.lookup(c.Block)
 			out[i] = blockLabel(v.m, def, c.Block)
 		}
 		return out
@@ -301,7 +301,7 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 	choose := func(i int) { st.active.Set(n.Children[i].Block) }
 	body := widget.Stack(
 		ggui.Keyed(shown, func(i int) ggui.Widget { return pages[i] }),
-		ggui.If(v.m.StackDragging, func() ggui.Widget { return newStackDropZones(v.m, n) }),
+		ggui.If(v.m.layout.StackDragging, func() ggui.Widget { return newStackDropZones(v.m, n) }),
 	).Expand()
 	return widget.Box(widget.Column(
 		ggui.View(labels, func(l []string) ggui.Widget { return stackTabs(v.m, n, shown, choose, l, menuRefs) }),

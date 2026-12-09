@@ -146,8 +146,8 @@ func (m *model) paletteRows(q string) []pickRow {
 
 // commands are the palette's commands as things stand now.
 func (m *model) commands() []command {
-	selected := ggui.Peek(m.Selected)
-	docs := ggui.Peek(m.Docs)
+	selected := m.layout.peekActiveTab()
+	docs := ggui.Peek(m.layout.Docs)
 	d, onDoc := docs[selected]
 	cmds := []command{
 		{ID: "New session…", Category: "Session", Keys: []string{"terminal", "agent"}, Shortcut: m.shortcutChord("new_session"), Run: func() { m.openNew("", "") }},
@@ -166,13 +166,13 @@ func (m *model) commands() []command {
 		{ID: "Search the project…", Category: "File", Keys: []string{"find", "grep", "text"}, Shortcut: m.shortcutChord("search_project"), Run: m.openSearch},
 	}
 	if onDoc && isMarkdown(d.Name()) {
-		cmds = append(cmds, command{ID: previewLabel(m.docs[selected]), Category: "File", Keys: []string{"markdown", "preview"},
+		cmds = append(cmds, command{ID: previewLabel(m.layout.docModel(selected)), Category: "File", Keys: []string{"markdown", "preview"},
 			Shortcut: m.shortcutChord("toggle_preview"), Run: m.toggleSelectedPreview})
 	}
 	cmds = append(cmds,
 		command{ID: "Close tab", Category: "Tab", Shortcut: m.shortcutChord("close_tab"), Disabled: selected == "", Run: func() { m.askKill(selected) }},
 		command{ID: "Clean tabs", Category: "Tab", Keys: []string{"clean", "tidy", "close", "idle", "shell", "files", "diffs"}, Disabled: !m.anyTidyable(),
-			Run: func() { m.tidyTabs(ggui.Peek(m.Tabs)) }},
+			Run: func() { m.tidyTabs(m.layout.peekTabs()) }},
 		command{ID: "Toggle sidebar", Category: "View", Shortcut: m.shortcutChord("toggle_sidebar"), Run: func() { ggui.Toggle(m.SidebarOpen) }},
 		command{ID: "Project agents", Category: "View", Keys: []string{"mcp", "monitor", "messages"}, Run: func() { m.revealBlock(agentsTab) }},
 		command{ID: "Toggle details panel", Category: "View", Keys: []string{"files", "changes"}, Shortcut: m.shortcutChord("toggle_details"),
@@ -180,7 +180,7 @@ func (m *model) commands() []command {
 		command{ID: "Open pane in new window", Category: "View", Keys: []string{"popout", "detach", "window", "pane", "split", "multi"},
 			Disabled: selected == "", Run: m.popoutCurrentPane},
 		command{ID: "Return all detached panes", Category: "View", Keys: []string{"dock", "attach", "window", "pane", "restore", "multi"},
-			Disabled: len(ggui.Peek(m.DetachedPanes)) == 0, Run: m.returnAllDetachedPanes},
+			Disabled: !m.layout.hasDetachedPanes(), Run: m.returnAllDetachedPanes},
 		command{ID: "Open current space in new window", Category: "View", Keys: []string{"space", "window", "popout", "multi"},
 			Run: m.openCurrentSpaceWindow},
 		command{ID: "Extensions…", Category: "App", Keys: []string{"zed", "language", "grammar", "highlight", "mcp"},
@@ -234,11 +234,11 @@ func (m *model) commands() []command {
 // where it is.
 func (m *model) tabRows() []pickRow {
 	titles := ggui.Peek(m.Titles)
-	docs := ggui.Peek(m.Docs)
+	docs := ggui.Peek(m.layout.Docs)
 	nodes := ggui.Peek(m.Nodes)
 	open := map[string]bool{}
 	var rows []pickRow
-	for _, id := range ggui.Peek(m.Tabs) {
+	for _, id := range m.layout.peekTabs() {
 		open[id] = true
 		var r pickRow
 		if d, ok := docs[id]; ok {

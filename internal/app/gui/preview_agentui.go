@@ -51,7 +51,7 @@ func agentUIPreview(m *model, p func() *ggui.Probe, sig string, do func(func()) 
 	}
 	staged := func(tool string) func() bool {
 		return func() bool {
-			st := ggui.Peek(m.LayoutStage)
+			st := m.layout.peekStage()
 			return st.GetPhase() == protocol.LayoutApprove && st.GetTool() == tool
 		}
 	}
@@ -65,14 +65,14 @@ func agentUIPreview(m *model, p func() *ggui.Probe, sig string, do func(func()) 
 		do(func() { p().Tap("Send") }),
 		waitFor("the agent's thanks", shows("Thanks, Ada")),
 		frames(20), shot("92-agent-thanks"), signal("thanks.shot"),
-		waitFor("the form closed", func() bool { return len(ggui.Peek(m.AgentBlocks)) == 0 }),
+		waitFor("the form closed", func() bool { return len(ggui.Peek(m.layout.AgentBlocks)) == 0 }),
 		frames(20), shot("93-agent-closed"), signal("closed.shot"),
 		waitFor("the agent asking to place a block", staged("show_ui")),
 		frames(20), shot("94-agent-place-ask"),
-		do(func() { m.answerStage(ggui.Peek(m.LayoutStage), true) }),
+		do(func() { m.answerStage(m.layout.peekStage(), true) }),
 		waitFor("the block placed", func() bool {
-			bs := ggui.Peek(m.AgentBlocks)
-			return len(bs) == 1 && bs[0].GetParent() == "workspace" && ggui.Peek(m.LayoutStage) == nil
+			bs := ggui.Peek(m.layout.AgentBlocks)
+			return len(bs) == 1 && bs[0].GetParent() == "workspace" && m.layout.peekStage() == nil
 		}),
 		frames(30), shot("95-agent-placed"), signal("placed.shot"),
 		waitFor("the agent's plugin to ask", func() bool { return m.pluginOf("notes").GetState() == protocol.PluginWaiting }),
@@ -82,7 +82,7 @@ func agentUIPreview(m *model, p func() *ggui.Probe, sig string, do func(func()) 
 		signal("plugin.granted"),
 		waitFor("the agent asking to place its plugin", staged("patch_layout")),
 		frames(20), shot("97-agent-plugin-place-ask"),
-		do(func() { m.answerStage(ggui.Peek(m.LayoutStage), true) }),
+		do(func() { m.answerStage(m.layout.peekStage(), true) }),
 		waitFor("the plugin's block", shows("Notes from the agent")),
 		frames(30), shot("98-agent-plugin"), signal("done"),
 	}

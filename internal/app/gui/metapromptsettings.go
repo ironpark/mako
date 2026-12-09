@@ -191,7 +191,7 @@ func (pg *metaPromptPage) activeProjectDir() string {
 	if pg.m == nil {
 		return ""
 	}
-	if sel := ggui.Peek(pg.m.Selected); sel != "" {
+	if sel := pg.m.layout.peekActiveTab(); sel != "" {
 		if s, ok := pg.m.session(sel); ok && s.GetProject() != "" && pg.m.remoteID(s.GetNodeId()) == "" {
 			return s.GetProject()
 		}

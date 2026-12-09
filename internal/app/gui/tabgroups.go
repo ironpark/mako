@@ -182,7 +182,7 @@ func tabsByProject(tabs []string, key func(string) string) []string {
 func (m *model) tabKeys(tabs []string) func(string) string {
 	l := ggui.Peek(m.Spaces)
 	groups := groupProjects(ggui.Peek(m.Sessions), ggui.Peek(m.Nodes), ggui.Peek(m.Prefs).Projects, l.Projects, l.Names)
-	docs, diffs, ptabs := ggui.Peek(m.Docs), ggui.Peek(m.Diffs), ggui.Peek(m.PluginTabs)
+	docs, diffs, ptabs := ggui.Peek(m.layout.Docs), ggui.Peek(m.layout.Diffs), ggui.Peek(m.layout.PluginTabs)
 	keys := make(map[string]string, len(tabs))
 	for idx, id := range tabs {
 		if idx > 0 && isLaunchTab(id) {
@@ -205,7 +205,7 @@ func paneProjects(m *model, group ggui.Readable[tabGroup]) ggui.Readable[map[str
 		l := m.Spaces.Get()
 		nodes := m.Nodes.Get()
 		groups := groupProjects(m.Sessions.Get(), nodes, kept.Get(), l.Projects, l.Names)
-		return tabProjects(group.Get().Tabs, groups, nodes, l.Looks, m.Docs.Get(), m.Diffs.Get(), m.PluginTabs.Get())
+		return tabProjects(group.Get().Tabs, groups, nodes, l.Looks, m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get())
 	}), maps.Equal)
 }
 
@@ -274,19 +274,14 @@ func foldKey(pane int, project string) string { return strconv.Itoa(pane) + "\x0
 // toggleFold folds the run of tabs of key away under its label, but for
 // the tab its pane shows, or unfolds it.
 func (m *model) toggleFold(key string) {
-	ggui.ToggleKey(m.FoldedTabs, key)
+	m.layout.toggleFold(key)
 }
 
 func (m *model) clearFold(key string) {
-	ggui.SetKeys(m.FoldedTabs, false, key)
+	m.layout.clearFold(key)
 }
 
 // hiddenTabsOf is how many of pane's tabs are out of sight.
 func (m *model) hiddenTabsOf(pane int) *ggui.StateValue[int] {
-	h := m.hiddenTabs[pane]
-	if h == nil {
-		h = ggui.State(0)
-		m.hiddenTabs[pane] = h
-	}
-	return h
+	return m.layout.hiddenTabsOf(pane)
 }

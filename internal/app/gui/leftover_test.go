@@ -26,8 +26,8 @@ func TestLeftoverTabsLeaveOnlyWhenTheirNodeIsLive(t *testing.T) {
 	m.dropLeftoverTabs([]*protocol.SessionInfo{
 		{Id: "alive", NodeId: "n1"}, {Id: "away", NodeId: "n2"}, {Id: "gone", NodeId: "n1"}, {Id: "kept", NodeId: "n1"},
 	}, live, at)
-	if m.tabNodes["away"] != "n2" || m.tabNodes["gone"] != "n1" {
-		t.Fatalf("nodes not noted: %v", m.tabNodes)
+	if m.layout.tabNodes["away"] != "n2" || m.layout.tabNodes["gone"] != "n1" {
+		t.Fatalf("nodes not noted: %v", m.layout.tabNodes)
 	}
 
 	// n2 is out of reach and gone has been killed; unknown was never seen.
@@ -49,7 +49,7 @@ func TestLeftoverTabsLeaveOnlyWhenTheirNodeIsLive(t *testing.T) {
 	live["n2"] = true
 	m.dropLeftoverTabs(now, live, at.Add(2*leftoverAfter))
 	m.dropLeftoverTabs(now, live, at.Add(3*leftoverAfter))
-	if got := ggui.Peek(m.Tabs); len(got) != 1 || got[0] != "alive" {
+	if got := m.layout.peekTabs(); len(got) != 1 || got[0] != "alive" {
 		t.Fatalf("tabs %q, want alive", got)
 	}
 }
@@ -115,7 +115,7 @@ func TestTabsLeavingHiddenLayoutsLetGoOfTheirTerminals(t *testing.T) {
 	other = newLayout()
 	other.Group.Tabs, other.Group.Active = []string{"kept"}, "kept"
 	m.ws.layouts = map[string]*layoutNode{"other": other}
-	m.setLayout(ggui.Peek(m.Layout))
+	m.setLayout(m.layout.peekTree())
 	if held("synced") || !closed("synced") {
 		t.Fatal("a tab another node's workspace dropped kept its terminal")
 	}
@@ -163,10 +163,10 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 
 	// Local subagent kid must be removed immediately (without waiting leftoverAfter)
 	// and focus must return to its parent lead, not jump to unrelated other.
-	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
+	if got := m.layout.peekTabs(); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
 		t.Fatalf("tabs after local subagent exit = %v, want [lead other rkid]", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "lead" {
+	if got := m.layout.peekActiveTab(); got != "lead" {
 		t.Fatalf("Selected after subagent exit = %q, want lead", got)
 	}
 	if bgTabs := m.ws.layouts["bg"].Group.Tabs; len(bgTabs) != 1 || bgTabs[0] != "lead" || m.ws.layouts["bg"].Group.Active != "lead" {
@@ -175,9 +175,9 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 
 	// Meanwhile rkid's node n2 is offline, so rkid stays in the layout for now,
 	// yet must still be hosted under lead (hidden from the tab bar, never shown as shell).
-	hosts := indexSessions(after).tabHostsWithParents(ggui.Peek(m.Tabs), m.subagentParents)
+	hosts := indexSessions(after).tabHostsWithParents(m.layout.peekTabs(), m.subagentParents)
 	if hosts["rkid"] != "lead" {
-		t.Fatalf("offline subagent host = %q, want lead (tabs=%v, parents=%v)", hosts["rkid"], ggui.Peek(m.Tabs), m.subagentParents)
+		t.Fatalf("offline subagent host = %q, want lead (tabs=%v, parents=%v)", hosts["rkid"], m.layout.peekTabs(), m.subagentParents)
 	}
 
 	// Render the tab bar to confirm neither kid nor rkid appears as a standalone or fallback shell tab.
@@ -201,20 +201,20 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 	// have not arrived yet), and stays hidden under lead meanwhile.
 	reconnectAt := at.Add(2 * time.Second)
 	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt)
-	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
+	if got := m.layout.peekTabs(); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
 		t.Fatalf("remote subagent dropped too early on reconnect: %v, want [lead other rkid]", got)
 	}
 	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt.Add(leftoverAfter/2))
-	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
+	if got := m.layout.peekTabs(); !samePanes([][]string{got}, []string{"lead", "other", "rkid"}) {
 		t.Fatalf("remote subagent dropped before leftoverAfter: %v, want [lead other rkid]", got)
 	}
-	if h := indexSessions(after).tabHostsWithParents(ggui.Peek(m.Tabs), m.subagentParents)["rkid"]; h != "lead" {
+	if h := indexSessions(after).tabHostsWithParents(m.layout.peekTabs(), m.subagentParents)["rkid"]; h != "lead" {
 		t.Fatalf("remote subagent host during grace period = %q, want lead", h)
 	}
 
 	// After leftoverAfter with n2 live and rkid still absent, rkid leaves.
 	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt.Add(leftoverAfter))
-	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "other"}) {
+	if got := m.layout.peekTabs(); !samePanes([][]string{got}, []string{"lead", "other"}) {
 		t.Fatalf("tabs after leftoverAfter without rkid = %v, want [lead other]", got)
 	}
 	if pid := m.subagentParentID("rkid"); pid != "" {
@@ -250,7 +250,7 @@ func TestLeftoverSubagentMultiHopPruning(t *testing.T) {
 	if m.subagentParentID("mid") != "lead" || m.subagentParentID("leaf") != "mid" {
 		t.Fatalf("intermediate parent link mid was pruned while leaf tab is open: %+v", m.subagentParents)
 	}
-	hosts := indexSessions(after).tabHostsWithParents(ggui.Peek(m.Tabs), m.subagentParents)
+	hosts := indexSessions(after).tabHostsWithParents(m.layout.peekTabs(), m.subagentParents)
 	if hosts["leaf"] != "lead" {
 		t.Fatalf("multi-hop offline leaf host = %q, want lead (parents=%+v)", hosts["leaf"], m.subagentParents)
 	}
@@ -259,7 +259,7 @@ func TestLeftoverSubagentMultiHopPruning(t *testing.T) {
 	// leaves after leftoverAfter, returning focus to lead and pruning mid + leaf.
 	reconnectAt := at.Add(2 * time.Second)
 	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt)
-	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead", "leaf"}) {
+	if got := m.layout.peekTabs(); !samePanes([][]string{got}, []string{"lead", "leaf"}) {
 		t.Fatalf("leaf dropped early on reconnect: %v", got)
 	}
 	if m.subagentParentID("mid") != "lead" {
@@ -267,10 +267,10 @@ func TestLeftoverSubagentMultiHopPruning(t *testing.T) {
 	}
 
 	m.dropLeftoverTabs(after, map[string]bool{"n1": true, "n2": true}, reconnectAt.Add(leftoverAfter))
-	if got := ggui.Peek(m.Tabs); !samePanes([][]string{got}, []string{"lead"}) {
+	if got := m.layout.peekTabs(); !samePanes([][]string{got}, []string{"lead"}) {
 		t.Fatalf("tabs after leaf left = %v, want [lead]", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "lead" {
+	if got := m.layout.peekActiveTab(); got != "lead" {
 		t.Fatalf("Selected after multi-hop leaf left = %q, want lead", got)
 	}
 	if len(m.subagentParents) != 0 {

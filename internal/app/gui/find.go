@@ -49,7 +49,7 @@ type finder struct {
 // openFind opens cross-file diff search when a native diff tab is focused,
 // or opens the find bar when a session or searchable file tab is focused.
 func (m *model) openFind() {
-	m.openFindForTab("", ggui.Peek(m.Selected))
+	m.openFindForTab("", m.layout.peekActiveTab())
 }
 
 // openFindForTab opens find for tab id in the window named by owner ("" for
@@ -65,21 +65,21 @@ func (m *model) openFindForTab(owner, id string) {
 	}
 	if isDocTab(id) {
 		d, ok := m.doc(id)
-		if !ok || m.docs[id] == nil || d.Binary || d.Loading || d.Err != "" {
+		if !ok || m.layout.docModel(id) == nil || d.Binary || d.Loading || d.Err != "" {
 			return
 		}
 	} else if !isSessionTab(id) {
 		return
 	}
 	if owner == "" {
-		if ggui.Peek(m.Selected) != id && slices.Contains(ggui.Peek(m.Tabs), id) {
+		if m.layout.peekActiveTab() != id && m.layout.hasTab(id) {
 			m.showTab(id)
 		}
 	} else if ref, ok := paneOfOwner(owner); ok {
 		if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil && g.Active != id && slices.Contains(g.Tabs, id) {
 			m.activateTabInKey(ref.Key, ref.GroupID, id)
 		}
-	} else if sw := m.spaceWindows[owner]; sw != nil {
+	} else if sw := m.layout.spaceWindow(owner); sw != nil {
 		if key := sw.peekLayoutKey(); m.spaceWindowActiveTab(sw) != id {
 			if g := m.peekLayoutForKey(key).groupOf(id); g != nil {
 				focus := m.activateTabInKey(key, g.ID, id)
@@ -115,7 +115,7 @@ func (m *model) findActiveFor(owner, id string) bool {
 	}
 	target := ggui.Peek(m.FindTab)
 	if target == "" && owner == "" {
-		target = ggui.Peek(m.Selected)
+		target = m.layout.peekActiveTab()
 	}
 	return target == id
 }
@@ -136,7 +136,7 @@ func (m *model) clearFindForTab(id string) {
 	}
 	ft := ggui.Peek(m.FindTab)
 	fo := ggui.Peek(m.FindOwner)
-	if ft == id || (ft == "" && fo == "" && ggui.Peek(m.Selected) == id) {
+	if ft == id || (ft == "" && fo == "" && m.layout.peekActiveTab() == id) {
 		m.FindOpen.Set(false)
 		m.FindTab.Set("")
 		m.FindOwner.Set("")
@@ -188,7 +188,7 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 		}
 		target := m.FindTab.Get()
 		if target == "" && o == "" {
-			target = m.Selected.Get()
+			target = m.layout.activeTab()
 		}
 		return target == id
 	})
@@ -333,7 +333,7 @@ func docFindBar(m *model, owner, id string, state ggui.Readable[string]) ggui.Wi
 }
 
 func (m *model) docEditorFinder(id string) finder {
-	doc := m.docs[id]
+	doc := m.layout.docModel(id)
 	if doc == nil {
 		return finder{topDown: true, name: T("Find in file")}
 	}
@@ -361,7 +361,7 @@ func (m *model) docEditorFinder(id string) finder {
 }
 
 func (m *model) docMDFinder(id string) *mdview.Finder {
-	doc := m.docs[id]
+	doc := m.layout.docModel(id)
 	if doc == nil {
 		return nil
 	}
@@ -372,7 +372,7 @@ func (m *model) docMDFinder(id string) *mdview.Finder {
 }
 
 func (m *model) docMarkdownFinder(id string) finder {
-	doc := m.docs[id]
+	doc := m.layout.docModel(id)
 	mdFind := m.docMDFinder(id)
 	if doc == nil || mdFind == nil {
 		return finder{topDown: true, name: T("Find in file")}

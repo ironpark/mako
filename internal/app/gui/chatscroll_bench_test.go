@@ -20,7 +20,7 @@ func BenchmarkChatScroll(b *testing.B) {
 	b.Setenv("MAKO_HOME", b.TempDir())
 	m := newModel(config.Default(), "")
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.Selected.Set("s")
+	m.layout.Selected.Set("s")
 	state := m.chatState("s")
 	state.loading = true
 	var messages []*protocol.ChatMessage

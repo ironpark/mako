@@ -122,18 +122,18 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 			targetTabs = append(targetTabs, g.Tabs...)
 		}
 	} else {
-		targetTabs = ggui.Peek(m.Tabs)
+		targetTabs = m.layout.peekTabs()
 	}
 	var replaced string
 	if !slices.Contains(targetTabs, id) && pt.Preview {
-		for other, cur := range ggui.Peek(m.PluginTabs) {
+		for other, cur := range ggui.Peek(m.layout.PluginTabs) {
 			if cur.Preview && slices.Contains(targetTabs, other) {
 				replaced = other
 				break
 			}
 		}
 	}
-	m.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+	m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
 		v = maps.Clone(v)
 		if existing, ok := v[id]; ok {
 			if !pt.Preview {
@@ -182,7 +182,7 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 				sw.focusGroup.Set(focus)
 			}
 			if !slices.Contains(m.allTabs(), replaced) {
-				m.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+				m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
 					if _, has := v[replaced]; !has {
 						return v
 					}
@@ -202,7 +202,7 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 	if replaced != "" {
 		m.replaceTab(replaced, id)
 		if !slices.Contains(m.allTabs(), replaced) {
-			m.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+			m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
 				if _, has := v[replaced]; !has {
 					return v
 				}
@@ -217,7 +217,7 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 
 // keepPluginTab pins a preview plugin tab so subsequent previews open beside it.
 func (m *model) keepPluginTab(id string) {
-	m.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+	m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
 		pt, ok := v[id]
 		if !ok || !pt.Preview {
 			return v
@@ -237,14 +237,14 @@ func (m *model) closePluginTab(id string) {
 // closePluginTabIn closes a plugin tab in sw (or the main workspace when sw is
 // nil) and clears its state and cached tree once no layout holds it.
 func (m *model) closePluginTabIn(sw *spaceWindowState, id string) {
-	pt, ok := ggui.Peek(m.PluginTabs)[id]
+	pt, ok := m.layout.pluginTabInfo(id)
 	if sw != nil {
 		m.closeTabInKey(sw.peekLayoutKey(), id)
 	} else {
 		m.closeTab(id)
 	}
 	if !slices.Contains(m.allTabs(), id) {
-		m.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+		m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
 			if _, has := v[id]; !has {
 				return v
 			}
@@ -270,10 +270,9 @@ func pluginTabFace(m *model, id string, pt pluginTab, selected, focused bool) gg
 	fg := pick[color.Color](selected, skin.Fg, skin.Muted)
 	glyph := pluginIcon(cmp.Or(pt.Icon, "package")).Size(14).Color(fg)
 	return ui.EditorTab(label, func() {
-		if last := m.lastTap; last.id == id && time.Since(last.at) < doubleTap {
+		if m.layout.tapTab(id, time.Now()) {
 			m.keepPluginTab(id)
 		}
-		m.lastTap = tabTap{id, time.Now()}
 		m.showTab(id)
 	}).Icon(glyph).MaxLabelWidth(190).
 		Status(nil).Selected(selected).Current(focused).Preview(pt.Preview).
@@ -289,7 +288,7 @@ func pluginTabView(m *model, id string) ggui.Widget {
 // routing session/tab intents to sw when hosted inside a Space window.
 func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 	return ggui.Component(func() ggui.Widget {
-		tabSig := ggui.Map(m.PluginTabs, func(v map[string]pluginTab) pluginTab { return v[id] }).WithEqual(func(a, b pluginTab) bool {
+		tabSig := ggui.Map(m.layout.PluginTabs, func(v map[string]pluginTab) pluginTab { return v[id] }).WithEqual(func(a, b pluginTab) bool {
 			return a == b
 		})
 		initTab := ggui.Untrack(tabSig.Get)

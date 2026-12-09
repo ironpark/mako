@@ -11,9 +11,9 @@ import (
 // dragged onto a pane's edge splits the pane there, onto its middle or its
 // tab bar moves it into the pane, and a pane left without tabs closes.
 //
-// m.Tabs lists every tab in the tree, in order, and m.Selected is the tab
-// the current pane shows: what the header, the composer and the right
-// panel follow.
+// m.layout.Tabs lists every tab in the tree, in order, and m.layout.Selected
+// is the tab the current pane shows: what the header, the composer and the
+// right panel follow.
 
 // tabGroup is one pane: its tabs, in order, and the one it shows.
 type tabGroup struct {
@@ -302,40 +302,13 @@ func (n *layoutNode) leaves() []*layoutNode {
 // make current, or 0 to keep the current one if it is still there. Each
 // pane's tabs of one project are then put side by side.
 func (m *model) editLayout(fn func(root *layoutNode) int) {
-	root := ggui.Peek(m.Layout).clone()
-	focus := fn(root)
-	root = root.prune()
-	var all []string
-	for _, g := range root.groups() {
-		all = append(all, g.Tabs...)
-	}
-	key := m.tabKeys(all)
-	for _, g := range root.groups() {
-		g.Tabs = tabsByProject(g.Tabs, key)
-	}
-	if focus == 0 || root.group(focus) == nil {
-		focus = ggui.Peek(m.FocusGroup)
-	}
-	if root.group(focus) == nil {
-		focus = root.groups()[0].ID
-	}
-	var tabs []string
-	for _, g := range root.groups() {
-		tabs = append(tabs, g.Tabs...)
-	}
-	active := root.group(focus).Active
-	m.Layout.Set(root)
-	m.FocusGroup.Set(focus)
-	m.Tabs.Set(tabs)
-	m.Selected.Set(active)
-	m.pruneTabEases(root)
+	active := m.layout.commitTree(m.ws.layoutKey, fn, m.tabKeys)
 	m.syncScopeToTab(active, false)
-	m.bumpWorkspaceRev()
 }
 
 // focusGroup makes a pane current.
 func (m *model) focusGroup(id int) {
-	if ggui.Peek(m.FocusGroup) != id {
+	if m.layout.peekFocusGroup() != id {
 		m.editLayout(func(*layoutNode) int { return id })
 	}
 }
@@ -344,7 +317,7 @@ func (m *model) focusGroup(id int) {
 // in the current pane when it is in none; an agent another spawned, in
 // the pane of the tab it shows in, after the last of that tab's agents.
 func (m *model) showTab(id string) {
-	delete(m.detachedTabs, id)
+	m.layout.clearDetachedTab(id)
 	m.clearSidebarPage()
 	m.editLayout(func(root *layoutNode) int {
 		g := root.groupOf(id)
@@ -352,7 +325,7 @@ func (m *model) showTab(id string) {
 			var at int
 			g, at = indexSessions(ggui.Peek(m.Sessions)).familyPlace(root, id)
 			if g == nil {
-				g = root.group(ggui.Peek(m.FocusGroup))
+				g = root.group(m.layout.peekFocusGroup())
 				if g == nil {
 					g = root.groups()[0]
 				}
@@ -363,9 +336,7 @@ func (m *model) showTab(id string) {
 		g.Active = id
 		return g.ID
 	})
-	if isSessionTab(id) {
-		m.lastSession = id
-	}
+	m.layout.noteSessionTab(id)
 	m.syncScopeToTab(id, true)
 	m.attach(id)
 }
@@ -396,8 +367,8 @@ func (m *model) replaceTab(old, tab string) {
 	if old != tab {
 		m.clearFindForTab(old)
 	}
-	if g := ggui.Peek(m.Layout).groupOf(old); g != nil {
-		m.tabEaseOf(g.ID).replace(old, tab)
+	if g := m.layout.peekTree().groupOf(old); g != nil {
+		m.layout.tabEaseOf(m.ws.layoutKey, g.ID).replace(old, tab)
 	}
 	m.editLayout(func(root *layoutNode) int {
 		return root.replace(old, tab)
@@ -454,7 +425,7 @@ func (m *model) moveTabs(ids []string, group, i int) {
 	if len(clean) == 0 {
 		return
 	}
-	focus := ggui.Peek(m.FocusGroup)
+	focus := m.layout.peekFocusGroup()
 	m.editLayout(func(root *layoutNode) int {
 		target := root.group(group)
 		if target == nil {
@@ -480,13 +451,13 @@ func (m *model) moveTabs(ids []string, group, i int) {
 // tab has nothing to split from, so it stays.
 func (m *model) splitTab(id string, group int, edge dropEdge) {
 	if edge == dropCenter {
-		g := ggui.Peek(m.Layout).group(group)
+		g := m.layout.peekTree().group(group)
 		if g != nil {
 			m.moveTab(id, group, len(g.Tabs))
 		}
 		return
 	}
-	if g := ggui.Peek(m.Layout).group(group); g == nil || (len(g.Tabs) == 1 && g.Tabs[0] == id) {
+	if g := m.layout.peekTree().group(group); g == nil || (len(g.Tabs) == 1 && g.Tabs[0] == id) {
 		return
 	}
 	m.editLayout(func(root *layoutNode) int {
@@ -505,12 +476,12 @@ func (m *model) splitTabs(ids []string, group int, edge dropEdge) {
 		return
 	}
 	if edge == dropCenter {
-		if g := ggui.Peek(m.Layout).group(group); g != nil {
+		if g := m.layout.peekTree().group(group); g != nil {
 			m.moveTabs(clean, group, len(g.Tabs))
 		}
 		return
 	}
-	g := ggui.Peek(m.Layout).group(group)
+	g := m.layout.peekTree().group(group)
 	if g == nil {
 		return
 	}
@@ -524,7 +495,7 @@ func (m *model) splitTabs(ids []string, group int, edge dropEdge) {
 	if !hasOther {
 		return
 	}
-	focus := ggui.Peek(m.FocusGroup)
+	focus := m.layout.peekFocusGroup()
 	m.editLayout(func(root *layoutNode) int {
 		active := preferredActiveTab(root, focus, idSet)
 		root.removeSet(idSet)
@@ -536,12 +507,5 @@ func (m *model) splitTabs(ids []string, group int, edge dropEdge) {
 
 // setRatio is a split's divider moving.
 func (m *model) setRatio(node int, r float64) {
-	root := ggui.Peek(m.Layout)
-	if n := root.node(node); n == nil || n.Ratio == r {
-		return
-	}
-	next := root.clone()
-	next.node(node).Ratio = r
-	m.Layout.Set(next)
-	m.bumpWorkspaceRev()
+	m.layout.setSplitRatio(node, r)
 }

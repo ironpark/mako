@@ -219,13 +219,13 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 						m.selectSession(session.GetId())
 					}
 				}),
-				until("a terminal", func() bool { return slices.Contains(ggui.Peek(m.Attached), ggui.Peek(m.Selected)) }),
+				until("a terminal", func() bool { return slices.Contains(ggui.Peek(m.Attached), m.layout.peekActiveTab()) }),
 				frames(30), // the resize reaches the program and its redraw comes back
 				shot("02-session"),
 				// A fixed transcript makes chat layout review independent of
 				// installed agents and personal conversation logs.
 				do(func() {
-					id := ggui.Peek(m.Selected)
+					id := m.layout.peekActiveTab()
 					chat := m.chatState(id)
 					chat.loading = true
 					chat.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{
@@ -244,7 +244,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() { p.Move(ggui.Pt(420, 190)) }), frames(3), do(func() { p.Move(ggui.Pt(430, 192)) }), frames(5), shot("02-chat-hover"),
 				// An agent asking for an approval, and a long run of tools.
 				do(func() {
-					id := ggui.Peek(m.Selected)
+					id := m.layout.peekActiveTab()
 					chat := m.chatState(id)
 					v := ggui.Peek(chat.result)
 					v.Chat = proto.CloneOf(v.Chat) // the result held is shared
@@ -282,21 +282,21 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() {
 					a := previewSecretApproval()
 					setPreviewApproval(m, a)
-					m.secretDraftOf(ggui.Peek(m.Selected), a).text.Set("ghp_preview")
+					m.secretDraftOf(m.layout.peekActiveTab(), a).text.Set("ghp_preview")
 				}), frames(5), shot("02-chat-approval-secret"),
 				// A dialog in the terminal no hook holds, as a folder's trust.
 				do(func() {
 					setPreviewApproval(m, nil)
-					m.editSession(ggui.Peek(m.Selected), func(s *protocol.SessionInfo) {
+					m.editSession(m.layout.peekActiveTab(), func(s *protocol.SessionInfo) {
 						s.Dialog = &protocol.ScreenDialog{Id: "preview", Text: "Accessing workspace:\n/workspace/mako\nQuick safety check: Is this a project you created or one you trust?",
 							Options: []string{"No, exit", "Yes, I trust this folder"}}
 					})
 				}), frames(5), shot("02-chat-dialog"),
-				do(func() { m.editSession(ggui.Peek(m.Selected), func(s *protocol.SessionInfo) { s.Dialog = nil }) }),
+				do(func() { m.editSession(m.layout.peekActiveTab(), func(s *protocol.SessionInfo) { s.Dialog = nil }) }),
 				do(func() { setPreviewApproval(m, previewApprovals()[0]) }),
 				// Tool calls as each tool's view reads them, their folds open.
 				do(func() {
-					id := ggui.Peek(m.Selected)
+					id := m.layout.peekActiveTab()
 					chat := m.chatState(id)
 					v := ggui.Peek(chat.result)
 					v.Chat = proto.CloneOf(v.Chat)
@@ -310,23 +310,23 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}),
 				frames(30), shot("02-chat-tools"),
 				do(func() {
-					id := ggui.Peek(m.Selected)
+					id := m.layout.peekActiveTab()
 					m.setChatMode(id, false)
 					m.Sessions.Set(previewStatus(ggui.Peek(m.Sessions), id))
 				}),
 				frames(5), shot("02-terminal-approval"),
 				do(func() {
-					id := ggui.Peek(m.Selected)
+					id := m.layout.peekActiveTab()
 					delete(m.chats, id)
 				}),
 				// A second session, dragged to the right of the first.
 				do(func() {
-					s, _ := m.session(ggui.Peek(m.Selected))
+					s, _ := m.session(m.layout.peekActiveTab())
 					m.launch("shell", s.GetNodeId(), s.GetProject())
 				}),
-				until("a second tab", func() bool { return len(ggui.Peek(m.Tabs)) > 1 }),
-				do(func() { m.splitTab(ggui.Peek(m.Selected), ggui.Peek(m.FocusGroup), dropRight) }),
-				until("its terminal", func() bool { return slices.Contains(ggui.Peek(m.Attached), ggui.Peek(m.Selected)) }),
+				until("a second tab", func() bool { return len(m.layout.peekTabs()) > 1 }),
+				do(func() { m.splitTab(m.layout.peekActiveTab(), m.layout.peekFocusGroup(), dropRight) }),
+				until("its terminal", func() bool { return slices.Contains(ggui.Peek(m.Attached), m.layout.peekActiveTab()) }),
 				frames(30), shot("03-split"),
 				// The pane in hand marked, as the settings may ask.
 				do(func() { m.Prefs.Update(func(p prefs) prefs { p.PaneGlow = true; return p }) }), frames(4), shot("03-split-outline"),
@@ -357,7 +357,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					readme := joinPath(r.Path, "README.md")
 					m.openFile(fileItem{Key: dirKey(r.Node, readme), Node: r.Node, Path: readme, Name: "README.md"})
 				}),
-				until("the file", func() bool { d, ok := m.doc(ggui.Peek(m.Selected)); return ok && !d.Loading }),
+				until("the file", func() bool { d, ok := m.doc(m.layout.peekActiveTab()); return ok && !d.Loading }),
 				frames(60), shot("03-file-tab"),
 				do(m.toggleSelectedPreview), frames(30), shot("03-markdown-preview"),
 				do(m.toggleSelectedPreview), do(m.openPalette), frames(10), shot("03-palette"),
@@ -397,7 +397,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					m.DetailTab.Set(gitTab)
 				}),
 				until("its session", func() bool {
-					s, ok := m.session(ggui.Peek(m.Selected))
+					s, ok := m.session(m.layout.peekActiveTab())
 					return ok && s.GetNodeId() == ggui.Peek(m.Conn).Self.GetId()
 				}),
 				until("the history", func() bool {
@@ -445,7 +445,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					}
 					m.DetailsWidth.Set(440)
 				}),
-				until("the diff", func() bool { d, ok := ggui.Peek(m.Diffs)[ggui.Peek(m.Selected)]; return !ok || !d.Loading }),
+				until("the diff", func() bool { d, ok := ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]; return !ok || !d.Loading }),
 				frames(30), shot("03-diff-tab"),
 				do(func() { m.Prefs.Update(func(p prefs) prefs { p.DiffSplit = true; return p }) }),
 				frames(10), shot("03-diff-split"),
@@ -463,7 +463,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() { m.DetailsWidth.Set(m.restingSize(layoutdoc.DetailsNode, detailsWidth)) }),
 				do(func() { m.DetailTab.Set(agentsTab) }), frames(2), shot("03-details"),
 				do(func() { m.DetailTab.Set(filesTab); m.openNew("", "") }), frames(2), shot("04-new-session"),
-				do(func() { m.closeLaunch(ggui.Peek(m.Selected)); m.openSettings("general") }), frames(2), shot("05-settings-general"),
+				do(func() { m.closeLaunch(m.layout.peekActiveTab()); m.openSettings("general") }), frames(2), shot("05-settings-general"),
 				do(func() { m.Section.Set("appearance") }), frames(2), shot("06-settings-appearance"),
 				do(func() { m.Section.Set("daemon") }), frames(2), shot("08-settings-daemon"),
 				do(func() { m.Section.Set("agents") }), frames(2), shot("08-settings-agents"),
@@ -654,7 +654,7 @@ func layoutPreview(m *model, shown bool, do func(func()) previewStep, frames fun
 			return false, nil
 		}
 	}
-	phase := func(p string) func() bool { return func() bool { return ggui.Peek(m.LayoutStage).GetPhase() == p } }
+	phase := func(p string) func() bool { return func() bool { return m.layout.peekStage().GetPhase() == p } }
 	if shown {
 		return []previewStep{
 			do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
@@ -668,7 +668,7 @@ func layoutPreview(m *model, shown bool, do func(func()) previewStep, frames fun
 		frames(20), shot("70-layout-before"),
 		waitFor("a change to allow", phase(protocol.LayoutApprove)), frames(20), shot("71-layout-approve"),
 		waitFor("a change to keep", phase(protocol.LayoutKeep)), frames(20), shot("72-layout-keep"),
-		waitFor("the change answered", func() bool { return ggui.Peek(m.LayoutStage) == nil }), frames(30), shot("73-layout-after"),
+		waitFor("the change answered", func() bool { return m.layout.peekStage() == nil }), frames(30), shot("73-layout-after"),
 	}
 }
 
@@ -695,7 +695,7 @@ func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()
 			m.DetailsWidth.Set(width)
 			m.DetailTab.Set(gitTab)
 		}),
-		until("its session", func() bool { s, ok := m.session(ggui.Peek(m.Selected)); return ok && s.GetProject() == dir }),
+		until("its session", func() bool { s, ok := m.session(m.layout.peekActiveTab()); return ok && s.GetProject() == dir }),
 	}
 	// MAKO_PREVIEW_FORGE_FOLDERS names more folders, split by the path
 	// list separator, of a project the repository is one folder of.
@@ -773,7 +773,7 @@ func tabsPreview(m *model, p func() *ggui.Probe, dirs []string, do func(func()) 
 	launch := func(dir string, n int) []previewStep {
 		return []previewStep{
 			do(func() { m.launch("shell", ggui.Peek(m.Conn).Self.GetId(), dir) }),
-			until("its session", func() bool { return len(ggui.Peek(m.Tabs)) >= n }),
+			until("its session", func() bool { return len(m.layout.peekTabs()) >= n }),
 			frames(10),
 		}
 	}
@@ -899,7 +899,7 @@ func previewSecretApproval() *protocol.Approval {
 
 // setPreviewApproval puts a in place of the selected session's approval.
 func setPreviewApproval(m *model, a *protocol.Approval) {
-	id := ggui.Peek(m.Selected)
+	id := m.layout.peekActiveTab()
 	m.editSession(id, func(s *protocol.SessionInfo) { s.Approval = a })
 }
 

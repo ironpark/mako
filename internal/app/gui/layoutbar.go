@@ -50,7 +50,7 @@ func pluginLayoutButtons(m *model, st *protocol.LayoutStage) []ggui.Widget {
 // layoutBar is the change staged, over the window: nothing while there is
 // none.
 func layoutBar(m *model) ggui.Widget {
-	return ggui.View(m.LayoutStage, func(st *protocol.LayoutStage) ggui.Widget {
+	return ggui.View(m.layout.LayoutStage, func(st *protocol.LayoutStage) ggui.Widget {
 		if st == nil {
 			return widget.Box()
 		}

@@ -140,7 +140,7 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	}
 	c.triggerDoubleTap("sess:s-oss")
 
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("main window Selected mutated to %q, want s-work", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
@@ -163,7 +163,7 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	}
 	pr.Click(ggui.Pt(openItem.Rect.Origin.X+openItem.Rect.Size.W/2, openItem.Rect.Origin.Y+openItem.Rect.Size.H/2))
 	pr.Frame()
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("openNodeContextMenu mutated main Selected=%q, want s-work", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
@@ -178,7 +178,7 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	m.handlePluginDoneIn(sw, &protocol.PluginDone{
 		Open: []*protocol.PluginOpen{{Kind: "session", Key: "s-oss"}},
 	})
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("dispatchPluginOpenIn mutated main Selected=%q, want s-work", got)
 	}
 	if got := ggui.Peek(sw.sidebarPage); got != "" {
@@ -471,7 +471,7 @@ func TestTier5PluginTabInSpaceWindowRoutesSessionToSpaceWindow(t *testing.T) {
 		t.Fatal("openSpaceWindow returned nil")
 	}
 	ptID := pluginTabID("plugin:demo/graph", "default")
-	m.PluginTabs.Set(map[string]pluginTab{
+	m.layout.PluginTabs.Set(map[string]pluginTab{
 		ptID: {Block: "plugin:demo/graph", PluginID: "demo", Key: "default", Title: "Demo Graph"},
 	})
 	key := sw.peekLayoutKey()
@@ -508,7 +508,7 @@ func TestTier5PluginTabInSpaceWindowRoutesSessionToSpaceWindow(t *testing.T) {
 	pr.Click(ggui.Pt(openItem.Rect.Origin.X+openItem.Rect.Size.W/2, openItem.Rect.Origin.Y+openItem.Rect.Size.H/2))
 	pr.Frame()
 
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("pluginTab in Space window mutated main Selected=%q, want s-work", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
@@ -624,7 +624,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	}
 	pr.Click(ggui.Pt(sendItem.Rect.Origin.X+sendItem.Rect.Size.W/2, sendItem.Rect.Origin.Y+sendItem.Rect.Size.H/2))
 	pr.Frame()
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("Send message mutated main Selected=%q, want s-work", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
@@ -642,7 +642,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	}
 	pr.Click(ggui.Pt(subItem.Rect.Origin.X+subItem.Rect.Size.W/2, subItem.Rect.Origin.Y+subItem.Rect.Size.H/2))
 	pr.Frame()
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("Run subagent mutated main Selected=%q, want s-work", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); !isLaunchTab(got) {
@@ -656,7 +656,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 		}},
 	})
 	ptID := pluginTabID("plugin:ui-workbench/viewer", "diff-auth")
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("openTab in sw mutated main Selected=%q, want s-work", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != ptID {
@@ -671,7 +671,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	if m.peekLayoutForKey(sw.peekLayoutKey()).groupOf(ptID) != nil {
 		t.Fatalf("close_tab in sw left orphaned %q in sw layout", ptID)
 	}
-	if _, exists := ggui.Peek(m.PluginTabs)[ptID]; exists {
+	if _, exists := ggui.Peek(m.layout.PluginTabs)[ptID]; exists {
 		t.Fatalf("close_tab in sw left %q in m.PluginTabs", ptID)
 	}
 
@@ -694,16 +694,16 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	if m.peekLayoutForKey(sw.peekLayoutKey()).groupOf(swPrev1ID) != nil {
 		t.Fatalf("sw preview %q was not replaced by %q", swPrev1ID, swPrev2ID)
 	}
-	if _, exists := ggui.Peek(m.PluginTabs)[swPrev1ID]; exists {
+	if _, exists := ggui.Peek(m.layout.PluginTabs)[swPrev1ID]; exists {
 		t.Fatalf("replaced sw preview %q remained in m.PluginTabs", swPrev1ID)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != swPrev2ID {
 		t.Fatalf("sw active tab=%q, want %q", got, swPrev2ID)
 	}
-	if ggui.Peek(m.Layout).groupOf(mainPrevID) == nil {
+	if m.layout.peekTree().groupOf(mainPrevID) == nil {
 		t.Fatalf("sw preview replacement evicted main-window preview %q", mainPrevID)
 	}
-	if _, exists := ggui.Peek(m.PluginTabs)[mainPrevID]; !exists {
+	if _, exists := ggui.Peek(m.layout.PluginTabs)[mainPrevID]; !exists {
 		t.Fatalf("main-window preview %q missing from m.PluginTabs", mainPrevID)
 	}
 
@@ -720,7 +720,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	if m.peekLayoutForKey(sw.peekLayoutKey()).groupOf(mainPrevID) != nil {
 		t.Fatalf("close_tab in sw left %q in sw layout", mainPrevID)
 	}
-	if _, exists := ggui.Peek(m.PluginTabs)[mainPrevID]; !exists {
+	if _, exists := ggui.Peek(m.layout.PluginTabs)[mainPrevID]; !exists {
 		t.Fatalf("close_tab in sw deleted shared %q from m.PluginTabs while still open in main", mainPrevID)
 	}
 }
@@ -872,7 +872,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	}
 	prDet.Click(ggui.Pt(openItem.Rect.Origin.X+openItem.Rect.Size.W/2, openItem.Rect.Origin.Y+openItem.Rect.Size.H/2))
 	prDet.Frame()
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("detached pane from Space window mutated main Selected=%q, want s-work", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
@@ -896,7 +896,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	}
 
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/spaceview", Key: "sp"})
-	if got := ggui.Peek(m.PluginTabs)[pluginTabID("plugin:scoped/spaceview", "sp")].Scope; got != "space:sp-oss" {
+	if got := ggui.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/spaceview", "sp")].Scope; got != "space:sp-oss" {
 		t.Fatalf("space-scoped pluginTab in sw resolved Scope=%q, want space:sp-oss", got)
 	}
 	if got := ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != wantFolder {
@@ -908,17 +908,17 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	}
 	m.spaceWindowSelectSession(sw, "s-oss")
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/projview", Key: "pj"})
-	if got := ggui.Peek(m.PluginTabs)[pluginTabID("plugin:scoped/projview", "pj")].Scope; got != "project:p-oss" {
+	if got := ggui.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/projview", "pj")].Scope; got != "project:p-oss" {
 		t.Fatalf("project-scoped pluginTab in sw resolved Scope=%q, want project:p-oss", got)
 	}
 	m.spaceWindowSelectSession(sw, "s-oss")
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/sessview", Key: "ss"})
-	if got := ggui.Peek(m.PluginTabs)[pluginTabID("plugin:scoped/sessview", "ss")].Scope; got != "session:s-oss" {
+	if got := ggui.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/sessview", "ss")].Scope; got != "session:s-oss" {
 		t.Fatalf("session-scoped pluginTab in sw resolved Scope=%q, want session:s-oss", got)
 	}
 	m.spaceWindowSelectSession(sw, "s-oss")
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/folderview", Key: "fd"})
-	if got := ggui.Peek(m.PluginTabs)[pluginTabID("plugin:scoped/folderview", "fd")].Scope; got != wantFolder {
+	if got := ggui.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/folderview", "fd")].Scope; got != wantFolder {
 		t.Fatalf("folder-scoped pluginTab in sw resolved Scope=%q, want %q", got, wantFolder)
 	}
 
@@ -957,7 +957,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	}
 	prSW.Click(ggui.Pt(closeBtn.Rect.Origin.X+closeBtn.Rect.Size.W/2, closeBtn.Rect.Origin.Y+closeBtn.Rect.Size.H/2))
 	prSW.Frame()
-	if _, leaked := ggui.Peek(m.PluginTabs)[ptID]; leaked {
+	if _, leaked := ggui.Peek(m.layout.PluginTabs)[ptID]; leaked {
 		t.Fatalf("keyedPaneTabBar OnClose leaked %q in m.PluginTabs", ptID)
 	}
 	if cached := m.cachedBlockInstance("plugin:ui-workbench/viewer", "", "diff-auth"); cached != nil {
@@ -966,7 +966,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	m.openPluginTabIn(sw, pluginTab{
 		Block: "plugin:ui-workbench/viewer", PluginID: "ui-workbench", Key: "diff-auth", Title: "Auth Diff", Preview: true,
 	})
-	if pt := ggui.Peek(m.PluginTabs)[ptID]; !pt.Preview || pt.Params != "" {
+	if pt := ggui.Peek(m.layout.PluginTabs)[ptID]; !pt.Preview || pt.Params != "" {
 		t.Fatalf("reopened tab inherited stale state: Preview=%v Params=%q", pt.Preview, pt.Params)
 	}
 }
@@ -1087,7 +1087,7 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 	m.openPluginTab(pluginTab{
 		Block: "plugin:demo/graph", PluginID: "demo", Key: "default", Title: "Demo Graph",
 	})
-	refMain := paneRef{Key: m.ws.layoutKey, GroupID: ggui.Peek(m.FocusGroup)}
+	refMain := paneRef{Key: m.ws.layoutKey, GroupID: m.layout.peekFocusGroup()}
 	m.popoutPane(refMain)
 	prMain := ggui.ProbeBuilder(func() ggui.Widget {
 		return detachedPaneWindow(m, refMain, func() { m.dockPane(refMain) })
@@ -1108,7 +1108,7 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 	}
 	prMain.Click(ggui.Pt(openItem.Rect.Origin.X+openItem.Rect.Size.W/2, openItem.Rect.Origin.Y+openItem.Rect.Size.H/2))
 	prMain.Frame()
-	if got := ggui.Peek(m.Selected); got != "s-c" {
+	if got := m.layout.peekActiveTab(); got != "s-c" {
 		t.Fatalf("main detached pane failed to select s-c in main window (got %q)", got)
 	}
 	if got := m.spaceWindowActiveTab(cand); got != "s-b" {
@@ -1143,7 +1143,7 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 	}
 	prSW.Click(ggui.Pt(openItemSW.Rect.Origin.X+openItemSW.Rect.Size.W/2, openItemSW.Rect.Origin.Y+openItemSW.Rect.Size.H/2))
 	prSW.Frame()
-	if got := ggui.Peek(m.Selected); got != "s-a" {
+	if got := m.layout.peekActiveTab(); got != "s-a" {
 		t.Fatalf("sw detached pane mutated main window Selected=%q, want s-a", got)
 	}
 	if got := m.spaceWindowActiveTab(cand); got != "s-c" {
@@ -1196,7 +1196,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	m.spaceWindowSelectSession(cand, "s-b")
 
 	// 1. Clicking a tab in a main-window detached pane must NOT mutate cand.scope.
-	refMain := paneRef{Key: m.ws.layoutKey, GroupID: ggui.Peek(m.FocusGroup)}
+	refMain := paneRef{Key: m.ws.layoutKey, GroupID: m.layout.peekFocusGroup()}
 	m.popoutPane(refMain)
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return detachedPaneRoot(m, refMain, func() { m.dockPane(refMain) })
@@ -1250,7 +1250,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	if got := m.spaceWindowActiveTab(cand); got != "s-b" {
 		t.Fatalf("main detached pane after main navigated to p-c hijacked cand active tab=%q, want s-b", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "s-c" {
+	if got := m.layout.peekActiveTab(); got != "s-c" {
 		t.Fatalf("main detached pane failed to select s-c in main window (got %q)", got)
 	}
 	m.dockPane(refMain)
@@ -1373,7 +1373,7 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 	if m.isPaneDetached(refSw) {
 		t.Fatalf("detached pane %+v remained detached after closeSpaceWindow", refSw)
 	}
-	if _, stale := m.paneOwners[refSw]; stale {
+	if _, stale := m.layout.paneOwners[refSw]; stale {
 		t.Fatalf("paneOwners retained stale entry for %+v after closeSpaceWindow", refSw)
 	}
 

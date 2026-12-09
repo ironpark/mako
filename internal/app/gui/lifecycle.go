@@ -178,7 +178,7 @@ func (m *model) noteOpenedSession(info *protocol.SessionInfo) {
 	m.opened[id] = openedSession{info: info, at: time.Now()}
 	delete(m.killed, id)
 	if nodeID := info.GetNodeId(); nodeID != "" {
-		m.tabNodes[id] = nodeID
+		m.layout.tabNodes[id] = nodeID
 	}
 	m.noteSubagentParent(info)
 	m.keepProjects([]*protocol.SessionInfo{info})
@@ -277,15 +277,15 @@ func tidyable(id string, sessions []*protocol.SessionInfo, docs map[string]docIn
 
 // anyTidyable tells whether any open tab is tidyable.
 func (m *model) anyTidyable() bool {
-	sessions, docs := ggui.Peek(m.Sessions), ggui.Peek(m.Docs)
-	return slices.ContainsFunc(ggui.Peek(m.Tabs), func(id string) bool { return tidyable(id, sessions, docs) })
+	sessions, docs := ggui.Peek(m.Sessions), ggui.Peek(m.layout.Docs)
+	return slices.ContainsFunc(m.layout.peekTabs(), func(id string) bool { return tidyable(id, sessions, docs) })
 }
 
 // tidyTabs closes the tabs among ids that lose nothing by closing, killing
 // the shells among them. Whether a shell is at its prompt is asked now
 // rather than taken from the last poll, as askKill does.
 func (m *model) tidyTabs(ids []string) {
-	docs := ggui.Peek(m.Docs)
+	docs := ggui.Peek(m.layout.Docs)
 	var shells []string
 	for _, id := range ids {
 		switch {

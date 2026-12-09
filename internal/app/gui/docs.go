@@ -110,7 +110,7 @@ const docCheckEvery = 2 * time.Second
 // tells.
 func (m *model) checkDoc(id string) {
 	d, ok := m.doc(id)
-	doc := m.docs[id]
+	doc := m.layout.docModel(id)
 	if !ok || doc == nil || doc.checking || d.Loading || d.Saving || d.Err != "" || d.Binary || doc.mod.IsZero() {
 		return
 	}
@@ -121,7 +121,7 @@ func (m *model) checkDoc(id string) {
 	}, func(f *protocol.File, err error) {
 		doc.checking = false
 		d, ok := m.doc(id)
-		if err != nil || !ok || m.docs[id] != doc || d.Loading || d.Saving {
+		if err != nil || !ok || m.layout.docModel(id) != doc || d.Loading || d.Saving {
 			return
 		}
 		mod := protocol.TimeOf(f.GetModTime())
@@ -138,20 +138,11 @@ func (m *model) checkDoc(id string) {
 }
 
 func (m *model) doc(id string) (docInfo, bool) {
-	d, ok := ggui.Peek(m.Docs)[id]
-	return d, ok
+	return m.layout.docInfo(id)
 }
 
 func (m *model) updateDoc(id string, fn func(*docInfo)) {
-	docs := ggui.Peek(m.Docs)
-	d, ok := docs[id]
-	if !ok {
-		return
-	}
-	fn(&d)
-	next := maps.Clone(docs)
-	next[id] = d
-	m.Docs.Set(next)
+	m.layout.updateDocInfo(id, fn)
 }
 
 // openFile shows a file in a tab of its own, reading it the first time,
@@ -168,7 +159,7 @@ func (m *model) openFile(it fileItem) {
 // already, chosen again, is kept.
 func (m *model) previewFile(it fileItem) {
 	id := docTabID(it.Node, it.Path)
-	if d, ok := m.doc(id); ok && slices.Contains(ggui.Peek(m.Tabs), id) {
+	if d, ok := m.doc(id); ok && m.layout.hasTab(id) {
 		if d.Preview {
 			m.keepDoc(id)
 		}
@@ -187,11 +178,11 @@ func (m *model) previewFile(it fileItem) {
 
 // previewTab is the current pane's file tab that previews, "" for none.
 func (m *model) previewTab() string {
-	g := ggui.Peek(m.Layout).group(ggui.Peek(m.FocusGroup))
+	g := m.layout.focusedPane()
 	if g == nil {
 		return ""
 	}
-	docs := ggui.Peek(m.Docs)
+	docs := ggui.Peek(m.layout.Docs)
 	for _, id := range g.Tabs {
 		if d, ok := docs[id]; ok && d.Preview && !d.Dirty {
 			return id
@@ -214,10 +205,10 @@ func (m *model) ensureDoc(it fileItem, root fileRoot) string {
 	if _, ok := m.doc(id); ok {
 		return id
 	}
-	next := maps.Clone(ggui.Peek(m.Docs))
+	next := maps.Clone(ggui.Peek(m.layout.Docs))
 	next[id] = docInfo{Node: it.Node, Path: it.Path, Root: root, Loading: true}
-	m.Docs.Set(next)
-	m.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
+	m.layout.Docs.Set(next)
+	m.layout.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
 	m.readDoc(id)
 	return id
 }
@@ -228,7 +219,7 @@ func (m *model) ensureDoc(it fileItem, root fileRoot) string {
 func (m *model) openFileAt(it fileItem, line int) {
 	m.openFile(it)
 	id := docTabID(it.Node, it.Path)
-	if doc := m.docs[id]; doc != nil {
+	if doc := m.layout.docModel(id); doc != nil {
 		if line > 0 && doc.preview != nil && ggui.Peek(doc.preview) {
 			doc.preview.Set(false)
 		}
@@ -240,8 +231,9 @@ func (m *model) openFileAt(it fileItem, line int) {
 // goToLine moves a file's caret to the line asked for, once its text is
 // read and its editor made.
 func (m *model) goToLine(id string) {
-	doc := m.docs[id]
-	if doc == nil || doc.line == 0 || doc.editor == nil || ggui.Peek(m.Docs)[id].Loading {
+	doc := m.layout.docModel(id)
+	d, _ := m.doc(id)
+	if doc == nil || doc.line == 0 || doc.editor == nil || d.Loading {
 		return
 	}
 	doc.editor.GoToLine(doc.line)
@@ -266,7 +258,7 @@ func (m *model) loadDoc(id string, keepEdits bool) {
 	fetch(m, 20*time.Second, func(ctx context.Context, c *client.Client) (*protocol.File, error) {
 		return c.ReadFile(ctx, req)
 	}, func(f *protocol.File, err error) {
-		doc := m.docs[id]
+		doc := m.layout.docModel(id)
 		if doc == nil {
 			return // closed meanwhile
 		}
@@ -298,7 +290,7 @@ func (m *model) loadDoc(id string, keepEdits bool) {
 // docEdited follows an edit, marking the file dirty or clean again. An
 // edit keeps a preview's tab.
 func (m *model) docEdited(id, text string) {
-	doc := m.docs[id]
+	doc := m.layout.docModel(id)
 	if doc == nil {
 		return
 	}
@@ -318,7 +310,7 @@ func (m *model) docEdited(id, text string) {
 // asks whether to overwrite it.
 func (m *model) saveDoc(id string, force bool) {
 	d, ok := m.doc(id)
-	doc := m.docs[id]
+	doc := m.layout.docModel(id)
 	if !ok || doc == nil || d.Saving || d.Loading || d.ReadOnly() || d.Err != "" {
 		return
 	}
@@ -331,7 +323,7 @@ func (m *model) saveDoc(id string, force bool) {
 	fetch(m, 20*time.Second, func(ctx context.Context, c *client.Client) (*protocol.File, error) {
 		return c.WriteFile(ctx, req)
 	}, func(f *protocol.File, err error) {
-		doc := m.docs[id]
+		doc := m.layout.docModel(id)
 		if doc == nil {
 			return
 		}
@@ -378,15 +370,15 @@ func (m *model) closeDoc(id string) {
 // forgetDoc forgets an open file whose tab has gone.
 func (m *model) forgetDoc(id string) {
 	m.clearFindForTab(id)
-	delete(m.docs, id)
-	next := maps.Clone(ggui.Peek(m.Docs))
+	delete(m.layout.docs, id)
+	next := maps.Clone(ggui.Peek(m.layout.Docs))
 	delete(next, id)
-	m.Docs.Set(next)
+	m.layout.Docs.Set(next)
 }
 
 // saveSelected saves the file the current pane shows, as ⌘S does.
 func (m *model) saveSelected() {
-	if id := ggui.Peek(m.Selected); isDocTab(id) {
+	if id := m.layout.peekActiveTab(); isDocTab(id) {
 		m.saveDoc(id, false)
 	}
 }
@@ -394,7 +386,7 @@ func (m *model) saveSelected() {
 // dirtyDocs are the open files with unsaved changes.
 func (m *model) dirtyDocs() []string {
 	var out []string
-	for id, d := range ggui.Peek(m.Docs) {
+	for id, d := range ggui.Peek(m.layout.Docs) {
 		if d.Dirty {
 			out = append(out, id)
 		}
@@ -413,11 +405,10 @@ func docTab(m *model, id string, d docInfo, selected, focused bool) ggui.Widget 
 	fg := pick[color.Color](selected, skin.Fg, skin.Muted)
 	t := ui.EditorTab(name, func() {
 		// The bar is drawn again as the first tap shows the tab, so the
-		// last tap is kept with the model.
-		if last := m.lastTap; last.id == id && time.Since(last.at) < doubleTap {
+		// last tap is kept with the layout state.
+		if m.layout.tapTab(id, time.Now()) {
 			m.keepDoc(id)
 		}
-		m.lastTap = tabTap{id, time.Now()}
 		m.showTab(id)
 	}).Icon(icon(fileIconName(name)).Size(14).Color(fg)).
 		Status(nil).Selected(selected).Current(focused).Preview(d.Preview).Dirty(d.Dirty).
@@ -433,8 +424,8 @@ func docView(m *model, id string, focus bool) ggui.Widget {
 }
 
 func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
-	doc := m.docs[id]
-	info := ggui.Derived(func() docInfo { return m.Docs.Get()[id] })
+	doc := m.layout.docModel(id)
+	info := ggui.Derived(func() docInfo { return m.layout.Docs.Get()[id] })
 	state := ggui.Derived(func() string {
 		d := info.Get()
 		switch {
@@ -450,7 +441,7 @@ func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
 		return "text"
 	})
 	body := ggui.Keyed(state, func(s string) ggui.Widget {
-		d := ggui.Peek(m.Docs)[id]
+		d, _ := m.doc(id)
 		switch s {
 		case "loading":
 			return widget.Center(ui.Spinner())
@@ -498,7 +489,7 @@ func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
 
 // docEditor is a file's editor, made the first time it shows and kept.
 func (m *model) docEditor(id string) *codeEditor {
-	doc := m.docs[id]
+	doc := m.layout.docModel(id)
 	if doc.editor == nil {
 		doc.editor = codeedit.New(doc.text, func() codeedit.Style {
 			p := ggui.Peek(m.Prefs)
@@ -515,8 +506,9 @@ func (m *model) docEditor(id string) *codeEditor {
 // syncEditor brings a file's editor up to the text read: its language's
 // comment and tabs, and the caret's line for the status line.
 func (m *model) syncEditor(id string) {
-	doc := m.docs[id]
-	if l, ok := m.hl.languageFor(ggui.Peek(m.Docs)[id].Path, ggui.Peek(doc.text)); ok {
+	doc := m.layout.docModel(id)
+	d, _ := m.doc(id)
+	if l, ok := m.hl.languageFor(d.Path, ggui.Peek(doc.text)); ok {
 		doc.editor.Comment(l.Comment).TabSize(l.TabSize)
 	}
 	doc.editor.Publish()
@@ -527,7 +519,7 @@ func (m *model) syncEditor(id string) {
 // switch between its source and its page. What does not fit a narrow
 // pane is left out, the line endings first and the caret last.
 func docStatus(m *model, id string, info ggui.Readable[docInfo], state ggui.Readable[string]) ggui.Widget {
-	doc := m.docs[id]
+	doc := m.layout.docModel(id)
 	label := func(s string) ggui.Widget { return muted(widget.Text(s).Size(12).NoWrap()) }
 	// shown is an item for the states it shows in.
 	shown := func(fn func() string, states ...string) ggui.Widget {
@@ -569,7 +561,7 @@ func docStatus(m *model, id string, info ggui.Readable[docInfo], state ggui.Read
 		return pos
 	}, "text")
 	row := &statusRow{gap: 14, split: 2, items: []ggui.Widget{size, lines, lang, ending, caret}, drop: []int{3, 2, 1, 0, 4}}
-	if isMarkdown(ggui.Peek(m.Docs)[id].Name()) {
+	if d, _ := m.doc(id); isMarkdown(d.Name()) {
 		row.items = append(row.items, glyphSwitch(doc.preview, "pencil", "book-open", T("Preview"), T("Edit"), T("Toggle edit and preview")))
 	}
 	return widget.Box(row).Pad(0, 8, 0, 14).Height(statusHeight).Fill(skin.Surface0)
@@ -642,7 +634,8 @@ const statusHeight = 30
 
 // togglePreview flips a Markdown file between its source and its page.
 func (m *model) togglePreview(id string) {
-	if doc := m.docs[id]; doc != nil && isMarkdown(ggui.Peek(m.Docs)[id].Name()) {
+	d, _ := m.doc(id)
+	if doc := m.layout.docModel(id); doc != nil && isMarkdown(d.Name()) {
 		owner := ggui.Peek(m.FindOwner)
 		keepFind := m.findActiveFor(owner, id)
 		if keepFind {
@@ -662,7 +655,7 @@ func (m *model) togglePreview(id string) {
 }
 
 // toggleSelectedPreview is togglePreview for the tab shown.
-func (m *model) toggleSelectedPreview() { m.togglePreview(ggui.Peek(m.Selected)) }
+func (m *model) toggleSelectedPreview() { m.togglePreview(m.layout.peekActiveTab()) }
 
 // previewLabel names what togglePreview does to a file now.
 func previewLabel(doc *document) string {
@@ -702,7 +695,7 @@ func docHeader(m *model, id string, d docInfo) ggui.Widget {
 // docLine is the line the caret is on in a file's tab, 0 before its
 // editor is made.
 func (m *model) docLine(id string) int {
-	if doc := m.docs[id]; doc != nil && doc.editor != nil {
+	if doc := m.layout.docModel(id); doc != nil && doc.editor != nil {
 		return ggui.Peek(doc.editor.Caret).Line
 	}
 	return 0

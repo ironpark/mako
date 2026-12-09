@@ -54,18 +54,18 @@ func TestEachSpaceKeepsItsTabs(t *testing.T) {
 	m.showTab("s1")
 	m.newSpace("work", "github.com/acme")
 	p.Frame()
-	if tabs := ggui.Peek(m.Tabs); len(tabs) != 0 {
+	if tabs := m.layout.peekTabs(); len(tabs) != 0 {
 		t.Fatalf("a new space shows %v", tabs)
 	}
 	m.showTab("s2")
 	m.setSpace(0)
 	p.Frame()
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"s1"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"s1"}) {
 		t.Fatalf("all sessions show %v", tabs)
 	}
 	m.setSpace(1)
 	p.Frame()
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"s2"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"s2"}) {
 		t.Fatalf("work shows %v", tabs)
 	}
 	doc := m.workspaceDocNow()
@@ -89,7 +89,7 @@ func TestTheDaemonsWorkspaceIsTakenUp(t *testing.T) {
 	}})
 	given := len(d.given)
 	m.takeWorkspace(d.get())
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"theirs"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"theirs"}) {
 		t.Fatalf("tabs after the daemon's workspace %v", tabs)
 	}
 	if got := ggui.Peek(m.Spaces).Spaces; !slicesEqual(got, []space{sp}) {
@@ -130,15 +130,15 @@ func TestTabsKeptByProject(t *testing.T) {
 	m.selectSession("a1")
 	m.selectSession("a2")
 	m.selectSession("b1")
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"b1"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"b1"}) {
 		t.Fatalf("project b shows %v", tabs)
 	}
 	m.selectSession("a1")
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"a1", "a2"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"a1", "a2"}) {
 		t.Fatalf("project a shows %v", tabs)
 	}
 	m.pickScope(scopeKey{Section: dirKey("n", "/w/b")})
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"b1"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"b1"}) {
 		t.Fatalf("project b picked shows %v", tabs)
 	}
 	// A session of another project picked moves the scope to its project.
@@ -183,7 +183,7 @@ func TestContextsAndOldSpacesCarryOver(t *testing.T) {
 		return again
 	}
 	again := restart(func(*model) {})
-	if tabs := ggui.Peek(again.Tabs); !slices.Equal(tabs, []string{"b1"}) {
+	if tabs := again.layout.peekTabs(); !slices.Equal(tabs, []string{"b1"}) {
 		t.Fatalf("after a restart the window shows %v", tabs)
 	}
 	// The workspace had no spaces, so the settings' old ones come over,
@@ -231,14 +231,14 @@ func TestAWorkspaceFromNothingGivesWay(t *testing.T) {
 	m.saveWorkspace()
 	fresh.pull(mesh)
 	m.takeWorkspace(fresh.get())
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"theirs"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"theirs"}) {
 		t.Fatalf("the window kept %v over the other nodes' workspace", tabs)
 	}
 	// From then on, its edits are timed, and win.
 	m.showTab("next")
 	p.Frame()
 	m.saveWorkspace()
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"theirs", "next"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"theirs", "next"}) {
 		t.Fatalf("after joining the window shows %v", tabs)
 	}
 }
@@ -285,7 +285,7 @@ func TestContextsFollowTheirSections(t *testing.T) {
 	if got := m.ws.contexts["w1"]; got != "" {
 		t.Fatalf("a context of nothing is %q", got)
 	}
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"s1"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"s1"}) {
 		t.Fatalf("the space shows %v", tabs)
 	}
 }

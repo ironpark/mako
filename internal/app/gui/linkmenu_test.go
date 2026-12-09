@@ -194,10 +194,10 @@ func TestLinkMenuFileAndDirectoryLinks(t *testing.T) {
 	p.Frame()
 	clickMenuItem(t, p, "Open")
 	tabID := docTabID("", goFile)
-	if !slices.Contains(ggui.Peek(m.Tabs), tabID) {
-		t.Fatalf("Open menu item did not open tab %q (tabs=%v)", tabID, ggui.Peek(m.Tabs))
+	if !slices.Contains(m.layout.peekTabs(), tabID) {
+		t.Fatalf("Open menu item did not open tab %q (tabs=%v)", tabID, m.layout.peekTabs())
 	}
-	if doc := m.docs[tabID]; doc == nil || doc.line != 17 {
+	if doc := m.layout.docs[tabID]; doc == nil || doc.line != 17 {
 		t.Fatalf("Open menu item line = %+v, want 17", doc)
 	}
 
@@ -452,7 +452,7 @@ func TestUserPromptURLExtractionAndContextMenu(t *testing.T) {
 		t.Fatalf("user prompt file:// menu = %v", labels)
 	}
 	clickMenuItem(t, p, "Open")
-	if !slices.Contains(ggui.Peek(m.Tabs), docTabID("", goFile)) {
+	if !slices.Contains(m.layout.peekTabs(), docTabID("", goFile)) {
 		t.Fatalf("clicking Open in user prompt menu did not open %s", goFile)
 	}
 }
@@ -526,7 +526,7 @@ func TestToolViewPathLineAndFetchURLContextMenus(t *testing.T) {
 
 	pRead.Click(pathCenter)
 	pRead.Frame()
-	if !slices.Contains(ggui.Peek(m.Tabs), docTabID("", goFile)) {
+	if !slices.Contains(m.layout.peekTabs(), docTabID("", goFile)) {
 		t.Fatalf("left-click on tool pathLine did not open %s", goFile)
 	}
 
@@ -934,9 +934,9 @@ func TestToolViewLiteralPathsAndNilModelFetchChip(t *testing.T) {
 		p.Click(center)
 		p.Frame()
 		wantTab := docTabID("", wantPath)
-		if !slices.Contains(ggui.Peek(m.Tabs), wantTab) {
+		if !slices.Contains(m.layout.peekTabs(), wantTab) {
 			p.Close()
-			t.Fatalf("left-click on literal pathLine %q did not open tab %q (tabs=%v)", name, wantTab, ggui.Peek(m.Tabs))
+			t.Fatalf("left-click on literal pathLine %q did not open tab %q (tabs=%v)", name, wantTab, m.layout.peekTabs())
 		}
 
 		// Cmd/Ctrl+click opens the exact literal path externally.

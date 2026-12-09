@@ -16,7 +16,7 @@ import (
 func pagesOf(t *testing.T, m *model, name string) ([]string, *layoutdoc.Doc) {
 	t.Helper()
 	body := m.spacesNow().WindowLayouts[name]
-	d, err := layoutdoc.Parse(body, m.blocks)
+	d, err := layoutdoc.Parse(body, m.layout.blocks)
 	if err != nil {
 		t.Fatalf("%s: %v", body, err)
 	}

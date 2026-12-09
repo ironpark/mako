@@ -35,7 +35,8 @@ func markdownView(m *model, id string, src string) ggui.Widget {
 	if m != nil && id != "" {
 		f = m.docMDFinder(id)
 	}
-	return mdview.PageWithFind(pageHost{m: m, id: id, doc: ggui.Peek(m.Docs)[id]}, src, f)
+	d, _ := m.doc(id)
+	return mdview.PageWithFind(pageHost{m: m, id: id, doc: d}, src, f)
 }
 
 // markdownText is Markdown written somewhere other than a file, as on

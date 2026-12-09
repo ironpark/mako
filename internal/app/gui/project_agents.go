@@ -163,7 +163,7 @@ func projectAgentsPanelBody(m *model, withHeader bool) ggui.Widget {
 func sessionCard(m *model) ggui.Widget {
 	more := ggui.State(false)
 	return ggui.Reactive(func() ggui.Widget {
-		s, ok := sessionIn(m.Sessions.Get(), m.Selected.Get())
+		s, ok := sessionIn(m.Sessions.Get(), m.layout.activeTab())
 		if !ok {
 			return widget.Box(muted(widget.Text(T("No session selected.")).Size(12.5))).Pad(10, 12)
 		}

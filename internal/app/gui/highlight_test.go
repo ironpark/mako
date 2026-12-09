@@ -231,7 +231,7 @@ func TestSetLanguagesInvalidatesZedExtensionCache(t *testing.T) {
 	m.ext.langGen = 1
 
 	id := docTabID("local", "/p/Cargo.lock")
-	m.Docs.Set(maps.Clone(map[string]docInfo{id: {Node: "local", Path: "/p/Cargo.lock"}}))
+	m.layout.Docs.Set(maps.Clone(map[string]docInfo{id: {Node: "local", Path: "/p/Cargo.lock"}}))
 
 	colors := m.docColors(id)
 	text := "name = \"mako\" # hi\n"
@@ -271,7 +271,7 @@ func TestSetLanguagesInvalidatesZedExtensionCache(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	if ggui.Peek(m.Docs)[id].Path != "/p/Cargo.lock" {
+	if ggui.Peek(m.layout.Docs)[id].Path != "/p/Cargo.lock" {
 		t.Fatal("unexpected doc state")
 	}
 }

@@ -14,7 +14,7 @@ import (
 
 func paneTabs(m *model) [][]string {
 	var out [][]string
-	for _, g := range ggui.Peek(m.Layout).groups() {
+	for _, g := range m.layout.peekTree().groups() {
 		out = append(out, g.Tabs)
 	}
 	return out
@@ -29,19 +29,19 @@ func TestTabsSplitMoveAndCloseTheirPanes(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		m.showTab(id)
 	}
-	if got := paneTabs(m); !samePanes(got, []string{"a", "b", "c"}) || ggui.Peek(m.Selected) != "c" {
-		t.Fatalf("panes %q, selected %q", got, ggui.Peek(m.Selected))
+	if got := paneTabs(m); !samePanes(got, []string{"a", "b", "c"}) || m.layout.peekActiveTab() != "c" {
+		t.Fatalf("panes %q, selected %q", got, m.layout.peekActiveTab())
 	}
 
-	first := ggui.Peek(m.FocusGroup)
+	first := m.layout.peekFocusGroup()
 	m.splitTab("c", first, dropRight)
 	if got := paneTabs(m); !samePanes(got, []string{"a", "b"}, []string{"c"}) {
 		t.Fatalf("after splitting c right: %q", got)
 	}
-	if ggui.Peek(m.Selected) != "c" || ggui.Peek(m.FocusGroup) == first {
+	if m.layout.peekActiveTab() != "c" || m.layout.peekFocusGroup() == first {
 		t.Fatal("the new pane is not the current one")
 	}
-	if root := ggui.Peek(m.Layout); root.Vertical || root.First.Group.ID != first {
+	if root := m.layout.peekTree(); root.Vertical || root.First.Group.ID != first {
 		t.Fatalf("c's pane is not beside the first: %s", layoutShape(root))
 	}
 
@@ -51,7 +51,7 @@ func TestTabsSplitMoveAndCloseTheirPanes(t *testing.T) {
 	}
 
 	// Moving b out empties its pane, which closes.
-	right := ggui.Peek(m.Layout).groupOf("c").ID
+	right := m.layout.peekTree().groupOf("c").ID
 	m.moveTab("b", right, 0)
 	if got := paneTabs(m); !samePanes(got, []string{"a"}, []string{"b", "c"}) {
 		t.Fatalf("after moving b before c: %q", got)
@@ -62,23 +62,23 @@ func TestTabsSplitMoveAndCloseTheirPanes(t *testing.T) {
 	}
 
 	// A pane's only tab cannot be split from itself.
-	only := ggui.Peek(m.Layout).groupOf("a").ID
+	only := m.layout.peekTree().groupOf("a").ID
 	m.splitTab("a", only, dropLeft)
 	if got := paneTabs(m); !samePanes(got, []string{"a"}, []string{"c", "b"}) {
 		t.Fatalf("splitting a pane's only tab changed the panes: %q", got)
 	}
 
 	m.closeTab("a")
-	if got := paneTabs(m); !samePanes(got, []string{"c", "b"}) || ggui.Peek(m.Layout).Group == nil {
+	if got := paneTabs(m); !samePanes(got, []string{"c", "b"}) || m.layout.peekTree().Group == nil {
 		t.Fatalf("after closing a: %q", got)
 	}
-	if !slices.Equal(ggui.Peek(m.Tabs), []string{"c", "b"}) {
-		t.Fatalf("tabs %q", ggui.Peek(m.Tabs))
+	if !slices.Equal(m.layout.peekTabs(), []string{"c", "b"}) {
+		t.Fatalf("tabs %q", m.layout.peekTabs())
 	}
 	m.closeTab("c")
 	m.closeTab("b")
-	if got := paneTabs(m); !samePanes(got, nil) && !samePanes(got, []string{}) || ggui.Peek(m.Selected) != "" {
-		t.Fatalf("after closing every tab: %q, selected %q", got, ggui.Peek(m.Selected))
+	if got := paneTabs(m); !samePanes(got, nil) && !samePanes(got, []string{}) || m.layout.peekActiveTab() != "" {
+		t.Fatalf("after closing every tab: %q, selected %q", got, m.layout.peekActiveTab())
 	}
 }
 
@@ -109,7 +109,7 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 		p.Move(to)
 		p.Release(to)
 		p.Frame()
-		if ggui.Peek(m.Dragging) {
+		if ggui.Peek(m.layout.Dragging) {
 			t.Fatal("the drag did not end")
 		}
 	}
@@ -118,8 +118,8 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 	if got := paneTabs(m); !samePanes(got, []string{"s1"}, []string{"s2"}) {
 		t.Fatalf("after dragging second to the right edge: %q", got)
 	}
-	if ggui.Peek(m.Selected) != "s2" {
-		t.Fatalf("selected %q", ggui.Peek(m.Selected))
+	if m.layout.peekActiveTab() != "s2" {
+		t.Fatalf("selected %q", m.layout.peekActiveTab())
 	}
 
 	// Dropped on the left pane's tab bar, past its tabs, it goes back.
@@ -150,8 +150,8 @@ func TestDraggingATabOpensItsDropGap(t *testing.T) {
 	over := ggui.Pt(first.Rect.Origin.X+8, first.Center().Y) // first's left half
 	p.Move(over)
 	p.Move(over)
-	group := ggui.Peek(m.FocusGroup)
-	if h := ggui.Peek(m.TabHint); h != (tabHint{Group: group, Index: 0}) {
+	group := m.layout.peekFocusGroup()
+	if h := ggui.Peek(m.layout.TabHint); h != (tabHint{Group: group, Index: 0}) {
 		t.Fatalf("over first's left half the gap is %+v, want before it", h)
 	}
 	p.Release(over)
@@ -159,7 +159,7 @@ func TestDraggingATabOpensItsDropGap(t *testing.T) {
 	if got := paneTabs(m); !samePanes(got, []string{"s2", "s1"}) {
 		t.Fatalf("after the drop: %q", got)
 	}
-	if h := ggui.Peek(m.TabHint); h != (tabHint{}) {
+	if h := ggui.Peek(m.layout.TabHint); h != (tabHint{}) {
 		t.Fatalf("the gap %+v stayed open after the drop", h)
 	}
 }
@@ -240,7 +240,7 @@ func TestTabCloseIsThereAndClosesTheTab(t *testing.T) {
 	}
 	p.Move(x.Center())
 	p.Click(x.Center())
-	if ggui.Peek(m.Confirmation).Title == "" && slices.Contains(ggui.Peek(m.Tabs), "s1") {
+	if ggui.Peek(m.Confirmation).Title == "" && slices.Contains(m.layout.peekTabs(), "s1") {
 		t.Fatal("the close button did not close the tab, or ask to")
 	}
 }
@@ -257,10 +257,10 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	})
 	m.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
 	docID := docTabID("n1", "/tmp/dirty.go")
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		docID: {Node: "n1", Path: "/tmp/dirty.go", Root: fileRoot{Node: "n1", Path: "/tmp"}, Dirty: true},
 	})
-	m.docs[docID] = &document{text: ggui.State("edited"), saved: "orig", preview: ggui.State(false)}
+	m.layout.docs[docID] = &document{text: ggui.State("edited"), saved: "orig", preview: ggui.State(false)}
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
 	m.selectSession("s1")
@@ -292,7 +292,7 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	if ggui.Peek(m.Confirmation).Title == "" {
 		t.Fatal("normal click on running session tab did not open confirmation")
 	}
-	if !slices.Contains(ggui.Peek(m.Tabs), "s1") {
+	if !slices.Contains(m.layout.peekTabs(), "s1") {
 		t.Fatal("normal click closed s1 before confirmation")
 	}
 	m.Confirmation.Set(confirmation{})
@@ -316,7 +316,7 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	if got := ggui.Peek(m.Confirmation).Title; got != "" {
 		t.Fatalf("Ctrl+click on session close button opened confirmation %q", got)
 	}
-	if slices.Contains(ggui.Peek(m.Tabs), "s1") {
+	if slices.Contains(m.layout.peekTabs(), "s1") {
 		t.Fatal("Ctrl+click on session close button did not close s1")
 	}
 
@@ -325,7 +325,7 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	if ggui.Peek(m.Confirmation).Title == "" {
 		t.Fatal("normal click on dirty doc tab did not open confirmation")
 	}
-	if !slices.Contains(ggui.Peek(m.Tabs), docID) {
+	if !slices.Contains(m.layout.peekTabs(), docID) {
 		t.Fatal("normal click closed dirty doc tab before confirmation")
 	}
 	m.Confirmation.Set(confirmation{})
@@ -337,7 +337,7 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	if got := ggui.Peek(m.Confirmation).Title; got != "" {
 		t.Fatalf("Ctrl+click on dirty doc close button opened confirmation %q", got)
 	}
-	if slices.Contains(ggui.Peek(m.Tabs), docID) {
+	if slices.Contains(m.layout.peekTabs(), docID) {
 		t.Fatal("Ctrl+click on dirty doc close button did not close dirty.go")
 	}
 }
@@ -356,17 +356,17 @@ func TestSplitAndMoveTabsPreserveActiveAndGuardSelfSplit(t *testing.T) {
 	}
 	// Make a2 active in the focused pane before splitting off api tabs.
 	m.showTab("a2")
-	pane1 := ggui.Peek(m.FocusGroup)
+	pane1 := m.layout.peekFocusGroup()
 	m.splitTabs([]string{"a1", "a2"}, pane1, dropRight)
 	if got := paneTabs(m); !samePanes(got, []string{"w1", "w2"}, []string{"a1", "a2"}) {
 		t.Fatalf("after splitTabs = %q", got)
 	}
-	if ggui.Peek(m.Selected) != "a2" {
-		t.Fatalf("expected active moved tab a2 selected, got %q", ggui.Peek(m.Selected))
+	if m.layout.peekActiveTab() != "a2" {
+		t.Fatalf("expected active moved tab a2 selected, got %q", m.layout.peekActiveTab())
 	}
 
 	// Self-split guard: splitting web's tabs from a pane that only has web's tabs is a no-op.
-	webPane := ggui.Peek(m.Layout).groupOf("w1").ID
+	webPane := m.layout.peekTree().groupOf("w1").ID
 	m.splitTabs([]string{"w1", "w2"}, webPane, dropBottom)
 	if got := paneTabs(m); !samePanes(got, []string{"w1", "w2"}, []string{"a1", "a2"}) {
 		t.Fatalf("self-split guard failed = %q", got)
@@ -469,7 +469,7 @@ func TestDraggedTabIsRemovedFromTabBarDuringDrag(t *testing.T) {
 	p.Frame()
 
 	// While dragging, the dragged tab itself is absent from the tab bar.
-	if !ggui.Peek(m.Dragging) {
+	if !ggui.Peek(m.layout.Dragging) {
 		t.Fatal("expected drag to be active")
 	}
 	if _, found := p.Find("second"); found {
@@ -535,7 +535,7 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	from := chip.Center()
 	p.Press(from)
 	p.Advance(tabEaseDuration * 2)
-	if ggui.Peek(m.ChipHeld) == "" {
+	if ggui.Peek(m.layout.ChipHeld) == "" {
 		t.Fatal("expected ChipHeld to be set while holding project chip")
 	}
 	if _, found := p.Find("api-1"); found {
@@ -554,7 +554,7 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	// Dragging from the held state lifts the chip and its tabs out of the tab bar like a regular tab.
 	p.Move(ggui.Pt(from.X+12, from.Y))
 	p.Frame()
-	if !ggui.Peek(m.Dragging) {
+	if !ggui.Peek(m.layout.Dragging) {
 		t.Fatal("expected dragging state after moving held chip")
 	}
 	if _, found := p.Find(Tf("Fold %s", "api")); found {
@@ -575,7 +575,7 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	over := ggui.Pt(webTab.Rect.Origin.X+webTab.Rect.Size.W-6, webTab.Center().Y)
 	p.Move(over)
 	p.Move(over)
-	if h := ggui.Peek(m.TabHint); h != (tabHint{Group: ggui.Peek(m.FocusGroup), Index: 3}) {
+	if h := ggui.Peek(m.layout.TabHint); h != (tabHint{Group: m.layout.peekFocusGroup(), Index: 3}) {
 		t.Fatalf("expected drop hint at end (index 3) over web-1's right half, got %+v", h)
 	}
 	p.Release(over)
@@ -583,7 +583,7 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	if got := paneTabs(m); !samePanes(got, []string{"w1", "a1", "a2"}) {
 		t.Fatalf("after dropping api chip after web-1: %q", got)
 	}
-	if ggui.Peek(m.Dragging) || ggui.Peek(m.ChipHeld) != "" {
-		t.Fatalf("drag/hold state not cleared after drop: dragging=%v held=%q", ggui.Peek(m.Dragging), ggui.Peek(m.ChipHeld))
+	if ggui.Peek(m.layout.Dragging) || ggui.Peek(m.layout.ChipHeld) != "" {
+		t.Fatalf("drag/hold state not cleared after drop: dragging=%v held=%q", ggui.Peek(m.layout.Dragging), ggui.Peek(m.layout.ChipHeld))
 	}
 }

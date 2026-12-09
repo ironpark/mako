@@ -46,7 +46,7 @@ func (m *model) sleepIdle(now time.Time) {
 		m.sleeps.asking, m.sleeps.retry = map[string]bool{}, map[string]time.Time{}
 	}
 	shown := map[string]bool{}
-	for _, g := range ggui.Peek(m.Layout).groups() {
+	for _, g := range m.layout.peekTree().groups() {
 		shown[g.Active] = true
 	}
 	after := time.Duration(p.SleepAfter) * time.Minute

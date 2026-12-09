@@ -53,10 +53,10 @@ func keptTab(id string) bool { return !isDiffTab(id) && !isLaunchTab(id) && !isP
 func (m *model) bringBack(id string) bool {
 	switch {
 	case isDiffTab(id):
-		_, open := ggui.Peek(m.Diffs)[id]
+		_, open := m.layout.diffInfo(id)
 		return open
 	case isPluginTab(id):
-		_, open := ggui.Peek(m.PluginTabs)[id]
+		_, open := m.layout.pluginTabInfo(id)
 		return open
 	case isLaunchTab(id):
 		return m.launches[id] != nil
@@ -152,9 +152,9 @@ func (m *model) openDiffTab(root fileRoot, repo, commit, base string, f *protoco
 func (m *model) openDiffFrom(from diffTab, f *protocol.GitFile, preview bool) {
 	id := diffTabID(from.Root.Node, from.Repo, from.against(), f.GetPath())
 	var replaced string
-	if _, open := ggui.Peek(m.Diffs)[id]; !open && preview {
-		for other, d := range ggui.Peek(m.Diffs) {
-			if d.Preview && slices.Contains(ggui.Peek(m.Tabs), other) {
+	if _, open := m.layout.diffInfo(id); !open && preview {
+		for other, d := range ggui.Peek(m.layout.Diffs) {
+			if d.Preview && m.layout.hasTab(other) {
 				replaced = other
 			}
 		}
@@ -165,7 +165,7 @@ func (m *model) openDiffFrom(from diffTab, f *protocol.GitFile, preview bool) {
 		if m.diffSearch != nil {
 			m.diffSearch.dropScroll(replaced)
 		}
-		m.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
+		m.layout.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
 			v = maps.Clone(v)
 			delete(v, replaced)
 			return v
@@ -195,7 +195,7 @@ func (m *model) openDiffIn(sw *spaceWindowState, from diffTab, f *protocol.GitFi
 // not, and gives its ID.
 func (m *model) putDiff(from diffTab, f *protocol.GitFile, preview bool) string {
 	id := diffTabID(from.Root.Node, from.Repo, from.against(), f.GetPath())
-	m.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
+	m.layout.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
 		v = maps.Clone(v)
 		d, ok := v[id]
 		if !ok {
@@ -256,7 +256,7 @@ func (m *model) keepDiff(id string) {
 // readDiff reads a diff tab's diff, keeping the last on show until it
 // comes.
 func (m *model) readDiff(id string) {
-	d, ok := ggui.Peek(m.Diffs)[id]
+	d, ok := m.layout.diffInfo(id)
 	if !ok {
 		return
 	}
@@ -339,7 +339,7 @@ func (m *model) readDiff(id string) {
 }
 
 func (m *model) updateDiff(id string, fn func(*diffTab)) {
-	m.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
+	m.layout.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
 		d, ok := v[id]
 		if !ok {
 			return v // closed meanwhile
@@ -359,7 +359,7 @@ func (m *model) followChanges(g diffGroup, ch *protocol.GitChanges) {
 }
 
 func (m *model) followChangesWithCheckpoint(g diffGroup, ch *protocol.GitChanges, newCheckpoint, disabledReason string) {
-	for id, d := range ggui.Peek(m.Diffs) {
+	for id, d := range ggui.Peek(m.layout.Diffs) {
 		if d.Pull > 0 || d.Commit != "" || d.group() != g {
 			continue
 		}
@@ -407,7 +407,7 @@ func (m *model) closeDiff(id string) {
 	if m.diffSearch != nil {
 		m.diffSearch.dropScroll(id)
 	}
-	m.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
+	m.layout.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
 		v = maps.Clone(v)
 		delete(v, id)
 		return v
@@ -429,8 +429,8 @@ func (m *model) siblings(d diffTab) []*protocol.GitFile {
 // stepDiff shows the next changed file's diff, or with -1 the one before,
 // in the tab the diff shown is in when it is a preview.
 func (m *model) stepDiff(dir int) {
-	id := ggui.Peek(m.Selected)
-	d, ok := ggui.Peek(m.Diffs)[id]
+	id := m.layout.peekActiveTab()
+	d, ok := m.layout.diffInfo(id)
 	if !ok {
 		return
 	}
@@ -445,7 +445,7 @@ func (m *model) stepDiff(dir int) {
 // askDiscardHunk undoes a hunk of a work tree's diff, once confirmed.
 func (m *model) askDiscardHunk(id string, hunk []*protocol.DiffLine) {
 	discard := func() {
-		d, ok := ggui.Peek(m.Diffs)[id]
+		d, ok := m.layout.diffInfo(id)
 		if !ok {
 			return
 		}
@@ -500,11 +500,10 @@ func diffTabFace(m *model, id string, d diffTab, selected, focused bool) ggui.Wi
 	}
 	t := ui.EditorTab(label, func() {
 		// The bar is drawn again as the first tap shows the tab, so the
-		// last tap is kept with the model.
-		if last := m.lastTap; last.id == id && time.Since(last.at) < doubleTap {
+		// last tap is kept with the layout state.
+		if m.layout.tapTab(id, time.Now()) {
 			m.keepDiff(id)
 		}
-		m.lastTap = tabTap{id, time.Now()}
 		m.showTab(id)
 	}).Icon(statusIcon(d.File.GetStatus())).MaxLabelWidth(190).
 		Status(nil).Selected(selected).Current(focused).Preview(d.Preview).
@@ -515,7 +514,7 @@ func diffTabFace(m *model, id string, d diffTab, selected, focused bool) ggui.Wi
 // diffTabView is a diff tab's content: the file's line and the diff's
 // tools over its lines, and while lines are picked, what to do with them.
 func diffTabView(m *model, id string) ggui.Widget {
-	d := ggui.Map(m.Diffs, func(v map[string]diffTab) diffTab { return v[id] }).WithEqual(func(a, b diffTab) bool {
+	d := ggui.Map(m.layout.Diffs, func(v map[string]diffTab) diffTab { return v[id] }).WithEqual(func(a, b diffTab) bool {
 		return a.Err == b.Err && a.Loading == b.Loading && protocol.Same(a.File, b.File) && protocol.Same(a.Diff, b.Diff)
 	})
 	mode := ggui.Map(m.Prefs, func(p prefs) diffMode { return diffMode{Split: p.DiffSplit, Wrap: p.DiffWrap} })

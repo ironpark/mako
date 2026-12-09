@@ -63,7 +63,7 @@ func followFiles(m *model) {
 				}
 			}
 		}
-		for _, d := range m.Docs.Get() {
+		for _, d := range m.layout.Docs.Get() {
 			if r := add(d.Node); r != nil && d.Path != "" {
 				r.Paths = append(r.Paths, d.Path)
 			}
@@ -211,7 +211,7 @@ func (m *model) filesChanged(node string, ch *protocol.FilesChanged) {
 		for dir := range reread {
 			m.loadDir(node, dir, true)
 		}
-		for id, d := range ggui.Peek(m.Docs) {
+		for id, d := range ggui.Peek(m.layout.Docs) {
 			if d.Node == node && slices.Contains(paths, d.Path) {
 				m.checkDoc(id)
 			}
@@ -231,7 +231,7 @@ func (m *model) rereadNode(node string) {
 			m.loadDir(n, p, true)
 		}
 	}
-	for id, d := range ggui.Peek(m.Docs) {
+	for id, d := range ggui.Peek(m.layout.Docs) {
 		if d.Node == node {
 			m.checkDoc(id)
 		}

@@ -222,7 +222,7 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 		State:  protocol.StateExited,
 	}})
 	m.Nodes.Set([]*protocol.Node{{Id: "peer", Revision: rev}})
-	m.Selected.Set("s-remote")
+	m.layout.Selected.Set("s-remote")
 
 	findResumeCmd := func() command {
 		for _, c := range m.commands() {
@@ -320,7 +320,7 @@ func TestApplyResumedAttachVisibleSkipsWhileResuming(t *testing.T) {
 		ID:    1,
 		Group: &tabGroup{ID: 7, Tabs: []string{"s2"}, Active: "s2"},
 	}
-	m.DetachedPanes.Set(map[paneRef]bool{{Key: otherKey, GroupID: 7}: true})
+	m.layout.DetachedPanes.Set(map[paneRef]bool{{Key: otherKey, GroupID: 7}: true})
 
 	m.setResuming("s1", true)
 	m.setResuming("s2", true)

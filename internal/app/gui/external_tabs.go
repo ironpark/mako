@@ -3,8 +3,6 @@ package gui
 import (
 	"slices"
 
-	"github.com/ironpark/ggui"
-
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -23,18 +21,11 @@ import (
 //   - tabs already present in any layout or synced from another GUI window
 
 func (m *model) markDetachedTab(id, nodeID string) {
-	if m.detachedTabs == nil {
-		m.detachedTabs = map[string]string{}
-	}
-	m.detachedTabs[id] = nodeID
+	m.layout.markDetachedTab(id, nodeID)
 }
 
 func (m *model) resetExternalTabAdoption() {
-	m.seenSessions = map[string]bool{}
-	m.seenNodes = map[string]bool{}
-	m.detachedTabs = map[string]string{}
-	m.sessionsPolled = false
-	m.wsAdopted = false
+	m.layout.resetExternalTabAdoption()
 }
 
 // externalSessionLayoutKey returns the workspace layout key where an externally
@@ -63,7 +54,7 @@ func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, sessions []*pr
 		idx, _ := set.placeOf(sec, owners)
 		owningSpaceID := set.spaceID(idx)
 		owningKey := layoutKey(owningSpaceID, ctx)
-		if m.spaceWindows[owningSpaceID] != nil || m.ws.layouts[owningKey] != nil {
+		if m.layout.spaceWindow(owningSpaceID) != nil || m.ws.layouts[owningKey] != nil {
 			return owningKey
 		}
 		return allKey
@@ -81,14 +72,15 @@ func (m *model) externalSessionLayoutKey(s *protocol.SessionInfo, sessions []*pr
 // Call after takeWorkspace so tabs synced from other GUI windows are already
 // present in m.allTabs(). UI goroutine.
 func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map[string]bool) {
-	if m.seenSessions == nil {
-		m.seenSessions = map[string]bool{}
+	l := m.layout
+	if l.seenSessions == nil {
+		l.seenSessions = map[string]bool{}
 	}
-	if m.seenNodes == nil {
-		m.seenNodes = map[string]bool{}
+	if l.seenNodes == nil {
+		l.seenNodes = map[string]bool{}
 	}
-	if m.detachedTabs == nil {
-		m.detachedTabs = map[string]string{}
+	if l.detachedTabs == nil {
+		l.detachedTabs = map[string]string{}
 	}
 
 	openTabs := map[string]bool{}
@@ -117,7 +109,7 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 		if st := s.GetState(); st != protocol.StateRunning && st != protocol.StateStarting {
 			continue
 		}
-		if _, detached := m.detachedTabs[id]; detached {
+		if _, detached := l.detachedTabs[id]; detached {
 			continue
 		}
 		nodeID := s.GetNodeId()
@@ -127,10 +119,10 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 		}
 
 		adopt := false
-		if m.sessionsPolled && m.seenNodes[nodeID] && !m.seenSessions[id] {
+		if l.sessionsPolled && l.seenNodes[nodeID] && !l.seenSessions[id] {
 			// Live discovery: a brand-new session appeared on an already-known node.
 			adopt = true
-		} else if canCheckWorkspace && (!m.wsAdopted || !m.seenNodes[nodeID]) {
+		} else if canCheckWorkspace && (!l.wsAdopted || !l.seenNodes[nodeID]) {
 			// Startup / newly-connected-node discovery: adopt sessions created
 			// after the target project layout was last edited, or when that
 			// project has never had a layout entry (nor detach tombstone) yet.
@@ -160,7 +152,7 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 		m.editLayoutForKey(key, func(root *layoutNode) int {
 			var g *tabGroup
 			if isCurrent {
-				g = root.group(ggui.Peek(m.FocusGroup))
+				g = root.group(l.peekFocusGroup())
 			}
 			if g == nil {
 				g = root.groups()[0]
@@ -181,7 +173,7 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 			return 0
 		})
 		for _, s := range list {
-			m.tabNodes[s.GetId()] = s.GetNodeId()
+			l.tabNodes[s.GetId()] = s.GetNodeId()
 		}
 	}
 	if activatedInCurrent {
@@ -190,21 +182,21 @@ func (m *model) adoptExternalSessions(sessions []*protocol.SessionInfo, live map
 
 	// Update tracking state for future polls.
 	for nodeID := range live {
-		m.seenNodes[nodeID] = true
+		l.seenNodes[nodeID] = true
 	}
 	for _, s := range sessions {
-		m.seenSessions[s.GetId()] = true
+		l.seenSessions[s.GetId()] = true
 		if nodeID := s.GetNodeId(); nodeID != "" {
-			m.seenNodes[nodeID] = true
+			l.seenNodes[nodeID] = true
 		}
 	}
-	for id, nodeID := range m.detachedTabs {
+	for id, nodeID := range l.detachedTabs {
 		if !present[id] && (nodeID == "" || live[nodeID]) {
-			delete(m.detachedTabs, id)
+			delete(l.detachedTabs, id)
 		}
 	}
-	m.sessionsPolled = true
+	l.sessionsPolled = true
 	if canCheckWorkspace {
-		m.wsAdopted = true
+		l.wsAdopted = true
 	}
 }

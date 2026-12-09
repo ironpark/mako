@@ -1,8 +1,6 @@
 package gui
 
 import (
-	"maps"
-
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
@@ -46,22 +44,7 @@ func (m *model) builtinNodeStates() map[string]*nodeState {
 
 // nodeState is n's state, made the first time it is asked for.
 func (m *model) nodeState(n *layoutdoc.Node) *nodeState {
-	if st, ok := m.winStates[n.ID]; ok {
-		return st
-	}
-	id := n.ID
-	st := &nodeState{open: ggui.State(true), active: ggui.State(n.ActiveBlock()), lo: minPanelSize, hi: maxPanelSize,
-		kept: func(p prefs) float64 { return p.LayoutSizes[id] },
-		keep: func(p *prefs, size float64) {
-			p.LayoutSizes = maps.Clone(p.LayoutSizes)
-			if p.LayoutSizes == nil {
-				p.LayoutSizes = map[string]float64{}
-			}
-			p.LayoutSizes[id] = size
-		}}
-	st.size = ggui.State(st.resting(n, ggui.Peek(m.Prefs)))
-	m.winStates[id] = st
-	return st
+	return m.layout.nodeState(n, ggui.Peek(m.Prefs))
 }
 
 // resting is the size n takes until its edge is dragged: the one kept, or
@@ -77,11 +60,7 @@ func (st *nodeState) resting(n *layoutdoc.Node, p prefs) float64 {
 // restingSize is the size the node of the ID takes until its edge is
 // dragged, or fallback when the document does not size it.
 func (m *model) restingSize(id string, fallback float64) float64 {
-	n := ggui.Peek(m.WinDoc).Node(id)
-	if n == nil || !n.Sized() {
-		return fallback
-	}
-	return m.nodeState(n).resting(n, ggui.Peek(m.Prefs))
+	return m.layout.restingSize(id, ggui.Peek(m.Prefs), fallback)
 }
 
 // setWindowDoc shows d: the sizes not dragged on this device follow it,
@@ -89,26 +68,7 @@ func (m *model) restingSize(id string, fallback float64) float64 {
 // showed is gone, and every node but the sidebar and the right panel
 // starts afresh.
 func (m *model) setWindowDoc(d *layoutdoc.Doc) {
-	prev := ggui.Peek(m.WinDoc)
-	for id := range m.winStates {
-		if id != layoutdoc.SidebarNode && id != layoutdoc.DetailsNode {
-			delete(m.winStates, id)
-		}
-	}
-	p := ggui.Peek(m.Prefs)
-	for _, id := range []string{layoutdoc.SidebarNode, layoutdoc.DetailsNode} {
-		st, n := m.winStates[id], d.Node(id)
-		if n == nil {
-			continue
-		}
-		if n.Sized() {
-			st.size.Set(st.resting(n, p))
-		}
-		if n.Kind == layoutdoc.KindStack && (changedStack(prev.Node(id), n) || layoutdoc.StackIndex(n, ggui.Peek(st.active)) == n.Active) {
-			st.active.Set(n.ActiveBlock())
-		}
-	}
-	m.WinDoc.Set(d)
+	m.layout.setWindowDoc(d, ggui.Peek(m.Prefs))
 }
 
 // changedStack says whether stack n differs from what it was, p: its
@@ -129,7 +89,7 @@ func changedStack(p, n *layoutdoc.Node) bool {
 // document, every collapsible node it is in open, and every stack showing
 // it. Read in an effect, it follows them all.
 func (m *model) blockShown(name string) bool {
-	path := m.WinDoc.Get().BlockPath(name)
+	path := m.layout.winDoc().BlockPath(name)
 	if path == nil {
 		return false
 	}
@@ -151,13 +111,5 @@ func (m *model) blockShown(name string) bool {
 // revealBlock shows the block wherever the document placed it: the nodes
 // it is in opened, and its stack showing it.
 func (m *model) revealBlock(name string) {
-	path := ggui.Peek(m.WinDoc).BlockPath(name)
-	for i, n := range path {
-		if n.Collapsible {
-			m.nodeState(n).open.Set(true)
-		}
-		if n.Kind == layoutdoc.KindStack {
-			m.nodeState(n).active.Set(path[i+1].Block)
-		}
-	}
+	m.layout.revealBlock(name, ggui.Peek(m.Prefs))
 }

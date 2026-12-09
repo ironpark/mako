@@ -271,10 +271,10 @@ func (m *model) revealForge(target string) {
 func (m *model) sendToSession(text string) {
 	id := m.chatTarget()
 	if id == "" {
-		if sel := ggui.Peek(m.Selected); isSessionTab(sel) {
+		if sel := m.layout.peekActiveTab(); isSessionTab(sel) {
 			id = sel
-		} else if isSessionTab(m.lastSession) {
-			id = m.lastSession
+		} else if last := m.layout.lastSessionID(); isSessionTab(last) {
+			id = last
 		}
 	}
 	if id == "" {

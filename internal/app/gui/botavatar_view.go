@@ -281,7 +281,7 @@ func avatarBlockPanel(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		cfg := m.Prefs.Get().BotAvatar
 		m.Unread.Get()
-		sel := m.Selected.Get()
+		sel := m.layout.activeTab()
 		sessions := m.Sessions.Get()
 		titles := m.Titles.Get()
 

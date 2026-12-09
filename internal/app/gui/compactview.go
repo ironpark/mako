@@ -31,7 +31,7 @@ const compactRootID = "phone"
 func (m *model) shownDoc(p spaceSet) (string, *layoutdoc.Doc) {
 	name := p.shownLayoutName()
 	if body := p.WindowLayouts[name]; len(body) > 0 {
-		if d, err := layoutdoc.Parse(body, m.blocks); err == nil {
+		if d, err := layoutdoc.Parse(body, m.layout.blocks); err == nil {
 			return name, d
 		}
 	}
@@ -68,7 +68,7 @@ func samePage(a, b layoutdoc.Page) bool { return a.ID == b.ID && a.Block == b.Bl
 
 // pageTitle is a page's block as the window names it.
 func (m *model) pageTitle(block string) string {
-	if def, ok := m.blocks.lookup(block); ok && def.Title != "" {
+	if def, ok := m.layout.blocks.lookup(block); ok && def.Title != "" {
 		return T(def.Title)
 	}
 	return block
@@ -80,7 +80,7 @@ func (m *model) pageTitle(block string) string {
 func compactSection(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		p := m.spaces()
-		m.blocks.rev.Get() // a plugin's block's title comes and goes
+		m.layout.blocks.rev.Get() // a plugin's block's title comes and goes
 		name, d := m.shownDoc(p)
 		pages := layoutdoc.Pages(d)
 		set := func(next []layoutdoc.Page) { m.setCompactPages(name, d, next) }

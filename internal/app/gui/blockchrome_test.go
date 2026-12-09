@@ -69,7 +69,7 @@ func TestSoloDockHeaderForOneChildStackAndBareBlock(t *testing.T) {
 			p.Click(center)
 			p.Frame()
 
-			doc := ggui.Peek(m.WinDoc)
+			doc := m.layout.peekWinDoc()
 			var panelNode *layoutdoc.Node
 			if n := doc.Node(layoutdoc.DetailsNode); n != nil {
 				panelNode = n
@@ -101,7 +101,7 @@ func TestWrapInStackDragToTabbedAndCloseLayoutBlock(t *testing.T) {
 	t.Cleanup(dispose)
 
 	// Verify wrapInStack transfers Size, Grow, and Collapsible onto the materialized stack.
-	cloned := ggui.Peek(m.WinDoc).Clone()
+	cloned := m.layout.peekWinDoc().Clone()
 	st := wrapInStack(cloned, "bottom-files")
 	if st == nil || st.Kind != layoutdoc.KindStack || st.Size != 220 || !st.Collapsible {
 		t.Fatalf("wrapInStack returned unexpected stack: %+v", st)
@@ -115,7 +115,7 @@ func TestWrapInStackDragToTabbedAndCloseLayoutBlock(t *testing.T) {
 	for range 3 {
 		p.Frame()
 	}
-	doc := ggui.Peek(m.WinDoc)
+	doc := m.layout.peekWinDoc()
 	bottomPath := doc.BlockPath(filesTab)
 	if len(bottomPath) < 2 {
 		t.Fatalf("files block missing after move: %v", bottomPath)
@@ -141,14 +141,14 @@ func TestWrapInStackDragToTabbedAndCloseLayoutBlock(t *testing.T) {
 
 	// Dragging a bare panel block (StackID == "") into a stack works via lazy wrapInStack.
 	m.placePluginBlock("plugin:kanban/board", "bottom")
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	boardPath := doc.BlockPath("plugin:kanban/board")
 	if len(boardPath) == 0 {
 		t.Fatal("failed to place bare plugin block")
 	}
 	boardID := boardPath[len(boardPath)-1].ID
 	m.moveStackBlock("", boardID, layoutdoc.DetailsNode, -1)
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	det := doc.Node(layoutdoc.DetailsNode)
 	if det == nil || len(det.Children) != 2 || det.Children[1].Block != "plugin:kanban/board" {
 		t.Fatalf("expected bare plugin block moved into details stack, got %+v", det)
@@ -156,7 +156,7 @@ func TestWrapInStackDragToTabbedAndCloseLayoutBlock(t *testing.T) {
 
 	// closeLayoutBlock removes a built-in block cleanly.
 	m.closeLayoutBlock(agentsTab)
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	if doc.BlockPath(agentsTab) != nil {
 		t.Fatal("expected agentsTab to be removed by closeLayoutBlock")
 	}
@@ -211,12 +211,12 @@ func TestThirdPartyProvenanceBadgeSoloAndTabbed(t *testing.T) {
 	}
 
 	// Verify tab context menu items for third-party scoped dev plugin include Reload block and Pin scope.
-	def, ok := m2.blocks.lookup("plugin:kanban/board")
+	def, ok := m2.layout.blocks.lookup("plugin:kanban/board")
 	if !ok {
 		t.Fatal("kanban block not registered")
 	}
 	bv := def.Build(m2, nil, blockPlace{Solo: false})
-	doc2 := ggui.Peek(m2.WinDoc)
+	doc2 := m2.layout.peekWinDoc()
 	det2 := doc2.Node(layoutdoc.DetailsNode)
 	items := tabContextMenuItems(m2, det2, det2.Children[1], bv.Menu)
 	menuProbe := ggui.NewProbe(widget.Column(items...), ggui.Sz(260, 400))
@@ -346,7 +346,7 @@ func TestLiftToolbarInSoloVsTabbedChromeAndWatchBlockStandalone(t *testing.T) {
 	m, p := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
 		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
-		m.Selected.Set("s1")
+		m.layout.Selected.Set("s1")
 		withLayout(t, soloLayout)(m)
 	})
 	waitForUpdate(t, m, p, 1)
@@ -396,7 +396,7 @@ func TestLiftToolbarInSoloVsTabbedChromeAndWatchBlockStandalone(t *testing.T) {
 	m2, p2 := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
 		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
-		m.Selected.Set("s1")
+		m.layout.Selected.Set("s1")
 		withLayout(t, tabbedLayout)(m)
 	})
 	waitForUpdate(t, m2, p2, 2)
@@ -448,7 +448,7 @@ func TestFolderScopeGUIResolutionOptionsAndLabels(t *testing.T) {
 	}
 
 	// Select local session -> resolves to local folder scope key.
-	m.Selected.Set("s1")
+	m.layout.Selected.Set("s1")
 	localKey := protocol.FolderScope("", "/src/web")
 	peerKey := protocol.FolderScope("peer-1", "/srv/api")
 	if got := m.resolveActiveScope(protocol.ScopeFolder); got != localKey {
@@ -641,7 +641,7 @@ func TestTreeBlockViewPreservesFeedAndDraftAcrossSoloTabbedTransition(t *testing
 	m, p := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
 		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
-		m.Selected.Set("s1")
+		m.layout.Selected.Set("s1")
 		withLayout(t, soloLayout)(m)
 	})
 	deadline := time.Now().Add(2 * time.Second)
@@ -672,11 +672,11 @@ func TestTreeBlockViewPreservesFeedAndDraftAcrossSoloTabbedTransition(t *testing
 	// Transition solo -> tabbed by mutating WinDoc (second watch is held back).
 	tabbedDoc, err := layoutdoc.Parse([]byte(`{"version":1,"root":{"id":"window","row":[
 		{"id":"workspace","column":[{"panes":"main","grow":1}],"grow":1},
-		{"id":"details","stack":["mako.files","mako.git"],"active":1,"size":400}]}}`), m.blocks)
+		{"id":"details","stack":["mako.files","mako.git"],"active":1,"size":400}]}}`), m.layout.blocks)
 	if err != nil {
 		t.Fatalf("parse tabbed layout: %v", err)
 	}
-	m.WinDoc.Set(tabbedDoc)
+	m.layout.WinDoc.Set(tabbedDoc)
 	for range 3 {
 		drainPosts()
 		p.Frame()

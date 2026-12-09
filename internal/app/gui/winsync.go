@@ -60,7 +60,7 @@ func followWindowLayout(m *model) {
 	src := ggui.Derived(func() winSource {
 		p := m.spaces()
 		name := p.shownLayoutName()
-		if st := m.LayoutStage.Get(); st != nil && st.GetDocument() == name {
+		if st := m.layout.stage(); st != nil && st.GetDocument() == name {
 			return winSource{body: string(st.GetDoc())}
 		}
 		return winSource{body: string(p.WindowLayouts[name])}
@@ -72,20 +72,12 @@ func followWindowLayout(m *model) {
 // showWindowLayout draws the document of src, the default for none and
 // for one that cannot be read, which is told once.
 func (m *model) showWindowLayout(src winSource) {
-	if src.body == m.winDocBody {
+	d, changed, reportErr := m.layout.parseWindowDoc(src.body)
+	if !changed {
 		return
 	}
-	m.winDocBody = src.body
-	d := layoutdoc.Default()
-	if src.body != "" {
-		read, err := layoutdoc.Parse([]byte(src.body), m.blocks)
-		switch {
-		case err == nil:
-			d = read
-		case src.body != m.winDocBad:
-			m.winDocBad = src.body
-			m.tellWindowDoc(err)
-		}
+	if reportErr != nil {
+		m.tellWindowDoc(reportErr)
 	}
 	m.drawWindowDoc(d)
 }
@@ -125,9 +117,9 @@ func (m *model) setWindowLayout(name string, body []byte) {
 // the built-in one. It takes effect in the window at once, whether its
 // daemon is there or not, which has the edit when it is.
 func (m *model) resetWindowDoc() {
-	if st := ggui.Peek(m.LayoutStage); st != nil {
+	if st := m.layout.peekStage(); st != nil {
 		m.answerStage(st, false)
-		m.LayoutStage.Set(nil)
+		m.layout.clearStage()
 	}
 	p := m.spacesNow()
 	sp, ok := p.spaceOf(p.Space)
@@ -157,7 +149,7 @@ func (m *model) readLayoutFile() (string, []byte, error) {
 	if err != nil {
 		return path, nil, err
 	}
-	body, _, err := layoutdoc.Canonical(data, m.blocks)
+	body, _, err := layoutdoc.Canonical(data, m.layout.blocks)
 	return path, body, err
 }
 
@@ -219,7 +211,7 @@ func (m *model) answerStage(st *protocol.LayoutStage, yes bool) {
 		})
 	}
 	if !yes {
-		m.LayoutStage.Set(nil)
+		m.layout.clearStage()
 	}
 }
 
@@ -228,7 +220,7 @@ func (m *model) answerStage(st *protocol.LayoutStage, yes bool) {
 func (m *model) answerLayoutApproval(id, approval, decision, option string) {
 	m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: approval, Decision: decision, Option: option})
 	if decision != protocol.DecisionAllow {
-		m.LayoutStage.Set(nil)
+		m.layout.clearStage()
 	}
 }
 
@@ -239,7 +231,7 @@ func (m *model) decideLayout(stage, decision, option string) {
 		return // not started, as in a test
 	}
 	if decision != protocol.DecisionAllow {
-		m.LayoutStage.Set(nil)
+		m.layout.clearStage()
 	}
 	fetch(m, 5*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Workspace, error) {
 		return c.DecideLayout(ctx, &protocol.LayoutDecision{StageId: stage, Decision: decision, Option: option})

@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/wire/config"
@@ -44,13 +43,13 @@ func TestAdoptExternalSessionsLiveDiscoveryPreservesFocus(t *testing.T) {
 	m.Sessions.Set([]*protocol.SessionInfo{s1, s2})
 	m.adoptExternalSessions([]*protocol.SessionInfo{s1, s2}, live)
 
-	if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s1", "s2"}) {
+	if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s1", "s2"}) {
 		t.Fatalf("Tabs = %v, want [s1 s2]", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "s1" {
+	if got := m.layout.peekActiveTab(); got != "s1" {
 		t.Fatalf("Selected = %q, want s1 (must not steal focus)", got)
 	}
-	if got := m.tabNodes["s2"]; got != "n1" {
+	if got := m.layout.tabNodes["s2"]; got != "n1" {
 		t.Fatalf("tabNodes[s2] = %q, want n1", got)
 	}
 }
@@ -75,10 +74,10 @@ func TestAdoptExternalSessionsActivatesEmptyPaneAndBackgroundProject(t *testing.
 	m.adoptExternalSessions([]*protocol.SessionInfo{sA, sB}, live)
 
 	// Current project pane was empty, so sA becomes active.
-	if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"sA"}) {
+	if got := m.layout.peekTabs(); !slices.Equal(got, []string{"sA"}) {
 		t.Fatalf("current project Tabs = %v, want [sA]", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "sA" {
+	if got := m.layout.peekActiveTab(); got != "sA" {
 		t.Fatalf("current project Selected = %q, want sA", got)
 	}
 	// Other project gets sB in its background layout without changing current layout.
@@ -111,7 +110,7 @@ func TestAdoptExternalSessionsRespectsDetachSubagentsAndInactiveStates(t *testin
 
 	// User explicitly detaches s1.
 	m.closeTab("s1")
-	if got := ggui.Peek(m.Tabs); len(got) != 0 {
+	if got := m.layout.peekTabs(); len(got) != 0 {
 		t.Fatalf("Tabs after closeTab = %v, want empty", got)
 	}
 
@@ -123,13 +122,13 @@ func TestAdoptExternalSessionsRespectsDetachSubagentsAndInactiveStates(t *testin
 	m.Sessions.Set(all)
 	m.adoptExternalSessions(all, live)
 
-	if got := ggui.Peek(m.Tabs); len(got) != 0 {
+	if got := m.layout.peekTabs(); len(got) != 0 {
 		t.Fatalf("unexpectedly adopted detached/subagent/inactive sessions: %v", got)
 	}
 
 	// Explicitly reopening s1 clears its detached marker.
 	m.showTab("s1")
-	if _, stillDetached := m.detachedTabs["s1"]; stillDetached {
+	if _, stillDetached := m.layout.detachedTabs["s1"]; stillDetached {
 		t.Fatal("showTab did not clear detachedTabs marker")
 	}
 }
@@ -183,10 +182,10 @@ func TestAdoptExternalSessionsStartupUsesLayoutClock(t *testing.T) {
 	// First poll after GUI launch (sessionsPolled == false, wsAdopted == false).
 	m.adoptExternalSessions([]*protocol.SessionInfo{kept, oldDetached, startedWhileClosed}, map[string]bool{"n1": true})
 
-	if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"kept", "cli-while-closed"}) {
+	if got := m.layout.peekTabs(); !slices.Equal(got, []string{"kept", "cli-while-closed"}) {
 		t.Fatalf("startup Tabs = %v, want [kept cli-while-closed]", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "kept" {
+	if got := m.layout.peekActiveTab(); got != "kept" {
 		t.Fatalf("startup Selected = %q, want kept", got)
 	}
 }
@@ -294,9 +293,9 @@ func TestAdoptExternalSessionsRoutesNamedSpacesAndResetsOnLeaveWorkspace(t *test
 	// Switching daemons via leaveWorkspace clears adoption state cleanly.
 	m.markDetachedTab("s-home", "n1")
 	m.leaveWorkspace()
-	if m.sessionsPolled || m.wsAdopted || len(m.seenSessions) != 0 || len(m.seenNodes) != 0 || len(m.detachedTabs) != 0 {
+	if m.layout.sessionsPolled || m.layout.wsAdopted || len(m.layout.seenSessions) != 0 || len(m.layout.seenNodes) != 0 || len(m.layout.detachedTabs) != 0 {
 		t.Fatalf("leaveWorkspace did not reset adoption state: polled=%v wsAdopted=%v seen=%d nodes=%d detached=%d",
-			m.sessionsPolled, m.wsAdopted, len(m.seenSessions), len(m.seenNodes), len(m.detachedTabs))
+			m.layout.sessionsPolled, m.layout.wsAdopted, len(m.layout.seenSessions), len(m.layout.seenNodes), len(m.layout.detachedTabs))
 	}
 }
 
@@ -304,7 +303,7 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 	t.Run("duplicate_after_old_same_group", func(t *testing.T) {
 		t.Setenv("MAKO_HOME", t.TempDir())
 		m := newModel(config.Default(), "")
-		m.Layout.Set(&layoutNode{
+		m.layout.Layout.Set(&layoutNode{
 			ID: 1,
 			Group: &tabGroup{
 				ID:     1,
@@ -313,10 +312,10 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 			},
 		})
 		m.replaceTab(launchPrefix+"1", "s1")
-		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", "s1"}) {
+		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s0", "s1"}) {
 			t.Fatalf("Tabs = %v, want [s0 s1]", got)
 		}
-		if got := ggui.Peek(m.Selected); got != "s1" {
+		if got := m.layout.peekActiveTab(); got != "s1" {
 			t.Fatalf("Selected = %q, want s1", got)
 		}
 	})
@@ -324,7 +323,7 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 	t.Run("duplicate_before_old_same_group", func(t *testing.T) {
 		t.Setenv("MAKO_HOME", t.TempDir())
 		m := newModel(config.Default(), "")
-		m.Layout.Set(&layoutNode{
+		m.layout.Layout.Set(&layoutNode{
 			ID: 1,
 			Group: &tabGroup{
 				ID:     1,
@@ -333,10 +332,10 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 			},
 		})
 		m.replaceTab(launchPrefix+"1", "s1")
-		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", "s1"}) {
+		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s0", "s1"}) {
 			t.Fatalf("Tabs = %v, want [s0 s1]", got)
 		}
-		if got := ggui.Peek(m.Selected); got != "s1" {
+		if got := m.layout.peekActiveTab(); got != "s1" {
 			t.Fatalf("Selected = %q, want s1", got)
 		}
 	})
@@ -344,7 +343,7 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 	t.Run("duplicate_in_other_group_prunes_empty_pane", func(t *testing.T) {
 		t.Setenv("MAKO_HOME", t.TempDir())
 		m := newModel(config.Default(), "")
-		m.Layout.Set(&layoutNode{
+		m.layout.Layout.Set(&layoutNode{
 			ID:    1,
 			Ratio: 0.5,
 			First: &layoutNode{
@@ -357,14 +356,14 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 			},
 		})
 		m.replaceTab(launchPrefix+"1", "s1")
-		groups := ggui.Peek(m.Layout).groups()
+		groups := m.layout.peekTree().groups()
 		if len(groups) != 1 {
 			t.Fatalf("groups count = %d, want 1 after pruning empty pane", len(groups))
 		}
 		if got := groups[0].Tabs; !slices.Equal(got, []string{"s0", "s1"}) {
 			t.Fatalf("Tabs = %v, want [s0 s1]", got)
 		}
-		if got := ggui.Peek(m.Selected); got != "s1" {
+		if got := m.layout.peekActiveTab(); got != "s1" {
 			t.Fatalf("Selected = %q, want s1", got)
 		}
 	})
@@ -372,7 +371,7 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 	t.Run("duplicate_in_other_group_keeps_sibling_tabs", func(t *testing.T) {
 		t.Setenv("MAKO_HOME", t.TempDir())
 		m := newModel(config.Default(), "")
-		m.Layout.Set(&layoutNode{
+		m.layout.Layout.Set(&layoutNode{
 			ID:    1,
 			Ratio: 0.5,
 			First: &layoutNode{
@@ -385,7 +384,7 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 			},
 		})
 		m.replaceTab(launchPrefix+"1", "s1")
-		groups := ggui.Peek(m.Layout).groups()
+		groups := m.layout.peekTree().groups()
 		if len(groups) != 2 {
 			t.Fatalf("groups count = %d, want 2", len(groups))
 		}
@@ -398,7 +397,7 @@ func TestReplaceTabDeduplicates(t *testing.T) {
 		if got := groups[1].Active; got != "s0" {
 			t.Fatalf("group 1 Active = %q, want s0", got)
 		}
-		if got := ggui.Peek(m.Selected); got != "s1" {
+		if got := m.layout.peekActiveTab(); got != "s1" {
 			t.Fatalf("Selected = %q, want s1", got)
 		}
 	})
@@ -430,16 +429,16 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		// Race: Watch/poll adopts s-new before c.Open's showStarted callback runs.
 		m.Sessions.Set([]*protocol.SessionInfo{s0, sNew})
 		m.adoptExternalSessions([]*protocol.SessionInfo{s0, sNew}, live)
-		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", launchTab, "s-new"}) {
+		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s0", launchTab, "s-new"}) {
 			t.Fatalf("precondition Tabs = %v, want [s0 %s s-new]", got, launchTab)
 		}
 
 		m.showStarted(launchTab, sNew)
 
-		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", "s-new"}) {
+		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s0", "s-new"}) {
 			t.Fatalf("Tabs = %v, want [s0 s-new]", got)
 		}
-		if got := ggui.Peek(m.Selected); got != "s-new" {
+		if got := m.layout.peekActiveTab(); got != "s-new" {
 			t.Fatalf("Selected = %q, want s-new", got)
 		}
 		if _, exists := m.launches[launchTab]; exists {
@@ -468,10 +467,10 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 
 		m.showStarted(launchTab, sNew)
 
-		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s0", "s-new"}) {
+		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s0", "s-new"}) {
 			t.Fatalf("Tabs = %v, want [s0 s-new]", got)
 		}
-		if got := ggui.Peek(m.Selected); got != "s-new" {
+		if got := m.layout.peekActiveTab(); got != "s-new" {
 			t.Fatalf("Selected = %q, want s-new", got)
 		}
 	})
@@ -555,7 +554,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 				if got := root.groups()[0].Active; got != "s-new" {
 					t.Fatalf("otherKey Active = %q, want s-new", got)
 				}
-				if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"s-main"}) {
+				if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s-main"}) {
 					t.Fatalf("main Tabs changed unexpectedly: %v", got)
 				}
 				if _, exists := m.launches[launchTab]; exists {
@@ -598,10 +597,10 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		if m.ws.layoutKey != keyB {
 			t.Fatalf("layoutKey = %q, want %q", m.ws.layoutKey, keyB)
 		}
-		if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{"sB"}) {
+		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"sB"}) {
 			t.Fatalf("target Tabs = %v, want [sB]", got)
 		}
-		if got := ggui.Peek(m.Selected); got != "sB" {
+		if got := m.layout.peekActiveTab(); got != "sB" {
 			t.Fatalf("Selected = %q, want sB", got)
 		}
 		if rootA := m.ws.layouts[keyA]; rootA == nil || !slices.Equal(rootA.groups()[0].Tabs, []string{"sA"}) {

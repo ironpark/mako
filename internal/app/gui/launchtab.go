@@ -88,7 +88,7 @@ func (m *model) newLaunch(f newSession) (string, *launchState) {
 // launchShown is the state of the new session's tab shown, nil when the
 // tab shown is not one.
 func (m *model) launchShown() *launchState {
-	if id := ggui.Peek(m.Selected); isLaunchTab(id) {
+	if id := m.layout.peekActiveTab(); isLaunchTab(id) {
 		return m.launchOf(id)
 	}
 	return nil

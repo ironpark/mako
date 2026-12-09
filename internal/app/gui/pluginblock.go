@@ -390,12 +390,7 @@ func pinnedBlockScope(blockScope string, props map[string]any) string {
 // activeTabID returns the active tab ID of the focused pane, falling back to
 // m.Selected. Reactive: reads m.Layout, m.FocusGroup, and m.Selected.
 func (m *model) activeTabID() string {
-	selected := m.Selected.Get()
-	focusID := m.FocusGroup.Get()
-	if g := m.Layout.Get().group(focusID); g != nil && g.Active != "" {
-		return g.Active
-	}
-	return selected
+	return m.layout.activeTabOfFocusedPane()
 }
 
 // resolveActiveScope resolves the active canonical scope key ("space:<id>",
@@ -435,7 +430,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 			curScope = sw.scope.Get()
 			scopedHere = curScope.Section != ""
 		}
-		docs, diffs := m.Docs.Get(), m.Diffs.Get()
+		docs, diffs := m.layout.Docs.Get(), m.layout.Diffs.Get()
 		sessions := m.Sessions.Get()
 
 		if d, ok := docs[tabID]; ok && d.Root.Path != "" {
@@ -448,7 +443,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 				return protocol.ScopeProject + ":" + p.Projects[pl.At].ID
 			}
 		}
-		if pt, ok := m.PluginTabs.Get()[tabID]; ok {
+		if pt, ok := m.layout.PluginTabs.Get()[tabID]; ok {
 			if pt.Root.Path != "" {
 				if pl := placeIn(p.Projects, pt.Root.Node, pt.Root.Path, "", ""); pl.At >= 0 {
 					return protocol.ScopeProject + ":" + p.Projects[pl.At].ID
@@ -495,15 +490,15 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 			tabID := m.spaceWindowActiveTab(sw)
 			switch {
 			case isDocTab(tabID):
-				if r := m.Docs.Get()[tabID].Root; r.Path != "" {
+				if r := m.layout.Docs.Get()[tabID].Root; r.Path != "" {
 					return protocol.FolderScope(m.remoteID(r.Node), r.Path)
 				}
 			case isDiffTab(tabID):
-				if r := m.Diffs.Get()[tabID].Root; r.Path != "" {
+				if r := m.layout.Diffs.Get()[tabID].Root; r.Path != "" {
 					return protocol.FolderScope(m.remoteID(r.Node), r.Path)
 				}
 			case isPluginTab(tabID):
-				if pt, ok := m.PluginTabs.Get()[tabID]; ok {
+				if pt, ok := m.layout.PluginTabs.Get()[tabID]; ok {
 					if pt.Root.Path != "" {
 						return protocol.FolderScope(m.remoteID(pt.Root.Node), pt.Root.Path)
 					}

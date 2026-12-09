@@ -14,15 +14,15 @@ import (
 
 func seedDocTab(m *model, path, content string, preview bool) string {
 	id := docTabID("", path)
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		id: {Node: "", Path: path},
 	})
-	m.docs[id] = &document{
+	m.layout.docs[id] = &document{
 		text:    ggui.State(content),
 		saved:   content,
 		preview: ggui.State(preview),
 	}
-	m.Selected.Set(id)
+	m.layout.Selected.Set(id)
 	return id
 }
 
@@ -53,7 +53,7 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 	if got := p.Semantics().String(); !strings.Contains(got, "1/3") {
 		t.Fatalf("expected 1/3 after typing haystack:\n%s", got)
 	}
-	ed := m.docs[id].editor
+	ed := m.layout.docs[id].editor
 	if c := ggui.Peek(ed.Caret); c.Line != 1 {
 		t.Fatalf("match 1 caret line = %d, want 1", c.Line)
 	}
@@ -115,7 +115,7 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 	}
 
 	// Live buffer edit while find is open updates the counter immediately.
-	m.docs[id].text.Set(content + "delta haystack four\n")
+	m.layout.docs[id].text.Set(content + "delta haystack four\n")
 	p.Frame()
 	if got := p.Semantics().String(); !strings.Contains(got, "/4") {
 		t.Fatalf("expected live match count /4 after buffer edit:\n%s", got)
@@ -149,9 +149,9 @@ func TestDocFindIgnoresNonSearchableDocs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newModel(config.Default(), "")
 			id := docTabID("", tc.info.Path)
-			m.Docs.Set(map[string]docInfo{id: tc.info})
-			m.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
-			m.Selected.Set(id)
+			m.layout.Docs.Set(map[string]docInfo{id: tc.info})
+			m.layout.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
+			m.layout.Selected.Set(id)
 			m.openFind()
 			if ggui.Peek(m.FindOpen) {
 				t.Fatalf("openFind opened for %s doc", tc.name)
@@ -214,7 +214,7 @@ func TestDocFindInMarkdownPreviewAndToggleContinuity(t *testing.T) {
 	if got := selected(); !strings.Contains(got, "needle beta") {
 		t.Fatalf("preview match 2 selected %q, want needle beta", got)
 	}
-	if off := m.docs[id].mdFind.ScrollOffset(); off <= 200 {
+	if off := m.layout.docs[id].mdFind.ScrollOffset(); off <= 200 {
 		t.Fatalf("preview did not scroll to offscreen match 2: offset=%v", off)
 	}
 
@@ -230,7 +230,7 @@ func TestDocFindInMarkdownPreviewAndToggleContinuity(t *testing.T) {
 	if got := p.Semantics().String(); !strings.Contains(got, "1/3") {
 		t.Fatalf("after toggling to source editor, expected 1/3:\n%s", got)
 	}
-	ed := m.docs[id].editor
+	ed := m.layout.docs[id].editor
 	if c := ggui.Peek(ed.Caret); c.Selected != len("needle") {
 		t.Fatalf("source editor did not select 'needle' after toggle: caret=%+v", c)
 	}
@@ -318,7 +318,7 @@ func TestWindowShortcutsAndSecondaryWindowFindOwner(t *testing.T) {
 	for range 4 {
 		secHost.Frame()
 	}
-	if !ggui.Peek(m.docs[id].preview) {
+	if !ggui.Peek(m.layout.docs[id].preview) {
 		t.Fatal("secondary window Cmd+Shift+V did not toggle Markdown preview")
 	}
 	if !ggui.Peek(m.FindOpen) {
@@ -337,10 +337,10 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 	webDest := "https://example.com/guide"
 	mdPath := "/work/proj/README.md"
 	id := docTabID("local", mdPath)
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		id: {Node: "local", Path: mdPath, Root: fileRoot{Node: "local", Path: "/work/proj"}},
 	})
-	m.docs[id] = &document{
+	m.layout.docs[id] = &document{
 		text:    ggui.State("# Guide\n\nSee [guide](" + webDest + ") for needle alpha and needle beta.\n"),
 		saved:   "",
 		preview: ggui.State(true),
@@ -352,7 +352,7 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 	pMain := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(
 			ggui.Reactive(func() ggui.Widget {
-				d, ok := m.Docs.Get()[id]
+				d, ok := m.layout.Docs.Get()[id]
 				if !ok {
 					return widget.Box()
 				}
@@ -458,7 +458,7 @@ func TestDocFindClearsStateOnTabClose(t *testing.T) {
 	p = ggui.ProbeBuilder(func() ggui.Widget {
 		bindShortcuts(p, m)
 		return ggui.Reactive(func() ggui.Widget {
-			if _, ok := m.Docs.Get()[id]; !ok {
+			if _, ok := m.layout.Docs.Get()[id]; !ok {
 				return widget.Box()
 			}
 			return docView(m, id, true)

@@ -274,7 +274,7 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	if got := ggui.Peek(m.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
 		t.Fatalf("main window scope mutated to %+v, want (sp-work, %+v)", got, workScope)
 	}
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("main window selected tab mutated to %q, want s-work", got)
 	}
 

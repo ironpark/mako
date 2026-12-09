@@ -131,7 +131,7 @@ func setupWorkspace(m *model) {
 		m.ws.path = path
 		if body, err := os.ReadFile(path); err == nil && json.Unmarshal(body, &f) == nil {
 			m.ws.layouts = keyedLayouts(f.Doc.Layouts)
-			maps.Copy(m.tabNodes, f.Doc.TabNodes)
+			maps.Copy(m.layout.tabNodes, f.Doc.TabNodes)
 			if f.Contexts != nil {
 				m.ws.contexts = f.Contexts
 			}
@@ -159,16 +159,16 @@ func setupWorkspace(m *model) {
 	shown := ggui.Derived(func() string { p := m.spaces(); return p.spaceID(p.Space) })
 	ggui.Watch(shown, func(string) {
 		m.showLayout(m.shownKey())
-		m.syncScopeToTab(ggui.Peek(m.Selected), false)
+		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
 	ggui.Watch(m.Sessions, func([]*protocol.SessionInfo) {
-		m.syncScopeToTab(ggui.Peek(m.Selected), false)
+		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
 	ggui.Watch(m.Spaces, func(spaceList) { m.workspaceChanged() })
 	// The daemons hear of the projects as they change, not at the next poll.
 	projects := ggui.Distinct(ggui.Map(m.Spaces, func(l spaceList) []project { return l.Projects }), slicesEqual)
 	ggui.Watch(projects, func([]project) { m.pushProjects(ggui.Peek(m.Nodes)) })
-	ggui.Watch(m.Layout, func(*layoutNode) { m.workspaceChanged() })
+	ggui.Watch(m.layout.Layout, func(*layoutNode) { m.workspaceChanged() })
 	followWindowLayout(m)
 }
 
@@ -255,7 +255,7 @@ func (m *model) showLayout(key string) {
 		return
 	}
 	m.clearTabEases()
-	m.ws.layouts[m.ws.layoutKey] = ggui.Peek(m.Layout)
+	m.ws.layouts[m.ws.layoutKey] = m.layout.peekTree()
 	m.ws.layoutKey = key
 	m.setLayout(m.takeLayout(key))
 	m.bumpWorkspaceRev()
@@ -287,7 +287,7 @@ func (m *model) setLayoutFocus(root *layoutNode, focus int) {
 // the diffs left out, which are not written down.
 func (m *model) workspaceDocNow() workspaceDoc {
 	layouts := maps.Clone(m.ws.layouts)
-	layouts[m.ws.layoutKey] = ggui.Peek(m.Layout)
+	layouts[m.ws.layoutKey] = m.layout.peekTree()
 	p := ggui.Peek(m.Spaces)
 	for id, root := range layouts {
 		if s := keySpace(id); s != allSpaceID && !slices.ContainsFunc(p.Spaces, func(sp space) bool { return sp.ID == s }) {
@@ -436,7 +436,7 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 		return // a daemon from before the workspace was a CRDT
 	}
 	// A change staged is the daemon's to say, whatever the window edits.
-	m.LayoutStage.Set(ws.GetStage())
+	m.layout.setStage(ws.GetStage())
 	if m.ws.giving {
 		m.link.wsStale.Store(true) // asked for again once the answer is in
 		return
@@ -495,7 +495,7 @@ func (m *model) leaveWorkspace() {
 	}
 	m.ws.gen++
 	m.ws.giving = false
-	m.LayoutStage.Set(nil) // the daemon left holds it
+	m.layout.clearStage() // the daemon left holds it
 	m.ws.state, m.ws.applied = nil, nil
 	m.ws.base = m.docNow()
 	m.link.wsStale.Store(true)
@@ -507,10 +507,10 @@ var emptyDoc, _ = json.Marshal(workspaceDoc{})
 // spaceWindowForKey returns an open secondary Space window currently displaying
 // layout key, or nil if none is.
 func (m *model) spaceWindowForKey(key string) *spaceWindowState {
-	if sw := m.spaceWindows[keySpace(key)]; sw != nil && sw.peekLayoutKey() == key {
+	if sw := m.layout.spaceWindow(keySpace(key)); sw != nil && sw.peekLayoutKey() == key {
 		return sw
 	}
-	for _, sw := range m.spaceWindows {
+	for _, sw := range m.layout.spaceWindows {
 		if sw != nil && sw.peekLayoutKey() == key {
 			return sw
 		}
@@ -524,12 +524,12 @@ func (m *model) spaceWindowForKey(key string) *spaceWindowState {
 // tabs, and files with unsaved edits) and each pane's active tab selection
 // when that tab is still present. UI goroutine.
 func (m *model) showDoc(doc workspaceDoc) {
-	shownKey, shown := m.ws.layoutKey, ggui.Peek(m.Layout).clone()
-	prevFocus := ggui.Peek(m.FocusGroup)
+	shownKey, shown := m.ws.layoutKey, m.layout.peekTree().clone()
+	prevFocus := m.layout.peekFocusGroup()
 	prevLayouts := m.ws.layouts
 	m.Spaces.Set(doc.spaceList)
 	m.ws.layouts = keyedLayouts(doc.Layouts)
-	maps.Copy(m.tabNodes, doc.TabNodes)
+	maps.Copy(m.layout.tabNodes, doc.TabNodes)
 	m.migrateProjectKeys()
 	m.followSections()
 	// Keep window-local transient tabs (launch tabs and open diff tabs) and
@@ -735,10 +735,10 @@ func (m *model) isOpenTransient(id string) bool {
 	case isLaunchTab(id):
 		return m.launches[id] != nil
 	case isDiffTab(id):
-		_, open := ggui.Peek(m.Diffs)[id]
+		_, open := m.layout.diffInfo(id)
 		return open
 	case isPluginTab(id):
-		_, open := ggui.Peek(m.PluginTabs)[id]
+		_, open := m.layout.pluginTabInfo(id)
 		return open
 	}
 	return false

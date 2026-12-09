@@ -612,7 +612,7 @@ func (m *model) agentsFor(root fileRoot) []*protocol.SessionInfo {
 		if s.GetNodeId() != root.Node || !(pathscope.Within(s.GetProject(), root.Path) || pathscope.Within(root.Path, s.GetProject())) || !m.chatCapable(s.GetId()) {
 			continue
 		}
-		if s.GetId() == m.lastSession {
+		if s.GetId() == m.layout.lastSessionID() {
 			out = append([]*protocol.SessionInfo{s}, out...)
 		} else {
 			out = append(out, s)

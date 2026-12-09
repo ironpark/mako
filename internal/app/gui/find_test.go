@@ -30,7 +30,7 @@ func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.Selected.Set("s")
+	m.layout.Selected.Set("s")
 	state := m.chatState("s")
 	state.loading = true
 	var messages []*protocol.ChatMessage
@@ -83,7 +83,7 @@ func TestFindFieldDeletesALineWithCmd(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.Selected.Set("s")
+	m.layout.Selected.Set("s")
 	var found []string
 	f := finder{run: func(needle string, _ bool) findPlace {
 		found = append(found, needle)

@@ -61,8 +61,8 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 
 	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
 	m.launch("claude", "", project)
-	probeUntil(t, p, "the session", func() bool { return ggui.Peek(m.Selected) != "" })
-	session := ggui.Peek(m.Selected)
+	probeUntil(t, p, "the session", func() bool { return m.layout.peekActiveTab() != "" })
+	session := m.layout.peekActiveTab()
 
 	found := func(label string) func() bool {
 		return func() bool { _, ok := p.Find(label); return ok }
@@ -87,8 +87,8 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	path := filepath.Join(project, "src", "main.go")
 	id := docTabID(ggui.Peek(m.Conn).Self.GetId(), path)
 	probeUntil(t, p, "the file's tab", func() bool { d, ok := m.doc(id); return ok && !d.Loading })
-	if ggui.Peek(m.Selected) != id || ggui.Peek(m.docs[id].text) != "package main\n" {
-		t.Fatalf("tab %q shows %q", ggui.Peek(m.Selected), ggui.Peek(m.docs[id].text))
+	if m.layout.peekActiveTab() != id || ggui.Peek(m.layout.docs[id].text) != "package main\n" {
+		t.Fatalf("tab %q shows %q", m.layout.peekActiveTab(), ggui.Peek(m.layout.docs[id].text))
 	}
 	p.Frame()
 	if _, ok := p.Find(T("Message")); ok {
@@ -96,8 +96,8 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	}
 	p.Text("x")
 	p.Frame()
-	if d, _ := m.doc(id); !d.Dirty || ggui.Peek(m.docs[id].text) != "xpackage main\n" {
-		t.Fatalf("after typing: dirty %v, %q", d.Dirty, ggui.Peek(m.docs[id].text))
+	if d, _ := m.doc(id); !d.Dirty || ggui.Peek(m.layout.docs[id].text) != "xpackage main\n" {
+		t.Fatalf("after typing: dirty %v, %q", d.Dirty, ggui.Peek(m.layout.docs[id].text))
 	}
 	m.saveSelected()
 	probeUntil(t, p, "the save", func() bool { d, _ := m.doc(id); return !d.Saving && !d.Dirty })
