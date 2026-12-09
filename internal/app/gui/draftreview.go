@@ -3,7 +3,6 @@ package gui
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -38,8 +37,7 @@ func (m *model) addDraftReviewComment(root fileRoot, path string, lines []*proto
 	if len(lines) == 0 {
 		return
 	}
-	m.draftReviewSeq++
-	id := "rc-" + strconv.Itoa(m.draftReviewSeq)
+	id := m.overlays.nextDraftReviewID()
 	item := draftReviewComment{
 		ID:        id,
 		Root:      root,
@@ -49,19 +47,19 @@ func (m *model) addDraftReviewComment(root fileRoot, path string, lines []*proto
 		Note:      strings.TrimSpace(note),
 		CreatedAt: time.Now(),
 	}
-	m.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
 		return append(slices.Clone(list), item)
 	})
 }
 
 func (m *model) removeDraftReviewComment(id string) {
-	m.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
 		return slices.DeleteFunc(slices.Clone(list), func(c draftReviewComment) bool { return c.ID == id })
 	})
 }
 
 func (m *model) toggleDraftReviewResolved(id string) {
-	m.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
 		next := slices.Clone(list)
 		for i := range next {
 			if next[i].ID == id {
@@ -74,7 +72,7 @@ func (m *model) toggleDraftReviewResolved(id string) {
 }
 
 func (m *model) clearDraftReview(root fileRoot, resolvedOnly bool) {
-	m.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
 		return slices.DeleteFunc(slices.Clone(list), func(c draftReviewComment) bool {
 			if c.Root != root {
 				return false
@@ -162,14 +160,14 @@ func codeFence(body string) string {
 // headings the message it sends, text, still has as lines of their own,
 // once it sends it; the others are open again.
 func (m *model) draftReviewSent(id, text string) {
-	if !slices.ContainsFunc(ggui.Peek(m.DraftReview), func(c draftReviewComment) bool { return c.SentTo == id }) {
+	if !slices.ContainsFunc(ggui.Peek(m.overlays.DraftReview), func(c draftReviewComment) bool { return c.SentTo == id }) {
 		return
 	}
 	lines := map[string]bool{}
 	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		lines[strings.TrimRight(line, " \t")] = true
 	}
-	m.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
 		next := slices.Clone(list)
 		for i := range next {
 			if next[i].SentTo != id {
@@ -189,9 +187,9 @@ func (m *model) draftReviewSent(id, text string) {
 func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 	// The drawer's state is the model's: the diff tab builds the bar again
 	// whenever its lines change or are picked.
-	expanded := m.DraftReviewOpen
+	expanded := m.overlays.DraftReviewOpen
 	return ggui.Reactive(func() ggui.Widget {
-		comments := draftReviewForRoot(m.DraftReview.Get(), root)
+		comments := draftReviewForRoot(m.overlays.DraftReview.Get(), root)
 		if len(comments) == 0 {
 			return widget.Box()
 		}
@@ -218,7 +216,7 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 				m.askAgent(sessionID, text)
 				// Only the composer's sending resolves them: the draft may
 				// be edited, or cleared, first.
-				m.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+				m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
 					next := slices.Clone(list)
 					for i := range next {
 						if h, ok := headings[next[i].ID]; ok {

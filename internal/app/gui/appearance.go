@@ -415,7 +415,7 @@ func lengthField(b ggui.Binding[float64], placeholder, name string) ggui.Widget 
 // the window or a session, shrunk to the preview's width; a click in one
 // of its nine zones puts the image there.
 func backdropPreview(m *model, slot backdropSlot) ggui.Widget {
-	seen := m.backdropSeen[slot]
+	seen := m.chrome.backdropSeenSize(slot)
 	if seen.W <= 0 || seen.H <= 0 {
 		seen = ggui.Sz(1280, 800)
 	}

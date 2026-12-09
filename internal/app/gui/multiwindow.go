@@ -280,8 +280,8 @@ func (m *model) closeAllSecondaryWindows() {
 		}
 	}
 	clear(m.layout.paneOwners)
-	if _, ok := paneOfOwner(ggui.Peek(m.Confirmation).Owner); ok {
-		m.Confirmation.Set(confirmation{})
+	if _, ok := paneOfOwner(ggui.Peek(m.overlays.Confirmation).Owner); ok {
+		m.overlays.Confirmation.Set(confirmation{})
 	}
 	for id, sw := range maps.Clone(m.layout.spaceWindows) {
 		delete(m.layout.spaceWindows, id)
@@ -293,17 +293,17 @@ func (m *model) closeAllSecondaryWindows() {
 			m.Races.Open.Set(false)
 			m.Races.Owner.Set("")
 		}
-		if ggui.Peek(m.SwitchAgent.WindowID) == id {
-			m.SwitchAgent.Open.Set(false)
-			m.SwitchAgent.WindowID.Set("")
+		if ggui.Peek(m.overlays.SwitchAgent.WindowID) == id {
+			m.overlays.SwitchAgent.Open.Set(false)
+			m.overlays.SwitchAgent.WindowID.Set("")
 		}
-		if ggui.Peek(m.Branch.WindowID) == id {
-			m.Branch.Open.Set(false)
-			m.Branch.WindowID.Set("")
+		if ggui.Peek(m.overlays.Branch.WindowID) == id {
+			m.overlays.Branch.Open.Set(false)
+			m.overlays.Branch.WindowID.Set("")
 		}
-		if ggui.Peek(m.PromoteWorktree.WindowID) == id {
-			m.PromoteWorktree.Open.Set(false)
-			m.PromoteWorktree.WindowID.Set("")
+		if ggui.Peek(m.overlays.PromoteWorktree.WindowID) == id {
+			m.overlays.PromoteWorktree.Open.Set(false)
+			m.overlays.PromoteWorktree.WindowID.Set("")
 		}
 	}
 	if m.layout.hasDetachedPanes() {
@@ -772,8 +772,8 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 func (m *model) returnPane(ref paneRef) {
 	delete(m.layout.paneOwners, ref)
 	// A confirmation asked in the pane's window goes with it.
-	if ggui.Peek(m.Confirmation).Owner == paneWindowOwner(ref) {
-		m.Confirmation.Set(confirmation{})
+	if ggui.Peek(m.overlays.Confirmation).Owner == paneWindowOwner(ref) {
+		m.overlays.Confirmation.Set(confirmation{})
 	}
 	if !m.layout.isPaneDetached(ref) {
 		return
@@ -1205,8 +1205,8 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 	if spaceID == "" {
 		return
 	}
-	if ggui.Peek(m.Confirmation).Owner == spaceID {
-		m.Confirmation.Set(confirmation{})
+	if ggui.Peek(m.overlays.Confirmation).Owner == spaceID {
+		m.overlays.Confirmation.Set(confirmation{})
 	}
 	if ggui.Peek(m.Proj.AddOwner) == spaceID {
 		m.cancelAddFolder()
@@ -1228,17 +1228,17 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 		m.Races.Open.Set(false)
 		m.Races.Owner.Set("")
 	}
-	if ggui.Peek(m.SwitchAgent.WindowID) == spaceID {
-		m.SwitchAgent.Open.Set(false)
-		m.SwitchAgent.WindowID.Set("")
+	if ggui.Peek(m.overlays.SwitchAgent.WindowID) == spaceID {
+		m.overlays.SwitchAgent.Open.Set(false)
+		m.overlays.SwitchAgent.WindowID.Set("")
 	}
-	if ggui.Peek(m.Branch.WindowID) == spaceID {
-		m.Branch.Open.Set(false)
-		m.Branch.WindowID.Set("")
+	if ggui.Peek(m.overlays.Branch.WindowID) == spaceID {
+		m.overlays.Branch.Open.Set(false)
+		m.overlays.Branch.WindowID.Set("")
 	}
-	if ggui.Peek(m.PromoteWorktree.WindowID) == spaceID {
-		m.PromoteWorktree.Open.Set(false)
-		m.PromoteWorktree.WindowID.Set("")
+	if ggui.Peek(m.overlays.PromoteWorktree.WindowID) == spaceID {
+		m.overlays.PromoteWorktree.Open.Set(false)
+		m.overlays.PromoteWorktree.WindowID.Set("")
 	}
 	m.repoTrustClosed(spaceID)
 }

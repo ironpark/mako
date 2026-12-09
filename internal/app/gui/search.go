@@ -154,47 +154,44 @@ type searchView struct {
 }
 
 // openSearch shows the search of the project, its field ready to type in.
-func (m *model) openSearch() {
-	m.searchFocus.Focus()
-	m.SearchOpen.Set(true)
-}
+func (m *model) openSearch() { m.overlays.openSearch() }
 
 // searchDialog is the search of the project shown, over the window: a
 // line found opens its file there and closes it.
 func searchDialog(m *model) ggui.Widget {
-	content := ggui.If(m.SearchOpen, func() ggui.Widget { return widget.Box(searchPanel(m)).Height(560) })
-	return ui.Dialog(m.SearchOpen, content).Title(T("Search the project")).Width(760)
+	content := ggui.If(m.overlays.SearchOpen, func() ggui.Widget { return widget.Box(searchPanel(m)).Height(560) })
+	return ui.Dialog(m.overlays.SearchOpen, content).Title(T("Search the project")).Width(760)
 }
 
 // runSearch searches the project shown for what the Search field holds.
 func (m *model) runSearch() {
 	root := ggui.Untrack(m.filesRoot)
-	q := ggui.Peek(m.SearchQuery)
+	q := ggui.Peek(m.overlays.SearchQuery)
 	if root.Path == "" || strings.TrimSpace(q) == "" {
 		return
 	}
-	m.Search.Set(searchView{Root: root, Query: q, Loading: true})
+	m.overlays.Search.Set(searchView{Root: root, Query: q, Loading: true})
 	req := &protocol.Search{NodeId: m.remoteID(root.Node), Root: root.Path, Query: q}
 	fetch(m, 25*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SearchResult, error) {
 		return c.Search(ctx, req)
 	}, func(r *protocol.SearchResult, err error) {
-		if cur := ggui.Peek(m.Search); cur.Root != root || cur.Query != q {
+		if cur := ggui.Peek(m.overlays.Search); cur.Root != root || cur.Query != q {
 			return // another search since
 		}
 		next := searchView{Root: root, Query: q, Result: r}
 		if err != nil {
 			next.Err = nodeErr(err)
 		}
-		m.Search.Set(next)
+		m.overlays.Search.Set(next)
 	})
 }
 
 // searchPanel is the search: a field, and the lines found, by file.
 func searchPanel(m *model) ggui.Widget {
-	field := ui.TextField(m.SearchQuery).Placeholder(T("Search the project's files")).Name(T("Search")).
+	field := ui.TextField(m.overlays.SearchQuery).Placeholder(T("Search the project's files")).Name(T("Search")).
 		OnSubmit(func(string) { m.runSearch() })
-	focus := m.searchFocus.Attach(field)
-	results := ggui.View(m.Search, func(v searchView) ggui.Widget {
+	focus := m.overlays.attachSearchField(field)
+	results := ggui.View(m.overlays.Search, func(v searchView) ggui.Widget {
 		switch {
 		case v.Loading:
 			return widget.Box(widget.Center(ui.Spinner())).Height(80)
@@ -243,7 +240,7 @@ func searchResults(m *model, v searchView) ggui.Widget {
 			widget.Box(widget.Text(fmt.Sprint(match.GetLine())).Style(mono).Color(skin.ExtraMuted).NoWrap()).Width(36),
 			widget.Expanded(markQuery(text, v.Query, fold, mono)),
 		).Gap(4)
-		rows = append(rows, ui.ButtonWith(row, func() { m.SearchOpen.Set(false); m.openFileAt(it, int(line)) }).Ghost().Pad(2, 12, 2, 18).Radius(0).
+		rows = append(rows, ui.ButtonWith(row, func() { m.overlays.closeSearch(); m.openFileAt(it, int(line)) }).Ghost().Pad(2, 12, 2, 18).Radius(0).
 			Name(fmt.Sprintf("%s:%d", match.GetPath(), match.GetLine())))
 	}
 	note := Tf("%d results in %d files", len(v.Result.GetMatches()), files)

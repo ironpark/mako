@@ -94,7 +94,7 @@ func TestRepoTrustDialogTrustsTheFileAsShown(t *testing.T) {
 
 	m.askRepoTrust("", file, "the commands were skipped")
 	runPosted(t, posted)
-	a := ggui.Peek(m.RepoTrust)
+	a := ggui.Peek(m.overlays.RepoTrust)
 	if a.File == nil || string(a.File.GetContent()) != content {
 		t.Fatalf("asked = %+v", a)
 	}
@@ -119,15 +119,15 @@ func TestRepoTrustDialogTrustsTheFileAsShown(t *testing.T) {
 	}
 	p.Click(trust.Rect.Center())
 	runPosted(t, posted)
-	if ggui.Peek(m.RepoTrust).File != nil {
-		t.Fatalf("dialog still open: %+v", ggui.Peek(m.RepoTrust))
+	if ggui.Peek(m.overlays.RepoTrust).File != nil {
+		t.Fatalf("dialog still open: %+v", ggui.Peek(m.overlays.RepoTrust))
 	}
 	if !repotrust.Open(home).Trusted(repo, ".mako/commands.toml", []byte(content)) {
 		t.Fatal("not trusted through the daemon")
 	}
 	m.askRepoTrust("", file, "")
 	runPosted(t, posted)
-	if ggui.Peek(m.RepoTrust).File != nil {
+	if ggui.Peek(m.overlays.RepoTrust).File != nil {
 		t.Fatal("asked about a file already trusted")
 	}
 }
@@ -146,7 +146,7 @@ func TestRepoTrustDialogReloadsAFileThatChanged(t *testing.T) {
 	}
 	m.trustRepoFile()
 	runPosted(t, posted)
-	if a := ggui.Peek(m.RepoTrust); a.File == nil || !a.Changed || a.Busy {
+	if a := ggui.Peek(m.overlays.RepoTrust); a.File == nil || !a.Changed || a.Busy {
 		t.Fatalf("a changed file was trusted: %+v", a)
 	}
 	if repotrust.Open(home).Trusted(repo, ".mako/commands.toml", []byte("cmd = \"evil\"\n")) {
@@ -165,7 +165,7 @@ func TestRepoTrustDialogReloadsAFileThatChanged(t *testing.T) {
 	}
 	p.Click(reload.Rect.Center())
 	runPosted(t, posted)
-	if a := ggui.Peek(m.RepoTrust); a.Changed || string(a.File.GetContent()) != "cmd = \"evil\"\n" {
+	if a := ggui.Peek(m.overlays.RepoTrust); a.Changed || string(a.File.GetContent()) != "cmd = \"evil\"\n" {
 		t.Fatalf("not read again: %+v", a)
 	}
 	sem = p.Semantics()
@@ -199,7 +199,7 @@ func TestRepoTrustDialogWaitsForItsAnswer(t *testing.T) {
 	runPosted(t, posted)
 	p.Frame()
 	p.Key("escape")
-	if ggui.Peek(m.RepoTrust).File != nil {
+	if ggui.Peek(m.overlays.RepoTrust).File != nil {
 		t.Fatal("Escape does not close the dialog")
 	}
 
@@ -215,11 +215,11 @@ func TestRepoTrustDialogWaitsForItsAnswer(t *testing.T) {
 	p.Click(cancel.Rect.Center())
 	p.Key("escape")
 	p.Frame()
-	if a := ggui.Peek(m.RepoTrust); a.File == nil || !a.Busy {
+	if a := ggui.Peek(m.overlays.RepoTrust); a.File == nil || !a.Busy {
 		t.Fatalf("closed while its answer was awaited: %+v", a)
 	}
 	runPosted(t, posted)
-	if a := ggui.Peek(m.RepoTrust); a.File != nil {
+	if a := ggui.Peek(m.overlays.RepoTrust); a.File != nil {
 		t.Fatalf("still open once answered: %+v", a)
 	}
 	if !repotrust.Open(home).Trusted(repo, ".mako/commands.toml", []byte("cmd = \"make\"\n")) {
@@ -265,7 +265,7 @@ func TestRepoTrustAsksInTheWindowThatAsks(t *testing.T) {
 	runPosted(t, posted)
 	m.trustRepoFile()
 	m.closeSpaceWindow(sw.spaceID)
-	if a := ggui.Peek(m.RepoTrust); a.File == nil || a.Owner != "" {
+	if a := ggui.Peek(m.overlays.RepoTrust); a.File == nil || a.Owner != "" {
 		t.Fatalf("the dialog awaiting its answer went with its window: %+v", a)
 	}
 	if _, ok := main.Semantics().Find(ggui.RoleButton, "Trust"); !ok {

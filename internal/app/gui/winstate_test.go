@@ -17,8 +17,8 @@ import (
 func TestSizesKeptOnTheDeviceOverrideTheDocuments(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	if ggui.Peek(m.SidebarWidth) != sidebarWidth || ggui.Peek(m.DetailsWidth) != detailsWidth {
-		t.Fatalf("widths %v and %v with none kept", ggui.Peek(m.SidebarWidth), ggui.Peek(m.DetailsWidth))
+	if ggui.Peek(m.chrome.SidebarWidth) != sidebarWidth || ggui.Peek(m.chrome.DetailsWidth) != detailsWidth {
+		t.Fatalf("widths %v and %v with none kept", ggui.Peek(m.chrome.SidebarWidth), ggui.Peek(m.chrome.DetailsWidth))
 	}
 	if p := ggui.Peek(m.Prefs); p.SidebarWidth != 0 || p.DetailsWidth != 0 {
 		t.Fatalf("the defaults were kept as the device's: %v, %v", p.SidebarWidth, p.DetailsWidth)
@@ -34,11 +34,11 @@ func TestSizesKeptOnTheDeviceOverrideTheDocuments(t *testing.T) {
 		{"id":"workspace","column":[{"panes":"main","grow":1},{"id":"bottom","block":"mako.git","size":200}],"grow":1},
 		{"id":"details","stack":["mako.files"],"size":400}]}}`)(m)
 	doc := m.layout.peekWinDoc()
-	if ggui.Peek(m.SidebarWidth) != maxSidebarWidth {
-		t.Errorf("the sidebar is %v wide, not its widest for a document's 600", ggui.Peek(m.SidebarWidth))
+	if ggui.Peek(m.chrome.SidebarWidth) != maxSidebarWidth {
+		t.Errorf("the sidebar is %v wide, not its widest for a document's 600", ggui.Peek(m.chrome.SidebarWidth))
 	}
-	if ggui.Peek(m.DetailsWidth) != 333 {
-		t.Errorf("the right panel is %v wide, not as kept", ggui.Peek(m.DetailsWidth))
+	if ggui.Peek(m.chrome.DetailsWidth) != 333 {
+		t.Errorf("the right panel is %v wide, not as kept", ggui.Peek(m.chrome.DetailsWidth))
 	}
 	bottom := m.nodeState(doc.Node("bottom"))
 	if ggui.Peek(bottom.size) != 250 {
@@ -61,8 +61,8 @@ func TestSizesKeptOnTheDeviceOverrideTheDocuments(t *testing.T) {
 	next.Root.Children[0].Size = 300
 	next.Root.Children[2].Size = 500
 	m.setWindowDoc(next)
-	if ggui.Peek(m.SidebarWidth) != 300 || ggui.Peek(m.DetailsWidth) != 333 {
-		t.Fatalf("widths %v and %v after another document", ggui.Peek(m.SidebarWidth), ggui.Peek(m.DetailsWidth))
+	if ggui.Peek(m.chrome.SidebarWidth) != 300 || ggui.Peek(m.chrome.DetailsWidth) != 333 {
+		t.Fatalf("widths %v and %v after another document", ggui.Peek(m.chrome.SidebarWidth), ggui.Peek(m.chrome.DetailsWidth))
 	}
 }
 
@@ -75,14 +75,14 @@ func TestDraggingAnEdgeKeepsTheSize(t *testing.T) {
 	p.Press(at)
 	p.Move(ggui.Pt(at.X+30, at.Y))
 	p.Release(ggui.Pt(at.X+30, at.Y))
-	if ggui.Peek(m.SidebarWidth) != sidebarWidth+30 || ggui.Peek(m.Prefs).SidebarWidth != sidebarWidth+30 {
-		t.Fatalf("width %v, kept %v", ggui.Peek(m.SidebarWidth), ggui.Peek(m.Prefs).SidebarWidth)
+	if ggui.Peek(m.chrome.SidebarWidth) != sidebarWidth+30 || ggui.Peek(m.Prefs).SidebarWidth != sidebarWidth+30 {
+		t.Fatalf("width %v, kept %v", ggui.Peek(m.chrome.SidebarWidth), ggui.Peek(m.Prefs).SidebarWidth)
 	}
 	p.Press(ggui.Pt(sidebarWidth+30+panelEdgeWidth/2, 400))
 	p.Move(ggui.Pt(1200, 400))
 	p.Release(ggui.Pt(1200, 400))
-	if ggui.Peek(m.SidebarWidth) != maxSidebarWidth {
-		t.Fatalf("dragged past its widest to %v", ggui.Peek(m.SidebarWidth))
+	if ggui.Peek(m.chrome.SidebarWidth) != maxSidebarWidth {
+		t.Fatalf("dragged past its widest to %v", ggui.Peek(m.chrome.SidebarWidth))
 	}
 }
 

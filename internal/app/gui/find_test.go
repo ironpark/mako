@@ -53,7 +53,7 @@ func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 		}
 		return ""
 	}
-	m.FindText.Set("haystack")
+	m.overlays.FindText.Set("haystack")
 	m.openFind()
 	for range 8 {
 		p.Frame()
@@ -74,7 +74,7 @@ func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 	}
 	p.Key("escape")
 	p.Frame()
-	if ggui.Peek(m.FindOpen) {
+	if ggui.Peek(m.overlays.FindOpen) {
 		t.Fatal("Escape left the find bar open")
 	}
 }
@@ -100,7 +100,7 @@ func TestFindFieldDeletesALineWithCmd(t *testing.T) {
 		p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
 	}
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-	if got := ggui.Peek(m.FindText); got != "beta" {
+	if got := ggui.Peek(m.overlays.FindText); got != "beta" {
 		t.Fatalf("after Cmd+Backspace: got %q, want %q", got, "beta")
 	}
 	if len(found) == 0 || found[len(found)-1] != "beta" {
@@ -109,14 +109,14 @@ func TestFindFieldDeletesALineWithCmd(t *testing.T) {
 
 	// Cmd+Fn+Backspace deletes forward to the end.
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Peek(m.FindText); got != "" {
+	if got := ggui.Peek(m.overlays.FindText); got != "" {
 		t.Fatalf("after Cmd+Fn+Backspace: got %q, want empty", got)
 	}
 
 	// Option+Backspace still deletes one word.
 	p.Text("alpha beta")
 	p.Type(ggui.Mods{Alt: true}, ggui.KeyBackspace)
-	if got := ggui.Peek(m.FindText); got != "alpha " {
+	if got := ggui.Peek(m.overlays.FindText); got != "alpha " {
 		t.Fatalf("after Option+Backspace: got %q, want %q", got, "alpha ")
 	}
 }

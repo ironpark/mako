@@ -24,22 +24,19 @@ func (m *model) askRename(id string) {
 	if !ok {
 		return
 	}
-	m.renaming = id
-	m.RenameText.Set(s.GetName())
-	m.RenameErr.Set("")
-	m.RenameOpen.Set(true)
+	m.overlays.openRename(id, s.GetName())
 }
 
 // submitRename names the session the dialog is over; a blank name gives
 // it back its own.
 func (m *model) submitRename() {
-	id := m.renaming
+	id := m.overlays.renameTarget()
 	s, ok := m.session(id)
 	if !ok {
-		m.RenameOpen.Set(false)
+		m.overlays.closeRename()
 		return
 	}
-	name := strings.TrimSpace(ggui.Peek(m.RenameText))
+	name := strings.TrimSpace(ggui.Peek(m.overlays.RenameText))
 	ggui.Async(func() (*protocol.SessionInfo, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -50,17 +47,17 @@ func (m *model) submitRename() {
 		return c.Rename(ctx, &protocol.RenameSession{SessionId: id, NodeId: s.GetNodeId(), Name: name})
 	}, func(info *protocol.SessionInfo, err error) {
 		if err != nil {
-			m.RenameErr.Set(err.Error())
+			m.overlays.RenameErr.Set(err.Error())
 			return
 		}
-		m.RenameOpen.Set(false)
+		m.overlays.closeRename()
 		m.editSession(id, func(s *protocol.SessionInfo) { s.Name = info.GetName() })
 	})
 }
 
 func renameDialog(m *model) ggui.Widget {
 	return nameDialog(nameAsk{
-		Open: m.RenameOpen, Text: m.RenameText, Err: m.RenameErr,
+		Open: m.overlays.RenameOpen, Text: m.overlays.RenameText, Err: m.overlays.RenameErr,
 		Title: T("Rename session"), Field: T("Session name"), Action: T("Rename"),
 		Placeholder: T("Its program's title, or its agent"), Submit: m.submitRename,
 	})

@@ -198,7 +198,7 @@ func TestASecretIsNeverAllowedWithoutOne(t *testing.T) {
 	p.Frame()
 
 	m.askBatchApproveAll(collectInboxItems(ggui.Peek(m.sessions.Sessions), nil), nil)
-	if c := ggui.Peek(m.Confirmation); c.Title != "" {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Title != "" {
 		t.Fatalf("a batch allow was offered: %q", c.Title)
 	}
 	m.answerSelected(protocol.DecisionAllow)
@@ -279,7 +279,7 @@ func TestTheSecretCard(t *testing.T) {
 	if _, ok := sem.Find(ggui.RoleTextField, "Secret"); ok || !strings.Contains(sem.String(), "no key to seal") {
 		t.Fatalf("a request without a key:\n%s", sem)
 	}
-	if _, ok := m.secretDrafts[secretDraftKey("s", "a1")]; ok {
+	if _, ok := m.overlays.secretDrafts[secretDraftKey("s", "a1")]; ok {
 		t.Fatal("the draft of a request gone is kept")
 	}
 }
@@ -327,8 +327,8 @@ func TestASecretIsSealedAndWaitsForTheDaemon(t *testing.T) {
 	if d.text.Get() != "" {
 		t.Fatal("what was typed was kept")
 	}
-	if len(m.secretDrafts) != 0 {
-		t.Fatalf("drafts kept: %v", m.secretDrafts)
+	if len(m.overlays.secretDrafts) != 0 {
+		t.Fatalf("drafts kept: %v", m.overlays.secretDrafts)
 	}
 }
 
@@ -470,8 +470,8 @@ func TestSecretHardeningPlainTextTrustedBadgeAndDraftRetention(t *testing.T) {
 	d := m.secretDraftOf("s1", a)
 	d.text.Set("super-secret")
 	m.retainSecretDrafts(nil)
-	if len(m.secretDrafts) != 0 || ggui.Peek(d.text) != "" {
-		t.Fatalf("retainSecretDrafts did not clear/drop draft: len=%d text=%q", len(m.secretDrafts), ggui.Peek(d.text))
+	if len(m.overlays.secretDrafts) != 0 || ggui.Peek(d.text) != "" {
+		t.Fatalf("retainSecretDrafts did not clear/drop draft: len=%d text=%q", len(m.overlays.secretDrafts), ggui.Peek(d.text))
 	}
 }
 

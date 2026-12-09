@@ -422,7 +422,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 	case protocol.ScopeProject:
 		p := m.spaces()
 		tabID := m.activeTabID()
-		mainScope := m.Scope.Get()
+		mainScope := m.chrome.Scope.Get()
 		curScope := mainScope.scopeKey
 		scopedHere := curScope.Section != "" && (mainScope.Space == "" || mainScope.Space == p.spaceID(p.Space))
 		if sw != nil {

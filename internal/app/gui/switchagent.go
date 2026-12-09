@@ -195,7 +195,7 @@ func (m *model) askSwitchAgentIn(windowID, id, preselectTarget, note string) {
 		m.ensureAgentCatalog(ag)
 	}
 	budget := transcript.NormalizeHandoffBudget(ggui.Peek(m.settings.HandoffBudget))
-	st := m.SwitchAgent
+	st := m.overlays.SwitchAgent
 	st.WindowID.Set(windowID)
 	st.SessionID.Set(id)
 	st.Target.Set(chosen)
@@ -208,7 +208,7 @@ func (m *model) askSwitchAgentIn(windowID, id, preselectTarget, note string) {
 }
 
 func (m *model) submitSwitchAgent() {
-	st := m.SwitchAgent
+	st := m.overlays.SwitchAgent
 	if ggui.Peek(st.Switching) {
 		return
 	}
@@ -412,7 +412,7 @@ func switchAgentDialog(m *model) ggui.Widget { return switchAgentDialogIn(m, "")
 // ("" for the main window, or a Space window's spaceID) so it only ever
 // appears in the window that opened it.
 func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
-	st := m.SwitchAgent
+	st := m.overlays.SwitchAgent
 	open := ggui.Bind(func() bool { return st.Open.Get() && st.WindowID.Get() == windowID }, func(v bool) {
 		switch {
 		case v:

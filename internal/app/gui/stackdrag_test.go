@@ -29,8 +29,8 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 	if det.Kind != layoutdoc.KindStack || det.Children[0].Block != agentsTab || det.Children[1].Block != filesTab {
 		t.Fatalf("reorder failed: got %+v", det.Children)
 	}
-	if ggui.Peek(m.DetailTab) != agentsTab {
-		t.Fatalf("expected active tab %q after reorder, got %q", agentsTab, ggui.Peek(m.DetailTab))
+	if ggui.Peek(m.chrome.DetailTab) != agentsTab {
+		t.Fatalf("expected active tab %q after reorder, got %q", agentsTab, ggui.Peek(m.chrome.DetailTab))
 	}
 
 	// 2. Vertical split: drag mako.git to the bottom of details.

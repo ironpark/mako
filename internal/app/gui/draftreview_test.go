@@ -88,14 +88,14 @@ func TestDraftReviewFencesWhatHoldsFences(t *testing.T) {
 func TestDraftReviewResolvesOnSend(t *testing.T) {
 	m := newModel(config.Default(), "")
 	root := fileRoot{Node: "n", Path: "/repo"}
-	m.DraftReview.Set([]draftReviewComment{
+	m.overlays.DraftReview.Set([]draftReviewComment{
 		{ID: "a", Root: root, LineRef: "a.go:1", SentTo: "s1", Heading: "### 1. a.go:1"},
 		{ID: "b", Root: root, LineRef: "b.go:2", SentTo: "s1", Heading: "### 2. b.go:2"},
 		{ID: "d", Root: root, LineRef: "a.go:1", SentTo: "s1", Heading: "### 3. a.go:1"},
 		{ID: "c", Root: root, LineRef: "c.go:3", SentTo: "s2", Heading: "### 1. c.go:3"},
 	})
 	m.draftReviewSent("s1", "Please address\n\n### 1. a.go:1\nfix\n### 3. a.go:10-12\n")
-	got := ggui.Peek(m.DraftReview)
+	got := ggui.Peek(m.overlays.DraftReview)
 	if !got[0].Resolved || got[1].Resolved || got[2].Resolved || got[0].SentTo != "" || got[1].SentTo != "" || got[2].SentTo != "" {
 		t.Fatalf("after s1 sent: %+v", got)
 	}
@@ -143,7 +143,7 @@ func TestDraftReviewFollowsTheProjectsAgents(t *testing.T) {
 		t.Fatalf("no %q once an agent runs", want)
 	}
 	p.Tap(want)
-	if got := ggui.Peek(m.DraftReview)[0]; got.Resolved || got.SentTo != "s1" {
+	if got := ggui.Peek(m.overlays.DraftReview)[0]; got.Resolved || got.SentTo != "s1" {
 		t.Fatalf("putting the review in the composer: %+v", got)
 	}
 }
@@ -160,12 +160,12 @@ func TestAddToReviewNeedsPickedLines(t *testing.T) {
 	p.Frame()
 	sel.Set(noSel)
 	p.Tap(T("Add to review"))
-	if got := ggui.Peek(m.DraftReview); len(got) != 0 {
+	if got := ggui.Peek(m.overlays.DraftReview); len(got) != 0 {
 		t.Fatalf("added %+v", got)
 	}
 	sel.Set(lineSel{0, 0})
 	p.Tap(T("Add to review"))
-	if got := ggui.Peek(m.DraftReview); len(got) != 1 || got[0].LineRef != "a.go:1" {
+	if got := ggui.Peek(m.overlays.DraftReview); len(got) != 1 || got[0].LineRef != "a.go:1" {
 		t.Fatalf("added %+v", got)
 	}
 }
@@ -174,17 +174,17 @@ func TestDraftReviewResolvesCRLFAndTrailingSpaces(t *testing.T) {
 	m := newModel(config.Default(), "")
 	root := fileRoot{Node: "n", Path: "/repo"}
 	m.addDraftReviewComment(root, "a.go", []*protocol.DiffLine{{Op: "+", Text: "x", New: 1}}, "fix")
-	batch, headings := formatDraftReviewBatch(ggui.Peek(m.DraftReview))
-	m.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	batch, headings := formatDraftReviewBatch(ggui.Peek(m.overlays.DraftReview))
+	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
 		list[0].SentTo = "s1"
 		list[0].Heading = headings[list[0].ID]
 		return list
 	})
 	// Simulate CRLF and trailing spaces on the heading line.
-	crlf := strings.ReplaceAll(batch, headings[ggui.Peek(m.DraftReview)[0].ID], headings[ggui.Peek(m.DraftReview)[0].ID]+"  ")
+	crlf := strings.ReplaceAll(batch, headings[ggui.Peek(m.overlays.DraftReview)[0].ID], headings[ggui.Peek(m.overlays.DraftReview)[0].ID]+"  ")
 	crlf = strings.ReplaceAll(crlf, "\n", "\r\n")
 	m.draftReviewSent("s1", crlf)
-	if !ggui.Peek(m.DraftReview)[0].Resolved {
+	if !ggui.Peek(m.overlays.DraftReview)[0].Resolved {
 		t.Fatal("comment should resolve even with CRLF and trailing spaces on heading")
 	}
 }

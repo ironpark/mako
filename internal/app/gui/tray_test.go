@@ -20,7 +20,7 @@ func TestTheCloseButtonHidesToTheTrayAndAQuitQuits(t *testing.T) {
 	if !m.closeToTray() {
 		t.Fatal("in tray mode, the close button closed the window")
 	}
-	m.quitAsked = true
+	m.chrome.quitAsked = true
 	if m.closeToTray() {
 		t.Fatal("in tray mode, a quit kept the window")
 	}
@@ -114,11 +114,11 @@ func TestTrayGlobalToggleShortcutLifecycle(t *testing.T) {
 		t.Fatal("missing toggle callback")
 	}
 	lastAction()
-	if !m.windowHidden {
+	if !m.chrome.windowHidden {
 		t.Fatal("toggleWindow did not hide window in tray mode")
 	}
 	lastAction()
-	if m.windowHidden {
+	if m.chrome.windowHidden {
 		t.Fatal("toggleWindow did not restore hidden window")
 	}
 
@@ -147,8 +147,8 @@ func TestTrayGlobalToggleShortcutLifecycle(t *testing.T) {
 		t.Fatalf("clear setGlobalToggleShortcut: %v", err)
 	}
 	p.Frame()
-	if ggui.Peek(m.GlobalToggleShortcut) != "" {
-		t.Fatalf("GlobalToggleShortcut = %q, want empty", ggui.Peek(m.GlobalToggleShortcut))
+	if ggui.Peek(m.chrome.GlobalToggleShortcut) != "" {
+		t.Fatalf("GlobalToggleShortcut = %q, want empty", ggui.Peek(m.chrome.GlobalToggleShortcut))
 	}
 
 	// Unsupported platform does not attempt registration.

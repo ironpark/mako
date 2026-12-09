@@ -220,7 +220,7 @@ func (m *model) filesRoot() fileRoot {
 			return r
 		}
 	}
-	curScope := m.Scope.Get()
+	curScope := m.chrome.Scope.Get()
 	defs := m.Spaces.Get().Projects
 	if s, ok := sessionIn(m.sessions.list(), sel); ok {
 		if curScope.Section == "" || curScope.holds(sessionScope(defs, s)) {

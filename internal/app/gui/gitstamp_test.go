@@ -44,7 +44,7 @@ func TestTheGitTabFollowsItsRepositorysSessions(t *testing.T) {
 	m, p := daemonApp(t)
 	project, git := gitProject(t)
 
-	m.DetailTab.Set(gitTab)
+	m.chrome.DetailTab.Set(gitTab)
 	m.launch("shell", "", project)
 	scope := func() string {
 		return ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })

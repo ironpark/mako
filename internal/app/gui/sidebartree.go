@@ -89,7 +89,7 @@ func rootScope(defs []project, r fileRoot) scopeKey {
 // sub-project in the space shown, or ("", "", false) when none is picked.
 func (m *model) scopeLocation() (node, dir string, ok bool) {
 	p := m.spaces()
-	cur := m.Scope.Get()
+	cur := m.chrome.scope()
 	if cur.Section == "" || cur.Space != p.spaceID(p.Space) {
 		return "", "", false
 	}
@@ -128,7 +128,7 @@ func (k scopeKey) holds(in scopeKey) bool {
 // scopeIn is the scope picked for space i, zero when none was picked
 // there.
 func (m *model) scopeIn(i int) scopeKey {
-	s := m.Scope.Get()
+	s := m.chrome.scope()
 	if s.Space != m.spaces().spaceID(i) {
 		return scopeKey{}
 	}
@@ -141,7 +141,7 @@ func (m *model) scopeIn(i int) scopeKey {
 func (m *model) pickScope(k scopeKey) {
 	p := m.spacesNow()
 	id := p.spaceID(p.Space)
-	if cur := ggui.Peek(m.Scope); cur.Space == id && cur.scopeKey == k {
+	if cur := m.chrome.peekScope(); cur.Space == id && cur.scopeKey == k {
 		k = scopeKey{}
 	}
 	m.setScope(k)
@@ -152,18 +152,17 @@ func (m *model) pickScope(k scopeKey) {
 // active tab is not in it, it activates an agent of that project if available.
 func (m *model) setScope(k scopeKey) {
 	m.clearSidebarPage()
-	m.pickingScope = true
-	defer func() {
-		m.pickingScope = false
+	m.chrome.withPickingScope(func() {
 		p := m.spacesNow()
-		m.lastScopeSync = scopeSync{space: p.spaceID(p.Space), tab: m.layout.peekActiveTab()}
-	}()
-	p := m.spacesNow()
-	m.Scope.Set(sidebarScope{Space: p.spaceID(p.Space), scopeKey: k})
-	if k.Section != "" {
-		m.showProjectTabs(k.Section)
-		m.activateScopedSession(k)
-	}
+		m.chrome.Scope.Set(sidebarScope{Space: p.spaceID(p.Space), scopeKey: k})
+		if k.Section != "" {
+			m.showProjectTabs(k.Section)
+			m.activateScopedSession(k)
+		}
+	}, func() scopeSync {
+		p := m.spacesNow()
+		return scopeSync{space: p.spaceID(p.Space), tab: m.layout.peekActiveTab()}
+	})
 }
 
 // activateScopedSession switches the active tab in the layout to an agent
@@ -291,24 +290,20 @@ func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 // (space, id) was already synced so background polls do not undo an explicit
 // unscope or parent-project click in the sidebar.
 func (m *model) syncScopeToTab(id string, force bool) {
-	if m.pickingScope || id == "" {
+	if id == "" {
 		return
 	}
 	p := m.spacesNow()
 	spaceID := p.spaceID(p.Space)
 	syncKey := scopeSync{space: spaceID, tab: id}
-	if !force && m.lastScopeSync == syncKey {
+	if !m.chrome.shouldSyncScope(syncKey, force) {
 		return
 	}
 	k, ok := m.tabScope(id, p.Space)
 	if !ok {
 		return
 	}
-	m.lastScopeSync = syncKey
-	want := sidebarScope{Space: spaceID, scopeKey: k}
-	if ggui.Peek(m.Scope) != want {
-		m.Scope.Set(want)
-	}
+	m.chrome.markScopeSynced(syncKey, sidebarScope{Space: spaceID, scopeKey: k})
 }
 
 // pinnedScope reports whether the sidebar lists a project or folder first.
@@ -781,12 +776,8 @@ func (t treeRows) selectedRow(row ggui.Widget, selected bool) ggui.Widget {
 	}
 	scope := t.scope
 	return &paintHook{child: box, fn: func(dst *ggui.Canvas, r ggui.Rect) {
-		if t.m.revealedScope == nil {
-			t.m.revealedScope = map[int]scopeKey{}
-		}
-		if t.m.revealedScope[t.space] != scope {
+		if t.m.chrome.claimRevealScope(t.space, scope) {
 			dst.RequestReveal(r)
-			t.m.revealedScope[t.space] = scope
 		}
 	}}
 }

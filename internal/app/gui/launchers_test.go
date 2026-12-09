@@ -200,7 +200,7 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 		return false
 	})
 	p.Click(x.Center())
-	probeUntil(t, p, "the question", func() bool { return ggui.Peek(m.Confirmation).Title != "" })
+	probeUntil(t, p, "the question", func() bool { return ggui.Peek(m.overlays.Confirmation).Title != "" })
 	answerConfirm(m) // as the dialog's button does
 	probeUntil(t, p, "the session to end", func() bool {
 		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.sessions.Sessions)) == 0
@@ -213,7 +213,7 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 	probeUntil(t, p, "the idle shell to end", func() bool {
 		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.sessions.Sessions)) == 0
 	})
-	if ggui.Peek(m.Confirmation).Title != "" {
+	if ggui.Peek(m.overlays.Confirmation).Title != "" {
 		t.Fatal("asked before closing a shell at its prompt")
 	}
 }

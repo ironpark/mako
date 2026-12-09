@@ -236,7 +236,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 			if i < 0 {
 				return widget.Box()
 			}
-			return &sidebarBody{top: projectsPanel(m, st, i), grip: sidebarGrip(m), bottom: agentsPanel(m, st, i), split: m.SidebarSplit}
+			return &sidebarBody{top: projectsPanel(m, st, i), grip: sidebarGrip(m), bottom: agentsPanel(m, st, i), split: m.chrome.SidebarSplit}
 		})
 	}
 	defaultBody := widget.Stack(
@@ -246,7 +246,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	column := widget.Column(
 		header,
 		hline(),
-		sidebarPluginMenu(m, m.SidebarPage),
+		sidebarPluginMenu(m, m.chrome.SidebarPage),
 		// The spaces' dots stay put over the foot of the agents as a
 		// swipe moves the sidebar under them.
 		widget.Expanded(defaultBody),
@@ -312,12 +312,12 @@ func sidebarGrip(m *model) ggui.Widget {
 	})
 	var from, start float64
 	return widget.Pointer(widget.Column(hline(), handle).Stretch()).Cursor(ggui.CursorShapeNSResize).OnHover(hover.Set).
-		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, ggui.Peek(m.SidebarSplit) }).
+		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, ggui.Peek(m.chrome.SidebarSplit) }).
 		OnDrag(func(ev ggui.PointerEvent) {
-			m.SidebarSplit.Set(min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
+			m.chrome.SidebarSplit.Set(min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
 		}).
 		OnUp(func(ggui.PointerEvent) {
-			h := ggui.Peek(m.SidebarSplit)
+			h := ggui.Peek(m.chrome.SidebarSplit)
 			m.Prefs.Update(func(p prefs) prefs { p.SidebarSplit = h; return p })
 		})
 }
@@ -430,7 +430,7 @@ func sidebarFooter(m *model) ggui.Widget {
 
 func workspaceHeader(m *model) ggui.Widget {
 	title := ggui.Reactive(func() ggui.Widget {
-		if pg, ok := activeSidebarPageDef(m, m.SidebarPage); ok {
+		if pg, ok := activeSidebarPageDef(m, m.chrome.SidebarPage); ok {
 			return pluginMainPageHeaderBar(m, pg, m.clearSidebarPage)
 		}
 		sel := m.layout.activeTab()
@@ -474,7 +474,7 @@ func workspaceHeader(m *model) ggui.Widget {
 		}
 		menuEntries = append(menuEntries,
 			ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
-			ui.MenuItem(T("Show details"), func() { m.DetailsOpen.Set(true) }),
+			ui.MenuItem(T("Show details"), func() { m.chrome.DetailsOpen.Set(true) }),
 			ui.MenuSeparator(),
 			ui.MenuItem(T("Kill session"), func() { m.askKill(id) }),
 		)
@@ -496,9 +496,9 @@ func workspaceHeader(m *model) ggui.Widget {
 		glyph := pick(right, "panel-right", "panel-left")
 		return ggui.View(swapped, func(s bool) ggui.Widget {
 			if right != s {
-				return iconButton(glyph, T("Toggle details"), func() { ggui.Toggle(m.DetailsOpen) })
+				return iconButton(glyph, T("Toggle details"), func() { m.chrome.toggleDetails() })
 			}
-			return iconButton(glyph, T("Toggle sidebar"), func() { ggui.Toggle(m.SidebarOpen) })
+			return iconButton(glyph, T("Toggle sidebar"), func() { m.chrome.toggleSidebar() })
 		})
 	}
 	return titlebar(m, widget.Box(widget.Row(

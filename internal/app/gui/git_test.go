@@ -129,7 +129,7 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	})
 
 	// Switch to the plugin-backed Git panel and wait for changes + history DAG.
-	m.DetailTab.Set(gitTab)
+	m.chrome.DetailTab.Set(gitTab)
 	gitScope := func() string {
 		return ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 	}
@@ -316,7 +316,7 @@ func TestGitPanelFollowsSelectedRepository(t *testing.T) {
 	second, git2 := gitProject(t)
 	git2("commit", "-q", "--allow-empty", "-m", "One more")
 
-	m.DetailTab.Set(gitTab)
+	m.chrome.DetailTab.Set(gitTab)
 	m.launch("shell", "", first)
 	scope := func() string {
 		return ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })

@@ -323,9 +323,7 @@ func (m *model) quitForUpdate() {
 	// beforeUpdateInstall already stopped the local daemon (keeping sessions
 	// alive) before applying the update, so shutdown must not double-stop or
 	// kill running sessions.
-	m.quitDaemon = quitDaemonKeep
-	m.quitting = true
-	m.quitAsked = true
+	m.chrome.beginQuit(quitDaemonKeep)
 	if m.app != nil {
 		m.app.Quit()
 		return

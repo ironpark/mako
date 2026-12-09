@@ -53,10 +53,10 @@ func NewAppProbe(cfg *config.Config, addr string, size ggui.Size) *AppProbe {
 func (a *AppProbe) Probe() *ggui.Probe { return a.p }
 
 func (a *AppProbe) SidebarPage() string {
-	if a.m == nil || a.m.SidebarPage == nil {
+	if a.m == nil {
 		return ""
 	}
-	return ggui.Peek(a.m.SidebarPage)
+	return a.m.chrome.peekSidebarPage()
 }
 
 func (a *AppProbe) OpenSidebarPage(id string) {

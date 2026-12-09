@@ -453,19 +453,19 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	acpScope := sessionScope(m.projectsNow(), func() *protocol.SessionInfo { s, _ := m.session(acpSession); return s }())
 
 	// Initially no scope is picked.
-	if got := ggui.Peek(m.Scope).scopeKey; got != (scopeKey{}) {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("initial scope = %+v, want zero", got)
 	}
 
 	// Selecting a session tab moves the sidebar active project to its sub-project.
 	m.selectSession(makoSession)
-	if got := ggui.Peek(m.Scope).scopeKey; got != makoScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after selectSession(mako): scope = %+v, want %+v", got, makoScope)
 	}
 
 	// Switching to another sub-project's tab moves the sidebar active project to it.
 	m.selectSession(gguiSession)
-	if got := ggui.Peek(m.Scope).scopeKey; got != gguiScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != gguiScope {
 		t.Fatalf("after selectSession(ggui): scope = %+v, want %+v", got, gguiScope)
 	}
 
@@ -475,7 +475,7 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 		acpDoc: {Node: "studio", Path: "/w/acp-go/main.go", Root: fileRoot{Node: "studio", Path: "/w/acp-go"}},
 	})
 	m.showTab(acpDoc)
-	if got := ggui.Peek(m.Scope).scopeKey; got != acpScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != acpScope {
 		t.Fatalf("after showTab(acpDoc): scope = %+v, want %+v", got, acpScope)
 	}
 
@@ -485,25 +485,25 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 		makoDiff: {Root: fileRoot{Node: "studio", Path: "/w/mako"}, Repo: "/w/mako", File: &protocol.GitFile{Path: "main.go"}},
 	})
 	m.showTab(makoDiff)
-	if got := ggui.Peek(m.Scope).scopeKey; got != makoScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after showTab(makoDiff): scope = %+v, want %+v", got, makoScope)
 	}
 
 	// Focusing another split pane moves the sidebar active project to that pane's active tab.
 	m.splitTab(gguiSession, m.layout.peekFocusGroup(), dropRight)
-	if got := ggui.Peek(m.Scope).scopeKey; got != gguiScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != gguiScope {
 		t.Fatalf("after splitTab(ggui): scope = %+v, want %+v", got, gguiScope)
 	}
 	pane1 := m.layout.peekTree().groupOf(makoDiff).ID
 	m.focusGroup(pane1)
-	if got := ggui.Peek(m.Scope).scopeKey; got != makoScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after focusGroup(pane1): scope = %+v, want %+v", got, makoScope)
 	}
 
 	// Closing the active tab follows the newly active neighboring tab.
 	m.showTab(gguiSession)
 	m.closeTab(gguiSession)
-	if got := ggui.Peek(m.Scope).scopeKey; got != makoScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after closeTab(ggui): scope = %+v, want %+v", got, makoScope)
 	}
 
@@ -511,25 +511,25 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	// and background syncScopeToTab(..., false) does not undo it.
 	parentScope := scopeKey{Section: "xxgg"}
 	m.setScope(parentScope)
-	if got := ggui.Peek(m.Scope).scopeKey; got != parentScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != parentScope {
 		t.Fatalf("after setScope(parent): scope = %+v, want %+v", got, parentScope)
 	}
 	m.syncScopeToTab(m.layout.peekActiveTab(), false)
-	if got := ggui.Peek(m.Scope).scopeKey; got != parentScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != parentScope {
 		t.Fatalf("background sync overrode explicit parent scope: got %+v, want %+v", got, parentScope)
 	}
 
 	// Explicit unscope via pickScope is preserved until the user selects a tab again.
 	m.pickScope(parentScope)
-	if got := ggui.Peek(m.Scope).scopeKey; got != (scopeKey{}) {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("after unscope pickScope: scope = %+v, want zero", got)
 	}
 	m.syncScopeToTab(m.layout.peekActiveTab(), false)
-	if got := ggui.Peek(m.Scope).scopeKey; got != (scopeKey{}) {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("background sync overrode explicit unscope: got %+v, want zero", got)
 	}
 	m.showTab(acpDoc)
-	if got := ggui.Peek(m.Scope).scopeKey; got != acpScope {
+	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != acpScope {
 		t.Fatalf("explicit tab select after unscope: scope = %+v, want %+v", got, acpScope)
 	}
 }

@@ -89,7 +89,7 @@ func (m *model) askBranchSession(id string, info *protocol.SessionInfo, msg *pro
 			chosen = targets[0]
 		}
 	}
-	st := m.Branch
+	st := m.overlays.Branch
 	st.PromptText = msg.GetText()
 	st.MessageID = msg.GetId()
 	if at.Branch != nil {
@@ -170,7 +170,7 @@ func (m *model) openBranchedSession(newInfo *protocol.SessionInfo, seededDraft, 
 }
 
 func (m *model) submitBranchSession() {
-	st := m.Branch
+	st := m.overlays.Branch
 	if ggui.Peek(st.Branching) {
 		return
 	}
@@ -211,7 +211,7 @@ func (m *model) submitBranchSession() {
 func branchDialog(m *model) ggui.Widget { return branchDialogIn(m, "") }
 
 func branchDialogIn(m *model, windowID string) ggui.Widget {
-	st := m.Branch
+	st := m.overlays.Branch
 	open := ggui.Bind(func() bool { return st.Open.Get() && st.WindowID.Get() == windowID }, func(v bool) {
 		switch {
 		case v:

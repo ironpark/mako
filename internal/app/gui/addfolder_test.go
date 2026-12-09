@@ -271,7 +271,7 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	if got := ggui.Peek(sw.scope); got != (scopeKey{Section: wantSection}) {
 		t.Fatalf("space window scope = %+v, want Section=%q", got, wantSection)
 	}
-	if got := ggui.Peek(m.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
+	if got := ggui.Peek(m.chrome.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
 		t.Fatalf("main window scope mutated to %+v, want (sp-work, %+v)", got, workScope)
 	}
 	if got := m.layout.peekActiveTab(); got != "s-work" {
@@ -290,7 +290,7 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	if got := ggui.Peek(sw.scope); got != (scopeKey{Section: "proj-gpu"}) {
 		t.Fatalf("space window scope for existing project def = %+v, want proj-gpu", got)
 	}
-	if got := ggui.Peek(m.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
+	if got := ggui.Peek(m.chrome.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
 		t.Fatalf("main window scope mutated on existing project def to %+v", got)
 	}
 

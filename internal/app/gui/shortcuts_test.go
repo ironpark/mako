@@ -87,9 +87,9 @@ func TestShortcutsRebindAndImmediateDispatch(t *testing.T) {
 	p := newShortcutsProbe(t, m)
 
 	// Default binding cmd+b toggles the sidebar.
-	wasOpen := ggui.Peek(m.SidebarOpen)
+	wasOpen := ggui.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+b")
-	if ggui.Peek(m.SidebarOpen) == wasOpen {
+	if ggui.Peek(m.chrome.SidebarOpen) == wasOpen {
 		t.Fatal("default cmd+b did not toggle SidebarOpen")
 	}
 
@@ -99,13 +99,13 @@ func TestShortcutsRebindAndImmediateDispatch(t *testing.T) {
 	}
 	p.Frame()
 
-	before := ggui.Peek(m.SidebarOpen)
+	before := ggui.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+b")
-	if ggui.Peek(m.SidebarOpen) != before {
+	if ggui.Peek(m.chrome.SidebarOpen) != before {
 		t.Fatal("old chord cmd+b still triggered toggle_sidebar after rebinding")
 	}
 	p.Key("cmd+shift+b")
-	if ggui.Peek(m.SidebarOpen) == before {
+	if ggui.Peek(m.chrome.SidebarOpen) == before {
 		t.Fatal("rebound chord cmd+shift+b did not trigger toggle_sidebar")
 	}
 
@@ -126,21 +126,21 @@ func TestShortcutsRebindAndImmediateDispatch(t *testing.T) {
 
 	m.setShortcut("toggle_sidebar", "cmd+shift+p")
 	p.Frame()
-	before = ggui.Peek(m.SidebarOpen)
+	before = ggui.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+shift+p")
 	if ggui.Peek(m.pickers.PaletteOpen) {
 		t.Fatal("cmd+shift+p still opened palette after another action claimed it")
 	}
-	if ggui.Peek(m.SidebarOpen) == before {
+	if ggui.Peek(m.chrome.SidebarOpen) == before {
 		t.Fatal("cmd+shift+p did not trigger rebound toggle_sidebar")
 	}
 
 	// Resetting restores cmd+b immediately.
 	m.resetShortcut("toggle_sidebar")
 	p.Frame()
-	before = ggui.Peek(m.SidebarOpen)
+	before = ggui.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+b")
-	if ggui.Peek(m.SidebarOpen) == before {
+	if ggui.Peek(m.chrome.SidebarOpen) == before {
 		t.Fatal("resetShortcut did not restore default cmd+b")
 	}
 }
@@ -361,7 +361,7 @@ func TestSidebarPageEscapeReturnsToWorkspace(t *testing.T) {
 		p := newShortcutsProbe(t, m)
 
 		p.Key("escape")
-		if got := ggui.Peek(m.SidebarPage); got != "" {
+		if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
 			t.Fatalf("SidebarPage = %q, want empty after Escape", got)
 		}
 		if got := ggui.Peek(m.settings.Page); got != "workspace" {
@@ -386,12 +386,12 @@ func TestSidebarPageEscapeReturnsToWorkspace(t *testing.T) {
 		if ggui.Peek(m.pickers.PaletteOpen) {
 			t.Fatal("first Escape did not close palette")
 		}
-		if got := ggui.Peek(m.SidebarPage); got != "plugin:acme-tools/explorer" {
+		if got := ggui.Peek(m.chrome.SidebarPage); got != "plugin:acme-tools/explorer" {
 			t.Fatalf("first Escape cleared SidebarPage while dialog was open: %q", got)
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.SidebarPage); got != "" {
+		if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
 			t.Fatalf("second Escape did not clear SidebarPage: %q", got)
 		}
 	})

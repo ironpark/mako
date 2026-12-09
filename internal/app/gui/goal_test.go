@@ -56,19 +56,19 @@ func TestGoalBannerDisplaysAndOpensEditDialog(t *testing.T) {
 
 	p.Click(editBtn.Rect.Center())
 	p.Frame()
-	if !ggui.Peek(m.GoalOpen) || ggui.Peek(m.GoalText) != "ship unified goal status" {
-		t.Fatalf("goalDialog did not open prefilled: open=%v text=%q", ggui.Peek(m.GoalOpen), ggui.Peek(m.GoalText))
+	if !ggui.Peek(m.overlays.GoalOpen) || ggui.Peek(m.overlays.GoalText) != "ship unified goal status" {
+		t.Fatalf("goalDialog did not open prefilled: open=%v text=%q", ggui.Peek(m.overlays.GoalOpen), ggui.Peek(m.overlays.GoalText))
 	}
 
 	// Empty submission sets a validation error without closing.
-	m.GoalText.Set("   ")
+	m.overlays.GoalText.Set("   ")
 	m.submitGoal()
-	if ggui.Peek(m.GoalErr) == "" || !ggui.Peek(m.GoalOpen) {
-		t.Fatalf("expected empty objective error, open=%v err=%q", ggui.Peek(m.GoalOpen), ggui.Peek(m.GoalErr))
+	if ggui.Peek(m.overlays.GoalErr) == "" || !ggui.Peek(m.overlays.GoalOpen) {
+		t.Fatalf("expected empty objective error, open=%v err=%q", ggui.Peek(m.overlays.GoalOpen), ggui.Peek(m.overlays.GoalErr))
 	}
 
 	// Inactive goal hides the banner.
-	m.GoalOpen.Set(false)
+	m.overlays.GoalOpen.Set(false)
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:    "s1",
 		State: protocol.StateRunning,

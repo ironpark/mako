@@ -16,8 +16,8 @@ import (
 func TestTabsEaseInAndOutOfTheirBar(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third", "s4": "fourth"})
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	for _, id := range []string{"s1", "s2", "s3"} {
 		m.showTab(id)
 	}
@@ -117,8 +117,8 @@ func TestTabBarKeepsItsScrollAsItsTabsChange(t *testing.T) {
 	m.sessions.Titles.Set(titles)
 	var posted []func()
 	m.post = func(f func()) { posted = append(posted, f) } // the hidden tabs' count
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	for _, id := range ids {
 		m.showTab(id)
 	}
@@ -152,8 +152,8 @@ func TestTabBarKeepsItsScrollAsItsTabsChange(t *testing.T) {
 // the tab at full width in place instead of collapsing to zero and regrowing.
 func TestReplaceTabKeepsFullWidthWithoutDisappearing(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.sessions.Titles.Set(map[string]string{"s1": "existing", "s-new": "fresh-agent"})
 	m.showTab("s1")
 	launchID, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/work/app"})
@@ -214,8 +214,8 @@ func TestTabEaseScopedPerLayoutKey(t *testing.T) {
 // no shrinking ghost tab from old keyA and clears stale tabEase entries.
 func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.sessions.Titles.Set(map[string]string{"a1": "alpha-one", "a2": "alpha-two", "b1": "beta-one"})
 
 	keyA := layoutKey(allSpaceID, projectContext("pA"))
@@ -271,8 +271,8 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 // trees do not leak.
 func TestTabEasePrunedWhenSplitPaneCloses(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.sessions.Titles.Set(map[string]string{"s1": "pane-one", "s2": "pane-two"})
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
 	m.showTab("s1")

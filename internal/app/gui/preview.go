@@ -146,7 +146,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			agentsRoot := fileRoot{Node: "preview", Path: "/workspace/mako"}
 			if agentsOnly {
 				i18n.Set(i18n.Resolve(saved.Language))
-				m.DetailTab.Set(agentsTab)
+				m.chrome.DetailTab.Set(agentsTab)
 				m.sessions.ProjectAgents.Set(projectAgentsView{Root: agentsRoot, Data: projectAgentsPreviewData(agentsRoot), Loaded: true, Updated: time.Now()})
 			}
 			window, session := filepath.Join(dir, "backdrop-window.png"), filepath.Join(dir, "backdrop-session.png")
@@ -388,13 +388,13 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}),
 				frames(2), shot("03-drag"),
 				do(func() { p.Release(ggui.Pt(float64(width)/2, headerHeight/2)) }),
-				do(func() { m.DetailTab.Set(gitTab) }), frames(30), shot("03-changes"),
+				do(func() { m.chrome.DetailTab.Set(gitTab) }), frames(30), shot("03-changes"),
 				// The history of a project on this node's own daemon, which
 				// another on the mesh may predate.
 				do(func() {
 					wd, _ := os.Getwd()
 					m.launch("shell", m.sessions.selfID(), wd)
-					m.DetailTab.Set(gitTab)
+					m.chrome.DetailTab.Set(gitTab)
 				}),
 				until("its session", func() bool {
 					s, ok := m.session(m.layout.peekActiveTab())
@@ -443,7 +443,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 							m.blockEvent(gitPluginBlock, scope, btn.GetId(), protocol.UiTap, "", nil)
 						}
 					}
-					m.DetailsWidth.Set(440)
+					m.chrome.DetailsWidth.Set(440)
 				}),
 				until("the diff", func() bool { d, ok := ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]; return !ok || !d.Loading }),
 				frames(30), shot("03-diff-tab"),
@@ -451,18 +451,18 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				frames(10), shot("03-diff-split"),
 				do(func() { m.Prefs.Update(func(p prefs) prefs { p.DiffSplit = false; return p }) }),
 				do(func() {
-					m.SearchQuery.Set("func")
+					m.overlays.SearchQuery.Set("func")
 					m.openSearch()
 					m.runSearch()
 				}),
-				until("the search", func() bool { return !ggui.Peek(m.Search).Loading }),
+				until("the search", func() bool { return !ggui.Peek(m.overlays.Search).Loading }),
 				frames(5), shot("03-search"),
-				do(func() { m.SearchOpen.Set(false) }),
+				do(func() { m.overlays.SearchOpen.Set(false) }),
 				do(m.openQuickOpen), do(func() { m.pickers.QuickQuery.Set("view") }), frames(30), shot("03-quick-open"),
-				do(func() { m.pickers.QuickOpen.Set(false); m.DetailTab.Set(gitTab) }),
-				do(func() { m.DetailsWidth.Set(m.restingSize(layoutdoc.DetailsNode, detailsWidth)) }),
-				do(func() { m.DetailTab.Set(agentsTab) }), frames(2), shot("03-details"),
-				do(func() { m.DetailTab.Set(filesTab); m.openNew("", "") }), frames(2), shot("04-new-session"),
+				do(func() { m.pickers.QuickOpen.Set(false); m.chrome.DetailTab.Set(gitTab) }),
+				do(func() { m.chrome.DetailsWidth.Set(m.restingSize(layoutdoc.DetailsNode, detailsWidth)) }),
+				do(func() { m.chrome.DetailTab.Set(agentsTab) }), frames(2), shot("03-details"),
+				do(func() { m.chrome.DetailTab.Set(filesTab); m.openNew("", "") }), frames(2), shot("04-new-session"),
 				do(func() { m.closeLaunch(m.layout.peekActiveTab()); m.openSettings("general") }), frames(2), shot("05-settings-general"),
 				do(func() { m.settings.Section.Set("appearance") }), frames(2), shot("06-settings-appearance"),
 				do(func() { m.settings.Section.Set("daemon") }), frames(2), shot("08-settings-daemon"),
@@ -692,8 +692,8 @@ func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()
 			if w, err := strconv.ParseFloat(os.Getenv("MAKO_PREVIEW_FORGE_WIDTH"), 64); err == nil && w >= 280 && w <= 1200 {
 				width = w
 			}
-			m.DetailsWidth.Set(width)
-			m.DetailTab.Set(gitTab)
+			m.chrome.DetailsWidth.Set(width)
+			m.chrome.DetailTab.Set(gitTab)
 		}),
 		until("its session", func() bool { s, ok := m.session(m.layout.peekActiveTab()); return ok && s.GetProject() == dir }),
 	}

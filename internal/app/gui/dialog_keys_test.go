@@ -48,42 +48,42 @@ func TestConfirmDialogKeyboardNav(t *testing.T) {
 
 	// Open via keyboard on the opener button so focus-return is exercised too.
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyEnter)
-	if ggui.Peek(m.Confirmation).Title == "" {
+	if ggui.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("confirm dialog did not open")
 	}
 
 	// Default focus is on Cancel (safe default); Enter cancels without confirming.
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if ggui.Peek(m.Confirmation).Title != "" || confirmed != 0 {
-		t.Fatalf("Enter on initial focus: title=%q confirmed=%d, want closed and 0", ggui.Peek(m.Confirmation).Title, confirmed)
+	if ggui.Peek(m.overlays.Confirmation).Title != "" || confirmed != 0 {
+		t.Fatalf("Enter on initial focus: title=%q confirmed=%d, want closed and 0", ggui.Peek(m.overlays.Confirmation).Title, confirmed)
 	}
 
 	// Focus returned to the opener button, so Enter re-opens the dialog.
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if ggui.Peek(m.Confirmation).Title == "" {
+	if ggui.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("focus did not return to opener after confirmDialog closed")
 	}
 
 	// ArrowRight moves from Cancel -> Kill; Enter confirms and closes.
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyEnter)
-	if ggui.Peek(m.Confirmation).Title != "" || confirmed != 1 {
-		t.Fatalf("ArrowRight+Enter: title=%q confirmed=%d, want closed and 1", ggui.Peek(m.Confirmation).Title, confirmed)
+	if ggui.Peek(m.overlays.Confirmation).Title != "" || confirmed != 1 {
+		t.Fatalf("ArrowRight+Enter: title=%q confirmed=%d, want closed and 1", ggui.Peek(m.overlays.Confirmation).Title, confirmed)
 	}
 
 	// ArrowRight -> ArrowLeft moves to Kill and back to Cancel; Space cancels.
 	settleClosed(p)
 	open()
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight, ggui.KeyArrowLeft, ggui.KeySpace)
-	if ggui.Peek(m.Confirmation).Title != "" || confirmed != 1 {
-		t.Fatalf("ArrowRight+ArrowLeft+Space: title=%q confirmed=%d, want closed and 1", ggui.Peek(m.Confirmation).Title, confirmed)
+	if ggui.Peek(m.overlays.Confirmation).Title != "" || confirmed != 1 {
+		t.Fatalf("ArrowRight+ArrowLeft+Space: title=%q confirmed=%d, want closed and 1", ggui.Peek(m.overlays.Confirmation).Title, confirmed)
 	}
 
 	// Tab + Space confirms; focus stays trapped (Tab never escapes to Background).
 	settleClosed(p)
 	open()
 	p.Type(ggui.Mods{}, ggui.KeyTab, ggui.KeyTab, ggui.KeyTab, ggui.KeySpace)
-	if ggui.Peek(m.Confirmation).Title != "" || confirmed != 2 {
-		t.Fatalf("Tab cycle + Space: title=%q confirmed=%d, want closed and 2", ggui.Peek(m.Confirmation).Title, confirmed)
+	if ggui.Peek(m.overlays.Confirmation).Title != "" || confirmed != 2 {
+		t.Fatalf("Tab cycle + Space: title=%q confirmed=%d, want closed and 2", ggui.Peek(m.overlays.Confirmation).Title, confirmed)
 	}
 	if bgClicks != 0 {
 		t.Fatalf("background button received %d clicks while dialog was open", bgClicks)
@@ -94,20 +94,20 @@ func TestConfirmDialogKeyboardNav(t *testing.T) {
 	open()
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyTab)
 	p.Type(ggui.Mods{}, ggui.KeySpace)
-	if ggui.Peek(m.Confirmation).Title != "" || confirmed != 3 {
-		t.Fatalf("Shift+Tab + Space: title=%q confirmed=%d, want closed and 3", ggui.Peek(m.Confirmation).Title, confirmed)
+	if ggui.Peek(m.overlays.Confirmation).Title != "" || confirmed != 3 {
+		t.Fatalf("Shift+Tab + Space: title=%q confirmed=%d, want closed and 3", ggui.Peek(m.overlays.Confirmation).Title, confirmed)
 	}
 
 	// Scrim click must NOT dismiss AlertDialog, and Escape cancels cleanly afterward.
 	settleClosed(p)
 	open()
 	p.Click(ggui.Pt(5, 5))
-	if ggui.Peek(m.Confirmation).Title == "" {
+	if ggui.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("clicking the scrim dismissed confirmDialog")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
-	if ggui.Peek(m.Confirmation).Title != "" || confirmed != 3 {
-		t.Fatalf("Escape after scrim click: title=%q confirmed=%d, want closed and 3", ggui.Peek(m.Confirmation).Title, confirmed)
+	if ggui.Peek(m.overlays.Confirmation).Title != "" || confirmed != 3 {
+		t.Fatalf("Escape after scrim click: title=%q confirmed=%d, want closed and 3", ggui.Peek(m.overlays.Confirmation).Title, confirmed)
 	}
 }
 

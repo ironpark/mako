@@ -75,8 +75,8 @@ func TestDetachedPanePreservesPersistedLayout(t *testing.T) {
 func TestDetachedPaneViewAndReturn(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.sessions.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta", "s3": "gamma"})
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
@@ -228,8 +228,8 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.sessions.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta"})
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
@@ -239,10 +239,10 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 
 	// Asked from the main window, it is the main window's.
 	m.askKillIn("", "s1")
-	if c := ggui.Peek(m.Confirmation); c.Title != killTitle || c.Owner != "" {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Title != killTitle || c.Owner != "" {
 		t.Fatalf("from the main window: %+v; want the kill asked there", c)
 	}
-	m.Confirmation.Set(confirmation{})
+	m.overlays.Confirmation.Set(confirmation{})
 
 	// Asked from a Space window, it is that window's.
 	sw := m.openSpaceWindow(allSpaceID)
@@ -250,10 +250,10 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 		t.Fatal("no Space window")
 	}
 	m.askKillIn(sw.spaceID, "s1")
-	if c := ggui.Peek(m.Confirmation); c.Owner != sw.spaceID {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != sw.spaceID {
 		t.Fatalf("from a Space window: owner %q; want %q", c.Owner, sw.spaceID)
 	}
-	m.Confirmation.Set(confirmation{})
+	m.overlays.Confirmation.Set(confirmation{})
 
 	// Asked from a detached pane's window, it opens there and not in the
 	// main window.
@@ -265,7 +265,7 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 	}, ggui.Sz(800, 500))
 	defer paneProbe.Close()
 	m.askKillIn(paneOwner, "s2")
-	if c := ggui.Peek(m.Confirmation); c.Owner != paneOwner {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != paneOwner {
 		t.Fatalf("from a pane window: owner %q; want %q", c.Owner, paneOwner)
 	}
 	paneProbe.Settle(time.Second)
@@ -278,20 +278,20 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 	}
 
 	// A paste asked of a pane window's terminal asks there too.
-	m.Confirmation.Set(confirmation{})
+	m.overlays.Confirmation.Set(confirmation{})
 	m.confirmPasteIn(paneOwner, "a\nb", func() {})
-	if c := ggui.Peek(m.Confirmation); c.Owner != paneOwner {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != paneOwner {
 		t.Fatalf("a paste in a pane window: owner %q; want %q", c.Owner, paneOwner)
 	}
 
 	// The pane returned, its question goes with its window, and one asked
 	// for it later opens in the main window.
 	m.dockPane(pane)
-	if c := ggui.Peek(m.Confirmation); c.Title != "" {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Title != "" {
 		t.Fatalf("the pane window's question outlived it: %+v", c)
 	}
 	m.askKillIn(paneOwner, "s2")
-	if c := ggui.Peek(m.Confirmation); c.Owner != "" {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != "" {
 		t.Fatalf("for a closed pane window: owner %q; want the main window", c.Owner)
 	}
 }
@@ -342,7 +342,7 @@ func TestMultiWindowCloseTabShortcutActsInItsWindow(t *testing.T) {
 	}
 
 	m.closeTabByShortcut(sw.spaceID, sw, key, "s-oss")
-	if c := ggui.Peek(m.Confirmation); c.Title != T("Kill this session?") || c.Owner != sw.spaceID {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Title != T("Kill this session?") || c.Owner != sw.spaceID {
 		t.Fatalf("closing a session's tab asked %+v; want the kill asked in the Space window", c)
 	}
 }

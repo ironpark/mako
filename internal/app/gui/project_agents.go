@@ -248,7 +248,7 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 	top := widget.Column(agentsHead, widget.Expanded(widget.Scroll(agents).Bar(skin.Surface3))).Stretch()
 	// Oldest first, as a conversation reads, kept at the newest.
 	bottom := widget.Column(messagesHead, widget.Expanded(widget.Scroll(messages).FollowEnd().Bar(skin.Surface3))).Stretch()
-	split := ui.Resizable(m.AgentsSplit, top, bottom).Vertical().MinSizes(60, 80).Hairline().Name(T("Messages divider"))
+	split := ui.Resizable(m.chrome.AgentsSplit, top, bottom).Vertical().MinSizes(60, 80).Hairline().Name(T("Messages divider"))
 	if !withHeader {
 		return widget.Column(status, widget.Expanded(split)).Stretch()
 	}

@@ -379,7 +379,7 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 	})
 
 	m.guardStop()
-	if got := ggui.Peek(m.Confirmation).Title; got != T("Stop the daemon?") {
+	if got := ggui.Peek(m.overlays.Confirmation).Title; got != T("Stop the daemon?") {
 		t.Fatalf("confirmation title = %q, want %q", got, T("Stop the daemon?"))
 	}
 	answerConfirm(m)
@@ -457,7 +457,7 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 			}
 			click(tc.button)
 			if tc.choice != "" {
-				if c := ggui.Peek(m.Confirmation); c.Title != T("Stop the daemon?") || c.Safe {
+				if c := ggui.Peek(m.overlays.Confirmation); c.Title != T("Stop the daemon?") || c.Safe {
 					t.Fatalf("expected destructive stop confirmation, got %q (safe=%t)", c.Title, c.Safe)
 				}
 				if ggui.Peek(m.settings.DaemonState).Starting || stops.Load() != 0 {
@@ -465,7 +465,7 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 				}
 				click(tc.choice)
 			}
-			if got := ggui.Peek(m.Confirmation).Title; got != "" {
+			if got := ggui.Peek(m.overlays.Confirmation).Title; got != "" {
 				t.Fatalf("unexpected open confirmation %q", got)
 			}
 			if tc.choice == "Cancel" {

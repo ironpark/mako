@@ -156,7 +156,7 @@ func (m *model) askPromoteWorktreeIn(windowID, id string) {
 		return
 	}
 	shared := m.otherLiveSessionInMain(id)
-	st := m.PromoteWorktree
+	st := m.overlays.PromoteWorktree
 	st.WindowID.Set(windowID)
 	st.SessionID.Set(id)
 	st.Branch.Set("")
@@ -168,7 +168,7 @@ func (m *model) askPromoteWorktreeIn(windowID, id string) {
 }
 
 func (m *model) submitPromoteWorktree() {
-	st := m.PromoteWorktree
+	st := m.overlays.PromoteWorktree
 	if ggui.Peek(st.Promoting) {
 		return
 	}
@@ -260,7 +260,7 @@ func (m *model) applyPromoteWorktreeResult(id, windowID string, res *protocol.Pr
 func promoteWorktreeDialog(m *model) ggui.Widget { return promoteWorktreeDialogIn(m, "") }
 
 func promoteWorktreeDialogIn(m *model, windowID string) ggui.Widget {
-	st := m.PromoteWorktree
+	st := m.overlays.PromoteWorktree
 	open := ggui.Bind(func() bool { return st.Open.Get() && st.WindowID.Get() == windowID }, func(v bool) {
 		switch {
 		case v:
@@ -338,7 +338,7 @@ func (m *model) refreshWorktreeLeftovers(nodeID, repo string) {
 	conn := m.sessions.peekConn()
 	nodes := m.sessions.peekNodes()
 	if !nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionWorktreeLeftovers) {
-		m.PromoteWorktree.Leftovers.Set(nil)
+		m.overlays.PromoteWorktree.Leftovers.Set(nil)
 		return
 	}
 	req := &protocol.ListWorktreeLeftovers{
@@ -357,7 +357,7 @@ func (m *model) refreshWorktreeLeftovers(nodeID, repo string) {
 		if err != nil {
 			return
 		}
-		m.PromoteWorktree.Leftovers.Set(res.GetLeftovers())
+		m.overlays.PromoteWorktree.Leftovers.Set(res.GetLeftovers())
 	})
 }
 
@@ -365,7 +365,7 @@ func (m *model) resolveWorktreeLeftover(item *protocol.WorktreeLeftover, action 
 	if item == nil || item.GetToken() == "" || m.link == nil {
 		return
 	}
-	st := m.PromoteWorktree
+	st := m.overlays.PromoteWorktree
 	if ggui.Peek(st.LeftoversBusy) != "" {
 		return
 	}
@@ -444,14 +444,14 @@ func worktreeLeftoversBanner(m *model) ggui.Widget {
 		ggui.Effect(func() ggui.Cleanup {
 			root := m.repoFolder()
 			if root.Path == "" {
-				m.PromoteWorktree.Leftovers.Set(nil)
+				m.overlays.PromoteWorktree.Leftovers.Set(nil)
 				return nil
 			}
 			m.refreshWorktreeLeftovers(root.Node, root.Path)
 			return nil
 		})
 		return ggui.Reactive(func() ggui.Widget {
-			st := m.PromoteWorktree
+			st := m.overlays.PromoteWorktree
 			items := st.Leftovers.Get()
 			if len(items) == 0 {
 				return widget.Box()

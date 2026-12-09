@@ -88,68 +88,31 @@ func (m *model) openFindForTab(owner, id string) {
 		}
 	}
 	m.closeDiffSearch()
-	m.FindOwner.Set(owner)
-	m.FindTab.Set(id)
-	m.findFocusFor(owner).Focus()
-	m.FindOpen.Set(true)
+	m.overlays.openFind(owner, id)
 }
 
 func (m *model) findFocusFor(owner string) *ggui.FocusRef {
-	if owner == "" {
-		return &m.findFocus
-	}
-	if m.secFindFocus == nil {
-		m.secFindFocus = map[string]*ggui.FocusRef{}
-	}
-	ref := m.secFindFocus[owner]
-	if ref == nil {
-		ref = &ggui.FocusRef{}
-		m.secFindFocus[owner] = ref
-	}
-	return ref
+	return m.overlays.findFocusFor(owner)
 }
 
 func (m *model) findActiveFor(owner, id string) bool {
-	if !ggui.Peek(m.FindOpen) || ggui.Peek(m.FindOwner) != owner {
-		return false
-	}
-	target := ggui.Peek(m.FindTab)
-	if target == "" && owner == "" {
-		target = m.layout.peekActiveTab()
-	}
-	return target == id
+	return m.overlays.findActiveFor(owner, id, m.layout.peekActiveTab())
 }
 
 func (m *model) closeFindIn(owner string) bool {
-	if !ggui.Peek(m.FindOpen) || ggui.Peek(m.FindOwner) != owner {
-		return false
-	}
-	m.FindOpen.Set(false)
-	return true
+	return m.overlays.closeFindIn(owner)
 }
 
 // clearFindForTab closes the find bar and resets its target when tab id is the
-// active find target. Call before layout edits change m.Selected.
+// active find target. Call before layout edits change m.layout.Selected.
 func (m *model) clearFindForTab(id string) {
-	if id == "" || !ggui.Peek(m.FindOpen) {
-		return
-	}
-	ft := ggui.Peek(m.FindTab)
-	fo := ggui.Peek(m.FindOwner)
-	if ft == id || (ft == "" && fo == "" && m.layout.peekActiveTab() == id) {
-		m.FindOpen.Set(false)
-		m.FindTab.Set("")
-		m.FindOwner.Set("")
-		m.findStepGen++
-		m.findStep = nil
-	}
+	m.overlays.clearFindForTab(id, m.layout.peekActiveTab())
 }
 
 // stepSearch steps the active main-window find bar when open, or falls back to
 // cross-file diff search stepping.
 func (m *model) stepSearch(dir int) {
-	if ggui.Peek(m.FindOpen) && ggui.Peek(m.FindOwner) == "" && m.findStep != nil {
-		m.findStep(dir)
+	if m.overlays.stepFindIn("", dir) {
 		return
 	}
 	m.stepDiffSearch(dir)
@@ -157,9 +120,7 @@ func (m *model) stepSearch(dir int) {
 
 // stepFindIn steps the active find bar owned by owner (secondary windows).
 func (m *model) stepFindIn(owner string, dir int) {
-	if ggui.Peek(m.FindOpen) && ggui.Peek(m.FindOwner) == owner && m.findStep != nil {
-		m.findStep(dir)
-	}
+	m.overlays.stepFindIn(owner, dir)
 }
 
 // findBar is the find bar over tab id's view, scoped to its enclosing window
@@ -179,14 +140,14 @@ func findBarIn(m *model, owner, id string, f finder) ggui.Widget {
 
 func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) ggui.Widget {
 	shown := ggui.Derived(func() bool {
-		if !m.FindOpen.Get() {
+		if !m.overlays.FindOpen.Get() {
 			return false
 		}
 		o := owner.Get()
-		if m.FindOwner.Get() != o {
+		if m.overlays.FindOwner.Get() != o {
 			return false
 		}
-		target := m.FindTab.Get()
+		target := m.overlays.FindTab.Get()
 		if target == "" && o == "" {
 			target = m.layout.activeTab()
 		}
@@ -197,11 +158,11 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 		place := ggui.State(findPlace{})
 		runStep := func(forward bool) {
 			if f.run != nil {
-				place.Set(f.run(ggui.Peek(m.FindText), forward))
+				place.Set(f.run(ggui.Peek(m.overlays.FindText), forward))
 			}
 		}
 		runQuery := func() {
-			needle := ggui.Peek(m.FindText)
+			needle := ggui.Peek(m.overlays.FindText)
 			if f.query != nil {
 				place.Set(f.query(needle))
 				return
@@ -221,18 +182,14 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 		}
 		closeBar := func() {
 			endFn()
-			m.FindOpen.Set(false)
+			m.overlays.FindOpen.Set(false)
 		}
-		m.findStepGen++
-		gen := m.findStepGen
-		m.findStep = func(dir int) {
+		unbindStep := m.overlays.bindFindStep(func(dir int) {
 			runStep(dir > 0)
-		}
+		})
 		ggui.OnCleanup(func() {
 			endFn()
-			if m.findStepGen == gen {
-				m.findStep = nil
-			}
+			unbindStep()
 		})
 		if f.watch != nil {
 			f.watch(runRefresh)
@@ -244,7 +201,7 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 			fieldName = T("Find in session")
 		}
 		enterForward := f.topDown
-		field := ui.TextField(m.FindText).Placeholder(T("Find")).Name(fieldName).
+		field := ui.TextField(m.overlays.FindText).Placeholder(T("Find")).Name(fieldName).
 			OnChange(func(string) { runQuery() }).
 			OnSubmit(func(string) { runStep(enterForward) }).
 			OnKey(func(ev ggui.KeyEvent) bool {
@@ -267,7 +224,7 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 		focus := m.findFocusFor(curOwner).Attach(widget.Box(field).Width(220))
 		count := ggui.Map(place, func(p findPlace) string {
 			switch {
-			case ggui.Peek(m.FindText) == "":
+			case ggui.Peek(m.overlays.FindText) == "":
 				return ""
 			case p.Count == 0:
 				return T("No matches")

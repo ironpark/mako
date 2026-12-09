@@ -143,7 +143,7 @@ func (m *model) openInbox() {
 }
 
 func (m *model) toggleInbox() {
-	if m.SidebarPage != nil && ggui.Peek(m.SidebarPage) == sidebarPageInbox && m.settings.onWorkspace() {
+	if m.chrome.SidebarPage != nil && ggui.Peek(m.chrome.SidebarPage) == sidebarPageInbox && m.settings.onWorkspace() {
 		m.clearSidebarPage()
 		return
 	}
@@ -189,80 +189,27 @@ func inboxDenyKey(sessionID, approvalID string) string {
 // inboxDenyState returns the persistent deny-reason input state for a session's
 // pending approval so background session polls do not wipe in-progress text.
 func (m *model) inboxDenyState(sessionID, approvalID string) *ggui.StateValue[string] {
-	if m.inboxDeny == nil {
-		m.inboxDeny = map[string]*ggui.StateValue[string]{}
-	}
-	k := inboxDenyKey(sessionID, approvalID)
-	st, ok := m.inboxDeny[k]
-	if !ok {
-		st = ggui.State("")
-		m.inboxDeny[k] = st
-	}
-	return st
+	return m.overlays.inboxDenyState(sessionID, approvalID)
 }
 
 func (m *model) clearInboxDeny(sessionID, approvalID string) {
-	if m.inboxDeny == nil {
-		return
-	}
-	k := inboxDenyKey(sessionID, approvalID)
-	if st, ok := m.inboxDeny[k]; ok {
-		st.Set("")
-		delete(m.inboxDeny, k)
-	}
+	m.overlays.clearInboxDeny(sessionID, approvalID)
 }
 
 // inboxReplyState returns the persistent quick-reply input state for sessionID
 // so background session polls do not wipe in-progress replies.
 func (m *model) inboxReplyState(sessionID string) *ggui.StateValue[string] {
-	if m.inboxReply == nil {
-		m.inboxReply = map[string]*ggui.StateValue[string]{}
-	}
-	st, ok := m.inboxReply[sessionID]
-	if !ok {
-		st = ggui.State("")
-		m.inboxReply[sessionID] = st
-	}
-	return st
+	return m.overlays.inboxReplyState(sessionID)
 }
 
 func (m *model) clearInboxReply(sessionID string) {
-	if m.inboxReply == nil {
-		return
-	}
-	if st, ok := m.inboxReply[sessionID]; ok {
-		st.Set("")
-		delete(m.inboxReply, sessionID)
-	}
+	m.overlays.clearInboxReply(sessionID)
 }
 
 // pruneInboxDrafts drops inbox input states for sessions or approvals that are
 // no longer present in sessions.
 func (m *model) pruneInboxDrafts(sessions []*protocol.SessionInfo) {
-	if len(m.inboxDeny) == 0 && len(m.inboxReply) == 0 {
-		return
-	}
-	liveSessions := make(map[string]bool, len(sessions))
-	liveApprovals := make(map[string]bool)
-	for _, s := range sessions {
-		if s == nil {
-			continue
-		}
-		liveSessions[s.GetId()] = true
-		if a := s.GetApproval(); a != nil {
-			liveApprovals[inboxDenyKey(s.GetId(), a.GetId())] = true
-		}
-	}
-	for k := range m.inboxDeny {
-		if !liveApprovals[k] {
-			delete(m.inboxDeny, k)
-		}
-	}
-	for id := range m.inboxReply {
-		if !liveSessions[id] {
-			delete(m.inboxReply, id)
-		}
-	}
+	m.overlays.pruneInboxDrafts(sessions)
 }
 
 // sendInboxQuickReply sends txt directly to session id via daemon RPC without
@@ -467,7 +414,7 @@ func (m *model) askBatchApproveAll(items []inboxItem, sw *spaceWindowState) {
 // inboxSidebarRow is the always-available Needs You entry above Projects in
 // the left sidebar, showing live urgent/unread counts across every space.
 func inboxSidebarRow(m *model, sw *spaceWindowState) ggui.Widget {
-	active := m.SidebarPage
+	active := m.chrome.SidebarPage
 	if sw != nil {
 		active = sw.sidebarPage
 	}

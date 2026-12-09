@@ -215,7 +215,7 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 	})
 	ctrl.Install()
 	probeUntil(t, p, "update applied and quitForUpdate called", func() bool {
-		return applyCompleted.Load() && m.quitting
+		return applyCompleted.Load() && m.chrome.quitting
 	})
 	m.shutdown()
 
@@ -309,7 +309,7 @@ func TestUpdaterBeforeInstallAsksWhenDocsAreDirty(t *testing.T) {
 	if proceeded {
 		t.Fatal("beforeUpdateInstall proceeded immediately despite dirty documents")
 	}
-	c := ggui.Peek(m.Confirmation)
+	c := ggui.Peek(m.overlays.Confirmation)
 	if c.Title != T("Install update without saving?") || c.Run == nil {
 		t.Fatalf("unexpected confirmation dialog: %+v", c)
 	}

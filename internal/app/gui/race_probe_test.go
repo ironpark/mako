@@ -298,7 +298,7 @@ func TestRaceWinnerChangedSinceAskedIsNotMerged(t *testing.T) {
 
 	g, _ := raceGroupByID(ggui.Peek(m.Races.Groups), "race-1")
 	m.askPickRaceWinner(g.ID, "s1")
-	pump(t, "the winner's confirmation", func() bool { return ggui.Peek(m.Confirmation).Title != "" }, p)
+	pump(t, "the winner's confirmation", func() bool { return ggui.Peek(m.overlays.Confirmation).Title != "" }, p)
 	fd.setStatus("/repo-s1",
 		&protocol.GitFile{Path: "a.go", Status: protocol.GitModified, Added: 3, Removed: 1},
 		&protocol.GitFile{Path: "secret.env", Status: protocol.GitAdded})
@@ -307,7 +307,7 @@ func TestRaceWinnerChangedSinceAskedIsNotMerged(t *testing.T) {
 		t.Fatalf("no Merge winner button:\n%s", p.Semantics().String())
 	}
 	p.Click(merge.Rect.Center())
-	pump(t, "the check to end", func() bool { return ggui.Peek(m.Confirmation).Title == "" && ggui.Peek(m.Races.Busy) == "" }, p)
+	pump(t, "the check to end", func() bool { return ggui.Peek(m.overlays.Confirmation).Title == "" && ggui.Peek(m.Races.Busy) == "" }, p)
 	time.Sleep(50 * time.Millisecond)
 	p.Frame()
 	if ops := fd.ops(); len(ops) != 0 {
@@ -348,7 +348,7 @@ func TestRaceDialogOpensInTheSpaceWindowItIsOpenedFrom(t *testing.T) {
 
 	m.askPickRaceWinner("race-1", "s1")
 	pump(t, "the confirmation in the Space window", func() bool { _, ok := sp.FindRole(ggui.RoleButton, "Merge winner"); return ok }, sp, mp)
-	if c := ggui.Peek(m.Confirmation); c.Owner != "sp-oss" {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != "sp-oss" {
 		t.Fatalf("confirmation owner = %q, want sp-oss", c.Owner)
 	}
 	if _, ok := mp.FindRole(ggui.RoleButton, "Merge winner"); ok {

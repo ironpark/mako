@@ -20,11 +20,11 @@ import (
 // layout document, kept to hold the default document to it.
 func oldWindowMain(m *model) ggui.Widget {
 	tabs := []string{filesTab, agentsTab, gitTab}
-	tab := ggui.Map(m.DetailTab, func(s string) int { return slices.Index(tabs, s) })
+	tab := ggui.Map(m.chrome.DetailTab, func(s string) int { return slices.Index(tabs, s) })
 	details := func() ggui.Widget {
 		pages := []ggui.Widget{filesPanel(m), projectAgentsPanel(m), makoViews[gitTab].Build(m, nil, blockPlace{Solo: false}).Body}
 		return widget.Box(widget.Column(
-			panelTabs(tab, func(i int) { m.DetailTab.Set(tabs[i]) }, T("Files"), T("Agents"), T("Source Control")),
+			panelTabs(tab, func(i int) { m.chrome.DetailTab.Set(tabs[i]) }, T("Files"), T("Agents"), T("Source Control")),
 			hline(),
 			widget.Expanded(ggui.Keyed(tab, func(i int) ggui.Widget { return pages[min(max(i, 0), len(pages)-1)] })),
 		).Stretch()).Fill(skin.Surface0)
@@ -39,10 +39,10 @@ func oldWindowMain(m *model) ggui.Widget {
 				return widget.Box(line).Width(panelEdgeWidth).Fill(skin.Sidebar).Gradient(spaceWash(c))
 			})
 			return widget.Row(widget.Expanded(sidebarIn(m, tint)), widget.Pointer(edge).Cursor(ggui.CursorShapeEWResize)).Stretch()
-		}), m.SidebarOpen, ggui.Map(m.SidebarWidth, func(w float64) float64 { return w + panelEdgeWidth }), false),
+		}), m.chrome.SidebarOpen, ggui.Map(m.chrome.SidebarWidth, func(w float64) float64 { return w + panelEdgeWidth }), false),
 		widget.Expanded(widget.Box(widget.Column(workspaceHeader(m), hline(), widget.Expanded(layoutView(m))).Stretch()).Fill(skin.Surface0)),
-		newDrawer(widget.Row(panelEdge, widget.Expanded(details())).Stretch(), m.DetailsOpen,
-			ggui.Map(m.DetailsWidth, func(w float64) float64 { return w + panelEdgeWidth }), true),
+		newDrawer(widget.Row(panelEdge, widget.Expanded(details())).Stretch(), m.chrome.DetailsOpen,
+			ggui.Map(m.chrome.DetailsWidth, func(w float64) float64 { return w + panelEdgeWidth }), true),
 	).Stretch()
 }
 
@@ -98,9 +98,9 @@ func TestTheDefaultDocumentDrawsTheWindowAsBefore(t *testing.T) {
 		change func(*model)
 	}{
 		{"as it starts", nil},
-		{"resized", func(m *model) { m.SidebarWidth.Set(321); m.DetailsWidth.Set(440) }},
-		{"the git tab", func(m *model) { m.DetailTab.Set(gitTab) }},
-		{"closed", func(m *model) { m.SidebarOpen.Set(false); m.DetailsOpen.Set(false) }},
+		{"resized", func(m *model) { m.chrome.SidebarWidth.Set(321); m.chrome.DetailsWidth.Set(440) }},
+		{"the git tab", func(m *model) { m.chrome.DetailTab.Set(gitTab) }},
+		{"closed", func(m *model) { m.chrome.SidebarOpen.Set(false); m.chrome.DetailsOpen.Set(false) }},
 	} {
 		_, before := windowProbe(t, oldWindowMain, c.change)
 		_, after := windowProbe(t, windowView, c.change)
@@ -170,12 +170,12 @@ func TestABlockMovedUnderThePanesIsDrawnThere(t *testing.T) {
 	}
 	bottom := m.nodeState(m.layout.peekWinDoc().Node("bottom"))
 	bottom.open.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	if ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
 		t.Fatal("the git block is shown closed")
 	}
 	m.revealBlock(gitTab)
-	if !ggui.Peek(bottom.open) || ggui.Peek(m.DetailsOpen) {
+	if !ggui.Peek(bottom.open) || ggui.Peek(m.chrome.DetailsOpen) {
 		t.Fatal("revealing the git block opened the wrong panel")
 	}
 }
@@ -199,13 +199,13 @@ func TestABlockNotRegisteredIsDrawnMissing(t *testing.T) {
 func TestTheRightPanelFollowsTheModelsState(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	if ggui.Peek(m.DetailTab) != filesTab {
-		t.Fatalf("the panel starts on %q", ggui.Peek(m.DetailTab))
+	if ggui.Peek(m.chrome.DetailTab) != filesTab {
+		t.Fatalf("the panel starts on %q", ggui.Peek(m.chrome.DetailTab))
 	}
 	for _, open := range []bool{true, false} {
 		for _, tab := range []string{filesTab, gitTab, agentsTab} {
-			m.DetailsOpen.Set(open)
-			m.DetailTab.Set(tab)
+			m.chrome.DetailsOpen.Set(open)
+			m.chrome.DetailTab.Set(tab)
 			for _, b := range []string{filesTab, gitTab, agentsTab} {
 				got := ggui.Untrack(func() bool { return m.blockShown(b) })
 				if want := open && tab == b; got != want {
@@ -214,9 +214,9 @@ func TestTheRightPanelFollowsTheModelsState(t *testing.T) {
 			}
 		}
 	}
-	m.DetailsOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.revealBlock(agentsTab)
-	if !ggui.Peek(m.DetailsOpen) || ggui.Peek(m.DetailTab) != agentsTab {
+	if !ggui.Peek(m.chrome.DetailsOpen) || ggui.Peek(m.chrome.DetailTab) != agentsTab {
 		t.Fatal("revealing the agents' tab did not open the panel on it")
 	}
 }
@@ -384,7 +384,7 @@ func TestSwappingTheSidebarsDrawsThemInEachOthersPlaces(t *testing.T) {
 	}
 
 	// Closing the leading (details) panel hides Files while keeping sidebar on the right.
-	m.DetailsOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	for range 3 {
 		p.Frame()
 	}
@@ -394,7 +394,7 @@ func TestSwappingTheSidebarsDrawsThemInEachOthersPlaces(t *testing.T) {
 	if settingsClosed := findNode(t, p, ggui.RoleButton, "Settings"); settingsClosed.Origin.X <= 1280-sidebarWidth-panelEdgeWidth {
 		t.Fatalf("sidebar moved off right edge when details closed: %v", settingsClosed)
 	}
-	m.DetailsOpen.Set(true)
+	m.chrome.DetailsOpen.Set(true)
 
 	// Swap sidebars back off: both panels return to their original places.
 	m.Prefs.Update(func(p prefs) prefs { p.SwapSidebars = false; return p })

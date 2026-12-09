@@ -676,7 +676,7 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 			return false
 		}
 		if sw == nil {
-			if m.settings.Page.Get() == "settings" || m.FindOpen.Get() {
+			if m.settings.Page.Get() == "settings" || m.overlays.FindOpen.Get() {
 				return false
 			}
 			sel := m.layout.activeTab()
