@@ -165,8 +165,8 @@ func TestOMPReadFramesAgentEndTurnCompletion(t *testing.T) {
 	// Non-terminal, non-yielded agent_end must keep the turn running.
 	sendOMPFrame(t, serverOutW, omprpc.AgentEndEvent{
 		Messages:   []omprpc.AgentMessage{},
-		Yielded:    omprpc.Ptr(false),
-		IsTerminal: omprpc.Ptr(false),
+		Yielded:    new(false),
+		IsTerminal: new(false),
 	})
 	// Follow with a synchronous-order notice so we know the previous frame was processed.
 	sendOMPFrame(t, serverOutW, omprpc.SetTitleUiRequest{Title: "mid-turn"})
@@ -180,8 +180,8 @@ func TestOMPReadFramesAgentEndTurnCompletion(t *testing.T) {
 	// yielded=false with isTerminal=true must end the turn.
 	sendOMPFrame(t, serverOutW, omprpc.AgentEndEvent{
 		Messages:   []omprpc.AgentMessage{},
-		Yielded:    omprpc.Ptr(false),
-		IsTerminal: omprpc.Ptr(true),
+		Yielded:    new(false),
+		IsTerminal: new(true),
 	})
 	waitForWithin(t, 2*time.Second, "session transitions to done on terminal agent_end", func() bool {
 		return b.session.Info().GetStatus() == string(protocol.AgentDone)

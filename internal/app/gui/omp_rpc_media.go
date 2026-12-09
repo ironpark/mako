@@ -444,7 +444,7 @@ func (m *model) ompMediaPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 					muted := audio.Phase == "muted"
 					label := pick(muted, T("Unmute"), T("Mute"))
 					buttons = append(buttons, ui.Button(label, func() {
-						ompAction[struct{}](m, id, "media.live_mute", ompview.MediaMute{MediaCapture: ompview.MediaCapture{ID: c.id}, Muted: !muted}, func(_ struct{}, err error) {
+						ompAction[struct{}](m, id, "media.live_mute", ompview.MediaMute{ID: c.id, Muted: !muted}, func(_ struct{}, err error) {
 							if err != nil && state.media.capture == c {
 								state.host.setSendNote(nodeErr(err))
 							}

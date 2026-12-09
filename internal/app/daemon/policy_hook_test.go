@@ -440,7 +440,7 @@ func TestAgyPreToolSubagentCwdMultiTargetAndAuditCoalescing(t *testing.T) {
 
 	// 5. High-frequency ActionAllow coalesces in policies-audit.json, while every
 	// ActionDeny is recorded immediately without coalescing.
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		readPayload := `{"hook_event_name":"PreToolUse","conversationId":"parent-conv-id","cwd":"` + proj + `","toolCall":{"name":"read_file","args":{"Path":"` + filepath.Join(proj, "a.go") + `"}}}`
 		if r := hook(t, d, s, int64(10+i), readPayload); r.Decision != protocol.DecisionAllow {
 			t.Fatalf("read %d = %+v, want allow", i, r)
@@ -849,7 +849,7 @@ func TestServePreToolHookRejectsInvalidURIAndDecoyAliasesAndFlushesOnClose(t *te
 	}
 
 	// High-frequency allow coalesced hits MUST flush summary on removeHookToken!
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		readPayload := `{"hook_event_name":"PreToolUse","cwd":"` + proj + `","toolCall":{"name":"read_file","args":{"Path":"` + filepath.Join(proj, "main.go") + `"}}}`
 		if r := hook(t, d, s, int64(10+i), readPayload); r.Decision != protocol.DecisionAllow {
 			t.Fatalf("read %d = %+v, want allow", i, r)
@@ -931,7 +931,7 @@ func TestAgyPreToolViewCodeItemSendCommandInputAndUnknownCoalescerBounds(t *test
 		d, _ := policyDaemon(t, "agy",
 			policy.Rule{ID: "allow-read", Enabled: true, Action: policy.ActionAllow, Agents: []string{"agy"}, Tool: "Read"},
 		)
-		for i := 0; i < 40; i++ {
+		for i := range 40 {
 			client, server := net.Pipe()
 			done := make(chan struct{})
 			go func() {

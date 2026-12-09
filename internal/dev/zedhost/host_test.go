@@ -154,7 +154,7 @@ func TestCompiledCodeIsOutOfTheGuestsReach(t *testing.T) {
 		if _, err := h.hostDir(badID); err == nil {
 			t.Errorf("hostDir accepted invalid ID %q", badID)
 		}
-		if _, err := h.Load(context.Background(), zed.Extension{Manifest: zed.Manifest{ID: badID}}); err == nil {
+		if _, err := h.Load(context.Background(), zed.Extension{ID: badID}); err == nil {
 			t.Errorf("Load accepted invalid ID %q", badID)
 		}
 	}
@@ -719,12 +719,10 @@ func TestWasmEpochInterruptionAndResourceLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 		ext := zed.Extension{
-			Dir: dir,
-			Manifest: zed.Manifest{
-				ID:      id,
-				Name:    id,
-				Version: "1.0.0",
-			},
+			Dir:     dir,
+			ID:      id,
+			Name:    id,
+			Version: "1.0.0",
 		}
 		ext.Lib.Version = "0.7.0"
 		return ext
@@ -1305,13 +1303,11 @@ func TestRunIsolatedPreemptsBlockedWASIPoll(t *testing.T) {
 			t.Fatal(err)
 		}
 		ext := zed.Extension{
-			Dir: dir,
-			Manifest: zed.Manifest{
-				ID:             id,
-				Name:           id,
-				Version:        "1.0.0",
-				ContextServers: map[string]struct{}{"srv": {}},
-			},
+			Dir:            dir,
+			ID:             id,
+			Name:           id,
+			Version:        "1.0.0",
+			ContextServers: map[string]struct{}{"srv": {}},
 		}
 		ext.Lib.Version = "0.7.0"
 		return ext
@@ -1637,13 +1633,11 @@ func TestRunIsolatedKillsGrandchildProcessesOnCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext := zed.Extension{
-		Dir: extDir,
-		Manifest: zed.Manifest{
-			ID:             "orphan-grandchild",
-			Name:           "orphan-grandchild",
-			Version:        "1.0.0",
-			ContextServers: map[string]struct{}{"srv": {}},
-		},
+		Dir:            extDir,
+		ID:             "orphan-grandchild",
+		Name:           "orphan-grandchild",
+		Version:        "1.0.0",
+		ContextServers: map[string]struct{}{"srv": {}},
 	}
 	ext.Lib.Version = "0.7.0"
 

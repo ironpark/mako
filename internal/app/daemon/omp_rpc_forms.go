@@ -516,7 +516,7 @@ func (b *ompFormBuilder) controlLabel(n *html.Node) (string, error) {
 	var refs []string
 	var seen map[string]struct{}
 	var labelBytes int
-	for _, id := range strings.Fields(ompAttr(n, "aria-labelledby")) {
+	for id := range strings.FieldsSeq(ompAttr(n, "aria-labelledby")) {
 		if seen == nil {
 			seen = make(map[string]struct{})
 		}

@@ -838,7 +838,7 @@ func encodeMetaPromptArgs(argDefs []metaspec.Arg, args []string) string {
 	}
 
 	parts := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
+	for i := range args {
 		if restArg != nil && !waitingBeforeRest() {
 			rem := args[i:]
 			if restArg.Type.IsMulti() {

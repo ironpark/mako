@@ -208,8 +208,8 @@ func (j *ompJournal) readBranch(f *os.File, a agent.Logs, leaf string, span Span
 		branch = append(branch, e)
 	}
 	var buf []byte
-	for i := len(branch) - 1; i >= 0; i-- {
-		e := branch[i]
+	for _, e := range slices.Backward(branch) {
+
 		if cap(buf) < int(e.size) {
 			buf = make([]byte, e.size)
 		}

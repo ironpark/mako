@@ -866,16 +866,14 @@ func TestProbeCacheCanceledContextNotCachedAndConcurrencySafe(t *testing.T) {
 	// Parallel callers reading cached results & mutating Metadata must be race-free.
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			r := cache.ProbeDriver(t.Context(), agy.New(), agent.ProbeMCPURLKey, agent.ProbeRequest{Program: bin})
 			if r.Metadata["key"] != "serverUrl" {
 				t.Errorf("metadata key = %q, want serverUrl", r.Metadata["key"])
 			}
 			r.Metadata["key"] = "mutated-by-caller"
 			_ = cache.ProbeDriver(t.Context(), agy.New(), agent.ProbePreToolHooks, agent.ProbeRequest{Program: bin})
-		}()
+		})
 	}
 	wg.Wait()
 	if check := cache.ProbeDriver(t.Context(), agy.New(), agent.ProbeMCPURLKey, agent.ProbeRequest{Program: bin}); check.Metadata["key"] != "serverUrl" {

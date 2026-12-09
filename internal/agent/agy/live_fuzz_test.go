@@ -100,7 +100,7 @@ func FuzzExtractLivePromptEchoAndReply(f *testing.F) {
 			got := live.ExtractLive(screen, "")
 			noPrompt(how, got)
 			var gotWords []string
-			for _, w := range strings.Fields(got) {
+			for w := range strings.FieldsSeq(got) {
 				switch w {
 				case ">", "-", "●", "✓", "✗":
 					continue

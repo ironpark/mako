@@ -15,7 +15,7 @@ import (
 func TestACPCatalogNoWriteAfterCloseAndWait(t *testing.T) {
 	d, _ := newACPTestDaemon(t, nil)
 	launch := agentspec.Launch{
-		Launch:   agent.Launch{Command: []string{"fake-acp"}},
+		Command:  []string{"fake-acp"},
 		Protocol: agentspec.ProtocolACP,
 		ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
 	}
@@ -32,9 +32,7 @@ func TestACPCatalogNoWriteAfterCloseAndWait(t *testing.T) {
 
 	for i := range 8 {
 		name := fmt.Sprintf("agent-%d", i)
-		recorders.Add(1)
-		go func() {
-			defer recorders.Done()
+		recorders.Go(func() {
 			ticker := time.NewTicker(time.Millisecond)
 			defer ticker.Stop()
 			for {
@@ -45,7 +43,7 @@ func TestACPCatalogNoWriteAfterCloseAndWait(t *testing.T) {
 				case <-ticker.C:
 				}
 			}
-		}()
+		})
 	}
 
 	waitForWithin(t, 5*time.Second, "acp catalog file written before closeAndWait", func() bool {
@@ -69,7 +67,7 @@ func TestACPCatalogNoWriteAfterCloseAndWait(t *testing.T) {
 func TestACPCatalogRestartedDaemonClosesOnCleanup(t *testing.T) {
 	d, _ := newACPTestDaemon(t, nil)
 	launch := agentspec.Launch{
-		Launch:   agent.Launch{Command: []string{"fake-acp"}},
+		Command:  []string{"fake-acp"},
 		Protocol: agentspec.ProtocolACP,
 		ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
 	}

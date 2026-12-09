@@ -133,9 +133,7 @@ func TestPlatformV16TransferTrackerProgressAndConcurrency(t *testing.T) {
 	// 3. Concurrent stress under -race: final state must always be ProgressNone.
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			tr := &transfer{tracker: m.transfers}
 			tr.total.Store(100)
 			end := m.transfers.begin(tr)
@@ -143,7 +141,7 @@ func TestPlatformV16TransferTrackerProgressAndConcurrency(t *testing.T) {
 				tr.addDone(10)
 			}
 			end()
-		}()
+		})
 	}
 	wg.Wait()
 	mu.Lock()

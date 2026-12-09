@@ -92,9 +92,7 @@ type acpCheckpointCommandInput struct {
 
 func (b *acpBridge) checkpointControlsLocked() acpCheckpointControls[acpCheckpointOption, acpCheckpointCommand] {
 	c := acpCheckpointControls[acpCheckpointOption, acpCheckpointCommand]{
-		acpCheckpointSelections: acpCheckpointSelections{
-			CurrentMode: b.currentMode, UserMode: b.userMode, LastUsageModel: b.lastUsageModel, LastUsageEffort: b.lastUsageEffort, LastUsageMode: b.lastUsageMode,
-		},
+		CurrentMode: b.currentMode, UserMode: b.userMode, LastUsageModel: b.lastUsageModel, LastUsageEffort: b.lastUsageEffort, LastUsageMode: b.lastUsageMode,
 	}
 	if b.protoVersion == "v1" && b.legacyModes != nil {
 		c.Modes = &acp1.SessionModeState{CurrentModeID: acp1.SessionModeID(b.currentMode)}

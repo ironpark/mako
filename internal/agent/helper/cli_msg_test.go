@@ -31,7 +31,7 @@ func TestRunAgentMsg_WaitReconnectPreservesAfterID(t *testing.T) {
 	var reqs []agentcli.Request
 
 	go func() {
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			conn, err := ln.Accept()
 			if err != nil {
 				return

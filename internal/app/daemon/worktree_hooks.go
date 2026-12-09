@@ -536,8 +536,7 @@ func safeWorktreeSetupError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "Worktree setup timed out"
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return fmt.Sprintf("Worktree setup exited with status %d", exitErr.ExitCode())
 	}
 	return "Worktree setup failed"

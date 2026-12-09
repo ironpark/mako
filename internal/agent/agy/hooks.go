@@ -578,8 +578,8 @@ func classifyFirstRecord(path string) agent.ConversationRole {
 	if !ok || len(buf) == 0 {
 		return agent.ConversationUnknown
 	}
-	if nl := bytes.IndexByte(buf, '\n'); nl >= 0 {
-		return classifyCompleteRecord(buf[:nl])
+	if before, _, ok := bytes.Cut(buf, []byte{'\n'}); ok {
+		return classifyCompleteRecord(before)
 	}
 	if len(buf) < maxClassifyRead {
 		return classifyCompleteRecord(buf)

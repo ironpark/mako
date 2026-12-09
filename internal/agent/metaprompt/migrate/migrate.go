@@ -480,8 +480,8 @@ func canonicalPath(p string) (string, error) {
 			if resolved, rerr := filepath.EvalSymlinks(cur); rerr == nil {
 				parts := make([]string, 0, len(tail)+1)
 				parts = append(parts, resolved)
-				for i := len(tail) - 1; i >= 0; i-- {
-					parts = append(parts, tail[i])
+				for _, t := range slices.Backward(tail) {
+					parts = append(parts, t)
 				}
 				return filepath.Clean(filepath.Join(parts...)), nil
 			} else if !errors.Is(rerr, os.ErrNotExist) {
@@ -515,8 +515,7 @@ func scanLegacyPlugins(pluginsDir string) ([]Item, error) {
 				continue
 			}
 			// Non-directory entries (e.g. README.md in pluginsDir) yield ENOTDIR.
-			var pathErr *os.PathError
-			if errors.As(err, &pathErr) {
+			if _, ok := errors.AsType[*os.PathError](err); ok {
 				if info, statErr := os.Stat(filepath.Join(pluginsDir, dirName)); statErr == nil && !info.IsDir() {
 					continue
 				}
@@ -907,7 +906,7 @@ func rewriteBody(body string, argNames map[string]bool) string {
 		toks := r.tokens
 		safeAllowTemplate := findSafeAllowTemplateIndices(toks, r.braces, makoShadowed)
 
-		for i := 0; i < len(toks); i++ {
+		for i := range toks {
 			t := toks[i]
 
 			// 1. mako.prompt( -> mako.ask( (only when mako is unshadowed)
@@ -1467,7 +1466,7 @@ func buildForbiddenNames(userBound map[string]bool) map[string]bool {
 // and parenthesized arrow params, function/method/setter/constructor params,
 // and catch params.
 func collectAllBoundNamesInTokens(toks []spec.JSToken, braces []spec.BraceKind, out map[string]bool) {
-	for i := 0; i < len(toks); i++ {
+	for i := range toks {
 		t := toks[i]
 
 		if t.Kind == spec.JSTokIdent && !isMemberProp(toks, i) {
@@ -2065,7 +2064,7 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 		var parenIsControl []bool
 		lastParenWasControl := false
 
-		for i := 0; i < len(toks); i++ {
+		for i := range toks {
 			t := toks[i]
 
 			if t.Kind == spec.JSTokIdent && t.Text == "globalThis" &&

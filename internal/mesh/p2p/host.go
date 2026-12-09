@@ -2468,7 +2468,7 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 		sess *ctrlSession
 		err  error
 	)
-	for try := 0; try < 3; try++ {
+	for range 3 {
 		if existing := h.getControl(target); existing != nil {
 			sess, err = existing, nil
 			break

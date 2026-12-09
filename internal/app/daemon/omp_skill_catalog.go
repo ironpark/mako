@@ -241,7 +241,7 @@ func ompSkillEnv(configured map[string]string) []string {
 	// Pass discovery paths, not agent credentials, startup hooks, or an
 	// environment supplied by the caller. Metadata never resolves secret refs.
 	var env []string
-	for _, key := range strings.Fields("HOME USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME PI_CONFIG_DIR PI_CONFIG_FILES PI_CODING_AGENT_DIR OMP_PROFILE PI_PROFILE TMPDIR TMP TEMP") {
+	for key := range strings.FieldsSeq("HOME USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME PI_CONFIG_DIR PI_CONFIG_FILES PI_CODING_AGENT_DIR OMP_PROFILE PI_PROFILE TMPDIR TMP TEMP") {
 		value, ok := configured[key]
 		if !ok {
 			value, ok = os.LookupEnv(key)

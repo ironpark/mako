@@ -498,8 +498,7 @@ func sanitizeTransportErr(endpoint string, err error) error {
 		return nil
 	}
 	safeEndpoint := RedactBaseURL(endpoint)
-	var uerr *url.Error
-	if errors.As(err, &uerr) {
+	if uerr, ok := errors.AsType[*url.Error](err); ok {
 		return fmt.Errorf("request to %s failed: %w", safeEndpoint, uerr.Err)
 	}
 	return fmt.Errorf("request to %s failed", safeEndpoint)
@@ -856,7 +855,7 @@ func indexASCIICaseFold(s, needle string, start int) int {
 	}
 	for i := start; i <= len(s)-n; i++ {
 		match := true
-		for j := 0; j < n; j++ {
+		for j := range n {
 			b := s[i+j]
 			if b >= 'A' && b <= 'Z' {
 				b += 'a' - 'A'

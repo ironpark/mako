@@ -295,8 +295,8 @@ func stripMarkdownCode(s string) string {
 		para.Reset()
 	}
 
-	lines := strings.Split(s, "\n")
-	for _, line := range lines {
+	lines := strings.SplitSeq(s, "\n")
+	for line := range lines {
 		trimmedCR := strings.TrimSuffix(line, "\r")
 		if inFence {
 			if isClosingFence(trimmedCR, fenceChar, fenceLen) {

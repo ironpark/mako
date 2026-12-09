@@ -41,7 +41,7 @@ func TestRunAgySidecar_TokenRotationRetry(t *testing.T) {
 	var seenTokens []string
 
 	go func() {
-		for attempt := 0; attempt < 3; attempt++ {
+		for attempt := range 3 {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
@@ -68,13 +68,11 @@ func TestRunAgySidecar_TokenRotationRetry(t *testing.T) {
 
 			// Attempt 2: accept fresh token, push message, read ack, then cancel context.
 			_ = json.NewEncoder(conn).Encode(agentcli.SidecarFrame{
-				SidecarPush: agentcli.SidecarPush{
-					ID:             7,
-					SessionID:      "s1",
-					ConversationID: "conv-1",
-					Title:          "hi",
-					Text:           "payload",
-				},
+				ID:             7,
+				SessionID:      "s1",
+				ConversationID: "conv-1",
+				Title:          "hi",
+				Text:           "payload",
 			})
 			var ack agentcli.SidecarAck
 			if err := json.NewDecoder(br).Decode(&ack); err == nil {

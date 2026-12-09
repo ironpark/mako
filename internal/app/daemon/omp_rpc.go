@@ -548,12 +548,12 @@ func ompRPCModels(ctx context.Context, commands omprpc.Commands) ([]*protocol.Ag
 }
 
 func ompRPCModelRows(ctx context.Context, commands omprpc.Commands, query string) ([]omprpc.ModelPickerRow, error) {
-	p := omprpc.GetModelPickerCommand{Query: &query, Limit: omprpc.Ptr(int64(4096))}
+	p := omprpc.GetModelPickerCommand{Query: &query, Limit: new(int64(4096))}
 	result, err := commands.GetModelPicker(ctx, p)
 	if err != nil || result.Total <= *p.Limit {
 		return result.Rows, err
 	}
-	p.Limit = omprpc.Ptr(result.Total)
+	p.Limit = new(result.Total)
 	result, err = commands.GetModelPicker(ctx, p)
 	if err == nil && result.Total > *p.Limit {
 		return nil, errors.New("OMP model catalog changed while reading it")

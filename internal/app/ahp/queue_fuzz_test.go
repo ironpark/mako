@@ -385,7 +385,7 @@ func FuzzQueueMirror(f *testing.F) {
 		assertQueueMirrorInvariants(t, b, m, fh, "pre-drain")
 
 		// Drain host queue and idle the chat completely.
-		for step := 0; step < 200; step++ {
+		for range 200 {
 			syncMirrorBarrier(t, b, m, cli, &barrierSeq)
 			c, _ := b.host.ChatState(m.chat)
 			items := fh.queueItems()

@@ -74,7 +74,7 @@ func TestAgyMCPLeaseLifecycleRefreshConflictAndReattachGC(t *testing.T) {
 	}
 
 	// 2. Repeated refresh for s1 is idempotent (no lease leak).
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if err := lm.replaceOnRefresh(leased, runDir, "s1", "agy", gen1, &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home1}}, []agent.Server{makoSrv, srvA}); err != nil {
 			t.Fatalf("refresh %d: %v", i, err)
 		}

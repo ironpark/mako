@@ -134,8 +134,7 @@ func closeAllInDir(ctx context.Context, runDir string, grace time.Duration) (int
 // IsMissingEndpoint reports whether err indicates a core socket/pipe does not
 // exist or is no longer accepting connections (not an auth, protocol, or timeout error).
 func IsMissingEndpoint(err error) bool {
-	var de dialError
-	if !errors.As(err, &de) {
+	if _, ok := errors.AsType[dialError](err); !ok {
 		return false
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {

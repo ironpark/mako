@@ -96,8 +96,8 @@ args:
 		t.Fatalf("Parse: %v", err)
 	}
 	h := &barrierHost{
-		fakeHost: fakeHost{gitStatus: GitStatus{Branch: "main", Clean: true}},
-		barrier:  make(chan struct{}),
+		gitStatus: GitStatus{Branch: "main", Clean: true},
+		barrier:   make(chan struct{}),
 	}
 	got, err := m.FillWith(context.Background(), map[string]any{"n": 7}, nil, h)
 	if err != nil {

@@ -109,11 +109,11 @@ func TestMDNSRunRefreshRestartsRecoversFromErrorsAndDrainsEntries(t *testing.T) 
 							defer close(entries)
 							for i := range 20 {
 								entries <- &zeroconf.ServiceEntry{
-									ServiceRecord: zeroconf.ServiceRecord{Instance: "peer"},
-									HostName:      "peer.local.",
-									Port:          4243,
-									AddrIPv4:      []net.IP{net.IPv4(192, 168, 1, byte(10+i))},
-									Text:          []string{"id=peer-1", "name=peer-1"},
+									Instance: "peer",
+									HostName: "peer.local.",
+									Port:     4243,
+									AddrIPv4: []net.IP{net.IPv4(192, 168, 1, byte(10+i))},
+									Text:     []string{"id=peer-1", "name=peer-1"},
 								}
 							}
 							select {

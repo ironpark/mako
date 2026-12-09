@@ -814,7 +814,7 @@ func TestMeshBlockTwiceReadsTheSameAfterASave(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"node_id": "n", "name": "mbp", "p2p": {"mesh": {"net_id": 42, "exclusive": true}, "Mesh": {"net_id": 43, "floodfills": ["/srv/ff.json"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		cfg, err := Load()
 		if err != nil {
 			t.Fatal(err)
@@ -838,7 +838,7 @@ func TestMeshAcrossTwoP2PBlocks(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"node_id": "n", "name": "mbp", "p2p": {"mesh": {"net_id": 42, "exclusive": true}}, "P2P": {"mesh": {"net_id": 43}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		cfg, err := Load()
 		if err != nil || cfg.P2P.Mesh.DecodeError() == nil || !cfg.P2P.Mesh.ExclusiveEffective() {
 			t.Fatalf("load %d: %+v, %v", i, cfg.P2P.Mesh, err)

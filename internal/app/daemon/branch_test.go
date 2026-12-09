@@ -502,7 +502,7 @@ func TestBranchSessionFromTurnResumeIsolation(t *testing.T) {
 			res, err := d.branchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
 				SourceSessionId:        src.ID(),
 				ExpectedConversationId: srcUUID,
-				SegmentUserTurn:        proto.Uint32(tc.turn),
+				SegmentUserTurn:        new(tc.turn),
 				PromptSha256:           protocol.PromptSHA256(tc.prompt),
 			})
 			if err != nil {
@@ -1113,7 +1113,7 @@ func TestBranchSessionFromTurnLargeTranscriptAndRawPromptOver32KiB(t *testing.T)
 		t.Fatal(err)
 	}
 	bigAssistant := strings.Repeat("A", 1100*1024)
-	for turn := 0; turn < 16; turn++ {
+	for turn := range 16 {
 		userText := fmt.Sprintf("large-log turn %d prompt", turn)
 		if turn == 10 {
 			userText = largePrompt

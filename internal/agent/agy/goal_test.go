@@ -239,7 +239,7 @@ func TestParseGoalEventEdgeCases(t *testing.T) {
 func FuzzParseGoalEvent(f *testing.F) {
 	for _, name := range []string{"lifecycle_complete_1.5.25.jsonl", "lifecycle_cancel_1.5.25.jsonl", "adversarial_synthetic.jsonl"} {
 		if raw, err := os.ReadFile(filepath.Join("testdata", "goal", name)); err == nil {
-			for _, line := range strings.Split(string(raw), "\n") {
+			for line := range strings.SplitSeq(string(raw), "\n") {
 				if line != "" {
 					f.Add([]byte(line))
 				}

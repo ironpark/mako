@@ -305,18 +305,16 @@ func (pg *metaPromptPage) draftOf(mp *spec.MetaPrompt, scope spec.Scope, project
 		mode = spec.ModePrompt
 	}
 	d := metaPromptDraft{
-		ID:         pg.id(),
-		File:       mp.Name,
-		Scope:      scope,
-		ProjectDir: projectDir,
-		metaPromptFields: metaPromptFields{
-			Name:        mp.Name,
-			Description: mp.Description,
-			Agents:      strings.Join(mp.Agents, ", "),
-			Tags:        strings.Join(mp.Tags, ", "),
-			Mode:        mode,
-			Body:        mp.Body,
-		},
+		ID:          pg.id(),
+		File:        mp.Name,
+		Scope:       scope,
+		ProjectDir:  projectDir,
+		Name:        mp.Name,
+		Description: mp.Description,
+		Agents:      strings.Join(mp.Agents, ", "),
+		Tags:        strings.Join(mp.Tags, ", "),
+		Mode:        mode,
+		Body:        mp.Body,
 	}
 	if scope == spec.ScopeUser && spec.BuiltinMetaPrompt(mp.Name) != nil {
 		d.From = mp.Name
@@ -460,10 +458,8 @@ func (pg *metaPromptPage) add(name string) error {
 	d := metaPromptDraft{
 		ID:    pg.id(),
 		Scope: spec.ScopeUser,
-		metaPromptFields: metaPromptFields{
-			Name: name,
-			Mode: spec.ModePrompt,
-		},
+		Name:  name,
+		Mode:  spec.ModePrompt,
 	}
 	pg.drafts.Set(append(slices.Clone(ggui.Peek(pg.drafts)), d))
 	pg.open.Set(d.ID)

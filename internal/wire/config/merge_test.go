@@ -148,8 +148,7 @@ func TestMergeAgentsProfilesRenameDeleteAndServerSets(t *testing.T) {
 			"claude": {{From: "work", To: "synced-prof"}},
 		},
 	}, nil)
-	var conflictErr *ProfileRenameConflictError
-	if !errors.As(err, &conflictErr) {
+	if _, ok := errors.AsType[*ProfileRenameConflictError](err); !ok {
 		t.Fatalf("expected ProfileRenameConflictError, got %v", err)
 	}
 }

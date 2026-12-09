@@ -2,6 +2,7 @@ package resume
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -534,12 +535,7 @@ func validateArgv(argv []string) bool {
 	if strings.TrimSpace(argv[0]) == "" || strings.ContainsAny(argv[0], "\t\r\n\x00") {
 		return false
 	}
-	for _, arg := range argv {
-		if hasControlChars(arg) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(argv, hasControlChars)
 }
 
 func hasControlChars(s string) bool {

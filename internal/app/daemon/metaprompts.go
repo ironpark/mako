@@ -51,8 +51,7 @@ func (e *untrustedMetaPromptError) Error() string {
 }
 
 func untrustedForError(err error) *protocol.TrustedFile {
-	var ue *untrustedMetaPromptError
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*untrustedMetaPromptError](err); ok {
 		return ue.file
 	}
 	return nil

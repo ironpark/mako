@@ -28,7 +28,7 @@ type Hint struct {
 	// Source records where this hint came from ("osc7577" or "foreground").
 	Source string `json:"source,omitempty"`
 	// UpdatedAt records when the hint was last reported or captured.
-	UpdatedAt time.Time `json:"updated_at,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Clone returns a deep copy of h, or nil when h is nil.

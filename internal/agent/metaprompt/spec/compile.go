@@ -200,8 +200,8 @@ func (c *compiler) declareBinding(name, kind, what string) error {
 // local reports whether name is locally defined (shadowing args/builtins or
 // declared by a script, {@const}, {#each}, {#snippet}, or globalThis assignment).
 func (c *compiler) local(name string) bool {
-	for i := len(c.scopes) - 1; i >= 0; i-- {
-		if b, ok := c.scopes[i].bindings[name]; ok {
+	for _, v := range slices.Backward(c.scopes) {
+		if b, ok := v.bindings[name]; ok {
 			return b.kind != "arg" && b.kind != "builtin"
 		}
 	}

@@ -223,8 +223,7 @@ func main() {
 	}
 
 	if err := run(args, *daemonAddr, !*noAutostart, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), *setupSync, *waitExit, devices); err != nil {
-		var exitErr *exitCodeError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exitCodeError](err); ok {
 			if exitErr.msg != "" {
 				fmt.Fprintln(os.Stderr, "mako:", protocol.Printable(exitErr.msg))
 			}

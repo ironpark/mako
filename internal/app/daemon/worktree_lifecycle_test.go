@@ -653,9 +653,7 @@ printf '%s\n' "$@" > '`+argsFile+`'; trap 'exit 0' TERM INT; while true; do slee
 
 	var wg sync.WaitGroup
 	listErrCh := make(chan error, 1)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 5 {
 			if _, err := c.Sessions(ctx); err != nil {
 				listErrCh <- err
@@ -664,7 +662,7 @@ printf '%s\n' "$@" > '`+argsFile+`'; trap 'exit 0' TERM INT; while true; do slee
 			time.Sleep(10 * time.Millisecond)
 		}
 		listErrCh <- nil
-	}()
+	})
 
 	resumed, err := d.resumeSession(ctx, "s-mcp-resume")
 	if err != nil {
