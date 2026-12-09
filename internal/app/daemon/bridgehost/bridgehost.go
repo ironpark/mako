@@ -12,14 +12,20 @@ package bridgehost
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -36,8 +42,46 @@ type RuntimeConfig struct {
 	RunDir string
 	// RunDirErr is why RunDir is unavailable, if it is.
 	RunDirErr error
+	// ConfigDir is the daemon's configuration folder ("" when unavailable).
+	ConfigDir string
+	// ConfigDirErr is why ConfigDir is unavailable, if it is.
+	ConfigDirErr error
+	// StageRoot is the daemon's attachment staging folder ("" when unavailable).
+	StageRoot string
+	// StageRootErr is why StageRoot is unavailable, if it is.
+	StageRootErr error
+	// CoreBinary is the path to the mako-core helper binary ("" when disabled).
+	CoreBinary string
+	// CoreBuildHash is the daemon's build hash passed to mako-core.
+	CoreBuildHash string
+	// IsolateHome reports whether Mako's global isolated home is enabled.
+	IsolateHome bool
 	// Confinement confines the daemon's sandboxed launches.
 	Confinement launchgate.Confinement
+}
+
+// GetRunDir returns c.RunDir and c.RunDirErr.
+func (c RuntimeConfig) GetRunDir() (string, error) {
+	if c.RunDirErr != nil {
+		return "", c.RunDirErr
+	}
+	return c.RunDir, nil
+}
+
+// GetConfigDir returns c.ConfigDir and c.ConfigDirErr.
+func (c RuntimeConfig) GetConfigDir() (string, error) {
+	if c.ConfigDirErr != nil {
+		return "", c.ConfigDirErr
+	}
+	return c.ConfigDir, nil
+}
+
+// GetStageRoot returns c.StageRoot and c.StageRootErr.
+func (c RuntimeConfig) GetStageRoot() (string, error) {
+	if c.StageRootErr != nil {
+		return "", c.StageRootErr
+	}
+	return c.StageRoot, nil
 }
 
 // LifetimeOr is c.Lifetime, or fallback when the daemon has not started.
@@ -92,12 +136,36 @@ type LiveSink interface {
 	NotifyLiveChanged(sessionID string)
 	// ClearLive drops sessionID's live replies.
 	ClearLive(sessionID string)
+	// SetSuggestion records a native follow-up suggestion for sessionID.
+	SetSuggestion(sessionID, text string)
+	// ClearSuggestion removes any active follow-up suggestion for sessionID.
+	ClearSuggestion(sessionID string)
+}
+
+// ApprovalAnswer is the result of waiting for a user decision on an interactive
+// permission request.
+type ApprovalAnswer struct {
+	Decision  string
+	Option    string
+	Message   string
+	Cancelled bool
 }
 
 // ApprovalBroker is the daemon's pending tool-approval registry.
 type ApprovalBroker interface {
-	// AbortApprovals fails every approval sessionID is waiting on.
+	// AbortApprovals fails every approval sessionID is waiting on with a deny decision.
 	AbortApprovals(sessionID string)
+	// CancelApprovals cancels every approval sessionID is waiting on with an empty decision.
+	CancelApprovals(sessionID string)
+	// AskApproval surfaces a permission request as a Mako approval card and waits
+	// for the user's answer, cancellation, or session exit.
+	AskApproval(
+		ctx context.Context,
+		s *session.Session,
+		tool, kind, detail string,
+		input json.RawMessage,
+		options []*protocol.ApprovalOption,
+	) ApprovalAnswer
 }
 
 // SecretBroker is the daemon's agent secret-request registry.
@@ -114,6 +182,8 @@ type ConversationBinder interface {
 	BindConversation(s *session.Session, id, path string) error
 	// RefreshActivity re-reads s's transcript activity.
 	RefreshActivity(s *session.Session)
+	// SetAutoTitle sets a session's auto-title unconditionally for run.
+	SetAutoTitle(run *sessionstore.Run, sessionID, title string)
 }
 
 // TurnLifecycleHooks are the daemon reactions to a bridge's turn and
@@ -124,6 +194,12 @@ type TurnLifecycleHooks interface {
 	// RefreshDynamicCaps recomputes s's dynamic capabilities. Must be called
 	// without holding bridge or session locks.
 	RefreshDynamicCaps(s *session.Session)
+	// CheckpointTurn captures a turn start checkpoint for s.
+	CheckpointTurn(ctx context.Context, s *session.Session, seq int64, ev agent.Event)
+	// EndTurn closes the open turn checkpoint tracker for sessionID at seq.
+	EndTurn(sessionID string, seq int64)
+	// BindExecTokens binds a session's daemon tokens to the promoted exec ref.
+	BindExecTokens(sessionID string, ref sessionstore.ExecRef)
 }
 
 // Hooks are the daemon-global side effects a bridge triggers.
@@ -157,11 +233,46 @@ func (h Hooks) ClearLive(sessionID string) {
 	}
 }
 
+// SetSuggestion invokes h.Live.SetSuggestion if h.Live is non-nil.
+func (h Hooks) SetSuggestion(sessionID, text string) {
+	if h.Live != nil {
+		h.Live.SetSuggestion(sessionID, text)
+	}
+}
+
+// ClearSuggestion invokes h.Live.ClearSuggestion if h.Live is non-nil.
+func (h Hooks) ClearSuggestion(sessionID string) {
+	if h.Live != nil {
+		h.Live.ClearSuggestion(sessionID)
+	}
+}
+
 // AbortApprovals invokes h.Approvals.AbortApprovals if h.Approvals is non-nil.
 func (h Hooks) AbortApprovals(sessionID string) {
 	if h.Approvals != nil {
 		h.Approvals.AbortApprovals(sessionID)
 	}
+}
+
+// CancelApprovals invokes h.Approvals.CancelApprovals if h.Approvals is non-nil.
+func (h Hooks) CancelApprovals(sessionID string) {
+	if h.Approvals != nil {
+		h.Approvals.CancelApprovals(sessionID)
+	}
+}
+
+// AskApproval invokes h.Approvals.AskApproval, or returns Cancelled when nil.
+func (h Hooks) AskApproval(
+	ctx context.Context,
+	s *session.Session,
+	tool, kind, detail string,
+	input json.RawMessage,
+	options []*protocol.ApprovalOption,
+) ApprovalAnswer {
+	if h.Approvals == nil {
+		return ApprovalAnswer{Cancelled: true}
+	}
+	return h.Approvals.AskApproval(ctx, s, tool, kind, detail, input, options)
 }
 
 // AbortSecretAsks invokes h.Secrets.AbortSecretAsks if h.Secrets is non-nil.
@@ -193,6 +304,13 @@ func (h Hooks) RefreshActivity(s *session.Session) {
 	}
 }
 
+// SetAutoTitle invokes h.Conversations.SetAutoTitle if h.Conversations is non-nil.
+func (h Hooks) SetAutoTitle(run *sessionstore.Run, sessionID, title string) {
+	if h.Conversations != nil {
+		h.Conversations.SetAutoTitle(run, sessionID, title)
+	}
+}
+
 // TurnDone invokes h.Turns.TurnDone if h.Turns is non-nil.
 func (h Hooks) TurnDone(s *session.Session) {
 	if h.Turns != nil {
@@ -204,6 +322,27 @@ func (h Hooks) TurnDone(s *session.Session) {
 func (h Hooks) RefreshDynamicCaps(s *session.Session) {
 	if h.Turns != nil {
 		h.Turns.RefreshDynamicCaps(s)
+	}
+}
+
+// CheckpointTurn invokes h.Turns.CheckpointTurn if h.Turns is non-nil.
+func (h Hooks) CheckpointTurn(ctx context.Context, s *session.Session, seq int64, ev agent.Event) {
+	if h.Turns != nil {
+		h.Turns.CheckpointTurn(ctx, s, seq, ev)
+	}
+}
+
+// EndTurn invokes h.Turns.EndTurn if h.Turns is non-nil.
+func (h Hooks) EndTurn(sessionID string, seq int64) {
+	if h.Turns != nil {
+		h.Turns.EndTurn(sessionID, seq)
+	}
+}
+
+// BindExecTokens invokes h.Turns.BindExecTokens if h.Turns is non-nil.
+func (h Hooks) BindExecTokens(sessionID string, ref sessionstore.ExecRef) {
+	if h.Turns != nil {
+		h.Turns.BindExecTokens(sessionID, ref)
 	}
 }
 
@@ -231,6 +370,72 @@ func NewUUID() string {
 	b[8] = (b[8] & 63) | 128
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
+
+// NewRunID generates a random 8-byte hex execution/session identifier.
+func NewRunID() string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		panic(fmt.Sprintf("mako: no entropy for run id: %v", err))
+	}
+	return hex.EncodeToString(buf[:])
+}
+
+// ExecOriginForRun returns the sessionstore.ExecOrigin recorded on run.
+func ExecOriginForRun(run *sessionstore.Run) sessionstore.ExecOrigin {
+	if run == nil {
+		return sessionstore.ExecOrigin{}
+	}
+	rp := run.Persist()
+	return sessionstore.ExecOrigin{
+		SandboxFloor: rp.Launch.Sandbox,
+		ParentID:     rp.Launch.ParentID,
+		ParentNodeID: rp.Launch.ParentNodeID,
+	}
+}
+
+// TruncateUTF8 trims s to at most maxBytes without splitting a multi-byte UTF-8 rune.
+func TruncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// TruncateUTF8Tail keeps at most maxBytes from the end of s without splitting
+// a leading multi-byte UTF-8 rune.
+func TruncateUTF8Tail(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
+// LastNonEmptyLine returns the final non-blank trimmed line of s (capped at
+// 240 UTF-8 bytes with a trailing ellipsis), or "".
+func LastNonEmptyLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for _, line := range slices.Backward(lines) {
+		if l := strings.TrimSpace(line); l != "" {
+			if len(l) > 240 {
+				return TruncateUTF8(l, 240) + "…"
+			}
+			return l
+		}
+	}
+	return ""
+}
+
+// ErrDeliveryTransient marks a pre-write delivery rejection that is transient
+// (for example, a full prompt queue) so callers can retry safely.
+var ErrDeliveryTransient = errors.New("delivery transiently rejected")
 
 // DeliveryStatus classifies the outcome of a native prompt or inter-agent
 // message delivery attempt so callers know whether PTY fallback or retry is safe.

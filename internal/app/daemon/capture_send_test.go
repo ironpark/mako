@@ -16,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -290,17 +291,13 @@ func TestHandleSendHeadlessACPSemantics(t *testing.T) {
 		d.sessions.remove("acp-1")
 	})
 
-	b := &acpBridge{
-		d:            d,
-		sessionID:    s.ID(),
-		protoVersion: "v1",
-		ctx:          context.Background(),
-		v1Queue:      make(chan acpQueuedPrompt, 8),
-		sess:         s,
-	}
-	d.acpMu.Lock()
-	d.acpBridges = map[string]*acpBridge{s.ID(): b}
-	d.acpMu.Unlock()
+	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		Session:      s,
+		SessionID:    s.ID(),
+		ProtoVersion: "v1",
+		QueueSize:    8,
+	})
+	d.setACPBridge(s.ID(), b)
 
 	send := func(req *protocol.Send) error {
 		req.SessionId = s.ID()
@@ -316,9 +313,7 @@ func TestHandleSendHeadlessACPSemantics(t *testing.T) {
 	}
 
 	cancelCount := func() uint64 {
-		b.turnMu.Lock()
-		defer b.turnMu.Unlock()
-		return b.cancelGen
+		return b.CancelGen()
 	}
 
 	// 1. Raw with non-empty text MUST fail and MUST NOT enqueue sendUserPrompt.
@@ -329,7 +324,7 @@ func TestHandleSendHeadlessACPSemantics(t *testing.T) {
 		if err := send(req); err == nil || !strings.Contains(err.Error(), "raw terminal input is not supported") {
 			t.Fatalf("raw+text send(%+v): err=%v, want raw unsupported error", req, err)
 		}
-		if len(b.v1Queue) != 0 {
+		if b.QueuedV1Prompts() != 0 {
 			t.Fatalf("raw+text send(%+v) unexpectedly called sendUserPrompt!", req)
 		}
 	}
@@ -347,13 +342,12 @@ func TestHandleSendHeadlessACPSemantics(t *testing.T) {
 		if err := send(tc.req); err != nil {
 			t.Fatalf("%s: unexpected err: %v", tc.name, err)
 		}
-		select {
-		case got := <-b.v1Queue:
-			if got.text != tc.req.Text {
-				t.Fatalf("%s: queued %q, want %q", tc.name, got.text, tc.req.Text)
-			}
-		default:
+		got, ok := b.PopQueuedV1Prompt()
+		if !ok {
 			t.Fatalf("%s: prompt was not enqueued", tc.name)
+		}
+		if got != tc.req.Text {
+			t.Fatalf("%s: queued %q, want %q", tc.name, got, tc.req.Text)
 		}
 	}
 
@@ -399,7 +393,7 @@ func TestHandleSendHeadlessACPSemantics(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 			t.Fatalf("%s: err=%v, want substring %q", tc.name, err, tc.wantSub)
 		}
-		if len(b.v1Queue) != 0 {
+		if b.QueuedV1Prompts() != 0 {
 			t.Fatalf("%s: unexpectedly enqueued prompt", tc.name)
 		}
 		if cancelCount() != before {

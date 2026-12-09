@@ -1799,10 +1799,10 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 
 		// Wait until the stdio core holds an ACP checkpoint, then detach d1.
 		waitForWithin(t, 5*time.Second, "ACP checkpoint published", func() bool {
-			return b1.checkpointReady.Load()
+			return b1.CheckpointReady()
 		})
-		origACPSessID := b1.acpSessionID.Load()
-		origPID := b1.agentPID
+		origACPSessID := b1.ACPSessionID()
+		origPID := b1.AgentPID()
 		d1.detachAllACPBridges()
 		d1.sessions.detachAll()
 		d1.waitSessionCleanup(s1)
@@ -1831,14 +1831,14 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		if !ok || b2 == nil {
 			t.Fatalf("reattached ACP session/bridge missing: sess=%v bridge=%v", ok, b2 != nil)
 		}
-		if b2.acpSessionID.Load() != origACPSessID || b2.agentPID != origPID {
+		if b2.ACPSessionID() != origACPSessID || b2.AgentPID() != origPID {
 			t.Fatalf("ACP identity changed across reattach: sess %q->%q pid %d->%d",
-				origACPSessID, b2.acpSessionID.Load(), origPID, b2.agentPID)
+				origACPSessID, b2.ACPSessionID(), origPID, b2.AgentPID())
 		}
 		if got := s2.Info().GetCaps() & session.DynamicSessionCapMask; got != wantDyn {
 			t.Fatalf("reattached ACP dynamic caps = %#x, want %#x (CapRewindFresh|CapForkTip)", got, wantDyn)
 		}
-		if !b2.canFork() {
+		if !b2.CanFork() {
 			t.Fatal("reattached ACP bridge reported canFork() == false")
 		}
 
@@ -2093,7 +2093,7 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		acpBridge1 := d1.acpBridge(acpID)
 		waitForWithin(t, 5*time.Second, "ACP CapForkTip & checkpoint", func() bool {
 			return acpSess.Info().GetCaps()&(protocol.CapACP|protocol.CapRewindFresh|protocol.CapForkTip) ==
-				(protocol.CapACP|protocol.CapRewindFresh|protocol.CapForkTip) && acpBridge1.checkpointReady.Load()
+				(protocol.CapACP|protocol.CapRewindFresh|protocol.CapForkTip) && acpBridge1.CheckpointReady()
 		})
 
 		// 2. Start core-surviving PTY Claude session with a bound conversation.

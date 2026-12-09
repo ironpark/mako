@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"bytes"

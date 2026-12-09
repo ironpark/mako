@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
-	acpgo "github.com/ironpark/acp-go"
-
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
@@ -41,7 +39,7 @@ var ErrDeliveryUncertain = agent.ErrDeliveryUncertain
 // (for example, a full prompt queue) so handleSessionAction does not wrap it
 // as a permanent CodeNotTaken refusal and AHP/front-ends can retry with the
 // same client_seq.
-var errDeliveryTransient = errors.New("delivery transiently rejected")
+var errDeliveryTransient = bridgehost.ErrDeliveryTransient
 
 type uncertainDeliveryErr struct {
 	coded *protocol.CodedError
@@ -77,38 +75,6 @@ type turnSubmitter interface {
 	SubmitUserTurn(ctx context.Context, text string) (DeliveryStatus, error)
 	InterruptTurn(ctx context.Context) (DeliveryStatus, error)
 	HeadlessLabel() string
-}
-
-func (b *acpBridge) HeadlessLabel() string { return "ACP" }
-
-func (b *acpBridge) SubmitUserTurn(ctx context.Context, text string) (DeliveryStatus, error) {
-	return b.dispatchPromptStatus(ctx, text, true)
-}
-
-func (b *acpBridge) InterruptTurn(ctx context.Context) (DeliveryStatus, error) {
-	b.cancelTurn(ctx)
-	return DeliveryAccepted, nil
-}
-
-func (b *acpBridge) DeliverAgentMessages(ctx context.Context, _ *agentPeer, _ *session.Session, batch []agentMessage) (DeliveryStatus, error) {
-	return b.dispatchPromptStatus(ctx, b.d.agentPrompt(batch), false)
-}
-
-func classifyACPPromptError(err error) DeliveryStatus {
-	if err == nil {
-		return DeliveryAccepted
-	}
-	if _, ok := errors.AsType[*acpgo.RequestError](err); ok {
-		return DeliveryUnsentError
-	}
-	if errors.Is(err, acpgo.ErrTurnInProgress) {
-		return DeliveryUnsentError
-	}
-	msg := err.Error()
-	if strings.Contains(msg, "encode params for ") || strings.Contains(msg, "encode jsonrpc message:") {
-		return DeliveryUnsentError
-	}
-	return DeliveryUncertain
 }
 
 func (b *ompRPCBridge) HeadlessLabel() string { return "OMP RPC" }
@@ -221,7 +187,7 @@ func (d *Daemon) deliverNativeAgentMessages(peer *agentPeer, batch []agentMessag
 		return b.DeliverAgentMessages(peer.ctx, peer, s, batch)
 	}
 	if b := d.acpBridge(peer.id); b != nil {
-		return b.DeliverAgentMessages(peer.ctx, peer, s, batch)
+		return b.DeliverPrompt(peer.ctx, d.agentPrompt(batch))
 	}
 	if b := d.codexBridge(peer.id); b != nil {
 		return codexTurnControl{d: d, s: s, b: b}.DeliverAgentMessages(peer.ctx, peer, s, batch)
@@ -516,7 +482,7 @@ func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 		info := s.Info()
 		saved, _ := d.savedRecord(s.ID())
 		b := d.acpBridge(s.ID())
-		hasLiveACPForkTip := b != nil && b.canFork() && info.GetState() == protocol.StateRunning
+		hasLiveACPForkTip := b != nil && b.CanFork() && info.GetState() == protocol.StateRunning
 		cb := d.codexBridge(s.ID())
 		liveThreadID := ""
 		hasLiveCodexGoal := false

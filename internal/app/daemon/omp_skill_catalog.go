@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/acp-go/acp1"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/sys/secretref"
@@ -288,9 +289,9 @@ func probeOMPSkillCommands(ctx context.Context, cwd string, argv, env []string) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = cwd, env
-	prepareACPCommand(cmd)
+	bridgehost.PrepareProcessGroup(cmd)
 	cmd.Cancel = func() error {
-		killACPProcessGroup(cmd.Process.Pid, nil, 0)
+		bridgehost.KillProcessGroup(cmd.Process.Pid, nil, 0)
 		return nil
 	}
 	stdin, err := cmd.StdinPipe()
@@ -352,10 +353,10 @@ func readOMPMetadata(ctx context.Context, cwd string, argv, env []string, limit 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = cwd, env
-	prepareACPCommand(cmd)
+	bridgehost.PrepareProcessGroup(cmd)
 	cmd.WaitDelay = 250 * time.Millisecond
 	cmd.Cancel = func() error {
-		killACPProcessGroup(cmd.Process.Pid, nil, 0)
+		bridgehost.KillProcessGroup(cmd.Process.Pid, nil, 0)
 		return nil
 	}
 	stdout, err := cmd.StdoutPipe()

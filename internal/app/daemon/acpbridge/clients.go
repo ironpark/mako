@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"bufio"
@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
@@ -22,48 +23,42 @@ import (
 	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Shared permission handling (policy + YOLO + interactive approval card) -----
 
-type acpPermOption struct {
-	id   string
-	name string
-	kind string // "allow_once", "allow_always", "reject_once", "reject_always"
-}
-
-func (b *acpBridge) resolvePermission(
+// ResolvePermission evaluates policy, YOLO mode, and interactive approval for
+// an ACP permission request and returns the selected option ID or cancelled.
+func (b *Bridge) ResolvePermission(
 	ctx context.Context,
 	toolName, acpKind, title string,
 	rawInput []byte,
 	locations []string,
-	options []acpPermOption,
+	options []acpproto.PermOption,
 ) (selectedID string, cancelled bool) {
-	protoOpts := make([]acpproto.PermOption, len(options))
-	for i, o := range options {
-		protoOpts[i] = acpproto.PermOption{ID: o.id, Name: o.name, Kind: o.kind}
-	}
 	dec := b.resolvePermissionProto(ctx, acpproto.PermissionRequest{
 		ToolName:  toolName,
 		ACPKind:   acpKind,
 		Title:     title,
 		RawInput:  rawInput,
 		Locations: locations,
-		Options:   protoOpts,
+		Options:   options,
 	})
 	return dec.SelectedID, dec.Cancelled
 }
 
-func (b *acpBridge) handlePermissionRequest(ctx context.Context, req acpproto.PermissionRequest) acpproto.PermissionDecision {
+func (b *Bridge) handlePermissionRequest(ctx context.Context, req acpproto.PermissionRequest) acpproto.PermissionDecision {
 	req.ToolName, req.ACPKind, req.Title, req.RawInput, req.Locations = b.mergeToolCallForPermission(
 		req.ToolCallID, req.ToolName, req.ACPKind, req.Title, req.RawInput, req.Locations,
 	)
 	return b.resolvePermissionProto(ctx, req)
 }
 
-func (b *acpBridge) resolvePermissionProto(ctx context.Context, req acpproto.PermissionRequest) acpproto.PermissionDecision {
+func (b *Bridge) resolvePermissionProto(ctx context.Context, req acpproto.PermissionRequest) acpproto.PermissionDecision {
 	toolName, acpKind, title := req.ToolName, req.ACPKind, req.Title
 	rawInput, locations, options := req.RawInput, req.Locations, req.Options
 
@@ -106,7 +101,7 @@ func (b *acpBridge) resolvePermissionProto(ctx context.Context, req acpproto.Per
 		dec, perr = policy.Evaluate(cfgDir, b.project, call)
 	}
 	if perr != nil {
-		b.d.log.Warn("acp permission: policy rules unreadable", "session", b.sessionID, "err", perr)
+		b.runtime().Logger().Warn("acp permission: policy rules unreadable", "session", b.sessionID, "err", perr)
 	}
 	isMutating := kind == protocol.ToolWrite || kind == protocol.ToolEdit || kind == protocol.ToolShell
 	if dec.Matched {
@@ -125,7 +120,7 @@ func (b *acpBridge) resolvePermissionProto(ctx context.Context, req acpproto.Per
 			}
 			return acpproto.PermissionDecision{Cancelled: true}
 		}
-		if dec.Action == policy.ActionAllow && !shellUnsafe && !(isMutating && b.isReadOnlyMode()) {
+		if dec.Action == policy.ActionAllow && !shellUnsafe && !(isMutating && b.IsReadOnlyMode()) {
 			if id := acpproto.PickOptionByKind(options, acpproto.PermKindAllowOnce, acpproto.PermKindAllowAlways); id != "" {
 				return acpproto.PermissionDecision{SelectedID: id}
 			}
@@ -135,7 +130,7 @@ func (b *acpBridge) resolvePermissionProto(ctx context.Context, req acpproto.Per
 	// 2. Honor session YOLO permission only when no policy rule matched, rules
 	// were readable, shell fields are unambiguous/valid, and the session is not
 	// in a read-only/plan mode for mutating or shell operations.
-	if perr == nil && !dec.Matched && !shellUnsafe && b.launch.Permission == agentspec.PermissionYOLO && !(isMutating && b.isReadOnlyMode()) {
+	if perr == nil && !dec.Matched && !shellUnsafe && b.launch.Permission == agentspec.PermissionYOLO && !(isMutating && b.IsReadOnlyMode()) {
 		if id := acpproto.PickOptionByKind(options, acpproto.PermKindAllowOnce, acpproto.PermKindAllowAlways); id != "" {
 			return acpproto.PermissionDecision{SelectedID: id}
 		}
@@ -168,7 +163,7 @@ func (b *acpBridge) resolvePermissionProto(ctx context.Context, req acpproto.Per
 		}
 	}
 	shownInput := buildACPApprovalInput(kind, detail, shellPerm, fields, canon, rawInput)
-	ans := b.d.approvals.askACP(ctx, s, displayTool, kind, detail, shownInput, protoOpts)
+	ans := b.hooks().AskApproval(ctx, s, displayTool, kind, detail, shownInput, protoOpts)
 	if ans.Cancelled {
 		return acpproto.PermissionDecision{Cancelled: true}
 	}
@@ -179,7 +174,7 @@ func (b *acpBridge) resolvePermissionProto(ctx context.Context, req acpproto.Per
 			}
 			return
 		}
-		b.recordPermGrantWithFields(kind, fields, canon)
+		b.RecordPermGrantWithFields(kind, fields, canon)
 	}
 	if ans.Option != "" {
 		for _, opt := range options {
@@ -213,7 +208,7 @@ func (b *acpBridge) resolvePermissionProto(ctx context.Context, req acpproto.Per
 // ACP v1 & v2 Client callbacks (normalized through internal/agent/acp/proto) -
 
 type acpV1Client struct {
-	bridge *acpBridge
+	bridge *Bridge
 }
 
 func (c *acpV1Client) SessionUpdate(ctx context.Context, params *acp1.SessionNotification) error {
@@ -221,7 +216,7 @@ func (c *acpV1Client) SessionUpdate(ctx context.Context, params *acp1.SessionNot
 	if !ok {
 		return nil
 	}
-	return c.bridge.handleSessionUpdate(ctx, upd)
+	return c.bridge.HandleSessionUpdate(ctx, upd)
 }
 
 func (c *acpV1Client) RequestPermission(ctx context.Context, params *acp1.RequestPermissionRequest) (*acp1.RequestPermissionResponse, error) {
@@ -229,7 +224,7 @@ func (c *acpV1Client) RequestPermission(ctx context.Context, params *acp1.Reques
 }
 
 type acpV2Client struct {
-	bridge *acpBridge
+	bridge *Bridge
 }
 
 func (c *acpV2Client) SessionUpdate(ctx context.Context, params *acp2.UpdateSessionNotification) error {
@@ -237,7 +232,7 @@ func (c *acpV2Client) SessionUpdate(ctx context.Context, params *acp2.UpdateSess
 	if !ok {
 		return nil
 	}
-	return c.bridge.handleSessionUpdate(ctx, upd)
+	return c.bridge.HandleSessionUpdate(ctx, upd)
 }
 
 func (c *acpV2Client) RequestPermission(ctx context.Context, params *acp2.RequestPermissionRequest) (*acp2.RequestPermissionResponse, error) {
@@ -246,7 +241,7 @@ func (c *acpV2Client) RequestPermission(ctx context.Context, params *acp2.Reques
 
 // handleSessionUpdate applies a version-neutral ACP update normalized from
 // either ACP v1 or ACP v2.
-func (b *acpBridge) handleSessionUpdate(_ context.Context, upd acpproto.SessionUpdate) error {
+func (b *Bridge) HandleSessionUpdate(_ context.Context, upd acpproto.SessionUpdate) error {
 	if !b.ownsUpdate(upd.SessionID) {
 		return nil
 	}
@@ -290,18 +285,18 @@ func (b *acpBridge) handleSessionUpdate(_ context.Context, upd acpproto.SessionU
 	case acpproto.AvailableCommandsUpdate:
 		b.applyCommands(u.Commands)
 	case acpproto.CurrentModeUpdate:
-		b.cfgMu.Lock()
+		b.mu.Lock()
 		b.currentMode = u.ModeID
 		if b.modeOpt.configID != "" {
 			b.modeOpt.current = u.ModeID
 		}
-		b.cfgMu.Unlock()
+		b.mu.Unlock()
 		b.syncSessionControls()
 	case acpproto.ConfigOptionsUpdate:
 		b.applyConfigOptions(u.Options)
 	case acpproto.SessionInfoUpdate:
 		if u.Title != "" {
-			b.d.setSessionAutoTitleForRun(b.run, b.sessionID, u.Title)
+			b.hooks().SetAutoTitle(b.run, b.sessionID, u.Title)
 		}
 	case acpproto.UsageUpdate:
 		b.recordContextUsage(u.Used, u.Size, u.CostUSD)
@@ -321,9 +316,9 @@ func (b *acpBridge) handleSessionUpdate(_ context.Context, upd acpproto.SessionU
 	case acpproto.PromptSuggestionsUpdate:
 		if !b.replaying.Load() {
 			if u.HasSuggestions {
-				b.d.live.setSuggestion(b.sessionID, u.First)
+				b.hooks().SetSuggestion(b.sessionID, u.First)
 			} else {
-				b.d.live.clearSuggestion(b.sessionID)
+				b.hooks().ClearSuggestion(b.sessionID)
 			}
 		}
 	case acpproto.SubagentUpdate:
@@ -338,7 +333,7 @@ func (b *acpBridge) handleSessionUpdate(_ context.Context, upd acpproto.SessionU
 // mergeToolCallForPermission merges patch-style RequestPermission ToolCallUpdate
 // fields onto any previously tracked b.tools[toolCallID] state so policy
 // evaluation and interactive approval cards always see the complete tool call.
-func (b *acpBridge) mergeToolCallForPermission(
+func (b *Bridge) mergeToolCallForPermission(
 	toolCallID, name, acpKind, title string,
 	rawInput []byte,
 	locations []string,
@@ -346,8 +341,11 @@ func (b *acpBridge) mergeToolCallForPermission(
 	if toolCallID == "" {
 		return name, acpKind, title, rawInput, locations
 	}
-	b.stateMu.Lock()
-	defer b.stateMu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.tools == nil {
+		b.tools = map[string]*acpToolState{}
+	}
 	st := b.tools[toolCallID]
 	if st == nil {
 		st = &acpToolState{id: toolCallID}
@@ -386,7 +384,7 @@ func (b *acpBridge) mergeToolCallForPermission(
 	return mName, mKind, mTitle, mRawInput, mLocs
 }
 
-func (b *acpBridge) pruneV2TermsLocked() {
+func (b *Bridge) pruneV2TermsLocked() {
 	const maxV2Terms = 64
 	for len(b.v2TermOrder) > maxV2Terms {
 		evict := b.v2TermOrder[0]
@@ -396,9 +394,15 @@ func (b *acpBridge) pruneV2TermsLocked() {
 	}
 }
 
-func (b *acpBridge) handleTerminalUpdate(u acpproto.TerminalUpdate) {
-	b.stateMu.Lock()
-	defer b.stateMu.Unlock()
+func (b *Bridge) handleTerminalUpdate(u acpproto.TerminalUpdate) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.v2Terms == nil {
+		b.v2Terms = map[string]*strings.Builder{}
+	}
+	if b.v2TermCodes == nil {
+		b.v2TermCodes = map[string]*int32{}
+	}
 	tid := u.TerminalID
 	if u.HasOutput {
 		tb := &strings.Builder{}
@@ -415,9 +419,12 @@ func (b *acpBridge) handleTerminalUpdate(u acpproto.TerminalUpdate) {
 	}
 }
 
-func (b *acpBridge) handleTerminalOutputChunk(u acpproto.TerminalOutputChunk) {
-	b.stateMu.Lock()
-	defer b.stateMu.Unlock()
+func (b *Bridge) handleTerminalOutputChunk(u acpproto.TerminalOutputChunk) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.v2Terms == nil {
+		b.v2Terms = map[string]*strings.Builder{}
+	}
 	tid := u.TerminalID
 	tb := b.v2Terms[tid]
 	if tb == nil {
@@ -431,7 +438,7 @@ func (b *acpBridge) handleTerminalOutputChunk(u acpproto.TerminalOutputChunk) {
 	}
 }
 
-func (b *acpBridge) handleStateUpdate(st acpproto.StateUpdate) {
+func (b *Bridge) handleStateUpdate(st acpproto.StateUpdate) {
 	if b.replaying.Load() {
 		return
 	}
@@ -449,7 +456,7 @@ func (b *acpBridge) handleStateUpdate(st acpproto.StateUpdate) {
 	b.flushOpenMessage()
 	b.finishLiveStep()
 	seq := b.nextSeq()
-	b.d.turns.end(b.sessionID, seq)
+	b.hooks().EndTurn(b.sessionID, seq)
 
 	if u := st.Idle.Usage; u != nil {
 		b.recordTokenUsage(u.InputTokens, u.CachedReadTokens, u.OutputTokens)
@@ -457,7 +464,7 @@ func (b *acpBridge) handleStateUpdate(st acpproto.StateUpdate) {
 	if s == nil {
 		return
 	}
-	b.d.refreshActivity(s)
+	b.hooks().RefreshActivity(s)
 	if errObj := st.Idle.Error; errObj != nil {
 		if errObj.AuthRequired {
 			s.ReportAuthError(&protocol.AuthError{
@@ -474,71 +481,21 @@ func (b *acpBridge) handleStateUpdate(st acpproto.StateUpdate) {
 	if st.Idle.Cancelled {
 		s.ReportStatus(protocol.AgentIdle, seq)
 	} else if s.ReportTurnEnd(seq) && b.box == nil {
-		go b.d.turnDoneHooks(s)
+		go b.hooks().TurnDone(s)
 	}
-}
-
-// Daemon MCP resolution & session startup for ACP ----------------------------
-
-func (d *Daemon) resolveACPMCPServers(ctx context.Context, launch *agentspec.Launch, sessionID, parent string) ([]agent.Server, func()) {
-	rctx, cancel := context.WithTimeout(ctx, resolveTimeout)
-	defer cancel()
-	servers := d.resolveExternalServers(rctx, launch.ContextServers)
-	release := func() {}
-	hasAgentMCP := d.projectAgents.socket != ""
-	if hasAgentMCP {
-		var builtin agent.Server
-		builtin, release = d.projectAgents.server(d.ctx, d.hookBinary, sessionID, parent)
-		d.projectAgents.setPluginAllowFromEnv(sessionID, launch.Env)
-		if d.agentMCPEnabled(launch.ContextServers) {
-			if builtin.Command != "" {
-				servers = append(servers, builtin)
-			}
-			if d.projectAgents.cliSocket != "" {
-				launch.SetEnv("AGENT_MAKO_SOCKET", d.projectAgents.cliSocket)
-			}
-		}
-	}
-	servers = d.withSecretShims(servers, sessionID, true)
-	if agent.HasLoopbackURL(servers) {
-		agent.EnsureLocalProxyBypass(&launch.Launch)
-	}
-	return servers, release
-}
-
-// validateACPLaunchResume enforces provider-specific ACP resume requirements
-// (kept in allowlisted acp_bridge_clients.go for TestRuntimeProviderSwitchAllowlist).
-func validateACPLaunchResume(agentName string, existed, prevForceFresh bool, resumeACPID string, rewound bool) (bool, error) {
-	omp := agentName == "omp"
-	if omp && existed && !prevForceFresh && resumeACPID == "" {
-		return false, errors.New("cannot resume OMP ACP: missing saved ACP session ID")
-	}
-	return resumeACPID != "" && (omp || rewound), nil
-}
-
-// validateACPStartupModel resolves and validates the startup model to apply
-// after ACP bridge initialization (kept in allowlisted acp_bridge_clients.go).
-func validateACPStartupModel(ctx context.Context, req *protocol.OpenSession, startupModel string, existed bool, resumeACPID string, bridge *acpBridge) (string, error) {
-	if req.GetAgent() == "omp" && resumeACPID != "" {
-		return "", nil
-	}
-	if !existed && req.GetAgent() == "omp" && req.GetModel() != "" {
-		if err := bridge.requireStartupModel(ctx, startupModel); err != nil {
-			return "", err
-		}
-		return "", nil
-	}
-	return startupModel, nil
 }
 
 // One-shot ACP execution (RunAgentPrompt / mako.ask) -------------------------
 
-func (d *Daemon) runACPOneShot(
+// RunOneShot executes a single non-interactive ACP prompt in an isolated
+// temporary workspace and deletes the ephemeral ACP session when done.
+func (m *Manager) RunOneShot(
 	ctx context.Context,
 	req *protocol.RunAgentPrompt,
 	format string,
-	cl CheckedLaunch,
+	cl launchgate.CheckedLaunch,
 	runID string,
+	defaultTimeout time.Duration,
 ) (*protocol.AgentPromptResult, error) {
 	if !cl.Valid() {
 		return nil, errors.New("acp one-shot: unchecked launch")
@@ -547,14 +504,17 @@ func (d *Daemon) runACPOneShot(
 	runCtx := ctx
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(ctx, defaultOneShotTimeout)
+		runCtx, cancel = context.WithTimeout(ctx, defaultTimeout)
 		defer cancel()
 	}
 
 	if cl.Sandbox() != "" {
+		if m.sandboxer == nil {
+			return nil, errors.New("acp one-shot: sandboxer unavailable")
+		}
 		var removeTemp func()
 		var err error
-		cl, removeTemp, err = cl.MaterializeSandbox(d, runID)
+		cl, removeTemp, err = cl.MaterializeSandbox(m.sandboxer, runID)
 		if err != nil {
 			return nil, err
 		}
@@ -566,13 +526,13 @@ func (d *Daemon) runACPOneShot(
 		return nil, err
 	}
 	defer os.RemoveAll(tempDir)
-	convID := conversationUUID()
+	convID := bridgehost.NewUUID()
 	logPath := filepath.Join(tempDir, convID+acp.LogExt)
 
 	// One-shot runs with no interactive UI: policies are evaluated (allow/deny),
 	// YOLO is honored unless stripped, and any unapproved interactive prompt is
 	// rejected immediately so the call never blocks indefinitely.
-	bridge, err := d.startACPBridge(
+	bridge, err := m.Start(
 		runCtx, nil, nil, runID, cl,
 		nil, convID, logPath, "", false,
 	)
@@ -580,7 +540,7 @@ func (d *Daemon) runACPOneShot(
 		return nil, err
 	}
 	defer func() {
-		bridge.deleteEphemeralSession()
+		bridge.DeleteEphemeralSession()
 		_ = bridge.Close()
 	}()
 
@@ -590,7 +550,7 @@ func (d *Daemon) runACPOneShot(
 	defer stopTimeoutGuard()
 
 	// Apply requested startup model, effort, or mode if advertised.
-	bridge.applyStartupConfig(runCtx, bridge.launch.Model)
+	bridge.ApplyStartupConfig(runCtx, bridge.launch.Model)
 
 	promptText := req.GetPrompt()
 	if format == "json" {
@@ -603,7 +563,7 @@ func (d *Daemon) runACPOneShot(
 
 	outText, err := acpproto.RunOneShotPrompt(runCtx, bridge.agent, bridge.v1Sess, bridge.acpSessionID.Load(), promptText)
 	if err != nil {
-		return nil, d.wrapACPOneShotError(agentName, err)
+		return nil, wrapACPOneShotError(agentName, err)
 	}
 	return &protocol.AgentPromptResult{
 		Output: strings.TrimSpace(outText),
@@ -611,7 +571,7 @@ func (d *Daemon) runACPOneShot(
 	}, nil
 }
 
-func (d *Daemon) wrapACPOneShotError(agentName string, err error) error {
+func wrapACPOneShotError(agentName string, err error) error {
 	if msg, ok := acpproto.IsAuthRequiredError(err); ok {
 		return &protocol.CodedError{
 			Code:    protocol.CodeAuthError,
@@ -626,7 +586,7 @@ func (d *Daemon) wrapACPOneShotError(agentName string, err error) error {
 // ACP sessions. Mid-conversation truncation (forkTip == false, userTurnIndex > 0)
 // is explicitly rejected because ACP session/fork clones the current tip rather
 // than rewinding before an earlier user turn.
-func (d *Daemon) rewindACPSession(
+func (m *Manager) RewindSession(
 	ctx context.Context,
 	sessionID string,
 	info *protocol.SessionInfo,
@@ -641,28 +601,28 @@ func (d *Daemon) rewindACPSession(
 		}
 		return "", "", "", false, errors.New("acp conversation rewind only supports starting fresh from turn 0; use Fork conversation to clone the current tip")
 	}
-	b := d.acpBridge(sessionID)
+	b := m.Get(sessionID)
 	if b == nil {
 		return "", "", "", false, fmt.Errorf("acp fork requires a running %q session", info.GetAgent())
 	}
 	if expectedConvID == "" {
 		return "", "", "", false, errors.New("acp fork: expected_conversation_id is required")
 	}
-	if b.conversationID != "" && b.conversationID != expectedConvID {
-		return "", "", "", false, fmt.Errorf("acp fork: conversation changed (expected %q, active %q)", expectedConvID, b.conversationID)
+	if convID := b.ConversationID(); convID != "" && convID != expectedConvID {
+		return "", "", "", false, fmt.Errorf("acp fork: conversation changed (expected %q, active %q)", expectedConvID, b.ConversationID())
 	}
 	savedPath := ""
 	if saved != nil {
 		savedPath = saved.Conv.TranscriptPath
 	}
-	srcPath := cmp.Or(b.transcriptPath, savedPath)
+	srcPath := cmp.Or(b.TranscriptPath(), savedPath)
 	if srcPath == "" {
 		return "", "", "", false, errors.New("acp fork: source transcript path is missing")
 	}
 	if _, err := os.Stat(srcPath); err != nil {
 		return "", "", "", false, fmt.Errorf("acp fork: source transcript unavailable: %w", err)
 	}
-	forkedACPID, err := b.forkSession(ctx)
+	forkedACPID, err := b.ForkSession(ctx)
 	if err != nil {
 		return "", "", "", false, err
 	}
@@ -679,11 +639,11 @@ func (d *Daemon) rewindACPSession(
 	if statErr != nil {
 		return "", "", "", false, fmt.Errorf("acp fork: stat source transcript: %w", statErr)
 	}
-	makoDir, err := d.configDir()
+	makoDir, err := m.runtime().GetConfigDir()
 	if err != nil {
 		return "", "", "", false, err
 	}
-	convID := conversationUUID()
+	convID := bridgehost.NewUUID()
 	dstPath := acp.LogPath(makoDir, convID)
 	w, err := acp.OpenWriter(dstPath, convID, forkedACPID, info.GetProject(), info.GetAgent(), b.protoVersion)
 	if err != nil {

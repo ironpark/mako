@@ -572,9 +572,9 @@ func (d *Daemon) sendInitialPrompt(s *session.Session, parent, prompt string) er
 	if b := d.acpBridge(s.ID()); b != nil {
 		var perr error
 		if parent == "" {
-			perr = b.sendUserPrompt(d.ctx, prompt)
+			perr = b.SendUserPrompt(d.ctx, prompt)
 		} else {
-			perr = b.sendPrompt(d.ctx, prompt)
+			perr = b.SendPrompt(d.ctx, prompt)
 		}
 		if perr != nil {
 			d.log.Warn("initial acp prompt: not sent", "session", s.ID(), "err", perr)

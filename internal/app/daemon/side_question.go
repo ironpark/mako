@@ -338,13 +338,12 @@ func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, 
 		target := &ompSideLaunch{}
 		var model, effort string
 		if b := d.acpBridge(sessionID); b != nil {
-			if b.coreMeta.Transport != agentspec.ACPTransportStdio || len(b.launch.Command) == 0 {
+			launch := b.Launch()
+			if b.CoreMeta().Transport != agentspec.ACPTransportStdio || len(launch.Command) == 0 {
 				return "", errors.New("side questions require a local OMP ACP executable")
 			}
-			target.program = b.launch.Command[0]
-			b.cfgMu.RLock()
-			model, effort = b.modelOpt.current, b.effortOpt.current
-			b.cfgMu.RUnlock()
+			target.program = launch.Command[0]
+			model, effort = b.SelectedModelEffort()
 		} else if rp, ok := d.storeSessions().RunPersist(sessionID); ok && rp.Exec.ACP != nil && rp.Exec.ACP.Transport != agentspec.ACPTransportStdio {
 			return "", errors.New("side questions require a local OMP ACP executable")
 		}

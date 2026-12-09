@@ -67,7 +67,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	agentName := info.GetAgent()
 	configured := d.agents()
 	acpB := d.acpBridge(sessionID)
-	hasLiveACPForkTip := acpB != nil && acpB.canFork() && info.GetState() == protocol.StateRunning
+	hasLiveACPForkTip := acpB != nil && acpB.CanFork() && info.GetState() == protocol.StateRunning
 	liveThreadID := ""
 	if cb := d.codexBridge(sessionID); cb != nil {
 		liveThreadID = cb.ThreadID()

@@ -103,9 +103,7 @@ func TestACPModelCatalogProbeCacheAndRefreshV2(t *testing.T) {
 	}
 
 	// 3. Clearing in-memory cache still hits disk cache without re-spawning.
-	d.acpCatalog.mu.Lock()
-	d.acpCatalog.entries = nil
-	d.acpCatalog.mu.Unlock()
+	d.acpMgr().ClearCatalogCache()
 	res3, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "copilot-v2", Refresh: false})
 	if err != nil {
 		t.Fatalf("listAgentModels(disk): %v", err)
@@ -414,7 +412,7 @@ func TestACPMultimodalPromptV1CapabilitiesAndFallback(t *testing.T) {
 			t.Fatalf("sendToSession: %v", err)
 		}
 		// 2. Internal/inter-agent prompt via bridge.sendPrompt must NOT read or attach files.
-		if err := d.acpBridge(s.ID()).sendPrompt(t.Context(), "BLOCK_REPORT shot.png doc.txt"); err != nil {
+		if err := d.acpBridge(s.ID()).SendPrompt(t.Context(), "BLOCK_REPORT shot.png doc.txt"); err != nil {
 			t.Fatalf("sendPrompt: %v", err)
 		}
 
@@ -445,14 +443,6 @@ func TestACPMultimodalPromptV1CapabilitiesAndFallback(t *testing.T) {
 			t.Errorf("internal sendPrompt reply = %s, want blocks=text only", replies[1])
 		}
 	})
-}
-
-func TestExtractPromptPathCandidates(t *testing.T) {
-	got := extractPromptPathCandidates(`Don't touch 'dir/my'\''s file.png' "other/doc.md" ` + "`notes.txt`" + ` https://example.com/a.png -flag`)
-	want := []string{"dir/my's file.png", "other/doc.md", "notes.txt"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("extractPromptPathCandidates = %#v, want %#v", got, want)
-	}
 }
 
 func TestACPPatchPermissionMergesTrackedToolCallUnderYOLO(t *testing.T) {

@@ -29,6 +29,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/agent/usage"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -91,9 +92,8 @@ type Daemon struct {
 	sessions        *registry
 	codexOnce       sync.Once
 	codex           *codexbridge.Manager
-	acpMu           sync.Mutex
-	acpBridges      map[string]*acpBridge
-	acpCatalog      acpCatalogCache
+	acpOnce         sync.Once
+	acp             *acpbridge.Manager
 	ompRPCBridges   map[string]*ompRPCBridge // guarded by auxMu
 	goalActions     goalActionGuard
 	sideQuestions   sideQuestionGuard
@@ -451,7 +451,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.detachAllCodexBridges()
 	// Runs once the ACP bridges are detached, which record catalogs until
 	// then, and is set before Stage 3, so that every return after it waits.
-	defer d.acpCatalog.closeAndWait()
+	defer d.acpMgr().CloseCatalog()
 	defer d.detachAllACPBridges()
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -712,11 +712,9 @@ func (d *Daemon) closeShutdownSessions() (uint32, error) {
 	for _, id := range d.codexMgr().SessionIDs() {
 		ids[id] = false
 	}
-	d.acpMu.Lock()
-	for id := range d.acpBridges {
+	for _, id := range d.acpMgr().SessionIDs() {
 		ids[id] = false
 	}
-	d.acpMu.Unlock()
 	d.auxMu.Lock()
 	for id := range d.ompRPCBridges {
 		ids[id] = true

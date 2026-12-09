@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -399,12 +400,7 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 
 // acpApprovalAnswer is the result of waiting for a user decision on an ACP
 // RequestPermission prompt.
-type acpApprovalAnswer struct {
-	Decision  string
-	Option    string
-	Message   string
-	Cancelled bool
-}
+type acpApprovalAnswer = bridgehost.ApprovalAnswer
 
 // askACP surfaces an ACP permission request as a Mako approval card and waits
 // until the user answers it, the request context is cancelled, the approval is

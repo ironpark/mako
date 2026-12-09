@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"cmp"
@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -55,7 +56,7 @@ type acpCatalogCache struct {
 	saves   sync.WaitGroup // writes of the catalog file taken and not yet done
 }
 
-func acpCatalogCacheKey(launch agentspec.Launch, isolateHome bool) string {
+func CatalogCacheKey(launch agentspec.Launch, isolateHome bool) string {
 	binKey := acpBinaryCacheKey(launch.Command)
 	if binKey == "" {
 		binKey = strings.Join(launch.Command, "\x00")
@@ -257,44 +258,45 @@ func (c *acpCatalogCache) closeAndWait() {
 
 // writeACPModelCatalog writes agentName's catalog of generation gen to the
 // daemon's folder, unless a newer one landed.
-func (d *Daemon) writeACPModelCatalog(agentName, key string, gen uint64, models []agent.ModelInfo) {
-	makoDir, err := d.configDir()
-	if err != nil || makoDir == "" || !d.acpCatalog.isLatest(agentName, gen) {
+func (m *Manager) writeModelCatalog(agentName, key string, gen uint64, models []agent.ModelInfo) {
+	rt := m.runtime()
+	makoDir, err := rt.GetConfigDir()
+	if err != nil || makoDir == "" || !m.catalog.isLatest(agentName, gen) {
 		return
 	}
 	if err := acp.SaveCatalog(makoDir, agentName, key, models); err != nil {
-		d.log.Debug("acp catalog save failed", "agent", agentName, "err", err)
+		rt.Logger().Debug("acp catalog save failed", "agent", agentName, "err", err)
 	}
 }
 
 // recordACPModelCatalog updates both the in-memory and on-disk model catalog
 // cache whenever a live base ACP session discovers model/effort options.
-func (d *Daemon) recordACPModelCatalog(agentName string, launch agentspec.Launch, models []agent.ModelInfo) {
-	if d == nil || agentName == "" || len(models) == 0 {
+func (m *Manager) RecordModelCatalog(agentName string, launch agentspec.Launch, models []agent.ModelInfo) {
+	if m == nil || agentName == "" || len(models) == 0 {
 		return
 	}
-	key := acpCatalogCacheKey(launch, d.isolateHome())
-	gen := d.acpCatalog.put(agentName, key, models)
+	key := CatalogCacheKey(launch, m.runtime().IsolateHome)
+	gen := m.catalog.put(agentName, key, models)
 	copied := cloneAgentModels(models)
-	d.acpCatalog.saveLater(func() {
-		d.writeACPModelCatalog(agentName, key, gen, copied)
+	m.catalog.saveLater(func() {
+		m.writeModelCatalog(agentName, key, gen, copied)
 	})
 }
 
 // liveACPModels returns discovered models from any running base ACP bridge for
 // agentName whose cache key matches wantKey.
-func (d *Daemon) liveACPModels(agentName, wantKey string) ([]agent.ModelInfo, bool) {
-	d.acpMu.Lock()
-	var bridges []*acpBridge
-	for _, b := range d.acpBridges {
+func (m *Manager) liveModels(agentName, wantKey string) ([]agent.ModelInfo, bool) {
+	m.mu.Lock()
+	var bridges []*Bridge
+	for _, b := range m.bridges {
 		if b != nil && b.agentName == agentName && b.profile == "" {
 			bridges = append(bridges, b)
 		}
 	}
-	d.acpMu.Unlock()
-	isolateHome := d.isolateHome()
+	m.mu.Unlock()
+	isolateHome := m.runtime().IsolateHome
 	for _, b := range bridges {
-		if wantKey != "" && acpCatalogCacheKey(b.launch, isolateHome) != wantKey {
+		if wantKey != "" && CatalogCacheKey(b.launch, isolateHome) != wantKey {
 			continue
 		}
 		if models := b.discoveredModels(); len(models) > 0 {
@@ -317,13 +319,14 @@ func (d *Daemon) liveACPModels(agentName, wantKey string) ([]agent.ModelInfo, bo
 // runs a coalesced, read-only ACP probe (preferring session/options when
 // advertised, otherwise session/new followed by session/delete/close) and
 // persists the result (including verified empty results) to memory and disk.
-func (d *Daemon) listACPModelsLocal(
+func (m *Manager) ListModelsLocal(
 	ctx context.Context,
 	name string,
 	configured map[string]agentspec.Agent,
 	refresh bool,
 ) (*protocol.AgentModels, error) {
-	isolateHome := d.isolateHome()
+	rt := m.runtime()
+	isolateHome := rt.IsolateHome
 	// A catalog is the one of the launch the configuration resolves to now,
 	// by its key: of none, when it resolves to none, and never another's
 	// (the endpoint it was moved from).
@@ -335,78 +338,75 @@ func (d *Daemon) listACPModelsLocal(
 		return &protocol.AgentModels{}, nil
 	}
 
-	cacheKey := acpCatalogCacheKey(launch, isolateHome)
+	cacheKey := CatalogCacheKey(launch, isolateHome)
 	if !refresh {
-		if models, ok := d.liveACPModels(name, cacheKey); ok {
-			d.acpCatalog.put(name, cacheKey, models)
-			return &protocol.AgentModels{Models: toProtoModels(models)}, nil
+		if models, ok := m.liveModels(name, cacheKey); ok {
+			m.catalog.put(name, cacheKey, models)
+			return &protocol.AgentModels{Models: bridgehost.ToProtoModels(models)}, nil
 		}
-		if models, ok, failed := d.acpCatalog.get(name, cacheKey); ok {
+		if models, ok, failed := m.catalog.get(name, cacheKey); ok {
 			if failed {
 				return &protocol.AgentModels{}, nil
 			}
-			return &protocol.AgentModels{Models: toProtoModels(models)}, nil
+			return &protocol.AgentModels{Models: bridgehost.ToProtoModels(models)}, nil
 		}
-		if makoDir, cerr := d.configDir(); cerr == nil && makoDir != "" {
+		if makoDir, cerr := rt.GetConfigDir(); cerr == nil && makoDir != "" {
 			if models, ok := acp.LoadCatalogWithEmptyTTL(makoDir, name, cacheKey, acpCatalogCacheTTL, acpCatalogEmptyCacheTTL); ok {
-				d.acpCatalog.put(name, cacheKey, models)
-				return &protocol.AgentModels{Models: toProtoModels(models)}, nil
+				m.catalog.put(name, cacheKey, models)
+				return &protocol.AgentModels{Models: bridgehost.ToProtoModels(models)}, nil
 			}
 		}
 		return &protocol.AgentModels{}, nil
 	}
 
 	flightKey := name + "\x00" + cacheKey
-	d.acpCatalog.mu.Lock()
-	if d.acpCatalog.flights == nil {
-		d.acpCatalog.flights = map[string]*acpCatalogFlight{}
+	m.catalog.mu.Lock()
+	if m.catalog.flights == nil {
+		m.catalog.flights = map[string]*acpCatalogFlight{}
 	}
-	if existing, ok := d.acpCatalog.flights[flightKey]; ok {
-		d.acpCatalog.mu.Unlock()
+	if existing, ok := m.catalog.flights[flightKey]; ok {
+		m.catalog.mu.Unlock()
 		select {
 		case <-existing.done:
 			if existing.err != nil {
 				return nil, existing.err
 			}
-			return &protocol.AgentModels{Models: toProtoModels(existing.models)}, nil
+			return &protocol.AgentModels{Models: bridgehost.ToProtoModels(existing.models)}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
 	flight := &acpCatalogFlight{done: make(chan struct{})}
-	d.acpCatalog.flights[flightKey] = flight
-	d.acpCatalog.mu.Unlock()
+	m.catalog.flights[flightKey] = flight
+	m.catalog.mu.Unlock()
 
 	// Decouple the shared probe from the leader's caller context so one
 	// cancelled caller does not abort the probe for coalesced followers or
 	// poison the negative cache.
-	baseCtx := d.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
+	baseCtx := rt.LifetimeOr(context.Background())
 	probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(baseCtx), acpCatalogProbeTime)
 
 	go func() {
 		defer probeCancel()
-		models, perr := d.probeACPModelCatalog(probeCtx, name, launch, configured)
+		models, perr := m.probeModelCatalog(probeCtx, name, launch, configured)
 		if perr == nil {
 			// Cache both non-empty and verified-empty successful probes.
-			gen := d.acpCatalog.put(name, cacheKey, models)
-			d.acpCatalog.save(func() {
-				d.writeACPModelCatalog(name, cacheKey, gen, models)
+			gen := m.catalog.put(name, cacheKey, models)
+			m.catalog.save(func() {
+				m.writeModelCatalog(name, cacheKey, gen, models)
 			})
 		} else if !errors.Is(perr, context.Canceled) && !errors.Is(perr, context.DeadlineExceeded) {
-			d.acpCatalog.putFailure(name, cacheKey)
+			m.catalog.putFailure(name, cacheKey)
 		}
 
 		flight.models = cloneAgentModels(models)
 		flight.err = perr
 
-		d.acpCatalog.mu.Lock()
-		if d.acpCatalog.flights[flightKey] == flight {
-			delete(d.acpCatalog.flights, flightKey)
+		m.catalog.mu.Lock()
+		if m.catalog.flights[flightKey] == flight {
+			delete(m.catalog.flights, flightKey)
 		}
-		d.acpCatalog.mu.Unlock()
+		m.catalog.mu.Unlock()
 
 		close(flight.done)
 	}()
@@ -416,7 +416,7 @@ func (d *Daemon) listACPModelsLocal(
 		if flight.err != nil {
 			return nil, flight.err
 		}
-		return &protocol.AgentModels{Models: toProtoModels(flight.models)}, nil
+		return &protocol.AgentModels{Models: bridgehost.ToProtoModels(flight.models)}, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -428,7 +428,7 @@ func (d *Daemon) listACPModelsLocal(
 // prefers session/options when advertised (falling back to session/new +
 // session/delete/close), waits for the child process to exit, and returns
 // the discovered model/effort options.
-func (d *Daemon) probeACPModelCatalog(
+func (m *Manager) probeModelCatalog(
 	probeCtx context.Context,
 	agentName string,
 	launch agentspec.Launch,
@@ -439,8 +439,10 @@ func (d *Daemon) probeACPModelCatalog(
 		return nil, err
 	}
 
-	if err := d.resolveLaunchSecretsWith(probeCtx, agentName, "", nil, configured, &launch); err != nil {
-		return nil, err
+	if m.resolveLaunchSecretsFn != nil {
+		if err := m.resolveLaunchSecretsFn(probeCtx, agentName, configured, &launch); err != nil {
+			return nil, err
+		}
 	}
 
 	tempDir, err := os.MkdirTemp("", "mako-acp-catalog-*")
@@ -449,15 +451,21 @@ func (d *Daemon) probeACPModelCatalog(
 	}
 	defer os.RemoveAll(tempDir)
 
-	sandboxHome, err := d.withSandboxHome(agentName, &launch)
-	if err != nil {
-		return nil, err
+	var sandboxHome string
+	if m.sandboxer != nil {
+		sandboxHome, err = m.sandboxer.SandboxHome(agentName, &launch)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	probeID := "acp-probe-" + conversationUUID()
+	probeID := "acp-probe-" + bridgehost.NewUUID()
 	var box *sandbox.Spec
 	if launch.Sandbox != "" {
-		spec, removeTemp, serr := d.newSandbox(probeID, agentName, launch.Sandbox, []string{tempDir}, sandboxHome, &launch.Launch)
+		if m.sandboxer == nil {
+			return nil, errors.New("acp catalog probe: sandboxer unavailable")
+		}
+		spec, removeTemp, serr := m.sandboxer.NewSandbox(probeID, agentName, launch.Sandbox, []string{tempDir}, sandboxHome, &launch.Launch)
 		if serr != nil {
 			return nil, serr
 		}
@@ -465,10 +473,7 @@ func (d *Daemon) probeACPModelCatalog(
 		box = spec
 	}
 
-	parentCtx := d.ctx
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
+	parentCtx := m.runtime().LifetimeOr(context.Background())
 	bridgeCtx, bridgeCancel := context.WithCancel(parentCtx)
 	stopGuard := context.AfterFunc(probeCtx, bridgeCancel)
 	defer func() {
@@ -476,8 +481,8 @@ func (d *Daemon) probeACPModelCatalog(
 		bridgeCancel()
 	}()
 
-	b := &acpBridge{
-		d:           d,
+	b := &Bridge{
+		mgr:         m,
 		sessionID:   probeID,
 		agentName:   agentName,
 		project:     tempDir,
@@ -495,15 +500,17 @@ func (d *Daemon) probeACPModelCatalog(
 	}
 
 	// Strictly read-only probe: never enable client fs/* or terminal/* callbacks.
-	ra, protoVer, err := b.spawnAndInitialize(bridgeCtx, verPref, false, false)
+	ra, protoVer, err := b.SpawnAndInitialize(bridgeCtx, verPref, false, false)
 	if err != nil {
 		b.killTrackedProcess()
 		return nil, err
 	}
+	b.applyMu.Lock()
 	b.agent = ra
 	b.protoVersion = protoVer
+	b.applyMu.Unlock()
 	defer func() {
-		b.deleteEphemeralSession()
+		b.DeleteEphemeralSession()
 		_ = b.Close()
 		// Wait for subprocess exit before deferred tempDir / sandbox removeTemp runs.
 		_ = ra.Wait()
@@ -530,7 +537,7 @@ func (d *Daemon) probeACPModelCatalog(
 	return b.discoveredModels(), nil
 }
 
-func (b *acpBridge) probeSessionOptions(ctx context.Context) (bool, error) {
+func (b *Bridge) probeSessionOptions(ctx context.Context) (bool, error) {
 	if b.agent.V2 != nil {
 		if b.agent.V2Init.GetCapabilities().GetSession().GetOptions() == nil {
 			return false, nil

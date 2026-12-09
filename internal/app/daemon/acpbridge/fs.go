@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"bytes"
@@ -63,11 +63,11 @@ type acpV1ClientFS struct {
 }
 
 func (c *acpV1ClientFS) ReadTextFile(ctx context.Context, params *acp1.ReadTextFileRequest) (*acp1.ReadTextFileResponse, error) {
-	return c.bridge.readTextFile(ctx, params)
+	return c.bridge.ReadTextFile(ctx, params)
 }
 
 func (c *acpV1ClientFS) WriteTextFile(ctx context.Context, params *acp1.WriteTextFileRequest) (*acp1.WriteTextFileResponse, error) {
-	return c.bridge.writeTextFile(ctx, params)
+	return c.bridge.WriteTextFile(ctx, params)
 }
 
 // acpV1ClientTerm embeds *acpV1Client and opts in to ACP v1 terminal/* callbacks.
@@ -76,7 +76,7 @@ type acpV1ClientTerm struct {
 }
 
 func (c *acpV1ClientTerm) CreateTerminal(ctx context.Context, params *acp1.CreateTerminalRequest) (*acp1.CreateTerminalResponse, error) {
-	return c.bridge.createTerminal(ctx, params)
+	return c.bridge.CreateTerminal(ctx, params)
 }
 
 func (c *acpV1ClientTerm) TerminalOutput(ctx context.Context, params *acp1.TerminalOutputRequest) (*acp1.TerminalOutputResponse, error) {
@@ -84,11 +84,11 @@ func (c *acpV1ClientTerm) TerminalOutput(ctx context.Context, params *acp1.Termi
 }
 
 func (c *acpV1ClientTerm) ReleaseTerminal(ctx context.Context, params *acp1.ReleaseTerminalRequest) (*acp1.ReleaseTerminalResponse, error) {
-	return c.bridge.releaseTerminal(ctx, params)
+	return c.bridge.ReleaseTerminal(ctx, params)
 }
 
 func (c *acpV1ClientTerm) WaitForTerminalExit(ctx context.Context, params *acp1.WaitForTerminalExitRequest) (*acp1.WaitForTerminalExitResponse, error) {
-	return c.bridge.waitForTerminalExit(ctx, params)
+	return c.bridge.WaitForTerminalExit(ctx, params)
 }
 
 func (c *acpV1ClientTerm) KillTerminal(ctx context.Context, params *acp1.KillTerminalRequest) (*acp1.KillTerminalResponse, error) {
@@ -101,15 +101,15 @@ type acpV1ClientFSTerm struct {
 }
 
 func (c *acpV1ClientFSTerm) ReadTextFile(ctx context.Context, params *acp1.ReadTextFileRequest) (*acp1.ReadTextFileResponse, error) {
-	return c.bridge.readTextFile(ctx, params)
+	return c.bridge.ReadTextFile(ctx, params)
 }
 
 func (c *acpV1ClientFSTerm) WriteTextFile(ctx context.Context, params *acp1.WriteTextFileRequest) (*acp1.WriteTextFileResponse, error) {
-	return c.bridge.writeTextFile(ctx, params)
+	return c.bridge.WriteTextFile(ctx, params)
 }
 
 func (c *acpV1ClientFSTerm) CreateTerminal(ctx context.Context, params *acp1.CreateTerminalRequest) (*acp1.CreateTerminalResponse, error) {
-	return c.bridge.createTerminal(ctx, params)
+	return c.bridge.CreateTerminal(ctx, params)
 }
 
 func (c *acpV1ClientFSTerm) TerminalOutput(ctx context.Context, params *acp1.TerminalOutputRequest) (*acp1.TerminalOutputResponse, error) {
@@ -117,11 +117,11 @@ func (c *acpV1ClientFSTerm) TerminalOutput(ctx context.Context, params *acp1.Ter
 }
 
 func (c *acpV1ClientFSTerm) ReleaseTerminal(ctx context.Context, params *acp1.ReleaseTerminalRequest) (*acp1.ReleaseTerminalResponse, error) {
-	return c.bridge.releaseTerminal(ctx, params)
+	return c.bridge.ReleaseTerminal(ctx, params)
 }
 
 func (c *acpV1ClientFSTerm) WaitForTerminalExit(ctx context.Context, params *acp1.WaitForTerminalExitRequest) (*acp1.WaitForTerminalExitResponse, error) {
-	return c.bridge.waitForTerminalExit(ctx, params)
+	return c.bridge.WaitForTerminalExit(ctx, params)
 }
 
 func (c *acpV1ClientFSTerm) KillTerminal(ctx context.Context, params *acp1.KillTerminalRequest) (*acp1.KillTerminalResponse, error) {
@@ -261,7 +261,7 @@ func discoverGitHooksPaths(roots []string) []string {
 // protected Mako/SSH/sandbox directory, and (for writes) does not target any
 // git control path, Mako policy/hooks file, or (when sandboxed) any
 // sandbox.ProtectedDirs / ProtectedFiles / ProtectedTopDirs path.
-func (b *acpBridge) confinedACPPath(rawPath string, forWrite bool) (matchedRoot, rel, absPath string, err error) {
+func (b *Bridge) confinedACPPath(rawPath string, forWrite bool) (matchedRoot, rel, absPath string, err error) {
 	if !filepath.IsAbs(rawPath) {
 		return "", "", "", fmt.Errorf("acp fs: path %q must be absolute", rawPath)
 	}
@@ -269,12 +269,12 @@ func (b *acpBridge) confinedACPPath(rawPath string, forWrite bool) (matchedRoot,
 	resolved := resolveACPPath(clean)
 
 	// Fail closed if Mako's own configuration directory cannot be resolved.
-	makoDir, err := b.d.configDir()
+	makoDir, err := b.runtime().GetConfigDir()
 	if err != nil || makoDir == "" {
 		return "", "", "", fmt.Errorf("acp fs: cannot resolve configuration directory: %w", err)
 	}
 	denied := []string{makoDir}
-	if runDir, rerr := b.d.runDir(); rerr == nil && runDir != "" {
+	if runDir, rerr := b.runtime().GetRunDir(); rerr == nil && runDir != "" {
 		denied = append(denied, runDir)
 	}
 	if sbBase, serr := homefs.SandboxBase(); serr == nil && sbBase != "" {
@@ -386,12 +386,12 @@ func isReadOnlyModeID(mode string) bool {
 	}
 }
 
-func (b *acpBridge) isReadOnlyMode() bool {
-	b.cfgMu.RLock()
+func (b *Bridge) IsReadOnlyMode() bool {
+	b.mu.RLock()
 	userMode := cmp.Or(b.userMode, b.launch.Permission)
 	optMode := b.modeOpt.current
 	curMode := b.currentMode
-	b.cfgMu.RUnlock()
+	b.mu.RUnlock()
 	return isReadOnlyModeID(userMode) || isReadOnlyModeID(optMode) || isReadOnlyModeID(curMode)
 }
 
@@ -671,17 +671,18 @@ func buildACPApprovalInput(kind, detail string, shellPerm parsedACPShell, fields
 	return nil
 }
 
-func (b *acpBridge) recordPermGrant(kind string, canon map[string]any) {
-	b.recordPermGrantWithFields(kind, canon, canon)
+// RecordPermGrant records a short-lived single-use v1 permission grant from canon.
+func (b *Bridge) RecordPermGrant(kind string, canon map[string]any) {
+	b.RecordPermGrantWithFields(kind, canon, canon)
 }
 
-func (b *acpBridge) recordPermGrantKey(grantKind, target string) {
+func (b *Bridge) recordPermGrantKey(grantKind, target string) {
 	if grantKind == "" || target == "" {
 		return
 	}
 	now := time.Now()
-	b.permGrantsMu.Lock()
-	defer b.permGrantsMu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.prunePermGrantsLocked(now)
 	if len(b.permGrants) >= maxACPPermGrants {
 		b.permGrants = b.permGrants[len(b.permGrants)-maxACPPermGrants+1:]
@@ -693,7 +694,9 @@ func (b *acpBridge) recordPermGrantKey(grantKind, target string) {
 	})
 }
 
-func (b *acpBridge) recordPermGrantWithFields(kind string, fields, canon map[string]any) {
+// RecordPermGrantWithFields records a short-lived single-use v1 permission grant
+// derived from an explicitly approved RequestPermission call.
+func (b *Bridge) RecordPermGrantWithFields(kind string, fields, canon map[string]any) {
 	if len(canon) == 0 && len(fields) == 0 {
 		return
 	}
@@ -726,10 +729,10 @@ func (b *acpBridge) recordPermGrantWithFields(kind string, fields, canon map[str
 	b.recordPermGrantKey(grantKind, target)
 }
 
-func (b *acpBridge) consumePermGrant(kind string, targets ...string) bool {
+func (b *Bridge) consumePermGrant(kind string, targets ...string) bool {
 	now := time.Now()
-	b.permGrantsMu.Lock()
-	defer b.permGrantsMu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.prunePermGrantsLocked(now)
 	for i, g := range b.permGrants {
 		if g.kind != kind {
@@ -745,7 +748,14 @@ func (b *acpBridge) consumePermGrant(kind string, targets ...string) bool {
 	return false
 }
 
-func (b *acpBridge) prunePermGrantsLocked(now time.Time) {
+// PermGrantCount returns the number of currently tracked single-use permission grants.
+func (b *Bridge) PermGrantCount() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return len(b.permGrants)
+}
+
+func (b *Bridge) prunePermGrantsLocked(now time.Time) {
 	if len(b.permGrants) == 0 {
 		return
 	}
@@ -754,7 +764,7 @@ func (b *acpBridge) prunePermGrantsLocked(now time.Time) {
 	})
 }
 
-func (b *acpBridge) promptV1Approval(ctx context.Context, toolName, kind, detail string, canon map[string]any) error {
+func (b *Bridge) promptV1Approval(ctx context.Context, toolName, kind, detail string, canon map[string]any) error {
 	s := b.session()
 	if s == nil {
 		return fmt.Errorf("acp: %s requires user approval (denied in non-interactive session)", toolName)
@@ -765,7 +775,7 @@ func (b *acpBridge) promptV1Approval(ctx context.Context, toolName, kind, detail
 		return err
 	}
 	shownInput, _ := json.Marshal(canon)
-	ans := b.d.approvals.askACP(ctx, s, toolName, kind, detail, shownInput, nil)
+	ans := b.hooks().AskApproval(ctx, s, toolName, kind, detail, shownInput, nil)
 	if ans.Cancelled {
 		return fmt.Errorf("acp: %s approval cancelled", toolName)
 	}
@@ -781,7 +791,7 @@ func (b *acpBridge) promptV1Approval(ctx context.Context, toolName, kind, detail
 // authorizeV1Tool enforces Mako permission policies, session permission mode
 // (YOLO vs interactive / read-only), and single-use RequestPermission grants
 // for ACP v1 fs/* and terminal/create callbacks.
-func (b *acpBridge) authorizeV1Tool(
+func (b *Bridge) authorizeV1Tool(
 	ctx context.Context,
 	toolName, kind, detail string,
 	canon map[string]any,
@@ -816,7 +826,7 @@ func (b *acpBridge) authorizeV1Tool(
 	}
 	if perr != nil {
 		// Fail closed when policy rules are unreadable or invalid.
-		b.d.log.Warn("acp v1: policy unreadable; denying call", "session", b.sessionID, "tool", toolName, "err", perr)
+		b.runtime().Logger().Warn("acp v1: policy unreadable; denying call", "session", b.sessionID, "tool", toolName, "err", perr)
 		return fmt.Errorf("acp: permission policy could not be evaluated: %w", perr)
 	}
 	if dec.Matched {
@@ -830,7 +840,7 @@ func (b *acpBridge) authorizeV1Tool(
 			Rule:    dec.Rule.Name,
 		})
 		if dec.Action == policy.ActionAllow {
-			if (kind == protocol.ToolWrite || kind == protocol.ToolShell) && b.isReadOnlyMode() {
+			if (kind == protocol.ToolWrite || kind == protocol.ToolShell) && b.IsReadOnlyMode() {
 				return b.promptV1Approval(ctx, toolName, kind, detail, canon)
 			}
 			return nil
@@ -842,7 +852,7 @@ func (b *acpBridge) authorizeV1Tool(
 	if !promptWhenUnmatched {
 		return nil
 	}
-	if b.launch.Permission == agentspec.PermissionYOLO && !b.isReadOnlyMode() {
+	if b.launch.Permission == agentspec.PermissionYOLO && !b.IsReadOnlyMode() {
 		_ = policy.AppendAudit(cfgDir, policy.AuditEntry{
 			Session: b.sessionID,
 			Agent:   b.agentName,
@@ -860,7 +870,7 @@ func (b *acpBridge) authorizeV1Tool(
 	return b.promptV1Approval(ctx, toolName, kind, detail, canon)
 }
 
-func (b *acpBridge) evaluateStrictFSPolicy(toolName, kind, absPath string) error {
+func (b *Bridge) evaluateStrictFSPolicy(toolName, kind, absPath string) error {
 	cfgDir, err := b.policyConfigDir()
 	if err != nil {
 		return fmt.Errorf("acp fs: cannot resolve policy config dir: %w", err)
@@ -893,13 +903,13 @@ func (b *acpBridge) evaluateStrictFSPolicy(toolName, kind, absPath string) error
 	}
 	if perr != nil {
 		// Fail closed when policy rules are unreadable or invalid.
-		b.d.log.Warn("acp fs: policy unreadable; denying call", "session", b.sessionID, "tool", toolName, "err", perr)
+		b.runtime().Logger().Warn("acp fs: policy unreadable; denying call", "session", b.sessionID, "tool", toolName, "err", perr)
 		return fmt.Errorf("acp fs: permission policy could not be evaluated: %w", perr)
 	}
 	return nil
 }
 
-func (b *acpBridge) readTextFile(ctx context.Context, params *acp1.ReadTextFileRequest) (*acp1.ReadTextFileResponse, error) {
+func (b *Bridge) ReadTextFile(ctx context.Context, params *acp1.ReadTextFileRequest) (*acp1.ReadTextFileResponse, error) {
 	if params == nil {
 		return nil, acpgo.InvalidParams("acp fs: missing read request")
 	}
@@ -999,7 +1009,7 @@ func sliceLines(text string, linePtr, limitPtr *uint32) string {
 	return strings.Join(lines, "")
 }
 
-func (b *acpBridge) writeTextFile(ctx context.Context, params *acp1.WriteTextFileRequest) (*acp1.WriteTextFileResponse, error) {
+func (b *Bridge) WriteTextFile(ctx context.Context, params *acp1.WriteTextFileRequest) (*acp1.WriteTextFileResponse, error) {
 	if params == nil {
 		return nil, acpgo.InvalidParams("acp fs: missing write request")
 	}
@@ -1040,7 +1050,7 @@ func (b *acpBridge) writeTextFile(ctx context.Context, params *acp1.WriteTextFil
 	return &acp1.WriteTextFileResponse{}, nil
 }
 
-func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTerminalRequest) (*acp1.CreateTerminalResponse, error) {
+func (b *Bridge) CreateTerminal(ctx context.Context, params *acp1.CreateTerminalRequest) (*acp1.CreateTerminalResponse, error) {
 	if params == nil || strings.TrimSpace(params.Command) == "" {
 		return nil, acpgo.InvalidParams("acp terminal: command is required")
 	}
@@ -1097,7 +1107,7 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 
 	argv := rawArgv
 	if b.box != nil {
-		wrapped, err := b.d.workspaceSandbox().Command(*b.box, argv)
+		wrapped, err := b.runtime().EffectiveConfinement().Command(*b.box, argv)
 		if err != nil {
 			return nil, fmt.Errorf("acp terminal: sandbox: %w", err)
 		}
@@ -1114,13 +1124,13 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 
 	// Atomically reserve a terminal slot before starting the subprocess so
 	// concurrent CreateTerminal requests cannot exceed maxACPTerminals.
-	b.termsMu.Lock()
+	b.mu.Lock()
 	if b.closed {
-		b.termsMu.Unlock()
+		b.mu.Unlock()
 		return nil, errors.New("acp terminal: session closed")
 	}
 	if len(b.terms) >= maxACPTerminals {
-		b.termsMu.Unlock()
+		b.mu.Unlock()
 		return nil, fmt.Errorf("acp terminal: maximum concurrent terminals (%d) reached", maxACPTerminals)
 	}
 	// A stale ID from an earlier daemon must never address a newly created process.
@@ -1129,14 +1139,14 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 		b.terms = map[acp1.TerminalID]*acpManagedTerminal{}
 	}
 	b.terms[termID] = nil // reserve slot
-	b.termsMu.Unlock()
+	b.mu.Unlock()
 
 	releaseSlot := func() {
-		b.termsMu.Lock()
+		b.mu.Lock()
 		if b.terms[termID] == nil {
 			delete(b.terms, termID)
 		}
-		b.termsMu.Unlock()
+		b.mu.Unlock()
 	}
 
 	limit := defaultACPTerminalOutSize
@@ -1167,16 +1177,16 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 		out:    outBuf,
 		exited: make(chan struct{}),
 	}
-	b.termsMu.Lock()
+	b.mu.Lock()
 	if b.closed {
 		delete(b.terms, termID)
-		b.termsMu.Unlock()
+		b.mu.Unlock()
 		killACPProcessGroup(mt.pid, nil, 0)
 		_ = cmd.Wait()
 		return nil, errors.New("acp terminal: session closed")
 	}
 	b.terms[termID] = mt
-	b.termsMu.Unlock()
+	b.mu.Unlock()
 
 	go func() {
 		err := cmd.Wait()
@@ -1311,17 +1321,17 @@ func lostACPTerminal(id acp1.TerminalID) error {
 	return acpgo.ResourceNotFound(fmt.Sprintf("unknown terminal %q (terminal lost across daemon restart)", id))
 }
 
-func (b *acpBridge) getTerminal(id acp1.TerminalID) (*acpManagedTerminal, error) {
-	b.termsMu.Lock()
+func (b *Bridge) getTerminal(id acp1.TerminalID) (*acpManagedTerminal, error) {
+	b.mu.Lock()
 	mt := b.terms[id]
-	b.termsMu.Unlock()
+	b.mu.Unlock()
 	if mt == nil {
 		return nil, lostACPTerminal(id)
 	}
 	return mt, nil
 }
 
-func (b *acpBridge) terminalOutput(_ context.Context, params *acp1.TerminalOutputRequest) (*acp1.TerminalOutputResponse, error) {
+func (b *Bridge) terminalOutput(_ context.Context, params *acp1.TerminalOutputRequest) (*acp1.TerminalOutputResponse, error) {
 	if params == nil {
 		return nil, acpgo.InvalidParams("acp terminal: missing output request")
 	}
@@ -1340,7 +1350,7 @@ func (b *acpBridge) terminalOutput(_ context.Context, params *acp1.TerminalOutpu
 	}, nil
 }
 
-func (b *acpBridge) waitForTerminalExit(ctx context.Context, params *acp1.WaitForTerminalExitRequest) (*acp1.WaitForTerminalExitResponse, error) {
+func (b *Bridge) WaitForTerminalExit(ctx context.Context, params *acp1.WaitForTerminalExitRequest) (*acp1.WaitForTerminalExitResponse, error) {
 	if params == nil {
 		return nil, acpgo.InvalidParams("acp terminal: missing wait request")
 	}
@@ -1364,7 +1374,7 @@ func (b *acpBridge) waitForTerminalExit(ctx context.Context, params *acp1.WaitFo
 	}
 }
 
-func (b *acpBridge) killTerminal(_ context.Context, params *acp1.KillTerminalRequest) (*acp1.KillTerminalResponse, error) {
+func (b *Bridge) killTerminal(_ context.Context, params *acp1.KillTerminalRequest) (*acp1.KillTerminalResponse, error) {
 	if params == nil {
 		return nil, acpgo.InvalidParams("acp terminal: missing kill request")
 	}
@@ -1381,15 +1391,15 @@ func (b *acpBridge) killTerminal(_ context.Context, params *acp1.KillTerminalReq
 	}
 }
 
-func (b *acpBridge) releaseTerminal(_ context.Context, params *acp1.ReleaseTerminalRequest) (*acp1.ReleaseTerminalResponse, error) {
+func (b *Bridge) ReleaseTerminal(_ context.Context, params *acp1.ReleaseTerminalRequest) (*acp1.ReleaseTerminalResponse, error) {
 	if params == nil {
 		return nil, acpgo.InvalidParams("acp terminal: missing release request")
 	}
-	b.termsMu.Lock()
+	b.mu.Lock()
 	mt := b.terms[params.TerminalID]
 	if mt == nil {
 		released := slices.Contains(b.releasedOrder, params.TerminalID)
-		b.termsMu.Unlock()
+		b.mu.Unlock()
 		if released {
 			return &acp1.ReleaseTerminalResponse{}, nil
 		}
@@ -1406,7 +1416,7 @@ func (b *acpBridge) releaseTerminal(_ context.Context, params *acp1.ReleaseTermi
 		delete(b.releasedTerms, evict)
 	}
 	delete(b.terms, params.TerminalID)
-	b.termsMu.Unlock()
+	b.mu.Unlock()
 	select {
 	case <-mt.exited:
 	default:
@@ -1423,25 +1433,25 @@ func (b *acpBridge) releaseTerminal(_ context.Context, params *acp1.ReleaseTermi
 		v := int32(*status.ExitCode)
 		code = &v
 	}
-	b.termsMu.Lock()
+	b.mu.Lock()
 	if slices.Contains(b.releasedOrder, params.TerminalID) {
 		b.releasedTerms[params.TerminalID] = acpTerminalSnapshot{output: out, exitCode: code}
 	}
-	b.termsMu.Unlock()
+	b.mu.Unlock()
 	return &acp1.ReleaseTerminalResponse{}, nil
 }
 
 // killActiveTerminals interrupts all running client-hosted v1 terminals without
 // releasing their IDs so a cancelled turn blocked in WaitForTerminalExit unwinds.
-func (b *acpBridge) killActiveTerminals() {
-	b.termsMu.Lock()
+func (b *Bridge) killActiveTerminals() {
+	b.mu.Lock()
 	terms := make([]*acpManagedTerminal, 0, len(b.terms))
 	for _, mt := range b.terms {
 		if mt != nil {
 			terms = append(terms, mt)
 		}
 	}
-	b.termsMu.Unlock()
+	b.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, mt := range terms {
 		select {
@@ -1457,8 +1467,8 @@ func (b *acpBridge) killActiveTerminals() {
 	wg.Wait()
 }
 
-func (b *acpBridge) closeAllTerminals() {
-	b.termsMu.Lock()
+func (b *Bridge) closeAllTerminals() {
+	b.mu.Lock()
 	terms := make([]*acpManagedTerminal, 0, len(b.terms))
 	for id, mt := range b.terms {
 		if mt != nil {
@@ -1468,7 +1478,7 @@ func (b *acpBridge) closeAllTerminals() {
 	}
 	b.releasedTerms = nil
 	b.releasedOrder = nil
-	b.termsMu.Unlock()
+	b.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, mt := range terms {
 		select {
@@ -1486,21 +1496,21 @@ func (b *acpBridge) closeAllTerminals() {
 
 // terminalSnapshot returns any captured output from a client-hosted terminal ID
 // (either live or recently released) and consumes released snapshots once read.
-func (b *acpBridge) terminalSnapshot(id acp1.TerminalID) (string, *int32) {
-	b.termsMu.Lock()
+func (b *Bridge) terminalSnapshot(id acp1.TerminalID) (string, *int32) {
+	b.mu.Lock()
 	mt := b.terms[id]
 	if mt == nil {
 		snap, ok := b.releasedTerms[id]
 		if ok {
 			delete(b.releasedTerms, id)
 		}
-		b.termsMu.Unlock()
+		b.mu.Unlock()
 		if ok {
 			return snap.output, snap.exitCode
 		}
 		return "", nil
 	}
-	b.termsMu.Unlock()
+	b.mu.Unlock()
 	out, _ := mt.out.Snapshot()
 	mt.mu.Lock()
 	status := mt.exitStatus

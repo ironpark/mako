@@ -368,7 +368,7 @@ func (d *Daemon) deliverHandoffPrompt(s *session.Session, resolved agentspec.Lau
 	}
 	id := s.ID()
 	if b := d.acpBridge(id); b != nil {
-		if st, err := b.dispatchPromptStatus(d.ctx, prompt, false); st != DeliveryAccepted && st != DeliveryUncertain {
+		if st, err := b.DeliverPrompt(d.ctx, prompt); st != DeliveryAccepted && st != DeliveryUncertain {
 			d.log.Warn("handoff prompt: acp delivery failed", "session", id, "err", err)
 		}
 		return

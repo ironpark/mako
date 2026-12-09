@@ -35,8 +35,8 @@ func TestACPV1FSReadRejectsFIFOWithoutHanging(t *testing.T) {
 	if b == nil {
 		t.Fatal("missing acp bridge")
 	}
-	_, err = b.readTextFile(t.Context(), &acp1.ReadTextFileRequest{
-		SessionID: acp1.SessionID(b.acpSessionID.Load()),
+	_, err = b.ReadTextFile(t.Context(), &acp1.ReadTextFileRequest{
+		SessionID: acp1.SessionID(b.ACPSessionID()),
 		Path:      fifoPath,
 	})
 	if err == nil || !strings.Contains(err.Error(), "not a regular file") {

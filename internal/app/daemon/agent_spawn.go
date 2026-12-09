@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -99,7 +100,7 @@ func checkSpawnFolder(ctx context.Context, launch agentspec.Launch) error {
 	return nil
 }
 
-func (d *Daemon) requireACPBridge(id string) (*acpBridge, error) {
+func (d *Daemon) requireACPBridge(id string) (*acpbridge.Bridge, error) {
 	b := d.acpBridge(id)
 	if b == nil {
 		return nil, fmt.Errorf("ACP session %q is not connected", id)
@@ -116,7 +117,7 @@ func (d *Daemon) sendSpawnPrompt(child *session.Session, prompt string) error {
 		return b.prompt(d.ctx, prompt)
 	}
 	if b := d.acpBridge(child.ID()); b != nil {
-		return b.sendPrompt(d.ctx, prompt)
+		return b.SendPrompt(d.ctx, prompt)
 	}
 	if child.IsHeadless() {
 		_, err := d.requireACPBridge(child.ID())

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net"
 	"net/url"
@@ -18,11 +17,6 @@ import (
 	"sync"
 	"time"
 
-	acpgo "github.com/ironpark/acp-go"
-	"github.com/ironpark/acp-go/acp1"
-	"github.com/ironpark/acp-go/acp2"
-	"github.com/ironpark/acp-go/router"
-
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -31,6 +25,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -937,7 +932,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		if launch.ACP != nil {
 			acp = *launch.ACP
 		}
-		acp.Transport, acp.Endpoint = acpSpecTransport(rp.Exec.ACP.Transport), rp.Exec.ACP.Endpoint
+		acp.Transport, acp.Endpoint = acpbridge.SpecTransport(rp.Exec.ACP.Transport), rp.Exec.ACP.Endpoint
 		launch.ACP, launch.Command = &acp, nil
 	}
 	launch.Sandbox = baseDef.Sandbox
@@ -958,109 +953,105 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 	if activeRun == nil {
 		activeRun = d.storeSessions().ReattachRun(id, rp, nil)
 	}
-	b := d.newACPBridge(nil, id, info.GetAgent(), info.GetProfile(), info.GetProject(), dirs, launch, box, convID, transcriptPath)
-	b.run = activeRun
-	b.runID = rp.Exec.RunID
 	m := corewire.Metadata{SessionID: id}
+	var coreMeta corewire.ACPMeta
+	var agentPID int
 	if peer != nil {
 		m = peer.meta
 		if rp.Exec.ACP != nil && (m.ACP.Endpoint != rp.Exec.ACP.Endpoint || m.ACP.Transport != rp.Exec.ACP.Transport) {
-			b.cancel()
 			return false, errors.New("core ACP endpoint differs from saved session")
 		}
 		if rp.Exec.ACP == nil && m.Mode == corewire.ModeExec {
 			expected, err := launch.ACP.EffectiveTransport()
-			if err != nil || launch.ACP == nil || acpMetaTransport(expected) != m.ACP.Transport {
-				b.cancel()
+			if err != nil || launch.ACP == nil || acpbridge.MetaTransport(expected) != m.ACP.Transport {
 				return false, errors.New("unexpected transport in starting ACP core")
 			}
 			configured, err := url.Parse(launch.ACP.Endpoint)
 			if err != nil {
-				b.cancel()
 				return false, err
 			}
-			if m.ACP.Endpoint != launch.ACP.Endpoint && advertisedACPEndpoint(m.ACP.Endpoint, m.ACP.Transport, configured) != m.ACP.Endpoint {
-				b.cancel()
+			if m.ACP.Endpoint != launch.ACP.Endpoint && acpbridge.AdvertisedEndpoint(m.ACP.Endpoint, m.ACP.Transport, configured) != m.ACP.Endpoint {
 				return false, errors.New("unexpected endpoint in starting ACP core")
 			}
 		}
-		b.coreMeta = *m.ACP
-		b.agentPID = m.AgentPID
+		coreMeta = *m.ACP
+		agentPID = m.AgentPID
 	} else {
-		b.coreMeta = *rp.Exec.ACP
+		coreMeta = *rp.Exec.ACP
 	}
-	b.protoVersion = b.coreMeta.ProtocolVersion
-	b.acpSessionID.Store(b.coreMeta.AgentSessionID)
+	acpSessIDInit := coreMeta.AgentSessionID
 	if info.GetAgent() == "omp" {
-		if savedACPID != "" && b.acpSessionID.Load() != "" && b.acpSessionID.Load() != savedACPID {
-			b.cancel()
+		if savedACPID != "" && acpSessIDInit != "" && acpSessIDInit != savedACPID {
 			return false, errors.New("core ACP session ID differs from saved OMP session")
 		}
-		b.acpSessionID.Store(cmp.Or(savedACPID, b.acpSessionID.Load()))
-		if b.acpSessionID.Load() == "" && b.coreMeta.Transport != "stdio" {
-			b.cancel()
+		acpSessIDInit = cmp.Or(savedACPID, acpSessIDInit)
+		if acpSessIDInit == "" && coreMeta.Transport != "stdio" {
 			return false, errors.New("missing saved OMP ACP session ID")
 		}
 	}
+	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		Run:            activeRun,
+		RunID:          rp.Exec.RunID,
+		SessionID:      id,
+		AgentName:      info.GetAgent(),
+		Profile:        info.GetProfile(),
+		Project:        info.GetProject(),
+		ExtraDirs:      dirs,
+		Launch:         launch,
+		Box:            box,
+		ConversationID: convID,
+		TranscriptPath: transcriptPath,
+		CoreMeta:       coreMeta,
+		AgentPID:       agentPID,
+		ProtoVersion:   coreMeta.ProtocolVersion,
+		ACPSessionID:   acpSessIDInit,
+	})
 	s, err := session.StartHeadless(session.Spec{
-		ID: id, NodeID: info.GetNodeId(), Agent: b.agentName, Profile: b.profile,
-		Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
+		ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(),
+		Project: info.GetProject(), Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach,
 		OnProcessDown: func() { d.storeSessions().EndRunExec(activeRun, sessionstore.ErrExecEnded) },
 	})
 	if err != nil {
-		b.cancel()
+		b.Cancel()
 		return false, err
 	}
 	reattachedExec, err := d.storeSessions().BeginExec(activeRun, sessionstore.ScopeBootstrap, rp.Exec.RunID, d.execOriginForRun(activeRun))
 	if err != nil {
-		b.cancel()
+		b.Cancel()
 		_ = s.Detach()
 		return false, err
 	}
-	b.procMu.Lock()
-	b.exec = reattachedExec
-	b.procMu.Unlock()
-	b.sess = s
-	s.SetConversation(b.conversationID, b.transcriptPath)
+	s.SetConversation(convID, transcriptPath)
 	s.SetName(info.GetName())
 	s.SetAutoTitle(info.GetAutoTitle())
 	s.SetTitle(info.GetTitle())
-	writer, err := acp.OpenWriter(b.transcriptPath, b.conversationID, b.acpSessionID.Load(), b.project, b.agentName, b.protoVersion)
-	if err != nil {
-		b.cancel()
+	if err := b.OpenReattachTranscript(s, reattachedExec); err != nil {
+		b.Cancel()
 		return false, err
 	}
-	b.logWriter.Store(writer)
 	success := false
 	defer func() {
 		if !success {
-			b.endCurrentExec(sessionstore.ErrExecEnded)
-			if b.transport != nil {
-				_ = b.Detach()
-			} else {
-				b.cancel()
-				_ = writer.Close()
-			}
+			b.AbortReattach()
 			_ = s.Detach()
 		}
 	}()
-	if b.coreMeta.Transport == "stdio" {
+	if b.CoreMeta().Transport == "stdio" {
 		if peer == nil {
 			return false, errors.New("stdio session missing core")
 		}
-		if err := b.restoreStdio(ctx, peer.client); err != nil {
+		if err := b.RestoreStdio(ctx, peer.client); err != nil {
 			return false, err
 		}
 	} else {
 		if peer != nil {
-			b.execCore = peer.client
-			if err := b.attachExec(ctx, peer.client); err != nil {
+			if err := b.AttachExec(ctx, peer.client); err != nil {
 				return false, err
 			}
 		}
-		if err := b.restoreEndpoint(ctx, rp.Exec.ACPInit); err != nil {
+		if err := b.RestoreEndpoint(ctx, rp.Exec.ACPInit); err != nil {
 			return false, err
 		}
 	}
@@ -1070,11 +1061,11 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		}
 		peer.client = nil
 	}
-	b.attach(s)
+	b.Attach(s)
 
 	nextExec := rp.Exec.Clone()
-	nextExec.AgentPID = b.agentPID
-	cm := b.coreMeta
+	nextExec.AgentPID = b.AgentPID()
+	cm := b.CoreMeta()
 	nextExec.ACP = &cm
 	if baseDef.Sandbox != "" {
 		if peer != nil {
@@ -1085,12 +1076,12 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 	} else {
 		nextExec.ExemptADBPorts = nil
 	}
-	if b.coreMeta.ConnectionID != "" {
-		nextExec.ACPInit, _ = b.checkpointInitRaw()
+	if cm.ConnectionID != "" {
+		nextExec.ACPInit, _ = b.CheckpointInitRaw()
 	}
 
 	liveInfo := s.Info()
-	acpSessID := b.acpSessionID.Load()
+	acpSessID := b.ACPSessionID()
 	var committedRec *sessionstore.Record
 	if rp.Phase == sessionstore.PhaseStarting {
 		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
@@ -1099,8 +1090,8 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 				Def:   baseDef,
 				Place: basePlace,
 				Conv: sessionstore.Conversation{
-					ConversationID: b.conversationID,
-					TranscriptPath: b.transcriptPath,
+					ConversationID: b.ConversationID(),
+					TranscriptPath: b.TranscriptPath(),
 					ACPSessionID:   acpSessID,
 				},
 				Provider: sessionstore.ProviderState{
@@ -1148,218 +1139,6 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		}
 	}, done)
 	success = true
-	b.watchStarted.Store(true)
-	go b.watchProcess()
-	if b.stdio != nil {
-		go b.runCheckpoints()
-	}
-	if b.protoVersion == "v1" {
-		go b.runV1TurnQueue()
-	}
+	b.StartLoops()
 	return true, nil
-}
-
-func (b *acpBridge) restoreStdio(ctx context.Context, c *core.Client) error {
-	h := c.Hello()
-	if !h.HasCheckpoint {
-		return errors.New("ACP core has no negotiated checkpoint")
-	}
-	sc, err := core.NewStdioClient(c)
-	if err != nil {
-		return err
-	}
-	b.stdio = sc
-	if err = sc.Attach(h.CheckpointSeq, true); err != nil {
-		_ = sc.Detach()
-		return err
-	}
-	var event core.StdioEvent
-	select {
-	case <-ctx.Done():
-		_ = sc.Detach()
-		return ctx.Err()
-	case event = <-sc.Events():
-	}
-	p := event.Checkpoint
-	if event.Err != nil || p == nil || p.Seq != h.CheckpointSeq || (b.acpSessionID.Load() != "" && p.AgentSessID != b.acpSessionID.Load()) || (b.protoVersion != "" && p.ProtocolVer != b.protoVersion) {
-		_ = sc.Detach()
-		return fmt.Errorf("invalid ACP checkpoint at %d: %v", h.CheckpointSeq, event.Err)
-	}
-	var ref struct{ Spilled bool }
-	if err = json.Unmarshal(p.OpenTurnState, &ref); err == nil && ref.Spilled {
-		path, err := b.spillPath()
-		if err != nil {
-			_ = sc.Detach()
-			return err
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			_ = sc.Detach()
-			return err
-		}
-		var disk corewire.ACPCheckpointPayload
-		if err = json.Unmarshal(raw, &disk); err != nil || disk.Seq < p.Seq || disk.Seq > h.HeadSeq || disk.AgentSessID != p.AgentSessID || disk.ProtocolVer != p.ProtocolVer {
-			_ = sc.Detach()
-			return errors.New("invalid ACP spill checkpoint")
-		}
-		p = &disk
-	}
-	if err = b.restoreACPCheckpoint(*p); err != nil {
-		_ = sc.Detach()
-		return err
-	}
-	if b.coreMeta.AgentSessionID == "" {
-		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID.Load(), b.protoVersion
-		if err := b.publishACPMetadata(ctx); err != nil {
-			_ = sc.Detach()
-			return err
-		}
-	}
-	var log struct {
-		TranscriptOffset int64
-		Status           string
-		PromptActive     *bool
-	}
-	if err = json.Unmarshal(p.OpenTurnState, &log); err != nil {
-		_ = sc.Detach()
-		return err
-	}
-	f, err := os.Open(b.transcriptPath)
-	if err != nil {
-		_ = sc.Detach()
-		return err
-	}
-	defer f.Close()
-	if _, err = f.Seek(log.TranscriptOffset, io.SeekStart); err != nil {
-		_ = sc.Detach()
-		return err
-	}
-	dec := json.NewDecoder(f)
-	for {
-		var rec acp.Record
-		err = dec.Decode(&rec)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			_ = sc.Detach()
-			return err
-		}
-		b.replayRecords = append(b.replayRecords, rec)
-	}
-	if log.Status == protocol.AgentWaiting {
-		log.Status = protocol.AgentWorking
-	}
-	promptActive := log.PromptActive == nil || *log.PromptActive
-	if b.protoVersion == "v1" && protocol.AtWork(log.Status) {
-		if promptActive {
-			b.restoredTurn = make(chan struct{})
-		} else {
-			// Checkpoint predated actual Prompt dispatch (or reply was already
-			// consumed); avoid stranding the v1 turn queue in restoredTurn.
-			log.Status = protocol.AgentIdle
-		}
-	}
-	if log.Status != "" {
-		b.sess.ReportStatus(log.Status, b.nextSeq())
-	}
-	if b.curStep != "" && (b.curText.Len() != 0 || b.curThought.Len() != 0) {
-		b.d.live.take(livePost{Session: b.sessionID, Step: b.curStep, Pieces: []livePiece{
-			{Kind: "text", Index: b.textIdx, Text: b.curText.String()},
-			{Kind: "thinking", Index: b.thoughtIdx, Text: lastNonEmptyLine(b.curThought.String())},
-		}})
-	}
-	// Keep the reader behind the restored state until both versioned handles
-	// are installed. No initialize or session/load goes to this child.
-	b.applyMu.Lock()
-	defer b.applyMu.Unlock()
-	b.applied = p.Seq
-	b.transport = b.stdioTransport(sc)
-	if b.protoVersion == "v1" {
-		conn := acp1.ConnectAgent(b.ctx, b.transport, b.newV1Client)
-		b.agent.V1, b.agent.Connection = conn, conn
-		b.v1Sess = conn.Session(acp1.SessionID(b.acpSessionID.Load()))
-	} else {
-		conn := acp2.ConnectAgent(b.ctx, b.transport, b.newV2Client)
-		b.agent.V2, b.agent.Connection = conn, conn
-	}
-	retainACPInitRaw(b.agent, p.InitRaw)
-	b.checkpointReady.Store(true)
-	return nil
-}
-
-func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage) error {
-	dial := func() (detachableTransport, error) {
-		if b.execCore != nil {
-			return dialACPEndpointWithClient(ctx, b.coreMeta, newACPLoopbackHTTPClient())
-		}
-		return dialACPEndpoint(ctx, b.coreMeta)
-	}
-	if b.protoVersion == "v2" && b.coreMeta.ConnectionID != "" && len(initRaw) > 0 {
-		t, err := dial()
-		if err != nil {
-			return err
-		}
-		if httpTransport, ok := t.(*acpHTTPTransport); ok {
-			// The SDK opens its SSE stream from the first initialize response.
-			// Supply the saved response locally, then use the real session
-			// resume RPC to verify the server still holds this connection.
-			httpTransport.rt.base = newACPResumeHTTP(httpTransport.rt.base, initRaw, b.coreMeta.ConnectionID, b.acpSessionID.Load())
-			if err := b.connectEndpoint(ctx, t); err == nil {
-				return nil
-			}
-			_ = t.Detach()
-			if b.agent != nil {
-				_ = b.agent.Close()
-				b.agent = nil
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-		} else {
-			_ = t.Detach()
-		}
-	}
-
-	t, err := dial()
-	if err != nil {
-		return err
-	}
-	return b.connectEndpoint(ctx, t)
-}
-
-func (b *acpBridge) connectEndpoint(ctx context.Context, t detachableTransport) error {
-	b.transport = t
-	init := &acpInitializingTransport{detachableTransport: t}
-	conn := router.NewClient()
-	if b.protoVersion == "v1" {
-		allowFS := b.launch.ACP != nil && b.launch.ACP.AllowFS
-		allowTerm := b.launch.ACP != nil && b.launch.ACP.AllowTerminal
-		conn.WithV1(b.newV1Client, b.buildV1InitRequest(allowFS, allowTerm))
-	} else {
-		conn.WithV2(b.newV2Client, b.buildV2InitRequest())
-	}
-	stop := context.AfterFunc(ctx, func() { _ = t.Detach() })
-	defer stop()
-	ra, err := conn.Connect(b.ctx, func(context.Context) (acpgo.Transport, error) { return init, nil })
-	if err != nil {
-		return err
-	}
-	b.agent = ra
-	if err = init.retainInitializeResult(ra); err != nil {
-		return err
-	}
-	if method := acpAuthMethod(b.launch.ACP); method != "" {
-		if err = b.authenticate(ctx, method); err != nil {
-			return err
-		}
-	}
-	servers := b.d.resolveExternalServers(ctx, b.launch.ContextServers)
-	if err = b.openOrResumeSession(ctx, servers, b.acpSessionID.Load(), true); err != nil {
-		return err
-	}
-	if http, ok := t.(*acpHTTPTransport); ok {
-		b.coreMeta.ConnectionID = http.ConnectionID()
-	}
-	return b.publishACPMetadata(ctx)
 }
