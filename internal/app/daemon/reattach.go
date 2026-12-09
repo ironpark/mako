@@ -474,6 +474,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	e.Info = s.Info()
 	e.Info.Command = nil
 	d.sessionMu.Lock()
+	e.Run = d.newRunLocked() // a run of this daemon's, recovered
 	if err := d.storeSessionLocked(id, e); err != nil {
 		d.sessionMu.Unlock()
 		if bridge != nil {
@@ -934,6 +935,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		e.ACPInit, _ = b.checkpointInitRaw()
 	}
 	d.sessionMu.Lock()
+	e.Run = d.newRunLocked() // a run of this daemon's, recovered
 	if err := d.storeSessionLocked(id, e); err != nil {
 		d.sessionMu.Unlock()
 		return false, err

@@ -189,7 +189,7 @@ func (h *daemonMetaPromptHost) targetAgentInfos() []*protocol.AgentInfo {
 // session's saved entry says it runs in, which is no longer what the
 // meta prompt's caller ran in.
 func (h *daemonMetaPromptHost) actsFor() error {
-	if h.sessionID != "" && h.d.sessionGenOf(h.sessionID) != h.gen {
+	if h.sessionID != "" && (!h.gen.current() || h.d.sessionGenOf(h.sessionID) != h.gen) {
 		return fmt.Errorf("session %q is no longer the run this meta prompt was started for", h.sessionID)
 	}
 	return nil

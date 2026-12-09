@@ -1375,6 +1375,11 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
+	// A meta prompt of the session's run as it is before the restart.
+	d.sessionMu.Lock()
+	d.saved = map[string]savedSession{s.ID(): {Info: s.Info(), Request: &protocol.OpenSession{}, Run: d.newRunLocked()}}
+	d.sessionMu.Unlock()
+	before := d.newMetaPromptHost(&protocol.RunMetaPrompt{SessionId: s.ID()}, s.Info().GetProject(), "", nil, "")
 
 	s.SetConversation("th-wedged", "")
 	b := newCodexBridge(t.Context(), s.ID(), client1, oldCmd, oldExited, func() { _ = os.Remove(oldSock) })
@@ -1488,6 +1493,10 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 		case <-time.After(3 * time.Second):
 			t.Fatal("subscriber did not receive respawned PTY output")
 		}
+	}
+	// The process it ran for is gone, and its run with it.
+	if before.actsFor() == nil {
+		t.Errorf("a meta prompt of the run before the restart acts for the session's run after it (PTY %d, now %d)", oldPTYPID, s.PID())
 	}
 	if d.codexBridge(s.ID()) != b {
 		t.Fatal("codexBridge was unexpectedly unregistered after restart")

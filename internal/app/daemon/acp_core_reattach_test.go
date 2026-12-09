@@ -176,8 +176,17 @@ func TestACPCoreEndpointReattach(t *testing.T) {
 			if _, err := os.Stat(deleteLog); !os.IsNotExist(err) {
 				t.Fatal("unexpected HTTP DELETE before explicit close")
 			}
-			if err := restored.Close(); err != nil {
+			// A meta prompt of the recovered run acts for it, until it is
+			// closed.
+			h := next.newMetaPromptHost(&protocol.RunMetaPrompt{SessionId: id}, project, "", nil, "")
+			if err := h.actsFor(); err != nil {
+				t.Fatalf("a meta prompt of the recovered run: %v", err)
+			}
+			if err := next.closeSession(id); err != nil {
 				t.Fatal(err)
+			}
+			if h.actsFor() == nil || !next.catalogLimitAt(id, h.gen).cacheOnly {
+				t.Error("a meta prompt of the recovered run acts for the session closed")
 			}
 			if transport == "http" || transport == "unix-http" || transport == "remote" {
 				raw, err := os.ReadFile(deleteLog)

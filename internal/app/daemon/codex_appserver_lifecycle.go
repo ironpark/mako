@@ -1566,6 +1566,11 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		// The process the secrets were given to goes.
 		d.endSessionSecrets(s.ID())
 		restartErr = s.Restart(prepareRestart)
+		// Another process runs the session, or none: the run that was is
+		// over, for all that acted for it.
+		d.sessionMu.Lock()
+		d.endRunLocked(s)
+		d.sessionMu.Unlock()
 	} else {
 		_, _, restartErr = prepareRestart(b.ctx)
 	}

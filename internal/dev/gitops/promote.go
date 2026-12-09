@@ -33,10 +33,11 @@ type PromoteOptions struct {
 
 // A PromotionMark is what a promotion journals of what it is to make,
 // before it makes it: its repository, worktree, branch and snapshot refs,
-// and how to know them for its own, should it be rolled back after a
-// crash, from what reuses their names since: Token, which it writes into
-// the worktree's administrative folder (promotionTokenFile) once it makes
-// it, and Base, the commit its branch starts at.
+// and how to know them for its own, should it be rolled back, from what
+// reuses their names since: Token, which it writes into the worktree's
+// administrative folder (promotionTokenFile) once it makes it, and the
+// message of its branch's first reflog entry, which creates it
+// (promotionReflog), at Base.
 type PromotionMark struct {
 	Repo, WorktreePath, Branch, SnapshotPrefix string
 	Base, Token                                string
@@ -45,6 +46,11 @@ type PromotionMark struct {
 // promotionTokenFile, in a worktree's administrative folder, is the token
 // of the promotion that made the worktree (PromotionMark.Token).
 const promotionTokenFile = "mako-promotion"
+
+// promotionReflog is the message of the reflog entry by which the
+// promotion of token creates its branch: a branch deleted and made again
+// since, of whatever commit, has a reflog of its own, without it.
+func promotionReflog(token string) string { return "mako promotion " + token }
 
 // PreparedPromotion is the worktree and snapshot state created by
 // PreparePromotion before the daemon persists the re-rooted session and cleans
@@ -472,19 +478,23 @@ func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromoti
 		return PreparedPromotion{}, fmt.Errorf("pin index snapshot: %w", err)
 	}
 
-	rollback := func(rbPath, rbBranch string) {
-		rollbackWorktreeLocked(ctx, repo, rbPath, rbBranch)
-		_ = cleanupPromotionRefsLocked(ctx, repo, snapPrefix)
-	}
+	// What it made is taken back as a rollback after a crash would, of
+	// what is still its own (rollbackPromotionLocked); its caller retries
+	// it (RollbackPromotion) until it succeeds.
+	rollback := func() { _ = rollbackPromotionLocked(ctx, mark, true) }
 
-	if _, err := run(ctx, repo, nil, "worktree", "add", "-b", branch, "--", wtPath, headSHA); err != nil {
-		// Pass wtPath and branch so any partially created branch or worktree is
-		// cleaned up even when git worktree add fails partway through.
-		rollback(wtPath, branch)
+	// The branch is created, at HEAD, as this promotion's, by its first
+	// reflog entry (promotionReflog), and only if no branch of its name is.
+	if _, err := run(ctx, repo, nil, "update-ref", "--create-reflog", "-m", promotionReflog(mark.Token), "refs/heads/"+branch, headSHA, ""); err != nil {
+		rollback()
+		return PreparedPromotion{}, fmt.Errorf("create branch %s: %w", branch, err)
+	}
+	if _, err := run(ctx, repo, nil, "worktree", "add", "--", wtPath, branch); err != nil {
+		rollback()
 		return PreparedPromotion{}, err
 	}
 	if err := markPromotionWorktree(ctx, wtPath, mark.Token); err != nil {
-		rollback(wtPath, branch)
+		rollback()
 		return PreparedPromotion{}, fmt.Errorf("mark promotion worktree: %w", err)
 	}
 
@@ -493,11 +503,11 @@ func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromoti
 	if hasChanges {
 		movedFiles = countTreeDiffFiles(ctx, repo, headTree, workTree, indexTree)
 		if _, err := gitOut(ctx, wtPath, nil, "read-tree", "-u", "--reset", workTree); err != nil {
-			rollback(wtPath, branch)
+			rollback()
 			return PreparedPromotion{}, fmt.Errorf("transfer working tree to worktree: %w", err)
 		}
 		if _, err := gitOut(ctx, wtPath, nil, "read-tree", indexTree); err != nil {
-			rollback(wtPath, branch)
+			rollback()
 			return PreparedPromotion{}, fmt.Errorf("transfer staged index to worktree: %w", err)
 		}
 		// Refresh index stat cache; exit code 1 is expected when unstaged
@@ -506,16 +516,16 @@ func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromoti
 
 		wtGitDir, err := worktreeGitDir(ctx, wtPath)
 		if err != nil {
-			rollback(wtPath, branch)
+			rollback()
 			return PreparedPromotion{}, fmt.Errorf("verify transferred worktree: %w", err)
 		}
 		gotTree, err := captureWorkTreeSHA(ctx, wtPath, wtGitDir)
 		if err != nil {
-			rollback(wtPath, branch)
+			rollback()
 			return PreparedPromotion{}, fmt.Errorf("verify transferred worktree: %w", err)
 		}
 		if gotTree != workTree {
-			rollback(wtPath, branch)
+			rollback()
 			return PreparedPromotion{}, fmt.Errorf("promotion transfer verification failed: tree %s != %s", short(gotTree), short(workTree))
 		}
 	}
@@ -523,7 +533,7 @@ func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromoti
 	// Run bootstrapPaths AFTER transfer so the user's dirty/untracked files
 	// win over shared_paths/copy_paths collisions automatically.
 	if err := bootstrapPaths(repo, wtPath, cfg); err != nil {
-		rollback(wtPath, branch)
+		rollback()
 		return PreparedPromotion{}, err
 	}
 
@@ -544,13 +554,13 @@ func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromoti
 	if relSubdir != "." && relSubdir != "" {
 		wtRoot, err := os.OpenRoot(wtPath)
 		if err != nil {
-			rollback(wtPath, branch)
+			rollback()
 			return PreparedPromotion{}, err
 		}
 		mkErr := wtRoot.MkdirAll(relSubdir, 0o755)
 		_ = wtRoot.Close()
 		if mkErr != nil {
-			rollback(wtPath, branch)
+			rollback()
 			return PreparedPromotion{}, fmt.Errorf("create subdirectory %s in worktree: %w", relSubdir, mkErr)
 		}
 		newProject = filepath.Join(wtPath, relSubdir)
@@ -558,7 +568,7 @@ func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromoti
 
 	pending, skipped, err := runOrDeferSetup(ctx, repo, wtPath, branch, fromBase, cfg, opts.Trusted, opts.SetupAsync)
 	if err != nil {
-		rollback(wtPath, branch)
+		rollback()
 		return PreparedPromotion{}, err
 	}
 
@@ -933,14 +943,40 @@ func branchCheckedOut(ctx context.Context, repo, branch string) bool {
 	return false
 }
 
-// RollbackPromotionWorktree removes what the promotion of m made, as far as
-// it is still the promotion's: its worktree, if marked with m's token, its
-// branch, if still at m's base and checked out in no worktree left (its
-// own removed), and its snapshot refs. A worktree, or branch, its names
-// reused since (by the user, by a later promotion) is left as it is, as is
-// all but the refs of a mark with no token, which names no identity to
-// know its own by. Returns an error if cleanup could not complete durably.
-func RollbackPromotionWorktree(ctx context.Context, m PromotionMark) error {
+// promotionBranch reports whether branch m.Branch is the one the promotion
+// of m created: its reflog begins with the promotion's creation of it.
+func promotionBranch(ctx context.Context, m PromotionMark) bool {
+	if m.Token == "" || m.Branch == "" {
+		return false
+	}
+	out, err := gitOut(ctx, m.Repo, nil, "reflog", "show", "--format=%gs", "refs/heads/"+m.Branch)
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
+	return strings.TrimSpace(lines[len(lines)-1]) == promotionReflog(m.Token)
+}
+
+// RollbackPromotion takes back what the promotion of m made, right after
+// it made it, as the promotion fails (rollbackPromotionLocked with force):
+// its worktree, with the changes it moved there from the main checkout,
+// which still has them. It returns an error while anything of the
+// promotion's own is left that a retry would remove.
+func RollbackPromotion(ctx context.Context, m PromotionMark) error {
+	return withRepoLock(ctx, m, true)
+}
+
+// RecoverPromotion takes back, as a boot recovers it after a crash, what is
+// still certainly the promotion of m's own, and nothing that may be the
+// user's work (rollbackPromotionLocked without force): its worktree only if
+// it has no changes, which git refuses to remove otherwise; its branch
+// not at all. It returns an error while the promotion's own worktree is
+// left, which a boot retries.
+func RecoverPromotion(ctx context.Context, m PromotionMark) error {
+	return withRepoLock(ctx, m, false)
+}
+
+func withRepoLock(ctx context.Context, m PromotionMark, force bool) error {
 	if m.Repo == "" {
 		return nil
 	}
@@ -951,27 +987,41 @@ func RollbackPromotionWorktree(ctx context.Context, m PromotionMark) error {
 		return err
 	}
 	defer unlock()
+	return rollbackPromotionLocked(rctx, m, force)
+}
+
+// rollbackPromotionLocked removes what of the promotion of m is its own,
+// as far as it can know it, and leaves all else as it is:
+//
+//   - its worktree, if it has the promotion's token, with "git worktree
+//     remove": forced (force), its changes with it, as a promotion takes
+//     back the worktree it just made; else as git removes a worktree
+//     without changes, untracked files or a lock, and only such;
+//   - its branch, only with force, and only if it is still the one the
+//     promotion created (promotionBranch), at its base, checked out
+//     nowhere, deleted only if it is still at its base as it is deleted
+//     (git update-ref -d with the old value): one it was never, or no
+//     longer, the promotion's own, or that has commits since, is the user's;
+//   - its snapshot refs.
+//
+// A mark without a token has its refs removed, and nothing else, which it
+// cannot know for its own. It returns an error while the promotion's
+// worktree is left, or its refs could not be removed.
+func rollbackPromotionLocked(ctx context.Context, m PromotionMark, force bool) error {
 	var firstErr error
-	wtLeft := false
-	if m.WorktreePath != "" {
-		if _, statErr := os.Stat(m.WorktreePath); statErr == nil {
-			if promotionMarked(rctx, m.WorktreePath, m.Token) {
-				if _, err := run(rctx, m.Repo, nil, "worktree", "remove", "--force", "--", m.WorktreePath); err != nil && firstErr == nil {
-					firstErr = err
-				}
-			} else {
-				wtLeft = true
-			}
+	if m.WorktreePath != "" && promotionMarked(ctx, m.WorktreePath, m.Token) {
+		args := []string{"worktree", "remove"}
+		if force {
+			args = append(args, "--force")
+		}
+		if _, err := run(ctx, m.Repo, nil, append(args, "--", m.WorktreePath)...); err != nil {
+			firstErr = fmt.Errorf("remove promotion worktree %s: %w", m.WorktreePath, err)
 		}
 	}
-	if m.Branch != "" && m.Token != "" && m.Base != "" && !wtLeft && !branchCheckedOut(rctx, m.Repo, m.Branch) {
-		if tip, err := gitOut(rctx, m.Repo, nil, "rev-parse", "--verify", "--quiet", "refs/heads/"+m.Branch); err == nil && strings.TrimSpace(string(tip)) == m.Base {
-			if _, err := run(rctx, m.Repo, nil, "branch", "-D", "--", m.Branch); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
+	if force && firstErr == nil && m.Base != "" && promotionBranch(ctx, m) && !branchCheckedOut(ctx, m.Repo, m.Branch) {
+		_, _ = run(ctx, m.Repo, nil, "update-ref", "-d", "refs/heads/"+m.Branch, m.Base)
 	}
-	if err := cleanupPromotionRefsLocked(rctx, m.Repo, m.SnapshotPrefix); err != nil && firstErr == nil {
+	if err := cleanupPromotionRefsLocked(ctx, m.Repo, m.SnapshotPrefix); err != nil && firstErr == nil {
 		firstErr = err
 	}
 	return firstErr

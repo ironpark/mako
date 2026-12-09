@@ -468,8 +468,8 @@ func (d *Daemon) setSessionAutoTitleLocked(id, title string) bool {
 
 // setAgentAutoTitle is setSessionAutoTitle of a title b's agent gave its
 // session. Given as the session's start is under way, the title is the
-// start's alone, as what it saves is (startFields): its live session's,
-// kept for its commit to save (acpBridge.startTitle), and gone with a
+// start's alone: its live session's, kept for its commit to save over the
+// one saved (acpBridge.startTitle, commitStartLocked), and gone with a
 // start that fails, which leaves the session as it was, titled as it was.
 func (d *Daemon) setAgentAutoTitle(b *acpBridge, title string) {
 	title = strings.TrimSpace(title)

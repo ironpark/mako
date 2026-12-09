@@ -54,8 +54,8 @@ type homeMigrateStore struct {
 
 // RunningCount counts the sessions of agent running, and those of it a
 // start is under way of: a start resumes its conversation from where it
-// read it, in the home it read it in, and saves where it is
-// (startFields), so its home is not to move under it.
+// read it, in the home it read it in, and saves where it is (its own
+// field, publishStartLocked), so its home is not to move under it.
 func (s *homeMigrateStore) RunningCount(agent string) int {
 	n := 0
 	for _, info := range s.d.sessions.list() {

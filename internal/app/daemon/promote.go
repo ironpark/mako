@@ -305,7 +305,6 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	markStoppedAfterFailure := func() {
 		d.sessionMu.Lock()
 		if cur, ok := d.saved[sessionID]; ok {
-			cur.PendingPromotion = nil
 			if cur.Info != nil {
 				cur.Info = proto.CloneOf(cur.Info)
 				cur.Info.State = protocol.StateStopped
@@ -331,6 +330,23 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		trusted = d.repoTrust.Trusted
 	}
 	var releasePromo func()
+	// mark is what the promotion is to make, journaled before it makes any
+	// of it, and abandon, the one way out of every exit that fails, takes
+	// it back: rolled back, the promotion's record goes with it; not, the
+	// record stays, in memory and on disk, for a boot to retry it.
+	var mark *gitops.PromotionMark
+	abandon := func() {
+		if mark == nil {
+			return
+		}
+		if err := gitops.RollbackPromotion(ctx, *mark); err != nil {
+			d.log.Warn("promote to worktree: rollback failed; keeping its record for boot to retry",
+				"session", sessionID, "worktree", mark.WorktreePath, "err", err)
+			d.keepPendingPromotion(sessionID, *mark)
+			return
+		}
+		d.clearPendingPromotion(sessionID, mark.Token)
+	}
 	prep, err := gitops.PreparePromotion(wtCtx, gitops.PromoteOptions{
 		SessionID:  sessionID,
 		Project:    oldProject,
@@ -351,7 +367,11 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 			}
 			cur.PendingPromotion = pendingPromotionOf(m, "preparing")
 			d.saved[sessionID] = cur
-			return d.saveSessionsLocked()
+			if err := d.saveSessionsLocked(); err != nil {
+				return err
+			}
+			mark = &m
+			return nil
 		},
 	})
 	wtCancel()
@@ -361,23 +381,11 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	if err != nil {
 		if hasLive {
 			markStoppedAfterFailure()
-		} else {
-			d.clearPendingPromotion(sessionID)
 		}
+		abandon()
 		return nil, fmt.Errorf("promote to worktree: %w", err)
 	}
 	warnings = append(warnings, prep.Warnings...)
-	// abandon undoes what the promotion made, and then its record, which
-	// names it for a boot to roll back, once it has: a record left of what
-	// is gone would have a boot remove what reuses its names.
-	abandon := func() {
-		if err := gitops.RollbackPromotionWorktree(ctx, prep.Mark); err != nil {
-			d.log.Warn("promote to worktree: rollback failed; keeping its record for boot to retry",
-				"session", sessionID, "worktree", prep.Made.Path, "err", err)
-			return
-		}
-		d.clearPendingPromotion(sessionID)
-	}
 
 	wtProto := &protocol.Worktree{
 		Repo:         prep.Made.Repo,
@@ -488,54 +496,27 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		return nil, errors.New("promote to worktree: session changed concurrently during promotion")
 	}
 	// What the promotion moves, as it was, to give back should its restart
-	// fail: only that, onto the entry as it is then.
+	// fail: only that, onto the entry as it is then; of its record, the
+	// one it journaled as it began ("preparing"), which abandon clears once
+	// it rolled the promotion back.
 	unmoved := promotionFieldsOf(prevSaved)
-	unmoved.pending = nil
 	parentID := prevSaved.ParentID
 	parentNodeID := prevSaved.ParentNodeID
-	promotedSaved := prevSaved
-	if promotedSaved.Info == nil {
-		promotedSaved.Info = proto.CloneOf(info)
-	} else {
-		promotedSaved.Info = proto.CloneOf(promotedSaved.Info)
+	if prevSaved.Info == nil {
+		prevSaved.Info = proto.CloneOf(info)
 	}
-	promotedSaved.Info.Project = prep.NewProject
-	promotedSaved.Info.Worktree = proto.CloneOf(wtProto)
-	promotedSaved.Info.Command = nil
-	promotedSaved.Info.State = protocol.StateStopped
+	move := promotionMove{
+		project: prep.NewProject, worktree: wtProto, request: nextReq, segments: nextSegments,
+		mark: prep.Mark, native: continuity == protocol.PromoteModeNative,
+		conversationID: fromConvID, transcriptPath: fromTranscriptPath, handoff: deliverPrompt,
+	}
 	if fromAgent == "omp" {
-		promotedSaved.Info.Headless = isACP || ompRPC
+		move.headless = new(isACP || ompRPC)
 	}
 	if ompRPC {
-		promotedSaved.Info.AgentProtocol = agentspec.ProtocolOMPRPC
+		move.agentProtocol = agentspec.ProtocolOMPRPC
 	}
-	promotedSaved.Info.Status = ""
-	promotedSaved.Info.Approval = nil
-	promotedSaved.Info.Dialog = nil
-	promotedSaved.Info.AuthError = nil
-	promotedSaved.Request = proto.CloneOf(nextReq)
-	promotedSaved.Segments = nextSegments
-	promotedSaved.ExemptADBPorts = nil
-	promotedSaved.PendingPromotion = pendingPromotionOf(prep.Mark, "persisted")
-	switch continuity {
-	case protocol.PromoteModeNative:
-		promotedSaved.Info.ConversationId = fromConvID
-		promotedSaved.TranscriptPath = fromTranscriptPath
-		promotedSaved.ForceFresh = false
-	default:
-		// Cwd-keyed/ACP/fresh drivers start a fresh native conversation in the
-		// worktree; ForceFresh suppresses legacy transcript.Recover on next start.
-		promotedSaved.Info.ConversationId = ""
-		promotedSaved.TranscriptPath = ""
-		promotedSaved.ACPSessionID = ""
-		promotedSaved.OMPTranscriptExpected = false
-		promotedSaved.ForceFresh = true
-	}
-	// Persist PendingHandoff BEFORE restart for BOTH live and stopped sessions
-	// so delivery survives crashes and is cleared only after delivery succeeds.
-	if deliverPrompt != "" {
-		promotedSaved.PendingHandoff = deliverPrompt
-	}
+	promotedSaved := move.onto(prevSaved)
 	if d.saved == nil {
 		d.saved = map[string]savedSession{}
 	}
@@ -544,7 +525,7 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		d.unpromoteLocked(sessionID, unmoved, hadPrev)
 		d.sessionMu.Unlock()
 		d.invalidatePriorSegments(sessionID)
-		_ = gitops.RollbackPromotionWorktree(ctx, prep.Mark)
+		abandon()
 		d.pokeStatus()
 		return nil, fmt.Errorf("promote to worktree: save session: %w", err)
 	}
@@ -578,7 +559,7 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 				d.pokeStatus()
 				return nil, fmt.Errorf("promote to worktree: restart %s (%v); rollback save failed: %w", fromAgent, startErr, rbErr)
 			}
-			_ = gitops.RollbackPromotionWorktree(ctx, prep.Mark)
+			abandon()
 			d.worktreeHooks.forgetStatus(prep.Made.Path)
 			d.heads.invalidate(oldProject, prep.Made.Repo, prep.NewProject, prep.Made.Path)
 			d.pokeStatus()
@@ -633,7 +614,7 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}
 
 	// Clear PendingPromotion now that promotion completed durably.
-	d.clearPendingPromotion(sessionID)
+	d.clearPendingPromotion(sessionID, prep.Mark.Token)
 	d.heads.invalidate(oldProject, prep.Made.Repo, prep.NewProject, prep.Made.Path)
 	d.pokeStatus()
 
@@ -657,6 +638,70 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}, nil
 }
 
+// promotionMove is where a promotion moves a session (step 9): its
+// worktree, the folder in it it runs in, its launch there, and how it goes
+// on there with its conversation (native: the one it had; else a fresh
+// one, with the handoff of the one it had).
+type promotionMove struct {
+	project        string
+	worktree       *protocol.Worktree
+	request        *protocol.OpenSession
+	segments       []transcriptSegment
+	mark           gitops.PromotionMark
+	native         bool
+	conversationID string
+	transcriptPath string
+	headless       *bool
+	agentProtocol  string
+	handoff        string
+}
+
+// onto is e moved: its promotionFields as the promotion has them, its last
+// run stopped, and the promotion's record, persisted.
+func (m promotionMove) onto(e savedSession) savedSession {
+	e.Info = proto.CloneOf(e.Info)
+	if e.Info == nil {
+		e.Info = &protocol.SessionInfo{}
+	}
+	e.Info.Project = m.project
+	e.Info.Worktree = proto.CloneOf(m.worktree)
+	e.Info.Command = nil
+	e.Info.State = protocol.StateStopped
+	if m.headless != nil {
+		e.Info.Headless = *m.headless
+	}
+	if m.agentProtocol != "" {
+		e.Info.AgentProtocol = m.agentProtocol
+	}
+	e.Info.Status = ""
+	e.Info.Approval = nil
+	e.Info.Dialog = nil
+	e.Info.AuthError = nil
+	e.Request = proto.CloneOf(m.request)
+	e.Segments = slices.Clone(m.segments)
+	e.ExemptADBPorts = nil
+	e.PendingPromotion = pendingPromotionOf(m.mark, "persisted")
+	if m.native {
+		e.Info.ConversationId = m.conversationID
+		e.TranscriptPath = m.transcriptPath
+		e.ForceFresh = false
+	} else {
+		// Cwd-keyed/ACP/fresh drivers start a fresh native conversation in the
+		// worktree; ForceFresh suppresses legacy transcript.Recover on next start.
+		e.Info.ConversationId = ""
+		e.TranscriptPath = ""
+		e.ACPSessionID = ""
+		e.OMPTranscriptExpected = false
+		e.ForceFresh = true
+	}
+	// Persist PendingHandoff BEFORE restart for BOTH live and stopped sessions
+	// so delivery survives crashes and is cleared only after delivery succeeds.
+	if m.handoff != "" {
+		e.PendingHandoff = m.handoff
+	}
+	return e
+}
+
 // unpromoteLocked gives back what a promotion of session id moved, as it
 // was (unmoved), onto the entry as it is now, all else as its writers left
 // it; of a session the promotion alone saved (hadPrev false), the entry.
@@ -672,14 +717,36 @@ func (d *Daemon) unpromoteLocked(id string, unmoved promotionFields, hadPrev boo
 	}
 }
 
-func (d *Daemon) clearPendingPromotion(sessionID string) {
+// clearPendingPromotion clears the record of the promotion of token from
+// session sessionID, once what it names is taken back or done with.
+func (d *Daemon) clearPendingPromotion(sessionID, token string) {
 	d.sessionMu.Lock()
-	if cur, ok := d.saved[sessionID]; ok && cur.PendingPromotion != nil {
+	if cur, ok := d.saved[sessionID]; ok && cur.PendingPromotion != nil && cur.PendingPromotion.Token == token {
 		cur.PendingPromotion = nil
 		d.saved[sessionID] = cur
 		d.journalSessionsLocked()
 	}
 	d.sessionMu.Unlock()
+}
+
+// keepPendingPromotion keeps the record of the promotion of m, whose
+// rollback failed, on session sessionID, as it journaled it as it began,
+// for a boot to retry it: in memory, which every later save writes, and on
+// disk, now.
+func (d *Daemon) keepPendingPromotion(sessionID string, m gitops.PromotionMark) {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	cur, ok := d.saved[sessionID]
+	if !ok {
+		return
+	}
+	if p := cur.PendingPromotion; p == nil || p.Token != m.Token {
+		cur.PendingPromotion = pendingPromotionOf(m, "preparing")
+		d.saved[sessionID] = cur
+	}
+	if err := d.saveSessionsLocked(); err != nil {
+		d.log.Warn("promote to worktree: its record not saved; a later save writes it", "session", sessionID, "err", err)
+	}
 }
 
 // sweepPendingPromotions reconciles any leftover PendingPromotion journal
@@ -728,7 +795,11 @@ func (d *Daemon) sweepPendingPromotions(ctx context.Context) {
 				d.log.Warn("sweep pending promotion: its record names no identity; leaving its worktree and branch",
 					"session", it.id, "worktree", it.pp.WorktreePath, "branch", it.pp.Branch)
 			}
-			err = gitops.RollbackPromotionWorktree(ctx, it.pp.mark())
+			err = gitops.RecoverPromotion(ctx, it.pp.mark())
+			if err == nil && it.pp.Branch != "" {
+				d.log.Info("sweep pending promotion: its branch is left as it is, for the user to keep or delete",
+					"session", it.id, "branch", it.pp.Branch)
+			}
 		} else {
 			err = gitops.CleanupPromotionRef(ctx, it.pp.Repo, it.pp.SnapshotPrefix)
 		}

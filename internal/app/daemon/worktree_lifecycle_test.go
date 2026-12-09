@@ -924,12 +924,22 @@ func TestPendingPromotionCrashRecoverySweep(t *testing.T) {
 
 	d.sweepPendingPromotions(t.Context())
 
-	// Unapplied "preparing" worktree must be removed and marker cleared.
-	if _, err := os.Stat(prep1.Made.Path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unapplied worktree %s was not rolled back: err=%v", prep1.Made.Path, err)
+	// The unapplied "preparing" worktree has the main checkout's change
+	// moved into it, which may be the user's work by now: a boot leaves it,
+	// and keeps its record, for the next boot, once it is clean.
+	if _, err := os.Stat(filepath.Join(prep1.Made.Path, "app.txt")); err != nil {
+		t.Fatalf("unapplied worktree %s, with changes, was removed: %v", prep1.Made.Path, err)
 	}
 	s1, _ := d.savedSession("s-crash-prep")
-	if s1.PendingPromotion != nil {
+	if s1.PendingPromotion == nil {
+		t.Fatal("s-crash-prep PendingPromotion cleared while its worktree is left")
+	}
+	gitIn(t, prep1.Made.Path, "checkout", "--", "app.txt")
+	d.sweepPendingPromotions(t.Context())
+	if _, err := os.Stat(prep1.Made.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unapplied worktree %s, clean, was not rolled back: err=%v", prep1.Made.Path, err)
+	}
+	if s1, _ := d.savedSession("s-crash-prep"); s1.PendingPromotion != nil {
 		t.Fatalf("s-crash-prep PendingPromotion not cleared: %+v", s1.PendingPromotion)
 	}
 

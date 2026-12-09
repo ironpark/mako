@@ -1,168 +1,122 @@
 package daemon
 
 import (
-	"bytes"
-	"encoding/json"
+	"cmp"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent/resume"
-	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A session's saved entry is written by many writers, each of its own
 // fields. A step that writes some (a start, a promotion, a run's journaled
-// ID) and is undone writes back only those, as they were before it, onto
-// the entry as it is then: never the whole entry it read, which would undo
-// every other writer's since.
+// ID) and is undone writes back only its own, as they were before it,
+// onto the entry as it is then: never another writer's, which it would
+// undo.
 
-// startFields are the fields of a session's saved entry its start owns, a
-// closed set, and of it the only ones a start writes (publishStartLocked,
-// and its commit) and gives back, should it fail, as they were: what it
-// launches (its request, agent, sandbox, owners and pins), its run (its
-// StartID and Intent, its run and transport IDs, its agent's PID), its
-// conversation, a switch's segments and handoff, and its commit state.
-// Every other field is another writer's, which a start leaves as it finds
-// it, and undoes nothing of: the user's (names), its program's (title), a
-// promotion's (project, worktree, its record), its turns' (checkpoint).
+// A start owns every field of its session's saved entry but those another
+// writer writes while it runs (independentFields): it publishes the entry
+// it starts, commits the entry of its live session's run, and, should it
+// fail, gives back the entry it found, each with those others' fields as
+// they are then. The one set of others' fields serves all three, so what
+// a start saves and what it undoes cannot drift apart.
 //
-// Of these, a start's conversation (its ID, the transcript's path), its
-// request and its segments are also written, of a session at rest, by an
-// agent home's migration (the transcript's path) and a worktree's
-// promotion, which refuse, or wait for, a start under way
-// (homeMigrateStore.RunningCount, promoteSessionToWorktree): a start's
-// conversation is what it resumes, from where it reads it, in the folder
-// its request says.
-type startFields struct {
-	request              *protocol.OpenSession
-	sandbox              string
-	parentID, parentNode string
-	pluginID             string
-	pluginInstallID      uint64
-	pinnedRepo           *string
-	pinnedRemote         *string
-	exemptADBPorts       []int
-	forceFresh           bool
-	externalRemote       bool
-	segments             []transcriptSegment
-	pendingHandoff       string
+// Of the fields a start owns, its conversation (its ID, the transcript's
+// path), its request and its segments are also written, of a session at
+// rest, by an agent home's migration (the transcript's path) and a
+// worktree's promotion, which refuse, or wait for, a start under way
+// (homeMigrateStore.RunningCount, promoteSessionToWorktree); a shutdown's
+// capture of the session's restore state saves only a run committed
+// (applyShutdownCapture).
 
-	startID, intent, runID, codexRunID string
-	agentPID                           int
-	acpSessionID                       string
-	acp                                *corewire.ACPMeta
-	acpInit                            json.RawMessage
-	ompTranscriptExpected              bool
-
-	conversationID, transcriptPath string
-
-	// Of Info, what a start lists the session as while it is under way,
-	// and what of the run it lists once it commits.
-	nodeID, agent, profile, agentProtocol, state string
-	headless                                     bool
-	caps                                         uint32
-	exitCode                                     *int64
-
-	committed commitState
+// independentFields are the fields of a session's saved entry that writers
+// other than its start write, whenever they do, a start under way or not:
+// the user's (its name), its program's and the titling's (its title and
+// auto-title), a worktree's promotion's (its project and worktree, and the
+// promotion's record, journaled as it begins), its turns' (checkpoint).
+type independentFields struct {
+	name, autoTitle, title string
+	project                string
+	worktree               *protocol.Worktree
+	promotion              *pendingPromotion
+	checkpoint             *savedTurnCheckpoint
 }
 
-// commitState is what a start has of its own only once it commits: the
-// run's start, and whether, and how, a boot is to start the session again.
-// A start saves the session's as it finds it, and its undo gives back what
-// it found, whatever was saved of its uncommitted run meanwhile (a hint, a
-// shutdown's capture); its commit saves its own.
-type commitState struct {
-	startedAt            *timestamppb.Timestamp
+func independentOf(e savedSession) independentFields {
+	e = e.clone()
+	return independentFields{
+		name: e.Info.GetName(), autoTitle: e.Info.GetAutoTitle(), title: e.Info.GetTitle(),
+		project: e.Info.GetProject(), worktree: e.Info.GetWorktree(),
+		promotion: e.PendingPromotion, checkpoint: e.TurnCheckpoint,
+	}
+}
+
+// onto is e with o's fields, and all its others as they are.
+func (o independentFields) onto(e savedSession) savedSession {
+	info := proto.CloneOf(e.Info)
+	if info == nil {
+		info = &protocol.SessionInfo{}
+	}
+	info.Name, info.AutoTitle, info.Title = o.name, o.autoTitle, o.title
+	info.Project, info.Worktree = o.project, proto.CloneOf(o.worktree)
+	e.Info = info
+	e.PendingPromotion, e.TurnCheckpoint = nil, nil
+	if o.promotion != nil {
+		p := *o.promotion
+		e.PendingPromotion = &p
+	}
+	if o.checkpoint != nil {
+		c := *o.checkpoint
+		e.TurnCheckpoint = &c
+	}
+	return e
+}
+
+// restoreState is whether, and how, a boot is to start a session again. A
+// start has none of its own before it commits: it publishes the session's
+// as it finds it.
+type restoreState struct {
 	wasRunning, restored bool
 	hint                 *resume.Hint
 	workDir              string
 }
 
-// startFieldsOf are e's startFields, apart from it.
-func startFieldsOf(e savedSession) startFields {
-	e = e.clone()
-	return startFields{
-		request: e.Request, sandbox: e.Sandbox,
-		parentID: e.ParentID, parentNode: e.ParentNodeID,
-		pluginID: e.PluginID, pluginInstallID: e.PluginInstallID,
-		pinnedRepo: e.PinnedRepo, pinnedRemote: e.PinnedRemote,
-		exemptADBPorts: e.ExemptADBPorts,
-		forceFresh:     e.ForceFresh, externalRemote: e.ExternalRemote,
-		segments: e.Segments, pendingHandoff: e.PendingHandoff,
-
-		startID: e.StartID, intent: e.Intent, runID: e.RunID, codexRunID: e.CodexRunID,
-		agentPID: e.AgentPID, acpSessionID: e.ACPSessionID, acp: e.ACP, acpInit: e.ACPInit,
-		ompTranscriptExpected: e.OMPTranscriptExpected,
-
-		conversationID: e.Info.GetConversationId(), transcriptPath: e.TranscriptPath,
-
-		nodeID: e.Info.GetNodeId(), agent: e.Info.GetAgent(), profile: e.Info.GetProfile(),
-		agentProtocol: e.Info.GetAgentProtocol(), state: e.Info.GetState(), headless: e.Info.GetHeadless(),
-		caps: e.Info.GetCaps(), exitCode: e.Info.ExitCode,
-
-		committed: commitState{
-			startedAt:  e.Info.GetStartedAt(),
-			wasRunning: e.WasRunning, restored: e.Restored, hint: e.ResumeHint, workDir: e.WorkDir,
-		},
-	}
+func restoreStateOf(e savedSession) restoreState {
+	return restoreState{e.WasRunning, e.Restored, e.ResumeHint.Clone(), e.WorkDir}
 }
 
-// ofRun is f with the run of the live session listed as info, as its
-// start commits it: its conversation, what it lists the session as, and
-// when it started.
-func (f startFields) ofRun(info *protocol.SessionInfo) startFields {
-	f.conversationID = info.GetConversationId()
-	f.nodeID, f.agent, f.profile = info.GetNodeId(), info.GetAgent(), info.GetProfile()
-	f.agentProtocol, f.state, f.headless = info.GetAgentProtocol(), info.GetState(), info.GetHeadless()
-	f.caps, f.exitCode = info.GetCaps(), info.ExitCode
-	f.committed.startedAt = info.GetStartedAt()
-	return f
-}
-
-// onto is e with f's fields, and all its others as they are.
-func (f startFields) onto(e savedSession) savedSession {
-	e.Request, e.Sandbox = proto.CloneOf(f.request), f.sandbox
-	e.ParentID, e.ParentNodeID = f.parentID, f.parentNode
-	e.PluginID, e.PluginInstallID = f.pluginID, f.pluginInstallID
-	e.PinnedRepo, e.PinnedRemote = cloneStringPtr(f.pinnedRepo), cloneStringPtr(f.pinnedRemote)
-	e.ExemptADBPorts = slices.Clone(f.exemptADBPorts)
-	e.ForceFresh, e.ExternalRemote = f.forceFresh, f.externalRemote
-	e.Segments, e.PendingHandoff = slices.Clone(f.segments), f.pendingHandoff
-
-	e.StartID, e.Intent, e.RunID, e.CodexRunID = f.startID, f.intent, f.runID, f.codexRunID
-	e.AgentPID, e.ACPSessionID = f.agentPID, f.acpSessionID
-	e.ACP, e.ACPInit = nil, bytes.Clone(f.acpInit)
-	if f.acp != nil {
-		acp := *f.acp
-		e.ACP = &acp
-	}
-	e.OMPTranscriptExpected = f.ompTranscriptExpected
-
-	e.TranscriptPath = f.transcriptPath
-	info := proto.CloneOf(e.Info)
-	if info == nil {
-		info = &protocol.SessionInfo{}
-	}
-	info.ConversationId = f.conversationID
-	info.NodeId, info.Agent, info.Profile = f.nodeID, f.agent, f.profile
-	info.AgentProtocol, info.State, info.Headless, info.Caps = f.agentProtocol, f.state, f.headless, f.caps
-	info.ExitCode, info.StartedAt = cloneInt64Ptr(f.exitCode), proto.CloneOf(f.committed.startedAt)
-	e.Info = info
-
-	e.WasRunning, e.Restored = f.committed.wasRunning, f.committed.restored
-	e.ResumeHint, e.WorkDir = f.committed.hint.Clone(), f.committed.workDir
+func (r restoreState) onto(e savedSession) savedSession {
+	e.WasRunning, e.Restored, e.ResumeHint, e.WorkDir = r.wasRunning, r.restored, r.hint.Clone(), r.workDir
 	return e
 }
 
-func cloneInt64Ptr(p *int64) *int64 {
-	if p == nil {
-		return nil
+// agentNames are the names a start's agent gave its session as it started
+// (an ACP agent's session_info_update, an OMP RPC agent's session name),
+// which the start alone kept (setAgentAutoTitle), and commits over those
+// saved; "" for none.
+type agentNames struct{ autoTitle, title string }
+
+// commitStartLocked commits the start of session id that published it as
+// start (StartID): it saves live, the entry of its run as its live session
+// has it, whole, but for the fields other writers own, as they are now
+// (independentFields), and the run it published; of the names, those its
+// agent gave the session as it started (agent) win. It reports false,
+// saving nothing, if the entry is no longer the start's. The caller holds
+// sessionMu.
+func (d *Daemon) commitStartLocked(id, start string, live savedSession, agent agentNames) (savedSession, bool) {
+	cur, ok := d.saved[id]
+	if !ok || cur.StartID != start {
+		return savedSession{}, false
 	}
-	v := *p
-	return &v
+	others := independentOf(cur)
+	others.autoTitle = cmp.Or(agent.autoTitle, others.autoTitle)
+	others.title = cmp.Or(agent.title, others.title)
+	next := others.onto(live.clone())
+	next.StartID, next.Run = "", cur.Run
+	d.journalSessionLocked(id, next)
+	return next, true
 }
 
 // runIDs are a session's run fields a step journals ahead of what they

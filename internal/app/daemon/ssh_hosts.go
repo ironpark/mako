@@ -1394,6 +1394,7 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 		Info:     info,
 		Request:  req,
 		ParentID: parent,
+		Run:      d.newRunLocked(),
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		d.log.Warn("save ssh session failed", "id", id, "err", err)
@@ -1405,6 +1406,9 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 		defer d.finishSessionCleanup(s, done)
 		<-s.Done()
 		if !s.Detached() && !s.TransportLost() {
+			d.sessionMu.Lock()
+			d.endRunLocked(s)
+			d.sessionMu.Unlock()
 			d.pluginSessionExited(s)
 		}
 	}()

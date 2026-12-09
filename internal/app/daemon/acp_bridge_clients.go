@@ -1022,23 +1022,20 @@ func (d *Daemon) startACPSession(
 	}
 	// The entry as the start left it, with what changed while it ran: a
 	// name given, a core's run journaled.
-	// It commits only its own fields, of its run, onto the entry as it
-	// is, and the title its agent gave the session as it started.
-	commit := startFieldsOf(curPrev).ofRun(s.Info())
-	commit.startID, commit.intent = "", ""
-	commit.transcriptPath, commit.acpSessionID = transcriptPath, bridge.acpSessionID.Load()
-	commit.committed.wasRunning = true
+	// It commits its run as the live session has it (its state, the
+	// controls its agent advertised, its size, its run's IDs), and the
+	// title its agent gave the session as it started.
+	live := curPrev.clone()
+	live.Info, live.TranscriptPath, live.ACPSessionID = s.Info(), transcriptPath, bridge.acpSessionID.Load()
+	live.Info.Command = nil
+	live.Intent, live.WasRunning = "", true
 	if d.coreBinary != "" {
-		commit.runID, commit.agentPID, commit.intent, commit.acp = bridge.runID, bridge.agentPID, "live", &bridge.coreMeta
+		live.RunID, live.AgentPID, live.Intent, live.ACP = bridge.runID, bridge.agentPID, "live", &bridge.coreMeta
 		if bridge.coreMeta.ConnectionID != "" {
-			commit.acpInit, _ = bridge.checkpointInitRaw()
+			live.ACPInit, _ = bridge.checkpointInitRaw()
 		}
 	}
-	entry = commit.onto(curPrev)
-	if bridge.startTitle != "" {
-		entry.Info.AutoTitle = bridge.startTitle
-	}
-	d.journalSessionLocked(id, entry)
+	entry, _ = d.commitStartLocked(id, entry.StartID, live, agentNames{autoTitle: bridge.startTitle})
 	started = true
 	d.setACPBridge(id, bridge)
 	cleanupDone := d.registerSessionCleanup(s)

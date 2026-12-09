@@ -1539,35 +1539,31 @@ func (d *Daemon) startPinned(ctx context.Context, a *startAttempt) (_ *session.S
 		return nil, fmt.Errorf("session %q changed during spawn", id)
 	}
 	// The live session is named as the session is now; an OMP RPC agent's
-	// own title, given as it started, is its start's, which it commits.
-	agentTitle := ""
+	// own names, given as it started, are its start's, which it commits.
+	var ownNames agentNames
 	if rpcBridge != nil {
-		agentTitle = s.AutoTitle()
+		ownNames = agentNames{autoTitle: s.AutoTitle(), title: s.Info().GetTitle()}
 	}
 	s.SetName(cur.Info.GetName())
-	s.SetAutoTitle(cmp.Or(agentTitle, cur.Info.GetAutoTitle()))
-	if rpcBridge == nil || s.Info().GetTitle() == "" {
-		s.SetTitle(cur.Info.GetTitle())
-	}
-	// It commits only its own fields, of its run, onto the entry as it is.
-	commit := startFieldsOf(cur).ofRun(s.Info())
-	commit.startID, commit.intent, commit.transcriptPath = "", "", transcriptPath
+	s.SetAutoTitle(cmp.Or(ownNames.autoTitle, cur.Info.GetAutoTitle()))
+	s.SetTitle(cmp.Or(ownNames.title, cur.Info.GetTitle()))
+	// It commits its run as the live session has it: its state, its
+	// provider's (a goal, fast mode, controls), its size, its run's IDs,
+	// and the restore state it starts with.
+	live := cur.clone()
+	live.Info = s.Info()
+	live.Info.Command = nil
+	live.Intent, live.TranscriptPath = "", transcriptPath
 	if spec.RunID != "" {
-		commit.intent, commit.agentPID = "live", s.PID()
+		live.Intent, live.AgentPID = "live", s.PID()
 	}
 	if isOMPRPC {
-		commit.ompTranscriptExpected = ompTranscriptExpected
+		live.OMPTranscriptExpected = ompTranscriptExpected
 	}
-	commit.committed.wasRunning = true
-	commit.committed.hint, commit.committed.restored = appliedHint.Clone(), appliedHint != nil
-	commit.committed.workDir = resumeWorkDir
-	entry = commit.onto(cur)
-	if agentTitle != "" {
-		entry.Info.AutoTitle = agentTitle
-	}
+	live = restoreState{wasRunning: true, restored: appliedHint != nil, hint: appliedHint, workDir: resumeWorkDir}.onto(live)
 	// Should its write fail, the "starting" record on disk has recovery
 	// find the session's core.
-	d.journalSessionLocked(id, entry)
+	entry, _ = d.commitStartLocked(id, entry.StartID, live, ownNames)
 	if rpcBridge != nil {
 		if d.ompRPCBridges == nil {
 			d.ompRPCBridges = make(map[string]*ompRPCBridge)
@@ -1652,6 +1648,11 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 			}
 			return
 		}
+		// Its run is over, for all that acted for it, before it is told
+		// it ended.
+		d.sessionMu.Lock()
+		d.endRunLocked(s)
+		d.sessionMu.Unlock()
 		d.pluginSessionExited(s)
 		if entry.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)
@@ -1662,9 +1663,6 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 		d.sessionMu.Lock()
 		if registered, _ := d.sessions.get(id); registered == s {
 			if current, ok := d.saved[id]; ok {
-				// Its run is over, for all that acted for it.
-				current.Run = d.newRunLocked()
-				d.saved[id] = current
 				changed := false
 				if !d.exitingForShutdown.Load() {
 					var cleared bool
@@ -2286,28 +2284,26 @@ func (d *Daemon) storeSessionLocked(id string, entry savedSession) error {
 // anything of the session runs: its agent's hooks and MCP tools, and the
 // sessions it starts, look up what it runs in (its sandbox above all) in
 // the saved sessions, from the moment it can call back. It is saved as
-// starting, and as this start's (StartID), which the start's commit, or
-// the returned func, finds it by whatever else changes meanwhile (a
-// rename, a checkpoint, a core's run). Of a session saved, what is saved
-// is only the start's own fields (startFields), patched onto the entry as
-// it is; the func, for a start that failed, patches back what they were,
-// onto the entry as it is then, if it is still this start's, and leaves
-// every other field as its writers left it. Of a session not saved, the
-// entry is the start's alone, and the func deletes it. The caller holds
-// sessionMu, and the start's claim, which it releases only once it has
-// called the func, without sessionMu.
+// starting, and as this start's (StartID), which the start's commit
+// (commitStartLocked), or the returned func, finds it by whatever else
+// changes meanwhile (a rename, a checkpoint, a core's run), and as a run
+// of its own (Run). Of a session saved, the fields other writers own
+// (independentFields) are saved as they are, and so is its restore state,
+// which a start has none of its own of before it commits; the func, for a
+// start that failed, gives back the entry as it was before it, with
+// others' fields as they are then, if it is still this start's. Of a
+// session not saved, the entry is the start's alone, and the func deletes
+// it. The caller holds sessionMu, and the start's claim, which it
+// releases only once it has called the func, without sessionMu.
 func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish func()) {
 	if d.saved == nil {
 		d.saved = make(map[string]savedSession)
 	}
 	base, existed := d.saved[id]
+	base = base.clone()
 	entry.Intent, entry.StartID = "starting", newSessionID()
-	var undo startFields
 	if existed {
-		undo = startFieldsOf(base)
-		next := startFieldsOf(*entry)
-		next.committed = undo.committed
-		*entry = next.onto(base)
+		*entry = independentOf(base).onto(restoreStateOf(base).onto(*entry))
 	}
 	entry.Run = d.newRunLocked()
 	d.journalSessionLocked(id, *entry)
@@ -2320,7 +2316,7 @@ func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish f
 			return
 		}
 		if existed {
-			next := undo.onto(cur)
+			next := independentOf(cur).onto(base.clone())
 			next.Run = d.newRunLocked()
 			d.saved[id] = next
 		} else {

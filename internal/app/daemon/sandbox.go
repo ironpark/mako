@@ -139,6 +139,25 @@ type sessionGen struct {
 	live *session.Session
 }
 
+// current reports whether g is a run at all: of a session saved, one a
+// start published or a recovery reattached (no entry saved is none, nor
+// is one at rest, as a boot loads it); of a session not saved, one
+// registered.
+func (g sessionGen) current() bool { return g.run != 0 || g.live != nil }
+
+// endRunLocked ends the run of s's session that s is, registered: none
+// that acted for it acts for the session any longer. The caller holds
+// sessionMu.
+func (d *Daemon) endRunLocked(s *session.Session) {
+	if registered, _ := d.sessions.get(s.ID()); registered != s {
+		return
+	}
+	if e, ok := d.saved[s.ID()]; ok {
+		e.Run = d.newRunLocked()
+		d.saved[s.ID()] = e
+	}
+}
+
 // sessionGenLocked is session id's run. The caller holds sessionMu.
 func (d *Daemon) sessionGenLocked(id string) sessionGen {
 	if e, ok := d.saved[id]; ok {
@@ -172,7 +191,7 @@ func (d *Daemon) catalogLimitAt(id string, gen sessionGen) catalogLimit {
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
 	e, ok := d.saved[id]
-	return catalogLimit{cacheOnly: !ok || e.Sandbox != "" || d.sessionGenLocked(id) != gen}
+	return catalogLimit{cacheOnly: !ok || e.Sandbox != "" || !gen.current() || d.sessionGenLocked(id) != gen}
 }
 
 // catalogLimitOf is catalogLimitFor of s, the generation of its session
