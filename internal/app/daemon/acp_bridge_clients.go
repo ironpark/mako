@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,12 +14,12 @@ import (
 	"slices"
 	"strings"
 
-	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
+	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -42,6 +41,32 @@ func (b *acpBridge) resolvePermission(
 	locations []string,
 	options []acpPermOption,
 ) (selectedID string, cancelled bool) {
+	protoOpts := make([]acpproto.PermOption, len(options))
+	for i, o := range options {
+		protoOpts[i] = acpproto.PermOption{ID: o.id, Name: o.name, Kind: o.kind}
+	}
+	dec := b.resolvePermissionProto(ctx, acpproto.PermissionRequest{
+		ToolName:  toolName,
+		ACPKind:   acpKind,
+		Title:     title,
+		RawInput:  rawInput,
+		Locations: locations,
+		Options:   protoOpts,
+	})
+	return dec.SelectedID, dec.Cancelled
+}
+
+func (b *acpBridge) handlePermissionRequest(ctx context.Context, req acpproto.PermissionRequest) acpproto.PermissionDecision {
+	req.ToolName, req.ACPKind, req.Title, req.RawInput, req.Locations = b.mergeToolCallForPermission(
+		req.ToolCallID, req.ToolName, req.ACPKind, req.Title, req.RawInput, req.Locations,
+	)
+	return b.resolvePermissionProto(ctx, req)
+}
+
+func (b *acpBridge) resolvePermissionProto(ctx context.Context, req acpproto.PermissionRequest) acpproto.PermissionDecision {
+	toolName, acpKind, title := req.ToolName, req.ACPKind, req.Title
+	rawInput, locations, options := req.RawInput, req.Locations, req.Options
+
 	fields := agent.Fields(rawInput)
 	kind, canon := acp.NormalizeTool(acpKind, cmp.Or(title, toolName), fields, locations)
 	displayTool := cmp.Or(toolName, title, acpKind, "tool")
@@ -95,14 +120,14 @@ func (b *acpBridge) resolvePermission(
 			Rule:    dec.Rule.Name,
 		})
 		if dec.Action == policy.ActionDeny {
-			if id := pickOptionByKind(options, "reject_once", "reject_always"); id != "" {
-				return id, false
+			if id := acpproto.PickOptionByKind(options, acpproto.PermKindRejectOnce, acpproto.PermKindRejectAlways); id != "" {
+				return acpproto.PermissionDecision{SelectedID: id}
 			}
-			return "", true
+			return acpproto.PermissionDecision{Cancelled: true}
 		}
 		if dec.Action == policy.ActionAllow && !shellUnsafe && !(isMutating && b.isReadOnlyMode()) {
-			if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
-				return id, false
+			if id := acpproto.PickOptionByKind(options, acpproto.PermKindAllowOnce, acpproto.PermKindAllowAlways); id != "" {
+				return acpproto.PermissionDecision{SelectedID: id}
 			}
 		}
 	}
@@ -111,8 +136,8 @@ func (b *acpBridge) resolvePermission(
 	// were readable, shell fields are unambiguous/valid, and the session is not
 	// in a read-only/plan mode for mutating or shell operations.
 	if perr == nil && !dec.Matched && !shellUnsafe && b.launch.Permission == agentspec.PermissionYOLO && !(isMutating && b.isReadOnlyMode()) {
-		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
-			return id, false
+		if id := acpproto.PickOptionByKind(options, acpproto.PermKindAllowOnce, acpproto.PermKindAllowAlways); id != "" {
+			return acpproto.PermissionDecision{SelectedID: id}
 		}
 	}
 
@@ -120,32 +145,32 @@ func (b *acpBridge) resolvePermission(
 	// RequestPermission calls do not supersede and cancel each other).
 	s := b.session()
 	if s == nil {
-		if id := pickOptionByKind(options, "reject_once", "reject_always"); id != "" {
-			return id, false
+		if id := acpproto.PickOptionByKind(options, acpproto.PermKindRejectOnce, acpproto.PermKindRejectAlways); id != "" {
+			return acpproto.PermissionDecision{SelectedID: id}
 		}
-		return "", true
+		return acpproto.PermissionDecision{Cancelled: true}
 	}
 
 	b.permMu.Lock()
 	defer b.permMu.Unlock()
 	if ctx.Err() != nil {
-		return "", true
+		return acpproto.PermissionDecision{Cancelled: true}
 	}
 
 	var protoOpts []*protocol.ApprovalOption
 	for _, opt := range options {
 		// Expose allow_always as an extra option button alongside Mako's default Allow/Deny buttons.
-		if opt.kind == "allow_always" {
+		if opt.Kind == acpproto.PermKindAllowAlways {
 			protoOpts = append(protoOpts, &protocol.ApprovalOption{
-				Id:    opt.id,
-				Rules: []string{cmp.Or(opt.name, "Always allow")},
+				Id:    opt.ID,
+				Rules: []string{cmp.Or(opt.Name, "Always allow")},
 			})
 		}
 	}
 	shownInput := buildACPApprovalInput(kind, detail, shellPerm, fields, canon, rawInput)
 	ans := b.d.approvals.askACP(ctx, s, displayTool, kind, detail, shownInput, protoOpts)
 	if ans.Cancelled {
-		return "", true
+		return acpproto.PermissionDecision{Cancelled: true}
 	}
 	recordApprovedGrant := func() {
 		if kind == protocol.ToolShell {
@@ -158,169 +183,154 @@ func (b *acpBridge) resolvePermission(
 	}
 	if ans.Option != "" {
 		for _, opt := range options {
-			if opt.id == ans.Option {
-				if opt.kind == "allow_once" || opt.kind == "allow_always" {
+			if opt.ID == ans.Option {
+				if opt.Kind == acpproto.PermKindAllowOnce || opt.Kind == acpproto.PermKindAllowAlways {
 					recordApprovedGrant()
 				}
-				return opt.id, false
+				return acpproto.PermissionDecision{SelectedID: opt.ID}
 			}
 		}
 	}
 	if ans.Decision == protocol.DecisionAllow {
-		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
+		if id := acpproto.PickOptionByKind(options, acpproto.PermKindAllowOnce, acpproto.PermKindAllowAlways); id != "" {
 			recordApprovedGrant()
-			return id, false
+			return acpproto.PermissionDecision{SelectedID: id}
 		}
 		if len(options) > 0 {
-			if options[0].kind == "allow_once" || options[0].kind == "allow_always" {
+			if options[0].Kind == acpproto.PermKindAllowOnce || options[0].Kind == acpproto.PermKindAllowAlways {
 				recordApprovedGrant()
 			}
-			return options[0].id, false
+			return acpproto.PermissionDecision{SelectedID: options[0].ID}
 		}
-		return "", true
+		return acpproto.PermissionDecision{Cancelled: true}
 	}
-	if id := pickOptionByKind(options, "reject_once", "reject_always"); id != "" {
-		return id, false
+	if id := acpproto.PickOptionByKind(options, acpproto.PermKindRejectOnce, acpproto.PermKindRejectAlways); id != "" {
+		return acpproto.PermissionDecision{SelectedID: id}
 	}
-	return "", true
+	return acpproto.PermissionDecision{Cancelled: true}
 }
 
-func pickOptionByKind(options []acpPermOption, kinds ...string) string {
-	for _, want := range kinds {
-		for _, opt := range options {
-			if opt.kind == want {
-				return opt.id
-			}
-		}
-	}
-	return ""
-}
-
-// ACP v1 Client callbacks ----------------------------------------------------
+// ACP v1 & v2 Client callbacks (normalized through internal/agent/acp/proto) -
 
 type acpV1Client struct {
 	bridge *acpBridge
 }
 
-func (c *acpV1Client) SessionUpdate(_ context.Context, params *acp1.SessionNotification) error {
-	if params == nil || !c.bridge.ownsUpdate(string(params.SessionID)) {
+func (c *acpV1Client) SessionUpdate(ctx context.Context, params *acp1.SessionNotification) error {
+	upd, ok := acpproto.NormalizeV1Update(params)
+	if !ok {
 		return nil
 	}
-	b := c.bridge
-	switch u := params.Update.Variant().(type) {
-	case acp1.SessionUpdateAgentMessageChunk:
-		if text, ok := acp1.TextOf(u.Content); ok {
-			b.appendAssistantDelta(string(u.GetMessageID()), text)
-		} else if img, ok := u.Content.Variant().(acp1.ContentBlockImage); ok {
-			b.appendAssistantImage(string(u.GetMessageID()), img.MIMEType, img.Data)
+	return c.bridge.handleSessionUpdate(ctx, upd)
+}
+
+func (c *acpV1Client) RequestPermission(ctx context.Context, params *acp1.RequestPermissionRequest) (*acp1.RequestPermissionResponse, error) {
+	return acpproto.HandleV1Permission(ctx, params, c.bridge.handlePermissionRequest), nil
+}
+
+type acpV2Client struct {
+	bridge *acpBridge
+}
+
+func (c *acpV2Client) SessionUpdate(ctx context.Context, params *acp2.UpdateSessionNotification) error {
+	upd, ok := acpproto.NormalizeV2Update(params)
+	if !ok {
+		return nil
+	}
+	return c.bridge.handleSessionUpdate(ctx, upd)
+}
+
+func (c *acpV2Client) RequestPermission(ctx context.Context, params *acp2.RequestPermissionRequest) (*acp2.RequestPermissionResponse, error) {
+	return acpproto.HandleV2Permission(ctx, params, c.bridge.handlePermissionRequest), nil
+}
+
+// handleSessionUpdate applies a version-neutral ACP update normalized from
+// either ACP v1 or ACP v2.
+func (b *acpBridge) handleSessionUpdate(_ context.Context, upd acpproto.SessionUpdate) error {
+	if !b.ownsUpdate(upd.SessionID) {
+		return nil
+	}
+	switch u := upd.Body.(type) {
+	case acpproto.AgentMessageChunk:
+		b.appendAssistantDelta(u.MessageID, u.Text)
+	case acpproto.AgentMessageImage:
+		b.appendAssistantImage(u.MessageID, u.MIMEType, u.Data)
+	case acpproto.AgentMessageReplace:
+		if b.replaying.Load() {
+			return nil
 		}
-	case acp1.SessionUpdateAgentThoughtChunk:
-		if text, ok := acp1.TextOf(u.Content); ok {
-			b.appendThoughtDelta(text)
-		}
-	case acp1.SessionUpdateToolCall:
-		locs := make([]string, 0, len(u.Locations))
-		for _, loc := range u.Locations {
-			locs = append(locs, loc.Path)
-		}
-		contentText, termID := renderV1ToolContent(u.Content)
-		b.emitToolUpdate(
-			string(u.ToolCallID), u.GetName(), u.Title, string(u.GetKind()), string(u.GetStatus()),
-			u.RawInput, u.RawOutput, locs, contentText, termID, false,
-		)
-	case acp1.SessionUpdateToolCallUpdate:
-		locs := make([]string, 0, len(u.Locations))
-		for _, loc := range u.Locations {
-			locs = append(locs, loc.Path)
-		}
-		contentText, termID := renderV1ToolContent(u.Content)
-		b.emitToolUpdate(
-			string(u.ToolCallID), u.GetName(), u.GetTitle(), string(u.GetKind()), string(u.GetStatus()),
-			u.RawInput, u.RawOutput, locs, contentText, termID, false,
-		)
-	case acp1.SessionUpdatePlan:
-		entries := make([]acp.PlanEntry, 0, len(u.Entries))
-		for _, e := range u.Entries {
-			entries = append(entries, acp.PlanEntry{
-				Content:  e.Content,
-				Priority: string(e.Priority),
-				Status:   string(e.Status),
-			})
-		}
-		b.recordPlan("plan", entries)
-	case acp1.SessionUpdatePlanUpdate:
-		switch p := u.Plan.Variant().(type) {
-		case acp1.PlanUpdateContentItems:
-			entries := make([]acp.PlanEntry, 0, len(p.Entries))
-			for _, e := range p.Entries {
-				entries = append(entries, acp.PlanEntry{
-					Content:  e.Content,
-					Priority: string(e.Priority),
-					Status:   string(e.Status),
-				})
-			}
-			b.recordPlan(string(p.PlanID), entries)
-		case acp1.PlanUpdateContentMarkdown:
-			if strings.TrimSpace(p.Content) != "" {
-				b.recordPlan(string(p.PlanID), []acp.PlanEntry{{Content: p.Content, Status: "in_progress"}})
+		var imgs []string
+		for _, img := range u.Images {
+			if path, err := agent.KeepImage(img.MIMEType, img.Data); err == nil && path != "" && !slices.Contains(imgs, path) {
+				imgs = append(imgs, path)
 			}
 		}
-	case acp1.SessionUpdateAvailableCommandsUpdate:
-		b.applyV1Commands(u.AvailableCommands)
-	case acp1.SessionUpdateCurrentModeUpdate:
+		b.replaceAssistantText(u.MessageID, u.Text, imgs)
+	case acpproto.AgentThoughtChunk:
+		b.appendThoughtDelta(u.Text)
+	case acpproto.AgentThoughtReplace:
+		b.replaceThoughtText(u.Text)
+	case acpproto.StateUpdate:
+		b.handleStateUpdate(u)
+	case acpproto.ToolCallUpdate:
+		b.emitToolUpdate(
+			u.ID, u.Name, u.Title, u.Kind, u.Status,
+			u.RawInput, u.RawOutput, u.Locations, u.ContentText, u.TermID, u.AppendContent,
+		)
+	case acpproto.TerminalUpdate:
+		if !b.replaying.Load() {
+			b.handleTerminalUpdate(u)
+		}
+	case acpproto.TerminalOutputChunk:
+		if !b.replaying.Load() {
+			b.handleTerminalOutputChunk(u)
+		}
+	case acpproto.PlanUpdate:
+		b.recordPlan(u.PlanID, u.Entries)
+	case acpproto.AvailableCommandsUpdate:
+		b.applyCommands(u.Commands)
+	case acpproto.CurrentModeUpdate:
 		b.cfgMu.Lock()
-		b.currentMode = string(u.CurrentModeID)
+		b.currentMode = u.ModeID
 		if b.modeOpt.configID != "" {
-			b.modeOpt.current = string(u.CurrentModeID)
+			b.modeOpt.current = u.ModeID
 		}
 		b.cfgMu.Unlock()
 		b.syncSessionControls()
-	case acp1.SessionUpdateConfigOptionUpdate:
-		b.applyV1ConfigOptions(u.ConfigOptions)
-	case acp1.SessionUpdateSessionInfoUpdate:
-		if title := strings.TrimSpace(u.GetTitle()); title != "" {
-			b.d.setSessionAutoTitleForRun(b.run, b.sessionID, title)
+	case acpproto.ConfigOptionsUpdate:
+		b.applyConfigOptions(u.Options)
+	case acpproto.SessionInfoUpdate:
+		if u.Title != "" {
+			b.d.setSessionAutoTitleForRun(b.run, b.sessionID, u.Title)
 		}
-	case acp1.SessionUpdateUsageUpdate:
-		costUSD := 0.0
-		if c := u.GetCost(); c != nil && strings.EqualFold(c.Currency, "USD") {
-			costUSD = c.Amount
-		}
-		b.recordContextUsage(u.Used, u.Size, costUSD)
-	case acp1.SessionUpdateNotice:
+	case acpproto.UsageUpdate:
+		b.recordContextUsage(u.Used, u.Size, u.CostUSD)
+	case acpproto.NoticeUpdate:
 		if s := b.session(); s != nil && !b.replaying.Load() {
-			s.PostNotice(u.Title, u.GetDescription())
+			s.PostNotice(u.Title, u.Description)
 		}
-	case acp1.SessionUpdateCompactionUpdate:
+	case acpproto.CompactionUpdate:
 		if s := b.session(); s != nil && !b.replaying.Load() {
 			switch u.Status {
-			case acp1.CompactionStatusInProgress:
+			case acpproto.CompactionInProgress:
 				s.ReportToolStatus(protocol.AgentCompacting, b.nextSeq())
-			case acp1.CompactionStatusCompleted, acp1.CompactionStatusFailed, acp1.CompactionStatusCancelled:
+			case acpproto.CompactionCompleted, acpproto.CompactionFailed, acpproto.CompactionCancelled:
 				s.ReportToolStatus(protocol.AgentWorking, b.nextSeq())
 			}
 		}
-	case acp1.SessionUpdatePromptSuggestionsUpdate:
+	case acpproto.PromptSuggestionsUpdate:
 		if !b.replaying.Load() {
-			if len(u.Suggestions) > 0 {
-				b.d.live.setSuggestion(b.sessionID, acp1.JoinTexts(u.Suggestions[0].Prompt))
+			if u.HasSuggestions {
+				b.d.live.setSuggestion(b.sessionID, u.First)
 			} else {
 				b.d.live.clearSuggestion(b.sessionID)
 			}
 		}
-	case acp1.SessionUpdateSubagentUpdate:
-		var running *bool
-		if st, ok := u.State.Get(); ok {
-			switch st.Variant().(type) {
-			case acp1.StateUpdateRunning:
-				v := true
-				running = &v
-			case acp1.StateUpdateIdle:
-				v := false
-				running = &v
-			}
+	case acpproto.SubagentUpdate:
+		if upd.Version == acpproto.Version2 && u.Running != nil && !*u.Running {
+			defer b.requestCheckpoint()
 		}
-		b.recordSubagent(string(u.SessionID), u.GetTitle(), u.GetDescription(), running)
+		b.recordSubagent(u.SessionID, u.Title, u.Description, u.Running)
 	}
 	return nil
 }
@@ -376,197 +386,6 @@ func (b *acpBridge) mergeToolCallForPermission(
 	return mName, mKind, mTitle, mRawInput, mLocs
 }
 
-func (c *acpV1Client) RequestPermission(ctx context.Context, params *acp1.RequestPermissionRequest) (*acp1.RequestPermissionResponse, error) {
-	if params == nil {
-		return acp1.PermissionCancelled(), nil
-	}
-	tc := params.ToolCall
-	locs := make([]string, 0, len(tc.Locations))
-	for _, loc := range tc.Locations {
-		locs = append(locs, loc.Path)
-	}
-	opts := make([]acpPermOption, 0, len(params.Options))
-	for _, o := range params.Options {
-		opts = append(opts, acpPermOption{
-			id:   string(o.OptionID),
-			name: o.Name,
-			kind: string(o.Kind),
-		})
-	}
-	toolName, acpKind, title, rawInput, mergedLocs := c.bridge.mergeToolCallForPermission(
-		string(tc.ToolCallID), tc.GetName(), string(tc.GetKind()), tc.GetTitle(), tc.RawInput, locs,
-	)
-	selected, cancelled := c.bridge.resolvePermission(
-		ctx, toolName, acpKind, title, rawInput, mergedLocs, opts,
-	)
-	if cancelled || selected == "" {
-		return acp1.PermissionCancelled(), nil
-	}
-	return acp1.PermissionSelected(acp1.PermissionOptionID(selected)), nil
-}
-
-func renderV1ToolContent(items []acp1.ToolCallContent) (text string, termID string) {
-	var parts []string
-	for _, item := range items {
-		switch v := item.Variant().(type) {
-		case acp1.ToolCallContentContent:
-			if t := renderV1ContentBlock(v.Content); t != "" {
-				parts = append(parts, t)
-			}
-		case acp1.ToolCallContentDiff:
-			parts = append(parts, acp.FormatDiff(v.Path, v.GetOldText(), v.NewText))
-		case acp1.ToolCallContentTerminal:
-			termID = string(v.TerminalID)
-		}
-	}
-	return strings.Join(parts, "\n"), termID
-}
-
-// ACP v2 Client callbacks ----------------------------------------------------
-
-type acpV2Client struct {
-	bridge *acpBridge
-}
-
-func (c *acpV2Client) SessionUpdate(_ context.Context, params *acp2.UpdateSessionNotification) error {
-	if params == nil || !c.bridge.ownsUpdate(string(params.SessionID)) {
-		return nil
-	}
-	b := c.bridge
-	switch u := params.Update.Variant().(type) {
-	case acp2.SessionUpdateAgentMessageChunk:
-		if text, ok := acp2.TextOf(u.Content); ok {
-			b.appendAssistantDelta(string(u.MessageID), text)
-		} else if img, ok := u.Content.Variant().(acp2.ContentBlockImage); ok {
-			b.appendAssistantImage(string(u.MessageID), string(img.MIMEType), img.Data)
-		}
-	case acp2.SessionUpdateAgentMessage:
-		if blocks, ok := u.Content.Get(); ok {
-			var imgs []string
-			for _, blk := range blocks {
-				if img, ok := blk.Variant().(acp2.ContentBlockImage); ok && img.Data != "" {
-					if path, err := agent.KeepImage(string(img.MIMEType), img.Data); err == nil && path != "" && !slices.Contains(imgs, path) {
-						imgs = append(imgs, path)
-					}
-				}
-			}
-			b.replaceAssistantText(string(u.MessageID), acp2.JoinTexts(blocks), imgs)
-		}
-	case acp2.SessionUpdateAgentThoughtChunk:
-		if text, ok := acp2.TextOf(u.Content); ok {
-			b.appendThoughtDelta(text)
-		}
-	case acp2.SessionUpdateAgentThought:
-		if blocks, ok := u.Content.Get(); ok {
-			b.replaceThoughtText(acp2.JoinTexts(blocks))
-		}
-	case acp2.SessionUpdateStateUpdate:
-		b.handleV2StateUpdate(u.Value)
-	case acp2.SessionUpdateToolCallUpdate:
-		locs := make([]string, 0, len(u.GetLocations()))
-		for _, loc := range u.GetLocations() {
-			locs = append(locs, string(loc.Path))
-		}
-		contentText, termID := renderV2ToolContent(u.GetContent())
-		b.emitToolUpdate(
-			string(u.ToolCallID), u.GetName(), u.GetTitle(), string(u.GetKind()), string(u.GetStatus()),
-			u.RawInput, u.RawOutput, locs, contentText, termID, false,
-		)
-	case acp2.SessionUpdateToolCallContentChunk:
-		contentText, termID := renderV2ToolContent([]acp2.ToolCallContent{u.Content})
-		b.emitToolUpdate(string(u.ToolCallID), "", "", "", "", nil, nil, nil, contentText, termID, true)
-	case acp2.SessionUpdateTerminalUpdate:
-		if !b.replaying.Load() {
-			b.handleV2TerminalUpdate(u)
-		}
-	case acp2.SessionUpdateTerminalOutputChunk:
-		if !b.replaying.Load() {
-			if raw, err := base64.StdEncoding.DecodeString(u.Data); err == nil && len(raw) > 0 {
-				b.stateMu.Lock()
-				tid := string(u.TerminalID)
-				tb := b.v2Terms[tid]
-				if tb == nil {
-					tb = &strings.Builder{}
-					b.v2Terms[tid] = tb
-					b.v2TermOrder = append(b.v2TermOrder, tid)
-					b.pruneV2TermsLocked()
-				}
-				if room := acpMaxToolOutputSize - tb.Len(); room > 0 {
-					tb.WriteString(truncateUTF8(string(raw), room))
-				}
-				b.stateMu.Unlock()
-			}
-		}
-	case acp2.SessionUpdatePlanUpdate:
-		switch p := u.Plan.Variant().(type) {
-		case acp2.PlanUpdateContentItems:
-			entries := make([]acp.PlanEntry, 0, len(p.Entries))
-			for _, e := range p.Entries {
-				entries = append(entries, acp.PlanEntry{
-					Content:  e.Content,
-					Priority: string(e.Priority),
-					Status:   string(e.Status),
-				})
-			}
-			b.recordPlan(string(p.PlanID), entries)
-		case acp2.PlanUpdateContentMarkdown:
-			if strings.TrimSpace(p.Content) != "" {
-				b.recordPlan(string(p.PlanID), []acp.PlanEntry{{Content: p.Content, Status: "in_progress"}})
-			}
-		}
-	case acp2.SessionUpdateAvailableCommandsUpdate:
-		b.applyV2Commands(u.AvailableCommands)
-	case acp2.SessionUpdateConfigOptionUpdate:
-		b.applyV2ConfigOptions(u.ConfigOptions)
-	case acp2.SessionUpdateSessionInfoUpdate:
-		if title := strings.TrimSpace(u.GetTitle()); title != "" {
-			b.d.setSessionAutoTitleForRun(b.run, b.sessionID, title)
-		}
-	case acp2.SessionUpdateUsageUpdate:
-		costUSD := 0.0
-		if cost := u.GetCost(); cost != nil && strings.EqualFold(cost.Currency, "USD") {
-			costUSD = cost.Amount
-		}
-		b.recordContextUsage(u.Used, u.Size, costUSD)
-	case acp2.SessionUpdateNotice:
-		if s := b.session(); s != nil && !b.replaying.Load() {
-			s.PostNotice(u.Title, u.GetDescription())
-		}
-	case acp2.SessionUpdateCompactionUpdate:
-		if s := b.session(); s != nil && !b.replaying.Load() {
-			switch u.GetStatus() {
-			case acp2.CompactionStatusInProgress:
-				s.ReportToolStatus(protocol.AgentCompacting, b.nextSeq())
-			case acp2.CompactionStatusCompleted, acp2.CompactionStatusFailed, acp2.CompactionStatusCancelled:
-				s.ReportToolStatus(protocol.AgentWorking, b.nextSeq())
-			}
-		}
-	case acp2.SessionUpdatePromptSuggestionsUpdate:
-		if !b.replaying.Load() {
-			if len(u.Suggestions) > 0 {
-				b.d.live.setSuggestion(b.sessionID, acp2.JoinTexts(u.Suggestions[0].Prompt))
-			} else {
-				b.d.live.clearSuggestion(b.sessionID)
-			}
-		}
-	case acp2.SessionUpdateSubagentUpdate:
-		var running *bool
-		if st, ok := u.State.Get(); ok {
-			switch st.Variant().(type) {
-			case acp2.StateUpdateRunning:
-				v := true
-				running = &v
-			case acp2.StateUpdateIdle:
-				defer b.requestCheckpoint()
-				v := false
-				running = &v
-			}
-		}
-		b.recordSubagent(string(u.SessionID), u.GetTitle(), u.GetDescription(), running)
-	}
-	return nil
-}
-
 func (b *acpBridge) pruneV2TermsLocked() {
 	const maxV2Terms = 64
 	for len(b.v2TermOrder) > maxV2Terms {
@@ -577,212 +396,86 @@ func (b *acpBridge) pruneV2TermsLocked() {
 	}
 }
 
-func (b *acpBridge) handleV2TerminalUpdate(u acp2.SessionUpdateTerminalUpdate) {
+func (b *acpBridge) handleTerminalUpdate(u acpproto.TerminalUpdate) {
 	b.stateMu.Lock()
 	defer b.stateMu.Unlock()
-	tid := string(u.TerminalID)
-	if out := u.GetOutput(); out != nil && out.Data != "" {
-		if raw, err := base64.StdEncoding.DecodeString(out.Data); err == nil {
-			tb := &strings.Builder{}
-			tb.WriteString(truncateUTF8Tail(string(raw), acpMaxToolOutputSize))
-			if _, exists := b.v2Terms[tid]; !exists {
-				b.v2TermOrder = append(b.v2TermOrder, tid)
-			}
-			b.v2Terms[tid] = tb
-			b.pruneV2TermsLocked()
+	tid := u.TerminalID
+	if u.HasOutput {
+		tb := &strings.Builder{}
+		tb.WriteString(truncateUTF8Tail(string(u.Output), acpMaxToolOutputSize))
+		if _, exists := b.v2Terms[tid]; !exists {
+			b.v2TermOrder = append(b.v2TermOrder, tid)
 		}
+		b.v2Terms[tid] = tb
+		b.pruneV2TermsLocked()
 	}
-	if es := u.GetExitStatus(); es != nil && es.ExitCode != nil {
-		v := int32(*es.ExitCode)
+	if u.ExitCode != nil {
+		v := *u.ExitCode
 		b.v2TermCodes[tid] = &v
 	}
 }
 
-func (b *acpBridge) handleV2StateUpdate(st acp2.StateUpdate) {
+func (b *acpBridge) handleTerminalOutputChunk(u acpproto.TerminalOutputChunk) {
+	b.stateMu.Lock()
+	defer b.stateMu.Unlock()
+	tid := u.TerminalID
+	tb := b.v2Terms[tid]
+	if tb == nil {
+		tb = &strings.Builder{}
+		b.v2Terms[tid] = tb
+		b.v2TermOrder = append(b.v2TermOrder, tid)
+		b.pruneV2TermsLocked()
+	}
+	if room := acpMaxToolOutputSize - tb.Len(); room > 0 {
+		tb.WriteString(truncateUTF8(string(u.Data), room))
+	}
+}
+
+func (b *acpBridge) handleStateUpdate(st acpproto.StateUpdate) {
 	if b.replaying.Load() {
 		return
 	}
 	s := b.session()
-	switch v := st.Variant().(type) {
-	case acp2.StateUpdateRunning:
+	if st.Running {
 		if s != nil {
 			s.ReportStatus(protocol.AgentWorking, b.nextSeq())
 		}
-	case acp2.StateUpdateIdle:
-		defer b.requestCheckpoint()
-		b.flushOpenMessage()
-		b.finishLiveStep()
-		seq := b.nextSeq()
-		b.d.turns.end(b.sessionID, seq)
+		return
+	}
+	if st.Idle == nil {
+		return
+	}
+	defer b.requestCheckpoint()
+	b.flushOpenMessage()
+	b.finishLiveStep()
+	seq := b.nextSeq()
+	b.d.turns.end(b.sessionID, seq)
 
-		var usage *acp2.Usage
-		cancelled := false
-		var errObj *acp2.Error
-		switch iv := v.Value.Variant().(type) {
-		case acp2.IdleStateUpdateEndTurn:
-			usage = iv.GetUsage()
-		case acp2.IdleStateUpdateMaxTokens:
-			usage = iv.GetUsage()
-		case acp2.IdleStateUpdateMaxTurnRequests:
-			usage = iv.GetUsage()
-		case acp2.IdleStateUpdateCancelled:
-			usage = iv.GetUsage()
-			cancelled = true
-		case acp2.IdleStateUpdateError:
-			usage = iv.GetUsage()
-			errObj = iv.GetError()
-		case acp2.IdleStateUpdateRefusal:
-			usage = iv.GetUsage()
-		}
-		if usage != nil {
-			b.recordTokenUsage(usage.InputTokens, usage.GetCachedReadTokens(), usage.OutputTokens)
-		}
-		if s == nil {
-			return
-		}
-		b.d.refreshActivity(s)
-		if errObj != nil {
-			if errObj.Code == acp2.ErrorCodeAuthenticationRequired {
-				s.ReportAuthError(&protocol.AuthError{
-					Kind:     "auth",
-					Summary:  fmt.Sprintf("%s requires authentication", b.agentName),
-					Guidance: cmp.Or(errObj.Message, "Authenticate the ACP agent and retry."),
-				}, seq)
-			} else if errObj.Message != "" {
-				s.PostNotice(fmt.Sprintf("%s error", b.agentName), errObj.Message)
-			}
-			s.ReportStatus(protocol.AgentIdle, seq)
-			return
-		}
-		if cancelled {
-			s.ReportStatus(protocol.AgentIdle, seq)
-		} else if s.ReportTurnEnd(seq) && b.box == nil {
-			go b.d.turnDoneHooks(s)
-		}
+	if u := st.Idle.Usage; u != nil {
+		b.recordTokenUsage(u.InputTokens, u.CachedReadTokens, u.OutputTokens)
 	}
-}
-
-func (c *acpV2Client) RequestPermission(ctx context.Context, params *acp2.RequestPermissionRequest) (*acp2.RequestPermissionResponse, error) {
-	if params == nil {
-		return acp2.PermissionCancelled(), nil
+	if s == nil {
+		return
 	}
-	var (
-		toolName, acpKind, title string
-		rawInput                 []byte
-		locs                     []string
-	)
-	title = params.Title
-	if !params.Subject.IsZero() {
-		switch subj := params.Subject.Variant().(type) {
-		case acp2.RequestPermissionSubjectToolCall:
-			tc := subj.ToolCall
-			for _, loc := range tc.GetLocations() {
-				locs = append(locs, string(loc.Path))
-			}
-			toolName, acpKind, title, rawInput, locs = c.bridge.mergeToolCallForPermission(
-				string(tc.ToolCallID), tc.GetName(), string(tc.GetKind()), cmp.Or(tc.GetTitle(), title), tc.RawInput, locs,
-			)
-		case acp2.RequestPermissionSubjectCommand:
-			toolName = "command"
-			acpKind = "execute"
-			if title == "" {
-				title = subj.Command
-			}
-			rawInput, _ = json.Marshal(map[string]any{
-				"command": subj.Command,
-				"cwd":     string(subj.Cwd),
-			})
+	b.d.refreshActivity(s)
+	if errObj := st.Idle.Error; errObj != nil {
+		if errObj.AuthRequired {
+			s.ReportAuthError(&protocol.AuthError{
+				Kind:     "auth",
+				Summary:  fmt.Sprintf("%s requires authentication", b.agentName),
+				Guidance: cmp.Or(errObj.Message, "Authenticate the ACP agent and retry."),
+			}, seq)
+		} else if errObj.Message != "" {
+			s.PostNotice(fmt.Sprintf("%s error", b.agentName), errObj.Message)
 		}
+		s.ReportStatus(protocol.AgentIdle, seq)
+		return
 	}
-	opts := make([]acpPermOption, 0, len(params.Options))
-	for _, o := range params.Options {
-		opts = append(opts, acpPermOption{
-			id:   string(o.OptionID),
-			name: o.Name,
-			kind: string(o.Kind),
-		})
+	if st.Idle.Cancelled {
+		s.ReportStatus(protocol.AgentIdle, seq)
+	} else if s.ReportTurnEnd(seq) && b.box == nil {
+		go b.d.turnDoneHooks(s)
 	}
-	selected, cancelled := c.bridge.resolvePermission(ctx, toolName, acpKind, title, rawInput, locs, opts)
-	if cancelled || selected == "" {
-		return acp2.PermissionCancelled(), nil
-	}
-	return acp2.PermissionSelected(acp2.PermissionOptionID(selected)), nil
-}
-
-func renderV2ToolContent(items []acp2.ToolCallContent) (text string, termID string) {
-	var parts []string
-	for _, item := range items {
-		switch v := item.Variant().(type) {
-		case acp2.ToolCallContentContent:
-			if t := renderV2ContentBlock(v.Content); t != "" {
-				parts = append(parts, t)
-			}
-		case acp2.ToolCallContentDiff:
-			if patch := v.GetPatch(); patch != nil && patch.Text != "" {
-				parts = append(parts, patch.Text)
-			} else if len(v.Changes) > 0 {
-				var lines []string
-				for _, ch := range v.Changes {
-					switch c := ch.Variant().(type) {
-					case acp2.DiffChangeAdd:
-						lines = append(lines, "add "+string(c.Path))
-					case acp2.DiffChangeModify:
-						lines = append(lines, "modify "+string(c.Path))
-					case acp2.DiffChangeDelete:
-						lines = append(lines, "delete "+string(c.Path))
-					case acp2.DiffChangeMove:
-						lines = append(lines, fmt.Sprintf("move %s -> %s", c.OldPath, c.Path))
-					case acp2.DiffChangeCopy:
-						lines = append(lines, fmt.Sprintf("copy %s -> %s", c.OldPath, c.Path))
-					}
-				}
-				if len(lines) > 0 {
-					parts = append(parts, strings.Join(lines, "\n"))
-				}
-			}
-		case acp2.ToolCallContentTerminal:
-			termID = string(v.TerminalID)
-		}
-	}
-	return strings.Join(parts, "\n"), termID
-}
-
-func renderV1ContentBlock(blk acp1.ContentBlock) string {
-	switch c := blk.Variant().(type) {
-	case acp1.ContentBlockText:
-		return c.Text
-	case acp1.ContentBlockResource:
-		var tr acp1.TextResourceContents
-		if json.Unmarshal(c.Resource.RawJSON(), &tr) == nil && tr.Text != "" {
-			return tr.Text
-		}
-	case acp1.ContentBlockResourceLink:
-		label := cmp.Or(c.GetTitle(), c.Name, c.URI)
-		if c.URI != "" && label != c.URI {
-			return fmt.Sprintf("%s (%s)", label, c.URI)
-		}
-		return label
-	}
-	return ""
-}
-
-func renderV2ContentBlock(blk acp2.ContentBlock) string {
-	switch c := blk.Variant().(type) {
-	case acp2.ContentBlockText:
-		return c.Text
-	case acp2.ContentBlockResource:
-		var tr acp2.TextResourceContents
-		if json.Unmarshal(c.Resource.RawJSON(), &tr) == nil && tr.Text != "" {
-			return tr.Text
-		}
-	case acp2.ContentBlockResourceLink:
-		label := cmp.Or(c.GetTitle(), c.Name, c.URI)
-		if c.URI != "" && label != c.URI {
-			return fmt.Sprintf("%s (%s)", label, c.URI)
-		}
-		return label
-	}
-	return ""
 }
 
 // Daemon MCP resolution & session startup for ACP ----------------------------
@@ -908,28 +601,9 @@ func (d *Daemon) runACPOneShot(
 		}
 	}
 
-	var outText string
-	if bridge.protoVersion == "v2" {
-		v2Sess := bridge.agent.V2.Session(acp2.SessionID(bridge.acpSessionID.Load()))
-		turn := v2Sess.UntilIdle(runCtx)
-		if _, err := v2Sess.Prompt(runCtx, acp2.TextBlock(promptText)); err != nil {
-			return nil, d.wrapACPOneShotError(agentName, err)
-		}
-		text, _, err := turn.Text()
-		if err != nil {
-			return nil, d.wrapACPOneShotError(agentName, err)
-		}
-		outText = text
-	} else {
-		turn, err := bridge.v1Sess.Prompt(runCtx, acp1.TextBlock(promptText))
-		if err != nil {
-			return nil, d.wrapACPOneShotError(agentName, err)
-		}
-		text, _, err := turn.Text()
-		if err != nil {
-			return nil, d.wrapACPOneShotError(agentName, err)
-		}
-		outText = text
+	outText, err := acpproto.RunOneShotPrompt(runCtx, bridge.agent, bridge.v1Sess, bridge.acpSessionID.Load(), promptText)
+	if err != nil {
+		return nil, d.wrapACPOneShotError(agentName, err)
 	}
 	return &protocol.AgentPromptResult{
 		Output: strings.TrimSpace(outText),
@@ -938,11 +612,10 @@ func (d *Daemon) runACPOneShot(
 }
 
 func (d *Daemon) wrapACPOneShotError(agentName string, err error) error {
-	var reqErr *acpgo.RequestError
-	if errors.As(err, &reqErr) && int(reqErr.Code) == int(acp1.ErrorCodeAuthenticationRequired) {
+	if msg, ok := acpproto.IsAuthRequiredError(err); ok {
 		return &protocol.CodedError{
 			Code:    protocol.CodeAuthError,
-			Message: fmt.Sprintf("%s requires authentication: %s", agentName, reqErr.Message),
+			Message: fmt.Sprintf("%s requires authentication: %s", agentName, msg),
 		}
 	}
 	return fmt.Errorf("%s failed: %w", agentName, err)
