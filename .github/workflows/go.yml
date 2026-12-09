@@ -14,7 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  # lint, cross and test were one job that ran each step in turn and reached
+  # its 25-minute limit; split, they run side by side.
+  lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -37,31 +39,20 @@ jobs:
             exit 1
           fi
 
-      - name: Vet and cross-build root packages
+      - name: Vet and build root packages
         env:
           CGO_ENABLED: '0'
         run: |
           go vet ./...
           go vet -tags e2e ./internal/e2e
-          GOOS=darwin go vet ./...
-          GOOS=darwin go vet -tags e2e ./internal/e2e
           go test -tags e2e -c -o /dev/null ./internal/e2e
           go build ./cmd/...
-          GOOS=darwin go build ./cmd/...
-          GOOS=windows go build ./cmd/...
 
-      - name: Test root packages
-        env:
-          CGO_ENABLED: '0'
-        run: go test -count=1 ./...
-
-      - name: Vet and test mobile module
+      - name: Vet mobile module
         working-directory: app/mobile
         env:
           GOWORK: off
-        run: |
-          go vet ./...
-          go test -count=1 ./...
+        run: go vet ./...
 
       - name: Install and run staticcheck
         run: |
@@ -77,6 +68,54 @@ jobs:
           # unauthenticated GitHub API limit fails this step at random.
           github_token: ${{ github.token }}
       - run: buf lint
+
+  cross:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            app/mobile/go.sum
+
+      - name: Vet and cross-build for darwin and windows
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          GOOS=darwin go vet ./...
+          GOOS=darwin go vet -tags e2e ./internal/e2e
+          GOOS=darwin go build ./cmd/...
+          GOOS=windows go build ./cmd/...
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            app/mobile/go.sum
+
+      - name: Test root packages
+        env:
+          CGO_ENABLED: '0'
+        run: go test -count=1 ./...
+
+      - name: Test mobile module
+        working-directory: app/mobile
+        env:
+          GOWORK: off
+        run: go test -count=1 ./...
 
   race:
     runs-on: ubuntu-24.04
