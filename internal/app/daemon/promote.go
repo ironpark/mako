@@ -784,6 +784,23 @@ func (d *Daemon) reconcilePromotions(ctx context.Context) {
 
 		switch entry.Phase {
 		case PromoMoved:
+			if !movedInSession {
+				// Daemon crashed after rolling sessions.json back to main but
+				// before updating promotions.json to PromoOrphaned: preserve
+				// the worktree as PromoOrphaned instead of dropping the entry.
+				_ = gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix)
+				_ = d.promotions.Update(entry.Token, func(e *PromotionEntry) error {
+					e.Phase = PromoOrphaned
+					if e.OrphanReason == "" {
+						e.OrphanReason = "daemon restarted after promotion rollback"
+					}
+					return nil
+				})
+				if updated, ok := d.promotions.Get(entry.Token); ok {
+					d.notifyOrphanedPromotion(entry.SessionID, updated)
+				}
+				continue
+			}
 			if err := gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix); err != nil {
 				d.log.Warn("reconcile promotions: ref cleanup failed; retaining ledger entry",
 					"token", entry.Token, "session", entry.SessionID, "err", err)

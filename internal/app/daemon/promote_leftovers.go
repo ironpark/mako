@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -47,6 +48,12 @@ func (d *Daemon) listWorktreeLeftovers(ctx context.Context, req *protocol.ListWo
 		Leftovers: make([]*protocol.WorktreeLeftover, 0, len(entries)),
 	}
 	for _, entry := range entries {
+		// Only explicitly orphaned entries are surfaced as user leftovers;
+		// active intended/made/moved promotions are still managed by the
+		// promotion flow or boot reconciliation.
+		if entry.Phase != PromoOrphaned {
+			continue
+		}
 		if sessionFilter != "" && entry.SessionID != sessionFilter {
 			continue
 		}
@@ -114,6 +121,9 @@ func (d *Daemon) resolveWorktreeLeftover(ctx context.Context, req *protocol.Reso
 	if !ok {
 		return nil, fmt.Errorf("resolve worktree leftover: unknown token %q", token)
 	}
+	if entry.Phase != PromoOrphaned {
+		return nil, fmt.Errorf("resolve worktree leftover: promotion %q is in phase %q, not orphaned", token, entry.Phase)
+	}
 
 	switch action {
 	case protocol.LeftoverActionKeep:
@@ -121,7 +131,7 @@ func (d *Daemon) resolveWorktreeLeftover(ctx context.Context, req *protocol.Reso
 	case protocol.LeftoverActionRetire:
 		return d.resolveLeftoverRetire(ctx, entry, req)
 	case protocol.LeftoverActionResumeMove:
-		return d.resolveLeftoverResumeMove(ctx, entry)
+		return d.resolveLeftoverResumeMove(ctx, entry, req)
 	default:
 		return nil, fmt.Errorf("resolve worktree leftover: unsupported action %q (want %q, %q, or %q)",
 			action, protocol.LeftoverActionResumeMove, protocol.LeftoverActionKeep, protocol.LeftoverActionRetire)
@@ -146,6 +156,14 @@ func (d *Daemon) resolveLeftoverKeep(ctx context.Context, entry PromotionEntry) 
 }
 
 func (d *Daemon) resolveLeftoverRetire(ctx context.Context, entry PromotionEntry, req *protocol.ResolveWorktreeLeftover) (*protocol.ResolveWorktreeLeftoverResult, error) {
+	if entry.WorktreePath != "" {
+		d.sessionMu.Lock()
+		occupied := d.hasSessionInWorktreeLocked(entry.WorktreePath)
+		d.sessionMu.Unlock()
+		if occupied {
+			return nil, fmt.Errorf("retire worktree %s: worktree is currently occupied by a session", entry.WorktreePath)
+		}
+	}
 	retireCtx, cancel := context.WithTimeout(ctx, gitops.RemoveWorktreeTimeout)
 	defer cancel()
 
@@ -227,7 +245,7 @@ func (d *Daemon) resolveLeftoverRetire(ctx context.Context, entry PromotionEntry
 	}, nil
 }
 
-func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionEntry) (*protocol.ResolveWorktreeLeftoverResult, error) {
+func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionEntry, req *protocol.ResolveWorktreeLeftover) (*protocol.ResolveWorktreeLeftoverResult, error) {
 	if entry.WorktreePath == "" {
 		return nil, errors.New("resume move: leftover entry has no worktree path")
 	}
@@ -247,19 +265,55 @@ func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionE
 	live, hasLive := d.sessions.get(entry.SessionID)
 	saved, hasSaved := d.saved[entry.SessionID]
 	childAtWork := d.childAtWorkLocked(entry.SessionID)
+	occupied := d.hasSessionInWorktreeLocked(entry.WorktreePath)
 	d.sessionMu.Unlock()
 	if !hasLive && (!hasSaved || saved.Info == nil) {
 		return nil, fmt.Errorf("resume move: unknown session %q", entry.SessionID)
+	}
+	if occupied {
+		return nil, fmt.Errorf("resume move: worktree %s is already occupied by a session", entry.WorktreePath)
 	}
 
 	var info *protocol.SessionInfo
 	if hasLive {
 		info = live.Info()
+	} else {
+		info = proto.CloneOf(saved.Info)
+	}
+	if err := d.denyPeerSession(ctx, req.GetNodeId(), entry.SessionID, info); err != nil {
+		return nil, err
+	}
+
+	// Refuse direct SSH sessions.
+	directSSH := d.isDirectSSH(req.GetNodeId()) ||
+		d.isDirectSSH(info.GetNodeId()) ||
+		(config.IsSSHNodeID(info.GetNodeId()) && !d.local(info.GetNodeId()))
+	if directSSH {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "mid-session worktree promotion is not supported for direct-SSH sessions",
+		}
+	}
+
+	// Refuse sandboxed sessions and sandbox-tainted checkouts/worktrees.
+	curProject := strings.TrimSpace(info.GetProject())
+	_, mainRepo := gitops.WorkTree(curProject)
+	if saved.Sandbox != "" || d.sandboxed(entry.SessionID) ||
+		d.worktreeSandboxed(curProject) ||
+		d.worktreeSandboxed(entry.WorktreePath) ||
+		(mainRepo != "" && d.worktreeSandboxed(mainRepo)) ||
+		(entry.Repo != "" && d.worktreeSandboxed(entry.Repo)) ||
+		d.folderSandbox(curProject) != "" {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "mid-session worktree promotion is not supported for sandboxed or sandbox-tainted checkouts",
+		}
+	}
+
+	if hasLive {
 		if why := busyForPromotion(live, info, childAtWork); why != "" {
 			return nil, fmt.Errorf("resume move: %s", why)
 		}
-	} else {
-		info = proto.CloneOf(saved.Info)
 	}
 
 	wasRunning := hasLive && info.GetState() != protocol.StateExited

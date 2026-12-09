@@ -1089,6 +1089,28 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		})
 		cancel()
 		if err != nil {
+			var preserved *gitops.WorktreePreservedError
+			if errors.As(err, &preserved) && preserved.Made.Path != "" && d.promotions != nil {
+				tok := preserved.Made.Token
+				if tok == "" {
+					tok, _ = gitops.NewPromotionToken()
+				}
+				if tok != "" {
+					_ = d.promotions.Put(PromotionEntry{
+						Token:          tok,
+						SessionID:      id,
+						Repo:           preserved.Made.Repo,
+						SourceProject:  project,
+						WorktreePath:   preserved.Made.Path,
+						DestProject:    preserved.Made.Path,
+						Branch:         preserved.Made.Branch,
+						BaseOID:        preserved.Made.BaseOID,
+						BootstrapFiles: preserved.Made.BootstrapFiles,
+						Phase:          PromoOrphaned,
+						OrphanReason:   fmt.Sprintf("worktree bootstrap failed; preserved (%v)", err),
+					})
+				}
+			}
 			return nil, err
 		}
 		w.Repo, w.Path, w.Branch, w.SkippedHooks = made.Repo, made.Path, made.Branch, made.SkippedHooks

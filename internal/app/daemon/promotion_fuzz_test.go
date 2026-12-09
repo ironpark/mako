@@ -526,6 +526,227 @@ func TestFreshStartWorktreeFailurePreservesIgnoredEnvAsOrphaned(t *testing.T) {
 	}
 }
 
+// TestVerifierFindingsLeftoverGuardsReconcileMovedAndAddWorktreePreserved locks
+// down all 3 verifier audit findings:
+//  1. ListWorktreeLeftovers/ResolveWorktreeLeftover only expose/act on PromoOrphaned
+//     entries, Retire refuses occupied worktrees, and ResumeMove enforces
+//     direct-SSH & sandbox guards.
+//  2. reconcilePromotions transitions PromoMoved with !movedInSession to
+//     PromoOrphaned instead of deleting the ledger entry.
+//  3. AddWorktree setup_cmd failure preserving .env returns WorktreePreservedError
+//     and records PromoOrphaned in promotions.json.
+func TestVerifierFindingsLeftoverGuardsReconcileMovedAndAddWorktreePreserved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX git test")
+	}
+
+	t.Run("non_orphaned_hidden_occupied_and_sandbox_refused", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		repo, _ := initDaemonGitRepo(t, "")
+		d := New(&config.Config{NodeID: "n1"}, nil)
+		if err := d.loadSessions(cfgDir); err != nil {
+			t.Fatal(err)
+		}
+
+		prepActive, err := gitops.PreparePromotion(t.Context(), gitops.PromoteOptions{
+			SessionID: "s-active",
+			Project:   repo,
+			Branch:    "feat/active-made",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.promotions.Put(PromotionEntry{
+			Token:        prepActive.Mark.Token,
+			SessionID:    "s-active",
+			Repo:         repo,
+			WorktreePath: prepActive.Made.Path,
+			Branch:       prepActive.Made.Branch,
+			BaseOID:      prepActive.Mark.BaseOID,
+			Phase:        PromoMade,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Non-orphaned PromoMade must NOT appear in ListWorktreeLeftovers and must be refused by Resolve.
+		listed, err := d.listWorktreeLeftovers(t.Context(), &protocol.ListWorktreeLeftovers{Repo: repo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(listed.GetLeftovers()) != 0 {
+			t.Fatalf("expected 0 leftovers for PromoMade entry, got %+v", listed.GetLeftovers())
+		}
+		if _, err := d.resolveWorktreeLeftover(t.Context(), &protocol.ResolveWorktreeLeftover{
+			Token:  prepActive.Mark.Token,
+			Action: protocol.LeftoverActionKeep,
+		}); err == nil || !strings.Contains(err.Error(), "not orphaned") {
+			t.Fatalf("expected non-orphaned refusal, got %v", err)
+		}
+
+		// Occupied worktree must be refused by Retire even if marked PromoOrphaned.
+		if err := d.promotions.Update(prepActive.Mark.Token, func(e *PromotionEntry) error {
+			e.Phase = PromoOrphaned
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		d.sessionMu.Lock()
+		d.saved["s-occupant"] = savedSession{
+			Info: &protocol.SessionInfo{
+				Id:       "s-occupant",
+				NodeId:   "n1",
+				Agent:    "shell",
+				Project:  prepActive.Made.Path,
+				Worktree: &protocol.Worktree{Repo: repo, Path: prepActive.Made.Path, Branch: prepActive.Made.Branch},
+				State:    protocol.StateStopped,
+			},
+			Request: &protocol.OpenSession{Agent: "shell", Project: prepActive.Made.Path},
+		}
+		d.saved["s-sandboxed"] = savedSession{
+			Info:    &protocol.SessionInfo{Id: "s-sandboxed", NodeId: "n1", Agent: "shell", Project: repo, State: protocol.StateStopped},
+			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+			Sandbox: agentspec.SandboxWorkspace,
+		}
+		d.saved["s-ssh"] = savedSession{
+			Info:    &protocol.SessionInfo{Id: "s-ssh", NodeId: "ssh:prod", Agent: "shell", Project: repo, State: protocol.StateStopped},
+			Request: &protocol.OpenSession{NodeId: "ssh:prod", Agent: "shell", Project: repo},
+		}
+		d.sessionMu.Unlock()
+
+		if _, err := d.resolveWorktreeLeftover(t.Context(), &protocol.ResolveWorktreeLeftover{
+			Token:  prepActive.Mark.Token,
+			Action: protocol.LeftoverActionRetire,
+		}); err == nil || !strings.Contains(err.Error(), "occupied") {
+			t.Fatalf("expected occupied refusal on retire, got %v", err)
+		}
+
+		// ResumeMove must refuse sandboxed and direct-SSH sessions.
+		prepFree, err := gitops.PreparePromotion(t.Context(), gitops.PromoteOptions{
+			SessionID: "s-sandboxed",
+			Project:   repo,
+			Branch:    "feat/free-sandbox",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.promotions.Put(PromotionEntry{
+			Token:        prepFree.Mark.Token,
+			SessionID:    "s-sandboxed",
+			Repo:         repo,
+			WorktreePath: prepFree.Made.Path,
+			Branch:       prepFree.Made.Branch,
+			Phase:        PromoOrphaned,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.resolveWorktreeLeftover(t.Context(), &protocol.ResolveWorktreeLeftover{
+			Token:  prepFree.Mark.Token,
+			Action: protocol.LeftoverActionResumeMove,
+		}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+			t.Fatalf("expected CodeUnsupported for sandboxed resume_move, got %v", err)
+		}
+		if err := d.promotions.Update(prepFree.Mark.Token, func(e *PromotionEntry) error {
+			e.SessionID = "s-ssh"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.resolveWorktreeLeftover(t.Context(), &protocol.ResolveWorktreeLeftover{
+			Token:  prepFree.Mark.Token,
+			Action: protocol.LeftoverActionResumeMove,
+		}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+			t.Fatalf("expected CodeUnsupported for direct-SSH resume_move, got %v", err)
+		}
+	})
+
+	t.Run("reconcile_moved_without_session_move_transitions_to_orphaned", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		repo, _ := initDaemonGitRepo(t, "")
+		prep, err := gitops.PreparePromotion(t.Context(), gitops.PromoteOptions{
+			SessionID: "s-moved-rb",
+			Project:   repo,
+			Branch:    "feat/moved-rollback-crash",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := New(&config.Config{NodeID: "n1"}, nil)
+		if err := d.loadSessions(cfgDir); err != nil {
+			t.Fatal(err)
+		}
+		// Session was rolled back to main checkout, while promotions.json still had PromoMoved.
+		d.sessionMu.Lock()
+		d.saved["s-moved-rb"] = savedSession{
+			Info:    &protocol.SessionInfo{Id: "s-moved-rb", NodeId: "n1", Agent: "shell", Project: repo, State: protocol.StateStopped},
+			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+		}
+		d.sessionMu.Unlock()
+		if err := d.promotions.Put(PromotionEntry{
+			Token:          prep.Mark.Token,
+			SessionID:      "s-moved-rb",
+			Repo:           repo,
+			SourceProject:  repo,
+			WorktreePath:   prep.Made.Path,
+			DestProject:    prep.NewProject,
+			Branch:         prep.Made.Branch,
+			BaseOID:        prep.Mark.BaseOID,
+			SnapshotPrefix: prep.SnapshotPrefix,
+			Phase:          PromoMoved,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		d.reconcilePromotions(t.Context())
+		got, ok := d.promotions.Get(prep.Mark.Token)
+		if !ok || got.Phase != PromoOrphaned {
+			t.Fatalf("PromoMoved with !movedInSession reconciled to %+v (ok=%v), want PromoOrphaned", got, ok)
+		}
+		if _, statErr := os.Stat(prep.Made.Path); statErr != nil {
+			t.Fatalf("worktree unexpectedly removed: %v", statErr)
+		}
+	})
+
+	t.Run("addworktree_setup_failure_preserving_env_records_orphaned", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		toml := "setup_cmd = \"printf 'SETUP_FAIL_ENV=1\\n' > .env; exit 1\"\n"
+		repo, tomlData := initDaemonGitRepo(t, toml)
+		if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mustRunGit(t, repo, "add", ".gitignore")
+		mustRunGit(t, repo, "commit", "-q", "-m", "ignore env")
+
+		cfg := config.Default()
+		cfg.NodeID = "n1"
+		d := New(cfg, nil)
+		if err := d.loadSessions(cfgDir); err != nil {
+			t.Fatal(err)
+		}
+		d.repoTrust = repotrust.Open(cfgDir)
+		if _, err := d.repoTrust.Trust(repo, gitops.WorktreeConfigFile, repotrust.Hash(tomlData)); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := d.startSessionWithParent(t.Context(), "s-setup-fail-env", &protocol.OpenSession{
+			Agent:   "shell",
+			Project: repo,
+			Worktree: &protocol.Worktree{
+				Branch: "feat/setup-fail-env",
+			},
+		}, "", "")
+		if err == nil {
+			t.Fatal("expected startSessionWithParent to fail when setup_cmd exits 1")
+		}
+		entries := d.promotions.List()
+		if len(entries) != 1 || entries[0].Phase != PromoOrphaned || entries[0].SessionID != "s-setup-fail-env" {
+			t.Fatalf("expected 1 PromoOrphaned entry for s-setup-fail-env, got %+v", entries)
+		}
+		if got, rerr := os.ReadFile(filepath.Join(entries[0].WorktreePath, ".env")); rerr != nil || string(got) != "SETUP_FAIL_ENV=1\n" {
+			t.Fatalf("preserved .env = %q, err=%v", got, rerr)
+		}
+	})
+}
+
 // snapshotDirHashes computes a deterministic map[relPath]sha256 for every
 // regular file and symlink under root (skipping .git) including .gitignore'd
 // files, used as the Zero Data Loss oracle in FuzzPromotionMachine.
@@ -825,9 +1046,9 @@ func FuzzPromotionMachine(f *testing.F) {
 					break
 				}
 
-			case 7: // Explicit authorized Retire (Modified+Untracked+Ignored) on one unlocked entry.
+			case 7: // Explicit authorized Retire (Modified+Untracked+Ignored) on one unlocked orphaned entry.
 				for _, e := range d.promotions.List() {
-					if slices.Contains(lockedPaths, e.WorktreePath) {
+					if e.Phase != PromoOrphaned || slices.Contains(lockedPaths, e.WorktreePath) {
 						continue
 					}
 					res, err := d.resolveWorktreeLeftover(t.Context(), &protocol.ResolveWorktreeLeftover{
@@ -847,6 +1068,9 @@ func FuzzPromotionMachine(f *testing.F) {
 
 			case 8: // Keep one orphaned entry (preserves files on disk, clears ledger entry).
 				for _, e := range d.promotions.List() {
+					if e.Phase != PromoOrphaned {
+						continue
+					}
 					res, err := d.resolveWorktreeLeftover(t.Context(), &protocol.ResolveWorktreeLeftover{
 						Token:  e.Token,
 						Action: protocol.LeftoverActionKeep,

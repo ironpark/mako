@@ -126,6 +126,31 @@ type MadeWorktree struct {
 	BootstrapFiles map[string]string
 }
 
+// WorktreePreservedError is returned by AddWorktree when bootstrap or setup_cmd
+// failed AFTER creating the worktree and Move-Then-Verify Retire refused to
+// delete the worktree (for example because setup_cmd created a .gitignore'd
+// file such as .env). Callers can inspect Made to record a PromoOrphaned
+// leftover entry.
+type WorktreePreservedError struct {
+	Made      MadeWorktree
+	Err       error
+	RetireErr error
+}
+
+func (e *WorktreePreservedError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *WorktreePreservedError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
 // AddWorktree makes a worktree on a new branch in the repository dir is
 // in, beside its main work tree, and bootstraps it as the repository's
 // .mako/worktree.toml says.
@@ -200,7 +225,8 @@ func AddWorktree(ctx context.Context, dir string, w NewWorktree) (MadeWorktree, 
 		return MadeWorktree{}, err
 	}
 	if err := markPromotionWorktree(ctx, path, token); err != nil {
-		return MadeWorktree{}, fmt.Errorf("mark worktree token: %w", err)
+		made := MadeWorktree{Repo: repo, Path: path, Branch: branch, Start: base, Token: token, BaseOID: startOID}
+		return made, &WorktreePreservedError{Made: made, Err: fmt.Errorf("mark worktree token: %w", err)}
 	}
 	// The base the setup_cmd is told of is the one the worktree records,
 	// which its teardown_cmd is told of in turn.
@@ -213,7 +239,7 @@ func AddWorktree(ctx context.Context, dir string, w NewWorktree) (MadeWorktree, 
 		// the worktree intact rather than destroying user/setup data.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 		defer cancel()
-		_, _ = retireLocked(rctx, RetireTarget{
+		_, retireErr := retireLocked(rctx, RetireTarget{
 			Repo:           repo,
 			WorktreePath:   path,
 			Branch:         branch,
@@ -221,6 +247,19 @@ func AddWorktree(ctx context.Context, dir string, w NewWorktree) (MadeWorktree, 
 			Token:          token,
 			BootstrapFiles: bootstrapFiles,
 		}, RetireAllow{Branch: true})
+		if retireErr != nil {
+			made := MadeWorktree{
+				Repo:           repo,
+				Path:           path,
+				Branch:         branch,
+				Start:          base,
+				Base:           from,
+				Token:          token,
+				BaseOID:        startOID,
+				BootstrapFiles: bootstrapFiles,
+			}
+			return made, &WorktreePreservedError{Made: made, Err: err, RetireErr: retireErr}
+		}
 		return MadeWorktree{}, err
 	}
 	made := MadeWorktree{
