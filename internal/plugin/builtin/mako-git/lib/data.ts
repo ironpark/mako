@@ -1,5 +1,5 @@
 // Data loading for mako-git: watches the folder's worktree, loads status,
-// history (fingerprint-deduplicated), forge branch status, and selected commit
+// lazy/fingerprint-deduplicated history, forge branch status, and selected commit
 // details in parallel while preserving previous view data on transient errors.
 
 import type {
@@ -20,8 +20,8 @@ import { PanelJobs } from "./jobs.js";
 import { loadForge } from "./forge.js";
 import {
   applyPRPick,
-  asRuntimeState,
   attachStateSerializer,
+  ephemeralOf,
   expireNote,
   normalizePRs,
   rememberLocale,
@@ -105,6 +105,36 @@ function forgePollTTL(
   return runsActive ? 10_000 : (autoFixActive ? (POLL_SECONDS - 5) * 1000 : 60_000);
 }
 
+function applyHistoryResult(
+  s: PanelState,
+  res: PromiseSettledResult<GitServiceHistoryResponse> | null,
+): void {
+  if (!res) return;
+  if (res.status === "fulfilled") {
+    const h = res.value || {};
+    if (!h.unchanged) {
+      s.history = {
+        commits: Array.isArray(h.commits) ? h.commits : [],
+        current: h.current || "",
+        more: Boolean(h.more),
+        fingerprint: h.fingerprint || "",
+      };
+      s.fingerprint = h.fingerprint || "";
+    }
+    s.historyErr = "";
+    ephemeralOf(s).historyStale = false;
+  } else {
+    s.historyErr = errMsg(res.reason);
+  }
+}
+
+async function loadHistory(s: PanelState, ctx: ScopeContext): Promise<void> {
+  const [res] = await Promise.allSettled([
+    ctx.git.history({ max: 500, known: s.fingerprint || "" }),
+  ]);
+  applyHistoryResult(s, res);
+}
+
 export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: PanelRuntime): Promise<void> {
   const { autoFix } = runtime;
   if (String(s.diffScope) === "latest_turn") s.diffScope = "latest-turn";
@@ -117,16 +147,33 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
   } else if (s.message && !sharedDraft) {
     setFolderCommitDraft(runtime, ctx.scopeKey, s.message);
   }
-  const rs = asRuntimeState(s);
+  const ep = ephemeralOf(s);
   await runtime.jobs.reconcile(s, runtime.mako);
-  const light = Boolean(rs.lightLoad) && Boolean(s.status) && !s.status?.notRepo;
-  rs.lightLoad = false;
+  const light = Boolean(ep.lightLoad) && Boolean(s.status) && !s.status?.notRepo;
+  ep.lightLoad = false;
   if (light) {
+    let fetchedHistory = false;
+    let fetchedCommit = false;
     const asked: Promise<void>[] = [loadForge(s, ctx, runtime, true)];
+    if (s.view === "history" && (!s.history || ep.historyStale || !s.fingerprint)) {
+      fetchedHistory = true;
+      asked.push(loadHistory(s, ctx));
+    }
     if (s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
+      fetchedCommit = true;
       asked.push(loadCommitDetail(s, ctx, s.commit.hash));
     }
     await Promise.all(asked);
+    // loadForge may apply a pending open command (e.g. open:commit:<hash> or
+    // open:view:history) that switches to the history tab or selects a commit.
+    const post: Promise<void>[] = [];
+    if (!fetchedHistory && s.view === "history" && (!s.history || ep.historyStale || !s.fingerprint)) {
+      post.push(loadHistory(s, ctx));
+    }
+    if (!fetchedCommit && s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
+      post.push(loadCommitDetail(s, ctx, s.commit.hash));
+    }
+    if (post.length > 0) await Promise.all(post);
     return;
   }
 
@@ -134,13 +181,23 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
   const requestedBase = diffScope === "branch" ? (s.base || "") : "";
   const knownFingerprint = s.fingerprint || "";
   // Refreshed by hand, the work tree is read anew, not as last read.
-  const fresh = Boolean(rs.statusFresh);
-  rs.statusFresh = false;
+  const fresh = Boolean(ep.statusFresh);
+  ep.statusFresh = false;
+  const standalone = Boolean(ctx && ctx.view && ctx.view.standalone);
+  // Lazy-load 500-commit history only when the history pane is visible
+  // (standalone split or history tab), no history has been loaded yet, or
+  // the user explicitly requested a fresh refresh.
+  const needHistory = standalone || s.view === "history" || !s.history || fresh;
+  if (!needHistory) {
+    ep.historyStale = true;
+  }
 
   // Always fetch uncommitted status for toolbar metadata and the Uncommitted
   // scope so s.diffScope remains the single source of truth.
   const statusPromise = ctx.git.status(fresh ? { base: "", fresh: true } : { base: "" });
-  const historyPromise = ctx.git.history({ max: 500, known: knownFingerprint });
+  const historyPromise = needHistory
+    ? ctx.git.history({ max: 500, known: knownFingerprint })
+    : null;
   const scopedPromise = (diffScope === "latest-turn" || diffScope === "branch")
     ? ctx.git.scopedChanges(diffScope === "latest-turn"
       ? { diffScope: "latest-turn", sessionId: effectiveTurnSession(s, ctx), fresh }
@@ -152,12 +209,13 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
 
   const [statusRes, historyRes, scopedRes, branchCommitsRes] = await Promise.allSettled([
     statusPromise,
-    historyPromise,
+    historyPromise ?? Promise.resolve(null),
     scopedPromise ?? Promise.resolve(null),
     branchCommitsPromise ?? Promise.resolve(null),
   ]);
 
-  let effectiveHistoryRes: PromiseSettledResult<GitServiceHistoryResponse> | null = historyRes;
+  let effectiveHistoryRes: PromiseSettledResult<GitServiceHistoryResponse> | null =
+    needHistory ? (historyRes as PromiseSettledResult<GitServiceHistoryResponse>) : null;
   if (statusRes.status === "fulfilled") {
     let st: GitServiceStatusResponse = statusRes.value || {};
     const nextRoot = st.root || "";
@@ -215,21 +273,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
     s.statusErr = errMsg(statusRes.reason);
   }
 
-  if (effectiveHistoryRes && effectiveHistoryRes.status === "fulfilled") {
-    const h = effectiveHistoryRes.value || {};
-    if (!h.unchanged) {
-      s.history = {
-        commits: Array.isArray(h.commits) ? h.commits : [],
-        current: h.current || "",
-        more: Boolean(h.more),
-        fingerprint: h.fingerprint || "",
-      };
-      s.fingerprint = h.fingerprint || "";
-    }
-    s.historyErr = "";
-  } else if (effectiveHistoryRes) {
-    s.historyErr = errMsg(effectiveHistoryRes.reason);
-  }
+  applyHistoryResult(s, effectiveHistoryRes);
 
   if (diffScope === "latest-turn" || diffScope === "branch") {
     if (scopedRes.status === "fulfilled" && scopedRes.value) {
@@ -279,6 +323,9 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
   let forcedForge = false;
   if (s.status && !s.status.notRepo && s.status.root && s.status.branch) {
     const branch = s.status.branch;
+    // headHash tracks HEAD when history is loaded (standalone / history tab);
+    // when history is lazy-loaded, handleGitJob/handleForgeJob set s.forgeForce
+    // on HEAD-moving operations so branchStatus still refreshes immediately.
     const headHash = (s.history && s.history.current) || "";
     const forgeKey = `${s.status.root}\0${branch}\0${headHash}\0${s.status.ahead}\0${s.status.behind}`;
     const ttl = forgePollTTL(autoFix, s, ctx);

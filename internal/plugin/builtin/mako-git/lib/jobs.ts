@@ -1,6 +1,6 @@
 import type { JobStatus, Mako } from "@mako/plugin";
-import { asRuntimeState, ensureJobs, settleBusy, type CoreJobMeta } from "./state.js";
-import type { PanelState } from "./types.js";
+import { ensureJobs, settleBusy } from "./state.js";
+import type { PanelState, PendingJobMeta } from "./types.js";
 
 // Only not-found is conclusive when the host rejects a lookup.
 export async function jobStatus(mako: Mako, id: string): Promise<JobStatus | "not-found" | undefined> {
@@ -15,24 +15,24 @@ export async function jobStatus(mako: Mako, id: string): Promise<JobStatus | "no
 // A terminal event may reach the plugin after the originating panel closes.
 // Retire the job on that exact state even if the panel remounts without a load.
 export class PanelJobs {
-  private readonly awaitingEvent = new Map<string, { panel: PanelState; meta: CoreJobMeta }>();
+  private readonly awaitingEvent = new Map<string, { panel: PanelState; meta: PendingJobMeta }>();
 
-  track(panel: PanelState, id: string, meta: CoreJobMeta): void {
+  track(panel: PanelState, id: string, meta: PendingJobMeta): void {
     ensureJobs(panel)[id] = meta;
     this.awaitingEvent.set(id, { panel, meta });
   }
 
-  finish(id: string): CoreJobMeta {
+  finish(id: string): PendingJobMeta {
     const entry = this.awaitingEvent.get(id);
     if (!entry) return {};
     this.awaitingEvent.delete(id);
-    delete asRuntimeState(entry.panel).jobs[id];
+    delete entry.panel.jobs[id];
     settleBusy(entry.panel);
     return entry.meta;
   }
 
   async reconcile(panel: PanelState, mako: Mako): Promise<void> {
-    const jobs = asRuntimeState(panel).jobs;
+    const jobs = panel.jobs;
     const ids = Object.keys(jobs || {});
     if (!ids.length) return;
     await Promise.all(ids.map(async (id) => {

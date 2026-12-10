@@ -2,26 +2,18 @@
 
 import type { BlockContext, NodeOptions } from "@mako/plugin";
 import type {
-  AuthDialog,
-  GitAuthRetry,
-  AutoFixDialog,
-  BranchDialog,
-  ConfirmDialog,
-  ForgeBranchPullRequest,
-  ForgeKind,
+  ForgeItemState,
   ForgeServiceBranchStatusResponse,
+  GitAuthRetry,
   GitFile,
   GitServiceStatusResponse,
-  KeptForgeItem,
   Mako,
-  MergeDialog,
+  NormalizedBranchPR,
+  PanelDialog,
+  PanelEphemeralState,
   PanelState,
-  PullRequestDialog,
-  ReleaseDialog,
+  PendingJobMeta,
   ScopeContext,
-  StackPrsCache,
-  StashDialog,
-  TagDialog,
   Translator,
   Ui,
   UiNode,
@@ -29,130 +21,37 @@ import type {
   ViewedState,
 } from "./types.js";
 
-export interface CoreMergeDialog extends Omit<MergeDialog, "stack" | "number"> {
-  stack?: boolean;
-  number?: number;
-  titles: string[];
+export type { NormalizedBranchPR };
+
+export function initialEphemeralState(): PanelEphemeralState {
+  return {
+    lightLoad: false,
+    statusFresh: false,
+    historyStale: false,
+    draftingCommit: false,
+    commitMsgGen: 0,
+    commitDraftReqId: 0,
+    commitAllFiles: false,
+    allPrFiles: false,
+    viewedOpen: false,
+    descOpen: null,
+    keptItems: [],
+    stackPrs: null,
+    guide: null,
+    guideRuns: {},
+    guideGen: 0,
+    guideOpen: {},
+  };
 }
 
-export type CorePanelDialog =
-  | AutoFixDialog
-  | PullRequestDialog
-  | ReleaseDialog
-  | CoreMergeDialog
-  | ConfirmDialog
-  | AuthDialog
-  | BranchDialog
-  | StashDialog
-  | TagDialog;
-
-export interface KeptItemsBox {
-  list: KeptForgeItem[];
-}
-
-export interface StackPrsEntry extends StackPrsCache {
-  triedAt?: number;
-}
-
-export interface ViewedJobPayload {
-  n: number;
-  seqs: Record<string, number>;
-}
-
-export interface CoreJobMeta {
-  op?: string;
-  label?: string;
-  clearCommit?: boolean;
-  rebase?: boolean;
-  checkout?: boolean;
-  kind?: ForgeKind;
-  number?: number;
-  releaseId?: string;
-  path?: string;
-  seq?: number;
-  forge?: boolean;
-  quiet?: boolean;
-  worktree?: boolean;
-  clearComment?: boolean;
-  guide?: number;
-  gen?: number;
-  viewed?: boolean | ViewedJobPayload;
-  [key: string]: unknown;
-}
-
-export type GuideKind = "core" | "design" | "mechanical" | "tests" | "docs" | "config";
-
-export interface GuideSection {
-  title: string;
-  kind: GuideKind;
-  explain: string;
-  focus: string[];
-  files: string[];
-  other?: boolean;
-}
-
-export interface GuideData {
-  summary: string;
-  sections: GuideSection[];
-}
-
-export interface StoredGuideRecord {
-  head: string;
-  at: number;
-  agent: string;
-  guide: GuideData;
-}
-
-export interface LiveGuideState {
-  pr: number;
-  gen?: number;
-  status: "" | "fetching" | "asking" | "done" | "error";
-  rec: StoredGuideRecord | null;
-  err: string;
-  requestId?: string;
-  asked?: boolean;
-  project?: string;
-  root?: string;
-  scopeKey?: string;
-  head?: string;
-  files?: string[];
-  agent?: string;
-}
-
-export interface NormalizedBranchPR extends ForgeBranchPullRequest {
-  number: number;
-  title: string;
-  checks: string;
-  draft: boolean;
-  base: string;
-  head: string;
-  author: string;
-  fork: boolean;
-  headOwner: string;
-  url: string;
-  association: string;
-}
-
-export interface PanelRuntimeState
-  extends Omit<PanelState, "dialog" | "jobs" | "keptItems" | "stackPrs" | "guide"> {
-  dialog: CorePanelDialog | null;
-  jobs: Record<string, CoreJobMeta>;
-  lightLoad?: boolean;
-  statusFresh?: boolean;
-  commitAllFiles?: boolean;
-  descOpen?: boolean | null;
-  allPrFiles?: boolean;
-  viewedOpen?: boolean;
-  keptItems?: KeptItemsBox;
-  stackPrs?: StackPrsEntry | null;
-  guide?: LiveGuideState | null;
-  guideRuns?: Record<number, LiveGuideState>;
-  guideGen?: number;
-  guideOpen?: Record<string, boolean>;
-}
-
-export function asRuntimeState(s: PanelState): PanelRuntimeState {
-  return s as unknown as PanelRuntimeState;
+// ephemeralOf returns the panel's non-persisted runtime bag, initializing it
+// lazily if the state was just cloned or restored from JSON storage.
+export function ephemeralOf(s: PanelState): PanelEphemeralState {
+  attachStateSerializer(s);
+  if (!s.ephemeral || typeof s.ephemeral !== "object") {
+    s.ephemeral = initialEphemeralState();
+  }
+  return s.ephemeral;
 }
 
 export function initialState(): PanelState {
@@ -200,31 +99,22 @@ export function initialState(): PanelState {
     jobs: {},
     locale: "",
     scopeKey: "",
-    // view is the panel's tab: changes, history, prs, issues, or actions.
+    // view is the panel's tab: changes, history, prs, issues, actions, or releases.
     view: "changes",
     // forgeName is the forge the branch status found ("" for none) once
-    // forgeChecked; lists hold each kind's list (pr, issue, run), filters
+    // forgeChecked; lists hold each kind's list (pr, issue, run, release), filters
     // which of pull requests and issues are listed.
     forgeName: "",
     forgeChecked: false,
     lists: {},
     filters: { pr: "open", issue: "open" },
     listForce: false,
-    // item is the pull request, issue, or run shown in full: { kind,
-    // number, detail, err, at }, or null.
+    // item is the pull request, issue, run, or release shown in full:
+    // { kind, number, runId, releaseId, detail, err, at }, or null.
     item: null,
     itemForce: false,
     comment: "",
   };
-}
-
-// unsaved marks an object so JSON.stringify serializes it as saved instead of
-// its live in-memory fields.
-export function unsaved<T extends object>(obj: T, saved: unknown): T {
-  if (obj && typeof obj === "object") {
-    Object.defineProperty(obj, "toJSON", { value: () => saved, enumerable: false, configurable: true });
-  }
-  return obj;
 }
 
 function serializeViewed(v: unknown): ViewedState | undefined {
@@ -243,9 +133,24 @@ function serializeViewed(v: unknown): ViewedState | undefined {
   return { pr: Number(viewed.pr) || 0, marks, seq: Number(viewed.seq) || 0 };
 }
 
+function serializeItem(v: unknown): ForgeItemState | null {
+  if (!v || typeof v !== "object") return null;
+  const it = v as ForgeItemState;
+  return {
+    kind: it.kind,
+    number: it.number,
+    runId: it.runId,
+    releaseId: it.releaseId,
+    detail: null,
+    err: "",
+    at: 0,
+  };
+}
+
 // attachStateSerializer ensures save() (JSON.stringify(state)) never persists
-// ephemeral in-flight state (busy spinner, active jobs, open dialogs, or
-// unacknowledged viewed-file marks) across sleep()/reload().
+// ephemeral in-flight state (ephemeral bag, busy spinner, active jobs, open
+// dialogs, cached forge lists/item details, or unacknowledged viewed-file marks)
+// across sleep()/reload().
 export function attachStateSerializer<T extends PanelState | null | undefined>(s: T): T {
   if (!s || typeof s !== "object") return s;
   if (typeof s.toJSON === "function") return s;
@@ -255,14 +160,18 @@ export function attachStateSerializer<T extends PanelState | null | undefined>(s
     value(this: Record<string, unknown>) {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(this)) {
-        if (k === "busy") {
-          out.busy = "";
-        } else if (k === "draftingCommit" || k === "commitMsgGen" || k === "commitDraftReqId") {
+        if (k === "ephemeral") {
           continue;
+        } else if (k === "busy") {
+          out.busy = "";
         } else if (k === "jobs") {
           out.jobs = {};
         } else if (k === "dialog") {
           out.dialog = null;
+        } else if (k === "lists") {
+          out.lists = {};
+        } else if (k === "item") {
+          out.item = serializeItem(v);
         } else if (k === "viewed") {
           const sv = serializeViewed(v);
           if (sv !== undefined) out.viewed = sv;
@@ -325,17 +234,16 @@ export function joinRepoPath(root: string | null | undefined, rel: string | null
   return `${base}/${child}`;
 }
 
-export function openDialog(s: PanelState, dlg: CorePanelDialog | null): void {
+export function openDialog(s: PanelState, dlg: PanelDialog | null): void {
   attachStateSerializer(s);
-  asRuntimeState(s).dialog = dlg ? unsaved(dlg, null) : null;
+  s.dialog = dlg;
 }
 
 export function closeDialog(s: PanelState): void {
-  const rs = asRuntimeState(s);
-  if (rs.dialog && rs.dialog.kind === "auth") {
-    rs.dialog.username = "";
+  if (s.dialog && s.dialog.kind === "auth") {
+    s.dialog.username = "";
   }
-  rs.dialog = null;
+  s.dialog = null;
 }
 
 export function setBusy(s: PanelState, label: string): void {
@@ -343,22 +251,18 @@ export function setBusy(s: PanelState, label: string): void {
   s.busy = String(label || "");
 }
 
-export function ensureJobs(s: PanelState): Record<string, CoreJobMeta> {
+export function ensureJobs(s: PanelState): Record<string, PendingJobMeta> {
   attachStateSerializer(s);
-  const rs = asRuntimeState(s);
-  if (!rs.jobs || typeof rs.jobs !== "object") {
-    rs.jobs = unsaved({}, {});
-  } else if (typeof (rs.jobs as { toJSON?: unknown }).toJSON !== "function") {
-    unsaved(rs.jobs, {});
+  if (!s.jobs || typeof s.jobs !== "object") {
+    s.jobs = {};
   }
-  return rs.jobs;
+  return s.jobs;
 }
 
 // settleBusy ends the panel's spinner once no job it waits on is left: the
 // quiet ones, as a file marked viewed, it never waited on.
 export function settleBusy(s: PanelState): void {
-  const rs = asRuntimeState(s);
-  const jobs = rs.jobs && typeof rs.jobs === "object" ? Object.values(rs.jobs) : [];
+  const jobs = s.jobs && typeof s.jobs === "object" ? Object.values(s.jobs) : [];
   if (!jobs.some((j) => j && !j.quiet)) setBusy(s, "");
 }
 
@@ -403,6 +307,7 @@ export function clearNote(s: PanelState): void {
 }
 
 export function resetForNewRepo(s: PanelState, nextRoot: string): void {
+  const ep = ephemeralOf(s);
   s.root = nextRoot || "";
   s.base = "";
   s.diffScope = "uncommitted";
@@ -415,9 +320,19 @@ export function resetForNewRepo(s: PanelState, nextRoot: string): void {
   s.scopeCommit = { hash: "", info: null, loading: false, err: "" };
   s.skip = {};
   s.message = "";
-  s.draftingCommit = false;
-  s.commitMsgGen = (s.commitMsgGen || 0) + 1;
-  s.commitDraftReqId = (s.commitDraftReqId || 0) + 1;
+  ep.draftingCommit = false;
+  ep.commitMsgGen = (ep.commitMsgGen || 0) + 1;
+  ep.commitDraftReqId = (ep.commitDraftReqId || 0) + 1;
+  ep.historyStale = false;
+  ep.keptItems = [];
+  ep.stackPrs = null;
+  ep.guide = null;
+  ep.guideRuns = {};
+  ep.guideOpen = {};
+  ep.commitAllFiles = false;
+  ep.allPrFiles = false;
+  ep.viewedOpen = false;
+  ep.descOpen = null;
   s.amend = false;
   s.allChanges = false;
   s.changesPage = 0;
@@ -510,13 +425,13 @@ export function applyPRPick(s: PanelState | null | undefined): void {
   f.prAssociation = pr.association || "";
 }
 
-// pickedCount returns how many changed files are included in the next commit.
 // stack sets children one under another with nothing between them: a
 // column's gap of none is its default, a list's is none.
 export function stack(ui: Ui, children: readonly UiNode[], opts?: NodeOptions): UiNode {
   return ui.list(children, (c) => c, opts);
 }
 
+// pickedCount returns how many changed files are included in the next commit.
 export function pickedCount(
   files: readonly GitFile[] | null | undefined,
   skip: Record<string, boolean> | null | undefined,
@@ -614,7 +529,7 @@ export function sanitizeText(str: string | null | undefined, allowNewline = fals
 // the history are left as they were read, the watch reloading them when
 // they change. A full load still comes first for a panel not yet read.
 export function lightReload(s: PanelState, ctx: BlockContext): void {
-  asRuntimeState(s).lightLoad = true;
+  ephemeralOf(s).lightLoad = true;
   s.revalidateForge = true;
   ctx.reload();
 }

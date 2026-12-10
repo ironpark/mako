@@ -223,6 +223,20 @@ export interface AutoFixRecord {
   events: AutoFixEvent[];
 }
 
+export interface NormalizedBranchPR extends ForgeBranchPullRequest {
+  number: number;
+  title: string;
+  checks: string;
+  draft: boolean;
+  base: string;
+  head: string;
+  author: string;
+  fork: boolean;
+  headOwner: string;
+  url: string;
+  association: string;
+}
+
 export interface ForgeBranchState extends ForgeServiceBranchStatusResponse {
   primaryNumber?: number;
   prAuthor?: string;
@@ -262,6 +276,11 @@ export interface BranchPageState {
   remote: number;
 }
 
+export interface ViewedJobPayload {
+  n: number;
+  seqs: Record<string, number>;
+}
+
 export interface PendingJobMeta {
   op?: string;
   label?: string;
@@ -270,9 +289,16 @@ export interface PendingJobMeta {
   checkout?: boolean;
   kind?: ForgeKind;
   number?: number;
+  releaseId?: string;
   path?: string;
   seq?: number;
-  viewed?: boolean;
+  forge?: boolean;
+  quiet?: boolean;
+  worktree?: boolean;
+  clearComment?: boolean;
+  guide?: number;
+  gen?: number;
+  viewed?: boolean | ViewedJobPayload;
   [key: string]: unknown;
 }
 
@@ -323,11 +349,14 @@ export interface StackPrsCache {
   items: ForgeItem[];
   at: number;
   full: boolean;
+  triedAt?: number;
 }
+
+export type GuideKind = "core" | "design" | "mechanical" | "tests" | "docs" | "config";
 
 export interface ReviewGuideSection {
   title: string;
-  kind: string;
+  kind: GuideKind;
   explain: string;
   focus: string[];
   files: string[];
@@ -339,17 +368,27 @@ export interface ReviewGuideData {
   sections: ReviewGuideSection[];
 }
 
+export interface StoredGuideRecord {
+  head: string;
+  at: number;
+  agent: string;
+  guide: ReviewGuideData;
+}
+
 export interface ReviewGuideState {
   pr: number;
-  head: string;
-  status: "pending" | "fetching" | "asking" | "ready" | "error";
-  requestId: string;
-  asked: boolean;
-  agent?: string;
-  rec?: { head: string; at: number; agent: string; guide: ReviewGuideData } | null;
-  guide: ReviewGuideData | null;
+  gen?: number;
+  status: "" | "fetching" | "asking" | "done" | "error";
+  rec: StoredGuideRecord | null;
   err: string;
-  at: number;
+  requestId?: string;
+  asked?: boolean;
+  project?: string;
+  root?: string;
+  scopeKey?: string;
+  head?: string;
+  files?: string[];
+  agent?: string;
 }
 
 export interface StackInfo {
@@ -431,10 +470,10 @@ export interface ReleaseDialog {
 
 export interface MergeDialog {
   kind: "merge";
-  stack: boolean;
-  number: number;
+  stack?: boolean;
+  number?: number;
   numbers: number[];
-  titles?: string[];
+  titles: string[];
   heads: string[];
   base: string;
   method: MergeMethod;
@@ -504,6 +543,28 @@ export type PanelDialog =
   | StashDialog
   | TagDialog;
 
+// Non-persisted runtime state attached to a panel instance. Omitted wholesale
+// by attachStateSerializer() on save()/sleep() so it never bloats or leaks
+// across reloads.
+export interface PanelEphemeralState {
+  lightLoad: boolean;
+  statusFresh: boolean;
+  historyStale: boolean;
+  draftingCommit: boolean;
+  commitMsgGen: number;
+  commitDraftReqId: number;
+  commitAllFiles: boolean;
+  allPrFiles: boolean;
+  viewedOpen: boolean;
+  descOpen: boolean | null;
+  keptItems: KeptForgeItem[];
+  stackPrs: StackPrsCache | null;
+  guide: ReviewGuideState | null;
+  guideRuns: Record<number, ReviewGuideState>;
+  guideGen: number;
+  guideOpen: Record<string, boolean>;
+}
+
 export interface PanelState {
   status: GitServiceStatusResponse | null;
   statusErr: string;
@@ -532,9 +593,6 @@ export interface PanelState {
   commit: CommitSelectionState;
   skip: Record<string, boolean>;
   message: string;
-  draftingCommit?: boolean;
-  commitMsgGen?: number;
-  commitDraftReqId?: number;
   amend: boolean;
   busy: string;
   note: PanelNote;
@@ -555,18 +613,9 @@ export interface PanelState {
   item: ForgeItemState | null;
   itemForce: boolean;
   comment: string;
-  // Lazily attached in-memory caches/state (some wrapped with unsaved()).
-  keptItems?: KeptForgeItem[];
   viewed?: ViewedState;
-  stackPrs?: StackPrsCache;
-  guide?: ReviewGuideState | null;
-  reviewTab?: string;
-  commitAllFiles?: boolean;
-  allPrFiles?: boolean;
-  viewedOpen?: boolean;
-  guideOpen?: Record<string, boolean>;
-  descOpen?: boolean | null;
   revalidateForge?: boolean;
   otherAutoFixEnabled?: boolean;
+  ephemeral?: PanelEphemeralState;
   toJSON?: () => Record<string, unknown>;
 }

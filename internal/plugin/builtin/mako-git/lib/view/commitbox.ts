@@ -13,7 +13,7 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
   const files = (s.status && s.status.files) || [];
   const count = pickedCount(files, s.skip);
   const busy = Boolean(s.busy);
-  const drafting = Boolean(s.draftingCommit);
+  const drafting = Boolean(s.ephemeral?.draftingCommit);
   const amend = Boolean(s.amend);
 
   let label;

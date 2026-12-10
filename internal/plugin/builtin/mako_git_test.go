@@ -101,10 +101,24 @@ func TestBuiltinFSContainsMakoGit(t *testing.T) {
 		"mako-git/lib/state.ts",
 		"mako-git/lib/data.ts",
 		"mako-git/lib/autofix.ts",
+		"mako-git/lib/autofix/types.ts",
+		"mako-git/lib/autofix/policy.ts",
+		"mako-git/lib/autofix/prompt.ts",
+		"mako-git/lib/autofix/store.ts",
+		"mako-git/lib/autofix/engine.ts",
 		"mako-git/lib/tree.ts",
 		"mako-git/lib/review.ts",
 		"mako-git/lib/forge.ts",
+		"mako-git/lib/forge/meta.ts",
+		"mako-git/lib/forge/cache.ts",
+		"mako-git/lib/forge/stack.ts",
+		"mako-git/lib/forge/loader.ts",
 		"mako-git/lib/actions.ts",
+		"mako-git/lib/actions/helpers.ts",
+		"mako-git/lib/actions/git.ts",
+		"mako-git/lib/actions/forge.ts",
+		"mako-git/lib/actions/autofix.ts",
+		"mako-git/lib/actions/dialogs.ts",
 		"mako-git/lib/view/parts.ts",
 		"mako-git/lib/view/toolbar.ts",
 		"mako-git/lib/view/changes.ts",
@@ -768,6 +782,17 @@ type fakeGitScenarioHost struct {
 	history  *protocol.GitHistory
 	watchCbs []func()
 	runFn    func(ctx context.Context, t plugin.GitTarget, r *protocol.GitRun, worktree bool) (string, error)
+	// served counts the Status responses returned per branch, so a test can
+	// wait until the plugin has actually read a branch flip before asserting
+	// on what it did (or did not do) afterwards.
+	served map[string]int
+}
+
+// servedBranch is how many Status responses have reported branch so far.
+func (g *fakeGitScenarioHost) servedBranch(branch string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.served[branch]
 }
 
 func (g *fakeGitScenarioHost) Allowed(plugin.GitTarget) bool { return true }
@@ -787,6 +812,10 @@ func (g *fakeGitScenarioHost) Status(_ context.Context, _ plugin.GitTarget, base
 		Worktree:       g.status.Worktree,
 	}
 	_ = base
+	if g.served == nil {
+		g.served = map[string]int{}
+	}
+	g.served[g.status.Branch]++
 	return out, nil
 }
 func (g *fakeGitScenarioHost) Log(_ context.Context, _ plugin.GitTarget, _ int, _ string) (*protocol.GitHistory, error) {
@@ -2623,6 +2652,7 @@ func TestMakoGitCoreInvariantsAndI18nSymmetry(t *testing.T) {
 import { catalog } from "./lib/i18n.js";
 import {
   ensureJobs,
+  ephemeralOf,
   expireNote,
   initialState,
   lightReload,
@@ -2643,9 +2673,14 @@ const koKeys = Object.keys(catalog.ko).sort();
 const missingInKo = enKeys.filter((k) => !Object.prototype.hasOwnProperty.call(catalog.ko, k));
 const missingInEn = koKeys.filter((k) => !Object.prototype.hasOwnProperty.call(catalog.en, k));
 
-// 2. save()/JSON.stringify strips busy, jobs, dialog, and in-flight viewed marks (doneAt === 0),
-// while keeping completed viewed marks (doneAt > 0).
+// 2. save()/JSON.stringify strips ephemeral, busy, jobs, dialog, lists, item.detail, and in-flight viewed marks (doneAt === 0),
+// while keeping persisted fields and completed viewed marks (doneAt > 0).
 const s = JSON.parse(JSON.stringify(initialState())); // simulates prelude.js clone(b.state)
+s.message = "keep draft";
+s.lists.pr = { filter: "open", forge: "github", ops: [], items: [{ kind: "pr", number: 7 }], err: "", at: 123 };
+s.item = { kind: "pr", number: 7, detail: { body: "huge body" }, err: "", at: 123 };
+ephemeralOf(s).draftingCommit = true;
+ephemeralOf(s).keptItems.push({ kind: "pr", number: 7, detail: { body: "cached" }, at: 123 });
 setBusy(s, "Pushing…");
 ensureJobs(s)["j1"] = { op: "push" };
 openDialog(s, { kind: "auth", username: "alice", save: true });
@@ -2685,6 +2720,7 @@ const sectionPromptBytes = utf8Length(sp);
 const histCalls = [];
 const statusCalls = [];
 const repoState = JSON.parse(JSON.stringify(initialState()));
+repoState.view = "history";
 repoState.root = "/repo-old";
 repoState.base = "old-base";
 repoState.fingerprint = "old-fp";
@@ -2746,6 +2782,11 @@ export default JSON.stringify({
   savedBusy: saved.busy,
   savedJobsCount: Object.keys(saved.jobs || {}).length,
   savedDialog: saved.dialog,
+  savedHasEphemeral: Object.prototype.hasOwnProperty.call(saved, "ephemeral"),
+  savedListsCount: Object.keys(saved.lists || {}).length,
+  savedItemNumber: saved.item && saved.item.number,
+  savedItemDetail: saved.item && saved.item.detail,
+  savedMessage: saved.message,
   savedViewedKeys: Object.keys((saved.viewed && saved.viewed.marks) || {}),
   noteAAfterClear,
   noteBAfterClear,
@@ -2768,6 +2809,11 @@ export default JSON.stringify({
 		SavedBusy           string   `json:"savedBusy"`
 		SavedJobsCount      int      `json:"savedJobsCount"`
 		SavedDialog         any      `json:"savedDialog"`
+		SavedHasEphemeral   bool     `json:"savedHasEphemeral"`
+		SavedListsCount     int      `json:"savedListsCount"`
+		SavedItemNumber     int      `json:"savedItemNumber"`
+		SavedItemDetail     any      `json:"savedItemDetail"`
+		SavedMessage        string   `json:"savedMessage"`
 		SavedViewedKeys     []string `json:"savedViewedKeys"`
 		NoteAAfterClear     bool     `json:"noteAAfterClear"`
 		NoteBAfterClear     bool     `json:"noteBAfterClear"`
@@ -2788,8 +2834,9 @@ export default JSON.stringify({
 	if len(res.MissingInKo) > 0 || len(res.MissingInEn) > 0 {
 		t.Fatalf("i18n asymmetry: missingInKo=%v missingInEn=%v", res.MissingInKo, res.MissingInEn)
 	}
-	if res.SavedBusy != "" || res.SavedJobsCount != 0 || res.SavedDialog != nil {
-		t.Fatalf("in-flight state leaked into save(): busy=%q jobs=%d dialog=%v", res.SavedBusy, res.SavedJobsCount, res.SavedDialog)
+	if res.SavedBusy != "" || res.SavedJobsCount != 0 || res.SavedDialog != nil || res.SavedHasEphemeral || res.SavedListsCount != 0 || res.SavedItemNumber != 7 || res.SavedItemDetail != nil || res.SavedMessage != "keep draft" {
+		t.Fatalf("state serialization mismatch: busy=%q jobs=%d dialog=%v ephemeral=%v lists=%d item=%d/%v msg=%q",
+			res.SavedBusy, res.SavedJobsCount, res.SavedDialog, res.SavedHasEphemeral, res.SavedListsCount, res.SavedItemNumber, res.SavedItemDetail, res.SavedMessage)
 	}
 	if strings.Join(res.SavedViewedKeys, ",") != "done.go" {
 		t.Fatalf("saved viewed keys = %v; want [done.go] (inflight.go stripped)", res.SavedViewedKeys)
@@ -2868,5 +2915,321 @@ if (s.busy) throw new Error("fallback left the cached panel busy until its next 
 export default "ok";`
 	if got := evalMakoGit(t, "panel_jobs.js", script); got != "ok" {
 		t.Fatalf("panel job reconciliation = %q", got)
+	}
+}
+
+func TestMakoGitLazyHistoryLoading(t *testing.T) {
+	const script = `
+import { createActions } from "./lib/actions.js";
+import { createPanelRuntime, loadPanel } from "./lib/data.js";
+import { initialState } from "./lib/state.js";
+
+const runtime = createPanelRuntime({
+  i18n: { t: (k) => k },
+  blocks: { reload() {} },
+  jobs: { async get() { return { job: { status: "completed" } }; } },
+});
+const actions = createActions(runtime);
+
+let statusCalls = 0;
+let historyCalls = 0;
+let branchStatusCalls = 0;
+let reloadCount = 0;
+let headSeq = 1;
+
+function makeCtx(standalone) {
+  return {
+    scope: "folder",
+    scopeKey: "folder:local/lazy-hist",
+    node: "local",
+    locale: "en",
+    view: { standalone: Boolean(standalone) },
+    t: (k) => k,
+    reload() { reloadCount++; },
+    git: {
+      status: async () => {
+        statusCalls++;
+        return { root: "/repo", branch: "main", ahead: 1, behind: 0, files: [], branches: ["main"] };
+      },
+      history: async (req) => {
+        historyCalls++;
+        const hash = "commit-" + headSeq;
+        return {
+          commits: [{ hash, subject: "msg " + headSeq, author: "dev", time: new Date().toISOString(), parents: [], refs: ["HEAD -> main"] }],
+          current: hash,
+          more: false,
+          fingerprint: "fp-" + headSeq,
+          unchanged: req.known === "fp-" + headSeq,
+        };
+      },
+      showCommit: async ({ hash }) => ({
+        commit: { hash, subject: "msg", author: "dev", time: new Date().toISOString(), parents: [], refs: [] },
+        email: "dev@example.com",
+        body: "",
+        files: [],
+      }),
+    },
+    forge: {
+      branchStatus: async () => {
+        branchStatusCalls++;
+        return { forge: "github", hasPr: false };
+      },
+      list: async () => ({ forge: "github", ops: [], items: [] }),
+    },
+    storage: { getItem: async () => ({ found: false }) },
+  };
+}
+
+const s = JSON.parse(JSON.stringify(initialState()));
+const tabbedCtx = makeCtx(false);
+const standaloneCtx = makeCtx(true);
+
+// 1. Initial load on non-standalone changes tab loads history once (!s.history).
+await loadPanel(s, tabbedCtx, runtime);
+const afterInit = { statusCalls, historyCalls, head: s.history?.current };
+
+// 2. Subsequent git.changed full load on non-standalone changes tab skips history RPC.
+headSeq = 2;
+await loadPanel(s, tabbedCtx, runtime);
+const afterChangesReload = { statusCalls, historyCalls, head: s.history?.current };
+
+// 3. Full load while on PRs tab also skips history RPC.
+s.view = "prs";
+await loadPanel(s, tabbedCtx, runtime);
+const afterPrsReload = { statusCalls, historyCalls, branchStatusCalls, head: s.history?.current };
+
+// 3b. On PRs tab, a HEAD-moving git op (e.g. amend/commit) with identical ahead/behind
+// still forces branchStatus re-fetch immediately without firing a 500-commit history RPC.
+runtime.jobs.track(s, "job-amend", { op: "commit", clearCommit: true });
+actions.handleGitJob(s, tabbedCtx, {
+  jobId: "job-amend",
+  kind: "git",
+  tag: "commit",
+  status: "completed",
+  result: { kind: "git", value: { output: "[main abc1234] amended" } },
+});
+await loadPanel(s, tabbedCtx, runtime);
+const afterPrsAmend = { statusCalls, historyCalls, branchStatusCalls, head: s.history?.current };
+
+// 4. Switching to History tab triggers lightReload and immediately loads stale history
+// WITHOUT re-calling ctx.git.status.
+const reloadsBeforeSwitch = reloadCount;
+actions.on.setView(s, tabbedCtx, "History");
+const reloadsAfterSwitch = reloadCount - reloadsBeforeSwitch;
+await loadPanel(s, tabbedCtx, runtime);
+const afterHistoryTabSwitch = { statusCalls, historyCalls, head: s.history?.current, reloadsAfterSwitch };
+
+// 5. Switching back to PRs and then back to History without any git.changed skips redundant history RPC.
+actions.on.setView(s, tabbedCtx, "PRs");
+await loadPanel(s, tabbedCtx, runtime);
+actions.on.setView(s, tabbedCtx, "History");
+await loadPanel(s, tabbedCtx, runtime);
+const afterCleanReturn = { statusCalls, historyCalls, head: s.history?.current };
+
+// 6. Full load while on History tab DOES fetch history.
+headSeq = 3;
+await loadPanel(s, tabbedCtx, runtime);
+const afterHistoryFullReload = { statusCalls, historyCalls, head: s.history?.current };
+
+// 7. Standalone changes view DOES fetch history (history pane shown side-by-side).
+s.view = "changes";
+headSeq = 4;
+await loadPanel(s, standaloneCtx, runtime);
+const afterStandaloneReload = { statusCalls, historyCalls, head: s.history?.current };
+
+// 8. Manual refresh (fresh = true) on non-standalone changes tab DOES fetch history.
+headSeq = 5;
+actions.on.refresh(s, tabbedCtx);
+await loadPanel(s, tabbedCtx, runtime);
+const afterManualRefresh = { statusCalls, historyCalls, head: s.history?.current };
+
+export default JSON.stringify({
+  afterInit,
+  afterChangesReload,
+  afterPrsReload,
+  afterPrsAmend,
+  afterHistoryTabSwitch,
+  afterCleanReturn,
+  afterHistoryFullReload,
+  afterStandaloneReload,
+  afterManualRefresh,
+});
+`
+	got := evalMakoGit(t, "lazy_history.js", script)
+	var res struct {
+		AfterInit struct {
+			StatusCalls, HistoryCalls int
+			Head                      string
+		} `json:"afterInit"`
+		AfterChangesReload struct {
+			StatusCalls, HistoryCalls int
+			Head                      string
+		} `json:"afterChangesReload"`
+		AfterPrsReload struct {
+			StatusCalls, HistoryCalls, BranchStatusCalls int
+			Head                                         string
+		} `json:"afterPrsReload"`
+		AfterPrsAmend struct {
+			StatusCalls, HistoryCalls, BranchStatusCalls int
+			Head                                         string
+		} `json:"afterPrsAmend"`
+		AfterHistoryTabSwitch struct {
+			StatusCalls, HistoryCalls, ReloadsAfterSwitch int
+			Head                                          string
+		} `json:"afterHistoryTabSwitch"`
+		AfterCleanReturn struct {
+			StatusCalls, HistoryCalls int
+			Head                      string
+		} `json:"afterCleanReturn"`
+		AfterHistoryFullReload struct {
+			StatusCalls, HistoryCalls int
+			Head                      string
+		} `json:"afterHistoryFullReload"`
+		AfterStandaloneReload struct {
+			StatusCalls, HistoryCalls int
+			Head                      string
+		} `json:"afterStandaloneReload"`
+		AfterManualRefresh struct {
+			StatusCalls, HistoryCalls int
+			Head                      string
+		} `json:"afterManualRefresh"`
+	}
+	if err := json.Unmarshal([]byte(got), &res); err != nil {
+		t.Fatalf("unmarshal result %s: %v", got, err)
+	}
+	if res.AfterInit.StatusCalls != 1 || res.AfterInit.HistoryCalls != 1 || res.AfterInit.Head != "commit-1" {
+		t.Fatalf("initial load = %+v; want status=1 history=1 head=commit-1", res.AfterInit)
+	}
+	if res.AfterChangesReload.StatusCalls != 2 || res.AfterChangesReload.HistoryCalls != 1 || res.AfterChangesReload.Head != "commit-1" {
+		t.Fatalf("non-standalone changes reload should skip history: %+v", res.AfterChangesReload)
+	}
+	if res.AfterPrsReload.StatusCalls != 3 || res.AfterPrsReload.HistoryCalls != 1 || res.AfterPrsReload.BranchStatusCalls != 1 {
+		t.Fatalf("non-standalone prs reload should skip history and respect branchStatus TTL: %+v", res.AfterPrsReload)
+	}
+	if res.AfterPrsAmend.StatusCalls != 4 || res.AfterPrsAmend.HistoryCalls != 1 || res.AfterPrsAmend.BranchStatusCalls != 2 {
+		t.Fatalf("HEAD-moving git job on prs tab with same ahead/behind must re-fetch branchStatus without history RPC: %+v", res.AfterPrsAmend)
+	}
+	if res.AfterHistoryTabSwitch.ReloadsAfterSwitch != 1 || res.AfterHistoryTabSwitch.StatusCalls != 4 || res.AfterHistoryTabSwitch.HistoryCalls != 2 || res.AfterHistoryTabSwitch.Head != "commit-2" {
+		t.Fatalf("switching to history tab should light-load stale history without status RPC: %+v", res.AfterHistoryTabSwitch)
+	}
+	if res.AfterCleanReturn.StatusCalls != 4 || res.AfterCleanReturn.HistoryCalls != 2 {
+		t.Fatalf("returning to fresh history tab should not fire redundant history RPC: %+v", res.AfterCleanReturn)
+	}
+	if res.AfterHistoryFullReload.StatusCalls != 5 || res.AfterHistoryFullReload.HistoryCalls != 3 || res.AfterHistoryFullReload.Head != "commit-3" {
+		t.Fatalf("full load on history tab should fetch history: %+v", res.AfterHistoryFullReload)
+	}
+	if res.AfterStandaloneReload.StatusCalls != 6 || res.AfterStandaloneReload.HistoryCalls != 4 || res.AfterStandaloneReload.Head != "commit-4" {
+		t.Fatalf("standalone changes full load should fetch history: %+v", res.AfterStandaloneReload)
+	}
+	if res.AfterManualRefresh.StatusCalls != 7 || res.AfterManualRefresh.HistoryCalls != 5 || res.AfterManualRefresh.Head != "commit-5" {
+		t.Fatalf("manual refresh should fetch fresh history: %+v", res.AfterManualRefresh)
+	}
+}
+
+func TestMakoGitAdaptiveDagTimeBucket(t *testing.T) {
+	const script = `
+import { initialState } from "./lib/state.js";
+import { dagRowsOf, dagTimeBucket } from "./lib/view/history.js";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const t = (k) => k;
+
+// Anchor on a clean UTC day/hour boundary so +1m / +10m / +1h / +1d transitions are deterministic.
+const baseNow = Date.UTC(2026, 5, 15, 12, 0, 0);
+
+function makeHistory(ageMs) {
+  const commit = {
+    hash: "a1b2c3d4e5f60708090a0b0c0d0e0f1011121314",
+    subject: "feat: sample",
+    author: "dev",
+    time: new Date(baseNow - ageMs).toISOString(),
+    parents: [],
+    refs: ["HEAD -> main"],
+  };
+  return { commits: [commit], current: commit.hash, more: false, fingerprint: "fp" };
+}
+
+const s = initialState();
+
+// 1. Recent commit (< 1h): minute bucket.
+const hMin = makeHistory(10 * MINUTE);
+s.history = hMin;
+const bMin0 = dagTimeBucket(hMin.commits, baseNow);
+const bMinSame = dagTimeBucket(hMin.commits, baseNow + 30_000);
+const bMinNext = dagTimeBucket(hMin.commits, baseNow + MINUTE);
+const rMin0 = dagRowsOf(s, hMin, hMin.commits, t, baseNow);
+const rMinSame = dagRowsOf(s, hMin, hMin.commits, t, baseNow + 30_000);
+const rMinNext = dagRowsOf(s, hMin, hMin.commits, t, baseNow + MINUTE);
+
+// 2. Medium commit (2h old, < 24h): hour bucket — stays cached across minute ticks!
+const hHour = makeHistory(2 * HOUR);
+s.history = hHour;
+const bHour0 = dagTimeBucket(hHour.commits, baseNow);
+const bHourPlus25m = dagTimeBucket(hHour.commits, baseNow + 25 * MINUTE);
+const bHourNext = dagTimeBucket(hHour.commits, baseNow + HOUR);
+const rHour0 = dagRowsOf(s, hHour, hHour.commits, t, baseNow);
+const rHourPlus25m = dagRowsOf(s, hHour, hHour.commits, t, baseNow + 25 * MINUTE);
+const rHourNext = dagRowsOf(s, hHour, hHour.commits, t, baseNow + HOUR);
+
+// 3. Old commit (3d old, >= 24h): day bucket — stays cached across minute & hour ticks!
+const hDay = makeHistory(3 * DAY);
+s.history = hDay;
+const bDay0 = dagTimeBucket(hDay.commits, baseNow);
+const bDayPlus6h = dagTimeBucket(hDay.commits, baseNow + 6 * HOUR);
+const bDayNext = dagTimeBucket(hDay.commits, baseNow + DAY);
+const rDay0 = dagRowsOf(s, hDay, hDay.commits, t, baseNow);
+const rDayPlus6h = dagRowsOf(s, hDay, hDay.commits, t, baseNow + 6 * HOUR);
+const rDayNext = dagRowsOf(s, hDay, hDay.commits, t, baseNow + DAY);
+
+// 4. Crossing 1h threshold transitions cleanly from m: to h: and rebuilds rows.
+const hCross = makeHistory(59 * MINUTE);
+s.history = hCross;
+const bCrossBefore = dagTimeBucket(hCross.commits, baseNow);
+const bCrossAfter = dagTimeBucket(hCross.commits, baseNow + 2 * MINUTE);
+const rCrossBefore = dagRowsOf(s, hCross, hCross.commits, t, baseNow);
+const rCrossAfter = dagRowsOf(s, hCross, hCross.commits, t, baseNow + 2 * MINUTE);
+
+export default JSON.stringify({
+  minPrefix: bMin0.startsWith("m:"),
+  minSameHit: bMin0 === bMinSame && rMin0 === rMinSame,
+  minNextRebuild: bMin0 !== bMinNext && rMin0 !== rMinNext,
+  hourPrefix: bHour0.startsWith("h:"),
+  hourMinuteHit: bHour0 === bHourPlus25m && rHour0 === rHourPlus25m,
+  hourNextRebuild: bHour0 !== bHourNext && rHour0 !== rHourNext,
+  dayPrefix: bDay0.startsWith("d:"),
+  dayHourHit: bDay0 === bDayPlus6h && rDay0 === rDayPlus6h,
+  dayNextRebuild: bDay0 !== bDayNext && rDay0 !== rDayNext,
+  crossTransition: bCrossBefore.startsWith("m:") && bCrossAfter.startsWith("h:") && rCrossBefore !== rCrossAfter,
+});
+`
+	got := evalMakoGit(t, "adaptive_dag_bucket.js", script)
+	var res struct {
+		MinPrefix       bool `json:"minPrefix"`
+		MinSameHit      bool `json:"minSameHit"`
+		MinNextRebuild  bool `json:"minNextRebuild"`
+		HourPrefix      bool `json:"hourPrefix"`
+		HourMinuteHit   bool `json:"hourMinuteHit"`
+		HourNextRebuild bool `json:"hourNextRebuild"`
+		DayPrefix       bool `json:"dayPrefix"`
+		DayHourHit      bool `json:"dayHourHit"`
+		DayNextRebuild  bool `json:"dayNextRebuild"`
+		CrossTransition bool `json:"crossTransition"`
+	}
+	if err := json.Unmarshal([]byte(got), &res); err != nil {
+		t.Fatalf("unmarshal result %s: %v", got, err)
+	}
+	if !res.MinPrefix || !res.MinSameHit || !res.MinNextRebuild {
+		t.Fatalf("minute bucket failed: %+v", res)
+	}
+	if !res.HourPrefix || !res.HourMinuteHit || !res.HourNextRebuild {
+		t.Fatalf("hour bucket failed: %+v", res)
+	}
+	if !res.DayPrefix || !res.DayHourHit || !res.DayNextRebuild {
+		t.Fatalf("day bucket failed: %+v", res)
+	}
+	if !res.CrossTransition {
+		t.Fatalf("1h boundary bucket transition failed: %+v", res)
 	}
 }

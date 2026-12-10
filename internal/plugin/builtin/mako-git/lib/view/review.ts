@@ -1,7 +1,7 @@
 // What reviewing a pull request shows of it: its files with what the reader
 // viewed, the stack it is one of, and the review guide an agent wrote.
 
-import type { ForgeServiceViewResponse, GitFile, PanelState, ScopeContext, StackInfo, Tone, Translator, Ui, UiNode } from "../types.js";
+import type { ForgeServiceViewResponse, GitFile, PanelState, ReviewGuideSection, ReviewGuideState, ScopeContext, StackInfo, Tone, Translator, Ui, UiNode } from "../types.js";
 import type { Message, RowOptions } from "@mako/plugin";
 import { checksLook, clip, stateLook } from "../forge.js";
 import { ago, shortHash } from "../i18n.js";
@@ -9,35 +9,6 @@ import { isViewed } from "../review.js";
 import { isRepo, safeKey, sanitizeText, stack } from "../state.js";
 import { countTexts, statusLetter } from "./changes.js";
 import { note, sectionTitle } from "./parts.js";
-
-type ReviewState = PanelState & {
-  allPrFiles?: boolean;
-  viewedOpen?: boolean;
-  guideOpen?: Record<string, boolean>;
-};
-
-export interface DisplayGuide {
-  pr: number;
-  status: string;
-  asked: boolean;
-  agent?: string;
-  err: string;
-  rec?: {
-    head: string;
-    at: number;
-    agent: string;
-    guide: { summary: string; sections: GuideSection[] };
-  } | null;
-}
-
-interface GuideSection {
-  title: string;
-  kind: string;
-  other?: boolean;
-  explain: string;
-  focus: string[];
-  files: string[];
-}
 
 // PR_FILES_SHOWN is how many of a pull request's files not viewed show
 // before the rest are summed up.
@@ -99,7 +70,7 @@ function fileRow(s: PanelState, ui: Ui, t: Translator, n: number, f: GitFile, ca
 // renderPrFiles are a pull request's files: those the reader has not
 // viewed first, the first few and the rest summed up, then those viewed,
 // folded. A file a push changed since it was viewed is not viewed again.
-export function renderPrFiles(s: ReviewState, ui: Ui, ctx: ScopeContext, detail: ForgeServiceViewResponse, budget = rowBudget()): UiNode[] {
+export function renderPrFiles(s: PanelState, ui: Ui, ctx: ScopeContext, detail: ForgeServiceViewResponse, budget = rowBudget()): UiNode[] {
   const t = ctx.t;
   const files = Array.isArray(detail.files) ? detail.files : [];
   if (files.length === 0) return [];
@@ -132,15 +103,16 @@ export function renderPrFiles(s: ReviewState, ui: Ui, ctx: ScopeContext, detail:
     }));
   }
   const rows = [ui.divider({ key: "files-div" }), sectionTitle(ui, "files-head", t("Files"), files.length, trailing)];
-  const shown = take(budget, s.allPrFiles ? left : left.slice(0, PR_FILES_SHOWN));
+  const allPrFiles = Boolean(s.ephemeral?.allPrFiles);
+  const shown = take(budget, allPrFiles ? left : left.slice(0, PR_FILES_SHOWN));
   const fileRows = shown.map((f) => fileRow(s, ui, t, n, f, canMark));
   if (left.length > shown.length) {
-    fileRows.push(moreRow(ui, t, "pr-files-more", left.length - shown.length, s.allPrFiles ? null : ["showAllPrFiles"]));
+    fileRows.push(moreRow(ui, t, "pr-files-more", left.length - shown.length, allPrFiles ? null : ["showAllPrFiles"]));
   }
   if (fileRows.length > 0) rows.push(stack(ui, fileRows, { key: "pr-files" }));
   if (viewed.length > 0) {
     // Built only while open.
-    const open = s.viewedOpen === true;
+    const open = s.ephemeral?.viewedOpen === true;
     const some = open ? take(budget, viewed) : [];
     const kids = some.map((f) => fileRow(s, ui, t, n, f, canMark));
     if (open && viewed.length > some.length) kids.push(moreRow(ui, t, "pr-viewed-more", viewed.length - some.length, null));
@@ -149,7 +121,7 @@ export function renderPrFiles(s: ReviewState, ui: Ui, ctx: ScopeContext, detail:
     ] : [], {
       key: "pr-viewed",
       icon: "check",
-      checked: s.viewedOpen === true,
+      checked: open,
       onChange: ["toggleViewedFiles"],
     }));
   }
@@ -223,8 +195,9 @@ const KIND_LOOK: Record<string, { icon: string; tone: Tone; label: string }> = {
 // FOLDED are the kinds of section a guide shows folded: skimmed.
 const FOLDED = new Set(["mechanical", "docs", "config"]);
 
-function guideSection(s: ReviewState, ui: Ui, t: Translator, detail: ForgeServiceViewResponse, sec: GuideSection, i: number, budget: ReturnType<typeof rowBudget>) {
-  const open = s.guideOpen && typeof s.guideOpen[String(i)] === "boolean" ? s.guideOpen[String(i)] : !FOLDED.has(sec.kind) && !sec.other;
+function guideSection(s: PanelState, ui: Ui, t: Translator, detail: ForgeServiceViewResponse, sec: ReviewGuideSection, i: number, budget: ReturnType<typeof rowBudget>) {
+  const guideOpen = s.ephemeral?.guideOpen;
+  const open = guideOpen && typeof guideOpen[String(i)] === "boolean" ? guideOpen[String(i)] : !FOLDED.has(sec.kind) && !sec.other;
   const n = Number(detail.item?.number) || 0;
   const look = KIND_LOOK[sec.kind] || KIND_LOOK.core;
   const files = new Map((detail.files || []).map((f) => [f.path, f]));
@@ -268,10 +241,11 @@ function guideSection(s: ReviewState, ui: Ui, t: Translator, detail: ForgeServic
 
 // renderGuide is the review guide of the pull request detail shows: being
 // written, failed, or written, at the head it was written at.
-export function renderGuide(s: ReviewState, ui: Ui, ctx: ScopeContext, detail: ForgeServiceViewResponse, budget = rowBudget()): UiNode[] {
+export function renderGuide(s: PanelState, ui: Ui, ctx: ScopeContext, detail: ForgeServiceViewResponse, budget = rowBudget()): UiNode[] {
   const t = ctx.t;
   const n = Number(detail.item?.number) || 0;
-  const g: DisplayGuide | null = s.guide && s.guide.pr === n ? s.guide : null;
+  const rawGuide = s.ephemeral?.guide;
+  const g: ReviewGuideState | null = rawGuide && rawGuide.pr === n ? rawGuide : null;
   if (!g || (!g.rec && !g.status)) return [];
   const rows = [ui.divider({ key: "guide-div" })];
   if (g.status === "fetching" || g.status === "asking") {
