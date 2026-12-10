@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -61,11 +62,19 @@ type settingsState struct {
 	SSH           *sshHostAsk       // the SSH host dialog; see sshhosts.go
 	HomeMigrate   *homeMigrateState // moving agents' homes; see home_migrate.go
 
-	// Agents' model catalogs, those loading, and those asked for since the
-	// configuration was last saved.
+	// Agents' model catalogs, those loading, those asked for since the
+	// configuration last changed, per-agent/global invalidation generations
+	// (discarding stale async responses), and a dedicated config snapshot
+	// decoupled from formBase so immediate saves (such as IsolateHome toggles)
+	// invalidate catalogs accurately without touching formBase.
 	AgentCatalogs       *ggui.StateValue[map[string][]*protocol.AgentModel]
 	AgentCatalogLoading *ggui.StateValue[map[string]bool]
 	catalogAsked        map[string]bool
+	catalogAllGen       uint64
+	catalogGen          map[string]uint64
+	catalogSnapReady    bool
+	catalogIsolate      bool
+	catalogAgents       map[string]agentspec.Agent
 
 	// The local daemon's control: its state, the log lines shown, the
 	// generation that discards answers of a daemon left, and whether a probe
@@ -106,6 +115,10 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		AgentCatalogs:       ggui.State(map[string][]*protocol.AgentModel{}).WithEqual(equalCatalogMaps),
 		AgentCatalogLoading: ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		catalogAsked:        map[string]bool{},
+		catalogGen:          map[string]uint64{},
+		catalogSnapReady:    cfg != nil,
+		catalogIsolate:      cfg != nil && cfg.IsolateHome,
+		catalogAgents:       cloneConfigAgents(cfg),
 		DaemonState:         ggui.State(daemonState{}),
 		DaemonLog:           ggui.State([]string(nil)).WithEqual(slices.Equal),
 		Access:              ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
@@ -153,6 +166,7 @@ func (s *settingsState) base() *config.Config { return &s.formBase.Config }
 // configuration the drafts are read from; doc may be nil.
 func (s *settingsState) readBase(cfg *config.Config, doc *config.Document) {
 	s.formBase = newHostFormBase(cfg, doc)
+	s.reconcileCatalogs(cfg)
 }
 
 // resetDraftsToBase puts the drafts back to the configuration they were
@@ -165,10 +179,11 @@ func (s *settingsState) resetDraftsToBase() {
 }
 
 // commitSaved takes cfg, just saved with the sections sectionErr names
-// unreadable on disk, as the drafts' base and the drafts themselves. The
-// catalogs are asked for again, as the agents may have changed.
+// unreadable on disk, as the drafts' base and the drafts themselves. Changed
+// agents' in-memory catalogs are invalidated and asked for again.
 func (s *settingsState) commitSaved(cfg *config.Config, sectionErr map[string]error) {
 	s.formBase = hostFormBase{Config: *cfg.Clone(), SectionErr: maps.Clone(sectionErr)}
+	s.reconcileCatalogs(cfg)
 	clear(s.catalogAsked)
 	s.releaseMeshHold()
 	s.bumpSaves()
@@ -180,6 +195,7 @@ func (s *settingsState) commitSaved(cfg *config.Config, sectionErr map[string]er
 // drafts rebased onto it.
 func (s *settingsState) rebaseOnto(base hostFormBase, host hostDraft, agents []agentDraft) {
 	s.formBase = base
+	s.reconcileCatalogs(&base.Config)
 	s.Host.Set(host)
 	s.AgentDraft.Set(agents)
 	s.bumpSaves()
@@ -224,12 +240,113 @@ func (s *settingsState) meshHeldOverABreak(page hostDraft) bool {
 
 // Model catalogs -------------------------------------------------------------
 
+type catalogGenToken struct {
+	all   uint64
+	agent uint64
+}
+
+func cloneConfigAgents(cfg *config.Config) map[string]agentspec.Agent {
+	if cfg == nil {
+		return nil
+	}
+	return cfg.Clone().Agents
+}
+
 // catalogAskedFor reports whether agent's model catalog was asked for since
-// the configuration was last saved.
+// the configuration was last saved or changed.
 func (s *settingsState) catalogAskedFor(agent string) bool { return s.catalogAsked[agent] }
 
 // markCatalogAsked notes that agent's model catalog was asked for.
 func (s *settingsState) markCatalogAsked(agent string) { s.catalogAsked[agent] = true }
+
+// catalogGenFor returns the current generation token for agent so in-flight
+// catalog loads can discard stale responses after a config change.
+func (s *settingsState) catalogGenFor(agent string) catalogGenToken {
+	return catalogGenToken{all: s.catalogAllGen, agent: s.catalogGen[agent]}
+}
+
+// reconcileCatalogs invalidates cached in-memory model catalogs and bumps
+// generation tokens whenever nextCfg changes IsolateHome or an agent's own
+// configuration relative to the dedicated catalog snapshot (never formBase).
+func (s *settingsState) reconcileCatalogs(nextCfg *config.Config) {
+	if nextCfg == nil {
+		return
+	}
+	nextIsolate := nextCfg.IsolateHome
+	nextAgents := cloneConfigAgents(nextCfg)
+	if !s.catalogSnapReady {
+		s.catalogSnapReady = true
+		s.catalogIsolate = nextIsolate
+		s.catalogAgents = nextAgents
+		return
+	}
+
+	if s.catalogIsolate != nextIsolate {
+		s.catalogAllGen++
+		clear(s.catalogAsked)
+		if len(ggui.Peek(s.AgentCatalogs)) > 0 {
+			s.AgentCatalogs.Set(map[string][]*protocol.AgentModel{})
+		}
+		if len(ggui.Peek(s.AgentCatalogLoading)) > 0 {
+			s.AgentCatalogLoading.Set(map[string]bool{})
+		}
+		s.catalogIsolate = nextIsolate
+		s.catalogAgents = nextAgents
+		return
+	}
+
+	names := map[string]bool{}
+	for name := range s.catalogAgents {
+		names[name] = true
+	}
+	for name := range nextAgents {
+		names[name] = true
+	}
+	for name := range ggui.Peek(s.AgentCatalogs) {
+		names[name] = true
+	}
+	for name := range s.catalogAsked {
+		names[name] = true
+	}
+
+	var changed []string
+	for name := range names {
+		prevSpec, prevOK := agentspec.Lookup(name, s.catalogAgents)
+		nextSpec, nextOK := agentspec.Lookup(name, nextAgents)
+		if prevOK != nextOK || (prevOK && !config.SameAgentOwnFields(name, prevSpec, nextSpec)) {
+			changed = append(changed, name)
+		}
+	}
+	if len(changed) > 0 {
+		for _, name := range changed {
+			delete(s.catalogAsked, name)
+			s.catalogGen[name]++
+		}
+		s.AgentCatalogs.Update(func(prev map[string][]*protocol.AgentModel) map[string][]*protocol.AgentModel {
+			if len(prev) == 0 {
+				return prev
+			}
+			next := maps.Clone(prev)
+			for _, name := range changed {
+				delete(next, name)
+			}
+			return next
+		})
+		s.AgentCatalogLoading.Update(func(prev map[string]bool) map[string]bool {
+			if len(prev) == 0 {
+				return prev
+			}
+			next := maps.Clone(prev)
+			for _, name := range changed {
+				delete(next, name)
+			}
+			return next
+		})
+	}
+
+	s.catalogIsolate = nextIsolate
+	s.catalogAgents = nextAgents
+}
 
 // Local daemon control -------------------------------------------------------
 

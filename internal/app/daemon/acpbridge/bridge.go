@@ -58,10 +58,6 @@ const (
 // wrapper binaries such as npx, node, uvx, or python3.
 var acpVersionCache = acpproto.DefaultVersionCache
 
-func acpBinaryCacheKey(command []string) string {
-	return acpproto.BinaryCacheKey(command)
-}
-
 func truncateUTF8(s string, maxBytes int) string     { return bridgehost.TruncateUTF8(s, maxBytes) }
 func truncateUTF8Tail(s string, maxBytes int) string { return bridgehost.TruncateUTF8Tail(s, maxBytes) }
 func prepareACPCommand(cmd *exec.Cmd)                { bridgehost.PrepareProcessGroup(cmd) }

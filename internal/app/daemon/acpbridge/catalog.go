@@ -3,11 +3,8 @@ package acpbridge
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -26,8 +23,8 @@ import (
 )
 
 const (
-	acpCatalogCacheTTL      = 24 * time.Hour
-	acpCatalogEmptyCacheTTL = 1 * time.Hour
+	acpCatalogCacheTTL      = acp.CatalogCacheTTL
+	acpCatalogEmptyCacheTTL = acp.CatalogEmptyCacheTTL
 	acpCatalogNegCacheTTL   = 1 * time.Minute
 	acpCatalogProbeTime     = 15 * time.Second
 )
@@ -57,63 +54,13 @@ type acpCatalogCache struct {
 }
 
 func CatalogCacheKey(launch agentspec.Launch, isolateHome bool) string {
-	binKey := acpBinaryCacheKey(launch.Command)
-	if binKey == "" {
-		binKey = strings.Join(launch.Command, "\x00")
-	}
-	ver := agentspec.ACPVersionAuto
-	auth := ""
-	if launch.ACP != nil {
-		if v := strings.TrimSpace(launch.ACP.Version); v != "" {
-			ver = v
-		}
-		auth = strings.TrimSpace(launch.ACP.AuthMethod)
-	}
-	iso := "0"
-	if isolateHome {
-		iso = "1"
-	}
-	envHash := hashACPConfigEnv(launch.Env)
-	key := binKey + "\x00ver=" + ver + "\x00auth=" + auth + "\x00iso=" + iso + "\x00sb=" + launch.Sandbox + "\x00env=" + envHash
-	// An endpoint-only agent has no command to tell it apart, so its
-	// transport and endpoint do. Stdio keys stay as they were, so their
-	// cached catalogs on disk remain valid.
-	if t, err := launch.ACP.EffectiveTransport(); err == nil && t != agentspec.ACPTransportStdio {
-		key += "\x00transport=" + t + "\x00endpoint=" + hashACPEndpoint(launch.ACP.Endpoint)
-	}
-	return key
-}
-
-// hashACPEndpoint hashes an ACP endpoint for a catalog key, so credentials
-// or tokens in its URL never reach the disk cache file.
-func hashACPEndpoint(endpoint string) string {
-	sum := sha256.Sum256([]byte(endpoint))
-	return hex.EncodeToString(sum[:8])
-}
-
-// hashACPConfigEnv hashes sorted non-session-scoped environment variables so
-// provider/base-URL/API-endpoint env changes invalidate cached model catalogs
-// without leaking env values into the disk cache file.
-func hashACPConfigEnv(env map[string]string) string {
-	if len(env) == 0 {
-		return ""
-	}
-	h := sha256.New()
-	wrote := false
-	for _, k := range slices.Sorted(maps.Keys(env)) {
-		if agent.IsSessionScopedEnv(k) || strings.HasPrefix(k, "AGENT_MAKO_") {
-			continue
-		}
-		wrote = true
-		_, _ = h.Write([]byte(k))
-		_, _ = h.Write([]byte{'='})
-		_, _ = h.Write([]byte(env[k]))
-		_, _ = h.Write([]byte{0})
-	}
-	if !wrote {
-		return ""
-	}
-	return hex.EncodeToString(h.Sum(nil)[:8])
+	return acp.CatalogCacheKey(acp.CatalogKeyInput{
+		Command:     launch.Command,
+		ACP:         launch.ACP,
+		Sandbox:     launch.Sandbox,
+		Env:         launch.Env,
+		IsolateHome: isolateHome,
+	})
 }
 
 func cloneAgentModels(in []agent.ModelInfo) []agent.ModelInfo {

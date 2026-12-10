@@ -2,7 +2,9 @@ package gui
 
 import (
 	"context"
+	"maps"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -179,8 +181,13 @@ func (m *model) persistIsolateHome(isolate bool) {
 	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
-	for agentName := range ggui.Peek(m.settings.AgentCatalogs) {
-		m.loadAgentCatalog(agentName, true)
+	existing := slices.Collect(maps.Keys(ggui.Peek(m.settings.AgentCatalogs)))
+	slices.Sort(existing)
+	m.settings.reconcileCatalogs(m.cfg)
+	if m.link != nil && m.link.isLinked() {
+		for _, agentName := range existing {
+			m.loadAgentCatalog(agentName, true)
+		}
 	}
 	m.settings.HostNote.Set(T("Saved. Sessions started from now on use it."))
 }
