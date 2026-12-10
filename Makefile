@@ -23,8 +23,8 @@ build:
 # release/toolchain.env, so `make app` and `make dev` need no ggui on PATH
 # and bundle with the same CLI the release does. Override with
 # `make app GGUI=ggui` to use an installed one.
-GGUI_VERSION ?= $(shell sed -n 's/^GGUI_VERSION=//p' release/toolchain.env)
-GGUI ?= go run github.com/ironpark/ggui/cmd/ggui@$(GGUI_VERSION)
+GGUI_CLI_VERSION ?= $(shell sed -n 's/^GGUI_CLI_VERSION=//p' release/toolchain.env)
+GGUI ?= go run github.com/ironpark/ggui/cmd/ggui@$(GGUI_CLI_VERSION)
 
 # app bundles the desktop app for macOS with the ggui command, from ggui.toml,
 # signed ad hoc: posting native notifications takes an app with a bundle

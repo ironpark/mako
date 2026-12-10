@@ -65,7 +65,7 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
       source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
       go_version: ${{ steps.meta.outputs.go_version }}
-      ggui_version: ${{ steps.meta.outputs.ggui_version }}
+      ggui_cli_version: ${{ steps.meta.outputs.ggui_cli_version }}
       goproxy: ${{ steps.meta.outputs.goproxy }}
       gosumdb: ${{ steps.meta.outputs.gosumdb }}
       goamd64_linux: ${{ steps.meta.outputs.goamd64_linux }}
@@ -154,7 +154,7 @@ jobs:
             echo "prerelease=$prerelease"
             echo "source_date_epoch=$epoch"
             echo "go_version=$GO_VERSION"
-            echo "ggui_version=$GGUI_VERSION"
+            echo "ggui_cli_version=$GGUI_CLI_VERSION"
             echo "goproxy=$GOPROXY"
             echo "gosumdb=$GOSUMDB"
             echo "goamd64_linux=$GOAMD64_LINUX"
@@ -167,7 +167,7 @@ jobs:
 
           echo "commit_sha=$commit_sha checkout_ref=$checkout_ref"
           echo "tag=$target_tag version=$version mode=$publish_mode prerelease=$prerelease epoch=$epoch"
-          echo "toolchain=go$GO_VERSION ggui=$GGUI_VERSION"
+          echo "toolchain=go$GO_VERSION ggui-cli=$GGUI_CLI_VERSION"
 
   # Runs unit tests with the pinned Go toolchain before packaging so broken
   # revisions never reach release artifacts or attestation.
@@ -687,7 +687,7 @@ jobs:
           COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
           SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.source_date_epoch }}
           GO_VERSION: ${{ needs.prepare.outputs.go_version }}
-          GGUI_VERSION: ${{ needs.prepare.outputs.ggui_version }}
+          GGUI_CLI_VERSION: ${{ needs.prepare.outputs.ggui_cli_version }}
           GOPROXY: ${{ needs.prepare.outputs.goproxy }}
           GOSUMDB: ${{ needs.prepare.outputs.gosumdb }}
           GOAMD64_LINUX: ${{ needs.prepare.outputs.goamd64_linux }}
@@ -721,7 +721,7 @@ jobs:
           commit=$COMMIT_SHA
           source_date_epoch=$SOURCE_DATE_EPOCH
           go_version=$GO_VERSION
-          ggui_version=$GGUI_VERSION
+          ggui_cli_version=$GGUI_CLI_VERSION
           goproxy=$GOPROXY
           gosumdb=$GOSUMDB
           goamd64_linux=$GOAMD64_LINUX
