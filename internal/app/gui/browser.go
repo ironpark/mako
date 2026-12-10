@@ -100,7 +100,7 @@ func (m *model) openBrowser(node, path, sel string) {
 		ggui.Watch(b.Path, func(p string) { w.SetTitle(b.title(p)) })
 		ggui.OnCleanup(b.stop)
 		ggui.OnCleanup(closed)
-		return browserWindow(b)
+		return skin.ScrollControls(browserWindow(b))
 	})
 	if err != nil {
 		closed()
@@ -465,7 +465,7 @@ func browserView(b *browser) ggui.Widget {
 	content := ggui.If(empty, func() ggui.Widget {
 		return emptyFolder(ggui.Peek(b.Query) != "" && len(ggui.Peek(all)) > 0)
 	}).Else(func() ggui.Widget {
-		return widget.Scroll(widget.Padding(tree, 4, 0, 4, 8)).Bar(skin.Surface3).Gutter()
+		return skin.Scroll(widget.Padding(tree, 4, 0, 4, 8)).Gutter()
 	})
 	var list ggui.Widget = widget.Column(columns, hline(), widget.Expanded(content)).Stretch()
 	// A drop over the list says where it goes.

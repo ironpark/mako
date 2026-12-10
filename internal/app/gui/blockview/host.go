@@ -89,7 +89,7 @@ func (Base) DiffRows(diff *protocol.Diff, _, _ bool, _ int, onPick func(i int, s
 			rows = append(rows, widget.Box(line).Pad(1, 6))
 		}
 	}
-	return widget.Scroll(widget.Column(rows...).Stretch()).Bar(skin.Surface3)
+	return skin.Scroll(widget.Column(rows...).Stretch())
 }
 
 func (Base) Dialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget {

@@ -138,7 +138,7 @@ func TestAddingAndRemovingProfiles(t *testing.T) {
 func TestSettingsDeveloperPinnedAtBottom(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	last := settingsNav[len(settingsNav)-1]
-	if !last.bottom || len(last.sections) != 1 || last.sections[0].id != "developer" {
+	if !last.bottom || len(last.sections) != 2 || last.sections[0].id != "about" || last.sections[1].id != "developer" {
 		t.Fatalf("expected Developer as the bottom-pinned last nav group, got %+v", last)
 	}
 	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")

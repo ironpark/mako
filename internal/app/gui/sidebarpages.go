@@ -256,7 +256,7 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 		}
 		list := ggui.Widget(widget.Column(rows...).Gap(2).Stretch())
 		if len(rows) > 5 {
-			list = widget.Box(widget.Scroll(list).Bar(skin.Surface3)).MaxHeight(180)
+			list = widget.Box(skin.Scroll(list)).MaxHeight(180)
 		}
 		return looseHeight{widget.Column(
 			widget.Box(list).Pad(6, 8),

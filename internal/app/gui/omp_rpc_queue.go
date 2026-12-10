@@ -279,7 +279,7 @@ func (m *model) ompQueuePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			}
 			return widget.Column(parts...).Gap(10).Stretch()
 		})
-		return keyedDialog(open, widget.Box(widget.Scroll(body).Bar(skin.Surface3)).MaxHeight(500).Pad(16)).Title(T("OMP queue")).Width(540)
+		return keyedDialog(open, widget.Box(skin.Scroll(body)).MaxHeight(500).Pad(16)).Title(T("OMP queue")).Width(540)
 	})
 }
 

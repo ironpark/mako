@@ -359,10 +359,9 @@ func (v *treeView) dagNode(n *protocol.UiNode, bare bool) ggui.Widget {
 		})
 	}).Stretch().ItemEqual(equalDagEntry).EstimatedExtent(dagRowHeight)
 
-	var out ggui.Widget = widget.Scroll(widget.Padding(list, 0, 0, 4, 0)).
+	var out ggui.Widget = skin.Scroll(widget.Padding(list, 0, 0, 4, 0)).
 		Key(v.block + "\x00" + v.scope + "\x00dag\x00" + id).
 		BindOffset(ds.offset).
-		Bar(skin.Surface3).
 		Gutter()
 	if h := n.GetMaxHeight(); h > 0 {
 		out = widget.Box(out).MaxHeight(h)

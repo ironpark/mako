@@ -395,7 +395,7 @@ func codeView(m *model, path, src string) ggui.Widget {
 		src = strings.Join(lines[:maxToolLines], "\n")
 	}
 	l, ok := m.hl.languageFor(path, src)
-	rows := []ggui.Widget{widget.Scroll(widget.Padding(codeText(m, src, l, ok, 12), 8, 10, 0, 10)).Horizontal().Bar(skin.Surface3).Gutter()}
+	rows := []ggui.Widget{skin.Scroll(widget.Padding(codeText(m, src, l, ok, 12), 8, 10, 0, 10)).Horizontal().Gutter()}
 	if cut {
 		rows = append(rows, widget.Box(muted(widget.Text(Tf("%d more lines", len(lines)-maxToolLines)).Size(11.5))).Pad(4, 10, 8, 10))
 	}
@@ -405,7 +405,7 @@ func codeView(m *model, path, src string) ggui.Widget {
 // scrolled caps w at maxToolHeight, scrolling what is over; shorter, it
 // is as tall as it is.
 func scrolled(w ggui.Widget) ggui.Widget {
-	return widget.Box(widget.Scroll(w).Shrink().Bar(skin.Surface3)).MaxHeight(maxToolHeight)
+	return widget.Box(skin.Scroll(w).Shrink()).MaxHeight(maxToolHeight)
 }
 
 // editDiff is an edit's change as diff lines, the words that differ marked.

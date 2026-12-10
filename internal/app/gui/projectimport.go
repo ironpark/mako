@@ -1043,7 +1043,7 @@ func importProjectsForm(m *model) ggui.Widget {
 			rows = append(rows, widget.Box(widget.Center(muted(widget.Text(T("No results")).Size(12.5)))).Pad(24))
 		}
 
-		list := widget.Scroll(widget.Column(rows...).Gap(1).Stretch()).Bar(skin.Surface3)
+		list := skin.Scroll(widget.Column(rows...).Gap(1).Stretch())
 		return widget.Box(widget.Column(append(topParts, widget.Expanded(list))...).Stretch()).Height(260)
 	})
 

@@ -876,7 +876,7 @@ func diffSearchDrawer(m *model, r diffSearchSnapshot) ggui.Widget {
 	list := widget.Column(rows...).Stretch()
 	return widget.Column(
 		hline(),
-		widget.Box(widget.Scroll(list).Bar(skin.Surface3)).MaxHeight(320),
+		widget.Box(skin.Scroll(list)).MaxHeight(320),
 	).Stretch()
 }
 

@@ -1058,13 +1058,13 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 		// sideways rather than squeeze.
 		var cardRow ggui.Widget = widget.Row(cards...).Gap(12).Stretch()
 		if !wide {
-			cardRow = widget.Scroll(cardRow).Horizontal().Bar(skin.Surface3)
+			cardRow = skin.Scroll(cardRow).Horizontal()
 		}
 		return widget.Column(
 			widget.Row(topRow...).Gap(8).Align(widget.AlignCenter),
 			cardRow,
 		).Gap(12).Stretch()
 	})
-	content := widget.Box(widget.Scroll(body).Shrink().Bar(skin.Surface3)).MaxHeight(raceDialogMaxHeight)
+	content := widget.Box(skin.Scroll(body).Shrink()).MaxHeight(raceDialogMaxHeight)
 	return keyedDialog(open, content).Title(T("Compare agent races")).Width(760)
 }

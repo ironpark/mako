@@ -63,7 +63,7 @@ func Run(cfg *config.Config, addr string) error {
 		TitlebarHidden: titlebarHidden,
 		TrafficLights:  trafficLights(),
 		IdleMotion:     idleMotion,
-	}, func() ggui.Widget { return build(m) })
+	}, func() ggui.Widget { return skin.ScrollControls(build(m)) })
 	app.SetIdleMotion(idleMotion)
 	m.app = app
 	if err := app.SingleInstance(instanceID(addr), func(platform.Launch) {
@@ -164,7 +164,7 @@ func setup(m *model) {
 		}
 		uitheme.Set(skin.ThemeScaled(pal, scale))
 		cur := ggui.Untrack(ggui.UseEnv)
-		next := cur.With(ggui.TextScaleKey, scale).With(fontEnvKey, fontEnvSig{ui: uiFont, term: termFont})
+		next := cur.With(skin.AlwaysShowScrollbars, p.AlwaysShowScrollbars).With(ggui.TextScaleKey, scale).With(fontEnvKey, fontEnvSig{ui: uiFont, term: termFont})
 		if next != cur {
 			ggui.SetEnv(next)
 		}

@@ -89,7 +89,7 @@ func (m *model) ompSubagentRoster(id string, open ggui.Readable[bool]) ggui.Widg
 			}
 			return widget.Box()
 		}),
-		widget.Expanded(widget.Scroll(list).Bar(skin.Surface3)),
+		widget.Expanded(skin.Scroll(list)),
 	).Gap(6).Stretch()
 
 	return widget.Row(

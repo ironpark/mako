@@ -79,7 +79,7 @@ func ompFormApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget 
 	return approvalFrame(widget.Column(
 		widget.Row(icon("message-square").Size(16).Color(skin.DotWaiting),
 			widget.Text(T("The agent asks")).Size(13.5).Weight(ggui.WeightMedium)).Gap(8).Align(widget.AlignCenter),
-		widget.Box(widget.Scroll(widget.Column(rows...).Gap(12).Stretch()).Shrink().Bar(skin.Surface3)).MaxHeight(360),
+		widget.Box(skin.Scroll(widget.Column(rows...).Gap(12).Stretch()).Shrink()).MaxHeight(360),
 		ompFormIssue(issue),
 		widget.Wrap(ui.Button(T("Submit answers"), submit), ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline()).Gap(8).RunGap(8),
 	).Gap(10).Stretch())

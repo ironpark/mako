@@ -1707,6 +1707,13 @@ func (s *Session) Restart(prepare func(ctx context.Context) (argv []string, envO
 	return <-req.done
 }
 
+// CloseRequested reports whether Mako initiated Close or Detach on this run.
+func (s *Session) CloseRequested() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closing
+}
+
 // Detached reports whether the session was torn down via Detach rather than Close.
 func (s *Session) Detached() bool { return s.detached.Load() }
 

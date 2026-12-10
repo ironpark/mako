@@ -68,13 +68,12 @@ func PageWithFind(h Host, src string, f *Finder) ggui.Widget {
 	if f == nil {
 		blocks := render(h, src)
 		page := widget.Box(widget.Column(blocks...).Gap(14).Stretch()).MaxWidth(880)
-		scroll := widget.Scroll(widget.Align(widget.Padding(page, 28, 36, 48, 36)).Top()).Bar(skin.Surface3)
+		scroll := skin.Scroll(widget.Align(widget.Padding(page, 28, 36, 48, 36)).Top())
 		return widget.Box(widget.SelectionArea(scroll)).Fill(skin.Surface0)
 	}
 	widgets, indexed, visDeps := renderFindBlocks(h, src, f)
 	page := widget.Box(widget.Column(widgets...).Gap(14).Stretch()).MaxWidth(880)
-	scroll := widget.Scroll(widget.Align(widget.Padding(page, 28, 36, 48, 36)).Top()).
-		Bar(skin.Surface3).
+	scroll := skin.Scroll(widget.Align(widget.Padding(page, 28, 36, 48, 36)).Top()).
 		Controller(&f.scroll)
 	markedScroll := &markedBlock{
 		child: scroll,

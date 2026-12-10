@@ -207,7 +207,7 @@ func searchPanel(m *model) ggui.Widget {
 	return widget.Column(
 		widget.Box(widget.Row(widget.Expanded(focus), iconButton("search", T("Search"), m.runSearch)).Gap(6)).Pad(8, 10),
 		hline(),
-		widget.Expanded(widget.Scroll(results).Bar(skin.Surface3)),
+		widget.Expanded(skin.Scroll(results)),
 	).Stretch()
 }
 

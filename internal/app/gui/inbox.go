@@ -558,7 +558,7 @@ func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 			for _, it := range shown {
 				cards = append(cards, inboxCard(m, sw, it, nodes, titles))
 			}
-			body = widget.Scroll(widget.Box(widget.Column(cards...).Gap(12).Stretch()).Pad(16, 20)).Bar(skin.Surface3)
+			body = skin.Scroll(widget.Box(widget.Column(cards...).Gap(12).Stretch()).Pad(16, 20))
 		}
 		return widget.Box(widget.Column(toolbar, widget.Expanded(body)).Stretch()).Fill(skin.Surface0)
 	})

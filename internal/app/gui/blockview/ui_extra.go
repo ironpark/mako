@@ -232,7 +232,7 @@ func (v *treeView) codeNode(n *protocol.UiNode) ggui.Widget {
 	lang := n.GetLanguage()
 	body := hostOrBase(v.host).CodeWidget(src, lang)
 	if h := n.GetMaxHeight(); h > 0 {
-		body = widget.Box(widget.Scroll(body).Bar(skin.Surface3)).MaxHeight(h)
+		body = widget.Box(skin.Scroll(body)).MaxHeight(h)
 	}
 	copied := ggui.State(false)
 	copyBtn := ggui.View(copied, func(done bool) ggui.Widget {

@@ -154,7 +154,7 @@ func browserPlaces(b *browser) ggui.Widget {
 				rows = append(rows, placeRow(b, p, cur))
 			}
 		}
-		list := widget.Scroll(widget.Box(widget.Column(rows...).Gap(1).Stretch()).Pad(8)).Bar(skin.Surface3)
+		list := skin.Scroll(widget.Box(widget.Column(rows...).Gap(1).Stretch()).Pad(8))
 		return widget.Box(list).Width(placesWidth).Fill(skin.Surface0)
 	})
 }

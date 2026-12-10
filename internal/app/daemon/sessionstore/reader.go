@@ -112,6 +112,34 @@ func (r Reader) RunPersist(id string) (RunPersist, bool) {
 	return run.persist.Clone(), true
 }
 
+// ClosingOrGone distinguishes a permanent close from a managed stop (sleep
+// or agent switch) when a child finishes starting after its parent's run ends.
+func (s *Store) ClosingOrGone(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	lease := s.leases[id]
+	return s.records[id] == nil || (lease != nil && lease.kind == LeaseClose)
+}
+
+// LocalChildren lists sessions owned by a parent on this node, including
+// launches still in progress. Closing one waits on its launch lease.
+func (s *Store) LocalChildren(parent string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var ids []string
+	for id, rec := range s.records {
+		if rec.Def.ParentID == parent && rec.Def.ParentNodeID == "" {
+			ids = append(ids, id)
+		}
+	}
+	for id, run := range s.runs {
+		if s.records[id] == nil && run.persist.Launch.ParentID == parent && run.persist.Launch.ParentNodeID == "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // AllRecords returns deep copies of all committed Records sorted by ID.
 func (s *Store) AllRecords() []*Record {
 	return s.Reader().AllRecords()

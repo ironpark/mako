@@ -678,7 +678,7 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 	// Files dropped below the folders go into the project, from the
 	// desktop and from the tab; a right click there makes or pastes there.
 	root := dirItem(r.Node, r.Path)
-	var list ggui.Widget = widget.Pointer(widget.Scroll(widget.Padding(tree, 4, 4)).Bar(skin.Surface3)).OnDrop(func(ev ggui.DropEvent) {
+	var list ggui.Widget = widget.Pointer(skin.Scroll(widget.Padding(tree, 4, 4))).OnDrop(func(ev ggui.DropEvent) {
 		paths := ev.Paths()
 		if m.onThisMachine(r.Node) {
 			paths = filterLocalDropPaths(paths, r.Path)

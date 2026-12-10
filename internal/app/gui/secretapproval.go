@@ -399,7 +399,7 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 		quote = append(quote, widget.Text(r.Name).Size(13).Weight(ggui.WeightMedium).Selectable())
 	}
 	if r.Prompt != "" {
-		quote = append(quote, widget.Box(widget.Scroll(widget.Text(r.Prompt).Size(12.5).Selectable()).Shrink().Bar(skin.Surface3)).MaxHeight(160))
+		quote = append(quote, widget.Box(skin.Scroll(widget.Text(r.Prompt).Size(12.5).Selectable()).Shrink()).MaxHeight(160))
 	}
 	if r.Env != "" {
 		quote = append(quote, muted(widget.Text(Tf("For %s", "$"+r.Env)).Size(12).Font(ggui.DefaultMonoFont())))

@@ -66,7 +66,7 @@ func (r *mdRenderer) diagram(img *ggui.StateValue[Image], block func() ggui.Widg
 				var pic ggui.Widget = fit(v, ggui.Size{}, lang)
 				if big {
 					// A sideways scroll lays it out unbounded, at the size asked.
-					pic = widget.Scroll(fit(v, ggui.Sz(v.Size.W*diagramZoom, v.Size.H*diagramZoom), lang)).Horizontal().Bar(skin.Surface3)
+					pic = skin.Scroll(fit(v, ggui.Sz(v.Size.W*diagramZoom, v.Size.H*diagramZoom), lang)).Horizontal()
 				}
 				return widget.Tap(pic, func() { zoom.Set(!big) })
 			})

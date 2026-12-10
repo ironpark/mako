@@ -178,7 +178,7 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 		ui.Button(T("Close"), func() { open.Set(false) }).Outline(),
 	).Gap(8).Align(widget.AlignCenter)
 	return widget.Box(widget.Column(
-		widget.Expanded(widget.Scroll(content).Bar(skin.Surface3).Gutter()),
+		widget.Expanded(skin.Scroll(content).Gutter()),
 		hline(), footer,
 	).Gap(12).Stretch()).Height(590)
 }

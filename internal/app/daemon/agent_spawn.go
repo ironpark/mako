@@ -554,6 +554,9 @@ func (d *Daemon) spawnRemoteProjectAgent(ctx context.Context, peer *agentPeer, c
 		childInfo.ParentNodeId = d.config().NodeID
 	}
 	d.projectAgents.recordRemoteChild(childInfo, peer.id, scope)
+	if d.parentEndedDuringSpawn(caller) {
+		return agentSummary{}, errors.Join(errors.New("parent session exited during launch"), d.stopRemoteChild(d.ctx, peer.id, childInfo, scope))
+	}
 	running := childInfo.GetState() == protocol.StateRunning && childInfo.GetStatus() != protocol.AgentDone && childInfo.GetStatus() != protocol.AgentIdle && childInfo.GetStatus() != protocol.AgentError
 	caller.ReportSubagent("", childInfo.GetId(), running, time.Now().UnixNano())
 	go d.followRemoteProjectAgent(caller, childInfo.GetId(), scope)

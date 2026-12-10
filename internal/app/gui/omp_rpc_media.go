@@ -468,7 +468,7 @@ func (m *model) ompMediaPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 				case "assistant":
 					text = Tf("Assistant: %s", text)
 				}
-				items = append(items, widget.Box(widget.Scroll(widget.Text(text)).Shrink().Bar(skin.Surface3)).MaxHeight(180))
+				items = append(items, widget.Box(skin.Scroll(widget.Text(text)).Shrink()).MaxHeight(180))
 			}
 			return widget.Column(items...).Gap(10).Stretch()
 		})
