@@ -782,6 +782,17 @@ type fakeGitScenarioHost struct {
 	history  *protocol.GitHistory
 	watchCbs []func()
 	runFn    func(ctx context.Context, t plugin.GitTarget, r *protocol.GitRun, worktree bool) (string, error)
+	// served counts the Status responses returned per branch, so a test can
+	// wait until the plugin has actually read a branch flip before asserting
+	// on what it did (or did not do) afterwards.
+	served map[string]int
+}
+
+// servedBranch is how many Status responses have reported branch so far.
+func (g *fakeGitScenarioHost) servedBranch(branch string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.served[branch]
 }
 
 func (g *fakeGitScenarioHost) Allowed(plugin.GitTarget) bool { return true }
@@ -801,6 +812,10 @@ func (g *fakeGitScenarioHost) Status(_ context.Context, _ plugin.GitTarget, base
 		Worktree:       g.status.Worktree,
 	}
 	_ = base
+	if g.served == nil {
+		g.served = map[string]int{}
+	}
+	g.served[g.status.Branch]++
 	return out, nil
 }
 func (g *fakeGitScenarioHost) Log(_ context.Context, _ plugin.GitTarget, _ int, _ string) (*protocol.GitHistory, error) {

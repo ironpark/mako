@@ -1050,16 +1050,29 @@ func TestMakoGitBackgroundVerifiesCheckedOutBranchAndPrunesUnavailableRepo(t *te
 	time.Sleep(60 * time.Millisecond)
 
 	// Fail CI on PR #41, BUT switch working tree to "main" (wrong branch).
-	fg.mu.Lock()
-	fg.status.Branch = "main"
-	fg.mu.Unlock()
 	ff.mu.Lock()
 	ff.detail.HeadOID = "sha-br-2"
 	ff.detail.Checks = "failure"
 	ff.detail.CheckItems = []plugin.ForgeCheck{{Name: "unit", Workflow: "CI", Status: "completed", Conclusion: "failure"}}
 	ff.mu.Unlock()
+	// flipBranch switches the checkout and waits until the plugin has been
+	// served a Status reporting it: a background tick already in flight may
+	// have read the previous branch and still be polling the forge for it, and
+	// the next tick, the first to see the new branch, only starts once that one
+	// has finished. Forge calls are counted from there.
+	flipBranch := func(branch string) int {
+		t.Helper()
+		seen := fg.servedBranch(branch)
+		fg.mu.Lock()
+		fg.status.Branch = branch
+		fg.mu.Unlock()
+		waitUntil(t, 5*time.Second, "plugin read checkout on "+branch, func() bool {
+			return fg.servedBranch(branch) > seen
+		})
+		return ff.calls()
+	}
 
-	callsBefore := ff.calls()
+	callsBefore := flipBranch("main")
 	time.Sleep(300 * time.Millisecond)
 	if fa.sentCount() != 0 {
 		t.Fatalf("background Auto-fix dispatched on wrong branch 'main': sent=%d", fa.sentCount())
@@ -1069,9 +1082,7 @@ func TestMakoGitBackgroundVerifiesCheckedOutBranchAndPrunesUnavailableRepo(t *te
 	}
 
 	// Detached HEAD (7-char SHA not in Branches) must also be skipped without forge calls or dispatch.
-	fg.mu.Lock()
-	fg.status.Branch = "deadbee"
-	fg.mu.Unlock()
+	callsBefore = flipBranch("deadbee")
 	time.Sleep(250 * time.Millisecond)
 	if fa.sentCount() != 0 || ff.calls() != callsBefore {
 		t.Fatalf("background Auto-fix ran on detached HEAD: sent=%d forgeCalls=%d/%d", fa.sentCount(), callsBefore, ff.calls())
