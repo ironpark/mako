@@ -286,6 +286,8 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	d.sessions.afterClose = d.waitAllSessionCleanups
 	d.ssh = newSSHManager(d)
 	d.agentUI = agentstore.New(d.changes.fireAgentBlocks)
+	d.workspace.isSSHSession = d.isLocalSSHSession
+	d.projectAgents.messages.isSSHSession = d.isLocalSSHSession
 	return d
 }
 
@@ -1085,8 +1087,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		if !ok {
 			return fmt.Errorf("unknown session %q", payload.GetSessionId())
 		}
-		if fromPeer && isSSHNodeID(s.Info().GetNodeId()) {
-			return errPeerSSHHostDenied
+		if err := d.denyPeerSession(ctx, "", payload.GetSessionId(), s.Info()); err != nil {
+			return err
 		}
 		if err := resize(s, payload); err != nil {
 			return err
@@ -1105,8 +1107,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		if !ok {
 			return fmt.Errorf("unknown session %q", payload.GetSessionId())
 		}
-		if fromPeer && isSSHNodeID(s.Info().GetNodeId()) {
-			return errPeerSSHHostDenied
+		if err := d.denyPeerSession(ctx, "", payload.GetSessionId(), s.Info()); err != nil {
+			return err
 		}
 		_, err = s.Write(payload.GetData())
 		return err

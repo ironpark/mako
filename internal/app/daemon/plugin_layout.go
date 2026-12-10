@@ -47,6 +47,9 @@ func (l pluginLayout) Prepare(document, ops, ifRev string) (plugin.LayoutChange,
 	if err != nil {
 		return plugin.LayoutChange{}, err
 	}
+	if layoutDocHasAgentBlock(next) {
+		return plugin.LayoutChange{}, errAgentBlockInWindowLayout
+	}
 	doc, err := json.Marshal(next)
 	if err != nil {
 		return plugin.LayoutChange{}, err

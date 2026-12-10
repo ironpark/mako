@@ -54,6 +54,9 @@ func (d *Daemon) handleRunAgentPrompt(ctx context.Context, stream *transport.Str
 	if err != nil {
 		return err
 	}
+	if err := d.denyPeerRequest(ctx, req); err != nil {
+		return err
+	}
 	reqCtx, stop := requestContext(ctx, stream, env)
 	defer stop()
 

@@ -21,8 +21,11 @@ import (
 // a plugin: up to the byte offset before, or the log's end as it is now,
 // which it returns so that the next page is read from the same window.
 func (d *Daemon) pluginTranscript(_ context.Context, id string, before int64) (*protocol.Chat, int64, error) {
+	if !d.peerVisibleLocalSession(id) {
+		return nil, 0, fmt.Errorf("session %q is not running on this node", id)
+	}
 	s, ok := d.sessions.get(id)
-	if !ok {
+	if !ok || !d.peerVisibleSessionInfo(s.Info()) {
 		return nil, 0, fmt.Errorf("session %q is not running on this node", id)
 	}
 	path := s.TranscriptPath()
@@ -62,6 +65,9 @@ func (d *Daemon) pluginLifecycleWanted(kind session.LifecycleEventKind) bool {
 
 // Session calls this after accepting the report and checking interest.
 func (d *Daemon) pluginLifecycleEvent(ev session.LifecycleEvent) {
+	if !d.peerVisibleSessionInfo(ev.Session) {
+		return
+	}
 	d.plugins.OnSessionLifecycle(plugin.SessionLifecycleEvent{
 		Topic: lifecycleTopics[ev.Kind], Session: ev.Session, PreviousStatus: ev.PreviousStatus,
 		TurnID: ev.TurnID, ApprovalID: ev.ApprovalID, ApprovalTool: ev.ApprovalTool,
@@ -72,7 +78,11 @@ func (d *Daemon) pluginLifecycleEvent(ev session.LifecycleEvent) {
 // Take a snapshot only while a consumer is interested in that topic.
 func (d *Daemon) publishPluginSession(topic string, snapshot func() *protocol.SessionInfo) {
 	if d.plugins != nil && d.plugins.TopicWanted(topic) {
-		d.plugins.OnSessionLifecycle(plugin.SessionLifecycleEvent{Topic: topic, Session: snapshot()})
+		info := snapshot()
+		if !d.peerVisibleSessionInfo(info) {
+			return
+		}
+		d.plugins.OnSessionLifecycle(plugin.SessionLifecycleEvent{Topic: topic, Session: info})
 	}
 }
 
@@ -94,11 +104,21 @@ func (d *Daemon) pluginSessionExited(s *session.Session) {
 	}
 }
 
-// pluginMessage tells the plugins of a message left for an agent.
-func (d *Daemon) pluginMessage(msg agentMessage) {
-	if d.plugins != nil && d.plugins.TopicWanted(plugin.TopicSessionMessage) {
-		d.plugins.AgentMessage(msg.ID, msg.From, msg.To, msg.Text, msg.Note)
+// pluginMessage tells the plugins of a peer-visible message left for an agent.
+// Messages marked LocalOnly or touching a direct-SSH session (or window events
+// for a non-peer-visible session) are never published into the plugin sandbox.
+func (d *Daemon) pluginMessage(rec agentMessageRecord) {
+	if d.plugins == nil || !d.plugins.TopicWanted(plugin.TopicSessionMessage) {
+		return
 	}
+	msg := rec.Message
+	if rec.LocalOnly || d.isLocalSSHSession(msg.From) || d.isLocalSSHSession(msg.To) {
+		return
+	}
+	if (msg.Event || msg.From == windowSender) && !d.peerVisibleLocalSession(msg.To) {
+		return
+	}
+	d.plugins.AgentMessage(msg.ID, msg.From, msg.To, msg.Text, msg.Note)
 }
 
 // pluginProjects are the projects this node knows, with their folders

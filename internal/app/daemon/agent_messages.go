@@ -20,11 +20,14 @@ import (
 const maxAgentMessage = 32 << 10
 const maxAgentInbox = 256
 const maxAgentHistory = 200 // per project, independently of inbox acknowledgement
+const agentMessageFileVersion = 2
 
 type agentMessageRecord struct {
-	Message agentMessage `json:"message"`
-	Project string       `json:"project,omitempty"`
-	State   string       `json:"state"`
+	Message   agentMessage `json:"message"`
+	Project   string       `json:"project,omitempty"`
+	State     string       `json:"state"`
+	LocalOnly bool         `json:"local_only,omitempty"`
+	Stamped   bool         `json:"stamped,omitempty"`
 }
 
 type agentMessage struct {
@@ -44,6 +47,7 @@ type agentMessage struct {
 const windowSender = "window"
 
 type messageFile struct {
+	Version int                       `json:"version,omitempty"`
 	Next    uint64                    `json:"next_id"`
 	Inboxes map[string][]agentMessage `json:"inboxes"`
 	History []agentMessageRecord      `json:"history,omitempty"`
@@ -83,9 +87,12 @@ type agentMessages struct {
 	stopCh    chan struct{}
 	doneCh    chan struct{}
 	onErr     func(error)
+	// isSSHSession, when set, identifies locally-held direct-SSH sessions so
+	// records involving them are stamped LocalOnly at write time.
+	isSSHSession func(string) bool
 	// added, if set, is told of each message left, outside the lock: the
 	// plugins subscribed to agents' messages hear of it.
-	added func(agentMessage)
+	added func(agentMessageRecord)
 }
 
 func (m *agentMessages) start(ctx context.Context) {
@@ -274,7 +281,7 @@ func (m *agentMessages) copyLocked() messageFile {
 	if inboxes == nil {
 		inboxes = map[string][]agentMessage{}
 	}
-	return messageFile{Next: m.data.Next, Inboxes: inboxes, History: slices.Clone(m.data.History)}
+	return messageFile{Version: m.data.Version, Next: m.data.Next, Inboxes: inboxes, History: slices.Clone(m.data.History)}
 }
 
 func trimAgentHistory(history []agentMessageRecord) []agentMessageRecord {
@@ -321,32 +328,45 @@ func (m *agentMessages) sentSince(from, to string, t time.Time) bool {
 }
 
 func (m *agentMessages) add(msg agentMessage, project string) (agentMessage, error) {
-	msg, err := m.addLocked(msg, project)
+	created, rec, err := m.addLocked(msg, project)
 	if err == nil && m.added != nil {
-		m.added(msg)
+		m.added(rec)
 	}
-	return msg, err
+	return created, err
 }
 
-func (m *agentMessages) addLocked(msg agentMessage, project string) (agentMessage, error) {
+func (m *agentMessages) addLocked(msg agentMessage, project string) (agentMessage, agentMessageRecord, error) {
+	localOnly := false
+	if m.isSSHSession != nil {
+		localOnly = m.isSSHSession(msg.From) || m.isSSHSession(msg.To)
+	}
 	var created agentMessage
+	var rec agentMessageRecord
 	err := m.mutate(func() (messageFile, bool, error) {
 		to := msg.To
 		if len(m.data.Inboxes[to]) >= maxAgentInbox {
 			return messageFile{}, false, errors.New("recipient inbox is full; read_messages with ack_through to acknowledge received messages")
 		}
 		next := m.copyLocked()
+		next.Version = agentMessageFileVersion
 		next.Next++
 		created = msg
 		created.ID, created.Created = next.Next, time.Now().UTC()
+		rec = agentMessageRecord{
+			Message:   created,
+			Project:   project,
+			State:     "pending",
+			LocalOnly: localOnly,
+			Stamped:   true,
+		}
 		next.Inboxes[to] = append(append([]agentMessage(nil), next.Inboxes[to]...), created)
-		next.History = trimAgentHistory(append(next.History, agentMessageRecord{Message: created, Project: project, State: "pending"}))
+		next.History = trimAgentHistory(append(next.History, rec))
 		return next, true, nil
 	})
 	if err != nil {
-		return agentMessage{}, err
+		return agentMessage{}, agentMessageRecord{}, err
 	}
-	return created, nil
+	return created, rec, nil
 }
 
 func (m *agentMessages) remove(id string) error {
@@ -426,6 +446,12 @@ func (m *agentMessages) read(ctx context.Context, id string, after, ack uint64, 
 
 // monitor reads a snapshot without acknowledging messages or waking inboxes.
 func (m *agentMessages) monitor(project string, members map[string]bool, limit int) (map[string]uint32, []*protocol.AgentMessage) {
+	return m.monitorFiltered(project, members, limit, nil)
+}
+
+// monitorFiltered reads a snapshot applying allow to each history record before
+// enforcing limit, so hidden records never evict visible history.
+func (m *agentMessages) monitorFiltered(project string, members map[string]bool, limit int, allow func(agentMessageRecord) bool) (map[string]uint32, []*protocol.AgentMessage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	pending := map[string]uint32{}
@@ -436,6 +462,9 @@ func (m *agentMessages) monitor(project string, members map[string]bool, limit i
 	for _, record := range m.data.History {
 		msg := record.Message
 		if record.Project != project && !(record.Project == "" && (members[msg.From] || members[msg.To])) {
+			continue
+		}
+		if allow != nil && !allow(record) {
 			continue
 		}
 		messages = append(messages, msg.proto(record.State))

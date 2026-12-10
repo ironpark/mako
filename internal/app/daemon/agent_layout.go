@@ -114,6 +114,9 @@ func (d *Daemon) addStaticLayoutTools(server *sdk.Server, peer *agentPeer) {
 		if err != nil {
 			return nil, changeLayoutResult{}, fmt.Errorf("the document cannot be drawn: %w", err)
 		}
+		if layoutDocHasAgentBlock(parsed) {
+			return nil, changeLayoutResult{}, errAgentBlockInWindowLayout
+		}
 		if parsed.Version > layoutdoc.Version {
 			return nil, changeLayoutResult{}, fmt.Errorf("this node writes documents of version %d at most", layoutdoc.Version)
 		}
@@ -150,6 +153,9 @@ func (d *Daemon) addStaticLayoutTools(server *sdk.Server, peer *agentPeer) {
 		next, err := layoutdoc.Apply(cur, in.Ops, d.blockCatalog())
 		if err != nil {
 			return nil, changeLayoutResult{}, err
+		}
+		if layoutDocHasAgentBlock(next) {
+			return nil, changeLayoutResult{}, errAgentBlockInWindowLayout
 		}
 		doc, err := json.Marshal(next)
 		if err != nil {

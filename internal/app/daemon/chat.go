@@ -50,6 +50,9 @@ func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, e
 }
 
 func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*protocol.Chat, error) {
+	if err := d.denyPeerSSHTarget(ctx, r.GetNodeId(), r.GetSessionId()); err != nil {
+		return nil, err
+	}
 	s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 	if !ok {
 		saved, hasSaved := d.scopedSavedRecord(r.GetNodeId(), r.GetSessionId())
@@ -59,6 +62,9 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 		info, _ := d.storeSessions().Info(r.GetSessionId(), nil)
 		if info == nil {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
+		}
+		if err := d.denyPeerSession(ctx, r.GetNodeId(), r.GetSessionId(), info); err != nil {
+			return nil, err
 		}
 		if r.GetUsageOnly() {
 			if saved.Conv.TranscriptPath == "" || config.IsSSHNodeID(info.GetNodeId()) {
@@ -111,6 +117,9 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 			return &protocol.Chat{Digest: reply.GetDigest(), Unchanged: true}, nil
 		}
 		return reply, nil
+	}
+	if err := d.denyPeerSession(ctx, r.GetNodeId(), r.GetSessionId(), s.Info()); err != nil {
+		return nil, err
 	}
 	if r.GetUsageOnly() {
 		if config.IsSSHNodeID(s.Info().GetNodeId()) {

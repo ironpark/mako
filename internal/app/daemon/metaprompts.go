@@ -1089,7 +1089,7 @@ func serveMetaPrompt[Req routed, Reply proto.Message](d *Daemon, ctx context.Con
 	if err != nil {
 		return err
 	}
-	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
 	if d.isDirectSSH(req.GetNodeId()) {

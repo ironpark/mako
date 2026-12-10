@@ -95,7 +95,7 @@ func (d *Daemon) node(nodeID string) (*protocol.Node, error) {
 // relay copies the bytes both ways without reading them, as both legs
 // speak the same.
 func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed, client *transport.Stream) error {
-	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
 	node, err := d.node(req.GetNodeId())

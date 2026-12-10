@@ -244,6 +244,9 @@ func (g daemonGitHost) Allowed(t plugin.GitTarget) bool {
 			}
 		}
 		for _, info := range d.localSessionSnapshots() {
+			if !d.peerVisibleSessionInfo(info) {
+				continue
+			}
 			if within(info.GetProject()) {
 				return true
 			}
@@ -1175,7 +1178,7 @@ func (d *Daemon) repoStampFor(node, folder, top string) string {
 
 	var sessions []*protocol.SessionInfo
 	if local {
-		sessions = d.listSessions()
+		sessions = d.listSessionsForCaller(true)
 	} else {
 		sessions = d.remoteNodeSessions(nodeID)
 	}
