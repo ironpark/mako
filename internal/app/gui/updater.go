@@ -22,57 +22,6 @@ import (
 
 const makoReleasesURL = "https://github.com/ironpark/mako/releases"
 
-// updaterI18nStrings lists every string ggui/ship/updater passes to
-// ControllerConfig.Translate so TestEveryStringIsTranslated keeps the
-// translation catalogs complete.
-var updaterI18nStrings = []string{
-	"Software Update",
-	"Application",
-	"Check whether a newer version of %s is available.",
-	"Close",
-	"Check for Updates",
-	"Checking for updates…",
-	"Looking for the latest version of %s.",
-	"Cancel",
-	"%s is currently the newest version available.",
-	"%s %s is currently the newest version available.",
-	"You're up to date!",
-	"OK",
-	"A new version of %s is available!",
-	"Critical",
-	"%s %s is now available — you have %s.",
-	"%s %s is now available.",
-	"No release notes were provided for this version.",
-	"View full release notes",
-	"Automatically check for updates",
-	"Skip This Version",
-	"Remind Me Later",
-	"Copy command",
-	"Open release page",
-	"Install Update",
-	"Downloading %s…",
-	"Downloading %s %s…",
-	"Ready to Install",
-	"Verified",
-	"%s %s has been downloaded and verified. Click below to install and relaunch.",
-	"%s %s has been downloaded. Click below to install and relaunch.",
-	"The update for %s has been downloaded and verified. Click below to install and relaunch.",
-	"The update for %s has been downloaded. Click below to install and relaunch.",
-	"Later",
-	"Install and Relaunch",
-	"Installing update…",
-	"%s will restart shortly.",
-	"An unexpected error occurred while updating.",
-	"Update Failed",
-	"Retry",
-	"Starting download…",
-	"Signature verified.",
-	"Download complete.",
-	"Verifying signature…",
-	"Downloaded %s",
-	"Downloading…",
-}
-
 // updaterState holds the desktop app's ggui/ship/updater controller and
 // background check lifecycle.
 type updaterState struct {
@@ -191,6 +140,23 @@ func (m *model) initUpdater() {
 		m.updater.bgStop = stop
 		m.updater.mu.Unlock()
 	}
+}
+
+// setUpdaterChannel switches the active update channel in place without
+// recreating the Controller or interrupting background checks/downloads.
+func (m *model) setUpdaterChannel(channel string) {
+	if m == nil || m.updater == nil {
+		return
+	}
+	ctrl := m.updaterController()
+	if ctrl == nil {
+		m.initUpdater()
+		return
+	}
+	m.updater.mu.Lock()
+	m.updater.notifiedVersion = ""
+	m.updater.mu.Unlock()
+	ctrl.SetChannel(updaterChannelValue(channel))
 }
 
 // startUpdaterBackground starts periodic automatic update checks for the

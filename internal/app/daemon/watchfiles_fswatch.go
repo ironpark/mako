@@ -25,7 +25,8 @@ func (fswatchFactory) NewTreeWatcher(settle time.Duration) TreeWatcher {
 		panic(err)
 	}
 	return &fswatchTreeWatcher{
-		t: fswatch.NewTree(fswatch.TreeOptions{Ignore: ignore, Settle: settle}),
+		t:      fswatch.NewTree(fswatch.TreeOptions{Ignore: ignore, Settle: settle}),
+		ignore: ignore,
 	}
 }
 
@@ -38,33 +39,13 @@ func (p *fswatchPathWatcher) Set(paths []string) {
 }
 
 func (p *fswatchPathWatcher) Run(ctx context.Context, out chan<- []string) {
-	batches := make(chan fswatch.Batch)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		p.w.Run(ctx, batches)
-	}()
-	defer func() {
-		for {
-			select {
-			case <-batches:
-			case <-done:
-				return
-			}
+	for b := range p.w.Batches(ctx) {
+		paths := b.Paths()
+		if len(paths) == 0 {
+			continue
 		}
-	}()
-	for {
 		select {
-		case b := <-batches:
-			paths := b.Paths()
-			if len(paths) == 0 {
-				continue
-			}
-			select {
-			case out <- paths:
-			case <-ctx.Done():
-				return
-			}
+		case out <- paths:
 		case <-ctx.Done():
 			return
 		}
@@ -72,7 +53,8 @@ func (p *fswatchPathWatcher) Run(ctx context.Context, out chan<- []string) {
 }
 
 type fswatchTreeWatcher struct {
-	t *fswatch.Tree
+	t      *fswatch.Tree
+	ignore *fswatch.Ignore
 }
 
 func (t *fswatchTreeWatcher) Set(trees []string) {
@@ -80,21 +62,21 @@ func (t *fswatchTreeWatcher) Set(trees []string) {
 }
 
 func (t *fswatchTreeWatcher) Run(ctx context.Context, out chan<- []string) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	batches := make(chan fswatch.TreeBatch)
-	done := make(chan error, 1)
-	go func() { done <- t.t.Run(ctx, batches) }()
-	for {
+	batches, errFn := t.t.Batches(ctx)
+loop:
+	for b := range batches {
 		select {
-		case b := <-batches:
-			select {
-			case out <- b.Dirs:
-			case err := <-done:
-				return err
-			}
-		case err := <-done:
-			return err
+		case out <- b.Dirs:
+		case <-ctx.Done():
+			break loop
 		}
 	}
+	return errFn()
+}
+
+func (t *fswatchTreeWatcher) Close() error {
+	if t.ignore == nil {
+		return nil
+	}
+	return t.ignore.Close()
 }

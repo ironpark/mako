@@ -45,7 +45,6 @@ type chromeState struct {
 	quitAsked            bool                     // a quit, not the close button, is closing the window
 	quitDaemon           quitDaemonAction         // local daemon action chosen for this quit
 	windowHidden         bool                     // main window is hidden into the tray
-	hiddenWins           []*ggui.Window           // windows hidden into the tray while keeping macOS Dock icon
 	tray                 *ggui.Tray               // menu bar / system tray icon, in tray mode
 	badge                string                   // count of sessions waiting, as shown on Dock/tray
 	GlobalToggleShortcut *ggui.StateValue[string] // optional OS-wide toggle-window shortcut; "" disables it
@@ -187,17 +186,9 @@ func (c *chromeState) consumeCloseToTray(trayEnabled, traySupported bool) bool {
 
 func (c *chromeState) isWindowHidden() bool { return c.windowHidden }
 
-func (c *chromeState) markHidden(wins []*ggui.Window) {
-	c.windowHidden = true
-	c.hiddenWins = wins
-}
+func (c *chromeState) markHidden() { c.windowHidden = true }
 
-func (c *chromeState) takeHiddenWindows() []*ggui.Window {
-	c.windowHidden = false
-	wins := c.hiddenWins
-	c.hiddenWins = nil
-	return wins
-}
+func (c *chromeState) markShown() { c.windowHidden = false }
 
 func (c *chromeState) setTray(t *ggui.Tray) { c.tray = t }
 
@@ -209,7 +200,6 @@ func (c *chromeState) setBadge(label string) {
 	c.badge = label
 	if c.tray != nil {
 		c.tray.SetTitle(label)
-		c.tray.SetTooltip(trayTooltip(label))
 	}
 }
 

@@ -4,8 +4,6 @@ import (
 	"context"
 	"image"
 	"log"
-	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -43,14 +41,6 @@ func (m *model) traySupportedNow() bool {
 	return ggui.TraySupported()
 }
 
-func trayTooltip(badge string) string {
-	badge = strings.TrimSpace(badge)
-	if badge == "" {
-		return "mako"
-	}
-	return "mako (" + badge + ")"
-}
-
 // trayMode puts the icon in the tray while the settings ask for it, and
 // has the close button hide the window rather than close it. It runs under
 // the app's owner, on the UI thread.
@@ -58,6 +48,10 @@ func trayMode(app *ggui.App, m *model) {
 	app.OnQuitRequest(func() { m.chrome.markQuitAsked() })
 	app.OnReopen(m.showWindow)
 	bindGlobalToggleShortcut(app, m)
+	ggui.Effect(func() ggui.Cleanup {
+		app.SetHideDockInTray(m.Prefs.Get().HideDock)
+		return nil
+	})
 	on := ggui.Map(m.Prefs, func(p prefs) bool { return p.Tray })
 	ggui.Effect(func() ggui.Cleanup {
 		if !on.Get() || !m.traySupportedNow() {
@@ -68,8 +62,9 @@ func trayMode(app *ggui.App, m *model) {
 			Icon:     trayIcon(),
 			Template: true,
 			Title:    badge,
-			Tooltip:  trayTooltip(badge),
+			Tooltip:  "mako",
 			Menu:     m.trayMenuItems(),
+			OnClick:  m.toggleWindow,
 		}))
 		first := true
 		ggui.Effect(func() ggui.Cleanup {
@@ -113,25 +108,13 @@ func (m *model) closeToTray() bool {
 }
 
 // hideWindow hides the app's windows into the tray, and takes the app out of
-// the macOS Dock when HideDock is enabled.
+// the macOS Dock when HideDock is enabled (configured via App.SetHideDockInTray).
 func (m *model) hideWindow() {
+	m.chrome.markHidden()
 	if m.app != nil {
-		if runtime.GOOS != "darwin" || ggui.Peek(m.Prefs).HideDock {
-			m.chrome.markHidden(nil)
-			m.app.HideToTray()
-			return
-		}
-		var hidden []*ggui.Window
-		for _, w := range m.app.Windows() {
-			if w.Visible() {
-				hidden = append(hidden, w)
-				w.Hide()
-			}
-		}
-		m.chrome.markHidden(hidden)
+		m.app.HideToTray()
 		return
 	}
-	m.chrome.markHidden(nil)
 	if m.window == nil {
 		return
 	}
@@ -142,35 +125,12 @@ func (m *model) hideWindow() {
 }
 
 // showWindow brings the window (and any secondary windows hidden with it) back
-// from the tray, restoring minimized windows on Windows and returning the app
-// to the Dock on macOS.
+// from the tray, restoring minimized windows and returning the app to the Dock
+// on macOS.
 func (m *model) showWindow() {
-	hiddenWins := m.chrome.takeHiddenWindows()
+	m.chrome.markShown()
 	if m.app != nil {
-		if len(hiddenWins) > 0 {
-			ggui.SetDockIcon(true)
-			wins := slices.DeleteFunc(hiddenWins, (*ggui.Window).Closed)
-			for _, w := range wins {
-				if ggui.Peek(w.State()) == ggui.WindowMinimized {
-					w.Restore()
-				}
-				w.Show()
-			}
-			if m.window != nil && !m.window.Closed() {
-				m.window.Focus()
-			} else if len(wins) > 0 {
-				wins[0].Focus()
-			}
-			return
-		}
 		m.app.ShowFromTray()
-		if m.window != nil && !m.window.Closed() {
-			if ggui.Peek(m.window.State()) == ggui.WindowMinimized {
-				m.window.Restore()
-			}
-			m.window.Show()
-			m.window.Focus()
-		}
 		return
 	}
 	if m.window == nil {

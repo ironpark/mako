@@ -34,7 +34,7 @@ func TestTheCloseButtonHidesToTheTrayAndAQuitQuits(t *testing.T) {
 	}
 }
 
-func TestTrayIconAndTooltip(t *testing.T) {
+func TestTrayIcon(t *testing.T) {
 	img := trayIcon()
 	if img == nil {
 		t.Fatal("trayIcon returned nil")
@@ -54,12 +54,6 @@ func TestTrayIconAndTooltip(t *testing.T) {
 	}
 	if nonZeroAlpha == 0 {
 		t.Fatal("trayIcon has no visible pixels")
-	}
-	if got := trayTooltip(""); got != "mako" {
-		t.Fatalf("trayTooltip(\"\") = %q, want %q", got, "mako")
-	}
-	if got := trayTooltip("3"); got != "mako (3)" {
-		t.Fatalf("trayTooltip(\"3\") = %q, want %q", got, "mako (3)")
 	}
 }
 

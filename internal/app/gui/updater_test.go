@@ -234,15 +234,18 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 		t.Fatal("BeforeInstall stopped daemon with KillSessions=true, want false so sessions survive upgrade")
 	}
 
-	// 4. Switching UpdateChannel to beta rebuilds the controller and discovers 0.20.0-beta.1.
+	// 4. Switching UpdateChannel to beta switches the live controller in place and discovers 0.20.0-beta.1.
 	m.Prefs.Update(func(pr prefs) prefs {
 		pr.UpdateChannel = updateChannelBeta
 		return pr
 	})
 	p.Frame()
 	betaCtrl := m.updaterController()
-	if betaCtrl == nil || betaCtrl == ctrl {
-		t.Fatal("switching update channel did not rebuild updater controller")
+	if betaCtrl != ctrl {
+		t.Fatal("switching update channel recreated updater controller instead of using live SetChannel")
+	}
+	if got := betaCtrl.Channel(); got != updateChannelBeta {
+		t.Fatalf("updater channel = %q, want %q", got, updateChannelBeta)
 	}
 	betaCtrl.CheckNow()
 	probeUntil(t, p, "beta update available", func() bool {

@@ -191,7 +191,7 @@ func setup(m *model) {
 			m.syncShortcuts()
 		}
 		if p.UpdateChannel != prev.UpdateChannel {
-			m.initUpdater()
+			m.setUpdaterChannel(p.UpdateChannel)
 		}
 	})
 	ggui.Watch(m.settings.Page, func(page string) {

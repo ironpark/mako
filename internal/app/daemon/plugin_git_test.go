@@ -385,6 +385,8 @@ func (failingTreeWatcher) Run(context.Context, chan<- []string) error {
 	return errors.New("tree watch unsupported")
 }
 
+func (failingTreeWatcher) Close() error { return nil }
+
 func TestDaemonGitHostWatchLocalFSFallbackAndSessionStamp(t *testing.T) {
 	// 1. Live FS + index watch.
 	t.Run("fs_and_index", func(t *testing.T) {

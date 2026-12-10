@@ -895,6 +895,7 @@ func (g daemonGitHost) watchLocal(ctx context.Context, t plugin.GitTarget, chang
 				treesRunning = false
 			}
 		}
+		_ = trees.Close()
 	}()
 
 	notify := func() {

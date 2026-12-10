@@ -103,13 +103,13 @@ func TestChromeStateTrayQuitAndShortcut(t *testing.T) {
 	}
 
 	// Window hidden state & global shortcut validation.
-	c.markHidden(nil)
+	c.markHidden()
 	if !c.isWindowHidden() {
 		t.Fatal("expected windowHidden=true")
 	}
-	_ = c.takeHiddenWindows()
+	c.markShown()
 	if c.isWindowHidden() {
-		t.Fatal("takeHiddenWindows must clear windowHidden")
+		t.Fatal("markShown must clear windowHidden")
 	}
 
 	if err := c.setGlobalToggleShortcut("not-a-valid-chord!!!"); err == nil {

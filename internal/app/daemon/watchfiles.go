@@ -27,6 +27,7 @@ type PathWatcher interface {
 type TreeWatcher interface {
 	Set(trees []string)
 	Run(ctx context.Context, out chan<- []string) error
+	Close() error
 }
 
 // FileWatcher constructs path and tree watchers for handleWatchFiles.
@@ -130,6 +131,7 @@ func (d *Daemon) handleWatchFiles(ctx context.Context, stream *transport.Stream,
 				treesRunning = false
 			}
 		}
+		_ = trees.Close()
 	}()
 
 	// The first says it watches.

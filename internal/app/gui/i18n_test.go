@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/ironpark/ggui/ship/updater"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -70,8 +71,8 @@ func TestEveryStringIsTranslated(t *testing.T) {
 			want[l] = "settings labels"
 		}
 	}
-	for _, s := range updaterI18nStrings {
-		want[s] = "updaterI18nStrings"
+	for _, s := range updater.TranslationKeys() {
+		want[s] = "updater.TranslationKeys"
 	}
 	for _, l := range agentStatusLabels {
 		want[l] = "agentStatusLabels"

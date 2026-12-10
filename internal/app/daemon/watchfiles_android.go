@@ -35,3 +35,5 @@ func (androidTreeWatcher) Set([]string) {}
 func (androidTreeWatcher) Run(context.Context, chan<- []string) error {
 	return errors.New("file tree watching is unavailable on android")
 }
+
+func (androidTreeWatcher) Close() error { return nil }

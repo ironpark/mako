@@ -16,6 +16,7 @@ import (
 type blockingFileWatcher struct {
 	pathExited atomic.Bool
 	treeExited atomic.Bool
+	treeClosed atomic.Bool
 	release    chan struct{}
 }
 
@@ -47,6 +48,11 @@ func (t *blockingTreeWatcher) Run(ctx context.Context, _ chan<- []string) error 
 		<-t.parent.release
 	}
 	t.parent.treeExited.Store(true)
+	return nil
+}
+
+func (t *blockingTreeWatcher) Close() error {
+	t.parent.treeClosed.Store(true)
 	return nil
 }
 
@@ -200,8 +206,9 @@ func TestStreamWatchHandlersCleanExitOnCancelAndError(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("handleWatchFiles did not exit after watchers finished")
 		}
-		if !bw.pathExited.Load() || !bw.treeExited.Load() {
-			t.Fatalf("expected both watchers to exit: path=%v tree=%v", bw.pathExited.Load(), bw.treeExited.Load())
+		if !bw.pathExited.Load() || !bw.treeExited.Load() || !bw.treeClosed.Load() {
+			t.Fatalf("expected both watchers to exit and tree watcher to close: path=%v tree=%v closed=%v",
+				bw.pathExited.Load(), bw.treeExited.Load(), bw.treeClosed.Load())
 		}
 	})
 }
