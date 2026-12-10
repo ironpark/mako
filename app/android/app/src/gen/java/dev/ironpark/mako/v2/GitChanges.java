@@ -28,6 +28,7 @@ public  final class GitChanges extends
     remoteBranches_ = emptyProtobufList();
     operation_ = "";
     defaultBranch_ = "";
+    worktrees_ = emptyProtobufList();
   }
   private int bitField0_;
   public static final int ROOT_FIELD_NUMBER = 1;
@@ -868,6 +869,144 @@ public  final class GitChanges extends
     checkByteStringIsUtf8(value);
     defaultBranch_ = value.toStringUtf8();
 
+  }
+
+  public static final int WORKTREES_FIELD_NUMBER = 14;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.GitWorktreeListEntry> worktrees_;
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.GitWorktreeListEntry> getWorktreesList() {
+    return worktrees_;
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.GitWorktreeListEntryOrBuilder> 
+      getWorktreesOrBuilderList() {
+    return worktrees_;
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  @java.lang.Override
+  public int getWorktreesCount() {
+    return worktrees_.size();
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.GitWorktreeListEntry getWorktrees(int index) {
+    return worktrees_.get(index);
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  public dev.ironpark.mako.v2.GitWorktreeListEntryOrBuilder getWorktreesOrBuilder(
+      int index) {
+    return worktrees_.get(index);
+  }
+  private void ensureWorktreesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.GitWorktreeListEntry> tmp = worktrees_;
+    if (!tmp.isModifiable()) {
+      worktrees_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  private void setWorktrees(
+      int index, dev.ironpark.mako.v2.GitWorktreeListEntry value) {
+    java.util.Objects.requireNonNull(value);
+    ensureWorktreesIsMutable();
+    worktrees_.set(index, value);
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  private void addWorktrees(dev.ironpark.mako.v2.GitWorktreeListEntry value) {
+    java.util.Objects.requireNonNull(value);
+    ensureWorktreesIsMutable();
+    worktrees_.add(value);
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  private void addWorktrees(
+      int index, dev.ironpark.mako.v2.GitWorktreeListEntry value) {
+    java.util.Objects.requireNonNull(value);
+    ensureWorktreesIsMutable();
+    worktrees_.add(index, value);
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  private void addAllWorktrees(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.GitWorktreeListEntry> values) {
+    ensureWorktreesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, worktrees_);
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  private void clearWorktrees() {
+    worktrees_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  private void removeWorktrees(int index) {
+    ensureWorktreesIsMutable();
+    worktrees_.remove(index);
   }
 
   public static dev.ironpark.mako.v2.GitChanges parseFrom(
@@ -1845,6 +1984,156 @@ public  final class GitChanges extends
       return this;
     }
 
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.GitWorktreeListEntry> getWorktreesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getWorktreesList());
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    @java.lang.Override
+    public int getWorktreesCount() {
+      return instance.getWorktreesCount();
+    }/**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.GitWorktreeListEntry getWorktrees(int index) {
+      return instance.getWorktrees(index);
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder setWorktrees(
+        int index, dev.ironpark.mako.v2.GitWorktreeListEntry value) {
+      copyOnWrite();
+      instance.setWorktrees(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder setWorktrees(
+        int index, dev.ironpark.mako.v2.GitWorktreeListEntry.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWorktrees(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder addWorktrees(dev.ironpark.mako.v2.GitWorktreeListEntry value) {
+      copyOnWrite();
+      instance.addWorktrees(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder addWorktrees(
+        int index, dev.ironpark.mako.v2.GitWorktreeListEntry value) {
+      copyOnWrite();
+      instance.addWorktrees(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder addWorktrees(
+        dev.ironpark.mako.v2.GitWorktreeListEntry.Builder builderForValue) {
+      copyOnWrite();
+      instance.addWorktrees(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder addWorktrees(
+        int index, dev.ironpark.mako.v2.GitWorktreeListEntry.Builder builderForValue) {
+      copyOnWrite();
+      instance.addWorktrees(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder addAllWorktrees(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.GitWorktreeListEntry> values) {
+      copyOnWrite();
+      instance.addAllWorktrees(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder clearWorktrees() {
+      copyOnWrite();
+      instance.clearWorktrees();
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees lists the repository's registered git worktrees (revision 82).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+     */
+    public Builder removeWorktrees(int index) {
+      copyOnWrite();
+      instance.removeWorktrees(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitChanges)
   }
   @java.lang.Override
@@ -1877,11 +2166,13 @@ public  final class GitChanges extends
             "operation_",
             "worktree_",
             "defaultBranch_",
+            "worktrees_",
+            dev.ironpark.mako.v2.GitWorktreeListEntry.class,
           };
           java.lang.String info =
-              "\u0000\r\u0000\u0001\u0001\r\r\u0000\u0004\u0000\u0001\u0208\u0002\u0208\u0003\u0007" +
-              "\u0004\u001b\u0005\u0208\u0006\u0002\u0007\u0002\b\u021a\t\u001b\n\u021a\u000b\u0208" +
-              "\f\u1009\u0000\r\u0208";
+              "\u0000\u000e\u0000\u0001\u0001\u000e\u000e\u0000\u0005\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0007\u0004\u001b\u0005\u0208\u0006\u0002\u0007\u0002\b\u021a\t\u001b\n\u021a" +
+              "\u000b\u0208\f\u1009\u0000\r\u0208\u000e\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

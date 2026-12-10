@@ -1080,3 +1080,97 @@ scope = "folder"
 		return hasText(tr, "last=PR title:main")
 	})
 }
+
+func TestGitHostStatusWorktreesAndNewRunOps(t *testing.T) {
+	fg := newFakeGitHost()
+	target := GitTarget{Path: "/repo"}
+	fg.allowed[target] = true
+	fg.statusFn = func(_ context.Context, _ GitTarget, _ string) (*protocol.GitChanges, error) {
+		return &protocol.GitChanges{
+			Root:   "/repo",
+			Branch: "main",
+			Worktrees: []*protocol.GitWorktreeListEntry{
+				{Path: "/repo", Branch: "main", Head: "abc1234", Main: true},
+				{Path: "/repo.worktrees/feat", Branch: "feat", Head: "def5678", Dirty: true, Locked: true},
+			},
+		}, nil
+	}
+	var gotRuns []*protocol.GitRun
+	var mu sync.Mutex
+	fg.runFn = func(_ context.Context, _ GitTarget, r *protocol.GitRun, _ bool) (string, error) {
+		mu.Lock()
+		gotRuns = append(gotRuns, r)
+		mu.Unlock()
+		return "ok", nil
+	}
+
+	p, _ := newJobTestPlugin(t, Config{Git: fg})
+	h := &host{p}
+	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
+	defer revoke()
+
+	st, err := h.GitStatus(ctx, &hostapi.GitServiceStatusRequest{Target: &hostapi.GitTarget{Path: "/repo"}})
+	if err != nil {
+		t.Fatalf("GitStatus: %v", err)
+	}
+	if len(st.GetWorktrees()) != 2 || !st.GetWorktrees()[0].GetMain() || !st.GetWorktrees()[1].GetDirty() || !st.GetWorktrees()[1].GetLocked() {
+		t.Fatalf("Worktrees = %+v", st.GetWorktrees())
+	}
+
+	// Reject malformed reset and resolve_conflict requests upfront.
+	for _, bad := range []*hostapi.GitServiceRunRequest{
+		{Target: &hostapi.GitTarget{Path: "/repo"}, Op: hostapi.GitOperation_GIT_OPERATION_RESET, Commit: "HEAD~1"},
+		{Target: &hostapi.GitTarget{Path: "/repo"}, Op: hostapi.GitOperation_GIT_OPERATION_RESET, Commit: "HEAD~2", ResetMode: hostapi.GitResetMode_GIT_RESET_MODE_SOFT.Enum()},
+		{Target: &hostapi.GitTarget{Path: "/repo"}, Op: hostapi.GitOperation_GIT_OPERATION_RESOLVE_CONFLICT, Paths: []string{"a.txt"}},
+		{Target: &hostapi.GitTarget{Path: "/repo"}, Op: hostapi.GitOperation_GIT_OPERATION_RESOLVE_CONFLICT, ConflictSide: hostapi.GitConflictSide_GIT_CONFLICT_SIDE_OURS.Enum()},
+	} {
+		if _, err := h.GitRun(ctx, bad); err == nil {
+			t.Errorf("GitRun accepted malformed request: %+v", bad)
+		}
+	}
+
+	// Valid reset and resolve_conflict requests forward correctly.
+	if _, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{
+		Target:    &hostapi.GitTarget{Path: "/repo"},
+		Op:        hostapi.GitOperation_GIT_OPERATION_RESET,
+		Commit:    "HEAD~1",
+		ResetMode: hostapi.GitResetMode_GIT_RESET_MODE_SOFT.Enum(),
+	}); err != nil {
+		t.Fatalf("GitRun reset: %v", err)
+	}
+	if _, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{
+		Target:       &hostapi.GitTarget{Path: "/repo"},
+		Op:           hostapi.GitOperation_GIT_OPERATION_RESOLVE_CONFLICT,
+		Paths:        []string{"conflict.txt"},
+		ConflictSide: hostapi.GitConflictSide_GIT_CONFLICT_SIDE_THEIRS.Enum(),
+	}); err != nil {
+		t.Fatalf("GitRun resolve_conflict: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(gotRuns)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotRuns) != 2 {
+		t.Fatalf("got %d runs, want 2", len(gotRuns))
+	}
+	var sawReset, sawResolve bool
+	for _, r := range gotRuns {
+		if r.GetOp() == protocol.GitOpReset && r.GetCommit() == "HEAD~1" && r.GetResetMode() == protocol.GitResetSoft {
+			sawReset = true
+		}
+		if r.GetOp() == protocol.GitOpResolveConflict && r.GetConflictSide() == protocol.GitConflictTheirs && len(r.GetPaths()) == 1 {
+			sawResolve = true
+		}
+	}
+	if !sawReset || !sawResolve {
+		t.Fatalf("runs = %+v, want reset and resolve_conflict", gotRuns)
+	}
+}

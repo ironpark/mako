@@ -32,7 +32,10 @@ const maxLog = 500
 // emptyTree is the tree a root commit's changes are read against.
 const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-var hashPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+var (
+	hashPattern     = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	stashRefPattern = regexp.MustCompile(`^stash@\{[0-9]+\}$`)
+)
 
 // gitOut runs git in root and returns what it wrote to stdout; a failure's
 // error carries what it wrote to stderr.
@@ -166,6 +169,17 @@ func checkHash(hash string) error {
 	}
 	return nil
 }
+
+// checkShowRef accepts a commit hash or a strict stash reference (stash@{N}).
+func checkShowRef(ref string) error {
+	if !hashPattern.MatchString(ref) && !stashRefPattern.MatchString(ref) {
+		return fmt.Errorf("%q is not a commit hash or stash ref", ref)
+	}
+	return nil
+}
+
+// IsStashRef reports whether ref is exactly a stash's name, stash@{N}.
+func IsStashRef(ref string) bool { return stashRefPattern.MatchString(ref) }
 
 // inWorkTree refuses a path that leaves the work tree, as a GitFile path
 // never does; "" is no path, and passes.
@@ -330,10 +344,10 @@ func historyRefs(refs []byte) []byte {
 	return kept
 }
 
-// Show is what one commit changed against its first parent.
+// Show is what one commit (or stash@{N}) changed against its first parent.
 func Show(ctx context.Context, root, hash string) (*protocol.GitCommitInfo, error) {
 	out := &protocol.GitCommitInfo{}
-	if err := checkHash(hash); err != nil {
+	if err := checkShowRef(hash); err != nil {
 		return out, err
 	}
 	meta, err := gitOut(ctx, root, nil, "show", "-s", "--format="+logFormat+"%x1f%ae%x1f%b", hash)
@@ -350,10 +364,39 @@ func Show(ctx context.Context, root, hash string) (*protocol.GitCommitInfo, erro
 	if len(c.GetParents()) > 0 {
 		base = c.GetParents()[0]
 	}
-	// The kinds of change and the lines changed come from two listings of
-	// the same trees, read side by side.
+	files, err := diffTreeFiles(ctx, root, base, c.GetHash())
+	if err != nil {
+		return out, err
+	}
+	// A stash created with --include-untracked stores untracked files in its
+	// rootless 3rd parent (stash@{N}^3).
+	if stashRefPattern.MatchString(hash) && len(c.GetParents()) >= 3 {
+		untracked, uerr := diffTreeFiles(ctx, root, emptyTree, c.GetParents()[2])
+		if uerr != nil {
+			return out, uerr
+		}
+		if len(untracked) > 0 {
+			seen := make(map[string]bool, len(files))
+			for _, f := range files {
+				seen[f.GetPath()] = true
+			}
+			for _, f := range untracked {
+				if !seen[f.GetPath()] {
+					seen[f.GetPath()] = true
+					files = append(files, f)
+				}
+			}
+			slices.SortFunc(files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
+		}
+	}
+	out.Files = files
+	return out, nil
+}
+
+// diffTreeFiles reads the changed files and line stats between two trees/commits.
+func diffTreeFiles(ctx context.Context, root, base, target string) ([]*protocol.GitFile, error) {
 	diffTree := func(format string) ([]byte, error) {
-		return gitOut(ctx, root, nil, "diff-tree", "-r", "-M", "-z", format, base, c.GetHash())
+		return gitOut(ctx, root, nil, "diff-tree", "-r", "-M", "-z", format, base, target)
 	}
 	var nums []byte
 	var numsErr error
@@ -362,10 +405,9 @@ func Show(ctx context.Context, root, hash string) (*protocol.GitCommitInfo, erro
 	names, err := diffTree("--name-status")
 	<-done
 	if err = cmp.Or(err, numsErr); err != nil {
-		return out, err
+		return nil, err
 	}
-	out.Files = treeChanges(string(names), string(nums))
-	return out, nil
+	return treeChanges(string(names), string(nums)), nil
 }
 
 // treeChanges reads diff-tree's -z --name-status and --numstat of the same
@@ -424,15 +466,22 @@ func treeChanges(names, nums string) []*protocol.GitFile {
 	return files
 }
 
-// CommitDiff is one file's changes in a commit, against its first parent.
-// from is the path the parent has it at, for a rename, or "".
+// CommitDiff is one file's changes in a commit (or stash@{N}), against its
+// first parent. from is the path the parent has it at, for a rename, or "".
 func CommitDiff(ctx context.Context, root, hash, p, from string) (*protocol.Diff, error) {
-	if err := cmp.Or(checkHash(hash), inWorkTree(p), inWorkTree(from)); err != nil {
+	if err := cmp.Or(checkShowRef(hash), inWorkTree(p), inWorkTree(from)); err != nil {
 		return nil, err
 	}
 	// A root commit has no parent, whose blob then reads as none.
-	old := blob(ctx, root, hash+"^", cmp.Or(from, p))
-	cur := blob(ctx, root, hash, p)
+	old, oldOK := blobContent(ctx, root, hash+"^", cmp.Or(from, p))
+	cur, curOK := blobContent(ctx, root, hash, p)
+	// A stash's untracked files are in neither it nor its first parent but
+	// in its rootless third parent. Asked only when both sides miss the
+	// file, which no ordinary commit's listed file does; by the stash's hash
+	// too, as Show answers with it.
+	if !oldOK && !curOK && isStashUntrackedParent(ctx, root, hash) {
+		cur, _ = blobContent(ctx, root, hash+"^3", p)
+	}
 	out := &protocol.Diff{Path: p, DiffScope: protocol.DiffScopeCommit}
 	if Binary(old) || Binary(cur) {
 		out.Binary = true
@@ -442,31 +491,49 @@ func CommitDiff(ctx context.Context, root, hash, p, from string) (*protocol.Diff
 	return out, nil
 }
 
-// blob is a file as a commit has it, "" where it has none, and a NUL for
+// isStashUntrackedParent reports whether hash has a rootless 3rd parent (as a
+// git stash created with --include-untracked does).
+func isStashUntrackedParent(ctx context.Context, root, hash string) bool {
+	if _, err := gitOut(ctx, root, nil, "rev-parse", "--verify", "--quiet", hash+"^3^{commit}"); err != nil {
+		return false
+	}
+	_, err := gitOut(ctx, root, nil, "rev-parse", "--verify", "--quiet", hash+"^3^")
+	return err != nil
+}
+
+// blobContent is a file as a commit has it, whether it existed, and a NUL for
 // one too large to diff, which then shows as binary.
-func blob(ctx context.Context, root, rev, p string) string {
+func blobContent(ctx context.Context, root, rev, p string) (string, bool) {
 	size, err := gitOut(ctx, root, nil, "cat-file", "-s", rev+":"+p)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	if n, _ := strconv.Atoi(strings.TrimSpace(string(size))); n > maxCounted {
-		return "\x00"
+		return "\x00", true
 	}
 	b, err := gitOut(ctx, root, nil, "cat-file", "blob", rev+":"+p)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return string(b)
+	return string(b), true
+}
+
+// blob is a file as a commit has it, "" where it has none, and a NUL for
+// one too large to diff, which then shows as binary.
+func blob(ctx context.Context, root, rev, p string) string {
+	s, _ := blobContent(ctx, root, rev, p)
+	return s
 }
 
 // Run runs a git operation on the work tree at root and returns what git
 // printed.
 func Run(ctx context.Context, r *protocol.GitRun) (string, error) {
+	defer forgetWorktreeDirty()
 	switch r.GetOp() {
 	case protocol.GitOpCommit:
 		return commit(ctx, r)
 	case protocol.GitOpPush:
-		return push(ctx, r.GetRoot())
+		return push(ctx, r.GetRoot(), r.GetForce())
 	case protocol.GitOpPull:
 		return run(ctx, r.GetRoot(), nil, "pull", pick(r.GetRebase(), "--rebase", "--ff-only"))
 	case protocol.GitOpFetch:
@@ -557,12 +624,126 @@ func commit(ctx context.Context, r *protocol.GitRun) (string, error) {
 	return run(ctx, r.GetRoot(), stdin, args...)
 }
 
+// isProtectedDefaultBranch reports whether branch is the repository's default
+// branch (main, master, or the remote HEAD symref).
+func isProtectedDefaultBranch(root, remote, branch string) bool {
+	if branch == "" {
+		return false
+	}
+	if branch == "main" || branch == "master" {
+		return true
+	}
+	if remote != "" {
+		if def := RemoteDefaultBranch(root, remote); def != "" && branch == def {
+			return true
+		}
+	}
+	if remote != "origin" {
+		if def := RemoteDefaultBranch(root, "origin"); def != "" && branch == def {
+			return true
+		}
+	}
+	return false
+}
+
 // push pushes the branch to its upstream, setting one on the remote first
 // when the branch has none and the repository has one remote to push to.
-func push(ctx context.Context, root string) (string, error) {
+// With force it rewrites the branch on its remote instead (forcePush).
+func push(ctx context.Context, root string, force bool) (string, error) {
+	if force {
+		return forcePush(ctx, root)
+	}
 	if _, err := gitOut(ctx, root, nil, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err == nil {
 		return run(ctx, root, nil, "push")
 	}
+	remote, err := resolvePushRemote(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	return run(ctx, root, nil, "push", "--set-upstream", remote, "HEAD")
+}
+
+// forcePush rewrites the branch checked out at root on the remote it pushes
+// to, as git would resolve that destination, with an explicit refspec and
+// an explicit lease on what the remote-tracking ref says the remote has: no
+// other ref is pushed, whatever push.default says, and a remote that moved
+// since the last fetch refuses it. A detached HEAD, a destination that is
+// not a branch of a configured remote, and the repository's default branch
+// (main, master, or the remote's HEAD) are refused.
+func forcePush(ctx context.Context, root string) (string, error) {
+	// The full name: --short gives heads/<b> for a branch a tag shares.
+	curOut, err := gitOut(ctx, root, nil, "symbolic-ref", "--quiet", "HEAD")
+	cur, ok := strings.CutPrefix(strings.TrimSpace(string(curOut)), "refs/heads/")
+	if err != nil || !ok || cur == "" {
+		return "", errors.New("cannot force-push from a detached HEAD")
+	}
+	remote, dst, tracking, err := pushDestination(ctx, root, cur)
+	if err != nil {
+		return "", err
+	}
+	for _, b := range []string{dst, cur} {
+		if isProtectedDefaultBranch(root, remote, b) {
+			return "", fmt.Errorf("refusing to force-push default branch %q", b)
+		}
+	}
+	// What the remote-tracking ref says the remote has; none, when the
+	// branch was never seen there, leases on its not being there.
+	lease := ""
+	if sha, err := gitOut(ctx, root, nil, "rev-parse", "--verify", "--quiet", tracking+"^{commit}"); err == nil {
+		lease = strings.TrimSpace(string(sha))
+	}
+	args := []string{"push", "--force-with-lease=refs/heads/" + dst + ":" + lease}
+	if gitConfig(ctx, root, "branch."+cur+".merge") == "" {
+		args = append(args, "--set-upstream")
+	}
+	return run(ctx, root, nil, append(args, remote, "HEAD:refs/heads/"+dst)...)
+}
+
+// pushDestination is the remote and the branch on it that a push of branch
+// cur goes to, as git resolves them (branch.<cur>.pushRemote,
+// remote.pushDefault, branch.<cur>.remote, push.default), else the one remote
+// of the repository and a branch of cur's name; and the remote-tracking ref
+// that follows that branch, by the remote's fetch refspec where git knows
+// it. The remote must be one the repository configures, not "." or a URL.
+func pushDestination(ctx context.Context, root, cur string) (remote, branch, tracking string, err error) {
+	out, _ := gitOut(ctx, root, nil, "for-each-ref", "--format=%(refname)%00%(push:remotename)%00%(push:remoteref)%00%(push)", "refs/heads/"+cur)
+	var ref string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		// The pattern matches cur's namesakes below it too: cur/x.
+		if f := strings.Split(line, "\x00"); len(f) == 4 && f[0] == "refs/heads/"+cur {
+			remote, ref, tracking = f[1], f[2], f[3]
+		}
+	}
+	if remote == "" {
+		if remote, err = resolvePushRemote(ctx, root); err != nil {
+			return "", "", "", err
+		}
+	}
+	names, err := gitOut(ctx, root, nil, "remote")
+	if err != nil {
+		return "", "", "", err
+	}
+	if !slices.Contains(strings.Fields(string(names)), remote) {
+		return "", "", "", fmt.Errorf("%q pushes to %q, not a configured remote: force-push it from a terminal", cur, remote)
+	}
+	branch = cur
+	if ref != "" {
+		b, ok := strings.CutPrefix(ref, "refs/heads/")
+		if !ok || b == "" {
+			return "", "", "", fmt.Errorf("%q pushes to %q, not a branch", cur, ref)
+		}
+		branch = b
+	}
+	if _, err := gitOut(ctx, root, nil, "check-ref-format", "--branch", branch); err != nil || strings.HasPrefix(branch, "-") {
+		return "", "", "", fmt.Errorf("%q is not a branch name", branch)
+	}
+	if !strings.HasPrefix(tracking, "refs/remotes/") {
+		tracking = "refs/remotes/" + remote + "/" + branch
+	}
+	return remote, branch, tracking, nil
+}
+
+func resolvePushRemote(ctx context.Context, root string) (string, error) {
 	remotes, err := gitOut(ctx, root, nil, "remote")
 	if err != nil {
 		return "", err
@@ -578,5 +759,5 @@ func push(ctx context.Context, root string) (string, error) {
 		}
 		remote = names[0]
 	}
-	return run(ctx, root, nil, "push", "--set-upstream", remote, "HEAD")
+	return remote, nil
 }

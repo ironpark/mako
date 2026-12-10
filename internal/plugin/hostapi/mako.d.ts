@@ -1623,7 +1623,11 @@ export type JobKind = "git" | "forge" | "agent-ask" | "agent-start" | "decision"
 
 export type JobStatus = "pending-approval" | "running" | "completed" | "failed";
 
-export type GitOperation = "commit" | "push" | "pull" | "fetch" | "checkout" | "branch" | "merge" | "pull-request" | "remove-worktree" | "discard-files" | "ignore" | "stash" | "stash-apply" | "stash-pop" | "stash-drop" | "track" | "delete-branch" | "merge-branch" | "rebase" | "detach" | "cherry-pick" | "revert" | "tag" | "continue" | "abort" | "restack";
+export type GitOperation = "commit" | "push" | "pull" | "fetch" | "checkout" | "branch" | "merge" | "pull-request" | "remove-worktree" | "discard-files" | "ignore" | "stash" | "stash-apply" | "stash-pop" | "stash-drop" | "track" | "delete-branch" | "merge-branch" | "rebase" | "detach" | "cherry-pick" | "revert" | "tag" | "continue" | "abort" | "restack" | "reset" | "resolve-conflict";
+
+export type GitResetMode = "soft" | "mixed";
+
+export type GitConflictSide = "ours" | "theirs";
 
 export type DiffScope = "latest-turn" | "branch" | "uncommitted" | "commit";
 
@@ -1631,7 +1635,7 @@ export type DraftKind = "commit" | "pr";
 
 export type ForgeItemKind = "pr" | "issue" | "run" | "release";
 
-export type ForgeOperation = "pr-create" | "pr-checkout" | "comment" | "review" | "pr-fetch" | "run-rerun" | "run-cancel" | "file-viewed" | "file-unviewed" | "pr-base" | "pr-merge" | "stack-merge" | "release-create" | "release-delete";
+export type ForgeOperation = "pr-create" | "pr-checkout" | "comment" | "review" | "pr-fetch" | "run-rerun" | "run-cancel" | "file-viewed" | "file-unviewed" | "pr-base" | "pr-merge" | "stack-merge" | "release-create" | "release-delete" | "issue-create" | "pr-draft" | "pr-edit";
 
 export type ReviewAction = "approve" | "request-changes" | "comment";
 
@@ -2422,6 +2426,20 @@ export interface GitServiceStatusResponse {
    * know it.
    */
   defaultBranch?: string;
+  /** worktrees lists the repository's registered git worktrees. */
+  worktrees?: GitWorktreeListEntry[];
+}
+
+/** GitWorktreeListEntry is one registered git worktree of a repository. */
+export interface GitWorktreeListEntry {
+  path?: string;
+  branch?: string;
+  head?: string;
+  bare?: boolean;
+  main?: boolean;
+  locked?: boolean;
+  prunable?: boolean;
+  dirty?: boolean;
 }
 
 /** GitFileEntry is one changed file in a work tree or commit. */
@@ -2555,6 +2573,10 @@ export interface GitServiceRunRequest {
   tag?: string;
   stashMessage?: string;
   tagAnnotation?: string;
+  /** reset_mode selects "soft" or "mixed" for reset; hard reset is never allowed. */
+  resetMode?: GitResetMode;
+  /** conflict_side selects "ours" or "theirs" for resolve_conflict. */
+  conflictSide?: GitConflictSide;
 }
 
 export interface GitServiceRunResponse {
@@ -2848,6 +2870,14 @@ export interface ForgeItemEntry {
   assets?: number;
   /** release_id is a release's numeric ID formatted as decimal text. */
   releaseId?: string;
+  /** review is a pull request's review decision, when the forge tells it. */
+  review?: ReviewDecision;
+  /** comments_count is the total number of comments on a pull request or issue. */
+  commentsCount?: number;
+  /** assignees are the logins assigned to a pull request or issue. */
+  assignees?: string[];
+  /** label_colors maps label name to a normalized 6-hex lowercase RGB color without '#'. */
+  labelColors?: Record<string, string>;
 }
 
 /** ForgeAssetEntry is a downloadable file attached to a release. */
@@ -2911,7 +2941,10 @@ export type ForgeServiceRunRequest = {
   { kind: "pr-merge"; value: ForgePrMerge } |
   { kind: "stack-merge"; value: ForgeStackMerge } |
   { kind: "release-create"; value: ForgeReleaseCreate } |
-  { kind: "release-delete"; value: ForgeReleaseDelete }
+  { kind: "release-delete"; value: ForgeReleaseDelete } |
+  { kind: "issue-create"; value: ForgeIssueCreate } |
+  { kind: "pr-draft"; value: ForgePrDraft } |
+  { kind: "pr-edit"; value: ForgePrEdit }
 };
 
 /** ForgeServiceDiffRequest asks for a pull request's change. */
@@ -3023,6 +3056,35 @@ export interface ForgeReleaseCreate {
 
 export interface ForgeReleaseDelete {
   releaseId?: string;
+}
+
+export interface ForgeIssueCreate {
+  title?: string;
+  body?: string;
+  labels?: string[];
+  assignees?: string[];
+}
+
+export interface ForgePrDraft {
+  number?: number;
+  draft?: boolean;
+}
+
+export interface ForgePrEdit {
+  number?: number;
+  /** title replaces the pull request's title when non-empty. */
+  title?: string;
+  /**
+   * body replaces the pull request's body when set, "" clearing it; unset
+   * keeps the description as it is.
+   */
+  body?: string;
+  labels?: string[];
+  /**
+   * update_labels replaces the labels with labels even when it is empty,
+   * clearing them; without it, labels apply only when non-empty.
+   */
+  updateLabels?: boolean;
 }
 
 export interface SendMessageRequest {

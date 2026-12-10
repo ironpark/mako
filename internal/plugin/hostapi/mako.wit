@@ -106,6 +106,18 @@ interface types {
     continue,
     abort,
     restack,
+    reset,
+    resolve-conflict,
+  }
+
+  enum git-reset-mode {
+    soft,
+    mixed,
+  }
+
+  enum git-conflict-side {
+    ours,
+    theirs,
   }
 
   enum diff-scope {
@@ -142,6 +154,9 @@ interface types {
     stack-merge,
     release-create,
     release-delete,
+    issue-create,
+    pr-draft,
+    pr-edit,
   }
 
   enum review-action {
@@ -935,6 +950,20 @@ interface types {
     /// origin with none: where pull requests go; "" when the clone does not
     /// know it.
     default-branch: string,
+    /// worktrees lists the repository's registered git worktrees.
+    worktrees: list<git-worktree-list-entry>,
+  }
+
+  /// GitWorktreeListEntry is one registered git worktree of a repository.
+  record git-worktree-list-entry {
+    path: string,
+    branch: string,
+    head: string,
+    bare: bool,
+    main: bool,
+    locked: bool,
+    prunable: bool,
+    dirty: bool,
   }
 
   /// GitFileEntry is one changed file in a work tree or commit.
@@ -1066,6 +1095,10 @@ interface types {
     tag: string,
     stash-message: string,
     tag-annotation: string,
+    /// reset_mode selects "soft" or "mixed" for reset; hard reset is never allowed.
+    reset-mode: option<git-reset-mode>,
+    /// conflict_side selects "ours" or "theirs" for resolve_conflict.
+    conflict-side: option<git-conflict-side>,
   }
 
   record git-service-run-response {
@@ -1317,6 +1350,14 @@ interface types {
     assets: u32,
     /// release_id is a release's numeric ID formatted as decimal text.
     release-id: string,
+    /// review is a pull request's review decision, when the forge tells it.
+    review: option<review-decision>,
+    /// comments_count is the total number of comments on a pull request or issue.
+    comments-count: u32,
+    /// assignees are the logins assigned to a pull request or issue.
+    assignees: list<string>,
+    /// label_colors maps label name to a normalized 6-hex lowercase RGB color without '#'.
+    label-colors: list<tuple<string, string>>,
   }
 
   /// ForgeAssetEntry is a downloadable file attached to a release.
@@ -1376,6 +1417,9 @@ interface types {
     stack-merge(forge-stack-merge),
     release-create(forge-release-create),
     release-delete(forge-release-delete),
+    issue-create(forge-issue-create),
+    pr-draft(forge-pr-draft),
+    pr-edit(forge-pr-edit),
   }
 
   record forge-service-run-request {
@@ -1488,6 +1532,31 @@ interface types {
 
   record forge-release-delete {
     release-id: string,
+  }
+
+  record forge-issue-create {
+    title: string,
+    body: string,
+    labels: list<string>,
+    assignees: list<string>,
+  }
+
+  record forge-pr-draft {
+    number: u32,
+    draft: bool,
+  }
+
+  record forge-pr-edit {
+    number: u32,
+    /// title replaces the pull request's title when non-empty.
+    title: string,
+    /// body replaces the pull request's body when set, "" clearing it; unset
+    /// keeps the description as it is.
+    body: option<string>,
+    labels: list<string>,
+    /// update_labels replaces the labels with labels even when it is empty,
+    /// clearing them; without it, labels apply only when non-empty.
+    update-labels: bool,
   }
 
   record send-message-request {

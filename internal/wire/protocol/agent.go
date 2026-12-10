@@ -33,7 +33,13 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionAgentSyncConflicts
+const Revision = RevisionGitForgeHostOps
+
+// RevisionGitForgeHostOps adds git reset/resolve_conflict/force-with-lease/path-stash,
+// stash ref support in Show, repository worktrees list in GitChanges, ForgeItem
+// metadata (comments_count, assignees, label_colors), and Forge operations
+// (issue_create, pr_draft, pr_edit).
+const RevisionGitForgeHostOps = 82
 
 // RevisionAgentSyncConflicts adds local-only agent config sync conflict
 // diagnostics (Node.agent_sync_conflicts field 26 and AgentInfo.sync_conflict

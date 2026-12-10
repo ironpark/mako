@@ -36,6 +36,7 @@ public  final class ForgeItem extends
     review_ = "";
     headOwner_ = "";
     tag_ = "";
+    assignees_ = emptyProtobufList();
   }
   private int bitField0_;
   public static final int KIND_FIELD_NUMBER = 1;
@@ -1387,6 +1388,290 @@ public  final class ForgeItem extends
   private void clearAssets() {
 
     assets_ = 0;
+  }
+
+  public static final int COMMENTS_COUNT_FIELD_NUMBER = 29;
+  private int commentsCount_;
+  /**
+   * <pre>
+   * comments_count is the total number of comments on a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>uint32 comments_count = 29 [json_name = "commentsCount"];</code>
+   * @return The commentsCount.
+   */
+  @java.lang.Override
+  public int getCommentsCount() {
+    return commentsCount_;
+  }
+  /**
+   * <pre>
+   * comments_count is the total number of comments on a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>uint32 comments_count = 29 [json_name = "commentsCount"];</code>
+   * @param value The commentsCount to set.
+   */
+  private void setCommentsCount(int value) {
+    
+    commentsCount_ = value;
+  }
+  /**
+   * <pre>
+   * comments_count is the total number of comments on a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>uint32 comments_count = 29 [json_name = "commentsCount"];</code>
+   */
+  private void clearCommentsCount() {
+
+    commentsCount_ = 0;
+  }
+
+  public static final int ASSIGNEES_FIELD_NUMBER = 30;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> assignees_;
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @return A list containing the assignees.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getAssigneesList() {
+    return assignees_;
+  }
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @return The count of assignees.
+   */
+  @java.lang.Override
+  public int getAssigneesCount() {
+    return assignees_.size();
+  }
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @param index The index of the element to return.
+   * @return The assignees at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getAssignees(int index) {
+    return assignees_.get(index);
+  }
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the assignees at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getAssigneesBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        assignees_.get(index));
+  }
+  private void ensureAssigneesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        assignees_;  if (!tmp.isModifiable()) {
+      assignees_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @param index The index to set the value at.
+   * @param value The assignees to set.
+   */
+  private void setAssignees(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureAssigneesIsMutable();
+    assignees_.set(index, value);
+  }
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @param value The assignees to add.
+   */
+  private void addAssignees(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureAssigneesIsMutable();
+    assignees_.add(value);
+  }
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @param values The assignees to add.
+   */
+  private void addAllAssignees(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureAssigneesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, assignees_);
+  }
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   */
+  private void clearAssignees() {
+    assignees_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @param value The bytes of the assignees to add.
+   */
+  private void addAssigneesBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureAssigneesIsMutable();
+    assignees_.add(value.toStringUtf8());
+  }
+
+  public static final int LABEL_COLORS_FIELD_NUMBER = 31;
+  private static final class LabelColorsDefaultEntryHolder {
+    static final com.google.protobuf.MapEntryLite<
+        java.lang.String, java.lang.String> defaultEntry =
+            com.google.protobuf.MapEntryLite
+            .<java.lang.String, java.lang.String>newDefaultInstance(
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "",
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "");
+  }
+  private com.google.protobuf.MapFieldLite<
+      java.lang.String, java.lang.String> labelColors_ =
+          com.google.protobuf.MapFieldLite.emptyMapField();
+  private com.google.protobuf.MapFieldLite<java.lang.String, java.lang.String>
+  internalGetLabelColors() {
+    return labelColors_;
+  }
+  private com.google.protobuf.MapFieldLite<java.lang.String, java.lang.String>
+  internalGetMutableLabelColors() {
+    if (!labelColors_.isMutable()) {
+      labelColors_ = labelColors_.mutableCopy();
+    }
+    return labelColors_;
+  }
+  @java.lang.Override
+
+  public int getLabelColorsCount() {
+    return internalGetLabelColors().size();
+  }
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+  @java.lang.Override
+
+  public boolean containsLabelColors(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    return internalGetLabelColors().containsKey(key);
+  }
+  /**
+   * Use {@link #getLabelColorsMap()} instead.
+   */
+  @java.lang.Override
+  @java.lang.Deprecated
+  public java.util.Map<java.lang.String, java.lang.String> getLabelColors() {
+    return getLabelColorsMap();
+  }
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+  @java.lang.Override
+
+  public java.util.Map<java.lang.String, java.lang.String> getLabelColorsMap() {
+    return java.util.Collections.unmodifiableMap(
+        internalGetLabelColors());
+  }
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+  @java.lang.Override
+
+  public /* nullable */
+java.lang.String getLabelColorsOrDefault(
+      java.lang.String key,
+      /* nullable */
+java.lang.String defaultValue) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, java.lang.String> map =
+        internalGetLabelColors();
+    java.lang.String v = map.get(key);
+    return v != null ? v : defaultValue;
+  }
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+  @java.lang.Override
+
+  public java.lang.String getLabelColorsOrThrow(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, java.lang.String> map =
+        internalGetLabelColors();
+    java.lang.String v = map.get(key);
+    if (v == null) {
+      throw new java.lang.IllegalArgumentException();
+    }
+    return v;
+  }
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+  private java.util.Map<java.lang.String, java.lang.String>
+  getMutableLabelColorsMap() {
+    return internalGetMutableLabelColors();
   }
 
   public static dev.ironpark.mako.v2.ForgeItem parseFrom(
@@ -2888,6 +3173,302 @@ public  final class ForgeItem extends
       return this;
     }
 
+    /**
+     * <pre>
+     * comments_count is the total number of comments on a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>uint32 comments_count = 29 [json_name = "commentsCount"];</code>
+     * @return The commentsCount.
+     */
+    @java.lang.Override
+    public int getCommentsCount() {
+      return instance.getCommentsCount();
+    }
+    /**
+     * <pre>
+     * comments_count is the total number of comments on a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>uint32 comments_count = 29 [json_name = "commentsCount"];</code>
+     * @param value The commentsCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCommentsCount(int value) {
+      copyOnWrite();
+      instance.setCommentsCount(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * comments_count is the total number of comments on a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>uint32 comments_count = 29 [json_name = "commentsCount"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCommentsCount() {
+      copyOnWrite();
+      instance.clearCommentsCount();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @return A list containing the assignees.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getAssigneesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getAssigneesList());
+    }
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @return The count of assignees.
+     */
+    @java.lang.Override
+    public int getAssigneesCount() {
+      return instance.getAssigneesCount();
+    }
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @param index The index of the element to return.
+     * @return The assignees at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getAssignees(int index) {
+      return instance.getAssignees(index);
+    }
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the assignees at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getAssigneesBytes(int index) {
+      return instance.getAssigneesBytes(index);
+    }
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @param index The index to set the value at.
+     * @param value The assignees to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAssignees(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setAssignees(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @param value The assignees to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAssignees(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addAssignees(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @param values The assignees to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllAssignees(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllAssignees(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAssignees() {
+      copyOnWrite();
+      instance.clearAssignees();
+      return this;
+    }
+    /**
+     * <pre>
+     * assignees are the logins assigned to a pull request or issue (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+     * @param value The bytes of the assignees to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAssigneesBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addAssigneesBytes(value);
+      return this;
+    }
+
+    @java.lang.Override
+
+    public int getLabelColorsCount() {
+      return instance.getLabelColorsMap().size();
+    }
+    /**
+     * <pre>
+     * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+     */
+    @java.lang.Override
+
+    public boolean containsLabelColors(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      return instance.getLabelColorsMap().containsKey(key);
+    }
+
+    public Builder clearLabelColors() {
+      copyOnWrite();
+      instance.getMutableLabelColorsMap().clear();
+      return this;
+    }
+    /**
+     * <pre>
+     * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+     */
+
+    public Builder removeLabelColors(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      copyOnWrite();
+      instance.getMutableLabelColorsMap().remove(key);
+      return this;
+    }
+    /**
+     * Use {@link #getLabelColorsMap()} instead.
+     */
+    @java.lang.Override
+    @java.lang.Deprecated
+    public java.util.Map<java.lang.String, java.lang.String> getLabelColors() {
+      return getLabelColorsMap();
+    }
+    /**
+     * <pre>
+     * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+     */
+    @java.lang.Override
+    public java.util.Map<java.lang.String, java.lang.String> getLabelColorsMap() {
+      return java.util.Collections.unmodifiableMap(
+          instance.getLabelColorsMap());
+    }
+    /**
+     * <pre>
+     * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+     */
+    @java.lang.Override
+
+    public /* nullable */
+java.lang.String getLabelColorsOrDefault(
+        java.lang.String key,
+        /* nullable */
+java.lang.String defaultValue) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, java.lang.String> map =
+          instance.getLabelColorsMap();
+      return map.containsKey(key) ? map.get(key) : defaultValue;
+    }
+    /**
+     * <pre>
+     * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+     */
+    @java.lang.Override
+
+    public java.lang.String getLabelColorsOrThrow(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, java.lang.String> map =
+          instance.getLabelColorsMap();
+      if (!map.containsKey(key)) {
+        throw new java.lang.IllegalArgumentException();
+      }
+      return map.get(key);
+    }
+    /**
+     * <pre>
+     * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+     */
+    public Builder putLabelColors(
+        java.lang.String key,
+        java.lang.String value) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Objects.requireNonNull(value);
+      copyOnWrite();
+      instance.getMutableLabelColorsMap().put(key, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+     */
+    public Builder putAllLabelColors(
+        java.util.Map<java.lang.String, java.lang.String> values) {
+      copyOnWrite();
+      instance.getMutableLabelColorsMap().putAll(values);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeItem)
   }
   @java.lang.Override
@@ -2929,13 +3510,17 @@ public  final class ForgeItem extends
             "prerelease_",
             "latest_",
             "assets_",
+            "commentsCount_",
+            "assignees_",
+            "labelColors_",
+            LabelColorsDefaultEntryHolder.defaultEntry,
           };
           java.lang.String info =
-              "\u0000\u0018\u0000\u0001\u0001\u001c\u0018\u0000\u0001\u0000\u0001\u0208\u0002\u0002" +
+              "\u0000\u001b\u0000\u0001\u0001\u001f\u001b\u0001\u0002\u0000\u0001\u0208\u0002\u0002" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1009\u0000\b\u0007\t\u0208" +
               "\n\u0208\u000b\u0208\f\u0208\u000e\u021a\u0012\u0208\u0013\u0208\u0014\u0007\u0015" +
               "\u0208\u0016\u0208\u0017\u0208\u0018\u1009\u0001\u0019\u0208\u001a\u0007\u001b\u0007" +
-              "\u001c\u0004";
+              "\u001c\u0004\u001d\u000b\u001e\u021a\u001f2";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

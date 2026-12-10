@@ -86,6 +86,20 @@ message GitServiceStatusResponse {
   // origin with none: where pull requests go; "" when the clone does not
   // know it.
   string default_branch = 15;
+  // worktrees lists the repository's registered git worktrees.
+  repeated GitWorktreeListEntry worktrees = 16;
+}
+
+// GitWorktreeListEntry is one registered git worktree of a repository.
+message GitWorktreeListEntry {
+  string path = 1;
+  string branch = 2;
+  string head = 3;
+  bool bare = 4;
+  bool main = 5;
+  bool locked = 6;
+  bool prunable = 7;
+  bool dirty = 8;
 }
 
 // GitFileEntry is one changed file in a work tree or commit.
@@ -217,6 +231,10 @@ message GitServiceRunRequest {
   string tag = 14;
   string stash_message = 15;
   string tag_annotation = 16;
+  // reset_mode selects "soft" or "mixed" for reset; hard reset is never allowed.
+  optional GitResetMode reset_mode = 17;
+  // conflict_side selects "ours" or "theirs" for resolve_conflict.
+  optional GitConflictSide conflict_side = 18;
 }
 
 message GitServiceRunResponse {
@@ -518,6 +536,14 @@ message ForgeItemEntry {
   uint32 assets = 23;
   // release_id is a release's numeric ID formatted as decimal text.
   string release_id = 24;
+  // review is a pull request's review decision, when the forge tells it.
+  optional ReviewDecision review = 25;
+  // comments_count is the total number of comments on a pull request or issue.
+  uint32 comments_count = 26;
+  // assignees are the logins assigned to a pull request or issue.
+  repeated string assignees = 27;
+  // label_colors maps label name to a normalized 6-hex lowercase RGB color without '#'.
+  map<string, string> label_colors = 28;
 }
 
 // ForgeAssetEntry is a downloadable file attached to a release.
@@ -580,6 +606,9 @@ message ForgeServiceRunRequest {
     ForgeStackMerge stack_merge = 14;
     ForgeReleaseCreate release_create = 15;
     ForgeReleaseDelete release_delete = 16;
+    ForgeIssueCreate issue_create = 17;
+    ForgePrDraft pr_draft = 18;
+    ForgePrEdit pr_edit = 19;
   }
 }
 
@@ -641,6 +670,20 @@ enum GitOperation {
   GIT_OPERATION_CONTINUE = 24;
   GIT_OPERATION_ABORT = 25;
   GIT_OPERATION_RESTACK = 26;
+  GIT_OPERATION_RESET = 27;
+  GIT_OPERATION_RESOLVE_CONFLICT = 28;
+}
+
+enum GitResetMode {
+  GIT_RESET_MODE_UNSPECIFIED = 0;
+  GIT_RESET_MODE_SOFT = 1;
+  GIT_RESET_MODE_MIXED = 2;
+}
+
+enum GitConflictSide {
+  GIT_CONFLICT_SIDE_UNSPECIFIED = 0;
+  GIT_CONFLICT_SIDE_OURS = 1;
+  GIT_CONFLICT_SIDE_THEIRS = 2;
 }
 
 enum DiffScope {
@@ -681,6 +724,9 @@ enum ForgeOperation {
   FORGE_OPERATION_STACK_MERGE = 12;
   FORGE_OPERATION_RELEASE_CREATE = 13;
   FORGE_OPERATION_RELEASE_DELETE = 14;
+  FORGE_OPERATION_ISSUE_CREATE = 15;
+  FORGE_OPERATION_PR_DRAFT = 16;
+  FORGE_OPERATION_PR_EDIT = 17;
 }
 
 enum ReviewAction {
@@ -773,6 +819,31 @@ message ForgeReleaseCreate {
 
 message ForgeReleaseDelete {
   string release_id = 1;
+}
+
+message ForgeIssueCreate {
+  string title = 1;
+  string body = 2;
+  repeated string labels = 3;
+  repeated string assignees = 4;
+}
+
+message ForgePrDraft {
+  uint32 number = 1;
+  bool draft = 2;
+}
+
+message ForgePrEdit {
+  uint32 number = 1;
+  // title replaces the pull request's title when non-empty.
+  string title = 2;
+  // body replaces the pull request's body when set, "" clearing it; unset
+  // keeps the description as it is.
+  optional string body = 3;
+  repeated string labels = 4;
+  // update_labels replaces the labels with labels even when it is empty,
+  // clearing them; without it, labels apply only when non-empty.
+  bool update_labels = 5;
 }
 
 enum FileViewState {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -46,7 +47,8 @@ func (g *gitea) name() string { return g.flavor }
 func (g *gitea) ops() []string {
 	return []string{protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR, protocol.ForgeOpComment, protocol.ForgeOpReview,
 		protocol.ForgeOpBase, protocol.ForgeOpMerge, protocol.ForgeOpMergeStack, protocol.ForgeOpDiff,
-		protocol.ForgeOpCreateRelease, protocol.ForgeOpDeleteRelease}
+		protocol.ForgeOpCreateRelease, protocol.ForgeOpDeleteRelease,
+		protocol.ForgeOpCreateIssue, protocol.ForgeOpPRDraft, protocol.ForgeOpPREdit}
 }
 
 // hostClient asks the forges, a read asked again by the ETag it was
@@ -333,17 +335,20 @@ func (g *gitea) apiURL(path string) string {
 // What the API gives.
 
 type gPR struct {
-	Number  int64     `json:"number"`
-	Title   string    `json:"title"`
-	Body    string    `json:"body"`
-	State   string    `json:"state"`
-	Merged  bool      `json:"merged"`
-	Draft   bool      `json:"draft"`
-	HTMLURL string    `json:"html_url"`
-	Updated time.Time `json:"updated_at"`
-	User    user      `json:"user"`
-	Labels  []label   `json:"labels"`
-	Head    struct {
+	Number    int64     `json:"number"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body"`
+	State     string    `json:"state"`
+	Merged    bool      `json:"merged"`
+	Draft     bool      `json:"draft"`
+	HTMLURL   string    `json:"html_url"`
+	Updated   time.Time `json:"updated_at"`
+	User      user      `json:"user"`
+	Labels    []label   `json:"labels"`
+	Comments  int64     `json:"comments"`
+	Assignee  *user     `json:"assignee"`
+	Assignees []user    `json:"assignees"`
+	Head      struct {
 		Ref  string `json:"ref"`
 		SHA  string `json:"sha"`
 		Repo struct {
@@ -398,8 +403,34 @@ func (p gPR) proto(kind string) *protocol.ForgeItem {
 	if o, _, ok := ownerRepo(p.Head.Repo.FullName); ok {
 		it.HeadOwner = o
 	}
+	if p.Comments > 0 {
+		it.CommentsCount = uint32(min(p.Comments, math.MaxUint32))
+	}
 	for _, l := range p.Labels {
+		if l.Name == "" {
+			continue
+		}
 		it.Labels = append(it.Labels, l.Name)
+		if c := normalizeLabelColor(l.Color); c != "" {
+			if it.LabelColors == nil {
+				it.LabelColors = make(map[string]string)
+			}
+			it.LabelColors[l.Name] = c
+		}
+	}
+	seenAssignees := map[string]bool{}
+	addAssignee := func(u user) {
+		login := strings.TrimSpace(cmp.Or(u.Login, u.Username))
+		if login != "" && !seenAssignees[login] {
+			seenAssignees[login] = true
+			it.Assignees = append(it.Assignees, login)
+		}
+	}
+	for _, a := range p.Assignees {
+		addAssignee(a)
+	}
+	if p.Assignee != nil {
+		addAssignee(*p.Assignee)
 	}
 	return it
 }
@@ -779,8 +810,159 @@ func (g *gitea) run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		return cmp.Or(rel.HTMLURL, rel.TagName), err
 	case protocol.ForgeOpDeleteRelease:
 		return "", g.api(ctx, http.MethodDelete, fmt.Sprintf("/releases/%d", n), nil, nil)
+	case protocol.ForgeOpCreateIssue:
+		return g.createIssue(ctx, r)
+	case protocol.ForgeOpPRDraft:
+		return "", g.setPRDraft(ctx, n, r.GetDraft())
+	case protocol.ForgeOpPREdit:
+		return "", g.editPR(ctx, n, r)
 	}
 	return "", fmt.Errorf("%s's API cannot do %s", g.flavor, r.GetOp())
+}
+
+func (g *gitea) resolveLabelIDs(ctx context.Context, names []string) ([]int64, error) {
+	clean := cleanForgeNames(names)
+	if len(clean) == 0 {
+		return []int64{}, nil
+	}
+	type gLabel struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	exact := map[string]int64{}
+	lower := map[string]int64{}
+	for page := 1; page <= 5; page++ {
+		var batch []gLabel
+		path := fmt.Sprintf("/labels?limit=100&page=%d", page)
+		hdr, err := g.apiWithHeaders(ctx, http.MethodGet, path, nil, &batch)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range batch {
+			exact[l.Name] = l.ID
+			low := strings.ToLower(l.Name)
+			if _, ok := lower[low]; !ok {
+				lower[low] = l.ID
+			}
+		}
+		if len(batch) < 100 {
+			break
+		}
+		if hasLink, hasNext := linkHeaderHasNext(hdr.Values("Link")); hasLink && !hasNext {
+			break
+		}
+	}
+	ids := make([]int64, 0, len(clean))
+	for _, name := range clean {
+		if id, ok := exact[name]; ok {
+			ids = append(ids, id)
+		} else if id, ok := lower[strings.ToLower(name)]; ok {
+			ids = append(ids, id)
+		} else {
+			return nil, fmt.Errorf("unknown label %q", name)
+		}
+	}
+	return ids, nil
+}
+
+func (g *gitea) createIssue(ctx context.Context, r *protocol.ForgeRun) (string, error) {
+	payload := map[string]any{
+		"title": strings.TrimSpace(r.GetTitle()),
+	}
+	if b := r.GetBody(); b != "" {
+		payload["body"] = b
+	}
+	if labels := cleanForgeNames(r.GetLabels()); len(labels) > 0 {
+		ids, err := g.resolveLabelIDs(ctx, labels)
+		if err != nil {
+			return "", err
+		}
+		payload["labels"] = ids
+	}
+	if assignees := cleanForgeNames(r.GetAssignees()); len(assignees) > 0 {
+		payload["assignees"] = assignees
+	}
+	var created struct {
+		Number  int64  `json:"number"`
+		HTMLURL string `json:"html_url"`
+	}
+	if err := g.api(ctx, http.MethodPost, "/issues", payload, &created); err != nil {
+		return "", err
+	}
+	return cmp.Or(created.HTMLURL, fmt.Sprintf("#%d", created.Number)), nil
+}
+
+// giteaWIPPrefixes are the standard Gitea/Forgejo title prefixes indicating a draft PR.
+var giteaWIPPrefixes = []string{"wip:", "[wip]", "draft:", "[draft]"}
+
+func stripGiteaWIPPrefix(title string) (string, bool) {
+	trimmed := strings.TrimSpace(title)
+	lower := strings.ToLower(trimmed)
+	for _, pfx := range giteaWIPPrefixes {
+		if strings.HasPrefix(lower, pfx) {
+			return strings.TrimSpace(trimmed[len(pfx):]), true
+		}
+	}
+	return trimmed, false
+}
+
+func (g *gitea) setPRDraft(ctx context.Context, n int64, draft bool) error {
+	var pr gPR
+	if err := g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr); err != nil {
+		return err
+	}
+	if pr.Draft == draft {
+		return nil
+	}
+	var nextTitle string
+	if draft {
+		if _, hasPrefix := stripGiteaWIPPrefix(pr.Title); hasPrefix {
+			return nil
+		}
+		nextTitle = "WIP: " + strings.TrimSpace(pr.Title)
+	} else {
+		stripped, ok := stripGiteaWIPPrefix(pr.Title)
+		if !ok || stripped == "" {
+			return fmt.Errorf("pull request #%d title does not have a WIP/Draft prefix to clear", n)
+		}
+		nextTitle = stripped
+	}
+	return g.api(ctx, http.MethodPatch, fmt.Sprintf("/pulls/%d", n), map[string]string{"title": nextTitle}, nil)
+}
+
+func (g *gitea) editPR(ctx context.Context, n int64, r *protocol.ForgeRun) error {
+	payload := map[string]string{}
+	if title := strings.TrimSpace(r.GetTitle()); title != "" {
+		// A draft is a title's prefix here: renaming one keeps it a draft.
+		if _, wip := stripGiteaWIPPrefix(title); !wip {
+			var pr gPR
+			if err := g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr); err != nil {
+				return err
+			}
+			if _, was := stripGiteaWIPPrefix(pr.Title); was {
+				title = "WIP: " + title
+			}
+		}
+		payload["title"] = title
+	}
+	if editsBody(r) {
+		payload["body"] = r.GetBody()
+	}
+	if len(payload) > 0 {
+		if err := g.api(ctx, http.MethodPatch, fmt.Sprintf("/pulls/%d", n), payload, nil); err != nil {
+			return err
+		}
+	}
+	if r.GetUpdateLabels() || len(r.GetLabels()) > 0 {
+		ids, err := g.resolveLabelIDs(ctx, r.GetLabels())
+		if err != nil {
+			return err
+		}
+		if err := g.api(ctx, http.MethodPut, fmt.Sprintf("/issues/%d/labels", n), map[string]any{"labels": ids}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (g *gitea) openPR(ctx context.Context, root, branch, base, title, body string, draft bool) (string, error) {

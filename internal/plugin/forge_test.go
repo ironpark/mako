@@ -338,4 +338,77 @@ func TestForgeRunRejectsMalformedOperations(t *testing.T) {
 	if err != nil || delReq.GetOp() != protocol.ForgeOpDeleteRelease || delReq.GetNumber() != 1<<40 {
 		t.Fatalf("release_delete = (%+v, %v)", delReq, err)
 	}
+
+	// New ops: issue_create, pr_draft, pr_edit validation and conversion.
+	for _, bad := range []*hostapi.ForgeServiceRunRequest{
+		{Op: &hostapi.ForgeServiceRunRequest_IssueCreate{IssueCreate: &hostapi.ForgeIssueCreate{Title: "   "}}},
+		{Op: &hostapi.ForgeServiceRunRequest_IssueCreate{IssueCreate: &hostapi.ForgeIssueCreate{Title: "ok", Labels: []string{"bad\x00label"}}}},
+		{Op: &hostapi.ForgeServiceRunRequest_PrDraft{PrDraft: &hostapi.ForgePrDraft{Number: 0, Draft: true}}},
+		{Op: &hostapi.ForgeServiceRunRequest_PrEdit{PrEdit: &hostapi.ForgePrEdit{Number: 0, Title: "t"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_PrEdit{PrEdit: &hostapi.ForgePrEdit{Number: 5}}},
+	} {
+		if _, err := forgeRunRequest(bad); err == nil {
+			t.Errorf("accepted malformed new forge request: %v", bad)
+		}
+	}
+
+	icReq, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_IssueCreate{IssueCreate: &hostapi.ForgeIssueCreate{
+			Title: " Bug title ", Body: "desc", Labels: []string{"bug"}, Assignees: []string{"alice"},
+		}},
+	})
+	if err != nil || icReq.GetOp() != protocol.ForgeOpCreateIssue || icReq.GetTitle() != "Bug title" ||
+		len(icReq.GetLabels()) != 1 || len(icReq.GetAssignees()) != 1 {
+		t.Fatalf("issue_create = (%+v, %v)", icReq, err)
+	}
+	draftReq, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_PrDraft{PrDraft: &hostapi.ForgePrDraft{Number: 7, Draft: true}},
+	})
+	if err != nil || draftReq.GetOp() != protocol.ForgeOpPRDraft || draftReq.GetNumber() != 7 || !draftReq.GetDraft() {
+		t.Fatalf("pr_draft = (%+v, %v)", draftReq, err)
+	}
+	editReq, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_PrEdit{PrEdit: &hostapi.ForgePrEdit{Number: 7, UpdateLabels: true}},
+	})
+	if err != nil || editReq.GetOp() != protocol.ForgeOpPREdit || editReq.GetNumber() != 7 || !editReq.GetUpdateLabels() || editReq.GetUpdateBody() {
+		t.Fatalf("pr_edit = (%+v, %v)", editReq, err)
+	}
+	// An unset body is left alone; a set one, even "", replaces it.
+	titleOnly, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_PrEdit{PrEdit: &hostapi.ForgePrEdit{Number: 7, Title: "T"}},
+	})
+	if err != nil || titleOnly.GetUpdateBody() || titleOnly.GetBody() != "" {
+		t.Fatalf("title-only pr_edit = (%+v, %v); want the body left alone", titleOnly, err)
+	}
+	cleared, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_PrEdit{PrEdit: &hostapi.ForgePrEdit{Number: 7, Body: new("")}},
+	})
+	if err != nil || !cleared.GetUpdateBody() || cleared.GetBody() != "" {
+		t.Fatalf("clearing pr_edit = (%+v, %v); want update_body", cleared, err)
+	}
+}
+
+func TestToHostForgeItemMetadata(t *testing.T) {
+	entry := toHostForgeItem(&protocol.ForgeItem{
+		Kind:          protocol.ForgePR,
+		Number:        12,
+		Title:         "With meta",
+		Review:        "CHANGES_REQUESTED",
+		CommentsCount: 9,
+		Assignees:     []string{"alice", "bob"},
+		Labels:        []string{"bug"},
+		LabelColors:   map[string]string{"bug": "d73a4a"},
+	})
+	if entry.GetReview() != hostapi.ReviewDecision_REVIEW_DECISION_CHANGES_REQUESTED {
+		t.Fatalf("Review = %v, want CHANGES_REQUESTED", entry.GetReview())
+	}
+	if entry.GetCommentsCount() != 9 {
+		t.Fatalf("CommentsCount = %d, want 9", entry.GetCommentsCount())
+	}
+	if len(entry.GetAssignees()) != 2 || entry.GetAssignees()[0] != "alice" {
+		t.Fatalf("Assignees = %v", entry.GetAssignees())
+	}
+	if entry.GetLabelColors()["bug"] != "d73a4a" {
+		t.Fatalf("LabelColors = %v", entry.GetLabelColors())
+	}
 }

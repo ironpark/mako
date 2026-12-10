@@ -3,6 +3,8 @@ package protocol_test
 import (
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -85,5 +87,78 @@ func TestProviderParityCapabilityBitLayout(t *testing.T) {
 		if tc.got != tc.want {
 			t.Errorf("%s = %#x, want %#x", name, tc.got, tc.want)
 		}
+	}
+}
+
+func TestGitForgeHostOpsRevisionAndRoundTrip(t *testing.T) {
+	if protocol.Revision < protocol.RevisionGitForgeHostOps || protocol.RevisionGitForgeHostOps != 82 {
+		t.Fatalf("Revision=%d RevisionGitForgeHostOps=%d, want >=82 and 82", protocol.Revision, protocol.RevisionGitForgeHostOps)
+	}
+	ch := &protocol.GitChanges{
+		Root:   "/repo",
+		Branch: "main",
+		Worktrees: []*protocol.GitWorktreeListEntry{
+			{Path: "/repo", Branch: "main", Head: "abc1234", Main: true, Dirty: true},
+			{Path: "/repo-wt", Branch: "feat", Head: "def5678", Locked: true, Prunable: false},
+		},
+	}
+	raw, err := proto.Marshal(ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotCh protocol.GitChanges
+	if err := proto.Unmarshal(raw, &gotCh); err != nil || !proto.Equal(ch, &gotCh) {
+		t.Fatalf("GitChanges round-trip mismatch: %v, err=%v", &gotCh, err)
+	}
+
+	run := &protocol.GitRun{
+		Op:           protocol.GitOpResolveConflict,
+		Paths:        []string{"a.txt"},
+		ResetMode:    protocol.GitResetSoft,
+		ConflictSide: protocol.GitConflictOurs,
+	}
+	rawRun, err := proto.Marshal(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotRun protocol.GitRun
+	if err := proto.Unmarshal(rawRun, &gotRun); err != nil || !proto.Equal(run, &gotRun) {
+		t.Fatalf("GitRun round-trip mismatch: %v, err=%v", &gotRun, err)
+	}
+
+	item := &protocol.ForgeItem{
+		Kind:          protocol.ForgePR,
+		Number:        42,
+		Review:        "APPROVED",
+		CommentsCount: 5,
+		Assignees:     []string{"alice", "bob"},
+		Labels:        []string{"bug"},
+		LabelColors:   map[string]string{"bug": "d73a4a"},
+	}
+	rawItem, err := proto.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotItem protocol.ForgeItem
+	if err := proto.Unmarshal(rawItem, &gotItem); err != nil || !proto.Equal(item, &gotItem) {
+		t.Fatalf("ForgeItem round-trip mismatch: %v, err=%v", &gotItem, err)
+	}
+
+	fr := &protocol.ForgeRun{
+		Op:           protocol.ForgeOpPREdit,
+		Number:       42,
+		Title:        "Title",
+		Body:         "Body",
+		Labels:       []string{"bug"},
+		Assignees:    []string{"alice"},
+		UpdateLabels: true,
+	}
+	rawFR, err := proto.Marshal(fr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotFR protocol.ForgeRun
+	if err := proto.Unmarshal(rawFR, &gotFR); err != nil || !proto.Equal(fr, &gotFR) {
+		t.Fatalf("ForgeRun round-trip mismatch: %v, err=%v", &gotFR, err)
 	}
 }

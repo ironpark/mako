@@ -178,6 +178,21 @@ func Run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		}
 		return b.run(ctx, r)
 	}
+	if r.GetOp() == protocol.ForgeOpCreateIssue {
+		if !slices.Contains(b.ops(), r.GetOp()) {
+			return "", fmt.Errorf("%s cannot do %q", b.name(), r.GetOp())
+		}
+		if strings.TrimSpace(r.GetTitle()) == "" {
+			return "", errors.New("an issue needs a title")
+		}
+		if len(r.GetLabels()) > MaxLabels {
+			return "", fmt.Errorf("too many labels (max %d)", MaxLabels)
+		}
+		if len(r.GetAssignees()) > MaxAssignees {
+			return "", fmt.Errorf("too many assignees (max %d)", MaxAssignees)
+		}
+		return b.run(ctx, r)
+	}
 	if r.GetNumber() <= 0 {
 		return "", errors.New("no pull request, issue, run or release named")
 	}
@@ -222,12 +237,60 @@ func Run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		if h := r.GetHeads(); len(h) > 1 || (len(h) == 1 && !commitPattern.MatchString(h[0])) {
 			return "", fmt.Errorf("%q is not a head commit to merge", h)
 		}
+	case protocol.ForgeOpPREdit:
+		if strings.TrimSpace(r.GetTitle()) == "" && r.GetBody() == "" && !r.GetUpdateBody() && len(r.GetLabels()) == 0 && !r.GetUpdateLabels() {
+			return "", errors.New("pr_edit needs a title, body, or labels")
+		}
+		if len(r.GetLabels()) > MaxLabels {
+			return "", fmt.Errorf("too many labels (max %d)", MaxLabels)
+		}
 	}
 	return b.run(ctx, r)
 }
 
 // maxViewedPaths bounds the files one file_viewed marks.
 const maxViewedPaths = 300
+
+// MaxLabels and MaxAssignees bound the labels and assignees one issue_create
+// or pr_edit names.
+const (
+	MaxLabels    = 50
+	MaxAssignees = 20
+)
+
+// editsBody reports whether a pr_edit replaces the pull request's body: when
+// it names one, or asks for it cleared.
+func editsBody(r *protocol.ForgeRun) bool { return r.GetUpdateBody() || r.GetBody() != "" }
+
+var hexColorPattern = regexp.MustCompile(`^[0-9a-f]{6}$`)
+
+// normalizeLabelColor normalizes a forge label RGB hex color to 6 lowercase hex
+// digits without a leading '#', returning "" if invalid.
+func normalizeLabelColor(raw string) string {
+	s := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "#"))
+	if !hexColorPattern.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
+// cleanForgeNames trims, drops empty entries, and deduplicates label/assignee names.
+func cleanForgeNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(names))
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
+}
 
 // checkMethod refuses what is not a way to merge.
 func checkMethod(m string) error {

@@ -480,20 +480,15 @@ type RemoveWorktreeOptions struct {
 // trusts runs, and what its bootstrap made is taken out, only in a
 // worktree of that repository.
 func checkRegistered(ctx context.Context, repo, path string) error {
-	out, err := gitOut(ctx, repo, nil, "worktree", "list", "--porcelain")
+	list, legacy, err := worktreeListing(ctx, repo, 0)
 	if err != nil {
 		return err
 	}
-	var trees []string
-	for line := range strings.Lines(string(out)) {
-		if p, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "worktree "); ok {
-			trees = append(trees, p)
-		}
-	}
-	if len(trees) == 0 || !samePath(trees[0], repo) {
+	if len(list) == 0 || !samePath(list[0].GetPath(), repo) {
 		return fmt.Errorf("%s is not the main work tree of a repository", repo)
 	}
-	if !slices.ContainsFunc(trees[1:], func(p string) bool { return samePath(p, path) }) || samePath(path, repo) {
+	if !slices.ContainsFunc(list[1:], func(e *protocol.GitWorktreeListEntry) bool { return samePath(e.GetPath(), path) }) || samePath(path, repo) ||
+		legacy && !isWorktreeOf(ctx, path, repo) {
 		return fmt.Errorf("%s is not a worktree of %s", path, repo)
 	}
 	return nil

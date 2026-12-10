@@ -462,6 +462,34 @@ func TestDirectOpsFallbackWhenRemoteHomeEmpty(t *testing.T) {
 	}
 }
 
+// A stash of some paths stashes those alone, read from the top of the work
+// tree as git stash push reads them; a force push is refused rather than
+// sent as a plain one.
+func TestGitRunCommandPathStashAndForcePush(t *testing.T) {
+	cmd, err := gitRunCommand("/srv/repo/sub", &protocol.GitRun{Op: protocol.GitOpStash, Message: "wip", Paths: []string{"a b.txt", "./dir/c.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"'--literal-pathspecs' 'stash' 'push' '--include-untracked' '-m' 'wip' '--'", `"$_pfx"'a b.txt'`, `"$_pfx"'dir/c.txt'`, `git -C "$_top"`} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("path stash command %q lacks %q", cmd, want)
+		}
+	}
+	for _, bad := range [][]string{{"../x"}, {"/etc/passwd"}, {".git/config"}, {"sub/.GIT/x"}, {""}} {
+		if _, err := gitRunCommand("/srv/repo", &protocol.GitRun{Op: protocol.GitOpStash, Paths: bad}); err == nil {
+			t.Errorf("path stash took %q", bad)
+		}
+	}
+	if _, err := gitRunCommand("/srv/repo", &protocol.GitRun{Op: protocol.GitOpPush, Force: true}); err == nil {
+		t.Fatal("force push was taken in direct SSH mode")
+	}
+	for _, op := range []string{protocol.GitOpReset, protocol.GitOpResolveConflict} {
+		if _, err := gitRunCommand("/srv/repo", &protocol.GitRun{Op: op}); err == nil {
+			t.Errorf("%s was taken in direct SSH mode", op)
+		}
+	}
+}
+
 func TestGitRunCommandAmendAndConflictGuard(t *testing.T) {
 	root := t.TempDir()
 	git := func(args ...string) string {

@@ -361,6 +361,65 @@ func TestDaemonGitHostRemoteForwardingAndWatch(t *testing.T) {
 	}
 }
 
+// A plugin allowed only at a subfolder of a peer's repository sees none of
+// the repository's worktrees outside it, on a read against a base too, where
+// scopedReadPrefix cannot see into the peer.
+func TestDaemonGitHostPeerStatusHidesWorktreesOutsideScope(t *testing.T) {
+	p := newBlockPair(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	repo, runGit := initTestGitRepo(t)
+	// A peer answers with its paths resolved, which are compared as text.
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "f.txt"), []byte("f\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(repo, "add", ".")
+	runGit(repo, "commit", "-qm", "sub")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat/sib", filepath.Join(t.TempDir(), "sibling"), "main")
+	gh := p.phone.pluginGitHost()
+	remoteID := p.server.config().NodeID
+	allow := func(id, dir string) {
+		t.Helper()
+		if !p.phone.workspace.edit(&protocol.WorkspaceState{Projects: map[string]*protocol.ProjectEntry{
+			id: {CreatedAt: mark(), Name: &protocol.StringReg{Value: id}, Roots: map[string]*protocol.ProjectRootEntry{
+				"r": {CreatedAt: mark(), Locations: map[string]*protocol.ElementMeta{workspace.LocationKey(remoteID, dir): {AddedAt: mark()}}},
+			}},
+		}}) {
+			t.Fatal("workspace edit had no effect")
+		}
+		p.phone.syncWorkspaceProjects()
+	}
+	allow("sub", sub)
+	if !gh.Allowed(plugin.GitTarget{Node: remoteID, Path: sub}) || gh.Allowed(plugin.GitTarget{Node: remoteID, Path: repo}) {
+		t.Fatal("want the phone allowed at the peer's subfolder alone")
+	}
+	for _, base := range []string{"", "main"} {
+		ch, err := gh.Status(ctx, plugin.GitTarget{Node: remoteID, Path: sub}, base)
+		if err != nil {
+			t.Fatalf("peer Status(sub, base=%q): %v", base, err)
+		}
+		if len(ch.GetWorktrees()) != 0 {
+			t.Fatalf("peer Status(sub, base=%q) leaked worktrees outside the subfolder: %+v", base, ch.GetWorktrees())
+		}
+	}
+	// Allowed at the repository, the plugin sees them all.
+	allow("repo", repo)
+	for _, base := range []string{"", "main"} {
+		ch, err := gh.Status(ctx, plugin.GitTarget{Node: remoteID, Path: repo}, base)
+		if err != nil || len(ch.GetWorktrees()) != 2 {
+			t.Fatalf("peer Status(repo, base=%q) = %d worktrees, %v; want 2", base, len(ch.GetWorktrees()), err)
+		}
+	}
+}
+
 type failingTreeFileWatcher struct{}
 
 func (f failingTreeFileWatcher) NewPathWatcher(logf func(string, ...any)) PathWatcher {
@@ -745,5 +804,122 @@ func TestDaemonGitHostSubfolderPaths(t *testing.T) {
 				t.Fatalf("sub file: %q, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestDaemonGitHostSubfolderScopingForWorktreesStashResolveAndReset(t *testing.T) {
+	repo, git := initTestGitRepo(t)
+	sub := filepath.Join(repo, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("sub/file.txt", "base\n")
+	git(repo, "add", ".")
+	git(repo, "commit", "-m", "add sub/file")
+
+	// Create a sibling linked worktree outside repo.
+	wtSibling := filepath.Join(t.TempDir(), "wt-sibling")
+	git(repo, "worktree", "add", "-q", "-b", "feat/sib", wtSibling, "main")
+
+	// Full repo scope sees both worktrees; subfolder-restricted scope omits sibling worktrees outside sub.
+	dRepo := meshDaemon(t, "repo-scope")
+	seedTestRecord(t, dRepo, sessionstore.Record{ID: "s1", Place: sessionstore.Place{Project: repo}})
+	chRepo, err := dRepo.pluginGitHost().Status(t.Context(), plugin.GitTarget{Path: repo}, "")
+	if err != nil {
+		t.Fatalf("Status(repo): %v", err)
+	}
+	if len(chRepo.GetWorktrees()) != 2 {
+		t.Fatalf("repo scope worktrees = %+v, want 2", chRepo.GetWorktrees())
+	}
+
+	dSub := meshDaemon(t, "sub-scope")
+	seedTestRecord(t, dSub, sessionstore.Record{ID: "s2", Place: sessionstore.Place{Project: sub}})
+	subHost := dSub.pluginGitHost()
+	chSub, err := subHost.Status(t.Context(), plugin.GitTarget{Path: sub}, "")
+	if err != nil {
+		t.Fatalf("Status(sub): %v", err)
+	}
+	if len(chSub.GetWorktrees()) != 0 {
+		t.Fatalf("restricted sub scope leaked worktrees outside scope: %+v", chSub.GetWorktrees())
+	}
+
+	// Restricted sub scope: stash without paths and reset are denied; stash with scoped paths works.
+	write("README.md", "root-dirty\n")
+	write("sub/file.txt", "sub-dirty\n")
+	if _, err := subHost.Run(t.Context(), plugin.GitTarget{Path: sub}, &protocol.GitRun{Op: protocol.GitOpStash}, false); err == nil {
+		t.Fatal("restricted sub scope allowed unscoped stash")
+	}
+	if _, err := subHost.Run(t.Context(), plugin.GitTarget{Path: sub}, &protocol.GitRun{Op: protocol.GitOpStash, Paths: []string{"README.md"}}, false); err == nil {
+		t.Fatal("restricted sub scope allowed stashing root file")
+	}
+	if _, err := subHost.Run(t.Context(), plugin.GitTarget{Path: sub}, &protocol.GitRun{Op: protocol.GitOpReset, Commit: "HEAD~1", ResetMode: protocol.GitResetSoft}, false); err == nil {
+		t.Fatal("restricted sub scope allowed reset")
+	}
+	if _, err := subHost.Run(t.Context(), plugin.GitTarget{Path: sub}, &protocol.GitRun{Op: protocol.GitOpStash, Message: "scoped", Paths: []string{"sub/file.txt"}}, false); err != nil {
+		t.Fatalf("restricted sub scope stash with scoped path: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "sub", "file.txt")); string(b) != "base\n" {
+		t.Fatalf("sub/file.txt = %q, want base\\n", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "README.md")); string(b) != "root-dirty\n" {
+		t.Fatalf("README.md altered by scoped stash: %q", b)
+	}
+	git(repo, "checkout", "--", "README.md")
+
+	// Restricted sub scope: resolve_conflict allows files inside sub and rejects root files.
+	git(repo, "switch", "-qc", "conflict-branch")
+	write("README.md", "branch-root\n")
+	write("sub/file.txt", "branch-sub\n")
+	git(repo, "commit", "-qam", "branch")
+	git(repo, "switch", "-q", "main")
+	write("README.md", "main-root\n")
+	write("sub/file.txt", "main-sub\n")
+	git(repo, "commit", "-qam", "main")
+	_, _ = dRepo.pluginGitHost().Run(t.Context(), plugin.GitTarget{Path: repo}, &protocol.GitRun{Op: protocol.GitOpMergeBranch, Branch: "conflict-branch"}, false)
+
+	if _, err := subHost.Run(t.Context(), plugin.GitTarget{Path: sub}, &protocol.GitRun{
+		Op:           protocol.GitOpResolveConflict,
+		Paths:        []string{"README.md"},
+		ConflictSide: protocol.GitConflictOurs,
+	}, false); err == nil {
+		t.Fatal("restricted sub scope resolved root conflict outside sub")
+	}
+	if _, err := subHost.Run(t.Context(), plugin.GitTarget{Path: sub}, &protocol.GitRun{
+		Op:           protocol.GitOpResolveConflict,
+		Paths:        []string{"sub/file.txt"},
+		ConflictSide: protocol.GitConflictTheirs,
+	}, false); err != nil {
+		t.Fatalf("restricted sub scope resolve_conflict inside sub: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "sub", "file.txt")); string(b) != "branch-sub\n" {
+		t.Fatalf("sub/file.txt after theirs = %q, want branch-sub\\n", b)
+	}
+}
+
+// What an older peer would take for something else is held back for a peer
+// of RevisionGitForgeHostOps; what it already does is forwarded as before.
+func TestNeedsGitForgeHostOps(t *testing.T) {
+	for _, tc := range []struct {
+		r    *protocol.GitRun
+		want bool
+	}{
+		{&protocol.GitRun{Op: protocol.GitOpReset}, true},
+		{&protocol.GitRun{Op: protocol.GitOpResolveConflict}, true},
+		{&protocol.GitRun{Op: protocol.GitOpStash, Paths: []string{"a"}}, true},
+		{&protocol.GitRun{Op: protocol.GitOpPush, Force: true}, true},
+		{&protocol.GitRun{Op: protocol.GitOpStash}, false},
+		{&protocol.GitRun{Op: protocol.GitOpPush}, false},
+		{&protocol.GitRun{Op: protocol.GitOpDeleteBranch, Force: true}, false},
+		{&protocol.GitRun{Op: protocol.GitOpCommit, Paths: []string{"a"}}, false},
+	} {
+		if got := needsGitForgeHostOps(tc.r); got != tc.want {
+			t.Errorf("needsGitForgeHostOps(%v) = %v, want %v", tc.r, got, tc.want)
+		}
 	}
 }

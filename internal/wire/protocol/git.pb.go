@@ -24,10 +24,14 @@ const (
 
 // GitStatus asks for the changes of the repository a directory is in.
 type GitStatus struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"` // anywhere inside the work tree
-	Base          string                 `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"` // the changes since leaving this branch
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Path   string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"` // anywhere inside the work tree
+	Base   string                 `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"` // the changes since leaving this branch
+	// worktrees asks for the repository's registered worktrees in
+	// GitChanges.worktrees, each with its dirty state: a cost a caller opts
+	// into (revision 82).
+	Worktrees     bool `protobuf:"varint,4,opt,name=worktrees,proto3" json:"worktrees,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -83,6 +87,13 @@ func (x *GitStatus) GetBase() string {
 	return ""
 }
 
+func (x *GitStatus) GetWorktrees() bool {
+	if x != nil {
+		return x.Worktrees
+	}
+	return false
+}
+
 // GitChanges answers GitStatus.
 type GitChanges struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -102,6 +113,8 @@ type GitChanges struct {
 	// origin with none, as its HEAD names it: where pull requests go; ""
 	// when the clone does not know it.
 	DefaultBranch string `protobuf:"bytes,13,opt,name=default_branch,json=defaultBranch,proto3" json:"default_branch,omitempty"`
+	// worktrees lists the repository's registered git worktrees (revision 82).
+	Worktrees     []*GitWorktreeListEntry `protobuf:"bytes,14,rep,name=worktrees,proto3" json:"worktrees,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -227,6 +240,114 @@ func (x *GitChanges) GetDefaultBranch() string {
 	return ""
 }
 
+func (x *GitChanges) GetWorktrees() []*GitWorktreeListEntry {
+	if x != nil {
+		return x.Worktrees
+	}
+	return nil
+}
+
+// GitWorktreeListEntry is one registered git worktree of a repository (revision 82).
+type GitWorktreeListEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Branch        string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
+	Head          string                 `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`
+	Bare          bool                   `protobuf:"varint,4,opt,name=bare,proto3" json:"bare,omitempty"`
+	Main          bool                   `protobuf:"varint,5,opt,name=main,proto3" json:"main,omitempty"`
+	Locked        bool                   `protobuf:"varint,6,opt,name=locked,proto3" json:"locked,omitempty"`
+	Prunable      bool                   `protobuf:"varint,7,opt,name=prunable,proto3" json:"prunable,omitempty"`
+	Dirty         bool                   `protobuf:"varint,8,opt,name=dirty,proto3" json:"dirty,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitWorktreeListEntry) Reset() {
+	*x = GitWorktreeListEntry{}
+	mi := &file_mako_v2_git_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitWorktreeListEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitWorktreeListEntry) ProtoMessage() {}
+
+func (x *GitWorktreeListEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_git_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitWorktreeListEntry.ProtoReflect.Descriptor instead.
+func (*GitWorktreeListEntry) Descriptor() ([]byte, []int) {
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GitWorktreeListEntry) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *GitWorktreeListEntry) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *GitWorktreeListEntry) GetHead() string {
+	if x != nil {
+		return x.Head
+	}
+	return ""
+}
+
+func (x *GitWorktreeListEntry) GetBare() bool {
+	if x != nil {
+		return x.Bare
+	}
+	return false
+}
+
+func (x *GitWorktreeListEntry) GetMain() bool {
+	if x != nil {
+		return x.Main
+	}
+	return false
+}
+
+func (x *GitWorktreeListEntry) GetLocked() bool {
+	if x != nil {
+		return x.Locked
+	}
+	return false
+}
+
+func (x *GitWorktreeListEntry) GetPrunable() bool {
+	if x != nil {
+		return x.Prunable
+	}
+	return false
+}
+
+func (x *GitWorktreeListEntry) GetDirty() bool {
+	if x != nil {
+		return x.Dirty
+	}
+	return false
+}
+
 // GitStash is one stashed change.
 type GitStash struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -239,7 +360,7 @@ type GitStash struct {
 
 func (x *GitStash) Reset() {
 	*x = GitStash{}
-	mi := &file_mako_v2_git_proto_msgTypes[2]
+	mi := &file_mako_v2_git_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -251,7 +372,7 @@ func (x *GitStash) String() string {
 func (*GitStash) ProtoMessage() {}
 
 func (x *GitStash) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[2]
+	mi := &file_mako_v2_git_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -264,7 +385,7 @@ func (x *GitStash) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitStash.ProtoReflect.Descriptor instead.
 func (*GitStash) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{2}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *GitStash) GetIndex() int64 {
@@ -307,7 +428,7 @@ type GitFile struct {
 
 func (x *GitFile) Reset() {
 	*x = GitFile{}
-	mi := &file_mako_v2_git_proto_msgTypes[3]
+	mi := &file_mako_v2_git_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -319,7 +440,7 @@ func (x *GitFile) String() string {
 func (*GitFile) ProtoMessage() {}
 
 func (x *GitFile) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[3]
+	mi := &file_mako_v2_git_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -332,7 +453,7 @@ func (x *GitFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitFile.ProtoReflect.Descriptor instead.
 func (*GitFile) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{3}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GitFile) GetPath() string {
@@ -407,7 +528,7 @@ type GitDiff struct {
 
 func (x *GitDiff) Reset() {
 	*x = GitDiff{}
-	mi := &file_mako_v2_git_proto_msgTypes[4]
+	mi := &file_mako_v2_git_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -419,7 +540,7 @@ func (x *GitDiff) String() string {
 func (*GitDiff) ProtoMessage() {}
 
 func (x *GitDiff) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[4]
+	mi := &file_mako_v2_git_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -432,7 +553,7 @@ func (x *GitDiff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitDiff.ProtoReflect.Descriptor instead.
 func (*GitDiff) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{4}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GitDiff) GetNodeId() string {
@@ -524,7 +645,7 @@ type Diff struct {
 
 func (x *Diff) Reset() {
 	*x = Diff{}
-	mi := &file_mako_v2_git_proto_msgTypes[5]
+	mi := &file_mako_v2_git_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -536,7 +657,7 @@ func (x *Diff) String() string {
 func (*Diff) ProtoMessage() {}
 
 func (x *Diff) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[5]
+	mi := &file_mako_v2_git_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -549,7 +670,7 @@ func (x *Diff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Diff.ProtoReflect.Descriptor instead.
 func (*Diff) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{5}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Diff) GetPath() string {
@@ -608,7 +729,7 @@ type DiffLine struct {
 
 func (x *DiffLine) Reset() {
 	*x = DiffLine{}
-	mi := &file_mako_v2_git_proto_msgTypes[6]
+	mi := &file_mako_v2_git_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -620,7 +741,7 @@ func (x *DiffLine) String() string {
 func (*DiffLine) ProtoMessage() {}
 
 func (x *DiffLine) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[6]
+	mi := &file_mako_v2_git_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -633,7 +754,7 @@ func (x *DiffLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiffLine.ProtoReflect.Descriptor instead.
 func (*DiffLine) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{6}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *DiffLine) GetOp() string {
@@ -680,7 +801,7 @@ type GitLog struct {
 
 func (x *GitLog) Reset() {
 	*x = GitLog{}
-	mi := &file_mako_v2_git_proto_msgTypes[7]
+	mi := &file_mako_v2_git_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -692,7 +813,7 @@ func (x *GitLog) String() string {
 func (*GitLog) ProtoMessage() {}
 
 func (x *GitLog) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[7]
+	mi := &file_mako_v2_git_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -705,7 +826,7 @@ func (x *GitLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitLog.ProtoReflect.Descriptor instead.
 func (*GitLog) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{7}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GitLog) GetNodeId() string {
@@ -763,7 +884,7 @@ type GitHistory struct {
 
 func (x *GitHistory) Reset() {
 	*x = GitHistory{}
-	mi := &file_mako_v2_git_proto_msgTypes[8]
+	mi := &file_mako_v2_git_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -775,7 +896,7 @@ func (x *GitHistory) String() string {
 func (*GitHistory) ProtoMessage() {}
 
 func (x *GitHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[8]
+	mi := &file_mako_v2_git_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -788,7 +909,7 @@ func (x *GitHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHistory.ProtoReflect.Descriptor instead.
 func (*GitHistory) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{8}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GitHistory) GetCommits() []*GitCommit {
@@ -862,7 +983,7 @@ type GitCommit struct {
 
 func (x *GitCommit) Reset() {
 	*x = GitCommit{}
-	mi := &file_mako_v2_git_proto_msgTypes[9]
+	mi := &file_mako_v2_git_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -874,7 +995,7 @@ func (x *GitCommit) String() string {
 func (*GitCommit) ProtoMessage() {}
 
 func (x *GitCommit) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[9]
+	mi := &file_mako_v2_git_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -887,7 +1008,7 @@ func (x *GitCommit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitCommit.ProtoReflect.Descriptor instead.
 func (*GitCommit) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{9}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GitCommit) GetHash() string {
@@ -944,7 +1065,7 @@ type GitShow struct {
 
 func (x *GitShow) Reset() {
 	*x = GitShow{}
-	mi := &file_mako_v2_git_proto_msgTypes[10]
+	mi := &file_mako_v2_git_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -956,7 +1077,7 @@ func (x *GitShow) String() string {
 func (*GitShow) ProtoMessage() {}
 
 func (x *GitShow) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[10]
+	mi := &file_mako_v2_git_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -969,7 +1090,7 @@ func (x *GitShow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitShow.ProtoReflect.Descriptor instead.
 func (*GitShow) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{10}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GitShow) GetNodeId() string {
@@ -1006,7 +1127,7 @@ type GitCommitInfo struct {
 
 func (x *GitCommitInfo) Reset() {
 	*x = GitCommitInfo{}
-	mi := &file_mako_v2_git_proto_msgTypes[11]
+	mi := &file_mako_v2_git_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1018,7 +1139,7 @@ func (x *GitCommitInfo) String() string {
 func (*GitCommitInfo) ProtoMessage() {}
 
 func (x *GitCommitInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[11]
+	mi := &file_mako_v2_git_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1031,7 +1152,7 @@ func (x *GitCommitInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitCommitInfo.ProtoReflect.Descriptor instead.
 func (*GitCommitInfo) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{11}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GitCommitInfo) GetCommit() *GitCommit {
@@ -1077,18 +1198,22 @@ type GitRun struct {
 	Commit   string                 `protobuf:"bytes,10,opt,name=commit,proto3" json:"commit,omitempty"`  // the commit an operation is of, or a branch starts at
 	Stash    int64                  `protobuf:"varint,11,opt,name=stash,proto3" json:"stash,omitempty"`   // the stash an operation is of
 	Rebase   bool                   `protobuf:"varint,12,opt,name=rebase,proto3" json:"rebase,omitempty"` // a pull rebases rather than fast-forwards
-	Force    bool                   `protobuf:"varint,13,opt,name=force,proto3" json:"force,omitempty"`   // a branch is deleted though not merged
+	Force    bool                   `protobuf:"varint,13,opt,name=force,proto3" json:"force,omitempty"`   // force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
 	Tag      string                 `protobuf:"bytes,14,opt,name=tag,proto3" json:"tag,omitempty"`
 	// branches are a stack's, bottom first, that a restack rebases each onto
 	// the one below it, the bottom onto branch (revision 58).
-	Branches      []string `protobuf:"bytes,15,rep,name=branches,proto3" json:"branches,omitempty"`
+	Branches []string `protobuf:"bytes,15,rep,name=branches,proto3" json:"branches,omitempty"`
+	// reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+	ResetMode string `protobuf:"bytes,16,opt,name=reset_mode,json=resetMode,proto3" json:"reset_mode,omitempty"`
+	// conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+	ConflictSide  string `protobuf:"bytes,17,opt,name=conflict_side,json=conflictSide,proto3" json:"conflict_side,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GitRun) Reset() {
 	*x = GitRun{}
-	mi := &file_mako_v2_git_proto_msgTypes[12]
+	mi := &file_mako_v2_git_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1100,7 +1225,7 @@ func (x *GitRun) String() string {
 func (*GitRun) ProtoMessage() {}
 
 func (x *GitRun) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[12]
+	mi := &file_mako_v2_git_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1113,7 +1238,7 @@ func (x *GitRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitRun.ProtoReflect.Descriptor instead.
 func (*GitRun) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{12}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GitRun) GetNodeId() string {
@@ -1221,6 +1346,20 @@ func (x *GitRun) GetBranches() []string {
 	return nil
 }
 
+func (x *GitRun) GetResetMode() string {
+	if x != nil {
+		return x.ResetMode
+	}
+	return ""
+}
+
+func (x *GitRun) GetConflictSide() string {
+	if x != nil {
+		return x.ConflictSide
+	}
+	return ""
+}
+
 // GitResult answers GitRun: what git printed.
 type GitResult struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -1234,7 +1373,7 @@ type GitResult struct {
 
 func (x *GitResult) Reset() {
 	*x = GitResult{}
-	mi := &file_mako_v2_git_proto_msgTypes[13]
+	mi := &file_mako_v2_git_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1246,7 +1385,7 @@ func (x *GitResult) String() string {
 func (*GitResult) ProtoMessage() {}
 
 func (x *GitResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[13]
+	mi := &file_mako_v2_git_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1259,7 +1398,7 @@ func (x *GitResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitResult.ProtoReflect.Descriptor instead.
 func (*GitResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{13}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GitResult) GetOutput() string {
@@ -1298,7 +1437,7 @@ type GitScopedChanges struct {
 
 func (x *GitScopedChanges) Reset() {
 	*x = GitScopedChanges{}
-	mi := &file_mako_v2_git_proto_msgTypes[14]
+	mi := &file_mako_v2_git_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1310,7 +1449,7 @@ func (x *GitScopedChanges) String() string {
 func (*GitScopedChanges) ProtoMessage() {}
 
 func (x *GitScopedChanges) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[14]
+	mi := &file_mako_v2_git_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1323,7 +1462,7 @@ func (x *GitScopedChanges) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitScopedChanges.ProtoReflect.Descriptor instead.
 func (*GitScopedChanges) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{14}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GitScopedChanges) GetNodeId() string {
@@ -1398,7 +1537,7 @@ type GitScopedChangesResult struct {
 
 func (x *GitScopedChangesResult) Reset() {
 	*x = GitScopedChangesResult{}
-	mi := &file_mako_v2_git_proto_msgTypes[15]
+	mi := &file_mako_v2_git_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1410,7 +1549,7 @@ func (x *GitScopedChangesResult) String() string {
 func (*GitScopedChangesResult) ProtoMessage() {}
 
 func (x *GitScopedChangesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[15]
+	mi := &file_mako_v2_git_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1423,7 +1562,7 @@ func (x *GitScopedChangesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitScopedChangesResult.ProtoReflect.Descriptor instead.
 func (*GitScopedChangesResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{15}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GitScopedChangesResult) GetRoot() string {
@@ -1543,7 +1682,7 @@ type GitDiffSearch struct {
 
 func (x *GitDiffSearch) Reset() {
 	*x = GitDiffSearch{}
-	mi := &file_mako_v2_git_proto_msgTypes[16]
+	mi := &file_mako_v2_git_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1555,7 +1694,7 @@ func (x *GitDiffSearch) String() string {
 func (*GitDiffSearch) ProtoMessage() {}
 
 func (x *GitDiffSearch) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[16]
+	mi := &file_mako_v2_git_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1568,7 +1707,7 @@ func (x *GitDiffSearch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitDiffSearch.ProtoReflect.Descriptor instead.
 func (*GitDiffSearch) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{16}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GitDiffSearch) GetNodeId() string {
@@ -1652,7 +1791,7 @@ type GitDiffSearchMatch struct {
 
 func (x *GitDiffSearchMatch) Reset() {
 	*x = GitDiffSearchMatch{}
-	mi := &file_mako_v2_git_proto_msgTypes[17]
+	mi := &file_mako_v2_git_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1664,7 +1803,7 @@ func (x *GitDiffSearchMatch) String() string {
 func (*GitDiffSearchMatch) ProtoMessage() {}
 
 func (x *GitDiffSearchMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[17]
+	mi := &file_mako_v2_git_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1677,7 +1816,7 @@ func (x *GitDiffSearchMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitDiffSearchMatch.ProtoReflect.Descriptor instead.
 func (*GitDiffSearchMatch) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{17}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GitDiffSearchMatch) GetPath() string {
@@ -1752,7 +1891,7 @@ type GitDiffSearchResult struct {
 
 func (x *GitDiffSearchResult) Reset() {
 	*x = GitDiffSearchResult{}
-	mi := &file_mako_v2_git_proto_msgTypes[18]
+	mi := &file_mako_v2_git_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1764,7 +1903,7 @@ func (x *GitDiffSearchResult) String() string {
 func (*GitDiffSearchResult) ProtoMessage() {}
 
 func (x *GitDiffSearchResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_git_proto_msgTypes[18]
+	mi := &file_mako_v2_git_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1777,7 +1916,7 @@ func (x *GitDiffSearchResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitDiffSearchResult.ProtoReflect.Descriptor instead.
 func (*GitDiffSearchResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_git_proto_rawDescGZIP(), []int{18}
+	return file_mako_v2_git_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GitDiffSearchResult) GetDiffScope() string {
@@ -1833,11 +1972,12 @@ var File_mako_v2_git_proto protoreflect.FileDescriptor
 
 const file_mako_v2_git_proto_rawDesc = "" +
 	"\n" +
-	"\x11mako/v2/git.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15mako/v2/session.proto\"L\n" +
+	"\x11mako/v2/git.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15mako/v2/session.proto\"j\n" +
 	"\tGitStatus\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
-	"\x04base\x18\x03 \x01(\tR\x04base\"\xab\x03\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\x12\x1c\n" +
+	"\tworktrees\x18\x04 \x01(\bR\tworktrees\"\xe8\x03\n" +
 	"\n" +
 	"GitChanges\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
@@ -1853,7 +1993,17 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	" \x03(\tR\x0eremoteBranches\x12\x1c\n" +
 	"\toperation\x18\v \x01(\tR\toperation\x12-\n" +
 	"\bworktree\x18\f \x01(\v2\x11.mako.v2.WorktreeR\bworktree\x12%\n" +
-	"\x0edefault_branch\x18\r \x01(\tR\rdefaultBranch\"j\n" +
+	"\x0edefault_branch\x18\r \x01(\tR\rdefaultBranch\x12;\n" +
+	"\tworktrees\x18\x0e \x03(\v2\x1d.mako.v2.GitWorktreeListEntryR\tworktrees\"\xc8\x01\n" +
+	"\x14GitWorktreeListEntry\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
+	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x12\n" +
+	"\x04head\x18\x03 \x01(\tR\x04head\x12\x12\n" +
+	"\x04bare\x18\x04 \x01(\bR\x04bare\x12\x12\n" +
+	"\x04main\x18\x05 \x01(\bR\x04main\x12\x16\n" +
+	"\x06locked\x18\x06 \x01(\bR\x06locked\x12\x1a\n" +
+	"\bprunable\x18\a \x01(\bR\bprunable\x12\x14\n" +
+	"\x05dirty\x18\b \x01(\bR\x05dirty\"j\n" +
 	"\bGitStash\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x03R\x05index\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12.\n" +
@@ -1927,7 +2077,7 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\x06commit\x18\x01 \x01(\v2\x12.mako.v2.GitCommitR\x06commit\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\tR\x04body\x12&\n" +
-	"\x05files\x18\x04 \x03(\v2\x10.mako.v2.GitFileR\x05files\"\x83\x03\n" +
+	"\x05files\x18\x04 \x03(\v2\x10.mako.v2.GitFileR\x05files\"\xc7\x03\n" +
 	"\x06GitRun\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x0e\n" +
@@ -1944,7 +2094,10 @@ const file_mako_v2_git_proto_rawDesc = "" +
 	"\x06rebase\x18\f \x01(\bR\x06rebase\x12\x14\n" +
 	"\x05force\x18\r \x01(\bR\x05force\x12\x10\n" +
 	"\x03tag\x18\x0e \x01(\tR\x03tag\x12\x1a\n" +
-	"\bbranches\x18\x0f \x03(\tR\bbranches\"A\n" +
+	"\bbranches\x18\x0f \x03(\tR\bbranches\x12\x1d\n" +
+	"\n" +
+	"reset_mode\x18\x10 \x01(\tR\tresetMode\x12#\n" +
+	"\rconflict_side\x18\x11 \x01(\tR\fconflictSide\"A\n" +
 	"\tGitResult\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x1c\n" +
 	"\ttruncated\x18\x02 \x01(\bR\ttruncated\"\xd6\x01\n" +
@@ -2029,50 +2182,52 @@ func file_mako_v2_git_proto_rawDescGZIP() []byte {
 	return file_mako_v2_git_proto_rawDescData
 }
 
-var file_mako_v2_git_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_mako_v2_git_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_mako_v2_git_proto_goTypes = []any{
 	(*GitStatus)(nil),              // 0: mako.v2.GitStatus
 	(*GitChanges)(nil),             // 1: mako.v2.GitChanges
-	(*GitStash)(nil),               // 2: mako.v2.GitStash
-	(*GitFile)(nil),                // 3: mako.v2.GitFile
-	(*GitDiff)(nil),                // 4: mako.v2.GitDiff
-	(*Diff)(nil),                   // 5: mako.v2.Diff
-	(*DiffLine)(nil),               // 6: mako.v2.DiffLine
-	(*GitLog)(nil),                 // 7: mako.v2.GitLog
-	(*GitHistory)(nil),             // 8: mako.v2.GitHistory
-	(*GitCommit)(nil),              // 9: mako.v2.GitCommit
-	(*GitShow)(nil),                // 10: mako.v2.GitShow
-	(*GitCommitInfo)(nil),          // 11: mako.v2.GitCommitInfo
-	(*GitRun)(nil),                 // 12: mako.v2.GitRun
-	(*GitResult)(nil),              // 13: mako.v2.GitResult
-	(*GitScopedChanges)(nil),       // 14: mako.v2.GitScopedChanges
-	(*GitScopedChangesResult)(nil), // 15: mako.v2.GitScopedChangesResult
-	(*GitDiffSearch)(nil),          // 16: mako.v2.GitDiffSearch
-	(*GitDiffSearchMatch)(nil),     // 17: mako.v2.GitDiffSearchMatch
-	(*GitDiffSearchResult)(nil),    // 18: mako.v2.GitDiffSearchResult
-	(*Worktree)(nil),               // 19: mako.v2.Worktree
-	(*timestamppb.Timestamp)(nil),  // 20: google.protobuf.Timestamp
+	(*GitWorktreeListEntry)(nil),   // 2: mako.v2.GitWorktreeListEntry
+	(*GitStash)(nil),               // 3: mako.v2.GitStash
+	(*GitFile)(nil),                // 4: mako.v2.GitFile
+	(*GitDiff)(nil),                // 5: mako.v2.GitDiff
+	(*Diff)(nil),                   // 6: mako.v2.Diff
+	(*DiffLine)(nil),               // 7: mako.v2.DiffLine
+	(*GitLog)(nil),                 // 8: mako.v2.GitLog
+	(*GitHistory)(nil),             // 9: mako.v2.GitHistory
+	(*GitCommit)(nil),              // 10: mako.v2.GitCommit
+	(*GitShow)(nil),                // 11: mako.v2.GitShow
+	(*GitCommitInfo)(nil),          // 12: mako.v2.GitCommitInfo
+	(*GitRun)(nil),                 // 13: mako.v2.GitRun
+	(*GitResult)(nil),              // 14: mako.v2.GitResult
+	(*GitScopedChanges)(nil),       // 15: mako.v2.GitScopedChanges
+	(*GitScopedChangesResult)(nil), // 16: mako.v2.GitScopedChangesResult
+	(*GitDiffSearch)(nil),          // 17: mako.v2.GitDiffSearch
+	(*GitDiffSearchMatch)(nil),     // 18: mako.v2.GitDiffSearchMatch
+	(*GitDiffSearchResult)(nil),    // 19: mako.v2.GitDiffSearchResult
+	(*Worktree)(nil),               // 20: mako.v2.Worktree
+	(*timestamppb.Timestamp)(nil),  // 21: google.protobuf.Timestamp
 }
 var file_mako_v2_git_proto_depIdxs = []int32{
-	3,  // 0: mako.v2.GitChanges.files:type_name -> mako.v2.GitFile
-	2,  // 1: mako.v2.GitChanges.stashes:type_name -> mako.v2.GitStash
-	19, // 2: mako.v2.GitChanges.worktree:type_name -> mako.v2.Worktree
-	20, // 3: mako.v2.GitStash.time:type_name -> google.protobuf.Timestamp
-	6,  // 4: mako.v2.Diff.lines:type_name -> mako.v2.DiffLine
-	9,  // 5: mako.v2.GitHistory.commits:type_name -> mako.v2.GitCommit
-	20, // 6: mako.v2.GitCommit.time:type_name -> google.protobuf.Timestamp
-	9,  // 7: mako.v2.GitCommitInfo.commit:type_name -> mako.v2.GitCommit
-	3,  // 8: mako.v2.GitCommitInfo.files:type_name -> mako.v2.GitFile
-	6,  // 9: mako.v2.GitRun.hunk:type_name -> mako.v2.DiffLine
-	19, // 10: mako.v2.GitRun.worktree:type_name -> mako.v2.Worktree
-	3,  // 11: mako.v2.GitScopedChangesResult.files:type_name -> mako.v2.GitFile
-	20, // 12: mako.v2.GitScopedChangesResult.checkpoint_time:type_name -> google.protobuf.Timestamp
-	17, // 13: mako.v2.GitDiffSearchResult.matches:type_name -> mako.v2.GitDiffSearchMatch
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	4,  // 0: mako.v2.GitChanges.files:type_name -> mako.v2.GitFile
+	3,  // 1: mako.v2.GitChanges.stashes:type_name -> mako.v2.GitStash
+	20, // 2: mako.v2.GitChanges.worktree:type_name -> mako.v2.Worktree
+	2,  // 3: mako.v2.GitChanges.worktrees:type_name -> mako.v2.GitWorktreeListEntry
+	21, // 4: mako.v2.GitStash.time:type_name -> google.protobuf.Timestamp
+	7,  // 5: mako.v2.Diff.lines:type_name -> mako.v2.DiffLine
+	10, // 6: mako.v2.GitHistory.commits:type_name -> mako.v2.GitCommit
+	21, // 7: mako.v2.GitCommit.time:type_name -> google.protobuf.Timestamp
+	10, // 8: mako.v2.GitCommitInfo.commit:type_name -> mako.v2.GitCommit
+	4,  // 9: mako.v2.GitCommitInfo.files:type_name -> mako.v2.GitFile
+	7,  // 10: mako.v2.GitRun.hunk:type_name -> mako.v2.DiffLine
+	20, // 11: mako.v2.GitRun.worktree:type_name -> mako.v2.Worktree
+	4,  // 12: mako.v2.GitScopedChangesResult.files:type_name -> mako.v2.GitFile
+	21, // 13: mako.v2.GitScopedChangesResult.checkpoint_time:type_name -> google.protobuf.Timestamp
+	18, // 14: mako.v2.GitDiffSearchResult.matches:type_name -> mako.v2.GitDiffSearchMatch
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_git_proto_init() }
@@ -2087,7 +2242,7 @@ func file_mako_v2_git_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_git_proto_rawDesc), len(file_mako_v2_git_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

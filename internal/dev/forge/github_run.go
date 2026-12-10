@@ -83,14 +83,38 @@ func (g *github) run(ctx context.Context, r *protocol.ForgeRun) (string, error) 
 		return cmp.Or(rel.HTMLURL, rel.TagName), err
 	case protocol.ForgeOpDeleteRelease:
 		return "", g.rest(ctx, http.MethodDelete, g.path(fmt.Sprintf("/releases/%d", n)), nil, nil)
+	case protocol.ForgeOpCreateIssue:
+		body := map[string]any{
+			"title": strings.TrimSpace(r.GetTitle()),
+		}
+		if b := r.GetBody(); b != "" {
+			body["body"] = b
+		}
+		if labels := cleanForgeNames(r.GetLabels()); len(labels) > 0 {
+			body["labels"] = labels
+		}
+		if assignees := cleanForgeNames(r.GetAssignees()); len(assignees) > 0 {
+			body["assignees"] = assignees
+		}
+		var created struct {
+			Number  int64  `json:"number"`
+			HTMLURL string `json:"html_url"`
+		}
+		err := g.rest(ctx, http.MethodPost, g.path("/issues"), body, &created)
+		if err != nil {
+			return "", err
+		}
+		return cmp.Or(created.HTMLURL, fmt.Sprintf("#%d", created.Number)), nil
+	case protocol.ForgeOpPRDraft:
+		return "", g.setPRDraft(ctx, n, r.GetDraft())
+	case protocol.ForgeOpPREdit:
+		return "", g.editPR(ctx, n, r)
 	}
 	return "", fmt.Errorf("unknown forge operation %q", r.GetOp())
 }
 
-// markViewed marks paths of pull request n viewed by the reader, or not,
-// as GitHub's "Viewed" box of a file does: in one request, a mutation of
-// each path's.
-func (g *github) markViewed(ctx context.Context, n int64, paths []string, viewed bool) error {
+// prNodeID looks up pull request n's GraphQL global node ID.
+func (g *github) prNodeID(ctx context.Context, n int64) (string, error) {
 	var pr struct {
 		Repository struct {
 			PullRequest *struct {
@@ -102,16 +126,68 @@ func (g *github) markViewed(ctx context.Context, n int64, paths []string, viewed
 		repository(owner: $owner, name: $repo) { pullRequest(number: $n) { id } }
 	}`, map[string]any{"owner": g.owner, "repo": g.repo, "n": n}, &pr)
 	if err != nil {
+		return "", err
+	}
+	if pr.Repository.PullRequest == nil || pr.Repository.PullRequest.ID == "" {
+		return "", fmt.Errorf("no pull request numbered %d", n)
+	}
+	return pr.Repository.PullRequest.ID, nil
+}
+
+// setPRDraft converts pull request n to a draft or marks it ready for review.
+func (g *github) setPRDraft(ctx context.Context, n int64, draft bool) error {
+	id, err := g.prNodeID(ctx, n)
+	if err != nil {
 		return err
 	}
-	if pr.Repository.PullRequest == nil {
-		return fmt.Errorf("no pull request numbered %d", n)
+	mutation := "markPullRequestReadyForReview"
+	if draft {
+		mutation = "convertPullRequestToDraft"
+	}
+	var out map[string]any
+	return g.graphql(ctx, `mutation($id: ID!) { `+mutation+`(input: {pullRequestId: $id}) { pullRequest { isDraft } } }`,
+		map[string]any{"id": id}, &out)
+}
+
+// editPR updates pull request n's title, body, and/or labels.
+func (g *github) editPR(ctx context.Context, n int64, r *protocol.ForgeRun) error {
+	payload := map[string]string{}
+	if title := strings.TrimSpace(r.GetTitle()); title != "" {
+		payload["title"] = title
+	}
+	if editsBody(r) {
+		payload["body"] = r.GetBody()
+	}
+	if len(payload) > 0 {
+		if err := g.rest(ctx, http.MethodPatch, g.path(fmt.Sprintf("/pulls/%d", n)), payload, nil); err != nil {
+			return err
+		}
+	}
+	if r.GetUpdateLabels() || len(r.GetLabels()) > 0 {
+		labels := cleanForgeNames(r.GetLabels())
+		if labels == nil {
+			labels = []string{}
+		}
+		if err := g.rest(ctx, http.MethodPut, g.path(fmt.Sprintf("/issues/%d/labels", n)), map[string]any{"labels": labels}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// markViewed marks paths of pull request n viewed by the reader, or not,
+// as GitHub's "Viewed" box of a file does: in one request, a mutation of
+// each path's.
+func (g *github) markViewed(ctx context.Context, n int64, paths []string, viewed bool) error {
+	id, err := g.prNodeID(ctx, n)
+	if err != nil {
+		return err
 	}
 	mutation := "markFileAsViewed"
 	if !viewed {
 		mutation = "unmarkFileAsViewed"
 	}
-	vars := map[string]any{"id": pr.Repository.PullRequest.ID}
+	vars := map[string]any{"id": id}
 	var params, fields strings.Builder
 	params.WriteString("$id: ID!")
 	for i, p := range paths {

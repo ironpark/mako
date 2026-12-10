@@ -606,31 +606,45 @@ const (
 	GitOpPR       = "pull_request"    // pushes a worktree's branch and opens a pull request of it
 	GitOpRemoveWT = "remove_worktree" // a worktree with no changes left, and its merged branch; with Force, changes and an unmerged branch too
 
-	GitOpDiscardFiles = "discard_files" // Paths' changes, and untracked files themselves
-	GitOpIgnore       = "ignore"        // adds Paths to the root's .gitignore
-	GitOpStash        = "stash"         // every change, untracked files too, as Message
-	GitOpStashApply   = "stash_apply"   // Stash, kept
-	GitOpStashPop     = "stash_pop"     // Stash, dropped once applied
-	GitOpStashDrop    = "stash_drop"    // Stash
-	GitOpTrack        = "track"         // checks out a remote branch, Branch as "origin/name", tracking it
-	GitOpDeleteBranch = "delete_branch" // Branch, unmerged too with Force
-	GitOpMergeBranch  = "merge_branch"  // Branch into the one checked out
-	GitOpRebase       = "rebase"        // the branch checked out onto Branch
-	GitOpRestack      = "restack"       // Branches, a stack bottom first, each onto the one below, the bottom onto Branch; pushed with Force
-	GitOpDetach       = "detach"        // checks out Commit, on no branch
-	GitOpCherryPick   = "cherry_pick"   // Commit onto the branch checked out
-	GitOpRevert       = "revert"        // Commit, as a new commit
-	GitOpTag          = "tag"           // Tag at Commit, annotated with Message if any
-	GitOpContinue     = "continue"      // the operation under way, its conflicts resolved
-	GitOpAbort        = "abort"         // the operation under way
-	GitOpClone        = "clone"         // clones Message (a git URL) into Root (destination folder)
-	GitOpAuth         = "auth"          // caches/approves HTTPS git credentials carried as JSON in Message
+	GitOpDiscardFiles    = "discard_files"    // Paths' changes, and untracked files themselves
+	GitOpIgnore          = "ignore"           // adds Paths to the root's .gitignore
+	GitOpStash           = "stash"            // every change, untracked files too, as Message
+	GitOpStashApply      = "stash_apply"      // Stash, kept
+	GitOpStashPop        = "stash_pop"        // Stash, dropped once applied
+	GitOpStashDrop       = "stash_drop"       // Stash
+	GitOpTrack           = "track"            // checks out a remote branch, Branch as "origin/name", tracking it
+	GitOpDeleteBranch    = "delete_branch"    // Branch, unmerged too with Force
+	GitOpMergeBranch     = "merge_branch"     // Branch into the one checked out
+	GitOpRebase          = "rebase"           // the branch checked out onto Branch
+	GitOpRestack         = "restack"          // Branches, a stack bottom first, each onto the one below, the bottom onto Branch; pushed with Force
+	GitOpDetach          = "detach"           // checks out Commit, on no branch
+	GitOpCherryPick      = "cherry_pick"      // Commit onto the branch checked out
+	GitOpRevert          = "revert"           // Commit, as a new commit
+	GitOpTag             = "tag"              // Tag at Commit, annotated with Message if any
+	GitOpContinue        = "continue"         // the operation under way, its conflicts resolved
+	GitOpAbort           = "abort"            // the operation under way
+	GitOpReset           = "reset"            // resets HEAD to Commit with ResetMode ("soft" or "mixed" only)
+	GitOpResolveConflict = "resolve_conflict" // checks out ConflictSide ("ours" or "theirs") for conflicted Paths and stages them
+	GitOpClone           = "clone"            // clones Message (a git URL) into Root (destination folder)
+	GitOpAuth            = "auth"             // caches/approves HTTPS git credentials carried as JSON in Message
 
 	// Checkpoints are snapshots of a work tree, which the daemon takes as
 	// each turn of an agent's starts (gitops's CaptureSnapshot).
 	GitOpRestoreCheckpoint = "restore_checkpoint" // the files of Root and under it as checkpoint Commit has them, after a safety snapshot it returns as JSON
 	GitOpListCheckpoints   = "list_checkpoints"   // Message's (a session ID) and Root's restores' checkpoints, newest first, as JSON
 	GitOpDraftContext      = "draft_context"      // collects hardened bounded diff/log context for drafting commit (Message="commit") or PR (Message="pr", Branch=base) text
+)
+
+// Reset modes allowed by GitOpReset (hard reset is never allowed).
+const (
+	GitResetSoft  = "soft"
+	GitResetMixed = "mixed"
+)
+
+// Conflict resolution sides allowed by GitOpResolveConflict.
+const (
+	GitConflictOurs   = "ours"
+	GitConflictTheirs = "theirs"
 )
 
 // What a ForgeList and a ForgeView are of.
@@ -663,6 +677,9 @@ const (
 	ForgeOpDiff          = "pr_diff"        // replies with pull request Number's change, a unified diff
 	ForgeOpCreateRelease = "release_create" // creates a release at Tag (targeting Base if set)
 	ForgeOpDeleteRelease = "release_delete" // deletes release Number
+	ForgeOpCreateIssue   = "issue_create"   // opens an issue with Title, Body, Labels, Assignees
+	ForgeOpPRDraft       = "pr_draft"       // toggles pull request Number between draft (Draft=true) and ready for review (Draft=false)
+	ForgeOpPREdit        = "pr_edit"        // updates pull request Number's Title, Body, and/or Labels
 )
 
 // How a pr_merge or stack_merge merges.

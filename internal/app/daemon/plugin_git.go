@@ -351,38 +351,85 @@ func (d *Daemon) peerSupportsRevision(nodeID string, minRev int64) bool {
 }
 
 func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base string) (*protocol.GitChanges, error) {
+	return g.status(ctx, t, base, true)
+}
+
+// status reads the changes of the work tree at t, with its repository's
+// worktrees when worktrees asks for them. A plugin limited to a subfolder of
+// the repository sees only the worktrees inside that subfolder.
+func (g daemonGitHost) status(ctx context.Context, t plugin.GitTarget, base string, worktrees bool) (*protocol.GitChanges, error) {
 	d := g.d
 	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
 		return nil, err
 	}
-	req := &protocol.GitStatus{Path: t.Path, Base: base}
+	req := &protocol.GitStatus{Path: t.Path, Base: base, Worktrees: worktrees}
 	var pathPrefix string
-	var restricted bool
+	var restricted, scoped bool
 	if base != "" {
 		eff, pref, restr, err := g.scopedReadPrefix(ctx, t)
 		if err != nil {
 			return nil, err
 		}
-		req.Path, pathPrefix, restricted = eff, pref, restr
+		req.Path, pathPrefix, restricted, scoped = eff, pref, restr, true
 	}
+	var (
+		ch  *protocol.GitChanges
+		err error
+	)
 	if d.isLocalGitNode(t.Node) {
-		ch, err := d.gitStatusLocalIn(ctx, req, pathPrefix)
+		ch, err = d.gitStatusLocalIn(ctx, req, pathPrefix)
 		if err == nil && restricted && ch != nil {
 			ch.Root = req.Path
 		}
-		return ch, err
-	}
-	req.NodeId = t.Node
-	if d.isDirectSSH(t.Node) {
-		ch, err := onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitChanges, error) {
-			return sshdirect.GitStatusIn(ctx, host, ctrl, home, req, pathPrefix)
-		})
-		if err == nil && restricted && ch != nil {
-			ch.Root = req.Path
+	} else {
+		req.NodeId = t.Node
+		if d.isDirectSSH(t.Node) {
+			ch, err = onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitChanges, error) {
+				return sshdirect.GitStatusIn(ctx, host, ctrl, home, req, pathPrefix)
+			})
+			if err == nil && restricted && ch != nil {
+				ch.Root = req.Path
+			}
+		} else {
+			ch, err = forward[*protocol.GitChanges](ctx, d, protocol.TypeGitStatus, req)
 		}
+	}
+	if err != nil || ch == nil || len(ch.GetWorktrees()) == 0 {
 		return ch, err
 	}
-	return forward[*protocol.GitChanges](ctx, d, protocol.TypeGitStatus, req)
+	switch {
+	case !d.isLocalGitNode(t.Node) && !d.isDirectSSH(t.Node):
+		// scopedReadPrefix cannot see into a peer: what it read was the
+		// work tree's top, which the plugin must be allowed at itself.
+		restricted = restricted || ch.GetRoot() != "" && !sameRemotePath(ch.GetRoot(), t.Path) && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: ch.GetRoot()})
+	case !scoped:
+		_, _, r, rerr := g.scopedReadPrefix(ctx, t)
+		restricted = rerr != nil || r
+	}
+	if restricted {
+		ch.Worktrees = filterWorktreesWithin(ch.GetWorktrees(), t.Path, d.isLocalGitNode(t.Node))
+	}
+	return ch, nil
+}
+
+func filterWorktreesWithin(worktrees []*protocol.GitWorktreeListEntry, scopePath string, local bool) []*protocol.GitWorktreeListEntry {
+	var out []*protocol.GitWorktreeListEntry
+	for _, wt := range worktrees {
+		p := wt.GetPath()
+		if p == "" {
+			continue
+		}
+		var ok bool
+		if local {
+			ok = localPathWithin(p, scopePath)
+		} else {
+			ok = remotePathWithin(p, scopePath)
+		}
+		if ok {
+			out = append(out, wt)
+		}
+	}
+	return out
 }
 
 func (g daemonGitHost) Log(ctx context.Context, t plugin.GitTarget, max int, known string) (*protocol.GitHistory, error) {
@@ -558,8 +605,28 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 		})
 		return res.GetOutput(), err
 	}
+	// A peer of an older revision would take these for something else: a
+	// stash of some paths for one of every change, a force push for a plain
+	// one. It is told no instead.
+	if needsGitForgeHostOps(req) && !d.peerSupportsRevision(t.Node, protocol.RevisionGitForgeHostOps) {
+		return "", fmt.Errorf("the mako on this node is older and cannot do %s: update it there", req.GetOp())
+	}
 	res, err := forward[*protocol.GitResult](ctx, d, protocol.TypeGitRun, req)
 	return res.GetOutput(), err
+}
+
+// needsGitForgeHostOps reports whether r asks for what a node of
+// RevisionGitForgeHostOps first understands.
+func needsGitForgeHostOps(r *protocol.GitRun) bool {
+	switch r.GetOp() {
+	case protocol.GitOpReset, protocol.GitOpResolveConflict:
+		return true
+	case protocol.GitOpStash:
+		return len(r.GetPaths()) > 0
+	case protocol.GitOpPush:
+		return r.GetForce()
+	}
+	return false
 }
 
 func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req plugin.GitDraftRequest) (*plugin.GitDraftResult, error) {
@@ -702,7 +769,7 @@ func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req pl
 				return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
 			}
 		}
-		st, serr := g.Status(ctx, t, "")
+		st, serr := g.status(ctx, t, "", false)
 		if serr != nil {
 			return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: serr.Error()}, nil
 		}
@@ -780,6 +847,14 @@ func scopeGitRun(req *protocol.GitRun, top, folder string) error {
 		if len(req.GetPaths()) == 0 && !req.GetAmend() {
 			return errors.New("committing all changes requires access to the worktree root")
 		}
+	case protocol.GitOpStash:
+		if len(req.GetPaths()) == 0 {
+			return errors.New("stashing all changes requires access to the worktree root")
+		}
+	case protocol.GitOpResolveConflict:
+		if len(req.GetPaths()) == 0 {
+			return errors.New("resolve_conflict requires at least one path")
+		}
 	case protocol.GitOpDiscardFiles, protocol.GitOpIgnore:
 	default:
 		return fmt.Errorf("%s requires access to the worktree root", req.GetOp())
@@ -805,6 +880,14 @@ func scopeRemoteGitRun(req *protocol.GitRun, top, folder string, resolvedPaths [
 	case protocol.GitOpCommit:
 		if len(req.GetPaths()) == 0 && !req.GetAmend() {
 			return errors.New("committing all changes requires access to the worktree root")
+		}
+	case protocol.GitOpStash:
+		if len(req.GetPaths()) == 0 {
+			return errors.New("stashing all changes requires access to the worktree root")
+		}
+	case protocol.GitOpResolveConflict:
+		if len(req.GetPaths()) == 0 {
+			return errors.New("resolve_conflict requires at least one path")
 		}
 	case protocol.GitOpDiscardFiles, protocol.GitOpIgnore:
 	default:

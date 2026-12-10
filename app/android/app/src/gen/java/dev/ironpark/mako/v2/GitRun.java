@@ -29,6 +29,8 @@ public  final class GitRun extends
     commit_ = "";
     tag_ = "";
     branches_ = emptyProtobufList();
+    resetMode_ = "";
+    conflictSide_ = "";
   }
   private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
@@ -673,7 +675,7 @@ public  final class GitRun extends
   private boolean force_;
   /**
    * <pre>
-   * a branch is deleted though not merged
+   * force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
    * </pre>
    *
    * <code>bool force = 13 [json_name = "force"];</code>
@@ -685,7 +687,7 @@ public  final class GitRun extends
   }
   /**
    * <pre>
-   * a branch is deleted though not merged
+   * force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
    * </pre>
    *
    * <code>bool force = 13 [json_name = "force"];</code>
@@ -697,7 +699,7 @@ public  final class GitRun extends
   }
   /**
    * <pre>
-   * a branch is deleted though not merged
+   * force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
    * </pre>
    *
    * <code>bool force = 13 [json_name = "force"];</code>
@@ -890,6 +892,140 @@ public  final class GitRun extends
     checkByteStringIsUtf8(value);
     ensureBranchesIsMutable();
     branches_.add(value.toStringUtf8());
+  }
+
+  public static final int RESET_MODE_FIELD_NUMBER = 16;
+  private java.lang.String resetMode_;
+  /**
+   * <pre>
+   * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+   * </pre>
+   *
+   * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+   * @return The resetMode.
+   */
+  @java.lang.Override
+  public java.lang.String getResetMode() {
+    return resetMode_;
+  }
+  /**
+   * <pre>
+   * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+   * </pre>
+   *
+   * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+   * @return The bytes for resetMode.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getResetModeBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(resetMode_);
+  }
+  /**
+   * <pre>
+   * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+   * </pre>
+   *
+   * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+   * @param value The resetMode to set.
+   */
+  private void setResetMode(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    resetMode_ = value;
+  }
+  /**
+   * <pre>
+   * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+   * </pre>
+   *
+   * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+   */
+  private void clearResetMode() {
+
+    resetMode_ = getDefaultInstance().getResetMode();
+  }
+  /**
+   * <pre>
+   * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+   * </pre>
+   *
+   * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+   * @param value The bytes for resetMode to set.
+   */
+  private void setResetModeBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    resetMode_ = value.toStringUtf8();
+
+  }
+
+  public static final int CONFLICT_SIDE_FIELD_NUMBER = 17;
+  private java.lang.String conflictSide_;
+  /**
+   * <pre>
+   * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+   * </pre>
+   *
+   * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+   * @return The conflictSide.
+   */
+  @java.lang.Override
+  public java.lang.String getConflictSide() {
+    return conflictSide_;
+  }
+  /**
+   * <pre>
+   * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+   * </pre>
+   *
+   * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+   * @return The bytes for conflictSide.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getConflictSideBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(conflictSide_);
+  }
+  /**
+   * <pre>
+   * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+   * </pre>
+   *
+   * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+   * @param value The conflictSide to set.
+   */
+  private void setConflictSide(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    conflictSide_ = value;
+  }
+  /**
+   * <pre>
+   * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+   * </pre>
+   *
+   * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+   */
+  private void clearConflictSide() {
+
+    conflictSide_ = getDefaultInstance().getConflictSide();
+  }
+  /**
+   * <pre>
+   * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+   * </pre>
+   *
+   * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+   * @param value The bytes for conflictSide to set.
+   */
+  private void setConflictSideBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    conflictSide_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.GitRun parseFrom(
@@ -1658,7 +1794,7 @@ public  final class GitRun extends
 
     /**
      * <pre>
-     * a branch is deleted though not merged
+     * force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
      * </pre>
      *
      * <code>bool force = 13 [json_name = "force"];</code>
@@ -1670,7 +1806,7 @@ public  final class GitRun extends
     }
     /**
      * <pre>
-     * a branch is deleted though not merged
+     * force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
      * </pre>
      *
      * <code>bool force = 13 [json_name = "force"];</code>
@@ -1684,7 +1820,7 @@ public  final class GitRun extends
     }
     /**
      * <pre>
-     * a branch is deleted though not merged
+     * force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
      * </pre>
      *
      * <code>bool force = 13 [json_name = "force"];</code>
@@ -1882,6 +2018,144 @@ public  final class GitRun extends
       return this;
     }
 
+    /**
+     * <pre>
+     * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+     * </pre>
+     *
+     * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+     * @return The resetMode.
+     */
+    @java.lang.Override
+    public java.lang.String getResetMode() {
+      return instance.getResetMode();
+    }
+    /**
+     * <pre>
+     * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+     * </pre>
+     *
+     * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+     * @return The bytes for resetMode.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getResetModeBytes() {
+      return instance.getResetModeBytes();
+    }
+    /**
+     * <pre>
+     * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+     * </pre>
+     *
+     * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+     * @param value The resetMode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setResetMode(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setResetMode(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+     * </pre>
+     *
+     * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearResetMode() {
+      copyOnWrite();
+      instance.clearResetMode();
+      return this;
+    }
+    /**
+     * <pre>
+     * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+     * </pre>
+     *
+     * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+     * @param value The bytes for resetMode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setResetModeBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setResetModeBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+     * </pre>
+     *
+     * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+     * @return The conflictSide.
+     */
+    @java.lang.Override
+    public java.lang.String getConflictSide() {
+      return instance.getConflictSide();
+    }
+    /**
+     * <pre>
+     * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+     * </pre>
+     *
+     * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+     * @return The bytes for conflictSide.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getConflictSideBytes() {
+      return instance.getConflictSideBytes();
+    }
+    /**
+     * <pre>
+     * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+     * </pre>
+     *
+     * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+     * @param value The conflictSide to set.
+     * @return This builder for chaining.
+     */
+    public Builder setConflictSide(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setConflictSide(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+     * </pre>
+     *
+     * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearConflictSide() {
+      copyOnWrite();
+      instance.clearConflictSide();
+      return this;
+    }
+    /**
+     * <pre>
+     * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+     * </pre>
+     *
+     * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+     * @param value The bytes for conflictSide to set.
+     * @return This builder for chaining.
+     */
+    public Builder setConflictSideBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setConflictSideBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitRun)
   }
   @java.lang.Override
@@ -1915,11 +2189,14 @@ public  final class GitRun extends
             "force_",
             "tag_",
             "branches_",
+            "resetMode_",
+            "conflictSide_",
           };
           java.lang.String info =
-              "\u0000\u000f\u0000\u0001\u0001\u000f\u000f\u0000\u0003\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0011\u0000\u0001\u0001\u0011\u0011\u0000\u0003\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u021a\u0006\u0007\u0007\u0208\b\u001b\t\u1009\u0000" +
-              "\n\u0208\u000b\u0002\f\u0007\r\u0007\u000e\u0208\u000f\u021a";
+              "\n\u0208\u000b\u0002\f\u0007\r\u0007\u000e\u0208\u000f\u021a\u0010\u0208\u0011\u0208" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

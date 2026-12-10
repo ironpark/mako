@@ -220,4 +220,30 @@ public interface GitChangesOrBuilder extends
    */
   com.google.protobuf.ByteString
       getDefaultBranchBytes();
+
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.GitWorktreeListEntry> 
+      getWorktreesList();
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  dev.ironpark.mako.v2.GitWorktreeListEntry getWorktrees(int index);
+  /**
+   * <pre>
+   * worktrees lists the repository's registered git worktrees (revision 82).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.GitWorktreeListEntry worktrees = 14 [json_name = "worktrees"];</code>
+   */
+  int getWorktreesCount();
 }
