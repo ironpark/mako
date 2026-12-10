@@ -14,6 +14,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -1515,5 +1517,231 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 	warnText := T("A sandbox cannot confine an endpoint-only ACP agent because Mako does not start a local process for it. Choose Off or add a local command.")
 	if strings.Count(remoteTree, warnText) < 2 {
 		t.Fatalf("expected sandbox warning on BOTH base agent and profile, found %d occurrences:\n%s", strings.Count(remoteTree, warnText), remoteTree)
+	}
+}
+
+func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MAKO_HOME", home)
+	prevHook := setLocalAgentCatalogHook(nil)
+	t.Cleanup(func() { setLocalAgentCatalogHook(prevHook) })
+
+	epA := "http://127.0.0.1:8101/acp"
+	epB := "http://127.0.0.1:8102/acp"
+	epC := "http://127.0.0.1:8103/acp"
+
+	agentAt := func(ep string) agentspec.Agent {
+		return agentspec.Agent{
+			Protocol: agentspec.ProtocolACP,
+			ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: ep},
+		}
+	}
+	keyFor := func(a agentspec.Agent, isolate bool) string {
+		launch, err := agentspec.ResolveWith("remote", "", nil, nil, agentspec.ResolveOptions{}, map[string]agentspec.Agent{"remote": a})
+		if err != nil {
+			t.Fatalf("ResolveWith: %v", err)
+		}
+		return acp.CatalogCacheKey(acp.CatalogKeyInput{
+			Command:     launch.Command,
+			ACP:         launch.ACP,
+			Sandbox:     launch.Sandbox,
+			Env:         launch.Env,
+			IsolateHome: isolate,
+		})
+	}
+
+	// 1) Save Endpoint A's models into acp-catalog.json under the daemon's key.
+	cfgA := &config.Config{Name: "host", Agents: map[string]agentspec.Agent{"remote": agentAt(epA)}}
+	rawA, err := json.MarshalIndent(cfgA, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.json"), rawA, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := acp.SaveCatalog(home, "remote", keyFor(agentAt(epA), false), []agent.ModelInfo{
+		{ID: "model-A", Name: "Model A", Efforts: []string{"low", "high"}},
+	}); err != nil {
+		t.Fatalf("SaveCatalog(A): %v", err)
+	}
+
+	// Unlinked production localAgentCatalog (with MAKO_HOME set) must load model-A.
+	gotA, err := localAgentCatalog(t.Context(), "remote", false, cfgA.Agents, false)
+	if err != nil || len(gotA) != 1 || gotA[0].GetId() != "model-A" {
+		t.Fatalf("localAgentCatalog(A) = (%v, %v), want [model-A]", gotA, err)
+	}
+	// Unlinked refresh=true must return a clear daemon-connection error.
+	if _, err := localAgentCatalog(t.Context(), "remote", false, cfgA.Agents, true); err == nil {
+		t.Fatal("expected unlinked ACP refresh=true to return an error")
+	}
+
+	// 2) Seed in-memory AgentCatalogs with model-A, then test unsaved draft
+	// repointing (Carbon Q4): switching endpoint in draft hides model-A
+	// immediately and Refresh does not probe old endpoint A.
+	m := newModel(cfgA, "")
+	defer m.shutdown()
+	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		"remote": {{Id: "model-A", Name: "Model A", Efforts: []string{"low", "high"}}},
+	})
+	var remoteRow agentDraft
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+		if !r.IsProfile && r.Agent == "remote" {
+			remoteRow = r
+		}
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, remoteRow, nil)) }, ggui.Sz(700, 1800))
+	defer p.Close()
+	p.Frame()
+
+	// Saved endpoint A shows model dropdown (RoleSelect).
+	if _, ok := p.Semantics().Find(ggui.RoleSelect, Tf("%s model", "remote")); !ok {
+		t.Fatalf("expected model dropdown for saved endpoint A:\n%s", p.Semantics().String())
+	}
+	// Repoint draft to endpoint B (unsaved) -> dropdown must disappear immediately
+	// (free-text TextField), hiding model-A!
+	rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	for i := range rows {
+		if !rows[i].IsProfile && rows[i].Agent == "remote" {
+			rows[i].ACPEndpoint = epB
+		}
+	}
+	m.settings.AgentDraft.Set(rows)
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleSelect, Tf("%s model", "remote")); ok {
+		t.Fatalf("unsaved repointing still showed old endpoint A model dropdown:\n%s", p.Semantics().String())
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleTextField, Tf("%s model", "remote")); !ok {
+		t.Fatalf("expected free-text model field while repointed unsaved:\n%s", p.Semantics().String())
+	}
+	// Clicking Refresh while unsaved must NOT invoke catalog loading for old endpoint A.
+	refreshCalls := 0
+	prev := setLocalAgentCatalogHook(func(context.Context, string, bool, map[string]agentspec.Agent, bool) ([]*protocol.AgentModel, error) {
+		refreshCalls++
+		return nil, nil
+	})
+	refreshBtn, ok := p.Find(Tf("Refresh %s models", "remote"))
+	if !ok {
+		t.Fatalf("missing refresh button:\n%s", p.Semantics().String())
+	}
+	p.Click(refreshBtn.Center())
+	p.Frame()
+	setLocalAgentCatalogHook(prev)
+	if refreshCalls != 0 {
+		t.Fatalf("Refresh probed old endpoint A while draft was unsaved (%d calls)", refreshCalls)
+	}
+
+	// 3) Save endpoint B via commitSaved (saveHostMerged): in-memory AgentCatalogs
+	// and disk loadLocalACPCatalog must NEVER return model-A!
+	m.saveHostMerged()
+	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+		t.Fatalf("after saving endpoint B, AgentCatalogs still held stale models: %v", got)
+	}
+	if got, err := localAgentCatalog(t.Context(), "remote", false, m.cfg.Agents, false); err != nil || len(got) != 0 {
+		t.Fatalf("after saving endpoint B, localAgentCatalog returned stale models: (%v, %v)", got, err)
+	}
+
+	// Save endpoint B's models under keyFor(B) -> must return ONLY model-B.
+	if err := acp.SaveCatalog(home, "remote", keyFor(agentAt(epB), false), []agent.ModelInfo{
+		{ID: "model-B", Name: "Model B", Efforts: []string{"medium"}},
+	}); err != nil {
+		t.Fatalf("SaveCatalog(B): %v", err)
+	}
+	gotB, err := localAgentCatalog(t.Context(), "remote", false, m.cfg.Agents, false)
+	if err != nil || len(gotB) != 1 || gotB[0].GetId() != "model-B" {
+		t.Fatalf("localAgentCatalog(B) = (%v, %v), want [model-B]", gotB, err)
+	}
+
+	// 4) External disk change -> rebaseFromDisk() (rebaseOnto) must invalidate AgentCatalogs.
+	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		"remote": {{Id: "model-B", Name: "Model B"}},
+	})
+	cfgC := &config.Config{Name: "host", Agents: map[string]agentspec.Agent{"remote": agentAt(epC)}}
+	rawC, err := json.MarshalIndent(cfgC, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.json"), rawC, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.rebaseFromDisk()
+	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+		t.Fatalf("after rebaseFromDisk to endpoint C, stale models remained: %v", got)
+	}
+
+	// 5) revertHostFromDisk (readBase) must also invalidate AgentCatalogs when disk changed.
+	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		"remote": {{Id: "model-C", Name: "Model C"}},
+	})
+	if err := os.WriteFile(filepath.Join(home, "config.json"), rawA, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.revertHostFromDisk()
+	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+		t.Fatalf("after revertHostFromDisk (readBase) back to endpoint A, stale models remained: %v", got)
+	}
+
+	// 6) persistIsolateHome double toggle (false -> true -> false): must invalidate
+	// BOTH times using dedicated snapshot while leaving formBase untouched!
+	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		"remote": {{Id: "model-default-home", Name: "Default Home"}},
+	})
+	m.persistIsolateHome(true)
+	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+		t.Fatalf("persistIsolateHome(true) did not clear AgentCatalogs: %v", got)
+	}
+	if m.settings.base().IsolateHome {
+		t.Fatal("persistIsolateHome mutated formBase.Config.IsolateHome")
+	}
+	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		"remote": {{Id: "model-isolated-home", Name: "Isolated Home"}},
+	})
+	m.persistIsolateHome(false)
+	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+		t.Fatalf("second toggle persistIsolateHome(false) did not clear AgentCatalogs: %v", got)
+	}
+
+	// 7) Async catalogGen race guard: an in-flight response for endpoint A
+	// returning AFTER saving endpoint B must be dropped.
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	prevAsync := setLocalAgentCatalogHook(func(context.Context, string, bool, map[string]agentspec.Agent, bool) ([]*protocol.AgentModel, error) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		return []*protocol.AgentModel{{Id: "stale-inflight-A", Name: "Stale A"}}, nil
+	})
+	t.Cleanup(func() { setLocalAgentCatalogHook(prevAsync) })
+
+	pAsync := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 200))
+	defer pAsync.Close()
+	pAsync.Setup(func() { setup(m) })
+	pAsync.Frame()
+
+	m.loadAgentCatalog("remote", false)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async catalog fetch to start")
+	}
+
+	// Repoint and save to endpoint B while fetch A is in-flight!
+	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	for i := range rows {
+		if !rows[i].IsProfile && rows[i].Agent == "remote" {
+			rows[i].ACPEndpoint = epB
+		}
+	}
+	m.settings.AgentDraft.Set(rows)
+	m.saveHostMerged()
+
+	// Unblock stale fetch A and pump UI frames.
+	close(release)
+	time.Sleep(50 * time.Millisecond)
+	pAsync.Frame()
+
+	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+		t.Fatalf("stale in-flight async response polluted AgentCatalogs after repoint save: %v", got)
 	}
 }

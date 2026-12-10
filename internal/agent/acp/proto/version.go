@@ -10,16 +10,14 @@ package proto
 import (
 	"cmp"
 	"errors"
-	"os"
-	"os/exec"
-	"strings"
 	"sync"
-	"time"
 
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
 	"github.com/ironpark/acp-go/router"
+
+	"github.com/ironpark/mako/internal/agent/acp"
 )
 
 const (
@@ -49,28 +47,7 @@ func VersionOf(ra *router.Agent) string {
 // BinaryCacheKey computes a stable cache key for command based on the resolved
 // executable path, its modification time, and command arguments so shared
 // wrapper binaries (npx, node, uvx, python3) do not collide.
-func BinaryCacheKey(command []string) string {
-	if len(command) == 0 || command[0] == "" {
-		return ""
-	}
-	resolved, err := exec.LookPath(command[0])
-	if err != nil {
-		return ""
-	}
-	fi, err := os.Stat(resolved)
-	if err != nil {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(resolved)
-	b.WriteByte(0)
-	b.WriteString(fi.ModTime().UTC().Format(time.RFC3339Nano))
-	for _, arg := range command[1:] {
-		b.WriteByte(0)
-		b.WriteString(arg)
-	}
-	return b.String()
-}
+func BinaryCacheKey(command []string) string { return acp.BinaryCacheKey(command) }
 
 // VersionCache remembers the negotiated ACP protocol version ("v1" or "v2")
 // per binary cache key so v1-only agents skip the v2 probe double-start.

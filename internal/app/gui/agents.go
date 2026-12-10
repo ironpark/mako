@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -2128,6 +2129,7 @@ func (m *model) loadAgentCatalog(agentName string, refresh bool) {
 	if agentName == "" {
 		return
 	}
+	reqGen := m.settings.catalogGenFor(agentName)
 	m.settings.markCatalogAsked(agentName)
 	if refresh {
 		m.setCatalogLoading(agentName, true)
@@ -2157,6 +2159,9 @@ func (m *model) loadAgentCatalog(agentName string, refresh bool) {
 		}
 		return localAgentCatalog(ctx, agentName, isolate, cfgAgents, refresh)
 	}, func(models []*protocol.AgentModel, err error) {
+		if m.settings.catalogGenFor(agentName) != reqGen {
+			return
+		}
 		if refresh {
 			m.setCatalogLoading(agentName, false)
 		}
@@ -2205,6 +2210,40 @@ func setLocalAgentCatalogHook(fn func(ctx context.Context, agentName string, iso
 	return prev
 }
 
+// loadLocalACPCatalog reads the on-disk ACP model catalog for agentName from
+// dir using the same shared acp.CatalogCacheKey and TTLs as the daemon.
+// Fails closed whenever launch resolution fails or keys do not match.
+func loadLocalACPCatalog(dir, agentName string, isolate bool, configured map[string]agentspec.Agent) ([]*protocol.AgentModel, bool) {
+	if dir == "" || agentName == "" {
+		return nil, false
+	}
+	launch, err := agentspec.ResolveWith(agentName, "", nil, nil, agentspec.ResolveOptions{}, configured)
+	if err != nil || !launch.IsACP() {
+		return nil, false
+	}
+	cacheKey := acp.CatalogCacheKey(acp.CatalogKeyInput{
+		Command:     launch.Command,
+		ACP:         launch.ACP,
+		Sandbox:     launch.Sandbox,
+		Env:         launch.Env,
+		IsolateHome: isolate,
+	})
+	cached, ok := acp.LoadCatalogWithEmptyTTL(dir, agentName, cacheKey, acp.CatalogCacheTTL, acp.CatalogEmptyCacheTTL)
+	if !ok {
+		return nil, false
+	}
+	out := make([]*protocol.AgentModel, len(cached))
+	for i, info := range cached {
+		out[i] = &protocol.AgentModel{
+			Id:       info.ID,
+			Name:     info.Name,
+			Efforts:  slices.Clone(info.Efforts),
+			Overflow: info.Overflow,
+		}
+	}
+	return out, true
+}
+
 func localAgentCatalog(ctx context.Context, agentName string, isolate bool, configured map[string]agentspec.Agent, refresh bool) ([]*protocol.AgentModel, error) {
 	localAgentCatalogMu.RLock()
 	hook := localAgentCatalogHook
@@ -2213,18 +2252,12 @@ func localAgentCatalog(ctx context.Context, agentName string, isolate bool, conf
 		return hook(ctx, agentName, isolate, configured, refresh)
 	}
 	if agentspec.IsACP(agentName, configured) {
-		if !testing.Testing() {
+		if refresh {
+			return nil, errors.New(T("connect to the local daemon to refresh ACP models"))
+		}
+		if !testing.Testing() || os.Getenv("MAKO_HOME") != "" {
 			if dir, err := config.Dir(); err == nil && dir != "" {
-				if cached, ok := acp.LoadCatalog(dir, agentName, "", 24*time.Hour); ok {
-					out := make([]*protocol.AgentModel, len(cached))
-					for i, info := range cached {
-						out[i] = &protocol.AgentModel{
-							Id:       info.ID,
-							Name:     info.Name,
-							Efforts:  slices.Clone(info.Efforts),
-							Overflow: info.Overflow,
-						}
-					}
+				if out, ok := loadLocalACPCatalog(dir, agentName, isolate, configured); ok {
 					return out, nil
 				}
 			}
@@ -2334,6 +2367,44 @@ func (m *model) isDraftACP(agentName string) bool {
 	return false
 }
 
+// draftACPCatalogIdentityChanged reports whether the unsaved draft row for
+// agentName differs from saved config in any attribute that determines the ACP
+// model catalog cache key (protocol, command, sandbox, env, or ACP transport /
+// endpoint / version / auth_method).
+func draftACPCatalogIdentityChanged(agentName string, rows []agentDraft, saved map[string]agentspec.Agent) bool {
+	var baseRow agentDraft
+	for _, r := range rows {
+		if !r.IsProfile && r.Agent == agentName {
+			baseRow = r
+			break
+		}
+	}
+	if baseRow.ID == 0 {
+		return false
+	}
+	draftSpec, err := draftToAgentSpec(baseRow)
+	if err != nil || !draftSpec.IsACP() {
+		return true
+	}
+	savedSpec, ok := agentspec.Lookup(agentName, saved)
+	if !ok || !savedSpec.IsACP() {
+		return true
+	}
+	draftKey := acp.CatalogCacheKey(acp.CatalogKeyInput{
+		Command: draftSpec.Command,
+		ACP:     draftSpec.ACP,
+		Sandbox: draftSpec.Sandbox,
+		Env:     draftSpec.Env,
+	})
+	savedKey := acp.CatalogCacheKey(acp.CatalogKeyInput{
+		Command: savedSpec.Command,
+		ACP:     savedSpec.ACP,
+		Sandbox: savedSpec.Sandbox,
+		Env:     savedSpec.Env,
+	})
+	return draftKey != savedKey
+}
+
 // modelEffortPermissionRow lays out Model, Effort, and Permission (including
 // YOLO) in a single aligned horizontal row.
 func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono ggui.TextStyle, isProfile bool) ggui.Widget {
@@ -2374,11 +2445,20 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		}
 		catalog := m.settings.AgentCatalogs.Get()[rowDraft.Agent]
 		loading := m.settings.AgentCatalogLoading.Get()[rowDraft.Agent]
+		draftRows := m.settings.AgentDraft.Get()
 		row := m.agentRow(rowDraft.ID)
 		if row.ID == 0 {
 			return widget.Box()
 		}
+		var savedAgents map[string]agentspec.Agent
+		if m.cfg != nil {
+			savedAgents = m.cfg.Agents
+		}
+		draftRepointed := isACP && draftACPCatalogIdentityChanged(rowDraft.Agent, draftRows, savedAgents)
 		models := catalog
+		if draftRepointed {
+			models = nil
+		}
 		if len(models) == 0 && !isACP {
 			if known, ok := entry.Driver.(agent.Models); ok {
 				efforts := known.Efforts()
@@ -2457,6 +2537,14 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 			}
 			if hasCatalog || isACP {
 				refreshBtn := ui.Tooltip(ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+					var curSaved map[string]agentspec.Agent
+					if m.cfg != nil {
+						curSaved = m.cfg.Agents
+					}
+					if isACP && draftACPCatalogIdentityChanged(rowDraft.Agent, ggui.Peek(m.settings.AgentDraft), curSaved) {
+						m.toaster.Push(ui.Toast(T("Save changes first"), T("Save changes first to refresh models for the new endpoint.")))
+						return
+					}
 					m.loadAgentCatalog(rowDraft.Agent, true)
 				}).Ghost().Pad(2, 4).Radius(5).BindDisabled(ggui.Const(loading)).Name(Tf("Refresh %s models", rowDraft.Agent)), T("Refresh models"))
 				labelItems = append(labelItems, refreshBtn)

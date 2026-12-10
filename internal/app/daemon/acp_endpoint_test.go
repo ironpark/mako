@@ -437,8 +437,28 @@ func repointAgent(d *Daemon, name string, a agentspec.Agent) {
 func TestACPCatalogKeyOfAStdioAgentIsUnchanged(t *testing.T) {
 	l := agentspec.Launch{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Version: agentspec.ACPVersion2}}
 	l.Command = []string{"/nonexistent/acp-agent", "--acp"}
-	if got, want := acpbridge.CatalogCacheKey(l, false), "/nonexistent/acp-agent\x00--acp\x00ver=v2\x00auth=\x00iso=0\x00sb=\x00env="; got != want {
+	want := "/nonexistent/acp-agent\x00--acp\x00ver=v2\x00auth=\x00iso=0\x00sb=\x00env="
+	if got := acpbridge.CatalogCacheKey(l, false); got != want {
 		t.Fatalf("stdio catalog key = %q, want %q", got, want)
+	}
+	// Daemon acpbridge.CatalogCacheKey and shared acp.CatalogCacheKey must match byte-for-byte.
+	shared := acp.CatalogCacheKey(acp.CatalogKeyInput{
+		Command: l.Command, ACP: l.ACP, Sandbox: l.Sandbox, Env: l.Env, IsolateHome: false,
+	})
+	if shared != want {
+		t.Fatalf("shared stdio catalog key = %q, want %q", shared, want)
+	}
+	remote := agentspec.Launch{
+		Protocol: agentspec.ProtocolACP,
+		ACP:      &agentspec.ACPSettings{Version: "1", Transport: "websocket", Endpoint: " ws://127.0.0.1:9000/acp "},
+		Env:      map[string]string{"API_BASE": "https://example.test"},
+	}
+	gotBridge := acpbridge.CatalogCacheKey(remote, true)
+	gotShared := acp.CatalogCacheKey(acp.CatalogKeyInput{
+		Command: remote.Command, ACP: remote.ACP, Sandbox: remote.Sandbox, Env: remote.Env, IsolateHome: true,
+	})
+	if gotBridge != gotShared {
+		t.Fatalf("acpbridge vs shared catalog key mismatch:\nbridge=%q\nshared=%q", gotBridge, gotShared)
 	}
 }
 
