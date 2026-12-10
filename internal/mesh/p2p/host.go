@@ -35,7 +35,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"gosuda.org/ivnp"
-	"gosuda.org/ivnp/dataplane"
 
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -2477,13 +2476,6 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 		if err == nil || dialCtx.Err() != nil {
 			break
 		}
-		if isDisplacedPathErr(err) {
-			// The router replaced the transport session or route this dial
-			// was using before anything reached the peer, as when both
-			// routers dial each other at once. Dial again over the one that
-			// won, or take the control session the peer opened meanwhile.
-			continue
-		}
 		if !isRetryableNetDBLookupErr(err) {
 			break
 		}
@@ -2517,12 +2509,6 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 	}
 	close(attempt.done)
 	h.ctrlMu.Unlock()
-}
-
-// isDisplacedPathErr reports a dial the router failed before delivery because
-// the session or prepared route under it went away.
-func isDisplacedPathErr(err error) bool {
-	return errors.Is(err, dataplane.RouterErrSessionUnavailable) || errors.Is(err, dataplane.RouterErrPreparedRouteMissing)
 }
 
 func isRetryableNetDBLookupErr(err error) bool {
