@@ -87,6 +87,9 @@ func (d *Daemon) remoteOwnsSession(targetNode, sessionID string) bool {
 
 func (d *Daemon) handleOpenSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	if req, err := protocol.Body[*protocol.OpenSession](env); err == nil {
+		if err := d.denyPeerRequest(ctx, req); err != nil {
+			return err
+		}
 		if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) {
 			if pid := strings.TrimSpace(req.GetParentSessionId()); pid != "" && !d.remoteOwnsSession(req.GetNodeId(), pid) {
 				if rerr := d.refuseRemoteFromSandbox(pid); rerr != nil {

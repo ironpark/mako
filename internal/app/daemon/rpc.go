@@ -25,10 +25,6 @@ type routed interface {
 	GetNodeId() string
 }
 
-func isSSHNodeID(nodeID string) bool {
-	return config.IsSSHNodeID(strings.TrimSpace(nodeID))
-}
-
 func (d *Daemon) isDirectSSH(nodeID string) bool {
 	return d.ssh != nil && d.ssh.isDirect(strings.TrimSpace(nodeID))
 }
@@ -49,54 +45,6 @@ func localSessionID(req any) string {
 		return st.GetSourceSessionId()
 	}
 	return ""
-}
-
-var errPeerSSHHostDenied = errors.New("SSH host targets are local-only")
-
-// isLocalSSHSession reports whether session id (live or saved) belongs to a
-// node-local SSH host ("ssh:<id>").
-func (d *Daemon) isLocalSSHSession(id string) bool {
-	id = strings.TrimSpace(id)
-	if d == nil || id == "" {
-		return false
-	}
-	if d.sessions != nil {
-		if s, ok := d.sessions.get(id); ok && isSSHNodeID(s.Info().GetNodeId()) {
-			return true
-		}
-	}
-	rec, kept := d.storeSessions().Get(id)
-	return kept && isSSHNodeID(rec.Def.NodeID)
-}
-
-// denyPeerSSHTarget rejects requests from mesh peers targeting any SSH host
-// ("ssh:<id>") or any locally-held direct-SSH session.
-func (d *Daemon) denyPeerSSHTarget(ctx context.Context, nodeID, sessionID string) error {
-	if !isFromPeer(ctx) {
-		return nil
-	}
-	nodeID = strings.TrimSpace(nodeID)
-	sessionID = strings.TrimSpace(sessionID)
-	if isSSHNodeID(nodeID) || (sessionID != "" && d.isLocalSSHSession(sessionID)) {
-		return errPeerSSHHostDenied
-	}
-	return nil
-}
-
-// denyPeerSession enforces local-only SSH isolation at the session lookup
-// layer after resolving a session's info, failing closed for mesh peers before
-// touching any bridge, PTY, transcript, or worktree.
-func (d *Daemon) denyPeerSession(ctx context.Context, targetNodeID, sessionID string, info *protocol.SessionInfo) error {
-	if !isFromPeer(ctx) {
-		return nil
-	}
-	if err := d.denyPeerSSHTarget(ctx, targetNodeID, sessionID); err != nil {
-		return err
-	}
-	if info != nil && (isSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0) {
-		return errPeerSSHHostDenied
-	}
-	return nil
 }
 
 // ownsLocalSSHSession reports whether this daemon holds a direct-SSH session id
@@ -197,7 +145,7 @@ func serveWithDirect[Req routed, Reply proto.Message](d *Daemon, ctx context.Con
 	if err != nil {
 		return err
 	}
-	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
 	var reply Reply
@@ -228,7 +176,7 @@ func serveWithDirectCtx[Req routed, Reply proto.Message](d *Daemon, ctx context.
 	if err != nil {
 		return err
 	}
-	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
 	reqCtx, stop := requestContext(ctx, stream, env)
@@ -323,7 +271,7 @@ func serve[Req routed, Reply proto.Message](d *Daemon, ctx context.Context, stre
 	if err != nil {
 		return err
 	}
-	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
 	var reply Reply
@@ -461,7 +409,7 @@ func stampTunnelReply[R proto.Message](d *Daemon, nodeID string, reply R) R {
 
 // streamFor opens a stream to a peer for the node req is addressed to.
 func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, error) {
-	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return nil, err
 	}
 	node, err := d.node(req.GetNodeId())

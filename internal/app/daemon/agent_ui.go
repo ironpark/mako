@@ -303,16 +303,6 @@ func (d *Daemon) handleListAgentBlocks(ctx context.Context, stream *transport.St
 	})
 }
 
-// hidesAgentBlock reports whether the asker of ctx is kept from the blocks
-// of the agent session: a mesh peer (isFromPeer, which serveStream marks
-// on every stream from one) may not list, watch or tap the blocks of a
-// direct-SSH session, which stay this node's own (rpc.go). Every path that
-// names an agent block to an asker, or lets one follow or act on it, asks
-// this, so that no path shows a peer more than another.
-func (d *Daemon) hidesAgentBlock(ctx context.Context, session string) bool {
-	return isFromPeer(ctx) && d.isLocalSSHSession(session)
-}
-
 // agentBlocksFor is the agents' blocks, in the order shown, that the asker
 // of ctx may see.
 func (d *Daemon) agentBlocksFor(ctx context.Context) []*protocol.AgentBlock {

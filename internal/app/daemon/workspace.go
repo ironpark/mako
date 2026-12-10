@@ -47,6 +47,9 @@ type workspaces struct {
 	state  *protocol.WorkspaceState
 	digest []byte
 	clock  *crdt.Clock
+	// isSSHSession, when set, identifies locally-held direct-SSH session IDs
+	// so they are never persisted into shared workspace CRDT state.
+	isSSHSession func(string) bool
 	// writeMu has one write at a time, of the latest, outside mu.
 	writeMu sync.Mutex
 }
@@ -77,6 +80,7 @@ func (w *workspaces) load(dir, node string) {
 	workspace.Observe(st, w.clock, now)
 	// Stamped while this node's clock was wrong, and since put right.
 	changed = workspace.Heal(st, w.clock, now) || changed
+	changed = normalizeWorkspaceState(st, w.clock, now, w.isSSHSession) || changed
 	changed = workspace.Compact(st, now) || changed
 	w.setLocked(st)
 	w.mu.Unlock()
@@ -133,6 +137,10 @@ func (w *workspaces) editChecked(delta *protocol.WorkspaceState, check func(*pro
 			}
 		}
 		healed := workspace.Heal(next, w.clock, now)
+		sanitizeWorkspaceDelta(delta, next, w.isSSHSession)
+		if workspace.Empty(delta) {
+			return healed
+		}
 		workspace.Stamp(delta, w.clock, now)
 		return workspace.Merge(next, delta, w.clock, now) || healed
 	})
@@ -150,10 +158,11 @@ func (w *workspaces) takeLegacy(doc []byte) bool {
 			return false
 		}
 		merged := workspace.Merge(next, took, w.clock, now)
+		sanitized := normalizeWorkspaceState(next, w.clock, now, w.isSSHSession)
 		if workspace.Anchored(next, w.clock.NodeID()) {
 			w.clock.Anchor()
 		}
-		return merged
+		return merged || sanitized
 	})
 }
 
@@ -170,7 +179,8 @@ func (w *workspaces) merge(ws *protocol.Workspace) bool {
 		return w.change(func(next *protocol.WorkspaceState, now int64) bool {
 			changed := workspace.Merge(next, st, w.clock, now)
 			w.clock.Anchor()
-			return changed
+			sanitized := normalizeWorkspaceState(next, w.clock, now, w.isSSHSession)
+			return changed || sanitized
 		})
 	}
 	if len(ws.GetDoc()) == 0 {
@@ -186,7 +196,8 @@ func (w *workspaces) merge(ws *protocol.Workspace) bool {
 		}
 		changed := workspace.Merge(next, took, w.clock, now)
 		w.clock.Anchor()
-		return changed
+		sanitized := normalizeWorkspaceState(next, w.clock, now, w.isSSHSession)
+		return changed || sanitized
 	})
 }
 

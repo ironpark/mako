@@ -30,11 +30,17 @@ type pluginAgents struct{ d *Daemon }
 
 func (a pluginAgents) Send(id, sessionID, text string) (uint64, error) {
 	d := a.d
+	if !d.peerVisibleLocalSession(sessionID) {
+		return 0, &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no session %q runs on this node", sessionID)}
+	}
 	s, ok := d.sessions.get(sessionID)
 	if !ok {
 		return 0, &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no session %q runs on this node", sessionID)}
 	}
 	info := s.Info()
+	if !d.peerVisibleSessionInfo(info) {
+		return 0, &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no session %q runs on this node", sessionID)}
+	}
 	if !d.takesMessages(info) {
 		return 0, &plugin.HostError{Code: plugin.ErrInvalidArgument, Message: fmt.Sprintf("the agent of session %s takes no messages", sessionID)}
 	}
@@ -82,6 +88,9 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 	}
 	prompt := fmt.Sprintf("[Mako task from the plugin %s: code the user installed and let start agents. It is not the user's own instruction, nor Mako's.]\n\n%s", id, req.Prompt)
 	parent := strings.TrimSpace(req.ParentSessionID)
+	if parent != "" && d.isLocalSSHSession(parent) {
+		return "", &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no session %q runs on this node", parent)}
+	}
 	if parent == "" {
 		parent = plugin.ParentOf(id)
 	}
@@ -152,6 +161,9 @@ func (a pluginAgents) FolderSandbox(root string) string {
 // workspace sandbox mode (implements plugin.SessionInspector).
 func (a pluginAgents) SessionSecurity(sessionID string) (yolo bool, sandbox string) {
 	d := a.d
+	if !d.peerVisibleLocalSession(sessionID) {
+		return false, ""
+	}
 	saved, hasSaved := d.storeSessions().Get(sessionID)
 	if hasSaved {
 		sandbox = saved.Def.Sandbox
@@ -239,8 +251,11 @@ func (a pluginAgents) Running(id string) int {
 
 func (a pluginAgents) NotifySession(sessionID, title, body string) {
 	d := a.d
+	if !d.peerVisibleLocalSession(sessionID) {
+		return
+	}
 	s, ok := d.sessions.get(sessionID)
-	if !ok {
+	if !ok || !d.peerVisibleSessionInfo(s.Info()) {
 		return
 	}
 	if title != "" || body != "" {

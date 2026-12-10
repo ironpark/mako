@@ -148,7 +148,7 @@ func setupWorkspace(m *model) {
 	m.setLayout(m.takeLayout(m.ws.layoutKey))
 	// What the window had is what its edits are of, but for edits it had
 	// not given; what settling it in changes below is an edit like any.
-	m.ws.base, _ = json.Marshal(m.workspaceDocNow())
+	m.ws.base = m.docNow()
 	if len(f.Base) > 0 {
 		m.ws.base = slices.Clone([]byte(f.Base))
 	}
@@ -283,26 +283,234 @@ func (m *model) setLayoutFocus(root *layoutNode, focus int) {
 	m.attachVisible()
 }
 
+// isSSHWorkspaceKey reports whether a sidebar section, project-pin, or layout
+// key references a node-local SSH host ("ssh:<id>").
+func isSSHWorkspaceKey(key string) bool {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return false
+	}
+	if config.IsSSHNodeID(key) {
+		return true
+	}
+	if _, ctx, ok := strings.Cut(key, "|"); ok {
+		if sec, ok := strings.CutPrefix(ctx, "project:"); ok {
+			key = sec
+		}
+	}
+	key = strings.TrimPrefix(key, "free:")
+	if config.IsSSHNodeID(key) {
+		return true
+	}
+	if first, second, ok := strings.Cut(key, "\x00"); ok {
+		if config.IsSSHNodeID(strings.TrimPrefix(first, "free:")) || config.IsSSHNodeID(strings.TrimPrefix(second, "free:")) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSSHTab reports whether tab id belongs to a node-local SSH host or a
+// direct-SSH session. Direct-SSH tabs stay local to this window and are never
+// written into the shared workspace CRDT.
+func (m *model) isSSHTab(id string) bool {
+	if id == "" {
+		return false
+	}
+	if config.IsSSHNodeID(m.layout.tabNodes[id]) {
+		return true
+	}
+	if s, ok := sessionIn(m.sessions.peekList(), id); ok {
+		return config.IsSSHNodeID(s.GetNodeId()) || s.GetCaps()&protocol.CapDirectSSH != 0
+	}
+	return false
+}
+
+func (m *model) isKeptTab(id string) bool {
+	return keptTab(id) && !m.isSSHTab(id)
+}
+
+func (m *model) sharedSpaceList(p spaceList) spaceList {
+	out := p
+	if len(p.Spaces) > 0 {
+		out.Spaces = make([]space, len(p.Spaces))
+		for i, sp := range p.Spaces {
+			sp.Owners = slices.Clone(sp.Owners)
+			sp.Projects = slices.DeleteFunc(slices.Clone(sp.Projects), isSSHWorkspaceKey)
+			sp.Hidden = slices.DeleteFunc(slices.Clone(sp.Hidden), isSSHWorkspaceKey)
+			out.Spaces[i] = sp
+		}
+	}
+	if len(p.Projects) > 0 {
+		out.Projects = make([]project, len(p.Projects))
+		for i, pr := range p.Projects {
+			if len(pr.Roots) > 0 {
+				pr.Roots = make([]projectRoot, len(pr.Roots))
+				for j, r := range p.Projects[i].Roots {
+					r.Locations = slices.DeleteFunc(slices.Clone(r.Locations), func(loc fileRoot) bool {
+						return config.IsSSHNodeID(loc.Node)
+					})
+					r.Declined = slices.DeleteFunc(slices.Clone(r.Declined), func(loc fileRoot) bool {
+						return config.IsSSHNodeID(loc.Node)
+					})
+					pr.Roots[j] = r
+				}
+			}
+			out.Projects[i] = pr
+		}
+	}
+	if len(p.Names) > 0 {
+		names := make(map[string]string, len(p.Names))
+		for k, v := range p.Names {
+			if m.isSSHTab(k) || isSSHWorkspaceKey(k) {
+				continue
+			}
+			names[k] = v
+		}
+		if len(names) > 0 {
+			out.Names = names
+		} else {
+			out.Names = nil
+		}
+	}
+	if len(p.Looks) > 0 {
+		looks := make(map[string]projectLook, len(p.Looks))
+		for k, v := range p.Looks {
+			if m.isSSHTab(k) || isSSHWorkspaceKey(k) {
+				continue
+			}
+			looks[k] = v
+		}
+		if len(looks) > 0 {
+			out.Looks = looks
+		} else {
+			out.Looks = nil
+		}
+	}
+	if len(p.Pinned) > 0 {
+		pinned := slices.DeleteFunc(slices.Clone(p.Pinned), m.isSSHTab)
+		if len(pinned) > 0 {
+			out.Pinned = pinned
+		} else {
+			out.Pinned = nil
+		}
+	}
+	if len(p.PinnedProjects) > 0 {
+		pinnedProjects := slices.DeleteFunc(slices.Clone(p.PinnedProjects), func(sc scopeKey) bool {
+			return isSSHWorkspaceKey(sc.Section) || isSSHWorkspaceKey(sc.Root)
+		})
+		if len(pinnedProjects) > 0 {
+			out.PinnedProjects = pinnedProjects
+		} else {
+			out.PinnedProjects = nil
+		}
+	}
+	return out
+}
+
+func (m *model) preserveLocalSSHSpaceEntries(incoming, prev spaceList) spaceList {
+	out := incoming
+	for k, v := range prev.Names {
+		if m.isSSHTab(k) || isSSHWorkspaceKey(k) {
+			if out.Names == nil {
+				out.Names = map[string]string{}
+			}
+			out.Names[k] = v
+		}
+	}
+	for k, v := range prev.Looks {
+		if m.isSSHTab(k) || isSSHWorkspaceKey(k) {
+			if out.Looks == nil {
+				out.Looks = map[string]projectLook{}
+			}
+			out.Looks[k] = v
+		}
+	}
+	for _, id := range prev.Pinned {
+		if m.isSSHTab(id) && !slices.Contains(out.Pinned, id) {
+			out.Pinned = append(out.Pinned, id)
+		}
+	}
+	for _, sc := range prev.PinnedProjects {
+		if (isSSHWorkspaceKey(sc.Section) || isSSHWorkspaceKey(sc.Root)) && !slices.Contains(out.PinnedProjects, sc) {
+			out.PinnedProjects = append(out.PinnedProjects, sc)
+		}
+	}
+	if len(prev.Projects) > 0 && len(out.Projects) > 0 {
+		prevByID := make(map[string]project, len(prev.Projects))
+		for _, pr := range prev.Projects {
+			prevByID[pr.ID] = pr
+		}
+		out.Projects = slices.Clone(out.Projects)
+		for i, pr := range out.Projects {
+			ppr, ok := prevByID[pr.ID]
+			if !ok || len(pr.Roots) == 0 || len(ppr.Roots) == 0 {
+				continue
+			}
+			prevRoots := make(map[string]projectRoot, len(ppr.Roots))
+			for _, r := range ppr.Roots {
+				if r.ID != "" {
+					prevRoots[r.ID] = r
+				}
+			}
+			pr.Roots = slices.Clone(pr.Roots)
+			for j, r := range pr.Roots {
+				prPrev, ok := prevRoots[r.ID]
+				if !ok {
+					continue
+				}
+				for _, loc := range prPrev.Locations {
+					if config.IsSSHNodeID(loc.Node) && !slices.Contains(r.Locations, loc) {
+						r.Locations = append(r.Locations, loc)
+					}
+				}
+				for _, loc := range prPrev.Declined {
+					if config.IsSSHNodeID(loc.Node) && !slices.Contains(r.Declined, loc) {
+						r.Declined = append(r.Declined, loc)
+					}
+				}
+				pr.Roots[j] = r
+			}
+			out.Projects[i] = pr
+		}
+	}
+	return out
+}
+
 // workspaceDocNow is the workspace as it stands: every space's panes, with
-// the diffs left out, which are not written down.
+// transient tabs and node-local direct-SSH state left out so they are never
+// written into the shared workspace CRDT.
 func (m *model) workspaceDocNow() workspaceDoc {
 	layouts := maps.Clone(m.ws.layouts)
 	layouts[m.ws.layoutKey] = m.layout.peekTree()
-	p := ggui.Peek(m.Spaces)
+	p := m.sharedSpaceList(ggui.Peek(m.Spaces))
 	for id, root := range layouts {
+		if isSSHWorkspaceKey(id) {
+			delete(layouts, id)
+			continue
+		}
 		if s := keySpace(id); s != allSpaceID && !slices.ContainsFunc(p.Spaces, func(sp space) bool { return sp.ID == s }) {
 			delete(layouts, id) // a deleted space's
 			continue
 		}
 		root = root.clone()
-		root.removeTabs(func(id string) bool { return !keptTab(id) })
+		root.removeTabs(func(id string) bool { return !m.isKeptTab(id) })
 		if root = root.prune(); root == nil || len(root.groups()) == 1 && len(root.groups()[0].Tabs) == 0 {
 			delete(layouts, id)
 			continue
 		}
 		layouts[id] = root
 	}
-	return workspaceDoc{spaceList: p, Layouts: layouts, TabNodes: m.keptTabNodes(layouts)}
+	tabNodes := m.keptTabNodes(layouts)
+	for tab, node := range tabNodes {
+		if config.IsSSHNodeID(node) || m.isSSHTab(tab) {
+			delete(tabNodes, tab)
+		}
+	}
+	if len(tabNodes) == 0 {
+		tabNodes = nil
+	}
+	return workspaceDoc{spaceList: p, Layouts: layouts, TabNodes: tabNodes}
 }
 
 // workspaceChanged notes that the workspace may have changed: once changes
@@ -526,7 +734,8 @@ func (m *model) showDoc(doc workspaceDoc) {
 	shownKey, shown := m.ws.layoutKey, m.layout.peekTree().clone()
 	prevFocus := m.layout.peekFocusGroup()
 	prevLayouts := m.ws.layouts
-	m.Spaces.Set(doc.spaceList)
+	prevSpaces := ggui.Peek(m.Spaces)
+	m.Spaces.Set(m.preserveLocalSSHSpaceEntries(doc.spaceList, prevSpaces))
 	m.ws.layouts = keyedLayouts(doc.Layouts)
 	maps.Copy(m.layout.tabNodes, doc.TabNodes)
 	m.migrateProjectKeys()
@@ -545,7 +754,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 			bgFocus = ggui.Peek(sw.focusGroup)
 		}
 		if m.hasOpenTransient(prev) {
-			if sameLayout(nonNilLayout(cur), keptLayout(prev)) {
+			if sameLayout(nonNilLayout(cur), m.keptLayout(prev)) {
 				m.ws.layouts[key] = prev
 				continue
 			}
@@ -595,7 +804,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 		// If the persisted (kept) layout for the current view did not change,
 		// keep the live layout intact so transient tabs, splits and focus are
 		// untouched.
-		if sameLayout(root, shown) || (m.hasOpenTransient(shown) && sameLayout(root, keptLayout(shown))) {
+		if sameLayout(root, shown) || (m.hasOpenTransient(shown) && sameLayout(root, m.keptLayout(shown))) {
 			if bgChanged {
 				m.forgetClosedTabs()
 				m.attachVisible()
@@ -631,7 +840,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 		}
 		if m.hasOpenTransient(shown) {
 			cur := m.ws.layouts[shownKey]
-			if sameLayout(nonNilLayout(cur), keptLayout(shown)) {
+			if sameLayout(nonNilLayout(cur), m.keptLayout(shown)) {
 				m.ws.layouts[shownKey] = shown
 			} else {
 				next := m.restoreTransientTabs(cur, shown, shownFocus)
@@ -739,6 +948,8 @@ func (m *model) isOpenTransient(id string) bool {
 	case isPluginTab(id):
 		_, open := m.layout.pluginTabInfo(id)
 		return open
+	case m.isSSHTab(id):
+		return true
 	}
 	return false
 }
@@ -764,14 +975,14 @@ func nonNilLayout(root *layoutNode) *layoutNode {
 	return root
 }
 
-// keptLayout returns root stripped of transient tabs and pruned, matching
-// what workspaceDocNow writes down for a layout.
-func keptLayout(root *layoutNode) *layoutNode {
+// keptLayout returns root stripped of transient and direct-SSH tabs and pruned,
+// matching what workspaceDocNow writes down for a layout.
+func (m *model) keptLayout(root *layoutNode) *layoutNode {
 	if root == nil {
 		return newLayout()
 	}
 	c := root.clone()
-	c.removeTabs(func(id string) bool { return !keptTab(id) })
+	c.removeTabs(func(id string) bool { return !m.isKeptTab(id) })
 	if c = c.prune(); c == nil {
 		return newLayout()
 	}
@@ -793,7 +1004,7 @@ func (m *model) restoreTransientTabs(dst, prev *layoutNode, prevFocus int) *layo
 		tg := out.group(pg.ID)
 		if tg == nil {
 			for _, id := range pg.Tabs {
-				if keptTab(id) {
+				if m.isKeptTab(id) {
 					if g := out.groupOf(id); g != nil {
 						tg = g
 						break

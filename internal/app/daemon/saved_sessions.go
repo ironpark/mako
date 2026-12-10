@@ -372,7 +372,8 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 }
 
 // listSessionsForCaller returns this daemon's sessions visible to the caller,
-// filtering out node-local SSH host ("ssh:*") sessions whenever fromPeer is true.
+// filtering out node-local direct-SSH sessions and masking non-peer-visible
+// local parent session references whenever fromPeer is true.
 func (d *Daemon) listSessionsForCaller(fromPeer bool) []*protocol.SessionInfo {
 	all := d.listSessions()
 	if !fromPeer {
@@ -380,9 +381,11 @@ func (d *Daemon) listSessionsForCaller(fromPeer bool) []*protocol.SessionInfo {
 	}
 	out := make([]*protocol.SessionInfo, 0, len(all))
 	for _, info := range all {
-		if !config.IsSSHNodeID(info.GetNodeId()) {
-			out = append(out, info)
+		if !d.peerVisibleSessionInfo(info) {
+			continue
 		}
+		info.ParentSessionId, info.ParentNodeId = d.maskPeerParent(info.GetParentSessionId(), info.GetParentNodeId())
+		out = append(out, info)
 	}
 	return out
 }
@@ -1058,6 +1061,9 @@ func (d *Daemon) closeSession(id string) error {
 		}
 	}
 
+	if d.agentUI != nil {
+		d.agentUI.CloseSession(id)
+	}
 	_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.DeleteSession(lease)
 	})
@@ -1173,6 +1179,9 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 		return tx.MarkStopping(lease, true)
 	}); err != nil {
 		return nil, err
+	}
+	if d.agentUI != nil {
+		d.agentUI.CloseSession(id)
 	}
 	d.sessions.remove(id)
 

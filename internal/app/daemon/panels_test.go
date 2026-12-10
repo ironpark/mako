@@ -138,9 +138,17 @@ func placeSSHBlocks(t *testing.T, d *Daemon) {
 		}
 		layouts[name] = &protocol.LayoutEntry{Doc: body}
 	}
-	if _, err := d.editWorkspace(&protocol.WorkspaceState{WindowLayouts: layouts}, nil, true); err != nil {
-		t.Fatal(err)
+	// Inject legacy polluted WindowLayouts directly into workspace state to
+	// test panels.go's defense-in-depth hiding (editWorkspace now strips
+	// agent: blocks at the persistence boundary).
+	d.workspace.mu.Lock()
+	next := proto.CloneOf(d.workspace.state)
+	if next == nil {
+		next = &protocol.WorkspaceState{}
 	}
+	next.WindowLayouts = layouts
+	d.workspace.setLocked(next)
+	d.workspace.mu.Unlock()
 }
 
 // listPanels is d's list_panels, asked by a peer or by a front-end of its

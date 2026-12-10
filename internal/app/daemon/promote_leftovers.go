@@ -45,6 +45,7 @@ func (d *Daemon) listWorktreeLeftovers(ctx context.Context, req *protocol.ListWo
 	nodeID := d.config().NodeID
 
 	entries := d.promotions.List()
+	fromPeer := isFromPeer(ctx)
 	out := &protocol.WorktreeLeftovers{
 		Leftovers: make([]*protocol.WorktreeLeftover, 0, len(entries)),
 	}
@@ -53,6 +54,9 @@ func (d *Daemon) listWorktreeLeftovers(ctx context.Context, req *protocol.ListWo
 		// active intended/made/moved promotions are still managed by the
 		// promotion flow or boot reconciliation.
 		if entry.Phase != PromoOrphaned {
+			continue
+		}
+		if fromPeer && entry.SessionID != "" && !d.peerVisibleLocalSession(entry.SessionID) {
 			continue
 		}
 		if sessionFilter != "" && entry.SessionID != sessionFilter {

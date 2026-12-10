@@ -105,8 +105,8 @@ func (d *Daemon) configurePlugins(dir string) {
 		Dir:               d.pluginsDir,
 		DataDir:           filepath.Join(dir, "plugin-data"),
 		Log:               d.log,
-		Sessions:          d.listSessions,
-		Nodes:             d.nodes,
+		Sessions:          func() []*protocol.SessionInfo { return d.listSessionsForCaller(true) },
+		Nodes:             d.nodesForPeer,
 		MeshSessions:      d.pluginMeshSessions,
 		Transcript:        d.pluginTranscript,
 		Projects:          d.pluginProjects,
@@ -152,15 +152,19 @@ func (d *Daemon) startPlugins(ctx context.Context, dir string) (done <-chan stru
 	return ch
 }
 
-// pluginMeshSessions lists sessions on this node and reachable trusted peers,
-// deduplicated by session ID with local entries taking precedence.
+// pluginMeshSessions lists peer-visible sessions on this node and reachable
+// trusted peers, deduplicated by session ID with local entries taking
+// precedence. Direct-SSH sessions are unconditionally excluded.
 func (d *Daemon) pluginMeshSessions() []*protocol.SessionInfo {
-	out := d.listSessions()
+	out := d.listSessionsForCaller(true)
 	seen := make(map[string]struct{}, len(out))
 	for _, s := range out {
 		seen[s.GetId()] = struct{}{}
 	}
 	for _, s := range d.meshSessions(d.routing()) {
+		if !d.peerVisibleSessionInfo(s) {
+			continue
+		}
 		if _, ok := seen[s.GetId()]; ok {
 			continue
 		}
@@ -257,7 +261,7 @@ func (d *Daemon) denyPeerBlockTarget(ctx context.Context, nodeID, block, scope s
 	if err := d.denyPeerSSHTarget(ctx, nodeID, ""); err != nil {
 		return err
 	}
-	if d.hidesAgentBlock(ctx, agentBlockSession(block)) {
+	if strings.HasPrefix(strings.TrimSpace(block), "agent:") && d.hidesAgentBlock(ctx, agentBlockSession(block)) {
 		return errPeerSSHHostDenied
 	}
 	trimmedScope := strings.TrimSpace(scope)
@@ -386,6 +390,9 @@ func (d *Daemon) resolvePluginScope(scopeKey string) plugin.ScopeContext {
 		sc.SpaceID, sc.SpaceName = d.spaceForProject(st, id)
 		return sc
 	case protocol.ScopeSession:
+		if !d.peerVisibleLocalSession(id) {
+			return plugin.ScopeContext{Scope: protocol.ScopeGlobal, Roots: []string{}}
+		}
 		var info *protocol.SessionInfo
 		if d.sessions != nil {
 			if s, ok := d.sessions.get(id); ok {
@@ -396,6 +403,9 @@ func (d *Daemon) resolvePluginScope(scopeKey string) plugin.ScopeContext {
 			if synth, ok := d.storeSessions().Info(id, nil); ok {
 				info = synth
 			}
+		}
+		if !d.peerVisibleSessionInfo(info) {
+			return plugin.ScopeContext{Scope: protocol.ScopeGlobal, Roots: []string{}}
 		}
 		return d.sessionScopeContext(id, info)
 	case protocol.ScopeFolder:
@@ -428,6 +438,9 @@ func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.Workspa
 	var sessionRepo string
 	if local {
 		for _, info := range d.localSessionSnapshots() {
+			if !d.peerVisibleSessionInfo(info) {
+				continue
+			}
 			if sameLocalPath(info.GetProject(), folder) ||
 				(info.GetWorktree() != nil && sameLocalPath(info.GetWorktree().GetPath(), folder)) {
 				hasCP := d.turns.hasCheckpoint(info.GetId())
@@ -469,7 +482,7 @@ func (d *Daemon) enrichFolderScope(sc *plugin.ScopeContext, st *protocol.Workspa
 	}
 
 	for _, info := range d.meshSessions(d.routing()) {
-		if info.GetNodeId() != nodeID {
+		if !d.peerVisibleSessionInfo(info) || info.GetNodeId() != nodeID {
 			continue
 		}
 		if sameRemotePath(info.GetProject(), folder) ||

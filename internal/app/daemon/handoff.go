@@ -1185,6 +1185,9 @@ func (d *Daemon) stopLiveSessionForTransition(lease *sessionstore.Lease, live *s
 	endSwitchClose := d.beginSwitchClose(sessionID, liveStartedAt)
 	d.approvals.cancelSession(sessionID)
 	d.endSessionSecrets(sessionID)
+	if d.agentUI != nil {
+		d.agentUI.CloseSession(sessionID)
+	}
 	d.sessions.remove(sessionID)
 	_ = live.Close()
 	d.waitSessionCleanup(live)

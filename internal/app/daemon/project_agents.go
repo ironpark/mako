@@ -2,8 +2,8 @@ package daemon
 
 import (
 	"context"
+	"strings"
 
-	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -37,7 +37,11 @@ func (d *Daemon) readProjectAgents(ctx context.Context, req *protocol.ReadProjec
 	}
 	parents := map[string]string{}
 	for _, saved := range d.storeSessions().AllRecords() {
-		parents[saved.ID] = saved.Def.ParentID
+		parentID := saved.Def.ParentID
+		if fromPeer {
+			parentID, _ = d.maskPeerParent(saved.Def.ParentID, saved.Def.ParentNodeID)
+		}
+		parents[saved.ID] = parentID
 	}
 	out := &protocol.ProjectAgents{Project: scope}
 	members := map[string]bool{}
@@ -49,17 +53,50 @@ func (d *Daemon) readProjectAgents(ctx context.Context, req *protocol.ReadProjec
 		members[info.GetId()] = true
 	}
 	// The project's agents on other nodes, whose inboxes are theirs.
+	knownRemote := map[string]bool{}
 	for _, info := range d.remoteAgents(scope) {
-		if fromPeer && config.IsSSHNodeID(info.GetNodeId()) {
+		if fromPeer && !d.peerVisibleSessionInfo(info) {
 			continue
 		}
-		out.Agents = append(out.Agents, &protocol.ProjectAgent{Session: withoutCommand(info), ParentSessionId: info.GetParentSessionId(), Messaging: info.GetAgentMessaging()})
+		knownRemote[info.GetId()] = true
+		parentID := info.GetParentSessionId()
+		if fromPeer && !d.peerVisibleNode(info.GetParentNodeId()) {
+			parentID = ""
+		}
+		out.Agents = append(out.Agents, &protocol.ProjectAgent{Session: withoutCommand(info), ParentSessionId: parentID, Messaging: info.GetAgentMessaging()})
 	}
 	limit := int(min(req.GetMessageLimit(), 100))
 	if limit == 0 {
 		limit = 50
 	}
-	pending, messages := d.projectAgents.messages.monitor(scope, members, limit)
+	var allow func(agentMessageRecord) bool
+	if fromPeer {
+		allow = func(rec agentMessageRecord) bool {
+			if rec.LocalOnly {
+				return false
+			}
+			msg := rec.Message
+			if d.isLocalSSHSession(msg.From) || d.isLocalSSHSession(msg.To) {
+				return false
+			}
+			if msg.Event || msg.From == windowSender {
+				return d.peerVisibleLocalSession(msg.To)
+			}
+			if !rec.Stamped {
+				for _, id := range []string{msg.From, msg.To} {
+					id = strings.TrimSpace(id)
+					if id == "" || id == windowSender {
+						continue
+					}
+					if !d.peerVisibleLocalSession(id) && !knownRemote[id] {
+						return false
+					}
+				}
+			}
+			return true
+		}
+	}
+	pending, messages := d.projectAgents.messages.monitorFiltered(scope, members, limit, allow)
 	out.Messages = messages
 	for _, agent := range out.Agents {
 		agent.PendingMessages = pending[agent.GetSession().GetId()]
