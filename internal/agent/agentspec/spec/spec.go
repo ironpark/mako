@@ -357,8 +357,12 @@ func (a Agent) ValidateProtocol() error {
 		if err != nil {
 			return err
 		}
-		if (t == ACPTransportUnix || t == ACPTransportUnixHTTP) && a.ACP != nil && strings.TrimSpace(a.ACP.Endpoint) != "" {
-			if _, err := UnixEndpointPath(a.ACP.Endpoint); err != nil {
+		if t == ACPTransportUnix || t == ACPTransportUnixHTTP {
+			var ep string
+			if a.ACP != nil {
+				ep = a.ACP.Endpoint
+			}
+			if _, err := UnixEndpointPath(ep); err != nil {
 				return err
 			}
 		}

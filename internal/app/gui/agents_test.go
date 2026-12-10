@@ -3,8 +3,11 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1100,5 +1103,417 @@ func TestSetOmpProtocolWrapperCommand(t *testing.T) {
 	}
 	if !slices.Equal(agentspec.Builtin["omp"], origBuiltin) {
 		t.Fatalf("Builtin[omp] mutated: %q", agentspec.Builtin["omp"])
+	}
+
+	// Endpoint-only omp must keep empty command on ProtocolACP and restore
+	// Builtin["omp"] when switched back to PTY or omp-rpc.
+	remote := agentDraft{
+		Agent:        "omp",
+		Protocol:     agentspec.ProtocolACP,
+		ACPTransport: agentspec.ACPTransportHTTP,
+		ACPEndpoint:  "http://127.0.0.1:8080/acp",
+	}
+	if err := remote.setOmpProtocol(agentspec.ProtocolACP); err != nil {
+		t.Fatal(err)
+	}
+	if remote.Command != "" {
+		t.Fatalf("endpoint-only omp injected command %q on ProtocolACP", remote.Command)
+	}
+	if err := remote.setOmpProtocol(agentspec.ProtocolPTY); err != nil {
+		t.Fatal(err)
+	}
+	if remote.Command != "omp" {
+		t.Fatalf("switching endpoint-only omp back to PTY: command=%q, want %q", remote.Command, "omp")
+	}
+}
+
+func TestRedactEndpointForDisplay(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		noLeaks []string
+	}{
+		{
+			in:      "http://user:secretpass@127.0.0.1:8080/acp?token=supersecret#fragsecret",
+			want:    "http://127.0.0.1:8080/acp",
+			noLeaks: []string{"user", "secretpass", "supersecret", "fragsecret"},
+		},
+		{
+			in:      "wss://apikey@agent.example.com/v1/acp?key=tok123#anchor",
+			want:    "wss://agent.example.com/v1/acp",
+			noLeaks: []string{"apikey", "tok123", "anchor"},
+		},
+		{
+			in:      "http://alice:hunter2@[::1",
+			want:    "http://[::1",
+			noLeaks: []string{"alice", "hunter2"},
+		},
+		{
+			in:      "alice:hunter2@127.0.0.1:8080/acp?token=xyz#hash",
+			want:    "127.0.0.1:8080/acp",
+			noLeaks: []string{"alice", "hunter2", "xyz", "hash"},
+		},
+		{
+			in:      "http://user:pw@host:badport/acp?api_key=abc#sec",
+			want:    "http://host:badport/acp",
+			noLeaks: []string{"user", "pw", "abc", "sec"},
+		},
+		{
+			in:   "/var/run/mako-acp.sock",
+			want: "/var/run/mako-acp.sock",
+		},
+		{
+			in:      "unix:///var/run/mako-acp.sock?x=1#y",
+			want:    "unix:///var/run/mako-acp.sock",
+			noLeaks: []string{"x=1", "#y"},
+		},
+	}
+	for _, tc := range cases {
+		got := redactEndpointForDisplay(tc.in)
+		if got != tc.want {
+			t.Errorf("redactEndpointForDisplay(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		for _, secret := range tc.noLeaks {
+			if strings.Contains(got, secret) {
+				t.Errorf("redactEndpointForDisplay(%q) = %q leaked %q", tc.in, got, secret)
+			}
+		}
+	}
+}
+
+func TestEndpointOnlyACPRoundTripSaveSandboxAndSecrets(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MAKO_HOME", home)
+	t.Setenv("PATH", "")
+
+	// 1) Custom & built-in endpoint-only ACP + http/ws dynamic port with command.
+	initCfg := &config.Config{
+		Name: "test-host",
+		Agents: map[string]agentspec.Agent{
+			"claude": {
+				Protocol: agentspec.ProtocolACP,
+				Model:    "m1",
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportHTTP,
+					Endpoint:  "http://127.0.0.1:8080/acp",
+				},
+			},
+			"remote-custom": {
+				Protocol: agentspec.ProtocolACP,
+				Sandbox:  agentspec.SandboxWorkspace, // pre-existing sandbox violation
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportUnix,
+					Endpoint:  "/tmp/remote.sock",
+				},
+				Profiles: []agentspec.Profile{
+					{Name: "p1", Sandbox: agentspec.SandboxWorkspace}, // pre-existing profile sandbox violation
+				},
+			},
+			"secret-pre": {
+				Protocol: agentspec.ProtocolACP,
+				Env:      map[string]string{"API_KEY": "keychain://mako/key"},
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportHTTP,
+					Endpoint:  "http://127.0.0.1:8081/acp",
+				},
+			},
+		},
+	}
+	raw, err := json.MarshalIndent(initCfg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newModel(initCfg, "")
+	defer m.shutdown()
+
+	// Pre-existing untouched violations on remote-custom and secret-pre must NOT
+	// block editing and saving claude's model (and claude must stay Command: nil).
+	rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	for i := range rows {
+		if !rows[i].IsProfile && rows[i].Agent == "claude" {
+			rows[i].Model = "m2"
+		}
+	}
+	m.settings.AgentDraft.Set(rows)
+	m.saveHostMerged()
+	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, T("Saved.")) {
+		t.Fatalf("expected save to succeed with pre-existing untouched violations, got note=%q", note)
+	}
+	savedClaude := m.cfg.Agents["claude"]
+	if len(savedClaude.Command) != 0 || !savedClaude.IsRemoteACP() || savedClaude.Model != "m2" {
+		t.Fatalf("saved claude lost endpoint-only invariants: %+v (ACP=%+v)", savedClaude, savedClaude.ACP)
+	}
+
+	// Clearing sandbox on remote-custom (base + profile) must save cleanly.
+	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	for i := range rows {
+		if rows[i].Agent == "remote-custom" {
+			rows[i].Sandbox = ""
+		}
+	}
+	m.settings.AgentDraft.Set(rows)
+	m.saveHostMerged()
+	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, T("Saved.")) {
+		t.Fatalf("clearing sandbox on endpoint-only custom agent failed: %q", note)
+	}
+	rc := m.cfg.Agents["remote-custom"]
+	if !rc.IsRemoteACP() || !rc.Confinable("") || !rc.Confinable("p1") {
+		t.Fatalf("remote-custom after clearing sandbox = %+v", rc)
+	}
+
+	// Newly adding sandbox on endpoint-only agent base must be hard-blocked.
+	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	for i := range rows {
+		if !rows[i].IsProfile && rows[i].Agent == "remote-custom" {
+			rows[i].Sandbox = agentspec.SandboxWorkspace
+		}
+	}
+	m.settings.AgentDraft.Set(rows)
+	m.saveHostMerged()
+	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, "sandbox") {
+		t.Fatalf("expected newly introduced base sandbox violation to be blocked, got %q", note)
+	}
+
+	// Newly adding sandbox on endpoint-only agent profile must be hard-blocked.
+	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	for i := range rows {
+		if rows[i].Agent == "remote-custom" {
+			if rows[i].IsProfile {
+				rows[i].Sandbox = agentspec.SandboxWorkspaceSSH
+			} else {
+				rows[i].Sandbox = ""
+			}
+		}
+	}
+	m.settings.AgentDraft.Set(rows)
+	m.saveHostMerged()
+	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, "sandbox") {
+		t.Fatalf("expected newly introduced profile sandbox violation to be blocked, got %q", note)
+	}
+
+	// Newly adding a secret: env ref on endpoint-only agent (base or profile) must be hard-blocked.
+	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	for i := range rows {
+		if rows[i].Agent == "remote-custom" {
+			rows[i].Sandbox = ""
+			if !rows[i].IsProfile {
+				rows[i].Env = "TOKEN=op://vault/item/token"
+			}
+		}
+	}
+	m.settings.AgentDraft.Set(rows)
+	m.saveHostMerged()
+	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, "secret references") {
+		t.Fatalf("expected newly introduced base secret ref on endpoint-only agent to be blocked, got %q", note)
+	}
+
+	// Profile-level secret ref on endpoint-only agent must also be hard-blocked.
+	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	for i := range rows {
+		if rows[i].Agent == "remote-custom" {
+			if rows[i].IsProfile {
+				rows[i].Env = "PROF_TOK=keychain://mako/prof-tok"
+			} else {
+				rows[i].Env = ""
+			}
+		}
+	}
+	m.settings.AgentDraft.Set(rows)
+	m.saveHostMerged()
+	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, "secret references") {
+		t.Fatalf("expected newly introduced profile secret ref on endpoint-only agent to be blocked, got %q", note)
+	}
+
+	// Adding a custom HTTP/WS ACP agent with Command and empty Endpoint (dynamic
+	// port discovery) must be ALLOWED; Unix with empty Endpoint must be REJECTED.
+	if _, err := applyAgents([]agentDraft{
+		{Agent: "dyn-http", Command: "my-acp --http", Protocol: agentspec.ProtocolACP, ACPTransport: agentspec.ACPTransportHTTP},
+		{Agent: "dyn-ws", Command: "my-acp --ws", Protocol: agentspec.ProtocolACP, ACPTransport: agentspec.ACPTransportWS},
+	}); err != nil {
+		t.Fatalf("expected http/ws + command + empty endpoint to be valid, got %v", err)
+	}
+	if _, err := applyAgents([]agentDraft{
+		{Agent: "bad-unix", Command: "my-acp", Protocol: agentspec.ProtocolACP, ACPTransport: agentspec.ACPTransportUnix},
+	}); err == nil {
+		t.Fatal("expected unix + empty endpoint to be rejected")
+	}
+	if _, err := applyAgents([]agentDraft{
+		{Agent: "bad-http-nocmd", Protocol: agentspec.ProtocolACP, ACPTransport: agentspec.ACPTransportHTTP},
+	}); err == nil {
+		t.Fatal("expected http + empty command + empty endpoint to be rejected")
+	}
+}
+
+func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	t.Setenv("PATH", "")
+
+	cfg := &config.Config{
+		Name: "host",
+		Agents: map[string]agentspec.Agent{
+			"claude": {
+				Protocol: agentspec.ProtocolACP,
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportHTTP,
+					Endpoint:  "http://user:topsecret@127.0.0.1:8080/acp?token=leakedtok#leakedfrag",
+				},
+			},
+			"remote": {
+				Protocol: agentspec.ProtocolACP,
+				Sandbox:  agentspec.SandboxWorkspace,
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportWS,
+					Endpoint:  "wss://agent.example.com/acp",
+				},
+				Profiles: []agentspec.Profile{{Name: "boxed", Sandbox: agentspec.SandboxWorkspace}},
+			},
+		},
+	}
+	m := newModel(cfg, "")
+	defer m.shutdown()
+
+	// Both endpoint-only agents must be treated as installed/ready even with PATH="".
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+		if !r.IsProfile && (r.Agent == "claude" || r.Agent == "remote") {
+			if !draftInstalled(r) || !agentReady(r) {
+				t.Fatalf("%s: draftInstalled=%v agentReady=%v, want true", r.Agent, draftInstalled(r), agentReady(r))
+			}
+		}
+	}
+
+	// Render full Settings > Agents wide view and verify Ready card, summary,
+	// banner locality, sandbox warnings, and zero credential leaks.
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(agentSettings(m)))
+	}, ggui.Sz(1200, 2200))
+	defer p.Close()
+	p.Frame()
+
+	tree := p.Semantics().String()
+	// Verify claude and remote appear BEFORE "Not installed" with Offer checked.
+	notInstalledIdx := strings.Index(tree, `text "Not installed"`)
+	claudeIdx := strings.Index(tree, `button "claude settings"`)
+	remoteIdx := strings.Index(tree, `button "remote settings"`)
+	if notInstalledIdx < 0 || claudeIdx < 0 || remoteIdx < 0 || claudeIdx > notInstalledIdx || remoteIdx > notInstalledIdx {
+		t.Fatalf("endpoint-only agents must appear in Ready card before Not installed:\n%s", tree)
+	}
+	if !strings.Contains(tree, `switch "Offer claude" checked`) || !strings.Contains(tree, `switch "Offer remote" checked`) {
+		t.Fatalf("endpoint-only agents should default Offer switch to checked:\n%s", tree)
+	}
+
+	// Click claude to display its detail view and verify endpoint status banner
+	// and zero credential leaks.
+	claudeBtn, ok := p.Semantics().Find(ggui.RoleButton, Tf("%s settings", "claude"))
+	if !ok {
+		t.Fatalf("missing claude settings button:\n%s", tree)
+	}
+	p.Click(claudeBtn.Rect.Origin.Add(ggui.Pt(20, claudeBtn.Rect.Size.H/2)))
+	p.Frame()
+
+	tree = p.Semantics().String()
+	for _, line := range strings.Split(tree, "\n") {
+		if strings.Contains(line, `textfield "claude acp endpoint"`) {
+			continue // editable input holds raw value; display text must never leak credentials/query/fragment
+		}
+		for _, secret := range []string{"topsecret", "leakedtok", "leakedfrag"} {
+			if strings.Contains(line, secret) {
+				t.Fatalf("UI display semantics line leaked %q: %s", secret, line)
+			}
+		}
+	}
+	if !strings.Contains(tree, "ACP · HTTP · http://127.0.0.1:8080/acp") {
+		t.Fatalf("missing redacted endpoint summary/banner for claude:\n%s", tree)
+	}
+	if !strings.Contains(tree, T("Local endpoint")) {
+		t.Fatalf("missing Local endpoint badge for loopback claude:\n%s", tree)
+	}
+	if !strings.Contains(tree, T("Reached via endpoint (no local binary required)")) {
+		t.Fatalf("missing endpoint status banner text:\n%s", tree)
+	}
+
+	// Switch to built-in PTY codex and verify Protocol selector is accessible,
+	// switching to ACP -> HTTP exposes endpoint + clear command, and switching
+	// back to PTY restores Builtin["codex"].
+	var codexRow agentDraft
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+		if !r.IsProfile && r.Agent == "codex" {
+			codexRow = r
+		}
+	}
+	pCodex := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Scroll(agentEditor(m, codexRow, nil))
+	}, ggui.Sz(700, 1800))
+	defer pCodex.Close()
+	pCodex.Frame()
+
+	protoSel, ok := pCodex.Semantics().Find(ggui.RoleSelect, Tf("%s protocol", "codex"))
+	if !ok {
+		t.Fatalf("built-in codex missing protocol selector:\n%s", pCodex.Semantics().String())
+	}
+	pCodex.PerformAction(protoSel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: T("ACP (Agent Client Protocol)")})
+	pCodex.Frame()
+
+	trSel, ok := pCodex.Semantics().Find(ggui.RoleSelect, Tf("%s acp transport", "codex"))
+	if !ok {
+		t.Fatalf("built-in codex missing acp transport selector:\n%s", pCodex.Semantics().String())
+	}
+	pCodex.PerformAction(trSel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: "HTTP"})
+	pCodex.Frame()
+
+	if _, ok := pCodex.Find(Tf("%s acp endpoint", "codex")); !ok {
+		t.Fatalf("built-in codex missing acp endpoint input:\n%s", pCodex.Semantics().String())
+	}
+	clearBtn, ok := pCodex.Find(Tf("%s clear command", "codex"))
+	if !ok {
+		t.Fatalf("built-in codex missing clear command button:\n%s", pCodex.Semantics().String())
+	}
+	pCodex.Click(clearBtn.Center())
+	pCodex.Frame()
+
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+		if !r.IsProfile && r.Agent == "codex" && r.Command != "" {
+			t.Fatalf("expected codex command cleared, got %q", r.Command)
+		}
+	}
+
+	// Switch back to PTY -> Builtin["codex"] restored automatically.
+	protoSel, _ = pCodex.Semantics().Find(ggui.RoleSelect, Tf("%s protocol", "codex"))
+	pCodex.PerformAction(protoSel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: T("Terminal (PTY)")})
+	pCodex.Frame()
+
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+		if !r.IsProfile && r.Agent == "codex" && r.Command != "codex" {
+			t.Fatalf("expected codex command restored to %q on PTY switch, got %q", "codex", r.Command)
+		}
+	}
+
+	// Verify Remote endpoint badge and base + profile sandbox warning banner on "remote".
+	var remoteRow, remoteProf agentDraft
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+		if r.Agent == "remote" {
+			if r.IsProfile {
+				remoteProf = r
+			} else {
+				remoteRow = r
+			}
+		}
+	}
+	pRemote := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Scroll(agentEditor(m, remoteRow, []agentDraft{remoteProf}))
+	}, ggui.Sz(700, 2200))
+	defer pRemote.Close()
+	pRemote.Frame()
+
+	remoteTree := pRemote.Semantics().String()
+	if !strings.Contains(remoteTree, T("Remote endpoint")) {
+		t.Fatalf("missing Remote endpoint badge:\n%s", remoteTree)
+	}
+	warnText := T("A sandbox cannot confine an endpoint-only ACP agent because Mako does not start a local process for it. Choose Off or add a local command.")
+	if strings.Count(remoteTree, warnText) < 2 {
+		t.Fatalf("expected sandbox warning on BOTH base agent and profile, found %d occurrences:\n%s", strings.Count(remoteTree, warnText), remoteTree)
 	}
 }

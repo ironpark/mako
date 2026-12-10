@@ -373,3 +373,386 @@ func TestMergeContextServersPreservesAllowExtensionExec(t *testing.T) {
 		t.Fatalf("Document round-trip dropped AllowExtensionExec: %s", string(raw))
 	}
 }
+
+func TestMergeAgentsEndpointOnlyBuiltinPreservesNilCommandAndACP(t *testing.T) {
+	for _, name := range []string{"claude", "omp"} {
+		t.Run(name, func(t *testing.T) {
+			ep := "http://127.0.0.1:8080/acp"
+			base := map[string]agentspec.Agent{
+				name: {
+					Protocol: agentspec.ProtocolACP,
+					Model:    "m1",
+					ACP: &agentspec.ACPSettings{
+						Transport: agentspec.ACPTransportHTTP,
+						Endpoint:  ep,
+						AllowFS:   true,
+					},
+				},
+			}
+			ours := map[string]agentspec.Agent{
+				name: {
+					Protocol: agentspec.ProtocolACP,
+					Model:    "m2",
+					ACP: &agentspec.ACPSettings{
+						Transport: agentspec.ACPTransportHTTP,
+						Endpoint:  ep,
+						AllowFS:   true,
+					},
+					Profiles: []agentspec.Profile{{Name: "fast", Model: "m3"}},
+				},
+			}
+			theirs := map[string]agentspec.Agent{
+				name: {
+					Protocol: agentspec.ProtocolACP,
+					Model:    "m1",
+					Effort:   "high",
+					ACP: &agentspec.ACPSettings{
+						Transport:     agentspec.ACPTransportHTTP,
+						Endpoint:      ep,
+						AllowFS:       true,
+						AllowTerminal: true,
+					},
+				},
+			}
+
+			var rep MergeReport
+			res, err := MergeAgents(base, ours, theirs, AgentsMergeOptions{}, &rep)
+			if err != nil {
+				t.Fatalf("MergeAgents: %v", err)
+			}
+			got, ok := res.Agents[name]
+			if !ok {
+				t.Fatalf("expected %s in merged agents", name)
+			}
+			if len(got.Command) != 0 {
+				t.Fatalf("%s injected command %v for endpoint-only ACP", name, got.Command)
+			}
+			if !got.IsRemoteACP() || got.ACP == nil || got.ACP.Transport != agentspec.ACPTransportHTTP || got.ACP.Endpoint != ep {
+				t.Fatalf("%s lost ACP endpoint: %+v (ACP=%+v)", name, got, got.ACP)
+			}
+			if !got.ACP.AllowFS || !got.ACP.AllowTerminal || got.Model != "m2" || got.Effort != "high" {
+				t.Fatalf("%s merge lost fields: %+v (ACP=%+v)", name, got, got.ACP)
+			}
+			if len(got.Profiles) != 1 || got.Profiles[0].Name != "fast" {
+				t.Fatalf("%s profiles = %+v", name, got.Profiles)
+			}
+		})
+	}
+}
+
+func TestMergeAgentsAtomicLaunchModeCasesAF(t *testing.T) {
+	ep1 := "http://127.0.0.1:8080/acp"
+	ep2 := "http://127.0.0.1:9090/acp"
+	sock := "/tmp/mako-acp.sock"
+
+	t.Run("CaseA_BaseEndpointOnly_OursPTY_TheirsEndpointEdit", func(t *testing.T) {
+		base := map[string]agentspec.Agent{
+			"claude": {
+				Protocol: agentspec.ProtocolACP,
+				ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: ep1},
+			},
+		}
+		ours := map[string]agentspec.Agent{
+			"claude": {
+				Protocol: agentspec.ProtocolPTY,
+				// Empty command for built-in should restore Builtin["claude"].
+			},
+		}
+		theirs := map[string]agentspec.Agent{
+			"claude": {
+				Protocol: agentspec.ProtocolACP,
+				ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: ep2, AllowFS: true},
+			},
+		}
+		var rep MergeReport
+		res, err := MergeAgents(base, ours, theirs, AgentsMergeOptions{}, &rep)
+		if err != nil {
+			t.Fatalf("MergeAgents: %v", err)
+		}
+		got := res.Agents["claude"]
+		if got.IsACP() || got.ACP != nil {
+			t.Fatalf("expected PTY mode with nil ACP, got %+v", got)
+		}
+		if !slices.Equal(got.Command, agentspec.Builtin["claude"]) {
+			t.Fatalf("expected restored Builtin[claude], got %v", got.Command)
+		}
+		if !slices.Contains(rep.Overrode, "agents.claude.acp.endpoint") || !slices.Contains(rep.Overrode, "agents.claude.acp.allow_fs") {
+			t.Fatalf("expected Overrode for theirs acp edits, got %+v", rep)
+		}
+	})
+
+	t.Run("CaseB_BaseStdioACPWithSandbox_OursSandboxEdit_TheirsEndpointOnly", func(t *testing.T) {
+		base := map[string]agentspec.Agent{
+			"copilot": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"copilot", "--acp"},
+				Sandbox:  agentspec.SandboxWorkspace,
+				Profiles: []agentspec.Profile{
+					{Name: "work", Sandbox: agentspec.SandboxWorkspace},
+				},
+			},
+		}
+		ours := map[string]agentspec.Agent{
+			"copilot": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"copilot", "--acp"},
+				Sandbox:  agentspec.SandboxWorkspaceSSH,
+				Model:    "ours-model",
+				Profiles: []agentspec.Profile{
+					{Name: "work", Sandbox: agentspec.SandboxWorkspaceSSH, Model: "prof-model"},
+				},
+			},
+		}
+		theirs := map[string]agentspec.Agent{
+			"copilot": {
+				Protocol: agentspec.ProtocolACP,
+				ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: ep1},
+				Profiles: []agentspec.Profile{
+					{Name: "work"},
+				},
+			},
+		}
+		var rep MergeReport
+		res, err := MergeAgents(base, ours, theirs, AgentsMergeOptions{}, &rep)
+		if err != nil {
+			t.Fatalf("MergeAgents: %v", err)
+		}
+		got := res.Agents["copilot"]
+		if !got.IsRemoteACP() || len(got.Command) != 0 || got.Sandbox != "" {
+			t.Fatalf("expected endpoint-only with cleared command/sandbox, got %+v", got)
+		}
+		if !got.Confinable("") || !got.Confinable("work") {
+			t.Fatalf("merged agent not confinable: %+v", got)
+		}
+		if got.Model != "ours-model" || got.Profiles[0].Model != "prof-model" || got.Profiles[0].Sandbox != "" {
+			t.Fatalf("merged non-sandbox fields/profiles = %+v", got)
+		}
+		if !slices.Contains(rep.Kept, "agents.copilot.sandbox") || !slices.Contains(rep.Kept, "agents.copilot.profiles.work.sandbox") {
+			t.Fatalf("expected rep.Kept for base & profile sandbox, got %+v", rep)
+		}
+		if len(rep.Overrode) != 0 {
+			t.Fatalf("unexpected rep.Overrode = %+v", rep.Overrode)
+		}
+	})
+
+	t.Run("CaseC_BasePTY_OursCommandEdit_TheirsEndpointOnly_NoHybrid", func(t *testing.T) {
+		base := map[string]agentspec.Agent{
+			"claude": {Command: []string{"claude"}},
+		}
+		ours := map[string]agentspec.Agent{
+			"claude": {Command: []string{"/opt/claude"}, Model: "opus"},
+		}
+		theirs := map[string]agentspec.Agent{
+			"claude": {
+				Protocol: agentspec.ProtocolACP,
+				ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: ep1},
+			},
+		}
+		var rep MergeReport
+		res, err := MergeAgents(base, ours, theirs, AgentsMergeOptions{}, &rep)
+		if err != nil {
+			t.Fatalf("MergeAgents: %v", err)
+		}
+		got := res.Agents["claude"]
+		if !got.IsRemoteACP() || len(got.Command) != 0 || got.Sandbox != "" {
+			t.Fatalf("synthesized hybrid or lost endpoint-only: %+v", got)
+		}
+		if got.Model != "opus" || got.ACP.Endpoint != ep1 {
+			t.Fatalf("got = %+v (ACP=%+v)", got, got.ACP)
+		}
+		if !slices.Contains(rep.Kept, "agents.claude.command") {
+			t.Fatalf("expected rep.Kept for agents.claude.command, got %+v", rep)
+		}
+	})
+
+	t.Run("CaseD_OursEndpointOnly_TheirsCommandAndSandboxEdit", func(t *testing.T) {
+		base := map[string]agentspec.Agent{
+			"custom": {
+				Command: []string{"my-cli"},
+				Profiles: []agentspec.Profile{
+					{Name: "p1"},
+				},
+			},
+		}
+		ours := map[string]agentspec.Agent{
+			"custom": {
+				Protocol: agentspec.ProtocolACP,
+				ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportUnix, Endpoint: sock},
+				Profiles: []agentspec.Profile{
+					{Name: "p1"},
+				},
+			},
+		}
+		theirs := map[string]agentspec.Agent{
+			"custom": {
+				Command: []string{"/usr/local/bin/my-cli"},
+				Sandbox: agentspec.SandboxWorkspace,
+				Effort:  "high",
+				Profiles: []agentspec.Profile{
+					{Name: "p1", Sandbox: agentspec.SandboxWorkspace},
+				},
+			},
+		}
+		var rep MergeReport
+		res, err := MergeAgents(base, ours, theirs, AgentsMergeOptions{}, &rep)
+		if err != nil {
+			t.Fatalf("MergeAgents: %v", err)
+		}
+		got := res.Agents["custom"]
+		if !got.IsRemoteACP() || len(got.Command) != 0 || got.Sandbox != "" || !got.Confinable("p1") {
+			t.Fatalf("Case D violated endpoint-only invariants: %+v", got)
+		}
+		if got.ACP.Transport != agentspec.ACPTransportUnix || got.ACP.Endpoint != sock || got.Effort != "high" {
+			t.Fatalf("Case D merged = %+v (ACP=%+v)", got, got.ACP)
+		}
+		for _, want := range []string{"agents.custom.command", "agents.custom.sandbox", "agents.custom.profiles.p1.sandbox"} {
+			if !slices.Contains(rep.Overrode, want) {
+				t.Fatalf("expected %q in rep.Overrode, got %+v", want, rep)
+			}
+		}
+	})
+
+	t.Run("CaseE_BothEndpointOnly_AtomicTransportEndpointAnd6Fields", func(t *testing.T) {
+		base := map[string]agentspec.Agent{
+			"remote": {
+				Protocol: agentspec.ProtocolACP,
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportHTTP,
+					Endpoint:  ep1,
+					Version:   agentspec.ACPVersion1,
+				},
+			},
+		}
+		// Ours edits endpoint (still HTTP) + auth_method; theirs switches to Unix socket + allow_fs.
+		ours := map[string]agentspec.Agent{
+			"remote": {
+				Protocol: agentspec.ProtocolACP,
+				ACP: &agentspec.ACPSettings{
+					Transport:  agentspec.ACPTransportHTTP,
+					Endpoint:   ep2,
+					Version:    agentspec.ACPVersion1,
+					AuthMethod: "bearer",
+				},
+			},
+		}
+		theirs := map[string]agentspec.Agent{
+			"remote": {
+				Protocol: agentspec.ProtocolACP,
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportUnix,
+					Endpoint:  sock,
+					Version:   agentspec.ACPVersion2,
+					AllowFS:   true,
+				},
+			},
+		}
+		var rep MergeReport
+		res, err := MergeAgents(base, ours, theirs, AgentsMergeOptions{}, &rep)
+		if err != nil {
+			t.Fatalf("MergeAgents: %v", err)
+		}
+		got := res.Agents["remote"]
+		if err := got.ValidateProtocol(); err != nil {
+			t.Fatalf("merged endpoint-only agent failed ValidateProtocol: %v (%+v)", err, got.ACP)
+		}
+		// Transport + Endpoint merged atomically (ours wins HTTP + ep2, never unix + ep2!).
+		if got.ACP.Transport != agentspec.ACPTransportHTTP || got.ACP.Endpoint != ep2 {
+			t.Fatalf("atomic transport/endpoint mismatch: %+v", got.ACP)
+		}
+		if got.ACP.Version != agentspec.ACPVersion2 || !got.ACP.AllowFS || got.ACP.AuthMethod != "bearer" {
+			t.Fatalf("other ACP fields did not 3-way merge: %+v", got.ACP)
+		}
+		if !slices.Contains(rep.Overrode, "agents.remote.acp.transport") || !slices.Contains(rep.Overrode, "agents.remote.acp.endpoint") {
+			t.Fatalf("expected Overrode for transport/endpoint, got %+v", rep)
+		}
+	})
+
+	t.Run("CaseF_NeitherEndpointOnly_PreservesAll6ACPFieldsAndNormalizesZeroToNil", func(t *testing.T) {
+		base := map[string]agentspec.Agent{
+			"hybrid": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"my-acp"},
+				ACP: &agentspec.ACPSettings{
+					Transport: "websocket",
+					Endpoint:  "ws://127.0.0.1:7000/acp",
+				},
+			},
+			"plain-acp": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"plain-acp"},
+				ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersionAuto, Transport: agentspec.ACPTransportStdio},
+			},
+		}
+		ours := map[string]agentspec.Agent{
+			"hybrid": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"my-acp"},
+				ACP: &agentspec.ACPSettings{
+					Transport: "ws",
+					Endpoint:  "ws://127.0.0.1:7000/acp",
+					AllowFS:   true,
+				},
+			},
+			"plain-acp": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"plain-acp"},
+				Model:    "m1",
+			},
+		}
+		theirs := map[string]agentspec.Agent{
+			"hybrid": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"my-acp", "--serve"},
+				ACP: &agentspec.ACPSettings{
+					Transport:  "ws",
+					Endpoint:   "ws://127.0.0.1:7000/acp",
+					AuthMethod: "oauth",
+				},
+			},
+			"plain-acp": {
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{"plain-acp"},
+			},
+		}
+		var rep MergeReport
+		res, err := MergeAgents(base, ours, theirs, AgentsMergeOptions{}, &rep)
+		if err != nil {
+			t.Fatalf("MergeAgents: %v", err)
+		}
+		h := res.Agents["hybrid"]
+		if !slices.Equal(h.Command, []string{"my-acp", "--serve"}) || h.ACP == nil ||
+			h.ACP.Transport != agentspec.ACPTransportWS || h.ACP.Endpoint != "ws://127.0.0.1:7000/acp" ||
+			!h.ACP.AllowFS || h.ACP.AuthMethod != "oauth" {
+			t.Fatalf("hybrid Case F merge = %+v (ACP=%+v)", h, h.ACP)
+		}
+		p := res.Agents["plain-acp"]
+		if p.ACP != nil {
+			t.Fatalf("expected all-zero ACPSettings normalized to nil, got %+v", p.ACP)
+		}
+	})
+}
+
+func TestSameAgentOwnFieldsDetectsACPTransportAndEndpoint(t *testing.T) {
+	a := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		ACP:      &agentspec.ACPSettings{Transport: "websocket", Endpoint: " ws://127.0.0.1:8080/acp "},
+	}
+	b := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportWS, Endpoint: "ws://127.0.0.1:8080/acp"},
+	}
+	c := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:8080/acp"},
+	}
+	if !SameAgentOwnFields("claude", a, b) {
+		t.Fatal("expected normalized websocket/ws and trimmed endpoint to compare equal")
+	}
+	if SameAgentOwnFields("claude", a, c) {
+		t.Fatal("expected different transport/endpoint to compare unequal")
+	}
+	// Built-in endpoint-only must not match default built-in PTY.
+	if isDefaultBuiltinAgent("claude", b) {
+		t.Fatal("endpoint-only ACP built-in must not be treated as default built-in")
+	}
+}
