@@ -21,16 +21,24 @@ const worktreeDirtyChecks = 4
 // root, the main one first, at most MaxWorktreeList of them, each live
 // non-bare one marked dirty when it has uncommitted or untracked changes.
 func ListWorktrees(ctx context.Context, root string) ([]*protocol.GitWorktreeListEntry, error) {
-	out, err := gitOut(ctx, root, nil, "--no-optional-locks", "worktree", "list", "--porcelain", "-z")
+	entries, legacy, err := worktreeListing(ctx, root, MaxWorktreeList)
 	if err != nil {
 		return nil, err
 	}
-	entries := ParseWorktreeList(out, MaxWorktreeList)
 	var live []*protocol.GitWorktreeListEntry
+	kept := entries[:0]
 	for _, e := range entries {
-		if !e.GetBare() && !e.GetPrunable() && filepath.IsAbs(e.GetPath()) {
-			live = append(live, e)
+		if e.GetBare() || e.GetPrunable() || !filepath.IsAbs(e.GetPath()) {
+			kept = append(kept, e)
+			continue
 		}
+		// git's line form cannot tell a path holding a newline from more
+		// records: what it lists is checked to be this repository's.
+		if legacy && !isWorktreeOf(ctx, e.GetPath(), root) {
+			continue
+		}
+		kept = append(kept, e)
+		live = append(live, e)
 	}
 	sem := make(chan struct{}, worktreeDirtyChecks)
 	var wg sync.WaitGroup
@@ -46,7 +54,42 @@ func ListWorktrees(ctx context.Context, root string) ([]*protocol.GitWorktreeLis
 		})
 	}
 	wg.Wait()
-	return entries, ctx.Err()
+	return kept, ctx.Err()
+}
+
+// worktreeListing reads git's list of the worktrees of the repository at
+// root: NUL-separated (ParseWorktreeList) where git has it, 2.36 and on;
+// else its line form (parseWorktreeLines), with legacy set, whose entries a
+// caller about to act in one checks with isWorktreeOf.
+func worktreeListing(ctx context.Context, root string, limit int) (list []*protocol.GitWorktreeListEntry, legacy bool, err error) {
+	if out, err := gitOut(ctx, root, nil, "--no-optional-locks", "worktree", "list", "--porcelain", "-z"); err == nil {
+		return ParseWorktreeList(out, limit), false, nil
+	} else if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	out, err := gitOut(ctx, root, nil, "--no-optional-locks", "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, false, err
+	}
+	return parseWorktreeLines(string(out), limit), true, nil
+}
+
+// isWorktreeOf reports whether path is the top of a work tree of the
+// repository root is in, as git itself resolves both.
+func isWorktreeOf(ctx context.Context, path, root string) bool {
+	common := func(dir string) string {
+		out, err := gitOut(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	top, err := gitOut(ctx, path, nil, "rev-parse", "--show-toplevel")
+	if err != nil || !samePath(strings.TrimSpace(string(top)), path) {
+		return false
+	}
+	ours, theirs := common(root), common(path)
+	return ours != "" && theirs != "" && samePath(ours, theirs)
 }
 
 // worktreeDirtyTTL is how long a worktree's dirty state is kept, so that the
@@ -86,6 +129,14 @@ func worktreeDirty(ctx context.Context, path string) bool {
 	dirtyStates.m[path] = dirtyState{dirty: dirty, at: now}
 	dirtyStates.Unlock()
 	return dirty
+}
+
+// forgetWorktreeDirty drops the dirty states kept, as an operation may have
+// just changed one.
+func forgetWorktreeDirty() {
+	dirtyStates.Lock()
+	dirtyStates.m = nil
+	dirtyStates.Unlock()
 }
 
 // ParseWorktreeList reads `git worktree list --porcelain -z`: each attribute
@@ -140,12 +191,15 @@ func ParseWorktreeList(out []byte, limit int) []*protocol.GitWorktreeListEntry {
 	return list
 }
 
-// registeredWorktrees lists every worktree git has registered for the
-// repository at root, unbounded, for the checks that must see all of them.
-func registeredWorktrees(ctx context.Context, root string) ([]*protocol.GitWorktreeListEntry, error) {
-	out, err := gitOut(ctx, root, nil, "worktree", "list", "--porcelain", "-z")
-	if err != nil {
-		return nil, err
+// parseWorktreeLines reads `git worktree list --porcelain` without -z, as a
+// git before 2.36 writes it: one attribute a line, a blank line ending a
+// record. A path holding a newline reads as more than it is, so what it
+// lists is only trusted once checked (isWorktreeOf).
+func parseWorktreeLines(out string, limit int) []*protocol.GitWorktreeListEntry {
+	var z strings.Builder
+	for line := range strings.SplitSeq(out, "\n") {
+		z.WriteString(strings.TrimSuffix(line, "\r"))
+		z.WriteByte(0)
 	}
-	return ParseWorktreeList(out, 0), nil
+	return ParseWorktreeList([]byte(z.String()), limit)
 }

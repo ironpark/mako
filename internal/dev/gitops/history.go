@@ -528,6 +528,7 @@ func blob(ctx context.Context, root, rev, p string) string {
 // Run runs a git operation on the work tree at root and returns what git
 // printed.
 func Run(ctx context.Context, r *protocol.GitRun) (string, error) {
+	defer forgetWorktreeDirty()
 	switch r.GetOp() {
 	case protocol.GitOpCommit:
 		return commit(ctx, r)
@@ -670,12 +671,13 @@ func push(ctx context.Context, root string, force bool) (string, error) {
 // not a branch of a configured remote, and the repository's default branch
 // (main, master, or the remote's HEAD) are refused.
 func forcePush(ctx context.Context, root string) (string, error) {
-	curOut, err := gitOut(ctx, root, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
-	cur := strings.TrimSpace(string(curOut))
-	if err != nil || cur == "" {
+	// The full name: --short gives heads/<b> for a branch a tag shares.
+	curOut, err := gitOut(ctx, root, nil, "symbolic-ref", "--quiet", "HEAD")
+	cur, ok := strings.CutPrefix(strings.TrimSpace(string(curOut)), "refs/heads/")
+	if err != nil || !ok || cur == "" {
 		return "", errors.New("cannot force-push from a detached HEAD")
 	}
-	remote, dst, err := pushDestination(ctx, root, cur)
+	remote, dst, tracking, err := pushDestination(ctx, root, cur)
 	if err != nil {
 		return "", err
 	}
@@ -684,8 +686,10 @@ func forcePush(ctx context.Context, root string) (string, error) {
 			return "", fmt.Errorf("refusing to force-push default branch %q", b)
 		}
 	}
+	// What the remote-tracking ref says the remote has; none, when the
+	// branch was never seen there, leases on its not being there.
 	lease := ""
-	if sha, err := gitOut(ctx, root, nil, "rev-parse", "--verify", "--quiet", "refs/remotes/"+remote+"/"+dst+"^{commit}"); err == nil {
+	if sha, err := gitOut(ctx, root, nil, "rev-parse", "--verify", "--quiet", tracking+"^{commit}"); err == nil {
 		lease = strings.TrimSpace(string(sha))
 	}
 	args := []string{"push", "--force-with-lease=refs/heads/" + dst + ":" + lease}
@@ -698,35 +702,45 @@ func forcePush(ctx context.Context, root string) (string, error) {
 // pushDestination is the remote and the branch on it that a push of branch
 // cur goes to, as git resolves them (branch.<cur>.pushRemote,
 // remote.pushDefault, branch.<cur>.remote, push.default), else the one remote
-// of the repository and a branch of cur's name. The remote must be one the
-// repository configures, not "." or a URL.
-func pushDestination(ctx context.Context, root, cur string) (remote, branch string, err error) {
-	out, _ := gitOut(ctx, root, nil, "for-each-ref", "--format=%(push:remotename)%00%(push:remoteref)", "refs/heads/"+cur)
-	remote, ref, _ := strings.Cut(strings.TrimSpace(string(out)), "\x00")
+// of the repository and a branch of cur's name; and the remote-tracking ref
+// that follows that branch, by the remote's fetch refspec where git knows
+// it. The remote must be one the repository configures, not "." or a URL.
+func pushDestination(ctx context.Context, root, cur string) (remote, branch, tracking string, err error) {
+	out, _ := gitOut(ctx, root, nil, "for-each-ref", "--format=%(refname)%00%(push:remotename)%00%(push:remoteref)%00%(push)", "refs/heads/"+cur)
+	var ref string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		// The pattern matches cur's namesakes below it too: cur/x.
+		if f := strings.Split(line, "\x00"); len(f) == 4 && f[0] == "refs/heads/"+cur {
+			remote, ref, tracking = f[1], f[2], f[3]
+		}
+	}
 	if remote == "" {
 		if remote, err = resolvePushRemote(ctx, root); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 	}
 	names, err := gitOut(ctx, root, nil, "remote")
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if !slices.Contains(strings.Fields(string(names)), remote) {
-		return "", "", fmt.Errorf("%q pushes to %q, not a configured remote: force-push it from a terminal", cur, remote)
+		return "", "", "", fmt.Errorf("%q pushes to %q, not a configured remote: force-push it from a terminal", cur, remote)
 	}
 	branch = cur
 	if ref != "" {
 		b, ok := strings.CutPrefix(ref, "refs/heads/")
 		if !ok || b == "" {
-			return "", "", fmt.Errorf("%q pushes to %q, not a branch", cur, ref)
+			return "", "", "", fmt.Errorf("%q pushes to %q, not a branch", cur, ref)
 		}
 		branch = b
 	}
 	if _, err := gitOut(ctx, root, nil, "check-ref-format", "--branch", branch); err != nil || strings.HasPrefix(branch, "-") {
-		return "", "", fmt.Errorf("%q is not a branch name", branch)
+		return "", "", "", fmt.Errorf("%q is not a branch name", branch)
 	}
-	return remote, branch, nil
+	if !strings.HasPrefix(tracking, "refs/remotes/") {
+		tracking = "refs/remotes/" + remote + "/" + branch
+	}
+	return remote, branch, tracking, nil
 }
 
 func resolvePushRemote(ctx context.Context, root string) (string, error) {

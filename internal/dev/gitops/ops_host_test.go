@@ -518,6 +518,109 @@ func TestListWorktrees(t *testing.T) {
 	}
 }
 
+// A git before 2.36 has no -z for its worktree list: what its line form
+// lists is checked against the repository before anything runs in it, so a
+// path holding a newline neither hides nor invents a worktree to act in.
+func TestWorktreeListingOnGitWithoutZ(t *testing.T) {
+	root, git := cliRepo(t)
+	ctx := t.Context()
+	write(t, root, "a.txt", "init\n")
+	git("add", "a.txt")
+	git("commit", "-qm", "init")
+	wt := filepath.Join(t.TempDir(), "wt")
+	git("worktree", "add", "-q", "-b", "feat/wt", wt, "main")
+	write(t, wt, "dirty.txt", "x\n")
+	tricky := filepath.Join(t.TempDir(), "a b\nworktree /etc")
+	git("worktree", "add", "-q", "-b", "feat/tricky", tricky, "main")
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = -z ] && seen=1; [ \"$a\" = worktree ] && wl=1; done\n" +
+		"if [ -n \"$seen\" ] && [ -n \"$wl\" ]; then echo \"error: unknown switch \\`z'\" >&2; exit 129; fi\nexec \"" + realGit + "\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var (
+		mu  sync.Mutex
+		ran []string
+	)
+	obs := WithGitCommandObserver(ctx, func(dir string, args []string) {
+		if slices.Contains(args, "status") {
+			mu.Lock()
+			ran = append(ran, dir)
+			mu.Unlock()
+		}
+	})
+	list, err := ListWorktrees(obs, root)
+	if err != nil {
+		t.Fatalf("ListWorktrees without -z: %v", err)
+	}
+	byBranch := map[string]*protocol.GitWorktreeListEntry{}
+	for _, e := range list {
+		if e.GetPath() == "/etc" {
+			t.Fatalf("listed /etc, injected through a worktree's name: %+v", list)
+		}
+		byBranch[e.GetBranch()] = e
+	}
+	if e := byBranch["main"]; e == nil || !e.GetMain() {
+		t.Fatalf("main worktree missing: %+v", list)
+	}
+	if e := byBranch["feat/wt"]; e == nil || !e.GetDirty() {
+		t.Fatalf("feat/wt = %+v, want listed dirty", e)
+	}
+	for _, dir := range ran {
+		if dir == "/etc" {
+			t.Fatal("git status ran in /etc")
+		}
+	}
+	if err := checkRegistered(ctx, root, wt); err != nil {
+		t.Fatalf("checkRegistered(wt) without -z: %v", err)
+	}
+	if err := checkRegistered(ctx, root, "/etc"); err == nil {
+		t.Fatal("checkRegistered took /etc for a worktree without -z")
+	}
+	if err := checkStackFree(ctx, root, []string{"feat/wt"}); err == nil || !strings.Contains(err.Error(), "checked out") {
+		t.Fatalf("checkStackFree(feat/wt) without -z = %v, want checked out elsewhere", err)
+	}
+}
+
+// A branch a tag shares its name with is pushed as itself, not as heads/<b>.
+func TestForcePushBranchSharingATagsName(t *testing.T) {
+	root, git := cliRepo(t)
+	ctx := t.Context()
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	git("remote", "add", "origin", remote)
+	write(t, root, "a.txt", "one\n")
+	git("add", "a.txt")
+	git("commit", "-qm", "init")
+	git("push", "-q", "origin", "main")
+	git("switch", "-qc", "release")
+	git("tag", "release")
+	git("push", "-q", "origin", "refs/heads/release:refs/heads/release")
+	git("branch", "-q", "--set-upstream-to=origin/release", "release")
+	write(t, root, "a.txt", "two\n")
+	git("commit", "-qa", "--amend", "-m", "rewritten")
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpPush, Force: true}); err != nil {
+		t.Fatalf("force push release: %v", err)
+	}
+	heads, _ := exec.Command("git", "--git-dir", remote, "for-each-ref", "--format=%(refname)", "refs/heads").Output()
+	if strings.Contains(string(heads), "heads/heads/") {
+		t.Fatalf("pushed a junk branch: %s", heads)
+	}
+	got, _ := exec.Command("git", "--git-dir", remote, "rev-parse", "refs/heads/release").Output()
+	if strings.TrimSpace(string(got)) != strings.TrimSpace(git("rev-parse", "HEAD")) {
+		t.Fatalf("remote release = %q, want the rewritten branch", got)
+	}
+}
+
 // formatWorktreeList writes entries as `git worktree list --porcelain -z`
 // does.
 func formatWorktreeList(entries []*protocol.GitWorktreeListEntry) []byte {

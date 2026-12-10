@@ -504,9 +504,9 @@ func GitStatusIn(ctx context.Context, h config.SSHHost, controlPath, remoteHome 
 	if err != nil || ch.GetNotRepo() || !req.GetWorktrees() {
 		return ch, err
 	}
-	if ch.Worktrees, err = gitWorktrees(ctx, h, controlPath, cmp.Or(ch.GetRoot(), sshremote.ExpandRemotePath(req.GetPath(), remoteHome))); err != nil {
-		return nil, err
-	}
+	// Worktrees are extra: a host whose git cannot list them as -z (before
+	// 2.36) or fails to still answers with the rest.
+	ch.Worktrees, _ = gitWorktrees(ctx, h, controlPath, cmp.Or(ch.GetRoot(), sshremote.ExpandRemotePath(req.GetPath(), remoteHome)))
 	return ch, nil
 }
 

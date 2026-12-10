@@ -223,7 +223,9 @@ func isAncestor(ctx context.Context, root, a, b string) bool {
 // checkStackFree refuses a stack one of whose branches another work tree
 // has checked out, which git will not rebase here.
 func checkStackFree(ctx context.Context, root string, branches []string) error {
-	list, err := registeredWorktrees(ctx, root)
+	// A branch one of these lists may be only as checked out as git's
+	// line form makes it look: a restack then refuses, which is safe.
+	list, _, err := worktreeListing(ctx, root, 0)
 	if err != nil {
 		return err
 	}

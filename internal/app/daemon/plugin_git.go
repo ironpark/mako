@@ -397,13 +397,14 @@ func (g daemonGitHost) status(ctx context.Context, t plugin.GitTarget, base stri
 	if err != nil || ch == nil || len(ch.GetWorktrees()) == 0 {
 		return ch, err
 	}
-	if !scoped {
-		if d.isLocalGitNode(t.Node) || d.isDirectSSH(t.Node) {
-			_, _, r, rerr := g.scopedReadPrefix(ctx, t)
-			restricted = rerr != nil || r
-		} else {
-			restricted = ch.GetRoot() != "" && !sameRemotePath(ch.GetRoot(), t.Path) && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: ch.GetRoot()})
-		}
+	switch {
+	case !d.isLocalGitNode(t.Node) && !d.isDirectSSH(t.Node):
+		// scopedReadPrefix cannot see into a peer: what it read was the
+		// work tree's top, which the plugin must be allowed at itself.
+		restricted = restricted || ch.GetRoot() != "" && !sameRemotePath(ch.GetRoot(), t.Path) && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: ch.GetRoot()})
+	case !scoped:
+		_, _, r, rerr := g.scopedReadPrefix(ctx, t)
+		restricted = rerr != nil || r
 	}
 	if restricted {
 		ch.Worktrees = filterWorktreesWithin(ch.GetWorktrees(), t.Path, d.isLocalGitNode(t.Node))
