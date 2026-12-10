@@ -323,6 +323,9 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
   let forcedForge = false;
   if (s.status && !s.status.notRepo && s.status.root && s.status.branch) {
     const branch = s.status.branch;
+    // headHash tracks HEAD when history is loaded (standalone / history tab);
+    // when history is lazy-loaded, handleGitJob/handleForgeJob set s.forgeForce
+    // on HEAD-moving operations so branchStatus still refreshes immediately.
     const headHash = (s.history && s.history.current) || "";
     const forgeKey = `${s.status.root}\0${branch}\0${headHash}\0${s.status.ahead}\0${s.status.behind}`;
     const ttl = forgePollTTL(autoFix, s, ctx);

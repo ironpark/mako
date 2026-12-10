@@ -39,6 +39,29 @@ import {
   syncSummary,
 } from "./helpers.js";
 
+// Git ops that move HEAD or remote tracking refs and therefore require
+// refreshing forge branchStatus/CI checks even when 500-commit history is
+// lazy-loaded and ahead/behind counts stay unchanged (e.g. amend, rebase, reset).
+const HEAD_MOVING_OPS = new Set([
+  "commit",
+  "push",
+  "pull",
+  "fetch",
+  "checkout",
+  "track",
+  "branch",
+  "merge-branch",
+  "merge",
+  "rebase",
+  "cherry-pick",
+  "revert",
+  "detach",
+  "continue",
+  "abort",
+  "restack",
+  "reset",
+]);
+
 export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
   const on = {
     // Sections & tree disclosure ---------------------------------------------
@@ -528,6 +551,9 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
         s.itemForce = true;
         s.listForce = true;
         ephemeralOf(s).stackPrs = null;
+      }
+      if (HEAD_MOVING_OPS.has(op)) {
+        s.forgeForce = true;
       }
     }
     s.fingerprint = "";

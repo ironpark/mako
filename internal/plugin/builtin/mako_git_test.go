@@ -2918,6 +2918,7 @@ const actions = createActions(runtime);
 
 let statusCalls = 0;
 let historyCalls = 0;
+let branchStatusCalls = 0;
 let reloadCount = 0;
 let headSeq = 1;
 
@@ -2933,7 +2934,7 @@ function makeCtx(standalone) {
     git: {
       status: async () => {
         statusCalls++;
-        return { root: "/repo", branch: "main", files: [], branches: ["main"] };
+        return { root: "/repo", branch: "main", ahead: 1, behind: 0, files: [], branches: ["main"] };
       },
       history: async (req) => {
         historyCalls++;
@@ -2954,7 +2955,10 @@ function makeCtx(standalone) {
       }),
     },
     forge: {
-      branchStatus: async () => ({ forge: "github", hasPr: false }),
+      branchStatus: async () => {
+        branchStatusCalls++;
+        return { forge: "github", hasPr: false };
+      },
       list: async () => ({ forge: "github", ops: [], items: [] }),
     },
     storage: { getItem: async () => ({ found: false }) },
@@ -2977,12 +2981,26 @@ const afterChangesReload = { statusCalls, historyCalls, head: s.history?.current
 // 3. Full load while on PRs tab also skips history RPC.
 s.view = "prs";
 await loadPanel(s, tabbedCtx, runtime);
-const afterPrsReload = { statusCalls, historyCalls, head: s.history?.current };
+const afterPrsReload = { statusCalls, historyCalls, branchStatusCalls, head: s.history?.current };
+
+// 3b. On PRs tab, a HEAD-moving git op (e.g. amend/commit) with identical ahead/behind
+// still forces branchStatus re-fetch immediately without firing a 500-commit history RPC.
+runtime.jobs.track(s, "job-amend", { op: "commit", clearCommit: true });
+actions.handleGitJob(s, tabbedCtx, {
+  jobId: "job-amend",
+  kind: "git",
+  tag: "commit",
+  status: "completed",
+  result: { kind: "git", value: { output: "[main abc1234] amended" } },
+});
+await loadPanel(s, tabbedCtx, runtime);
+const afterPrsAmend = { statusCalls, historyCalls, branchStatusCalls, head: s.history?.current };
 
 // 4. Switching to History tab triggers lightReload and immediately loads stale history
 // WITHOUT re-calling ctx.git.status.
+const reloadsBeforeSwitch = reloadCount;
 actions.on.setView(s, tabbedCtx, "History");
-const reloadsAfterSwitch = reloadCount;
+const reloadsAfterSwitch = reloadCount - reloadsBeforeSwitch;
 await loadPanel(s, tabbedCtx, runtime);
 const afterHistoryTabSwitch = { statusCalls, historyCalls, head: s.history?.current, reloadsAfterSwitch };
 
@@ -3014,6 +3032,7 @@ export default JSON.stringify({
   afterInit,
   afterChangesReload,
   afterPrsReload,
+  afterPrsAmend,
   afterHistoryTabSwitch,
   afterCleanReturn,
   afterHistoryFullReload,
@@ -3032,9 +3051,13 @@ export default JSON.stringify({
 			Head                      string
 		} `json:"afterChangesReload"`
 		AfterPrsReload struct {
-			StatusCalls, HistoryCalls int
-			Head                      string
+			StatusCalls, HistoryCalls, BranchStatusCalls int
+			Head                                         string
 		} `json:"afterPrsReload"`
+		AfterPrsAmend struct {
+			StatusCalls, HistoryCalls, BranchStatusCalls int
+			Head                                         string
+		} `json:"afterPrsAmend"`
 		AfterHistoryTabSwitch struct {
 			StatusCalls, HistoryCalls, ReloadsAfterSwitch int
 			Head                                          string
@@ -3065,22 +3088,25 @@ export default JSON.stringify({
 	if res.AfterChangesReload.StatusCalls != 2 || res.AfterChangesReload.HistoryCalls != 1 || res.AfterChangesReload.Head != "commit-1" {
 		t.Fatalf("non-standalone changes reload should skip history: %+v", res.AfterChangesReload)
 	}
-	if res.AfterPrsReload.StatusCalls != 3 || res.AfterPrsReload.HistoryCalls != 1 {
-		t.Fatalf("non-standalone prs reload should skip history: %+v", res.AfterPrsReload)
+	if res.AfterPrsReload.StatusCalls != 3 || res.AfterPrsReload.HistoryCalls != 1 || res.AfterPrsReload.BranchStatusCalls != 1 {
+		t.Fatalf("non-standalone prs reload should skip history and respect branchStatus TTL: %+v", res.AfterPrsReload)
 	}
-	if res.AfterHistoryTabSwitch.ReloadsAfterSwitch != 1 || res.AfterHistoryTabSwitch.StatusCalls != 3 || res.AfterHistoryTabSwitch.HistoryCalls != 2 || res.AfterHistoryTabSwitch.Head != "commit-2" {
+	if res.AfterPrsAmend.StatusCalls != 4 || res.AfterPrsAmend.HistoryCalls != 1 || res.AfterPrsAmend.BranchStatusCalls != 2 {
+		t.Fatalf("HEAD-moving git job on prs tab with same ahead/behind must re-fetch branchStatus without history RPC: %+v", res.AfterPrsAmend)
+	}
+	if res.AfterHistoryTabSwitch.ReloadsAfterSwitch != 1 || res.AfterHistoryTabSwitch.StatusCalls != 4 || res.AfterHistoryTabSwitch.HistoryCalls != 2 || res.AfterHistoryTabSwitch.Head != "commit-2" {
 		t.Fatalf("switching to history tab should light-load stale history without status RPC: %+v", res.AfterHistoryTabSwitch)
 	}
-	if res.AfterCleanReturn.StatusCalls != 3 || res.AfterCleanReturn.HistoryCalls != 2 {
+	if res.AfterCleanReturn.StatusCalls != 4 || res.AfterCleanReturn.HistoryCalls != 2 {
 		t.Fatalf("returning to fresh history tab should not fire redundant history RPC: %+v", res.AfterCleanReturn)
 	}
-	if res.AfterHistoryFullReload.StatusCalls != 4 || res.AfterHistoryFullReload.HistoryCalls != 3 || res.AfterHistoryFullReload.Head != "commit-3" {
+	if res.AfterHistoryFullReload.StatusCalls != 5 || res.AfterHistoryFullReload.HistoryCalls != 3 || res.AfterHistoryFullReload.Head != "commit-3" {
 		t.Fatalf("full load on history tab should fetch history: %+v", res.AfterHistoryFullReload)
 	}
-	if res.AfterStandaloneReload.StatusCalls != 5 || res.AfterStandaloneReload.HistoryCalls != 4 || res.AfterStandaloneReload.Head != "commit-4" {
+	if res.AfterStandaloneReload.StatusCalls != 6 || res.AfterStandaloneReload.HistoryCalls != 4 || res.AfterStandaloneReload.Head != "commit-4" {
 		t.Fatalf("standalone changes full load should fetch history: %+v", res.AfterStandaloneReload)
 	}
-	if res.AfterManualRefresh.StatusCalls != 6 || res.AfterManualRefresh.HistoryCalls != 5 || res.AfterManualRefresh.Head != "commit-5" {
+	if res.AfterManualRefresh.StatusCalls != 7 || res.AfterManualRefresh.HistoryCalls != 5 || res.AfterManualRefresh.Head != "commit-5" {
 		t.Fatalf("manual refresh should fetch fresh history: %+v", res.AfterManualRefresh)
 	}
 }

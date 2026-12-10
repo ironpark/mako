@@ -858,6 +858,7 @@ export function createForgeActions(runtime: PanelRuntime) {
           }
           case "pr-checkout":
             s.fingerprint = "";
+            s.forgeForce = true;
             ephemeralOf(s).historyStale = true;
             break;
           case "pr-merge":
