@@ -483,6 +483,35 @@ export interface ReleaseDialog {
   err?: string;
 }
 
+export interface IssueCreateDialog {
+  kind: "issue-create";
+  title: string;
+  body: string;
+  labels: string;
+  assignees: string;
+  suggestions: string[];
+  err?: string;
+}
+
+export interface PrEditDialog {
+  kind: "pr-edit";
+  number: number;
+  title: string;
+  body: string;
+  labels: string;
+  suggestions: string[];
+  err?: string;
+}
+
+export type PrStatusFilter = "all" | "ready" | "draft" | "checks_failed" | "needs_review" | "approved";
+
+export interface ForgeListFilterState {
+  query: string;
+  labels: string[];
+  author: string;
+  prStatus: PrStatusFilter;
+}
+
 export interface MergeDialog {
   kind: "merge";
   stack?: boolean;
@@ -555,6 +584,8 @@ export type PanelDialog =
   | AutoFixDialog
   | PullRequestDialog
   | ReleaseDialog
+  | IssueCreateDialog
+  | PrEditDialog
   | MergeDialog
   | ConfirmDialog
   | AuthDialog
@@ -587,6 +618,10 @@ export interface PanelEphemeralState {
   changesFilter: string;
   branchesFilter: string;
   historyFilter: string;
+  listFilters: Partial<Record<"pr" | "issue", ForgeListFilterState>>;
+  viewer: string;
+  afActivityOpen: boolean;
+  afDialogActivityOpen: boolean;
 }
 
 export interface PanelState {

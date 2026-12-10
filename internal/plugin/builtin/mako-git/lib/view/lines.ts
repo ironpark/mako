@@ -3,12 +3,12 @@
 // - Busy spinner / dismissible git output note (matching gitops.go:250-264)
 // - Conflict / in-progress operation banner (matching gitactions.go:345-392)
 
-import type { AutoFixRecord, ForgePR, PanelState, ScopeContext, Tone, Translator, Ui, UiBadge, UiNode } from "../types.js";
+import type { AutoFixEvent, AutoFixRecord, ForgePR, PanelState, ScopeContext, Tone, Translator, Ui, UiBadge, UiNode } from "../types.js";
 import type { Message } from "@mako/plugin";
 import { MAX_AUTO_RUNS, autoFixAvailable, isPrOpen } from "../autofix.js";
 import { forgeIcon, forgeLabel } from "../forge.js";
 import { ago, shortHash } from "../i18n.js";
-import { isDefaultBranch, isRepo, sanitizeText, truncateRunes } from "../state.js";
+import { ephemeralOf, isDefaultBranch, isRepo, safeKey, sanitizeText, truncateRunes } from "../state.js";
 
 type DisplayAutoFix = Omit<AutoFixRecord, "phase"> & {
   phase: AutoFixRecord["phase"] | "waiting_ci" | "waiting_session" | "paused";
@@ -164,6 +164,59 @@ export function formatBackgroundCheck(af: Partial<Pick<AutoFixRecord, "lastBgChe
     : t("Background check: {result}", { result });
 }
 
+const MAX_AF_TIMELINE_EVENTS = 15;
+
+export function renderAutoFixTimeline(
+  rawEvents: readonly AutoFixEvent[] | null | undefined,
+  open: boolean,
+  toggleAction: Message,
+  ui: Ui,
+  t: Translator,
+  keyPrefix: string,
+): UiNode | null {
+  const all = Array.isArray(rawEvents) ? rawEvents : [];
+  if (all.length === 0) return null;
+  const shown = all.slice(-MAX_AF_TIMELINE_EVENTS).reverse();
+  const rows = shown.map((ev, idx) => {
+    const when = ago(ev.at, t);
+    const text = when ? `${sanitizeText(ev.summary || "")} (${when})` : sanitizeText(ev.summary || "");
+    const icon = ev.kind === "undo" ? "undo-2" : ev.ok ? "circle-check" : "circle-x";
+    const tone: Tone = ev.kind === "undo" ? "accent" : ev.ok ? "success" : "danger";
+    const rowKids: UiNode[] = [
+      ui.icon(icon, {
+        key: safeKey(`${keyPrefix}-ic`, `${idx}-${ev.at}`),
+        size: "small",
+        tone,
+      }),
+      ui.text(text, {
+        key: safeKey(`${keyPrefix}-tx`, `${idx}-${ev.at}`),
+        size: "small",
+        tone: ev.ok ? "muted" : "danger",
+        grow: 1,
+      }),
+    ];
+    if (ev.sessionId) {
+      rowKids.push(ui.button(truncateRunes(sanitizeText(ev.sessionName || t("Session")), 16), {
+        key: safeKey(`${keyPrefix}-sess`, `${idx}-${ev.at}`),
+        icon: "bot",
+        variant: "ghost",
+        size: "small",
+        tone: "accent",
+        placeholder: t("Open the Auto-fix session"),
+        onTap: ["openAutoFixSession", ev.sessionId],
+      }));
+    }
+    return ui.row(rowKids, { key: safeKey(`${keyPrefix}-ev`, `${idx}-${ev.at}`), gap: 6 });
+  });
+  return ui.collapsible(t("Activity ({count})", { count: all.length }), [
+    ui.column(rows, { key: `${keyPrefix}-list`, gap: 4 }),
+  ], {
+    key: `${keyPrefix}-activity`,
+    checked: open,
+    onChange: toggleAction,
+  });
+}
+
 function renderAutoFixStrip(s: PanelState, ui: Ui, ctx: ScopeContext) {
   const f = s.forge;
   const af: DisplayAutoFix | null = s.autofix;
@@ -196,6 +249,17 @@ function renderAutoFixStrip(s: PanelState, ui: Ui, ctx: ScopeContext) {
       size: "small",
       placeholder: t("Start the attempts again"),
       onTap: ["resetAutoFix"],
+    }));
+  }
+
+  if (af.undo) {
+    headRow.push(ui.button(t("Undo last action"), {
+      key: "af-undo",
+      icon: "undo-2",
+      variant: "ghost",
+      size: "small",
+      placeholder: t("Restore Auto-fix state from before the last fix"),
+      onTap: ["undoAutoFix"],
     }));
   }
 
@@ -246,6 +310,17 @@ function renderAutoFixStrip(s: PanelState, ui: Ui, ctx: ScopeContext) {
   const bgCheck = formatBackgroundCheck(af, t);
   if (bgCheck) {
     cardKids.push(ui.text(bgCheck, { key: "af-bg-check", size: "small", tone: "faint" }));
+  }
+  const timeline = renderAutoFixTimeline(
+    af.events,
+    Boolean(ephemeralOf(s).afActivityOpen),
+    ["toggleAutoFixActivity"],
+    ui,
+    t,
+    "af-strip",
+  );
+  if (timeline) {
+    cardKids.push(timeline);
   }
 
   return ui.card([

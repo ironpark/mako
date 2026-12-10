@@ -1,11 +1,12 @@
 // Declarative dialogs for name prompts (branch, stash, tag) and destructive
 // confirmations (discard, drop stash, delete branch, detach, abort, continue).
 
-import type { AutoFixDialog, AutoFixRecord, MergeDialog, PanelState, PullRequestDialog, ReleaseDialog, ScopeContext, Translator, Ui, UiNode } from "../types.js";
+import type { AutoFixDialog, AutoFixRecord, IssueCreateDialog, MergeDialog, PanelState, PrEditDialog, PullRequestDialog, ReleaseDialog, ScopeContext, Translator, Ui, UiNode } from "../types.js";
 import { MAX_ATTEMPT_CHOICES } from "../autofix.js";
-import { ago, shortHash } from "../i18n.js";
-import { safeKey, sanitizeText } from "../state.js";
-import { formatBackgroundCheck } from "./lines.js";
+import { labelTone, parseCsvNames } from "../forge_filter.js";
+import { shortHash } from "../i18n.js";
+import { ephemeralOf, safeKey, sanitizeText } from "../state.js";
+import { formatBackgroundCheck, renderAutoFixTimeline } from "./lines.js";
 
 function renderAutoFixDialog(s: PanelState, d: AutoFixDialog, ui: Ui, ctx: ScopeContext) {
   const t = ctx.t;
@@ -109,32 +110,31 @@ function renderAutoFixDialog(s: PanelState, d: AutoFixDialog, ui: Ui, ctx: Scope
     children.push(ui.text(bgCheck, { key: "af-dlg-bg-check", size: "small", tone: "muted" }));
   }
 
-  const events = Array.isArray(af.events) ? af.events.slice(-4).reverse() : [];
-  if (events.length > 0) {
+  const timeline = renderAutoFixTimeline(
+    af.events,
+    Boolean(ephemeralOf(s).afDialogActivityOpen),
+    ["toggleAutoFixDialogActivity"],
+    ui,
+    t,
+    "af-dlg",
+  );
+  if (timeline) {
     children.push(
       ui.divider({ key: "af-hist-div" }),
-      ui.text(t("Recent activity"), { key: "af-hist-lbl", size: "small", weight: "medium", tone: "muted" }),
-      ui.column(events.map((ev, idx) => {
-        const when = ago(ev.at, t);
-        const text = when ? `${sanitizeText(ev.summary || "")} (${when})` : sanitizeText(ev.summary || "");
-        return ui.row([
-          ui.icon(ev.ok ? "circle-check" : "circle-x", {
-            key: safeKey("af-ev-ic", `${idx}-${ev.at}`),
-            size: "small",
-            tone: ev.ok ? "success" : "danger",
-          }),
-          ui.text(text, {
-            key: safeKey("af-ev-tx", `${idx}-${ev.at}`),
-            size: "small",
-            tone: ev.ok ? "muted" : "danger",
-            grow: 1,
-          }),
-        ], { key: safeKey("af-ev", `${idx}-${ev.at}`), gap: 6 });
-      }), { key: "af-hist-list", gap: 4 }),
+      timeline,
     );
   }
 
   const footer = [];
+  if (af.undo) {
+    footer.push(ui.button(t("Undo last action"), {
+      key: "af-dlg-undo",
+      icon: "undo-2",
+      variant: "ghost",
+      size: "small",
+      onTap: ["undoAutoFix"],
+    }));
+  }
   if ((af.attempts ?? 0) > 0) {
     footer.push(ui.button(t("Reset attempts"), {
       key: "af-dlg-reset",
@@ -312,6 +312,121 @@ function renderMergeDialog(s: PanelState, d: MergeDialog, ui: Ui, t: Translator)
   return ui.dialog(title, kids, { key: "git-dialog", onChange: ["closeDialog"] });
 }
 
+function renderLabelSuggestions(
+  ui: Ui,
+  suggestions: readonly string[],
+  currentCsv: string,
+  action: "toggleIssueDialogLabel" | "togglePrEditDialogLabel",
+): UiNode | null {
+  if (!Array.isArray(suggestions) || suggestions.length === 0) return null;
+  const active = new Set(parseCsvNames(currentCsv).map((l) => l.toLowerCase()));
+  return ui.wrap(suggestions.slice(0, 12).map((lbl) => {
+    const on = active.has(lbl.toLowerCase());
+    return ui.pill(sanitizeText(lbl), {
+      key: safeKey("sug-lbl", lbl),
+      variant: on ? "soft" : "outline",
+      tone: on ? labelTone(lbl) : "muted",
+      onTap: [action, lbl],
+    });
+  }), { key: "dlg-label-suggestions", gap: 4 });
+}
+
+function renderIssueCreateDialog(s: PanelState, d: IssueCreateDialog, ui: Ui, t: Translator) {
+  const children: UiNode[] = [
+    ui.text(t("Title"), { key: "issue-title-lbl", size: "small", weight: "medium" }),
+    ui.input(d.title || "", {
+      key: "issue-title",
+      placeholder: t("Issue title"),
+      onChange: ["setIssueDialogField", "title"],
+      onSubmit: ["submitIssueDialog"],
+    }),
+    ui.text(t("Description"), { key: "issue-body-lbl", size: "small", weight: "medium" }),
+    ui.textarea(d.body || "", {
+      key: "issue-body",
+      size: "small",
+      placeholder: t("Describe the issue (optional)"),
+      onChange: ["setIssueDialogField", "body"],
+    }),
+    ui.text(t("Labels"), { key: "issue-labels-lbl", size: "small", weight: "medium" }),
+    ui.input(d.labels || "", {
+      key: "issue-labels",
+      placeholder: t("Comma-separated labels (optional)"),
+      onChange: ["setIssueDialogField", "labels"],
+    }),
+  ];
+  const sug = renderLabelSuggestions(ui, d.suggestions, d.labels, "toggleIssueDialogLabel");
+  if (sug) children.push(sug);
+  children.push(
+    ui.text(t("Assignees"), { key: "issue-assignees-lbl", size: "small", weight: "medium" }),
+    ui.input(d.assignees || "", {
+      key: "issue-assignees",
+      placeholder: t("Comma-separated usernames (optional)"),
+      onChange: ["setIssueDialogField", "assignees"],
+    }),
+  );
+  if (d.err) {
+    children.push(ui.text(sanitizeText(d.err), { key: "dlg-err", size: "small", tone: "danger" }));
+  }
+  children.push(ui.row([
+    ui.text("", { key: "dlg-spacer", grow: 1 }),
+    ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
+    ui.button(t("Create issue"), {
+      key: "dlg-submit",
+      variant: "primary",
+      disabled: Boolean(s.busy),
+      onTap: ["submitIssueDialog"],
+    }),
+  ], { key: "dlg-actions", gap: 8 }));
+  return ui.dialog(t("New issue"), children, {
+    key: "git-dialog",
+    onChange: ["closeDialog"],
+  });
+}
+
+function renderPrEditDialog(s: PanelState, d: PrEditDialog, ui: Ui, t: Translator) {
+  const children: UiNode[] = [
+    ui.text(t("Title"), { key: "pr-edit-title-lbl", size: "small", weight: "medium" }),
+    ui.input(d.title || "", {
+      key: "pr-edit-title",
+      placeholder: t("Pull request title"),
+      onChange: ["setPrEditDialogField", "title"],
+      onSubmit: ["submitPrEditDialog"],
+    }),
+    ui.text(t("Description"), { key: "pr-edit-body-lbl", size: "small", weight: "medium" }),
+    ui.textarea(d.body || "", {
+      key: "pr-edit-body",
+      size: "small",
+      placeholder: t("Describe your changes"),
+      onChange: ["setPrEditDialogField", "body"],
+    }),
+    ui.text(t("Labels"), { key: "pr-edit-labels-lbl", size: "small", weight: "medium" }),
+    ui.input(d.labels || "", {
+      key: "pr-edit-labels",
+      placeholder: t("Comma-separated labels (optional)"),
+      onChange: ["setPrEditDialogField", "labels"],
+    }),
+  ];
+  const sug = renderLabelSuggestions(ui, d.suggestions, d.labels, "togglePrEditDialogLabel");
+  if (sug) children.push(sug);
+  if (d.err) {
+    children.push(ui.text(sanitizeText(d.err), { key: "dlg-err", size: "small", tone: "danger" }));
+  }
+  children.push(ui.row([
+    ui.text("", { key: "dlg-spacer", grow: 1 }),
+    ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
+    ui.button(t("Save"), {
+      key: "dlg-submit",
+      variant: "primary",
+      disabled: Boolean(s.busy),
+      onTap: ["submitPrEditDialog"],
+    }),
+  ], { key: "dlg-actions", gap: 8 }));
+  return ui.dialog(t("Edit pull request #{number}", { number: d.number }), children, {
+    key: "git-dialog",
+    onChange: ["closeDialog"],
+  });
+}
+
 export function renderDialog(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
   const d = s.dialog;
   if (!d) return null;
@@ -327,6 +442,14 @@ export function renderDialog(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode |
 
   if (d.kind === "release") {
     return renderReleaseDialog(s, d, ui, t);
+  }
+
+  if (d.kind === "issue-create") {
+    return renderIssueCreateDialog(s, d, ui, t);
+  }
+
+  if (d.kind === "pr-edit") {
+    return renderPrEditDialog(s, d, ui, t);
   }
 
   if (d.kind === "merge") {

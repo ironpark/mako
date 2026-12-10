@@ -4,6 +4,7 @@ import type { BlockContext, GestureContext, Job } from "@mako/plugin";
 import type {
   AgentProfile,
   ForgeItem,
+  ForgeListFilterState,
   ForgeServiceFailedLogsResponse,
   ForgeServiceRunRequest,
   ForgeServiceViewResponse,
@@ -12,6 +13,7 @@ import type {
   MergeMethod,
   PanelState,
   PendingJobMeta,
+  PrStatusFilter,
   ReviewGuideState,
   StackInfo,
   StackPrsCache,
@@ -19,11 +21,14 @@ import type {
 } from "../types.js";
 import type { PanelRuntime } from "../data.js";
 import { listAvailableAgents, selectFallbackAgent } from "../autofix.js";
+import { emptyListFilter, parseCsvNames } from "../forge_filter.js";
 import {
   closeItem,
   keptItems,
+  openIssueCreateDialog,
   openItem,
   openPrDialog,
+  openPrEditDialog,
   openReleaseDialog,
   prDetail,
   shownItem,
@@ -536,6 +541,166 @@ export function createForgeActions(runtime: PanelRuntime) {
       await ctx.window.newSession({ prompt: issuePrompt({ item: it, body: "" }) });
     },
 
+    // Client-side list filters (PR & Issue tabs) ----------------------------
+    setListQuery(s: PanelState, _ctx: GestureContext, kind?: string, val?: unknown): void {
+      if (kind !== "pr" && kind !== "issue") return;
+      const ep = ephemeralOf(s);
+      const cur: ForgeListFilterState = ep.listFilters[kind] || emptyListFilter();
+      ep.listFilters[kind] = { ...cur, query: String(val ?? "") };
+    },
+
+    toggleListLabel(s: PanelState, _ctx: GestureContext, kind?: string, label?: string): void {
+      if (kind !== "pr" && kind !== "issue") return;
+      const name = String(label || "").trim();
+      if (!name) return;
+      const ep = ephemeralOf(s);
+      const cur: ForgeListFilterState = ep.listFilters[kind] || emptyListFilter();
+      const lower = name.toLowerCase();
+      const exists = cur.labels.some((l) => l.toLowerCase() === lower);
+      const labels = exists
+        ? cur.labels.filter((l) => l.toLowerCase() !== lower)
+        : [...cur.labels, name];
+      ep.listFilters[kind] = { ...cur, labels };
+    },
+
+    setListAuthor(s: PanelState, _ctx: GestureContext, kind?: string, author?: string): void {
+      if (kind !== "pr" && kind !== "issue") return;
+      const ep = ephemeralOf(s);
+      const cur: ForgeListFilterState = ep.listFilters[kind] || emptyListFilter();
+      ep.listFilters[kind] = { ...cur, author: String(author || "").trim() };
+    },
+
+    setListPrStatus(s: PanelState, _ctx: GestureContext, status?: string): void {
+      const valid: readonly PrStatusFilter[] = ["all", "ready", "draft", "checks_failed", "needs_review", "approved"];
+      const next: PrStatusFilter = (valid as readonly string[]).includes(String(status || ""))
+        ? (status as PrStatusFilter)
+        : "all";
+      const ep = ephemeralOf(s);
+      const cur: ForgeListFilterState = ep.listFilters.pr || emptyListFilter();
+      ep.listFilters.pr = { ...cur, prStatus: next };
+    },
+
+    clearListFilters(s: PanelState, _ctx: GestureContext, kind?: string): void {
+      if (kind !== "pr" && kind !== "issue") return;
+      const ep = ephemeralOf(s);
+      ep.listFilters[kind] = emptyListFilter();
+    },
+
+    // Issue create, PR draft toggle, PR edit --------------------------------
+    askCreateIssue(s: PanelState): void {
+      openIssueCreateDialog(s);
+    },
+
+    setIssueDialogField(s: PanelState, _ctx: GestureContext, field?: string, val?: unknown): void {
+      const d = s.dialog;
+      if (!d || d.kind !== "issue-create") return;
+      if (field === "title" || field === "body" || field === "labels" || field === "assignees") {
+        d[field] = String(val ?? "");
+      }
+      d.err = "";
+    },
+
+    toggleIssueDialogLabel(s: PanelState, _ctx: GestureContext, label?: string): void {
+      const d = s.dialog;
+      if (!d || d.kind !== "issue-create") return;
+      const name = String(label || "").trim();
+      if (!name) return;
+      const cur = parseCsvNames(d.labels);
+      const lower = name.toLowerCase();
+      const next = cur.some((l) => l.toLowerCase() === lower)
+        ? cur.filter((l) => l.toLowerCase() !== lower)
+        : [...cur, name];
+      d.labels = next.join(", ");
+      d.err = "";
+    },
+
+    async submitIssueDialog(s: PanelState, ctx: GestureContext): Promise<void> {
+      const d = s.dialog;
+      if (!d || d.kind !== "issue-create" || s.busy) return;
+      const vals = ctx.values;
+      const title = String(vals["issue-title"] !== undefined ? vals["issue-title"] : d.title).trim();
+      const body = String(vals["issue-body"] !== undefined ? vals["issue-body"] : d.body);
+      const labelsRaw = String(vals["issue-labels"] !== undefined ? vals["issue-labels"] : d.labels);
+      const assigneesRaw = String(vals["issue-assignees"] !== undefined ? vals["issue-assignees"] : d.assignees);
+      d.title = title;
+      d.body = body;
+      d.labels = labelsRaw;
+      d.assignees = assigneesRaw;
+      if (!title) {
+        d.err = ctx.t("Enter an issue title.");
+        return;
+      }
+      const labels = parseCsvNames(labelsRaw);
+      const assignees = parseCsvNames(assigneesRaw);
+      closeDialog(s);
+      await runForge(s, ctx, {
+        kind: "issue-create",
+        value: { title, body, labels, assignees },
+      }, ctx.t("Creating issue…"));
+    },
+
+    async togglePrDraft(s: PanelState, ctx: GestureContext, number?: number | string, draft?: unknown): Promise<void> {
+      const n = itemNumber(number);
+      if (!(n > 0) || s.busy) return;
+      const wantDraft = Boolean(draft);
+      await runForge(s, ctx, {
+        kind: "pr-draft",
+        value: { number: n, draft: wantDraft },
+      }, wantDraft ? ctx.t("Converting to draft…") : ctx.t("Marking ready for review…"));
+    },
+
+    askEditPr(s: PanelState): void {
+      const d = prDetail(s);
+      if (!d) return;
+      openPrEditDialog(s, d);
+    },
+
+    setPrEditDialogField(s: PanelState, _ctx: GestureContext, field?: string, val?: unknown): void {
+      const d = s.dialog;
+      if (!d || d.kind !== "pr-edit") return;
+      if (field === "title" || field === "body" || field === "labels") {
+        d[field] = String(val ?? "");
+      }
+      d.err = "";
+    },
+
+    togglePrEditDialogLabel(s: PanelState, _ctx: GestureContext, label?: string): void {
+      const d = s.dialog;
+      if (!d || d.kind !== "pr-edit") return;
+      const name = String(label || "").trim();
+      if (!name) return;
+      const cur = parseCsvNames(d.labels);
+      const lower = name.toLowerCase();
+      const next = cur.some((l) => l.toLowerCase() === lower)
+        ? cur.filter((l) => l.toLowerCase() !== lower)
+        : [...cur, name];
+      d.labels = next.join(", ");
+      d.err = "";
+    },
+
+    async submitPrEditDialog(s: PanelState, ctx: GestureContext): Promise<void> {
+      const d = s.dialog;
+      if (!d || d.kind !== "pr-edit" || s.busy) return;
+      const vals = ctx.values;
+      const title = String(vals["pr-edit-title"] !== undefined ? vals["pr-edit-title"] : d.title).trim();
+      const body = String(vals["pr-edit-body"] !== undefined ? vals["pr-edit-body"] : d.body);
+      const labelsRaw = String(vals["pr-edit-labels"] !== undefined ? vals["pr-edit-labels"] : d.labels);
+      d.title = title;
+      d.body = body;
+      d.labels = labelsRaw;
+      if (!title) {
+        d.err = ctx.t("Enter a title.");
+        return;
+      }
+      const labels = parseCsvNames(labelsRaw);
+      const num = d.number;
+      closeDialog(s);
+      await runForge(s, ctx, {
+        kind: "pr-edit",
+        value: { number: num, title, body, labels, updateLabels: true },
+      }, ctx.t("Updating pull request…"));
+    },
+
     toggleDesc(s: PanelState, _ctx: GestureContext, open?: unknown): void {
       ephemeralOf(s).descOpen = Boolean(open);
     },
@@ -856,6 +1021,16 @@ export function createForgeActions(runtime: PanelRuntime) {
             s.forgeForce = true;
             break;
           }
+          case "issue-create": {
+            const url = lastLines(result?.output || "", 1).trim();
+            const number = result?.number || Number(/\/issues\/(\d+)\/?$/.exec(url)?.[1]);
+            if (number > 0) openItem(s, "issue", number);
+            break;
+          }
+          case "pr-draft":
+          case "pr-edit":
+            s.forgeForce = true;
+            break;
           case "pr-checkout":
             s.fingerprint = "";
             s.forgeForce = true;

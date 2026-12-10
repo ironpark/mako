@@ -137,6 +137,7 @@ async function loadItem(s: PanelState, ctx: ScopeContext, click: boolean): Promi
         ? { kind: "release", releaseId: it.releaseId || String(it.number) }
         : { kind: it.kind, number: it.number });
     if (s.item !== it) return;
+    if (res && res.viewer) ephemeralOf(s).viewer = String(res.viewer);
     const next: ForgeItemState = { ...it, detail: res || {}, err: "", at };
     // The branch's pull request, asked for as number 0, goes by its own.
     if (it.kind === "pr" && it.number === 0 && res && res.item && Number(res.item.number) > 0) {

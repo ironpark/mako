@@ -1028,7 +1028,7 @@ export function createAutoFix(mako: Mako) {
         markSent();
         rec.pendingRequestId = "";
         rec.asked = false;
-        rec.undo = null;
+        rec.undo = undo;
         rec.activeSessionId = pick.session.id;
         rec.activeSessionName = pick.session.name || pick.session.agent || pick.session.id;
         setPhase(rec, "fixing");
@@ -1248,7 +1248,6 @@ export function createAutoFix(mako: Mako) {
     const sessionId = job.result.value.sessionId || "";
     rec.pendingRequestId = "";
     rec.asked = false;
-    rec.undo = null;
     rec.hold = false;
     rec.activeSessionId = sessionId;
     rec.inFlight = Boolean(sessionId);
@@ -1382,10 +1381,30 @@ export function createAutoFix(mako: Mako) {
     await syncTracking();
   }
 
+  function undoAutoFix(rec: AutoFixRec | null): boolean {
+    if (!rec || !rec.undo) return false;
+    const reqId = rec.pendingRequestId;
+    if (reqId) pendingStarts.delete(reqId);
+    restoreUndo(rec);
+    rec.undo = null;
+    rec.pendingRequestId = "";
+    rec.asked = false;
+    rec.inFlight = false;
+    rec.sawBusy = false;
+    rec.hold = false;
+    rec.pauseReason = "";
+    rec.lastError = "";
+    rec.lastCheckAt = 0;
+    setPhase(rec, rec.enabled ? "watching" : "off");
+    appendEvent(rec, { kind: "undo", summary: "Undid last Auto-fix action" });
+    return true;
+  }
+
   return {
     canEnableAnotherPr,
     disableAutoFix,
     resetAutoFix,
+    undoAutoFix,
     hydrateBackgroundRecords,
     hasEnabledAutoFixForPRs,
     loadAutoFixState,
