@@ -62,6 +62,11 @@ export function renderSectionHeader(ui: Ui, { key, title, count, open, toggleSec
 
 export function renderChangeContextMenus(s: PanelState, ui: Ui, t: Translator): UiNode[] {
   const readOnly = isReadOnlyScope(s);
+  const busy = Boolean(s.busy);
+  const nonConflicted = ((s.status && s.status.files) || []).filter((f) => f.status !== "conflicted");
+  const selectedCount = readOnly ? 0 : pickedCount(nonConflicted, s.skip);
+  const hasPartialSelection = selectedCount > 0 && selectedCount < nonConflicted.length;
+
   const fileItems = [
     ui.menuItem(t("Open diff"), { key: "open-diff", onTap: ["openFileDiff"] }),
     ui.menuItem(t("Open file"), { key: "open-file", onTap: ["openInEditor"] }),
@@ -71,6 +76,13 @@ export function renderChangeContextMenus(s: PanelState, ui: Ui, t: Translator): 
       ui.menuItem(t("Discard changes…"), { key: "discard", tone: "danger", onTap: ["askDiscard"] }),
       ui.menuItem(t("Add to .gitignore"), { key: "ignore", onTap: ["ignorePath"] }),
     );
+    if (hasPartialSelection) {
+      fileItems.push(
+        ui.divider({ key: "cf-sel-div" }),
+        ui.menuItem(t("Stash selected…"), { key: "stash-sel", disabled: busy, onTap: ["askStashSelected"] }),
+        ui.menuItem(t("Discard selected…"), { key: "discard-sel", tone: "danger", disabled: busy, onTap: ["askDiscardSelected"] }),
+      );
+    }
   }
   fileItems.push(
     ui.divider({ key: "cf-div" }),
@@ -89,7 +101,18 @@ export function renderChangeContextMenus(s: PanelState, ui: Ui, t: Translator): 
   dirItems.push(ui.menuItem(t("Copy path"), { key: "copy-path", onTap: ["copyPath"] }));
   const dirMenu = makeContextMenu(ui, "change-dir", dirItems);
 
-  return [fileMenu, dirMenu];
+  const conflictMenu = makeContextMenu(ui, "conflict-file", [
+    ui.menuItem(t("Open diff"), { key: "open-diff", onTap: ["openFileDiff"] }),
+    ui.menuItem(t("Open file"), { key: "open-file", onTap: ["openInEditor"] }),
+    ui.divider({ key: "cfl-div-1" }),
+    ui.menuItem(t("Accept ours"), { key: "ours", disabled: busy, onTap: ["resolveConflictSide", "ours"] }),
+    ui.menuItem(t("Accept theirs"), { key: "theirs", disabled: busy, onTap: ["resolveConflictSide", "theirs"] }),
+    ui.menuItem(t("Resolve with agent"), { key: "agent", onTap: ["resolveConflict"] }),
+    ui.divider({ key: "cfl-div-2" }),
+    ui.menuItem(t("Copy path"), { key: "copy-path", onTap: ["copyPath"] }),
+  ]);
+
+  return [fileMenu, dirMenu, conflictMenu];
 }
 
 // statusLetter is a changed file's status as one letter and its tone.
@@ -168,16 +191,51 @@ function renderFileRow(s: PanelState, ui: Ui, t: Translator, f: GitFile) {
   return row;
 }
 
+function matchesChangesFilter(f: GitFile, query: string): boolean {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  const path = String(f.path || "").toLowerCase();
+  const status = String(f.status || "").toLowerCase();
+  const letter = statusLetter(f.status).letter.toLowerCase();
+  return path.includes(q) || status.includes(q) || letter === q;
+}
+
 function renderGroup(s: PanelState, ui: Ui, t: Translator, g: DirGroup) {
+  const dirKey = g.dir || ".";
+  const collapsed = Boolean(s.ephemeral?.collapsedDirs?.[dirKey]);
+  const allowPick = !isReadOnlyScope(s);
+  const rowKids: UiNode[] = [
+    ui.button("", {
+      key: "dir-toggle",
+      icon: collapsed ? "chevron-right" : "chevron-down",
+      variant: "ghost",
+      size: "small",
+      placeholder: collapsed ? t("Expand {title}", { title: g.dir || "./" }) : t("Collapse {title}", { title: g.dir || "./" }),
+      onTap: ["toggleDirCollapse", dirKey],
+    }),
+  ];
+  if (allowPick) {
+    const dirPicked = pickedCount(g.files, s.skip);
+    const dirState = dirPicked === g.files.length ? "on" : (dirPicked === 0 ? "off" : "mixed");
+    rowKids.push(ui.checkbox(dirState, "", {
+      key: "dir-pick",
+      tone: "success",
+      size: "small",
+      placeholder: t("Select folder {dir}", { dir: g.dir || "./" }),
+      onChange: ["pickDir", dirKey],
+    }));
+  }
+  rowKids.push(
+    ui.icon("folder", { key: "ic", size: "small", tone: "faint" }),
+    ui.text(g.dir ? sanitizeText(g.dir) : "./", { key: "dir", size: "small", tone: "muted", grow: 1 }),
+    ...countTexts(ui, "n", g.added, g.removed).map((n) => n.tone("faint")),
+  );
   const head = ui.card([
-    ui.row([
-      ui.icon("folder", { key: "ic", size: "small", tone: "faint" }),
-      ui.text(g.dir ? sanitizeText(g.dir) : "./", { key: "dir", size: "small", tone: "muted", grow: 1 }),
-      ...countTexts(ui, "n", g.added, g.removed).map((n) => n.tone("faint")),
-    ], { key: "row", gap: 7 }),
+    ui.row(rowKids, { key: "row", gap: 5 }),
   ], { key: "head", variant: "section", size: "small", gap: 0 });
   if (g.dir && g.dir.length <= 256) head.contextMenu("change-dir", g.dir);
-  return stack(ui, [head, ...g.files.map((f) => renderFileRow(s, ui, t, f))], { key: safeKey("g", g.dir || ".") });
+  const kids = collapsed ? [head] : [head, ...g.files.map((f) => renderFileRow(s, ui, t, f))];
+  return stack(ui, kids, { key: safeKey("g", dirKey) });
 }
 
 export function renderChangesBody(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
@@ -257,12 +315,22 @@ export function renderChangesBody(s: PanelState, ui: Ui, ctx: ScopeContext): UiN
 
   const files = scopeFiles(s);
   // The files a conflict stopped on have their own list, above.
-  const listed = isReadOnlyScope(s) ? files : files.filter((f) => f.status !== "conflicted");
-  if (listed.length === 0) {
+  const allListed = isReadOnlyScope(s) ? files : files.filter((f) => f.status !== "conflicted");
+  if (allListed.length === 0) {
     if (files.length > 0) return stack(ui, [], { key: "changes-list" });
     return ui.card([
       ui.text(t("No changes."), { key: "changes-empty", size: "small", tone: "muted" }),
     ], { key: "changes-empty-pad", variant: "section", gap: 0 });
+  }
+  const filterQuery = (s.ephemeral?.changesFilter || "").trim();
+  const listed = filterQuery ? allListed.filter((f) => matchesChangesFilter(f, filterQuery)) : allListed;
+  if (listed.length === 0) {
+    return ui.card([
+      ui.row([
+        ui.text(t("No matching changes."), { key: "changes-filter-empty", size: "small", tone: "muted", grow: 1 }),
+        ui.button(t("Clear"), { key: "changes-filter-clear-empty", variant: "ghost", size: "small", onTap: ["setChangesFilter", ""] }),
+      ], { key: "changes-filter-empty-row", gap: 6 }),
+    ], { key: "changes-filter-empty-pad", variant: "section", gap: 0 });
   }
 
   // A long list shows its first folders and sums up the rest in a row that
@@ -507,9 +575,18 @@ export function renderChangesSection(s: PanelState, ui: Ui, ctx: ScopeContext): 
   const readOnly = isReadOnlyScope(s);
   const listed = readOnly ? files : files.filter((f) => f.status !== "conflicted");
   const picked = readOnly ? 0 : pickedCount(listed, s.skip);
-  const head = [
-    ui.text(t("Changes"), { key: "changes-title", size: "small", weight: "semibold", tone: "muted" }),
-  ];
+  const head: UiNode[] = [];
+  if (listed.length > 0 && !readOnly) {
+    const allState = picked === listed.length ? "on" : (picked === 0 ? "off" : "mixed");
+    head.push(ui.checkbox(allState, "", {
+      key: "changes-select-all",
+      tone: "success",
+      size: "small",
+      placeholder: picked === listed.length ? t("Unselect all") : t("Select all"),
+      onChange: ["pickAll"],
+    }));
+  }
+  head.push(ui.text(t("Changes"), { key: "changes-title", size: "small", weight: "semibold", tone: "muted" }));
   if (listed.length > 0) head.push(ui.text(String(listed.length), { key: "changes-count", size: "small", tone: "muted" }));
   head.push(ui.text("", { key: "changes-spacer", grow: 1 }));
   if (listed.length > 0 && !readOnly) {
@@ -521,16 +598,53 @@ export function renderChangesSection(s: PanelState, ui: Ui, ctx: ScopeContext): 
   ];
   const ctxBar = renderScopeContextBar(s, ui, ctx);
   if (ctxBar) kids.push(ctxBar);
+  const filterVal = s.ephemeral?.changesFilter || "";
+  if (listed.length > 0 || filterVal) {
+    const trimmed = filterVal.trim();
+    const matched = trimmed ? listed.filter((f) => matchesChangesFilter(f, trimmed)).length : listed.length;
+    const filterRow: UiNode[] = [
+      ui.input(filterVal, {
+        key: "changes-filter",
+        placeholder: t("Filter changes…"),
+        grow: 1,
+        onChange: ["setChangesFilter"],
+      }),
+    ];
+    if (filterVal) {
+      filterRow.push(
+        ui.text(t("Showing {shown} of {total}", { shown: matched, total: listed.length }), {
+          key: "changes-filter-count",
+          size: "small",
+          tone: "faint",
+        }),
+        ui.button("", {
+          key: "changes-filter-clear",
+          icon: "x",
+          variant: "ghost",
+          size: "small",
+          placeholder: t("Clear"),
+          onTap: ["setChangesFilter", ""],
+        }),
+      );
+    }
+    kids.push(ui.card([ui.row(filterRow, { key: "changes-filter-row", gap: 4 })], {
+      key: "changes-filter-bar",
+      variant: "ghost",
+      size: "small",
+      gap: 0,
+    }));
+  }
   kids.push(renderChangesBody(s, ui, ctx));
   return stack(ui, kids, { key: "changes-section" });
 }
 
 // renderConflictsSection lists the files a merge, rebase, cherry-pick, or
-// revert stopped on, each to open or to hand to an agent to resolve.
+// revert stopped on, each to open, accept ours/theirs, or hand to an agent.
 export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
   const t = ctx.t;
   const files = ((s.status && s.status.files) || []).filter((f) => f.status === "conflicted");
   if (files.length === 0 || isReadOnlyScope(s)) return null;
+  const busy = Boolean(s.busy);
   const shownFiles = files.slice(0, MAX_CONFLICTS_SHOWN);
   const rows = shownFiles.map((f) => {
     const path = String(f.path || "");
@@ -541,6 +655,22 @@ export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext)
       ui.text("!", { key: "st", variant: "mono", size: "small", weight: "medium", tone: "danger" }),
       ui.text(name, { key: "name" }),
       ui.text(dir, { key: "dir", size: "small", tone: "faint", grow: 1 }),
+      ui.button(t("Ours"), {
+        key: "ours",
+        variant: "ghost",
+        size: "small",
+        disabled: busy,
+        placeholder: t("Accept ours"),
+        onTap: ["resolveConflictSide", "ours", path],
+      }),
+      ui.button(t("Theirs"), {
+        key: "theirs",
+        variant: "ghost",
+        size: "small",
+        disabled: busy,
+        placeholder: t("Accept theirs"),
+        onTap: ["resolveConflictSide", "theirs", path],
+      }),
       ui.button(t("Resolve with agent"), {
         key: "resolve",
         icon: "sparkles",
@@ -550,8 +680,8 @@ export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext)
         weight: "medium",
         onTap: ["resolveConflict", path],
       }),
-    ], { key: safeKey("cfl", path), size: "small", gap: 9, onTap: ["openFileDiff", path] });
-    if (path.length <= 256) row.contextMenu("change-file", path);
+    ], { key: safeKey("cfl", path), size: "small", gap: 6, onTap: ["openFileDiff", path] });
+    if (path.length <= 256) row.contextMenu("conflict-file", path);
     return row;
   });
   if (files.length > shownFiles.length) {
@@ -566,6 +696,16 @@ export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext)
       ui.row([
         ui.text(t("Conflicts"), { key: "conflicts-title", size: "small", weight: "semibold", tone: "danger" }),
         ui.text(String(files.length), { key: "conflicts-count", size: "small", tone: "muted" }),
+        ui.text("", { key: "conflicts-spacer", grow: 1 }),
+        ui.button(t("Resolve all with agent"), {
+          key: "conflicts-resolve-all",
+          icon: "sparkles",
+          tone: "warning",
+          variant: "outline",
+          size: "small",
+          disabled: busy,
+          onTap: ["resolveAllConflicts"],
+        }),
       ], { key: "conflicts-head-row", gap: 8 }),
     ], { key: "conflicts-head", variant: "section", size: "small", gap: 0 }),
     stack(ui, rows, { key: "conflicts-list" }),

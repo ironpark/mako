@@ -41,6 +41,11 @@ export function initialEphemeralState(): PanelEphemeralState {
     guideRuns: {},
     guideGen: 0,
     guideOpen: {},
+    collapsedDirs: {},
+    selectedStash: null,
+    changesFilter: "",
+    branchesFilter: "",
+    historyFilter: "",
   };
 }
 
@@ -91,7 +96,7 @@ export function initialState(): PanelState {
     amend: false,
     busy: "",
     note: { text: "", err: false, authRetry: null },
-    open: { changes: true, stashes: false, branches: false, history: true },
+    open: { changes: true, stashes: false, branches: false, worktrees: false, history: true },
     allChanges: false,
     changesPage: 0,
     branchPage: { local: 0, remote: 0 },
@@ -333,6 +338,11 @@ export function resetForNewRepo(s: PanelState, nextRoot: string): void {
   ep.allPrFiles = false;
   ep.viewedOpen = false;
   ep.descOpen = null;
+  ep.collapsedDirs = {};
+  ep.selectedStash = null;
+  ep.changesFilter = "";
+  ep.branchesFilter = "";
+  ep.historyFilter = "";
   s.amend = false;
   s.allChanges = false;
   s.changesPage = 0;

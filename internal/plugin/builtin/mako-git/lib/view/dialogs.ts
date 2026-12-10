@@ -417,10 +417,13 @@ export function renderDialog(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode |
       : t("The branch starts at the current commit, and your changes come along.");
     actionLabel = t("Create branch");
   } else if (d.kind === "stash") {
-    title = t("Stash changes");
+    const partial = Array.isArray(d.paths) && d.paths.length > 0;
+    title = partial ? t("Stash {count} selected files", { count: d.paths!.length }) : t("Stash changes");
     fieldLabel = t("Message");
     placeholder = t("Optional");
-    note = t("Every change, new files too, is put aside and the work tree left clean.");
+    note = partial
+      ? t("Only the selected files are stashed; other changes stay in the work tree.")
+      : t("Every change, new files too, is put aside and the work tree left clean.");
     actionLabel = t("Stash");
   } else if (d.kind === "tag") {
     title = t("New tag");

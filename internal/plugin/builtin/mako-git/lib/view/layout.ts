@@ -17,6 +17,7 @@ import { renderCommitContextMenu, renderHistoryPane } from "./history.js";
 import { renderForgeLine, renderOperationBanner, renderStatusLine } from "./lines.js";
 import { renderStashContextMenu, renderStashesSection } from "./stashes.js";
 import { renderToolbar } from "./toolbar.js";
+import { renderWorktreeContextMenus, renderWorktreesSection } from "./worktrees.js";
 
 // The host accepts adaptive direction on split nodes.
 declare module "@mako/plugin" {
@@ -51,6 +52,10 @@ function renderChangesView(s: PanelState, ui: Ui, ctx: ScopeContext, standalone:
     ui.divider({ key: "branches-div" }),
     renderBranchesSection(s, ui, ctx),
   );
+  const worktrees = renderWorktreesSection(s, ui, ctx);
+  if (worktrees) {
+    sections.push(ui.divider({ key: "worktrees-div" }), worktrees);
+  }
   kids.push(ui.scroll([
     stack(ui, sections, { key: "worktree-inner" }),
   ], { key: "worktree-scroll", grow: 1, gap: 0 }));
@@ -84,6 +89,7 @@ export function renderLayout(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
       ...renderChangeContextMenus(s, ui, ctx.t),
       renderStashContextMenu(s, ui, ctx.t),
       ...renderBranchContextMenus(s, ui, ctx.t),
+      ...renderWorktreeContextMenus(s, ui, ctx.t),
       renderCommitContextMenu(s, ui, ctx.t),
       ...renderForgeContextMenus(s, ui, ctx),
     );

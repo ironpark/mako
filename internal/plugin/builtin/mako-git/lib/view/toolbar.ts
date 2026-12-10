@@ -5,7 +5,7 @@ import type { PanelState, ScopeContext, Ui, UiNode } from "../types.js";
 import type { RowOptions } from "@mako/plugin";
 import { autoFixAvailable, isPrOpen } from "../autofix.js";
 import { lineCount } from "../i18n.js";
-import { folderName, isRepo, safeKey, sanitizeText } from "../state.js";
+import { folderName, isDefaultBranch, isRepo, pickedCount, safeKey, sanitizeText } from "../state.js";
 
 function makeToolbar(ui: Ui, children: UiNode[], opts: RowOptions) {
   if (typeof ui.toolbar === "function") {
@@ -160,6 +160,8 @@ export function renderToolbar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode 
 
   // With commits to push, the push stands out, saying how many.
   const ahead = Number(st.ahead) || 0;
+  const behind = Number(st.behind) || 0;
+  const canForcePush = !isDefaultBranch(st) && ahead > 0;
   const pushBtn = ui.button(ahead > 0 ? `${t("Push")} ${lineCount(ahead)}` : "", {
     key: "tb-push",
     icon: "arrow-up",
@@ -172,6 +174,9 @@ export function renderToolbar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode 
     onTap: ["push"],
   });
 
+  const nonConflicted = files.filter((f) => f.status !== "conflicted");
+  const selectedCount = pickedCount(nonConflicted, s.skip);
+  const hasPartialSelection = selectedCount > 0 && selectedCount < nonConflicted.length;
 
   // Overflow ⋯ menu
   const moreItems = [
@@ -179,6 +184,12 @@ export function renderToolbar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode 
     ui.menuItem(t("Pull"), { key: "op-pull", disabled: busy, onTap: ["pull"] }),
     ui.menuItem(t("Pull (rebase)"), { key: "op-pull-rebase", disabled: busy, onTap: ["pullRebase"] }),
     ui.menuItem(t("Push"), { key: "op-push", disabled: busy, onTap: ["push"] }),
+    ui.menuItem(t("Force push (--force-with-lease)…"), {
+      key: "op-force-push",
+      tone: "warning",
+      disabled: busy || !canForcePush,
+      onTap: ["askForcePush"],
+    }),
     ui.menuItem(t("Create pull request…"), { key: "op-pr", onTap: ["createPR"] }),
   ];
 
@@ -191,8 +202,14 @@ export function renderToolbar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode 
     }));
   }
 
+  moreItems.push(ui.divider({ key: "more-div-1" }));
+  if (hasPartialSelection) {
+    moreItems.push(
+      ui.menuItem(t("Stash selected…"), { key: "op-stash-selected", disabled: busy, onTap: ["askStashSelected"] }),
+      ui.menuItem(t("Discard selected…"), { key: "op-discard-selected", tone: "danger", disabled: busy, onTap: ["askDiscardSelected"] }),
+    );
+  }
   moreItems.push(
-    ui.divider({ key: "more-div-1" }),
     ui.menuItem(t("Stash changes…"), { key: "op-stash", disabled: busy, onTap: ["askStash"] }),
     ui.menuItem(t("Discard all changes…"), {
       key: "op-discard-all",
@@ -226,8 +243,23 @@ export function renderToolbar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode 
     placeholder: t("Git actions"),
   });
 
+  const rightItems: UiNode[] = [pullBtn, pushBtn];
+  if (canForcePush && behind > 0) {
+    rightItems.push(ui.button(t("Force push"), {
+      key: "tb-force-push",
+      icon: "upload",
+      variant: "outline",
+      tone: "warning",
+      size: "small",
+      placeholder: t("Force push (--force-with-lease)…"),
+      disabled: busy,
+      onTap: ["askForcePush"],
+    }));
+  }
+  rightItems.push(moreMenu);
+
   return makeToolbar(ui, [
     ui.row(leftItems, { key: "tb-left", gap: 4, grow: 1 }),
-    ui.row([pullBtn, pushBtn, moreMenu], { key: "tb-right", gap: 2 }),
+    ui.row(rightItems, { key: "tb-right", gap: 2 }),
   ], { key: "toolbar", gap: 4 });
 }
