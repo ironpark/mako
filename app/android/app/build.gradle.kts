@@ -5,7 +5,11 @@ plugins {
 
 android {
     namespace = "dev.ironpark.mako"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.ironpark.mako"
@@ -48,14 +52,14 @@ android {
     }
 
     // The protocol's messages, generated from proto/ (buf.gen.yaml).
-    sourceSets["main"].java.srcDir("src/gen/java")
+    sourceSets["main"].java.directories.add("src/gen/java")
 
     packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20260814")
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.7.0")

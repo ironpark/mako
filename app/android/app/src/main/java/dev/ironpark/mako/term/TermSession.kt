@@ -62,7 +62,7 @@ class TermSession(
     val status: StateFlow<Status> = _status.asStateFlow()
 
     /** The terminal, made after the flows its callbacks touch, and again at the session's size by each snapshot. */
-    var emulator: TerminalEmulator = TerminalEmulator(this, 80, 24, TRANSCRIPT, Client)
+    var emulator: TerminalEmulator = TerminalEmulator(this, 80, 24, 0, 0, TRANSCRIPT, Client)
         private set
 
     private val outbox = Channel<ByteArray>(Channel.UNLIMITED)
@@ -133,7 +133,7 @@ class TermSession(
                         synchronized(lock) {
                             emulator = TerminalEmulator(
                                 this, snap.cols.coerceAtLeast(1), snap.rows.coerceAtLeast(1),
-                                TRANSCRIPT, Client,
+                                0, 0, TRANSCRIPT, Client,
                             )
                         }
                         _status.value = Status.Live
@@ -251,7 +251,7 @@ class TermSession(
         if (cols <= 0 || rows <= 0) return
         synchronized(lock) {
             if (emulator.mColumns == cols && emulator.mRows == rows) return
-            emulator.resize(cols, rows)
+            emulator.resize(cols, rows, 0, 0)
         }
         changed()
     }

@@ -1,17 +1,17 @@
 [versions]
-agp = "9.1.0"
-kotlin = "2.3.20"
-composeBom = "2026.09.00"
+agp = "9.5.3"
+kotlin = "2.5.0"
+composeBom = "2026.12.00"
 activity = "1.13.0"
-lifecycle = "2.11.0"
+lifecycle = "2.11.1"
 navigation = "2.10.2"
 coreKtx = "1.19.1"
 coroutines = "1.11.0"
-protobuf = "4.36.2"
-termux = "v0.118.1"
-camerax = "1.5.1"
-zxing = "3.5.3"
-markdown = "0.41.0"
+protobuf = "4.37.0"
+termux = "v0.118.3"
+camerax = "1.7.0"
+zxing = "3.5.4"
+markdown = "0.46.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
