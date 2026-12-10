@@ -101,14 +101,15 @@ type Daemon struct {
 	cleanups        map[*session.Session]chan struct{}
 	conversations   conversations
 	approvals       approvals
-	turns           turnCheckpoints // whether each session's turn has its checkpoint; see checkpoints.go
-	layouts         windowLayouts   // the window layouts' changes staged here, and what is node-local of them; see layouts.go
-	metaPromptAsks  metaPromptAsks  // the meta prompts agents ask the user to save; see agent_metaprompts.go
-	metaMigrateMu   sync.Mutex      // guards one-time v1 template migration per target directory
-	metaMigratedDir string          // last meta-prompts directory auto-migrated
-	secretAsks      secretAsks      // the secrets agents ask the user for, waiting; see agent_secrets.go
-	secrets         sessionSecrets  // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
-	routines        routineRunner   // the routines' files and the runs they start; see routines.go
+	turns           turnCheckpoints    // whether each session's turn has its checkpoint; see checkpoints.go
+	layouts         windowLayouts      // the window layouts' changes staged here, and what is node-local of them; see layouts.go
+	metaPromptAsks  metaPromptAsks     // the meta prompts agents ask the user to save; see agent_metaprompts.go
+	metaMigrateMu   sync.Mutex         // guards one-time v1 template migration per target directory
+	metaMigratedDir string             // last meta-prompts directory auto-migrated
+	secretAsks      secretAsks         // the secrets agents ask the user for, waiting; see agent_secrets.go
+	secrets         sessionSecrets     // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
+	reqEnv          sessionRequestEnvs // ephemeral OpenSession.Env held in memory alone; see req_env.go
+	routines        routineRunner      // the routines' files and the runs they start; see routines.go
 	peers           *peerTable
 	ssh             *sshManager
 

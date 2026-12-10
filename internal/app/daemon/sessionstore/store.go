@@ -709,7 +709,7 @@ func (tx *Tx) Move(lease *Lease, opts MoveOpts) (*Record, error) {
 	}
 	rec.Place = opts.Place.Clone()
 	if opts.Request != nil {
-		rec.Def.Request = proto.CloneOf(opts.Request)
+		rec.Def.Request = stripRequestEnv(opts.Request)
 	}
 	if opts.Headless != nil {
 		rec.Def.Headless = *opts.Headless

@@ -38,6 +38,12 @@ func TestSavedSessionsResumeOnlyOnAttach(t *testing.T) {
 	if _, err := first.renameSession(s.ID(), "API 작업"); err != nil {
 		t.Fatal(err)
 	}
+	if len(mustTestRecord(t, first, s.ID()).Def.Request.GetEnv()) != 0 {
+		t.Fatalf("sessionstore retained request env in memory: %v", mustTestRecord(t, first, s.ID()).Def.Request.GetEnv())
+	}
+	if first.sessionRequestEnv(s.ID())["EXAMPLE"] != "value" {
+		t.Fatalf("daemon missing ephemeral request env: %v", first.sessionRequestEnv(s.ID()))
+	}
 	first.sessions.closeAll()
 
 	restored := newDaemon()
@@ -48,8 +54,8 @@ func TestSavedSessionsResumeOnlyOnAttach(t *testing.T) {
 	if len(restored.sessions.list()) != 0 {
 		t.Fatal("restoration started a process")
 	}
-	if mustTestRecord(t, restored, s.ID()).Def.Request.GetEnv()["EXAMPLE"] != "value" {
-		t.Fatal("lost launch inputs")
+	if got := mustTestRecord(t, restored, s.ID()).Def.Request.GetEnv(); len(got) != 0 {
+		t.Fatalf("restored record persisted OpenSession.Env to disk: %v", got)
 	}
 	// Two clients viewing the same saved session share a single process.
 	var wg sync.WaitGroup
@@ -210,8 +216,8 @@ func TestSavedSessionsOfTheJSONEraLoad(t *testing.T) {
 		eInfo.GetState() != protocol.StateStopped || e.Conv.TranscriptPath != "/logs/b609d53c.jsonl" {
 		t.Fatalf("info %v, path %q", eInfo, e.Conv.TranscriptPath)
 	}
-	if e.Def.Request.GetProject() != "/src/api" || e.Def.Request.GetEnv()["A"] != "1" {
-		t.Fatalf("request %v", e.Def.Request)
+	if e.Def.Request.GetProject() != "/src/api" || len(e.Def.Request.GetEnv()) != 0 {
+		t.Fatalf("request %v (expected legacy request.env scrubbed)", e.Def.Request)
 	}
 	// Saved again and read back, it is the same.
 	if err := d.storeSessions().Flush(); err != nil {

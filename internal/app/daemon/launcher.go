@@ -268,12 +268,18 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 		return live, nil
 	}
 
+	reqEnv := maps.Clone(attempt.req.GetEnv())
+	if len(reqEnv) == 0 {
+		reqEnv = d.sessionRequestEnv(id)
+	} else {
+		d.setSessionRequestEnv(id, reqEnv)
+	}
 	st := &startState{
 		d:          d,
 		lease:      lease,
 		id:         id,
 		req:        proto.CloneOf(attempt.req),
-		env:        attempt.req.GetEnv(),
+		env:        reqEnv,
 		configured: d.agents(),
 		parent:     attempt.parent,
 		parentNode: attempt.parentNode,
@@ -311,6 +317,9 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 			st.holder = ""
 		}
 		st.rollbackWorktree()
+		if !committed && !st.existed {
+			d.deleteSessionRequestEnv(id)
+		}
 		if recovered != nil {
 			panic(recovered)
 		}
@@ -1623,7 +1632,7 @@ func (l *sshDirectLauncher) resolveLaunch(ctx context.Context, st *startState) (
 	if err := sshdirect.RefuseSecretRefs(sshdirect.SessionLaunch{
 		Agent:       req.GetAgent(),
 		Profile:     req.GetProfile(),
-		Env:         req.GetEnv(),
+		Env:         st.env,
 		LocalAgents: localAgents,
 	}); err != nil {
 		return launchgate.CheckedLaunch{}, err
@@ -1681,7 +1690,7 @@ func (l *sshDirectLauncher) prepare(_ context.Context, st *startState) (*launche
 		Profile:     req.GetProfile(),
 		Project:     req.GetProject(),
 		Args:        req.GetArgs(),
-		Env:         req.GetEnv(),
+		Env:         st.env,
 		Model:       req.GetModel(),
 		Effort:      req.GetEffort(),
 		Yolo:        req.Yolo,

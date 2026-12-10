@@ -155,15 +155,15 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 
 	var baseReq *protocol.OpenSession
 	if hasSaved && saved.Def.Request != nil {
-		baseReq = proto.CloneOf(saved.Def.Request)
+		baseReq = d.withSessionRequestEnv(sessionID, saved.Def.Request)
 	} else {
-		baseReq = &protocol.OpenSession{
+		baseReq = d.withSessionRequestEnv(sessionID, &protocol.OpenSession{
 			Agent:   info.GetAgent(),
 			Profile: info.GetProfile(),
 			Project: oldProject,
 			Cols:    info.GetCols(),
 			Rows:    info.GetRows(),
-		}
+		})
 	}
 	nextReq := proto.CloneOf(baseReq)
 	nextReq.NodeId = ""

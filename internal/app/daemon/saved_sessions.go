@@ -502,8 +502,13 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		return nil, err
 	}
 	d.maybeGenerateBranchSlug(ctx, req, rawPrompt)
-	s, err := d.startSessionAs(launchgate.WithOrigin(ctx, origin), newSessionID(), req, parent)
+	id := newSessionID()
+	if len(req.GetEnv()) > 0 {
+		d.setSessionRequestEnv(id, req.GetEnv())
+	}
+	s, err := d.startSessionAs(launchgate.WithOrigin(ctx, origin), id, req, parent)
 	if err != nil {
+		d.deleteSessionRequestEnv(id)
 		return nil, err
 	}
 	if name != "" {
@@ -684,13 +689,14 @@ func (d *Daemon) attachScopedSession(ctx context.Context, targetNodeID, id strin
 	if !d.sessionMatchesTarget(targetNodeID, savedNodeID) {
 		return nil, fmt.Errorf("unknown session %q", id)
 	}
+	req := d.withSessionRequestEnv(id, rec.Def.Request)
 	if nodeID := cmp.Or(rec.Def.Request.GetNodeId(), rec.Def.NodeID); config.IsSSHNodeID(nodeID) {
 		if !d.isDirectSSH(nodeID) {
 			return nil, fmt.Errorf("SSH host %q is no longer available in direct SSH mode", nodeID)
 		}
-		return d.startDirectSSHSessionWithLease(ctx, lease, rec.Def.Request, rec.Def.ParentID)
+		return d.startDirectSSHSessionWithLease(ctx, lease, req, rec.Def.ParentID)
 	}
-	return d.startSessionWithLease(ctx, lease, rec.Def.Request, rec.Def.ParentID, rec.Def.ParentNodeID, "")
+	return d.startSessionWithLease(ctx, lease, req, rec.Def.ParentID, rec.Def.ParentNodeID, "")
 }
 
 func resolveOpenLaunch(req *protocol.OpenSession, env map[string]string, configured map[string]agentspec.Agent) (agentspec.Launch, error) {
@@ -1055,6 +1061,7 @@ func (d *Daemon) closeSession(id string) error {
 	_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		return tx.DeleteSession(lease)
 	})
+	d.deleteSessionRequestEnv(id)
 	if live {
 		d.sessions.remove(id)
 	}
@@ -1252,14 +1259,15 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 	}
 
 	var resumed *session.Session
+	req := d.withSessionRequestEnv(id, rec.Def.Request)
 	if nodeID := cmp.Or(rec.Def.Request.GetNodeId(), rec.Def.NodeID); config.IsSSHNodeID(nodeID) {
 		if !d.isDirectSSH(nodeID) {
 			err = fmt.Errorf("SSH host %q is no longer available in direct SSH mode", nodeID)
 		} else {
-			resumed, err = d.startDirectSSHSessionWithLease(ctx, lease, rec.Def.Request, rec.Def.ParentID)
+			resumed, err = d.startDirectSSHSessionWithLease(ctx, lease, req, rec.Def.ParentID)
 		}
 	} else {
-		resumed, err = d.startSessionWithLease(ctx, lease, rec.Def.Request, rec.Def.ParentID, rec.Def.ParentNodeID, "")
+		resumed, err = d.startSessionWithLease(ctx, lease, req, rec.Def.ParentID, rec.Def.ParentNodeID, "")
 	}
 	if err != nil {
 		if transitionedToStopped {

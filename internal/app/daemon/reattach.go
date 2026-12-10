@@ -25,6 +25,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
@@ -408,7 +409,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 	if d.coreBinary != "" {
 		spec.Spawner = d.sessionSpawner(activeRun, run)
 	}
-	launch, launchErr := recordResolveLaunch(rec, baseDef.Request, baseDef.Request.GetEnv(), d.agents())
+	launch, launchErr := recordResolveLaunch(rec, baseDef.Request, d.requestEnvFor(id, baseDef.Request), d.agents())
 	var launchCmd []string
 	if launchErr == nil && len(launch.Command) > 0 {
 		launchCmd = slices.Clone(launch.Command)
@@ -810,14 +811,22 @@ func validCodexEndpoint(run, id, sandboxMode string, endpoint *corewire.CodexMet
 func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Record, endpoint corewire.CodexMeta, cfg codexbridge.ServerLaunchConfig, threadID string, overrides codexbridge.RestartOverrides) (*codexbridge.RestartOutcome, error) {
 	r := rec.Def.Request
 	configured := d.agents()
-	rawLaunch, err := resolveOpenLaunch(r, r.GetEnv(), configured)
+	id := cfg.SessionID
+	reqEnv := d.sessionRequestEnv(id)
+	baseEnv := transcript.Env(nil, cfg.ServerEnv)
+	if len(reqEnv) > 0 {
+		if baseEnv == nil {
+			baseEnv = make(map[string]string, len(reqEnv))
+		}
+		maps.Copy(baseEnv, reqEnv)
+	}
+	rawLaunch, err := resolveOpenLaunch(r, baseEnv, configured)
 	if err != nil {
 		return nil, err
 	}
 	if len(rawLaunch.Command) == 0 || !isNative("codex", rawLaunch.Command[0]) {
 		return nil, fmt.Errorf("native Codex launch unavailable")
 	}
-	id := cfg.SessionID
 	extra := d.projectDirs(cfg.Project)
 	cl, err := d.checkLaunchAndSandbox(ctx, rawLaunch, checkLaunchOpts{
 		RunID:     id,
@@ -835,7 +844,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 		return nil, err
 	}
 	launch := cl.Launch()
-	if err = d.resolveLaunchSecretsWith(ctx, "codex", r.GetProfile(), r.GetEnv(), configured, &launch); err != nil {
+	if err = d.resolveLaunchSecretsWith(ctx, "codex", r.GetProfile(), reqEnv, configured, &launch); err != nil {
 		return nil, err
 	}
 	launch.SetEnv("MAKO_SESSION", id)
@@ -920,7 +929,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 	if peer == nil && d.coreBinary == "" {
 		return false, fmt.Errorf("agent %q: %w", info.GetAgent(), errEndpointSessionCore)
 	}
-	launch, err := recordResolveLaunch(rec, baseDef.Request, baseDef.Request.GetEnv(), d.agents())
+	launch, err := recordResolveLaunch(rec, baseDef.Request, d.requestEnvFor(id, baseDef.Request), d.agents())
 	if err != nil {
 		return false, err
 	}

@@ -179,11 +179,12 @@ func TestPromotionSerializesWithAutoRestoreAndStaleTicketSkipped(t *testing.T) {
 			ID: id,
 			Def: sessionstore.Definition{
 				Agent:   "gated",
-				Request: &protocol.OpenSession{Agent: "gated", Project: repo, Env: env},
+				Request: &protocol.OpenSession{Agent: "gated", Project: repo},
 			},
 			Place:   sessionstore.Place{Project: repo},
 			Restore: sessionstore.RestorePolicy{WasRunning: true},
 		})
+		d.setSessionRequestEnv(id, env)
 		d.updateConfig(func(c *config.Config) {
 			c.Restore = config.Restore{Enabled: true, Rules: []config.RestoreRule{{Program: os.Args[0]}}}
 		})

@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -343,7 +341,7 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 			lease.Release()
 			continue
 		}
-		reqToStart := proto.CloneOf(cur.Def.Request)
+		reqToStart := d.withSessionRequestEnv(cur.ID, cur.Def.Request)
 		if fallbackPlainShell && len(reqToStart.Args) > 0 {
 			reqToStart.Args = nil
 		}
@@ -377,7 +375,7 @@ func (d *Daemon) shouldAutoRestore(cfg config.Restore, id string, rec *sessionst
 
 	// Non-shell session: always evaluate its resolved launch command against
 	// trust rules (never an untrusted child process ResumeHint).
-	launch, err := recordResolveLaunch(rec, req, req.GetEnv(), configured)
+	launch, err := recordResolveLaunch(rec, req, d.requestEnvFor(id, req), configured)
 	if err != nil || len(launch.Command) == 0 {
 		return false, false
 	}

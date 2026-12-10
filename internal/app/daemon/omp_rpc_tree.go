@@ -23,7 +23,6 @@ import (
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"google.golang.org/protobuf/proto"
 )
 
 const ompTreeTimeout = 165 * time.Second
@@ -250,11 +249,17 @@ func (b *ompRPCBridge) ompTreeFork(ctx context.Context, entryID string) (ompview
 	// #184-2: Acquire target newID's Lease, launchgate.CheckedLaunch (inheriting source's
 	// sandbox floor via launchgate.SandboxOrigin), and homeGate.RLock inside runStartAttempt
 	// BEFORE executing the OMP fork sidecar in ompRPCLauncher.prepare.
-	req := proto.CloneOf(source.Def.Request)
+	sourceID := b.session.ID()
+	req := b.d.withSessionRequestEnv(sourceID, source.Def.Request)
 	req.NodeId, req.Name, req.ParentSessionId, req.Prompt = "", "", "", ""
 	req.Devices = nil // The source keeps its device leases.
 	req.Project = source.Place.Project
 	newID := newSessionID()
+	if req.GetAgent() == source.Def.Agent && req.GetProfile() == source.Def.Profile {
+		b.d.copySessionRequestEnv(sourceID, newID)
+	} else {
+		req.Env = nil
+	}
 	launcher := &ompRPCLauncher{
 		fork: &ompTreeForkPlan{
 			bridge:     b,
@@ -272,6 +277,7 @@ func (b *ompRPCBridge) ompTreeFork(ctx context.Context, entryID string) (ompview
 		launcher: launcher,
 	})
 	if err != nil {
+		b.d.deleteSessionRequestEnv(newID)
 		return out, err
 	}
 	out.Session = b.d.withHead(s.Info())
