@@ -358,4 +358,98 @@ public interface ForgeRunOrBuilder extends
    * @return The generateNotes.
    */
   boolean getGenerateNotes();
+
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @return A list containing the labels.
+   */
+  java.util.List<java.lang.String>
+      getLabelsList();
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @return The count of labels.
+   */
+  int getLabelsCount();
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @param index The index of the element to return.
+   * @return The labels at the given index.
+   */
+  java.lang.String getLabels(int index);
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @param index The index of the element to return.
+   * @return The labels at the given index.
+   */
+  com.google.protobuf.ByteString
+      getLabelsBytes(int index);
+
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @return A list containing the assignees.
+   */
+  java.util.List<java.lang.String>
+      getAssigneesList();
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @return The count of assignees.
+   */
+  int getAssigneesCount();
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @param index The index of the element to return.
+   * @return The assignees at the given index.
+   */
+  java.lang.String getAssignees(int index);
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @param index The index of the element to return.
+   * @return The assignees at the given index.
+   */
+  com.google.protobuf.ByteString
+      getAssigneesBytes(int index);
+
+  /**
+   * <pre>
+   * update_labels replaces a pull request's labels during pr_edit even when
+   * labels is empty (clearing them); when false, labels are only updated if
+   * labels is non-empty (revision 82).
+   * </pre>
+   *
+   * <code>bool update_labels = 22 [json_name = "updateLabels"];</code>
+   * @return The updateLabels.
+   */
+  boolean getUpdateLabels();
 }

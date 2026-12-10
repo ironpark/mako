@@ -270,6 +270,25 @@ if (event.topic === "session.turnCompleted") {
 // @ts-expect-error: unspecified is a wire sentinel
 const bad: HostErrorCode = "unspecified";
 api.forge.run({op: {kind: "review", value: {review: "request-changes", number: 7}}});
+api.forge.run({op: {kind: "issue-create", value: {title: "Bug", body: "desc", labels: ["bug"], assignees: ["alice"]}}});
+api.forge.run({op: {kind: "pr-draft", value: {number: 7, draft: true}}});
+api.forge.run({op: {kind: "pr-edit", value: {number: 7, title: "New", body: "Body", labels: ["ux"], updateLabels: true}}});
+api.git.run({op: "reset", commit: "HEAD~1", resetMode: "soft"});
+api.git.run({op: "resolve-conflict", paths: ["a.txt"], conflictSide: "ours"});
+// @ts-expect-error: hard reset is never permitted
+api.git.run({op: "reset", commit: "HEAD~1", resetMode: "hard"});
+async function checkMeta() {
+  const st = await api.git.status({});
+  const wtDirty: boolean | undefined = st.worktrees?.[0]?.dirty;
+  const list = await api.forge.list({kind: "pr"});
+  const item = list.items?.[0];
+  const color: string | undefined = item?.labelColors?.["bug"];
+  const count: number | undefined = item?.commentsCount;
+  const assignees: string[] | undefined = item?.assignees;
+  const review = item?.review;
+  void [wtDirty, color, count, assignees, review];
+}
+void checkMeta;
 `
 	opts := exits.DefaultVirtualCompilerOptions()
 	opts.Strict = core.TSTrue

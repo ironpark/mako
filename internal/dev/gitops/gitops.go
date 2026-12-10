@@ -122,6 +122,9 @@ func Status(ctx context.Context, dir string) (*protocol.GitChanges, error) {
 		out.Files = append(out.Files, f)
 	}
 	slices.SortFunc(out.Files, func(a, b *protocol.GitFile) int { return strings.Compare(a.GetPath(), b.GetPath()) })
+	if wts, werr := listWorktrees(ctx, out.GetRoot(), out.GetRoot(), len(out.Files) > 0, true); werr == nil {
+		out.Worktrees = wts
+	}
 	return out, nil
 }
 

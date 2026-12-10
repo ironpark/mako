@@ -33,6 +33,8 @@ public  final class ForgeRun extends
     numbers_ = emptyLongList();
     heads_ = emptyProtobufList();
     tag_ = "";
+    labels_ = emptyProtobufList();
+    assignees_ = emptyProtobufList();
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -1227,6 +1229,308 @@ public  final class ForgeRun extends
   private void clearGenerateNotes() {
 
     generateNotes_ = false;
+  }
+
+  public static final int LABELS_FIELD_NUMBER = 20;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> labels_;
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @return A list containing the labels.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getLabelsList() {
+    return labels_;
+  }
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @return The count of labels.
+   */
+  @java.lang.Override
+  public int getLabelsCount() {
+    return labels_.size();
+  }
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @param index The index of the element to return.
+   * @return The labels at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getLabels(int index) {
+    return labels_.get(index);
+  }
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the labels at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getLabelsBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        labels_.get(index));
+  }
+  private void ensureLabelsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        labels_;  if (!tmp.isModifiable()) {
+      labels_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @param index The index to set the value at.
+   * @param value The labels to set.
+   */
+  private void setLabels(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureLabelsIsMutable();
+    labels_.set(index, value);
+  }
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @param value The labels to add.
+   */
+  private void addLabels(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureLabelsIsMutable();
+    labels_.add(value);
+  }
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @param values The labels to add.
+   */
+  private void addAllLabels(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureLabelsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, labels_);
+  }
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   */
+  private void clearLabels() {
+    labels_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * labels are label names for issue_create or pr_edit (revision 82).
+   * </pre>
+   *
+   * <code>repeated string labels = 20 [json_name = "labels"];</code>
+   * @param value The bytes of the labels to add.
+   */
+  private void addLabelsBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureLabelsIsMutable();
+    labels_.add(value.toStringUtf8());
+  }
+
+  public static final int ASSIGNEES_FIELD_NUMBER = 21;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> assignees_;
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @return A list containing the assignees.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getAssigneesList() {
+    return assignees_;
+  }
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @return The count of assignees.
+   */
+  @java.lang.Override
+  public int getAssigneesCount() {
+    return assignees_.size();
+  }
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @param index The index of the element to return.
+   * @return The assignees at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getAssignees(int index) {
+    return assignees_.get(index);
+  }
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the assignees at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getAssigneesBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        assignees_.get(index));
+  }
+  private void ensureAssigneesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        assignees_;  if (!tmp.isModifiable()) {
+      assignees_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @param index The index to set the value at.
+   * @param value The assignees to set.
+   */
+  private void setAssignees(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureAssigneesIsMutable();
+    assignees_.set(index, value);
+  }
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @param value The assignees to add.
+   */
+  private void addAssignees(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureAssigneesIsMutable();
+    assignees_.add(value);
+  }
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @param values The assignees to add.
+   */
+  private void addAllAssignees(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureAssigneesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, assignees_);
+  }
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   */
+  private void clearAssignees() {
+    assignees_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * assignees are account logins for issue_create (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+   * @param value The bytes of the assignees to add.
+   */
+  private void addAssigneesBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureAssigneesIsMutable();
+    assignees_.add(value.toStringUtf8());
+  }
+
+  public static final int UPDATE_LABELS_FIELD_NUMBER = 22;
+  private boolean updateLabels_;
+  /**
+   * <pre>
+   * update_labels replaces a pull request's labels during pr_edit even when
+   * labels is empty (clearing them); when false, labels are only updated if
+   * labels is non-empty (revision 82).
+   * </pre>
+   *
+   * <code>bool update_labels = 22 [json_name = "updateLabels"];</code>
+   * @return The updateLabels.
+   */
+  @java.lang.Override
+  public boolean getUpdateLabels() {
+    return updateLabels_;
+  }
+  /**
+   * <pre>
+   * update_labels replaces a pull request's labels during pr_edit even when
+   * labels is empty (clearing them); when false, labels are only updated if
+   * labels is non-empty (revision 82).
+   * </pre>
+   *
+   * <code>bool update_labels = 22 [json_name = "updateLabels"];</code>
+   * @param value The updateLabels to set.
+   */
+  private void setUpdateLabels(boolean value) {
+    
+    updateLabels_ = value;
+  }
+  /**
+   * <pre>
+   * update_labels replaces a pull request's labels during pr_edit even when
+   * labels is empty (clearing them); when false, labels are only updated if
+   * labels is non-empty (revision 82).
+   * </pre>
+   *
+   * <code>bool update_labels = 22 [json_name = "updateLabels"];</code>
+   */
+  private void clearUpdateLabels() {
+
+    updateLabels_ = false;
   }
 
   public static dev.ironpark.mako.v2.ForgeRun parseFrom(
@@ -2554,6 +2858,308 @@ public  final class ForgeRun extends
       return this;
     }
 
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @return A list containing the labels.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getLabelsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getLabelsList());
+    }
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @return The count of labels.
+     */
+    @java.lang.Override
+    public int getLabelsCount() {
+      return instance.getLabelsCount();
+    }
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @param index The index of the element to return.
+     * @return The labels at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getLabels(int index) {
+      return instance.getLabels(index);
+    }
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the labels at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getLabelsBytes(int index) {
+      return instance.getLabelsBytes(index);
+    }
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @param index The index to set the value at.
+     * @param value The labels to set.
+     * @return This builder for chaining.
+     */
+    public Builder setLabels(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setLabels(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @param value The labels to add.
+     * @return This builder for chaining.
+     */
+    public Builder addLabels(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addLabels(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @param values The labels to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllLabels(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllLabels(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearLabels() {
+      copyOnWrite();
+      instance.clearLabels();
+      return this;
+    }
+    /**
+     * <pre>
+     * labels are label names for issue_create or pr_edit (revision 82).
+     * </pre>
+     *
+     * <code>repeated string labels = 20 [json_name = "labels"];</code>
+     * @param value The bytes of the labels to add.
+     * @return This builder for chaining.
+     */
+    public Builder addLabelsBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addLabelsBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @return A list containing the assignees.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getAssigneesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getAssigneesList());
+    }
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @return The count of assignees.
+     */
+    @java.lang.Override
+    public int getAssigneesCount() {
+      return instance.getAssigneesCount();
+    }
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @param index The index of the element to return.
+     * @return The assignees at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getAssignees(int index) {
+      return instance.getAssignees(index);
+    }
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the assignees at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getAssigneesBytes(int index) {
+      return instance.getAssigneesBytes(index);
+    }
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @param index The index to set the value at.
+     * @param value The assignees to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAssignees(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setAssignees(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @param value The assignees to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAssignees(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addAssignees(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @param values The assignees to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllAssignees(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllAssignees(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAssignees() {
+      copyOnWrite();
+      instance.clearAssignees();
+      return this;
+    }
+    /**
+     * <pre>
+     * assignees are account logins for issue_create (revision 82).
+     * </pre>
+     *
+     * <code>repeated string assignees = 21 [json_name = "assignees"];</code>
+     * @param value The bytes of the assignees to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAssigneesBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addAssigneesBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * update_labels replaces a pull request's labels during pr_edit even when
+     * labels is empty (clearing them); when false, labels are only updated if
+     * labels is non-empty (revision 82).
+     * </pre>
+     *
+     * <code>bool update_labels = 22 [json_name = "updateLabels"];</code>
+     * @return The updateLabels.
+     */
+    @java.lang.Override
+    public boolean getUpdateLabels() {
+      return instance.getUpdateLabels();
+    }
+    /**
+     * <pre>
+     * update_labels replaces a pull request's labels during pr_edit even when
+     * labels is empty (clearing them); when false, labels are only updated if
+     * labels is non-empty (revision 82).
+     * </pre>
+     *
+     * <code>bool update_labels = 22 [json_name = "updateLabels"];</code>
+     * @param value The updateLabels to set.
+     * @return This builder for chaining.
+     */
+    public Builder setUpdateLabels(boolean value) {
+      copyOnWrite();
+      instance.setUpdateLabels(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * update_labels replaces a pull request's labels during pr_edit even when
+     * labels is empty (clearing them); when false, labels are only updated if
+     * labels is non-empty (revision 82).
+     * </pre>
+     *
+     * <code>bool update_labels = 22 [json_name = "updateLabels"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearUpdateLabels() {
+      copyOnWrite();
+      instance.clearUpdateLabels();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeRun)
   }
   @java.lang.Override
@@ -2589,12 +3195,15 @@ public  final class ForgeRun extends
             "tag_",
             "prerelease_",
             "generateNotes_",
+            "labels_",
+            "assignees_",
+            "updateLabels_",
           };
           java.lang.String info =
-              "\u0000\u0013\u0000\u0000\u0001\u0013\u0013\u0000\u0003\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0016\u0000\u0000\u0001\u0016\u0016\u0000\u0005\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0002\u0005\u0208\u0006\u0208\u0007\u0208\b\u0007\t\u0208\n\u0208" +
               "\u000b\u0007\f\u021a\r\u0208\u000e%\u000f\u021a\u0010\u0002\u0011\u0208\u0012\u0007" +
-              "\u0013\u0007";
+              "\u0013\u0007\u0014\u021a\u0015\u021a\u0016\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

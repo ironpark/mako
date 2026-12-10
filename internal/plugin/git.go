@@ -136,32 +136,34 @@ func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background 
 // protocol.GitOpDiscard ("discard_hunk") is intentionally omitted (handled by
 // the native diff tab).
 var allowedGitOps = map[string]bool{
-	protocol.GitOpCommit:       true,
-	protocol.GitOpPush:         true,
-	protocol.GitOpPull:         true,
-	protocol.GitOpFetch:        true,
-	protocol.GitOpCheckout:     true,
-	protocol.GitOpBranch:       true,
-	protocol.GitOpMerge:        true,
-	protocol.GitOpPR:           true,
-	protocol.GitOpRemoveWT:     true,
-	protocol.GitOpDiscardFiles: true,
-	protocol.GitOpIgnore:       true,
-	protocol.GitOpStash:        true,
-	protocol.GitOpStashApply:   true,
-	protocol.GitOpStashPop:     true,
-	protocol.GitOpStashDrop:    true,
-	protocol.GitOpTrack:        true,
-	protocol.GitOpDeleteBranch: true,
-	protocol.GitOpMergeBranch:  true,
-	protocol.GitOpRebase:       true,
-	protocol.GitOpRestack:      true,
-	protocol.GitOpDetach:       true,
-	protocol.GitOpCherryPick:   true,
-	protocol.GitOpRevert:       true,
-	protocol.GitOpTag:          true,
-	protocol.GitOpContinue:     true,
-	protocol.GitOpAbort:        true,
+	protocol.GitOpCommit:          true,
+	protocol.GitOpPush:            true,
+	protocol.GitOpPull:            true,
+	protocol.GitOpFetch:           true,
+	protocol.GitOpCheckout:        true,
+	protocol.GitOpBranch:          true,
+	protocol.GitOpMerge:           true,
+	protocol.GitOpPR:              true,
+	protocol.GitOpRemoveWT:        true,
+	protocol.GitOpDiscardFiles:    true,
+	protocol.GitOpIgnore:          true,
+	protocol.GitOpStash:           true,
+	protocol.GitOpStashApply:      true,
+	protocol.GitOpStashPop:        true,
+	protocol.GitOpStashDrop:       true,
+	protocol.GitOpTrack:           true,
+	protocol.GitOpDeleteBranch:    true,
+	protocol.GitOpMergeBranch:     true,
+	protocol.GitOpRebase:          true,
+	protocol.GitOpRestack:         true,
+	protocol.GitOpDetach:          true,
+	protocol.GitOpCherryPick:      true,
+	protocol.GitOpRevert:          true,
+	protocol.GitOpTag:             true,
+	protocol.GitOpContinue:        true,
+	protocol.GitOpAbort:           true,
+	protocol.GitOpReset:           true,
+	protocol.GitOpResolveConflict: true,
 }
 
 type gitWatchKey struct {
@@ -406,6 +408,21 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 			Base:   wt.GetBase(),
 			Start:  wt.GetStart(),
 		}
+	}
+	for i, wt := range ch.GetWorktrees() {
+		if i == 64 {
+			break
+		}
+		resp.Worktrees = append(resp.Worktrees, &hostapi.GitWorktreeListEntry{
+			Path:     wt.GetPath(),
+			Branch:   wt.GetBranch(),
+			Head:     wt.GetHead(),
+			Bare:     wt.GetBare(),
+			Main:     wt.GetMain(),
+			Locked:   wt.GetLocked(),
+			Prunable: wt.GetPrunable(),
+			Dirty:    wt.GetDirty(),
+		})
 	}
 	return resp, nil
 }
@@ -681,18 +698,38 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 		return nil, err
 	}
 	runReq := &protocol.GitRun{
-		NodeId:  t.Node,
-		Root:    t.Path,
-		Op:      op,
-		Message: req.GetCommitMessage(),
-		Paths:   slices.Clone(req.GetPaths()),
-		Amend:   req.GetAmend(),
-		Branch:  req.GetBranch(),
-		Commit:  req.GetCommit(),
-		Stash:   int64(req.GetStash()),
-		Rebase:  req.GetRebase(),
-		Force:   req.GetForce(),
-		Tag:     req.GetGitTag(),
+		NodeId:       t.Node,
+		Root:         t.Path,
+		Op:           op,
+		Message:      req.GetCommitMessage(),
+		Paths:        slices.Clone(req.GetPaths()),
+		Amend:        req.GetAmend(),
+		Branch:       req.GetBranch(),
+		Commit:       req.GetCommit(),
+		Stash:        int64(req.GetStash()),
+		Rebase:       req.GetRebase(),
+		Force:        req.GetForce(),
+		Tag:          req.GetGitTag(),
+		ResetMode:    enumText(req.GetResetMode(), "GIT_RESET_MODE_"),
+		ConflictSide: enumText(req.GetConflictSide(), "GIT_CONFLICT_SIDE_"),
+	}
+	if op == protocol.GitOpReset {
+		if runReq.ResetMode != protocol.GitResetSoft && runReq.ResetMode != protocol.GitResetMixed {
+			return nil, hostErrorf(ErrInvalidArgument, "reset requires reset_mode \"soft\" or \"mixed\"")
+		}
+		target := strings.TrimSpace(runReq.Commit)
+		if target != "HEAD~1" && !commitPattern.MatchString(target) {
+			return nil, hostErrorf(ErrInvalidArgument, "%q is not a valid reset target", runReq.Commit)
+		}
+		runReq.Commit = target
+	}
+	if op == protocol.GitOpResolveConflict {
+		if runReq.ConflictSide != protocol.GitConflictOurs && runReq.ConflictSide != protocol.GitConflictTheirs {
+			return nil, hostErrorf(ErrInvalidArgument, "resolve_conflict requires conflict_side \"ours\" or \"theirs\"")
+		}
+		if len(runReq.Paths) == 0 {
+			return nil, hostErrorf(ErrInvalidArgument, "resolve_conflict requires at least one path")
+		}
 	}
 	if op == protocol.GitOpRestack {
 		if n := len(req.GetBranches()); n == 0 || n > maxStackBranches {

@@ -62,11 +62,19 @@ func runOp(ctx context.Context, r *protocol.GitRun) (string, bool, error) {
 	case protocol.GitOpIgnore:
 		err = ignore(root, r.GetPaths())
 	case protocol.GitOpStash:
-		args := []string{"stash", "push", "--include-untracked"}
-		if msg := strings.TrimSpace(r.GetMessage()); msg != "" {
-			args = append(args, "-m", msg)
+		if len(r.GetPaths()) > 0 {
+			out, err = stashPaths(ctx, root, r.GetMessage(), r.GetPaths())
+		} else {
+			args := []string{"stash", "push", "--include-untracked"}
+			if msg := strings.TrimSpace(r.GetMessage()); msg != "" {
+				args = append(args, "-m", msg)
+			}
+			out, err = run(ctx, root, nil, args...)
 		}
-		out, err = run(ctx, root, nil, args...)
+	case protocol.GitOpReset:
+		out, err = reset(ctx, root, r.GetCommit(), r.GetResetMode())
+	case protocol.GitOpResolveConflict:
+		out, err = resolveConflict(ctx, root, r.GetPaths(), r.GetConflictSide())
 	case protocol.GitOpStashApply, protocol.GitOpStashPop, protocol.GitOpStashDrop:
 		var ref string
 		if ref, err = stashArg(r.GetStash()); err == nil {
@@ -125,6 +133,157 @@ func pick[T any](cond bool, a, b T) T {
 	return b
 }
 
+// validateWorkTreePaths cleans and validates work-tree-relative paths against
+// traversal, .git segments, and symbolic links within rootDir.
+func validateWorkTreePaths(rootDir *os.Root, paths []string, rejectLeafSymlink bool) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("no files named")
+	}
+	cleanPaths := make([]string, len(paths))
+	for i, p := range paths {
+		if err := inWorkTree(p); err != nil || p == "" {
+			return nil, orErr(err, errors.New("an empty path"))
+		}
+		clean := path.Clean(p)
+		rel := filepath.FromSlash(clean)
+		if clean == "." || filepath.Clean(p) == "." ||
+			filepath.IsAbs(rel) || strings.HasPrefix(filepath.Clean(rel), "..") ||
+			hasDotGitSegment(clean) ||
+			hasDotGitSegment(filepath.ToSlash(filepath.Clean(rel))) {
+			return nil, fmt.Errorf("%q is not a file in the work tree", p)
+		}
+		cleanPaths[i] = clean
+	}
+	for i, clean := range cleanPaths {
+		if err := checkNoIntermediateSymlink(rootDir, clean, paths[i]); err != nil {
+			return nil, err
+		}
+		if rejectLeafSymlink {
+			info, err := rootDir.Lstat(filepath.FromSlash(clean))
+			if err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("%q is a symbolic link", paths[i])
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
+	}
+	return cleanPaths, nil
+}
+
+// stashPaths stashes only the named paths (including untracked files).
+func stashPaths(ctx context.Context, root, message string, paths []string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	rootDir, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer rootDir.Close()
+	cleanPaths, err := validateWorkTreePaths(rootDir, paths, false)
+	if err != nil {
+		return "", err
+	}
+	top, err := worktreeTop(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	prefixOut, err := gitOut(ctx, root, nil, "rev-parse", "--show-prefix")
+	if err != nil {
+		return "", err
+	}
+	relPrefix := strings.TrimSuffix(strings.TrimSpace(string(prefixOut)), "/")
+	repoPaths := make([]string, len(cleanPaths))
+	for i, clean := range cleanPaths {
+		if relPrefix != "" {
+			repoPaths[i] = path.Join(relPrefix, clean)
+		} else {
+			repoPaths[i] = clean
+		}
+	}
+	args := []string{"--literal-pathspecs", "stash", "push", "--include-untracked"}
+	if msg := strings.TrimSpace(message); msg != "" {
+		args = append(args, "-m", msg)
+	}
+	args = append(args, "--")
+	args = append(args, repoPaths...)
+	return run(ctx, top, nil, args...)
+}
+
+// reset moves HEAD to target with mode "soft" or "mixed". Hard reset is
+// intentionally never allowed.
+func reset(ctx context.Context, root, target, mode string) (string, error) {
+	switch mode {
+	case protocol.GitResetSoft, protocol.GitResetMixed:
+	default:
+		return "", fmt.Errorf("unsupported reset mode %q (only soft and mixed are allowed)", mode)
+	}
+	target = strings.TrimSpace(target)
+	if target != "HEAD~1" && !hashPattern.MatchString(target) {
+		return "", fmt.Errorf("%q is not a valid reset target", target)
+	}
+	return run(ctx, root, nil, "reset", "--"+mode, target)
+}
+
+// resolveConflict checks out side ("ours" or "theirs") for each validated
+// unmerged path and stages the resolved files.
+func resolveConflict(ctx context.Context, root string, paths []string, side string) (string, error) {
+	switch side {
+	case protocol.GitConflictOurs, protocol.GitConflictTheirs:
+	default:
+		return "", fmt.Errorf("unsupported conflict side %q (must be ours or theirs)", side)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	rootDir, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer rootDir.Close()
+	cleanPaths, err := validateWorkTreePaths(rootDir, paths, true)
+	if err != nil {
+		return "", err
+	}
+	top, err := worktreeTop(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	prefixOut, err := gitOut(ctx, root, nil, "rev-parse", "--show-prefix")
+	if err != nil {
+		return "", err
+	}
+	relPrefix := strings.TrimSuffix(strings.TrimSpace(string(prefixOut)), "/")
+	unmergedList, err := unmergedFiles(ctx, top)
+	if err != nil {
+		return "", err
+	}
+	unmergedSet := make(map[string]bool, len(unmergedList))
+	for _, p := range unmergedList {
+		unmergedSet[p] = true
+	}
+	for i, clean := range cleanPaths {
+		repoRel := clean
+		if relPrefix != "" {
+			repoRel = path.Join(relPrefix, clean)
+		}
+		if !unmergedSet[repoRel] {
+			return "", fmt.Errorf("%q is not an unmerged conflicted file", paths[i])
+		}
+	}
+	checkoutArgs := append([]string{"--literal-pathspecs", "checkout", "--" + side, "--"}, cleanPaths...)
+	out, err := run(ctx, root, nil, checkoutArgs...)
+	if err != nil {
+		return out, err
+	}
+	addArgs := append([]string{"--literal-pathspecs", "add", "--"}, cleanPaths...)
+	if _, err := gitOut(ctx, root, nil, addArgs...); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
 // discardFiles throws away the changes of paths: a tracked file goes back
 // to HEAD's, from the index too, and one HEAD does not have is removed.
 func discardFiles(ctx context.Context, root string, paths []string) error {
@@ -134,30 +293,14 @@ func discardFiles(ctx context.Context, root string, paths []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cleanPaths := make([]string, len(paths))
-	for i, p := range paths {
-		if err := inWorkTree(p); err != nil || p == "" {
-			return orErr(err, errors.New("an empty path"))
-		}
-		clean := path.Clean(p)
-		rel := filepath.FromSlash(clean)
-		if clean == "." || filepath.Clean(p) == "." ||
-			filepath.IsAbs(rel) || strings.HasPrefix(filepath.Clean(rel), "..") ||
-			hasDotGitSegment(clean) ||
-			hasDotGitSegment(filepath.ToSlash(filepath.Clean(rel))) {
-			return fmt.Errorf("%q is not a file in the work tree", p)
-		}
-		cleanPaths[i] = clean
-	}
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
 	defer rootDir.Close()
-	for i, clean := range cleanPaths {
-		if err := checkNoIntermediateSymlink(rootDir, clean, paths[i]); err != nil {
-			return err
-		}
+	cleanPaths, err := validateWorkTreePaths(rootDir, paths, false)
+	if err != nil {
+		return err
 	}
 	hasHead, err := repoHasHead(ctx, root)
 	if err != nil {

@@ -31,17 +31,23 @@ const (
 
 // github is a repository on GitHub.
 type github struct {
-	owner, repo string
+	owner, repo    string
+	issuesDisabled bool
 }
 
 func (*github) name() string { return "github" }
 
-func (*github) ops() []string {
-	return []string{protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR, protocol.ForgeOpComment, protocol.ForgeOpReview,
+func (g *github) ops() []string {
+	ops := []string{protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR, protocol.ForgeOpComment, protocol.ForgeOpReview,
 		protocol.ForgeOpRerun, protocol.ForgeOpCancel, protocol.ForgeOpFailedLogs,
 		protocol.ForgeOpViewed, protocol.ForgeOpUnviewed, protocol.ForgeOpBase, protocol.ForgeOpMerge,
 		protocol.ForgeOpMergeStack, protocol.ForgeOpDiff,
-		protocol.ForgeOpCreateRelease, protocol.ForgeOpDeleteRelease}
+		protocol.ForgeOpCreateRelease, protocol.ForgeOpDeleteRelease,
+		protocol.ForgeOpPRDraft, protocol.ForgeOpPREdit}
+	if !g.issuesDisabled {
+		ops = append(ops, protocol.ForgeOpCreateIssue)
+	}
+	return ops
 }
 
 // full is the repository as owner/name.

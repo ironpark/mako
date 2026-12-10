@@ -258,7 +258,13 @@ type ForgeItem struct {
 	// latest is set for the repository's latest published release.
 	Latest bool `protobuf:"varint,27,opt,name=latest,proto3" json:"latest,omitempty"`
 	// assets is the number of downloadable files attached to a release.
-	Assets        int32 `protobuf:"varint,28,opt,name=assets,proto3" json:"assets,omitempty"`
+	Assets int32 `protobuf:"varint,28,opt,name=assets,proto3" json:"assets,omitempty"`
+	// comments_count is the total number of comments on a pull request or issue (revision 82).
+	CommentsCount uint32 `protobuf:"varint,29,opt,name=comments_count,json=commentsCount,proto3" json:"comments_count,omitempty"`
+	// assignees are the logins assigned to a pull request or issue (revision 82).
+	Assignees []string `protobuf:"bytes,30,rep,name=assignees,proto3" json:"assignees,omitempty"`
+	// label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+	LabelColors   map[string]string `protobuf:"bytes,31,rep,name=label_colors,json=labelColors,proto3" json:"label_colors,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -459,6 +465,27 @@ func (x *ForgeItem) GetAssets() int32 {
 		return x.Assets
 	}
 	return 0
+}
+
+func (x *ForgeItem) GetCommentsCount() uint32 {
+	if x != nil {
+		return x.CommentsCount
+	}
+	return 0
+}
+
+func (x *ForgeItem) GetAssignees() []string {
+	if x != nil {
+		return x.Assignees
+	}
+	return nil
+}
+
+func (x *ForgeItem) GetLabelColors() map[string]string {
+	if x != nil {
+		return x.LabelColors
+	}
+	return nil
 }
 
 // ForgeView asks for one pull request, issue or run in full. A pull
@@ -1076,6 +1103,14 @@ type ForgeRun struct {
 	// generate_notes asks the forge to auto-generate release notes for a
 	// release_create (GitHub).
 	GenerateNotes bool `protobuf:"varint,19,opt,name=generate_notes,json=generateNotes,proto3" json:"generate_notes,omitempty"`
+	// labels are label names for issue_create or pr_edit (revision 82).
+	Labels []string `protobuf:"bytes,20,rep,name=labels,proto3" json:"labels,omitempty"`
+	// assignees are account logins for issue_create (revision 82).
+	Assignees []string `protobuf:"bytes,21,rep,name=assignees,proto3" json:"assignees,omitempty"`
+	// update_labels replaces a pull request's labels during pr_edit even when
+	// labels is empty (clearing them); when false, labels are only updated if
+	// labels is non-empty (revision 82).
+	UpdateLabels  bool `protobuf:"varint,22,opt,name=update_labels,json=updateLabels,proto3" json:"update_labels,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1243,6 +1278,27 @@ func (x *ForgeRun) GetGenerateNotes() bool {
 	return false
 }
 
+func (x *ForgeRun) GetLabels() []string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
+func (x *ForgeRun) GetAssignees() []string {
+	if x != nil {
+		return x.Assignees
+	}
+	return nil
+}
+
+func (x *ForgeRun) GetUpdateLabels() bool {
+	if x != nil {
+		return x.UpdateLabels
+	}
+	return false
+}
+
 var File_mako_v2_forge_proto protoreflect.FileDescriptor
 
 const file_mako_v2_forge_proto_rawDesc = "" +
@@ -1263,7 +1319,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x05items\x18\x01 \x03(\v2\x12.mako.v2.ForgeItemR\x05items\x12\x14\n" +
 	"\x05forge\x18\x02 \x01(\tR\x05forge\x12\x10\n" +
 	"\x03ops\x18\x03 \x03(\tR\x03ops\x12%\n" +
-	"\x0ebranch_matched\x18\x04 \x01(\bR\rbranchMatched\"\x83\x05\n" +
+	"\x0ebranch_matched\x18\x04 \x01(\bR\rbranchMatched\"\xd0\x06\n" +
 	"\tForgeItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x03R\x06number\x12\x14\n" +
@@ -1292,7 +1348,13 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"prerelease\x18\x1a \x01(\bR\n" +
 	"prerelease\x12\x16\n" +
 	"\x06latest\x18\x1b \x01(\bR\x06latest\x12\x16\n" +
-	"\x06assets\x18\x1c \x01(\x05R\x06assets\"\x7f\n" +
+	"\x06assets\x18\x1c \x01(\x05R\x06assets\x12%\n" +
+	"\x0ecomments_count\x18\x1d \x01(\rR\rcommentsCount\x12\x1c\n" +
+	"\tassignees\x18\x1e \x03(\tR\tassignees\x12F\n" +
+	"\flabel_colors\x18\x1f \x03(\v2#.mako.v2.ForgeItem.LabelColorsEntryR\vlabelColors\x1a>\n" +
+	"\x10LabelColorsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x7f\n" +
 	"\tForgeView\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x12\n" +
@@ -1347,7 +1409,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"conclusion\x18\x03 \x01(\tR\n" +
 	"conclusion\x124\n" +
 	"\astarted\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x128\n" +
-	"\tcompleted\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcompleted\"\xc0\x03\n" +
+	"\tcompleted\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcompleted\"\x9b\x04\n" +
 	"\bForgeRun\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x0e\n" +
@@ -1370,7 +1432,10 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\n" +
 	"prerelease\x18\x12 \x01(\bR\n" +
 	"prerelease\x12%\n" +
-	"\x0egenerate_notes\x18\x13 \x01(\bR\rgenerateNotesB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x0egenerate_notes\x18\x13 \x01(\bR\rgenerateNotes\x12\x16\n" +
+	"\x06labels\x18\x14 \x03(\tR\x06labels\x12\x1c\n" +
+	"\tassignees\x18\x15 \x03(\tR\tassignees\x12#\n" +
+	"\rupdate_labels\x18\x16 \x01(\bR\fupdateLabelsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_forge_proto_rawDescOnce sync.Once
@@ -1384,7 +1449,7 @@ func file_mako_v2_forge_proto_rawDescGZIP() []byte {
 	return file_mako_v2_forge_proto_rawDescData
 }
 
-var file_mako_v2_forge_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_mako_v2_forge_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_mako_v2_forge_proto_goTypes = []any{
 	(*ForgeList)(nil),             // 0: mako.v2.ForgeList
 	(*ForgeItems)(nil),            // 1: mako.v2.ForgeItems
@@ -1396,29 +1461,31 @@ var file_mako_v2_forge_proto_goTypes = []any{
 	(*ForgeCheck)(nil),            // 7: mako.v2.ForgeCheck
 	(*ForgeStep)(nil),             // 8: mako.v2.ForgeStep
 	(*ForgeRun)(nil),              // 9: mako.v2.ForgeRun
-	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
-	(*GitFile)(nil),               // 11: mako.v2.GitFile
+	nil,                           // 10: mako.v2.ForgeItem.LabelColorsEntry
+	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
+	(*GitFile)(nil),               // 12: mako.v2.GitFile
 }
 var file_mako_v2_forge_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.ForgeItems.items:type_name -> mako.v2.ForgeItem
-	10, // 1: mako.v2.ForgeItem.updated:type_name -> google.protobuf.Timestamp
-	10, // 2: mako.v2.ForgeItem.started:type_name -> google.protobuf.Timestamp
-	2,  // 3: mako.v2.ForgeDetail.item:type_name -> mako.v2.ForgeItem
-	6,  // 4: mako.v2.ForgeDetail.comments:type_name -> mako.v2.ForgeComment
-	11, // 5: mako.v2.ForgeDetail.files:type_name -> mako.v2.GitFile
-	7,  // 6: mako.v2.ForgeDetail.checks:type_name -> mako.v2.ForgeCheck
-	5,  // 7: mako.v2.ForgeDetail.assets:type_name -> mako.v2.ForgeAsset
-	10, // 8: mako.v2.ForgeComment.time:type_name -> google.protobuf.Timestamp
-	10, // 9: mako.v2.ForgeCheck.started:type_name -> google.protobuf.Timestamp
-	10, // 10: mako.v2.ForgeCheck.completed:type_name -> google.protobuf.Timestamp
-	8,  // 11: mako.v2.ForgeCheck.steps:type_name -> mako.v2.ForgeStep
-	10, // 12: mako.v2.ForgeStep.started:type_name -> google.protobuf.Timestamp
-	10, // 13: mako.v2.ForgeStep.completed:type_name -> google.protobuf.Timestamp
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	11, // 1: mako.v2.ForgeItem.updated:type_name -> google.protobuf.Timestamp
+	11, // 2: mako.v2.ForgeItem.started:type_name -> google.protobuf.Timestamp
+	10, // 3: mako.v2.ForgeItem.label_colors:type_name -> mako.v2.ForgeItem.LabelColorsEntry
+	2,  // 4: mako.v2.ForgeDetail.item:type_name -> mako.v2.ForgeItem
+	6,  // 5: mako.v2.ForgeDetail.comments:type_name -> mako.v2.ForgeComment
+	12, // 6: mako.v2.ForgeDetail.files:type_name -> mako.v2.GitFile
+	7,  // 7: mako.v2.ForgeDetail.checks:type_name -> mako.v2.ForgeCheck
+	5,  // 8: mako.v2.ForgeDetail.assets:type_name -> mako.v2.ForgeAsset
+	11, // 9: mako.v2.ForgeComment.time:type_name -> google.protobuf.Timestamp
+	11, // 10: mako.v2.ForgeCheck.started:type_name -> google.protobuf.Timestamp
+	11, // 11: mako.v2.ForgeCheck.completed:type_name -> google.protobuf.Timestamp
+	8,  // 12: mako.v2.ForgeCheck.steps:type_name -> mako.v2.ForgeStep
+	11, // 13: mako.v2.ForgeStep.started:type_name -> google.protobuf.Timestamp
+	11, // 14: mako.v2.ForgeStep.completed:type_name -> google.protobuf.Timestamp
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_forge_proto_init() }
@@ -1433,7 +1500,7 @@ func file_mako_v2_forge_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_forge_proto_rawDesc), len(file_mako_v2_forge_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

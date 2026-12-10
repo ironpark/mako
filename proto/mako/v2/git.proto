@@ -32,6 +32,20 @@ message GitChanges {
   // origin with none, as its HEAD names it: where pull requests go; ""
   // when the clone does not know it.
   string default_branch = 13;
+  // worktrees lists the repository's registered git worktrees (revision 82).
+  repeated GitWorktreeListEntry worktrees = 14;
+}
+
+// GitWorktreeListEntry is one registered git worktree of a repository (revision 82).
+message GitWorktreeListEntry {
+  string path = 1;
+  string branch = 2;
+  string head = 3;
+  bool bare = 4;
+  bool main = 5;
+  bool locked = 6;
+  bool prunable = 7;
+  bool dirty = 8;
 }
 
 // GitStash is one stashed change.
@@ -161,11 +175,15 @@ message GitRun {
   string commit = 10; // the commit an operation is of, or a branch starts at
   int64 stash = 11; // the stash an operation is of
   bool rebase = 12; // a pull rebases rather than fast-forwards
-  bool force = 13; // a branch is deleted though not merged
+  bool force = 13; // force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
   string tag = 14;
   // branches are a stack's, bottom first, that a restack rebases each onto
   // the one below it, the bottom onto branch (revision 58).
   repeated string branches = 15;
+  // reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+  string reset_mode = 16;
+  // conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+  string conflict_side = 17;
 }
 
 // GitResult answers GitRun: what git printed.

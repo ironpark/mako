@@ -389,4 +389,111 @@ public interface ForgeItemOrBuilder extends
    * @return The assets.
    */
   int getAssets();
+
+  /**
+   * <pre>
+   * comments_count is the total number of comments on a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>uint32 comments_count = 29 [json_name = "commentsCount"];</code>
+   * @return The commentsCount.
+   */
+  int getCommentsCount();
+
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @return A list containing the assignees.
+   */
+  java.util.List<java.lang.String>
+      getAssigneesList();
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @return The count of assignees.
+   */
+  int getAssigneesCount();
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @param index The index of the element to return.
+   * @return The assignees at the given index.
+   */
+  java.lang.String getAssignees(int index);
+  /**
+   * <pre>
+   * assignees are the logins assigned to a pull request or issue (revision 82).
+   * </pre>
+   *
+   * <code>repeated string assignees = 30 [json_name = "assignees"];</code>
+   * @param index The index of the element to return.
+   * @return The assignees at the given index.
+   */
+  com.google.protobuf.ByteString
+      getAssigneesBytes(int index);
+
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+  int getLabelColorsCount();
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+  boolean containsLabelColors(
+      java.lang.String key);
+  /**
+   * Use {@link #getLabelColorsMap()} instead.
+   */
+  @java.lang.Deprecated
+  java.util.Map<java.lang.String, java.lang.String>
+  getLabelColors();
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+  java.util.Map<java.lang.String, java.lang.String>
+  getLabelColorsMap();
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+
+  /* nullable */
+java.lang.String getLabelColorsOrDefault(
+      java.lang.String key,
+      /* nullable */
+java.lang.String defaultValue);
+  /**
+   * <pre>
+   * label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; label_colors = 31 [json_name = "labelColors"];</code>
+   */
+
+  java.lang.String getLabelColorsOrThrow(
+      java.lang.String key);
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -29,7 +30,10 @@ const (
 	// maxForgePath bounds a file's path a forge run names.
 	maxForgePath = 4 << 10
 	// maxCommandArg bounds the argument a command runs with.
-	maxCommandArg = 8 << 10
+	maxCommandArg     = 8 << 10
+	maxForgeLabels    = 50
+	maxForgeAssignees = 20
+	maxForgeTagName   = 256
 )
 
 // allowedForgeOps are the operations ForgeService.Run carries out. The logs
@@ -49,6 +53,9 @@ var allowedForgeOps = map[string]bool{
 	protocol.ForgeOpMergeStack:    true,
 	protocol.ForgeOpCreateRelease: true,
 	protocol.ForgeOpDeleteRelease: true,
+	protocol.ForgeOpCreateIssue:   true,
+	protocol.ForgeOpPRDraft:       true,
+	protocol.ForgeOpPREdit:        true,
 }
 
 // The bounds of ForgeService.Diff.
@@ -86,26 +93,30 @@ func toHostForgeItem(it *protocol.ForgeItem) *hostapi.ForgeItemEntry {
 	out := &hostapi.ForgeItemEntry{
 		Kind: hostapi.ForgeItemKind(hostapi.ForgeItemKind_value["FORGE_ITEM_KIND_"+strings.ToUpper(it.GetKind())]),
 
-		Title:       it.GetTitle(),
-		Author:      it.GetAuthor(),
-		State:       it.GetState(),
-		Url:         it.GetUrl(),
-		Updated:     formatProtoTime(it.GetUpdated()),
-		Draft:       it.GetDraft(),
-		Head:        it.GetHead(),
-		Base:        it.GetBase(),
-		HeadOid:     it.GetHeadOid(),
-		Checks:      it.GetChecks(),
-		Labels:      slices.Clone(it.GetLabels()),
-		Workflow:    it.GetWorkflow(),
-		Event:       it.GetEvent(),
-		Fork:        it.GetFork(),
-		Association: it.GetAssociation(),
-		Started:     formatProtoTime(it.GetStarted()),
-		Tag:         it.GetTag(),
-		Prerelease:  it.GetPrerelease(),
-		Latest:      it.GetLatest(),
-		Assets:      uint32(max(it.GetAssets(), 0)),
+		Title:         it.GetTitle(),
+		Author:        it.GetAuthor(),
+		State:         it.GetState(),
+		Url:           it.GetUrl(),
+		Updated:       formatProtoTime(it.GetUpdated()),
+		Draft:         it.GetDraft(),
+		Head:          it.GetHead(),
+		Base:          it.GetBase(),
+		HeadOid:       it.GetHeadOid(),
+		Checks:        it.GetChecks(),
+		Labels:        slices.Clone(it.GetLabels()),
+		Workflow:      it.GetWorkflow(),
+		Event:         it.GetEvent(),
+		Fork:          it.GetFork(),
+		Association:   it.GetAssociation(),
+		Started:       formatProtoTime(it.GetStarted()),
+		Tag:           it.GetTag(),
+		Prerelease:    it.GetPrerelease(),
+		Latest:        it.GetLatest(),
+		Assets:        uint32(max(it.GetAssets(), 0)),
+		Review:        optionalEnum[hostapi.ReviewDecision](hostapi.ReviewDecision_value, "REVIEW_DECISION_", it.GetReview()),
+		CommentsCount: it.GetCommentsCount(),
+		Assignees:     slices.Clone(it.GetAssignees()),
+		LabelColors:   maps.Clone(it.GetLabelColors()),
 	}
 	switch it.GetKind() {
 	case protocol.ForgeRuns:
@@ -556,10 +567,42 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 			return nil, err
 		}
 		r.Op, r.Number = protocol.ForgeOpDeleteRelease, n
+	case *hostapi.ForgeServiceRunRequest_IssueCreate:
+		v := op.IssueCreate
+		r.Op = protocol.ForgeOpCreateIssue
+		r.Title = strings.TrimSpace(v.Title)
+		r.Body = v.Body
+		r.Labels = slices.Clone(v.Labels)
+		r.Assignees = slices.Clone(v.Assignees)
+		if r.Title == "" {
+			return nil, hostErrorf(ErrInvalidArgument, "an issue needs a title")
+		}
+		if len(r.Labels) > maxForgeLabels {
+			return nil, hostErrorf(ErrInvalidArgument, "too many labels (max %d)", maxForgeLabels)
+		}
+		if len(r.Assignees) > maxForgeAssignees {
+			return nil, hostErrorf(ErrInvalidArgument, "too many assignees (max %d)", maxForgeAssignees)
+		}
+	case *hostapi.ForgeServiceRunRequest_PrDraft:
+		v := op.PrDraft
+		r.Op, r.Number, r.Draft = protocol.ForgeOpPRDraft, int64(v.Number), v.Draft
+	case *hostapi.ForgeServiceRunRequest_PrEdit:
+		v := op.PrEdit
+		r.Op, r.Number = protocol.ForgeOpPREdit, int64(v.Number)
+		r.Title = strings.TrimSpace(v.Title)
+		r.Body = v.Body
+		r.Labels = slices.Clone(v.Labels)
+		r.UpdateLabels = v.UpdateLabels
+		if r.Title == "" && r.Body == "" && len(r.Labels) == 0 && !r.UpdateLabels {
+			return nil, hostErrorf(ErrInvalidArgument, "pr_edit needs a title, body, or labels")
+		}
+		if len(r.Labels) > maxForgeLabels {
+			return nil, hostErrorf(ErrInvalidArgument, "too many labels (max %d)", maxForgeLabels)
+		}
 	default:
 		return nil, hostErrorf(ErrInvalidArgument, "missing forge operation")
 	}
-	if r.Number == 0 && r.Op != protocol.ForgeOpCreatePR && r.Op != protocol.ForgeOpMergeStack && r.Op != protocol.ForgeOpCreateRelease {
+	if r.Number == 0 && r.Op != protocol.ForgeOpCreatePR && r.Op != protocol.ForgeOpMergeStack && r.Op != protocol.ForgeOpCreateRelease && r.Op != protocol.ForgeOpCreateIssue {
 		return nil, hostErrorf(ErrInvalidArgument, "missing forge item number")
 	}
 	if r.Op == protocol.ForgeOpViewed || r.Op == protocol.ForgeOpUnviewed {
@@ -579,6 +622,16 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 	}
 	if (r.Op == protocol.ForgeOpBase || r.Op == protocol.ForgeOpMergeStack) && (r.Base == "" || strings.HasPrefix(r.Base, "-")) {
 		return nil, hostErrorf(ErrInvalidArgument, "invalid base branch")
+	}
+	for _, l := range r.Labels {
+		if err := checkForgeText("label", l, maxForgeTagName); err != nil {
+			return nil, err
+		}
+	}
+	for _, a := range r.Assignees {
+		if err := checkForgeText("assignee", a, maxForgeTagName); err != nil {
+			return nil, err
+		}
 	}
 	if err := cmpErr(checkForgeText("title", r.Title, maxForgeTitle), checkForgeText("body", r.Body, maxForgeBody), checkForgeText("base", r.Base, maxForgeBranch), checkForgeText("tag", r.Tag, maxForgeBranch)); err != nil {
 		return nil, err

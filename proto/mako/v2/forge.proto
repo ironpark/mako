@@ -90,6 +90,12 @@ message ForgeItem {
   bool latest = 27;
   // assets is the number of downloadable files attached to a release.
   int32 assets = 28;
+  // comments_count is the total number of comments on a pull request or issue (revision 82).
+  uint32 comments_count = 29;
+  // assignees are the logins assigned to a pull request or issue (revision 82).
+  repeated string assignees = 30;
+  // label_colors maps label name to a normalized 6-hex lowercase RGB color without '#' (revision 82).
+  map<string, string> label_colors = 31;
 }
 
 // ForgeView asks for one pull request, issue or run in full. A pull
@@ -214,4 +220,12 @@ message ForgeRun {
   // generate_notes asks the forge to auto-generate release notes for a
   // release_create (GitHub).
   bool generate_notes = 19;
+  // labels are label names for issue_create or pr_edit (revision 82).
+  repeated string labels = 20;
+  // assignees are account logins for issue_create (revision 82).
+  repeated string assignees = 21;
+  // update_labels replaces a pull request's labels during pr_edit even when
+  // labels is empty (clearing them); when false, labels are only updated if
+  // labels is non-empty (revision 82).
+  bool update_labels = 22;
 }

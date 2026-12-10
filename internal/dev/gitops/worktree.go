@@ -911,3 +911,110 @@ func DiscardHunk(root, p string, hunk []*protocol.DiffLine) error {
 		TempPrefix:   ".mako-discard-",
 	})
 }
+
+// maxWorktreeList caps the entries returned by ListWorktrees.
+const maxWorktreeList = 64
+
+// ListWorktrees parses `git worktree list --porcelain` for the repository at
+// root, bounded to 64 entries, and marks each live non-bare worktree's dirty
+// state.
+func ListWorktrees(ctx context.Context, root string) ([]*protocol.GitWorktreeListEntry, error) {
+	return listWorktrees(ctx, root, "", false, false)
+}
+
+func listWorktrees(ctx context.Context, root, knownRoot string, knownDirty, hasKnownDirty bool) ([]*protocol.GitWorktreeListEntry, error) {
+	out, err := gitOut(ctx, root, nil, "--no-optional-locks", "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	entries := parseWorktreeListPorcelain(string(out), maxWorktreeList)
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	var toCheck []*protocol.GitWorktreeListEntry
+	for _, e := range entries {
+		if e.GetBare() || e.GetPrunable() || e.GetPath() == "" {
+			continue
+		}
+		if hasKnownDirty && knownRoot != "" && samePath(e.GetPath(), knownRoot) {
+			e.Dirty = knownDirty
+			continue
+		}
+		toCheck = append(toCheck, e)
+	}
+	if len(toCheck) > 0 {
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for _, e := range toCheck {
+			wg.Add(1)
+			go func(entry *protocol.GitWorktreeListEntry) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+				stOut, stErr := gitOut(ctx, entry.GetPath(), nil, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal")
+				if stErr == nil && len(bytes.TrimSpace(stOut)) > 0 {
+					entry.Dirty = true
+				}
+			}(e)
+		}
+		wg.Wait()
+	}
+	return entries, nil
+}
+
+// parseWorktreeListPorcelain parses `git worktree list --porcelain` output into
+// at most limit GitWorktreeListEntry records. The first stanza is always the
+// main worktree per git-worktree(1).
+func parseWorktreeListPorcelain(raw string, limit int) []*protocol.GitWorktreeListEntry {
+	if limit <= 0 {
+		limit = maxWorktreeList
+	}
+	var out []*protocol.GitWorktreeListEntry
+	var cur *protocol.GitWorktreeListEntry
+	flush := func() {
+		if cur == nil {
+			return
+		}
+		if cur.Path != "" && len(out) < limit {
+			if len(out) == 0 {
+				cur.Main = true
+			}
+			out = append(out, cur)
+		}
+		cur = nil
+	}
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			flush()
+			if len(out) >= limit {
+				break
+			}
+			continue
+		}
+		if cur == nil {
+			cur = &protocol.GitWorktreeListEntry{}
+		}
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			cur.Path = strings.TrimPrefix(line, "worktree ")
+		case strings.HasPrefix(line, "HEAD "):
+			cur.Head = strings.TrimPrefix(line, "HEAD ")
+		case strings.HasPrefix(line, "branch "):
+			ref := strings.TrimPrefix(line, "branch ")
+			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
+		case line == "bare":
+			cur.Bare = true
+		case line == "locked" || strings.HasPrefix(line, "locked "):
+			cur.Locked = true
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			cur.Prunable = true
+		}
+	}
+	flush()
+	return out
+}

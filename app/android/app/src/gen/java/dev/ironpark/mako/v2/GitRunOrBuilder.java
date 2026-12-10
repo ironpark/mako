@@ -168,7 +168,7 @@ public interface GitRunOrBuilder extends
 
   /**
    * <pre>
-   * a branch is deleted though not merged
+   * force-with-lease push, unmerged branch delete, dirty worktree removal, or restack push
    * </pre>
    *
    * <code>bool force = 13 [json_name = "force"];</code>
@@ -232,4 +232,44 @@ public interface GitRunOrBuilder extends
    */
   com.google.protobuf.ByteString
       getBranchesBytes(int index);
+
+  /**
+   * <pre>
+   * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+   * </pre>
+   *
+   * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+   * @return The resetMode.
+   */
+  java.lang.String getResetMode();
+  /**
+   * <pre>
+   * reset_mode is "soft" or "mixed" for reset; hard reset is never allowed (revision 82).
+   * </pre>
+   *
+   * <code>string reset_mode = 16 [json_name = "resetMode"];</code>
+   * @return The bytes for resetMode.
+   */
+  com.google.protobuf.ByteString
+      getResetModeBytes();
+
+  /**
+   * <pre>
+   * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+   * </pre>
+   *
+   * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+   * @return The conflictSide.
+   */
+  java.lang.String getConflictSide();
+  /**
+   * <pre>
+   * conflict_side is "ours" or "theirs" for resolve_conflict (revision 82).
+   * </pre>
+   *
+   * <code>string conflict_side = 17 [json_name = "conflictSide"];</code>
+   * @return The bytes for conflictSide.
+   */
+  com.google.protobuf.ByteString
+      getConflictSideBytes();
 }

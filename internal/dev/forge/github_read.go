@@ -20,7 +20,8 @@ import (
 // their fields, as gh's --json names them, and runs as the REST API does.
 
 type user struct {
-	Login string `json:"login"`
+	Login    string `json:"login"`
+	Username string `json:"username"`
 	// Typename is the kind of account as the GraphQL API names it (User,
 	// Bot, Mannequin and the like), Type as the REST API does.
 	Typename string `json:"__typename"`
@@ -31,13 +32,15 @@ type user struct {
 func (u user) bot() bool { return u.Typename == "Bot" || u.Type == "Bot" }
 
 type label struct {
-	Name string `json:"name"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
 }
 
 // nodes is a GraphQL connection: a page of what it connects to.
 type nodes[T any] struct {
-	Nodes    []T `json:"nodes"`
-	PageInfo struct {
+	TotalCount uint32 `json:"totalCount"`
+	Nodes      []T    `json:"nodes"`
+	PageInfo   struct {
 		HasNextPage bool   `json:"hasNextPage"`
 		EndCursor   string `json:"endCursor"`
 	} `json:"pageInfo"`
@@ -96,18 +99,22 @@ type file struct {
 
 // item is a pull request or an issue, whichever fields it has.
 type item struct {
-	Number      int64        `json:"number"`
-	Title       string       `json:"title"`
-	Author      user         `json:"author"`
-	State       string       `json:"state"`
-	URL         string       `json:"url"`
-	UpdatedAt   time.Time    `json:"updatedAt"`
-	IsDraft     bool         `json:"isDraft"`
-	HeadRefName string       `json:"headRefName"`
-	BaseRefName string       `json:"baseRefName"`
-	HeadRefOid  string       `json:"headRefOid"`
-	Labels      nodes[label] `json:"labels"`
-	Rollup      nodes[struct {
+	Number       int64        `json:"number"`
+	Title        string       `json:"title"`
+	Author       user         `json:"author"`
+	State        string       `json:"state"`
+	URL          string       `json:"url"`
+	UpdatedAt    time.Time    `json:"updatedAt"`
+	IsDraft      bool         `json:"isDraft"`
+	HeadRefName  string       `json:"headRefName"`
+	BaseRefName  string       `json:"baseRefName"`
+	HeadRefOid   string       `json:"headRefOid"`
+	Labels       nodes[label] `json:"labels"`
+	Assignees    nodes[user]  `json:"assignees"`
+	CommentCount struct {
+		TotalCount uint32 `json:"totalCount"`
+	} `json:"commentCount"`
+	Rollup nodes[struct {
 		Commit struct {
 			StatusCheckRollup *struct {
 				Contexts nodes[checkNode] `json:"contexts"`
@@ -144,7 +151,7 @@ func (it item) checks() []check {
 // The fields each kind is read with, as gh asks for them: a list's, and
 // the more a view adds.
 const (
-	issueFields = `number title state url updatedAt author { login } labels(first: 100) { nodes { name } }`
+	issueFields = `number title state url updatedAt author { login } labels(first: 100) { nodes { name color } } assignees(first: 10) { nodes { login } } commentCount: comments { totalCount }`
 	prFields    = issueFields + ` isDraft headRefName baseRefName headRefOid isCrossRepository headRepositoryOwner { login } authorAssociation reviewDecision
 		statusCheckRollup: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
 			__typename
@@ -209,6 +216,7 @@ func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.For
 	}
 	query := `query($owner: String!, $repo: String!, $states: [` + state + `!], $first: Int!, $after: String` + headVar + `) {
 		repository(owner: $owner, name: $repo) {
+			hasIssuesEnabled
 			list: ` + conn + `(first: $first, after: $after, states: $states` + headArg + `, orderBy: {field: ` + order + `, direction: DESC}) {
 				nodes { ` + fields + ` }
 				pageInfo { hasNextPage endCursor }
@@ -221,11 +229,15 @@ func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.For
 		vars["first"], vars["after"] = min(limit-len(reply.Items), 100), after
 		var data struct {
 			Repository struct {
-				List nodes[item] `json:"list"`
+				HasIssuesEnabled *bool       `json:"hasIssuesEnabled"`
+				List             nodes[item] `json:"list"`
 			} `json:"repository"`
 		}
 		if err := g.graphql(ctx, query, vars, &data); err != nil {
 			return nil, err
+		}
+		if data.Repository.HasIssuesEnabled != nil && !*data.Repository.HasIssuesEnabled {
+			g.issuesDisabled = true
 		}
 		for _, it := range data.Repository.List.Nodes {
 			reply.Items = append(reply.Items, it.proto(kind))
@@ -340,15 +352,19 @@ func (g *github) item(ctx context.Context, kind string, n int64, noFiles bool) (
 	}
 	var data struct {
 		Repository struct {
-			Item *item `json:"item"`
+			HasIssuesEnabled *bool `json:"hasIssuesEnabled"`
+			Item             *item `json:"item"`
 		} `json:"repository"`
 	}
 	vars := map[string]any{"owner": g.owner, "repo": g.repo, "n": n}
 	err := g.graphql(ctx, `query($owner: String!, $repo: String!, $n: Int!) {
-		repository(owner: $owner, name: $repo) { item: `+field+`(number: $n) { `+fields+` } }
+		repository(owner: $owner, name: $repo) { hasIssuesEnabled item: `+field+`(number: $n) { `+fields+` } }
 	}`, vars, &data)
 	if err != nil {
 		return item{}, err
+	}
+	if data.Repository.HasIssuesEnabled != nil && !*data.Repository.HasIssuesEnabled {
+		g.issuesDisabled = true
 	}
 	it := data.Repository.Item
 	if it == nil {
@@ -889,14 +905,33 @@ func (g *github) viewer(ctx context.Context) string {
 // proto is a pull request or an issue as a list shows it.
 func (it item) proto(kind string) *protocol.ForgeItem {
 	checks := it.checks()
+	commentsCount := it.CommentCount.TotalCount
+	if commentsCount == 0 {
+		commentsCount = it.Comments.TotalCount
+	}
 	p := &protocol.ForgeItem{
 		Kind: kind, Number: it.Number, Title: it.Title, Author: it.Author.Login, State: it.State, Url: it.URL,
 		Updated: protocol.Time(it.UpdatedAt), Draft: it.IsDraft, Head: it.HeadRefName, Base: it.BaseRefName, HeadOid: it.HeadRefOid,
 		Checks: rollup(checks), Fork: it.IsCrossRepository, Association: it.Association,
 		Review: it.ReviewDecision, HeadOwner: it.HeadRepositoryOwner.Login,
+		CommentsCount: commentsCount,
 	}
 	for _, l := range it.Labels.Nodes {
+		if l.Name == "" {
+			continue
+		}
 		p.Labels = append(p.Labels, l.Name)
+		if c := normalizeLabelColor(l.Color); c != "" {
+			if p.LabelColors == nil {
+				p.LabelColors = make(map[string]string)
+			}
+			p.LabelColors[l.Name] = c
+		}
+	}
+	for _, a := range it.Assignees.Nodes {
+		if login := strings.TrimSpace(a.Login); login != "" {
+			p.Assignees = append(p.Assignees, login)
+		}
 	}
 	return p
 }
