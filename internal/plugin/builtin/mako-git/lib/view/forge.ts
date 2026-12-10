@@ -1,7 +1,7 @@
 // The forge's tabs of the source control panel: pull requests, issues and
 // Actions runs listed, and one of them in full.
 
-import type { ForgeAsset, ForgeCheck, ForgeComment, ForgeItem, ForgeItemState, ForgeKind, ForgeServiceViewResponse, ForgeStep, PanelState, ReviewGuideState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
+import type { ForgeAsset, ForgeCheck, ForgeComment, ForgeItem, ForgeItemState, ForgeKind, ForgeServiceViewResponse, ForgeStep, PanelState, PrStatusFilter, ReviewGuideState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
 import type { RunGroup } from "../forge.js";
 import {
   FILTERS,
@@ -16,9 +16,17 @@ import {
   runGroups,
   stateLook,
 } from "../forge.js";
+import {
+  collectAuthors,
+  collectLabelCounts,
+  emptyListFilter,
+  filterForgeItems,
+  hasActiveListFilter,
+  labelTone,
+} from "../forge_filter.js";
 import { ago, formatBytes, shortHash, took } from "../i18n.js";
 import { stackPlaces } from "../review.js";
-import { safeKey, sanitizeText, stack } from "../state.js";
+import { ephemeralOf, safeKey, sanitizeText, stack } from "../state.js";
 import { makeContextMenu, note, sectionTitle } from "./parts.js";
 import { renderGuide, renderPrFiles, renderStack, rowBudget } from "./review.js";
 
@@ -26,7 +34,8 @@ const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run", releases: "re
 
 // Node-budget caps so lists, Actions runs, and PR/issue details stay safely
 // below uiblock.maxNodes (2000).
-const MAX_LIST_ITEMS = 80;
+const MAX_LIST_ITEMS = 60;
+const MAX_ROW_LABELS = 4;
 const MAX_RUN_LIST_ITEMS = 60;
 const MAX_RUN_JOBS = 100;
 const MAX_RUN_STEPS_TOTAL = 150;
@@ -98,6 +107,18 @@ function renderListHeader(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeK
       placeholder: t("New pull request…"),
       onTap: ["askCreatePR"],
     }));
+  } else if (kind === "issue") {
+    const list = s.lists && s.lists.issue;
+    if (!list || list.ops.length === 0 || list.ops.includes("issue-create")) {
+      kids.push(ui.button("", {
+        key: "list-new-issue",
+        icon: "plus",
+        variant: "ghost",
+        size: "small",
+        placeholder: t("New issue…"),
+        onTap: ["askCreateIssue"],
+      }));
+    }
   } else if (kind === "release") {
     const list = s.lists && s.lists.release;
     if (!list || list.ops.length === 0 || list.ops.includes("release-create")) {
@@ -122,21 +143,206 @@ function renderListHeader(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeK
   return ui.card([ui.row(kids, { key: "list-head-row", gap: 2 })], { key: "list-head", variant: "ghost", gap: 0 });
 }
 
+function prStatusLabel(t: Translator, status: PrStatusFilter): string {
+  switch (status) {
+    case "ready":
+      return t("Ready");
+    case "draft":
+      return t("Draft");
+    case "checks_failed":
+      return t("Checks failed");
+    case "needs_review":
+      return t("Needs review");
+    case "approved":
+      return t("Approved");
+    default:
+      return t("Status");
+  }
+}
+
+function reviewDecisionPill(ui: Ui, t: Translator, review: ForgeItem["review"]): UiNode | null {
+  switch (review) {
+    case "approved":
+      return ui.pill(t("Approved"), { key: "review", variant: "soft", tone: "success" });
+    case "changes-requested":
+      return ui.pill(t("Changes requested"), { key: "review", variant: "soft", tone: "danger" });
+    case "review-required":
+      return ui.pill(t("Review required"), { key: "review", variant: "outline", tone: "warning" });
+    default:
+      return null;
+  }
+}
+
+function renderListFilterBar(
+  s: PanelState,
+  ui: Ui,
+  ctx: ScopeContext,
+  kind: "pr" | "issue",
+  allItems: readonly ForgeItem[],
+  matchedCount: number,
+): UiNode {
+  const t = ctx.t;
+  const ep = ephemeralOf(s);
+  const flt = ep.listFilters[kind] || emptyListFilter();
+  const active = hasActiveListFilter(flt);
+
+  const labelCounts = collectLabelCounts(allItems);
+  const selectedLower = new Set(flt.labels.map((l) => l.toLowerCase()));
+  const labelMenuItems = labelCounts.length > 0
+    ? labelCounts.slice(0, 30).map((lc) => ui.menuItem(`${clip(sanitizeText(lc.name), 32)} (${lc.count})`, {
+      key: safeKey("lbl-flt", lc.name),
+      checked: selectedLower.has(lc.name.toLowerCase()),
+      onTap: ["toggleListLabel", kind, lc.name],
+    }))
+    : [ui.menuItem(t("No labels"), { key: "lbl-none", disabled: true })];
+
+  const authors = collectAuthors(allItems);
+  const viewer = String(ep.viewer || "").trim();
+  const authorMenuItems: UiNode[] = [
+    ui.menuItem(t("All authors"), {
+      key: "auth-all",
+      checked: !flt.author,
+      onTap: ["setListAuthor", kind, ""],
+    }),
+  ];
+  if (viewer) {
+    authorMenuItems.push(ui.menuItem(t("Mine"), {
+      key: "auth-me",
+      checked: flt.author === "@me",
+      onTap: ["setListAuthor", kind, "@me"],
+    }));
+  }
+  for (const a of authors.slice(0, 25)) {
+    authorMenuItems.push(ui.menuItem(clip(sanitizeText(a), 32), {
+      key: safeKey("auth", a),
+      checked: flt.author.toLowerCase() === a.toLowerCase(),
+      onTap: ["setListAuthor", kind, a],
+    }));
+  }
+
+  const authorBtnLabel = flt.author === "@me"
+    ? t("Mine")
+    : flt.author
+      ? clip(sanitizeText(flt.author), 18)
+      : t("Author");
+
+  const labelBtnLabel = flt.labels.length > 0
+    ? t("Labels ({count})", { count: flt.labels.length })
+    : t("Labels");
+
+  const controls: UiNode[] = [
+    ui.input(flt.query, {
+      key: `list-query-${kind}`,
+      grow: 1,
+      placeholder: kind === "pr" ? t("Filter pull requests…") : t("Filter issues…"),
+      onChange: ["setListQuery", kind],
+    }),
+    ui.menu(labelBtnLabel, labelMenuItems, {
+      key: "list-labels-menu",
+      icon: "tag",
+      variant: flt.labels.length > 0 ? "outline" : "ghost",
+      size: "small",
+      placeholder: t("Filter by label"),
+    }),
+    ui.menu(authorBtnLabel, authorMenuItems, {
+      key: "list-author-menu",
+      icon: "user",
+      variant: flt.author ? "outline" : "ghost",
+      size: "small",
+      placeholder: t("Filter by author"),
+    }),
+  ];
+
+  if (kind === "pr") {
+    const statuses: readonly PrStatusFilter[] = ["all", "ready", "draft", "checks_failed", "needs_review", "approved"];
+    controls.push(ui.menu(prStatusLabel(t, flt.prStatus), statuses.map((st) => ui.menuItem(
+      st === "all" ? t("All statuses") : prStatusLabel(t, st),
+      {
+        key: `pr-st-${st}`,
+        checked: flt.prStatus === st,
+        onTap: ["setListPrStatus", st],
+      },
+    )), {
+      key: "list-pr-status-menu",
+      variant: flt.prStatus !== "all" ? "outline" : "ghost",
+      size: "small",
+      placeholder: t("Filter by status"),
+    }));
+  }
+
+  const barRows: UiNode[] = [ui.row(controls, { key: "list-filter-controls", gap: 4 })];
+
+  if (active) {
+    const colorByLower = new Map<string, string>();
+    for (const lc of labelCounts) {
+      if (lc.color) colorByLower.set(lc.name.toLowerCase(), lc.color);
+    }
+    const summaryKids: UiNode[] = [];
+    for (const lbl of flt.labels) {
+      summaryKids.push(ui.pill(`${clip(sanitizeText(lbl), 24)} ×`, {
+        key: safeKey("active-lbl", lbl),
+        variant: "soft",
+        tone: labelTone(lbl, colorByLower.get(lbl.toLowerCase())),
+        onTap: ["toggleListLabel", kind, lbl],
+      }));
+    }
+    summaryKids.push(ui.text(t("Showing {matched} of {total}", { matched: matchedCount, total: allItems.length }), {
+      key: "list-filter-count",
+      size: "small",
+      tone: "muted",
+      grow: 1,
+    }));
+    summaryKids.push(ui.button(t("Clear filters"), {
+      key: "list-filter-clear",
+      variant: "ghost",
+      size: "small",
+      onTap: ["clearListFilters", kind],
+    }));
+    barRows.push(ui.wrap(summaryKids, { key: "list-filter-active", gap: 4 }));
+  }
+
+  return ui.card(barRows, { key: "list-filter-bar", variant: "ghost", gap: 4 });
+}
+
 function itemRow(_s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem, place: { at: number; of: number } | undefined) {
   const t = ctx.t;
   const look = stateLook(it, t);
   const n = Number(it.number) || 0;
-  const titleRow = [
+  const titleRow: UiNode[] = [
     ui.text(clip(sanitizeText(it.title), 200), { key: "title", weight: "semibold", grow: 1 }),
   ];
-  // How its checks go, at the row's end.
+  // How its checks go, at the row's end, followed by relative updated time.
   const roll = it.kind === "pr" ? checksLook(it.checks, t) : null;
   if (roll) titleRow.push(ui.icon(roll.icon, { key: "checks", size: "small", tone: roll.tone as Tone, placeholder: roll.label }));
-  const meta = [ui.chip(`#${n}`, { key: "num" })];
-  if (it.draft && String(it.state).toUpperCase() === "OPEN") meta.push(ui.pill(t("Draft"), { key: "draft", variant: "outline", tone: "muted" }));
-  if (place) meta.push(ui.pill(t("Stack {at}/{of}", place), { key: "stack", icon: "layers", variant: "outline", tone: "muted" }));
-  const about = it.kind === "pr" ? [it.author, it.head].filter(Boolean).join(" · ") : it.author || "";
+  const when = ago(it.updated, t);
+  if (when) titleRow.push(ui.text(when, { key: "when", size: "small", tone: "faint" }));
+
+  const meta: UiNode[] = [ui.chip(`#${n}`, { key: "num" })];
+  if (it.draft && String(it.state).toUpperCase() === "OPEN") {
+    meta.push(ui.pill(t("Draft"), { key: "draft", variant: "outline", tone: "muted" }));
+  }
+  if (it.kind === "pr") {
+    const rev = reviewDecisionPill(ui, t, it.review);
+    if (rev) meta.push(rev);
+    if (place) meta.push(ui.pill(t("Stack {at}/{of}", place), { key: "stack", icon: "layers", variant: "outline", tone: "muted" }));
+    if (it.fork) meta.push(ui.pill(t("Fork"), { key: "fork", icon: "git-fork", variant: "outline", tone: "muted" }));
+  }
+  const assignees = Array.isArray(it.assignees) ? it.assignees.filter(Boolean) : [];
+  const assigneeText = assignees.length > 0
+    ? `@${assignees.slice(0, 2).join(", @")}${assignees.length > 2 ? ` +${assignees.length - 2}` : ""}`
+    : "";
+  const aboutParts = it.kind === "pr"
+    ? [it.author, it.head, assigneeText]
+    : [it.author, assigneeText];
+  const about = aboutParts.filter(Boolean).join(" · ");
   meta.push(ui.text(sanitizeText(about), { key: "about", size: "small", tone: "muted", grow: 1 }));
+  const commentsCount = Number(it.commentsCount) || 0;
+  if (commentsCount > 0) {
+    meta.push(
+      ui.icon("message-square", { key: "cm-ic", size: "small", tone: "faint" }),
+      ui.text(String(commentsCount), { key: "cm-n", size: "small", tone: "faint" }),
+    );
+  }
   if (it.kind === "issue" && String(it.state).toUpperCase() === "OPEN") {
     meta.push(ui.button(t("Start a session on it…"), {
       key: "start",
@@ -145,12 +351,34 @@ function itemRow(_s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem, place
       onTap: ["startOnIssueRow", n],
     }));
   }
+
+  const colKids: UiNode[] = [
+    ui.row(titleRow, { key: "title-row", gap: 6 }),
+    ui.row(meta, { key: "meta-row", gap: 6 }),
+  ];
+
+  const labels = Array.isArray(it.labels) ? it.labels.filter(Boolean) : [];
+  if (labels.length > 0 && (it.kind === "pr" || it.kind === "issue")) {
+    const shownLabels = labels.slice(0, MAX_ROW_LABELS);
+    const labelPills: UiNode[] = shownLabels.map((l, i) => ui.pill(clip(sanitizeText(l), 28), {
+      key: `lbl-${i}`,
+      variant: "soft",
+      tone: labelTone(l, it.labelColors?.[l]),
+      onTap: ["toggleListLabel", it.kind, l],
+    }));
+    if (labels.length > MAX_ROW_LABELS) {
+      labelPills.push(ui.pill(`+${labels.length - MAX_ROW_LABELS}`, {
+        key: "lbl-more",
+        variant: "outline",
+        tone: "muted",
+      }));
+    }
+    colKids.push(ui.wrap(labelPills, { key: "labels-row", gap: 4 }));
+  }
+
   const row = ui.row([
     ui.icon(look.icon, { key: "state", tone: look.tone as Tone, placeholder: look.label }),
-    ui.column([
-      ui.row(titleRow, { key: "title-row", gap: 6 }),
-      ui.row(meta, { key: "meta-row", gap: 6 }),
-    ], { key: "text", grow: 1, gap: 4 }),
+    ui.column(colKids, { key: "text", grow: 1, gap: 4 }),
   ], { key: safeKey(`it-${it.kind}`, String(n)), gap: 9, onTap: ["openItem", it.kind, n] });
   if (it.kind === "pr") row.contextMenu("forge-pr", String(n));
   return row;
@@ -257,6 +485,7 @@ function renderList(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeKind) {
   // The runs need no heading: nothing filters them, and the panel's menu
   // reads them again.
   const head = kind === "run" ? null : renderListHeader(s, ui, ctx, kind);
+  let filterBar: UiNode | null = null;
   let body;
   if (!list) {
     body = ui.card([ui.progress(0, { key: "list-loading", variant: "spinner", text: t("Loading…") })], { key: "list-loading-pad", variant: "section", gap: 0 });
@@ -279,23 +508,42 @@ function renderList(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeKind) {
       if (list.items.length > shownRuns.length) {
         rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownRuns.length })));
       }
+      body = stack(ui, rows, { key: "list-rows" });
     } else if (kind === "release") {
       const shownItems = list.items.slice(0, MAX_LIST_ITEMS);
       for (const it of shownItems) rows.push(releaseRow(s, ui, ctx, it));
       if (list.items.length > shownItems.length) {
         rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownItems.length })));
       }
+      body = stack(ui, rows, { key: "list-rows" });
     } else {
-      const shownItems = list.items.slice(0, MAX_LIST_ITEMS);
-      const places = kind === "pr" ? stackPlaces(list.items) : new Map();
-      for (const it of shownItems) rows.push(itemRow(s, ui, ctx, it, places.get(Number(it.number) || 0)));
-      if (list.items.length > shownItems.length) {
-        rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownItems.length })));
+      const ep = ephemeralOf(s);
+      const flt = ep.listFilters[kind] || emptyListFilter();
+      const filtered = filterForgeItems(list.items, kind, flt, ep.viewer);
+      filterBar = renderListFilterBar(s, ui, ctx, kind, list.items, filtered.length);
+      if (filtered.length === 0) {
+        const noMatchText = kind === "pr" ? t("No matching pull requests.") : t("No matching issues.");
+        body = ui.column([
+          ui.empty(noMatchText, { key: "list-no-match", icon: kind === "pr" ? "git-pull-request" : "circle-dot" }),
+          ui.row([
+            ui.text("", { key: "list-no-match-l", grow: 1 }),
+            ui.button(t("Clear filters"), { key: "list-no-match-clear", variant: "outline", size: "small", onTap: ["clearListFilters", kind] }),
+            ui.text("", { key: "list-no-match-r", grow: 1 }),
+          ], { key: "list-no-match-pad", gap: 0 }),
+        ], { key: "list-no-match-col", gap: 8 });
+      } else {
+        const shownItems = filtered.slice(0, MAX_LIST_ITEMS);
+        const places = kind === "pr" ? stackPlaces(list.items) : new Map();
+        for (const it of shownItems) rows.push(itemRow(s, ui, ctx, it, places.get(Number(it.number) || 0)));
+        if (filtered.length > shownItems.length) {
+          rows.push(note(ui, "list-more", t("{count} more items", { count: filtered.length - shownItems.length })));
+        }
+        body = stack(ui, rows, { key: "list-rows" });
       }
     }
-    body = stack(ui, rows, { key: "list-rows" });
   }
-  const kids = [ui.scroll([body], { key: "list-scroll", grow: 1, gap: 0 })];
+  const kids: UiNode[] = [ui.scroll([body], { key: "list-scroll", grow: 1, gap: 0 })];
+  if (filterBar) kids.unshift(filterBar);
   if (head) kids.unshift(head);
   return ui.column(kids, { key: "forge-list", grow: 1, gap: 0 });
 }
@@ -480,6 +728,27 @@ function itemActions(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemStat
         onTap: ["reviewGuide"],
       }));
     }
+    if (ops.includes("pr-draft") && String(item.state).toUpperCase() === "OPEN") {
+      btns.push(ui.button(item.draft ? t("Mark ready for review") : t("Convert to draft"), {
+        key: "act-draft",
+        variant: "outline",
+        size: "small",
+        weight: "medium",
+        disabled: busy,
+        onTap: ["togglePrDraft", n, !item.draft],
+      }));
+    }
+    if (ops.includes("pr-edit")) {
+      btns.push(ui.button(t("Edit…"), {
+        key: "act-edit",
+        icon: "pencil",
+        variant: "outline",
+        size: "small",
+        weight: "medium",
+        disabled: busy,
+        onTap: ["askEditPr"],
+      }));
+    }
   } else if (it.kind === "issue") {
     btns.push(ui.button(t("Start a session on it…"), { key: "act-start", variant: "primary", tone: "success", weight: "semibold", size: "small", onTap: ["startOnIssue"] }));
   } else if (it.kind === "run" && ops.includes("run-rerun") && item.state === "completed" && isFailedRun(item)) {
@@ -579,7 +848,11 @@ function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState
     ];
     const labels = Array.isArray(item.labels) ? item.labels.slice(0, 12) : [];
     if (labels.length > 0) {
-      top.push(ui.wrap(labels.map((l, i) => ui.pill(clip(sanitizeText(l), 32), { key: `lbl-${i}`, variant: "outline", tone: "muted" })), { key: "item-labels", gap: 4 }));
+      top.push(ui.wrap(labels.map((l, i) => ui.pill(clip(sanitizeText(l), 32), {
+        key: `lbl-${i}`,
+        variant: "soft",
+        tone: labelTone(l, item.labelColors?.[l]),
+      })), { key: "item-labels", gap: 4 }));
     }
     const acts = itemActions(s, ui, ctx, it, detail);
     if (acts) top.push(acts);

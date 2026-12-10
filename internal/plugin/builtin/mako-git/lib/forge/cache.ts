@@ -9,6 +9,7 @@ import type {
   PanelState,
 } from "../types.js";
 import { ephemeralOf, openDialog } from "../state.js";
+import { collectLabelCounts } from "../forge_filter.js";
 import { FORGE_KINDS, KIND_VIEWS, isForgeKind, isPanelView, itemNumber } from "./meta.js";
 
 // ITEMS_KEPT is how many pull requests, issues and runs read in full a
@@ -63,6 +64,39 @@ export function openPrDialog(s: PanelState): void {
 
 export function openReleaseDialog(s: PanelState): void {
   openDialog(s, { kind: "release", tag: "", target: "", title: "", body: "", draft: false, prerelease: false, generateNotes: false, err: "" });
+}
+
+function repoLabelSuggestions(s: PanelState): string[] {
+  const combined: ForgeItem[] = [
+    ...(s.lists?.issue?.items || []),
+    ...(s.lists?.pr?.items || []),
+  ];
+  return collectLabelCounts(combined).slice(0, 16).map((l) => l.name);
+}
+
+export function openIssueCreateDialog(s: PanelState): void {
+  openDialog(s, {
+    kind: "issue-create",
+    title: "",
+    body: "",
+    labels: "",
+    assignees: "",
+    suggestions: repoLabelSuggestions(s),
+    err: "",
+  });
+}
+
+export function openPrEditDialog(s: PanelState, detail: ForgeServiceViewResponse & { item: ForgeItem }): void {
+  const it = detail.item;
+  openDialog(s, {
+    kind: "pr-edit",
+    number: Number(it.number) || 0,
+    title: String(it.title || ""),
+    body: String(detail.body || ""),
+    labels: Array.isArray(it.labels) ? it.labels.join(", ") : "",
+    suggestions: repoLabelSuggestions(s),
+    err: "",
+  });
 }
 
 // applyOpen shows what the open command's argument names.

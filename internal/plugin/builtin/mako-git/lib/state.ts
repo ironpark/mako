@@ -46,6 +46,10 @@ export function initialEphemeralState(): PanelEphemeralState {
     changesFilter: "",
     branchesFilter: "",
     historyFilter: "",
+    listFilters: {},
+    viewer: "",
+    afActivityOpen: false,
+    afDialogActivityOpen: false,
   };
 }
 

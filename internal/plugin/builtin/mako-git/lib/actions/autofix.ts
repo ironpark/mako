@@ -18,7 +18,7 @@ import {
   readAutoFixDefault,
 } from "../autofix.js";
 import type { PanelRuntime } from "../data.js";
-import { closeDialog, openDialog, setNote } from "../state.js";
+import { closeDialog, ephemeralOf, openDialog, setNote } from "../state.js";
 import { isTruthyCheck } from "./helpers.js";
 
 type AutoFixSwitchKey =
@@ -115,6 +115,25 @@ export function createAutoFixActions(runtime: PanelRuntime) {
       autoFix.resetAutoFix(af);
       await autoFix.saveAutoFixState(s, ctx);
       if (af.enabled) await autoFix.evaluateAutoFix(s, ctx, { manual: false });
+    },
+
+    async undoAutoFix(s: PanelState, ctx: GestureContext): Promise<void> {
+      if (!hasAutoFixPr(s, ctx)) return;
+      const af = await autoFix.loadAutoFixState(s, ctx, s.forge.prNumber);
+      if (!af) return;
+      if (!autoFix.undoAutoFix(af)) return;
+      await autoFix.saveAutoFixState(s, ctx);
+      s.forgeForce = true;
+    },
+
+    toggleAutoFixActivity(s: PanelState): void {
+      const ep = ephemeralOf(s);
+      ep.afActivityOpen = !ep.afActivityOpen;
+    },
+
+    toggleAutoFixDialogActivity(s: PanelState): void {
+      const ep = ephemeralOf(s);
+      ep.afDialogActivityOpen = !ep.afDialogActivityOpen;
     },
 
     async openAutoFixSession(_s: PanelState, ctx: GestureContext, sessionId?: string): Promise<void> {
