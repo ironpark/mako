@@ -192,7 +192,7 @@ func MigrateV1(data []byte, nodeID string) (*MigrateV1Result, error) {
 			ID:  id,
 			Rev: 1,
 			Def: Definition{
-				Request:         req,
+				Request:         stripRequestEnv(req),
 				NodeID:          entryNode,
 				Agent:           cmp.Or(info.GetAgent(), req.GetAgent()),
 				Profile:         cmp.Or(info.GetProfile(), req.GetProfile()),
@@ -362,10 +362,173 @@ func ParseFileV2(data []byte, nodeID string) (*FileV2, error) {
 	return &f, nil
 }
 
+// hasRawV2RequestEnv reports whether raw sessions.v2.json bytes contain any
+// non-empty records[*].def.request.env or runs[*].launch.request.env map.
+func hasRawV2RequestEnv(data []byte) bool {
+	var raw struct {
+		Records map[string]struct {
+			Def struct {
+				Request struct {
+					Env map[string]json.RawMessage `json:"env"`
+				} `json:"request"`
+			} `json:"def"`
+		} `json:"records"`
+		Runs map[string]struct {
+			Launch struct {
+				Request struct {
+					Env map[string]json.RawMessage `json:"env"`
+				} `json:"request"`
+			} `json:"launch"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return false
+	}
+	for _, rec := range raw.Records {
+		if len(rec.Def.Request.Env) > 0 {
+			return true
+		}
+	}
+	for _, rp := range raw.Runs {
+		if len(rp.Launch.Request.Env) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// scrubLegacyV1RequestEnv removes any non-empty sessions[*].request.env map
+// from legacy v1 sessions.json bytes. When no session contains a non-empty
+// request.env, it returns v1Data untouched with changed=false so clean legacy
+// files and their backups remain byte-for-byte identical.
+func scrubLegacyV1RequestEnv(v1Data []byte) ([]byte, bool, error) {
+	trimmed := bytes.TrimSpace(v1Data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, false, errors.New("scrub sessions v1: invalid or empty JSON object")
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return nil, false, fmt.Errorf("scrub sessions v1: parse JSON: %w", err)
+	}
+	var sessionsKey string
+	for k := range doc {
+		if strings.EqualFold(k, "sessions") {
+			sessionsKey = k
+			break
+		}
+	}
+	if sessionsKey == "" {
+		return v1Data, false, nil
+	}
+	rawSessions := bytes.TrimSpace(doc[sessionsKey])
+	if len(rawSessions) == 0 || string(rawSessions) == "null" {
+		return v1Data, false, nil
+	}
+	var sessions map[string]json.RawMessage
+	if err := json.Unmarshal(rawSessions, &sessions); err != nil {
+		return nil, false, fmt.Errorf("scrub sessions v1: parse sessions: %w", err)
+	}
+	changed := false
+	for id, rawEntry := range sessions {
+		trimmedEntry := bytes.TrimSpace(rawEntry)
+		if len(trimmedEntry) == 0 || trimmedEntry[0] != '{' {
+			continue
+		}
+		var entry map[string]json.RawMessage
+		if err := json.Unmarshal(trimmedEntry, &entry); err != nil {
+			return nil, false, fmt.Errorf("scrub sessions v1: session %q: %w", id, err)
+		}
+		entryChanged := false
+		for rk, rawReq := range entry {
+			if !strings.EqualFold(rk, "request") {
+				continue
+			}
+			trimmedReq := bytes.TrimSpace(rawReq)
+			if len(trimmedReq) == 0 || trimmedReq[0] != '{' {
+				continue
+			}
+			var reqObj map[string]json.RawMessage
+			if err := json.Unmarshal(trimmedReq, &reqObj); err != nil {
+				return nil, false, fmt.Errorf("scrub sessions v1: session %q request: %w", id, err)
+			}
+			reqChanged := false
+			for ek, rawEnv := range reqObj {
+				if !strings.EqualFold(ek, "env") {
+					continue
+				}
+				trimmedEnv := bytes.TrimSpace(rawEnv)
+				if len(trimmedEnv) == 0 || string(trimmedEnv) == "null" {
+					continue
+				}
+				var envMap map[string]json.RawMessage
+				if err := json.Unmarshal(trimmedEnv, &envMap); err != nil || len(envMap) > 0 {
+					delete(reqObj, ek)
+					reqChanged = true
+				}
+			}
+			if reqChanged {
+				b, err := json.Marshal(reqObj)
+				if err != nil {
+					return nil, false, fmt.Errorf("scrub sessions v1: marshal session %q request: %w", id, err)
+				}
+				entry[rk] = b
+				entryChanged = true
+			}
+		}
+		if entryChanged {
+			b, err := json.Marshal(entry)
+			if err != nil {
+				return nil, false, fmt.Errorf("scrub sessions v1: marshal session %q: %w", id, err)
+			}
+			sessions[id] = b
+			changed = true
+		}
+	}
+	if !changed {
+		return v1Data, false, nil
+	}
+	b, err := json.Marshal(sessions)
+	if err != nil {
+		return nil, false, fmt.Errorf("scrub sessions v1: marshal sessions: %w", err)
+	}
+	doc[sessionsKey] = b
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, false, fmt.Errorf("scrub sessions v1: marshal document: %w", err)
+	}
+	return append(out, '\n'), true, nil
+}
+
+// scrubLegacyV1FilesOnDisk scrubs plaintext request.env from any leftover
+// legacy sessions.json or sessions.json.bak in dir after an earlier upgrade.
+func scrubLegacyV1FilesOnDisk(v1Path string) {
+	bakPath := v1Path + ".bak"
+	shaPath := bakPath + ".sha256"
+	if data, err := os.ReadFile(v1Path); err == nil {
+		if scrubbed, changed, serr := scrubLegacyV1RequestEnv(data); serr == nil && changed {
+			_ = fsutil.Write(v1Path, scrubbed)
+		}
+	}
+	if data, err := os.ReadFile(bakPath); err == nil {
+		if scrubbed, changed, serr := scrubLegacyV1RequestEnv(data); serr == nil && changed {
+			if fsutil.Write(bakPath, scrubbed) == nil {
+				if _, statErr := os.Stat(shaPath); statErr == nil {
+					sum := sha256.Sum256(scrubbed)
+					shaHex := hex.EncodeToString(sum[:])
+					_ = fsutil.Write(shaPath, []byte(strings.TrimSpace(shaHex)+"  "+V1Filename+"\n"))
+				}
+			}
+		}
+	}
+}
+
 // Load opens <dir>/sessions.v2.json for nodeID, or performs a one-way
 // fail-closed migration from <dir>/sessions.json when sessions.v2.json does not
-// exist yet. Legacy sessions.json is left untouched and backed up to
-// sessions.json.bak + sessions.json.bak.sha256 before sessions.v2.json is written.
+// exist yet. Clean legacy sessions.json files are left untouched and backed up
+// to sessions.json.bak + sessions.json.bak.sha256 before sessions.v2.json is
+// written; any legacy v1 or existing v2 file containing plaintext request.env
+// entries is atomically scrubbed on load so zero bytes of OpenSession.Env
+// remain on disk.
 func (s *Store) Load(dir, nodeID string) (*LoadResult, error) {
 	s.commitMu.Lock()
 	defer s.commitMu.Unlock()
@@ -380,6 +543,16 @@ func (s *Store) Load(dir, nodeID string) (*LoadResult, error) {
 		if perr != nil {
 			return nil, perr
 		}
+		if hasRawV2RequestEnv(data) {
+			scrubbed, merr := marshalFileV2(nodeID, f.Records, f.Runs)
+			if merr != nil {
+				return nil, fmt.Errorf("marshal scrubbed sessions.v2.json: %w", merr)
+			}
+			if werr := s.writeFile(v2Path, scrubbed); werr != nil {
+				return nil, fmt.Errorf("rewrite scrubbed sessions.v2.json: %w", werr)
+			}
+		}
+		scrubLegacyV1FilesOnDisk(v1Path)
 		s.installLoadedLocked(v2Path, nodeID, f)
 		return res, nil
 	}
@@ -407,17 +580,29 @@ func (s *Store) Load(dir, nodeID string) (*LoadResult, error) {
 		return nil, err
 	}
 
-	// Preserve backup + SHA-256 digest before writing sessions.v2.json, leaving
-	// the original sessions.json completely untouched.
-	sum := sha256.Sum256(v1Data)
+	bakData, scrubbed, err := scrubLegacyV1RequestEnv(v1Data)
+	if err != nil {
+		return nil, err
+	}
+
+	// Preserve backup + SHA-256 digest before writing sessions.v2.json. When
+	// the legacy v1 file contained plaintext request.env values, both the
+	// backup and legacy sessions.json are atomically scrubbed (0600) so zero
+	// bytes of plaintext secrets remain in the state dir.
+	sum := sha256.Sum256(bakData)
 	shaHex := hex.EncodeToString(sum[:])
 	bakPath := v1Path + ".bak"
 	shaPath := bakPath + ".sha256"
-	if err := fsutil.Write(bakPath, v1Data); err != nil {
+	if err := fsutil.Write(bakPath, bakData); err != nil {
 		return nil, fmt.Errorf("backup legacy sessions.json: %w", err)
 	}
 	if err := fsutil.Write(shaPath, []byte(strings.TrimSpace(shaHex)+"  "+V1Filename+"\n")); err != nil {
 		return nil, fmt.Errorf("write legacy sessions.json sha256: %w", err)
+	}
+	if scrubbed {
+		if err := fsutil.Write(v1Path, bakData); err != nil {
+			return nil, fmt.Errorf("scrub legacy sessions.json: %w", err)
+		}
 	}
 
 	v2Bytes, err := marshalFileV2(nodeID, mig.File.Records, mig.File.Runs)

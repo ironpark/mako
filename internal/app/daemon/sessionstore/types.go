@@ -131,7 +131,7 @@ type definitionJSON struct {
 func (d Definition) MarshalJSON() ([]byte, error) {
 	var rawReq json.RawMessage
 	if d.Request != nil {
-		b, err := protoMarshal.Marshal(d.Request)
+		b, err := protoMarshal.Marshal(stripRequestEnv(d.Request))
 		if err != nil {
 			return nil, fmt.Errorf("marshal definition.request: %w", err)
 		}
@@ -166,6 +166,7 @@ func (d *Definition) UnmarshalJSON(data []byte) error {
 		if err := protoUnmarshal.Unmarshal(raw.Request, req); err != nil {
 			return fmt.Errorf("unmarshal definition.request: %w", err)
 		}
+		req.Env = nil
 	}
 	*d = Definition{
 		Request:         req,
@@ -187,10 +188,21 @@ func (d *Definition) UnmarshalJSON(data []byte) error {
 }
 
 func (d Definition) Clone() Definition {
-	d.Request = proto.CloneOf(d.Request)
+	d.Request = stripRequestEnv(d.Request)
 	d.PinnedRepo = cloneStringPtr(d.PinnedRepo)
 	d.PinnedRemote = cloneStringPtr(d.PinnedRemote)
 	return d
+}
+
+// stripRequestEnv returns a deep copy of req with Env cleared so OpenSession.Env
+// values are never retained in sessionstore Records/Runs or written to disk.
+func stripRequestEnv(req *protocol.OpenSession) *protocol.OpenSession {
+	if req == nil {
+		return nil
+	}
+	cp := proto.CloneOf(req)
+	cp.Env = nil
+	return cp
 }
 
 // Meta holds user-facing display names and titles. Owned independently of

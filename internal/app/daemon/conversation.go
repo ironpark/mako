@@ -787,9 +787,10 @@ func (d *Daemon) savedTranscriptEnv(saved *sessionstore.Record) map[string]strin
 		return transcript.Env(os.Environ(), nil)
 	}
 	req := saved.Def.Request
-	launch, err := recordResolveLaunch(saved, req, req.GetEnv(), d.agents())
+	reqEnv := d.requestEnvFor(saved.ID, req)
+	launch, err := recordResolveLaunch(saved, req, reqEnv, d.agents())
 	if err != nil {
-		return transcript.Env(os.Environ(), req.GetEnv())
+		return transcript.Env(os.Environ(), reqEnv)
 	}
 	switch {
 	case saved.Def.Sandbox != "":

@@ -26,6 +26,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -1141,6 +1142,11 @@ exec cat
 	conversation := info.GetConversationId()
 	if _, err := d.sleepSession(s.ID()); err != nil {
 		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(d.dir, sessionstore.V2Filename)); err != nil {
+		t.Fatalf("read sessions.v2.json: %v", err)
+	} else if strings.Contains(string(raw), "MAKO_TEST_OMP_ENV") {
+		t.Fatalf("sessions.v2.json leaked OpenSession.Env: %s", string(raw))
 	}
 	setACPDefault(false)
 	if err := d.loadSessions(d.dir); err != nil {

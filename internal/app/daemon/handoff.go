@@ -487,10 +487,15 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	if hasSaved && saved.Def.Request != nil {
 		baseReq = saved.Def.Request
 	}
+	sameTarget := targetAgent == info.GetAgent() && targetProfile == info.GetProfile()
 	nextReq := buildTransitionOpenRequest(baseReq, info, targetAgent, targetProfile, "", "", true, true)
+	var branchEnv map[string]string
+	if sameTarget {
+		branchEnv = d.sessionRequestEnv(sourceID)
+	}
 
 	configured := recordLaunchAgents(saved, nextReq, d.agents())
-	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
+	resolved, err := resolveOpenLaunch(nextReq, branchEnv, configured)
 	if err != nil {
 		return nil, fmt.Errorf("branch: %w", err)
 	}
@@ -750,6 +755,9 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		d.unseedSessionDraft(newID)
 		return nil, fmt.Errorf("branch: save seed: %w", err)
 	}
+	if sameTarget {
+		d.copySessionRequestEnv(sourceID, newID)
+	}
 	startCtx := switching(ctx)
 	if savedSandbox != "" {
 		startCtx = launchgate.WithOrigin(startCtx, launchgate.SandboxOrigin{Prior: savedSandbox, PriorSwitch: true})
@@ -760,6 +768,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 			return tx.DeleteSession(branchLease)
 		})
+		d.deleteSessionRequestEnv(newID)
 		d.unseedSessionDraft(newID)
 		return nil, fmt.Errorf("branch: start %s: %w", targetAgent, err)
 	}
@@ -1115,8 +1124,13 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	if switchedRec != nil {
 		parentID, parentNodeID = switchedRec.Def.ParentID, switchedRec.Def.ParentNodeID
 	}
+	prevReqEnv := d.sessionRequestEnv(sessionID)
+	d.deleteSessionRequestEnv(sessionID)
 	nextSession, err := d.startSessionWithLease(switching(ctx), lease, nextReq, parentID, parentNodeID, "")
 	if err != nil {
+		if len(prevReqEnv) > 0 && hadPrev {
+			d.setSessionRequestEnv(sessionID, prevReqEnv)
+		}
 		// Forward-commit back to previous agent definition so the prior
 		// conversation remains resumable without clobbering concurrent Meta/Checkpoint.
 		_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {

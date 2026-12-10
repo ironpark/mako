@@ -40,8 +40,8 @@ func (d *Daemon) sessionAuthEnv(s *session.Session) map[string]string {
 			}
 		}
 	}
-	if saved, ok := d.savedRecord(s.ID()); ok && saved.Def.Request != nil {
-		maps.Copy(env, saved.Def.Request.GetEnv())
+	if reqEnv := d.sessionRequestEnv(s.ID()); len(reqEnv) > 0 {
+		maps.Copy(env, reqEnv)
 	}
 	// Overlay TranscriptEnv last so sandbox/isolated HOME overrides are preserved
 	// while keeping SSH_TTY/SSH_CONNECTION/SSH_CLIENT from agent/profile/request env.

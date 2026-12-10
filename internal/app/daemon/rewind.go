@@ -105,7 +105,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		return nil, fmt.Errorf("conversation tip fork is not supported for %q sessions", agentName)
 	}
 
-	nextReq := proto.CloneOf(baseReq)
+	nextReq := d.withSessionRequestEnv(sessionID, baseReq)
 	nextReq.NodeId = ""
 	nextReq.Prompt = ""
 	nextReq.ParentSessionId = ""
@@ -115,6 +115,10 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	}
 	if nextReq.Agent == "" {
 		nextReq.Agent = agentName
+	}
+	sameTarget := nextReq.GetAgent() == info.GetAgent() && nextReq.GetProfile() == info.GetProfile()
+	if !sameTarget {
+		nextReq.Env = nil
 	}
 	savedSandbox := ""
 	var pinnedRepo, pinnedRemote *string
@@ -177,12 +181,16 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		// at least, which its parent may have given it and its agent's
 		// settings no longer do.
 		id := newSessionID()
+		if sameTarget {
+			d.copySessionRequestEnv(sessionID, id)
+		}
 		startCtx := ctx
 		if savedSandbox != "" {
 			startCtx = launchgate.WithOrigin(startCtx, launchgate.SandboxOrigin{Prior: savedSandbox})
 		}
 		s, err := d.startSessionAs(startCtx, id, nextReq, "")
 		if err != nil {
+			d.deleteSessionRequestEnv(id)
 			return nil, err
 		}
 		if forkedName != "" {
@@ -195,7 +203,11 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 
 	// The forked conversation is in the sandbox home of a sandboxed
 	// session, where only a session in the sandbox finds it.
-	s, err := d.openForkedSession(ctx, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, savedSandbox, pinnedRepo, pinnedRemote, freshOMPACP)
+	copyEnvFrom := ""
+	if sameTarget {
+		copyEnvFrom = sessionID
+	}
+	s, err := d.openForkedSession(ctx, copyEnvFrom, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, savedSandbox, pinnedRepo, pinnedRemote, freshOMPACP)
 	if err != nil {
 		return nil, err
 	}
@@ -374,6 +386,7 @@ func (d *Daemon) rewindCodexSession(
 // A zero-turn OMP ACP rewind uses the same seed to keep the source protocol.
 func (d *Daemon) openForkedSession(
 	ctx context.Context,
+	sourceID string,
 	req *protocol.OpenSession,
 	name, conversationID, transcriptPath, acpSessionID, sandboxOf string,
 	pinnedRepo, pinnedRemote *string,
@@ -425,11 +438,15 @@ func (d *Daemon) openForkedSession(
 		return nil, err
 	}
 
+	if sourceID != "" {
+		d.copySessionRequestEnv(sourceID, id)
+	}
 	s, err := d.startSessionWithLease(ctx, lease, req, "", "", "")
 	if err != nil {
 		_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 			return tx.DeleteSession(lease)
 		})
+		d.deleteSessionRequestEnv(id)
 		return nil, err
 	}
 	return s, nil

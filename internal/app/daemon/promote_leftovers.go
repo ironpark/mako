@@ -329,16 +329,16 @@ func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionE
 	var nextReq *protocol.OpenSession
 	var oldProject string
 	if hasSaved && saved.Def.Request != nil {
-		nextReq = proto.CloneOf(saved.Def.Request)
+		nextReq = d.withSessionRequestEnv(entry.SessionID, saved.Def.Request)
 		oldProject = saved.Place.Project
 	} else {
 		oldProject = info.GetProject()
-		nextReq = &protocol.OpenSession{
+		nextReq = d.withSessionRequestEnv(entry.SessionID, &protocol.OpenSession{
 			Agent:   info.GetAgent(),
 			Profile: info.GetProfile(),
 			Cols:    info.GetCols(),
 			Rows:    info.GetRows(),
-		}
+		})
 	}
 	nextReq.Project = destProject
 	nextReq.Worktree = proto.CloneOf(wtProto)

@@ -62,6 +62,9 @@ func (d *Daemon) sessionPluginAllowByID(sessionID string) func(pluginID, toolID 
 		return makoenv.ParsePluginAllowFilter(spec, true)
 	}
 	if sessionID != "" {
+		if spec, found := pluginAllowSpecFromEnv(d.sessionRequestEnv(sessionID)); found {
+			return makoenv.ParsePluginAllowFilter(spec, true)
+		}
 		if saved, ok := d.savedRecord(sessionID); ok {
 			if spec, found := pluginAllowSpecFromEnv(saved.Def.Request.GetEnv()); found {
 				return makoenv.ParsePluginAllowFilter(spec, true)

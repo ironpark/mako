@@ -1242,8 +1242,13 @@ func (d *Daemon) openDirectSSHSession(ctx context.Context, req *protocol.OpenSes
 	parent, name, prompt := req.GetParentSessionId(), req.GetName(), req.GetPrompt()
 	req = proto.CloneOf(req)
 	req.ParentSessionId, req.Name, req.Prompt = "", "", ""
-	s, err := d.startDirectSSHSession(ctx, newSessionID(), req, parent)
+	id := newSessionID()
+	if len(req.GetEnv()) > 0 {
+		d.setSessionRequestEnv(id, req.GetEnv())
+	}
+	s, err := d.startDirectSSHSession(ctx, id, req, parent)
 	if err != nil {
+		d.deleteSessionRequestEnv(id)
 		return nil, err
 	}
 	if name != "" {
