@@ -307,6 +307,18 @@ export function isDefaultBranch(
   return b === (st && st.defaultBranch) || b === "main" || b === "master";
 }
 
+// currentWorktreeHead returns the checked-out HEAD SHA for st.root from
+// st.worktrees when available, or "".
+export function currentWorktreeHead(
+  st: Pick<GitServiceStatusResponse, "root" | "worktrees"> | null | undefined,
+): string {
+  if (!st || !st.root || !Array.isArray(st.worktrees)) return "";
+  const norm = (p: string) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const want = norm(st.root);
+  const match = st.worktrees.find((w) => w && w.path && norm(w.path) === want);
+  return (match && match.head) || "";
+}
+
 export function clearNote(s: PanelState): void {
   s.note = { text: "", err: false, authRetry: null };
 }

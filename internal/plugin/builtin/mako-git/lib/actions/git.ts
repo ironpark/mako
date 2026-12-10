@@ -17,6 +17,7 @@ import {
   canCommit,
   clearNote,
   commitPaths,
+  currentWorktreeHead,
   ephemeralOf,
   isRepo,
   joinRepoPath,
@@ -299,11 +300,17 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
       if (!isRepo(s) || s.busy) return;
       const t = ctx.t;
       // Read HEAD commit subject+body so we can restore it into CommitBox after soft reset.
+      // Prefer the fresh worktree HEAD from status.worktrees; only fall back to s.history
+      // when history is not stale (lazy-loaded tabs may hold an older s.history after commit).
       let restoreCommitMsg = "";
-      const headCommit = ((s.history && s.history.commits) || []).find(
-        (c) => Array.isArray(c.refs) && c.refs.some((r) => r === "HEAD" || String(r).startsWith("HEAD -> ")),
-      );
-      const headHash = (headCommit && headCommit.hash) || (s.history && s.history.current) || "";
+      const wtHead = currentWorktreeHead(s.status);
+      const historyFresh = !ephemeralOf(s).historyStale;
+      const headCommit = historyFresh
+        ? ((s.history && s.history.commits) || []).find(
+          (c) => Array.isArray(c.refs) && c.refs.some((r) => r === "HEAD" || String(r).startsWith("HEAD -> ")),
+        )
+        : undefined;
+      const headHash = wtHead || (headCommit && headCommit.hash) || (historyFresh && s.history && s.history.current) || "";
       if (headHash) {
         try {
           const info = await ctx.git.showCommit({ hash: headHash });
@@ -311,7 +318,9 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
           const body = String((info && info.body) || "").trim();
           restoreCommitMsg = body ? `${subj}\n\n${body}` : subj;
         } catch {
-          restoreCommitMsg = String((headCommit && headCommit.subject) || "").trim();
+          if (headCommit && (!wtHead || headCommit.hash === wtHead)) {
+            restoreCommitMsg = String(headCommit.subject || "").trim();
+          }
         }
       }
       await runGit(

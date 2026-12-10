@@ -155,6 +155,14 @@ const ctx = {
           files: [{ path: "stashed.ts", status: "modified", added: 7, removed: 2 }],
         };
       }
+      if (hash === "cccc3333cccc3333cccc3333cccc3333cccc3333") {
+        return {
+          commit: { hash, subject: "feat: fresh worktree head", author: "Alice", time: new Date().toISOString(), parents: [], refs: [] },
+          email: "",
+          body: "Fresh body after lazy commit",
+          files: [],
+        };
+      }
       return {
         commit: { hash, subject: "feat: head commit", author: "Alice", time: new Date().toISOString(), parents: [], refs: [] },
         email: "",
@@ -228,6 +236,15 @@ const undoRun = runCalls[runCalls.length - 1];
 const undoJobId = Object.keys(s.jobs)[0];
 actions.handleGitJob(s, ctx, { jobId: undoJobId, kind: "git", tag: "reset", status: "completed", result: { kind: "git", value: { output: "" } } });
 const restoredMsg = s.message;
+
+// Undo last commit when s.history is stale (lazy-loaded tab) prefers fresh status.worktrees[].head.
+ephemeralOf(s).historyStale = true;
+s.status.worktrees[0].head = "cccc3333cccc3333cccc3333cccc3333cccc3333";
+await actions.on.undoLastCommit(s, ctx);
+const staleUndoJobId = Object.keys(s.jobs)[0];
+actions.handleGitJob(s, ctx, { jobId: staleUndoJobId, kind: "git", tag: "reset", status: "completed", result: { kind: "git", value: { output: "" } } });
+const staleRestoredMsg = s.message;
+s.status.worktrees[0].head = "aaaa1111";
 
 // History reset mixed dialog.
 actions.on.askReset(s, ctx, "mixed", "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222");
@@ -305,6 +322,7 @@ export default JSON.stringify({
   defaultBranchBlocked,
   undoRun,
   restoredMsg,
+  staleRestoredMsg,
   resetMixedRun,
   continueDisabled,
   resolveAllHasBoth: resolveAllPrompt.includes("c/conflict1.ts") && resolveAllPrompt.includes("c/conflict2.ts"),
@@ -345,8 +363,9 @@ export default JSON.stringify({
 			Commit    string `json:"commit"`
 			ResetMode string `json:"resetMode"`
 		} `json:"undoRun"`
-		RestoredMsg   string `json:"restoredMsg"`
-		ResetMixedRun struct {
+		RestoredMsg      string `json:"restoredMsg"`
+		StaleRestoredMsg string `json:"staleRestoredMsg"`
+		ResetMixedRun    struct {
 			Op        string `json:"op"`
 			Commit    string `json:"commit"`
 			ResetMode string `json:"resetMode"`
@@ -399,6 +418,9 @@ export default JSON.stringify({
 	}
 	if res.UndoRun.Op != "reset" || res.UndoRun.Commit != "HEAD~1" || res.UndoRun.ResetMode != "soft" || res.RestoredMsg != "feat: head commit\n\nDetailed body line" {
 		t.Fatalf("undo last commit failed: run=%+v msg=%q", res.UndoRun, res.RestoredMsg)
+	}
+	if res.StaleRestoredMsg != "feat: fresh worktree head\n\nFresh body after lazy commit" {
+		t.Fatalf("undo last commit with stale history restored %q; want fresh worktree head message", res.StaleRestoredMsg)
 	}
 	if res.ResetMixedRun.Op != "reset" || res.ResetMixedRun.ResetMode != "mixed" || res.ResetMixedRun.Commit != "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222" {
 		t.Fatalf("history reset mixed failed: %+v", res.ResetMixedRun)

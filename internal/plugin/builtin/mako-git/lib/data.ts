@@ -21,6 +21,7 @@ import { loadForge } from "./forge.js";
 import {
   applyPRPick,
   attachStateSerializer,
+  currentWorktreeHead,
   ephemeralOf,
   expireNote,
   normalizePRs,
@@ -330,11 +331,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
     // Prefer the current worktree's HEAD from status.worktrees when available,
     // falling back to s.history.current; handleGitJob/handleForgeJob also set
     // s.forgeForce on HEAD-moving ops when history is lazy-loaded.
-    const normRoot = String(s.status.root || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    const curWt = (s.status.worktrees || []).find(
-      (w) => w && w.path && String(w.path).replace(/\\/g, "/").replace(/\/+$/, "") === normRoot,
-    );
-    const headHash = (curWt && curWt.head) || (s.history && s.history.current) || "";
+    const headHash = currentWorktreeHead(s.status) || (s.history && s.history.current) || "";
     const forgeKey = `${s.status.root}\0${branch}\0${headHash}\0${s.status.ahead}\0${s.status.behind}`;
     const ttl = forgePollTTL(autoFix, s, ctx);
     const now = Date.now();
