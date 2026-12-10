@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
@@ -21,6 +23,8 @@ import (
 	"github.com/ironpark/mako/internal/wire/crdtwire"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/syncstate"
+	"github.com/ironpark/mako/internal/wire/transport"
 	"github.com/ironpark/mako/internal/wire/uiblock/agentstore"
 	"github.com/ironpark/mako/internal/wire/workspace"
 	"github.com/ironpark/mako/pkg/crdt"
@@ -1171,4 +1175,146 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPeerAndPluginNeverSeeAgentSyncConflicts verifies Carbon 2nd-review
+// P1-PeerIsolation: local callers (!fromPeer Welcome, d.nodes(), d.Self()) see
+// Node.agent_sync_conflicts and AgentInfo.sync_conflict, while ALL peer and
+// plugin paths (fromPeer Welcome, TypeListNodes/d.nodesForPeer(), plugin
+// Nodes host callback, d.state(), and d.publicSelf()) strip them completely.
+func TestPeerAndPluginNeverSeeAgentSyncConflicts(t *testing.T) {
+	d := newVisibilityDaemon(t, "conflict-vis-node")
+	off := false
+	d.updateConfig(func(cfg *config.Config) {
+		cfg.Agents = map[string]agentspec.Agent{
+			"offered-bot": {
+				Protocol: agentspec.ProtocolACP,
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportHTTP,
+					Endpoint:  "http://127.0.0.1:41990/acp",
+				},
+			},
+			"disabled-bot": {
+				Enabled:  &off,
+				Protocol: agentspec.ProtocolACP,
+				ACP: &agentspec.ACPSettings{
+					Transport: agentspec.ACPTransportHTTP,
+				},
+			},
+		}
+	})
+	conflictSummaryA := "Peer uses pty while this node uses acp; keeping local configuration."
+	conflictSummaryB := "Peer configured this agent as endpoint-only ACP (http), which needs a local endpoint on this node; keeping local configuration."
+	d.agentSync.mu.Lock()
+	d.agentSync.setConflictLocked("offered-bot", syncstate.AgentSyncConflict{
+		Agent:   "offered-bot",
+		Kind:    syncstate.ConflictProtocol,
+		Summary: conflictSummaryA,
+	})
+	d.agentSync.setConflictLocked("disabled-bot", syncstate.AgentSyncConflict{
+		Agent:   "disabled-bot",
+		Kind:    syncstate.ConflictMissingEndpoint,
+		Summary: conflictSummaryB,
+	})
+	d.agentSync.mu.Unlock()
+
+	assertNoConflicts := func(label string, n *protocol.Node) {
+		t.Helper()
+		if len(n.GetAgentSyncConflicts()) != 0 {
+			t.Fatalf("%s leaked AgentSyncConflicts: %+v", label, n.GetAgentSyncConflicts())
+		}
+		for _, ag := range n.GetAgents() {
+			if ag.GetSyncConflict() != "" {
+				t.Fatalf("%s leaked AgentInfo.SyncConflict on %s: %q", label, ag.GetName(), ag.GetSyncConflict())
+			}
+		}
+		raw, err := proto.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{conflictSummaryA, conflictSummaryB} {
+			if bytes.Contains(raw, []byte(s)) {
+				t.Fatalf("%s protobuf bytes leaked conflict summary %q", label, s)
+			}
+		}
+	}
+
+	// Local callers MUST see both offered and non-offered conflicts.
+	localNodes := d.nodes()
+	if len(localNodes) == 0 {
+		t.Fatal("d.nodes() returned empty")
+	}
+	if got := localNodes[0].GetAgentSyncConflicts(); got["offered-bot"] != conflictSummaryA || got["disabled-bot"] != conflictSummaryB {
+		t.Fatalf("local d.nodes() AgentSyncConflicts = %+v", got)
+	}
+	foundOffered := false
+	for _, ag := range localNodes[0].GetAgents() {
+		if ag.GetName() == "offered-bot" && ag.GetSyncConflict() == conflictSummaryA {
+			foundOffered = true
+		}
+	}
+	if !foundOffered {
+		t.Fatal("local d.nodes() missing AgentInfo.SyncConflict for offered-bot")
+	}
+
+	// Helper to perform a Hello -> Welcome handshake over net.Pipe.
+	handshakeWelcome := func(fromPeer bool) *protocol.Node {
+		t.Helper()
+		c1, c2 := net.Pipe()
+		t.Cleanup(func() {
+			_ = c1.Close()
+			_ = c2.Close()
+		})
+		srvStream := transport.NewStream(c1)
+		cliStream := transport.NewStream(c2)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = d.serveStream(t.Context(), srvStream, fromPeer)
+		}()
+		if err := cliStream.Send(protocol.TypeHello, "h1", &protocol.Hello{Name: "test", Version: "dev"}); err != nil {
+			t.Fatal(err)
+		}
+		env, err := cliStream.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		welcome, err := protocol.Body[*protocol.Welcome](env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c2.Close()
+		<-done
+		return welcome.GetNode()
+	}
+
+	// Local (!fromPeer) Welcome sees conflicts.
+	localWelcome := handshakeWelcome(false)
+	if localWelcome.GetAgentSyncConflicts()["offered-bot"] != conflictSummaryA || localWelcome.GetAgentSyncConflicts()["disabled-bot"] != conflictSummaryB {
+		t.Fatalf("local Welcome AgentSyncConflicts = %+v", localWelcome.GetAgentSyncConflicts())
+	}
+
+	// Peer (fromPeer=true) Welcome must NOT see conflicts.
+	assertNoConflicts("peer Welcome", handshakeWelcome(true))
+
+	// Peer TypeListNodes RPC must NOT see conflicts.
+	listReply := peerRPC(t, d, protocol.TypeListNodes, &protocol.ListNodes{})
+	nodesBody, err := protocol.Body[*protocol.Nodes](listReply)
+	if err != nil {
+		t.Fatalf("peer TypeListNodes body: %v", err)
+	}
+	for _, n := range nodesBody.GetNodes() {
+		assertNoConflicts("peer TypeListNodes", n)
+	}
+
+	// Plugin Nodes host callback (d.nodesForPeer) must NOT see conflicts.
+	for _, n := range d.nodesForPeer() {
+		assertNoConflicts("d.nodesForPeer/plugin", n)
+	}
+
+	// NodeState (d.state()) must NOT see conflicts.
+	assertNoConflicts("d.state().Node", d.state().GetNode())
+
+	// d.publicSelf() must NOT see conflicts.
+	assertNoConflicts("d.publicSelf()", d.publicSelf())
 }

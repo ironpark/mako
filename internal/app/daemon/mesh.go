@@ -269,19 +269,20 @@ func (d *Daemon) linkedPeer(node *protocol.Node) (p2p.Peer, bool) {
 
 // nodes are this daemon and its peers, each with how this daemon stands
 // with it, which only this daemon can say: a node it has no link to reads
-// as neither. Local callers also see node-local SSH hosts.
+// as neither. Local callers also see node-local SSH hosts and sync conflicts.
 func (d *Daemon) nodes() []*protocol.Node {
-	return d.listNodes(true)
-}
-
-// nodesForPeer returns this daemon and its IVNP peers, omitting node-local
-// SSH hosts ("ssh:<id>") which are never exposed to mesh peers.
-func (d *Daemon) nodesForPeer() []*protocol.Node {
 	return d.listNodes(false)
 }
 
-func (d *Daemon) listNodes(includeSSH bool) []*protocol.Node {
-	out := []*protocol.Node{d.Self()}
+// nodesForPeer returns this daemon and its IVNP peers, omitting node-local
+// SSH hosts ("ssh:<id>") and node-local sync conflict summaries which are
+// never exposed to mesh peers or plugins.
+func (d *Daemon) nodesForPeer() []*protocol.Node {
+	return d.listNodes(true)
+}
+
+func (d *Daemon) listNodes(forPeer bool) []*protocol.Node {
+	out := []*protocol.Node{d.selfForCaller(forPeer)}
 	routes := d.routing()
 	for _, node := range d.peers.list() {
 		p, _ := d.linkedPeer(node)
@@ -292,7 +293,7 @@ func (d *Daemon) listNodes(includeSSH bool) []*protocol.Node {
 		d.linkState(node)
 		out = append(out, node)
 	}
-	if includeSSH && d.ssh != nil {
+	if !forPeer && d.ssh != nil {
 		out = append(out, d.ssh.nodes()...)
 	}
 	return out
@@ -513,7 +514,7 @@ func (d *Daemon) linkState(node *protocol.Node) {
 // state is this daemon's state as it stands, the node without its time.
 // Node-local SSH host sessions are omitted so peers never see or address them.
 func (d *Daemon) state() *protocol.NodeState {
-	node := d.Self()
+	node := d.selfForCaller(true)
 	node.LastSeen = nil
 	sessions := d.listSessionsForCaller(true)
 	d.shareScopes(sessions)

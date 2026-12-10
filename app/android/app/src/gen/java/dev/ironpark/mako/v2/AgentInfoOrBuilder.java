@@ -192,4 +192,28 @@ public interface AgentInfoOrBuilder extends
    */
   com.google.protobuf.ByteString
       getSignInNoteBytes();
+
+  /**
+   * <pre>
+   * Revision 81: sanitized local-only conflict summary when a peer's synced
+   * definition conflicted with this node's local configuration. Only populated
+   * for local front-ends; never sent to peers or plugins.
+   * </pre>
+   *
+   * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+   * @return The syncConflict.
+   */
+  java.lang.String getSyncConflict();
+  /**
+   * <pre>
+   * Revision 81: sanitized local-only conflict summary when a peer's synced
+   * definition conflicted with this node's local configuration. Only populated
+   * for local front-ends; never sent to peers or plugins.
+   * </pre>
+   *
+   * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+   * @return The bytes for syncConflict.
+   */
+  com.google.protobuf.ByteString
+      getSyncConflictBytes();
 }

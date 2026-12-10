@@ -313,10 +313,17 @@ func (d *Daemon) Ready() <-chan struct{} { return d.ready }
 // Socket is the socket the daemon listens on. Valid after Ready.
 func (d *Daemon) Socket() string { return d.socket }
 
-// Self describes this daemon as a node record.
+// Self describes this daemon as a node record for local callers.
 func (d *Daemon) Self() *protocol.Node {
+	return d.selfForCaller(false)
+}
+
+// selfForCaller builds this daemon's node record. Local-only diagnostic fields
+// (agent_sync_conflicts and AgentInfo.sync_conflict) are populated exclusively
+// for local front-end callers (!forPeer) and omitted for all peer/plugin paths.
+func (d *Daemon) selfForCaller(forPeer bool) *protocol.Node {
 	cfg := d.config()
-	return &protocol.Node{
+	node := &protocol.Node{
 		Id:         cfg.NodeID,
 		Name:       cfg.Name,
 		Addr:       d.addr(),
@@ -326,7 +333,7 @@ func (d *Daemon) Self() *protocol.Node {
 		Source:     "self",
 		LastSeen:   timestamppb.Now(),
 		Revision:   protocol.Revision,
-		Agents:     d.agentInfo(),
+		Agents:     d.agentInfoForCaller(forPeer),
 		PeerId:     d.peerID(),
 		Multiaddrs: d.multiaddrs(),
 		Key:        d.keyPrint,
@@ -337,6 +344,10 @@ func (d *Daemon) Self() *protocol.Node {
 		Projects:        d.projects.get(),
 		P2PError:        d.p2pError(),
 	}
+	if !forPeer {
+		node.AgentSyncConflicts = d.agentSync.conflictsMap()
+	}
+	return node
 }
 
 func (d *Daemon) p2pError() string {
@@ -349,7 +360,7 @@ func (d *Daemon) p2pError() string {
 // publicSelf is this daemon as it shows itself to a node it does not let
 // in: without the agents it can launch, or its workspace's digest.
 func (d *Daemon) publicSelf() *protocol.Node {
-	self := d.Self()
+	self := d.selfForCaller(true)
 	self.Agents = nil
 	self.Projects = nil
 	self.WorkspaceDigest = nil
@@ -635,7 +646,7 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 		}
 		ctx = withFromPeer(withHops(ctx, hello.GetHops()+1))
 	}
-	if err := stream.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{Node: d.Self()}); err != nil {
+	if err := stream.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{Node: d.selfForCaller(fromPeer)}); err != nil {
 		return err
 	}
 

@@ -27,6 +27,7 @@ public  final class AgentInfo extends
     icon_ = "";
     profileDetails_ = emptyProtobufList();
     signInNote_ = "";
+    syncConflict_ = "";
   }
   private int bitField0_;
   public static final int NAME_FIELD_NUMBER = 1;
@@ -695,6 +696,83 @@ public  final class AgentInfo extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     signInNote_ = value.toStringUtf8();
+
+  }
+
+  public static final int SYNC_CONFLICT_FIELD_NUMBER = 12;
+  private java.lang.String syncConflict_;
+  /**
+   * <pre>
+   * Revision 81: sanitized local-only conflict summary when a peer's synced
+   * definition conflicted with this node's local configuration. Only populated
+   * for local front-ends; never sent to peers or plugins.
+   * </pre>
+   *
+   * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+   * @return The syncConflict.
+   */
+  @java.lang.Override
+  public java.lang.String getSyncConflict() {
+    return syncConflict_;
+  }
+  /**
+   * <pre>
+   * Revision 81: sanitized local-only conflict summary when a peer's synced
+   * definition conflicted with this node's local configuration. Only populated
+   * for local front-ends; never sent to peers or plugins.
+   * </pre>
+   *
+   * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+   * @return The bytes for syncConflict.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getSyncConflictBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(syncConflict_);
+  }
+  /**
+   * <pre>
+   * Revision 81: sanitized local-only conflict summary when a peer's synced
+   * definition conflicted with this node's local configuration. Only populated
+   * for local front-ends; never sent to peers or plugins.
+   * </pre>
+   *
+   * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+   * @param value The syncConflict to set.
+   */
+  private void setSyncConflict(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    syncConflict_ = value;
+  }
+  /**
+   * <pre>
+   * Revision 81: sanitized local-only conflict summary when a peer's synced
+   * definition conflicted with this node's local configuration. Only populated
+   * for local front-ends; never sent to peers or plugins.
+   * </pre>
+   *
+   * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+   */
+  private void clearSyncConflict() {
+
+    syncConflict_ = getDefaultInstance().getSyncConflict();
+  }
+  /**
+   * <pre>
+   * Revision 81: sanitized local-only conflict summary when a peer's synced
+   * definition conflicted with this node's local configuration. Only populated
+   * for local front-ends; never sent to peers or plugins.
+   * </pre>
+   *
+   * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+   * @param value The bytes for syncConflict to set.
+   */
+  private void setSyncConflictBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    syncConflict_ = value.toStringUtf8();
 
   }
 
@@ -1500,6 +1578,85 @@ public  final class AgentInfo extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Revision 81: sanitized local-only conflict summary when a peer's synced
+     * definition conflicted with this node's local configuration. Only populated
+     * for local front-ends; never sent to peers or plugins.
+     * </pre>
+     *
+     * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+     * @return The syncConflict.
+     */
+    @java.lang.Override
+    public java.lang.String getSyncConflict() {
+      return instance.getSyncConflict();
+    }
+    /**
+     * <pre>
+     * Revision 81: sanitized local-only conflict summary when a peer's synced
+     * definition conflicted with this node's local configuration. Only populated
+     * for local front-ends; never sent to peers or plugins.
+     * </pre>
+     *
+     * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+     * @return The bytes for syncConflict.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getSyncConflictBytes() {
+      return instance.getSyncConflictBytes();
+    }
+    /**
+     * <pre>
+     * Revision 81: sanitized local-only conflict summary when a peer's synced
+     * definition conflicted with this node's local configuration. Only populated
+     * for local front-ends; never sent to peers or plugins.
+     * </pre>
+     *
+     * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+     * @param value The syncConflict to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSyncConflict(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setSyncConflict(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Revision 81: sanitized local-only conflict summary when a peer's synced
+     * definition conflicted with this node's local configuration. Only populated
+     * for local front-ends; never sent to peers or plugins.
+     * </pre>
+     *
+     * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSyncConflict() {
+      copyOnWrite();
+      instance.clearSyncConflict();
+      return this;
+    }
+    /**
+     * <pre>
+     * Revision 81: sanitized local-only conflict summary when a peer's synced
+     * definition conflicted with this node's local configuration. Only populated
+     * for local front-ends; never sent to peers or plugins.
+     * </pre>
+     *
+     * <code>string sync_conflict = 12 [json_name = "syncConflict"];</code>
+     * @param value The bytes for syncConflict to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSyncConflictBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setSyncConflictBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AgentInfo)
   }
   @java.lang.Override
@@ -1529,11 +1686,12 @@ public  final class AgentInfo extends
             "allowMetaPrompt_",
             "spawnable_",
             "signInNote_",
+            "syncConflict_",
           };
           java.lang.String info =
-              "\u0000\u000b\u0000\u0001\u0001\u000b\u000b\u0000\u0002\u0000\u0001\u0208\u0002\u021a" +
-              "\u0003\u0208\u0004\u000b\u0005\u000b\u0006\u001b\u0007\u0007\b\u1007\u0000\t\u1007" +
-              "\u0001\n\u0007\u000b\u0208";
+              "\u0000\f\u0000\u0001\u0001\f\f\u0000\u0002\u0000\u0001\u0208\u0002\u021a\u0003\u0208" +
+              "\u0004\u000b\u0005\u000b\u0006\u001b\u0007\u0007\b\u1007\u0000\t\u1007\u0001\n\u0007" +
+              "\u000b\u0208\f\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

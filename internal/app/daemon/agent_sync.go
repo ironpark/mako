@@ -55,12 +55,57 @@ type agentConfigSync struct {
 	applyMu sync.Mutex
 	writeMu sync.Mutex
 
-	dir    string
-	path   string
-	state  *protocol.AgentSyncState
-	digest []byte
-	clock  *crdt.Clock
-	base   agentLocalBaseline
+	dir       string
+	path      string
+	state     *protocol.AgentSyncState
+	digest    []byte
+	clock     *crdt.Clock
+	base      agentLocalBaseline
+	conflicts map[string]syncstate.AgentSyncConflict
+}
+
+func (a *agentConfigSync) conflictFor(name string) (syncstate.AgentSyncConflict, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c, ok := a.conflicts[name]
+	return c, ok
+}
+
+func (a *agentConfigSync) conflictsMap() map[string]string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.conflicts) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(a.conflicts))
+	for name, c := range a.conflicts {
+		if c.Summary != "" {
+			out[name] = c.Summary
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (a *agentConfigSync) setConflictLocked(name string, c syncstate.AgentSyncConflict) bool {
+	if a.conflicts == nil {
+		a.conflicts = map[string]syncstate.AgentSyncConflict{}
+	}
+	if prev, ok := a.conflicts[name]; ok && prev == c {
+		return false
+	}
+	a.conflicts[name] = c
+	return true
+}
+
+func (a *agentConfigSync) clearConflictLocked(name string) bool {
+	if _, ok := a.conflicts[name]; !ok {
+		return false
+	}
+	delete(a.conflicts, name)
+	return true
 }
 
 func (a *agentConfigSync) load(dir, nodeID string) {
@@ -301,10 +346,72 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	syncstate.HealAgentConfig(st, a.clock, now)
 
 	// 1. Agents (skip untouched built-in defaults unless already tracked in CRDT state,
-	// and once baseline is ready only re-stamp already-tracked entries that changed locally)
+	// isolate built-in endpoint-only ACP bindings locally, protect conflicted
+	// registers on cold start and during local edits, and clear conflicts once
+	// resolved locally).
+	conflictsChanged := false
 	for name, val := range agentsSnap {
+		localAgent := curAgents[name]
 		cur := st.GetAgents()[name]
-		if cur == nil && syncstate.IsDefaultAgent(name, curAgents[name]) {
+		_, isBuiltin := agentspec.Builtin[name]
+
+		// Rule C: built-in endpoint-only ACP is a node-local instance binding;
+		// never publish a command-less non-stdio register to cluster CRDT state.
+		if isBuiltin && localAgent.IsRemoteACP() {
+			if cur != nil {
+				if cur.GetDeleted() {
+					if _, _, conflict := syncstate.ReconcileDeletedAgent(name, localAgent, true); conflict != nil {
+						conflictsChanged = a.setConflictLocked(name, *conflict) || conflictsChanged
+					} else {
+						conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
+					}
+				} else {
+					var curAgent agentspec.Agent
+					if err := json.Unmarshal(cur.GetValue(), &curAgent); err == nil {
+						if _, conflict := syncstate.ReconcileSyncedAgent(name, curAgent, localAgent, true); conflict != nil {
+							conflictsChanged = a.setConflictLocked(name, *conflict) || conflictsChanged
+						} else {
+							conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
+						}
+					}
+				}
+			} else {
+				conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
+			}
+			continue
+		}
+
+		// Rules A, B, and E: check compatibility with any existing CRDT register.
+		if cur != nil {
+			if !cur.GetDeleted() {
+				var curAgent agentspec.Agent
+				if err := json.Unmarshal(cur.GetValue(), &curAgent); err == nil {
+					if _, conflict := syncstate.ReconcileSyncedAgent(name, curAgent, localAgent, true); conflict != nil {
+						conflictsChanged = a.setConflictLocked(name, *conflict) || conflictsChanged
+						continue
+					}
+					conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
+				}
+			} else {
+				_, _, conflict := syncstate.ReconcileDeletedAgent(name, localAgent, true)
+				if conflict != nil {
+					if !a.base.ready {
+						conflictsChanged = a.setConflictLocked(name, *conflict) || conflictsChanged
+						continue
+					}
+					if _, wasConflicted := a.conflicts[name]; wasConflicted {
+						conflictsChanged = a.setConflictLocked(name, *conflict) || conflictsChanged
+						continue
+					}
+				} else {
+					conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
+				}
+			}
+		} else {
+			conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
+		}
+
+		if cur == nil && syncstate.IsDefaultAgent(name, localAgent) {
 			continue
 		}
 		if cur != nil && a.base.ready {
@@ -312,6 +419,8 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 				continue
 			}
 		}
+		// Rule D: publish sanitized agent (including custom endpoint-only ACP
+		// without Endpoint) when not conflicted.
 		if cur == nil || cur.GetDeleted() || !bytes.Equal(cur.GetValue(), val) {
 			if st.Agents == nil {
 				st.Agents = map[string]*protocol.BytesReg{}
@@ -320,11 +429,18 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 				Value: bytes.Clone(val),
 				Clock: syncstate.FromHLC(a.clock.Now(now)),
 			}
+			conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
 		}
 	}
 	if a.base.ready {
 		for name := range a.base.agents {
 			if _, still := agentsSnap[name]; !still {
+				_, wasConflicted := a.conflicts[name]
+				// Rule E: local removal resolves any active conflict immediately.
+				conflictsChanged = a.clearConflictLocked(name) || conflictsChanged
+				if wasConflicted {
+					continue
+				}
 				if cur := st.GetAgents()[name]; cur != nil && !cur.GetDeleted() {
 					st.Agents[name] = &protocol.BytesReg{
 						Deleted: true,
@@ -382,6 +498,9 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	if changed {
 		a.save()
 	}
+	if conflictsChanged {
+		d.changes.fire(true, false)
+	}
 	return changed
 }
 
@@ -402,7 +521,7 @@ func (d *Daemon) applyAgentConfigSync() {
 		return
 	}
 
-	configChanged, err := d.applySyncedAgentsAndServers(st.GetAgents(), st.GetContextServers())
+	configChanged, conflictsChanged, err := d.applySyncedAgentsAndServersDetailed(st.GetAgents(), st.GetContextServers())
 	if err != nil {
 		d.log.Warn("synced agent config not applied", "err", err)
 	}
@@ -421,6 +540,8 @@ func (d *Daemon) applyAgentConfigSync() {
 		d.syncProjectAgents()
 		d.changes.fireConfig()
 		d.pokeStatus()
+	} else if conflictsChanged {
+		d.changes.fire(true, false)
 	}
 }
 
@@ -456,8 +577,13 @@ func (d *Daemon) refreshAgentLocalBaselineLocked(st *protocol.AgentSyncState) {
 }
 
 func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*protocol.BytesReg) (bool, error) {
+	changed, _, err := d.applySyncedAgentsAndServersDetailed(agentRegs, serverRegs)
+	return changed, err
+}
+
+func (d *Daemon) applySyncedAgentsAndServersDetailed(agentRegs, serverRegs map[string]*protocol.BytesReg) (bool, bool, error) {
 	if len(agentRegs) == 0 && len(serverRegs) == 0 {
-		return false, nil
+		return false, false, nil
 	}
 	f := &d.agentFile
 	f.mu.Lock()
@@ -472,13 +598,13 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 	if f.path != "" {
 		unlock, err := config.LockFile(f.path)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		defer unlock()
 		if body, err := os.ReadFile(f.path); err == nil {
 			var raw map[string]json.RawMessage
 			if err := json.Unmarshal(body, &raw); err != nil {
-				return false, err
+				return false, false, err
 			}
 			cur := d.config()
 			cfg = config.Default()
@@ -493,13 +619,13 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 				cfg.Agents = nil
 			}
 			if err := json.Unmarshal(body, cfg); err != nil {
-				return false, err
+				return false, false, err
 			}
 			cfg.TakeShell()
 		} else if os.IsNotExist(err) {
 			cfg = cloneConfig(d.config())
 		} else {
-			return false, err
+			return false, false, err
 		}
 	} else {
 		cfg = cloneConfig(d.config())
@@ -509,6 +635,8 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 	// to tell what the sync changes of it.
 	consumersBefore := cfg.SecretConsumers()
 	changed := false
+	newConflicts := map[string]syncstate.AgentSyncConflict{}
+	reconciledAgents := map[string]bool{}
 	if len(agentRegs) > 0 {
 		if cfg.Agents == nil {
 			cfg.Agents = map[string]agentspec.Agent{}
@@ -517,13 +645,18 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 			if name == "" || name == agentspec.ShellName || !agentspec.ValidName(name) {
 				continue
 			}
+			reconciledAgents[name] = true
 			localPrev, hadLocal := cfg.Agents[name]
 			if reg.GetDeleted() {
+				next, keep, conflict := syncstate.ReconcileDeletedAgent(name, localPrev, hadLocal)
+				if conflict != nil {
+					newConflicts[name] = *conflict
+					continue
+				}
 				if hadLocal {
-					if defCmd, builtin := agentspec.Builtin[name]; builtin {
-						restored := syncstate.MergeLocalAgentEnv(agentspec.Agent{Command: slices.Clone(defCmd)}, localPrev)
-						if !syncstate.SameAgent(localPrev, restored) {
-							cfg.Agents[name] = restored
+					if keep {
+						if !syncstate.SameAgent(localPrev, next) {
+							cfg.Agents[name] = next
 							changed = true
 						}
 					} else {
@@ -537,7 +670,13 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 			if err := json.Unmarshal(reg.GetValue(), &synced); err != nil {
 				continue
 			}
-			next := syncstate.MergeLocalAgentEnv(synced, localPrev)
+			next, conflict := syncstate.ReconcileSyncedAgent(name, synced, localPrev, hadLocal)
+			if conflict != nil {
+				newConflicts[name] = *conflict
+				if conflict.KeptLocal() {
+					continue
+				}
+			}
 			if !hadLocal || !syncstate.SameAgent(localPrev, next) {
 				cfg.Agents[name] = next
 				changed = true
@@ -573,32 +712,60 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 		}
 	}
 
+	var loggedConflicts []syncstate.AgentSyncConflict
+	conflictsChanged := false
+	if len(reconciledAgents) > 0 {
+		a := &d.agentSync
+		a.mu.Lock()
+		for name := range reconciledAgents {
+			if c, ok := newConflicts[name]; ok {
+				if a.setConflictLocked(name, c) {
+					conflictsChanged = true
+					loggedConflicts = append(loggedConflicts, c)
+				}
+			} else if a.clearConflictLocked(name) {
+				conflictsChanged = true
+			}
+		}
+		a.mu.Unlock()
+		for _, c := range loggedConflicts {
+			d.log.Warn("agent config sync conflict; keeping local configuration",
+				"agent", c.Agent,
+				"kind", c.Kind,
+				"local_protocol", c.LocalProtocol,
+				"synced_protocol", c.SyncedProtocol,
+				"local_transport", c.LocalTransport,
+				"synced_transport", c.SyncedTransport,
+			)
+		}
+	}
+
 	if !changed {
-		return false, nil
+		return false, conflictsChanged, nil
 	}
 	// A peer may rewrite the command a local secret reference is handed
 	// to, never the reference: what it changes is refused the secret
 	// until the user approves it. Recorded before the change is written,
 	// or the change is not.
 	if err := d.markSyncedSecretConsumers(consumersBefore, cfg.SecretConsumers()); err != nil {
-		return false, err
+		return false, conflictsChanged, err
 	}
 
 	if f.path != "" {
 		if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
-			return false, err
+			return false, conflictsChanged, err
 		}
 		body, err := json.MarshalIndent(cfg, "", "  ")
 		if err != nil {
-			return false, err
+			return false, conflictsChanged, err
 		}
 		payload := append(body, '\n')
 		if err := fsutil.Write(f.path, payload); err != nil {
-			return false, err
+			return false, conflictsChanged, err
 		}
 		var written config.Config
 		if err := json.Unmarshal(payload, &written); err != nil {
-			return false, err
+			return false, conflictsChanged, err
 		}
 		written.TakeShell()
 		f.setFromConfigLocked(&written)
@@ -614,7 +781,7 @@ func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*p
 		f.setFromConfigLocked(cfg)
 	}
 	d.syncConfigFromAgentFileLocked(f)
-	return true, nil
+	return true, conflictsChanged, nil
 }
 
 func (d *Daemon) applySyncedSkills(skillRegs map[string]*protocol.BytesReg) bool {

@@ -1745,3 +1745,63 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 		t.Fatalf("stale in-flight async response polluted AgentCatalogs after repoint save: %v", got)
 	}
 }
+
+func TestAgentSyncConflictBannerShownForOfferedAndNotInstalledAgents(t *testing.T) {
+	useEnglish(t)
+	t.Setenv("MAKO_HOME", t.TempDir())
+	off := false
+	m := newModel(&config.Config{
+		Agents: map[string]agentspec.Agent{
+			"offered-bot": {Command: []string{"echo"}},
+			"disabled-bot": {
+				Enabled:  &off,
+				Protocol: agentspec.ProtocolACP,
+				ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP},
+			},
+		},
+	}, "")
+	defer m.shutdown()
+
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"offered-bot", "Peer uses pty while this node uses acp; keeping local configuration."},
+		{"disabled-bot", "Peer configured this agent as endpoint-only ACP (http), which needs a local endpoint on this node; keeping local configuration."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var draft agentDraft
+			for _, r := range ggui.Peek(m.settings.AgentDraft) {
+				if r.Agent == tc.name && !r.IsProfile {
+					draft = r
+				}
+			}
+			p := ggui.ProbeBuilder(func() ggui.Widget {
+				return agentEditor(m, draft, nil)
+			}, ggui.Sz(800, 700))
+			defer p.Close()
+			p.Setup(func() {
+				setup(m)
+				conn := ggui.Peek(m.sessions.Conn)
+				conn.Self = &protocol.Node{
+					Id: "self",
+					Agents: []*protocol.AgentInfo{
+						{Name: "offered-bot", SyncConflict: "Peer uses pty while this node uses acp; keeping local configuration."},
+					},
+					AgentSyncConflicts: map[string]string{
+						"disabled-bot": "Peer configured this agent as endpoint-only ACP (http), which needs a local endpoint on this node; keeping local configuration.",
+					},
+				}
+				m.sessions.Conn.Set(conn)
+			})
+			p.Frame()
+			shown := p.Semantics().String()
+			if !strings.Contains(shown, "Sync conflict — local configuration kept") {
+				t.Fatalf("missing sync conflict banner title for %s:\n%s", tc.name, shown)
+			}
+			if !strings.Contains(shown, tc.want) {
+				t.Fatalf("missing sync conflict banner detail %q for %s:\n%s", tc.want, tc.name, shown)
+			}
+		})
+	}
+}

@@ -1225,6 +1225,30 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 			).Gap(3).Stretch()),
 		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(8, 10)
 	}))
+	syncConflict := ggui.Derived(func() string {
+		self := m.sessions.conn().Self
+		if msg := self.GetAgentSyncConflicts()[agentName]; msg != "" {
+			return msg
+		}
+		for _, ag := range self.GetAgents() {
+			if ag.GetName() == agentName {
+				return ag.GetSyncConflict()
+			}
+		}
+		return ""
+	})
+	children = append(children, ggui.View(syncConflict, func(msg string) ggui.Widget {
+		if msg == "" {
+			return widget.Box()
+		}
+		return widget.Box(widget.Row(
+			icon("shield-alert").Size(14).Color(skin.DotWaiting),
+			widget.Expanded(widget.Column(
+				widget.Text(T("Sync conflict — local configuration kept")).Size(12).Weight(ggui.WeightMedium).Color(skin.DotWaiting),
+				muted(widget.Text(msg).Size(11.5).Selectable()),
+			).Gap(2).Stretch()),
+		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface0).Border(1, skin.DotWaiting).Radius(8).Pad(8, 10)
+	}))
 	children = append(children,
 		modelEffortPermissionRow(m, a, a.Agent, mono, false),
 		fastModeSection(m, a.ID, a.Agent, a.Agent, false),

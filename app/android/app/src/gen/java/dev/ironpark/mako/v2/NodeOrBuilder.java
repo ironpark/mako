@@ -433,4 +433,80 @@ public interface NodeOrBuilder extends
    */
   com.google.protobuf.ByteString
       getP2PErrorBytes();
+
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+  int getAgentSyncConflictsCount();
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+  boolean containsAgentSyncConflicts(
+      java.lang.String key);
+  /**
+   * Use {@link #getAgentSyncConflictsMap()} instead.
+   */
+  @java.lang.Deprecated
+  java.util.Map<java.lang.String, java.lang.String>
+  getAgentSyncConflicts();
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+  java.util.Map<java.lang.String, java.lang.String>
+  getAgentSyncConflictsMap();
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+
+  /* nullable */
+java.lang.String getAgentSyncConflictsOrDefault(
+      java.lang.String key,
+      /* nullable */
+java.lang.String defaultValue);
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+
+  java.lang.String getAgentSyncConflictsOrThrow(
+      java.lang.String key);
 }

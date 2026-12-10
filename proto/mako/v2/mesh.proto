@@ -84,6 +84,12 @@ message Node {
   // port :4243 already in use), empty when IVNP is running or disabled
   // (revision 63).
   string p2p_error = 25;
+  // agent_sync_conflicts maps agent names to sanitized local-only conflict
+  // summaries when a peer's synced agent definition could not be applied
+  // without downgrading or invalidating this node's local configuration
+  // (revision 81). Only populated for local front-ends; never sent to peers
+  // or plugins, and never carries raw endpoints, paths, or secrets.
+  map<string, string> agent_sync_conflicts = 26;
 }
 
 // AgentInfo names an agent a node can launch and its profiles, and what
@@ -104,6 +110,10 @@ message AgentInfo {
   // Revision 50: optional diagnostic note about the agent's runtime sign-in
   // context on this node (e.g. agy SSH token file vs OS keyring).
   string sign_in_note = 11;
+  // Revision 81: sanitized local-only conflict summary when a peer's synced
+  // definition conflicted with this node's local configuration. Only populated
+  // for local front-ends; never sent to peers or plugins.
+  string sync_conflict = 12;
 }
 
 // AgentProfileInfo describes a configured agent profile for callers choosing

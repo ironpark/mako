@@ -924,7 +924,10 @@ func (b *Bridge) ReadTextFile(ctx context.Context, params *acp1.ReadTextFileRequ
 		"path":      absPath,
 		"file_path": absPath,
 	}
-	if err := b.authorizeV1Tool(ctx, "fs/read_text_file", protocol.ToolRead, absPath, canon, false); err != nil {
+	// Non-local remote ACP endpoints run off this machine; require explicit
+	// policy or user approval before returning workspace file contents.
+	promptWhenUnmatched := b.launch.IsRemoteACP() && b.launch.ACP != nil && !b.launch.ACP.LocalEndpoint()
+	if err := b.authorizeV1Tool(ctx, "fs/read_text_file", protocol.ToolRead, absPath, canon, promptWhenUnmatched); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(rootPath)

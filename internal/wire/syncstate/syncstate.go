@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"iter"
 	"maps"
 	"path/filepath"
@@ -590,8 +591,92 @@ func cloneStringSlicePtr(p *[]string) *[]string {
 	return &cp
 }
 
-// SanitizeAgent returns a deep copy of a with agent and profile environment
-// variables stripped so node-local secrets/tokens are never replicated.
+func normSyncProtocol(raw string) string {
+	switch p := strings.ToLower(strings.TrimSpace(raw)); p {
+	case "", "pty":
+		return agentspec.ProtocolPTY
+	case agentspec.ProtocolACP:
+		return agentspec.ProtocolACP
+	case agentspec.ProtocolOMPRPC:
+		return agentspec.ProtocolOMPRPC
+	default:
+		return p
+	}
+}
+
+func normSyncACPVersion(raw string) string {
+	switch v := strings.ToLower(strings.TrimSpace(raw)); v {
+	case "", agentspec.ACPVersionAuto:
+		return ""
+	case agentspec.ACPVersion1, "1":
+		return agentspec.ACPVersion1
+	case agentspec.ACPVersion2, "2":
+		return agentspec.ACPVersion2
+	default:
+		return v
+	}
+}
+
+func normSyncACPTransport(raw string) string {
+	switch t := strings.ToLower(strings.TrimSpace(raw)); t {
+	case "", agentspec.ACPTransportStdio:
+		return ""
+	case agentspec.ACPTransportHTTP:
+		return agentspec.ACPTransportHTTP
+	case agentspec.ACPTransportWS, "websocket":
+		return agentspec.ACPTransportWS
+	case agentspec.ACPTransportUnix:
+		return agentspec.ACPTransportUnix
+	case agentspec.ACPTransportUnixHTTP:
+		return agentspec.ACPTransportUnixHTTP
+	default:
+		return t
+	}
+}
+
+// validateSyncedProtocol validates the protocol, ACP version, and ACP
+// transport of a synced CRDT agent register without requiring a non-empty
+// unix endpoint (since Endpoint is intentionally node-local and stripped).
+func validateSyncedProtocol(a agentspec.Agent) error {
+	switch normSyncProtocol(a.Protocol) {
+	case agentspec.ProtocolPTY, agentspec.ProtocolOMPRPC:
+		return nil
+	case agentspec.ProtocolACP:
+		if _, err := a.ACP.EffectiveVersion(); err != nil {
+			return err
+		}
+		if _, err := a.ACP.EffectiveTransport(); err != nil {
+			return err
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported agent protocol %q", a.Protocol)
+	}
+}
+
+func protoLabel(a agentspec.Agent) string {
+	if p := normSyncProtocol(a.Protocol); p != "" {
+		return p
+	}
+	return "pty"
+}
+
+func transportLabel(a agentspec.Agent) string {
+	if normSyncProtocol(a.Protocol) != agentspec.ProtocolACP {
+		return ""
+	}
+	if a.ACP == nil {
+		return agentspec.ACPTransportStdio
+	}
+	if t := normSyncACPTransport(a.ACP.Transport); t != "" {
+		return t
+	}
+	return agentspec.ACPTransportStdio
+}
+
+// SanitizeAgent returns a deep copy of a with node-local fields (agent and
+// profile environment variables, and ACP.Endpoint) stripped so node-local
+// secrets, tokens, and endpoints are never replicated.
 func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 	out := agentspec.Agent{
 		Command:         slices.Clone(a.Command),
@@ -606,12 +691,25 @@ func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 		AllowMetaPrompt: cloneBoolPtr(a.AllowMetaPrompt),
 		Claude:          a.Claude.Clone(),
 		Sandbox:         a.Sandbox,
+		Protocol:        normSyncProtocol(a.Protocol),
 	}
 	if len(out.Command) == 0 {
 		out.Command = nil
 	}
 	if len(out.Args) == 0 {
 		out.Args = nil
+	}
+	if out.Protocol == agentspec.ProtocolACP && a.ACP != nil {
+		acp := &agentspec.ACPSettings{
+			Version:       normSyncACPVersion(a.ACP.Version),
+			Transport:     normSyncACPTransport(a.ACP.Transport),
+			AllowFS:       a.ACP.AllowFS,
+			AllowTerminal: a.ACP.AllowTerminal,
+			AuthMethod:    strings.TrimSpace(a.ACP.AuthMethod),
+		}
+		if acp.Version != "" || acp.Transport != "" || acp.AllowFS || acp.AllowTerminal || acp.AuthMethod != "" {
+			out.ACP = acp
+		}
 	}
 	if len(a.Profiles) > 0 {
 		out.Profiles = make([]agentspec.Profile, len(a.Profiles))
@@ -653,11 +751,240 @@ func IsDefaultAgent(name string, a agentspec.Agent) bool {
 	if !ok {
 		return false
 	}
+	if a.IsRemoteACP() {
+		return false
+	}
 	s := SanitizeAgent(a)
+	if s.Protocol != "" || s.ACP != nil {
+		return false
+	}
 	if len(s.Args) > 0 || len(s.Profiles) > 0 || s.Model != "" || s.Effort != "" || s.Fast != nil || s.Permission != "" || s.Yolo || s.Enabled != nil || s.AllowAgent != nil || s.AllowMetaPrompt != nil || !s.Claude.IsDefault() || s.Sandbox != "" {
 		return false
 	}
 	return len(s.Command) == 0 || slices.Equal(s.Command, defCmd)
+}
+
+// Agent sync conflict kinds surfaced to the local node when a peer's synced
+// definition cannot be applied cleanly without downgrading, invalidating, or
+// silently elevating a local agent configuration.
+const (
+	ConflictProtocol                = "protocol"
+	ConflictTransport               = "transport"
+	ConflictMissingEndpoint         = "missing_endpoint"
+	ConflictUnsupportedProtocol     = "unsupported_protocol"
+	ConflictDeletedOnPeer           = "deleted_on_peer"
+	ConflictRemoteCapabilityBlocked = "remote_capability_blocked"
+)
+
+// AgentSyncConflict describes a sanitized, node-local reconciliation conflict.
+// Summary is constructed exclusively from fixed templates and validated
+// protocol/transport tokens so raw endpoints, paths, or secrets never appear.
+type AgentSyncConflict struct {
+	Agent           string
+	Kind            string
+	LocalProtocol   string
+	SyncedProtocol  string
+	LocalTransport  string
+	SyncedTransport string
+	Summary         string
+}
+
+// KeptLocal reports whether reconciliation preserved the local definition
+// untouched rather than applying synced changes with clamped capabilities.
+func (c *AgentSyncConflict) KeptLocal() bool {
+	return c != nil && c.Kind != ConflictRemoteCapabilityBlocked
+}
+
+// ReconcileSyncedAgent merges a peer-synced agent definition onto local while
+// preserving node-local Env and ACP.Endpoint, blocking protocol/transport
+// downgrades and launchability loss, failing closed on unknown future
+// protocols/transports, and preventing silent AllowFS/AllowTerminal upgrades
+// on non-local remote ACP endpoints.
+func ReconcileSyncedAgent(name string, synced, local agentspec.Agent, hadLocal bool) (next agentspec.Agent, conflict *AgentSyncConflict) {
+	if err := validateSyncedProtocol(synced); err != nil {
+		localProto := ""
+		if hadLocal {
+			localProto = protoLabel(local)
+		} else if _, ok := agentspec.Builtin[name]; ok {
+			localProto = "pty"
+		}
+		return local, &AgentSyncConflict{
+			Agent:          name,
+			Kind:           ConflictUnsupportedProtocol,
+			LocalProtocol:  localProto,
+			SyncedProtocol: "unsupported",
+			LocalTransport: transportLabel(local),
+			Summary:        "Peer advertised an unsupported agent protocol or ACP setting; keeping local configuration.",
+		}
+	}
+
+	san := SanitizeAgent(synced)
+	syncedProto := san.Protocol
+	syncedProtoLabel := protoLabel(san)
+	syncedTransport := transportLabel(san)
+	syncedCommandlessRemote := syncedProto == agentspec.ProtocolACP && len(san.Command) == 0 && syncedTransport != agentspec.ACPTransportStdio
+
+	if !hadLocal {
+		if _, isBuiltin := agentspec.Builtin[name]; isBuiltin && syncedCommandlessRemote {
+			return local, &AgentSyncConflict{
+				Agent:           name,
+				Kind:            ConflictMissingEndpoint,
+				LocalProtocol:   "pty",
+				SyncedProtocol:  syncedProtoLabel,
+				SyncedTransport: syncedTransport,
+				Summary:         fmt.Sprintf("Peer configured this built-in agent as endpoint-only ACP (%s), which needs a local endpoint on this node; keeping local configuration.", syncedTransport),
+			}
+		}
+		return san, nil
+	}
+
+	localProto := normSyncProtocol(local.Protocol)
+	localProtoLabel := protoLabel(local)
+	localTransport := transportLabel(local)
+	localEndpoint := ""
+	if local.ACP != nil {
+		localEndpoint = strings.TrimSpace(local.ACP.Endpoint)
+	}
+
+	if localProto != syncedProto {
+		// Untouched built-in PTY defaults can adopt a self-launchable protocol
+		// change (e.g. omp-rpc or command-backed stdio ACP).
+		if IsDefaultAgent(name, local) {
+			if syncedCommandlessRemote {
+				return local, &AgentSyncConflict{
+					Agent:           name,
+					Kind:            ConflictMissingEndpoint,
+					LocalProtocol:   localProtoLabel,
+					SyncedProtocol:  syncedProtoLabel,
+					SyncedTransport: syncedTransport,
+					Summary:         fmt.Sprintf("Peer configured this built-in agent as endpoint-only ACP (%s), which needs a local endpoint on this node; keeping local configuration.", syncedTransport),
+				}
+			}
+			return MergeLocalAgentEnv(san, local), nil
+		}
+		return local, &AgentSyncConflict{
+			Agent:           name,
+			Kind:            ConflictProtocol,
+			LocalProtocol:   localProtoLabel,
+			SyncedProtocol:  syncedProtoLabel,
+			LocalTransport:  localTransport,
+			SyncedTransport: syncedTransport,
+			Summary:         fmt.Sprintf("Peer uses %s while this node uses %s; keeping local configuration.", syncedProtoLabel, localProtoLabel),
+		}
+	}
+
+	if localProto != agentspec.ProtocolACP {
+		return MergeLocalAgentEnv(san, local), nil
+	}
+
+	// Both local and synced are ACP.
+	if localTransport != syncedTransport {
+		if localEndpoint != "" {
+			return local, &AgentSyncConflict{
+				Agent:           name,
+				Kind:            ConflictTransport,
+				LocalProtocol:   "acp",
+				SyncedProtocol:  "acp",
+				LocalTransport:  localTransport,
+				SyncedTransport: syncedTransport,
+				Summary:         fmt.Sprintf("Peer changed ACP transport from %s to %s; keeping local configuration.", localTransport, syncedTransport),
+			}
+		}
+		if local.Launchable() && syncedCommandlessRemote {
+			return local, &AgentSyncConflict{
+				Agent:           name,
+				Kind:            ConflictMissingEndpoint,
+				LocalProtocol:   "acp",
+				SyncedProtocol:  "acp",
+				LocalTransport:  localTransport,
+				SyncedTransport: syncedTransport,
+				Summary:         fmt.Sprintf("Peer changed ACP transport from %s to endpoint-only %s, which needs a local endpoint on this node; keeping local configuration.", localTransport, syncedTransport),
+			}
+		}
+		return MergeLocalAgentEnv(san, local), nil
+	}
+
+	// Same ACP transport.
+	if local.Launchable() && syncedCommandlessRemote && localEndpoint == "" {
+		return local, &AgentSyncConflict{
+			Agent:           name,
+			Kind:            ConflictMissingEndpoint,
+			LocalProtocol:   "acp",
+			SyncedProtocol:  "acp",
+			LocalTransport:  localTransport,
+			SyncedTransport: syncedTransport,
+			Summary:         fmt.Sprintf("Peer removed the local command for %s ACP without a local endpoint on this node; keeping local configuration.", syncedTransport),
+		}
+	}
+
+	out := MergeLocalAgentEnv(san, local)
+	if localEndpoint != "" && syncedTransport != agentspec.ACPTransportStdio {
+		if out.ACP == nil {
+			out.ACP = &agentspec.ACPSettings{}
+		}
+		out.ACP.Endpoint = localEndpoint
+	}
+
+	// Non-local remote ACP endpoints must never have AllowFS or AllowTerminal
+	// silently raised from false to true by a peer.
+	if local.IsRemoteACP() && local.ACP != nil && !local.ACP.LocalEndpoint() && out.ACP != nil {
+		blocked := false
+		if !local.ACP.AllowFS && out.ACP.AllowFS {
+			out.ACP.AllowFS = false
+			blocked = true
+		}
+		if !local.ACP.AllowTerminal && out.ACP.AllowTerminal {
+			out.ACP.AllowTerminal = false
+			blocked = true
+		}
+		if blocked {
+			return out, &AgentSyncConflict{
+				Agent:           name,
+				Kind:            ConflictRemoteCapabilityBlocked,
+				LocalProtocol:   "acp",
+				SyncedProtocol:  "acp",
+				LocalTransport:  localTransport,
+				SyncedTransport: syncedTransport,
+				Summary:         "Peer attempted to enable filesystem or terminal access on a non-local ACP endpoint; keeping local restriction.",
+			}
+		}
+	}
+
+	return out, nil
+}
+
+// ReconcileDeletedAgent applies a peer tombstone for agent name onto local.
+// keep reports whether cfg.Agents[name] should remain set to next (true) or be
+// deleted (false). Built-in ACP agents are never downgraded to PTY, and custom
+// agents with a node-local ACP endpoint are preserved with a conflict rather
+// than silently deleted.
+func ReconcileDeletedAgent(name string, local agentspec.Agent, hadLocal bool) (next agentspec.Agent, keep bool, conflict *AgentSyncConflict) {
+	if !hadLocal {
+		return agentspec.Agent{}, false, nil
+	}
+	if defCmd, builtin := agentspec.Builtin[name]; builtin {
+		if local.IsACP() {
+			return local, true, &AgentSyncConflict{
+				Agent:          name,
+				Kind:           ConflictProtocol,
+				LocalProtocol:  "acp",
+				SyncedProtocol: "pty",
+				LocalTransport: transportLabel(local),
+				Summary:        "Peer reset this built-in agent to PTY; keeping local ACP configuration.",
+			}
+		}
+		return MergeLocalAgentEnv(agentspec.Agent{Command: slices.Clone(defCmd)}, local), true, nil
+	}
+	if local.ACP != nil && strings.TrimSpace(local.ACP.Endpoint) != "" {
+		return local, true, &AgentSyncConflict{
+			Agent:          name,
+			Kind:           ConflictDeletedOnPeer,
+			LocalProtocol:  protoLabel(local),
+			LocalTransport: transportLabel(local),
+			Summary:        "Peer deleted this agent, which has a local ACP endpoint on this node; keeping local configuration.",
+		}
+	}
+	return agentspec.Agent{}, false, nil
 }
 
 // MergeLocalAgentEnv applies synced on top of local while preserving local's
