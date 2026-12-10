@@ -645,7 +645,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 				rows = append(rows, sideChatEntryView(m, id, host, entry))
 			}
 			feed = widget.SelectionArea(
-				widget.Scroll(widget.Box(widget.Column(rows...).Gap(12).Stretch()).Pad(10, 12)).FollowEnd().Bar(skin.Surface3),
+				skin.Scroll(widget.Box(widget.Column(rows...).Gap(12).Stretch()).Pad(10, 12)).FollowEnd(),
 			)
 		}
 

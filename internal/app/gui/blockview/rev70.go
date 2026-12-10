@@ -95,9 +95,8 @@ func (v *treeView) logNode(n *protocol.UiNode) ggui.Widget {
 		return spans
 	}).Style(mono).Wrap(true)
 
-	sc := widget.Scroll(widget.Box(linesW).Pad(6, 8)).
+	sc := skin.Scroll(widget.Box(linesW).Pad(6, 8)).
 		Key(v.block + "\x00" + v.scope + "\x00log\x00" + id).
-		Bar(skin.Surface3).
 		Gutter()
 	if n.GetVariant() == "follow" {
 		sc = sc.FollowEnd()
@@ -338,7 +337,7 @@ func (v *treeView) comboboxNode(n *protocol.UiNode, fullWidth bool) ggui.Widget 
 			}).Start().Ghost().Pad(4, 8).Radius(4).Name(o))
 		}
 		list := widget.Column(btns...).Gap(1).Stretch()
-		return widget.Box(widget.Scroll(list).Bar(skin.Surface3).Gutter()).
+		return widget.Box(skin.Scroll(list).Gutter()).
 			MaxHeight(200).Fill(skin.Surface1).Border(1, skin.Border).Radius(6).Pad(3)
 	})
 
@@ -484,9 +483,8 @@ func (v *treeView) dataTableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			maxH = 48
 		}
 	}
-	sc := widget.Scroll(list).
+	sc := skin.Scroll(list).
 		Key(v.block + "\x00" + v.scope + "\x00table\x00" + tableID).
-		Bar(skin.Surface3).
 		Gutter()
 	if n.GetFill() {
 		parts = append(parts, widget.Expanded(sc))

@@ -19,10 +19,11 @@ import (
 // notifying on a write that changes nothing.
 type prefs struct {
 	// Appearance
-	Theme    string `json:"theme"`              // system, dark, light, or one of the user's themes (themes.go)
-	Language string `json:"language"`           // system, en or ko; see i18n.go
-	UIScale  int    `json:"ui_scale,omitempty"` // overall UI zoom in percent (50-200), 100 default
-	UIFont   string `json:"ui_font,omitempty"`  // installed UI font family name; empty is the system default
+	Theme                string `json:"theme"`              // system, dark, light, or one of the user's themes (themes.go)
+	Language             string `json:"language"`           // system, en or ko; see i18n.go
+	UIScale              int    `json:"ui_scale,omitempty"` // overall UI zoom in percent (50-200), 100 default
+	UIFont               string `json:"ui_font,omitempty"`  // installed UI font family name; empty is the system default
+	AlwaysShowScrollbars bool   `json:"always_show_scrollbars,omitempty"`
 	// UsageOverlay shows an agent's token usage over its session, in the
 	// corner UsageCorner names: top-left, top-right, bottom-left or
 	// bottom-right. UsageDisplay is "used" (default) or "remaining".

@@ -285,7 +285,7 @@ type shownFile struct {
 func (s *shownFile) of(content []byte) ggui.Widget {
 	if s.block == nil || !bytes.Equal(s.content, content) {
 		s.content = content
-		s.block = widget.Box(widget.Scroll(toolBlock(protocol.Printable(string(content)), false)).Bar(skin.Surface3)).MaxHeight(320)
+		s.block = widget.Box(skin.Scroll(toolBlock(protocol.Printable(string(content)), false))).MaxHeight(320)
 	}
 	return s.block
 }

@@ -44,7 +44,6 @@ var settingsNav = []settingsGroup{
 		{"appearance", "Appearance", "palette"},
 		{"spaces", "Spaces", "layout-grid"},
 		{"shortcuts", "Shortcuts", "keyboard"},
-		{"about", "About", "info"},
 	}},
 	{title: "Agents & extensions", sections: []settingsSection{
 		{"agents", "Agents", "bot"},
@@ -63,6 +62,7 @@ var settingsNav = []settingsGroup{
 		{"access", "Access", "lock"},
 	}},
 	{title: "Developer", bottom: true, sections: []settingsSection{
+		{"about", "About", "info"},
 		{"developer", "Developer", "code-xml"},
 	}},
 }
@@ -102,8 +102,7 @@ var (
 
 func settingsPage(m *model) ggui.Widget {
 	content := ggui.Keyed(m.settings.Section, func(id string) ggui.Widget {
-		return widget.Scroll(widget.Align(widget.Box(widget.Padding(settingsContent(m, id), 32, 40)).MaxWidth(settingsMaxWidth)).Top()).
-			Bar(skin.Surface3)
+		return skin.Scroll(widget.Align(widget.Box(widget.Padding(settingsContent(m, id), 32, 40)).MaxWidth(settingsMaxWidth)).Top())
 	})
 	return widget.Row(
 		settingsSidebar(m),
@@ -141,7 +140,7 @@ func settingsSidebar(m *model) ggui.Widget {
 	cols := []ggui.Widget{
 		header,
 		hline(),
-		widget.Expanded(widget.Scroll(widget.Padding(nav, 4, 0, 4, 8)).Gutter()),
+		widget.Expanded(skin.Scroll(widget.Padding(nav, 4, 0, 4, 8)).Gutter()),
 	}
 	if len(bottom) > 0 {
 		cols = append(cols, hline(), widget.Padding(settingsNavFooter(m, bottom), 8, 8))
@@ -693,7 +692,7 @@ func daemonSettings(m *model) ggui.Widget {
 				return muted(widget.Text(T("Nothing logged yet.")).Size(12))
 			})
 			rows := []ggui.Widget{
-				widget.Box(widget.Scroll(widget.Padding(logs, 12, 4, 12, 14)).FollowEnd().Bar(skin.Surface3).Gutter()).
+				widget.Box(skin.Scroll(widget.Padding(logs, 12, 4, 12, 14)).FollowEnd().Gutter()).
 					Height(320).Fill(skin.Surface1).Border(1, skin.Border).Radius(10),
 			}
 			if logPath != "" {

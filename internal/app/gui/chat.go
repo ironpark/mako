@@ -753,7 +753,7 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 		return find.mark(row.Initial().Key, w)
 	}).Gap(chatGap).Stretch().EstimatedExtent(chatTurnEstimate).Retain(chatRetain)
 	content := &lane{child: widget.Box(widget.Column(head, list).Stretch()).Pad(18, 0)}
-	scroll = widget.Scroll(content).FollowEnd().Bar(skin.Surface3)
+	scroll = skin.Scroll(content).FollowEnd()
 	// A drag selects through the turns in view, from one message into the
 	// next, and copies them as they read; a click anywhere in the feed, on
 	// a message or the room around and below them, drops the selection.

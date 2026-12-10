@@ -666,7 +666,7 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 	buildBlock := func() (ggui.Widget, bool) {
 		text := r.host.Code(src, lang)
 		_, selectable := text.(*widget.RichTextWidget)
-		w := widget.Box(widget.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Bar(skin.Surface3).Gutter()).
+		w := widget.Box(skin.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Gutter()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
 		return w, selectable
 	}

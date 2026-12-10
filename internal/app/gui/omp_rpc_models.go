@@ -87,7 +87,7 @@ func (m *model) ompLiveModelBrowser(id string, state *modelPickerState, fallback
 			return widget.Column(items...).Stretch()
 		})
 		height := ggui.Map(p.rows, func(rows []pickRow) float64 { return min(p.Height, float64(len(rows))*pickRowHeight) })
-		results := widget.Box(widget.Scroll(list).BindOffset(p.offset).Bar(skin.Surface3).Gutter()).BindHeight(height)
+		results := widget.Box(skin.Scroll(list).BindOffset(p.offset).Gutter()).BindHeight(height)
 		status := ggui.Reactive(func() ggui.Widget {
 			q, r := strings.TrimSpace(state.query.Get()), search.Get()
 			text := ""
@@ -207,7 +207,7 @@ func (m *model) ompModelsPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			accountControls = m.ompModelAccounts(id)
 		}
 		content := widget.Column(m.ompSlowModeControl(id), hline(), accountControls).Gap(12).Stretch()
-		return widget.Box(widget.Scroll(content).Shrink().Bar(skin.Surface3)).MaxHeight(500)
+		return widget.Box(skin.Scroll(content).Shrink()).MaxHeight(500)
 	})
 	return keyedDialog(open, body).Title(T("OMP models and accounts")).Width(565)
 }

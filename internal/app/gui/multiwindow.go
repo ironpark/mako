@@ -755,7 +755,7 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 			return ref.Key, ""
 		})
 		ggui.OnCleanup(closed)
-		return detachedPaneRoot(m, ref, func() { w.Close() })
+		return skin.ScrollControls(detachedPaneRoot(m, ref, func() { w.Close() }))
 	})
 	if err != nil {
 		closed()
@@ -1094,7 +1094,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			}
 			closed()
 		})
-		return spaceWindowRoot(m, sw)
+		return skin.ScrollControls(spaceWindowRoot(m, sw))
 	})
 	if err != nil {
 		closed()
@@ -1506,7 +1506,7 @@ func spaceWindowProjectsPanel(m *model, st sidebarState, sw *spaceWindowState) g
 		}
 		return projectMachineBar(m, m.spaceSections(st, idx), m.sessions.nodes(), st.projectMachine.Get())
 	})
-	tree := widget.Scroll(widget.Padding(spaceWindowProjectTree(m, st, sw), 6, 8, 10, 8)).Bar(skin.Surface3)
+	tree := skin.Scroll(widget.Padding(spaceWindowProjectTree(m, st, sw), 6, 8, 10, 8))
 	return widget.Column(head, widget.Expanded(tree)).Stretch()
 }
 
@@ -1704,7 +1704,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 				rows = append(rows, sessionDrag(m, rowW, sid))
 			}
 		}
-		list := widget.Scroll(widget.Padding(widget.Column(rows...).Gap(1).Stretch(), 0, 8, 12, 8)).Bar(skin.Surface3)
+		list := skin.Scroll(widget.Padding(widget.Column(rows...).Gap(1).Stretch(), 0, 8, 12, 8))
 		return widget.Column(head, widget.Expanded(list)).Stretch()
 	})
 }

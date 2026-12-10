@@ -421,7 +421,7 @@ func accountUsageDialog(m *model) ggui.Widget {
 		return widget.Column(rows...).Gap(10).Stretch()
 	})
 	// Many accounts or projects scroll, in a window of any height.
-	content := widget.Box(widget.Scroll(body).Shrink().Bar(skin.Surface3)).MaxHeight(accountUsageMaxHeight)
+	content := widget.Box(skin.Scroll(body).Shrink()).MaxHeight(accountUsageMaxHeight)
 	return keyedDialog(st.Open, content).Title(T("Account usage & quotas")).Width(600)
 }
 

@@ -401,7 +401,7 @@ func pluginDiagnosticsRow(p *protocol.PluginInfo) ggui.Widget {
 				ts := time.UnixMilli(entry.GetAt()).Local().Format("15:04:05")
 				lines = append(lines, fmt.Sprintf("[%s] %s: %s", ts, strings.ToUpper(entry.GetLevel()), entry.GetMessage()))
 			}
-			return widget.Padding(widget.Box(widget.Scroll(toolBlock(strings.Join(lines, "\n"), false)).Shrink().Bar(skin.Surface3)).MaxHeight(180), 6, 0, 2, 0)
+			return widget.Padding(widget.Box(skin.Scroll(toolBlock(strings.Join(lines, "\n"), false)).Shrink()).MaxHeight(180), 6, 0, 2, 0)
 		}),
 	).Gap(4).Stretch()).Pad(10, 16)
 }

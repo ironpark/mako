@@ -93,7 +93,7 @@ func projectAgentsPanelBody(m *model, withHeader bool) ggui.Widget {
 	})
 	// The card is as tall as what it says while that fits, and scrolls in a
 	// panel shorter than it, rather than its lines drawn over each other.
-	card := widget.Scroll(sessionCard(m)).Shrink().Bar(skin.Surface3)
+	card := skin.Scroll(sessionCard(m)).Shrink()
 	return widget.Column(card, hline(), widget.Expanded(agents)).Stretch()
 }
 
@@ -245,9 +245,9 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 		}
 		return panelHead(title, widget.Box(), widget.Box())
 	})
-	top := widget.Column(agentsHead, widget.Expanded(widget.Scroll(agents).Bar(skin.Surface3))).Stretch()
+	top := widget.Column(agentsHead, widget.Expanded(skin.Scroll(agents))).Stretch()
 	// Oldest first, as a conversation reads, kept at the newest.
-	bottom := widget.Column(messagesHead, widget.Expanded(widget.Scroll(messages).FollowEnd().Bar(skin.Surface3))).Stretch()
+	bottom := widget.Column(messagesHead, widget.Expanded(skin.Scroll(messages).FollowEnd())).Stretch()
 	split := ui.Resizable(m.chrome.AgentsSplit, top, bottom).Vertical().MinSizes(60, 80).Hairline().Name(T("Messages divider"))
 	if !withHeader {
 		return widget.Column(status, widget.Expanded(split)).Stretch()

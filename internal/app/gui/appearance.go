@@ -79,7 +79,7 @@ func appearanceSettings(m *model) ggui.Widget {
 		),
 		section(T("Interface"),
 			card(
-				row(T("UI scale"), T("Scale the entire interface from 50% to 200%, or use the zoom shortcuts."),
+				row(T("UI scale"), Tf("Scale the entire interface from %d%% to %d%%, or use the zoom shortcuts.", minUIScale, maxUIScale),
 					widget.Row(
 						widget.Box(ui.Slider(uiScale, minUIScale, maxUIScale).Step(5).Name(T("UI scale"))).Width(160),
 						widget.Box(ggui.View(uiScale, func(v float64) ggui.Widget {
@@ -87,6 +87,8 @@ func appearanceSettings(m *model) ggui.Widget {
 						})).Width(44),
 						ui.Button(T("Reset"), m.zoomReset).Ghost().BindDisabled(isDefaultScale),
 					).Gap(8).Align(widget.AlignCenter)),
+				row(T("Always show scrollbars"), T("Keep scrollbars visible after scrolling stops."),
+					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.AlwaysShowScrollbars }), "").Name(T("Always show scrollbars"))),
 				row(T("UI font"), T("Font family for the interface. System default uses the platform's interface font."),
 					widget.Row(
 						widget.Box(uiFont).Width(220),

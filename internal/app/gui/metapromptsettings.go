@@ -838,7 +838,7 @@ func metaPromptReference(m *model, open *ggui.StateValue[bool]) ggui.Widget {
 		} else {
 			page = mdview.Column(mdview.Base{}, spec.Reference())
 		}
-		scroll := widget.Scroll(page).Bar(skin.Surface3).Gutter()
+		scroll := skin.Scroll(page).Gutter()
 		return widget.Box(widget.SelectionArea(scroll)).Height(600)
 	})
 	return keyedDialog(open, content).

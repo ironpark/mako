@@ -8,8 +8,52 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
+
+func TestParentExitClosesOnlyItsSubagentTree(t *testing.T) {
+	for _, how := range []string{"close", "process exit"} {
+		t.Run(how, func(t *testing.T) {
+			d, parent := projectMCPDaemon(t)
+			project := parent.Info().GetProject()
+			open := func(parentID string) *session.Session {
+				t.Helper()
+				s, err := d.openSession(t.Context(), &protocol.OpenSession{
+					Agent: "claude", Project: project, ParentSessionId: parentID,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			child := open(parent.ID())
+			grandchild := open(child.ID())
+			other := open("")
+			if how == "close" {
+				if err := d.closeSession(parent.ID()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// End the fake agent's input as if the user exited its terminal.
+				if _, err := parent.Write([]byte{4}); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "parent and descendants to exit", func() bool {
+					return !d.storeSessions().HasRecord(child.ID())
+				})
+			}
+			for _, s := range []*session.Session{child, grandchild} {
+				if d.storeSessions().HasRecord(s.ID()) || s.Info().GetState() != protocol.StateExited {
+					t.Fatalf("subagent %s survived %s", s.ID(), how)
+				}
+			}
+			if other.Info().GetState() != protocol.StateRunning {
+				t.Fatal("unrelated agent in the same project was closed")
+			}
+		})
+	}
+}
 
 func TestProjectMonitorKeepsAcknowledgedMessagesAndDoesNotConsumeInboxes(t *testing.T) {
 	d, parent := projectMCPDaemon(t)

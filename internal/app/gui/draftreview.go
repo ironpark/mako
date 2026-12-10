@@ -284,7 +284,7 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 					iconButton("x", T("Remove comment"), func() { m.removeDraftReviewComment(c.ID) }),
 				).Gap(8).Align(widget.AlignCenter)).Pad(6, 12))
 			}
-			rows = append(rows, hline(), widget.Box(widget.Scroll(widget.Column(listRows...).Stretch()).Bar(skin.Surface3)).MaxHeight(180).Fill(skin.Surface1))
+			rows = append(rows, hline(), widget.Box(skin.Scroll(widget.Column(listRows...).Stretch())).MaxHeight(180).Fill(skin.Surface1))
 		}
 		return widget.Column(rows...).Stretch()
 	})

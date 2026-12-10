@@ -567,20 +567,25 @@ func (d *Daemon) stopProjectAgent(ctx context.Context, peer *agentPeer, sessionI
 	if remote == nil || remote.GetParentSessionId() != peer.id || (remote.GetParentNodeId() != "" && remote.GetParentNodeId() != selfNodeID) {
 		return stopAgentResult{}, errors.New("only agents you spawned can be stopped")
 	}
+	err = d.stopRemoteChild(ctx, peer.id, remote, scope)
+	return stopAgentResult{Stopped: err == nil}, err
+}
+
+func (d *Daemon) stopRemoteChild(ctx context.Context, parent string, remote *protocol.SessionInfo, scope string) error {
 	stopCtx, cancel := context.WithTimeout(ctx, relayStopTimeout)
 	defer cancel()
-	_, err = forward[*protocol.Exited](stopCtx, d, protocol.TypeRelayStopAgent, &protocol.RelayStopAgent{
+	_, err := forward[*protocol.Exited](stopCtx, d, protocol.TypeRelayStopAgent, &protocol.RelayStopAgent{
 		NodeId:          remote.GetNodeId(),
-		SessionId:       sessionID,
-		ParentSessionId: peer.id,
-		ParentNodeId:    selfNodeID,
+		SessionId:       remote.GetId(),
+		ParentSessionId: parent,
+		ParentNodeId:    d.config().NodeID,
 		Scope:           scope,
 	})
 	if err != nil {
-		return stopAgentResult{}, fmt.Errorf("%s did not stop the agent: %w", d.nodeName(remote.GetNodeId()), err)
+		return fmt.Errorf("%s did not stop the agent: %w", d.nodeName(remote.GetNodeId()), err)
 	}
-	d.projectAgents.markRemoteStopped(sessionID)
-	return stopAgentResult{Stopped: true}, nil
+	d.projectAgents.markRemoteStopped(remote.GetId())
+	return nil
 }
 
 // followRemoteProjectAgent mirrors followProjectAgent for a child running on

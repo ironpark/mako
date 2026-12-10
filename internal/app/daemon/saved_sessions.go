@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -725,12 +726,22 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 }
 
 func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *protocol.OpenSession, parent, parentNode, owner string) (*session.Session, error) {
+	var localParent *session.Session
+	if parent != "" && parentNode == "" {
+		localParent, _ = d.sessions.get(parent)
+	}
 	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseStart)
 	if err != nil {
 		return nil, err
 	}
 	defer lease.Release()
-	return d.startSessionWithLease(ctx, lease, req, parent, parentNode, owner)
+	child, err := d.startSessionWithLease(ctx, lease, req, parent, parentNode, owner)
+	if err == nil && d.parentEndedDuringSpawn(localParent) {
+		// The parent may have finished its cleanup before BeginRun published this child.
+		lease.Release()
+		return nil, errors.Join(errors.New("parent session exited during launch"), d.closeChildSession(child.ID()))
+	}
+	return child, err
 }
 
 // startSessionWithLease executes a serialized session launch under lease
@@ -814,6 +825,7 @@ func (d *Daemon) postWireLiveSession(s *session.Session, rec *sessionstore.Recor
 				})
 			})
 		}
+		d.closeChildrenOnExit(s)
 		d.pluginSessionExited(s)
 		if sbMode == "" && s.EndUntold() {
 			d.sessionEndHooks(s)
@@ -974,6 +986,59 @@ func (d *Daemon) renameSession(id, name string) (*protocol.SessionInfo, error) {
 	return d.synthesizeStoppedInfo(updated, d.agents()), nil
 }
 
+func (d *Daemon) parentEndedDuringSpawn(parent *session.Session) bool {
+	if parent == nil || parent.Detached() || parent.TransportLost() || d.ctx.Err() != nil || d.exitingForShutdown.Load() {
+		return false
+	}
+	select {
+	case <-parent.Done():
+		return !parent.CloseRequested() || d.storeSessions().ClosingOrGone(parent.ID())
+	default:
+		return false
+	}
+}
+
+func (d *Daemon) closeChildrenOnExit(s *session.Session) {
+	// Managed transitions (sleep, handoff, shutdown) also end a run. An
+	// explicit close handles its children itself, including for a saved parent.
+	if s.CloseRequested() || d.exitingForShutdown.Load() || d.ctx.Err() != nil {
+		return
+	}
+	if err := d.closeSessionChildren(s.ID(), s.Info()); err != nil {
+		d.log.Warn("could not close all subagents", "parent", s.ID(), "err", err)
+	}
+}
+
+var errUnknownSession = errors.New("unknown session")
+
+func (d *Daemon) closeChildSession(id string) error {
+	err := d.closeSession(id)
+	if errors.Is(err, errUnknownSession) {
+		return nil // a concurrent close or a failed launch removed the child
+	}
+	return err
+}
+
+func (d *Daemon) closeSessionChildren(id string, info *protocol.SessionInfo) error {
+	var errs []error
+	for _, child := range d.storeSessions().LocalChildren(id) {
+		if err := d.closeChildSession(child); err != nil {
+			errs = append(errs, fmt.Errorf("close subagent %s: %w", child, err))
+		}
+	}
+	if d.p2p != nil && info != nil {
+		scope := d.projectScope(info)
+		for _, child := range d.remoteAgents(scope) {
+			if child.GetParentSessionId() == id && child.GetParentNodeId() == d.config().NodeID && !d.projectAgents.wasRemoteStopped(child.GetId()) {
+				if err := d.stopRemoteChild(d.ctx, id, child, scope); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (d *Daemon) closeSession(id string) error {
 	lease, err := d.storeSessions().AcquireLease(d.ctx, id, sessionstore.LeaseClose)
 	if err != nil {
@@ -989,7 +1054,7 @@ func (d *Daemon) closeSession(id string) error {
 	}
 	s, live := d.sessions.get(id)
 	if !ok && !hasRun && !live {
-		return fmt.Errorf("unknown session %q", id)
+		return fmt.Errorf("%w %q", errUnknownSession, id)
 	}
 
 	var root string
@@ -1061,6 +1126,10 @@ func (d *Daemon) closeSession(id string) error {
 		}
 	}
 
+	parentInfo, _ := d.storeSessions().Info(id, s)
+	if err := d.closeSessionChildren(id, parentInfo); err != nil {
+		return err
+	}
 	if d.agentUI != nil {
 		d.agentUI.CloseSession(id)
 	}

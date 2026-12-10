@@ -1938,7 +1938,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 			}
 			body = widget.Column(kids...).Gap(gap).Stretch()
 		}
-		sc := widget.Scroll(body).Shrink().Bar(skin.Surface3)
+		sc := skin.Scroll(body).Shrink()
 		if n.GetVariant() == "follow" {
 			sc = sc.FollowEnd()
 		}

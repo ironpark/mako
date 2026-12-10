@@ -432,7 +432,7 @@ func shellDialog(m *model) ggui.Widget {
 			}
 			// The end is what matters: the scroll opens there, and stays
 			// there as more is read while it is.
-			return widget.Box(widget.Scroll(widget.Box(text).Pad(8, 10)).Bar(skin.Surface3).FollowEnd()).
+			return widget.Box(skin.Scroll(widget.Box(text).Pad(8, 10)).FollowEnd()).
 				Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Height(260)
 		})
 		head := widget.Row(

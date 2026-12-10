@@ -993,7 +993,7 @@ func projectSettingsDialog(m *model) ggui.Widget {
 			ui.Button(T("Save"), m.saveProjectSettings),
 		).Gap(8).Justify(widget.JustifyEnd),
 	).Gap(16).Stretch()
-	return keyedDialog(a.SettingsOpen, widget.Scroll(form)).Title(T("Project settings")).Width(520)
+	return keyedDialog(a.SettingsOpen, skin.Scroll(form)).Title(T("Project settings")).Width(520)
 }
 
 // rootSettingsRow is one of the draft's folders: its label, where it is on

@@ -105,7 +105,7 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 		items := []ggui.Widget{
 			widget.Row(widget.Expanded(ui.TextField(query).Placeholder(T("Filter tree entries")).Name(T("Filter tree entries"))),
 				ui.Button(T("Refresh"), load).Ghost().Disabled(running != "")).Gap(8).Stretch(),
-			widget.Box(widget.Scroll(widget.Column(rows...).Gap(2).Stretch()).Shrink().Bar(skin.Surface3)).MaxHeight(290),
+			widget.Box(skin.Scroll(widget.Column(rows...).Gap(2).Stretch()).Shrink()).MaxHeight(290),
 		}
 		if err := problem.Get(); err != "" {
 			items = append(items, widget.Text(err).Size(12).Color(skin.DotDown).Selectable())

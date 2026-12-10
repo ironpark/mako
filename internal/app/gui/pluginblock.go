@@ -1437,7 +1437,7 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 			}
 			rows = append(rows, widget.Expanded(content))
 		} else {
-			rows = append(rows, widget.Expanded(widget.Scroll(widget.Padding(v.node(renderRoot, false), 10, 2, 10, 12)).Bar(skin.Surface3).Gutter()))
+			rows = append(rows, widget.Expanded(skin.Scroll(widget.Padding(v.node(renderRoot, false), 10, 2, 10, 12)).Gutter()))
 		}
 	} else if u.GetError() == "" {
 		rows = append(rows, widget.Expanded(emptyNote("loader-circle", T("Starting…"))))

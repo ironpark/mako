@@ -2751,10 +2751,13 @@ var catalogKo = gguii18n.Catalog{
 		"Copy link":             "링크 복사",
 		"Copy email address":    "이메일 주소 복사",
 
+		"Always show scrollbars":                         "스크롤바 항상 표시",
+		"Keep scrollbars visible after scrolling stops.": "스크롤을 멈춘 뒤에도 스크롤바를 표시합니다.",
+
 		// UI scale & font preferences
 		"Interface": "인터페이스",
 		"UI scale":  "UI 크기",
-		"Scale the entire interface from 50% to 200%, or use the zoom shortcuts.": "전체 인터페이스 크기를 50%에서 200%까지 조절하거나 확대/축소 단축키를 사용합니다.",
+		"Scale the entire interface from %d%% to %d%%, or use the zoom shortcuts.": "전체 인터페이스 크기를 %d%%에서 %d%%까지 조절하거나 확대/축소 단축키를 사용합니다.",
 		"UI font": "UI 폰트",
 		"Font family for the interface. System default uses the platform's interface font.": "인터페이스에 사용할 글꼴입니다. 시스템 기본값은 운영체제의 기본 글꼴을 사용합니다.",
 		"Terminal font": "터미널 폰트",

@@ -760,8 +760,9 @@ func (d *Daemon) closeShutdownSessions() (uint32, error) {
 				_, live := d.sessions.get(id)
 				if saved || live {
 					errs = errors.Join(errs, fmt.Errorf("close session %s: %w", id, err))
+					continue
 				}
-				continue
+				// This session may already have closed with its parent.
 			}
 		}
 		closed++

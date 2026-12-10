@@ -491,7 +491,7 @@ func diffRowsWithSearch(d *protocol.Diff, mode diffMode, sel lineSel, pick func(
 
 	var scrollWidget *widget.ScrollWidget
 	if mode.Wrap || mode.Split {
-		scrollWidget = widget.Scroll(col).Bar(skin.Surface3)
+		scrollWidget = skin.Scroll(col)
 	} else {
 		// Long lines run on, and the whole diff scrolls sideways to them, as
 		// far as the longest, which is laid out for its width alone.
@@ -499,7 +499,7 @@ func diffRowsWithSearch(d *protocol.Diff, mode diffMode, sel lineSel, pick func(
 		if widest >= 0 {
 			wide = &asWideAs{like: rows[widest].Build(), child: col}
 		}
-		scrollWidget = widget.Scroll(widget.Scroll(wide).Horizontal().Bar(skin.Surface3)).Bar(skin.Surface3)
+		scrollWidget = skin.Scroll(skin.Scroll(wide).Horizontal())
 	}
 	if search.Scroll != nil {
 		scrollWidget = scrollWidget.Controller(search.Scroll.scroll)

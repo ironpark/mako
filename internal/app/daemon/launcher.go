@@ -562,6 +562,7 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 				})
 			}
 			if !s.Detached() && !s.TransportLost() {
+				d.closeChildrenOnExit(s)
 				d.pluginSessionExited(s)
 			}
 			exitCleanup()

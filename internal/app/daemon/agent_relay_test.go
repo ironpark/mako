@@ -516,8 +516,11 @@ func TestSpawnAndCommunicateAcrossNodesInRepoClones(t *testing.T) {
 	if inbox, _ := a.projectAgents.messages.pending(parent.ID()); len(inbox) != 1 || inbox[0].Text != "Clone build green" {
 		t.Fatalf("parent inbox: %+v", inbox)
 	}
-	if _, err := a.stopProjectAgent(ctx, parentPeer, childSummary.ID); err != nil {
-		t.Fatalf("stop remote repo child failed: %v", err)
+	if err := a.closeSession(parent.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if b.storeSessions().HasRecord(childSummary.ID) {
+		t.Fatal("closing parent left its remote child on repo-b")
 	}
 }
 

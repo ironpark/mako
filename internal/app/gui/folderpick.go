@@ -246,7 +246,7 @@ func folderPicker(m *model) ggui.Widget {
 		hiddenFilesToggle(m),
 	).Gap(6)
 	body := widget.Row(
-		widget.Box(widget.Scroll(pickerSidebar(m))).Width(170),
+		widget.Box(skin.Scroll(pickerSidebar(m))).Width(170),
 		vline(),
 		widget.Expanded(pickerList(m)),
 	).Stretch()
@@ -333,7 +333,7 @@ func pickerList(m *model) ggui.Widget {
 		widget.Expanded(columnHead(T("Name"), 0)),
 		widget.Box(columnHead(T("Modified"), 0)).Width(modColumn),
 	).Gap(12)).Pad(6, 18, 6, 14)
-	return widget.Column(head, hline(), widget.Expanded(widget.Scroll(widget.Padding(tree, 4, 0, 4, 6)).Bar(skin.Surface3).Gutter())).Stretch()
+	return widget.Column(head, hline(), widget.Expanded(skin.Scroll(widget.Padding(tree, 4, 0, 4, 6)).Gutter())).Stretch()
 }
 
 // pickerFooter is New Folder on the left, and Cancel and Choose on the

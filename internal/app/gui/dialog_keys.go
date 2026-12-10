@@ -5,10 +5,12 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+
+	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
 func keyedDialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget {
-	return ui.Dialog(open, content)
+	return ui.Dialog(open, skin.ScrollControls(content))
 }
 
 // alertAsk configures a confirmation dialog with an optional secondary action.
