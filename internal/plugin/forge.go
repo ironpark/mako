@@ -30,10 +30,9 @@ const (
 	// maxForgePath bounds a file's path a forge run names.
 	maxForgePath = 4 << 10
 	// maxCommandArg bounds the argument a command runs with.
-	maxCommandArg     = 8 << 10
-	maxForgeLabels    = 50
-	maxForgeAssignees = 20
-	maxForgeTagName   = 256
+	maxCommandArg = 8 << 10
+	// maxForgeName bounds a label's or an assignee's name.
+	maxForgeName = 256
 )
 
 // allowedForgeOps are the operations ForgeService.Run carries out. The logs
@@ -577,11 +576,11 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 		if r.Title == "" {
 			return nil, hostErrorf(ErrInvalidArgument, "an issue needs a title")
 		}
-		if len(r.Labels) > maxForgeLabels {
-			return nil, hostErrorf(ErrInvalidArgument, "too many labels (max %d)", maxForgeLabels)
+		if len(r.Labels) > forge.MaxLabels {
+			return nil, hostErrorf(ErrInvalidArgument, "too many labels (max %d)", forge.MaxLabels)
 		}
-		if len(r.Assignees) > maxForgeAssignees {
-			return nil, hostErrorf(ErrInvalidArgument, "too many assignees (max %d)", maxForgeAssignees)
+		if len(r.Assignees) > forge.MaxAssignees {
+			return nil, hostErrorf(ErrInvalidArgument, "too many assignees (max %d)", forge.MaxAssignees)
 		}
 	case *hostapi.ForgeServiceRunRequest_PrDraft:
 		v := op.PrDraft
@@ -590,14 +589,16 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 		v := op.PrEdit
 		r.Op, r.Number = protocol.ForgeOpPREdit, int64(v.Number)
 		r.Title = strings.TrimSpace(v.Title)
-		r.Body = v.Body
+		if v.Body != nil {
+			r.Body, r.UpdateBody = *v.Body, true
+		}
 		r.Labels = slices.Clone(v.Labels)
 		r.UpdateLabels = v.UpdateLabels
-		if r.Title == "" && r.Body == "" && len(r.Labels) == 0 && !r.UpdateLabels {
+		if r.Title == "" && !r.UpdateBody && len(r.Labels) == 0 && !r.UpdateLabels {
 			return nil, hostErrorf(ErrInvalidArgument, "pr_edit needs a title, body, or labels")
 		}
-		if len(r.Labels) > maxForgeLabels {
-			return nil, hostErrorf(ErrInvalidArgument, "too many labels (max %d)", maxForgeLabels)
+		if len(r.Labels) > forge.MaxLabels {
+			return nil, hostErrorf(ErrInvalidArgument, "too many labels (max %d)", forge.MaxLabels)
 		}
 	default:
 		return nil, hostErrorf(ErrInvalidArgument, "missing forge operation")
@@ -624,12 +625,12 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 		return nil, hostErrorf(ErrInvalidArgument, "invalid base branch")
 	}
 	for _, l := range r.Labels {
-		if err := checkForgeText("label", l, maxForgeTagName); err != nil {
+		if err := checkForgeText("label", l, maxForgeName); err != nil {
 			return nil, err
 		}
 	}
 	for _, a := range r.Assignees {
-		if err := checkForgeText("assignee", a, maxForgeTagName); err != nil {
+		if err := checkForgeText("assignee", a, maxForgeName); err != nil {
 			return nil, err
 		}
 	}

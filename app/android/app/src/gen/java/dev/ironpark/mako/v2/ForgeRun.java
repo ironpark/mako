@@ -1533,6 +1533,50 @@ public  final class ForgeRun extends
     updateLabels_ = false;
   }
 
+  public static final int UPDATE_BODY_FIELD_NUMBER = 23;
+  private boolean updateBody_;
+  /**
+   * <pre>
+   * update_body replaces a pull request's body during pr_edit even when body
+   * is empty (clearing it); when false, the body is only updated if body is
+   * non-empty, so a title-only edit keeps the description (revision 82).
+   * </pre>
+   *
+   * <code>bool update_body = 23 [json_name = "updateBody"];</code>
+   * @return The updateBody.
+   */
+  @java.lang.Override
+  public boolean getUpdateBody() {
+    return updateBody_;
+  }
+  /**
+   * <pre>
+   * update_body replaces a pull request's body during pr_edit even when body
+   * is empty (clearing it); when false, the body is only updated if body is
+   * non-empty, so a title-only edit keeps the description (revision 82).
+   * </pre>
+   *
+   * <code>bool update_body = 23 [json_name = "updateBody"];</code>
+   * @param value The updateBody to set.
+   */
+  private void setUpdateBody(boolean value) {
+    
+    updateBody_ = value;
+  }
+  /**
+   * <pre>
+   * update_body replaces a pull request's body during pr_edit even when body
+   * is empty (clearing it); when false, the body is only updated if body is
+   * non-empty, so a title-only edit keeps the description (revision 82).
+   * </pre>
+   *
+   * <code>bool update_body = 23 [json_name = "updateBody"];</code>
+   */
+  private void clearUpdateBody() {
+
+    updateBody_ = false;
+  }
+
   public static dev.ironpark.mako.v2.ForgeRun parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -3160,6 +3204,52 @@ public  final class ForgeRun extends
       return this;
     }
 
+    /**
+     * <pre>
+     * update_body replaces a pull request's body during pr_edit even when body
+     * is empty (clearing it); when false, the body is only updated if body is
+     * non-empty, so a title-only edit keeps the description (revision 82).
+     * </pre>
+     *
+     * <code>bool update_body = 23 [json_name = "updateBody"];</code>
+     * @return The updateBody.
+     */
+    @java.lang.Override
+    public boolean getUpdateBody() {
+      return instance.getUpdateBody();
+    }
+    /**
+     * <pre>
+     * update_body replaces a pull request's body during pr_edit even when body
+     * is empty (clearing it); when false, the body is only updated if body is
+     * non-empty, so a title-only edit keeps the description (revision 82).
+     * </pre>
+     *
+     * <code>bool update_body = 23 [json_name = "updateBody"];</code>
+     * @param value The updateBody to set.
+     * @return This builder for chaining.
+     */
+    public Builder setUpdateBody(boolean value) {
+      copyOnWrite();
+      instance.setUpdateBody(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * update_body replaces a pull request's body during pr_edit even when body
+     * is empty (clearing it); when false, the body is only updated if body is
+     * non-empty, so a title-only edit keeps the description (revision 82).
+     * </pre>
+     *
+     * <code>bool update_body = 23 [json_name = "updateBody"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearUpdateBody() {
+      copyOnWrite();
+      instance.clearUpdateBody();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeRun)
   }
   @java.lang.Override
@@ -3198,12 +3288,13 @@ public  final class ForgeRun extends
             "labels_",
             "assignees_",
             "updateLabels_",
+            "updateBody_",
           };
           java.lang.String info =
-              "\u0000\u0016\u0000\u0000\u0001\u0016\u0016\u0000\u0005\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0017\u0000\u0000\u0001\u0017\u0017\u0000\u0005\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0002\u0005\u0208\u0006\u0208\u0007\u0208\b\u0007\t\u0208\n\u0208" +
               "\u000b\u0007\f\u021a\r\u0208\u000e%\u000f\u021a\u0010\u0002\u0011\u0208\u0012\u0007" +
-              "\u0013\u0007\u0014\u021a\u0015\u021a\u0016\u0007";
+              "\u0013\u0007\u0014\u021a\u0015\u021a\u0016\u0007\u0017\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

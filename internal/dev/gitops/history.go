@@ -178,6 +178,9 @@ func checkShowRef(ref string) error {
 	return nil
 }
 
+// IsStashRef reports whether ref is exactly a stash's name, stash@{N}.
+func IsStashRef(ref string) bool { return stashRefPattern.MatchString(ref) }
+
 // inWorkTree refuses a path that leaves the work tree, as a GitFile path
 // never does; "" is no path, and passes.
 func inWorkTree(p string) error {
@@ -472,6 +475,10 @@ func CommitDiff(ctx context.Context, root, hash, p, from string) (*protocol.Diff
 	// A root commit has no parent, whose blob then reads as none.
 	old, oldOK := blobContent(ctx, root, hash+"^", cmp.Or(from, p))
 	cur, curOK := blobContent(ctx, root, hash, p)
+	// A stash's untracked files are in neither it nor its first parent but
+	// in its rootless third parent. Asked only when both sides miss the
+	// file, which no ordinary commit's listed file does; by the stash's hash
+	// too, as Show answers with it.
 	if !oldOK && !curOK && isStashUntrackedParent(ctx, root, hash) {
 		cur, _ = blobContent(ctx, root, hash+"^3", p)
 	}
@@ -640,43 +647,12 @@ func isProtectedDefaultBranch(root, remote, branch string) bool {
 
 // push pushes the branch to its upstream, setting one on the remote first
 // when the branch has none and the repository has one remote to push to.
-// When force is true, it uses --force-with-lease (never bare --force) and
-// refuses to force-push the repository's default branch.
+// With force it rewrites the branch on its remote instead (forcePush).
 func push(ctx context.Context, root string, force bool) (string, error) {
-	upBytes, upErr := gitOut(ctx, root, nil, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
-	upstream := ""
-	if upErr == nil {
-		upstream = strings.TrimSpace(string(upBytes))
-	}
 	if force {
-		curBytes, err := gitOut(ctx, root, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
-		if err != nil || strings.TrimSpace(string(curBytes)) == "" {
-			return "", errors.New("cannot force-push from a detached HEAD")
-		}
-		curBranch := strings.TrimSpace(string(curBytes))
-		remote := "origin"
-		if r, upBranch, ok := strings.Cut(upstream, "/"); ok && r != "" {
-			remote = r
-			if isProtectedDefaultBranch(root, remote, upBranch) {
-				return "", fmt.Errorf("refusing to force-push default branch %q", upBranch)
-			}
-		}
-		if isProtectedDefaultBranch(root, remote, curBranch) {
-			return "", fmt.Errorf("refusing to force-push default branch %q", curBranch)
-		}
-		if upErr == nil {
-			return run(ctx, root, nil, "push", "--force-with-lease")
-		}
-		resolvedRemote, err := resolvePushRemote(ctx, root)
-		if err != nil {
-			return "", err
-		}
-		if isProtectedDefaultBranch(root, resolvedRemote, curBranch) {
-			return "", fmt.Errorf("refusing to force-push default branch %q", curBranch)
-		}
-		return run(ctx, root, nil, "push", "--force-with-lease", "--set-upstream", resolvedRemote, "HEAD")
+		return forcePush(ctx, root)
 	}
-	if upErr == nil {
+	if _, err := gitOut(ctx, root, nil, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err == nil {
 		return run(ctx, root, nil, "push")
 	}
 	remote, err := resolvePushRemote(ctx, root)
@@ -684,6 +660,73 @@ func push(ctx context.Context, root string, force bool) (string, error) {
 		return "", err
 	}
 	return run(ctx, root, nil, "push", "--set-upstream", remote, "HEAD")
+}
+
+// forcePush rewrites the branch checked out at root on the remote it pushes
+// to, as git would resolve that destination, with an explicit refspec and
+// an explicit lease on what the remote-tracking ref says the remote has: no
+// other ref is pushed, whatever push.default says, and a remote that moved
+// since the last fetch refuses it. A detached HEAD, a destination that is
+// not a branch of a configured remote, and the repository's default branch
+// (main, master, or the remote's HEAD) are refused.
+func forcePush(ctx context.Context, root string) (string, error) {
+	curOut, err := gitOut(ctx, root, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
+	cur := strings.TrimSpace(string(curOut))
+	if err != nil || cur == "" {
+		return "", errors.New("cannot force-push from a detached HEAD")
+	}
+	remote, dst, err := pushDestination(ctx, root, cur)
+	if err != nil {
+		return "", err
+	}
+	for _, b := range []string{dst, cur} {
+		if isProtectedDefaultBranch(root, remote, b) {
+			return "", fmt.Errorf("refusing to force-push default branch %q", b)
+		}
+	}
+	lease := ""
+	if sha, err := gitOut(ctx, root, nil, "rev-parse", "--verify", "--quiet", "refs/remotes/"+remote+"/"+dst+"^{commit}"); err == nil {
+		lease = strings.TrimSpace(string(sha))
+	}
+	args := []string{"push", "--force-with-lease=refs/heads/" + dst + ":" + lease}
+	if gitConfig(ctx, root, "branch."+cur+".merge") == "" {
+		args = append(args, "--set-upstream")
+	}
+	return run(ctx, root, nil, append(args, remote, "HEAD:refs/heads/"+dst)...)
+}
+
+// pushDestination is the remote and the branch on it that a push of branch
+// cur goes to, as git resolves them (branch.<cur>.pushRemote,
+// remote.pushDefault, branch.<cur>.remote, push.default), else the one remote
+// of the repository and a branch of cur's name. The remote must be one the
+// repository configures, not "." or a URL.
+func pushDestination(ctx context.Context, root, cur string) (remote, branch string, err error) {
+	out, _ := gitOut(ctx, root, nil, "for-each-ref", "--format=%(push:remotename)%00%(push:remoteref)", "refs/heads/"+cur)
+	remote, ref, _ := strings.Cut(strings.TrimSpace(string(out)), "\x00")
+	if remote == "" {
+		if remote, err = resolvePushRemote(ctx, root); err != nil {
+			return "", "", err
+		}
+	}
+	names, err := gitOut(ctx, root, nil, "remote")
+	if err != nil {
+		return "", "", err
+	}
+	if !slices.Contains(strings.Fields(string(names)), remote) {
+		return "", "", fmt.Errorf("%q pushes to %q, not a configured remote: force-push it from a terminal", cur, remote)
+	}
+	branch = cur
+	if ref != "" {
+		b, ok := strings.CutPrefix(ref, "refs/heads/")
+		if !ok || b == "" {
+			return "", "", fmt.Errorf("%q pushes to %q, not a branch", cur, ref)
+		}
+		branch = b
+	}
+	if _, err := gitOut(ctx, root, nil, "check-ref-format", "--branch", branch); err != nil || strings.HasPrefix(branch, "-") {
+		return "", "", fmt.Errorf("%q is not a branch name", branch)
+	}
+	return remote, branch, nil
 }
 
 func resolvePushRemote(ctx context.Context, root string) (string, error) {

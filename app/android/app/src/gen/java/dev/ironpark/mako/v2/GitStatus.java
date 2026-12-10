@@ -204,6 +204,50 @@ public  final class GitStatus extends
 
   }
 
+  public static final int WORKTREES_FIELD_NUMBER = 4;
+  private boolean worktrees_;
+  /**
+   * <pre>
+   * worktrees asks for the repository's registered worktrees in
+   * GitChanges.worktrees, each with its dirty state: a cost a caller opts
+   * into (revision 82).
+   * </pre>
+   *
+   * <code>bool worktrees = 4 [json_name = "worktrees"];</code>
+   * @return The worktrees.
+   */
+  @java.lang.Override
+  public boolean getWorktrees() {
+    return worktrees_;
+  }
+  /**
+   * <pre>
+   * worktrees asks for the repository's registered worktrees in
+   * GitChanges.worktrees, each with its dirty state: a cost a caller opts
+   * into (revision 82).
+   * </pre>
+   *
+   * <code>bool worktrees = 4 [json_name = "worktrees"];</code>
+   * @param value The worktrees to set.
+   */
+  private void setWorktrees(boolean value) {
+    
+    worktrees_ = value;
+  }
+  /**
+   * <pre>
+   * worktrees asks for the repository's registered worktrees in
+   * GitChanges.worktrees, each with its dirty state: a cost a caller opts
+   * into (revision 82).
+   * </pre>
+   *
+   * <code>bool worktrees = 4 [json_name = "worktrees"];</code>
+   */
+  private void clearWorktrees() {
+
+    worktrees_ = false;
+  }
+
   public static dev.ironpark.mako.v2.GitStatus parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -492,6 +536,52 @@ public  final class GitStatus extends
       return this;
     }
 
+    /**
+     * <pre>
+     * worktrees asks for the repository's registered worktrees in
+     * GitChanges.worktrees, each with its dirty state: a cost a caller opts
+     * into (revision 82).
+     * </pre>
+     *
+     * <code>bool worktrees = 4 [json_name = "worktrees"];</code>
+     * @return The worktrees.
+     */
+    @java.lang.Override
+    public boolean getWorktrees() {
+      return instance.getWorktrees();
+    }
+    /**
+     * <pre>
+     * worktrees asks for the repository's registered worktrees in
+     * GitChanges.worktrees, each with its dirty state: a cost a caller opts
+     * into (revision 82).
+     * </pre>
+     *
+     * <code>bool worktrees = 4 [json_name = "worktrees"];</code>
+     * @param value The worktrees to set.
+     * @return This builder for chaining.
+     */
+    public Builder setWorktrees(boolean value) {
+      copyOnWrite();
+      instance.setWorktrees(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * worktrees asks for the repository's registered worktrees in
+     * GitChanges.worktrees, each with its dirty state: a cost a caller opts
+     * into (revision 82).
+     * </pre>
+     *
+     * <code>bool worktrees = 4 [json_name = "worktrees"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearWorktrees() {
+      copyOnWrite();
+      instance.clearWorktrees();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GitStatus)
   }
   @java.lang.Override
@@ -511,10 +601,11 @@ public  final class GitStatus extends
             "nodeId_",
             "path_",
             "base_",
+            "worktrees_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208";
+              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

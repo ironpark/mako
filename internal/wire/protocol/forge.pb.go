@@ -1110,7 +1110,11 @@ type ForgeRun struct {
 	// update_labels replaces a pull request's labels during pr_edit even when
 	// labels is empty (clearing them); when false, labels are only updated if
 	// labels is non-empty (revision 82).
-	UpdateLabels  bool `protobuf:"varint,22,opt,name=update_labels,json=updateLabels,proto3" json:"update_labels,omitempty"`
+	UpdateLabels bool `protobuf:"varint,22,opt,name=update_labels,json=updateLabels,proto3" json:"update_labels,omitempty"`
+	// update_body replaces a pull request's body during pr_edit even when body
+	// is empty (clearing it); when false, the body is only updated if body is
+	// non-empty, so a title-only edit keeps the description (revision 82).
+	UpdateBody    bool `protobuf:"varint,23,opt,name=update_body,json=updateBody,proto3" json:"update_body,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1299,6 +1303,13 @@ func (x *ForgeRun) GetUpdateLabels() bool {
 	return false
 }
 
+func (x *ForgeRun) GetUpdateBody() bool {
+	if x != nil {
+		return x.UpdateBody
+	}
+	return false
+}
+
 var File_mako_v2_forge_proto protoreflect.FileDescriptor
 
 const file_mako_v2_forge_proto_rawDesc = "" +
@@ -1409,7 +1420,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"conclusion\x18\x03 \x01(\tR\n" +
 	"conclusion\x124\n" +
 	"\astarted\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x128\n" +
-	"\tcompleted\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcompleted\"\x9b\x04\n" +
+	"\tcompleted\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcompleted\"\xbc\x04\n" +
 	"\bForgeRun\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x0e\n" +
@@ -1435,7 +1446,9 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x0egenerate_notes\x18\x13 \x01(\bR\rgenerateNotes\x12\x16\n" +
 	"\x06labels\x18\x14 \x03(\tR\x06labels\x12\x1c\n" +
 	"\tassignees\x18\x15 \x03(\tR\tassignees\x12#\n" +
-	"\rupdate_labels\x18\x16 \x01(\bR\fupdateLabelsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\rupdate_labels\x18\x16 \x01(\bR\fupdateLabels\x12\x1f\n" +
+	"\vupdate_body\x18\x17 \x01(\bR\n" +
+	"updateBodyB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_forge_proto_rawDescOnce sync.Once

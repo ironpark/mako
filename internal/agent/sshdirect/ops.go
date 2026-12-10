@@ -3,6 +3,7 @@ package sshdirect
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -499,6 +500,52 @@ func GitStatus(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 // GitStatusIn is GitStatus optionally restricting branch-base comparisons to a
 // literal repo-relative subfolder prefix.
 func GitStatusIn(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitStatus, pathPrefix string) (*protocol.GitChanges, error) {
+	ch, err := gitStatusIn(ctx, h, controlPath, remoteHome, req, pathPrefix)
+	if err != nil || ch.GetNotRepo() || !req.GetWorktrees() {
+		return ch, err
+	}
+	if ch.Worktrees, err = gitWorktrees(ctx, h, controlPath, cmp.Or(ch.GetRoot(), sshremote.ExpandRemotePath(req.GetPath(), remoteHome))); err != nil {
+		return nil, err
+	}
+	return ch, nil
+}
+
+// gitWorktrees lists the worktrees of the repository at root on the remote
+// host, as gitops.ListWorktrees does on this one: read with -z, so that a
+// path holding a newline is not read as another worktree, then each live one
+// asked for its changes.
+func gitWorktrees(ctx context.Context, h config.SSHHost, controlPath, root string) ([]*protocol.GitWorktreeListEntry, error) {
+	script := fmt.Sprintf(`%s; _r=%s; %s
+git -C "$_r" --no-optional-locks worktree list --porcelain -z`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`))
+	out, err := sshremote.RunSSH(ctx, h, controlPath, script)
+	if err != nil {
+		return nil, err
+	}
+	list := gitops.ParseWorktreeList(out, gitops.MaxWorktreeList)
+	var b strings.Builder
+	for i, e := range list {
+		if e.GetBare() || e.GetPrunable() || !strings.HasPrefix(e.GetPath(), "/") {
+			continue
+		}
+		fmt.Fprintf(&b, "[ -n \"$(git -C %s --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null | head -c 1)\" ] && echo %d\n",
+			sshremote.ShellQuote(e.GetPath()), i)
+	}
+	if b.Len() == 0 {
+		return list, nil
+	}
+	out, err = sshremote.RunSSH(ctx, h, controlPath, sshremote.RemotePathPrelude+"\n"+b.String()+"true")
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if i, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && i >= 0 && i < len(list) {
+			list[i].Dirty = true
+		}
+	}
+	return list, nil
+}
+
+func gitStatusIn(ctx context.Context, h config.SSHHost, controlPath, remoteHome string, req *protocol.GitStatus, pathPrefix string) (*protocol.GitChanges, error) {
 	if base := strings.TrimSpace(req.GetBase()); base != "" {
 		return gitBaseStatusIn(ctx, h, controlPath, remoteHome, req.GetPath(), base, pathPrefix)
 	}
@@ -1689,6 +1736,13 @@ git -C "$_top" --no-optional-locks show -s --format='%%H%%x1f%%P%%x1f%%an%%x1f%%
 printf '\n===FILES===\n'
 _p="$(git -C "$_top" --no-optional-locks rev-parse --verify -q "$_h^" 2>/dev/null || echo 4b825dc642cb6eb9a060e54bf8d69288fbee4904)"
 git -C "$_top" --no-optional-locks diff-tree --no-commit-id --name-status -r -M --root "$_p" "$_h" --`, sshremote.RemotePathPrelude, sshremote.ShellQuote(root), sshremote.ShellExpandRemotePath("_r", `"$HOME"`), sshremote.ShellQuote(req.GetHash()))
+	if gitops.IsStashRef(req.GetHash()) {
+		// A stash keeps its untracked files in its rootless third parent.
+		script += `
+if git -C "$_top" --no-optional-locks rev-parse --verify -q "$_h^3" >/dev/null 2>&1; then
+git -C "$_top" --no-optional-locks diff-tree --no-commit-id --name-status -r --root 4b825dc642cb6eb9a060e54bf8d69288fbee4904 "$_h^3" --
+fi`
+	}
 
 	out, err := sshremote.RunSSH(ctx, h, controlPath, script)
 	if err != nil {
@@ -1720,6 +1774,9 @@ git -C "$_top" --no-optional-locks diff-tree --no-commit-id --name-status -r -M 
 		f := strings.Split(line, "\t")
 		if len(f) < 2 {
 			continue
+		}
+		if slices.ContainsFunc(info.Files, func(g *protocol.GitFile) bool { return g.GetPath() == f[len(f)-1] }) {
+			continue // a stash's untracked file listed again
 		}
 		gf := &protocol.GitFile{Path: f[1], Status: protocol.GitModified}
 		switch {
@@ -1793,6 +1850,9 @@ func gitRunCommand(root string, req *protocol.GitRun) (string, error) {
 		b.WriteString(gitCmd(cargs...))
 		return b.String(), nil
 	case protocol.GitOpPush:
+		if req.GetForce() {
+			return "", errors.New("force push is not supported in direct SSH mode (install makod on the remote host)")
+		}
 		return prefix + gitCmd("push"), nil
 	case protocol.GitOpPull:
 		args := []string{"pull"}
@@ -1822,11 +1882,35 @@ func gitRunCommand(root string, req *protocol.GitRun) (string, error) {
 		}
 		return prefix + gitCmd(args...), nil
 	case protocol.GitOpStash:
-		args := []string{"stash", "push", "-u"}
-		if req.GetMessage() != "" {
-			args = append(args, "-m", req.GetMessage())
+		paths := req.GetPaths()
+		if len(paths) == 0 {
+			args := []string{"stash", "push", "-u"}
+			if req.GetMessage() != "" {
+				args = append(args, "-m", req.GetMessage())
+			}
+			return prefix + gitCmd(args...), nil
 		}
-		return prefix + gitCmd(args...), nil
+		// The paths are the root's; git stash push reads its pathspecs from
+		// the top of the work tree, so each is made the top's.
+		args := []string{"--literal-pathspecs", "stash", "push", "--include-untracked"}
+		if msg := strings.TrimSpace(req.GetMessage()); msg != "" {
+			args = append(args, "-m", msg)
+		}
+		var b strings.Builder
+		b.WriteString(prefix + "set -e; ")
+		b.WriteString("_top=\"$(" + gitCmd("rev-parse", "--show-toplevel") + ")\"; ")
+		b.WriteString("_pfx=\"$(" + gitCmd("rev-parse", "--show-prefix") + ")\"; ")
+		b.WriteString(`git -C "$_top" ` + sshremote.ShellJoin(append(args, "--")))
+		for _, p := range paths {
+			if err := validateRemoteRelPath(p, false); err != nil {
+				return "", err
+			}
+			if slices.ContainsFunc(strings.Split(path.Clean(p), "/"), func(seg string) bool { return strings.EqualFold(seg, ".git") }) {
+				return "", fmt.Errorf("%q is not a file in the work tree", p)
+			}
+			b.WriteString(` "$_pfx"` + sshremote.ShellQuote(path.Clean(p)))
+		}
+		return b.String(), nil
 	case protocol.GitOpStashApply:
 		return prefix + gitCmd("stash", "apply", fmt.Sprintf("stash@{%d}", req.GetStash())), nil
 	case protocol.GitOpStashPop:

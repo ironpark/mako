@@ -842,3 +842,25 @@ func TestDaemonGitHostSubfolderScopingForWorktreesStashResolveAndReset(t *testin
 		t.Fatalf("sub/file.txt after theirs = %q, want branch-sub\\n", b)
 	}
 }
+
+// What an older peer would take for something else is held back for a peer
+// of RevisionGitForgeHostOps; what it already does is forwarded as before.
+func TestNeedsGitForgeHostOps(t *testing.T) {
+	for _, tc := range []struct {
+		r    *protocol.GitRun
+		want bool
+	}{
+		{&protocol.GitRun{Op: protocol.GitOpReset}, true},
+		{&protocol.GitRun{Op: protocol.GitOpResolveConflict}, true},
+		{&protocol.GitRun{Op: protocol.GitOpStash, Paths: []string{"a"}}, true},
+		{&protocol.GitRun{Op: protocol.GitOpPush, Force: true}, true},
+		{&protocol.GitRun{Op: protocol.GitOpStash}, false},
+		{&protocol.GitRun{Op: protocol.GitOpPush}, false},
+		{&protocol.GitRun{Op: protocol.GitOpDeleteBranch, Force: true}, false},
+		{&protocol.GitRun{Op: protocol.GitOpCommit, Paths: []string{"a"}}, false},
+	} {
+		if got := needsGitForgeHostOps(tc.r); got != tc.want {
+			t.Errorf("needsGitForgeHostOps(%v) = %v, want %v", tc.r, got, tc.want)
+		}
+	}
+}

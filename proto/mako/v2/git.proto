@@ -12,6 +12,10 @@ message GitStatus {
   string node_id = 1;
   string path = 2; // anywhere inside the work tree
   string base = 3; // the changes since leaving this branch
+  // worktrees asks for the repository's registered worktrees in
+  // GitChanges.worktrees, each with its dirty state: a cost a caller opts
+  // into (revision 82).
+  bool worktrees = 4;
 }
 
 // GitChanges answers GitStatus.

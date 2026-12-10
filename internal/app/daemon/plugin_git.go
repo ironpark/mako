@@ -351,19 +351,26 @@ func (d *Daemon) peerSupportsRevision(nodeID string, minRev int64) bool {
 }
 
 func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base string) (*protocol.GitChanges, error) {
+	return g.status(ctx, t, base, true)
+}
+
+// status reads the changes of the work tree at t, with its repository's
+// worktrees when worktrees asks for them. A plugin limited to a subfolder of
+// the repository sees only the worktrees inside that subfolder.
+func (g daemonGitHost) status(ctx context.Context, t plugin.GitTarget, base string, worktrees bool) (*protocol.GitChanges, error) {
 	d := g.d
 	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
 		return nil, err
 	}
-	req := &protocol.GitStatus{Path: t.Path, Base: base}
+	req := &protocol.GitStatus{Path: t.Path, Base: base, Worktrees: worktrees}
 	var pathPrefix string
-	var restricted bool
+	var restricted, scoped bool
 	if base != "" {
 		eff, pref, restr, err := g.scopedReadPrefix(ctx, t)
 		if err != nil {
 			return nil, err
 		}
-		req.Path, pathPrefix, restricted = eff, pref, restr
+		req.Path, pathPrefix, restricted, scoped = eff, pref, restr, true
 	}
 	var (
 		ch  *protocol.GitChanges
@@ -387,22 +394,19 @@ func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base stri
 			ch, err = forward[*protocol.GitChanges](ctx, d, protocol.TypeGitStatus, req)
 		}
 	}
-	if err != nil || ch == nil {
+	if err != nil || ch == nil || len(ch.GetWorktrees()) == 0 {
 		return ch, err
 	}
-	if len(ch.Worktrees) > 0 {
-		isRestricted := restricted
-		if !isRestricted && base == "" {
-			if d.isLocalGitNode(t.Node) || d.isDirectSSH(t.Node) {
-				_, _, r, rerr := g.scopedReadPrefix(ctx, t)
-				isRestricted = rerr != nil || r
-			} else if ch.GetRoot() != "" && !sameRemotePath(ch.GetRoot(), t.Path) && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: ch.GetRoot()}) {
-				isRestricted = true
-			}
+	if !scoped {
+		if d.isLocalGitNode(t.Node) || d.isDirectSSH(t.Node) {
+			_, _, r, rerr := g.scopedReadPrefix(ctx, t)
+			restricted = rerr != nil || r
+		} else {
+			restricted = ch.GetRoot() != "" && !sameRemotePath(ch.GetRoot(), t.Path) && !g.Allowed(plugin.GitTarget{Node: t.Node, Path: ch.GetRoot()})
 		}
-		if isRestricted {
-			ch.Worktrees = filterWorktreesWithin(ch.Worktrees, t.Path, d.isLocalGitNode(t.Node))
-		}
+	}
+	if restricted {
+		ch.Worktrees = filterWorktreesWithin(ch.GetWorktrees(), t.Path, d.isLocalGitNode(t.Node))
 	}
 	return ch, nil
 }
@@ -600,8 +604,28 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 		})
 		return res.GetOutput(), err
 	}
+	// A peer of an older revision would take these for something else: a
+	// stash of some paths for one of every change, a force push for a plain
+	// one. It is told no instead.
+	if needsGitForgeHostOps(req) && !d.peerSupportsRevision(t.Node, protocol.RevisionGitForgeHostOps) {
+		return "", fmt.Errorf("the mako on this node is older and cannot do %s: update it there", req.GetOp())
+	}
 	res, err := forward[*protocol.GitResult](ctx, d, protocol.TypeGitRun, req)
 	return res.GetOutput(), err
+}
+
+// needsGitForgeHostOps reports whether r asks for what a node of
+// RevisionGitForgeHostOps first understands.
+func needsGitForgeHostOps(r *protocol.GitRun) bool {
+	switch r.GetOp() {
+	case protocol.GitOpReset, protocol.GitOpResolveConflict:
+		return true
+	case protocol.GitOpStash:
+		return len(r.GetPaths()) > 0
+	case protocol.GitOpPush:
+		return r.GetForce()
+	}
+	return false
 }
 
 func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req plugin.GitDraftRequest) (*plugin.GitDraftResult, error) {
@@ -744,7 +768,7 @@ func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req pl
 				return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
 			}
 		}
-		st, serr := g.Status(ctx, t, "")
+		st, serr := g.status(ctx, t, "", false)
 		if serr != nil {
 			return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: serr.Error()}, nil
 		}

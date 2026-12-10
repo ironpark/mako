@@ -151,14 +151,14 @@ func (g *github) setPRDraft(ctx context.Context, n int64, draft bool) error {
 
 // editPR updates pull request n's title, body, and/or labels.
 func (g *github) editPR(ctx context.Context, n int64, r *protocol.ForgeRun) error {
-	title := strings.TrimSpace(r.GetTitle())
-	bodyText := r.GetBody()
-	if title != "" || bodyText != "" {
-		payload := map[string]string{}
-		if title != "" {
-			payload["title"] = title
-		}
-		payload["body"] = bodyText
+	payload := map[string]string{}
+	if title := strings.TrimSpace(r.GetTitle()); title != "" {
+		payload["title"] = title
+	}
+	if editsBody(r) {
+		payload["body"] = r.GetBody()
+	}
+	if len(payload) > 0 {
 		if err := g.rest(ctx, http.MethodPatch, g.path(fmt.Sprintf("/pulls/%d", n)), payload, nil); err != nil {
 			return err
 		}

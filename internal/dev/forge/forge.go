@@ -185,11 +185,11 @@ func Run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		if strings.TrimSpace(r.GetTitle()) == "" {
 			return "", errors.New("an issue needs a title")
 		}
-		if len(r.GetLabels()) > maxForgeLabels {
-			return "", fmt.Errorf("too many labels (max %d)", maxForgeLabels)
+		if len(r.GetLabels()) > MaxLabels {
+			return "", fmt.Errorf("too many labels (max %d)", MaxLabels)
 		}
-		if len(r.GetAssignees()) > maxForgeAssignees {
-			return "", fmt.Errorf("too many assignees (max %d)", maxForgeAssignees)
+		if len(r.GetAssignees()) > MaxAssignees {
+			return "", fmt.Errorf("too many assignees (max %d)", MaxAssignees)
 		}
 		return b.run(ctx, r)
 	}
@@ -238,22 +238,29 @@ func Run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 			return "", fmt.Errorf("%q is not a head commit to merge", h)
 		}
 	case protocol.ForgeOpPREdit:
-		if strings.TrimSpace(r.GetTitle()) == "" && r.GetBody() == "" && len(r.GetLabels()) == 0 && !r.GetUpdateLabels() {
+		if strings.TrimSpace(r.GetTitle()) == "" && r.GetBody() == "" && !r.GetUpdateBody() && len(r.GetLabels()) == 0 && !r.GetUpdateLabels() {
 			return "", errors.New("pr_edit needs a title, body, or labels")
 		}
-		if len(r.GetLabels()) > maxForgeLabels {
-			return "", fmt.Errorf("too many labels (max %d)", maxForgeLabels)
+		if len(r.GetLabels()) > MaxLabels {
+			return "", fmt.Errorf("too many labels (max %d)", MaxLabels)
 		}
 	}
 	return b.run(ctx, r)
 }
 
 // maxViewedPaths bounds the files one file_viewed marks.
+const maxViewedPaths = 300
+
+// MaxLabels and MaxAssignees bound the labels and assignees one issue_create
+// or pr_edit names.
 const (
-	maxViewedPaths    = 300
-	maxForgeLabels    = 50
-	maxForgeAssignees = 20
+	MaxLabels    = 50
+	MaxAssignees = 20
 )
+
+// editsBody reports whether a pr_edit replaces the pull request's body: when
+// it names one, or asks for it cleared.
+func editsBody(r *protocol.ForgeRun) bool { return r.GetUpdateBody() || r.GetBody() != "" }
 
 var hexColorPattern = regexp.MustCompile(`^[0-9a-f]{6}$`)
 

@@ -452,4 +452,16 @@ public interface ForgeRunOrBuilder extends
    * @return The updateLabels.
    */
   boolean getUpdateLabels();
+
+  /**
+   * <pre>
+   * update_body replaces a pull request's body during pr_edit even when body
+   * is empty (clearing it); when false, the body is only updated if body is
+   * non-empty, so a title-only edit keeps the description (revision 82).
+   * </pre>
+   *
+   * <code>bool update_body = 23 [json_name = "updateBody"];</code>
+   * @return The updateBody.
+   */
+  boolean getUpdateBody();
 }

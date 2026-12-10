@@ -1,13 +1,15 @@
 package gitops
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -254,8 +256,11 @@ func TestForcePushWithLeaseAndDefaultBranchProtection(t *testing.T) {
 	for _, args := range observed {
 		if len(args) > 0 && args[0] == "push" {
 			sawPush = true
-			if !slices.Contains(args, "--force-with-lease") {
-				t.Fatalf("push args missing --force-with-lease: %v", args)
+			if !slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--force-with-lease=refs/heads/feat/force-test:") }) {
+				t.Fatalf("push args missing an explicit lease on the branch: %v", args)
+			}
+			if args[len(args)-1] != "HEAD:refs/heads/feat/force-test" {
+				t.Fatalf("push args missing the explicit refspec: %v", args)
 			}
 			if slices.Contains(args, "--force") || slices.Contains(args, "-f") {
 				t.Fatalf("push args used bare force flag: %v", args)
@@ -269,7 +274,33 @@ func TestForcePushWithLeaseAndDefaultBranchProtection(t *testing.T) {
 		t.Fatalf("no git push command observed: %v", observed)
 	}
 
-	// 5. Lease safety: a concurrent commit pushed by another clone makes --force-with-lease fail.
+	// 5. Only the branch is pushed, whatever push.default says: under
+	// matching a bare push would also rewind the remote's main to the
+	// local main, left behind it.
+	git("switch", "-q", "main")
+	write(t, root, "m.txt", "main moves on\n")
+	git("add", "m.txt")
+	git("commit", "-qm", "main moves on")
+	git("push", "-q", "origin", "main")
+	remoteMain := strings.TrimSpace(git("rev-parse", "HEAD"))
+	git("reset", "-q", "--hard", "HEAD~1")
+	git("fetch", "-q", "origin")
+	git("switch", "-q", "feat/force-test")
+	git("config", "push.default", "matching")
+	write(t, root, "a.txt", "feat-amended-again\n")
+	git("commit", "-qa", "--amend", "-m", "feat 1 amended again")
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpPush, Force: true}); err != nil {
+		t.Fatalf("force push under push.default=matching: %v", err)
+	}
+	if got, err := exec.Command("git", "--git-dir", remote, "rev-parse", "refs/heads/main").Output(); err != nil || strings.TrimSpace(string(got)) != remoteMain {
+		t.Fatalf("remote main = %q, %v; want it left at %s", got, err, remoteMain)
+	}
+	if got, _ := exec.Command("git", "--git-dir", remote, "rev-parse", "refs/heads/feat/force-test").Output(); strings.TrimSpace(string(got)) != strings.TrimSpace(git("rev-parse", "HEAD")) {
+		t.Fatalf("remote feat/force-test = %q, want the local branch", got)
+	}
+	git("config", "--unset", "push.default")
+
+	// 6. Lease safety: a concurrent commit pushed by another clone makes --force-with-lease fail.
 	other := filepath.Join(t.TempDir(), "other")
 	if out, err := exec.Command("git", "clone", "-q", "-b", "feat/force-test", remote, other).CombinedOutput(); err != nil {
 		t.Fatalf("clone other: %v %s", err, out)
@@ -405,7 +436,7 @@ func TestStashWithPathsAndShowCommitStashRef(t *testing.T) {
 	}
 }
 
-func TestListWorktreesAndStatus(t *testing.T) {
+func TestListWorktrees(t *testing.T) {
 	root, git := cliRepo(t)
 	ctx := t.Context()
 
@@ -419,7 +450,7 @@ func TestListWorktreesAndStatus(t *testing.T) {
 
 	wtLocked := filepath.Join(t.TempDir(), "wt-locked")
 	git("worktree", "add", "-q", "-b", "feat/locked", wtLocked, "main")
-	git("worktree", "lock", "--reason", "keep", wtLocked)
+	git("worktree", "lock", "--reason", "keep\nworktree /etc", wtLocked)
 
 	wtPrunable := filepath.Join(t.TempDir(), "wt-prunable")
 	git("worktree", "add", "-q", "-b", "feat/prunable", wtPrunable, "main")
@@ -427,12 +458,33 @@ func TestListWorktreesAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	list, err := ListWorktrees(ctx, root)
+	// A path holding a newline and what looks like another record is one
+	// worktree, not two, and git status never runs outside the repository.
+	wtTricky := filepath.Join(t.TempDir(), "a b\nworktree /etc")
+	git("worktree", "add", "-q", "-b", "feat/tricky", wtTricky, "main")
+
+	var (
+		mu  sync.Mutex
+		ran []string
+	)
+	obs := WithGitCommandObserver(ctx, func(dir string, args []string) {
+		if slices.Contains(args, "status") {
+			mu.Lock()
+			ran = append(ran, dir)
+			mu.Unlock()
+		}
+	})
+	list, err := ListWorktrees(obs, root)
 	if err != nil {
 		t.Fatalf("ListWorktrees: %v", err)
 	}
-	if len(list) != 4 {
-		t.Fatalf("len(ListWorktrees) = %d, want 4: %+v", len(list), list)
+	if len(list) != 5 {
+		t.Fatalf("len(ListWorktrees) = %d, want 5: %+v", len(list), list)
+	}
+	for _, dir := range ran {
+		if dir == "/etc" {
+			t.Fatal("git status ran in /etc, a path injected through a worktree's name")
+		}
 	}
 	if !list[0].GetMain() || list[0].GetBranch() != "main" || list[0].GetDirty() || list[0].GetBare() {
 		t.Fatalf("main worktree = %+v", list[0])
@@ -450,56 +502,87 @@ func TestListWorktreesAndStatus(t *testing.T) {
 	if e := byBranch["feat/prunable"]; e == nil || !e.GetPrunable() || e.GetDirty() || e.GetMain() {
 		t.Fatalf("prunable worktree = %+v", e)
 	}
-
-	// Status also includes Worktrees.
-	st, err := Status(ctx, root)
-	if err != nil {
-		t.Fatalf("Status: %v", err)
-	}
-	if len(st.GetWorktrees()) != 4 {
-		t.Fatalf("Status().Worktrees len = %d, want 4", len(st.GetWorktrees()))
+	if e := byBranch["feat/tricky"]; e == nil || !strings.HasSuffix(e.GetPath(), "/a b\nworktree /etc") {
+		t.Fatalf("worktree with a newline in its path = %+v", e)
 	}
 
-	// Parser unit test: bare, detached, spaces in path, CRLF, and 64-entry cap.
-	var sb strings.Builder
-	sb.WriteString("worktree /tmp/repo bare\r\nHEAD 1111111111111111111111111111111111111111\r\nbare\r\n\r\n")
-	sb.WriteString("worktree /tmp/wt detached\r\nHEAD 2222222222222222222222222222222222222222\r\ndetached\r\nlocked reason text\r\n\r\n")
-	for i := range 70 {
-		sb.WriteString("worktree /tmp/wt-")
-		sb.WriteString(string(rune('a' + i%26)))
-		sb.WriteString("\nHEAD 3333333333333333333333333333333333333333\nbranch refs/heads/b\n\n")
+	// Removing that worktree, and restacking past it, read the same list.
+	if err := checkRegistered(ctx, root, wtTricky); err != nil {
+		t.Fatalf("checkRegistered(tricky): %v", err)
 	}
-	parsed := parseWorktreeListPorcelain(sb.String(), maxWorktreeList)
-	if len(parsed) != maxWorktreeList {
-		t.Fatalf("parsed len = %d, want %d", len(parsed), maxWorktreeList)
+	if err := checkRegistered(ctx, root, "/etc"); err == nil {
+		t.Fatal("checkRegistered took /etc, injected through a worktree's name, for a worktree")
 	}
-	if !parsed[0].GetMain() || !parsed[0].GetBare() || parsed[0].GetPath() != "/tmp/repo bare" {
-		t.Fatalf("parsed[0] = %+v", parsed[0])
-	}
-	if parsed[1].GetMain() || parsed[1].GetBranch() != "" || !parsed[1].GetLocked() || parsed[1].GetPath() != "/tmp/wt detached" {
-		t.Fatalf("parsed[1] = %+v", parsed[1])
+	if err := checkStackFree(ctx, root, []string{"feat/tricky"}); err == nil || !strings.Contains(err.Error(), "checked out") {
+		t.Fatalf("checkStackFree(feat/tricky) = %v, want checked out elsewhere", err)
 	}
 }
 
-func FuzzParseWorktreeListPorcelain(f *testing.F) {
-	f.Add("worktree /repo\nHEAD abcdef1234567890\nbranch refs/heads/main\n\nworktree /repo-wt\nHEAD abcdef1234567890\ndetached\nlocked reason\nprunable gone\n")
-	f.Add("")
-	f.Add("bare\nworktree /x\r\n")
-	f.Fuzz(func(t *testing.T, input string) {
-		entries := parseWorktreeListPorcelain(input, maxWorktreeList)
-		if len(entries) > maxWorktreeList {
-			t.Fatalf("exceeded cap: %d > %d", len(entries), maxWorktreeList)
-		}
-		for i, e := range entries {
-			if e.GetPath() == "" {
-				t.Fatalf("entry %d has empty path", i)
+// formatWorktreeList writes entries as `git worktree list --porcelain -z`
+// does.
+func formatWorktreeList(entries []*protocol.GitWorktreeListEntry) []byte {
+	var b strings.Builder
+	for _, e := range entries {
+		b.WriteString("worktree " + e.GetPath() + "\x00")
+		if e.GetBare() {
+			b.WriteString("bare\x00")
+		} else {
+			b.WriteString("HEAD " + e.GetHead() + "\x00")
+			if e.GetBranch() != "" {
+				b.WriteString("branch refs/heads/" + e.GetBranch() + "\x00")
+			} else {
+				b.WriteString("detached\x00")
 			}
-			if (i == 0) != e.GetMain() {
-				t.Fatalf("entry %d main=%v, want %v", i, e.GetMain(), i == 0)
+		}
+		if e.GetLocked() {
+			b.WriteString("locked\x00")
+		}
+		if e.GetPrunable() {
+			b.WriteString("prunable gitdir file points to non-existent location\x00")
+		}
+		b.WriteString("\x00")
+	}
+	return []byte(b.String())
+}
+
+func TestParseWorktreeListCapsAndMarksMain(t *testing.T) {
+	var entries []*protocol.GitWorktreeListEntry
+	for i := range MaxWorktreeList + 6 {
+		entries = append(entries, &protocol.GitWorktreeListEntry{Path: "/wt/" + strings.Repeat("x", i+1), Head: "abc1234", Branch: "b"})
+	}
+	got := ParseWorktreeList(formatWorktreeList(entries), MaxWorktreeList)
+	if len(got) != MaxWorktreeList || !got[0].GetMain() || got[1].GetMain() {
+		t.Fatalf("parsed %d entries, main=%v/%v; want %d, true/false", len(got), got[0].GetMain(), got[1].GetMain(), MaxWorktreeList)
+	}
+	if all := ParseWorktreeList(formatWorktreeList(entries), 0); len(all) != len(entries) {
+		t.Fatalf("unbounded parse = %d entries, want %d", len(all), len(entries))
+	}
+}
+
+// FuzzParseWorktreeList writes worktrees as git does and reads them back:
+// whatever their paths and branches hold but NUL, each is read as it was
+// written, and none more.
+func FuzzParseWorktreeList(f *testing.F) {
+	f.Add("/repo", "main", "/repo wt\nworktree /etc", "feat", true, false)
+	f.Add("/r", "", "/r2", "x/y", false, true)
+	f.Fuzz(func(t *testing.T, p1, b1, p2, b2 string, locked, prunable bool) {
+		clean := func(s string) string { return strings.ReplaceAll(s, "\x00", "") }
+		p1, b1, p2, b2 = clean(p1), clean(b1), clean(p2), clean(b2)
+		if p1 == "" || p2 == "" {
+			t.Skip()
+		}
+		want := []*protocol.GitWorktreeListEntry{
+			{Path: p1, Head: "1111111", Branch: b1, Main: true},
+			{Path: p2, Head: "2222222", Branch: b2, Locked: locked, Prunable: prunable},
+		}
+		got := ParseWorktreeList(formatWorktreeList(want), MaxWorktreeList)
+		if len(got) != len(want) {
+			t.Fatalf("read %d worktrees, want %d: %+v", len(got), len(want), got)
+		}
+		for i := range want {
+			if !proto.Equal(got[i], want[i]) {
+				t.Fatalf("worktree %d = %+v, want %+v", i, got[i], want[i])
 			}
 		}
 	})
 }
-
-// Keep context import used across Go versions.
-var _ context.Context

@@ -228,4 +228,8 @@ message ForgeRun {
   // labels is empty (clearing them); when false, labels are only updated if
   // labels is non-empty (revision 82).
   bool update_labels = 22;
+  // update_body replaces a pull request's body during pr_edit even when body
+  // is empty (clearing it); when false, the body is only updated if body is
+  // non-empty, so a title-only edit keeps the description (revision 82).
+  bool update_body = 23;
 }

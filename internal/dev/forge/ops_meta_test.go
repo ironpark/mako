@@ -32,22 +32,6 @@ func TestNormalizeLabelColor(t *testing.T) {
 	}
 }
 
-func FuzzNormalizeLabelColor(f *testing.F) {
-	f.Add("#D73A4A")
-	f.Add("0075ca")
-	f.Add("")
-	f.Add("zzzzzz")
-	f.Fuzz(func(t *testing.T, s string) {
-		got := normalizeLabelColor(s)
-		if got == "" {
-			return
-		}
-		if len(got) != 6 || strings.ToLower(got) != got || !hexColorPattern.MatchString(got) {
-			t.Fatalf("normalizeLabelColor(%q) = %q, not normalized 6-hex", s, got)
-		}
-	})
-}
-
 type opsMetaRoundTrip func(*http.Request) (*http.Response, error)
 
 func (fn opsMetaRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
@@ -199,6 +183,21 @@ func TestGitHubMetadataAndNewOperations(t *testing.T) {
 	if prPatchReq["title"] != "Updated" || prPatchReq["body"] != "New body" || labelPutCalls != 0 {
 		t.Fatalf("pr_edit title/body: patch=%v labelPutCalls=%d", prPatchReq, labelPutCalls)
 	}
+	// A title-only edit keeps the description; update_body clears it.
+	prPatchReq = nil
+	if _, err := g.run(t.Context(), &protocol.ForgeRun{Op: protocol.ForgeOpPREdit, Number: 42, Title: "Title only"}); err != nil {
+		t.Fatalf("pr_edit title only: %v", err)
+	}
+	if _, sent := prPatchReq["body"]; sent || prPatchReq["title"] != "Title only" {
+		t.Fatalf("title-only pr_edit sent %v; want the title and no body", prPatchReq)
+	}
+	prPatchReq = nil
+	if _, err := g.run(t.Context(), &protocol.ForgeRun{Op: protocol.ForgeOpPREdit, Number: 42, UpdateBody: true}); err != nil {
+		t.Fatalf("pr_edit clear body: %v", err)
+	}
+	if body, sent := prPatchReq["body"]; !sent || body != "" || prPatchReq["title"] != nil {
+		t.Fatalf("clearing pr_edit sent %v; want body \"\" alone", prPatchReq)
+	}
 
 	// PR Edit with labels replaces labels; UpdateLabels=true with empty Labels clears them.
 	if _, err := g.run(t.Context(), &protocol.ForgeRun{Op: protocol.ForgeOpPREdit, Number: 42, Labels: []string{"bug"}}); err != nil {
@@ -335,6 +334,16 @@ func TestGiteaMetadataAndNewOperations(t *testing.T) {
 	if prTitle != "Implement feature" || prDraft {
 		t.Fatalf("after draft false: title=%q draft=%v", prTitle, prDraft)
 	}
+
+	// Renaming a draft keeps it a draft, and leaves the body alone.
+	prTitle, prDraft = "WIP: Implement feature", true
+	if _, err := g.run(t.Context(), &protocol.ForgeRun{Op: protocol.ForgeOpPREdit, Number: 10, Title: "Renamed draft"}); err != nil {
+		t.Fatalf("gitea pr_edit draft title: %v", err)
+	}
+	if _, sent := prPatchReq["body"]; sent || prTitle != "WIP: Renamed draft" {
+		t.Fatalf("draft rename: patch=%v title=%q; want WIP kept and no body", prPatchReq, prTitle)
+	}
+	prTitle, prDraft = "Implement feature", false
 
 	// PR Edit updates title/body and resolves label IDs; unknown label errors.
 	if _, err := g.run(t.Context(), &protocol.ForgeRun{

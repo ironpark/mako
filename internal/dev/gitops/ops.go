@@ -223,7 +223,7 @@ func reset(ctx context.Context, root, target, mode string) (string, error) {
 	if target != "HEAD~1" && !hashPattern.MatchString(target) {
 		return "", fmt.Errorf("%q is not a valid reset target", target)
 	}
-	return run(ctx, root, nil, "reset", "--"+mode, target)
+	return run(ctx, root, nil, "reset", "--"+mode, target, "--")
 }
 
 // resolveConflict checks out side ("ours" or "theirs") for each validated

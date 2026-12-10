@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,6 +131,13 @@ func (d *Daemon) gitStatusLocalIn(ctx context.Context, r *protocol.GitStatus, pa
 			ch.Worktree = wt
 		} else if ch.GetRoot() != "" {
 			ch.Worktree = d.localWorktreeAt(ch.GetRoot())
+		}
+		if r.GetWorktrees() {
+			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if list, err := gitops.ListWorktrees(wctx, cmp.Or(ch.GetRoot(), r.GetPath())); err == nil {
+				ch.Worktrees = list
+			}
 		}
 	}
 	return ch, nil

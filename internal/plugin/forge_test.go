@@ -370,8 +370,21 @@ func TestForgeRunRejectsMalformedOperations(t *testing.T) {
 	editReq, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
 		Op: &hostapi.ForgeServiceRunRequest_PrEdit{PrEdit: &hostapi.ForgePrEdit{Number: 7, UpdateLabels: true}},
 	})
-	if err != nil || editReq.GetOp() != protocol.ForgeOpPREdit || editReq.GetNumber() != 7 || !editReq.GetUpdateLabels() {
+	if err != nil || editReq.GetOp() != protocol.ForgeOpPREdit || editReq.GetNumber() != 7 || !editReq.GetUpdateLabels() || editReq.GetUpdateBody() {
 		t.Fatalf("pr_edit = (%+v, %v)", editReq, err)
+	}
+	// An unset body is left alone; a set one, even "", replaces it.
+	titleOnly, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_PrEdit{PrEdit: &hostapi.ForgePrEdit{Number: 7, Title: "T"}},
+	})
+	if err != nil || titleOnly.GetUpdateBody() || titleOnly.GetBody() != "" {
+		t.Fatalf("title-only pr_edit = (%+v, %v); want the body left alone", titleOnly, err)
+	}
+	cleared, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_PrEdit{PrEdit: &hostapi.ForgePrEdit{Number: 7, Body: new("")}},
+	})
+	if err != nil || !cleared.GetUpdateBody() || cleared.GetBody() != "" {
+		t.Fatalf("clearing pr_edit = (%+v, %v); want update_body", cleared, err)
 	}
 }
 

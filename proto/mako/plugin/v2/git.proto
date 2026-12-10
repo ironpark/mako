@@ -835,9 +835,14 @@ message ForgePrDraft {
 
 message ForgePrEdit {
   uint32 number = 1;
+  // title replaces the pull request's title when non-empty.
   string title = 2;
-  string body = 3;
+  // body replaces the pull request's body when set, "" clearing it; unset
+  // keeps the description as it is.
+  optional string body = 3;
   repeated string labels = 4;
+  // update_labels replaces the labels with labels even when it is empty,
+  // clearing them; without it, labels apply only when non-empty.
   bool update_labels = 5;
 }
 

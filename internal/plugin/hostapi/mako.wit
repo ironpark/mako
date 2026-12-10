@@ -1548,9 +1548,14 @@ interface types {
 
   record forge-pr-edit {
     number: u32,
+    /// title replaces the pull request's title when non-empty.
     title: string,
-    body: string,
+    /// body replaces the pull request's body when set, "" clearing it; unset
+    /// keeps the description as it is.
+    body: option<string>,
     labels: list<string>,
+    /// update_labels replaces the labels with labels even when it is empty,
+    /// clearing them; without it, labels apply only when non-empty.
     update-labels: bool,
   }
 

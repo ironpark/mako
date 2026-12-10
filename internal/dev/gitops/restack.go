@@ -223,22 +223,15 @@ func isAncestor(ctx context.Context, root, a, b string) bool {
 // checkStackFree refuses a stack one of whose branches another work tree
 // has checked out, which git will not rebase here.
 func checkStackFree(ctx context.Context, root string, branches []string) error {
-	out, err := gitOut(ctx, root, nil, "worktree", "list", "--porcelain")
+	list, err := registeredWorktrees(ctx, root)
 	if err != nil {
 		return err
 	}
 	top, _ := gitOut(ctx, root, nil, "rev-parse", "--show-toplevel")
 	here := strings.TrimSpace(string(top))
-	tree := ""
-	for line := range strings.Lines(string(out)) {
-		line = strings.TrimRight(line, "\r\n")
-		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			tree = p
-			continue
-		}
-		ref, ok := strings.CutPrefix(line, "branch refs/heads/")
-		if ok && slices.Contains(branches, ref) && !samePath(tree, here) {
-			return fmt.Errorf("%s is checked out in %s: switch it away there first", ref, tree)
+	for _, e := range list {
+		if b := e.GetBranch(); b != "" && slices.Contains(branches, b) && !samePath(e.GetPath(), here) {
+			return fmt.Errorf("%s is checked out in %s: switch it away there first", b, e.GetPath())
 		}
 	}
 	return nil

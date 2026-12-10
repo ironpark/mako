@@ -61,4 +61,16 @@ public interface GitStatusOrBuilder extends
    */
   com.google.protobuf.ByteString
       getBaseBytes();
+
+  /**
+   * <pre>
+   * worktrees asks for the repository's registered worktrees in
+   * GitChanges.worktrees, each with its dirty state: a cost a caller opts
+   * into (revision 82).
+   * </pre>
+   *
+   * <code>bool worktrees = 4 [json_name = "worktrees"];</code>
+   * @return The worktrees.
+   */
+  boolean getWorktrees();
 }

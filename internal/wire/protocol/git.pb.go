@@ -24,10 +24,14 @@ const (
 
 // GitStatus asks for the changes of the repository a directory is in.
 type GitStatus struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"` // anywhere inside the work tree
-	Base          string                 `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"` // the changes since leaving this branch
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Path   string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"` // anywhere inside the work tree
+	Base   string                 `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"` // the changes since leaving this branch
+	// worktrees asks for the repository's registered worktrees in
+	// GitChanges.worktrees, each with its dirty state: a cost a caller opts
+	// into (revision 82).
+	Worktrees     bool `protobuf:"varint,4,opt,name=worktrees,proto3" json:"worktrees,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -81,6 +85,13 @@ func (x *GitStatus) GetBase() string {
 		return x.Base
 	}
 	return ""
+}
+
+func (x *GitStatus) GetWorktrees() bool {
+	if x != nil {
+		return x.Worktrees
+	}
+	return false
 }
 
 // GitChanges answers GitStatus.
@@ -1961,11 +1972,12 @@ var File_mako_v2_git_proto protoreflect.FileDescriptor
 
 const file_mako_v2_git_proto_rawDesc = "" +
 	"\n" +
-	"\x11mako/v2/git.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15mako/v2/session.proto\"L\n" +
+	"\x11mako/v2/git.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15mako/v2/session.proto\"j\n" +
 	"\tGitStatus\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
-	"\x04base\x18\x03 \x01(\tR\x04base\"\xe8\x03\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\x12\x1c\n" +
+	"\tworktrees\x18\x04 \x01(\bR\tworktrees\"\xe8\x03\n" +
 	"\n" +
 	"GitChanges\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +

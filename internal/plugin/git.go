@@ -410,7 +410,7 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 		}
 	}
 	for i, wt := range ch.GetWorktrees() {
-		if i == 64 {
+		if i == gitops.MaxWorktreeList {
 			break
 		}
 		resp.Worktrees = append(resp.Worktrees, &hostapi.GitWorktreeListEntry{

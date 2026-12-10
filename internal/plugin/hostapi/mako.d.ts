@@ -3072,9 +3072,18 @@ export interface ForgePrDraft {
 
 export interface ForgePrEdit {
   number?: number;
+  /** title replaces the pull request's title when non-empty. */
   title?: string;
+  /**
+   * body replaces the pull request's body when set, "" clearing it; unset
+   * keeps the description as it is.
+   */
   body?: string;
   labels?: string[];
+  /**
+   * update_labels replaces the labels with labels even when it is empty,
+   * clearing them; without it, labels apply only when non-empty.
+   */
   updateLabels?: boolean;
 }
 

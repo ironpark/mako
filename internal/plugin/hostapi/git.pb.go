@@ -5834,12 +5834,17 @@ func (x *ForgePrDraft) GetDraft() bool {
 }
 
 type ForgePrEdit struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Number        uint32                 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
-	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Body          string                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
-	Labels        []string               `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty"`
-	UpdateLabels  bool                   `protobuf:"varint,5,opt,name=update_labels,json=updateLabels,proto3" json:"update_labels,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Number uint32                 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	// title replaces the pull request's title when non-empty.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// body replaces the pull request's body when set, "" clearing it; unset
+	// keeps the description as it is.
+	Body   *string  `protobuf:"bytes,3,opt,name=body,proto3,oneof" json:"body,omitempty"`
+	Labels []string `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty"`
+	// update_labels replaces the labels with labels even when it is empty,
+	// clearing them; without it, labels apply only when non-empty.
+	UpdateLabels  bool `protobuf:"varint,5,opt,name=update_labels,json=updateLabels,proto3" json:"update_labels,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5889,8 +5894,8 @@ func (x *ForgePrEdit) GetTitle() string {
 }
 
 func (x *ForgePrEdit) GetBody() string {
-	if x != nil {
-		return x.Body
+	if x != nil && x.Body != nil {
+		return *x.Body
 	}
 	return ""
 }
@@ -6348,13 +6353,14 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\tassignees\x18\x04 \x03(\tR\tassignees\"<\n" +
 	"\fForgePrDraft\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x14\n" +
-	"\x05draft\x18\x02 \x01(\bR\x05draft\"\x8c\x01\n" +
+	"\x05draft\x18\x02 \x01(\bR\x05draft\"\x9a\x01\n" +
 	"\vForgePrEdit\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\rR\x06number\x12\x14\n" +
-	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
-	"\x04body\x18\x03 \x01(\tR\x04body\x12\x16\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x17\n" +
+	"\x04body\x18\x03 \x01(\tH\x00R\x04body\x88\x01\x01\x12\x16\n" +
 	"\x06labels\x18\x04 \x03(\tR\x06labels\x12#\n" +
-	"\rupdate_labels\x18\x05 \x01(\bR\fupdateLabels*\xbb\x06\n" +
+	"\rupdate_labels\x18\x05 \x01(\bR\fupdateLabelsB\a\n" +
+	"\x05_body*\xbb\x06\n" +
 	"\fGitOperation\x12\x1d\n" +
 	"\x19GIT_OPERATION_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14GIT_OPERATION_COMMIT\x10\x01\x12\x16\n" +
@@ -6734,6 +6740,7 @@ func file_mako_plugin_v2_git_proto_init() {
 		(*ForgeServiceRunRequest_PrDraft)(nil),
 		(*ForgeServiceRunRequest_PrEdit)(nil),
 	}
+	file_mako_plugin_v2_git_proto_msgTypes[56].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

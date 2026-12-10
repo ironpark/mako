@@ -931,14 +931,24 @@ func (g *gitea) setPRDraft(ctx context.Context, n int64, draft bool) error {
 }
 
 func (g *gitea) editPR(ctx context.Context, n int64, r *protocol.ForgeRun) error {
-	title := strings.TrimSpace(r.GetTitle())
-	bodyText := r.GetBody()
-	if title != "" || bodyText != "" {
-		payload := map[string]string{}
-		if title != "" {
-			payload["title"] = title
+	payload := map[string]string{}
+	if title := strings.TrimSpace(r.GetTitle()); title != "" {
+		// A draft is a title's prefix here: renaming one keeps it a draft.
+		if _, wip := stripGiteaWIPPrefix(title); !wip {
+			var pr gPR
+			if err := g.api(ctx, http.MethodGet, fmt.Sprintf("/pulls/%d", n), nil, &pr); err != nil {
+				return err
+			}
+			if _, was := stripGiteaWIPPrefix(pr.Title); was {
+				title = "WIP: " + title
+			}
 		}
-		payload["body"] = bodyText
+		payload["title"] = title
+	}
+	if editsBody(r) {
+		payload["body"] = r.GetBody()
+	}
+	if len(payload) > 0 {
 		if err := g.api(ctx, http.MethodPatch, fmt.Sprintf("/pulls/%d", n), payload, nil); err != nil {
 			return err
 		}
