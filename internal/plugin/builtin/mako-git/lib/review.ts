@@ -7,18 +7,23 @@ import type {
   ForgeServiceViewResponse,
   GitFile,
   GitServiceStatusResponse,
+  GuideKind,
   Mako,
   PanelState,
+  ReviewGuideData,
+  ReviewGuideSection,
   ScopeContext,
   StackInfo,
+  StoredGuideRecord,
   ViewedMark,
   ViewedState,
 } from "./types.js";
-import type { GuideData, GuideKind, GuideSection, StoredGuideRecord } from "./state.js";
 import { headUtf8, utf8Length, wellFormed } from "./autofix.js";
 import { attachStateSerializer, sanitizeText } from "./state.js";
 
-export type { GuideData, GuideKind, GuideSection, StoredGuideRecord };
+export type GuideData = ReviewGuideData;
+export type GuideSection = ReviewGuideSection;
+export type { GuideKind, StoredGuideRecord };
 
 export interface StackPlace {
   at: number;

@@ -285,7 +285,7 @@ function renderMergeDialog(s: PanelState, d: MergeDialog, ui: Ui, t: Translator)
   const kids = [
     ui.column(d.numbers.map((n, i) => ui.row([
       ui.text(`#${n}`, { key: "num", variant: "mono", size: "small", tone: "muted" }),
-      ui.text(sanitizeText((d as MergeDialog & { titles: string[] }).titles[i] || ""), { key: "title", size: "small", grow: 1 }),
+      ui.text(sanitizeText(d.titles[i] || ""), { key: "title", size: "small", grow: 1 }),
     ], { key: safeKey("mg", String(n)), gap: 8 })), { key: "merge-prs", gap: 4 }),
     // A stack merges by merge commits: squashing or rebasing one would
     // rewrite what the one above it was made on.

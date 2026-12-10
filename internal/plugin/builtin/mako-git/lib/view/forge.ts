@@ -1,7 +1,8 @@
 // The forge's tabs of the source control panel: pull requests, issues and
 // Actions runs listed, and one of them in full.
 
-import type { ForgeAsset, ForgeCheck, ForgeComment, ForgeItem, ForgeItemState, ForgeKind, ForgeServiceViewResponse, ForgeStep, PanelState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
+import type { ForgeAsset, ForgeCheck, ForgeComment, ForgeItem, ForgeItemState, ForgeKind, ForgeServiceViewResponse, ForgeStep, PanelState, ReviewGuideState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
+import type { RunGroup } from "../forge.js";
 import {
   FILTERS,
   prStack,
@@ -18,24 +19,8 @@ import {
 import { ago, formatBytes, shortHash, took } from "../i18n.js";
 import { stackPlaces } from "../review.js";
 import { safeKey, sanitizeText, stack } from "../state.js";
-import { note, sectionTitle } from "./parts.js";
-import type { DisplayGuide } from "./review.js";
+import { makeContextMenu, note, sectionTitle } from "./parts.js";
 import { renderGuide, renderPrFiles, renderStack, rowBudget } from "./review.js";
-
-interface RunGroup {
-  key: string;
-  head: string;
-  headOid: string;
-  title: string;
-  event: string;
-  updated: string;
-  runs: ForgeItem[];
-}
-
-function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
-  if (typeof ui.contextMenu === "function") return ui.contextMenu(key, items);
-  return ui.menu("", items, { key, variant: "context" });
-}
 
 const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run", releases: "release" } as const;
 
@@ -480,7 +465,8 @@ function itemActions(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemStat
     if (reviewed) {
       btns.push(ui.button(t("Send review to session"), { key: "act-review", variant: "outline", size: "small", weight: "medium", onTap: ["sendReview"] }));
     }
-    const g: DisplayGuide | null = s.guide && s.guide.pr === n ? s.guide : null;
+    const rawGuide = s.ephemeral?.guide;
+    const g: ReviewGuideState | null = rawGuide && rawGuide.pr === n ? rawGuide : null;
     const writing = g && (g.status === "fetching" || g.status === "asking");
     if (!g || (!g.rec && g.status !== "error")) {
       btns.push(ui.button(t("Review guide"), {
@@ -680,7 +666,7 @@ function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState
       rows.push(ui.divider({ key: "body-div" }), ui.card([
         ui.collapsible(t("Description"), [ui.markdown(text, { key: "item-body" })], {
           key: "item-desc",
-          checked: typeof s.descOpen === "boolean" ? s.descOpen : text.length <= 600,
+          checked: typeof s.ephemeral?.descOpen === "boolean" ? s.ephemeral.descOpen : text.length <= 600,
           onChange: ["toggleDesc"],
         }),
       ], { key: "item-body-pad", variant: "ghost", gap: 0 }));

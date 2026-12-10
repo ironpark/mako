@@ -7,18 +7,12 @@ import { checksLook, commitChecks } from "../forge.js";
 import { ago, lineCount, shortHash } from "../i18n.js";
 import { safeKey, sanitizeText, truncateRunes } from "../state.js";
 import { renderSectionHeader } from "./changes.js";
+import { makeContextMenu } from "./parts.js";
 
 interface HistoryMarks {
   unpushed: Set<string>;
   checks: Map<string, { icon: string; tone: Tone }>;
   pr: { hash: string; number: number } | null;
-}
-
-function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
-  if (typeof ui.contextMenu === "function") {
-    return ui.contextMenu(key, items);
-  }
-  return ui.menu("", items, { key, variant: "context" });
 }
 
 export function renderCommitContextMenu(s: PanelState, ui: Ui, t: Translator): UiNode {
@@ -157,7 +151,34 @@ function toDagRows(commits: GitCommit[] | undefined, t: Translator, marks: Histo
 // commits is most of what drawing the panel costs.
 const rowsKept = new WeakMap<GitServiceHistoryResponse, { key: string; commits: GitCommit[]; rows: DagRow[] }>();
 
-function dagRowsOf(s: PanelState, h: GitServiceHistoryResponse, commits: GitCommit[], t: Translator) {
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+// dagTimeBucket picks the coarsest clock bucket that still refreshes relative
+// timestamps in `ago()`: minute when any commit is < 1 hour old, hour when
+// < 24 hours old, and day otherwise.
+export function dagTimeBucket(commits: readonly GitCommit[] | undefined, now = Date.now()): string {
+  let newestMs = -Infinity;
+  for (const c of commits || []) {
+    if (!c || !c.time) continue;
+    const ms = Date.parse(c.time);
+    if (Number.isFinite(ms) && ms > newestMs) newestMs = ms;
+  }
+  if (!Number.isFinite(newestMs)) return `d:${Math.floor(now / DAY_MS)}`;
+  const ageMs = Math.max(0, now - newestMs);
+  if (ageMs < HOUR_MS) return `m:${Math.floor(now / MINUTE_MS)}`;
+  if (ageMs < DAY_MS) return `h:${Math.floor(now / HOUR_MS)}`;
+  return `d:${Math.floor(now / DAY_MS)}`;
+}
+
+export function dagRowsOf(
+  s: PanelState,
+  h: GitServiceHistoryResponse,
+  commits: GitCommit[],
+  t: Translator,
+  now = Date.now(),
+): DagRow[] {
   const marks = marksOf(s, t);
   const checks = [];
   for (const [hash, c] of marks.checks) checks.push(`${hash}:${c.icon}:${c.tone}`);
@@ -166,8 +187,9 @@ function dagRowsOf(s: PanelState, h: GitServiceHistoryResponse, commits: GitComm
     Array.from(marks.unpushed).join(","),
     checks.join(","),
     marks.pr ? `${marks.pr.hash}#${marks.pr.number}` : "",
-    // How long ago each commit was moves with the clock: a minute's rows.
-    Math.floor(Date.now() / 60_000),
+    // Adaptive clock bucket: avoid rebuilding 500 rows every minute when the
+    // newest commit is already hours or days old.
+    dagTimeBucket(commits, now),
   ].join("|");
   const kept = rowsKept.get(h);
   if (kept && kept.key === key && kept.commits === commits) return kept.rows;
@@ -217,7 +239,7 @@ const COMMIT_FILES_SHOWN = 3;
 
 // renderCommitDetail is the selected commit's detail, shown beneath its
 // row: what can be done with it, and the files it changed.
-function renderCommitDetail(s: PanelState & { commitAllFiles?: boolean }, ui: Ui, ctx: ScopeContext) {
+function renderCommitDetail(s: PanelState, ui: Ui, ctx: ScopeContext) {
   const t = ctx.t;
   const cv = s.commit || { hash: "", info: null, loading: false, err: "" };
   const busy = Boolean(s.busy);
@@ -258,7 +280,7 @@ function renderCommitDetail(s: PanelState & { commitAllFiles?: boolean }, ui: Ui
         added += Number(f.added) || 0;
         removed += Number(f.removed) || 0;
       }
-      const shown = s.commitAllFiles ? files.slice(0, 300) : files.slice(0, COMMIT_FILES_SHOWN);
+      const shown = s.ephemeral?.commitAllFiles ? files.slice(0, 300) : files.slice(0, COMMIT_FILES_SHOWN);
       const rows = shown.map((f) => {
         const changed = (Number(f.added) || 0) + (Number(f.removed) || 0);
         const btn = ui.button(sanitizeText(f.path || ""), {

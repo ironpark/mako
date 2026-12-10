@@ -3,13 +3,7 @@
 import type { PanelState, ScopeContext, Translator, Ui, UiNode } from "../types.js";
 import { safeKey, sanitizeText } from "../state.js";
 import { renderSectionHeader } from "./changes.js";
-
-function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
-  if (typeof ui.contextMenu === "function") {
-    return ui.contextMenu(key, items);
-  }
-  return ui.menu("", items, { key, variant: "context" });
-}
+import { makeContextMenu } from "./parts.js";
 
 export function renderBranchContextMenus(s: PanelState, ui: Ui, t: Translator): UiNode[] {
   const current = (s.status && s.status.branch) || "HEAD";

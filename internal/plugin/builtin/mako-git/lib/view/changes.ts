@@ -7,6 +7,7 @@ import { effectiveTurnSession } from "../data.js";
 import { ago, lineCount, shortHash } from "../i18n.js";
 import { pickedCount, safeKey, sanitizeText, stack } from "../state.js";
 import { dirGroups } from "../tree.js";
+import { makeContextMenu } from "./parts.js";
 
 function isReadOnlyScope(s: PanelState | null | undefined): boolean {
   return Boolean(s && s.diffScope && s.diffScope !== "uncommitted");
@@ -36,13 +37,6 @@ interface SectionHeader {
 }
 
 export { dirGroups };
-
-function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
-  if (typeof ui.contextMenu === "function") {
-    return ui.contextMenu(key, items);
-  }
-  return ui.menu("", items, { key, variant: "context" });
-}
 
 // renderSectionHeader is a section's heading: a toggle that opens and
 // closes it, its count beside its name, and an action at the row's end.
