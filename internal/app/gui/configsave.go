@@ -136,35 +136,25 @@ func canonicalAgentRow(r agentDraft) agentDraft {
 	}
 
 	if !r.IsProfile {
-		if cmd, err := agentspec.SplitArgs(r.Command); err == nil {
-			if len(cmd) == 0 {
-				if def, ok := agentspec.Builtin[r.Agent]; ok {
-					cmd = def
-				}
-			}
-			r.Command = agentspec.JoinArgs(cmd)
-		}
 		r.Protocol = strings.ToLower(strings.TrimSpace(r.Protocol))
 		if r.Protocol == agentspec.ProtocolPTY {
 			r.Protocol = ""
 		}
 		if r.Protocol == agentspec.ProtocolACP {
-			ver := strings.ToLower(strings.TrimSpace(r.ACPVersion))
-			switch ver {
-			case agentspec.ACPVersionAuto:
-				ver = ""
-			case "1":
-				ver = agentspec.ACPVersion1
-			case "2":
-				ver = agentspec.ACPVersion2
-			}
-			r.ACPVersion = ver
+			r.ACPVersion = normDraftACPVersion(r.ACPVersion)
+			r.ACPTransport = normDraftACPTransport(r.ACPTransport)
+			r.ACPEndpoint = strings.TrimSpace(r.ACPEndpoint)
 			r.ACPAuthMethod = strings.TrimSpace(r.ACPAuthMethod)
 		} else {
 			r.ACPVersion = ""
+			r.ACPTransport = ""
+			r.ACPEndpoint = ""
 			r.ACPAllowFS = false
 			r.ACPAllowTerminal = false
 			r.ACPAuthMethod = ""
+		}
+		if spec, err := draftLaunchSpec(r); err == nil {
+			r.Command = agentspec.JoinArgs(spec.Command)
 		}
 		if r.ClaudeAgentsMDFallback != "off" {
 			r.ClaudeAgentsMDFallback = ""
@@ -176,6 +166,8 @@ func canonicalAgentRow(r agentDraft) agentDraft {
 		r.Command = ""
 		r.Protocol = ""
 		r.ACPVersion = ""
+		r.ACPTransport = ""
+		r.ACPEndpoint = ""
 		r.ACPAllowFS = false
 		r.ACPAllowTerminal = false
 		r.ACPAuthMethod = ""
@@ -272,6 +264,10 @@ func (m *model) saveHostMerged() {
 		var err error
 		oursAgents, agentOpts, err = applyAgentsWithRenames(agentRows)
 		if err != nil {
+			m.settings.HostNote.Set(err.Error())
+			return
+		}
+		if err := validateAgentEndpointPolicies(baseCfg.Agents, oursAgents, agentOpts); err != nil {
 			m.settings.HostNote.Set(err.Error())
 			return
 		}

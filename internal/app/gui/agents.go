@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -60,12 +62,228 @@ type agentDraft struct {
 	Sandbox string
 	// Protocol selects how Mako communicates with the agent: "" (PTY) or "acp".
 	Protocol string
-	// ACPVersion, ACPAllowFS, ACPAllowTerminal, and ACPAuthMethod configure
-	// ACP agents when Protocol is "acp".
+	// ACPVersion, ACPTransport, ACPEndpoint, ACPAllowFS, ACPAllowTerminal, and
+	// ACPAuthMethod configure ACP agents when Protocol is "acp".
 	ACPVersion       string
+	ACPTransport     string
+	ACPEndpoint      string
 	ACPAllowFS       bool
 	ACPAllowTerminal bool
 	ACPAuthMethod    string
+}
+
+func normDraftACPTransport(raw string) string {
+	t := strings.ToLower(strings.TrimSpace(raw))
+	switch t {
+	case "", agentspec.ACPTransportStdio:
+		return ""
+	case "websocket":
+		return agentspec.ACPTransportWS
+	default:
+		return t
+	}
+}
+
+func normDraftACPVersion(raw string) string {
+	ver := strings.ToLower(strings.TrimSpace(raw))
+	switch ver {
+	case "", agentspec.ACPVersionAuto:
+		return ""
+	case "1":
+		return agentspec.ACPVersion1
+	case "2":
+		return agentspec.ACPVersion2
+	default:
+		return ver
+	}
+}
+
+func acpTransportBadge(transport string) string {
+	switch normDraftACPTransport(transport) {
+	case agentspec.ACPTransportHTTP:
+		return "HTTP"
+	case agentspec.ACPTransportWS:
+		return "WS"
+	case agentspec.ACPTransportUnix:
+		return "UNIX"
+	case agentspec.ACPTransportUnixHTTP:
+		return "UNIX-HTTP"
+	default:
+		return "STDIO"
+	}
+}
+
+func acpTransportOptionLabel(transport string) string {
+	switch normDraftACPTransport(transport) {
+	case "":
+		return T("Stdio (local command)")
+	case agentspec.ACPTransportHTTP:
+		return "HTTP"
+	case agentspec.ACPTransportWS:
+		return "WebSocket"
+	case agentspec.ACPTransportUnix:
+		return T("Unix socket")
+	case agentspec.ACPTransportUnixHTTP:
+		return T("HTTP over Unix socket")
+	default:
+		return transport
+	}
+}
+
+func acpEndpointPlaceholder(transport string) string {
+	switch normDraftACPTransport(transport) {
+	case agentspec.ACPTransportWS:
+		return "ws://127.0.0.1:8080/acp"
+	case agentspec.ACPTransportUnix, agentspec.ACPTransportUnixHTTP:
+		return "/path/to/agent.sock"
+	default:
+		return "http://127.0.0.1:8080/acp"
+	}
+}
+
+// redactEndpointForDisplay formats an ACP endpoint for UI display while
+// stripping URL credentials (userinfo), query strings, and fragments. When
+// url.Parse fails or produces an opaque URL (such as partial user input
+// containing '@' or '#'), it falls back to masking credentials before '@'
+// and stripping '?'/'#' suffixes so secrets are never shown verbatim.
+func redactEndpointForDisplay(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "/") || (len(s) >= 3 && s[1] == ':' && (s[2] == '\\' || s[2] == '/')) {
+		return s
+	}
+	if strings.Contains(s, "://") {
+		if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Opaque == "" {
+			u.User = nil
+			u.RawQuery = ""
+			u.Fragment = ""
+			u.RawFragment = ""
+			return u.String()
+		}
+	}
+	return fallbackRedactEndpoint(s)
+}
+
+func fallbackRedactEndpoint(s string) string {
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.IndexByte(s, '?'); i >= 0 {
+		s = s[:i]
+	}
+	schemePrefix := ""
+	rest := s
+	if idx := strings.Index(rest, "://"); idx >= 0 {
+		schemePrefix = rest[:idx+3]
+		rest = rest[idx+3:]
+	}
+	authority := rest
+	pathPart := ""
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		authority = rest[:slash]
+		pathPart = rest[slash:]
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		authority = authority[at+1:]
+	}
+	return schemePrefix + authority + pathPart
+}
+
+// draftLaunchSpec builds the launch-relevant subset of agentspec.Agent from a
+// base agentDraft row so applyAgentsWithRenames, draftInstalled, agentReady,
+// draftIsRemoteACP, and canonicalAgentRow all share one SSOT rule.
+func draftLaunchSpec(r agentDraft) (agentspec.Agent, error) {
+	agentName := strings.TrimSpace(r.Agent)
+	command, err := agentspec.SplitArgs(r.Command)
+	if err != nil {
+		return agentspec.Agent{}, fmt.Errorf(T("%s, command: %v"), agentName, err)
+	}
+	protoMode := strings.ToLower(strings.TrimSpace(r.Protocol))
+	if protoMode == agentspec.ProtocolPTY {
+		protoMode = ""
+	}
+	sb := strings.TrimSpace(r.Sandbox)
+	if sb == agentspec.SandboxOff {
+		sb = ""
+	}
+	a := agentspec.Agent{
+		Command:  command,
+		Sandbox:  sb,
+		Protocol: protoMode,
+	}
+	var transport string
+	if a.IsACP() {
+		ver := normDraftACPVersion(r.ACPVersion)
+		transport = normDraftACPTransport(r.ACPTransport)
+		endpoint := strings.TrimSpace(r.ACPEndpoint)
+		authMethod := strings.TrimSpace(r.ACPAuthMethod)
+		if ver != "" || transport != "" || endpoint != "" || r.ACPAllowFS || r.ACPAllowTerminal || authMethod != "" {
+			a.ACP = &agentspec.ACPSettings{
+				Version:       ver,
+				Transport:     transport,
+				Endpoint:      endpoint,
+				AllowFS:       r.ACPAllowFS,
+				AllowTerminal: r.ACPAllowTerminal,
+				AuthMethod:    authMethod,
+			}
+		}
+	}
+	// Restore built-in default command when empty ONLY for PTY/omp-rpc or stdio ACP,
+	// never for non-stdio ACP (where empty command means endpoint-only).
+	if len(a.Command) == 0 && (!a.IsACP() || transport == "") {
+		if def, builtin := agentspec.Builtin[agentName]; builtin {
+			a.Command = slices.Clone(def)
+		}
+	}
+	return a, nil
+}
+
+// draftToAgentSpec converts a base agentDraft row into a full agentspec.Agent.
+func draftToAgentSpec(r agentDraft) (agentspec.Agent, error) {
+	agentName := strings.TrimSpace(r.Agent)
+	a, err := draftLaunchSpec(r)
+	if err != nil {
+		return agentspec.Agent{}, err
+	}
+	args, err := agentspec.SplitArgs(r.Args)
+	if err != nil {
+		return agentspec.Agent{}, fmt.Errorf(T("%s, flags: %v"), agentName, err)
+	}
+	env, err := parseEnvLocalized(r.Env)
+	if err != nil {
+		return agentspec.Agent{}, fmt.Errorf(T("%s, environment: %v"), agentName, err)
+	}
+	args, lifted := agentspec.LiftYoloArgs(agentName, args)
+	perm := strings.TrimSpace(r.Permission)
+	if perm == agentspec.PermissionDefault {
+		perm = ""
+	}
+	if perm == "" && lifted {
+		perm = agentspec.PermissionYOLO
+	}
+	a.Args = args
+	a.Env = env
+	a.Model = strings.TrimSpace(r.Model)
+	a.Effort = strings.TrimSpace(r.Effort)
+	a.Fast = parseBoolOption(r.Fast)
+	a.Permission = perm
+	a.Yolo = perm == agentspec.PermissionYOLO
+	a.Claude = claudeSettingsFromDraft(r)
+	if r.Enabled != "" {
+		on := r.Enabled == "on"
+		a.Enabled = &on
+	}
+	if !r.AllowAgent {
+		off := false
+		a.AllowAgent = &off
+	}
+	if !r.AllowMetaPrompt {
+		off := false
+		a.AllowMetaPrompt = &off
+	}
+	return a, nil
 }
 
 // draftAgents lays out cfg's agents for editing: every agent the node can
@@ -94,10 +312,9 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			Protocol:               strings.ToLower(strings.TrimSpace(a.Protocol)),
 		}
 		if a.ACP != nil {
-			d.ACPVersion = strings.ToLower(strings.TrimSpace(a.ACP.Version))
-			if d.ACPVersion == agentspec.ACPVersionAuto {
-				d.ACPVersion = ""
-			}
+			d.ACPVersion = normDraftACPVersion(a.ACP.Version)
+			d.ACPTransport = normDraftACPTransport(a.ACP.Transport)
+			d.ACPEndpoint = strings.TrimSpace(a.ACP.Endpoint)
 			d.ACPAllowFS = a.ACP.AllowFS
 			d.ACPAllowTerminal = a.ACP.AllowTerminal
 			d.ACPAuthMethod = strings.TrimSpace(a.ACP.AuthMethod)
@@ -197,74 +414,15 @@ func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, conf
 		if r.OrigAgent != "" && r.OrigAgent != agentName {
 			opts.AgentRenames = append(opts.AgentRenames, config.Rename{From: r.OrigAgent, To: agentName})
 		}
-		command, err := agentspec.SplitArgs(r.Command)
+		a, err := draftToAgentSpec(r)
 		if err != nil {
-			return nil, opts, fmt.Errorf(T("%s, command: %v"), agentName, err)
-		}
-		if _, builtin := agentspec.Builtin[agentName]; len(command) == 0 && !builtin {
-			return nil, opts, fmt.Errorf(T("%s needs a command"), agentName)
-		}
-		args, err := agentspec.SplitArgs(r.Args)
-		if err != nil {
-			return nil, opts, fmt.Errorf(T("%s, flags: %v"), agentName, err)
-		}
-		env, err := parseEnvLocalized(r.Env)
-		if err != nil {
-			return nil, opts, fmt.Errorf(T("%s, environment: %v"), agentName, err)
-		}
-		args, lifted := agentspec.LiftYoloArgs(agentName, args)
-		perm := strings.TrimSpace(r.Permission)
-		if perm == agentspec.PermissionDefault {
-			perm = ""
-		}
-		if perm == "" && lifted {
-			perm = agentspec.PermissionYOLO
-		}
-		a := agentspec.Agent{
-			Command:    command,
-			Args:       args,
-			Env:        env,
-			Model:      strings.TrimSpace(r.Model),
-			Effort:     strings.TrimSpace(r.Effort),
-			Fast:       parseBoolOption(r.Fast),
-			Permission: perm,
-			Yolo:       perm == agentspec.PermissionYOLO,
-			Claude:     claudeSettingsFromDraft(r),
-			Sandbox:    strings.TrimSpace(r.Sandbox),
-			Protocol:   strings.ToLower(strings.TrimSpace(r.Protocol)),
-		}
-		if a.IsACP() {
-			ver := strings.ToLower(strings.TrimSpace(r.ACPVersion))
-			if ver == agentspec.ACPVersionAuto {
-				ver = ""
-			}
-			authMethod := strings.TrimSpace(r.ACPAuthMethod)
-			if ver != "" || r.ACPAllowFS || r.ACPAllowTerminal || authMethod != "" {
-				a.ACP = &agentspec.ACPSettings{
-					Version:       ver,
-					AllowFS:       r.ACPAllowFS,
-					AllowTerminal: r.ACPAllowTerminal,
-					AuthMethod:    authMethod,
-				}
-			}
+			return nil, opts, err
 		}
 		if err := a.ValidateProtocol(); err != nil {
 			return nil, opts, fmt.Errorf(T("%s, protocol: %v"), agentName, err)
 		}
-		if a.Sandbox == agentspec.SandboxOff {
-			a.Sandbox = ""
-		}
-		if r.Enabled != "" {
-			on := r.Enabled == "on"
-			a.Enabled = &on
-		}
-		if !r.AllowAgent {
-			off := false
-			a.AllowAgent = &off
-		}
-		if !r.AllowMetaPrompt {
-			off := false
-			a.AllowMetaPrompt = &off
+		if !a.Launchable() {
+			return nil, opts, fmt.Errorf(T("%s needs a command or an ACP endpoint"), agentName)
 		}
 		out[agentName] = a
 	}
@@ -343,6 +501,94 @@ func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, conf
 		out[agentName] = a
 	}
 	return out, opts, nil
+}
+
+// validateAgentEndpointPolicies enforces endpoint-only ACP save-time policies
+// without blocking unrelated edits when a pre-existing config already carries
+// an untouched sandbox or secret: env violation on another agent.
+func validateAgentEndpointPolicies(baseAgents, oursAgents map[string]agentspec.Agent, opts config.AgentsMergeOptions) error {
+	agentOrig := map[string]string{}
+	for _, r := range opts.AgentRenames {
+		if r.From != "" && r.To != "" {
+			agentOrig[r.To] = r.From
+		}
+	}
+	profOrig := map[string]map[string]string{}
+	for ag, list := range opts.ProfileRenames {
+		m := map[string]string{}
+		for _, r := range list {
+			if r.From != "" && r.To != "" {
+				m[r.To] = r.From
+			}
+		}
+		profOrig[ag] = m
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(oursAgents)) {
+		a := oursAgents[name]
+		if !a.IsRemoteACP() {
+			continue
+		}
+		origName := name
+		if from, ok := agentOrig[name]; ok {
+			origName = from
+		}
+		baseA, hadBase := baseAgents[origName]
+		baseWasRemote := hadBase && baseA.IsRemoteACP()
+
+		// 1) Agent-level sandbox confinement check.
+		baseUnconfinablePreExisting := baseWasRemote && !baseA.Confinable("") &&
+			strings.TrimSpace(baseA.Sandbox) == strings.TrimSpace(a.Sandbox)
+		if !a.Confinable("") && !baseUnconfinablePreExisting {
+			return fmt.Errorf(T("%s: %v"), name, agentspec.ErrSandboxEndpoint)
+		}
+
+		// 2) Agent-level secret: env refs check.
+		if refs := secretref.Refs(a.Env); len(refs) > 0 {
+			var baseRefs map[string]string
+			if baseWasRemote {
+				baseRefs = secretref.Refs(baseA.Env)
+			}
+			if !baseWasRemote || !maps.Equal(refs, baseRefs) {
+				return fmt.Errorf(T("%s: secret references require a local command and cannot be used with endpoint-only ACP agents"), name)
+			}
+		}
+
+		// 3) Profile-level sandbox confinement and secret: env refs checks.
+		for _, p := range a.Profiles {
+			origProfName := p.Name
+			if from, ok := profOrig[name][p.Name]; ok {
+				origProfName = from
+			}
+			baseProf, hadBaseProf := baseA.Profile(origProfName)
+
+			if !a.Confinable(p.Name) {
+				var preExisting bool
+				if strings.TrimSpace(p.Sandbox) == "" {
+					// Inheriting a pre-existing base sandbox violation.
+					preExisting = baseUnconfinablePreExisting
+				} else {
+					preExisting = baseWasRemote && hadBaseProf &&
+						!baseA.Confinable(origProfName) &&
+						strings.TrimSpace(baseProf.Sandbox) == strings.TrimSpace(p.Sandbox)
+				}
+				if !preExisting {
+					return fmt.Errorf(T("%s:%s: %v"), name, p.Name, agentspec.ErrSandboxEndpoint)
+				}
+			}
+
+			if pRefs := secretref.Refs(p.Env); len(pRefs) > 0 {
+				var basePRefs map[string]string
+				if baseWasRemote && hadBaseProf {
+					basePRefs = secretref.Refs(baseProf.Env)
+				}
+				if !baseWasRemote || !hadBaseProf || !maps.Equal(pRefs, basePRefs) {
+					return fmt.Errorf(T("%s:%s: secret references require a local command and cannot be used with endpoint-only ACP agents"), name, p.Name)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func parseEnvLocalized(s string) (map[string]string, error) {
@@ -566,6 +812,15 @@ func (d *agentDraft) setOmpProtocol(mode string) error {
 		return err
 	}
 	wantACP := mode == agentspec.ProtocolACP
+	if wantACP && normDraftACPTransport(d.ACPTransport) != "" && len(command) == 0 {
+		d.Protocol = mode
+		return nil
+	}
+	if !wantACP && len(command) == 0 {
+		d.Command = agentspec.JoinArgs(agentspec.Builtin["omp"])
+		d.Protocol = mode
+		return nil
+	}
 	if wantACP && len(command) == 0 {
 		command = slices.Clone(agentspec.Builtin["omp"])
 	}
@@ -786,7 +1041,14 @@ func agentItem(m *model, open *ggui.StateValue[string], shown ggui.Readable[stri
 		d := m.agentRow(a.ID)
 		var parts []string
 		if d.Protocol == agentspec.ProtocolACP {
-			parts = append(parts, "ACP")
+			if draftIsRemoteACP(d) {
+				parts = append(parts, "ACP", acpTransportBadge(d.ACPTransport))
+				if ep := redactEndpointForDisplay(d.ACPEndpoint); ep != "" {
+					parts = append(parts, ep)
+				}
+			} else {
+				parts = append(parts, "ACP")
+			}
 		}
 		if d.Model != "" {
 			parts = append(parts, modelName(d.Model))
@@ -938,17 +1200,35 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 			).Gap(2).Stretch()),
 		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(8, 10)
 	}))
-	if rowCtrl := modelEffortPermissionRow(m, a, a.Agent, mono, false); rowCtrl != nil {
-		children = append(children, rowCtrl)
-	}
+	children = append(children, ggui.Reactive(func() ggui.Widget {
+		d := m.agentRow(a.ID)
+		spec, err := draftLaunchSpec(d)
+		if err != nil || !spec.IsRemoteACP() || spec.ACP == nil {
+			return widget.Box()
+		}
+		tBadge := acpTransportBadge(spec.ACP.Transport)
+		ep := redactEndpointForDisplay(spec.ACP.Endpoint)
+		locality := T("Remote endpoint")
+		if spec.ACP.LocalEndpoint() {
+			locality = T("Local endpoint")
+		}
+		return widget.Box(widget.Row(
+			icon("info").Size(14).Color(skin.Muted),
+			widget.Expanded(widget.Column(
+				widget.Row(
+					widget.Text(Tf("ACP · %s · %s", tBadge, ep)).Size(12).Weight(ggui.WeightMedium).Style(mono),
+					widget.Spacer(),
+					widget.Box(widget.Text(locality).Size(11).Color(skin.Muted)).Fill(skin.Surface2).Radius(999).Pad(1, 8),
+				).Gap(8).Align(widget.AlignCenter),
+				muted(widget.Text(T("Reached via endpoint (no local binary required)")).Size(11.5)),
+			).Gap(3).Stretch()),
+		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(8, 10)
+	}))
 	children = append(children,
+		modelEffortPermissionRow(m, a, a.Agent, mono, false),
 		fastModeSection(m, a.ID, a.Agent, a.Agent, false),
 		claudeSettingsSection(m, a.ID, a.Agent, a.Agent, false),
-	)
-	if agentName == "omp" || showCommand || a.Protocol == agentspec.ProtocolACP {
-		children = append(children, acpProtocolSection(m, a.ID, a.Agent, mono))
-	}
-	children = append(children,
+		acpProtocolSection(m, a.ID, a.Agent, mono),
 		sandboxSection(m, a.ID, a.Agent, false),
 		executionSwitches(m, a.ID, a.Agent, false),
 		advancedOptionsSection(m, a, a.Agent, mono, false, showCommand, advancedOpen),
@@ -1016,17 +1296,65 @@ func agentOffered(m *model, id int, name string) ggui.Widget {
 // can start: a profile goes with its agent.
 func agentReady(r agentDraft) bool { return r.IsProfile || draftInstalled(r) }
 
-// draftInstalled reports whether the program of the agent row d, as its
-// command now reads, is installed.
+// draftInstalled reports whether the agent row d can launch on this node:
+// either its program is installed, or it is a valid endpoint-only ACP agent.
 func draftInstalled(d agentDraft) bool {
-	command, err := agentspec.SplitArgs(d.Command)
+	a, err := draftLaunchSpec(d)
 	if err != nil {
 		return false
 	}
-	if len(command) == 0 {
-		command = slices.Clone(agentspec.Builtin[d.Agent])
+	return a.Installed()
+}
+
+// draftIsRemoteACP reports whether the agent row d is configured as an
+// endpoint-only (non-stdio, no command) ACP agent.
+func draftIsRemoteACP(d agentDraft) bool {
+	a, err := draftLaunchSpec(d)
+	if err != nil {
+		return false
 	}
-	return agentspec.Agent{Command: command}.Installed()
+	return a.IsRemoteACP()
+}
+
+// draftSandboxUnconfinable reports whether the agent or profile row id sets
+// (or inherits) a sandbox that cannot confine an endpoint-only ACP agent.
+func draftSandboxUnconfinable(rows []agentDraft, id int, isProfile bool) bool {
+	var row, baseRow agentDraft
+	for _, r := range rows {
+		if r.ID == id {
+			row = r
+			break
+		}
+	}
+	if row.ID == 0 {
+		return false
+	}
+	if !isProfile {
+		baseRow = row
+	} else {
+		for _, r := range rows {
+			if !r.IsProfile && r.Agent == row.Agent {
+				baseRow = r
+				break
+			}
+		}
+	}
+	a, err := draftLaunchSpec(baseRow)
+	if err != nil || !a.IsRemoteACP() {
+		return false
+	}
+	if !isProfile {
+		return !a.Confinable("")
+	}
+	profName := strings.TrimSpace(row.Profile)
+	if profName == "" {
+		profName = "__draft__"
+	}
+	a.Profiles = []agentspec.Profile{{
+		Name:    profName,
+		Sandbox: strings.TrimSpace(row.Sandbox),
+	}}
+	return !a.Confinable(profName)
 }
 
 // profileCard is a standalone separated card for one agent profile: its name
@@ -1058,10 +1386,8 @@ func profileCardWithState(m *model, p agentDraft, mono ggui.TextStyle, advancedO
 				Multiline().Lines(2).Placeholder(T("For example: Reviews Go concurrency, cancellation and race conditions.")).
 				Name(Tf("%s description", target))),
 	}
-	if rowCtrl := modelEffortPermissionRow(m, p, target, mono, true); rowCtrl != nil {
-		body = append(body, rowCtrl)
-	}
 	body = append(body,
+		modelEffortPermissionRow(m, p, target, mono, true),
 		fastModeSection(m, id, p.Agent, target, true),
 		claudeSettingsSection(m, id, p.Agent, target, true),
 		sandboxSection(m, id, target, true),
@@ -1126,10 +1452,37 @@ func advancedOptionsSection(m *model, rowDraft agentDraft, target string, mono g
 
 	body := reveal(isOpen, func() ggui.Widget {
 		var fields []ggui.Widget
-		if showCommand {
-			fields = append(fields, compactField(T("Command"), T("The program and any arguments it always needs."),
-				ui.TextField(m.agentField(id, func(d *agentDraft) *string { return &d.Command })).
-					Style(mono).Name(Tf("%s command", target))))
+		if !isProfile {
+			cmdMode := ggui.Derived(func() string {
+				d := m.agentRow(id)
+				if d.Protocol == agentspec.ProtocolACP && normDraftACPTransport(d.ACPTransport) != "" {
+					return "optional"
+				}
+				if showCommand {
+					return "required"
+				}
+				return "hidden"
+			})
+			fields = append(fields, ggui.View(cmdMode, func(mode string) ggui.Widget {
+				switch mode {
+				case "optional":
+					return compactField(
+						T("Command"),
+						T("Optional — leave empty to connect to an already-running endpoint."),
+						ui.TextField(m.agentField(id, func(d *agentDraft) *string { return &d.Command })).
+							Style(mono).Placeholder(T("Endpoint only (leave empty)")).Name(Tf("%s command", target)),
+					)
+				case "required":
+					return compactField(
+						T("Command"),
+						T("The program and any arguments it always needs."),
+						ui.TextField(m.agentField(id, func(d *agentDraft) *string { return &d.Command })).
+							Style(mono).Name(Tf("%s command", target)),
+					)
+				default:
+					return widget.Box()
+				}
+			}))
 		}
 
 		flagsInput := ui.TextField(m.agentField(id, func(d *agentDraft) *string { return &d.Args })).
@@ -1366,7 +1719,24 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 			widget.Box(protoSelect).Width(200),
 		).Gap(10).Align(widget.AlignCenter)
 	} else {
-		protoBind := m.agentField(id, func(d *agentDraft) *string { return &d.Protocol })
+		protoBind := ggui.Bind(func() string {
+			return m.agentRow(id).Protocol
+		}, func(mode string) {
+			rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
+			for i := range rows {
+				if rows[i].ID != id {
+					continue
+				}
+				rows[i].Protocol = mode
+				if mode != agentspec.ProtocolACP && strings.TrimSpace(rows[i].Command) == "" {
+					if def, builtin := agentspec.Builtin[rows[i].Agent]; builtin {
+						rows[i].Command = agentspec.JoinArgs(def)
+					}
+				}
+				break
+			}
+			m.settings.AgentDraft.Set(rows)
+		})
 		protoSelect := ui.Select(protoBind).Options([]string{agentspec.ProtocolPTY, agentspec.ProtocolACP}).Format(func(v string) string {
 			if v == agentspec.ProtocolACP {
 				return T("ACP (Agent Client Protocol)")
@@ -1377,16 +1747,94 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 		head = widget.Row(
 			widget.Expanded(widget.Column(
 				widget.Text(T("Protocol")).Size(12.5).Weight(ggui.WeightMedium),
-				muted(widget.Text(T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio.")).Size(11.5)),
+				muted(widget.Text(T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio or an HTTP, WebSocket, or Unix endpoint.")).Size(11.5)),
 			).Gap(2).Stretch()),
 			widget.Box(protoSelect).Width(200),
 		).Gap(10).Align(widget.AlignCenter)
 	}
 
-	acpDetails := ggui.Reactive(func() ggui.Widget {
-		if m.agentRow(id).Protocol != agentspec.ProtocolACP {
+	isACP := ggui.Derived(func() bool {
+		return m.agentRow(id).Protocol == agentspec.ProtocolACP
+	})
+	acpDetails := ggui.View(isACP, func(show bool) ggui.Widget {
+		if !show {
 			return widget.Box()
 		}
+
+		transportBind := ggui.Bind(func() string {
+			return normDraftACPTransport(m.agentRow(id).ACPTransport)
+		}, func(v string) {
+			t := normDraftACPTransport(v)
+			rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
+			for i := range rows {
+				if rows[i].ID != id {
+					continue
+				}
+				rows[i].ACPTransport = t
+				if t == "" && strings.TrimSpace(rows[i].Command) == "" {
+					if def, builtin := agentspec.Builtin[rows[i].Agent]; builtin {
+						cmd := slices.Clone(def)
+						if rows[i].Agent == "omp" {
+							cmd = agentspec.WithOMPACPSubcommand(cmd, true)
+						}
+						rows[i].Command = agentspec.JoinArgs(cmd)
+					}
+				}
+				break
+			}
+			m.settings.AgentDraft.Set(rows)
+		})
+		transportSelect := ui.Select(transportBind).Options([]string{
+			"",
+			agentspec.ACPTransportHTTP,
+			agentspec.ACPTransportWS,
+			agentspec.ACPTransportUnix,
+			agentspec.ACPTransportUnixHTTP,
+		}).Format(acpTransportOptionLabel).Name(Tf("%s acp transport", target))
+
+		transportRow := widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("ACP transport")).Size(12).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("Connect over local stdio, or reach an HTTP, WebSocket, or Unix socket ACP endpoint.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			widget.Box(transportSelect).Width(184),
+		).Gap(10).Align(widget.AlignCenter)
+
+		transportState := ggui.Derived(func() string {
+			return normDraftACPTransport(m.agentRow(id).ACPTransport)
+		})
+		endpointSection := ggui.View(transportState, func(t string) ggui.Widget {
+			if t == "" {
+				return widget.Box()
+			}
+			endpointField := compactField(
+				T("ACP endpoint"),
+				T("Target URL or Unix socket path. Stays local to this node and is not synced across nodes."),
+				ui.TextField(m.agentField(id, func(d *agentDraft) *string { return &d.ACPEndpoint })).
+					Style(mono).Placeholder(acpEndpointPlaceholder(t)).Name(Tf("%s acp endpoint", target)),
+			)
+			cmdStatus := ggui.Reactive(func() ggui.Widget {
+				d := m.agentRow(id)
+				if strings.TrimSpace(d.Command) == "" {
+					return muted(widget.Text(T("Endpoint only — no local command will be started.")).Size(11.5))
+				}
+				return widget.Row(
+					widget.Expanded(muted(widget.Text(T("A local command is set. Clear it to connect endpoint-only.")).Size(11.5))),
+					ui.Button(T("Endpoint only (clear command)"), func() {
+						rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
+						for i := range rows {
+							if rows[i].ID == id {
+								rows[i].Command = ""
+								break
+							}
+						}
+						m.settings.AgentDraft.Set(rows)
+					}).Ghost().Pad(4, 8).Radius(6).Name(Tf("%s clear command", target)),
+				).Gap(8).Align(widget.AlignCenter)
+			})
+			return widget.Column(endpointField, cmdStatus).Gap(6).Stretch()
+		})
+
 		verBind := m.agentField(id, func(d *agentDraft) *string { return &d.ACPVersion })
 		verSelect := ui.Select(verBind).Options([]string{"", agentspec.ACPVersion2, agentspec.ACPVersion1}).Format(func(v string) string {
 			switch v {
@@ -1434,6 +1882,9 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 
 		return widget.Column(
 			hline(),
+			transportRow,
+			endpointSection,
+			hline(),
 			verRow,
 			hline(),
 			fsRow,
@@ -1480,13 +1931,28 @@ func sandboxSection(m *model, id int, target string, isProfile bool) ggui.Widget
 	choose := ui.Select(bind).Options(options).Format(func(s string) string {
 		return sandboxOptionLabel(s, isProfile)
 	}).Name(Tf("%s sandbox", target))
-	return widget.Box(widget.Row(
-		widget.Expanded(widget.Column(
-			widget.Text(T("Workspace sandbox")).Size(12.5).Weight(ggui.WeightMedium),
-			muted(widget.Text(T("Run sessions in an OS sandbox that lets them write to their project but not to Mako's settings, git hooks, or agent settings, which would run code outside it. The agent keeps its own settings and sign-in for sandboxed sessions. With the SSH agent, sessions can also sign in to SSH hosts and push to git remotes over SSH, where what they run is outside the sandbox. A session keeps the sandbox it started in. macOS only: elsewhere, sandboxed sessions do not start.")).Size(11.5)),
-		).Gap(2).Stretch()),
-		widget.Box(choose).Width(156),
-	).Gap(10).Align(widget.AlignCenter)).
+	unconfinable := ggui.Derived(func() bool {
+		return draftSandboxUnconfinable(m.settings.AgentDraft.Get(), id, isProfile)
+	})
+	warnBanner := ggui.View(unconfinable, func(show bool) ggui.Widget {
+		if !show {
+			return widget.Box()
+		}
+		return widget.Box(widget.Row(
+			icon("shield-alert").Size(14).Color(skin.DotWaiting),
+			widget.Expanded(widget.Text(T("A sandbox cannot confine an endpoint-only ACP agent because Mako does not start a local process for it. Choose Off or add a local command.")).Size(11.5).Color(skin.DotWaiting)),
+		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface1).Border(1, skin.DotWaiting).Radius(6).Pad(8, 10)
+	})
+	return widget.Box(widget.Column(
+		widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("Workspace sandbox")).Size(12.5).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("Run sessions in an OS sandbox that lets them write to their project but not to Mako's settings, git hooks, or agent settings, which would run code outside it. The agent keeps its own settings and sign-in for sandboxed sessions. With the SSH agent, sessions can also sign in to SSH hosts and push to git remotes over SSH, where what they run is outside the sandbox. A session keeps the sandbox it started in. macOS only: elsewhere, sandboxed sessions do not start.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			widget.Box(choose).Width(156),
+		).Gap(10).Align(widget.AlignCenter),
+		warnBanner,
+	).Gap(8).Stretch()).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 
@@ -1871,7 +2337,7 @@ func (m *model) isDraftACP(agentName string) bool {
 // modelEffortPermissionRow lays out Model, Effort, and Permission (including
 // YOLO) in a single aligned horizontal row.
 func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono ggui.TextStyle, isProfile bool) ggui.Widget {
-	entry, hasDriver := registry.Lookup(rowDraft.Agent)
+	entry, _ := registry.Lookup(rowDraft.Agent)
 	modelFlag, okModel := entry.Driver.(agent.ModelFlag)
 	driverModel := okModel && modelFlag.ModelArgs("x") != nil
 	effortFlag, okEffort := entry.Driver.(agent.EffortFlag)
@@ -1883,11 +2349,6 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 	}
 	_, driverYolo := entry.Driver.(agent.YoloFlag)
 	_, hasCatalog := entry.Driver.(agent.ModelCatalog)
-
-	// Static check for non-ACP built-in agents that expose none of these controls.
-	if hasDriver && !driverModel && !driverEffort && len(permModes) == 0 && !driverYolo && rowDraft.Protocol != agentspec.ProtocolACP {
-		return nil
-	}
 
 	defaultLabel := T("The agent's default")
 	if isProfile {

@@ -71,6 +71,8 @@ func TestValidateProtocolRejectsRelativeUnixEndpoints(t *testing.T) {
 	absSock := filepath.Join(t.TempDir(), "acp.sock")
 	for _, transport := range []string{ACPTransportUnix, ACPTransportUnixHTTP} {
 		for _, bad := range []string{
+			"",
+			"   ",
 			"acp.sock",
 			"./acp.sock",
 			"../acp.sock",
@@ -79,10 +81,13 @@ func TestValidateProtocolRejectsRelativeUnixEndpoints(t *testing.T) {
 			"unix://../acp.sock",
 			"unix://",
 		} {
-			a := Agent{Protocol: ProtocolACP, ACP: &ACPSettings{Transport: transport, Endpoint: bad}}
-			if err := a.ValidateProtocol(); err == nil {
-				t.Errorf("ValidateProtocol(%s %q) = nil, want error", transport, bad)
+			for _, cmd := range [][]string{nil, {"my-acp"}} {
+				a := Agent{Protocol: ProtocolACP, Command: cmd, ACP: &ACPSettings{Transport: transport, Endpoint: bad}}
+				if err := a.ValidateProtocol(); err == nil {
+					t.Errorf("ValidateProtocol(%s %q cmd=%v) = nil, want error", transport, bad, cmd)
+				}
 			}
+			a := Agent{Protocol: ProtocolACP, ACP: &ACPSettings{Transport: transport, Endpoint: bad}}
 			if a.ACP.LocalEndpoint() {
 				t.Errorf("LocalEndpoint(%s %q) = true, want false", transport, bad)
 			}
@@ -95,6 +100,33 @@ func TestValidateProtocolRejectsRelativeUnixEndpoints(t *testing.T) {
 			if !a.ACP.LocalEndpoint() {
 				t.Errorf("LocalEndpoint(%s %q) = false, want true", transport, good)
 			}
+		}
+	}
+}
+
+func TestValidateProtocolAllowsHTTPWSDynamicPortWithCommand(t *testing.T) {
+	for _, transport := range []string{ACPTransportHTTP, ACPTransportWS} {
+		withCmd := Agent{
+			Protocol: ProtocolACP,
+			Command:  []string{"my-acp"},
+			ACP:      &ACPSettings{Transport: transport},
+		}
+		if err := withCmd.ValidateProtocol(); err != nil {
+			t.Errorf("ValidateProtocol(%s + command, empty endpoint) = %v, want nil", transport, err)
+		}
+		if !withCmd.Launchable() {
+			t.Errorf("Launchable(%s + command, empty endpoint) = false, want true", transport)
+		}
+
+		noCmd := Agent{
+			Protocol: ProtocolACP,
+			ACP:      &ACPSettings{Transport: transport},
+		}
+		if err := noCmd.ValidateProtocol(); err != nil {
+			t.Errorf("ValidateProtocol(%s, no command, empty endpoint) = %v, want nil", transport, err)
+		}
+		if noCmd.Launchable() {
+			t.Errorf("Launchable(%s, no command, empty endpoint) = true, want false", transport)
 		}
 	}
 }

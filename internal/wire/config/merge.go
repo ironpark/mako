@@ -314,13 +314,13 @@ func sameMCPCommand(a, b *mcp.Command) bool {
 
 // Agent & Profile canonicalization --------------------------------------------
 
-func effectiveAgentCommand(name string, cmd []string) []string {
-	if len(cmd) == 0 {
+func effectiveAgentCommand(name string, a agentspec.Agent) []string {
+	if len(a.Command) == 0 && !a.IsRemoteACP() {
 		if def, ok := agentspec.Builtin[name]; ok {
 			return def
 		}
 	}
-	return cmd
+	return a.Command
 }
 
 func canonicalAgentArgsPerm(name string, a agentspec.Agent) ([]string, string) {
@@ -368,6 +368,18 @@ func normAgentProtocol(s string) string {
 	return s
 }
 
+func normACPTransport(s string) string {
+	t := strings.ToLower(strings.TrimSpace(s))
+	switch t {
+	case "", agentspec.ACPTransportStdio:
+		return ""
+	case "websocket":
+		return agentspec.ACPTransportWS
+	default:
+		return t
+	}
+}
+
 func normACP(protocol string, acp *agentspec.ACPSettings) agentspec.ACPSettings {
 	if normAgentProtocol(protocol) != agentspec.ProtocolACP || acp == nil {
 		return agentspec.ACPSettings{}
@@ -384,16 +396,25 @@ func normACP(protocol string, acp *agentspec.ACPSettings) agentspec.ACPSettings 
 	}
 	return agentspec.ACPSettings{
 		Version:       ver,
+		Transport:     normACPTransport(acp.Transport),
+		Endpoint:      strings.TrimSpace(acp.Endpoint),
 		AllowFS:       acp.AllowFS,
 		AllowTerminal: acp.AllowTerminal,
 		AuthMethod:    strings.TrimSpace(acp.AuthMethod),
 	}
 }
 
+func acpSettingsPtr(s agentspec.ACPSettings) *agentspec.ACPSettings {
+	if s == (agentspec.ACPSettings{}) {
+		return nil
+	}
+	return &s
+}
+
 // SameAgentOwnFields reports whether two Agent definitions have identical
 // base-agent settings (excluding Profiles).
 func SameAgentOwnFields(name string, a, b agentspec.Agent) bool {
-	if !SameArgs(effectiveAgentCommand(name, a.Command), effectiveAgentCommand(name, b.Command)) {
+	if !SameArgs(effectiveAgentCommand(name, a), effectiveAgentCommand(name, b)) {
 		return false
 	}
 	aArgs, aPerm := canonicalAgentArgsPerm(name, a)
@@ -948,7 +969,7 @@ func MergeAgents(base, ours, theirs map[string]agentspec.Agent, opts AgentsMerge
 
 func lookupForMerge(name string, m map[string]agentspec.Agent) (agentspec.Agent, bool) {
 	if a, ok := m[name]; ok {
-		if len(a.Command) == 0 {
+		if !a.Launchable() {
 			if def, builtin := agentspec.Builtin[name]; builtin {
 				a.Command = slices.Clone(def)
 			}
@@ -969,6 +990,81 @@ func isDefaultBuiltinAgent(name string, a agentspec.Agent) bool {
 	return SameAgent(name, a, agentspec.Agent{Command: def})
 }
 
+type profileSandboxPolicy int
+
+const (
+	profileSandboxNormal profileSandboxPolicy = iota
+	profileSandboxClearKeepOurs
+	profileSandboxClearOverrideTheirs
+	profileSandboxClearSilent
+)
+
+func recordACPFieldDiffs(prefix string, base, other agentspec.ACPSettings, dst *[]string) {
+	if dst == nil {
+		return
+	}
+	if other.Version != base.Version {
+		*dst = appendUnique(*dst, prefix+".acp.version")
+	}
+	if other.Transport != base.Transport {
+		*dst = appendUnique(*dst, prefix+".acp.transport")
+	}
+	if other.Endpoint != base.Endpoint {
+		*dst = appendUnique(*dst, prefix+".acp.endpoint")
+	}
+	if other.AllowFS != base.AllowFS {
+		*dst = appendUnique(*dst, prefix+".acp.allow_fs")
+	}
+	if other.AllowTerminal != base.AllowTerminal {
+		*dst = appendUnique(*dst, prefix+".acp.allow_terminal")
+	}
+	if other.AuthMethod != base.AuthMethod {
+		*dst = appendUnique(*dst, prefix+".acp.auth_method")
+	}
+}
+
+func mergeACPEndpointPair(prefix, bT, bE, oT, oE, tT, tE string, rep *MergeReport) (string, string) {
+	if oT == bT && oE == bE {
+		return tT, tE
+	}
+	if oT == tT && oE == tE {
+		return tT, tE
+	}
+	if rep != nil {
+		if tT != bT {
+			rep.Overrode = appendUnique(rep.Overrode, prefix+".acp.transport")
+		}
+		if tE != bE {
+			rep.Overrode = appendUnique(rep.Overrode, prefix+".acp.endpoint")
+		}
+	}
+	return oT, oE
+}
+
+func mergeACPSettings(prefix string, bACP, oACP, tACP agentspec.ACPSettings, rep *MergeReport) *agentspec.ACPSettings {
+	ver := MergeScalar(prefix+".acp.version", bACP.Version, oACP.Version, tACP.Version, eqTrim, rep)
+	transport, endpoint := mergeACPEndpointPair(prefix, bACP.Transport, bACP.Endpoint, oACP.Transport, oACP.Endpoint, tACP.Transport, tACP.Endpoint, rep)
+	allowFS := MergeScalar(prefix+".acp.allow_fs", bACP.AllowFS, oACP.AllowFS, tACP.AllowFS, eqBool, rep)
+	allowTerm := MergeScalar(prefix+".acp.allow_terminal", bACP.AllowTerminal, oACP.AllowTerminal, tACP.AllowTerminal, eqBool, rep)
+	auth := MergeScalar(prefix+".acp.auth_method", bACP.AuthMethod, oACP.AuthMethod, tACP.AuthMethod, eqTrim, rep)
+	return acpSettingsPtr(agentspec.ACPSettings{
+		Version:       ver,
+		Transport:     transport,
+		Endpoint:      endpoint,
+		AllowFS:       allowFS,
+		AllowTerminal: allowTerm,
+		AuthMethod:    auth,
+	})
+}
+
+func restoreBuiltinIfUnlaunchable(name string, out *agentspec.Agent) {
+	if !out.Launchable() {
+		if def, builtin := agentspec.Builtin[name]; builtin {
+			out.Command = slices.Clone(def)
+		}
+	}
+}
+
 func mergeSingleAgent(
 	name string,
 	base, ours, theirs agentspec.Agent,
@@ -977,18 +1073,6 @@ func mergeSingleAgent(
 ) (agentspec.Agent, map[string]string, error) {
 	prefix := "agents." + name
 	var out agentspec.Agent
-
-	bCmd := effectiveAgentCommand(name, base.Command)
-	oCmd := effectiveAgentCommand(name, ours.Command)
-	tCmd := effectiveAgentCommand(name, theirs.Command)
-	if SameArgs(oCmd, bCmd) {
-		out.Command = slices.Clone(theirs.Command)
-		if len(out.Command) == 0 && len(tCmd) > 0 {
-			out.Command = slices.Clone(tCmd)
-		}
-	} else {
-		out.Command = slices.Clone(MergeScalar(prefix+".command", bCmd, oCmd, tCmd, SameArgs, rep))
-	}
 
 	bArgs, bPerm := canonicalAgentArgsPerm(name, base)
 	oArgs, oPerm := canonicalAgentArgsPerm(name, ours)
@@ -1042,34 +1126,131 @@ func mergeSingleAgent(
 		out.Claude.AutoMemory = cloneBoolPtr(theirs.Claude.AutoMemory)
 	}
 
+	// Atomic Launch Mode 3-way merge: Protocol + ACP.* + Command (+ clearing base
+	// & profile Sandboxes whenever the merged agent is endpoint-only ACP).
+	bRemote := base.IsRemoteACP()
+	oRemote := ours.IsRemoteACP()
+	tRemote := theirs.IsRemoteACP()
+	bCmd := effectiveAgentCommand(name, base)
+	oCmd := effectiveAgentCommand(name, ours)
+	tCmd := effectiveAgentCommand(name, theirs)
+	bACP := normACP(base.Protocol, base.ACP)
+	oACP := normACP(ours.Protocol, ours.ACP)
+	tACP := normACP(theirs.Protocol, theirs.ACP)
 	eqAgentSandbox := func(a, b string) bool { return normAgentSandbox(a) == normAgentSandbox(b) }
-	if eqAgentSandbox(ours.Sandbox, base.Sandbox) {
-		out.Sandbox = theirs.Sandbox
-	} else {
-		out.Sandbox = normAgentSandbox(MergeScalar(prefix+".sandbox", base.Sandbox, ours.Sandbox, theirs.Sandbox, eqAgentSandbox, rep))
-	}
-
 	eqProto := func(a, b string) bool { return normAgentProtocol(a) == normAgentProtocol(b) }
-	out.Protocol = normAgentProtocol(MergeScalar(prefix+".protocol", base.Protocol, ours.Protocol, theirs.Protocol, eqProto, rep))
-	if out.IsACP() {
-		bACP := normACP(agentspec.ProtocolACP, base.ACP)
-		oACP := normACP(agentspec.ProtocolACP, ours.ACP)
-		tACP := normACP(agentspec.ProtocolACP, theirs.ACP)
-		ver := MergeScalar(prefix+".acp.version", bACP.Version, oACP.Version, tACP.Version, eqTrim, rep)
-		allowFS := MergeScalar(prefix+".acp.allow_fs", bACP.AllowFS, oACP.AllowFS, tACP.AllowFS, eqBool, rep)
-		allowTerm := MergeScalar(prefix+".acp.allow_terminal", bACP.AllowTerminal, oACP.AllowTerminal, tACP.AllowTerminal, eqBool, rep)
-		auth := MergeScalar(prefix+".acp.auth_method", bACP.AuthMethod, oACP.AuthMethod, tACP.AuthMethod, eqTrim, rep)
-		if ver != "" || allowFS || allowTerm || auth != "" {
-			out.ACP = &agentspec.ACPSettings{
-				Version:       ver,
-				AllowFS:       allowFS,
-				AllowTerminal: allowTerm,
-				AuthMethod:    auth,
+
+	sbPolicy := profileSandboxNormal
+	switch {
+	case oRemote && tRemote:
+		// Case E: both sides are endpoint-only ACP.
+		out.Protocol = agentspec.ProtocolACP
+		out.Command = nil
+		out.Sandbox = ""
+		out.ACP = mergeACPSettings(prefix, bACP, oACP, tACP, rep)
+		sbPolicy = profileSandboxClearSilent
+
+	case !oRemote && tRemote && !bRemote:
+		// Cases B & C: theirs switched to endpoint-only while ours stayed non-remote
+		// (editing command, sandbox, profile sandbox, etc.). Adopt theirs's
+		// endpoint-only mode atomically; never synthesize a hybrid or !Confinable agent.
+		out.Protocol = agentspec.ProtocolACP
+		out.Command = nil
+		out.Sandbox = ""
+		out.ACP = acpSettingsPtr(tACP)
+		sbPolicy = profileSandboxClearKeepOurs
+		if rep != nil {
+			if !SameArgs(oCmd, bCmd) {
+				rep.Kept = appendUnique(rep.Kept, prefix+".command")
+			}
+			if !eqAgentSandbox(ours.Sandbox, base.Sandbox) && normAgentSandbox(ours.Sandbox) != "" {
+				rep.Kept = appendUnique(rep.Kept, prefix+".sandbox")
+			}
+			if !eqProto(ours.Protocol, base.Protocol) {
+				rep.Kept = appendUnique(rep.Kept, prefix+".protocol")
+			}
+			if ours.IsACP() {
+				recordACPFieldDiffs(prefix, bACP, oACP, &rep.Kept)
 			}
 		}
+
+	case bRemote && !oRemote && tRemote:
+		// Case A: base was endpoint-only, ours switched to PTY/stdio (non-remote),
+		// theirs stayed endpoint-only (possibly editing acp.*). Ours wins non-remote mode.
+		out.Protocol = normAgentProtocol(ours.Protocol)
+		out.Command = slices.Clone(ours.Command)
+		if out.IsACP() {
+			out.ACP = acpSettingsPtr(oACP)
+		}
+		restoreBuiltinIfUnlaunchable(name, &out)
+		out.Sandbox = normAgentSandbox(ours.Sandbox)
+		if rep != nil {
+			recordACPFieldDiffs(prefix, bACP, tACP, &rep.Overrode)
+		}
+
+	case oRemote && !tRemote && (!bRemote || oACP != bACP):
+		// Case D: ours switched to (or edited while in) endpoint-only ACP while
+		// theirs is non-remote (editing command/sandbox or switching away).
+		out.Protocol = agentspec.ProtocolACP
+		out.Command = nil
+		out.Sandbox = ""
+		out.ACP = acpSettingsPtr(oACP)
+		sbPolicy = profileSandboxClearOverrideTheirs
+		if rep != nil {
+			if !SameArgs(tCmd, bCmd) {
+				rep.Overrode = appendUnique(rep.Overrode, prefix+".command")
+			}
+			if !eqAgentSandbox(theirs.Sandbox, base.Sandbox) && normAgentSandbox(theirs.Sandbox) != "" {
+				rep.Overrode = appendUnique(rep.Overrode, prefix+".sandbox")
+			}
+			if !eqProto(theirs.Protocol, base.Protocol) {
+				rep.Overrode = appendUnique(rep.Overrode, prefix+".protocol")
+			}
+			if theirs.IsACP() {
+				recordACPFieldDiffs(prefix, bACP, tACP, &rep.Overrode)
+			}
+		}
+
+	case bRemote && oRemote && !tRemote:
+		// Base was endpoint-only, ours did not edit launch mode (oACP == bACP),
+		// and theirs switched to non-remote. Adopt theirs's non-remote launch mode.
+		out.Protocol = normAgentProtocol(theirs.Protocol)
+		out.Command = slices.Clone(theirs.Command)
+		if out.IsACP() {
+			out.ACP = acpSettingsPtr(tACP)
+		}
+		restoreBuiltinIfUnlaunchable(name, &out)
+		if eqAgentSandbox(ours.Sandbox, base.Sandbox) {
+			out.Sandbox = theirs.Sandbox
+		} else {
+			out.Sandbox = normAgentSandbox(MergeScalar(prefix+".sandbox", base.Sandbox, ours.Sandbox, theirs.Sandbox, eqAgentSandbox, rep))
+		}
+
+	default:
+		// Case F: neither side is endpoint-only.
+		if SameArgs(oCmd, bCmd) {
+			out.Command = slices.Clone(theirs.Command)
+			if len(out.Command) == 0 && len(tCmd) > 0 {
+				out.Command = slices.Clone(tCmd)
+			}
+		} else {
+			out.Command = slices.Clone(MergeScalar(prefix+".command", bCmd, oCmd, tCmd, SameArgs, rep))
+		}
+		if eqAgentSandbox(ours.Sandbox, base.Sandbox) {
+			out.Sandbox = theirs.Sandbox
+		} else {
+			out.Sandbox = normAgentSandbox(MergeScalar(prefix+".sandbox", base.Sandbox, ours.Sandbox, theirs.Sandbox, eqAgentSandbox, rep))
+		}
+		out.Protocol = normAgentProtocol(MergeScalar(prefix+".protocol", base.Protocol, ours.Protocol, theirs.Protocol, eqProto, rep))
+		if out.IsACP() {
+			out.ACP = mergeACPSettings(prefix, bACP, oACP, tACP, rep)
+		} else if rep != nil && theirs.IsACP() && !eqProto(ours.Protocol, base.Protocol) {
+			recordACPFieldDiffs(prefix, bACP, tACP, &rep.Overrode)
+		}
+		restoreBuiltinIfUnlaunchable(name, &out)
 	}
 
-	profs, renamedMap, err := mergeProfiles(name, base.Profiles, ours.Profiles, theirs.Profiles, profRenames, rep)
+	profs, renamedMap, err := mergeProfiles(name, base.Profiles, ours.Profiles, theirs.Profiles, profRenames, sbPolicy, rep)
 	if err != nil {
 		return out, nil, err
 	}
@@ -1077,10 +1258,27 @@ func mergeSingleAgent(
 	return out, renamedMap, nil
 }
 
+func sanitizeStandaloneProfileSandbox(agentName string, p *agentspec.Profile, fromOurs bool, sbPolicy profileSandboxPolicy, rep *MergeReport) {
+	if sbPolicy == profileSandboxNormal || normAgentSandbox(p.Sandbox) == "" {
+		return
+	}
+	p.Sandbox = ""
+	if rep == nil {
+		return
+	}
+	path := "agents." + agentName + ".profiles." + p.Name + ".sandbox"
+	if fromOurs && sbPolicy == profileSandboxClearKeepOurs {
+		rep.Kept = appendUnique(rep.Kept, path)
+	} else if !fromOurs && sbPolicy == profileSandboxClearOverrideTheirs {
+		rep.Overrode = appendUnique(rep.Overrode, path)
+	}
+}
+
 func mergeProfiles(
 	agentName string,
 	base, ours, theirs []agentspec.Profile,
 	renames []Rename,
+	sbPolicy profileSandboxPolicy,
 	rep *MergeReport,
 ) ([]agentspec.Profile, map[string]string, error) {
 	baseByName := make(map[string]agentspec.Profile, len(base))
@@ -1135,14 +1333,18 @@ func mergeProfiles(
 		switch {
 		case !inO && !inB:
 			// Newly added on disk -> keep!
-			out = append(out, cloneProfileSpec(tp))
+			cp := cloneProfileSpec(tp)
+			sanitizeStandaloneProfileSandbox(agentName, &cp, false, sbPolicy, rep)
+			out = append(out, cp)
 			placed[targetName] = true
 
 		case !inO && inB:
 			// Deleted on page.
 			if !SameProfile(agentName, tp, bp) {
 				// Edited on disk while deleted on page -> Keep disk edit!
-				out = append(out, cloneProfileSpec(tp))
+				cp := cloneProfileSpec(tp)
+				sanitizeStandaloneProfileSandbox(agentName, &cp, false, sbPolicy, rep)
+				out = append(out, cp)
 				placed[origName] = true
 				if rep != nil {
 					rep.Kept = appendUnique(rep.Kept, agentName+":"+origName)
@@ -1154,7 +1356,7 @@ func mergeProfiles(
 			if !inB {
 				baseProf = agentspec.Profile{Name: origName}
 			}
-			merged := mergeSingleProfile(agentName, targetName, baseProf, op, tp, rep)
+			merged := mergeSingleProfile(agentName, targetName, baseProf, op, tp, sbPolicy, rep)
 			out = append(out, merged)
 			placed[targetName] = true
 			if isRenamed {
@@ -1178,7 +1380,9 @@ func mergeProfiles(
 		bp, inB := baseByName[origName]
 		if !inB {
 			// Newly added on page.
-			out = append(out, cloneProfileSpec(op))
+			cp := cloneProfileSpec(op)
+			sanitizeStandaloneProfileSandbox(agentName, &cp, true, sbPolicy, rep)
+			out = append(out, cp)
 			placed[op.Name] = true
 			continue
 		}
@@ -1186,6 +1390,7 @@ func mergeProfiles(
 		if isRenamed || !SameProfile(agentName, op, bp) {
 			cp := cloneProfileSpec(op)
 			cp.Name = op.Name
+			sanitizeStandaloneProfileSandbox(agentName, &cp, true, sbPolicy, rep)
 			out = append(out, cp)
 			placed[op.Name] = true
 			if rep != nil {
@@ -1203,6 +1408,7 @@ func mergeProfiles(
 func mergeSingleProfile(
 	agentName, targetName string,
 	base, ours, theirs agentspec.Profile,
+	sbPolicy profileSandboxPolicy,
 	rep *MergeReport,
 ) agentspec.Profile {
 	prefix := "agents." + agentName + ".profiles." + targetName
@@ -1257,7 +1463,34 @@ func mergeSingleProfile(
 	out.Claude.CommitSignature = MergeScalar(prefix+".claude.commit_signature", base.Claude.CommitSignature, ours.Claude.CommitSignature, theirs.Claude.CommitSignature, eqBool, rep)
 	out.Claude.AgentsMDFallback = cloneBoolPtr(MergeScalar(prefix+".claude.agents_md_fallback", base.Claude.AgentsMDFallback, ours.Claude.AgentsMDFallback, theirs.Claude.AgentsMDFallback, sameBoolPtr3, rep))
 	out.Claude.AutoMemory = cloneBoolPtr(MergeScalar(prefix+".claude.auto_memory", base.Claude.AutoMemory, ours.Claude.AutoMemory, theirs.Claude.AutoMemory, sameBoolPtr3, rep))
-	out.Sandbox = strings.TrimSpace(MergeScalar(prefix+".sandbox", base.Sandbox, ours.Sandbox, theirs.Sandbox, eqTrim, rep))
+	switch sbPolicy {
+	case profileSandboxClearKeepOurs:
+		if normAgentSandbox(ours.Sandbox) != "" && strings.TrimSpace(ours.Sandbox) != strings.TrimSpace(base.Sandbox) && rep != nil {
+			rep.Kept = appendUnique(rep.Kept, prefix+".sandbox")
+		}
+		if strings.TrimSpace(theirs.Sandbox) == agentspec.SandboxOff {
+			out.Sandbox = agentspec.SandboxOff
+		} else {
+			out.Sandbox = ""
+		}
+	case profileSandboxClearOverrideTheirs:
+		if normAgentSandbox(theirs.Sandbox) != "" && strings.TrimSpace(theirs.Sandbox) != strings.TrimSpace(base.Sandbox) && rep != nil {
+			rep.Overrode = appendUnique(rep.Overrode, prefix+".sandbox")
+		}
+		if strings.TrimSpace(ours.Sandbox) == agentspec.SandboxOff {
+			out.Sandbox = agentspec.SandboxOff
+		} else {
+			out.Sandbox = ""
+		}
+	case profileSandboxClearSilent:
+		sb := strings.TrimSpace(MergeScalar(prefix+".sandbox", base.Sandbox, ours.Sandbox, theirs.Sandbox, eqTrim, rep))
+		if normAgentSandbox(sb) != "" {
+			sb = ""
+		}
+		out.Sandbox = sb
+	default:
+		out.Sandbox = strings.TrimSpace(MergeScalar(prefix+".sandbox", base.Sandbox, ours.Sandbox, theirs.Sandbox, eqTrim, rep))
+	}
 	out.ContextServers = mergeProfileContextServers(prefix+".context_servers", base.ContextServers, ours.ContextServers, theirs.ContextServers, rep)
 	return out
 }
