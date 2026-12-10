@@ -41,6 +41,11 @@ export function initialEphemeralState(): PanelEphemeralState {
     guideRuns: {},
     guideGen: 0,
     guideOpen: {},
+    collapsedDirs: {},
+    selectedStash: null,
+    changesFilter: "",
+    branchesFilter: "",
+    historyFilter: "",
   };
 }
 
@@ -91,7 +96,7 @@ export function initialState(): PanelState {
     amend: false,
     busy: "",
     note: { text: "", err: false, authRetry: null },
-    open: { changes: true, stashes: false, branches: false, history: true },
+    open: { changes: true, stashes: false, branches: false, worktrees: false, history: true },
     allChanges: false,
     changesPage: 0,
     branchPage: { local: 0, remote: 0 },
@@ -302,6 +307,18 @@ export function isDefaultBranch(
   return b === (st && st.defaultBranch) || b === "main" || b === "master";
 }
 
+// currentWorktreeHead returns the checked-out HEAD SHA for st.root from
+// st.worktrees when available, or "".
+export function currentWorktreeHead(
+  st: Pick<GitServiceStatusResponse, "root" | "worktrees"> | null | undefined,
+): string {
+  if (!st || !st.root || !Array.isArray(st.worktrees)) return "";
+  const norm = (p: string) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const want = norm(st.root);
+  const match = st.worktrees.find((w) => w && w.path && norm(w.path) === want);
+  return (match && match.head) || "";
+}
+
 export function clearNote(s: PanelState): void {
   s.note = { text: "", err: false, authRetry: null };
 }
@@ -333,6 +350,11 @@ export function resetForNewRepo(s: PanelState, nextRoot: string): void {
   ep.allPrFiles = false;
   ep.viewedOpen = false;
   ep.descOpen = null;
+  ep.collapsedDirs = {};
+  ep.selectedStash = null;
+  ep.changesFilter = "";
+  ep.branchesFilter = "";
+  ep.historyFilter = "";
   s.amend = false;
   s.allChanges = false;
   s.changesPage = 0;

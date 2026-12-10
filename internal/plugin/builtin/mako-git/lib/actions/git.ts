@@ -4,6 +4,7 @@ import type { BlockContext, GestureContext, Job } from "@mako/plugin";
 import type {
   DiffScope,
   GitAuthRetry,
+  GitConflictSide,
   GitServiceDraftTextRequest,
   GitServiceDraftTextResponse,
   GitServiceRunRequest,
@@ -16,6 +17,7 @@ import {
   canCommit,
   clearNote,
   commitPaths,
+  currentWorktreeHead,
   ephemeralOf,
   isRepo,
   joinRepoPath,
@@ -25,7 +27,7 @@ import {
   rememberLocale,
   setNote,
 } from "../state.js";
-import { buildGitTree, findTreeItem, itemPaths } from "../tree.js";
+import { buildGitTree, dirGroups, findTreeItem, itemPaths } from "../tree.js";
 import {
   type GitRunner,
   diffScopePayload,
@@ -67,13 +69,38 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
     // Sections & tree disclosure ---------------------------------------------
     toggleSection(s: PanelState, _ctx: GestureContext, section: keyof SectionOpenState, nextOpen?: unknown): void {
       if (!s.open || typeof s.open !== "object") {
-        s.open = { changes: true, stashes: false, branches: false, history: true };
+        s.open = { changes: true, stashes: false, branches: false, worktrees: false, history: true };
       }
       if (typeof nextOpen === "boolean") {
         s.open[section] = nextOpen;
       } else {
         s.open[section] = !s.open[section];
       }
+    },
+
+    toggleDirCollapse(s: PanelState, _ctx: GestureContext, dir?: string): void {
+      const key = String(dir ?? "");
+      if (!key) return;
+      const ep = ephemeralOf(s);
+      if (ep.collapsedDirs[key]) delete ep.collapsedDirs[key];
+      else ep.collapsedDirs[key] = true;
+    },
+
+    setChangesFilter(s: PanelState, _ctx: GestureContext, val?: unknown): void {
+      ephemeralOf(s).changesFilter = String(val ?? "");
+      s.changesPage = 0;
+    },
+
+    setBranchesFilter(s: PanelState, _ctx: GestureContext, val?: unknown): void {
+      ephemeralOf(s).branchesFilter = String(val ?? "");
+      if (s.branchPage) {
+        s.branchPage.local = 0;
+        s.branchPage.remote = 0;
+      }
+    },
+
+    setHistoryFilter(s: PanelState, _ctx: GestureContext, val?: unknown): void {
+      ephemeralOf(s).historyFilter = String(val ?? "");
     },
 
     showAllChanges(s: PanelState, _ctx: GestureContext): void {
@@ -206,6 +233,103 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
       }
       const ep = ephemeralOf(s);
       ep.commitMsgGen = (ep.commitMsgGen || 0) + 1;
+    },
+
+    pickAll(s: PanelState, _ctx: GestureContext, nextVal?: unknown): void {
+      const files = ((s.status && s.status.files) || []).filter((f) => f.status !== "conflicted");
+      if (!s.skip || typeof s.skip !== "object") s.skip = {};
+      const curPicked = pickedCount(files, s.skip);
+      // Clicking an indeterminate or off checkbox selects all; clicking on unselects all.
+      const take = nextVal === undefined ? curPicked < files.length : isTruthyCheck(nextVal);
+      for (const f of files) {
+        const p = f.path || "";
+        if (!p) continue;
+        if (take) delete s.skip[p];
+        else s.skip[p] = true;
+      }
+      const ep = ephemeralOf(s);
+      ep.commitMsgGen = (ep.commitMsgGen || 0) + 1;
+    },
+
+    pickDir(s: PanelState, _ctx: GestureContext, dir?: string, nextVal?: unknown): void {
+      const targetDir = dir === "." ? "" : String(dir ?? "");
+      const files = ((s.status && s.status.files) || []).filter((f) => f.status !== "conflicted");
+      const group = dirGroups(files).find((g) => g.dir === targetDir);
+      if (!group || group.files.length === 0) return;
+      if (!s.skip || typeof s.skip !== "object") s.skip = {};
+      const curPicked = pickedCount(group.files, s.skip);
+      const take = nextVal === undefined ? curPicked < group.files.length : isTruthyCheck(nextVal);
+      for (const f of group.files) {
+        const p = f.path || "";
+        if (!p) continue;
+        if (take) delete s.skip[p];
+        else s.skip[p] = true;
+      }
+      const ep = ephemeralOf(s);
+      ep.commitMsgGen = (ep.commitMsgGen || 0) + 1;
+    },
+
+    async resolveConflictSide(s: PanelState, ctx: GestureContext, side?: string, path?: string): Promise<void> {
+      const chosen = String(side || "") as GitConflictSide;
+      const targetPath = String(path || "");
+      if ((chosen !== "ours" && chosen !== "theirs") || !targetPath) return;
+      await runGit(
+        s,
+        ctx,
+        { op: "resolve-conflict", paths: [targetPath], conflictSide: chosen },
+        ctx.t("Resolving conflict…"),
+      );
+    },
+
+    async resolveAllConflicts(s: PanelState, ctx: GestureContext): Promise<void> {
+      const conflicted = ((s.status && s.status.files) || [])
+        .filter((f) => f.status === "conflicted" && f.path)
+        .map((f) => String(f.path));
+      if (conflicted.length === 0) return;
+      const op = (s.status && s.status.operation) || "merge";
+      const list = conflicted.map((p) => `- ${p}`).join("\n");
+      const text = `Resolve all ${op} conflicts in the following files: keep what both sides meant, remove all conflict markers, and run the tests. Do not continue or abort the ${op} yourself.\n\nConflicted files:\n${list}`;
+      await ctx.window.draftMessage({ text });
+    },
+
+    async openWorktree(s: PanelState, ctx: GestureContext, wtPath?: string): Promise<void> {
+      await on.showRepository(s, ctx, wtPath);
+    },
+
+    async undoLastCommit(s: PanelState, ctx: GestureContext): Promise<void> {
+      if (!isRepo(s) || s.busy) return;
+      const t = ctx.t;
+      // Read HEAD commit subject+body so we can restore it into CommitBox after soft reset.
+      // Prefer the fresh worktree HEAD from status.worktrees; only fall back to s.history
+      // when history is not stale (lazy-loaded tabs may hold an older s.history after commit).
+      let restoreCommitMsg = "";
+      const wtHead = currentWorktreeHead(s.status);
+      const historyFresh = !ephemeralOf(s).historyStale;
+      const headCommit = historyFresh
+        ? ((s.history && s.history.commits) || []).find(
+          (c) => Array.isArray(c.refs) && c.refs.some((r) => r === "HEAD" || String(r).startsWith("HEAD -> ")),
+        )
+        : undefined;
+      const headHash = wtHead || (headCommit && headCommit.hash) || (historyFresh && s.history && s.history.current) || "";
+      if (headHash) {
+        try {
+          const info = await ctx.git.showCommit({ hash: headHash });
+          const subj = String((info && info.commit && info.commit.subject) || (headCommit && headCommit.subject) || "").trim();
+          const body = String((info && info.body) || "").trim();
+          restoreCommitMsg = body ? `${subj}\n\n${body}` : subj;
+        } catch {
+          if (headCommit && (!wtHead || headCommit.hash === wtHead)) {
+            restoreCommitMsg = String(headCommit.subject || "").trim();
+          }
+        }
+      }
+      await runGit(
+        s,
+        ctx,
+        { op: "reset", commit: "HEAD~1", resetMode: "soft" },
+        t("Undoing last commit…"),
+        restoreCommitMsg ? { restoreCommitMsg } : {},
+      );
     },
 
     async openFile(s: PanelState, ctx: GestureContext, key?: string): Promise<void> {
@@ -435,7 +559,42 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
     },
 
     // Stashes ----------------------------------------------------------------
+    selectStash(s: PanelState, ctx: GestureContext, index?: number | string): void {
+      const idx = Math.max(0, Math.floor(Number(index) || 0));
+      const ep = ephemeralOf(s);
+      if (ep.selectedStash && ep.selectedStash.index === idx) {
+        ep.selectedStash = null;
+        return;
+      }
+      ep.selectedStash = { index: idx, info: null, loading: true, err: "" };
+      lightReload(s, ctx);
+    },
+
+    async openStashFile(s: PanelState, ctx: GestureContext, index?: number | string, path?: string): Promise<void> {
+      const idx = Math.max(0, Math.floor(Number(index) || 0));
+      const ep = ephemeralOf(s);
+      const files = (ep.selectedStash && ep.selectedStash.index === idx && ep.selectedStash.info && ep.selectedStash.info.files) || [];
+      const file = files.find((f) => f.path === path);
+      if (!file) return;
+      const loc = repoLocation(s, ctx);
+      await ctx.window.openDiff({
+        node: loc.node,
+        folder: loc.folder,
+        repo: loc.repo,
+        path: file.path || "",
+        from: file.from || "",
+        status: file.status,
+        added: Number(file.added) || 0,
+        removed: Number(file.removed) || 0,
+        binary: Boolean(file.binary),
+        commit: `stash@{${idx}}`,
+        base: "",
+        preview: true,
+      });
+    },
+
     async stashPop(s: PanelState, ctx: GestureContext, index?: number | string): Promise<void> {
+      ephemeralOf(s).selectedStash = null;
       await runGit(s, ctx, { op: "stash-pop", stash: Number(index) || 0 }, ctx.t("Popping…"));
     },
 
@@ -545,6 +704,13 @@ export function createGitActions(runtime: PanelRuntime, runGit: GitRunner) {
         setFolderCommitDraft(runtime, ctx.scopeKey, "");
         s.amend = false;
         s.skip = {};
+      }
+      if (op === "reset" && meta.restoreCommitMsg) {
+        s.message = meta.restoreCommitMsg;
+        setFolderCommitDraft(runtime, ctx.scopeKey, s.message);
+      }
+      if (op === "stash-drop" || op === "stash-pop") {
+        ephemeralOf(s).selectedStash = null;
       }
       if (op === "restack") {
         // The pull requests of the branches moved say so once read again.

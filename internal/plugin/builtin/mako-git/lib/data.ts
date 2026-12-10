@@ -21,6 +21,7 @@ import { loadForge } from "./forge.js";
 import {
   applyPRPick,
   attachStateSerializer,
+  currentWorktreeHead,
   ephemeralOf,
   expireNote,
   normalizePRs,
@@ -163,6 +164,9 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
       fetchedCommit = true;
       asked.push(loadCommitDetail(s, ctx, s.commit.hash));
     }
+    if (ep.selectedStash && !ep.selectedStash.info && !ep.selectedStash.err) {
+      asked.push(loadStashDetail(s, ctx, ep.selectedStash.index));
+    }
     await Promise.all(asked);
     // loadForge may apply a pending open command (e.g. open:commit:<hash> or
     // open:view:history) that switches to the history tab or selects a commit.
@@ -258,6 +262,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
       worktree: st.worktree || null,
       base: st.base || "",
       defaultBranch: st.defaultBranch || "",
+      worktrees: Array.isArray(st.worktrees) ? st.worktrees : [],
     };
     if (!repoChanged || !s.statusErr) s.statusErr = "";
     // Prune skipped paths that are no longer in the changed file list.
@@ -323,10 +328,10 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
   let forcedForge = false;
   if (s.status && !s.status.notRepo && s.status.root && s.status.branch) {
     const branch = s.status.branch;
-    // headHash tracks HEAD when history is loaded (standalone / history tab);
-    // when history is lazy-loaded, handleGitJob/handleForgeJob set s.forgeForce
-    // on HEAD-moving operations so branchStatus still refreshes immediately.
-    const headHash = (s.history && s.history.current) || "";
+    // Prefer the current worktree's HEAD from status.worktrees when available,
+    // falling back to s.history.current; handleGitJob/handleForgeJob also set
+    // s.forgeForce on HEAD-moving ops when history is lazy-loaded.
+    const headHash = currentWorktreeHead(s.status) || (s.history && s.history.current) || "";
     const forgeKey = `${s.status.root}\0${branch}\0${headHash}\0${s.status.ahead}\0${s.status.behind}`;
     const ttl = forgePollTTL(autoFix, s, ctx);
     const now = Date.now();
@@ -398,6 +403,9 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: Panel
   }
   if (s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
     followups.push(loadCommitDetail(s, ctx, s.commit.hash));
+  }
+  if (ep.selectedStash && !ep.selectedStash.info && !ep.selectedStash.err) {
+    followups.push(loadStashDetail(s, ctx, ep.selectedStash.index));
   }
   if (diffScope === "commits" && s.scopeCommitHash && (!s.scopeCommit || s.scopeCommit.hash !== s.scopeCommitHash || (!s.scopeCommit.info && !s.scopeCommit.err))) {
     followups.push(loadScopeCommitDetail(s, ctx, s.scopeCommitHash));
@@ -486,5 +494,34 @@ export async function loadScopeCommitDetail(
   } catch (err) {
     if (s.scopeCommitHash !== h) return;
     s.scopeCommit = { hash: h, info: null, loading: false, err: errMsg(err) };
+  }
+}
+
+export async function loadStashDetail(
+  s: PanelState,
+  ctx: ScopeContext,
+  index: number,
+): Promise<void> {
+  const idx = Math.max(0, Math.floor(Number(index) || 0));
+  const ref = `stash@{${idx}}`;
+  const ep = ephemeralOf(s);
+  ep.selectedStash = { index: idx, info: null, loading: true, err: "" };
+  try {
+    const info = await ctx.git.showCommit({ hash: ref });
+    if (!ep.selectedStash || ep.selectedStash.index !== idx) return;
+    ep.selectedStash = {
+      index: idx,
+      info: {
+        commit: (info && info.commit) || { hash: ref, subject: "", author: "", time: "", parents: [], refs: [] },
+        email: (info && info.email) || "",
+        body: (info && info.body) || "",
+        files: (info && Array.isArray(info.files)) ? info.files : [],
+      },
+      loading: false,
+      err: "",
+    };
+  } catch (err) {
+    if (!ep.selectedStash || ep.selectedStash.index !== idx) return;
+    ep.selectedStash = { index: idx, info: null, loading: false, err: errMsg(err) };
   }
 }

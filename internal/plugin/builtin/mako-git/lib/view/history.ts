@@ -24,6 +24,9 @@ export function renderCommitContextMenu(s: PanelState, ui: Ui, t: Translator): U
     ui.divider({ key: "cm-div-1" }),
     ui.menuItem(t("Cherry-pick"), { key: "cherry-pick", disabled: busy, onTap: ["cherryPick"] }),
     ui.menuItem(t("Revert"), { key: "revert", disabled: busy, onTap: ["revertCommit"] }),
+    ui.divider({ key: "cm-div-reset" }),
+    ui.menuItem(t("Reset branch here (keep changes)…"), { key: "reset-soft", tone: "danger", disabled: busy, onTap: ["askReset", "soft"] }),
+    ui.menuItem(t("Reset branch here (unstage)…"), { key: "reset-mixed", tone: "danger", disabled: busy, onTap: ["askReset", "mixed"] }),
     ui.divider({ key: "cm-div-2" }),
     ui.menuItem(t("Copy hash"), { key: "copy-hash", onTap: ["copyCommitHash"] }),
     ui.menuItem(t("Copy subject"), { key: "copy-subject", onTap: ["copyCommitSubject"] }),
@@ -247,15 +250,28 @@ function renderCommitDetail(s: PanelState, ui: Ui, ctx: ScopeContext) {
     key: `cd-${key}`, variant, size: "small", tone: variant === "ghost" ? "muted" : undefined,
     disabled: busy && key !== "copy", onTap: [handler, cv.hash],
   });
+  const isHead = headHash((s.history && s.history.commits) || []) === cv.hash;
+  const unpushedHead = isHead && (Number(s.status?.ahead) || 0) > 0;
+  const actionButtons: UiNode[] = [
+    act("detach", t("Check out"), "askDetach"),
+    act("branch", t("Create branch here…"), "askBranch"),
+    act("tag", t("Create tag…"), "askTag"),
+    act("cherry-pick", t("Cherry-pick"), "cherryPick"),
+    act("revert", t("Revert"), "revertCommit"),
+  ];
+  if (unpushedHead) {
+    actionButtons.push(ui.button(t("Undo last commit"), {
+      key: "cd-undo",
+      icon: "undo-2",
+      variant: "outline",
+      size: "small",
+      disabled: busy,
+      onTap: ["undoLastCommit"],
+    }));
+  }
+  actionButtons.push(act("copy", t("Copy hash"), "copyCommitHash", "ghost"));
   const kids = [
-    ui.wrap([
-      act("detach", t("Check out"), "askDetach"),
-      act("branch", t("Create branch here…"), "askBranch"),
-      act("tag", t("Create tag…"), "askTag"),
-      act("cherry-pick", t("Cherry-pick"), "cherryPick"),
-      act("revert", t("Revert"), "revertCommit"),
-      act("copy", t("Copy hash"), "copyCommitHash", "ghost"),
-    ], { key: "cd-actions", gap: 5 }),
+    ui.wrap(actionButtons, { key: "cd-actions", gap: 5 }),
   ];
 
   if (cv.loading) {
@@ -304,11 +320,59 @@ function renderCommitDetail(s: PanelState, ui: Ui, ctx: ScopeContext) {
   return ui.card(kids, { key: "commit-detail", gap: 8 });
 }
 
+function matchesHistoryFilter(c: GitCommit, query: string): boolean {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  if (String(c.subject || "").toLowerCase().includes(q)) return true;
+  if (String(c.author || "").toLowerCase().includes(q)) return true;
+  if (String(c.hash || "").toLowerCase().includes(q)) return true;
+  if (Array.isArray(c.refs) && c.refs.some((r) => String(r || "").toLowerCase().includes(q))) return true;
+  return false;
+}
+
 export function renderHistoryPane(s: PanelState, ui: Ui, ctx: ScopeContext, standalone: boolean | "tab"): UiNode {
   const t = ctx.t;
   const h = s.history;
   const commits = (h && h.commits) || [];
   const head = renderHistoryHeader(s, ui, ctx, standalone);
+  const filterVal = s.ephemeral?.historyFilter || "";
+  const query = filterVal.trim();
+  const filteredCommits = query ? commits.filter((c) => matchesHistoryFilter(c, query)) : commits;
+
+  let filterBar: UiNode | null = null;
+  if (commits.length > 0 || filterVal) {
+    const filterRow: UiNode[] = [
+      ui.input(filterVal, {
+        key: "history-filter",
+        placeholder: t("Filter commits…"),
+        grow: 1,
+        onChange: ["setHistoryFilter"],
+      }),
+    ];
+    if (filterVal) {
+      filterRow.push(
+        ui.text(t("Showing {shown} of {total}", { shown: filteredCommits.length, total: commits.length }), {
+          key: "history-filter-count",
+          size: "small",
+          tone: "faint",
+        }),
+        ui.button("", {
+          key: "history-filter-clear",
+          icon: "x",
+          variant: "ghost",
+          size: "small",
+          placeholder: t("Clear"),
+          onTap: ["setHistoryFilter", ""],
+        }),
+      );
+    }
+    filterBar = ui.card([ui.row(filterRow, { key: "history-filter-row", gap: 4 })], {
+      key: "history-filter-bar",
+      variant: "ghost",
+      size: "small",
+      gap: 0,
+    });
+  }
 
   let listContent;
   if (s.historyErr && commits.length === 0) {
@@ -323,8 +387,15 @@ export function renderHistoryPane(s: PanelState, ui: Ui, ctx: ScopeContext, stan
     listContent = ui.card([
       ui.text(t("No commits yet."), { key: "hist-empty", size: "small", tone: "muted" }),
     ], { key: "hist-empty-pad", variant: "section", gap: 0 });
+  } else if (filteredCommits.length === 0) {
+    listContent = ui.card([
+      ui.row([
+        ui.text(t("No matching commits."), { key: "hist-filter-empty", size: "small", tone: "muted", grow: 1 }),
+        ui.button(t("Clear"), { key: "hist-filter-clear-empty", variant: "ghost", size: "small", onTap: ["setHistoryFilter", ""] }),
+      ], { key: "hist-filter-empty-row", gap: 6 }),
+    ], { key: "hist-filter-empty-pad", variant: "section", gap: 0 });
   } else {
-    const rows = dagRowsOf(s, h, commits, t);
+    const rows = dagRowsOf(s, h, filteredCommits, t);
     const selHash = (s.commit && s.commit.hash) || "";
     const selectedValid = selHash && rows.some((r) => r.id === selHash);
     const opts: DagOptions = {
@@ -337,7 +408,7 @@ export function renderHistoryPane(s: PanelState, ui: Ui, ctx: ScopeContext, stan
     const dag = selectedValid ? ui.dag(rows, [renderCommitDetail(s, ui, ctx)], opts) : ui.dag(rows, opts);
     dag.contextMenu("commit");
 
-    if (h.more && standalone !== "tab") {
+    if (h.more && standalone !== "tab" && !query) {
       listContent = ui.column([
         dag,
         ui.card([
@@ -353,5 +424,8 @@ export function renderHistoryPane(s: PanelState, ui: Ui, ctx: ScopeContext, stan
     }
   }
 
-  return ui.column([head, listContent], { key: "history-list", grow: 1, gap: 0 });
+  const paneKids: UiNode[] = [head];
+  if (filterBar) paneKids.push(filterBar);
+  paneKids.push(listContent);
+  return ui.column(paneKids, { key: "history-list", grow: 1, gap: 0 });
 }

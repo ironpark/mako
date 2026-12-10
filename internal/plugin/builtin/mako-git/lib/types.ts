@@ -25,9 +25,11 @@ import type {
   ForgeServiceViewRequest,
   ForgeServiceViewResponse,
   ForgeStepEntry,
+  GitConflictSide,
   GitOperation,
   GitCommitEntry,
   GitFileEntry,
+  GitResetMode,
   GitServiceDraftTextRequest,
   GitServiceDraftTextResponse,
   GitServiceHistoryRequest,
@@ -43,6 +45,7 @@ import type {
   GitStashEntry,
   GitTarget,
   GitWorktreeInfo,
+  GitWorktreeListEntry,
   Mako,
   ScopeContext,
   Session,
@@ -78,7 +81,9 @@ export type {
   ForgeServiceViewResponse,
   ForgeStepEntry,
   GitCommitEntry,
+  GitConflictSide,
   GitFileEntry,
+  GitResetMode,
   GitServiceDraftTextRequest,
   GitServiceDraftTextResponse,
   GitServiceHistoryRequest,
@@ -94,6 +99,7 @@ export type {
   GitStashEntry,
   GitTarget,
   GitWorktreeInfo,
+  GitWorktreeListEntry,
   Mako,
   ScopeContext,
   Session,
@@ -251,6 +257,13 @@ export interface CommitSelectionState {
   err: string;
 }
 
+export interface StashPreviewState {
+  index: number;
+  info: GitServiceShowCommitResponse | null;
+  loading: boolean;
+  err: string;
+}
+
 export interface GitAuthRetry {
   op: "fetch" | "pull" | "push" | "pull-request";
   rebase: boolean;
@@ -268,6 +281,7 @@ export interface SectionOpenState {
   changes: boolean;
   stashes: boolean;
   branches: boolean;
+  worktrees: boolean;
   history: boolean;
 }
 
@@ -299,6 +313,7 @@ export interface PendingJobMeta {
   guide?: number;
   gen?: number;
   viewed?: boolean | ViewedJobPayload;
+  restoreCommitMsg?: string;
   [key: string]: unknown;
 }
 
@@ -489,8 +504,11 @@ export interface ConfirmDialog {
   branches?: string[];
   stash?: number;
   commit?: string;
+  resetMode?: GitResetMode;
+  restoreCommitMsg?: string;
   force?: boolean;
   worktree?: boolean;
+  worktreePath?: string;
   number?: number;
   releaseId?: string;
   base?: string;
@@ -522,6 +540,7 @@ export interface BranchDialog {
 export interface StashDialog {
   kind: "stash";
   value: string;
+  paths?: string[];
   err?: string;
 }
 
@@ -563,6 +582,11 @@ export interface PanelEphemeralState {
   guideRuns: Record<number, ReviewGuideState>;
   guideGen: number;
   guideOpen: Record<string, boolean>;
+  collapsedDirs: Record<string, boolean>;
+  selectedStash: StashPreviewState | null;
+  changesFilter: string;
+  branchesFilter: string;
+  historyFilter: string;
 }
 
 export interface PanelState {

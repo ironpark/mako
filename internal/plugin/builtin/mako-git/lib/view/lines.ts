@@ -509,7 +509,7 @@ export function renderOperationBanner(s: PanelState, ui: Ui, ctx: ScopeContext):
               key: "op-continue",
               variant: "primary",
               weight: "semibold",
-              disabled: busy,
+              disabled: busy || conflicts > 0,
               onTap: ["continueOp"],
             }),
           ], { key: "op-actions", gap: 4 }),

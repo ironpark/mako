@@ -3,6 +3,7 @@
 import type { GestureContext } from "@mako/plugin";
 import type {
   GitAuthRetry,
+  GitResetMode,
   GitServiceRunRequest,
   PanelState,
 } from "../types.js";
@@ -10,6 +11,9 @@ import { shortHash } from "../i18n.js";
 import {
   changedPaths,
   closeDialog,
+  commitPaths,
+  folderName,
+  isDefaultBranch,
   openDialog,
   rememberLocale,
   setNote,
@@ -82,6 +86,95 @@ export function createDialogActions(deps: DialogActionDeps) {
         kind: "stash",
         value: "",
         err: "",
+      });
+    },
+
+    askStashSelected(s: PanelState, _ctx: GestureContext): void {
+      const files = ((s.status && s.status.files) || []).filter((f) => f.status !== "conflicted");
+      const paths = commitPaths(files, s.skip);
+      if (!paths || paths.length === 0) return;
+      openDialog(s, {
+        kind: "stash",
+        value: "",
+        paths,
+        err: "",
+      });
+    },
+
+    askDiscardSelected(s: PanelState, ctx: GestureContext): void {
+      const files = ((s.status && s.status.files) || []).filter((f) => f.status !== "conflicted");
+      const selected = files.filter((f) => !(s.skip && s.skip[f.path || ""]));
+      const paths = changedPaths(selected);
+      if (paths.length === 0) return;
+      const t = ctx.t;
+      openDialog(s, {
+        kind: "confirm",
+        op: "discard-files",
+        paths,
+        variant: "danger",
+        titleKey: "Discard changes to {what}?",
+        titleParams: { what: selected.length === 1 ? (selected[0].path || "") : t("{count} files", { count: selected.length }) },
+        bodyKey: "The changes are lost, and new files deleted. This cannot be undone.",
+        actionKey: "Discard",
+        busyKey: "Discarding…",
+      });
+    },
+
+    askForcePush(s: PanelState, _ctx: GestureContext): void {
+      if (!s.status || isDefaultBranch(s.status) || (Number(s.status.ahead) || 0) <= 0) return;
+      const branch = s.status.branch || "";
+      openDialog(s, {
+        kind: "confirm",
+        op: "push",
+        force: true,
+        variant: "danger",
+        titleKey: "Force push {branch}?",
+        titleParams: { branch },
+        bodyKey: "This pushes with --force-with-lease, rewriting the remote branch unless it has commits you have not fetched.",
+        actionKey: "Force push",
+        busyKey: "Force pushing…",
+      });
+    },
+
+    askReset(s: PanelState, _ctx: GestureContext, mode?: string, hash?: string): void {
+      const resetMode = String(mode || "") as GitResetMode;
+      const h = String(hash || "");
+      if ((resetMode !== "soft" && resetMode !== "mixed") || !h) return;
+      const short = shortHash(h);
+      openDialog(s, {
+        kind: "confirm",
+        op: "reset",
+        commit: h,
+        resetMode,
+        variant: "danger",
+        titleKey: resetMode === "soft"
+          ? "Reset branch to {hash} (keep changes staged)?"
+          : "Reset branch to {hash} (unstage changes)?",
+        titleParams: { hash: short },
+        bodyKey: resetMode === "soft"
+          ? "Moves the branch pointer to {hash} and keeps all changes after it in the working tree."
+          : "Moves the branch pointer to {hash} and unstages all changes after it.",
+        bodyParams: { hash: short },
+        actionKey: "Reset",
+        busyKey: "Resetting…",
+      });
+    },
+
+    askRemoveWorktree(s: PanelState, _ctx: GestureContext, wtPath?: string): void {
+      const p = String(wtPath || "");
+      if (!p) return;
+      const name = folderName(p) || p;
+      openDialog(s, {
+        kind: "confirm",
+        op: "remove-worktree",
+        worktree: true,
+        worktreePath: p,
+        variant: "danger",
+        titleKey: "Remove worktree {name}?",
+        titleParams: { name },
+        bodyKey: "Removes the linked worktree directory if it has no uncommitted changes.",
+        actionKey: "Remove",
+        busyKey: "Removing the worktree…",
       });
     },
 
@@ -333,8 +426,11 @@ export function createDialogActions(deps: DialogActionDeps) {
       }
 
       if (d.kind === "stash") {
+        const paths = Array.isArray(d.paths) && d.paths.length > 0 ? d.paths : undefined;
         closeDialog(s);
-        await runGit(s, ctx, { op: "stash", stashMessage: value }, t("Stashing…"));
+        const req: GitServiceRunRequest = { op: "stash", stashMessage: value };
+        if (paths) req.paths = paths;
+        await runGit(s, ctx, req, t("Stashing…"));
         return;
       }
 
@@ -373,9 +469,14 @@ export function createDialogActions(deps: DialogActionDeps) {
       if (d.branch) req.branch = d.branch;
       if (Array.isArray(d.branches)) req.branches = d.branches;
       if (d.commit) req.commit = d.commit;
+      if (d.resetMode) req.resetMode = d.resetMode;
       if (d.stash !== undefined) req.stash = Number(d.stash) || 0;
       if (d.force) req.force = true;
-      await runGit(s, ctx, req, t(d.busyKey || "Loading…"));
+      if (d.worktree) req.worktree = true;
+      if (d.worktreePath) {
+        req.target = { path: d.worktreePath, node: (s.status && s.status.node) || ctx.node || "" };
+      }
+      await runGit(s, ctx, req, t(d.busyKey || "Loading…"), d.restoreCommitMsg ? { restoreCommitMsg: d.restoreCommitMsg } : {});
     },
   };
 

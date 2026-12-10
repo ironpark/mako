@@ -33,6 +33,47 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
   const conflicted = files.some((f) => f.status === "conflicted");
   const disabled = busy || conflicted || (!amend && count === 0);
   const canGenerate = !busy && !drafting && !conflicted && (amend || count > 0);
+  const canUndo = !busy && !conflicted && (Number(s.status?.ahead) || 0) > 0;
+
+  const actionRow: UiNode[] = [
+    ui.checkbox(amend ? "on" : "off", "", {
+      key: "commit-amend",
+      tone: "success",
+      size: "small",
+      placeholder: t("Amend"),
+      disabled: busy,
+      onChange: ["toggleAmend"],
+    }),
+    ui.text(t("Amend"), { key: "commit-amend-label", size: "small", tone: "muted", grow: 1 }),
+  ];
+  if (canUndo) {
+    actionRow.push(ui.button(t("Undo last commit"), {
+      key: "commit-undo",
+      icon: "undo-2",
+      variant: "ghost",
+      size: "small",
+      tone: "muted",
+      placeholder: t("Undo last commit and keep its changes staged"),
+      onTap: ["undoLastCommit"],
+    }));
+  }
+  actionRow.push(
+    ui.button(drafting ? t("Generating…") : t("Generate"), {
+      key: "commit-generate",
+      variant: "outline",
+      size: "small",
+      disabled: !canGenerate,
+      onTap: ["generateCommitMessage"],
+    }),
+    ui.button(label, {
+      key: "commit-btn",
+      variant: "primary",
+      tone: "success",
+      weight: "semibold",
+      disabled,
+      onTap: ["commit"],
+    }),
+  );
 
   return ui.column([
     ui.divider({ key: "commit-div" }),
@@ -45,32 +86,7 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
         onChange: ["setMessage"],
         onSubmit: ["commit"],
       }),
-      ui.row([
-        ui.checkbox(amend ? "on" : "off", "", {
-          key: "commit-amend",
-          tone: "success",
-          size: "small",
-          placeholder: t("Amend"),
-          disabled: busy,
-          onChange: ["toggleAmend"],
-        }),
-        ui.text(t("Amend"), { key: "commit-amend-label", size: "small", tone: "muted", grow: 1 }),
-        ui.button(drafting ? t("Generating…") : t("Generate"), {
-          key: "commit-generate",
-          variant: "outline",
-          size: "small",
-          disabled: !canGenerate,
-          onTap: ["generateCommitMessage"],
-        }),
-        ui.button(label, {
-          key: "commit-btn",
-          variant: "primary",
-          tone: "success",
-          weight: "semibold",
-          disabled,
-          onTap: ["commit"],
-        }),
-      ], { key: "commit-actions", gap: 8 }),
+      ui.row(actionRow, { key: "commit-actions", gap: 8 }),
     ], { key: "commit-inner", variant: "section", size: "large", gap: 8 }),
   ], { key: "commit-box", gap: 0 });
 }
