@@ -425,3 +425,260 @@ func TestAgentSyncStateMetaPromptsUsesTag5AndIgnoresLegacyTag4(t *testing.T) {
 		t.Fatal("expected legacy tag-4 bytes to remain in unknown fields until cleared")
 	}
 }
+
+func TestSanitizeAgentACPAndDefaultDetection(t *testing.T) {
+	endpoints := []string{
+		"/var/run/private/agent.sock",
+		"http://127.0.0.1:41999/acp",
+		"http://user:pass@127.0.0.1:41999/acp?token=supersecret",
+		"ws://192.0.2.5:9090/acp?auth=topsecret",
+	}
+	for _, ep := range endpoints {
+		orig := agentspec.Agent{
+			Protocol: " ACP ",
+			Env:      map[string]string{"SECRET_KEY": "env-secret-value"},
+			ACP: &agentspec.ACPSettings{
+				Version:       "2",
+				Transport:     "websocket",
+				Endpoint:      ep,
+				AllowFS:       true,
+				AllowTerminal: false,
+				AuthMethod:    " oauth2 ",
+			},
+			Profiles: []agentspec.Profile{{
+				Name: "p1",
+				Env:  map[string]string{"P_SECRET": "profile-secret-value"},
+			}},
+		}
+		raw, err := MarshalAgent(orig)
+		if err != nil {
+			t.Fatalf("MarshalAgent(%q): %v", ep, err)
+		}
+		for _, forbidden := range []string{ep, "supersecret", "topsecret", "env-secret-value", "profile-secret-value"} {
+			if bytes.Contains(raw, []byte(forbidden)) {
+				t.Fatalf("MarshalAgent leaked %q in %s", forbidden, string(raw))
+			}
+		}
+		san := SanitizeAgent(orig)
+		if san.Protocol != agentspec.ProtocolACP {
+			t.Fatalf("Protocol = %q, want %q", san.Protocol, agentspec.ProtocolACP)
+		}
+		if san.ACP == nil || san.ACP.Version != agentspec.ACPVersion2 || san.ACP.Transport != agentspec.ACPTransportWS || !san.ACP.AllowFS || san.ACP.AllowTerminal || san.ACP.AuthMethod != "oauth2" || san.ACP.Endpoint != "" {
+			t.Fatalf("unexpected sanitized ACP: %+v", san.ACP)
+		}
+		// Canonical equivalence & idempotency.
+		canon := agentspec.Agent{
+			Protocol: agentspec.ProtocolACP,
+			Profiles: []agentspec.Profile{{Name: "p1"}},
+			ACP: &agentspec.ACPSettings{
+				Version:    agentspec.ACPVersion2,
+				Transport:  agentspec.ACPTransportWS,
+				AllowFS:    true,
+				AuthMethod: "oauth2",
+			},
+		}
+		canonRaw, err := MarshalAgent(canon)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(raw, canonRaw) {
+			t.Fatalf("non-canonical bytes:\ngot:  %s\nwant: %s", raw, canonRaw)
+		}
+		if !SameAgent(san, SanitizeAgent(san)) {
+			t.Fatal("SanitizeAgent is not idempotent")
+		}
+	}
+
+	// All-zero ACPSettings normalizes to nil.
+	zeroACP := SanitizeAgent(agentspec.Agent{
+		Protocol: "acp",
+		ACP:      &agentspec.ACPSettings{Version: "auto", Transport: "stdio", Endpoint: "http://127.0.0.1:9999/acp"},
+	})
+	if zeroACP.ACP != nil {
+		t.Fatalf("all-zero ACPSettings should normalize to nil, got %+v", zeroACP.ACP)
+	}
+	// Non-ACP protocol drops any stray ACP struct.
+	ptyWithACP := SanitizeAgent(agentspec.Agent{
+		Protocol: "pty",
+		Command:  []string{"claude"},
+		ACP:      &agentspec.ACPSettings{Transport: "http", Endpoint: "http://127.0.0.1:9999/acp"},
+	})
+	if ptyWithACP.Protocol != "" || ptyWithACP.ACP != nil {
+		t.Fatalf("PTY agent kept protocol/ACP: %+v", ptyWithACP)
+	}
+
+	// IsDefaultAgent must return false for ACP, omp-rpc, and endpoint-only built-ins.
+	if IsDefaultAgent("claude", agentspec.Agent{Protocol: agentspec.ProtocolACP, Command: []string{"claude"}}) {
+		t.Fatal("stdio ACP built-in must not count as default")
+	}
+	if IsDefaultAgent("omp", agentspec.Agent{Protocol: agentspec.ProtocolOMPRPC, Command: []string{"omp"}}) {
+		t.Fatal("omp-rpc built-in must not count as default")
+	}
+	if IsDefaultAgent("claude", agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:8080/acp"},
+	}) {
+		t.Fatal("endpoint-only ACP built-in must not count as default")
+	}
+}
+
+func TestReconcileSyncedAgentTruthTable(t *testing.T) {
+	// 1. Unknown future protocol/transport/version fails safe and preserves local.
+	localACP := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:8080/acp"},
+		Env:      map[string]string{"K": "V"},
+	}
+	for _, bad := range []agentspec.Agent{
+		{Protocol: "future-proto-v9", Command: []string{"x"}},
+		{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Transport: "grpc"}},
+		{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Version: "v99"}},
+	} {
+		next, conflict := ReconcileSyncedAgent("bot", bad, localACP, true)
+		if conflict == nil || conflict.Kind != ConflictUnsupportedProtocol || !conflict.KeptLocal() {
+			t.Fatalf("bad synced %+v: conflict = %+v, want unsupported_protocol", bad, conflict)
+		}
+		if !SameAgent(next, localACP) {
+			t.Fatalf("bad synced modified local: %+v", next)
+		}
+	}
+
+	// 2. Local ACP is never downgraded to PTY (e.g. older peer or PTY peer).
+	next, conflict := ReconcileSyncedAgent("bot", agentspec.Agent{Command: []string{"bot"}, Model: "m"}, localACP, true)
+	if conflict == nil || conflict.Kind != ConflictProtocol || !conflict.KeptLocal() {
+		t.Fatalf("ACP->PTY downgrade: conflict = %+v, want protocol", conflict)
+	}
+	if !SameAgent(next, localACP) {
+		t.Fatalf("ACP->PTY modified local: %+v", next)
+	}
+
+	// 3. Untouched default built-in PTY adopts self-launchable omp-rpc / stdio ACP,
+	//    but rejects command-less non-stdio ACP with missing_endpoint.
+	defOMP := agentspec.Agent{Command: []string{"omp"}, Env: map[string]string{"LOCAL": "1"}}
+	next, conflict = ReconcileSyncedAgent("omp", agentspec.Agent{Protocol: agentspec.ProtocolOMPRPC, Command: []string{"omp"}}, defOMP, true)
+	if conflict != nil || next.Protocol != agentspec.ProtocolOMPRPC || next.Env["LOCAL"] != "1" {
+		t.Fatalf("default omp -> omp-rpc: next=%+v conflict=%+v", next, conflict)
+	}
+	cmdlessHTTP := agentspec.Agent{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP}}
+	next, conflict = ReconcileSyncedAgent("claude", cmdlessHTTP, agentspec.Agent{}, false)
+	if conflict == nil || conflict.Kind != ConflictMissingEndpoint || !conflict.KeptLocal() {
+		t.Fatalf("!hadLocal builtin cmdless HTTP: conflict=%+v", conflict)
+	}
+	next, conflict = ReconcileSyncedAgent("claude", cmdlessHTTP, agentspec.Agent{Command: []string{"claude"}}, true)
+	if conflict == nil || conflict.Kind != ConflictMissingEndpoint || !conflict.KeptLocal() {
+		t.Fatalf("default builtin cmdless HTTP: conflict=%+v", conflict)
+	}
+
+	// 4. !hadLocal custom command-less non-stdio ACP adopts sanitized shape with empty endpoint.
+	next, conflict = ReconcileSyncedAgent("custom-remote", agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "gpt-5",
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:1/leak"},
+	}, agentspec.Agent{}, false)
+	if conflict != nil || !next.IsACP() || next.ACP == nil || next.ACP.Transport != agentspec.ACPTransportHTTP || next.ACP.Endpoint != "" || next.Model != "gpt-5" {
+		t.Fatalf("!hadLocal custom cmdless HTTP: next=%+v conflict=%+v", next, conflict)
+	}
+
+	// 5. Same ACP transport restores local Env, profile Env, and local non-stdio Endpoint.
+	localHTTP := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "old",
+		Env:      map[string]string{"TOKEN": "local-tok"},
+		Profiles: []agentspec.Profile{{Name: "fast", Env: map[string]string{"P": "local-p"}}},
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:4100/acp"},
+	}
+	syncedHTTP := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "new",
+		Profiles: []agentspec.Profile{{Name: "fast", Model: "mini"}},
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Version: agentspec.ACPVersion2, AllowFS: true},
+	}
+	next, conflict = ReconcileSyncedAgent("custom-remote", syncedHTTP, localHTTP, true)
+	if conflict != nil {
+		t.Fatalf("same transport loopback HTTP: unexpected conflict %+v", conflict)
+	}
+	if next.Model != "new" || next.Env["TOKEN"] != "local-tok" || next.Profiles[0].Env["P"] != "local-p" ||
+		next.ACP == nil || next.ACP.Endpoint != "http://127.0.0.1:4100/acp" || !next.ACP.AllowFS {
+		t.Fatalf("same transport loopback HTTP result: %+v", next)
+	}
+
+	// 6. Non-local remote ACP clamps peer AllowFS / AllowTerminal false -> true upgrades,
+	//    while applying non-capability updates and allowing true -> false downgrades.
+	nonLocal := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "old",
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "https://remote.example/acp", AllowFS: false, AllowTerminal: false},
+	}
+	peerUpgrade := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "new",
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, AllowFS: true, AllowTerminal: true},
+	}
+	next, conflict = ReconcileSyncedAgent("remote-srv", peerUpgrade, nonLocal, true)
+	if conflict == nil || conflict.Kind != ConflictRemoteCapabilityBlocked || conflict.KeptLocal() {
+		t.Fatalf("non-local capability upgrade: conflict=%+v", conflict)
+	}
+	if next.Model != "new" || next.ACP == nil || next.ACP.Endpoint != "https://remote.example/acp" || next.ACP.AllowFS || next.ACP.AllowTerminal {
+		t.Fatalf("non-local capability upgrade not clamped properly: %+v", next)
+	}
+	// true -> false downgrade on non-local remote ACP is allowed cleanly.
+	nonLocalAllowed := nonLocal
+	nonLocalAllowed.ACP = &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "https://remote.example/acp", AllowFS: true, AllowTerminal: true}
+	peerDowngrade := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, AllowFS: false, AllowTerminal: false},
+	}
+	next, conflict = ReconcileSyncedAgent("remote-srv", peerDowngrade, nonLocalAllowed, true)
+	if conflict != nil || next.ACP.AllowFS || next.ACP.AllowTerminal {
+		t.Fatalf("non-local capability downgrade: next=%+v conflict=%+v", next, conflict)
+	}
+
+	// 7. Different ACP transport with localEndpoint keeps local + ConflictTransport.
+	syncedWS := agentspec.Agent{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Transport: agentspec.ACPTransportWS}}
+	next, conflict = ReconcileSyncedAgent("custom-remote", syncedWS, localHTTP, true)
+	if conflict == nil || conflict.Kind != ConflictTransport || !conflict.KeptLocal() || !SameAgent(next, localHTTP) {
+		t.Fatalf("different transport with endpoint: next=%+v conflict=%+v", next, conflict)
+	}
+
+	// 8. Launchable stdio ACP cannot be overwritten by command-less non-stdio synced register (P0-3).
+	localStdio := agentspec.Agent{Protocol: agentspec.ProtocolACP, Command: []string{"my-acp"}}
+	next, conflict = ReconcileSyncedAgent("my-acp", cmdlessHTTP, localStdio, true)
+	if conflict == nil || conflict.Kind != ConflictMissingEndpoint || !conflict.KeptLocal() || !next.Launchable() {
+		t.Fatalf("stdio -> cmdless HTTP: next=%+v conflict=%+v", next, conflict)
+	}
+	// Same transport hybrid (Command + empty Endpoint) cannot be destroyed by command-less register either.
+	localHybridHTTP := agentspec.Agent{Protocol: agentspec.ProtocolACP, Command: []string{"my-acp"}, ACP: &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP}}
+	next, conflict = ReconcileSyncedAgent("my-acp", cmdlessHTTP, localHybridHTTP, true)
+	if conflict == nil || conflict.Kind != ConflictMissingEndpoint || !conflict.KeptLocal() || !next.Launchable() {
+		t.Fatalf("hybrid HTTP -> cmdless HTTP: next=%+v conflict=%+v", next, conflict)
+	}
+
+	// 9. Unix synced register (with stripped empty Endpoint) reconciles cleanly against local unix endpoint.
+	localUnix := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportUnix, Endpoint: "/tmp/local-agent.sock"},
+	}
+	syncedUnix := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "unix-model",
+		ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportUnix},
+	}
+	next, conflict = ReconcileSyncedAgent("unix-bot", syncedUnix, localUnix, true)
+	if conflict != nil || next.Model != "unix-model" || next.ACP == nil || next.ACP.Endpoint != "/tmp/local-agent.sock" {
+		t.Fatalf("unix reconcile failed: next=%+v conflict=%+v", next, conflict)
+	}
+
+	// 10. Tombstone handling: built-in ACP never downgraded; custom with endpoint preserved.
+	next, keep, conflict := ReconcileDeletedAgent("claude", localACP, true)
+	if !keep || conflict == nil || conflict.Kind != ConflictProtocol || !SameAgent(next, localACP) {
+		t.Fatalf("builtin ACP tombstone: next=%+v keep=%v conflict=%+v", next, keep, conflict)
+	}
+	next, keep, conflict = ReconcileDeletedAgent("custom-remote", localHTTP, true)
+	if !keep || conflict == nil || conflict.Kind != ConflictDeletedOnPeer || !SameAgent(next, localHTTP) {
+		t.Fatalf("custom endpoint tombstone: next=%+v keep=%v conflict=%+v", next, keep, conflict)
+	}
+	_, keep, conflict = ReconcileDeletedAgent("custom-plain", agentspec.Agent{Command: []string{"plain"}}, true)
+	if keep || conflict != nil {
+		t.Fatalf("custom plain tombstone should delete cleanly: keep=%v conflict=%+v", keep, conflict)
+	}
+}

@@ -187,9 +187,15 @@ type Node struct {
 	// p2p_error records why IVNP failed to start on this daemon (for example,
 	// port :4243 already in use), empty when IVNP is running or disabled
 	// (revision 63).
-	P2PError      string `protobuf:"bytes,25,opt,name=p2p_error,json=p2pError,proto3" json:"p2p_error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	P2PError string `protobuf:"bytes,25,opt,name=p2p_error,json=p2pError,proto3" json:"p2p_error,omitempty"`
+	// agent_sync_conflicts maps agent names to sanitized local-only conflict
+	// summaries when a peer's synced agent definition could not be applied
+	// without downgrading or invalidating this node's local configuration
+	// (revision 81). Only populated for local front-ends; never sent to peers
+	// or plugins, and never carries raw endpoints, paths, or secrets.
+	AgentSyncConflicts map[string]string `protobuf:"bytes,26,rep,name=agent_sync_conflicts,json=agentSyncConflicts,proto3" json:"agent_sync_conflicts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Node) Reset() {
@@ -397,6 +403,13 @@ func (x *Node) GetP2PError() string {
 	return ""
 }
 
+func (x *Node) GetAgentSyncConflicts() map[string]string {
+	if x != nil {
+		return x.AgentSyncConflicts
+	}
+	return nil
+}
+
 // AgentInfo names an agent a node can launch and its profiles, and what
 // the node's driver for it says of it, so a front-end that has no driver
 // for the agent still shows it: none of those for an agent the node knows
@@ -415,7 +428,11 @@ type AgentInfo struct {
 	Spawnable       bool                   `protobuf:"varint,10,opt,name=spawnable,proto3" json:"spawnable,omitempty"`                                           // Revision 48: whether default (no-profile) agent can be spawned via MCP
 	// Revision 50: optional diagnostic note about the agent's runtime sign-in
 	// context on this node (e.g. agy SSH token file vs OS keyring).
-	SignInNote    string `protobuf:"bytes,11,opt,name=sign_in_note,json=signInNote,proto3" json:"sign_in_note,omitempty"`
+	SignInNote string `protobuf:"bytes,11,opt,name=sign_in_note,json=signInNote,proto3" json:"sign_in_note,omitempty"`
+	// Revision 81: sanitized local-only conflict summary when a peer's synced
+	// definition conflicted with this node's local configuration. Only populated
+	// for local front-ends; never sent to peers or plugins.
+	SyncConflict  string `protobuf:"bytes,12,opt,name=sync_conflict,json=syncConflict,proto3" json:"sync_conflict,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -523,6 +540,13 @@ func (x *AgentInfo) GetSpawnable() bool {
 func (x *AgentInfo) GetSignInNote() string {
 	if x != nil {
 		return x.SignInNote
+	}
+	return ""
+}
+
+func (x *AgentInfo) GetSyncConflict() string {
+	if x != nil {
+		return x.SyncConflict
 	}
 	return ""
 }
@@ -2252,7 +2276,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x12\n" +
 	"\x04hops\x18\x06 \x01(\rR\x04hopsJ\x04\b\x01\x10\x02J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\anode_idR\ais_peerR\bauth_tagR\x05token\",\n" +
 	"\aWelcome\x12!\n" +
-	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\"\xd6\x05\n" +
+	"\x04node\x18\x01 \x01(\v2\r.mako.v2.NodeR\x04node\"\xf6\x06\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -2282,7 +2306,11 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\trelink_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\brelinkAt\x12)\n" +
 	"\x10workspace_digest\x18\x17 \x01(\fR\x0fworkspaceDigest\x121\n" +
 	"\bprojects\x18\x18 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\x12\x1b\n" +
-	"\tp2p_error\x18\x19 \x01(\tR\bp2pError\"\x8e\x03\n" +
+	"\tp2p_error\x18\x19 \x01(\tR\bp2pError\x12W\n" +
+	"\x14agent_sync_conflicts\x18\x1a \x03(\v2%.mako.v2.Node.AgentSyncConflictsEntryR\x12agentSyncConflicts\x1aE\n" +
+	"\x17AgentSyncConflictsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb3\x03\n" +
 	"\tAgentInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprofiles\x18\x02 \x03(\tR\bprofiles\x12\x12\n" +
@@ -2297,7 +2325,8 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\tspawnable\x18\n" +
 	" \x01(\bR\tspawnable\x12 \n" +
 	"\fsign_in_note\x18\v \x01(\tR\n" +
-	"signInNoteB\x0e\n" +
+	"signInNote\x12#\n" +
+	"\rsync_conflict\x18\f \x01(\tR\fsyncConflictB\x0e\n" +
 	"\f_allow_agentB\x14\n" +
 	"\x12_allow_meta_prompt\"\xa5\x02\n" +
 	"\x10AgentProfileInfo\x12\x12\n" +
@@ -2450,7 +2479,7 @@ func file_mako_v2_mesh_proto_rawDescGZIP() []byte {
 	return file_mako_v2_mesh_proto_rawDescData
 }
 
-var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_mako_v2_mesh_proto_goTypes = []any{
 	(*Hello)(nil),                 // 0: mako.v2.Hello
 	(*Welcome)(nil),               // 1: mako.v2.Welcome
@@ -2478,42 +2507,44 @@ var file_mako_v2_mesh_proto_goTypes = []any{
 	(*SSHHostInstallEvent)(nil),   // 23: mako.v2.SSHHostInstallEvent
 	(*ShutdownDaemon)(nil),        // 24: mako.v2.ShutdownDaemon
 	(*ShutdownDaemonResult)(nil),  // 25: mako.v2.ShutdownDaemonResult
-	(*timestamppb.Timestamp)(nil), // 26: google.protobuf.Timestamp
-	(*ProjectScope)(nil),          // 27: mako.v2.ProjectScope
-	(*SessionInfo)(nil),           // 28: mako.v2.SessionInfo
-	(*WorkspaceState)(nil),        // 29: mako.v2.WorkspaceState
+	nil,                           // 26: mako.v2.Node.AgentSyncConflictsEntry
+	(*timestamppb.Timestamp)(nil), // 27: google.protobuf.Timestamp
+	(*ProjectScope)(nil),          // 28: mako.v2.ProjectScope
+	(*SessionInfo)(nil),           // 29: mako.v2.SessionInfo
+	(*WorkspaceState)(nil),        // 30: mako.v2.WorkspaceState
 }
 var file_mako_v2_mesh_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.Welcome.node:type_name -> mako.v2.Node
-	26, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
+	27, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
 	3,  // 2: mako.v2.Node.agents:type_name -> mako.v2.AgentInfo
-	26, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
-	27, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
-	4,  // 5: mako.v2.AgentInfo.profile_details:type_name -> mako.v2.AgentProfileInfo
-	2,  // 6: mako.v2.Nodes.nodes:type_name -> mako.v2.Node
-	2,  // 7: mako.v2.NodeState.node:type_name -> mako.v2.Node
-	28, // 8: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
-	2,  // 9: mako.v2.NodeState.peers:type_name -> mako.v2.Node
-	8,  // 10: mako.v2.NodeState.workspace:type_name -> mako.v2.Workspace
-	29, // 11: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
-	9,  // 12: mako.v2.Workspace.stage:type_name -> mako.v2.LayoutStage
-	17, // 13: mako.v2.AccessInfo.key:type_name -> mako.v2.AccessKey
-	17, // 14: mako.v2.AccessInfo.owner:type_name -> mako.v2.AccessKey
-	18, // 15: mako.v2.AccessInfo.requests:type_name -> mako.v2.AccessRequest
-	17, // 16: mako.v2.AccessInfo.keys:type_name -> mako.v2.AccessKey
-	16, // 17: mako.v2.AccessInfo.pairing:type_name -> mako.v2.Pairing
-	26, // 18: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
-	2,  // 19: mako.v2.AccessRequest.node:type_name -> mako.v2.Node
-	17, // 20: mako.v2.AccessRequest.key:type_name -> mako.v2.AccessKey
-	17, // 21: mako.v2.AccessRequest.owner:type_name -> mako.v2.AccessKey
-	26, // 22: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
-	19, // 23: mako.v2.TestSSHHost.host:type_name -> mako.v2.SSHHostSpec
-	19, // 24: mako.v2.InstallSSHHost.host:type_name -> mako.v2.SSHHostSpec
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	27, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
+	28, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
+	26, // 5: mako.v2.Node.agent_sync_conflicts:type_name -> mako.v2.Node.AgentSyncConflictsEntry
+	4,  // 6: mako.v2.AgentInfo.profile_details:type_name -> mako.v2.AgentProfileInfo
+	2,  // 7: mako.v2.Nodes.nodes:type_name -> mako.v2.Node
+	2,  // 8: mako.v2.NodeState.node:type_name -> mako.v2.Node
+	29, // 9: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
+	2,  // 10: mako.v2.NodeState.peers:type_name -> mako.v2.Node
+	8,  // 11: mako.v2.NodeState.workspace:type_name -> mako.v2.Workspace
+	30, // 12: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
+	9,  // 13: mako.v2.Workspace.stage:type_name -> mako.v2.LayoutStage
+	17, // 14: mako.v2.AccessInfo.key:type_name -> mako.v2.AccessKey
+	17, // 15: mako.v2.AccessInfo.owner:type_name -> mako.v2.AccessKey
+	18, // 16: mako.v2.AccessInfo.requests:type_name -> mako.v2.AccessRequest
+	17, // 17: mako.v2.AccessInfo.keys:type_name -> mako.v2.AccessKey
+	16, // 18: mako.v2.AccessInfo.pairing:type_name -> mako.v2.Pairing
+	27, // 19: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
+	2,  // 20: mako.v2.AccessRequest.node:type_name -> mako.v2.Node
+	17, // 21: mako.v2.AccessRequest.key:type_name -> mako.v2.AccessKey
+	17, // 22: mako.v2.AccessRequest.owner:type_name -> mako.v2.AccessKey
+	27, // 23: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
+	19, // 24: mako.v2.TestSSHHost.host:type_name -> mako.v2.SSHHostSpec
+	19, // 25: mako.v2.InstallSSHHost.host:type_name -> mako.v2.SSHHostSpec
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_mesh_proto_init() }
@@ -2532,7 +2563,7 @@ func file_mako_v2_mesh_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_mesh_proto_rawDesc), len(file_mako_v2_mesh_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

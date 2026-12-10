@@ -456,10 +456,13 @@ func (d *Daemon) onConfigReloaded() {
 	d.pokeStatus()
 }
 
-// agentInfo lists the agents for this node's record: names and what their
-// drivers say of them, since flags and environment, keys among them, stay
-// here.
+// agentInfo lists the agents for this node's local record: names and what their
+// drivers say of them, since flags and environment, keys among them, stay here.
 func (d *Daemon) agentInfo() []*protocol.AgentInfo {
+	return d.agentInfoForCaller(false)
+}
+
+func (d *Daemon) agentInfoForCaller(forPeer bool) []*protocol.AgentInfo {
 	configured := d.agents()
 	names := agentspec.Offered(configured)
 	out := make([]*protocol.AgentInfo, len(names))
@@ -473,6 +476,11 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 			Yolo:            a.EffectiveYolo(name),
 			AllowAgent:      &allowAgent,
 			AllowMetaPrompt: &allowMetaPrompt,
+		}
+		if !forPeer {
+			if c, ok := d.agentSync.conflictFor(name); ok {
+				info.SyncConflict = c.Summary
+			}
 		}
 		var hasServers, hasPrompter bool
 		if a.IsACP() {

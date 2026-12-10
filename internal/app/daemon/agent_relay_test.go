@@ -3,9 +3,12 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -572,4 +575,101 @@ func TestSpawnEndpointACPAgentAcrossNodes(t *testing.T) {
 		t.Fatalf("unexpected child: %+v", child)
 	}
 	waitForChatReply(t, b, child.ID, "Run the remote suite")
+}
+
+// TestSpawnEndpointACPAgentAcrossNodesWithSyncAgentsEnabled verifies issue #177
+// end-to-end: with SyncAgents enabled on both mutually trusted nodes, Node B's
+// endpoint-only ACP agent survives CRDT sync without downgrading to PTY or
+// losing its node-local endpoint, completes a cross-node spawn_agent turn, and
+// leaks zero bytes of its endpoint URL into Node A's config.json or agent-sync.pb.
+func TestSpawnEndpointACPAgentAcrossNodesWithSyncAgentsEnabled(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	e := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	commandA, rootA := fakeAgent(t, "claude")
+	a := meshDaemonWith(t, "sync-endpoint-a", func(cfg *config.Config) {
+		cfg.Workspace.SyncAgents = new(true)
+		cfg.Agents = map[string]agentspec.Agent{
+			"claude": {Command: []string{commandA}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": rootA, "CLAUDE_CONFIG_DIR": rootA}},
+		}
+	})
+	commandB, rootB := fakeAgent(t, "claude")
+	b := meshDaemonPrepared(t, "sync-endpoint-b", func(cfg *config.Config) {
+		cfg.Workspace.SyncAgents = new(true)
+		cfg.Agents = map[string]agentspec.Agent{
+			"claude": {Command: []string{commandB}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": rootB, "CLAUDE_CONFIG_DIR": rootB}},
+			"remote": e.agent(),
+		}
+	}, withEndpointCore, p2pAddr(a))
+	letIn(t, b, a)
+	letIn(t, a, b)
+
+	// Write initial config files and follow them so both daemons actively run
+	// agent config sync against real disk config.json and agent-sync.pb files.
+	cfgPathA := filepath.Join(a.dir, "config.json")
+	cfgPathB := filepath.Join(b.dir, "config.json")
+	writeConfigJSON(t, cfgPathA, cloneConfig(a.config()))
+	writeConfigJSON(t, cfgPathB, cloneConfig(b.config()))
+	a.FollowAgents(cfgPathA)
+	b.FollowAgents(cfgPathB)
+	a.pokeStatus()
+	b.pokeStatus()
+
+	// Wait for AgentSyncState convergence: Node A receives sanitized "remote"
+	// ACP shape (with empty Endpoint), and both digests match.
+	waitForWithin(t, 15*time.Second, "AgentSyncState converges between nodes with SyncAgents=true", func() bool {
+		agA, ok := a.agents()["remote"]
+		if !ok || !agA.IsACP() || agA.ACP == nil || agA.ACP.Transport != agentspec.ACPTransportHTTP || agA.ACP.Endpoint != "" {
+			return false
+		}
+		da := a.agentSync.currentDigest()
+		db := b.agentSync.currentDigest()
+		return len(da) > 0 && bytes.Equal(da, db)
+	})
+
+	// Node B's "remote" must still be endpoint-only ACP with its original endpoint.
+	agB := b.agents()["remote"]
+	if !agB.IsRemoteACP() || agB.ACP == nil || agB.ACP.Endpoint != e.endpoint {
+		t.Fatalf("Node B lost endpoint-only ACP after sync: %+v", agB)
+	}
+
+	// Verify 0 bytes of Node B's endpoint exist in Node A's config.json or agent-sync.pb.
+	for _, path := range []string{cfgPathA, filepath.Join(a.dir, "agent-sync.pb")} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if bytes.Contains(data, []byte(e.endpoint)) {
+			t.Fatalf("%s leaked Node B's ACP endpoint %q", path, e.endpoint)
+		}
+	}
+
+	dirA, dirB := t.TempDir(), t.TempDir()
+	a.projects.set([]*protocol.ProjectScope{{Id: "product", Name: "Product", Paths: []string{dirA}}})
+	b.projects.set([]*protocol.ProjectScope{{Id: "product", Name: "Product", Paths: []string{dirB}}})
+	a.pokeStatus()
+	b.pokeStatus()
+
+	parent, err := a.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: dirA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentPeer := a.projectAgents.peer(parent.ID())
+	waitFor(t, "sync-endpoint-b's endpoint-only agent listed as spawnable", func() bool {
+		if !b.remoteAgent("project:product", parent.ID()).GetAgentMessaging() {
+			return false
+		}
+		listed, err := a.listAgentProfiles(parentPeer, listAgentProfilesArgs{Node: "sync-endpoint-b"})
+		return err == nil && slices.ContainsFunc(listed.Presets, func(p spawnablePreset) bool { return p.Target == "remote" })
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	child, err := a.spawnProjectAgent(ctx, parentPeer, spawnAgentArgs{Node: "sync-endpoint-b", Folder: dirB, Agent: "remote", Prompt: "Synced remote turn"})
+	if err != nil {
+		t.Fatalf("remote spawn with SyncAgents=true failed: %v", err)
+	}
+	if child.Node != "sync-endpoint-b" || child.Agent != "remote" || child.ParentID != parent.ID() {
+		t.Fatalf("unexpected child: %+v", child)
+	}
+	waitForChatReply(t, b, child.ID, "Synced remote turn")
 }

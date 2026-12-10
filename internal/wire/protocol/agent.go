@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionWorktreeLeftovers
+const Revision = RevisionAgentSyncConflicts
+
+// RevisionAgentSyncConflicts adds local-only agent config sync conflict
+// diagnostics (Node.agent_sync_conflicts field 26 and AgentInfo.sync_conflict
+// field 12).
+const RevisionAgentSyncConflicts = 81
 
 // RevisionWorktreeLeftovers adds non-destructive worktree promotion leftover
 // listing and resolution (ListWorktreeLeftovers, WorktreeLeftovers,

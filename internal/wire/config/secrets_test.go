@@ -403,3 +403,132 @@ func TestEditPropagatesHeldSecretsAcrossNonExecAndStaleMerges(t *testing.T) {
 		t.Fatalf("reviewed command should be granted, got: %v", err)
 	}
 }
+
+func TestACPSecretConsumerPolicyAndUpgradeHold(t *testing.T) {
+	dir := t.TempDir()
+	base := agentspec.Agent{
+		Command:  []string{"/usr/local/bin/my-acp"},
+		Protocol: agentspec.ProtocolACP,
+		Env:      map[string]string{"API_TOKEN": "op://vault/acp/token"},
+		ACP: &agentspec.ACPSettings{
+			Transport:     agentspec.ACPTransportHTTP,
+			Version:       agentspec.ACPVersion2,
+			Endpoint:      "http://127.0.0.1:8080/acp?secret=never-in-policy",
+			AllowFS:       false,
+			AllowTerminal: false,
+			AuthMethod:    "oauth",
+		},
+	}
+	cBase, ok := AgentSecretConsumer(base, "")
+	if !ok {
+		t.Fatal("expected ACP secret consumer")
+	}
+	// Endpoint URL must never appear in Consumer.Policy.
+	for _, entry := range cBase.Policy {
+		if strings.Contains(entry, "127.0.0.1") || strings.Contains(entry, "never-in-policy") {
+			t.Fatalf("Consumer.Policy leaked endpoint: %q", entry)
+		}
+	}
+
+	// Changing any synced ACP policy field must change the digest.
+	mutations := map[string]func(*agentspec.Agent){
+		"transport":      func(a *agentspec.Agent) { a.ACP.Transport = agentspec.ACPTransportWS },
+		"version":        func(a *agentspec.Agent) { a.ACP.Version = agentspec.ACPVersion1 },
+		"allow_fs":       func(a *agentspec.Agent) { a.ACP.AllowFS = true },
+		"allow_terminal": func(a *agentspec.Agent) { a.ACP.AllowTerminal = true },
+		"auth_method":    func(a *agentspec.Agent) { a.ACP.AuthMethod = "bearer" },
+	}
+	for name, mutate := range mutations {
+		cp := base
+		acpCopy := *base.ACP
+		cp.ACP = &acpCopy
+		mutate(&cp)
+		cMut, ok := AgentSecretConsumer(cp, "")
+		if !ok {
+			t.Fatalf("%s: missing consumer", name)
+		}
+		if cMut.Digest() == cBase.Digest() {
+			t.Fatalf("mutating ACP %s did not change secret consumer digest", name)
+		}
+	}
+
+	// Upgrade-hold regression: a pre-upgrade secret-grants.json that held an ACP
+	// consumer under the legacy protocol=acp-only digest must remain held after
+	// upgrade via LegacyDigests rather than silently auto-granting.
+	legacyACP := secretref.Consumer{
+		Command: []string{"/usr/local/bin/my-acp"},
+		Refs:    map[string]string{"API_TOKEN": "op://vault/acp/token"},
+		Policy: []string{
+			"yolo=false",
+			"permission=",
+			"sandbox=",
+			"model=",
+			"effort=",
+			"commit_signature=false",
+			"protocol=acp",
+		},
+	}
+	oldDigest := legacyACP.Digest()
+	grants := secretref.OpenGrants(dir)
+	doc := map[string]any{
+		"synced":      map[string]string{"agent:myacp": oldDigest},
+		"synced_past": map[string][]string{"agent:myacp": {oldDigest}},
+	}
+	rawGrants, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fsutil.Write(grants.Path(), rawGrants); err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Check("agent:myacp", cBase); !errors.Is(err, secretref.ErrNotGranted) {
+		t.Fatalf("upgrade silently released held ACP grant: %v", err)
+	}
+	cfg := &Config{Agents: map[string]agentspec.Agent{"myacp": base}}
+	held, err := HeldSecretConsumers(grants, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 1 || held[0].Key != "agent:myacp" {
+		t.Fatalf("HeldSecretConsumers = %+v, want [agent:myacp]", held)
+	}
+	if err := held[0].Approve(grants); err != nil {
+		t.Fatalf("Approve held ACP consumer: %v", err)
+	}
+	if err := grants.Check("agent:myacp", cBase); err != nil {
+		t.Fatalf("Check after Approve: %v", err)
+	}
+
+	// HeldSecretConsumer.CommandLine formats command-less endpoint ACP from Policy
+	// without ever embedding endpoint URLs.
+	epOnly := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Env:      map[string]string{"API_TOKEN": "op://vault/acp/token"},
+		ACP: &agentspec.ACPSettings{
+			Transport: agentspec.ACPTransportHTTP,
+			Endpoint:  "https://secret-user:secret-pass@remote.example/acp",
+		},
+	}
+	cEP, ok := AgentSecretConsumer(epOnly, "")
+	if !ok {
+		t.Fatal("expected consumer for endpoint-only ACP")
+	}
+	gotCmd := HeldSecretConsumer{Key: "agent:remote", Consumer: cEP}.CommandLine()
+	if gotCmd != "acp:http (endpoint)" {
+		t.Fatalf("CommandLine() = %q, want %q", gotCmd, "acp:http (endpoint)")
+	}
+	if strings.Contains(gotCmd, "remote.example") || strings.Contains(gotCmd, "secret-") {
+		t.Fatalf("CommandLine() leaked URL: %q", gotCmd)
+	}
+	epNoTransport := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Env:      map[string]string{"API_TOKEN": "op://vault/acp/token"},
+	}
+	cEPFallback, ok := AgentSecretConsumer(epNoTransport, "")
+	if !ok {
+		t.Fatal("expected consumer for command-less ACP fallback")
+	}
+	if got := (HeldSecretConsumer{Key: "agent:remote", Consumer: cEPFallback}).CommandLine(); got != "acp (endpoint)" {
+		t.Fatalf("fallback CommandLine() = %q, want %q", got, "acp (endpoint)")
+	}
+}

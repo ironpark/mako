@@ -1656,6 +1656,143 @@ public  final class Node extends
 
   }
 
+  public static final int AGENT_SYNC_CONFLICTS_FIELD_NUMBER = 26;
+  private static final class AgentSyncConflictsDefaultEntryHolder {
+    static final com.google.protobuf.MapEntryLite<
+        java.lang.String, java.lang.String> defaultEntry =
+            com.google.protobuf.MapEntryLite
+            .<java.lang.String, java.lang.String>newDefaultInstance(
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "",
+                com.google.protobuf.WireFormat.FieldType.STRING,
+                "");
+  }
+  private com.google.protobuf.MapFieldLite<
+      java.lang.String, java.lang.String> agentSyncConflicts_ =
+          com.google.protobuf.MapFieldLite.emptyMapField();
+  private com.google.protobuf.MapFieldLite<java.lang.String, java.lang.String>
+  internalGetAgentSyncConflicts() {
+    return agentSyncConflicts_;
+  }
+  private com.google.protobuf.MapFieldLite<java.lang.String, java.lang.String>
+  internalGetMutableAgentSyncConflicts() {
+    if (!agentSyncConflicts_.isMutable()) {
+      agentSyncConflicts_ = agentSyncConflicts_.mutableCopy();
+    }
+    return agentSyncConflicts_;
+  }
+  @java.lang.Override
+
+  public int getAgentSyncConflictsCount() {
+    return internalGetAgentSyncConflicts().size();
+  }
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+  @java.lang.Override
+
+  public boolean containsAgentSyncConflicts(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    return internalGetAgentSyncConflicts().containsKey(key);
+  }
+  /**
+   * Use {@link #getAgentSyncConflictsMap()} instead.
+   */
+  @java.lang.Override
+  @java.lang.Deprecated
+  public java.util.Map<java.lang.String, java.lang.String> getAgentSyncConflicts() {
+    return getAgentSyncConflictsMap();
+  }
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+  @java.lang.Override
+
+  public java.util.Map<java.lang.String, java.lang.String> getAgentSyncConflictsMap() {
+    return java.util.Collections.unmodifiableMap(
+        internalGetAgentSyncConflicts());
+  }
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+  @java.lang.Override
+
+  public /* nullable */
+java.lang.String getAgentSyncConflictsOrDefault(
+      java.lang.String key,
+      /* nullable */
+java.lang.String defaultValue) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, java.lang.String> map =
+        internalGetAgentSyncConflicts();
+    java.lang.String v = map.get(key);
+    return v != null ? v : defaultValue;
+  }
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+  @java.lang.Override
+
+  public java.lang.String getAgentSyncConflictsOrThrow(
+      java.lang.String key) {
+    java.util.Objects.requireNonNull(key);
+    java.util.Map<java.lang.String, java.lang.String> map =
+        internalGetAgentSyncConflicts();
+    java.lang.String v = map.get(key);
+    if (v == null) {
+      throw new java.lang.IllegalArgumentException();
+    }
+    return v;
+  }
+  /**
+   * <pre>
+   * agent_sync_conflicts maps agent names to sanitized local-only conflict
+   * summaries when a peer's synced agent definition could not be applied
+   * without downgrading or invalidating this node's local configuration
+   * (revision 81). Only populated for local front-ends; never sent to peers
+   * or plugins, and never carries raw endpoints, paths, or secrets.
+   * </pre>
+   *
+   * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+   */
+  private java.util.Map<java.lang.String, java.lang.String>
+  getMutableAgentSyncConflictsMap() {
+    return internalGetMutableAgentSyncConflicts();
+  }
+
   public static dev.ironpark.mako.v2.Node parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -3434,6 +3571,162 @@ public  final class Node extends
       return this;
     }
 
+    @java.lang.Override
+
+    public int getAgentSyncConflictsCount() {
+      return instance.getAgentSyncConflictsMap().size();
+    }
+    /**
+     * <pre>
+     * agent_sync_conflicts maps agent names to sanitized local-only conflict
+     * summaries when a peer's synced agent definition could not be applied
+     * without downgrading or invalidating this node's local configuration
+     * (revision 81). Only populated for local front-ends; never sent to peers
+     * or plugins, and never carries raw endpoints, paths, or secrets.
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+     */
+    @java.lang.Override
+
+    public boolean containsAgentSyncConflicts(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      return instance.getAgentSyncConflictsMap().containsKey(key);
+    }
+
+    public Builder clearAgentSyncConflicts() {
+      copyOnWrite();
+      instance.getMutableAgentSyncConflictsMap().clear();
+      return this;
+    }
+    /**
+     * <pre>
+     * agent_sync_conflicts maps agent names to sanitized local-only conflict
+     * summaries when a peer's synced agent definition could not be applied
+     * without downgrading or invalidating this node's local configuration
+     * (revision 81). Only populated for local front-ends; never sent to peers
+     * or plugins, and never carries raw endpoints, paths, or secrets.
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+     */
+
+    public Builder removeAgentSyncConflicts(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      copyOnWrite();
+      instance.getMutableAgentSyncConflictsMap().remove(key);
+      return this;
+    }
+    /**
+     * Use {@link #getAgentSyncConflictsMap()} instead.
+     */
+    @java.lang.Override
+    @java.lang.Deprecated
+    public java.util.Map<java.lang.String, java.lang.String> getAgentSyncConflicts() {
+      return getAgentSyncConflictsMap();
+    }
+    /**
+     * <pre>
+     * agent_sync_conflicts maps agent names to sanitized local-only conflict
+     * summaries when a peer's synced agent definition could not be applied
+     * without downgrading or invalidating this node's local configuration
+     * (revision 81). Only populated for local front-ends; never sent to peers
+     * or plugins, and never carries raw endpoints, paths, or secrets.
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+     */
+    @java.lang.Override
+    public java.util.Map<java.lang.String, java.lang.String> getAgentSyncConflictsMap() {
+      return java.util.Collections.unmodifiableMap(
+          instance.getAgentSyncConflictsMap());
+    }
+    /**
+     * <pre>
+     * agent_sync_conflicts maps agent names to sanitized local-only conflict
+     * summaries when a peer's synced agent definition could not be applied
+     * without downgrading or invalidating this node's local configuration
+     * (revision 81). Only populated for local front-ends; never sent to peers
+     * or plugins, and never carries raw endpoints, paths, or secrets.
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+     */
+    @java.lang.Override
+
+    public /* nullable */
+java.lang.String getAgentSyncConflictsOrDefault(
+        java.lang.String key,
+        /* nullable */
+java.lang.String defaultValue) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, java.lang.String> map =
+          instance.getAgentSyncConflictsMap();
+      return map.containsKey(key) ? map.get(key) : defaultValue;
+    }
+    /**
+     * <pre>
+     * agent_sync_conflicts maps agent names to sanitized local-only conflict
+     * summaries when a peer's synced agent definition could not be applied
+     * without downgrading or invalidating this node's local configuration
+     * (revision 81). Only populated for local front-ends; never sent to peers
+     * or plugins, and never carries raw endpoints, paths, or secrets.
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+     */
+    @java.lang.Override
+
+    public java.lang.String getAgentSyncConflictsOrThrow(
+        java.lang.String key) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Map<java.lang.String, java.lang.String> map =
+          instance.getAgentSyncConflictsMap();
+      if (!map.containsKey(key)) {
+        throw new java.lang.IllegalArgumentException();
+      }
+      return map.get(key);
+    }
+    /**
+     * <pre>
+     * agent_sync_conflicts maps agent names to sanitized local-only conflict
+     * summaries when a peer's synced agent definition could not be applied
+     * without downgrading or invalidating this node's local configuration
+     * (revision 81). Only populated for local front-ends; never sent to peers
+     * or plugins, and never carries raw endpoints, paths, or secrets.
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+     */
+    public Builder putAgentSyncConflicts(
+        java.lang.String key,
+        java.lang.String value) {
+      java.util.Objects.requireNonNull(key);
+      java.util.Objects.requireNonNull(value);
+      copyOnWrite();
+      instance.getMutableAgentSyncConflictsMap().put(key, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * agent_sync_conflicts maps agent names to sanitized local-only conflict
+     * summaries when a peer's synced agent definition could not be applied
+     * without downgrading or invalidating this node's local configuration
+     * (revision 81). Only populated for local front-ends; never sent to peers
+     * or plugins, and never carries raw endpoints, paths, or secrets.
+     * </pre>
+     *
+     * <code>map&lt;string, string&gt; agent_sync_conflicts = 26 [json_name = "agentSyncConflicts"];</code>
+     */
+    public Builder putAllAgentSyncConflicts(
+        java.util.Map<java.lang.String, java.lang.String> values) {
+      copyOnWrite();
+      instance.getMutableAgentSyncConflictsMap().putAll(values);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Node)
   }
   @java.lang.Override
@@ -3478,13 +3771,15 @@ public  final class Node extends
             "projects_",
             dev.ironpark.mako.v2.ProjectScope.class,
             "p2PError_",
+            "agentSyncConflicts_",
+            AgentSyncConflictsDefaultEntryHolder.defaultEntry,
           };
           java.lang.String info =
-              "\u0000\u0019\u0000\u0001\u0001\u0019\u0019\u0000\u0004\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u001a\u0000\u0001\u0001\u001a\u001a\u0001\u0004\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u1009\u0000\t\u021a" +
               "\n\u001b\u000b\u0002\f\u0208\r\u021a\u000e\u0007\u000f\u0007\u0010\u0208\u0011\u0208" +
               "\u0012\u000b\u0013\u0208\u0014\u0208\u0015\u0208\u0016\u1009\u0001\u0017\n\u0018" +
-              "\u001b\u0019\u0208";
+              "\u001b\u0019\u0208\u001a2";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

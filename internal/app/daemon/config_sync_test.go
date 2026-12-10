@@ -1104,3 +1104,229 @@ func TestConfigSyncCompactedToEmptyRestartsUnanchored(t *testing.T) {
 		t.Fatal("a state compacted to nothing still anchors the clock")
 	}
 }
+
+// TestAgentConfigSyncACPEndpointIsolationAndConflicts verifies:
+//  1. Custom endpoint-only ACP syncs non-secret ACP shape (Protocol, Version,
+//     Transport, AllowFS, AllowTerminal, AuthMethod) while keeping Endpoint and
+//     Env strictly node-local (0 bytes in peer config.json and agent-sync.pb).
+//  2. Peer edits to model/allow_fs apply back without dropping local Endpoint/Env.
+//  3. Protocol conflicts preserve local config on both nodes, surface sanitized
+//     conflicts without leaking endpoints, suppress CRDT re-stamping during
+//     conflicted edits (Rule B) and cold-start restart (Rule A), isolate built-in
+//     endpoint-only bindings (Rule C), and clear conflicts immediately when
+//     resolved locally (Rule E).
+func TestAgentConfigSyncACPEndpointIsolationAndConflicts(t *testing.T) {
+	a := meshDaemon(t, "acp-sync-a")
+	b := meshDaemon(t, "acp-sync-b", p2pAddr(a))
+	letIn(t, a, b)
+	letIn(t, b, a)
+
+	cfgPathA := filepath.Join(a.dir, "config.json")
+	cfgPathB := filepath.Join(b.dir, "config.json")
+	writeConfigJSON(t, cfgPathA, cloneConfig(a.config()))
+	a.FollowAgents(cfgPathA)
+	secretEndpoint := "http://127.0.0.1:41987/acp?token=ep-secret-only-on-b"
+	remoteEndpoint := "https://remote.example.test/acp?token=nonlocal-secret"
+
+	// Node B configures:
+	// - custom endpoint-only ACP "remote-bot" (loopback)
+	// - custom non-local remote ACP "far-bot" (AllowFS=false, AllowTerminal=false)
+	// - built-in endpoint-only ACP "claude" (Rule C: must NOT publish command-less non-stdio to CRDT)
+	// - custom endpoint-only ACP "shared" (will conflict with Node A's PTY "shared")
+	cfgB := cloneConfig(b.config())
+	cfgB.Agents["remote-bot"] = agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "model-v1",
+		Env:      map[string]string{"LOCAL_TOKEN": "b-only-env"},
+		ACP: &agentspec.ACPSettings{
+			Version:    agentspec.ACPVersion2,
+			Transport:  agentspec.ACPTransportHTTP,
+			Endpoint:   secretEndpoint,
+			AllowFS:    false,
+			AuthMethod: "oauth",
+		},
+	}
+	cfgB.Agents["far-bot"] = agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "far-v1",
+		ACP: &agentspec.ACPSettings{
+			Transport:     agentspec.ACPTransportHTTP,
+			Endpoint:      remoteEndpoint,
+			AllowFS:       false,
+			AllowTerminal: false,
+		},
+	}
+	cfgB.Agents["claude"] = agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		ACP: &agentspec.ACPSettings{
+			Transport: agentspec.ACPTransportHTTP,
+			Endpoint:  secretEndpoint,
+		},
+	}
+	writeConfigJSON(t, cfgPathB, cfgB)
+	b.FollowAgents(cfgPathB)
+	b.pokeStatus()
+
+	// Node A receives "remote-bot" and "far-bot" ACP shapes without endpoints or env,
+	// and does NOT receive a command-less non-stdio built-in "claude" (Rule C).
+	waitForWithin(t, 15*time.Second, "Node A receives sanitized ACP shapes", func() bool {
+		agA := a.agents()
+		rb, ok1 := agA["remote-bot"]
+		fb, ok2 := agA["far-bot"]
+		return ok1 && ok2 && rb.IsACP() && rb.ACP != nil && rb.ACP.Transport == agentspec.ACPTransportHTTP &&
+			rb.ACP.Version == agentspec.ACPVersion2 && rb.ACP.AuthMethod == "oauth" && rb.ACP.Endpoint == "" &&
+			fb.IsACP() && fb.ACP != nil && fb.ACP.Transport == agentspec.ACPTransportHTTP && fb.ACP.Endpoint == ""
+	})
+	if claudeA, ok := a.agents()["claude"]; ok && claudeA.IsACP() && len(claudeA.Command) == 0 {
+		t.Fatalf("Rule C violated: built-in endpoint-only claude leaked to Node A: %+v", claudeA)
+	}
+	// Verify 0 bytes of Node B's endpoints or env leaked into Node A's disk files.
+	for _, p := range []string{cfgPathA, filepath.Join(a.dir, "agent-sync.pb")} {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		for _, forbidden := range []string{secretEndpoint, remoteEndpoint, "ep-secret-only-on-b", "nonlocal-secret", "b-only-env"} {
+			if bytes.Contains(data, []byte(forbidden)) {
+				t.Fatalf("%s leaked %q", p, forbidden)
+			}
+		}
+	}
+	// Node B preserved its local endpoint and env.
+	if rbB := b.agents()["remote-bot"]; rbB.ACP == nil || rbB.ACP.Endpoint != secretEndpoint || rbB.Env["LOCAL_TOKEN"] != "b-only-env" {
+		t.Fatalf("Node B lost local endpoint/env on remote-bot: %+v", rbB)
+	}
+
+	// Node A edits remote-bot (model + AllowFS) and tries to raise AllowFS/AllowTerminal on far-bot.
+	cfgA := cloneConfig(a.config())
+	rbA := cfgA.Agents["remote-bot"]
+	rbA.Model = "model-v2"
+	rbA.ACP.AllowFS = true
+	cfgA.Agents["remote-bot"] = rbA
+	fbA := cfgA.Agents["far-bot"]
+	fbA.Model = "far-v2"
+	fbA.ACP.AllowFS = true
+	fbA.ACP.AllowTerminal = true
+	cfgA.Agents["far-bot"] = fbA
+	// Also seed PTY "shared" on Node A to test protocol conflict.
+	cfgA.Agents["shared"] = agentspec.Agent{Command: []string{"shared-pty"}, Model: "pty-model"}
+	writeConfigJSON(t, cfgPathA, cfgA)
+	a.FollowAgents(cfgPathA)
+	a.pokeStatus()
+
+	// Node B receives remote-bot's model-v2 + AllowFS=true while keeping local endpoint/env,
+	// AND clamps far-bot's AllowFS/AllowTerminal to false while applying model=far-v2 + conflict.
+	waitForWithin(t, 15*time.Second, "Node B reconciles remote-bot and clamps far-bot", func() bool {
+		agB := b.agents()
+		rb := agB["remote-bot"]
+		fb := agB["far-bot"]
+		_, hasFarConflict := b.agentSync.conflictFor("far-bot")
+		return rb.Model == "model-v2" && rb.ACP != nil && rb.ACP.AllowFS && rb.ACP.Endpoint == secretEndpoint &&
+			fb.Model == "far-v2" && fb.ACP != nil && !fb.ACP.AllowFS && !fb.ACP.AllowTerminal && fb.ACP.Endpoint == remoteEndpoint &&
+			hasFarConflict
+	})
+	if c, ok := b.agentSync.conflictFor("far-bot"); !ok || c.Kind != syncstate.ConflictRemoteCapabilityBlocked {
+		t.Fatalf("far-bot conflict = %+v (ok=%v), want remote_capability_blocked", c, ok)
+	}
+
+	// Now test protocol conflict + Rule B (conflicted local edit must not stamp CRDT) +
+	// Rule A (cold-start must not stamp CRDT) + Rule E (local resolution clears conflict immediately).
+	dConflict := newVisibilityDaemon(t, "conflict-node")
+	cfgPathC := filepath.Join(dConflict.dir, "config.json")
+	dConflict.agentSync.load(dConflict.dir, "conflict-node")
+
+	// Seed CRDT with peer's PTY "shared".
+	peerVal, err := syncstate.MarshalAgent(agentspec.Agent{Command: []string{"shared-pty"}, Model: "peer-pty"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerClock := syncstate.FromHLC(crdt.NewClock("peer-a", true).Now(physNow()))
+	dConflict.agentSync.merge("conflict-node", &protocol.AgentSyncState{
+		Agents: map[string]*protocol.BytesReg{
+			"shared": {Value: peerVal, Clock: peerClock},
+		},
+	})
+
+	// Local config has endpoint-only ACP "shared".
+	cfgC := cloneConfig(dConflict.config())
+	cfgC.Workspace.SyncAgents = new(true)
+	cfgC.Agents["shared"] = agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Model:    "local-acp",
+		ACP: &agentspec.ACPSettings{
+			Transport: agentspec.ACPTransportHTTP,
+			Endpoint:  secretEndpoint,
+		},
+	}
+	writeConfigJSON(t, cfgPathC, cfgC)
+	dConflict.FollowAgents(cfgPathC)
+
+	// Rule A: cold-start capture must NOT stamp CRDT over peer's PTY register,
+	// and must record the protocol conflict.
+	if changed := dConflict.captureLocalAgentConfig(); changed {
+		t.Fatal("Rule A violated: cold-start capture stamped conflicted agent into CRDT")
+	}
+	stAfterCold, _ := dConflict.agentSync.snapshot()
+	if !bytes.Equal(stAfterCold.GetAgents()["shared"].GetValue(), peerVal) {
+		t.Fatalf("Rule A violated: CRDT register overwritten on cold start: %s", stAfterCold.GetAgents()["shared"].GetValue())
+	}
+	c, ok := dConflict.agentSync.conflictFor("shared")
+	if !ok || c.Kind != syncstate.ConflictProtocol {
+		t.Fatalf("expected protocol conflict after cold start, got %+v (ok=%v)", c, ok)
+	}
+	if strings.Contains(c.Summary, secretEndpoint) || strings.Contains(c.Summary, "ep-secret") {
+		t.Fatalf("conflict summary leaked endpoint: %q", c.Summary)
+	}
+	// Self() and agentInfo() expose conflict for local callers.
+	selfLocal := dConflict.Self()
+	if selfLocal.GetAgentSyncConflicts()["shared"] != c.Summary {
+		t.Fatalf("Self().AgentSyncConflicts = %+v, want shared=%q", selfLocal.GetAgentSyncConflicts(), c.Summary)
+	}
+	foundAgentInfoConflict := false
+	for _, ai := range selfLocal.GetAgents() {
+		if ai.GetName() == "shared" && ai.GetSyncConflict() == c.Summary {
+			foundAgentInfoConflict = true
+		}
+	}
+	if !foundAgentInfoConflict {
+		t.Fatalf("expected AgentInfo.SyncConflict for shared on local Self()")
+	}
+
+	// Rule B: local edit while conflicted must NOT stamp CRDT, and keeps conflict active.
+	cfgC2 := cloneConfig(dConflict.config())
+	sh2 := cfgC2.Agents["shared"]
+	sh2.Model = "local-acp-edited"
+	cfgC2.Agents["shared"] = sh2
+	writeConfigJSON(t, cfgPathC, cfgC2)
+	_ = dConflict.followed()
+	stAfterEdit, _ := dConflict.agentSync.snapshot()
+	if !bytes.Equal(stAfterEdit.GetAgents()["shared"].GetValue(), peerVal) {
+		t.Fatalf("Rule B violated: conflicted local edit overwrote CRDT register: %s", stAfterEdit.GetAgents()["shared"].GetValue())
+	}
+	if _, ok := dConflict.agentSync.conflictFor("shared"); !ok {
+		t.Fatal("expected conflict to remain active after incompatible local edit")
+	}
+
+	// Rule E: resolving conflict locally (switching shared to compatible PTY) immediately
+	// clears the conflict and notifies watchers without waiting for peer re-sync.
+	ch, unsub := dConflict.changes.watch()
+	defer unsub()
+	cfgC3 := cloneConfig(dConflict.config())
+	cfgC3.Agents["shared"] = agentspec.Agent{Command: []string{"shared-pty"}, Model: "resolved-pty"}
+	writeConfigJSON(t, cfgPathC, cfgC3)
+	_ = dConflict.followed()
+	if _, stillConflicted := dConflict.agentSync.conflictFor("shared"); stillConflicted {
+		t.Fatal("Rule E violated: conflict did not clear immediately after resolving edit")
+	}
+	if len(dConflict.Self().GetAgentSyncConflicts()) != 0 {
+		t.Fatalf("Self().AgentSyncConflicts not cleared: %+v", dConflict.Self().GetAgentSyncConflicts())
+	}
+	select {
+	case ev := <-ch:
+		if !ev.GetNodes() {
+			t.Fatalf("expected nodes change notification on conflict resolution, got %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for change notification on conflict resolution")
+	}
+}

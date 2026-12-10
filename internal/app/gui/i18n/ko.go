@@ -2078,6 +2078,7 @@ var catalogKo = gguii18n.Catalog{
 		"Unavailable":                                                    "사용 불가",
 		"resets in %s":                                                   "%s 후 초기화",
 		"Sign-in store":                                                  "로그인 저장소",
+		"Sync conflict — local configuration kept":                       "동기화 충돌 — 로컬 설정 유지됨",
 		"Rewind from here":                                               "여기서 되감기",
 		"Opens a new forked session from right before this message without modifying the current session. This message will be placed in the new session's composer so you can edit and resend it.": "현재 세션은 그대로 두고, 이 메시지 직전 시점에서 분기된 새 세션을 엽니다. 이 메시지는 새 세션의 입력창에 채워져 수정 후 다시 보낼 수 있습니다.",
 		"Could not rewind conversation": "대화를 되감지 못했습니다",

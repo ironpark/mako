@@ -91,7 +91,7 @@ func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consume
 			ctxServers = p.ContextServers
 		}
 	}
-	buildPolicy := func(sig, includeOverrides bool) []string {
+	buildPolicy := func(sig, includeOverrides, includeACP bool) []string {
 		p := []string{
 			"yolo=" + strconv.FormatBool(yolo),
 			"permission=" + permission,
@@ -117,13 +117,52 @@ func AgentSecretConsumer(a agentspec.Agent, profile string) (c secretref.Consume
 				p = append(p, "auto_memory=false")
 			}
 		}
+		if includeACP && a.IsACP() {
+			var version, transport, authMethod string
+			var allowFS, allowTerminal bool
+			if a.ACP != nil {
+				if v, err := a.ACP.EffectiveVersion(); err == nil {
+					if v != agentspec.ACPVersionAuto {
+						version = v
+					}
+				} else {
+					version = strings.ToLower(strings.TrimSpace(a.ACP.Version))
+				}
+				if t, err := a.ACP.EffectiveTransport(); err == nil {
+					if t != agentspec.ACPTransportStdio {
+						transport = t
+					}
+				} else {
+					transport = strings.ToLower(strings.TrimSpace(a.ACP.Transport))
+				}
+				allowFS = a.ACP.AllowFS
+				allowTerminal = a.ACP.AllowTerminal
+				authMethod = strings.TrimSpace(a.ACP.AuthMethod)
+			}
+			p = append(p,
+				"acp.transport="+transport,
+				"acp.version="+version,
+				"acp.allow_fs="+strconv.FormatBool(allowFS),
+				"acp.allow_terminal="+strconv.FormatBool(allowTerminal),
+				"acp.auth_method="+authMethod,
+			)
+		}
 		return p
 	}
 	cmd := slices.Clone(a.Command)
-	c = secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(commitSig, true)}
+	c = secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(commitSig, true, true)}
+	appendLegacy := func(d string) {
+		if d != "" && !slices.Contains(c.LegacyDigests, d) {
+			c.LegacyDigests = append(c.LegacyDigests, d)
+		}
+	}
 	if legacyCommitSig != commitSig && agentsMD && autoMemory {
-		legacy := secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(legacyCommitSig, false)}
-		c.LegacyDigests = []string{legacy.Digest()}
+		legacy := secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(legacyCommitSig, false, false)}
+		appendLegacy(legacy.Digest())
+	}
+	if a.IsACP() {
+		legacyACP := secretref.Consumer{Command: cmd, Args: args, Refs: refs, Policy: buildPolicy(commitSig, true, false)}
+		appendLegacy(legacyACP.Digest())
 	}
 	return c, true
 }
@@ -198,6 +237,39 @@ type HeldSecretConsumer struct {
 // control or reordering mark), Go-quoted with that character escaped.
 func (h HeldSecretConsumer) CommandLine() string {
 	argv := slices.Concat(h.Command, h.Args)
+	if len(h.Command) == 0 {
+		var isACP bool
+		var transport string
+		for _, entry := range h.Policy {
+			if k, v, ok := strings.Cut(entry, "="); ok {
+				switch k {
+				case "protocol":
+					isACP = strings.EqualFold(strings.TrimSpace(v), agentspec.ProtocolACP)
+				case "acp.transport":
+					transport = strings.TrimSpace(v)
+				}
+			}
+		}
+		if isACP {
+			label := "acp (endpoint)"
+			if transport != "" {
+				label = "acp:" + transport + " (endpoint)"
+			}
+			if len(h.Args) == 0 {
+				return label
+			}
+			words := make([]string, 0, 1+len(h.Args))
+			words = append(words, label)
+			for _, a := range h.Args {
+				if strings.ContainsFunc(a, func(r rune) bool { return !strconv.IsPrint(r) }) {
+					words = append(words, strconv.Quote(a))
+				} else {
+					words = append(words, agentspec.JoinArgs([]string{a}))
+				}
+			}
+			return strings.Join(words, " ")
+		}
+	}
 	words := make([]string, len(argv))
 	for i, a := range argv {
 		if strings.ContainsFunc(a, func(r rune) bool { return !strconv.IsPrint(r) }) {
