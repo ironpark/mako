@@ -33,7 +33,7 @@ const (
 	agentSecretArg        = protocol.ArgAgentSecret
 	agentSecretAskpassArg = protocol.ArgAgentSecretAskpass
 	agySidecarArg         = protocol.ArgAgySidecar
-	agentCLISock          = "agent-cli.sock"
+	agentCLISock          = agentcli.AgentCLISock
 )
 
 // writeAgentSecretTool writes the `mako-secret` helper script into dir,

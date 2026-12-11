@@ -545,6 +545,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.listenAgentMCP(ctx, run); err != nil {
 		return err
 	}
+	d.refreshSidecars()
 	pluginsDone := d.startPlugins(ctx, dir)
 	d.ensureMetaPromptsMigrated()
 	d.captureLocalPluginConfig()

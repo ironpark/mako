@@ -107,10 +107,26 @@ func (*Agent) EnsureSidecar(env map[string]string, binary string, args []string)
 	return EnsureSidecar(env, binary, args)
 }
 
+// RefreshSidecar implements agent.SidecarInstaller for agy.
+func (*Agent) RefreshSidecar(env map[string]string, binary string, args []string) error {
+	return RefreshSidecar(env, binary, args)
+}
+
 // EnsureSidecar writes Mako's sidecar.json manifest under agy's sidecars
 // directory so Antigravity's sidecar supervisor can run Mako's native
 // message/event bridge alongside agy sessions.
 func EnsureSidecar(env map[string]string, command string, args []string) error {
+	return writeSidecar(env, command, args, true)
+}
+
+// RefreshSidecar rewrites Mako's sidecar manifest to command and args when
+// one is installed, and installs none: the supervisor runs what it names,
+// ever again, so one a previous release wrote must not outlive it.
+func RefreshSidecar(env map[string]string, command string, args []string) error {
+	return writeSidecar(env, command, args, false)
+}
+
+func writeSidecar(env map[string]string, command string, args []string, install bool) error {
 	if command == "" {
 		return nil
 	}
@@ -132,11 +148,22 @@ func EnsureSidecar(env map[string]string, command string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if existing, err := homefs.ReadFile(path); err == nil {
+	configDir := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	existing, err := homefs.ReadFile(path)
+	switch {
+	case err == nil:
 		var was bytes.Buffer
 		if json.Compact(&was, bytes.TrimPrefix(existing, []byte("\xef\xbb\xbf"))) == nil && bytes.Equal(was.Bytes(), encoded) {
-			return enableSidecarConfig(filepath.Dir(filepath.Dir(filepath.Dir(path))), "mako-bridge")
+			if !install {
+				return nil
+			}
+			return enableSidecarConfig(configDir, "mako-bridge")
 		}
+	case !install:
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	pretty, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -148,7 +175,10 @@ func EnsureSidecar(env map[string]string, command string, args []string) error {
 	if err := homefs.Write(path, append(pretty, '\n')); err != nil {
 		return err
 	}
-	return enableSidecarConfig(filepath.Dir(filepath.Dir(filepath.Dir(path))), "mako-bridge")
+	if !install {
+		return nil
+	}
+	return enableSidecarConfig(configDir, "mako-bridge")
 }
 
 // enableSidecarConfig ensures ~/.gemini/config/config.json enables sidecarID

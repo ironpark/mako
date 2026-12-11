@@ -26,6 +26,11 @@ func Dir() (string, error) {
 		}
 		return filepath.Clean(custom), nil
 	}
+	return DefaultDir()
+}
+
+// DefaultDir is the configuration directory when MAKO_HOME names none.
+func DefaultDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", err

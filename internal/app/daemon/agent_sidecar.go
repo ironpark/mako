@@ -7,14 +7,55 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 )
 
-const sidecarTokenFile = "sidecar.token"
+const sidecarTokenFile = agentcli.SidecarTokenFile
+
+// sidecarArgs are what an agent's sidecar supervisor runs the helper with,
+// and whether this daemon may name itself there at all. The manifest is one
+// for the user's HOME, so it belongs to the daemon of the default
+// configuration directory: one a test or a second instance runs under
+// MAKO_HOME would leave it naming a daemon gone with that directory, and
+// its agents take the direct way instead.
+func (d *Daemon) sidecarArgs() ([]string, bool) {
+	if d.hookBinary == "" || d.projectAgents.cliSocket == "" {
+		return nil, false
+	}
+	dir, err := d.configDir()
+	if err != nil {
+		return nil, false
+	}
+	def, err := makoenv.DefaultDir()
+	if err != nil || filepath.Clean(dir) != filepath.Clean(def) {
+		return nil, false
+	}
+	return []string{agySidecarArg, dir}, true
+}
+
+// refreshSidecars points the sidecars installed before at this daemon's
+// helper, as a release or a run directory moved may have left them naming
+// what is no longer there, for their supervisor to start again and again.
+func (d *Daemon) refreshSidecars() {
+	args, ok := d.sidecarArgs()
+	if !ok {
+		return
+	}
+	for _, drv := range agentreg.All() {
+		if s, ok := drv.(agent.SidecarInstaller); ok {
+			if err := s.RefreshSidecar(nil, d.hookBinary, args); err != nil {
+				d.log.Warn("sidecar: manifest not refreshed", "agent", drv.Info().Name, "err", err)
+			}
+		}
+	}
+}
 
 type sidecarPush = agentcli.SidecarPush
 type sidecarAck = agentcli.SidecarAck

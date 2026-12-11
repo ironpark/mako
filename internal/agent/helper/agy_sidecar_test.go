@@ -95,7 +95,6 @@ func TestRunAgySidecar_TokenRotationRetry(t *testing.T) {
 	}, &stderr, sidecarRetryPolicy{
 		initial:        20 * time.Millisecond,
 		max:            100 * time.Millisecond,
-		maxMissing:     time.Second,
 		unauthBackoff:  20 * time.Millisecond,
 		maxUnauthRetry: 3,
 	})
@@ -154,7 +153,6 @@ func TestRunAgySidecar_ExhaustsUnauthorizedRetries(t *testing.T) {
 	}, &stderr, sidecarRetryPolicy{
 		initial:        20 * time.Millisecond,
 		max:            100 * time.Millisecond,
-		maxMissing:     time.Second,
 		unauthBackoff:  10 * time.Millisecond,
 		maxUnauthRetry: 3,
 	})
@@ -172,49 +170,108 @@ func TestRunAgySidecar_ExhaustsUnauthorizedRetries(t *testing.T) {
 	}
 }
 
-func TestRunAgySidecar_ExitsWhenSocketGoneAndStopsWhenTokenUnreadable(t *testing.T) {
-	dir := t.TempDir()
-	missingSock := filepath.Join(dir, "agent-cli.sock")
-	errCh := make(chan error, 1)
+// While the daemon is down the sidecar waits for it, telling why once
+// rather than at every try, and serves it as soon as it is up.
+func TestRunAgySidecarWaitsForTheDaemonAndTellsWhyOnce(t *testing.T) {
+	runDir := shortSockDir(t)
+	sock := filepath.Join(runDir, agentcli.AgentCLISock)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr syncBuffer
+	delivered := make(chan string, 1)
+	done := make(chan error, 1)
 	go func() {
-		errCh <- runAgySidecarLoop(context.Background(), missingSock, func(context.Context, string, string, string, map[string]string) error {
+		done <- runAgySidecarLoop(ctx, sock, func(_ context.Context, convID, _, text string, _ map[string]string) error {
+			delivered <- convID + ":" + text
 			return nil
-		}, bytes.NewBuffer(nil), sidecarRetryPolicy{
-			initial:    15 * time.Millisecond,
-			max:        30 * time.Millisecond,
-			maxMissing: 80 * time.Millisecond,
-		})
+		}, &stderr, sidecarRetryPolicy{initial: 5 * time.Millisecond, max: 10 * time.Millisecond})
 	}()
+
+	time.Sleep(150 * time.Millisecond) // many tries at 10ms
 	select {
-	case err := <-errCh:
-		if err == nil {
-			t.Fatal("expected error when sidecar socket is missing")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("runAgySidecarLoop did not exit when socket stayed missing")
+	case err := <-done:
+		t.Fatalf("the sidecar gave up while the daemon was down: %v", err)
+	default:
+	}
+	if n := strings.Count(stderr.String(), "\n"); n != 1 {
+		t.Fatalf("told %d lines while the daemon was down, want 1:\n%s", n, stderr.String())
 	}
 
-	if os.Getuid() != 0 {
-		dir2 := t.TempDir()
-		token := filepath.Join(dir2, agentcli.SidecarTokenFile)
-		if err := os.WriteFile(token, []byte("x"), 0o000); err != nil {
-			t.Fatal(err)
-		}
-		authCh := make(chan error, 1)
-		go func() {
-			authCh <- runAgySidecarLoop(context.Background(), filepath.Join(dir2, "agent-cli.sock"), func(context.Context, string, string, string, map[string]string) error {
-				return nil
-			}, bytes.NewBuffer(nil), sidecarRetryPolicy{
-				initial: time.Second, max: time.Second, maxMissing: time.Minute,
-			})
-		}()
-		select {
-		case err := <-authCh:
-			if !errors.Is(err, errSidecarUnauthorized) {
-				t.Fatalf("runAgySidecarLoop = %v, want errSidecarUnauthorized", err)
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("the sidecar kept trying without its token")
-		}
+	if err := os.WriteFile(filepath.Join(runDir, agentcli.SidecarTokenFile), []byte("tok"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		br := bufio.NewReader(conn)
+		var req agentcli.Request
+		if json.NewDecoder(br).Decode(&req) != nil || req.Token != "tok" {
+			return
+		}
+		_ = json.NewEncoder(conn).Encode(agentcli.SidecarFrame{ID: 1, ConversationID: "conv", Text: "up"})
+		var ack agentcli.SidecarAck
+		_ = json.NewDecoder(br).Decode(&ack)
+	}()
+	select {
+	case got := <-delivered:
+		if got != "conv:up" {
+			t.Fatalf("delivered %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("the sidecar did not serve the daemon once it was up:\n%s", stderr.String())
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("runAgySidecarLoop = %v, want context.Canceled", err)
+	}
+}
+
+func TestRunAgySidecarStopsWhenTokenUnreadable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads a file of mode 0")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, agentcli.SidecarTokenFile), []byte("x"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- runAgySidecarLoop(context.Background(), filepath.Join(dir, agentcli.AgentCLISock), func(context.Context, string, string, string, map[string]string) error {
+			return nil
+		}, bytes.NewBuffer(nil), sidecarRetryPolicy{initial: time.Second, max: time.Second})
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errSidecarUnauthorized) {
+			t.Fatalf("runAgySidecarLoop = %v, want errSidecarUnauthorized", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the sidecar kept trying without its token")
+	}
+}
+
+// syncBuffer is a bytes.Buffer the sidecar may write while a test reads.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
 }

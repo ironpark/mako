@@ -3,6 +3,7 @@ package agy
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -720,6 +721,49 @@ func TestStatusLineParsesContextAndQuota(t *testing.T) {
 	}
 	if got := a.UserStatusLine(nil); got != "" {
 		t.Fatalf("disabled UserStatusLine = %q, want empty", got)
+	}
+}
+
+// A refresh points a manifest written before at what runs now, and writes
+// none where the user never installed one, nor turns it back on.
+func TestRefreshSidecarRewritesOnlyWhatIsInstalled(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	manifestPath := filepath.Join(home, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
+	if err := RefreshSidecar(env, "/run/cores/bin/mako-core", []string{"agy-sidecar", "/mako"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(manifestPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refresh installed a sidecar: %v", err)
+	}
+
+	if err := EnsureSidecar(env, "/old/makod", []string{"agy-sidecar", "/var/folders/T/mako-501-gone/agent-cli.sock"}); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(home, ".gemini", "config", "config.json")
+	disabled := []byte(`{"sidecars":{"mako-bridge":{"enabled":false}}}`)
+	if err := os.WriteFile(cfgPath, disabled, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshSidecar(env, "/run/cores/bin/mako-core", []string{"agy-sidecar", "/mako"}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	}
+	if err := json.Unmarshal(body, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Command != "/run/cores/bin/mako-core" || !slices.Equal(manifest.Args, []string{"agy-sidecar", "/mako"}) {
+		t.Fatalf("manifest after a refresh = %+v", manifest)
+	}
+	if cfg, _ := os.ReadFile(cfgPath); !bytes.Equal(cfg, disabled) {
+		t.Fatalf("a refresh changed config.json: %s", cfg)
 	}
 }
 

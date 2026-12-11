@@ -15,9 +15,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 )
@@ -38,26 +38,34 @@ type sidecarDeliverFunc func(ctx context.Context, conversationID, title, text st
 type sidecarRetryPolicy struct {
 	initial        time.Duration
 	max            time.Duration
-	maxMissing     time.Duration
 	unauthBackoff  time.Duration
 	maxUnauthRetry int
 }
 
 // RunAgySidecar runs inside Antigravity's sidecar supervisor, bridging Mako
-// messages from agent-cli.sock into agy conversations via `agy agentapi send-message`.
+// messages from the daemon's agent-cli.sock into agy conversations via `agy
+// agentapi send-message`. Its one argument is the daemon's configuration
+// directory: the socket is found from it the way every client finds it, so
+// the manifest naming it holds across daemon restarts and releases.
 func RunAgySidecar(args []string, stderr io.Writer) error {
 	if len(args) != 1 || args[0] == "" {
-		return errors.New("expected agent CLI socket path")
+		return errors.New("expected the Mako configuration directory")
 	}
-	return runAgySidecarLoop(context.Background(), args[0], deliverAgyMessage, stderr, sidecarRetryPolicy{
+	run, err := makoenv.RunDirPath(args[0])
+	if err != nil {
+		return err
+	}
+	return runAgySidecarLoop(context.Background(), filepath.Join(run, agentcli.AgentCLISock), deliverAgyMessage, stderr, sidecarRetryPolicy{
 		initial:        2 * time.Second,
 		max:            30 * time.Second,
-		maxMissing:     60 * time.Second,
 		unauthBackoff:  sidecarUnauthBackoff,
 		maxUnauthRetry: sidecarMaxUnauthTry,
 	})
 }
 
+// runAgySidecarLoop serves socket until ctx ends or the daemon refuses the
+// sidecar for good. While the daemon is down it waits for it: its supervisor
+// would start it again anyway. Each failure is told once, until it changes.
 func runAgySidecarLoop(ctx context.Context, socket string, deliver sidecarDeliverFunc, stderr io.Writer, policy sidecarRetryPolicy) error {
 	if policy.initial <= 0 {
 		policy.initial = 2 * time.Second
@@ -72,8 +80,8 @@ func runAgySidecarLoop(ctx context.Context, socket string, deliver sidecarDelive
 		policy.maxUnauthRetry = sidecarMaxUnauthTry
 	}
 	backoff := policy.initial
-	var missingSince time.Time
 	unauthRetries := 0
+	told := ""
 
 	for {
 		if ctx.Err() != nil {
@@ -101,20 +109,11 @@ func runAgySidecarLoop(ctx context.Context, socket string, deliver sidecarDelive
 		}
 		unauthRetries = 0
 		if progressed {
-			backoff = policy.initial
-			missingSince = time.Time{}
-		} else if err != nil {
+			backoff, told = policy.initial, ""
+		}
+		if err != nil && err.Error() != told {
+			told = err.Error()
 			fmt.Fprintln(stderr, "mako agy-sidecar:", err)
-			if isSidecarSocketMissing(socket, err) {
-				if missingSince.IsZero() {
-					missingSince = time.Now()
-				}
-				if policy.maxMissing > 0 && time.Since(missingSince) >= policy.maxMissing {
-					return fmt.Errorf("sidecar socket unavailable for %s: %w", policy.maxMissing, err)
-				}
-			} else {
-				missingSince = time.Time{}
-			}
 		}
 
 		timer := time.NewTimer(backoff)
@@ -128,14 +127,6 @@ func runAgySidecarLoop(ctx context.Context, socket string, deliver sidecarDelive
 			backoff = min(backoff*2, policy.max)
 		}
 	}
-}
-
-func isSidecarSocketMissing(socket string, err error) bool {
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
-		return true
-	}
-	_, statErr := os.Stat(socket)
-	return errors.Is(statErr, os.ErrNotExist)
 }
 
 func runAgySidecarOnce(socket string, deliver sidecarDeliverFunc) (progressed bool, permErr bool, err error) {

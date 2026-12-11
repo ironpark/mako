@@ -22,6 +22,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -1035,8 +1036,14 @@ func TestSandboxedSpawnAgentCannotWidenWorkspaceRoots(t *testing.T) {
 }
 
 func TestSandboxedAgySkipsEnsureSidecarAndRunDirUsesConfigDir(t *testing.T) {
-	makoHome := t.TempDir()
-	t.Setenv("MAKO_HOME", makoHome)
+	// The default configuration directory, as only its daemon names itself
+	// to agy's sidecar supervisor.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MAKO_HOME", "")
+	makoHome, err := makoenv.DefaultDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
 	d.ctx, d.mcp, d.hookBinary = t.Context(), nil, "/bin/makod"
 	// d.dir is intentionally left empty; d.runDir() must fall back to d.configDir() (MAKO_HOME).
@@ -1087,6 +1094,68 @@ func TestSandboxedAgySkipsEnsureSidecarAndRunDirUsesConfigDir(t *testing.T) {
 	openManifest := filepath.Join(openHome, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
 	if _, err := os.Stat(openManifest); err != nil {
 		t.Fatalf("unsandboxed agy did not write sidecar manifest %s: %v", openManifest, err)
+	}
+}
+
+// agy's sidecar manifest is one for the user's HOME: a daemon of another
+// configuration directory (a test's, a second instance's) leaves it alone,
+// as it would name a daemon gone with that directory, ever after. The
+// default one points a manifest left by another release at itself.
+func TestTheSidecarManifestNamesOnlyTheDefaultDaemon(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	manifest := filepath.Join(home, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
+	stale := []string{"agy-sidecar", "/var/folders/T/mako-501-gone/agent-cli.sock"}
+	if err := agy.EnsureSidecar(nil, "/old/makod", stale); err != nil {
+		t.Fatal(err)
+	}
+	args := func() []string {
+		t.Helper()
+		body, err := os.ReadFile(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			Args []string `json:"args"`
+		}
+		if err := json.Unmarshal(body, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m.Args
+	}
+	start := func(dir string) *Daemon {
+		t.Helper()
+		d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
+		d.ctx, d.mcp, d.hookBinary, d.dir = t.Context(), nil, "/run/cores/bin/mako-core", dir
+		run, err := config.RunDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.listenAgentMCP(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		d.refreshSidecars()
+		return d
+	}
+
+	other := start(t.TempDir())
+	cleanup, err := other.withContextServers(t.Context(), &agentspec.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, "agy-other", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	if got := args(); !slices.Equal(got, stale) {
+		t.Fatalf("a daemon under MAKO_HOME rewrote the manifest: %q", got)
+	}
+
+	t.Setenv("MAKO_HOME", "")
+	def, err := makoenv.DefaultDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(def)
+	if got, want := args(), []string{agySidecarArg, def}; !slices.Equal(got, want) {
+		t.Fatalf("manifest args after the default daemon started = %q, want %q", got, want)
 	}
 }
 

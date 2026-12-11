@@ -136,6 +136,9 @@ type LeasedMCPConfig interface {
 // supervises a managed sidecar process alongside unsandboxed agent sessions.
 type SidecarInstaller interface {
 	EnsureSidecar(env map[string]string, binary string, args []string) error
+	// RefreshSidecar points an installed sidecar at binary and args, and
+	// installs none. The daemon calls it as it starts.
+	RefreshSidecar(env map[string]string, binary string, args []string) error
 }
 
 // ErrDeliveryUncertain marks a native message delivery failure after request
