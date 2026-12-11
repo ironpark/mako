@@ -2708,10 +2708,13 @@ func (g *pluginGraphCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerMove:
 		hit := g.hitTestNode(g.rect, ev.Pos)
-		if hit != g.state.hoveredID {
-			g.state.hoveredID = hit
-			ggui.Invalidate(g.env)
+		if hit == g.state.hoveredID {
+			// It hovers what it did: nothing it shows changed.
+			ggui.NoRepaint()
+			return true
 		}
+		g.state.hoveredID = hit
+		ggui.Invalidate(g.env)
 		return true
 	case ggui.PointerExit:
 		if g.state.hoveredID != "" {

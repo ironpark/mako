@@ -3494,3 +3494,35 @@ func TestPluginGraphPulsePaintsInPart(t *testing.T) {
 		}
 	}
 }
+
+// A move across the graph that hovers nothing new paints nothing: the
+// canvas claims it, and changes nothing it shows.
+func TestPluginGraphMoveOverNothingPaintsNothing(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+	graph := &protocol.UiNode{
+		Id:         "/still",
+		Kind:       "graph",
+		Variant:    "cards",
+		MaxHeight:  600,
+		GraphNodes: []*protocol.UiGraphNode{{Id: "a", Label: "Alpha", Shape: "card"}},
+	}
+	form := newBlockForm()
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		form.redraw()
+		v := &treeView{block: "plugin:test/still", form: form}
+		return v.node(graph, false)
+	}, ggui.Sz(900, 600))
+	defer p.Close()
+	p.Step(0)
+	p.Idle(16*time.Millisecond, 3*time.Second)
+	p.Move(ggui.Pt(20, 20)) // onto the canvas, away from its node
+	p.Step(16 * time.Millisecond)
+	p.Idle(16*time.Millisecond, time.Second)
+	for i, at := range []ggui.Point{ggui.Pt(30, 24), ggui.Pt(40, 30), ggui.Pt(52, 36)} {
+		p.Move(at)
+		if fr := p.Step(16 * time.Millisecond); fr.Painted != ggui.FrameSkipped {
+			t.Fatalf("move %d painted %v within %v", i, fr.Painted, fr.Damage)
+		}
+	}
+}
