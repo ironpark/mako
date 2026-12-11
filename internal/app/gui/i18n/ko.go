@@ -264,6 +264,7 @@ var catalogKo = gguii18n.Catalog{
 		"Serve Go net/http/pprof endpoints from makod on a loopback address to inspect daemon heap and CPU profiles.": "데몬의 힙·CPU 프로파일을 분석할 수 있도록 makod에서 루프백 주소로 Go net/http/pprof 엔드포인트를 엽니다.",
 		"Loopback host:port only (for example 127.0.0.1:6061).":                                                       "루프백 host:port만 허용됩니다(예: 127.0.0.1:6061).",
 		"Endpoint": "엔드포인트",
+		"Apply":    "적용",
 		"Off. Applies immediately to the running makod without restarting.": "꺼짐. 재시작 없이 실행 중인 makod에 즉시 반영됩니다.",
 		"Terminal streams":        "터미널 스트림",
 		"Record terminal streams": "터미널 스트림 기록",
