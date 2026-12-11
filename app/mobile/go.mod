@@ -24,7 +24,7 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/tools v0.54.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	gosuda.org/ivnp v0.14.1 // indirect
+	gosuda.org/ivnp v0.15.0 // indirect
 )
 
 replace github.com/ironpark/mako => ../..
