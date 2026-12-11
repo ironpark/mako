@@ -63,15 +63,22 @@ func formatAnalyticsMetric(v float64, metric string) string {
 }
 
 func analyticsUsageBody(m *model) ggui.Widget {
-	return ggui.Reactive(func() ggui.Widget {
-		st := m.AccountUsage
-		period := st.AnalyticsPeriod.Get()
-		metric := st.AnalyticsMetric.Get()
-		loading := st.AnalyticsLoading.Get()
-		errText := st.AnalyticsErr.Get()
-		analytics := st.Analytics.Get()
-		sessRefresh := st.Sessions.Get()
+	st := m.AccountUsage
 
+	refreshBtn := ggui.Reactive(func() ggui.Widget {
+		busy := st.AnalyticsLoading.Get() || st.Sessions.Get().running()
+		var refreshIcon ggui.Widget = icon("refresh-cw").Size(13).Color(skin.Muted)
+		if busy {
+			refreshIcon = ui.Spinner().Size(13)
+		}
+		return ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), func() {
+			m.loadUsageAnalytics(ggui.Peek(st.AnalyticsPeriod))
+			m.refreshSessionUsages()
+		}).Name(T("Refresh")).Ghost().Pad(4, 8).Radius(6).Disabled(busy)
+	})
+
+	periodControls := ggui.Reactive(func() ggui.Widget {
+		period := st.AnalyticsPeriod.Get()
 		periodBtn := func(id, label string) ggui.Widget {
 			b := ui.Button(label, func() {
 				if ggui.Peek(st.AnalyticsPeriod) != id {
@@ -84,6 +91,15 @@ func analyticsUsageBody(m *model) ggui.Widget {
 			}
 			return b
 		}
+		return widget.Row(
+			periodBtn("daily", T("Daily")),
+			periodBtn("weekly", T("Weekly")),
+			periodBtn("monthly", T("Monthly")),
+		).Gap(4).Align(widget.AlignCenter)
+	})
+
+	metricControls := ggui.Reactive(func() ggui.Widget {
+		metric := st.AnalyticsMetric.Get()
 		metricBtn := func(id, label string) ggui.Widget {
 			b := ui.Button(label, func() { st.AnalyticsMetric.Set(id) }).Pad(3, 8).Radius(6)
 			if metric != id {
@@ -91,27 +107,25 @@ func analyticsUsageBody(m *model) ggui.Widget {
 			}
 			return b
 		}
-
-		var refreshIcon ggui.Widget = icon("refresh-cw").Size(13).Color(skin.Muted)
-		if loading || sessRefresh.running() {
-			refreshIcon = ui.Spinner().Size(13)
-		}
-
-		controls := widget.Row(
-			periodBtn("daily", T("Daily")),
-			periodBtn("weekly", T("Weekly")),
-			periodBtn("monthly", T("Monthly")),
-			widget.Spacer(),
+		return widget.Row(
 			metricBtn("cost", T("API Cost")),
 			metricBtn("tokens", T("Tokens")),
-			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), func() {
-				m.loadUsageAnalytics(period)
-				m.refreshSessionUsages()
-			}).Ghost().Pad(4, 8).Radius(6).Disabled(loading || sessRefresh.running()),
 		).Gap(4).Align(widget.AlignCenter)
+	})
 
-		rows := []ggui.Widget{controls}
+	controls := widget.Row(
+		periodControls,
+		widget.Spacer(),
+		metricControls,
+		refreshBtn,
+	).Gap(4).Align(widget.AlignCenter)
 
+	charts := ggui.Reactive(func() ggui.Widget {
+		metric := st.AnalyticsMetric.Get()
+		errText := st.AnalyticsErr.Get()
+		analytics := st.Analytics.Get()
+
+		var rows []ggui.Widget
 		if errText != "" {
 			rows = append(rows, widget.Box(widget.Row(
 				icon("info").Size(14).Color(skin.DotDown),
@@ -127,16 +141,20 @@ func analyticsUsageBody(m *model) ggui.Widget {
 			if modelSection := analyticsModelBreakdown(analytics, metric); modelSection != nil {
 				rows = append(rows, modelSection)
 			}
-		} else if loading {
+		} else if st.AnalyticsLoading.Get() {
 			rows = append(rows, widget.Box(widget.Row(
 				ui.Spinner().Size(14),
 				muted(widget.Text(T("Scanning agent usage logs…")).Size(12.5)),
 			).Gap(8).Align(widget.AlignCenter)).Pad(12, 0))
 		}
-
-		rows = append(rows, projectSessionUsageSection(m))
 		return widget.Column(rows...).Gap(10).Stretch()
 	})
+
+	return widget.Column(
+		controls,
+		charts,
+		projectSessionUsageSection(m),
+	).Gap(10).Stretch()
 }
 
 func analyticsSummaryCards(a *protocol.UsageAnalytics) ggui.Widget {
