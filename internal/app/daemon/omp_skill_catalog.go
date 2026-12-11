@@ -287,13 +287,8 @@ func (c ompSkillClient) SessionUpdate(_ context.Context, n *acp1.SessionNotifica
 func probeOMPSkillCommands(ctx context.Context, cwd string, argv, env []string) (*protocol.Commands, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = cwd, env
-	bridgehost.PrepareProcessGroup(cmd)
-	cmd.Cancel = func() error {
-		bridgehost.KillProcessGroup(cmd.Process.Pid, nil, 0)
-		return nil
-	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -304,9 +299,13 @@ func probeOMPSkillCommands(ctx context.Context, cwd string, argv, env []string) 
 		return nil, err
 	}
 	defer stdout.Close()
-	if err := safeexec.Start(cmd); err != nil {
+	tree, err := bridgehost.StartTree(cmd)
+	if err != nil {
 		return nil, fmt.Errorf("start OMP skill discovery: %w", err)
 	}
+	defer tree.Close()
+	stopKill := context.AfterFunc(ctx, func() { tree.Kill(nil, 0) })
+	defer stopKill()
 	updates := make(chan ompSkillUpdate, 4)
 	transport := acp.NewStdioTransport(io.LimitReader(stdout, ompSkillOutputLimit), stdin)
 	conn := acp1.ConnectAgent(ctx, transport, func(*acp1.ClientSideConnection) acp1.Client {
@@ -351,22 +350,21 @@ func probeOMPSkillCommands(ctx context.Context, cwd string, argv, env []string) 
 func readOMPMetadata(ctx context.Context, cwd string, argv, env []string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = cwd, env
-	bridgehost.PrepareProcessGroup(cmd)
 	cmd.WaitDelay = 250 * time.Millisecond
-	cmd.Cancel = func() error {
-		bridgehost.KillProcessGroup(cmd.Process.Pid, nil, 0)
-		return nil
-	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
 	defer stdout.Close()
-	if err := safeexec.Start(cmd); err != nil {
+	tree, err := bridgehost.StartTree(cmd)
+	if err != nil {
 		return nil, fmt.Errorf("start OMP metadata discovery: %w", err)
 	}
+	defer tree.Close()
+	stopKill := context.AfterFunc(ctx, func() { tree.Kill(nil, 0) })
+	defer stopKill()
 	data, err := io.ReadAll(io.LimitReader(stdout, limit+1))
 	overLimit := int64(len(data)) > limit
 	if err != nil || overLimit {

@@ -35,22 +35,6 @@ func (w wrappingSandbox) Command(spec sandbox.Spec, argv []string) ([]string, er
 	return w.unconfinedSandbox.Command(spec, argv)
 }
 
-func gatedACPAgentSpec(gateDir string) (agentspec.Agent, map[string]string, string, string) {
-	ready := filepath.Join(gateDir, "ready")
-	release := filepath.Join(gateDir, "release")
-	env := map[string]string{
-		"MAKO_TEST_ACP_INIT_READY":   ready,
-		"MAKO_TEST_ACP_INIT_RELEASE": release,
-	}
-	a := agentspec.Agent{
-		Protocol: agentspec.ProtocolACP,
-		Command:  []string{os.Args[0]},
-		Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
-		ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
-	}
-	return a, env, ready, release
-}
-
 // TestCommittedStartSavesProviderStateAndConcurrentRename ports PR #173's
 // commit-integrity assertions onto sessionstore v2:
 //   - OMP RPC start persists goal, fast_mode, and 113x37 size across reload.

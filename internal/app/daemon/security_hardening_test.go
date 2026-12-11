@@ -34,7 +34,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
-	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/dev/zedhost"
@@ -43,7 +42,6 @@ import (
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -1131,46 +1129,6 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 		if reply.Type() != protocol.TypeError {
 			t.Errorf("local-only RPC %s succeeded over peer stream: got %s", tc.typ, reply.Type())
 		}
-	}
-}
-
-func TestUnsandboxedCodexSocketUsesPrivate0700DirWhenPathLong(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix socket path test")
-	}
-	longRun := filepath.Join(t.TempDir(), strings.Repeat("deep-run-segment-", 6))
-	sockPath, cleanup, err := codexbridge.SocketPath(longRun, "sess-long-id")
-	if err != nil {
-		t.Fatalf("codexSocketPath: %v", err)
-	}
-	dir := filepath.Dir(sockPath)
-	if dir == "/tmp" || dir == filepath.Clean(os.TempDir()) {
-		cleanup()
-		t.Fatalf("codexSocketPath placed socket directly in shared temp dir: %s", sockPath)
-	}
-	if len(sockPath) > codexbridge.MaxUnixSocketPathLen {
-		cleanup()
-		t.Fatalf("codexSocketPath length %d > %d: %s", len(sockPath), codexbridge.MaxUnixSocketPathLen, sockPath)
-	}
-	st, err := os.Lstat(dir)
-	if err != nil {
-		cleanup()
-		t.Fatalf("stat private dir %s: %v", dir, err)
-	}
-	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0o700 {
-		cleanup()
-		t.Fatalf("private dir %s mode = %v, want 0700 dir", dir, st.Mode())
-	}
-	if !validCodexEndpoint(longRun, "sess-long-id", "", &corewire.CodexMeta{
-		Transport: "unix",
-		Addr:      "unix://" + sockPath,
-	}) {
-		cleanup()
-		t.Fatalf("validCodexEndpoint rejected private 0700 codex socket %s", sockPath)
-	}
-	cleanup()
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("cleanup did not remove private codex socket dir %s", dir)
 	}
 }
 

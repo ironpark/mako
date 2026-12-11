@@ -20,7 +20,6 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
@@ -28,84 +27,6 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
-
-func projectMCPDaemon(t *testing.T) (*Daemon, *session.Session) {
-	t.Helper()
-	return projectMCPDaemonLog(t, slog.New(slog.DiscardHandler))
-}
-
-// projectMCPDaemonLog is projectMCPDaemon, logging to log.
-func projectMCPDaemonLog(t *testing.T, log *slog.Logger) (*Daemon, *session.Session) {
-	t.Helper()
-	t.Setenv("MAKO_HOME", t.TempDir())
-	command, root := fakeAgent(t, "claude")
-	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{"claude": {Command: []string{command}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": root, "CLAUDE_CONFIG_DIR": root}}}}
-	d := New(cfg, log)
-	d.dir, d.ctx, d.mcp, d.hookBinary = t.TempDir(), t.Context(), nil, "/bin/makod"
-	if err := d.loadSessions(d.dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.projectAgents.messages.load(d.dir); err != nil {
-		t.Fatal(err)
-	}
-	run, err := config.RunDir(d.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := d.listenAgentMCP(t.Context(), run); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(d.sessions.closeAll)
-	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d, s
-}
-
-func projectMCPClient(t *testing.T, d *Daemon, s *session.Session) *sdk.ClientSession {
-	return projectMCPClientVersion(t, d, s, "")
-}
-
-func projectMCPClientVersion(t *testing.T, d *Daemon, s *session.Session, version string) *sdk.ClientSession {
-	t.Helper()
-	peer := d.projectAgents.peer(s.ID())
-	if peer == nil {
-		t.Fatal("session has no builtin MCP server")
-	}
-	conn, err := net.Dial("unix", d.projectAgents.socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
-	if err := json.NewEncoder(conn).Encode(agentMCPHello{Session: s.ID(), Token: peer.token}); err != nil {
-		t.Fatal(err)
-	}
-	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
-	cs, err := client.Connect(t.Context(), &sdk.IOTransport{Reader: conn, Writer: conn}, &sdk.ClientSessionOptions{ProtocolVersion: version})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cs.Close() })
-	return cs
-}
-
-func callProjectTool[T any](t *testing.T, cs *sdk.ClientSession, name string, args any) T {
-	t.Helper()
-	result, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: name, Arguments: args})
-	if err != nil || result.IsError {
-		t.Fatalf("%s: %+v, %v", name, result, err)
-	}
-	data, err := json.Marshal(result.StructuredContent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out T
-	if err := json.Unmarshal(data, &out); err != nil {
-		t.Fatalf("%s: %s: %v", name, data, err)
-	}
-	return out
-}
 
 func TestProjectMCPSpawnMessageAndStop(t *testing.T) {
 	d, parent := projectMCPDaemon(t)

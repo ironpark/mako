@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -19,31 +18,6 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
-
-func waitForEnvFile(t *testing.T, path string) map[string]string {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		data, err := os.ReadFile(path)
-		if err == nil && strings.Contains(string(data), "__ENV_DONE__") {
-			out := map[string]string{}
-			for line := range strings.Lines(string(data)) {
-				line = strings.TrimRight(line, "\r\n")
-				if line == "__ENV_DONE__" {
-					break
-				}
-				if k, v, ok := strings.Cut(line, "="); ok {
-					out[k] = v
-				}
-			}
-			return out
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	data, _ := os.ReadFile(path)
-	t.Fatalf("timed out waiting for env capture at %s (got %q)", path, string(data))
-	return nil
-}
 
 // writeEnvCaptureAgent creates a fake agent binary named name that responds
 // cleanly to daemon feature probes (--help, features, app-server, plugin) and

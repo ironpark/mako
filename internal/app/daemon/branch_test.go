@@ -65,35 +65,6 @@ func startTestDaemonForBranch(t *testing.T, agentCmd []string) (*Daemon, *client
 	return d, c
 }
 
-func writeAgyTurnLine(step int, role, text, meta string) string {
-	switch role {
-	case "user":
-		content := "<USER_REQUEST>\n" + text + "\n</USER_REQUEST>"
-		if meta != "" {
-			content += "\n<ADDITIONAL_METADATA>\n" + meta + "\n</ADDITIONAL_METADATA>"
-		}
-		b, _ := json.Marshal(map[string]any{
-			"step_index": step,
-			"source":     "USER_EXPLICIT",
-			"type":       "USER_INPUT",
-			"status":     "DONE",
-			"created_at": time.Date(2026, 12, 7, 1, step, 0, 0, time.UTC).Format(time.RFC3339),
-			"content":    content,
-		})
-		return string(b) + "\n"
-	default:
-		b, _ := json.Marshal(map[string]any{
-			"step_index": step,
-			"source":     "MODEL",
-			"type":       "PLANNER_RESPONSE",
-			"status":     "DONE",
-			"created_at": time.Date(2026, 12, 7, 1, step, 0, 0, time.UTC).Format(time.RFC3339),
-			"content":    text,
-		})
-		return string(b) + "\n"
-	}
-}
-
 func TestBranchSessionFromTurnCutoffAnchorsGoalAndDraft(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

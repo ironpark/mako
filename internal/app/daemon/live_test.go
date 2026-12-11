@@ -1141,15 +1141,6 @@ done`
 	waitFor("cleared swarm activity", func(l *protocol.ChatLive) bool { return len(l.GetBlocks()) == 0 })
 }
 
-func suggestionBlock(blocks []*protocol.LiveBlock) string {
-	for _, b := range blocks {
-		if b.GetKind() == protocol.LiveKindSuggestion {
-			return b.GetText()
-		}
-	}
-	return ""
-}
-
 func TestLiveSuggestionEndpointAndScreenGhostFallback(t *testing.T) {
 	d := meshDaemon(t, "claude-ghost")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

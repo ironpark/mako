@@ -27,6 +27,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -41,6 +42,7 @@ const (
 	defaultACPTerminalOutSize = 256 << 10
 	maxACPTerminalOutSize     = 2 << 20
 	acpTerminalWaitDelay      = 2 * time.Second
+	acpTerminalKillGrace      = 500 * time.Millisecond
 	acpPermGrantTTL           = 60 * time.Second
 	maxACPPermGrants          = 64
 )
@@ -141,12 +143,29 @@ var (
 type acpManagedTerminal struct {
 	id     acp1.TerminalID
 	cmd    *exec.Cmd
-	pid    int
+	tree   *bridgehost.Tree
 	out    *acpTailBuffer
 	exited chan struct{}
 
 	mu         sync.Mutex
 	exitStatus *acp1.TerminalExitStatus
+}
+
+// kill interrupts the terminal's command and everything it spawned, keeping
+// its ID live so a WaitForTerminalExit blocked on it unwinds.
+func (mt *acpManagedTerminal) kill() {
+	select {
+	case <-mt.exited:
+	default:
+		mt.tree.Kill(mt.exited, acpTerminalKillGrace)
+	}
+}
+
+// release kills the terminal and frees its process tree: on Windows, closing
+// its job also ends what the command left running after it exited.
+func (mt *acpManagedTerminal) release() {
+	mt.kill()
+	mt.tree.Close()
 }
 
 // acpTailBuffer keeps at most limit bytes of terminal output, truncating from
@@ -1167,16 +1186,16 @@ func (b *Bridge) CreateTerminal(ctx context.Context, params *acp1.CreateTerminal
 	cmd.Stdout = outBuf
 	cmd.Stderr = outBuf
 	cmd.WaitDelay = acpTerminalWaitDelay
-	prepareACPCommand(cmd)
 
-	if err := safeexec.Start(cmd); err != nil {
+	tree, err := bridgehost.StartTree(cmd)
+	if err != nil {
 		releaseSlot()
 		return nil, err
 	}
 	mt := &acpManagedTerminal{
 		id:     termID,
 		cmd:    cmd,
-		pid:    cmd.Process.Pid,
+		tree:   tree,
 		out:    outBuf,
 		exited: make(chan struct{}),
 	}
@@ -1184,8 +1203,9 @@ func (b *Bridge) CreateTerminal(ctx context.Context, params *acp1.CreateTerminal
 	if b.closed {
 		delete(b.terms, termID)
 		b.mu.Unlock()
-		killACPProcessGroup(mt.pid, nil, 0)
+		tree.Kill(nil, 0)
 		_ = cmd.Wait()
+		tree.Close()
 		return nil, errors.New("acp terminal: session closed")
 	}
 	b.terms[termID] = mt
@@ -1385,13 +1405,8 @@ func (b *Bridge) killTerminal(_ context.Context, params *acp1.KillTerminalReques
 	if err != nil {
 		return nil, err
 	}
-	select {
-	case <-mt.exited:
-		return &acp1.KillTerminalResponse{}, nil
-	default:
-		killACPProcessGroup(mt.pid, mt.exited, 500*time.Millisecond)
-		return &acp1.KillTerminalResponse{}, nil
-	}
+	mt.kill()
+	return &acp1.KillTerminalResponse{}, nil
 }
 
 func (b *Bridge) ReleaseTerminal(_ context.Context, params *acp1.ReleaseTerminalRequest) (*acp1.ReleaseTerminalResponse, error) {
@@ -1420,11 +1435,7 @@ func (b *Bridge) ReleaseTerminal(_ context.Context, params *acp1.ReleaseTerminal
 	}
 	delete(b.terms, params.TerminalID)
 	b.mu.Unlock()
-	select {
-	case <-mt.exited:
-	default:
-		killACPProcessGroup(mt.pid, mt.exited, 500*time.Millisecond)
-	}
+	mt.release()
 	// Preserve output and exit code briefly so a trailing ToolCallUpdate(completed)
 	// emitted after ReleaseTerminal still records them in the transcript.
 	out, _ := mt.out.Snapshot()
@@ -1457,15 +1468,7 @@ func (b *Bridge) killActiveTerminals() {
 	b.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, mt := range terms {
-		select {
-		case <-mt.exited:
-		default:
-			wg.Add(1)
-			go func(t *acpManagedTerminal) {
-				defer wg.Done()
-				killACPProcessGroup(t.pid, t.exited, 500*time.Millisecond)
-			}(mt)
-		}
+		wg.Go(mt.kill)
 	}
 	wg.Wait()
 }
@@ -1484,15 +1487,7 @@ func (b *Bridge) closeAllTerminals() {
 	b.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, mt := range terms {
-		select {
-		case <-mt.exited:
-		default:
-			wg.Add(1)
-			go func(t *acpManagedTerminal) {
-				defer wg.Done()
-				killACPProcessGroup(t.pid, t.exited, 500*time.Millisecond)
-			}(mt)
-		}
+		wg.Go(mt.release)
 	}
 	wg.Wait()
 }

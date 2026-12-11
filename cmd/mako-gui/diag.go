@@ -27,6 +27,9 @@ import (
 //   - stats.log: a line a minute of the Go runtime's numbers, the frames
 //     the window ran and what they sent the GPU, and the app's footprint,
 //     the GPU's memory for it included;
+//   - frames.jsonl: ggui's frame log, a line every 10 seconds of how the
+//     windows painted and what made them paint whole, by the code that
+//     did, which `ggui frames` reads (see ggui's docs/cli.md);
 //   - every half hour, the heap's profile and footprint(1)'s account of
 //     the app's memory by kind, the GPU's apart;
 //   - an incident, when the collector takes much of the CPU, as it did
@@ -85,6 +88,11 @@ func diagnoseDir(ctx context.Context, dir string, every, burstEvery time.Duratio
 		return
 	}
 	defer log.Close()
+	if frames, err := inspect.StartFrameLog(filepath.Join(dir, "frames.jsonl"), inspect.FrameLogOptions{}); err == nil {
+		defer frames.Close()
+	} else {
+		fmt.Fprintf(log, "# frame log: %v\n", err)
+	}
 	idleSampler := inspect.NewIdleSampler()
 	defer idleSampler.Close()
 	fmt.Fprintf(log, "# mako-gui %s, pid %d, started %s\n", revision(), os.Getpid(), time.Now().Format(time.RFC3339))
