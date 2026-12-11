@@ -291,6 +291,7 @@ func TestIdleUnfocusedWindowStopsWorkingAnimationAndResumesOnFocus(t *testing.T)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return widget.Column(
 			idleSessionRow(m, sessions),
+			thinkingRow("Thinking…"),
 			widget.Row(
 				widget.Box(term).Size(400, 400),
 				widget.Box(editor).Size(400, 400),

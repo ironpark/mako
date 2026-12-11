@@ -922,7 +922,7 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 			widget.Expanded(widget.Text(firstLine(cur.Prompt)).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
 		}
 		if cur.Starting > 0 {
-			topRow = append(topRow, ui.Spinner().Size(13), muted(widget.Text(Tf("Starting %d more agent(s)…", cur.Starting)).Size(12).NoWrap()))
+			topRow = append(topRow, ui.Spinner().Size(13).PauseWhenUnfocused(true), muted(widget.Text(Tf("Starting %d more agent(s)…", cur.Starting)).Size(12).NoWrap()))
 		}
 		topRow = append(topRow,
 			ui.Button(T("Refresh"), m.refreshActiveRaceDiffs).Ghost().Pad(4, 10).Radius(6),

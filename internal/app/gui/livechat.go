@@ -374,7 +374,7 @@ func liveActivityCard(m *model, id string, state *chatState) ggui.Widget {
 		rows := make([]ggui.Widget, len(list))
 		for i, item := range list {
 			var cols []ggui.Widget
-			cols = append(cols, ui.Spinner().Size(13))
+			cols = append(cols, ui.Spinner().Size(13).PauseWhenUnfocused(true))
 			switch item.Kind {
 			case "swarm":
 				cols = append(cols, widget.Text(T("Swarm")).Size(11.5).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap())
@@ -474,7 +474,7 @@ func localizeCoreLiveStatus(status string) string {
 
 // thinkingRow says what the agent is currently doing as its reply streams.
 func thinkingRow(status string) ggui.Widget {
-	return widget.Row(ui.Spinner().Size(13), muted(widget.Text(liveStatusLabel(status)).Size(12.5))).Gap(8).Align(widget.AlignCenter)
+	return widget.Row(ui.Spinner().Size(13).PauseWhenUnfocused(true), muted(widget.Text(liveStatusLabel(status)).Size(12.5))).Gap(8).Align(widget.AlignCenter)
 }
 
 // stringField finds the string fields of JSON that may stop short: each

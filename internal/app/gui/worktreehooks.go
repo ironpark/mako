@@ -90,7 +90,7 @@ func worktreeSetupChip(s *protocol.SessionInfo) ggui.Widget {
 	}
 	var items []ggui.Widget
 	if spin {
-		items = append(items, ui.Spinner().Size(10))
+		items = append(items, ui.Spinner().Size(10).PauseWhenUnfocused(true))
 	} else if showErr {
 		items = append(items, icon("info").Size(11).Color(fg))
 	}

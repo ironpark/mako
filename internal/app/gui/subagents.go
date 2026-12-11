@@ -70,7 +70,7 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 		title := cmp.Or(a.GetDescription(), a.GetKind(), T("Subagent"))
 		var status ggui.Widget = muted(widget.Text(T("Finished")).Size(11.5).NoWrap())
 		if a.GetRunning() {
-			status = ui.Spinner().Size(13)
+			status = ui.Spinner().Size(13).PauseWhenUnfocused(true)
 		}
 		return widget.Box(widget.Row(
 			back,
