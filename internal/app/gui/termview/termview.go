@@ -3,6 +3,7 @@ package termview
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"runtime"
@@ -13,7 +14,6 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 	uitheme "github.com/ironpark/ggui/ui/theme"
-	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/gostty"
 	"github.com/ironpark/gostty/input"
 
@@ -25,12 +25,13 @@ import (
 // wheel input. It claims Tab and the Ctrl and Alt chords so the shell gets
 // them unless the terminal handles them as local shortcuts.
 //
-// Text reaches it through a hidden TextInput, which drives the platform
-// IME: a syllable is shown at the cursor while it is composed and sent
-// once committed. The macOS Korean IME composes without marked text: it
-// commits each jamo and rewrites the syllable before the caret as the next
-// joins it, so the last Hangul syllable committed is held, shown as it is
-// composed, until the next key shows it is done; see overHeldSyllable.
+// Text reaches it through the platform IME, which it holds a session with
+// of its own (see newIME): a syllable is shown at the cursor while it is
+// composed and sent once committed, even as the next one composes. The
+// macOS Korean IME may also compose without marked text: it commits each
+// jamo and rewrites the syllable before the caret as the next joins it, so
+// the last Hangul syllable committed is held, shown as it is composed,
+// until the next key shows it is done; see overHeldSyllable.
 // Style configures terminal font, cursor, scrollback, and status formatting.
 type Style struct {
 	FontSize     float64
@@ -107,8 +108,12 @@ type View struct {
 	wheelDy    float64   // its turn, kept for the way it went
 	blink      time.Time // when the cursor last started a lit phase
 
-	ime     *widget.TextInputWidget
-	imeText *ggui.StateValue[string]
+	// imeSession is the session with the platform IME, which edits ime;
+	// caretBounds is the caret it places its windows by, from the last
+	// paint.
+	imeSession  ggui.IME
+	ime         imeText
+	caretBounds image.Rectangle
 	// held are keys pressed while the IME composes, which it may take for
 	// itself; see settleHeld.
 	held []input.KeyEvent
@@ -126,15 +131,11 @@ type View struct {
 	// does, as of this frame's tick. See pairTyped.
 	typed   []typedKey
 	pairing bool
-	// tickText is the editor's text before this frame's IME edits.
+	// tickText is the IME's text before this frame's IME edits.
 	tickText string
 	// dropOver is whether files are dragged over the terminal, which
 	// outlines itself to say it takes them.
 	dropOver bool
-	// sent is how much of the editor's text has gone to the program. What
-	// was sent stays until nothing can be rewritten, as the IME finds the
-	// syllable it rewrites by its place in the text.
-	sent int
 
 	// Mouse reporting: a press the program took owns the drag and the
 	// release that follow it.
@@ -165,12 +166,12 @@ const (
 )
 
 func NewView(conn *Conn, Style func() Style, autoFocus bool) *View {
-	text := ggui.State("")
-	return &View{
+	t := &View{
 		conn: conn, Style: Style, autoFocus: autoFocus,
-		ime: widget.TextInput(text), imeText: text,
 		pal: skin.Dark, lastCell: [2]int{-1, -1}, probed: [2]int{-1, -1},
 	}
+	t.imeSession = t.newIME()
+	return t
 }
 
 // Release tells the terminal the view is no longer shown: it is not asked
@@ -212,9 +213,6 @@ func (t *View) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.pal = p
 	}
 	t.ground = ggui.ResolveColor(skin.Surface0, env)
-	// The editor is never painted as itself, but PaintCustom wants it laid
-	// out first.
-	t.ime.Layout(ggui.Loose(c.Max()), env)
 	return c.Max()
 }
 
@@ -281,14 +279,12 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		// alone, in its off phase as well, when it draws nothing.
 		clip.Paint(ggui.FromFuncs(nil, func(dst *ggui.Canvas, _ ggui.Rect) { t.paintCursor(dst, g, f, p) }), caret)
 	}
-	t.ime.PaintCustom(clip, r, func(dst *ggui.Canvas, _ ggui.Rect, st widget.TextInputState) ggui.Rect {
-		// A composition, or a syllable held for one; what was sent already
-		// shows on the screen.
-		if unsent := st.Text[min(t.sent, len(st.Text)):]; unsent != "" {
-			g.paintPreedit(dst, caret.Origin, unsent)
-		}
-		return caret
-	})
+	// A composition, or a syllable held for one; what was sent already
+	// shows on the screen.
+	if unsent := t.ime.unsent(); unsent != "" {
+		g.paintPreedit(clip, caret.Origin, unsent)
+	}
+	t.reportCaret(clip, r, caret)
 	if f.exited || f.err != nil {
 		t.paintBanner(clip, r, f)
 	}
@@ -409,15 +405,17 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 		t.focused = ev.Kind == ggui.KeyFocus
 		t.conn.focusView(t.focused)
 		t.blink = time.Time{}
-		t.ime.HandleKey(ev)
+		if !t.focused {
+			t.imeSession.Confirm()
+		}
 		t.flushText(true)
 		t.releaseAll()
 		t.conn.requestPaint()
 	case ggui.KeyText:
-		// The editor commits typed text itself where there is no platform
-		// IME, and leaves it to the IME where there is, so text is sent from
-		// one place either way.
-		t.ime.HandleKey(ev)
+		// The IME session commits typed text itself where there is no
+		// platform IME, and leaves it to the IME where there is, so text is
+		// sent from one place either way.
+		t.imeSession.Typed(ev.Text)
 		t.pairTyped()
 		t.flushText(false)
 	case ggui.KeyPress:
@@ -427,7 +425,7 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 		}
 		// A word or line edit goes as the node's shell reads it, after the
 		// text typed before it.
-		if e := editKeyOf(ev, runtime.GOOS); e != editNone && !t.ime.EditingState().Composing {
+		if e := editKeyOf(ev, runtime.GOOS); e != editNone && !t.composing() {
 			t.flushText(true)
 			if t.conn.edit(e) {
 				t.conn.clearSelection()
@@ -453,13 +451,13 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 		// modifier took its text away, or with the text it typed when the
 		// program wants keys that type as keys.
 		if code.Printable() && code != input.KeyTab && !ev.Mods.Ctrl && (!ev.Mods.Alt || altMakesText) {
-			if t.pairing && !t.ime.EditingState().Composing {
+			if t.pairing && !t.composing() {
 				t.typed = append(t.typed, typedKey{ev.Key, key})
 				t.pairTyped()
 			}
 			return
 		}
-		if t.ime.EditingState().Composing {
+		if t.composing() {
 			t.held = append(t.held, key)
 			return
 		}
@@ -528,22 +526,21 @@ type typedKey struct {
 }
 
 // pairTyped sends the keys in typed with the text they typed, which the
-// editor holds unsent: before its press, where the platform IME put it
+// IME holds unsent: before its press, where the platform IME put it
 // there in this frame's tick, or after, as the KeyText that follows. The
 // last keys typed the last characters, so they are matched from the end;
 // the text before them, the IME's own, goes as text. A syllable the IME
 // may still rewrite is no key's, and nor is Hangul: it is the IME's.
 func (t *View) pairTyped() {
-	if len(t.typed) == 0 || t.ime.EditingState().Composing {
+	if len(t.typed) == 0 || t.composing() {
 		return
 	}
-	text := ggui.Peek(t.imeText)
-	t.sent = min(t.sent, len(text))
+	text := t.ime.text
 	end := len(text) - len(t.rewritable())
-	if end <= t.sent {
+	if end <= t.ime.sent {
 		return
 	}
-	unsent := []rune(text[t.sent:end])
+	unsent := []rune(text[t.ime.sent:end])
 	n := 0
 	for n < len(t.typed) && n < len(unsent) && !isHangul(unsent[len(unsent)-1-n]) {
 		n++
@@ -568,7 +565,7 @@ func (t *View) pairTyped() {
 		}
 		t.sendKey(tk.k, key, string(r))
 	}
-	t.sent = end
+	t.markSent(end)
 }
 
 func isHangul(r rune) bool {
@@ -580,13 +577,14 @@ func isHangul(r rune) bool {
 // arrow does, goes to the program after the committed text, so the last
 // syllable is not typed after the Enter that ended it. One the IME kept
 // composing through, or that took the composition back to nothing, as
-// Backspace does, was the IME's own and goes nowhere.
+// Backspace does, was the IME's own and goes nowhere. What the IME holds
+// from before the composition was sent already and is no commit.
 func (t *View) settleHeld() {
 	defer func() { t.held = t.held[:0] }()
-	if len(t.held) == 0 || t.ime.EditingState().Composing {
+	if len(t.held) == 0 || t.composing() {
 		return
 	}
-	committed := ggui.Peek(t.imeText) != ""
+	committed := len(t.ime.text) > t.ime.sent
 	t.flushText(true)
 	if committed {
 		t.sendKeys(t.held)
@@ -604,8 +602,8 @@ func (t *View) overHeldSyllable(key input.KeyEvent) bool {
 		return false
 	}
 	if key.Key == input.KeyBackspace {
-		if text := ggui.Peek(t.imeText); text == t.tickText {
-			t.imeText.Set(text[:len(text)-len(rw)])
+		if text := t.ime.text; text == t.tickText {
+			t.editIME(text[:len(text)-len(rw)], t.ime.sent)
 		}
 		return true
 	}
@@ -632,20 +630,18 @@ func (t *View) HandleTick() bool {
 	if t.pairing {
 		t.flushText(false)
 	}
-	before := t.ime.EditingState()
-	t.tickText = ggui.Peek(t.imeText)
-	handled := t.ime.HandleTick()
-	after := t.ime.EditingState()
-	changed := after != before || ggui.Peek(t.imeText) != t.tickText
-	if changed || (handled && !after.Composing) {
-		t.blink = time.Time{}
+	t.tickText = t.ime.text
+	handled := false
+	if t.focused {
+		// The IME's own edits show as they are made; see newIME.
+		handled, _ = t.imeSession.Update(t.caretBounds)
 	}
-	if changed {
-		ggui.RepaintAll()
+	if handled && !t.composing() {
+		t.blink = time.Time{}
 	}
 	t.settleHeld()
 	t.pairing = !handled && t.conn.keyFlags().NeedsKeys()
-	if t.pairing && ggui.Peek(t.imeText) != "" {
+	if t.pairing && len(t.ime.text) > t.ime.sent {
 		ggui.WakeAt(ggui.Now()) // the next tick sends what no press takes
 	} else {
 		t.flushText(false)
@@ -674,27 +670,25 @@ func (t *View) autoscroll() {
 	ggui.WakeAt(t.scrolled.Add(autoscrollRate))
 }
 
-// flushText sends text the editor holds once nothing is being composed,
-// but for a syllable the IME may still rewrite unless all is set, and
-// clears the editor once all of it is sent.
+// flushText sends the text the IME committed. While it composes, that is
+// all of it, which the composition after it leaves alone: a marked-text
+// IME commits a syllable and marks the next in one keystroke, so typing on
+// never leaves a moment with nothing composed. Otherwise it is all of it
+// but a syllable the IME may still rewrite, unless all is set. The IME's
+// text is emptied once all of it is sent and nothing composes.
 func (t *View) flushText(all bool) {
-	text := ggui.Peek(t.imeText)
-	if t.ime.EditingState().Composing {
-		return
-	}
-	t.sent = min(t.sent, len(text))
+	text := t.ime.text
 	end := len(text)
-	if !all {
+	if !t.composing() && !all {
 		end -= len(t.rewritable())
 	}
-	if end > t.sent {
+	if end > t.ime.sent {
 		t.conn.clearSelection()
-		t.conn.key(input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyUnidentified}, text[t.sent:end])
-		t.sent = end
+		t.conn.key(input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyUnidentified}, text[t.ime.sent:end])
+		t.markSent(end)
 	}
-	if t.sent == len(text) && text != "" {
-		t.imeText.Set("")
-		t.sent = 0
+	if !t.composing() && t.ime.sent == len(text) && text != "" {
+		t.editIME("", 0)
 	}
 }
 
@@ -702,15 +696,16 @@ func (t *View) flushText(all bool) {
 // the macOS Korean one does; elsewhere they are composed in marked text.
 var holdsSyllables = runtime.GOOS == "darwin"
 
-// rewritable is the Hangul syllable or jamo the editor's text ends in,
+// rewritable is the Hangul syllable or jamo the IME's text ends in,
 // which the Korean IME may still rewrite as the next jamo joins it, or "".
+// One sent already is the program's, as a marked-text IME's commit is.
 func (t *View) rewritable() string {
 	if !holdsSyllables {
 		return ""
 	}
-	text := ggui.Peek(t.imeText)
+	text := t.ime.text
 	r, n := utf8.DecodeLastRuneInString(text)
-	if isHangul(r) {
+	if isHangul(r) && len(text)-n >= t.ime.sent {
 		return text[len(text)-n:]
 	}
 	return ""

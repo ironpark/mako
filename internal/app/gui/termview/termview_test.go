@@ -693,3 +693,185 @@ func TestMovesKeepToTheBudgetAndClicksEndATurn(t *testing.T) {
 		t.Fatal("a click left the wheel's turn owed")
 	}
 }
+
+// stepIME is an input method run by hand: each tick applies the next of
+// its steps, as a keystroke would. passes is whether it leaves the
+// frame's keys to the terminal, as the platform's does key by key.
+type stepIME struct {
+	h      ggui.IMEHandler
+	steps  []func(ggui.IMEHandler)
+	passes bool
+}
+
+func (f *stepIME) Update(image.Rectangle) (bool, error) {
+	if len(f.steps) == 0 {
+		return false, nil
+	}
+	step := f.steps[0]
+	f.steps = f.steps[1:]
+	step(f.h)
+	return !f.passes, nil
+}
+
+// newStepTerminal is a focused terminal whose IME is a stepIME.
+func newStepTerminal(t *testing.T, style func() Style) (*fakeLink, *View, *ggui.WindowProbe, *stepIME) {
+	t.Helper()
+	var ime *stepIME
+	t.Cleanup(ggui.SetIME(func(h ggui.IMEHandler) ggui.IME { ime = &stepIME{h: h}; return ime }))
+	link := newFakeLink()
+	conn, err := New("step", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := NewView(conn, style, false)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return view }, ggui.Sz(640, 320))
+	t.Cleanup(func() { view.Release(); p.Close(); close(link.in); conn.Close() })
+	p.Step(0)
+	p.Click(ggui.Pt(200, 150))
+	p.Step(16 * time.Millisecond)
+	return link, view, p, ime
+}
+func (f *stepIME) Confirm()              {}
+func (f *stepIME) Cancel()               {}
+func (f *stepIME) Rebase(string, string) {}
+func (f *stepIME) Typed(text string)     { f.h.Commit(text) }
+
+// A marked-text IME commits a syllable and marks the next in the same
+// keystroke, so while typing goes on something is always composed: what it
+// committed reaches the program meanwhile, and only the composition waits.
+func TestCommittedTextGoesWhileTheNextSyllableComposes(t *testing.T) {
+	link, view, p, ime := newStepTerminal(t, defaultStyle)
+
+	next := func(h ggui.IMEHandler, commit, mark string) {
+		h.Commit(commit)
+		h.Composition("", 0)
+		if mark != "" {
+			h.Composition(mark, len(mark))
+		}
+	}
+	ime.steps = []func(ggui.IMEHandler){
+		func(h ggui.IMEHandler) { h.Composition("안", len("안")) },
+		func(h ggui.IMEHandler) { next(h, "안", "ㅁ") },
+		func(h ggui.IMEHandler) { next(h, "ㅁ", "ㄴ") },
+	}
+	for range 3 {
+		p.Step(16 * time.Millisecond)
+	}
+	if got := link.typed(); got != "안ㅁ" {
+		t.Fatalf("typed %q while composing, want the committed %q", got, "안ㅁ")
+	}
+	if unsent := view.ime.unsent(); !view.composing() || unsent != "ㄴ" {
+		t.Fatalf("unsent %q composing=%v, want only the composition %q", unsent, view.composing(), "ㄴ")
+	}
+
+	ime.steps = []func(ggui.IMEHandler){func(h ggui.IMEHandler) { next(h, "ㄴ ", "") }}
+	p.Step(16 * time.Millisecond)
+	if got := link.typed(); got != "ㄴ " {
+		t.Fatalf("typed %q once the composition ended, want %q", got, "ㄴ ")
+	}
+	if view.ime.text != "" {
+		t.Fatalf("IME kept %q after all of it was sent", view.ime.text)
+	}
+}
+
+// What a marked-text IME committed before its composition went to the
+// program as the next syllable began composing, and stays in the editor
+// until the composition ends. A key that comes before then, as a second
+// Backspace in the frame the first took the composition back, is the
+// program's: the syllable it would take back is no longer the IME's.
+func TestSentSyllableIsNoLongerHeld(t *testing.T) {
+	if !holdsSyllables {
+		t.Skip("syllables are not held here")
+	}
+	link := newFakeLink()
+	conn, err := New("sent", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := NewView(conn, defaultStyle, false)
+	p := ggui.NewProbe(view, ggui.Sz(640, 320))
+	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
+	p.Click(ggui.Pt(200, 150))
+	p.Post(func() {
+		view.ime, view.tickText = imeText{text: "안", sent: len("안")}, "안"
+		if rw := view.rewritable(); rw != "" {
+			t.Errorf("rewritable %q, a syllable already sent", rw)
+		}
+		bs := input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyBackspace}
+		if view.overHeldSyllable(bs) {
+			t.Error("Backspace taken back a syllable the program has")
+		}
+		// A key held over the composition that ended with nothing
+		// committed was the IME's.
+		view.ime = imeText{text: "안", sent: len("안")}
+		view.held = append(view.held, bs)
+		view.settleHeld()
+	})
+	p.Frame()
+	if got := link.typed(); got != "" {
+		t.Fatalf("typed %q: a key the IME took reached the program", got)
+	}
+}
+
+// The macOS Korean IME, composing without marked text, takes the last jamo
+// back in two steps, as it did when traced: a Backspace over "가" rewrites
+// it to "ㄱ", and the next commits the "ㄱ" as it is and passes the
+// Backspace on. That one takes the held "ㄱ" back, which the program never
+// had, and the screen shows it gone in the frame the key came in.
+func TestBackspaceTakesTheLastJamoBack(t *testing.T) {
+	if !holdsSyllables {
+		t.Skip("syllables are not held here")
+	}
+	link, view, p, ime := newStepTerminal(t, defaultStyle)
+	ime.passes = true
+	ime.steps = []func(ggui.IMEHandler){
+		func(h ggui.IMEHandler) { h.Commit("ㅌ") },
+		func(h ggui.IMEHandler) { h.Commit("가") },
+		func(h ggui.IMEHandler) { h.Replace("ㅌ", "ㄱ", "") },
+	}
+	for range 3 {
+		p.Step(16 * time.Millisecond)
+	}
+	if got := link.typed(); got != "ㅌ" {
+		t.Fatalf("typed %q, want %q with the syllable held", got, "ㅌ")
+	}
+	ime.steps = []func(ggui.IMEHandler){func(h ggui.IMEHandler) { h.Replace("ㅌ", "ㄱ", "") }}
+	p.Key("Backspace")
+	p.Step(16 * time.Millisecond)
+	if unsent := view.ime.unsent(); unsent != "" {
+		t.Fatalf("%q still shown after the Backspace that took it back", unsent)
+	}
+	if got := link.typed(); got != "" {
+		t.Fatalf("typed %q: the Backspace that took the jamo back reached the program", got)
+	}
+	p.Key("Backspace")
+	p.Step(16 * time.Millisecond)
+	if got := link.typed(); got != "\x7f" {
+		t.Fatalf("typed %q, want the next Backspace to reach the program", got)
+	}
+}
+
+// The platform IME edits the terminal in the frame's event dispatch, after
+// its tick, so nothing the tick sees changes: the edit itself asks for the
+// terminal to be painted again, all of what it showed included, not only
+// the cursor's cell, which is all a frame for a blinking cursor paints.
+func TestIMEEditAfterTheTickIsPainted(t *testing.T) {
+	steady := func() Style { s := defaultStyle(); s.CursorBlink = false; return s }
+	_, view, p, ime := newStepTerminal(t, steady)
+	ime.h.Composition("안녕하세요", 0)
+	p.Step(16 * time.Millisecond)
+	p.Idle(16*time.Millisecond, 200*time.Millisecond)
+
+	ime.h.Composition("", 0) // as a platform IME does, outside the tick
+	fr := p.Step(16 * time.Millisecond)
+	shown := ggui.Rct(view.origin, ggui.Sz(10*view.cellW, view.cellH))
+	covered := false
+	for _, d := range fr.Damage {
+		if d.Contains(shown.Origin) && d.Contains(ggui.Pt(shown.Origin.X+shown.Size.W-1, shown.Origin.Y+shown.Size.H-1)) {
+			covered = true
+		}
+	}
+	if !covered {
+		t.Fatalf("frame painted %v (%v), not the composition it cleared at %v", fr.Damage, fr.Painted, shown)
+	}
+}

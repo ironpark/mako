@@ -211,7 +211,7 @@ func TestTerminalCursorBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 	// Active Korean preedit ("한") with platformIME returning handled=true on every tick.
 	ime.compose = "한"
 	fr := p.Step(16 * time.Millisecond)
-	if !view.ime.EditingState().Composing {
+	if !view.composing() {
 		t.Fatal("expected active IME composition")
 	}
 	if fr.Wake.IsZero() {
@@ -227,7 +227,7 @@ func TestTerminalCursorBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 	if last.Next || !last.Wake.IsZero() {
 		t.Fatalf("terminal cursor kept waking during idle IME composition: last=%+v", last)
 	}
-	if !view.ime.EditingState().Composing {
+	if !view.composing() {
 		t.Fatal("expected IME composition to remain active at idle")
 	}
 
