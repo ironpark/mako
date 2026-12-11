@@ -215,6 +215,10 @@ public  final class Envelope extends
     RESOLVE_WORKTREE_LEFTOVER_RESULT(232),
     READ_USAGE_ANALYTICS(233),
     USAGE_ANALYTICS(234),
+    LIST_CORE_PROCESSES(235),
+    CORE_PROCESSES(236),
+    KILL_CORE_PROCESS(237),
+    KILL_CORE_PROCESS_RESULT(238),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -419,6 +423,10 @@ public  final class Envelope extends
         case 232: return RESOLVE_WORKTREE_LEFTOVER_RESULT;
         case 233: return READ_USAGE_ANALYTICS;
         case 234: return USAGE_ANALYTICS;
+        case 235: return LIST_CORE_PROCESSES;
+        case 236: return CORE_PROCESSES;
+        case 237: return KILL_CORE_PROCESS;
+        case 238: return KILL_CORE_PROCESS_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -10797,6 +10805,226 @@ public  final class Envelope extends
     }
   }
 
+  public static final int LIST_CORE_PROCESSES_FIELD_NUMBER = 235;
+  /**
+   * <pre>
+   * Developer mako-core process inspection and termination.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListCoreProcesses() {
+    return bodyCase_ == 235;
+  }
+  /**
+   * <pre>
+   * Developer mako-core process inspection and termination.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListCoreProcesses getListCoreProcesses() {
+    if (bodyCase_ == 235) {
+       return (dev.ironpark.mako.v2.ListCoreProcesses) body_;
+    }
+    return dev.ironpark.mako.v2.ListCoreProcesses.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Developer mako-core process inspection and termination.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+   */
+  private void setListCoreProcesses(dev.ironpark.mako.v2.ListCoreProcesses value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 235;
+  }
+  /**
+   * <pre>
+   * Developer mako-core process inspection and termination.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+   */
+  private void mergeListCoreProcesses(dev.ironpark.mako.v2.ListCoreProcesses value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 235 &&
+        body_ != dev.ironpark.mako.v2.ListCoreProcesses.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListCoreProcesses.newBuilder((dev.ironpark.mako.v2.ListCoreProcesses) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 235;
+  }
+  /**
+   * <pre>
+   * Developer mako-core process inspection and termination.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+   */
+  private void clearListCoreProcesses() {
+    if (bodyCase_ == 235) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CORE_PROCESSES_FIELD_NUMBER = 236;
+  /**
+   * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+   */
+  @java.lang.Override
+  public boolean hasCoreProcesses() {
+    return bodyCase_ == 236;
+  }
+  /**
+   * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.CoreProcesses getCoreProcesses() {
+    if (bodyCase_ == 236) {
+       return (dev.ironpark.mako.v2.CoreProcesses) body_;
+    }
+    return dev.ironpark.mako.v2.CoreProcesses.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+   */
+  private void setCoreProcesses(dev.ironpark.mako.v2.CoreProcesses value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 236;
+  }
+  /**
+   * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+   */
+  private void mergeCoreProcesses(dev.ironpark.mako.v2.CoreProcesses value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 236 &&
+        body_ != dev.ironpark.mako.v2.CoreProcesses.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.CoreProcesses.newBuilder((dev.ironpark.mako.v2.CoreProcesses) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 236;
+  }
+  /**
+   * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+   */
+  private void clearCoreProcesses() {
+    if (bodyCase_ == 236) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int KILL_CORE_PROCESS_FIELD_NUMBER = 237;
+  /**
+   * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+   */
+  @java.lang.Override
+  public boolean hasKillCoreProcess() {
+    return bodyCase_ == 237;
+  }
+  /**
+   * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.KillCoreProcess getKillCoreProcess() {
+    if (bodyCase_ == 237) {
+       return (dev.ironpark.mako.v2.KillCoreProcess) body_;
+    }
+    return dev.ironpark.mako.v2.KillCoreProcess.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+   */
+  private void setKillCoreProcess(dev.ironpark.mako.v2.KillCoreProcess value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 237;
+  }
+  /**
+   * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+   */
+  private void mergeKillCoreProcess(dev.ironpark.mako.v2.KillCoreProcess value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 237 &&
+        body_ != dev.ironpark.mako.v2.KillCoreProcess.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.KillCoreProcess.newBuilder((dev.ironpark.mako.v2.KillCoreProcess) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 237;
+  }
+  /**
+   * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+   */
+  private void clearKillCoreProcess() {
+    if (bodyCase_ == 237) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int KILL_CORE_PROCESS_RESULT_FIELD_NUMBER = 238;
+  /**
+   * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasKillCoreProcessResult() {
+    return bodyCase_ == 238;
+  }
+  /**
+   * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.KillCoreProcessResult getKillCoreProcessResult() {
+    if (bodyCase_ == 238) {
+       return (dev.ironpark.mako.v2.KillCoreProcessResult) body_;
+    }
+    return dev.ironpark.mako.v2.KillCoreProcessResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+   */
+  private void setKillCoreProcessResult(dev.ironpark.mako.v2.KillCoreProcessResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 238;
+  }
+  /**
+   * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+   */
+  private void mergeKillCoreProcessResult(dev.ironpark.mako.v2.KillCoreProcessResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 238 &&
+        body_ != dev.ironpark.mako.v2.KillCoreProcessResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.KillCoreProcessResult.newBuilder((dev.ironpark.mako.v2.KillCoreProcessResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 238;
+  }
+  /**
+   * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+   */
+  private void clearKillCoreProcessResult() {
+    if (bodyCase_ == 238) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -21052,6 +21280,222 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Developer mako-core process inspection and termination.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListCoreProcesses() {
+      return instance.hasListCoreProcesses();
+    }
+    /**
+     * <pre>
+     * Developer mako-core process inspection and termination.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListCoreProcesses getListCoreProcesses() {
+      return instance.getListCoreProcesses();
+    }
+    /**
+     * <pre>
+     * Developer mako-core process inspection and termination.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+     */
+    public Builder setListCoreProcesses(dev.ironpark.mako.v2.ListCoreProcesses value) {
+      copyOnWrite();
+      instance.setListCoreProcesses(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Developer mako-core process inspection and termination.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+     */
+    public Builder setListCoreProcesses(
+        dev.ironpark.mako.v2.ListCoreProcesses.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListCoreProcesses(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Developer mako-core process inspection and termination.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+     */
+    public Builder mergeListCoreProcesses(dev.ironpark.mako.v2.ListCoreProcesses value) {
+      copyOnWrite();
+      instance.mergeListCoreProcesses(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Developer mako-core process inspection and termination.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+     */
+    public Builder clearListCoreProcesses() {
+      copyOnWrite();
+      instance.clearListCoreProcesses();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+     */
+    @java.lang.Override
+    public boolean hasCoreProcesses() {
+      return instance.hasCoreProcesses();
+    }
+    /**
+     * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.CoreProcesses getCoreProcesses() {
+      return instance.getCoreProcesses();
+    }
+    /**
+     * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+     */
+    public Builder setCoreProcesses(dev.ironpark.mako.v2.CoreProcesses value) {
+      copyOnWrite();
+      instance.setCoreProcesses(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+     */
+    public Builder setCoreProcesses(
+        dev.ironpark.mako.v2.CoreProcesses.Builder builderForValue) {
+      copyOnWrite();
+      instance.setCoreProcesses(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+     */
+    public Builder mergeCoreProcesses(dev.ironpark.mako.v2.CoreProcesses value) {
+      copyOnWrite();
+      instance.mergeCoreProcesses(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+     */
+    public Builder clearCoreProcesses() {
+      copyOnWrite();
+      instance.clearCoreProcesses();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+     */
+    @java.lang.Override
+    public boolean hasKillCoreProcess() {
+      return instance.hasKillCoreProcess();
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.KillCoreProcess getKillCoreProcess() {
+      return instance.getKillCoreProcess();
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+     */
+    public Builder setKillCoreProcess(dev.ironpark.mako.v2.KillCoreProcess value) {
+      copyOnWrite();
+      instance.setKillCoreProcess(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+     */
+    public Builder setKillCoreProcess(
+        dev.ironpark.mako.v2.KillCoreProcess.Builder builderForValue) {
+      copyOnWrite();
+      instance.setKillCoreProcess(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+     */
+    public Builder mergeKillCoreProcess(dev.ironpark.mako.v2.KillCoreProcess value) {
+      copyOnWrite();
+      instance.mergeKillCoreProcess(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+     */
+    public Builder clearKillCoreProcess() {
+      copyOnWrite();
+      instance.clearKillCoreProcess();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasKillCoreProcessResult() {
+      return instance.hasKillCoreProcessResult();
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.KillCoreProcessResult getKillCoreProcessResult() {
+      return instance.getKillCoreProcessResult();
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+     */
+    public Builder setKillCoreProcessResult(dev.ironpark.mako.v2.KillCoreProcessResult value) {
+      copyOnWrite();
+      instance.setKillCoreProcessResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+     */
+    public Builder setKillCoreProcessResult(
+        dev.ironpark.mako.v2.KillCoreProcessResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setKillCoreProcessResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+     */
+    public Builder mergeKillCoreProcessResult(dev.ironpark.mako.v2.KillCoreProcessResult value) {
+      copyOnWrite();
+      instance.mergeKillCoreProcessResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+     */
+    public Builder clearKillCoreProcessResult() {
+      copyOnWrite();
+      instance.clearKillCoreProcessResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -21261,9 +21705,13 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult.class,
             dev.ironpark.mako.v2.ReadUsageAnalytics.class,
             dev.ironpark.mako.v2.UsageAnalytics.class,
+            dev.ironpark.mako.v2.ListCoreProcesses.class,
+            dev.ironpark.mako.v2.CoreProcesses.class,
+            dev.ironpark.mako.v2.KillCoreProcess.class,
+            dev.ironpark.mako.v2.KillCoreProcessResult.class,
           };
           java.lang.String info =
-              "\u0000\u00bf\u0001\u0000\u0001\u00ea\u00bf\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00c3\u0001\u0000\u0001\u00ee\u00c3\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -21289,7 +21737,7 @@ public  final class Envelope extends
               "<\u0000\u00d8<\u0000\u00d9<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000" +
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
               "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
-              "";
+              "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

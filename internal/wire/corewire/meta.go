@@ -122,6 +122,7 @@ type ReadyResult struct {
 type Metadata struct {
 	ProtoVersion   int               `json:"proto_version"`
 	CoreBuild      string            `json:"core_build"`
+	CoreVersion    string            `json:"core_version,omitempty"`
 	SessionID      string            `json:"session_id"`
 	RunID          string            `json:"run_id"`
 	Role           string            `json:"role"`

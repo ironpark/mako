@@ -143,6 +143,16 @@ func IsMissingEndpoint(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
+// CloseOneCore authenticates with and closes (or reaps if exited) a single
+// mako-core process described by meta under runDir.
+func CloseOneCore(ctx context.Context, runDir string, meta Metadata, grace time.Duration) (bool, error) {
+	addr, err := SocketAddr(filepath.Clean(runDir), meta.SessionID, meta.RunID)
+	if err != nil {
+		return false, err
+	}
+	return closeOneCore(ctx, addr, meta, grace)
+}
+
 func closeOneCore(ctx context.Context, addr string, meta Metadata, grace time.Duration) (bool, error) {
 	dialCtx := ctx
 	var cancel context.CancelFunc

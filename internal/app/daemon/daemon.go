@@ -804,7 +804,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeSend, protocol.TypeCaptureSession, protocol.TypeWaitSession,
 		protocol.TypeAnswerQuestion, protocol.TypeAnswerDialog, protocol.TypeSeeSession,
 		protocol.TypeConfigureAgent, protocol.TypeSleepSession, protocol.TypeResumeSession,
-		protocol.TypeListAgentModels, protocol.TypeReadAccountUsage, protocol.TypeReadUsageAnalytics, protocol.TypeRewindSession,
+		protocol.TypeListAgentModels, protocol.TypeReadAccountUsage, protocol.TypeReadUsageAnalytics, protocol.TypeListCoreProcesses, protocol.TypeKillCoreProcess, protocol.TypeRewindSession,
 		protocol.TypeGoalAction, protocol.TypeAskSideQuestion, protocol.TypeOMPAction,
 		protocol.TypeSwitchSessionAgent, protocol.TypeBranchSessionFromTurn, protocol.TypePromoteToWorktree,
 		protocol.TypeListWorktreeLeftovers, protocol.TypeResolveWorktreeLeftover,
@@ -1002,6 +1002,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleReadAccountUsage(ctx, stream, env)
 	case protocol.TypeReadUsageAnalytics:
 		return d.handleReadUsageAnalytics(ctx, stream, env)
+	case protocol.TypeListCoreProcesses:
+		return d.handleListCoreProcesses(ctx, stream, env)
+	case protocol.TypeKillCoreProcess:
+		return d.handleKillCoreProcess(ctx, stream, env)
 	case protocol.TypeRewindSession:
 		return d.handleRewindSession(ctx, stream, env)
 	case protocol.TypeGoalAction:

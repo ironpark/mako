@@ -389,3 +389,40 @@ message ShutdownDaemon {
 message ShutdownDaemonResult {
   uint32 closed_sessions = 1;
 }
+
+// ListCoreProcesses lists live mako-core host processes on a node.
+message ListCoreProcesses {
+  string node_id = 1;
+}
+
+message CoreProcessInfo {
+  int32 pid = 1;
+  int32 agent_pid = 2;
+  string version = 3;
+  string build = 4;
+  string role = 5;
+  string mode = 6;
+  string session_id = 7;
+  string session_name = 8;
+  string agent = 9;
+  string project = 10;
+  string run_id = 11;
+  bool exited = 12;
+  int64 started_at = 13;
+}
+
+message CoreProcesses {
+  repeated CoreProcessInfo processes = 1;
+}
+
+// KillCoreProcess terminates a mako-core process identified by (pid, session_id, run_id).
+message KillCoreProcess {
+  string node_id = 1;
+  int32 pid = 2;
+  string session_id = 3;
+  string run_id = 4;
+}
+
+message KillCoreProcessResult {
+  bool killed = 1;
+}

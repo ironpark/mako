@@ -2439,5 +2439,57 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.UsageAnalytics getUsageAnalytics();
 
+  /**
+   * <pre>
+   * Developer mako-core process inspection and termination.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+   * @return Whether the listCoreProcesses field is set.
+   */
+  boolean hasListCoreProcesses();
+  /**
+   * <pre>
+   * Developer mako-core process inspection and termination.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCoreProcesses list_core_processes = 235 [json_name = "listCoreProcesses"];</code>
+   * @return The listCoreProcesses.
+   */
+  dev.ironpark.mako.v2.ListCoreProcesses getListCoreProcesses();
+
+  /**
+   * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+   * @return Whether the coreProcesses field is set.
+   */
+  boolean hasCoreProcesses();
+  /**
+   * <code>.mako.v2.CoreProcesses core_processes = 236 [json_name = "coreProcesses"];</code>
+   * @return The coreProcesses.
+   */
+  dev.ironpark.mako.v2.CoreProcesses getCoreProcesses();
+
+  /**
+   * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+   * @return Whether the killCoreProcess field is set.
+   */
+  boolean hasKillCoreProcess();
+  /**
+   * <code>.mako.v2.KillCoreProcess kill_core_process = 237 [json_name = "killCoreProcess"];</code>
+   * @return The killCoreProcess.
+   */
+  dev.ironpark.mako.v2.KillCoreProcess getKillCoreProcess();
+
+  /**
+   * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+   * @return Whether the killCoreProcessResult field is set.
+   */
+  boolean hasKillCoreProcessResult();
+  /**
+   * <code>.mako.v2.KillCoreProcessResult kill_core_process_result = 238 [json_name = "killCoreProcessResult"];</code>
+   * @return The killCoreProcessResult.
+   */
+  dev.ironpark.mako.v2.KillCoreProcessResult getKillCoreProcessResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

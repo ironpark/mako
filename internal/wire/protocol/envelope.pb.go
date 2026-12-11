@@ -231,6 +231,10 @@ type Envelope struct {
 	//	*Envelope_ResolveWorktreeLeftoverResult
 	//	*Envelope_ReadUsageAnalytics
 	//	*Envelope_UsageAnalytics
+	//	*Envelope_ListCoreProcesses
+	//	*Envelope_CoreProcesses
+	//	*Envelope_KillCoreProcess
+	//	*Envelope_KillCoreProcessResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1988,6 +1992,42 @@ func (x *Envelope) GetUsageAnalytics() *UsageAnalytics {
 	return nil
 }
 
+func (x *Envelope) GetListCoreProcesses() *ListCoreProcesses {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListCoreProcesses); ok {
+			return x.ListCoreProcesses
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetCoreProcesses() *CoreProcesses {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_CoreProcesses); ok {
+			return x.CoreProcesses
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetKillCoreProcess() *KillCoreProcess {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_KillCoreProcess); ok {
+			return x.KillCoreProcess
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetKillCoreProcessResult() *KillCoreProcessResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_KillCoreProcessResult); ok {
+			return x.KillCoreProcessResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2789,6 +2829,23 @@ type Envelope_UsageAnalytics struct {
 	UsageAnalytics *UsageAnalytics `protobuf:"bytes,234,opt,name=usage_analytics,json=usageAnalytics,proto3,oneof"`
 }
 
+type Envelope_ListCoreProcesses struct {
+	// Developer mako-core process inspection and termination.
+	ListCoreProcesses *ListCoreProcesses `protobuf:"bytes,235,opt,name=list_core_processes,json=listCoreProcesses,proto3,oneof"`
+}
+
+type Envelope_CoreProcesses struct {
+	CoreProcesses *CoreProcesses `protobuf:"bytes,236,opt,name=core_processes,json=coreProcesses,proto3,oneof"`
+}
+
+type Envelope_KillCoreProcess struct {
+	KillCoreProcess *KillCoreProcess `protobuf:"bytes,237,opt,name=kill_core_process,json=killCoreProcess,proto3,oneof"`
+}
+
+type Envelope_KillCoreProcessResult struct {
+	KillCoreProcessResult *KillCoreProcessResult `protobuf:"bytes,238,opt,name=kill_core_process_result,json=killCoreProcessResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -3167,6 +3224,14 @@ func (*Envelope_ReadUsageAnalytics) isEnvelope_Body() {}
 
 func (*Envelope_UsageAnalytics) isEnvelope_Body() {}
 
+func (*Envelope_ListCoreProcesses) isEnvelope_Body() {}
+
+func (*Envelope_CoreProcesses) isEnvelope_Body() {}
+
+func (*Envelope_KillCoreProcess) isEnvelope_Body() {}
+
+func (*Envelope_KillCoreProcessResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3236,7 +3301,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xe1]\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x97`\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3455,7 +3520,11 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x19resolve_worktree_leftover\x18\xe7\x01 \x01(\v2 .mako.v2.ResolveWorktreeLeftoverH\x00R\x17resolveWorktreeLeftover\x12r\n" +
 	" resolve_worktree_leftover_result\x18\xe8\x01 \x01(\v2&.mako.v2.ResolveWorktreeLeftoverResultH\x00R\x1dresolveWorktreeLeftoverResult\x12P\n" +
 	"\x14read_usage_analytics\x18\xe9\x01 \x01(\v2\x1b.mako.v2.ReadUsageAnalyticsH\x00R\x12readUsageAnalytics\x12C\n" +
-	"\x0fusage_analytics\x18\xea\x01 \x01(\v2\x17.mako.v2.UsageAnalyticsH\x00R\x0eusageAnalyticsB\x06\n" +
+	"\x0fusage_analytics\x18\xea\x01 \x01(\v2\x17.mako.v2.UsageAnalyticsH\x00R\x0eusageAnalytics\x12M\n" +
+	"\x13list_core_processes\x18\xeb\x01 \x01(\v2\x1a.mako.v2.ListCoreProcessesH\x00R\x11listCoreProcesses\x12@\n" +
+	"\x0ecore_processes\x18\xec\x01 \x01(\v2\x16.mako.v2.CoreProcessesH\x00R\rcoreProcesses\x12G\n" +
+	"\x11kill_core_process\x18\xed\x01 \x01(\v2\x18.mako.v2.KillCoreProcessH\x00R\x0fkillCoreProcess\x12Z\n" +
+	"\x18kill_core_process_result\x18\xee\x01 \x01(\v2\x1e.mako.v2.KillCoreProcessResultH\x00R\x15killCoreProcessResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3666,6 +3735,10 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*ResolveWorktreeLeftoverResult)(nil), // 187: mako.v2.ResolveWorktreeLeftoverResult
 	(*ReadUsageAnalytics)(nil),            // 188: mako.v2.ReadUsageAnalytics
 	(*UsageAnalytics)(nil),                // 189: mako.v2.UsageAnalytics
+	(*ListCoreProcesses)(nil),             // 190: mako.v2.ListCoreProcesses
+	(*CoreProcesses)(nil),                 // 191: mako.v2.CoreProcesses
+	(*KillCoreProcess)(nil),               // 192: mako.v2.KillCoreProcess
+	(*KillCoreProcessResult)(nil),         // 193: mako.v2.KillCoreProcessResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3857,11 +3930,15 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	187, // 186: mako.v2.Envelope.resolve_worktree_leftover_result:type_name -> mako.v2.ResolveWorktreeLeftoverResult
 	188, // 187: mako.v2.Envelope.read_usage_analytics:type_name -> mako.v2.ReadUsageAnalytics
 	189, // 188: mako.v2.Envelope.usage_analytics:type_name -> mako.v2.UsageAnalytics
-	189, // [189:189] is the sub-list for method output_type
-	189, // [189:189] is the sub-list for method input_type
-	189, // [189:189] is the sub-list for extension type_name
-	189, // [189:189] is the sub-list for extension extendee
-	0,   // [0:189] is the sub-list for field type_name
+	190, // 189: mako.v2.Envelope.list_core_processes:type_name -> mako.v2.ListCoreProcesses
+	191, // 190: mako.v2.Envelope.core_processes:type_name -> mako.v2.CoreProcesses
+	192, // 191: mako.v2.Envelope.kill_core_process:type_name -> mako.v2.KillCoreProcess
+	193, // 192: mako.v2.Envelope.kill_core_process_result:type_name -> mako.v2.KillCoreProcessResult
+	193, // [193:193] is the sub-list for method output_type
+	193, // [193:193] is the sub-list for method input_type
+	193, // [193:193] is the sub-list for extension type_name
+	193, // [193:193] is the sub-list for extension extendee
+	0,   // [0:193] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4078,6 +4155,10 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_ResolveWorktreeLeftoverResult)(nil),
 		(*Envelope_ReadUsageAnalytics)(nil),
 		(*Envelope_UsageAnalytics)(nil),
+		(*Envelope_ListCoreProcesses)(nil),
+		(*Envelope_CoreProcesses)(nil),
+		(*Envelope_KillCoreProcess)(nil),
+		(*Envelope_KillCoreProcessResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

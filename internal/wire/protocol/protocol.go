@@ -207,6 +207,10 @@ const (
 	TypeResolveWorktreeLeftoverResult Type = "resolve_worktree_leftover_result"
 	TypeReadUsageAnalytics            Type = "read_usage_analytics"
 	TypeUsageAnalytics                Type = "usage_analytics"
+	TypeListCoreProcesses             Type = "list_core_processes"
+	TypeCoreProcesses                 Type = "core_processes"
+	TypeKillCoreProcess               Type = "kill_core_process"
+	TypeKillCoreProcessResult         Type = "kill_core_process_result"
 )
 
 // CaptureSession output formats.

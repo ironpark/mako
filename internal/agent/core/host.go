@@ -16,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/procscope"
 	"github.com/ironpark/mako/internal/sys/makoenv"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
@@ -163,6 +164,7 @@ func RunHost(modeStr, metaPath string) error {
 	meta := corewire.Metadata{
 		ProtoVersion:   corewire.ProtoVersion,
 		CoreBuild:      cfg.BuildHash,
+		CoreVersion:    config.Version,
 		SessionID:      cfg.SessionID,
 		RunID:          cfg.RunID,
 		Role:           cfg.Role,

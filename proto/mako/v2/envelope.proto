@@ -315,6 +315,12 @@ message Envelope {
     // Time-bucketed usage analytics (daily/weekly/monthly) by provider & model.
     ReadUsageAnalytics read_usage_analytics = 233;
     UsageAnalytics usage_analytics = 234;
+
+    // Developer mako-core process inspection and termination.
+    ListCoreProcesses list_core_processes = 235;
+    CoreProcesses core_processes = 236;
+    KillCoreProcess kill_core_process = 237;
+    KillCoreProcessResult kill_core_process_result = 238;
   }
 }
 

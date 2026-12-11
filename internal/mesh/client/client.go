@@ -435,6 +435,16 @@ func (c *Client) ReadUsageAnalytics(ctx context.Context, req *protocol.ReadUsage
 	return request[*protocol.UsageAnalytics](ctx, c, protocol.TypeReadUsageAnalytics, req)
 }
 
+// ListCoreProcesses returns live mako-core host processes on a node.
+func (c *Client) ListCoreProcesses(ctx context.Context, req *protocol.ListCoreProcesses) (*protocol.CoreProcesses, error) {
+	return request[*protocol.CoreProcesses](ctx, c, protocol.TypeListCoreProcesses, req)
+}
+
+// KillCoreProcess terminates a mako-core host process on a node.
+func (c *Client) KillCoreProcess(ctx context.Context, req *protocol.KillCoreProcess) (*protocol.KillCoreProcessResult, error) {
+	return request[*protocol.KillCoreProcessResult](ctx, c, protocol.TypeKillCoreProcess, req)
+}
+
 // RewindSession non-destructively forks an agent's conversation just before a
 // chosen user turn and starts a new session resumed at that fork point.
 func (c *Client) RewindSession(ctx context.Context, req *protocol.RewindSession) (*protocol.SessionInfo, error) {

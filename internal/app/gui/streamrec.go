@@ -2,6 +2,8 @@ package gui
 
 import (
 	"bufio"
+	"cmp"
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -16,7 +18,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A developer option records the bytes of every terminal stream the window
@@ -207,6 +211,9 @@ func developerSettings(m *model) ggui.Widget {
 		}()
 	}).Outline()
 	return page(T("Developer"), T("Options for working on mako itself."),
+		section(T("mako-core processes"),
+			coreProcessesCard(m),
+		),
 		section(T("Daemon profiling"),
 			daemonPprofCard(m),
 		),
@@ -218,6 +225,126 @@ func developerSettings(m *model) ggui.Widget {
 			),
 		),
 	)
+}
+
+func coreProcessesCard(m *model) ggui.Widget {
+	procs := ggui.State([]*protocol.CoreProcessInfo(nil))
+	loading := ggui.State(false)
+	errMsg := ggui.State("")
+	killing := ggui.State("")
+
+	refresh := func() {
+		if m.post == nil || ggui.Peek(loading) {
+			return
+		}
+		loading.Set(true)
+		errMsg.Set("")
+		fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.CoreProcesses, error) {
+			return c.ListCoreProcesses(ctx, &protocol.ListCoreProcesses{})
+		}, func(res *protocol.CoreProcesses, err error) {
+			loading.Set(false)
+			if err != nil {
+				errMsg.Set(nodeErr(err))
+				return
+			}
+			procs.Set(res.GetProcesses())
+		})
+	}
+
+	killProc := func(p *protocol.CoreProcessInfo) {
+		if m.post == nil {
+			return
+		}
+		key := fmt.Sprintf("%d:%s", p.GetPid(), p.GetRunId())
+		killing.Set(key)
+		errMsg.Set("")
+		fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.KillCoreProcessResult, error) {
+			return c.KillCoreProcess(ctx, &protocol.KillCoreProcess{
+				Pid:       p.GetPid(),
+				SessionId: p.GetSessionId(),
+				RunId:     p.GetRunId(),
+			})
+		}, func(_ *protocol.KillCoreProcessResult, err error) {
+			killing.Set("")
+			if err != nil {
+				errMsg.Set(nodeErr(err))
+				return
+			}
+			refresh()
+		})
+	}
+
+	ggui.Effect(func() ggui.Cleanup {
+		refresh()
+		return nil
+	})
+
+	return card(ggui.Reactive(func() ggui.Widget {
+		list := procs.Get()
+		isLoading := loading.Get()
+		errText := errMsg.Get()
+		killingKey := killing.Get()
+
+		var refreshIcon ggui.Widget = icon("refresh-cw").Size(13).Color(skin.Muted)
+		if isLoading {
+			refreshIcon = ui.Spinner().Size(13)
+		}
+		header := widget.Row(
+			widget.Expanded(muted(widget.Text(Tf("%d running", len(list))).Size(12.5))),
+			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), refresh).
+				Ghost().Pad(4, 8).Radius(6).Disabled(isLoading),
+		).Gap(8).Align(widget.AlignCenter)
+
+		items := []ggui.Widget{header}
+		if errText != "" {
+			items = append(items, widget.Text(errText).Size(12).Color(skin.DotDown).Selectable())
+		}
+		if len(list) == 0 && !isLoading {
+			items = append(items, muted(widget.Text(T("No running mako-core processes.")).Size(12.5)))
+			return widget.Column(items...).Gap(8).Stretch()
+		}
+
+		for _, p := range list {
+			ver := cmp.Or(p.GetVersion(), p.GetBuild(), "unknown")
+			if p.GetVersion() != "" && p.GetBuild() != "" {
+				ver = fmt.Sprintf("%s (%s)", p.GetVersion(), p.GetBuild())
+			}
+			role := cmp.Or(p.GetRole(), p.GetMode(), "core")
+			proj := T("Orphaned")
+			if p.GetProject() != "" {
+				proj = projectName(p.GetProject())
+			}
+			sess := p.GetSessionId()
+			if p.GetSessionName() != "" {
+				sess = p.GetSessionName()
+			}
+			if p.GetAgent() != "" {
+				sess = fmt.Sprintf("%s · %s", targetLabel(p.GetAgent()), sess)
+			}
+
+			metaLine := Tf("PID %d · %s · %s", p.GetPid(), ver, role)
+			locLine := fmt.Sprintf("%s · %s", proj, sess)
+
+			key := fmt.Sprintf("%d:%s", p.GetPid(), p.GetRunId())
+			isKilling := killingKey == key
+			btnLabel := T("Terminate")
+			if isKilling {
+				btnLabel = T("Terminating…")
+			}
+			procCopy := p
+			killBtn := ui.ButtonWith(widget.Text(btnLabel).Size(12).Color(skin.DotDown), func() { killProc(procCopy) }).
+				Ghost().Pad(4, 10).Radius(6).Disabled(isKilling)
+
+			items = append(items, widget.Box(widget.Row(
+				widget.Expanded(widget.Column(
+					widget.Text(locLine).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
+					muted(widget.Text(metaLine).Size(11.5).NoWrap().Ellipsis()),
+				).Gap(2).Stretch()),
+				killBtn,
+			).Gap(10).Align(widget.AlignCenter)).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 12))
+		}
+		return widget.Column(items...).Gap(8).Stretch()
+	}))
 }
 
 const defaultDaemonPprofAddr = "127.0.0.1:6061"
