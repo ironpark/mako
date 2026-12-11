@@ -1661,20 +1661,27 @@ func (g *pluginGraphCanvas) activeSelectedID() string {
 	return g.selectedID
 }
 
-func (g *pluginGraphCanvas) hasLiveMotion() bool {
-	for _, nd := range g.nodes {
-		switch nd.GetStatus() {
-		case "working", "waiting":
-			return true
-		}
+// live paints what fn draws as it moves with time, within about at, as a
+// widget of its own: a frame repaints where it moves, not the whole canvas.
+// With motion reduced, fn draws its still look, which reads no time.
+func (g *pluginGraphCanvas) live(dst *ggui.Canvas, at ggui.Rect, fn func(dst *ggui.Canvas, now time.Time)) {
+	if g.reduced {
+		fn(dst, time.Time{})
+		return
 	}
-	for _, e := range g.edges {
-		if e.GetActive() || e.GetKind() == "agentMessage" {
-			return true
-		}
-	}
-	return false
+	dst.Paint(graphLive(fn), at)
 }
+
+// graphLive is a part of the graph that moves with time.
+type graphLive func(dst *ggui.Canvas, now time.Time)
+
+func (f graphLive) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Size{}) }
+func (f graphLive) Paint(dst *ggui.Canvas, _ ggui.Rect) {
+	f(dst, ggui.Paced(16*time.Millisecond))
+}
+
+// liveStatus reports whether a node of status pulses.
+func liveStatus(status string) bool { return status == "working" || status == "waiting" }
 
 func (g *pluginGraphCanvas) hopNeighbors(focusID string) map[string]bool {
 	if focusID == "" {
@@ -1708,11 +1715,6 @@ func (g *pluginGraphCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		cursor = ggui.CursorShapePointer
 	}
 
-	var now time.Time
-	if g.hasLiveMotion() && !g.reduced {
-		now = ggui.Paced(16 * time.Millisecond)
-	}
-
 	dst.DescribeNode(r, g, func(dst *ggui.Canvas) {
 		g.Hit(dst, r, g, cursor)
 		dst.ClipRoundRect(r, radius, func(dst *ggui.Canvas) {
@@ -1725,8 +1727,8 @@ func (g *pluginGraphCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			}
 			hoverHop := g.hopNeighbors(g.state.hoveredID)
 			g.paintGroupHulls(dst, r, hoverHop)
-			g.paintEdges(dst, r, now, hoverHop)
-			g.paintNodes(dst, r, now, hoverHop)
+			g.paintEdges(dst, r, hoverHop)
+			g.paintNodes(dst, r, hoverHop)
 			g.paintMinimap(dst, r)
 			g.paintHoverDetailCard(dst, r)
 		})
@@ -1824,7 +1826,7 @@ func (g *pluginGraphCanvas) paintGroupHulls(dst *ggui.Canvas, r ggui.Rect, hover
 	}
 }
 
-func (g *pluginGraphCanvas) paintEdges(dst *ggui.Canvas, r ggui.Rect, now time.Time, hoverHop map[string]bool) {
+func (g *pluginGraphCanvas) paintEdges(dst *ggui.Canvas, r ggui.Rect, hoverHop map[string]bool) {
 	nodeByID := make(map[string]*protocol.UiGraphNode, len(g.nodes))
 	for _, nd := range g.nodes {
 		nodeByID[nd.GetId()] = nd
@@ -1934,29 +1936,31 @@ func (g *pluginGraphCanvas) paintEdges(dst *ggui.Canvas, r ggui.Rect, now time.T
 		}
 		col := graphFade(baseCol, alpha)
 
-		dashOffset := 0.0
-		if isActive && !g.reduced {
-			phase := math.Mod(float64(now.UnixMilli()), 1200.0) / 1200.0
-			dashOffset = phase * 10.0
-		}
-		if e.GetDashed() {
-			drawDashedCubic(dst, start, c1, c2, end, 6, 4, dashOffset, strokeW, col)
-		} else {
+		stroke := func(dst *ggui.Canvas, dashOffset float64) {
+			if e.GetDashed() {
+				drawDashedCubic(dst, start, c1, c2, end, 6, 4, dashOffset, strokeW, col)
+				return
+			}
 			var path ggui.Path
 			path.MoveTo(start.X, start.Y)
 			path.CubicTo(c1.X, c1.Y, c2.X, c2.Y, end.X, end.Y)
 			dst.StrokePath(&path, strokeW, col)
 		}
-
-		// Flow particle along active edges.
-		if isActive {
-			t := 0.5
-			if !g.reduced {
-				t = math.Mod(float64(now.UnixMilli()), 1200.0) / 1200.0
-			}
-			pt := cubicPoint(start, c1, c2, end, t)
-			dst.FillCircle(pt, 4.5, graphFade(baseCol, 0.28*alpha))
-			dst.FillCircle(pt, 2.5, graphFade(baseCol, alpha))
+		if !isActive {
+			stroke(dst, 0)
+		} else {
+			// Its dashes and a particle flow along an active edge.
+			g.live(dst, cubicBounds(start, c1, c2, end).Grow(5), func(dst *ggui.Canvas, now time.Time) {
+				phase, dashOffset := 0.5, 0.0
+				if !now.IsZero() {
+					phase = math.Mod(float64(now.UnixMilli()), 1200.0) / 1200.0
+					dashOffset = phase * 10.0
+				}
+				stroke(dst, dashOffset)
+				pt := cubicPoint(start, c1, c2, end, phase)
+				dst.FillCircle(pt, 4.5, graphFade(baseCol, 0.28*alpha))
+				dst.FillCircle(pt, 2.5, graphFade(baseCol, alpha))
+			})
 		}
 
 		// Tangent arrowhead at t=1.
@@ -2017,6 +2021,14 @@ func cardBoundary(c ggui.Point, w, h, dx, dy, margin float64) ggui.Point {
 	return ggui.Pt(c.X+dx*t, c.Y+dy*t)
 }
 
+// cubicBounds is a Rect around the cubic from p0 to p3 through p1 and p2,
+// which lies within its points.
+func cubicBounds(p0, p1, p2, p3 ggui.Point) ggui.Rect {
+	minX, maxX := min(p0.X, p1.X, p2.X, p3.X), max(p0.X, p1.X, p2.X, p3.X)
+	minY, maxY := min(p0.Y, p1.Y, p2.Y, p3.Y), max(p0.Y, p1.Y, p2.Y, p3.Y)
+	return ggui.Rct(ggui.Pt(minX, minY), ggui.Sz(maxX-minX, maxY-minY))
+}
+
 func cubicPoint(p0, p1, p2, p3 ggui.Point, t float64) ggui.Point {
 	u := 1 - t
 	u2 := u * u
@@ -2067,7 +2079,7 @@ func drawDashedCubic(dst *ggui.Canvas, p0, p1, p2, p3 ggui.Point, dash, gap, off
 	}
 }
 
-func (g *pluginGraphCanvas) paintNodes(dst *ggui.Canvas, r ggui.Rect, now time.Time, hoverHop map[string]bool) {
+func (g *pluginGraphCanvas) paintNodes(dst *ggui.Canvas, r ggui.Rect, hoverHop map[string]bool) {
 	selID := g.activeSelectedID()
 	order := make([]*protocol.UiGraphNode, 0, len(g.nodes))
 	var top []*protocol.UiGraphNode
@@ -2095,9 +2107,9 @@ func (g *pluginGraphCanvas) paintNodes(dst *ggui.Canvas, r ggui.Rect, now time.T
 		}
 
 		if g.nodeShape(nd) == "card" {
-			g.paintCardNode(dst, sp, nd, col, isSelected, isHovered, dimAlpha, now)
+			g.paintCardNode(dst, sp, nd, col, isSelected, isHovered, dimAlpha)
 		} else {
-			g.paintCircleNode(dst, sp, nd, col, isSelected, isHovered, dimAlpha, now)
+			g.paintCircleNode(dst, sp, nd, col, isSelected, isHovered, dimAlpha)
 		}
 	}
 }
@@ -2161,14 +2173,16 @@ func (g *pluginGraphCanvas) paintLiveRingCircle(dst *ggui.Canvas, center ggui.Po
 	}
 }
 
-func (g *pluginGraphCanvas) paintCardNode(dst *ggui.Canvas, sp ggui.Point, nd *protocol.UiGraphNode, col color.Color, isSelected, isHovered bool, dimAlpha float64, now time.Time) {
+func (g *pluginGraphCanvas) paintCardNode(dst *ggui.Canvas, sp ggui.Point, nd *protocol.UiGraphNode, col color.Color, isSelected, isHovered bool, dimAlpha float64) {
 	s := g.cardScale()
 	cw, ch := g.cardSize(nd)
 	cardRect := ggui.Rct(ggui.Pt(sp.X-cw/2, sp.Y-ch/2), ggui.Sz(cw, ch))
 	const cardRad = 10.0
 
-	if nd.GetStatus() != "" {
-		g.paintLiveRingRect(dst, cardRect, cardRad, nd.GetStatus(), dimAlpha, now)
+	if st := nd.GetStatus(); liveStatus(st) {
+		g.live(dst, expandRect(cardRect, 12), func(dst *ggui.Canvas, now time.Time) {
+			g.paintLiveRingRect(dst, cardRect, cardRad, st, dimAlpha, now)
+		})
 	}
 	if isSelected {
 		dst.FillRoundRect(expandRect(cardRect, 4), cardRad+3, graphFade(col, 0.16*dimAlpha))
@@ -2264,11 +2278,13 @@ func (g *pluginGraphCanvas) paintCanvasBadges(dst *ggui.Canvas, badges []*protoc
 	}
 }
 
-func (g *pluginGraphCanvas) paintCircleNode(dst *ggui.Canvas, sp ggui.Point, nd *protocol.UiGraphNode, col color.Color, isSelected, isHovered bool, dimAlpha float64, now time.Time) {
+func (g *pluginGraphCanvas) paintCircleNode(dst *ggui.Canvas, sp ggui.Point, nd *protocol.UiGraphNode, col color.Color, isSelected, isHovered bool, dimAlpha float64) {
 	rad := g.nodeRadius(nd)
 
-	if nd.GetStatus() != "" {
-		g.paintLiveRingCircle(dst, sp, rad, nd.GetStatus(), dimAlpha, now)
+	if st := nd.GetStatus(); liveStatus(st) {
+		g.live(dst, ggui.Rct(ggui.Pt(sp.X-rad-14, sp.Y-rad-14), ggui.Sz(2*rad+28, 2*rad+28)), func(dst *ggui.Canvas, now time.Time) {
+			g.paintLiveRingCircle(dst, sp, rad, st, dimAlpha, now)
+		})
 	}
 	if isSelected {
 		dst.FillCircle(sp, rad+7, graphFade(col, 0.24*dimAlpha))

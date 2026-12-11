@@ -3448,3 +3448,49 @@ func TestPluginGraphMovesInAViewAfterItsFirst(t *testing.T) {
 		t.Fatalf("after Zoom in the graph is drawn at zoom %v, its camera is at %v", zoom, st.zoom)
 	}
 }
+
+// A working node's pulse is painted in part, where it pulses: the rest of
+// the graph is left as the screen kept it, frame after frame.
+func TestPluginGraphPulsePaintsInPart(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+	graph := &protocol.UiNode{
+		Id:        "/pulse",
+		Kind:      "graph",
+		Variant:   "cards",
+		MaxHeight: 600,
+		GraphNodes: []*protocol.UiGraphNode{
+			{Id: "w", Label: "Working", Status: "working", Shape: "card"},
+			{Id: "a", Label: "Alpha", Shape: "card"},
+			{Id: "b", Label: "Beta", Shape: "card"},
+			{Id: "c", Label: "Gamma", Shape: "card"},
+		},
+		GraphEdges: []*protocol.UiGraphEdge{{From: "a", To: "b"}, {From: "b", To: "c"}},
+	}
+	form := newBlockForm()
+	size := ggui.Sz(900, 600)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		form.redraw()
+		v := &treeView{block: "plugin:test/pulse", form: form}
+		return v.node(graph, false)
+	}, size)
+	defer p.Close()
+	p.Step(0)
+	p.Idle(16*time.Millisecond, 3*time.Second) // past the graph settling into view
+	frames := p.Idle(16*time.Millisecond, time.Second)
+	if len(frames) < 10 {
+		t.Fatalf("%d frames in a second of a working node's pulse", len(frames))
+	}
+	for i, fr := range frames {
+		if fr.Painted != ggui.FramePartial {
+			t.Fatalf("frame %d painted %v", i, fr.Painted)
+		}
+		area := 0.0
+		for _, d := range fr.Damage {
+			area += d.Size.W * d.Size.H
+		}
+		if share := area / (size.W * size.H); share > 0.15 {
+			t.Fatalf("frame %d painted %.0f%% of the window: %v", i, share*100, fr.Damage)
+		}
+	}
+}
