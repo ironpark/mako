@@ -148,14 +148,7 @@ func (d *Daemon) DialAHPConn(ctx context.Context, localOnly bool) (net.Conn, err
 		return nil, ctx.Err()
 	}
 	clientConn, serverConn := net.Pipe()
-	go func() {
-		stream := transport.NewStream(serverConn)
-		defer stream.Close()
-		sctx := withExternalFrontEnd(base, localOnly)
-		if err := d.serveStream(sctx, stream, false); err != nil && !isClosed(err) {
-			d.log.Debug("ahp stream ended", "err", err)
-		}
-	}()
+	go d.serveRequests(withExternalFrontEnd(base, localOnly), transport.NewStream(serverConn), false, "ahp stream")
 	return clientConn, nil
 }
 

@@ -140,10 +140,7 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 		defer s.Close()
 		// What a peer asks is its: a session host binds a front-end to the
 		// peer that passes its requests on.
-		ctx := withPeer(ctx, s.RemotePeer().String())
-		if err := d.serveStream(ctx, transport.NewPeerStream(s), true); err != nil && !isClosed(err) {
-			d.log.Debug("peer stream ended", "err", err)
-		}
+		d.serveRequests(withPeer(ctx, s.RemotePeer().String()), transport.NewPeerStream(s), true, "peer stream")
 	})
 	h.HandleState(d.takeState)
 	h.HandleAccess(d.takeAccessRequest)

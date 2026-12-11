@@ -97,6 +97,7 @@ type Daemon struct {
 	ompRPCBridges   map[string]*ompRPCBridge // guarded by auxMu
 	goalActions     goalActionGuard
 	sideQuestions   sideQuestionGuard
+	requests        requestStreams // the request streams being served
 	cleanupMu       sync.Mutex
 	cleanups        map[*session.Session]chan struct{}
 	conversations   conversations
@@ -481,6 +482,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.hookRuns.closeAndWait()
 		d.worktreeHooks.closeAndWait()
 	}()
+	// The requests being served end, and are waited for, before the sessions
+	// are detached: a session one of them opens is detached with the rest.
+	defer d.requests.closeAndWait()
 	if err := d.projectAgents.messages.load(dir); err != nil {
 		return err
 	}
@@ -619,13 +623,7 @@ func (d *Daemon) serve(ctx context.Context) {
 			d.log.Warn("accept failed", "err", err)
 			continue
 		}
-		go func() {
-			stream := transport.NewStream(conn)
-			defer stream.Close()
-			if err := d.serveStream(ctx, stream, false); err != nil && !isClosed(err) {
-				d.log.Debug("stream ended", "err", err)
-			}
-		}()
+		go d.serveRequests(ctx, transport.NewStream(conn), false, "stream")
 	}
 }
 
