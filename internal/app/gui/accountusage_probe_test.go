@@ -57,14 +57,18 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 		}
 	}
 	refresh := func() {
-		btn, ok := p.FindRole(ggui.RoleButton, "Refresh")
-		if !ok {
+		var btn ggui.Found
+		if !p.WaitFor(func() bool {
+			var ok bool
+			btn, ok = p.FindRole(ggui.RoleButton, "Refresh")
+			return ok
+		}, 5*time.Second) {
 			t.Fatalf("no Refresh button:\n%s", p.Semantics().String())
 		}
 		p.Click(btn.Rect.Center())
 	}
 	refresh()
-	waitTotal("the refreshed totals", "Loaded sessions total: 55k in · 0 out · $55.00")
+	waitTotal("the refreshed totals", "Loaded sessions by project: 55k in · 0 out · $55.00")
 
 	// The cheapest project is last, below the window, until scrolled to.
 	last, ok := semNode(p, "proj-9")
@@ -83,7 +87,7 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 	fd.usage["s9"] = &protocol.Usage{Input: 50000, CostUsd: 20}
 	fd.mu.Unlock()
 	m.loadChat("s9", m.chatState("s9"))
-	waitTotal("the chat's usage", "Loaded sessions total: 104k in · 0 out · $74.00")
+	waitTotal("the chat's usage", "Loaded sessions by project: 104k in · 0 out · $74.00")
 
 	// Refresh reads the session with an open chat too.
 	fd.mu.Lock()
@@ -93,7 +97,7 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 		p.Scroll(ggui.Pt(320, 300), ggui.Pt(0, 120))
 	}
 	refresh()
-	waitTotal("the refresh of an open chat", "Loaded sessions total: 114k in · 0 out · $84.00")
+	waitTotal("the refresh of an open chat", "Loaded sessions by project: 114k in · 0 out · $84.00")
 }
 
 func TestUsageRefreshEndsWithoutAWindow(t *testing.T) {
