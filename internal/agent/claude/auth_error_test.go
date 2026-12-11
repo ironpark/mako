@@ -258,6 +258,23 @@ func TestTranscriptAuthErrorEvent(t *testing.T) {
 			wantCleared: true,
 		},
 		{
+			name:        "normal top-level assistant plain string reply clears",
+			line:        `{"type":"assistant","timestamp":"2026-11-28T01:00:02Z","message":{"model":"claude-sonnet-4-6","role":"assistant","content":"Done."}}`,
+			wantCleared: true,
+		},
+		{
+			name: "assistant with null content does not clear",
+			line: `{"type":"assistant","timestamp":"2026-11-28T01:00:02Z","message":{"model":"claude-sonnet-4-6","role":"assistant","content":null}}`,
+		},
+		{
+			name: "assistant with empty string content does not clear",
+			line: `{"type":"assistant","timestamp":"2026-11-28T01:00:02Z","message":{"model":"claude-sonnet-4-6","role":"assistant","content":""}}`,
+		},
+		{
+			name: "assistant with empty array content does not clear",
+			line: `{"type":"assistant","timestamp":"2026-11-28T01:00:02Z","message":{"model":"claude-sonnet-4-6","role":"assistant","content":[]}}`,
+		},
+		{
 			name:        "successful result clears even if quoting expired text",
 			line:        `{"type":"result","timestamp":"2026-11-28T01:00:03Z","is_error":false,"subtype":"success","result":"Failed to authenticate: OAuth session expired and could not be refreshed"}`,
 			wantCleared: true,

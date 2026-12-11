@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -189,14 +190,47 @@ func folderScope(info *protocol.SessionInfo) string {
 }
 
 // cleanPath is path absolute, its links followed, and clean.
+type evalSymlinkEntry struct {
+	resolved string
+	expires  int64
+}
+
+var (
+	evalSymlinkMu    sync.RWMutex
+	evalSymlinkCache = map[string]evalSymlinkEntry{}
+)
+
+const evalSymlinkTTL = 5 * time.Second
+
+func evalSymlinksCached(absPath string) string {
+	now := time.Now().UnixNano()
+	evalSymlinkMu.RLock()
+	ent, ok := evalSymlinkCache[absPath]
+	evalSymlinkMu.RUnlock()
+	if ok && now < ent.expires {
+		return ent.resolved
+	}
+	res := filepath.Clean(absPath)
+	if real, err := filepath.EvalSymlinks(absPath); err == nil {
+		res = filepath.Clean(real)
+	}
+	evalSymlinkMu.Lock()
+	if len(evalSymlinkCache) >= 512 {
+		clear(evalSymlinkCache)
+	}
+	evalSymlinkCache[absPath] = evalSymlinkEntry{
+		resolved: res,
+		expires:  now + int64(evalSymlinkTTL),
+	}
+	evalSymlinkMu.Unlock()
+	return res
+}
+
 func cleanPath(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	return filepath.Clean(path)
+	return evalSymlinksCached(path)
 }
 
 // projectDirs are the folders an agent started in dir is given besides its

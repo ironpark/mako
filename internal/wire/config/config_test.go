@@ -477,3 +477,37 @@ func TestReadIdentityNoSideEffects(t *testing.T) {
 		t.Fatalf("ReadIdentity malformed = (ok=%v, err=%v), want false + error", ok, err)
 	}
 }
+
+func TestWorkspaceSyncsCacheInvalidation(t *testing.T) {
+	dir := t.TempDir()
+	guiPath := filepath.Join(dir, "gui.json")
+	var w Workspace
+
+	if !w.Syncs(dir) {
+		t.Fatal("missing gui.json should default to true")
+	}
+	if err := os.WriteFile(guiPath, []byte(`{"sync_workspace":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w.Syncs(dir) {
+		t.Fatal("gui.json sync_workspace=false should return false")
+	}
+	// Second read hits cache.
+	if w.Syncs(dir) {
+		t.Fatal("cached gui.json sync_workspace=false should stay false")
+	}
+	// Update gui.json -> cache invalidates via size/mtime change.
+	if err := os.WriteFile(guiPath, []byte(`{"sync_workspace":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !w.Syncs(dir) {
+		t.Fatal("updated gui.json sync_workspace=true should invalidate cache")
+	}
+	// Removing gui.json reverts to default true and evicts stale entry.
+	if err := os.Remove(guiPath); err != nil {
+		t.Fatal(err)
+	}
+	if !w.Syncs(dir) {
+		t.Fatal("deleted gui.json should default to true")
+	}
+}

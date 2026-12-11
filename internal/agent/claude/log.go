@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"strings"
 	"time"
 
@@ -101,8 +102,11 @@ type decoder struct {
 }
 
 func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
+	if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"attachment"`)) {
+		return nil
+	}
 	var r record
-	if json.Unmarshal(line, &r) != nil || r.Sidechain != d.sidechain || r.Meta {
+	if jsonv2.Unmarshal(line, &r) != nil || r.Sidechain != d.sidechain || r.Meta {
 		return nil
 	}
 	message, id, sourceUUID := r.Message, r.UUID, ""

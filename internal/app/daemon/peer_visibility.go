@@ -57,13 +57,13 @@ func (d *Daemon) isLocalSSHSession(id string) bool {
 			}
 		}
 	}
-	if rec, kept := d.storeSessions().Get(id); kept && rec != nil {
-		if isSSHNodeID(rec.Def.NodeID) || isSSHNodeID(rec.Def.Request.GetNodeId()) {
+	if nodeID, reqNodeID, kept := d.storeSessions().NodeIDs(id); kept {
+		if isSSHNodeID(nodeID) || isSSHNodeID(reqNodeID) {
 			return true
 		}
 	}
-	if rp, ok := d.storeSessions().RunPersist(id); ok {
-		if isSSHNodeID(rp.Launch.NodeID) || isSSHNodeID(rp.Launch.Request.GetNodeId()) {
+	if nodeID, reqNodeID, ok := d.storeSessions().RunNodeIDs(id); ok {
+		if isSSHNodeID(nodeID) || isSSHNodeID(reqNodeID) {
 			return true
 		}
 	}

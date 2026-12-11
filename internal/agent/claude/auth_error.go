@@ -3,6 +3,8 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"regexp"
 	"slices"
 	"strings"
@@ -114,21 +116,24 @@ func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 		return agent.LogAuthEvent{}
 	}
 	var r struct {
-		Type             string          `json:"type"`
-		Sidechain        bool            `json:"isSidechain"`
-		Meta             bool            `json:"isMeta"`
-		ParentToolUseID  string          `json:"parent_tool_use_id"`
-		ParentToolUseID2 string          `json:"parentToolUseId"`
-		Error            string          `json:"error"`
-		IsAPIError       bool            `json:"isApiErrorMessage"`
-		IsError          bool            `json:"is_error"`
-		Subtype          string          `json:"subtype"`
-		Result           string          `json:"result"`
-		Errors           []string        `json:"errors"`
-		Timestamp        time.Time       `json:"timestamp"`
-		Message          json.RawMessage `json:"message"`
+		Type             string    `json:"type"`
+		Sidechain        bool      `json:"isSidechain"`
+		Meta             bool      `json:"isMeta"`
+		ParentToolUseID  string    `json:"parent_tool_use_id"`
+		ParentToolUseID2 string    `json:"parentToolUseId"`
+		Error            string    `json:"error"`
+		IsAPIError       bool      `json:"isApiErrorMessage"`
+		IsError          bool      `json:"is_error"`
+		Subtype          string    `json:"subtype"`
+		Result           string    `json:"result"`
+		Errors           []string  `json:"errors"`
+		Timestamp        time.Time `json:"timestamp"`
+		Message          struct {
+			Model   string          `json:"model"`
+			Content nonEmptyContent `json:"content"`
+		} `json:"message"`
 	}
-	if json.Unmarshal(line, &r) != nil {
+	if jsonv2.Unmarshal(line, &r) != nil {
 		return agent.LogAuthEvent{}
 	}
 	if r.Sidechain || r.Meta || r.ParentToolUseID != "" || r.ParentToolUseID2 != "" {
@@ -138,7 +143,10 @@ func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 	case "assistant":
 		if r.Error == "authentication_failed" {
 			kind := protocol.AuthErrorProviderAuth
-			if messageHasOAuthExpiredText(r.Message) {
+			var rawMsg struct {
+				Message json.RawMessage `json:"message"`
+			}
+			if jsonv2.Unmarshal(line, &rawMsg) == nil && messageHasOAuthExpiredText(rawMsg.Message) {
 				kind = protocol.AuthErrorOAuthExpired
 			}
 			return agent.LogAuthEvent{AuthError: claudeAuthError(kind), At: r.Timestamp}
@@ -146,7 +154,7 @@ func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 		if r.Error != "" || r.IsAPIError {
 			return agent.LogAuthEvent{}
 		}
-		if isSuccessfulModelMessage(r.Message) {
+		if bool(r.Message.Content) && !strings.HasPrefix(r.Message.Model, "<") {
 			return agent.LogAuthEvent{Cleared: true, At: r.Timestamp}
 		}
 	case "result":
@@ -198,23 +206,44 @@ func messageHasOAuthExpiredText(raw json.RawMessage) bool {
 	return false
 }
 
-func isSuccessfulModelMessage(raw json.RawMessage) bool {
-	if len(raw) == 0 {
-		return false
+// nonEmptyContent reports whether a JSON "content" value is non-null and
+// non-empty (not null, not "", not []) using streaming jsontext decoding so
+// large assistant message bodies are never copied into a json.RawMessage.
+type nonEmptyContent bool
+
+func (c *nonEmptyContent) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	switch dec.PeekKind() {
+	case 'n':
+		*c = false
+		return dec.SkipValue()
+	case '"':
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		*c = len(tok.String()) > 0
+		return nil
+	case '[':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		if dec.PeekKind() == ']' {
+			_, err := dec.ReadToken()
+			*c = false
+			return err
+		}
+		*c = true
+		for dec.PeekKind() != ']' {
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+		_, err := dec.ReadToken()
+		return err
+	default:
+		*c = true
+		return dec.SkipValue()
 	}
-	var msg struct {
-		Model   string          `json:"model"`
-		Content json.RawMessage `json:"content"`
-	}
-	if json.Unmarshal(raw, &msg) != nil {
-		return false
-	}
-	// "<synthetic>" stands for a local error/status reply Claude Code wrote itself.
-	if strings.HasPrefix(msg.Model, "<") {
-		return false
-	}
-	trimmed := bytes.TrimSpace(msg.Content)
-	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("[]")) && !bytes.Equal(trimmed, []byte(`""`))
 }
 
 // ClassifyOneShotError implements agent.OneShotErrorClassifier.

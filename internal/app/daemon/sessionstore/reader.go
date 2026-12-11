@@ -67,6 +67,38 @@ func (r Reader) HasRecord(id string) bool {
 	return ok
 }
 
+// NodeIDs returns the committed Record's Def.NodeID and Def.Request.NodeId
+// without deep-cloning the full Record.
+func (s *Store) NodeIDs(id string) (nodeID, reqNodeID string, kept bool) {
+	return s.Reader().NodeIDs(id)
+}
+
+func (r Reader) NodeIDs(id string) (nodeID, reqNodeID string, kept bool) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	rec, ok := r.s.records[id]
+	if !ok || rec == nil {
+		return "", "", false
+	}
+	return rec.Def.NodeID, rec.Def.Request.GetNodeId(), true
+}
+
+// RunNodeIDs returns the active/in-flight Run's Launch.NodeID and
+// Launch.Request.NodeId without cloning the full RunPersist snapshot.
+func (s *Store) RunNodeIDs(id string) (nodeID, reqNodeID string, ok bool) {
+	return s.Reader().RunNodeIDs(id)
+}
+
+func (r Reader) RunNodeIDs(id string) (nodeID, reqNodeID string, ok bool) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	run, exists := r.s.runs[id]
+	if !exists || run == nil {
+		return "", "", false
+	}
+	return run.persist.Launch.NodeID, run.persist.Launch.Request.GetNodeId(), true
+}
+
 // RecordCount returns the number of committed Records.
 func (s *Store) RecordCount() int {
 	s.mu.RLock()

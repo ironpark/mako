@@ -311,23 +311,58 @@ type Workspace struct {
 	SyncAgents *bool `json:"sync_agents,omitempty"`
 }
 
+type guiSyncCacheEntry struct {
+	modTime int64
+	size    int64
+	sync    bool
+}
+
+var (
+	guiSyncCacheMu sync.Mutex
+	guiSyncCache   = map[string]guiSyncCacheEntry{}
+)
+
 // Syncs reports whether the node shares its workspace; dir is the
 // configuration directory, where gui.json is.
 func (w Workspace) Syncs(dir string) bool {
 	if w.Sync != nil {
 		return *w.Sync
 	}
-	body, err := os.ReadFile(filepath.Join(dir, "gui.json"))
+	path := filepath.Join(dir, "gui.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		guiSyncCacheMu.Lock()
+		delete(guiSyncCache, path)
+		guiSyncCacheMu.Unlock()
+		return true
+	}
+	modTime := info.ModTime().UnixNano()
+	size := info.Size()
+	guiSyncCacheMu.Lock()
+	if ent, ok := guiSyncCache[path]; ok && ent.modTime == modTime && ent.size == size {
+		guiSyncCacheMu.Unlock()
+		return ent.sync
+	}
+	guiSyncCacheMu.Unlock()
+
+	body, err := os.ReadFile(path)
 	if err != nil {
 		return true
 	}
+	val := true
 	var gui struct {
 		SyncWorkspace *bool `json:"sync_workspace"`
 	}
-	if json.Unmarshal(body, &gui) != nil || gui.SyncWorkspace == nil {
-		return true
+	if json.Unmarshal(body, &gui) == nil && gui.SyncWorkspace != nil {
+		val = *gui.SyncWorkspace
 	}
-	return *gui.SyncWorkspace
+	guiSyncCacheMu.Lock()
+	if len(guiSyncCache) > 64 {
+		clear(guiSyncCache)
+	}
+	guiSyncCache[path] = guiSyncCacheEntry{modTime: modTime, size: size, sync: val}
+	guiSyncCacheMu.Unlock()
+	return val
 }
 
 // PluginsEnabled reports whether the per-feature plugin sync toggle is on

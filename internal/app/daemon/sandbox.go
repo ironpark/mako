@@ -689,10 +689,7 @@ func canonicalWorktreePath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return real
-	}
-	return filepath.Clean(p)
+	return evalSymlinksCached(p)
 }
 
 const sandboxedWorktreesFile = "sandboxed-worktrees.json"
