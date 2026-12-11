@@ -630,7 +630,7 @@ in the packages' own variables, as `internal/app/daemon`'s `testRegistries`.
 
 ## IVNP roadmap
 
-Mako embeds `gosuda.org/ivnp v0.14.1` (`internal/mesh/p2p`). Alongside the core
+Mako embeds `gosuda.org/ivnp v0.15.0` (`internal/mesh/p2p`). Alongside the core
 `lan` + `ivnp_net` + optional `i2p` stack and self-hosted dedicated meshes
 (`p2p.mesh`, `internal/mesh/p2p/mesh.go`: `ivnp.NewDedicatedNetwork` with
 `ivnp.WithPeerAdmission`; see [docs/usage.md](docs/usage.md#dedicated-meshes)),

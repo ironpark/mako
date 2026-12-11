@@ -1369,7 +1369,7 @@ cannot keep it alive. A daemon never adds itself.
 ## The mesh over IVNP
 
 Daemons link to each other over [IVNP](https://gosuda.org/ivnp)
-(`gosuda.org/ivnp v0.14.1`). Each daemon has an Ed25519 destination
+(`gosuda.org/ivnp v0.15.0`). Each daemon has an Ed25519 destination
 identity kept as `ivnp.key` (`0600`) in its configuration directory, whose
 peer ID is its 52-character `.b32.i2p` address. Router state is persisted
 under `ivnp/` with exclusive file locking (`PersistenceExclusive`) and a

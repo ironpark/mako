@@ -60,8 +60,8 @@ github.com/ironpark/gostty v0.1.0 h1:n+5CqQcCJ/QqWFMADZeNbESvv65C0FVlYkB0wraPbOw
 github.com/ironpark/gostty v0.1.0/go.mod h1:YqbXLZjWWzx5yGHHff9Cwp1IXHMnTy4Ef2Pu+IO6hpo=
 github.com/ironpark/keychain v0.1.1 h1:F1IU+HLq0b+6o0U9EiGr1PvA5d/AtJwDCAdginDWc9Y=
 github.com/ironpark/keychain v0.1.1/go.mod h1:f7mYzCXx4n0MFuzvUpBRNT0iIdNpdsCW/ivhjfBJlbE=
-github.com/ironpark/qngg v0.8.0 h1:gw4c93wdyRJbdYz1z4He0NUMi5T14j66QmyO4QQ4VAc=
-github.com/ironpark/qngg v0.8.0/go.mod h1:Knu2+e0JdEVj7/rNAlPcptM5SJFw+KGqoy8TtTOX/4c=
+github.com/ironpark/qngg v0.9.0 h1:XRz0/x/eHbJ+OC3pmUcKEC03/UgOQGNOfnDyDn8QHuA=
+github.com/ironpark/qngg v0.9.0/go.mod h1:Knu2+e0JdEVj7/rNAlPcptM5SJFw+KGqoy8TtTOX/4c=
 github.com/ironpark/wasmtime-pure-go v0.51.4 h1:A2al/4Ng2DYsS8JZl7mjNvc8NW+kYWa7R0995VlIvT0=
 github.com/ironpark/wasmtime-pure-go v0.51.4/go.mod h1:gsSF7d4WPiVSrbMcTiPTo0uyT1JJ1mkWM5bwZ5PWa+A=
 github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 h1:BQSFePA1RWJOlocH6Fxy8MmwDt+yVQYULKfN0RoTN8A=
@@ -145,8 +145,8 @@ google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fw
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/warnings.v0 v0.1.2 h1:wFXVbFY8DY5/xOe1ECiWdKCzZlxgshcYVNkBHstARME=
 gopkg.in/warnings.v0 v0.1.2/go.mod h1:jksf8JmL6Qr/oQM2OXTHunEvvTAsrWBLb6OOjuVWRNI=
-gosuda.org/ivnp v0.14.1 h1:eoiF/Az3ZKWKisj5uK5b3atxbNMF9bKMJDN1bI9aHMQ=
-gosuda.org/ivnp v0.14.1/go.mod h1:GOmLmnbId++bBZYZ2hZPZZHqN42YPj6JidEup9kH6UA=
+gosuda.org/ivnp v0.15.0 h1:LYFxa+FGEV7tr3/rZWrlO0pnd/YUvPpxgOKL5Kh2wQY=
+gosuda.org/ivnp v0.15.0/go.mod h1:GOmLmnbId++bBZYZ2hZPZZHqN42YPj6JidEup9kH6UA=
 modernc.org/libc v1.83.1 h1:E1M+ON6QZgxbiZ9M5vjMgwnX5oEtsqKHcqXsSPkjzKs=
 modernc.org/libc v1.83.1/go.mod h1:KotfnXaTOLruHBR7QI7fWTth4qT5W8eE3adLdEk+Y1Q=
 modernc.org/mathutil v1.7.1 h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2vAGGP4jZMCxOU=
