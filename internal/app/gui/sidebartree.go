@@ -935,9 +935,10 @@ func hashMark(size float64) ggui.Widget {
 // treeBranch is a folder's row hanging from its project's on a dotted
 // line: down the row, or to its middle for the last, and across to it.
 type treeBranch struct {
-	child ggui.Widget
-	last  bool
-	size  ggui.Size
+	child     ggui.Widget
+	last      bool
+	size      ggui.Size
+	lineColor color.Color
 }
 
 // The line runs treeTrunk in from the row's start, and the row starts
@@ -952,21 +953,26 @@ func (t *treeBranch) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	inner := c
 	inner.MaxW = max(c.MaxW-treeIndent, 0)
 	inner.MinW = max(c.MinW-treeIndent, 0)
+	t.lineColor = skin.Surface3.Resolve(env)
 	t.size = t.child.Layout(inner, env)
 	return c.Constrain(ggui.Sz(t.size.W+treeIndent, t.size.H))
 }
 
 func (t *treeBranch) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	col := t.lineColor
+	if col == nil {
+		col = skin.Surface3
+	}
 	x, mid := r.Origin.X+treeTrunk, r.Origin.Y+r.Size.H/2
 	end := r.Origin.Y + r.Size.H
 	if t.last {
 		end = mid
 	}
 	for y := r.Origin.Y; y < end; y += 2 * treeDash {
-		dst.FillRect(ggui.Rct(ggui.Pt(x, y), ggui.Sz(1, min(treeDash, end-y))), skin.Surface3)
+		dst.FillRect(ggui.Rct(ggui.Pt(x, y), ggui.Sz(1, min(treeDash, end-y))), col)
 	}
 	for dx := 0.0; dx < 10; dx += 2 * treeDash {
-		dst.FillRect(ggui.Rct(ggui.Pt(x+dx, mid), ggui.Sz(min(treeDash, 10-dx), 1)), skin.Surface3)
+		dst.FillRect(ggui.Rct(ggui.Pt(x+dx, mid), ggui.Sz(min(treeDash, 10-dx), 1)), col)
 	}
 	dst.Paint(t.child, ggui.Rct(ggui.Pt(r.Origin.X+treeIndent, r.Origin.Y), t.size))
 }
