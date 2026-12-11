@@ -136,3 +136,49 @@ func TestAnalyticsScannerDailyWeeklyMonthlyAndCaching(t *testing.T) {
 		t.Fatalf("unexpected monthly buckets: %q / %d", monthly.GetPeriod(), len(monthly.GetBuckets()))
 	}
 }
+
+func TestAnalyticsScannerCompactsPerFileEventsAndPrunesDeleted(t *testing.T) {
+	tmp := t.TempDir()
+	now := time.Date(2026, 12, 11, 15, 5, 0, 0, time.UTC)
+
+	agyRoot := filepath.Join(tmp, "agy")
+	agyDir := filepath.Join(agyRoot, "brain", "conv-many", ".system_generated", "logs")
+	if err := os.MkdirAll(agyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agyLog := filepath.Join(agyDir, "transcript_full.jsonl")
+	var buf []byte
+	buf = append(buf, `{"type":"INIT","created_at":"`+now.Format(time.RFC3339)+`","model":"gemini-3-pro"}`+"\n"...)
+	for range 200 {
+		buf = append(buf, `{"type":"TOOL_RESULT","payload":"ignored large payload"}`+"\n"...)
+		buf = append(buf, `{"type":"PLANNER_RESPONSE","timestamp":"`+now.Format(time.RFC3339)+`","input_tokens":10,"cache_read_tokens":5,"output_tokens":2}`+"\n"...)
+	}
+	if err := os.WriteFile(agyLog, buf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	scanner := NewAnalyticsScanner()
+	roots := []AnalyticsRoot{{Agent: "agy", RootDir: agyRoot}}
+	got := scanner.Scan(now, "daily", roots, nil)
+	if got.GetTotalInput() != 2000 || got.GetTotalCachedInput() != 1000 || got.GetTotalOutput() != 400 {
+		t.Fatalf("totals = (%d, %d, %d), want (2000, 1000, 400)", got.GetTotalInput(), got.GetTotalCachedInput(), got.GetTotalOutput())
+	}
+	scanner.mu.Lock()
+	cachedCount := len(scanner.files[filepath.Clean(agyLog)].events)
+	scanner.mu.Unlock()
+	if cachedCount != 1 {
+		t.Fatalf("cached rolled-up events = %d, want 1", cachedCount)
+	}
+
+	// Deleting the log prunes its cached entry on next scan.
+	if err := os.Remove(agyLog); err != nil {
+		t.Fatal(err)
+	}
+	scanner.Scan(now, "daily", roots, nil)
+	scanner.mu.Lock()
+	remaining := len(scanner.files)
+	scanner.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("remaining cached files after delete = %d, want 0", remaining)
+	}
+}
