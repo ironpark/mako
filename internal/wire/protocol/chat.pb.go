@@ -952,7 +952,8 @@ func (x *RateLimit) GetResets() int64 {
 type ReadAccountUsage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Refresh       bool                   `protobuf:"varint,2,opt,name=refresh,proto3" json:"refresh,omitempty"` // bypass cache and re-query immediately
+	Refresh       bool                   `protobuf:"varint,2,opt,name=refresh,proto3" json:"refresh,omitempty"`                         // bypass cache and re-query immediately
+	CachedOnly    bool                   `protobuf:"varint,3,opt,name=cached_only,json=cachedOnly,proto3" json:"cached_only,omitempty"` // return local cache and active session limits without upstream queries
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -997,6 +998,13 @@ func (x *ReadAccountUsage) GetNodeId() string {
 func (x *ReadAccountUsage) GetRefresh() bool {
 	if x != nil {
 		return x.Refresh
+	}
+	return false
+}
+
+func (x *ReadAccountUsage) GetCachedOnly() bool {
+	if x != nil {
+		return x.CachedOnly
 	}
 	return false
 }
@@ -1630,10 +1638,12 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\tRateLimit\x12\x18\n" +
 	"\aminutes\x18\x01 \x01(\x03R\aminutes\x12\x12\n" +
 	"\x04used\x18\x02 \x01(\x01R\x04used\x12\x16\n" +
-	"\x06resets\x18\x03 \x01(\x03R\x06resets\"E\n" +
+	"\x06resets\x18\x03 \x01(\x03R\x06resets\"f\n" +
 	"\x10ReadAccountUsage\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x18\n" +
-	"\arefresh\x18\x02 \x01(\bR\arefresh\"F\n" +
+	"\arefresh\x18\x02 \x01(\bR\arefresh\x12\x1f\n" +
+	"\vcached_only\x18\x03 \x01(\bR\n" +
+	"cachedOnly\"F\n" +
 	"\fAccountUsage\x126\n" +
 	"\baccounts\x18\x01 \x03(\v2\x1a.mako.v2.AgentAccountUsageR\baccounts\"\xe6\x01\n" +
 	"\x11AgentAccountUsage\x12\x14\n" +

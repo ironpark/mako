@@ -610,6 +610,73 @@ func TestRecordSessionLimitsOverlayFallbackAndIsolation(t *testing.T) {
 	}
 }
 
+func TestCollectCachedUsesSessionLimitsAndCacheWithoutUpstream(t *testing.T) {
+	now := time.Unix(1796390000, 0)
+	var upstreamCalls atomic.Int32
+	c := NewCollector()
+	c.Now = func() time.Time { return now }
+	c.RunCommand = func(context.Context, string, []string, map[string]string) ([]byte, error) {
+		upstreamCalls.Add(1)
+		t.Fatal("CollectCached must not run subprocesses")
+		return nil, nil
+	}
+	c.ProbeCodexAuth = func(context.Context, []string, []string, map[string]string) appserver.EffectiveAuth {
+		upstreamCalls.Add(1)
+		t.Fatal("CollectCached must not probe codex auth")
+		return appserver.EffectiveAuth{}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		t.Fatal("CollectCached must not call upstream HTTP endpoints")
+	}))
+	defer srv.Close()
+	c.ClaudeEndpoint = srv.URL
+	c.CodexEndpoint = srv.URL
+
+	defaultEnv := map[string]string{"HOME": t.TempDir()}
+	customEnv := map[string]string{"HOME": defaultEnv["HOME"], "ANTHROPIC_BASE_URL": "https://proxy.example.com"}
+	specs := []AgentSpec{
+		{Name: "claude", Env: defaultEnv},
+		{Name: "codex", Env: defaultEnv},
+		{Name: "agy", Env: defaultEnv},
+	}
+
+	// Empty cache and no live session observations returns empty accounts without upstream calls.
+	empty := c.CollectCached(specs)
+	if len(empty.GetAccounts()) != 0 {
+		t.Fatalf("expected 0 cached accounts initially, got %d", len(empty.GetAccounts()))
+	}
+
+	// Recording live session limits synthesizes an available snapshot immediately.
+	c.RecordSessionLimits(AccountOf("claude", defaultEnv), []*protocol.RateLimit{
+		{Minutes: 300, Used: 38, Resets: now.Add(2 * time.Hour).Unix()},
+	})
+	got := c.CollectCached(specs)
+	if len(got.GetAccounts()) != 1 {
+		t.Fatalf("expected 1 synthesized account, got %d", len(got.GetAccounts()))
+	}
+	acc := got.GetAccounts()[0]
+	if acc.GetAgent() != "claude" || acc.GetStatus() != "available" || len(acc.GetLimits()) != 1 || acc.GetLimits()[0].GetUsed() != 38 {
+		t.Fatalf("unexpected synthesized account: %+v", acc)
+	}
+	if !strings.Contains(acc.GetDetail(), "From active session") {
+		t.Fatalf("expected active-session detail, got %q", acc.GetDetail())
+	}
+
+	// Custom endpoints must not synthesize from session limits.
+	c.RecordSessionLimits(AccountOf("claude", customEnv), []*protocol.RateLimit{
+		{Minutes: 300, Used: 50},
+	})
+	customRes := c.CollectCached([]AgentSpec{{Name: "claude", Env: customEnv}})
+	if len(customRes.GetAccounts()) != 0 {
+		t.Fatalf("expected no synthesized account for custom endpoint, got %+v", customRes.GetAccounts())
+	}
+
+	if upstreamCalls.Load() != 0 {
+		t.Fatalf("expected 0 upstream calls, got %d", upstreamCalls.Load())
+	}
+}
+
 func FuzzDiskCacheLoad(f *testing.F) {
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"version":1,"entries":{"abc":{"usage":{"agent":"claude","status":"available"}}}}`))

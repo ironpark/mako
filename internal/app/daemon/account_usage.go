@@ -223,6 +223,9 @@ func (d *Daemon) sessionUsageReporter(acct usage.Account) func(*protocol.Usage) 
 func (d *Daemon) handleReadAccountUsage(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serve(d, ctx, stream, env, protocol.TypeAccountUsage, func(r *protocol.ReadAccountUsage) (*protocol.AccountUsage, error) {
 		specs := buildAccountUsageSpecs(d.agents(), d.isolateHome())
+		if r.GetCachedOnly() && !r.GetRefresh() {
+			return d.usageCollector().CollectCached(specs), nil
+		}
 		return d.usageCollector().Collect(ctx, specs, r.GetRefresh()), nil
 	})
 }

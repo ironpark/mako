@@ -164,6 +164,7 @@ message RateLimit {
 message ReadAccountUsage {
   string node_id = 1;
   bool refresh = 2; // bypass cache and re-query immediately
+  bool cached_only = 3; // return local cache and active session limits without upstream queries
 }
 
 // AccountUsage answers ReadAccountUsage with per-agent quota snapshots.

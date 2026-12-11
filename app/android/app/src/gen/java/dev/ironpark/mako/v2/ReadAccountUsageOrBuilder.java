@@ -31,4 +31,14 @@ public interface ReadAccountUsageOrBuilder extends
    * @return The refresh.
    */
   boolean getRefresh();
+
+  /**
+   * <pre>
+   * return local cache and active session limits without upstream queries
+   * </pre>
+   *
+   * <code>bool cached_only = 3 [json_name = "cachedOnly"];</code>
+   * @return The cachedOnly.
+   */
+  boolean getCachedOnly();
 }

@@ -237,8 +237,12 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	connected := ggui.Map(m.sessions.Conn, func(c connState) bool { return c.OK })
 	autoRefresh := ggui.Map(m.Prefs, func(p prefs) bool { return p.AccountUsageAutoRefresh })
 	ggui.Effect(func() ggui.Cleanup {
-		if connected.Get() && autoRefresh.Get() {
-			m.loadAccountUsage(false)
+		if connected.Get() {
+			if autoRefresh.Get() {
+				m.loadAccountUsage(false)
+			} else {
+				m.loadAccountUsageCached()
+			}
 		}
 		return nil
 	})

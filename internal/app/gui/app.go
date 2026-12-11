@@ -251,6 +251,8 @@ func (m *model) handlePowerEvent(ev ggui.PowerEvent) {
 		m.attachVisible()
 		if ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
 			m.loadAccountUsage(false)
+		} else if ggui.Peek(m.AccountUsage.Data) == nil {
+			m.loadAccountUsageCached()
 		}
 	}
 }

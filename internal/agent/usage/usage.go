@@ -158,16 +158,74 @@ func (c *Collector) Collect(ctx context.Context, specs []AgentSpec, refresh bool
 	return out
 }
 
+// CollectCached returns locally cached quota snapshots and active session
+// rate-limit observations without making any upstream API or CLI calls.
+func (c *Collector) CollectCached(specs []AgentSpec) *protocol.AccountUsage {
+	out := &protocol.AccountUsage{Accounts: make([]*protocol.AgentAccountUsage, 0, len(specs))}
+	for _, spec := range specs {
+		if r := c.collectCachedOne(spec); r != nil {
+			out.Accounts = append(out.Accounts, r)
+		}
+	}
+	return out
+}
+
+func withAPIKeyDetail(res *protocol.AgentAccountUsage, acct Account) *protocol.AgentAccountUsage {
+	if res != nil && acct.APIKey != "" {
+		res.Detail = joinDetail(res.GetDetail(), mayBillAPIKeyNote(acct.APIKey))
+	}
+	return res
+}
+
 func (c *Collector) collectOne(ctx context.Context, spec AgentSpec, refresh bool) *protocol.AgentAccountUsage {
 	if !isSupportedUsageAgent(spec.Name) {
 		return nil
 	}
 	acct := c.AccountOfSpec(spec)
-	res := c.collectAccount(ctx, spec, acct, refresh)
-	if res != nil && acct.APIKey != "" {
-		res.Detail = joinDetail(res.GetDetail(), mayBillAPIKeyNote(acct.APIKey))
+	return withAPIKeyDetail(c.collectAccount(ctx, spec, acct, refresh), acct)
+}
+
+func (c *Collector) collectCachedOne(spec AgentSpec) *protocol.AgentAccountUsage {
+	if !isSupportedUsageAgent(spec.Name) {
+		return nil
 	}
-	return res
+	acct := c.AccountOfSpec(spec)
+	keyHash := sha256Hex(c.cacheKeyForSpec(spec, acct))
+	acctHash := acct.Hash
+	now := c.now()
+	maxStale := c.maxStaleAge()
+
+	c.mu.Lock()
+	c.ensureLoadedLocked()
+	entry, ok := c.cache[keyHash]
+	obs, hasObs := c.sessionLimitObsLocked(acctHash, entry.providerAccountID)
+	custom := usesCustomEndpoint(spec.Name, spec.Env)
+	obsUsable := hasObs && !custom && (obs.observedAt.IsZero() || now.Sub(obs.observedAt) <= maxStale)
+
+	var res *protocol.AgentAccountUsage
+	switch {
+	case ok && entry.usage != nil && entry.usage.GetStatus() == "available":
+		res = proto.CloneOf(entry.usage)
+		if obsUsable {
+			overlaySessionLimits(res, obs)
+		}
+	case ok && entry.lastGood != nil && (entry.lastGoodAt.IsZero() || now.Sub(entry.lastGoodAt) <= maxStale):
+		res = proto.CloneOf(entry.lastGood)
+		if obsUsable {
+			overlaySessionLimits(res, obs)
+		}
+		res.Status = "available"
+	case obsUsable:
+		res = synthesizeFromSessionLimits(spec.Name, obs, "From active session")
+		if ok && entry.usage != nil && entry.usage.GetPlan() != "" && res != nil && res.GetPlan() == "" {
+			res.Plan = entry.usage.GetPlan()
+		}
+	case ok && entry.usage != nil:
+		res = proto.CloneOf(entry.usage)
+	}
+	c.mu.Unlock()
+
+	return withAPIKeyDetail(res, acct)
 }
 
 func joinDetail(a, b string) string {

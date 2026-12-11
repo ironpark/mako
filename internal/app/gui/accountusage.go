@@ -134,6 +134,7 @@ type accountUsageState struct {
 	Loading         *ggui.StateValue[bool]
 	Err             *ggui.StateValue[string]
 	inFlight        bool
+	dataCachedOnly  bool
 	refreshInterval time.Duration
 	// Sessions is how far the Analytics tab's refresh of every session's
 	// usage has come.
@@ -212,12 +213,20 @@ func (m *model) openAccountUsage() {
 }
 
 func (m *model) loadAccountUsage(refresh bool) {
+	m.loadAccountUsageMode(refresh, false)
+}
+
+func (m *model) loadAccountUsageCached() {
+	m.loadAccountUsageMode(false, true)
+}
+
+func (m *model) loadAccountUsageMode(refresh, cachedOnly bool) {
 	st := m.AccountUsage
 	// With no window to answer in, nothing is asked, and nothing waits.
 	if st == nil || st.inFlight || m.post == nil {
 		return
 	}
-	if !refresh && ggui.Peek(st.Data) != nil {
+	if !refresh && !cachedOnly && !st.dataCachedOnly && ggui.Peek(st.Data) != nil {
 		// Re-use fresh snapshot if fetched recently.
 		data := ggui.Peek(st.Data)
 		var newest int64
@@ -231,20 +240,27 @@ func (m *model) loadAccountUsage(refresh bool) {
 		}
 	}
 	st.inFlight = true
-	st.Loading.Set(true)
+	if !cachedOnly {
+		st.Loading.Set(true)
+	}
 	if refresh {
 		st.Err.Set("")
 	}
 	fetch(m, 25*time.Second, func(ctx context.Context, c *client.Client) (*protocol.AccountUsage, error) {
-		return c.ReadAccountUsage(ctx, &protocol.ReadAccountUsage{Refresh: refresh})
+		return c.ReadAccountUsage(ctx, &protocol.ReadAccountUsage{Refresh: refresh, CachedOnly: cachedOnly})
 	}, func(res *protocol.AccountUsage, err error) {
 		st.inFlight = false
 		st.Loading.Set(false)
 		if err != nil {
-			st.Err.Set(nodeErr(err))
+			if !cachedOnly {
+				st.Err.Set(nodeErr(err))
+			}
 			return
 		}
 		st.Err.Set("")
+		if !cachedOnly || ggui.Peek(st.Data) == nil {
+			st.dataCachedOnly = cachedOnly
+		}
 		st.Data.Set(res)
 	})
 }
@@ -322,7 +338,12 @@ func accountUsageDialog(m *model) ggui.Widget {
 	tab := ggui.State("quotas")
 	autoRefresh := prefField(m, func(p *prefs) *bool { return &p.AccountUsageAutoRefresh })
 	ggui.Effect(func() ggui.Cleanup {
-		if !st.Open.Get() || !autoRefresh.Get() {
+		if !st.Open.Get() {
+			return nil
+		}
+		if !autoRefresh.Get() {
+			m.sessions.usagesRev()
+			m.loadAccountUsageCached()
 			return nil
 		}
 		m.loadAccountUsage(false)
@@ -408,7 +429,7 @@ func accountUsageDialog(m *model) ggui.Widget {
 				).Gap(8).Align(widget.AlignCenter)).Pad(20, 0))
 			} else if errText == "" {
 				emptyMsg := T("No account quota data available yet.")
-				if data == nil {
+				if data == nil || !autoRefresh.Get() {
 					emptyMsg = T("Click Refresh or turn on Auto-refresh to check account quotas.")
 				}
 				rows = append(rows, muted(widget.Text(emptyMsg).Size(13)))

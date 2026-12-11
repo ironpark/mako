@@ -107,6 +107,44 @@ public  final class ReadAccountUsage extends
     refresh_ = false;
   }
 
+  public static final int CACHED_ONLY_FIELD_NUMBER = 3;
+  private boolean cachedOnly_;
+  /**
+   * <pre>
+   * return local cache and active session limits without upstream queries
+   * </pre>
+   *
+   * <code>bool cached_only = 3 [json_name = "cachedOnly"];</code>
+   * @return The cachedOnly.
+   */
+  @java.lang.Override
+  public boolean getCachedOnly() {
+    return cachedOnly_;
+  }
+  /**
+   * <pre>
+   * return local cache and active session limits without upstream queries
+   * </pre>
+   *
+   * <code>bool cached_only = 3 [json_name = "cachedOnly"];</code>
+   * @param value The cachedOnly to set.
+   */
+  private void setCachedOnly(boolean value) {
+    
+    cachedOnly_ = value;
+  }
+  /**
+   * <pre>
+   * return local cache and active session limits without upstream queries
+   * </pre>
+   *
+   * <code>bool cached_only = 3 [json_name = "cachedOnly"];</code>
+   */
+  private void clearCachedOnly() {
+
+    cachedOnly_ = false;
+  }
+
   public static dev.ironpark.mako.v2.ReadAccountUsage parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -298,6 +336,46 @@ public  final class ReadAccountUsage extends
       return this;
     }
 
+    /**
+     * <pre>
+     * return local cache and active session limits without upstream queries
+     * </pre>
+     *
+     * <code>bool cached_only = 3 [json_name = "cachedOnly"];</code>
+     * @return The cachedOnly.
+     */
+    @java.lang.Override
+    public boolean getCachedOnly() {
+      return instance.getCachedOnly();
+    }
+    /**
+     * <pre>
+     * return local cache and active session limits without upstream queries
+     * </pre>
+     *
+     * <code>bool cached_only = 3 [json_name = "cachedOnly"];</code>
+     * @param value The cachedOnly to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCachedOnly(boolean value) {
+      copyOnWrite();
+      instance.setCachedOnly(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * return local cache and active session limits without upstream queries
+     * </pre>
+     *
+     * <code>bool cached_only = 3 [json_name = "cachedOnly"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCachedOnly() {
+      copyOnWrite();
+      instance.clearCachedOnly();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ReadAccountUsage)
   }
   @java.lang.Override
@@ -316,10 +394,11 @@ public  final class ReadAccountUsage extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "nodeId_",
             "refresh_",
+            "cachedOnly_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0208\u0002\u0007" +
-              "";
+              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0007" +
+              "\u0003\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

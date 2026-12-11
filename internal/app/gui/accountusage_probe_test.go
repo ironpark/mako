@@ -159,39 +159,54 @@ func TestAccountUsageAutoRefreshToggle(t *testing.T) {
 		return len(fd.accountReads)
 	}
 
-	// Opening the dialog and waking from sleep while auto-refresh is off must not fetch quotas.
+	// Opening the dialog while auto-refresh is off only reads locally cached
+	// / active-session quotas (CachedOnly=true, Refresh=false) and waking from
+	// sleep must not trigger upstream fetches.
 	m.openAccountUsage()
-	p.Frame()
+	if !p.WaitFor(func() bool {
+		_, ok := semNode(p, "42%")
+		return ok && readCount() >= 1
+	}, 3*time.Second) {
+		t.Fatalf("cached ReadAccountUsage did not populate quota (reads=%d):\n%s", readCount(), p.Semantics().String())
+	}
+	fd.mu.Lock()
+	for i, req := range fd.accountReads {
+		if !req.GetCachedOnly() || req.GetRefresh() {
+			t.Fatalf("initial read[%d] = (refresh=%v, cachedOnly=%v), want (false, true)", i, req.GetRefresh(), req.GetCachedOnly())
+		}
+	}
+	cachedReads := len(fd.accountReads)
+	fd.mu.Unlock()
 	m.handlePowerEvent(ggui.PowerEvent{Kind: ggui.PowerResume})
 	time.Sleep(100 * time.Millisecond)
 	p.Frame()
-	if got := readCount(); got != 0 {
-		t.Fatalf("ReadAccountUsage calls with auto-refresh disabled = %d, want 0", got)
+	if got := readCount(); got != cachedReads {
+		t.Fatalf("ReadAccountUsage calls after PowerResume with auto-refresh disabled = %d, want %d", got, cachedReads)
 	}
 
-	// Manual Refresh still fetches even when auto-refresh is disabled.
+	// Manual Refresh still fetches upstream even when auto-refresh is disabled.
 	btn, ok := p.FindRole(ggui.RoleButton, "Refresh")
 	if !ok {
 		t.Fatalf("no Refresh button:\n%s", p.Semantics().String())
 	}
 	p.Click(btn.Rect.Center())
 	if !p.WaitFor(func() bool {
-		_, ok := semNode(p, "42%")
-		return ok && readCount() == 1
+		return readCount() == cachedReads+1
 	}, 3*time.Second) {
-		t.Fatalf("manual Refresh did not populate quota (reads=%d):\n%s", readCount(), p.Semantics().String())
+		t.Fatalf("manual Refresh did not send ReadAccountUsage (reads=%d):\n%s", readCount(), p.Semantics().String())
 	}
 	fd.mu.Lock()
-	if !fd.accountReads[0].GetRefresh() {
-		t.Fatalf("manual Refresh sent Refresh=false, want true")
+	last := fd.accountReads[len(fd.accountReads)-1]
+	if !last.GetRefresh() || last.GetCachedOnly() {
+		t.Fatalf("manual Refresh sent (refresh=%v, cachedOnly=%v), want (true, false)", last.GetRefresh(), last.GetCachedOnly())
 	}
 	fd.mu.Unlock()
 
 	// Still no periodic polling while auto-refresh remains off.
 	time.Sleep(100 * time.Millisecond)
 	p.Frame()
-	if got := readCount(); got != 1 {
-		t.Fatalf("unexpected background ReadAccountUsage while disabled: got %d, want 1", got)
+	if got := readCount(); got != cachedReads+1 {
+		t.Fatalf("unexpected background ReadAccountUsage while disabled: got %d, want %d", got, cachedReads+1)
 	}
 
 	// Enabling Auto-refresh in the dialog starts periodic Refresh=true polling.
@@ -203,7 +218,7 @@ func TestAccountUsageAutoRefreshToggle(t *testing.T) {
 	if !ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
 		t.Fatal("clicking Auto-refresh switch did not enable AccountUsageAutoRefresh")
 	}
-	if !p.WaitFor(func() bool { return readCount() >= 3 }, 3*time.Second) {
+	if !p.WaitFor(func() bool { return readCount() >= cachedReads+3 }, 3*time.Second) {
 		t.Fatalf("enabling Auto-refresh did not resume periodic polling (reads=%d)", readCount())
 	}
 
