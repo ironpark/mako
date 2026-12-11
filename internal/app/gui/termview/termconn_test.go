@@ -1,6 +1,7 @@
 package termview
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -159,7 +160,22 @@ func TestOutputRepaintsTheRowsItChanged(t *testing.T) {
 	paint()
 	_, before = last()
 
+	// Row 1, and row 9 the cursor comes to from row 8: two runs, apart,
+	// each painted with a row each way, not all of the screen between.
 	link.output(t, "\x1b[1;1Ha\x1b[9;1Hb")
+	waitFor(t, func() bool { _, n := last(); return n >= before+2 })
+	mu.Lock()
+	got := slices.Clone(asked[before:])
+	mu.Unlock()
+	wantRuns := []ggui.Rect{ggui.Rct(ggui.Pt(300, 40), ggui.Sz(800, 2*20)), ggui.Rct(ggui.Pt(300, 40+6*20), ggui.Sz(800, 4*20))}
+	if !slices.Equal(got, wantRuns) {
+		t.Fatalf("rows apart changed and %v were asked; want their runs, %v", got, wantRuns)
+	}
+	paint()
+	_, before = last()
+
+	// Most of the rows: all of the terminal.
+	link.output(t, "\x1b[1;1Ha\x1b[3;1Hb\x1b[5;1Hc\x1b[7;1Hd\x1b[10;1He")
 	waitFor(t, func() bool { _, n := last(); return n > before })
 	if r, _ := last(); r != at {
 		t.Fatalf("rows across the screen changed and %v was asked; want all of the terminal", r)

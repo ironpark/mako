@@ -48,7 +48,11 @@ type Conn struct {
 	cells     []gostty.RenderCell
 	clusters  []string
 	dirtyRows []uint16
-	hasFrame  bool // cells and clusters hold a complete screen
+	// changed marks the rows output changed, and runs holds them as runs,
+	// kept from output to output; see changedRowsLocked.
+	changed  []bool
+	runs     []rowRun
+	hasFrame bool // cells and clusters hold a complete screen
 	// held is set while the program draws its next screen inside a render
 	// hold, synchronized output's, from heldSince; frame keeps showing last,
 	// the screen it last copied, until the hold ends or renderHoldLimit
@@ -556,11 +560,12 @@ func (t *Conn) placesNow() []viewPlace {
 	return slices.Clone(t.places)
 }
 
-// paintOutput asks for what output changed to be painted again: the rows
-// it wrote and those the cursor left and came to, when they are few and
-// the views' places for them are known, so that an agent's spinner turning
-// at the foot of a terminal that fills the window does not have the window
-// painted whole; else all of the terminal, as requestPaint does.
+// paintOutput asks for what output changed to be painted again: the runs
+// of rows it wrote and those the cursor left and came to, when they are
+// few and the views' places for them are known, so that an agent's spinner
+// turning at the foot of a terminal that fills the window, and the line it
+// writes at the top, do not have the window painted whole; else all of the
+// terminal, as requestPaint does.
 func (t *Conn) paintOutput() {
 	repaint, places := t.repaint.Load(), t.placesNow()
 	if !reachable(places, repaint) || t.pending.Load() && t.whole.Load() ||
@@ -569,28 +574,34 @@ func (t *Conn) paintOutput() {
 		return
 	}
 	t.mu.Lock()
-	y0, y1, ok := t.changedRowsLocked()
+	runs, ok := t.changedRowsLocked()
+	runs = slices.Clone(runs)
 	t.mu.Unlock()
 	if !ok {
 		t.requestPaint()
 		return
 	}
-	bands := make([]ggui.Rect, len(places))
-	for i, at := range places {
-		// A row more each way, for what a glyph draws past its cell.
-		top := at.rows.top + float64(y0-1)*at.rows.height
-		bands[i] = ggui.Rct(ggui.Pt(at.rect.Origin.X, top), ggui.Sz(at.rect.Size.W, float64(y1-y0+3)*at.rows.height)).Intersect(at.rect)
-		if bands[i].Empty() {
-			t.requestPaint()
-			return
+	bands := make([]ggui.Rect, 0, len(places)*len(runs))
+	for _, at := range places {
+		for _, run := range runs {
+			// A row more each way, for what a glyph draws past its cell.
+			top := at.rows.top + float64(run.first-1)*at.rows.height
+			band := ggui.Rct(ggui.Pt(at.rect.Origin.X, top), ggui.Sz(at.rect.Size.W, float64(run.last-run.first+3)*at.rows.height)).Intersect(at.rect)
+			if band.Empty() {
+				t.requestPaint()
+				return
+			}
+			bands = append(bands, band)
 		}
 	}
 	was := t.pending.Swap(true)
 	for i, at := range places {
-		if at.win != nil {
-			at.win.RepaintRect(bands[i])
-		} else {
-			(*repaint)(bands[i])
+		for _, band := range bands[i*len(runs) : (i+1)*len(runs)] {
+			if at.win != nil {
+				at.win.RepaintRect(band)
+			} else {
+				(*repaint)(band)
+			}
 		}
 	}
 	if !was {
@@ -598,23 +609,31 @@ func (t *Conn) paintOutput() {
 	}
 }
 
-// changedRowsLocked is the rows of the screen, the first and the last,
-// that differ from the copy last painted, and false when that cannot be
-// told by rows or they are half the screen: nothing painted yet, a screen
-// half drawn, images, a scroll, the colours changed.
-func (t *Conn) changedRowsLocked() (first, last int, ok bool) {
+// changedRowsLocked is the runs of rows of the screen that differ from the
+// copy last painted, and false when that cannot be told by rows or they
+// are half the screen: nothing painted yet, a screen half drawn, images, a
+// scroll, the colours changed. The runs are t's, until the next call.
+func (t *Conn) changedRowsLocked() (runs []rowRun, ok bool) {
 	if t.closed || t.held || !t.hasFrame || t.exited || t.err != nil || len(t.placements) > 0 {
-		return 0, 0, false
+		return nil, false
 	}
 	if t.state.Update(t.vt.Terminal()) != nil {
-		return 0, 0, false
+		return nil, false
 	}
 	cols, rows := int(t.state.Cols()), int(t.state.Rows())
 	if cols != t.last.cols || rows != t.last.rows || t.state.Colors() != t.last.colors {
-		return 0, 0, false
+		return nil, false
 	}
-	first, last = rows, -1
-	note := func(y int) { first, last = min(first, y), max(last, y) }
+	if cap(t.changed) < rows {
+		t.changed = make([]bool, rows)
+	}
+	changed := t.changed[:rows]
+	clear(changed)
+	note := func(y int) {
+		if y >= 0 && y < rows {
+			changed[y] = true
+		}
+	}
 	switch t.state.Dirty() {
 	case gostty.RenderDirtyClean:
 	case gostty.RenderDirtyPartial:
@@ -624,22 +643,71 @@ func (t *Conn) changedRowsLocked() (first, last int, ok bool) {
 		dst := t.dirtyRows[:rows]
 		n, err := t.state.DirtyRows(dst)
 		if err != nil {
-			return 0, 0, false
+			return nil, false
 		}
 		for _, y := range dst[:n] {
 			note(int(y))
 		}
 	default:
-		return 0, 0, false
+		return nil, false
 	}
 	if c := t.state.Cursor(); c != t.last.cursor {
 		note(int(c.Y))
 		note(int(t.last.cursor.Y))
 	}
-	if last < first || (last-first+1)*2 >= rows {
-		return 0, 0, false
+	t.runs = rowRuns(t.runs[:0], changed)
+	if len(t.runs) == 0 || paintedRows(t.runs)*2 >= rows {
+		return nil, false
 	}
-	return first, last, true
+	return t.runs, true
+}
+
+// rowRun is rows first to last of a screen, both painted.
+type rowRun struct{ first, last int }
+
+// runGap is how many unchanged rows a run takes in rather than end: a
+// band is painted a row past its run each way, so runs this close would
+// paint what lies between them anyway, and as two.
+const runGap = 2
+
+// mostRuns is how many runs of rows output asks a window to paint; past
+// it the runs nearest each other are joined.
+const mostRuns = 4
+
+// rowRuns appends to runs the runs of the rows changed marks, joining those
+// within runGap of each other, and, while more than mostRuns are left,
+// the two with the fewest rows between them.
+func rowRuns(runs []rowRun, changed []bool) []rowRun {
+	for y, c := range changed {
+		if !c {
+			continue
+		}
+		if n := len(runs); n > 0 && y-runs[n-1].last-1 <= runGap {
+			runs[n-1].last = y
+		} else {
+			runs = append(runs, rowRun{y, y})
+		}
+	}
+	for len(runs) > mostRuns {
+		k := 0
+		for i := 1; i < len(runs)-1; i++ {
+			if runs[i+1].first-runs[i].last < runs[k+1].first-runs[k].last {
+				k = i
+			}
+		}
+		runs[k].last = runs[k+1].last
+		runs = slices.Delete(runs, k+1, k+2)
+	}
+	return runs
+}
+
+// paintedRows is how many rows runs paint.
+func paintedRows(runs []rowRun) int {
+	n := 0
+	for _, r := range runs {
+		n += r.last - r.first + 1
+	}
+	return n
 }
 
 const paintOverdue = 250 * time.Millisecond

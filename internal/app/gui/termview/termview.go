@@ -276,9 +276,10 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 	caret := g.cellRect(int(f.cursor.X), int(f.cursor.Y), 1)
 	if !f.exited {
-		// Painted as a widget of its own, so that its blink, which asks
-		// for a frame now and then, repaints the cursor alone.
-		clip.Paint(ggui.FromFuncs(nil, func(dst *ggui.Canvas, _ ggui.Rect) { t.paintCursor(dst, g, f, p) }), ggui.Rect{})
+		// Painted as a widget of its own, at the cursor's cell, so that its
+		// blink, which asks for a frame now and then, repaints the cursor
+		// alone, in its off phase as well, when it draws nothing.
+		clip.Paint(ggui.FromFuncs(nil, func(dst *ggui.Canvas, _ ggui.Rect) { t.paintCursor(dst, g, f, p) }), caret)
 	}
 	t.ime.PaintCustom(clip, r, func(dst *ggui.Canvas, _ ggui.Rect, st widget.TextInputState) ggui.Rect {
 		// A composition, or a syllable held for one; what was sent already
