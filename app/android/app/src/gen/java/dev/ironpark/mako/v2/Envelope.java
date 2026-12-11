@@ -213,6 +213,8 @@ public  final class Envelope extends
     WORKTREE_LEFTOVERS(230),
     RESOLVE_WORKTREE_LEFTOVER(231),
     RESOLVE_WORKTREE_LEFTOVER_RESULT(232),
+    READ_USAGE_ANALYTICS(233),
+    USAGE_ANALYTICS(234),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -415,6 +417,8 @@ public  final class Envelope extends
         case 230: return WORKTREE_LEFTOVERS;
         case 231: return RESOLVE_WORKTREE_LEFTOVER;
         case 232: return RESOLVE_WORKTREE_LEFTOVER_RESULT;
+        case 233: return READ_USAGE_ANALYTICS;
+        case 234: return USAGE_ANALYTICS;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -10673,6 +10677,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int READ_USAGE_ANALYTICS_FIELD_NUMBER = 233;
+  /**
+   * <pre>
+   * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+   * </pre>
+   *
+   * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+   */
+  @java.lang.Override
+  public boolean hasReadUsageAnalytics() {
+    return bodyCase_ == 233;
+  }
+  /**
+   * <pre>
+   * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+   * </pre>
+   *
+   * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ReadUsageAnalytics getReadUsageAnalytics() {
+    if (bodyCase_ == 233) {
+       return (dev.ironpark.mako.v2.ReadUsageAnalytics) body_;
+    }
+    return dev.ironpark.mako.v2.ReadUsageAnalytics.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+   * </pre>
+   *
+   * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+   */
+  private void setReadUsageAnalytics(dev.ironpark.mako.v2.ReadUsageAnalytics value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 233;
+  }
+  /**
+   * <pre>
+   * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+   * </pre>
+   *
+   * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+   */
+  private void mergeReadUsageAnalytics(dev.ironpark.mako.v2.ReadUsageAnalytics value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 233 &&
+        body_ != dev.ironpark.mako.v2.ReadUsageAnalytics.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ReadUsageAnalytics.newBuilder((dev.ironpark.mako.v2.ReadUsageAnalytics) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 233;
+  }
+  /**
+   * <pre>
+   * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+   * </pre>
+   *
+   * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+   */
+  private void clearReadUsageAnalytics() {
+    if (bodyCase_ == 233) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int USAGE_ANALYTICS_FIELD_NUMBER = 234;
+  /**
+   * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+   */
+  @java.lang.Override
+  public boolean hasUsageAnalytics() {
+    return bodyCase_ == 234;
+  }
+  /**
+   * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.UsageAnalytics getUsageAnalytics() {
+    if (bodyCase_ == 234) {
+       return (dev.ironpark.mako.v2.UsageAnalytics) body_;
+    }
+    return dev.ironpark.mako.v2.UsageAnalytics.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+   */
+  private void setUsageAnalytics(dev.ironpark.mako.v2.UsageAnalytics value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 234;
+  }
+  /**
+   * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+   */
+  private void mergeUsageAnalytics(dev.ironpark.mako.v2.UsageAnalytics value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 234 &&
+        body_ != dev.ironpark.mako.v2.UsageAnalytics.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.UsageAnalytics.newBuilder((dev.ironpark.mako.v2.UsageAnalytics) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 234;
+  }
+  /**
+   * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+   */
+  private void clearUsageAnalytics() {
+    if (bodyCase_ == 234) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -20808,6 +20932,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+     * </pre>
+     *
+     * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+     */
+    @java.lang.Override
+    public boolean hasReadUsageAnalytics() {
+      return instance.hasReadUsageAnalytics();
+    }
+    /**
+     * <pre>
+     * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+     * </pre>
+     *
+     * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ReadUsageAnalytics getReadUsageAnalytics() {
+      return instance.getReadUsageAnalytics();
+    }
+    /**
+     * <pre>
+     * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+     * </pre>
+     *
+     * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+     */
+    public Builder setReadUsageAnalytics(dev.ironpark.mako.v2.ReadUsageAnalytics value) {
+      copyOnWrite();
+      instance.setReadUsageAnalytics(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+     * </pre>
+     *
+     * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+     */
+    public Builder setReadUsageAnalytics(
+        dev.ironpark.mako.v2.ReadUsageAnalytics.Builder builderForValue) {
+      copyOnWrite();
+      instance.setReadUsageAnalytics(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+     * </pre>
+     *
+     * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+     */
+    public Builder mergeReadUsageAnalytics(dev.ironpark.mako.v2.ReadUsageAnalytics value) {
+      copyOnWrite();
+      instance.mergeReadUsageAnalytics(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+     * </pre>
+     *
+     * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+     */
+    public Builder clearReadUsageAnalytics() {
+      copyOnWrite();
+      instance.clearReadUsageAnalytics();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+     */
+    @java.lang.Override
+    public boolean hasUsageAnalytics() {
+      return instance.hasUsageAnalytics();
+    }
+    /**
+     * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.UsageAnalytics getUsageAnalytics() {
+      return instance.getUsageAnalytics();
+    }
+    /**
+     * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+     */
+    public Builder setUsageAnalytics(dev.ironpark.mako.v2.UsageAnalytics value) {
+      copyOnWrite();
+      instance.setUsageAnalytics(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+     */
+    public Builder setUsageAnalytics(
+        dev.ironpark.mako.v2.UsageAnalytics.Builder builderForValue) {
+      copyOnWrite();
+      instance.setUsageAnalytics(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+     */
+    public Builder mergeUsageAnalytics(dev.ironpark.mako.v2.UsageAnalytics value) {
+      copyOnWrite();
+      instance.mergeUsageAnalytics(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+     */
+    public Builder clearUsageAnalytics() {
+      copyOnWrite();
+      instance.clearUsageAnalytics();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -21015,9 +21259,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.WorktreeLeftovers.class,
             dev.ironpark.mako.v2.ResolveWorktreeLeftover.class,
             dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult.class,
+            dev.ironpark.mako.v2.ReadUsageAnalytics.class,
+            dev.ironpark.mako.v2.UsageAnalytics.class,
           };
           java.lang.String info =
-              "\u0000\u00bd\u0001\u0000\u0001\u00e8\u00bd\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00bf\u0001\u0000\u0001\u00ea\u00bf\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -21042,7 +21288,8 @@ public  final class Envelope extends
               "\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7" +
               "<\u0000\u00d8<\u0000\u00d9<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000" +
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
-              "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000";
+              "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

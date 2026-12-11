@@ -129,13 +129,19 @@ func aggregateProjectUsage(sessions []*protocol.SessionInfo, usageBySession map[
 }
 
 type accountUsageState struct {
-	Open            *ggui.StateValue[bool]
-	Data            *ggui.StateValue[*protocol.AccountUsage]
-	Loading         *ggui.StateValue[bool]
-	Err             *ggui.StateValue[string]
-	inFlight        bool
-	dataCachedOnly  bool
-	refreshInterval time.Duration
+	Open              *ggui.StateValue[bool]
+	Data              *ggui.StateValue[*protocol.AccountUsage]
+	Loading           *ggui.StateValue[bool]
+	Err               *ggui.StateValue[string]
+	inFlight          bool
+	dataCachedOnly    bool
+	refreshInterval   time.Duration
+	Analytics         *ggui.StateValue[*protocol.UsageAnalytics]
+	AnalyticsPeriod   *ggui.StateValue[string]
+	AnalyticsMetric   *ggui.StateValue[string]
+	AnalyticsLoading  *ggui.StateValue[bool]
+	AnalyticsErr      *ggui.StateValue[string]
+	analyticsInFlight bool
 	// Sessions is how far the Analytics tab's refresh of every session's
 	// usage has come.
 	Sessions *ggui.StateValue[usageRefresh]
@@ -160,7 +166,14 @@ func newAccountUsageState() *accountUsageState {
 		Loading:         ggui.State(false),
 		Err:             ggui.State(""),
 		refreshInterval: accountUsageRefreshInterval,
-		Sessions:        ggui.State(usageRefresh{}),
+		Analytics: ggui.State((*protocol.UsageAnalytics)(nil)).WithEqual(func(a, b *protocol.UsageAnalytics) bool {
+			return proto.Equal(a, b)
+		}),
+		AnalyticsPeriod:  ggui.State("daily"),
+		AnalyticsMetric:  ggui.State("cost"),
+		AnalyticsLoading: ggui.State(false),
+		AnalyticsErr:     ggui.State(""),
+		Sessions:         ggui.State(usageRefresh{}),
 	}
 }
 
@@ -341,6 +354,9 @@ func accountUsageDialog(m *model) ggui.Widget {
 		if !st.Open.Get() {
 			return nil
 		}
+		if tab.Get() == "analytics" {
+			m.loadUsageAnalytics(st.AnalyticsPeriod.Get())
+		}
 		if !autoRefresh.Get() {
 			m.sessions.usagesRev()
 			m.loadAccountUsageCached()
@@ -443,22 +459,23 @@ func accountUsageDialog(m *model) ggui.Widget {
 	})
 	// Many accounts or projects scroll, in a window of any height.
 	content := widget.Box(skin.Scroll(body).Shrink()).MaxHeight(accountUsageMaxHeight)
-	return keyedDialog(st.Open, content).Title(T("Account usage & quotas")).Width(600)
+	return keyedDialog(st.Open, content).Title(T("Account usage & quotas")).Width(660)
 }
 
 // accountUsageMaxHeight is the most of the window the Account usage
 // dialog's body takes before it scrolls.
-const accountUsageMaxHeight = 560.0
+const accountUsageMaxHeight = 600.0
 
-// accountAnalyticsView is the Analytics tab: the sessions' usage by
-// repository, as usages has it, which Refresh and each chat's reads keep.
-// It follows UsagesRev as well as each usage it reads, so a session whose
-// usage a refresh or a chat reads for the first time shows once it is in.
+// accountAnalyticsView is the Analytics tab: time-bucketed provider/model usage
+// graphs with estimated API cost plus loaded-session repository breakdown.
 func accountAnalyticsView(m *model) ggui.Widget {
+	return analyticsUsageBody(m)
+}
+
+func projectSessionUsageSection(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		sessions := m.sessions.list()
 		m.sessions.usagesRev()
-		refresh := m.AccountUsage.Sessions.Get()
 		usageBySession := map[string]*protocol.Usage{}
 		for _, s := range sessions {
 			if us := m.sessions.usageOf(s.GetId()); us != nil {
@@ -478,19 +495,13 @@ func accountAnalyticsView(m *model) ggui.Widget {
 			nodes[p.NodeID] = true
 		}
 
-		summary := Tf("Loaded sessions total: %s in · %s out · $%.2f", tokens(totalIn), tokens(totalOut), totalCost)
-		if refresh.running() {
-			summary = Tf("Loading usage: %d of %d sessions…", refresh.Done, refresh.Total)
-		}
+		summary := Tf("Loaded sessions by project: %s in · %s out · $%.2f", tokens(totalIn), tokens(totalOut), totalCost)
 		rows := []ggui.Widget{
-			widget.Row(
-				widget.Expanded(muted(widget.Text(summary).Size(12.5))),
-				ui.Button(T("Refresh"), m.refreshSessionUsages).Ghost().Pad(4, 8).Radius(6).Disabled(refresh.running()),
-			).Gap(8).Align(widget.AlignCenter),
+			muted(widget.Text(summary).Size(12)),
 		}
 		if len(projects) == 0 {
-			rows = append(rows, muted(widget.Text(T("No session token usage loaded yet. Click Refresh or open a session's Chat to populate usage metrics.")).Size(12.5)))
-			return widget.Column(rows...).Gap(10).Stretch()
+			rows = append(rows, muted(widget.Text(T("No active session token usage loaded yet.")).Size(12)))
+			return widget.Column(rows...).Gap(6).Stretch()
 		}
 		allNodes := m.sessions.nodes()
 		for _, p := range projects[:min(len(projects), 10)] {

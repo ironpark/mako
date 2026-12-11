@@ -311,6 +311,10 @@ message Envelope {
     WorktreeLeftovers worktree_leftovers = 230;
     ResolveWorktreeLeftover resolve_worktree_leftover = 231;
     ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232;
+
+    // Time-bucketed usage analytics (daily/weekly/monthly) by provider & model.
+    ReadUsageAnalytics read_usage_analytics = 233;
+    UsageAnalytics usage_analytics = 234;
   }
 }
 

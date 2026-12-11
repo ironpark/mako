@@ -247,3 +247,46 @@ message SideQuestionAnswer {
   // record_id identifies the OMP-native topic the answer belongs to.
   string record_id = 4;
 }
+
+// ReadUsageAnalytics asks a node for time-bucketed (daily/weekly/monthly)
+// token usage and estimated API-equivalent cost by provider and model.
+message ReadUsageAnalytics {
+  string node_id = 1;
+  string period = 2; // "daily", "weekly", "monthly"
+}
+
+// UsageAnalytics answers ReadUsageAnalytics.
+message UsageAnalytics {
+  string period = 1;
+  repeated UsageTimeBucket buckets = 2;
+  repeated UsageModelShare models = 3;
+  int64 total_input = 4;
+  int64 total_cached_input = 5;
+  int64 total_output = 6;
+  double total_api_cost_usd = 7;
+  int64 sessions_scanned = 8;
+}
+
+message UsageTimeBucket {
+  string key = 1;
+  string label = 2;
+  repeated UsageProviderTokens providers = 3;
+}
+
+message UsageProviderTokens {
+  string provider = 1;
+  int64 input = 2;
+  int64 cached_input = 3;
+  int64 output = 4;
+  double api_cost_usd = 5;
+}
+
+message UsageModelShare {
+  string provider = 1;
+  string model = 2;
+  int64 input = 3;
+  int64 cached_input = 4;
+  int64 output = 5;
+  double api_cost_usd = 6;
+  double share_pct = 7;
+}

@@ -229,6 +229,8 @@ type Envelope struct {
 	//	*Envelope_WorktreeLeftovers
 	//	*Envelope_ResolveWorktreeLeftover
 	//	*Envelope_ResolveWorktreeLeftoverResult
+	//	*Envelope_ReadUsageAnalytics
+	//	*Envelope_UsageAnalytics
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1968,6 +1970,24 @@ func (x *Envelope) GetResolveWorktreeLeftoverResult() *ResolveWorktreeLeftoverRe
 	return nil
 }
 
+func (x *Envelope) GetReadUsageAnalytics() *ReadUsageAnalytics {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ReadUsageAnalytics); ok {
+			return x.ReadUsageAnalytics
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetUsageAnalytics() *UsageAnalytics {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_UsageAnalytics); ok {
+			return x.UsageAnalytics
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2760,6 +2780,15 @@ type Envelope_ResolveWorktreeLeftoverResult struct {
 	ResolveWorktreeLeftoverResult *ResolveWorktreeLeftoverResult `protobuf:"bytes,232,opt,name=resolve_worktree_leftover_result,json=resolveWorktreeLeftoverResult,proto3,oneof"`
 }
 
+type Envelope_ReadUsageAnalytics struct {
+	// Time-bucketed usage analytics (daily/weekly/monthly) by provider & model.
+	ReadUsageAnalytics *ReadUsageAnalytics `protobuf:"bytes,233,opt,name=read_usage_analytics,json=readUsageAnalytics,proto3,oneof"`
+}
+
+type Envelope_UsageAnalytics struct {
+	UsageAnalytics *UsageAnalytics `protobuf:"bytes,234,opt,name=usage_analytics,json=usageAnalytics,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -3134,6 +3163,10 @@ func (*Envelope_ResolveWorktreeLeftover) isEnvelope_Body() {}
 
 func (*Envelope_ResolveWorktreeLeftoverResult) isEnvelope_Body() {}
 
+func (*Envelope_ReadUsageAnalytics) isEnvelope_Body() {}
+
+func (*Envelope_UsageAnalytics) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3203,7 +3236,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xca\\\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xe1]\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3420,7 +3453,9 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x17list_worktree_leftovers\x18\xe5\x01 \x01(\v2\x1e.mako.v2.ListWorktreeLeftoversH\x00R\x15listWorktreeLeftovers\x12L\n" +
 	"\x12worktree_leftovers\x18\xe6\x01 \x01(\v2\x1a.mako.v2.WorktreeLeftoversH\x00R\x11worktreeLeftovers\x12_\n" +
 	"\x19resolve_worktree_leftover\x18\xe7\x01 \x01(\v2 .mako.v2.ResolveWorktreeLeftoverH\x00R\x17resolveWorktreeLeftover\x12r\n" +
-	" resolve_worktree_leftover_result\x18\xe8\x01 \x01(\v2&.mako.v2.ResolveWorktreeLeftoverResultH\x00R\x1dresolveWorktreeLeftoverResultB\x06\n" +
+	" resolve_worktree_leftover_result\x18\xe8\x01 \x01(\v2&.mako.v2.ResolveWorktreeLeftoverResultH\x00R\x1dresolveWorktreeLeftoverResult\x12P\n" +
+	"\x14read_usage_analytics\x18\xe9\x01 \x01(\v2\x1b.mako.v2.ReadUsageAnalyticsH\x00R\x12readUsageAnalytics\x12C\n" +
+	"\x0fusage_analytics\x18\xea\x01 \x01(\v2\x17.mako.v2.UsageAnalyticsH\x00R\x0eusageAnalyticsB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3629,6 +3664,8 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*WorktreeLeftovers)(nil),             // 185: mako.v2.WorktreeLeftovers
 	(*ResolveWorktreeLeftover)(nil),       // 186: mako.v2.ResolveWorktreeLeftover
 	(*ResolveWorktreeLeftoverResult)(nil), // 187: mako.v2.ResolveWorktreeLeftoverResult
+	(*ReadUsageAnalytics)(nil),            // 188: mako.v2.ReadUsageAnalytics
+	(*UsageAnalytics)(nil),                // 189: mako.v2.UsageAnalytics
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3818,11 +3855,13 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	185, // 184: mako.v2.Envelope.worktree_leftovers:type_name -> mako.v2.WorktreeLeftovers
 	186, // 185: mako.v2.Envelope.resolve_worktree_leftover:type_name -> mako.v2.ResolveWorktreeLeftover
 	187, // 186: mako.v2.Envelope.resolve_worktree_leftover_result:type_name -> mako.v2.ResolveWorktreeLeftoverResult
-	187, // [187:187] is the sub-list for method output_type
-	187, // [187:187] is the sub-list for method input_type
-	187, // [187:187] is the sub-list for extension type_name
-	187, // [187:187] is the sub-list for extension extendee
-	0,   // [0:187] is the sub-list for field type_name
+	188, // 187: mako.v2.Envelope.read_usage_analytics:type_name -> mako.v2.ReadUsageAnalytics
+	189, // 188: mako.v2.Envelope.usage_analytics:type_name -> mako.v2.UsageAnalytics
+	189, // [189:189] is the sub-list for method output_type
+	189, // [189:189] is the sub-list for method input_type
+	189, // [189:189] is the sub-list for extension type_name
+	189, // [189:189] is the sub-list for extension extendee
+	0,   // [0:189] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4037,6 +4076,8 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_WorktreeLeftovers)(nil),
 		(*Envelope_ResolveWorktreeLeftover)(nil),
 		(*Envelope_ResolveWorktreeLeftoverResult)(nil),
+		(*Envelope_ReadUsageAnalytics)(nil),
+		(*Envelope_UsageAnalytics)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

@@ -2409,5 +2409,35 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult getResolveWorktreeLeftoverResult();
 
+  /**
+   * <pre>
+   * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+   * </pre>
+   *
+   * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+   * @return Whether the readUsageAnalytics field is set.
+   */
+  boolean hasReadUsageAnalytics();
+  /**
+   * <pre>
+   * Time-bucketed usage analytics (daily/weekly/monthly) by provider &amp; model.
+   * </pre>
+   *
+   * <code>.mako.v2.ReadUsageAnalytics read_usage_analytics = 233 [json_name = "readUsageAnalytics"];</code>
+   * @return The readUsageAnalytics.
+   */
+  dev.ironpark.mako.v2.ReadUsageAnalytics getReadUsageAnalytics();
+
+  /**
+   * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+   * @return Whether the usageAnalytics field is set.
+   */
+  boolean hasUsageAnalytics();
+  /**
+   * <code>.mako.v2.UsageAnalytics usage_analytics = 234 [json_name = "usageAnalytics"];</code>
+   * @return The usageAnalytics.
+   */
+  dev.ironpark.mako.v2.UsageAnalytics getUsageAnalytics();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

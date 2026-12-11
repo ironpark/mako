@@ -60,6 +60,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeBranchSessionFromTurn, TypeBranchSessionResult,
 		TypeListWorktreeLeftovers, TypeWorktreeLeftovers,
 		TypeResolveWorktreeLeftover, TypeResolveWorktreeLeftoverResult,
+		TypeReadUsageAnalytics, TypeUsageAnalytics,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {

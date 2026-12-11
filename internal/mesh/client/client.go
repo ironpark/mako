@@ -430,6 +430,11 @@ func (c *Client) ReadAccountUsage(ctx context.Context, req *protocol.ReadAccount
 	return request[*protocol.AccountUsage](ctx, c, protocol.TypeReadAccountUsage, req)
 }
 
+// ReadUsageAnalytics returns time-bucketed token usage and estimated API cost by provider/model.
+func (c *Client) ReadUsageAnalytics(ctx context.Context, req *protocol.ReadUsageAnalytics) (*protocol.UsageAnalytics, error) {
+	return request[*protocol.UsageAnalytics](ctx, c, protocol.TypeReadUsageAnalytics, req)
+}
+
 // RewindSession non-destructively forks an agent's conversation just before a
 // chosen user turn and starts a new session resumed at that fork point.
 func (c *Client) RewindSession(ctx context.Context, req *protocol.RewindSession) (*protocol.SessionInfo, error) {

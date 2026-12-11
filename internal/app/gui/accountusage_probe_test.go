@@ -239,3 +239,85 @@ func TestAccountUsageAutoRefreshToggle(t *testing.T) {
 		t.Fatalf("periodic polling continued after disabling Auto-refresh: stoppedAt=%d, now=%d", stoppedAt, got)
 	}
 }
+
+func TestUsageAnalyticsTabRendersChartsAndBreakdown(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	fd := startFakeRaceDaemon(t)
+	fd.usageAnalytics = &protocol.UsageAnalytics{
+		Period:           "daily",
+		TotalInput:       1_200_000,
+		TotalCachedInput: 800_000,
+		TotalOutput:      250_000,
+		TotalApiCostUsd:  7.59,
+		SessionsScanned:  4,
+		Buckets: []*protocol.UsageTimeBucket{
+			{
+				Key:   "2026-12-10",
+				Label: "12/10",
+				Providers: []*protocol.UsageProviderTokens{
+					{Provider: "claude", Input: 500_000, CachedInput: 300_000, Output: 100_000, ApiCostUsd: 3.09},
+				},
+			},
+			{
+				Key:   "2026-12-11",
+				Label: "12/11",
+				Providers: []*protocol.UsageProviderTokens{
+					{Provider: "claude", Input: 400_000, CachedInput: 300_000, Output: 100_000, ApiCostUsd: 2.79},
+					{Provider: "codex", Input: 300_000, CachedInput: 200_000, Output: 50_000, ApiCostUsd: 1.71},
+				},
+			},
+		},
+		Models: []*protocol.UsageModelShare{
+			{Provider: "claude", Model: "claude-sonnet-4-6", Input: 900_000, CachedInput: 600_000, Output: 200_000, ApiCostUsd: 5.88, SharePct: 75.6},
+			{Provider: "codex", Model: "gpt-5.3-codex", Input: 300_000, CachedInput: 200_000, Output: 50_000, ApiCostUsd: 1.71, SharePct: 24.4},
+		},
+	}
+
+	m := newModel(&config.Config{NodeID: "local"}, "")
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.link.setDaemon(fd.sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return accountUsageDialog(m) }, ggui.Sz(720, 640))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	m.openAccountUsage()
+	p.Frame()
+
+	tabBtn, ok := p.FindRole(ggui.RoleButton, "Project & session usage")
+	if !ok {
+		t.Fatalf("no analytics tab button:\n%s", p.Semantics().String())
+	}
+	p.Click(tabBtn.Rect.Center())
+
+	if !p.WaitFor(func() bool {
+		_, hasModel := semNode(p, "claude-sonnet-4-6")
+		_, hasCost := semNode(p, "$7.59")
+		return hasModel && hasCost
+	}, 3*time.Second) {
+		t.Fatalf("analytics tab did not render model & cost:\n%s", p.Semantics().String())
+	}
+
+	// Switch period to Weekly and verify ReadUsageAnalytics is requested with period="weekly".
+	weeklyBtn, ok := p.FindRole(ggui.RoleButton, "Weekly")
+	if !ok {
+		t.Fatalf("no Weekly button:\n%s", p.Semantics().String())
+	}
+	p.Click(weeklyBtn.Rect.Center())
+	if !p.WaitFor(func() bool {
+		fd.mu.Lock()
+		defer fd.mu.Unlock()
+		for _, r := range fd.analyticsReads {
+			if r.GetPeriod() == "weekly" {
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second) {
+		t.Fatalf("clicking Weekly did not request period=weekly")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -218,6 +219,55 @@ func (d *Daemon) sessionUsageReporter(acct usage.Account) func(*protocol.Usage) 
 		}
 		d.usageCollector().RecordSessionLimits(acct, u.GetLimits())
 	}
+}
+
+func (d *Daemon) analyticsScanner() *usage.AnalyticsScanner {
+	d.usageMu.Lock()
+	defer d.usageMu.Unlock()
+	if d.analytics == nil {
+		d.analytics = usage.NewAnalyticsScanner()
+	}
+	return d.analytics
+}
+
+func (d *Daemon) handleReadUsageAnalytics(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serve(d, ctx, stream, env, protocol.TypeUsageAnalytics, func(r *protocol.ReadUsageAnalytics) (*protocol.UsageAnalytics, error) {
+		configured := d.agents()
+		isolate := d.isolateHome()
+		roots := make([]usage.AnalyticsRoot, 0, len(accountUsageAgents))
+		for _, name := range accountUsageAgents {
+			logs, ok := agentreg.As[agent.Logs](name)
+			if !ok {
+				continue
+			}
+			callEnv := agentspec.IsolatedHomeEnvForAgent(name, isolate, configured)
+			if root := logs.Place().Root(callEnv); root != "" {
+				roots = append(roots, usage.AnalyticsRoot{Agent: name, RootDir: root})
+			}
+		}
+		var live []usage.LiveSessionUsage
+		for _, info := range d.sessions.list() {
+			s, ok := d.sessions.get(info.GetId())
+			if !ok {
+				continue
+			}
+			u := s.Reported()
+			if u == nil {
+				continue
+			}
+			var ts time.Time
+			if st := info.GetStartedAt(); st != nil {
+				ts = st.AsTime()
+			}
+			live = append(live, usage.LiveSessionUsage{
+				Agent:     info.GetAgent(),
+				LogPath:   s.TranscriptPath(),
+				Timestamp: ts,
+				Usage:     u,
+			})
+		}
+		return d.analyticsScanner().Scan(time.Now(), r.GetPeriod(), roots, live), nil
+	})
 }
 
 func (d *Daemon) handleReadAccountUsage(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {

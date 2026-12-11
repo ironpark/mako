@@ -205,6 +205,8 @@ const (
 	TypeWorktreeLeftovers             Type = "worktree_leftovers"
 	TypeResolveWorktreeLeftover       Type = "resolve_worktree_leftover"
 	TypeResolveWorktreeLeftoverResult Type = "resolve_worktree_leftover_result"
+	TypeReadUsageAnalytics            Type = "read_usage_analytics"
+	TypeUsageAnalytics                Type = "usage_analytics"
 )
 
 // CaptureSession output formats.

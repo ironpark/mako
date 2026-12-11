@@ -25,15 +25,17 @@ import (
 type fakeRaceDaemon struct {
 	sock string
 
-	mu           sync.Mutex
-	usage        map[string]*protocol.Usage      // by session
-	accountUsage *protocol.AccountUsage          // global account quota reply
-	accountReads []*protocol.ReadAccountUsage    // recorded ReadAccountUsage calls
-	status       map[string]*protocol.GitChanges // by path
-	runs         []*protocol.GitRun
-	kills        []string
-	removing     int // remove_worktree runs under way
-	overlap      bool
+	mu             sync.Mutex
+	usage          map[string]*protocol.Usage      // by session
+	accountUsage   *protocol.AccountUsage          // global account quota reply
+	accountReads   []*protocol.ReadAccountUsage    // recorded ReadAccountUsage calls
+	usageAnalytics *protocol.UsageAnalytics        // analytics reply
+	analyticsReads []*protocol.ReadUsageAnalytics  // recorded ReadUsageAnalytics calls
+	status         map[string]*protocol.GitChanges // by path
+	runs           []*protocol.GitRun
+	kills          []string
+	removing       int // remove_worktree runs under way
+	overlap        bool
 }
 
 func startFakeRaceDaemon(t *testing.T) *fakeRaceDaemon {
@@ -121,6 +123,16 @@ func (fd *fakeRaceDaemon) serve(c net.Conn) {
 					au = &protocol.AccountUsage{}
 				}
 				reply(protocol.TypeAccountUsage, env.GetId(), au)
+			case protocol.TypeReadUsageAnalytics:
+				req := proto.CloneOf(env.GetReadUsageAnalytics())
+				fd.mu.Lock()
+				fd.analyticsReads = append(fd.analyticsReads, req)
+				ua := proto.CloneOf(fd.usageAnalytics)
+				fd.mu.Unlock()
+				if ua == nil {
+					ua = &protocol.UsageAnalytics{Period: req.GetPeriod()}
+				}
+				reply(protocol.TypeUsageAnalytics, env.GetId(), ua)
 			case protocol.TypeCloseSess:
 				fd.mu.Lock()
 				fd.kills = append(fd.kills, env.GetCloseSession().GetSessionId())
