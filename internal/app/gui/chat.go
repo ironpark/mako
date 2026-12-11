@@ -1513,7 +1513,7 @@ func (w *withCopy) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 func (w *withCopy) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(w.content, r)
 	at := ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-w.buttonSize.W-copyInset, r.Origin.Y+r.Size.H-w.buttonSize.H-copyInset), w.buttonSize)
-	if p, ok := dst.Pointer(); ok && r.Contains(p) {
+	if dst.PointerIn(r) {
 		dst.Paint(w.button, at)
 	}
 }

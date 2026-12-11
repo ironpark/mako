@@ -54,8 +54,7 @@ func (s *scrollContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	always, _ := s.env.Get(AlwaysShowScrollbars)
 	if overflow && !always {
-		p, ok := dst.Pointer()
-		s.ink.hover(ok && track.Contains(p) || s.ink.hovered && dst.PointerPressed())
+		s.ink.hover(dst.PointerIn(track) || s.ink.hovered && dst.PointerPressed())
 	}
 	dst.Paint(s.Widget, r)
 }

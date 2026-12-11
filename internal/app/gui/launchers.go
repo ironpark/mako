@@ -191,9 +191,8 @@ func (f *launchFan) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	anchor := ggui.Anchor{Rect: r}
 	state, _ := dst.Retained(anchor, fanSlot)
 	now := ggui.FrameTime()
-	p, ok := dst.Pointer()
 	// The gap between the + and the launchers counts as theirs.
-	held := ok && (r.Contains(p) || state.open && r.Union(at).Contains(p)) ||
+	held := dst.PointerIn(r) || state.open && dst.PointerIn(r.Union(at)) ||
 		dst.FocusVisibleWithin(r) || state.open && dst.FocusWithin(at) ||
 		slices.ContainsFunc(f.menus, func(m *ui.MenuWidget) bool { return m.Popup().IsOpen() })
 	switch {
