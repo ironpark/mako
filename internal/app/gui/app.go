@@ -159,6 +159,7 @@ func setup(m *model) {
 			m.fontLoader.resetCatalog(gen)
 			uiFont = m.fontLoader.resolve(cat, p.UIFont)
 			termFont = m.fontLoader.resolve(cat, p.TerminalFont)
+			m.fontLoader.retain(p.UIFont, p.TerminalFont)
 			ggui.SetDefaultFont(uiFont)
 			ggui.SetDefaultMonoFont(termFont)
 		}

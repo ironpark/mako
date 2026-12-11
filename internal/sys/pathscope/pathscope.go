@@ -17,7 +17,11 @@ func Within(dir, root string) bool {
 	if strings.Contains(root, `\`) && !strings.Contains(root, "/") {
 		sep = `\`
 	}
-	return strings.HasPrefix(dir, strings.TrimSuffix(root, sep)+sep)
+	trimmed := strings.TrimSuffix(root, sep)
+	if trimmed == "" {
+		return strings.HasPrefix(dir, sep)
+	}
+	return len(dir) > len(trimmed) && dir[len(trimmed)] == sep[0] && strings.HasPrefix(dir, trimmed)
 }
 
 // Covers reports whether a project's folder loc holds a session working

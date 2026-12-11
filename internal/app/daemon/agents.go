@@ -442,6 +442,7 @@ func (d *Daemon) followed() followedConfig {
 }
 
 func (d *Daemon) onConfigReloaded() {
+	d.syncPprof()
 	if d.ssh != nil {
 		d.ssh.sync(d.config().SSHHosts)
 	}

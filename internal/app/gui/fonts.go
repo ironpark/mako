@@ -74,15 +74,13 @@ func (c fontCatalog) lookup(name string) (fontFamily, bool) {
 
 // fontLoader caches loaded ggui.Font families on the UI thread.
 type fontLoader struct {
-	catGen      uint64
-	loaded      map[string]*ggui.Font
-	collections map[string][]*ggui.Font
+	catGen uint64
+	loaded map[string]*ggui.Font
 }
 
 func newFontLoader() *fontLoader {
 	return &fontLoader{
-		loaded:      map[string]*ggui.Font{},
-		collections: map[string][]*ggui.Font{},
+		loaded: map[string]*ggui.Font{},
 	}
 }
 
@@ -124,6 +122,25 @@ func (l *fontLoader) resolve(cat fontCatalog, name string) *ggui.Font {
 		l.loaded[key] = f
 	}
 	return f
+}
+
+// retain drops cached font families not named in names so switching fonts in
+// Settings releases previously loaded faces and glyph caches for GC.
+func (l *fontLoader) retain(names ...string) {
+	if len(l.loaded) == 0 {
+		return
+	}
+	keep := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if key := strings.ToLower(strings.TrimSpace(name)); key != "" {
+			keep[key] = struct{}{}
+		}
+	}
+	for k := range l.loaded {
+		if _, ok := keep[k]; !ok {
+			delete(l.loaded, k)
+		}
+	}
 }
 
 func looksLikeFontPath(name string) bool {
@@ -194,28 +211,10 @@ func (l *fontLoader) loadWeightGroup(specs []fontFaceSpec) *ggui.Font {
 }
 
 func (l *fontLoader) loadFace(spec fontFaceSpec) *ggui.Font {
-	ext := strings.ToLower(filepath.Ext(spec.Path))
-	if ext == ".ttc" || ext == ".otc" || spec.Index > 0 {
-		faces, ok := l.collections[spec.Path]
-		if !ok {
-			data, err := os.ReadFile(spec.Path)
-			if err != nil {
-				l.collections[spec.Path] = nil
-				return nil
-			}
-			faces, err = ggui.LoadFontCollection(data)
-			if err != nil {
-				l.collections[spec.Path] = nil
-				return nil
-			}
-			l.collections[spec.Path] = faces
-		}
-		if spec.Index >= 0 && spec.Index < len(faces) {
-			return faces[spec.Index]
-		}
-		return nil
-	}
-	f, err := ggui.LoadFontFile(spec.Path)
+	// LoadFontFileIndex opens only the requested face index from TTF/OTF/TTC/OTC
+	// files and parses its outlines lazily on first draw, avoiding eager parsing
+	// of unused sibling faces in large CJK/system font collections.
+	f, err := ggui.LoadFontFileIndex(spec.Path, max(spec.Index, 0))
 	if err != nil {
 		return nil
 	}

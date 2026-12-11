@@ -100,6 +100,36 @@ type Config struct {
 	// Restore configures automatic session and trusted program restoration
 	// across daemon restarts (OSC 7577 and opt-in foreground detection).
 	Restore Restore `json:"restore,omitzero"`
+	// PprofAddr serves makod's Go net/http/pprof endpoints on a loopback
+	// host:port (for example "127.0.0.1:6061"). Node-local; never synced over P2P.
+	PprofAddr string `json:"pprof_addr,omitempty"`
+}
+
+// ValidatePprofAddr checks that addr is empty or a loopback host:port suitable
+// for binding makod's development pprof server without exposing it on the network.
+func ValidatePprofAddr(addr string) (string, error) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "", nil
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("pprof address must be host:port (for example 127.0.0.1:6061): %w", err)
+	}
+	if port == "" {
+		return "", fmt.Errorf("pprof address %q must include a port", addr)
+	}
+	if _, err := strconv.Atoi(port); err != nil {
+		return "", fmt.Errorf("pprof address %q has invalid port %q", addr, port)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return net.JoinHostPort("localhost", port), nil
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.IsLoopback() {
+		return "", fmt.Errorf("pprof address %q must bind a loopback host (127.0.0.1, ::1, or localhost)", addr)
+	}
+	return net.JoinHostPort(ip.String(), port), nil
 }
 
 // Decision configures the default provider and model for decision calls.

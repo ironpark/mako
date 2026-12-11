@@ -38,6 +38,7 @@ var knownSections = []string{
 	"project_dirs",
 	"ssh_hosts",
 	"restore",
+	"pprof_addr",
 }
 
 var knownSectionRank = func() map[string]int {
@@ -455,6 +456,18 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 			return
 		}
 		doc.Config.Restore = r
+	case "pprof_addr":
+		var addr string
+		if err := json.Unmarshal(val, &addr); err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		norm, err := ValidatePprofAddr(addr)
+		if err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		doc.Config.PprofAddr = norm
 	}
 }
 
@@ -757,6 +770,10 @@ func (doc *Document) marshalSectionValue(sec string) (json.RawMessage, bool, err
 		return marshalWrappedField(struct {
 			V Restore `json:"restore,omitzero"`
 		}{c.Restore})
+	case "pprof_addr":
+		return marshalWrappedField(struct {
+			V string `json:"pprof_addr,omitempty"`
+		}{c.PprofAddr})
 	default:
 		return nil, false, fmt.Errorf("unknown config section %q", sec)
 	}

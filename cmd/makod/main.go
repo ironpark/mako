@@ -31,6 +31,7 @@ func main() {
 		verbose    = flag.Bool("v", false, "verbose logging")
 		version    = flag.Bool("version", false, "print version and exit")
 		printPaths = flag.Bool("print-paths", false, "print resolved HOME, SOCK, and LEGACY_SOCK paths and exit")
+		pprofAddr  = flag.String("pprof", os.Getenv("MAKOD_PPROF"), "serve Go's pprof profiles on this loopback address, as 127.0.0.1:6061 (development)")
 	)
 	flag.Parse()
 
@@ -94,6 +95,9 @@ func main() {
 	defer stop()
 
 	d := daemon.New(cfg, log)
+	if *pprofAddr != "" {
+		d.SetPprofOverride(*pprofAddr)
+	}
 	d.HoldLock(dirLock)
 	// makod is installed with its mako-core, beside it or apart on PATH.
 	d.SetCoreSearch(core.SearchInstalled)

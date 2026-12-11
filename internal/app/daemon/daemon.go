@@ -187,6 +187,7 @@ type Daemon struct {
 	// promotions is the token-keyed COW durable ledger (<makoDir>/promotions.json)
 	// tracking in-flight and orphaned worktree promotions (Invariants I4, I5, I6).
 	promotions *PromotionLedger
+	pprof      pprofServer
 	// secretRefs reads the secret references of the configuration's
 	// environments; see secret_refs.go.
 	secretRefs secretref.Resolver
@@ -570,6 +571,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.ssh.start(ctx, run, cfg.SSHHosts)
 	defer d.ssh.close()
+	d.syncPprof()
+	defer d.pprof.close()
 	socket := filepath.Join(run, "daemon.sock")
 	d.ln, err = transport.Listen(socket)
 	if err != nil {

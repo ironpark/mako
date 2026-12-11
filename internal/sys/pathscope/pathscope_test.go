@@ -20,3 +20,29 @@ func TestCovers(t *testing.T) {
 		}
 	}
 }
+
+func TestWithinZeroAlloc(t *testing.T) {
+	for _, c := range []struct {
+		dir, root string
+		want      bool
+	}{
+		{"/a/b", "/a", true},
+		{"/a/b", "/a/", true},
+		{"/a", "/", true},
+		{"/ab", "/a", false},
+		{`C:\a\b`, `C:\a`, true},
+		{`C:\a\b`, `C:\a\`, true},
+		{`C:\ab`, `C:\a`, false},
+	} {
+		if got := Within(c.dir, c.root); got != c.want {
+			t.Errorf("Within(%q, %q) = %v, want %v", c.dir, c.root, got, c.want)
+		}
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = Within("/Users/ironpark/Projects/mako/internal", "/Users/ironpark/Projects/mako")
+		_ = Within(`C:\Users\me\mako\src`, `C:\Users\me\mako`)
+	})
+	if allocs != 0 {
+		t.Fatalf("Within allocated %.1f times/call, want 0", allocs)
+	}
+}

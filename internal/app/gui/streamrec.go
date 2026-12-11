@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -206,6 +207,9 @@ func developerSettings(m *model) ggui.Widget {
 		}()
 	}).Outline()
 	return page(T("Developer"), T("Options for working on mako itself."),
+		section(T("Daemon profiling"),
+			daemonPprofCard(m),
+		),
 		section(T("Terminal streams"),
 			card(
 				row(T("Record terminal streams"), T("Keep every byte the terminals of this window receive, by agent and the system of the session's node, to train compression dictionaries on. Recording stops at 10 GB."),
@@ -213,5 +217,105 @@ func developerSettings(m *model) ggui.Widget {
 				row(T("Recordings"), dir, widget.Row(usage, open).Gap(12).Align(widget.AlignCenter)),
 			),
 		),
+	)
+}
+
+const defaultDaemonPprofAddr = "127.0.0.1:6061"
+
+func daemonPprofCard(m *model) ggui.Widget {
+	cur := strings.TrimSpace(m.cfg.PprofAddr)
+	enabled := ggui.State(cur != "")
+	addr := ggui.State(pick(cur != "", cur, defaultDaemonPprofAddr))
+	errMsg := ggui.State("")
+
+	saveAddr := func(next string) {
+		norm, err := config.ValidatePprofAddr(next)
+		if err != nil {
+			errMsg.Set(err.Error())
+			return
+		}
+		errMsg.Set("")
+		res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+			doc.Config.PprofAddr = norm
+			doc.MarkSection("pprof_addr")
+			return config.MergeReport{}, nil
+		})
+		if err != nil {
+			errMsg.Set(err.Error())
+			return
+		}
+		m.applyImmediateSave(res)
+		enabled.Set(norm != "")
+		if norm != "" {
+			addr.Set(norm)
+		}
+	}
+
+	sw := ggui.Bind(
+		enabled.Get,
+		func(on bool) {
+			if !on {
+				saveAddr("")
+				return
+			}
+			v := strings.TrimSpace(ggui.Peek(addr))
+			if v == "" {
+				v = defaultDaemonPprofAddr
+				addr.Set(v)
+			}
+			saveAddr(v)
+		},
+	)
+
+	addrField := ggui.Bind(
+		addr.Get,
+		func(v string) {
+			addr.Set(v)
+			errMsg.Set("")
+		},
+	)
+
+	applyBtn := ui.Button(T("Apply"), func() {
+		v := strings.TrimSpace(ggui.Peek(addr))
+		if v == "" {
+			saveAddr("")
+			return
+		}
+		saveAddr(v)
+	}).Outline()
+
+	type pprofStatus struct {
+		on   bool
+		addr string
+		err  string
+	}
+	status := ggui.Derived(func() pprofStatus {
+		return pprofStatus{on: enabled.Get(), addr: addr.Get(), err: errMsg.Get()}
+	})
+	statusRow := ggui.View(status, func(st pprofStatus) ggui.Widget {
+		if st.err != "" {
+			return widget.Text(st.err).Size(12).Color(skin.DotDown)
+		}
+		if !st.on {
+			return muted(widget.Text(T("Off. Applies immediately to the running makod without restarting.")).Size(12))
+		}
+		url := fmt.Sprintf("http://%s/debug/pprof/", strings.TrimSpace(st.addr))
+		return widget.Row(
+			muted(widget.Text(url).Size(12).Font(ggui.DefaultMonoFont()).Selectable()),
+			ui.Button(T("Open"), func() {
+				go func() { _ = callOpenURL(url) }()
+			}).Outline(),
+		).Gap(8).Align(widget.AlignCenter)
+	})
+
+	return card(
+		row(T("Enable makod pprof"), T("Serve Go net/http/pprof endpoints from makod on a loopback address to inspect daemon heap and CPU profiles."),
+			ui.Switch(sw, "").Name(T("Enable makod pprof"))),
+		row(T("Listen address"), T("Loopback host:port only (for example 127.0.0.1:6061)."),
+			widget.Row(
+				widget.Box(ui.TextField(addrField).Placeholder(defaultDaemonPprofAddr).Name(T("Listen address"))).Width(180),
+				applyBtn,
+			).Gap(8).Align(widget.AlignCenter)),
+		row(T("Endpoint"), "", statusRow),
 	)
 }

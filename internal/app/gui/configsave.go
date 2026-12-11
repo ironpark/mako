@@ -555,6 +555,9 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 	if ok("ssh_hosts") {
 		dst.SSHHosts = cp.SSHHosts
 	}
+	if ok("pprof_addr") {
+		dst.PprofAddr = cp.PprofAddr
+	}
 }
 
 func (m *model) syncNonFormSignalsFromCfg(cfg *config.Config) {

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -476,10 +477,33 @@ func projectAgentMessage(msg *protocol.AgentMessage, byID map[string]*protocol.P
 }
 
 func projectMessagePreview(text string) string {
-	text = strings.Join(strings.Fields(text), " ")
-	runes := []rune(text)
-	if len(runes) > 180 {
-		return string(runes[:180]) + "…"
+	const limit = 180
+	var b strings.Builder
+	b.Grow(min(len(text), limit+4))
+	n := 0
+	inSpace := false
+	for _, r := range text {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\v' || r == '\f' || (r >= 0x80 && unicode.IsSpace(r)) {
+			if n > 0 {
+				inSpace = true
+			}
+			continue
+		}
+		if inSpace {
+			if n == limit {
+				b.WriteString("…")
+				return b.String()
+			}
+			b.WriteByte(' ')
+			n++
+			inSpace = false
+		}
+		if n == limit {
+			b.WriteString("…")
+			return b.String()
+		}
+		b.WriteRune(r)
+		n++
 	}
-	return text
+	return b.String()
 }

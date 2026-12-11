@@ -121,16 +121,16 @@ func (a *appearing) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if at <= 0 {
 		return
 	}
-	body := dst
-	if !a.grows {
-		body = dst.Clip(r)
-	}
 	// It drops in from a little above as it shows.
 	place := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y-4*(1-at)), ggui.Sz(r.Size.W, max(r.Size.H, a.size.H)))
 	if a.grows {
 		place.Size = r.Size
 	}
-	body.Layer(ggui.LayerOptions{Fade: 1 - at}, func(l *ggui.Canvas) { l.Paint(a.child, place) })
+	clip := r
+	if a.grows {
+		clip = place.Cover(r)
+	}
+	dst.Clip(clip).Layer(ggui.LayerOptions{Fade: 1 - at}, func(l *ggui.Canvas) { l.Paint(a.child, place) })
 }
 
 // tabStrip is an underlined strip of tabs whose underline slides from the

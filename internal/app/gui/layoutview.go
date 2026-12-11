@@ -816,7 +816,7 @@ func (o *dragGhostOverlay) Paint(dst *ggui.Canvas, _ ggui.Rect) {
 	grabY := min(max(g.grab.Y, 0), o.size.H)
 	at := ggui.Rct(ggui.Pt(ptr.X-grabX, ptr.Y-grabY), o.size)
 	dst.Overlay(func(dst *ggui.Canvas) {
-		dst.Inert().Layer(ggui.LayerOptions{Fade: 0.3}, func(layer *ggui.Canvas) {
+		dst.Clip(at).Inert().Layer(ggui.LayerOptions{Fade: 0.3}, func(layer *ggui.Canvas) {
 			layer.Paint(g.widget, at)
 		})
 	})
