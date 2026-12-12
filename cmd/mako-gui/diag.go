@@ -109,6 +109,8 @@ func diagnoseDir(ctx context.Context, dir string, every, burstEvery time.Duratio
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { watchBursts(ctx, dir, burstEvery) })
+	var quiet gpuQuiet
+	wg.Go(func() { quiet.watch(ctx) })
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -138,6 +140,10 @@ func diagnoseDir(ctx context.Context, dir string, every, burstEvery time.Duratio
 				fmt.Fprintln(log, "# textures:", texturesLine(r.textures, r.screen))
 				if line := layersLine(inspect.ReadLayers(), 5); line != "" {
 					fmt.Fprintln(log, "# layers:", line)
+				}
+				commits, quietFor, longest, span := quiet.take(now)
+				if line := gpuLine(r.driver, commits, quietFor, longest, span); line != "" {
+					fmt.Fprintln(log, "# gpu:", line)
 				}
 				fmt.Fprintln(log, "# terminals:", terminalLine(r.terms))
 				if d.troubled() && now.Sub(lastIncident) >= incidentGap {
@@ -189,6 +195,7 @@ type diagReading struct {
 	textures                       inspect.TextureBytes
 	screen                         int64 // the bytes of the windows' screens
 	terms                          gui.TerminalMemory
+	driver                         ggfx.DriverMemory
 }
 
 func readDiag(s []metrics.Sample, at time.Time) diagReading {
@@ -210,6 +217,7 @@ func readDiag(s []metrics.Sample, at time.Time) diagReading {
 		textures: inspect.ReadTextureBytes(),
 		screen:   gpu.ScreenBytes,
 		terms:    gui.ReadTerminalMemory(),
+		driver:   gpu.Driver,
 	}
 }
 
