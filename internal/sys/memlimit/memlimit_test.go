@@ -1,4 +1,4 @@
-package main
+package memlimit
 
 import (
 	"context"
@@ -7,11 +7,13 @@ import (
 	"time"
 )
 
+const floor = 192 << 20
+
 func TestTheLimitKeepsClearOfTheLiveHeap(t *testing.T) {
-	if got := limitFor(60<<20, 0); got != memoryLimit {
-		t.Errorf("a small live heap: limit %d MB; want %d", got>>20, memoryLimit>>20)
+	if got := limitFor(floor, 60<<20, 0); got != floor {
+		t.Errorf("a small live heap: limit %d MB; want %d", got>>20, floor>>20)
 	}
-	if got := limitFor(150<<20, 0); got != 289<<20 {
+	if got := limitFor(floor, 150<<20, 0); got != 289<<20 {
 		t.Errorf("a live heap of 150 MB: limit %d MB; want 289", got>>20)
 	}
 }
@@ -27,7 +29,7 @@ func TestTheLimitKeepsClearOfWhatTheRuntimeCannotReturn(t *testing.T) {
 		t.Fatalf("held besides the heap: %d MB; want 386", other/mb)
 	}
 	held := int64(total - released)
-	if got := limitFor(590*mb, other); got <= held {
+	if got := limitFor(floor, 590*mb, other); got <= held {
 		t.Errorf("limit %d MB is under the %d MB the runtime holds", got/mb, held/mb)
 	}
 }
@@ -44,7 +46,7 @@ func TestFitLimitLoopExitsOnCancel(t *testing.T) {
 	fitDone := make(chan struct{})
 	go func() {
 		defer close(fitDone)
-		fitLimitLoop(ctx, 5*time.Millisecond, func() {
+		fitLoop(ctx, 5*time.Millisecond, func() {
 			if fitCalls.Add(1) >= 3 {
 				cancel()
 			}
@@ -54,7 +56,7 @@ func TestFitLimitLoopExitsOnCancel(t *testing.T) {
 	case <-fitDone:
 	case <-time.After(2 * time.Second):
 		cancel()
-		t.Fatal("fitLimitLoop did not stop on cancel")
+		t.Fatal("fitLoop did not stop on cancel")
 	}
 	if fitCalls.Load() < 3 {
 		t.Fatalf("fitCalls = %d, want >= 3", fitCalls.Load())

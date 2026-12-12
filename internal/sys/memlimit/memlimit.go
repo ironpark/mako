@@ -1,7 +1,12 @@
-package main
+// Package memlimit keeps the Go runtime's soft memory limit fitted to
+// the live heap: low while the heap is, so the collector keeps a process
+// small, and clear of it as it grows, so the collector does not run back
+// to back.
+package memlimit
 
 import (
 	"context"
+	"os"
 	"runtime/debug"
 	"runtime/metrics"
 	"time"
@@ -34,22 +39,29 @@ var limitSamples = []string{
 	"/memory/classes/heap/objects:bytes",
 }
 
-// fitLimit sets the soft limit to memoryLimit, or where the live heap
-// and what the runtime holds besides need more, above it.
-func fitLimit(ctx context.Context) {
+// Fit keeps the soft limit at floor, or where the live heap and what the
+// runtime holds besides need more, above it, until ctx is done. A
+// GOMEMLIMIT set in the environment is left as it asks.
+//
+// Nothing forces a collection or a scavenge on a timer: the runtime's
+// background scavenger returns what the heap freed as the limit nears.
+func Fit(ctx context.Context, floor int64) {
+	if os.Getenv("GOMEMLIMIT") != "" {
+		return
+	}
 	s := make([]metrics.Sample, len(limitSamples))
 	for i, name := range limitSamples {
 		s[i].Name = name
 	}
-	fitLimitLoop(ctx, limitEvery, func() {
+	fitLoop(ctx, limitEvery, func() {
 		metrics.Read(s)
 		live := int64(s[0].Value.Uint64())
-		debug.SetMemoryLimit(limitFor(live, besidesHeap(s[1].Value.Uint64(),
+		debug.SetMemoryLimit(limitFor(floor, live, besidesHeap(s[1].Value.Uint64(),
 			s[2].Value.Uint64(), s[3].Value.Uint64(), s[4].Value.Uint64())))
 	})
 }
 
-func fitLimitLoop(ctx context.Context, every time.Duration, step func()) {
+func fitLoop(ctx context.Context, every time.Duration, step func()) {
 	step()
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -75,7 +87,7 @@ func besidesHeap(total, released, free, objects uint64) int64 {
 
 // limitFor is the soft limit for a live heap of live bytes, with other
 // bytes the runtime holds besides: half again the live heap and 64 MB,
-// above what is held besides, and never under memoryLimit.
-func limitFor(live, other int64) int64 {
-	return max(memoryLimit, other+live+live/2+64<<20)
+// above what is held besides, and never under floor.
+func limitFor(floor, live, other int64) int64 {
+	return max(floor, other+live+live/2+64<<20)
 }

@@ -8,11 +8,11 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"os"
-	"runtime/debug"
 	"sync"
 
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/mako/internal/app/gui"
+	"github.com/ironpark/mako/internal/sys/memlimit"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -41,14 +41,10 @@ func main() {
 	// A window of busy terminals makes garbage fast, and the collector
 	// lets the heap grow to twice what is live between collections: some
 	// 200 MB for 95 live. A soft limit collects sooner as the heap nears
-	// it, kept clear of the live heap (see limit.go), unless GOMEMLIMIT
-	// asks for another. The runtime's background scavenger returns what the
-	// heap freed as the limit nears; nothing forces a collection or a
-	// scavenge on a timer, which stalled frames every 30 seconds.
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(memoryLimit)
-		wg.Go(func() { fitLimit(ctx) })
-	}
+	// it, kept clear of the live heap (see memlimit), unless GOMEMLIMIT
+	// asks for another. Nothing forces a collection or a scavenge on a
+	// timer, which stalled frames every 30 seconds.
+	wg.Go(func() { memlimit.Fit(ctx, memoryLimit) })
 	wg.Go(func() { diagnose(ctx) })
 	daemonAddr := flag.String("daemon", "", "the daemon's socket (default: the configuration directory's)")
 	renderDir := flag.String("render-dir", "", "render the window to PNGs in this directory, then exit (development)")

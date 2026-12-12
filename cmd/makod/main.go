@@ -17,9 +17,14 @@ import (
 	"github.com/ironpark/mako/internal/app/ahp"
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/sys/makoenv"
+	"github.com/ironpark/mako/internal/sys/memlimit"
 	"github.com/ironpark/mako/internal/sys/shellenv"
 	"github.com/ironpark/mako/internal/wire/config"
 )
+
+// memoryLimit is the least soft limit of the Go runtime's memory: the
+// heap, the stacks and the runtime's own.
+const memoryLimit = 192 << 20
 
 func main() {
 	if daemon.HookMain() {
@@ -93,6 +98,11 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The collector lets the heap grow to twice what is live between
+	// collections, and the overlay's routers keep a live heap of 150 MB
+	// and more: a soft limit fitted to it collects sooner, and the runtime
+	// gives back what the heap freed as the limit nears.
+	go memlimit.Fit(ctx, memoryLimit)
 
 	d := daemon.New(cfg, log)
 	if *pprofAddr != "" {
