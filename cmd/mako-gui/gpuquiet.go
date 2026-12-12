@@ -93,8 +93,10 @@ func (q *gpuQuiet) watch(ctx context.Context) {
 }
 
 // gpuLine tells what the GPU driver keeps for the window, and how much of
-// the stretch it submitted nothing long enough for the OS's pool to go.
-func gpuLine(d ggfx.DriverMemory, commits int64, quiet, longest, span time.Duration) string {
+// the stretch it submitted nothing long enough for the OS's pool to go:
+// the submissions it made, and the frames whose uploads waited for one
+// that draws rather than go alone.
+func gpuLine(d ggfx.DriverMemory, commits, deferred int64, quiet, longest, span time.Duration) string {
 	if !d.Reported {
 		return ""
 	}
@@ -102,9 +104,9 @@ func gpuLine(d ggfx.DriverMemory, commits int64, quiet, longest, span time.Durat
 	if span > 0 {
 		share = 100 * quiet.Seconds() / span.Seconds()
 	}
-	return fmt.Sprintf("device %.1f MB; images %.1f MB in %d, released %.1f MB; buffers pooled %.1f MB in %d, in flight %.1f MB in %d (%d submissions); upload %.1f MB, readback %.1f MB; %d committed, quiet %.0fs of %.0fs (%.0f%%), longest %.1fs",
+	return fmt.Sprintf("device %.1f MB; images %.1f MB in %d, released %.1f MB; buffers pooled %.1f MB in %d, in flight %.1f MB in %d (%d submissions); upload %.1f MB, readback %.1f MB; %d committed, %d uploads deferred, quiet %.0fs of %.0fs (%.0f%%), longest %.1fs",
 		mb(uint64(d.DeviceAllocatedBytes)), mb(uint64(d.ImageBytes)), d.Images, mb(uint64(d.ReleasedImageBytes)),
 		mb(uint64(d.PooledBufferBytes)), d.PooledBuffers, mb(uint64(d.InFlightBufferBytes)), d.InFlightBuffers, d.InFlightSubmissions,
 		mb(uint64(d.UploadArenaBytes)), mb(uint64(d.ReadbackBufferBytes)),
-		commits, quiet.Seconds(), span.Seconds(), share, longest.Seconds())
+		commits, deferred, quiet.Seconds(), span.Seconds(), share, longest.Seconds())
 }

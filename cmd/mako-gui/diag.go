@@ -142,7 +142,7 @@ func diagnoseDir(ctx context.Context, dir string, every, burstEvery time.Duratio
 					fmt.Fprintln(log, "# layers:", line)
 				}
 				commits, quietFor, longest, span := quiet.take(now)
-				if line := gpuLine(r.driver, commits, quietFor, longest, span); line != "" {
+				if line := gpuLine(r.driver, commits, r.deferred-last.deferred, quietFor, longest, span); line != "" {
 					fmt.Fprintln(log, "# gpu:", line)
 				}
 				fmt.Fprintln(log, "# terminals:", terminalLine(r.terms))
@@ -196,6 +196,7 @@ type diagReading struct {
 	screen                         int64 // the bytes of the windows' screens
 	terms                          gui.TerminalMemory
 	driver                         ggfx.DriverMemory
+	deferred                       int64 // frames that wrote pixels and drew nothing, their uploads kept for one that draws
 }
 
 func readDiag(s []metrics.Sample, at time.Time) diagReading {
@@ -218,6 +219,7 @@ func readDiag(s []metrics.Sample, at time.Time) diagReading {
 		screen:   gpu.ScreenBytes,
 		terms:    gui.ReadTerminalMemory(),
 		driver:   gpu.Driver,
+		deferred: gpu.DeferredUploadFlushes,
 	}
 }
 
