@@ -334,3 +334,26 @@ func TestEditorCaretBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 		})
 	}
 }
+
+// Where the compositor runs motion, the caret blinks there from where it
+// last moved, with the window drawing nothing.
+func TestEditorCaretBlinksInTheCompositor(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	ed := New(ggui.State("hello world\nsecond line"), defaultStyle)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return ed }, ggui.Sz(600, 400))
+	t.Cleanup(p.Close)
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+	p.Step(0)
+	p.Click(ggui.Pt(200, 100))
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("a caret blinking in the compositor asked Next=%v Wake=%v, want no frames", fr.Next, fr.Wake)
+	}
+	if len(layers) != 1 || layers[0].Tracks[0].Property != ggui.MotionOpacity || !layers[0].Tracks[0].Begin.Equal(ed.blinkFrom) {
+		t.Fatalf("layers %+v, want the caret's blink from %v", layers, ed.blinkFrom)
+	}
+}

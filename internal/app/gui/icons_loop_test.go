@@ -28,20 +28,20 @@ func TestAWorkingDotBreathesInTheCompositor(t *testing.T) {
 
 	p := ggui.NewWindowProbe(build, ggui.Sz(60, 40))
 	defer p.Close()
-	var loops []ggui.NativeLoop
-	p.SetLoopsHook(func(l []ggui.NativeLoop) bool { loops = slices.Clone(l); return true })
+	var loops []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { loops = slices.Clone(l); return true })
 
 	fr := p.Step(0)
 	if fr.Next || !fr.Wake.IsZero() {
 		t.Fatalf("a dot breathing in the compositor asked Next=%v Wake=%v, want no frames", fr.Next, fr.Wake)
 	}
-	if len(loops) != 1 || loops[0].Kind != ggui.NativeLoopPulse || loops[0].Period != glowPeriod {
+	if len(loops) != 1 || len(loops[0].Tracks) != 1 || loops[0].Tracks[0].Property != ggui.MotionOpacity || loops[0].Tracks[0].Duration != glowPeriod {
 		t.Fatalf("loops %+v, want one pulse of a breath", loops)
 	}
 	// Half a breath from its start the dot is at its brightest, as a pulse
-	// is when it starts.
-	if loops[0].Phase != glowPeriod/2 {
-		t.Errorf("phase %v at a breath's start, want %v", loops[0].Phase, glowPeriod/2)
+	// is when it starts: the pulse began half a breath ago.
+	if began := loops[0].Tracks[0].Begin; !began.Equal(now.Add(-glowPeriod / 2)) {
+		t.Errorf("pulse began %v at a breath's start, want %v", began, now.Add(-glowPeriod/2))
 	}
 	id := loops[0].ID
 

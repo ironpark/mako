@@ -101,12 +101,13 @@ type View struct {
 	link   *termLink
 	probed [2]int
 
-	focused    bool
-	winBlurred bool      // tracks OS window blur to restart cursor blink on focus return
-	wheelAcc   float64   // lines turned, not yet scrolled; see turnLines
-	wheelAt    time.Time // the last scroll
-	wheelDy    float64   // its turn, kept for the way it went
-	blink      time.Time // when the cursor last started a lit phase
+	focused     bool
+	winBlurred  bool      // tracks OS window blur to restart cursor blink on focus return
+	wheelAcc    float64   // lines turned, not yet scrolled; see turnLines
+	wheelAt     time.Time // the last scroll
+	wheelDy     float64   // its turn, kept for the way it went
+	blink       time.Time // when the cursor last started a lit phase
+	cursorLayer uint64    // the compositor's layer for the cursor's blink, once asked
 
 	// imeSession is the session with the platform IME, which edits ime;
 	// caretBounds is the caret it places its windows by, from the last
@@ -322,6 +323,10 @@ func (t *View) paintCursor(dst *ggui.Canvas, g grid, f frameSnapshot, p Style) {
 		width = 2
 	}
 	r := g.cellRect(col, int(c.Y), width)
+	// A block is lit over a glyph by drawing the glyph again in the
+	// background colour, but while the program reads a password.
+	glyph := idx >= 0 && idx < len(f.cells) && !c.PasswordInput && !skipGlyph(f.cells[idx])
+	fill, plain := cursorFill(c.Style, r, glyph)
 	if !t.focused {
 		strokeRect(dst, r, t.pal.Fg)
 		return
@@ -341,6 +346,9 @@ func (t *View) paintCursor(dst *ggui.Canvas, g grid, f frameSnapshot, p Style) {
 			t.blink = now
 		}
 		if now.Sub(t.blink) < cursorBlinkTimeout {
+			if plain && t.offloadCursor(dst, fill) {
+				return
+			}
 			phase := now.Sub(t.blink) / cursorRate
 			ggui.WakeAt(t.blink.Add((phase + 1) * cursorRate))
 			if phase%2 == 1 {
@@ -348,21 +356,45 @@ func (t *View) paintCursor(dst *ggui.Canvas, g grid, f frameSnapshot, p Style) {
 			}
 		}
 	}
-	switch c.Style {
-	case gostty.CursorStyleBar:
-		dst.FillRect(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(2, r.Size.H)}, t.pal.Fg)
-	case gostty.CursorStyleUnderline:
-		dst.FillRect(ggui.Rect{Origin: ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-2), Size: ggui.Sz(r.Size.W, 2)}, t.pal.Fg)
-	case gostty.CursorStyleBlockHollow:
+	if c.Style == gostty.CursorStyleBlockHollow {
 		strokeRect(dst, r, t.pal.Fg)
-	default:
-		dst.FillRect(r, t.pal.Fg)
-		// The glyph under a block cursor is redrawn in the background colour,
-		// except while the program reads a password.
-		if idx >= 0 && idx < len(f.cells) && !c.PasswordInput && !skipGlyph(f.cells[idx]) {
-			g.cellGlyph(dst, f.cells[idx], f.textAt(idx), r, t.pal.Surface0)
-		}
+		return
 	}
+	dst.FillRect(fill, t.pal.Fg)
+	if !plain {
+		g.cellGlyph(dst, f.cells[idx], f.textAt(idx), r, t.pal.Surface0)
+	}
+}
+
+// cursorFill is what a cursor of style fills at the cell r, and whether
+// filling it is all it draws: a hollow block is stroked, and a block over
+// a glyph draws the glyph again.
+func cursorFill(style gostty.CursorStyle, r ggui.Rect, glyph bool) (ggui.Rect, bool) {
+	switch style {
+	case gostty.CursorStyleBar:
+		return ggui.Rect{Origin: r.Origin, Size: ggui.Sz(2, r.Size.H)}, true
+	case gostty.CursorStyleUnderline:
+		return ggui.Rect{Origin: ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-2), Size: ggui.Sz(r.Size.W, 2)}, true
+	case gostty.CursorStyleBlockHollow:
+		return r, false
+	default:
+		return r, !glyph
+	}
+}
+
+// offloadCursor hands the cursor's blink, a plain fill, to the OS
+// compositor, which blinks it while the window draws nothing.
+func (t *View) offloadCursor(dst *ggui.Canvas, fill ggui.Rect) bool {
+	if !dst.SupportsOffload() {
+		return false
+	}
+	if t.cursorLayer == 0 {
+		t.cursorLayer = ggui.NextNativeLoopID()
+	}
+	return dst.Offload(fill, ggui.OffloadSpec{
+		ID:     t.cursorLayer,
+		Layers: []ggui.MotionLayer{ggui.BlinkLayer(t.cursorLayer, t.pal.Fg, t.blink, cursorRate, cursorBlinkTimeout)},
+	})
 }
 
 // paintBanner states why the screen has stopped changing.

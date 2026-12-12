@@ -57,14 +57,15 @@ type Editor struct {
 	scrollX, scrollY float64
 	// lastText and lastCaret are what the view was last scrolled to show,
 	// so it follows the caret only when an edit or a motion moved it.
-	lastText  string
-	lastCaret int
-	goalCol   int // the column Up and Down keep to, or -1
-	clicks    int
-	lastClick time.Time
-	lastPos   ggui.Point
-	dragFrom  int       // the selection's anchor while dragging, or -1
-	blinkFrom time.Time // the caret stays lit from here, after a key or a click
+	lastText   string
+	lastCaret  int
+	goalCol    int // the column Up and Down keep to, or -1
+	clicks     int
+	lastClick  time.Time
+	lastPos    ggui.Point
+	dragFrom   int       // the selection's anchor while dragging, or -1
+	blinkFrom  time.Time // the caret stays lit from here, after a key or a click
+	caretLayer uint64    // the compositor's layer for the caret's blink, once asked
 
 	rope      *rope.Rope
 	linesText string
@@ -672,6 +673,18 @@ func (e *Editor) paintCaret(dst *ggui.Canvas, caret ggui.Rect, blink bool) {
 	if !blink || now.Sub(e.blinkFrom) >= caretBlinkTimeout {
 		dst.FillRect(caret, e.pal.Fg)
 		return
+	}
+	if dst.SupportsOffload() {
+		if e.caretLayer == 0 {
+			e.caretLayer = ggui.NextNativeLoopID()
+		}
+		// The compositor blinks it while the window draws nothing.
+		if dst.Offload(caret, ggui.OffloadSpec{
+			ID:     e.caretLayer,
+			Layers: []ggui.MotionLayer{ggui.BlinkLayer(e.caretLayer, e.pal.Fg, e.blinkFrom, cursorRate, caretBlinkTimeout)},
+		}) {
+			return
+		}
 	}
 	phase := now.Sub(e.blinkFrom) / cursorRate
 	if phase%2 == 0 {

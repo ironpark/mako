@@ -2,6 +2,7 @@ package termview
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,5 +246,47 @@ func TestTerminalCursorBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 	last = frames[len(frames)-1]
 	if last.Next || !last.Wake.IsZero() {
 		t.Fatalf("terminal cursor did not re-settle 10 s after preedit update: last=%+v", last)
+	}
+}
+
+// Where the compositor runs motion, a cursor that only fills, as a block
+// over an empty cell does, blinks there with the window drawing nothing;
+// a block over a glyph draws the glyph again, so it blinks by frames.
+func TestTerminalCursorBlinksInTheCompositorWhereItOnlyFills(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	link := newFakeLink()
+	conn, err := New("blink-offload", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := NewView(conn, defaultStyle, false)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return view }, ggui.Sz(640, 320))
+	t.Cleanup(func() {
+		view.Release()
+		p.Close()
+		close(link.in)
+		conn.Close()
+	})
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+	p.Step(0)
+	p.Click(ggui.Pt(200, 150))
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("a cursor over an empty cell asked Next=%v Wake=%v, want no frames", fr.Next, fr.Wake)
+	}
+	if len(layers) != 1 || layers[0].Tracks[0].Property != ggui.MotionOpacity || !layers[0].Tracks[0].Begin.Equal(view.blink) {
+		t.Fatalf("layers %+v, want the cursor's blink from %v", layers, view.blink)
+	}
+
+	// Back over the b it printed, the block draws the b again.
+	link.output(t, "ab\x1b[D")
+	waitFor(t, func() bool { p.Step(16 * time.Millisecond); return strings.Contains(screenText(conn), "ab") })
+	fr = p.Step(16 * time.Millisecond)
+	if len(layers) != 0 || fr.Wake.IsZero() {
+		t.Fatalf("a block over a glyph left %d layers and asked Wake=%v, want it blinking by frames", len(layers), fr.Wake)
 	}
 }
