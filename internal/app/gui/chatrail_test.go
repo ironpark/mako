@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -122,5 +123,41 @@ func TestTheRailFollowsTheReaderAndGoesToAPrompt(t *testing.T) {
 	}
 	if rail.current != prompts[5].Key {
 		t.Fatalf("a click on prompt 5's tick went to %q", rail.current)
+	}
+}
+
+// A tick reads the pointer only within its reach: a move across the feed,
+// away from the rail, paints nothing, and one along the rail swells the
+// ticks it nears.
+func TestAMoveAwayFromTheRailPaintsNothing(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	var messages []*protocol.ChatMessage
+	for i := range 20 {
+		messages = append(messages,
+			&protocol.ChatMessage{Role: "user", Text: fmt.Sprintf("prompt %d", i), Id: fmt.Sprintf("u%d", i)},
+			&protocol.ChatMessage{Role: "assistant", Text: fmt.Sprintf("reply %d", i), Id: fmt.Sprintf("a%d", i)})
+	}
+	turns := ggui.State(chatTurns(messages, nil))
+	find := &chatFinder{turns: turns, scroll: &widget.ScrollController{}, marks: map[string]rowMark{}}
+	rail := newTurnRail(m, find, turns)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Stack(widget.Box(), rail).Expand()
+	}, ggui.Sz(900, 700))
+	defer p.Close()
+	p.Step(0)
+	p.Idle(16*time.Millisecond, time.Second)
+	p.Move(ggui.Pt(500, 100))
+	p.Step(16 * time.Millisecond)
+	p.Idle(16*time.Millisecond, time.Second)
+	for i, at := range []ggui.Point{ggui.Pt(520, 300), ggui.Pt(600, 350), ggui.Pt(300, 500)} {
+		p.Move(at)
+		if fr := p.Step(16 * time.Millisecond); fr.Painted != ggui.FrameSkipped {
+			t.Fatalf("move %d to %v painted %v within %v", i, at, fr.Painted, fr.Damage)
+		}
+	}
+	p.Move(ggui.Pt(20, 350))
+	if fr := p.Step(16 * time.Millisecond); fr.Painted == ggui.FrameSkipped {
+		t.Fatal("a move onto the rail painted nothing")
 	}
 }

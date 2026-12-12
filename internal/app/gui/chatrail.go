@@ -248,7 +248,12 @@ func (t *railTick) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	mid := r.Origin.Y + r.Size.H/2
 	length, ink := float64(railRest), color.Color(skin.ExtraMuted)
 	near := 0.0
-	if p, ok := dst.Pointer(); ok && p.X >= r.Origin.X-4 && p.X <= r.Origin.X+railWidth {
+	// Only a pointer within reach of the tick swells it, so only there is
+	// where it is read: a move across the rest of the window leaves the
+	// tick alone.
+	reach := ggui.Rct(ggui.Pt(r.Origin.X-4, mid-railReach), ggui.Sz(railWidth+4, 2*railReach))
+	if dst.PointerIn(reach) {
+		p, _ := dst.Pointer()
 		near = max(0, 1-math.Abs(p.Y-mid)/railReach)
 		if r.Contains(p) {
 			t.rail.hovered, t.rail.hoveredAt = t.index, r
