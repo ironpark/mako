@@ -123,9 +123,12 @@ func (m *model) setLook(key string, look projectLook) {
 	})
 }
 
-// lookButton is a section's icon, which opens the picker of its look.
+// lookButton is a section's icon, which opens the picker of its look. The
+// picker, some forty buttons, is built when it first opens: every section
+// of the sidebar has one, and few are opened.
 func lookButton(m *model, key, name string, look projectLook) ggui.Widget {
-	picker := ui.PopoverWith(look.glyph(16), lookPicker(m, key, look)).
+	content := ggui.Component(func() ggui.Widget { return lookPicker(m, key, look) })
+	picker := ui.PopoverWith(look.glyph(16), content).
 		Name(Tf("Icon of %s", name)).Width(248).Pad(10).Align(widget.PopupStart).Key("look:" + key)
 	picker.Trigger().Ghost().Pad(5).Radius(6)
 	return borderless(picker)

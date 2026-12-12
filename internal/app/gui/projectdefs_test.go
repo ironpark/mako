@@ -306,3 +306,14 @@ func TestProjectSettings(t *testing.T) {
 		t.Fatalf("after saving, starts in %s, gives %v", g.Project, g.Def.GiveDirs)
 	}
 }
+
+// A section's icon builds its picker, some forty buttons, only once the
+// picker opens: every section in the sidebar has one.
+func TestALooksPickerIsBuiltWhenItOpens(t *testing.T) {
+	m := &model{}
+	look := projectLook{Icon: lookIcons[0].Icon, Color: lookColors[0].Name}
+	allocs := testing.AllocsPerRun(20, func() { lookButton(m, "k", "Product", look) })
+	if allocs > 100 { // 419 when it was built with the button
+		t.Fatalf("an icon's button allocated %.0f times", allocs)
+	}
+}
