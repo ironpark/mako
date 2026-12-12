@@ -1,0 +1,68 @@
+package gui
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+
+// A working dot breathes in the compositor where the window can hand it
+// there: the window then asks for no frames, and a rebuild keeps the loop
+// the compositor already runs. Where it cannot, it breathes by frames.
+func TestAWorkingDotBreathesInTheCompositor(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	state := ggui.State(dotWorking)
+	rebuilds := ggui.State(0)
+	build := func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			rebuilds.Get()
+			st := state.Get()
+			return widget.Box(widget.Center(&activityDot{state: func() dotState { return st }})).Size(19, 19)
+		})
+	}
+
+	p := ggui.NewWindowProbe(build, ggui.Sz(60, 40))
+	defer p.Close()
+	var loops []ggui.NativeLoop
+	p.SetLoopsHook(func(l []ggui.NativeLoop) bool { loops = slices.Clone(l); return true })
+
+	fr := p.Step(0)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("a dot breathing in the compositor asked Next=%v Wake=%v, want no frames", fr.Next, fr.Wake)
+	}
+	if len(loops) != 1 || loops[0].Kind != ggui.NativeLoopPulse || loops[0].Period != glowPeriod {
+		t.Fatalf("loops %+v, want one pulse of a breath", loops)
+	}
+	// Half a breath from its start the dot is at its brightest, as a pulse
+	// is when it starts.
+	if loops[0].Phase != glowPeriod/2 {
+		t.Errorf("phase %v at a breath's start, want %v", loops[0].Phase, glowPeriod/2)
+	}
+	id := loops[0].ID
+
+	rebuilds.Set(1) // a rebuild with nothing changed
+	p.Step(16 * time.Millisecond)
+	if len(loops) != 1 || loops[0].ID != id {
+		t.Fatalf("a rebuild made loop %+v, want the one the compositor runs (%d)", loops, id)
+	}
+
+	state.Set(dotWaiting)
+	p.Step(16 * time.Millisecond)
+	if len(loops) != 0 {
+		t.Fatalf("a waiting dot left %d loops, want none", len(loops))
+	}
+
+	// A window that cannot hand it over breathes it by frames.
+	q := ggui.NewWindowProbe(build, ggui.Sz(60, 40))
+	defer q.Close()
+	state.Set(dotWorking)
+	q.SetFocused(true)
+	if fr := q.Step(0); !fr.Next && fr.Wake.IsZero() {
+		t.Fatal("without a compositor the dot asked for no next frame: it would not breathe")
+	}
+}

@@ -153,8 +153,13 @@ const (
 type activityDot struct {
 	state   func() dotState
 	reduced bool
-	quiet   bool // draws nothing at rest, as a tab's does
+	quiet   bool   // draws nothing at rest, as a tab's does
+	halo    uint64 // the compositor's loop for the breathing halo, once asked
 }
+
+// dotHaloSlot keeps a dot's halo loop across rebuilds, so the compositor
+// moves the one it has rather than making another.
+var dotHaloSlot = ggui.NewSlot[uint64]("activity dot halo")
 
 // glowPeriod is one breath of the dot; dotSize its diameter.
 const (
@@ -187,6 +192,9 @@ func (d *activityDot) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		return
 	}
+	if st == dotWorking && !d.reduced && d.breatheInCompositor(dst, r, center, c) {
+		return
+	}
 	glow := 0.5
 	if st == dotWorking {
 		glow = 1.0
@@ -199,6 +207,49 @@ func (d *activityDot) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	dst.FillCircle(center, dotSize/2+1.5+2*glow, dotColor(c, 0.12+0.18*glow))
 	dst.FillCircle(center, dotSize/2, dotColor(c, 0.7+0.3*glow))
+}
+
+// haloReach is how far past the dot its halo reaches at the height of a
+// breath.
+const haloReach = 3.5
+
+// breatheInCompositor hands the dot's breath to the OS compositor, where the
+// window can: the halo, at its widest, fades in and out there while the
+// window draws nothing, and the dot under it stands still. A window that
+// draws keeps the GPU's memory for two seconds after, so a dot breathing
+// by frames keeps it for as long as an agent works. It reports false where
+// the compositor cannot take it, and the dot breathes by frames.
+func (d *activityDot) breatheInCompositor(dst *ggui.Canvas, r ggui.Rect, center ggui.Point, c uitheme.Color) bool {
+	if !dst.SupportsNativeLoop() {
+		return false
+	}
+	anchor := ggui.Anchor{Rect: r}
+	if d.halo == 0 {
+		if prev, ok := dst.Retained(anchor, dotHaloSlot); ok && prev != 0 {
+			d.halo = prev
+		} else {
+			d.halo = ggui.NextNativeLoopID()
+		}
+	}
+	dst.Retain(anchor, dotHaloSlot, d.halo)
+	// The dot goes first: what is painted after a loop over it is taken
+	// as covering it.
+	dst.FillCircle(center, dotSize/2, dotColor(c, 0.85))
+	radius := dotSize/2 + haloReach
+	// A pulse is brightest as it starts; a breath, half way through.
+	phase := time.Duration((ggui.FrameTime().UnixNano() + int64(glowPeriod/2)) % int64(glowPeriod))
+	if !dst.NativeLoop(ggui.Rct(ggui.Pt(center.X-radius, center.Y-radius), ggui.Sz(2*radius, 2*radius)), ggui.NativeLoopSpec{
+		ID:           d.halo,
+		Color:        dotColor(c, 0.30),
+		CornerRadius: radius,
+		Kind:         ggui.NativeLoopPulse,
+		Period:       glowPeriod,
+		Phase:        phase,
+		MinOpacity:   0.4, // 0.12 of the colour, as a breath's start
+	}) {
+		return false
+	}
+	return true
 }
 
 // dotColors are the dots' colors boxed as color.Color, by token and alpha:
