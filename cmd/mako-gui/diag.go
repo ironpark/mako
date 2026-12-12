@@ -141,6 +141,9 @@ func diagnoseDir(ctx context.Context, dir string, every, burstEvery time.Duratio
 				if line := layersLine(inspect.ReadLayers(), 5); line != "" {
 					fmt.Fprintln(log, "# layers:", line)
 				}
+				if line := offloadLine(inspect.ReadOffloadRefusals(), 5); line != "" {
+					fmt.Fprintln(log, "# offload refused:", line)
+				}
 				commits, quietFor, longest, span := quiet.take(now)
 				if line := gpuLine(r.driver, commits, r.deferred-last.deferred, quietFor, longest, span); line != "" {
 					fmt.Fprintln(log, "# gpu:", line)
@@ -284,6 +287,23 @@ func layersLine(uses []inspect.LayerUse, n int) string {
 		}
 		parts = append(parts, fmt.Sprintf("%s now %.1f MB in %d, made %.1f MB in %d",
 			strings.ReplaceAll(u.Site, "github.com/ironpark/", ""), mb(uint64(u.Bytes)), u.Images, mb(uint64(u.MadeBytes)), u.Made))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// offloadLine names the motion painted by frames where the window could
+// have handed it to the OS compositor, the most often painted first, with
+// why: each keeps the window drawing, and the GPU's memory held. The
+// counts are since the window started.
+func offloadLine(refused []inspect.OffloadRefusal, n int) string {
+	trim := func(s string) string { return strings.ReplaceAll(s, "github.com/ironpark/", "") }
+	var parts []string
+	for _, r := range refused[:min(n, len(refused))] {
+		why := r.Reason
+		if r.Layer != "" {
+			why += " opened by " + trim(r.Layer)
+		}
+		parts = append(parts, fmt.Sprintf("%s %d, %s", trim(r.Site), r.Count, why))
 	}
 	return strings.Join(parts, "; ")
 }
