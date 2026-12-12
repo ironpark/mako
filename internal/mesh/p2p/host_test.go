@@ -943,6 +943,61 @@ func TestMobileAndExplicitListenRouterConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("desktop_caps_sessions_where_it_takes_a_light_part", func(t *testing.T) {
+		for _, tc := range []struct {
+			participation string
+			ivnpCap       int // 0: ivnp's own, more than a light part's
+		}{
+			{"light", lightMaxSessions},
+			{"off", lightMaxSessions},
+			{"contributor", 0},
+		} {
+			h := &Host{
+				log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				cfg: Config{
+					Dir:           t.TempDir(),
+					LAN:           true,
+					I2PFallback:   true,
+					Participation: tc.participation,
+					NoNAT:         true,
+				},
+			}
+			var cleanups []func()
+			rCfg, _, err := h.buildRouterAndDestConfig(ident, &cleanups)
+			for _, fn := range cleanups {
+				fn()
+			}
+			if err != nil {
+				t.Fatalf("%s: buildRouterAndDestConfig: %v", tc.participation, err)
+			}
+			seen := 0
+			for _, nc := range rCfg.Networks {
+				want := 0
+				switch nc.Name {
+				case ivnp.NetworkNameIVNP:
+					want = tc.ivnpCap
+				case ivnp.NetworkNamePublicI2P:
+					want = lightMaxSessions // a fallback only, whatever the part taken
+				default:
+					continue
+				}
+				seen++
+				for name, tr := range map[string]ivnp.TransportConfig{"NTCP2": nc.NTCP2, "SSU2": nc.SSU2, "VTLS": nc.VTLS.TransportConfig, "VQUIC": nc.VQUIC.TransportConfig} {
+					switch {
+					case !tr.Enabled:
+					case want == 0 && tr.MaxSessions <= lightMaxSessions:
+						t.Errorf("%s: %s %s MaxSessions=%d, want ivnp's own", tc.participation, nc.Name, name, tr.MaxSessions)
+					case want != 0 && tr.MaxSessions != want:
+						t.Errorf("%s: %s %s MaxSessions=%d, want %d", tc.participation, nc.Name, name, tr.MaxSessions, want)
+					}
+				}
+			}
+			if seen != 2 {
+				t.Fatalf("%s: %d of ivnp_net and i2p built", tc.participation, seen)
+			}
+		}
+	})
+
 	t.Run("mobile_relayed_only_enforces_one_hop_both_ways", func(t *testing.T) {
 		h := &Host{
 			log: slog.New(slog.NewTextHandler(io.Discard, nil)),

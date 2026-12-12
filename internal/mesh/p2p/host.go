@@ -78,6 +78,13 @@ const (
 	// ivnp_net (covering exploratory + client renewal overlap and mobile peers).
 	lightMaxTransitTunnels         = 32
 	lightMaxTransitBandwidthBytesS = 1 << 20 // 1 MiB/s
+
+	// lightMaxSessions caps each transport's sessions on a public network a
+	// desktop takes a light part in, or uses only to fall back on: ivnp's
+	// own default, 256, sized for a contributor, kept 256 NTCP2 sessions of
+	// some 130 KB each open on the public I2P fallback and ivnp_net alike.
+	// 32 transit tunnels and the node's own pools need far fewer peers.
+	lightMaxSessions = 64
 )
 
 var (
@@ -974,6 +981,9 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 		applyMobileClientCaps(&ivnpNet)
 	} else {
 		applyDesktopKeepalives(&ivnpNet)
+		if overlayPart == ivnp.ParticipationLight || overlayPart == ivnp.ParticipationOnDemand {
+			capSessions(&ivnpNet, lightMaxSessions)
+		}
 	}
 	nets = append(nets, ivnpNet)
 	dialLegs = append(dialLegs, ivnp.DialLeg{Network: ivnp.NetworkNameIVNP, After: 0})
@@ -1009,6 +1019,7 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 			applyMobileClientCaps(&i2pNet)
 		} else {
 			applyDesktopKeepalives(&i2pNet)
+			capSessions(&i2pNet, lightMaxSessions)
 		}
 		nets = append(nets, i2pNet)
 		dialLegs = append(dialLegs, ivnp.DialLeg{Network: ivnp.NetworkNamePublicI2P, After: 100 * time.Millisecond})
@@ -1168,6 +1179,16 @@ func applyDesktopKeepalives(netCfg *ivnp.NetworkConfig) {
 	}
 	if netCfg.VQUIC.Enabled && netCfg.VQUIC.Keepalive == 0 {
 		netCfg.VQUIC.Keepalive = 22 * time.Second
+	}
+}
+
+// capSessions caps the sessions of each transport netCfg enables at
+// most, where it would keep more.
+func capSessions(netCfg *ivnp.NetworkConfig, most int) {
+	for _, tc := range []*ivnp.TransportConfig{&netCfg.NTCP2, &netCfg.SSU2, &netCfg.VTLS.TransportConfig, &netCfg.VQUIC.TransportConfig} {
+		if tc.Enabled && (tc.MaxSessions <= 0 || tc.MaxSessions > most) {
+			tc.MaxSessions = most
+		}
 	}
 }
 
