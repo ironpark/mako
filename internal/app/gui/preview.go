@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/fonts/gofont"
+	"github.com/ironpark/ggui/wdfx"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/ggwd"
 	"google.golang.org/protobuf/proto"
@@ -130,7 +131,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		return func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = theme; return p }) }
 	}
 
-	return ggwd.Run(ggwd.HandlerFunc(func(ev ggwd.Event) error {
+	return wdfx.Run(ggwd.HandlerFunc(func(ev ggwd.Event) error {
 		switch ev.(type) {
 		case ggwd.StartEvent:
 			w, err := ggwd.NewWindow(&ggwd.WindowOptions{Title: "mako preview", Width: 64, Height: 64, Hidden: true})
@@ -633,7 +634,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			window.RequestFrame()
 		}
 		return nil
-	}), nil)
+	}), nil, nil)
 }
 
 // layoutPreview renders the window as an agent's change of its layout
