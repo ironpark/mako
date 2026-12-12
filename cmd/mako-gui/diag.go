@@ -136,6 +136,9 @@ func diagnoseDir(ctx context.Context, dir string, every, burstEvery time.Duratio
 				}
 				fmt.Fprintln(log, "# atlas:", r.atlas)
 				fmt.Fprintln(log, "# textures:", texturesLine(r.textures, r.screen))
+				if line := layersLine(inspect.ReadLayers(), 5); line != "" {
+					fmt.Fprintln(log, "# layers:", line)
+				}
 				fmt.Fprintln(log, "# terminals:", terminalLine(r.terms))
 				if d.troubled() && now.Sub(lastIncident) >= incidentGap {
 					lastIncident = now
@@ -255,6 +258,24 @@ func atlasLine(gpu ggfx.DebugInfo) string {
 func texturesLine(t inspect.TextureBytes, screen int64) string {
 	return fmt.Sprintf("layers %.1f MB, backbuffer %.1f MB, path masks %.1f MB, icons %.1f MB, images %.1f MB, stencils %.1f MB; screen %.1f MB",
 		mb(uint64(t.Layers)), mb(uint64(t.Backbuffer)), mb(uint64(t.PathMasks)), mb(uint64(t.Icons)), mb(uint64(t.Images)), mb(uint64(t.Stencils)), mb(uint64(screen)))
+}
+
+// layersLine names the widget methods that made the most layer images,
+// most bytes made first, at most n: what each keeps now and all it made.
+// One no paint has made a layer for is left out.
+func layersLine(uses []inspect.LayerUse, n int) string {
+	var parts []string
+	for _, u := range uses {
+		if len(parts) == n {
+			break
+		}
+		if u.Made == 0 {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s now %.1f MB in %d, made %.1f MB in %d",
+			strings.ReplaceAll(u.Site, "github.com/ironpark/", ""), mb(uint64(u.Bytes)), u.Images, mb(uint64(u.MadeBytes)), u.Made))
+	}
+	return strings.Join(parts, "; ")
 }
 
 func percent(part, whole int64) float64 {

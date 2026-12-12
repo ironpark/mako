@@ -85,6 +85,18 @@ func TestTheTexturesLineTellsKindsApart(t *testing.T) {
 	}
 }
 
+func TestTheLayersLineNamesWhoMadeTheMost(t *testing.T) {
+	got := layersLine([]inspect.LayerUse{
+		{Site: "github.com/ironpark/ggui/widget.(*OpacityWidget).Paint @composite.go:211", Bytes: 52 << 20, Images: 1, MadeBytes: 104 << 20, Made: 2},
+		{Site: "github.com/ironpark/ggui.(*Canvas).ClipRounded @paint.go:400", MadeBytes: 1 << 20, Made: 3},
+		{Site: "none made", Made: 0},
+	}, 5)
+	want := "ggui/widget.(*OpacityWidget).Paint @composite.go:211 now 52.0 MB in 1, made 104.0 MB in 2; ggui.(*Canvas).ClipRounded @paint.go:400 now 0.0 MB in 0, made 1.0 MB in 3"
+	if got != want {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
 func TestDiagnoseDirWritesStatsAndStopsOnCancel(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
