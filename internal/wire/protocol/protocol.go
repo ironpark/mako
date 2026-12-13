@@ -214,6 +214,10 @@ const (
 	TypeWatchMessages                 Type = "watch_messages"
 	TypeSessionMessages               Type = "session_messages"
 	TypeSendAgentMessage              Type = "send_agent_message"
+	TypeListSessionProcesses          Type = "list_session_processes"
+	TypeSessionProcesses              Type = "session_processes"
+	TypeKillSessionProcess            Type = "kill_session_process"
+	TypeKillSessionProcessResult      Type = "kill_session_process_result"
 )
 
 // CaptureSession output formats.

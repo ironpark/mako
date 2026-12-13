@@ -944,6 +944,17 @@ func (c *Client) WatchMessages(ctx context.Context, req *protocol.WatchMessages,
 	return follow(ctx, c, protocol.TypeWatchMessages, req, fn)
 }
 
+// ListSessionProcesses lists what sessions of a node run; see
+// protocol.ListSessionProcesses.
+func (c *Client) ListSessionProcesses(ctx context.Context, req *protocol.ListSessionProcesses) (*protocol.SessionProcesses, error) {
+	return request[*protocol.SessionProcesses](ctx, c, protocol.TypeListSessionProcesses, req)
+}
+
+// KillSessionProcess ends a process a session runs and those under it.
+func (c *Client) KillSessionProcess(ctx context.Context, req *protocol.KillSessionProcess) (*protocol.KillSessionProcessResult, error) {
+	return request[*protocol.KillSessionProcessResult](ctx, c, protocol.TypeKillSessionProcess, req)
+}
+
 // SendAgentMessage leaves the user's text in the inbox of a session's agent.
 func (c *Client) SendAgentMessage(ctx context.Context, req *protocol.SendAgentMessage) (*protocol.AgentMessage, error) {
 	return request[*protocol.AgentMessage](ctx, c, protocol.TypeSendAgentMessage, req)

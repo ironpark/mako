@@ -24,6 +24,13 @@ func (s *Session) PID() int {
 	return 0
 }
 
+// ProcessScope names the processes the session's program runs: the scope
+// each inherits in procscope.ScopeEnv, and the program's own pid, the
+// leader of its terminal's session and process group, 0 while it is down.
+func (s *Session) ProcessScope() (scope string, leader int) {
+	return s.currentScope(), s.PID()
+}
+
 // Outputs counts the program's writes to the terminal, so a watcher can tell
 // a session that did something since it last looked from an idle one.
 func (s *Session) Outputs() uint64 { return s.outputs.Load() }

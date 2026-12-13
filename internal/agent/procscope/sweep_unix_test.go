@@ -388,3 +388,33 @@ func TestSweepAsync(t *testing.T) {
 		t.Fatalf("SweepAsync left processes running: %v", rem)
 	}
 }
+
+// One pass over the processes gives each scope its own, and none of
+// another's.
+func TestMembersKeepsScopesApart(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	start := func(scope string) int {
+		ready := filepath.Join(dir, scope)
+		cmd := exec.Command(exe)
+		cmd.Env = append(withoutEnv(os.Environ(), "PROCSCOPE_TEST_HELPER", ScopeEnv),
+			"PROCSCOPE_TEST_HELPER=sleep-ignore-hup", "PROCSCOPE_TEST_READY="+ready, ScopeEnv+"="+scope)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		if !waitReady(ready) {
+			t.Fatal("helper not ready")
+		}
+		return cmd.Process.Pid
+	}
+	a, b := start("members-a-"+strconv.Itoa(os.Getpid())), start("members-b-"+strconv.Itoa(os.Getpid()))
+	got := Members([]Scope{{Env: "members-a-" + strconv.Itoa(os.Getpid())}, {Env: "members-b-" + strconv.Itoa(os.Getpid())}, {}})
+	if fmt.Sprint(got[0]) != fmt.Sprint([]int{a}) || fmt.Sprint(got[1]) != fmt.Sprint([]int{b}) || len(got[2]) != 0 {
+		t.Fatalf("members %v, want [[%d] [%d] []]", got, a, b)
+	}
+}

@@ -426,3 +426,60 @@ message KillCoreProcess {
 message KillCoreProcessResult {
   bool killed = 1;
 }
+
+// ListSessionProcesses asks node_id what its sessions run: each session's
+// agent, and every process the agent started, wherever it went (those that
+// carry the session's MAKO_SCOPE, or share its agent's terminal session or
+// process group). An empty session_ids lists every session of the node's
+// a front-end sees.
+message ListSessionProcesses {
+  string node_id = 1;
+  repeated string session_ids = 2;
+}
+
+// SessionProcess is one process a session runs.
+message SessionProcess {
+  int32 pid = 1;
+  int32 ppid = 2;
+  // The executable's name.
+  string name = 3;
+  // Its command line, cut to 512 bytes.
+  string command = 4;
+  // Processor time used, in percent of one core: since the node last
+  // listed it, else since it started.
+  double cpu = 5;
+  // Resident memory, in bytes.
+  uint64 rss = 6;
+  // When it started, in Unix seconds.
+  int64 started_at = 7;
+  // The session's agent itself, which only closing the session ends.
+  bool leader = 8;
+}
+
+// SessionProcessList is what one session runs.
+message SessionProcessList {
+  string session_id = 1;
+  repeated SessionProcess processes = 2;
+}
+
+message SessionProcesses {
+  repeated SessionProcessList sessions = 1;
+  // False on a node that cannot read its processes (Windows): a session
+  // lists its agent alone there, if at all.
+  bool supported = 2;
+}
+
+// KillSessionProcess ends pid, a process session_id runs, and every
+// process under it: SIGTERM, then SIGKILL to those left 3 seconds on. The
+// node looks again before it signals: a pid that is not the session's, or
+// is its agent, is refused.
+message KillSessionProcess {
+  string node_id = 1;
+  string session_id = 2;
+  int32 pid = 3;
+}
+
+message KillSessionProcessResult {
+  // The processes signalled: pid, then those under it.
+  repeated int32 pids = 1;
+}

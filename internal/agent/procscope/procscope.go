@@ -12,6 +12,14 @@ import "bytes"
 // detach into a new session or process group.
 const ScopeEnv = "MAKO_SCOPE"
 
+// Scope names a session's processes: those carrying ScopeEnv=Env in their
+// environment, and those in the terminal session or process group Leader
+// leads, Leader itself aside. A zero field names none.
+type Scope struct {
+	Env    string
+	Leader int
+}
+
 // HasEnvEntry reports whether the NUL-separated environment block contains entry
 // as a complete variable entry (bounded by start/NUL on the left and NUL/end on
 // the right).

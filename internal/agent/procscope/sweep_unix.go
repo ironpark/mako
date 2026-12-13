@@ -93,36 +93,49 @@ func SweepAsync(scope string, leader int) {
 // process, and leader) belonging to leader's session or process group, or
 // carrying ScopeEnv=scope in their environment.
 func Swept(scope string, leader int) []int {
-	self := os.Getpid()
-	var entry string
-	if scope != "" {
-		entry = ScopeEnv + "=" + scope
+	return Members([]Scope{{Env: scope, Leader: leader}})[0]
+}
+
+// Members returns, for each of scopes, the PIDs Swept returns for it, from
+// one pass over the processes, reading each one's environment at most once.
+func Members(scopes []Scope) [][]int {
+	out := make([][]int, len(scopes))
+	if len(scopes) == 0 {
+		return out
 	}
-	var out []int
+	self := os.Getpid()
 	for _, pid := range processes() {
-		if pid <= 1 || pid == self || pid == leader {
+		if pid <= 1 || pid == self {
 			continue
 		}
-		if matchesScope(pid, entry, leader) && !isZombie(pid) {
-			out = append(out, pid)
+		sid, sidErr := unix.Getsid(pid)
+		pgid, pgidErr := unix.Getpgid(pid)
+		var env []byte
+		read := false
+		zombie, checked := false, false
+		for i, sc := range scopes {
+			if pid == sc.Leader {
+				continue
+			}
+			in := sc.Leader > 0 && (sidErr == nil && sid == sc.Leader || pgidErr == nil && pgid == sc.Leader)
+			if !in && sc.Env != "" {
+				if !read {
+					env, read = environ(pid), true
+				}
+				in = HasEnvEntry(env, ScopeEnv+"="+sc.Env)
+			}
+			if !in {
+				continue
+			}
+			if !checked {
+				zombie, checked = isZombie(pid), true
+			}
+			if !zombie {
+				out[i] = append(out[i], pid)
+			}
 		}
 	}
 	return out
-}
-
-func matchesScope(pid int, entry string, leader int) bool {
-	if leader > 0 {
-		if sid, err := unix.Getsid(pid); err == nil && sid == leader {
-			return true
-		}
-		if pgid, err := unix.Getpgid(pid); err == nil && pgid == leader {
-			return true
-		}
-	}
-	if entry != "" && HasEnvEntry(environ(pid), entry) {
-		return true
-	}
-	return false
 }
 
 func signalSwept(scope string, leader int, sig unix.Signal) bool {

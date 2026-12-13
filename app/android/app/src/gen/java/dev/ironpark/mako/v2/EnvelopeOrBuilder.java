@@ -2532,5 +2532,57 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.SendAgentMessage getSendAgentMessage();
 
+  /**
+   * <pre>
+   * What a session runs, and ending a process of it (revision 84).
+   * </pre>
+   *
+   * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+   * @return Whether the listSessionProcesses field is set.
+   */
+  boolean hasListSessionProcesses();
+  /**
+   * <pre>
+   * What a session runs, and ending a process of it (revision 84).
+   * </pre>
+   *
+   * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+   * @return The listSessionProcesses.
+   */
+  dev.ironpark.mako.v2.ListSessionProcesses getListSessionProcesses();
+
+  /**
+   * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+   * @return Whether the sessionProcesses field is set.
+   */
+  boolean hasSessionProcesses();
+  /**
+   * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+   * @return The sessionProcesses.
+   */
+  dev.ironpark.mako.v2.SessionProcesses getSessionProcesses();
+
+  /**
+   * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+   * @return Whether the killSessionProcess field is set.
+   */
+  boolean hasKillSessionProcess();
+  /**
+   * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+   * @return The killSessionProcess.
+   */
+  dev.ironpark.mako.v2.KillSessionProcess getKillSessionProcess();
+
+  /**
+   * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+   * @return Whether the killSessionProcessResult field is set.
+   */
+  boolean hasKillSessionProcessResult();
+  /**
+   * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+   * @return The killSessionProcessResult.
+   */
+  dev.ironpark.mako.v2.KillSessionProcessResult getKillSessionProcessResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

@@ -12,3 +12,6 @@ func SweepAsync(string, int) {}
 
 // Swept returns nil on platforms where Unix process-tree enumeration is not used.
 func Swept(string, int) []int { return nil }
+
+// Members returns no PIDs on platforms where Unix process-tree enumeration is not used.
+func Members(scopes []Scope) [][]int { return make([][]int, len(scopes)) }

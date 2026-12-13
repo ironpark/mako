@@ -1058,6 +1058,8 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeReadAccountUsage:      {body: &protocol.ReadAccountUsage{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeReadUsageAnalytics:    {body: &protocol.ReadUsageAnalytics{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeListCoreProcesses:     {body: &protocol.ListCoreProcesses{NodeId: sshNode}, expectDeny: true},
+		protocol.TypeListSessionProcesses:  {body: &protocol.ListSessionProcesses{NodeId: sshNode, SessionIds: []string{sshID}}, expectDeny: true},
+		protocol.TypeKillSessionProcess:    {body: &protocol.KillSessionProcess{NodeId: sshNode, SessionId: sshID, Pid: 2}, expectDeny: true},
 		protocol.TypeKillCoreProcess:       {body: &protocol.KillCoreProcess{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeSearch:                {body: &protocol.Search{Root: proj, Query: secretMarker}},
 		protocol.TypeSetProjects:           {body: &protocol.SetProjects{}},

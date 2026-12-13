@@ -2608,6 +2608,387 @@ func (x *KillCoreProcessResult) GetKilled() bool {
 	return false
 }
 
+// ListSessionProcesses asks node_id what its sessions run: each session's
+// agent, and every process the agent started, wherever it went (those that
+// carry the session's MAKO_SCOPE, or share its agent's terminal session or
+// process group). An empty session_ids lists every session of the node's
+// a front-end sees.
+type ListSessionProcesses struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionIds    []string               `protobuf:"bytes,2,rep,name=session_ids,json=sessionIds,proto3" json:"session_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSessionProcesses) Reset() {
+	*x = ListSessionProcesses{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSessionProcesses) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSessionProcesses) ProtoMessage() {}
+
+func (x *ListSessionProcesses) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSessionProcesses.ProtoReflect.Descriptor instead.
+func (*ListSessionProcesses) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ListSessionProcesses) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *ListSessionProcesses) GetSessionIds() []string {
+	if x != nil {
+		return x.SessionIds
+	}
+	return nil
+}
+
+// SessionProcess is one process a session runs.
+type SessionProcess struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Pid   int32                  `protobuf:"varint,1,opt,name=pid,proto3" json:"pid,omitempty"`
+	Ppid  int32                  `protobuf:"varint,2,opt,name=ppid,proto3" json:"ppid,omitempty"`
+	// The executable's name.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Its command line, cut to 512 bytes.
+	Command string `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	// Processor time used, in percent of one core: since the node last
+	// listed it, else since it started.
+	Cpu float64 `protobuf:"fixed64,5,opt,name=cpu,proto3" json:"cpu,omitempty"`
+	// Resident memory, in bytes.
+	Rss uint64 `protobuf:"varint,6,opt,name=rss,proto3" json:"rss,omitempty"`
+	// When it started, in Unix seconds.
+	StartedAt int64 `protobuf:"varint,7,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	// The session's agent itself, which only closing the session ends.
+	Leader        bool `protobuf:"varint,8,opt,name=leader,proto3" json:"leader,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionProcess) Reset() {
+	*x = SessionProcess{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionProcess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionProcess) ProtoMessage() {}
+
+func (x *SessionProcess) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionProcess.ProtoReflect.Descriptor instead.
+func (*SessionProcess) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *SessionProcess) GetPid() int32 {
+	if x != nil {
+		return x.Pid
+	}
+	return 0
+}
+
+func (x *SessionProcess) GetPpid() int32 {
+	if x != nil {
+		return x.Ppid
+	}
+	return 0
+}
+
+func (x *SessionProcess) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SessionProcess) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *SessionProcess) GetCpu() float64 {
+	if x != nil {
+		return x.Cpu
+	}
+	return 0
+}
+
+func (x *SessionProcess) GetRss() uint64 {
+	if x != nil {
+		return x.Rss
+	}
+	return 0
+}
+
+func (x *SessionProcess) GetStartedAt() int64 {
+	if x != nil {
+		return x.StartedAt
+	}
+	return 0
+}
+
+func (x *SessionProcess) GetLeader() bool {
+	if x != nil {
+		return x.Leader
+	}
+	return false
+}
+
+// SessionProcessList is what one session runs.
+type SessionProcessList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Processes     []*SessionProcess      `protobuf:"bytes,2,rep,name=processes,proto3" json:"processes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionProcessList) Reset() {
+	*x = SessionProcessList{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionProcessList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionProcessList) ProtoMessage() {}
+
+func (x *SessionProcessList) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionProcessList.ProtoReflect.Descriptor instead.
+func (*SessionProcessList) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *SessionProcessList) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionProcessList) GetProcesses() []*SessionProcess {
+	if x != nil {
+		return x.Processes
+	}
+	return nil
+}
+
+type SessionProcesses struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Sessions []*SessionProcessList  `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// False on a node that cannot read its processes (Windows): a session
+	// lists its agent alone there, if at all.
+	Supported     bool `protobuf:"varint,2,opt,name=supported,proto3" json:"supported,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionProcesses) Reset() {
+	*x = SessionProcesses{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionProcesses) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionProcesses) ProtoMessage() {}
+
+func (x *SessionProcesses) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionProcesses.ProtoReflect.Descriptor instead.
+func (*SessionProcesses) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *SessionProcesses) GetSessions() []*SessionProcessList {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *SessionProcesses) GetSupported() bool {
+	if x != nil {
+		return x.Supported
+	}
+	return false
+}
+
+// KillSessionProcess ends pid, a process session_id runs, and every
+// process under it: SIGTERM, then SIGKILL to those left 3 seconds on. The
+// node looks again before it signals: a pid that is not the session's, or
+// is its agent, is refused.
+type KillSessionProcess struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Pid           int32                  `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KillSessionProcess) Reset() {
+	*x = KillSessionProcess{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KillSessionProcess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KillSessionProcess) ProtoMessage() {}
+
+func (x *KillSessionProcess) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KillSessionProcess.ProtoReflect.Descriptor instead.
+func (*KillSessionProcess) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *KillSessionProcess) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *KillSessionProcess) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *KillSessionProcess) GetPid() int32 {
+	if x != nil {
+		return x.Pid
+	}
+	return 0
+}
+
+type KillSessionProcessResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The processes signalled: pid, then those under it.
+	Pids          []int32 `protobuf:"varint,1,rep,packed,name=pids,proto3" json:"pids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KillSessionProcessResult) Reset() {
+	*x = KillSessionProcessResult{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KillSessionProcessResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KillSessionProcessResult) ProtoMessage() {}
+
+func (x *KillSessionProcessResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KillSessionProcessResult.ProtoReflect.Descriptor instead.
+func (*KillSessionProcessResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *KillSessionProcessResult) GetPids() []int32 {
+	if x != nil {
+		return x.Pids
+	}
+	return nil
+}
+
 var File_mako_v2_mesh_proto protoreflect.FileDescriptor
 
 const file_mako_v2_mesh_proto_rawDesc = "" +
@@ -2836,7 +3217,35 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"session_id\x18\x03 \x01(\tR\tsessionId\x12\x15\n" +
 	"\x06run_id\x18\x04 \x01(\tR\x05runId\"/\n" +
 	"\x15KillCoreProcessResult\x12\x16\n" +
-	"\x06killed\x18\x01 \x01(\bR\x06killedB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x06killed\x18\x01 \x01(\bR\x06killed\"P\n" +
+	"\x14ListSessionProcesses\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
+	"\vsession_ids\x18\x02 \x03(\tR\n" +
+	"sessionIds\"\xbf\x01\n" +
+	"\x0eSessionProcess\x12\x10\n" +
+	"\x03pid\x18\x01 \x01(\x05R\x03pid\x12\x12\n" +
+	"\x04ppid\x18\x02 \x01(\x05R\x04ppid\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x18\n" +
+	"\acommand\x18\x04 \x01(\tR\acommand\x12\x10\n" +
+	"\x03cpu\x18\x05 \x01(\x01R\x03cpu\x12\x10\n" +
+	"\x03rss\x18\x06 \x01(\x04R\x03rss\x12\x1d\n" +
+	"\n" +
+	"started_at\x18\a \x01(\x03R\tstartedAt\x12\x16\n" +
+	"\x06leader\x18\b \x01(\bR\x06leader\"j\n" +
+	"\x12SessionProcessList\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x125\n" +
+	"\tprocesses\x18\x02 \x03(\v2\x17.mako.v2.SessionProcessR\tprocesses\"i\n" +
+	"\x10SessionProcesses\x127\n" +
+	"\bsessions\x18\x01 \x03(\v2\x1b.mako.v2.SessionProcessListR\bsessions\x12\x1c\n" +
+	"\tsupported\x18\x02 \x01(\bR\tsupported\"^\n" +
+	"\x12KillSessionProcess\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x10\n" +
+	"\x03pid\x18\x03 \x01(\x05R\x03pid\".\n" +
+	"\x18KillSessionProcessResult\x12\x12\n" +
+	"\x04pids\x18\x01 \x03(\x05R\x04pidsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_mesh_proto_rawDescOnce sync.Once
@@ -2850,78 +3259,86 @@ func file_mako_v2_mesh_proto_rawDescGZIP() []byte {
 	return file_mako_v2_mesh_proto_rawDescData
 }
 
-var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_mako_v2_mesh_proto_goTypes = []any{
-	(*Hello)(nil),                 // 0: mako.v2.Hello
-	(*Welcome)(nil),               // 1: mako.v2.Welcome
-	(*Node)(nil),                  // 2: mako.v2.Node
-	(*AgentInfo)(nil),             // 3: mako.v2.AgentInfo
-	(*AgentProfileInfo)(nil),      // 4: mako.v2.AgentProfileInfo
-	(*ListNodes)(nil),             // 5: mako.v2.ListNodes
-	(*Nodes)(nil),                 // 6: mako.v2.Nodes
-	(*NodeState)(nil),             // 7: mako.v2.NodeState
-	(*Workspace)(nil),             // 8: mako.v2.Workspace
-	(*LayoutStage)(nil),           // 9: mako.v2.LayoutStage
-	(*LayoutDecision)(nil),        // 10: mako.v2.LayoutDecision
-	(*GetWorkspace)(nil),          // 11: mako.v2.GetWorkspace
-	(*Watch)(nil),                 // 12: mako.v2.Watch
-	(*Changed)(nil),               // 13: mako.v2.Changed
-	(*Access)(nil),                // 14: mako.v2.Access
-	(*AccessInfo)(nil),            // 15: mako.v2.AccessInfo
-	(*Pairing)(nil),               // 16: mako.v2.Pairing
-	(*AccessKey)(nil),             // 17: mako.v2.AccessKey
-	(*AccessRequest)(nil),         // 18: mako.v2.AccessRequest
-	(*SSHHostSpec)(nil),           // 19: mako.v2.SSHHostSpec
-	(*TestSSHHost)(nil),           // 20: mako.v2.TestSSHHost
-	(*SSHHostTestResult)(nil),     // 21: mako.v2.SSHHostTestResult
-	(*InstallSSHHost)(nil),        // 22: mako.v2.InstallSSHHost
-	(*SSHHostInstallEvent)(nil),   // 23: mako.v2.SSHHostInstallEvent
-	(*ShutdownDaemon)(nil),        // 24: mako.v2.ShutdownDaemon
-	(*ShutdownDaemonResult)(nil),  // 25: mako.v2.ShutdownDaemonResult
-	(*ListCoreProcesses)(nil),     // 26: mako.v2.ListCoreProcesses
-	(*CoreProcessInfo)(nil),       // 27: mako.v2.CoreProcessInfo
-	(*CoreProcesses)(nil),         // 28: mako.v2.CoreProcesses
-	(*KillCoreProcess)(nil),       // 29: mako.v2.KillCoreProcess
-	(*KillCoreProcessResult)(nil), // 30: mako.v2.KillCoreProcessResult
-	nil,                           // 31: mako.v2.Node.AgentSyncConflictsEntry
-	(*timestamppb.Timestamp)(nil), // 32: google.protobuf.Timestamp
-	(*ProjectScope)(nil),          // 33: mako.v2.ProjectScope
-	(*SessionInfo)(nil),           // 34: mako.v2.SessionInfo
-	(*WorkspaceState)(nil),        // 35: mako.v2.WorkspaceState
+	(*Hello)(nil),                    // 0: mako.v2.Hello
+	(*Welcome)(nil),                  // 1: mako.v2.Welcome
+	(*Node)(nil),                     // 2: mako.v2.Node
+	(*AgentInfo)(nil),                // 3: mako.v2.AgentInfo
+	(*AgentProfileInfo)(nil),         // 4: mako.v2.AgentProfileInfo
+	(*ListNodes)(nil),                // 5: mako.v2.ListNodes
+	(*Nodes)(nil),                    // 6: mako.v2.Nodes
+	(*NodeState)(nil),                // 7: mako.v2.NodeState
+	(*Workspace)(nil),                // 8: mako.v2.Workspace
+	(*LayoutStage)(nil),              // 9: mako.v2.LayoutStage
+	(*LayoutDecision)(nil),           // 10: mako.v2.LayoutDecision
+	(*GetWorkspace)(nil),             // 11: mako.v2.GetWorkspace
+	(*Watch)(nil),                    // 12: mako.v2.Watch
+	(*Changed)(nil),                  // 13: mako.v2.Changed
+	(*Access)(nil),                   // 14: mako.v2.Access
+	(*AccessInfo)(nil),               // 15: mako.v2.AccessInfo
+	(*Pairing)(nil),                  // 16: mako.v2.Pairing
+	(*AccessKey)(nil),                // 17: mako.v2.AccessKey
+	(*AccessRequest)(nil),            // 18: mako.v2.AccessRequest
+	(*SSHHostSpec)(nil),              // 19: mako.v2.SSHHostSpec
+	(*TestSSHHost)(nil),              // 20: mako.v2.TestSSHHost
+	(*SSHHostTestResult)(nil),        // 21: mako.v2.SSHHostTestResult
+	(*InstallSSHHost)(nil),           // 22: mako.v2.InstallSSHHost
+	(*SSHHostInstallEvent)(nil),      // 23: mako.v2.SSHHostInstallEvent
+	(*ShutdownDaemon)(nil),           // 24: mako.v2.ShutdownDaemon
+	(*ShutdownDaemonResult)(nil),     // 25: mako.v2.ShutdownDaemonResult
+	(*ListCoreProcesses)(nil),        // 26: mako.v2.ListCoreProcesses
+	(*CoreProcessInfo)(nil),          // 27: mako.v2.CoreProcessInfo
+	(*CoreProcesses)(nil),            // 28: mako.v2.CoreProcesses
+	(*KillCoreProcess)(nil),          // 29: mako.v2.KillCoreProcess
+	(*KillCoreProcessResult)(nil),    // 30: mako.v2.KillCoreProcessResult
+	(*ListSessionProcesses)(nil),     // 31: mako.v2.ListSessionProcesses
+	(*SessionProcess)(nil),           // 32: mako.v2.SessionProcess
+	(*SessionProcessList)(nil),       // 33: mako.v2.SessionProcessList
+	(*SessionProcesses)(nil),         // 34: mako.v2.SessionProcesses
+	(*KillSessionProcess)(nil),       // 35: mako.v2.KillSessionProcess
+	(*KillSessionProcessResult)(nil), // 36: mako.v2.KillSessionProcessResult
+	nil,                              // 37: mako.v2.Node.AgentSyncConflictsEntry
+	(*timestamppb.Timestamp)(nil),    // 38: google.protobuf.Timestamp
+	(*ProjectScope)(nil),             // 39: mako.v2.ProjectScope
+	(*SessionInfo)(nil),              // 40: mako.v2.SessionInfo
+	(*WorkspaceState)(nil),           // 41: mako.v2.WorkspaceState
 }
 var file_mako_v2_mesh_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.Welcome.node:type_name -> mako.v2.Node
-	32, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
+	38, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
 	3,  // 2: mako.v2.Node.agents:type_name -> mako.v2.AgentInfo
-	32, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
-	33, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
-	31, // 5: mako.v2.Node.agent_sync_conflicts:type_name -> mako.v2.Node.AgentSyncConflictsEntry
+	38, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
+	39, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
+	37, // 5: mako.v2.Node.agent_sync_conflicts:type_name -> mako.v2.Node.AgentSyncConflictsEntry
 	4,  // 6: mako.v2.AgentInfo.profile_details:type_name -> mako.v2.AgentProfileInfo
 	2,  // 7: mako.v2.Nodes.nodes:type_name -> mako.v2.Node
 	2,  // 8: mako.v2.NodeState.node:type_name -> mako.v2.Node
-	34, // 9: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
+	40, // 9: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
 	2,  // 10: mako.v2.NodeState.peers:type_name -> mako.v2.Node
 	8,  // 11: mako.v2.NodeState.workspace:type_name -> mako.v2.Workspace
-	35, // 12: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
+	41, // 12: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
 	9,  // 13: mako.v2.Workspace.stage:type_name -> mako.v2.LayoutStage
 	17, // 14: mako.v2.AccessInfo.key:type_name -> mako.v2.AccessKey
 	17, // 15: mako.v2.AccessInfo.owner:type_name -> mako.v2.AccessKey
 	18, // 16: mako.v2.AccessInfo.requests:type_name -> mako.v2.AccessRequest
 	17, // 17: mako.v2.AccessInfo.keys:type_name -> mako.v2.AccessKey
 	16, // 18: mako.v2.AccessInfo.pairing:type_name -> mako.v2.Pairing
-	32, // 19: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
+	38, // 19: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
 	2,  // 20: mako.v2.AccessRequest.node:type_name -> mako.v2.Node
 	17, // 21: mako.v2.AccessRequest.key:type_name -> mako.v2.AccessKey
 	17, // 22: mako.v2.AccessRequest.owner:type_name -> mako.v2.AccessKey
-	32, // 23: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
+	38, // 23: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
 	19, // 24: mako.v2.TestSSHHost.host:type_name -> mako.v2.SSHHostSpec
 	19, // 25: mako.v2.InstallSSHHost.host:type_name -> mako.v2.SSHHostSpec
 	27, // 26: mako.v2.CoreProcesses.processes:type_name -> mako.v2.CoreProcessInfo
-	27, // [27:27] is the sub-list for method output_type
-	27, // [27:27] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	32, // 27: mako.v2.SessionProcessList.processes:type_name -> mako.v2.SessionProcess
+	33, // 28: mako.v2.SessionProcesses.sessions:type_name -> mako.v2.SessionProcessList
+	29, // [29:29] is the sub-list for method output_type
+	29, // [29:29] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_mesh_proto_init() }
@@ -2940,7 +3357,7 @@ func file_mako_v2_mesh_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_mesh_proto_rawDesc), len(file_mako_v2_mesh_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   32,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

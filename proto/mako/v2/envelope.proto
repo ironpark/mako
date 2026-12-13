@@ -326,6 +326,12 @@ message Envelope {
     WatchMessages watch_messages = 239;
     SessionMessages session_messages = 240;
     SendAgentMessage send_agent_message = 241;
+
+    // What a session runs, and ending a process of it (revision 84).
+    ListSessionProcesses list_session_processes = 242;
+    SessionProcesses session_processes = 243;
+    KillSessionProcess kill_session_process = 244;
+    KillSessionProcessResult kill_session_process_result = 245;
   }
 }
 

@@ -90,6 +90,7 @@ type Daemon struct {
 	worktreeHooks               worktreeHookManager
 
 	sessions        *registry
+	cpuMeter        cpuMeter // what each process ListSessionProcesses listed had used, to measure from
 	codexOnce       sync.Once
 	codex           *codexbridge.Manager
 	acpOnce         sync.Once
@@ -789,6 +790,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeRelayAgentMessage, protocol.TypeRelaySpawnAgent, protocol.TypeRelayStopAgent,
 		protocol.TypeListSess, protocol.TypeWatch, protocol.TypeWatchChat,
 		protocol.TypeWatchMessages, protocol.TypeSendAgentMessage,
+		protocol.TypeListSessionProcesses, protocol.TypeKillSessionProcess,
 		protocol.TypeOpenSession, protocol.TypeCloseSess, protocol.TypeRenameSess,
 		protocol.TypeListCommands, protocol.TypeAttach,
 		protocol.TypeWatchFiles, protocol.TypeListDir, protocol.TypeReadFile, protocol.TypeWriteFile, protocol.TypeStageFile,
@@ -1010,6 +1012,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleReadUsageAnalytics(ctx, stream, env)
 	case protocol.TypeListCoreProcesses:
 		return d.handleListCoreProcesses(ctx, stream, env)
+	case protocol.TypeListSessionProcesses:
+		return d.handleListSessionProcesses(ctx, stream, env)
+	case protocol.TypeKillSessionProcess:
+		return d.handleKillSessionProcess(ctx, stream, env)
 	case protocol.TypeKillCoreProcess:
 		return d.handleKillCoreProcess(ctx, stream, env)
 	case protocol.TypeRewindSession:

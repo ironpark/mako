@@ -222,6 +222,10 @@ public  final class Envelope extends
     WATCH_MESSAGES(239),
     SESSION_MESSAGES(240),
     SEND_AGENT_MESSAGE(241),
+    LIST_SESSION_PROCESSES(242),
+    SESSION_PROCESSES(243),
+    KILL_SESSION_PROCESS(244),
+    KILL_SESSION_PROCESS_RESULT(245),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -433,6 +437,10 @@ public  final class Envelope extends
         case 239: return WATCH_MESSAGES;
         case 240: return SESSION_MESSAGES;
         case 241: return SEND_AGENT_MESSAGE;
+        case 242: return LIST_SESSION_PROCESSES;
+        case 243: return SESSION_PROCESSES;
+        case 244: return KILL_SESSION_PROCESS;
+        case 245: return KILL_SESSION_PROCESS_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -11201,6 +11209,226 @@ public  final class Envelope extends
     }
   }
 
+  public static final int LIST_SESSION_PROCESSES_FIELD_NUMBER = 242;
+  /**
+   * <pre>
+   * What a session runs, and ending a process of it (revision 84).
+   * </pre>
+   *
+   * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListSessionProcesses() {
+    return bodyCase_ == 242;
+  }
+  /**
+   * <pre>
+   * What a session runs, and ending a process of it (revision 84).
+   * </pre>
+   *
+   * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListSessionProcesses getListSessionProcesses() {
+    if (bodyCase_ == 242) {
+       return (dev.ironpark.mako.v2.ListSessionProcesses) body_;
+    }
+    return dev.ironpark.mako.v2.ListSessionProcesses.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * What a session runs, and ending a process of it (revision 84).
+   * </pre>
+   *
+   * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+   */
+  private void setListSessionProcesses(dev.ironpark.mako.v2.ListSessionProcesses value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 242;
+  }
+  /**
+   * <pre>
+   * What a session runs, and ending a process of it (revision 84).
+   * </pre>
+   *
+   * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+   */
+  private void mergeListSessionProcesses(dev.ironpark.mako.v2.ListSessionProcesses value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 242 &&
+        body_ != dev.ironpark.mako.v2.ListSessionProcesses.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListSessionProcesses.newBuilder((dev.ironpark.mako.v2.ListSessionProcesses) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 242;
+  }
+  /**
+   * <pre>
+   * What a session runs, and ending a process of it (revision 84).
+   * </pre>
+   *
+   * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+   */
+  private void clearListSessionProcesses() {
+    if (bodyCase_ == 242) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SESSION_PROCESSES_FIELD_NUMBER = 243;
+  /**
+   * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSessionProcesses() {
+    return bodyCase_ == 243;
+  }
+  /**
+   * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SessionProcesses getSessionProcesses() {
+    if (bodyCase_ == 243) {
+       return (dev.ironpark.mako.v2.SessionProcesses) body_;
+    }
+    return dev.ironpark.mako.v2.SessionProcesses.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+   */
+  private void setSessionProcesses(dev.ironpark.mako.v2.SessionProcesses value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 243;
+  }
+  /**
+   * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+   */
+  private void mergeSessionProcesses(dev.ironpark.mako.v2.SessionProcesses value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 243 &&
+        body_ != dev.ironpark.mako.v2.SessionProcesses.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SessionProcesses.newBuilder((dev.ironpark.mako.v2.SessionProcesses) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 243;
+  }
+  /**
+   * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+   */
+  private void clearSessionProcesses() {
+    if (bodyCase_ == 243) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int KILL_SESSION_PROCESS_FIELD_NUMBER = 244;
+  /**
+   * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+   */
+  @java.lang.Override
+  public boolean hasKillSessionProcess() {
+    return bodyCase_ == 244;
+  }
+  /**
+   * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.KillSessionProcess getKillSessionProcess() {
+    if (bodyCase_ == 244) {
+       return (dev.ironpark.mako.v2.KillSessionProcess) body_;
+    }
+    return dev.ironpark.mako.v2.KillSessionProcess.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+   */
+  private void setKillSessionProcess(dev.ironpark.mako.v2.KillSessionProcess value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 244;
+  }
+  /**
+   * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+   */
+  private void mergeKillSessionProcess(dev.ironpark.mako.v2.KillSessionProcess value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 244 &&
+        body_ != dev.ironpark.mako.v2.KillSessionProcess.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.KillSessionProcess.newBuilder((dev.ironpark.mako.v2.KillSessionProcess) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 244;
+  }
+  /**
+   * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+   */
+  private void clearKillSessionProcess() {
+    if (bodyCase_ == 244) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int KILL_SESSION_PROCESS_RESULT_FIELD_NUMBER = 245;
+  /**
+   * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasKillSessionProcessResult() {
+    return bodyCase_ == 245;
+  }
+  /**
+   * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.KillSessionProcessResult getKillSessionProcessResult() {
+    if (bodyCase_ == 245) {
+       return (dev.ironpark.mako.v2.KillSessionProcessResult) body_;
+    }
+    return dev.ironpark.mako.v2.KillSessionProcessResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+   */
+  private void setKillSessionProcessResult(dev.ironpark.mako.v2.KillSessionProcessResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 245;
+  }
+  /**
+   * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+   */
+  private void mergeKillSessionProcessResult(dev.ironpark.mako.v2.KillSessionProcessResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 245 &&
+        body_ != dev.ironpark.mako.v2.KillSessionProcessResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.KillSessionProcessResult.newBuilder((dev.ironpark.mako.v2.KillSessionProcessResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 245;
+  }
+  /**
+   * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+   */
+  private void clearKillSessionProcessResult() {
+    if (bodyCase_ == 245) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -21840,6 +22068,222 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * What a session runs, and ending a process of it (revision 84).
+     * </pre>
+     *
+     * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListSessionProcesses() {
+      return instance.hasListSessionProcesses();
+    }
+    /**
+     * <pre>
+     * What a session runs, and ending a process of it (revision 84).
+     * </pre>
+     *
+     * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListSessionProcesses getListSessionProcesses() {
+      return instance.getListSessionProcesses();
+    }
+    /**
+     * <pre>
+     * What a session runs, and ending a process of it (revision 84).
+     * </pre>
+     *
+     * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+     */
+    public Builder setListSessionProcesses(dev.ironpark.mako.v2.ListSessionProcesses value) {
+      copyOnWrite();
+      instance.setListSessionProcesses(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * What a session runs, and ending a process of it (revision 84).
+     * </pre>
+     *
+     * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+     */
+    public Builder setListSessionProcesses(
+        dev.ironpark.mako.v2.ListSessionProcesses.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListSessionProcesses(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * What a session runs, and ending a process of it (revision 84).
+     * </pre>
+     *
+     * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+     */
+    public Builder mergeListSessionProcesses(dev.ironpark.mako.v2.ListSessionProcesses value) {
+      copyOnWrite();
+      instance.mergeListSessionProcesses(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * What a session runs, and ending a process of it (revision 84).
+     * </pre>
+     *
+     * <code>.mako.v2.ListSessionProcesses list_session_processes = 242 [json_name = "listSessionProcesses"];</code>
+     */
+    public Builder clearListSessionProcesses() {
+      copyOnWrite();
+      instance.clearListSessionProcesses();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSessionProcesses() {
+      return instance.hasSessionProcesses();
+    }
+    /**
+     * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SessionProcesses getSessionProcesses() {
+      return instance.getSessionProcesses();
+    }
+    /**
+     * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+     */
+    public Builder setSessionProcesses(dev.ironpark.mako.v2.SessionProcesses value) {
+      copyOnWrite();
+      instance.setSessionProcesses(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+     */
+    public Builder setSessionProcesses(
+        dev.ironpark.mako.v2.SessionProcesses.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSessionProcesses(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+     */
+    public Builder mergeSessionProcesses(dev.ironpark.mako.v2.SessionProcesses value) {
+      copyOnWrite();
+      instance.mergeSessionProcesses(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionProcesses session_processes = 243 [json_name = "sessionProcesses"];</code>
+     */
+    public Builder clearSessionProcesses() {
+      copyOnWrite();
+      instance.clearSessionProcesses();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+     */
+    @java.lang.Override
+    public boolean hasKillSessionProcess() {
+      return instance.hasKillSessionProcess();
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.KillSessionProcess getKillSessionProcess() {
+      return instance.getKillSessionProcess();
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+     */
+    public Builder setKillSessionProcess(dev.ironpark.mako.v2.KillSessionProcess value) {
+      copyOnWrite();
+      instance.setKillSessionProcess(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+     */
+    public Builder setKillSessionProcess(
+        dev.ironpark.mako.v2.KillSessionProcess.Builder builderForValue) {
+      copyOnWrite();
+      instance.setKillSessionProcess(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+     */
+    public Builder mergeKillSessionProcess(dev.ironpark.mako.v2.KillSessionProcess value) {
+      copyOnWrite();
+      instance.mergeKillSessionProcess(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcess kill_session_process = 244 [json_name = "killSessionProcess"];</code>
+     */
+    public Builder clearKillSessionProcess() {
+      copyOnWrite();
+      instance.clearKillSessionProcess();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasKillSessionProcessResult() {
+      return instance.hasKillSessionProcessResult();
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.KillSessionProcessResult getKillSessionProcessResult() {
+      return instance.getKillSessionProcessResult();
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+     */
+    public Builder setKillSessionProcessResult(dev.ironpark.mako.v2.KillSessionProcessResult value) {
+      copyOnWrite();
+      instance.setKillSessionProcessResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+     */
+    public Builder setKillSessionProcessResult(
+        dev.ironpark.mako.v2.KillSessionProcessResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setKillSessionProcessResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+     */
+    public Builder mergeKillSessionProcessResult(dev.ironpark.mako.v2.KillSessionProcessResult value) {
+      copyOnWrite();
+      instance.mergeKillSessionProcessResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.KillSessionProcessResult kill_session_process_result = 245 [json_name = "killSessionProcessResult"];</code>
+     */
+    public Builder clearKillSessionProcessResult() {
+      copyOnWrite();
+      instance.clearKillSessionProcessResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -22056,9 +22500,13 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.WatchMessages.class,
             dev.ironpark.mako.v2.SessionMessages.class,
             dev.ironpark.mako.v2.SendAgentMessage.class,
+            dev.ironpark.mako.v2.ListSessionProcesses.class,
+            dev.ironpark.mako.v2.SessionProcesses.class,
+            dev.ironpark.mako.v2.KillSessionProcess.class,
+            dev.ironpark.mako.v2.KillSessionProcessResult.class,
           };
           java.lang.String info =
-              "\u0000\u00c6\u0001\u0000\u0001\u00f1\u00c6\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00ca\u0001\u0000\u0001\u00f5\u00ca\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -22085,7 +22533,7 @@ public  final class Envelope extends
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
               "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
               "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1" +
-              "<\u0000";
+              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

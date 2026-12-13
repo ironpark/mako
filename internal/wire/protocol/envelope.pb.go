@@ -238,6 +238,10 @@ type Envelope struct {
 	//	*Envelope_WatchMessages
 	//	*Envelope_SessionMessages
 	//	*Envelope_SendAgentMessage
+	//	*Envelope_ListSessionProcesses
+	//	*Envelope_SessionProcesses
+	//	*Envelope_KillSessionProcess
+	//	*Envelope_KillSessionProcessResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2058,6 +2062,42 @@ func (x *Envelope) GetSendAgentMessage() *SendAgentMessage {
 	return nil
 }
 
+func (x *Envelope) GetListSessionProcesses() *ListSessionProcesses {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListSessionProcesses); ok {
+			return x.ListSessionProcesses
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSessionProcesses() *SessionProcesses {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SessionProcesses); ok {
+			return x.SessionProcesses
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetKillSessionProcess() *KillSessionProcess {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_KillSessionProcess); ok {
+			return x.KillSessionProcess
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetKillSessionProcessResult() *KillSessionProcessResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_KillSessionProcessResult); ok {
+			return x.KillSessionProcessResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2889,6 +2929,23 @@ type Envelope_SendAgentMessage struct {
 	SendAgentMessage *SendAgentMessage `protobuf:"bytes,241,opt,name=send_agent_message,json=sendAgentMessage,proto3,oneof"`
 }
 
+type Envelope_ListSessionProcesses struct {
+	// What a session runs, and ending a process of it (revision 84).
+	ListSessionProcesses *ListSessionProcesses `protobuf:"bytes,242,opt,name=list_session_processes,json=listSessionProcesses,proto3,oneof"`
+}
+
+type Envelope_SessionProcesses struct {
+	SessionProcesses *SessionProcesses `protobuf:"bytes,243,opt,name=session_processes,json=sessionProcesses,proto3,oneof"`
+}
+
+type Envelope_KillSessionProcess struct {
+	KillSessionProcess *KillSessionProcess `protobuf:"bytes,244,opt,name=kill_session_process,json=killSessionProcess,proto3,oneof"`
+}
+
+type Envelope_KillSessionProcessResult struct {
+	KillSessionProcessResult *KillSessionProcessResult `protobuf:"bytes,245,opt,name=kill_session_process_result,json=killSessionProcessResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -3281,6 +3338,14 @@ func (*Envelope_SessionMessages) isEnvelope_Body() {}
 
 func (*Envelope_SendAgentMessage) isEnvelope_Body() {}
 
+func (*Envelope_ListSessionProcesses) isEnvelope_Body() {}
+
+func (*Envelope_SessionProcesses) isEnvelope_Body() {}
+
+func (*Envelope_KillSessionProcess) isEnvelope_Body() {}
+
+func (*Envelope_KillSessionProcessResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3350,7 +3415,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xeda\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xc7d\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3576,7 +3641,11 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x18kill_core_process_result\x18\xee\x01 \x01(\v2\x1e.mako.v2.KillCoreProcessResultH\x00R\x15killCoreProcessResult\x12@\n" +
 	"\x0ewatch_messages\x18\xef\x01 \x01(\v2\x16.mako.v2.WatchMessagesH\x00R\rwatchMessages\x12F\n" +
 	"\x10session_messages\x18\xf0\x01 \x01(\v2\x18.mako.v2.SessionMessagesH\x00R\x0fsessionMessages\x12J\n" +
-	"\x12send_agent_message\x18\xf1\x01 \x01(\v2\x19.mako.v2.SendAgentMessageH\x00R\x10sendAgentMessageB\x06\n" +
+	"\x12send_agent_message\x18\xf1\x01 \x01(\v2\x19.mako.v2.SendAgentMessageH\x00R\x10sendAgentMessage\x12V\n" +
+	"\x16list_session_processes\x18\xf2\x01 \x01(\v2\x1d.mako.v2.ListSessionProcessesH\x00R\x14listSessionProcesses\x12I\n" +
+	"\x11session_processes\x18\xf3\x01 \x01(\v2\x19.mako.v2.SessionProcessesH\x00R\x10sessionProcesses\x12P\n" +
+	"\x14kill_session_process\x18\xf4\x01 \x01(\v2\x1b.mako.v2.KillSessionProcessH\x00R\x12killSessionProcess\x12c\n" +
+	"\x1bkill_session_process_result\x18\xf5\x01 \x01(\v2!.mako.v2.KillSessionProcessResultH\x00R\x18killSessionProcessResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3794,6 +3863,10 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*WatchMessages)(nil),                 // 194: mako.v2.WatchMessages
 	(*SessionMessages)(nil),               // 195: mako.v2.SessionMessages
 	(*SendAgentMessage)(nil),              // 196: mako.v2.SendAgentMessage
+	(*ListSessionProcesses)(nil),          // 197: mako.v2.ListSessionProcesses
+	(*SessionProcesses)(nil),              // 198: mako.v2.SessionProcesses
+	(*KillSessionProcess)(nil),            // 199: mako.v2.KillSessionProcess
+	(*KillSessionProcessResult)(nil),      // 200: mako.v2.KillSessionProcessResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3992,11 +4065,15 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	194, // 193: mako.v2.Envelope.watch_messages:type_name -> mako.v2.WatchMessages
 	195, // 194: mako.v2.Envelope.session_messages:type_name -> mako.v2.SessionMessages
 	196, // 195: mako.v2.Envelope.send_agent_message:type_name -> mako.v2.SendAgentMessage
-	196, // [196:196] is the sub-list for method output_type
-	196, // [196:196] is the sub-list for method input_type
-	196, // [196:196] is the sub-list for extension type_name
-	196, // [196:196] is the sub-list for extension extendee
-	0,   // [0:196] is the sub-list for field type_name
+	197, // 196: mako.v2.Envelope.list_session_processes:type_name -> mako.v2.ListSessionProcesses
+	198, // 197: mako.v2.Envelope.session_processes:type_name -> mako.v2.SessionProcesses
+	199, // 198: mako.v2.Envelope.kill_session_process:type_name -> mako.v2.KillSessionProcess
+	200, // 199: mako.v2.Envelope.kill_session_process_result:type_name -> mako.v2.KillSessionProcessResult
+	200, // [200:200] is the sub-list for method output_type
+	200, // [200:200] is the sub-list for method input_type
+	200, // [200:200] is the sub-list for extension type_name
+	200, // [200:200] is the sub-list for extension extendee
+	0,   // [0:200] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4220,6 +4297,10 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_WatchMessages)(nil),
 		(*Envelope_SessionMessages)(nil),
 		(*Envelope_SendAgentMessage)(nil),
+		(*Envelope_ListSessionProcesses)(nil),
+		(*Envelope_SessionProcesses)(nil),
+		(*Envelope_KillSessionProcess)(nil),
+		(*Envelope_KillSessionProcessResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
