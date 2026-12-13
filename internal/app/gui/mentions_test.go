@@ -31,6 +31,9 @@ func TestComposerFileMentions(t *testing.T) {
 	}
 	m.sessions.Attached.Set([]string{"s"})
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: project}})
+	// Session state can outlive the view that first created it.
+	dispose := ggui.Root(func() { m.chatState("s") })
+	dispose()
 	state := m.chatState("s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(600, 450))
 	defer p.Close()
@@ -39,16 +42,23 @@ func TestComposerFileMentions(t *testing.T) {
 	p.Click(field.Rect.Center())
 	p.Frame()
 	before, _ := p.Semantics().Find(ggui.RoleTextField, T("Message"))
-	p.Text("리뷰 @main")
+	p.Text("@")
 	p.Frame()
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := ggui.Peek(state.draft); got != "리뷰 @main" {
+	if got := ggui.Peek(state.draft); got != "@" {
 		t.Fatalf("Enter while loading: %q", got)
 	}
 	runPosted(t, posted)
 	p.Frame()
 	names := func() string { return ggui.Untrack(func() string { return matchNames(m.menuItems("s", state)) }) }
+	if got := names(); got != "README.md src/ src/hello world.md src/main.go src/main_test.go" {
+		t.Fatalf("bare @: %q", got)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyBackspace)
+	p.Text("리뷰 @main")
+	p.Frame()
+	p.Frame()
 	if got := names(); got != "src/main.go src/main_test.go" {
 		t.Fatalf("got %q", got)
 	}

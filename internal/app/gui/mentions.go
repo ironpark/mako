@@ -56,17 +56,7 @@ type mentionMenu struct {
 }
 
 func newMentionMenu() *mentionMenu {
-	f := &mentionMenu{query: ggui.State(mentionQuery{}), paths: ggui.State[*quickFiles](nil)}
-	// Ranking can scan the whole project. Moving the highlight must not repeat it.
-	f.matches = ggui.Derived(func() []rankedFile {
-		q := f.query.Get()
-		paths := f.paths.Get()
-		if q.input == nil || paths == nil {
-			return nil
-		}
-		return rankFiles(paths.Files, strings.TrimPrefix(q.prefix, "./"), 6)
-	})
-	return f
+	return &mentionMenu{query: ggui.State(mentionQuery{}), paths: ggui.State[*quickFiles](nil)}
 }
 
 func (f *mentionMenu) followCaret(input *widget.TextInputWidget) {
@@ -83,6 +73,17 @@ func (f *mentionMenu) followCaret(input *widget.TextInputWidget) {
 
 func (m *model) followMentions(id string, state *chatState, input *widget.TextInputWidget) {
 	f := state.menu.files
+	// The session outlives individual views. Own the ranking computation
+	// here so a remounted editor always observes the current file list.
+	// Ranking can scan the whole project. Moving the highlight must not repeat it.
+	f.matches = ggui.Derived(func() []rankedFile {
+		q := f.query.Get()
+		paths := f.paths.Get()
+		if q.input == nil || paths == nil {
+			return nil
+		}
+		return rankFiles(paths.Files, strings.TrimPrefix(q.prefix, "./"), 6)
+	})
 	ggui.OnCleanup(func() {
 		if q := ggui.Peek(f.query); q.input == input || q.input == nil {
 			f.query.Set(mentionQuery{})
