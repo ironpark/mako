@@ -23,7 +23,11 @@ func chatPreview(m *model) ggui.Widget {
 		Branch: "main", Repo: "/workspace/mako", GitStamp: "1",
 		Status: protocol.AgentWorking, StatusAt: timestamppb.New(time.Now().Add(-10*time.Minute - 33*time.Second))},
 		{Id: "peer-claude", Agent: "claude", Name: "review", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWorking, ParentSessionId: "preview"},
-		{Id: "peer-codex", Agent: "codex", Name: "e2e probe", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWaiting, ParentSessionId: "preview"},
+		{Id: "peer-codex", Agent: "codex", Name: "e2e probe", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWaiting, ParentSessionId: "preview",
+			Approval: &protocol.Approval{Id: "q1", Tool: "AskUserQuestion", Questions: []*protocol.Question{{
+				Question: "Pin the probe's test server to port 3000? If it is taken, I'll use a free port.",
+				Options:  []*protocol.QuestionOption{{Label: "Pin 3000"}, {Label: "Use a free port"}},
+			}}}},
 	})
 	for kid, u := range map[string]*protocol.Usage{"peer-claude": {Context: 212_000, Window: 1_000_000}, "peer-codex": {Context: 68_000, Window: 400_000}} {
 		st := m.usageState(kid)
@@ -112,8 +116,29 @@ func chatPreview(m *model) ggui.Widget {
 		Limits: []*protocol.RateLimit{{Minutes: protocol.Week, Used: 8, Resets: time.Now().Add(4*24*time.Hour + 17*time.Hour).Unix()}}}
 	state.live.Set([]*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: "Adding the limit integer check"}})
 	state.result.Set(chatResult{Loaded: true, Chat: chat})
+	peerThreadPreview(m, args)
 	m.layout.Selected.Set("preview")
 	s, _ := m.session("preview")
 	m.treeLines = &treeLines{counts: ggui.State(map[string]treeCount{"preview": {stamp: s.GetNodeId() + "\x00" + s.GetProject() + "\x00" + s.GetGitStamp(), added: 17, removed: 10}})}
 	return widget.Column(workspaceHeader(m), widget.Expanded(chatView(m, "preview", 1))).Stretch()
+}
+
+// peerThreadPreview gives the agent codex, which the preview's session
+// spawned, a conversation of its own and a message left for it, for the
+// thread the preview opens.
+func peerThreadPreview(m *model, args func(...string) string) {
+	at := func(ago time.Duration) int64 { return time.Now().Add(-ago).UnixMilli() }
+	// A node new enough to write to the agent from its thread.
+	m.sessions.Conn.Set(connState{Self: &protocol.Node{Revision: protocol.Revision}})
+	peer := m.chatState("peer-codex")
+	peer.loading = true // no daemon to read it from
+	peer.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "peer", Messages: []*protocol.ChatMessage{
+		{Role: "user", Id: "p1", At: at(4 * time.Minute), Text: "[Mako message 3 from session preview (GUI: page the model picker). Answer with send_message to preview if it asks for one.]\nWrite an e2e probe that checks the toolbar comes back. Scroll the model picker to page 2 and check `next_cursor`."},
+		{Role: "tool", Id: "p2", Tool: "apply_patch", Kind: protocol.ToolEdit, Text: args("path", "probe/toolbar_restore.e2e.ts"), Result: "Success. Updated the following files:\nA probe/toolbar_restore.e2e.ts"},
+		{Role: "tool", Id: "p3", Tool: "shell", Kind: protocol.ToolShell, Text: args("command", "pnpm e2e --list"), Result: "1 probe found"},
+		{Role: "assistant", Id: "p4", At: at(time.Minute), Text: "The probe's skeleton is in place. It only needs to know how to start the server."},
+	}}})
+	m.chatState("preview").thread.messages.Set([]*protocol.AgentMessage{
+		{Id: 9, FromSessionId: "user", ToSessionId: "peer-codex", Text: "Read the port from the env first.", State: "pending"},
+	})
 }

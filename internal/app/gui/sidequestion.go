@@ -213,6 +213,7 @@ func (m *model) openSideQuestion(id string) {
 	sq := state.side
 	info, _ := m.session(id)
 	sq.loadHistory(info)
+	state.thread.peer.Set("") // one panel at the side at a time
 	sq.open.Set(true)
 	sq.asking.Set(true)
 	sq.err.Set("")

@@ -599,6 +599,12 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(setTheme("dark")), frames(5), shot("chat-worklog"),
 					tap("Edit  "), frames(3), tap("Grep  model"), frames(3), tap("Bash  "), frames(8), shot("chat-worklog-open"),
 					do(setTheme("light")), frames(5), shot("chat-worklog-light"),
+					do(setTheme("dark")), do(func() { m.openThread("preview", "peer-codex") }), frames(8),
+					do(func() {
+						m.chatState("preview").thread.messages.Set([]*protocol.AgentMessage{
+							{Id: 9, FromSessionId: "user", ToSessionId: "peer-codex", Text: "Read the port from the env first.", State: "pending"},
+						})
+					}), frames(5), shot("chat-thread"),
 				}
 			}
 			if railOnly && !sidebarOnly && !settingsOnly && !chatOnly {

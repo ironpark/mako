@@ -41,13 +41,13 @@ func TestATeamStandsInItsSessionsDock(t *testing.T) {
 	capsule, _ := p.Semantics().Find(ggui.RoleButton, "probe")
 	p.Click(capsule.Rect.Center())
 	p.Frame()
-	if got := m.layout.activeTab(); got != "k2" {
-		t.Fatalf("the window shows %q, want the capsule's session k2", got)
+	if got := ggui.Peek(m.chatState("s").thread.peer); got != "k2" {
+		t.Fatalf("the chat's thread is %q, want the capsule's agent k2", got)
 	}
 }
 
 // The header counts the agents of a session's team that wait on the user,
-// and its mark opens the first of them.
+// and its mark opens the thread of the first of them.
 func TestTheHeaderCountsTheTeamThatWaitsOnTheUser(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
@@ -66,8 +66,8 @@ func TestTheHeaderCountsTheTeamThatWaitsOnTheUser(t *testing.T) {
 	}
 	p.Click(mark.Rect.Center())
 	p.Frame()
-	if got := m.layout.activeTab(); got != "k2" {
-		t.Fatalf("the mark opened %q, want k2", got)
+	if got := ggui.Peek(m.chatState("s").thread.peer); got != "k2" {
+		t.Fatalf("the mark opened the thread of %q, want k2", got)
 	}
 }
 

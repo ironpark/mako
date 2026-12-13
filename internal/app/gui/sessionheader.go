@@ -66,7 +66,7 @@ func teamAsks(m *model, id string) ggui.Widget {
 			widget.Text(label).Size(12).Color(skin.DotWaiting).NoWrap(),
 		).Gap(7).Align(widget.AlignCenter)
 		first := asking[0]
-		return ui.ButtonWith(widget.Box(face).Pad(3, 10).Radius(7).Border(1, skin.DotWaiting.Alpha(.45)), func() { m.showTab(first) }).
+		return ui.ButtonWith(widget.Box(face).Pad(3, 10).Radius(7).Border(1, skin.DotWaiting.Alpha(.45)), func() { m.openThread(id, first) }).
 			Ghost().Pad(0).Radius(7).Name(label)
 	})
 }

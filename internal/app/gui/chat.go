@@ -118,6 +118,9 @@ type chatState struct {
 	// side holds ephemeral /btw side-question input and answer card state
 	// for this session; never persisted or added to the conversation history.
 	side *sideQuestionState
+	// thread is the thread of an agent the session spawned, shown at the
+	// chat's side in place of its side chat.
+	thread peerThread
 	// afterRead runs once a read lands that went out after it was asked
 	// for; reread asks for one more read, the one out having gone first.
 	afterRead []func()
@@ -148,6 +151,7 @@ func newChatState() *chatState {
 		dismissedSuggestion: ggui.State(""),
 		ghostCaret:          ggui.State(true),
 		side:                newSideQuestionState(),
+		thread:              newPeerThread(),
 		host:                hostShare{others: ggui.State[[]*protocol.HostClient](nil).WithEqual(deepEqual), note: ggui.State("")},
 		pending: ggui.State[[]pendingMessage](nil).WithEqual(func(a, b []pendingMessage) bool {
 			return slices.Equal(a, b)
@@ -625,8 +629,9 @@ func (v *viewToggle) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(v.child, r)
 }
 
-func chatView(m *model, id string, group int) ggui.Widget {
-	state := m.chatState(id)
+// followConversation reads session id's conversation into state, and
+// follows it, for as long as the view being built shows.
+func followConversation(m *model, id string, state *chatState) {
 	ggui.Effect(func() ggui.Cleanup {
 		m.loadChat(id, state)
 		unfollow := m.followChat(id, "", state, func(then func()) { readThen(state, then, func() { m.loadChat(id, state) }) })
@@ -640,10 +645,13 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		})
 		return func() { unfollow(); unhost(); stop() }
 	})
+}
 
-	scroll := &widget.ScrollController{}
-	offset := ggui.State(0.0)
-	loaded := ggui.Derived(func() []*protocol.ChatMessage {
+// conversationTurns are the messages of the conversation state reads, and
+// its turns: what is logged, what was sent and is not yet, and the reply
+// on its way; with what the agent thinks as it does when thinking.
+func conversationTurns(state *chatState, thinking bool) (loaded ggui.Readable[[]*protocol.ChatMessage], turns ggui.Readable[[]chatTurnItem]) {
+	loaded = ggui.Derived(func() []*protocol.ChatMessage {
 		return chatMessages(state.result.Get(), state.older.Get())
 	})
 	logged := ggui.Derived(func() []chatTurnItem {
@@ -652,7 +660,15 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		turns := chatTurnsWithSegments(loaded.Get(), agentsByCall(v.Chat.GetAgents()), fullHistory, outerTruncated, v.Chat.GetConversation())
 		return append(turns, pendingTurns(state.pending.Get())...)
 	}).WithEqual(deepEqual)
-	turns := withLive(logged, state, false)
+	return loaded, withLive(logged, state, thinking)
+}
+
+func chatView(m *model, id string, group int) ggui.Widget {
+	state := m.chatState(id)
+	followConversation(m, id, state)
+	scroll := &widget.ScrollController{}
+	offset := ggui.State(0.0)
+	loaded, turns := conversationTurns(state, false)
 	// What stands over the conversation: why it cannot be read, that it is
 	// on its way, or that more of it is further back.
 	head := ggui.Reactive(func() ggui.Widget {
@@ -712,10 +728,11 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	session := widget.Column(
 		widget.Expanded(widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}, hostBadge(m, id), toLatestButton(m, state, scroll, offset),
 			widget.Padding(widget.Align(chatTopRightChips(m, id, group)).At(1, 0), sessionOverlayInsetY, 18), findBar(m, id, find.finder())).Expand()),
-		exitedCard(m, id), authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), runningTasks(m, id), goalBanner(m, id), sessionDock(m, id, state),
+		exitedCard(m, id), authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), runningTasks(m, id), goalBanner(m, id), teamQuestions(m, id), sessionDock(m, id, state),
 	).Stretch()
 	withSide := widget.Row(
 		widget.Expanded(session),
+		peerThreadPanel(m, id, state),
 		sideChatPanel(m, id, state),
 	).Stretch()
 	// A subagent opened shows its conversation in place of the session's,

@@ -116,6 +116,10 @@ func parseMark(line string) (chatMark, bool) {
 	case kind == "note":
 		mark.Kind = markNote
 		rest = strings.TrimPrefix(rest, "about session ")
+	case kind == "message" && strings.HasPrefix(rest, "from the user"):
+		// The user's own word, left in the inbox from the window: the
+		// user's turn, as one typed.
+		return chatMark{Kind: markNone}, true
 	case strings.HasPrefix(rest, "from the plugin "):
 		mark.Kind = markPlugin
 		plugin, _, _ := strings.Cut(strings.TrimPrefix(rest, "from the plugin "), ":")
@@ -209,6 +213,13 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 		card := widget.Box(widget.Column(header, body).Stretch()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(4).MaxWidth(680)
 		var w ggui.Widget = &withCopy{content: card, button: copyButton(m, mk.Text)}
+		// From an agent the session spawned, its thread is a tap away.
+		if s, ok := sessionIn(sessions, mk.Session); ok && (mk.Kind == markMessage || mk.Kind == markNote) && s.GetParentSessionId() == id {
+			kid := mk.Session
+			thread := ui.ButtonWith(widget.Row(icon("messages-square").Size(12).Color(skin.Muted), widget.Text(T("Open its thread")).Size(12).Color(skin.Muted).NoWrap()).Gap(5).Align(widget.AlignCenter),
+				func() { m.openThread(id, kid) }).Ghost().Pad(3, 8).Radius(7).Name(T("Open its thread"))
+			w = widget.Column(w, thread).Gap(2)
+		}
 		rows = append(rows, widget.Align(w).At(pick(mk.Kind == markMetaPrompt, 1.0, 0.0), 0))
 	}
 	return widget.Column(rows...).Gap(8).Stretch()

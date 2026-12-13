@@ -18,7 +18,8 @@ import (
 // scrolls when they are more than it holds: the agent's avatar with its
 // program's glyph on it, its name, how full its context is, what it is
 // doing, and whether it waits on the user; its edge breathes while it is
-// at a turn. A capsule opens its session; the row's menu adds a team.
+// at a turn. A capsule opens its thread at the chat's side (peerthread.go);
+// the row's menu adds a team.
 
 // teamOf is the agents session id had mako spawn that still run.
 func teamOf(sessions []*protocol.SessionInfo, id string) []*protocol.SessionInfo {
@@ -52,7 +53,7 @@ func dockTeam(m *model, id string) ggui.Widget {
 		}
 		caps := make([]ggui.Widget, len(ids))
 		for i, kid := range ids {
-			caps[i] = teamCapsule(m, kid)
+			caps[i] = teamCapsule(m, id, kid)
 		}
 		head := widget.Row(
 			widget.Text(T("Team")).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.Muted).NoWrap(),
@@ -65,7 +66,7 @@ func dockTeam(m *model, id string) ggui.Widget {
 }
 
 // teamCapsule is session kid of a team, as a capsule that opens it.
-func teamCapsule(m *model, kid string) ggui.Widget {
+func teamCapsule(m *model, parent, kid string) ggui.Widget {
 	usage := m.usageState(kid)
 	ggui.Effect(func() ggui.Cleanup {
 		m.loadUsage(kid, usage)
@@ -101,9 +102,9 @@ func teamCapsule(m *model, kid string) ggui.Widget {
 	})
 	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius).Clip()
 	label := ggui.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
-	button := ui.ButtonWith(&dockFrame{child: face, working: live, radius: capsuleRadius}, func() { m.showTab(kid) }).
+	button := ui.ButtonWith(&dockFrame{child: face, working: live, radius: capsuleRadius}, func() { m.openThread(parent, kid) }).
 		Ghost().Pad(0).Radius(capsuleRadius).Name(label)
-	return ui.Tooltip(button, T("Open its session"))
+	return ui.Tooltip(button, T("Open its thread"))
 }
 
 // capsuleRadius rounds a team's capsules.
