@@ -2466,3 +2466,32 @@ func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
 		t.Fatalf("Escape in an empty search left the page %q", page)
 	}
 }
+
+// The section shown fills its row in the sidebar as the others do, rather
+// than shrinking to its label, where "Meta Prompts" wrapped onto a second
+// line that overran the row.
+func TestSettingsNavSelectedFillsRow(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
+	m.settings.Page.Set("settings")
+	m.settings.Section.Set("metaprompts")
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
+	}, ggui.Sz(1200, 900))
+	defer p.Close()
+	for range 3 {
+		p.Frame()
+	}
+	chosen, ok := p.Semantics().Find(ggui.RoleButton, T("Meta Prompts"))
+	if !ok {
+		t.Fatalf("Meta Prompts button missing from settings sidebar:\n%s", p.Semantics().String())
+	}
+	other, ok := p.Semantics().Find(ggui.RoleButton, T("Skills"))
+	if !ok {
+		t.Fatalf("Skills button missing from settings sidebar:\n%s", p.Semantics().String())
+	}
+	if chosen.Rect.Size != other.Rect.Size {
+		t.Fatalf("the section shown is %v, the others %v", chosen.Rect.Size, other.Rect.Size)
+	}
+}
