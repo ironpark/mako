@@ -13,18 +13,32 @@ func TestReadReadsThisProcess(t *testing.T) {
 	if !Supported {
 		t.Skip("no process accounts on this system")
 	}
-	// Spend some processor time, to read.
-	for end := time.Now().Add(30 * time.Millisecond); time.Now().Before(end); {
+	read := func() Process {
+		t.Helper()
+		p, ok := Read(os.Getpid())
+		if !ok {
+			t.Fatal("this process does not read")
+		}
+		return p
 	}
-	p, ok := Read(os.Getpid())
-	if !ok {
-		t.Fatal("this process does not read")
+	// A busy runner may deschedule us. Wait for a measured CPU tick
+	// instead of assuming that elapsed wall time was spent on CPU.
+	p := read()
+	start := p.CPU
+	deadline := time.Now().Add(5 * time.Second)
+	for p.CPU-start < clockTick {
+		if p.CPU < start || time.Now().After(deadline) {
+			t.Fatalf("processor time did not advance by a tick: %v -> %v", start, p.CPU)
+		}
+		for end := time.Now().Add(time.Millisecond); time.Now().Before(end); {
+		}
+		p = read()
 	}
 	exe, _ := os.Executable()
 	switch {
 	case p.PPID != os.Getppid():
 		t.Errorf("parent %d, want %d", p.PPID, os.Getppid())
-	case p.CPU < 20*time.Millisecond || p.CPU > time.Hour:
+	case p.CPU > time.Hour:
 		t.Errorf("processor time %v", p.CPU)
 	case p.RSS < 1<<20:
 		t.Errorf("resident memory %d", p.RSS)
