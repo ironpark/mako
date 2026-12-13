@@ -186,9 +186,8 @@ func TestChatToolRowsFold(t *testing.T) {
 	}
 }
 
-// The calls an agent makes between two things it says are one work log,
-// which tallies them by what they did; every log but the last folds to
-// that line. Calls of a sort that read as one share a row.
+// The calls an agent makes between two things it says are one work log, a
+// row a call shown as it is. Calls of a sort that read as one share a row.
 func TestAWorkLogHoldsTheCallsBetweenTwoThingsSaid(t *testing.T) {
 	msgs := []*protocol.ChatMessage{
 		{Role: "tool", Id: "r1", Tool: "Read", Kind: protocol.ToolRead, Detail: "a.go", Text: `{"path":"a.go"}`, Result: "READ_A"},
@@ -200,15 +199,12 @@ func TestAWorkLogHoldsTheCallsBetweenTwoThingsSaid(t *testing.T) {
 		{Role: "tool", Id: "b3", Tool: "Bash", Kind: protocol.ToolShell, Detail: "git diff", Text: `{"command":"git diff"}`},
 	}
 	turns := chatTurns(msgs, nil)
-	if len(turns) != 3 || len(turns[0].Messages) != 5 || !turns[0].Folded || len(turns[2].Messages) != 1 || turns[2].Folded {
-		t.Fatalf("turns %+v, want a folded log of 5, the prose, an open log of 1", turns)
+	if len(turns) != 3 || len(turns[0].Messages) != 5 || len(turns[2].Messages) != 1 {
+		t.Fatalf("turns %+v, want a log of 5, the prose, a log of 1", turns)
 	}
 	rows := workRows(turns[0].Messages, turns[0].Agents)
 	if len(rows) != 4 || len(rows[0].msgs) != 2 {
 		t.Fatalf("%d rows, the first of %d calls; want the reads in one row and a row for each other call", len(rows), len(rows[0].msgs))
-	}
-	if got, want := workTally(turns[0].Messages), "Edit 1 · Read 2 · Run 2"; got != want {
-		t.Fatalf("tally %q, want %q", got, want)
 	}
 
 	t.Setenv("MAKO_HOME", t.TempDir())
@@ -221,20 +217,10 @@ func TestAWorkLogHoldsTheCallsBetweenTwoThingsSaid(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 1400))
 	defer p.Close()
 	p.Frame()
-	if _, ok := p.Find("Bash  git diff"); !ok {
-		t.Fatalf("the last log's row is missing:\n%s", p.Semantics().String())
-	}
-	if _, ok := p.Find("Edit  a.go"); ok {
-		t.Fatal("a folded log showed its rows")
-	}
-	head, ok := p.Find(Tf("Work · %d", 5))
-	if !ok {
-		t.Fatalf("no log line:\n%s", p.Semantics().String())
-	}
-	p.Click(head.Center())
-	p.Settle(time.Second)
-	if _, ok := p.Find("Edit  a.go"); !ok {
-		t.Fatalf("the opened log hid its edit:\n%s", p.Semantics().String())
+	for _, row := range []string{"Edit  a.go", "Bash  git diff"} {
+		if _, ok := p.Find(row); !ok {
+			t.Fatalf("no row %q:\n%s", row, p.Semantics().String())
+		}
 	}
 	if strings.Contains(p.Semantics().String(), "READ_A") {
 		t.Fatal("a read showed what it read before its chip was tapped")
@@ -263,8 +249,8 @@ func TestChatTurnsCoalesceSwarmCoordinationRuns(t *testing.T) {
 		{Role: "tool", Id: "9", Tool: "swarm_wait", Text: `{"since":65}`, Pending: true},
 	}
 	turns := chatTurns(msgs, nil)
-	if len(turns) != 1 || !turns[0].Folded || len(turns[0].Messages) != 9 || len(workRows(turns[0].Messages, turns[0].Agents)) != 1 {
-		t.Fatalf("got %d turns (%+v), want 1 folded log of 9 calls in one row", len(turns), turns)
+	if len(turns) != 1 || len(turns[0].Messages) != 9 || len(workRows(turns[0].Messages, turns[0].Agents)) != 1 {
+		t.Fatalf("got %d turns (%+v), want 1 log of 9 calls in one row", len(turns), turns)
 	}
 
 	// Substantive tools like post_message or Edit stay separate from sync runs.
@@ -273,8 +259,8 @@ func TestChatTurnsCoalesceSwarmCoordinationRuns(t *testing.T) {
 		&protocol.ChatMessage{Role: "tool", Id: "11", Tool: "read_board", Text: `{"since":66}`},
 	)
 	split := chatTurns(withPost, nil)
-	if len(split) != 1 || split[0].Folded {
-		t.Fatalf("got %d turns, want one open log", len(split))
+	if len(split) != 1 {
+		t.Fatalf("got %d turns, want one log", len(split))
 	}
 	if rows := workRows(split[0].Messages, split[0].Agents); len(rows) != 3 || len(rows[0].msgs) != 9 || len(rows[1].msgs) != 1 || len(rows[2].msgs) != 1 {
 		t.Fatalf("rows %+v, want [sync(9), post_message(1), sync(1)]", rows)

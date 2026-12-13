@@ -856,17 +856,9 @@ func toolGroupName(msg *protocol.ChatMessage) string {
 
 // chatTurns draws the conversation: the user on the right, the agent's prose
 // as a page, and each run of the calls it made between two things it said
-// as one work log. Every log but the last folds to the line that tallies
-// it, as does one of nothing but swarm coordination; the last is the
-// agent's work in hand.
+// as one work log.
 func chatTurns(messages []*protocol.ChatMessage, agents map[string]*protocol.SubAgent) []chatTurnItem {
 	var turns []chatTurnItem
-	lastRun := -1
-	for i := range messages {
-		if messages[i].GetRole() == "tool" && (i == 0 || messages[i-1].GetRole() != "tool") {
-			lastRun = i
-		}
-	}
 	seen := map[string]int{}
 	lastHandoff := -1
 	for i, msg := range messages {
@@ -880,14 +872,11 @@ func chatTurns(messages []*protocol.ChatMessage, agents map[string]*protocol.Sub
 		t := chatTurnItem{Key: chatMessageKey(messages[i]), UserTurnIndex: -1}
 		if messages[i].GetRole() == "tool" {
 			t.Key = "run:" + t.Key
-			sync := true
 			for i < len(messages) && messages[i].GetRole() == "tool" {
 				t.Messages = append(t.Messages, messages[i])
 				t.Agents = append(t.Agents, agents[messages[i].GetId()])
-				sync = sync && isSwarmSyncTool(messages[i])
 				i++
 			}
-			t.Folded = start != lastRun || sync
 		} else {
 			if messages[i].GetRole() == "user" && start > lastHandoff {
 				t.UserTurnIndex = userIdx
@@ -1017,7 +1006,6 @@ type chatTurnItem struct {
 	UserTurnIndex int         // 0-based index among user turns in the current segment; -1 for archived/non-user turns
 	FullHistory   bool        // true when offset 0 of the current conversation log is loaded with no pagination gap
 	Branch        *turnBranch // non-nil for user turns in a branchable segment (archived or current)
-	Folded        bool        // a work log folded to its line
 	Sending       bool        // a message sent, not yet in the log
 	Thinking      bool        // the agent thinks or reports a live activity status
 	Status        string      // live activity label (e.g. "Reading file…"), empty for default "Thinking…"

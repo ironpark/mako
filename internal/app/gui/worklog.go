@@ -21,16 +21,15 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// The work log is what an agent did between two things it said: one line
-// that tallies its calls by what they did, and under it a row a call, each
-// with a tile of the colour of its sort. Calls of a sort that read as one
+// The work log is what an agent did between two things it said: a row a
+// call, each with a tile of the colour of its sort. Calls of a sort that read as one
 // share a row: the files it read, its edits (a tab a file), the subagents
 // it started and the agents it had mako spawn. A row opens to what the
 // call did: an edit's diff, a search's matches with what matched marked, a
 // command's statements, laid out, and its output, read as the table it
 // often is.
 
-// workKind is what a call does, as the log tallies it.
+// workKind is what a call does, as the log colours it.
 type workKind uint8
 
 const (
@@ -45,14 +44,6 @@ const (
 	workOther
 	workKinds
 )
-
-// workTallies are how the log's line says how many calls of each kind it
-// holds, in the order it says them.
-var workTallies = [workKinds]string{
-	workEdit: "Edit %d", workSearch: "Search %d", workRead: "Read %d", workRun: "Run %d",
-	workDelegate: "Delegate %d", workWeb: "Web %d", workPlan: "Plan %d", workMessage: "Message %d",
-	workOther: "Other %d",
-}
 
 func workKindOf(msg *protocol.ChatMessage) workKind {
 	switch msg.GetKind() {
@@ -74,22 +65,6 @@ func workKindOf(msg *protocol.ChatMessage) workKind {
 		return workMessage
 	}
 	return workOther
-}
-
-// workTally is the log's line of how many calls of each kind it holds,
-// as "Edit 1 · Search 2 · Run 1".
-func workTally(msgs []*protocol.ChatMessage) string {
-	var n [workKinds]int
-	for _, msg := range msgs {
-		n[workKindOf(msg)]++
-	}
-	var parts []string
-	for k, c := range n {
-		if c > 0 {
-			parts = append(parts, Tf(workTallies[k], c))
-		}
-	}
-	return strings.Join(parts, " · ")
 }
 
 // workRow is the calls the log draws as one row, with the subagent each
@@ -153,60 +128,15 @@ func workRows(msgs []*protocol.ChatMessage, agents []*protocol.SubAgent) []workR
 	return rows
 }
 
-// workLog draws a run of calls: rows under a line that tallies them, which
-// folds them away; a run of one row is the row alone.
+// workLog draws a run of calls, a row for each set of calls that read as
+// one, on a spine through their tiles.
 func workLog(m *model, id string, state *chatState, t chatTurnItem) ggui.Widget {
 	rows := workRows(t.Messages, t.Agents)
 	views := make([]ggui.Widget, len(rows))
 	for i, r := range rows {
 		views[i] = workRowView(m, id, state, r)
 	}
-	body := &workSpine{child: widget.Column(views...).Gap(3).Stretch()}
-	if len(rows) == 1 {
-		return body
-	}
-	var failed, active bool
-	for i, msg := range t.Messages {
-		failed = failed || msg.GetError()
-		active = active || msg.GetPending() || t.Agents[i].GetRunning()
-	}
-	open := state.toolOpen("run:"+chatMessageKey(t.Messages[0]), !t.Folded || failed || active)
-	title := Tf("Work · %d", len(t.Messages))
-	parts := []ggui.Widget{
-		widget.Box(widget.Center(chevron(open, 14, skin.Muted))).Size(workTileSize, workTileSize),
-		widget.Text(title).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
-		widget.Expanded(muted(widget.Text(workTally(t.Messages)).Size(12.5).NoWrap().Ellipsis())),
-	}
-	if took := workTook(t.Messages); took > 0 {
-		parts = append(parts, muted(widget.Text(tookText(took)).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap()))
-	}
-	head := ui.ButtonWith(widget.Row(parts...).Gap(10).Align(widget.AlignCenter), func() { open.Set(!ggui.Untrack(open.Get)) }).
-		Ghost().Pad(4, 12, 4, 0).Radius(10).Name(title)
-	return widget.Column(head, reveal(open, func() ggui.Widget { return body })).Gap(3).Stretch()
-}
-
-// workTook is how long a run of calls took, in milliseconds: from the
-// first call to the last result, where the log says when each was; else
-// what the calls took, added up; 0 for a run of which neither is known.
-func workTook(msgs []*protocol.ChatMessage) int64 {
-	var from, to, sum int64
-	spans := true
-	for _, msg := range msgs {
-		sum += msg.GetTook()
-		at := msg.GetAt()
-		if at == 0 || msg.GetPending() {
-			spans = false
-			continue
-		}
-		if from == 0 || at < from {
-			from = at
-		}
-		to = max(to, at+msg.GetTook())
-	}
-	if spans && to > from {
-		return to - from
-	}
-	return sum
+	return &workSpine{child: widget.Column(views...).Gap(3).Stretch()}
 }
 
 // tookText says how long something took: "820ms", "1.8s", "2m 05s".

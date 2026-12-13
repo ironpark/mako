@@ -2905,16 +2905,6 @@ var catalogKo = gguii18n.Catalog{
 		"Terminating…":                    "종료 중…",
 
 		// The work log.
-		"Work · %d":                "작업 %d건",
-		"Edit %d":                  "편집 %d",
-		"Search %d":                "검색 %d",
-		"Read %d":                  "읽기 %d",
-		"Run %d":                   "실행 %d",
-		"Delegate %d":              "위임 %d",
-		"Web %d":                   "웹 %d",
-		"Plan %d":                  "계획 %d",
-		"Message %d":               "메시지 %d",
-		"Other %d":                 "기타 %d",
 		"Read":                     "읽기",
 		"Written":                  "새로 씀",
 		"Show %d more lines":       "아래 %d줄 더 보기",
