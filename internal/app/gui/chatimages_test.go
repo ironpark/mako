@@ -2,6 +2,9 @@ package gui
 
 import (
 	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -10,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // An image larger than it shows is kept with fewer pixels, at the size it
@@ -61,4 +65,47 @@ func TestTheImagesKeptAreBounded(t *testing.T) {
 	if c.bytes > c.max || c.kept.Len() != 3 {
 		t.Fatalf("%d bytes in %d kept", c.bytes, c.kept.Len())
 	}
+}
+
+func TestChatEmbedsMarkdownImagesFromSessionNode(t *testing.T) {
+	m, _, posted := linkedTestModel(t)
+	project := t.TempDir()
+	file := filepath.Join(project, "preview image.png")
+	f, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 640, 240))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info := &protocol.SessionInfo{Id: "chat", Project: project}
+	host := sessionPageHostFor(m, info.Id, info, "conversation.md")
+	absolute := filepath.ToSlash(file)
+	msg := &protocol.ChatMessage{Role: "assistant", Text: "### Preview\n\n![Preview](<" + absolute + ">)\n"}
+	p := ggui.NewProbe(chatTurn(m, info.Id, info, msg, nil, nil), ggui.Sz(900, 500))
+	defer p.Close()
+	p.Frame()
+	img := host.Image("preview%20image.png")
+	if img == nil || img != host.Image(testFileURL(file)) {
+		t.Fatal("relative path and file URL did not resolve to the same session image")
+	}
+	runPosted(t, posted)
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleImage, "Preview"); !ok {
+		t.Fatalf("missing embedded image: %s (%s)", p.Semantics(), ggui.Peek(img).Err)
+	}
+	if v := ggui.Peek(img); v.Img == nil || v.Img.Bounds().Dx() != 640 {
+		t.Fatal("expected full image resolution")
+	}
+	if (pageHost{m: m}).Image(absolute) != nil {
+		t.Fatal("context-free Markdown loaded a local file")
+	}
+	other := sessionPageHostFor(m, "other", &protocol.SessionInfo{NodeId: "another", Project: project}, "conversation.md")
+	if other.Image("preview%20image.png") == img {
+		t.Fatal("image shared across nodes")
+	}
+	runPosted(t, posted)
 }

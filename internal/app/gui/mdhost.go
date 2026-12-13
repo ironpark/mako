@@ -403,30 +403,33 @@ func (h pageHost) beside(rel string) string {
 	return resolvePath(parentDir(h.doc.Path), rel)
 }
 
-// Image is a picture read once: for the window from the web, or for the
-// file from beside it on its node.
+// Image reads local pictures on the owning node. Document tabs keep their
+// own images. Chat uses the bounded window cache, separate from thumbnails.
 func (h pageHost) Image(dest string) *ggui.StateValue[mdview.Image] {
-	switch {
-	case strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://"):
+	if isHTTPURL(dest) {
 		return h.m.webImage(dest)
-	case isImage(dest) || isSVG(dest):
-		doc := h.m.layout.docModel(h.id)
-		if doc == nil || h.doc.Path == "" {
-			return nil // nothing it is beside
-		}
-		where := h.beside(dest)
-		if doc.images == nil {
-			doc.images = map[string]*ggui.StateValue[mdview.Image]{}
-		}
-		img, ok := doc.images[where]
-		if !ok {
-			img = ggui.State(mdview.Image{Loading: true})
-			doc.images[where] = img
-			fetchImage(h.m, h.doc.Node, where, ggui.Sz(pageImageMax, pageImageMax), func(d decodedImage, err error) { img.Set(asMDImage(d, err)) })
-		}
+	}
+	where, _, ok := h.resolveFileLink(dest)
+	if !ok || !(isImage(where) || isSVG(where)) {
+		return nil
+	}
+	read := func(done func(decodedImage, error)) {
+		fetchImage(h.m, h.doc.Node, where, ggui.Sz(pageImageMax, pageImageMax), done)
+	}
+	doc := h.m.layout.docModel(h.id)
+	if doc == nil {
+		return h.m.cachedImage("markdown\x00"+h.doc.Node+"\x00"+where, read)
+	}
+	if doc.images == nil {
+		doc.images = map[string]*ggui.StateValue[mdview.Image]{}
+	}
+	if img := doc.images[where]; img != nil {
 		return img
 	}
-	return nil
+	img := ggui.State(mdview.Image{Loading: true})
+	doc.images[where] = img
+	read(func(d decodedImage, err error) { img.Set(asMDImage(d, err)) })
+	return img
 }
 
 // Code is a code block highlighted in its language, as the editor would.
