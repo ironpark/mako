@@ -103,6 +103,8 @@ github.com/ironpark/keychain v0.1.1 h1:F1IU+HLq0b+6o0U9EiGr1PvA5d/AtJwDCAdginDWc
 github.com/ironpark/keychain v0.1.1/go.mod h1:f7mYzCXx4n0MFuzvUpBRNT0iIdNpdsCW/ivhjfBJlbE=
 github.com/ironpark/qngg v0.9.0 h1:XRz0/x/eHbJ+OC3pmUcKEC03/UgOQGNOfnDyDn8QHuA=
 github.com/ironpark/qngg v0.9.0/go.mod h1:Knu2+e0JdEVj7/rNAlPcptM5SJFw+KGqoy8TtTOX/4c=
+github.com/ironpark/qngg v0.12.0 h1:RQVTRLjhzDGQda7nUlJnSBMrftBgIxHYHDts7TMTtmE=
+github.com/ironpark/qngg v0.12.0/go.mod h1:Knu2+e0JdEVj7/rNAlPcptM5SJFw+KGqoy8TtTOX/4c=
 github.com/ironpark/svgx v0.1.1 h1:bFy3tw84Mq4Gd30clBjyc96a2fF7O5wmRBjwywmWqlU=
 github.com/ironpark/svgx v0.1.1/go.mod h1:aGDLtE/dpl1HOmxvedxxSGkPjDHezooram4MwJcyDg4=
 github.com/ironpark/svgx v0.2.0 h1:GWh6e0r/iL64FXQ7jAzcTLROE3fgE9lnFTVDtHBeRAo=
