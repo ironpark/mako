@@ -248,7 +248,7 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 				info.ParentNodeId = saved.Def.ParentNodeID
 			}
 		}
-		info.AgentMessaging = d.takesMessages(info)
+		info.AgentMessaging = d.canReceiveAgentMessage(info)
 		read = func(ctx context.Context) (*protocol.Chat, error) {
 			chat, err := d.chatForSession(ctx, s, transcript.Span{})
 			if err != nil {
@@ -268,7 +268,7 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 			return readAgentResult{}, errors.New("session is not an agent of this project")
 		}
 		info = d.withHead(savedInfo)
-		info.AgentMessaging = false
+		info.AgentMessaging = d.canReceiveAgentMessage(info)
 		read = func(ctx context.Context) (*protocol.Chat, error) {
 			return d.chatForSaved(ctx, info, saved, transcript.Span{})
 		}

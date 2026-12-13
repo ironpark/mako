@@ -1280,7 +1280,11 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 		return nil, err
 	}
 	defer lease.Release()
+	return d.resumeSessionWithLease(ctx, lease)
+}
 
+func (d *Daemon) resumeSessionWithLease(ctx context.Context, lease *sessionstore.Lease) (*session.Session, error) {
+	id := lease.SessionID()
 	s, live := d.sessions.get(id)
 	var info *protocol.SessionInfo
 	if live {
@@ -1337,6 +1341,7 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 	}
 
 	var resumed *session.Session
+	var err error
 	req := d.withSessionRequestEnv(id, rec.Def.Request)
 	if nodeID := cmp.Or(rec.Def.Request.GetNodeId(), rec.Def.NodeID); config.IsSSHNodeID(nodeID) {
 		if !d.isDirectSSH(nodeID) {

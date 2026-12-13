@@ -416,7 +416,7 @@ func TestProjectMCPReadAgentBranchStoppedZeroTurnsAndTruncated(t *testing.T) {
 		t.Fatal("sleeping sibling is still live")
 	}
 	asleepZero := callProjectTool[readAgentResult](t, client, "read_agent", readAgentArgs{SessionID: sibling.ID(), Turns: &none})
-	if asleepZero.Session.State != protocol.StateStopped || asleepZero.Session.Messaging || asleepZero.Session.Branch != "feature/read-branch" || len(asleepZero.Turns) != 0 {
+	if asleepZero.Session.State != protocol.StateStopped || !asleepZero.Session.Messaging || asleepZero.Session.Branch != "feature/read-branch" || len(asleepZero.Turns) != 0 {
 		t.Fatalf("asleep turns=0: %+v", asleepZero)
 	}
 	asleepRead := callProjectTool[readAgentResult](t, client, "read_agent", readAgentArgs{SessionID: sibling.ID()})

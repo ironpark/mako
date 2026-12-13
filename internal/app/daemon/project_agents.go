@@ -49,7 +49,7 @@ func (d *Daemon) readProjectAgents(ctx context.Context, req *protocol.ReadProjec
 		if scopes[i] != scope || !isAgent(info) {
 			continue
 		}
-		out.Agents = append(out.Agents, &protocol.ProjectAgent{Session: withoutCommand(info), ParentSessionId: parents[info.GetId()], Messaging: d.takesMessages(info)})
+		out.Agents = append(out.Agents, &protocol.ProjectAgent{Session: withoutCommand(info), ParentSessionId: parents[info.GetId()], Messaging: d.canReceiveAgentMessage(info)})
 		members[info.GetId()] = true
 	}
 	// The project's agents on other nodes, whose inboxes are theirs.

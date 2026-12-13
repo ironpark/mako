@@ -362,7 +362,7 @@ func (d *Daemon) listProjectAgents(peer *agentPeer) (listAgentsResult, error) {
 	}
 	for _, other := range d.listSessions() {
 		if d.inProject(self, other) {
-			out.Agents = append(out.Agents, summarizeAgent(other, parents[other.GetId()], d.takesMessages(other)))
+			out.Agents = append(out.Agents, summarizeAgent(other, parents[other.GetId()], d.canReceiveAgentMessage(other)))
 		}
 	}
 	for _, other := range d.remoteAgents(self) {

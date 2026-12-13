@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -51,7 +52,7 @@ const (
 )
 
 // errNotInProject is what an agent is told of a recipient it cannot reach.
-var errNotInProject = errors.New("recipient is not an active messaging session in this project")
+var errNotInProject = errors.New("recipient is not a messaging session in this project")
 
 // shareScopes marks sessions, this daemon's, as they go to its peers: each
 // with the project of several folders its agent is in, and whether the
@@ -62,7 +63,7 @@ func (d *Daemon) shareScopes(sessions []*protocol.SessionInfo) {
 			continue // a shell is in no project's agents, here or there
 		}
 		info.AgentScope = d.sharedScope(info)
-		info.AgentMessaging = d.takesMessages(info)
+		info.AgentMessaging = d.canReceiveAgentMessage(info)
 	}
 }
 
@@ -77,6 +78,50 @@ func isAgent(info *protocol.SessionInfo) bool {
 func (d *Daemon) takesMessages(info *protocol.SessionInfo) bool {
 	peer := d.projectAgents.peer(info.GetId())
 	return peer != nil && peer.ctx.Err() == nil && d.sessionAgentMCPEnabled(info)
+}
+
+// canReceiveAgentMessage includes saved agents that send_message can wake.
+// User and plugin sends still require a live peer via takesMessages.
+func (d *Daemon) canReceiveAgentMessage(info *protocol.SessionInfo) bool {
+	switch info.GetState() {
+	case protocol.StateRunning:
+		return d.takesMessages(info)
+	case protocol.StateStopped, protocol.StateExited:
+		return isAgent(info) && d.projectAgents.socket != "" && !d.isLocalSSHSession(info.GetId()) &&
+			d.storeSessions().HasRecord(info.GetId()) && d.supportsAgentMCP(info.GetAgent(), info.GetProfile(), d.agents())
+	}
+	return false
+}
+
+// sendLocalAgentMessage serializes wake-up and enqueue with sleep, close and
+// other senders. Check the saved project's scope before starting any process,
+// then validate the live peer again before handing off to its usual inbox.
+func (d *Daemon) sendLocalAgentMessage(ctx context.Context, scope, from, to, text string) (agentMessage, error) {
+	if to == "" {
+		return agentMessage{}, errNotInProject
+	}
+	lease, err := d.storeSessions().AcquireLease(ctx, to, sessionstore.LeaseResume)
+	if err != nil {
+		return agentMessage{}, err
+	}
+	defer lease.Release()
+	if s, live := d.sessions.get(to); !live || s.Info().GetState() == protocol.StateExited {
+		rec, ok := d.storeSessions().Get(to)
+		if !ok || rec.Def.Request == nil {
+			return agentMessage{}, errNotInProject
+		}
+		info := sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)
+		if !d.inProject(scope, info) || !d.canReceiveAgentMessage(info) {
+			return agentMessage{}, errNotInProject
+		}
+		if _, err := d.resumeSessionWithLease(ctx, lease); err != nil {
+			return agentMessage{}, fmt.Errorf("resume recipient %q: %w", to, err)
+		}
+	}
+	if _, err := d.projectTarget(scope, to); err != nil {
+		return agentMessage{}, err
+	}
+	return d.projectAgents.messages.send(from, to, text, scope)
 }
 
 // remoteAgents are the sessions on other nodes whose agents are in scope,
@@ -132,17 +177,18 @@ func (d *Daemon) sendAgentMessage(ctx context.Context, peer *agentPeer, to, text
 		return agentMessage{}, err
 	}
 	scope := d.projectScope(peer.session.Info())
-	if d.projectAgents.peer(to) != nil {
-		if _, err := d.projectTarget(scope, to); err != nil {
-			return agentMessage{}, err
-		}
-		return d.projectAgents.messages.send(peer.id, to, text, scope)
+	if d.projectAgents.peer(to) != nil || d.storeSessions().HasRecord(to) {
+		return d.sendLocalAgentMessage(ctx, scope, peer.id, to, text)
 	}
 	remote := d.remoteAgent(scope, to)
 	if remote == nil || !remote.GetAgentMessaging() {
 		return agentMessage{}, errNotInProject
 	}
-	ctx, cancel := context.WithTimeout(ctx, relayTimeout)
+	timeout := relayTimeout
+	if remote.GetState() == protocol.StateStopped || remote.GetState() == protocol.StateExited {
+		timeout = relaySpawnTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	reply, err := forward[*protocol.AgentMessage](ctx, d, protocol.TypeRelayAgentMessage, &protocol.RelayAgentMessage{
 		NodeId: remote.GetNodeId(), FromSessionId: peer.id, ToSessionId: to, Text: text, Scope: scope,
@@ -158,13 +204,15 @@ func (d *Daemon) sendAgentMessage(ctx context.Context, peer *agentPeer, to, text
 }
 
 func (d *Daemon) handleRelayAgentMessage(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serve(d, ctx, stream, env, protocol.TypeAgentMessage, d.takeRelayedMessage)
+	return serve(d, ctx, stream, env, protocol.TypeAgentMessage, func(req *protocol.RelayAgentMessage) (*protocol.AgentMessage, error) {
+		return d.takeRelayedMessage(ctx, req)
+	})
 }
 
 // takeRelayedMessage keeps a message an agent on another node sent one of
 // this daemon's, in its inbox: when the two are in the project the message
 // says, the sender as its node says and the recipient as this one does.
-func (d *Daemon) takeRelayedMessage(req *protocol.RelayAgentMessage) (*protocol.AgentMessage, error) {
+func (d *Daemon) takeRelayedMessage(ctx context.Context, req *protocol.RelayAgentMessage) (*protocol.AgentMessage, error) {
 	scope := req.GetScope()
 	if err := checkAgentText(req.GetText()); err != nil {
 		return nil, err
@@ -172,10 +220,7 @@ func (d *Daemon) takeRelayedMessage(req *protocol.RelayAgentMessage) (*protocol.
 	if d.remoteAgent(scope, req.GetFromSessionId()) == nil {
 		return nil, errors.New("the sender is not an agent of this project")
 	}
-	if _, err := d.projectTarget(scope, req.GetToSessionId()); err != nil {
-		return nil, err
-	}
-	msg, err := d.projectAgents.messages.send(req.GetFromSessionId(), req.GetToSessionId(), req.GetText(), scope)
+	msg, err := d.sendLocalAgentMessage(ctx, scope, req.GetFromSessionId(), req.GetToSessionId(), req.GetText())
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +461,7 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 		return nil, errors.New("invalid calling session or node identity")
 	}
 	parent := d.remoteAgent(scope, parentID)
-	if parent == nil || parent.GetNodeId() != parentNodeID || !parent.GetAgentMessaging() {
+	if parent == nil || parent.GetNodeId() != parentNodeID || parent.GetState() != protocol.StateRunning || !parent.GetAgentMessaging() {
 		return nil, errors.New("the calling session is not an active messaging agent of this project on this node (ensure both nodes trust each other)")
 	}
 	promptText := req.GetPrompt()
@@ -515,7 +560,7 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 	info.ParentSessionId = parentID
 	info.ParentNodeId = parentNodeID
 	info.AgentScope = scope
-	info.AgentMessaging = d.takesMessages(info)
+	info.AgentMessaging = d.canReceiveAgentMessage(info)
 	return info, nil
 }
 

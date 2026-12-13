@@ -85,7 +85,7 @@ func TestAgentsOfOneProjectMessageAcrossNodes(t *testing.T) {
 	if _, err := a.sendAgentMessage(ctx, server, "web-agent", "still there?"); err == nil {
 		t.Fatal("reached an agent of another project")
 	}
-	if _, err := b.takeRelayedMessage(&protocol.RelayAgentMessage{FromSessionId: "server-agent", ToSessionId: "web-agent", Text: "forged", Scope: "project:other"}); err == nil {
+	if _, err := b.takeRelayedMessage(ctx, &protocol.RelayAgentMessage{FromSessionId: "server-agent", ToSessionId: "web-agent", Text: "forged", Scope: "project:other"}); err == nil {
 		t.Fatal("took a message from an agent of another project")
 	}
 }
@@ -680,4 +680,152 @@ func TestSpawnEndpointACPAgentAcrossNodesWithSyncAgentsEnabled(t *testing.T) {
 		t.Fatalf("unexpected child: %+v", child)
 	}
 	waitForChatReply(t, b, child.ID, "Synced remote turn")
+}
+
+func TestSendMessageWakesSavedAgent(t *testing.T) {
+	for _, state := range []string{protocol.StateStopped, protocol.StateExited} {
+		t.Run(state, func(t *testing.T) {
+			d, sender := projectMCPDaemon(t)
+			client := projectMCPClient(t, d, sender)
+			target, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: sender.Info().GetProject()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitConversation(t, target)
+			conversation := target.Info().GetConversationId()
+			if state == protocol.StateStopped {
+				target.SetStatus(protocol.AgentIdle)
+				if _, err := d.sleepSession(target.ID()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := target.Close(); err != nil {
+					t.Fatal(err)
+				}
+				waitSessionState(t, target, protocol.StateExited)
+			}
+			listed := callProjectTool[listAgentsResult](t, client, "list_agents", struct{}{})
+			if !slices.ContainsFunc(listed.Agents, func(a agentSummary) bool { return a.ID == target.ID() && a.Messaging && a.State == state }) {
+				t.Fatalf("saved recipient not advertised: %+v", listed.Agents)
+			}
+			msg := callProjectTool[agentMessage](t, client, "send_message", sendMessageArgs{To: target.ID(), Text: "continue review"})
+			resumed := mustSession(t, d, target.ID())
+			if resumed == target || resumed.Info().GetState() != protocol.StateRunning || resumed.Info().GetConversationId() != conversation {
+				t.Fatalf("wrong resumed conversation: %v", resumed.Info())
+			}
+			inbox := callProjectTool[readMessagesResult](t, projectMCPClient(t, d, resumed), "read_messages", readMessagesArgs{})
+			if len(inbox.Messages) != 1 || inbox.Messages[0].ID != msg.ID || inbox.Messages[0].Text != "continue review" || inbox.Messages[0].From != sender.ID() {
+				t.Fatalf("resumed inbox: %+v", inbox)
+			}
+		})
+	}
+}
+
+func TestSendMessageDoesNotWakeIneligibleAgents(t *testing.T) {
+	d, sender := projectMCPDaemon(t)
+	d.updateConfig(func(c *config.Config) {
+		a := c.Agents["claude"]
+		a.Profiles = []agentspec.Profile{{Name: "isolated", ContextServers: new([]string{})}}
+		c.Agents["claude"] = a
+	})
+	d.agentFile.mu.Lock()
+	d.agentFile.read = false
+	d.agentFile.mu.Unlock()
+	for _, req := range []*protocol.OpenSession{
+		{Agent: "claude", Project: t.TempDir()},
+		{Agent: "claude", Project: sender.Info().GetProject(), Profile: "isolated"},
+	} {
+		target, err := d.openSession(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitConversation(t, target)
+		target.SetStatus(protocol.AgentIdle)
+		if _, err := d.sleepSession(target.ID()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.sendAgentMessage(t.Context(), d.projectAgents.peer(sender.ID()), target.ID(), "foreign"); err != errNotInProject {
+			t.Fatalf("foreign send: %v", err)
+		}
+		if _, live := d.sessions.get(target.ID()); live {
+			t.Fatalf("woke ineligible agent %v", req)
+		}
+		if inbox, _ := d.projectAgents.messages.pending(target.ID()); len(inbox) != 0 {
+			t.Fatalf("foreign inbox: %+v", inbox)
+		}
+	}
+}
+
+func TestRelayedMessageWakesSleepingAgent(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	a := spawnableMeshDaemon(t, "wake-a", nil)
+	b := spawnableMeshDaemon(t, "wake-b", nil, p2pAddr(a))
+	letIn(t, b, a)
+	letIn(t, a, b)
+	start := func(d *Daemon) *session.Session {
+		t.Helper()
+		dir := t.TempDir()
+		d.projects.set([]*protocol.ProjectScope{{Id: "product", Paths: []string{dir}}})
+		s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitConversation(t, s)
+		return s
+	}
+	sender, target := start(a), start(b)
+	target.SetStatus(protocol.AgentIdle)
+	if _, err := b.sleepSession(target.ID()); err != nil {
+		t.Fatal(err)
+	}
+	b.pokeStatus()
+	waitFor(t, "sleeping target advertised across nodes", func() bool {
+		remote := a.remoteAgent("project:product", target.ID())
+		return remote.GetState() == protocol.StateStopped && remote.GetAgentMessaging() && b.remoteAgent("project:product", sender.ID()) != nil
+	})
+	msg, err := a.sendAgentMessage(t.Context(), a.projectAgents.peer(sender.ID()), target.ID(), "follow up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := mustSession(t, b, target.ID())
+	inbox, _ := b.projectAgents.messages.pending(target.ID())
+	if resumed.Info().GetConversationId() != target.Info().GetConversationId() || len(inbox) != 1 || inbox[0].ID != msg.ID || inbox[0].From != sender.ID() {
+		t.Fatalf("remote resume: %v, inbox: %+v", resumed.Info(), inbox)
+	}
+}
+
+func TestConcurrentAgentMessagesResumeOnce(t *testing.T) {
+	d, sender := projectMCPDaemon(t)
+	target, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: sender.Info().GetProject()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitConversation(t, target)
+	target.SetStatus(protocol.AgentIdle)
+	if _, err := d.sleepSession(target.ID()); err != nil {
+		t.Fatal(err)
+	}
+	peer := d.projectAgents.peer(sender.ID())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	type result struct {
+		session *session.Session
+		err     error
+	}
+	done := make(chan result, 2)
+	for _, text := range []string{"first", "second"} {
+		go func() {
+			_, err := d.sendAgentMessage(ctx, peer, target.ID(), text)
+			s, _ := d.sessions.get(target.ID())
+			done <- result{s, err}
+		}()
+	}
+	a, b := <-done, <-done
+	if a.err != nil || b.err != nil || a.session == nil || a.session != b.session {
+		t.Fatalf("senders did not share a resumed session: %+v, %+v", a, b)
+	}
+	inbox, _ := d.projectAgents.messages.pending(target.ID())
+	if len(inbox) != 2 || inbox[0].ID == inbox[1].ID || inbox[0].Text == inbox[1].Text {
+		t.Fatalf("concurrent inbox: %+v", inbox)
+	}
 }

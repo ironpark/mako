@@ -60,7 +60,7 @@ mako-plugin call <plugin-id> <tool-id> --json '{"key":"value"}'
 ## 3. Inter-Agent Messaging CLI (`mako-msg`)
 
 ```bash
-mako-msg list                                            # list active agents in this project
+mako-msg list                                            # list active and saved agents in this project
 mako-msg profiles [--node <node-id>]                     # list spawnable agent profiles
 mako-msg send <to-session-id> <message...>               # send a message (or '-' for stdin)
 mako-msg read [--after <id>] [--ack <id>] [--limit <n>]  # read inbox messages
@@ -68,6 +68,7 @@ mako-msg wait [--all-children | --session <id1,id2>] [--from <id>] [--timeout <s
 mako-msg inspect [--turns <n>] <session-id>             # read another agent: status, waits, latest turns
 ```
 
+- Sending to a stopped or exited session with `messaging: true` resumes it automatically. Listing or inspecting a session leaves it asleep.
 - Prefer native push notifications and `watch_agent` over polling loops.
 - Use `mako-msg wait` in a background shell command only when you need event-driven waiting within a single turn.
 
