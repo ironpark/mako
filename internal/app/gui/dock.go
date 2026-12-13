@@ -291,10 +291,7 @@ func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 			return widget.Box()
 		}
 		share := float64(u.GetContext()) / float64(u.GetWindow())
-		// A ring is a circle, the dock's squircle or not: ProgressRing draws
-		// its track as a box rounded by half its size, which the squircle
-		// would square off under an arc that stays round.
-		ring := ggui.Provide(ggui.CornerShapeKey, ggui.CornerRound, ui.ProgressRing(ggui.Const(share)).Size(16).Color(shareColor(share, skin.AccentBright)).Track(skin.Surface3))
+		ring := ui.ProgressRing(ggui.Const(share)).Size(16).Color(shareColor(share, skin.AccentBright)).Track(skin.Surface3)
 		text := Tf("%d%% · %s / %s", u.GetContext()*100/u.GetWindow(), tokens(u.GetContext()), tokens(u.GetWindow()))
 		return widget.Box(widget.Row(ring, muted(widget.Text(text).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())).Gap(8).Align(widget.AlignCenter)).Pad(0, 6)
 	})
