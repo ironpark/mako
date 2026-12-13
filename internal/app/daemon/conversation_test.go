@@ -39,6 +39,12 @@ func TestConversationAgentProcess(t *testing.T) {
 		fmt.Println("1.5.25")
 		os.Exit(0)
 	}
+	// The background auth probe can run after resume. It must not create
+	// a transcript or replace the interactive session's captured arguments.
+	if agent == "codex" && len(args) >= 2 && args[0] == "login" && args[1] == "status" {
+		fmt.Println("Not logged in")
+		os.Exit(1)
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "plugin", "features", "app-server", "models":
