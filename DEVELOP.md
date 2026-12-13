@@ -57,6 +57,7 @@ the Objective-C runtime.
 | `make vet` | `go vet ./...` |
 | `make fmt` | `gofmt` over the tree |
 | `make proto` | Lints the schema in `proto/` and generates `internal/wire/protocol` and Android Java bindings |
+| `make ratex` | Builds `internal/app/gui/texmath/ratex.wasm`, the typesetter of mathematics, from its Rust crate (cargo with the `wasm32-unknown-unknown` target and lld, as the flake's shell has) |
 | `make clean` | Removes `bin/` |
 
 `make app` and `make dev` run the [ggui command](https://github.com/ironpark/ggui/blob/main/docs/cli.md)

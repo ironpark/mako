@@ -131,6 +131,11 @@
             # `make proto`.
             buf
             protoc-gen-go
+            # `make ratex`: nixpkgs' rustc has the wasm32 target, and links
+            # it with lld.
+            cargo
+            rustc
+            lld
           ];
 
           env.CGO_ENABLED = 0;

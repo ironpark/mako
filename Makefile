@@ -11,7 +11,7 @@ export CGO_ENABLED
 # EXE is the binaries' suffix: .exe on Windows.
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
-.PHONY: build app dev test mutation-gate fmt vet hooks proto i18n-check gui-doctor clean
+.PHONY: build app dev test mutation-gate fmt vet hooks proto ratex i18n-check gui-doctor clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
@@ -65,6 +65,12 @@ proto:
 	buf lint
 	buf generate
 	buf generate --template app/android/buf.gen.yaml
+
+# ratex builds the typesetter of mathematics, RaTeX, into the WebAssembly
+# module internal/app/gui/texmath embeds; the module is committed, so only
+# a change to its crate needs Rust.
+ratex:
+	internal/app/gui/texmath/ratex/build.sh
 
 # i18n-check checks translation catalogs against the GUI sources using the
 # [i18n] configuration in ggui.toml.
