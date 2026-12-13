@@ -164,7 +164,8 @@ func linkDot(ok bool) ggui.Widget {
 	return dot(skin.DotDown)
 }
 
-func dot(c color.Color) ggui.Widget { return widget.Box().Size(7, 7).Radius(3.5).Fill(c) }
+// dot is a status dot in c, a circle 7 across.
+func dot(c color.Color) ggui.Widget { return sizedDot(7, c) }
 
 // underTitlebar places a leading panel below a titlebar-tall strip and
 // divider line while the macOS traffic lights occupy the window's top-left

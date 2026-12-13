@@ -881,7 +881,6 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 		widget.Column(
 			keyedPaneTabBar(m, ref.Key, ref.GroupID, group, true, dock, nil, sw),
 			hline(),
-			keyedAgentLane(m, ref.Key, ref.GroupID, group, nil),
 			widget.Expanded(keyedPaneBodyIn(m, ref.Key, ref.GroupID, group, nil, sw)),
 		).Stretch(),
 		// What is asked in this window, as killing its session, opens here.
@@ -1833,7 +1832,6 @@ func keyedPaneViewIn(m *model, key string, id int, focusGroup *ggui.StateValue[i
 	return paneWatch(widget.Column(
 		keyedPaneTabBar(m, key, id, group, false, nil, focusGroup, sw),
 		hline(),
-		keyedAgentLane(m, key, id, group, focusGroup),
 		widget.Expanded(widget.Stack(keyedPaneBodyIn(m, key, id, group, focusGroup, sw), &paneGlow{on: func() bool {
 			return m.Prefs.Get().PaneGlow && focusGroup != nil && focusGroup.Get() == id
 		}}).Expand()),
@@ -1997,55 +1995,6 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 		return widget.Row(row...).Stretch()
 	})
 	return widget.Box(tabs).BindHeight(m.tabBarHeightVal())
-}
-
-func keyedAgentLane(m *model, key string, id int, group ggui.Readable[tabGroup], focusGroup *ggui.StateValue[int]) ggui.Widget {
-	return ggui.Reactive(func() ggui.Widget {
-		g := group.Get()
-		titles := m.sessions.titles()
-		if !isSessionTab(g.Active) {
-			return widget.Box()
-		}
-		x := indexSessions(m.sessions.list())
-		host := cmp.Or(m.sessions.hostIn(x, g.Tabs, g.Active), g.Active)
-		agents := x.family(host)
-		if len(agents) < 2 {
-			return widget.Box()
-		}
-		var chips []ggui.Widget
-		for i, s := range agents {
-			sid := s.GetId()
-			on := sid == g.Active
-			fg := pick[color.Color](on, skin.Fg, skin.Muted)
-			title := sessionTitle(s, titles[sid])
-			label := widget.Text(title).Size(12.5).Color(fg).NoWrap()
-			if on {
-				label.Weight(ggui.WeightMedium)
-			}
-			face := widget.Row(
-				agentGlyph(s.GetAgent(), fg).Size(13),
-				label,
-				&activityDot{state: m.dotFor(sid), quiet: true},
-			).Gap(6).Align(widget.AlignCenter)
-			chip := ui.ButtonWith(face, func() {
-				f := m.activateTabInKey(key, id, sid)
-				if focusGroup != nil {
-					focusGroup.Set(f)
-				}
-			}).Ghost().Pad(4, 9).Radius(7).Name(title)
-			var w ggui.Widget = chip
-			if on {
-				w = widget.Box(chip).Fill(skin.Surface2).Radius(7)
-			}
-			chips = append(chips, w)
-			if i == 0 {
-				chips = append(chips, widget.Box(icon("git-fork").Size(14).Color(skin.ExtraMuted)).Pad(0, 2))
-			}
-		}
-		row := widget.Scroll(widget.Box(widget.Row(chips...).Gap(2).Align(widget.AlignCenter)).Pad(0, 8)).
-			Horizontal().Shrink().Bar(color.Transparent).FadeEdges(20)
-		return widget.Column(widget.Box(row).Height(laneHeight), hline()).Stretch()
-	})
 }
 
 func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup], focusGroup *ggui.StateValue[int], sw *spaceWindowState) ggui.Widget {

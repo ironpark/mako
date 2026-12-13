@@ -101,7 +101,6 @@ func paneView(m *model, id int) ggui.Widget {
 	return paneWatch(widget.Column(
 		paneTabBar(m, id, group),
 		hline(),
-		agentLane(m, id, group),
 		widget.Expanded(widget.Stack(paneBody(m, id, group), &paneGlow{on: func() bool {
 			return m.Prefs.Get().PaneGlow && m.layout.isGroupFocused(id)
 		}}).Expand()),

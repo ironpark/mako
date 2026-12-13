@@ -70,3 +70,33 @@ func TestTheHeaderCountsTheTeamThatWaitsOnTheUser(t *testing.T) {
 		t.Fatalf("the mark opened %q, want k2", got)
 	}
 }
+
+// A team stays one row however many it is, each capsule no narrower than
+// it reads at, the rest a scroll away; the row's menu adds a team.
+func TestATeamIsOneRowThatScrolls(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Prefs.Update(func(p prefs) prefs {
+		p.Teams = []agentTeam{{Name: "crew", Members: []teamMember{{Name: "Builder", Agent: "claude"}}}}
+		return p
+	})
+	sessions := []*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}}
+	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		sessions = append(sessions, &protocol.SessionInfo{Id: name, Agent: "codex", Name: "agent " + name, State: protocol.StateRunning, ParentSessionId: "s"})
+	}
+	m.sessions.Sessions.Set(sessions)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return dockTeam(m, "s") }, ggui.Sz(600, 300))
+	defer p.Close()
+	p.Frame()
+	a, okA := p.Semantics().Find(ggui.RoleButton, "agent a")
+	b, okB := p.Semantics().Find(ggui.RoleButton, "agent b")
+	if !okA || !okB {
+		t.Fatalf("no capsules:\n%s", p.Semantics().String())
+	}
+	if a.Rect.Origin.Y != b.Rect.Origin.Y || a.Rect.Size.W < 220 {
+		t.Fatalf("capsules at %v and %v, want one row of capsules 220 wide or more", a.Rect, b.Rect)
+	}
+	if _, ok := p.Find(T("Add a team")); !ok {
+		t.Fatalf("the team's row has no menu to add a team:\n%s", p.Semantics().String())
+	}
+}

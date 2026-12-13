@@ -925,7 +925,7 @@ func working(sessions []*protocol.SessionInfo) bool {
 }
 
 // workingDot marks a project or folder with an agent at work.
-func workingDot() ggui.Widget { return widget.Box().Size(6, 6).Radius(3).Fill(skin.DotRunning) }
+func workingDot() ggui.Widget { return sizedDot(6, skin.DotRunning) }
 
 // hashMark is the # a project's folder is marked with.
 func hashMark(size float64) ggui.Widget {

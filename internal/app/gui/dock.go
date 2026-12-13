@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -22,10 +25,11 @@ import (
 // composer to tell it more. Under the dock, a line of where the session
 // runs and what it has spent.
 
-// dockRadius rounds the dock, and dockInner what it holds.
+// dockRadius rounds the dock, and dockInner what it holds: squircle radii,
+// longer than a circle's would be for the same look.
 const (
-	dockRadius = 24
-	dockInner  = 18
+	dockRadius = 40
+	dockInner  = 30
 )
 
 // sessionDock is session id's dock and the line under it.
@@ -151,7 +155,7 @@ func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]
 		})
 		s, _ := m.session(id)
 		row := widget.Row(
-			sessionAvatarTile(m, s, 56, 15),
+			sessionAvatarTile(m, s, 56, 26),
 			widget.Expanded(widget.Column(head, chipRow).Gap(6).Stretch()),
 		).Gap(11).Align(widget.AlignCenter)
 		plan := reveal(ggui.Derived(func() bool { return planOpen.Get() && len(steps.Get()) > 0 }), func() ggui.Widget {
@@ -220,19 +224,19 @@ const planSegments = 10
 // run. A subagent's opens its conversation.
 func dockChipView(m *model, id string, c dockChip) ggui.Widget {
 	parts := []ggui.Widget{
-		pulse(widget.Box().Size(6, 6).Radius(3).Fill(skin.AccentBright), 6, 6),
+		pulseDot(6, skin.AccentBright),
 		widget.Shrinkable(widget.Text(c.Name).Size(11).NoWrap().Ellipsis()),
 	}
 	if c.Detail != "" {
 		parts = append(parts, muted(widget.Text(c.Detail).Size(10.5).Font(ggui.DefaultMonoFont()).NoWrap()))
 	}
 	face := widget.Row(parts...).Gap(5).Align(widget.AlignCenter)
-	chip := widget.Box(face).Pad(4, 7).Radius(7).Border(1, skin.BorderAccent).MaxWidth(240)
+	chip := widget.Box(face).Pad(4, 7).Radius(12).Border(1, skin.BorderAccent).MaxWidth(240)
 	if c.Agent == nil || !m.nodeHas(id, protocol.RevisionAgentChat) {
 		return chip
 	}
 	agent := c.Agent.GetId()
-	return ui.Tooltip(ui.ButtonWith(chip, func() { m.openAgent(id, agent) }).Ghost().Pad(0).Radius(7).Name(c.Name), T("Open its conversation"))
+	return ui.Tooltip(ui.ButtonWith(chip, func() { m.openAgent(id, agent) }).Ghost().Pad(0).Radius(12).Name(c.Name), T("Open its conversation"))
 }
 
 // dockFooter is the line under the dock: where session id runs, the tokens
@@ -328,9 +332,9 @@ func breathingEdge(w, h, radius float64, env ggui.Env) string {
 		`<defs><linearGradient id="e" x1="0" y1="0" x2="1" y2="1">`+
 		`<stop offset="0" stop-color="%[4]s"/><stop offset=".3" stop-color="%[4]s" stop-opacity="0"/>`+
 		`<stop offset=".7" stop-color="%[5]s" stop-opacity="0"/><stop offset="1" stop-color="%[5]s"/></linearGradient></defs>`+
-		`<rect x=".5" y=".5" width="%[6]g" height="%[7]g" rx="%[3]g" fill="none" stroke="url(#e)" stroke-width="1">`+
-		`<animate attributeName="opacity" values=".35;1;.35" dur="2.6s" repeatCount="indefinite"/></rect></svg>`,
-		w, h, radius-.5, a, b, w-1, h-1)
+		`<path d="%[3]s" fill="none" stroke="url(#e)" stroke-width="1">`+
+		`<animate attributeName="opacity" values=".35;1;.35" dur="2.6s" repeatCount="indefinite"/></path></svg>`,
+		w, h, squirclePath(.5, .5, w-1, h-1, radius-.5), a, b)
 }
 
 // pulse lays w, of w by h, under a copy of itself that fades in and out in
@@ -338,10 +342,21 @@ func breathingEdge(w, h, radius float64, env ggui.Env) string {
 func pulse(w ggui.Widget, width, height float64) ggui.Widget {
 	return widget.Stack(w, &svgSized{build: func(sw, sh float64, env ggui.Env) string {
 		return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[2]g" width="%[1]g" height="%[2]g">`+
-			`<rect width="%[1]g" height="%[2]g" rx="%[3]g" fill="%[4]s" opacity="0">`+
-			`<animate attributeName="opacity" values="0;.65;0" dur="1.6s" repeatCount="indefinite"/></rect></svg>`,
-			sw, sh, min(sw, sh)/2, hexOf(ggui.ResolveColor(skin.Surface1, env)))
+			`<path d="%[3]s" fill="%[4]s" opacity="0">`+
+			`<animate attributeName="opacity" values="0;.65;0" dur="1.6s" repeatCount="indefinite"/></path></svg>`,
+			sw, sh, squirclePath(0, 0, sw, sh, min(sw, sh)/2), hexOf(ggui.ResolveColor(skin.Surface1, env)))
 	}, size: ggui.Sz(width, height)})
+}
+
+// pulseDot is a dot d across in fill under a copy of itself that fades in
+// and out in the compositor.
+func pulseDot(d float64, fill color.Color) ggui.Widget {
+	return widget.Stack(sizedDot(d, fill), &svgSized{build: func(sw, sh float64, env ggui.Env) string {
+		return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[1]g" width="%[1]g" height="%[1]g">`+
+			`<circle cx="%[2]g" cy="%[2]g" r="%[2]g" fill="%[3]s" opacity="0">`+
+			`<animate attributeName="opacity" values="0;.65;0" dur="1.6s" repeatCount="indefinite"/></circle></svg>`,
+			sw, sw/2, hexOf(ggui.ResolveColor(skin.Surface1, env)))
+	}, size: ggui.Sz(d, d)})
 }
 
 // svgSized is an SVG built for the size it is laid out at, and the theme:
@@ -380,6 +395,29 @@ func (s *svgSized) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if s.svg != nil {
 		dst.Paint(s.svg, r)
 	}
+}
+
+// squirclePath is the outline of the box at x, y, w by h, its corners of
+// radius r on the squircle, |x|⁴ + |y|⁴ = r⁴, as the window rounds its
+// boxes (see ggui.CornerSquircle): an SVG path, for what draws over one.
+func squirclePath(x, y, w, h, r float64) string {
+	r = max(min(r, w/2, h/2), 0)
+	const steps = 12
+	corners := [4][2]float64{{x + w - r, y + r}, {x + w - r, y + h - r}, {x + r, y + h - r}, {x + r, y + r}}
+	exp := 2 / ggui.CornerSquircle.Exponent()
+	var b strings.Builder
+	for c, at := range corners {
+		for i := range steps + 1 {
+			t := (float64(c)-1)*math.Pi/2 + float64(i)*math.Pi/2/steps
+			cos, sin := math.Cos(t), math.Sin(t)
+			px := at[0] + r*math.Copysign(math.Pow(math.Abs(cos), exp), cos)
+			py := at[1] + r*math.Copysign(math.Pow(math.Abs(sin), exp), sin)
+			b.WriteString(pick(b.Len() == 0, "M", "L"))
+			b.WriteString(strconv.FormatFloat(px, 'f', 2, 64) + " " + strconv.FormatFloat(py, 'f', 2, 64))
+		}
+	}
+	b.WriteString("Z")
+	return b.String()
 }
 
 // hexOf writes c as #rrggbb, for an SVG.

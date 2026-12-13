@@ -62,7 +62,7 @@ func teamAsks(m *model, id string) ggui.Widget {
 		}
 		label := Tf("Needs you %d", len(asking))
 		face := widget.Row(
-			pulse(widget.Box().Size(6, 6).Radius(3).Fill(skin.DotWaiting), 6, 6),
+			pulseDot(6, skin.DotWaiting),
 			widget.Text(label).Size(12).Color(skin.DotWaiting).NoWrap(),
 		).Gap(7).Align(widget.AlignCenter)
 		first := asking[0]

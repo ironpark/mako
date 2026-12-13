@@ -206,7 +206,7 @@ func spaceMark(sp space) ggui.Widget {
 	if c == nil {
 		return widget.Box().Size(8, 8).Radius(4).Border(1.2, skin.ExtraMuted)
 	}
-	return widget.Box().Size(8, 8).Radius(4).Fill(c)
+	return sizedDot(8, c)
 }
 
 // spaceTint is the colour of the space shown, easing from one space's to

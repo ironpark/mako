@@ -160,6 +160,8 @@ func ThemeScaled(p Palette, scale float64) *uitheme.Theme {
 	if p.Dark {
 		t = uitheme.Dark()
 	}
+	// Every corner follows the squircle, as the design draws them.
+	t.CornerShape = ggui.CornerSquircle
 	t.Bg, t.Fg = p.Surface0, p.Fg
 	t.Card, t.CardFg = p.Surface1, p.Fg
 	t.Popover, t.PopoverFg = p.Surface0, p.Fg

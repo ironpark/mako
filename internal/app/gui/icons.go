@@ -172,6 +172,26 @@ func (d *activityDot) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(dotSize, dotSize))
 }
 
+// roundDot is a dot d across in fill: a circle, whatever the window rounds
+// its boxes' corners on.
+type roundDot struct {
+	d        float64
+	fill     color.Color
+	resolved color.Color
+}
+
+// sizedDot is a roundDot d across.
+func sizedDot(d float64, fill color.Color) ggui.Widget { return &roundDot{d: d, fill: fill} }
+
+func (r *roundDot) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	r.resolved = ggui.ResolveColor(r.fill, env)
+	return c.Constrain(ggui.Sz(r.d, r.d))
+}
+
+func (r *roundDot) Paint(dst *ggui.Canvas, rect ggui.Rect) {
+	dst.FillCircle(ggui.Pt(rect.Origin.X+rect.Size.W/2, rect.Origin.Y+rect.Size.H/2), r.d/2, r.resolved)
+}
+
 func (d *activityDot) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	center := ggui.Pt(r.Origin.X+r.Size.W/2, r.Origin.Y+r.Size.H/2)
 	st := d.state()

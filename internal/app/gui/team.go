@@ -14,10 +14,11 @@ import (
 )
 
 // A session's team is the agents it had mako spawn, each a session of its
-// own. The dock shows them as capsules over its composer: the agent's
-// avatar, its name, how full its context is, what it is doing, and
-// whether it waits on the user; its edge breathes while it is at a turn.
-// A capsule opens its session.
+// own. The dock shows them in a row of capsules over its composer, which
+// scrolls when they are more than it holds: the agent's avatar with its
+// program's glyph on it, its name, how full its context is, what it is
+// doing, and whether it waits on the user; its edge breathes while it is
+// at a turn. A capsule opens its session; the row's menu adds a team.
 
 // teamOf is the agents session id had mako spawn that still run.
 func teamOf(sessions []*protocol.SessionInfo, id string) []*protocol.SessionInfo {
@@ -56,8 +57,10 @@ func dockTeam(m *model, id string) ggui.Widget {
 		head := widget.Row(
 			widget.Text(T("Team")).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.Muted).NoWrap(),
 			muted(widget.Text(Tf("%d agents through mako", len(ids))).Size(11).Font(ggui.DefaultMonoFont()).NoWrap()),
+			widget.Spacer(),
+			teamMenu(m, ggui.Untrack(func() []ggui.Widget { return teamItems(m, id) })),
 		).Gap(8).Align(widget.AlignCenter)
-		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), &capsuleGrid{children: caps, min: 220, gap: 5}).Gap(6).Stretch()
+		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), newCapsuleRow(caps, 220, 5)).Gap(6).Stretch()
 	})
 }
 
@@ -89,16 +92,11 @@ func teamCapsule(m *model, kid string) ggui.Widget {
 			head = append(head, widget.Box(widget.Text(T("Needs you")).Size(10.5).Color(skin.DotWaiting).NoWrap()).
 				Pad(0, 6).Radius(5).Border(1, skin.DotWaiting.Alpha(.45)))
 		}
-		line := []ggui.Widget{
-			agentGlyph(s.GetAgent(), skin.Muted).Size(12),
-			muted(widget.Text(s.GetAgent()).Size(11.5).NoWrap()),
-			widget.Shrinkable(widget.Text(statusLabel(s)).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis()),
-		}
 		text := widget.Column(
 			widget.Row(head...).Gap(8).Align(widget.AlignCenter),
-			widget.Row(line...).Gap(6).Align(widget.AlignCenter),
+			widget.Text(statusLabel(s)).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis(),
 		).Gap(4).Stretch()
-		row := widget.Row(sessionAvatarTile(m, s, 44, 12), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
+		row := widget.Row(agentBadged(m, s, 44, 20), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
 		return &contextWash{child: widget.Box(row).Pad(4, 10, 4, 4), share: share}
 	})
 	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius).Clip()
@@ -109,7 +107,20 @@ func teamCapsule(m *model, kid string) ggui.Widget {
 }
 
 // capsuleRadius rounds a team's capsules.
-const capsuleRadius = 14
+const capsuleRadius = 24
+
+// agentBadged is session s's avatar on a tile of size rounded by radius,
+// with its program's glyph, claude's or codex's, on a disc over its bottom
+// right corner.
+func agentBadged(m *model, s *protocol.SessionInfo, size, radius float64) ggui.Widget {
+	const disc = 18.0
+	badge := widget.Box(widget.Center(agentGlyph(s.GetAgent(), skin.Fg).Size(11))).
+		Size(disc, disc).Radius(disc/2).Fill(skin.Surface2).Border(1, skin.BorderAccent)
+	return widget.Box(widget.Stack(
+		widget.Align(sessionAvatarTile(m, s, size, radius)).At(0, 0),
+		widget.Align(badge).At(1, 1),
+	).Expand()).Size(size+4, size+4)
+}
 
 // contextWash is its child over the share of its width from the left filled in
 // the accent, faintly: how full a capsule's agent's context is.
@@ -131,37 +142,50 @@ func (w *contextWash) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(w.child, r)
 }
 
-// capsuleGrid lays its children in rows, as many to a row as are min wide
-// or wider, each as wide as the rest of its row, and its rows each as tall
-// as their tallest.
-type capsuleGrid struct {
+// capsuleRow lays capsules in one row, each as wide as the row's share of
+// the width, and no narrower than min: more than the width holds, the row
+// scrolls sideways.
+type capsuleRow struct {
+	strip  *capsuleStrip
+	scroll ggui.Widget
+}
+
+func newCapsuleRow(children []ggui.Widget, min, gap float64) *capsuleRow {
+	strip := &capsuleStrip{children: children, gap: gap, min: min}
+	return &capsuleRow{strip: strip, scroll: widget.Scroll(strip).Horizontal().Shrink().Bar(nil).FadeEdges(16)}
+}
+
+func (r *capsuleRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	n := float64(len(r.strip.children))
+	r.strip.w = max(r.strip.min, (c.MaxW-r.strip.gap*(n-1))/n)
+	return r.scroll.Layout(c, env)
+}
+
+func (r *capsuleRow) Paint(dst *ggui.Canvas, rect ggui.Rect) { dst.Paint(r.scroll, rect) }
+
+// capsuleStrip is the row a capsuleRow scrolls: its children w wide each,
+// as tall as the tallest.
+type capsuleStrip struct {
 	children []ggui.Widget
+	w        float64
 	min, gap float64
-	rects    []ggui.Rect
+	h        float64
 }
 
-func (g *capsuleGrid) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	per := max(1, min(len(g.children), int((c.MaxW+g.gap)/(g.min+g.gap))))
-	w := (c.MaxW - g.gap*float64(per-1)) / float64(per)
-	g.rects = make([]ggui.Rect, len(g.children))
-	y := 0.0
-	for start := 0; start < len(g.children); start += per {
-		end := min(start+per, len(g.children))
-		h := 0.0
-		for i := start; i < end; i++ {
-			h = max(h, g.children[i].Layout(ggui.Constraints{MaxW: w, MaxH: c.MaxH}, env).H)
-		}
-		for i := start; i < end; i++ {
-			g.children[i].Layout(ggui.Tight(ggui.Sz(w, h)), env)
-			g.rects[i] = ggui.Rct(ggui.Pt(float64(i-start)*(w+g.gap), y), ggui.Sz(w, h))
-		}
-		y += h + g.gap
+func (s *capsuleStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	s.h = 0
+	for _, child := range s.children {
+		s.h = max(s.h, child.Layout(ggui.Constraints{MaxW: s.w, MaxH: c.MaxH}, env).H)
 	}
-	return c.Constrain(ggui.Sz(c.MaxW, max(y-g.gap, 0)))
+	for _, child := range s.children {
+		child.Layout(ggui.Tight(ggui.Sz(s.w, s.h)), env)
+	}
+	n := float64(len(s.children))
+	return ggui.Sz(n*s.w+(n-1)*s.gap, s.h)
 }
 
-func (g *capsuleGrid) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	for i, child := range g.children {
-		dst.Paint(child, ggui.Rct(g.rects[i].Origin.Add(r.Origin), g.rects[i].Size))
+func (s *capsuleStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	for i, child := range s.children {
+		dst.Paint(child, ggui.Rct(r.Origin.Add(ggui.Pt(float64(i)*(s.w+s.gap), 0)), ggui.Sz(s.w, s.h)))
 	}
 }
