@@ -293,7 +293,10 @@ func settingsNavItem(m *model, s settingsSection, current string) ggui.Widget {
 		widget.Text(T(s.label)).Size(13).Color(fg),
 	).Gap(10), func() { m.settings.show(id, "") }).Ghost().Start().Pad(7, 10).Radius(7).Name(T(s.label))
 	if id == current {
-		return widget.Box(item).Fill(skin.SidebarSel).Radius(7)
+		// The column stretches the button to the row, as the list does the
+		// others: a box alone leaves it at its label's width, where a label
+		// of two words wraps.
+		return widget.Box(widget.Column(item).Stretch()).Fill(skin.SidebarSel).Radius(7)
 	}
 	return item
 }
