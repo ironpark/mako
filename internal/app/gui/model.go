@@ -146,6 +146,9 @@ type model struct {
 	// dark is whether the theme shown is dark, for what changes with that
 	// alone, as a page's diagrams: not every setting the theme is read from.
 	dark *ggui.DerivedValue[bool]
+
+	// formulas are the mathematics pages show, laid out (math.go).
+	formulas formulaCache
 	// openChat says the settings open an agent's tab in its chat.
 	openChat ggui.Readable[bool]
 
