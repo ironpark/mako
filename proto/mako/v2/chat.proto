@@ -52,6 +52,13 @@ message ChatMessage {
   // questions are what a question call asks, as its driver reads them;
   // none for other calls.
   repeated Question questions = 13;
+  // at is when the agent's log wrote the message, in Unix milliseconds;
+  // 0 when the log does not say.
+  int64 at = 14;
+  // took is how long a call ran, in milliseconds: from when its log wrote
+  // the call to when it wrote the result; 0 while it runs, and when the
+  // log does not say.
+  int64 took = 15;
 }
 
 // WatchChat follows a session's conversation as it is written, until the

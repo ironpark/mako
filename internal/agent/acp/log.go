@@ -193,11 +193,18 @@ func (*Agent) NewSubAgents() agent.SubAgentScan {
 
 type decoder struct{}
 
-func (*decoder) Line(line []byte) []*protocol.ChatMessage {
+// Line reads a line of the transcript, each message stamped with the
+// record's time.
+func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 	var rec Record
 	if json.Unmarshal(line, &rec) != nil {
 		return nil
 	}
+	at, _ := time.Parse(time.RFC3339Nano, rec.At)
+	return agent.Stamp(d.record(rec), at)
+}
+
+func (*decoder) record(rec Record) []*protocol.ChatMessage {
 	switch rec.Type {
 	case "user":
 		if strings.TrimSpace(rec.Text) == "" && len(rec.Images) == 0 {

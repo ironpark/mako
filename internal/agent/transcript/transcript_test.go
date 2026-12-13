@@ -409,3 +409,32 @@ func TestSandboxTranscriptRejectsEscapingSymlinks(t *testing.T) {
 		t.Fatal("Activity.Read accepted a symlink escaping SandboxBase")
 	}
 }
+
+// A call took as long as its log says passed from the call to its result;
+// one still unanswered has taken nothing yet.
+func TestACallTookFromItsCallToItsResult(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	info := &protocol.SessionInfo{Agent: "claude", Project: "/project", ConversationId: "c"}
+	lines := []string{
+		`{"type":"user","cwd":"/project","sessionId":"c","uuid":"u1","timestamp":"2026-12-12T21:38:00.000Z","message":{"role":"user","content":"run it"}}`,
+		`{"type":"assistant","uuid":"a1","timestamp":"2026-12-12T21:38:01.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"go test ./..."}}]}}`,
+		`{"type":"user","uuid":"u2","timestamp":"2026-12-12T21:38:02.800Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`,
+		`{"type":"assistant","uuid":"a2","timestamp":"2026-12-12T21:38:03.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"sleep 9"}}]}}`,
+	}
+	writeLog(t, filepath.Join(home, ".claude", "projects", "-project", "c.jsonl"), strings.Join(lines, "\n")+"\n")
+	chat, err := Read(t.Context(), info, env)
+	if err != nil || len(chat.GetMessages()) != 3 {
+		t.Fatalf("chat=%+v err=%v", chat, err)
+	}
+	msgs := chat.GetMessages()
+	if want := time.Date(2026, 12, 12, 21, 38, 0, 0, time.UTC).UnixMilli(); msgs[0].GetAt() != want {
+		t.Fatalf("the prompt at %d, want %d", msgs[0].GetAt(), want)
+	}
+	if done := msgs[1]; done.GetTook() != 1800 || done.GetPending() {
+		t.Fatalf("the answered call took %d, want 1800", done.GetTook())
+	}
+	if running := msgs[2]; running.GetTook() != 0 || !running.GetPending() {
+		t.Fatalf("the unanswered call took %d", running.GetTook())
+	}
+}

@@ -413,6 +413,9 @@ func (r *logRead) add(at int64, parsed []*protocol.ChatMessage) {
 				call := r.own(i - r.dropped)
 				call.Result, call.Error, call.ExitCode, call.Pending = m.GetText(), m.GetError(), m.ExitCode, false
 				call.Detail = cmp.Or(call.GetDetail(), m.GetDetail())
+				if call.GetAt() > 0 && m.GetAt() >= call.GetAt() {
+					call.Took = m.GetAt() - call.GetAt()
+				}
 				if r.tools != nil {
 					// What the call's tool gave back, out of what the agent
 					// wrapped it in.

@@ -99,9 +99,18 @@ type decoder struct {
 	last *protocol.ChatMessage
 	// steered pairs the two records a message sent mid-turn may leave.
 	steered steered
+	// at is the time of the record read last.
+	at time.Time
 }
 
+// Line reads a line of the log, each message stamped with its record's
+// time.
 func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
+	d.at = time.Time{}
+	return agent.Stamp(d.decode(line), d.at)
+}
+
+func (d *decoder) decode(line []byte) []*protocol.ChatMessage {
 	if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"attachment"`)) {
 		return nil
 	}
@@ -109,6 +118,7 @@ func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 	if jsonv2.Unmarshal(line, &r) != nil || r.Sidechain != d.sidechain || r.Meta {
 		return nil
 	}
+	d.at = r.Timestamp
 	message, id, sourceUUID := r.Message, r.UUID, ""
 	switch r.Type {
 	case "user", "assistant":

@@ -3,6 +3,7 @@ package gui
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -65,9 +66,17 @@ func chatPreview(m *model) ggui.Widget {
 			{Role: "tool", Id: "s2", Tool: "mcp__mako__spawn_agent", Kind: protocol.ToolSpawn, Text: args("agent", "codex", "name", "e2e probe", "prompt", "Write the e2e probe"), Result: `{"id":"peer-codex","agent":"codex","name":"e2e probe"}`},
 			{Role: "assistant", Id: "a2", Text: "Adding the integer check from claude's review and matching `next_cursor` to the docs. codex has the probe's skeleton and waits on the port."},
 		}}
+	// Each call a little after the last, taking what its sort takes.
+	at := time.Date(2026, 12, 12, 21, 38, 0, 0, time.UTC).UnixMilli()
+	took := map[string]int64{protocol.ToolEdit: 120, protocol.ToolSearch: 340, protocol.ToolRead: 60, protocol.ToolShell: 1800, protocol.ToolSpawn: 900}
 	for _, msg := range chat.Messages {
+		msg.At, at = at, at+400
 		if msg.GetRole() == "tool" {
 			msg.Detail = agent.Detail(msg.GetKind(), toolArgs(msg)) // as a driver says it
+			if !msg.GetPending() {
+				msg.Took = took[msg.GetKind()]
+				at += msg.Took
+			}
 		}
 	}
 	state.result.Set(chatResult{Loaded: true, Chat: chat})

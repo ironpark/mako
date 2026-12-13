@@ -405,7 +405,10 @@ func joinChat(older, newer []*protocol.ChatMessage) []*protocol.ChatMessage {
 	for _, msg := range newer {
 		if i, ok := calls[msg.GetId()]; ok && msg.GetRole() == "tool" && msg.GetOutput() {
 			call := proto.CloneOf(out[i])
-			call.Result, call.Error, call.Pending = msg.GetText(), msg.GetError(), false
+			call.Result, call.Error, call.ExitCode, call.Pending = msg.GetText(), msg.GetError(), msg.ExitCode, false
+			if call.GetAt() > 0 && msg.GetAt() >= call.GetAt() {
+				call.Took = msg.GetAt() - call.GetAt()
+			}
 			out[i] = call
 			continue
 		}

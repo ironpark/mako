@@ -226,4 +226,27 @@ public interface ChatMessageOrBuilder extends
    * <code>repeated .mako.v2.Question questions = 13 [json_name = "questions"];</code>
    */
   int getQuestionsCount();
+
+  /**
+   * <pre>
+   * at is when the agent's log wrote the message, in Unix milliseconds;
+   * 0 when the log does not say.
+   * </pre>
+   *
+   * <code>int64 at = 14 [json_name = "at"];</code>
+   * @return The at.
+   */
+  long getAt();
+
+  /**
+   * <pre>
+   * took is how long a call ran, in milliseconds: from when its log wrote
+   * the call to when it wrote the result; 0 while it runs, and when the
+   * log does not say.
+   * </pre>
+   *
+   * <code>int64 took = 15 [json_name = "took"];</code>
+   * @return The took.
+   */
+  long getTook();
 }

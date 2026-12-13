@@ -831,6 +831,91 @@ public  final class ChatMessage extends
     questions_.remove(index);
   }
 
+  public static final int AT_FIELD_NUMBER = 14;
+  private long at_;
+  /**
+   * <pre>
+   * at is when the agent's log wrote the message, in Unix milliseconds;
+   * 0 when the log does not say.
+   * </pre>
+   *
+   * <code>int64 at = 14 [json_name = "at"];</code>
+   * @return The at.
+   */
+  @java.lang.Override
+  public long getAt() {
+    return at_;
+  }
+  /**
+   * <pre>
+   * at is when the agent's log wrote the message, in Unix milliseconds;
+   * 0 when the log does not say.
+   * </pre>
+   *
+   * <code>int64 at = 14 [json_name = "at"];</code>
+   * @param value The at to set.
+   */
+  private void setAt(long value) {
+    
+    at_ = value;
+  }
+  /**
+   * <pre>
+   * at is when the agent's log wrote the message, in Unix milliseconds;
+   * 0 when the log does not say.
+   * </pre>
+   *
+   * <code>int64 at = 14 [json_name = "at"];</code>
+   */
+  private void clearAt() {
+
+    at_ = 0L;
+  }
+
+  public static final int TOOK_FIELD_NUMBER = 15;
+  private long took_;
+  /**
+   * <pre>
+   * took is how long a call ran, in milliseconds: from when its log wrote
+   * the call to when it wrote the result; 0 while it runs, and when the
+   * log does not say.
+   * </pre>
+   *
+   * <code>int64 took = 15 [json_name = "took"];</code>
+   * @return The took.
+   */
+  @java.lang.Override
+  public long getTook() {
+    return took_;
+  }
+  /**
+   * <pre>
+   * took is how long a call ran, in milliseconds: from when its log wrote
+   * the call to when it wrote the result; 0 while it runs, and when the
+   * log does not say.
+   * </pre>
+   *
+   * <code>int64 took = 15 [json_name = "took"];</code>
+   * @param value The took to set.
+   */
+  private void setTook(long value) {
+    
+    took_ = value;
+  }
+  /**
+   * <pre>
+   * took is how long a call ran, in milliseconds: from when its log wrote
+   * the call to when it wrote the result; 0 while it runs, and when the
+   * log does not say.
+   * </pre>
+   *
+   * <code>int64 took = 15 [json_name = "took"];</code>
+   */
+  private void clearTook() {
+
+    took_ = 0L;
+  }
+
   public static dev.ironpark.mako.v2.ChatMessage parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1767,6 +1852,95 @@ public  final class ChatMessage extends
       return this;
     }
 
+    /**
+     * <pre>
+     * at is when the agent's log wrote the message, in Unix milliseconds;
+     * 0 when the log does not say.
+     * </pre>
+     *
+     * <code>int64 at = 14 [json_name = "at"];</code>
+     * @return The at.
+     */
+    @java.lang.Override
+    public long getAt() {
+      return instance.getAt();
+    }
+    /**
+     * <pre>
+     * at is when the agent's log wrote the message, in Unix milliseconds;
+     * 0 when the log does not say.
+     * </pre>
+     *
+     * <code>int64 at = 14 [json_name = "at"];</code>
+     * @param value The at to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAt(long value) {
+      copyOnWrite();
+      instance.setAt(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * at is when the agent's log wrote the message, in Unix milliseconds;
+     * 0 when the log does not say.
+     * </pre>
+     *
+     * <code>int64 at = 14 [json_name = "at"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAt() {
+      copyOnWrite();
+      instance.clearAt();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * took is how long a call ran, in milliseconds: from when its log wrote
+     * the call to when it wrote the result; 0 while it runs, and when the
+     * log does not say.
+     * </pre>
+     *
+     * <code>int64 took = 15 [json_name = "took"];</code>
+     * @return The took.
+     */
+    @java.lang.Override
+    public long getTook() {
+      return instance.getTook();
+    }
+    /**
+     * <pre>
+     * took is how long a call ran, in milliseconds: from when its log wrote
+     * the call to when it wrote the result; 0 while it runs, and when the
+     * log does not say.
+     * </pre>
+     *
+     * <code>int64 took = 15 [json_name = "took"];</code>
+     * @param value The took to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTook(long value) {
+      copyOnWrite();
+      instance.setTook(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * took is how long a call ran, in milliseconds: from when its log wrote
+     * the call to when it wrote the result; 0 while it runs, and when the
+     * log does not say.
+     * </pre>
+     *
+     * <code>int64 took = 15 [json_name = "took"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTook() {
+      copyOnWrite();
+      instance.clearTook();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ChatMessage)
   }
   @java.lang.Override
@@ -1798,11 +1972,13 @@ public  final class ChatMessage extends
             "images_",
             "questions_",
             dev.ironpark.mako.v2.Question.class,
+            "at_",
+            "took_",
           };
           java.lang.String info =
-              "\u0000\r\u0000\u0001\u0001\r\r\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0007\b\u0007\t\u0007\n\u0208\u000b\u1004" +
-              "\u0000\f\u021a\r\u001b";
+              "\u0000\u000f\u0000\u0001\u0001\u000f\u000f\u0000\u0002\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0007\b\u0007\t\u0007\n\u0208" +
+              "\u000b\u1004\u0000\f\u021a\r\u001b\u000e\u0002\u000f\u0002";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

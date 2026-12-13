@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/ironpark/mako/internal/sys/textutil"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -136,6 +137,20 @@ func Row(id, name, kind string, canon map[string]any) *protocol.ChatMessage {
 		msg.Questions = Questions(canon)
 	}
 	return msg
+}
+
+// Stamp marks msgs as written at t, the time their log's line says,
+// leaving any that say a time of their own; a zero t marks none.
+func Stamp(msgs []*protocol.ChatMessage, t time.Time) []*protocol.ChatMessage {
+	if t.IsZero() {
+		return msgs
+	}
+	for _, m := range msgs {
+		if m.GetAt() == 0 {
+			m.At = t.UnixMilli()
+		}
+	}
+	return msgs
 }
 
 // Summary is the row a compaction leaves, text its summary.

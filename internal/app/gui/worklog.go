@@ -172,13 +172,53 @@ func workLog(m *model, id string, state *chatState, t chatTurnItem) ggui.Widget 
 	}
 	open := state.toolOpen("run:"+chatMessageKey(t.Messages[0]), !t.Folded || failed || active)
 	title := Tf("Work · %d", len(t.Messages))
-	head := ui.ButtonWith(widget.Row(
+	parts := []ggui.Widget{
 		widget.Box(widget.Center(chevron(open, 14, skin.Muted))).Size(workTileSize, workTileSize),
 		widget.Text(title).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		widget.Expanded(muted(widget.Text(workTally(t.Messages)).Size(12.5).NoWrap().Ellipsis())),
-	).Gap(10).Align(widget.AlignCenter), func() { open.Set(!ggui.Untrack(open.Get)) }).
+	}
+	if took := workTook(t.Messages); took > 0 {
+		parts = append(parts, muted(widget.Text(tookText(took)).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap()))
+	}
+	head := ui.ButtonWith(widget.Row(parts...).Gap(10).Align(widget.AlignCenter), func() { open.Set(!ggui.Untrack(open.Get)) }).
 		Ghost().Pad(4, 12, 4, 0).Radius(10).Name(title)
 	return widget.Column(head, reveal(open, func() ggui.Widget { return body })).Gap(3).Stretch()
+}
+
+// workTook is how long a run of calls took, in milliseconds: from the
+// first call to the last result, where the log says when each was; else
+// what the calls took, added up; 0 for a run of which neither is known.
+func workTook(msgs []*protocol.ChatMessage) int64 {
+	var from, to, sum int64
+	spans := true
+	for _, msg := range msgs {
+		sum += msg.GetTook()
+		at := msg.GetAt()
+		if at == 0 || msg.GetPending() {
+			spans = false
+			continue
+		}
+		if from == 0 || at < from {
+			from = at
+		}
+		to = max(to, at+msg.GetTook())
+	}
+	if spans && to > from {
+		return to - from
+	}
+	return sum
+}
+
+// tookText says how long something took: "820ms", "1.8s", "2m 05s".
+func tookText(ms int64) string {
+	switch {
+	case ms < 1000:
+		return Tf("%dms", ms)
+	case ms < 60_000:
+		return Tf("%.1fs", float64(ms)/1000)
+	}
+	s := ms / 1000
+	return Tf("%dm %02ds", s/60, s%60)
 }
 
 // workTileSize is a row's tile, and the room its fold's chevron takes in
@@ -673,11 +713,18 @@ func shellRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, 
 	if !ok {
 		return plainRow(m, id, state, msg, a)
 	}
-	var note ggui.Widget
+	var facts []ggui.Widget
+	if took := msg.GetTook(); took > 0 {
+		facts = append(facts, muted(widget.Text(tookText(took)).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap()))
+	}
 	if msg.ExitCode != nil {
 		code := int(msg.GetExitCode())
-		note = widget.Text(Tf("exit %d", code)).Size(11.5).Font(ggui.DefaultMonoFont()).
-			Color(pick[color.Color](code == 0, skin.Muted, skin.DotDown)).NoWrap()
+		facts = append(facts, widget.Text(Tf("exit %d", code)).Size(11.5).Font(ggui.DefaultMonoFont()).
+			Color(pick[color.Color](code == 0, skin.Muted, skin.DotDown)).NoWrap())
+	}
+	var note ggui.Widget
+	if len(facts) > 0 {
+		note = widget.Row(facts...).Gap(8)
 	}
 	open := state.toolOpen(chatMessageKey(msg), msg.GetError())
 	r := workRow{msgs: []*protocol.ChatMessage{msg}, agents: []*protocol.SubAgent{a}}

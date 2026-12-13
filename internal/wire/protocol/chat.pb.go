@@ -156,7 +156,14 @@ type ChatMessage struct {
 	Images []string `protobuf:"bytes,12,rep,name=images,proto3" json:"images,omitempty"`
 	// questions are what a question call asks, as its driver reads them;
 	// none for other calls.
-	Questions     []*Question `protobuf:"bytes,13,rep,name=questions,proto3" json:"questions,omitempty"`
+	Questions []*Question `protobuf:"bytes,13,rep,name=questions,proto3" json:"questions,omitempty"`
+	// at is when the agent's log wrote the message, in Unix milliseconds;
+	// 0 when the log does not say.
+	At int64 `protobuf:"varint,14,opt,name=at,proto3" json:"at,omitempty"`
+	// took is how long a call ran, in milliseconds: from when its log wrote
+	// the call to when it wrote the result; 0 while it runs, and when the
+	// log does not say.
+	Took          int64 `protobuf:"varint,15,opt,name=took,proto3" json:"took,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -280,6 +287,20 @@ func (x *ChatMessage) GetQuestions() []*Question {
 		return x.Questions
 	}
 	return nil
+}
+
+func (x *ChatMessage) GetAt() int64 {
+	if x != nil {
+		return x.At
+	}
+	return 0
+}
+
+func (x *ChatMessage) GetTook() int64 {
+	if x != nil {
+		return x.Took
+	}
+	return 0
 }
 
 // WatchChat follows a session's conversation as it is written, until the
@@ -1943,7 +1964,7 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\x05after\x18\x05 \x01(\x03R\x05after\x12\x12\n" +
 	"\x04seen\x18\x06 \x01(\x04R\x04seen\x12\x14\n" +
 	"\x05agent\x18\a \x01(\tR\x05agent\x12\x14\n" +
-	"\x05patch\x18\b \x01(\bR\x05patch\"\xde\x02\n" +
+	"\x05patch\x18\b \x01(\bR\x05patch\"\x82\x03\n" +
 	"\vChatMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x0e\n" +
@@ -1958,7 +1979,9 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	" \x01(\tR\x04kind\x12 \n" +
 	"\texit_code\x18\v \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x16\n" +
 	"\x06images\x18\f \x03(\tR\x06images\x12/\n" +
-	"\tquestions\x18\r \x03(\v2\x11.mako.v2.QuestionR\tquestionsB\f\n" +
+	"\tquestions\x18\r \x03(\v2\x11.mako.v2.QuestionR\tquestions\x12\x0e\n" +
+	"\x02at\x18\x0e \x01(\x03R\x02at\x12\x12\n" +
+	"\x04took\x18\x0f \x01(\x03R\x04tookB\f\n" +
 	"\n" +
 	"_exit_code\"Y\n" +
 	"\tWatchChat\x12\x17\n" +

@@ -81,10 +81,10 @@ func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 	}
 	switch e.Type {
 	case "message":
-		return d.message(e)
+		return agent.Stamp(d.message(e), e.Timestamp)
 	case "compaction", "branch_summary":
 		if e.Summary != "" {
-			return []*protocol.ChatMessage{agent.Summary(e.Summary)}
+			return agent.Stamp([]*protocol.ChatMessage{agent.Summary(e.Summary)}, e.Timestamp)
 		}
 	}
 	return nil

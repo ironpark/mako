@@ -117,11 +117,17 @@ var codeMode = []string{"exec", "js", "wait"}
 // user's turn.
 var hidden = []string{"environment_context", "user_instructions"}
 
+// Line reads a line of the rollout, each message stamped with its
+// record's time.
 func (d *decoder) Line(line []byte) []*protocol.ChatMessage {
 	var r record
 	if json.Unmarshal(line, &r) != nil {
 		return nil
 	}
+	return agent.Stamp(d.record(r), r.Timestamp)
+}
+
+func (d *decoder) record(r record) []*protocol.ChatMessage {
 	var out []*protocol.ChatMessage
 	switch r.Type {
 	case "response_item":

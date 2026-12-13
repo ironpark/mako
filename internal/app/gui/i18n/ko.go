@@ -2928,5 +2928,8 @@ var catalogKo = gguii18n.Catalog{
 		"%d other lines":           "표로 인식하지 못한 나머지 %d줄",
 		"%d subagents":             "서브에이전트 %d",
 		"%d agents through mako":   "mako로 부른 에이전트 %d",
+		"%dms":                     "%dms",
+		"%.1fs":                    "%.1f초",
+		"%dm %02ds":                "%d분 %02d초",
 	},
 }
