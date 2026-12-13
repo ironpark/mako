@@ -748,7 +748,7 @@ func previewPane(m *model) ggui.Widget {
 		}
 		var enlarge ggui.Widget = widget.Box()
 		if p.Img != nil {
-			enlarge = iconButton("maximize-2", T("Enlarge"), func() { m.files.ImageOpen.Set(true) })
+			enlarge = iconButton("maximize-2", T("Enlarge"), func() { m.showImage(p.Name, p.Img) })
 		}
 		return panelHeader(
 			fileTypeIcon(p.Name, false, false).Size(14),
@@ -773,7 +773,7 @@ func previewPane(m *model) ggui.Widget {
 			note = p.Err
 		case p.Img != nil:
 			// Clicked, it shows as large as the window allows.
-			img := widget.Pointer(widget.Image(p.Img).Alt(p.Name)).OnTap(func() { m.files.ImageOpen.Set(true) })
+			img := widget.Pointer(widget.Image(p.Img).Alt(p.Name)).OnTap(func() { m.showImage(p.Name, p.Img) })
 			return widget.Padding(widget.Center(img), 12)
 		case p.File.GetTruncated():
 			note = Tf("An image of %s, too large to show.", byteSize(p.File.GetSize()))
@@ -783,25 +783,6 @@ func previewPane(m *model) ggui.Widget {
 		return paneNote(note)
 	})
 	return lowerPane(head, content)
-}
-
-// imageViewer shows the previewed image as large as the window allows,
-// at most its own size, until a click on it or Escape closes it.
-func imageViewer(m *model) ggui.Widget {
-	img := ggui.Map(m.files.Preview, func(p filePreview) *ggfx.Image { return p.Img })
-	return ggui.View(img, func(*ggfx.Image) ggui.Widget {
-		p := ggui.Peek(m.files.Preview)
-		if p.Img == nil {
-			return widget.Box()
-		}
-		b := p.Img.Bounds()
-		content := widget.Column(
-			widget.Pointer(widget.Image(p.Img).Alt(p.Name)).OnTap(func() { m.files.ImageOpen.Set(false) }),
-			muted(widget.Text(fmt.Sprintf("%s · %d × %d", p.Name, b.Dx(), b.Dy())).Size(12)),
-		).Gap(10).Align(widget.AlignCenter)
-		// The panel hugs the image, which shrinks to fit the window.
-		return ui.Dialog(m.files.ImageOpen, widget.Padding(content, 12)).Name(T("Image")).Compact().Width(float64(max(b.Dx(), 240) + 24))
-	})
 }
 
 // panelHeader is a side panel's top line, as tall as the panes' tab bars

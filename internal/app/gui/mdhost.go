@@ -24,6 +24,7 @@ import (
 // the tab it shows in. Text written somewhere other than a file, as on
 // GitHub, has no tab and no path, so nothing is beside it.
 type pageHost struct {
+	chat bool
 	code codeBlocks // retained by a streaming chat turn
 	m    *model
 	id   string  // the file's tab; "" for none
@@ -401,6 +402,17 @@ func (h pageHost) LinkMenu(dest string) []ggui.Widget {
 // beside is a relative path from the file's folder, on its node.
 func (h pageHost) beside(rel string) string {
 	return resolvePath(parentDir(h.doc.Path), rel)
+}
+
+func (h pageHost) ExpandInlineImages() bool { return h.chat }
+
+// OpenImage keeps embedded pictures in the current conversation or document.
+func (h pageHost) OpenImage(dest, label string, img mdview.Image) {
+	if path, _, ok := h.resolveFileLink(dest); ok {
+		h.m.showChatImage(h.doc.Node, path, img)
+		return
+	}
+	h.m.showImage(label, img.Img)
 }
 
 // Image reads local pictures on the owning node. Document tabs keep their

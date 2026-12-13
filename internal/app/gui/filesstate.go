@@ -10,12 +10,12 @@ import (
 // goroutine's.
 type filesState struct {
 	// The folders read, by dirKey; those open; the row chosen; and the
-	// file shown, with ImageOpen showing an image of it enlarged.
-	Dirs      *ggui.StateValue[map[string]dirListing]
-	Open      *ggui.StateValue[map[string]bool]
-	Sel       *ggui.StateValue[string]
-	Preview   *ggui.StateValue[filePreview]
-	ImageOpen *ggui.StateValue[bool]
+	// file shown. The image dialog is independent of the Files preview.
+	Dirs    *ggui.StateValue[map[string]dirListing]
+	Open    *ggui.StateValue[map[string]bool]
+	Sel     *ggui.StateValue[string]
+	Preview *ggui.StateValue[filePreview]
+	Viewer  *ggui.StateValue[*imageCanvas]
 	// A file operation asked of the user; Note shows a failure under the
 	// Files header once its dialog has closed.
 	Ops  fileOps
@@ -35,16 +35,16 @@ type filesState struct {
 
 func newFilesState() *filesState {
 	return &filesState{
-		Dirs:      ggui.State(map[string]dirListing{}).WithEqual(deepEqual),
-		Open:      ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		Sel:       ggui.State(""),
-		Preview:   ggui.State(filePreview{}).WithEqual(filePreview.same),
-		ImageOpen: ggui.State(false),
-		Ops:       newFileOps(),
-		Note:      ggui.State(""),
-		Clip:      ggui.State(pathDrag{}),
-		browsing:  map[string]int{},
-		Trees:     ggui.State(map[string]int{}).WithEqual(maps.Equal),
-		watches:   map[string]*nodeWatch{},
+		Dirs:     ggui.State(map[string]dirListing{}).WithEqual(deepEqual),
+		Open:     ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		Sel:      ggui.State(""),
+		Preview:  ggui.State(filePreview{}).WithEqual(filePreview.same),
+		Viewer:   ggui.State((*imageCanvas)(nil)),
+		Ops:      newFileOps(),
+		Note:     ggui.State(""),
+		Clip:     ggui.State(pathDrag{}),
+		browsing: map[string]int{},
+		Trees:    ggui.State(map[string]int{}).WithEqual(maps.Equal),
+		watches:  map[string]*nodeWatch{},
 	}
 }

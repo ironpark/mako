@@ -94,11 +94,17 @@ func TestChatEmbedsMarkdownImagesFromSessionNode(t *testing.T) {
 	}
 	runPosted(t, posted)
 	p.Frame()
-	if _, ok := p.Semantics().Find(ggui.RoleImage, "Preview"); !ok {
+	embedded, ok := p.Semantics().Find(ggui.RoleImage, "Preview")
+	if !ok {
 		t.Fatalf("missing embedded image: %s (%s)", p.Semantics(), ggui.Peek(img).Err)
 	}
 	if v := ggui.Peek(img); v.Img == nil || v.Img.Bounds().Dx() != 640 {
 		t.Fatal("expected full image resolution")
+	}
+	p.Click(embedded.Rect.Center())
+	p.Frame()
+	if v := ggui.Peek(m.files.Viewer); v == nil || ggui.Peek(v.image) != ggui.Peek(img).Img || ggui.Peek(m.files.Preview).Key != "" {
+		t.Fatal("clicking an embedded image should open the dialog and leave Files alone")
 	}
 	if (pageHost{m: m}).Image(absolute) != nil {
 		t.Fatal("context-free Markdown loaded a local file")

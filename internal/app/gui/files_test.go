@@ -144,10 +144,10 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 		t.Fatalf("image of %v, want 3×2", b)
 	}
 	p.Tap(T("Enlarge"))
-	if !ggui.Peek(m.files.ImageOpen) {
+	if ggui.Peek(m.files.Viewer) == nil {
 		t.Fatal("the image did not open enlarged")
 	}
-	m.files.ImageOpen.Set(false)
+	m.files.Viewer.Set(nil)
 
 	// A folder dropped from the desktop where nothing takes it opens a new
 	// session in it.

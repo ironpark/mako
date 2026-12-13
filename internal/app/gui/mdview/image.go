@@ -51,7 +51,11 @@ func (r *mdRenderer) image(p mdPicture) ggui.Widget {
 		case v.Img == nil:
 			return fallback()
 		}
-		return fit(v, ggui.Sz(p.width, p.height), label)
+		pic := fit(v, ggui.Sz(p.width, p.height), label)
+		if opener, ok := r.host.(interface{ OpenImage(string, string, Image) }); ok && p.link == "" {
+			return widget.Tap(pic, func() { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer)
+		}
+		return pic
 	})
 }
 

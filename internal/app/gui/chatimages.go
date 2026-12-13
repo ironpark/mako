@@ -20,7 +20,7 @@ import (
 // and its node keeps as files, and those a message or a draft names by
 // their paths, as a pasted or dropped image is handed to an agent. Each
 // shows as a thumbnail, read from the session's node, that opens the image
-// in the Files tab's preview.
+// in a zoomable dialog.
 
 // imageRefs are the paths of the images text names, as words of their
 // own, each once, those relative to project resolved against it.
@@ -57,7 +57,7 @@ func chatImage(m *model, node, path string, named bool) ggui.Widget {
 		fetchImage(m, node, path, ggui.Sz(2*thumbW, 2*thumbH), done) // for a screen of twice the pixels
 	})
 	name := baseName(path)
-	open := func() { m.openItem(fileItem{Key: key, Node: node, Path: path, Name: name}, 0) }
+	open := func() { m.showChatImage(node, path, ggui.Peek(img)) }
 	return ggui.View(img, func(v mdview.Image) ggui.Widget {
 		var w ggui.Widget
 		switch {

@@ -69,7 +69,7 @@ func sessionPageHostFor(m *model, sessionID string, info *protocol.SessionInfo, 
 	if project := info.GetProject(); project != "" {
 		doc.Path = joinPath(project, name)
 	}
-	return pageHost{m: m, id: sessionID, doc: doc}
+	return pageHost{m: m, id: sessionID, doc: doc, chat: true}
 }
 
 // webImageLimit bounds an image read from the web.
