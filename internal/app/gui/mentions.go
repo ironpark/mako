@@ -49,7 +49,7 @@ func mentionAt(st widget.TextInputState) (mentionQuery, bool) {
 }
 
 type mentionMenu struct {
-	chips   mentionChips
+	refs    mentionRefs
 	query   *ggui.StateValue[mentionQuery]
 	paths   *ggui.StateValue[*quickFiles]
 	matches ggui.Readable[[]rankedFile]
@@ -65,8 +65,8 @@ func (f *mentionMenu) followCaret(input *widget.TextInputWidget) {
 	if !st.Focused {
 		return
 	}
-	for _, chip := range f.chips.ranges {
-		if st.Caret > chip.Start && st.Caret <= chip.End {
+	for _, ref := range f.refs.ranges {
+		if st.Caret > ref.start && st.Caret <= ref.end {
 			f.query.Set(mentionQuery{})
 			return
 		}
@@ -104,7 +104,7 @@ func (m *model) followMentions(id string, state *chatState, input *widget.TextIn
 	})
 	ggui.Effect(func() ggui.Cleanup {
 		q := f.query.Get()
-		if q.input != input || q.text == state.menu.closed.Get() {
+		if q.input != input || state.draft.Get() == state.menu.closed.Get() {
 			return nil
 		}
 		state.menu.pick.Set(0)
@@ -154,7 +154,8 @@ func mentionPaths(files []string) []string {
 
 func (f *mentionMenu) active(state *chatState) *quickFiles {
 	q := f.query.Get()
-	if q.input == nil || q.text != state.draft.Get() || q.text == state.menu.closed.Get() {
+	draft := state.draft.Get()
+	if q.input == nil || q.text != f.refs.display(draft) || draft == state.menu.closed.Get() {
 		return nil
 	}
 	return f.paths.Get()
@@ -181,16 +182,26 @@ func (f *mentionMenu) items(state *chatState, q mentionQuery) []menuItem {
 			if q.input.EditingState().Text != q.text {
 				return
 			}
-			token := "@" + shellQuote(file.Path)
+			token := mentionLabel(file.Path)
 			text := token
 			end := q.end
 			if end == len(q.text) || q.text[end] == ' ' {
 				text += " "
 				end = min(end+1, len(q.text))
 			}
-			q.input.Select(q.start, end)
-			q.input.Replace(text)
-			f.chips.add(q.input.EditingState().Text, q.start, token, strings.HasSuffix(file.Path, "/"))
+			ref := mentionRef{start: q.start, end: q.start + len(token), path: file.Path}
+			if q.text[q.start:end] == text {
+				// No text change means the editor won't call the binding setter.
+				f.refs.add(ref)
+				f.refs.draft = f.refs.expand()
+				state.draft.Set(f.refs.draft)
+				q.input.Select(end, end)
+			} else {
+				q.input.Select(q.start, end)
+				f.refs.pending = &ref
+				q.input.Replace(text)
+				f.refs.pending = nil
+			}
 			f.query.Set(mentionQuery{})
 			state.menu.closed.Set(ggui.Peek(state.draft))
 			state.composerFocus.Focus()

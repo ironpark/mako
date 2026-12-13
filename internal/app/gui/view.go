@@ -624,7 +624,7 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 // composerBody is the composer itself, with the panels over it; docked,
 // its box is drawn for the dock it sits in.
 func composerBody(m *model, id string, state *chatState, docked, compact bool) ggui.Widget {
-	draft := state.draft
+	refs := &state.menu.files.refs
 	disabled := ggui.Map(m.sessions.Attached, func(attached []string) bool { return !slices.Contains(attached, id) })
 	// Files dropped, attached or an image pasted go with the message, shown
 	// over its text, and are sent by their paths after it.
@@ -639,6 +639,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		defaultPlaceholder, lines = T("Reply"), 1
 	}
 	var field *ui.TextFieldWidget
+	draft := refs.binding(state.draft, func() int { return field.Input().EditingState().Caret })
 	field = ui.TextField(draft).Lines(lines).
 		Placeholder(defaultPlaceholder).
 		Name(T("Message")).
@@ -656,7 +657,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 			if ev.Key == ggui.KeyEscape && plain && m.cancelMetaPrompt(state) {
 				return true
 			}
-			if m.menuKey(id, state, ev) {
+			if refs.deleteAt(field.Input(), ev) || m.menuKey(id, state, ev) {
 				return true
 			}
 			if m.ghostKey(id, state, field.Input(), ev) {

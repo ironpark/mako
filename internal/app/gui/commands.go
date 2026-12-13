@@ -134,7 +134,7 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 	if _, ok := spec.ParseDraft(draft); ok {
 		return m.metaPromptItems(id, state, draft)
 	}
-	if q := state.menu.files.query.Get(); q.input != nil && q.text == draft {
+	if q := state.menu.files.query.Get(); q.input != nil && q.text == state.menu.files.refs.display(draft) {
 		return state.menu.files.items(state, q)
 	}
 	query, ok := commandQuery(draft)

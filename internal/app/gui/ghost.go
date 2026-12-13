@@ -263,16 +263,16 @@ type ghostField struct {
 	lastPlaceholder    string
 	env                ggui.Env
 	// Reuse the decoration paragraphs between frames to cache text shaping.
-	chips     *widget.RichTextWidget
+	refs      *widget.RichTextWidget
 	ghost     *widget.RichTextWidget
 	draftOnly *widget.RichTextWidget
 	oneLine   *widget.RichTextWidget
 }
 
 func newGhostField(m *model, id string, state *chatState, field *ui.TextFieldWidget, child ggui.Widget, defaultPlaceholder string) *ghostField {
-	field.Input().Colors(state.menu.files.chips.colors)
+	field.Input().Colors(state.menu.files.refs.colors)
 	return &ghostField{
-		chips:              widget.RichText(),
+		refs:               widget.RichText(),
 		m:                  m,
 		id:                 id,
 		state:              state,
@@ -289,7 +289,7 @@ func newGhostField(m *model, id string, state *chatState, field *ui.TextFieldWid
 
 func (g *ghostField) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.env = env
-	g.state.menu.files.chips.sync(g.state.draft.Get())
+	g.state.menu.files.refs.sync(g.state.draft.Get())
 	// Read reactively, so the field lays out and repaints as a suggestion
 	// arrives, changes, or clears.
 	suffix := g.m.ghostFor(g.id, g.state)
@@ -327,7 +327,7 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	g.state.ghostCaret.Set(takesGhost(g.input) || ompMediaPredictionSuffix(g.state, g.input) != "")
 
 	suffix := g.m.activeGhost(g.id, g.state, g.input)
-	if dst == nil || (suffix == "" && len(g.state.menu.files.chips.ranges) == 0) {
+	if dst == nil || (suffix == "" && len(g.state.menu.files.refs.ranges) == 0) {
 		return
 	}
 	caret, ok := g.field.CaretRect()
@@ -351,9 +351,9 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		oneH := g.oneLine.Layout(ggui.Constraints{MaxW: ggui.Unbounded, MaxH: ggui.Unbounded}, g.env).H
 		origin.Y -= max(draftSz.H-oneH, 0) - (caret.Origin.Y - at.Origin.Y)
 	}
-	if chips := g.state.menu.files.chips.colors(editing.Text); len(chips) > 0 {
-		g.chips.Spans(chipSpans(editing.Text, chips)...)
-		g.paintParagraph(dst, at, origin, g.chips)
+	if refs := g.state.menu.files.refs.colors(editing.Text); len(refs) > 0 {
+		g.refs.Spans(mentionSpans(editing.Text, refs)...)
+		g.paintParagraph(dst, at, origin.Add(ggui.Pt(0.35, 0)), g.refs)
 	}
 	if suffix == "" {
 		return

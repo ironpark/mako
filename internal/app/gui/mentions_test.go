@@ -83,9 +83,9 @@ func TestComposerFileMentions(t *testing.T) {
 	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' " {
 		t.Fatalf("tab: %q", got)
 	}
-	chips := &state.menu.files.chips
-	if got := chipTokens(chips, ggui.Peek(state.draft)); !slices.Equal(got, []string{"@src/main_test.go", "@'src/hello world.md'"}) {
-		t.Fatalf("selected chips: %q", got)
+	refs := &state.menu.files.refs
+	if got := mentionTokens(refs, refs.text); !slices.Equal(got, []string{"@main_test.go", "@hello world.md"}) {
+		t.Fatalf("selected refs: %q", got)
 	}
 	p.Text("@rea")
 	p.Frame()
@@ -106,6 +106,35 @@ func TestComposerFileMentions(t *testing.T) {
 		t.Fatalf("click: %q", got)
 	}
 
+	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+	p.Type(ggui.Mods{}, ggui.KeyBackspace)
+	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' 확인" {
+		t.Fatalf("delete ref: %q", got)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyBackspace)
+	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go 확인" {
+		t.Fatalf("delete previous ref: %q", got)
+	}
+	m.setComposerDraft("s", "")
+	p.Frame()
+	p.Text("@src/")
+	p.Frame()
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	if got := ggui.Peek(state.draft); got != "@src/ " {
+		t.Fatalf("select folder: %q", got)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyBackspace)
+	if got := ggui.Peek(state.draft); got != "" {
+		t.Fatalf("one backspace after completion: %q", got)
+	}
+	p.Text("@main.go ")
+	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+	p.Frame()
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	if got := ggui.Peek(state.draft); got != "@src/main.go " {
+		t.Fatalf("unchanged label: %q", got)
+	}
 	m.setComposerDraft("s", "앞 @mai 뒤")
 	for range 2 {
 		p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
@@ -134,7 +163,7 @@ func TestComposerFileMentions(t *testing.T) {
 	}
 }
 
-func chipTokens(c *mentionChips, text string) []string {
+func mentionTokens(c *mentionRefs, text string) []string {
 	var tokens []string
 	for _, r := range c.colors(text) {
 		tokens = append(tokens, text[r.Start:r.End])
@@ -142,27 +171,47 @@ func chipTokens(c *mentionChips, text string) []string {
 	return tokens
 }
 
-func TestMentionChipEdits(t *testing.T) {
-	const file, dir = "@'a b.go'", "@src/"
-	const draft = file + " and " + dir
-	var chips mentionChips
-	chips.add(draft, len(file+" and "), dir, true)
-	chips.add(draft, 0, file, false)
-	check := func(text string, want ...string) {
-		t.Helper()
-		if got := chipTokens(&chips, text); !slices.Equal(got, want) {
-			t.Fatalf("chips in %q: %q, want %q", text, got, want)
+func TestMentionReferenceEdits(t *testing.T) {
+	var refs mentionRefs
+	draft := ggui.State("")
+	atStart := false
+	editor := refs.binding(draft, func() int {
+		if atStart {
+			return 0
 		}
+		return len(refs.text)
+	})
+	add := func(path string) {
+		start := len(refs.text)
+		label := mentionLabel(path)
+		refs.pending = &mentionRef{start, start + len(label), path}
+		editor.Set(refs.text + label + " ")
+		refs.pending = nil
 	}
-	check(draft, file, dir)
-	check("한"+draft, file, dir)
-	check(draft, file, dir)
-	prefix := "한글 @manual "
-	chips.sync(prefix + draft)
-	check(prefix+draft, file, dir)
-	edited := prefix + "@'a c.go' and " + dir
-	chips.sync(edited)
-	check(edited, dir)
-	chips.sync("")
-	check(draft)
+	add("src/a b.go")
+	add("pkg/sub/")
+	if got := refs.text; got != "@a b.go @sub/ " {
+		t.Fatalf("labels: %q", got)
+	}
+	if got := mentionTokens(&refs, "한"+refs.text); len(got) != 2 {
+		t.Fatalf("preedit: %q", got)
+	}
+	editor.Set("한글 @manual " + refs.text)
+	if got := ggui.Peek(draft); got != "한글 @manual @'src/a b.go' @pkg/sub/ " {
+		t.Fatalf("draft: %q", got)
+	}
+	draft.Set("")
+	editor.Set("")
+	add("one/main.go")
+	add("two/main.go")
+	atStart = true
+	editor.Set(mentionLabel("two/main.go") + " ")
+	if got := ggui.Peek(draft); got != "@two/main.go " {
+		t.Fatalf("deleted the wrong main.go: %q", got)
+	}
+	draft.Set("")
+	editor.Set("plain @sub/")
+	if got := ggui.Peek(draft); got != "plain @sub/" {
+		t.Fatalf("stale refs: %q", got)
+	}
 }
