@@ -17,11 +17,23 @@ public interface AgentMessageOrBuilder extends
   long getId();
 
   /**
+   * <pre>
+   * from_session_id is the sender's session, or who else sent it: "user"
+   * for the user, from a front-end (SendAgentMessage), "window" for an
+   * event on a block, "plugin:" and a plugin's ID for a plugin.
+   * </pre>
+   *
    * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
    * @return The fromSessionId.
    */
   java.lang.String getFromSessionId();
   /**
+   * <pre>
+   * from_session_id is the sender's session, or who else sent it: "user"
+   * for the user, from a front-end (SendAgentMessage), "window" for an
+   * event on a block, "plugin:" and a plugin's ID for a plugin.
+   * </pre>
+   *
    * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
    * @return The bytes for fromSessionId.
    */
@@ -65,7 +77,9 @@ public interface AgentMessageOrBuilder extends
 
   /**
    * <pre>
-   * pending, acknowledged, removed (recipient deleted)
+   * state is pending, acknowledged, delivered, uncertain, removed
+   * (recipient deleted), or relayed: a copy the sender's node keeps of
+   * what it passed to the recipient's (revision 83).
    * </pre>
    *
    * <code>string state = 6 [json_name = "state"];</code>
@@ -74,7 +88,9 @@ public interface AgentMessageOrBuilder extends
   java.lang.String getState();
   /**
    * <pre>
-   * pending, acknowledged, removed (recipient deleted)
+   * state is pending, acknowledged, delivered, uncertain, removed
+   * (recipient deleted), or relayed: a copy the sender's node keeps of
+   * what it passed to the recipient's (revision 83).
    * </pre>
    *
    * <code>string state = 6 [json_name = "state"];</code>
@@ -93,4 +109,15 @@ public interface AgentMessageOrBuilder extends
    * @return The note.
    */
   boolean getNote();
+
+  /**
+   * <pre>
+   * event says it is the user's action on a block the agent shows, one
+   * line of JSON, from the window (revision 83).
+   * </pre>
+   *
+   * <code>bool event = 8 [json_name = "event"];</code>
+   * @return The event.
+   */
+  boolean getEvent();
 }

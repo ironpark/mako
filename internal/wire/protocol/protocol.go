@@ -211,6 +211,9 @@ const (
 	TypeCoreProcesses                 Type = "core_processes"
 	TypeKillCoreProcess               Type = "kill_core_process"
 	TypeKillCoreProcessResult         Type = "kill_core_process_result"
+	TypeWatchMessages                 Type = "watch_messages"
+	TypeSessionMessages               Type = "session_messages"
+	TypeSendAgentMessage              Type = "send_agent_message"
 )
 
 // CaptureSession output formats.

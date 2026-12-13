@@ -71,30 +71,7 @@ func (d *Daemon) readProjectAgents(ctx context.Context, req *protocol.ReadProjec
 	}
 	var allow func(agentMessageRecord) bool
 	if fromPeer {
-		allow = func(rec agentMessageRecord) bool {
-			if rec.LocalOnly {
-				return false
-			}
-			msg := rec.Message
-			if d.isLocalSSHSession(msg.From) || d.isLocalSSHSession(msg.To) {
-				return false
-			}
-			if msg.Event || msg.From == windowSender {
-				return d.peerVisibleLocalSession(msg.To)
-			}
-			if !rec.Stamped {
-				for _, id := range []string{msg.From, msg.To} {
-					id = strings.TrimSpace(id)
-					if id == "" || id == windowSender {
-						continue
-					}
-					if !d.peerVisibleLocalSession(id) && !knownRemote[id] {
-						return false
-					}
-				}
-			}
-			return true
-		}
+		allow = d.peerMessageAllow(knownRemote)
 	}
 	pending, messages := d.projectAgents.messages.monitorFiltered(scope, members, limit, allow)
 	out.Messages = messages
@@ -102,4 +79,35 @@ func (d *Daemon) readProjectAgents(ctx context.Context, req *protocol.ReadProjec
 		agent.PendingMessages = pending[agent.GetSession().GetId()]
 	}
 	return out, nil
+}
+
+// peerMessageAllow is which of this node's messages a peer may read:
+// none of a session reached over direct SSH, an event only to a session
+// it sees, and of a message kept before records were stamped, only one
+// between sessions it sees here or knows on other nodes (knownRemote).
+func (d *Daemon) peerMessageAllow(knownRemote map[string]bool) func(agentMessageRecord) bool {
+	return func(rec agentMessageRecord) bool {
+		if rec.LocalOnly {
+			return false
+		}
+		msg := rec.Message
+		if d.isLocalSSHSession(msg.From) || d.isLocalSSHSession(msg.To) {
+			return false
+		}
+		if msg.Event || msg.From == windowSender {
+			return d.peerVisibleLocalSession(msg.To)
+		}
+		if !rec.Stamped {
+			for _, id := range []string{msg.From, msg.To} {
+				id = strings.TrimSpace(id)
+				if id == "" || id == windowSender || id == userSender {
+					continue
+				}
+				if !d.peerVisibleLocalSession(id) && !knownRemote[id] {
+					return false
+				}
+			}
+		}
+		return true
+	}
 }

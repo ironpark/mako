@@ -33,7 +33,13 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionGitForgeHostOps
+const Revision = RevisionSessionMessages
+
+// RevisionSessionMessages adds WatchMessages, which follows one session's
+// messages, SendAgentMessage, which leaves the user's in its agent's
+// inbox, AgentMessage.event, and the "relayed" copy a sender's node keeps
+// of a message it passed to another node.
+const RevisionSessionMessages = 83
 
 // RevisionGitForgeHostOps adds git reset/resolve_conflict/force-with-lease/path-stash,
 // stash ref support in Show, repository worktrees list in GitChanges, ForgeItem

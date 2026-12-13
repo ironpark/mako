@@ -33,14 +33,48 @@ message ProjectAgent {
 // AgentMessage is a recent MCP message. Monitoring never acknowledges it.
 message AgentMessage {
   uint64 id = 1;
+  // from_session_id is the sender's session, or who else sent it: "user"
+  // for the user, from a front-end (SendAgentMessage), "window" for an
+  // event on a block, "plugin:" and a plugin's ID for a plugin.
   string from_session_id = 2;
   string to_session_id = 3;
   string text = 4;
   google.protobuf.Timestamp created_at = 5;
-  string state = 6; // pending, acknowledged, removed (recipient deleted)
+  // state is pending, acknowledged, delivered, uncertain, removed
+  // (recipient deleted), or relayed: a copy the sender's node keeps of
+  // what it passed to the recipient's (revision 83).
+  string state = 6;
   // note says Mako wrote it, of from_session_id, to the agent that
   // spawned it: that it waits on the user, or exited without a word.
   bool note = 7;
+  // event says it is the user's action on a block the agent shows, one
+  // line of JSON, from the window (revision 83).
+  bool event = 8;
+}
+
+// WatchMessages follows a session's messages on its node: those it sent,
+// those sent to it, and Mako's notes to it about the agents it spawned.
+// The daemon answers with a SessionMessages of those after after_id that
+// it keeps, and another with each that comes or changes state after, as
+// one delivered does, until the front-end hangs up (revision 83).
+message WatchMessages {
+  string node_id = 1;
+  string session_id = 2;
+  uint64 after_id = 3;
+}
+
+// SessionMessages is messages of a session, oldest first.
+message SessionMessages {
+  repeated AgentMessage messages = 1;
+}
+
+// SendAgentMessage leaves text from the user in the inbox of a session's
+// agent, which is given it once its turn is over, as it is a message from
+// another agent. The daemon answers with the AgentMessage (revision 83).
+message SendAgentMessage {
+  string node_id = 1;
+  string session_id = 2;
+  string text = 3;
 }
 
 // SetProjects gives a daemon the projects the user put together, as far

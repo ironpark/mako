@@ -216,16 +216,25 @@ func (x *ProjectAgent) GetPendingMessages() uint32 {
 
 // AgentMessage is a recent MCP message. Monitoring never acknowledges it.
 type AgentMessage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// from_session_id is the sender's session, or who else sent it: "user"
+	// for the user, from a front-end (SendAgentMessage), "window" for an
+	// event on a block, "plugin:" and a plugin's ID for a plugin.
 	FromSessionId string                 `protobuf:"bytes,2,opt,name=from_session_id,json=fromSessionId,proto3" json:"from_session_id,omitempty"`
 	ToSessionId   string                 `protobuf:"bytes,3,opt,name=to_session_id,json=toSessionId,proto3" json:"to_session_id,omitempty"`
 	Text          string                 `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	State         string                 `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"` // pending, acknowledged, removed (recipient deleted)
+	// state is pending, acknowledged, delivered, uncertain, removed
+	// (recipient deleted), or relayed: a copy the sender's node keeps of
+	// what it passed to the recipient's (revision 83).
+	State string `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
 	// note says Mako wrote it, of from_session_id, to the agent that
 	// spawned it: that it waits on the user, or exited without a word.
-	Note          bool `protobuf:"varint,7,opt,name=note,proto3" json:"note,omitempty"`
+	Note bool `protobuf:"varint,7,opt,name=note,proto3" json:"note,omitempty"`
+	// event says it is the user's action on a block the agent shows, one
+	// line of JSON, from the window (revision 83).
+	Event         bool `protobuf:"varint,8,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -309,6 +318,186 @@ func (x *AgentMessage) GetNote() bool {
 	return false
 }
 
+func (x *AgentMessage) GetEvent() bool {
+	if x != nil {
+		return x.Event
+	}
+	return false
+}
+
+// WatchMessages follows a session's messages on its node: those it sent,
+// those sent to it, and Mako's notes to it about the agents it spawned.
+// The daemon answers with a SessionMessages of those after after_id that
+// it keeps, and another with each that comes or changes state after, as
+// one delivered does, until the front-end hangs up (revision 83).
+type WatchMessages struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	AfterId       uint64                 `protobuf:"varint,3,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchMessages) Reset() {
+	*x = WatchMessages{}
+	mi := &file_mako_v2_project_agents_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchMessages) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchMessages) ProtoMessage() {}
+
+func (x *WatchMessages) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_project_agents_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchMessages.ProtoReflect.Descriptor instead.
+func (*WatchMessages) Descriptor() ([]byte, []int) {
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *WatchMessages) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *WatchMessages) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *WatchMessages) GetAfterId() uint64 {
+	if x != nil {
+		return x.AfterId
+	}
+	return 0
+}
+
+// SessionMessages is messages of a session, oldest first.
+type SessionMessages struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Messages      []*AgentMessage        `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionMessages) Reset() {
+	*x = SessionMessages{}
+	mi := &file_mako_v2_project_agents_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionMessages) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionMessages) ProtoMessage() {}
+
+func (x *SessionMessages) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_project_agents_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionMessages.ProtoReflect.Descriptor instead.
+func (*SessionMessages) Descriptor() ([]byte, []int) {
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *SessionMessages) GetMessages() []*AgentMessage {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+// SendAgentMessage leaves text from the user in the inbox of a session's
+// agent, which is given it once its turn is over, as it is a message from
+// another agent. The daemon answers with the AgentMessage (revision 83).
+type SendAgentMessage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendAgentMessage) Reset() {
+	*x = SendAgentMessage{}
+	mi := &file_mako_v2_project_agents_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendAgentMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendAgentMessage) ProtoMessage() {}
+
+func (x *SendAgentMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_project_agents_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendAgentMessage.ProtoReflect.Descriptor instead.
+func (*SendAgentMessage) Descriptor() ([]byte, []int) {
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *SendAgentMessage) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *SendAgentMessage) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SendAgentMessage) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
 // SetProjects gives a daemon the projects the user put together, as far
 // as they have folders on its node: its agents in one project's folders
 // see and message each other as one project's, whatever folder each is
@@ -324,7 +513,7 @@ type SetProjects struct {
 
 func (x *SetProjects) Reset() {
 	*x = SetProjects{}
-	mi := &file_mako_v2_project_agents_proto_msgTypes[4]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -336,7 +525,7 @@ func (x *SetProjects) String() string {
 func (*SetProjects) ProtoMessage() {}
 
 func (x *SetProjects) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_project_agents_proto_msgTypes[4]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -349,7 +538,7 @@ func (x *SetProjects) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetProjects.ProtoReflect.Descriptor instead.
 func (*SetProjects) Descriptor() ([]byte, []int) {
-	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{4}
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SetProjects) GetNodeId() string {
@@ -381,7 +570,7 @@ type ProjectScope struct {
 
 func (x *ProjectScope) Reset() {
 	*x = ProjectScope{}
-	mi := &file_mako_v2_project_agents_proto_msgTypes[5]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -393,7 +582,7 @@ func (x *ProjectScope) String() string {
 func (*ProjectScope) ProtoMessage() {}
 
 func (x *ProjectScope) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_project_agents_proto_msgTypes[5]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -406,7 +595,7 @@ func (x *ProjectScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectScope.ProtoReflect.Descriptor instead.
 func (*ProjectScope) Descriptor() ([]byte, []int) {
-	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{5}
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ProjectScope) GetId() string {
@@ -447,7 +636,7 @@ type Projects struct {
 
 func (x *Projects) Reset() {
 	*x = Projects{}
-	mi := &file_mako_v2_project_agents_proto_msgTypes[6]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -459,7 +648,7 @@ func (x *Projects) String() string {
 func (*Projects) ProtoMessage() {}
 
 func (x *Projects) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_project_agents_proto_msgTypes[6]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -472,7 +661,7 @@ func (x *Projects) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Projects.ProtoReflect.Descriptor instead.
 func (*Projects) Descriptor() ([]byte, []int) {
-	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{6}
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Projects) GetProjects() []*ProjectScope {
@@ -500,7 +689,7 @@ type RelayAgentMessage struct {
 
 func (x *RelayAgentMessage) Reset() {
 	*x = RelayAgentMessage{}
-	mi := &file_mako_v2_project_agents_proto_msgTypes[7]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -512,7 +701,7 @@ func (x *RelayAgentMessage) String() string {
 func (*RelayAgentMessage) ProtoMessage() {}
 
 func (x *RelayAgentMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_project_agents_proto_msgTypes[7]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -525,7 +714,7 @@ func (x *RelayAgentMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayAgentMessage.ProtoReflect.Descriptor instead.
 func (*RelayAgentMessage) Descriptor() ([]byte, []int) {
-	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{7}
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RelayAgentMessage) GetNodeId() string {
@@ -585,7 +774,7 @@ type RelaySpawnAgent struct {
 
 func (x *RelaySpawnAgent) Reset() {
 	*x = RelaySpawnAgent{}
-	mi := &file_mako_v2_project_agents_proto_msgTypes[8]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -597,7 +786,7 @@ func (x *RelaySpawnAgent) String() string {
 func (*RelaySpawnAgent) ProtoMessage() {}
 
 func (x *RelaySpawnAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_project_agents_proto_msgTypes[8]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -610,7 +799,7 @@ func (x *RelaySpawnAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelaySpawnAgent.ProtoReflect.Descriptor instead.
 func (*RelaySpawnAgent) Descriptor() ([]byte, []int) {
-	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{8}
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RelaySpawnAgent) GetNodeId() string {
@@ -692,7 +881,7 @@ type RelayStopAgent struct {
 
 func (x *RelayStopAgent) Reset() {
 	*x = RelayStopAgent{}
-	mi := &file_mako_v2_project_agents_proto_msgTypes[9]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -704,7 +893,7 @@ func (x *RelayStopAgent) String() string {
 func (*RelayStopAgent) ProtoMessage() {}
 
 func (x *RelayStopAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_project_agents_proto_msgTypes[9]
+	mi := &file_mako_v2_project_agents_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -717,7 +906,7 @@ func (x *RelayStopAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayStopAgent.ProtoReflect.Descriptor instead.
 func (*RelayStopAgent) Descriptor() ([]byte, []int) {
-	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{9}
+	return file_mako_v2_project_agents_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RelayStopAgent) GetNodeId() string {
@@ -772,7 +961,7 @@ const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"\asession\x18\x01 \x01(\v2\x14.mako.v2.SessionInfoR\asession\x12*\n" +
 	"\x11parent_session_id\x18\x02 \x01(\tR\x0fparentSessionId\x12\x1c\n" +
 	"\tmessaging\x18\x03 \x01(\bR\tmessaging\x12)\n" +
-	"\x10pending_messages\x18\x04 \x01(\rR\x0fpendingMessages\"\xe3\x01\n" +
+	"\x10pending_messages\x18\x04 \x01(\rR\x0fpendingMessages\"\xf9\x01\n" +
 	"\fAgentMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12&\n" +
 	"\x0ffrom_session_id\x18\x02 \x01(\tR\rfromSessionId\x12\"\n" +
@@ -781,7 +970,20 @@ const file_mako_v2_project_agents_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x14\n" +
 	"\x05state\x18\x06 \x01(\tR\x05state\x12\x12\n" +
-	"\x04note\x18\a \x01(\bR\x04note\"Y\n" +
+	"\x04note\x18\a \x01(\bR\x04note\x12\x14\n" +
+	"\x05event\x18\b \x01(\bR\x05event\"b\n" +
+	"\rWatchMessages\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x19\n" +
+	"\bafter_id\x18\x03 \x01(\x04R\aafterId\"D\n" +
+	"\x0fSessionMessages\x121\n" +
+	"\bmessages\x18\x01 \x03(\v2\x15.mako.v2.AgentMessageR\bmessages\"^\n" +
+	"\x10SendAgentMessage\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"Y\n" +
 	"\vSetProjects\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x121\n" +
 	"\bprojects\x18\x02 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\"e\n" +
@@ -828,33 +1030,37 @@ func file_mako_v2_project_agents_proto_rawDescGZIP() []byte {
 	return file_mako_v2_project_agents_proto_rawDescData
 }
 
-var file_mako_v2_project_agents_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_mako_v2_project_agents_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_mako_v2_project_agents_proto_goTypes = []any{
 	(*ReadProjectAgents)(nil),     // 0: mako.v2.ReadProjectAgents
 	(*ProjectAgents)(nil),         // 1: mako.v2.ProjectAgents
 	(*ProjectAgent)(nil),          // 2: mako.v2.ProjectAgent
 	(*AgentMessage)(nil),          // 3: mako.v2.AgentMessage
-	(*SetProjects)(nil),           // 4: mako.v2.SetProjects
-	(*ProjectScope)(nil),          // 5: mako.v2.ProjectScope
-	(*Projects)(nil),              // 6: mako.v2.Projects
-	(*RelayAgentMessage)(nil),     // 7: mako.v2.RelayAgentMessage
-	(*RelaySpawnAgent)(nil),       // 8: mako.v2.RelaySpawnAgent
-	(*RelayStopAgent)(nil),        // 9: mako.v2.RelayStopAgent
-	(*SessionInfo)(nil),           // 10: mako.v2.SessionInfo
-	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
+	(*WatchMessages)(nil),         // 4: mako.v2.WatchMessages
+	(*SessionMessages)(nil),       // 5: mako.v2.SessionMessages
+	(*SendAgentMessage)(nil),      // 6: mako.v2.SendAgentMessage
+	(*SetProjects)(nil),           // 7: mako.v2.SetProjects
+	(*ProjectScope)(nil),          // 8: mako.v2.ProjectScope
+	(*Projects)(nil),              // 9: mako.v2.Projects
+	(*RelayAgentMessage)(nil),     // 10: mako.v2.RelayAgentMessage
+	(*RelaySpawnAgent)(nil),       // 11: mako.v2.RelaySpawnAgent
+	(*RelayStopAgent)(nil),        // 12: mako.v2.RelayStopAgent
+	(*SessionInfo)(nil),           // 13: mako.v2.SessionInfo
+	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
 }
 var file_mako_v2_project_agents_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.ProjectAgents.agents:type_name -> mako.v2.ProjectAgent
 	3,  // 1: mako.v2.ProjectAgents.messages:type_name -> mako.v2.AgentMessage
-	10, // 2: mako.v2.ProjectAgent.session:type_name -> mako.v2.SessionInfo
-	11, // 3: mako.v2.AgentMessage.created_at:type_name -> google.protobuf.Timestamp
-	5,  // 4: mako.v2.SetProjects.projects:type_name -> mako.v2.ProjectScope
-	5,  // 5: mako.v2.Projects.projects:type_name -> mako.v2.ProjectScope
-	6,  // [6:6] is the sub-list for method output_type
-	6,  // [6:6] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	13, // 2: mako.v2.ProjectAgent.session:type_name -> mako.v2.SessionInfo
+	14, // 3: mako.v2.AgentMessage.created_at:type_name -> google.protobuf.Timestamp
+	3,  // 4: mako.v2.SessionMessages.messages:type_name -> mako.v2.AgentMessage
+	8,  // 5: mako.v2.SetProjects.projects:type_name -> mako.v2.ProjectScope
+	8,  // 6: mako.v2.Projects.projects:type_name -> mako.v2.ProjectScope
+	7,  // [7:7] is the sub-list for method output_type
+	7,  // [7:7] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_project_agents_proto_init() }
@@ -869,7 +1075,7 @@ func file_mako_v2_project_agents_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_project_agents_proto_rawDesc), len(file_mako_v2_project_agents_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

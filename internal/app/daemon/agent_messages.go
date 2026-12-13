@@ -46,6 +46,9 @@ type agentMessage struct {
 // windowSender is who an event on an agent's block is from.
 const windowSender = "window"
 
+// userSender is who a message the user sent from a front-end is from.
+const userSender = "user"
+
 type messageFile struct {
 	Version int                       `json:"version,omitempty"`
 	Next    uint64                    `json:"next_id"`
@@ -55,7 +58,7 @@ type messageFile struct {
 
 // proto is msg as the wire carries it, in state.
 func (msg agentMessage) proto(state string) *protocol.AgentMessage {
-	return &protocol.AgentMessage{Id: msg.ID, FromSessionId: msg.From, ToSessionId: msg.To, Text: msg.Text, CreatedAt: protocol.Time(msg.Created), State: state, Note: msg.Note}
+	return &protocol.AgentMessage{Id: msg.ID, FromSessionId: msg.From, ToSessionId: msg.To, Text: msg.Text, CreatedAt: protocol.Time(msg.Created), State: state, Note: msg.Note, Event: msg.Event}
 }
 
 // agentMessageOf is the message the wire carries as m.
@@ -313,6 +316,48 @@ func (m *agentMessages) event(to, text, project string) (agentMessage, error) {
 		return agentMessage{}, fmt.Errorf("the event is over %d KiB", maxAgentMessage>>10)
 	}
 	return m.add(agentMessage{From: windowSender, To: to, Text: text, Event: true}, project)
+}
+
+// fromUser leaves to text the user sent it from a front-end.
+func (m *agentMessages) fromUser(to, text, project string) (agentMessage, error) {
+	return m.add(agentMessage{From: userSender, To: to, Text: text}, project)
+}
+
+// relayed keeps a copy of msg, which this node passed to the inbox of an
+// agent on another, in its history alone: the thread of the agent that
+// sent it reads whole on this node too.
+func (m *agentMessages) relayed(msg agentMessage, project string) error {
+	return m.mutate(func() (messageFile, bool, error) {
+		next := m.copyLocked()
+		next.Version = agentMessageFileVersion
+		next.Next++
+		msg.ID = next.Next
+		if msg.Created.IsZero() {
+			msg.Created = time.Now().UTC()
+		}
+		next.History = trimAgentHistory(append(next.History, agentMessageRecord{Message: msg, Project: project, State: "relayed", Stamped: true}))
+		return next, true, nil
+	})
+}
+
+// thread is session id's thread, the messages it sent and those sent to
+// it, that allow, when set, lets through, oldest first; and a channel
+// closed when the messages next change.
+func (m *agentMessages) thread(id string, allow func(agentMessageRecord) bool) ([]*protocol.AgentMessage, <-chan struct{}) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.changed == nil {
+		m.changed = make(chan struct{})
+	}
+	var out []*protocol.AgentMessage
+	for _, r := range m.data.History {
+		msg := r.Message
+		if (msg.From != id && msg.To != id) || (allow != nil && !allow(r)) {
+			continue
+		}
+		out = append(out, msg.proto(r.State))
+	}
+	return out, m.changed
 }
 
 // sentSince reports whether from sent to a message, not a note, after t.

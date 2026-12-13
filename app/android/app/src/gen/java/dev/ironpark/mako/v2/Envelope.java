@@ -219,6 +219,9 @@ public  final class Envelope extends
     CORE_PROCESSES(236),
     KILL_CORE_PROCESS(237),
     KILL_CORE_PROCESS_RESULT(238),
+    WATCH_MESSAGES(239),
+    SESSION_MESSAGES(240),
+    SEND_AGENT_MESSAGE(241),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -427,6 +430,9 @@ public  final class Envelope extends
         case 236: return CORE_PROCESSES;
         case 237: return KILL_CORE_PROCESS;
         case 238: return KILL_CORE_PROCESS_RESULT;
+        case 239: return WATCH_MESSAGES;
+        case 240: return SESSION_MESSAGES;
+        case 241: return SEND_AGENT_MESSAGE;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -11025,6 +11031,176 @@ public  final class Envelope extends
     }
   }
 
+  public static final int WATCH_MESSAGES_FIELD_NUMBER = 239;
+  /**
+   * <pre>
+   * A session's messages, followed, and the user's to its agent (revision 83).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+   */
+  @java.lang.Override
+  public boolean hasWatchMessages() {
+    return bodyCase_ == 239;
+  }
+  /**
+   * <pre>
+   * A session's messages, followed, and the user's to its agent (revision 83).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.WatchMessages getWatchMessages() {
+    if (bodyCase_ == 239) {
+       return (dev.ironpark.mako.v2.WatchMessages) body_;
+    }
+    return dev.ironpark.mako.v2.WatchMessages.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * A session's messages, followed, and the user's to its agent (revision 83).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+   */
+  private void setWatchMessages(dev.ironpark.mako.v2.WatchMessages value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 239;
+  }
+  /**
+   * <pre>
+   * A session's messages, followed, and the user's to its agent (revision 83).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+   */
+  private void mergeWatchMessages(dev.ironpark.mako.v2.WatchMessages value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 239 &&
+        body_ != dev.ironpark.mako.v2.WatchMessages.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.WatchMessages.newBuilder((dev.ironpark.mako.v2.WatchMessages) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 239;
+  }
+  /**
+   * <pre>
+   * A session's messages, followed, and the user's to its agent (revision 83).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+   */
+  private void clearWatchMessages() {
+    if (bodyCase_ == 239) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SESSION_MESSAGES_FIELD_NUMBER = 240;
+  /**
+   * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSessionMessages() {
+    return bodyCase_ == 240;
+  }
+  /**
+   * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SessionMessages getSessionMessages() {
+    if (bodyCase_ == 240) {
+       return (dev.ironpark.mako.v2.SessionMessages) body_;
+    }
+    return dev.ironpark.mako.v2.SessionMessages.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+   */
+  private void setSessionMessages(dev.ironpark.mako.v2.SessionMessages value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 240;
+  }
+  /**
+   * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+   */
+  private void mergeSessionMessages(dev.ironpark.mako.v2.SessionMessages value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 240 &&
+        body_ != dev.ironpark.mako.v2.SessionMessages.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SessionMessages.newBuilder((dev.ironpark.mako.v2.SessionMessages) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 240;
+  }
+  /**
+   * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+   */
+  private void clearSessionMessages() {
+    if (bodyCase_ == 240) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SEND_AGENT_MESSAGE_FIELD_NUMBER = 241;
+  /**
+   * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSendAgentMessage() {
+    return bodyCase_ == 241;
+  }
+  /**
+   * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SendAgentMessage getSendAgentMessage() {
+    if (bodyCase_ == 241) {
+       return (dev.ironpark.mako.v2.SendAgentMessage) body_;
+    }
+    return dev.ironpark.mako.v2.SendAgentMessage.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+   */
+  private void setSendAgentMessage(dev.ironpark.mako.v2.SendAgentMessage value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 241;
+  }
+  /**
+   * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+   */
+  private void mergeSendAgentMessage(dev.ironpark.mako.v2.SendAgentMessage value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 241 &&
+        body_ != dev.ironpark.mako.v2.SendAgentMessage.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SendAgentMessage.newBuilder((dev.ironpark.mako.v2.SendAgentMessage) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 241;
+  }
+  /**
+   * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+   */
+  private void clearSendAgentMessage() {
+    if (bodyCase_ == 241) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -21496,6 +21672,174 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * A session's messages, followed, and the user's to its agent (revision 83).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+     */
+    @java.lang.Override
+    public boolean hasWatchMessages() {
+      return instance.hasWatchMessages();
+    }
+    /**
+     * <pre>
+     * A session's messages, followed, and the user's to its agent (revision 83).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.WatchMessages getWatchMessages() {
+      return instance.getWatchMessages();
+    }
+    /**
+     * <pre>
+     * A session's messages, followed, and the user's to its agent (revision 83).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+     */
+    public Builder setWatchMessages(dev.ironpark.mako.v2.WatchMessages value) {
+      copyOnWrite();
+      instance.setWatchMessages(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * A session's messages, followed, and the user's to its agent (revision 83).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+     */
+    public Builder setWatchMessages(
+        dev.ironpark.mako.v2.WatchMessages.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWatchMessages(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * A session's messages, followed, and the user's to its agent (revision 83).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+     */
+    public Builder mergeWatchMessages(dev.ironpark.mako.v2.WatchMessages value) {
+      copyOnWrite();
+      instance.mergeWatchMessages(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * A session's messages, followed, and the user's to its agent (revision 83).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+     */
+    public Builder clearWatchMessages() {
+      copyOnWrite();
+      instance.clearWatchMessages();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSessionMessages() {
+      return instance.hasSessionMessages();
+    }
+    /**
+     * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SessionMessages getSessionMessages() {
+      return instance.getSessionMessages();
+    }
+    /**
+     * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+     */
+    public Builder setSessionMessages(dev.ironpark.mako.v2.SessionMessages value) {
+      copyOnWrite();
+      instance.setSessionMessages(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+     */
+    public Builder setSessionMessages(
+        dev.ironpark.mako.v2.SessionMessages.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSessionMessages(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+     */
+    public Builder mergeSessionMessages(dev.ironpark.mako.v2.SessionMessages value) {
+      copyOnWrite();
+      instance.mergeSessionMessages(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+     */
+    public Builder clearSessionMessages() {
+      copyOnWrite();
+      instance.clearSessionMessages();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSendAgentMessage() {
+      return instance.hasSendAgentMessage();
+    }
+    /**
+     * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SendAgentMessage getSendAgentMessage() {
+      return instance.getSendAgentMessage();
+    }
+    /**
+     * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+     */
+    public Builder setSendAgentMessage(dev.ironpark.mako.v2.SendAgentMessage value) {
+      copyOnWrite();
+      instance.setSendAgentMessage(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+     */
+    public Builder setSendAgentMessage(
+        dev.ironpark.mako.v2.SendAgentMessage.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSendAgentMessage(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+     */
+    public Builder mergeSendAgentMessage(dev.ironpark.mako.v2.SendAgentMessage value) {
+      copyOnWrite();
+      instance.mergeSendAgentMessage(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+     */
+    public Builder clearSendAgentMessage() {
+      copyOnWrite();
+      instance.clearSendAgentMessage();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -21709,9 +22053,12 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.CoreProcesses.class,
             dev.ironpark.mako.v2.KillCoreProcess.class,
             dev.ironpark.mako.v2.KillCoreProcessResult.class,
+            dev.ironpark.mako.v2.WatchMessages.class,
+            dev.ironpark.mako.v2.SessionMessages.class,
+            dev.ironpark.mako.v2.SendAgentMessage.class,
           };
           java.lang.String info =
-              "\u0000\u00c3\u0001\u0000\u0001\u00ee\u00c3\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00c6\u0001\u0000\u0001\u00f1\u00c6\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -21737,7 +22084,8 @@ public  final class Envelope extends
               "<\u0000\u00d8<\u0000\u00d9<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000" +
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
               "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
-              "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000";
+              "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1" +
+              "<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

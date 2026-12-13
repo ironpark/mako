@@ -788,6 +788,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeSetProjects,
 		protocol.TypeRelayAgentMessage, protocol.TypeRelaySpawnAgent, protocol.TypeRelayStopAgent,
 		protocol.TypeListSess, protocol.TypeWatch, protocol.TypeWatchChat,
+		protocol.TypeWatchMessages, protocol.TypeSendAgentMessage,
 		protocol.TypeOpenSession, protocol.TypeCloseSess, protocol.TypeRenameSess,
 		protocol.TypeListCommands, protocol.TypeAttach,
 		protocol.TypeWatchFiles, protocol.TypeListDir, protocol.TypeReadFile, protocol.TypeWriteFile, protocol.TypeStageFile,
@@ -876,6 +877,12 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 
 	case protocol.TypeWatchChat:
 		return d.handleWatchChat(ctx, stream, env)
+
+	case protocol.TypeWatchMessages:
+		return d.handleWatchMessages(ctx, stream, env)
+
+	case protocol.TypeSendAgentMessage:
+		return d.handleSendAgentMessage(ctx, stream, env)
 
 	case protocol.TypeOpenSession:
 		return d.handleOpenSession(ctx, stream, env)

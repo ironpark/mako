@@ -2491,5 +2491,46 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.KillCoreProcessResult getKillCoreProcessResult();
 
+  /**
+   * <pre>
+   * A session's messages, followed, and the user's to its agent (revision 83).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+   * @return Whether the watchMessages field is set.
+   */
+  boolean hasWatchMessages();
+  /**
+   * <pre>
+   * A session's messages, followed, and the user's to its agent (revision 83).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchMessages watch_messages = 239 [json_name = "watchMessages"];</code>
+   * @return The watchMessages.
+   */
+  dev.ironpark.mako.v2.WatchMessages getWatchMessages();
+
+  /**
+   * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+   * @return Whether the sessionMessages field is set.
+   */
+  boolean hasSessionMessages();
+  /**
+   * <code>.mako.v2.SessionMessages session_messages = 240 [json_name = "sessionMessages"];</code>
+   * @return The sessionMessages.
+   */
+  dev.ironpark.mako.v2.SessionMessages getSessionMessages();
+
+  /**
+   * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+   * @return Whether the sendAgentMessage field is set.
+   */
+  boolean hasSendAgentMessage();
+  /**
+   * <code>.mako.v2.SendAgentMessage send_agent_message = 241 [json_name = "sendAgentMessage"];</code>
+   * @return The sendAgentMessage.
+   */
+  dev.ironpark.mako.v2.SendAgentMessage getSendAgentMessage();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

@@ -62,6 +62,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeResolveWorktreeLeftover, TypeResolveWorktreeLeftoverResult,
 		TypeReadUsageAnalytics, TypeUsageAnalytics,
 		TypeListCoreProcesses, TypeCoreProcesses, TypeKillCoreProcess, TypeKillCoreProcessResult,
+		TypeWatchMessages, TypeSessionMessages, TypeSendAgentMessage,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {

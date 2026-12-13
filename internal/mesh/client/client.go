@@ -936,3 +936,15 @@ func (c *Client) InstallSSHHost(ctx context.Context, req *protocol.InstallSSHHos
 		}
 	}
 }
+
+// WatchMessages follows a session's messages, calling fn with each
+// SessionMessages until ctx ends or the stream does; see
+// protocol.WatchMessages.
+func (c *Client) WatchMessages(ctx context.Context, req *protocol.WatchMessages, fn func(*protocol.SessionMessages)) error {
+	return follow(ctx, c, protocol.TypeWatchMessages, req, fn)
+}
+
+// SendAgentMessage leaves the user's text in the inbox of a session's agent.
+func (c *Client) SendAgentMessage(ctx context.Context, req *protocol.SendAgentMessage) (*protocol.AgentMessage, error) {
+	return request[*protocol.AgentMessage](ctx, c, protocol.TypeSendAgentMessage, req)
+}

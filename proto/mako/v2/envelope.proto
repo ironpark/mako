@@ -321,6 +321,11 @@ message Envelope {
     CoreProcesses core_processes = 236;
     KillCoreProcess kill_core_process = 237;
     KillCoreProcessResult kill_core_process_result = 238;
+
+    // A session's messages, followed, and the user's to its agent (revision 83).
+    WatchMessages watch_messages = 239;
+    SessionMessages session_messages = 240;
+    SendAgentMessage send_agent_message = 241;
   }
 }
 

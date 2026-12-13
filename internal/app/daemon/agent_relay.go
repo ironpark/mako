@@ -150,7 +150,11 @@ func (d *Daemon) sendAgentMessage(ctx context.Context, peer *agentPeer, to, text
 	if err != nil {
 		return agentMessage{}, fmt.Errorf("%s did not take the message: %w", d.nodeName(remote.GetNodeId()), err)
 	}
-	return agentMessageOf(reply), nil
+	sent := agentMessageOf(reply)
+	if err := d.projectAgents.messages.relayed(sent, scope); err != nil {
+		d.log.Warn("keeping a relayed message", "to", to, "err", err)
+	}
+	return sent, nil
 }
 
 func (d *Daemon) handleRelayAgentMessage(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {

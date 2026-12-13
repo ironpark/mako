@@ -363,7 +363,7 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		}
 		return d.relayToPeer(ctx, protocol.TypeTunnel, req, stream)
 
-	case protocol.TypeWatchBlock, protocol.TypeWatchChat, protocol.TypeSubscribeSession, protocol.TypeWatchFiles:
+	case protocol.TypeWatchBlock, protocol.TypeWatchChat, protocol.TypeWatchMessages, protocol.TypeSubscribeSession, protocol.TypeWatchFiles:
 		req, err := protocol.Body[routed](env)
 		if err != nil {
 			return err
@@ -548,7 +548,7 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 
 func isFramedRelay(typ protocol.Type) bool {
 	switch typ {
-	case protocol.TypeAttach, protocol.TypeWatchBlock, protocol.TypeWatchChat,
+	case protocol.TypeAttach, protocol.TypeWatchBlock, protocol.TypeWatchChat, protocol.TypeWatchMessages,
 		protocol.TypeSubscribeSession, protocol.TypeWatchFiles:
 		return true
 	default:

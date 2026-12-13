@@ -54,6 +54,12 @@ public  final class AgentMessage extends
   public static final int FROM_SESSION_ID_FIELD_NUMBER = 2;
   private java.lang.String fromSessionId_;
   /**
+   * <pre>
+   * from_session_id is the sender's session, or who else sent it: "user"
+   * for the user, from a front-end (SendAgentMessage), "window" for an
+   * event on a block, "plugin:" and a plugin's ID for a plugin.
+   * </pre>
+   *
    * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
    * @return The fromSessionId.
    */
@@ -62,6 +68,12 @@ public  final class AgentMessage extends
     return fromSessionId_;
   }
   /**
+   * <pre>
+   * from_session_id is the sender's session, or who else sent it: "user"
+   * for the user, from a front-end (SendAgentMessage), "window" for an
+   * event on a block, "plugin:" and a plugin's ID for a plugin.
+   * </pre>
+   *
    * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
    * @return The bytes for fromSessionId.
    */
@@ -71,6 +83,12 @@ public  final class AgentMessage extends
     return com.google.protobuf.ByteString.copyFromUtf8(fromSessionId_);
   }
   /**
+   * <pre>
+   * from_session_id is the sender's session, or who else sent it: "user"
+   * for the user, from a front-end (SendAgentMessage), "window" for an
+   * event on a block, "plugin:" and a plugin's ID for a plugin.
+   * </pre>
+   *
    * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
    * @param value The fromSessionId to set.
    */
@@ -81,6 +99,12 @@ public  final class AgentMessage extends
     fromSessionId_ = value;
   }
   /**
+   * <pre>
+   * from_session_id is the sender's session, or who else sent it: "user"
+   * for the user, from a front-end (SendAgentMessage), "window" for an
+   * event on a block, "plugin:" and a plugin's ID for a plugin.
+   * </pre>
+   *
    * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
    */
   private void clearFromSessionId() {
@@ -88,6 +112,12 @@ public  final class AgentMessage extends
     fromSessionId_ = getDefaultInstance().getFromSessionId();
   }
   /**
+   * <pre>
+   * from_session_id is the sender's session, or who else sent it: "user"
+   * for the user, from a front-end (SendAgentMessage), "window" for an
+   * event on a block, "plugin:" and a plugin's ID for a plugin.
+   * </pre>
+   *
    * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
    * @param value The bytes for fromSessionId to set.
    */
@@ -243,7 +273,9 @@ public  final class AgentMessage extends
   private java.lang.String state_;
   /**
    * <pre>
-   * pending, acknowledged, removed (recipient deleted)
+   * state is pending, acknowledged, delivered, uncertain, removed
+   * (recipient deleted), or relayed: a copy the sender's node keeps of
+   * what it passed to the recipient's (revision 83).
    * </pre>
    *
    * <code>string state = 6 [json_name = "state"];</code>
@@ -255,7 +287,9 @@ public  final class AgentMessage extends
   }
   /**
    * <pre>
-   * pending, acknowledged, removed (recipient deleted)
+   * state is pending, acknowledged, delivered, uncertain, removed
+   * (recipient deleted), or relayed: a copy the sender's node keeps of
+   * what it passed to the recipient's (revision 83).
    * </pre>
    *
    * <code>string state = 6 [json_name = "state"];</code>
@@ -268,7 +302,9 @@ public  final class AgentMessage extends
   }
   /**
    * <pre>
-   * pending, acknowledged, removed (recipient deleted)
+   * state is pending, acknowledged, delivered, uncertain, removed
+   * (recipient deleted), or relayed: a copy the sender's node keeps of
+   * what it passed to the recipient's (revision 83).
    * </pre>
    *
    * <code>string state = 6 [json_name = "state"];</code>
@@ -282,7 +318,9 @@ public  final class AgentMessage extends
   }
   /**
    * <pre>
-   * pending, acknowledged, removed (recipient deleted)
+   * state is pending, acknowledged, delivered, uncertain, removed
+   * (recipient deleted), or relayed: a copy the sender's node keeps of
+   * what it passed to the recipient's (revision 83).
    * </pre>
    *
    * <code>string state = 6 [json_name = "state"];</code>
@@ -293,7 +331,9 @@ public  final class AgentMessage extends
   }
   /**
    * <pre>
-   * pending, acknowledged, removed (recipient deleted)
+   * state is pending, acknowledged, delivered, uncertain, removed
+   * (recipient deleted), or relayed: a copy the sender's node keeps of
+   * what it passed to the recipient's (revision 83).
    * </pre>
    *
    * <code>string state = 6 [json_name = "state"];</code>
@@ -345,6 +385,47 @@ public  final class AgentMessage extends
   private void clearNote() {
 
     note_ = false;
+  }
+
+  public static final int EVENT_FIELD_NUMBER = 8;
+  private boolean event_;
+  /**
+   * <pre>
+   * event says it is the user's action on a block the agent shows, one
+   * line of JSON, from the window (revision 83).
+   * </pre>
+   *
+   * <code>bool event = 8 [json_name = "event"];</code>
+   * @return The event.
+   */
+  @java.lang.Override
+  public boolean getEvent() {
+    return event_;
+  }
+  /**
+   * <pre>
+   * event says it is the user's action on a block the agent shows, one
+   * line of JSON, from the window (revision 83).
+   * </pre>
+   *
+   * <code>bool event = 8 [json_name = "event"];</code>
+   * @param value The event to set.
+   */
+  private void setEvent(boolean value) {
+    
+    event_ = value;
+  }
+  /**
+   * <pre>
+   * event says it is the user's action on a block the agent shows, one
+   * line of JSON, from the window (revision 83).
+   * </pre>
+   *
+   * <code>bool event = 8 [json_name = "event"];</code>
+   */
+  private void clearEvent() {
+
+    event_ = false;
   }
 
   public static dev.ironpark.mako.v2.AgentMessage parseFrom(
@@ -477,6 +558,12 @@ public  final class AgentMessage extends
     }
 
     /**
+     * <pre>
+     * from_session_id is the sender's session, or who else sent it: "user"
+     * for the user, from a front-end (SendAgentMessage), "window" for an
+     * event on a block, "plugin:" and a plugin's ID for a plugin.
+     * </pre>
+     *
      * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
      * @return The fromSessionId.
      */
@@ -485,6 +572,12 @@ public  final class AgentMessage extends
       return instance.getFromSessionId();
     }
     /**
+     * <pre>
+     * from_session_id is the sender's session, or who else sent it: "user"
+     * for the user, from a front-end (SendAgentMessage), "window" for an
+     * event on a block, "plugin:" and a plugin's ID for a plugin.
+     * </pre>
+     *
      * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
      * @return The bytes for fromSessionId.
      */
@@ -494,6 +587,12 @@ public  final class AgentMessage extends
       return instance.getFromSessionIdBytes();
     }
     /**
+     * <pre>
+     * from_session_id is the sender's session, or who else sent it: "user"
+     * for the user, from a front-end (SendAgentMessage), "window" for an
+     * event on a block, "plugin:" and a plugin's ID for a plugin.
+     * </pre>
+     *
      * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
      * @param value The fromSessionId to set.
      * @return This builder for chaining.
@@ -505,6 +604,12 @@ public  final class AgentMessage extends
       return this;
     }
     /**
+     * <pre>
+     * from_session_id is the sender's session, or who else sent it: "user"
+     * for the user, from a front-end (SendAgentMessage), "window" for an
+     * event on a block, "plugin:" and a plugin's ID for a plugin.
+     * </pre>
+     *
      * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
      * @return This builder for chaining.
      */
@@ -514,6 +619,12 @@ public  final class AgentMessage extends
       return this;
     }
     /**
+     * <pre>
+     * from_session_id is the sender's session, or who else sent it: "user"
+     * for the user, from a front-end (SendAgentMessage), "window" for an
+     * event on a block, "plugin:" and a plugin's ID for a plugin.
+     * </pre>
+     *
      * <code>string from_session_id = 2 [json_name = "fromSessionId"];</code>
      * @param value The bytes for fromSessionId to set.
      * @return This builder for chaining.
@@ -672,7 +783,9 @@ public  final class AgentMessage extends
 
     /**
      * <pre>
-     * pending, acknowledged, removed (recipient deleted)
+     * state is pending, acknowledged, delivered, uncertain, removed
+     * (recipient deleted), or relayed: a copy the sender's node keeps of
+     * what it passed to the recipient's (revision 83).
      * </pre>
      *
      * <code>string state = 6 [json_name = "state"];</code>
@@ -684,7 +797,9 @@ public  final class AgentMessage extends
     }
     /**
      * <pre>
-     * pending, acknowledged, removed (recipient deleted)
+     * state is pending, acknowledged, delivered, uncertain, removed
+     * (recipient deleted), or relayed: a copy the sender's node keeps of
+     * what it passed to the recipient's (revision 83).
      * </pre>
      *
      * <code>string state = 6 [json_name = "state"];</code>
@@ -697,7 +812,9 @@ public  final class AgentMessage extends
     }
     /**
      * <pre>
-     * pending, acknowledged, removed (recipient deleted)
+     * state is pending, acknowledged, delivered, uncertain, removed
+     * (recipient deleted), or relayed: a copy the sender's node keeps of
+     * what it passed to the recipient's (revision 83).
      * </pre>
      *
      * <code>string state = 6 [json_name = "state"];</code>
@@ -712,7 +829,9 @@ public  final class AgentMessage extends
     }
     /**
      * <pre>
-     * pending, acknowledged, removed (recipient deleted)
+     * state is pending, acknowledged, delivered, uncertain, removed
+     * (recipient deleted), or relayed: a copy the sender's node keeps of
+     * what it passed to the recipient's (revision 83).
      * </pre>
      *
      * <code>string state = 6 [json_name = "state"];</code>
@@ -725,7 +844,9 @@ public  final class AgentMessage extends
     }
     /**
      * <pre>
-     * pending, acknowledged, removed (recipient deleted)
+     * state is pending, acknowledged, delivered, uncertain, removed
+     * (recipient deleted), or relayed: a copy the sender's node keeps of
+     * what it passed to the recipient's (revision 83).
      * </pre>
      *
      * <code>string state = 6 [json_name = "state"];</code>
@@ -782,6 +903,49 @@ public  final class AgentMessage extends
       return this;
     }
 
+    /**
+     * <pre>
+     * event says it is the user's action on a block the agent shows, one
+     * line of JSON, from the window (revision 83).
+     * </pre>
+     *
+     * <code>bool event = 8 [json_name = "event"];</code>
+     * @return The event.
+     */
+    @java.lang.Override
+    public boolean getEvent() {
+      return instance.getEvent();
+    }
+    /**
+     * <pre>
+     * event says it is the user's action on a block the agent shows, one
+     * line of JSON, from the window (revision 83).
+     * </pre>
+     *
+     * <code>bool event = 8 [json_name = "event"];</code>
+     * @param value The event to set.
+     * @return This builder for chaining.
+     */
+    public Builder setEvent(boolean value) {
+      copyOnWrite();
+      instance.setEvent(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * event says it is the user's action on a block the agent shows, one
+     * line of JSON, from the window (revision 83).
+     * </pre>
+     *
+     * <code>bool event = 8 [json_name = "event"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearEvent() {
+      copyOnWrite();
+      instance.clearEvent();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AgentMessage)
   }
   @java.lang.Override
@@ -806,10 +970,11 @@ public  final class AgentMessage extends
             "createdAt_",
             "state_",
             "note_",
+            "event_",
           };
           java.lang.String info =
-              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0003\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u1009\u0000\u0006\u0208\u0007\u0007";
+              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0000\u0000\u0001\u0003\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u1009\u0000\u0006\u0208\u0007\u0007\b\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

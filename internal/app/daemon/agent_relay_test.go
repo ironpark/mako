@@ -69,6 +69,11 @@ func TestAgentsOfOneProjectMessageAcrossNodes(t *testing.T) {
 	if prompt := b.agentPrompt(inbox); !strings.Contains(prompt, "on relay-a") {
 		t.Fatalf("the prompt does not say the node: %q", prompt)
 	}
+	// The sender's node keeps a copy, so its agent's thread reads whole
+	// there too.
+	if kept, _ := a.projectAgents.messages.thread("server-agent", nil); len(kept) != 1 || kept[0].GetState() != "relayed" || kept[0].GetToSessionId() != "web-agent" {
+		t.Fatalf("the sender's node keeps %v", kept)
+	}
 	agents, err := b.readProjectAgents(t.Context(), &protocol.ReadProjectAgents{Path: mustSession(t, b, "web-agent").Info().GetProject()})
 	if err != nil || len(agents.GetAgents()) != 2 || len(agents.GetMessages()) != 1 {
 		t.Fatalf("monitor %v %v", agents, err)

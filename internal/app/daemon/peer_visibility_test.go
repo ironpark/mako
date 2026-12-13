@@ -1071,6 +1071,8 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeRelaySpawnAgent:         {body: &protocol.RelaySpawnAgent{ParentSessionId: sshID, ParentNodeId: sshNode}, expectDeny: true},
 		protocol.TypeRelayStopAgent:          {body: &protocol.RelayStopAgent{SessionId: sshID, ParentNodeId: sshNode}, expectDeny: true},
 		protocol.TypeWatchChat:               {body: &protocol.WatchChat{SessionId: sshID}, expectDeny: true},
+		protocol.TypeWatchMessages:           {body: &protocol.WatchMessages{SessionId: sshID}, expectDeny: true},
+		protocol.TypeSendAgentMessage:        {body: &protocol.SendAgentMessage{SessionId: sshID, Text: "x"}, expectDeny: true},
 		protocol.TypeOpenSession:             {body: &protocol.OpenSession{NodeId: sshNode, Agent: "shell", Project: proj}, expectDeny: true},
 		protocol.TypeCloseSess:               {body: &protocol.CloseSession{SessionId: sshID}, expectDeny: true},
 		protocol.TypeRenameSess:              {body: &protocol.RenameSession{SessionId: sshID, Name: "x"}, expectDeny: true},
