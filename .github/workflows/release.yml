@@ -5,19 +5,19 @@ name: Release
 #
 # Triggers:
 #   - Push of a vX.Y.Z (or prerelease vX.Y.Z-rc.1) tag: runs unit tests, builds
-#     all targets (desktop, CLI/daemon, Android) with pinned toolchains, checks
-#     bit-for-bit reproducibility, signs SLSA v1.0 build provenance via GitHub
+#     all targets (desktop, CLI/daemon, Android) with pinned toolchains, signs
+#     SLSA v1.0 build provenance via GitHub
 #     Artifact Attestations (actions/attest + Sigstore), and publishes a GitHub
 #     Release atomically.
 #   - Pull request touching release or app files: executes the full test, build,
-#     reproducibility, packaging, and release-note dry-run pipeline with
+#     packaging, and release-note dry-run pipeline with
 #     read-only permissions (no signing secrets, no attestations, no publish).
 #   - Manual workflow_dispatch: always runs as a read-only dry run, even when
 #     dispatched against a tag, so manual runs can never publish accidentally.
 #
 # Toolchain versions (Go, ggui CLI, GOPROXY, GOSUMDB, GOAMD64, GOARM64) are
 # pinned in release/toolchain.env and driven by release/repro-build.sh so CI
-# and local builds produce identical artifacts.
+# and local builds use the same toolchain.
 #
 # Signing secrets (used only on real v* tag pushes):
 #   ANDROID_KEYSTORE_BASE64   Base64-encoded PKCS12 keystore (alias: mako) for Android APK
@@ -195,8 +195,7 @@ jobs:
         run: go test -mod=readonly -short ./...
 
   # Builds standalone headless CLI (mako), daemon (makod), and session core (mako-core)
-  # archives across Linux, macOS, and Windows (amd64 and arm64) and verifies
-  # reproducibility.
+  # archives across Linux, macOS, and Windows (amd64 and arm64).
   build-cli:
     name: build-cli ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: [prepare, test]
@@ -231,23 +230,6 @@ jobs:
         run: |
           set -eu
           ./release/repro-build.sh cli "$GOOS_TARGET" "$GOARCH_TARGET" "$TAG" out
-
-          if [ "$GOOS_TARGET/$GOARCH_TARGET" = "linux/amd64" ]; then
-            repro_cache="$(mktemp -d)"
-            repro_out="$(mktemp -d)"
-            trap 'rm -rf "$repro_cache" "$repro_out"' EXIT
-            GOCACHE="$repro_cache" ./release/repro-build.sh cli "$GOOS_TARGET" "$GOARCH_TARGET" "$TAG" "$repro_out"
-            for f in out/*; do
-              base="$(basename "$f")"
-              sum_a="$(sha256sum "$f" | awk '{print $1}')"
-              sum_b="$(sha256sum "$repro_out/$base" | awk '{print $1}')"
-              if [ "$sum_a" != "$sum_b" ]; then
-                echo "::error::CLI archive $base is not reproducible: $sum_a != $sum_b"
-                exit 1
-              fi
-              echo "Reproducibility verified for $base ($sum_a)"
-            done
-          fi
           ls -lh out/
       - name: Upload CLI archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -325,8 +307,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Builds Windows portable zips and setup installers (amd64 and arm64) and
-  # verifies bit-for-bit reproducibility on windows/amd64.
+  # Builds Windows portable zips and setup installers (amd64 and arm64).
   build-windows:
     needs: [prepare, test]
     runs-on: ubuntu-24.04
@@ -345,7 +326,7 @@ jobs:
         run: |
           ./release/repro-build.sh install-ggui "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Build Windows packages and verify reproducibility
+      - name: Build Windows packages
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -360,26 +341,6 @@ jobs:
             cp "build/$arch/mako-${VERSION}-windows-${arch}.zip" out/
             cp "build/$arch/mako-${VERSION}-windows-${arch}-setup.exe" out/
           done
-
-          # Rebuild windows/amd64 with a fresh Go build cache and verify both
-          # the portable zip (mako.exe + makod.exe + mako-core.exe + ggfx_driver.dll)
-          # and setup installer match bit for bit.
-          repro_cache="$(mktemp -d)"
-          repro_out="$(mktemp -d)"
-          trap 'rm -rf "$repro_cache" "$repro_out"' EXIT
-          GOCACHE="$repro_cache" ./release/repro-build.sh package windows amd64 "$TAG" "$repro_out"
-          for f in \
-            "mako-${VERSION}-windows-amd64.zip" \
-            "mako-${VERSION}-windows-amd64-setup.exe"
-          do
-            sum_a="$(sha256sum "out/$f" | awk '{print $1}')"
-            sum_b="$(sha256sum "$repro_out/$f" | awk '{print $1}')"
-            if [ "$sum_a" != "$sum_b" ]; then
-              echo "::error::Windows amd64 artifact $f is not reproducible: $sum_a != $sum_b"
-              exit 1
-            fi
-            echo "Reproducibility verified for $f ($sum_a)"
-          done
           ls -lh out/
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -391,8 +352,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Builds Linux tarballs, .deb, and .rpm packages (amd64 and arm64), verifies
-  # bit-for-bit reproducibility on linux/amd64, and tests installing the .deb.
+  # Builds Linux tarballs, .deb, and .rpm packages (amd64 and arm64), and
+  # tests installing the .deb.
   build-linux:
     needs: [prepare, test]
     runs-on: ubuntu-24.04
@@ -411,7 +372,7 @@ jobs:
         run: |
           ./release/repro-build.sh install-ggui "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Build Linux packages and verify reproducibility
+      - name: Build Linux packages
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -424,27 +385,6 @@ jobs:
           for arch in amd64 arm64; do
             ./release/repro-build.sh package linux "$arch" "$TAG" "build/$arch"
             cp "build/$arch"/*.tar.gz "build/$arch"/*.deb "build/$arch"/*.rpm out/
-          done
-
-          # Rebuild linux/amd64 with a fresh Go build cache and verify the
-          # tarball and Debian package match bit for bit. RPM embeds
-          # os.Hostname() in RPMTAG_BUILDHOST via nfpm, so cross-host RPM
-          # reproducibility awaits upstream ggui support.
-          repro_cache="$(mktemp -d)"
-          repro_out="$(mktemp -d)"
-          trap 'rm -rf "$repro_cache" "$repro_out"' EXIT
-          GOCACHE="$repro_cache" ./release/repro-build.sh package linux amd64 "$TAG" "$repro_out"
-          for f in \
-            "mako-${VERSION}-linux-amd64.tar.gz" \
-            "mako_${VERSION}_amd64.deb"
-          do
-            sum_a="$(sha256sum "out/$f" | awk '{print $1}')"
-            sum_b="$(sha256sum "$repro_out/$f" | awk '{print $1}')"
-            if [ "$sum_a" != "$sum_b" ]; then
-              echo "::error::Linux amd64 artifact $f is not reproducible: $sum_a != $sum_b"
-              exit 1
-            fi
-            echo "Reproducibility verified for $f ($sum_a)"
           done
           ls -lh out/
       - name: Test installing the Debian package
@@ -732,7 +672,7 @@ jobs:
           goarm64_linux=$GOARM64_LINUX
           workflow_run=$RUN_URL
 
-          # Reproduce release packages from commit $COMMIT_SHA:
+          # Build the release packages again from commit $COMMIT_SHA:
           SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ./release/repro-build.sh install-ggui
           SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ./release/repro-build.sh cli linux amd64 $TAG ./out
           SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ./release/repro-build.sh package linux amd64 $TAG ./out

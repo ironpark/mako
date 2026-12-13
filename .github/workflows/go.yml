@@ -14,9 +14,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A commit a release tag (vX.Y.Z) points at is tested again by the release
+  # workflow, on the tag: its push to main skips the checks here. Push the
+  # branch and the tag together (git push --atomic origin main vX.Y.Z) so the
+  # tag is there when this looks. If the look fails, the checks run.
+  release-tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tagged: ${{ steps.find.outputs.tagged }}
+    steps:
+      - id: find
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          tagged=false
+          if [ "$EVENT" = push ]; then
+            # An annotated tag names its commit on a peeled "^{}" line.
+            tags=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY.git" |
+              awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]/ { sub(/\^\{\}$/, "", $2); print $2 }')
+            if [ -n "$tags" ]; then
+              tagged=true
+              echo "Released as $tags: the release workflow tests this commit." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "tagged=$tagged" >> "$GITHUB_OUTPUT"
+
   # lint, cross and test were one job that ran each step in turn and reached
   # its 25-minute limit; split, they run side by side.
   lint:
+    needs: release-tag
+    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -70,6 +100,8 @@ jobs:
       - run: buf lint
 
   cross:
+    needs: release-tag
+    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -93,6 +125,8 @@ jobs:
           GOOS=windows go build ./cmd/...
 
   test:
+    needs: release-tag
+    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -118,6 +152,8 @@ jobs:
         run: go test -count=1 ./...
 
   race:
+    needs: release-tag
+    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
