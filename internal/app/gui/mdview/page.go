@@ -299,7 +299,7 @@ func (r *mdRenderer) noteSpans(spans []widget.TextSpan) {
 	}
 	var b strings.Builder
 	for _, sp := range spans {
-		b.WriteString(sp.Text())
+		b.WriteString(sp.Plain()) // a formula as it was written
 	}
 	if b.Len() > 0 {
 		r.onText(b.String(), true, r.currentVisible())

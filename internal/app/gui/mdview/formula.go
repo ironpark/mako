@@ -28,7 +28,8 @@ type Formula struct {
 }
 
 // mathSpan is the formula n in a line of text of style: a widget the line
-// sets on its baseline, in the text's colour; its source while it comes,
+// sets on its baseline, in the text's colour, copied and found as it was
+// written; its source while it comes,
 // where it is not TeX, and where the host is no MathHost.
 func (r *mdRenderer) mathSpan(n *mathInline, style mdStyle) widget.TextSpan {
 	size := cmp.Or(style.size, mdBodySize)
@@ -55,11 +56,12 @@ func (r *mdRenderer) mathSpan(n *mathInline, style mdStyle) widget.TextSpan {
 			return ui.Tooltip(src, v.Err)
 		}
 		return src
-	}))
+	})).Alt(n.source)
 }
 
 // math is a formula on lines of its own: centred, scrolling sideways where
-// it is wider than the page. block, its source, shows while it is laid
+// it is wider than the page, and selected, copied and found as its TeX
+// between dollars, a paragraph of one widget. block, its source, shows while it is laid
 // out, with what is wrong with it where it is not TeX, and alone where the
 // host is no MathHost or the formula is not closed: one still being
 // written is no TeX yet, and would be refused at every word.
@@ -69,11 +71,14 @@ func (r *mdRenderer) math(tex string, closed bool, block func() ggui.Widget) ggu
 		return block()
 	}
 	f := mh.Math(tex, true)
+	written := "$$" + tex + "$$"
+	r.noteText(written, true)
 	return ggui.View(f, func(v Formula) ggui.Widget {
 		switch {
 		case v.List != nil:
 			view := texmath.View(v.List, mdBodySize*mathScale, skin.Fg).Named(tex)
-			return &centred{child: widget.Padding(view, 4, 0, 4, 0)}
+			line := widget.RichText(widget.WidgetSpan(view).Alt(written)).NoWrap().Selectable()
+			return &centred{child: widget.Padding(line, 4, 0, 4, 0)}
 		case v.Err == "":
 			return block()
 		}

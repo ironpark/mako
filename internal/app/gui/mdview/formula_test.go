@@ -117,3 +117,32 @@ func TestFormulaStillBeingWrittenShowsAsWritten(t *testing.T) {
 		}
 	}
 }
+
+// A formula is selected, copied and found as it was written: a page's
+// find comes to one in a line and to one on lines of its own, and what is
+// copied of a page has its formulas' TeX.
+func TestFormulasAreFoundAndCopiedAsWritten(t *testing.T) {
+	const src = "The area $\\pi r^2$ of it.\n\n$$\na + b\n$$\n\nAnd the rest.\n"
+	f := &Finder{}
+	p := ggui.NewProbe(PageWithFind(mathHost{}, src, f), ggui.Sz(700, 500))
+	defer p.Close()
+	p.Frame()
+	for _, c := range []struct {
+		needle, want string
+	}{
+		{`\pi`, `$\pi r^2$`},
+		{`a $\pi`, `a $\pi r^2$`},
+		{"a + b", "$$a + b$$"},
+		{"rest", "rest"},
+	} {
+		if at, count := f.Query(c.needle); at != 1 || count != 1 {
+			t.Fatalf("Query(%q) = (%d, %d), want the one match", c.needle, at, count)
+		}
+		for range 4 {
+			p.Frame()
+		}
+		if got := f.area.SelectedText(); got != c.want {
+			t.Errorf("Query(%q) selected %q, want %q", c.needle, got, c.want)
+		}
+	}
+}
