@@ -32,6 +32,7 @@ type commandLoad struct {
 
 // commandMenu is the composer's list of the commands its draft matches.
 type commandMenu struct {
+	files    *mentionMenu
 	commands *ggui.StateValue[[]*protocol.Command]
 	read     time.Time // when the commands were last asked for
 	load     *ggui.StateValue[*commandLoad]
@@ -45,6 +46,7 @@ type commandMenu struct {
 
 func newCommandMenu() *commandMenu {
 	return &commandMenu{
+		files: newMentionMenu(),
 		commands: ggui.State[[]*protocol.Command](nil).WithEqual(func(a, b []*protocol.Command) bool {
 			return slices.EqualFunc(a, b, protocol.Same)
 		}),
@@ -113,6 +115,7 @@ type menuBadge struct {
 
 // menuItem is a line of the composer's menu: a command, meta prompt, or arg value.
 type menuItem struct {
+	file                          *rankedFile
 	name, usage, description, tag string
 	badges                        []menuBadge
 	tags                          []string
@@ -130,6 +133,9 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 	}
 	if _, ok := spec.ParseDraft(draft); ok {
 		return m.metaPromptItems(id, state, draft)
+	}
+	if q := state.menu.files.query.Get(); q.input != nil && q.text == draft {
+		return state.menu.files.items(state, q)
 	}
 	query, ok := commandQuery(draft)
 	if !ok {
@@ -302,6 +308,16 @@ func (m *model) readCommands(id string, state *chatState, refresh bool) {
 func (m *model) menuKey(id string, state *chatState, ev ggui.KeyEvent) bool {
 	items := m.menuKeys(id, state, ev)
 	if len(items) == 0 {
+		if plainKey(ev) {
+			if files := ggui.Untrack(func() *quickFiles { return state.menu.files.active(state) }); files != nil {
+				if ev.Key == ggui.KeyEscape {
+					state.menu.closed.Set(ggui.Peek(state.draft))
+					return true
+				}
+				// Do not send a partially typed path while the node is still listing files.
+				return files.Loading && (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter || ev.Key == ggui.KeyTab)
+			}
+		}
 		return false
 	}
 	if stepPick(state.menu.pick, len(items), ev.Key) {
@@ -362,6 +378,12 @@ func (m *model) menuKeys(id string, state *chatState, ev ggui.KeyEvent) []menuIt
 // menuClaims reports whether the composer keeps ev from the window while
 // its menu lists anything: Tab, which would move the focus.
 func (m *model) menuClaims(id string, state *chatState, ev ggui.KeyEvent) bool {
+	if !plainKey(ev) || (ev.Key != ggui.KeyTab && ev.Key != ggui.KeyEscape) {
+		return false
+	}
+	if files := ggui.Untrack(func() *quickFiles { return state.menu.files.active(state) }); files != nil && (files.Loading || ev.Key == ggui.KeyEscape) {
+		return true
+	}
 	return ev.Key == ggui.KeyTab && len(m.menuKeys(id, state, ev)) > 0
 }
 
@@ -389,6 +411,9 @@ func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 		} else if _, ok := commandQuery(draft); ok {
 			m.readCommands(id, state, false)
 		}
+		if ggui.Peek(state.menu.closed) != draft {
+			state.menu.closed.Set("")
+		}
 		state.menu.pick.Set(0)
 		state.menu.navigated = false
 	})
@@ -410,6 +435,10 @@ func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 		return m.every(ompCommandsStale, func() { m.readCommands(id, state, false) })
 	})
 	return ggui.Reactive(func() ggui.Widget {
+		// File suggestions float at the caret and never resize the composer.
+		if state.menu.files.query.Get().input != nil {
+			return ggui.Empty()
+		}
 		var content ggui.Widget
 		if items := m.menuItems(id, state); len(items) > 0 {
 			pick := min(state.menu.pick.Get(), len(items)-1)
@@ -436,6 +465,11 @@ func menuBadgeWidget(b menuBadge) ggui.Widget {
 }
 
 func menuRow(it menuItem, chosen bool) ggui.Widget {
+	if f := it.file; f != nil {
+		dir := strings.HasSuffix(f.Path, "/")
+		line := widget.Row(fileTypeIcon(baseName(f.Path), dir, false).Size(14).Color(skin.Muted), widget.Expanded(hitText(f.Path, f.Hits, skin.Fg))).Gap(8).Align(widget.AlignCenter)
+		return menuRowBox(line, chosen, it.take)
+	}
 	name := []ggui.Widget{widget.Text(it.name).Size(13).Weight(ggui.WeightMedium).NoWrap()}
 	if it.usage != "" {
 		name = append(name, widget.Text(it.usage).Size(12).Color(skin.ExtraMuted).NoWrap())

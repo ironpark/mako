@@ -1,0 +1,227 @@
+package gui
+
+import (
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/ironpark/ggui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// Offsets in the editor and the draft are both UTF-8 byte offsets.
+type mentionQuery struct {
+	input        *widget.TextInputWidget
+	text, prefix string
+	start, end   int
+}
+
+func mentionAt(st widget.TextInputState) (mentionQuery, bool) {
+	if st.Composing || st.Anchor != st.Caret || st.Caret == 0 || strings.HasPrefix(st.Text, "//") {
+		return mentionQuery{}, false
+	}
+	before := st.Text[:st.Caret]
+	start := strings.LastIndexByte(before, '@')
+	if start < 0 {
+		return mentionQuery{}, false
+	}
+	if start > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(before[:start])
+		if !unicode.IsSpace(prev) && !strings.ContainsRune("([{", prev) {
+			return mentionQuery{}, false
+		}
+	}
+	stop := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("()[]{},;!?\"'", r) }
+	prefix := before[start+1:]
+	if strings.IndexFunc(prefix, stop) >= 0 {
+		return mentionQuery{}, false
+	}
+	end := len(st.Text)
+	if i := strings.IndexFunc(st.Text[st.Caret:], stop); i >= 0 {
+		end = st.Caret + i
+	}
+	return mentionQuery{text: st.Text, prefix: prefix, start: start, end: end}, true
+}
+
+type mentionMenu struct {
+	query   *ggui.StateValue[mentionQuery]
+	paths   *ggui.StateValue[*quickFiles]
+	matches ggui.Readable[[]rankedFile]
+	read    time.Time
+}
+
+func newMentionMenu() *mentionMenu {
+	f := &mentionMenu{query: ggui.State(mentionQuery{}), paths: ggui.State[*quickFiles](nil)}
+	// Ranking can scan the whole project. Moving the highlight must not repeat it.
+	f.matches = ggui.Derived(func() []rankedFile {
+		q := f.query.Get()
+		paths := f.paths.Get()
+		if q.input == nil || paths == nil {
+			return nil
+		}
+		return rankFiles(paths.Files, strings.TrimPrefix(q.prefix, "./"), 6)
+	})
+	return f
+}
+
+func (f *mentionMenu) followCaret(input *widget.TextInputWidget) {
+	st := input.EditingState()
+	if !st.Focused {
+		return
+	}
+	q, ok := mentionAt(st)
+	if ok {
+		q.input = input
+	}
+	f.query.Set(q)
+}
+
+func (m *model) followMentions(id string, state *chatState, input *widget.TextInputWidget) {
+	f := state.menu.files
+	ggui.OnCleanup(func() {
+		if q := ggui.Peek(f.query); q.input == input || q.input == nil {
+			f.query.Set(mentionQuery{})
+			f.paths.Set(nil)
+		}
+	})
+	// A status update for the same session must not reset the selected row.
+	project := ggui.Derived(func() fileRoot {
+		s, _ := sessionIn(m.sessions.list(), id)
+		return fileRoot{Node: s.GetNodeId(), Path: s.GetProject()}
+	})
+	ggui.Effect(func() ggui.Cleanup {
+		q := f.query.Get()
+		if q.input != input || q.text == state.menu.closed.Get() {
+			return nil
+		}
+		state.menu.pick.Set(0)
+		root := project.Get()
+		if root.Path == "" || m.post == nil {
+			f.paths.Set(nil)
+			return nil
+		}
+		cur := ggui.Peek(f.paths)
+		if cur != nil && cur.Root == root && (cur.Loading || time.Since(f.read) < metaFilesStale) {
+			return nil
+		}
+		pending := &quickFiles{Root: root, Loading: true}
+		f.paths.Set(pending)
+		m.listProjectFiles(root, func(r *protocol.SearchResult, err error) {
+			if ggui.Peek(f.paths) != pending {
+				return
+			}
+			next := &quickFiles{Root: root}
+			if err != nil {
+				next.Err = nodeErr(err)
+			} else {
+				next.Files = mentionPaths(r.GetFiles())
+			}
+			f.read = time.Now()
+			f.paths.Set(next)
+		})
+		return nil
+	})
+}
+
+// Include each directory once, ahead of its first file.
+func mentionPaths(files []string) []string {
+	paths := make([]string, 0, len(files))
+	dirs := map[string]bool{}
+	for _, p := range files {
+		for i := 0; i < len(p); i++ {
+			if p[i] == '/' && !dirs[p[:i+1]] {
+				dirs[p[:i+1]] = true
+				paths = append(paths, p[:i+1])
+			}
+		}
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+func (f *mentionMenu) active(state *chatState) *quickFiles {
+	q := f.query.Get()
+	if q.input == nil || q.text != state.draft.Get() || q.text == state.menu.closed.Get() {
+		return nil
+	}
+	return f.paths.Get()
+}
+
+func (f *mentionMenu) note(state *chatState) string {
+	paths := f.active(state)
+	if paths == nil {
+		return ""
+	}
+	if paths.Loading {
+		return T("Loading…")
+	}
+	if paths.Err != "" {
+		return paths.Err
+	}
+	return T("No files match")
+}
+
+func (f *mentionMenu) items(state *chatState, q mentionQuery) []menuItem {
+	var items []menuItem
+	for _, file := range f.matches.Get() {
+		items = append(items, menuItem{name: file.Path, file: &file, take: func() {
+			if q.input.EditingState().Text != q.text {
+				return
+			}
+			text := "@" + shellQuote(file.Path)
+			end := q.end
+			if end == len(q.text) || q.text[end] == ' ' {
+				text += " "
+				end = min(end+1, len(q.text))
+			}
+			q.input.Select(q.start, end)
+			q.input.Replace(text)
+			f.query.Set(mentionQuery{})
+			state.menu.closed.Set(ggui.Peek(state.draft))
+			state.composerFocus.Focus()
+		}})
+	}
+	return items
+}
+
+// Paint the nonmodal popup against the caret after the editor has scrolled
+// it into view. Only the editor participates in the composer's layout.
+func (m *model) mentionEditor(id string, state *chatState, input *widget.TextInputWidget, editor ggui.Widget) ggui.Widget {
+	m.followMentions(id, state, input)
+	f := state.menu.files
+	content := ggui.Reactive(func() ggui.Widget {
+		items := m.menuItems(id, state)
+		if len(items) == 0 {
+			return widget.Padding(muted(widget.Text(f.note(state)).Size(12).NoWrap().Ellipsis()), 6, 10)
+		}
+		pick := min(state.menu.pick.Get(), len(items)-1)
+		rows := make([]ggui.Widget, len(items))
+		for i, item := range items {
+			rows[i] = menuRow(item, i == pick)
+		}
+		return widget.Column(rows...).Gap(2).Stretch()
+	})
+	panel := widget.Box(menuPanel(skin.Scroll(content).Shrink())).Width(360).Shadow(uitheme.Use().PanelShadow).Radius(10)
+	open := ggui.Bind(func() bool { return f.query.Get().input == input && f.active(state) != nil }, func(show bool) {
+		if !show {
+			state.menu.closed.Set(ggui.Peek(state.draft))
+		}
+	})
+	popup := widget.Popup(widget.Box(), panel).BindOpen(open).Modal(false).FocusOnOpen(false).Animated(false).
+		Side(widget.PopupTop).Gap(6).CollisionPadding(8).Owner(input).Keys(input)
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		popup.Layout(ggui.Constraints{}, env)
+		return editor.Layout(c, env)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		dst.Paint(editor, r)
+		f.followCaret(input)
+		if caret, ok := input.CaretRect(); ok {
+			dst.Paint(popup, caret)
+		}
+	})
+}

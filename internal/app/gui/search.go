@@ -46,10 +46,7 @@ func (m *model) openQuickOpen() {
 	m.pickers.quickFiles = cur
 	m.refreshQuick()
 	m.pickers.QuickOpen.Set(true)
-	req := &protocol.Search{NodeId: m.remoteID(root.Node), Root: root.Path, Files: true}
-	fetch(m, 25*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SearchResult, error) {
-		return c.Search(ctx, req)
-	}, func(r *protocol.SearchResult, err error) {
+	m.listProjectFiles(root, func(r *protocol.SearchResult, err error) {
 		if m.pickers.quickFiles.Root != root {
 			return
 		}
@@ -60,6 +57,14 @@ func (m *model) openQuickOpen() {
 		m.pickers.quickFiles = next
 		m.refreshQuick()
 	})
+}
+
+// Quick Open and composer mentions use the same node and ignore rules.
+func (m *model) listProjectFiles(root fileRoot, done func(*protocol.SearchResult, error)) {
+	req := &protocol.Search{NodeId: m.remoteID(root.Node), Root: root.Path, Files: true}
+	fetch(m, 25*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SearchResult, error) {
+		return c.Search(ctx, req)
+	}, done)
 }
 
 // maxQuick is how many files quick open lists for a search.

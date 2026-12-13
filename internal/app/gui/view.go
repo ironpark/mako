@@ -680,6 +680,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 	// with the message.
 	over := ggui.State(false)
 	editor := ghostComposerField(m, id, state, field, defaultPlaceholder)
+	editor = m.mentionEditor(id, state, field.Input(), editor)
 	bar := composerBar(m, id, state, field.Input(), disabled, compact)
 	rows := []ggui.Widget{
 		hostPresence(state),
