@@ -60,3 +60,11 @@ func (Base) Fold(_ int, open bool) *ggui.StateValue[bool] {
 func (Base) Code(_ int, src, _ string) ggui.Widget {
 	return widget.RichText(widget.Span(strings.TrimSuffix(src, "\n"))).NoWrap().Selectable().Font(ggui.DefaultMonoFont())
 }
+
+// MathHost is an optional Host capability that typesets the mathematics a
+// page writes in TeX; a page whose host has none shows it as written.
+type MathHost interface {
+	// Math is the formula the TeX src lays out, once and kept: display for
+	// one on lines of its own. One that is not TeX comes with why.
+	Math(src string, display bool) *ggui.StateValue[Formula]
+}

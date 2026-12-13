@@ -110,6 +110,11 @@ reattaches to them.
   threads. Mako keeps completed exchanges visible on this desktop.
   An RPC session can resume its saved conversation after `makod` stops,
   but a running turn does not survive the daemon stopping.
+- **Mathematics.** Chat and Markdown files typeset the mathematics written
+  in them in TeX, as KaTeX would: `$x^2$` or `\(x^2\)` in a line of text,
+  and `$$…$$`, `\[…\]` or a ```` ```math ```` block for a formula on lines
+  of its own. A formula that is not TeX shows as written, with what is
+  wrong with it.
 - **Files, Changes, History, Search.** Browse and edit the project's files
   on its node. Review changes as a tree with per-file diffs, then commit,
   push, pull, stash or switch branches. Look through the commit graph, and

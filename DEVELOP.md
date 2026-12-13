@@ -57,6 +57,7 @@ the Objective-C runtime.
 | `make vet` | `go vet ./...` |
 | `make fmt` | `gofmt` over the tree |
 | `make proto` | Lints the schema in `proto/` and generates `internal/wire/protocol` and Android Java bindings |
+| `make ratex` | Builds `internal/app/gui/texmath/ratex.wasm`, the typesetter of mathematics, from its Rust crate (cargo with the `wasm32-unknown-unknown` target and lld, as the flake's shell has) |
 | `make clean` | Removes `bin/` |
 
 `make app` and `make dev` run the [ggui command](https://github.com/ironpark/ggui/blob/main/docs/cli.md)
@@ -140,7 +141,8 @@ take it out before you commit.
     │   │   ├── mdview/       Markdown page laid out as widgets; the window is its Host
     │   │   ├── skin/         palettes, theme tokens and what a theme sets
     │   │   ├── svgdraw/      Markdown SVGs, drawn with their text set apart
-    │   │   └── termview/     ghostty-backed terminal widget, stream, compression and link scanner
+    │   │   ├── termview/     ghostty-backed terminal widget, stream, compression and link scanner
+    │   │   └── texmath/      TeX mathematics, laid out by RaTeX as wasm and drawn in KaTeX's fonts
     │   └── mobiled/          lightweight IVNP relay daemon for app/mobile (no PTY, Wasm, SQLite or go-git)
     ├── dev/
     │   ├── forge/            GitHub, Forgejo and Gitea PR/issue/actions integration

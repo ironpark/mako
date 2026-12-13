@@ -31,7 +31,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote, emoji.Emoji))
+var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote, emoji.Emoji, mathSyntax{}))
 
 // mdBodySize is the page's text size; headings scale from it.
 const mdBodySize = 14
@@ -109,6 +109,8 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 		return r.table(n)
 	case *east.FootnoteList:
 		return r.footnotes(n)
+	case *mathBlock:
+		return r.math(strings.TrimSpace(r.segmentsText(n.Lines())), n.closed, func() ggui.Widget { return r.code(n, "") })
 	}
 	if n.HasChildren() {
 		return widget.Column(r.blocks(n)...).Gap(10).Stretch()
@@ -582,6 +584,8 @@ func (r *mdRenderer) inlineNode(c ast.Node, style mdStyle, out *[]widget.TextSpa
 			italic.italic = true
 			r.inline(c, italic, out)
 		}
+	case *mathInline:
+		*out = append(*out, r.mathSpan(c, style))
 	case *eemoji.Emoji:
 		add(string(c.Value.Unicode), style)
 	case *east.FootnoteLink:
@@ -666,6 +670,11 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 	r.numCode++
 	src := r.segmentsText(n.Lines())
 	trimmed := strings.TrimSuffix(src, "\n")
+	if lang == "math" {
+		fenced, _ := n.(*ast.FencedCodeBlock)
+		closed := fenced != nil && r.fenceClosed(fenced)
+		return r.math(strings.TrimSpace(src), closed, func() ggui.Widget { return r.code(n, "") })
+	}
 	buildBlock := func() (ggui.Widget, bool) {
 		text := r.host.Code(index, src, lang)
 		_, selectable := text.(*widget.RichTextWidget)
