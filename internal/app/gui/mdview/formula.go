@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"image/color"
+	"math"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -57,7 +58,8 @@ func (r *mdRenderer) mathSpan(n *mathInline, style mdStyle) widget.TextSpan {
 	}))
 }
 
-// math is a formula on lines of its own, centred. block, its source, shows while it is laid
+// math is a formula on lines of its own: centred, scrolling sideways where
+// it is wider than the page. block, its source, shows while it is laid
 // out, with what is wrong with it where it is not TeX, and alone where the
 // host is no MathHost or the formula is not closed: one still being
 // written is no TeX yet, and would be refused at every word.
@@ -71,7 +73,7 @@ func (r *mdRenderer) math(tex string, closed bool, block func() ggui.Widget) ggu
 		switch {
 		case v.List != nil:
 			view := texmath.View(v.List, mdBodySize*mathScale, skin.Fg).Named(tex)
-			return widget.Align(widget.Padding(view, 4, 0, 4, 0)).At(0.5, 0)
+			return &centred{child: widget.Padding(view, 4, 0, 4, 0)}
 		case v.Err == "":
 			return block()
 		}
@@ -91,4 +93,33 @@ func (r *mdRenderer) fenceClosed(n *ast.FencedCodeBlock) bool {
 	line, _, _ := bytes.Cut(r.src[lines.At(lines.Len()-1).Stop:], []byte("\n"))
 	line = bytes.TrimLeft(line, " \t>")
 	return bytes.HasPrefix(line, []byte("```")) || bytes.HasPrefix(line, []byte("~~~"))
+}
+
+// centred sets its child in the middle of the width there is, or, where
+// the child is wider, at its start, scrolling sideways.
+type centred struct {
+	child  ggui.Widget
+	scroll ggui.Widget // child scrolling sideways, made when it is first too wide
+	shown  ggui.Widget // child or scroll, as laid out
+	size   ggui.Size
+	x      float64
+}
+
+func (c *centred) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	c.shown, c.x = c.child, 0
+	c.size = c.child.Layout(ggui.Loose(ggui.Sz(math.Inf(1), cs.MaxH)), env)
+	if c.size.W > cs.MaxW {
+		if c.scroll == nil {
+			c.scroll = skin.Scroll(c.child).Horizontal()
+		}
+		c.shown = c.scroll
+		c.size = c.shown.Layout(ggui.Loose(ggui.Sz(cs.MaxW, cs.MaxH)), env)
+	} else if !math.IsInf(cs.MaxW, 1) {
+		c.x = (cs.MaxW - c.size.W) / 2
+	}
+	return cs.Constrain(ggui.Sz(max(c.size.W+2*c.x, cs.MinW), c.size.H))
+}
+
+func (c *centred) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(c.shown, ggui.Rct(ggui.Pt(r.Origin.X+c.x, r.Origin.Y), c.size))
 }

@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/texmath"
 )
@@ -18,6 +20,34 @@ func (mathHost) Math(src string, display bool) *ggui.StateValue[Formula] {
 		return ggui.State(Formula{Err: err.Error()})
 	}
 	return ggui.State(Formula{List: l})
+}
+
+// placed records where it is painted.
+type placed struct {
+	size ggui.Size
+	at   *ggui.Rect
+}
+
+func (p placed) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(p.size) }
+func (p placed) Paint(_ *ggui.Canvas, r ggui.Rect)               { *p.at = r }
+
+// A formula on lines of its own stands in the middle of the page, and one
+// wider than the page starts at the page's edge, no wider than it: the
+// rest of it scrolls.
+func TestDisplayedFormulaIsCentredOrScrolls(t *testing.T) {
+	var at ggui.Rect
+	c := &centred{child: placed{ggui.Sz(100, 30), &at}}
+	p := ggui.NewProbe(widget.Column(c).Stretch(), ggui.Sz(400, 200))
+	defer p.Close()
+	p.Draw(ggfx.NewImage(400, 200))
+	if at.Origin.X != 150 || at.Size.W != 100 {
+		t.Errorf("a formula 100 wide is at %v of a page 400 wide", at)
+	}
+	p.Resize(ggui.Sz(60, 200))
+	p.Draw(ggfx.NewImage(60, 200))
+	if c.shown != c.scroll || c.x != 0 || c.size.W > 60 {
+		t.Errorf("a formula 100 wide takes %v from %v of a page 60 wide, scrolling: %v", c.size, c.x, c.shown == c.scroll)
+	}
 }
 
 // A page's formulas are laid out by its host and drawn, each read out as
