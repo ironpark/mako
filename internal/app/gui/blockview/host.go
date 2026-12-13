@@ -27,7 +27,7 @@ type Host interface {
 	BlockEvent(block, scope, instance, nodeID, kind, value string, values map[string]string)
 	// MarkdownHost returns the mdview.Host used to render a markdown UiNode.
 	// When onLink is non-nil, non-HTTP(S) links are forwarded to it.
-	MarkdownHost(onLink func(dest string)) mdview.Host
+	MarkdownHost(block string, onLink func(dest string)) mdview.Host
 	// CodeWidget builds a syntax-highlighted code widget for src in lang.
 	CodeWidget(src, lang string) ggui.Widget
 	// DiffRows renders diff lines with split/wrap mode, selected line index
@@ -57,7 +57,7 @@ func (Base) IsBundledPlugin(pluginID string) bool { return strings.HasPrefix(plu
 func (Base) BlockEvent(_, _, _, _, _, _ string, _ map[string]string) {
 }
 
-func (Base) MarkdownHost(onLink func(dest string)) mdview.Host {
+func (Base) MarkdownHost(block string, onLink func(dest string)) mdview.Host {
 	return plainMarkdownHost{onLink: onLink}
 }
 

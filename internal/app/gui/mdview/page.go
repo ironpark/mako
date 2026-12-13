@@ -91,6 +91,9 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 		if pics, ok := r.picturesOnly(n); ok {
 			return r.pictures(pics, false)
 		}
+		if h, ok := r.host.(interface{ ExpandInlineImages() bool }); ok && h.ExpandInlineImages() {
+			return r.illustratedParagraph(n)
+		}
 		rt, hasLink := r.paragraph(n, mdBodySize)
 		return r.wrapLinks(rt, hasLink)
 	case *ast.ThematicBreak:
@@ -198,6 +201,33 @@ func (r *mdRenderer) pictures(pics []mdPicture, center bool) ggui.Widget {
 		return widget.Align(w).At(0.5, 0)
 	}
 	return w
+}
+
+// A pasted screenshot often follows text without a blank line. Split
+// the paragraph at each image, keeping text styles and links on both sides.
+func (r *mdRenderer) illustratedParagraph(n ast.Node) ggui.Widget {
+	var spans []widget.TextSpan
+	var parts []ggui.Widget
+	var linked bool
+	flush := func() {
+		if len(spans) == 0 {
+			return
+		}
+		r.noteSpans(spans)
+		rt := widget.RichText(spans...).Size(mdBodySize).LineHeight(1.55).Selectable()
+		parts = append(parts, r.wrapLinks(rt, linked))
+		spans, linked = nil, false
+	}
+	style := mdStyle{r: r, size: mdBodySize, hasLink: &linked, picture: func(pic mdPicture) {
+		flush()
+		parts = append(parts, r.pictures([]mdPicture{pic}, false))
+	}}
+	r.inline(n, style, &spans)
+	flush()
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return widget.Column(parts...).Gap(6).Stretch()
 }
 
 // paragraph is n's inline content as one paragraph of text at size, which
@@ -447,6 +477,7 @@ type mdStyle struct {
 	link                 string // where a click goes, or ""
 	r                    *mdRenderer
 	hasLink              *bool
+	picture              func(mdPicture)
 }
 
 // mdCodeScale is inline code's size, of its paragraph's: monospace runs
@@ -601,7 +632,10 @@ func (r *mdRenderer) inlineNode(c ast.Node, style mdStyle, out *[]widget.TextSpa
 	case *ast.AutoLink:
 		add(string(c.Label(r.src)), r.linked(style, string(c.URL(r.src))))
 	case *ast.Image:
-		// An image in a line of text is its alt text, which opens it.
+		if style.picture != nil {
+			style.picture(mdPicture{dest: string(c.Destination), alt: r.altText(c), link: style.link})
+			return
+		}
 		add("🖼 "+r.altText(c), r.linked(style, string(c.Destination)))
 	case *ast.RawHTML:
 		// Of the tags, a line break breaks the line and an image is
@@ -611,6 +645,10 @@ func (r *mdRenderer) inlineNode(c ast.Node, style mdStyle, out *[]widget.TextSpa
 		case strings.HasPrefix(lower, "<br"):
 			add("\n", style)
 		case strings.HasPrefix(lower, "<img"):
+			if style.picture != nil {
+				style.picture(imgPicture(tag, style.link))
+				return
+			}
 			src, alt := imgAttrs(tag)
 			add("🖼 "+alt, r.linked(style, src))
 		}

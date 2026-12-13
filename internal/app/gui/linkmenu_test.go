@@ -694,13 +694,13 @@ func TestLinkMenuSchemeEnforcementPluginAndPageHost(t *testing.T) {
 		"ms-msdt://id/PCWDiagnostic",
 	}
 
-	// 1. pluginPage via guiBlockHost{m: m}.MarkdownHost(nil) (onLink == nil):
+	// 1. pluginPage via guiBlockHost{m: m}.MarkdownHost("", nil) (onLink == nil):
 	//    non-HTTP(S) schemes (including mailto:) must NEVER open and right-click
 	//    must offer ONLY "Copy link".
-	pluginHost := guiBlockHost{m: m}.MarkdownHost(nil)
+	pluginHost := guiBlockHost{m: m}.MarkdownHost("", nil)
 	pluginExt, ok := pluginHost.(interface{ OpenExternal(string) })
 	if !ok {
-		t.Fatalf("MarkdownHost(nil) = %T, expected OpenExternal support", pluginHost)
+		t.Fatalf("MarkdownHost = %T, expected OpenExternal support", pluginHost)
 	}
 	pluginBlocked := append(slices.Clone(blockedSchemes), "mailto:hi@example.com", "MAILTO:hi@example.com")
 	for _, dest := range pluginBlocked {

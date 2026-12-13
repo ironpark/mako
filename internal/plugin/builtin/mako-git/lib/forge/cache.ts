@@ -48,7 +48,6 @@ export function openItem(s: PanelState, kind: string, number: number | string): 
       : { kind, number: n, runId, releaseId, detail: null, err: "", at: 0 };
     s.comment = "";
     const ep = ephemeralOf(s);
-    ep.descOpen = null;
     ep.allPrFiles = false;
   }
 }

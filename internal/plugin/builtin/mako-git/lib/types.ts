@@ -606,7 +606,6 @@ export interface PanelEphemeralState {
   commitAllFiles: boolean;
   allPrFiles: boolean;
   viewedOpen: boolean;
-  descOpen: boolean | null;
   keptItems: KeptForgeItem[];
   stackPrs: StackPrsCache | null;
   guide: ReviewGuideState | null;

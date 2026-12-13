@@ -75,13 +75,18 @@ func (f *fakeForge) List(_ context.Context, _ plugin.GitTarget, req *protocol.Fo
 	}}, nil
 }
 
+var fakePRBody = strings.Repeat("Runs **Auto-fix** in the daemon. ", 22) + "\n\n![preview](https://github.com/user-attachments/assets/pr)"
+
+const fakeIssueBody = `Ask without interrupting.
+<img width="480" alt="screenshot" src="https://github.com/user-attachments/assets/issue" />`
+
 func (f *fakeForge) View(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeView) (*protocol.ForgeDetail, error) {
 	f.mu.Lock()
 	f.views++
 	f.mu.Unlock()
 	switch req.GetKind() {
 	case protocol.ForgePR:
-		return &protocol.ForgeDetail{Forge: "github", Ops: []string{protocol.ForgeOpCheckout, protocol.ForgeOpComment}, Item: fakePR, Body: "Runs **Auto-fix** in the daemon.",
+		return &protocol.ForgeDetail{Forge: "github", Ops: []string{protocol.ForgeOpCheckout, protocol.ForgeOpComment}, Item: fakePR, Body: fakePRBody,
 			Files:    []*protocol.GitFile{{Path: "internal/daemon/plugin_agents.go", Status: "modified", Added: 108, Removed: 1}},
 			Checks:   []*protocol.ForgeCheck{{Name: "check", Workflow: "Go", Status: "completed", Conclusion: "success", Url: "https://github.com/o/r/runs/1"}},
 			Comments: []*protocol.ForgeComment{{Author: "rev", Body: "Split this.", Review: "CHANGES_REQUESTED"}, {Author: "rev", Body: "Off by one.", Path: "x.go", Line: 12}}}, nil
@@ -118,7 +123,7 @@ func (f *fakeForge) View(_ context.Context, _ plugin.GitTarget, req *protocol.Fo
 			},
 		}, nil
 	}
-	return &protocol.ForgeDetail{Forge: "github", Item: &protocol.ForgeItem{Kind: protocol.ForgeIssue, Number: 39, Title: "ask a side question", State: "OPEN", Url: "https://github.com/o/r/issues/39"}, Body: "Ask without interrupting."}, nil
+	return &protocol.ForgeDetail{Forge: "github", Item: &protocol.ForgeItem{Kind: protocol.ForgeIssue, Number: 39, Title: "ask a side question", State: "OPEN", Url: "https://github.com/o/r/issues/39"}, Body: fakeIssueBody}, nil
 }
 
 func (f *fakeForge) Run(_ context.Context, _ plugin.GitTarget, req *protocol.ForgeRun) (string, error) {
@@ -564,4 +569,24 @@ func TestSourceControlReleases(t *testing.T) {
 		note := findByKeySuffix(n, "note-text")
 		return note != nil && strings.Contains(note.GetText(), "https://github.com/o/r/releases/tag/v0.13.0")
 	})
+}
+
+func TestSourceControlDescriptionsAlwaysVisible(t *testing.T) {
+	repo, _ := initTestRepo(t)
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	r := startSourceControlRig(t, &fakeForge{})
+	w := r.watch(scope, "en", plugin.View{})
+	w.until("panel", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return findByKeySuffix(n, "nav") != nil })
+	for _, tc := range []struct{ command, body string }{{"issue:39", fakeIssueBody}, {"pr:43", fakePRBody}} {
+		if _, err := r.m.Act(context.Background(), &protocol.PluginAction{PluginId: "mako-git", Op: protocol.PluginRun, Command: "open", Scope: scope, Value: tc.command}); err != nil {
+			t.Fatal(err)
+		}
+		tree := w.until(tc.command, func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+			return findByKeySuffix(n, "item-body").GetText() == tc.body
+		})
+		pad := findByKeySuffix(tree, "item-body-pad")
+		if len(pad.GetChildren()) != 1 || pad.GetChildren()[0].GetKind() != "markdown" || pad.GetChildren()[0].GetText() != tc.body {
+			t.Fatalf("%s description should render directly with its image: %v", tc.command, pad)
+		}
+	}
 }

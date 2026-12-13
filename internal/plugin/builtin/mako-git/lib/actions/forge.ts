@@ -701,10 +701,6 @@ export function createForgeActions(runtime: PanelRuntime) {
       }, ctx.t("Updating pull request…"));
     },
 
-    toggleDesc(s: PanelState, _ctx: GestureContext, open?: unknown): void {
-      ephemeralOf(s).descOpen = Boolean(open);
-    },
-
     setComment(s: PanelState, _ctx: GestureContext, val?: unknown): void {
       s.comment = String(val ?? "");
     },

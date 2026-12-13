@@ -523,7 +523,7 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 				v.send(id, protocol.UiChange, dest)
 			}
 		}
-		out = mdview.Column(hostOrBase(v.host).MarkdownHost(onLink), n.GetText())
+		out = mdview.Column(hostOrBase(v.host).MarkdownHost(v.block, onLink), n.GetText())
 	case "code":
 		out = v.codeNode(n)
 	case "progress":

@@ -1533,8 +1533,12 @@ func (h guiBlockHost) BlockEvent(block, scope, instance, nodeID, kind, value str
 	h.m.blockEventInstanceIn(h.sw, block, scope, instance, nodeID, kind, value, values)
 }
 
-func (h guiBlockHost) MarkdownHost(onLink func(dest string)) mdview.Host {
-	return pluginPage{m: h.m, onLink: onLink}
+func (h guiBlockHost) MarkdownHost(block string, onLink func(dest string)) mdview.Host {
+	page := pluginPage{pageHost: pageHost{m: h.m}, onLink: onLink}
+	if block == gitPluginBlock && h.m != nil && h.m.isBundledPlugin(sourceControlPlugin) {
+		return forgePage{pluginPage: page, fetcher: forgeImages}
+	}
+	return page
 }
 
 func (h guiBlockHost) CodeWidget(src, lang string) ggui.Widget {

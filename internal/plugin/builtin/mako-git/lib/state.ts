@@ -34,7 +34,6 @@ export function initialEphemeralState(): PanelEphemeralState {
     commitAllFiles: false,
     allPrFiles: false,
     viewedOpen: false,
-    descOpen: null,
     keptItems: [],
     stackPrs: null,
     guide: null,
@@ -353,7 +352,6 @@ export function resetForNewRepo(s: PanelState, nextRoot: string): void {
   ep.commitAllFiles = false;
   ep.allPrFiles = false;
   ep.viewedOpen = false;
-  ep.descOpen = null;
   ep.collapsedDirs = {};
   ep.selectedStash = null;
   ep.changesFilter = "";

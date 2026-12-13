@@ -890,18 +890,18 @@ function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState
       rows.push(...renderPrFiles(s, ui, ctx, detail, budget));
     }
 
-    // The description follows what is checked and changed, open while it
-    // is short. For a release, the release notes are the primary content and
-    // show open directly, followed by downloadable assets.
     const text = clipBody(sanitizeText(detail.body, true)).trim();
-    if (it.kind === "release") {
-      rows.push(ui.divider({ key: "body-div" }), sectionTitle(ui, "notes-head", t("Release notes"), 0));
+    if (text || it.kind === "release") {
+      const title = it.kind === "release" ? t("Release notes") : t("Description");
+      rows.push(ui.divider({ key: "body-div" }), sectionTitle(ui, "notes-head", title, 0));
       rows.push(ui.card([
         text
           ? ui.markdown(text, { key: "item-body" })
           : ui.text(t("No release notes."), { key: "item-body-empty", size: "small", tone: "muted" }),
       ], { key: "item-body-pad", variant: "section", gap: 0 }));
+    }
 
+    if (it.kind === "release") {
       const assets: ForgeAsset[] = Array.isArray(detail.assets) ? detail.assets : [];
       if (assets.length > 0) {
         const shownAssets = assets.slice(0, MAX_RELEASE_ASSETS);
@@ -931,14 +931,6 @@ function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState
         rows.push(stack(ui, assetRows, { key: "assets" }));
         rows.push(ui.text("", { key: "assets-end", size: "small" }));
       }
-    } else if (text) {
-      rows.push(ui.divider({ key: "body-div" }), ui.card([
-        ui.collapsible(t("Description"), [ui.markdown(text, { key: "item-body" })], {
-          key: "item-desc",
-          checked: typeof s.ephemeral?.descOpen === "boolean" ? s.ephemeral.descOpen : text.length <= 600,
-          onChange: ["toggleDesc"],
-        }),
-      ], { key: "item-body-pad", variant: "ghost", gap: 0 }));
     }
 
     if (it.kind !== "run" && it.kind !== "release") {
