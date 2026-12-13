@@ -585,43 +585,38 @@ func searchRow(m *model, id string, state *chatState, msg *protocol.ChatMessage,
 // numbered, what matched marked; a line opens its file there.
 func grepCard(m *model, id string, g grepOutput, re *regexp.Regexp, searched string) ggui.Widget {
 	host := sessionPageHost(m, id, "")
-	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 12}
-	var rows []ggui.Widget
+	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 12, LineHeight: 1.5}
+	const lineH, headH = 18.0, 26.0
+	var rows []pinnedRow
 	file := "\x00"
 	for i, l := range g.Lines {
 		if i == maxToolLines {
-			rows = append(rows, widget.Box(muted(widget.Text(Tf("%d more lines", len(g.Lines)-maxToolLines)).Size(11.5))).Pad(4, 14))
+			rows = append(rows, pinnedRow{body: widget.Box(muted(widget.Text(Tf("%d more lines", len(g.Lines)-maxToolLines)).Size(11.5))).Pad(4, 14), h: headH})
 			break
 		}
 		if l.Gap {
-			rows = append(rows, widget.Box(muted(widget.Text("⋮").Style(mono))).Pad(0, 14))
+			rows = append(rows, pinnedRow{body: widget.Box(muted(widget.Text("⋮").Style(mono))).Pad(0, 14, 0, 0), h: lineH})
 			continue
 		}
 		if g.Files {
 			p := l.File
-			rows = append(rows, widget.Tap(widget.Box(workPath(p, 12).NoWrap()).Pad(2, 14), func() { host.openLiteralPath(p, 0) }).Cursor(ggui.CursorShapePointer))
+			rows = append(rows, pinnedRow{body: widget.Box(workPath(p, 12).NoWrap()).Pad(2, 14, 2, 0), h: headH, tap: func() { host.openLiteralPath(p, 0) }})
 			continue
 		}
 		if l.File != "" && l.File != file {
 			file = l.File
-			rows = append(rows, widget.Box(workPath(l.File, 12).NoWrap()).Pad(4, 14).Fill(skin.Surface2.Alpha(0.5)))
+			rows = append(rows, pinnedRow{body: widget.Box(workPath(l.File, 12).NoWrap()).Pad(4, 14, 4, 0), h: headH, fill: skin.Surface2.Alpha(0.5)})
 		}
-		num := ""
+		row := pinnedRow{body: widget.Box(grepText(l.Text, grepHits(re, l.Text), mono)).Pad(0, 14, 0, 0), h: lineH}
 		if l.Line > 0 {
-			num = strconv.Itoa(l.Line)
+			row.num = strconv.Itoa(l.Line)
 		}
-		line := widget.Row(
-			widget.Box(widget.Text(num).Style(mono).Color(skin.ExtraMuted).NoWrap()).Width(44).Pad(0, 10, 0, 0),
-			grepText(l.Text, grepHits(re, l.Text), mono),
-		).Align(widget.AlignStart)
-		p, at := cmp.Or(l.File, searched), l.Line
-		if p != "" && at > 0 {
-			rows = append(rows, widget.Tap(line, func() { host.openLiteralPath(p, at) }).Cursor(ggui.CursorShapePointer))
-		} else {
-			rows = append(rows, line)
+		if p, at := cmp.Or(l.File, searched), l.Line; p != "" && at > 0 {
+			row.tap = func() { host.openLiteralPath(p, at) }
 		}
+		rows = append(rows, row)
 	}
-	return scrolled(widget.Box(skin.Scroll(widget.Column(rows...).Stretch()).Horizontal()).Pad(6, 0))
+	return scrolled(widget.Box(pinnedRows(rows, mono)).Pad(6, 0))
 }
 
 // grepText is a line a search matched, the spans of it that matched marked.
@@ -644,9 +639,9 @@ func grepText(text string, hits [][2]int, mono ggui.TextStyle) ggui.Widget {
 	return widget.RichText(spans...).Style(mono).NoWrap()
 }
 
-// shellRow is a command: the command on a line, how it ended, opening to
-// its statements, laid out or as written, and its output, read as a table
-// where it holds one.
+// shellRow is a command: what it was for and the command on a line, how
+// it ended, opening to its statements, laid out or as written, and its
+// output, read as what the command prints (outform.go).
 func shellRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, a *protocol.SubAgent) ggui.Widget {
 	in := toolArgs(msg)
 	name, detail := toolDisplay(msg)
@@ -669,9 +664,19 @@ func shellRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, 
 	}
 	open := state.toolOpen(chatMessageKey(msg), msg.GetError())
 	r := workRow{msgs: []*protocol.ChatMessage{msg}, agents: []*protocol.SubAgent{a}}
-	head := workHead(open, workTile(m, id, r, workTileSize), name, workMid(agent.OneLine(cmd, 400), skin.Fg), note,
+	// What it was for first, the agent's word for it, then the command: a
+	// glance at the row says why before it says how.
+	var mid ggui.Widget = workMid(agent.OneLine(cmd, 400), skin.Fg)
+	if d := agent.OneLine(agent.Str(in, "description"), 200); d != "" {
+		mid = widget.Row(
+			// The command keeps room for its start however long the word is.
+			widget.Shrinkable(widget.Box(widget.Text(d).Size(12.5).Color(skin.Fg).NoWrap().Ellipsis()).MaxWidth(420)),
+			widget.Expanded(workMid(agent.OneLine(cmd, 400), skin.Muted)),
+		).Gap(10).Align(widget.AlignCenter)
+	}
+	head := workHead(open, workTile(m, id, r, workTileSize), name, mid, note,
 		strings.TrimSpace(name+"  "+detail))
-	return workFold(open, head, func() ggui.Widget { return shellCard(m, msg, in, cmd, cwd) })
+	return workFold(open, head, func() ggui.Widget { return shellCard(m, id, msg, cmd, cwd) })
 }
 
 // cmdView is how a command's card shows a part of it: laid out, or as
@@ -684,14 +689,11 @@ const (
 	cmdTable cmdView = "table"
 )
 
-// shellCard is a command's card: what it was for, its statements, the
-// command laid out or as written, and its output.
-func shellCard(m *model, msg *protocol.ChatMessage, in map[string]any, cmd, cwd string) ggui.Widget {
+// shellCard is a command's card: its statements, the command laid out or
+// as written, and its output; what it was for is on its row.
+func shellCard(m *model, id string, msg *protocol.ChatMessage, cmd, cwd string) ggui.Widget {
 	script, parsed := readShell(cmd)
 	var rows []ggui.Widget
-	if d := agent.Str(in, "description"); d != "" {
-		rows = append(rows, widget.Box(muted(widget.Text(d).Size(12.5))).Pad(8, 14, 0, 14))
-	}
 	if parsed && len(script.Statements) > 1 {
 		chips := make([]ggui.Widget, len(script.Statements))
 		for i, s := range script.Statements {
@@ -724,7 +726,7 @@ func shellCard(m *model, msg *protocol.ChatMessage, in map[string]any, cmd, cwd 
 		}
 		return scrolled(widget.Box(widget.Text(cmd).Size(12).Font(ggui.DefaultMonoFont()).LineHeight(1.5).Selectable()).Pad(2, 14, 10, 14))
 	}))
-	if out := commandOutput(msg); out != nil {
+	if out := commandOutput(m, id, msg, cmd, cwd); out != nil {
 		rows = append(rows, hline(), out)
 	}
 	return widget.Column(rows...).Stretch()
@@ -739,34 +741,6 @@ func workSection(name, note string, controls ...ggui.Widget) ggui.Widget {
 	}
 	parts = append(parts, controls...)
 	return widget.Box(widget.Row(parts...).Gap(8).Align(widget.AlignCenter)).Pad(6, 8, 6, 14)
-}
-
-// commandOutput is what a command printed: its lines, or the table they
-// hold and the lines about it; nil for a command that printed nothing.
-func commandOutput(msg *protocol.ChatMessage) ggui.Widget {
-	result := strings.TrimRight(msg.GetResult(), "\n")
-	if strings.TrimSpace(result) == "" {
-		return nil
-	}
-	failed := msg.GetError() || msg.GetExitCode() > 0
-	lines := strings.Split(result, "\n")
-	tb, isTable := findTable(lines)
-	view := ggui.State(pick(isTable && !failed, cmdTable, cmdRaw))
-	note := Tf("%d lines", len(lines))
-	var toggle ggui.Widget = widget.Box()
-	if isTable {
-		note += " · " + Tf("%d lines read as a table", len(tb.Rows))
-		toggle = ui.ToggleGroup(view).Options([]cmdView{cmdTable, cmdRaw}).Format(func(v cmdView) string {
-			return pick(v == cmdTable, T("Table"), T("As written"))
-		}).Name(T("Output"))
-	}
-	head := workSection(pick(failed, T("Error"), T("Output")), note, toggle)
-	return widget.Column(head, ggui.View(view, func(v cmdView) ggui.Widget {
-		if v == cmdTable {
-			return outputTable(tb, lines)
-		}
-		return outputLines(lines, failed)
-	})).Stretch()
 }
 
 // outputLines are an output's lines, numbered from 1.
@@ -785,12 +759,12 @@ func numberedLines(lines []string, at []int, failed bool) ggui.Widget {
 	for i, n := range at {
 		nums[i] = strconv.Itoa(n)
 	}
-	text := widget.Text(strings.Join(lines, "\n")).Style(mono).LineHeight(1.5).Selectable()
+	mono.LineHeight = 1.5
+	text := widget.Text(strings.Join(lines, "\n")).Style(mono).Selectable()
 	if failed {
 		text = text.Color(skin.DotDown)
 	}
-	gutter := widget.Box(widget.Text(strings.Join(nums, "\n")).Style(mono).LineHeight(1.5).Color(skin.ExtraMuted).Align(1)).Width(44).Pad(0, 10, 0, 0)
-	return scrolled(skin.Scroll(widget.Box(widget.Row(gutter, text).Align(widget.AlignStart)).Pad(0, 14, 10, 0)).Horizontal())
+	return scrolled(widget.Box(pinnedLines(nums, mono, widget.Box(text).Pad(0, 14, 0, 0))).Pad(0, 0, 10, 0))
 }
 
 // outputTable is a table an output held, a column a field, the column that

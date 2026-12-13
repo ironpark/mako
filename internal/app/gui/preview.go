@@ -598,6 +598,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				steps = []previewStep{
 					do(setTheme("dark")), frames(5), shot("chat-worklog"),
 					tap("Edit  "), frames(3), tap("Grep  model"), frames(3), tap("Bash  "), frames(8), shot("chat-worklog-open"),
+					tap("Bash  "), tap("Bash  sed"), frames(8), shot("chat-code"),
 					do(setTheme("light")), frames(5), shot("chat-worklog-light"),
 					do(setTheme("dark")), do(func() { m.openThread("preview", "peer-codex") }), frames(8),
 					do(func() {

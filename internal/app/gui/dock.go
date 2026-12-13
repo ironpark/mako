@@ -106,8 +106,8 @@ func dockStatus(m *model, id string, state *chatState) string {
 	return T("Working…")
 }
 
-// dockLive is the dock's row of the agent at work: its avatar, what it is
-// doing and since when, its plan, and what it has running. Nothing while
+// dockLive is the dock's row of the agent at work: what it is doing and
+// since when, its plan, and what it has running. Nothing while
 // it is at none of it.
 func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]) ggui.Widget {
 	steps := ggui.Derived(func() []any {
@@ -155,11 +155,8 @@ func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]
 			}
 			return widget.Wrap(views...).Gap(4).RunGap(4)
 		})
-		s, _ := m.session(id)
-		row := widget.Row(
-			sessionAvatarTile(m, s, 56, 26),
-			widget.Expanded(widget.Column(head, chipRow).Gap(6).Stretch()),
-		).Gap(11).Align(widget.AlignCenter)
+		// No avatar: the chat is the session's own, and the header names it.
+		row := widget.Box(widget.Column(head, chipRow).Gap(6).Stretch()).Pad(0, 4)
 		plan := reveal(ggui.Derived(func() bool { return planOpen.Get() && len(steps.Get()) > 0 }), func() ggui.Widget {
 			return ggui.View(steps, func(steps []any) ggui.Widget {
 				return widget.Column(hline(), widget.Box(widget.Box(checklist(steps)).MaxHeight(240)).Pad(4, 14, 4, 14)).Gap(6).Stretch()

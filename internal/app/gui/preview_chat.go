@@ -82,6 +82,8 @@ func chatPreview(m *model) ggui.Widget {
 			{Role: "tool", Id: "r2", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"release/toolchain.env"}`, Result: "GO_VERSION=1.27.4\n"},
 			{Role: "tool", Id: "r3", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"docs/shots/picker.png"}`, Result: "[image]"},
 			{Role: "tool", Id: "b1", Tool: "Bash", Kind: protocol.ToolShell, Text: args("command", command, "description", "Compare the window's footprint snapshots"), Result: output, ExitCode: &exit},
+			{Role: "tool", Id: "b2", Tool: "Bash", Kind: protocol.ToolShell, Text: args("command", "sed -n 2910,2917p src/modes/rpc/rpc-mode.ts", "description", "Read the picker's RPC case"), ExitCode: &exit,
+				Result: "      break;\n    }\n    case \"get_model_picker\": {\n      const limit = command.limit ?? DEFAULT_MODEL_PICKER_LIMIT; // the page size the toolbar asks for, capped by the catalog's own\n      if (!(limit > 0)) {\n        return error(id, \"get_model_picker\", \"`limit` must be a positive integer.\");\n      }\n      return success(id, \"get_model_picker\", modelPicker.query(command.query ?? \"\", limit));"},
 			{Role: "tool", Id: "t1", Tool: "Task", Kind: protocol.ToolTask, Text: args("description", "NativeBridge", "prompt", "Move OMP RPC events onto mako's"), Pending: true},
 			{Role: "tool", Id: "t2", Tool: "Task", Kind: protocol.ToolTask, Text: args("description", "NativeLaunch", "prompt", "Find the native binary"), Pending: true},
 			{Role: "tool", Id: "t3", Tool: "Task", Kind: protocol.ToolTask, Text: args("description", "NativeRoutes", "prompt", "Route daemon work"), Result: "done"},
