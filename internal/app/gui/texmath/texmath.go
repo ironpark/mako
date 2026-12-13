@@ -91,6 +91,14 @@ func stop() {
 	}
 }
 
+// Warm makes RaTeX ready, which takes the better part of a second the
+// first time: the formula that would otherwise wait for it then does not.
+func Warm() {
+	ratex.Lock()
+	defer ratex.Unlock()
+	_ = start() // a failure is the first formula's to report
+}
+
 // Layout lays src out, to be drawn (View) at any size and in any colour:
 // display is a formula on lines of its own, set larger than one in a line
 // of text. A formula that is not TeX is a *SyntaxError.

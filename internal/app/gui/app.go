@@ -23,6 +23,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/texmath"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -99,6 +100,9 @@ func Run(cfg *config.Config, addr string) error {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigs)
+	// The typesetter of mathematics takes a while to be ready: before the
+	// first formula is, rather than when it is shown.
+	go texmath.Warm()
 	go func() {
 		select {
 		case <-sigs:
