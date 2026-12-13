@@ -30,7 +30,9 @@ func (n *mathInline) Kind() ast.NodeKind         { return kindMathInline }
 func (n *mathInline) Dump(src []byte, level int) { ast.DumpHelper(n, src, level, nil, nil) }
 
 // mathBlock is a formula on lines of its own. One not closed is not yet a
-// formula: an agent is still writing it, and it shows as written.
+// formula: an agent is still writing it, and it shows as written. It runs
+// no further than a blank line, as TeX's display mathematics does, so an
+// opener left unclosed takes its own paragraph and not the page after it.
 type mathBlock struct {
 	ast.BaseBlock
 	closer []byte
@@ -135,6 +137,9 @@ func (mathBlockParser) Continue(node ast.Node, reader text.Reader, _ parser.Cont
 		return parser.Close
 	}
 	line, seg := reader.PeekLine()
+	if util.IsBlank(line) {
+		return parser.Close
+	}
 	trimmed := bytes.TrimRight(line, " \t\r\n")
 	if bytes.HasSuffix(trimmed, n.closer) {
 		if stop := seg.Start + len(trimmed) - len(n.closer); stop > seg.Start {

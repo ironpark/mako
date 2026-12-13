@@ -55,7 +55,9 @@ func TestMathIsReadWhereItIsWritten(t *testing.T) {
 		{"text\n$$x = 1$$\nmore", []string{"block: x = 1"}},
 		{"\\[\na &= b \\\\\n- c\n\\]\n\nafter $z$", []string{"block: a &= b \\\\\n- c", "inline: z"}},
 		{"$$\nnever closed", []string{"block: never closed"}},
-		{"    $$\n    x\n    $$", nil}, // indented: code
+		{"$$\nnot closed\n\n# Heading\n\nafter $z$", []string{"block: not closed", "inline: z"}},
+		{"\\[\n\nx\n\\]", []string{"block: "}}, // no formula holds a blank line
+		{"    $$\n    x\n    $$", nil},         // indented: code
 		{"```\n$x$\n```", nil},
 		{`\[a\] is [a] and \(`, []string{"display: a"}},
 		{`*$x$* and [$y$](z)`, []string{"inline: x", "inline: y"}},
