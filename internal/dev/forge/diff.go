@@ -75,95 +75,10 @@ func (g *github) diff(ctx context.Context, _ string, n int64) (string, error) {
 // into each file's diff by its new path, a deleted file's by its old.
 func ParseDiff(text string) map[string]*protocol.Diff {
 	out := map[string]*protocol.Diff{}
-	var cur *protocol.Diff
-	var oldN, newN int64
-	inHunk := false
-	for line := range strings.Lines(text) {
-		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
-		switch {
-		case strings.HasPrefix(line, "diff --git "):
-			cur = &protocol.Diff{Path: gitPath(line)}
-			out[cur.Path] = cur
-			inHunk = false
-			continue
-		case cur == nil:
-			continue
-		case strings.HasPrefix(line, "@@"):
-			oldN, newN = hunkStart(line)
-			inHunk = true
-			cur.Lines = append(cur.Lines, &protocol.DiffLine{Op: "@", Text: line})
-			continue
-		case !inHunk:
-			switch {
-			case strings.HasPrefix(line, "Binary files ") || strings.HasPrefix(line, "GIT binary patch"):
-				cur.Binary = true
-			case strings.HasPrefix(line, "+++ ") && line != "+++ /dev/null":
-				rename(out, cur, strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/"))
-			case strings.HasPrefix(line, "rename to "):
-				rename(out, cur, strings.TrimPrefix(line, "rename to "))
-			}
-			continue
-		}
-		if len(cur.Lines) >= gitops.MaxDiffLines {
-			cur.Truncated = true
-			continue
-		}
-		op, body := " ", line
-		if line != "" {
-			op, body = line[:1], line[1:]
-		}
-		switch op {
-		case "+":
-			cur.Lines = append(cur.Lines, &protocol.DiffLine{Op: "+", Text: body, New: newN})
-			newN++
-		case "-":
-			cur.Lines = append(cur.Lines, &protocol.DiffLine{Op: "-", Text: body, Old: oldN})
-			oldN++
-		case " ":
-			cur.Lines = append(cur.Lines, &protocol.DiffLine{Op: " ", Text: body, Old: oldN, New: newN})
-			oldN, newN = oldN+1, newN+1
-		case `\`: // no newline at the end of the file
-		default:
-			inHunk = false
-		}
+	for _, d := range gitops.ParseUnifiedDiff(text) {
+		out[d.Path] = d
 	}
 	return out
-}
-
-// gitPath is the path a diff --git line names on its new side.
-func gitPath(line string) string {
-	rest := strings.TrimPrefix(line, "diff --git ")
-	if i := strings.LastIndex(rest, " b/"); i >= 0 {
-		return rest[i+3:]
-	}
-	return strings.TrimPrefix(rest, "a/")
-}
-
-// rename files a diff under the path its headers name, which the diff
-// --git line can leave unclear when a path has spaces.
-func rename(out map[string]*protocol.Diff, d *protocol.Diff, path string) {
-	if path == "" || path == d.Path {
-		return
-	}
-	if out[d.Path] == d {
-		delete(out, d.Path)
-	}
-	d.Path = path
-	out[path] = d
-}
-
-// hunkStart is where a hunk starts on each side, from its @@ line.
-func hunkStart(line string) (old, cur int64) {
-	f := strings.Fields(line)
-	if len(f) < 3 {
-		return 0, 0
-	}
-	num := func(s string) int64 {
-		s, _, _ = strings.Cut(s[1:], ",")
-		n, _ := strconv.ParseInt(s, 10, 64)
-		return n
-	}
-	return num(f[1]), num(f[2])
 }
 
 // CutDiff is the start of a unified diff, at most most bytes of it, cut
