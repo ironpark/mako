@@ -186,30 +186,31 @@ func TestChatToolRowsFold(t *testing.T) {
 	}
 }
 
-func TestChatTurnsGroupOnlySameToolCalls(t *testing.T) {
+// The calls an agent makes between two things it says are one work log,
+// which tallies them by what they did; every log but the last folds to
+// that line. Calls of a sort that read as one share a row.
+func TestAWorkLogHoldsTheCallsBetweenTwoThingsSaid(t *testing.T) {
 	msgs := []*protocol.ChatMessage{
-		{Role: "tool", Id: "r1", Tool: "Read", Kind: protocol.ToolRead, Detail: "a.go"},
-		{Role: "tool", Id: "r2", Tool: "Read", Kind: protocol.ToolRead, Detail: "b.go"},
-		{Role: "tool", Id: "e1", Tool: "Edit", Kind: protocol.ToolEdit, Detail: "a.go"},
-		{Role: "tool", Id: "b1", Tool: "Bash", Kind: protocol.ToolShell, Detail: "go test ./..."},
-		{Role: "tool", Id: "b2", Tool: "Bash", Kind: protocol.ToolShell, Detail: "git status"},
-		{Role: "tool", Id: "b3", Tool: "Bash", Kind: protocol.ToolShell, Detail: "git diff"},
+		{Role: "tool", Id: "r1", Tool: "Read", Kind: protocol.ToolRead, Detail: "a.go", Text: `{"path":"a.go"}`, Result: "READ_A"},
+		{Role: "tool", Id: "r2", Tool: "Read", Kind: protocol.ToolRead, Detail: "b.go", Text: `{"path":"b.go","offset":3,"limit":4}`},
+		{Role: "tool", Id: "e1", Tool: "Edit", Kind: protocol.ToolEdit, Detail: "a.go", Text: `{"path":"a.go","old":"x\n","new":"y\n"}`},
+		{Role: "tool", Id: "b1", Tool: "Bash", Kind: protocol.ToolShell, Detail: "go test ./...", Text: `{"command":"go test ./..."}`},
+		{Role: "tool", Id: "b2", Tool: "Bash", Kind: protocol.ToolShell, Detail: "git status", Text: `{"command":"git status"}`},
+		{Role: "assistant", Text: "Tests pass."},
+		{Role: "tool", Id: "b3", Tool: "Bash", Kind: protocol.ToolShell, Detail: "git diff", Text: `{"command":"git diff"}`},
 	}
 	turns := chatTurns(msgs, nil)
-	if len(turns) != 3 {
-		t.Fatalf("got %d turns, want 3 (Read×2, Edit×1, Bash×3)", len(turns))
+	if len(turns) != 3 || len(turns[0].Messages) != 5 || !turns[0].Folded || len(turns[2].Messages) != 1 || turns[2].Folded {
+		t.Fatalf("turns %+v, want a folded log of 5, the prose, an open log of 1", turns)
 	}
-	if len(turns[0].Messages) != 2 || !turns[0].Folded {
-		t.Fatalf("turn 0 = len %d folded=%v, want len 2 folded=true", len(turns[0].Messages), turns[0].Folded)
+	rows := workRows(turns[0].Messages, turns[0].Agents)
+	if len(rows) != 4 || len(rows[0].msgs) != 2 {
+		t.Fatalf("%d rows, the first of %d calls; want the reads in one row and a row for each other call", len(rows), len(rows[0].msgs))
 	}
-	if len(turns[1].Messages) != 1 || !turns[1].Folded {
-		t.Fatalf("turn 1 = len %d folded=%v, want len 1 folded=true", len(turns[1].Messages), turns[1].Folded)
+	if got, want := workTally(turns[0].Messages), "Edit 1 · Read 2 · Run 2"; got != want {
+		t.Fatalf("tally %q, want %q", got, want)
 	}
-	if len(turns[2].Messages) != 3 || turns[2].Folded {
-		t.Fatalf("turn 2 = len %d folded=%v, want len 3 folded=false (last run)", len(turns[2].Messages), turns[2].Folded)
-	}
-	// Render the chat and confirm Read×2 is folded into its own header while
-	// Edit stays ungrouped and Bash×3 is open as the latest run.
+
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
@@ -217,17 +218,35 @@ func TestChatTurnsGroupOnlySameToolCalls(t *testing.T) {
 	state := m.chatState("s")
 	state.loading = true
 	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 700))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 1400))
 	defer p.Close()
 	p.Frame()
-	if _, ok := p.Find("Read ×2"); !ok {
-		t.Fatalf("missing grouped Read ×2 header:\n%s", p.Semantics().String())
+	if _, ok := p.Find("Bash  git diff"); !ok {
+		t.Fatalf("the last log's row is missing:\n%s", p.Semantics().String())
 	}
+	if _, ok := p.Find("Edit  a.go"); ok {
+		t.Fatal("a folded log showed its rows")
+	}
+	head, ok := p.Find(Tf("Work · %d", 5))
+	if !ok {
+		t.Fatalf("no log line:\n%s", p.Semantics().String())
+	}
+	p.Click(head.Center())
+	p.Settle(time.Second)
 	if _, ok := p.Find("Edit  a.go"); !ok {
-		t.Fatalf("missing standalone Edit row:\n%s", p.Semantics().String())
+		t.Fatalf("the opened log hid its edit:\n%s", p.Semantics().String())
 	}
-	if _, ok := p.Find("Bash ×3"); !ok {
-		t.Fatalf("missing grouped Bash ×3 header:\n%s", p.Semantics().String())
+	if strings.Contains(p.Semantics().String(), "READ_A") {
+		t.Fatal("a read showed what it read before its chip was tapped")
+	}
+	chip, ok := p.Find("a.go")
+	if !ok {
+		t.Fatalf("no chip for the file read:\n%s", p.Semantics().String())
+	}
+	p.Click(chip.Center())
+	p.Settle(time.Second)
+	if !strings.Contains(p.Semantics().String(), "READ_A") {
+		t.Fatalf("the read's chip did not open what it read:\n%s", p.Semantics().String())
 	}
 }
 
@@ -244,8 +263,8 @@ func TestChatTurnsCoalesceSwarmCoordinationRuns(t *testing.T) {
 		{Role: "tool", Id: "9", Tool: "swarm_wait", Text: `{"since":65}`, Pending: true},
 	}
 	turns := chatTurns(msgs, nil)
-	if len(turns) != 1 || !turns[0].SwarmSync || !turns[0].Folded || len(turns[0].Messages) != 9 {
-		t.Fatalf("got %d turns (%+v), want 1 folded SwarmSync turn with 9 calls", len(turns), turns)
+	if len(turns) != 1 || !turns[0].Folded || len(turns[0].Messages) != 9 || len(workRows(turns[0].Messages, turns[0].Agents)) != 1 {
+		t.Fatalf("got %d turns (%+v), want 1 folded log of 9 calls in one row", len(turns), turns)
 	}
 
 	// Substantive tools like post_message or Edit stay separate from sync runs.
@@ -253,9 +272,12 @@ func TestChatTurnsCoalesceSwarmCoordinationRuns(t *testing.T) {
 		&protocol.ChatMessage{Role: "tool", Id: "10", Tool: "post_message", Text: `{"text":"@coordinator [done] ready"}`},
 		&protocol.ChatMessage{Role: "tool", Id: "11", Tool: "read_board", Text: `{"since":66}`},
 	)
-	splitTurns := chatTurns(withPost, nil)
-	if len(splitTurns) != 3 || !splitTurns[0].SwarmSync || splitTurns[1].SwarmSync || !splitTurns[2].SwarmSync {
-		t.Fatalf("got %d split turns, want [sync(9), post_message(1), sync(1)]", len(splitTurns))
+	split := chatTurns(withPost, nil)
+	if len(split) != 1 || split[0].Folded {
+		t.Fatalf("got %d turns, want one open log", len(split))
+	}
+	if rows := workRows(split[0].Messages, split[0].Agents); len(rows) != 3 || len(rows[0].msgs) != 9 || len(rows[1].msgs) != 1 || len(rows[2].msgs) != 1 {
+		t.Fatalf("rows %+v, want [sync(9), post_message(1), sync(1)]", rows)
 	}
 
 	// Render the coalesced 9-call run: collapsed by default even though it is

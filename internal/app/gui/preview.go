@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ironpark/ggfx"
@@ -70,6 +71,14 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 	// MAKO_PREVIEW_SETTINGS renders every settings page, with no daemon,
 	// in a wide window and then a narrow one.
 	settingsOnly := os.Getenv("MAKO_PREVIEW_SETTINGS") != ""
+	// MAKO_PREVIEW_CHAT renders a session's chat with a turn of an
+	// agent's work in it, with no daemon: its work log folded, opened,
+	// and in the light theme.
+	chatOnly := os.Getenv("MAKO_PREVIEW_CHAT") != ""
+	if chatOnly {
+		railOnly = true // no daemon either
+		width, height = 960, 1600
+	}
 	if settingsOnly {
 		railOnly = true // no daemon either
 		width, height = 1440, 1400
@@ -173,6 +182,9 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				if settingsOnly {
 					sidebarPreview(m) // projects and spaces for the pages to list
 					return ggui.Provide(ggui.ReducedMotionKey, true, settingsPage(m))
+				}
+				if chatOnly {
+					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Box(chatPreview(m)).Fill(skin.Surface0))
 				}
 				if railOnly {
 					var feed ggui.Widget
@@ -572,7 +584,24 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(func() { m.pickFolder(m.launchShown()) }), until("the picker", func() bool { return ggui.Peek(m.Pick.On) }), frames(20), shot("41-pick-folder"),
 				}
 			}
-			if railOnly && !sidebarOnly && !settingsOnly {
+			if chatOnly {
+				tap := func(prefix string) previewStep {
+					return do(func() {
+						for _, f := range p.FindAll(ggui.RoleButton) {
+							if strings.HasPrefix(f.Label, prefix) {
+								p.Click(f.Center())
+								return
+							}
+						}
+					})
+				}
+				steps = []previewStep{
+					do(setTheme("dark")), frames(5), shot("chat-worklog"),
+					tap("Edit  "), frames(3), tap("Grep  model"), frames(3), tap("Bash  "), frames(8), shot("chat-worklog-open"),
+					do(setTheme("light")), frames(5), shot("chat-worklog-light"),
+				}
+			}
+			if railOnly && !sidebarOnly && !settingsOnly && !chatOnly {
 				tick := func(i int) ggui.Point {
 					return ggui.Pt(10, (float64(height)-rail.gap*float64(len(ggui.Peek(rail.prompts))))/2+rail.gap*(float64(i)+0.5))
 				}

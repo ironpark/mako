@@ -113,7 +113,24 @@ var (
 	DiffModified  = variable("diff-modified", Light.DiffModified)
 	DiffAddedBg   = variable("diff-added-bg", Light.DiffAddedBg)
 	DiffRemovedBg = variable("diff-removed-bg", Light.DiffRemovedBg)
+
+	// Hues tell sorts of thing apart, as a tool call's tile: the
+	// terminal's colours, its bright ones in a dark theme, which stand
+	// off a dark ground as the plain ones stand off a light one.
+	HueGreen   = variable("hue-green", Hex(Light.ANSI[2]))
+	HueYellow  = variable("hue-yellow", Hex(Light.ANSI[3]))
+	HueBlue    = variable("hue-blue", Hex(Light.ANSI[4]))
+	HueMagenta = variable("hue-magenta", Hex(Light.ANSI[5]))
+	HueCyan    = variable("hue-cyan", Hex(Light.ANSI[6]))
 )
+
+// hue is the palette's terminal colour i (1 red … 6 cyan) as Hues take it.
+func (p Palette) hue(i int) color.RGBA {
+	if p.Dark {
+		return Hex(p.ANSI[8+i])
+	}
+	return Hex(p.ANSI[i])
+}
 
 // variable is a colour of the palette's the theme carries by name, or
 // fallback under one that carries none.
@@ -203,7 +220,12 @@ func ThemeScaled(p Palette, scale float64) *uitheme.Theme {
 		SetColor(DiffRemoved, p.DiffRemoved).
 		SetColor(DiffModified, p.DiffModified).
 		SetColor(DiffAddedBg, p.DiffAddedBg).
-		SetColor(DiffRemovedBg, p.DiffRemovedBg)
+		SetColor(DiffRemovedBg, p.DiffRemovedBg).
+		SetColor(HueGreen, p.hue(2)).
+		SetColor(HueYellow, p.hue(3)).
+		SetColor(HueBlue, p.hue(4)).
+		SetColor(HueMagenta, p.hue(5)).
+		SetColor(HueCyan, p.hue(6))
 	return t.Set(Key, p)
 }
 

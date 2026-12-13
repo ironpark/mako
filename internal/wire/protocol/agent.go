@@ -544,6 +544,10 @@ const (
 //	fetch      url, prompt
 //	websearch  query, allowed_domains, blocked_domains
 //	task       description, prompt, agent (the sort of agent)
+//	spawn      agent, profile, name, node, prompt: an agent session mako
+//	           starts for the caller (its spawn_agent tool)
+//	message    to, text: a message mako delivers to another session (its
+//	           send_message tool)
 //	question   question, options: [string] (the first question's), and
 //	           questions: [{question, header, options: [{label,
 //	           description}], multiSelect}]
@@ -564,6 +568,8 @@ const (
 	ToolFetch      = "fetch"
 	ToolWebSearch  = "websearch"
 	ToolTask       = "task"        // starts a subagent
+	ToolSpawn      = "spawn"       // starts an agent session through mako (spawn_agent)
+	ToolMessage    = "message"     // sends another session a message through mako (send_message)
 	ToolQuestion   = "question"    // asks the user
 	ToolExitPlan   = "exit_plan"   // puts a plan to the user, as Claude's ExitPlanMode
 	ToolLayout     = "layout"      // changes a window layout document; see LayoutStage

@@ -1,0 +1,75 @@
+package gui
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// chatPreview is a session's chat with a turn of an agent's work in it,
+// for MAKO_PREVIEW_CHAT: edits of two files, a search, reads, a command
+// whose output holds a table, subagents and agents spawned.
+func chatPreview(m *model) ggui.Widget {
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentIdle}})
+	state := m.chatState("preview")
+	state.loading = true // no daemon to read it from
+	args := func(kv ...string) string {
+		in := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			in[kv[i]] = kv[i+1]
+		}
+		b, _ := json.Marshal(in)
+		return string(b)
+	}
+	command := `D="$HOME/Library/Application Support/mako/diag"; ls "$D" | grep footprint | sort | while read f; do p="$D/$f"; echo "$(echo $f | cut -c11-23) $(grep -m1 -o 'Footprint: [0-9.]* [KMG]B' "$p") gfx=$(grep -m1 'graphics' "$p" | awk '{print $1$2}')"; done; echo; ps -o lstart= -p 99872`
+	output := strings.Join([]string{
+		"20261212-2140 Footprint: 412.3 MB gfx=96.0M untagged=48.2M iosurf=71.5M pid=[99872]",
+		"20261212-2155 Footprint: 538.9 MB gfx=221.4M untagged=50.1M iosurf=74.0M pid=[99872]",
+		"20261212-2210 Footprint: 701.4 MB gfx=380.2M untagged=52.0M iosurf=75.2M pid=[99872]",
+		"20261212-2225 Footprint: 948.7 MB gfx=560.9M untagged=55.4M iosurf=77.9M pid=[99872]",
+		"20261212-2240 Footprint: 1.2 GB gfx=708.3M untagged=61.0M iosurf=80.3M pid=[99872]",
+		"",
+		"Sat Dec 12 21:38:02 2026",
+	}, "\n")
+	exit := int32(0)
+	chat := &protocol.Chat{Supported: true, Conversation: "preview",
+		Agents: []*protocol.SubAgent{
+			{Id: "a1", CallId: "t1", Description: "NativeBridge", Running: true},
+			{Id: "a2", CallId: "t2", Description: "NativeLaunch", Running: true},
+			{Id: "a3", CallId: "t3", Description: "NativeRoutes"},
+		},
+		Messages: []*protocol.ChatMessage{
+			{Role: "user", Id: "u1", Text: "The model picker pulls the whole catalog at once and the toolbar stalls. Add limit-based paging, and update the usage and protocol docs."},
+			{Role: "assistant", Id: "a1", Text: "Docs first. I split the native path across three subagents, and had mako start claude to review the `limit` contract and codex to write the e2e probe."},
+			{Role: "tool", Id: "e1", Tool: "Edit", Kind: protocol.ToolEdit, Result: "ok", Text: args("path", "docs/usage.md",
+				"old", "agent also opens it manually.\nFor `omp` with ACP enabled, type `/skill` in a new-session or Chat composer\nto search the skills available in that folder. Choosing a skill inserts\n`/skill:<name>` in the draft so you can add instructions before sending it.\nIn an open OMP session, `/btw` opens the side chat.\n",
+				"new", "agent also opens it manually.\nFor `omp` sessions, type `/skill` in any composer to search the skills\navailable in that folder. Choosing one inserts `/skill:<name>` into the\ndraft, so you can add instructions before sending.\nIn an open OMP session, `/btw` opens the side chat.\n")},
+			{Role: "tool", Id: "e2", Tool: "Edit", Kind: protocol.ToolEdit, Result: "ok", Text: args("path", "docs/protocol.md",
+				"old", "### `get_model_picker`\nReturns every model in the catalog.\n",
+				"new", "### `get_model_picker`\nReturns up to `limit` models matching `query`.\n`limit` must be a positive integer. When more models remain,\nthe reply carries `next_cursor`.\n")},
+			{Role: "tool", Id: "g1", Tool: "Grep", Kind: protocol.ToolSearch, Text: args("pattern", "model.?picker", "path", "src/modes/rpc/rpc-mode.ts", "mode", "content"),
+				Result: "102:import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from \"./rpc-model-picker\";\n2912:  case \"get_model_picker\": {\n2913:    const limit = command.limit ?? DEFAULT_MODEL_PICKER_LIMIT;\n2918:    return success(id, \"get_model_picker\", modelPicker.query(command.query ?? \"\", limit));"},
+			{Role: "tool", Id: "g2", Tool: "Grep", Kind: protocol.ToolSearch, Text: args("pattern", "isOMPRPCSession", "path", "internal/app/gui", "mode", "content"),
+				Result: "internal/app/gui/commands.go:214:\treturn s.GetAgent() == \"omp\" && (s.GetHeadless() || isOMPRPCSession(s))"},
+			{Role: "tool", Id: "r1", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"cmd/mako-gui/main.go","limit":55}`, Result: "package main\n\nfunc main() {}\n"},
+			{Role: "tool", Id: "r2", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"release/toolchain.env"}`, Result: "GO_VERSION=1.27.4\n"},
+			{Role: "tool", Id: "b1", Tool: "Bash", Kind: protocol.ToolShell, Text: args("command", command, "description", "Compare the window's footprint snapshots"), Result: output, ExitCode: &exit},
+			{Role: "tool", Id: "t1", Tool: "Task", Kind: protocol.ToolTask, Text: args("description", "NativeBridge", "prompt", "Move OMP RPC events onto mako's"), Pending: true},
+			{Role: "tool", Id: "t2", Tool: "Task", Kind: protocol.ToolTask, Text: args("description", "NativeLaunch", "prompt", "Find the native binary"), Pending: true},
+			{Role: "tool", Id: "t3", Tool: "Task", Kind: protocol.ToolTask, Text: args("description", "NativeRoutes", "prompt", "Route daemon work"), Result: "done"},
+			{Role: "tool", Id: "s1", Tool: "mcp__mako__spawn_agent", Kind: protocol.ToolSpawn, Text: args("agent", "claude", "name", "review", "prompt", "Review the limit contract"), Result: `{"id":"peer-claude","agent":"claude","name":"review"}`},
+			{Role: "tool", Id: "s2", Tool: "mcp__mako__spawn_agent", Kind: protocol.ToolSpawn, Text: args("agent", "codex", "name", "e2e probe", "prompt", "Write the e2e probe"), Result: `{"id":"peer-codex","agent":"codex","name":"e2e probe"}`},
+			{Role: "assistant", Id: "a2", Text: "Adding the integer check from claude's review and matching `next_cursor` to the docs. codex has the probe's skeleton and waits on the port."},
+		}}
+	for _, msg := range chat.Messages {
+		if msg.GetRole() == "tool" {
+			msg.Detail = agent.Detail(msg.GetKind(), toolArgs(msg)) // as a driver says it
+		}
+	}
+	state.result.Set(chatResult{Loaded: true, Chat: chat})
+	return chatView(m, "preview", 1)
+}

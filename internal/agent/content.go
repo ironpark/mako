@@ -118,6 +118,9 @@ func ParseMessage(raw json.RawMessage, tools Tools) []*protocol.ChatMessage {
 // Call is a call of the tool name as tools reads it: its kind, and its
 // arguments in the kind's form.
 func Call(tools Tools, id, name string, input json.RawMessage) *protocol.ChatMessage {
+	if kind, canon, ok := makoCall(name, input); ok {
+		return Row(id, name, kind, canon)
+	}
 	kind, canon := tools.Tool(name, input)
 	if canon == nil {
 		return ToolCall(id, name, input)
@@ -293,6 +296,9 @@ func Items(entries []any, textKey, statusKey string) []any {
 // ToolCall is a tool message from its call: the name, a one-line detail for
 // the chat's header, and the arguments as pretty JSON.
 func ToolCall(id, name string, input json.RawMessage) *protocol.ChatMessage {
+	if kind, canon, ok := makoCall(name, input); ok {
+		return Row(id, name, kind, canon)
+	}
 	args := ""
 	if len(input) > 0 {
 		var b bytes.Buffer
@@ -342,6 +348,10 @@ func Detail(kind string, canon map[string]any) string {
 		s = Str(canon, "query")
 	case protocol.ToolTask:
 		s = Str(canon, "description", "prompt")
+	case protocol.ToolSpawn:
+		s = Str(canon, "name", "agent", "prompt")
+	case protocol.ToolMessage:
+		s = Str(canon, "text")
 	case protocol.ToolQuestion:
 		s = Str(canon, "question")
 	case protocol.ToolTodo, protocol.ToolPlan:

@@ -413,9 +413,15 @@ func editDiff(old, cur string) ggui.Widget {
 	return diffBlock(gitops.TextDiff(old, cur))
 }
 
-// diffBlock draws diff lines in one column, their hunk headers as gaps:
-// the numbers of a fragment's lines say nothing of the file's.
+// diffBlock draws diff lines in one column, framed, its hunk headers as
+// gaps: the numbers of a fragment's lines say nothing of the file's.
 func diffBlock(lines []*protocol.DiffLine) ggui.Widget {
+	return scrolled(toolFrame(diffColumn(lines)).Pad(4, 0))
+}
+
+// diffColumn is diff lines in one column, the words that differ marked,
+// capped at maxToolLines.
+func diffColumn(lines []*protocol.DiffLine) ggui.Widget {
 	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 12}
 	shown := lines[:min(len(lines), maxToolLines)]
 	words := changedWords(shown)
@@ -446,7 +452,7 @@ func diffBlock(lines []*protocol.DiffLine) ggui.Widget {
 	if len(rows) == 0 {
 		rows = append(rows, widget.Box(muted(widget.Text(T("No changes")).Size(12))).Pad(6, 10))
 	}
-	return scrolled(toolFrame(widget.Column(rows...).Stretch()).Pad(4, 0))
+	return widget.Column(rows...).Stretch()
 }
 
 // patchFile is one file of an apply_patch patch.
@@ -731,6 +737,12 @@ func toolDisplay(msg *protocol.ChatMessage) (label, detail string) {
 	case "invoke_subagent":
 		return T("Subagent"), cmp.Or(subagentToolDetail(in), fallbackDetail)
 	case "send_message":
+		return T("Send message"), cmp.Or(sendMessageDetail(in), fallbackDetail)
+	}
+	switch msg.GetKind() {
+	case protocol.ToolSpawn:
+		return "Spawn", fallbackDetail
+	case protocol.ToolMessage:
 		return T("Send message"), cmp.Or(sendMessageDetail(in), fallbackDetail)
 	}
 	return name, fallbackDetail
