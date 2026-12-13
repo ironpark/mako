@@ -42,7 +42,7 @@ func sessionDock(m *model, id string, state *chatState) ggui.Widget {
 	).Gap(6).Stretch()
 	dock := ggui.View(ggui.Map(m.Prefs, func(p prefs) bool { return p.CompactChat }), func(compact bool) ggui.Widget {
 		if compact {
-			return ggui.Provide(ggui.CornerShapeKey, ggui.CornerRound, widget.Box(body).Pad(0, 0, 4, 0))
+			return ggui.Provide(ggui.CornerShapeKey, ggui.CornerRound, widget.Box(body).Pad(0, 0, 6, 0))
 		}
 		frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working, radius: dockRadius}
 		// The dock, and what it holds, round their corners on the squircle,

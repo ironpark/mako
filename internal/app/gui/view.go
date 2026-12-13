@@ -690,13 +690,13 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 	gap := 6.0
 	if compact {
 		gap = 0
-		// Multiline fields reserve eight theme spaces even with Lines(1).
-		// Scope the smaller minimum to the editor and its ghost text.
+		// Multiline fields reserve eight theme spaces. Keep that minimum
+		// below one line so the row centers the text at its natural height.
 		editor = uitheme.Override(func(t *uitheme.Theme) {
-			t.Space = 4
-			t.FieldPad.Left = 4
+			t.Space = 2
+			t.FieldPad.Left = 2
 		}, editor)
-		rows = append(rows, widget.Row(bar.attach, widget.Expanded(editor), bar.actions).Gap(5).Align(widget.AlignCenter))
+		rows = append(rows, widget.Row(bar.attach, widget.Expanded(editor), bar.actions).Gap(6).Align(widget.AlignCenter))
 	} else {
 		rows = append(rows, editor, widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter))
 	}
@@ -707,7 +707,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 			border = uitheme.Ring
 		}
 		if compact {
-			return widget.Box(content).Fill(skin.Surface2).Border(1, border).Radius(8).Pad(4, 6)
+			return widget.Box(content).Fill(skin.Surface2).Border(1, border).Radius(10).Pad(6, 8)
 		}
 		if docked {
 			if !o {
@@ -729,7 +729,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 			return sonarButton(m, id, state)
 		})
 		footer := widget.Row(sonar, widget.Expanded(widget.Align(bar.controls).Right().ShrinkHeight())).Align(widget.AlignCenter)
-		files = widget.Column(files, footer).Gap(2).Stretch()
+		files = widget.Column(files, widget.Padding(footer, 0, 6)).Gap(4).Stretch()
 	}
 	return widget.Column(
 		m.ompDesktopPanels(id, state),

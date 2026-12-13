@@ -1497,7 +1497,8 @@ func TestCompactChatDock(t *testing.T) {
 		send, button := sem.Find(ggui.RoleButton, "Send")
 		model, menu := sem.Find(ggui.RoleMenu, "Model")
 		if !editor || !plus || !button || !menu || feed.Rect.Size.H <= before.Rect.Size.H ||
-			field.Rect.Size.H > 40 || attach.Rect.Center().Y != send.Rect.Center().Y || field.Rect.Origin.X < attach.Rect.Origin.X+attach.Rect.Size.W ||
+			field.Rect.Size.H > send.Rect.Size.H || field.Rect.Center().Y != send.Rect.Center().Y ||
+			attach.Rect.Center().Y != send.Rect.Center().Y || field.Rect.Origin.X < attach.Rect.Origin.X+attach.Rect.Size.W ||
 			field.Rect.Origin.X+field.Rect.Size.W > send.Rect.Origin.X || send.Rect.Origin.X+send.Rect.Size.W > float64(width) ||
 			model.Rect.Origin.Y < send.Rect.Origin.Y+send.Rect.Size.H || m.composerDraft("s") != "draft" {
 			t.Fatalf("compact dock at %d, previous feed %v:\n%s", width, before.Rect, sem.String())
