@@ -143,4 +143,28 @@ func peerThreadPreview(m *model, args func(...string) string) {
 	m.chatState("preview").thread.messages.Set([]*protocol.AgentMessage{
 		{Id: 9, FromSessionId: "user", ToSessionId: "peer-codex", Text: "Read the port from the env first.", State: "pending"},
 	})
+	sonarPreview(m)
+}
+
+// sonarPreview is what the preview's team runs, as its node would say.
+func sonarPreview(m *model) {
+	ago := func(d time.Duration) int64 { return time.Now().Add(-d).Unix() }
+	const mb = 1 << 20
+	m.chatState("preview").sonar.procs.Set(map[string][]*protocol.SessionProcess{
+		"preview": {
+			{Pid: 48211, Ppid: 48190, Name: "claude", Command: "/opt/homebrew/bin/claude --resume", Cpu: 4.2, Rss: 412 * mb, StartedAt: ago(42 * time.Minute), Leader: true},
+			{Pid: 48302, Ppid: 48211, Name: "zsh", Command: "/bin/zsh -c go test ./internal/app/gui/...", Cpu: 0.1, Rss: 6 * mb, StartedAt: ago(2 * time.Minute)},
+			{Pid: 48303, Ppid: 48302, Name: "go", Command: "/usr/local/go/bin/go test ./internal/app/gui/...", Cpu: 12.4, Rss: 220 * mb, StartedAt: ago(2 * time.Minute)},
+			{Pid: 48340, Ppid: 48303, Name: "gui.test", Command: "/var/folders/T/go-build/b001/gui.test -test.paniconexit0", Cpu: 96.8, Rss: 1340 * mb, StartedAt: ago(90 * time.Second)},
+			{Pid: 47120, Ppid: 1, Name: "node", Command: "/usr/local/bin/node node_modules/.bin/vite --port 5173", Cpu: 0.6, Rss: 180 * mb, StartedAt: ago(38 * time.Minute)},
+		},
+		"peer-claude": {
+			{Pid: 48410, Ppid: 48190, Name: "claude", Command: "/opt/homebrew/bin/claude", Cpu: 2.1, Rss: 380 * mb, StartedAt: ago(12 * time.Minute), Leader: true},
+			{Pid: 48455, Ppid: 48410, Name: "rg", Command: "/opt/homebrew/bin/rg -n limit src/modes/rpc", Cpu: 31.0, Rss: 18 * mb, StartedAt: ago(3 * time.Second)},
+		},
+		"peer-codex": {
+			{Pid: 48500, Ppid: 48190, Name: "codex", Command: "/opt/homebrew/bin/codex", Cpu: 0.3, Rss: 96 * mb, StartedAt: ago(9 * time.Minute), Leader: true},
+			{Pid: 48520, Ppid: 48500, Name: "pnpm", Command: "/usr/local/bin/pnpm e2e --list", Cpu: 0, Rss: 64 * mb, StartedAt: ago(4 * time.Minute)},
+		},
+	})
 }

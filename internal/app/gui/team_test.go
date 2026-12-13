@@ -21,7 +21,7 @@ func TestATeamStandsInItsSessionsDock(t *testing.T) {
 		{Id: "k3", Agent: "codex", Name: "gone", State: protocol.StateExited, ParentSessionId: "s"},
 		{Id: "x", Agent: "codex", Name: "stranger", State: protocol.StateRunning},
 	})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return dockTeam(m, "s") }, ggui.Sz(800, 300))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return dockTeam(m, "s", m.chatState("s")) }, ggui.Sz(800, 300))
 	defer p.Close()
 	p.Frame()
 	page := p.Semantics().String()
@@ -85,7 +85,7 @@ func TestATeamIsOneRowThatScrolls(t *testing.T) {
 		sessions = append(sessions, &protocol.SessionInfo{Id: name, Agent: "codex", Name: "agent " + name, State: protocol.StateRunning, ParentSessionId: "s"})
 	}
 	m.sessions.Sessions.Set(sessions)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return dockTeam(m, "s") }, ggui.Sz(600, 300))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return dockTeam(m, "s", m.chatState("s")) }, ggui.Sz(600, 300))
 	defer p.Close()
 	p.Frame()
 	a, okA := p.Semantics().Find(ggui.RoleButton, "agent a")

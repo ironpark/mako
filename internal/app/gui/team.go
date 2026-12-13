@@ -39,7 +39,7 @@ func waitsOnUser(s *protocol.SessionInfo) bool {
 }
 
 // dockTeam is session id's team in its dock; nothing for none.
-func dockTeam(m *model, id string) ggui.Widget {
+func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 	team := ggui.Derived(func() []string {
 		var ids []string
 		for _, s := range teamOf(m.sessions.list(), id) {
@@ -59,6 +59,7 @@ func dockTeam(m *model, id string) ggui.Widget {
 			widget.Text(T("Team")).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.Muted).NoWrap(),
 			muted(widget.Text(Tf("%d agents through mako", len(ids))).Size(11).Font(ggui.DefaultMonoFont()).NoWrap()),
 			widget.Spacer(),
+			sonarButton(m, id, state),
 			teamMenu(m, ggui.Untrack(func() []ggui.Widget { return teamItems(m, id) })),
 		).Gap(8).Align(widget.AlignCenter)
 		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), newCapsuleRow(caps, 220, 5)).Gap(6).Stretch()

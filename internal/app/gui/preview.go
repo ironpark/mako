@@ -606,6 +606,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 							{Id: 9, FromSessionId: "user", ToSessionId: "peer-codex", Text: "Read the port from the env first.", State: "pending"},
 						})
 					}), frames(5), shot("chat-thread"),
+					do(func() { m.chatState("preview").thread.peer.Set(""); m.chatState("preview").sonarOpen.Set(true) }), frames(8), shot("chat-sonar"),
+					do(func() { m.chatState("preview").sonar.selected.Set("agent:peer-codex") }), do(func() { m.chatState("preview").sonar.view.Set(sonarAll) }), frames(5), shot("chat-sonar-pick"),
 				}
 			}
 			if railOnly && !sidebarOnly && !settingsOnly && !chatOnly {

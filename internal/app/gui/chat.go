@@ -88,6 +88,11 @@ type chatState struct {
 	modelPicker *modelPickerState
 	skillPicker *modelPickerState
 	ompPanel    *ggui.StateValue[string]
+	// sonarOpen shows the session's Sonar; sonarCount is how many
+	// processes its team runs, by session, as last counted.
+	sonarOpen   *ggui.StateValue[bool]
+	sonarCount  *ggui.StateValue[map[string]int]
+	sonar       *sonarState
 	ompSteering *ggui.StateValue[bool]
 	media       ompRPCMediaState
 	// metaPrompts are the meta prompts a draft that begins with two slashes calls.
@@ -143,6 +148,9 @@ func newChatState() *chatState {
 		modelPicker:         newModelPickerState(),
 		skillPicker:         newModelPickerState(),
 		ompPanel:            ggui.State(""),
+		sonarOpen:           ggui.State(false),
+		sonarCount:          ggui.State[map[string]int](nil),
+		sonar:               newSonarState(),
 		ompSteering:         ggui.State(false),
 		metaPrompts:         newMetaPromptMenu(),
 		agent:               ggui.State(""),

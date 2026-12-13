@@ -37,13 +37,13 @@ func sessionDock(m *model, id string, state *chatState) ggui.Widget {
 	working := ggui.Derived(func() bool { return dockWorking(m, id) })
 	body := widget.Column(
 		dockLive(m, id, state, working),
-		dockTeam(m, id),
+		dockTeam(m, id, state),
 		chatInput(m, id, state, true),
 	).Gap(6).Stretch()
 	frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working, radius: dockRadius}
 	// The dock, and what it holds, round their corners on the squircle,
 	// as the design draws it; the rest of the window keeps its own.
-	return &lane{child: widget.Box(widget.Column(squircled(frame), dockFooter(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
+	return &lane{child: widget.Box(widget.Column(squircled(frame), dockFooter(m, id, state), sonarDialog(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
 }
 
 // dockWorking reports whether session id's agent is at a turn.
@@ -257,6 +257,10 @@ func dockFooter(m *model, id string, state *chatState) ggui.Widget {
 			parts = append(parts, arrow("arrow-up", tokens(in)), arrow("arrow-down", tokens(out)))
 		}
 		parts = append(parts, widget.Spacer())
+		// With no team, whose row has it, Sonar stands here.
+		if len(teamOf(m.sessions.list(), id)) == 0 {
+			parts = append(parts, sonarButton(m, id, state))
+		}
 		if len(u.GetLimits()) > 0 {
 			parts = append(parts, usageTip(m, u, ggui.View(m.sessions.Minute, func(now time.Time) ggui.Widget {
 				var limits []ggui.Widget
@@ -287,7 +291,10 @@ func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 			return widget.Box()
 		}
 		share := float64(u.GetContext()) / float64(u.GetWindow())
-		ring := ui.ProgressRing(ggui.Const(share)).Size(16).Color(shareColor(share, skin.AccentBright)).Track(skin.Surface3)
+		// A ring is a circle, the dock's squircle or not: ProgressRing draws
+		// its track as a box rounded by half its size, which the squircle
+		// would square off under an arc that stays round.
+		ring := ggui.Provide(ggui.CornerShapeKey, ggui.CornerRound, ui.ProgressRing(ggui.Const(share)).Size(16).Color(shareColor(share, skin.AccentBright)).Track(skin.Surface3))
 		text := Tf("%d%% · %s / %s", u.GetContext()*100/u.GetWindow(), tokens(u.GetContext()), tokens(u.GetWindow()))
 		return widget.Box(widget.Row(ring, muted(widget.Text(text).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())).Gap(8).Align(widget.AlignCenter)).Pad(0, 6)
 	})
