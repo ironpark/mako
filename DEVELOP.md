@@ -27,9 +27,13 @@ for every platform from any other. You need:
   schema
 
 With [Nix](https://nixos.org), `nix develop` gives a shell with all of these
-(including `ggui`), and `nix build` the four binaries in `result/bin`. When
-`go.sum` changes, `nix build` fails naming the new `vendorHash` to put in
-`flake.nix`.
+(including `ggui`), and `nix build` the four binaries in `result/bin`.
+
+With Go and Nix installed, run `git config --local core.hooksPath .githooks`
+once per clone to enable the pre-commit hook. Alongside Go formatting, it
+checks the staged root module's `vendorHash` when you change its Go sources,
+`go.mod`, `go.sum` or `flake.nix`. If the hash differs, copy the printed value
+into `flake.nix`, stage the change and retry the commit.
 
 The native code mako uses is called through
 [purego](https://github.com/ebitengine/purego): the terminal,

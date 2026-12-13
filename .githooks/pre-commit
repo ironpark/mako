@@ -1,6 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Match the root module fileset in flake.nix. Imports can change the
+# vendor tree even when go.mod and go.sum stay the same.
+if ! git diff --cached --quiet -- flake.nix go.mod go.sum \
+    'cmd/*.go' 'internal/*.go' 'pkg/*.go'; then
+  if ! command -v nix >/dev/null; then
+    echo "pre-commit: checking vendorHash requires Nix" >&2
+    exit 1
+  fi
+
+  # Snapshot the index so unstaged imports never affect the hash.
+  (
+    tmp=$(mktemp -d)
+    trap 'find "$tmp" -delete' EXIT
+    git ls-files -z -- flake.nix go.mod go.sum cmd internal pkg |
+      git checkout-index --prefix="$tmp/" -z --stdin
+    cd "$tmp"
+    GOWORK=off go mod vendor
+    actual=$(nix hash path vendor)
+    expected=$(sed -n 's/^[[:space:]]*vendorHash = "\([^"]*\)";.*/\1/p' flake.nix)
+    if [[ "$actual" != "$expected" ]]; then
+      echo "pre-commit: update vendorHash in flake.nix and stage the change" >&2
+      echo "  vendorHash = \"$actual\";" >&2
+      exit 1
+    fi
+  )
+fi
+
 if ! command -v gofmt >/dev/null 2>&1; then
   echo "pre-commit: gofmt not found on PATH; skipping Go formatting" >&2
   exit 0
