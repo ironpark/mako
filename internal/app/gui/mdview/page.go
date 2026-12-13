@@ -31,7 +31,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote, emoji.Emoji))
+var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote, emoji.Emoji, mathSyntax{}))
 
 // mdBodySize is the page's text size; headings scale from it.
 const mdBodySize = 14
@@ -109,6 +109,8 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 		return r.table(n)
 	case *east.FootnoteList:
 		return r.footnotes(n)
+	case *mathBlock:
+		return r.code(n, "")
 	}
 	if n.HasChildren() {
 		return widget.Column(r.blocks(n)...).Gap(10).Stretch()
@@ -582,6 +584,10 @@ func (r *mdRenderer) inlineNode(c ast.Node, style mdStyle, out *[]widget.TextSpa
 			italic.italic = true
 			r.inline(c, italic, out)
 		}
+	case *mathInline:
+		code := style
+		code.code = true
+		*out = append(*out, code.span(c.source))
 	case *eemoji.Emoji:
 		add(string(c.Value.Unicode), style)
 	case *east.FootnoteLink:
