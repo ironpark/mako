@@ -41,7 +41,9 @@ func sessionDock(m *model, id string, state *chatState) ggui.Widget {
 		chatInput(m, id, state, true),
 	).Gap(6).Stretch()
 	frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working, radius: dockRadius}
-	return &lane{child: widget.Box(widget.Column(frame, dockFooter(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
+	// The dock, and what it holds, round their corners on the squircle,
+	// as the design draws it; the rest of the window keeps its own.
+	return &lane{child: widget.Box(widget.Column(squircled(frame), dockFooter(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
 }
 
 // dockWorking reports whether session id's agent is at a turn.
@@ -395,6 +397,11 @@ func (s *svgSized) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if s.svg != nil {
 		dst.Paint(s.svg, r)
 	}
+}
+
+// squircled rounds the corners of what child draws on the squircle.
+func squircled(child ggui.Widget) ggui.Widget {
+	return ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, child)
 }
 
 // squirclePath is the outline of the box at x, y, w by h, its corners of

@@ -232,8 +232,8 @@ func workTile(m *model, id string, r workRow, size float64) ggui.Widget {
 	// Over the workspace's own colour, so the line through the log's
 	// tiles stops at each.
 	wash := widget.Box(widget.Center(mark)).Size(size, size).
-		Fill(hue.Alpha(0.15)).Border(1, hue.Alpha(0.28)).Radius(size * 0.5)
-	return widget.Box(wash).Fill(skin.Surface0).Radius(size * 0.5)
+		Fill(hue.Alpha(0.15)).Border(1, hue.Alpha(0.28)).Radius(size * 0.34)
+	return widget.Box(wash).Fill(skin.Surface0).Radius(size * 0.34)
 }
 
 // workHead is a row's line: its tile, the call's name, what the call
@@ -250,7 +250,7 @@ func workHead(open ggui.Binding[bool], tile ggui.Widget, name string, mid, note 
 	}
 	parts = append(parts, chevron(open, 12, skin.ExtraMuted))
 	return ui.ButtonWith(widget.Row(parts...).Gap(10).Align(widget.AlignCenter),
-		func() { open.Set(!ggui.Untrack(open.Get)) }).Ghost().Pad(4, 12, 4, 0).Radius(17).Name(label)
+		func() { open.Set(!ggui.Untrack(open.Get)) }).Ghost().Pad(4, 12, 4, 0).Radius(10).Name(label)
 }
 
 // workMid is a row's account of what its calls worked on: a line of mono
@@ -261,7 +261,7 @@ func workMid(s string, c color.Color) ggui.Widget {
 
 // workCard is what a row opens to: a card set in under the row's name.
 func workCard(w ggui.Widget) ggui.Widget {
-	return widget.Padding(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(20).Clip(), 2, 0, 10, workTileSize+10)
+	return widget.Padding(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Clip(), 2, 0, 10, workTileSize+10)
 }
 
 // workFold is a row and the card it opens to, built once opened.
@@ -348,8 +348,8 @@ func readRow(m *model, id string, r workRow) ggui.Widget {
 		}
 		face := widget.RichText(spans...).Style(ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}).NoWrap()
 		chip := ui.ButtonWith(face, tap).
-			Ghost().Pad(2, 9).Radius(12).Name(cmp.Or(p, T("Read")))
-		chips[i] = ui.ContextMenuFunc(widget.Box(chip).Border(1, skin.BorderAccent).Radius(12), func() []ggui.Widget { return host.literalPathMenu(p, 0) })
+			Ghost().Pad(2, 9).Radius(7).Name(cmp.Or(p, T("Read")))
+		chips[i] = ui.ContextMenuFunc(widget.Box(chip).Border(1, skin.BorderAccent).Radius(7), func() []ggui.Widget { return host.literalPathMenu(p, 0) })
 	}
 	name, _ := toolDisplay(r.msgs[0])
 	var head ggui.Widget = widget.Box(widget.Row(
@@ -372,7 +372,7 @@ func readRow(m *model, id string, r workRow) ggui.Widget {
 			bar := widget.Box(widget.Row(
 				widget.Expanded(workPath(p, 12).NoWrap()),
 				ui.ButtonWith(widget.Row(widget.Text(T("Open file")).Size(12), icon("external-link").Size(12)).Gap(6),
-					func() { host.openLiteralPath(p, readFirst(in)) }).Ghost().Pad(3, 8).Radius(10).Name(T("Open file")),
+					func() { host.openLiteralPath(p, readFirst(in)) }).Ghost().Pad(3, 8).Radius(6).Name(T("Open file")),
 			).Gap(8).Align(widget.AlignCenter)).Pad(5, 6, 5, 14).Fill(skin.Surface2)
 			var body ggui.Widget
 			switch {
@@ -513,15 +513,15 @@ func editCard(m *model, id string, r workRow, files []editFile) ggui.Widget {
 		for i, f := range files {
 			face := widget.Row(workPath(f.Path, 12).NoWrap(), cmp.Or[ggui.Widget](workCounts(f.Added, f.Removed), widget.Box())).Gap(8).Align(widget.AlignCenter)
 			tabs[i] = ggui.Reactive(func() ggui.Widget {
-				btn := ui.ButtonWith(face, func() { tab.Set(i); more.Set(false) }).Ghost().Pad(4, 11).Radius(12).Name(f.Path)
+				btn := ui.ButtonWith(face, func() { tab.Set(i); more.Set(false) }).Ghost().Pad(4, 11).Radius(7).Name(f.Path)
 				if tab.Get() == i && len(files) > 1 {
-					return widget.Box(btn).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(12)
+					return widget.Box(btn).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(7)
 				}
 				return btn
 			})
 		}
 		openFile := ui.ButtonWith(widget.Row(widget.Text(T("Open file")).Size(12), icon("external-link").Size(12)).Gap(6),
-			func() { host.openLiteralPath(files[ggui.Untrack(tab.Get)].Path, 0) }).Ghost().Pad(4, 9).Radius(10).Name(T("Open file"))
+			func() { host.openLiteralPath(files[ggui.Untrack(tab.Get)].Path, 0) }).Ghost().Pad(4, 9).Radius(6).Name(T("Open file"))
 		rows = append(rows, widget.Box(widget.Row(widget.Expanded(widget.Wrap(tabs...).Gap(2).Align(widget.AlignCenter)), openFile).Gap(8).Align(widget.AlignCenter)).
 			Pad(5).Fill(skin.Surface2.Alpha(0.5)))
 		rows = append(rows, ggui.Reactive(func() ggui.Widget {
@@ -535,7 +535,7 @@ func editCard(m *model, id string, r workRow, files []editFile) ggui.Widget {
 			if len(f.Lines) > editPreview {
 				label := pick(all, T("Show less"), Tf("Show %d more lines", len(f.Lines)-editPreview))
 				parts = append(parts, widget.Box(ui.ButtonWith(widget.Text(label).Size(12).Color(skin.Muted),
-					func() { more.Set(!ggui.Untrack(more.Get)) }).Ghost().Pad(4, 11).Radius(10).Name(label)).Pad(5))
+					func() { more.Set(!ggui.Untrack(more.Get)) }).Ghost().Pad(4, 11).Radius(6).Name(label)).Pad(5))
 			}
 			if f.Note != "" {
 				parts = append([]ggui.Widget{widget.Box(muted(widget.Text(f.Note).Size(11.5))).Pad(6, 12, 0, 12)}, parts...)
@@ -567,7 +567,7 @@ func searchRow(m *model, id string, state *chatState, msg *protocol.ChatMessage,
 	var mid ggui.Widget = workMid(detail, skin.Muted)
 	if pattern != "" {
 		chip := widget.Box(widget.Text(pattern).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()).
-			Pad(1, 8).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(10)
+			Pad(1, 8).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(6)
 		mid = widget.Row(widget.Flex(chip, 0), widget.Expanded(workMid(where, skin.Muted))).Gap(8).Align(widget.AlignCenter)
 	}
 	open := state.toolOpen(chatMessageKey(msg), msg.GetError())
@@ -698,7 +698,7 @@ func shellCard(m *model, msg *protocol.ChatMessage, in map[string]any, cmd, cwd 
 			chips[i] = widget.Box(widget.Row(
 				muted(widget.Text(strconv.Itoa(i+1)).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap()),
 				widget.Flex(widget.Text(s).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis(), 1),
-			).Gap(8).Align(widget.AlignCenter)).Pad(5, 10).Fill(skin.Surface2).Radius(14).MaxWidth(360)
+			).Gap(8).Align(widget.AlignCenter)).Pad(5, 10).Fill(skin.Surface2).Radius(8).MaxWidth(360)
 		}
 		rows = append(rows, widget.Box(widget.Wrap(chips...).Gap(6)).Pad(10, 12), hline())
 	}
@@ -857,9 +857,9 @@ func subagentRow(m *model, id string, r workRow) ggui.Widget {
 			face = append(face, sizedDot(6, skin.DotRunning))
 		}
 		face = append(face, widget.Text(title).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())
-		chip := widget.Box(widget.Row(face...).Gap(6).Align(widget.AlignCenter)).Pad(2, 8).Border(1, skin.BorderAccent).Radius(12)
+		chip := widget.Box(widget.Row(face...).Gap(6).Align(widget.AlignCenter)).Pad(2, 8).Border(1, skin.BorderAccent).Radius(7)
 		if a != nil && m.nodeHas(id, protocol.RevisionAgentChat) {
-			chips[i] = ui.Tooltip(ui.ButtonWith(chip, func() { m.openAgent(id, a.GetId()) }).Ghost().Pad(0).Radius(12).Name(title), T("Open its conversation"))
+			chips[i] = ui.Tooltip(ui.ButtonWith(chip, func() { m.openAgent(id, a.GetId()) }).Ghost().Pad(0).Radius(7).Name(title), T("Open its conversation"))
 		} else {
 			chips[i] = chip
 		}
@@ -898,9 +898,9 @@ func spawnRow(m *model, id string, r workRow) ggui.Widget {
 		if msg.GetError() {
 			face = append(face, icon("circle-x").Size(12).Color(skin.DotDown))
 		}
-		chip := widget.Box(widget.Row(face...).Gap(6).Align(widget.AlignCenter)).Pad(2, 9, 2, 5).Border(1, skin.BorderAccent).Radius(12)
+		chip := widget.Box(widget.Row(face...).Gap(6).Align(widget.AlignCenter)).Pad(2, 9, 2, 5).Border(1, skin.BorderAccent).Radius(7)
 		if sid := s.ID; sid != "" {
-			chips[i] = ui.ButtonWith(chip, func() { m.showTab(sid) }).Ghost().Pad(0).Radius(12).Name(strings.TrimSpace(who + " " + role))
+			chips[i] = ui.ButtonWith(chip, func() { m.showTab(sid) }).Ghost().Pad(0).Radius(7).Name(strings.TrimSpace(who + " " + role))
 		} else {
 			chips[i] = chip
 		}
