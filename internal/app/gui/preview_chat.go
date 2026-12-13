@@ -2,6 +2,8 @@ package gui
 
 import (
 	"encoding/json"
+	"image"
+	"image/color"
 	"strings"
 	"time"
 
@@ -58,6 +60,7 @@ func chatPreview(m *model) ggui.Widget {
 				Result: "internal/app/gui/commands.go:214:\treturn s.GetAgent() == \"omp\" && (s.GetHeadless() || isOMPRPCSession(s))"},
 			{Role: "tool", Id: "r1", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"cmd/mako-gui/main.go","limit":55}`, Result: "package main\n\nfunc main() {}\n"},
 			{Role: "tool", Id: "r2", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"release/toolchain.env"}`, Result: "GO_VERSION=1.27.4\n"},
+			{Role: "tool", Id: "r3", Tool: "Read", Kind: protocol.ToolRead, Text: `{"path":"docs/shots/picker.png"}`, Result: "[image]"},
 			{Role: "tool", Id: "b1", Tool: "Bash", Kind: protocol.ToolShell, Text: args("command", command, "description", "Compare the window's footprint snapshots"), Result: output, ExitCode: &exit},
 			{Role: "tool", Id: "t1", Tool: "Task", Kind: protocol.ToolTask, Text: args("description", "NativeBridge", "prompt", "Move OMP RPC events onto mako's"), Pending: true},
 			{Role: "tool", Id: "t2", Tool: "Task", Kind: protocol.ToolTask, Text: args("description", "NativeLaunch", "prompt", "Find the native binary"), Pending: true},
@@ -79,6 +82,16 @@ func chatPreview(m *model) ggui.Widget {
 			}
 		}
 	}
+	// The screenshot read, as its node would give it: a wash of colour.
+	shot := image.NewRGBA(image.Rect(0, 0, 480, 300))
+	for y := range 300 {
+		for x := range 480 {
+			shot.Set(x, y, color.RGBA{uint8(40 + x/4), uint8(60 + y/3), 160, 255})
+		}
+	}
+	m.cachedImage("\x00/workspace/mako/docs/shots/picker.png", func(done func(decodedImage, error)) {
+		done(decodedImage{Img: shot}, nil)
+	})
 	state.result.Set(chatResult{Loaded: true, Chat: chat})
 	return chatView(m, "preview", 1)
 }

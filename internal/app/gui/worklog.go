@@ -324,14 +324,22 @@ func workPath(p string, size float64) *widget.RichTextWidget {
 }
 
 // readRow is the files a run of reads read, a chip a file with the lines
-// it read; a chip opens what the read gave back, under the row.
+// it read; a chip opens what the read gave back, under the row. Images read
+// show as thumbnails under it from the first, and their chips open them.
 func readRow(m *model, id string, r workRow) ggui.Widget {
 	host := sessionPageHost(m, id, "")
+	info, _ := m.session(id)
 	shown := ggui.State(-1)
 	chips := make([]ggui.Widget, len(r.msgs))
+	var images []string
 	for i, msg := range r.msgs {
 		in := toolArgs(msg)
 		p := agent.Str(in, "path")
+		tap := func() { shown.Set(pick(ggui.Untrack(shown.Get) == i, -1, i)) }
+		if isImage(p) && !msg.GetError() {
+			images = append(images, resolvePath(info.GetProject(), p))
+			tap = func() { host.openLiteralPath(p, 0) }
+		}
 		spans := []widget.TextSpan{}
 		dir, base := path.Split(p)
 		spans = append(spans, widget.Span(dir).Color(skin.Muted), widget.Span(base).Color(pick[color.Color](msg.GetError(), skin.DotDown, skin.Fg)))
@@ -339,16 +347,19 @@ func readRow(m *model, id string, r workRow) ggui.Widget {
 			spans = append(spans, widget.Span("  "+rng).Color(skin.Muted))
 		}
 		face := widget.RichText(spans...).Style(ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}).NoWrap()
-		chip := ui.ButtonWith(face, func() { shown.Set(pick(ggui.Untrack(shown.Get) == i, -1, i)) }).
+		chip := ui.ButtonWith(face, tap).
 			Ghost().Pad(2, 9).Radius(7).Name(cmp.Or(p, T("Read")))
 		chips[i] = ui.ContextMenuFunc(widget.Box(chip).Border(1, skin.BorderAccent).Radius(7), func() []ggui.Widget { return host.literalPathMenu(p, 0) })
 	}
 	name, _ := toolDisplay(r.msgs[0])
-	head := widget.Box(widget.Row(
+	var head ggui.Widget = widget.Box(widget.Row(
 		workTile(m, id, r, workTileSize),
 		widget.Text(name).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		widget.Expanded(widget.Wrap(chips...).Gap(4).Align(widget.AlignCenter)),
 	).Gap(10).Align(widget.AlignCenter)).Pad(4, 12, 4, 0)
+	if len(images) > 0 {
+		head = widget.Column(head, widget.Box(chatImages(m, info.GetNodeId(), images, nil)).Pad(2, 0, 4, 36)).Stretch()
+	}
 	open := ggui.Map(shown, func(i int) bool { return i >= 0 })
 	return widget.Column(head, reveal(open, func() ggui.Widget {
 		return ggui.View(shown, func(i int) ggui.Widget {
