@@ -1211,7 +1211,7 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 				actions,
 			).Gap(2).Align(widget.AlignCenter)
 		}
-		var turn ggui.Widget = widget.Row(widget.Spacer(), &withCopy{content: bubble, button: actions}).Stretch()
+		var turn ggui.Widget = widget.Row(widget.Spacer(), messageActions(bubble, actions, widget.AlignEnd)).Stretch()
 		// The images it holds, and those it names by their paths, over it.
 		named := imageRefs(msg.GetText(), info.GetProject())
 		if len(msg.GetImages())+len(named) > 0 {
@@ -1225,7 +1225,7 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 	}
 	host := sessionPageHostFor(m, id, info, "conversation.md")
 	host.code = blocks
-	return &withCopy{content: mdview.Column(host, msg.GetText()), button: copyButton(m, msg.GetText())}
+	return messageActions(mdview.Column(host, msg.GetText()), copyButton(m, msg.GetText()), widget.AlignStart)
 }
 
 type promptSegment struct {
@@ -1430,30 +1430,20 @@ func (m *model) openRewoundSession(newInfo *protocol.SessionInfo, promptText str
 	m.selectSession(newID)
 }
 
-// withCopy is a message with its copy button over its bottom-right
-// corner, inside it and taking no room of its own, while the pointer is
-// over the message. Where the pointer is decides it, not hover: selectable
-// text over the message takes the hover for itself.
-// copyInset is how far the copy button sits in from the message's edges.
-const copyInset = 4
-
-type withCopy struct {
-	content, button ggui.Widget
-	buttonSize      ggui.Size
-}
-
-func (w *withCopy) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	size := w.content.Layout(cs, env)
-	w.buttonSize = w.button.Layout(ggui.Loose(ggui.Sz(size.W, ggui.Unbounded)), env)
-	return size
-}
-
-func (w *withCopy) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(w.content, r)
-	at := ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-w.buttonSize.W-copyInset, r.Origin.Y+r.Size.H-w.buttonSize.H-copyInset), w.buttonSize)
-	if dst.PointerIn(r) {
-		dst.Paint(w.button, at)
-	}
+// Reserve the action row even when hidden so hovering never moves the feed.
+// PointerIn covers the selectable text, the gap and the buttons themselves.
+func messageActions(content, actions ggui.Widget, align widget.CrossAlign) ggui.Widget {
+	var hovered bool
+	footer := ggui.FromFuncs(actions.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+		if hovered {
+			dst.Paint(actions, r)
+		}
+	})
+	turn := widget.Column(content, footer).Gap(4).Align(align)
+	return ggui.FromFuncs(turn.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+		hovered = dst.PointerIn(r)
+		dst.Paint(turn, r)
+	})
 }
 
 // copyButton copies a message as the agent wrote it, Markdown and all, and

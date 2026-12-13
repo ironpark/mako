@@ -212,7 +212,7 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 		})
 		card := widget.Box(widget.Column(header, body).Stretch()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(4).MaxWidth(680)
-		var w ggui.Widget = &withCopy{content: card, button: copyButton(m, mk.Text)}
+		w := messageActions(card, copyButton(m, mk.Text), pick(mk.Kind == markMetaPrompt, widget.AlignEnd, widget.AlignStart))
 		// From an agent the session spawned, its thread is a tap away.
 		if s, ok := sessionIn(sessions, mk.Session); ok && (mk.Kind == markMessage || mk.Kind == markNote) && s.GetParentSessionId() == id {
 			kid := mk.Session

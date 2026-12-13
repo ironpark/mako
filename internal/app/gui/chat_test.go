@@ -439,41 +439,54 @@ func TestViewSwitchTogglesWhereverClicked(t *testing.T) {
 	}
 }
 
-// A message's copy button shows in its bottom-right corner, inside it,
-// while the pointer is over the message, its selectable text too; it
-// takes no room.
-func TestCopyButtonShowsInTheMessageHovered(t *testing.T) {
-	msg := &protocol.ChatMessage{Role: "user", Text: "copy me please"}
-	content := widget.Box(widget.Text(msg.GetText()).Size(14).Selectable()).Pad(10, 14)
-	w := &withCopy{content: content, button: copyButton(nil, msg.GetText())}
-	p := ggui.NewProbe(widget.Column(w, widget.Box().Height(60)).Stretch(), ggui.Sz(400, 200))
-	defer p.Close()
-	p.Frame()
-	if _, ok := p.Find(T("Copy")); ok {
-		t.Fatal("the button shows with the pointer away")
-	}
-	// The text sits inside the box's padding, at its top-left.
-	p.Move(ggui.Pt(30, 18))
-	p.Frame()
-	btn, ok := p.Find(T("Copy"))
-	if !ok {
-		t.Fatal("the button is hidden with the pointer over the text")
-	}
-	// The column stretches the message across the probe; its height is
-	// the text's and padding's.
-	msgH := content.Layout(ggui.Loose(ggui.Sz(400, 200)), ggui.Env{}).H
-	if b := btn.Rect; b.Origin.Y < 0 || b.Origin.Y+b.Size.H > msgH || b.Origin.X+b.Size.W > 400 {
-		t.Fatalf("the button %v is outside the message, %v tall", b, msgH)
-	}
-	p.Move(btn.Center())
-	p.Frame()
-	if _, ok := p.Find(T("Copy")); !ok {
-		t.Fatal("the button went as the pointer reached it")
-	}
-	p.Move(ggui.Pt(390, 190))
-	p.Frame()
-	if _, ok := p.Find(T("Copy")); ok {
-		t.Fatal("the button stays with the pointer away")
+func TestMessageActionsBelowHoveredTurn(t *testing.T) {
+	for _, role := range []string{"user", "assistant"} {
+		t.Run(role, func(t *testing.T) {
+			msg := &protocol.ChatMessage{Role: role, Text: "copy me please"}
+			p := ggui.ProbeBuilder(func() ggui.Widget {
+				turn := chatTurn(nil, "s", nil, msg, nil, nil)
+				return widget.Scroll(widget.Column(turn, widget.Text("next turn")).Stretch())
+			}, ggui.Sz(400, 200))
+			defer p.Close()
+			p.Move(ggui.Pt(390, 190))
+			p.Frame()
+			if _, ok := p.Find(T("Copy")); ok {
+				t.Fatal("button visible before hover")
+			}
+			text, ok := p.Semantics().Find(ggui.RoleText, msg.Text)
+			if !ok {
+				t.Fatalf("missing message: %s", p.Semantics())
+			}
+			next, _ := p.Semantics().Find(ggui.RoleText, "next turn")
+			p.Move(text.Rect.Center())
+			p.Frame()
+			btn, ok := p.Find(T("Copy"))
+			if !ok {
+				t.Fatal("no actions over selectable text")
+			}
+			b := btn.Rect
+			if b.Origin.Y <= text.Rect.Origin.Y+text.Rect.Size.H || b.Origin.Y+b.Size.H > next.Rect.Origin.Y {
+				t.Fatalf("actions %v should be below text %v and above next turn %v", b, text.Rect, next.Rect)
+			}
+			if role == "user" && b.Origin.X+b.Size.W != 400 || role == "assistant" && b.Origin.X != 0 {
+				t.Fatalf("wrong action alignment: %v", b)
+			}
+			for _, pt := range []ggui.Point{ggui.Pt(b.Center().X, b.Origin.Y-2), b.Center()} {
+				p.Move(pt)
+				p.Frame()
+				if _, ok := p.Find(T("Copy")); !ok {
+					t.Fatalf("actions disappeared at %v", pt)
+				}
+				if after, _ := p.Semantics().Find(ggui.RoleText, "next turn"); after.Rect != next.Rect {
+					t.Fatal("hover moved the next turn")
+				}
+			}
+			p.Move(next.Rect.Center())
+			p.Frame()
+			if _, ok := p.Find(T("Copy")); ok {
+				t.Fatal("actions stayed visible outside the turn")
+			}
+		})
 	}
 }
 
