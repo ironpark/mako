@@ -13,7 +13,8 @@ import (
 
 // Mathematics in Markdown is TeX between dollar signs, as GitHub and the
 // agents write it: $x$ or \(x\) in a line of text, $$x$$ or \[x\] for a
-// formula on lines of its own, as a ```math block is.
+// formula on lines of its own, as a ```math block is. A MathHost typesets
+// it; what is not TeX, and a page with no such host, show as written.
 
 // mathInline is a formula in a line of text.
 type mathInline struct {

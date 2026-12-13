@@ -110,7 +110,7 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 	case *east.FootnoteList:
 		return r.footnotes(n)
 	case *mathBlock:
-		return r.code(n, "")
+		return r.math(strings.TrimSpace(r.segmentsText(n.Lines())), n.closed, func() ggui.Widget { return r.code(n, "") })
 	}
 	if n.HasChildren() {
 		return widget.Column(r.blocks(n)...).Gap(10).Stretch()
@@ -585,9 +585,7 @@ func (r *mdRenderer) inlineNode(c ast.Node, style mdStyle, out *[]widget.TextSpa
 			r.inline(c, italic, out)
 		}
 	case *mathInline:
-		code := style
-		code.code = true
-		*out = append(*out, code.span(c.source))
+		*out = append(*out, r.mathSpan(c, style))
 	case *eemoji.Emoji:
 		add(string(c.Value.Unicode), style)
 	case *east.FootnoteLink:
@@ -672,6 +670,11 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 	r.numCode++
 	src := r.segmentsText(n.Lines())
 	trimmed := strings.TrimSuffix(src, "\n")
+	if lang == "math" {
+		fenced, _ := n.(*ast.FencedCodeBlock)
+		closed := fenced != nil && r.fenceClosed(fenced)
+		return r.math(strings.TrimSpace(src), closed, func() ggui.Widget { return r.code(n, "") })
+	}
 	buildBlock := func() (ggui.Widget, bool) {
 		text := r.host.Code(index, src, lang)
 		_, selectable := text.(*widget.RichTextWidget)
