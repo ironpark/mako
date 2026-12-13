@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +192,38 @@ func TestMobiledPeersAndRelaysToFullDaemon(t *testing.T) {
 	if got := string(f.GetData()); got != "hello from desktop" {
 		t.Fatalf("relayed ReadFile = %q, want %q", got, "hello from desktop")
 	}
+
+	t.Run("project files through phone", func(t *testing.T) {
+		binaryPath := filepath.Join(workDir, "binary.bin")
+		if err := os.WriteFile(binaryPath, []byte{1, 0, 2}, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workDir, "notes.txt"), []byte("first line\n찾을 단어\nlast line\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := mobClient.ListDir(ctx, &protocol.ListDir{NodeId: deskCfg.NodeID, Path: workDir})
+		if err != nil || len(dir.GetEntries()) != 3 {
+			t.Fatalf("ListDir = %v, %v", dir, err)
+		}
+		binaryFile, err := mobClient.ReadFile(ctx, &protocol.ReadFile{NodeId: deskCfg.NodeID, Path: binaryPath})
+		if err != nil || !binaryFile.GetBinary() {
+			t.Fatalf("binary ReadFile = %v, %v", binaryFile, err)
+		}
+		piece, err := mobClient.ReadFile(ctx, &protocol.ReadFile{
+			NodeId: deskCfg.NodeID, Path: binaryPath, Raw: true, Offset: 1, Max: 1,
+		})
+		if err != nil || !piece.GetTruncated() || piece.GetSize() != 3 || !slices.Equal(piece.GetData(), []byte{0}) {
+			t.Fatalf("binary preview chunk = %v, %v", piece, err)
+		}
+		names, err := mobClient.Search(ctx, &protocol.Search{NodeId: deskCfg.NodeID, Root: workDir, Files: true})
+		if err != nil || !slices.Contains(names.GetFiles(), "notes.txt") {
+			t.Fatalf("file search = %v, %v", names, err)
+		}
+		result, err := mobClient.Search(ctx, &protocol.Search{NodeId: deskCfg.NodeID, Root: workDir, Query: "찾을 단어"})
+		if err != nil || len(result.GetMatches()) != 1 || result.Matches[0].Path != "notes.txt" || result.Matches[0].Line != 2 {
+			t.Fatalf("content search = %v, %v", result, err)
+		}
+	})
 
 	// 4. Local mobile ReadFile returns CodeUnsupported.
 	if _, err := mobClient.ReadFile(ctx, &protocol.ReadFile{NodeId: mobCfg.NodeID, Path: helloPath}); err == nil {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.*
@@ -34,21 +35,32 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ironpark.mako.BuildConfig
 import dev.ironpark.mako.NotificationPreferences
 import dev.ironpark.mako.R
+import dev.ironpark.mako.mako
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsScreen(onBack: () -> Unit, onNotifications: () -> Unit, onUpdates: () -> Unit) {
+internal fun SettingsScreen(onBack: () -> Unit, onComputers: () -> Unit, onNotifications: () -> Unit, onUpdates: () -> Unit) {
+    val options by LocalContext.current.mako.notificationPreferences.options.collectAsState()
+    val allowed by rememberNotificationAccess()
+    val summary = when {
+        !options.enabled || !(options.approvals || options.waiting || options.done) -> R.string.notifications_off
+        !allowed -> R.string.notifications_blocked
+        else -> R.string.notification_settings_summary
+    }
     Scaffold(topBar = {
         TopAppBar(title = { Text(stringResource(R.string.settings)) }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
         })
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
             Section("") {
                 Column {
-                    SettingRow(stringResource(R.string.notification_settings), stringResource(R.string.notification_settings_summary),
+                    SettingRow(stringResource(R.string.computers), stringResource(R.string.computers_summary),
+                        Icons.Outlined.Devices, onClick = onComputers)
+                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
+                    SettingRow(stringResource(R.string.notification_settings), stringResource(summary),
                         Icons.Outlined.Notifications, onClick = onNotifications)
-                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
                     SettingRow(stringResource(R.string.app_updates), stringResource(R.string.current_version, BuildConfig.VERSION_NAME),
                         Icons.Outlined.SystemUpdate, onClick = onUpdates)
                 }
@@ -74,21 +86,29 @@ private fun SettingRow(title: String, detail: String, icon: androidx.compose.ui.
     )
 }
 
+@Composable
+private fun rememberNotificationAccess(): State<Boolean> {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current
+    fun systemEnabled(): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+        context.getSystemService(NotificationManager::class.java).getNotificationChannel("agents")?.importance != NotificationManager.IMPORTANCE_NONE
+    val allowed = remember { mutableStateOf(systemEnabled()) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) allowed.value = systemEnabled() }
+        lifecycle.lifecycle.addObserver(observer)
+        onDispose { lifecycle.lifecycle.removeObserver(observer) }
+    }
+    return allowed
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NotificationSettingsScreen(preferences: NotificationPreferences, onBack: () -> Unit) {
     val options by preferences.options.collectAsState()
     val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current
-    fun systemEnabled(): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
-        context.getSystemService(NotificationManager::class.java).getNotificationChannel("agents")?.importance != NotificationManager.IMPORTANCE_NONE
-    var allowed by remember { mutableStateOf(systemEnabled()) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = systemEnabled() }
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) allowed = systemEnabled() }
-        lifecycle.lifecycle.addObserver(observer)
-        onDispose { lifecycle.lifecycle.removeObserver(observer) }
-    }
+    val allowed by rememberNotificationAccess()
+    var denied by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { denied = !it }
     fun openSystem() {
         context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
     }
@@ -99,34 +119,40 @@ internal fun NotificationSettingsScreen(preferences: NotificationPreferences, on
         })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-            if (!allowed) Card(Modifier.fillMaxWidth().padding(12.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.notifications_blocked), style = MaterialTheme.typography.titleSmall)
-                    Text(stringResource(R.string.notifications_blocked_body), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = {
-                        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            if (!allowed && options.enabled) Section("") {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text(stringResource(R.string.notifications_blocked), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.notifications_blocked_body), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val request = !denied && Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    Button(modifier = Modifier.fillMaxWidth(), onClick = {
+                        if (request)
                             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         else openSystem()
-                    }) { Text(stringResource(R.string.enable_notifications)) }
+                    }) { Text(stringResource(if (request) R.string.enable_notifications else R.string.android_notification_settings)) }
                 }
             }
-            NotificationOption(stringResource(R.string.notifications_enabled), stringResource(R.string.notifications_enabled_body), options.enabled) {
-                preferences.update(options.copy(enabled = it))
+            Section("") {
+                NotificationOption(stringResource(R.string.notifications_enabled), stringResource(R.string.notifications_enabled_body), options.enabled) {
+                    preferences.update(options.copy(enabled = it))
+                }
             }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-            NotificationOption(stringResource(R.string.notify_approvals), stringResource(R.string.notify_approvals_body), options.approvals, options.enabled) {
-                preferences.update(options.copy(approvals = it))
+            Section(stringResource(R.string.notification_types)) {
+                NotificationOption(stringResource(R.string.notify_approvals), stringResource(R.string.notify_approvals_body), options.approvals, options.enabled) {
+                    preferences.update(options.copy(approvals = it))
+                }
+                NotificationOption(stringResource(R.string.notify_waiting), stringResource(R.string.notify_waiting_body), options.waiting, options.enabled) {
+                    preferences.update(options.copy(waiting = it))
+                }
+                NotificationOption(stringResource(R.string.notify_done), stringResource(R.string.notify_done_body), options.done, options.enabled) {
+                    preferences.update(options.copy(done = it))
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MakoColors.subtleDivider)
+                NotificationOption(stringResource(R.string.notify_foreground), stringResource(R.string.notify_foreground_body), options.foreground, options.enabled) {
+                    preferences.update(options.copy(foreground = it))
+                }
             }
-            NotificationOption(stringResource(R.string.notify_waiting), stringResource(R.string.notify_waiting_body), options.waiting, options.enabled) {
-                preferences.update(options.copy(waiting = it))
-            }
-            NotificationOption(stringResource(R.string.notify_done), stringResource(R.string.notify_done_body), options.done, options.enabled) {
-                preferences.update(options.copy(done = it))
-            }
-            NotificationOption(stringResource(R.string.notify_foreground), stringResource(R.string.notify_foreground_body), options.foreground, options.enabled) {
-                preferences.update(options.copy(foreground = it))
-            }
-            TextButton(onClick = { openSystem() }, modifier = Modifier.padding(horizontal = 8.dp)) {
+            if (allowed || !options.enabled) TextButton(onClick = { openSystem() }, modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text(stringResource(R.string.android_notification_settings))
             }
             Text(stringResource(R.string.connection_notification_note), Modifier.padding(16.dp),
@@ -141,7 +167,7 @@ private fun NotificationOption(title: String, description: String, checked: Bool
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.5f))
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(description, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.6f))
         }
         Switch(checked, onCheckedChange = null, enabled = enabled)
     }

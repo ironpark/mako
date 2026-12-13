@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,29 +60,34 @@ internal fun UpdatesScreen(updates: AppUpdates, onBack: () -> Unit) {
     Scaffold(topBar = {
         TopAppBar(title = { Text(stringResource(R.string.app_updates)) }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+        }, actions = {
+            IconButton(enabled = !downloading && release !is RemoteLoad.Loading, onClick = { apkPath = ""; error = ""; refresh++ }) {
+                Icon(Icons.Outlined.Refresh, stringResource(R.string.check_updates))
+            }
         })
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            Text(stringResource(R.string.current_version, BuildConfig.VERSION_NAME), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+        Box(Modifier.fillMaxSize().padding(padding)) {
             RemoteContent(release, retry = { refresh++ }) { latest ->
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (latest == null) Text(stringResource(R.string.no_android_release))
-                    else {
-                        val newer = latest.newerThan(BuildConfig.VERSION_NAME)
-                        Text(stringResource(if (newer) R.string.update_available else R.string.app_up_to_date, latest.version), style = MaterialTheme.typography.titleSmall)
-                        if (newer) {
-                            Text(Formatter.formatShortFileSize(context, latest.size), style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                    UpdateSummary {
+                        val newer = latest?.newerThan(BuildConfig.VERSION_NAME) == true
+                        val title = if (latest == null) stringResource(R.string.no_android_release)
+                            else stringResource(if (newer) R.string.update_available else R.string.app_up_to_date, latest.version)
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.current_version, BuildConfig.VERSION_NAME),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (latest != null && newer) {
                             if (downloading) {
                                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                                 Text(stringResource(R.string.update_downloading, (progress * 100).toInt()), style = MaterialTheme.typography.bodySmall)
                             }
                             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                            if (apkPath.isNotEmpty() && apkVersion == latest.version && File(apkPath).isFile) Button(onClick = {
+                            if (apkPath.isNotEmpty() && apkVersion == latest.version && File(apkPath).isFile) Button(modifier = Modifier.fillMaxWidth(), onClick = {
                                 error = ""
                                 if (context.packageManager.canRequestPackageInstalls()) install()
                                 else allowInstall.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
                             }) { Text(stringResource(R.string.install_update)) }
-                            else Button(enabled = !downloading, onClick = {
+                            else Button(modifier = Modifier.fillMaxWidth(), enabled = !downloading, onClick = {
                                 downloading = true
                                 error = ""
                                 progress = 0f
@@ -91,15 +97,38 @@ internal fun UpdatesScreen(updates: AppUpdates, onBack: () -> Unit) {
                                     catch (e: Exception) { error = e.message ?: downloadFailed }
                                     finally { downloading = false }
                                 }
-                            }) { Text(stringResource(R.string.download_update)) }
+                            }) {
+                                Text(stringResource(R.string.download_update))
+                                Spacer(Modifier.width(10.dp))
+                                Text(Formatter.formatShortFileSize(context, latest.size), style = MaterialTheme.typography.labelMedium)
+                            }
                         }
-                        TextButton(onClick = { uri.openUri(latest.page) }) { Text(stringResource(R.string.github_release)) }
-                        if (latest.notes.isNotBlank()) MarkdownMessage(latest.notes.take(12_000))
                     }
-                    TextButton(enabled = !downloading, onClick = { apkPath = ""; error = ""; refresh++ }) { Text(stringResource(R.string.check_updates)) }
-                    Spacer(Modifier.height(16.dp))
+                    if (latest != null) {
+                        if (latest.notes.isNotBlank()) {
+                            Section(stringResource(R.string.release_notes)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                    MarkdownMessage(latest.notes.take(12_000))
+                                }
+                            }
+                        }
+                        TextButton(onClick = { uri.openUri(latest.page) }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Text(stringResource(R.string.github_release))
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateSummary(content: @Composable ColumnScope.() -> Unit) {
+    Section("") {
+        Column(
+            Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
+        )
     }
 }

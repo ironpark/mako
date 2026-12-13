@@ -59,6 +59,17 @@ class ProjectsTest {
     private fun index(view: WorkspaceView = workspace.view(), list: List<SessionInfo> = sessions) =
         projectIndex(view, list) { names.getOrDefault(it, it) }
 
+    @Test fun homeSearchRespectsSpaceAndKeepsTheWholeProjectWhenATabMatches() {
+        val projects = index()
+        val work = projects.filter { it.inSpace(1) }
+        assertTrue(searchHome(work, "blog").isEmpty())
+        val hit = searchHome(work, "  /WEB/src   Shop ").single()
+        assertEquals("w2", hit.session?.id)
+        assertEquals(3, hit.project.sessions.size)
+        assertEquals("recipes", searchHome(projects, "RECIPES").single().project.label)
+        assertTrue(searchHome(work, "api /web").isEmpty())
+    }
+
     @Test fun aWorkspacesSectionsAreTheProjects() {
         val items = index()
         // By name, letters' case aside; a project without sessions too.

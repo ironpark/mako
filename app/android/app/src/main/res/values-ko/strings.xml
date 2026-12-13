@@ -51,7 +51,7 @@
     <string name="device_name_note">컴퓨터에 표시되는 이름</string>
     <string name="device_key">키</string>
     <string name="key_copied">authorized_keys용 키 줄을 복사했습니다.</string>
-    <string name="no_computers">아직 찾은 컴퓨터가 없습니다. 같은 Wi-Fi의 컴퓨터는 자동으로 나타나고, 다른 컴퓨터는 아래에 주소를 추가하세요.</string>
+    <string name="no_computers">같은 Wi-Fi에서 컴퓨터를 찾지 못했습니다. 컴퓨터에서 mako를 실행하거나 주소를 직접 추가하세요.</string>
     <string name="lets_in">연결됨</string>
     <string name="ask_to_join">참여 요청</string>
     <string name="asked">%1$s의 mako에서 허용하세요</string>
@@ -178,7 +178,7 @@
     <string name="notifications_enabled">에이전트 알림</string>
     <string name="notifications_enabled_body">세션에서 발생한 알림을 받습니다.</string>
     <string name="notify_approvals">승인 요청</string>
-    <string name="notify_approvals_body">에이전트가 작업을 계속하려면 승인이 필요할 때 알립니다.</string>
+    <string name="notify_approvals_body">작업을 계속하려면 승인이 필요할 때 알립니다.</string>
     <string name="notify_waiting">응답 대기</string>
     <string name="notify_waiting_body">에이전트가 입력이나 답변을 기다릴 때 알립니다.</string>
     <string name="notify_done">작업 완료</string>
@@ -186,7 +186,7 @@
     <string name="notify_foreground">앱 사용 중에도 알림</string>
     <string name="notify_foreground_body">mako 화면을 보고 있을 때도 알림을 표시합니다.</string>
     <string name="notifications_blocked">Android 알림이 꺼져 있습니다</string>
-    <string name="notifications_blocked_body">아래에서 선택한 알림을 받으려면 Android에서 알림을 허용하세요.</string>
+    <string name="notifications_blocked_body">세션 알림을 받으려면 Android에서 허용하세요.</string>
     <string name="enable_notifications">알림 허용</string>
     <string name="android_notification_settings">Android 알림 설정</string>
     <string name="connection_notification_note">백그라운드 연결 유지 알림은 Android 시스템에서 관리됩니다.</string>
@@ -369,4 +369,23 @@
     <string name="auth_error_title">공급자 인증에 실패했습니다</string>
     <string name="copy_command">명령어 복사</string>
     <string name="command_copied">명령어를 복사했습니다</string>
+    <string name="search_home">프로젝트 및 세션 검색</string>
+    <string name="clear_search">검색어 지우기</string>
+    <string name="search_home_empty">일치하는 프로젝트나 세션이 없습니다</string>
+    <string name="connect_computer">컴퓨터에서</string>
+    <string name="connect_phone">휴대폰에서</string>
+    <string name="connect_scan">컴퓨터 화면의 QR 코드를 스캔하세요.</string>
+    <string name="computers_summary">컴퓨터 연결 및 기기 관리</string>
+    <string name="notifications_off">에이전트 알림이 꺼져 있습니다</string>
+    <string name="notification_types">알림 종류</string>
+    <string name="release_notes">변경 사항</string>
+    <string name="preview_document">문서 미리보기</string>
+    <string name="pdf_page">%1$d / %2$d 페이지</string>
+    <string name="pdf_prev">이전 페이지</string>
+    <string name="pdf_next">다음 페이지</string>
+    <string name="pdf_too_large">64MB 이하의 PDF를 미리 볼 수 있습니다.</string>
+    <string name="document_incomplete">파일이 변경되었거나 전송이 끝나지 않았습니다. 다시 시도하세요.</string>
+    <string name="pdf_invalid">PDF를 열 수 없습니다. 파일이 손상되었거나 암호가 필요할 수 있습니다.</string>
+    <string name="pdf_page_failed">이 페이지를 표시할 수 없습니다.</string>
+    <string name="pdf_loading">PDF 불러오는 중 · %1$d%%</string>
 </resources>

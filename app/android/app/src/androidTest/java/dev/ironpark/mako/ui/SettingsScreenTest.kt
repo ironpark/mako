@@ -24,6 +24,17 @@ class SettingsScreenTest {
     private fun label(id: Int) = context.getString(id)
     private fun awaitText(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
+    @Test fun settingsOpensComputerManagement() {
+        var opened = false
+        compose.setContent {
+            MakoTheme {
+                SettingsScreen(onBack = {}, onComputers = { opened = true }, onNotifications = {}, onUpdates = {})
+            }
+        }
+        compose.onNodeWithText(label(R.string.computers)).performClick()
+        compose.runOnIdle { assertTrue(opened) }
+    }
+
     @Test fun notificationChoicesPersistAndMasterSwitchDisablesIndividualControls() {
         val name = "notification-test-${System.nanoTime()}"
         val storage = context.getSharedPreferences(name, Context.MODE_PRIVATE)
@@ -64,6 +75,9 @@ class SettingsScreenTest {
             compose.onNodeWithText(label(R.string.install_update)).assertDoesNotExist()
             compose.onNodeWithText(label(R.string.download_update)).performClick()
             awaitText("checksum mismatch")
+            compose.onNodeWithContentDescription(label(R.string.check_updates)).performClick()
+            awaitText(label(R.string.download_update))
+            compose.onNodeWithText("checksum mismatch").assertDoesNotExist()
             compose.onNodeWithText(label(R.string.install_update)).assertDoesNotExist()
             compose.onNodeWithText(label(R.string.download_update)).performClick()
             awaitText(label(R.string.install_update))

@@ -28,7 +28,8 @@ internal class FakeProjectFiles : ProjectFiles {
         )
         return Dir.newBuilder().setPath(if (path == "~") "/work/app" else path).addAllEntries(entries).build()
     }
-    override suspend fun read(path: String, image: Boolean): File {
+    override suspend fun readPiece(path: String, offset: Long): File = error("Unexpected raw read of $path")
+    override suspend fun read(path: String, image: Boolean, maxBytes: Long): File {
         opened += path
         val text = if (path.endsWith(".md")) "# Project\n\nReadable documentation" else (1..50).joinToString("\n") { if (it == 25) "target match" else "source line $it" }
         return File.newBuilder().setPath(path).setSize(500).setBinary(path.endsWith(".bin"))
@@ -92,6 +93,20 @@ class FilesScreenTest {
         awaitText("target match")
         compose.onNodeWithText("target match").assertIsDisplayed()
         compose.runOnIdle { assertEquals("/work/app/src/main.go", files.opened.last()) }
+    }
+
+    @Test fun closingSearchRestoresChangesAndClearsTheQuery() {
+        show(FakeProjectFiles())
+        awaitText("README.md")
+        compose.onNodeWithText(label(R.string.git_changes)).performClick()
+        awaitText("app/src/main.go")
+        compose.onNodeWithContentDescription(label(R.string.search_files)).performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("missing")
+        compose.onNodeWithContentDescription(label(R.string.close_search)).performClick()
+        awaitText("app/src/main.go")
+        compose.onNodeWithContentDescription(label(R.string.search_files)).performClick()
+        awaitText("README.md")
+        compose.onNodeWithText("missing").assertDoesNotExist()
     }
 
     @Test fun changesUseTheRepositoryRootAndRenameSourceForDiffs() {

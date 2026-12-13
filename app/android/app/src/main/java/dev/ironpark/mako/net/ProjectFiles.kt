@@ -21,7 +21,8 @@ internal interface ProjectFiles {
     /** The node the files are on, "" where that is not known. */
     val node: String get() = ""
     suspend fun list(path: String): Dir
-    suspend fun read(path: String, image: Boolean = false): File
+    suspend fun read(path: String, image: Boolean = false, maxBytes: Long = 256 * 1024L): File
+    suspend fun readPiece(path: String, offset: Long): File
     suspend fun search(root: String, query: String, names: Boolean): SearchResult
     suspend fun changes(root: String): GitChanges
     suspend fun diff(root: String, path: String, from: String): Diff
@@ -81,8 +82,15 @@ internal class NodeProjectFiles(
         listDir = ListDir.newBuilder().setNodeId(node).setPath(path).build()
     }).dir
 
-    override suspend fun read(path: String, image: Boolean): File = daemon.call(envelope {
-        readFile = ReadFile.newBuilder().setNodeId(node).setPath(path).setMax(256 * 1024L).setImage(image).build()
+    override suspend fun read(path: String, image: Boolean, maxBytes: Long): File = daemon.call(envelope {
+        readFile = ReadFile.newBuilder().setNodeId(node).setPath(path).setMax(maxBytes).setImage(image).build()
+    }).file
+
+    override suspend fun readPiece(path: String, offset: Long) = readPiece(node, path, offset)
+
+    private suspend fun readPiece(source: String, path: String, offset: Long): File = daemon.call(envelope {
+        readFile = ReadFile.newBuilder().setNodeId(source).setPath(path).setOffset(offset).setRaw(true)
+            .setMax(Daemon.STAGE_CHUNK.toLong()).build()
     }).file
 
     override suspend fun stat(path: String): File = daemon.call(envelope {
@@ -132,10 +140,7 @@ internal class NodeProjectFiles(
         op(FileOps.CREATE, to)
         var offset = 0L
         while (true) {
-            val piece = daemon.call(envelope {
-                readFile = ReadFile.newBuilder().setNodeId(fromNode).setPath(from).setOffset(offset).setRaw(true)
-                    .setMax(Daemon.STAGE_CHUNK.toLong()).build()
-            }).file
+            val piece = readPiece(fromNode, from, offset)
             if (piece.data.isEmpty) return
             daemon.call(envelope {
                 writeFile = WriteFile.newBuilder().setNodeId(node).setPath(to).setData(piece.data).setOffset(offset).build()

@@ -98,6 +98,12 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
         deleted = change?.status == "deleted"
         selected = fullPath
     }
+    fun closeSearch() {
+        searching = false
+        query = ""
+        focus.clearFocus()
+        keyboard?.hide()
+    }
     fun back() {
         when {
             trail.isNotEmpty() -> {
@@ -106,7 +112,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                 open(from, line, repoRoot = selectedRoot)
             }
             selected.isNotEmpty() -> selected = ""
-            searching -> { searching = false; query = ""; focus.clearFocus(); keyboard?.hide() }
+            searching -> closeSearch()
             section == 0 && resolvedRoot.isNotEmpty() && relativeRemote(resolvedRoot, currentPath).isNotEmpty() -> path = remoteParent(currentPath)
             else -> onBack()
         }
@@ -122,6 +128,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                         trail = emptyList()
                         selected = ""
                         section = 0
+                        closeSearch()
                         path = link.path
                     } else {
                         trail = trail + "$selected\n$selectedLine"
@@ -158,7 +165,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
             },
             navigationIcon = { IconButton(onClick = { back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
             actions = {
-                IconButton(enabled = resolvedRoot.isNotEmpty(), onClick = { searching = !searching; if (searching) section = 0 }) {
+                IconButton(enabled = resolvedRoot.isNotEmpty(), onClick = { if (searching) closeSearch() else searching = true }) {
                     Icon(if (searching) Icons.Filled.Close else Icons.Outlined.Search,
                         stringResource(if (searching) R.string.close_search else R.string.search_files))
                 }
@@ -190,6 +197,11 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                 val requester = remember { FocusRequester() }
                 OutlinedTextField(query, onValueChange = { query = it }, singleLine = true,
                     label = { Text(stringResource(if (contents) R.string.search_contents else R.string.search_names)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, stringResource(R.string.clear_search))
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).focusRequester(requester))
                 LaunchedEffect(Unit) { requester.requestFocus() }
                 Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -216,7 +228,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                                     Box {
                                         FileRow(entry.name, dotted(size, if (entry.link) stringResource(R.string.symbolic_link) else "",
                                             if (entry.ignored) stringResource(R.string.git_ignored) else ""),
-                                            if (entry.dir) Icons.Outlined.Folder else if (imageFile(entry.name)) Icons.Outlined.Image else Icons.Outlined.Description,
+                                            if (entry.dir) Icons.Outlined.Folder else fileIcon(entry.name),
                                             onLongClick = { actions = true },
                                             onClick = { if (entry.dir) path = full else open(full) })
                                         DropdownMenu(actions, onDismissRequest = { actions = false }) {
@@ -321,7 +333,7 @@ private fun FileSearch(files: ProjectFiles, root: String, query: String, content
         else LazyColumn(Modifier.fillMaxSize()) {
             if (found.truncated || names.size > 200) item { FileNotice(stringResource(R.string.search_results_limited)) }
             items(names.take(200), key = { "file:$it" }) { name ->
-                FileRow(baseName(name), name, Icons.Outlined.Description, onClick = { onOpen(name, 0) })
+                FileRow(baseName(name), name, fileIcon(name), onClick = { onOpen(name, 0) })
             }
             items(found.matchesList) { match ->
                 FileRow("${match.path}:${match.line}", match.text.trim(), Icons.Outlined.Search, onClick = { onOpen(match.path, match.line) })
@@ -362,3 +374,10 @@ private fun gitStatusText(status: String): String = stringResource(when (status)
     "conflicted" -> R.string.git_conflicted
     else -> R.string.git_modified
 })
+
+private fun fileIcon(name: String): ImageVector = when {
+    name.endsWith(".pdf", ignoreCase = true) -> Icons.Outlined.PictureAsPdf
+    imageFile(name) || webDocumentMime(name) == "image/svg+xml" -> Icons.Outlined.Image
+    webDocumentMime(name) != null -> Icons.Outlined.Language
+    else -> Icons.Outlined.Description
+}

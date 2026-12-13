@@ -53,7 +53,7 @@
     <string name="device_name_note">The name your computers show for it</string>
     <string name="device_key">Key</string>
     <string name="key_copied">The key\'s line for authorized_keys is copied.</string>
-    <string name="no_computers">No computers found yet. Those on this Wi-Fi appear by themselves; add the address of others below.</string>
+    <string name="no_computers">No computers found on this Wi-Fi. Check that mako is running or enter an address.</string>
     <string name="lets_in">Connected</string>
     <string name="ask_to_join">Ask to join</string>
     <string name="asked">Allow it in mako on %1$s</string>
@@ -377,4 +377,23 @@
     <string name="auth_error_title">Provider authentication failed</string>
     <string name="copy_command">Copy command</string>
     <string name="command_copied">Command copied</string>
+    <string name="search_home">Search projects and sessions</string>
+    <string name="clear_search">Clear search</string>
+    <string name="search_home_empty">No matching projects or sessions</string>
+    <string name="connect_computer">On your computer</string>
+    <string name="connect_phone">On this phone</string>
+    <string name="connect_scan">Tap Scan QR code and point the camera at the code on your computer.</string>
+    <string name="computers_summary">Pair a computer or manage connections</string>
+    <string name="notifications_off">Agent notifications are off</string>
+    <string name="notification_types">Notification types</string>
+    <string name="release_notes">Release notes</string>
+    <string name="preview_document">Preview document</string>
+    <string name="pdf_page">Page %1$d of %2$d</string>
+    <string name="pdf_prev">Previous page</string>
+    <string name="pdf_next">Next page</string>
+    <string name="pdf_too_large">PDF preview supports files up to 64 MB.</string>
+    <string name="document_incomplete">The file changed or was not fully transferred. Try again.</string>
+    <string name="pdf_invalid">Cannot open this PDF. It may be damaged or password protected.</string>
+    <string name="pdf_page_failed">Could not display this page.</string>
+    <string name="pdf_loading">Loading PDF · %1$d%%</string>
 </resources>

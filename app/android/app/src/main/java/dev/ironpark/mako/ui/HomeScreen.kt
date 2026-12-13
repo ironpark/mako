@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.LocalActivity
@@ -24,10 +25,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,10 +45,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CloudOff
@@ -57,9 +62,13 @@ import androidx.compose.material.icons.outlined.LaptopMac
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -101,6 +110,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -213,6 +223,18 @@ internal fun HomeScreen(
     val tools = homeTools(mesh, nodes, panelsNode, homePanels, onPanels, onUsage, onRoutines)
     var toolsOpen by remember { mutableStateOf(false) }
 
+    var searching by rememberSaveable { mutableStateOf(false) }
+    if (searching) {
+        val projects = remember(view, sessions, nodes, spaceAt) {
+            projectIndex(view, sessions, mesh::nodeName).filter { it.inSpace(spaceAt) }
+        }
+        HomeSearch(mesh, nodes, projects, onClose = { searching = false }) { project, tab ->
+            searching = false
+            onProject(project, tab)
+        }
+        return
+    }
+
     // How far a swipe from the right edge has pulled the last session in.
     var pull by remember { mutableFloatStateOf(0f) }
     val haptic = LocalHapticFeedback.current
@@ -255,6 +277,9 @@ internal fun HomeScreen(
                     }
                 },
                 actions = {
+                    if (sessions.isNotEmpty() || view.projects.isNotEmpty()) {
+                        CircleIconButton(Icons.Outlined.Search, stringResource(R.string.search_home), { searching = true })
+                    }
                     if (tools.isNotEmpty()) CircleIconButton(Icons.Outlined.GridView, stringResource(R.string.tools), { toolsOpen = true })
                     CircleIconButton(
                         Icons.Outlined.Devices, stringResource(R.string.computers), onMesh,
@@ -316,8 +341,11 @@ internal fun HomeScreen(
                         onRefresh = {
                             refreshing = true
                             scope.launch {
-                                mesh.refreshAll()
-                                refreshing = false
+                                try {
+                                    mesh.refreshAll()
+                                } finally {
+                                    refreshing = false
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
@@ -436,47 +464,35 @@ private fun ConnectFirst(onScan: () -> Unit, onFind: () -> Unit) {
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Spacer(Modifier.height(1.dp))
-            Column {
-                Box(
-                    Modifier.size(64.dp).shadow(8.dp, RoundedCornerShape(22.dp)).background(MakoColors.hero, RoundedCornerShape(22.dp)),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Outlined.LaptopMac, null, Modifier.size(28.dp), tint = MakoColors.onHero) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        Modifier.size(76.dp).background(MakoColors.hero, MakoShapes.Hero),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Outlined.LaptopMac, null, Modifier.size(40.dp), tint = MakoColors.onHero) }
+                    repeat(3) { Dot(MaterialTheme.colorScheme.outline, size = 4.dp) }
+                    Surface(shape = MakoShapes.Card, color = MaterialTheme.colorScheme.surfaceContainerLow, border = MakoColors.cardBorderStroke) {
+                        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Smartphone, null, Modifier.size(32.dp))
+                        }
+                    }
+                }
                 Spacer(Modifier.height(24.dp))
                 Text(
                     stringResource(R.string.connect_title), style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.semantics { heading() },
                 )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    stringResource(R.string.connect_open), style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(14.dp))
-                val steps = listOf(R.string.connect_step_settings, R.string.connect_step_access, R.string.connect_step_pairing)
-                val path = steps.map { stringResource(it) }.joinToString(", ")
-                Row(
-                    Modifier.clearAndSetSemantics { contentDescription = path },
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    steps.forEachIndexed { i, step ->
-                        if (i > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
-                        val here = i == steps.size - 1
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (here) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-                            contentColor = if (here) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                            border = if (here) null else MakoColors.cardBorderStroke,
-                        ) {
-                            Text(
-                                stringResource(step), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            )
-                        }
+                Spacer(Modifier.height(24.dp))
+                Surface(shape = MakoShapes.Card, color = MaterialTheme.colorScheme.surfaceContainerLow, border = MakoColors.cardBorderStroke) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        ConnectionStep(1, R.string.connect_computer, R.string.connect_open)
+                        HorizontalDivider(Modifier.padding(start = 40.dp), color = MakoColors.subtleDivider)
+                        ConnectionStep(2, R.string.connect_phone, R.string.connect_scan)
                     }
                 }
             }
             Column(Modifier.padding(top = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onScan, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                Button(onClick = onScan, shape = CircleShape, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                     Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(stringResource(R.string.scan_qr), style = MaterialTheme.typography.titleMedium)
@@ -487,13 +503,27 @@ private fun ConnectFirst(onScan: () -> Unit, onFind: () -> Unit) {
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 ) {
                     Icon(Icons.Outlined.Wifi, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(stringResource(R.string.connect_find), style = MaterialTheme.typography.titleMedium)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionStep(number: Int, title: Int, detail: Int) {
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(28.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
+            Text(number.toString(), style = MaterialTheme.typography.labelLarge)
+        }
+        Column {
+            Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(detail), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -523,7 +553,7 @@ private fun ProjectList(
     }
     var filter by state.filter
     val items = remember(view, sessions, nodes) { projectIndex(view, sessions, mesh::nodeName) }
-    val inSpace = remember(items, spaceAt) { items.filter { spaceAt == 0 || it.space == 0 || it.space == spaceAt } }
+    val inSpace = remember(items, spaceAt) { items.filter { it.inSpace(spaceAt) } }
     // The tray keeps its order while it shows, so a row does not move under a finger: what comes in
     // goes on top, what is answered leaves; it sorts afresh when home is opened again.
     var trayOrder by remember { mutableStateOf(emptyList<String>()) }
@@ -677,7 +707,7 @@ private fun ProjectList(
                         .groupedCardBorder(i, pinnedSessions.size, cardBorder),
                 ) {
                     if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = subtleDivider)
-                    PinnedSessionRow(mesh, nodes, s, p, now,
+                    HomeSessionRow(mesh, nodes, s, p, now,
                         onClick = { if (p != null) onProject(p, s.id) },
                         onUnpin = { act { mesh.pinSession(s, false) } }.takeIf { workspaceEditable })
                 }
@@ -1133,10 +1163,10 @@ internal fun StatusLine(
     }
 }
 
-/** PinnedSessionRow is a session pinned to the top of home, opening its project at it. */
+/** HomeSessionRow is a session pinned to the top of home, opening its project at it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PinnedSessionRow(
+private fun HomeSessionRow(
     mesh: Mesh, nodes: List<Node>, s: SessionInfo, p: ProjectItem?, now: Long, onClick: () -> Unit, onUnpin: (() -> Unit)?,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -1420,6 +1450,50 @@ private fun SpaceSwitcher(view: WorkspaceView, current: Int, onChoose: (Int) -> 
                     trailingIcon = { if (i == current) Icon(Icons.Filled.Check, null) },
                     onClick = { open = false; onChoose(i) },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeSearch(
+    mesh: Mesh, nodes: List<Node>, projects: List<ProjectItem>,
+    onClose: () -> Unit, onProject: (ProjectItem, String?) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val results = remember(projects, query) { searchHome(projects, query) }
+    val now = remember { System.currentTimeMillis() }
+    BackHandler(onBack = onClose)
+    Scaffold { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(12.dp).focusRequester(focus),
+                shape = CircleShape,
+                placeholder = { Text(stringResource(R.string.search_home), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = {
+                    CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.close_search), onClose)
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) CircleIconButton(Icons.Filled.Close, stringResource(R.string.clear_search), { query = "" })
+                },
+            )
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            if (results.isEmpty()) {
+                Text(stringResource(R.string.search_home_empty), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            key(query) {
+                LazyColumn {
+                    itemsIndexed(results, key = { _, hit -> hit.session?.let { "s:${it.nodeId}/${it.id}" } ?: "p:${hit.project.key}" }) { _, hit ->
+                        val open = { onProject(hit.project, hit.session?.id) }
+                        if (hit.session == null) {
+                            ProjectRow(mesh, hit.project, now, nodes.size > 1, open, null, null)
+                        } else {
+                            HomeSessionRow(mesh, nodes, hit.session, hit.project, now, open, null)
+                        }
+                    }
+                }
             }
         }
     }

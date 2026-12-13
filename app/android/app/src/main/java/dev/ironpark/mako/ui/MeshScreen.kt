@@ -139,11 +139,14 @@ fun MeshScreen(mesh: Mesh, onBack: () -> Unit, onScan: () -> Unit) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
                     }
                     HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
-                    if (found.isEmpty()) Text(
-                        stringResource(if (mine.isEmpty()) R.string.no_computers else R.string.no_more_computers),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
-                    )
+                    if (found.isEmpty()) {
+                        Text(
+                            stringResource(if (mine.isEmpty()) R.string.no_computers else R.string.no_more_computers),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                        )
+                        if (!advanced) AddAddressButton { adding = true }
+                    }
                     found.forEachIndexed { i, n ->
                         if (i > 0) HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
                         NodeItem(n, asked = n.id in asked, onAsk = {
@@ -217,11 +220,7 @@ fun MeshScreen(mesh: Mesh, onBack: () -> Unit, onScan: () -> Unit) {
                                 Icon(Icons.Outlined.Close, stringResource(R.string.remove), Modifier.size(18.dp))
                             }
                         }
-                        TextButton(onClick = { adding = true }, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
-                            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.add_address))
-                        }
+                        AddAddressButton { adding = true }
                     }
                 }
             }
@@ -251,6 +250,15 @@ fun MeshScreen(mesh: Mesh, onBack: () -> Unit, onScan: () -> Unit) {
                 act { mesh.rename(it) }
             },
         )
+    }
+}
+
+@Composable
+private fun AddAddressButton(onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+        Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.add_address))
     }
 }
 

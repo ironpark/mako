@@ -10,3 +10,9 @@ internal fun imageFile(path: String): Boolean = path.substringAfterLast('.').low
     setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "avif")
 
 internal fun markdownFile(path: String): Boolean = path.substringAfterLast('.').lowercase() in setOf("md", "markdown", "mdown")
+
+internal fun webDocumentMime(path: String): String? = when (path.substringAfterLast('.', "").lowercase()) {
+    "html", "htm" -> "text/html"
+    "svg" -> "image/svg+xml"
+    else -> null
+}

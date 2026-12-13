@@ -245,7 +245,18 @@ internal fun SessionScreen(
     val queueAttempt = remember(node, id) { dev.ironpark.mako.net.IdempotentAttempt(mesh::nextClientSeq) }
     var sendingPrompt by remember(node, id) { mutableStateOf(false) }
     var lastAdoptedHostDraft by remember(node, id) { mutableStateOf<String?>(null) }
-    var localDraftDirty by remember(node, id) { mutableStateOf(false) }
+    fun editDraft(text: String) {
+        if (text == drafts[node, id]) return
+        lastAdoptedHostDraft = null
+        drafts[node, id] = text
+        if (canSessionHost && hostState?.draft?.text == text) {
+            drafts.reconcile(node, id, text, fromSelf = true)
+        }
+    }
+    fun submitted(text: String) {
+        val other = hostState?.draft?.takeIf { it.clientId != clientId }?.text
+        drafts.submitted(node, id, text, other)
+    }
     LaunchedEffect(lifecycle, node, id, session?.state, canSessionHost) {
         if (!canSessionHost || session?.state != "running") {
             hostState = null
@@ -266,7 +277,7 @@ internal fun SessionScreen(
                         .build()
                     mesh.daemon.subscribeSession(req).collect { frame ->
                         backoffMs = 1_000L
-                        val wasUninitialized = hostState == null
+                        val previous = hostState
                         val next = when (frame) {
                             is HostFrame.Subscribed -> applyHostSubscribed(hostState, frame.value)
                             is HostFrame.Event -> hostState?.let { applyHostEvent(it, frame.value) }
@@ -276,13 +287,13 @@ internal fun SessionScreen(
                             throw IllegalStateException("host state diverged")
                         }
                         hostState = next
-                        val remoteDraft = if (next.hasDraft()) next.draft.text else ""
-                        if (next.hasDraft() && next.draft.clientId != clientId && (!wasUninitialized || !localDraftDirty || drafts[node, id].isEmpty())) {
-                            if (remoteDraft != drafts[node, id]) {
-                                lastAdoptedHostDraft = remoteDraft
-                                localDraftDirty = false
-                                drafts[node, id] = remoteDraft
-                            }
+                        // Queue and presence events carry the previous draft unchanged.
+                        if (!next.hasDraft() && drafts[node, id].isEmpty() && frame is HostFrame.Subscribed) {
+                            drafts.reconcile(node, id, "", fromSelf = false)
+                        } else if (next.hasDraft() && (frame is HostFrame.Subscribed || previous?.draft != next.draft)) {
+                            val before = drafts[node, id]
+                            drafts.reconcile(node, id, next.draft.text, next.draft.clientId == clientId)
+                            if (before != drafts[node, id]) lastAdoptedHostDraft = next.draft.text
                         }
                     }
                 } catch (e: CancellationException) {
@@ -312,7 +323,7 @@ internal fun SessionScreen(
                 hostDraftText = hostDraftText,
                 lastAdoptedHostDraft = lastAdoptedHostDraft,
                 pinnedInFlight = pinned,
-                localDraftDirty = localDraftDirty,
+                localDraftDirty = drafts.pending(node, id),
             )
         ) {
             return@LaunchedEffect
@@ -329,7 +340,7 @@ internal fun SessionScreen(
                 hostDraftText = curHostText,
                 lastAdoptedHostDraft = lastAdoptedHostDraft,
                 pinnedInFlight = sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft),
-                localDraftDirty = localDraftDirty,
+                localDraftDirty = drafts.pending(node, id),
             )
         ) {
             return@LaunchedEffect
@@ -833,9 +844,7 @@ internal fun SessionScreen(
                                 },
                                 onSendToComposer = { answer ->
                                     val cur = drafts[node, id].trimEnd()
-                                    localDraftDirty = true
-                                    lastAdoptedHostDraft = null
-                                    drafts[node, id] = if (cur.isEmpty()) answer else "$cur\n\n$answer"
+                                    editDraft(if (cur.isEmpty()) answer else "$cur\n\n$answer")
                                 },
                                 onDismiss = ::dismissSideQuestion,
                                 onLink = links,
@@ -845,17 +854,12 @@ internal fun SessionScreen(
                     val activeSuggestion = if (promptSuggestion.isNotEmpty() && promptSuggestion != dismissedSuggestion) promptSuggestion else ""
                     val queued = hostState?.queue?.itemsList.orEmpty()
                     Composer(
-                        mesh = mesh, session = session, text = draft, onText = {
-                            localDraftDirty = true
-                            lastAdoptedHostDraft = null
-                            drafts[node, id] = it
-                        },
+                        mesh = mesh, session = session, text = draft, onText = ::editDraft,
                         onSend = { text ->
                             val now = System.currentTimeMillis()
                             val msgId = ++pendingSeq
                             pendingMessages = notePending(pendingMessages, latestMessages, text, nowMs = now, id = msgId)
                             sendingPrompt = true
-                            localDraftDirty = false
                             try {
                                 if (canSessionHost) {
                                     val seq = sendAttempt.seqFor(text)
@@ -881,12 +885,10 @@ internal fun SessionScreen(
                                 } else {
                                     term.submit(text)
                                 }
+                                submitted(text)
                             } catch (e: Throwable) {
                                 if (canSessionHost) sendAttempt.onError(e)
-                                if (e is MakoException && e.code == MakoException.DELIVERY_UNCERTAIN && drafts[node, id] == text) {
-                                    if (canSessionHost) lastAdoptedHostDraft = ""
-                                    drafts[node, id] = ""
-                                }
+                                if (e is MakoException && e.code == MakoException.DELIVERY_UNCERTAIN) submitted(text)
                                 pendingMessages = pendingMessages.filterNot { it.id == msgId }
                                 throw e
                             } finally {
@@ -915,7 +917,6 @@ internal fun SessionScreen(
                         canQueue = canSessionHost,
                         onQueue = if (canSessionHost) ({ text ->
                             sendingPrompt = true
-                            localDraftDirty = false
                             try {
                                 val seq = queueAttempt.seqFor(text)
                                 mesh.daemon.sessionAction(
@@ -935,6 +936,7 @@ internal fun SessionScreen(
                                         .build(),
                                 )
                                 queueAttempt.onSuccess()
+                                submitted(text)
                             } catch (e: Throwable) {
                                 queueAttempt.onError(e)
                                 throw e

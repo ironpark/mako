@@ -335,7 +335,7 @@ fun MakoNav(mesh: Mesh, target: MutableStateFlow<SessionRef?>, pairing: MutableS
                     )
                 }
                 screen("settings") {
-                    SettingsScreen(onBack = { nav.popBackStack() }, onNotifications = { nav.navigate("notifications") }, onUpdates = { nav.navigate("updates") })
+                    SettingsScreen(onBack = { nav.popBackStack() }, onComputers = { nav.navigate("mesh") }, onNotifications = { nav.navigate("notifications") }, onUpdates = { nav.navigate("updates") })
                 }
                 screen("notifications") {
                     NotificationSettingsScreen(context.mako.notificationPreferences, onBack = { nav.popBackStack() })

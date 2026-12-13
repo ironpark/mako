@@ -46,6 +46,11 @@ class ChatLinksTest {
         assertEquals("http://127.0.0.1:5173/", ChatLink.Loopback("http://127.0.0.1:5173/", 5173).at(5173))
     }
 
+    @Test fun bareDocumentPathsOfferOneTargetAndSkipExistingLinks() {
+        val text = "See `out/Report.PDF`, ./out/Report.PDF and chart.svg. [web](docs/page.html) https://site.test/index.htm"
+        assertEquals(listOf("$project/out/Report.PDF", "$project/chart.svg"), documentRefs(text, project))
+    }
+
     @Test fun draftsHandFilesByTheirWords() {
         val staged = "/tmp/mako-drops/20261031-120000-ab/report.pdf"
         val text = "look at $staged and shot.png please"

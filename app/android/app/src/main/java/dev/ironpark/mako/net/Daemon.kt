@@ -320,7 +320,7 @@ class Daemon(private val socket: () -> String?) {
      * name its node keeps for a session to be handed; returns where it is
      * kept there. sent hears how many bytes have gone.
      */
-    suspend fun stage(node: String, name: String, input: java.io.InputStream, sent: (Long) -> Unit = {}): String =
+    suspend fun stage(node: String, name: String, input: java.io.InputStream, sent: suspend (Long) -> Unit = {}): String =
         withContext(Dispatchers.IO) {
             val buf = ByteArray(STAGE_CHUNK)
             var path = ""

@@ -125,6 +125,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.envelope
+import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.AgentModel
 import dev.ironpark.mako.v2.BackgroundTask
 import dev.ironpark.mako.v2.Chat
@@ -359,7 +360,7 @@ fun ChatView(
     val hasFeedContent = messages.isNotEmpty() || pending.isNotEmpty() || streamBlocks.isNotEmpty() || showThinking
 
     val links = rememberLinkOpener(mesh, session, onFile)
-    val openImage: (String) -> Unit = { path -> onFile(ChatLink.File(path)) }
+    val openFile: (String) -> Unit = { path -> onFile(ChatLink.File(path)) }
     val (activeAgents, endedAgents) = remember(session.state, chat?.agentsList) {
         partitionSubagents(session, chat?.agentsList.orEmpty())
     }
@@ -517,7 +518,7 @@ fun ChatView(
                                     onRewindUserTurn != null &&
                                     (canRewindTurn == null || canRewindTurn(msg, uIdx, fullHistory, segMeta))
                                 MessageItem(
-                                    msg, mesh, session, links, openImage,
+                                    msg, mesh, session, links, openFile,
                                     onAnchor = { follow = false },
                                     onRewind = if (rewindAllowed) ({
                                         onRewindUserTurn(msg, uIdx, fullHistory, segMeta)
@@ -1135,11 +1136,21 @@ private fun BackgroundTaskRow(task: BackgroundTask) {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MessageItem(
-    m: ChatMessage, mesh: Mesh, session: SessionInfo, onLink: (String) -> Unit, onImage: (String) -> Unit,
+    m: ChatMessage, mesh: Mesh, session: SessionInfo, onLink: (String) -> Unit, openFile: (String) -> Unit,
     onAnchor: () -> Unit = {},
     onRewind: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val documents = remember(m.text, session.project) { documentRefs(m.text, session.project) }
+    @Composable
+    fun Documents() {
+        if (documents.isNotEmpty()) FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (path in documents) FileChip(baseName(path), onClick = { openFile(path) })
+        }
+    }
     when {
         m.role == "user" -> Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // The images it holds, and those it names by their paths, over it.
@@ -1149,9 +1160,10 @@ private fun MessageItem(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                for (p in m.imagesList) RemoteThumbnail(mesh.daemon, session.nodeId, p, named = false, onOpen = { onImage(p) })
-                for (p in named) RemoteThumbnail(mesh.daemon, session.nodeId, p, named = true, onOpen = { onImage(p) })
+                for (p in m.imagesList) RemoteThumbnail(mesh.daemon, session.nodeId, p, named = false, onOpen = { openFile(p) })
+                for (p in named) RemoteThumbnail(mesh.daemon, session.nodeId, p, named = true, onOpen = { openFile(p) })
             }
+            Documents()
             if (m.text.isNotBlank()) Surface(
                 color = MakoColors.userBubble,
                 shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
@@ -1171,7 +1183,10 @@ private fun MessageItem(
                 )
             }
         }
-        else -> Box(modifier) { MarkdownMessage(m.text, onLink = onLink, onAnchor = onAnchor) }
+        else -> Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            MarkdownMessage(m.text, onLink = onLink, onAnchor = onAnchor)
+            Documents()
+        }
     }
 }
 

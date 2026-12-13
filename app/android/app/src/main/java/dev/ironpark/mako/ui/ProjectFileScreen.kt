@@ -65,7 +65,9 @@ internal fun ProjectFileScreen(
     onFile: (ChatLink.File) -> Unit = {},
 ) {
     var diff by rememberSaveable { mutableStateOf(diffPath.isNotEmpty()) }
-    var preview by rememberSaveable { mutableStateOf(markdownFile(path) && line == 0L) }
+    val webMime = webDocumentMime(path)
+    val canPreview = webMime != null || markdownFile(path)
+    var preview by rememberSaveable(path, line) { mutableStateOf(canPreview && line == 0L) }
     var refresh by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     // While it shows, a change on disk, by an agent or an editor, is read
@@ -101,9 +103,9 @@ internal fun ProjectFileScreen(
                     Icon(if (diff) Icons.Outlined.Description else Icons.Outlined.Difference,
                         stringResource(if (diff) R.string.view_file else R.string.view_diff))
                 }
-                if (!diff && markdownFile(path)) IconButton(onClick = { preview = !preview }) {
+                if (!diff && canPreview) IconButton(onClick = { preview = !preview }) {
                     Icon(if (preview) Icons.Outlined.Code else Icons.AutoMirrored.Outlined.Article,
-                        stringResource(if (preview) R.string.view_source else R.string.preview_markdown))
+                        stringResource(if (preview) R.string.view_source else if (webMime != null) R.string.preview_document else R.string.preview_markdown))
                 }
                 IconButton(onClick = { scope.launch {
                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("mako", path)))
@@ -129,10 +131,12 @@ internal fun ProjectFileScreen(
                         }
                     }
                 }
+            } else if (path.endsWith(".pdf", ignoreCase = true)) {
+                PdfPreview(files, path, refresh, changed, retry = { refresh++ })
             } else {
                 val image = imageFile(path)
                 val result = remoteLoad(files, path, refresh, quiet = changed) {
-                    val file = files.read(path, image)
+                    val file = if (webMime != null) files.read(path, maxBytes = 4L shl 20) else files.read(path, image)
                     withContext(Dispatchers.Default) {
                         FilePreview(file, if (image) "" else file.data.toStringUtf8(), if (image && !file.truncated) decodePreview(file.data.toByteArray()) else null)
                     }
@@ -148,7 +152,8 @@ internal fun ProjectFileScreen(
                             image -> Message(stringResource(R.string.image_unavailable), stringResource(R.string.image_unavailable_body))
                             opened.file.binary -> Message(stringResource(R.string.binary_file), stringResource(R.string.binary_file_body))
                             opened.text.isEmpty() -> Message(stringResource(R.string.file_empty), baseName(path))
-                            preview -> SelectionContainer {
+                            preview && webMime != null && !opened.file.truncated -> WebDocument(opened.text, webMime, path, onFile)
+                            preview && webMime == null -> SelectionContainer {
                                 LazyColumn(contentPadding = PaddingValues(12.dp)) {
                                     // A link elsewhere in the project is a path from this file's folder.
                                     item { MarkdownMessage(opened.text, onLink = { dest ->

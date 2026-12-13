@@ -80,16 +80,16 @@ internal fun Composer(
     canSideQuestion: Boolean = false,
     onSideQuestion: ((String) -> Unit)? = null,
 ) {
-    var commands by remember(session.id) { mutableStateOf<List<Command>>(emptyList()) }
-    var failed by remember(session.id) { mutableStateOf(false) }
-    var loading by remember(session.id) { mutableStateOf(false) }
-    var attempt by remember(session.id) { mutableIntStateOf(0) }
-    var sending by remember(session.id) { mutableStateOf(false) }
+    var commands by remember(session.nodeId, session.id) { mutableStateOf<List<Command>>(emptyList()) }
+    var failed by remember(session.nodeId, session.id) { mutableStateOf(false) }
+    var loading by remember(session.nodeId, session.id) { mutableStateOf(false) }
+    var attempt by remember(session.nodeId, session.id) { mutableIntStateOf(0) }
+    var sending by remember(session.nodeId, session.id) { mutableStateOf(false) }
     // The field's own value is the draft; what changes it here other than
     // typing sets both at once, as reconciling them after the fact lost
     // keys typed in between. External updates (e.g. synced host draft or
     // side-question insertion) sync cleanly when text diverges.
-    var editing by remember(session.id) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    var editing by remember(session.nodeId, session.id) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     LaunchedEffect(text) {
         if (text != editing.text) {
             editing = TextFieldValue(text, TextRange(text.length))
@@ -100,6 +100,17 @@ internal fun Composer(
         onText(t)
     }
     val act = actor()
+    fun submit(value: String, action: suspend (String) -> Unit) {
+        if (sending || value.isBlank()) return
+        sending = true
+        act {
+            try {
+                action(value)
+            } finally {
+                sending = false
+            }
+        }
+    }
     LaunchedEffect(session.nodeId, session.id, session.project, attempt) {
         loading = true
         try {
@@ -112,19 +123,29 @@ internal fun Composer(
     val matches = remember(text, commands) { matchingCommands(text, commands) }
     val context = LocalContext.current
     val resources = LocalResources.current
-    var uploads by remember(session.id) { mutableStateOf<List<Upload>>(emptyList()) }
+    var uploads by remember(session.nodeId, session.id) { mutableStateOf<List<Upload>>(emptyList()) }
+    var nextUploadId by remember { mutableLongStateOf(0L) }
     val attached = remember(text, session.project) { attachments(text, session.project) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        val pending = uris.mapIndexed { i, uri -> uri to Upload(System.nanoTime() + i, displayName(context, uri), fileSize(context, uri)) }
+        val pending = uris.map { uri -> uri to Upload(nextUploadId++, fallbackName(uri), 0) }
         uploads = uploads + pending.map { it.second }
         act {
             try {
-                // One at a time, each into the draft as it arrives.
-                for ((uri, up) in pending) {
+                for ((uri, placeholder) in pending) {
+                    val up = withContext(Dispatchers.IO) { uploadMetadata(context, uri, placeholder) }
+                    fun update(value: Upload) {
+                        uploads = uploads.map { if (it.id == up.id) value else it }
+                    }
+                    update(up)
                     val path = withContext(Dispatchers.IO) {
-                        val input = context.contentResolver.openInputStream(uri) ?: error(resources.getString(R.string.attach_unreadable, up.name))
-                        input.use { mesh.daemon.stage(session.nodeId, up.name, it) { sent -> uploads = uploads.map { u -> if (u.id == up.id) u.copy(sent = sent) else u } } }
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error(resources.getString(R.string.attach_unreadable, up.name))
+                        input.use {
+                            mesh.daemon.stage(session.nodeId, up.name, it) { sent ->
+                                withContext(Dispatchers.Main.immediate) { update(up.copy(sent = sent)) }
+                            }
+                        }
                     }
                     uploads = uploads.filterNot { it.id == up.id }
                     set(withPath(editing.text, path))
@@ -144,7 +165,7 @@ internal fun Composer(
     }
     val showQueueAction = canQueue && onQueue != null && session.working() && text.isNotBlank() && !sending && uploads.isEmpty()
     // Asking beside the work: what is sent then goes as a side question, not into the conversation.
-    var side by remember(session.id) { mutableStateOf(false) }
+    var side by remember(session.nodeId, session.id) { mutableStateOf(false) }
     val sideOn = side && canSideQuestion && onSideQuestion != null
 
     Surface(color = Color.Transparent) {
@@ -354,16 +375,7 @@ internal fun Composer(
                         }
                         if (showQueueAction && !sideOn) {
                             IconButton(
-                                onClick = {
-                                    val submitted = text
-                                    sending = true
-                                    act {
-                                        try {
-                                            onQueue(submitted)
-                                            if (editing.text == submitted) set("")
-                                        } finally { sending = false }
-                                    }
-                                },
+                                onClick = { submit(editing.text, onQueue) },
                                 modifier = Modifier.padding(bottom = 4.dp),
                             ) {
                                 Icon(
@@ -395,7 +407,8 @@ internal fun Composer(
                                     interactionSource = sendInteraction,
                                     modifier = Modifier.size(44.dp).pressScale(sendInteraction, pressedScale = 0.94f, enabled = sendEnabled),
                                     onClick = {
-                                        val submitted = text
+                                        val submitted = editing.text
+                                        if (sending || submitted.isBlank()) return@FilledIconButton
                                         if (sideOn) {
                                             set("")
                                             side = false
@@ -410,13 +423,7 @@ internal fun Composer(
                                             onSideQuestion?.invoke(sideCmd.question)
                                             return@FilledIconButton
                                         }
-                                        sending = true
-                                        act {
-                                            try {
-                                                onSend(submitted)
-                                                if (editing.text == submitted) set("")
-                                            } finally { sending = false }
-                                        }
+                                        submit(submitted, onSend)
                                     },
                                 ) {
                                     if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -431,21 +438,27 @@ internal fun Composer(
     }
 }
 
-private fun displayName(context: android.content.Context, uri: Uri): String {
-    val name = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "attachment"
-    val clean = stagedName(name)
-    if (clean.contains('.')) return clean
-    val ext = context.contentResolver.getType(uri)?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
-    return if (ext != null) "$clean.$ext" else clean
-}
+private fun fallbackName(uri: Uri) = stagedName(uri.lastPathSegment?.substringAfterLast('/') ?: "attachment")
 
-/** How long uri's file is, or 0 when its provider does not say. */
-private fun fileSize(context: android.content.Context, uri: Uri): Long = runCatching {
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
+private fun uploadMetadata(context: android.content.Context, uri: Uri, placeholder: Upload): Upload {
+    val resolver = context.contentResolver
+    val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+    var name = placeholder.name
+    var size = 0L
+    // Providers may omit either column or decline the metadata request.
+    runCatching {
+        resolver.query(uri, columns, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val n = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val s = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (n >= 0 && !cursor.isNull(n)) name = stagedName(cursor.getString(n))
+                if (s >= 0 && !cursor.isNull(s)) size = cursor.getLong(s)
+            }
+        }
     }
-}.getOrNull() ?: 0L
+    if (!name.contains('.')) {
+        val type = runCatching { resolver.getType(uri) }.getOrNull()
+        MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { name += ".$it" }
+    }
+    return placeholder.copy(name = name, size = size)
+}

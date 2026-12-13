@@ -166,3 +166,14 @@ internal fun attachments(text: String, project: String): List<Attachment> = text
         if (!staged && !imageFile(bare)) null else Attachment(word, resolveRemote(project, bare), imageFile(bare))
     }
     .distinctBy { it.path }
+
+/** Bare document paths need a tap target. Markdown links already have one. */
+internal fun documentRefs(text: String, project: String): List<String> =
+    documentWords.findAll(text).mapNotNull { match ->
+        val path = match.value.trimEnd('.').trim('"', '\'', '`', '(', ')', '[', ']', '<', '>', ',', ';')
+        if (path.contains("://") || path.contains("](")) return@mapNotNull null
+        if (!path.endsWith(".pdf", true) && webDocumentMime(path) == null) return@mapNotNull null
+        (chatLink(path, project) as? ChatLink.File)?.path
+    }.distinct().take(8).toList()
+
+private val documentWords = Regex("""\S+""")

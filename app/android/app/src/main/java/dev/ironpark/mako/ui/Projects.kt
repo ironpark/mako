@@ -124,7 +124,7 @@ internal fun SessionInfo.waitingSince(): Long =
  * pinned, then the rest as they come.
  */
 internal fun homeProjects(items: List<ProjectItem>, space: Int, filter: Filter, pinOrder: List<Scope> = emptyList()): List<ProjectItem> {
-    val inSpace = items.filter { space == 0 || it.space == 0 || it.space == space }
+    val inSpace = items.filter { it.inSpace(space) }
     val shown = when (filter) {
         Filter.All -> inSpace
         Filter.NeedsYou -> inSpace.filter { p -> p.sessions.any { it.needsYou() } }
@@ -246,5 +246,28 @@ internal class LastTabs(private val load: () -> String, private val save: (Strin
 
     companion object {
         const val LIMIT = 64
+    }
+}
+
+internal fun ProjectItem.inSpace(index: Int) = index == 0 || space == 0 || space == index
+
+internal data class HomeHit(val project: ProjectItem, val session: SessionInfo? = null)
+
+private val whitespace = Regex("\\s+")
+
+internal fun searchHome(projects: List<ProjectItem>, query: String): List<HomeHit> {
+    val terms = query.trim().split(whitespace)
+    fun matches(text: String) = terms.all { text.contains(it, ignoreCase = true) }
+    return buildList {
+        for (project in projects) {
+            if (matches(project.label) || project.folders.any { matches("${project.label} ${it.path}") }) {
+                add(HomeHit(project))
+            }
+            for (session in project.sessions) {
+                if (matches("${project.label} ${session.label()} ${session.agent} ${session.project}")) {
+                    add(HomeHit(project, session))
+                }
+            }
+        }
     }
 }
