@@ -21,6 +21,7 @@ import (
 func chatPreview(m *model) ggui.Widget {
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Name: "GUI: page the model picker", Project: "/workspace/mako", State: protocol.StateRunning,
 		Branch: "main", Repo: "/workspace/mako", GitStamp: "1",
+		Tasks:  []*protocol.BackgroundTask{{Id: "bg1", Command: "go test ./internal/app/gui/...", Description: "Run the GUI tests", Running: true, Started: time.Now().Add(-2 * time.Minute).Unix()}},
 		Status: protocol.AgentWorking, StatusAt: timestamppb.New(time.Now().Add(-10*time.Minute - 33*time.Second))},
 		{Id: "peer-claude", Agent: "claude", Name: "review", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWorking, ParentSessionId: "preview"},
 		{Id: "peer-codex", Agent: "codex", Name: "e2e probe", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWaiting, ParentSessionId: "preview",

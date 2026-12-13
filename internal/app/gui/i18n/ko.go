@@ -2927,6 +2927,7 @@ var catalogKo = gguii18n.Catalog{
 		"Open its session":                     "세션 열기",
 		"Needs you %d":                         "내 차례 %d",
 		"Open its thread":                      "스레드 열기",
+		"%d in the background":                 "백그라운드 %d",
 		"Sonar":                                "소나",
 		"What this session and its agents run": "이 세션과 에이전트들이 실행 중인 것",
 		"Nothing runs.":                        "실행 중인 것이 없습니다.",

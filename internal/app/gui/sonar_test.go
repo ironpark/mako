@@ -43,7 +43,7 @@ func TestSonarListsATeamAndWhatItRuns(t *testing.T) {
 		"s": {{Pid: 10, Leader: true, Cpu: 5, Rss: 100 << 20, StartedAt: 1}, {Pid: 11, Ppid: 10, Name: "go", Cpu: 95, Rss: 400 << 20, StartedAt: 2}},
 		"k": {{Pid: 20, Leader: true, Cpu: 1, Rss: 50 << 20, StartedAt: 3}},
 	}
-	rows := sonarRows(m, "s", procs)
+	rows := sonarRows(m, "s", procs, nil)
 	var got []string
 	for _, r := range rows {
 		got = append(got, fmt.Sprintf("%d:%s:%d:%.0f", r.Depth, r.Name, r.PID, r.CPU))
@@ -60,5 +60,29 @@ func TestSonarListsATeamAndWhatItRuns(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Fatalf("totals lack %q:\n%s", want, page)
 		}
+	}
+}
+
+// A background command marks the process it runs in, the shell the agent
+// ran it in rather than what the shell started; one found in no process
+// stands as a row of its own.
+func TestABackgroundCommandMarksTheProcessItRunsIn(t *testing.T) {
+	tasks := []*protocol.BackgroundTask{
+		{Id: "b1", Command: "go test ./internal/app/gui/... 2>&1 | tail -20", Description: "Run the GUI tests", Running: true},
+		{Id: "b2", Command: "pnpm dev --port 5173", Running: true},
+		{Id: "b3", Command: "sleep 1", Running: false},
+	}
+	rows := processRows("s", []*protocol.SessionProcess{
+		{Pid: 10, Leader: true},
+		{Pid: 11, Ppid: 10, Name: "zsh", Command: "/bin/zsh -c -l source /tmp/snapshot.sh && eval 'go test ./internal/app/gui/... 2>&1 | tail -20' < /dev/null", StartedAt: 1},
+		{Pid: 12, Ppid: 11, Name: "go", Command: "/usr/local/go/bin/go test ./internal/app/gui/...", StartedAt: 2},
+	}, 1)
+	var got []string
+	for _, r := range onProcesses("s", tasks, rows, 1) {
+		got = append(got, fmt.Sprintf("%s:%v:%s", r.Name, r.Background, r.Note))
+	}
+	want := "zsh:true:Run the GUI tests go:false:test ./internal/app/gui/... pnpm dev --port 5173:true:pnpm dev --port 5173"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("rows\n %v\nwant\n %v", strings.Join(got, " "), want)
 	}
 }
