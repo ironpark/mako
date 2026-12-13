@@ -35,6 +35,11 @@ checks the staged root module's `vendorHash` when you change its Go sources,
 `go.mod`, `go.sum` or `flake.nix`. If the hash differs, copy the printed value
 into `flake.nix`, stage the change and retry the commit.
 
+The pre-push hook runs the Android app's unit tests and lint, as the release
+workflow does, when the commits you push change `app/android`, so a lint error
+stops the push rather than a release. It needs the JDK and Android SDK that
+building the app does.
+
 The native code mako uses is called through
 [purego](https://github.com/ebitengine/purego): the terminal,
 [gostty](https://github.com/ironpark/gostty), and wasmtime, through

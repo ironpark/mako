@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Run the Android app's unit tests and lint, as the release workflow does,
+# before pushing a commit that changes it: lint fails a release only after
+# the tag is out. A push of nothing new under app/android runs nothing.
+
+# Other repositories also use this hook directory.
+git show HEAD:go.mod 2>/dev/null | grep -Fx 'module github.com/ironpark/mako' >/dev/null || exit 0
+
+zero=0000000000000000000000000000000000000000
+changed=0
+while read -r _ local_sha _ _; do
+  [[ "$local_sha" == "$zero" ]] && continue # a deletion
+  # What of the push no remote has yet.
+  if git rev-list "$local_sha" --not --remotes -- app/android | grep -q .; then
+    changed=1
+  fi
+done
+[[ "$changed" == 1 ]] || exit 0
+
+root=$(git rev-parse --show-toplevel)
+echo "pre-push: app/android changed; running its unit tests and lint" >&2
+if ! (cd "$root/app/android" && ./gradlew -q :app:testDebugUnitTest :app:lintDebug --no-configuration-cache); then
+  echo "pre-push: fix the Android tests or lint above, or push with --no-verify" >&2
+  exit 1
+fi
