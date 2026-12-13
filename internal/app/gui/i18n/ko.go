@@ -281,7 +281,6 @@ var catalogKo = gguii18n.Catalog{
 		"A binary file, %s.":                            "바이너리 파일, %s.",
 
 		// Settings: navigation
-		"Back to sessions":    "세션으로 돌아가기",
 		"App":                 "앱",
 		"Agents & extensions": "에이전트 및 확장",
 		"Node & mesh":         "노드 및 메시",
@@ -2768,9 +2767,15 @@ var catalogKo = gguii18n.Catalog{
 		"UI font": "UI 폰트",
 		"Font family for the interface. System default uses the platform's interface font.": "인터페이스에 사용할 글꼴입니다. 시스템 기본값은 운영체제의 기본 글꼴을 사용합니다.",
 		"Terminal font": "터미널 폰트",
-		"Monospaced font for terminals, code editors, and diffs.": "터미널, 코드 편집기, 변경 비교에 사용할 고정폭 글꼴입니다.",
-		"System default": "시스템 기본값",
-		"Reset zoom":     "확대/축소 초기화",
+		"Monospaced font for terminals. Same as code font follows the code font.": "터미널에 사용할 고정폭 글꼴입니다. 코드 폰트와 같게 두면 코드 폰트를 따릅니다.",
+		"Code font": "코드 폰트",
+		"Monospaced font for code editors, diffs, code blocks and what tools print. System default uses the platform's monospaced font.": "코드 편집기, 변경 비교, 코드 블록, 도구 출력에 사용할 고정폭 글꼴입니다. 시스템 기본값은 운영체제의 고정폭 글꼴을 사용합니다.",
+		"Same as code font":      "코드 폰트와 같게",
+		"Search settings":        "설정 검색",
+		"No settings match “%s”": "“%s”에 맞는 설정이 없습니다",
+		"%d results":             "결과 %d개",
+		"System default":         "시스템 기본값",
+		"Reset zoom":             "확대/축소 초기화",
 
 		// Daemon on quit & software updates
 		"Keep in the system tray": "시스템 트레이에 유지",

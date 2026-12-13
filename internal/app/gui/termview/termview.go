@@ -2,6 +2,7 @@
 package termview
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -34,6 +35,8 @@ import (
 // until the next key shows it is done; see overHeldSyllable.
 // Style configures terminal font, cursor, scrollback, and status formatting.
 type Style struct {
+	// Font is the terminal's monospaced font; nil is ggui's default one.
+	Font         *ggui.Font
 	FontSize     float64
 	LineHeight   float64
 	CursorStyle  string
@@ -237,10 +240,10 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		ggui.CurrentClipboard().Write(text)
 	}
 
-	// The active mono font; ggui resolves its italic face (from WithItalic or
-	// the platform's italic mono) when TextStyle.Italic is set, and falls back
+	// The terminal's font, or else the default mono font; ggui resolves its
+	// italic face (from WithItalic or the platform's italic mono) when TextStyle.Italic is set, and falls back
 	// to the system fonts for symbols agents print (❯ ⏵ ⏺ ⎿).
-	font := ggui.DefaultMonoFont()
+	font := cmp.Or(p.Font, ggui.DefaultMonoFont())
 	t.cellW = cellWidth(dst.TextWidth("M", font, p.FontSize), dst.Scale())
 	t.cellH = math.Ceil(p.FontSize * p.LineHeight)
 	if t.cellW <= 0 {

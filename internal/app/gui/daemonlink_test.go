@@ -554,12 +554,9 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 		t.Fatalf("DaemonLog on workspace = %v, want empty", logs)
 	}
 
-	// Opening Settings ▸ Daemon immediately tails makod.log.
+	// Opening Settings ▸ Daemon tails makod.log as its dialog opens.
 	m.openSettings("daemon")
-	p.Frame()
-	if got := m.daemonLog.viewers.Load(); got != 1 {
-		t.Fatalf("daemonLog viewers in Settings ▸ Daemon = %d, want 1", got)
-	}
+	probeUntil(t, p, "daemon log watched", func() bool { return m.daemonLog.viewers.Load() == 1 })
 	probeUntil(t, p, "initial daemon log tail", func() bool {
 		return slices.Equal(ggui.Peek(m.settings.DaemonLog), []string{"first line"})
 	})

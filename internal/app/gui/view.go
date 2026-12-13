@@ -45,7 +45,6 @@ func build(m *model) ggui.Widget {
 }
 
 func window(m *model) ggui.Widget {
-	inSettings := ggui.Map(m.settings.Page, func(p string) bool { return p == "settings" })
 	// The selected project's forge is followed whatever the document
 	// places: the Git tab shows its branch too.
 	watchForge(m)
@@ -53,20 +52,14 @@ func window(m *model) ggui.Widget {
 	// window's layout document places them (winview.go).
 	main := windowView(m)
 	return widget.Stack(
-		// The settings page takes the whole window, as Paseo's does; the
-		// sessions stay attached while it shows.
-		backdropped(m, windowBackdrop,
-			crossfade(inSettings, func(settings bool) ggui.Widget {
-				if settings {
-					return settingsPage(m)
-				}
-				return main
-			}), ggui.Const(false)),
+		backdropped(m, windowBackdrop, main, ggui.Const(false)),
 		// Outside the document, so that no layout hides it.
 		diffSearchOverlay(m),
 		layoutBar(m),
 		pluginAskBar(m),
 		pluginAgentBar(m),
+		// Under the dialogs settings open, a folder's picker say.
+		settingsDialog(m),
 		folderPickerDialog(m),
 		renameDialog(m),
 		switchAgentDialog(m),

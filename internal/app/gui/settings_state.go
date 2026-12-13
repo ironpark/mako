@@ -30,6 +30,10 @@ type settingsState struct {
 	// Page navigation.
 	Page    *ggui.StateValue[string] // "workspace" or "settings"
 	Section *ggui.StateValue[string] // the settings page shown
+	// Query is what the settings are searched for; Target is the setting a
+	// result led to, marked on its page and scrolled to.
+	Query  *ggui.StateValue[string]
+	Target *ggui.StateValue[settingsMark]
 
 	// Host and agent drafts, over formBase, the configuration they were read
 	// from; HostNote is the last save's or read's outcome, and HostSaves
@@ -98,6 +102,8 @@ func newSettingsState(cfg *config.Config) *settingsState {
 	return &settingsState{
 		Page:                ggui.State("workspace"),
 		Section:             ggui.State("general"),
+		Query:               ggui.State(""),
+		Target:              ggui.State(settingsMark{}),
 		Host:                ggui.State(draftFrom(cfg)),
 		AgentDraft:          ggui.State(draftAgents(cfg.Agents)).WithEqual(slices.Equal),
 		formBase:            newHostFormBase(cfg, nil),
@@ -136,9 +142,19 @@ func (s *settingsState) enter(section string) {
 	if section != "" {
 		s.Section.Set(canonicalSettingsSection(section))
 	}
+	s.Query.Set("")
+	s.Target.Set(settingsMark{})
 	s.resetDraftsToBase()
 	s.HostNote.Set("")
 	s.Page.Set("settings")
+}
+
+// show shows section, at the setting titled title when it is not "", which
+// is then marked and scrolled to.
+func (s *settingsState) show(section, title string) {
+	s.Query.Set("")
+	s.Target.Set(settingsMark{Section: section, Title: title, Seq: ggui.Peek(s.Target).Seq + 1})
+	s.Section.Set(section)
 }
 
 // leaveSettings shows the workspace page when another page shows.

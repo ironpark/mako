@@ -20,8 +20,8 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// The settings page follows Paseo's: it takes the window, a sidebar lists
-// the sections, and each section is a column of titled cards whose rows put
+// The settings are a dialog over the window: a sidebar searches them and
+// lists the sections, and each section is a column of titled cards whose rows put
 // a title and a hint on the left and the control on the right.
 //
 // App settings (gui.json) apply as they change. This node's settings are the
@@ -100,28 +100,117 @@ var (
 	openViewLabels = map[string]string{openTerminal: "Terminal", openChat: "Chat"}
 )
 
-func settingsPage(m *model) ggui.Widget {
-	content := ggui.Keyed(m.settings.Section, func(id string) ggui.Widget {
-		return skin.Scroll(widget.Align(widget.Box(widget.Padding(settingsContent(m, id), 32, 40)).MaxWidth(settingsMaxWidth)).Top())
-	})
-	return widget.Row(
-		settingsSidebar(m),
-		vline(),
-		widget.Expanded(widget.Box(content).Fill(skin.Surface0)),
-	).Stretch()
+// The settings dialog's size, short of a window smaller than it.
+const (
+	// Wide enough that a page's sections stand in two columns.
+	settingsDialogWidth  = 1320
+	settingsDialogHeight = 860
+	settingsNavWidth     = 232
+)
+
+// settingsDialog is the settings, over the window: their sections beside
+// the one shown, or what a search of them found.
+func settingsDialog(m *model) ggui.Widget {
+	open := ggui.Bind(
+		func() bool { return m.settings.Page.Get() == "settings" },
+		func(v bool) {
+			if !v {
+				m.settings.leaveSettings()
+			}
+		},
+	)
+	body := ggui.If(open, func() ggui.Widget { return settingsBody(m) })
+	return ui.Dialog(open, body).Compact().Width(settingsDialogWidth).Name(T("Settings"))
 }
 
-func settingsSidebar(m *model) ggui.Widget {
-	back := ui.ButtonWith(widget.Row(icon("arrow-left").Size(16), widget.Text(T("Back to sessions")).Size(13)).Gap(10),
-		func() { m.settings.Page.Set("workspace") }).Ghost().Pad(7, 10).Radius(7).Name(T("Back to sessions"))
-	header := titlebar(m, widget.Box(widget.Row(titlebarGap(m.titlebarRoom(), 8), back)).Pad(8, 8, 8, 0).BindHeight(m.headerHeightVal()))
-
-	// Plugins is listed while the daemon has one, or registries to
-	// install one from.
-	hasPlugins := ggui.Derived(func() bool {
-		return len(m.plugins.List.Get()) > 0 || m.sessions.conn().Self.GetRevision() >= protocol.RevisionPluginStore
+// settingsBody is the dialog's inside, rounded as the dialog is so that
+// its two sides' fills keep to its corners.
+func settingsBody(m *model) ggui.Widget {
+	target := ggui.Derived(func() settingsView {
+		v := settingsView{Section: canonicalSettingsSection(m.settings.Section.Get())}
+		if t := m.settings.Target.Get(); t.Section == v.Section {
+			v.Target = t
+		}
+		return v
 	})
-	nav := ggui.View(hasPlugins, func(plugins bool) ggui.Widget {
+	searching := ggui.Map(m.settings.Query, func(q string) bool { return strings.TrimSpace(q) != "" })
+	page := ggui.Keyed(target, func(v settingsView) ggui.Widget {
+		content := settingsContent(m, v.Section)
+		if v.Target.Title != "" {
+			content = ggui.Provide(settingsTargetKey, T(v.Target.Title), content)
+		}
+		return skin.Scroll(widget.Align(widget.Box(widget.Padding(content, 32, 40)).MaxWidth(settingsMaxWidth)).Top())
+	})
+	content := ggui.View(searching, func(on bool) ggui.Widget {
+		if on {
+			return settingsResults(m)
+		}
+		return page
+	})
+	return ggui.Reactive(func() ggui.Widget {
+		radius := uitheme.Of(ggui.UseEnv()).RadiusLg
+		body := widget.Box(widget.Row(
+			settingsSidebar(m),
+			vline(),
+			widget.Expanded(widget.Box(content).Fill(skin.Surface0)),
+		).Stretch()).Height(settingsDialogHeight).Radius(radius).Clip()
+		return ggui.FromFuncs(body.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+			dst.OnEscape(m.settingsEscape)
+			dst.Paint(body, r)
+		})
+	})
+}
+
+// settingsEscape is Escape in the settings, which a popup over them takes
+// first: in the search, it clears what is typed; in another field, it is
+// the field's, which keeps what is typed in it; else it closes them.
+func (m *model) settingsEscape() {
+	if host := ggui.CurrentHost(); host != nil {
+		if sem := host.Semantics(); sem != nil {
+			if f, ok := sem.Focused(); ok {
+				switch f.Role {
+				case ggui.RoleTextField, ggui.RoleSpinButton, ggui.RoleCombobox:
+					if f.Name != T("Search settings") {
+						return
+					}
+					if ggui.Peek(m.settings.Query) != "" {
+						m.settings.Query.Set("")
+						return
+					}
+				}
+			}
+		}
+	}
+	m.settings.leaveSettings()
+}
+
+// settingsView is the settings page shown: its section, and the setting a
+// search led to on it.
+type settingsView struct {
+	Section string
+	Target  settingsMark
+}
+
+// settingsMark is a setting a search led to: its section and its title,
+// in English. Seq tells a second visit to the same one from the first.
+type settingsMark struct {
+	Section, Title string
+	Seq            int
+}
+
+// settingsSidebar is the search over the settings' sections.
+func settingsSidebar(m *model) ggui.Widget {
+	search := widget.Box(widget.Row(
+		icon("search").Size(14).Color(skin.Muted),
+		widget.Expanded(widget.AutoFocus(widget.TextInput(m.settings.Query).Placeholder(T("Search settings")).Name(T("Search settings")).
+			OnSubmit(func(q string) {
+				if hits := searchSettings(q, settingsShown(m)); len(hits) > 0 {
+					m.settings.show(hits[0].Section, hits[0].Title)
+				}
+			}))),
+	).Gap(8).Align(widget.AlignCenter)).Pad(7, 10).Fill(skin.Surface1).Border(1, skin.Border).Radius(7)
+
+	nav := ggui.View(ggui.Derived(func() bool { return settingsHasPlugins(m) }), func(plugins bool) ggui.Widget {
 		var main []settingsGroup
 		for _, g := range settingsGroups(plugins) {
 			if !g.bottom {
@@ -136,16 +225,31 @@ func settingsSidebar(m *model) ggui.Widget {
 			bottom = append(bottom, g.sections...)
 		}
 	}
-
 	cols := []ggui.Widget{
-		header,
-		hline(),
-		widget.Expanded(skin.Scroll(widget.Padding(nav, 4, 0, 4, 8)).Gutter()),
+		widget.Padding(search, 14, 12, 8, 12),
+		widget.Expanded(skin.Scroll(widget.Padding(nav, 0, 0, 4, 8)).Gutter()),
 	}
 	if len(bottom) > 0 {
 		cols = append(cols, hline(), widget.Padding(settingsNavFooter(m, bottom), 8, 8))
 	}
-	return widget.Box(widget.Column(cols...).Stretch()).Width(sidebarWidth).Fill(skin.Sidebar)
+	return widget.Box(widget.Column(cols...).Stretch()).Width(settingsNavWidth).Fill(skin.Sidebar)
+}
+
+// settingsHasPlugins is whether Plugins is listed: while the daemon has
+// one, or registries to install one from.
+func settingsHasPlugins(m *model) bool {
+	return len(m.plugins.List.Get()) > 0 || m.sessions.conn().Self.GetRevision() >= protocol.RevisionPluginStore
+}
+
+// settingsShown is the sections the sidebar lists, by id.
+func settingsShown(m *model) map[string]bool {
+	shown := map[string]bool{}
+	for _, g := range settingsGroups(ggui.Untrack(func() bool { return settingsHasPlugins(m) })) {
+		for _, s := range g.sections {
+			shown[s.id] = true
+		}
+	}
+	return shown
 }
 
 // settingsNavList is the settings' sections, the one shown marked.
@@ -187,7 +291,7 @@ func settingsNavItem(m *model, s settingsSection, current string) ggui.Widget {
 	item := ui.ButtonWith(widget.Row(
 		iconColored(s.icon, fg).Size(15),
 		widget.Text(T(s.label)).Size(13).Color(fg),
-	).Gap(10), func() { m.settings.Section.Set(id) }).Ghost().Start().Pad(7, 10).Radius(7).Name(T(s.label))
+	).Gap(10), func() { m.settings.show(id, "") }).Ghost().Start().Pad(7, 10).Radius(7).Name(T(s.label))
 	if id == current {
 		return widget.Box(item).Fill(skin.SidebarSel).Radius(7)
 	}
@@ -263,10 +367,10 @@ func row(title, hint string, control ggui.Widget) ggui.Widget {
 	if hint != "" {
 		text = append(text, muted(widget.Text(hint).Size(12)))
 	}
-	return widget.Box(widget.Row(
+	return &settingsRow{title: title, child: widget.Box(widget.Row(
 		widget.Expanded(widget.Column(text...).Gap(3).Stretch()),
 		control,
-	).Gap(24)).Pad(14, 16)
+	).Gap(24)).Pad(14, 16)}
 }
 
 // stackedRow puts a wide control under its title, for text areas.
@@ -275,7 +379,7 @@ func stackedRow(title, hint string, control ggui.Widget) ggui.Widget {
 	if hint != "" {
 		text = append(text, muted(widget.Text(hint).Size(12)))
 	}
-	return widget.Box(widget.Column(append(text, widget.Box().Height(4), control)...).Gap(3).Stretch()).Pad(14, 16)
+	return &settingsRow{title: title, child: widget.Box(widget.Column(append(text, widget.Box().Height(4), control)...).Gap(3).Stretch()).Pad(14, 16)}
 }
 
 // browseButton is a Browse… button that sets b to what pick chooses in the

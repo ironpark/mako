@@ -17,10 +17,11 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// fontEnvSig records the active resolved UI and terminal font handles on the
-// root Env so switching fonts always advances Env.rev and repaints every window.
+// fontEnvSig records the active resolved UI, code and terminal font handles
+// on the root Env so switching fonts always advances Env.rev and repaints
+// every window.
 type fontEnvSig struct {
-	ui, term *ggui.Font
+	ui, code, term *ggui.Font
 }
 
 var fontEnvKey = ggui.NewEnvKey[fontEnvSig]("mako fonts")
@@ -256,10 +257,10 @@ func uiFontOptions(cat fontCatalog, current string) []string {
 	return out
 }
 
-// terminalFontOptions returns the selectable terminal font values: system
-// default ("") followed by discovered monospaced families, preserving current
-// if absent.
-func terminalFontOptions(cat fontCatalog, current string) []string {
+// monoFontOptions returns the selectable code or terminal font values: ""
+// for the default, then the discovered monospaced families, preserving
+// current if absent.
+func monoFontOptions(cat fontCatalog, current string) []string {
 	out := make([]string, 1, 32)
 	out[0] = ""
 	found := current == ""

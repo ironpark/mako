@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -146,7 +147,7 @@ func TestSettingsDeveloperPinnedAtBottom(t *testing.T) {
 	m.settings.Section.Set("general")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, settingsPage(m))
+		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
 	}, ggui.Sz(1600, 900))
 	defer p.Close()
 	for range 3 {
@@ -184,7 +185,7 @@ func TestSettingsWideScreenLayout(t *testing.T) {
 	m.settings.Section.Set("general")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, settingsPage(m))
+		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
 	}, ggui.Sz(1680, 960))
 	defer p.Close()
 	step := func() {
@@ -2390,5 +2391,78 @@ func TestDaemonSettingsShowsIVNPStartupFailure(t *testing.T) {
 	}
 	if strings.Contains(sem, T("Not on IVNP")) {
 		t.Fatalf("must not show 'Not on IVNP' when P2PError is set:\n%s", sem)
+	}
+}
+
+// A search of the settings finds a setting by its words in the window's
+// language or in English, and leads to its page, where it is marked.
+func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
+	t.Cleanup(func() { i18n.Set("en") })
+	all := map[string]bool{}
+	for _, g := range settingsGroups(true) {
+		for _, s := range g.sections {
+			all[s.id] = true
+		}
+	}
+	first := func(q string) settingsHit {
+		t.Helper()
+		hits := searchSettings(q, all)
+		if len(hits) == 0 {
+			t.Fatalf("%q found nothing", q)
+		}
+		return hits[0]
+	}
+	i18n.Set("ko")
+	for _, q := range []string{"코드 폰트", "code font", "  CODE   font "} {
+		if h := first(q); h.Section != "appearance" || h.Title != "Code font" {
+			t.Errorf("%q found first %+v, want Appearance's Code font", q, h.settingsEntry)
+		}
+	}
+	if h := first("모양"); h.Section != "appearance" || h.Title != "" {
+		t.Errorf("a section's name found first %+v, want the section", h.settingsEntry)
+	}
+	if hits := searchSettings("code font", map[string]bool{"general": true}); len(hits) != 0 {
+		t.Errorf("a section not shown was searched: %+v", hits)
+	}
+	if hits := searchSettings("   ", all); hits != nil {
+		t.Errorf("a blank search found %d", len(hits))
+	}
+	i18n.Set("en")
+
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newShortcutsTestModel(t)
+	m.openSettings("general")
+	p := newShortcutsProbe(t, m)
+	probeUntil(t, p, "settings open", func() bool {
+		_, ok := p.FindRole(ggui.RoleTextField, T("Search settings"))
+		return ok
+	})
+	p.Text("code font")
+	probeUntil(t, p, "the setting found", func() bool {
+		_, ok := p.FindRole(ggui.RoleButton, T("Code font"))
+		return ok
+	})
+	p.Tap(T("Code font"))
+	p.Frame()
+	if got, target := ggui.Peek(m.settings.Section), ggui.Peek(m.settings.Target); got != "appearance" || target.Title != "Code font" || ggui.Peek(m.settings.Query) != "" {
+		t.Fatalf("the result led to %q, %+v, query %q", got, target, ggui.Peek(m.settings.Query))
+	}
+	probeUntil(t, p, "its page", func() bool {
+		_, ok := p.Semantics().Find(ggui.RoleCombobox, T("Code font"))
+		return ok
+	})
+
+	// Escape clears the search, then closes the settings.
+	field, _ := p.FindRole(ggui.RoleTextField, T("Search settings"))
+	p.Click(field.Center())
+	p.Text("theme")
+	p.Frame()
+	p.Key("escape")
+	if q, page := ggui.Peek(m.settings.Query), ggui.Peek(m.settings.Page); q != "" || page != "settings" {
+		t.Fatalf("Escape in the search: query %q, page %q", q, page)
+	}
+	p.Key("escape")
+	if page := ggui.Peek(m.settings.Page); page != "workspace" {
+		t.Fatalf("Escape in an empty search left the page %q", page)
 	}
 }

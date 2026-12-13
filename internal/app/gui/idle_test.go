@@ -47,7 +47,7 @@ func newIdleTestWidgets(t *testing.T, m *model) (*terminalView, *fakeLink, *code
 	if err != nil {
 		t.Fatalf("newTermConn: %v", err)
 	}
-	term := newTerminalView(conn, func() prefs { return ggui.Peek(m.Prefs) }, false)
+	term := newTerminalView(conn, m.termStyle, false)
 
 	docText := ggui.State("func main() {\n\tprintln(\"idle\")\n}\n")
 	editor := codeedit.New(docText, func() codeedit.Style {

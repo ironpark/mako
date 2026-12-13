@@ -89,6 +89,8 @@ type model struct {
 	Fonts      *ggui.StateValue[fontCatalog]
 	FontsGen   *ggui.StateValue[uint64]
 	fontLoader *fontLoader
+	// termFont is the terminals' font, nil for the code font.
+	termFont *ggui.Font
 	// settings is the Settings page's: navigation, drafts, configuration
 	// mirrors, catalogs, daemon control and access; see settings_state.go.
 	// UI goroutine only.

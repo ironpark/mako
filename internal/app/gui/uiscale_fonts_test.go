@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"encoding/json"
 	"math"
 	"runtime"
 	"slices"
@@ -100,7 +101,7 @@ func TestZoomShortcutsAndClamping(t *testing.T) {
 		if math.Abs(ts-wantFactor) > 1e-9 {
 			t.Fatalf("Env.TextScale() = %v, want %v", ts, wantFactor)
 		}
-		termFont := termStyleOf(ggui.Peek(m.Prefs)).FontSize
+		termFont := m.termStyle().FontSize
 		wantTermFont := ggui.Peek(m.Prefs).FontSize * wantFactor
 		if math.Abs(termFont-wantTermFont) > 1e-9 {
 			t.Fatalf("termStyleOf.FontSize = %v, want %v", termFont, wantTermFont)
@@ -259,9 +260,9 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 	if len(uiOpts) < 2 || uiOpts[0] != "" || uiOpts[len(uiOpts)-1] != "Custom Missing Font" {
 		t.Fatalf("unexpected uiFontOptions: %v", uiOpts[:min(len(uiOpts), 5)])
 	}
-	termOpts := terminalFontOptions(cat, "Missing Mono")
+	termOpts := monoFontOptions(cat, "Missing Mono")
 	if len(termOpts) < 2 || termOpts[0] != "" || termOpts[len(termOpts)-1] != "Missing Mono" {
-		t.Fatalf("unexpected terminalFontOptions: %v", termOpts[:min(len(termOpts), 5)])
+		t.Fatalf("unexpected monoFontOptions: %v", termOpts[:min(len(termOpts), 5)])
 	}
 
 	m := newShortcutsTestModel(t)
@@ -280,21 +281,24 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 	if _, ok := sem.Find(ggui.RoleCombobox, "UI font"); !ok {
 		t.Fatal("missing UI font combobox in Appearance settings")
 	}
-	if _, ok := sem.Find(ggui.RoleCombobox, "Terminal font"); !ok {
-		t.Fatal("missing Terminal font combobox in Appearance settings")
+	for _, name := range []string{"Code font", "Terminal font"} {
+		if _, ok := sem.Find(ggui.RoleCombobox, name); !ok {
+			t.Fatalf("missing %s combobox in Appearance settings", name)
+		}
 	}
 
 	if uiFam != "" && monoFam != "" {
 		origDefault := *env
 		m.Prefs.Update(func(pr prefs) prefs {
 			pr.UIFont = uiFam
+			pr.CodeFont = monoFam
 			pr.TerminalFont = monoFam
 			return pr.normalized()
 		})
 		p.Frame()
 		afterEnv := *env
 		sig, ok := afterEnv.Get(fontEnvKey)
-		if !ok || sig.ui == nil || sig.term == nil {
+		if !ok || sig.ui == nil || sig.code == nil || sig.term == nil {
 			t.Fatalf("expected resolved UI and terminal fonts in Env, got %+v (ok=%v)", sig, ok)
 		}
 		if afterEnv == origDefault {
@@ -304,12 +308,13 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 		// Clearing back to system default restores nil overrides.
 		m.Prefs.Update(func(pr prefs) prefs {
 			pr.UIFont = ""
+			pr.CodeFont = ""
 			pr.TerminalFont = ""
 			return pr.normalized()
 		})
 		p.Frame()
 		sig, _ = env.Get(fontEnvKey)
-		if sig.ui != nil || sig.term != nil {
+		if sig.ui != nil || sig.code != nil || sig.term != nil {
 			t.Fatalf("clearing fonts left overrides in Env: %+v", sig)
 		}
 	}
@@ -367,4 +372,24 @@ func FuzzStepUIScale(f *testing.F) {
 			check()
 		}
 	})
+}
+
+// Settings from before the code font keep code in the terminal's font,
+// which was then every monospaced font's; once written down, an empty code
+// font stays the platform's.
+func TestSettingsFromBeforeTheCodeFontKeepCodeInTheTerminals(t *testing.T) {
+	cases := []struct{ body, code string }{
+		{`{"terminal_font": "JetBrains Mono"}`, "JetBrains Mono"},
+		{`{"terminal_font": "JetBrains Mono", "code_font": ""}`, ""},
+		{`{"terminal_font": "JetBrains Mono", "code_font": "Iosevka"}`, "Iosevka"},
+		{`{}`, ""},
+		{`not json`, ""},
+	}
+	for _, c := range cases {
+		p := defaultPrefs()
+		_ = json.Unmarshal([]byte(c.body), &p)
+		if got := splitCodeFont(p, []byte(c.body)).CodeFont; got != c.code {
+			t.Errorf("%s: code font %q, want %q", c.body, got, c.code)
+		}
+	}
 }

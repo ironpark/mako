@@ -103,7 +103,7 @@ const keyedPrefix = "form:"
 // answerTerminal is session id's terminal in Chat, to answer the agent in,
 // under header.
 func answerTerminal(m *model, id string, header ggui.Widget) ggui.Widget {
-	term := newTerminalView(m.sessions.connOf(id), func() prefs { return ggui.Peek(m.Prefs) }, false).
+	term := newTerminalView(m.sessions.connOf(id), m.termStyle, false).
 		OnRiskyPaste(m.confirmPaste).
 		OnLink(func(target, cwd string) { m.followLink(id, target, cwd) })
 	// A second view of the session's terminal, smaller than its pane's:

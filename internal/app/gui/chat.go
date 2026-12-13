@@ -483,7 +483,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 			return chatView(m, id, group)
 		}
 		focus := m.layout.peekGroupFocused(group)
-		term := newTerminalView(m.sessions.connOf(id), func() prefs { return ggui.Peek(m.Prefs) }, focus).
+		term := newTerminalView(m.sessions.connOf(id), m.termStyle, focus).
 			OnDrop(func(paths []string, typed func([]string)) { m.handOver(id, paths, typed) }).
 			OnPasteImage(func(png []byte, typed func([]string)) { m.pasteImage(id, png, typed) }).
 			OnRiskyPaste(m.confirmPaste).

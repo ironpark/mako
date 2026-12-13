@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 
+	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/app/gui/termview"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -21,8 +22,9 @@ type (
 	sessionLink  = termview.SessionLink
 )
 
-func termStyleOf(p prefs) termview.Style {
+func termStyleOf(p prefs, font *ggui.Font) termview.Style {
 	return termview.Style{
+		Font:         font,
 		FontSize:     p.FontSize * p.uiScaleFactor(),
 		LineHeight:   p.LineHeight,
 		CursorStyle:  p.CursorStyle,
@@ -42,6 +44,11 @@ func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo,
 	return termview.Dial(ctx, c, info, goos, tapIf, wake, titleChanged)
 }
 
-func newTerminalView(conn *termConn, prefsFn func() prefs, autoFocus bool) *terminalView {
-	return termview.NewView(conn, func() termview.Style { return termStyleOf(prefsFn()) }, autoFocus)
+func newTerminalView(conn *termConn, style func() termview.Style, autoFocus bool) *terminalView {
+	return termview.NewView(conn, style, autoFocus)
+}
+
+// termStyle is how the window's terminals draw, as the settings say.
+func (m *model) termStyle() termview.Style {
+	return termStyleOf(ggui.Peek(m.Prefs), m.termFont)
 }

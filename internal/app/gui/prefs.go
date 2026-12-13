@@ -19,10 +19,14 @@ import (
 // notifying on a write that changes nothing.
 type prefs struct {
 	// Appearance
-	Theme                string `json:"theme"`              // system, dark, light, or one of the user's themes (themes.go)
-	Language             string `json:"language"`           // system, en or ko; see i18n.go
-	UIScale              int    `json:"ui_scale,omitempty"` // overall UI zoom in percent (50-200), 100 default
-	UIFont               string `json:"ui_font,omitempty"`  // installed UI font family name; empty is the system default
+	Theme    string `json:"theme"`              // system, dark, light, or one of the user's themes (themes.go)
+	Language string `json:"language"`           // system, en or ko; see i18n.go
+	UIScale  int    `json:"ui_scale,omitempty"` // overall UI zoom in percent (50-200), 100 default
+	UIFont   string `json:"ui_font,omitempty"`  // installed UI font family name; empty is the system default
+	// CodeFont is the monospaced font of code: editors, diffs, code blocks
+	// and what tools print, and ggui's default monospaced font; empty is
+	// the platform's.
+	CodeFont             string `json:"code_font,omitempty"`
 	AlwaysShowScrollbars bool   `json:"always_show_scrollbars,omitempty"`
 	// UsageOverlay shows an agent's token usage over its session, in the
 	// corner UsageCorner names: top-left, top-right, bottom-left or
@@ -44,7 +48,7 @@ type prefs struct {
 	BotAvatar botAvatarPrefs `json:"bot_avatar"`
 
 	// Terminal
-	TerminalFont string  `json:"terminal_font,omitempty"` // installed terminal/mono font family name; empty is the system default
+	TerminalFont string  `json:"terminal_font,omitempty"` // installed monospaced font family name for terminals; empty follows CodeFont
 	FontSize     float64 `json:"font_size"`
 	LineHeight   float64 `json:"line_height"`  // multiple of the font size
 	CursorStyle  string  `json:"cursor_style"` // block, bar or underline, until a program asks for another
@@ -227,6 +231,7 @@ func (p prefs) normalized() prefs {
 	}
 	p.UIScale = min(max(p.UIScale, minUIScale), maxUIScale)
 	p.UIFont = strings.TrimSpace(p.UIFont)
+	p.CodeFont = strings.TrimSpace(p.CodeFont)
 	p.TerminalFont = strings.TrimSpace(p.TerminalFont)
 	p.WindowBackdrop, p.SessionBackdrop = p.WindowBackdrop.normalized(), p.SessionBackdrop.normalized()
 	p.BotAvatar = p.BotAvatar.normalized()
@@ -343,8 +348,23 @@ func loadPrefs() prefs {
 	}
 	if body, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(body, &p)
+		p = splitCodeFont(p, body)
 	}
 	return p.normalized()
+}
+
+// splitCodeFont keeps code in the font it was in when gui.json, body, is
+// older than the code font: the terminal's font was then every monospaced
+// font's.
+func splitCodeFont(p prefs, body []byte) prefs {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(body, &keys) != nil {
+		return p
+	}
+	if _, ok := keys["code_font"]; !ok {
+		p.CodeFont = p.TerminalFont
+	}
+	return p
 }
 
 // prefsFile is gui.json as p is written down.

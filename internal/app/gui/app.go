@@ -154,18 +154,22 @@ func setup(m *model) {
 		if m.FontsGen != nil {
 			gen = m.FontsGen.Get()
 		}
-		var uiFont, termFont *ggui.Font
+		var uiFont, codeFont, termFont *ggui.Font
 		if m.fontLoader != nil {
 			m.fontLoader.resetCatalog(gen)
 			uiFont = m.fontLoader.resolve(cat, p.UIFont)
+			codeFont = m.fontLoader.resolve(cat, p.CodeFont)
 			termFont = m.fontLoader.resolve(cat, p.TerminalFont)
-			m.fontLoader.retain(p.UIFont, p.TerminalFont)
+			m.fontLoader.retain(p.UIFont, p.CodeFont, p.TerminalFont)
 			ggui.SetDefaultFont(uiFont)
-			ggui.SetDefaultMonoFont(termFont)
+			// Code draws in ggui's default monospaced font, which every
+			// view of code takes; a terminal in its own, or else that one.
+			ggui.SetDefaultMonoFont(codeFont)
 		}
+		m.termFont = termFont
 		uitheme.Set(skin.ThemeScaled(pal, scale))
 		cur := ggui.Untrack(ggui.UseEnv)
-		next := cur.With(skin.AlwaysShowScrollbars, p.AlwaysShowScrollbars).With(ggui.TextScaleKey, scale).With(fontEnvKey, fontEnvSig{ui: uiFont, term: termFont})
+		next := cur.With(skin.AlwaysShowScrollbars, p.AlwaysShowScrollbars).With(ggui.TextScaleKey, scale).With(fontEnvKey, fontEnvSig{ui: uiFont, code: codeFont, term: termFont})
 		if next != cur {
 			ggui.SetEnv(next)
 		}

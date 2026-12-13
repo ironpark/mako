@@ -181,7 +181,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}
 				if settingsOnly {
 					sidebarPreview(m) // projects and spaces for the pages to list
-					return ggui.Provide(ggui.ReducedMotionKey, true, settingsPage(m))
+					m.settings.Page.Set("settings")
+					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Stack(widget.Box().Fill(skin.SolidBg), settingsDialog(m)).Expand())
 				}
 				if chatOnly {
 					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Box(chatPreview(m)).Fill(skin.Surface0))
@@ -645,6 +646,12 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 						}
 					}
 				}
+				// A search, and the setting it leads to, marked.
+				steps = append(steps,
+					do(func() { p.Resize(ggui.Sz(float64(width), 1000)); img = ggfx.NewImage(width, 1000) }),
+					do(func() { m.settings.Query.Set("font") }), frames(3), shot("settings-search"),
+					do(func() { m.settings.show("appearance", "Terminal font") }), frames(6), shot("settings-search-found"),
+				)
 			}
 			if agentsOnly {
 				steps = []previewStep{

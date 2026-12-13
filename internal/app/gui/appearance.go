@@ -49,17 +49,27 @@ func appearanceSettings(m *model) ggui.Widget {
 		}
 		return uiFontOptions(cat, m.Prefs.Get().UIFont)
 	}).WithEqual(slices.Equal)
-	termFontOpts := ggui.Derived(func() []string {
-		var cat fontCatalog
-		if m.Fonts != nil {
-			cat = m.Fonts.Get()
-		}
-		return terminalFontOptions(cat, m.Prefs.Get().TerminalFont)
-	}).WithEqual(slices.Equal)
+	monoOpts := func(current func(prefs) string) ggui.Readable[[]string] {
+		return ggui.Derived(func() []string {
+			var cat fontCatalog
+			if m.Fonts != nil {
+				cat = m.Fonts.Get()
+			}
+			return monoFontOptions(cat, current(m.Prefs.Get()))
+		}).WithEqual(slices.Equal)
+	}
 	uiFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.UIFont })).
 		BindOptions(uiFontOpts).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("UI font"))
+	codeFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.CodeFont })).
+		BindOptions(monoOpts(func(p prefs) string { return p.CodeFont })).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("Code font"))
+	sameAsCode := func(name string) string {
+		if strings.TrimSpace(name) == "" {
+			return T("Same as code font")
+		}
+		return name
+	}
 	termFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.TerminalFont })).
-		BindOptions(termFontOpts).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("Terminal font"))
+		BindOptions(monoOpts(func(p prefs) string { return p.TerminalFont })).Format(sameAsCode).Placeholder(T("Same as code font")).Name(T("Terminal font"))
 	cursor := ui.Select(prefField(m, func(p *prefs) *string { return &p.CursorStyle })).
 		Options([]string{"block", "bar", "underline"}).
 		Format(func(s string) string { return T(cursorLabels[s]) }).Name(T("Cursor style"))
@@ -94,6 +104,8 @@ func appearanceSettings(m *model) ggui.Widget {
 						widget.Box(uiFont).Width(220),
 						ui.Button(T("Reload"), m.reloadFonts).Ghost(),
 					).Gap(6).Align(widget.AlignCenter)),
+				row(T("Code font"), T("Monospaced font for code editors, diffs, code blocks and what tools print. System default uses the platform's monospaced font."),
+					widget.Box(codeFont).Width(220)),
 			),
 		),
 		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, pageGap,
@@ -119,7 +131,7 @@ func appearanceSettings(m *model) ggui.Widget {
 		section(T("Terminal"),
 			responsiveGrid(settingsTwoCol, 2, settingsColumnGap, sectionGap,
 				card(
-					row(T("Terminal font"), T("Monospaced font for terminals, code editors, and diffs."),
+					row(T("Terminal font"), T("Monospaced font for terminals. Same as code font follows the code font."),
 						widget.Box(termFont).Width(220)),
 					row(T("Font size"), T("In points, for every terminal."),
 						widget.Box(ui.NumberInput(size).Range(minFontSize, maxFontSize).Step(1).Name(T("Font size"))).Width(120)),
