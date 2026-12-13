@@ -146,6 +146,7 @@ private suspend fun readPdf(context: Context, files: ProjectFiles, path: String,
 @Composable
 internal fun PdfPreview(files: ProjectFiles, path: String, refresh: Int, changed: Int, retry: () -> Unit) {
     val context = LocalContext.current
+    val invalid = stringResource(R.string.pdf_invalid)
     var result by remember(files, path, refresh, changed) { mutableStateOf<RemoteLoad<PdfRenderer>>(RemoteLoad.Loading) }
     var progress by remember(files, path, refresh, changed) { mutableIntStateOf(0) }
     LaunchedEffect(files, path, refresh, changed) {
@@ -154,13 +155,13 @@ internal fun PdfPreview(files: ProjectFiles, path: String, refresh: Int, changed
             val renderer = withContext(Dispatchers.IO) {
                 readPdf(context, files, path) { progress = it }.also { owned = it }
             }
-            require(renderer.pageCount > 0) { context.getString(R.string.pdf_invalid) }
+            require(renderer.pageCount > 0) { invalid }
             result = RemoteLoad.Ready(renderer)
             awaitCancellation()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            result = RemoteLoad.Failed(e.message ?: context.getString(R.string.pdf_invalid))
+            result = RemoteLoad.Failed(e.message ?: invalid)
         } finally {
             // A native render can still be finishing after its coroutine was cancelled.
             withContext(NonCancellable + Dispatchers.IO) { owned?.let { synchronized(it) { it.close() } } }
