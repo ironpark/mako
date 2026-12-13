@@ -19,7 +19,15 @@ import (
 // whose output holds a table, subagents and agents spawned.
 func chatPreview(m *model) ggui.Widget {
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako", State: protocol.StateRunning,
-		Status: protocol.AgentWorking, StatusAt: timestamppb.New(time.Now().Add(-10*time.Minute - 33*time.Second))}})
+		Status: protocol.AgentWorking, StatusAt: timestamppb.New(time.Now().Add(-10*time.Minute - 33*time.Second))},
+		{Id: "peer-claude", Agent: "claude", Name: "review", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWorking, ParentSessionId: "preview"},
+		{Id: "peer-codex", Agent: "codex", Name: "e2e probe", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWaiting, ParentSessionId: "preview"},
+	})
+	for kid, u := range map[string]*protocol.Usage{"peer-claude": {Context: 212_000, Window: 1_000_000}, "peer-codex": {Context: 68_000, Window: 400_000}} {
+		st := m.usageState(kid)
+		st.loading = true // no daemon to read it from
+		st.usage.Set(u)
+	}
 	state := m.chatState("preview")
 	state.loading = true // no daemon to read it from
 	args := func(kv ...string) string {

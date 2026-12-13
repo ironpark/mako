@@ -2924,5 +2924,7 @@ var catalogKo = gguii18n.Catalog{
 		"%d%% · %s / %s":           "%d%% · %s / %s",
 		"%s %d%%":                  "%s %d%%",
 		"Plan":                     "계획",
+		"Open its session":         "세션 열기",
+		"%d%% · %s":                "%d%% · %s",
 	},
 }

@@ -33,9 +33,10 @@ func sessionDock(m *model, id string, state *chatState) ggui.Widget {
 	working := ggui.Derived(func() bool { return dockWorking(m, id) })
 	body := widget.Column(
 		dockLive(m, id, state, working),
+		dockTeam(m, id),
 		chatInput(m, id, state, true),
 	).Gap(6).Stretch()
-	frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working}
+	frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working, radius: dockRadius}
 	return &lane{child: widget.Box(widget.Column(frame, dockFooter(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
 }
 
@@ -289,12 +290,14 @@ func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 	})
 }
 
-// dockFrame is the dock's box, whose edge breathes in the accent while the
-// agent is at a turn: in the compositor, as an animated SVG over the box's
-// own edge, so the window draws nothing for it.
+// dockFrame is a box rounded by radius, the dock or a capsule in it, whose
+// edge breathes in the accent while its agent is at a turn: in the
+// compositor, as an animated SVG over the box's own edge, so the window
+// draws nothing for it.
 type dockFrame struct {
 	child   ggui.Widget
 	working ggui.Readable[bool]
+	radius  float64
 	ring    *svgSized
 	size    ggui.Size
 }
@@ -302,7 +305,7 @@ type dockFrame struct {
 func (f *dockFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.size = f.child.Layout(c, env)
 	if f.ring == nil {
-		f.ring = &svgSized{build: breathingEdge}
+		f.ring = &svgSized{build: func(w, h float64, env ggui.Env) string { return breathingEdge(w, h, f.radius, env) }}
 	}
 	if ggui.Untrack(f.working.Get) {
 		f.ring.Layout(ggui.Tight(f.size), env)
@@ -317,9 +320,9 @@ func (f *dockFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
-// breathingEdge is the dock's edge as an SVG w by h: a line in the accent,
-// fading in and out.
-func breathingEdge(w, h float64, env ggui.Env) string {
+// breathingEdge is the edge of a box w by h rounded by radius, as an SVG:
+// a line in the accent, fading in and out.
+func breathingEdge(w, h, radius float64, env ggui.Env) string {
 	a, b := hexOf(ggui.ResolveColor(skin.AccentBright, env)), hexOf(ggui.ResolveColor(skin.HueBlue, env))
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[2]g" width="%[1]g" height="%[2]g">`+
 		`<defs><linearGradient id="e" x1="0" y1="0" x2="1" y2="1">`+
@@ -327,7 +330,7 @@ func breathingEdge(w, h float64, env ggui.Env) string {
 		`<stop offset=".7" stop-color="%[5]s" stop-opacity="0"/><stop offset="1" stop-color="%[5]s"/></linearGradient></defs>`+
 		`<rect x=".5" y=".5" width="%[6]g" height="%[7]g" rx="%[3]g" fill="none" stroke="url(#e)" stroke-width="1">`+
 		`<animate attributeName="opacity" values=".35;1;.35" dur="2.6s" repeatCount="indefinite"/></rect></svg>`,
-		w, h, dockRadius-.5, a, b, w-1, h-1)
+		w, h, radius-.5, a, b, w-1, h-1)
 }
 
 // pulse lays w, of w by h, under a copy of itself that fades in and out in
