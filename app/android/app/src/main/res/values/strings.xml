@@ -396,4 +396,13 @@
     <string name="pdf_invalid">Cannot open this PDF. It may be damaged or password protected.</string>
     <string name="pdf_page_failed">Could not display this page.</string>
     <string name="pdf_loading">Loading PDF · %1$d%%</string>
+    <string name="search_chat">Search conversation</string>
+    <string name="chat_prompts">Your prompts</string>
+    <string name="chat_matches">%1$d matches</string>
+    <string name="chat_no_prompts">No prompts in the loaded messages</string>
+    <string name="chat_no_matches">No matches in the loaded messages</string>
+    <string name="chat_you">You</string>
+    <string name="copy_message">Copy message</string>
+    <string name="reuse_prompt">Add prompt to draft</string>
+    <string name="quote_reply">Quote reply in draft</string>
 </resources>

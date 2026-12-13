@@ -6,9 +6,14 @@ import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -42,32 +47,49 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.mikepenz.markdown.model.ImageData
+import com.mikepenz.markdown.model.ImageTransformer
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
-import dev.ironpark.mako.net.Daemon
-import dev.ironpark.mako.net.NodeProjectFiles
+import dev.ironpark.mako.net.ProjectFiles
 import dev.ironpark.mako.util.baseName
+import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.SessionInfo
+import java.net.HttpURLConnection
+import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URI
 
 /** Images read from sessions' nodes, small enough for a thumbnail, by node and path. */
-private val thumbnails = LruCache<String, ImageBitmap>(64)
+private val thumbnails = object : LruCache<String, ImageBitmap>(16 shl 20) {
+    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+}
+// Markdown may request one image for measurement and again for display.
+// Serialize equal keys while bounding the number of large reads in flight.
+private val thumbnailLoads = Array(3) { Mutex() }
 
 /** How long a thumbnail's longer side is decoded at, in pixels. */
 private const val THUMB_PIXELS = 480
@@ -78,27 +100,83 @@ private sealed interface Thumb {
     data object Missing : Thumb
 }
 
-/**
- * RemoteThumbnail is the image at path on node, read from there, which
- * opens when tapped. One that cannot be read shows its name, or nothing
- * when it is only named: text may name a file that is not there.
- */
 @Composable
-internal fun RemoteThumbnail(daemon: Daemon, node: String, path: String, named: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    val key = node + "\u0000" + path
+private fun rememberThumbnail(files: ProjectFiles, path: String): Thumb {
+    val key = files.node + "\u0000" + path
     var thumb by remember(key) { mutableStateOf(thumbnails.get(key)?.let { Thumb.Ready(it) } ?: Thumb.Loading) }
     LaunchedEffect(key) {
         if (thumb !is Thumb.Loading) return@LaunchedEffect
         thumb = try {
-            val file = NodeProjectFiles(daemon, node).read(path, image = true)
-            val image = if (file.truncated) null else withContext(Dispatchers.Default) { decodeSampled(file.data.toByteArray(), THUMB_PIXELS) }
-            image?.asImageBitmap()?.also { thumbnails.put(key, it) }?.let { Thumb.Ready(it) } ?: Thumb.Missing
+            thumbnailLoads[key.hashCode().mod(thumbnailLoads.size)].withLock {
+                thumbnails.get(key)?.let { return@withLock Thumb.Ready(it) }
+                val file = files.read(path, image = true)
+                val image = if (file.truncated) null else withContext(Dispatchers.Default) {
+                    decodeSampled(file.data.toByteArray(), THUMB_PIXELS)
+                }
+                image?.asImageBitmap()?.also { thumbnails.put(key, it) }?.let { Thumb.Ready(it) } ?: Thumb.Missing
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             Thumb.Missing
         }
     }
+    return thumb
+}
+
+/** Resolve pictures relative to the session, never the phone's filesystem. */
+internal class ChatPictures(
+    val files: ProjectFiles, val project: String, val open: (String) -> Unit,
+) : ImageTransformer {
+    @Composable
+    override fun transform(link: String): ImageData? {
+        val dest = remember(link, project) { chatLink(link, project) } ?: return null
+        val uri = LocalUriHandler.current
+        val path = (dest as? ChatLink.File)?.path
+        val thumb = if (path != null && imageFile(path)) rememberThumbnail(files, path) else null
+        val name = baseName(path ?: link)
+        val tap = Modifier.clickable { if (path != null) open(path) else uri.openUri(link) }
+        return if (thumb is Thumb.Ready) {
+            val shape = RoundedCornerShape(10.dp)
+            ImageData(
+                painter = BitmapPainter(thumb.image), contentDescription = name,
+                modifier = tap.widthIn(max = 320.dp).heightIn(max = 320.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).clip(shape)
+                    .aspectRatio(thumb.image.width.toFloat() / thumb.image.height),
+                contentScale = ContentScale.Fit,
+            )
+        } else {
+            ImageData(painter = rememberVectorPainter(Icons.Outlined.Image), contentDescription = name,
+                modifier = tap.size(40.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.primary))
+        }
+    }
+}
+
+@Composable
+internal fun MessagePictures(m: ChatMessage, pictures: ChatPictures, modifier: Modifier = Modifier) {
+    val (held, named) = remember(m, pictures.project) {
+        val project = pictures.project
+        val held = m.imagesList.map { resolveRemote(project, it) }.toMutableSet()
+        if (m.isTool()) toolImage(m, project)?.let { held.add(it) }
+        val named = if (m.isTool()) emptyList() else imageRefs(m.text, project, markdown = m.role != "user").filterNot { it in held }
+        held to named
+    }
+    if (held.isEmpty() && named.isEmpty()) return
+    FlowRow(
+        modifier.widthIn(max = 320.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, if (m.role == "user") Alignment.End else Alignment.Start),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (path in held + named) {
+            RemoteThumbnail(pictures.files, path, named = path !in held, onOpen = { pictures.open(path) })
+        }
+    }
+}
+
+/** An unreadable attachment keeps its name. A speculative plain path stays as text. */
+@Composable
+internal fun RemoteThumbnail(files: ProjectFiles, path: String, named: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val thumb = rememberThumbnail(files, path)
     val shape = RoundedCornerShape(8.dp)
     val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     when (val t = thumb) {
@@ -157,7 +235,11 @@ internal fun rememberLinkOpener(mesh: Mesh, session: SessionInfo, onFile: (ChatL
             val s = current
             when (val link = chatLink(dest, s.project)) {
                 null -> {}
-                is ChatLink.Web -> uri.openUri(link.url)
+                is ChatLink.Web -> {
+                    val webImage = link.url.startsWith("https://", ignoreCase = true) &&
+                        imageFile(runCatching { URI(link.url).path }.getOrNull().orEmpty())
+                    if (webImage) preview = link.url else uri.openUri(link.url)
+                }
                 is ChatLink.File -> file(link)
                 is ChatLink.Loopback -> if (!mesh.canTransfer(s.nodeId)) uri.openUri(link.url) else scope.launch {
                     val local = try {
@@ -197,14 +279,49 @@ private fun ImageUrlDialog(url: String, onBrowser: () -> Unit, onDismiss: () -> 
                     IconButton(onClick = onBrowser) { Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open_in_browser)) }
                 }
                 RemoteContent(result, retry = onBrowser) { image ->
-                    Image(image, null, Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit)
+                    ZoomableImage(image, baseName(url))
                 }
             }
         }
     }
 }
 
-/** The body at url, a tunnel on this phone's loopback; at most 32 MB of it. */
+/** Pinch to inspect a screenshot, double-tap to zoom in or reset. */
+@Composable
+internal fun ZoomableImage(image: ImageBitmap, name: String) {
+    var scale by remember(image) { mutableStateOf(1f) }
+    var offset by remember(image) { mutableStateOf(Offset.Zero) }
+    fun transform(size: IntSize, centroid: Offset, pan: Offset, next: Float) {
+        val focus = centroid - Offset(size.width / 2f, size.height / 2f)
+        val moved = focus + (offset - focus) * (next / scale) + pan
+        // Clamp to the fitted image, excluding the letterboxing around it.
+        val fit = minOf(size.width.toFloat() / image.width, size.height.toFloat() / image.height)
+        val dx = (image.width * fit * next - size.width).coerceAtLeast(0f) / 2
+        val dy = (image.height * fit * next - size.height).coerceAtLeast(0f) / 2
+        offset = Offset(moved.x.coerceIn(-dx, dx), moved.y.coerceIn(-dy, dy))
+        scale = next
+    }
+    Box(Modifier.fillMaxSize().clipToBounds()
+        .pointerInput(image) {
+            detectTapGestures(onDoubleTap = { at ->
+                transform(size, at, Offset.Zero, if (scale > 1f) 1f else 2f)
+            })
+        }
+        .pointerInput(image) {
+            detectTransformGestures { centroid, pan, zoom, _ ->
+                transform(size, centroid, pan, (scale * zoom).coerceIn(1f, 6f))
+            }
+        }) {
+        Image(image, name, Modifier.fillMaxSize().graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationX = offset.x
+            translationY = offset.y
+        }, contentScale = ContentScale.Fit)
+    }
+}
+
+/** The body of an explicitly opened image URL, at most 32 MB. */
 private fun fetch(url: String): ByteArray {
     val conn = URI(url).toURL().openConnection() as HttpURLConnection
     conn.connectTimeout = 10_000

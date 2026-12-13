@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -27,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -148,7 +146,7 @@ internal fun ProjectFileScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (opened.file.truncated) FileNotice(stringResource(if (image) R.string.image_too_large else R.string.file_truncated))
                         when {
-                            image && opened.bitmap != null -> Image(opened.bitmap.asImageBitmap(), baseName(path), Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit)
+                            image && opened.bitmap != null -> ZoomableImage(opened.bitmap.asImageBitmap(), baseName(path))
                             image -> Message(stringResource(R.string.image_unavailable), stringResource(R.string.image_unavailable_body))
                             opened.file.binary -> Message(stringResource(R.string.binary_file), stringResource(R.string.binary_file_body))
                             opened.text.isEmpty() -> Message(stringResource(R.string.file_empty), baseName(path))

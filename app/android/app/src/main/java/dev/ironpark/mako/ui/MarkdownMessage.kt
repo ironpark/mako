@@ -59,6 +59,8 @@ import com.mikepenz.markdown.compose.elements.MarkdownTableRow
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
+import com.mikepenz.markdown.model.ImageTransformer
+import com.mikepenz.markdown.model.NoOpImageTransformerImpl
 import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownPadding
@@ -74,6 +76,7 @@ import dev.ironpark.mako.R
 @Composable
 internal fun MarkdownMessage(
     text: String, modifier: Modifier = Modifier, onLink: ((String) -> Unit)? = null, onAnchor: () -> Unit = {},
+    images: ImageTransformer = remember { NoOpImageTransformerImpl() },
 ) {
     val state = rememberMarkdownState(text, retainState = true)
     val type = MaterialTheme.typography
@@ -105,6 +108,7 @@ internal fun MarkdownMessage(
     CompositionLocalProvider(LocalUriHandler provides links) {
         Markdown(
             markdownState = state,
+            imageTransformer = images,
             modifier = modifier.fillMaxWidth(),
             typography = markdownTypography(
                 h1 = type.titleLarge, h2 = type.titleMedium, h3 = type.titleSmall,

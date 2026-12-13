@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.CircleShape
@@ -124,6 +127,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.net.NodeProjectFiles
 import dev.ironpark.mako.net.envelope
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.AgentModel
@@ -160,6 +164,7 @@ fun ChatView(
     agent: String = "", onQuestion: (String, List<Question>) -> Unit = { _, _ -> }, onAnswer: () -> Unit = {},
     onFile: (ChatLink.File) -> Unit = {},
     pending: List<PendingMessage> = emptyList(),
+    onInsert: ((String) -> Unit)? = null,
     onMessages: (List<ChatMessage>) -> Unit = {},
     onSuggestion: (String) -> Unit = {},
     canRewindTurn: ((ChatMessage, Int, Boolean, TurnSegmentMeta?) -> Boolean)? = null,
@@ -360,7 +365,10 @@ fun ChatView(
     val hasFeedContent = messages.isNotEmpty() || pending.isNotEmpty() || streamBlocks.isNotEmpty() || showThinking
 
     val links = rememberLinkOpener(mesh, session, onFile)
-    val openFile: (String) -> Unit = { path -> onFile(ChatLink.File(path)) }
+    val currentFile by rememberUpdatedState(onFile)
+    val pictures = remember(mesh, session.nodeId, session.project) {
+        ChatPictures(NodeProjectFiles(mesh.daemon, session.nodeId), session.project) { currentFile(ChatLink.File(it)) }
+    }
     val (activeAgents, endedAgents) = remember(session.state, chat?.agentsList) {
         partitionSubagents(session, chat?.agentsList.orEmpty())
     }
@@ -368,6 +376,14 @@ fun ChatView(
     val keyed = remember(session.caps, request, latest) { if (agent.isEmpty()) keyedQuestions(session, latest) else emptyList() }
     LaunchedEffect(request, keyed) { if (agent.isEmpty()) questionChanged(request, keyed) }
     val list = rememberLazyListState()
+    var navigating by rememberSaveable(session.id, agent) { mutableStateOf(false) }
+    var target by remember(session.id, agent) { mutableStateOf<ChatHit?>(null) }
+    LaunchedEffect(target) {
+        if (target != null) {
+            delay(2400)
+            target = null
+        }
+    }
     val atEnd by remember { derivedStateOf { !list.canScrollForward } }
     val dragging by list.interactionSource.collectIsDraggedAsState()
     var follow by remember(session.id, agent) { mutableStateOf(true) }
@@ -403,10 +419,12 @@ fun ChatView(
         if (paging || start <= 0) return
         paging = true
         scope.launch {
-            val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { (it.key as? String)?.startsWith("m:") == true }
+            val anchor = if (navigating) null else list.layoutInfo.visibleItemsInfo.firstOrNull { (it.key as? String)?.startsWith("m:") == true }
             val before = shownTurns
             try {
-                val read = fetch(before = start, seen = 0L, patch = false) ?: return@launch
+                val offset = start
+                val read = fetch(before = offset, seen = 0L, patch = false) ?: return@launch
+                if (offset != start) return@launch
                 val joined = joinMessages(read.messagesList, older)
                 val grew = joined.size > older.size
                 older = joined
@@ -426,7 +444,7 @@ fun ChatView(
     }
     // At the top of what has been read, the earlier messages come by themselves.
     LaunchedEffect(list, start) {
-        snapshotFlow { !follow && start > 0 && list.firstVisibleItemIndex == 0 && list.layoutInfo.totalItemsCount > 1 }
+        snapshotFlow { !navigating && !follow && start > 0 && list.firstVisibleItemIndex == 0 && list.layoutInfo.totalItemsCount > 1 }
             .collect { top -> if (top) loadOlder() }
     }
 
@@ -434,28 +452,55 @@ fun ChatView(
     var lastTasks by remember(session.id, agent) { mutableStateOf<List<BackgroundTask>>(emptyList()) }
     if (sortedTasks.isNotEmpty()) lastTasks = sortedTasks
 
+    if (navigating) ChatNavigator(
+        turns, start > 0, paging, ::loadOlder,
+        onJump = { hit ->
+            val index = turns.indexOfFirst { it.key == hit.key }
+            if (index >= 0) {
+                follow = false
+                target = hit
+                list.requestScrollToItem(index + if (start > 0) 1 else 0)
+                navigating = false
+            }
+        },
+        onClose = { navigating = false },
+        error = error,
+    )
     Column(modifier) {
         // One row over the conversation: what the agent may do, its model, and how full its context is.
         val usage = chat?.takeIf { it.hasUsage() }?.usage
-        if (session.hasControls() || usage != null) Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (session.hasControls()) {
-                val fastModeActive = session.fastMode || (chat?.usage?.hasFastMode() == true && chat?.usage?.fastMode == true)
-                AgentControlsRow(
-                    c = session.controls,
-                    usage = chat?.usage,
-                    catalog = modelCatalog,
-                    fastMode = fastModeActive,
-                    onSetFastMode = if (session.controls.fastMode) ({ on ->
-                        scope.launch { runCatching { mesh.configure(session, fastMode = on) }.onFailure { error = it.message } }
-                    }) else null,
-                ) { mode, model, effort ->
-                    scope.launch { runCatching { mesh.configure(session, mode, model, effort) }.onFailure { error = it.message } }
-                }
+        if (!session.hasControls() && usage == null && turns.isNotEmpty()) {
+            TextButton(onClick = { navigating = true }, modifier = Modifier.padding(start = 6.dp)) {
+                Icon(Icons.Outlined.Search, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.search_chat))
             }
-            if (usage != null) UsageChip(usage)
+        } else if (session.hasControls() || usage != null) Row(
+            Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (session.hasControls()) {
+                    val fastModeActive = session.fastMode || (chat?.usage?.hasFastMode() == true && chat?.usage?.fastMode == true)
+                    AgentControlsRow(
+                        c = session.controls,
+                        usage = chat?.usage,
+                        catalog = modelCatalog,
+                        fastMode = fastModeActive,
+                        onSetFastMode = if (session.controls.fastMode) ({ on ->
+                            scope.launch { runCatching { mesh.configure(session, fastMode = on) }.onFailure { error = it.message } }
+                        }) else null,
+                    ) { mode, model, effort ->
+                        scope.launch { runCatching { mesh.configure(session, mode, model, effort) }.onFailure { error = it.message } }
+                    }
+                }
+                if (usage != null) UsageChip(usage)
+            }
+            if (turns.isNotEmpty()) IconButton(onClick = { navigating = true }) {
+                Icon(Icons.Outlined.Search, stringResource(R.string.search_chat))
+            }
         }
         AnimatedVisibility(
             visible = error != null,
@@ -505,11 +550,12 @@ fun ChatView(
                             }
                         }
                         items(turns, key = { "m:" + it.key }, contentType = { if (it.tools) "tools" else it.messages.first().role }) { t ->
+                            val hit = target?.takeIf { it.key == t.key }
                             val itemMod = Modifier.animateItem(
                                 fadeInSpec = MakoMotion.fastTween(),
                                 placementSpec = MakoMotion.SnappyIntOffsetSpring,
                             )
-                            if (t.tools) ToolRun(t, itemMod)
+                            if (t.tools) ToolRun(t, itemMod, hit?.index, pictures)
                             else {
                                 val msg = t.messages.first()
                                 val uIdx = userTurnIndices[msg] ?: -1
@@ -518,12 +564,15 @@ fun ChatView(
                                     onRewindUserTurn != null &&
                                     (canRewindTurn == null || canRewindTurn(msg, uIdx, fullHistory, segMeta))
                                 MessageItem(
-                                    msg, mesh, session, links, openFile,
+                                    msg, pictures, links,
                                     onAnchor = { follow = false },
+                                    onInsert = onInsert,
                                     onRewind = if (rewindAllowed) ({
                                         onRewindUserTurn(msg, uIdx, fullHistory, segMeta)
                                     }) else null,
-                                    modifier = itemMod,
+                                    modifier = if (hit == null) itemMod else itemMod.background(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f), RoundedCornerShape(12.dp),
+                                    ),
                                 )
                             }
                         }
@@ -546,7 +595,7 @@ fun ChatView(
                                 )
                                 when (block.kind) {
                                     "text" -> Box(itemMod) {
-                                        MarkdownMessage(block.text, onLink = links, onAnchor = { follow = false })
+                                        MarkdownMessage(block.text, onLink = links, onAnchor = { follow = false }, images = pictures)
                                     }
                                     "tool" -> LiveToolCard(block, itemMod)
                                 }
@@ -1135,34 +1184,26 @@ private fun BackgroundTaskRow(task: BackgroundTask) {
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun MessageItem(
-    m: ChatMessage, mesh: Mesh, session: SessionInfo, onLink: (String) -> Unit, openFile: (String) -> Unit,
+internal fun MessageItem(
+    m: ChatMessage, pictures: ChatPictures, onLink: (String) -> Unit,
     onAnchor: () -> Unit = {},
     onRewind: (() -> Unit)? = null,
+    onInsert: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val documents = remember(m.text, session.project) { documentRefs(m.text, session.project) }
+    val documents = remember(m.text, pictures.project) { documentRefs(m.text, pictures.project) }
     @Composable
     fun Documents() {
         if (documents.isNotEmpty()) FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (path in documents) FileChip(baseName(path), onClick = { openFile(path) })
+            for (path in documents) FileChip(baseName(path), onClick = { pictures.open(path) })
         }
     }
     when {
         m.role == "user" -> Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // The images it holds, and those it names by their paths, over it.
-            val named = remember(m.text, session.project) { imageRefs(m.text, session.project).filterNot { it in m.imagesList } }
-            if (m.imagesCount + named.size > 0) FlowRow(
-                Modifier.widthIn(max = 320.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (p in m.imagesList) RemoteThumbnail(mesh.daemon, session.nodeId, p, named = false, onOpen = { openFile(p) })
-                for (p in named) RemoteThumbnail(mesh.daemon, session.nodeId, p, named = true, onOpen = { openFile(p) })
-            }
+            MessagePictures(m, pictures)
             Documents()
             if (m.text.isNotBlank()) Surface(
                 color = MakoColors.userBubble,
@@ -1178,14 +1219,17 @@ private fun MessageItem(
                     ),
             ) {
                 Text(
-                    m.text, modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                    linkedPrompt(m.text, onLink), modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                     color = MakoColors.onUserBubble, style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            if (m.text.isNotBlank()) ChatMessageActions(m.text, true, onInsert, onRewind)
         }
         else -> Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            MarkdownMessage(m.text, onLink = onLink, onAnchor = onAnchor)
+            if (m.text.isNotBlank()) MarkdownMessage(m.text, onLink = onLink, onAnchor = onAnchor, images = pictures)
+            MessagePictures(m, pictures)
             Documents()
+            if (m.text.isNotBlank() && m.role != "handoff") ChatMessageActions(m.text, false, onInsert, null)
         }
     }
 }
@@ -1197,9 +1241,10 @@ private fun MessageItem(
  * run starts open, as the agent's work in hand.
  */
 @Composable
-private fun ToolRun(t: ChatTurn, modifier: Modifier = Modifier) {
+internal fun ToolRun(t: ChatTurn, modifier: Modifier = Modifier, target: Int? = null, pictures: ChatPictures? = null) {
     // Unless it is turned by hand, a run's fold follows whether it is the last.
     var turned by rememberSaveable(t.key) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(target) { if (target != null) turned = true }
     val folds = t.messages.size >= FOLD_RUN
     val open = !folds || (turned ?: !t.folded)
     Surface(
@@ -1244,7 +1289,10 @@ private fun ToolRun(t: ChatTurn, modifier: Modifier = Modifier) {
                 if (open) HorizontalDivider(Modifier.padding(start = 12.dp), color = MakoColors.subtleDivider)
             }
             if (open) Column(Modifier.padding(vertical = 4.dp)) {
-                for (m in t.messages) key(messageKey(m)) { ToolItem(m) }
+                for ((i, m) in t.messages.withIndex()) key(messageKey(m)) {
+                    ToolItem(m, target == i)
+                    if (pictures != null) MessagePictures(m, pictures, Modifier.padding(start = 48.dp, end = 8.dp))
+                }
             }
         }
     }
@@ -1284,14 +1332,23 @@ private fun ToneChip(text: String, color: Color, modifier: Modifier = Modifier) 
  * the conversation.
  */
 @Composable
-private fun ToolItem(m: ChatMessage) {
+private fun ToolItem(m: ChatMessage, focused: Boolean) {
     var open by remember(m.id, m.text) { mutableStateOf(m.error) }
+    val anchor = remember { BringIntoViewRequester() }
+    LaunchedEffect(focused) {
+        if (focused) {
+            open = true
+            withFrameNanos { }
+            anchor.bringIntoView()
+        }
+    }
     val label = remember(m.detail, m.text) { toolLabel(m.detail, m.text) }
     Column(
-        Modifier.fillMaxWidth().clickable(enabled = m.result.isNotEmpty() || m.text.isNotEmpty()) { open = !open }
+        Modifier.fillMaxWidth().background(if (focused) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .clickable(enabled = m.result.isNotEmpty() || m.text.isNotEmpty()) { open = !open }
             .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)
     ) {
-        Row(Modifier.heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.bringIntoViewRequester(anchor).heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
                 when {
                     m.pending -> PulsingStatusDot(StatusColors.Working, active = true, size = 7.dp)

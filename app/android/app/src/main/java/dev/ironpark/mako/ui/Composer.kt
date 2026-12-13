@@ -47,6 +47,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.ironpark.mako.net.NodeProjectFiles
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.util.baseName
@@ -244,10 +245,11 @@ internal fun Composer(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom,
                 ) {
+                    val files = remember(mesh, session.nodeId) { NodeProjectFiles(mesh.daemon, session.nodeId) }
                     for (a in attached) key(a.path) {
                         val remove: () -> Unit = { set(withoutWord(editing.text, a.word)) }
                         if (a.image) Box {
-                            RemoteThumbnail(mesh.daemon, session.nodeId, a.path, named = false, onOpen = { onOpen(a.path) })
+                            RemoteThumbnail(files, a.path, named = false, onOpen = { onOpen(a.path) })
                             Surface(Modifier.align(Alignment.TopEnd).padding(3.dp).size(24.dp).clickable(onClick = remove),
                                 shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f)) {
                                 Icon(Icons.Filled.Close, stringResource(R.string.attach_remove), Modifier.padding(4.dp))

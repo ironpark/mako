@@ -1,6 +1,8 @@
 package dev.ironpark.mako.ui
 
 import dev.ironpark.mako.util.remoteJoin
+import dev.ironpark.mako.v2.ChatMessage
+import dev.ironpark.mako.workspace.Json
 import java.net.URI
 import java.net.URLDecoder
 
@@ -131,11 +133,27 @@ private fun cleanRemote(path: String, separator: Char): String {
  * The paths of the images text names, as words of their own, each once:
  * those relative to project resolved against it.
  */
-internal fun imageRefs(text: String, project: String): List<String> = text.split(Regex("\\s+"))
-    .map { it.trim('"', '\'', '`', '(', ')', '[', ']', '<', '>', ',', ';') }
-    .filter { it.isNotEmpty() && imageFile(it) && !it.contains("://") }
-    .map { resolveRemote(project, it) }
-    .distinct()
+private val imageWord = Regex("""!?\[[^\]\n]*\]\((<[^>\n]+>|[^)\n]+)\)|`([^`\n]+)`|\S+""")
+
+internal fun imageRefs(text: String, project: String, markdown: Boolean = true): List<String> =
+    imageWord.findAll(text).mapNotNull { match ->
+        // The Markdown renderer places embedded pictures in the paragraph itself.
+        if (markdown && match.value.startsWith("![")) return@mapNotNull null
+        val raw = match.groups[1]?.value ?: match.groups[2]?.value
+            ?: match.value.trimEnd('.', '!', '。').trim('"', '\'', '`', '(', ')', '[', ']', '<', '>', ',', ';')
+        if (raw.contains("](") || !imageFile(raw.trimEnd('>').substringBefore('?').substringBefore('#'))) return@mapNotNull null
+        (chatLink(raw, project) as? ChatLink.File)?.path
+    }.distinct().take(8).toList()
+
+/** Read and view_image carry a literal path in the normalized tool arguments. */
+internal fun toolImage(m: ChatMessage, project: String): String? {
+    if (m.error || m.pending || m.output) return null
+    if (m.kind != "read" && !m.tool.equals("view_image", true) && !m.tool.equals("read", true)) return null
+    val args = runCatching { Json.raw(m.text).members() }.getOrNull()
+    val path = args?.get("path")?.string() ?: args?.get("file_path")?.string() ?: m.detail
+    if (!imageFile(path) || "://" in path) return null
+    return resolveRemote(project, path)
+}
 
 /** text with word, the first time it is a word of its own, taken out. */
 internal fun withoutWord(text: String, word: String): String {

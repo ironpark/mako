@@ -10,6 +10,26 @@ import org.junit.Test
 class ChatLinksTest {
     private val project = "/home/me/api"
 
+    @Test fun picturesRespectTheProjectAndLeaveInlineMarkdownToTheRenderer() {
+        val text = "![inline](a.png) [shot 2](docs/a%20b.png) `images/new shot.jpg` file:///tmp/test.webp " +
+            "https://example.com/remote.jpg [online](https://example.com/photo.png) ./docs/a%20b.png"
+        val expected = listOf("$project/docs/a b.png", "$project/images/new shot.jpg", "/tmp/test.webp")
+        assertEquals(expected, imageRefs(text, project))
+        assertEquals(listOf("$project/a.png") + expected, imageRefs(text, project, markdown = false))
+    }
+
+    @Test fun onlySuccessfulImageReadsBecomeToolPreviews() {
+        val read = ChatMessage.newBuilder().setRole("tool").setKind("read").setId("a")
+            .setText("""{"path":"images/shot 1.png"}""").build()
+        assertEquals("$project/images/shot 1.png", toolImage(read, project))
+        assertNull(toolImage(read.toBuilder().setError(true).build(), project))
+        assertNull(toolImage(read.toBuilder().setPending(true).build(), project))
+        assertNull(toolImage(read.toBuilder().setKind("shell").build(), project))
+        val output = ChatMessage.newBuilder().setRole("tool").setOutput(true).setId("a").addImages("/tmp/a.png").build()
+        val merged = joinMessages(listOf(read), listOf(output)).single()
+        assertEquals(listOf("/tmp/a.png"), merged.imagesList)
+    }
+
     @Test fun pathsResolveAgainstTheProjectWithTheirLines() {
         assertEquals(ChatLink.File("/home/me/api/src/main.go"), chatLink("src/main.go", project))
         assertEquals(ChatLink.File("/home/me/api/src/main.go", 12), chatLink("./src/main.go:12", project))

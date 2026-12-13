@@ -253,6 +253,9 @@ internal fun SessionScreen(
             drafts.reconcile(node, id, text, fromSelf = true)
         }
     }
+    fun insertInComposer(text: String) {
+        editDraft(appendToDraft(drafts[node, id], text))
+    }
     fun submitted(text: String) {
         val other = hostState?.draft?.takeIf { it.clientId != clientId }?.text
         drafts.submitted(node, id, text, other)
@@ -784,6 +787,7 @@ internal fun SessionScreen(
                         onAnswer = { if (keyed.isNotEmpty()) form = true else question = true },
                         onFile = onFile,
                         pending = pendingMessages,
+                        onInsert = ::insertInComposer,
                         onMessages = { msgs ->
                             latestMessages = msgs
                             pendingMessages = settlePending(pendingMessages, msgs, System.currentTimeMillis())
@@ -842,10 +846,7 @@ internal fun SessionScreen(
                                         ?.setPrimaryClip(ClipData.newPlainText("mako", answer))
                                     Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
                                 },
-                                onSendToComposer = { answer ->
-                                    val cur = drafts[node, id].trimEnd()
-                                    editDraft(if (cur.isEmpty()) answer else "$cur\n\n$answer")
-                                },
+                                onSendToComposer = ::insertInComposer,
                                 onDismiss = ::dismissSideQuestion,
                                 onLink = links,
                             )

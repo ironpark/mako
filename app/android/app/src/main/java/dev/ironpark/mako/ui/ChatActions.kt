@@ -57,7 +57,8 @@ internal fun joinMessages(older: List<ChatMessage>, newer: List<ChatMessage>): L
     for (message in newer) {
         val index = calls[message.id]
         if (index != null && message.role == "tool" && message.output) {
-            out[index] = out[index].toBuilder().setResult(message.text).setError(message.error).setPending(false).build()
+            out[index] = out[index].toBuilder().setResult(message.text).setError(message.error)
+                .addAllImages(message.imagesList).setPending(false).build()
         } else out += message
     }
     return out
