@@ -298,6 +298,9 @@ func (m *model) pruneDirs() {
 // refreshFiles reads the project again, every folder of it shown, and
 // every folder open in them.
 func (m *model) refreshFiles() {
+	for _, g := range ggui.Peek(m.diffChanges.FileGroups) {
+		m.loadDiffChanges(g, true)
+	}
 	open := ggui.Peek(m.files.Open)
 	for _, r := range ggui.Peek(m.Roots).Roots {
 		m.reloadOpen(r.Node, r.Path, open)
@@ -606,28 +609,19 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 		}
 		return slices.DeleteFunc(kids, func(k fileItem) bool { return tops[k.Key] })
 	}
+	marks := ggui.Derived(func() map[string]string {
+		return m.fileGitMarks(m.diffChanges.FileGroups.Get(), m.diffChanges.Groups.Get())
+	}).WithEqual(maps.Equal)
 	tree := ui.Tree(roots, func(it fileItem) string { return it.Key }, children,
 		func(item ggui.Readable[fileItem]) ggui.Widget {
 			it := ggui.Untrack(item.Get)
 			if it.Stub {
 				return muted(widget.Text(it.Name).Size(12.5).NoWrap().Ellipsis())
 			}
-			label := widget.Text(it.Name).Size(12.5).NoWrap().Ellipsis()
-			if it.Ignored {
-				label = label.Color(skin.ExtraMuted)
-			}
-			leadIcon := func(open bool) ggui.Widget {
-				w := fileTypeIcon(it.Name, it.Dir, open).Size(14)
-				if it.Ignored {
-					w = w.Color(skin.ExtraMuted)
-				}
-				return w
-			}
-			lead := leadIcon(false)
-			if it.Dir { // a folder's icon opens with it
-				lead = ggui.View(ggui.Map(m.files.Open, func(o map[string]bool) bool { return o[it.Key] }), leadIcon)
-			}
-			var row ggui.Widget = widget.Row(lead, widget.Expanded(label)).Gap(7)
+			status := ggui.Map(marks, func(index map[string]string) string { return index[it.Key] })
+			var row ggui.Widget = ggui.View(status, func(change string) ggui.Widget {
+				return fileTreeLabel(m, it, change)
+			})
 			if it.Dir {
 				if m.onThisMachine(it.Node) {
 					row = litDrop(row, func(d pathDrag) { m.dropInto(d, it) }, func(paths []string) {

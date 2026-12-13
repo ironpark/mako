@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// diffChanges tracks the changed-file lists for open diff tabs independently
+// diffChanges tracks the changed-file lists for Files and open diff tabs independently
 // of the bundled Git plugin panel: working-tree groups (for siblings and
 // live refresh via watchTree / session gitStamp / fallback poll) and commit
 // file lists (for stepping through a commit's files).
@@ -63,6 +63,7 @@ type diffGroupRead struct {
 // diffChangesState holds the reactive file lists and in-flight tracking for
 // open diff tabs. UI goroutine only.
 type diffChangesState struct {
+	FileGroups     ggui.Readable[[]diffGroup]
 	Groups         *ggui.StateValue[map[diffGroup]*protocol.GitChanges]
 	Commits        *ggui.StateValue[map[diffCommitKey][]*protocol.GitFile]
 	groupReads     map[diffGroup]*diffGroupRead
@@ -99,9 +100,12 @@ func (d diffTab) commitKey() diffCommitKey {
 }
 
 // openDiffGroups returns the unique working-tree groups and commit keys of
-// currently open diff tabs.
-func openDiffGroups(diffs map[string]diffTab) (map[diffGroup]bool, map[diffCommitKey]bool) {
+// currently open diff tabs and the visible Files panel.
+func openDiffGroups(diffs map[string]diffTab, files []diffGroup) (map[diffGroup]bool, map[diffCommitKey]bool) {
 	groups := map[diffGroup]bool{}
+	for _, g := range files {
+		groups[g] = true
+	}
 	commits := map[diffCommitKey]bool{}
 	for _, d := range diffs {
 		if d.Pull > 0 {
@@ -116,22 +120,35 @@ func openDiffGroups(diffs map[string]diffTab) (map[diffGroup]bool, map[diffCommi
 	return groups, commits
 }
 
+func (m *model) peekDiffGroups() (map[diffGroup]bool, map[diffCommitKey]bool) {
+	return openDiffGroups(ggui.Peek(m.layout.Diffs), ggui.Peek(m.diffChanges.FileGroups))
+}
+
 // followDiffChanges watches the work trees and session stamps of open
 // working-tree diff tabs, and polls those whose nodes do not watch them.
 // It runs under the window's owner (setup).
 func followDiffChanges(m *model) {
 	// Prune cached state and scroll controllers when diff tabs close or replace previews.
-	ggui.Watch(m.layout.Diffs, func(diffs map[string]diffTab) {
-		groups, commits := openDiffGroups(diffs)
+	ggui.Effect(func() ggui.Cleanup {
+		diffs := m.layout.Diffs.Get()
+		groups, commits := openDiffGroups(diffs, m.diffChanges.FileGroups.Get())
 		m.pruneDiffChanges(groups, commits)
 		if m.diffSearch != nil {
 			m.diffSearch.pruneScrolls(diffs)
 		}
+		return nil
+	})
+
+	ggui.Effect(func() ggui.Cleanup {
+		for _, g := range m.diffChanges.FileGroups.Get() {
+			m.loadDiffChanges(g, false)
+		}
+		return nil
 	})
 
 	// Track open working-tree groups.
 	openGroups := ggui.Derived(func() []diffGroup {
-		groups, _ := openDiffGroups(m.layout.Diffs.Get())
+		groups, _ := openDiffGroups(m.layout.Diffs.Get(), m.diffChanges.FileGroups.Get())
 		out := make([]diffGroup, 0, len(groups))
 		for g := range groups {
 			out = append(out, g)
@@ -160,7 +177,7 @@ func followDiffChanges(m *model) {
 		return out
 	}).WithEqual(slices.Equal)
 
-	// Watch work trees and run fallback poll only while working-tree diff tabs are open.
+	// Watch work trees and run fallback poll only for visible trees and open diffs.
 	ggui.Effect(func() ggui.Cleanup {
 		groups := openGroups.Get()
 		if len(groups) == 0 {
@@ -176,8 +193,9 @@ func followDiffChanges(m *model) {
 			}
 		}
 		stopPoll := m.every(gitRefresh, func() {
+			known := ggui.Peek(m.diffChanges.Groups)
 			for _, g := range ggui.Peek(openGroups) {
-				if !m.treeWatched(g.watchRoot()) {
+				if !m.treeWatched(g.watchRoot()) && !known[g].GetNotRepo() {
 					m.loadDiffChanges(g, true)
 				}
 			}
@@ -279,7 +297,7 @@ func (m *model) loadDiffChanges(g diffGroup, refreshOpen bool) {
 		if !again {
 			delete(m.diffChanges.groupReads, g)
 		}
-		groups, _ := openDiffGroups(ggui.Peek(m.layout.Diffs))
+		groups, _ := m.peekDiffGroups()
 		if err == nil && groups[g] {
 			m.diffChanges.Groups.Update(func(v map[diffGroup]*protocol.GitChanges) map[diffGroup]*protocol.GitChanges {
 				next := maps.Clone(v)
@@ -359,7 +377,7 @@ func (m *model) loadDiffCommit(k diffCommitKey) {
 		return c.GitShow(ctx, req)
 	}, func(info *protocol.GitCommitInfo, err error) {
 		delete(m.diffChanges.commitInFlight, k)
-		_, commits := openDiffGroups(ggui.Peek(m.layout.Diffs))
+		_, commits := m.peekDiffGroups()
 		if err == nil && commits[k] {
 			m.diffChanges.Commits.Update(func(v map[diffCommitKey][]*protocol.GitFile) map[diffCommitKey][]*protocol.GitFile {
 				next := maps.Clone(v)
@@ -376,7 +394,7 @@ func (m *model) diffTreesChanged(node string, trees []string) {
 	if len(trees) == 0 {
 		return
 	}
-	groups, _ := openDiffGroups(ggui.Peek(m.layout.Diffs))
+	groups, _ := m.peekDiffGroups()
 	for g := range groups {
 		if g.Root.Node != node {
 			continue
@@ -390,7 +408,7 @@ func (m *model) diffTreesChanged(node string, trees []string) {
 // rereadDiffChanges reloads all open working-tree diff groups on node after
 // its file-watch stream reconnects.
 func (m *model) rereadDiffChanges(node string) {
-	groups, _ := openDiffGroups(ggui.Peek(m.layout.Diffs))
+	groups, _ := m.peekDiffGroups()
 	for g := range groups {
 		if g.Root.Node == node {
 			m.loadDiffChanges(g, true)

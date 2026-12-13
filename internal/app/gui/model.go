@@ -225,6 +225,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.recorder = newStreamRecorder(recordDir())
 	m.recorder.on.Store(p.RecordStreams)
 	m.Roots = ggui.Derived(m.panelRoots).WithEqual(deepEqual)
+	m.diffChanges.FileGroups = ggui.Derived(m.fileGitGroups).WithEqual(slices.Equal)
 	m.dark = ggui.Derived(func() bool { return m.themePalette().Dark })
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
