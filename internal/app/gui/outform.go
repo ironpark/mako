@@ -239,7 +239,7 @@ func stdoutToFile(redirs []*syntax.Redirect) bool {
 			fd = r.N.Value
 		}
 		switch r.Op {
-		case syntax.RdrOut, syntax.AppOut, syntax.ClbOut:
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob:
 			if fd == "1" {
 				out = wordText(r.Word) != "/dev/stdout" && wordText(r.Word) != "/dev/stderr"
 			}

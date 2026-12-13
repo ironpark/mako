@@ -14,7 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -74,12 +74,7 @@ func outputView(m *model, id string, f outForm, result string, lines []string, c
 		}
 		return grepCard(m, id, g, grepPattern(f.Pattern), searched), T("Matches"), Tf("%d matches", g.Hits)
 	case outDiff:
-		files := gitops.ParseUnifiedDiff(result)
-		if len(files) == 0 {
-			if d := bareDiff(lines); len(d) > 0 {
-				files = []*protocol.Diff{{Lines: d}}
-			}
-		}
+		files := gitref.ParseUnifiedDiff(result)
 		if len(files) == 0 {
 			return nil, "", ""
 		}
@@ -173,28 +168,6 @@ func codeLineHeight(m *model) float64 {
 		return max(ggui.Peek(m.Prefs).LineHeight, 1.2)
 	}
 	return 1.2
-}
-
-// bareDiff reads a unified diff of one file that names none, as diff -u
-// prints one, into its lines.
-func bareDiff(lines []string) []*protocol.DiffLine {
-	var out []*protocol.DiffLine
-	in := false
-	for _, l := range lines {
-		switch {
-		case strings.HasPrefix(l, "@@"):
-			in = true
-			out = append(out, &protocol.DiffLine{Op: "@", Text: l})
-		case !in:
-		case strings.HasPrefix(l, "+"), strings.HasPrefix(l, "-"), strings.HasPrefix(l, " "):
-			out = append(out, &protocol.DiffLine{Op: l[:1], Text: l[1:]})
-		case l == "":
-			out = append(out, &protocol.DiffLine{Op: " "})
-		default:
-			in = false
-		}
-	}
-	return out
 }
 
 // diffOutput is a diff's files, each under its path and how much it adds

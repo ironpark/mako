@@ -673,20 +673,6 @@ func isSwarmSyncTool(msg *protocol.ChatMessage) bool {
 	return false
 }
 
-// sameRawTool reports whether every message in msgs invokes the same raw tool.
-func sameRawTool(msgs []*protocol.ChatMessage) bool {
-	if len(msgs) <= 1 {
-		return true
-	}
-	first := toolGroupName(msgs[0])
-	for _, msg := range msgs[1:] {
-		if toolGroupName(msg) != first {
-			return false
-		}
-	}
-	return true
-}
-
 // swarmSyncSummary builds a concise ordered breakdown of a coalesced swarm sync
 // run, e.g. "Read board ×6 · Wait for board ×4 · Manage task · Schedule".
 func swarmSyncSummary(msgs []*protocol.ChatMessage) string {

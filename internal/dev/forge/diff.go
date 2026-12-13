@@ -10,7 +10,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -75,7 +75,7 @@ func (g *github) diff(ctx context.Context, _ string, n int64) (string, error) {
 // into each file's diff by its new path, a deleted file's by its old.
 func ParseDiff(text string) map[string]*protocol.Diff {
 	out := map[string]*protocol.Diff{}
-	for _, d := range gitops.ParseUnifiedDiff(text) {
+	for _, d := range gitref.ParseUnifiedDiff(text) {
 		out[d.Path] = d
 	}
 	return out

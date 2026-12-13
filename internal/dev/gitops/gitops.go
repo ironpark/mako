@@ -33,7 +33,7 @@ import (
 const maxCounted = 4 << 20
 
 // MaxDiffLines caps a diff's lines; the rest is left out as truncated.
-const MaxDiffLines = 5000
+const MaxDiffLines = gitref.MaxDiffLines
 
 // Status reports the changes of the work tree dir is in, against HEAD,
 // staged or not. A dir in no repository reports NotRepo. git is given

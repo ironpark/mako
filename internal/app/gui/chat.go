@@ -870,12 +870,6 @@ func (l *lane) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(l.child, ggui.Rct(ggui.Pt(r.Origin.X+(r.Size.W-l.size.W)/2, r.Origin.Y), l.size))
 }
 
-// toolGroupName names the tool a tool message belongs to.
-func toolGroupName(msg *protocol.ChatMessage) string {
-	name, _, _, _, _ := toolParts(msg)
-	return name
-}
-
 // chatTurns draws the conversation: the user on the right, the agent's prose
 // as a page, and each run of the calls it made between two things it said
 // as one work log.

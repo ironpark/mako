@@ -34,10 +34,11 @@ func TestASessionListsAndEndsWhatItRuns(t *testing.T) {
 		list = got.GetSessions()[0].GetProcesses()
 		return len(list) >= 4 && got.GetSupported()
 	})
-	// The first argument is the kernel's path to the executable.
+	// The first argument is as the process was started on Linux, and the
+	// kernel's path to the executable on macOS.
 	by := func(cmd string) *protocol.SessionProcess {
 		for _, p := range list {
-			if strings.HasSuffix(p.GetCommand(), "/"+cmd) {
+			if p.GetCommand() == cmd || strings.HasSuffix(p.GetCommand(), "/"+cmd) {
 				return p
 			}
 		}

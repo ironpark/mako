@@ -755,12 +755,6 @@ func (s *sessionViewState) pruneSubagentParents(sessions []*protocol.SessionInfo
 	})
 }
 
-// hostIn returns the tab hosting active inside tabs using remembered subagent
-// parent links.
-func (s *sessionViewState) hostIn(x sessionIndex, tabs []string, active string) string {
-	return x.hostInWithParents(tabs, active, s.subagentParents)
-}
-
 // tabHosts resolves each tab in tabs to its host tab using remembered subagent
 // parent links.
 func (s *sessionViewState) tabHosts(x sessionIndex, tabs []string) map[string]string {

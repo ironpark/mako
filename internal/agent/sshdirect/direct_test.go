@@ -86,7 +86,7 @@ stash@{0}	1700000000	WIP on main
 +new
  tail
 `
-	d := ParseUnifiedDiff("a.txt", rawDiff)
+	d := oneFileDiff("a.txt", rawDiff)
 	if d.GetBinary() || len(d.GetLines()) != 5 {
 		t.Fatalf("diff lines = %d, want 5", len(d.GetLines()))
 	}

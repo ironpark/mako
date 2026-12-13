@@ -1164,71 +1164,20 @@ fi`, sshremote.RemotePathPrelude, remoteUntrackedDiffHelper, sshremote.ShellQuot
 	if err != nil {
 		return nil, err
 	}
-	d := ParseUnifiedDiff(req.GetPath(), string(out))
+	d := oneFileDiff(req.GetPath(), string(out))
 	d.DiffScope = diffScope
 	return d, nil
 }
 
-// ParseUnifiedDiff converts a standard unified diff into protocol.Diff lines.
-func ParseUnifiedDiff(filePath, raw string) *protocol.Diff {
-	d := &protocol.Diff{Path: filePath}
-	var oldLine, newLine int64
-	inHunk := false
-	for line := range strings.SplitSeq(raw, "\n") {
-		if strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch" {
-			d.Binary = true
-			d.Lines = nil
-			return d
-		}
-		if strings.HasPrefix(line, "@@ ") {
-			inHunk = true
-			oldLine, newLine = parseHunkHeader(line)
-			d.Lines = append(d.Lines, &protocol.DiffLine{Op: "@", Text: line})
-			continue
-		}
-		if !inHunk {
-			continue
-		}
-		if len(d.Lines) >= gitops.MaxDiffLines {
-			d.Truncated = true
-			break
-		}
-		if line == "" {
-			continue
-		}
-		switch line[0] {
-		case '+':
-			d.Lines = append(d.Lines, &protocol.DiffLine{Op: "+", Text: line[1:], New: newLine})
-			newLine++
-		case '-':
-			d.Lines = append(d.Lines, &protocol.DiffLine{Op: "-", Text: line[1:], Old: oldLine})
-			oldLine++
-		case ' ':
-			d.Lines = append(d.Lines, &protocol.DiffLine{Op: " ", Text: line[1:], Old: oldLine, New: newLine})
-			oldLine++
-			newLine++
-		}
+// oneFileDiff is the diff of the file at path that raw, a unified diff of
+// it alone, holds; one with no lines where raw holds none.
+func oneFileDiff(path, raw string) *protocol.Diff {
+	d := &protocol.Diff{}
+	if files := gitref.ParseUnifiedDiff(raw); len(files) > 0 {
+		d = files[0]
 	}
+	d.Path = path
 	return d
-}
-
-func parseHunkHeader(hdr string) (oldStart, newStart int64) {
-	// Format: @@ -oldStart,oldCount +newStart,newCount @@
-	rest := strings.TrimPrefix(hdr, "@@ ")
-	fields := strings.Fields(rest)
-	if len(fields) < 2 {
-		return 1, 1
-	}
-	parseRange := func(tok string) int64 {
-		tok = strings.TrimLeft(tok, "-+")
-		start, _, _ := strings.Cut(tok, ",")
-		n, err := strconv.ParseInt(start, 10, 64)
-		if err != nil || n < 1 {
-			return 1
-		}
-		return n
-	}
-	return parseRange(fields[0]), parseRange(fields[1])
 }
 
 // GitLog lists recent commits on the remote SSH host. When req.Base is set,

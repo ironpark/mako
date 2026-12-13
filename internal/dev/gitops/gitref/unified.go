@@ -1,6 +1,7 @@
-package gitops
+package gitref
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,7 +11,9 @@ import (
 // ParseUnifiedDiff reads a unified diff of many files, as git diff writes
 // it, into each file's diff in the order it gives them, a file by its new
 // path, a deleted file by its old. What comes before the first diff --git
-// line, as git show's commit, is left out.
+// line, as git show's commit, is left out; with none, a diff of one file
+// begins at its --- header or its first hunk, as diff -u writes it, named
+// by its +++ header if it has one.
 func ParseUnifiedDiff(text string) []*protocol.Diff {
 	var out []*protocol.Diff
 	var cur *protocol.Diff
@@ -18,6 +21,10 @@ func ParseUnifiedDiff(text string) []*protocol.Diff {
 	inHunk := false
 	for line := range strings.Lines(text) {
 		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if cur == nil && len(out) == 0 && (strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@")) {
+			cur = &protocol.Diff{} // diff -u's, with no diff --git line
+			out = append(out, cur)
+		}
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			cur = &protocol.Diff{Path: gitPath(line)}
@@ -38,7 +45,9 @@ func ParseUnifiedDiff(text string) []*protocol.Diff {
 			case strings.HasPrefix(line, "Binary files ") || strings.HasPrefix(line, "GIT binary patch"):
 				cur.Binary = true
 			case strings.HasPrefix(line, "+++ ") && line != "+++ /dev/null":
-				cur.Path = cmpPath(strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/"), cur.Path)
+				// diff -u writes the file's time after a tab.
+				name, _, _ := strings.Cut(strings.TrimPrefix(line, "+++ "), "\t")
+				cur.Path = cmpPath(strings.TrimPrefix(name, "b/"), cur.Path)
 			case strings.HasPrefix(line, "rename to "):
 				cur.Path = cmpPath(strings.TrimPrefix(line, "rename to "), cur.Path)
 			}
@@ -67,7 +76,10 @@ func ParseUnifiedDiff(text string) []*protocol.Diff {
 			inHunk = false
 		}
 	}
-	return out
+	// A line before the first file's that only looked like a header.
+	return slices.DeleteFunc(out, func(d *protocol.Diff) bool {
+		return d.GetPath() == "" && len(d.GetLines()) == 0 && !d.GetBinary()
+	})
 }
 
 func cmpPath(path, was string) string {
