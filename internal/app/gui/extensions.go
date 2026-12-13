@@ -267,7 +267,10 @@ func extensionsHeader(m *model) ggui.Widget {
 		return widget.Text(e).Size(12.5).Color(uitheme.Destructive)
 	})
 	return widget.Column(
-		widget.Row(widget.Expanded(search), show).Gap(10).Align(widget.AlignCenter),
+		widget.Responsive(460,
+			widget.Row(widget.Expanded(search), show).Gap(10).Align(widget.AlignCenter),
+			widget.Column(search, show).Gap(8).Stretch(),
+		),
 		kinds,
 		errNote,
 	).Gap(10).Stretch()
@@ -314,13 +317,12 @@ func extensionsList(m *model) ggui.Widget {
 func extensionCard(m *model, c extCard) ggui.Widget {
 	id := c.ID
 	head := []ggui.Widget{
-		widget.Text(c.Name).Size(15).Weight(ggui.WeightMedium).NoWrap(),
+		widget.Text(c.Name).Size(15).Weight(ggui.WeightMedium),
 		muted(widget.Text("v" + strings.TrimPrefix(c.Version, "v")).Size(13).NoWrap()),
 	}
 	for _, p := range c.Provides {
 		head = append(head, providesBadge(p))
 	}
-	head = append(head, widget.Spacer(), extensionAction(m, c))
 
 	description := strings.TrimSpace(c.Description)
 	second := []ggui.Widget{widget.Expanded(widget.Text(description).Size(13).MaxLines(2).Ellipsis())}
@@ -353,7 +355,10 @@ func extensionCard(m *model, c extCard) ggui.Widget {
 	}
 
 	rows := []ggui.Widget{
-		widget.Row(head...).Gap(8).Align(widget.AlignCenter),
+		widget.Row(
+			widget.Expanded(widget.Wrap(head...).Gap(8).RunGap(6).Align(widget.AlignCenter)),
+			extensionAction(m, c),
+		).Gap(8).Align(widget.AlignCenter),
 		widget.Row(second...).Gap(12).Align(widget.AlignCenter),
 		widget.Row(third...).Gap(6).Align(widget.AlignCenter),
 	}

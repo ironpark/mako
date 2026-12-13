@@ -273,7 +273,10 @@ func themeSwatch(p skin.Palette) ggui.Widget {
 	}
 	return card(
 		row(T("Surfaces"), T("Duplicate the theme to change its colours."), widget.Row(surfaces...).Gap(6)),
-		row(T("Terminal colours"), "", widget.Row(ansi...).Gap(4)),
+		row(T("Terminal colours"), "", widget.Wrap(
+			widget.Row(ansi[:8]...).Gap(4),
+			widget.Row(ansi[8:]...).Gap(4),
+		).Gap(4).RunGap(4)),
 	)
 }
 

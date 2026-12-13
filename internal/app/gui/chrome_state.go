@@ -18,14 +18,16 @@ import (
 // windowRegistry (window_registry.go).
 type chromeState struct {
 	// Sidebar, details panel, and split dimensions.
-	SidebarOpen  *ggui.StateValue[bool]
-	SidebarPage  *ggui.StateValue[string] // "" for Projects/Agents, or "plugin:<id>/<block>" / "builtin:inbox"
-	DetailsOpen  *ggui.StateValue[bool]
-	DetailsWidth *ggui.StateValue[float64] // right panel width following edge drag
-	SidebarWidth *ggui.StateValue[float64] // left sidebar width following edge drag
-	SidebarSplit *ggui.StateValue[float64] // sidebar projects' height
-	DetailTab    *ggui.StateValue[string]  // active block in details stack
-	AgentsSplit  *ggui.StateValue[float64] // agents panel's agents over messages split
+	panelBudget   *ggui.StateValue[float64] // available width beside the workspace
+	preferDetails *ggui.StateValue[bool]
+	SidebarOpen   *ggui.StateValue[bool]
+	SidebarPage   *ggui.StateValue[string] // "" for Projects/Agents, or "plugin:<id>/<block>" / "builtin:inbox"
+	DetailsOpen   *ggui.StateValue[bool]
+	DetailsWidth  *ggui.StateValue[float64] // right panel width following edge drag
+	SidebarWidth  *ggui.StateValue[float64] // left sidebar width following edge drag
+	SidebarSplit  *ggui.StateValue[float64] // sidebar projects' height
+	DetailTab     *ggui.StateValue[string]  // active block in details stack
+	AgentsSplit   *ggui.StateValue[float64] // agents panel's agents over messages split
 
 	// Sidebar project/folder scope and scroll reveal state (see sidebartree.go).
 	Scope         *ggui.StateValue[sidebarScope]
@@ -52,6 +54,8 @@ type chromeState struct {
 
 func newChromeState(prefsSig *ggui.StateValue[prefs], initialSidebarSplit float64) *chromeState {
 	c := &chromeState{
+		panelBudget:          ggui.State(float64(ggui.Unbounded)),
+		preferDetails:        ggui.State(false),
 		SidebarOpen:          ggui.State(true),
 		SidebarPage:          ggui.State(""),
 		DetailsOpen:          ggui.State(true),
@@ -89,9 +93,38 @@ func (c *chromeState) sidebarPage() string {
 	return c.SidebarPage.Get()
 }
 
-func (c *chromeState) toggleSidebar() { ggui.Toggle(c.SidebarOpen) }
+// In a compact window both panels can remain requested. Only the last
+// one selected is visible until the window has room for both again.
+func (c *chromeState) panelVisible(details bool) bool {
+	if !pick(details, c.DetailsOpen, c.SidebarOpen).Get() {
+		return false
+	}
+	if !pick(details, c.SidebarOpen, c.DetailsOpen).Get() {
+		return true
+	}
+	return c.panelBudget.Get() >= c.SidebarWidth.Get()+c.DetailsWidth.Get()+2*panelEdgeWidth || c.preferDetails.Get() == details
+}
 
-func (c *chromeState) toggleDetails() { ggui.Toggle(c.DetailsOpen) }
+func (c *chromeState) toggleSidebar() {
+	open := !ggui.Untrack(func() bool { return c.panelVisible(false) })
+	if open {
+		c.preferDetails.Set(false)
+	}
+	c.SidebarOpen.Set(open)
+}
+
+func (c *chromeState) toggleDetails() {
+	if ggui.Untrack(func() bool { return c.panelVisible(true) }) {
+		c.DetailsOpen.Set(false)
+	} else {
+		c.showDetails()
+	}
+}
+
+func (c *chromeState) showDetails() {
+	c.preferDetails.Set(true)
+	c.DetailsOpen.Set(true)
+}
 
 func (c *chromeState) scope() sidebarScope { return c.Scope.Get() }
 

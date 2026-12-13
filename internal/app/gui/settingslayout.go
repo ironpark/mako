@@ -407,3 +407,35 @@ func addField(title, hint, placeholder, fieldName string, name, note *ggui.State
 		ggui.If(hasNote, func() ggui.Widget { return widget.Box(noteText).Pad(0, 16, 12, 16) }),
 	).Stretch()
 }
+
+// settingPair keeps the control at its natural width. If that would leave
+// too little room to read the label, the control moves below it.
+type settingPair struct {
+	label, control         ggui.Widget
+	labelRect, controlRect ggui.Rect
+}
+
+func (p *settingPair) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	const minLabel, gap, runGap = 168, 24, 8
+	control := p.control.Layout(c.Loosen(), env)
+	width := c.MaxW - control.W - gap
+	stack := width < minLabel
+	if stack {
+		width = c.MaxW
+	}
+	label := p.label.Layout(ggui.Constraints{MinW: width, MaxW: width, MaxH: c.MaxH}, env)
+	h := max(label.H, control.H)
+	p.labelRect = ggui.Rct(ggui.Pt(0, (h-label.H)/2), label)
+	p.controlRect = ggui.Rct(ggui.Pt(c.MaxW-control.W, (h-control.H)/2), control)
+	if stack {
+		p.labelRect.Origin = ggui.Pt(0, 0)
+		p.controlRect.Origin = ggui.Pt(0, label.H+runGap)
+		h = label.H + runGap + control.H
+	}
+	return c.Constrain(ggui.Sz(c.MaxW, h))
+}
+
+func (p *settingPair) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(p.label, ggui.Rct(r.Origin.Add(p.labelRect.Origin), p.labelRect.Size))
+	dst.Paint(p.control, ggui.Rct(r.Origin.Add(p.controlRect.Origin), p.controlRect.Size))
+}

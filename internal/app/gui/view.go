@@ -475,7 +475,7 @@ func workspaceHeader(m *model) ggui.Widget {
 		}
 		menuEntries = append(menuEntries,
 			ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
-			ui.MenuItem(T("Show details"), func() { m.chrome.DetailsOpen.Set(true) }),
+			ui.MenuItem(T("Show details"), m.chrome.showDetails),
 			ui.MenuSeparator(),
 			ui.MenuItem(T("Kill session"), func() { m.askKill(id) }),
 		)

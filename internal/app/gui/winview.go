@@ -17,8 +17,35 @@ import (
 func windowView(m *model) ggui.Widget {
 	return ggui.Keyed(m.layout.ShownDoc, func(d *layoutdoc.Doc) ggui.Widget {
 		v := &layoutDraw{m: m}
-		return v.node(d.Root, true)
+		body := v.node(d.Root, true)
+		return &workspaceFrame{Widget: body, chrome: m.chrome, adaptive: standardPanels(d.Root)}
 	})
+}
+
+// Leave custom layout documents in control of their own sizing.
+func standardPanels(root *layoutdoc.Node) bool {
+	if root.Kind != layoutdoc.KindRow || len(root.Children) != 3 || root.Children[1].Grow == 0 {
+		return false
+	}
+	a, b := root.Children[0], root.Children[2]
+	return a.Collapsible && b.Collapsible && a.Sized() && b.Sized() &&
+		(a.ID == layoutdoc.SidebarNode && b.ID == layoutdoc.DetailsNode || a.ID == layoutdoc.DetailsNode && b.ID == layoutdoc.SidebarNode)
+}
+
+type workspaceFrame struct {
+	ggui.Widget
+	chrome   *chromeState
+	adaptive bool
+}
+
+func (w *workspaceFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	const minWorkspace = 396
+	budget := float64(ggui.Unbounded)
+	if w.adaptive {
+		budget = max(c.MaxW-minWorkspace, 0)
+	}
+	w.chrome.panelBudget.Set(budget)
+	return w.Widget.Layout(c, env)
 }
 
 // leadingNode is the ID of the first child in d's root row, or "" when
@@ -57,6 +84,9 @@ func (m *model) leadingPanelOpen(d *layoutdoc.Doc) bool {
 	for _, c := range d.Root.Children {
 		if c.Grow > 0 {
 			return false
+		}
+		if standardPanels(d.Root) {
+			return m.chrome.panelVisible(c.ID == layoutdoc.DetailsNode)
 		}
 		if !c.Sized() || !c.Collapsible || m.nodeState(c).open.Get() {
 			return true
@@ -223,7 +253,13 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 			return arrange(blockView{Body: asidePanelView(v.m, name)})
 		})
 	}
-	d := newDrawer(child, open, ggui.Map(st.size, func(s float64) float64 { return s + panelEdgeWidth }), trailing)
+	var limit ggui.Readable[float64] = ggui.Const(float64(ggui.Unbounded))
+	if !vertical && n.Collapsible && (n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode) {
+		open = ggui.Derived(func() bool { return v.m.chrome.panelVisible(n.ID == layoutdoc.DetailsNode) })
+		limit = v.m.chrome.panelBudget
+	}
+	width := ggui.Combine(st.size, limit, func(s, maxWidth float64) float64 { return min(s+panelEdgeWidth, maxWidth) })
+	d := newDrawer(child, open, width, trailing)
 	d.vertical = vertical
 	return d
 }
@@ -253,11 +289,19 @@ func (v *layoutDraw) edge(st *nodeState, face func(ggui.Widget, bool) ggui.Widge
 // moves the way dir says, 1 for right or down, and kept in the settings
 // when the drag ends.
 func resizeEdge(m *model, edge ggui.Widget, st *nodeState, dir float64, vertical bool) ggui.Widget {
-	var from, start float64
+	var from, start, limit float64
 	along := func(p ggui.Point) float64 { return pick(vertical, p.Y, p.X) }
 	return widget.Pointer(edge).Cursor(pick(vertical, ggui.CursorShapeNSResize, ggui.CursorShapeEWResize)).
-		OnDown(func(ev ggui.PointerEvent) { from, start = along(ev.Pos), ggui.Peek(st.size) }).
-		OnDrag(func(ev ggui.PointerEvent) { st.size.Set(min(max(start+dir*(along(ev.Pos)-from), st.lo), st.hi)) }).
+		OnDown(func(ev ggui.PointerEvent) {
+			limit = st.hi
+			// Start from the visible edge even if a wider size was saved.
+			if !vertical && (st.size == m.chrome.SidebarWidth || st.size == m.chrome.DetailsWidth) {
+				limit = min(limit, ggui.Peek(m.chrome.panelBudget)-panelEdgeWidth)
+				m.chrome.preferDetails.Set(st.size == m.chrome.DetailsWidth)
+			}
+			from, start = along(ev.Pos), min(ggui.Peek(st.size), limit)
+		}).
+		OnDrag(func(ev ggui.PointerEvent) { st.size.Set(max(st.lo, min(start+dir*(along(ev.Pos)-from), limit))) }).
 		OnUp(func(ggui.PointerEvent) {
 			s := ggui.Peek(st.size)
 			m.Prefs.Update(func(p prefs) prefs { st.keep(&p, s); return p })

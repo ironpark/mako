@@ -632,7 +632,7 @@ func decisionDefaultsCard(m *model, info *protocol.Providers) ggui.Widget {
 		if def := decision.DefaultModels[id]; def != "" {
 			return def
 		}
-		return "jev-latest / gpt-6-luna / gemini-decision-1"
+		return T("Automatic")
 	})
 
 	modelField := ggui.View(placeholder, func(ph string) ggui.Widget {
@@ -710,7 +710,7 @@ func providerKeyRow(m *model, meta providerMeta, p *protocol.ProviderInfo) ggui.
 		OnSubmit(saveVal)).Width(220)
 
 	controls := []ggui.Widget{
-		field,
+		widget.Shrinkable(field),
 		ui.Button(T("Save"), func() { saveVal(ggui.Peek(draft)) }).
 			Outline().
 			Name(Tf("Save %s API key", meta.Name)),
@@ -731,14 +731,14 @@ func providerKeyRow(m *model, meta providerMeta, p *protocol.ProviderInfo) ggui.
 		hint += " · " + T("Lightweight text model only")
 	}
 
-	return widget.Box(widget.Row(
-		widget.Expanded(widget.Column(
-			widget.Row(
+	return widget.Box(&settingPair{
+		label: widget.Column(
+			widget.Wrap(
 				widget.Text(meta.Name).Size(13.5).Weight(ggui.WeightMedium),
 				pill(badgeText, badgeColor),
 			).Gap(8).Align(widget.AlignCenter),
 			muted(widget.Text(hint).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()),
-		).Gap(3).Stretch()),
-		widget.Row(controls...).Gap(8).Align(widget.AlignCenter),
-	).Gap(16).Align(widget.AlignCenter)).Pad(14, 16)
+		).Gap(3).Stretch(),
+		control: widget.Row(controls...).Gap(8).Align(widget.AlignCenter),
+	}).Pad(14, 16)
 }

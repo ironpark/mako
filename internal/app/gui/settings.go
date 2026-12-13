@@ -367,10 +367,9 @@ func row(title, hint string, control ggui.Widget) ggui.Widget {
 	if hint != "" {
 		text = append(text, muted(widget.Text(hint).Size(12)))
 	}
-	return &settingsRow{title: title, child: widget.Box(widget.Row(
-		widget.Expanded(widget.Column(text...).Gap(3).Stretch()),
-		control,
-	).Gap(24)).Pad(14, 16)}
+	return &settingsRow{title: title, child: widget.Box(&settingPair{
+		label: widget.Column(text...).Gap(3).Stretch(), control: control,
+	}).Pad(14, 16)}
 }
 
 // stackedRow puts a wide control under its title, for text areas.

@@ -733,14 +733,15 @@ func shellRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, 
 		note = widget.Row(facts...).Gap(8)
 	}
 	open := state.toolOpen(chatMessageKey(msg), msg.GetError())
-	// What it was for first, the agent's word for it, then the command: a
-	// glance at the row says why before it says how.
-	var mid ggui.Widget = workMid(agent.OneLine(cmd, 400), skin.Fg)
+	// Only the description gets prose emphasis, even when the command
+	// is the only text beside the tool name.
+	command := workMid(agent.OneLine(cmd, 400), skin.Muted)
+	mid := command
 	if d := agent.OneLine(agent.Str(in, "description"), 200); d != "" {
 		mid = widget.Row(
 			// The command keeps room for its start however long the word is.
 			widget.Shrinkable(widget.Box(widget.Text(d).Size(12.5).Color(skin.Fg).NoWrap().Ellipsis()).MaxWidth(420)),
-			widget.Expanded(workMid(agent.OneLine(cmd, 400), skin.Muted)),
+			widget.Expanded(command),
 		).Gap(10).Align(widget.AlignCenter)
 	}
 	head := workHead(open, tile, name, mid, note,

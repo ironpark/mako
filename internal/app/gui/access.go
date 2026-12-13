@@ -111,7 +111,7 @@ func accessSettings(m *model) ggui.Widget {
 // node's authorized_keys.
 func keyRow(m *model, title, hint string, key *protocol.AccessKey) ggui.Widget {
 	return row(title, hint, widget.Row(
-		widget.Text(key.GetFingerprint()).Size(12).Color(skin.Muted).Selectable().NoWrap().Ellipsis(),
+		widget.Shrinkable(widget.Text(key.GetFingerprint()).Size(12).Color(skin.Muted).Selectable().NoWrap().Ellipsis()),
 		copyButton(m, key.GetLine()),
 	).Gap(8))
 }

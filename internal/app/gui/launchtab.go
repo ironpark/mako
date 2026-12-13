@@ -257,7 +257,8 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 			widget.Text(T("Worktree")).Size(12.5).Color(pick(on, skin.Fg, skin.Muted)).NoWrap()).Gap(5).Align(widget.AlignCenter)
 	}), func() { worktree.Set(!ggui.Peek(worktree)) }).Ghost().Pad(4, 8).Radius(8).Name(T("Work in a new worktree")),
 		T("A worktree of the folder's repository, beside it, on a new branch: agents in one repository then keep out of each other's files."))
-	top := widget.Row(folderMenu(m, l, where), nodeMenu(m, l, where), widget.Spacer(), gitToggle).Gap(4).Align(widget.AlignCenter)
+	location := widget.Wrap(folderMenu(m, l, where), nodeMenu(m, l, where)).Gap(4).RunGap(4).Align(widget.AlignCenter)
+	top := widget.Row(widget.Expanded(location), gitToggle).Gap(4).Align(widget.AlignCenter)
 	// A race names each agent's branch itself, so it asks for none.
 	branchRow := ggui.If(comparing, func() ggui.Widget {
 		return widget.Box(muted(widget.Text(T("Each compared agent works in a new worktree, on a branch of its own named after it.")).Size(12))).Pad(0, 6)
@@ -288,12 +289,16 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		}
 		return widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).Pad(2, 6)
 	})
+	options := widget.Wrap(agents, models, skills,
+		launchCompareMenu(m, l, where, targets, picked),
+		launchTeamMenu(m, l, where, comparing),
+	).Gap(6).RunGap(4).Align(widget.AlignCenter)
 	content := widget.Column(
 		top,
 		field,
 		branchRow,
 		quotaWarn,
-		widget.Row(agents, models, skills, launchCompareMenu(m, l, where, targets, picked), launchTeamMenu(m, l, where, comparing), widget.Spacer(),
+		widget.Row(widget.Expanded(options),
 			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
 		errLine,
 	).Gap(6).Stretch()
@@ -496,9 +501,9 @@ func launchCommandMenu(prompt ggui.Readable[string], models, skills ggui.Readabl
 // launchField is the new session's first prompt, which Enter starts it
 // with: an agent's, or a command a shell gets typed at its prompt.
 func launchField(prompt ggui.Binding[string], shell bool, start func(), claim, key func(ggui.KeyEvent) bool) *ui.TextFieldWidget {
-	hint := T("Ask the agent anything. Enter starts the session, Shift+Enter adds a line")
+	hint := T("Ask the agent anything. Enter to start")
 	if shell {
-		hint = T("A command for the shell, typed at its prompt. Enter starts it")
+		hint = T("Shell command. Enter to start")
 	}
 	return ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")).
 		ClaimKeys(claim).

@@ -94,6 +94,9 @@ func (m *model) blockShown(name string) bool {
 		return false
 	}
 	for i, n := range path {
+		if n.Collapsible && (n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode) && !m.chrome.panelVisible(n.ID == layoutdoc.DetailsNode) {
+			return false
+		}
 		if n.Collapsible && !m.nodeState(n).open.Get() {
 			return false
 		}
@@ -111,5 +114,10 @@ func (m *model) blockShown(name string) bool {
 // revealBlock shows the block wherever the document placed it: the nodes
 // it is in opened, and its stack showing it.
 func (m *model) revealBlock(name string) {
+	for _, n := range ggui.Peek(m.layout.WinDoc).BlockPath(name) {
+		if n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode {
+			m.chrome.preferDetails.Set(n.ID == layoutdoc.DetailsNode)
+		}
+	}
 	m.layout.revealBlock(name, ggui.Peek(m.Prefs))
 }

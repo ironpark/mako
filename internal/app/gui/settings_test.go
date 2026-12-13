@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -2464,5 +2465,48 @@ func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
 	p.Key("escape")
 	if page := ggui.Peek(m.settings.Page); page != "workspace" {
 		t.Fatalf("Escape in an empty search left the page %q", page)
+	}
+}
+
+func TestSettingsPreserveLabelsAndActionsAtMinimumWidth(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+	m := newModel(config.Default(), "")
+	m.ext.Results.Set(extSearch{Loading: true})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(
+			keyRow(m, "Node key", "A fingerprint", &protocol.AccessKey{Fingerprint: strings.Repeat("a", 64)}),
+			extensionsHeader(m),
+			extensionCard(m, extCard{ID: "java", Name: "Java", Version: "6.8.30", Provides: []string{"languages", "grammars", "language-servers", "debug-adapters"}}),
+		).Stretch()
+	}, ggui.Sz(375, 600))
+	defer p.Close()
+	var labelRect, searchRect ggui.Rect
+	p.OnInspect(func(f *inspect.Frame) {
+		for i := range f.Nodes {
+			n := f.Describe(i)
+			switch n.Label {
+			case "A fingerprint":
+				labelRect = n.Rect
+			case "Search extensions":
+				searchRect = n.Rect
+			}
+		}
+	})
+	for range 3 {
+		p.Frame()
+	}
+	copyRect := findNode(t, p, ggui.RoleButton, "Copy")
+	if labelRect.Size.W < 160 || labelRect.Origin.Y+labelRect.Size.H > copyRect.Origin.Y {
+		t.Errorf("fingerprint control must sit below the hint: %v, copy %v", labelRect, copyRect)
+	}
+	if searchRect.Size.W < 200 {
+		t.Errorf("search squeezed by filters: %v", searchRect)
+	}
+	for label, minW := range map[string]float64{"Copy": 16, "Install Java": 65} {
+		r := findNode(t, p, ggui.RoleButton, label)
+		if r.Size.W < minW || r.Origin.X+r.Size.W > 375 {
+			t.Errorf("%s squeezed or outside card: %v", label, r)
+		}
 	}
 }

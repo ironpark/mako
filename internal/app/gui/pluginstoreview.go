@@ -231,7 +231,7 @@ func registryRow(m *model, r *protocol.RegistryInfo) ggui.Widget {
 	url := r.GetUrl()
 	return widget.Box(widget.Row(
 		icon("globe").Size(15).Color(skin.Muted),
-		widget.Expanded(widget.Column(widget.Row(title...).Gap(8).Align(widget.AlignCenter), status).Gap(3).Stretch()),
+		widget.Expanded(widget.Column(widget.Wrap(title...).Gap(8).RunGap(4).Align(widget.AlignCenter), status).Gap(3).Stretch()),
 		ui.Button(T("Remove"), func() { m.changeRegistry(protocol.RegistryRemove, url) }).Outline().Name(Tf("Remove %s", url)),
 	).Gap(10).Align(widget.AlignCenter)).Pad(12, 16)
 }

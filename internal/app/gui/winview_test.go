@@ -434,3 +434,46 @@ func TestUnderTitlebarIncludesDividerWhenRoomPositive(t *testing.T) {
 		t.Fatalf("panel body Y=%v without titlebar room, want 0", bodyNoRoom.Origin.Y)
 	}
 }
+
+func TestCompactWorkspaceSwitchesPanelsAndRestoresWidths(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m, p := windowProbe(t, windowView, nil)
+	resize := func(w float64) {
+		p.Resize(ggui.Sz(w, 480))
+		for range 3 {
+			p.Frame()
+		}
+	}
+	visible := func(label string, want bool) {
+		t.Helper()
+		if _, ok := p.FindRole(ggui.RoleButton, label); ok != want {
+			t.Fatalf("%s visible = %v, want %v", label, ok, want)
+		}
+	}
+	before := findNode(t, p, ggui.RoleButton, "Files")
+	m.openNew("", "")
+	resize(720)
+	visible("Settings", true)
+	visible("Files", false)
+	m.chrome.toggleDetails()
+	resize(720)
+	visible("Settings", false)
+	visible("Files", true)
+	files := findNode(t, p, ggui.RoleButton, "Files")
+	start := findNode(t, p, ggui.RoleButton, "Start session")
+	if start.Size.W < 28 || start.Origin.X+start.Size.W > files.Origin.X {
+		t.Fatalf("start button %v beside Files %v", start, files)
+	}
+	m.chrome.toggleSidebar()
+	resize(720)
+	visible("Settings", true)
+	visible("Files", false)
+	m.revealBlock(layoutdoc.BlockFiles)
+	resize(720)
+	visible("Files", true)
+	resize(1280)
+	visible("Settings", true)
+	if got := findNode(t, p, ggui.RoleButton, "Files"); got != before {
+		t.Fatalf("Files moved on restore: %v -> %v", before, got)
+	}
+}
