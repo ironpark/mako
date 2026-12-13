@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -87,13 +86,7 @@ func TestACPCoreEndpointProcess(t *testing.T) {
 }
 
 func TestACPCoreEndpointReattach(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "mako-core")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/ironpark/mako/cmd/mako-core").CombinedOutput(); err != nil {
-		t.Fatalf("build core: %v: %s", err, out)
-	}
+	bin := testMakoCore(t)
 	for _, transport := range []string{"remote", "http", "ws", "unix", "unix-http"} {
 		t.Run(transport, func(t *testing.T) {
 			if strings.HasPrefix(transport, "unix") && runtime.GOOS == "windows" {
@@ -301,20 +294,8 @@ func TestACPRemoteReattachPastStaleStreams(t *testing.T) {
 // A retained reverse request must outlive the old SDK's cancelled handler.
 // Exercise the production detach and Stage 3 paths under the race detector.
 func TestACPCoreRestorePendingPermission(t *testing.T) {
-	dir := t.TempDir()
-	build := func(name, pkg string) string {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if runtime.GOOS == "windows" {
-			path += ".exe"
-		}
-		if out, err := exec.Command("go", "build", "-o", path, pkg).CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v: %s", pkg, err, out)
-		}
-		return path
-	}
-	core := build("mako-core", "github.com/ironpark/mako/cmd/mako-core")
-	mock := build("mockacp", "./testdata/mockacp")
+	core := testMakoCore(t)
+	mock := testMockACP(t)
 	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"scripted": {Protocol: "acp", Command: []string{mock, "--mode", "v1-only", "--scenario", "ask-permission"}, ACP: &agentspec.ACPSettings{Version: "v1"}}})
 	d.coreBinary = core
 	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "scripted", Project: project})

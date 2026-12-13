@@ -43,7 +43,7 @@ func TestCodexReattachRestoresSplitEnvSharesReporterAndFailsClosedOnLegacyCore(t
 		_, _ = corewire.CloseAllInDir(ctx, runDir, time.Second)
 	})
 
-	coreBin, buildHash := prepareParityMakoCore(t, runDir)
+	coreBin, buildHash := prepareTestMakoCore(t, runDir)
 	fakeCodex := filepath.Join(t.TempDir(), "codex")
 	writeExecutableScript(t, fakeCodex, "#!/bin/sh\nsleep 60\n")
 

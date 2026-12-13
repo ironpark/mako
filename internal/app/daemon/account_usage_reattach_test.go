@@ -42,7 +42,7 @@ func TestReattachedSessionReportsToTheAccountItWasLaunchedWith(t *testing.T) {
 		defer cancel()
 		_, _ = corewire.CloseAllInDir(ctx, runDir, time.Second)
 	})
-	coreBin, buildHash := prepareParityMakoCore(t, runDir)
+	coreBin, buildHash := prepareTestMakoCore(t, runDir)
 	claudeBin := filepath.Join(t.TempDir(), "claude")
 	writeExecutableScript(t, claudeBin, "#!/bin/sh\nsleep 60\n")
 	cfg := config.Default()

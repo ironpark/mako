@@ -1,0 +1,42 @@
+name: Set up Go
+description: Share modules and restore only compatible compiler caches.
+inputs:
+  version:
+    description: Release toolchain version (defaults to go.mod)
+    default: ''
+  build:
+    description: Compiler cache family (empty for packaging jobs)
+    default: ''
+  save:
+    description: Own the build cache for this family on main
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ inputs.version }}
+        go-version-file: ${{ inputs.version == '' && 'go.mod' || '' }}
+        cache: false
+    # Rotate large snapshots weekly, not on every dependency bump. Go
+    # validates individual entries when restoring an older snapshot.
+    - id: paths
+      shell: bash
+      run: |
+        echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        echo "prefix=go-v1-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+    - uses: ./.github/actions/go-cache
+      with:
+        path: ${{ steps.paths.outputs.modules }}
+        prefix: ${{ steps.paths.outputs.prefix }}-modules
+        generation: ${{ hashFiles('go.sum', 'app/mobile/go.sum') }}
+        writer: ${{ inputs.save == 'true' && inputs.build == 'linux' }}
+    - if: inputs.build != ''
+      uses: ./.github/actions/go-cache
+      with:
+        path: ${{ steps.paths.outputs.build }}
+        prefix: ${{ steps.paths.outputs.prefix }}-build-${{ inputs.build }}
+        generation: ${{ steps.paths.outputs.week }}
+        writer: ${{ inputs.save }}

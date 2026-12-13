@@ -1,0 +1,33 @@
+name: Go cache
+description: Refresh a cache only from its designated main branch job.
+inputs:
+  path:
+    description: Go cache directory
+    required: true
+  prefix:
+    description: Compatible cache key prefix
+    required: true
+  generation:
+    description: Snapshot generation
+    required: true
+  writer:
+    description: Whether this job owns this cache
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: policy
+      shell: bash
+      run: echo "save=${{ inputs.writer == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}" >> "$GITHUB_OUTPUT"
+    - if: steps.policy.outputs.save == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.prefix }}-${{ inputs.generation }}
+        restore-keys: ${{ inputs.prefix }}-
+    - if: steps.policy.outputs.save != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.prefix }}-${{ inputs.generation }}
+        restore-keys: ${{ inputs.prefix }}-

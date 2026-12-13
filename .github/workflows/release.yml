@@ -35,6 +35,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
+      - '.github/actions/**'
+      - '.github/test-root.sh'
       - 'release/**'
       - 'app/**'
       - 'ggui.toml'
@@ -169,8 +171,7 @@ jobs:
           echo "tag=$target_tag version=$version mode=$publish_mode prerelease=$prerelease epoch=$epoch"
           echo "toolchain=go$GO_VERSION ggui-cli=$GGUI_CLI_VERSION"
 
-  # Runs unit tests with the pinned Go toolchain before packaging so broken
-  # revisions never reach release artifacts or attestation.
+  # Test alongside packaging. Both final jobs require a successful test.
   test:
     needs: prepare
     runs-on: ubuntu-24.04
@@ -182,9 +183,10 @@ jobs:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
           persist-credentials: false
       - name: Set up pinned Go toolchain
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/go
         with:
-          go-version: ${{ needs.prepare.outputs.go_version }}
+          version: ${{ needs.prepare.outputs.go_version }}
+          build: linux
       - name: Run unit tests
         env:
           CGO_ENABLED: '0'
@@ -192,13 +194,13 @@ jobs:
           GOPROXY: ${{ needs.prepare.outputs.goproxy }}
           GOSUMDB: ${{ needs.prepare.outputs.gosumdb }}
           GOTOOLCHAIN: go${{ needs.prepare.outputs.go_version }}
-        run: go test -mod=readonly -short ./...
+        run: bash .github/test-root.sh -mod=readonly -short
 
   # Builds standalone headless CLI (mako), daemon (makod), and session core (mako-core)
   # archives across Linux, macOS, and Windows (amd64 and arm64).
   build-cli:
     name: build-cli ${{ matrix.goos }}/${{ matrix.goarch }}
-    needs: [prepare, test]
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -218,9 +220,9 @@ jobs:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
           persist-credentials: false
       - name: Set up pinned Go toolchain
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/go
         with:
-          go-version: ${{ needs.prepare.outputs.go_version }}
+          version: ${{ needs.prepare.outputs.go_version }}
       - name: Build CLI and daemon archive
         env:
           GOOS_TARGET: ${{ matrix.goos }}
@@ -245,7 +247,7 @@ jobs:
   # secrets are configured; otherwise signs ad hoc.
   build-macos:
     name: build-macos ${{ matrix.goarch }}
-    needs: [prepare, test]
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -259,9 +261,9 @@ jobs:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
           persist-credentials: false
       - name: Set up pinned Go toolchain
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/go
         with:
-          go-version: ${{ needs.prepare.outputs.go_version }}
+          version: ${{ needs.prepare.outputs.go_version }}
       - name: Install pinned ggui CLI
         env:
           GGUI_CGO: ${{ needs.prepare.outputs.publish_mode == 'create' && secrets.GGUI_P12_BASE64 != '' && '1' || '0' }}
@@ -309,7 +311,7 @@ jobs:
 
   # Builds Windows portable zips and setup installers (amd64 and arm64).
   build-windows:
-    needs: [prepare, test]
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -319,9 +321,9 @@ jobs:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
           persist-credentials: false
       - name: Set up pinned Go toolchain
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/go
         with:
-          go-version: ${{ needs.prepare.outputs.go_version }}
+          version: ${{ needs.prepare.outputs.go_version }}
       - name: Install pinned ggui CLI
         run: |
           ./release/repro-build.sh install-ggui "$RUNNER_TEMP/bin"
@@ -355,7 +357,7 @@ jobs:
   # Builds Linux tarballs, .deb, and .rpm packages (amd64 and arm64), and
   # tests installing the .deb.
   build-linux:
-    needs: [prepare, test]
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -365,9 +367,9 @@ jobs:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
           persist-credentials: false
       - name: Set up pinned Go toolchain
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/go
         with:
-          go-version: ${{ needs.prepare.outputs.go_version }}
+          version: ${{ needs.prepare.outputs.go_version }}
       - name: Install pinned ggui CLI
         run: |
           ./release/repro-build.sh install-ggui "$RUNNER_TEMP/bin"
@@ -413,52 +415,19 @@ jobs:
   # with the gomobile core AAR. Signs with ANDROID_KEYSTORE_BASE64 only on real
   # v* tag pushes; dry runs build an unsigned release APK without secrets.
   build-android:
-    needs: [prepare, test]
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      ANDROID_NDK_VERSION: '29.0.14206865'
     steps:
       - name: Checkout target revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
           persist-credentials: false
-      - name: Set up pinned Go toolchain
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/android
         with:
           go-version: ${{ needs.prepare.outputs.go_version }}
-          cache-dependency-path: |
-            go.sum
-            app/mobile/go.sum
-      - name: Set up Java
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
-        with:
-          cmdline-tools-version: '16111833'
-          packages: platform-tools
-          log-accepted-android-sdk-licenses: false
-      - name: Install Android SDK components
-        run: |
-          sdkmanager 'platforms;android-37.2' 'build-tools;36.0.0' "ndk;$ANDROID_NDK_VERSION"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
-      - name: Install mobile bindings
-        working-directory: app/mobile
-        run: |
-          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
-          gomobile init
-      - name: Build mobile node
-        env:
-          VERSION: ${{ needs.prepare.outputs.tag }}
-        run: make -C app core VERSION="$VERSION"
-      - name: Test and lint Android
-        working-directory: app/android
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --no-configuration-cache
+          version: ${{ needs.prepare.outputs.tag }}
       - name: Restore release key
         if: needs.prepare.outputs.publish_mode == 'create'
         env:
@@ -485,6 +454,7 @@ jobs:
           else
             unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD
           fi
+          # Keep signing credentials out of the configuration cache.
           ./gradlew :app:assembleRelease --no-configuration-cache \
             -PmakoVersionName="$VERSION" \
             -PmakoVersionCode="$version_code"
@@ -522,7 +492,7 @@ jobs:
   # requests and workflow_dispatch dry runs. Holds no write permissions and
   # never mints Sigstore/GitHub attestations.
   verify-dry-run:
-    needs: [prepare, build-cli, build-macos, build-windows, build-linux, build-android]
+    needs: [prepare, test, build-cli, build-macos, build-windows, build-linux, build-android]
     if: needs.prepare.outputs.publish_mode == 'dry-run'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -540,9 +510,9 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Set up pinned Go toolchain for release notes
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/go
         with:
-          go-version: ${{ needs.prepare.outputs.go_version }}
+          version: ${{ needs.prepare.outputs.go_version }}
       - name: Verify assembled artifacts, checksums, and release notes
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -593,7 +563,7 @@ jobs:
   # verifies SLSA v1.0 build provenance via Sigstore, and publishes the GitHub
   # Release atomically. Runs strictly on v* tag pushes.
   publish:
-    needs: [prepare, build-cli, build-macos, build-windows, build-linux, build-android]
+    needs: [prepare, test, build-cli, build-macos, build-windows, build-linux, build-android]
     if: >-
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') &&
@@ -702,9 +672,9 @@ jobs:
           done < meta/SHA256SUMS
           cp "$BUNDLE" "meta/mako-${TAG}.sigstore.json"
       - name: Set up pinned Go toolchain for release notes and appcast
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/go
         with:
-          go-version: ${{ needs.prepare.outputs.go_version }}
+          version: ${{ needs.prepare.outputs.go_version }}
       - name: Generate release notes
         env:
           TAG: ${{ needs.prepare.outputs.tag }}

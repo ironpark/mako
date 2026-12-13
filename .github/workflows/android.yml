@@ -1,0 +1,30 @@
+name: Android
+
+# PRs and tags already run these checks in Release. Pushes populate the
+# default-branch caches that subsequent PRs and tags can restore.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/actions/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/android
+        with:
+          version: ${{ github.sha }}

@@ -208,14 +208,22 @@ func TestRunHookPreservesExtensionEventOrder(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	socket := filepath.Join(dir, "hooks.sock")
-	ln, err := net.Listen("unix", socket)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
 	t.Setenv("MAKO_SESSION", "s")
 	for _, seq := range []string{"123", "122", "bad", "-1", ""} {
-		runHook([]string{socket}, strings.NewReader(`{"hook_event_name":"Stop","mako_hook_seq":"`+seq+`"}`), io.Discard)
+		// RunHook waits for an acknowledgement, so serve it concurrently.
+		if err := ln.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runHook([]string{socket}, strings.NewReader(`{"hook_event_name":"Stop","mako_hook_seq":"`+seq+`"}`), io.Discard)
+		}()
 		conn, err := ln.Accept()
 		if err != nil {
 			t.Fatal(err)
@@ -223,7 +231,11 @@ func TestRunHookPreservesExtensionEventOrder(t *testing.T) {
 		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 		var msg hookMessage
 		err = json.NewDecoder(conn).Decode(&msg)
+		if err == nil {
+			err = json.NewEncoder(conn).Encode(hookReply{})
+		}
 		conn.Close()
+		<-done
 		if err != nil {
 			t.Fatal(err)
 		}

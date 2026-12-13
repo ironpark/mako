@@ -16,14 +16,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/policy"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -36,43 +34,6 @@ import (
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
-
-var (
-	parityCoreOnce sync.Once
-	parityCoreBin  string
-	parityCoreErr  error
-)
-
-// buildParityMakoCore compiles cmd/mako-core once per test binary invocation
-// and prepares it inside runDir so tests stay fast without leaving stale files
-// in the repo.
-func prepareParityMakoCore(t *testing.T, runDir string) (coreBin, buildHash string) {
-	t.Helper()
-	parityCoreOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "mako-parity-core-bin-")
-		if err != nil {
-			parityCoreErr = err
-			return
-		}
-		registerTestMainCleanup(func() { _ = os.RemoveAll(dir) })
-		bin := filepath.Join(dir, "mako-core")
-		out, err := exec.Command("go", "build", "-o", bin, "github.com/ironpark/mako/cmd/mako-core").CombinedOutput()
-		if err != nil {
-			parityCoreErr = fmt.Errorf("build mako-core: %w\n%s", err, out)
-			return
-		}
-		parityCoreBin = bin
-	})
-	if parityCoreErr != nil {
-		t.Fatal(parityCoreErr)
-	}
-	t.Setenv("MAKO_CORE_BIN", parityCoreBin)
-	coreBin, buildHash, err := core.PrepareBinary(runDir, core.SearchOwn)
-	if err != nil {
-		t.Fatalf("core.PrepareBinary: %v", err)
-	}
-	return coreBin, buildHash
-}
 
 // shortUnixRunDir creates a short /tmp-based run directory so Unix domain
 // socket paths never exceed macOS's 104-byte sockaddr_un limit.
@@ -247,7 +208,7 @@ func TestProviderParityPreToolNonExecutionAndReattachDurability(t *testing.T) {
 		defer cancel()
 		_, _ = corewire.CloseAllInDir(ctx, runDir, time.Second)
 	})
-	coreBin, buildHash := prepareParityMakoCore(t, runDir)
+	coreBin, buildHash := prepareTestMakoCore(t, runDir)
 	project := t.TempDir()
 	agyHome := t.TempDir()
 
@@ -1042,7 +1003,7 @@ func TestProviderParitySharedAndCustomHomeMCPLeaseReattach(t *testing.T) {
 		defer cancel()
 		_, _ = corewire.CloseAllInDir(ctx, runDir, time.Second)
 	})
-	coreBin, buildHash := prepareParityMakoCore(t, runDir)
+	coreBin, buildHash := prepareTestMakoCore(t, runDir)
 
 	// Fake `agy` binary (basename MUST be "agy" so registry resolves the real
 	// agy LeasedMCPConfig driver).
@@ -1682,7 +1643,7 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 			defer cancel()
 			_, _ = corewire.CloseAllInDir(ctx, runDir, time.Second)
 		})
-		coreBin, buildHash := prepareParityMakoCore(t, runDir)
+		coreBin, buildHash := prepareTestMakoCore(t, runDir)
 
 		project := t.TempDir()
 		gateDir := t.TempDir()
@@ -1877,7 +1838,7 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 			defer cancel()
 			_, _ = corewire.CloseAllInDir(ctx, runDir, time.Second)
 		})
-		coreBin, buildHash := prepareParityMakoCore(t, runDir)
+		coreBin, buildHash := prepareTestMakoCore(t, runDir)
 		fakeCodex := buildFakeCodexWithStdioRewind(t)
 		project := t.TempDir()
 		stdioMarker := filepath.Join(t.TempDir(), "stdio-rewind.marker")
@@ -2039,7 +2000,7 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 			defer cancel()
 			_, _ = corewire.CloseAllInDir(ctx, runDir, time.Second)
 		})
-		coreBin, buildHash := prepareParityMakoCore(t, runDir)
+		coreBin, buildHash := prepareTestMakoCore(t, runDir)
 
 		// Fake native `claude` PTY binary + fake `omp` native RPC binary.
 		claudeBin := filepath.Join(t.TempDir(), "claude")

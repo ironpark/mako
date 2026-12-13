@@ -100,6 +100,26 @@ func startMockCodexWSServer(t *testing.T, handler func(id json.RawMessage, metho
 	return m
 }
 
+// A thread can have no rollout yet. Answer binding probes immediately so
+// only the requests deliberately stalled by an abort test time out.
+func startCodexWithoutRollout(t *testing.T, handler func(json.RawMessage, string, json.RawMessage, func(any))) *mockCodexWSServer {
+	t.Helper()
+	return startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+		if method == "thread/read" {
+			var req appserver.ThreadReadParams
+			if err := json.Unmarshal(params, &req); err != nil {
+				t.Errorf("thread/read: %v", err)
+				return
+			}
+			reply(map[string]any{"id": id, "result": map[string]any{"thread": map[string]any{"id": req.ThreadID}}})
+			return
+		}
+		if handler != nil {
+			handler(id, method, params, reply)
+		}
+	})
+}
+
 func (m *mockCodexWSServer) wsURL() string {
 	return "ws" + strings.TrimPrefix(m.srv.URL, "http")
 }
@@ -665,7 +685,7 @@ func TestCodexBridgeIgnoresSubagentEphemeralAndAbandonedThreads(t *testing.T) {
 }
 
 func TestCodexBridgeApprovalPreservationAndSeqAnchoring(t *testing.T) {
-	mock := startMockCodexWSServer(t, nil)
+	mock := startCodexWithoutRollout(t, nil)
 	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -913,7 +933,7 @@ func TestCodexAbortGracefulInterruptAndStaleTurnGuard(t *testing.T) {
 	var interrupts []appserver.TurnInterruptParams
 	var restartCalled atomic.Int32
 	var mock *mockCodexWSServer
-	mock = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+	mock = startCodexWithoutRollout(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		if method == "turn/interrupt" {
 			var p appserver.TurnInterruptParams
 			_ = json.Unmarshal(params, &p)
@@ -1053,7 +1073,7 @@ func TestCodexAbortGracefulInterruptAndStaleTurnGuard(t *testing.T) {
 }
 
 func TestCodexAbortPendingApprovalDeniedFirst(t *testing.T) {
-	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+	mock := startCodexWithoutRollout(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		if method == "turn/interrupt" {
 			reply(map[string]any{"id": id, "result": map[string]any{}})
 		}
@@ -1123,7 +1143,7 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 
 	// Server 1: wedged — acknowledges or ignores turn/interrupt and NEVER sends turn/completed.
 	var int1Count atomic.Int32
-	srv1 := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+	srv1 := startCodexWithoutRollout(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		if method == "turn/interrupt" {
 			int1Count.Add(1)
 			// Intentionally do not respond or emit turn/completed to simulate a wedged server.
@@ -1134,7 +1154,7 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 	var mu2 sync.Mutex
 	var resumedIDs []string
 	var delivered2 []string
-	srv2 := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+	srv2 := startCodexWithoutRollout(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		switch method {
 		case "thread/resume":
 			var p appserver.ThreadResumeParams
