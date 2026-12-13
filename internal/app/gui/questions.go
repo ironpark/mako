@@ -85,7 +85,9 @@ func chatInput(m *model, id string, state *chatState, docked bool) ggui.Widget {
 		return ggui.View(open, func(show bool) ggui.Widget {
 			if !show || m.sessions.connOf(id) == nil {
 				if docked {
-					return composerBody(m, id, state, true)
+					return ggui.View(ggui.Map(m.Prefs, func(p prefs) bool { return p.CompactChat }), func(compact bool) ggui.Widget {
+						return composerBody(m, id, state, true, compact)
+					})
 				}
 				return composer(m, id, state)
 			}

@@ -9,6 +9,8 @@ var settingsIndex = []settingsEntry{
 	{Section: "appearance", Heading: "Theme", Title: "Surfaces", Hint: "Duplicate the theme to change its colours."},
 	{Section: "appearance", Heading: "Theme", Title: "Terminal colours", Hint: ""},
 	{Section: "appearance", Heading: "Interface", Title: "UI scale", Hint: ""},
+	{Section: "appearance", Heading: "Interface", Title: "Compact chat", Hint: "Start with a single-line message box and show model controls below it."},
+	{Section: "appearance", Heading: "Interface", Title: "Maximum chat width", Hint: "Limit the width of the conversation and message box in pixels, including side margins."},
 	{Section: "appearance", Heading: "Interface", Title: "Always show scrollbars", Hint: "Keep scrollbars visible after scrolling stops."},
 	{Section: "appearance", Heading: "Interface", Title: "UI font", Hint: "Font family for the interface. System default uses the platform's interface font."},
 	{Section: "appearance", Heading: "Interface", Title: "Code font", Hint: "Monospaced font for code editors, diffs, code blocks and what tools print. System default uses the platform's monospaced font."},

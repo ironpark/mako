@@ -618,12 +618,12 @@ func emptyState(m *model) ggui.Widget {
 // the terminal itself takes the keys, as ovis does.
 func composer(m *model, id string, state *chatState) ggui.Widget {
 	// In the transcript's lane, as wide as its text.
-	return &lane{child: widget.Box(composerBody(m, id, state, false)).Pad(10, 0, 14, 0)}
+	return &lane{child: widget.Box(composerBody(m, id, state, false, false)).Pad(10, 0, 14, 0)}
 }
 
 // composerBody is the composer itself, with the panels over it; docked,
 // its box is drawn for the dock it sits in.
-func composerBody(m *model, id string, state *chatState, docked bool) ggui.Widget {
+func composerBody(m *model, id string, state *chatState, docked, compact bool) ggui.Widget {
 	draft := state.draft
 	disabled := ggui.Map(m.sessions.Attached, func(attached []string) bool { return !slices.Contains(attached, id) })
 	// Files dropped, attached or an image pasted go with the message, shown
@@ -634,8 +634,12 @@ func composerBody(m *model, id string, state *chatState, docked bool) ggui.Widge
 	// bring back what was sent. A draft that begins with a slash lists the
 	// agent's commands over the box, whose keys come first.
 	defaultPlaceholder := T("Message the agent. Enter sends, Shift+Enter adds a line")
+	lines := 2
+	if compact {
+		defaultPlaceholder, lines = T("Reply"), 1
+	}
 	var field *ui.TextFieldWidget
-	field = ui.TextField(draft).Lines(2).
+	field = ui.TextField(draft).Lines(lines).
 		Placeholder(defaultPlaceholder).
 		Name(T("Message")).
 		BindDisabled(disabled).
@@ -675,17 +679,34 @@ func composerBody(m *model, id string, state *chatState, docked bool) ggui.Widge
 	// Files dropped on the box, from the desktop or the Files tab, go
 	// with the message.
 	over := ggui.State(false)
-	content := widget.Column(
+	editor := ghostComposerField(m, id, state, field, defaultPlaceholder)
+	bar := composerBar(m, id, state, field.Input(), disabled, compact)
+	rows := []ggui.Widget{
 		hostPresence(state),
 		m.ompMediaComposerStatus(id),
 		attachmentStrip(m, id, state),
-		ghostComposerField(m, id, state, field, defaultPlaceholder),
-		composerBar(m, id, state, field.Input(), disabled),
-	).Gap(6).Stretch()
+	}
+	gap := 6.0
+	if compact {
+		gap = 0
+		// Multiline fields reserve eight theme spaces even with Lines(1).
+		// Scope the smaller minimum to the editor and its ghost text.
+		editor = uitheme.Override(func(t *uitheme.Theme) {
+			t.Space = 4
+			t.FieldPad.Left = 4
+		}, editor)
+		rows = append(rows, widget.Row(bar.attach, widget.Expanded(editor), bar.actions).Gap(5).Align(widget.AlignCenter))
+	} else {
+		rows = append(rows, editor, widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter))
+	}
+	content := widget.Column(rows...).Gap(gap).Stretch()
 	box := ggui.View(over, func(o bool) ggui.Widget {
 		var border color.Color = skin.Border
 		if o {
 			border = uitheme.Ring
+		}
+		if compact {
+			return widget.Box(content).Fill(skin.Surface2).Border(1, border).Radius(8).Pad(4, 6)
 		}
 		if docked {
 			if !o {
@@ -698,10 +719,17 @@ func composerBody(m *model, id string, state *chatState, docked bool) ggui.Widge
 	desktop := widget.Pointer(box).OnDropHover(over.Set).OnDrop(func(ev ggui.DropEvent) {
 		m.handOver(id, ev.Paths(), insert)
 	})
-	files := widget.DropZone(desktop, func(d widget.Dropped[pathDrag]) {
+	var files ggui.Widget = widget.DropZone(desktop, func(d widget.Dropped[pathDrag]) {
 		over.Set(false)
 		m.attachTo(id, []string{d.Value.Path})
 	}).OnHover(over.Set)
+	if compact {
+		sonar := ggui.If(ggui.Derived(func() bool { return len(teamOf(m.sessions.list(), id)) == 0 }), func() ggui.Widget {
+			return sonarButton(m, id, state)
+		})
+		footer := widget.Row(sonar, widget.Expanded(widget.Align(bar.controls).Right().ShrinkHeight())).Align(widget.AlignCenter)
+		files = widget.Column(files, footer).Gap(2).Stretch()
+	}
 	return widget.Column(
 		m.ompDesktopPanels(id, state),
 		m.ompQueueInline(id, state.ompPanelOpen("queue")),

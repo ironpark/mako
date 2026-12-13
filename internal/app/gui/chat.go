@@ -28,8 +28,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// chatLaneWidth is the width the transcript and the composer share.
-const chatLaneWidth = 900
+// Only lanes inside a chat follow the preference. Read it during layout
+// so a width change keeps the live feed, selection and composer mounted.
+var chatWidthKey = ggui.NewEnvKey[ggui.Readable[int]]("chat maximum width")
 
 type chatResult struct {
 	Chat   *protocol.Chat
@@ -746,12 +747,14 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	// A subagent opened shows its conversation in place of the session's,
 	// which is built once and kept, scroll and draft and all, to come back
 	// to.
-	return crossfade(state.agent, func(agent string) ggui.Widget {
+	chat := crossfade(state.agent, func(agent string) ggui.Widget {
 		if agent == "" {
 			return withSide
 		}
 		return agentChatView(m, id, agent)
 	})
+	var width ggui.Readable[int] = ggui.Map(m.Prefs, func(p prefs) int { return p.ChatMaxWidth })
+	return ggui.Provide(chatWidthKey, width, chat)
 }
 
 // chatFeed is a conversation's turns of state, under head, in the lane: at
@@ -850,8 +853,8 @@ func (o *onPaint) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
-// lane centres its child in the width it is given, at most chatLaneWidth
-// wide with laneGutter on each side: the transcript's column, which the
+// lane centres its child within the width limit with laneGutter on
+// each side: the transcript's column, which the
 // composer and the cards under the feed share. Unlike Align it takes its
 // child's height, as it must under a Scroll and in a Column.
 type lane struct {
@@ -863,7 +866,11 @@ type lane struct {
 const laneGutter = 24
 
 func (l *lane) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w := max(min(c.MaxW, chatLaneWidth)-2*laneGutter, 0)
+	limit := defaultChatMaxWidth
+	if width, ok := env.Get(chatWidthKey); ok {
+		limit = width.Get()
+	}
+	w := max(min(c.MaxW, float64(limit))-2*laneGutter, 0)
 	l.size = l.child.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: c.MaxH}, env)
 	return c.Constrain(ggui.Sz(c.MaxW, l.size.H))
 }

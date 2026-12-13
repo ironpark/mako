@@ -1464,3 +1464,56 @@ func TestSessionScopedControlsRereadsOnlySessionAppliedChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactChatDock(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	m := newModel(config.Default(), "")
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning,
+		Controls: &protocol.AgentControls{Models: []string{"opus", "sonnet"}, Efforts: []string{"low", "medium"}, Modes: []string{"default", "plan"}},
+	}})
+	state := m.chatState("s")
+	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Usage: &protocol.Usage{
+		Model: "claude-opus-5-5", Effort: "medium", PermissionMode: "default",
+	}}})
+	for _, width := range []int{360, 900} {
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			body := widget.Box(widget.Column(widget.Expanded(widget.Text("Feed")), sessionDock(m, "s", state)).Stretch()).Fill(skin.Surface0)
+			return ggui.WithEnv(skin.Theme(skin.Dark).Apply, body)
+		}, ggui.Sz(float64(width), 240))
+		p.Frame()
+		before, _ := p.Semantics().Find(ggui.RoleText, "Feed")
+		state.draft.Set("draft")
+		m.Prefs.Update(func(v prefs) prefs { v.CompactChat = true; return v })
+		p.Frame()
+		sem := p.Semantics()
+		img := ggfx.NewImage(width, 240)
+		p.Draw(img)
+		feed, _ := sem.Find(ggui.RoleText, "Feed")
+		field, editor := sem.Find(ggui.RoleTextField, "Message")
+		attach, plus := sem.Find(ggui.RoleButton, "Attach files")
+		send, button := sem.Find(ggui.RoleButton, "Send")
+		model, menu := sem.Find(ggui.RoleMenu, "Model")
+		if !editor || !plus || !button || !menu || feed.Rect.Size.H <= before.Rect.Size.H ||
+			field.Rect.Size.H > 40 || attach.Rect.Center().Y != send.Rect.Center().Y || field.Rect.Origin.X < attach.Rect.Origin.X+attach.Rect.Size.W ||
+			field.Rect.Origin.X+field.Rect.Size.W > send.Rect.Origin.X || send.Rect.Origin.X+send.Rect.Size.W > float64(width) ||
+			model.Rect.Origin.Y < send.Rect.Origin.Y+send.Rect.Size.H || m.composerDraft("s") != "draft" {
+			t.Fatalf("compact dock at %d, previous feed %v:\n%s", width, before.Rect, sem.String())
+		}
+		state.draft.Set("one\ntwo\nthree")
+		p.Frame()
+		grown, _ := p.Semantics().Find(ggui.RoleTextField, "Message")
+		if grown.Rect.Size.H <= field.Rect.Size.H {
+			t.Fatal("multiline draft did not grow")
+		}
+		m.Prefs.Update(func(v prefs) prefs { v.CompactChat = false; return v })
+		p.Frame()
+		if m.composerDraft("s") != "one\ntwo\nthree" {
+			t.Fatal("switching layout lost draft")
+		}
+		p.Close()
+		state.draft.Set("")
+	}
+}

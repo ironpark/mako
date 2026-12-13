@@ -776,3 +776,36 @@ func TestChatStartsBelowItsFloatingControls(t *testing.T) {
 			after.Rect.Origin.Y, first.Rect.Origin.Y, swBottom)
 	}
 }
+
+func TestChatMaxWidthRelayout(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning}})
+	m.sessions.Attached.Set([]string{"s"})
+	m.layout.Selected.Set("s")
+	state := m.chatState("s")
+	state.loading = true
+	state.draft.Set("keep this draft")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(1400, 700))
+	defer p.Close()
+	field := func() ggui.Rect {
+		p.Frame()
+		f, ok := p.Semantics().Find(ggui.RoleTextField, T("Message"))
+		if !ok {
+			t.Fatal("missing composer")
+		}
+		return f.Rect
+	}
+	for _, compact := range []bool{false, true} {
+		m.Prefs.Update(func(v prefs) prefs { v.CompactChat = compact; v.ChatMaxWidth = defaultChatMaxWidth; return v })
+		initial := field()
+		for _, limit := range []int{1200, 600, 1800, defaultChatMaxWidth} {
+			m.Prefs.Update(func(v prefs) prefs { v.ChatMaxWidth = limit; return v })
+			got := field()
+			delta := float64(min(limit, 1400) - defaultChatMaxWidth)
+			if got.Size.W != initial.Size.W+delta || got.Origin.X != initial.Origin.X-delta/2 || m.composerDraft("s") != "keep this draft" {
+				t.Fatalf("compact=%v width=%d: initial %v, got %v, draft %q", compact, limit, initial, got, m.composerDraft("s"))
+			}
+		}
+	}
+}

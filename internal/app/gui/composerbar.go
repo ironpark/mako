@@ -31,8 +31,13 @@ import (
 // composerRadius rounds the composer's box.
 const composerRadius = 20
 
-// composerBar is the bar of session id's composer.
-func composerBar(m *model, id string, state *chatState, input *widget.TextInputWidget, disabled ggui.Readable[bool]) ggui.Widget {
+type composerParts struct {
+	attach, controls, actions ggui.Widget
+}
+
+// Keep the same controls in both layouts. The compact editor puts the
+// attachment and send actions on either side of the text.
+func composerBar(m *model, id string, state *chatState, input *widget.TextInputWidget, disabled ggui.Readable[bool], compact bool) composerParts {
 	attach := ui.Tooltip(ui.ButtonWith(icon("plus").Size(17).Color(skin.Muted), func() { m.attachFiles(id) }).
 		Ghost().Pad(5).Radius(8).Name(T("Attach files")).BindDisabled(disabled), T("Attach files"))
 	usage := ggui.Distinct(ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() }), protocol.Same)
@@ -104,7 +109,10 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 				efforts = intersectEfforts(cm.GetEfforts(), efforts)
 			}
 		}
-		items := []ggui.Widget{attach}
+		var items []ggui.Widget
+		if !compact {
+			items = append(items, attach)
+		}
 		if w := agentSwitchMenu(m, id, r.agent, r.profile); w != nil {
 			items = append(items, w)
 		}
@@ -157,6 +165,9 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		if w := fastModeButton(m, id, r.fastMode, r.controls.GetFastMode(), disabled); w != nil {
 			items = append(items, w)
 		}
+		if compact {
+			items = append(items, contextChip(usage), ghostAcceptChip(m, id, state, input, disabled))
+		}
 		return widget.Row(items...).Gap(4).Align(widget.AlignCenter)
 	})
 	leftScroll := widget.Scroll(leftControls).Horizontal().Shrink().Bar(nil).FadeEdges(12)
@@ -171,7 +182,11 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		return roundButton("arrow-up", T("Send"), func() { m.sendComposer(id) }, disabled)
 	})
-	row := []ggui.Widget{widget.Expanded(leftScroll), contextChip(usage), ghostAcceptChip(m, id, state, input, disabled), sideQuestionButton(m, id, state, disabled)}
+	var row []ggui.Widget
+	if !compact {
+		row = append(row, contextChip(usage), ghostAcceptChip(m, id, state, input, disabled))
+	}
+	row = append(row, sideQuestionButton(m, id, state, disabled))
 	if state.inTerminal != nil {
 		// The agent's terminal, here, for what only it takes: a dialog no
 		// card shows, a key the agent asks for.
@@ -181,7 +196,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}))
 	}
 	row = append(row, m.ompSteerButton(id, state, disabled), button)
-	return widget.Row(row...).Gap(6).Align(widget.AlignCenter)
+	return composerParts{attach: attach, controls: leftScroll, actions: widget.Row(row...).Gap(6).Align(widget.AlignCenter)}
 }
 
 // roundButton is the composer's main button: a light disc with glyph.

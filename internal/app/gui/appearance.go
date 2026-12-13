@@ -35,6 +35,12 @@ func appearanceSettings(m *model) ggui.Widget {
 		func() float64 { return float64(m.Prefs.Get().Scrollback) },
 		func(v float64) { m.Prefs.Update(func(p prefs) prefs { p.Scrollback = int(v); return p.normalized() }) },
 	)
+	chatWidth := ggui.Bind(
+		func() float64 { return float64(m.Prefs.Get().ChatMaxWidth) },
+		func(v float64) {
+			m.Prefs.Update(func(p prefs) prefs { p.ChatMaxWidth = int(math.Round(v)); return p.normalized() })
+		},
+	)
 	uiScale := ggui.Bind(
 		func() float64 { return float64(m.Prefs.Get().UIScale) },
 		func(v float64) {
@@ -96,6 +102,14 @@ func appearanceSettings(m *model) ggui.Widget {
 							return muted(widget.Text(Tf("%d%%", int(math.Round(v)))).Size(12.5))
 						})).Width(44),
 						ui.Button(T("Reset"), m.zoomReset).Ghost().BindDisabled(isDefaultScale),
+					).Gap(8).Align(widget.AlignCenter)),
+				row(T("Compact chat"), T("Start with a single-line message box and show model controls below it."),
+					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CompactChat }), "").Name(T("Compact chat"))),
+				row(T("Maximum chat width"), T("Limit the width of the conversation and message box in pixels, including side margins."),
+					widget.Row(
+						widget.Box(ui.NumberInput(chatWidth).Range(minChatMaxWidth, maxChatMaxWidth).Step(50).Name(T("Maximum chat width"))).Width(140),
+						ui.Button(T("Reset"), func() { chatWidth.Set(defaultChatMaxWidth) }).Ghost().
+							BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return p.ChatMaxWidth == defaultChatMaxWidth })),
 					).Gap(8).Align(widget.AlignCenter)),
 				row(T("Always show scrollbars"), T("Keep scrollbars visible after scrolling stops."),
 					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.AlwaysShowScrollbars }), "").Name(T("Always show scrollbars"))),

@@ -27,6 +27,8 @@ type prefs struct {
 	// and what tools print, and ggui's default monospaced font; empty is
 	// the platform's.
 	CodeFont             string `json:"code_font,omitempty"`
+	ChatMaxWidth         int    `json:"chat_max_width,omitempty"`
+	CompactChat          bool   `json:"compact_chat,omitempty"`
 	AlwaysShowScrollbars bool   `json:"always_show_scrollbars,omitempty"`
 	// UsageOverlay shows an agent's token usage over its session, in the
 	// corner UsageCorner names: top-left, top-right, bottom-left or
@@ -170,6 +172,7 @@ func defaultPrefs() prefs {
 		Theme:           "system",
 		Language:        "system",
 		UIScale:         defaultUIScale,
+		ChatMaxWidth:    defaultChatMaxWidth,
 		UsageOverlay:    true,
 		UsageCorner:     "top-right",
 		UsageDisplay:    "used",
@@ -210,6 +213,8 @@ const (
 
 // Bounds the settings page offers, also applied to a hand-edited file.
 const (
+	minChatMaxWidth, defaultChatMaxWidth, maxChatMaxWidth = 480, 900, 3840
+
 	minUIScale, maxUIScale       = 50, 200
 	defaultUIScale, uiScaleStep  = 100, 10
 	minFontSize, maxFontSize     = 9, 24
@@ -230,6 +235,10 @@ func (p prefs) normalized() prefs {
 		p.UIScale = d.UIScale
 	}
 	p.UIScale = min(max(p.UIScale, minUIScale), maxUIScale)
+	if p.ChatMaxWidth == 0 {
+		p.ChatMaxWidth = d.ChatMaxWidth
+	}
+	p.ChatMaxWidth = min(max(p.ChatMaxWidth, minChatMaxWidth), maxChatMaxWidth)
 	p.UIFont = strings.TrimSpace(p.UIFont)
 	p.CodeFont = strings.TrimSpace(p.CodeFont)
 	p.TerminalFont = strings.TrimSpace(p.TerminalFont)

@@ -40,10 +40,16 @@ func sessionDock(m *model, id string, state *chatState) ggui.Widget {
 		dockTeam(m, id, state),
 		chatInput(m, id, state, true),
 	).Gap(6).Stretch()
-	frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working, radius: dockRadius}
-	// The dock, and what it holds, round their corners on the squircle,
-	// as the design draws it; the rest of the window keeps its own.
-	return &lane{child: widget.Box(widget.Column(squircled(frame), dockFooter(m, id, state), sonarDialog(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
+	dock := ggui.View(ggui.Map(m.Prefs, func(p prefs) bool { return p.CompactChat }), func(compact bool) ggui.Widget {
+		if compact {
+			return ggui.Provide(ggui.CornerShapeKey, ggui.CornerRound, widget.Box(body).Pad(0, 0, 4, 0))
+		}
+		frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working, radius: dockRadius}
+		// The dock, and what it holds, round their corners on the squircle,
+		// as the design draws it; the rest of the window keeps its own.
+		return widget.Column(ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, frame), dockFooter(m, id, state)).Stretch()
+	})
+	return &lane{child: widget.Box(widget.Column(dock, sonarDialog(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
 }
 
 // dockWorking reports whether session id's agent is at a turn.
@@ -339,7 +345,7 @@ func breathingEdge(w, h, radius float64, env ggui.Env) string {
 		`<stop offset=".7" stop-color="%[5]s" stop-opacity="0"/><stop offset="1" stop-color="%[5]s"/></linearGradient></defs>`+
 		`<path d="%[3]s" fill="none" stroke="url(#e)" stroke-width="1">`+
 		`<animate attributeName="opacity" values=".35;1;.35" dur="2.6s" repeatCount="indefinite"/></path></svg>`,
-		w, h, squirclePath(.5, .5, w-1, h-1, radius-.5), a, b)
+		w, h, dockOutline(env, .5, .5, w-1, h-1, radius-.5), a, b)
 }
 
 // pulse lays w, of w by h, under a copy of itself that fades in and out in
@@ -349,7 +355,7 @@ func pulse(w ggui.Widget, width, height float64) ggui.Widget {
 		return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[2]g" width="%[1]g" height="%[2]g">`+
 			`<path d="%[3]s" fill="%[4]s" opacity="0">`+
 			`<animate attributeName="opacity" values="0;.65;0" dur="1.6s" repeatCount="indefinite"/></path></svg>`,
-			sw, sh, squirclePath(0, 0, sw, sh, min(sw, sh)/2), hexOf(ggui.ResolveColor(skin.Surface1, env)))
+			sw, sh, dockOutline(env, 0, 0, sw, sh, min(sw, sh)/2), hexOf(ggui.ResolveColor(skin.Surface1, env)))
 	}, size: ggui.Sz(width, height)})
 }
 
@@ -402,19 +408,14 @@ func (s *svgSized) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
-// squircled rounds the corners of what child draws on the squircle.
-func squircled(child ggui.Widget) ggui.Widget {
-	return ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, child)
-}
-
-// squirclePath is the outline of the box at x, y, w by h, its corners of
-// radius r on the squircle, |x|⁴ + |y|⁴ = r⁴, as the window rounds its
-// boxes (see ggui.CornerSquircle): an SVG path, for what draws over one.
-func squirclePath(x, y, w, h, r float64) string {
+// dockOutline follows the same corner shape as the surface underneath
+// the animated border or progress highlight.
+func dockOutline(env ggui.Env, x, y, w, h, r float64) string {
+	shape, _ := env.Get(ggui.CornerShapeKey)
 	r = max(min(r, w/2, h/2), 0)
 	const steps = 12
 	corners := [4][2]float64{{x + w - r, y + r}, {x + w - r, y + h - r}, {x + r, y + h - r}, {x + r, y + r}}
-	exp := 2 / ggui.CornerSquircle.Exponent()
+	exp := 2 / shape.Exponent()
 	var b strings.Builder
 	for c, at := range corners {
 		for i := range steps + 1 {

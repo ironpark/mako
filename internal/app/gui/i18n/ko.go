@@ -2757,7 +2757,13 @@ var catalogKo = gguii18n.Catalog{
 		"Copy link":             "링크 복사",
 		"Copy email address":    "이메일 주소 복사",
 
-		"Always show scrollbars":                         "스크롤바 항상 표시",
+		"Maximum chat width": "채팅 최대 너비",
+		"Limit the width of the conversation and message box in pixels, including side margins.": "좌우 여백을 포함한 대화와 입력창의 최대 너비를 픽셀 단위로 설정합니다.",
+
+		"Compact chat": "컴팩트 채팅",
+		"Start with a single-line message box and show model controls below it.": "채팅 입력창을 한 줄로 시작하고 모델 설정을 아래에 표시합니다.",
+		"Reply":                  "답장",
+		"Always show scrollbars": "스크롤바 항상 표시",
 		"Keep scrollbars visible after scrolling stops.": "스크롤을 멈춘 뒤에도 스크롤바를 표시합니다.",
 
 		// UI scale & font preferences
