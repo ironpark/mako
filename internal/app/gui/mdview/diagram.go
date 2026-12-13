@@ -1,23 +1,28 @@
 package mdview
 
 import (
+	"math"
+
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
-// A diagram block shows as the picture the host draws of it, fitted to the
-// page; a tap shows it at twice that, scrolling, and a button above it
-// turns it back into its code and again. One that cannot be drawn shows as
-// its code, with why under it. What the reader turned is kept with the
-// page, as a details' fold is.
+// DiagramView keeps the viewport of one code block independent of other
+// blocks displaying the same cached image. Offsets are fractions of the image.
+type DiagramView struct {
+	steps int
+	width bool
+	x, y  float64
+}
 
-// diagramZoom is how much larger a diagram shows tapped: as many pixels as
-// it was drawn with.
-const diagramZoom = 2
+type diagramViewHost interface {
+	DiagramView(n int) *ggui.StateValue[DiagramView]
+}
 
 // diagramCodeVisible reports whether a diagram with image state v and code
 // toggle showCode currently renders its source code block instead of a spinner
@@ -31,8 +36,14 @@ func diagramCodeVisible(v Image, showCode bool) bool {
 
 // diagram is a diagram block: img, as the host draws it, or block, its
 // code.
-func (r *mdRenderer) diagram(img *ggui.StateValue[Image], block func() ggui.Widget, src string, selectable bool, lang string) ggui.Widget {
-	code, zoom := r.fold(false), r.fold(false)
+func (r *mdRenderer) diagram(index int, img *ggui.StateValue[Image], block func() ggui.Widget, src string, selectable bool, lang string) ggui.Widget {
+	code := r.fold(false)
+	var view *ggui.StateValue[DiagramView]
+	if host, ok := r.host.(diagramViewHost); ok {
+		view = host.DiagramView(index)
+	} else {
+		view = ggui.State(DiagramView{})
+	}
 	r.noteVisDep(func() bool {
 		return diagramCodeVisible(img.Get(), code.Get())
 	})
@@ -57,20 +68,99 @@ func (r *mdRenderer) diagram(img *ggui.StateValue[Image], block func() ggui.Widg
 			if showCode {
 				label = i18n.T("Diagram")
 			}
-			bar := widget.Row(widget.Expanded(widget.Box()),
-				ui.Button(label, func() { code.Set(!showCode) }).Ghost()).Align(widget.AlignCenter)
-			if showCode {
-				return widget.Column(bar, block()).Gap(4).Stretch()
+			toggle := ui.Button(label, func() { code.Set(!showCode) }).Ghost()
+			copyButton := diagramButton("copy", i18n.T("Copy code"), func() { ggui.CurrentClipboard().Write(src) })
+			bar := func(buttons ...ggui.Widget) ggui.Widget {
+				return widget.Row(append([]ggui.Widget{toggle, widget.Expanded(widget.Box())}, buttons...)...).Gap(6).Align(widget.AlignCenter)
 			}
-			pic := ggui.View(zoom, func(big bool) ggui.Widget {
-				var pic ggui.Widget = fit(v, ggui.Size{}, lang)
-				if big {
-					// A sideways scroll lays it out unbounded, at the size asked.
-					pic = skin.Scroll(fit(v, ggui.Sz(v.Size.W*diagramZoom, v.Size.H*diagramZoom), lang)).Horizontal()
-				}
-				return widget.Tap(pic, func() { zoom.Set(!big) })
+			if showCode {
+				return widget.Column(bar(copyButton), block()).Gap(4).Stretch()
+			}
+			width := diagramButton("move-horizontal", i18n.T("Fit to width"), func() { view.Set(DiagramView{width: true}) })
+			body := ggui.View(view, func(state DiagramView) ggui.Widget {
+				canvas := &diagramCanvas{pic: fit(v, ggui.Size{}, lang), view: state}
+				pic := widget.Tap(canvas, func() {
+					if state == (DiagramView{}) {
+						view.Set(DiagramView{steps: 3})
+					} else {
+						view.Set(DiagramView{})
+					}
+				})
+				return widget.Row(widget.Expanded(pic), canvas.pad(view)).Gap(8).Align(widget.AlignCenter)
 			})
-			return widget.Column(bar, pic).Gap(4).Stretch()
+			return widget.Column(bar(width, copyButton), body).Gap(20).Stretch()
 		})
 	})
+}
+
+func diagramButton(icon, label string, click func()) ggui.Widget {
+	b := ui.ButtonWith(iconset.Icon(icon).Size(16).Color(skin.Fg), click).Outline().Pad(8).Radius(6).Name(label)
+	return ui.Tooltip(b, label)
+}
+
+func (d *diagramCanvas) pad(view *ggui.StateValue[DiagramView]) ggui.Widget {
+	pan := func(dx, dy float64) func() {
+		return func() {
+			v := ggui.Peek(view)
+			v.x = max(-.5, min(.5, v.x+dx*min(.1, .25*d.viewport.W/max(1, d.drawn.W))))
+			v.y = max(-.5, min(.5, v.y+dy*min(.1, .25*d.viewport.H/max(1, d.drawn.H))))
+			view.Set(v)
+		}
+	}
+	zoom := func(delta int) func() {
+		return func() {
+			v := ggui.Peek(view)
+			v.steps = max(-5, min(12, v.steps+delta))
+			view.Set(v)
+		}
+	}
+	row := func(items ...ggui.Widget) ggui.Widget { return widget.Row(items...).Gap(3) }
+	return widget.Column(
+		row(
+			diagramButton("chevron-up", i18n.T("Pan up"), pan(0, -1)),
+			diagramButton("zoom-in", i18n.T("Zoom in"), zoom(1)),
+		),
+		row(
+			diagramButton("chevron-left", i18n.T("Pan left"), pan(-1, 0)),
+			diagramButton("refresh-cw", i18n.T("Reset view"), func() { view.Set(DiagramView{}) }),
+			diagramButton("chevron-right", i18n.T("Pan right"), pan(1, 0)),
+		),
+		row(
+			diagramButton("chevron-down", i18n.T("Pan down"), pan(0, 1)),
+			diagramButton("zoom-out", i18n.T("Zoom out"), zoom(-1)),
+		),
+	).Gap(3).Align(widget.AlignEnd)
+}
+
+// Keep the viewport stable while zooming. Lay out SVG labels at the same
+// scale as the image and clip both to the diagram's part of the page.
+type diagramCanvas struct {
+	pic             *fitImage
+	view            DiagramView
+	drawn, viewport ggui.Size
+}
+
+func (d *diagramCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	s := d.pic.size
+	w := c.MaxW
+	if math.IsInf(w, 1) {
+		w = s.W
+	}
+	fitWidth := w / max(1, s.W)
+	scale := min(1, fitWidth, 540/max(1, s.H))
+
+	if d.view.width {
+		scale = fitWidth
+	}
+	d.viewport = c.Constrain(ggui.Sz(w, max(108, min(540, s.H*scale))))
+	scale *= math.Pow(1.25, float64(d.view.steps))
+	d.pic.want = ggui.Sz(s.W*scale, s.H*scale)
+	d.drawn = d.pic.Layout(ggui.Loose(d.pic.want), env)
+	return d.viewport
+}
+
+func (d *diagramCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	center := r.Center()
+	origin := ggui.Pt(center.X-(.5+d.view.x)*d.drawn.W, center.Y-(.5+d.view.y)*d.drawn.H)
+	dst.Clip(r).Paint(d.pic, ggui.Rct(origin, d.drawn))
 }

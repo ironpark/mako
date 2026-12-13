@@ -692,7 +692,7 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 			if r.onText != nil {
 				_, selectable = r.host.Code(index, src, lang).(*widget.RichTextWidget)
 			}
-			return r.diagram(img, block, trimmed, selectable, lang)
+			return r.diagram(index, img, block, trimmed, selectable, lang)
 		}
 	}
 	w, selectable := buildBlock()

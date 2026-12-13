@@ -71,6 +71,8 @@ github.com/gopherjs/gopherjs v1.17.2 h1:fQnZVsXk8uxXIStYb0N4bGk7jeyTalG/wsZjQ25d
 github.com/gopherjs/gopherjs v1.17.2/go.mod h1:pRRIvn/QzFLrKfvEz3qUuEhtE/zLCWfreZ6J5gM2i+k=
 github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aNNg=
 github.com/gorilla/websocket v1.5.3/go.mod h1:YR8l580nyteQvAITg2hZ9XVh4b55+EU/adAjf1fMHhE=
+github.com/gosuda/elegant-mermaid v0.0.0-20261205032748-de93064fa5b6 h1:Ho4jQdJBirtFz2vHo11sQlsPIU986j+EkJ/foDelHUE=
+github.com/gosuda/elegant-mermaid v0.0.0-20261205032748-de93064fa5b6/go.mod h1:wVjpyQKkh5fhxaKy9pakWqrLFDkrKcFqhkdOOMj4DYE=
 github.com/gosuda/go-ahp v0.2.0 h1:01rCg6h8mCtnkXweP+P9+NJcEs5YVQe8ygd01jd9vPo=
 github.com/gosuda/go-ahp v0.2.0/go.mod h1:ys7e+ApRO/ogC3zYIkPFDBPuvGTdmOydAbgO/lpa9Oc=
 github.com/grandcat/zeroconf v1.0.0 h1:uHhahLBKqwWBV6WZUDAT71044vwOTL+McW0mBJvo6kE=

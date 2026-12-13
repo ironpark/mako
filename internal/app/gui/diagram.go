@@ -1,15 +1,18 @@
 package gui
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/gosuda/elegant-mermaid"
 	"github.com/ironpark/ggui"
 	"github.com/zkrebbekx/dot2svg"
-	mermaid "github.com/zkrebbekx/go-mermaid"
+	dotstyle "github.com/zkrebbekx/go-mermaid"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 )
@@ -21,14 +24,29 @@ import (
 
 // renderDiagram makes a diagram's source SVG, in a theme, on no ground of
 // its own.
-type renderDiagram func(src string, theme mermaid.Theme) ([]byte, error)
+type renderDiagram func(src string, dark bool) ([]byte, error)
 
-func renderMermaid(src string, theme mermaid.Theme) ([]byte, error) {
-	return mermaid.Render(src, mermaid.WithTheme(theme), mermaid.WithTransparentBackground())
+func renderMermaid(src string, dark bool) ([]byte, error) {
+	theme := mermaidLight
+	if dark {
+		theme = mermaidDark
+	}
+	svg, err := mermaid.RenderSVGSource(context.Background(), []byte(src), mermaid.SVGOptions{
+		LayoutOptions: mermaid.LayoutOptions{Theme: theme.base},
+		Text:          mermaid.TextFont,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return theme.pageSVG(svg), nil
 }
 
-func renderDot(src string, theme mermaid.Theme) ([]byte, error) {
-	return dot2svg.Render([]byte(src), mermaid.WithTheme(theme), mermaid.WithTransparentBackground())
+func renderDot(src string, dark bool) ([]byte, error) {
+	theme := dotstyle.Default
+	if dark {
+		theme = dotstyle.Dark
+	}
+	return dot2svg.Render([]byte(src), dotstyle.WithTheme(theme), dotstyle.WithTransparentBackground())
 }
 
 // diagramLangs are the languages drawn, by a code block's info string, to
@@ -41,18 +59,15 @@ func (h pageHost) Diagram(src, lang string) *ggui.StateValue[mdview.Image] {
 	if render == nil {
 		return nil
 	}
-	theme := mermaid.Default
-	if h.m.dark.Get() {
-		theme = mermaid.Dark
-	}
+	dark := h.m.dark.Get()
 	m := h.m
 	// Kept by a hash of its source, not the source: a page rebuilt builds
 	// the key again for each of its diagrams.
 	sum := sha256.Sum256([]byte(src))
-	key := "diagram\x00" + lang + "\x00" + string(theme) + "\x00" + hex.EncodeToString(sum[:16])
+	key := "diagram\x00" + lang + "\x00" + strconv.FormatBool(dark) + "\x00" + hex.EncodeToString(sum[:16])
 	return m.cachedImage(key, func(done func(decodedImage, error)) {
 		go func() {
-			d, err := drawDiagram(render, src, theme)
+			d, err := drawDiagram(render, src, dark)
 			m.post(func() { done(d, err) })
 		}()
 	})
@@ -60,7 +75,7 @@ func (h pageHost) Diagram(src, lang string) *ggui.StateValue[mdview.Image] {
 
 // drawDiagram is the diagram src describes, made SVG by render and drawn
 // as an SVG is, off the window's goroutine.
-func drawDiagram(render renderDiagram, src string, theme mermaid.Theme) (d decodedImage, err error) {
+func drawDiagram(render renderDiagram, src string, dark bool) (d decodedImage, err error) {
 	// Off the window's goroutine, a panic on a diagram it cannot read
 	// would take the window down with it.
 	defer func() {
@@ -68,7 +83,7 @@ func drawDiagram(render renderDiagram, src string, theme mermaid.Theme) (d decod
 			d, err = decodedImage{}, fmt.Errorf("the diagram could not be read: %v", p)
 		}
 	}()
-	svg, err := render(src, theme)
+	svg, err := render(src, dark)
 	if err != nil {
 		return decodedImage{}, err
 	}
@@ -77,4 +92,19 @@ func drawDiagram(render renderDiagram, src string, theme mermaid.Theme) (d decod
 		return d, errors.New("the diagram could not be drawn")
 	}
 	return shrinkImage(d, ggui.Sz(pageImageMax, pageImageMax)), nil
+}
+
+// DiagramView preserves pan and zoom across rebuilds of a document preview.
+func (h pageHost) DiagramView(n int) *ggui.StateValue[mdview.DiagramView] {
+	doc := h.m.layout.docModel(h.id)
+	if doc == nil {
+		return ggui.State(mdview.DiagramView{})
+	}
+	if doc.diagrams == nil {
+		doc.diagrams = make(map[int]*ggui.StateValue[mdview.DiagramView])
+	}
+	if doc.diagrams[n] == nil {
+		doc.diagrams[n] = ggui.State(mdview.DiagramView{})
+	}
+	return doc.diagrams[n]
 }

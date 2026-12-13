@@ -90,11 +90,12 @@ type document struct {
 	editor *codeEditor
 	crlf   bool // its lines end in CR LF, as read
 	// preview shows a Markdown file rendered rather than its source.
-	preview *ggui.StateValue[bool]
-	mdFind  *mdview.Finder
-	images  map[string]*ggui.StateValue[mdview.Image] // what its preview shows, by path
-	folds   map[int]*ggui.StateValue[bool]            // whether its preview's details are open, in order
-	line    int                                       // the line to put the caret on once read, 0 for none
+	preview  *ggui.StateValue[bool]
+	mdFind   *mdview.Finder
+	images   map[string]*ggui.StateValue[mdview.Image] // what its preview shows, by path
+	diagrams map[int]*ggui.StateValue[mdview.DiagramView]
+	folds    map[int]*ggui.StateValue[bool] // whether its preview's details are open, in order
+	line     int                            // the line to put the caret on once read, 0 for none
 	// checking is set while its node is asked whether it changed; staleMod
 	// is the ModTime the user was told of, so they are told once.
 	checking bool

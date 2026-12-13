@@ -67,3 +67,74 @@ func TestADiagramBlockShowsAsItsPicture(t *testing.T) {
 		t.Fatalf("a host that draws no diagrams does not show the code:\n%s", page)
 	}
 }
+
+func TestDiagramControls(t *testing.T) {
+	const src = "flowchart LR\n  A --> B"
+	pic := ggfx.NewImage(320, 160)
+	defer pic.Deallocate()
+	host := diagrams{img: ggui.State(Image{Img: pic, Size: ggui.Sz(320, 160)})}
+	p := ggui.NewProbe(Page(host, "```mermaid\n"+src+"\n```\n"), ggui.Sz(900, 600))
+	defer p.Close()
+	p.Frame()
+	bounds := func() ggui.Rect {
+		t.Helper()
+		img, ok := p.Semantics().Find(ggui.RoleImage, "mermaid")
+		if !ok {
+			t.Fatal("missing diagram")
+		}
+		return img.Rect
+	}
+	click := func(name string) {
+		t.Helper()
+		b, ok := p.Semantics().Find(ggui.RoleButton, name)
+		if !ok {
+			t.Fatalf("missing %s", name)
+		}
+		p.Click(b.Rect.Center())
+		p.Frame()
+	}
+	click("Copy code")
+	if got := p.Clipboard().Read(); got != src {
+		t.Fatalf("copied %q", got)
+	}
+	initial := bounds()
+	click("Zoom in")
+	enlarged := bounds()
+	if enlarged.Size.W <= initial.Size.W {
+		t.Fatal("zoom did not enlarge the diagram")
+	}
+	click("Pan right")
+	if bounds().Center().X >= enlarged.Center().X {
+		t.Fatal("pan did not move the viewport right")
+	}
+	click("Pan left")
+	click("Zoom out")
+	if bounds() != initial {
+		t.Fatal("inverse operations did not restore the initial view")
+	}
+	click("Pan up")
+	if bounds().Center().Y <= initial.Center().Y {
+		t.Fatal("pan did not move the viewport up")
+	}
+	click("Pan down")
+	if bounds() != initial {
+		t.Fatal("pan down did not restore the view")
+	}
+	click("Fit to width")
+	wide := bounds()
+	if wide.Size.W <= enlarged.Size.W {
+		t.Fatal("diagram did not fit available width")
+	}
+	click("Code")
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "Zoom in"); ok {
+		t.Fatal("zoom controls shown over source")
+	}
+	click("Diagram")
+	if bounds() != wide {
+		t.Fatal("switching views lost the zoom")
+	}
+	click("Reset view")
+	if bounds() != initial {
+		t.Fatal("reset did not restore the initial view")
+	}
+}
