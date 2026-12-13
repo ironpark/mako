@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
@@ -98,6 +99,9 @@ type imageCanvas struct {
 	rect          ggui.Rect
 	original, fit ggui.Size
 	pan, last     ggui.Point
+	down, lastTap ggui.Point
+	lastTapAt     time.Time
+	dragged       bool
 	env           ggui.Env
 }
 
@@ -139,6 +143,7 @@ func (v *imageCanvas) clampPan(z float64) {
 }
 
 func (v *imageCanvas) scale(factor float64, at ggui.Point) {
+	v.lastTapAt = time.Time{}
 	old := ggui.Peek(v.zoom)
 	z := min(32, max(.1, old*factor))
 	c := v.rect.Center()
@@ -151,6 +156,7 @@ func (v *imageCanvas) scale(factor float64, at ggui.Point) {
 }
 
 func (v *imageCanvas) reset() {
+	v.lastTapAt = time.Time{}
 	v.pan = ggui.Point{}
 	v.zoom.Set(1)
 	ggui.Invalidate(v.env)
@@ -158,13 +164,32 @@ func (v *imageCanvas) reset() {
 
 func (v *imageCanvas) CaptureDrag() bool { return true }
 func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
+	const tapRadius = 8
+	// ggui also sends PointerTap after a drag ending inside the canvas.
+	if (ev.Kind == ggui.PointerDrag || ev.Kind == ggui.PointerUp) &&
+		math.Hypot(ev.Pos.X-v.down.X, ev.Pos.Y-v.down.Y) > tapRadius {
+		v.dragged = true
+		v.lastTapAt = time.Time{}
+	}
 	switch ev.Kind {
 	case ggui.PointerMove, ggui.PointerEnter:
 		if !v.Pressed {
 			v.last = ev.Pos
 		}
 	case ggui.PointerDown:
-		v.last = ev.Pos
+		v.down, v.last, v.dragged = ev.Pos, ev.Pos, false
+	case ggui.PointerTap:
+		if v.dragged || ev.Button != ggui.MouseButtonLeft {
+			v.lastTapAt = time.Time{}
+			return true
+		}
+		now := ggui.ClockTime()
+		if now.Sub(v.lastTapAt) <= doubleTap && math.Hypot(ev.Pos.X-v.lastTap.X, ev.Pos.Y-v.lastTap.Y) <= tapRadius {
+			v.reset()
+		} else {
+			v.lastTap, v.lastTapAt = ev.Pos, now
+		}
+		return true
 	case ggui.PointerDrag:
 		if !v.Pressed {
 			return false
@@ -176,6 +201,7 @@ func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 		ggui.Invalidate(v.env)
 		return true
 	case ggui.PointerScroll:
+		v.lastTapAt = time.Time{}
 		if ev.ScrollPixels && !ev.Mods.Ctrl && !ev.Mods.Meta {
 			v.pan.X += ev.Scroll.X
 			v.pan.Y += ev.Scroll.Y

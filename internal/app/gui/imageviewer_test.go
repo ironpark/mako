@@ -76,6 +76,32 @@ func TestChatImageDialogZoom(t *testing.T) {
 	if v.pan == before {
 		t.Fatal("trackpad scroll did not move the zoomed image")
 	}
+	p.Press(center)
+	p.Move(center.Add(ggui.Pt(60, 20)))
+	p.Release(center)
+	p.Click(center)
+	p.Frame()
+	if ggui.Peek(v.zoom) == 1 {
+		t.Fatal("drag followed by a single click reset zoom")
+	}
+	p.Click(center)
+	p.Frame()
+	if ggui.Peek(v.zoom) != 1 || v.pan != (ggui.Point{}) {
+		t.Fatal("double click should reset zoom and pan")
+	}
+	p.Tap(T("Zoom out"))
+	tap := func() { p.TouchDown(center); p.TouchUp(center); p.Frame() }
+	tap()
+	p.Advance(doubleTap + 1)
+	tap()
+	if ggui.Peek(v.zoom) == 1 {
+		t.Fatal("two slow taps reset zoom")
+	}
+	tap()
+	if ggui.Peek(v.zoom) != 1 {
+		t.Fatal("double tap did not reset zoom")
+	}
+	p.Tap(T("Zoom in"))
 	p.Tap(T("Reset zoom"))
 	p.Frame()
 	if ggui.Peek(v.zoom) != 1 || v.pan != (ggui.Point{}) {
