@@ -339,6 +339,7 @@ type Bridge struct {
 	lastSeq                   int64
 	activeTurn                string          // active liveHub step label
 	activeTurnID              string          // server-assigned turn ID when known
+	pausedQueueThread         string          // interrupted thread awaiting an explicit turn/start
 	turnActive                bool            // true while a turn is in flight
 	turnDone                  chan struct{}   // closed when active turn settles
 	completedTurns            map[string]bool // dedup turn/completed and codex/event completions
@@ -876,6 +877,7 @@ func (b *Bridge) resetTurnLocked(turnID string) {
 func (b *Bridge) noteTurnStartedLocked(turnID string) {
 	b.turnActive = true
 	if turnID != "" {
+		b.pausedQueueThread = ""
 		b.activeTurnID = turnID
 		delete(b.completedTurns, turnID)
 	}
@@ -1468,12 +1470,9 @@ func (b *Bridge) SetFastMode(ctx context.Context, s *session.Session, enabled bo
 	return nil
 }
 
-// deliverMessage injects text into the active Codex thread via `thread/queue/add`
-// (which immediately starts a turn if idle and auto-drains FIFO after the current
-// turn if busy), falling back to `turn/start` on `-32600` (e.g. ephemeral thread
-// or server without queue support). When a deferred serviceTier override is
-// pending and idle, `turn/start` is attempted first so the tier override takes
-// effect for this and subsequent turns.
+// DeliverMessage normally uses the FIFO queue. After an interrupt Codex
+// accepts new entries without draining them, so explicitly start the next
+// idle turn, just as we do when applying deferred settings.
 func (b *Bridge) DeliverMessage(ctx context.Context, text string) error {
 	_, err := b.DeliverMessageStatus(ctx, text)
 	return err
@@ -1505,11 +1504,11 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 	input := []appserver.UserInput{{Type: "text", Text: text}}
 
 	b.mu.Lock()
-	hasDirty := b.hasPendingSettingsLocked()
-	turnActive := b.turnActive
+	paused := b.pausedQueueThread == tid
+	startDirectly := !b.turnActive && (paused || b.hasPendingSettingsLocked())
 	var turnParams appserver.TurnStartParams
 	var sentModel, sentEffort, sentMode, sentTier string
-	if hasDirty {
+	if startDirectly {
 		turnParams = appserver.TurnStartParams{
 			ThreadID: tid,
 			Input:    input,
@@ -1518,9 +1517,7 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 	}
 	b.mu.Unlock()
 
-	triedTurnStart := false
-	if hasDirty && !turnActive {
-		triedTurnStart = true
+	if startDirectly {
 		res, startErr := client.TurnStart(tctx, turnParams)
 		if startErr == nil || errors.Is(startErr, appserver.ErrResponseDecode) {
 			b.mu.Lock()
@@ -1535,7 +1532,7 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {
 			return bridgehost.DeliveryUncertain, startErr
 		}
-		if !appserver.IsInvalidRequest(startErr) && !isCodexTurnBusyError(startErr) {
+		if !isCodexTurnBusyError(startErr) && (paused || !appserver.IsInvalidRequest(startErr)) {
 			return bridgehost.DeliveryUnsentError, startErr
 		}
 		// Busy or -32600: fall back to thread/queue/add keeping pending overrides dirty.
@@ -1552,7 +1549,7 @@ func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgeh
 	if errors.Is(err, appserver.ErrResponseUncertain) {
 		return bridgehost.DeliveryUncertain, err
 	}
-	if appserver.IsInvalidRequest(err) && !triedTurnStart {
+	if appserver.IsInvalidRequest(err) && !startDirectly {
 		params := appserver.TurnStartParams{
 			ThreadID: tid,
 			Input:    input,

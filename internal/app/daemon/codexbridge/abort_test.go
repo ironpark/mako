@@ -678,3 +678,75 @@ func TestCodexAbortRestartPropagatesAndClearsGoal(t *testing.T) {
 		}
 	})
 }
+
+// Codex acknowledges queue/add after an interrupt but leaves the queue
+// paused. Only a direct start gets a new turn running.
+func TestCodexPromptAfterInterrupt(t *testing.T) {
+	// Idle can release the abort waiter before turn/completed arrives.
+	for name, event := range map[string]string{
+		"idle":        `{"method":"thread/status/changed","params":{"threadId":"th","status":{"type":"idle"}}}`,
+		"interrupted": `{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"first","status":"interrupted"}}}`,
+		"legacy":      `{"method":"codex/event/turn_aborted","params":{"threadId":"th","msg":{"type":"turn_aborted","turn_id":"first"}}}`,
+	} {
+		t.Run(name, func(t *testing.T) { testPromptAfterInterrupt(t, json.RawMessage(event)) })
+	}
+}
+
+func testPromptAfterInterrupt(t *testing.T, event json.RawMessage) {
+	deliveries := make(chan string, 4)
+	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
+		result := map[string]any{}
+		switch method {
+		case "turn/interrupt":
+			reply(event)
+		case "turn/start", "thread/queue/add":
+			var p appserver.TurnStartParams
+			if err := json.Unmarshal(params, &p); err != nil || p.ThreadID != "th" || len(p.Input) != 1 {
+				t.Errorf("bad prompt: %s", params)
+				break
+			}
+			deliveries <- method + " " + p.Input[0].Text
+			result["turn"] = map[string]string{"id": "next"}
+		}
+		reply(map[string]any{"id": id, "result": result})
+	})
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	s, err := session.Start(session.Spec{
+		ID: "codex-stop", NodeID: "node", Agent: "codex", Project: t.TempDir(),
+		Command: testSleepCommand(), Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetConversation("th", "")
+	m := newTestManager()
+	b := NewBridge(t.Context(), s.ID(), client, nil, nil, nil)
+	b.SetThread("th", true)
+	m.Attach(s, b)
+	defer b.Close()
+	mock.sendNotification(t, "turn/started", map[string]any{"threadId": "th", "turn": map[string]string{"id": "first", "status": "inProgress"}})
+	waitFor(t, "first turn not active", func() bool { _, id := b.ActiveTurn(); return id == "first" })
+	if res := m.AbortTurn(t.Context(), s, b, AbortOptions{}); !res.Aborted || res.ForcedRestart || res.Err != nil {
+		t.Fatalf("abort: %+v", res)
+	}
+	for _, msg := range []string{"resume", "follow-up"} {
+		if err := b.DeliverMessage(t.Context(), msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{"turn/start resume", "thread/queue/add follow-up"} {
+		select {
+		case got := <-deliveries:
+			if got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		default:
+			t.Fatalf("missing %q", want)
+		}
+	}
+}

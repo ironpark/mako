@@ -276,6 +276,10 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 			wasActive := b.turnActive
 			step := cmp.Or(b.activeTurn, "turn")
 			if b.epoch == epoch {
+				// Idle can release the abort waiter before turn/completed.
+				if aborting && wasActive {
+					b.pausedQueueThread = b.tid
+				}
 				b.settleTurnLocked()
 			}
 			b.mu.Unlock()
@@ -486,7 +490,7 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 		if p.ThreadID != b.ThreadID() {
 			return
 		}
-		m.completeTurn(s, b, epoch, p.Turn.ID, p.Turn.Status == "completed", n.EmittedAtMs)
+		m.completeTurn(s, b, epoch, p.Turn.ID, p.Turn.Status, n.EmittedAtMs)
 
 	case "thread/tokenUsage/updated":
 		var p appserver.ThreadTokenUsageNotification
@@ -666,9 +670,9 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 				}
 				b.mu.Unlock()
 			case "task_complete":
-				m.completeTurn(s, b, epoch, turnID, true, n.EmittedAtMs)
+				m.completeTurn(s, b, epoch, turnID, "completed", n.EmittedAtMs)
 			case "turn_aborted":
-				m.completeTurn(s, b, epoch, turnID, false, n.EmittedAtMs)
+				m.completeTurn(s, b, epoch, turnID, "interrupted", n.EmittedAtMs)
 			}
 		}
 	}
@@ -749,7 +753,7 @@ func (m *Manager) handleAccountUpdated(b *Bridge, p appserver.AccountUpdatedNoti
 	}
 }
 
-func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turnID string, completed bool, emittedAtMs int64) {
+func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turnID, status string, emittedAtMs int64) {
 	b.mu.Lock()
 	if b.epoch != epoch {
 		b.mu.Unlock()
@@ -767,6 +771,9 @@ func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turn
 	step := cmp.Or(turnID, b.activeTurn, "turn")
 	// Some servers send turn/completed without the last item/completed.
 	completedBefore := b.nextBlock
+	if status == "interrupted" {
+		b.pausedQueueThread = b.tid
+	}
 	b.settleTurnLocked()
 	b.fgItems = map[string]bool{}
 	b.fgProcesses = map[string]bool{}
@@ -776,7 +783,7 @@ func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turn
 	m.maybeBindThread(s, b, epoch)
 	b.ScheduleBackgroundRefresh(s)
 	seq := b.seqFor(emittedAtMs)
-	if completed {
+	if status == "completed" {
 		m.hooks.RefreshActivity(s)
 		// Told once, whether this or Codex's Stop hook tells of it first.
 		if s.ReportTurnEnd(seq) {
