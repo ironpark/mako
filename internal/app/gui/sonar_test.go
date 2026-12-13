@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -84,5 +85,42 @@ func TestABackgroundCommandMarksTheProcessItRunsIn(t *testing.T) {
 	want := "zsh:true:Run the GUI tests go:false:test ./internal/app/gui/... pnpm dev --port 5173:true:pnpm dev --port 5173"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("rows\n %v\nwant\n %v", strings.Join(got, " "), want)
+	}
+}
+
+// Selecting a process reveals its command. The nested stop button must
+// consume its own click without toggling the selection, even when narrow.
+func TestSonarProcessActions(t *testing.T) {
+	for _, width := range []float64{480, 720, 1040} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			sv := newSonarState()
+			stops := 0
+			r := sonarRow{
+				Kind: sonarProc, Key: "proc:s:42", Name: "worker", Depth: 8,
+				Note: strings.Repeat("argument ", 40), Stats: true, CPU: 123.4,
+				Status: T("Running"), Dot: skin.DotRunning,
+				Stop: func(done func(error)) {
+					stops++
+					done(nil)
+				},
+			}
+			p := ggui.ProbeBuilder(func() ggui.Widget { return sonarLine(nil, "s", sv, r) }, ggui.Sz(width, 35))
+			defer p.Close()
+			p.Frame()
+			p.Click(ggui.Pt(32, 17))
+			p.Frame()
+			if sv.selected.Get() != r.Key || stops != 0 {
+				t.Fatalf("row click selected %q, stopped %d", sv.selected.Get(), stops)
+			}
+			button, ok := p.Semantics().Find(ggui.RoleButton, Tf("Stop %s", r.Name))
+			if !ok {
+				t.Fatal(p.Semantics())
+			}
+			p.Click(button.Rect.Center())
+			p.Frame()
+			if sv.selected.Get() != r.Key || stops != 1 {
+				t.Fatalf("button click selected %q, stopped %d", sv.selected.Get(), stops)
+			}
+		})
 	}
 }
