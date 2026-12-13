@@ -66,20 +66,33 @@ func TestLinesOfOneFormReadAsATable(t *testing.T) {
 	}
 }
 
-// Columns a header line names take its words; prose that repeats no form
-// is no table.
+// Columns laid out under each other are a table, which a header line
+// names; lines that only have as many words, as code does, are none.
 func TestAHeaderNamesItsColumns(t *testing.T) {
 	tb, ok := findTable([]string{
-		"PID   CPU   RSS  COMMAND",
-		"48213 62.4  310M go",
+		"  PID   CPU   RSS COMMAND",
+		"48213  62.4  310M go",
 		"48377 118.2 1240M go",
-		"48402 3.1   24M  bash",
+		"  402   3.1   24M bash",
 	})
 	if !ok || tb.Start != 0 || !slices.Equal(tb.Columns, []string{"PID", "CPU", "RSS", "COMMAND"}) {
 		t.Fatalf("table %+v %v", tb, ok)
 	}
-	if _, ok := findTable([]string{"ok  	github.com/a	0.3s", "FAIL	github.com/b [build failed]", "done"}); ok {
-		t.Fatal("prose read as a table")
+	tb, ok = findTable([]string{"count\tname\tsize", "3\tgo\t12M", "14\tbash\t2M", "1\tzsh\t5M"})
+	if !ok || !slices.Equal(tb.Columns, []string{"count", "name", "size"}) || len(tb.Rows) != 3 {
+		t.Fatalf("tab-separated: %+v %v", tb, ok)
+	}
+	for _, lines := range [][]string{
+		{"ok  	github.com/a	0.3s", "FAIL	github.com/b [build failed]", "done"},
+		{
+			`		Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))`,
+			"		var item ggui.Widget",
+			"		if isImage(p) {",
+		},
+	} {
+		if tb, ok := findTable(lines); ok {
+			t.Fatalf("%q read as a table: %+v", lines, tb)
+		}
 	}
 }
 

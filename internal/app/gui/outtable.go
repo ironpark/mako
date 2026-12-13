@@ -9,7 +9,9 @@ import (
 
 // A command's output often holds a table it never drew: lines of one form,
 // each naming the same fields in the same order ("Footprint: 1.2 GB
-// gfx=708M pid=[1]"), or columns a header line names ("PID  CPU  RSS").
+// gfx=708M pid=[1]"), or columns laid out under each other, which a header
+// line may name ("PID  CPU  RSS"). Lines that only have as many words, as
+// code often does, are no table.
 // outTable finds the longest run of such lines, so the chat can draw them
 // as the table they are and say which number rose most down it.
 
@@ -109,8 +111,10 @@ func findTable(lines []string) (outTable, bool) {
 			continue
 		}
 		s := shape(fields[i])
+		// Columns no line names are a table only laid out as one.
+		laidOut := !anyNamed(fields[i])
 		j := i + 1
-		for j < len(lines) && len(fields[j]) == n && shape(fields[j]) == s {
+		for j < len(lines) && len(fields[j]) == n && shape(fields[j]) == s && (!laidOut || aligned(lines[i], lines[j])) {
 			j++
 		}
 		if j-i >= tableMinRows && j-i > bestEnd-bestStart {
@@ -138,7 +142,7 @@ func findTable(lines []string) (outTable, bool) {
 	// Columns no line names may be named by the line over them: a header
 	// of as many words, none a number.
 	if !anyNamed(first) && bestStart > 0 {
-		if head := fields[bestStart-1]; len(head) == len(first) && !anyNamed(head) && header(head) {
+		if head := fields[bestStart-1]; len(head) == len(first) && !anyNamed(head) && header(head) && aligned(lines[bestStart], lines[bestStart-1]) {
 			for c, f := range head {
 				t.Columns[c] = f.Value
 			}
@@ -154,6 +158,47 @@ func findTable(lines []string) (outTable, bool) {
 	}
 	t.Rise, t.RiseBy = rise(t.Rows)
 	return t, true
+}
+
+// aligned reports whether lines a and b, of as many words, lay them out as
+// a table's columns: split at tabs alike, or each word of b beginning or
+// ending where a's word of the column does, as text left or right aligned
+// does. Tabs that indent a line split nothing.
+func aligned(a, b string) bool {
+	ta, tb := strings.Count(strings.TrimSpace(a), "\t"), strings.Count(strings.TrimSpace(b), "\t")
+	if ta > 0 || tb > 0 {
+		return ta >= tableMinFields-1 && ta == tb
+	}
+	wa, wb := wordSpans(a), wordSpans(b)
+	if len(wa) != len(wb) {
+		return false
+	}
+	for c := range wa {
+		if wa[c][0] != wb[c][0] && wa[c][1] != wb[c][1] {
+			return false
+		}
+	}
+	return true
+}
+
+// wordSpans are where line's words begin and end, in runes.
+func wordSpans(line string) [][2]int {
+	var out [][2]int
+	start, i := -1, 0
+	for _, r := range line {
+		switch space := unicode.IsSpace(r); {
+		case !space && start < 0:
+			start = i
+		case space && start >= 0:
+			out = append(out, [2]int{start, i})
+			start = -1
+		}
+		i++
+	}
+	if start >= 0 {
+		out = append(out, [2]int{start, i})
+	}
+	return out
 }
 
 // header reports whether fields read as a table's header: no word of it
