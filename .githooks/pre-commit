@@ -3,7 +3,9 @@ set -euo pipefail
 
 # Match the root module fileset in flake.nix. Imports can change the
 # vendor tree even when go.mod and go.sum stay the same.
-if ! git diff --cached --quiet -- flake.nix go.mod go.sum \
+# Other repositories also use this hook for gofmt.
+if git show :go.mod 2>/dev/null | grep -Fx 'module github.com/ironpark/mako' >/dev/null &&
+    ! git diff --cached --quiet -- flake.nix go.mod go.sum \
     'cmd/*.go' 'internal/*.go' 'pkg/*.go'; then
   if ! command -v nix >/dev/null; then
     echo "pre-commit: checking vendorHash requires Nix" >&2
