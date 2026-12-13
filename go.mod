@@ -19,12 +19,12 @@ require (
 	github.com/ironpark/exits v0.2.0
 	github.com/ironpark/fswatch v0.6.0
 	github.com/ironpark/ggfx v0.11.0
-	github.com/ironpark/ggui v0.25.0
+	github.com/ironpark/ggui v0.26.0
 	github.com/ironpark/ggwd v0.7.0
 	github.com/ironpark/gostty v0.1.0
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.9.0
-	github.com/ironpark/svgx v0.1.1
+	github.com/ironpark/svgx v0.2.0
 	github.com/ironpark/wasmtime-pure-go v0.51.4
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.20.5
