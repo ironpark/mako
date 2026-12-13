@@ -49,6 +49,7 @@ func mentionAt(st widget.TextInputState) (mentionQuery, bool) {
 }
 
 type mentionMenu struct {
+	chips   mentionChips
 	query   *ggui.StateValue[mentionQuery]
 	paths   *ggui.StateValue[*quickFiles]
 	matches ggui.Readable[[]rankedFile]
@@ -63,6 +64,12 @@ func (f *mentionMenu) followCaret(input *widget.TextInputWidget) {
 	st := input.EditingState()
 	if !st.Focused {
 		return
+	}
+	for _, chip := range f.chips.ranges {
+		if st.Caret > chip.Start && st.Caret <= chip.End {
+			f.query.Set(mentionQuery{})
+			return
+		}
 	}
 	q, ok := mentionAt(st)
 	if ok {
@@ -174,7 +181,8 @@ func (f *mentionMenu) items(state *chatState, q mentionQuery) []menuItem {
 			if q.input.EditingState().Text != q.text {
 				return
 			}
-			text := "@" + shellQuote(file.Path)
+			token := "@" + shellQuote(file.Path)
+			text := token
 			end := q.end
 			if end == len(q.text) || q.text[end] == ' ' {
 				text += " "
@@ -182,6 +190,7 @@ func (f *mentionMenu) items(state *chatState, q mentionQuery) []menuItem {
 			}
 			q.input.Select(q.start, end)
 			q.input.Replace(text)
+			f.chips.add(q.input.EditingState().Text, q.start, token, strings.HasSuffix(file.Path, "/"))
 			f.query.Set(mentionQuery{})
 			state.menu.closed.Set(ggui.Peek(state.draft))
 			state.composerFocus.Focus()

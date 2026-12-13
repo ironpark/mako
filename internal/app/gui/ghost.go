@@ -262,15 +262,17 @@ type ghostField struct {
 	defaultPlaceholder string
 	lastPlaceholder    string
 	env                ggui.Env
-	// ghost is the paragraph painted over the editor, kept between frames
-	// so a repaint that changed no text shapes nothing again.
+	// Reuse the decoration paragraphs between frames to cache text shaping.
+	chips     *widget.RichTextWidget
 	ghost     *widget.RichTextWidget
 	draftOnly *widget.RichTextWidget
 	oneLine   *widget.RichTextWidget
 }
 
 func newGhostField(m *model, id string, state *chatState, field *ui.TextFieldWidget, child ggui.Widget, defaultPlaceholder string) *ghostField {
+	field.Input().Colors(state.menu.files.chips.colors)
 	return &ghostField{
+		chips:              widget.RichText(),
 		m:                  m,
 		id:                 id,
 		state:              state,
@@ -287,6 +289,7 @@ func newGhostField(m *model, id string, state *chatState, field *ui.TextFieldWid
 
 func (g *ghostField) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.env = env
+	g.state.menu.files.chips.sync(g.state.draft.Get())
 	// Read reactively, so the field lays out and repaints as a suggestion
 	// arrives, changes, or clears.
 	suffix := g.m.ghostFor(g.id, g.state)
@@ -324,7 +327,7 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	g.state.ghostCaret.Set(takesGhost(g.input) || ompMediaPredictionSuffix(g.state, g.input) != "")
 
 	suffix := g.m.activeGhost(g.id, g.state, g.input)
-	if suffix == "" || dst == nil {
+	if dst == nil || (suffix == "" && len(g.state.menu.files.chips.ranges) == 0) {
 		return
 	}
 	caret, ok := g.field.CaretRect()
@@ -341,27 +344,38 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	at := ggui.Rct(ggui.Pt(r.Origin.X+padX, r.Origin.Y+padTop), ggui.Sz(textW, textH))
 	editing := g.input.EditingState()
 	draft := editing.Text[:editing.Caret]
-	g.ghost.Spans(
-		widget.Span(draft+ghostBreak).Color(color.Transparent),
-		widget.Span(suffix).Color(skin.ExtraMuted),
-	)
-	sz := g.ghost.Layout(ggui.Constraints{MaxW: textW, MaxH: ggui.Unbounded}, g.env)
-	// The paragraph sets its first line in the leading its line height
-	// adds, the editor its first line at its top: the two baselines meet.
 	origin := at.Origin
-	if gb, ok := g.ghost.Baseline(); ok {
-		if ib, ok := g.input.Baseline(); ok {
-			origin.Y -= gb - ib
-		}
-	}
 	if draft != "" {
 		g.draftOnly.Spans(widget.Span(draft + ghostBreak))
 		draftSz := g.draftOnly.Layout(ggui.Constraints{MaxW: textW, MaxH: ggui.Unbounded}, g.env)
 		oneH := g.oneLine.Layout(ggui.Constraints{MaxW: ggui.Unbounded, MaxH: ggui.Unbounded}, g.env).H
 		origin.Y -= max(draftSz.H-oneH, 0) - (caret.Origin.Y - at.Origin.Y)
 	}
+	if chips := g.state.menu.files.chips.colors(editing.Text); len(chips) > 0 {
+		g.chips.Spans(chipSpans(editing.Text, chips)...)
+		g.paintParagraph(dst, at, origin, g.chips)
+	}
+	if suffix == "" {
+		return
+	}
+	g.ghost.Spans(
+		widget.Span(draft+ghostBreak).Color(color.Transparent),
+		widget.Span(suffix).Color(skin.ExtraMuted),
+	)
 	if editing.Caret < len(editing.Text) {
 		at = ggui.Rct(ggui.Pt(at.Origin.X, caret.Origin.Y), ggui.Sz(at.Size.W, caret.Size.H))
 	}
-	dst.Clip(at).Paint(g.ghost, ggui.Rct(origin, sz))
+	g.paintParagraph(dst, at, origin, g.ghost)
+}
+
+func (g *ghostField) paintParagraph(dst *ggui.Canvas, at ggui.Rect, origin ggui.Point, paragraph *widget.RichTextWidget) {
+	sz := paragraph.Layout(ggui.Constraints{MaxW: at.Size.W, MaxH: ggui.Unbounded}, g.env)
+	// The paragraph sets its first line in the leading its line height
+	// adds, the editor its first line at its top: the two baselines meet.
+	if gb, ok := paragraph.Baseline(); ok {
+		if ib, ok := g.input.Baseline(); ok {
+			origin.Y -= gb - ib
+		}
+	}
+	dst.Clip(at).Inert().Paint(paragraph, ggui.Rct(origin, sz))
 }

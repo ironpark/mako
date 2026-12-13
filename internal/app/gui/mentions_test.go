@@ -3,6 +3,7 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -82,6 +83,10 @@ func TestComposerFileMentions(t *testing.T) {
 	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' " {
 		t.Fatalf("tab: %q", got)
 	}
+	chips := &state.menu.files.chips
+	if got := chipTokens(chips, ggui.Peek(state.draft)); !slices.Equal(got, []string{"@src/main_test.go", "@'src/hello world.md'"}) {
+		t.Fatalf("selected chips: %q", got)
+	}
 	p.Text("@rea")
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
@@ -127,4 +132,37 @@ func TestComposerFileMentions(t *testing.T) {
 	if got := names(); got != "" {
 		t.Fatalf("outside click left menu open: %q", got)
 	}
+}
+
+func chipTokens(c *mentionChips, text string) []string {
+	var tokens []string
+	for _, r := range c.colors(text) {
+		tokens = append(tokens, text[r.Start:r.End])
+	}
+	return tokens
+}
+
+func TestMentionChipEdits(t *testing.T) {
+	const file, dir = "@'a b.go'", "@src/"
+	const draft = file + " and " + dir
+	var chips mentionChips
+	chips.add(draft, len(file+" and "), dir, true)
+	chips.add(draft, 0, file, false)
+	check := func(text string, want ...string) {
+		t.Helper()
+		if got := chipTokens(&chips, text); !slices.Equal(got, want) {
+			t.Fatalf("chips in %q: %q, want %q", text, got, want)
+		}
+	}
+	check(draft, file, dir)
+	check("한"+draft, file, dir)
+	check(draft, file, dir)
+	prefix := "한글 @manual "
+	chips.sync(prefix + draft)
+	check(prefix+draft, file, dir)
+	edited := prefix + "@'a c.go' and " + dir
+	chips.sync(edited)
+	check(edited, dir)
+	chips.sync("")
+	check(draft)
 }
