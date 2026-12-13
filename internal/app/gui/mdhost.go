@@ -24,9 +24,10 @@ import (
 // the tab it shows in. Text written somewhere other than a file, as on
 // GitHub, has no tab and no path, so nothing is beside it.
 type pageHost struct {
-	m   *model
-	id  string  // the file's tab; "" for none
-	doc docInfo // its node and path; Path is "" for none
+	code codeBlocks // retained by a streaming chat turn
+	m    *model
+	id   string  // the file's tab; "" for none
+	doc  docInfo // its node and path; Path is "" for none
 }
 
 // isHTTPURL reports whether dest uses the http:// or https:// scheme (case-insensitive).
@@ -429,13 +430,13 @@ func (h pageHost) Image(dest string) *ggui.StateValue[mdview.Image] {
 }
 
 // Code is a code block highlighted in its language, as the editor would.
-func (h pageHost) Code(src, lang string) ggui.Widget {
+func (h pageHost) Code(n int, src, lang string) ggui.Widget {
 	var l language
 	ok := false
 	if lang != "" {
 		l, ok = h.m.hl.languageNamed(lang)
 	}
-	return codeText(h.m, src, l, ok, ggui.Peek(h.m.Prefs).FontSize)
+	return h.code.text(n, h.m, src, l, ok, ggui.Peek(h.m.Prefs).FontSize)
 }
 
 // Fold keeps a details open or folded with the file, so it stays as the

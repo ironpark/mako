@@ -43,6 +43,17 @@ func chevron(open ggui.Readable[bool], size float64, c color.Color) ggui.Widget 
 	})
 }
 
+// hoverZoom scales the artwork inside a fixed pointer target. The button
+// and the layout around it keep their original bounds.
+func hoverZoom(child ggui.Widget) ggui.Widget {
+	return ggui.Component(func() ggui.Widget {
+		hover := ggui.State(false)
+		target := ggui.Map(hover, func(over bool) float64 { return pick(over, 1.08, 1.0) })
+		scale := ggui.TweenOf(target, switchDuration).Easing(ggui.EaseOut)
+		return widget.Pointer(widget.Transform(child).BindScale(scale)).Cursor(ggui.CursorShapePointer).OnHover(hover.Set)
+	})
+}
+
 // arrive is a card as it comes to ask something: faded in, risen a little.
 func arrive(card ggui.Widget) ggui.Widget {
 	return widget.Transition(card).Fade().Slide(0, 10).Duration(motionDuration)

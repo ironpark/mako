@@ -22,19 +22,43 @@ type codeLine struct {
 	styles []styleSpan
 }
 
+// Each block has its own parser and notification signal. Both live as long
+// as the keyed chat row, even when a new token rebuilds its Markdown.
+type codeBlocks map[int]*codeSyntax
+
+type codeSyntax struct {
+	*docSyntax
+	ready *ggui.StateValue[int]
+	gen   int
+}
+
+func (blocks codeBlocks) syntax(n int, m *model, l language) *codeSyntax {
+	if prev := blocks[n]; prev != nil && prev.lang.Key == l.Key && prev.gen == m.ext.langGen {
+		return prev
+	}
+	hl := &codeSyntax{docSyntax: m.syntaxFor(l), ready: ggui.State(0), gen: m.ext.langGen}
+	hl.wake = func() {
+		if post := m.post; post != nil {
+			post(func() { hl.ready.Set(ggui.Peek(hl.ready) + 1) })
+		}
+	}
+	if blocks != nil {
+		blocks[n] = hl
+	}
+	return hl
+}
+
 // codeText is src as selectable, virtualized lines of code, highlighted in l
 // when has is true, its tabs stopping as in the editor.
 func codeText(m *model, src string, l language, has bool, size float64) *widget.LinesWidget[codeLine, int] {
+	return codeBlocks(nil).text(0, m, src, l, has, size)
+}
+
+func (blocks codeBlocks) text(n int, m *model, src string, l language, has bool, size float64) *widget.LinesWidget[codeLine, int] {
 	tab := defaultTab
-	var hl *docSyntax
-	ready := ggui.State(0) // counts the highlights the worker has found
+	var hl *codeSyntax
 	if has && m != nil {
-		hl = m.syntaxFor(l)
-		hl.wake = func() {
-			if post := m.post; post != nil {
-				post(func() { ready.Set(ggui.Peek(ready) + 1) })
-			}
-		}
+		hl = blocks.syntax(n, m, l)
 		tab = pick(l.TabSize > 0, l.TabSize, tab)
 	}
 	src = strings.TrimSuffix(expandTabs(src, tab), "\n")
@@ -44,7 +68,7 @@ func codeText(m *model, src string, l language, has bool, size float64) *widget.
 		lines = ggui.Const(splitCodeLines(src, ranges, nil))
 	} else {
 		lines = ggui.Derived(func() []codeLine {
-			ready.Get()
+			hl.ready.Get()
 			return splitCodeLines(src, ranges, hl.colors(src, m.themePalette()))
 		})
 	}

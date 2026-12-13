@@ -17,9 +17,9 @@ type Host interface {
 	// Image is the picture dest names, read once and kept; nil when the
 	// host cannot read it, which the page shows as its link.
 	Image(dest string) *ggui.StateValue[Image]
-	// Code is a code block's text, highlighted in lang ("" for none),
+	// Code is the nth code block's text, highlighted in lang ("" for none),
 	// selectable and not wrapping. The page puts it in its box.
-	Code(src, lang string) ggui.Widget
+	Code(n int, src, lang string) ggui.Widget
 	// Diagram is the picture a code block in a diagram's language, as
 	// mermaid, draws, read once and kept; nil for a language the host
 	// draws nothing of, which the page shows as code. One that cannot be
@@ -57,6 +57,6 @@ func (Base) Diagram(_, _ string) *ggui.StateValue[Image] {
 func (Base) Fold(_ int, open bool) *ggui.StateValue[bool] {
 	return ggui.State(open)
 }
-func (Base) Code(src, _ string) ggui.Widget {
+func (Base) Code(_ int, src, _ string) ggui.Widget {
 	return widget.RichText(widget.Span(strings.TrimSuffix(src, "\n"))).NoWrap().Selectable().Font(ggui.DefaultMonoFont())
 }

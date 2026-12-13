@@ -41,6 +41,7 @@ type mdRenderer struct {
 	host     Host
 	src      []byte
 	depth    int // how deep the list being rendered is nested
+	numCode  int // code blocks in source order
 	folds    int // the details rendered so far
 	onText   func(text string, selectable bool, visible func() bool)
 	visStack []func() bool // enclosing visibility predicates (e.g. open <details> folds)
@@ -661,10 +662,12 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 	} else {
 		lang = ""
 	}
+	index := r.numCode
+	r.numCode++
 	src := r.segmentsText(n.Lines())
 	trimmed := strings.TrimSuffix(src, "\n")
 	buildBlock := func() (ggui.Widget, bool) {
-		text := r.host.Code(src, lang)
+		text := r.host.Code(index, src, lang)
 		_, selectable := text.(*widget.RichTextWidget)
 		w := widget.Box(skin.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Gutter()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
@@ -678,7 +681,7 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 			}
 			selectable := false
 			if r.onText != nil {
-				_, selectable = r.host.Code(src, lang).(*widget.RichTextWidget)
+				_, selectable = r.host.Code(index, src, lang).(*widget.RichTextWidget)
 			}
 			return r.diagram(img, block, trimmed, selectable, lang)
 		}

@@ -432,7 +432,7 @@ func TestUserPromptURLExtractionAndContextMenu(t *testing.T) {
 		Text: "Compare (" + wiki + ") with " + fileURL + ".",
 	}
 
-	p := ggui.NewProbe(chatTurn(m, "sess-u", info, msg, nil), ggui.Sz(800, 200))
+	p := ggui.NewProbe(chatTurn(m, "sess-u", info, msg, nil, nil), ggui.Sz(800, 200))
 	defer p.Close()
 	p.Frame()
 

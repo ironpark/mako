@@ -203,8 +203,8 @@ func TestAWorkLogHoldsTheCallsBetweenTwoThingsSaid(t *testing.T) {
 		t.Fatalf("turns %+v, want a log of 5, the prose, a log of 1", turns)
 	}
 	rows := workRows(turns[0].Messages, turns[0].Agents)
-	if len(rows) != 4 || len(rows[0].msgs) != 2 {
-		t.Fatalf("%d rows, the first of %d calls; want the reads in one row and a row for each other call", len(rows), len(rows[0].msgs))
+	if len(rows) != 3 || len(rows[0].msgs) != 2 || len(rows[2].msgs) != 2 {
+		t.Fatalf("want two reads, an edit, and two Bash calls grouped separately, got %+v", rows)
 	}
 
 	t.Setenv("MAKO_HOME", t.TempDir())

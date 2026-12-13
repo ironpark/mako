@@ -21,8 +21,8 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// The work log is what an agent did between two things it said: a row a
-// call, each with a tile of the colour of its sort. Calls of a sort that read as one
+// The work log is what an agent did between two things it said: consecutive
+// calls of the same tool share one tile. Calls of a sort that read as one
 // share a row: the files it read, its edits (a tab a file), the subagents
 // it started and the agents it had mako spawn. A row opens to what the
 // call did: an edit's diff, a search's matches with what matched marked, a
@@ -67,7 +67,7 @@ func workKindOf(msg *protocol.ChatMessage) workKind {
 	return workOther
 }
 
-// workRow is the calls the log draws as one row, with the subagent each
+// workRow is the calls the log draws under one tile, with the subagent each
 // started, if any.
 type workRow struct {
 	msgs   []*protocol.ChatMessage
@@ -103,6 +103,9 @@ func workMerge(msg *protocol.ChatMessage) string {
 	case protocol.ToolSpawn:
 		return mergeSpawn
 	}
+	if msg.GetTool() != "" {
+		return "tool:" + msg.GetTool()
+	}
 	return mergeSingle
 }
 
@@ -134,9 +137,9 @@ func workLog(m *model, id string, state *chatState, t chatTurnItem) ggui.Widget 
 	rows := workRows(t.Messages, t.Agents)
 	views := make([]ggui.Widget, len(rows))
 	for i, r := range rows {
-		views[i] = workRowView(m, id, state, r)
+		views[i] = workRowView(m, id, state, r, i > 0, i+1 < len(rows))
 	}
-	return &workSpine{child: widget.Column(views...).Gap(3).Stretch()}
+	return workColumn(views)
 }
 
 // tookText says how long something took: "820ms", "1.8s", "2m 05s".
@@ -154,29 +157,87 @@ func tookText(ms int64) string {
 // workTileSize is a row's tile, and the room its fold's chevron takes in
 // the log's line.
 const workTileSize = 26
+const workRowGap = 3
 
 // workRowView is a row of the log, as its calls' sort draws it.
-func workRowView(m *model, id string, state *chatState, r workRow) ggui.Widget {
+func workRowView(m *model, id string, state *chatState, r workRow, before, after bool) ggui.Widget {
 	first := r.msgs[0]
+	var row ggui.Widget
 	switch workMerge(first) {
 	case mergeRead:
-		return readRow(m, id, r)
+		row = readRow(m, id, r)
 	case mergeEdit:
-		return editRow(m, id, state, r)
+		row = editRow(m, id, state, r)
 	case mergeTask:
-		return subagentRow(m, id, r)
+		row = subagentRow(m, id, r)
 	case mergeSpawn:
-		return spawnRow(m, id, r)
+		row = spawnRow(m, id, r)
 	case mergeSwarm:
-		return swarmRow(m, id, state, r)
+		row = swarmRow(m, id, state, r)
+	default:
+		if len(r.msgs) > 1 {
+			return repeatedCalls(m, id, state, r, before, after)
+		}
+		row = singleCall(m, id, state, first, workTile(m, id, r, workTileSize)).view()
 	}
-	switch first.GetKind() {
+	return &workSpine{child: row, before: before, after: after}
+}
+
+// The group and its individual results fold independently. Keep the group
+// keyed to its first call so appending another call preserves the fold.
+func repeatedCalls(m *model, id string, state *chatState, r workRow, before, after bool) ggui.Widget {
+	first := r.msgs[0]
+	open := state.toolOpen("group:"+chatMessageKey(first), true)
+	name, _ := toolDisplay(first)
+	count := Tf("%d tool calls", len(r.msgs))
+	label := name + " · " + count
+	expanded := ggui.Derived(open.Get)
+	collapse := Tf("Collapse %s", label)
+	tile := func() ggui.Widget {
+		return hoverZoom(workTile(m, id, r, workTileSize))
+	}
+	button := ui.ButtonWith(tile(), func() { open.Set(false) }).Ghost().Pad(0).Radius(9).Name(collapse)
+	firstCall := singleCall(m, id, state, first, ui.Tooltip(button, collapse))
+
+	// Only the header changes in place. Reveal the first result and the
+	// remaining calls together so an open result never jumps out of view.
+	head := crossfade(expanded, func(show bool) ggui.Widget {
+		if show {
+			return &workSpine{child: firstCall.head, before: before, after: true}
+		}
+		summary := workHead(open, tile(), name, workMid(count, skin.Muted), nil, Tf("Expand %s", label))
+		return &workSpine{child: summary, before: before, after: after}
+	})
+	body := reveal(expanded, func() ggui.Widget {
+		rows := make([]ggui.Widget, len(r.msgs))
+		rows[0] = &workSpine{child: firstCall.body(), before: true, after: true}
+		for i := 1; i < len(r.msgs); i++ {
+			msg := r.msgs[i]
+			last := i == len(r.msgs)-1
+			marker := widget.Box().Size(workTileSize, workTileSize)
+			if last {
+				_, hue := workLook(msg)
+				if msg.GetError() {
+					hue = skin.DotDown
+				}
+				marker = widget.Box(widget.Center(sizedDot(7, hue))).Size(workTileSize, workTileSize)
+			}
+			row := singleCall(m, id, state, msg, marker)
+			rows[i] = &workSpine{child: row.view(), before: true, after: after || !last}
+		}
+		return workColumn(rows)
+	})
+	return widget.Column(head, body).Stretch()
+}
+
+func singleCall(m *model, id string, state *chatState, msg *protocol.ChatMessage, tile ggui.Widget) callFold {
+	switch msg.GetKind() {
 	case protocol.ToolShell:
-		return shellRow(m, id, state, first, r.agents[0])
+		return shellRow(m, id, state, msg, tile)
 	case protocol.ToolSearch:
-		return searchRow(m, id, state, first, r.agents[0])
+		return searchRow(m, id, state, msg, tile)
 	}
-	return plainRow(m, id, state, first, r.agents[0])
+	return plainRow(m, id, state, msg, tile)
 }
 
 // workLook is a call's tile: its glyph and hue.
@@ -249,8 +310,9 @@ func workHead(open ggui.Binding[bool], tile ggui.Widget, name string, mid, note 
 		return widget.Box(widget.Row(parts...).Gap(10).Align(widget.AlignCenter)).Pad(4, 12, 4, 0)
 	}
 	parts = append(parts, chevron(open, 12, skin.ExtraMuted))
-	return ui.ButtonWith(widget.Row(parts...).Gap(10).Align(widget.AlignCenter),
-		func() { open.Set(!ggui.Untrack(open.Get)) }).Ghost().Pad(4, 12, 4, 0).Radius(10).Name(label)
+	content := widget.Box(widget.Row(parts...).Gap(10).Align(widget.AlignCenter)).Pad(4, 12, 4, 0)
+	return ui.ButtonWith(widget.Pointer(content).Cursor(ggui.CursorShapePointer),
+		func() { open.Set(!ggui.Untrack(open.Get)) }).Ghost().Pad(0).Radius(10).Name(label)
 }
 
 // workMid is a row's account of what its calls worked on: a line of mono
@@ -264,9 +326,19 @@ func workCard(w ggui.Widget) ggui.Widget {
 	return widget.Padding(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Clip(), 2, 0, 10, workTileSize+10)
 }
 
-// workFold is a row and the card it opens to, built once opened.
-func workFold(open ggui.Binding[bool], head ggui.Widget, card func() ggui.Widget) ggui.Widget {
-	return widget.Column(head, reveal(open, func() ggui.Widget { return workCard(card()) })).Stretch()
+type callFold struct {
+	head ggui.Widget
+	body func() ggui.Widget
+}
+
+func workFold(open ggui.Binding[bool], head ggui.Widget, card func() ggui.Widget) callFold {
+	return callFold{head: head, body: func() ggui.Widget {
+		return reveal(open, func() ggui.Widget { return workCard(card()) })
+	}}
+}
+
+func (f callFold) view() ggui.Widget {
+	return widget.Column(f.head, f.body()).Stretch()
 }
 
 // counts is "+added −removed", each in its colour, nothing for none.
@@ -286,15 +358,14 @@ func workCounts(added, removed int) ggui.Widget {
 
 // plainRow is a call of a sort the log draws no way of its own: its
 // detail, and its fold as the tool view draws it.
-func plainRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, a *protocol.SubAgent) ggui.Widget {
+func plainRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, tile ggui.Widget) callFold {
 	name, detail := toolDisplay(msg)
 	open := state.toolOpen(chatMessageKey(msg), msg.GetError())
-	r := workRow{msgs: []*protocol.ChatMessage{msg}, agents: []*protocol.SubAgent{a}}
 	var note ggui.Widget
 	if msg.ExitCode != nil {
 		note = exitBadge(int(msg.GetExitCode()))
 	}
-	head := workHead(open, workTile(m, id, r, workTileSize), name, workMid(detail, skin.Muted), note, strings.TrimSpace(name+"  "+detail))
+	head := workHead(open, tile, name, workMid(detail, skin.Muted), note, strings.TrimSpace(name+"  "+detail))
 	return workFold(open, head, func() ggui.Widget { return widget.Padding(toolBodyFor(m, id, msg), 6, 8, 2, 0) })
 }
 
@@ -302,7 +373,7 @@ func plainRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, 
 // and under it a row a call.
 func swarmRow(m *model, id string, state *chatState, r workRow) ggui.Widget {
 	if len(r.msgs) == 1 {
-		return plainRow(m, id, state, r.msgs[0], r.agents[0])
+		return plainRow(m, id, state, r.msgs[0], workTile(m, id, r, workTileSize)).view()
 	}
 	open := state.toolOpen("run:"+chatMessageKey(r.msgs[0]), slices.ContainsFunc(r.msgs, (*protocol.ChatMessage).GetError))
 	title := Tf("Swarm sync · %d calls", len(r.msgs))
@@ -313,7 +384,7 @@ func swarmRow(m *model, id string, state *chatState, r workRow) ggui.Widget {
 			rows[i] = toolRow(m, id, state, msg, r.agents[i])
 		}
 		return widget.Box(widget.Column(rows...).Gap(2).Stretch()).Pad(6, 8)
-	})
+	}).view()
 }
 
 // workPath is a path as a row shows it: its folder faint, its name not.
@@ -346,10 +417,10 @@ func readRow(m *model, id string, r workRow) ggui.Widget {
 		if rng := readLines(in); rng != "" {
 			spans = append(spans, widget.Span("  "+rng).Color(skin.Muted))
 		}
-		face := widget.RichText(spans...).Style(ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}).NoWrap()
+		face := widget.RichText(spans...).Style(ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}).NoWrap().Ellipsis()
 		chip := ui.ButtonWith(face, tap).
 			Ghost().Pad(2, 9).Radius(7).Name(cmp.Or(p, T("Read")))
-		chips[i] = ui.ContextMenuFunc(widget.Box(chip).Border(1, skin.BorderAccent).Radius(7), func() []ggui.Widget { return host.literalPathMenu(p, 0) })
+		chips[i] = ui.ContextMenuFunc(widget.Box(chip).Border(1, skin.BorderAccent).Radius(7).Clip(), func() []ggui.Widget { return host.literalPathMenu(p, 0) })
 	}
 	name, _ := toolDisplay(r.msgs[0])
 	var head ggui.Widget = widget.Box(widget.Row(
@@ -370,7 +441,7 @@ func readRow(m *model, id string, r workRow) ggui.Widget {
 			in := toolArgs(msg)
 			p := agent.Str(in, "path")
 			bar := widget.Box(widget.Row(
-				widget.Expanded(workPath(p, 12).NoWrap()),
+				widget.Expanded(workPath(p, 12).NoWrap().Ellipsis()),
 				ui.ButtonWith(widget.Row(widget.Text(T("Open file")).Size(12), icon("external-link").Size(12)).Gap(6),
 					func() { host.openLiteralPath(p, readFirst(in)) }).Ghost().Pad(3, 8).Radius(6).Name(T("Open file")),
 			).Gap(8).Align(widget.AlignCenter)).Pad(5, 6, 5, 14).Fill(skin.Surface2)
@@ -498,7 +569,7 @@ func editRow(m *model, id string, state *chatState, r workRow) ggui.Widget {
 	name, _ := toolDisplay(r.msgs[0])
 	head := workHead(open, workTile(m, id, r, workTileSize), name, workMid(strings.Join(names, ", "), skin.Fg),
 		workCounts(added, removed), strings.TrimSpace(name+"  "+strings.Join(names, ", ")))
-	return workFold(open, head, func() ggui.Widget { return editCard(m, id, r, files) })
+	return workFold(open, head, func() ggui.Widget { return editCard(m, id, r, files) }).view()
 }
 
 // editCard is a run of edits' card: a tab a file, the file's diff, and the
@@ -511,11 +582,11 @@ func editCard(m *model, id string, r workRow, files []editFile) ggui.Widget {
 	if len(files) > 0 {
 		tabs := make([]ggui.Widget, len(files))
 		for i, f := range files {
-			face := widget.Row(workPath(f.Path, 12).NoWrap(), cmp.Or[ggui.Widget](workCounts(f.Added, f.Removed), widget.Box())).Gap(8).Align(widget.AlignCenter)
+			face := widget.Row(widget.Shrinkable(workPath(f.Path, 12).NoWrap().Ellipsis()), cmp.Or[ggui.Widget](workCounts(f.Added, f.Removed), widget.Box())).Gap(8).Align(widget.AlignCenter)
 			tabs[i] = ggui.Reactive(func() ggui.Widget {
 				btn := ui.ButtonWith(face, func() { tab.Set(i); more.Set(false) }).Ghost().Pad(4, 11).Radius(7).Name(f.Path)
 				if tab.Get() == i && len(files) > 1 {
-					return widget.Box(btn).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(7)
+					return widget.Box(btn).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(7).Clip()
 				}
 				return btn
 			})
@@ -553,7 +624,7 @@ func editCard(m *model, id string, r workRow, files []editFile) ggui.Widget {
 
 // searchRow is a search: its pattern, where it looked and how much it
 // found, opening to its matches by file, what matched marked.
-func searchRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, a *protocol.SubAgent) ggui.Widget {
+func searchRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, tile ggui.Widget) callFold {
 	in := toolArgs(msg)
 	name, detail := toolDisplay(msg)
 	pattern := agent.Str(in, "pattern")
@@ -568,11 +639,10 @@ func searchRow(m *model, id string, state *chatState, msg *protocol.ChatMessage,
 	if pattern != "" {
 		chip := widget.Box(widget.Text(pattern).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()).
 			Pad(1, 8).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(6)
-		mid = widget.Row(widget.Flex(chip, 0), widget.Expanded(workMid(where, skin.Muted))).Gap(8).Align(widget.AlignCenter)
+		mid = widget.Row(widget.Shrinkable(chip), widget.Expanded(workMid(where, skin.Muted))).Gap(8).Align(widget.AlignCenter)
 	}
 	open := state.toolOpen(chatMessageKey(msg), msg.GetError())
-	r := workRow{msgs: []*protocol.ChatMessage{msg}, agents: []*protocol.SubAgent{a}}
-	head := workHead(open, workTile(m, id, r, workTileSize), name, mid, note, strings.TrimSpace(name+"  "+detail))
+	head := workHead(open, tile, name, mid, note, strings.TrimSpace(name+"  "+detail))
 	return workFold(open, head, func() ggui.Widget {
 		if msg.GetError() || len(g.Lines) == 0 {
 			return widget.Padding(toolBodyFor(m, id, msg), 6, 8, 2, 0)
@@ -642,12 +712,12 @@ func grepText(text string, hits [][2]int, mono ggui.TextStyle) ggui.Widget {
 // shellRow is a command: what it was for and the command on a line, how
 // it ended, opening to its statements, laid out or as written, and its
 // output, read as what the command prints (outform.go).
-func shellRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, a *protocol.SubAgent) ggui.Widget {
+func shellRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, tile ggui.Widget) callFold {
 	in := toolArgs(msg)
 	name, detail := toolDisplay(msg)
 	cmd, cwd, ok := formatShellToolInput(in)
 	if !ok {
-		return plainRow(m, id, state, msg, a)
+		return plainRow(m, id, state, msg, tile)
 	}
 	var facts []ggui.Widget
 	if took := msg.GetTook(); took > 0 {
@@ -663,7 +733,6 @@ func shellRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, 
 		note = widget.Row(facts...).Gap(8)
 	}
 	open := state.toolOpen(chatMessageKey(msg), msg.GetError())
-	r := workRow{msgs: []*protocol.ChatMessage{msg}, agents: []*protocol.SubAgent{a}}
 	// What it was for first, the agent's word for it, then the command: a
 	// glance at the row says why before it says how.
 	var mid ggui.Widget = workMid(agent.OneLine(cmd, 400), skin.Fg)
@@ -674,7 +743,7 @@ func shellRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, 
 			widget.Expanded(workMid(agent.OneLine(cmd, 400), skin.Muted)),
 		).Gap(10).Align(widget.AlignCenter)
 	}
-	head := workHead(open, workTile(m, id, r, workTileSize), name, mid, note,
+	head := workHead(open, tile, name, mid, note,
 		strings.TrimSpace(name+"  "+detail))
 	return workFold(open, head, func() ggui.Widget { return shellCard(m, id, msg, cmd, cwd) })
 }
@@ -830,8 +899,8 @@ func subagentRow(m *model, id string, r workRow) ggui.Widget {
 		if a.GetRunning() {
 			face = append(face, sizedDot(6, skin.DotRunning))
 		}
-		face = append(face, widget.Text(title).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())
-		chip := widget.Box(widget.Row(face...).Gap(6).Align(widget.AlignCenter)).Pad(2, 8).Border(1, skin.BorderAccent).Radius(7)
+		face = append(face, widget.Shrinkable(widget.Text(title).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()))
+		chip := widget.Box(widget.Row(face...).Gap(6).Align(widget.AlignCenter)).Pad(2, 8).Border(1, skin.BorderAccent).Radius(7).Clip()
 		if a != nil && m.nodeHas(id, protocol.RevisionAgentChat) {
 			chips[i] = ui.Tooltip(ui.ButtonWith(chip, func() { m.openAgent(id, a.GetId()) }).Ghost().Pad(0).Radius(7).Name(title), T("Open its conversation"))
 		} else {
@@ -865,14 +934,14 @@ func spawnRow(m *model, id string, r workRow) ggui.Widget {
 		}
 		who := cmp.Or(s.Agent, agent.Str(in, "agent"), T("Agent"))
 		role := cmp.Or(s.Name, agent.Str(in, "name"))
-		face := []ggui.Widget{agentGlyph(who, skin.Fg).Size(13), widget.Text(who).Size(12).NoWrap()}
+		face := []ggui.Widget{agentGlyph(who, skin.Fg).Size(13), widget.Shrinkable(widget.Text(who).Size(12).NoWrap().Ellipsis())}
 		if role != "" {
-			face = append(face, muted(widget.Text(role).Size(12).NoWrap()))
+			face = append(face, widget.Shrinkable(muted(widget.Text(role).Size(12).NoWrap().Ellipsis())))
 		}
 		if msg.GetError() {
 			face = append(face, icon("circle-x").Size(12).Color(skin.DotDown))
 		}
-		chip := widget.Box(widget.Row(face...).Gap(6).Align(widget.AlignCenter)).Pad(2, 9, 2, 5).Border(1, skin.BorderAccent).Radius(7)
+		chip := widget.Box(widget.Row(face...).Gap(6).Align(widget.AlignCenter)).Pad(2, 9, 2, 5).Border(1, skin.BorderAccent).Radius(7).Clip()
 		if sid := s.ID; sid != "" {
 			chips[i] = ui.ButtonWith(chip, func() { m.showTab(sid) }).Ghost().Pad(0).Radius(7).Name(strings.TrimSpace(who + " " + role))
 		} else {
@@ -887,23 +956,36 @@ func spawnRow(m *model, id string, r workRow) ggui.Widget {
 	).Gap(10).Align(widget.AlignCenter)).Pad(4, 12, 4, 0)
 }
 
-// workSpine is a log's rows with a line down through their tiles, which
-// ties them together as one run of work.
+// Keep the gap and its connector outside each group's animated height.
+func workColumn(rows []ggui.Widget) ggui.Widget {
+	var parts []ggui.Widget
+	for i, row := range rows {
+		if i > 0 {
+			parts = append(parts, &workSpine{child: widget.Box().Height(workRowGap), before: true, after: true})
+		}
+		parts = append(parts, row)
+	}
+	return widget.Column(parts...).Stretch()
+}
+
+// Join adjacent rows through their header centers. The final connector
+// stops at the marker even when the last result opens below it.
 type workSpine struct {
-	child ggui.Widget
-	line  color.Color
-	size  ggui.Size
+	child         ggui.Widget
+	before, after bool
+	line          color.Color
 }
 
 func (s *workSpine) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.line = skin.Border.Resolve(env)
-	s.size = s.child.Layout(c, env)
-	return s.size
+	return s.child.Layout(c, env)
 }
 
 func (s *workSpine) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if inset := float64(workTileSize)/2 + 5; s.size.H > 2*inset {
-		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X+workTileSize/2, r.Origin.Y+inset), ggui.Sz(1, s.size.H-2*inset)), s.line)
+	const center float64 = 4 + workTileSize/2
+	top, bottom := pick(s.before, 0.0, center), pick(s.after, r.Size.H, center)
+	if bottom > top {
+		dst.FillRect(ggui.Rct(r.Origin.Add(ggui.Pt(workTileSize/2, top)), ggui.Sz(1, bottom-top)), s.line)
 	}
 	dst.Paint(s.child, r)
 }

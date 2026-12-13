@@ -768,9 +768,11 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 		// A read of the conversation brings every message anew: a turn is
 		// drawn again only when what it holds changed.
 		turn := ggui.Map(row.Value, func(t chatTurnItem) chatTurnItem { return t }).WithEqual(deepEqual)
+		// Keep syntax results through updates to this keyed turn.
+		blocks := make(codeBlocks)
 		w := ggui.View(turn, func(t chatTurnItem) ggui.Widget {
 			info, _ := m.session(id)
-			return chatTurnRow(m, id, info, state, t)
+			return chatTurnRow(m, id, info, state, t, blocks)
 		})
 		if find == nil {
 			return w
@@ -1040,7 +1042,7 @@ const (
 
 // chatTurnRow draws a turn: the user's on the right, the agent's prose as
 // a page, a run of calls as a work log.
-func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatState, t chatTurnItem) ggui.Widget {
+func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatState, t chatTurnItem, blocks codeBlocks) ggui.Widget {
 	if len(t.Messages) == 0 {
 		return widget.Box()
 	}
@@ -1049,7 +1051,7 @@ func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatSta
 	}
 	if t.Sending {
 		label := widget.Row(widget.Spacer(), icon("clock").Size(11).Color(skin.ExtraMuted), widget.Text(T("Sent")).Size(11).Color(skin.ExtraMuted)).Gap(4).Align(widget.AlignCenter)
-		return widget.Column(widget.Opacity(chatTurn(m, id, info, t.Messages[0], nil), 0.6), label).Gap(4).Stretch()
+		return widget.Column(widget.Opacity(chatTurn(m, id, info, t.Messages[0], nil, nil), 0.6), label).Gap(4).Stretch()
 	}
 	if t.Messages[0].GetRole() != "tool" {
 		var rewind *turnRewind
@@ -1060,7 +1062,7 @@ func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatSta
 				Branch:        t.Branch,
 			}
 		}
-		return chatTurn(m, id, info, t.Messages[0], rewind)
+		return chatTurn(m, id, info, t.Messages[0], rewind, blocks)
 	}
 	return workLog(m, id, state, t)
 }
@@ -1162,7 +1164,7 @@ func (t turnRewind) branchUserTurnIndex() int {
 
 // chatTurn is a message of the conversation; rewind is nil for one the
 // session cannot be rewound from.
-func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, rewind *turnRewind) ggui.Widget {
+func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, rewind *turnRewind, blocks codeBlocks) ggui.Widget {
 	if msg.GetRole() == "handoff" {
 		return handoffDivider(msg)
 	}
@@ -1215,6 +1217,7 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 		return turn
 	}
 	host := sessionPageHostFor(m, id, info, "conversation.md")
+	host.code = blocks
 	return &withCopy{content: mdview.Column(host, msg.GetText()), button: copyButton(m, msg.GetText())}
 }
 

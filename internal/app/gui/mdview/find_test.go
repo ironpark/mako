@@ -166,7 +166,7 @@ func TestFinderIncrementalQueryAndCodeBlocks(t *testing.T) {
 // overshoot selection into subsequent paragraphs.
 type nonSelectableCodeHost struct{ Base }
 
-func (nonSelectableCodeHost) Code(src, _ string) ggui.Widget {
+func (nonSelectableCodeHost) Code(_ int, src, _ string) ggui.Widget {
 	return widget.Text(strings.TrimSuffix(src, "\n")).Font(ggui.DefaultMonoFont())
 }
 
