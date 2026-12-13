@@ -69,6 +69,9 @@ func start() error {
 	}
 	store := wasmtime.NewStore(engine)
 	store.Limiter(memoryLimit, -1, -1, -1, -1)
+	// A store's deadline is the engine's epoch until it is set, which
+	// interrupts the module's start at once wherever wasmtime checks it.
+	store.SetEpochDeadline(1)
 	inst, err := wasmtime.NewInstance(store, mod, nil)
 	if err != nil {
 		store.Close()
