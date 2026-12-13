@@ -208,17 +208,14 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 				btns = append(btns, b)
 			}
 		}
-		var tabs ggui.Widget = widget.Row(btns...).Gap(pick(variant == "underline", 2.0, 4.0)).Align(widget.AlignCenter)
 		if variant == "underline" {
-			// The underline slides to the tab picked, from the one it was
-			// under, across a rebuild by the plugin's next update too.
-			tabs = &tabStrip{tabs: btns, active: picked, gap: 2, line: skin.AccentBright,
+			tabs := &tabStrip{tabs: btns, active: picked, gap: 2, line: skin.AccentBright,
 				x: v.form.motion(id + "#tab-x"), w: v.form.motion(id + "#tab-w")}
+			return widget.Column(widget.Padding(tabs, 0, 8), hline()).Stretch()
 		}
+		tabs := widget.Row(btns...).Gap(4).Align(widget.AlignCenter)
 		strip := widget.Scroll(tabs).Horizontal().Shrink().Bar(color.Transparent)
 		switch variant {
-		case "underline":
-			return widget.Column(widget.Padding(strip, 0, 8), hline()).Stretch()
 		case "pills":
 			return strip
 		default:

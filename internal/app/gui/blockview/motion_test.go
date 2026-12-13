@@ -157,3 +157,28 @@ func TestSectionFoldsOpenAcrossAnUpdate(t *testing.T) {
 		t.Fatalf("below the section: %v after the update, from %v, %v open: it started over or jumped", now, was, open)
 	}
 }
+
+// A dock opened on Releases must still show that tab when the user
+// narrows the dock, including after it has been expanded once.
+func TestUnderlineTabsKeepSelectionOnResize(t *testing.T) {
+	tree := tabsTree("Releases")
+	nav := tree.Children[0]
+	nav.Options = []string{"Changes", "History", "Issues", "PRs", "Actions", "Releases"}
+	nav.Labels = []string{"123"}
+	p, _, _ := motionRig(t, tree)
+	p.SetReducedMotion(true)
+	var natural float64
+	for _, width := range []float64{530, 260, 320, 530, 260} {
+		p.Resize(ggui.Sz(width, 600))
+		for range 3 {
+			p.Frame()
+		}
+		active, ok := p.Find("Releases")
+		if natural == 0 {
+			natural = active.Rect.Size.W
+		}
+		if !ok || active.Rect.Size.W < natural-0.5 || active.Rect.Origin.X < 0 || active.Rect.Origin.X+active.Rect.Size.W > width {
+			t.Fatalf("at width %v, selected tab missing or clipped: %+v, natural width %v", width, active, natural)
+		}
+	}
+}

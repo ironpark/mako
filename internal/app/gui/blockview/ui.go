@@ -1768,6 +1768,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 
 	row := kind == "row"
 	toolbar := row && n.GetVariant() == "toolbar"
+	segmented := row && n.GetVariant() == "segmented"
 	stretchChildren := kind == "column" || kind == "card" || kind == "list" || (kind == "scroll" && n.GetDirection() != "horizontal")
 	kids := make([]ggui.Widget, 0, len(n.GetChildren()))
 	var dialogs []ggui.Widget
@@ -1788,13 +1789,18 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 			w = v.dragDrop(w, c)
 			w = v.withContextMenu(w, c, "", "")
 		} else {
-			fullWidth := stretchChildren || (row && c.GetGrow() > 0)
+			fullWidth := stretchChildren || (row && !segmented && c.GetGrow() > 0)
 			w = v.nodeLayout(c, row, false, fullWidth)
 		}
 		// What is new to a column comes in; a row's new parts show as
 		// they are, beside what was there.
 		if !row {
 			w = v.appear(n.GetId(), c.GetId(), w, c.GetGrow() > 0 || c.GetFill(), fresh)
+		}
+		// Flex must be the direct child of the row. Apply the segment
+		// theme first so the wrapper doesn't hide the control's weight.
+		if segmented {
+			w = segment(w)
 		}
 		switch g := c.GetGrow(); {
 		case g == 1:
@@ -1818,17 +1824,17 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 	}
 	switch kind {
 	case "row":
-		if n.GetVariant() == "segmented" {
+		if segmented {
 			// Controls joined into one: a frame around them all, a line
 			// between each two, and none of their own.
 			parts := make([]ggui.Widget, 0, 2*len(kids))
 			for i, k := range kids {
 				if i > 0 {
-					parts = append(parts, widget.Box().Width(1).Fill(skin.Border))
+					parts = append(parts, widget.Box().Size(1, 16).Fill(skin.Border))
 				}
-				parts = append(parts, segment(k))
+				parts = append(parts, k)
 			}
-			strip := widget.Box(widget.Row(parts...).Gap(0).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Clip()
+			strip := widget.Box(widget.Row(parts...).Gap(0).Align(widget.AlignCenter)).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Clip()
 			return wrapDialogs(v.maybeDragDrop(strip, n, bare))
 		}
 		if gap == 0 {

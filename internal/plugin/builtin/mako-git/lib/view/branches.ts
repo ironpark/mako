@@ -3,7 +3,7 @@
 import type { PanelState, ScopeContext, Translator, Ui, UiNode } from "../types.js";
 import { safeKey, sanitizeText } from "../state.js";
 import { renderSectionHeader } from "./changes.js";
-import { makeContextMenu } from "./parts.js";
+import { countedFilter, makeContextMenu } from "./parts.js";
 
 export function renderBranchContextMenus(s: PanelState, ui: Ui, t: Translator): UiNode[] {
   const current = (s.status && s.status.branch) || "HEAD";
@@ -100,32 +100,10 @@ export function renderBranchesSection(s: PanelState, ui: Ui, ctx: ScopeContext):
   const totalMatched = filteredLocal.length + filteredRemote.length;
 
   const rows: UiNode[] = [];
-  const filterRow: UiNode[] = [
-    ui.input(filterVal, {
-      key: "branches-filter",
-      placeholder: t("Filter branches…"),
-      grow: 1,
-      onChange: ["setBranchesFilter"],
-    }),
-  ];
-  if (filterVal) {
-    filterRow.push(
-      ui.text(t("Showing {shown} of {total}", { shown: totalMatched, total: totalAll }), {
-        key: "branches-filter-count",
-        size: "small",
-        tone: "faint",
-      }),
-      ui.button("", {
-        key: "branches-filter-clear",
-        icon: "x",
-        variant: "ghost",
-        size: "small",
-        placeholder: t("Clear"),
-        onTap: ["setBranchesFilter", ""],
-      }),
-    );
-  }
-  rows.push(ui.row(filterRow, { key: "branches-filter-row", gap: 4 }));
+  const filter = countedFilter(
+    ui, t, "branches-filter", filterVal, t("Filter branches…"), ["setBranchesFilter"], totalMatched, totalAll,
+  );
+  rows.push(filter);
 
   if (query && totalMatched === 0) {
     rows.push(ui.text(t("No matching branches."), { key: "branches-filter-empty", size: "small", tone: "muted" }));

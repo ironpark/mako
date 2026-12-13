@@ -28,6 +28,7 @@ function makeNode(kind, extra = {}) {
 }
 
 const ui = {
+  spacer: (o) => ({ gap: (gap) => makeNode("spacer", { o, gap }) }),
   toolbar: (c, o) => makeNode("toolbar", { c, o }),
   column: (c, o) => makeNode("column", { c, o }),
   row: (c, o) => makeNode("row", { c, o }),
@@ -197,6 +198,11 @@ const selectAllInitial = findNode(tree, (n) => n.o?.key === "changes-select-all"
 actions.on.pickDir(s, ctx, "a", false);
 tree = renderLayout(s, ui, ctx);
 const selectAllPartial = findNode(tree, (n) => n.o?.key === "changes-select-all")?.state;
+// Only b/three.ts is picked. Its four deletions are the whole selection.
+if (findNode(tree, (n) => n.o?.key === "total-add") ||
+    findNode(tree, (n) => n.o?.key === "total-del")?.text !== "−4") {
+  throw new Error("selection totals include files skipped by folder");
+}
 actions.on.pickAll(s, ctx, false);
 tree = renderLayout(s, ui, ctx);
 const selectAllOff = findNode(tree, (n) => n.o?.key === "changes-select-all")?.state;

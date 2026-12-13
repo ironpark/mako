@@ -7,7 +7,7 @@ import { effectiveTurnSession } from "../data.js";
 import { ago, lineCount, shortHash } from "../i18n.js";
 import { pickedCount, safeKey, sanitizeText, stack } from "../state.js";
 import { dirGroups } from "../tree.js";
-import { makeContextMenu } from "./parts.js";
+import { countedFilter, makeContextMenu } from "./parts.js";
 
 function isReadOnlyScope(s: PanelState | null | undefined): boolean {
   return Boolean(s && s.diffScope && s.diffScope !== "uncommitted");
@@ -167,7 +167,8 @@ function renderFileRow(s: PanelState, ui: Ui, t: Translator, f: GitFile) {
   const allowPick = !isReadOnlyScope(s);
   const picked = !(s.skip && s.skip[path]);
   const st = statusLetter(f.status);
-  const kids = [];
+  // Match the folder's 24px disclosure button and 5px gap.
+  const kids = [ui.spacer({ key: "indent" }).gap(22)];
   if (allowPick) {
     kids.push(ui.checkbox(picked ? "on" : "off", "", {
       key: "pick",
@@ -179,14 +180,14 @@ function renderFileRow(s: PanelState, ui: Ui, t: Translator, f: GitFile) {
   }
   kids.push(
     ui.text(st.letter, { key: "st", variant: "mono", size: "small", weight: "medium", tone: st.tone }),
-    ui.text(name, { key: "name", grow: 1, tone: allowPick && !picked ? "muted" : undefined }),
+    ui.text(name, { key: "name", grow: 1, tooltip: sanitizeText(path), tone: allowPick && !picked ? "muted" : undefined }),
   );
   if (f.binary) {
     kids.push(ui.text(t("binary"), { key: "bin", size: "small", tone: "faint" }));
   } else {
     kids.push(...countTexts(ui, "n", f.added, f.removed));
   }
-  const row = ui.row(kids, { key: safeKey("f", path), size: "small", gap: 9, onTap: ["openFile", path] });
+  const row = ui.row(kids, { key: safeKey("f", path), size: "small", gap: 7, onTap: ["openFile", path] });
   if (path.length <= 256) row.contextMenu("change-file", path);
   return row;
 }
@@ -227,8 +228,8 @@ function renderGroup(s: PanelState, ui: Ui, t: Translator, g: DirGroup) {
   }
   rowKids.push(
     ui.icon("folder", { key: "ic", size: "small", tone: "faint" }),
-    ui.text(g.dir ? sanitizeText(g.dir) : "./", { key: "dir", size: "small", tone: "muted", grow: 1 }),
-    ...countTexts(ui, "n", g.added, g.removed).map((n) => n.tone("faint")),
+    ui.text(g.dir ? sanitizeText(g.dir) : "./", { key: "dir", size: "small", weight: "semibold", grow: 1, tooltip: g.dir ? sanitizeText(g.dir) : undefined }),
+    ...countTexts(ui, "n", g.added, g.removed).map((n) => n.tone("muted")),
   );
   const head = ui.card([
     ui.row(rowKids, { key: "row", gap: 5 }),
@@ -419,29 +420,36 @@ const MAX_CONFLICTS_SHOWN = 100;
 function renderScopeBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const t = ctx.t;
   const active: DiffScope = s.diffScope || "uncommitted";
-  const scopes: { id: DiffScope; label: string }[] = [
-    { id: "uncommitted", label: t("Uncommitted") },
-    { id: "latest-turn", label: t("Latest turn") },
-    { id: "commits", label: t("Commits") },
-    { id: "branch", label: t("Branch") },
+  const scopes: { id: DiffScope; label: string; hint?: string; grow: number }[] = [
+    { id: "uncommitted", label: t("Local"), hint: t("Uncommitted"), grow: 1 },
+    { id: "latest-turn", label: t("Turn"), hint: t("Latest turn"), grow: 1 },
+    { id: "commits", label: t("Commits"), grow: 1.4 },
+    { id: "branch", label: t("Branch"), grow: 1.2 },
   ];
   const seg = ui.row(
     scopes.map((sc) => ui.button(sc.label, {
       key: `scope-${sc.id}`,
+      grow: sc.grow,
+      tooltip: sc.hint,
       variant: active === sc.id ? "secondary" : "ghost",
       size: "small",
       weight: active === sc.id ? "semibold" : undefined,
       tone: active === sc.id ? "accent" : "muted",
       onTap: ["setDiffScope", sc.id],
     })),
-    { key: "scope-seg", variant: "segmented", grow: 1 },
+    { key: "scope-seg", variant: "segmented" },
   );
+  return ui.card([seg], { key: "scope-bar", variant: "section", size: "small", gap: 0 });
+}
+
+function diffSearchButton(s: PanelState, ui: Ui, t: Translator): UiNode {
+  const active = s.diffScope || "uncommitted";
   const searchDisabled = (
     (active === "commits" && !s.scopeCommitHash)
     || (active === "branch" && Boolean(s.scopedErr || (s.scoped && s.scoped.diffScope === "branch" && s.scoped.disabledReason)))
     || (active === "latest-turn" && Boolean(s.scopedErr || (s.scoped && s.scoped.diffScope === "latest-turn" && (!s.scoped.hasTurnCheckpoint || s.scoped.disabledReason))))
   );
-  const searchBtn = ui.button("", {
+  return ui.button("", {
     key: "changes-search",
     icon: "search",
     variant: "ghost",
@@ -450,9 +458,6 @@ function renderScopeBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
     placeholder: t("Search diff"),
     onTap: ["searchDiff"],
   });
-  return ui.card([
-    ui.row([seg, searchBtn], { key: "scope-bar-row", gap: 4 }),
-  ], { key: "scope-bar", variant: "section", size: "small", gap: 0 });
 }
 
 function renderScopeContextBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode | null {
@@ -585,56 +590,44 @@ export function renderChangesSection(s: PanelState, ui: Ui, ctx: ScopeContext): 
       placeholder: picked === listed.length ? t("Unselect all") : t("Select all"),
       onChange: ["pickAll"],
     }));
+    head.push(ui.text(t("{count} selected", { count: picked }), {
+      key: "changes-picked", size: "small", weight: "medium", grow: 1,
+    }));
+  } else {
+    head.push(ui.text(listed.length ? `${t("Changes")}  ${listed.length}` : t("Changes"), {
+      key: "changes-title", size: "small", weight: "medium", grow: 1,
+    }));
   }
-  head.push(ui.text(t("Changes"), { key: "changes-title", size: "small", weight: "semibold", tone: "muted" }));
-  if (listed.length > 0) head.push(ui.text(String(listed.length), { key: "changes-count", size: "small", tone: "muted" }));
-  head.push(ui.text("", { key: "changes-spacer", grow: 1 }));
-  if (listed.length > 0 && !readOnly) {
-    head.push(ui.text(t("{count} selected", { count: picked }), { key: "changes-picked", size: "small", tone: "faint" }));
+  if (listed.length > 0) {
+    let added = 0, removed = 0;
+    for (const file of listed) {
+      if (!readOnly && s.skip?.[file.path || ""]) continue;
+      added += Number(file.added) || 0;
+      removed += Number(file.removed) || 0;
+    }
+    if (added || removed) head.push(...countTexts(ui, "total", added, removed));
   }
-  const kids: UiNode[] = [
-    ui.card([ui.row(head, { key: "changes-head-row", gap: 8 })], { key: "changes-head", variant: "section", size: "small", gap: 0 }),
-    renderScopeBar(s, ui, ctx),
-  ];
+  head.push(diffSearchButton(s, ui, t));
+  const kids: UiNode[] = [renderScopeBar(s, ui, ctx)];
   const ctxBar = renderScopeContextBar(s, ui, ctx);
   if (ctxBar) kids.push(ctxBar);
   const filterVal = s.ephemeral?.changesFilter || "";
   if (listed.length > 0 || filterVal) {
     const trimmed = filterVal.trim();
     const matched = trimmed ? listed.filter((f) => matchesChangesFilter(f, trimmed)).length : listed.length;
-    const filterRow: UiNode[] = [
-      ui.input(filterVal, {
-        key: "changes-filter",
-        placeholder: t("Filter changes…"),
-        grow: 1,
-        onChange: ["setChangesFilter"],
-      }),
-    ];
-    if (filterVal) {
-      filterRow.push(
-        ui.text(t("Showing {shown} of {total}", { shown: matched, total: listed.length }), {
-          key: "changes-filter-count",
-          size: "small",
-          tone: "faint",
-        }),
-        ui.button("", {
-          key: "changes-filter-clear",
-          icon: "x",
-          variant: "ghost",
-          size: "small",
-          placeholder: t("Clear"),
-          onTap: ["setChangesFilter", ""],
-        }),
-      );
-    }
-    kids.push(ui.card([ui.row(filterRow, { key: "changes-filter-row", gap: 4 })], {
+    const filter = countedFilter(
+      ui, t, "changes-filter", filterVal, t("Filter changes…"), ["setChangesFilter"], matched, listed.length,
+    );
+    kids.push(ui.card([filter], {
       key: "changes-filter-bar",
       variant: "ghost",
       size: "small",
       gap: 0,
     }));
   }
-  kids.push(renderChangesBody(s, ui, ctx));
+  kids.push(ui.card([ui.row(head, { key: "changes-head-row", gap: 8 })], {
+    key: "changes-head", variant: "ghost", gap: 0,
+  }), renderChangesBody(s, ui, ctx));
   return stack(ui, kids, { key: "changes-section" });
 }
 
@@ -651,10 +644,7 @@ export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext)
     const slash = path.lastIndexOf("/");
     const name = sanitizeText(slash >= 0 ? path.slice(slash + 1) : path);
     const dir = slash >= 0 ? sanitizeText(path.slice(0, slash)) : "";
-    const row = ui.row([
-      ui.text("!", { key: "st", variant: "mono", size: "small", weight: "medium", tone: "danger" }),
-      ui.text(name, { key: "name" }),
-      ui.text(dir, { key: "dir", size: "small", tone: "faint", grow: 1 }),
+    const actions = ui.wrap([
       ui.button(t("Ours"), {
         key: "ours",
         variant: "ghost",
@@ -680,6 +670,14 @@ export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext)
         weight: "medium",
         onTap: ["resolveConflict", path],
       }),
+    ], { key: "actions", gap: 4 });
+    const row = ui.row([
+      ui.icon("triangle-alert", { key: "st", size: "small", tone: "danger" }),
+      ui.column([
+        ui.text(name, { key: "name", weight: "medium", tooltip: path }),
+        ...(dir ? [ui.text(dir, { key: "dir", size: "small", tone: "muted" })] : []),
+        actions,
+      ], { key: "details", gap: 4, grow: 1 }),
     ], { key: safeKey("cfl", path), size: "small", gap: 6, onTap: ["openFileDiff", path] });
     if (path.length <= 256) row.contextMenu("conflict-file", path);
     return row;
@@ -693,10 +691,9 @@ export function renderConflictsSection(s: PanelState, ui: Ui, ctx: ScopeContext)
   }
   return stack(ui, [
     ui.card([
-      ui.row([
+      ui.wrap([
         ui.text(t("Conflicts"), { key: "conflicts-title", size: "small", weight: "semibold", tone: "danger" }),
         ui.text(String(files.length), { key: "conflicts-count", size: "small", tone: "muted" }),
-        ui.text("", { key: "conflicts-spacer", grow: 1 }),
         ui.button(t("Resolve all with agent"), {
           key: "conflicts-resolve-all",
           icon: "sparkles",

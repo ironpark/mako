@@ -54,6 +54,8 @@ const en = {
   "Remove worktree": "Remove worktree",
 
   // Changes & commit box
+  "Local": "Local",
+  "Turn": "Turn",
   "Uncommitted": "Uncommitted",
   "Latest turn": "Latest turn",
   "Commits": "Commits",
@@ -635,6 +637,8 @@ const ko: Record<I18nKey, string> = {
   "Remove worktree": "worktree 제거",
 
   // Changes & commit box
+  "Local": "미커밋",
+  "Turn": "최근 턴",
   "Uncommitted": "미커밋",
   "Latest turn": "최근 턴",
   "Commits": "커밋",

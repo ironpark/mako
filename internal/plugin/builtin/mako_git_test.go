@@ -424,12 +424,8 @@ func changeRow(n *protocol.UiNode, name string) *protocol.UiNode {
 		if x.GetKind() != "row" || !x.GetTap() {
 			return false
 		}
-		for _, c := range x.GetChildren() {
-			if strings.HasSuffix(c.GetId(), "/name") && c.GetText() == name {
-				return true
-			}
-		}
-		return false
+		label := findByKeySuffix(x, "name")
+		return label != nil && label.GetText() == name
 	})
 }
 
@@ -3231,5 +3227,38 @@ export default JSON.stringify({
 	}
 	if !res.CrossTransition {
 		t.Fatalf("1h boundary bucket transition failed: %+v", res)
+	}
+}
+
+func TestMakoGitChangesLiveFilter(t *testing.T) {
+	repo, _ := initTestRepo(t)
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	r := startBuiltinRig(t)
+	w := r.watch(scope, "en", plugin.View{})
+	tree := w.until("changes ready", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return changeRow(n, "b.txt") != nil
+	})
+	filter := findByKeySuffix(tree, "changes-filter")
+	if filter.GetVariant() != "search" || !filter.GetChange() || filter.GetDebounceMs() <= 0 {
+		t.Fatalf("expected live search, got %v", filter)
+	}
+	for _, step := range []struct{ event, query, count string }{
+		{protocol.UiChange, "a.txt", "Showing 1 of 4"},
+		{protocol.UiSubmit, "b.txt", "Showing 1 of 4"},
+		{protocol.UiChange, "", ""},
+	} {
+		r.sendEvent(scope, filter.GetId(), step.event, step.query, nil)
+		tree = w.until("filtered changes for "+step.query, func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+			return findByKeySuffix(n, "changes-filter").GetValue() == step.query &&
+				changeDir(n, "app/src/gen") != nil
+		})
+		if got := findByKeySuffix(tree, "changes-filter-count").GetText(); got != step.count {
+			t.Fatalf("query %q count = %q, want %q", step.query, got, step.count)
+		}
+		for _, name := range []string{"a.txt", "b.txt"} {
+			if (changeRow(tree, name) != nil) != (step.query == "" || step.query == name) {
+				t.Fatalf("wrong visibility of %s for query %q", name, step.query)
+			}
+		}
 	}
 }

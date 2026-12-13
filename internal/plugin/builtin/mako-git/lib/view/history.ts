@@ -7,7 +7,7 @@ import { checksLook, commitChecks } from "../forge.js";
 import { ago, lineCount, shortHash } from "../i18n.js";
 import { safeKey, sanitizeText, truncateRunes } from "../state.js";
 import { renderSectionHeader } from "./changes.js";
-import { makeContextMenu } from "./parts.js";
+import { countedFilter, makeContextMenu } from "./parts.js";
 
 interface HistoryMarks {
   unpushed: Set<string>;
@@ -341,32 +341,10 @@ export function renderHistoryPane(s: PanelState, ui: Ui, ctx: ScopeContext, stan
 
   let filterBar: UiNode | null = null;
   if (commits.length > 0 || filterVal) {
-    const filterRow: UiNode[] = [
-      ui.input(filterVal, {
-        key: "history-filter",
-        placeholder: t("Filter commits…"),
-        grow: 1,
-        onChange: ["setHistoryFilter"],
-      }),
-    ];
-    if (filterVal) {
-      filterRow.push(
-        ui.text(t("Showing {shown} of {total}", { shown: filteredCommits.length, total: commits.length }), {
-          key: "history-filter-count",
-          size: "small",
-          tone: "faint",
-        }),
-        ui.button("", {
-          key: "history-filter-clear",
-          icon: "x",
-          variant: "ghost",
-          size: "small",
-          placeholder: t("Clear"),
-          onTap: ["setHistoryFilter", ""],
-        }),
-      );
-    }
-    filterBar = ui.card([ui.row(filterRow, { key: "history-filter-row", gap: 4 })], {
+    const filter = countedFilter(
+      ui, t, "history-filter", filterVal, t("Filter commits…"), ["setHistoryFilter"], filteredCommits.length, commits.length,
+    );
+    filterBar = ui.card([filter], {
       key: "history-filter-bar",
       variant: "ghost",
       size: "small",

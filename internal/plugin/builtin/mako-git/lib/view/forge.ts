@@ -27,7 +27,7 @@ import {
 import { ago, formatBytes, shortHash, took } from "../i18n.js";
 import { stackPlaces } from "../review.js";
 import { ephemeralOf, safeKey, sanitizeText, stack } from "../state.js";
-import { makeContextMenu, note, sectionTitle } from "./parts.js";
+import { filterInput, makeContextMenu, note, sectionTitle } from "./parts.js";
 import { renderGuide, renderPrFiles, renderStack, rowBudget } from "./review.js";
 
 const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run", releases: "release" } as const;
@@ -230,13 +230,10 @@ function renderListFilterBar(
     ? t("Labels ({count})", { count: flt.labels.length })
     : t("Labels");
 
+  const query = filterInput(
+    ui, `list-query-${kind}`, flt.query, kind === "pr" ? t("Filter pull requests…") : t("Filter issues…"), ["setListQuery", kind],
+  );
   const controls: UiNode[] = [
-    ui.input(flt.query, {
-      key: `list-query-${kind}`,
-      grow: 1,
-      placeholder: kind === "pr" ? t("Filter pull requests…") : t("Filter issues…"),
-      onChange: ["setListQuery", kind],
-    }),
     ui.menu(labelBtnLabel, labelMenuItems, {
       key: "list-labels-menu",
       icon: "tag",
@@ -270,7 +267,7 @@ function renderListFilterBar(
     }));
   }
 
-  const barRows: UiNode[] = [ui.row(controls, { key: "list-filter-controls", gap: 4 })];
+  const barRows: UiNode[] = [query, ui.wrap(controls, { key: "list-filter-controls", gap: 4 })];
 
   if (active) {
     const colorByLower = new Map<string, string>();
@@ -335,7 +332,7 @@ function itemRow(_s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem, place
     ? [it.author, it.head, assigneeText]
     : [it.author, assigneeText];
   const about = aboutParts.filter(Boolean).join(" · ");
-  meta.push(ui.text(sanitizeText(about), { key: "about", size: "small", tone: "muted", grow: 1 }));
+  meta.push(ui.text(sanitizeText(about), { key: "about", size: "small", tone: "muted" }));
   const commentsCount = Number(it.commentsCount) || 0;
   if (commentsCount > 0) {
     meta.push(
@@ -354,7 +351,7 @@ function itemRow(_s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem, place
 
   const colKids: UiNode[] = [
     ui.row(titleRow, { key: "title-row", gap: 6 }),
-    ui.row(meta, { key: "meta-row", gap: 6 }),
+    ui.wrap(meta, { key: "meta-row", gap: 6 }),
   ];
 
   const labels = Array.isArray(it.labels) ? it.labels.filter(Boolean) : [];
@@ -405,12 +402,12 @@ function releaseRow(_s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem) {
   const assetsCount = Number(it.assets) || 0;
   const assetsLabel = assetsCount === 1 ? t("1 asset") : assetsCount > 1 ? t("{count} assets", { count: assetsCount }) : "";
   const about = [it.author, assetsLabel].filter(Boolean).join(" · ");
-  meta.push(ui.text(sanitizeText(about), { key: "about", size: "small", tone: "muted", grow: 1 }));
+  meta.push(ui.text(sanitizeText(about), { key: "about", size: "small", tone: "muted" }));
   const row = ui.row([
     ui.icon(look.icon, { key: "state", tone: look.tone as Tone, placeholder: look.label }),
     ui.column([
       ui.row(titleRow, { key: "title-row", gap: 6 }),
-      ui.row(meta, { key: "meta-row", gap: 6 }),
+      ui.wrap(meta, { key: "meta-row", gap: 6 }),
     ], { key: "text", grow: 1, gap: 4 }),
   ], { key: safeKey("it-release", id || it.tag), gap: 9, onTap: ["openItem", "release", id] });
   if (id) row.contextMenu("forge-release", id);
@@ -430,7 +427,6 @@ function runGroupRow(s: PanelState, ui: Ui, ctx: ScopeContext, g: RunGroup, idx:
   if (g.head) meta.push(ui.chip(clip(sanitizeText(g.head), 32), { key: "branch" }));
   const about = [g.event, shortHash(g.headOid)].filter(Boolean).map((x) => sanitizeText(x)).join(" · ");
   if (about) meta.push(ui.text(about, { key: "event", size: "small", tone: "faint" }));
-  meta.push(ui.text("", { key: "meta-spacer", grow: 1 }));
   // Each workflow said by its icon and name alone, in color only when it
   // failed or runs.
   const jobs = runs.map((r) => {
@@ -445,7 +441,7 @@ function runGroupRow(s: PanelState, ui: Ui, ctx: ScopeContext, g: RunGroup, idx:
   });
   const kids = [
     ui.row(head, { key: "head", gap: 8 }),
-    ui.row(meta.concat(jobs), { key: "meta", gap: 6 }),
+    ui.wrap(meta.concat(jobs), { key: "meta", gap: 6 }),
   ];
   // What to do about a failure is offered on the latest commit that
   // failed alone; an older one is told by its red.

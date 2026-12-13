@@ -47,7 +47,7 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
     ui.text(t("Amend"), { key: "commit-amend-label", size: "small", tone: "muted", grow: 1 }),
   ];
   if (canUndo) {
-    actionRow.push(ui.button(t("Undo last commit"), {
+    actionRow.push(ui.button("", {
       key: "commit-undo",
       icon: "undo-2",
       variant: "ghost",
@@ -60,18 +60,11 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
   actionRow.push(
     ui.button(drafting ? t("Generating…") : t("Generate"), {
       key: "commit-generate",
+      icon: "sparkles",
       variant: "outline",
       size: "small",
       disabled: !canGenerate,
       onTap: ["generateCommitMessage"],
-    }),
-    ui.button(label, {
-      key: "commit-btn",
-      variant: "primary",
-      tone: "success",
-      weight: "semibold",
-      disabled,
-      onTap: ["commit"],
     }),
   );
 
@@ -86,7 +79,15 @@ export function renderCommitBox(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
         onChange: ["setMessage"],
         onSubmit: ["commit"],
       }),
-      ui.row(actionRow, { key: "commit-actions", gap: 8 }),
+      ui.row(actionRow, { key: "commit-actions", gap: 6 }),
+      ui.button(label, {
+        key: "commit-btn",
+        variant: "primary",
+        tone: "success",
+        weight: "semibold",
+        disabled,
+        onTap: ["commit"],
+      }),
     ], { key: "commit-inner", variant: "section", size: "large", gap: 8 }),
   ], { key: "commit-box", gap: 0 });
 }

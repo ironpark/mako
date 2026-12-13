@@ -146,35 +146,42 @@ type tabStrip struct {
 	rects    []ggui.Rect
 	lineX    float64
 	lineW    float64
+	lineY    float64
 }
 
 func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.resolved = ggui.ResolveColor(s.line, env)
 	s.rects = s.rects[:0]
-	x, h := 0.0, 0.0
-	loose := ggui.Constraints{MaxW: c.MaxW, MaxH: c.MaxH}
-	sizes := make([]ggui.Size, len(s.tabs))
-	for i, t := range s.tabs {
-		if i > 0 {
-			x += s.gap
-		}
-		sizes[i] = t.Layout(ggui.Constraints{MaxW: max(loose.MaxW-x, 0), MaxH: loose.MaxH}, env)
-		s.rects = append(s.rects, ggui.Rct(ggui.Pt(x, 0), sizes[i]))
-		x += sizes[i].W
-		h = max(h, sizes[i].H)
+	// Measure each label against the whole panel before choosing breaks.
+	// Aim for two balanced rows when a single row would hide later tabs.
+	var total, height float64
+	for _, tab := range s.tabs {
+		size := tab.Layout(c.Loosen(), env)
+		s.rects = append(s.rects, ggui.Rct(ggui.Pt(0, 0), size))
+		total += size.W + s.gap
+		height = max(height, size.H)
 	}
-	// Each tab at the strip's height, its label centered as a row's are.
+	var x, y, width float64
 	for i := range s.rects {
-		s.rects[i].Origin.Y = (h - sizes[i].H) / 2
+		r := &s.rects[i]
+		next := x + r.Size.W
+		if x > 0 && (next > c.MaxW || (y == 0 && total-s.gap > c.MaxW && x >= total/2)) {
+			x = 0
+			y += height
+		}
+		r.Origin = ggui.Pt(x, y+(height-r.Size.H)/2)
+		x += r.Size.W + s.gap
+		width = max(width, x-s.gap)
 	}
 	if s.active >= 0 && s.active < len(s.rects) {
 		at := s.rects[s.active]
+		s.lineY = at.Origin.Y + at.Size.H
 		s.lineX = s.x.Easing(ggui.EaseOut).LayoutTo(env, at.Origin.X, tabSlideFor)
 		s.lineW = s.w.Easing(ggui.EaseOut).LayoutTo(env, at.Size.W, tabSlideFor)
 	} else {
 		s.lineW = 0
 	}
-	return c.Constrain(ggui.Sz(x, h))
+	return c.Constrain(ggui.Sz(width, y+height))
 }
 
 func (s *tabStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -183,7 +190,7 @@ func (s *tabStrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(t, ggui.Rct(r.Origin.Add(at.Origin), at.Size))
 	}
 	if s.lineW > 0 {
-		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X+s.lineX, r.Origin.Y+r.Size.H-2), ggui.Sz(s.lineW, 2)), s.resolved)
+		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X+s.lineX, r.Origin.Y+s.lineY-2), ggui.Sz(s.lineW, 2)), s.resolved)
 	}
 }
 
