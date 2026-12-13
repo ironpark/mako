@@ -447,6 +447,17 @@ func (m *Manager) HandleNotification(s *session.Session, b *Bridge, n appserver.
 		if p.ThreadID != b.ThreadID() {
 			return
 		}
+		if p.Item.Type == "agentMessage" {
+			b.mu.Lock()
+			step := cmp.Or(p.TurnID, b.activeTurn, "turn")
+			idx, known := b.itemIndices[cmp.Or(p.Item.ID, "msg")]
+			current := b.epoch == epoch && !b.isStaleTurnLocked(p.TurnID)
+			b.mu.Unlock()
+			if current && known {
+				m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step, CompletedBefore: idx + 1})
+			}
+			return
+		}
 		if p.Item.Type == "commandExecution" {
 			b.mu.Lock()
 			if b.epoch == epoch {
@@ -754,12 +765,14 @@ func (m *Manager) completeTurn(s *session.Session, b *Bridge, epoch uint64, turn
 		return
 	}
 	step := cmp.Or(turnID, b.activeTurn, "turn")
+	// Some servers send turn/completed without the last item/completed.
+	completedBefore := b.nextBlock
 	b.settleTurnLocked()
 	b.fgItems = map[string]bool{}
 	b.fgProcesses = map[string]bool{}
 	b.mu.Unlock()
 
-	m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step, End: true})
+	m.hooks.TakeLive(bridgehost.LivePost{Session: s.ID(), Step: step, End: true, CompletedBefore: completedBefore})
 	m.maybeBindThread(s, b, epoch)
 	b.ScheduleBackgroundRefresh(s)
 	seq := b.seqFor(emittedAtMs)

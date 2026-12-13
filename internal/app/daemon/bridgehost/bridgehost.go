@@ -118,6 +118,10 @@ type LivePost struct {
 	Step    string      `json:"step"`
 	End     bool        `json:"end"`
 	Pieces  []LivePiece `json:"pieces"`
+
+	// CompletedBefore is the first block index still streaming after a native
+	// bridge reports completion. Zero leaves reconciliation to log growth.
+	CompletedBefore int32 `json:"-"`
 }
 
 // LivePiece is one piece of a LivePost.

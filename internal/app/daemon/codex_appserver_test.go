@@ -378,6 +378,44 @@ func TestCodexBridgeLiveStreamingQuotaStatusAndCleanup(t *testing.T) {
 		t.Fatalf("status = %q, want working", got)
 	}
 
+	// The rollout can grow before item/completed. A follower has already
+	// read the final message, but the last block is still streaming.
+	var logSize atomic.Int64
+	logSize.Store(100)
+	feed, stop := d.live.follow(key, logSize.Load)
+	defer stop()
+	if got := (<-feed).GetBlocks(); len(got) != 1 || got[0].GetText() != "All green!" {
+		t.Fatalf("last live message before completion = %v", got)
+	}
+	complete := func(turn, id string) {
+		mock.sendNotification(t, "item/completed", map[string]any{
+			"threadId": "th-1", "turnId": turn,
+			"item": map[string]any{"type": "agentMessage", "id": id, "text": "All green!"},
+		})
+	}
+	complete("turn-1", "msg-1")
+	deadline := time.After(2 * time.Second)
+	for waiting := true; waiting; {
+		select {
+		case frame := <-feed:
+			if frame.GetLogged() {
+				if len(frame.GetBlocks()) != 0 {
+					t.Fatalf("completed message still live: %v", frame)
+				}
+				waiting = false
+			}
+		case <-deadline:
+			t.Fatal("completion waited for another log write")
+		}
+	}
+
+	// Identical text in a new item must survive a late completion.
+	mock.sendNotification(t, "item/agentMessage/delta", map[string]any{
+		"threadId": "th-1", "turnId": "turn-1", "itemId": "msg-2", "delta": "All green!",
+	})
+	complete("turn-1", "msg-1")
+	complete("older-turn", "msg-2")
+
 	// 2. Waiting on approval via thread/status/changed activeFlags.
 	mock.sendNotification(t, "thread/status/changed", map[string]any{
 		"threadId": "th-1",
@@ -386,6 +424,10 @@ func TestCodexBridgeLiveStreamingQuotaStatusAndCleanup(t *testing.T) {
 	waitFor(t, "waiting status not reported", func() bool {
 		return s.Info().GetStatus() == protocol.AgentWaiting
 	})
+
+	if got := d.live.blocks(key); len(got) != 1 || got[0].GetText() != "All green!" {
+		t.Fatalf("late completion disturbed the new message: %v", got)
+	}
 
 	// 3. Token usage + rate limits updates -> s.Reported().
 	mock.sendNotification(t, "thread/tokenUsage/updated", map[string]any{
@@ -418,6 +460,14 @@ func TestCodexBridgeLiveStreamingQuotaStatusAndCleanup(t *testing.T) {
 	})
 	waitFor(t, "done status not reported", func() bool {
 		return s.Info().GetStatus() == protocol.AgentDone
+	})
+
+	if got := d.live.blocks(key); len(got) != 1 {
+		t.Fatalf("reply disappeared before the rollout was written: %v", got)
+	}
+	logSize.Store(200)
+	waitFor(t, "completed turn still streaming after log growth", func() bool {
+		return len(d.live.blocks(key)) == 0
 	})
 
 	// 5. In-session thread switch (/new or /resume) -> updates active thread & subscribes.

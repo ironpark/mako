@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -112,6 +113,8 @@ type liveBlock struct {
 	index      int32
 	kind, tool string
 	text       strings.Builder
+	logSize    int64 // when this block started
+	completed  bool  // the bridge has finished streaming this block
 }
 
 // liveKey names the conversation of session, or of its subagent agent.
@@ -155,6 +158,9 @@ func (h *liveHub) takeForGen(gen uint64, p livePost) bool {
 
 func (h *liveHub) applyLocked(c *liveChat, p livePost) {
 	if p.Step != c.step {
+		if p.CompletedBefore > 0 {
+			return // a late completion cannot replace the current step
+		}
 		c.step, c.blocks, c.ended = p.Step, nil, time.Time{}
 		// A step that begins means the agent works again, so what it
 		// suggested is stale. A late post of a step already seen keeps a
@@ -183,6 +189,22 @@ func (h *liveHub) applyLocked(c *liveChat, p livePost) {
 	if p.End {
 		c.ended = c.posted
 	}
+	if p.CompletedBefore > 0 {
+		// The log may already have grown while the last block was still
+		// streaming. Have followers read it and replace the live tail in
+		// the same frame, even if there is no further write.
+		before := len(c.blocks)
+		c.blocks = slices.DeleteFunc(c.blocks, func(b *liveBlock) bool {
+			if b.index >= p.CompletedBefore {
+				return false
+			}
+			b.completed = true
+			return c.logSize > b.logSize
+		})
+		if len(c.blocks) < before {
+			c.tell(c.live(true))
+		}
+	}
 }
 
 // block is the step's block index, begun as kind if it is new.
@@ -192,7 +214,7 @@ func (c *liveChat) block(index int32, kind string) *liveBlock {
 			return b
 		}
 	}
-	b := &liveBlock{index: index, kind: kind}
+	b := &liveBlock{index: index, kind: kind, logSize: c.logSize}
 	c.blocks = append(c.blocks, b)
 	return b
 }
@@ -207,12 +229,12 @@ func (c *liveChat) look(size int64) (grew bool) {
 		// Screen-polled sessions reconcile c.blocks against the updated log
 		// inside poll(size) right before look(now); do not slice away their
 		// text block when a trailing status block is also present.
-		if !c.screenLive {
-			switch {
-			case !c.ended.IsZero():
+		if !c.screenLive && len(c.blocks) > 0 {
+			last := len(c.blocks) - 1
+			if !c.ended.IsZero() || c.blocks[last].completed {
 				c.blocks = nil
-			case len(c.blocks) > 0:
-				c.blocks = c.blocks[len(c.blocks)-1:]
+			} else {
+				c.blocks = c.blocks[last:]
 			}
 		}
 	}

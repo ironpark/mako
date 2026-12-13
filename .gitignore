@@ -14,3 +14,7 @@
 # Nix
 /result
 /.direnv/
+
+# Local GVX metadata
+.gvx_meta
+.gvx_meta.*

@@ -84,6 +84,33 @@ func TestLiveBlocksLeaveAsTheLogTakesThem(t *testing.T) {
 	}
 }
 
+// An item can finish before its transcript record is flushed, well before
+// the turn ends. Neither event by itself should lose the live reply.
+func TestLiveItemCompletionAndLogGrowth(t *testing.T) {
+	for _, first := range []string{"completion", "growth"} {
+		t.Run(first, func(t *testing.T) {
+			var h liveHub
+			key := liveKey("s", "")
+			h.take(livePost{Session: "s", Step: "turn", Pieces: []livePiece{{Kind: "text", Text: "done"}}})
+			c := h.chats[key]
+			complete := func() { h.take(livePost{Session: "s", Step: "turn", CompletedBefore: 1}) }
+			grow := func() { c.look(100) }
+			a, b := complete, grow
+			if first == "growth" {
+				a, b = grow, complete
+			}
+			a()
+			if got := texts(h.blocks(key)); got != "done" {
+				t.Fatalf("reply lost after %s alone: %q", first, got)
+			}
+			b()
+			if got := h.blocks(key); len(got) != 0 {
+				t.Fatalf("reply still live after both events: %v", got)
+			}
+		})
+	}
+}
+
 // Two followers of one conversation hear the same: what streams, and that
 // the log grew, which one does not take from the other.
 func TestFollowersHearAlike(t *testing.T) {
