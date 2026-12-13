@@ -3,6 +3,7 @@ package gui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -132,5 +133,47 @@ func TestAgentRowRendersProfileBotAvatar(t *testing.T) {
 	}
 	if dBtn.Rect.Size.H <= cBtn.Rect.Size.H {
 		t.Fatalf("expected detailed row height (%.1f) > compact row height (%.1f)", dBtn.Rect.Size.H, cBtn.Rect.Size.H)
+	}
+}
+
+// A live avatar plays in the compositor; following the pointer, it asks
+// for frames while its gaze eases on, and none once the gaze rests on it.
+func TestALiveAvatarAsksForFramesOnlyWhileItsGazeMoves(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+	def, _ := botavatar.ForAgent("claude")
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Align(newLiveBotAvatar(def, botavatar.Options{State: botavatar.StateThinking}, 64, 30, true, "a")).At(0, 0)
+	}, ggui.Sz(300, 200))
+	defer p.Close()
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+	step := func() ggui.WindowFrame {
+		now = now.Add(16 * time.Millisecond)
+		return p.Step(16 * time.Millisecond)
+	}
+	// rest steps until the window asks for no frame, now or later, and
+	// how many it took.
+	rest := func() int {
+		for n := 1; n <= 200; n++ {
+			if fr := step(); !fr.Next && fr.Wake.IsZero() {
+				return n
+			}
+		}
+		t.Fatalf("the window never came to rest, with %d layers", len(layers))
+		return 0
+	}
+	p.SetFocused(true)
+	p.Step(0)
+	t.Logf("rested after %d", rest())
+	if len(layers) == 0 {
+		t.Fatal("a thinking avatar at rest has no layers in the compositor")
+	}
+	p.Move(ggui.Pt(280, 180))
+	if n := rest(); n < 5 {
+		t.Fatalf("the gaze came to rest %d frames after the pointer moved, want it eased on over frames", n)
+	}
+	if len(layers) == 0 {
+		t.Fatal("the avatar did not go back to the compositor once its gaze rested")
 	}
 }

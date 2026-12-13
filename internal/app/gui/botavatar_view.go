@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -200,13 +201,30 @@ func (a *liveBotAvatar) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				tx, ty = dx*k, dy*k
 			}
 		}
-		a.gx += (tx - a.gx) * 0.25
-		a.gy += (ty - a.gy) * 0.25
+		a.gx, a.gy = easeGaze(a.gx, tx), easeGaze(a.gy, ty)
+		if a.gx != tx || a.gy != ty {
+			// Easing on: the SVG may be in the compositor or paused, and
+			// paint nothing, so the gaze asks for its own frames.
+			ggui.Paced(gazeStep)
+		}
 		maxX, maxY := botavatar.GazeTravel(a.def)
 		a.ctrl.Node("oba-gaze").Offset(ggui.Pt(a.gx*maxX, a.gy*maxY))
 		a.ctrl.Node("oba-root").Origin(0.5, 0.85).Rotate(a.gx * 0.08)
 	}
 	dst.Paint(a.svg, r)
+}
+
+// gazeStep is how often a gaze easing toward the pointer moves.
+const gazeStep = time.Second / 60
+
+// easeGaze moves a gaze a quarter of the way to target, and onto it once
+// it is within what an eye can show: the SVG rests, and plays in the
+// compositor again, only when the gaze does.
+func easeGaze(at, target float64) float64 {
+	if math.Abs(target-at) < 0.002 {
+		return target
+	}
+	return at + (target-at)*0.25
 }
 
 // sessionProfileAvatar draws a profile-style circular avatar for a session row
