@@ -283,8 +283,8 @@ func dockFooter(m *model, id string, state *chatState) ggui.Widget {
 	})
 }
 
-// contextChip is how full session id's context is, on a ring, and its
-// tokens of the window; nothing for an agent that does not say.
+// contextChip is how full session id's context is, on a ring, with its
+// tokens of the window on hover; nothing for an agent that does not say.
 func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 	return ggui.View(usage, func(u *protocol.Usage) ggui.Widget {
 		if u.GetContext() <= 0 || u.GetWindow() <= 0 {
@@ -292,8 +292,10 @@ func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 		}
 		share := float64(u.GetContext()) / float64(u.GetWindow())
 		ring := ui.ProgressRing(ggui.Const(share)).Size(16).Color(shareColor(share, skin.AccentBright)).Track(skin.Surface3)
+		// The ring alone says how full the context is; its numbers wait
+		// under the pointer.
 		text := Tf("%d%% · %s / %s", u.GetContext()*100/u.GetWindow(), tokens(u.GetContext()), tokens(u.GetWindow()))
-		return widget.Box(widget.Row(ring, muted(widget.Text(text).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())).Gap(8).Align(widget.AlignCenter)).Pad(0, 6)
+		return ui.Tooltip(widget.Box(ring).Pad(4, 6), text)
 	})
 }
 
