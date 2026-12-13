@@ -18,7 +18,7 @@ require (
 	github.com/ironpark/acp-go v0.8.0
 	github.com/ironpark/exits v0.2.0
 	github.com/ironpark/fswatch v0.6.0
-	github.com/ironpark/ggfx v0.10.1
+	github.com/ironpark/ggfx v0.11.0
 	github.com/ironpark/ggui v0.25.0
 	github.com/ironpark/ggwd v0.7.0
 	github.com/ironpark/gostty v0.1.0
