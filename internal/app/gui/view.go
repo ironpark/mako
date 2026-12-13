@@ -616,6 +616,13 @@ func emptyState(m *model) ggui.Widget {
 // session's live terminal followed by Enter. Terminal mode has no composer;
 // the terminal itself takes the keys, as ovis does.
 func composer(m *model, id string, state *chatState) ggui.Widget {
+	// In the transcript's lane, as wide as its text.
+	return &lane{child: widget.Box(composerBody(m, id, state, false)).Pad(10, 0, 14, 0)}
+}
+
+// composerBody is the composer itself, with the panels over it; docked,
+// its box is drawn for the dock it sits in.
+func composerBody(m *model, id string, state *chatState, docked bool) ggui.Widget {
 	draft := state.draft
 	disabled := ggui.Map(m.sessions.Attached, func(attached []string) bool { return !slices.Contains(attached, id) })
 	// Files dropped, attached or an image pasted go with the message, shown
@@ -679,6 +686,12 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 		if o {
 			border = uitheme.Ring
 		}
+		if docked {
+			if !o {
+				border = skin.BorderAccent
+			}
+			return widget.Box(content).Fill(skin.Surface2).Border(1, border).Radius(dockInner).Pad(10, 10, 8, 14)
+		}
 		return widget.Box(content).Fill(skin.Surface1).Border(1, border).Radius(composerRadius).Pad(12, 12, 8, 12)
 	})
 	desktop := widget.Pointer(box).OnDropHover(over.Set).OnDrop(func(ev ggui.DropEvent) {
@@ -688,13 +701,12 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 		over.Set(false)
 		m.attachTo(id, []string{d.Value.Path})
 	}).OnHover(over.Set)
-	// In the transcript's lane, as wide as its text.
-	return &lane{child: widget.Box(widget.Column(
+	return widget.Column(
 		m.ompDesktopPanels(id, state),
 		m.ompQueueInline(id, state.ompPanelOpen("queue")),
 		m.metaPromptRunningBar(state),
 		composerMenu(m, id, state), files,
-	).Stretch()).Pad(10, 0, 14, 0)}
+	).Stretch()
 }
 
 // composerMaxHeight is as tall as the composer's text grows, about ten

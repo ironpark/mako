@@ -177,19 +177,19 @@ func TestToolsAtWorkAreTold(t *testing.T) {
 	}
 }
 
-// The subagents at work show over the composer, each with what it was
-// asked and how far it has got, and go once they finish.
-func TestRunningSubagentsShowOverTheComposer(t *testing.T) {
+// The subagents at work show in the dock, each with what it was asked and
+// how many calls it has made, and go once they finish.
+func TestRunningSubagentsShowInTheDock(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}})
 	state := m.chatState("s")
 	agent := &protocol.SubAgent{Id: "a", CallId: "c", Kind: "Explore", Description: "Find the tests", Running: true, ToolCalls: 3, Tool: "Bash", Detail: "go test ./..."}
 	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Agents: []*protocol.SubAgent{agent}}})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return runningAgents(m, "s", state) }, ggui.Sz(700, 200))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return dockLive(m, "s", state, ggui.Const(false)) }, ggui.Sz(700, 200))
 	defer p.Close()
 	p.Frame()
-	for _, want := range []string{"Find the tests", "Explore · " + Tf("%d tool calls", 3), "Bash  go test ./..."} {
+	for _, want := range []string{"Find the tests", "3"} {
 		if _, ok := p.Semantics().Find(ggui.RoleText, want); !ok {
 			t.Errorf("no %q:\n%s", want, p.Semantics().String())
 		}

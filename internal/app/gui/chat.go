@@ -652,7 +652,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		turns := chatTurnsWithSegments(loaded.Get(), agentsByCall(v.Chat.GetAgents()), fullHistory, outerTruncated, v.Chat.GetConversation())
 		return append(turns, pendingTurns(state.pending.Get())...)
 	}).WithEqual(deepEqual)
-	turns := withLive(logged, state)
+	turns := withLive(logged, state, false)
 	// What stands over the conversation: why it cannot be read, that it is
 	// on its way, or that more of it is further back.
 	head := ggui.Reactive(func() ggui.Widget {
@@ -707,15 +707,12 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		}
 		last = off
 	})
-	chatUsage := ggui.Map(state.result, func(v chatResult) *protocol.Usage {
-		return v.Chat.GetUsage()
-	}).WithEqual(protocol.Same)
 	// The composer belongs to Chat alone, as in ovis: Terminal mode's grid
 	// is its own input surface, and a file view has no session to type into.
 	session := widget.Column(
 		widget.Expanded(widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}, hostBadge(m, id), toLatestButton(m, state, scroll, offset),
-			usageOverlay(m, id, chatUsage, chatTopRightChips(m, id, group)), findBar(m, id, find.finder())).Expand()),
-		exitedCard(m, id), authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), compactingRow(m, id), planProgress(m, id, state), liveActivityCard(m, id, state), runningAgents(m, id, state), runningTasks(m, id), goalBanner(m, id), chatInput(m, id, state),
+			widget.Padding(widget.Align(chatTopRightChips(m, id, group)).At(1, 0), sessionOverlayInsetY, 18), findBar(m, id, find.finder())).Expand()),
+		exitedCard(m, id), authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), runningTasks(m, id), goalBanner(m, id), sessionDock(m, id, state),
 	).Stretch()
 	withSide := widget.Row(
 		widget.Expanded(session),
@@ -1520,62 +1517,6 @@ func agentProgress(a *protocol.SubAgent) ggui.Widget {
 			widget.Expanded(widget.Text(strings.TrimSpace(a.GetTool()+"  "+a.GetDetail())).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()))
 	}
 	return widget.Row(line...).Gap(6).Align(widget.AlignCenter)
-}
-
-// compactingRow says, over the composer, that session id's agent is
-// compacting its conversation, while it does.
-func compactingRow(m *model, id string) ggui.Widget {
-	compacting := ggui.Derived(func() bool {
-		s, ok := sessionIn(m.sessions.list(), id)
-		return ok && s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentCompacting
-	})
-	return reveal(compacting, func() ggui.Widget {
-		return &lane{child: widget.Box(widget.Row(
-			ui.Spinner().Size(13),
-			muted(widget.Text(T("Compacting conversation…")).Size(12.5).NoWrap()),
-		).Gap(8).Align(widget.AlignCenter)).Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(8, 12)}
-	})
-}
-
-// runningAgents lists, over the composer, the subagents of session id
-// still at work: what each was asked, how many calls it has made, its
-// latest, and how long it has run. Nothing shows while none runs, nor once
-// the session has ended.
-func runningAgents(m *model, id string, state *chatState) ggui.Widget {
-	running := ggui.Derived(func() []*protocol.SubAgent {
-		if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
-			return nil
-		}
-		var out []*protocol.SubAgent
-		for _, a := range state.result.Get().Chat.GetAgents() {
-			if a.GetRunning() {
-				out = append(out, a)
-			}
-		}
-		return out
-	}).WithEqual(func(a, b []*protocol.SubAgent) bool { return slices.EqualFunc(a, b, protocol.Same[*protocol.SubAgent]) })
-	return ggui.View(running, func(agents []*protocol.SubAgent) ggui.Widget {
-		if len(agents) == 0 {
-			return widget.Box()
-		}
-		rows := make([]ggui.Widget, len(agents))
-		for i, a := range agents {
-			title := cmp.Or(a.GetDescription(), a.GetKind(), T("Subagent"))
-			rows[i] = agentLink(m, id, a, widget.Row(
-				ui.Spinner().Size(13),
-				widget.Text(title).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
-				widget.Expanded(agentProgress(a)),
-				ggui.View(m.sessions.Minute, func(now time.Time) ggui.Widget {
-					if a.GetStarted() == 0 {
-						return widget.Box()
-					}
-					return muted(widget.Text(untilText(now.Sub(time.Unix(a.GetStarted(), 0)))).Size(11.5).NoWrap())
-				}),
-			).Gap(8).Align(widget.AlignCenter))
-		}
-		return &lane{child: widget.Box(widget.Column(rows...).Gap(6).Stretch()).
-			Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(8, 12)}
-	})
 }
 
 // toolFrame is the frame of a tool's code, output or command.

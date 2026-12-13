@@ -1,0 +1,386 @@
+package gui
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"image/color"
+	"slices"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// The dock is what stands under a session's conversation, as one surface:
+// the agent at work, with what it says it is doing, how long it has been
+// at it, how far its plan is and the subagents it has running; then the
+// composer to tell it more. Under the dock, a line of where the session
+// runs and what it has spent.
+
+// dockRadius rounds the dock, and dockInner what it holds.
+const (
+	dockRadius = 24
+	dockInner  = 18
+)
+
+// sessionDock is session id's dock and the line under it.
+func sessionDock(m *model, id string, state *chatState) ggui.Widget {
+	working := ggui.Derived(func() bool { return dockWorking(m, id) })
+	body := widget.Column(
+		dockLive(m, id, state, working),
+		chatInput(m, id, state, true),
+	).Gap(6).Stretch()
+	frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working}
+	return &lane{child: widget.Box(widget.Column(frame, dockFooter(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
+}
+
+// dockWorking reports whether session id's agent is at a turn.
+func dockWorking(m *model, id string) bool {
+	s, ok := sessionIn(m.sessions.list(), id)
+	if !ok || s.GetState() != protocol.StateRunning {
+		return false
+	}
+	switch s.GetStatus() {
+	case protocol.AgentWorking, protocol.AgentCompacting:
+		return true
+	}
+	return m.busy(id)
+}
+
+// dockChip is a subagent or background job the dock shows at work.
+type dockChip struct {
+	Agent        *protocol.SubAgent // a subagent, which opens its conversation
+	Name, Detail string
+}
+
+func (a dockChip) equal(b dockChip) bool {
+	return a.Name == b.Name && a.Detail == b.Detail && protocol.Same(a.Agent, b.Agent)
+}
+
+// dockChips are what session id's agent has running besides itself: its
+// subagents, then the swarms and jobs its status line names.
+func dockChips(m *model, id string, state *chatState) []dockChip {
+	if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
+		return nil
+	}
+	agents := state.result.Get().Chat.GetAgents()
+	var out []dockChip
+	for _, a := range agents {
+		if a.GetRunning() {
+			c := dockChip{Agent: a, Name: cmp.Or(a.GetDescription(), a.GetKind(), T("Subagent"))}
+			if n := a.GetToolCalls(); n > 0 {
+				c.Detail = fmt.Sprint(n)
+			}
+			out = append(out, c)
+		}
+	}
+	for _, item := range liveActivityItems(state.live.Get(), agents) {
+		out = append(out, dockChip{Name: item.Title, Detail: item.Duration})
+	}
+	return out
+}
+
+// dockStatus is what session id's agent says it is doing, as its status
+// line or its log's live reply says.
+func dockStatus(m *model, id string, state *chatState) string {
+	if s, _ := sessionIn(m.sessions.list(), id); s.GetStatus() == protocol.AgentCompacting {
+		return T("Compacting conversation…")
+	}
+	blocks := state.live.Get()
+	if n := len(blocks); n > 0 && blocks[n-1].GetKind() == "thinking" {
+		fg, _ := splitLiveStatus(blocks[n-1].GetText())
+		return liveStatusLabel(fg)
+	}
+	return T("Working…")
+}
+
+// dockLive is the dock's row of the agent at work: its avatar, what it is
+// doing and since when, its plan, and what it has running. Nothing while
+// it is at none of it.
+func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]) ggui.Widget {
+	steps := ggui.Derived(func() []any {
+		if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
+			return nil
+		}
+		steps := planSteps(state.result.Get().Chat.GetMessages())
+		if done, _ := planStanding(steps); done == len(steps) {
+			return nil
+		}
+		return steps
+	}).WithEqual(func(a, b []any) bool {
+		x, _ := json.Marshal(a)
+		y, _ := json.Marshal(b)
+		return string(x) == string(y)
+	})
+	chips := ggui.Derived(func() []dockChip { return dockChips(m, id, state) }).
+		WithEqual(func(a, b []dockChip) bool { return slices.EqualFunc(a, b, dockChip.equal) })
+	shown := ggui.Derived(func() bool { return working.Get() || len(steps.Get()) > 0 || len(chips.Get()) > 0 })
+	planOpen := ggui.State(false)
+	return ggui.If(shown, func() ggui.Widget {
+		status := ggui.Derived(func() string { return dockStatus(m, id, state) })
+		head := ggui.Reactive(func() ggui.Widget {
+			var parts []ggui.Widget
+			if working.Get() {
+				parts = append(parts,
+					widget.Shrinkable(ggui.View(status, func(s string) ggui.Widget {
+						return widget.Text(s).Size(13).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap().Ellipsis()
+					})),
+					dockElapsed(m, id))
+			}
+			parts = append(parts, widget.Spacer())
+			if p := planPill(steps, planOpen); p != nil {
+				parts = append(parts, p)
+			}
+			return widget.Row(parts...).Gap(10).Align(widget.AlignCenter)
+		})
+		chipRow := ggui.View(chips, func(list []dockChip) ggui.Widget {
+			if len(list) == 0 {
+				return widget.Box()
+			}
+			views := make([]ggui.Widget, len(list))
+			for i, c := range list {
+				views[i] = dockChipView(m, id, c)
+			}
+			return widget.Wrap(views...).Gap(4).RunGap(4)
+		})
+		s, _ := m.session(id)
+		row := widget.Row(
+			sessionAvatarTile(m, s, 56, 15),
+			widget.Expanded(widget.Column(head, chipRow).Gap(6).Stretch()),
+		).Gap(11).Align(widget.AlignCenter)
+		plan := reveal(ggui.Derived(func() bool { return planOpen.Get() && len(steps.Get()) > 0 }), func() ggui.Widget {
+			return ggui.View(steps, func(steps []any) ggui.Widget {
+				return widget.Column(hline(), widget.Box(widget.Box(checklist(steps)).MaxHeight(240)).Pad(4, 14, 4, 14)).Gap(6).Stretch()
+			})
+		})
+		return widget.Box(widget.Column(row, plan).Gap(4).Stretch()).Pad(2, 0, 2, 0)
+	})
+}
+
+// dockElapsed is how long session id's agent has been at its turn, to the
+// minute: a clock that ticks each second would draw the window as often.
+func dockElapsed(m *model, id string) ggui.Widget {
+	return ggui.View(m.sessions.Minute, func(now time.Time) ggui.Widget {
+		s, _ := sessionIn(ggui.Untrack(m.sessions.list), id)
+		at := s.GetStatusAt()
+		if at == nil || s.GetStatus() != protocol.AgentWorking {
+			return widget.Box()
+		}
+		return muted(widget.Text(untilText(now.Sub(at.AsTime()))).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())
+	})
+}
+
+// planPill is the agent's plan, folded to a bar of its steps, how many are
+// done and the step in hand, which opens to the whole list; nil for no
+// plan.
+func planPill(steps ggui.Readable[[]any], open *ggui.StateValue[bool]) ggui.Widget {
+	list := steps.Get()
+	if len(list) == 0 {
+		return nil
+	}
+	done, current := planStanding(list)
+	var bar ggui.Widget
+	if len(list) <= planSegments {
+		segs := make([]ggui.Widget, len(list))
+		for i := range list {
+			switch {
+			case i < done:
+				segs[i] = widget.Box().Size(14, 5).Radius(2.5).Fill(skin.AccentBright)
+			case i == done:
+				segs[i] = pulse(widget.Box().Size(14, 5).Radius(2.5).Fill(skin.HueBlue), 14, 5)
+			default:
+				segs[i] = widget.Box().Size(14, 5).Radius(2.5).Fill(skin.Surface3)
+			}
+		}
+		bar = widget.Row(segs...).Gap(3)
+	} else {
+		bar = widget.Box(ui.Progress(ggui.Const(float64(done) / float64(len(list))))).Width(64)
+	}
+	face := widget.Row(
+		bar,
+		muted(widget.Text(Tf("%d of %d", done, len(list))).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap()),
+		widget.Shrinkable(widget.Text(current).Size(12.5).NoWrap().Ellipsis()),
+		chevron(open, 12, skin.Muted),
+	).Gap(9).Align(widget.AlignCenter)
+	return widget.Shrinkable(widget.Box(ui.ButtonWith(face, func() { open.Set(!ggui.Untrack(open.Get)) }).
+		Ghost().Pad(6, 10).Radius(10).Name(T("Plan"))).MaxWidth(360))
+}
+
+// planSegments is the most steps the plan's bar draws one by one.
+const planSegments = 10
+
+// dockChipView is a subagent or job at work, as a chip: a dot that
+// pulses, its name, and how many calls it has made or how long it has
+// run. A subagent's opens its conversation.
+func dockChipView(m *model, id string, c dockChip) ggui.Widget {
+	parts := []ggui.Widget{
+		pulse(widget.Box().Size(6, 6).Radius(3).Fill(skin.AccentBright), 6, 6),
+		widget.Shrinkable(widget.Text(c.Name).Size(11).NoWrap().Ellipsis()),
+	}
+	if c.Detail != "" {
+		parts = append(parts, muted(widget.Text(c.Detail).Size(10.5).Font(ggui.DefaultMonoFont()).NoWrap()))
+	}
+	face := widget.Row(parts...).Gap(5).Align(widget.AlignCenter)
+	chip := widget.Box(face).Pad(4, 7).Radius(7).Border(1, skin.BorderAccent).MaxWidth(240)
+	if c.Agent == nil || !m.nodeHas(id, protocol.RevisionAgentChat) {
+		return chip
+	}
+	agent := c.Agent.GetId()
+	return ui.Tooltip(ui.ButtonWith(chip, func() { m.openAgent(id, agent) }).Ghost().Pad(0).Radius(7).Name(c.Name), T("Open its conversation"))
+}
+
+// dockFooter is the line under the dock: where session id runs, the tokens
+// it has spent, and how much of each of the account's limits is.
+func dockFooter(m *model, id string, state *chatState) ggui.Widget {
+	usage := ggui.Distinct(ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() }), protocol.Same)
+	mono := func(s string) *widget.TextWidget {
+		return muted(widget.Text(s).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())
+	}
+	return ggui.View(usage, func(u *protocol.Usage) ggui.Widget {
+		s, _ := m.session(id)
+		parts := []ggui.Widget{
+			widget.Shrinkable(widget.Row(icon("folder").Size(13).Color(skin.Muted), widget.Shrinkable(mono(prettyPath(s.GetProject())).Ellipsis())).Gap(6).Align(widget.AlignCenter)),
+		}
+		if in, out := u.GetInput()+u.GetCachedInput(), u.GetOutput(); in+out > 0 {
+			arrow := func(glyph, n string) ggui.Widget {
+				return widget.Row(icon(glyph).Size(11).Color(skin.Muted), mono(n)).Gap(3).Align(widget.AlignCenter)
+			}
+			parts = append(parts, arrow("arrow-up", tokens(in)), arrow("arrow-down", tokens(out)))
+		}
+		parts = append(parts, widget.Spacer())
+		if len(u.GetLimits()) > 0 {
+			parts = append(parts, usageTip(m, u, ggui.View(m.sessions.Minute, func(now time.Time) ggui.Widget {
+				var limits []ggui.Widget
+				for _, l := range u.GetLimits() {
+					used, resets := limitNow(l, now)
+					share := min(max(used/100, 0), 1)
+					item := []ggui.Widget{
+						mono(Tf("%s %d%%", limitName(l.GetMinutes()), int(used+0.5))),
+						widget.Box(widget.Align(widget.Box().Size(44*share, 5).Radius(2.5).Fill(shareColor(share, skin.AccentBright))).At(0, 0.5)).Size(44, 5).Radius(2.5).Fill(skin.Surface3),
+					}
+					if resets > 0 {
+						item = append(item, mono(Tf("resets in %s", untilText(resets))))
+					}
+					limits = append(limits, widget.Row(item...).Gap(8).Align(widget.AlignCenter))
+				}
+				return widget.Row(limits...).Gap(16).Align(widget.AlignCenter)
+			})))
+		}
+		return widget.Box(widget.Row(parts...).Gap(16).Align(widget.AlignCenter)).Pad(10, 14, 14, 14)
+	})
+}
+
+// contextChip is how full session id's context is, on a ring, and its
+// tokens of the window; nothing for an agent that does not say.
+func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
+	return ggui.View(usage, func(u *protocol.Usage) ggui.Widget {
+		if u.GetContext() <= 0 || u.GetWindow() <= 0 {
+			return widget.Box()
+		}
+		share := float64(u.GetContext()) / float64(u.GetWindow())
+		ring := ui.ProgressRing(ggui.Const(share)).Size(16).Color(shareColor(share, skin.AccentBright)).Track(skin.Surface3)
+		text := Tf("%d%% · %s / %s", u.GetContext()*100/u.GetWindow(), tokens(u.GetContext()), tokens(u.GetWindow()))
+		return widget.Box(widget.Row(ring, muted(widget.Text(text).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())).Gap(8).Align(widget.AlignCenter)).Pad(0, 6)
+	})
+}
+
+// dockFrame is the dock's box, whose edge breathes in the accent while the
+// agent is at a turn: in the compositor, as an animated SVG over the box's
+// own edge, so the window draws nothing for it.
+type dockFrame struct {
+	child   ggui.Widget
+	working ggui.Readable[bool]
+	ring    *svgSized
+	size    ggui.Size
+}
+
+func (f *dockFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	f.size = f.child.Layout(c, env)
+	if f.ring == nil {
+		f.ring = &svgSized{build: breathingEdge}
+	}
+	if ggui.Untrack(f.working.Get) {
+		f.ring.Layout(ggui.Tight(f.size), env)
+	}
+	return f.size
+}
+
+func (f *dockFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(f.child, r)
+	if f.working.Get() {
+		dst.Paint(f.ring, r)
+	}
+}
+
+// breathingEdge is the dock's edge as an SVG w by h: a line in the accent,
+// fading in and out.
+func breathingEdge(w, h float64, env ggui.Env) string {
+	a, b := hexOf(ggui.ResolveColor(skin.AccentBright, env)), hexOf(ggui.ResolveColor(skin.HueBlue, env))
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[2]g" width="%[1]g" height="%[2]g">`+
+		`<defs><linearGradient id="e" x1="0" y1="0" x2="1" y2="1">`+
+		`<stop offset="0" stop-color="%[4]s"/><stop offset=".3" stop-color="%[4]s" stop-opacity="0"/>`+
+		`<stop offset=".7" stop-color="%[5]s" stop-opacity="0"/><stop offset="1" stop-color="%[5]s"/></linearGradient></defs>`+
+		`<rect x=".5" y=".5" width="%[6]g" height="%[7]g" rx="%[3]g" fill="none" stroke="url(#e)" stroke-width="1">`+
+		`<animate attributeName="opacity" values=".35;1;.35" dur="2.6s" repeatCount="indefinite"/></rect></svg>`,
+		w, h, dockRadius-.5, a, b, w-1, h-1)
+}
+
+// pulse lays w, of w by h, under a copy of itself that fades in and out in
+// the compositor: a dot or a step at work.
+func pulse(w ggui.Widget, width, height float64) ggui.Widget {
+	return widget.Stack(w, &svgSized{build: func(sw, sh float64, env ggui.Env) string {
+		return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[2]g" width="%[1]g" height="%[2]g">`+
+			`<rect width="%[1]g" height="%[2]g" rx="%[3]g" fill="%[4]s" opacity="0">`+
+			`<animate attributeName="opacity" values="0;.65;0" dur="1.6s" repeatCount="indefinite"/></rect></svg>`,
+			sw, sh, min(sw, sh)/2, hexOf(ggui.ResolveColor(skin.Surface1, env)))
+	}, size: ggui.Sz(width, height)})
+}
+
+// svgSized is an SVG built for the size it is laid out at, and the theme:
+// what build writes, parsed again only when either changes. It moves in
+// the compositor, and rests while the window is not focused.
+type svgSized struct {
+	build func(w, h float64, env ggui.Env) string
+	size  ggui.Size // fixed, or zero to fill what it is given
+
+	src string
+	svg *widget.SVGWidget
+}
+
+func (s *svgSized) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	size := s.size
+	if size.W == 0 {
+		size = ggui.Sz(c.MaxW, c.MaxH)
+	}
+	if size.W <= 0 || size.H <= 0 {
+		return c.Constrain(ggui.Sz(0, 0))
+	}
+	if src := s.build(size.W, size.H, env); src != s.src || s.svg == nil {
+		s.src, s.svg = src, nil
+		if doc, err := widget.ParseSVG([]byte(src)); err == nil {
+			s.svg = widget.SVG(doc).Size(size.W, size.H).Key(src)
+		}
+	}
+	if s.svg == nil {
+		return c.Constrain(size)
+	}
+	s.svg.Decorative(!ggui.WindowFocused())
+	return s.svg.Layout(ggui.Tight(size), env)
+}
+
+func (s *svgSized) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if s.svg != nil {
+		dst.Paint(s.svg, r)
+	}
+}
+
+// hexOf writes c as #rrggbb, for an SVG.
+func hexOf(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
+}

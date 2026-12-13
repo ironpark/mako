@@ -48,7 +48,7 @@ func TestChatQuestionInputReachesSession(t *testing.T) {
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWaiting}})
 	state := m.chatState("s")
 	state.draft.Set("keep this draft")
-	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state) }, ggui.Sz(800, 450))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state, false) }, ggui.Sz(800, 450))
 	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
 	p.Frame()
 	if _, ok := p.Find(T("Back to message")); !ok {
@@ -143,7 +143,7 @@ func TestKeyedQuestionsShowAForm(t *testing.T) {
 			{Question: "Which color?", Options: []*protocol.QuestionOption{{Label: "Red"}, {Label: "Blue"}}},
 		}},
 	}}})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state) }, ggui.Sz(800, 450))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state, false) }, ggui.Sz(800, 450))
 	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
 	p.Frame()
 	if _, ok := p.Find("Blue"); !ok {
@@ -174,7 +174,7 @@ func TestAgyMultiQuestionShowsAllSteps(t *testing.T) {
 			{Question: "Pick fruits", MultiSelect: true, Options: []*protocol.QuestionOption{{Label: "Apple"}, {Label: "Banana"}}},
 		}},
 	}}})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state) }, ggui.Sz(800, 500))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state, false) }, ggui.Sz(800, 500))
 	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
 	p.Frame()
 	if _, ok := p.Find("Blue"); !ok {

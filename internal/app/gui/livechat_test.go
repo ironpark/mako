@@ -142,7 +142,7 @@ func TestLiveActivitySplittingAndCard(t *testing.T) {
 		t.Fatalf("task item = %+v", acts[3])
 	}
 
-	// Deduplicates Agent rows already shown in runningAgents while keeping Swarm and Task rows.
+	// Deduplicates Agent rows already shown as subagent chips while keeping Swarm and Task rows.
 	deduped := liveActivityItems(
 		[]*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: raw}},
 		[]*protocol.SubAgent{{Id: "a1", Running: true, Description: "Swarm Worker (ui-schema)"}},
@@ -151,19 +151,19 @@ func TestLiveActivitySplittingAndCard(t *testing.T) {
 		t.Fatalf("deduped = %+v", deduped)
 	}
 
-	// Render liveActivityCard over the composer and confirm Swarm, Agent, and Task rows appear.
+	// The dock shows the swarm, the agents and the job as chips.
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentDone}})
 	state := m.chatState("s")
 	state.live.Set([]*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: raw}})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return liveActivityCard(m, "s", state) }, ggui.Sz(800, 200))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return dockLive(m, "s", state, ggui.Const(false)) }, ggui.Sz(1200, 200))
 	defer p.Close()
 	p.Frame()
 	page := p.Semantics().String()
-	for _, want := range []string{T("Swarm"), T("Command"), "Plugin UI rich components", "Swarm Worker (ui-schema)", "6m44s", "Swarm Worker (monitor)", "27h53m4s", "go test -race ./internal/daemon/...", "06:08:51"} {
+	for _, want := range []string{"Plugin UI rich components", "Swarm Worker (ui-schema)", "6m44s", "Swarm Worker (monitor)", "27h53m4s", "go test -race ./internal/daemon/...", "06:08:51"} {
 		if !strings.Contains(page, want) {
-			t.Fatalf("liveActivityCard missing %q:\n%s", want, page)
+			t.Fatalf("the dock is missing %q:\n%s", want, page)
 		}
 	}
 }

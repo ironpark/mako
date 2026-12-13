@@ -14,7 +14,6 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -141,9 +140,16 @@ func tookLive(state *chatState, l *protocol.ChatLive, read func(then func())) {
 }
 
 // withLive is the turns logged, then those of the reply streaming: built
-// apart, so a frame of the stream builds only its own.
-func withLive(logged ggui.Readable[[]chatTurnItem], state *chatState) ggui.Readable[[]chatTurnItem] {
-	live := ggui.Derived(func() []chatTurnItem { return liveTurns(state.live.Get()) })
+// apart, so a frame of the stream builds only its own. thinking keeps the
+// line of what the agent is doing, which a session's dock says instead.
+func withLive(logged ggui.Readable[[]chatTurnItem], state *chatState, thinking bool) ggui.Readable[[]chatTurnItem] {
+	live := ggui.Derived(func() []chatTurnItem {
+		turns := liveTurns(state.live.Get())
+		if !thinking {
+			turns = slices.DeleteFunc(turns, func(t chatTurnItem) bool { return t.Thinking })
+		}
+		return turns
+	})
 	return ggui.Derived(func() []chatTurnItem {
 		tail := live.Get()
 		if len(tail) == 0 {
@@ -321,7 +327,7 @@ func looksLikeElapsed(s string) bool {
 }
 
 // liveActivityItems extracts active Swarm/Agent rows from live blocks, dropping
-// Agent rows already represented in runningAgents so they never appear twice.
+// Agent rows already shown as the dock's subagent chips so they never appear twice.
 func liveActivityItems(blocks []*protocol.LiveBlock, running []*protocol.SubAgent) []liveActivityItem {
 	var all []liveActivityItem
 	for _, b := range blocks {
@@ -355,53 +361,6 @@ func liveActivityItems(blocks []*protocol.LiveBlock, running []*protocol.SubAgen
 		out = append(out, item)
 	}
 	return out
-}
-
-// liveActivityCard surfaces live Swarm and background Agent status rows over
-// the composer (for agents like agy whose workers stay active while the main
-// prompt is idle). Nothing shows when none are active or the session stopped.
-func liveActivityCard(m *model, id string, state *chatState) ggui.Widget {
-	items := ggui.Derived(func() []liveActivityItem {
-		if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
-			return nil
-		}
-		return liveActivityItems(state.live.Get(), state.result.Get().Chat.GetAgents())
-	}).WithEqual(slices.Equal[[]liveActivityItem])
-	return ggui.View(items, func(list []liveActivityItem) ggui.Widget {
-		if len(list) == 0 {
-			return widget.Box()
-		}
-		rows := make([]ggui.Widget, len(list))
-		for i, item := range list {
-			var cols []ggui.Widget
-			cols = append(cols, ui.Spinner().Size(13).PauseWhenUnfocused(true))
-			switch item.Kind {
-			case "swarm":
-				cols = append(cols, widget.Text(T("Swarm")).Size(11.5).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap())
-			case "task":
-				cols = append(cols, widget.Text(T("Command")).Size(11.5).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap())
-			}
-			if item.Kind == "task" {
-				cols = append(cols, widget.Expanded(widget.Text(item.Title).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()))
-				if item.Detail != "" {
-					cols = append(cols, muted(widget.Text(item.Detail).Size(12).NoWrap()))
-				}
-			} else {
-				cols = append(cols, widget.Text(item.Title).Size(12.5).Weight(ggui.WeightMedium).NoWrap())
-				if item.Detail != "" {
-					cols = append(cols, widget.Expanded(muted(widget.Text(item.Detail).Size(12).NoWrap().Ellipsis())))
-				} else {
-					cols = append(cols, widget.Spacer())
-				}
-			}
-			if item.Duration != "" {
-				cols = append(cols, muted(widget.Text(item.Duration).Size(11.5).NoWrap()))
-			}
-			rows[i] = widget.Row(cols...).Gap(8).Align(widget.AlignCenter)
-		}
-		return &lane{child: widget.Box(widget.Column(rows...).Gap(6).Stretch()).
-			Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(8, 12)}
-	})
 }
 
 var (

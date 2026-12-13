@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -17,7 +18,8 @@ import (
 // for MAKO_PREVIEW_CHAT: edits of two files, a search, reads, a command
 // whose output holds a table, subagents and agents spawned.
 func chatPreview(m *model) ggui.Widget {
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentIdle}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako", State: protocol.StateRunning,
+		Status: protocol.AgentWorking, StatusAt: timestamppb.New(time.Now().Add(-10*time.Minute - 33*time.Second))}})
 	state := m.chatState("preview")
 	state.loading = true // no daemon to read it from
 	args := func(kv ...string) string {
@@ -48,6 +50,10 @@ func chatPreview(m *model) ggui.Widget {
 		Messages: []*protocol.ChatMessage{
 			{Role: "user", Id: "u1", Text: "The model picker pulls the whole catalog at once and the toolbar stalls. Add limit-based paging, and update the usage and protocol docs."},
 			{Role: "assistant", Id: "a1", Text: "Docs first. I split the native path across three subagents, and had mako start claude to review the `limit` contract and codex to write the e2e probe."},
+			{Role: "tool", Id: "p1", Tool: "TodoWrite", Kind: protocol.ToolTodo, Result: "ok", Text: `{"items":[` +
+				`{"text":"Settle the OMP RPC event schema","status":"completed"},{"text":"Draft the native route table","status":"completed"},` +
+				`{"text":"Bring OMP RPC's lifecycle in","status":"in_progress"},{"text":"Page the model picker","status":"pending"},` +
+				`{"text":"Check the toolbar comes back in an e2e probe","status":"pending"}]}`},
 			{Role: "tool", Id: "e1", Tool: "Edit", Kind: protocol.ToolEdit, Result: "ok", Text: args("path", "docs/usage.md",
 				"old", "agent also opens it manually.\nFor `omp` with ACP enabled, type `/skill` in a new-session or Chat composer\nto search the skills available in that folder. Choosing a skill inserts\n`/skill:<name>` in the draft so you can add instructions before sending it.\nIn an open OMP session, `/btw` opens the side chat.\n",
 				"new", "agent also opens it manually.\nFor `omp` sessions, type `/skill` in any composer to search the skills\navailable in that folder. Choosing one inserts `/skill:<name>` into the\ndraft, so you can add instructions before sending.\nIn an open OMP session, `/btw` opens the side chat.\n")},
@@ -92,6 +98,9 @@ func chatPreview(m *model) ggui.Widget {
 	m.cachedImage("\x00/workspace/mako/docs/shots/picker.png", func(done func(decodedImage, error)) {
 		done(decodedImage{Img: shot}, nil)
 	})
+	chat.Usage = &protocol.Usage{Input: 118_200_000, Output: 185_000, Context: 290_000, Window: 500_000,
+		Limits: []*protocol.RateLimit{{Minutes: protocol.Week, Used: 8, Resets: time.Now().Add(4*24*time.Hour + 17*time.Hour).Unix()}}}
+	state.live.Set([]*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: "Adding the limit integer check"}})
 	state.result.Set(chatResult{Loaded: true, Chat: chat})
 	return chatView(m, "preview", 1)
 }

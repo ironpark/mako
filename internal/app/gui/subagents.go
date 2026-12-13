@@ -105,7 +105,7 @@ func agentConversation(m *model, id string, sub *chatState, head ggui.Widget) gg
 	logged := ggui.Distinct(ggui.Map(sub.result, func(v chatResult) []chatTurnItem {
 		return chatTurns(v.Chat.GetMessages(), nil)
 	}), deepEqual)
-	_, feed := chatFeed(m, id, sub, withLive(logged, sub), head, nil)
+	_, feed := chatFeed(m, id, sub, withLive(logged, sub, true), head, nil)
 	return feed
 }
 

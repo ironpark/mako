@@ -515,8 +515,8 @@ func TestImagesAreNamedByTheirPaths(t *testing.T) {
 	}
 }
 
-// A subagent at work, over the composer, opens its own conversation in the
-// pane, which the bar over it leaves for the session's again.
+// A subagent at work, a chip in the dock, opens its own conversation in
+// the pane, which the bar over it leaves for the session's again.
 func TestASubagentOpensItsConversation(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
@@ -535,11 +535,11 @@ func TestASubagentOpensItsConversation(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 700))
 	defer p.Close()
 	p.Frame()
-	row, ok := p.Semantics().Find(ggui.RoleText, "Find the tests")
+	chip, ok := p.Semantics().Find(ggui.RoleButton, "Find the tests")
 	if !ok {
 		t.Fatalf("no running subagent:\n%s", p.Semantics().String())
 	}
-	p.Click(row.Rect.Origin.Add(ggui.Pt(4, row.Rect.Size.H/2)))
+	p.Click(chip.Rect.Center())
 	p.Frame()
 	if got := ggui.Peek(state.agent); got != "a1" {
 		t.Fatalf("the pane shows agent %q, want a1", got)

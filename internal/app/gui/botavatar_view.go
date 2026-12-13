@@ -227,25 +227,16 @@ func easeGaze(at, target float64) float64 {
 	return at + (target-at)*0.25
 }
 
-// sessionProfileAvatar draws a profile-style circular avatar for a session row
-// in the agent list. In detailed (two-line) mode it renders a 36×36 circular
-// badge with a 28px live animated bot avatar; in compact (single-line) mode it
-// renders a 24×24 circular badge with a 19px bot avatar. Shell sessions and
-// users with bot avatars disabled get the classic busyGlyph inside the same
-// aligned circular badge.
-func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.Widget {
-	id := s.GetId()
-	agent := s.GetAgent()
-	frame := pick(compact, 24.0, 36.0)
-	svgSize := pick(compact, 19.0, 28.0)
-	iconSize := pick(compact, 13.5, 17.0)
-	radius := frame / 2
-
+// sessionAvatarTile is session s's live bot avatar on a tile of size,
+// rounded by radius and washed in the avatar's colour; the agent's glyph
+// on a plain tile for a shell, or with bot avatars turned off.
+func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64) ggui.Widget {
+	id, agent := s.GetId(), s.GetAgent()
 	fallback := func() ggui.Widget {
 		return widget.Box(widget.Center(&busyGlyph{
-			icon: agentGlyph(agent, skin.Muted).Size(iconSize),
+			icon: agentGlyph(agent, skin.Muted).Size(size * .47),
 			busy: func() bool { return m.busy(id) },
-		})).Size(frame, frame).Radius(radius).Fill(skin.Surface1).Border(1, skin.Border)
+		})).Size(size, size).Radius(radius).Fill(skin.Surface1).Border(1, skin.Border)
 	}
 	if agent == "" || agent == "shell" {
 		return fallback()
@@ -258,12 +249,7 @@ func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.
 		m.sessions.unread()
 		def, col, mood := resolveBotAvatar(cfg, agent)
 		st := m.sessionAvatarState(s)
-		opts := botavatar.Options{
-			Color: col,
-			State: st,
-			Mood:  mood,
-			Seed:  botavatar.HashString(id),
-		}
+		opts := botavatar.Options{Color: col, State: st, Mood: mood, Seed: botavatar.HashString(id)}
 		var fill color.Color = skin.Surface1
 		var border color.Color = skin.Border
 		if rgb, ok := botavatar.ParseHex(col); ok {
@@ -271,9 +257,20 @@ func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.
 			fill = color.NRGBA{R: r, G: g, B: b, A: 0x22}
 			border = color.NRGBA{R: r, G: g, B: b, A: 0x40}
 		}
-		bot := newLiveBotAvatar(def, opts, svgSize, 15, false, fmt.Sprintf("sess-avatar:%s:%s:%s:%.0f", id, def.ID, st, frame))
-		return widget.Box(widget.Center(bot)).Size(frame, frame).Radius(radius).Fill(fill).Border(1, border)
+		bot := newLiveBotAvatar(def, opts, size*.78, 15, false, fmt.Sprintf("sess-avatar:%s:%s:%s:%.0f", id, def.ID, st, size))
+		return widget.Box(widget.Center(bot)).Size(size, size).Radius(radius).Fill(fill).Border(1, border)
 	})
+}
+
+// sessionProfileAvatar draws a profile-style circular avatar for a session row
+// in the agent list. In detailed (two-line) mode it renders a 36×36 circular
+// badge with a 28px live animated bot avatar; in compact (single-line) mode it
+// renders a 24×24 circular badge with a 19px bot avatar. Shell sessions and
+// users with bot avatars disabled get the classic busyGlyph inside the same
+// aligned circular badge.
+func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.Widget {
+	frame := pick(compact, 24.0, 36.0)
+	return sessionAvatarTile(m, s, frame, frame/2)
 }
 
 // launchAvatar draws a large interactive pointer-following bot avatar on the

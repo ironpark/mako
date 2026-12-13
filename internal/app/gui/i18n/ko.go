@@ -2921,5 +2921,8 @@ var catalogKo = gguii18n.Catalog{
 		"%dms":                     "%dms",
 		"%.1fs":                    "%.1f초",
 		"%dm %02ds":                "%d분 %02d초",
+		"%d%% · %s / %s":           "%d%% · %s / %s",
+		"%s %d%%":                  "%s %d%%",
+		"Plan":                     "계획",
 	},
 }

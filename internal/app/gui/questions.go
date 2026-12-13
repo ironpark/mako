@@ -47,8 +47,9 @@ func pendingQuestionCall(messages []*protocol.ChatMessage) *protocol.ChatMessage
 
 // chatInput lets the agent's own prompt receive answers inside Chat.
 // Using the live terminal preserves each agent's navigation, multiple
-// selection, free text and multi-question submission semantics.
-func chatInput(m *model, id string, state *chatState) ggui.Widget {
+// selection, free text and multi-question submission semantics. Docked,
+// its composer is drawn for the dock it sits in.
+func chatInput(m *model, id string, state *chatState, docked bool) ggui.Widget {
 	prompt := ggui.Derived(func() string {
 		if !slices.Contains(m.sessions.attached(), id) {
 			return ""
@@ -83,6 +84,9 @@ func chatInput(m *model, id string, state *chatState) ggui.Widget {
 		state.inTerminal = func() { open.Set(true) }
 		return ggui.View(open, func(show bool) ggui.Widget {
 			if !show || m.sessions.connOf(id) == nil {
+				if docked {
+					return composerBody(m, id, state, true)
+				}
 				return composer(m, id, state)
 			}
 			header := &lane{child: widget.Row(widget.Spacer(),
