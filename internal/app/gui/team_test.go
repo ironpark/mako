@@ -45,3 +45,28 @@ func TestATeamStandsInItsSessionsDock(t *testing.T) {
 		t.Fatalf("the window shows %q, want the capsule's session k2", got)
 	}
 }
+
+// The header counts the agents of a session's team that wait on the user,
+// and its mark opens the first of them.
+func TestTheHeaderCountsTheTeamThatWaitsOnTheUser(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "s", Agent: "claude", State: protocol.StateRunning},
+		{Id: "k1", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWorking, ParentSessionId: "s"},
+		{Id: "k2", Agent: "codex", State: protocol.StateRunning, Approval: &protocol.Approval{Tool: "Bash"}, ParentSessionId: "s"},
+		{Id: "k3", Agent: "codex", State: protocol.StateRunning, Status: protocol.AgentWaiting, ParentSessionId: "s"},
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return teamAsks(m, "s") }, ggui.Sz(400, 60))
+	defer p.Close()
+	p.Frame()
+	mark, ok := p.Semantics().Find(ggui.RoleButton, Tf("Needs you %d", 2))
+	if !ok {
+		t.Fatalf("no mark of the two that wait:\n%s", p.Semantics().String())
+	}
+	p.Click(mark.Rect.Center())
+	p.Frame()
+	if got := m.layout.activeTab(); got != "k2" {
+		t.Fatalf("the mark opened %q, want k2", got)
+	}
+}

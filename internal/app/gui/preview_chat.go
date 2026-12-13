@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -18,7 +19,8 @@ import (
 // for MAKO_PREVIEW_CHAT: edits of two files, a search, reads, a command
 // whose output holds a table, subagents and agents spawned.
 func chatPreview(m *model) ggui.Widget {
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako", State: protocol.StateRunning,
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Name: "GUI: page the model picker", Project: "/workspace/mako", State: protocol.StateRunning,
+		Branch: "main", Repo: "/workspace/mako", GitStamp: "1",
 		Status: protocol.AgentWorking, StatusAt: timestamppb.New(time.Now().Add(-10*time.Minute - 33*time.Second))},
 		{Id: "peer-claude", Agent: "claude", Name: "review", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWorking, ParentSessionId: "preview"},
 		{Id: "peer-codex", Agent: "codex", Name: "e2e probe", Project: "/workspace/mako", State: protocol.StateRunning, Status: protocol.AgentWaiting, ParentSessionId: "preview"},
@@ -110,5 +112,8 @@ func chatPreview(m *model) ggui.Widget {
 		Limits: []*protocol.RateLimit{{Minutes: protocol.Week, Used: 8, Resets: time.Now().Add(4*24*time.Hour + 17*time.Hour).Unix()}}}
 	state.live.Set([]*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: "Adding the limit integer check"}})
 	state.result.Set(chatResult{Loaded: true, Chat: chat})
-	return chatView(m, "preview", 1)
+	m.layout.Selected.Set("preview")
+	s, _ := m.session("preview")
+	m.treeLines = &treeLines{counts: ggui.State(map[string]treeCount{"preview": {stamp: s.GetNodeId() + "\x00" + s.GetProject() + "\x00" + s.GetGitStamp(), added: 17, removed: 10}})}
+	return widget.Column(workspaceHeader(m), widget.Expanded(chatView(m, "preview", 1))).Stretch()
 }

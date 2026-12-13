@@ -152,6 +152,9 @@ type model struct {
 	Pick    *folderPick  // the New session dialog's folder picker
 	Proj    *projectAsk  // the project dialogs; see projectmenu.go
 	Shell   *shellView   // a background command shown in full; see tasks.go
+	// treeLines are the lines sessions' work trees have changed, for the
+	// header; see sessionheader.go. UI goroutine only.
+	treeLines *treeLines
 
 	// recorder keeps the terminal streams the developer option records.
 	recorder *streamRecorder

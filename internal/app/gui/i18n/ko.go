@@ -2925,6 +2925,7 @@ var catalogKo = gguii18n.Catalog{
 		"%s %d%%":                  "%s %d%%",
 		"Plan":                     "계획",
 		"Open its session":         "세션 열기",
+		"Needs you %d":             "내 차례 %d",
 		"%d%% · %s":                "%d%% · %s",
 	},
 }

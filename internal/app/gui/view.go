@@ -448,9 +448,16 @@ func workspaceHeader(m *model) ggui.Widget {
 		}
 		host, path := nodeName(m.sessions.nodes(), s.GetNodeId()), prettyPath(s.GetProject())
 		id := s.GetId()
+		title := sessionTitle(s, m.sessions.titles()[id])
 		row := []ggui.Widget{
-			widget.Shrinkable(ui.OverflowTooltip(widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
+			sessionLiveTile(m, id),
+			widget.Shrinkable(ui.OverflowTooltip(widget.Text(title).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis())),
+			widget.Shrinkable(sessionRunsWith(m, s)),
 			widget.Shrinkable(whereCrumb(host, path)),
+			widget.Spacer(),
+			teamAsks(m, id),
+			widget.Shrinkable(sessionBranch(s)),
+			workTreeChanges(m, s),
 		}
 		if chip := worktreeSetupChip(s); chip != nil {
 			row = append(row, chip)
