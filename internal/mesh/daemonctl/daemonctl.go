@@ -70,6 +70,7 @@ type StopOptions struct {
 	Addr         string // daemon socket path (default: config.SocketPath(Dir))
 	Force        bool   // escalate to forceful kill if graceful shutdown does not finish
 	KillSessions bool   // close all running local sessions instead of detaching them
+	IfIdle       bool   // stop only when no active sessions or connected clients exist
 }
 
 // ResolveDir resolves dir, falling back to config.Dir().
@@ -349,10 +350,14 @@ func Start(ctx context.Context, opts StartOptions) (StartResult, error) {
 
 // StopResult reports daemon shutdown and any sessions closed by the daemon or
 // by direct core cleanup. ClosedSessions can be positive even if the daemon
-// was already down.
+// was already down. When IfIdle refused shutdown because sessions or client
+// streams are active, Busy is true and Stopped is false.
 type StopResult struct {
-	Stopped        bool
-	ClosedSessions int
+	Stopped        bool `json:"stopped"`
+	Busy           bool `json:"busy,omitempty"`
+	ActiveSessions int  `json:"active_sessions,omitempty"`
+	ActiveClients  int  `json:"active_clients,omitempty"`
+	ClosedSessions int  `json:"closed_sessions"`
 }
 
 // Stop stops the local daemon. Its boolean reports whether a daemon was stopped.
@@ -389,16 +394,37 @@ func StopWithResult(ctx context.Context, opts StopOptions) (StopResult, error) {
 	if dialErr == nil {
 		if c.Node().GetRevision() >= protocol.RevisionSessionCore {
 			rpcCtx, cancel := context.WithTimeout(ctx, shutdownGrace)
-			closed, err := c.ShutdownDaemon(rpcCtx, opts.KillSessions)
+			reply, err := c.ShutdownDaemonWithOptions(rpcCtx, &protocol.ShutdownDaemon{
+				KillSessions: opts.KillSessions,
+				IfIdle:       opts.IfIdle,
+			})
 			cancel()
 			rpcErr = err
 			acknowledged = err == nil
-			res.ClosedSessions = int(closed)
+			res.ClosedSessions = int(reply.GetClosedSessions())
+			if acknowledged && reply.GetBusy() {
+				res.Busy = true
+				res.ActiveSessions = int(reply.GetActiveSessions())
+				res.ActiveClients = int(reply.GetActiveClients())
+				_ = c.Close()
+				return res, nil
+			}
+		} else if opts.IfIdle {
+			rpcErr = errors.New("running daemon is too old to support --if-idle")
 		}
 		_ = c.Close()
 	}
 	if err := ctx.Err(); err != nil {
 		return res, err
+	}
+	if opts.IfIdle && !acknowledged {
+		if dialErr == nil || pid != 0 || daemonlock.DirLockHeld(dir) {
+			if rpcErr != nil {
+				return res, rpcErr
+			}
+			return res, errors.New("cannot verify daemon idle state while daemon socket is unreachable")
+		}
+		return res, nil
 	}
 
 	// Only signal the PID observed before dialing. A replacement daemon may

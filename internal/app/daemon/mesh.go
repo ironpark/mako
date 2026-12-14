@@ -987,9 +987,14 @@ func (n *notifier) send(c *protocol.Changed) {
 
 // watched reports whether any front-end is watching.
 func (n *notifier) watched() bool {
+	return n.watcherCount() > 0
+}
+
+// watcherCount returns the number of active Watch feeds.
+func (n *notifier) watcherCount() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return len(n.watchers) > 0
+	return len(n.watchers)
 }
 
 // watch is a feed of changes until stop.

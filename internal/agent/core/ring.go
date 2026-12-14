@@ -9,6 +9,21 @@ import (
 // DefaultRingSize is the 4 MiB byte ring capacity used by PTY cores.
 const DefaultRingSize = 4 << 20
 
+// MaxRingSize bounds configurable ring allocations to 1 GiB.
+const MaxRingSize = 1 << 30
+
+// ClampRingSize converts an optional byte limit into a bounded int ring capacity,
+// returning defaultCap when limit <= 0.
+func ClampRingSize(limit int64, defaultCap int) int {
+	if limit <= 0 {
+		return defaultCap
+	}
+	if limit > MaxRingSize {
+		return MaxRingSize
+	}
+	return int(limit)
+}
+
 const (
 	initialRingAlloc = 64 << 10
 	safeSeqInterval  = 64

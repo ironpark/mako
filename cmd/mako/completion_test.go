@@ -274,6 +274,11 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		{file: "meta.go", fn: "metaMigrateCmd", cmdPath: []string{"meta", "migrate"}},
 		{file: "plugins.go", fn: "migratePluginsCmd", cmdPath: []string{"plugins", "migrate"}},
 		{file: "publish.go", fn: "indexPackage", cmdPath: []string{"plugins", "index"}},
+		{file: "daemon.go", fn: "daemonStopCmd", cmdPath: []string{"daemon", "stop"}},
+		{file: "daemon.go", fn: "daemonRestartCmd", cmdPath: []string{"daemon", "restart"}},
+		{file: "daemon.go", fn: "daemonLogsCmd", cmdPath: []string{"daemon", "logs"}},
+		{file: "daemon.go", fn: "daemonInstallCmd", cmdPath: []string{"daemon", "install"}},
+		{file: "daemon.go", fn: "daemonUninstallCmd", cmdPath: []string{"daemon", "uninstall"}},
 	}
 	for _, chk := range flagSetChecks {
 		parsed, err := parser.ParseFile(fset, chk.file, nil, 0)
@@ -781,11 +786,18 @@ func TestCompleteEngine(t *testing.T) {
 			wantExact:     []string{"-timeout"},
 		},
 		{
+			name:          "daemon subcommands include install and uninstall",
+			prev:          []string{"daemon"},
+			cur:           "",
+			wantDirective: directiveNone,
+			wantExact:     []string{"install", "logs", "restart", "start", "status", "stop", "uninstall"},
+		},
+		{
 			name:          "daemon stop flag-only command suggests flags on empty cur",
 			prev:          []string{"daemon", "stop"},
 			cur:           "",
 			wantDirective: directiveNone,
-			wantExact:     []string{"--kill-sessions", "-force"},
+			wantExact:     []string{"--if-idle", "--json", "--kill-sessions", "-force"},
 		},
 		{
 			name:          "daemon stop -- stops flag suggestions",
@@ -793,6 +805,34 @@ func TestCompleteEngine(t *testing.T) {
 			cur:           "",
 			wantDirective: directiveNone,
 			wantExact:     []string{},
+		},
+		{
+			name:          "daemon install flag-only command suggests flags on empty cur",
+			prev:          []string{"daemon", "install"},
+			cur:           "",
+			wantDirective: directiveNone,
+			wantExact:     []string{"--binary", "--dry-run", "--json", "--max-detached-log-bytes", "--max-sessions", "--ssh", "--windows-mode"},
+		},
+		{
+			name:          "daemon install windows-mode choices",
+			prev:          []string{"daemon", "install", "--windows-mode"},
+			cur:           "",
+			wantDirective: directiveNone,
+			wantExact:     []string{"auto", "service", "task"},
+		},
+		{
+			name:          "daemon install binary completes files",
+			prev:          []string{"daemon", "install", "--binary"},
+			cur:           "",
+			wantDirective: directiveFiles,
+			wantExact:     []string{},
+		},
+		{
+			name:          "daemon uninstall flag-only command suggests flags on empty cur",
+			prev:          []string{"daemon", "uninstall"},
+			cur:           "",
+			wantDirective: directiveNone,
+			wantExact:     []string{"--dry-run", "--json", "--ssh", "--windows-mode"},
 		},
 		{
 			name:          "whoami -j matches -json",

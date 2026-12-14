@@ -35,7 +35,7 @@ func (e *testDaemon) start(cfg config.Config, ready func(addr string), exited fu
 	d := daemon.New(&cfg, log)
 	d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
 		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
-			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,
+			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen, OnClientDelta: c.OnClientDelta,
 		})
 	})
 	if path, err := config.Path(); err == nil {

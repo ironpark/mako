@@ -31,14 +31,33 @@ func main() {
 		return
 	}
 	var (
-		listen     = flag.String("listen", "", "IVNP listen address, host:port (default from config)")
-		name       = flag.String("name", "", "node name (default from config)")
-		verbose    = flag.Bool("v", false, "verbose logging")
-		version    = flag.Bool("version", false, "print version and exit")
-		printPaths = flag.Bool("print-paths", false, "print resolved HOME, SOCK, and LEGACY_SOCK paths and exit")
-		pprofAddr  = flag.String("pprof", os.Getenv("MAKOD_PPROF"), "serve Go's pprof profiles on this loopback address, as 127.0.0.1:6061 (development)")
+		listen              = flag.String("listen", "", "IVNP listen address, host:port (default from config)")
+		name                = flag.String("name", "", "node name (default from config)")
+		makoHome            = flag.String("mako-home", "", "configuration directory (overrides MAKO_HOME)")
+		maxSessions         = flag.Int("max-sessions", 0, "maximum concurrent active local sessions (0 uses config default)")
+		maxDetachedLogBytes = flag.Int64("max-detached-log-bytes", 0, "maximum detached session output ring bytes (0 uses config default)")
+		windowsSvc          = flag.Bool("windows-service", false, "run under the Windows Service Control Manager (Windows only)")
+		verbose             = flag.Bool("v", false, "verbose logging")
+		version             = flag.Bool("version", false, "print version and exit")
+		printPaths          = flag.Bool("print-paths", false, "print resolved HOME, SOCK, and LEGACY_SOCK paths and exit")
+		pprofAddr           = flag.String("pprof", os.Getenv("MAKOD_PPROF"), "serve Go's pprof profiles on this loopback address, as 127.0.0.1:6061 (development)")
 	)
 	flag.Parse()
+
+	if *makoHome != "" {
+		if err := os.Setenv("MAKO_HOME", *makoHome); err != nil {
+			fmt.Fprintf(os.Stderr, "set MAKO_HOME: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	if *maxSessions < 0 {
+		fmt.Fprintf(os.Stderr, "makod: -max-sessions must be >= 0 (got %d)\n", *maxSessions)
+		os.Exit(2)
+	}
+	if *maxDetachedLogBytes < 0 {
+		fmt.Fprintf(os.Stderr, "makod: -max-detached-log-bytes must be >= 0 (got %d)\n", *maxDetachedLogBytes)
+		os.Exit(2)
+	}
 
 	if *version {
 		fmt.Println("makod", config.Version)
@@ -66,7 +85,17 @@ func main() {
 	if *verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	logOut := os.Stderr
+	if *windowsSvc {
+		if dir, derr := makoenv.Dir(); derr == nil {
+			_ = os.MkdirAll(dir, 0o700)
+			if lf, lerr := os.OpenFile(filepath.Join(dir, "makod.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); lerr == nil {
+				logOut = lf
+				defer lf.Close()
+			}
+		}
+	}
+	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: level}))
 
 	// Acquire the per-MAKO_HOME lock before running shellenv.Load() so duplicate
 	// invocations exit immediately rather than stalling in an interactive shell.
@@ -95,16 +124,20 @@ func main() {
 	if *name != "" {
 		cfg.Name = *name
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// The collector lets the heap grow to twice what is live between
-	// collections, and the overlay's routers keep a live heap of 150 MB
-	// and more: a soft limit fitted to it collects sooner, and the runtime
-	// gives back what the heap freed as the limit nears.
-	go memlimit.Fit(ctx, memoryLimit)
+	var limitsOverride config.Limits
+	if *maxSessions > 0 {
+		cfg.Limits.MaxSessions = *maxSessions
+		limitsOverride.MaxSessions = *maxSessions
+	}
+	if *maxDetachedLogBytes > 0 {
+		cfg.Limits.MaxDetachedLogBytes = *maxDetachedLogBytes
+		limitsOverride.MaxDetachedLogBytes = *maxDetachedLogBytes
+	}
 
 	d := daemon.New(cfg, log)
+	if limitsOverride.MaxSessions > 0 || limitsOverride.MaxDetachedLogBytes > 0 {
+		d.SetLimitsOverride(limitsOverride)
+	}
 	if *pprofAddr != "" {
 		d.SetPprofOverride(*pprofAddr)
 	}
@@ -113,13 +146,35 @@ func main() {
 	d.SetCoreSearch(core.SearchInstalled)
 	d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
 		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
-			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,
+			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen, OnClientDelta: c.OnClientDelta,
 		})
 	})
 	if path, err := config.Path(); err == nil {
 		d.FollowAgents(path)
 	}
-	if err := d.Run(ctx); err != nil && ctx.Err() == nil {
+
+	runDaemon := func(baseCtx context.Context) error {
+		ctx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		// The collector lets the heap grow to twice what is live between
+		// collections, and the overlay's routers keep a live heap of 150 MB
+		// and more: a soft limit fitted to it collects sooner, and the runtime
+		// gives back what the heap freed as the limit nears.
+		go memlimit.Fit(ctx, memoryLimit)
+		if err := d.Run(ctx); err != nil && ctx.Err() == nil {
+			return err
+		}
+		return nil
+	}
+
+	if *windowsSvc {
+		if err := runWindowsService("makod", runDaemon); err != nil {
+			log.Error("daemon service stopped", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err := runDaemon(context.Background()); err != nil {
 		log.Error("daemon stopped", "err", err)
 		os.Exit(1)
 	}

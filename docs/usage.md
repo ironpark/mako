@@ -31,6 +31,8 @@ mako allow <node>             # let in a machine that asked
 mako whoami [--json]          # current node, connection mode, session, and project
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
+mako daemon install [--ssh <host>] # install makod as a boot/logon OS service
+mako daemon stop --if-idle    # stop makod only when no sessions or clients are active
 ```
 
 ### Stopping and restarting the local daemon
@@ -41,6 +43,12 @@ stays up even if `makod` crashes or you replace it during an upgrade.
 When `makod` starts again, it automatically reattaches to those sessions.
 After a stop, run `mako daemon start` to bring the daemon back.
 
+To stop the daemon **only when idle** (no running sessions and no
+connected CLI, GUI, mobile, or AHP client streams), run
+`mako daemon stop --if-idle` (add `--json` for structured output). If any
+session or client stream is active, `makod` stays up and `mako` exits with
+status `1`, reporting the active session and client counts.
+
 To stop the daemon and close **all running local sessions**, run
 `mako daemon stop --kill-sessions`. This also cleans up the session
 cores. If `makod` has already exited, the command contacts the cores
@@ -49,22 +57,60 @@ directly. If `makod` is unresponsive, use
 the cores. On its own, `--force` allows the CLI to terminate a stuck
 daemon while keeping sessions alive.
 
-#### Linux systemd services
+#### Installing `makod` as an OS service
 
-For a user or system `makod.service` unit, set `KillMode=process` to
-preserve sessions across service restarts. The default `KillMode=control-group`
-stops every process in the unit, including the cores and their agents.
-For a user unit, run `systemctl --user edit makod.service` and add this
-drop-in. For a system unit, use `sudo systemctl edit makod.service`.
+Use `mako daemon install` and `mako daemon uninstall` to configure
+boot/logon startup locally or on a remote SSH machine (`--ssh <host>`):
 
-```ini
-[Service]
-KillMode=process
+```sh
+mako daemon install                                   # install & start on this machine
+mako daemon install --ssh buildbox                    # install & start on a remote SSH host
+mako daemon install --max-sessions 16 --max-detached-log-bytes 4194304
+mako daemon install --dry-run                         # preview unit/plist and commands
+mako daemon uninstall [--ssh <host>]                  # disable and remove the service
 ```
 
-With this setting, `systemctl --user restart makod` stops only the main
-daemon process. The cores and agents keep running, and the new daemon
-reattaches to them.
+- **Linux (`systemd` user unit)**: writes
+  `~/.config/systemd/user/makod.service` with `Restart=on-failure` and
+  `KillMode=process`, then runs `systemctl --user daemon-reload` and
+  `systemctl --user enable --now makod.service`. Setting
+  `KillMode=process` preserves `mako-core` session cores across daemon
+  restarts instead of terminating the entire cgroup (if you author a
+  custom system or user unit manually, include `KillMode=process` under
+  `[Service]`).
+- **macOS (`launchd` LaunchAgent)**: writes
+  `~/Library/LaunchAgents/org.gosuda.makod.plist` with `RunAtLoad`,
+  `KeepAlive` (`SuccessfulExit = false`), `AbandonProcessGroup`, and
+  `StandardOutPath` / `StandardErrorPath` pointing at `makod.log`, then
+  bootstraps `gui/<uid>`.
+- **Windows (Windows Service or Scheduled Task)**: with `--windows-mode
+  auto` (the default), installs a native Windows Service via `sc.exe`
+  (`makod -windows-service`) when elevated, or falls back to a per-user
+  `ONLOGON` Scheduled Task via `schtasks.exe` when running without
+  administrator privileges. Pass `--windows-mode service` or
+  `--windows-mode task` to select explicitly.
+
+#### Resource limits
+
+`makod` supports optional guardrails for headless servers and shared build
+machines, configured either in `config.json` or via CLI flags (flags with
+values `> 0` override `config.json`):
+
+```json
+{
+  "limits": {
+    "max_sessions": 16,
+    "max_detached_log_bytes": 4194304
+  }
+}
+```
+
+- `-max-sessions <n>` / `limits.max_sessions`: caps concurrent active
+  sessions on the daemon (`0` = unlimited). New launches over the limit
+  are refused until an active session exits.
+- `-max-detached-log-bytes <bytes>` / `limits.max_detached_log_bytes`:
+  caps per-session detached output retention across the `mako-core` replay
+  ring buffer and terminal scrollback (`0` = default 2 MiB ring).
 
 ## The desktop app
 

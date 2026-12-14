@@ -2,37 +2,55 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 const daemonCmdUsage = `Usage:
   mako daemon [status]               show local daemon status, PID, socket, and log path
   mako daemon start                  start the local daemon in the background
-  mako daemon stop [--kill-sessions] [-force]
+  mako daemon stop [--if-idle] [--kill-sessions] [-force] [--json]
                                      stop the daemon and keep local sessions alive by default
+                                     use --if-idle to stop only when no sessions or clients are active
                                      use --kill-sessions to close running local sessions
   mako daemon restart [-force]       restart the local daemon
   mako daemon logs [-n 100] [-f]     show or follow the local daemon log (makod.log)
+  mako daemon install [--ssh <host>] [--binary <path>] [--max-sessions <n>] [--max-detached-log-bytes <bytes>] [--windows-mode auto|service|task] [--dry-run] [--json]
+                                     install and enable makod as a user/OS service locally or over SSH
+  mako daemon uninstall [--ssh <host>] [--windows-mode auto|service|task] [--dry-run] [--json]
+                                     disable and remove the makod OS service locally or over SSH
 `
 
 // daemonStartOptionsHook is set by tests to inject a test daemon binary.
 var daemonStartOptionsHook func(addr string) daemonctl.StartOptions
+
+// daemonServiceOptionsHook is set by tests to inject hermetic service runners and temp paths.
+var daemonServiceOptionsHook func(opts daemonctl.ServiceOptions) daemonctl.ServiceOptions
 
 func localDaemonStartOptions(addr string) daemonctl.StartOptions {
 	if daemonStartOptionsHook != nil {
 		return daemonStartOptionsHook(addr)
 	}
 	return daemonctl.StartOptions{Addr: addr}
+}
+
+func applyDaemonServiceOptionsHook(opts daemonctl.ServiceOptions) daemonctl.ServiceOptions {
+	if daemonServiceOptionsHook != nil {
+		return daemonServiceOptionsHook(opts)
+	}
+	return opts
 }
 
 func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error {
@@ -101,97 +119,289 @@ func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error
 		return nil
 
 	case "stop":
-		fs := flag.NewFlagSet("daemon stop", flag.ContinueOnError)
-		fs.SetOutput(stderr)
-		force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
-		killSessions := fs.Bool("kill-sessions", false, "close all running local sessions instead of keeping them alive")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		if fs.NArg() > 0 {
-			return fmt.Errorf("daemon stop takes no positional arguments")
-		}
-		if err := requireLocalSocket(daemonAddr, "stop"); err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		res, err := daemonctl.StopWithResult(ctx, daemonctl.StopOptions{Addr: daemonAddr, Force: *force, KillSessions: *killSessions})
-		if err != nil {
-			return err
-		}
-		state := "daemon stopped"
-		if !res.Stopped {
-			state = "daemon is not running"
-		}
-		if *killSessions {
-			fmt.Fprintf(stdout, "%s (local sessions closed: %d)\n", state, res.ClosedSessions)
-		} else {
-			fmt.Fprintf(stdout, "%s (local sessions kept alive)\n", state)
-		}
-		return nil
+		return daemonStopCmd(rest, daemonAddr, stdout, stderr)
 
 	case "restart":
-		fs := flag.NewFlagSet("daemon restart", flag.ContinueOnError)
-		fs.SetOutput(stderr)
-		force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		if fs.NArg() > 0 {
-			return fmt.Errorf("daemon restart takes no positional arguments")
-		}
-		if err := requireLocalSocket(daemonAddr, "restart"); err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		res, err := daemonctl.Restart(ctx, daemonctl.StopOptions{Addr: daemonAddr, Force: *force}, localDaemonStartOptions(daemonAddr))
-		if err != nil {
-			return err
-		}
-		if res.AlreadyRunning {
-			fmt.Fprintf(stdout, "daemon running (%s)\n", res.Addr)
-			return nil
-		}
-		fmt.Fprintf(stdout, "daemon restarted (pid %d, socket %s)\n", res.PID, res.Addr)
-		return nil
+		return daemonRestartCmd(rest, daemonAddr, stdout, stderr)
 
 	case "logs":
-		fs := flag.NewFlagSet("daemon logs", flag.ContinueOnError)
-		fs.SetOutput(stderr)
-		lines := fs.Int("n", 100, "number of trailing lines to show")
-		follow := fs.Bool("f", false, "follow new log lines until interrupted")
-		if err := fs.Parse(rest); err != nil {
+		return daemonLogsCmd(rest, stdout, stderr)
+
+	case "install":
+		return daemonInstallCmd(rest, daemonAddr, stdout, stderr)
+
+	case "uninstall":
+		return daemonUninstallCmd(rest, daemonAddr, stdout, stderr)
+
+	default:
+		return fmt.Errorf("unknown daemon subcommand %q (expected status, start, stop, restart, logs, install, or uninstall)", sub)
+	}
+}
+
+func daemonStopCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("daemon stop", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
+	killSessions := fs.Bool("kill-sessions", false, "close all running local sessions instead of keeping them alive")
+	ifIdle := fs.Bool("if-idle", false, "stop only when no sessions or clients are active")
+	jsonOut := fs.Bool("json", false, "print JSON output")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("daemon stop takes no positional arguments")
+	}
+	if *ifIdle && *killSessions {
+		return errors.New("cannot combine --if-idle with --kill-sessions")
+	}
+	if *ifIdle && *force {
+		return errors.New("cannot combine --if-idle with -force")
+	}
+	if err := requireLocalSocket(daemonAddr, "stop"); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	res, err := daemonctl.StopWithResult(ctx, daemonctl.StopOptions{
+		Addr:         daemonAddr,
+		Force:        *force,
+		KillSessions: *killSessions,
+		IfIdle:       *ifIdle,
+	})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
 			return err
 		}
-		if fs.NArg() > 0 {
-			return fmt.Errorf("daemon logs takes no positional arguments")
+		if res.Busy {
+			return &exitCodeError{
+				code:     1,
+				quietErr: fmt.Sprintf("daemon is busy (active sessions: %d, active clients: %d); not stopping", res.ActiveSessions, res.ActiveClients),
+			}
 		}
-		if *lines < 0 {
-			return errors.New("-n must be >= 0")
-		}
-		logPath, err := daemonctl.LogPath("")
+		return nil
+	}
+	if res.Busy {
+		msg := fmt.Sprintf("daemon is busy (active sessions: %d, active clients: %d); not stopping", res.ActiveSessions, res.ActiveClients)
+		fmt.Fprintln(stdout, msg)
+		return &exitCodeError{code: 1, quietErr: msg}
+	}
+	state := "daemon stopped"
+	if !res.Stopped {
+		state = "daemon is not running"
+	}
+	if *killSessions {
+		fmt.Fprintf(stdout, "%s (local sessions closed: %d)\n", state, res.ClosedSessions)
+	} else {
+		fmt.Fprintf(stdout, "%s (local sessions kept alive)\n", state)
+	}
+	return nil
+}
+
+func daemonRestartCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("daemon restart", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("daemon restart takes no positional arguments")
+	}
+	if err := requireLocalSocket(daemonAddr, "restart"); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	res, err := daemonctl.Restart(ctx, daemonctl.StopOptions{Addr: daemonAddr, Force: *force}, localDaemonStartOptions(daemonAddr))
+	if err != nil {
+		return err
+	}
+	if res.AlreadyRunning {
+		fmt.Fprintf(stdout, "daemon running (%s)\n", res.Addr)
+		return nil
+	}
+	fmt.Fprintf(stdout, "daemon restarted (pid %d, socket %s)\n", res.PID, res.Addr)
+	return nil
+}
+
+func daemonLogsCmd(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("daemon logs", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	lines := fs.Int("n", 100, "number of trailing lines to show")
+	follow := fs.Bool("f", false, "follow new log lines until interrupted")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("daemon logs takes no positional arguments")
+	}
+	if *lines < 0 {
+		return errors.New("-n must be >= 0")
+	}
+	logPath, err := daemonctl.LogPath("")
+	if err != nil {
+		return err
+	}
+	if !*follow {
+		out, err := daemonctl.TailLog(logPath, *lines)
 		if err != nil {
 			return err
 		}
-		if !*follow {
-			out, err := daemonctl.TailLog(logPath, *lines)
-			if err != nil {
-				return err
-			}
-			for _, line := range out {
-				fmt.Fprintln(stdout, line)
-			}
-			return nil
+		for _, line := range out {
+			fmt.Fprintln(stdout, line)
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return daemonctl.FollowLog(ctx, logPath, *lines, stdout)
-
-	default:
-		return fmt.Errorf("unknown daemon subcommand %q (expected status, start, stop, restart, or logs)", sub)
+		return nil
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return daemonctl.FollowLog(ctx, logPath, *lines, stdout)
+}
+
+func daemonInstallCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("daemon install", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	sshTarget := fs.String("ssh", "", "install on a configured SSH host ID/name or [user@]host")
+	binary := fs.String("binary", "", "path to makod executable")
+	maxSessions := fs.Int("max-sessions", 0, "maximum concurrent active sessions (0 omits flag)")
+	maxDetachedLogBytes := fs.Int64("max-detached-log-bytes", 0, "maximum detached session output ring bytes (0 omits flag)")
+	windowsMode := fs.String("windows-mode", "", "Windows startup mechanism: auto, service, or task")
+	dryRun := fs.Bool("dry-run", false, "render service definition and commands without applying")
+	jsonOut := fs.Bool("json", false, "print JSON output")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("daemon install takes no positional arguments")
+	}
+
+	var hostPtr *config.SSHHost
+	if target := strings.TrimSpace(*sshTarget); target != "" {
+		h, err := resolveServiceSSHHost(target)
+		if err != nil {
+			return err
+		}
+		hostPtr = &h
+	} else if err := requireLocalSocket(daemonAddr, "install"); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	plan, err := daemonctl.InstallService(ctx, applyDaemonServiceOptionsHook(daemonctl.ServiceOptions{
+		SSH:                 hostPtr,
+		Binary:              strings.TrimSpace(*binary),
+		MaxSessions:         *maxSessions,
+		MaxDetachedLogBytes: *maxDetachedLogBytes,
+		WindowsMode:         strings.TrimSpace(*windowsMode),
+		DryRun:              *dryRun,
+		UID:                 -1,
+	}))
+	if err != nil {
+		return err
+	}
+	return writeServicePlanOutput(stdout, plan, *jsonOut)
+}
+
+func daemonUninstallCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("daemon uninstall", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	sshTarget := fs.String("ssh", "", "uninstall from a configured SSH host ID/name or [user@]host")
+	windowsMode := fs.String("windows-mode", "", "Windows startup mechanism: auto, service, or task")
+	dryRun := fs.Bool("dry-run", false, "preview uninstall commands without executing")
+	jsonOut := fs.Bool("json", false, "print JSON output")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("daemon uninstall takes no positional arguments")
+	}
+
+	var hostPtr *config.SSHHost
+	if target := strings.TrimSpace(*sshTarget); target != "" {
+		h, err := resolveServiceSSHHost(target)
+		if err != nil {
+			return err
+		}
+		hostPtr = &h
+	} else if err := requireLocalSocket(daemonAddr, "uninstall"); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	plan, err := daemonctl.UninstallService(ctx, applyDaemonServiceOptionsHook(daemonctl.ServiceOptions{
+		SSH:         hostPtr,
+		WindowsMode: strings.TrimSpace(*windowsMode),
+		DryRun:      *dryRun,
+		UID:         -1,
+	}))
+	if err != nil {
+		return err
+	}
+	return writeServicePlanOutput(stdout, plan, *jsonOut)
+}
+
+func resolveServiceSSHHost(target string) (config.SSHHost, error) {
+	target = strings.TrimSpace(target)
+	if cfg, err := config.Load(); err == nil {
+		if idx, merr := matchSSHHost(cfg.SSHHosts, target); merr == nil {
+			return cfg.SSHHosts[idx], nil
+		}
+	}
+	h := config.SSHHost{Host: target}
+	if err := h.Validate(); err != nil {
+		return config.SSHHost{}, err
+	}
+	return h, nil
+}
+
+func writeServicePlanOutput(stdout io.Writer, plan daemonctl.ServicePlan, jsonOut bool) error {
+	if jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(plan)
+	}
+	where := "local"
+	if plan.Host != "" {
+		where = plan.Host
+	}
+	if plan.DryRun {
+		fmt.Fprintf(stdout, "[dry-run] %s %s service %s (%s on %s)\n", plan.Action, plan.Manager, plan.ServiceName, plan.OS, where)
+		if plan.UnitPath != "" {
+			fmt.Fprintf(stdout, "unit:\t%s\n", plan.UnitPath)
+		}
+		if plan.Binary != "" {
+			fmt.Fprintf(stdout, "binary:\t%s\n", plan.Binary)
+		}
+		if plan.Content != "" {
+			fmt.Fprintf(stdout, "--- content ---\n%s", plan.Content)
+			if !strings.HasSuffix(plan.Content, "\n") {
+				fmt.Fprintln(stdout)
+			}
+		}
+		if len(plan.Commands) > 0 {
+			fmt.Fprintln(stdout, "--- commands ---")
+			for _, cmd := range plan.Commands {
+				fmt.Fprintf(stdout, "  %s\n", strings.Join(cmd.Argv, " "))
+			}
+		}
+		return nil
+	}
+	verb := "installed"
+	if plan.Action == "uninstall" {
+		verb = "uninstalled"
+	}
+	if plan.UnitPath != "" {
+		fmt.Fprintf(stdout, "daemon service %s (%s: %s, %s)\n", verb, plan.Manager, plan.UnitPath, where)
+	} else {
+		fmt.Fprintf(stdout, "daemon service %s (%s: %s, %s)\n", verb, plan.Manager, plan.ServiceName, where)
+	}
+	return nil
 }
 
 func requireLocalSocket(daemonAddr, op string) error {

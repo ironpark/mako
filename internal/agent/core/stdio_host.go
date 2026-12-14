@@ -251,15 +251,30 @@ func (h *stdioHost) Read(p []byte) (int, error) {
 	return h.pipes.stdout.Read(p)
 }
 
+func (h *stdioHost) queueLimit() int {
+	if h.coreHost == nil || h.cfg.MaxDetachedLogBytes <= 0 {
+		return acpQueueLimit
+	}
+	return max(ClampRingSize(h.cfg.MaxDetachedLogBytes, acpQueueLimit), 64<<10)
+}
+
+func (h *stdioHost) coalesceThreshold() int {
+	if h.coreHost == nil || h.cfg.MaxDetachedLogBytes <= 0 {
+		return acpCoalesceThreshold
+	}
+	return max(h.queueLimit()/2, 32<<10)
+}
+
 func (h *stdioHost) pumpRPC() {
 	defer close(h.pumpDone)
 	r := bufio.NewReaderSize(h, 64<<10)
+	limit := h.queueLimit()
 	for {
 		h.mu.Lock()
-		for h.used() >= acpQueueLimit && !h.closing {
+		for h.used() >= limit && !h.closing {
 			if h.offline() {
 				h.recv.compact()
-				if h.used() < acpQueueLimit {
+				if h.used() < limit {
 					break
 				}
 			}
@@ -383,10 +398,11 @@ func (h *stdioHost) receive(line []byte) error {
 		if size > corewire.MaxFramePayload {
 			return errors.New("core: translated response exceeds frame limit")
 		}
-		if h.used()+size > acpQueueLimit && h.offline() {
+		limit := h.queueLimit()
+		if h.used()+size > limit && h.offline() {
 			h.recv.compact()
 		}
-		if h.used()+size <= acpQueueLimit {
+		if h.used() == 0 || h.used()+size <= limit {
 			if stale {
 				h.orphans = append(h.orphans, queuedOrphan{after: h.head, payload: orphan})
 				h.orphanBytes += size
@@ -400,7 +416,7 @@ func (h *stdioHost) receive(line []byte) error {
 					h.agentReq[id] = &agentRequest{seq: h.head, rawID: env.ID, method: env.Method, line: line}
 				}
 				h.recv.append(r)
-				if h.offline() && h.used() >= acpCoalesceThreshold && h.recv.bytes >= h.recv.nextScan {
+				if h.offline() && h.used() >= h.coalesceThreshold() && h.recv.bytes >= h.recv.nextScan {
 					h.recv.compact()
 				}
 			}

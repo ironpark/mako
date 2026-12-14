@@ -175,6 +175,7 @@ type agentFile struct {
 	projectDirs []string
 	sshHosts    []config.SSHHost
 	restore     config.Restore
+	limits      config.Limits
 }
 
 func (f *agentFile) setFromConfigLocked(c *config.Config) {
@@ -189,6 +190,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.projectDirs = config.NormalizeProjectDirs(c.ProjectDirs)
 	f.sshHosts = config.NormalizeSSHHosts(c.SSHHosts)
 	f.restore = c.Restore.Clone()
+	f.limits = c.Limits
 	f.read = true
 }
 
@@ -205,6 +207,7 @@ func (d *Daemon) syncConfigFromAgentFileLocked(f *agentFile) {
 		c.ProjectDirs = slices.Clone(f.projectDirs)
 		c.SSHHosts = config.CloneSSHHosts(f.sshHosts)
 		c.Restore = f.restore.Clone()
+		c.Limits = f.limits
 	})
 }
 
@@ -386,6 +389,7 @@ type followedConfig struct {
 	projectDirs []string
 	sshHosts    []config.SSHHost
 	restore     config.Restore
+	limits      config.Limits
 }
 
 func (d *Daemon) followed() followedConfig {
@@ -394,7 +398,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits}
 	reloaded := false
 	if f.path != "" {
 		fi, err := os.Stat(f.path)
@@ -421,7 +425,7 @@ func (d *Daemon) followed() followedConfig {
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits}
 							reloaded = true
 							d.log.Info("configuration reloaded", "path", f.path)
 						}

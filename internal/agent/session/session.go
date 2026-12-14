@@ -145,6 +145,9 @@ type Spec struct {
 	Spawner Spawner
 	// RunID identifies this launch instance (16-hex) when Spawner is used.
 	RunID string
+	// MaxDetachedLogBytes caps detached output ring and terminal scrollback
+	// retention in bytes when positive.
+	MaxDetachedLogBytes int64
 }
 
 type restartRequest struct {
@@ -319,7 +322,7 @@ func Start(spec Spec) (*Session, error) {
 		spec.Rows = 24
 	}
 
-	term, err := gostty.New(spec.Cols, spec.Rows)
+	term, err := newSessionTerminal(spec.Cols, spec.Rows, spec.MaxDetachedLogBytes)
 	if err != nil {
 		return nil, fmt.Errorf("session: terminal: %w", err)
 	}
@@ -339,17 +342,18 @@ func Start(spec Spec) (*Session, error) {
 	var p proc
 	if spec.Spawner != nil {
 		p, err = spec.Spawner.Spawn(context.Background(), SpawnRequest{
-			SessionID:    spec.ID,
-			RunID:        spec.RunID,
-			Command:      slices.Clone(spec.Command),
-			Dir:          workDir,
-			Env:          slices.Clone(env),
-			Scope:        scope,
-			Cols:         spec.Cols,
-			Rows:         spec.Rows,
-			CellWidth:    spec.CellWidth,
-			CellHeight:   spec.CellHeight,
-			UsageAccount: spec.UsageAccount,
+			SessionID:           spec.ID,
+			RunID:               spec.RunID,
+			Command:             slices.Clone(spec.Command),
+			Dir:                 workDir,
+			Env:                 slices.Clone(env),
+			Scope:               scope,
+			Cols:                spec.Cols,
+			Rows:                spec.Rows,
+			CellWidth:           spec.CellWidth,
+			CellHeight:          spec.CellHeight,
+			UsageAccount:        spec.UsageAccount,
+			MaxDetachedLogBytes: spec.MaxDetachedLogBytes,
 		})
 	} else {
 		p, err = startProc(spec.Command, workDir, env, spec.Cols, spec.Rows)
@@ -409,7 +413,7 @@ func StartHeadless(spec Spec) (*Session, error) {
 	if spec.Rows == 0 {
 		spec.Rows = 24
 	}
-	term, err := gostty.New(spec.Cols, spec.Rows)
+	term, err := newSessionTerminal(spec.Cols, spec.Rows, spec.MaxDetachedLogBytes)
 	if err != nil {
 		return nil, fmt.Errorf("session: terminal: %w", err)
 	}
@@ -1640,9 +1644,33 @@ func (s *Session) Subscribe() *Subscription {
 // Watched reports whether anything follows what the session prints: a
 // front-end attached to its terminal, or an agent waiting on its output.
 func (s *Session) Watched() bool {
+	return s.SubscriberCount() > 0
+}
+
+// SubscriberCount returns the number of active live output subscribers on s.
+func (s *Session) SubscriberCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.subs) > 0
+	return len(s.subs)
+}
+
+func newSessionTerminal(cols, rows uint16, maxDetachedLogBytes int64) (*gostty.Session, error) {
+	if maxDetachedLogBytes <= 0 {
+		return gostty.New(cols, rows)
+	}
+	const maxCap = 1 << 30
+	clamped := min(maxDetachedLogBytes, maxCap)
+	term, err := gostty.New(cols, rows, gostty.WithTerminalOptions(gostty.WithScrollbackMaxBytes(uint(clamped))))
+	if err != nil {
+		if errors.Is(err, gostty.ErrInvalidScrollbackLimit) || errors.Is(err, gostty.ErrScrollbackLimitOverflow) {
+			if fallback, ferr := gostty.New(cols, rows, gostty.WithTerminalOptions(gostty.WithScrollbackMaxLines(0))); ferr == nil {
+				return fallback, nil
+			}
+			return gostty.New(cols, rows)
+		}
+		return nil, err
+	}
+	return term, nil
 }
 
 // SubagentsWorking reports whether subagents the agent started are at
@@ -1997,6 +2025,7 @@ func (s *Session) runRestart(req *restartRequest) error {
 	sessionID := s.spec.ID
 	spawner := s.spec.Spawner
 	usageAccount := s.spec.UsageAccount
+	maxDetachedLogBytes := s.spec.MaxDetachedLogBytes
 	workDir := s.spec.Project
 	if s.spec.Remote {
 		workDir = ""
@@ -2019,17 +2048,18 @@ func (s *Session) runRestart(req *restartRequest) error {
 			}
 		}()
 		newProc, err = spawner.Spawn(sctx, SpawnRequest{
-			SessionID:    sessionID,
-			RunID:        newRunID,
-			Command:      slices.Clone(argv),
-			Dir:          workDir,
-			Env:          slices.Clone(newEnv),
-			Scope:        newScope,
-			Cols:         cols,
-			Rows:         rows,
-			CellWidth:    cellW,
-			CellHeight:   cellH,
-			UsageAccount: usageAccount,
+			SessionID:           sessionID,
+			RunID:               newRunID,
+			Command:             slices.Clone(argv),
+			Dir:                 workDir,
+			Env:                 slices.Clone(newEnv),
+			Scope:               newScope,
+			Cols:                cols,
+			Rows:                rows,
+			CellWidth:           cellW,
+			CellHeight:          cellH,
+			UsageAccount:        usageAccount,
+			MaxDetachedLogBytes: maxDetachedLogBytes,
 		})
 		close(stopSpawnWatch)
 		scancel()

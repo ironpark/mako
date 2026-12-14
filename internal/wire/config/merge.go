@@ -109,6 +109,8 @@ func eqTrim(a, b string) bool {
 
 func eqInt(a, b int) bool { return a == b }
 
+func eqInt64(a, b int64) bool { return a == b }
+
 func sameBoolPtr3(a, b *bool) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -171,6 +173,12 @@ func normHandoffBudget(tokens int) int {
 // effective token budget.
 func SameHandoff(a, b Handoff) bool {
 	return normHandoffBudget(a.BudgetTokens) == normHandoffBudget(b.BudgetTokens)
+}
+
+// SameLimits reports whether two Limits configurations specify identical caps.
+func SameLimits(a, b Limits) bool {
+	return max(a.MaxSessions, 0) == max(b.MaxSessions, 0) &&
+		max(a.MaxDetachedLogBytes, 0) == max(b.MaxDetachedLogBytes, 0)
 }
 
 // RouterHashCanonical normalizes an I2P router hash to one line of I2P base64,
@@ -668,6 +676,14 @@ func MergeDiscovery(base, ours, theirs Discovery, rep *MergeReport) Discovery {
 		MDNS:         MergeScalar("discovery.mdns", base.MDNS, ours.MDNS, theirs.MDNS, eqBool, rep),
 		Tailscale:    MergeScalar("discovery.tailscale", base.Tailscale, ours.Tailscale, theirs.Tailscale, eqBool, rep),
 		TailnetHosts: MergeOrderedSet(base.TailnetHosts, ours.TailnetHosts, theirs.TailnetHosts, strings.ToLower),
+	}
+}
+
+// MergeLimits merges daemon resource Limits three ways field by field.
+func MergeLimits(base, ours, theirs Limits, rep *MergeReport) Limits {
+	return Limits{
+		MaxSessions:         MergeScalar("limits.max_sessions", max(base.MaxSessions, 0), max(ours.MaxSessions, 0), max(theirs.MaxSessions, 0), eqInt, rep),
+		MaxDetachedLogBytes: MergeScalar("limits.max_detached_log_bytes", max(base.MaxDetachedLogBytes, 0), max(ours.MaxDetachedLogBytes, 0), max(theirs.MaxDetachedLogBytes, 0), eqInt64, rep),
 	}
 }
 

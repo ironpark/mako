@@ -1017,7 +1017,9 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 	})
 	s, err := session.StartHeadless(session.Spec{
 		ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(),
-		Project: info.GetProject(), Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
+		Project: info.GetProject(), Worktree: info.GetWorktree(), Caps: acp.Caps,
+		MaxDetachedLogBytes:  d.maxDetachedLogBytes(),
+		OnChange:             d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach,
 		OnProcessDown: func() { d.storeSessions().EndRunExec(activeRun, sessionstore.ErrExecEnded) },

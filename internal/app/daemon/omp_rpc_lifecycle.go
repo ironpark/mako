@@ -181,6 +181,9 @@ func prepareOMPRPCLaunch(launch *agentspec.Launch, saved *sessionstore.Record, r
 }
 
 func (d *Daemon) startOMPRPCSession(ctx context.Context, spec session.Spec, target ompRPCResumeTarget) (*session.Session, *ompRPCBridge, *agentPeer, error) {
+	if spec.MaxDetachedLogBytes <= 0 {
+		spec.MaxDetachedLogBytes = d.maxDetachedLogBytes()
+	}
 	var bridgeRef atomic.Pointer[ompRPCBridge]
 	spec.OnClose = func() error {
 		if b := bridgeRef.Load(); b != nil {
