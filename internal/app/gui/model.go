@@ -166,6 +166,10 @@ type model struct {
 
 	// updater drives in-app Sparkle 2 updates via ggui/ship/updater.
 	updater *updaterState
+
+	// clientActions registers this desktop window with makod and executes
+	// opt-in remote client actions; see client_actions.go.
+	clientActions *guiClientActions
 }
 
 func newModel(cfg *config.Config, addr string) *model {
@@ -233,6 +237,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.Pick = newFolderPick(m)
 	m.Proj = newProjectAsk()
 	m.persist = newPersister(func() func(func()) { return m.post })
+	m.clientActions = newGUIClientActions(m.buildClientInfoSnapshot())
 	return m
 }
 

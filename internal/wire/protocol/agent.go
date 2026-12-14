@@ -33,7 +33,14 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionProcesses
+const Revision = RevisionClientActions
+
+// RevisionClientActions adds connected UI client registration, listing, and
+// opt-in remote client actions (WatchClientActions, ClientActionRequest,
+// ClientActionReply, ListConnectedClients, ConnectedClients,
+// TriggerClientAction, TriggerClientActionResult, ClientActionRegistered,
+// Envelope 292-299).
+const RevisionClientActions = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one

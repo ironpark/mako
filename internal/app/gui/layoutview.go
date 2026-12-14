@@ -31,6 +31,7 @@ func layoutView(m *model) ggui.Widget {
 		m.layout.watchRev()
 		key := m.ws.layoutKey
 		vis := visibleLayoutNode(m.layout.tree(), m.layout.DetachedPanes.Get(), key)
+		vis = zoomedLayoutNode(vis, m.layout.ZoomedPanes.Get(), key)
 		if vis == nil {
 			return visibleShape{Key: key, Shape: ""}
 		}
@@ -42,6 +43,7 @@ func layoutView(m *model) ggui.Widget {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
 			vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), s.Key)
+			vis = zoomedLayoutNode(vis, ggui.Peek(m.layout.ZoomedPanes), s.Key)
 			if vis == nil {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
@@ -49,6 +51,24 @@ func layoutView(m *model) ggui.Widget {
 		}),
 		&dragGhostOverlay{m: m},
 	).Expand()
+}
+
+// zoomedLayoutNode collapses vis to its single zoomed pane leaf when zoomed[key]
+// names an existing visible pane in vis, without mutating the underlying layout tree.
+func zoomedLayoutNode(vis *layoutNode, zoomed map[string]int, key string) *layoutNode {
+	if vis == nil {
+		return nil
+	}
+	gid := zoomed[key]
+	if gid <= 0 {
+		return vis
+	}
+	for _, leaf := range vis.leaves() {
+		if leaf.Group != nil && leaf.Group.ID == gid {
+			return &layoutNode{ID: leaf.ID, Group: leaf.Group}
+		}
+	}
+	return vis
 }
 
 // layoutShape writes the tree's splits and panes, without what changes

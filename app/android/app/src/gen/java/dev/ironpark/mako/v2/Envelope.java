@@ -226,6 +226,14 @@ public  final class Envelope extends
     SESSION_PROCESSES(243),
     KILL_SESSION_PROCESS(244),
     KILL_SESSION_PROCESS_RESULT(245),
+    WATCH_CLIENT_ACTIONS(292),
+    CLIENT_ACTION_REQUEST(293),
+    CLIENT_ACTION_REPLY(294),
+    LIST_CONNECTED_CLIENTS(295),
+    CONNECTED_CLIENTS(296),
+    TRIGGER_CLIENT_ACTION(297),
+    TRIGGER_CLIENT_ACTION_RESULT(298),
+    CLIENT_ACTION_REGISTERED(299),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -441,6 +449,14 @@ public  final class Envelope extends
         case 243: return SESSION_PROCESSES;
         case 244: return KILL_SESSION_PROCESS;
         case 245: return KILL_SESSION_PROCESS_RESULT;
+        case 292: return WATCH_CLIENT_ACTIONS;
+        case 293: return CLIENT_ACTION_REQUEST;
+        case 294: return CLIENT_ACTION_REPLY;
+        case 295: return LIST_CONNECTED_CLIENTS;
+        case 296: return CONNECTED_CLIENTS;
+        case 297: return TRIGGER_CLIENT_ACTION;
+        case 298: return TRIGGER_CLIENT_ACTION_RESULT;
+        case 299: return CLIENT_ACTION_REGISTERED;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -11429,6 +11445,426 @@ public  final class Envelope extends
     }
   }
 
+  public static final int WATCH_CLIENT_ACTIONS_FIELD_NUMBER = 292;
+  /**
+   * <pre>
+   * Connected UI client listing and opt-in remote client actions (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+   */
+  @java.lang.Override
+  public boolean hasWatchClientActions() {
+    return bodyCase_ == 292;
+  }
+  /**
+   * <pre>
+   * Connected UI client listing and opt-in remote client actions (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.WatchClientActions getWatchClientActions() {
+    if (bodyCase_ == 292) {
+       return (dev.ironpark.mako.v2.WatchClientActions) body_;
+    }
+    return dev.ironpark.mako.v2.WatchClientActions.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Connected UI client listing and opt-in remote client actions (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+   */
+  private void setWatchClientActions(dev.ironpark.mako.v2.WatchClientActions value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 292;
+  }
+  /**
+   * <pre>
+   * Connected UI client listing and opt-in remote client actions (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+   */
+  private void mergeWatchClientActions(dev.ironpark.mako.v2.WatchClientActions value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 292 &&
+        body_ != dev.ironpark.mako.v2.WatchClientActions.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.WatchClientActions.newBuilder((dev.ironpark.mako.v2.WatchClientActions) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 292;
+  }
+  /**
+   * <pre>
+   * Connected UI client listing and opt-in remote client actions (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+   */
+  private void clearWatchClientActions() {
+    if (bodyCase_ == 292) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CLIENT_ACTION_REQUEST_FIELD_NUMBER = 293;
+  /**
+   * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+   */
+  @java.lang.Override
+  public boolean hasClientActionRequest() {
+    return bodyCase_ == 293;
+  }
+  /**
+   * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ClientActionRequest getClientActionRequest() {
+    if (bodyCase_ == 293) {
+       return (dev.ironpark.mako.v2.ClientActionRequest) body_;
+    }
+    return dev.ironpark.mako.v2.ClientActionRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+   */
+  private void setClientActionRequest(dev.ironpark.mako.v2.ClientActionRequest value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 293;
+  }
+  /**
+   * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+   */
+  private void mergeClientActionRequest(dev.ironpark.mako.v2.ClientActionRequest value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 293 &&
+        body_ != dev.ironpark.mako.v2.ClientActionRequest.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ClientActionRequest.newBuilder((dev.ironpark.mako.v2.ClientActionRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 293;
+  }
+  /**
+   * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+   */
+  private void clearClientActionRequest() {
+    if (bodyCase_ == 293) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CLIENT_ACTION_REPLY_FIELD_NUMBER = 294;
+  /**
+   * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+   */
+  @java.lang.Override
+  public boolean hasClientActionReply() {
+    return bodyCase_ == 294;
+  }
+  /**
+   * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ClientActionReply getClientActionReply() {
+    if (bodyCase_ == 294) {
+       return (dev.ironpark.mako.v2.ClientActionReply) body_;
+    }
+    return dev.ironpark.mako.v2.ClientActionReply.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+   */
+  private void setClientActionReply(dev.ironpark.mako.v2.ClientActionReply value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 294;
+  }
+  /**
+   * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+   */
+  private void mergeClientActionReply(dev.ironpark.mako.v2.ClientActionReply value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 294 &&
+        body_ != dev.ironpark.mako.v2.ClientActionReply.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ClientActionReply.newBuilder((dev.ironpark.mako.v2.ClientActionReply) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 294;
+  }
+  /**
+   * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+   */
+  private void clearClientActionReply() {
+    if (bodyCase_ == 294) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int LIST_CONNECTED_CLIENTS_FIELD_NUMBER = 295;
+  /**
+   * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListConnectedClients() {
+    return bodyCase_ == 295;
+  }
+  /**
+   * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListConnectedClients getListConnectedClients() {
+    if (bodyCase_ == 295) {
+       return (dev.ironpark.mako.v2.ListConnectedClients) body_;
+    }
+    return dev.ironpark.mako.v2.ListConnectedClients.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+   */
+  private void setListConnectedClients(dev.ironpark.mako.v2.ListConnectedClients value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 295;
+  }
+  /**
+   * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+   */
+  private void mergeListConnectedClients(dev.ironpark.mako.v2.ListConnectedClients value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 295 &&
+        body_ != dev.ironpark.mako.v2.ListConnectedClients.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListConnectedClients.newBuilder((dev.ironpark.mako.v2.ListConnectedClients) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 295;
+  }
+  /**
+   * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+   */
+  private void clearListConnectedClients() {
+    if (bodyCase_ == 295) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CONNECTED_CLIENTS_FIELD_NUMBER = 296;
+  /**
+   * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+   */
+  @java.lang.Override
+  public boolean hasConnectedClients() {
+    return bodyCase_ == 296;
+  }
+  /**
+   * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ConnectedClients getConnectedClients() {
+    if (bodyCase_ == 296) {
+       return (dev.ironpark.mako.v2.ConnectedClients) body_;
+    }
+    return dev.ironpark.mako.v2.ConnectedClients.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+   */
+  private void setConnectedClients(dev.ironpark.mako.v2.ConnectedClients value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 296;
+  }
+  /**
+   * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+   */
+  private void mergeConnectedClients(dev.ironpark.mako.v2.ConnectedClients value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 296 &&
+        body_ != dev.ironpark.mako.v2.ConnectedClients.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ConnectedClients.newBuilder((dev.ironpark.mako.v2.ConnectedClients) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 296;
+  }
+  /**
+   * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+   */
+  private void clearConnectedClients() {
+    if (bodyCase_ == 296) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int TRIGGER_CLIENT_ACTION_FIELD_NUMBER = 297;
+  /**
+   * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+   */
+  @java.lang.Override
+  public boolean hasTriggerClientAction() {
+    return bodyCase_ == 297;
+  }
+  /**
+   * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.TriggerClientAction getTriggerClientAction() {
+    if (bodyCase_ == 297) {
+       return (dev.ironpark.mako.v2.TriggerClientAction) body_;
+    }
+    return dev.ironpark.mako.v2.TriggerClientAction.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+   */
+  private void setTriggerClientAction(dev.ironpark.mako.v2.TriggerClientAction value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 297;
+  }
+  /**
+   * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+   */
+  private void mergeTriggerClientAction(dev.ironpark.mako.v2.TriggerClientAction value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 297 &&
+        body_ != dev.ironpark.mako.v2.TriggerClientAction.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.TriggerClientAction.newBuilder((dev.ironpark.mako.v2.TriggerClientAction) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 297;
+  }
+  /**
+   * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+   */
+  private void clearTriggerClientAction() {
+    if (bodyCase_ == 297) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int TRIGGER_CLIENT_ACTION_RESULT_FIELD_NUMBER = 298;
+  /**
+   * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasTriggerClientActionResult() {
+    return bodyCase_ == 298;
+  }
+  /**
+   * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.TriggerClientActionResult getTriggerClientActionResult() {
+    if (bodyCase_ == 298) {
+       return (dev.ironpark.mako.v2.TriggerClientActionResult) body_;
+    }
+    return dev.ironpark.mako.v2.TriggerClientActionResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+   */
+  private void setTriggerClientActionResult(dev.ironpark.mako.v2.TriggerClientActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 298;
+  }
+  /**
+   * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+   */
+  private void mergeTriggerClientActionResult(dev.ironpark.mako.v2.TriggerClientActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 298 &&
+        body_ != dev.ironpark.mako.v2.TriggerClientActionResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.TriggerClientActionResult.newBuilder((dev.ironpark.mako.v2.TriggerClientActionResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 298;
+  }
+  /**
+   * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+   */
+  private void clearTriggerClientActionResult() {
+    if (bodyCase_ == 298) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CLIENT_ACTION_REGISTERED_FIELD_NUMBER = 299;
+  /**
+   * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+   */
+  @java.lang.Override
+  public boolean hasClientActionRegistered() {
+    return bodyCase_ == 299;
+  }
+  /**
+   * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ClientActionRegistered getClientActionRegistered() {
+    if (bodyCase_ == 299) {
+       return (dev.ironpark.mako.v2.ClientActionRegistered) body_;
+    }
+    return dev.ironpark.mako.v2.ClientActionRegistered.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+   */
+  private void setClientActionRegistered(dev.ironpark.mako.v2.ClientActionRegistered value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 299;
+  }
+  /**
+   * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+   */
+  private void mergeClientActionRegistered(dev.ironpark.mako.v2.ClientActionRegistered value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 299 &&
+        body_ != dev.ironpark.mako.v2.ClientActionRegistered.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ClientActionRegistered.newBuilder((dev.ironpark.mako.v2.ClientActionRegistered) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 299;
+  }
+  /**
+   * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+   */
+  private void clearClientActionRegistered() {
+    if (bodyCase_ == 299) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -22284,6 +22720,414 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Connected UI client listing and opt-in remote client actions (revision 85).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+     */
+    @java.lang.Override
+    public boolean hasWatchClientActions() {
+      return instance.hasWatchClientActions();
+    }
+    /**
+     * <pre>
+     * Connected UI client listing and opt-in remote client actions (revision 85).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.WatchClientActions getWatchClientActions() {
+      return instance.getWatchClientActions();
+    }
+    /**
+     * <pre>
+     * Connected UI client listing and opt-in remote client actions (revision 85).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+     */
+    public Builder setWatchClientActions(dev.ironpark.mako.v2.WatchClientActions value) {
+      copyOnWrite();
+      instance.setWatchClientActions(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Connected UI client listing and opt-in remote client actions (revision 85).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+     */
+    public Builder setWatchClientActions(
+        dev.ironpark.mako.v2.WatchClientActions.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWatchClientActions(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Connected UI client listing and opt-in remote client actions (revision 85).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+     */
+    public Builder mergeWatchClientActions(dev.ironpark.mako.v2.WatchClientActions value) {
+      copyOnWrite();
+      instance.mergeWatchClientActions(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Connected UI client listing and opt-in remote client actions (revision 85).
+     * </pre>
+     *
+     * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+     */
+    public Builder clearWatchClientActions() {
+      copyOnWrite();
+      instance.clearWatchClientActions();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+     */
+    @java.lang.Override
+    public boolean hasClientActionRequest() {
+      return instance.hasClientActionRequest();
+    }
+    /**
+     * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ClientActionRequest getClientActionRequest() {
+      return instance.getClientActionRequest();
+    }
+    /**
+     * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+     */
+    public Builder setClientActionRequest(dev.ironpark.mako.v2.ClientActionRequest value) {
+      copyOnWrite();
+      instance.setClientActionRequest(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+     */
+    public Builder setClientActionRequest(
+        dev.ironpark.mako.v2.ClientActionRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setClientActionRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+     */
+    public Builder mergeClientActionRequest(dev.ironpark.mako.v2.ClientActionRequest value) {
+      copyOnWrite();
+      instance.mergeClientActionRequest(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+     */
+    public Builder clearClientActionRequest() {
+      copyOnWrite();
+      instance.clearClientActionRequest();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+     */
+    @java.lang.Override
+    public boolean hasClientActionReply() {
+      return instance.hasClientActionReply();
+    }
+    /**
+     * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ClientActionReply getClientActionReply() {
+      return instance.getClientActionReply();
+    }
+    /**
+     * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+     */
+    public Builder setClientActionReply(dev.ironpark.mako.v2.ClientActionReply value) {
+      copyOnWrite();
+      instance.setClientActionReply(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+     */
+    public Builder setClientActionReply(
+        dev.ironpark.mako.v2.ClientActionReply.Builder builderForValue) {
+      copyOnWrite();
+      instance.setClientActionReply(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+     */
+    public Builder mergeClientActionReply(dev.ironpark.mako.v2.ClientActionReply value) {
+      copyOnWrite();
+      instance.mergeClientActionReply(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+     */
+    public Builder clearClientActionReply() {
+      copyOnWrite();
+      instance.clearClientActionReply();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListConnectedClients() {
+      return instance.hasListConnectedClients();
+    }
+    /**
+     * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListConnectedClients getListConnectedClients() {
+      return instance.getListConnectedClients();
+    }
+    /**
+     * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+     */
+    public Builder setListConnectedClients(dev.ironpark.mako.v2.ListConnectedClients value) {
+      copyOnWrite();
+      instance.setListConnectedClients(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+     */
+    public Builder setListConnectedClients(
+        dev.ironpark.mako.v2.ListConnectedClients.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListConnectedClients(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+     */
+    public Builder mergeListConnectedClients(dev.ironpark.mako.v2.ListConnectedClients value) {
+      copyOnWrite();
+      instance.mergeListConnectedClients(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+     */
+    public Builder clearListConnectedClients() {
+      copyOnWrite();
+      instance.clearListConnectedClients();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+     */
+    @java.lang.Override
+    public boolean hasConnectedClients() {
+      return instance.hasConnectedClients();
+    }
+    /**
+     * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ConnectedClients getConnectedClients() {
+      return instance.getConnectedClients();
+    }
+    /**
+     * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+     */
+    public Builder setConnectedClients(dev.ironpark.mako.v2.ConnectedClients value) {
+      copyOnWrite();
+      instance.setConnectedClients(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+     */
+    public Builder setConnectedClients(
+        dev.ironpark.mako.v2.ConnectedClients.Builder builderForValue) {
+      copyOnWrite();
+      instance.setConnectedClients(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+     */
+    public Builder mergeConnectedClients(dev.ironpark.mako.v2.ConnectedClients value) {
+      copyOnWrite();
+      instance.mergeConnectedClients(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+     */
+    public Builder clearConnectedClients() {
+      copyOnWrite();
+      instance.clearConnectedClients();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+     */
+    @java.lang.Override
+    public boolean hasTriggerClientAction() {
+      return instance.hasTriggerClientAction();
+    }
+    /**
+     * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.TriggerClientAction getTriggerClientAction() {
+      return instance.getTriggerClientAction();
+    }
+    /**
+     * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+     */
+    public Builder setTriggerClientAction(dev.ironpark.mako.v2.TriggerClientAction value) {
+      copyOnWrite();
+      instance.setTriggerClientAction(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+     */
+    public Builder setTriggerClientAction(
+        dev.ironpark.mako.v2.TriggerClientAction.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTriggerClientAction(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+     */
+    public Builder mergeTriggerClientAction(dev.ironpark.mako.v2.TriggerClientAction value) {
+      copyOnWrite();
+      instance.mergeTriggerClientAction(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+     */
+    public Builder clearTriggerClientAction() {
+      copyOnWrite();
+      instance.clearTriggerClientAction();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasTriggerClientActionResult() {
+      return instance.hasTriggerClientActionResult();
+    }
+    /**
+     * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.TriggerClientActionResult getTriggerClientActionResult() {
+      return instance.getTriggerClientActionResult();
+    }
+    /**
+     * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+     */
+    public Builder setTriggerClientActionResult(dev.ironpark.mako.v2.TriggerClientActionResult value) {
+      copyOnWrite();
+      instance.setTriggerClientActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+     */
+    public Builder setTriggerClientActionResult(
+        dev.ironpark.mako.v2.TriggerClientActionResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTriggerClientActionResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+     */
+    public Builder mergeTriggerClientActionResult(dev.ironpark.mako.v2.TriggerClientActionResult value) {
+      copyOnWrite();
+      instance.mergeTriggerClientActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+     */
+    public Builder clearTriggerClientActionResult() {
+      copyOnWrite();
+      instance.clearTriggerClientActionResult();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+     */
+    @java.lang.Override
+    public boolean hasClientActionRegistered() {
+      return instance.hasClientActionRegistered();
+    }
+    /**
+     * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ClientActionRegistered getClientActionRegistered() {
+      return instance.getClientActionRegistered();
+    }
+    /**
+     * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+     */
+    public Builder setClientActionRegistered(dev.ironpark.mako.v2.ClientActionRegistered value) {
+      copyOnWrite();
+      instance.setClientActionRegistered(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+     */
+    public Builder setClientActionRegistered(
+        dev.ironpark.mako.v2.ClientActionRegistered.Builder builderForValue) {
+      copyOnWrite();
+      instance.setClientActionRegistered(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+     */
+    public Builder mergeClientActionRegistered(dev.ironpark.mako.v2.ClientActionRegistered value) {
+      copyOnWrite();
+      instance.mergeClientActionRegistered(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+     */
+    public Builder clearClientActionRegistered() {
+      copyOnWrite();
+      instance.clearClientActionRegistered();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -22504,9 +23348,17 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SessionProcesses.class,
             dev.ironpark.mako.v2.KillSessionProcess.class,
             dev.ironpark.mako.v2.KillSessionProcessResult.class,
+            dev.ironpark.mako.v2.WatchClientActions.class,
+            dev.ironpark.mako.v2.ClientActionRequest.class,
+            dev.ironpark.mako.v2.ClientActionReply.class,
+            dev.ironpark.mako.v2.ListConnectedClients.class,
+            dev.ironpark.mako.v2.ConnectedClients.class,
+            dev.ironpark.mako.v2.TriggerClientAction.class,
+            dev.ironpark.mako.v2.TriggerClientActionResult.class,
+            dev.ironpark.mako.v2.ClientActionRegistered.class,
           };
           java.lang.String info =
-              "\u0000\u00ca\u0001\u0000\u0001\u00f5\u00ca\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00d2\u0001\u0000\u0001\u012b\u00d2\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -22533,7 +23385,8 @@ public  final class Envelope extends
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
               "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
               "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1" +
-              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000";
+              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u0124<\u0000\u0125<\u0000" +
+              "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

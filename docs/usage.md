@@ -29,6 +29,11 @@ mako access                   # this machine's key, requests, and the keys let i
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 mako whoami [--json]          # current node, connection mode, session, and project
+mako api list                 # inspect live makod RPC methods, min revisions, and support
+mako api describe list_dir    # show request/response schema, enums, and call example
+mako api call list_dir '{"path":"."}' # invoke any daemon RPC directly with JSON
+mako client list              # list connected UI clients (such as mako-gui)
+mako client action zoom-pane  # trigger an opt-in UI action on a connected desktop client
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
 ```
@@ -65,6 +70,50 @@ KillMode=process
 With this setting, `systemctl --user restart makod` stops only the main
 daemon process. The cores and agents keep running, and the new daemon
 reattaches to them.
+
+### Self-documenting daemon API (`mako api`)
+
+`mako api` introspects the protobuf `Envelope` schema and compares each RPC
+method's minimum protocol revision against the connected `makod` at runtime:
+
+```sh
+mako api list                               # list methods, modes, min revisions, and live support
+mako api list --filter session --json       # machine-readable catalog filtered by substring
+mako api list --offline                     # inspect the CLI's schema catalog without dialing makod
+mako api describe list_dir                  # request/response field tables, enums, and call example
+mako api describe ListDir --json            # full JSON Schema and example payload (snake_case or PascalCase)
+mako api call list_dir '{"path":"."}'       # invoke a unary RPC and print formatted JSON
+mako api call --node gpu-box list_dir @req.json # set node_id automatically if omitted in JSON
+mako api call --stream --limit 5 watch '{}' # stream multi-frame responses as NDJSON lines
+```
+
+Payloads can be passed as an inline JSON argument, `@path/to/file.json`, or `-`
+to read from standard input. When `--node <node>` (or global `-node`) is given,
+`mako api call` populates `node_id` automatically if the request message is
+routed and `node_id` is not already set in the JSON payload.
+
+### Connected UI clients and opt-in remote control (`mako client`)
+
+Connected desktop windows register with `makod` while open. Remote UI actions
+are **disabled by default** (`allow_remote_control: false` in `gui.json`) and
+must be turned on per window in **Settings ▸ General ▸ Allow remote control**
+before `makod` will forward any action to that client.
+
+```sh
+mako client list                                    # list connected UI clients and remote-control status
+mako client list --json                             # inspect client IDs, active space, session, and zoom state
+mako client action focus-session <session-id>       # focus a session tab in the desktop window
+mako client action zoom-pane                        # maximize the focused split pane
+mako client action unzoom-pane                      # restore split panes from zoom
+mako client action toggle-zoom                      # toggle split-pane zoom
+mako client action switch-space Work                # switch space by name, ID, 1-based index, or "all"
+mako client action open-settings general            # open Settings (optionally at a section)
+mako client action open-palette "theme"             # open the command palette
+mako client action --client <id|name> focus-window  # bring a specific desktop window to the front
+```
+
+Agents with the built-in Mako MCP server enabled also receive `list_clients`
+and `trigger_client_action` tools, governed by the same opt-in check.
 
 ## The desktop app
 

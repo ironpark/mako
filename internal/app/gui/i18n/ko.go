@@ -2973,5 +2973,7 @@ var catalogKo = gguii18n.Catalog{
 		"Message to the agent": "에이전트에게 보낼 메시지",
 		"Share with %s":        "%s에 공유",
 		"%d%% · %s":            "%d%% · %s",
+		"Allow remote control": "원격 제어 허용",
+		"Let CLI commands and agents trigger window actions on this app, such as focusing a session, switching spaces, or zooming a pane.": "CLI 명령과 에이전트가 세션 포커스, 스페이스 전환, 창 확대 등 이 앱의 창 동작을 실행할 수 있게 허용합니다.",
 	},
 }

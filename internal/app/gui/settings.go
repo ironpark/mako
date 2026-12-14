@@ -501,6 +501,8 @@ func generalSettings(m *model) ggui.Widget {
 		card(
 			row(T("External daemon"), T("The socket of the makod to use when the daemon does not run in the app. Empty is this machine's; it relays to the rest of the mesh."),
 				widget.Box(ui.TextField(daemon).Placeholder("daemon.sock").Name(T("External daemon"))).Width(220)),
+			row(T("Allow remote control"), T("Let CLI commands and agents trigger window actions on this app, such as focusing a session, switching spaces, or zooming a pane."),
+				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.AllowRemoteControl }), "").Name(T("Allow remote control"))),
 			widget.Box(status).Pad(12, 16),
 		),
 	)

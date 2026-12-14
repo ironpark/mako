@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package mako.v2;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// ConnectedClientInfo describes a live UI client connected to a daemon.
+message ConnectedClientInfo {
+  string client_id = 1;
+  string client_name = 2;
+  string kind = 3; // e.g. "desktop"
+  string hostname = 4;
+  int64 pid = 5;
+  bool remote_control_enabled = 6;
+  string active_space = 7;
+  string active_session_id = 8;
+  bool zoomed = 9;
+  google.protobuf.Timestamp connected_at = 10;
+  string node_id = 11;
+  string version = 12;
+  bool focused = 13;
+  google.protobuf.Timestamp focused_at = 14;
+  repeated string supported_actions = 15;
+}
+
+// WatchClientActions opens a long-lived stream registering a UI client with its
+// daemon and keeping its live state current while receiving ClientActionRequest
+// frames. Subsequent WatchClientActions frames on the same stream refresh the
+// registered client's state.
+message WatchClientActions {
+  ConnectedClientInfo client = 1;
+}
+
+// ClientActionRegistered confirms that a WatchClientActions stream has
+// registered or updated the UI client on the daemon.
+message ClientActionRegistered {
+  ConnectedClientInfo client = 1;
+}
+
+// ClientActionRequest is sent by the daemon to a registered UI client over its
+// WatchClientActions stream when remote_control_enabled is true.
+message ClientActionRequest {
+  string request_id = 1;
+  string client_id = 2;
+  string action = 3;
+  repeated string args = 4;
+}
+
+// ClientActionReply is sent by the registered UI client back over its
+// WatchClientActions stream after handling a ClientActionRequest.
+message ClientActionReply {
+  string request_id = 1;
+  bool ok = 2;
+  string message = 3;
+  string error_code = 4;
+  ConnectedClientInfo client = 5;
+}
+
+// ListConnectedClients asks a daemon for the UI clients currently connected to
+// it (or to node_id when routed across the mesh).
+message ListConnectedClients {
+  string node_id = 1;
+}
+
+// ConnectedClients answers ListConnectedClients.
+message ConnectedClients {
+  repeated ConnectedClientInfo clients = 1;
+}
+
+// TriggerClientAction triggers an app-level UI action on a connected client
+// that has opted into remote control.
+message TriggerClientAction {
+  string node_id = 1;
+  // client selects the target client by client_id or client_name; empty selects
+  // the sole or most-recently-focused desktop client.
+  string client = 2;
+  string action = 3;
+  repeated string args = 4;
+}
+
+// TriggerClientActionResult answers TriggerClientAction.
+message TriggerClientActionResult {
+  bool ok = 1;
+  string action = 2;
+  string message = 3;
+  ConnectedClientInfo client = 4;
+}

@@ -58,6 +58,17 @@ Usage:
   mako whoami [--json]              show active node, connection mode, session, and project context
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
+Daemon API & connected clients:
+  mako api list [--json] [--offline] [--filter <substr>]
+                                     list daemon RPC methods, min revisions, and live support
+  mako api describe <method> [--json] [--offline]
+                                     show request/response schemas, enums, and a call example
+  mako api call [--node <node>] [--stream] [--limit <n>] [--timeout <dur>] <method> [json-body | @path | -]
+                                     invoke a daemon RPC directly with JSON
+  mako client [list] [--json]       list UI clients connected to the daemon
+  mako client action [--client <id|name>] [--json] <action> [args...]
+                                     trigger an opt-in UI action on a connected desktop client
+
 Daemon (local background daemon lifecycle):
   mako daemon [status]              show local daemon status, PID, socket, and log path
   mako daemon start                 start the local daemon in the background
@@ -253,6 +264,17 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
 	}
+	if args[0] == "api" {
+		return apiCmd(context.Background(), apiCmdOptions{
+			daemonAddr: daemonAddr,
+			autoStart:  autoStart,
+			nodeRef:    nodeID,
+		}, args[1:], os.Stdin, os.Stdout, os.Stderr)
+	}
+	if args[0] == "client" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
+		_, err := io.WriteString(os.Stdout, clientCmdUsage)
+		return err
+	}
 	if args[0] == "meta" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
 		_, err := io.WriteString(os.Stdout, metaCmdUsage)
 		return err
@@ -423,6 +445,8 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		return plugins(ctx, c, nodeID, args[1:])
 	case "projects":
 		return projectsCmd(ctx, c, cfg, nodeID, args[1:])
+	case "client":
+		return clientCmd(ctx, c, nodeID, args[1:], os.Stdout)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}

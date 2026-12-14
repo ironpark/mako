@@ -274,6 +274,11 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		{file: "meta.go", fn: "metaMigrateCmd", cmdPath: []string{"meta", "migrate"}},
 		{file: "plugins.go", fn: "migratePluginsCmd", cmdPath: []string{"plugins", "migrate"}},
 		{file: "publish.go", fn: "indexPackage", cmdPath: []string{"plugins", "index"}},
+		{file: "api.go", fn: "apiListCmd", cmdPath: []string{"api", "list"}},
+		{file: "api.go", fn: "apiDescribeCmd", cmdPath: []string{"api", "describe"}},
+		{file: "api.go", fn: "apiCallCmd", cmdPath: []string{"api", "call"}},
+		{file: "client_actions.go", fn: "clientListCmd", cmdPath: []string{"client", "list"}},
+		{file: "client_actions.go", fn: "clientActionCmd", cmdPath: []string{"client", "action"}},
 	}
 	for _, chk := range flagSetChecks {
 		parsed, err := parser.ParseFile(fset, chk.file, nil, 0)

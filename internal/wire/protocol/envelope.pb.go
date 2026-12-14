@@ -242,6 +242,14 @@ type Envelope struct {
 	//	*Envelope_SessionProcesses
 	//	*Envelope_KillSessionProcess
 	//	*Envelope_KillSessionProcessResult
+	//	*Envelope_WatchClientActions
+	//	*Envelope_ClientActionRequest
+	//	*Envelope_ClientActionReply
+	//	*Envelope_ListConnectedClients
+	//	*Envelope_ConnectedClients
+	//	*Envelope_TriggerClientAction
+	//	*Envelope_TriggerClientActionResult
+	//	*Envelope_ClientActionRegistered
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2098,6 +2106,78 @@ func (x *Envelope) GetKillSessionProcessResult() *KillSessionProcessResult {
 	return nil
 }
 
+func (x *Envelope) GetWatchClientActions() *WatchClientActions {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_WatchClientActions); ok {
+			return x.WatchClientActions
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetClientActionRequest() *ClientActionRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ClientActionRequest); ok {
+			return x.ClientActionRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetClientActionReply() *ClientActionReply {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ClientActionReply); ok {
+			return x.ClientActionReply
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetListConnectedClients() *ListConnectedClients {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListConnectedClients); ok {
+			return x.ListConnectedClients
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetConnectedClients() *ConnectedClients {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ConnectedClients); ok {
+			return x.ConnectedClients
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTriggerClientAction() *TriggerClientAction {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TriggerClientAction); ok {
+			return x.TriggerClientAction
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTriggerClientActionResult() *TriggerClientActionResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TriggerClientActionResult); ok {
+			return x.TriggerClientActionResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetClientActionRegistered() *ClientActionRegistered {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ClientActionRegistered); ok {
+			return x.ClientActionRegistered
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2946,6 +3026,39 @@ type Envelope_KillSessionProcessResult struct {
 	KillSessionProcessResult *KillSessionProcessResult `protobuf:"bytes,245,opt,name=kill_session_process_result,json=killSessionProcessResult,proto3,oneof"`
 }
 
+type Envelope_WatchClientActions struct {
+	// Connected UI client listing and opt-in remote client actions (revision 85).
+	WatchClientActions *WatchClientActions `protobuf:"bytes,292,opt,name=watch_client_actions,json=watchClientActions,proto3,oneof"`
+}
+
+type Envelope_ClientActionRequest struct {
+	ClientActionRequest *ClientActionRequest `protobuf:"bytes,293,opt,name=client_action_request,json=clientActionRequest,proto3,oneof"`
+}
+
+type Envelope_ClientActionReply struct {
+	ClientActionReply *ClientActionReply `protobuf:"bytes,294,opt,name=client_action_reply,json=clientActionReply,proto3,oneof"`
+}
+
+type Envelope_ListConnectedClients struct {
+	ListConnectedClients *ListConnectedClients `protobuf:"bytes,295,opt,name=list_connected_clients,json=listConnectedClients,proto3,oneof"`
+}
+
+type Envelope_ConnectedClients struct {
+	ConnectedClients *ConnectedClients `protobuf:"bytes,296,opt,name=connected_clients,json=connectedClients,proto3,oneof"`
+}
+
+type Envelope_TriggerClientAction struct {
+	TriggerClientAction *TriggerClientAction `protobuf:"bytes,297,opt,name=trigger_client_action,json=triggerClientAction,proto3,oneof"`
+}
+
+type Envelope_TriggerClientActionResult struct {
+	TriggerClientActionResult *TriggerClientActionResult `protobuf:"bytes,298,opt,name=trigger_client_action_result,json=triggerClientActionResult,proto3,oneof"`
+}
+
+type Envelope_ClientActionRegistered struct {
+	ClientActionRegistered *ClientActionRegistered `protobuf:"bytes,299,opt,name=client_action_registered,json=clientActionRegistered,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -3346,6 +3459,22 @@ func (*Envelope_KillSessionProcess) isEnvelope_Body() {}
 
 func (*Envelope_KillSessionProcessResult) isEnvelope_Body() {}
 
+func (*Envelope_WatchClientActions) isEnvelope_Body() {}
+
+func (*Envelope_ClientActionRequest) isEnvelope_Body() {}
+
+func (*Envelope_ClientActionReply) isEnvelope_Body() {}
+
+func (*Envelope_ListConnectedClients) isEnvelope_Body() {}
+
+func (*Envelope_ConnectedClients) isEnvelope_Body() {}
+
+func (*Envelope_TriggerClientAction) isEnvelope_Body() {}
+
+func (*Envelope_TriggerClientActionResult) isEnvelope_Body() {}
+
+func (*Envelope_ClientActionRegistered) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3415,7 +3544,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xc7d\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xfbi\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3645,7 +3774,15 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x16list_session_processes\x18\xf2\x01 \x01(\v2\x1d.mako.v2.ListSessionProcessesH\x00R\x14listSessionProcesses\x12I\n" +
 	"\x11session_processes\x18\xf3\x01 \x01(\v2\x19.mako.v2.SessionProcessesH\x00R\x10sessionProcesses\x12P\n" +
 	"\x14kill_session_process\x18\xf4\x01 \x01(\v2\x1b.mako.v2.KillSessionProcessH\x00R\x12killSessionProcess\x12c\n" +
-	"\x1bkill_session_process_result\x18\xf5\x01 \x01(\v2!.mako.v2.KillSessionProcessResultH\x00R\x18killSessionProcessResultB\x06\n" +
+	"\x1bkill_session_process_result\x18\xf5\x01 \x01(\v2!.mako.v2.KillSessionProcessResultH\x00R\x18killSessionProcessResult\x12P\n" +
+	"\x14watch_client_actions\x18\xa4\x02 \x01(\v2\x1b.mako.v2.WatchClientActionsH\x00R\x12watchClientActions\x12S\n" +
+	"\x15client_action_request\x18\xa5\x02 \x01(\v2\x1c.mako.v2.ClientActionRequestH\x00R\x13clientActionRequest\x12M\n" +
+	"\x13client_action_reply\x18\xa6\x02 \x01(\v2\x1a.mako.v2.ClientActionReplyH\x00R\x11clientActionReply\x12V\n" +
+	"\x16list_connected_clients\x18\xa7\x02 \x01(\v2\x1d.mako.v2.ListConnectedClientsH\x00R\x14listConnectedClients\x12I\n" +
+	"\x11connected_clients\x18\xa8\x02 \x01(\v2\x19.mako.v2.ConnectedClientsH\x00R\x10connectedClients\x12S\n" +
+	"\x15trigger_client_action\x18\xa9\x02 \x01(\v2\x1c.mako.v2.TriggerClientActionH\x00R\x13triggerClientAction\x12f\n" +
+	"\x1ctrigger_client_action_result\x18\xaa\x02 \x01(\v2\".mako.v2.TriggerClientActionResultH\x00R\x19triggerClientActionResult\x12\\\n" +
+	"\x18client_action_registered\x18\xab\x02 \x01(\v2\x1f.mako.v2.ClientActionRegisteredH\x00R\x16clientActionRegisteredB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3867,6 +4004,14 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*SessionProcesses)(nil),              // 198: mako.v2.SessionProcesses
 	(*KillSessionProcess)(nil),            // 199: mako.v2.KillSessionProcess
 	(*KillSessionProcessResult)(nil),      // 200: mako.v2.KillSessionProcessResult
+	(*WatchClientActions)(nil),            // 201: mako.v2.WatchClientActions
+	(*ClientActionRequest)(nil),           // 202: mako.v2.ClientActionRequest
+	(*ClientActionReply)(nil),             // 203: mako.v2.ClientActionReply
+	(*ListConnectedClients)(nil),          // 204: mako.v2.ListConnectedClients
+	(*ConnectedClients)(nil),              // 205: mako.v2.ConnectedClients
+	(*TriggerClientAction)(nil),           // 206: mako.v2.TriggerClientAction
+	(*TriggerClientActionResult)(nil),     // 207: mako.v2.TriggerClientActionResult
+	(*ClientActionRegistered)(nil),        // 208: mako.v2.ClientActionRegistered
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4069,11 +4214,19 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	198, // 197: mako.v2.Envelope.session_processes:type_name -> mako.v2.SessionProcesses
 	199, // 198: mako.v2.Envelope.kill_session_process:type_name -> mako.v2.KillSessionProcess
 	200, // 199: mako.v2.Envelope.kill_session_process_result:type_name -> mako.v2.KillSessionProcessResult
-	200, // [200:200] is the sub-list for method output_type
-	200, // [200:200] is the sub-list for method input_type
-	200, // [200:200] is the sub-list for extension type_name
-	200, // [200:200] is the sub-list for extension extendee
-	0,   // [0:200] is the sub-list for field type_name
+	201, // 200: mako.v2.Envelope.watch_client_actions:type_name -> mako.v2.WatchClientActions
+	202, // 201: mako.v2.Envelope.client_action_request:type_name -> mako.v2.ClientActionRequest
+	203, // 202: mako.v2.Envelope.client_action_reply:type_name -> mako.v2.ClientActionReply
+	204, // 203: mako.v2.Envelope.list_connected_clients:type_name -> mako.v2.ListConnectedClients
+	205, // 204: mako.v2.Envelope.connected_clients:type_name -> mako.v2.ConnectedClients
+	206, // 205: mako.v2.Envelope.trigger_client_action:type_name -> mako.v2.TriggerClientAction
+	207, // 206: mako.v2.Envelope.trigger_client_action_result:type_name -> mako.v2.TriggerClientActionResult
+	208, // 207: mako.v2.Envelope.client_action_registered:type_name -> mako.v2.ClientActionRegistered
+	208, // [208:208] is the sub-list for method output_type
+	208, // [208:208] is the sub-list for method input_type
+	208, // [208:208] is the sub-list for extension type_name
+	208, // [208:208] is the sub-list for extension extendee
+	0,   // [0:208] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4082,6 +4235,7 @@ func file_mako_v2_envelope_proto_init() {
 		return
 	}
 	file_mako_v2_chat_proto_init()
+	file_mako_v2_client_actions_proto_init()
 	file_mako_v2_decision_proto_init()
 	file_mako_v2_devices_proto_init()
 	file_mako_v2_files_proto_init()
@@ -4301,6 +4455,14 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SessionProcesses)(nil),
 		(*Envelope_KillSessionProcess)(nil),
 		(*Envelope_KillSessionProcessResult)(nil),
+		(*Envelope_WatchClientActions)(nil),
+		(*Envelope_ClientActionRequest)(nil),
+		(*Envelope_ClientActionReply)(nil),
+		(*Envelope_ListConnectedClients)(nil),
+		(*Envelope_ConnectedClients)(nil),
+		(*Envelope_TriggerClientAction)(nil),
+		(*Envelope_TriggerClientActionResult)(nil),
+		(*Envelope_ClientActionRegistered)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

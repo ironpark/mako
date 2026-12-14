@@ -84,6 +84,10 @@ type prefs struct {
 	Daemon       string `json:"daemon"`                   // socket of an external daemon; empty is the local one
 	DaemonMode   string `json:"daemon_mode"`              // auto, embedded or external; see daemonlink.go
 	DaemonOnQuit string `json:"daemon_on_quit,omitempty"` // keep, ask, stop, or stop_all; see tray.go
+	// AllowRemoteControl opts this desktop window into executing incoming
+	// remote UI actions (focus_session, zoom_pane, switch_space, etc.) from
+	// `mako client action` or built-in agent MCP tools; false by default.
+	AllowRemoteControl bool `json:"allow_remote_control,omitempty"`
 
 	// Updates
 	UpdateChannel string `json:"update_channel,omitempty"` // stable or beta; see updater.go

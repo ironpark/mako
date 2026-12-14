@@ -57,6 +57,7 @@ type layoutState struct {
 	// view-only; never persisted into Layout or workspace.json) and
 	// independent Space windows (see multiwindow.go).
 	DetachedPanes *ggui.StateValue[map[paneRef]bool]
+	ZoomedPanes   *ggui.StateValue[map[string]int]
 	SpaceWindows  *ggui.StateValue[map[string]bool]
 	paneWindows   map[paneRef]*paneWindow
 	paneOwners    map[paneRef]*spaceWindowState
@@ -126,6 +127,7 @@ func newLayoutState(doc *layoutdoc.Doc, blocks *blockRegistry, prefsSig *ggui.St
 		tabEases:      map[paneRef]*tabEase{},
 		revealedTab:   map[int]string{},
 		DetachedPanes: ggui.State(map[paneRef]bool{}).WithEqual(maps.Equal[map[paneRef]bool]),
+		ZoomedPanes:   ggui.State(map[string]int{}).WithEqual(maps.Equal[map[string]int]),
 		SpaceWindows:  ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
 		paneWindows:   map[paneRef]*paneWindow{},
 		paneOwners:    map[paneRef]*spaceWindowState{},

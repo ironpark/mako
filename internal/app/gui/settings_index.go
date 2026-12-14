@@ -116,4 +116,5 @@ var settingsIndex = []settingsEntry{
 	{Section: "general", Heading: "Idle agents", Title: "Put idle agents to sleep", Hint: "Stop the program of an agent out of view once it has rested at its prompt, with no subagent, background task or session of its own at work and nothing asked of you, to free its memory. It picks its conversation up again when you open it."},
 	{Section: "general", Heading: "Idle agents", Title: "After", Hint: "Minutes at rest before an agent is put to sleep."},
 	{Section: "general", Heading: "Connection", Title: "External daemon", Hint: "The socket of the makod to use when the daemon does not run in the app. Empty is this machine's; it relays to the rest of the mesh."},
+	{Section: "general", Heading: "Connection", Title: "Allow remote control", Hint: "Let CLI commands and agents trigger window actions on this app, such as focusing a session, switching spaces, or zooming a pane."},
 }

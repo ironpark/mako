@@ -202,7 +202,11 @@ func setup(m *model) {
 		if p.UpdateChannel != prev.UpdateChannel {
 			m.setUpdaterChannel(p.UpdateChannel)
 		}
+		m.syncClientActionsState()
 	})
+	ggui.Watch(m.layout.Selected, func(string) { m.syncClientActionsState() })
+	ggui.Watch(m.layout.ZoomedPanes, func(map[string]int) { m.syncClientActionsState() })
+	ggui.Watch(m.spaceSet, func(spaceSet) { m.syncClientActionsState() })
 	ggui.Watch(m.settings.Page, func(page string) {
 		if page != "settings" {
 			m.stopRecordingShortcut()
