@@ -233,11 +233,16 @@ func RenderGuardFile(hosts []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Note: OpenSSH < 10 (e.g. OpenSSH 9.6p1 on Ubuntu 24.04) tokenizes
+	// ssh_config lines with strdelim(), which terminates double-quoted strings at
+	// the next '"' without unescaping '\"'. Keep the Match exec command completely
+	// free of inner quotes and shell variable expansion.
+	execCmd := fmt.Sprintf("printenv TERM | grep -qx %s", TermName)
 	var b strings.Builder
 	b.WriteString("# Managed by `mako terminfo`. Do not edit manually.\n")
 	if len(norm) == 0 {
 		b.WriteString(guardHostsPrefix + "\n")
-		fmt.Fprintf(&b, "Match final exec \"test \\\"$TERM\\\" = %s\"\n", TermName)
+		fmt.Fprintf(&b, "Match final exec %q\n", execCmd)
 	} else {
 		b.WriteString(guardHostsPrefix + " " + strings.Join(norm, ",") + "\n")
 		neg := make([]string, 0, len(norm)+1)
@@ -246,7 +251,7 @@ func RenderGuardFile(hosts []string) (string, error) {
 		}
 		neg = append(neg, "*")
 		patList := strings.Join(neg, ",")
-		fmt.Fprintf(&b, "Match final host %s originalhost %s exec \"test \\\"$TERM\\\" = %s\"\n", patList, patList, TermName)
+		fmt.Fprintf(&b, "Match final host %s originalhost %s exec %q\n", patList, patList, execCmd)
 	}
 	fmt.Fprintf(&b, "    SetEnv TERM=%s\n", FallbackTerm)
 	return b.String(), nil

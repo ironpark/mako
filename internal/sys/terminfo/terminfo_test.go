@@ -54,6 +54,33 @@ func TestSourceContainsCanonicalHeaderAndCapabilities(t *testing.T) {
 	}
 }
 
+func TestRenderGuardFileNoInnerQuotesForOpenSSH9Compat(t *testing.T) {
+	// OpenSSH <= 9.6p1 strdelim() splits on the first inner '"' without
+	// unescaping '\"'. Verify rendered Match lines use strictly two double
+	// quotes (around the exec argument) and zero backslashes.
+	for _, hosts := range [][]string{nil, {"prod", "10.0.0.5"}} {
+		rendered, err := RenderGuardFile(hosts)
+		if err != nil {
+			t.Fatalf("RenderGuardFile(%v): %v", hosts, err)
+		}
+		if strings.Contains(rendered, `\"`) || strings.Contains(rendered, `\`) {
+			t.Errorf("RenderGuardFile(%v) must not contain backslash escapes:\n%s", hosts, rendered)
+		}
+		foundMatch := false
+		for line := range strings.SplitSeq(rendered, "\n") {
+			if strings.HasPrefix(line, "Match ") {
+				foundMatch = true
+				if n := strings.Count(line, `"`); n != 2 {
+					t.Errorf("Match line quote count = %d, want 2:\n%s", n, line)
+				}
+			}
+		}
+		if !foundMatch {
+			t.Errorf("RenderGuardFile(%v) missing Match line:\n%s", hosts, rendered)
+		}
+	}
+}
+
 func TestNormalizeHostPatternAndValidateSSHTarget(t *testing.T) {
 	valid := []struct {
 		raw         string
