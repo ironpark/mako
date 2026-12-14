@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/app/mobiled"
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -289,15 +290,27 @@ func TestMobiledPeersAndRelaysToFullDaemon(t *testing.T) {
 		t.Fatalf("relayed Tunnel: %v", err)
 	}
 	defer tun.Close()
-	if _, err := tun.Write([]byte("ping")); err != nil {
-		t.Fatalf("tunnel write: %v", err)
+	checkEcho := func(msg string) {
+		t.Helper()
+		if _, err := tun.Write([]byte(msg)); err != nil {
+			t.Fatalf("tunnel write: %v", err)
+		}
+		buf := make([]byte, len(msg))
+		if _, err := io.ReadFull(tun, buf); err != nil {
+			t.Fatalf("tunnel read: %v", err)
+		}
+		if string(buf) != msg {
+			t.Fatalf("tunnel echo = %q, want %q", buf, msg)
+		}
 	}
-	buf := make([]byte, 4)
-	if _, err := io.ReadFull(tun, buf); err != nil {
-		t.Fatalf("tunnel read: %v", err)
-	}
-	if string(buf) != "ping" {
-		t.Fatalf("tunnel echo = %q, want ping", string(buf))
+	checkEcho("ping")
+	// Losing and regaining Internet validation must preserve the original
+	// LAN stream, even when the configured set of WAN networks is empty.
+	for _, kind := range []p2p.NetworkChangeKind{p2p.NetworkChangeTopology, p2p.NetworkChangeUp} {
+		if err := mob.NotifyNetworkChange(ctx, p2p.NetworkChange{Kind: kind, Networks: []string{"@wan"}, ResetConnections: true}); err != nil {
+			t.Fatal(err)
+		}
+		checkEcho("same stream")
 	}
 
 	// 8. ListSessions succeeds (returns desktop's sessions slice, empty here).

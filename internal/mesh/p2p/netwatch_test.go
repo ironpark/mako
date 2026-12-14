@@ -556,3 +556,28 @@ func TestRefreshLANAddrsUpdatesRouterInfoAndNotifiesCallback(t *testing.T) {
 		t.Fatalf("ProbeInfoWithControl error = %v, want %v", err, boom)
 	}
 }
+
+func TestTopologyTargetsPreserveStableLAN(t *testing.T) {
+	primary := netip.MustParseAddr("192.168.1.20")
+	h := &Host{lanLastPrimary: primary, networkNames: []string{"lan", "ivnp_net", "private"}}
+	for _, tc := range []struct {
+		name          string
+		ip            netip.Addr
+		lan, snapshot bool
+		want          string
+	}{
+		{"secondary interface", primary, false, true, "ivnp_net,private"},
+		{"tailscale rotation", primary, true, true, "ivnp_net,private"},
+		{"primary renumbered", netip.MustParseAddr("192.168.1.22"), true, true, "ivnp_net,private,lan"},
+		{"primary only", netip.MustParseAddr("192.168.1.24"), true, false, "lan"},
+		{"tailscale only host", netip.Addr{}, true, false, "lan"},
+	} {
+		if got := strings.Join(h.topologyTargets(tc.ip, tc.lan, tc.snapshot), ","); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	h.networkNames = []string{"lan"}
+	if got := h.topologyTargets(primary, false, true); len(got) != 0 {
+		t.Fatalf("LAN-only snapshot reset %v", got)
+	}
+}

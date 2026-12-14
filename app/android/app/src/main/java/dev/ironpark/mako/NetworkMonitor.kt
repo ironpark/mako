@@ -72,11 +72,17 @@ internal data class ParsedIp(
     override fun hashCode(): Int = 31 * isV4.hashCode() + bytes.contentHashCode()
 }
 
-internal data class LanSubnet(
-    val bytes: ByteArray,
+internal class LanSubnet(
+    bytes: ByteArray,
     val prefixLength: Int,
     val isV4: Boolean,
 ) {
+    // Compare routing prefixes, independent of host bits and privacy address rotation.
+    private val bytes = ByteArray(bytes.size) { i ->
+        val bits = (prefixLength - 8 * i).coerceIn(0, 8)
+        (bytes[i].toInt() and (0xff shl (8 - bits))).toByte()
+    }
+
     fun matches(ip: ParsedIp): Boolean {
         if (ip.isV4 != isV4 || ip.bytes.size != bytes.size) return false
         val maxBits = bytes.size * 8
@@ -114,7 +120,7 @@ internal data class TrackedNetwork(
     val hasCapabilities: Boolean = transport != NetworkTransport.OTHER,
     val hasIPv4: Boolean = true,
     val hasIPv6: Boolean = false,
-    val lanSubnets: List<LanSubnet> = emptyList(),
+    val lanSubnets: Set<LanSubnet> = emptySet(),
 )
 
 internal data class NetworkChangeDispatch(
@@ -238,15 +244,15 @@ internal class NetworkTransitionTracker {
         val nextPreferred = preferredInternetNetwork()?.id
         if (validated && !prev.validated) {
             if (nextPreferred == id) {
-                return listOf(NetworkChangeDispatch(KIND_UP, "", true))
+                return listOf(NetworkChangeDispatch(KIND_UP, WAN_NETWORKS, true))
             }
             if (nextPreferred != prevPreferred) {
-                return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+                return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true))
             }
             return emptyList()
         }
         if (nextPreferred != prevPreferred) {
-            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true))
         }
         return emptyList()
     }
@@ -276,10 +282,10 @@ internal class NetworkTransitionTracker {
                 }
             }
             if (nextPreferred == id) {
-                return listOf(NetworkChangeDispatch(KIND_UP, "", true))
+                return listOf(NetworkChangeDispatch(KIND_UP, WAN_NETWORKS, true))
             }
             if (nextPreferred != prevPreferred) {
-                return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+                return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true))
             }
             return emptyList()
         }
@@ -290,14 +296,14 @@ internal class NetworkTransitionTracker {
             return if (prevPreferred == id) {
                 listOf(
                     NetworkChangeDispatch(KIND_DOWN, LAN_NETWORK, true),
-                    NetworkChangeDispatch(KIND_TOPOLOGY, "", true),
+                    NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true),
                 )
             } else {
                 listOf(NetworkChangeDispatch(KIND_DOWN, LAN_NETWORK, true))
             }
         }
         if (prevPreferred == id || nextPreferred != prevPreferred) {
-            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true))
         }
         return emptyList()
     }
@@ -308,7 +314,7 @@ internal class NetworkTransitionTracker {
         linkSignature: String,
         hasIPv4: Boolean? = null,
         hasIPv6: Boolean? = null,
-        lanSubnets: List<LanSubnet>? = null,
+        lanSubnets: Set<LanSubnet>? = null,
     ): List<NetworkChangeDispatch> {
         if (isVpnTracked(id)) return emptyList()
         val prev = tracked[id] ?: return emptyList()
@@ -330,17 +336,19 @@ internal class NetworkTransitionTracker {
         if (!startupSettled || !prev.isUsable()) {
             return emptyList()
         }
+        val lanChanged = prev.transport.isLanCapable() && (sigChanged || prev.lanSubnets != updated.lanSubnets)
         if (id == preferredInternetNetwork()?.id) {
-            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+            val scope = if (lanChanged) "" else WAN_NETWORKS
+            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, scope, true))
         }
-        if (prev.transport.isLanCapable()) {
+        if (lanChanged) {
             return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, LAN_NETWORK, true))
         }
         if (prev.transport == NetworkTransport.CELLULAR && prev.validated && reachabilityChanged) {
             val v4Fallback = prev.hasIPv4 != updated.hasIPv4 && preferredLanNetwork { it.hasIPv4 }?.validated != true
             val v6Fallback = prev.hasIPv6 != updated.hasIPv6 && preferredLanNetwork { it.hasIPv6 }?.validated != true
             if (v4Fallback || v6Fallback) {
-                return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+                return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true))
             }
         }
         return emptyList()
@@ -363,14 +371,14 @@ internal class NetworkTransitionTracker {
             return if (prevPreferred == id) {
                 listOf(
                     NetworkChangeDispatch(KIND_DOWN, LAN_NETWORK, true),
-                    NetworkChangeDispatch(KIND_TOPOLOGY, "", true),
+                    NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true),
                 )
             } else {
                 listOf(NetworkChangeDispatch(KIND_DOWN, LAN_NETWORK, true))
             }
         }
         if (prevPreferred == id) {
-            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true))
         }
         return emptyList()
     }
@@ -471,7 +479,7 @@ internal class NetworkTransitionTracker {
         }
         val nextPreferred = preferredInternetNetwork()?.id
         if (nextPreferred != prevPreferred) {
-            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+            return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true))
         }
         return emptyList()
     }
@@ -518,6 +526,8 @@ internal class NetworkTransitionTracker {
         internal const val KIND_UP = "up"
         internal const val KIND_DOWN = "down"
         internal const val LAN_NETWORK = "lan"
+        // Expanded by mobiled against the host's configured overlays, including private meshes.
+        internal const val WAN_NETWORKS = "@wan"
 
         private fun NetworkTransport.isLanCapable(): Boolean =
             this == NetworkTransport.WIFI || this == NetworkTransport.ETHERNET
@@ -670,7 +680,7 @@ internal data class LinkMetadata(
     val signature: String,
     val hasIPv4: Boolean,
     val hasIPv6: Boolean,
-    val lanSubnets: List<LanSubnet>,
+    val lanSubnets: Set<LanSubnet>,
 )
 
 /**
@@ -889,7 +899,7 @@ internal class AndroidNetworkMonitor(
         private fun extractLinkMetadata(lp: LinkProperties): LinkMetadata {
             val iface = lp.interfaceName.orEmpty()
             val sigParts = LinkedHashSet<String>()
-            val lanSubnets = ArrayList<LanSubnet>()
+            val lanSubnets = mutableSetOf<LanSubnet>()
             var hasIPv4 = false
             var hasIPv6 = false
 

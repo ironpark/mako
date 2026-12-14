@@ -1588,7 +1588,9 @@ func (h *Host) handleOSNetworkChange() {
 	h.refreshLANAddrs(true)
 }
 
-func (h *Host) nonLANNetworkNames() []string {
+// NonLANNetworkNames returns the configured overlay handles, including private meshes.
+// An empty result must not be passed as a network scope: it would select all networks.
+func (h *Host) NonLANNetworkNames() []string {
 	var out []string
 	for _, name := range h.networkNames {
 		if name != lanNetworkName {
@@ -1596,6 +1598,20 @@ func (h *Host) nonLANNetworkNames() []string {
 		}
 	}
 	return out
+}
+
+// topologyTargets limits a snapshot-only change to overlays. Tailscale and
+// local Wi-Fi share the LAN controller, so keep its live sessions when only
+// Tailscale changed and the primary LAN address is still available.
+func (h *Host) topologyTargets(primary netip.Addr, lanChanged, snapshotChanged bool) []string {
+	var targets []string
+	if snapshotChanged {
+		targets = h.NonLANNetworkNames()
+	}
+	if lanChanged && (!primary.IsValid() || primary != h.lanLastPrimary) {
+		targets = append(targets, lanNetworkName)
+	}
+	return targets
 }
 
 func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
@@ -1669,6 +1685,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 
 	updCtx, cancel := context.WithTimeout(h.hostCtx(), 5*time.Second)
 
+	targets := h.topologyTargets(primary, lanChanged, snapChanged)
 	lanUpdateFailed := false
 	if h.lanDynamic && lanChanged {
 		if hasLAN {
@@ -1753,7 +1770,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}); err != nil {
 			h.log.Debug("notify LAN down failed", "err", err)
 		}
-		if nonLAN := h.nonLANNetworkNames(); len(nonLAN) > 0 && snapChanged {
+		if nonLAN := h.NonLANNetworkNames(); len(nonLAN) > 0 && snapChanged {
 			if err := h.NotifyNetworkChange(updCtx, NetworkChange{
 				Kind:             NetworkChangeTopology,
 				Networks:         nonLAN,
@@ -1771,7 +1788,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}); err != nil {
 			h.log.Debug("notify LAN up failed", "err", err)
 		}
-		if nonLAN := h.nonLANNetworkNames(); len(nonLAN) > 0 && snapChanged {
+		if nonLAN := h.NonLANNetworkNames(); len(nonLAN) > 0 && snapChanged {
 			if err := h.NotifyNetworkChange(updCtx, NetworkChange{
 				Kind:             NetworkChangeTopology,
 				Networks:         nonLAN,
@@ -1783,11 +1800,14 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		notifyLAN = true
 		notifyNetwork = true
 	default:
-		if err := h.NotifyNetworkChange(updCtx, NetworkChange{
-			Kind:             NetworkChangeTopology,
-			ResetConnections: true,
-		}); err != nil {
-			h.log.Debug("notify network change failed", "err", err)
+		if len(targets) > 0 {
+			if err := h.NotifyNetworkChange(updCtx, NetworkChange{
+				Kind:             NetworkChangeTopology,
+				Networks:         targets,
+				ResetConnections: true,
+			}); err != nil {
+				h.log.Debug("notify network change failed", "err", err)
+			}
 		}
 		notifyLAN = lanChanged || ((fromOSWatcher || snapChanged) && h.lanEnabled)
 		notifyNetwork = true

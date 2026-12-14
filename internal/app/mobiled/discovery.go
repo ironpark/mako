@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -436,7 +437,37 @@ func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
 	return res.ID.String(), d.p2p.Ensure(ctx, res.ID.String(), addrs)
 }
 
+// RefreshDiscovery requests a fresh mDNS browser without resetting any transport.
+func (d *Daemon) RefreshDiscovery() {
+	select {
+	case d.rescan <- struct{}{}:
+	default:
+	}
+}
+
+// zeroconf caches already delivered instances until a goodbye or resolver
+// restart. A sleeping or renumbered computer may never send a goodbye.
+func (d *Daemon) refreshMissingPeers() {
+	if !d.config().Discovery.MDNS || d.p2p == nil {
+		return
+	}
+	peers := d.peers.list()
+	if len(peers) > 0 && !slices.ContainsFunc(peers, func(n *protocol.Node) bool {
+		return !d.p2p.Connected(n.GetPeerId())
+	}) {
+		return
+	}
+	select {
+	case d.mdnsBrowseRefresh <- struct{}{}:
+	default:
+	}
+}
+
 func (d *Daemon) maintain(ctx context.Context) {
+	// Coalesce drops and foreground events, retaining one pending request
+	// during the cooldown so a second transition is never lost.
+	var nextScan time.Time
+	pending := false
 	prune := time.NewTicker(30 * time.Second)
 	defer prune.Stop()
 	due := time.NewTicker(time.Second)
@@ -445,7 +476,10 @@ func (d *Daemon) maintain(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-d.rescan:
+			pending = true
 		case <-prune.C:
+			pending = true
 			if d.p2p != nil {
 				active := make(map[string]bool)
 				for _, p := range d.p2p.Peers() {
@@ -460,6 +494,11 @@ func (d *Daemon) maintain(ctx context.Context) {
 				d.link(node)
 			}
 		case now := <-due.C:
+			if pending && !now.Before(nextScan) {
+				d.refreshMissingPeers()
+				nextScan = now.Add(5 * time.Second)
+				pending = false
+			}
 			if due := d.relinkDue(now); len(due) > 0 {
 				d.relinkPeers(due)
 			}

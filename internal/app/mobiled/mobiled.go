@@ -76,6 +76,7 @@ type Daemon struct {
 	statusPoke        chan struct{}
 	mdnsAdvRefresh    chan struct{}
 	mdnsBrowseRefresh chan struct{}
+	rescan            chan struct{}
 	staticWake        chan struct{}
 
 	socketControl func(network, address string, c syscall.RawConn) error
@@ -99,6 +100,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		statusPoke:        make(chan struct{}, 1),
 		mdnsAdvRefresh:    make(chan struct{}, 1),
 		mdnsBrowseRefresh: make(chan struct{}, 1),
+		rescan:            make(chan struct{}, 1),
 		staticWake:        make(chan struct{}),
 		mobile:            true,
 	}

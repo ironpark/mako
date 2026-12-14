@@ -15,6 +15,36 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class NetworkMonitorTest {
+    @Test fun validationFlapsKeepPrivateTrafficOnTheSameWifi() {
+        val tracker = NetworkTransitionTracker()
+        tracker.onAvailable(TrackedNetwork(1L, NetworkTransport.WIFI, validated = true))
+        tracker.onAvailable(TrackedNetwork(2L, NetworkTransport.CELLULAR, validated = true))
+        tracker.finishStartup()
+        for (valid in listOf(false, true)) {
+            val events = tracker.onCapabilitiesChanged(1L, NetworkTransport.WIFI, valid)
+            assertEquals(listOf(NetworkChangeDispatch(if (valid) "up" else "topology", "@wan", true)), events)
+            assertEquals(1L, tracker.selectNetworkForAddress("192.168.0.3:4243"))
+            assertEquals(if (valid) 1L else 2L, tracker.selectNetworkForAddress("203.0.113.10:443"))
+        }
+    }
+
+    @Test fun subnetComparisonIgnoresAddressOrderAndHostBitsButKeepsPartialPrefixes() {
+        fun subnet(ip: String) = LanSubnet(NetworkTransitionTracker.parseIp(ip)!!.bytes, 65, false)
+        val first = subnet("fd00::1")
+        val second = subnet("fd01::1")
+        val tracker = NetworkTransitionTracker()
+        tracker.onAvailable(TrackedNetwork(1L, NetworkTransport.WIFI, validated = true,
+            linkSignature = "wlan0", lanSubnets = setOf(first, second)))
+        tracker.finishStartup()
+        val rotated = setOf(second, subnet("fd00::7fff:0:0:1"), first)
+        assertEquals(2, rotated.size)
+        assertTrue(tracker.onLinkPropertiesChanged(1L, "wlan0", lanSubnets = rotated).isEmpty())
+        assertEquals(
+            listOf(NetworkChangeDispatch("topology", "", true)),
+            tracker.onLinkPropertiesChanged(1L, "wlan0", lanSubnets = setOf(second, subnet("fd00::8000:0:0:1"))),
+        )
+    }
+
     @Test fun multiNetworkStartupSettlingEmitsNoSpuriousReset() {
         val tracker = NetworkTransitionTracker()
         val wifi = TrackedNetwork(id = 1L, transport = NetworkTransport.WIFI, validated = true)
@@ -114,24 +144,24 @@ class NetworkMonitorTest {
             tracker.onAvailable(validatedWifi),
         )
 
-        // Losing validated Wi-Fi while cellular remains emits down("lan") then global topology.
+        // Losing validated Wi-Fi while cellular remains emits down("lan") then WAN topology.
         assertEquals(
             listOf(
                 NetworkChangeDispatch("down", "lan", true),
-                NetworkChangeDispatch("topology", "", true),
+                NetworkChangeDispatch("topology", "@wan", true),
             ),
             tracker.onLost(11L),
         )
     }
 
-    @Test fun singleNetworkCaptivePortalValidationAndDozeUnblockEmitGlobalUp() {
+    @Test fun validationOnlyRestartsWanButDozeUnblockRestoresAllNetworks() {
         val tracker = NetworkTransitionTracker()
         tracker.onAvailable(TrackedNetwork(id = 1L, transport = NetworkTransport.WIFI, validated = false))
         tracker.finishStartup()
 
-        // Single active network passing captive-portal validation emits global up.
+        // Single active network passing captive-portal validation emits WAN up.
         assertEquals(
-            listOf(NetworkChangeDispatch("up", "", true)),
+            listOf(NetworkChangeDispatch("up", "@wan", true)),
             tracker.onCapabilitiesChanged(1L, NetworkTransport.WIFI, validated = true),
         )
 
@@ -175,7 +205,7 @@ class NetworkMonitorTest {
                 validated = true,
                 hasIPv4 = true,
                 hasIPv6 = false,
-                lanSubnets = listOf(ethSubnet),
+                lanSubnets = setOf(ethSubnet),
             )
         )
         tracker.onAvailable(
@@ -185,7 +215,7 @@ class NetworkMonitorTest {
                 validated = true,
                 hasIPv4 = true,
                 hasIPv6 = true,
-                lanSubnets = listOf(wifiSubnet, wifiUlaSubnet),
+                lanSubnets = setOf(wifiSubnet, wifiUlaSubnet),
             )
         )
         tracker.onAvailable(
@@ -304,11 +334,11 @@ class NetworkMonitorTest {
             tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.2.50/24"),
         )
 
-        // Wi-Fi -> Cellular failover still emits down("lan") AND global topology while VPN is active.
+        // Wi-Fi -> Cellular failover still emits down("lan") AND WAN topology while VPN is active.
         assertEquals(
             listOf(
                 NetworkChangeDispatch("down", "lan", true),
-                NetworkChangeDispatch("topology", "", true),
+                NetworkChangeDispatch("topology", "@wan", true),
             ),
             tracker.onLost(10L),
         )
@@ -369,7 +399,7 @@ class NetworkMonitorTest {
         // Losing Wi-Fi IPv6 default route without changing interface addresses flips
         // IPv6 WAN selection to cellular and notifies existing IVNP sessions.
         assertEquals(
-            listOf(NetworkChangeDispatch("topology", "", true)),
+            listOf(NetworkChangeDispatch("topology", "@wan", true)),
             tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.1.10/24", hasIPv4 = true, hasIPv6 = false),
         )
         assertEquals(20L, tracker.selectNetworkForAddress("[2001:db8::1]:443"))
@@ -387,7 +417,7 @@ class NetworkMonitorTest {
                 validated = true,
                 hasIPv4 = true,
                 hasIPv6 = false,
-                lanSubnets = listOf(ulaSubnet),
+                lanSubnets = setOf(ulaSubnet),
             )
         )
         // IPv6-capable cellular.
@@ -437,7 +467,7 @@ class NetworkMonitorTest {
         assertEquals(
             listOf(
                 NetworkChangeDispatch("down", "lan", true),
-                NetworkChangeDispatch("topology", "", true),
+                NetworkChangeDispatch("topology", "@wan", true),
             ),
             tracker.onBlockedStatusChanged(11L, blocked = true),
         )

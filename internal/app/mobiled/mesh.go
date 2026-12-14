@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -137,6 +138,15 @@ func (d *Daemon) NotifyNetworkChange(ctx context.Context, change p2p.NetworkChan
 	h := d.p2pPtr.Load()
 	if h == nil {
 		return nil
+	}
+	// Resolve Android's WAN scope here, after debounce, so it includes any
+	// private mesh without treating a LAN-only host as a global reset.
+	if len(change.Networks) == 1 && change.Networks[0] == "@wan" {
+		change.Networks = h.NonLANNetworkNames()
+		if len(change.Networks) == 0 {
+			return nil
+		}
+		return h.NotifyNetworkChange(ctx, change)
 	}
 	err := h.NotifyNetworkChange(ctx, change)
 	if err != nil || (ctx != nil && ctx.Err() != nil) || d.ctx.Err() != nil {
@@ -302,12 +312,37 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 }
 
 type linkTry struct {
+	hints  []string
 	busy   bool
 	relink bool
 	cancel context.CancelFunc
 	fails  int
 	next   time.Time
 	err    string
+}
+
+// A newly discovered LAN endpoint can recover a failed or stalled dial.
+// Reordered or repeated DNS answers must not defeat the retry backoff.
+func (try *linkTry) updateHints(node *protocol.Node) {
+	if node.GetSource() != "mdns" || (!try.busy && try.next.IsZero()) {
+		return
+	}
+	for _, addr := range node.GetMultiaddrs() {
+		if slices.Contains(try.hints, addr) {
+			continue
+		}
+		endpoint, err := netip.ParseAddrPort(addr)
+		if err != nil || endpoint.Port() == 0 || !p2p.IsPermittedLocalIP(endpoint.Addr().AsSlice()) {
+			continue
+		}
+		try.fails = 0
+		try.next = time.Time{}
+		if try.busy {
+			try.relink = true
+			try.cancel()
+		}
+		return
+	}
 }
 
 func relinkWait(fails int) time.Duration {
@@ -334,12 +369,14 @@ func (d *Daemon) link(node *protocol.Node) {
 		try = &linkTry{}
 		d.linking[id] = try
 	}
+	try.updateHints(node)
 	if try.busy || time.Now().Before(try.next) {
 		d.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, linkTimeout)
 	try.busy = true
+	try.hints = node.GetMultiaddrs()
 	try.cancel = cancel
 	d.mu.Unlock()
 	go func() {
@@ -368,6 +405,10 @@ func (d *Daemon) link(node *protocol.Node) {
 		d.mu.Unlock()
 		d.changes.fire(true, false)
 		if retryNow {
+			// Discovery may have replaced the address while Ensure was in flight.
+			if latest, ok := d.peers.get(node.GetId()); ok && latest.GetPeerId() == id {
+				node = latest
+			}
 			d.link(node)
 		}
 	}()
@@ -379,6 +420,7 @@ func (d *Daemon) onDrop(id string) {
 		return
 	}
 	d.relink(id)
+	d.RefreshDiscovery()
 }
 
 func (d *Daemon) onEvict(id string) {

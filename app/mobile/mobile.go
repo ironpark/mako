@@ -113,12 +113,22 @@ func isLoopbackAddress(address string) bool {
 	return err == nil && ip.Unmap().IsLoopback()
 }
 
+// RefreshDiscovery asks the running node to look for missing LAN peers on resume.
+func RefreshDiscovery() {
+	activeMu.RLock()
+	defer activeMu.RUnlock()
+	if active != nil && active.daemon != nil {
+		active.daemon.RefreshDiscovery()
+	}
+}
+
 // NotifyNetworkChange queues a debounced OS network transition event for the
 // running mobile daemon's embedded IVNP router.
 //
 // kind must be one of "topology", "up", or "down" (case-insensitive).
 // networks is an optional comma-separated list of IVNP network names (for
-// example "lan" or "ivnp_net,i2p"); empty targets all router networks.
+// example "lan" or "ivnp_net,i2p"); "@wan" alone targets all non-LAN
+// networks and empty targets all router networks.
 // When resetConnections is true, stale transport sessions on affected networks
 // are reset immediately without waiting for streaming RTO expiry.
 func NotifyNetworkChange(kind, networks string, resetConnections bool) error {

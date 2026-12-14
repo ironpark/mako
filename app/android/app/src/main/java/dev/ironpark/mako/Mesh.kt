@@ -187,7 +187,10 @@ class Mesh(
                 _loaded.value = true
             }
             launch { follow() }
+            var resuming = false
             foreground.collectLatest { shown ->
+                if (shown && resuming) Mobile.refreshDiscovery()
+                resuming = !shown
                 while (shown) {
                     refreshSessions()
                     // A computer whose record says nothing of its workspace,
