@@ -96,6 +96,17 @@ type settingsState struct {
 	AccessNote *ggui.StateValue[string]
 	AccessKey  *ggui.StateValue[string]
 	asked      map[string]ui.ToastID
+
+	// Diagnostics holds the latest DoctorReport, check/SSH options, and the
+	// most recently exported redacted diagnostic bundle path.
+	Doctor           *ggui.StateValue[*protocol.DoctorReport]
+	DoctorLoading    *ggui.StateValue[bool]
+	DoctorErr        *ggui.StateValue[string]
+	DoctorIncludeSSH *ggui.StateValue[bool]
+	BundleAnonymize  *ggui.StateValue[bool]
+	BundleExporting  *ggui.StateValue[bool]
+	BundlePath       *ggui.StateValue[string]
+	BundleErr        *ggui.StateValue[string]
 }
 
 func newSettingsState(cfg *config.Config) *settingsState {
@@ -131,6 +142,14 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		AccessNote:          ggui.State(""),
 		AccessKey:           ggui.State(""),
 		asked:               map[string]ui.ToastID{},
+		Doctor:              ggui.State((*protocol.DoctorReport)(nil)).WithEqual(func(a, b *protocol.DoctorReport) bool { return proto.Equal(a, b) }),
+		DoctorLoading:       ggui.State(false),
+		DoctorErr:           ggui.State(""),
+		DoctorIncludeSSH:    ggui.State(false),
+		BundleAnonymize:     ggui.State(false),
+		BundleExporting:     ggui.State(false),
+		BundlePath:          ggui.State(""),
+		BundleErr:           ggui.State(""),
 	}
 }
 

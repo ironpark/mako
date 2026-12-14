@@ -7,8 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ironpark/mako/internal/diag"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -58,11 +60,12 @@ type daemonLink struct {
 	accessStale  atomic.Bool
 	wsStale      atomic.Bool
 	devicesStale atomic.Bool
-	// pluginsStale, agentBlocksStale, and configStale say the next poll reloads
-	// plugins, agent blocks, or synced config.json/skills/templates.
+	// pluginsStale, agentBlocksStale, configStale, and doctorStale say the next
+	// poll reloads plugins, agent blocks, synced config, or node diagnostics.
 	pluginsStale     atomic.Bool
 	agentBlocksStale atomic.Bool
 	configStale      atomic.Bool
+	doctorStale      atomic.Bool
 }
 
 func newDaemonLink(addr, daemon string) *daemonLink {
@@ -260,6 +263,7 @@ func (l *daemonLink) stale() {
 	l.wsStale.Store(true)
 	l.pluginsStale.Store(true)
 	l.agentBlocksStale.Store(true)
+	l.doctorStale.Store(true)
 }
 
 // setApproveInApp mirrors the setting, and has the watch stream asked
@@ -464,6 +468,21 @@ func (m *model) poll(ctx context.Context) {
 	gen := m.link.generation()
 	c, err := m.link.client(ctx)
 	if err != nil {
+		if m.link.doctorStale.Swap(false) && isDefaultDaemonSocket(m.link.externalAddr()) {
+			offlineCtx, cancelOffline := context.WithTimeout(ctx, 4*time.Second)
+			rep, derr := diag.Run(offlineCtx, diag.Options{
+				ClientVersion:  config.Version,
+				ClientRevision: uint32(protocol.Revision),
+			})
+			cancelOffline()
+			if derr == nil && rep != nil {
+				m.post(func() {
+					if m.link.generation() == gen {
+						m.settings.Doctor.Set(rep)
+					}
+				})
+			}
+		}
 		m.post(func() {
 			if m.link.generation() != gen {
 				return
@@ -528,6 +547,23 @@ func (m *model) poll(ctx context.Context) {
 		}
 	}
 	configStale := m.link.configStale.Swap(false)
+	var doctorRep *protocol.DoctorReport
+	if docStale := m.link.doctorStale.Swap(false); docStale {
+		if rep, derr := c.RunDoctor(reqCtx, &protocol.RunDoctor{
+			ClientVersion:  config.Version,
+			ClientRevision: uint32(protocol.Revision),
+		}); derr == nil && rep != nil {
+			doctorRep = diag.MergeClientChecks(rep, config.Version, uint32(protocol.Revision), nil)
+		} else if askAgain(&m.link.doctorStale, docStale, derr) {
+			doctorRep = nil
+		} else if isDefaultDaemonSocket(m.link.externalAddr()) {
+			// Older daemon without RunDoctor: inspect local diagnostics & crashes.
+			doctorRep, _ = diag.Run(reqCtx, diag.Options{
+				ClientVersion:  config.Version,
+				ClientRevision: uint32(protocol.Revision),
+			})
+		}
+	}
 	self := c.Node()
 	now := time.Now()
 	live := liveNodes(self, nodes, now)
@@ -612,6 +648,9 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if configStale && m.link.generation() == gen {
 			m.reloadSyncedConfig()
+		}
+		if doctorRep != nil && m.link.generation() == gen {
+			m.settings.Doctor.Set(doctorRep)
 		}
 	})
 }

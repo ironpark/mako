@@ -243,6 +243,17 @@ var cliCommandCatalog = []cliCommandSpec{
 		},
 	},
 	{
+		Name:        "doctor",
+		Summary:     "Run health checks, inspect crashes, or export a redacted diagnostic bundle",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+			{Name: "ssh", Summary: "Probe configured SSH hosts for reachability and remote makod parity", DoubleDash: true},
+			{Name: "bundle", ValueName: "out.zip", Summary: "Write a secret-redacted diagnostic bundle .zip", DoubleDash: true, Value: fileValue},
+			{Name: "anonymize", Summary: "Anonymize peer IDs, node names, hostnames, and $HOME paths", DoubleDash: true},
+		},
+	},
+	{
 		Name:    "completion",
 		Summary: "Generate shell completion scripts",
 		Args: []cliArgSpec{

@@ -29,7 +29,9 @@ func main() {
 	// Opened from the Finder or a desktop's menu, the app takes the login
 	// shell's PATH so it can locate makod and user tools.
 	_ = platform.LoadShellEnv()
-	keepCrashes()
+	crashGuard := keepCrashes()
+	defer crashGuard.Close()
+	defer crashGuard.Recover()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -58,6 +60,7 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mako-gui:", err)
 		stop()
+		_ = crashGuard.Close()
 		os.Exit(1)
 	}
 	if *renderDir != "" {
@@ -69,6 +72,7 @@ func main() {
 		if err := gui.Preview(cfg, *daemonAddr, *renderDir, w, h); err != nil {
 			fmt.Fprintln(os.Stderr, "mako-gui:", err)
 			stop()
+			_ = crashGuard.Close()
 			os.Exit(1)
 		}
 		stop()
@@ -81,7 +85,7 @@ func main() {
 	}
 	if err := gui.Run(cfg, *daemonAddr); err != nil {
 		stop()
-		exitWith(err)
+		exitWith(crashGuard, err)
 	}
 	stop()
 }

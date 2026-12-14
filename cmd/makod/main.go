@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/app/ahp"
 	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/sys/crashdump"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/memlimit"
 	"github.com/ironpark/mako/internal/sys/shellenv"
@@ -27,8 +28,14 @@ import (
 const memoryLimit = 192 << 20
 
 func main() {
+	if code := runMain(); code != 0 {
+		os.Exit(code)
+	}
+}
+
+func runMain() int {
 	if daemon.HookMain() {
-		return
+		return 0
 	}
 	var (
 		listen     = flag.String("listen", "", "IVNP listen address, host:port (default from config)")
@@ -42,24 +49,24 @@ func main() {
 
 	if *version {
 		fmt.Println("makod", config.Version)
-		return
+		return 0
 	}
 	if *printPaths {
 		dir, err := makoenv.Dir()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "resolve home dir: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 		sock, err := makoenv.SocketPath(dir)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "resolve socket path: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 		fmt.Printf("HOME=%s\nSOCK=%s\n", dir, sock)
 		if legacyRun := makoenv.LegacyRunDir(dir); legacyRun != "" {
 			fmt.Printf("LEGACY_SOCK=%s\n", filepath.Join(legacyRun, "daemon.sock"))
 		}
-		return
+		return 0
 	}
 
 	level := slog.LevelInfo
@@ -73,9 +80,17 @@ func main() {
 	dirLock, err := daemon.LockDir("")
 	if err != nil {
 		log.Error("daemon stopped", "err", err)
-		os.Exit(1)
+		return 1
 	}
 	defer dirLock.Release()
+
+	crashGuard, _ := crashdump.Install(crashdump.Options{
+		Component: "makod",
+		Version:   config.Version,
+	})
+	crashGuard.OnCrash(dirLock.Release)
+	defer crashGuard.Close()
+	defer crashGuard.Recover()
 
 	// Started by launchd or systemd rather than a terminal, it takes the
 	// login shell's PATH, to find the agents it runs.
@@ -87,7 +102,7 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("load config", "err", err)
-		os.Exit(1)
+		return 1
 	}
 	if *listen != "" {
 		cfg.P2P.Listen = *listen
@@ -121,6 +136,7 @@ func main() {
 	}
 	if err := d.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Error("daemon stopped", "err", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

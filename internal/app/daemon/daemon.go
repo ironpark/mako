@@ -1082,6 +1082,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleTestSSHHost(ctx, stream, env, fromPeer)
 	case protocol.TypeInstallSSHHost:
 		return d.handleInstallSSHHost(ctx, stream, env, fromPeer)
+	case protocol.TypeRunDoctor:
+		return d.handleRunDoctor(ctx, stream, env, fromPeer)
+	case protocol.TypeExportDiagnosticBundle:
+		return d.handleExportDiagnosticBundle(ctx, stream, env, fromPeer)
 
 	case protocol.TypeSearch:
 		return d.handleSearch(ctx, stream, env)
