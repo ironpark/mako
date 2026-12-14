@@ -2584,5 +2584,103 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.KillSessionProcessResult getKillSessionProcessResult();
 
+  /**
+   * <pre>
+   * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+   * SSH agent forwarding.
+   * </pre>
+   *
+   * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+   * @return Whether the forwardDial field is set.
+   */
+  boolean hasForwardDial();
+  /**
+   * <pre>
+   * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+   * SSH agent forwarding.
+   * </pre>
+   *
+   * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+   * @return The forwardDial.
+   */
+  dev.ironpark.mako.v2.ForwardDial getForwardDial();
+
+  /**
+   * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+   * @return Whether the forwardConnected field is set.
+   */
+  boolean hasForwardConnected();
+  /**
+   * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+   * @return The forwardConnected.
+   */
+  dev.ironpark.mako.v2.ForwardConnected getForwardConnected();
+
+  /**
+   * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+   * @return Whether the remoteForwardListen field is set.
+   */
+  boolean hasRemoteForwardListen();
+  /**
+   * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+   * @return The remoteForwardListen.
+   */
+  dev.ironpark.mako.v2.RemoteForwardListen getRemoteForwardListen();
+
+  /**
+   * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+   * @return Whether the remoteForwardEvent field is set.
+   */
+  boolean hasRemoteForwardEvent();
+  /**
+   * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+   * @return The remoteForwardEvent.
+   */
+  dev.ironpark.mako.v2.RemoteForwardEvent getRemoteForwardEvent();
+
+  /**
+   * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+   * @return Whether the remoteForwardAccept field is set.
+   */
+  boolean hasRemoteForwardAccept();
+  /**
+   * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+   * @return The remoteForwardAccept.
+   */
+  dev.ironpark.mako.v2.RemoteForwardAccept getRemoteForwardAccept();
+
+  /**
+   * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+   * @return Whether the detectSessionPorts field is set.
+   */
+  boolean hasDetectSessionPorts();
+  /**
+   * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+   * @return The detectSessionPorts.
+   */
+  dev.ironpark.mako.v2.DetectSessionPorts getDetectSessionPorts();
+
+  /**
+   * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+   * @return Whether the detectedSessionPorts field is set.
+   */
+  boolean hasDetectedSessionPorts();
+  /**
+   * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+   * @return The detectedSessionPorts.
+   */
+  dev.ironpark.mako.v2.DetectedSessionPorts getDetectedSessionPorts();
+
+  /**
+   * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+   * @return Whether the forwardSshAgent field is set.
+   */
+  boolean hasForwardSshAgent();
+  /**
+   * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+   * @return The forwardSshAgent.
+   */
+  dev.ironpark.mako.v2.ForwardSSHAgent getForwardSshAgent();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

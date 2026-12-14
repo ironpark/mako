@@ -582,11 +582,22 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 	reattachOK = true
 
 	release := d.restoreSessionTokens(run, baseDef, launch, pty.meta)
+	var stopSSHAgentProxy func()
+	if baseDef.Sandbox == "" && runtime.GOOS != "windows" {
+		if savedSock := strings.TrimSpace(pty.meta.TranscriptEnv["SSH_AUTH_SOCK"]); savedSock != "" {
+			if _, stopFn, perr := d.startSessionSSHAgentProxy(id, os.Getenv("SSH_AUTH_SOCK"), savedSock); perr == nil {
+				stopSSHAgentProxy = stopFn
+			}
+		}
+	}
 	d.bindSessionTokensToExec(id, reattachedExec.Ref())
 	done := d.wireLiveSession(s, committedRec)
 	d.pluginSessionStarted(s)
 	finalRP := activeRun.Persist()
 	d.postWireLiveSession(s, committedRec, activeRun, func() {
+		if stopSSHAgentProxy != nil {
+			stopSSHAgentProxy()
+		}
 		if bridge != nil {
 			bridge.Close()
 		}

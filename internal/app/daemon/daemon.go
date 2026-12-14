@@ -223,7 +223,9 @@ type Daemon struct {
 	clipTools string
 	// sshAgentProxy is the daemon's filtered SSH-agent proxy Unix socket path
 	// for workspace-ssh sandboxes; "" before listenSSHAgentProxy starts.
-	sshAgentProxy string
+	sshAgentProxy    string
+	sessionSSHAgents dynamicSSHAgents
+	forwards         remoteForwards
 
 	fileWatcher       FileWatcher
 	socketControl     func(network, address string, c syscall.RawConn) error
@@ -485,6 +487,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	// The requests being served end, and are waited for, before the sessions
 	// are detached: a session one of them opens is detached with the rest.
+	defer d.sessionSSHAgents.closeAll()
+	defer d.forwards.closeAll()
 	defer d.requests.closeAndWait()
 	if err := d.projectAgents.messages.load(dir); err != nil {
 		return err
@@ -795,6 +799,8 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeListCommands, protocol.TypeAttach,
 		protocol.TypeWatchFiles, protocol.TypeListDir, protocol.TypeReadFile, protocol.TypeWriteFile, protocol.TypeStageFile,
 		protocol.TypeTunnel,
+		protocol.TypeForwardDial, protocol.TypeRemoteForwardListen, protocol.TypeRemoteForwardAccept,
+		protocol.TypeDetectSessionPorts, protocol.TypeForwardSSHAgent,
 		protocol.TypeListDevices, protocol.TypeBorrow, protocol.TypeGiveBack, protocol.TypeListLeases,
 		protocol.TypeClaim, protocol.TypeDeviceConn, protocol.TypeDeviceListen, protocol.TypeDeviceAccept,
 		protocol.TypeGitStatus, protocol.TypeGitDiff, protocol.TypeFileOp, protocol.TypeGitLog,
@@ -917,6 +923,16 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 
 	case protocol.TypeTunnel:
 		return d.handleTunnel(ctx, stream, env)
+	case protocol.TypeForwardDial:
+		return d.handleForwardDial(ctx, stream, env)
+	case protocol.TypeRemoteForwardListen:
+		return d.handleRemoteForwardListen(ctx, stream, env)
+	case protocol.TypeRemoteForwardAccept:
+		return d.handleRemoteForwardAccept(ctx, stream, env)
+	case protocol.TypeDetectSessionPorts:
+		return d.handleDetectSessionPorts(ctx, stream, env)
+	case protocol.TypeForwardSSHAgent:
+		return d.handleForwardSSHAgent(ctx, stream, env)
 
 	case protocol.TypeListDevices:
 		return d.handleListDevices(ctx, stream, env, fromPeer)

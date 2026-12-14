@@ -218,6 +218,14 @@ const (
 	TypeSessionProcesses              Type = "session_processes"
 	TypeKillSessionProcess            Type = "kill_session_process"
 	TypeKillSessionProcessResult      Type = "kill_session_process_result"
+	TypeForwardDial                   Type = "forward_dial"
+	TypeForwardConnected              Type = "forward_connected"
+	TypeRemoteForwardListen           Type = "remote_forward_listen"
+	TypeRemoteForwardEvent            Type = "remote_forward_event"
+	TypeRemoteForwardAccept           Type = "remote_forward_accept"
+	TypeDetectSessionPorts            Type = "detect_session_ports"
+	TypeDetectedSessionPorts          Type = "detected_session_ports"
+	TypeForwardSSHAgent               Type = "forward_ssh_agent"
 )
 
 // CaptureSession output formats.

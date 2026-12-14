@@ -181,6 +181,36 @@ var cliCommandCatalog = []cliCommandSpec{
 		Args: []cliArgSpec{{Name: "session-id"}},
 	},
 	{
+		Name:        "forward",
+		Summary:     "Forward TCP ports, Unix sockets, or local SSH agent to a node or session",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "node", ValueName: "id", Summary: "Target node ID or name"},
+			{Name: "session", ValueName: "id", Summary: "Target session ID"},
+			{Name: "L", ValueName: "spec", Summary: "Forward local port or Unix socket to remote target", Repeatable: true},
+			{Name: "R", ValueName: "spec", Summary: "Forward remote port or Unix socket to local target", Repeatable: true},
+			{Name: "port", ValueName: "port", Summary: "Remote session TCP port to forward"},
+			{Name: "auto", Summary: "Auto-detect a listening TCP port in the session", DoubleDash: true},
+			{Name: "open", Summary: "Open the forwarded local URL in a browser", DoubleDash: true},
+			{Name: "no-reconnect", Summary: "Exit instead of reconnecting when disconnected", DoubleDash: true},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "ssh-agent",
+				Summary:     "Attach local SSH_AUTH_SOCK to a live session without restarting shells",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "node", ValueName: "id", Summary: "Target node ID or name"},
+					{Name: "no-reconnect", Summary: "Exit instead of reconnecting when disconnected", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{{Name: "session-id"}},
+			},
+		},
+		Args: []cliArgSpec{{Name: "node-or-session"}},
+	},
+	{
 		Name:        "resume",
 		Summary:     "Restart an exited or stopped session in place",
 		Interleaved: true,
@@ -915,9 +945,11 @@ func complete(prev []string, cur string) completionResult {
 				i++
 				continue
 			}
-			// Unknown subcommand under a command group: do not fall through.
+			// Unknown subcommand under a pure command group: do not fall through.
 			posCount++
-			flagParsingStopped = true
+			if len(spec.Args) == 0 || !spec.Interleaved {
+				flagParsingStopped = true
+			}
 			i++
 			continue
 		}

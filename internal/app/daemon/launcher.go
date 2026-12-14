@@ -778,6 +778,15 @@ func prepareLocalLaunchCommon(
 		return ctx, sessionstore.Definition{}, sessionstore.Place{}, nil, err
 	}
 	d.setSessionEnv(id, st.parent, st.parentNode, req, &launch)
+	if st.checked.Sandbox() == "" && !isExternalRemoteCodexLaunch(st.checked) && len(launch.Command) > 0 && runtime.GOOS != "windows" {
+		origSock := strings.TrimSpace(cmp.Or(launch.Env["SSH_AUTH_SOCK"], os.Getenv("SSH_AUTH_SOCK")))
+		if proxySock, stopProxy, perr := d.startSessionSSHAgentProxy(id, origSock, ""); perr == nil && proxySock != "" {
+			st.addExitCleanup(stopProxy)
+			launch.SetEnv("SSH_AUTH_SOCK", proxySock)
+		} else if perr != nil {
+			d.log.Warn("session ssh-agent proxy: not listening", "id", id, "err", perr)
+		}
+	}
 	if d.hookCommand != "" {
 		if err := d.giveHookToken(id); err != nil {
 			if _, isPreTool := agentreg.As[agent.PreToolHooks](req.GetAgent()); isPreTool {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -64,6 +65,8 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeListCoreProcesses, TypeCoreProcesses, TypeKillCoreProcess, TypeKillCoreProcessResult,
 		TypeWatchMessages, TypeSessionMessages, TypeSendAgentMessage,
 		TypeListSessionProcesses, TypeSessionProcesses, TypeKillSessionProcess, TypeKillSessionProcessResult,
+		TypeForwardDial, TypeForwardConnected, TypeRemoteForwardListen, TypeRemoteForwardEvent, TypeRemoteForwardAccept,
+		TypeDetectSessionPorts, TypeDetectedSessionPorts, TypeForwardSSHAgent,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {
@@ -703,5 +706,101 @@ func TestPromptSHA256Golden(t *testing.T) {
 				t.Fatalf("PromptSHA256(%q) = %s, want %s", tc.input, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestForwardMessagesAndSSHAgentMuxRoundTrip(t *testing.T) {
+	cases := []struct {
+		typ Type
+		id  string
+		msg proto.Message
+	}{
+		{
+			typ: TypeForwardDial,
+			id:  "fwd-dial",
+			msg: &ForwardDial{NodeId: "n1", Host: "127.0.0.1", Port: 8080},
+		},
+		{
+			typ: TypeForwardConnected,
+			id:  "fwd-conn",
+			msg: &ForwardConnected{Addr: "127.0.0.1:8080", UnixPath: "/tmp/a.sock"},
+		},
+		{
+			typ: TypeRemoteForwardListen,
+			id:  "rf-listen",
+			msg: &RemoteForwardListen{NodeId: "n1", BindHost: "127.0.0.1", BindPort: 0},
+		},
+		{
+			typ: TypeRemoteForwardEvent,
+			id:  "rf-ev",
+			msg: &RemoteForwardEvent{ListenerId: "l1", BoundAddr: "127.0.0.1", BoundPort: 51234, AcceptId: "a1"},
+		},
+		{
+			typ: TypeRemoteForwardAccept,
+			id:  "rf-acc",
+			msg: &RemoteForwardAccept{NodeId: "n1", ListenerId: "l1", AcceptId: "a1"},
+		},
+		{
+			typ: TypeDetectSessionPorts,
+			id:  "det-req",
+			msg: &DetectSessionPorts{NodeId: "n1", SessionId: "s1"},
+		},
+		{
+			typ: TypeDetectedSessionPorts,
+			id:  "det-res",
+			msg: &DetectedSessionPorts{
+				SessionId: "s1",
+				Ports: []*SessionListeningPort{
+					{Port: 3000, Host: "127.0.0.1", Pid: 123, Process: "node", Source: "process", Url: "http://localhost:3000"},
+				},
+			},
+		},
+		{
+			typ: TypeForwardSSHAgent,
+			id:  "fwd-sa",
+			msg: &ForwardSSHAgent{NodeId: "n1", SessionId: "s1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.typ), func(t *testing.T) {
+			env, err := Encode(tc.typ, tc.id, tc.msg)
+			if err != nil {
+				t.Fatalf("Encode(%s): %v", tc.typ, err)
+			}
+			var wire bytes.Buffer
+			if err := WriteFrame(&wire, env, false); err != nil {
+				t.Fatalf("WriteFrame: %v", err)
+			}
+			got, err := ReadFrame(&wire)
+			if err != nil {
+				t.Fatalf("ReadFrame: %v", err)
+			}
+			if got.Type() != tc.typ || got.GetId() != tc.id {
+				t.Fatalf("got type=%q id=%q, want %q %q", got.Type(), got.GetId(), tc.typ, tc.id)
+			}
+			decoded, err := Body[proto.Message](got)
+			if err != nil || !proto.Equal(decoded, tc.msg) {
+				t.Fatalf("decoded = %v (%v), want %v", decoded, err, tc.msg)
+			}
+		})
+	}
+
+	var muxBuf bytes.Buffer
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 0, nil, 0); err != nil {
+		t.Fatalf("keepalive write: %v", err)
+	}
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 7, []byte{SSHAgentMsgRequestIdentities}, 0); err != nil {
+		t.Fatalf("mux write: %v", err)
+	}
+	id0, p0, err := ReadSSHAgentMuxFrame(&muxBuf, 0)
+	if err != nil || id0 != 0 || len(p0) != 0 {
+		t.Fatalf("keepalive read: id=%d payload=%v err=%v", id0, p0, err)
+	}
+	id1, p1, err := ReadSSHAgentMuxFrame(&muxBuf, 0)
+	if err != nil || id1 != 7 || !bytes.Equal(p1, []byte{SSHAgentMsgRequestIdentities}) {
+		t.Fatalf("mux read: id=%d payload=%v err=%v", id1, p1, err)
+	}
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 1, make([]byte, 32), 16); !errors.Is(err, ErrSSHAgentFrameSize) {
+		t.Fatalf("expected ErrSSHAgentFrameSize, got %v", err)
 	}
 }

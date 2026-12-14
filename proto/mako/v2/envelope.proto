@@ -12,6 +12,7 @@ import "mako/v2/chat.proto";
 import "mako/v2/decision.proto";
 import "mako/v2/devices.proto";
 import "mako/v2/files.proto";
+import "mako/v2/forward.proto";
 import "mako/v2/git.proto";
 import "mako/v2/forge.proto";
 import "mako/v2/host.proto";
@@ -332,6 +333,17 @@ message Envelope {
     SessionProcesses session_processes = 243;
     KillSessionProcess kill_session_process = 244;
     KillSessionProcessResult kill_session_process_result = 245;
+
+    // CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+    // SSH agent forwarding.
+    ForwardDial forward_dial = 276;
+    ForwardConnected forward_connected = 277;
+    RemoteForwardListen remote_forward_listen = 278;
+    RemoteForwardEvent remote_forward_event = 279;
+    RemoteForwardAccept remote_forward_accept = 280;
+    DetectSessionPorts detect_session_ports = 281;
+    DetectedSessionPorts detected_session_ports = 282;
+    ForwardSSHAgent forward_ssh_agent = 283;
   }
 }
 
