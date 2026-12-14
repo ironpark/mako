@@ -647,14 +647,33 @@ func TestStandardizedJSONListsAndExitCodes(t *testing.T) {
 		t.Fatalf("unexpected nodes --json payload: %s (err=%v)", out.String(), err)
 	}
 
-	// 3. `mako agents --json`
+	// 3. `mako agents --json` (deterministic even on clean CI hosts with no agent CLIs on PATH)
+	enabledTrue := true
+	cfgWithAgents := &config.Config{
+		Agents: map[string]agentspec.Agent{
+			"custom": {
+				Command: []string{"sh"},
+				Enabled: &enabledTrue,
+				Profiles: []agentspec.Profile{
+					{Name: "fast"},
+				},
+			},
+		},
+	}
 	out.Reset()
-	if err := listAgentsCmd(cfg, []string{"--json"}, &out); err != nil {
+	if err := listAgentsCmd(cfgWithAgents, []string{"--json"}, &out); err != nil {
 		t.Fatalf("agents --json: %v", err)
 	}
 	var agents []cliAgentTargetJSON
-	if err := json.Unmarshal(out.Bytes(), &agents); err != nil || len(agents) == 0 {
-		t.Fatalf("unexpected agents --json payload: %s (err=%v)", out.String(), err)
+	if err := json.Unmarshal(out.Bytes(), &agents); err != nil {
+		t.Fatalf("unmarshal agents --json payload %s: %v", out.String(), err)
+	}
+	var gotTargets []string
+	for _, a := range agents {
+		gotTargets = append(gotTargets, a.Target)
+	}
+	if !slices.Contains(gotTargets, "custom") || !slices.Contains(gotTargets, "custom:fast") {
+		t.Fatalf("expected custom and custom:fast in agents --json, got %v", gotTargets)
 	}
 
 	// 4. `mako daemon status --json` and `mako daemon --json`
