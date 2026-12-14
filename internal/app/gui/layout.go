@@ -25,6 +25,8 @@ type layoutNode struct {
 	Vertical      bool    // Second is below First rather than beside it
 	Ratio         float64 // First's share of the split
 	First, Second *layoutNode
+	Focused       int `json:",omitempty"` // focused pane group ID when persisted on root
+	Zoomed        int `json:",omitempty"` // maximized pane group ID when persisted on root
 }
 
 // dropEdge is where on a pane a tab is dropped.
@@ -134,10 +136,39 @@ func (n *layoutNode) maxID() int {
 // prune closes panes left without tabs, a split giving way to its other
 // side, but keeps the last pane.
 func (n *layoutNode) prune() *layoutNode {
+	if n == nil {
+		return nil
+	}
+	focused, zoomed := n.Focused, n.Zoomed
+	out := n.pruneSubtree()
+	if out == nil {
+		return nil
+	}
+	out.clearRootFlags()
+	if focused != 0 && out.group(focused) != nil {
+		out.Focused = focused
+	}
+	if zoomed != 0 && out.group(zoomed) != nil {
+		out.Zoomed = zoomed
+	}
+	return out
+}
+
+func (n *layoutNode) clearRootFlags() {
+	if n == nil {
+		return
+	}
+	n.Focused = 0
+	n.Zoomed = 0
+	n.First.clearRootFlags()
+	n.Second.clearRootFlags()
+}
+
+func (n *layoutNode) pruneSubtree() *layoutNode {
 	if n.Group != nil {
 		return n
 	}
-	first, second := n.First.prune(), n.Second.prune()
+	first, second := n.First.pruneSubtree(), n.Second.pruneSubtree()
 	switch {
 	case empty(first):
 		return second

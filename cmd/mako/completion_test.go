@@ -257,6 +257,18 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		cmdPath []string
 	}{
 		{file: "main.go", fn: "parseAllowArgs", cmdPath: []string{"allow"}},
+		{file: "json_lists.go", fn: "listNodesCmd", cmdPath: []string{"nodes"}},
+		{file: "json_lists.go", fn: "listSessionsCmd", cmdPath: []string{"ls"}},
+		{file: "json_lists.go", fn: "listAgentsCmd", cmdPath: []string{"agents"}},
+		{file: "daemon.go", fn: "daemonStatusCmd", cmdPath: []string{"daemon", "status"}},
+		{file: "layout.go", fn: "layoutShowCmd", cmdPath: []string{"layout", "show"}},
+		{file: "layout.go", fn: "layoutSplitCmd", cmdPath: []string{"layout", "split"}},
+		{file: "layout.go", fn: "layoutFocusCmd", cmdPath: []string{"layout", "focus"}},
+		{file: "layout.go", fn: "layoutZoomCmd", cmdPath: []string{"layout", "zoom"}},
+		{file: "layout.go", fn: "layoutMoveCmd", cmdPath: []string{"layout", "move"}},
+		{file: "layout.go", fn: "layoutSwapCmd", cmdPath: []string{"layout", "swap"}},
+		{file: "layout.go", fn: "layoutResizeCmd", cmdPath: []string{"layout", "resize"}},
+		{file: "events.go", fn: "eventsCmd", cmdPath: []string{"events"}},
 		{file: "terminal.go", fn: "buildSendRequest", cmdPath: []string{"send"}},
 		{file: "terminal.go", fn: "sendKeyCmd", cmdPath: []string{"send-key"}},
 		{file: "terminal.go", fn: "captureCmd", cmdPath: []string{"capture"}},

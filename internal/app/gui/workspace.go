@@ -813,7 +813,23 @@ func (m *model) showDoc(doc workspaceDoc) {
 			return
 		}
 		root = root.clone()
+		incomingFocus := root.Focused
+		var incomingActive string
+		if incomingFocus != 0 {
+			if g := root.group(incomingFocus); g != nil {
+				incomingActive = g.Active
+			}
+		}
 		focus = preserveActiveTabs(root, shown, prevFocus, m.subagentParentID)
+		if incomingFocus != 0 && root.group(incomingFocus) != nil {
+			prevGroup := shown.group(incomingFocus)
+			if incomingFocus != shown.Focused || (prevGroup != nil && incomingActive != "" && incomingActive != prevGroup.Active) {
+				focus = incomingFocus
+				if incomingActive != "" && slices.Contains(root.group(incomingFocus).Tabs, incomingActive) {
+					root.group(incomingFocus).Active = incomingActive
+				}
+			}
+		}
 		if m.hasOpenTransient(shown) {
 			root = m.restoreTransientTabs(root, shown, prevFocus)
 			if pg := shown.group(prevFocus); pg != nil && m.isOpenTransient(pg.Active) {

@@ -80,31 +80,9 @@ type docScope struct {
 
 // docPane is a pane tree as the window writes one: field names and all,
 // which a LayoutEntry's doc keeps.
-type docPane struct {
-	ID            int
-	Group         *docGroup
-	Vertical      bool
-	Ratio         float64
-	First, Second *docPane
-}
+type docPane = PaneNode
 
-type docGroup struct {
-	ID     int
-	Tabs   []string
-	Active string
-}
-
-// tabs are the tabs of the tree, in order.
-func (p *docPane) tabs() []string {
-	if p == nil {
-		return nil
-	}
-	var out []string
-	if p.Group != nil {
-		out = append(out, p.Group.Tabs...)
-	}
-	return append(append(out, p.First.tabs()...), p.Second.tabs()...)
-}
+type docGroup = PaneGroup
 
 // fromDocument is the state of a window's document, every entry stamped
 // with the mark Stamp takes as an edit, for Diff to compare.

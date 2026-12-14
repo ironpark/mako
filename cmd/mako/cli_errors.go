@@ -1,0 +1,270 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// Standardized CLI exit codes for reliable shell scripting:
+//
+//	0   - success
+//	1   - general operational error
+//	2   - usage / invalid CLI flags or arguments
+//	3   - target resource not found (session, node, pane, space, project, routine)
+//	4   - daemon unreachable
+//	124 - wait timeout (`mako wait`, `mako run --wait`)
+//
+// Child session exit codes (1..255) from `mako wait` and `mako run --wait` are
+// propagated verbatim via quiet exitCodeError.
+const (
+	exitOK          = 0
+	exitOperational = 1
+	exitUsage       = 2
+	exitNotFound    = 3
+	exitUnreachable = 4
+	exitWaitTimeout = 124
+)
+
+const (
+	errCodeOperational = "operational_error"
+	errCodeUsage       = "usage_error"
+	errCodeNotFound    = "not_found"
+	errCodeUnreachable = "daemon_unreachable"
+	errCodeTimeout     = "timeout"
+)
+
+type cliTypedError struct {
+	exitCode int
+	errCode  string
+	err      error
+}
+
+func (e *cliTypedError) Error() string {
+	if e == nil || e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
+func (e *cliTypedError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func usageError(err error) error {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return err
+	}
+	return &cliTypedError{exitCode: exitUsage, errCode: errCodeUsage, err: err}
+}
+
+func usageErrorf(format string, args ...any) error {
+	return usageError(fmt.Errorf(format, args...))
+}
+
+func notFoundError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &cliTypedError{exitCode: exitNotFound, errCode: errCodeNotFound, err: err}
+}
+
+func notFoundErrorf(format string, args ...any) error {
+	return notFoundError(fmt.Errorf(format, args...))
+}
+
+func unreachableError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &cliTypedError{exitCode: exitUnreachable, errCode: errCodeUnreachable, err: err}
+}
+
+func unreachableErrorf(format string, args ...any) error {
+	return unreachableError(fmt.Errorf(format, args...))
+}
+
+type cliJSONError struct {
+	Error    string `json:"error"`
+	Code     string `json:"code"`
+	ExitCode int    `json:"exit_code"`
+}
+
+func newSilentFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+func parseCLIFlags(fs *flag.FlagSet, args []string) ([]string, error) {
+	fs.SetOutput(io.Discard)
+	pos, err := parseFlagsBeforeDashDash(fs, args)
+	if err != nil {
+		return nil, usageError(err)
+	}
+	return pos, nil
+}
+
+// argsWantJSON inspects raw CLI arguments (before "--") to detect whether the
+// caller passed --json / -json so error reporting emits structured JSON even
+// when command dispatch or daemon connection fails early.
+func argsWantJSON(args []string) bool {
+	want := false
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		switch a {
+		case "--json", "-json", "--json=true", "-json=true", "--json=1", "-json=1":
+			want = true
+		case "--json=false", "-json=false", "--json=0", "-json=0":
+			want = false
+		}
+	}
+	return want
+}
+
+func classifyCLIError(err error) (exitCode int, errCode string, msg string, quiet bool) {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return exitOK, "", "", true
+	}
+	if exitErr, ok := errors.AsType[*exitCodeError](err); ok {
+		if exitErr.msg == "" {
+			return exitErr.code, "", "", true
+		}
+		if exitErr.code == exitWaitTimeout {
+			return exitWaitTimeout, errCodeTimeout, exitErr.msg, false
+		}
+		return exitErr.code, errCodeOperational, exitErr.msg, false
+	}
+	if typed, ok := errors.AsType[*cliTypedError](err); ok {
+		return typed.exitCode, typed.errCode, typed.Error(), false
+	}
+	if client.Unreachable(err) {
+		return exitUnreachable, errCodeUnreachable, err.Error(), false
+	}
+	if coded, ok := errors.AsType[*protocol.CodedError](err); ok {
+		switch coded.Code {
+		case "not_listed", "not_installed":
+			return exitNotFound, errCodeNotFound, err.Error(), false
+		default:
+			if coded.Code != "" {
+				return exitOperational, coded.Code, err.Error(), false
+			}
+		}
+	}
+
+	raw := err.Error()
+	lower := strings.ToLower(raw)
+	switch {
+	case isUsageErrorMessage(raw, lower):
+		return exitUsage, errCodeUsage, raw, false
+	case isNotFoundErrorMessage(lower):
+		return exitNotFound, errCodeNotFound, raw, false
+	default:
+		return exitOperational, errCodeOperational, raw, false
+	}
+}
+
+func isUsageErrorMessage(raw, lower string) bool {
+	for _, prefix := range []string{
+		"flag provided but not defined:",
+		"flag needs an argument:",
+		"invalid value ",
+		"invalid boolean value ",
+		"unknown command ",
+		"unknown flag ",
+		"unexpected argument",
+		"usage:",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	if strings.HasPrefix(lower, "unknown ") && (strings.Contains(lower, " subcommand ") ||
+		strings.Contains(lower, " command ") ||
+		strings.Contains(lower, " action ") ||
+		strings.Contains(lower, " shell ")) {
+		return true
+	}
+	for _, sub := range []string{
+		" takes no arguments",
+		" takes no positional arguments",
+		" needs a ",
+		" needs an ",
+		" needs text",
+		" takes a ",
+		" takes one ",
+		"unsupported capture format ",
+		"must be non-negative",
+		"must be >= 0",
+	} {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	_ = raw
+	return false
+}
+
+func isNotFoundErrorMessage(lower string) bool {
+	for _, sub := range []string{
+		"unknown session ",
+		"no session ",
+		"unknown node ",
+		"no such node",
+		"no node ",
+		"no single node ",
+		"unknown pane ",
+		"unknown split ",
+		"unknown space ",
+		"unknown window layout ",
+		"unknown project ",
+		"no project ",
+		"no agent ",
+		"unknown routine ",
+		"no routine ",
+		"unknown meta prompt ",
+		"meta prompt not found",
+		" not found",
+	} {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// renderCLIError formats err onto stderr (either structured single-line JSON
+// when asJSON is true, or "mako: <msg>" human output) and returns the exit code.
+func renderCLIError(stderr io.Writer, err error, asJSON bool) int {
+	code, errCode, msg, quiet := classifyCLIError(err)
+	if quiet || code == exitOK {
+		return code
+	}
+	cleanMsg := protocol.Printable(msg)
+	if asJSON {
+		line, jerr := json.Marshal(cliJSONError{
+			Error:    cleanMsg,
+			Code:     errCode,
+			ExitCode: code,
+		})
+		if jerr == nil && stderr != nil {
+			_, _ = fmt.Fprintln(stderr, string(line))
+			return code
+		}
+	}
+	if stderr != nil && cleanMsg != "" {
+		_, _ = fmt.Fprintln(stderr, "mako:", cleanMsg)
+	}
+	return code
+}

@@ -370,6 +370,12 @@ func (m *model) editLayoutForKey(key string, fn func(root *layoutNode) int) int 
 	if focus == 0 || root.group(focus) == nil {
 		focus = root.groups()[0].ID
 	}
+	if root.Focused != 0 {
+		root.Focused = focus
+	}
+	if root.Zoomed != 0 && root.group(root.Zoomed) == nil {
+		root.Zoomed = 0
+	}
 	m.ws.layouts[key] = root
 	m.bumpWorkspaceRev()
 	m.workspaceChanged()
@@ -604,14 +610,28 @@ func visibleLayoutNode(root *layoutNode, detached map[paneRef]bool, key string) 
 	if root == nil {
 		return nil
 	}
+	if root.Zoomed > 0 && !detached[paneRef{Key: key, GroupID: root.Zoomed}] {
+		for _, l := range root.leaves() {
+			if l.Group != nil && l.Group.ID == root.Zoomed {
+				return l
+			}
+		}
+	}
+	return visibleLayoutSubtree(root, detached, key)
+}
+
+func visibleLayoutSubtree(root *layoutNode, detached map[paneRef]bool, key string) *layoutNode {
+	if root == nil {
+		return nil
+	}
 	if root.Group != nil {
 		if detached[paneRef{Key: key, GroupID: root.Group.ID}] {
 			return nil
 		}
 		return root
 	}
-	first := visibleLayoutNode(root.First, detached, key)
-	second := visibleLayoutNode(root.Second, detached, key)
+	first := visibleLayoutSubtree(root.First, detached, key)
+	second := visibleLayoutSubtree(root.Second, detached, key)
 	switch {
 	case first == nil:
 		return second

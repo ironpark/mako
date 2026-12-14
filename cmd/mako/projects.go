@@ -162,15 +162,22 @@ func projectsCmd(ctx context.Context, c *client.Client, cfg *config.Config, node
 	case "dirs":
 		return projectsDirs(args[1:])
 	default:
-		return fmt.Errorf("unknown projects command %q (expected list, add, or dirs)", args[0])
+		if strings.HasPrefix(args[0], "-") {
+			return listProjectsCmd(ctx, c, args)
+		}
+		return usageErrorf("unknown projects command %q (expected list, add, or dirs)", args[0])
 	}
 }
 
 func listProjectsCmd(ctx context.Context, c *client.Client, args []string) error {
-	fs := flag.NewFlagSet("projects list", flag.ContinueOnError)
+	fs := newSilentFlagSet("projects list")
 	asJSON := fs.Bool("json", false, "output JSON")
-	if _, err := parseInterleaved(fs, args); err != nil {
+	pos, err := parseCLIFlags(fs, args)
+	if err != nil {
 		return err
+	}
+	if len(pos) > 0 {
+		return usageErrorf("projects list takes no positional arguments (got %q)", pos[0])
 	}
 	ws, err := c.Workspace(ctx)
 	if err != nil {

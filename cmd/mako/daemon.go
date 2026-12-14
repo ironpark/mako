@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -16,7 +17,7 @@ import (
 )
 
 const daemonCmdUsage = `Usage:
-  mako daemon [status]               show local daemon status, PID, socket, and log path
+  mako daemon [status] [--json]      show local daemon status, PID, socket, and log path
   mako daemon start                  start the local daemon in the background
   mako daemon stop [--kill-sessions] [-force]
                                      stop the daemon and keep local sessions alive by default
@@ -24,6 +25,17 @@ const daemonCmdUsage = `Usage:
   mako daemon restart [-force]       restart the local daemon
   mako daemon logs [-n 100] [-f]     show or follow the local daemon log (makod.log)
 `
+
+type daemonStatusJSON struct {
+	Status    string `json:"status"`
+	Reachable bool   `json:"reachable"`
+	LockHeld  bool   `json:"lock_held"`
+	PID       int    `json:"pid,omitempty"`
+	NodeID    string `json:"node_id,omitempty"`
+	NodeName  string `json:"node_name,omitempty"`
+	Socket    string `json:"socket"`
+	Log       string `json:"log"`
+}
 
 // daemonStartOptionsHook is set by tests to inject a test daemon binary.
 var daemonStartOptionsHook func(addr string) daemonctl.StartOptions
@@ -39,46 +51,20 @@ func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error
 	sub := "status"
 	var rest []string
 	if len(args) > 0 {
-		sub, rest = args[0], args[1:]
-	}
-	if sub == "-h" || sub == "--help" || sub == "help" {
-		_, _ = io.WriteString(stdout, daemonCmdUsage)
-		return nil
+		if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+			_, _ = io.WriteString(stdout, daemonCmdUsage)
+			return nil
+		}
+		if strings.HasPrefix(args[0], "-") {
+			sub, rest = "status", args
+		} else {
+			sub, rest = args[0], args[1:]
+		}
 	}
 
 	switch sub {
 	case "status":
-		if len(rest) > 0 {
-			return fmt.Errorf("daemon status takes no arguments")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		st, err := daemonctl.Inspect(ctx, "", daemonAddr)
-		if err != nil {
-			return err
-		}
-		w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-		state := "stopped"
-		switch {
-		case st.Reachable:
-			state = "running"
-		case st.LockHeld:
-			state = "starting"
-		}
-		fmt.Fprintf(w, "status:\t%s\n", state)
-		if st.PID > 0 {
-			fmt.Fprintf(w, "pid:\t%d\n", st.PID)
-		}
-		if st.NodeID != "" {
-			if st.NodeName != "" {
-				fmt.Fprintf(w, "node:\t%s (%s)\n", st.NodeName, st.NodeID)
-			} else {
-				fmt.Fprintf(w, "node:\t%s\n", st.NodeID)
-			}
-		}
-		fmt.Fprintf(w, "socket:\t%s\n", st.Addr)
-		fmt.Fprintf(w, "log:\t%s\n", st.LogPath)
-		return w.Flush()
+		return daemonStatusCmd(rest, daemonAddr, stdout)
 
 	case "start":
 		if len(rest) > 0 {
@@ -192,6 +178,58 @@ func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error
 	default:
 		return fmt.Errorf("unknown daemon subcommand %q (expected status, start, stop, restart, or logs)", sub)
 	}
+}
+
+func daemonStatusCmd(args []string, daemonAddr string, stdout io.Writer) error {
+	fs := newSilentFlagSet("daemon status")
+	asJSON := fs.Bool("json", false, "output JSON")
+	pos, err := parseCLIFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageErrorf("daemon status takes no arguments")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := daemonctl.Inspect(ctx, "", daemonAddr)
+	if err != nil {
+		return err
+	}
+	state := "stopped"
+	switch {
+	case st.Reachable:
+		state = "running"
+	case st.LockHeld:
+		state = "starting"
+	}
+	if *asJSON {
+		return writeIndentedJSON(stdout, daemonStatusJSON{
+			Status:    state,
+			Reachable: st.Reachable,
+			LockHeld:  st.LockHeld,
+			PID:       st.PID,
+			NodeID:    st.NodeID,
+			NodeName:  st.NodeName,
+			Socket:    st.Addr,
+			Log:       st.LogPath,
+		})
+	}
+	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(w, "status:\t%s\n", state)
+	if st.PID > 0 {
+		fmt.Fprintf(w, "pid:\t%d\n", st.PID)
+	}
+	if st.NodeID != "" {
+		if st.NodeName != "" {
+			fmt.Fprintf(w, "node:\t%s (%s)\n", st.NodeName, st.NodeID)
+		} else {
+			fmt.Fprintf(w, "node:\t%s\n", st.NodeID)
+		}
+	}
+	fmt.Fprintf(w, "socket:\t%s\n", st.Addr)
+	fmt.Fprintf(w, "log:\t%s\n", st.LogPath)
+	return w.Flush()
 }
 
 func requireLocalSocket(daemonAddr, op string) error {

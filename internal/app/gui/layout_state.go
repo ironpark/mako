@@ -221,6 +221,12 @@ func (l *layoutState) commitTree(layoutKey string, fn func(root *layoutNode) int
 	if root.group(focus) == nil {
 		focus = root.groups()[0].ID
 	}
+	if root.Focused != 0 {
+		root.Focused = focus
+	}
+	if root.Zoomed != 0 && root.group(root.Zoomed) == nil {
+		root.Zoomed = 0
+	}
 	var tabs []string
 	for _, g := range root.groups() {
 		tabs = append(tabs, g.Tabs...)

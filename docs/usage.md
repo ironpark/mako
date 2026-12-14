@@ -5,14 +5,14 @@
 ## Command line
 
 ```sh
-mako nodes                    # the machines on the mesh
-mako agents                   # the agents and profiles this machine can start
+mako nodes [--json]           # the machines on the mesh
+mako agents [--json]          # the agents and profiles this machine can start
 mako run claude               # start Claude in the current folder, and attach
 mako -worktree run claude     # ...in a new isolated git worktree
 mako -branch feat/x run claude # ...in a new git worktree on branch feat/x
 mako run claude:opus          # ...with its "opus" profile
 mako -node <id> run codex     # ...on another machine
-mako ls                       # every session on the mesh
+mako ls [--json]              # every session on the mesh
 mako attach <session-id>      # pick a session up again
 mako send <session-id> "ls" --enter # send text to a session terminal
 mako send-key <session-id> Ctrl+C   # send named key presses to a session terminal
@@ -21,6 +21,16 @@ mako wait <session-id>        # block until a session exits and return its exit 
 mako run --wait shell -- -c 'go test ./...' # run a command and return its exit code
 mako rename <session-id> api  # name it
 mako kill <session-id>        # end it
+mako layout [show] [--json]   # inspect the active workspace pane tree or window layout
+mako layout split -h          # split the focused pane horizontally (or -v vertically)
+mako layout focus right       # focus a pane, session, or direction (left|right|up|down|next|prev)
+mako layout zoom [--toggle]   # maximize or restore a pane within its layout
+mako layout move <a> <b>      # move a session or pane (--position left|right|top|bottom|tab)
+mako layout swap <a> <b>      # swap two panes or session tabs in place
+mako layout resize --ratio 0.6 # adjust a pane split ratio (--ratio or --delta)
+mako events --json            # stream live daemon, node, session, and layout events as NDJSON
+mako daemon [status] [--json] # inspect or control the local daemon
+mako projects [list] [--json] # manage tracked projects in the workspace
 mako addrs                    # this daemon's addresses, to give other nodes
 mako devices                  # devices attached to the mesh's machines
 eval "$(mako borrow pixel)"   # use another machine's Android device with adb here
@@ -65,6 +75,87 @@ KillMode=process
 With this setting, `systemctl --user restart makod` stops only the main
 daemon process. The cores and agents keep running, and the new daemon
 reattaches to them.
+
+### Layout control
+
+`mako layout` inspects and mutates workspace pane trees directly through the
+daemon's workspace CRDT, so connected `mako-gui` windows update immediately:
+
+```sh
+mako layout show [--space <space>] [--context <ctx>] [--all] [--json]
+mako layout show --window default [--json]
+mako layout split [-h|-v|--direction horizontal|vertical] [--ratio 0.5] [--target <pane-or-session>] [--session <session-id>] [--json]
+mako layout focus <pane-id|session-id|left|right|up|down|next|prev> [--json]
+mako layout zoom [--on|--off|--toggle] [<pane-id|session-id>] [--json]
+mako layout move <src-pane-or-session> <dst-pane-or-target> [--position left|right|top|bottom|tab] [--json]
+mako layout swap <pane-or-session-a> <pane-or-session-b> [--json]
+mako layout resize [<pane-or-split-id>] <--ratio <0.1..0.9> | --delta <+/-float>> [--json]
+```
+
+- When `mako layout split` is called without `--session`, it opens a new `shell`
+  session in the target pane's node and project folder and places it into the
+  newly split pane.
+- Targets accept numeric pane IDs (`2`, `#2`, `pane:2`), session IDs (exact or
+  unique prefix), or session names; `resize` also accepts `split:<id>`.
+- Inside a Mako session (`MAKO_SESSION_ID`), `mako layout` automatically
+  defaults to the layout and pane containing that session unless `--space` or
+  `--context` overrides it.
+
+### Live NDJSON event streaming
+
+`mako events` subscribes to live daemon state updates and writes one event per
+line, flushed immediately:
+
+```sh
+mako events --json
+mako events --json --type 'session.*' --limit 10
+mako events --json --session <session-id> --node <node>
+```
+
+Emitted event `type` values:
+
+- `daemon.connected` — initial handshake with the connected daemon (`daemon` info).
+- `node.added`, `node.updated`, `node.removed` — mesh peer transitions.
+- `session.created` — a new session appeared (`agent`, `profile`, `project`, `state`, `status`).
+- `session.status` — session activity transitions (`idle`, `working`, `waiting`, `done`) or state changes.
+- `session.renamed` — session name updated (`name`, `previous_name`).
+- `session.approval` — tool approval `requested` or `cleared` (`approval.id`, `approval.tool`, `approval.kind`, `approval.detail`).
+- `session.exited` — session process exited (`exit_code`, including `0`).
+- `session.removed` — session closed and removed from the daemon.
+- `layout.updated` — workspace pane tree or window layout document changed or was deleted.
+
+Filter flags: `--type` accepts comma-separated exact names or trailing `*`
+prefixes (for example `session.*,layout.updated`); `--session` and `--node`
+accept IDs, names, or unique ID prefixes; `--limit` (alias `--count`) stops and
+exits `0` after emitting `N` matching events. `SIGINT` and `SIGTERM` also stop
+streaming cleanly with exit code `0`.
+
+### JSON output and exit codes
+
+Pass `--json` for machine-readable JSON output on `mako ls`, `mako nodes`,
+`mako agents`, `mako daemon [status]`, `mako projects [list]`, `mako whoami`,
+`mako layout ...`, `mako events`, and `mako meta ...`. When `--json` is passed
+and a command fails, `mako` writes a structured single-line JSON error object
+to `stderr`:
+
+```json
+{"error":"unknown session \"abc\"","code":"not_found","exit_code":3}
+```
+
+CLI commands return predictable exit codes for shell scripting:
+
+| Exit code | Error `code` | Meaning |
+| --- | --- | --- |
+| `0` | — | Success (including `--help`, `--limit` reached, or `SIGINT`/`SIGTERM` on `mako events`) |
+| `1` | `operational_error` | General operational failure |
+| `2` | `usage_error` | Invalid command, flag, or argument |
+| `3` | `not_found` | Target session, node, pane, split, space, project, or routine not found |
+| `4` | `daemon_unreachable` | Local or target daemon socket could not be reached |
+| `124` | `timeout` | `mako wait --timeout` expired before the session exited |
+
+`mako wait` and `mako run --wait` forward a non-zero child session's exit code
+(`1..255`, clamping values outside `0..255` to `1`) directly as `mako`'s own
+exit status without extra error chatter.
 
 ## The desktop app
 
