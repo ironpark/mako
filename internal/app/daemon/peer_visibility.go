@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -230,5 +232,83 @@ func (d *Daemon) denyPeerRequest(ctx context.Context, req any) error {
 			}
 		}
 	}
+	if tca, ok := req.(*protocol.TriggerClientAction); ok {
+		if protocol.NormalizeClientAction(tca.GetAction()) == protocol.ClientActionFocusSession && len(tca.GetArgs()) > 0 {
+			targetSess := strings.TrimSpace(tca.GetArgs()[0])
+			if err := d.denyPeerSSHTarget(ctx, nodeID, targetSess); err != nil {
+				return err
+			}
+			if (nodeID == "" || d.local(nodeID)) && targetSess != "" && d.peerMatchesLocalSSHSession(targetSess) {
+				return errPeerSSHHostDenied
+			}
+		}
+	}
 	return nil
+}
+
+// peerMatchesLocalSSHSession reports whether query (exact ID, case-insensitive
+// session name, or >=4-char ID prefix as matched by focus_session) could target
+// a local direct-SSH session.
+func (d *Daemon) peerMatchesLocalSSHSession(query string) bool {
+	q := strings.TrimSpace(query)
+	if d == nil || q == "" {
+		return false
+	}
+	if d.isLocalSSHSession(q) {
+		return true
+	}
+	if d.sessions != nil {
+		for _, info := range d.sessions.list() {
+			if !d.isLocalSSHSession(info.GetId()) && !isSSHNodeID(info.GetNodeId()) && info.GetCaps()&protocol.CapDirectSSH == 0 {
+				continue
+			}
+			if strings.EqualFold(info.GetId(), q) ||
+				(info.GetName() != "" && strings.EqualFold(info.GetName(), q)) ||
+				(len(q) >= 4 && strings.HasPrefix(strings.ToLower(info.GetId()), strings.ToLower(q))) {
+				return true
+			}
+		}
+	}
+	for _, rec := range d.storeSessions().AllRecords() {
+		if !isSSHNodeID(rec.Def.NodeID) && !isSSHNodeID(rec.Def.Request.GetNodeId()) {
+			continue
+		}
+		if strings.EqualFold(rec.ID, q) ||
+			(rec.Meta.Name != "" && strings.EqualFold(rec.Meta.Name, q)) ||
+			(len(q) >= 4 && strings.HasPrefix(strings.ToLower(rec.ID), strings.ToLower(q))) {
+			return true
+		}
+	}
+	return false
+}
+
+// sanitizeClientInfoForCaller strips non-peer-visible ActiveSessionId (such as
+// direct-SSH, tunneled-SSH, or unknown/dangling session IDs) when answering a
+// mesh peer, leaving local front-end responses untouched.
+func (d *Daemon) sanitizeClientInfoForCaller(ctx context.Context, info *protocol.ConnectedClientInfo) *protocol.ConnectedClientInfo {
+	if info == nil || !isFromPeer(ctx) {
+		return info
+	}
+	sid := strings.TrimSpace(info.GetActiveSessionId())
+	if sid == "" || d.peerVisibleClientActiveSession(sid) {
+		return info
+	}
+	cp := proto.CloneOf(info)
+	cp.ActiveSessionId = ""
+	return cp
+}
+
+func (d *Daemon) peerVisibleClientActiveSession(sessionID string) bool {
+	if d.peerVisibleLocalSession(sessionID) {
+		return true
+	}
+	if d.isLocalSSHSession(sessionID) {
+		return false
+	}
+	for _, info := range d.meshSessions(d.routing()) {
+		if info.GetId() == sessionID && d.peerVisibleSessionInfo(info) {
+			return true
+		}
+	}
+	return false
 }

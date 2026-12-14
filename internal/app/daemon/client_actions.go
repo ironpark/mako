@@ -351,13 +351,26 @@ func (d *Daemon) handleWatchClientActions(ctx context.Context, stream *transport
 
 func (d *Daemon) handleListConnectedClients(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serve(d, ctx, stream, env, protocol.TypeConnectedClients, func(*protocol.ListConnectedClients) (*protocol.ConnectedClients, error) {
-		return &protocol.ConnectedClients{Clients: d.clientActions.list()}, nil
+		list := d.clientActions.list()
+		if isFromPeer(ctx) {
+			for i, c := range list {
+				list[i] = d.sanitizeClientInfoForCaller(ctx, c)
+			}
+		}
+		return &protocol.ConnectedClients{Clients: list}, nil
 	})
 }
 
 func (d *Daemon) handleTriggerClientAction(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirectCtx(d, ctx, stream, env, protocol.TypeTriggerClientActionResult, func(reqCtx context.Context, req *protocol.TriggerClientAction) (*protocol.TriggerClientActionResult, error) {
-		return d.triggerClientActionLocal(reqCtx, req)
+		res, err := d.triggerClientActionLocal(reqCtx, req)
+		if err != nil {
+			return nil, err
+		}
+		if isFromPeer(reqCtx) && res.GetClient() != nil {
+			res.Client = d.sanitizeClientInfoForCaller(reqCtx, res.GetClient())
+		}
+		return res, nil
 	})
 }
 
