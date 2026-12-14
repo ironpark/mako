@@ -520,6 +520,7 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 			return nil, fmt.Errorf("session %s started but could not be named: %w", s.ID(), err)
 		}
 	}
+	d.maybeAutoNameSession(ctx, s, name, rawPrompt)
 	d.maybeGenerateSessionTitle(ctx, s, name, rawPrompt)
 	if prompt != "" {
 		if err := d.sendInitialPrompt(s, parent, prompt); err != nil {

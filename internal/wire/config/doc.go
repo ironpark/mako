@@ -38,6 +38,7 @@ var knownSections = []string{
 	"project_dirs",
 	"ssh_hosts",
 	"restore",
+	"auto_name_sessions",
 	"pprof_addr",
 }
 
@@ -456,6 +457,13 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 			return
 		}
 		doc.Config.Restore = r
+	case "auto_name_sessions":
+		var b bool
+		if err := json.Unmarshal(val, &b); err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		doc.Config.AutoNameSessions = b
 	case "pprof_addr":
 		var addr string
 		if err := json.Unmarshal(val, &addr); err != nil {
@@ -770,6 +778,10 @@ func (doc *Document) marshalSectionValue(sec string) (json.RawMessage, bool, err
 		return marshalWrappedField(struct {
 			V Restore `json:"restore,omitzero"`
 		}{c.Restore})
+	case "auto_name_sessions":
+		return marshalWrappedField(struct {
+			V bool `json:"auto_name_sessions,omitempty"`
+		}{c.AutoNameSessions})
 	case "pprof_addr":
 		return marshalWrappedField(struct {
 			V string `json:"pprof_addr,omitempty"`

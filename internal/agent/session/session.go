@@ -1217,7 +1217,11 @@ func (s *Session) LastOutput() time.Time {
 // SetName names the session, "" for none.
 func (s *Session) SetName(name string) {
 	s.mu.Lock()
+	changed := s.name != name
 	s.name = name
+	if changed {
+		s.changedLocked()
+	}
 	s.mu.Unlock()
 }
 

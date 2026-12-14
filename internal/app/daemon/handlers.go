@@ -359,7 +359,7 @@ func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r
 		return err
 	}
 	if ctrl != nil && ctrl.HeadlessLabel() != "" {
-		return sendToHeadless(ctx, s, ctrl, text, keys, keyNames, raw)
+		return d.sendToHeadless(ctx, s, ctrl, text, keys, keyNames, raw)
 	}
 	if len(keyNames) == 0 && !raw {
 		return d.sendToSession(ctx, s, text, keys)
@@ -406,7 +406,7 @@ func isHeadlessInterruptBytes(keys []byte) bool {
 	return isInterruptKeys(keys) || bytes.Equal(keys, []byte("\x03"))
 }
 
-func sendToHeadless(ctx context.Context, s *session.Session, t turnSubmitter, text string, keys []byte, keyNames []string, raw bool) error {
+func (d *Daemon) sendToHeadless(ctx context.Context, s *session.Session, t turnSubmitter, text string, keys []byte, keyNames []string, raw bool) error {
 	label := t.HeadlessLabel()
 	// 1. Bare interrupt: raw or non-raw Escape / Ctrl+C.
 	if text == "" {
@@ -466,6 +466,7 @@ func sendToHeadless(ctx context.Context, s *session.Session, t turnSubmitter, te
 			switch st {
 			case DeliveryAccepted:
 				s.ClearAuthErrorNow()
+				d.maybeAutoNameSession(ctx, s, "", text)
 				return nil
 			case DeliveryUncertain:
 				return newUncertainDeliveryError(err)
@@ -511,7 +512,7 @@ func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text str
 		return err
 	}
 	if ctrl != nil && ctrl.HeadlessLabel() != "" {
-		return sendToHeadless(ctx, s, ctrl, text, keys, nil, false)
+		return d.sendToHeadless(ctx, s, ctrl, text, keys, nil, false)
 	}
 	if ctrl != nil && canAbortTurnNatively(s, text, keys) {
 		st, err := ctrl.InterruptTurn(ctx)
@@ -545,6 +546,9 @@ func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text str
 	}
 	if strings.TrimSpace(text) != "" {
 		s.ClearAuthErrorNow()
+		if isSubmitKeys(keys) {
+			d.maybeAutoNameSession(ctx, s, "", text)
+		}
 	}
 	return nil
 }

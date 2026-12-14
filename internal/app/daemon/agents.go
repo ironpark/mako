@@ -168,13 +168,14 @@ type agentFile struct {
 	shell       agentspec.Shell
 	servers     map[string]mcp.Server
 	// workspace is how the node shares its workspace.
-	workspace   config.Workspace
-	decision    config.Decision
-	textModel   config.TextModel
-	handoff     config.Handoff
-	projectDirs []string
-	sshHosts    []config.SSHHost
-	restore     config.Restore
+	workspace        config.Workspace
+	decision         config.Decision
+	textModel        config.TextModel
+	handoff          config.Handoff
+	projectDirs      []string
+	sshHosts         []config.SSHHost
+	restore          config.Restore
+	autoNameSessions bool
 }
 
 func (f *agentFile) setFromConfigLocked(c *config.Config) {
@@ -189,6 +190,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.projectDirs = config.NormalizeProjectDirs(c.ProjectDirs)
 	f.sshHosts = config.NormalizeSSHHosts(c.SSHHosts)
 	f.restore = c.Restore.Clone()
+	f.autoNameSessions = c.AutoNameSessions
 	f.read = true
 }
 
@@ -205,6 +207,7 @@ func (d *Daemon) syncConfigFromAgentFileLocked(f *agentFile) {
 		c.ProjectDirs = slices.Clone(f.projectDirs)
 		c.SSHHosts = config.CloneSSHHosts(f.sshHosts)
 		c.Restore = f.restore.Clone()
+		c.AutoNameSessions = f.autoNameSessions
 	})
 }
 
@@ -248,6 +251,11 @@ func (d *Daemon) agents() map[string]agentspec.Agent {
 // isolateHome reports whether Mako's global isolated home is enabled.
 func (d *Daemon) isolateHome() bool {
 	return d.followed().isolateHome
+}
+
+// autoNameSessions reports whether node-wide opt-in automatic session naming is enabled.
+func (d *Daemon) autoNameSessions() bool {
+	return d.followed().autoNameSessions
 }
 
 // contextServers are the MCP servers configured now.
@@ -375,17 +383,18 @@ func (d *Daemon) setTextModelConfig(next config.TextModel) error {
 
 // followedConfig is what the daemon follows of its config file.
 type followedConfig struct {
-	agents      map[string]agentspec.Agent
-	isolateHome bool
-	shell       agentspec.Shell
-	servers     map[string]mcp.Server
-	workspace   config.Workspace
-	decision    config.Decision
-	textModel   config.TextModel
-	handoff     config.Handoff
-	projectDirs []string
-	sshHosts    []config.SSHHost
-	restore     config.Restore
+	agents           map[string]agentspec.Agent
+	isolateHome      bool
+	shell            agentspec.Shell
+	servers          map[string]mcp.Server
+	workspace        config.Workspace
+	decision         config.Decision
+	textModel        config.TextModel
+	handoff          config.Handoff
+	projectDirs      []string
+	sshHosts         []config.SSHHost
+	restore          config.Restore
+	autoNameSessions bool
 }
 
 func (d *Daemon) followed() followedConfig {
@@ -394,7 +403,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, autoNameSessions: f.autoNameSessions}
 	reloaded := false
 	if f.path != "" {
 		fi, err := os.Stat(f.path)
@@ -421,7 +430,7 @@ func (d *Daemon) followed() followedConfig {
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, autoNameSessions: f.autoNameSessions}
 							reloaded = true
 							d.log.Info("configuration reloaded", "path", f.path)
 						}

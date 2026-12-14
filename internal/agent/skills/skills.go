@@ -15,13 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -370,13 +371,26 @@ func ensureManagedContent(content []byte) []byte {
 	return out
 }
 
+func lookupChildEnv(overrides map[string]string, key string) string {
+	if runtime.GOOS == "windows" {
+		want := strings.ToUpper(key)
+		for _, k := range slices.Sorted(maps.Keys(overrides)) {
+			if strings.ToUpper(k) == want {
+				return overrides[k]
+			}
+		}
+	} else if v, ok := overrides[key]; ok {
+		return v
+	}
+	return os.Getenv(key)
+}
+
 // AgentSkillsDirs returns the skill discovery directories for agentName given
-// its launch/runtime environment overrides env, read as the agent gets them
-// (agent.LookupChildEnv): an explicitly empty selector is empty, not the
-// daemon's own. Returns nil for agents without a known file-based skills
-// directory.
+// its launch/runtime environment overrides env, read as the agent gets them:
+// an explicitly empty selector is empty, not the daemon's own. Returns nil for
+// agents without a known file-based skills directory.
 func AgentSkillsDirs(agentName string, env map[string]string) []string {
-	get := func(key string) string { return agent.LookupChildEnv(env, key) }
+	get := func(key string) string { return lookupChildEnv(env, key) }
 	home := get("HOME")
 	if home == "" {
 		home, _ = os.UserHomeDir()

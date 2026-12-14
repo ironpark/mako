@@ -209,6 +209,8 @@ func stripRequestEnv(req *protocol.OpenSession) *protocol.OpenSession {
 // lifecycle Leases so renames and auto-titles never race with starts.
 type Meta struct {
 	Name      string `json:"name,omitempty"`
+	AutoNamed bool   `json:"auto_named,omitempty"`
+	UserNamed bool   `json:"user_named,omitempty"`
 	AutoTitle string `json:"auto_title,omitempty"`
 	Title     string `json:"title,omitempty"`
 	Rev       uint64 `json:"rev,omitempty"`

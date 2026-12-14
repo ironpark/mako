@@ -329,8 +329,10 @@ func (tx *Tx) CommitRun(lease *Lease, r *Run, opts CommitRunOpts) (*Record, erro
 	// Meta: preserve existing user Name/AutoTitle/Title; apply initial meta for
 	// fresh records and any agent titles staged before CommitRun.
 	if prev == nil {
-		if rec.Meta.Name == "" {
+		if rec.Meta.Name == "" && !rec.Meta.UserNamed {
 			rec.Meta.Name = opts.InitialMeta.Name
+			rec.Meta.AutoNamed = opts.InitialMeta.AutoNamed
+			rec.Meta.UserNamed = opts.InitialMeta.UserNamed
 		}
 		if rec.Meta.AutoTitle == "" {
 			rec.Meta.AutoTitle = opts.InitialMeta.AutoTitle
@@ -816,6 +818,8 @@ func (tx *Tx) SetName(id, name string) (*Record, error) {
 		return nil, fmt.Errorf("unknown session %q", id)
 	}
 	rec.Meta.Name = name
+	rec.Meta.AutoNamed = false
+	rec.Meta.UserNamed = true
 	rec.Meta.Rev++
 	rec.Rev++
 	tx.metaTouched[id] = true
