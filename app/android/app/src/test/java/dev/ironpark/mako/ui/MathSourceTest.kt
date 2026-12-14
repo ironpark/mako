@@ -1,5 +1,6 @@
 package dev.ironpark.mako.ui
 
+import androidx.compose.ui.text.buildAnnotatedString
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
@@ -77,7 +78,8 @@ class MathSourceTest {
     private fun ASTNode.leaves(): List<ASTNode> = if (children.isEmpty()) listOf(this) else children.flatMap { it.leaves() }
 
     // The parser passes a formula's mark through as text, whatever is around
-    // it.
+    // it, and the line is written with the formula as it was written where
+    // nothing has laid it out.
     @Test fun marksPassThroughTheParserAsText() {
         val src = "The **area \$\\pi r^2\$** of [a \$c\$ircle](https://example.com), (\\(x\\)) and 값\$y\$은:\n\n| a | b |\n| - | - |\n| \$t\$ | u |\n"
         val math = readMath(src)
@@ -91,6 +93,8 @@ class MathSourceTest {
             if (marks.isEmpty()) continue
             assertEquals("a mark is in a ${leaf.type}: $written", MarkdownTokenTypes.TEXT, leaf.type)
             seen += marks
+            val line = buildAnnotatedString { appendWithMath(written, math, 0) }.text
+            assertTrue(line, marks.all { math.formula(it)!!.source in line })
         }
         assertEquals(5, seen.size)
     }

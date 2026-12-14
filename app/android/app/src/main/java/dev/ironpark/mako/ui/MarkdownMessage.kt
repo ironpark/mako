@@ -61,7 +61,12 @@ import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
 import com.mikepenz.markdown.model.ImageTransformer
 import com.mikepenz.markdown.model.NoOpImageTransformerImpl
+import androidx.compose.ui.graphics.toArgb
 import com.mikepenz.markdown.model.markdownAnimations
+import com.mikepenz.markdown.model.markdownAnnotator
+import com.mikepenz.markdown.model.markdownInlineContent
+import com.mikepenz.markdown.utils.EntityConverter
+import org.intellij.markdown.ast.getTextInNode
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
@@ -72,14 +77,19 @@ import dev.ironpark.mako.R
  * clickable links: onLink, when given, follows each, else the system does.
  * A link to a heading of the message itself, as `#usage`, scrolls to it,
  * after onAnchor, which can keep whatever scrolls it from scrolling back.
+ * Mathematics written in TeX is typeset (Math.kt).
  */
 @Composable
 internal fun MarkdownMessage(
     text: String, modifier: Modifier = Modifier, onLink: ((String) -> Unit)? = null, onAnchor: () -> Unit = {},
     images: ImageTransformer = remember { NoOpImageTransformerImpl() },
 ) {
-    val state = rememberMarkdownState(text, retainState = true)
+    val math = remember(text) { readMath(text) }
+    val state = rememberMarkdownState(math.text, retainState = true)
     val type = MaterialTheme.typography
+    // What a formula's TeX gives no colour is in the text's.
+    val ink = MaterialTheme.colorScheme.onBackground.toArgb()
+    TypesetFormulas(math, ink)
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val follow = rememberUpdatedState(onLink)
@@ -127,6 +137,14 @@ internal fun MarkdownMessage(
             ),
             dimens = markdownDimens(tableCellWidth = 144.dp, tableCellPadding = 8.dp),
             animations = markdownAnimations(animateTextSize = { this }),
+            annotator = markdownAnnotator { content, child ->
+                // A formula in a line is a mark in the line's text.
+                val written = child.getTextInNode(content)
+                if (child.type != MarkdownTokenTypes.TEXT || written.none { it.isHighSurrogate() }) return@markdownAnnotator false
+                appendWithMath(EntityConverter.replaceEntities(written, processEntities = false, processEscapes = true), math, ink)
+                true
+            },
+            inlineContent = markdownInlineContent(mathInlineContent(math, ink)),
             components = markdownComponents(
                 heading1 = { Heading(it, it.typography.h1, MarkdownTokenTypes.ATX_CONTENT, headings) },
                 heading2 = { Heading(it, it.typography.h2, MarkdownTokenTypes.ATX_CONTENT, headings) },
@@ -136,7 +154,12 @@ internal fun MarkdownMessage(
                 heading6 = { Heading(it, it.typography.h6, MarkdownTokenTypes.ATX_CONTENT, headings) },
                 setextHeading1 = { Heading(it, it.typography.h1, MarkdownTokenTypes.SETEXT_CONTENT, headings) },
                 setextHeading2 = { Heading(it, it.typography.h2, MarkdownTokenTypes.SETEXT_CONTENT, headings) },
-                codeFence = { MarkdownCodeFence(it.content, it.node, it.typography.code, block = { code, language, style -> CodeBlock(code, language, style) }) },
+                codeFence = {
+                    MarkdownCodeFence(it.content, it.node, it.typography.code, block = { code, language, style ->
+                        if (language == "math") MathBlock(code, type.bodyMedium, ink) { CodeBlock(code, language, style) }
+                        else CodeBlock(code, language, style)
+                    })
+                },
                 codeBlock = { MarkdownCodeBlock(it.content, it.node, it.typography.code, block = { code, language, style -> CodeBlock(code, language, style) }) },
                 checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) }, table = { model ->
                 MarkdownTable(
