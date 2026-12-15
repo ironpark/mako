@@ -1142,7 +1142,19 @@ func (b *Bridge) startTransport(ctx context.Context, argv, env []string) (detach
 	if err != nil {
 		return nil, err
 	}
-	cfg := corewire.BootConfig{SessionID: b.sessionID, RunID: runID, Role: "acp", BuildHash: b.runtime().CoreBuildHash, Argv: argv, Env: env, Dir: b.project, Scope: runID, ACP: &meta}
+	cfg := corewire.BootConfig{
+		SessionID:        b.sessionID,
+		RunID:            runID,
+		Role:             "acp",
+		BuildHash:        b.runtime().CoreBuildHash,
+		Argv:             argv,
+		Env:              env,
+		Dir:              b.project,
+		Scope:            runID,
+		SSHAgentSock:     b.launch.SSHAgentSock,
+		SSHAgentFallback: b.launch.SSHAgentFallback,
+		ACP:              &meta,
+	}
 	b.runID = runID
 	if meta.Transport == "stdio" {
 		peer, m, err := core.SpawnStdio(ctx, b.runtime().CoreBinary, run, cfg)

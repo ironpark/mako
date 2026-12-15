@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,7 +20,10 @@ import (
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
-const maxSessionSSHAgentSocketBytes = 96
+const (
+	maxSessionSSHAgentSocketBytes = 96
+	sshAgentMuxRequestTimeout     = 60 * time.Second
+)
 
 var errSSHAgentMuxClosed = errors.New("ssh-agent stream mux closed")
 
@@ -44,6 +48,14 @@ func (m *dynamicSSHAgents) set(sessionID string, p *sessionSSHAgentProxy) *sessi
 	}
 	m.by[sessionID] = p
 	m.mu.Unlock()
+	return prev
+}
+
+func (m *dynamicSSHAgents) remove(sessionID string) *sessionSSHAgentProxy {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.by[sessionID]
+	delete(m.by, sessionID)
 	return prev
 }
 
@@ -132,39 +144,58 @@ func ensureSecurePrivateDir(dir string) error {
 }
 
 // startSessionSSHAgentProxy binds a per-session dynamic SSH-agent Unix socket
-// for sessionID and starts serving it in the background. When expectedPath is
-// non-empty (such as during PTY reattach), it only binds if expectedPath
-// matches the session's canonical dynamic proxy socket path.
-func (d *Daemon) startSessionSSHAgentProxy(sessionID, fallbackSock, expectedPath string) (string, func(), error) {
+// for sessionID and starts serving it in the background.
+func (d *Daemon) startSessionSSHAgentProxy(sessionID, fallbackSock, expectedPath string) (string, string, func(), error) {
+	return d.startSessionSSHAgentProxyWithRun("", sessionID, fallbackSock, expectedPath)
+}
+
+// startSessionSSHAgentProxyWithRun binds a per-session dynamic SSH-agent Unix
+// socket for sessionID. When expectedPath is non-empty (during reattach), it
+// validates expectedPath against either the daemon's current runDir or
+// altRunDir (for pre-unification legacy run directories) and binds that exact
+// socket path so surviving processes keep a live $SSH_AUTH_SOCK.
+func (d *Daemon) startSessionSSHAgentProxyWithRun(altRunDir, sessionID, fallbackSock, expectedPath string) (string, string, func(), error) {
 	if runtime.GOOS == "windows" || strings.TrimSpace(sessionID) == "" {
-		return "", nil, nil
+		return "", "", nil, nil
 	}
 	run, err := d.runDir()
 	if err != nil || run == "" {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	dir, sockPath := sessionSSHAgentSocketPath(run, sessionID)
-	if expectedPath != "" && filepath.Clean(expectedPath) != filepath.Clean(sockPath) {
-		return "", nil, nil
+	if expectedPath != "" {
+		cleanExp := filepath.Clean(expectedPath)
+		matched := cleanExp == filepath.Clean(sockPath)
+		if !matched && altRunDir != "" {
+			_, altSock := sessionSSHAgentSocketPath(altRunDir, sessionID)
+			matched = cleanExp == filepath.Clean(altSock)
+		}
+		if !matched {
+			return "", "", nil, nil
+		}
+		sockPath = cleanExp
+		dir = filepath.Dir(cleanExp)
 	}
+
+	// Close any previous proxy for sessionID before binding sockPath so its
+	// OwnListener unlinks the old socket inode before we bind the replacement.
+	if prev := d.sessionSSHAgents.remove(sessionID); prev != nil {
+		prev.close()
+	}
+
 	if err := ensureSecurePrivateDir(dir); err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
-	ln, boundPath, err := listenUnix(dir, filepath.Base(sockPath))
+	ln, err := prepareSafeUnixListener(sockPath)
 	if err != nil {
-		return "", nil, err
-	}
-	if err := os.Chmod(boundPath, 0o600); err != nil {
-		_ = ln.Close()
-		_ = os.Remove(boundPath)
-		return "", nil, err
+		return "", "", nil, err
 	}
 
 	fallbackSock = strings.TrimSpace(fallbackSock)
 	if fallbackSock != "" {
-		if !filepath.IsAbs(fallbackSock) || filepath.Clean(fallbackSock) == filepath.Clean(boundPath) {
+		if !filepath.IsAbs(fallbackSock) || filepath.Clean(fallbackSock) == filepath.Clean(sockPath) {
 			envSock := strings.TrimSpace(os.Getenv("SSH_AUTH_SOCK"))
-			if filepath.IsAbs(envSock) && filepath.Clean(envSock) != filepath.Clean(boundPath) {
+			if filepath.IsAbs(envSock) && filepath.Clean(envSock) != filepath.Clean(sockPath) {
 				fallbackSock = envSock
 			} else {
 				fallbackSock = ""
@@ -179,15 +210,16 @@ func (d *Daemon) startSessionSSHAgentProxy(sessionID, fallbackSock, expectedPath
 	pCtx, pCancel := context.WithCancel(baseCtx)
 	proxy := &sessionSSHAgentProxy{
 		sessionID:    sessionID,
-		sockPath:     boundPath,
+		sockPath:     sockPath,
 		fallbackSock: fallbackSock,
 		ln:           ln,
 		ctx:          pCtx,
 		cancel:       pCancel,
 		sem:          make(chan struct{}, maxSSHAgentConns),
 	}
-	stopOnCtx := context.AfterFunc(pCtx, func() { proxy.close() })
-	proxy.stopCtxWatch = stopOnCtx
+	proxy.mu.Lock()
+	proxy.stopCtxWatch = context.AfterFunc(pCtx, func() { proxy.closeInternal(false) })
+	proxy.mu.Unlock()
 
 	if prev := d.sessionSSHAgents.set(sessionID, proxy); prev != nil {
 		prev.close()
@@ -198,7 +230,7 @@ func (d *Daemon) startSessionSSHAgentProxy(sessionID, fallbackSock, expectedPath
 		d.sessionSSHAgents.removeIf(sessionID, proxy)
 		proxy.close()
 	}
-	return boundPath, stop, nil
+	return sockPath, fallbackSock, stop, nil
 }
 
 type sessionSSHAgentProxy struct {
@@ -208,45 +240,57 @@ type sessionSSHAgentProxy struct {
 	ln           net.Listener
 	ctx          context.Context
 	cancel       context.CancelFunc
-	stopCtxWatch func() bool
 	sem          chan struct{}
 
-	mu        sync.RWMutex
-	activeMux *sshAgentStreamMux
+	mu           sync.RWMutex
+	closed       bool
+	stopCtxWatch func() bool
+	activeMux    *sshAgentStreamMux
 
 	closeOnce sync.Once
 }
 
 func (p *sessionSSHAgentProxy) close() {
+	p.closeInternal(true)
+}
+
+func (p *sessionSSHAgentProxy) closeInternal(stopWatch bool) {
 	p.closeOnce.Do(func() {
-		if p.stopCtxWatch != nil {
-			p.stopCtxWatch()
-		}
-		p.cancel()
 		p.mu.Lock()
+		p.closed = true
+		stop := p.stopCtxWatch
+		p.stopCtxWatch = nil
 		mux := p.activeMux
 		p.activeMux = nil
 		p.mu.Unlock()
+
+		if stopWatch && stop != nil {
+			stop()
+		}
+		p.cancel()
 		if mux != nil {
 			mux.close()
 		}
 		if p.ln != nil {
 			_ = p.ln.Close()
 		}
-		if p.sockPath != "" {
-			_ = os.Remove(p.sockPath)
-		}
 	})
 }
 
-func (p *sessionSSHAgentProxy) attachMux(mux *sshAgentStreamMux) {
+func (p *sessionSSHAgentProxy) attachMux(mux *sshAgentStreamMux) error {
 	p.mu.Lock()
-	prev := p.activeMux
-	p.activeMux = mux
-	p.mu.Unlock()
-	if prev != nil && prev != mux {
-		prev.close()
+	defer p.mu.Unlock()
+	if p.closed {
+		return fmt.Errorf("session %q SSH-agent proxy is closed", p.sessionID)
 	}
+	if p.activeMux != nil && !p.activeMux.isClosed() {
+		return &protocol.CodedError{
+			Code:    protocol.CodeConflict,
+			Message: fmt.Sprintf("session %q already has an active SSH-agent forward attached", p.sessionID),
+		}
+	}
+	p.activeMux = mux
+	return nil
 }
 
 func (p *sessionSSHAgentProxy) detachMux(mux *sshAgentStreamMux) {
@@ -263,6 +307,9 @@ func (p *sessionSSHAgentProxy) detachMux(mux *sshAgentStreamMux) {
 func (p *sessionSSHAgentProxy) currentMux() *sshAgentStreamMux {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
+	if p.closed {
+		return nil
+	}
 	return p.activeMux
 }
 
@@ -282,8 +329,36 @@ func (p *sessionSSHAgentProxy) serve() {
 	}
 }
 
+func isSessionBindExtensionFrame(payload []byte) bool {
+	return len(payload) > 5 && payload[0] == protocol.SSHAgentMsgExtension &&
+		bytes.HasPrefix(payload[1:], []byte{0, 0, 0, 24}) &&
+		string(payload[5:29]) == "session-bind@openssh.com"
+}
+
 func (p *sessionSSHAgentProxy) serveConn(conn net.Conn) {
+	var (
+		boundMux      *sshAgentStreamMux
+		muxSessionID  uint32
+		fallbackConn  net.Conn
+		fallbackBound bool
+	)
+	closeFallback := func() {
+		if fallbackConn != nil {
+			_ = fallbackConn.Close()
+			fallbackConn = nil
+		}
+		fallbackBound = false
+	}
+	closeMuxSession := func() {
+		if boundMux != nil && muxSessionID != 0 {
+			boundMux.closeSession(muxSessionID)
+		}
+		boundMux = nil
+		muxSessionID = 0
+	}
 	defer func() {
+		closeMuxSession()
+		closeFallback()
 		_ = conn.Close()
 		<-p.sem
 	}()
@@ -296,7 +371,7 @@ func (p *sessionSSHAgentProxy) serveConn(conn net.Conn) {
 		if err != nil {
 			return
 		}
-		replyPayload := p.dispatchFrame(p.ctx, reqPayload)
+		replyPayload := p.dispatchConnFrame(p.ctx, reqPayload, &boundMux, &muxSessionID, &fallbackConn, &fallbackBound, closeFallback, closeMuxSession)
 		_ = conn.SetWriteDeadline(time.Now().Add(sshAgentIdleTimeout))
 		if err := protocol.WriteSSHAgentFrame(conn, replyPayload, maxSSHAgentFrameSize); err != nil {
 			return
@@ -304,20 +379,45 @@ func (p *sessionSSHAgentProxy) serveConn(conn net.Conn) {
 	}
 }
 
-func (p *sessionSSHAgentProxy) dispatchFrame(ctx context.Context, reqPayload []byte) []byte {
+func (p *sessionSSHAgentProxy) dispatchConnFrame(
+	ctx context.Context,
+	reqPayload []byte,
+	boundMux **sshAgentStreamMux,
+	muxSessionID *uint32,
+	fallbackConn *net.Conn,
+	fallbackBound *bool,
+	closeFallback func(),
+	closeMuxSession func(),
+) []byte {
+	if !protocol.IsAllowedSSHAgentRequest(reqPayload) {
+		return []byte{protocol.SSHAgentMsgFailure}
+	}
 	if mux := p.currentMux(); mux != nil {
-		rep, err := mux.roundTrip(ctx, reqPayload)
+		closeFallback()
+		if *boundMux != mux {
+			closeMuxSession()
+			*boundMux = mux
+			*muxSessionID = mux.allocSessionID()
+		}
+		rep, err := mux.roundTrip(ctx, *muxSessionID, reqPayload)
 		if err == nil && len(rep) > 0 {
 			return rep
 		}
 		if mux.isClosed() {
 			p.detachMux(mux)
+			*boundMux = nil
+			*muxSessionID = 0
 		} else {
+			closeMuxSession()
 			return []byte{protocol.SSHAgentMsgFailure}
 		}
+	} else if *boundMux != nil {
+		*boundMux = nil
+		*muxSessionID = 0
 	}
+
 	if p.fallbackSock != "" {
-		rep, err := roundTripUnixSSHAgent(ctx, p.fallbackSock, reqPayload)
+		rep, err := roundTripPersistentUnixSSHAgent(ctx, p.fallbackSock, fallbackConn, fallbackBound, reqPayload)
 		if err == nil && len(rep) > 0 {
 			return rep
 		}
@@ -332,18 +432,61 @@ func emptySSHAgentReply(reqPayload []byte) []byte {
 	return []byte{protocol.SSHAgentMsgFailure}
 }
 
-func roundTripUnixSSHAgent(ctx context.Context, sockPath string, reqPayload []byte) ([]byte, error) {
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(ctx, "unix", sockPath)
+func roundTripPersistentUnixSSHAgent(
+	ctx context.Context,
+	sockPath string,
+	connPtr *net.Conn,
+	hadSessionBind *bool,
+	reqPayload []byte,
+) ([]byte, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		reused := *connPtr != nil
+		if !reused {
+			dialer := net.Dialer{Timeout: 5 * time.Second}
+			c, err := dialer.DialContext(ctx, "unix", sockPath)
+			if err != nil {
+				return nil, err
+			}
+			*connPtr = c
+			*hadSessionBind = false
+		}
+		c := *connPtr
+		rep, err := exchangeSSHAgentFrameOnConn(ctx, c, reqPayload)
+		if err == nil {
+			if isSessionBindExtensionFrame(reqPayload) && len(rep) > 0 && rep[0] != protocol.SSHAgentMsgFailure {
+				*hadSessionBind = true
+			}
+			return rep, nil
+		}
+		_ = c.Close()
+		*connPtr = nil
+		wasBound := *hadSessionBind
+		*hadSessionBind = false
+		if !reused || wasBound || ctx.Err() != nil {
+			return nil, err
+		}
+	}
+	return nil, errors.New("ssh-agent upstream closed")
+}
+
+func exchangeSSHAgentFrameOnConn(ctx context.Context, c net.Conn, reqPayload []byte) ([]byte, error) {
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	_ = c.SetDeadline(time.Now().Add(sshAgentMuxRequestTimeout))
+	if err := protocol.WriteSSHAgentFrame(c, reqPayload, maxSSHAgentFrameSize); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	rep, err := protocol.ReadSSHAgentFrame(c, maxSSHAgentFrameSize)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, err
 	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(sshAgentIdleTimeout))
-	if err := protocol.WriteSSHAgentFrame(conn, reqPayload, maxSSHAgentFrameSize); err != nil {
-		return nil, err
-	}
-	return protocol.ReadSSHAgentFrame(conn, maxSSHAgentFrameSize)
+	return rep, nil
 }
 
 type sshAgentStreamMux struct {
@@ -365,6 +508,14 @@ func newSSHAgentStreamMux(stream *transport.Stream) *sshAgentStreamMux {
 	}
 }
 
+func (m *sshAgentStreamMux) allocSessionID() uint32 {
+	id := m.nextID.Add(1)
+	if id == 0 {
+		id = m.nextID.Add(1)
+	}
+	return id
+}
+
 func (m *sshAgentStreamMux) isClosed() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -384,10 +535,21 @@ func (m *sshAgentStreamMux) close() {
 	_ = m.stream.Close()
 }
 
-func (m *sshAgentStreamMux) roundTrip(ctx context.Context, reqPayload []byte) ([]byte, error) {
-	id := m.nextID.Add(1)
-	if id == 0 {
-		id = m.nextID.Add(1)
+func (m *sshAgentStreamMux) closeSession(sessionID uint32) {
+	if sessionID == 0 || m.isClosed() {
+		return
+	}
+	m.writeMu.Lock()
+	werr := protocol.WriteSSHAgentMuxFrame(m.stream, sessionID, nil, maxSSHAgentFrameSize)
+	m.writeMu.Unlock()
+	if werr != nil {
+		m.close()
+	}
+}
+
+func (m *sshAgentStreamMux) roundTrip(ctx context.Context, sessionID uint32, reqPayload []byte) ([]byte, error) {
+	if sessionID == 0 {
+		sessionID = m.allocSessionID()
 	}
 	ch := make(chan []byte, 1)
 	m.mu.Lock()
@@ -395,23 +557,25 @@ func (m *sshAgentStreamMux) roundTrip(ctx context.Context, reqPayload []byte) ([
 		m.mu.Unlock()
 		return nil, errSSHAgentMuxClosed
 	}
-	m.pending[id] = ch
+	m.pending[sessionID] = ch
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
-		delete(m.pending, id)
+		if cur, ok := m.pending[sessionID]; ok && cur == ch {
+			delete(m.pending, sessionID)
+		}
 		m.mu.Unlock()
 	}()
 
 	m.writeMu.Lock()
-	werr := protocol.WriteSSHAgentMuxFrame(m.stream, id, reqPayload, maxSSHAgentFrameSize)
+	werr := protocol.WriteSSHAgentMuxFrame(m.stream, sessionID, reqPayload, maxSSHAgentFrameSize)
 	m.writeMu.Unlock()
 	if werr != nil {
 		m.close()
 		return nil, werr
 	}
 
-	timer := time.NewTimer(sshAgentIdleTimeout)
+	timer := time.NewTimer(sshAgentMuxRequestTimeout)
 	defer timer.Stop()
 	select {
 	case rep := <-ch:
@@ -421,7 +585,7 @@ func (m *sshAgentStreamMux) roundTrip(ctx context.Context, reqPayload []byte) ([
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-timer.C:
-		return []byte{protocol.SSHAgentMsgFailure}, nil
+		return nil, context.DeadlineExceeded
 	}
 }
 
@@ -431,18 +595,17 @@ func (m *sshAgentStreamMux) serveReplies(ctx context.Context) error {
 	defer m.close()
 
 	for {
-		reqID, payload, err := protocol.ReadSSHAgentMuxFrame(m.stream, maxSSHAgentFrameSize)
+		sessionID, payload, err := protocol.ReadSSHAgentMuxFrame(m.stream, maxSSHAgentFrameSize)
 		if err != nil {
 			return err
 		}
-		if reqID == 0 {
-			// Reply to keepalive ping if needed or ignore empty ack.
+		if sessionID == 0 || len(payload) == 0 {
 			continue
 		}
 		m.mu.Lock()
-		ch, ok := m.pending[reqID]
+		ch, ok := m.pending[sessionID]
 		if ok {
-			delete(m.pending, reqID)
+			delete(m.pending, sessionID)
 		}
 		m.mu.Unlock()
 		if ok {

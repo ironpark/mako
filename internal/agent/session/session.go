@@ -114,7 +114,9 @@ type Spec struct {
 	// holds no secret (usage.Account.Encode). It is kept with the session's
 	// core, so a daemon that reattaches the session after a restart reports
 	// to the account it was launched with, not one its own environment says.
-	UsageAccount string
+	UsageAccount     string
+	SSHAgentSock     string
+	SSHAgentFallback string
 	// OnLifecycleEvent runs outside the session lock. LifecycleEventWanted is
 	// an optional filter checked after acceptance, before taking a snapshot.
 	// The filter runs under the session lock and must not call back into it.
@@ -339,17 +341,19 @@ func Start(spec Spec) (*Session, error) {
 	var p proc
 	if spec.Spawner != nil {
 		p, err = spec.Spawner.Spawn(context.Background(), SpawnRequest{
-			SessionID:    spec.ID,
-			RunID:        spec.RunID,
-			Command:      slices.Clone(spec.Command),
-			Dir:          workDir,
-			Env:          slices.Clone(env),
-			Scope:        scope,
-			Cols:         spec.Cols,
-			Rows:         spec.Rows,
-			CellWidth:    spec.CellWidth,
-			CellHeight:   spec.CellHeight,
-			UsageAccount: spec.UsageAccount,
+			SessionID:        spec.ID,
+			RunID:            spec.RunID,
+			Command:          slices.Clone(spec.Command),
+			Dir:              workDir,
+			Env:              slices.Clone(env),
+			Scope:            scope,
+			Cols:             spec.Cols,
+			Rows:             spec.Rows,
+			CellWidth:        spec.CellWidth,
+			CellHeight:       spec.CellHeight,
+			UsageAccount:     spec.UsageAccount,
+			SSHAgentSock:     spec.SSHAgentSock,
+			SSHAgentFallback: spec.SSHAgentFallback,
 		})
 	} else {
 		p, err = startProc(spec.Command, workDir, env, spec.Cols, spec.Rows)
@@ -1997,6 +2001,8 @@ func (s *Session) runRestart(req *restartRequest) error {
 	sessionID := s.spec.ID
 	spawner := s.spec.Spawner
 	usageAccount := s.spec.UsageAccount
+	sshAgentSock := s.spec.SSHAgentSock
+	sshAgentFallback := s.spec.SSHAgentFallback
 	workDir := s.spec.Project
 	if s.spec.Remote {
 		workDir = ""
@@ -2019,17 +2025,19 @@ func (s *Session) runRestart(req *restartRequest) error {
 			}
 		}()
 		newProc, err = spawner.Spawn(sctx, SpawnRequest{
-			SessionID:    sessionID,
-			RunID:        newRunID,
-			Command:      slices.Clone(argv),
-			Dir:          workDir,
-			Env:          slices.Clone(newEnv),
-			Scope:        newScope,
-			Cols:         cols,
-			Rows:         rows,
-			CellWidth:    cellW,
-			CellHeight:   cellH,
-			UsageAccount: usageAccount,
+			SessionID:        sessionID,
+			RunID:            newRunID,
+			Command:          slices.Clone(argv),
+			Dir:              workDir,
+			Env:              slices.Clone(newEnv),
+			Scope:            newScope,
+			Cols:             cols,
+			Rows:             rows,
+			CellWidth:        cellW,
+			CellHeight:       cellH,
+			UsageAccount:     usageAccount,
+			SSHAgentSock:     sshAgentSock,
+			SSHAgentFallback: sshAgentFallback,
 		})
 		close(stopSpawnWatch)
 		scancel()

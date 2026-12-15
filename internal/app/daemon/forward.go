@@ -11,15 +11,19 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 const (
@@ -35,9 +39,14 @@ func newForwardToken() string {
 	return hex.EncodeToString(b[:])
 }
 
-func isForwardLoopbackHost(host string) bool {
+func isLocalhostName(host string) bool {
 	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+}
+
+func isForwardLoopbackHost(host string) bool {
+	h := strings.TrimSpace(host)
+	if h == "" || isLocalhostName(h) {
 		return true
 	}
 	ip := net.ParseIP(h)
@@ -49,6 +58,12 @@ func validateUnixForwardPath(raw string) (string, error) {
 	if p == "" {
 		return "", errors.New("unix socket path is empty")
 	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] == 0x7f {
+			return "", errors.New("unix socket path contains control characters")
+		}
+	}
+	p = fsutil.ExpandHome(p)
 	if len(p) > 1024 {
 		return "", errors.New("unix socket path is too long")
 	}
@@ -63,19 +78,235 @@ func validateUnixForwardPath(raw string) (string, error) {
 	return filepath.Clean(p), nil
 }
 
-func (d *Daemon) isProtectedDaemonUnixPath(cleanPath string) bool {
-	if d.socket != "" && filepath.Clean(d.socket) == cleanPath {
+func canonicalizePathWithMissingTail(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	cur := clean
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil && resolved != "" {
+			out := filepath.Clean(resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return filepath.Clean(out)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func withinProtectedDir(cand, dir string) bool {
+	if cand == "" || dir == "" {
+		return false
+	}
+	if pathscope.Within(cand, dir) {
 		return true
 	}
-	if run, err := d.runDir(); err == nil && run != "" {
-		if pathscope.Within(cleanPath, filepath.Clean(run)) {
-			return true
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return pathscope.Within(strings.ToLower(cand), strings.ToLower(dir))
+	}
+	return false
+}
+
+func sameProtectedPath(cand, file string) bool {
+	if cand == "" || file == "" {
+		return false
+	}
+	if cand == file {
+		return true
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(cand, file)
+	}
+	return false
+}
+
+func (d *Daemon) protectedUnixPaths() (dirs, files []string) {
+	addDir := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
 		}
-		saDir := sessionSSHAgentDir(run)
-		if saDir != "" && pathscope.Within(cleanPath, filepath.Clean(saDir)) {
+		c := filepath.Clean(p)
+		if c != "" && c != "." && c != string(filepath.Separator) && !slices.Contains(dirs, c) {
+			dirs = append(dirs, c)
+		}
+	}
+	addFile := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		c := filepath.Clean(p)
+		if c != "" && c != "." && !slices.Contains(files, c) {
+			files = append(files, c)
+		}
+	}
+	addRun := func(r string) {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			return
+		}
+		cleanRun := filepath.Clean(r)
+		addDir(cleanRun)
+		addDir(makoenv.CoreSocketDir(cleanRun))
+		addDir(sessionSSHAgentDir(cleanRun))
+		addFile(filepath.Join(cleanRun, "daemon.sock"))
+		addFile(sshAgentProxyPath(cleanRun))
+		addFile(filepath.Join(cleanRun, "hooks.sock"))
+		addFile(filepath.Join(cleanRun, "live.sock"))
+		addFile(filepath.Join(cleanRun, "agents.sock"))
+		addFile(filepath.Join(cleanRun, agentCLISock))
+	}
+
+	var baseDirs []string
+	if dir := d.syncDir(); dir != "" {
+		baseDirs = append(baseDirs, dir)
+	}
+	if cfgDir, err := d.configDir(); err == nil && cfgDir != "" && !slices.Contains(baseDirs, cfgDir) {
+		baseDirs = append(baseDirs, cfgDir)
+	}
+	for _, dir := range baseDirs {
+		addDir(dir)
+		if run, err := makoenv.RunDirPath(dir); err == nil && run != "" {
+			addRun(run)
+		}
+		if legacy := makoenv.LegacyRunDir(dir); legacy != "" {
+			addRun(legacy)
+		}
+	}
+
+	addFile(d.socket)
+	if d.socket != "" {
+		sockDir := filepath.Clean(filepath.Dir(d.socket))
+		if strings.HasPrefix(filepath.Base(sockDir), "mako-") || filepath.Base(sockDir) == "run" {
+			addRun(sockDir)
+		}
+	}
+	addFile(d.sshAgentProxy)
+	if d.sshAgentProxy != "" {
+		proxyDir := filepath.Clean(filepath.Dir(d.sshAgentProxy))
+		if strings.HasPrefix(filepath.Base(proxyDir), "mako-") || filepath.Base(proxyDir) == "run" {
+			addDir(proxyDir)
+		}
+	}
+	addFile(d.liveSocket)
+	addDir(d.liveRun)
+	if d.liveRun != "" {
+		addFile(filepath.Join(d.liveRun, "live.sock"))
+	}
+	addDir(d.hookRun)
+	if d.hookRun != "" {
+		addFile(filepath.Join(d.hookRun, "hooks.sock"))
+	}
+	addDir(d.projectAgents.tokenDir())
+	addFile(d.projectAgents.socket)
+	addFile(d.projectAgents.cliSocket)
+	return dirs, files
+}
+
+func (d *Daemon) isProtectedDaemonUnixPath(candidate string) bool {
+	cleanCand := filepath.Clean(strings.TrimSpace(candidate))
+	if cleanCand == "" || cleanCand == "." {
+		return false
+	}
+	canonCand := canonicalizePathWithMissingTail(cleanCand)
+	protDirs, protFiles := d.protectedUnixPaths()
+
+	for _, pfile := range protFiles {
+		canonFile := canonicalizePathWithMissingTail(pfile)
+		if sameProtectedPath(cleanCand, pfile) ||
+			sameProtectedPath(canonCand, canonFile) ||
+			sameProtectedPath(cleanCand, canonFile) ||
+			sameProtectedPath(canonCand, pfile) {
 			return true
 		}
 	}
+	for _, pdir := range protDirs {
+		canonDir := canonicalizePathWithMissingTail(pdir)
+		if withinProtectedDir(cleanCand, pdir) ||
+			withinProtectedDir(canonCand, canonDir) ||
+			withinProtectedDir(cleanCand, canonDir) ||
+			withinProtectedDir(canonCand, pdir) {
+			return true
+		}
+	}
+
+	// Enforce OS dev+inode SameFile checks against existing protected files,
+	// socket entries inside protected directories, and existing protected
+	// ancestor directories (defeating hardlinks, bind mounts, firmlinks, and
+	// case-insensitive filesystems).
+	var candInfos []os.FileInfo
+	if fi, err := os.Lstat(cleanCand); err == nil {
+		candInfos = append(candInfos, fi)
+	}
+	if fi, err := os.Stat(cleanCand); err == nil {
+		candInfos = append(candInfos, fi)
+	}
+	if len(candInfos) > 0 {
+		matchesCand := func(target os.FileInfo) bool {
+			for _, ci := range candInfos {
+				if os.SameFile(ci, target) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, pfile := range protFiles {
+			if pfi, err := os.Stat(pfile); err == nil && matchesCand(pfi) {
+				return true
+			}
+		}
+		for _, pdir := range protDirs {
+			entries, err := os.ReadDir(pdir)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if efi, err := os.Stat(filepath.Join(pdir, e.Name())); err == nil && matchesCand(efi) {
+					return true
+				}
+			}
+		}
+	}
+
+	var existingDirInfos []os.FileInfo
+	for _, pdir := range protDirs {
+		if pdi, err := os.Stat(pdir); err == nil {
+			existingDirInfos = append(existingDirInfos, pdi)
+		}
+	}
+	if len(existingDirInfos) > 0 {
+		checkAncestors := func(start string) bool {
+			cur := start
+			for cur != "" {
+				if afi, err := os.Stat(cur); err == nil {
+					for _, pdi := range existingDirInfos {
+						if os.SameFile(afi, pdi) {
+							return true
+						}
+					}
+				}
+				parent := filepath.Dir(cur)
+				if parent == cur {
+					break
+				}
+				cur = parent
+			}
+			return false
+		}
+		if checkAncestors(cleanCand) || (canonCand != cleanCand && checkAncestors(canonCand)) {
+			return true
+		}
+	}
+
 	return false
 }
 
@@ -132,11 +363,30 @@ func (d *Daemon) handleForwardDial(ctx context.Context, stream *transport.Stream
 		if verr != nil {
 			return verr
 		}
+		if fi, lerr := os.Lstat(cleanUnix); lerr == nil {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to forward symlink unix socket %q", cleanUnix)
+			}
+			if fi.Mode()&os.ModeSocket == 0 {
+				return fmt.Errorf("unix forward target %q is not a socket", cleanUnix)
+			}
+		} else {
+			return fmt.Errorf("dial unix socket %s: %w", cleanUnix, lerr)
+		}
 		if d.isProtectedDaemonUnixPath(cleanUnix) {
 			return fmt.Errorf("refusing to forward protected daemon socket %q", cleanUnix)
 		}
+		canonUnix := canonicalizePathWithMissingTail(cleanUnix)
+		if fi, lerr := os.Lstat(canonUnix); lerr != nil {
+			return fmt.Errorf("dial unix socket %s: %w", canonUnix, lerr)
+		} else if fi.Mode()&os.ModeSymlink != 0 || fi.Mode()&os.ModeSocket == 0 {
+			return fmt.Errorf("refusing to forward non-socket path %q", canonUnix)
+		}
+		if d.isProtectedDaemonUnixPath(canonUnix) {
+			return fmt.Errorf("refusing to forward protected daemon socket %q", cleanUnix)
+		}
 		dialer := net.Dialer{Timeout: tunnelDial}
-		conn, err = dialer.DialContext(ctx, "unix", cleanUnix)
+		conn, err = dialer.DialContext(ctx, "unix", canonUnix)
 		if err != nil {
 			return fmt.Errorf("dial unix socket %s: %w", cleanUnix, err)
 		}
@@ -169,11 +419,15 @@ func (d *Daemon) handleForwardDial(ctx context.Context, stream *transport.Stream
 
 func dialForwardLoopbackHost(ctx context.Context, host string, port int) (net.Conn, error) {
 	h := strings.TrimSpace(host)
-	if h == "" || strings.EqualFold(strings.TrimSuffix(h, "."), "localhost") {
+	if h == "" || isLocalhostName(h) {
 		return dialLoopback(ctx, port)
 	}
+	ip := net.ParseIP(h)
+	if ip == nil || !ip.IsLoopback() {
+		return nil, fmt.Errorf("forward target host %q must be a loopback address", host)
+	}
 	dialer := net.Dialer{Timeout: tunnelDial}
-	addr := net.JoinHostPort(h, strconv.Itoa(port))
+	addr := net.JoinHostPort(ip.String(), strconv.Itoa(port))
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("nothing answers on %s: %w", addr, err)
@@ -300,9 +554,6 @@ func (rf *remoteForwardListener) close() {
 			_ = entry.conn.Close()
 		}
 	}
-	if rf.unixPath != "" {
-		_ = os.Remove(rf.unixPath)
-	}
 }
 
 func (f *remoteForwards) register(rf *remoteForwardListener) {
@@ -365,14 +616,34 @@ func (f *remoteForwards) closeAll() {
 	}
 }
 
+func isStaleUnixSocketDialError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || os.IsNotExist(err) {
+		return true
+	}
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10061)) {
+		return true
+	}
+	return false
+}
+
 func prepareSafeUnixListener(cleanUnix string) (net.Listener, error) {
 	if st, err := os.Lstat(cleanUnix); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("refusing to overwrite symlink %q", cleanUnix)
+		}
 		if st.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("refusing to overwrite non-socket path %q", cleanUnix)
 		}
-		if probe, derr := net.DialTimeout("unix", cleanUnix, 200*time.Millisecond); derr == nil {
+		probe, derr := net.DialTimeout("unix", cleanUnix, 200*time.Millisecond)
+		if derr == nil {
 			_ = probe.Close()
 			return nil, fmt.Errorf("unix socket %q is already listening", cleanUnix)
+		}
+		if !isStaleUnixSocketDialError(derr) {
+			return nil, fmt.Errorf("refusing to unlink active or non-stream unix socket %q: %w", cleanUnix, derr)
 		}
 		if rerr := os.Remove(cleanUnix); rerr != nil && !os.IsNotExist(rerr) {
 			return nil, rerr
@@ -385,14 +656,14 @@ func prepareSafeUnixListener(cleanUnix string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
+	owned := transport.OwnListener(ln, cleanUnix)
 	if runtime.GOOS != "windows" {
 		if cerr := os.Chmod(cleanUnix, 0o600); cerr != nil {
-			_ = ln.Close()
-			_ = os.Remove(cleanUnix)
+			_ = owned.Close()
 			return nil, cerr
 		}
 	}
-	return ln, nil
+	return owned, nil
 }
 
 // handleRemoteForwardListen binds a remote loopback TCP port or 0600 Unix
@@ -434,14 +705,25 @@ func (d *Daemon) handleRemoteForwardListen(ctx context.Context, stream *transpor
 		if err != nil {
 			return err
 		}
+		if fi, lerr := os.Lstat(cleanUnix); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to bind symlink unix socket path %q", cleanUnix)
+		}
 		if d.isProtectedDaemonUnixPath(cleanUnix) {
 			return fmt.Errorf("refusing to bind protected daemon socket path %q", cleanUnix)
 		}
-		ln, err = prepareSafeUnixListener(cleanUnix)
+		canonUnix := canonicalizePathWithMissingTail(cleanUnix)
+		if fi, lerr := os.Lstat(canonUnix); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to bind symlink unix socket path %q", canonUnix)
+		}
+		if d.isProtectedDaemonUnixPath(canonUnix) {
+			return fmt.Errorf("refusing to bind protected daemon socket path %q", cleanUnix)
+		}
+		ln, err = prepareSafeUnixListener(canonUnix)
 		if err != nil {
 			return err
 		}
-		boundAddr = cleanUnix
+		cleanUnix = canonUnix
+		boundAddr = canonUnix
 	} else {
 		if bindPort < 0 || bindPort > 65535 {
 			return fmt.Errorf("%d is not a valid TCP bind port", bindPort)
@@ -449,9 +731,13 @@ func (d *Daemon) handleRemoteForwardListen(ctx context.Context, stream *transpor
 		if !isForwardLoopbackHost(bindHost) {
 			return fmt.Errorf("remote forward bind host %q must be a loopback address", bindHost)
 		}
-		listenHost := bindHost
-		if listenHost == "" || strings.EqualFold(strings.TrimSuffix(listenHost, "."), "localhost") {
-			listenHost = "127.0.0.1"
+		listenHost := "127.0.0.1"
+		if bindHost != "" && !isLocalhostName(bindHost) {
+			ip := net.ParseIP(bindHost)
+			if ip == nil || !ip.IsLoopback() {
+				return fmt.Errorf("remote forward bind host %q must be a loopback address", bindHost)
+			}
+			listenHost = ip.String()
 		}
 		ln, err = net.Listen("tcp", net.JoinHostPort(listenHost, strconv.Itoa(bindPort)))
 		if err != nil {
@@ -620,7 +906,7 @@ func (d *Daemon) handleForwardSSHAgent(ctx context.Context, stream *transport.St
 	if d.isLocalSSHSession(s.ID()) {
 		return errors.New("dynamic SSH agent forwarding requires makod on the target SSH host")
 	}
-	if sb, known := d.storeSessions().Sandbox(s.ID()); known && sb != "" {
+	if d.sandboxed(s.ID()) {
 		return errors.New("cannot forward SSH agent into a sandboxed session")
 	}
 	switch s.Info().GetState() {
@@ -634,15 +920,17 @@ func (d *Daemon) handleForwardSSHAgent(ctx context.Context, stream *transport.St
 	}
 
 	mux := newSSHAgentStreamMux(stream)
+	if err := proxy.attachMux(mux); err != nil {
+		return err
+	}
+	defer proxy.detachMux(mux)
+
 	if err := stream.Send(protocol.TypeForwardConnected, env.GetId(), &protocol.ForwardConnected{
 		Addr:     proxy.sockPath,
 		UnixPath: proxy.sockPath,
 	}); err != nil {
 		return err
 	}
-
-	proxy.attachMux(mux)
-	defer proxy.detachMux(mux)
 
 	if err := mux.serveReplies(ctx); err != nil && !isClosed(err) {
 		d.log.Debug("ssh-agent forward stream ended", "session", s.ID(), "err", err)

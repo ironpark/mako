@@ -568,6 +568,10 @@ const (
 	// lost or timed out. Callers must treat it as settled (do not auto-retry
 	// and do not restore the draft as unsent).
 	CodeDeliveryUncertain = "delivery_uncertain"
+	// CodeConflict is a request refused because another exclusive attachment
+	// or operation is already active (such as a concurrent ForwardSSHAgent
+	// stream on the same session).
+	CodeConflict = "conflict"
 )
 
 // HasFeature reports whether a node speaks a protocol extension.

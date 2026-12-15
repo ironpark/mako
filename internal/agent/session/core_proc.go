@@ -487,20 +487,22 @@ func (s *coreSpawner) Spawn(ctx context.Context, req SpawnRequest) (proc, error)
 		return nil, err
 	}
 	cfg := corewire.BootConfig{
-		SessionID:     req.SessionID,
-		RunID:         runID,
-		Role:          s.role,
-		Mode:          corewire.ModePTY,
-		BuildHash:     s.buildHash,
-		SockPath:      sockAddr,
-		Argv:          req.Command,
-		Dir:           req.Dir,
-		Env:           req.Env,
-		Scope:         req.Scope,
-		Cols:          cols,
-		Rows:          rows,
-		TranscriptEnv: transcript.Env(req.Env, nil),
-		UsageAccount:  req.UsageAccount,
+		SessionID:        req.SessionID,
+		RunID:            runID,
+		Role:             s.role,
+		Mode:             corewire.ModePTY,
+		BuildHash:        s.buildHash,
+		SockPath:         sockAddr,
+		Argv:             req.Command,
+		Dir:              req.Dir,
+		Env:              req.Env,
+		Scope:            req.Scope,
+		Cols:             cols,
+		Rows:             rows,
+		TranscriptEnv:    transcript.Env(req.Env, nil),
+		UsageAccount:     req.UsageAccount,
+		SSHAgentSock:     req.SSHAgentSock,
+		SSHAgentFallback: req.SSHAgentFallback,
 	}
 	client, meta, err := core.Spawn(ctx, s.binPath, s.runDir, cfg)
 	if err != nil {

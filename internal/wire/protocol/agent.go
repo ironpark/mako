@@ -33,7 +33,14 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionProcesses
+const Revision = RevisionForward
+
+// RevisionForward adds bidirectional TCP and Unix domain socket forwarding
+// (ForwardDial, ForwardConnected, RemoteForwardListen, RemoteForwardEvent,
+// RemoteForwardAccept), session listening-port discovery (DetectSessionPorts,
+// SessionListeningPort, DetectedSessionPorts), and live dynamic SSH-agent
+// forwarding (ForwardSSHAgent, Envelope 276-283).
+const RevisionForward = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one

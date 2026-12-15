@@ -792,6 +792,9 @@ func TestForwardMessagesAndSSHAgentMuxRoundTrip(t *testing.T) {
 	if err := WriteSSHAgentMuxFrame(&muxBuf, 7, []byte{SSHAgentMsgRequestIdentities}, 0); err != nil {
 		t.Fatalf("mux write: %v", err)
 	}
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 7, nil, 0); err != nil {
+		t.Fatalf("session close write: %v", err)
+	}
 	id0, p0, err := ReadSSHAgentMuxFrame(&muxBuf, 0)
 	if err != nil || id0 != 0 || len(p0) != 0 {
 		t.Fatalf("keepalive read: id=%d payload=%v err=%v", id0, p0, err)
@@ -800,7 +803,91 @@ func TestForwardMessagesAndSSHAgentMuxRoundTrip(t *testing.T) {
 	if err != nil || id1 != 7 || !bytes.Equal(p1, []byte{SSHAgentMsgRequestIdentities}) {
 		t.Fatalf("mux read: id=%d payload=%v err=%v", id1, p1, err)
 	}
+	id2, p2, err := ReadSSHAgentMuxFrame(&muxBuf, 0)
+	if err != nil || id2 != 7 || len(p2) != 0 {
+		t.Fatalf("session close read: id=%d payload=%v err=%v", id2, p2, err)
+	}
 	if err := WriteSSHAgentMuxFrame(&muxBuf, 1, make([]byte, 32), 16); !errors.Is(err, ErrSSHAgentFrameSize) {
 		t.Fatalf("expected ErrSSHAgentFrameSize, got %v", err)
 	}
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 0, []byte{SSHAgentMsgRequestIdentities}, 0); !errors.Is(err, ErrSSHAgentFrameSize) {
+		t.Fatalf("expected ErrSSHAgentFrameSize for id=0 non-empty payload, got %v", err)
+	}
+
+	// Verify IsAllowedSSHAgentRequest allowlist and denylist.
+	if !IsAllowedSSHAgentRequest([]byte{SSHAgentMsgRequestIdentities}) {
+		t.Fatal("expected REQUEST_IDENTITIES to be allowed")
+	}
+	extBind := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.comextra")...)
+	if !IsAllowedSSHAgentRequest(extBind) {
+		t.Fatal("expected session-bind@openssh.com extension to be allowed")
+	}
+	extBad := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 8}, []byte("evil-ext")...)
+	if IsAllowedSSHAgentRequest(extBad) {
+		t.Fatal("expected unknown extension to be denied")
+	}
+	for _, mut := range []byte{17, 18, 19, 20, 21, 22, 23, 25, 26} {
+		if IsAllowedSSHAgentRequest([]byte{mut, 0, 0, 0, 0}) {
+			t.Fatalf("expected mutating ssh-agent message %d to be denied", mut)
+		}
+	}
+	sshsigData := []byte("SSHSIG\x00\x00\x00\x03git\x00\x00\x00\x00\x00\x00\x00\x06sha512\x00\x00\x00\x04hash")
+	buildSignReq := func(data []byte) []byte {
+		var b bytes.Buffer
+		b.WriteByte(SSHAgentMsgSignRequest)
+		b.Write([]byte{0, 0, 0, 4, 'k', 'e', 'y', '!'})
+		var dlen [4]byte
+		dlen[0] = byte(len(data) >> 24)
+		dlen[1] = byte(len(data) >> 16)
+		dlen[2] = byte(len(data) >> 8)
+		dlen[3] = byte(len(data))
+		b.Write(dlen[:])
+		b.Write(data)
+		b.Write([]byte{0, 0, 0, 0})
+		return b.Bytes()
+	}
+	if !IsAllowedSSHAgentRequest(buildSignReq(sshsigData)) {
+		t.Fatal("expected SSHSIG sign request to be allowed")
+	}
+	if IsAllowedSSHAgentRequest(buildSignReq([]byte("mako-node-cert/1\x00peer\x0099999"))) {
+		t.Fatal("expected mako-node-cert sign request to be denied")
+	}
+	if IsAllowedSSHAgentRequest(buildSignReq([]byte("arbitrary-raw-oracle-data"))) {
+		t.Fatal("expected arbitrary raw sign request to be denied")
+	}
+}
+
+func FuzzReadSSHAgentMuxFrame(f *testing.F) {
+	f.Add([]byte{0, 0, 0, 0, 0, 0, 0, 0}, uint16(64))
+	f.Add([]byte{0, 0, 0, 7, 0, 0, 0, 0}, uint16(64))
+	f.Add([]byte{0, 0, 0, 1, 0, 0, 0, 1, SSHAgentMsgRequestIdentities}, uint16(256))
+	f.Add([]byte{0, 0, 0, 0, 0, 0, 0, 1, SSHAgentMsgRequestIdentities}, uint16(256))
+	f.Fuzz(func(t *testing.T, data []byte, limit uint16) {
+		maxSize := uint32(limit)
+		if maxSize == 0 {
+			maxSize = 1024
+		}
+		r := bytes.NewReader(data)
+		for r.Len() > 0 {
+			id, payload, err := ReadSSHAgentMuxFrame(r, maxSize)
+			if err != nil {
+				return
+			}
+			if uint32(len(payload)) > maxSize {
+				t.Fatalf("payload length %d exceeded maxSize %d", len(payload), maxSize)
+			}
+			if id == 0 && len(payload) != 0 {
+				t.Fatalf("unexpected non-empty payload for id=0: %d bytes", len(payload))
+			}
+			_ = IsAllowedSSHAgentRequest(payload)
+			var out bytes.Buffer
+			if err := WriteSSHAgentMuxFrame(&out, id, payload, maxSize); err != nil {
+				t.Fatalf("WriteSSHAgentMuxFrame roundtrip failed: %v", err)
+			}
+			id2, payload2, err := ReadSSHAgentMuxFrame(&out, maxSize)
+			if err != nil || id2 != id || !bytes.Equal(payload2, payload) {
+				t.Fatalf("roundtrip mismatch: got (%d, %x, %v), want (%d, %x)", id2, payload2, err, id, payload)
+			}
+		}
+	})
 }

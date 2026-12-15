@@ -187,6 +187,15 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 	}) {
 		hidden = append(hidden, coreSockDir)
 	}
+	saInRun := filepath.Join(run, "sa")
+	if !slices.Contains(hidden, saInRun) {
+		hidden = append(hidden, saInRun)
+	}
+	if saDir := sessionSSHAgentDir(run); saDir != "" && !slices.ContainsFunc(hidden, func(h string) bool {
+		return pathscope.Within(saDir, h)
+	}) {
+		hidden = append(hidden, saDir)
+	}
 	for _, base := range []func() (string, error){agentspec.IsolatedHomeBase, agentspec.SandboxHomeBase} {
 		if dir, err := base(); err == nil && !pathscope.Within(dir, makoDir) {
 			hidden = append(hidden, dir)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -74,6 +75,20 @@ type forwardSpec struct {
 	dial   forwardEndpoint
 }
 
+func isCLILocalhostName(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+}
+
+func isCLILoopbackHost(host string) bool {
+	h := strings.TrimSpace(host)
+	if h == "" || isCLILocalhostName(h) {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
 // splitForwardTokens splits spec on ':' outside '[...]' IPv6 brackets.
 func splitForwardTokens(spec string) ([]string, error) {
 	spec = strings.TrimSpace(spec)
@@ -117,10 +132,10 @@ func isUnixEndpointToken(tok string) bool {
 	if strings.HasPrefix(tok, "[") {
 		return false
 	}
-	return strings.Contains(tok, "/") || strings.HasPrefix(tok, "~") || strings.HasSuffix(tok, ".sock")
+	return strings.Contains(tok, "/") || strings.Contains(tok, `\`) || strings.HasPrefix(tok, "~") || strings.HasSuffix(tok, ".sock")
 }
 
-func unbracketHost(h string) (string, error) {
+func unbracketHostDefault(h, emptyDefault string) (string, error) {
 	h = strings.TrimSpace(h)
 	if strings.HasPrefix(h, "[") {
 		if !strings.HasSuffix(h, "]") {
@@ -132,8 +147,11 @@ func unbracketHost(h string) (string, error) {
 		}
 		return inner, nil
 	}
+	if strings.Contains(h, "]") {
+		return "", fmt.Errorf("invalid bracketed host %q", h)
+	}
 	if h == "" {
-		return "127.0.0.1", nil
+		return emptyDefault, nil
 	}
 	return h, nil
 }
@@ -152,10 +170,32 @@ func parseForwardPort(raw string, allowZero bool) (int, error) {
 	return p, nil
 }
 
+func checkUnixTokenChars(raw string) error {
+	if len(raw) > 1024 {
+		return errors.New("unix socket path is too long")
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return errors.New("unix socket path contains control characters")
+		}
+	}
+	return nil
+}
+
 func normalizeLocalUnixPath(raw string) (string, error) {
-	p := fsutil.ExpandHome(strings.TrimSpace(raw))
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("empty unix socket path")
+	}
+	if err := checkUnixTokenChars(trimmed); err != nil {
+		return "", err
+	}
+	p := fsutil.ExpandHome(trimmed)
 	if p == "" {
 		return "", errors.New("empty unix socket path")
+	}
+	if err := checkUnixTokenChars(p); err != nil {
+		return "", err
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -169,8 +209,11 @@ func normalizeRemoteUnixPath(raw string) (string, error) {
 	if p == "" {
 		return "", errors.New("empty remote unix socket path")
 	}
-	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") {
-		return "", fmt.Errorf("remote unix socket path %q must be absolute (or start with ~/ )", raw)
+	if err := checkUnixTokenChars(p); err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, `~\`) {
+		return "", fmt.Errorf("remote unix socket path %q must be absolute (or start with ~/)", raw)
 	}
 	return p, nil
 }
@@ -208,7 +251,7 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 			return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, err)
 		}
 		listenEp = forwardEndpoint{host: "127.0.0.1", port: p}
-		dialEp = forwardEndpoint{host: "127.0.0.1", port: p}
+		dialEp = forwardEndpoint{host: "", port: p}
 
 	case 2:
 		if isUnixEndpointToken(tokens[0]) {
@@ -226,7 +269,7 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 		} else {
 			p, perr := parseForwardPort(tokens[1], false)
 			err = perr
-			dialEp = forwardEndpoint{host: "127.0.0.1", port: p}
+			dialEp = forwardEndpoint{host: "", port: p}
 		}
 		if err != nil {
 			return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, err)
@@ -236,7 +279,7 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 		switch {
 		case isUnixEndpointToken(tokens[2]) && !isUnixEndpointToken(tokens[0]):
 			// <bind_host>:<bind_port>:<unix_path>
-			h, herr := unbracketHost(tokens[0])
+			h, herr := unbracketHostDefault(tokens[0], "127.0.0.1")
 			if herr != nil {
 				return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, herr)
 			}
@@ -255,7 +298,7 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 			if err != nil {
 				return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, err)
 			}
-			h, herr := unbracketHost(tokens[1])
+			h, herr := unbracketHostDefault(tokens[1], "")
 			if herr != nil {
 				return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, herr)
 			}
@@ -270,7 +313,7 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 			if perr != nil {
 				return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, perr)
 			}
-			h, herr := unbracketHost(tokens[1])
+			h, herr := unbracketHostDefault(tokens[1], "")
 			if herr != nil {
 				return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, herr)
 			}
@@ -283,7 +326,7 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 		}
 
 	case 4:
-		lh, herr := unbracketHost(tokens[0])
+		lh, herr := unbracketHostDefault(tokens[0], "127.0.0.1")
 		if herr != nil {
 			return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, herr)
 		}
@@ -291,7 +334,7 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 		if lperr != nil {
 			return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, lperr)
 		}
-		dh, dherr := unbracketHost(tokens[2])
+		dh, dherr := unbracketHostDefault(tokens[2], "")
 		if dherr != nil {
 			return forwardSpec{}, fmt.Errorf("invalid forward spec %q: %w", raw, dherr)
 		}
@@ -306,11 +349,105 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 		return forwardSpec{}, fmt.Errorf("invalid forward spec %q", raw)
 	}
 
+	if localListen && !dialEp.isUnix() && !isCLILoopbackHost(dialEp.host) {
+		return forwardSpec{}, fmt.Errorf("invalid forward spec %q: remote target host %q must be a loopback address", raw, dialEp.host)
+	}
+	if !localListen && !listenEp.isUnix() && !isCLILoopbackHost(listenEp.host) {
+		return forwardSpec{}, fmt.Errorf("invalid forward spec %q: remote bind host %q must be a loopback address", raw, listenEp.host)
+	}
+
 	return forwardSpec{
 		raw:    raw,
 		listen: listenEp,
 		dial:   dialEp,
 	}, nil
+}
+
+func canonCLIPath(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	cur := clean
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil && resolved != "" {
+			out := filepath.Clean(resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return filepath.Clean(out)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func isLocalDaemonTarget(c *client.Client, nodeID string) bool {
+	if nodeID == "" {
+		return true
+	}
+	if c != nil && c.Node() != nil && c.Node().GetId() != "" {
+		return nodeID == c.Node().GetId()
+	}
+	return false
+}
+
+func wouldSelfLoopOnLocalNode(spec forwardSpec) bool {
+	if spec.listen.isUnix() != spec.dial.isUnix() {
+		return false
+	}
+	if spec.listen.isUnix() {
+		lp := canonCLIPath(spec.listen.unixPath)
+		dp := canonCLIPath(fsutil.ExpandHome(spec.dial.unixPath))
+		if lp == "" || dp == "" {
+			return false
+		}
+		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+			return strings.EqualFold(lp, dp)
+		}
+		return lp == dp
+	}
+	if spec.listen.port <= 0 || spec.listen.port != spec.dial.port {
+		return false
+	}
+	lh := cmp.Or(strings.TrimSpace(spec.listen.host), "127.0.0.1")
+	dh := strings.TrimSpace(spec.dial.host)
+	if dh == "" || isCLILocalhostName(dh) {
+		if isCLILocalhostName(lh) {
+			return true
+		}
+		lip := net.ParseIP(lh)
+		return lip != nil && (lip.Equal(net.IPv4(127, 0, 0, 1)) || lip.Equal(net.IPv6loopback))
+	}
+	lip := net.IPv4(127, 0, 0, 1)
+	if !isCLILocalhostName(lh) {
+		lip = net.ParseIP(lh)
+	}
+	dip := net.ParseIP(dh)
+	return lip != nil && dip != nil && lip.Equal(dip)
+}
+
+func bindEphemeralLoopbackAvoiding(avoidPort int) (net.Listener, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	if avoidPort > 0 {
+		if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port == avoidPort {
+			ln2, err2 := net.Listen("tcp", "127.0.0.1:0")
+			_ = ln.Close()
+			if err2 != nil {
+				return nil, err2
+			}
+			return ln2, nil
+		}
+	}
+	return ln, nil
 }
 
 type forwardMainArgs struct {
@@ -452,10 +589,13 @@ func (o *forwardOutput) emit(ev forwardEvent) {
 		fmt.Fprintf(o.stdout, "forwarding ssh-agent -> session %s (%s)\n", ev.SessionID, ev.RemoteUnix)
 	case "reconnecting":
 		fmt.Fprintf(o.stderr, "mako: forward disconnected (%s); reconnecting...\n", ev.Error)
+	case "dial_error":
+		fmt.Fprintf(o.stderr, "mako: forward connection failed (%s)\n", ev.Error)
 	}
 }
 
 type forwardClientManager struct {
+	dialMu  sync.Mutex
 	mu      sync.Mutex
 	cur     *client.Client
 	ownsCur bool
@@ -480,8 +620,16 @@ func (m *forwardClientManager) get(ctx context.Context) (*client.Client, error) 
 }
 
 func (m *forwardClientManager) reconnect(ctx context.Context, failed *client.Client) (*client.Client, error) {
+	m.dialMu.Lock()
+	defer m.dialMu.Unlock()
+
 	m.mu.Lock()
-	if m.cur != nil && m.cur != failed {
+	if m.cur != nil && (failed != nil && m.cur != failed) {
+		c := m.cur
+		m.mu.Unlock()
+		return c, nil
+	}
+	if m.cur != nil && failed == nil {
 		c := m.cur
 		m.mu.Unlock()
 		return c, nil
@@ -691,12 +839,20 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 	if !hasSpecs && !autoMode {
 		return errors.New("forward needs -L <spec>, -R <spec>, or --auto / -session <id>")
 	}
+	if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionForward, "forward"); err != nil {
+		return err
+	}
+
+	localTarget := isLocalDaemonTarget(c, nodeID)
 
 	var localForwards []forwardSpec
 	for _, raw := range parsed.localSpecs {
 		spec, perr := parseForwardSpec(raw, true)
 		if perr != nil {
 			return perr
+		}
+		if localTarget && wouldSelfLoopOnLocalNode(spec) {
+			return fmt.Errorf("refusing local self-loop forward %q: listener and target resolve to the same local endpoint", spec.raw)
 		}
 		localForwards = append(localForwards, spec)
 	}
@@ -706,11 +862,11 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 		if perr != nil {
 			return perr
 		}
+		if localTarget && wouldSelfLoopOnLocalNode(spec) {
+			return fmt.Errorf("refusing local self-loop forward %q: listener and target resolve to the same local endpoint", spec.raw)
+		}
 		remoteForwards = append(remoteForwards, spec)
 	}
-
-	cm := newForwardClientManager(c, deps.dialClient)
-	defer cm.closeOwned()
 
 	out := &forwardOutput{
 		jsonOut: parsed.jsonOut,
@@ -724,8 +880,11 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 		backoffBase = 250 * time.Millisecond
 	}
 
-	runCtx, cancelRun := context.WithCancel(ctx)
-	defer cancelRun()
+	cm := newForwardClientManager(c, deps.dialClient)
+	defer cm.closeOwned()
+
+	var wg sync.WaitGroup
+	defer wg.Wait()
 
 	var (
 		cleanupsMu sync.Mutex
@@ -746,12 +905,15 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 		}
 	}()
 
-	var wg sync.WaitGroup
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
 	errCh := make(chan error, len(localForwards)+len(remoteForwards)+2)
 
 	// 1. Auto-detect / session port forward mode.
 	if autoMode {
 		remotePort := parsed.port
+		dialHost := ""
 		if remotePort == 0 {
 			detCtx, detCancel := context.WithTimeout(runCtx, 10*time.Second)
 			detected, derr := c.DetectSessionPorts(detCtx, &protocol.DetectSessionPorts{
@@ -765,15 +927,25 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 			if len(detected.GetPorts()) == 0 {
 				return fmt.Errorf("no listening TCP ports detected in session %q", sessionID)
 			}
-			remotePort = int(detected.GetPorts()[0].GetPort())
+			first := detected.GetPorts()[0]
+			remotePort = int(first.GetPort())
+			if h := strings.TrimSpace(first.GetHost()); h != "" && !isCLILocalhostName(h) && h != "127.0.0.1" && isCLILoopbackHost(h) {
+				dialHost = h
+			}
 		}
 
-		ln, lerr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(remotePort)))
-		if lerr != nil {
-			ln, lerr = net.Listen("tcp", "127.0.0.1:0")
+		var ln net.Listener
+		var lerr error
+		if localTarget {
+			ln, lerr = bindEphemeralLoopbackAvoiding(remotePort)
+		} else {
+			ln, lerr = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(remotePort)))
 			if lerr != nil {
-				return lerr
+				ln, lerr = net.Listen("tcp", "127.0.0.1:0")
 			}
+		}
+		if lerr != nil {
+			return lerr
 		}
 		addCleanup(func() { _ = ln.Close() })
 		stopLn := context.AfterFunc(runCtx, func() { _ = ln.Close() })
@@ -781,7 +953,7 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 
 		localPort := ln.Addr().(*net.TCPAddr).Port
 		localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
-		remoteAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(remotePort))
+		remoteAddr := net.JoinHostPort(cmp.Or(dialHost, "127.0.0.1"), strconv.Itoa(remotePort))
 		localURL := fmt.Sprintf("http://127.0.0.1:%d", localPort)
 
 		out.emit(forwardEvent{
@@ -802,9 +974,9 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 			}
 		}
 
-		dialTarget := forwardEndpoint{host: "127.0.0.1", port: remotePort}
+		dialTarget := forwardEndpoint{host: dialHost, port: remotePort}
 		wg.Go(func() {
-			serveLocalForwardListener(runCtx, ln, cm, nodeID, dialTarget, !parsed.noReconnect, backoffBase)
+			serveLocalForwardListener(runCtx, ln, cm, nodeID, dialTarget, !parsed.noReconnect, backoffBase, out)
 		})
 	}
 
@@ -817,6 +989,14 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 		addCleanup(cleanup)
 		stopLn := context.AfterFunc(runCtx, func() { _ = ln.Close() })
 		addCleanup(func() { stopLn() })
+
+		if localTarget && !spec.listen.isUnix() && !spec.dial.isUnix() && localPort == spec.dial.port {
+			checkSpec := spec
+			checkSpec.listen.port = localPort
+			if wouldSelfLoopOnLocalNode(checkSpec) {
+				return fmt.Errorf("refusing local self-loop forward %q: bound ephemeral port %d collided with target", spec.raw, localPort)
+			}
+		}
 
 		ev := forwardEvent{
 			Type:      "forward",
@@ -837,13 +1017,13 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 
 		dialEp := spec.dial
 		wg.Go(func() {
-			serveLocalForwardListener(runCtx, ln, cm, nodeID, dialEp, !parsed.noReconnect, backoffBase)
+			serveLocalForwardListener(runCtx, ln, cm, nodeID, dialEp, !parsed.noReconnect, backoffBase, out)
 		})
 	}
 
 	// 3. Explicit -R remote listeners (with initial bind verification and reconnect supervision).
 	for _, spec := range remoteForwards {
-		initialRF, rerr := openRemoteForwardOnce(runCtx, cm, nodeID, spec.listen)
+		initialRF, initialClient, rerr := openRemoteForwardOnce(runCtx, cm, nodeID, spec.listen)
 		if rerr != nil {
 			return rerr
 		}
@@ -851,8 +1031,9 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 
 		rfSpec := spec
 		rfFirst := initialRF
+		rfFirstClient := initialClient
 		wg.Go(func() {
-			if serr := superviseRemoteForward(runCtx, cm, nodeID, rfSpec, rfFirst, !parsed.noReconnect, backoffBase, out); serr != nil && runCtx.Err() == nil {
+			if serr := superviseRemoteForward(runCtx, cm, nodeID, rfSpec, rfFirst, rfFirstClient, !parsed.noReconnect, backoffBase, out); serr != nil && runCtx.Err() == nil {
 				select {
 				case errCh <- serr:
 				default:
@@ -866,10 +1047,8 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 	case <-runCtx.Done():
 	case runErr := <-errCh:
 		cancelRun()
-		wg.Wait()
 		return runErr
 	}
-	wg.Wait()
 	select {
 	case runErr := <-errCh:
 		return runErr
@@ -878,16 +1057,36 @@ func executeForwardMain(ctx context.Context, c *client.Client, parsed forwardMai
 	}
 }
 
+func isCLIStaleUnixSocketDialError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || os.IsNotExist(err) {
+		return true
+	}
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10061)) {
+		return true
+	}
+	return false
+}
+
 func bindLocalForwardEndpoint(ep forwardEndpoint) (ln net.Listener, addr string, port int, unixPath string, cleanup func(), err error) {
 	if ep.isUnix() {
 		cleanPath := ep.unixPath
 		if st, serr := os.Lstat(cleanPath); serr == nil {
+			if st.Mode()&os.ModeSymlink != 0 {
+				return nil, "", 0, "", nil, fmt.Errorf("refusing to overwrite symlink %q", cleanPath)
+			}
 			if st.Mode()&os.ModeSocket == 0 {
 				return nil, "", 0, "", nil, fmt.Errorf("refusing to overwrite non-socket path %q", cleanPath)
 			}
-			if probe, derr := net.DialTimeout("unix", cleanPath, 200*time.Millisecond); derr == nil {
+			probe, derr := net.DialTimeout("unix", cleanPath, 200*time.Millisecond)
+			if derr == nil {
 				_ = probe.Close()
 				return nil, "", 0, "", nil, fmt.Errorf("local unix socket %q is already listening", cleanPath)
+			}
+			if !isCLIStaleUnixSocketDialError(derr) {
+				return nil, "", 0, "", nil, fmt.Errorf("refusing to unlink active or non-stream unix socket %q: %w", cleanPath, derr)
 			}
 			if rerr := os.Remove(cleanPath); rerr != nil && !os.IsNotExist(rerr) {
 				return nil, "", 0, "", nil, rerr
@@ -896,25 +1095,25 @@ func bindLocalForwardEndpoint(ep forwardEndpoint) (ln net.Listener, addr string,
 			return nil, "", 0, "", nil, serr
 		}
 
-		ln, err = net.Listen("unix", cleanPath)
-		if err != nil {
-			return nil, "", 0, "", nil, err
+		rawLn, lerr := net.Listen("unix", cleanPath)
+		if lerr != nil {
+			return nil, "", 0, "", nil, lerr
 		}
+		owned := transport.OwnListener(rawLn, cleanPath)
 		if runtime.GOOS != "windows" {
 			if cerr := os.Chmod(cleanPath, 0o600); cerr != nil {
-				_ = ln.Close()
-				_ = os.Remove(cleanPath)
+				_ = owned.Close()
 				return nil, "", 0, "", nil, cerr
 			}
 		}
-		cleanup = func() {
-			_ = ln.Close()
-			_ = os.Remove(cleanPath)
-		}
-		return ln, cleanPath, 0, cleanPath, cleanup, nil
+		cleanup = func() { _ = owned.Close() }
+		return owned, cleanPath, 0, cleanPath, cleanup, nil
 	}
 
-	host := cmp.Or(ep.host, "127.0.0.1")
+	host := strings.TrimSpace(ep.host)
+	if host == "" || isCLILocalhostName(host) {
+		host = "127.0.0.1"
+	}
 	ln, err = net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(ep.port)))
 	if err != nil {
 		return nil, "", 0, "", nil, err
@@ -929,17 +1128,17 @@ func bindLocalForwardEndpoint(ep forwardEndpoint) (ln net.Listener, addr string,
 	return ln, addr, port, "", cleanup, nil
 }
 
-func serveLocalForwardListener(ctx context.Context, ln net.Listener, cm *forwardClientManager, nodeID string, remoteEp forwardEndpoint, allowReconnect bool, backoffBase time.Duration) {
+func serveLocalForwardListener(ctx context.Context, ln net.Listener, cm *forwardClientManager, nodeID string, remoteEp forwardEndpoint, allowReconnect bool, backoffBase time.Duration, out *forwardOutput) {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		go handleLocalForwardConn(ctx, conn, cm, nodeID, remoteEp, allowReconnect, backoffBase)
+		go handleLocalForwardConn(ctx, conn, cm, nodeID, remoteEp, allowReconnect, backoffBase, out)
 	}
 }
 
-func handleLocalForwardConn(ctx context.Context, localConn net.Conn, cm *forwardClientManager, nodeID string, remoteEp forwardEndpoint, allowReconnect bool, backoffBase time.Duration) {
+func handleLocalForwardConn(ctx context.Context, localConn net.Conn, cm *forwardClientManager, nodeID string, remoteEp forwardEndpoint, allowReconnect bool, backoffBase time.Duration, out *forwardOutput) {
 	req := &protocol.ForwardDial{NodeId: nodeID}
 	if remoteEp.isUnix() {
 		req.UnixPath = remoteEp.unixPath
@@ -953,6 +1152,15 @@ func handleLocalForwardConn(ctx context.Context, localConn net.Conn, cm *forward
 	cancel()
 	if err != nil {
 		_ = localConn.Close()
+		if ctx.Err() == nil && out != nil {
+			out.emit(forwardEvent{
+				Type:      "forward",
+				Direction: "local",
+				Status:    "dial_error",
+				NodeID:    nodeID,
+				Error:     err.Error(),
+			})
+		}
 		return
 	}
 	_ = transport.Splice(ctx, localConn, stream)
@@ -988,10 +1196,10 @@ func dialForwardStreamWithRetry(ctx context.Context, cm *forwardClientManager, r
 	}
 }
 
-func openRemoteForwardOnce(ctx context.Context, cm *forwardClientManager, nodeID string, listenEp forwardEndpoint) (*client.RemoteForwardStream, error) {
+func openRemoteForwardOnce(ctx context.Context, cm *forwardClientManager, nodeID string, listenEp forwardEndpoint) (*client.RemoteForwardStream, *client.Client, error) {
 	c, err := cm.get(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req := &protocol.RemoteForwardListen{NodeId: nodeID}
 	if listenEp.isUnix() {
@@ -1003,10 +1211,14 @@ func openRemoteForwardOnce(ctx context.Context, cm *forwardClientManager, nodeID
 	rf, err := c.OpenRemoteForwardListen(ctx, req)
 	if err != nil && (client.Unreachable(err) || errors.Is(err, net.ErrClosed)) {
 		if next, rerr := cm.reconnect(ctx, c); rerr == nil {
+			c = next
 			rf, err = next.OpenRemoteForwardListen(ctx, req)
 		}
 	}
-	return rf, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return rf, c, nil
 }
 
 func emitRemoteForwardReady(out *forwardOutput, nodeID string, ready *protocol.RemoteForwardEvent, localDial forwardEndpoint) {
@@ -1037,17 +1249,19 @@ func superviseRemoteForward(
 	nodeID string,
 	spec forwardSpec,
 	initial *client.RemoteForwardStream,
+	initialClient *client.Client,
 	allowReconnect bool,
 	backoffBase time.Duration,
 	out *forwardOutput,
 ) error {
 	rf := initial
+	rfClient := initialClient
 	wait := backoffBase
 
 	for {
 		if rf == nil {
 			var err error
-			rf, err = openRemoteForwardOnce(ctx, cm, nodeID, spec.listen)
+			rf, rfClient, err = openRemoteForwardOnce(ctx, cm, nodeID, spec.listen)
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil
@@ -1078,10 +1292,12 @@ func superviseRemoteForward(
 			if ev.GetAcceptId() == "" {
 				continue
 			}
-			go handleRemoteForwardAccepted(ctx, cm, nodeID, cmp.Or(ev.GetListenerId(), listenerID), ev.GetAcceptId(), spec.dial)
+			go handleRemoteForwardAccepted(ctx, cm, nodeID, cmp.Or(ev.GetListenerId(), listenerID), ev.GetAcceptId(), spec.dial, out)
 		}
 		_ = rf.Close()
+		failedClient := rfClient
 		rf = nil
+		rfClient = nil
 
 		if ctx.Err() != nil {
 			return nil
@@ -1096,8 +1312,8 @@ func superviseRemoteForward(
 			NodeID:    nodeID,
 			Error:     recvErr.Error(),
 		})
-		if cur, err := cm.get(ctx); err == nil {
-			_, _ = cm.reconnect(ctx, cur)
+		if failedClient != nil && (client.Unreachable(recvErr) || errors.Is(recvErr, net.ErrClosed)) {
+			_, _ = cm.reconnect(ctx, failedClient)
 		}
 		select {
 		case <-time.After(wait):
@@ -1108,7 +1324,29 @@ func superviseRemoteForward(
 	}
 }
 
-func handleRemoteForwardAccepted(ctx context.Context, cm *forwardClientManager, nodeID, listenerID, acceptID string, localEp forwardEndpoint) {
+func dialCLILocalTarget(ctx context.Context, localEp forwardEndpoint) (net.Conn, error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	if localEp.isUnix() {
+		return dialer.DialContext(ctx, "unix", localEp.unixPath)
+	}
+	h := strings.TrimSpace(localEp.host)
+	if h == "" || isCLILocalhostName(h) {
+		var first error
+		for _, cand := range []string{"127.0.0.1", "::1"} {
+			conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(cand, strconv.Itoa(localEp.port)))
+			if err == nil {
+				return conn, nil
+			}
+			if first == nil {
+				first = err
+			}
+		}
+		return nil, first
+	}
+	return dialer.DialContext(ctx, "tcp", net.JoinHostPort(h, strconv.Itoa(localEp.port)))
+}
+
+func handleRemoteForwardAccepted(ctx context.Context, cm *forwardClientManager, nodeID, listenerID, acceptID string, localEp forwardEndpoint, out *forwardOutput) {
 	acceptCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	c, err := cm.get(acceptCtx)
 	if err != nil {
@@ -1122,18 +1360,24 @@ func handleRemoteForwardAccepted(ctx context.Context, cm *forwardClientManager, 
 	})
 	cancel()
 	if err != nil {
+		if client.Unreachable(err) || errors.Is(err, net.ErrClosed) {
+			_, _ = cm.reconnect(ctx, c)
+		}
 		return
 	}
 
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	var localConn net.Conn
-	if localEp.isUnix() {
-		localConn, err = dialer.DialContext(ctx, "unix", localEp.unixPath)
-	} else {
-		localConn, err = dialer.DialContext(ctx, "tcp", localEp.String())
-	}
+	localConn, err := dialCLILocalTarget(ctx, localEp)
 	if err != nil {
 		_ = remoteStream.Close()
+		if ctx.Err() == nil && out != nil {
+			out.emit(forwardEvent{
+				Type:      "forward",
+				Direction: "remote",
+				Status:    "dial_error",
+				NodeID:    nodeID,
+				Error:     err.Error(),
+			})
+		}
 		return
 	}
 	_ = transport.Splice(ctx, localConn, remoteStream)
@@ -1163,6 +1407,9 @@ func executeForwardSSHAgent(ctx context.Context, c *client.Client, parsed forwar
 	if err != nil {
 		return err
 	}
+	if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionForward, "forward ssh-agent"); err != nil {
+		return err
+	}
 
 	cm := newForwardClientManager(c, deps.dialClient)
 	defer cm.closeOwned()
@@ -1180,6 +1427,7 @@ func executeForwardSSHAgent(ctx context.Context, c *client.Client, parsed forwar
 	}
 	wait := backoffBase
 	everAttached := false
+	conflictRetries := 0
 
 	for {
 		cur, cerr := cm.get(ctx)
@@ -1199,6 +1447,7 @@ func executeForwardSSHAgent(ctx context.Context, c *client.Client, parsed forwar
 			dialCancel()
 			if ferr == nil {
 				everAttached = true
+				conflictRetries = 0
 				wait = backoffBase
 				out.emit(forwardEvent{
 					Type:       "ssh_agent",
@@ -1222,13 +1471,24 @@ func executeForwardSSHAgent(ctx context.Context, c *client.Client, parsed forwar
 					SessionID: parsed.sessionID,
 					Error:     streamErr.Error(),
 				})
-				_, _ = cm.reconnect(ctx, cur)
+				if client.Unreachable(streamErr) || errors.Is(streamErr, net.ErrClosed) {
+					_, _ = cm.reconnect(ctx, cur)
+				}
 			} else {
 				if ctx.Err() != nil {
 					return nil
 				}
 				if !everAttached || parsed.noReconnect {
 					return ferr
+				}
+				if protocol.HasCode(ferr, protocol.CodeUnsupported) {
+					return ferr
+				}
+				if protocol.HasCode(ferr, protocol.CodeConflict) {
+					conflictRetries++
+					if conflictRetries > 2 {
+						return ferr
+					}
 				}
 				var ce *protocol.CodedError
 				if errors.As(ferr, &ce) && (strings.Contains(ce.Message, "unknown session") || strings.Contains(ce.Message, "not running") || strings.Contains(ce.Message, "stopped") || strings.Contains(ce.Message, "sandboxed")) {
@@ -1249,65 +1509,297 @@ func executeForwardSSHAgent(ctx context.Context, c *client.Client, parsed forwar
 	}
 }
 
-func serveSSHAgentForwardStream(ctx context.Context, stream io.ReadWriteCloser, localSock string) error {
-	var writeMu sync.Mutex
-	sem := make(chan struct{}, 32)
-	var wg sync.WaitGroup
+const (
+	maxSSHAgentUpstreamSessions = 64
+	sshAgentLocalRequestTimeout = 60 * time.Second
+)
 
-	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
-	defer func() {
-		stop()
-		_ = stream.Close()
-		wg.Wait()
-	}()
+type localSSHAgentSession struct {
+	localSock string
+	reqCh     chan []byte
+	done      chan struct{}
+	closeOnce sync.Once
 
-	for {
-		reqID, reqPayload, err := protocol.ReadSSHAgentMuxFrame(stream, protocol.MaxSSHAgentFrameSize)
-		if err != nil {
-			return err
-		}
-		if reqID == 0 {
-			writeMu.Lock()
-			werr := protocol.WriteSSHAgentMuxFrame(stream, 0, nil, protocol.MaxSSHAgentFrameSize)
-			writeMu.Unlock()
-			if werr != nil {
-				return werr
-			}
-			continue
-		}
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		wg.Add(1)
-		go func(id uint32, payload []byte) {
-			defer func() {
+	connMu         sync.Mutex
+	conn           net.Conn
+	hadSessionBind bool
+}
+
+func newLocalSSHAgentSession(
+	ctx context.Context,
+	localSock string,
+	sessionID uint32,
+	sem chan struct{},
+	writeReply func(uint32, []byte) error,
+	wg *sync.WaitGroup,
+) *localSSHAgentSession {
+	s := &localSSHAgentSession{
+		localSock: localSock,
+		reqCh:     make(chan []byte, 16),
+		done:      make(chan struct{}),
+	}
+	wg.Add(1)
+	go func() {
+		defer func() {
+			s.closeConn()
+			wg.Done()
+		}()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.done:
+				return
+			case payload, ok := <-s.reqCh:
+				if !ok {
+					return
+				}
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return
+				case <-s.done:
+					return
+				}
+				reply := s.query(ctx, payload)
 				<-sem
-				wg.Done()
-			}()
-			reply := queryLocalSSHAgent(ctx, localSock, payload)
-			writeMu.Lock()
-			_ = protocol.WriteSSHAgentMuxFrame(stream, id, reply, protocol.MaxSSHAgentFrameSize)
-			writeMu.Unlock()
-		}(reqID, reqPayload)
+				if err := writeReply(sessionID, reply); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return s
+}
+
+func (s *localSSHAgentSession) enqueue(ctx context.Context, payload []byte) bool {
+	select {
+	case s.reqCh <- payload:
+		return true
+	case <-s.done:
+		return false
+	case <-ctx.Done():
+		return false
 	}
 }
 
+func (s *localSSHAgentSession) close() {
+	s.closeOnce.Do(func() {
+		close(s.done)
+		s.closeConn()
+	})
+}
+
+func (s *localSSHAgentSession) closeConn() {
+	s.connMu.Lock()
+	c := s.conn
+	s.conn = nil
+	s.hadSessionBind = false
+	s.connMu.Unlock()
+	if c != nil {
+		_ = c.Close()
+	}
+}
+
+func isCLISessionBindFrame(payload []byte) bool {
+	return len(payload) > 5 && payload[0] == protocol.SSHAgentMsgExtension &&
+		bytes.HasPrefix(payload[1:], []byte{0, 0, 0, 24}) &&
+		string(payload[5:29]) == "session-bind@openssh.com"
+}
+
+func (s *localSSHAgentSession) query(ctx context.Context, reqPayload []byte) []byte {
+	if !protocol.IsAllowedSSHAgentRequest(reqPayload) {
+		return []byte{protocol.SSHAgentMsgFailure}
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		s.connMu.Lock()
+		c := s.conn
+		reused := c != nil
+		s.connMu.Unlock()
+
+		if !reused {
+			dialer := net.Dialer{Timeout: 5 * time.Second}
+			dialed, err := dialer.DialContext(ctx, "unix", s.localSock)
+			if err != nil {
+				return []byte{protocol.SSHAgentMsgFailure}
+			}
+			s.connMu.Lock()
+			select {
+			case <-s.done:
+				s.connMu.Unlock()
+				_ = dialed.Close()
+				return []byte{protocol.SSHAgentMsgFailure}
+			default:
+				s.conn = dialed
+				s.hadSessionBind = false
+				c = dialed
+			}
+			s.connMu.Unlock()
+		}
+
+		rep, err := querySSHAgentConnWithContext(ctx, c, reqPayload)
+		if err == nil && len(rep) > 0 {
+			if isCLISessionBindFrame(reqPayload) && rep[0] != protocol.SSHAgentMsgFailure {
+				s.connMu.Lock()
+				if s.conn == c {
+					s.hadSessionBind = true
+				}
+				s.connMu.Unlock()
+			}
+			return rep
+		}
+
+		s.connMu.Lock()
+		wasBound := s.hadSessionBind
+		if s.conn == c {
+			s.conn = nil
+			s.hadSessionBind = false
+		}
+		s.connMu.Unlock()
+		_ = c.Close()
+
+		if !reused || wasBound || ctx.Err() != nil {
+			return []byte{protocol.SSHAgentMsgFailure}
+		}
+	}
+	return []byte{protocol.SSHAgentMsgFailure}
+}
+
+func querySSHAgentConnWithContext(ctx context.Context, conn net.Conn, reqPayload []byte) ([]byte, error) {
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+
+	_ = conn.SetDeadline(time.Now().Add(sshAgentLocalRequestTimeout))
+	if err := protocol.WriteSSHAgentFrame(conn, reqPayload, protocol.MaxSSHAgentFrameSize); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	rep, err := protocol.ReadSSHAgentFrame(conn, protocol.MaxSSHAgentFrameSize)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	return rep, nil
+}
+
 func queryLocalSSHAgent(ctx context.Context, localSock string, reqPayload []byte) []byte {
+	if !protocol.IsAllowedSSHAgentRequest(reqPayload) {
+		return []byte{protocol.SSHAgentMsgFailure}
+	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "unix", localSock)
 	if err != nil {
 		return []byte{protocol.SSHAgentMsgFailure}
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if err := protocol.WriteSSHAgentFrame(conn, reqPayload, protocol.MaxSSHAgentFrameSize); err != nil {
-		return []byte{protocol.SSHAgentMsgFailure}
-	}
-	rep, err := protocol.ReadSSHAgentFrame(conn, protocol.MaxSSHAgentFrameSize)
+	rep, err := querySSHAgentConnWithContext(ctx, conn, reqPayload)
 	if err != nil || len(rep) == 0 {
 		return []byte{protocol.SSHAgentMsgFailure}
 	}
 	return rep
+}
+
+func serveSSHAgentForwardStream(ctx context.Context, stream io.ReadWriteCloser, localSock string) error {
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+
+	var (
+		writeMu  sync.Mutex
+		writeErr error
+	)
+	writeFrame := func(id uint32, payload []byte) error {
+		writeMu.Lock()
+		err := protocol.WriteSSHAgentMuxFrame(stream, id, payload, protocol.MaxSSHAgentFrameSize)
+		if err != nil && writeErr == nil {
+			writeErr = err
+		}
+		writeMu.Unlock()
+		if err != nil {
+			cancelStream()
+			_ = stream.Close()
+		}
+		return err
+	}
+
+	sem := make(chan struct{}, 32)
+	var wg sync.WaitGroup
+	var sessMu sync.Mutex
+	sessions := make(map[uint32]*localSSHAgentSession)
+
+	stop := context.AfterFunc(streamCtx, func() { _ = stream.Close() })
+	defer func() {
+		stop()
+		cancelStream()
+		_ = stream.Close()
+		sessMu.Lock()
+		for id, s := range sessions {
+			s.close()
+			delete(sessions, id)
+		}
+		sessMu.Unlock()
+		wg.Wait()
+	}()
+
+	for {
+		sessionID, reqPayload, err := protocol.ReadSSHAgentMuxFrame(stream, protocol.MaxSSHAgentFrameSize)
+		if err != nil {
+			writeMu.Lock()
+			werr := writeErr
+			writeMu.Unlock()
+			if werr != nil {
+				return werr
+			}
+			return err
+		}
+		if sessionID == 0 {
+			if werr := writeFrame(0, nil); werr != nil {
+				return werr
+			}
+			continue
+		}
+		if len(reqPayload) == 0 {
+			// Client connection closed on remote proxy: tear down persistent upstream Unix socket.
+			sessMu.Lock()
+			s, ok := sessions[sessionID]
+			if ok {
+				delete(sessions, sessionID)
+			}
+			sessMu.Unlock()
+			if ok {
+				s.close()
+			}
+			continue
+		}
+
+		sessMu.Lock()
+		s, ok := sessions[sessionID]
+		if !ok {
+			if len(sessions) >= maxSSHAgentUpstreamSessions {
+				sessMu.Unlock()
+				if werr := writeFrame(sessionID, []byte{protocol.SSHAgentMsgFailure}); werr != nil {
+					return werr
+				}
+				continue
+			}
+			s = newLocalSSHAgentSession(streamCtx, localSock, sessionID, sem, writeFrame, &wg)
+			sessions[sessionID] = s
+		}
+		sessMu.Unlock()
+
+		if !s.enqueue(streamCtx, reqPayload) {
+			if streamCtx.Err() != nil {
+				writeMu.Lock()
+				werr := writeErr
+				writeMu.Unlock()
+				if werr != nil {
+					return werr
+				}
+				return streamCtx.Err()
+			}
+		}
+	}
 }

@@ -102,6 +102,19 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 	if err != nil {
 		return err
 	}
+	switch typ {
+	case protocol.TypeForwardDial, protocol.TypeRemoteForwardListen, protocol.TypeRemoteForwardAccept, protocol.TypeForwardSSHAgent:
+		if node.GetRevision() > 0 && node.GetRevision() < protocol.RevisionForward {
+			name := node.GetName()
+			if name == "" {
+				name = node.GetId()
+			}
+			return &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: fmt.Sprintf("node %s runs protocol revision %d (need >= %d for forwarding); upgrade and restart makod on that node", name, node.GetRevision(), protocol.RevisionForward),
+			}
+		}
+	}
 	openCtx, openCancel := context.WithTimeout(ctx, 15*time.Second)
 	peer, err := d.peerStream(openCtx, node)
 	if err != nil {

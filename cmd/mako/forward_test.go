@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,12 +29,18 @@ import (
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
+
+var cliTestValidSSHSIGPayload = []byte("SSHSIG\x00\x00\x00\x03git\x00\x00\x00\x00\x00\x00\x00\x06sha512\x00\x00\x00\x04hash")
 
 func shortCLISockDir(t *testing.T) string {
 	t.Helper()
-	if runtime.GOOS != "windows" && len(os.TempDir()) > 40 {
-		t.Setenv("TMPDIR", "/tmp")
+	if runtime.GOOS != "windows" {
+		if dir, err := os.MkdirTemp("/tmp", "mf-*"); err == nil {
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			return dir
+		}
 	}
 	return t.TempDir()
 }
@@ -46,11 +55,18 @@ func TestParseForwardSpecAllCombinations(t *testing.T) {
 		wantErr     bool
 	}{
 		{
+			name:        "tcp_single_port",
+			raw:         "8080",
+			localListen: true,
+			wantListen:  forwardEndpoint{host: "127.0.0.1", port: 8080},
+			wantDial:    forwardEndpoint{host: "", port: 8080},
+		},
+		{
 			name:        "tcp_short",
 			raw:         "8080:8080",
 			localListen: true,
 			wantListen:  forwardEndpoint{host: "127.0.0.1", port: 8080},
-			wantDial:    forwardEndpoint{host: "127.0.0.1", port: 8080},
+			wantDial:    forwardEndpoint{host: "", port: 8080},
 		},
 		{
 			name:        "tcp_3part",
@@ -102,6 +118,25 @@ func TestParseForwardSpecAllCombinations(t *testing.T) {
 			wantDial:    forwardEndpoint{host: "127.0.0.1", port: 9000},
 		},
 		{
+			name:        "remote_home_unix",
+			raw:         "2375:~/docker.sock",
+			localListen: true,
+			wantListen:  forwardEndpoint{host: "127.0.0.1", port: 2375},
+			wantDial:    forwardEndpoint{unixPath: "~/docker.sock"},
+		},
+		{
+			name:        "invalid_non_loopback_remote_target",
+			raw:         "8080:10.0.0.5:80",
+			localListen: true,
+			wantErr:     true,
+		},
+		{
+			name:        "invalid_non_loopback_remote_bind",
+			raw:         "10.0.0.5:8080:127.0.0.1:80",
+			localListen: false,
+			wantErr:     true,
+		},
+		{
 			name:        "invalid_empty",
 			raw:         "",
 			localListen: true,
@@ -151,7 +186,6 @@ func TestCLIForwardLocalAndRemoteTCPAndUnixEndToEnd(t *testing.T) {
 	c, daemonSock := startTerminalTestDaemon(t)
 	sockDir := shortCLISockDir(t)
 
-	// Target remote TCP service.
 	remoteTCPLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +198,6 @@ func TestCLIForwardLocalAndRemoteTCPAndUnixEndToEnd(t *testing.T) {
 	t.Cleanup(func() { _ = remoteTCPSrv.Close() })
 	remoteTCPPort := remoteTCPLn.Addr().(*net.TCPAddr).Port
 
-	// Target remote Unix service.
 	remoteUnixSvc := filepath.Join(sockDir, "svc.sock")
 	remoteUnixLn, err := net.Listen("unix", remoteUnixSvc)
 	if err != nil {
@@ -180,7 +213,6 @@ func TestCLIForwardLocalAndRemoteTCPAndUnixEndToEnd(t *testing.T) {
 		_ = os.Remove(remoteUnixSvc)
 	})
 
-	// Local TCP service exposed via -R.
 	localSvcLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -255,28 +287,22 @@ func TestCLIForwardLocalAndRemoteTCPAndUnixEndToEnd(t *testing.T) {
 		t.Fatalf("missing bound ports in events: %+v", snapshot)
 	}
 
-	// Verify -L TCP -> TCP
 	if body := mustHTTPGetAddr(t, "tcp", fmt.Sprintf("127.0.0.1:%d", lTCPPort), "/l-tcp"); body != "remote-tcp:/l-tcp" {
 		t.Fatalf("-L TCP->TCP got %q", body)
 	}
-	// Verify -L TCP -> Unix
 	if body := mustHTTPGetAddr(t, "tcp", fmt.Sprintf("127.0.0.1:%d", lTCPToUnixPort), "/l-tcp-unix"); body != "remote-unix:/l-tcp-unix" {
 		t.Fatalf("-L TCP->Unix got %q", body)
 	}
-	// Verify -L Unix -> TCP
 	if body := mustHTTPGetAddr(t, "unix", localUnixBind, "/l-unix-tcp"); body != "remote-tcp:/l-unix-tcp" {
 		t.Fatalf("-L Unix->TCP got %q", body)
 	}
-	// Verify -R TCP -> TCP
 	if body := mustHTTPGetAddr(t, "tcp", fmt.Sprintf("127.0.0.1:%d", rTCPPort), "/r-tcp"); body != "local-svc:/r-tcp" {
 		t.Fatalf("-R TCP->TCP got %q", body)
 	}
-	// Verify -R Unix -> TCP
 	if body := mustHTTPGetAddr(t, "unix", remoteUnixBind, "/r-unix-tcp"); body != "local-svc:/r-unix-tcp" {
 		t.Fatalf("-R Unix->TCP got %q", body)
 	}
 
-	// Stop forward command and verify both local and remote Unix sockets are unlinked cleanly!
 	cancelRun()
 	select {
 	case err := <-done:
@@ -351,7 +377,6 @@ func TestCLIForwardAutoReconnectAfterStreamInterruption(t *testing.T) {
 		t.Fatalf("before interruption got %q", body)
 	}
 
-	// Simulate stream interruption by closing the initial client!
 	_ = c.Close()
 
 	waitCondition(t, 8*time.Second, "reconnected -R listener", func() bool {
@@ -373,6 +398,377 @@ func TestCLIForwardAutoReconnectAfterStreamInterruption(t *testing.T) {
 	}
 }
 
+func TestCLIForwardMultiRemoteNoReconnectPingPongAndHealthyLocalPreserved(t *testing.T) {
+	c, daemonSock := startTerminalTestDaemon(t)
+
+	// Start an interactive echo server for -L so we can hold a long-lived TCP stream open across -R disruptions!
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echoLn.Close()
+	go func() {
+		for {
+			conn, aerr := echoLn.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(nc net.Conn) {
+				defer nc.Close()
+				_, _ = io.Copy(nc, nc)
+			}(conn)
+		}
+	}()
+	echoPort := echoLn.Addr().(*net.TCPAddr).Port
+
+	localHTTP, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Connection", "close")
+		fmt.Fprintf(w, "multi-r:%s", r.URL.Path)
+	})}
+	go httpSrv.Serve(localHTTP)
+	t.Cleanup(func() { _ = httpSrv.Close() })
+	localHTTPPort := localHTTP.Addr().(*net.TCPAddr).Port
+
+	var (
+		dialCalls atomic.Int32
+		evMu      sync.Mutex
+		lPort     int
+		rPorts    []int
+	)
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+
+	var stdout, stderr syncBuf
+	done := make(chan error, 1)
+	go func() {
+		done <- runForwardCmdWithDeps(runCtx, c, "", []string{
+			"-L", fmt.Sprintf("0:%d", echoPort),
+			"-R", fmt.Sprintf("0:%d", localHTTPPort),
+			"-R", fmt.Sprintf("0:%d", localHTTPPort),
+		}, forwardDeps{
+			dialClient: func(dctx context.Context) (*client.Client, error) {
+				dialCalls.Add(1)
+				return client.Dial(dctx, daemonSock)
+			},
+			reconnectBackoff: 25 * time.Millisecond,
+			onEvent: func(ev forwardEvent) {
+				evMu.Lock()
+				defer evMu.Unlock()
+				if ev.Status == "listening" {
+					if ev.Direction == "local" && ev.LocalPort > 0 {
+						lPort = ev.LocalPort
+					} else if ev.Direction == "remote" && ev.RemotePort > 0 {
+						rPorts = append(rPorts, ev.RemotePort)
+					}
+				}
+			},
+		}, &stdout, &stderr)
+	}()
+
+	waitCondition(t, 6*time.Second, "1 -L and 2 -R listeners ready", func() bool {
+		evMu.Lock()
+		defer evMu.Unlock()
+		return lPort > 0 && len(rPorts) == 2
+	})
+
+	// Open a long-lived -L TCP stream and verify it works before and after!
+	evMu.Lock()
+	activeLPort := lPort
+	evMu.Unlock()
+	liveConn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(activeLPort)), 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial -L port: %v", err)
+	}
+	defer liveConn.Close()
+
+	assertLiveEcho := func(payload string) {
+		t.Helper()
+		_ = liveConn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := liveConn.Write([]byte(payload)); err != nil {
+			t.Fatalf("live -L write(%q): %v", payload, err)
+		}
+		buf := make([]byte, len(payload))
+		if _, err := io.ReadFull(liveConn, buf); err != nil || string(buf) != payload {
+			t.Fatalf("live -L read = %q (%v), want %q", buf, err, payload)
+		}
+	}
+	assertLiveEcho("stream- stays-open-1")
+
+	// Close the shared initial client once: both -R supervisors see EOF simultaneously,
+	// and MUST coalesce into AT MOST ONE reconnect call (no ping-pong!).
+	_ = liveConn.Close()
+	_ = c.Close()
+
+	waitCondition(t, 8*time.Second, "both -R listeners reconnected", func() bool {
+		evMu.Lock()
+		defer evMu.Unlock()
+		return len(rPorts) >= 4
+	})
+
+	// Sleep briefly to ensure no background ping-pong loop continues dialing!
+	time.Sleep(150 * time.Millisecond)
+	if got := dialCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 reconnect dial for 2 -R streams, got %d (ping-pong detected!)", got)
+	}
+
+	// Both reconnected -R ports AND the -L listener must work on the single new client!
+	evMu.Lock()
+	rA := rPorts[len(rPorts)-2]
+	rB := rPorts[len(rPorts)-1]
+	evMu.Unlock()
+	if body := mustHTTPGetAddr(t, "tcp", fmt.Sprintf("127.0.0.1:%d", rA), "/a"); body != "multi-r:/a" {
+		t.Fatalf("reconnected -R A got %q", body)
+	}
+	if body := mustHTTPGetAddr(t, "tcp", fmt.Sprintf("127.0.0.1:%d", rB), "/b"); body != "multi-r:/b" {
+		t.Fatalf("reconnected -R B got %q", body)
+	}
+
+	liveConn2, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(activeLPort)), 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial -L after reconnect: %v", err)
+	}
+	defer liveConn2.Close()
+	_ = liveConn2.SetDeadline(time.Now().Add(3 * time.Second))
+	_, _ = liveConn2.Write([]byte("after-single-reconnect"))
+	buf2 := make([]byte, len("after-single-reconnect"))
+	if _, err := io.ReadFull(liveConn2, buf2); err != nil || string(buf2) != "after-single-reconnect" {
+		t.Fatalf("-L after reconnect = %q (%v)", buf2, err)
+	}
+
+	cancelRun()
+	if err := <-done; err != nil {
+		t.Fatalf("forward exit: %v", err)
+	}
+}
+
+func TestCLIForwardIPv6OnlyUpstreamAndLocalSelfLoopPrevention(t *testing.T) {
+	c, daemonSock := startTerminalTestDaemon(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	// 1. Explicit identical local self-loop specs (-L and -R) must be refused immediately!
+	for _, badArgs := range [][]string{
+		{"-L", "18451:18451"},
+		{"-L", "18451:127.0.0.1:18451"},
+		{"-L", "[::1]:18451:[::1]:18451"},
+		{"-R", "18451:18451"},
+	} {
+		var out, errBuf syncBuf
+		err := runForwardCmdWithDeps(ctx, c, "", badArgs, forwardDeps{}, &out, &errBuf)
+		if err == nil || !strings.Contains(err.Error(), "self-loop") {
+			t.Fatalf("expected self-loop refusal for %v, got %v", badArgs, err)
+		}
+	}
+
+	// 2. Targeting an unused port with -port on local node binds a distinct ephemeral port (never self-loops!).
+	probeUnused, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unusedPort := probeUnused.Addr().(*net.TCPAddr).Port
+	_ = probeUnused.Close()
+
+	unusedCtx, cancelUnused := context.WithCancel(ctx)
+	var unusedEvMu sync.Mutex
+	var unusedLocalPort int
+	var dialErrSeen bool
+	unusedDone := make(chan error, 1)
+	go func() {
+		var out, errBuf syncBuf
+		unusedDone <- runForwardCmdWithDeps(unusedCtx, c, "", []string{
+			"--no-reconnect", "-port", strconv.Itoa(unusedPort),
+		}, forwardDeps{
+			dialClient: func(dctx context.Context) (*client.Client, error) { return client.Dial(dctx, daemonSock) },
+			onEvent: func(ev forwardEvent) {
+				unusedEvMu.Lock()
+				if ev.Status == "listening" {
+					unusedLocalPort = ev.LocalPort
+				}
+				if ev.Status == "dial_error" {
+					dialErrSeen = true
+				}
+				unusedEvMu.Unlock()
+			},
+		}, &out, &errBuf)
+	}()
+
+	waitCondition(t, 5*time.Second, "unused -port forward listening on distinct ephemeral port", func() bool {
+		unusedEvMu.Lock()
+		defer unusedEvMu.Unlock()
+		return unusedLocalPort > 0
+	})
+	unusedEvMu.Lock()
+	gotUnusedLocal := unusedLocalPort
+	unusedEvMu.Unlock()
+	if gotUnusedLocal == unusedPort {
+		cancelUnused()
+		<-unusedDone
+		t.Fatalf("local -port %d bound identical port %d (self-loop hazard!)", unusedPort, gotUnusedLocal)
+	}
+
+	// Dialing gotUnusedLocal must fail cleanly (and emit dial_error) without self-looping!
+	testConn, derr := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(gotUnusedLocal)), 2*time.Second)
+	if derr == nil {
+		_ = testConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, _ = io.ReadAll(testConn)
+		_ = testConn.Close()
+	}
+	waitCondition(t, 5*time.Second, "dial_error emitted for unused upstream port", func() bool {
+		unusedEvMu.Lock()
+		defer unusedEvMu.Unlock()
+		return dialErrSeen
+	})
+	cancelUnused()
+	<-unusedDone
+
+	// 3. Start an IPv6-ONLY [::1]:0 HTTP server (simulating Vite/Node on macOS where 127.0.0.1:<port> is closed!).
+	v6Ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable on this runner: %v", err)
+	}
+	v6Srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Connection", "close")
+		fmt.Fprintf(w, "ipv6-only:%s", r.URL.Path)
+	})}
+	go v6Srv.Serve(v6Ln)
+	t.Cleanup(func() { _ = v6Srv.Close() })
+	v6Port := v6Ln.Addr().(*net.TCPAddr).Port
+
+	// Verify -port <v6Port> AND -L 0:<v6Port> both reach [::1]:<v6Port> via dialLoopback fallback!
+	v6Ctx, cancelV6 := context.WithCancel(ctx)
+	defer cancelV6()
+	var v6Mu sync.Mutex
+	var autoLocalPort, explicitLocalPort int
+	v6Done := make(chan error, 1)
+	go func() {
+		var out, errBuf syncBuf
+		v6Done <- runForwardCmdWithDeps(v6Ctx, c, "", []string{
+			"-L", fmt.Sprintf("0:%d", v6Port),
+		}, forwardDeps{
+			dialClient: func(dctx context.Context) (*client.Client, error) { return client.Dial(dctx, daemonSock) },
+			onEvent: func(ev forwardEvent) {
+				v6Mu.Lock()
+				if ev.Status == "listening" && ev.Direction == "local" {
+					explicitLocalPort = ev.LocalPort
+				}
+				v6Mu.Unlock()
+			},
+		}, &out, &errBuf)
+	}()
+	waitCondition(t, 5*time.Second, "-L 0:<v6Port> listening", func() bool {
+		v6Mu.Lock()
+		defer v6Mu.Unlock()
+		return explicitLocalPort > 0
+	})
+	v6Mu.Lock()
+	lV6 := explicitLocalPort
+	v6Mu.Unlock()
+	if body := mustHTTPGetAddr(t, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(lV6)), "/vite"); body != "ipv6-only:/vite" {
+		t.Fatalf("-L 0:<v6Port> against [::1]-only server got %q, want ipv6-only:/vite", body)
+	}
+	cancelV6()
+	if err := <-v6Done; err != nil {
+		t.Fatalf("-L v6 forward exit: %v", err)
+	}
+
+	// Also verify -port <v6Port> (and --auto with [::1] URL on screen on POSIX)!
+	portCtx, cancelPort := context.WithCancel(ctx)
+	defer cancelPort()
+	portDone := make(chan error, 1)
+	go func() {
+		var out, errBuf syncBuf
+		portDone <- runForwardCmdWithDeps(portCtx, c, "", []string{
+			"-port", strconv.Itoa(v6Port),
+		}, forwardDeps{
+			dialClient: func(dctx context.Context) (*client.Client, error) { return client.Dial(dctx, daemonSock) },
+			onEvent: func(ev forwardEvent) {
+				v6Mu.Lock()
+				if ev.Status == "listening" && ev.Direction == "auto" {
+					autoLocalPort = ev.LocalPort
+				}
+				v6Mu.Unlock()
+			},
+		}, &out, &errBuf)
+	}()
+	waitCondition(t, 5*time.Second, "-port <v6Port> listening", func() bool {
+		v6Mu.Lock()
+		defer v6Mu.Unlock()
+		return autoLocalPort > 0
+	})
+	v6Mu.Lock()
+	aV6 := autoLocalPort
+	v6Mu.Unlock()
+	if aV6 == v6Port {
+		t.Fatalf("local -port %d bound identical port %d, would self-loop against [::1]:%d!", v6Port, aV6, v6Port)
+	}
+	if body := mustHTTPGetAddr(t, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(aV6)), "/auto-v6"); body != "ipv6-only:/auto-v6" {
+		t.Fatalf("-port <v6Port> against [::1]-only server got %q, want ipv6-only:/auto-v6", body)
+	}
+	cancelPort()
+	if err := <-portDone; err != nil {
+		t.Fatalf("-port v6 forward exit: %v", err)
+	}
+
+	if runtime.GOOS != "windows" {
+		info, err := c.Open(ctx, &protocol.OpenSession{
+			Agent:   agentspec.ShellName,
+			Project: t.TempDir(),
+			Args:    []string{"-c", fmt.Sprintf("printf 'Vite ready at http://[::1]:%d/\\n'; sleep 30", v6Port)},
+			Cols:    80,
+			Rows:    20,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer kcancel()
+			_ = c.Kill(kctx, &protocol.CloseSession{SessionId: info.GetId()})
+		})
+		waitForCaptureContains(t, ctx, c, info.GetId(), fmt.Sprintf("http://[::1]:%d/", v6Port))
+
+		autoV6Ctx, cancelAutoV6 := context.WithCancel(ctx)
+		defer cancelAutoV6()
+		var detectedLocalPort int
+		autoV6Done := make(chan error, 1)
+		go func() {
+			var out, errBuf syncBuf
+			autoV6Done <- runForwardCmdWithDeps(autoV6Ctx, c, "", []string{
+				"--auto", info.GetId(),
+			}, forwardDeps{
+				dialClient: func(dctx context.Context) (*client.Client, error) { return client.Dial(dctx, daemonSock) },
+				onEvent: func(ev forwardEvent) {
+					v6Mu.Lock()
+					if ev.Status == "listening" {
+						detectedLocalPort = ev.LocalPort
+					}
+					v6Mu.Unlock()
+				},
+			}, &out, &errBuf)
+		}()
+		waitCondition(t, 5*time.Second, "--auto [::1] session listening", func() bool {
+			v6Mu.Lock()
+			defer v6Mu.Unlock()
+			return detectedLocalPort > 0
+		})
+		v6Mu.Lock()
+		dPort := detectedLocalPort
+		v6Mu.Unlock()
+		if body := mustHTTPGetAddr(t, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(dPort)), "/screen-v6"); body != "ipv6-only:/screen-v6" {
+			t.Fatalf("--auto [::1] got %q", body)
+		}
+		cancelAutoV6()
+		if err := <-autoV6Done; err != nil {
+			t.Fatalf("--auto [::1] exit: %v", err)
+		}
+	}
+}
+
 func TestCLIForwardAutoDetectAndBrowserOpenHook(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell session test")
@@ -381,7 +777,6 @@ func TestCLIForwardAutoDetectAndBrowserOpenHook(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// Start a real HTTP server on loopback and print its localhost URL inside the session terminal.
 	srvLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -469,7 +864,6 @@ func TestCLIForwardAutoDetectAndBrowserOpenHook(t *testing.T) {
 		t.Fatalf("HTTP through auto-forwarded port got %q", body)
 	}
 
-	// Verify --json stdout parses cleanly as a forwardEvent JSON line.
 	var parsedJSON forwardEvent
 	firstLine, _, _ := strings.Cut(strings.TrimSpace(stdout.String()), "\n")
 	if err := json.Unmarshal([]byte(firstLine), &parsedJSON); err != nil {
@@ -496,7 +890,6 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 
-	// Start a live shell session BEFORE forwarding any SSH agent.
 	sockOutFile := filepath.Join(t.TempDir(), "live-sock.txt")
 	info, err := c.Open(ctx, &protocol.OpenSession{
 		Agent:   agentspec.ShellName,
@@ -525,7 +918,6 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 		return remoteSessionSock != ""
 	})
 
-	// Create local in-memory keyring with an Ed25519 key.
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -539,6 +931,9 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Track upstream Unix socket accept count so we also verify multi-request
+	// connection continuity (e.g. session-bind@openssh.com -> List -> Sign on 1 upstream conn) in CLI!
+	var upstreamAccepts, upstreamActive atomic.Int32
 	sockDir := shortCLISockDir(t)
 	localAgentSock := filepath.Join(sockDir, "local-agent.sock")
 	agLn, err := net.Listen("unix", localAgentSock)
@@ -555,9 +950,39 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 			if aerr != nil {
 				return
 			}
+			upstreamAccepts.Add(1)
+			upstreamActive.Add(1)
 			go func(nc net.Conn) {
-				defer nc.Close()
-				_ = agent.ServeAgent(kr, nc)
+				defer func() {
+					_ = nc.Close()
+					upstreamActive.Add(-1)
+				}()
+				sessionBound := false
+				for {
+					frame, rerr := protocol.ReadSSHAgentFrame(nc, protocol.MaxSSHAgentFrameSize)
+					if rerr != nil {
+						return
+					}
+					if frame[0] == protocol.SSHAgentMsgExtension && len(frame) >= 29 &&
+						binary.BigEndian.Uint32(frame[1:5]) == 24 && string(frame[5:29]) == "session-bind@openssh.com" {
+						sessionBound = true
+						_ = protocol.WriteSSHAgentFrame(nc, []byte{protocol.SSHAgentMsgSuccess}, protocol.MaxSSHAgentFrameSize)
+						continue
+					}
+					_ = sessionBound
+					p1, p2 := net.Pipe()
+					go func() {
+						defer p2.Close()
+						_ = agent.ServeAgent(kr, p2)
+					}()
+					_ = protocol.WriteSSHAgentFrame(p1, frame, protocol.MaxSSHAgentFrameSize)
+					rep, perr := protocol.ReadSSHAgentFrame(p1, protocol.MaxSSHAgentFrameSize)
+					_ = p1.Close()
+					if perr != nil {
+						rep = []byte{protocol.SSHAgentMsgFailure}
+					}
+					_ = protocol.WriteSSHAgentFrame(nc, rep, protocol.MaxSSHAgentFrameSize)
+				}
 			}(conn)
 		}
 	}()
@@ -594,29 +1019,58 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 		return attachedCount >= 1
 	})
 
-	// Connect to the session's live SSH_AUTH_SOCK and verify List + Sign!
 	verifySessionAgentSign := func() {
 		t.Helper()
+		beforeAccepts := upstreamAccepts.Load()
 		conn, derr := net.DialTimeout("unix", remoteSessionSock, 3*time.Second)
 		if derr != nil {
 			t.Fatalf("dial remoteSessionSock: %v", derr)
 		}
-		defer conn.Close()
 		agClient := agent.NewClient(conn)
+		if _, err := agClient.Extension("session-bind@openssh.com", []byte("bind-payload")); err != nil {
+			_ = conn.Close()
+			t.Fatalf("session-bind extension error: %v", err)
+		}
 		keys, lerr := agClient.List()
 		if lerr != nil || len(keys) != 1 || keys[0].Comment != "cli-forwarded-ed25519" {
+			_ = conn.Close()
 			t.Fatalf("session List() = (%v, %v), want cli-forwarded-ed25519", keys, lerr)
 		}
-		msg := []byte("live-session-git-push-challenge")
-		sig, serr := agClient.Sign(signer.PublicKey(), msg)
+		sig, serr := agClient.Sign(signer.PublicKey(), cliTestValidSSHSIGPayload)
 		if serr != nil {
+			_ = conn.Close()
 			t.Fatalf("session Sign() error: %v", serr)
 		}
-		if verr := signer.PublicKey().Verify(msg, sig); verr != nil {
+		if verr := signer.PublicKey().Verify(cliTestValidSSHSIGPayload, sig); verr != nil {
+			_ = conn.Close()
 			t.Fatalf("signature verify error: %v", verr)
 		}
+		if gotDelta := upstreamAccepts.Load() - beforeAccepts; gotDelta != 1 {
+			_ = conn.Close()
+			t.Fatalf("expected 1 persistent upstream connection for 3 requests, got %d", gotDelta)
+		}
+		_ = conn.Close()
+		waitCondition(t, 3*time.Second, "upstream Unix connection closed when client disconnected", func() bool {
+			return upstreamActive.Load() == 0
+		})
 	}
 	verifySessionAgentSign()
+
+	// Concurrent second `mako forward ssh-agent` attach to the SAME session MUST fail fast with CodeConflict!
+	cDup, err := client.Dial(ctx, daemonSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cDup.Close()
+	var dupOut, dupErr syncBuf
+	errDup := runForwardCmdWithDeps(ctx, cDup, "", []string{
+		"ssh-agent", sid,
+	}, forwardDeps{
+		sshAuthSock: localAgentSock,
+	}, &dupOut, &dupErr)
+	if !protocol.HasCode(errDup, protocol.CodeConflict) {
+		t.Fatalf("expected duplicate concurrent forward ssh-agent to fail with CodeConflict, got %v", errDup)
+	}
 
 	// Drop initial client connection to test automatic ssh-agent reconnect!
 	_ = c.Close()
@@ -627,7 +1081,6 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 	})
 	verifySessionAgentSign()
 
-	// Stop mako forward ssh-agent and verify clean revert to 0 keys!
 	cancelRun()
 	if err := <-done; err != nil {
 		t.Fatalf("forward ssh-agent exit: %v", err)
@@ -641,6 +1094,174 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 		defer conn.Close()
 		keys, lerr := agent.NewClient(conn).List()
 		return lerr == nil && len(keys) == 0
+	})
+}
+
+func TestCLIForwardContextCancelAbortsHungSSHAgentAndRevisionGate(t *testing.T) {
+	// 1. Revision gate rejects pre-r85 remote nodes cleanly before opening streams.
+	oldPeer := &protocol.Node{Id: "old-node", Name: "old-box", Revision: protocol.RevisionForward - 1}
+	cOld, err := client.DialFunc(context.Background(), func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			s := transport.NewStream(b)
+			defer s.Close()
+			for {
+				env, rerr := s.Recv()
+				if rerr != nil {
+					return
+				}
+				switch env.Type() {
+				case protocol.TypeHello:
+					_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+						Node: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision},
+					})
+				case protocol.TypeListNodes:
+					_ = s.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{Nodes: []*protocol.Node{oldPeer}})
+				case protocol.TypeListSess:
+					_ = s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{
+						Sessions: []*protocol.SessionInfo{{Id: "sess-old", NodeId: "old-node"}},
+					})
+				default:
+					_ = protocol.WriteError(s, env.GetId(), errors.New("unexpected RPC to pre-r85 node"))
+				}
+			}
+		}()
+		return a, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cOld.Close()
+
+	var out, errBuf syncBuf
+	if err := runForwardCmdWithDeps(context.Background(), cOld, "old-node", []string{"-L", "0:3000"}, forwardDeps{}, &out, &errBuf); err == nil || !strings.Contains(err.Error(), "protocol revision") {
+		t.Fatalf("expected revision gate error for forward -L on pre-r85 node, got %v", err)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	// 2. queryLocalSSHAgent aborts immediately on ctx cancel when upstream Unix socket hangs (instead of 30s/60s!).
+	sockDir := shortCLISockDir(t)
+	hungSock := filepath.Join(sockDir, "hung-agent.sock")
+	hungLn, err := net.Listen("unix", hungSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = hungLn.Close()
+		_ = os.Remove(hungSock)
+	}()
+	go func() {
+		for {
+			conn, aerr := hungLn.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(nc net.Conn) {
+				defer nc.Close()
+				_, _ = io.Copy(io.Discard, nc)
+			}(conn)
+		}
+	}()
+
+	if err := runForwardCmdWithDeps(context.Background(), cOld, "", []string{"ssh-agent", "sess-old"}, forwardDeps{sshAuthSock: hungSock}, &out, &errBuf); err == nil || !strings.Contains(err.Error(), "protocol revision") {
+		t.Fatalf("expected revision gate error for forward ssh-agent on pre-r85 node, got %v", err)
+	}
+
+	qCtx, qCancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer qCancel()
+	start := time.Now()
+	rep := queryLocalSSHAgent(qCtx, hungSock, []byte{protocol.SSHAgentMsgRequestIdentities})
+	elapsed := time.Since(start)
+	if !bytes.Equal(rep, []byte{protocol.SSHAgentMsgFailure}) {
+		t.Fatalf("expected SSHAgentMsgFailure on canceled query, got %x", rep)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("queryLocalSSHAgent ignored ctx cancel and blocked for %s!", elapsed)
+	}
+
+	// 3. serveSSHAgentForwardStream aborts cleanly when WriteSSHAgentMuxFrame fails.
+	aPipe, bPipe := net.Pipe()
+	go func() {
+		_ = protocol.WriteSSHAgentMuxFrame(aPipe, 1, []byte{protocol.SSHAgentMsgRequestIdentities}, 0)
+		// Immediately close read side so CLI's WriteSSHAgentMuxFrame fails!
+		_ = aPipe.Close()
+	}()
+	// Use a quick valid agent socket so query returns immediately and triggers WriteSSHAgentMuxFrame on closed pipe.
+	kr := agent.NewKeyring()
+	fastSock := filepath.Join(sockDir, "fast-agent.sock")
+	fastLn, err := net.Listen("unix", fastSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = fastLn.Close()
+		_ = os.Remove(fastSock)
+	}()
+	go func() {
+		for {
+			nc, aerr := fastLn.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = agent.ServeAgent(kr, c)
+			}(nc)
+		}
+	}()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- serveSSHAgentForwardStream(context.Background(), bPipe, fastSock)
+	}()
+	select {
+	case serr := <-errCh:
+		if serr == nil {
+			t.Fatal("expected non-nil error when mux stream closes on write")
+		}
+	case <-time.After(3 * time.Second):
+		_ = bPipe.Close()
+		t.Fatal("serveSSHAgentForwardStream hung after WriteSSHAgentMuxFrame error")
+	}
+}
+
+func FuzzParseForwardSpec(f *testing.F) {
+	for _, seed := range []string{
+		"8080",
+		"8080:3000",
+		"127.0.0.1:8080:127.0.0.1:3000",
+		"[::1]:0:[::1]:5173",
+		"/tmp/a.sock:/var/run/docker.sock",
+		"2375:~/docker.sock",
+		"~/local.sock:127.0.0.1:5432",
+		"8080:10.0.0.5:80",
+		"[::1:8080",
+		"::::",
+	} {
+		f.Add(seed, true)
+		f.Add(seed, false)
+	}
+	f.Fuzz(func(t *testing.T, raw string, localListen bool) {
+		spec, err := parseForwardSpec(raw, localListen)
+		if err != nil {
+			return
+		}
+		if !spec.listen.isUnix() && (spec.listen.port < 0 || spec.listen.port > 65535) {
+			t.Fatalf("out-of-range listen port %d for %q", spec.listen.port, raw)
+		}
+		if !spec.dial.isUnix() && (spec.dial.port <= 0 || spec.dial.port > 65535) {
+			t.Fatalf("out-of-range dial port %d for %q", spec.dial.port, raw)
+		}
+		if localListen && !spec.dial.isUnix() && !isCLILoopbackHost(spec.dial.host) {
+			t.Fatalf("accepted non-loopback remote target host %q for -L %q", spec.dial.host, raw)
+		}
+		if !localListen && !spec.listen.isUnix() && !isCLILoopbackHost(spec.listen.host) {
+			t.Fatalf("accepted non-loopback remote bind host %q for -R %q", spec.listen.host, raw)
+		}
+		_ = wouldSelfLoopOnLocalNode(spec)
 	})
 }
 

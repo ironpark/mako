@@ -780,9 +780,11 @@ func prepareLocalLaunchCommon(
 	d.setSessionEnv(id, st.parent, st.parentNode, req, &launch)
 	if st.checked.Sandbox() == "" && !isExternalRemoteCodexLaunch(st.checked) && len(launch.Command) > 0 && runtime.GOOS != "windows" {
 		origSock := strings.TrimSpace(cmp.Or(launch.Env["SSH_AUTH_SOCK"], os.Getenv("SSH_AUTH_SOCK")))
-		if proxySock, stopProxy, perr := d.startSessionSSHAgentProxy(id, origSock, ""); perr == nil && proxySock != "" {
+		if proxySock, fallbackSock, stopProxy, perr := d.startSessionSSHAgentProxy(id, origSock, ""); perr == nil && proxySock != "" {
 			st.addExitCleanup(stopProxy)
 			launch.SetEnv("SSH_AUTH_SOCK", proxySock)
+			launch.SSHAgentSock = proxySock
+			launch.SSHAgentFallback = fallbackSock
 		} else if perr != nil {
 			d.log.Warn("session ssh-agent proxy: not listening", "id", id, "err", perr)
 		}
@@ -1014,6 +1016,8 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		return nil, err
 	}
 	spec.Command, spec.Shown, spec.Env = argv, st.checked.Shown(), st.checked.Env()
+	spec.SSHAgentSock = st.checked.Launch().SSHAgentSock
+	spec.SSHAgentFallback = st.checked.Launch().SSHAgentFallback
 	spec.WorkDir = resumeWorkDir
 	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(run, h) }
 	spec.LifecycleEventWanted, spec.OnLifecycleEvent = d.pluginLifecycleWanted, d.pluginLifecycleEvent

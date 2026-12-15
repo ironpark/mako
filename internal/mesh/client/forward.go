@@ -35,6 +35,7 @@ type RemoteForwardStream struct {
 	stream    *transport.Stream
 	ready     *protocol.RemoteForwardEvent
 	ctx       context.Context
+	mu        sync.Mutex
 	stopWatch func() bool
 	closeOnce sync.Once
 	closeErr  error
@@ -64,7 +65,9 @@ func (c *Client) OpenRemoteForwardListen(ctx context.Context, req *protocol.Remo
 		ready:  ready,
 		ctx:    ctx,
 	}
-	rf.stopWatch = context.AfterFunc(ctx, func() { _ = rf.Close() })
+	rf.mu.Lock()
+	rf.stopWatch = context.AfterFunc(ctx, func() { _ = rf.closeInternal(false) })
+	rf.mu.Unlock()
 	return rf, nil
 }
 
@@ -88,9 +91,17 @@ func (r *RemoteForwardStream) Recv() (*protocol.RemoteForwardEvent, error) {
 // Close hangs up the control stream so the remote daemon immediately tears down
 // the listener and cleans up any created Unix socket.
 func (r *RemoteForwardStream) Close() error {
+	return r.closeInternal(true)
+}
+
+func (r *RemoteForwardStream) closeInternal(stopWatch bool) error {
 	r.closeOnce.Do(func() {
-		if r.stopWatch != nil {
-			r.stopWatch()
+		r.mu.Lock()
+		stop := r.stopWatch
+		r.stopWatch = nil
+		r.mu.Unlock()
+		if stopWatch && stop != nil {
+			stop()
 		}
 		r.closeErr = r.stream.Hangup()
 	})

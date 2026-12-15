@@ -20,7 +20,7 @@ func discoverPIDListeningPorts(ctx context.Context, pids []int) []rawListeningPo
 	if len(allowed) == 0 {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "netstat", "-ano", "-p", "tcp")
+	cmd := exec.CommandContext(ctx, "netstat", "-ano")
 	safeexec.HideConsole(cmd)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout

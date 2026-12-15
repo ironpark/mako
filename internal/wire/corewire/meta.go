@@ -100,10 +100,12 @@ type BootConfig struct {
 	TranscriptEnv map[string]string `json:"transcript_env,omitempty"`
 	// UsageAccount is the account the session reports its usage to, in a
 	// form that holds no secret (usage.Account.Encode).
-	UsageAccount string     `json:"usage_account,omitempty"`
-	CleanupPaths []string   `json:"cleanup_paths,omitempty"`
-	Codex        *CodexMeta `json:"codex,omitempty"`
-	ACP          *ACPMeta   `json:"acp,omitempty"`
+	UsageAccount     string     `json:"usage_account,omitempty"`
+	SSHAgentSock     string     `json:"ssh_agent_sock,omitempty"`
+	SSHAgentFallback string     `json:"ssh_agent_fallback,omitempty"`
+	CleanupPaths     []string   `json:"cleanup_paths,omitempty"`
+	Codex            *CodexMeta `json:"codex,omitempty"`
+	ACP              *ACPMeta   `json:"acp,omitempty"`
 }
 
 // ReadyResult is written once by mako-core back to the spawner over the ready
@@ -120,29 +122,31 @@ type ReadyResult struct {
 // Metadata is atomically persisted to run/cores/<file_key>.json (0600).
 // Sensitive argv/env are never stored here.
 type Metadata struct {
-	ProtoVersion   int               `json:"proto_version"`
-	CoreBuild      string            `json:"core_build"`
-	CoreVersion    string            `json:"core_version,omitempty"`
-	SessionID      string            `json:"session_id"`
-	RunID          string            `json:"run_id"`
-	Role           string            `json:"role"`
-	Mode           Mode              `json:"mode"`
-	CorePID        int               `json:"core_pid"`
-	CoreStartedNS  int64             `json:"core_started_ns"`
-	AgentPID       int               `json:"agent_pid"`
-	AgentStartedNS int64             `json:"agent_started_ns"`
-	Token          string            `json:"token"`
-	Scope          string            `json:"scope"`
-	Cols           uint16            `json:"cols,omitempty"`
-	Rows           uint16            `json:"rows,omitempty"`
-	TranscriptEnv  map[string]string `json:"transcript_env,omitempty"`
-	UsageAccount   string            `json:"usage_account,omitempty"`
-	CleanupPaths   []string          `json:"cleanup_paths,omitempty"`
-	Codex          *CodexMeta        `json:"codex,omitempty"`
-	ACP            *ACPMeta          `json:"acp,omitempty"`
-	Exited         bool              `json:"exited"`
-	ExitCode       int64             `json:"exit_code"`
-	ExitedAt       *time.Time        `json:"exited_at,omitempty"`
+	ProtoVersion     int               `json:"proto_version"`
+	CoreBuild        string            `json:"core_build"`
+	CoreVersion      string            `json:"core_version,omitempty"`
+	SessionID        string            `json:"session_id"`
+	RunID            string            `json:"run_id"`
+	Role             string            `json:"role"`
+	Mode             Mode              `json:"mode"`
+	CorePID          int               `json:"core_pid"`
+	CoreStartedNS    int64             `json:"core_started_ns"`
+	AgentPID         int               `json:"agent_pid"`
+	AgentStartedNS   int64             `json:"agent_started_ns"`
+	Token            string            `json:"token"`
+	Scope            string            `json:"scope"`
+	Cols             uint16            `json:"cols,omitempty"`
+	Rows             uint16            `json:"rows,omitempty"`
+	TranscriptEnv    map[string]string `json:"transcript_env,omitempty"`
+	UsageAccount     string            `json:"usage_account,omitempty"`
+	SSHAgentSock     string            `json:"ssh_agent_sock,omitempty"`
+	SSHAgentFallback string            `json:"ssh_agent_fallback,omitempty"`
+	CleanupPaths     []string          `json:"cleanup_paths,omitempty"`
+	Codex            *CodexMeta        `json:"codex,omitempty"`
+	ACP              *ACPMeta          `json:"acp,omitempty"`
+	Exited           bool              `json:"exited"`
+	ExitCode         int64             `json:"exit_code"`
+	ExitedAt         *time.Time        `json:"exited_at,omitempty"`
 }
 
 // CodexMeta tracks an app-server transport across daemon restarts.
