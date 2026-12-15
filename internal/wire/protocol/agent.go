@@ -38,7 +38,22 @@ const Revision = RevisionQueueSteer
 // RevisionQueueSteer adds unified mid-turn Queue vs Steer submission
 // (CapQueueSteer, SubmitMode on Send and HostSendPrompt) and agent-agnostic
 // TUI actions (AgentControls.tui_actions, Send.tui_action).
-const RevisionQueueSteer = 85
+const RevisionQueueSteer = 88
+
+// RevisionDoctor adds local node health diagnostics, secret-redacted crash
+// dump summaries, and diagnostic .zip bundle export (RunDoctor, DoctorReport,
+// ExportDiagnosticBundle, DiagnosticBundleResult, Envelope 260-263).
+const RevisionDoctor = 87
+
+// RevisionIdleShutdown adds ShutdownDaemon.if_idle (field 10) and
+// ShutdownDaemonResult.busy / active_sessions / active_clients (fields 10-12)
+// so `mako daemon stop --if-idle` refuses shutdown when sessions or client
+// streams are active.
+const RevisionIdleShutdown = 86
+
+// RevisionAutoName adds OpenSession.auto_name for per-session opt-in automatic
+// session naming and the built-in mako MCP server's rename_session tool.
+const RevisionAutoName = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one
@@ -533,7 +548,7 @@ const (
 	// Dynamic per-session goal capability (revision 78, bit 17).
 	CapGoal // session backend supports setting/managing goals via GoalAction
 
-	// Dynamic per-session mid-turn queue/steer capability (revision 85, bit 18).
+	// Dynamic per-session mid-turn queue/steer capability (revision 88, bit 18).
 	CapQueueSteer // session backend supports distinct Queue vs Steer submission while working
 )
 

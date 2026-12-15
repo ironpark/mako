@@ -389,7 +389,7 @@ public  final class Send extends
   /**
    * <pre>
    * submit_mode selects Queue vs Steer submission when sending text while the
-   * session's agent is working (revision 85).
+   * session's agent is working (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -402,7 +402,7 @@ public  final class Send extends
   /**
    * <pre>
    * submit_mode selects Queue vs Steer submission when sending text while the
-   * session's agent is working (revision 85).
+   * session's agent is working (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -416,7 +416,7 @@ public  final class Send extends
   /**
    * <pre>
    * submit_mode selects Queue vs Steer submission when sending text while the
-   * session's agent is working (revision 85).
+   * session's agent is working (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -428,7 +428,7 @@ public  final class Send extends
   /**
    * <pre>
    * submit_mode selects Queue vs Steer submission when sending text while the
-   * session's agent is working (revision 85).
+   * session's agent is working (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -442,7 +442,7 @@ public  final class Send extends
   /**
    * <pre>
    * submit_mode selects Queue vs Steer submission when sending text while the
-   * session's agent is working (revision 85).
+   * session's agent is working (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -458,7 +458,7 @@ public  final class Send extends
    * <pre>
    * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
    * "toggle_transcript", "background_tasks", "artifact_review") resolved
-   * against the session's active keymap and terminal keyboard modes (revision 85).
+   * against the session's active keymap and terminal keyboard modes (revision 88).
    * </pre>
    *
    * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -472,7 +472,7 @@ public  final class Send extends
    * <pre>
    * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
    * "toggle_transcript", "background_tasks", "artifact_review") resolved
-   * against the session's active keymap and terminal keyboard modes (revision 85).
+   * against the session's active keymap and terminal keyboard modes (revision 88).
    * </pre>
    *
    * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -487,7 +487,7 @@ public  final class Send extends
    * <pre>
    * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
    * "toggle_transcript", "background_tasks", "artifact_review") resolved
-   * against the session's active keymap and terminal keyboard modes (revision 85).
+   * against the session's active keymap and terminal keyboard modes (revision 88).
    * </pre>
    *
    * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -503,7 +503,7 @@ public  final class Send extends
    * <pre>
    * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
    * "toggle_transcript", "background_tasks", "artifact_review") resolved
-   * against the session's active keymap and terminal keyboard modes (revision 85).
+   * against the session's active keymap and terminal keyboard modes (revision 88).
    * </pre>
    *
    * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -516,7 +516,7 @@ public  final class Send extends
    * <pre>
    * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
    * "toggle_transcript", "background_tasks", "artifact_review") resolved
-   * against the session's active keymap and terminal keyboard modes (revision 85).
+   * against the session's active keymap and terminal keyboard modes (revision 88).
    * </pre>
    *
    * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -999,7 +999,7 @@ public  final class Send extends
     /**
      * <pre>
      * submit_mode selects Queue vs Steer submission when sending text while the
-     * session's agent is working (revision 85).
+     * session's agent is working (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -1012,7 +1012,7 @@ public  final class Send extends
     /**
      * <pre>
      * submit_mode selects Queue vs Steer submission when sending text while the
-     * session's agent is working (revision 85).
+     * session's agent is working (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -1028,7 +1028,7 @@ public  final class Send extends
     /**
      * <pre>
      * submit_mode selects Queue vs Steer submission when sending text while the
-     * session's agent is working (revision 85).
+     * session's agent is working (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -1041,7 +1041,7 @@ public  final class Send extends
     /**
      * <pre>
      * submit_mode selects Queue vs Steer submission when sending text while the
-     * session's agent is working (revision 85).
+     * session's agent is working (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -1056,7 +1056,7 @@ public  final class Send extends
     /**
      * <pre>
      * submit_mode selects Queue vs Steer submission when sending text while the
-     * session's agent is working (revision 85).
+     * session's agent is working (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
@@ -1072,7 +1072,7 @@ public  final class Send extends
      * <pre>
      * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
      * "toggle_transcript", "background_tasks", "artifact_review") resolved
-     * against the session's active keymap and terminal keyboard modes (revision 85).
+     * against the session's active keymap and terminal keyboard modes (revision 88).
      * </pre>
      *
      * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -1086,7 +1086,7 @@ public  final class Send extends
      * <pre>
      * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
      * "toggle_transcript", "background_tasks", "artifact_review") resolved
-     * against the session's active keymap and terminal keyboard modes (revision 85).
+     * against the session's active keymap and terminal keyboard modes (revision 88).
      * </pre>
      *
      * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -1101,7 +1101,7 @@ public  final class Send extends
      * <pre>
      * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
      * "toggle_transcript", "background_tasks", "artifact_review") resolved
-     * against the session's active keymap and terminal keyboard modes (revision 85).
+     * against the session's active keymap and terminal keyboard modes (revision 88).
      * </pre>
      *
      * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -1118,7 +1118,7 @@ public  final class Send extends
      * <pre>
      * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
      * "toggle_transcript", "background_tasks", "artifact_review") resolved
-     * against the session's active keymap and terminal keyboard modes (revision 85).
+     * against the session's active keymap and terminal keyboard modes (revision 88).
      * </pre>
      *
      * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
@@ -1133,7 +1133,7 @@ public  final class Send extends
      * <pre>
      * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
      * "toggle_transcript", "background_tasks", "artifact_review") resolved
-     * against the session's active keymap and terminal keyboard modes (revision 85).
+     * against the session's active keymap and terminal keyboard modes (revision 88).
      * </pre>
      *
      * <code>string tui_action = 8 [json_name = "tuiAction"];</code>

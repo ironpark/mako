@@ -144,7 +144,7 @@ public interface AgentControlsOrBuilder extends
   /**
    * <pre>
    * tui_actions lists canonical agent-agnostic TUI actions currently bound or
-   * available on this running PTY session (revision 85): "rewind",
+   * available on this running PTY session (revision 88): "rewind",
    * "toggle_transcript", "background_tasks", "artifact_review".
    * </pre>
    *
@@ -156,7 +156,7 @@ public interface AgentControlsOrBuilder extends
   /**
    * <pre>
    * tui_actions lists canonical agent-agnostic TUI actions currently bound or
-   * available on this running PTY session (revision 85): "rewind",
+   * available on this running PTY session (revision 88): "rewind",
    * "toggle_transcript", "background_tasks", "artifact_review".
    * </pre>
    *
@@ -167,7 +167,7 @@ public interface AgentControlsOrBuilder extends
   /**
    * <pre>
    * tui_actions lists canonical agent-agnostic TUI actions currently bound or
-   * available on this running PTY session (revision 85): "rewind",
+   * available on this running PTY session (revision 88): "rewind",
    * "toggle_transcript", "background_tasks", "artifact_review".
    * </pre>
    *
@@ -179,7 +179,7 @@ public interface AgentControlsOrBuilder extends
   /**
    * <pre>
    * tui_actions lists canonical agent-agnostic TUI actions currently bound or
-   * available on this running PTY session (revision 85): "rewind",
+   * available on this running PTY session (revision 88): "rewind",
    * "toggle_transcript", "background_tasks", "artifact_review".
    * </pre>
    *

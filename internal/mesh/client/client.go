@@ -194,9 +194,17 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 // ShutdownDaemon requests a local daemon shutdown and returns the number of
 // sessions it closed. By default, running sessions detach and stay alive.
 func (c *Client) ShutdownDaemon(ctx context.Context, killSessions bool) (uint32, error) {
-	reply, err := request[*protocol.ShutdownDaemonResult](ctx, c, protocol.TypeShutdownDaemon,
-		&protocol.ShutdownDaemon{KillSessions: killSessions})
+	reply, err := c.ShutdownDaemonWithOptions(ctx, &protocol.ShutdownDaemon{KillSessions: killSessions})
 	return reply.GetClosedSessions(), err
+}
+
+// ShutdownDaemonWithOptions sends a local ShutdownDaemon request and returns
+// the full ShutdownDaemonResult (including idle-check busy counts).
+func (c *Client) ShutdownDaemonWithOptions(ctx context.Context, req *protocol.ShutdownDaemon) (*protocol.ShutdownDaemonResult, error) {
+	if req == nil {
+		req = &protocol.ShutdownDaemon{}
+	}
+	return request[*protocol.ShutdownDaemonResult](ctx, c, protocol.TypeShutdownDaemon, req)
 }
 
 // Nodes lists the daemons the mesh knows about.
@@ -455,6 +463,16 @@ func (c *Client) ListCoreProcesses(ctx context.Context, req *protocol.ListCorePr
 // KillCoreProcess terminates a mako-core host process on a node.
 func (c *Client) KillCoreProcess(ctx context.Context, req *protocol.KillCoreProcess) (*protocol.KillCoreProcessResult, error) {
 	return request[*protocol.KillCoreProcessResult](ctx, c, protocol.TypeKillCoreProcess, req)
+}
+
+// RunDoctor asks the local daemon to execute health checks and list recent crash dumps.
+func (c *Client) RunDoctor(ctx context.Context, req *protocol.RunDoctor) (*protocol.DoctorReport, error) {
+	return request[*protocol.DoctorReport](ctx, c, protocol.TypeRunDoctor, req)
+}
+
+// ExportDiagnosticBundle asks the local daemon to build a secret-redacted diagnostic .zip bundle.
+func (c *Client) ExportDiagnosticBundle(ctx context.Context, req *protocol.ExportDiagnosticBundle) (*protocol.DiagnosticBundleResult, error) {
+	return request[*protocol.DiagnosticBundleResult](ctx, c, protocol.TypeExportDiagnosticBundle, req)
 }
 
 // RewindSession non-destructively forks an agent's conversation just before a

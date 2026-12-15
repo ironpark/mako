@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// SubmitMode selects how a message is submitted while an agent turn is active (revision 85).
+// SubmitMode selects how a message is submitted while an agent turn is active (revision 88).
 type SubmitMode int32
 
 const (
@@ -210,7 +210,10 @@ type OpenSession struct {
 	Yolo   *bool  `protobuf:"varint,16,opt,name=yolo,proto3,oneof" json:"yolo,omitempty"`
 	// omp_acp runs a new omp session over ACP instead of its terminal (revision 72).
 	// The choice is kept with this session when it is reopened.
-	OmpAcp        bool `protobuf:"varint,17,opt,name=omp_acp,json=ompAcp,proto3" json:"omp_acp,omitempty"`
+	OmpAcp bool `protobuf:"varint,17,opt,name=omp_acp,json=ompAcp,proto3" json:"omp_acp,omitempty"`
+	// auto_name enables opt-in automatic session naming for this session when it
+	// starts without an explicit user-assigned name.
+	AutoName      bool `protobuf:"varint,18,opt,name=auto_name,json=autoName,proto3" json:"auto_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -360,6 +363,13 @@ func (x *OpenSession) GetYolo() bool {
 func (x *OpenSession) GetOmpAcp() bool {
 	if x != nil {
 		return x.OmpAcp
+	}
+	return false
+}
+
+func (x *OpenSession) GetAutoName() bool {
+	if x != nil {
+		return x.AutoName
 	}
 	return false
 }
@@ -1513,7 +1523,7 @@ type AgentControls struct {
 	// the running agent discovers them independently of its launch defaults (revision 72).
 	ModelCatalog []*AgentModel `protobuf:"bytes,5,rep,name=model_catalog,json=modelCatalog,proto3" json:"model_catalog,omitempty"`
 	// tui_actions lists canonical agent-agnostic TUI actions currently bound or
-	// available on this running PTY session (revision 85): "rewind",
+	// available on this running PTY session (revision 88): "rewind",
 	// "toggle_transcript", "background_tasks", "artifact_review".
 	TuiActions    []string `protobuf:"bytes,6,rep,name=tui_actions,json=tuiActions,proto3" json:"tui_actions,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2902,11 +2912,11 @@ type Send struct {
 	// wrapping or agent prompt delivery hooks (revision 71).
 	Raw bool `protobuf:"varint,6,opt,name=raw,proto3" json:"raw,omitempty"`
 	// submit_mode selects Queue vs Steer submission when sending text while the
-	// session's agent is working (revision 85).
+	// session's agent is working (revision 88).
 	SubmitMode SubmitMode `protobuf:"varint,7,opt,name=submit_mode,json=submitMode,proto3,enum=mako.v2.SubmitMode" json:"submit_mode,omitempty"`
 	// tui_action triggers a canonical agent-agnostic TUI action ("rewind",
 	// "toggle_transcript", "background_tasks", "artifact_review") resolved
-	// against the session's active keymap and terminal keyboard modes (revision 85).
+	// against the session's active keymap and terminal keyboard modes (revision 88).
 	TuiAction     string `protobuf:"bytes,8,opt,name=tui_action,json=tuiAction,proto3" json:"tui_action,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5975,7 +5985,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\tapprovals\x18\x01 \x01(\bR\tapprovals\x12\x18\n" +
 	"\asecrets\x18\x02 \x01(\bR\asecrets\"<\n" +
 	"\bSessions\x120\n" +
-	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\x9f\x04\n" +
+	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\xbc\x04\n" +
 	"\vOpenSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x18\n" +
@@ -5994,7 +6004,8 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x05model\x18\x0e \x01(\tR\x05model\x12\x16\n" +
 	"\x06effort\x18\x0f \x01(\tR\x06effort\x12\x17\n" +
 	"\x04yolo\x18\x10 \x01(\bH\x00R\x04yolo\x88\x01\x01\x12\x17\n" +
-	"\aomp_acp\x18\x11 \x01(\bR\x06ompAcp\x1a6\n" +
+	"\aomp_acp\x18\x11 \x01(\bR\x06ompAcp\x12\x1b\n" +
+	"\tauto_name\x18\x12 \x01(\bR\bautoName\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\a\n" +

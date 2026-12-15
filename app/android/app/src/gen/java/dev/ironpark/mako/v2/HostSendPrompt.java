@@ -173,7 +173,7 @@ public  final class HostSendPrompt extends
   /**
    * <pre>
    * submit_mode selects native agent Queue vs Steer submission while a turn
-   * is active (revision 85).
+   * is active (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -186,7 +186,7 @@ public  final class HostSendPrompt extends
   /**
    * <pre>
    * submit_mode selects native agent Queue vs Steer submission while a turn
-   * is active (revision 85).
+   * is active (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -200,7 +200,7 @@ public  final class HostSendPrompt extends
   /**
    * <pre>
    * submit_mode selects native agent Queue vs Steer submission while a turn
-   * is active (revision 85).
+   * is active (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -212,7 +212,7 @@ public  final class HostSendPrompt extends
   /**
    * <pre>
    * submit_mode selects native agent Queue vs Steer submission while a turn
-   * is active (revision 85).
+   * is active (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -226,7 +226,7 @@ public  final class HostSendPrompt extends
   /**
    * <pre>
    * submit_mode selects native agent Queue vs Steer submission while a turn
-   * is active (revision 85).
+   * is active (revision 88).
    * </pre>
    *
    * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -493,7 +493,7 @@ public  final class HostSendPrompt extends
     /**
      * <pre>
      * submit_mode selects native agent Queue vs Steer submission while a turn
-     * is active (revision 85).
+     * is active (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -506,7 +506,7 @@ public  final class HostSendPrompt extends
     /**
      * <pre>
      * submit_mode selects native agent Queue vs Steer submission while a turn
-     * is active (revision 85).
+     * is active (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -522,7 +522,7 @@ public  final class HostSendPrompt extends
     /**
      * <pre>
      * submit_mode selects native agent Queue vs Steer submission while a turn
-     * is active (revision 85).
+     * is active (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -535,7 +535,7 @@ public  final class HostSendPrompt extends
     /**
      * <pre>
      * submit_mode selects native agent Queue vs Steer submission while a turn
-     * is active (revision 85).
+     * is active (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
@@ -550,7 +550,7 @@ public  final class HostSendPrompt extends
     /**
      * <pre>
      * submit_mode selects native agent Queue vs Steer submission while a turn
-     * is active (revision 85).
+     * is active (revision 88).
      * </pre>
      *
      * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>

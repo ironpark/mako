@@ -46,7 +46,10 @@ func (q *recvQueue) append(r recvRecord) {
 	q.bytes += r.size()
 }
 
-func (q *recvQueue) ack(seq uint64) {
+func (q *recvQueue) ack(seq uint64, coalesceThreshold int) {
+	if coalesceThreshold <= 0 {
+		coalesceThreshold = acpCoalesceThreshold
+	}
 	n := 0
 	for n < len(q.records) && q.records[n].seq <= seq {
 		q.bytes -= q.records[n].size()
@@ -55,7 +58,7 @@ func (q *recvQueue) ack(seq uint64) {
 	clear(q.records[:n])
 	q.records = q.records[n:]
 	q.compacted = max(0, q.compacted-n)
-	if q.bytes < acpCoalesceThreshold {
+	if q.bytes < coalesceThreshold {
 		q.compacted = 0
 		q.nextScan = 0
 	}

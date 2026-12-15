@@ -174,6 +174,31 @@ func (hub *hostHub) setDraft(h *sessionHost, dr *protocol.HostDraft, log func(er
 	hub.saveSoonLocked(log)
 }
 
+// activeSubscriberStreams returns the total number of non-observer client
+// subscription streams currently connected across all session hosts.
+func (hub *hostHub) activeSubscriberStreams() int {
+	hub.mu.Lock()
+	hosts := make([]*sessionHost, 0, len(hub.hosts))
+	for _, h := range hub.hosts {
+		if h != nil {
+			hosts = append(hosts, h)
+		}
+	}
+	hub.mu.Unlock()
+
+	total := 0
+	for _, h := range hosts {
+		h.mu.Lock()
+		for _, c := range h.clients {
+			if c != nil && c.streams > 0 {
+				total += c.streams
+			}
+		}
+		h.mu.Unlock()
+	}
+	return total
+}
+
 // seedSessionDraft pre-populates the shared composer draft of sessionID (for
 // example on a newly branched session) so every Desktop and Android client
 // subscribing to sessionID receives text ready to edit and send. It never

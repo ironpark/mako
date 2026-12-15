@@ -187,16 +187,17 @@ func ResumeThread(ctx context.Context, client *appserver.AppServerClient, params
 }
 
 type ServerLaunchConfig struct {
-	RunDir          string
-	SessionID       string
-	Project         string
-	Split           appserver.RemoteLaunchSplit
-	ServerEnv       map[string]string
-	StateDirKey     string
-	CoreBinary      string
-	BuildHash       string
-	CodexRunID      string
-	WriteAheadRunID func(codexRunID string) error
+	RunDir              string
+	SessionID           string
+	Project             string
+	Split               appserver.RemoteLaunchSplit
+	ServerEnv           map[string]string
+	StateDirKey         string
+	CoreBinary          string
+	BuildHash           string
+	CodexRunID          string
+	MaxDetachedLogBytes int64
+	WriteAheadRunID     func(codexRunID string) error
 	// Checked is the validated launchgate.CheckedLaunch used by BuildServerCommand
 	// (Invariant I9, #184-5).
 	Checked launchgate.CheckedLaunch

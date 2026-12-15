@@ -1284,7 +1284,7 @@ type HostSendPrompt struct {
 	// empty.
 	Keys []byte `protobuf:"bytes,4,opt,name=keys,proto3" json:"keys,omitempty"`
 	// submit_mode selects native agent Queue vs Steer submission while a turn
-	// is active (revision 85).
+	// is active (revision 88).
 	SubmitMode    SubmitMode `protobuf:"varint,5,opt,name=submit_mode,json=submitMode,proto3,enum=mako.v2.SubmitMode" json:"submit_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

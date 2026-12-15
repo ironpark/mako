@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/crashdump"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -492,5 +493,63 @@ func TestMakodDuplicateInstanceExitsImmediatelyEvenWithoutSocket(t *testing.T) {
 	case <-done1:
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for first makod shutdown")
+	}
+
+	// Clean exit must prune the active session stub so no false crash report remains.
+	crashes, err := crashdump.List(env.makoHome, nil)
+	if err != nil {
+		t.Fatalf("crashdump.List: %v", err)
+	}
+	if len(crashes) != 0 {
+		t.Fatalf("expected 0 crash dumps after clean makod exit, got %+v", crashes)
+	}
+	if entries, err := os.ReadDir(filepath.Join(env.makoHome, crashdump.DirName)); err == nil && len(entries) != 0 {
+		t.Fatalf("expected crashes dir to be empty after clean exit, got %d files", len(entries))
+	}
+}
+
+func TestMakodResourceLimitFlagsOverrideConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell test")
+	}
+	cfgJSON := `{"node_id":"makod-limits","name":"limits","shell":{"command":["/bin/sh"]},"limits":{"max_sessions":5},"p2p":{"disabled":true},"discovery":{"mdns":false,"tailscale":false}}`
+	env := setupMakodEnv(t, cfgJSON)
+
+	// Negative flags fail fast with exit code 2.
+	_, stderrNeg, codeNeg := runMakodHelper(t, env, []string{"makod", "-max-sessions", "-1"}, false)
+	if codeNeg == 0 || !strings.Contains(stderrNeg, "-max-sessions must be >= 0") {
+		t.Fatalf("negative -max-sessions = (code=%d, stderr=%q)", codeNeg, stderrNeg)
+	}
+
+	// Start with -max-sessions 1 -max-detached-log-bytes 4096 overriding config max_sessions=5.
+	cmd, _, errBuf, waitCh, done := startMakodHelper(t, env, []string{"makod", "-max-sessions", "1", "-max-detached-log-bytes", "4096"})
+	c := dialUntilReady(t, env.sockPath, done, waitCh, errBuf)
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	proj := t.TempDir()
+	s1, err := c.Open(ctx, &protocol.OpenSession{
+		Agent:   "shell",
+		Project: proj,
+		Args:    []string{"-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatalf("first Open: %v", err)
+	}
+	if _, err := c.Open(ctx, &protocol.OpenSession{
+		Agent:   "shell",
+		Project: proj,
+		Args:    []string{"-c", "sleep 30"},
+	}); err == nil || !strings.Contains(err.Error(), "maximum active sessions limit reached (1)") {
+		t.Fatalf("second Open err = %v, want maximum active sessions limit reached (1)", err)
+	}
+	_ = c.Kill(ctx, &protocol.CloseSession{SessionId: s1.GetId()})
+
+	_ = cmd.Process.Signal(os.Interrupt)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for makod shutdown")
 	}
 }

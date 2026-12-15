@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * SubmitMode selects how a message is submitted while an agent turn is active (revision 85).
+ * SubmitMode selects how a message is submitted while an agent turn is active (revision 88).
  * </pre>
  *
  * Protobuf enum {@code mako.v2.SubmitMode}

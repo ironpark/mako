@@ -1145,6 +1145,47 @@ java.lang.String defaultValue) {
     ompAcp_ = false;
   }
 
+  public static final int AUTO_NAME_FIELD_NUMBER = 18;
+  private boolean autoName_;
+  /**
+   * <pre>
+   * auto_name enables opt-in automatic session naming for this session when it
+   * starts without an explicit user-assigned name.
+   * </pre>
+   *
+   * <code>bool auto_name = 18 [json_name = "autoName"];</code>
+   * @return The autoName.
+   */
+  @java.lang.Override
+  public boolean getAutoName() {
+    return autoName_;
+  }
+  /**
+   * <pre>
+   * auto_name enables opt-in automatic session naming for this session when it
+   * starts without an explicit user-assigned name.
+   * </pre>
+   *
+   * <code>bool auto_name = 18 [json_name = "autoName"];</code>
+   * @param value The autoName to set.
+   */
+  private void setAutoName(boolean value) {
+    
+    autoName_ = value;
+  }
+  /**
+   * <pre>
+   * auto_name enables opt-in automatic session naming for this session when it
+   * starts without an explicit user-assigned name.
+   * </pre>
+   *
+   * <code>bool auto_name = 18 [json_name = "autoName"];</code>
+   */
+  private void clearAutoName() {
+
+    autoName_ = false;
+  }
+
   public static dev.ironpark.mako.v2.OpenSession parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -2390,6 +2431,49 @@ java.lang.String defaultValue) {
       return this;
     }
 
+    /**
+     * <pre>
+     * auto_name enables opt-in automatic session naming for this session when it
+     * starts without an explicit user-assigned name.
+     * </pre>
+     *
+     * <code>bool auto_name = 18 [json_name = "autoName"];</code>
+     * @return The autoName.
+     */
+    @java.lang.Override
+    public boolean getAutoName() {
+      return instance.getAutoName();
+    }
+    /**
+     * <pre>
+     * auto_name enables opt-in automatic session naming for this session when it
+     * starts without an explicit user-assigned name.
+     * </pre>
+     *
+     * <code>bool auto_name = 18 [json_name = "autoName"];</code>
+     * @param value The autoName to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAutoName(boolean value) {
+      copyOnWrite();
+      instance.setAutoName(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * auto_name enables opt-in automatic session naming for this session when it
+     * starts without an explicit user-assigned name.
+     * </pre>
+     *
+     * <code>bool auto_name = 18 [json_name = "autoName"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAutoName() {
+      copyOnWrite();
+      instance.clearAutoName();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.OpenSession)
   }
   @java.lang.Override
@@ -2425,12 +2509,13 @@ java.lang.String defaultValue) {
             "effort_",
             "yolo_",
             "ompAcp_",
+            "autoName_",
           };
           java.lang.String info =
-              "\u0000\u0011\u0000\u0001\u0001\u0011\u0011\u0001\u0002\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0012\u0000\u0001\u0001\u0012\u0012\u0001\u0002\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u021a\u00062\u0007\u000b\b\u000b\t\u1009\u0000\n\u021a" +
               "\u000b\u0208\f\u0208\r\u0208\u000e\u0208\u000f\u0208\u0010\u1007\u0001\u0011\u0007" +
-              "";
+              "\u0012\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

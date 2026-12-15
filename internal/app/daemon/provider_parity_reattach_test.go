@@ -799,10 +799,11 @@ func TestProviderParitySandboxDeliveryIsolation(t *testing.T) {
 		}
 	})
 
-	// Positive control: unsandboxed agy session with NO sidecar uses direct
-	// `agentapi` delivery and does NOT fall back to PTY typing, proving our
-	// trap `agentapi` catches real direct delivery when unsandboxed.
-	t.Run("unsandboxed_positive_control_uses_direct_agentapi", func(t *testing.T) {
+	// Negative-to-PTY control: an unsandboxed agy session with NO matching
+	// sidecar and NO per-session LS credentials must not blindly invoke host
+	// `agentapi` (which would either fail or hit an unrelated ambient LS) and
+	// must instead keep the message pending until prompt and deliver via PTY.
+	t.Run("unsandboxed_without_ls_credentials_falls_back_to_pty", func(t *testing.T) {
 		t.Parallel()
 		workDir := t.TempDir()
 		fakeHome := t.TempDir()
@@ -826,7 +827,12 @@ func TestProviderParitySandboxDeliveryIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
+		waitFor(t, "bracketed paste enabled", func() bool {
+			snap, err := s.Snapshot(true)
+			return err == nil && strings.Contains(snap.GetText(), "\x1b[?2004h")
+		})
 		s.SetConversation("conv-unsandboxed-agentapi", "")
+		s.SetStatus(protocol.AgentWorking)
 
 		d := New(config.Default(), slog.New(slog.DiscardHandler))
 		d.ctx = t.Context()
@@ -847,27 +853,31 @@ func TestProviderParitySandboxDeliveryIsolation(t *testing.T) {
 		peer := d.projectAgents.activate(s)
 		go d.deliverAgentMessages(peer)
 
-		msg, err := d.projectAgents.messages.send("coord", s.ID(), "native-agentapi-ok", "")
+		msg, err := d.projectAgents.messages.send("coord", s.ID(), "pty-fallback-when-no-ls", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitForWithin(t, 5*time.Second, "unsandboxed direct agentapi invoked", func() bool {
-			raw, err := os.ReadFile(agentAPIOut)
-			return err == nil && strings.Contains(string(raw), "native-agentapi-ok")
+		// While working, message stays pending and host agentapi is not invoked.
+		time.Sleep(deliveryPoll + 200*time.Millisecond)
+		if rawAPI, err := os.ReadFile(agentAPIOut); err == nil {
+			t.Fatalf("unexpected direct agentapi invocation without LS credentials: %q", string(rawAPI))
+		}
+		if pending, _ := d.projectAgents.messages.pending(s.ID()); len(pending) != 1 {
+			t.Fatalf("expected message to remain pending while working, got %+v", pending)
+		}
+
+		// Once at prompt, message is delivered via PTY and marked delivered.
+		s.SetStatus(protocol.AgentDone)
+		waitForWithin(t, 10*time.Second, "unsandboxed agy message delivered via PTY", func() bool {
+			raw, err := os.ReadFile(ptyOut)
+			return err == nil && strings.Contains(string(raw), "pty-fallback-when-no-ls")
 		})
-		rawAPI, err := os.ReadFile(agentAPIOut)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(rawAPI), "send-message") || !strings.Contains(string(rawAPI), "conv-unsandboxed-agentapi") {
-			t.Fatalf("unexpected direct agentapi args: %q", string(rawAPI))
-		}
-		waitForWithin(t, 5*time.Second, "direct agentapi inbox marked delivered", func() bool {
+		waitForWithin(t, 5*time.Second, "inbox marked delivered after PTY fallback", func() bool {
 			pending, history := d.projectAgents.messages.monitor("", map[string]bool{s.ID(): true}, 10)
 			return pending[s.ID()] == 0 && len(history) == 1 && history[0].GetId() == msg.ID && history[0].GetState() == "delivered"
 		})
-		if raw, err := os.ReadFile(ptyOut); err == nil && len(raw) > 0 {
-			t.Fatalf("unsandboxed direct agentapi delivery unexpectedly leaked to PTY: %q", string(raw))
+		if rawAPI, err := os.ReadFile(agentAPIOut); err == nil {
+			t.Fatalf("unexpected direct agentapi invocation without LS credentials: %q", string(rawAPI))
 		}
 	})
 

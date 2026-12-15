@@ -58,6 +58,9 @@ message OpenSession {
   // omp_acp runs a new omp session over ACP instead of its terminal (revision 72).
   // The choice is kept with this session when it is reopened.
   bool omp_acp = 17;
+  // auto_name enables opt-in automatic session naming for this session when it
+  // starts without an explicit user-assigned name.
+  bool auto_name = 18;
 }
 
 // Worktree is a git worktree made for one session.
@@ -326,7 +329,7 @@ message AgentControls {
   // the running agent discovers them independently of its launch defaults (revision 72).
   repeated AgentModel model_catalog = 5;
   // tui_actions lists canonical agent-agnostic TUI actions currently bound or
-  // available on this running PTY session (revision 85): "rewind",
+  // available on this running PTY session (revision 88): "rewind",
   // "toggle_transcript", "background_tasks", "artifact_review".
   repeated string tui_actions = 6;
 }
@@ -538,7 +541,7 @@ message AnswerQuestion {
   repeated QuestionAnswer answers = 4;
 }
 
-// SubmitMode selects how a message is submitted while an agent turn is active (revision 85).
+// SubmitMode selects how a message is submitted while an agent turn is active (revision 88).
 enum SubmitMode {
   SUBMIT_MODE_UNSPECIFIED = 0;
   SUBMIT_MODE_STEER = 1;
@@ -561,11 +564,11 @@ message Send {
   // wrapping or agent prompt delivery hooks (revision 71).
   bool raw = 6;
   // submit_mode selects Queue vs Steer submission when sending text while the
-  // session's agent is working (revision 85).
+  // session's agent is working (revision 88).
   SubmitMode submit_mode = 7;
   // tui_action triggers a canonical agent-agnostic TUI action ("rewind",
   // "toggle_transcript", "background_tasks", "artifact_review") resolved
-  // against the session's active keymap and terminal keyboard modes (revision 85).
+  // against the session's active keymap and terminal keyboard modes (revision 88).
   string tui_action = 8;
 }
 

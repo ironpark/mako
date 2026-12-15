@@ -173,6 +173,12 @@ func SameHandoff(a, b Handoff) bool {
 	return normHandoffBudget(a.BudgetTokens) == normHandoffBudget(b.BudgetTokens)
 }
 
+// SameLimits reports whether two Limits configurations specify identical caps.
+func SameLimits(a, b Limits) bool {
+	return max(a.MaxSessions, 0) == max(b.MaxSessions, 0) &&
+		max(a.MaxDetachedLogBytes, 0) == max(b.MaxDetachedLogBytes, 0)
+}
+
 // RouterHashCanonical normalizes an I2P router hash to one line of I2P base64,
 // or returns entry trimmed when it does not parse as a router hash.
 func RouterHashCanonical(entry string) string {
@@ -669,6 +675,11 @@ func MergeDiscovery(base, ours, theirs Discovery, rep *MergeReport) Discovery {
 		Tailscale:    MergeScalar("discovery.tailscale", base.Tailscale, ours.Tailscale, theirs.Tailscale, eqBool, rep),
 		TailnetHosts: MergeOrderedSet(base.TailnetHosts, ours.TailnetHosts, theirs.TailnetHosts, strings.ToLower),
 	}
+}
+
+// MergeAutoNameSessions merges AutoNameSessions three ways.
+func MergeAutoNameSessions(base, ours, theirs bool, rep *MergeReport) bool {
+	return MergeScalar("auto_name_sessions", base, ours, theirs, eqBool, rep)
 }
 
 // MergeShell merges Shell command, flags, and environment variables.

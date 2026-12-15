@@ -38,6 +38,10 @@ and opens a session's conversation and its terminal.
   Drafts survive tab switches, and a failed send keeps the text.
   Assistant messages render Markdown tables, clickable links, nested lists,
   quotes and code; wide tables and code blocks scroll horizontally.
+  Mathematics written in TeX is typeset as on the desktop: `$x^2$` or
+  `\(x^2\)` in a line of text, and `$$…$$`, `\[…\]` or a ```` ```math ````
+  block for a formula on lines of its own, which scrolls sideways when it
+  is wider than the message. A formula that is not TeX shows as written.
   Tool calls in a row share one card, and a run of three or more folds into
   a line that counts them and names their tools, as on the desktop: all but
   the last run start folded.
@@ -172,6 +176,12 @@ and opens a session's conversation and its terminal.
   attach stream. It draws the session at the size its desktop window gave
   it, fitted to the phone's width, with pinch to zoom and drag to scroll
   back; **Fit to this screen** resizes the session itself.
+- **Mathematics** is laid out by [RaTeX](https://github.com/erweixin/RaTeX),
+  as on the desktop, here through its Android library, and drawn in
+  KaTeX's fonts. RaTeX's [MIT license](android/app/src/main/assets/licenses/RaTeX-MIT.txt)
+  and the fonts' [notice](android/app/src/main/assets/licenses/KaTeX-fonts-NOTICE.txt)
+  and [SIL Open Font License](android/app/src/main/assets/licenses/KaTeX-fonts-OFL.txt)
+  ship in the APK.
 - **Staying linked.** A foreground service keeps the node running while
   the app is away, and notifies of approvals, with **Allow** and **Deny**
   on the notification, and of turns that end. **Disconnect** on its

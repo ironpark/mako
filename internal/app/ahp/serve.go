@@ -98,14 +98,15 @@ type Endpoint struct {
 
 // DaemonOptions configure ServeDaemon.
 type DaemonOptions struct {
-	Dir      string
-	Run      string
-	Config   config.AHP
-	NodeID   string
-	Log      *slog.Logger
-	Dial     func(ctx context.Context) (*client.Client, error)
-	DialConn func(ctx context.Context) (net.Conn, error)
-	OnListen func(addr string)
+	Dir           string
+	Run           string
+	Config        config.AHP
+	NodeID        string
+	Log           *slog.Logger
+	Dial          func(ctx context.Context) (*client.Client, error)
+	DialConn      func(ctx context.Context) (net.Conn, error)
+	OnListen      func(addr string)
+	OnClientDelta func(delta int)
 }
 
 // ServeDaemon runs a Bridge and Endpoint for a daemon until ctx ends, ensuring
@@ -128,12 +129,13 @@ func ServeDaemon(ctx context.Context, o DaemonOptions) {
 		return
 	}
 	b, err := New(Options{
-		Dial:        dial,
-		EpochFile:   filepath.Join(o.Dir, "ahp-epoch"),
-		Version:     "mako revision " + strconv.Itoa(protocol.Revision),
-		NodeID:      o.NodeID,
-		AllowCreate: o.Config.AllowCreate,
-		Log:         log,
+		Dial:          dial,
+		EpochFile:     filepath.Join(o.Dir, "ahp-epoch"),
+		Version:       "mako revision " + strconv.Itoa(protocol.Revision),
+		NodeID:        o.NodeID,
+		AllowCreate:   o.Config.AllowCreate,
+		OnClientDelta: o.OnClientDelta,
+		Log:           log,
 	})
 	if err != nil {
 		log.Warn("ahp: not started", "err", err)

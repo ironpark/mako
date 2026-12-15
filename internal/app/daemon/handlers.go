@@ -390,7 +390,7 @@ func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r
 		return err
 	}
 	if ctrl != nil && ctrl.HeadlessLabel() != "" {
-		return sendToHeadlessWithMode(ctx, s, ctrl, text, keys, keyNames, raw, mode)
+		return d.sendToHeadlessWithMode(ctx, s, ctrl, text, keys, keyNames, raw, mode)
 	}
 	if len(keyNames) == 0 && !raw {
 		return d.sendToSessionWithMode(ctx, s, text, keys, mode)
@@ -437,7 +437,7 @@ func isHeadlessInterruptBytes(keys []byte) bool {
 	return isInterruptKeys(keys) || bytes.Equal(keys, []byte("\x03"))
 }
 
-func sendToHeadlessWithMode(ctx context.Context, s *session.Session, t turnSubmitter, text string, keys []byte, keyNames []string, raw bool, mode agent.SubmitMode) error {
+func (d *Daemon) sendToHeadlessWithMode(ctx context.Context, s *session.Session, t turnSubmitter, text string, keys []byte, keyNames []string, raw bool, mode agent.SubmitMode) error {
 	label := t.HeadlessLabel()
 	if mode != agent.SubmitDefault && strings.TrimSpace(text) == "" {
 		return errors.New("queue/steer submit_mode requires prompt text")
@@ -512,6 +512,7 @@ func sendToHeadlessWithMode(ctx context.Context, s *session.Session, t turnSubmi
 			switch st {
 			case DeliveryAccepted:
 				s.ClearAuthErrorNow()
+				d.maybeAutoNameSession(ctx, s, "", text)
 				return nil
 			case DeliveryUncertain:
 				return newUncertainDeliveryError(err)
@@ -565,7 +566,7 @@ func (d *Daemon) sendToSessionInternal(ctx context.Context, s *session.Session, 
 		return err
 	}
 	if ctrl != nil && ctrl.HeadlessLabel() != "" {
-		return sendToHeadlessWithMode(ctx, s, ctrl, text, keys, nil, false, mode)
+		return d.sendToHeadlessWithMode(ctx, s, ctrl, text, keys, nil, false, mode)
 	}
 	if mode != agent.SubmitDefault {
 		if strings.TrimSpace(text) == "" {
@@ -593,6 +594,7 @@ func (d *Daemon) sendToSessionInternal(ctx context.Context, s *session.Session, 
 			}
 		}
 		s.ClearAuthErrorNow()
+		d.maybeAutoNameSession(ctx, s, "", text)
 		return nil
 	}
 	if !hasExplicitKeyNames && canAbortTurnNatively(s, text, keys) {
@@ -607,6 +609,7 @@ func (d *Daemon) sendToSessionInternal(ctx context.Context, s *session.Session, 
 		}
 		return s.SendInterrupt()
 	}
+	submitted := isSubmitKeys(keys)
 	deliveredNatively := false
 	if ctrl != nil && canDeliverUserPromptNatively(s, text, keys) {
 		st, err := ctrl.SubmitUserTurn(ctx, text)
@@ -621,7 +624,7 @@ func (d *Daemon) sendToSessionInternal(ctx context.Context, s *session.Session, 
 		}
 	}
 	if !deliveredNatively {
-		if isSubmitKeys(keys) {
+		if submitted {
 			keys = s.EncodeEnter()
 		}
 		if err := s.Send(text, keys); err != nil {
@@ -630,6 +633,9 @@ func (d *Daemon) sendToSessionInternal(ctx context.Context, s *session.Session, 
 	}
 	if strings.TrimSpace(text) != "" {
 		s.ClearAuthErrorNow()
+		if submitted {
+			d.maybeAutoNameSession(ctx, s, "", text)
+		}
 	}
 	return nil
 }
@@ -665,12 +671,15 @@ func canAbortTurnNatively(s *session.Session, text string, keys []byte) bool {
 }
 
 // isSubmitKeys reports whether keys is a plain Enter submission from the
-// composer (standard CR/LF or Kitty CSI-u Enter).
+// composer or CLI (standard CR/LF or Kitty CSI-u Enter, including event-type forms).
 func isSubmitKeys(keys []byte) bool {
 	return bytes.Equal(keys, []byte("\r")) ||
 		bytes.Equal(keys, []byte("\n")) ||
 		bytes.Equal(keys, []byte("\x1b[13u")) ||
-		bytes.Equal(keys, []byte("\x1b[13;1u"))
+		bytes.Equal(keys, []byte("\x1b[13;1u")) ||
+		bytes.Equal(keys, []byte("\x1b[13:1u")) ||
+		bytes.Equal(keys, []byte("\x1b[13;1:1u")) ||
+		bytes.Equal(keys, []byte("\x1b[13;1:1u\x1b[13;1:3u"))
 }
 
 // canDeliverUserPromptNatively reports whether a Send request is a regular
