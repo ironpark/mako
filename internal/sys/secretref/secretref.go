@@ -369,6 +369,25 @@ func (r *Resolver) Forget() {
 	r.mu.Unlock()
 }
 
+// CachedValues returns a snapshot of currently cached resolved secret values
+// without triggering any new keychain or 1Password reads (used by diagnostic
+// secret redaction).
+func (r *Resolver) CachedValues() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneLocked()
+	if len(r.cache) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(r.cache))
+	for _, c := range r.cache {
+		if c.value != "" {
+			out = append(out, c.value)
+		}
+	}
+	return out
+}
+
 // ResolveEnv is env with every reference read, a new map; env itself is
 // left as it is. Its error names the variable, never a value.
 func (r *Resolver) ResolveEnv(ctx context.Context, env map[string]string) (map[string]string, error) {

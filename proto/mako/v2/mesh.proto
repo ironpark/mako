@@ -384,10 +384,14 @@ message SSHHostInstallEvent {
 // Accepted on local front-end streams only (!fromPeer).
 message ShutdownDaemon {
   bool kill_sessions = 1; // false: Detach live sessions; true: Close all local sessions before exit
+  bool if_idle = 10; // true: stop only when no local sessions or client streams are active
 }
 
 message ShutdownDaemonResult {
   uint32 closed_sessions = 1;
+  bool busy = 10; // true when if_idle refused shutdown because sessions or clients are active
+  int32 active_sessions = 11;
+  int32 active_clients = 12;
 }
 
 // ListCoreProcesses lists live mako-core host processes on a node.

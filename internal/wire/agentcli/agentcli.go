@@ -92,12 +92,13 @@ type AgentMCPHello struct {
 
 // HookMessage is sent by hook, statusline, and clip helpers on hooks.sock.
 type HookMessage struct {
-	Session string          `json:"session"`
-	Token   string          `json:"token,omitempty"`
-	Agent   string          `json:"agent,omitempty"`
-	Seq     int64           `json:"seq"`
-	Kind    string          `json:"kind,omitempty"`
-	Input   json.RawMessage `json:"input"`
+	Session  string          `json:"session"`
+	Token    string          `json:"token,omitempty"`
+	Agent    string          `json:"agent,omitempty"`
+	External bool            `json:"external,omitempty"`
+	Seq      int64           `json:"seq"`
+	Kind     string          `json:"kind,omitempty"`
+	Input    json.RawMessage `json:"input"`
 }
 
 // HookReply answers a hook request.
@@ -123,16 +124,23 @@ type Request struct {
 	Op      string `json:"op"` // wait, read, send, list, profiles, inspect, plugin_list, plugin_call, sidecar_subscribe, mcp_exec, secret_request, secret_get, secret_drop, project_list, project_dirs, project_add
 
 	// wait / read options:
-	AfterID       uint64   `json:"after_id,omitempty"`
-	AckThrough    uint64   `json:"ack_through,omitempty"`
-	From          string   `json:"from,omitempty"`
-	WatchID       string   `json:"watch_session_id,omitempty"`
-	WatchIDs      []string `json:"watch_session_ids,omitempty"`
-	WatchChildren bool     `json:"watch_children,omitempty"`
-	Limit         int      `json:"limit,omitempty"`
-	TimeoutSec    int      `json:"timeout_seconds,omitempty"`
-	NoTimeout     bool     `json:"no_timeout,omitempty"`
-	Ack           bool     `json:"ack,omitempty"`
+	AfterID        uint64   `json:"after_id,omitempty"`
+	AckThrough     uint64   `json:"ack_through,omitempty"`
+	From           string   `json:"from,omitempty"`
+	WatchID        string   `json:"watch_session_id,omitempty"`
+	WatchIDs       []string `json:"watch_session_ids,omitempty"`
+	WatchChildren  bool     `json:"watch_children,omitempty"`
+	Limit          int      `json:"limit,omitempty"`
+	TimeoutSec     int      `json:"timeout_seconds,omitempty"`
+	NoTimeout      bool     `json:"no_timeout,omitempty"`
+	Ack            bool     `json:"ack,omitempty"`
+	IncludeHistory bool     `json:"include_history,omitempty"`
+	State          string   `json:"state,omitempty"`
+	IncludeSent    bool     `json:"include_sent,omitempty"`
+
+	// sidecar_subscribe options:
+	SidecarHome       string `json:"sidecar_home,omitempty"`
+	SidecarAppDataDir string `json:"sidecar_app_data_dir,omitempty"`
 
 	// send options:
 	To   string `json:"to,omitempty"`
@@ -173,6 +181,7 @@ type Response struct {
 	SessionID   string                   `json:"session_id,omitempty"`
 	Messages    []Message                `json:"messages,omitempty"`
 	NextAfterID uint64                   `json:"next_after_id,omitempty"`
+	HasMore     bool                     `json:"has_more,omitempty"`
 	Sent        *Message                 `json:"sent,omitempty"`
 	Agents      *ListAgentsResult        `json:"agents,omitempty"`
 	Profiles    *ListAgentProfilesResult `json:"profiles,omitempty"`
@@ -198,6 +207,7 @@ type Message struct {
 	Created time.Time `json:"created_at"`
 	Note    bool      `json:"note,omitempty"`
 	Event   bool      `json:"event,omitempty"`
+	State   string    `json:"state,omitempty"`
 }
 
 // AgentSummary summarizes a session in ListAgentsResult.
@@ -511,14 +521,16 @@ type SidecarPush struct {
 	Title          string `json:"title"`
 	Text           string `json:"text"`
 	Home           string `json:"home,omitempty"`
+	AppDataDir     string `json:"app_data_dir,omitempty"`
 }
 
 // SidecarAck acknowledges delivery of a SidecarPush from agy-sidecar to the daemon.
 type SidecarAck struct {
-	ID        uint64 `json:"id"`
-	OK        bool   `json:"ok"`
-	Uncertain bool   `json:"uncertain,omitempty"`
-	Error     string `json:"error,omitempty"`
+	ID          uint64 `json:"id"`
+	OK          bool   `json:"ok"`
+	Uncertain   bool   `json:"uncertain,omitempty"`
+	Unsupported bool   `json:"unsupported,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // SidecarFrame is a single newline-delimited JSON frame sent to agy-sidecar.

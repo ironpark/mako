@@ -442,3 +442,24 @@ func (v *Vault) ResolveKey(slot string) (key, source string, err error) {
 	}
 	return "", "", nil
 }
+
+// CachedValues returns a snapshot of secret values already unlocked and cached
+// in memory for this Vault without ever calling the underlying OS keychain or
+// touching index/storage files on disk.
+func (v *Vault) CachedValues() []string {
+	if v == nil {
+		return nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.values) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(v.values))
+	for _, val := range v.values {
+		if val != "" {
+			out = append(out, val)
+		}
+	}
+	return out
+}

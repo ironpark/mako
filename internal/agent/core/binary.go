@@ -51,6 +51,18 @@ func PrepareBinary(runDir string, search BinarySearch) (binPath, buildHash strin
 	if err != nil {
 		return "", "", err
 	}
+	return PrepareBinaryFrom(runDir, src)
+}
+
+// PrepareBinaryFrom stages the mako-core executable at src into
+// filepath.Join(runDir, "cores", "bin", "mako-core-"+buildHash+exe).
+func PrepareBinaryFrom(runDir, src string) (binPath, buildHash string, err error) {
+	if runDir == "" {
+		return "", "", errors.New("core: empty runDir")
+	}
+	if strings.TrimSpace(src) == "" {
+		return "", "", errors.New("core: empty source binary")
+	}
 	realSrc, err := filepath.EvalSymlinks(src)
 	if err != nil {
 		realSrc = src

@@ -499,6 +499,9 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	if err != nil {
 		return nil, fmt.Errorf("branch: %w", err)
 	}
+	if err := d.checkSessionLimit(""); err != nil {
+		return nil, err
+	}
 
 	var savedSegments []transcriptSegment
 	var savedSandbox string
@@ -1076,6 +1079,16 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 			HandoffToModel:   targetModel,
 		})
 	}
+
+	// Reserve or carry over a session slot before stopping any live session or
+	// mutating the session record: active sessions retain their existing slot
+	// across teardown, while inactive/exited sessions fail cleanly if MaxSessions
+	// is already full.
+	releaseSlot, err := d.reserveSessionSlot(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseSlot()
 
 	if hasLive {
 		endSwitchClose, err := d.stopLiveSessionForTransition(lease, live)

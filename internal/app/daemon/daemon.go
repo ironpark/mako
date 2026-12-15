@@ -118,12 +118,17 @@ type Daemon struct {
 
 	// ln is the socket front-ends reach the daemon on, at socket; only
 	// this user can.
-	ln         net.Listener
-	socket     string
-	dirLock    *DirLock           // exclusive MAKO_HOME lock, when acquired before Run
-	ready      chan struct{}      // closed once the listener is up; see Ready
-	cancel     context.CancelFunc // cancels Run after the shutdown reply is written
-	shutdownMu sync.Mutex         // serialize local shutdown requests
+	ln             net.Listener
+	socket         string
+	dirLock        *DirLock           // exclusive MAKO_HOME lock, when acquired before Run
+	ready          chan struct{}      // closed once the listener is up; see Ready
+	cancel         context.CancelFunc // cancels Run after the shutdown reply is written
+	shutdownMu     sync.Mutex         // serialize local shutdown requests
+	limitsMu       sync.Mutex
+	limitsOverride config.Limits
+	sessionSlotMu  sync.Mutex
+	startingSlots  map[string]int
+	ahpClients     atomic.Int32
 
 	mu         sync.Mutex
 	dynCapsMu  sync.Mutex       // serializes refreshSessionDynamicCaps transitions per daemon
@@ -665,9 +670,19 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 			if fromPeer || isExternalFrontEnd(ctx) {
 				return protocol.WriteError(stream, env.GetId(), errors.New("shutdown_daemon is only allowed on the local daemon socket"))
 			}
-			return d.shutdownDaemon(stream, env)
+			stopped, serr := d.shutdownDaemon(stream, env)
+			if serr != nil || stopped {
+				return serr
+			}
+			continue
 		}
-		if err := d.dispatch(ctx, stream, env, fromPeer); err != nil {
+		endDispatch, ok := d.requests.beginDispatch(stream, !isExternalFrontEnd(ctx))
+		if !ok {
+			return protocol.WriteError(stream, env.GetId(), sessionstore.ErrShuttingDown)
+		}
+		err = d.dispatch(ctx, stream, env, fromPeer)
+		endDispatch()
+		if err != nil {
 			if isClosed(err) {
 				return err
 			}
@@ -678,20 +693,31 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 	}
 }
 
-func (d *Daemon) shutdownDaemon(stream *transport.Stream, env *protocol.Envelope) error {
+func (d *Daemon) shutdownDaemon(stream *transport.Stream, env *protocol.Envelope) (bool, error) {
 	d.shutdownMu.Lock()
 	defer d.shutdownMu.Unlock()
 	if err := d.ctx.Err(); err != nil {
-		return err
+		return true, err
+	}
+	req := env.GetShutdownDaemon()
+	if req.GetIfIdle() {
+		busy, activeSessions, activeClients := d.tryBeginIdleShutdown(stream)
+		if busy {
+			return false, stream.Send(protocol.TypeShutdownDaemonResult, env.GetId(), &protocol.ShutdownDaemonResult{
+				Busy:           true,
+				ActiveSessions: int32(activeSessions),
+				ActiveClients:  int32(activeClients),
+			})
+		}
 	}
 	// Send writes the whole response frame synchronously. Cancel even if the
 	// requesting process disconnected while its sessions were closing.
 	defer d.cancel()
 	var closed uint32
-	if env.GetShutdownDaemon().GetKillSessions() {
+	if req.GetKillSessions() && !req.GetIfIdle() {
 		var err error
 		if closed, err = d.closeShutdownSessions(); err != nil {
-			return protocol.WriteError(stream, env.GetId(), err)
+			return true, protocol.WriteError(stream, env.GetId(), err)
 		}
 	} else {
 		// Capture running sessions' restore state BEFORE cancelling d.ctx so
@@ -699,7 +725,7 @@ func (d *Daemon) shutdownDaemon(stream *transport.Stream, env *protocol.Envelope
 		d.exitingForShutdown.Store(true)
 		d.captureSessionsForShutdown()
 	}
-	return stream.Send(protocol.TypeShutdownDaemonResult, env.GetId(), &protocol.ShutdownDaemonResult{ClosedSessions: closed})
+	return true, stream.Send(protocol.TypeShutdownDaemonResult, env.GetId(), &protocol.ShutdownDaemonResult{ClosedSessions: closed})
 }
 
 func (d *Daemon) storeSessions() *sessionstore.Store {
@@ -1090,6 +1116,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleTestSSHHost(ctx, stream, env, fromPeer)
 	case protocol.TypeInstallSSHHost:
 		return d.handleInstallSSHHost(ctx, stream, env, fromPeer)
+	case protocol.TypeRunDoctor:
+		return d.handleRunDoctor(ctx, stream, env, fromPeer)
+	case protocol.TypeExportDiagnosticBundle:
+		return d.handleExportDiagnosticBundle(ctx, stream, env, fromPeer)
 
 	case protocol.TypeSearch:
 		return d.handleSearch(ctx, stream, env)

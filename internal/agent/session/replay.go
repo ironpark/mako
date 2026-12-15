@@ -75,7 +75,7 @@ func AttachCoreWithSpec(
 		spec.CellHeight = hello.CellH
 	}
 
-	term, err := gostty.New(spec.Cols, spec.Rows)
+	term, err := newSessionTerminal(spec.Cols, spec.Rows, spec.MaxDetachedLogBytes)
 	if err != nil {
 		return nil, fmt.Errorf("session: terminal: %w", err)
 	}

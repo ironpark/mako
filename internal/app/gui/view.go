@@ -58,6 +58,7 @@ func window(m *model) ggui.Widget {
 		layoutBar(m),
 		pluginAskBar(m),
 		pluginAgentBar(m),
+		crashRecoveryBar(m),
 		// Under the dialogs settings open, a folder's picker say.
 		settingsDialog(m),
 		folderPickerDialog(m),

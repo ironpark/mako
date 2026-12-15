@@ -153,6 +153,23 @@ func (s *Store) HasLease(sessionID string) bool {
 	return s.leases[sessionID] != nil
 }
 
+// ActiveNonCloseLeaseIDs returns session IDs currently holding a non-close Lease.
+func (s *Store) ActiveNonCloseLeaseIDs() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.leases) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.leases))
+	for id, slot := range s.leases {
+		if slot != nil && !allowsDuringShutdown(slot.kind) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // BeginShutdown marks the store as shutting down (rejecting new non-close Leases)
 // and returns the completion channels of all currently active non-close Leases
 // so the caller can wait for in-flight starts/transitions to finish.

@@ -940,15 +940,24 @@ func isBidiOverride(r rune) bool {
 		r == 0x200E || r == 0x200F || r == 0x061C
 }
 
-// ClipUTF8 truncates s to at most maxBytes bytes without splitting a UTF-8 rune.
+// ClipUTF8 truncates s to at most maxBytes bytes without splitting a UTF-8 rune,
+// sanitizing any invalid UTF-8 sequences first.
 func ClipUTF8(s string, maxBytes int) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "")
+	}
 	s = strings.TrimSpace(s)
-	if maxBytes <= 0 || len(s) <= maxBytes {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
 		return s
 	}
 	cut := maxBytes
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return strings.TrimSpace(s[:cut])
+	return strings.TrimRightFunc(strings.TrimSpace(s[:cut]), func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\u200d'
+	})
 }

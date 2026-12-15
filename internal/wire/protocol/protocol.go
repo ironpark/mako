@@ -222,12 +222,23 @@ const (
 	TypeOpenTargetResult              Type = "open_target_result"
 	TypeWatchOpenTargets              Type = "watch_open_targets"
 	TypeOpenTargetEvent               Type = "open_target_event"
+	TypeRunDoctor                     Type = "run_doctor"
+	TypeDoctorReport                  Type = "doctor_report"
+	TypeExportDiagnosticBundle        Type = "export_diagnostic_bundle"
+	TypeDiagnosticBundleResult        Type = "diagnostic_bundle_result"
 )
 
 // OpenTarget kinds.
 const (
 	OpenKindURL  = "url"
 	OpenKindFile = "file"
+)
+
+// Doctor check and report status values.
+const (
+	DoctorStatusOK   = "OK"
+	DoctorStatusWarn = "WARN"
+	DoctorStatusFail = "FAIL"
 )
 
 // CaptureSession output formats.
