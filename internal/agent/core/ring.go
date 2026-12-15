@@ -107,7 +107,7 @@ func (r *Ring) writeBytes(p []byte) {
 	needed := int(r.headSeq) + n
 	if r.startSeq == 0 && len(r.buf) < r.maxCap {
 		if needed > len(r.buf) {
-			newCap := max(len(r.buf), initialRingAlloc)
+			newCap := min(max(len(r.buf), initialRingAlloc), r.maxCap)
 			for newCap < needed && newCap < r.maxCap {
 				newCap = min(newCap*2, r.maxCap)
 			}

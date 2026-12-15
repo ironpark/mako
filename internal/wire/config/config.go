@@ -112,8 +112,11 @@ type Config struct {
 type Limits struct {
 	// MaxSessions caps concurrent active local sessions (0 for unlimited).
 	MaxSessions int `json:"max_sessions,omitempty"`
-	// MaxDetachedLogBytes caps the detached session output ring buffer size in
-	// bytes per session core (0 uses DefaultRingSize).
+	// MaxDetachedLogBytes caps per-session detached output retention in bytes:
+	//   - PTY sessions: mako-core detached byte replay ring (0 uses 4 MiB
+	//     DefaultRingSize) and makod's in-memory VT scrollback buffer.
+	//   - Exec/stdio cores: mako-core stderr diagnostic ring (up to 64 KiB)
+	//     and stdio ACP detached RPC queue (0 uses 8 MiB default, min 64 KiB).
 	MaxDetachedLogBytes int64 `json:"max_detached_log_bytes,omitempty"`
 }
 

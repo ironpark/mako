@@ -392,7 +392,10 @@ func StopWithResult(ctx context.Context, opts StopOptions) (StopResult, error) {
 	var acknowledged bool
 	var rpcErr error
 	if dialErr == nil {
-		if c.Node().GetRevision() >= protocol.RevisionSessionCore {
+		rev := c.Node().GetRevision()
+		if opts.IfIdle && rev < protocol.RevisionIdleShutdown {
+			rpcErr = fmt.Errorf("running daemon (revision %d) is too old to support --if-idle (requires revision %d)", rev, protocol.RevisionIdleShutdown)
+		} else if rev >= protocol.RevisionSessionCore {
 			rpcCtx, cancel := context.WithTimeout(ctx, shutdownGrace)
 			reply, err := c.ShutdownDaemonWithOptions(rpcCtx, &protocol.ShutdownDaemon{
 				KillSessions: opts.KillSessions,
@@ -409,8 +412,6 @@ func StopWithResult(ctx context.Context, opts StopOptions) (StopResult, error) {
 				_ = c.Close()
 				return res, nil
 			}
-		} else if opts.IfIdle {
-			rpcErr = errors.New("running daemon is too old to support --if-idle")
 		}
 		_ = c.Close()
 	}

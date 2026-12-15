@@ -5,113 +5,140 @@ package main
 import (
 	"context"
 	"sync"
+	"time"
 
-	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
 )
 
-const errorServiceSpecificError = 1066
-
-var (
-	winSvcMu     sync.Mutex
-	winSvcName   string
-	winSvcRun    func(context.Context) error
-	winSvcErr    error
-	winSvcHandle windows.Handle
-	winSvcCancel context.CancelFunc
-)
-
-func winSvcReportStatus(state, controls, win32Code, specificCode, waitHint uint32) {
-	if winSvcHandle == 0 {
-		return
+func shouldRunAsWindowsService(explicit bool) (bool, error) {
+	if explicit {
+		return true, nil
 	}
-	st := windows.SERVICE_STATUS{
-		ServiceType:             windows.SERVICE_WIN32_OWN_PROCESS,
-		CurrentState:            state,
-		ControlsAccepted:        controls,
-		Win32ExitCode:           win32Code,
-		ServiceSpecificExitCode: specificCode,
-		WaitHint:                waitHint,
+	isSvc, err := svc.IsWindowsService()
+	if err != nil {
+		return false, nil
 	}
-	_ = windows.SetServiceStatus(winSvcHandle, &st)
+	return isSvc, nil
 }
 
-func winSvcCtrlHandler(control, _ uint32, _, _ uintptr) uintptr {
-	switch control {
-	case windows.SERVICE_CONTROL_INTERROGATE:
-		return uintptr(windows.NO_ERROR)
-	case windows.SERVICE_CONTROL_STOP, windows.SERVICE_CONTROL_SHUTDOWN:
-		winSvcReportStatus(windows.SERVICE_STOP_PENDING, 0, 0, 0, 10000)
-		winSvcMu.Lock()
-		cancel := winSvcCancel
-		winSvcMu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-		return uintptr(windows.NO_ERROR)
-	default:
-		return uintptr(windows.ERROR_CALL_NOT_IMPLEMENTED)
-	}
+type makodServiceHandler struct {
+	run    func(ctx context.Context, onReady func()) error
+	mu     sync.Mutex
+	runErr error
 }
 
-func winSvcMain(_ uint32, _ **uint16) uintptr {
-	namePtr, err := windows.UTF16PtrFromString(winSvcName)
-	if err != nil {
-		winSvcErr = err
-		return 0
-	}
-	h, err := windows.RegisterServiceCtrlHandlerEx(namePtr, windows.NewCallback(winSvcCtrlHandler), 0)
-	if err != nil {
-		winSvcErr = err
-		return 0
-	}
-	winSvcHandle = h
-	winSvcReportStatus(windows.SERVICE_START_PENDING, 0, 0, 0, 5000)
+func (h *makodServiceHandler) setErr(err error) {
+	h.mu.Lock()
+	h.runErr = err
+	h.mu.Unlock()
+}
+
+func (h *makodServiceHandler) err() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.runErr
+}
+
+func (h *makodServiceHandler) Execute(_ []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
+	const cmdsAccepted = svc.AcceptStop | svc.AcceptShutdown
+	var checkPoint uint32 = 1
+	changes <- svc.Status{State: svc.StartPending, CheckPoint: checkPoint, WaitHint: 15000}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	winSvcMu.Lock()
-	winSvcCancel = cancel
-	run := winSvcRun
-	winSvcMu.Unlock()
 	defer cancel()
 
-	winSvcReportStatus(
-		windows.SERVICE_RUNNING,
-		windows.SERVICE_ACCEPT_STOP|windows.SERVICE_ACCEPT_SHUTDOWN,
-		0, 0, 0,
-	)
-	if run != nil {
-		winSvcErr = run(ctx)
+	readyCh := make(chan struct{})
+	var readyOnce sync.Once
+	onReady := func() {
+		readyOnce.Do(func() { close(readyCh) })
 	}
-	if winSvcErr != nil && ctx.Err() == nil {
-		winSvcReportStatus(windows.SERVICE_STOPPED, 0, errorServiceSpecificError, 1, 0)
-	} else {
-		winSvcReportStatus(windows.SERVICE_STOPPED, 0, 0, 0, 0)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- h.run(ctx, onReady)
+	}()
+
+	startTick := time.NewTicker(2 * time.Second)
+	started := false
+	for !started {
+		select {
+		case <-readyCh:
+			started = true
+		case err := <-errCh:
+			startTick.Stop()
+			h.setErr(err)
+			if err != nil && ctx.Err() == nil {
+				return true, 1
+			}
+			return false, 0
+		case <-startTick.C:
+			checkPoint++
+			changes <- svc.Status{State: svc.StartPending, CheckPoint: checkPoint, WaitHint: 15000}
+		case req := <-r:
+			switch req.Cmd {
+			case svc.Interrogate:
+				changes <- req.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				startTick.Stop()
+				return h.drainStop(cancel, errCh, r, changes)
+			}
+		}
 	}
-	return 0
+	startTick.Stop()
+
+	changes <- svc.Status{State: svc.Running, Accepts: cmdsAccepted}
+
+	for {
+		select {
+		case err := <-errCh:
+			h.setErr(err)
+			if err != nil && ctx.Err() == nil {
+				return true, 1
+			}
+			return false, 0
+		case req := <-r:
+			switch req.Cmd {
+			case svc.Interrogate:
+				changes <- req.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				return h.drainStop(cancel, errCh, r, changes)
+			}
+		}
+	}
 }
 
-func runWindowsService(serviceName string, run func(ctx context.Context) error) error {
-	winSvcMu.Lock()
-	winSvcName = serviceName
-	winSvcRun = run
-	winSvcErr = nil
-	winSvcHandle = 0
-	winSvcCancel = nil
-	winSvcMu.Unlock()
+func (h *makodServiceHandler) drainStop(
+	cancel context.CancelFunc,
+	errCh <-chan error,
+	r <-chan svc.ChangeRequest,
+	changes chan<- svc.Status,
+) (bool, uint32) {
+	var stopCP uint32 = 1
+	changes <- svc.Status{State: svc.StopPending, CheckPoint: stopCP, WaitHint: 10000}
+	cancel()
 
-	namePtr, err := windows.UTF16PtrFromString(serviceName)
-	if err != nil {
+	stopTick := time.NewTicker(2 * time.Second)
+	defer stopTick.Stop()
+	for {
+		select {
+		case err := <-errCh:
+			h.setErr(err)
+			return false, 0
+		case <-stopTick.C:
+			stopCP++
+			changes <- svc.Status{State: svc.StopPending, CheckPoint: stopCP, WaitHint: 10000}
+		case req := <-r:
+			if req.Cmd == svc.Interrogate {
+				changes <- req.CurrentStatus
+			}
+		}
+	}
+}
+
+func runWindowsService(serviceName string, run func(ctx context.Context, onReady func()) error) error {
+	handler := &makodServiceHandler{run: run}
+	if err := svc.Run(serviceName, handler); err != nil {
 		return err
 	}
-	table := [2]windows.SERVICE_TABLE_ENTRY{
-		{
-			ServiceName: namePtr,
-			ServiceProc: windows.NewCallback(winSvcMain),
-		},
-		{},
-	}
-	if err := windows.StartServiceCtrlDispatcher(&table[0]); err != nil {
-		return err
-	}
-	return winSvcErr
+	return handler.err()
 }

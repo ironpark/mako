@@ -33,7 +33,13 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionProcesses
+const Revision = RevisionIdleShutdown
+
+// RevisionIdleShutdown adds ShutdownDaemon.if_idle (field 10) and
+// ShutdownDaemonResult.busy / active_sessions / active_clients (fields 10-12)
+// so `mako daemon stop --if-idle` refuses shutdown when sessions or client
+// streams are active.
+const RevisionIdleShutdown = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one

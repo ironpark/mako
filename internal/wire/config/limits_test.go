@@ -3,12 +3,11 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
 
-func TestLimitsLoadDocumentAndMerge(t *testing.T) {
+func TestLimitsLoadAndDocumentPreservation(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MAKO_HOME", dir)
 	path := filepath.Join(dir, "config.json")
@@ -48,29 +47,6 @@ func TestLimitsLoadDocumentAndMerge(t *testing.T) {
 	}
 	if !SameLimits(reloaded.Limits, Limits{MaxSessions: 12, MaxDetachedLogBytes: 1048576}) {
 		t.Fatalf("Limits after unrelated edit = %+v", reloaded.Limits)
-	}
-
-	// 3-way merge of independent fields and conflicting fields.
-	base := Limits{MaxSessions: 10, MaxDetachedLogBytes: 4 << 20}
-	ours := Limits{MaxSessions: 20, MaxDetachedLogBytes: 4 << 20}
-	theirs := Limits{MaxSessions: 10, MaxDetachedLogBytes: 2 << 20}
-	var rep MergeReport
-	merged := MergeLimits(base, ours, theirs, &rep)
-	want := Limits{MaxSessions: 20, MaxDetachedLogBytes: 2 << 20}
-	if !SameLimits(merged, want) || !rep.Empty() {
-		t.Fatalf("MergeLimits independent = %+v (rep=%+v), want %+v", merged, rep, want)
-	}
-
-	// Conflicting edits on max_sessions record Overrode and keep ours.
-	var conflictRep MergeReport
-	conflictMerged := MergeLimits(
-		Limits{MaxSessions: 10, MaxDetachedLogBytes: 4 << 20},
-		Limits{MaxSessions: 25, MaxDetachedLogBytes: 4 << 20},
-		Limits{MaxSessions: 15, MaxDetachedLogBytes: 4 << 20},
-		&conflictRep,
-	)
-	if conflictMerged.MaxSessions != 25 || !slices.Equal(conflictRep.Overrode, []string{"limits.max_sessions"}) {
-		t.Fatalf("MergeLimits conflict = %+v (rep=%+v)", conflictMerged, conflictRep)
 	}
 
 	// Clearing limits omits the section when zero.

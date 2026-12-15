@@ -268,8 +268,8 @@ func daemonInstallCmd(args []string, daemonAddr string, stdout, stderr io.Writer
 	sshTarget := fs.String("ssh", "", "install on a configured SSH host ID/name or [user@]host")
 	binary := fs.String("binary", "", "path to makod executable")
 	maxSessions := fs.Int("max-sessions", 0, "maximum concurrent active sessions (0 omits flag)")
-	maxDetachedLogBytes := fs.Int64("max-detached-log-bytes", 0, "maximum detached session output ring bytes (0 omits flag)")
-	windowsMode := fs.String("windows-mode", "", "Windows startup mechanism: auto, service, or task")
+	maxDetachedLogBytes := fs.Int64("max-detached-log-bytes", 0, "maximum detached session output buffer bytes (0 omits flag)")
+	windowsMode := fs.String("windows-mode", "", "Windows startup mechanism: auto (default per-user task), service, or task")
 	dryRun := fs.Bool("dry-run", false, "render service definition and commands without applying")
 	jsonOut := fs.Bool("json", false, "print JSON output")
 	if err := fs.Parse(args); err != nil {
@@ -400,6 +400,9 @@ func writeServicePlanOutput(stdout io.Writer, plan daemonctl.ServicePlan, jsonOu
 		fmt.Fprintf(stdout, "daemon service %s (%s: %s, %s)\n", verb, plan.Manager, plan.UnitPath, where)
 	} else {
 		fmt.Fprintf(stdout, "daemon service %s (%s: %s, %s)\n", verb, plan.Manager, plan.ServiceName, where)
+	}
+	for _, warn := range plan.Warnings {
+		fmt.Fprintf(stdout, "warning: %s\n", warn)
 	}
 	return nil
 }

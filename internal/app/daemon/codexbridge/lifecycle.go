@@ -240,6 +240,10 @@ func (m *Manager) startAppServerProcess(ctx context.Context, cfg ServerLaunchCon
 			if buildHash == "" {
 				buildHash = core.StagedBuildHash(cfg.CoreBinary)
 			}
+			maxLogBytes := cfg.MaxDetachedLogBytes
+			if maxLogBytes <= 0 {
+				maxLogBytes = m.runtime().MaxDetachedLogBytes
+			}
 			bootCfg := corewire.BootConfig{
 				SessionID:           cfg.SessionID,
 				RunID:               runID,
@@ -252,7 +256,7 @@ func (m *Manager) startAppServerProcess(ctx context.Context, cfg ServerLaunchCon
 				Scope:               scope,
 				CleanupPaths:        tr.coreCleanupPaths(),
 				Codex:               tr.initialCodexMeta(),
-				MaxDetachedLogBytes: cfg.MaxDetachedLogBytes,
+				MaxDetachedLogBytes: maxLogBytes,
 			}
 			var spawnErr error
 			coreClient, _, spawnErr = core.Spawn(ctx, cfg.CoreBinary, cfg.RunDir, bootCfg)
@@ -1085,6 +1089,9 @@ func (m *Manager) Reattach(
 		cfgCopy := *cfg
 		if cfgCopy.CodexRunID == "" {
 			cfgCopy.CodexRunID = meta.RunID
+		}
+		if cfgCopy.MaxDetachedLogBytes <= 0 {
+			cfgCopy.MaxDetachedLogBytes = m.runtime().MaxDetachedLogBytes
 		}
 		bridge.launchCfg = &cfgCopy
 		bridge.sandboxed = cfgCopy.Sandboxed || cfgCopy.Sandbox != nil

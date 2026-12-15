@@ -298,8 +298,8 @@ var cliCommandCatalog = []cliCommandSpec{
 						DoubleDash: true,
 						Value: valueSpec{
 							Choices: []completionItem{
-								{Value: "auto", Description: "Use Windows Service when elevated, else user logon task"},
-								{Value: "service", Description: "Windows Service via sc.exe"},
+								{Value: "auto", Description: "Per-user logon Scheduled Task (default)"},
+								{Value: "service", Description: "Windows Service via sc.exe (LocalService, protected binary path)"},
 								{Value: "task", Description: "User logon Scheduled Task via schtasks.exe"},
 							},
 						},

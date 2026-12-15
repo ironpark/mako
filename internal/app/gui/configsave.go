@@ -555,8 +555,14 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 	if ok("ssh_hosts") {
 		dst.SSHHosts = cp.SSHHosts
 	}
+	if ok("restore") {
+		dst.Restore = cp.Restore
+	}
 	if ok("pprof_addr") {
 		dst.PprofAddr = cp.PprofAddr
+	}
+	if ok("limits") {
+		dst.Limits = cp.Limits
 	}
 }
 

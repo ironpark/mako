@@ -659,10 +659,11 @@ func (h *stdioHost) handle(c *stdioController, f corewire.Frame) error {
 			return err
 		}
 		if c.attached && p.Seq <= c.cursor {
+			thresh := h.coalesceThreshold()
 			if h.checkpoint == nil {
-				h.recv.ack(p.Seq)
+				h.recv.ack(p.Seq, thresh)
 			} else if prune := min(p.Seq, h.checkpointSeq); prune > 0 {
-				h.recv.ack(prune)
+				h.recv.ack(prune, thresh)
 			}
 			h.cond.Broadcast()
 		}
@@ -674,7 +675,7 @@ func (h *stdioHost) handle(c *stdioController, f corewire.Frame) error {
 		if c.attached && p.Seq >= h.checkpointSeq && p.Seq <= c.cursor {
 			h.checkpointSeq = p.Seq
 			h.checkpoint = f.Payload
-			h.recv.ack(h.checkpointSeq)
+			h.recv.ack(h.checkpointSeq, h.coalesceThreshold())
 			h.cond.Broadcast()
 		}
 	}
@@ -689,7 +690,7 @@ func (h *stdioHost) attach(c *stdioController, p corewire.AttachPayload) {
 		c.checkpoint = h.checkpoint
 		c.cursor = max(c.cursor, h.checkpointSeq)
 	}
-	h.recv.ack(c.cursor)
+	h.recv.ack(c.cursor, h.coalesceThreshold())
 	h.retries = nil
 	for key, r := range h.agentReq {
 		if r.deliveredGen != 0 && r.deliveredGen != c.gen && r.method != "session/request_permission" && r.method != "fs/read_text_file" {
@@ -734,9 +735,10 @@ func (h *stdioHost) attach(c *stdioController, p corewire.AttachPayload) {
 }
 
 func (h *stdioHost) fillRetries() {
+	limit := h.queueLimit()
 	for len(h.retries) > 0 {
 		r := h.retries[0]
-		if h.used()+8+len(r.line) > acpQueueLimit {
+		if h.used()+8+len(r.line) > limit {
 			return
 		}
 		h.retries[0] = nil

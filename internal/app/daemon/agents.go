@@ -229,6 +229,17 @@ func (d *Daemon) FollowAgents(path string) {
 			var file config.Config
 			if json.Unmarshal(body, &file) == nil {
 				file.TakeShell()
+				if lerr := file.Limits.Validate(); lerr != nil {
+					prev := f.limits
+					if !f.read {
+						prev = d.config().Limits
+					}
+					if prev.Validate() != nil {
+						prev = config.Limits{}
+					}
+					d.log.Warn("invalid limits in config; retaining previous limits", "path", path, "err", lerr)
+					file.Limits = prev
+				}
 				f.setFromConfigLocked(&file)
 				f.sum, f.hasSum, f.hasBadSum = sha256.Sum256(body), true, false
 				f.statMod, f.statSize, f.hasStat = fi.ModTime(), fi.Size(), true
@@ -422,6 +433,10 @@ func (d *Daemon) followed() followedConfig {
 							}
 						} else {
 							file.TakeShell()
+							if lerr := file.Limits.Validate(); lerr != nil {
+								d.log.Warn("invalid limits in config; retaining previous limits", "path", f.path, "err", lerr)
+								file.Limits = f.limits
+							}
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)

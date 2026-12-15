@@ -479,6 +479,9 @@ func sandboxFloorOf(ctx context.Context) string {
 }
 
 func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*session.Session, error) {
+	if d.storeSessions().IsShuttingDown() {
+		return nil, sessionstore.ErrShuttingDown
+	}
 	parent, name, rawPrompt := req.GetParentSessionId(), req.GetName(), req.GetPrompt()
 	prompt := rawPrompt
 	req = proto.CloneOf(req)

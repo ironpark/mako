@@ -268,13 +268,11 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 		return live, nil
 	}
 
-	if !isSwitching(ctx) && lease.Kind() != sessionstore.LeaseSwitch && lease.Kind() != sessionstore.LeasePromote && lease.Kind() != sessionstore.LeaseRewind {
-		releaseSlot, lerr := d.reserveSessionSlot(id)
-		if lerr != nil {
-			return nil, lerr
-		}
-		defer releaseSlot()
+	releaseSlot, lerr := d.reserveSessionSlot(id)
+	if lerr != nil {
+		return nil, lerr
 	}
+	defer releaseSlot()
 
 	reqEnv := maps.Clone(attempt.req.GetEnv())
 	if len(reqEnv) == 0 {

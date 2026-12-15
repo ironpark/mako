@@ -35,7 +35,7 @@ func main() {
 		name                = flag.String("name", "", "node name (default from config)")
 		makoHome            = flag.String("mako-home", "", "configuration directory (overrides MAKO_HOME)")
 		maxSessions         = flag.Int("max-sessions", 0, "maximum concurrent active local sessions (0 uses config default)")
-		maxDetachedLogBytes = flag.Int64("max-detached-log-bytes", 0, "maximum detached session output ring bytes (0 uses config default)")
+		maxDetachedLogBytes = flag.Int64("max-detached-log-bytes", 0, "maximum detached session output buffer bytes (0 uses config default)")
 		windowsSvc          = flag.Bool("windows-service", false, "run under the Windows Service Control Manager (Windows only)")
 		verbose             = flag.Bool("v", false, "verbose logging")
 		version             = flag.Bool("version", false, "print version and exit")
@@ -81,12 +81,18 @@ func main() {
 		return
 	}
 
+	inWinSvc, svcCheckErr := shouldRunAsWindowsService(*windowsSvc)
+	if svcCheckErr != nil {
+		fmt.Fprintf(os.Stderr, "makod: %v\n", svcCheckErr)
+		os.Exit(1)
+	}
+
 	level := slog.LevelInfo
 	if *verbose {
 		level = slog.LevelDebug
 	}
 	logOut := os.Stderr
-	if *windowsSvc {
+	if inWinSvc {
 		if dir, derr := makoenv.Dir(); derr == nil {
 			_ = os.MkdirAll(dir, 0o700)
 			if lf, lerr := os.OpenFile(filepath.Join(dir, "makod.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); lerr == nil {
@@ -97,85 +103,96 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: level}))
 
-	// Acquire the per-MAKO_HOME lock before running shellenv.Load() so duplicate
-	// invocations exit immediately rather than stalling in an interactive shell.
-	dirLock, err := daemon.LockDir("")
-	if err != nil {
-		log.Error("daemon stopped", "err", err)
-		os.Exit(1)
-	}
-	defer dirLock.Release()
+	bootAndRun := func(baseCtx context.Context, onReady func()) error {
+		// Acquire the per-MAKO_HOME lock before running shellenv.Load() so duplicate
+		// invocations exit immediately rather than stalling in an interactive shell.
+		dirLock, err := daemon.LockDir("")
+		if err != nil {
+			log.Error("daemon stopped", "err", err)
+			return err
+		}
+		defer dirLock.Release()
 
-	// Started by launchd or systemd rather than a terminal, it takes the
-	// login shell's PATH, to find the agents it runs.
-	shellenv.Load()
-	// Strip session-scoped variables inherited from a parent agent terminal so
-	// they cannot leak into unrelated sessions launched by this daemon.
-	agent.SanitizeProcessEnv()
+		// Started by launchd or systemd rather than a terminal, it takes the
+		// login shell's PATH, to find the agents it runs.
+		shellenv.Load()
+		// Strip session-scoped variables inherited from a parent agent terminal so
+		// they cannot leak into unrelated sessions launched by this daemon.
+		agent.SanitizeProcessEnv()
 
-	cfg, err := config.Load()
-	if err != nil {
-		log.Error("load config", "err", err)
-		os.Exit(1)
-	}
-	if *listen != "" {
-		cfg.P2P.Listen = *listen
-	}
-	if *name != "" {
-		cfg.Name = *name
-	}
-	var limitsOverride config.Limits
-	if *maxSessions > 0 {
-		cfg.Limits.MaxSessions = *maxSessions
-		limitsOverride.MaxSessions = *maxSessions
-	}
-	if *maxDetachedLogBytes > 0 {
-		cfg.Limits.MaxDetachedLogBytes = *maxDetachedLogBytes
-		limitsOverride.MaxDetachedLogBytes = *maxDetachedLogBytes
-	}
+		cfg, err := config.Load()
+		if err != nil {
+			log.Error("load config", "err", err)
+			return err
+		}
+		if *listen != "" {
+			cfg.P2P.Listen = *listen
+		}
+		if *name != "" {
+			cfg.Name = *name
+		}
+		var limitsOverride config.Limits
+		if *maxSessions > 0 {
+			cfg.Limits.MaxSessions = *maxSessions
+			limitsOverride.MaxSessions = *maxSessions
+		}
+		if *maxDetachedLogBytes > 0 {
+			cfg.Limits.MaxDetachedLogBytes = *maxDetachedLogBytes
+			limitsOverride.MaxDetachedLogBytes = *maxDetachedLogBytes
+		}
 
-	d := daemon.New(cfg, log)
-	if limitsOverride.MaxSessions > 0 || limitsOverride.MaxDetachedLogBytes > 0 {
-		d.SetLimitsOverride(limitsOverride)
-	}
-	if *pprofAddr != "" {
-		d.SetPprofOverride(*pprofAddr)
-	}
-	d.HoldLock(dirLock)
-	// makod is installed with its mako-core, beside it or apart on PATH.
-	d.SetCoreSearch(core.SearchInstalled)
-	d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
-		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
-			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen, OnClientDelta: c.OnClientDelta,
+		d := daemon.New(cfg, log)
+		if limitsOverride.MaxSessions > 0 || limitsOverride.MaxDetachedLogBytes > 0 {
+			d.SetLimitsOverride(limitsOverride)
+		}
+		if *pprofAddr != "" {
+			d.SetPprofOverride(*pprofAddr)
+		}
+		d.HoldLock(dirLock)
+		// makod is installed with its mako-core, beside it or apart on PATH.
+		d.SetCoreSearch(core.SearchInstalled)
+		d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
+			ahp.ServeDaemon(ctx, ahp.DaemonOptions{
+				Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen, OnClientDelta: c.OnClientDelta,
+			})
 		})
-	})
-	if path, err := config.Path(); err == nil {
-		d.FollowAgents(path)
-	}
+		if path, err := config.Path(); err == nil {
+			d.FollowAgents(path)
+		}
 
-	runDaemon := func(baseCtx context.Context) error {
 		ctx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if onReady != nil {
+			go func() {
+				select {
+				case <-d.Ready():
+					onReady()
+				case <-ctx.Done():
+				}
+			}()
+		}
 		// The collector lets the heap grow to twice what is live between
 		// collections, and the overlay's routers keep a live heap of 150 MB
 		// and more: a soft limit fitted to it collects sooner, and the runtime
 		// gives back what the heap freed as the limit nears.
 		go memlimit.Fit(ctx, memoryLimit)
 		if err := d.Run(ctx); err != nil && ctx.Err() == nil {
+			log.Error("daemon stopped", "err", err)
 			return err
 		}
 		return nil
 	}
 
-	if *windowsSvc {
-		if err := runWindowsService("makod", runDaemon); err != nil {
+	// Enter the Windows Service Control Manager dispatcher immediately before
+	// LockDir, shellenv.Load, or config.Load so SCM never times out with Error 1053.
+	if inWinSvc {
+		if err := runWindowsService("makod", bootAndRun); err != nil {
 			log.Error("daemon service stopped", "err", err)
 			os.Exit(1)
 		}
 		return
 	}
-	if err := runDaemon(context.Background()); err != nil {
-		log.Error("daemon stopped", "err", err)
+	if err := bootAndRun(context.Background(), nil); err != nil {
 		os.Exit(1)
 	}
 }

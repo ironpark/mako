@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -271,6 +272,69 @@ func TestStopShutdownPaths(t *testing.T) {
 				t.Fatalf("shutdown request = %q, %v, want %t", request, err, tc.kill)
 			}
 		})
+	}
+}
+
+func TestStopIfIdleRefusesPreRevision85DaemonWithoutSendingShutdown(t *testing.T) {
+	dir := t.TempDir()
+	addr, err := config.SocketPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := transport.Listen(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var shutdownReceived atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			s := transport.NewStream(conn)
+			if _, rerr := s.Recv(); rerr != nil {
+				_ = s.Close()
+				continue
+			}
+			// Simulate a pre-PR (rev 84) daemon that predates RevisionIdleShutdown (85).
+			_ = s.Send(protocol.TypeWelcome, "", &protocol.Welcome{
+				Node: &protocol.Node{
+					Id:       "rev84-node",
+					Name:     "rev84",
+					Revision: protocol.RevisionSessionProcesses,
+				},
+			})
+			if req, rerr := s.Recv(); rerr == nil && req.Type() == protocol.TypeShutdownDaemon {
+				shutdownReceived.Store(true)
+			}
+			_ = s.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	res, err := StopWithResult(ctx, StopOptions{
+		Dir:    dir,
+		Addr:   addr,
+		IfIdle: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "too old to support --if-idle") {
+		t.Fatalf("StopWithResult(IfIdle) against rev 84 = (%+v, %v), want revision refusal error", res, err)
+	}
+	if res.Stopped || res.Busy {
+		t.Fatalf("unexpected StopResult against rev 84: %+v", res)
+	}
+	if shutdownReceived.Load() {
+		t.Fatal("StopWithResult(IfIdle) sent ShutdownDaemon to a rev-84 daemon")
 	}
 }
 

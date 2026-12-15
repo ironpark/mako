@@ -72,23 +72,27 @@ mako daemon uninstall [--ssh <host>]                  # disable and remove the s
 
 - **Linux (`systemd` user unit)**: writes
   `~/.config/systemd/user/makod.service` with `Restart=on-failure` and
-  `KillMode=process`, then runs `systemctl --user daemon-reload` and
-  `systemctl --user enable --now makod.service`. Setting
-  `KillMode=process` preserves `mako-core` session cores across daemon
-  restarts instead of terminating the entire cgroup (if you author a
-  custom system or user unit manually, include `KillMode=process` under
-  `[Service]`).
+  `KillMode=process`, then runs `systemctl --user daemon-reload`,
+  `systemctl --user enable makod.service`, and
+  `systemctl --user restart makod.service`. Setting `KillMode=process`
+  preserves `mako-core` session cores across daemon restarts instead of
+  terminating the entire cgroup (if you author a custom system or user
+  unit manually, include `KillMode=process` under `[Service]`). On
+  headless SSH servers, `mako daemon install` also checks `loginctl` user
+  lingering and warns if `sudo loginctl enable-linger $USER` is needed for
+  boot/logged-out persistence.
 - **macOS (`launchd` LaunchAgent)**: writes
   `~/Library/LaunchAgents/org.gosuda.makod.plist` with `RunAtLoad`,
   `KeepAlive` (`SuccessfulExit = false`), `AbandonProcessGroup`, and
   `StandardOutPath` / `StandardErrorPath` pointing at `makod.log`, then
   bootstraps `gui/<uid>`.
-- **Windows (Windows Service or Scheduled Task)**: with `--windows-mode
-  auto` (the default), installs a native Windows Service via `sc.exe`
-  (`makod -windows-service`) when elevated, or falls back to a per-user
-  `ONLOGON` Scheduled Task via `schtasks.exe` when running without
-  administrator privileges. Pass `--windows-mode service` or
-  `--windows-mode task` to select explicitly.
+- **Windows (Scheduled Task or Windows Service)**: with `--windows-mode
+  auto` (the default) or `--windows-mode task`, installs a per-user
+  `ONLOGON` Scheduled Task (`MakoDaemon`) so `makod` runs under your user
+  account with `%APPDATA%\mako`, your SSH keys, and your agent credentials.
+  Pass `--windows-mode service` only when running an administrator-installed
+  binary from a protected system path (such as `C:\Program Files\Mako\makod.exe`)
+  as a `NT AUTHORITY\LocalService` Windows Service (`makod -windows-service`).
 
 #### Resource limits
 
@@ -109,8 +113,12 @@ values `> 0` override `config.json`):
   sessions on the daemon (`0` = unlimited). New launches over the limit
   are refused until an active session exits.
 - `-max-detached-log-bytes <bytes>` / `limits.max_detached_log_bytes`:
-  caps per-session detached output retention across the `mako-core` replay
-  ring buffer and terminal scrollback (`0` = default 2 MiB ring).
+  caps per-session detached output retention:
+  - PTY sessions: caps the `mako-core` detached replay ring buffer (`0` =
+    default `4 MiB` ring) and the daemon's in-memory terminal scrollback.
+  - Exec and stdio ACP cores: caps the `mako-core` stderr diagnostic ring
+    (up to its `64 KiB` default) and the detached stdio ACP RPC queue
+    (`0` = default `8 MiB`, minimum `64 KiB`).
 
 ## The desktop app
 

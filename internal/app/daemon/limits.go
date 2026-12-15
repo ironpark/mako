@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -54,6 +55,9 @@ func sessionLimitError(maxSessions int) error {
 // checkSessionLimit performs a fast non-reserving check before expensive
 // pre-launch work (such as branch slug generation).
 func (d *Daemon) checkSessionLimit(sessionID string) error {
+	if d.storeSessions().IsShuttingDown() {
+		return sessionstore.ErrShuttingDown
+	}
 	limit := d.maxSessions()
 	if limit <= 0 {
 		return nil
@@ -70,11 +74,15 @@ func (d *Daemon) checkSessionLimit(sessionID string) error {
 	return nil
 }
 
-// reserveSessionSlot atomically checks MaxSessions and reserves a starting slot
-// for sessionID until the returned release function runs.
+// reserveSessionSlot atomically checks shutdown state and MaxSessions and
+// reserves a starting slot for sessionID until the returned release function runs.
 func (d *Daemon) reserveSessionSlot(sessionID string) (func(), error) {
-	d.sessionSlotMu.Lock()
 	limit := d.maxSessions()
+	d.sessionSlotMu.Lock()
+	if d.storeSessions().IsShuttingDown() {
+		d.sessionSlotMu.Unlock()
+		return nil, sessionstore.ErrShuttingDown
+	}
 	if limit > 0 {
 		active := d.activeLocalSessionIDsLocked(false)
 		if !active[sessionID] && len(active) >= limit {
@@ -181,11 +189,12 @@ func (d *Daemon) tryBeginIdleShutdown(exclude *transport.Stream) (busy bool, act
 	defer d.requests.mu.Unlock()
 
 	d.sessionSlotMu.Lock()
+	defer d.sessionSlotMu.Unlock()
+
 	activeSessions = len(d.activeLocalSessionIDsLocked(true))
-	d.sessionSlotMu.Unlock()
 
 	dispatched := d.requests.dispatchedClientsLocked(exclude)
-	direct := d.changes.watcherCount() + d.hosts.activeSubscriberStreams() + d.terminalSubscriberCount()
+	direct := d.changes.clientWatcherCount() + d.hosts.activeSubscriberStreams() + d.terminalSubscriberCount()
 	ahp := max(int(d.ahpClients.Load()), 0)
 	activeClients = max(dispatched, direct) + ahp
 

@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,9 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -124,7 +130,7 @@ func TestShutdownDaemonIfIdleRefusesWhenBusyAndStopsWhenIdle(t *testing.T) {
 	// even though exited-1 remains in history.
 	_ = watchStream.Close()
 	deadline := time.Now().Add(3 * time.Second)
-	for d.changes.watcherCount() > 0 && time.Now().Before(deadline) {
+	for d.changes.clientWatcherCount() > 0 && time.Now().Before(deadline) {
 		time.Sleep(15 * time.Millisecond)
 	}
 
@@ -289,5 +295,280 @@ func TestMaxDetachedLogBytesCapsCoreRingBuffer(t *testing.T) {
 			time.Sleep(30 * time.Millisecond)
 		}
 		t.Fatal("timed out waiting for detached child output to exceed 16384 bytes")
+	}
+}
+
+func TestLimitsHotReloadValidatesAndRetainsPreviousValidCap(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	initial := `{
+  "node_id": "reload-limits-node",
+  "name": "reload-box",
+  "p2p": {"disabled": true},
+  "limits": {"max_sessions": 3, "max_detached_log_bytes": 131072}
+}
+`
+	if err := os.WriteFile(cfgPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.P2P.Disabled = true
+	cfg.Limits = config.Limits{MaxSessions: 3, MaxDetachedLogBytes: 131072}
+	d := New(cfg, nil)
+	d.dir = dir
+	d.FollowAgents(cfgPath)
+
+	if d.maxSessions() != 3 || d.maxDetachedLogBytes() != 131072 {
+		t.Fatalf("initial limits = (%d, %d), want (3, 131072)", d.maxSessions(), d.maxDetachedLogBytes())
+	}
+
+	// Hot-reloading a negative limit logs a warning and retains the previous valid Limits!
+	time.Sleep(15 * time.Millisecond)
+	invalid := `{
+  "node_id": "reload-limits-node",
+  "name": "reload-box-edited",
+  "p2p": {"disabled": true},
+  "limits": {"max_sessions": -1, "max_detached_log_bytes": -500}
+}
+`
+	if err := os.WriteFile(cfgPath, []byte(invalid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(cfgPath, now, now)
+
+	if got := d.maxSessions(); got != 3 {
+		t.Fatalf("maxSessions after negative hot-reload = %d, want retained 3", got)
+	}
+	if got := d.maxDetachedLogBytes(); got != 131072 {
+		t.Fatalf("maxDetachedLogBytes after negative hot-reload = %d, want retained 131072", got)
+	}
+
+	// Subsequent valid hot-reload updates Limits cleanly.
+	validNext := `{
+  "node_id": "reload-limits-node",
+  "name": "reload-box-edited",
+  "p2p": {"disabled": true},
+  "limits": {"max_sessions": 7, "max_detached_log_bytes": 262144}
+}
+`
+	if err := os.WriteFile(cfgPath, []byte(validNext), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now2 := now.Add(2 * time.Second)
+	_ = os.Chtimes(cfgPath, now2, now2)
+
+	if d.maxSessions() != 7 || d.maxDetachedLogBytes() != 262144 {
+		t.Fatalf("updated limits = (%d, %d), want (7, 262144)", d.maxSessions(), d.maxDetachedLogBytes())
+	}
+}
+
+func TestMaxSessionsEnforcedOnBranchAndInactiveSwitchWhileAllowingActiveSwitch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell test")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	proj := t.TempDir()
+
+	claudeCmd, claudeRoot := fakeAgent(t, "claude")
+	codexCmd, codexRoot := fakeAgent(t, "codex")
+
+	cfg := config.Default()
+	cfg.Limits.MaxSessions = 1
+	cfg.Agents = map[string]agentspec.Agent{
+		"claude": {
+			Command: []string{claudeCmd},
+			Env: map[string]string{
+				"MAKO_FAKE_AGENT":   "claude",
+				"MAKO_FAKE_ROOT":    claudeRoot,
+				"CLAUDE_CONFIG_DIR": claudeRoot,
+			},
+		},
+		"codex": {
+			Command: []string{codexCmd},
+			Env: map[string]string{
+				"MAKO_FAKE_AGENT": "codex",
+				"MAKO_FAKE_ROOT":  codexRoot,
+				"CODEX_HOME":      codexRoot,
+			},
+		},
+	}
+	d, ctx, _, _ := startTestDaemonForLimits(t, cfg)
+
+	// Seed a real 1-turn Claude JSONL transcript so BranchSessionFromTurn and SwitchSessionAgent can read it.
+	convID := "11111111-2222-3333-4444-555555555555"
+	transcriptPath := filepath.Join(t.TempDir(), convID+".jsonl")
+	prompt := "hello world"
+	sum := sha256.Sum256([]byte(prompt))
+	promptSHA := hex.EncodeToString(sum[:])
+	jsonl := `{"type":"user","uuid":"u1","sessionId":"` + convID + `","message":{"role":"user","content":"` + prompt + `"}}` + "\n" +
+		`{"type":"assistant","uuid":"a1","sessionId":"` + convID + `","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}` + "\n"
+	if err := os.WriteFile(transcriptPath, []byte(jsonl), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open 1 active claude session (occupying the sole MaxSessions=1 slot).
+	ctl, _, err := transport.Dial(ctx, d.Socket(), &protocol.Hello{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctl.Close()
+
+	activeInfo, err := transport.CallContext[*protocol.SessionInfo](ctx, ctl, protocol.TypeOpenSession, &protocol.OpenSession{
+		Agent:   "claude",
+		Project: proj,
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	liveSess, ok := d.sessions.get(activeInfo.GetId())
+	if !ok {
+		t.Fatal("missing live session")
+	}
+	liveSess.SetConversation(convID, transcriptPath)
+	_ = d.bindConversation(liveSess, convID, transcriptPath)
+
+	// 1a. BranchSessionFromTurn creates a net-new session and MUST be refused at MaxSessions=1.
+	turnZero := uint32(0)
+	_, branchErr := d.branchSessionFromTurn(ctx, &protocol.BranchSessionFromTurn{
+		SourceSessionId:        activeInfo.GetId(),
+		ExpectedConversationId: liveSess.Info().GetConversationId(),
+		SegmentUserTurn:        &turnZero,
+		PromptSha256:           promptSHA,
+	})
+	if branchErr == nil || !strings.Contains(branchErr.Error(), "maximum active sessions limit reached (1)") {
+		t.Fatalf("BranchSessionFromTurn err = %v, want maximum active sessions limit reached (1)", branchErr)
+	}
+
+	// 1b. Direct runStartAttempt with switching(ctx) on a new session ID MUST also enforce reserveSessionSlot.
+	branchLease, lerr := d.storeSessions().AcquireLease(ctx, "branched-new-id", sessionstore.LeaseStart)
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	_, directSwitchCtxErr := d.startSessionWithLease(switching(ctx), branchLease, &protocol.OpenSession{
+		Agent:   "claude",
+		Project: proj,
+	}, "", "", "")
+	branchLease.Release()
+	if directSwitchCtxErr == nil || !strings.Contains(directSwitchCtxErr.Error(), "maximum active sessions limit reached (1)") {
+		t.Fatalf("startSessionWithLease(switching(ctx)) err = %v, want maximum active sessions limit reached (1)", directSwitchCtxErr)
+	}
+
+	// 2. Seed a stopped/inactive saved session and attempt SwitchSessionAgent while MaxSessions=1 is full:
+	// MUST be refused before mutating the stopped record's agent!
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "stopped-sess-1",
+		Def: sessionstore.Definition{
+			NodeID:  d.config().NodeID,
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude", Project: proj},
+		},
+		Place: sessionstore.Place{Project: proj},
+		Conv: sessionstore.Conversation{
+			ConversationID: "99999999-8888-7777-6666-555555555555",
+			TranscriptPath: transcriptPath,
+		},
+	})
+	_, inactiveSwitchErr := d.switchSessionAgent(ctx, &protocol.SwitchSessionAgent{
+		SessionId: "stopped-sess-1",
+		Agent:     "codex",
+	})
+	if inactiveSwitchErr == nil || !strings.Contains(inactiveSwitchErr.Error(), "maximum active sessions limit reached (1)") {
+		t.Fatalf("inactive SwitchSessionAgent err = %v, want maximum active sessions limit reached (1)", inactiveSwitchErr)
+	}
+	if rec, ok := d.storeSessions().Get("stopped-sess-1"); !ok || rec.Def.Agent != "claude" {
+		t.Fatalf("failed inactive SwitchSessionAgent mutated saved record: %+v", rec)
+	}
+
+	// 3. Switching the ACTIVE running session in-place carries over its own slot and succeeds at MaxSessions=1!
+	swRes, activeSwitchErr := d.switchSessionAgent(ctx, &protocol.SwitchSessionAgent{
+		SessionId: activeInfo.GetId(),
+		Agent:     "codex",
+	})
+	if activeSwitchErr != nil {
+		t.Fatalf("active in-place SwitchSessionAgent failed at MaxSessions=1: %v", activeSwitchErr)
+	}
+	if swRes.GetSession().GetAgent() != "codex" || swRes.GetSession().GetState() != protocol.StateRunning {
+		t.Fatalf("unexpected switched session info: %+v", swRes.GetSession())
+	}
+	_ = d.closeSession(activeInfo.GetId())
+}
+
+func TestShutdownDaemonIfIdleIgnoresGitPluginWatcherAndSealsSessionStarts(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	cfg := config.Default()
+	cfg.Limits.MaxDetachedLogBytes = 32768
+	d, ctx, _, done := startTestDaemonForLimits(t, cfg)
+
+	// Verify codexbridge runtime config inherits MaxDetachedLogBytes for reattach/restart.
+	rt := d.bridgeRuntime()
+	if rt.MaxDetachedLogBytes != 32768 {
+		t.Fatalf("bridgeRuntime.MaxDetachedLogBytes = %d, want 32768", rt.MaxDetachedLogBytes)
+	}
+	var launchCfg codexbridge.ServerLaunchConfig
+	launchCfg.MaxDetachedLogBytes = d.maxDetachedLogBytes()
+	if launchCfg.MaxDetachedLogBytes != 32768 {
+		t.Fatalf("ServerLaunchConfig.MaxDetachedLogBytes = %d, want 32768", launchCfg.MaxDetachedLogBytes)
+	}
+
+	// Initialize a temporary git repository and start daemonGitHost.Watch (as mako-git plugin does).
+	repo := t.TempDir()
+	initCmd := exec.Command("git", "-C", repo, "init")
+	if out, err := initCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, string(out))
+	}
+
+	watchCtx, cancelGitWatch := context.WithCancel(ctx)
+	defer cancelGitWatch()
+	gitWatchDone := make(chan error, 1)
+	go func() {
+		gitWatchDone <- daemonGitHost{d}.Watch(watchCtx, plugin.GitTarget{Path: repo}, func() {})
+	}()
+
+	// Wait until daemonGitHost.Watch subscribes to d.changes.watch().
+	deadline := time.Now().Add(3 * time.Second)
+	for !d.changes.watched() && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !d.changes.watched() {
+		t.Fatal("daemonGitHost.Watch did not subscribe to d.changes")
+	}
+	if got := d.changes.clientWatcherCount(); got != 0 {
+		t.Fatalf("internal git plugin watch counted as external client watcher: %d", got)
+	}
+
+	// ShutdownDaemon{IfIdle: true} MUST succeed even while plugin_git's internal watcher is active!
+	ctl, _, err := transport.Dial(ctx, d.Socket(), &protocol.Hello{Name: "ctl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctl.Close()
+
+	res, err := transport.CallContext[*protocol.ShutdownDaemonResult](ctx, ctl, protocol.TypeShutdownDaemon, &protocol.ShutdownDaemon{
+		IfIdle: true,
+	})
+	if err != nil {
+		t.Fatalf("ShutdownDaemon(if_idle=true with plugin_git watch): %v", err)
+	}
+	if res.GetBusy() {
+		t.Fatalf("expected busy=false with only internal plugin_git watch active, got %+v", res)
+	}
+
+	// Non-dispatch session starts (e.g. routines/Forge) and reserveSessionSlot are immediately sealed!
+	if _, err := d.openSession(context.Background(), &protocol.OpenSession{Agent: "shell", Project: repo}); !errors.Is(err, sessionstore.ErrShuttingDown) {
+		t.Fatalf("openSession after idle shutdown commit = %v, want ErrShuttingDown", err)
+	}
+	if _, err := d.reserveSessionSlot("late-start"); !errors.Is(err, sessionstore.ErrShuttingDown) {
+		t.Fatalf("reserveSessionSlot after idle shutdown commit = %v, want ErrShuttingDown", err)
+	}
+
+	cancelGitWatch()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not exit after idle shutdown")
 	}
 }
