@@ -758,6 +758,8 @@ func readManagedManifestRoot(root *os.Root) (*ManagedManifest, error) {
 	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, err
 	}
+	// Setup and remove delete the files the manifest names, under the skill's
+	// directory: a name that leads out of it is not one Mako wrote.
 	for rel := range m.Files {
 		if err := validateManifestRelPath(rel); err != nil {
 			return nil, fmt.Errorf("invalid files entry in %s: %w", ManagedManifestFile, err)

@@ -1044,3 +1044,24 @@ func FuzzMergeJSONHooks(f *testing.F) {
 		}
 	})
 }
+
+// Setup and remove delete what the manifest names; a manifest naming a file
+// outside the skill is refused whole.
+func TestManagedManifestNamesOnlyFilesOfTheSkill(t *testing.T) {
+	for rel, ok := range map[string]bool{
+		"SKILL.md": true, "references/api.md": true,
+		"../../outside": false, "/etc/passwd": false, "a/../../b": false,
+	} {
+		dir := t.TempDir()
+		body, err := json.Marshal(ManagedManifest{Version: 1, Files: map[string]string{rel: "hash"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ManagedManifestFile), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readManagedManifest(dir); (err == nil) != ok {
+			t.Errorf("manifest naming %q: err = %v, want accepted = %v", rel, err, ok)
+		}
+	}
+}

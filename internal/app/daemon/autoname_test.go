@@ -711,3 +711,18 @@ func TestDaemonSyncBuiltinSkillsRespectsSkillRemoveOptOut(t *testing.T) {
 		t.Fatalf("syncBuiltinSkills reverted `mako skill remove`: stat err=%v", err)
 	}
 }
+
+// The tool is part of automatic naming, which is opt-in: with it off an agent
+// does not name its session.
+func TestRenameSessionToolNeedsAutoNaming(t *testing.T) {
+	isolateAutoNameTestEnv(t)
+	d, sess := projectMCPDaemon(t)
+	client := projectMCPClient(t, d, sess)
+	result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: toolRenameSession, Arguments: renameSessionArgs{Name: "Named by the agent"}})
+	if err == nil && !result.IsError {
+		t.Fatalf("rename_session named the session with automatic naming off: %+v", result)
+	}
+	if got := sess.Info().GetName(); got == "Named by the agent" {
+		t.Fatalf("session was renamed to %q", got)
+	}
+}
