@@ -73,7 +73,7 @@ func TestDaemonQueueSteerInterruptAndTUIActionOnCustomKeymapPTY(t *testing.T) {
 		NodeID:  "qs-node",
 		Agent:   "claude",
 		Project: t.TempDir(),
-		Env:     map[string]string{"HOME": home},
+		Env:     map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": claudeDir},
 		Command: []string{"sh", "-c", "stty raw -echo 2>/dev/null || true; cat > " + outPath},
 		Cols:    80,
 		Rows:    24,
@@ -109,7 +109,10 @@ func TestDaemonQueueSteerInterruptAndTUIActionOnCustomKeymapPTY(t *testing.T) {
 		return transport.Reply[*protocol.SessionInfo](env)
 	}
 
-	// 1. Send with SUBMIT_MODE_QUEUE emits text + remapped Ctrl+X q (\x18q).
+	// Mark session as working for mid-turn Queue, Steer, and Stop/Interrupt.
+	s.SetStatus(protocol.AgentWorking)
+
+	// 1. Send with SUBMIT_MODE_QUEUE while working emits text + remapped Ctrl+X q (\x18q).
 	if _, err := sendRPC(&protocol.Send{
 		NodeId:     "qs-node",
 		SessionId:  s.ID(),
@@ -123,7 +126,7 @@ func TestDaemonQueueSteerInterruptAndTUIActionOnCustomKeymapPTY(t *testing.T) {
 		t.Fatalf("PTY bytes after QUEUE = %q, want suffix \\x18q", got)
 	}
 
-	// 2. HostSendPrompt via SessionAction with SUBMIT_MODE_STEER emits text + remapped Ctrl+X s (\x18s).
+	// 2. HostSendPrompt via SessionAction with SUBMIT_MODE_STEER while working emits text + remapped Ctrl+X s (\x18s).
 	prevLen := len(got)
 	if _, err := d.sessionAction(t.Context(), &protocol.SessionAction{
 		NodeId:    "qs-node",
@@ -140,25 +143,92 @@ func TestDaemonQueueSteerInterruptAndTUIActionOnCustomKeymapPTY(t *testing.T) {
 		t.Fatalf("sessionAction(STEER): %v", err)
 	}
 	got = waitDaemonTestBytes(t, outPath, prevLen+len("steer immediately\x18s"))
-	if !bytes.Contains(got[prevLen:], []byte("steer immediately")) || !bytes.HasSuffix(got, []byte("\x18s")) {
+	if !bytes.Contains(got[prevLen:], []byte("steer immediately")) || !bytes.HasSuffix(got[prevLen:], []byte("\x18s")) {
 		t.Fatalf("PTY bytes after STEER = %q, want suffix \\x18s", got[prevLen:])
 	}
 
-	// 3. Bare Escape interrupt resolves remapped chat:cancel -> Ctrl+G (\x07).
+	// 3. Bare Escape interrupt while working resolves remapped chat:cancel -> Ctrl+G (\x07).
 	prevLen = len(got)
 	if _, err := sendRPC(&protocol.Send{
 		NodeId:    "qs-node",
 		SessionId: s.ID(),
 		Keys:      []byte{0x1b},
 	}); err != nil {
-		t.Fatalf("Send(bare interrupt): %v", err)
+		t.Fatalf("Send(bare interrupt while working): %v", err)
 	}
 	got = waitDaemonTestBytes(t, outPath, prevLen+1)
 	if !bytes.Equal(got[prevLen:], []byte{0x07}) {
 		t.Fatalf("PTY bytes after remapped interrupt = %q, want \\x07", got[prevLen:])
 	}
 
-	// 4. Send with TuiAction="toggle_transcript" emits remapped Ctrl+X t (\x18t).
+	// 4. Explicit Send{KeyNames: ["Escape"]} MUST pass literal \x1b even while working!
+	prevLen = len(got)
+	if _, err := sendRPC(&protocol.Send{
+		NodeId:    "qs-node",
+		SessionId: s.ID(),
+		KeyNames:  []string{"Escape"},
+	}); err != nil {
+		t.Fatalf("Send(KeyNames=[Escape]): %v", err)
+	}
+	got = waitDaemonTestBytes(t, outPath, prevLen+1)
+	if !bytes.Equal(got[prevLen:], []byte{0x1b}) {
+		t.Fatalf("PTY bytes after Send{KeyNames:[Escape]} = %q, want literal \\x1b", got[prevLen:])
+	}
+
+	// 5. While working, TuiAction must be refused so key-bound actions (like Esc Esc) cannot cancel the turn.
+	if _, err := sendRPC(&protocol.Send{
+		NodeId:    "qs-node",
+		SessionId: s.ID(),
+		TuiAction: agent.TUIActionRewind,
+	}); err == nil {
+		t.Fatal("expected Send(TuiAction=rewind) while working to be refused")
+	}
+
+	// 6. While AgentWaiting without an out-of-band Approval (e.g. terminal dialog), bare Escape passes literal \x1b!
+	s.SetStatus(protocol.AgentWaiting)
+	prevLen = len(got)
+	if _, err := sendRPC(&protocol.Send{
+		NodeId:    "qs-node",
+		SessionId: s.ID(),
+		Keys:      []byte{0x1b},
+	}); err != nil {
+		t.Fatalf("Send(bare Escape while AgentWaiting dialog): %v", err)
+	}
+	got = waitDaemonTestBytes(t, outPath, prevLen+1)
+	if !bytes.Equal(got[prevLen:], []byte{0x1b}) {
+		t.Fatalf("PTY bytes after dialog bare Escape = %q, want literal \\x1b", got[prevLen:])
+	}
+
+	// 7. Once idle, bare Escape passes literal \x1b, SUBMIT_MODE_QUEUE falls back to \r,
+	// and TuiAction="toggle_transcript" emits remapped Ctrl+X t (\x18t).
+	s.SetStatus(protocol.AgentIdle)
+	prevLen = len(got)
+	if _, err := sendRPC(&protocol.Send{
+		NodeId:    "qs-node",
+		SessionId: s.ID(),
+		Keys:      []byte{0x1b},
+	}); err != nil {
+		t.Fatalf("Send(bare Escape while idle): %v", err)
+	}
+	got = waitDaemonTestBytes(t, outPath, prevLen+1)
+	if !bytes.Equal(got[prevLen:], []byte{0x1b}) {
+		t.Fatalf("PTY bytes after idle bare Escape = %q, want literal \\x1b", got[prevLen:])
+	}
+
+	prevLen = len(got)
+	if _, err := sendRPC(&protocol.Send{
+		NodeId:     "qs-node",
+		SessionId:  s.ID(),
+		Text:       "idle queue fallback",
+		SubmitMode: protocol.SubmitMode_SUBMIT_MODE_QUEUE,
+	}); err != nil {
+		t.Fatalf("Send(QUEUE while idle): %v", err)
+	}
+	got = waitDaemonTestBytes(t, outPath, prevLen+len("idle queue fallback\r"))
+	if !bytes.Contains(got[prevLen:], []byte("idle queue fallback")) || !bytes.HasSuffix(got[prevLen:], []byte("\r")) {
+		t.Fatalf("PTY bytes after idle QUEUE fallback = %q, want suffix \\r", got[prevLen:])
+	}
+
 	prevLen = len(got)
 	if _, err := sendRPC(&protocol.Send{
 		NodeId:    "qs-node",
@@ -172,7 +242,7 @@ func TestDaemonQueueSteerInterruptAndTUIActionOnCustomKeymapPTY(t *testing.T) {
 		t.Fatalf("PTY bytes after TuiAction = %q, want \\x18t", got[prevLen:])
 	}
 
-	// 5. Reject conflicting TuiAction + Text.
+	// 8. Reject conflicting TuiAction + Text.
 	if _, err := sendRPC(&protocol.Send{
 		NodeId:    "qs-node",
 		SessionId: s.ID(),
@@ -180,6 +250,53 @@ func TestDaemonQueueSteerInterruptAndTUIActionOnCustomKeymapPTY(t *testing.T) {
 		TuiAction: agent.TUIActionToggleTranscript,
 	}); err == nil {
 		t.Fatal("expected Send with both TuiAction and Text to fail")
+	}
+}
+
+func TestDaemonUnboundClaudeCancelNeverTurnsDialogEscapeIntoCtrlC(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh PTY capture fixture")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	claudeDir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Unbind chat:cancel so Claude's active-turn InterruptFor falls back to Global app:interrupt (Ctrl+C = \x03).
+	if err := os.WriteFile(filepath.Join(claudeDir, "keybindings.json"), []byte(`{
+  "bindings": [{"context": "Chat", "bindings": {"escape": null}}]
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	outPath := filepath.Join(t.TempDir(), "dialog-esc.bin")
+	s, err := session.Start(session.Spec{
+		ID:      "claude-dialog-esc",
+		NodeID:  "qs-node",
+		Agent:   "claude",
+		Project: t.TempDir(),
+		Env:     map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": claudeDir},
+		Command: []string{"sh", "-c", "stty raw -echo 2>/dev/null || true; cat > " + outPath},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	d := New(&config.Config{NodeID: "qs-node", Name: "qs-node"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.sessions.add(s)
+
+	// When idle or waiting on a terminal dialog, bare Escape MUST send \x1b, NEVER \x03 (Ctrl+C)!
+	s.SetStatus(protocol.AgentWaiting)
+	if err := d.sendToSession(t.Context(), s, "", []byte{0x1b}); err != nil {
+		t.Fatalf("sendToSession(dialog Escape): %v", err)
+	}
+	got := waitDaemonTestBytes(t, outPath, 1)
+	if !bytes.Equal(got, []byte{0x1b}) {
+		t.Fatalf("dialog Escape with unbound chat:cancel sent %q, want \\x1b (never \\x03)", got)
 	}
 }
 
@@ -277,7 +394,7 @@ func TestDaemonCodexBridgeNativeQueueVsSteer(t *testing.T) {
 	}
 }
 
-func TestCapQueueSteerBackendEligibility(t *testing.T) {
+func TestCapQueueSteerBackendEligibilityAndPeerRevisionGate(t *testing.T) {
 	claudeBin := filepath.Join(t.TempDir(), "claude")
 	writeExecutableScript(t, claudeBin, "#!/bin/sh\nsleep 1\n")
 	codexBin := filepath.Join(t.TempDir(), "codex")
@@ -358,5 +475,64 @@ func TestCapQueueSteerBackendEligibility(t *testing.T) {
 	}
 
 	// Verify peer revision gate rejects SubmitMode / TuiAction to older peers (< RevisionQueueSteer).
-	_ = strings.TrimSpace("")
+	d.peers.upsert(&protocol.Node{Id: "old-peer", Name: "old-box", Revision: protocol.RevisionQueueSteer - 1})
+	d.peers.upsert(&protocol.Node{Id: "new-peer", Name: "new-box", Revision: protocol.RevisionQueueSteer})
+
+	callSend := func(req *protocol.Send) error {
+		st, done := ask(t, func(srv *transport.Stream, env *protocol.Envelope) error {
+			err := d.handleSend(context.Background(), srv, env)
+			if err != nil {
+				_ = protocol.WriteError(srv, env.GetId(), err)
+			}
+			return err
+		}, protocol.TypeSend, req)
+		_, _ = st.Recv()
+		return <-done
+	}
+
+	for _, req := range []*protocol.Send{
+		{NodeId: "old-peer", SessionId: "s-old", Text: "queue me", SubmitMode: protocol.SubmitMode_SUBMIT_MODE_QUEUE},
+		{NodeId: "old-peer", SessionId: "s-old", Text: "steer me", SubmitMode: protocol.SubmitMode_SUBMIT_MODE_STEER},
+		{NodeId: "old-peer", SessionId: "s-old", TuiAction: agent.TUIActionToggleTranscript},
+	} {
+		err := callSend(req)
+		if err == nil || !strings.Contains(err.Error(), "runs protocol revision") {
+			t.Fatalf("handleSend(%+v) to old peer = %v, want protocol revision rejection", req, err)
+		}
+	}
+
+	// A peer at >= RevisionQueueSteer passes the revision gate (failing later only on unreachable peer transport).
+	if err := callSend(&protocol.Send{
+		NodeId:     "new-peer",
+		SessionId:  "s-new",
+		Text:       "queue me",
+		SubmitMode: protocol.SubmitMode_SUBMIT_MODE_QUEUE,
+	}); err != nil && strings.Contains(err.Error(), "runs protocol revision") {
+		t.Fatalf("handleSend to new peer unexpectedly hit revision gate: %v", err)
+	}
+
+	// Also verify handleSessionAction rejects HostSendPrompt.SubmitMode to old peers with CodeUnsupported.
+	stAct, doneAct := ask(t, func(srv *transport.Stream, env *protocol.Envelope) error {
+		err := d.handleSessionAction(context.Background(), srv, env, false)
+		if err != nil {
+			_ = protocol.WriteError(srv, env.GetId(), err)
+		}
+		return err
+	}, protocol.TypeSessionAction, &protocol.SessionAction{
+		NodeId:    "old-peer",
+		SessionId: "s-old",
+		ClientId:  "gui-1",
+		ClientSeq: 1,
+		Action: &protocol.SessionAction_SendPrompt{
+			SendPrompt: &protocol.HostSendPrompt{
+				Text:       "queue on old peer",
+				SubmitMode: protocol.SubmitMode_SUBMIT_MODE_QUEUE,
+			},
+		},
+	})
+	_, _ = stAct.Recv()
+	actErr := <-doneAct
+	if actErr == nil || !protocol.HasCode(actErr, protocol.CodeUnsupported) || !strings.Contains(actErr.Error(), "runs protocol revision") {
+		t.Fatalf("handleSessionAction(SubmitMode=QUEUE) to old peer = %v, want CodeUnsupported revision gate error", actErr)
+	}
 }

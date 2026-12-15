@@ -262,10 +262,16 @@ func (a *Agent) SideQuestionDismiss(screen string) []byte {
 // SideQuestionDismissFor resolves agy's overlay dismiss shortcut against kc's
 // user keybindings and live terminal keyboard mode.
 func (a *Agent) SideQuestionDismissFor(screen string, kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.SideQuestionDismissStepsFor(screen, kc))
+}
+
+// SideQuestionDismissStepsFor resolves agy's overlay dismiss shortcut as
+// per-step chord slices.
+func (a *Agent) SideQuestionDismissStepsFor(screen string, kc agent.KeymapContext) [][]byte {
 	if _, st := a.SideQuestionParse(screen); st != agent.SideQuestionNone {
-		km := loadAgyKeymap(kc.Env)
-		if b, _, err := km.encodeAction(kc, agyActCancel); err == nil {
-			return b
+		km := loadAgyKeymap(kc)
+		if steps, _, err := km.encodeActionSteps(kc, agyActCancel); err == nil {
+			return steps
 		}
 	}
 	return nil

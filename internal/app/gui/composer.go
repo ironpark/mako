@@ -59,6 +59,11 @@ func (s *chatState) sendable() bool {
 	return strings.TrimSpace(s.draft.Get()) != "" || len(s.attached.Get()) > 0
 }
 
+// sendablePeek is the non-subscribing counterpart of sendable.
+func (s *chatState) sendablePeek() bool {
+	return strings.TrimSpace(ggui.Peek(s.draft)) != "" || len(ggui.Peek(s.attached)) > 0
+}
+
 // composed is the message a draft and the files it goes with make: the
 // text, then each file's path, from the project when it is in it, as the
 // agent's own terminal types a file dropped on it.
@@ -133,7 +138,7 @@ func (m *model) sendComposerWithMode(id string, mode protocol.SubmitMode) {
 			return
 		}
 	}
-	if action, matched := m.matchTUIActionCommand(id, draft); matched && len(ggui.Peek(state.attached)) == 0 {
+	if action, matched := m.matchTUIActionCommand(id, state, draft); matched && len(ggui.Peek(state.attached)) == 0 {
 		if m.composerDraft(id) == draft {
 			m.setComposerDraft(id, "")
 		}
@@ -148,12 +153,12 @@ func (m *model) sendComposerWithMode(id string, mode protocol.SubmitMode) {
 	// as it is while the call is wrong.
 	m.expandDraft(id, state, draft, func(prompt string) {
 		effectiveMode := mode
-		if effectiveMode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED && m.canQueueSteerPeek(id) {
-			if cur, found := m.session(id); found && cur.GetStatus() == protocol.AgentWorking {
-				trimmed := strings.TrimSpace(prompt)
-				if !strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "!") {
-					effectiveMode = protocol.SubmitMode_SUBMIT_MODE_QUEUE
-				}
+		if effectiveMode != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
+			cur, found := m.session(id)
+			trimmed := strings.TrimSpace(prompt)
+			if !found || !protocol.AtWork(cur.GetStatus()) || !m.canQueueSteerPeek(id) ||
+				strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "!") {
+				effectiveMode = protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED
 			}
 		}
 		m.sendPromptWithMode(id, state, draft, prompt, effectiveMode)

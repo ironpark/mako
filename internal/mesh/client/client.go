@@ -389,17 +389,6 @@ func (c *Client) Send(ctx context.Context, req *protocol.Send) (*protocol.Sessio
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeSend, req)
 }
 
-// SendWithMode submits prompt text to a session using the requested SubmitMode
-// (DEFAULT, STEER, or QUEUE).
-func (c *Client) SendWithMode(ctx context.Context, nodeID, sessionID, text string, mode protocol.SubmitMode) (*protocol.SessionInfo, error) {
-	return c.Send(ctx, &protocol.Send{
-		NodeId:     nodeID,
-		SessionId:  sessionID,
-		Text:       text,
-		SubmitMode: mode,
-	})
-}
-
 // RunTUIAction invokes a canonical agent-agnostic TUI action (such as
 // "toggle_transcript", "background_tasks", "artifact_review", or "rewind") on
 // a live PTY session via its resolved keybinding or slash-command fallback.

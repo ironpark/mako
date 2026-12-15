@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -77,23 +79,76 @@ func (s *Session) controlsLocked() *protocol.AgentControls {
 		}
 		c.FastMode = true
 	}
-	if s.state == protocol.StateRunning && !s.headless && !s.spec.Remote && s.term != nil {
-		if ta, ok := registry.As[agent.TUIActions](s.spec.Agent); ok {
-			resolved := ta.TUIActions(s.keymapContextLocked())
-			if len(resolved) > 0 {
-				if c == nil {
-					c = &protocol.AgentControls{}
-				}
-				c.TuiActions = make([]string, 0, len(resolved))
-				for _, act := range resolved {
-					if act.ID != "" && !slices.Contains(c.TuiActions, act.ID) {
-						c.TuiActions = append(c.TuiActions, act.ID)
-					}
-				}
+	// Never perform filesystem I/O or JSON/TOML parsing while holding s.mu:
+	// read only the cached s.tuiActions slice refreshed outside s.mu.
+	if s.state == protocol.StateRunning && !s.headless && !s.spec.Remote && len(s.tuiActions) > 0 {
+		if c == nil {
+			c = &protocol.AgentControls{}
+		}
+		c.TuiActions = slices.Clone(s.tuiActions)
+	}
+	return c
+}
+
+const tuiActionsRefreshInterval = 2 * time.Second
+
+func (s *Session) maybeRefreshTUIActions(now time.Time) {
+	last := s.lastTUIActionsRefresh.Load()
+	if last != 0 && now.UnixNano()-last < int64(tuiActionsRefreshInterval) {
+		return
+	}
+	s.refreshTUIActions(true)
+}
+
+// refreshTUIActions resolves the session's keymap-backed TUIActions strictly
+// outside s.mu and atomically updates s.tuiActions, optionally notifying
+// listeners if the advertised action set changed.
+func (s *Session) refreshTUIActions(notify bool) []agent.TUIAction {
+	s.mu.Lock()
+	running := s.state == protocol.StateRunning && s.term != nil
+	headless := s.headless
+	remote := s.spec.Remote
+	agentName := s.spec.Agent
+	s.mu.Unlock()
+
+	s.lastTUIActionsRefresh.Store(time.Now().UnixNano())
+	if !running || headless || remote {
+		s.setTUIActionIDs(nil, notify)
+		return nil
+	}
+	ta, ok := registry.As[agent.TUIActions](agentName)
+	if !ok {
+		s.setTUIActionIDs(nil, notify)
+		return nil
+	}
+	resolved := ta.TUIActions(s.KeymapContext())
+	var ids []string
+	if len(resolved) > 0 {
+		ids = make([]string, 0, len(resolved))
+		for _, act := range resolved {
+			if act.ID != "" && !slices.Contains(ids, act.ID) {
+				ids = append(ids, act.ID)
 			}
 		}
 	}
-	return c
+	s.setTUIActionIDs(ids, notify)
+	return resolved
+}
+
+func (s *Session) setTUIActionIDs(ids []string, notify bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited {
+		s.tuiActions = nil
+		return
+	}
+	if slices.Equal(s.tuiActions, ids) {
+		return
+	}
+	s.tuiActions = slices.Clone(ids)
+	if notify {
+		s.changedLocked()
+	}
 }
 
 func (s *Session) controls() *protocol.AgentControls {
@@ -365,7 +420,7 @@ func (s *Session) Configure(mode, model, effort string) error {
 // setMode presses the agent's resolved mode key, back at its prompt, until its
 // screen names mode, once round its modes at most. When mode cycling is
 // explicitly unbound in the user's keymap, it falls back to the driver's slash
-// command for targetMode if available instead of writing raw key bytes.
+// command for targetMode only when the prompt is idle and empty.
 func (s *Session) setMode(mode string) error {
 	m, _ := registry.As[agent.Modes](s.spec.Agent)
 	if m == nil {
@@ -374,11 +429,15 @@ func (s *Session) setMode(mode string) error {
 	s.recall()
 	km, hasKeymap := m.(agent.KeymapModes)
 	kc := s.KeymapContext()
-	var modeKey []byte
-	if hasKeymap {
-		modeKey = km.ModeKeyFor(kc)
-	} else {
-		modeKey = m.ModeKey()
+	var modeSteps [][]byte
+	if ksm, ok := m.(agent.KeymapStepModes); ok {
+		modeSteps = ksm.ModeStepsFor(kc)
+	} else if hasKeymap {
+		if b := km.ModeKeyFor(kc); len(b) > 0 {
+			modeSteps = [][]byte{b}
+		}
+	} else if b := m.ModeKey(); len(b) > 0 {
+		modeSteps = [][]byte{b}
 	}
 	usedFallbackCmd := false
 	for range len(m.Modes()) + 2 {
@@ -392,9 +451,12 @@ func (s *Session) setMode(mode string) error {
 		case "":
 			return errors.New("the agent shows no mode now")
 		}
-		if len(modeKey) == 0 {
+		if len(modeSteps) == 0 {
 			if !usedFallbackCmd && hasKeymap {
 				if cmd := km.ModeFallbackCommand(mode, kc); cmd != "" {
+					if err := s.verifySlashFallbackSafe(cmd); err != nil {
+						return err
+					}
 					usedFallbackCmd = true
 					if err := s.Send(cmd, s.EncodeEnter()); err != nil {
 						return err
@@ -407,7 +469,7 @@ func (s *Session) setMode(mode string) error {
 			}
 			return fmt.Errorf("mode cycling shortcut is unbound and the agent offers no command for %q mode", mode)
 		}
-		if _, err := s.Write(modeKey); err != nil {
+		if err := s.writeChordSteps(modeSteps, true); err != nil {
 			return err
 		}
 		if !s.awaitFoot(screen, seen) {
@@ -417,40 +479,157 @@ func (s *Session) setMode(mode string) error {
 	return fmt.Errorf("the agent offers no %q mode now", mode)
 }
 
+// verifySlashFallbackSafe ensures Mako never pastes a fallback slash command
+// (such as /plan, /rewind, /artifact, or /agents) while a turn is working, a
+// dialog/overlay is active, or the PTY composer holds unsent user draft text.
+func (s *Session) verifySlashFallbackSafe(cmd string) error {
+	info := s.Info()
+	if info.GetState() != protocol.StateRunning {
+		return errors.New("session: exited")
+	}
+	if protocol.AtWork(info.GetStatus()) || info.GetBusy() {
+		return fmt.Errorf("cannot send fallback command %q while the agent is working", cmd)
+	}
+	if info.GetApproval() != nil || info.GetDialog() != nil || info.GetStatus() == protocol.AgentWaiting {
+		return fmt.Errorf("cannot send fallback command %q while the agent is waiting for input", cmd)
+	}
+	atPrompt, _ := s.AtPrompt()
+	if info.GetStatus() != "" && !atPrompt {
+		return fmt.Errorf("cannot send fallback command %q while the agent is not at its prompt", cmd)
+	}
+	screen, title, ok := s.ScreenState()
+	if !ok {
+		return errors.New("session: exited")
+	}
+	trimmed := strings.TrimRight(screen, " \t\r\n")
+	if scr, hasScr := registry.As[agent.Screen](s.spec.Agent); hasScr {
+		for _, in := range []detect.Input{
+			{Screen: trimmed},
+			{Screen: trimmed, Title: title},
+		} {
+			r := scr.ScreenRules().Detect(in)
+			if r.State == detect.Working {
+				return fmt.Errorf("cannot send fallback command %q while the agent is working", cmd)
+			}
+			if r.State == detect.Blocked || r.Hold {
+				return fmt.Errorf("cannot send fallback command %q while a dialog or modal view is open", cmd)
+			}
+		}
+	}
+	if trimmed != "" {
+		if sq, hasSQ := registry.As[agent.SideQuestion](s.spec.Agent); hasSQ {
+			if canAsk, reason := sq.SideQuestionCanAsk(screen, title); !canAsk {
+				if reason == "" {
+					reason = "the agent prompt is not ready"
+				}
+				return fmt.Errorf("cannot send fallback command %q: %s", cmd, reason)
+			}
+		}
+	}
+	return nil
+}
+
+// verifyTUIActionPromptIdle refuses key-bound or slash-fallback TUI actions
+// (such as rewind's Esc Esc, whose first Escape would otherwise abort an active
+// turn) whenever the session is mid-turn or waiting on a dialog/approval.
+func (s *Session) verifyTUIActionPromptIdle(actionID string) error {
+	info := s.Info()
+	if info.GetState() != protocol.StateRunning {
+		return errors.New("session: exited")
+	}
+	if protocol.AtWork(info.GetStatus()) || info.GetBusy() {
+		return fmt.Errorf("cannot run TUI action %q while the agent is working", actionID)
+	}
+	if info.GetApproval() != nil || info.GetDialog() != nil || info.GetStatus() == protocol.AgentWaiting {
+		return fmt.Errorf("cannot run TUI action %q while the agent is waiting for input", actionID)
+	}
+	atPrompt, _ := s.AtPrompt()
+	if info.GetStatus() != "" && !atPrompt {
+		return fmt.Errorf("cannot run TUI action %q while the agent is not at its prompt", actionID)
+	}
+	screen, title, ok := s.ScreenState()
+	if !ok {
+		return errors.New("session: exited")
+	}
+	trimmed := strings.TrimRight(screen, " \t\r\n")
+	if scr, hasScr := registry.As[agent.Screen](s.spec.Agent); hasScr {
+		for _, in := range []detect.Input{
+			{Screen: trimmed},
+			{Screen: trimmed, Title: title},
+		} {
+			r := scr.ScreenRules().Detect(in)
+			if r.State == detect.Working {
+				return fmt.Errorf("cannot run TUI action %q while the agent is working", actionID)
+			}
+			if r.State == detect.Blocked {
+				return fmt.Errorf("cannot run TUI action %q while a dialog or approval is open", actionID)
+			}
+		}
+	}
+	return nil
+}
+
 // chordEscapeGap separates a bare legacy ESC byte from a subsequent chord step
-// so TUI input parsers recognize two distinct presses (such as Esc Esc) rather
-// than Alt+<next>.
+// so TUI input parsers recognize two distinct presses (such as Esc Esc or Esc q)
+// rather than Alt+<next>.
 const chordEscapeGap = 60 * time.Millisecond
+
+func isBareEscapeStep(step []byte) bool {
+	return len(step) == 1 && step[0] == 0x1b
+}
+
+// WriteChordSteps writes per-step encoded chord slices to the PTY, inserting
+// chordEscapeGap after any bare ESC step followed by another chord step.
+func (s *Session) WriteChordSteps(steps [][]byte) error {
+	return s.writeChordSteps(steps, true)
+}
+
+func (s *Session) writeChordSteps(steps [][]byte, bumpUser bool) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	if len(steps) == 1 {
+		if len(steps[0]) == 0 {
+			return nil
+		}
+		_, err := s.write(steps[0], bumpUser)
+		return err
+	}
+	var chunk []byte
+	prevWasBareEsc := false
+	for _, step := range steps {
+		if len(step) == 0 {
+			continue
+		}
+		if prevWasBareEsc {
+			if len(chunk) > 0 {
+				if _, err := s.write(chunk, bumpUser); err != nil {
+					return err
+				}
+				chunk = chunk[:0]
+			}
+			time.Sleep(chordEscapeGap)
+		}
+		chunk = append(chunk, step...)
+		prevWasBareEsc = isBareEscapeStep(step)
+	}
+	if len(chunk) > 0 {
+		if _, err := s.write(chunk, bumpUser); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (s *Session) writeChordTokens(kc agent.KeymapContext, tokens []string) error {
 	if len(tokens) == 0 {
 		return nil
 	}
-	if len(tokens) == 1 {
-		b, err := kc.EncodeKeys(tokens)
-		if err != nil {
-			return err
-		}
-		_, err = s.Write(b)
+	steps, err := kc.EncodeSteps(tokens)
+	if err != nil {
 		return err
 	}
-	steps := make([][]byte, len(tokens))
-	for i, tok := range tokens {
-		b, err := kc.EncodeKeys([]string{tok})
-		if err != nil {
-			return err
-		}
-		steps[i] = b
-	}
-	for i, step := range steps {
-		if i > 0 && len(steps[i-1]) == 1 && steps[i-1][0] == 0x1b {
-			time.Sleep(chordEscapeGap)
-		}
-		if _, err := s.Write(step); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.writeChordSteps(steps, true)
 }
 
 // RunTUIAction triggers a canonical agent-agnostic TUI action ("rewind",
@@ -473,13 +652,12 @@ func (s *Session) RunTUIAction(actionID string) error {
 	if !running {
 		return errors.New("session: exited")
 	}
-	ta, ok := registry.As[agent.TUIActions](agentName)
-	if !ok {
+	if _, ok := registry.As[agent.TUIActions](agentName); !ok {
 		return fmt.Errorf("agent %q does not support TUI actions", agentName)
 	}
-	kc := s.KeymapContext()
+	resolved := s.refreshTUIActions(true)
 	var matched *agent.TUIAction
-	for _, act := range ta.TUIActions(kc) {
+	for _, act := range resolved {
 		if act.ID == actionID {
 			matched = &act
 			break
@@ -488,13 +666,22 @@ func (s *Session) RunTUIAction(actionID string) error {
 	if matched == nil {
 		return fmt.Errorf("TUI action %q is unavailable or unbound", actionID)
 	}
+	if err := s.verifyTUIActionPromptIdle(actionID); err != nil {
+		return err
+	}
 	if actionID != agent.TUIActionToggleTranscript {
 		s.recall()
+		if err := s.verifyTUIActionPromptIdle(actionID); err != nil {
+			return err
+		}
 	}
 	if len(matched.Keys) > 0 {
-		return s.writeChordTokens(kc, matched.Keys)
+		return s.writeChordTokens(s.KeymapContext(), matched.Keys)
 	}
 	if matched.Command != "" {
+		if err := s.verifySlashFallbackSafe(matched.Command); err != nil {
+			return err
+		}
 		return s.Send(matched.Command, s.EncodeEnter())
 	}
 	return fmt.Errorf("TUI action %q has no bound key or fallback command", actionID)

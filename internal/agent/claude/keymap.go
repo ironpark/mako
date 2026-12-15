@@ -5,22 +5,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
 var (
-	_ agent.KeymapModes        = (*Agent)(nil)
-	_ agent.KeymapRecaller     = (*Agent)(nil)
-	_ agent.KeymapInterrupter  = (*Agent)(nil)
-	_ agent.KeymapSideQuestion = (*Agent)(nil)
-	_ agent.QueueSteer         = (*Agent)(nil)
-	_ agent.TUIActions         = (*Agent)(nil)
+	_ agent.KeymapModes            = (*Agent)(nil)
+	_ agent.KeymapStepModes        = (*Agent)(nil)
+	_ agent.KeymapRecaller         = (*Agent)(nil)
+	_ agent.KeymapStepRecaller     = (*Agent)(nil)
+	_ agent.OverlayDetector        = (*Agent)(nil)
+	_ agent.KeymapInterrupter      = (*Agent)(nil)
+	_ agent.KeymapStepInterrupter  = (*Agent)(nil)
+	_ agent.KeymapSideQuestion     = (*Agent)(nil)
+	_ agent.KeymapStepSideQuestion = (*Agent)(nil)
+	_ agent.QueueSteer             = (*Agent)(nil)
+	_ agent.QueueSteerSteps        = (*Agent)(nil)
+	_ agent.TUIActions             = (*Agent)(nil)
 )
 
 type claudeBindingEntry struct {
@@ -33,6 +38,7 @@ type claudeBindingEntry struct {
 
 type claudeKeymap struct {
 	contexts map[string][]claudeBindingEntry
+	unbound  map[string]map[string]bool
 }
 
 var claudeDefaultBindings = []struct {
@@ -48,58 +54,89 @@ var claudeDefaultBindings = []struct {
 	{"chat", "alt+p", "chat:modelPicker"},
 	{"chat", "alt+o", "chat:fastMode"},
 	{"chat", "alt+t", "chat:thinkingToggle"},
-	{"chat", "escape escape", "chat:rewind"},
+	{"chat", "escape escape", "chat:openMessageSelector"},
+	{"chat", "ctrl+x ctrl+k", "chat:killAgents"},
+	{"task", "ctrl+b", "task:background"},
 	{"global", "ctrl+o", "app:toggleTranscript"},
 	{"global", "ctrl+c", "app:interrupt"},
-	{"global", "ctrl+b", "app:background"},
-	{"global", "ctrl+x ctrl+k", "app:killAgents"},
 	{"transcript", "ctrl+o", "app:toggleTranscript"},
 	{"transcript", "escape", "transcript:exit"},
 	{"transcript", "q", "transcript:exit"},
-	{"confirmation", "escape", "confirmation:cancel"},
+	{"confirmation", "escape", "confirm:no"},
 }
 
-func keybindingsPath(env map[string]string) (string, error) {
-	if dir := strings.TrimSpace(agent.LookupEnv(env, place.RootEnv)); dir != "" {
-		return filepath.Join(dir, "keybindings.json"), nil
-	}
-	home, err := agent.LaunchHome(env)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, place.HomeDir, "keybindings.json"), nil
-}
+var (
+	claudeKeymapCache        agent.KeymapFileCache[*claudeKeymap]
+	defaultClaudeKeymapValue = sync.OnceValue(newDefaultClaudeKeymap)
+)
 
-func loadClaudeKeymap(env map[string]string) *claudeKeymap {
+func newDefaultClaudeKeymap() *claudeKeymap {
 	km := &claudeKeymap{
-		contexts: make(map[string][]claudeBindingEntry, 4),
+		contexts: make(map[string][]claudeBindingEntry, 6),
+		unbound:  make(map[string]map[string]bool),
 	}
 	for _, d := range claudeDefaultBindings {
 		tokens, ok := agent.NormalizeChordTokens(d.chord)
 		if !ok {
 			continue
 		}
-		km.contexts[d.context] = append(km.contexts[d.context], claudeBindingEntry{
+		ctx := normalizeClaudeContext(d.context)
+		km.contexts[ctx] = append(km.contexts[ctx], claudeBindingEntry{
 			chord:     agent.CanonicalChord(d.chord),
 			tokens:    tokens,
 			action:    strings.ToLower(d.action),
 			rawAction: d.action,
 		})
 	}
-
-	path, err := keybindingsPath(env)
-	if err != nil || path == "" {
-		return km
-	}
-	data, err := homefs.ReadFile(path)
-	if err != nil || len(bytes.TrimSpace(data)) == 0 {
-		if err != nil && !os.IsNotExist(err) {
-			return km
-		}
-		return km
-	}
-	km.applyJSON(data)
 	return km
+}
+
+func normalizeClaudeContext(raw string) string {
+	ctx := strings.ToLower(strings.TrimSpace(raw))
+	switch ctx {
+	case "":
+		return "global"
+	case "confirm":
+		return "confirmation"
+	default:
+		return ctx
+	}
+}
+
+func keybindingsPath(env map[string]string) string {
+	if env == nil {
+		return ""
+	}
+	if dir := agent.KeymapEnv(env, place.RootEnv); dir != "" {
+		return filepath.Join(dir, "keybindings.json")
+	}
+	if home := agent.KeymapHome(env); home != "" {
+		return filepath.Join(home, place.HomeDir, "keybindings.json")
+	}
+	return ""
+}
+
+func loadClaudeKeymap(kc agent.KeymapContext) *claudeKeymap {
+	if kc.Remote {
+		return defaultClaudeKeymapValue()
+	}
+	path := keybindingsPath(kc.Env)
+	if path == "" {
+		return defaultClaudeKeymapValue()
+	}
+	if km, ok := claudeKeymapCache.Load(path, parseClaudeKeymapBytes); ok && km != nil {
+		return km
+	}
+	return defaultClaudeKeymapValue()
+}
+
+func parseClaudeKeymapBytes(data []byte) (*claudeKeymap, bool) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return defaultClaudeKeymapValue(), true
+	}
+	km := newDefaultClaudeKeymap()
+	km.applyJSON(data)
+	return km, true
 }
 
 type claudeRawBlock struct {
@@ -118,10 +155,7 @@ func (km *claudeKeymap) applyJSON(data []byte) {
 		return
 	}
 	for _, block := range doc.Bindings {
-		ctx := strings.ToLower(strings.TrimSpace(block.Context))
-		if ctx == "" {
-			ctx = "global"
-		}
+		ctx := normalizeClaudeContext(block.Context)
 		pairs := parseOrderedBindingObject(block.Bindings)
 		for _, p := range pairs {
 			canon := agent.CanonicalChord(p.chord)
@@ -139,11 +173,18 @@ func (km *claudeKeymap) applyJSON(data []byte) {
 				}
 			}
 			if p.unbound {
+				if km.unbound[ctx] == nil {
+					km.unbound[ctx] = make(map[string]bool, 4)
+				}
+				km.unbound[ctx][canon] = true
 				continue
 			}
 			act := strings.TrimSpace(p.action)
 			if act == "" {
 				continue
+			}
+			if km.unbound[ctx] != nil {
+				delete(km.unbound[ctx], canon)
 			}
 			entry := claudeBindingEntry{
 				chord:      canon,
@@ -152,7 +193,7 @@ func (km *claudeKeymap) applyJSON(data []byte) {
 				rawAction:  act,
 				userCustom: true,
 			}
-			// Prepend user-defined bindings so explicit remaps win over remaining defaults.
+			// Prepend user-defined bindings so explicit remaps win over remaining defaults in ctx.
 			km.contexts[ctx] = append([]claudeBindingEntry{entry}, km.contexts[ctx]...)
 		}
 	}
@@ -180,16 +221,21 @@ func parseOrderedBindingObject(raw json.RawMessage) []orderedBindingPair {
 		if !ok {
 			break
 		}
-		var val *string
-		if err := dec.Decode(&val); err != nil {
-			// Skip non-string/null values safely without aborting the remaining pairs.
+		var rawVal json.RawMessage
+		if err := dec.Decode(&rawVal); err != nil {
+			break
+		}
+		trimmed := bytes.TrimSpace(rawVal)
+		if bytes.Equal(trimmed, []byte("null")) {
+			out = append(out, orderedBindingPair{chord: chord, unbound: true})
 			continue
 		}
-		if val == nil {
-			out = append(out, orderedBindingPair{chord: chord, unbound: true})
-		} else {
-			out = append(out, orderedBindingPair{chord: chord, action: *val})
+		var val string
+		if err := json.Unmarshal(trimmed, &val); err != nil {
+			// Skip non-string/non-null values safely without aborting remaining pairs.
+			continue
 		}
+		out = append(out, orderedBindingPair{chord: chord, action: val})
 	}
 	return out
 }
@@ -209,29 +255,43 @@ func (km *claudeKeymap) unbindDefaultInContext(ctx, canon string) {
 }
 
 // candidates returns all bound token sequences for any of actions across contexts,
-// ordered with user customizations before built-in defaults within each context.
+// evaluated strictly in queried context priority order. Within each context, user
+// customizations precede built-in defaults, and any chord explicitly unbound
+// ("chord": null) or rebound in a higher-priority context suppresses lower-priority
+// (e.g. Global) bindings on that same chord.
 func (km *claudeKeymap) candidates(contexts []string, actions ...string) [][]string {
 	want := make([]string, len(actions))
 	for i, a := range actions {
 		want[i] = strings.ToLower(a)
 	}
-	var userOut, defOut [][]string
-	for _, ctx := range contexts {
-		for _, e := range km.contexts[strings.ToLower(ctx)] {
-			if !slices.Contains(want, e.action) {
+	suppressed := make(map[string]bool)
+	seenContexts := make(map[string]bool, len(contexts))
+	var out [][]string
+	for _, rawCtx := range contexts {
+		ctx := normalizeClaudeContext(rawCtx)
+		if seenContexts[ctx] {
+			continue
+		}
+		seenContexts[ctx] = true
+		for _, e := range km.contexts[ctx] {
+			if suppressed[e.chord] {
 				continue
 			}
-			if e.userCustom {
-				userOut = append(userOut, slices.Clone(e.tokens))
-			} else {
-				defOut = append(defOut, slices.Clone(e.tokens))
+			if slices.Contains(want, e.action) {
+				out = append(out, slices.Clone(e.tokens))
 			}
 		}
+		for chord := range km.unbound[ctx] {
+			suppressed[chord] = true
+		}
+		for _, e := range km.contexts[ctx] {
+			suppressed[e.chord] = true
+		}
 	}
-	return append(userOut, defOut...)
+	return out
 }
 
-func encodeFirstDistinct(kc agent.KeymapContext, candidates [][]string, avoidPlainEnter bool) ([]byte, []string, error) {
+func encodeStepsFirstDistinct(kc agent.KeymapContext, candidates [][]string, avoidPlainEnter bool) ([][]byte, []string, error) {
 	if len(candidates) == 0 {
 		return nil, nil, errors.New("action is unbound in keybindings.json")
 	}
@@ -241,8 +301,8 @@ func encodeFirstDistinct(kc agent.KeymapContext, candidates [][]string, avoidPla
 	}
 	var lastErr error
 	for _, tokens := range candidates {
-		b, err := kc.EncodeKeys(tokens)
-		if err != nil || len(b) == 0 {
+		steps, err := kc.EncodeSteps(tokens)
+		if err != nil || len(steps) == 0 {
 			if err != nil {
 				lastErr = err
 			}
@@ -251,12 +311,13 @@ func encodeFirstDistinct(kc agent.KeymapContext, candidates [][]string, avoidPla
 		// In legacy terminal mode (neither Kitty keyboard protocol nor
 		// modifyOtherKeys=2 active), gostty encodes modified single Enter
 		// (e.g. Ctrl+Enter) as plain '\r'. Skip collapsed modified-Enter
-		// bindings so legacy fallback chords such as Ctrl+X Ctrl+S win.
-		if avoidPlainEnter && len(tokens) == 1 && !strings.EqualFold(tokens[0], "Enter") && bytes.Equal(b, plainEnter) {
+		// bindings so legacy fallback chords win and non-submit actions never
+		// submit the user's draft.
+		if avoidPlainEnter && len(tokens) == 1 && !strings.EqualFold(tokens[0], "Enter") && bytes.Equal(steps[0], plainEnter) {
 			lastErr = fmt.Errorf("key %q has no distinct encoding in legacy terminal mode", tokens[0])
 			continue
 		}
-		return b, tokens, nil
+		return steps, slices.Clone(tokens), nil
 	}
 	if lastErr != nil {
 		return nil, nil, lastErr
@@ -264,17 +325,23 @@ func encodeFirstDistinct(kc agent.KeymapContext, candidates [][]string, avoidPla
 	return nil, nil, errors.New("bound shortcut has no encoding in current terminal mode")
 }
 
-// ModeKeyFor resolves Claude Code's chat:cycleMode shortcut (default Shift+Tab),
-// returning nil when explicitly unbound to null so Mako never sends unwanted
-// raw \x1b[Z bytes.
-func (*Agent) ModeKeyFor(kc agent.KeymapContext) []byte {
-	km := loadClaudeKeymap(kc.Env)
+// ModeStepsFor resolves Claude Code's chat:cycleMode shortcut as per-step chord
+// slices (default Shift+Tab), returning nil when explicitly unbound to null.
+func (*Agent) ModeStepsFor(kc agent.KeymapContext) [][]byte {
+	km := loadClaudeKeymap(kc)
 	cands := km.candidates([]string{"chat", "global"}, "chat:cycleMode")
-	b, _, err := encodeFirstDistinct(kc, cands, false)
+	steps, _, err := encodeStepsFirstDistinct(kc, cands, true)
 	if err != nil {
 		return nil
 	}
-	return b
+	return steps
+}
+
+// ModeKeyFor resolves Claude Code's chat:cycleMode shortcut (default Shift+Tab),
+// returning nil when explicitly unbound to null so Mako never sends unwanted
+// raw \x1b[Z bytes.
+func (a *Agent) ModeKeyFor(kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.ModeStepsFor(kc))
 }
 
 // ModeFallbackCommand falls back to Claude Code's /plan slash command when
@@ -286,57 +353,79 @@ func (*Agent) ModeFallbackCommand(targetMode string, _ agent.KeymapContext) stri
 	return ""
 }
 
-// InterruptFor resolves Claude Code's active turn interrupt key: chat:cancel
-// (default Escape), falling back to app:interrupt (default Ctrl+C) when
-// chat:cancel is explicitly unbound.
-func (*Agent) InterruptFor(kc agent.KeymapContext) []byte {
-	km := loadClaudeKeymap(kc.Env)
+// InterruptStepsFor resolves Claude Code's active turn interrupt key steps:
+// chat:cancel (default Escape), falling back to app:interrupt (default Ctrl+C)
+// when chat:cancel is explicitly unbound.
+func (*Agent) InterruptStepsFor(kc agent.KeymapContext) [][]byte {
+	km := loadClaudeKeymap(kc)
 	for _, act := range []string{"chat:cancel", "app:interrupt"} {
 		cands := km.candidates([]string{"chat", "global"}, act)
-		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil && len(b) > 0 {
-			return b
+		if steps, _, err := encodeStepsFirstDistinct(kc, cands, true); err == nil && len(steps) > 0 {
+			return steps
 		}
 	}
 	return nil
 }
 
-// SubmitKeys resolves Claude Code's mid-turn Queue (chat:queueSubmit, default
+// InterruptFor resolves Claude Code's active turn interrupt key bytes.
+func (a *Agent) InterruptFor(kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.InterruptStepsFor(kc))
+}
+
+// SubmitSteps resolves Claude Code's mid-turn Queue (chat:queueSubmit, default
 // Ctrl+X Enter) and Steer (chat:sendNow, default Ctrl+Enter with legacy
-// Ctrl+X Ctrl+S fallback) key sequences.
-func (*Agent) SubmitKeys(mode agent.SubmitMode, kc agent.KeymapContext) ([]byte, error) {
+// Ctrl+X Ctrl+S fallback) per-step key sequences.
+func (*Agent) SubmitSteps(mode agent.SubmitMode, kc agent.KeymapContext) ([][]byte, error) {
 	switch mode {
 	case agent.SubmitDefault:
-		return kc.EncodeKeys([]string{"Enter"})
+		return kc.EncodeSteps([]string{"Enter"})
 	case agent.SubmitQueue:
-		km := loadClaudeKeymap(kc.Env)
+		km := loadClaudeKeymap(kc)
 		cands := km.candidates([]string{"chat", "global"}, "chat:queueSubmit")
-		b, _, err := encodeFirstDistinct(kc, cands, true)
+		steps, _, err := encodeStepsFirstDistinct(kc, cands, true)
 		if err != nil {
 			return nil, fmt.Errorf("claude queue submit: %w", err)
 		}
-		return b, nil
+		return steps, nil
 	case agent.SubmitSteer:
-		km := loadClaudeKeymap(kc.Env)
+		km := loadClaudeKeymap(kc)
 		cands := km.candidates([]string{"chat", "global"}, "chat:sendNow", "chat:steer")
-		b, _, err := encodeFirstDistinct(kc, cands, true)
+		steps, _, err := encodeStepsFirstDistinct(kc, cands, true)
 		if err != nil {
 			return nil, fmt.Errorf("claude steer submit: %w", err)
 		}
-		return b, nil
+		return steps, nil
 	default:
 		return nil, fmt.Errorf("unsupported submit mode %d", mode)
 	}
 }
 
+// SubmitKeys resolves Claude Code's mid-turn Queue and Steer key sequences.
+func (a *Agent) SubmitKeys(mode agent.SubmitMode, kc agent.KeymapContext) ([]byte, error) {
+	steps, err := a.SubmitSteps(mode, kc)
+	if err != nil {
+		return nil, err
+	}
+	return agent.JoinChordSteps(steps), nil
+}
+
 // TUIActions returns Claude Code's resolved TUI actions for the active session
 // keybindings: rewind (Esc Esc or /rewind), transcript toggle (Ctrl+O), and
-// background tasks (Ctrl+B).
+// background tasks (task:background in Task/Chat/Global, default Ctrl+B).
 func (*Agent) TUIActions(kc agent.KeymapContext) []agent.TUIAction {
-	km := loadClaudeKeymap(kc.Env)
+	km := loadClaudeKeymap(kc)
 	var actions []agent.TUIAction
 
-	rewindCands := km.candidates([]string{"chat", "global"}, "chat:rewind", "app:rewind", "command:/rewind", "command:rewind")
-	if _, tokens, err := encodeFirstDistinct(kc, rewindCands, false); err == nil && len(tokens) > 0 {
+	rewindCands := km.candidates(
+		[]string{"chat", "global"},
+		"chat:openMessageSelector",
+		"openMessageSelector",
+		"chat:rewind",
+		"app:rewind",
+		"command:/rewind",
+		"command:rewind",
+	)
+	if _, tokens, err := encodeStepsFirstDistinct(kc, rewindCands, true); err == nil && len(tokens) > 0 {
 		actions = append(actions, agent.TUIAction{
 			ID:      agent.TUIActionRewind,
 			Keys:    tokens,
@@ -350,15 +439,15 @@ func (*Agent) TUIActions(kc agent.KeymapContext) []agent.TUIAction {
 	}
 
 	transcriptCands := km.candidates([]string{"chat", "global"}, "app:toggleTranscript")
-	if _, tokens, err := encodeFirstDistinct(kc, transcriptCands, false); err == nil && len(tokens) > 0 {
+	if _, tokens, err := encodeStepsFirstDistinct(kc, transcriptCands, true); err == nil && len(tokens) > 0 {
 		actions = append(actions, agent.TUIAction{
 			ID:   agent.TUIActionToggleTranscript,
 			Keys: tokens,
 		})
 	}
 
-	bgCands := km.candidates([]string{"chat", "global"}, "app:background", "chat:background", "task:background")
-	if _, tokens, err := encodeFirstDistinct(kc, bgCands, false); err == nil && len(tokens) > 0 {
+	bgCands := km.candidates([]string{"task", "chat", "global"}, "task:background", "chat:background", "app:background")
+	if _, tokens, err := encodeStepsFirstDistinct(kc, bgCands, true); err == nil && len(tokens) > 0 {
 		actions = append(actions, agent.TUIAction{
 			ID:   agent.TUIActionBackgroundTasks,
 			Keys: tokens,

@@ -41,29 +41,43 @@ func (a *Agent) Recall(screen string) []byte {
 // RecallFor resolves the key sequence that steps Claude Code back toward its
 // main prompt using kc's user keybindings and live terminal keyboard mode.
 func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.RecallStepsFor(screen, kc))
+}
+
+// RecallStepsFor resolves per-step encoded chord slices that step Claude Code
+// back toward its main prompt.
+func (a *Agent) RecallStepsFor(screen string, kc agent.KeymapContext) [][]byte {
 	trimmed := strings.TrimRight(screen, " \t\r\n")
 	in := detect.Input{Screen: trimmed}
 	switch recallRules.Detect(in).ID {
 	case "transcript_viewer":
-		km := loadClaudeKeymap(kc.Env)
-		cands := km.candidates([]string{"transcript", "global"}, "app:toggleTranscript", "transcript:exit")
-		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil {
-			return b
+		km := loadClaudeKeymap(kc)
+		for _, act := range []string{"app:toggleTranscript", "transcript:exit"} {
+			cands := km.candidates([]string{"transcript", "global"}, act)
+			if steps, _, err := encodeStepsFirstDistinct(kc, cands, true); err == nil {
+				return steps
+			}
 		}
 		return nil
 	case "btw_overlay", "model_picker":
-		km := loadClaudeKeymap(kc.Env)
-		cands := km.candidates([]string{"confirmation", "chat", "global"}, "confirmation:cancel", "chat:cancel")
-		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil {
-			return b
+		km := loadClaudeKeymap(kc)
+		cands := km.candidates(
+			[]string{"confirmation", "select", "help", "chat", "global"},
+			"confirm:no", "confirmation:cancel", "select:cancel", "help:dismiss", "chat:cancel",
+		)
+		if steps, _, err := encodeStepsFirstDistinct(kc, cands, true); err == nil {
+			return steps
 		}
 		return nil
 	}
 	if _, st := a.SideQuestionParse(trimmed); st != agent.SideQuestionNone {
-		km := loadClaudeKeymap(kc.Env)
-		cands := km.candidates([]string{"confirmation", "chat", "global"}, "confirmation:cancel", "chat:cancel")
-		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil {
-			return b
+		km := loadClaudeKeymap(kc)
+		cands := km.candidates(
+			[]string{"confirmation", "select", "help", "chat", "global"},
+			"confirm:no", "confirmation:cancel", "select:cancel", "help:dismiss", "chat:cancel",
+		)
+		if steps, _, err := encodeStepsFirstDistinct(kc, cands, true); err == nil {
+			return steps
 		}
 		return nil
 	}
@@ -71,10 +85,17 @@ func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
 	if step == "" {
 		return nil
 	}
-	if b, err := kc.EncodeKeys([]string{step}); err == nil {
-		return b
+	if steps, err := kc.EncodeSteps([]string{step}); err == nil {
+		return steps
 	}
 	return nil
+}
+
+// HasOverlayView reports whether an overlay, transcript viewer, picker, or
+// sub-agent view currently covers Claude Code's main prompt, independent of
+// user keymap unbinds.
+func (a *Agent) HasOverlayView(screen string) bool {
+	return a.hasOverlayOrSubagentView(strings.TrimRight(screen, " \t\r\n"))
 }
 
 func (a *Agent) hasOverlayOrSubagentView(trimmed string) bool {

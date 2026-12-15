@@ -301,9 +301,14 @@ func (m *model) stopTurn(id string) {
 		_, err = c.Send(ctx, &protocol.Send{NodeId: nodeID, SessionId: id, Keys: keys})
 		return struct{}{}, err
 	}, func(_ struct{}, err error) {
-		if err != nil && conn != nil && (client.Unreachable(err) || protocol.HasCode(err, protocol.CodeUnsupported)) {
-			conn.Send(keys)
+		if err == nil {
+			return
 		}
+		if conn != nil && (client.Unreachable(err) || protocol.HasCode(err, protocol.CodeUnsupported)) {
+			conn.Send(keys)
+			return
+		}
+		m.chatState(id).host.setSendNote(Tf("Could not stop the turn: %s", err.Error()))
 	})
 }
 

@@ -58,27 +58,33 @@ func TestCodexKeymapDefaultsUserAndProjectOverrides(t *testing.T) {
 		t.Fatalf("default InterruptFor = %q, want \\x1b", got)
 	}
 
-	// User config sets shortcuts, project .codex/config.toml overrides queue/steer
-	// and unbinds cycle_mode.
+	// Real Codex 0.174.0 [tui.keymap.{global,chat,composer,pager}] schema:
+	// user config customizes shortcuts, project .codex/config.toml overrides
+	// composer.queue/composer.submit and unbinds chat.next_permission_mode & chat.prompt_stack_back.
 	userTOML := `
-[tui.keymap]
-cycle_mode = "Alt+M"
-queue = "Ctrl+Q"
-interrupt = "Ctrl+G"
-subagent_prev = "Ctrl+H"
+[tui.keymap.chat]
+next_permission_mode = "Alt+M"
+interrupt_turn = "Ctrl+G"
 
-[tui.keymap.transcript]
-toggle_transcript = "Ctrl+O"
-transcript_exit = "x"
-`
-	projectTOML := `
-[tui.keymap]
-cycle_mode = "none"
+[tui.keymap.global]
+open_transcript = "Ctrl+O"
+open_agents = "Ctrl+B"
+focus_pane_left = "Ctrl+H"
+
+[tui.keymap.pager]
+close_transcript = "x"
 
 [tui.keymap.composer]
-"ctrl+x enter" = "queue"
-steer = ["Ctrl+S"]
-rewind = []
+queue = "Ctrl+Q"
+`
+	projectTOML := `
+[tui.keymap.chat]
+next_permission_mode = "none"
+prompt_stack_back = []
+
+[tui.keymap.composer]
+queue = "Ctrl+X Enter"
+submit = ["Ctrl+S"]
 `
 	env, proj := setupCodexKeymapEnv(t, userTOML, projectTOML)
 	kc := agent.KeymapContext{Env: env, Project: proj}
@@ -99,7 +105,7 @@ rewind = []
 		t.Fatalf("user-overridden InterruptFor = %q, want \\x07 (Ctrl+G)", got)
 	}
 
-	// RecallFor uses remapped subagent_prev (Ctrl+H = 0x08), transcript_exit ("x"), and interrupt (Ctrl+G).
+	// RecallFor uses remapped focus_pane_left (Ctrl+H = 0x08), pager.close_transcript ("x"), and chat.interrupt_turn (Ctrl+G).
 	subScreen := "  >_ OpenAI Codex\n\n› Viewing sub-agent — direct input is disabled\n\n  ← for agents"
 	if got := a.RecallFor(subScreen, kc); string(got) != "\x08" {
 		t.Fatalf("RecallFor(sub_agent) = %q, want \\x08 (Ctrl+H)", got)
@@ -113,7 +119,7 @@ rewind = []
 		t.Fatalf("SideQuestionDismissFor = %q, want \\x07 (Ctrl+G)", got)
 	}
 
-	// TUIActions omits unbound rewind, exposes remapped Ctrl+O transcript and /agents background command.
+	// TUIActions omits unbound rewind, exposes remapped Ctrl+O open_transcript and Ctrl+B open_agents + /agents fallback.
 	acts := map[string]agent.TUIAction{}
 	for _, act := range a.TUIActions(kc) {
 		acts[act.ID] = act
@@ -124,8 +130,63 @@ rewind = []
 	if tr := acts[agent.TUIActionToggleTranscript]; !slices.Equal(tr.Keys, []string{"Ctrl+o"}) {
 		t.Fatalf("toggle_transcript TUIAction = %+v, want [Ctrl+o]", tr)
 	}
-	if bg := acts[agent.TUIActionBackgroundTasks]; bg.Command != "/agents" {
-		t.Fatalf("background_tasks TUIAction = %+v, want command=/agents", bg)
+	if bg := acts[agent.TUIActionBackgroundTasks]; !slices.Equal(bg.Keys, []string{"Ctrl+b"}) || bg.Command != "/agents" {
+		t.Fatalf("background_tasks TUIAction = %+v, want keys=[Ctrl+b] command=/agents", bg)
+	}
+
+	// Direct-SSH Remote=true and ambient-isolated Recall() ignore local TOML files.
+	remoteKC := agent.KeymapContext{Env: env, Project: proj, Remote: true}
+	if got := a.InterruptFor(remoteKC); string(got) != "\x1b" {
+		t.Fatalf("Remote InterruptFor = %q, want default \\x1b", got)
+	}
+	if got := a.ModeKeyFor(remoteKC); string(got) != "\x1b[Z" {
+		t.Fatalf("Remote ModeKeyFor = %q, want default \\x1b[Z", got)
+	}
+	if got := a.Recall(sideScreen); string(got) != "\x1b" {
+		t.Fatalf("ambient-isolated Recall(sideScreen) = %q, want default \\x1b", got)
+	}
+}
+
+func TestCodexKeymapContextIsolationAndInvalidValuePreservation(t *testing.T) {
+	a := New()
+	// Setting Escape/close/cancel in pager, transcript, or approval contexts must NEVER
+	// clobber chat.interrupt_turn; invalid arrays ["bad_key"] and boolean true must
+	// preserve built-in defaults instead of unbinding.
+	userTOML := `
+[tui.keymap.pager]
+close_transcript = "Escape"
+close = "q"
+
+[tui.keymap.transcript]
+transcript_exit = "Escape"
+close = "q"
+
+[tui.keymap.approval]
+cancel = "Escape"
+decline = "n"
+
+[tui.keymap.chat]
+next_permission_mode = ["not_a_real_key"]
+"shift+tab" = true
+
+[tui.keymap.composer]
+queue = ["bogus_chord"]
+`
+	env, proj := setupCodexKeymapEnv(t, userTOML, "")
+	kc := agent.KeymapContext{Env: env, Project: proj}
+
+	if got := a.InterruptFor(kc); string(got) != "\x1b" {
+		t.Fatalf("InterruptFor after pager/approval Escape bindings = %q, want untouched \\x1b", got)
+	}
+	if got := a.ModeKeyFor(kc); string(got) != "\x1b[Z" {
+		t.Fatalf("ModeKeyFor after invalid array and bool true = %q, want preserved \\x1b[Z", got)
+	}
+	if q, err := a.SubmitKeys(agent.SubmitQueue, kc); err != nil || string(q) != "\t" {
+		t.Fatalf("SubmitQueue after invalid array = (%q, %v), want preserved \\t", q, err)
+	}
+	trScreen := "  ↑/↓ to scroll   pgup/pgdn to page   home/end to jump\n  q to quit   esc to edit prev"
+	if got := a.RecallFor(trScreen, kc); string(got) != "\x1b" {
+		t.Fatalf("RecallFor(transcript) with pager.close_transcript=Escape = %q, want \\x1b", got)
 	}
 }
 
@@ -154,9 +215,34 @@ func TestCodexTUIModesAndScreenMode(t *testing.T) {
 			"plan",
 		},
 		{
-			"read-only footer",
+			"--sandbox read-only footer maps to default collaboration mode",
 			"• Ready\n\n› \n\n  [read-only] · GPT-6-Luna medium",
-			"readOnly",
+			"default",
+		},
+		{
+			"--full-auto / danger-full-access footer maps to default collaboration mode",
+			"• Ready\n\n› \n\n  full access · auto-edit · GPT-6-Luna medium",
+			"default",
+		},
+		{
+			"plan mode under --sandbox read-only reports plan",
+			"• Planning\n\n› \n\n  ⏸ plan mode on · [read-only] · GPT-6-Luna medium",
+			"plan",
+		},
+		{
+			"assistant reply and single-line draft mentioning plan mode do not false-positive",
+			"• Assistant: plan mode on and [plan] and mode: plan are explained here\n\n› please turn off plan mode on this repo\n\n  [read-only] · GPT-6-Luna medium\n  ? for shortcuts",
+			"default",
+		},
+		{
+			"multi-paragraph borderless draft mentioning plan mode does not false-positive",
+			"• Ready\n\n› first paragraph of draft\n\nplan mode on in second paragraph\n\n  GPT-6-Luna medium · ~/repo\n  ? for shortcuts",
+			"default",
+		},
+		{
+			"framed composer draft mentioning plan mode does not false-positive",
+			"• Ready\n────────────────────────────────────────\n› plan mode on inside composer\n────────────────────────────────────────\n  full access · GPT-6-Luna medium",
+			"default",
 		},
 		{
 			"subagent view suppresses mode",
@@ -174,4 +260,39 @@ func TestCodexTUIModesAndScreenMode(t *testing.T) {
 			t.Errorf("%s: ScreenMode = %q, want %q", tc.name, got, tc.want)
 		}
 	}
+}
+
+func FuzzCodexKeymap(f *testing.F) {
+	seeds := [][]byte{
+		[]byte(""),
+		[]byte("[tui.keymap.chat]\ninterrupt_turn = \"Ctrl+G\"\nnext_permission_mode = \"Alt+M\"\n"),
+		[]byte("[tui.keymap.pager]\nclose_transcript = \"Escape\"\nclose = \"q\"\n"),
+		[]byte("[tui.keymap.composer]\nqueue = [\"Ctrl+X Enter\", \"bad\"]\nsubmit = false\n"),
+		[]byte("[tui.keymap]\n\"shift+tab\" = true\n\"escape\" = \"none\"\n"),
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	var kc agent.KeymapContext
+	f.Fuzz(func(t *testing.T, data []byte) {
+		raw, ok := parseCodexKeymapTOML(data)
+		if !ok {
+			return
+		}
+		km := defaultCodexKeymapValue().clone()
+		km.applyKeymapTable(raw)
+		for _, act := range []string{
+			codexActInterrupt,
+			codexActCycleMode,
+			codexActQueue,
+			codexActSteer,
+			codexActRewind,
+			codexActToggleTranscript,
+			codexActTranscriptExit,
+			codexActBackgroundTasks,
+			codexActSubagentPrev,
+		} {
+			_, _, _ = km.encodeActionSteps(kc, act, true)
+		}
+	})
 }

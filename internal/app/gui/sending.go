@@ -187,11 +187,15 @@ func (m *model) submitWithMode(id string, conn *termConn, draft, text string, mo
 	if m.hostable(id) && (mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED || m.canQueueSteerPeek(id)) {
 		state := m.chatState(id)
 		m.sendingPrompt(state, text)
+		var hostKeys []byte
+		if mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
+			hostKeys = enter
+		}
 		hosted = &protocol.SessionAction{
 			NodeId: nodeID, SessionId: id, ClientId: hostClient.id, ClientSeq: hostClient.seq.Add(1),
 			Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{
 				Text:       text,
-				Keys:       enter,
+				Keys:       hostKeys,
 				ClearDraft: true,
 				SubmitMode: mode,
 			}},

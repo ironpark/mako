@@ -35,6 +35,11 @@ var builtins = []agent.Command{
 	{Name: "teamwork", Description: "Coordinate a team of autonomous agents"},
 }
 
+// BuiltinCommands returns agy's static built-in slash commands without disk I/O.
+func (*Agent) BuiltinCommands() []agent.Command {
+	return append([]agent.Command(nil), builtins...)
+}
+
 // Commands returns agy's built-in slash commands along with discovered user
 // and project skills.
 func (*Agent) Commands(project string, env map[string]string) []agent.Command {

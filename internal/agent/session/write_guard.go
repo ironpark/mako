@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/gostty"
 	"github.com/ironpark/gostty/input"
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/kitty"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -371,7 +372,7 @@ func shiftedCodepoint(cp rune) rune {
 		return unicode.ToUpper(cp)
 	}
 	if cp >= 0 && cp <= 0x7f {
-		if sc, ok := unshiftedASCIIShifted[byte(cp)]; ok {
+		if sc, ok := agent.ShiftedASCII(byte(cp)); ok {
 			return rune(sc)
 		}
 	}

@@ -264,11 +264,20 @@ func (a *Agent) SideQuestionDismiss(screen string) []byte {
 // SideQuestionDismissFor resolves Claude Code's overlay dismiss shortcut
 // against kc's user keybindings and live terminal keyboard mode.
 func (a *Agent) SideQuestionDismissFor(screen string, kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.SideQuestionDismissStepsFor(screen, kc))
+}
+
+// SideQuestionDismissStepsFor resolves Claude Code's overlay dismiss shortcut
+// as per-step chord slices.
+func (a *Agent) SideQuestionDismissStepsFor(screen string, kc agent.KeymapContext) [][]byte {
 	if _, st := a.SideQuestionParse(screen); st != agent.SideQuestionNone {
-		km := loadClaudeKeymap(kc.Env)
-		cands := km.candidates([]string{"confirmation", "chat", "global"}, "confirmation:cancel", "chat:cancel")
-		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil {
-			return b
+		km := loadClaudeKeymap(kc)
+		cands := km.candidates(
+			[]string{"confirmation", "select", "help", "chat", "global"},
+			"confirm:no", "confirmation:cancel", "select:cancel", "help:dismiss", "chat:cancel",
+		)
+		if steps, _, err := encodeStepsFirstDistinct(kc, cands, true); err == nil {
+			return steps
 		}
 	}
 	return nil

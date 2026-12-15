@@ -215,10 +215,16 @@ func (a *Agent) SideQuestionDismiss(screen string) []byte {
 // SideQuestionDismissFor resolves Codex's overlay dismiss shortcut against
 // kc's user/project keybindings and live terminal keyboard mode.
 func (a *Agent) SideQuestionDismissFor(screen string, kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.SideQuestionDismissStepsFor(screen, kc))
+}
+
+// SideQuestionDismissStepsFor resolves Codex's overlay dismiss shortcut as
+// per-step chord slices.
+func (a *Agent) SideQuestionDismissStepsFor(screen string, kc agent.KeymapContext) [][]byte {
 	if _, st := a.SideQuestionParse(screen); st != agent.SideQuestionNone {
-		km := loadCodexKeymap(kc.Env, kc.Project)
-		if b, _, err := km.encodeAction(kc, codexActInterrupt); err == nil {
-			return b
+		km := loadCodexKeymap(kc)
+		if steps, _, err := km.encodeActionSteps(kc, codexActInterrupt, true); err == nil {
+			return steps
 		}
 	}
 	return nil

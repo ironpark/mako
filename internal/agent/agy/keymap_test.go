@@ -36,17 +36,16 @@ func TestAgyKeymapOverridesEmptyArrayUnbindsAndTUIActions(t *testing.T) {
 	if got := a.InterruptFor(kc0); string(got) != "\x1b" {
 		t.Fatalf("default InterruptFor = %q, want \\x1b", got)
 	}
-	if got := a.ApproveSubagentKeysFor(kc0); string(got) != "\x0b" {
-		t.Fatalf("default ApproveSubagentKeysFor = %q, want \\x0b (Ctrl+K)", got)
-	}
 
-	// Custom keybindings.json with [] unbinds and chord remaps.
+	// Custom keybindings.json with [] unbinds, chord remaps, non-CLI namespace isolation,
+	// and invalid chord array preservation.
 	env := writeAgyKeybindings(t, `{
-  "cycle_mode": [],
-  "cancel": ["Ctrl+G"],
+  "cli.cycle_mode": [],
+  "cli.escape": ["Ctrl+G"],
+  "confirm.no": ["Escape"],
+  "swarm.cancel": ["q"],
   "expand_tool_output": ["Ctrl+X t"],
-  "artifact_review": [],
-  "approve_subagent": ["alt+a"]
+  "view.review_artifact": []
 }`)
 	kc := agent.KeymapContext{Env: env}
 
@@ -58,9 +57,6 @@ func TestAgyKeymapOverridesEmptyArrayUnbindsAndTUIActions(t *testing.T) {
 	}
 	if got := a.InterruptFor(kc); string(got) != "\x07" {
 		t.Fatalf("remapped InterruptFor = %q, want \\x07 (Ctrl+G)", got)
-	}
-	if got := a.ApproveSubagentKeysFor(kc); string(got) != "\x1ba" {
-		t.Fatalf("remapped ApproveSubagentKeysFor = %q, want \\x1ba (Alt+A)", got)
 	}
 
 	btwScreen := "╭────────────────────╮\n│ /btw quick check   │\n│ Done.              │\n│ Esc to dismiss     │\n╰────────────────────╯\n────────────────────\n> \n────────────────────\n? for shortcuts   Gemini 4 Neon · high"
@@ -80,6 +76,29 @@ func TestAgyKeymapOverridesEmptyArrayUnbindsAndTUIActions(t *testing.T) {
 	}
 	if ar := acts[agent.TUIActionArtifactReview]; len(ar.Keys) != 0 || ar.Command != "/artifact" {
 		t.Fatalf("artifact_review TUIAction when []-unbound = %+v, want keys=[] command=/artifact", ar)
+	}
+
+	// Direct-SSH Remote=true and Env=nil return built-in defaults.
+	remoteKC := agent.KeymapContext{Env: env, Remote: true}
+	if got := a.InterruptFor(remoteKC); string(got) != "\x1b" {
+		t.Fatalf("Remote InterruptFor = %q, want default \\x1b", got)
+	}
+	if got := a.Recall(btwScreen); string(got) != "\x1b" {
+		t.Fatalf("ambient-isolated Recall = %q, want default \\x1b", got)
+	}
+
+	// Non-empty array of invalid keys ["bad_key"] preserves default instead of unbinding,
+	// and confirm.no=["Escape"] does not clobber cli.escape=["Escape"].
+	envInvalid := writeAgyKeybindings(t, `{
+  "cli.cycle_mode": ["not_a_key"],
+  "confirm.no": ["Escape"]
+}`)
+	kcInvalid := agent.KeymapContext{Env: envInvalid}
+	if got := a.ModeKeyFor(kcInvalid); string(got) != "\x1b[Z" {
+		t.Fatalf("ModeKeyFor after invalid array = %q, want preserved \\x1b[Z", got)
+	}
+	if got := a.InterruptFor(kcInvalid); string(got) != "\x1b" {
+		t.Fatalf("InterruptFor after confirm.no=[Escape] = %q, want untouched \\x1b", got)
 	}
 }
 
@@ -122,4 +141,26 @@ func TestAgyCommandsIncludesKeybindingsAndIsolatesHome(t *testing.T) {
 	if _, leaked := byName["leaked-ambient"]; leaked {
 		t.Fatal("agy Commands leaked skill from ambient HOME instead of explicit env map")
 	}
+}
+
+func FuzzAgyKeymap(f *testing.F) {
+	seeds := [][]byte{
+		[]byte(`{}`),
+		[]byte(`{"cli.cycle_mode":[],"cli.escape":["Ctrl+G"],"confirm.no":["Escape"]}`),
+		[]byte(`{"view.review_artifact":null,"expand_tool_output":["bad_key"]}`),
+		[]byte(`{"cli.cancel":"Escape q"}`),
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	var kc agent.KeymapContext
+	f.Fuzz(func(t *testing.T, data []byte) {
+		km, ok := parseAgyKeymapBytes(data)
+		if !ok || km == nil {
+			t.Fatalf("parseAgyKeymapBytes returned (%v, %v), want non-nil", km, ok)
+		}
+		for _, act := range []string{agyActCycleMode, agyActCancel, agyActExpandToolOutput, agyActArtifactReview} {
+			_, _, _ = km.encodeActionSteps(kc, act)
+		}
+	})
 }

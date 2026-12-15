@@ -131,6 +131,7 @@ func AttachCoreWithSpec(
 			_ = p.resize(spec.Cols, spec.Rows, spec.CellWidth, spec.CellHeight)
 		}
 	}
+	s.refreshTUIActions(false)
 
 	if d, ok := registry.As[agent.Screen](spec.Agent); ok {
 		s.screen = &screenWatch{rules: d.ScreenRules()}

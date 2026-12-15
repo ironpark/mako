@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -47,7 +49,7 @@ var canonicalTUIActions = []tuiActionSpec{
 		action:      agent.TUIActionRewind,
 		slashName:   "tui-rewind",
 		paletteID:   i18n.N("Open terminal rewind picker"),
-		description: i18n.N("Open the agent terminal rewind and checkpoint picker (Esc Esc)"),
+		description: i18n.N("Open the agent terminal rewind and checkpoint picker"),
 		keys:        []string{"rewind", "fork", "checkpoint", "escape", "tui"},
 	},
 }
@@ -86,6 +88,11 @@ func sessionSupportsTUIAction(conn connState, nodes []*protocol.Node, s *protoco
 	if s == nil || s.GetState() != protocol.StateRunning || s.GetHeadless() {
 		return false
 	}
+	status := s.GetStatus()
+	if protocol.AtWork(status) || s.GetBusy() || status == protocol.AgentWaiting ||
+		s.GetApproval() != nil || s.GetDialog() != nil {
+		return false
+	}
 	if !slices.Contains(s.GetControls().GetTuiActions(), action) {
 		return false
 	}
@@ -115,14 +122,41 @@ func (m *model) canRunTUIAction(id, action string) bool {
 	return sessionSupportsTUIAction(m.sessions.Conn.Get(), m.sessions.Nodes.Get(), s, action)
 }
 
+func sessionHasOwnSlashCommand(s *protocol.SessionInfo, existing []*protocol.Command, name string) bool {
+	if slices.ContainsFunc(existing, func(c *protocol.Command) bool {
+		return strings.EqualFold(c.GetName(), name)
+	}) {
+		return true
+	}
+	if s != nil {
+		if bc, ok := registry.As[agent.BuiltinCommands](s.GetAgent()); ok {
+			if slices.ContainsFunc(bc.BuiltinCommands(), func(c agent.Command) bool {
+				return strings.EqualFold(c.Name, name)
+			}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // matchTUIActionCommand checks whether draft is a bare slash command matching an
-// enabled canonical TUI action on session id.
-func (m *model) matchTUIActionCommand(id, draft string) (string, bool) {
+// enabled canonical TUI action on session id that does not collide with any of
+// the session/agent's own slash commands.
+func (m *model) matchTUIActionCommand(id string, state *chatState, draft string) (string, bool) {
 	trimmed := strings.TrimSpace(draft)
 	if !strings.HasPrefix(trimmed, "/") || strings.ContainsAny(trimmed, " \t\n") {
 		return "", false
 	}
 	name := strings.ToLower(trimmed[1:])
+	s, _ := m.session(id)
+	var existing []*protocol.Command
+	if state != nil && state.menu != nil {
+		existing = ggui.Peek(state.menu.commands)
+	}
+	if sessionHasOwnSlashCommand(s, existing, name) {
+		return "", false
+	}
 	for _, spec := range canonicalTUIActions {
 		if spec.slashName == name && m.canRunTUIActionPeek(id, spec.action) {
 			return spec.action, true
@@ -131,18 +165,30 @@ func (m *model) matchTUIActionCommand(id, draft string) (string, bool) {
 	return "", false
 }
 
-// runTUIAction switches session id to its Terminal view (so the user sees the
-// opened TUI overlay) and dispatches Send.TuiAction through the daemon.
+// runTUIAction dispatches Send.TuiAction through the daemon and switches
+// session id to its Terminal view once the action succeeds (surfacing any RPC
+// error directly in the active Chat composer note or a toast).
 func (m *model) runTUIAction(id, action string) {
 	s, ok := m.session(id)
 	if !ok || !m.link.isLinked() || !m.canRunTUIActionPeek(id, action) {
 		return
 	}
-	if m.chatOn(id) && m.canSwitchSessionView(id) {
-		m.setChatMode(id, false)
-	}
 	nodeID := m.remoteID(s.GetNodeId())
 	post := m.post
+	finish := func(err error) {
+		if err != nil {
+			if m.chatOn(id) {
+				m.chatState(id).host.setSendNote(Tf("Could not run terminal action: %s", err.Error()))
+			} else {
+				m.toast(ui.Toast(T("Could not run terminal action"), err.Error()).Destructive())
+			}
+			return
+		}
+		m.chatState(id).host.setSendNote("")
+		if m.chatOn(id) && m.canSwitchSessionView(id) {
+			m.setChatMode(id, false)
+		}
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -150,10 +196,10 @@ func (m *model) runTUIAction(id, action string) {
 		if err == nil {
 			_, err = c.RunTUIAction(ctx, nodeID, id, action)
 		}
-		if err != nil && post != nil {
-			post(func() {
-				m.chatState(id).host.setSendNote(Tf("Could not run terminal action: %s", err.Error()))
-			})
+		if post != nil {
+			post(func() { finish(err) })
+		} else {
+			finish(err)
 		}
 	}()
 }
@@ -176,6 +222,7 @@ func (m *model) tuiActionPaletteCommands(selected string) []command {
 }
 
 func (m *model) tuiActionMenuItems(id, query string, state *chatState, existing []*protocol.Command) []menuItem {
+	s, _ := sessionIn(m.sessions.list(), id)
 	var items []menuItem
 	for _, spec := range canonicalTUIActions {
 		if !m.canRunTUIAction(id, spec.action) {
@@ -184,9 +231,7 @@ func (m *model) tuiActionMenuItems(id, query string, state *chatState, existing 
 		if !strings.HasPrefix(spec.slashName, query) && !strings.Contains(spec.slashName, query) {
 			continue
 		}
-		if slices.ContainsFunc(existing, func(c *protocol.Command) bool {
-			return strings.EqualFold(c.GetName(), spec.slashName)
-		}) {
+		if sessionHasOwnSlashCommand(s, existing, spec.slashName) {
 			continue
 		}
 		act := spec.action
@@ -197,9 +242,7 @@ func (m *model) tuiActionMenuItems(id, query string, state *chatState, existing 
 			tag:         commandSource("mako"),
 			complete:    slash,
 			take: func() {
-				if m.composerDraft(id) == ggui.Peek(state.draft) {
-					m.setComposerDraft(id, "")
-				}
+				m.setComposerDraft(id, "")
 				m.runTUIAction(id, act)
 			},
 		})

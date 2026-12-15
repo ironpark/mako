@@ -421,7 +421,7 @@ func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r
 		_, err := s.Write(payload)
 		return err
 	}
-	return d.sendToSessionWithMode(ctx, s, text, keys, mode)
+	return d.sendToSessionInternal(ctx, s, text, keys, len(keyNames) > 0, mode)
 }
 
 func isHeadlessInterruptKey(ev input.KeyEvent) bool {
@@ -556,6 +556,10 @@ func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text str
 }
 
 func (d *Daemon) sendToSessionWithMode(ctx context.Context, s *session.Session, text string, keys []byte, mode agent.SubmitMode) error {
+	return d.sendToSessionInternal(ctx, s, text, keys, false, mode)
+}
+
+func (d *Daemon) sendToSessionInternal(ctx context.Context, s *session.Session, text string, keys []byte, hasExplicitKeyNames bool, mode agent.SubmitMode) error {
 	ctrl, err := d.turnSubmitterFor(s)
 	if err != nil {
 		return err
@@ -591,8 +595,8 @@ func (d *Daemon) sendToSessionWithMode(ctx context.Context, s *session.Session, 
 		s.ClearAuthErrorNow()
 		return nil
 	}
-	if text == "" && isInterruptKeys(keys) {
-		if ctrl != nil && canAbortTurnNatively(s, text, keys) {
+	if !hasExplicitKeyNames && canAbortTurnNatively(s, text, keys) {
+		if ctrl != nil {
 			st, err := ctrl.InterruptTurn(ctx)
 			switch st {
 			case DeliveryAccepted:
@@ -601,11 +605,7 @@ func (d *Daemon) sendToSessionWithMode(ctx context.Context, s *session.Session, 
 				return newUncertainDeliveryError(err)
 			}
 		}
-		intKeys := s.InterruptBytes()
-		if len(intKeys) == 0 {
-			return errors.New("interrupt shortcut is unbound in the agent's keybindings")
-		}
-		return s.Send("", intKeys)
+		return s.SendInterrupt()
 	}
 	deliveredNatively := false
 	if ctrl != nil && canDeliverUserPromptNatively(s, text, keys) {
@@ -643,7 +643,10 @@ func isInterruptKeys(keys []byte) bool {
 }
 
 // canAbortTurnNatively reports whether a Send request is a bare interrupt
-// request safe to route through an agent's native turn-abort controller.
+// request safe to route through turn-abort handling (native controller or
+// keymap-resolved interrupt shortcut). Bare Escape while idle, during an open
+// terminal dialog, or while waiting on a terminal prompt without an out-of-band
+// approval card is passed straight through to the PTY untouched.
 func canAbortTurnNatively(s *session.Session, text string, keys []byte) bool {
 	if text != "" || !isInterruptKeys(keys) {
 		return false
@@ -658,7 +661,7 @@ func canAbortTurnNatively(s *session.Session, text string, keys []byte) bool {
 	if info.GetStatus() == protocol.AgentWaiting && info.GetApproval() == nil {
 		return false
 	}
-	return true
+	return protocol.AtWork(info.GetStatus()) || info.GetBusy() || info.GetApproval() != nil
 }
 
 // isSubmitKeys reports whether keys is a plain Enter submission from the

@@ -54,34 +54,55 @@ func (a *Agent) Recall(screen string) []byte {
 // RecallFor resolves the key sequence that steps Codex back toward its main
 // prompt using kc's user/project keybindings and live terminal keyboard mode.
 func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.RecallStepsFor(screen, kc))
+}
+
+// RecallStepsFor resolves per-step encoded chord slices that step Codex back
+// toward its main prompt.
+func (a *Agent) RecallStepsFor(screen string, kc agent.KeymapContext) [][]byte {
 	id := recallRules.Detect(detect.Input{Screen: screen}).ID
 	if id == "" {
 		if _, st := a.SideQuestionParse(screen); st != agent.SideQuestionNone {
-			km := loadCodexKeymap(kc.Env, kc.Project)
-			if b, _, err := km.encodeAction(kc, codexActInterrupt); err == nil {
-				return b
+			km := loadCodexKeymap(kc)
+			if steps, _, err := km.encodeActionSteps(kc, codexActInterrupt, true); err == nil {
+				return steps
 			}
 		}
 		return nil
 	}
-	km := loadCodexKeymap(kc.Env, kc.Project)
+	km := loadCodexKeymap(kc)
 	switch id {
 	case "transcript_viewer":
 		for _, act := range []string{codexActTranscriptExit, codexActToggleTranscript} {
-			if b, _, err := km.encodeAction(kc, act); err == nil {
-				return b
+			if steps, _, err := km.encodeActionSteps(kc, act, true); err == nil {
+				return steps
 			}
 		}
 	case "command_center", "shortcuts":
-		if b, _, err := km.encodeAction(kc, codexActInterrupt); err == nil {
-			return b
+		if steps, _, err := km.encodeActionSteps(kc, codexActInterrupt, true); err == nil {
+			return steps
 		}
 	case "sub_agent":
-		if b, _, err := km.encodeAction(kc, codexActSubagentPrev); err == nil {
-			return b
+		if steps, _, err := km.encodeActionSteps(kc, codexActSubagentPrev, true); err == nil {
+			return steps
 		}
 	}
 	return nil
+}
+
+// HasOverlayView reports whether an overlay, transcript pager, command center,
+// shortcuts view, or sub-agent view covers Codex's main prompt, independent of
+// user keymap unbinds.
+func (a *Agent) HasOverlayView(screen string) bool {
+	trimmed := strings.TrimRight(screen, " \t\r\n")
+	if trimmed == "" {
+		return false
+	}
+	if a.hasOverlayOrSubagentView(trimmed) {
+		return true
+	}
+	_, st := a.SideQuestionParse(trimmed)
+	return st != agent.SideQuestionNone
 }
 
 func (*Agent) hasOverlayOrSubagentView(screen string) bool {

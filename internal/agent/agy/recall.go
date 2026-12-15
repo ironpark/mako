@@ -22,18 +22,38 @@ func (a *Agent) Recall(screen string) []byte {
 
 // RecallFor resolves the key sequence that dismisses an agy overlay view using
 // kc's user keybindings and live terminal keyboard mode.
-func (*Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
+func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.RecallStepsFor(screen, kc))
+}
+
+// RecallStepsFor resolves per-step encoded chord slices that dismiss an agy
+// overlay view.
+func (a *Agent) RecallStepsFor(screen string, kc agent.KeymapContext) [][]byte {
 	trimmed := strings.TrimRight(screen, " \t\r\n")
 	if trimmed == "" {
 		return nil
 	}
-	if recallRules.Detect(detect.Input{Screen: trimmed}).ID != "" {
-		km := loadAgyKeymap(kc.Env)
-		if b, _, err := km.encodeAction(kc, agyActCancel); err == nil {
-			return b
+	if a.HasOverlayView(trimmed) {
+		km := loadAgyKeymap(kc)
+		if steps, _, err := km.encodeActionSteps(kc, agyActCancel); err == nil {
+			return steps
 		}
 	}
 	return nil
+}
+
+// HasOverlayView reports whether a modal overlay or /btw view covers agy's
+// main prompt, independent of user keymap unbinds.
+func (a *Agent) HasOverlayView(screen string) bool {
+	trimmed := strings.TrimRight(screen, " \t\r\n")
+	if trimmed == "" {
+		return false
+	}
+	if a.hasOverlayView(trimmed) {
+		return true
+	}
+	_, st := a.SideQuestionParse(trimmed)
+	return st != agent.SideQuestionNone
 }
 
 func (*Agent) hasOverlayView(trimmed string) bool {

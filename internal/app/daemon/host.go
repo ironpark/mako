@@ -1321,12 +1321,12 @@ func (h *sessionHost) sendPrompt(ctx context.Context, origin *protocol.HostOrigi
 	case text == "" && len(keys) == 0:
 		return nil, errors.New("a prompt has text or keys")
 	}
-	// Text with no keys is submitted as the composer submits it, queued or
-	// not.
-	if text != "" && len(keys) == 0 {
+	mode := submitModeFromProto(p.GetSubmitMode())
+	// Text with no keys is submitted as the composer submits it when using the
+	// default submit mode (or when queued in the offline host prompt queue).
+	if text != "" && len(keys) == 0 && (p.GetSubmitMode() == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED || p.GetQueue()) {
 		keys = []byte{'\r'}
 	}
-	mode := submitModeFromProto(p.GetSubmitMode())
 	if p.GetQueue() {
 		return h.queuePrompt(origin, text, keys, p.GetClearDraft())
 	}

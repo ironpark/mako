@@ -2,8 +2,10 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -29,26 +31,44 @@ func attachMockDaemonClient(t *testing.T, m *model, node *protocol.Node, onSend 
 			if err := s.Send(protocol.TypeWelcome, "", &protocol.Welcome{Node: node}); err != nil {
 				return
 			}
-			env, err := s.Recv()
-			if err != nil {
-				return
-			}
-			switch env.Type() {
-			case protocol.TypeSend:
-				req, err := protocol.Body[*protocol.Send](env)
+			for {
+				env, err := s.Recv()
 				if err != nil {
-					_ = protocol.WriteError(s, env.GetId(), err)
 					return
 				}
-				info, err := onSend(req)
-				if err != nil {
-					_ = protocol.WriteError(s, env.GetId(), err)
-					return
+				switch env.Type() {
+				case protocol.TypeSend:
+					req, err := protocol.Body[*protocol.Send](env)
+					if err != nil {
+						_ = protocol.WriteError(s, env.GetId(), err)
+						continue
+					}
+					info, err := onSend(req)
+					if err != nil {
+						_ = protocol.WriteError(s, env.GetId(), err)
+						continue
+					}
+					if info == nil {
+						info = &protocol.SessionInfo{Id: req.GetSessionId()}
+					}
+					_ = s.Send(protocol.TypeSessionInfo, env.GetId(), info)
+				case protocol.TypeSessionAction:
+					act, err := protocol.Body[*protocol.SessionAction](env)
+					if err != nil {
+						_ = protocol.WriteError(s, env.GetId(), err)
+						continue
+					}
+					if sp := act.GetSendPrompt(); sp != nil {
+						_, _ = onSend(&protocol.Send{
+							NodeId:     act.GetNodeId(),
+							SessionId:  act.GetSessionId(),
+							Text:       sp.GetText(),
+							Keys:       sp.GetKeys(),
+							SubmitMode: sp.GetSubmitMode(),
+						})
+					}
+					_ = s.Send(protocol.TypeSessionActionResult, env.GetId(), &protocol.SessionActionResult{})
 				}
-				if info == nil {
-					info = &protocol.SessionInfo{Id: req.GetSessionId()}
-				}
-				_ = s.Send(protocol.TypeSessionInfo, env.GetId(), info)
 			}
 		}()
 		return cConn, nil
@@ -131,6 +151,25 @@ func TestQueueSteerComposerButtonsAndSubmissionModes(t *testing.T) {
 		t.Fatal("working empty-draft session unexpectedly showed Steer with draft button")
 	}
 
+	// Ctrl+Enter while working with an EMPTY draft must be a clean no-op (no RPC, no error note).
+	field, ok := p.Semantics().Find(ggui.RoleTextField, "Message")
+	if !ok {
+		t.Fatal("missing Message field")
+	}
+	p.Click(field.Rect.Center())
+	p.Frame()
+	p.Type(ggui.Mods{Ctrl: true}, ggui.KeyEnter)
+	p.Frame()
+	ht.mu.Lock()
+	sentAfterEmptyCtrlEnter := len(ht.sent)
+	ht.mu.Unlock()
+	if sentAfterEmptyCtrlEnter != 0 {
+		t.Fatalf("Ctrl+Enter on empty draft sent %d actions, want 0", sentAfterEmptyCtrlEnter)
+	}
+	if note := ggui.Peek(state.host.note); note != "" {
+		t.Fatalf("Ctrl+Enter on empty draft set sendNote = %q, want empty", note)
+	}
+
 	// 3. Working + non-empty draft on CapQueueSteer session: shows BOTH "Steer with draft" AND "Queue".
 	m.setComposerDraft("s", "queue this next")
 	p.Frame()
@@ -143,47 +182,70 @@ func TestQueueSteerComposerButtonsAndSubmissionModes(t *testing.T) {
 		t.Fatalf("expected Steer button (x=%.1f) to sit left of Queue button (x=%.1f)", steerBtn.Rect.Origin.X, queueBtn.Rect.Origin.X)
 	}
 
-	// Clicking Queue submits HostSendPrompt with SUBMIT_MODE_QUEUE.
+	// Clicking Queue submits HostSendPrompt with SUBMIT_MODE_QUEUE and empty Keys.
 	p.Click(queueBtn.Rect.Center())
 	prompts := waitPrompts(1)
-	if prompts[0].GetText() != "queue this next" || prompts[0].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_QUEUE {
-		t.Fatalf("after Queue click: prompts = %+v, want text='queue this next' mode=SUBMIT_MODE_QUEUE", prompts)
+	if prompts[0].GetText() != "queue this next" || prompts[0].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_QUEUE || len(prompts[0].GetKeys()) != 0 {
+		t.Fatalf("after Queue click: prompt = %+v, want text='queue this next' mode=SUBMIT_MODE_QUEUE keys=nil", prompts[0])
 	}
 
-	// 4. Clicking Steer with draft submits HostSendPrompt with SUBMIT_MODE_STEER.
+	// 4. Clicking Steer with draft submits HostSendPrompt with SUBMIT_MODE_STEER and empty Keys.
 	m.setComposerDraft("s", "steer mid-turn")
 	p.Frame()
 	steerBtn, _ = p.Semantics().Find(ggui.RoleButton, "Steer with draft")
 	p.Click(steerBtn.Rect.Center())
 	prompts = waitPrompts(2)
-	if prompts[1].GetText() != "steer mid-turn" || prompts[1].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_STEER {
-		t.Fatalf("after Steer click: prompts = %+v, want second mode=SUBMIT_MODE_STEER", prompts)
+	if prompts[1].GetText() != "steer mid-turn" || prompts[1].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_STEER || len(prompts[1].GetKeys()) != 0 {
+		t.Fatalf("after Steer click: prompt = %+v, want mode=SUBMIT_MODE_STEER keys=nil", prompts[1])
 	}
 
-	// 5. Ctrl+Enter while working triggers STEER; plain Enter triggers QUEUE.
-	field, ok := p.Semantics().Find(ggui.RoleTextField, "Message")
-	if !ok {
-		t.Fatal("missing Message field")
-	}
+	// 5. Ctrl+Enter while working sends SUBMIT_MODE_QUEUE; plain Enter stays SUBMIT_MODE_UNSPECIFIED!
+	field, _ = p.Semantics().Find(ggui.RoleTextField, "Message")
 	p.Click(field.Rect.Center())
-	m.setComposerDraft("s", "ctrl-enter steer")
+	m.setComposerDraft("s", "ctrl-enter queue")
 	p.Frame()
 	p.Type(ggui.Mods{Ctrl: true}, ggui.KeyEnter)
 	_ = waitPrompts(3)
 
-	m.setComposerDraft("s", "plain-enter queue")
+	m.setComposerDraft("s", "plain-enter standard")
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	prompts = waitPrompts(4)
 
-	if prompts[2].GetText() != "ctrl-enter steer" || prompts[2].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_STEER {
-		t.Fatalf("Ctrl+Enter prompt = %+v, want SUBMIT_MODE_STEER", prompts[2])
+	if prompts[2].GetText() != "ctrl-enter queue" || prompts[2].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_QUEUE || len(prompts[2].GetKeys()) != 0 {
+		t.Fatalf("Ctrl+Enter prompt = %+v, want SUBMIT_MODE_QUEUE keys=nil", prompts[2])
 	}
-	if prompts[3].GetText() != "plain-enter queue" || prompts[3].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_QUEUE {
-		t.Fatalf("plain Enter while working = %+v, want SUBMIT_MODE_QUEUE", prompts[3])
+	if prompts[3].GetText() != "plain-enter standard" || prompts[3].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED || len(prompts[3].GetKeys()) == 0 {
+		t.Fatalf("plain Enter while working = %+v, want SUBMIT_MODE_UNSPECIFIED with Enter keys", prompts[3])
 	}
 
-	// 6. Without CapQueueSteer (e.g. single-submit TUI), working + draft shows regular Send (SUBMIT_MODE_UNSPECIFIED).
+	// 6. Clicking Queue or Steer on a slash/! command draft (e.g. "/compact") downgrades to SUBMIT_MODE_UNSPECIFIED.
+	m.setComposerDraft("s", "/compact")
+	p.Frame()
+	queueBtn, _ = p.Semantics().Find(ggui.RoleButton, "Queue")
+	p.Click(queueBtn.Rect.Center())
+	prompts = waitPrompts(5)
+	if prompts[4].GetText() != "/compact" || prompts[4].GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
+		t.Fatalf("Queue click on /compact = %+v, want SUBMIT_MODE_UNSPECIFIED (never Tab/Queue)", prompts[4])
+	}
+
+	// 7. Stop button surfaces unbound-interrupt errors via setSendNote instead of swallowing them.
+	selfNode := &protocol.Node{Id: "n", Revision: protocol.RevisionQueueSteer}
+	attachMockDaemonClient(t, m, selfNode, func(req *protocol.Send) (*protocol.SessionInfo, error) {
+		return nil, errors.New("interrupt shortcut is unbound in the agent's keybindings")
+	})
+	m.setComposerDraft("s", "")
+	p.Frame()
+	stopBtn, ok := p.Semantics().Find(ggui.RoleButton, "Stop")
+	if !ok {
+		t.Fatal("missing Stop button when working with empty draft")
+	}
+	p.Click(stopBtn.Rect.Center())
+	probeUntil(t, p, "stopTurn error note", func() bool {
+		return strings.Contains(ggui.Peek(state.host.note), "interrupt shortcut is unbound")
+	})
+
+	// 8. Without CapQueueSteer (e.g. single-submit TUI), working + draft shows regular Send (SUBMIT_MODE_UNSPECIFIED).
 	setSession(protocol.AgentWorking, 0)
 	m.setComposerDraft("s", "normal send")
 	p.Frame()
@@ -195,7 +257,7 @@ func TestQueueSteerComposerButtonsAndSubmissionModes(t *testing.T) {
 	}
 }
 
-func TestTUIActionsInPaletteAndSlashMenu(t *testing.T) {
+func TestTUIActionsInPaletteSlashMenuIdleGateAndCollisionCheck(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	useEnglish(t)
 
@@ -203,38 +265,53 @@ func TestTUIActionsInPaletteAndSlashMenu(t *testing.T) {
 	selfNode := &protocol.Node{Id: "n1", Revision: protocol.RevisionQueueSteer}
 	m.sessions.Conn.Set(connState{OK: true, Self: selfNode})
 	m.sessions.Nodes.Set([]*protocol.Node{selfNode})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
-		Id:      "s1",
-		NodeId:  "n1",
-		Agent:   "claude",
-		Project: "/work",
-		State:   protocol.StateRunning,
-		Caps:    protocol.CapChat | protocol.CapQueueSteer,
-		Controls: &protocol.AgentControls{
-			TuiActions: []string{
-				agent.TUIActionToggleTranscript,
-				agent.TUIActionBackgroundTasks,
-				agent.TUIActionRewind,
+
+	setClaudeSession := func(status protocol.AgentStatus) {
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+			Id:      "s1",
+			NodeId:  "n1",
+			Agent:   "claude",
+			Project: "/work",
+			State:   protocol.StateRunning,
+			Status:  status,
+			Caps:    protocol.CapChat | protocol.CapQueueSteer,
+			Controls: &protocol.AgentControls{
+				TuiActions: []string{
+					agent.TUIActionToggleTranscript,
+					agent.TUIActionBackgroundTasks,
+					agent.TUIActionRewind,
+				},
 			},
-		},
-	}})
+		}})
+	}
+	setClaudeSession(protocol.AgentIdle)
 	m.selectSession("s1")
 	m.setChatMode("s1", true)
 
 	var (
 		mu          sync.Mutex
 		sentActions []string
+		sentTexts   []string
+		failNextTUI error
 	)
 	attachMockDaemonClient(t, m, selfNode, func(req *protocol.Send) (*protocol.SessionInfo, error) {
 		mu.Lock()
 		if req.GetTuiAction() != "" {
+			if err := failNextTUI; err != nil {
+				failNextTUI = nil
+				mu.Unlock()
+				return nil, err
+			}
 			sentActions = append(sentActions, req.GetTuiAction())
+		}
+		if req.GetText() != "" {
+			sentTexts = append(sentTexts, req.GetText())
 		}
 		mu.Unlock()
 		return &protocol.SessionInfo{Id: req.GetSessionId()}, nil
 	})
 
-	// 1. Verify palette lists advertised actions as enabled and unadvertised artifact_review as disabled.
+	// 1. While idle, palette lists advertised actions as enabled and unadvertised artifact_review as disabled.
 	cmds := m.commands()
 	byID := map[string]command{}
 	for _, c := range cmds {
@@ -250,24 +327,56 @@ func TestTUIActionsInPaletteAndSlashMenu(t *testing.T) {
 		t.Fatalf("Open terminal artifact review palette command = %+v (ok=%v), want disabled when not in Controls.TuiActions", c, ok)
 	}
 
-	// 2. Running Toggle terminal transcript switches Chat -> Terminal and sends Send{TuiAction: "toggle_transcript"}.
-	byID["Toggle terminal transcript"].Run()
-	if m.chatOn("s1") {
-		t.Fatal("expected runTUIAction to switch session tab from Chat to Terminal view")
+	// 2. While AgentWorking (T9), key-bound TUI actions MUST be disabled in palette and not matched on Enter.
+	setClaudeSession(protocol.AgentWorking)
+	for _, c := range m.commands() {
+		if c.ID == "Open terminal rewind picker" && !c.Disabled {
+			t.Fatal("expected Open terminal rewind picker to be disabled while session is AgentWorking")
+		}
 	}
+	if act, ok := m.matchTUIActionCommand("s1", m.chatState("s1"), "/tui-rewind"); ok {
+		t.Fatalf("expected /tui-rewind not to match TUI action while working, got %q", act)
+	}
+	setClaudeSession(protocol.AgentIdle)
+
+	// 3. When RunTUIAction fails while in Chat view, tab stays in Chat view and surfaces setSendNote!
+	mu.Lock()
+	failNextTUI = errors.New("action failed on daemon")
+	mu.Unlock()
+	byID["Toggle terminal transcript"].Run()
+	state := m.chatState("s1")
+	waitFor(t, func() bool {
+		return strings.Contains(ggui.Peek(state.host.note), "action failed on daemon")
+	})
+	if !m.chatOn("s1") {
+		t.Fatal("expected runTUIAction failure to keep session tab in Chat view so setSendNote is visible")
+	}
+
+	// 4. When RunTUIAction succeeds, switches Chat -> Terminal and sends Send{TuiAction: "toggle_transcript"}.
+	byID["Toggle terminal transcript"].Run()
 	waitFor(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return slices.Equal(sentActions, []string{agent.TUIActionToggleTranscript})
+		return !m.chatOn("s1") && slices.Equal(sentActions, []string{agent.TUIActionToggleTranscript})
 	})
 
-	// 3. Slash menu exposes /transcript and /tui-rewind, and typing /tui-rewind + sendComposer triggers "rewind".
+	// 5. Slash menu exposes /transcript and /tui-rewind (without hardcoded "(Esc Esc)"),
+	// and typing /tui-rewind + sendComposer triggers "rewind".
 	m.setChatMode("s1", true)
-	state := m.chatState("s1")
 	m.setComposerDraft("s1", "/tui-")
 	items := m.menuItems("s1", state)
-	if !slices.ContainsFunc(items, func(it menuItem) bool { return it.name == "/tui-rewind" }) {
+	var rewindItem *menuItem
+	for i := range items {
+		if items[i].name == "/tui-rewind" {
+			rewindItem = &items[i]
+			break
+		}
+	}
+	if rewindItem == nil {
 		t.Fatalf("expected /tui-rewind in composer slash menu items, got %+v", items)
+	}
+	if strings.Contains(rewindItem.description, "Esc Esc") {
+		t.Fatalf("expected rewind description without hardcoded '(Esc Esc)', got %q", rewindItem.description)
 	}
 	m.setComposerDraft("s1", "/tui-rewind")
 	m.sendComposer("s1")
@@ -279,4 +388,71 @@ func TestTUIActionsInPaletteAndSlashMenu(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Equal(sentActions, []string{agent.TUIActionToggleTranscript, agent.TUIActionRewind})
 	})
+
+	// 6. Collision check (T10):
+	// (a) When Claude's session commands contain "tasks", "/tasks" MUST NOT be hijacked by matchTUIActionCommand
+	// and pressing Enter in the composer sends "/tasks" as a regular prompt instead of TUIActionBackgroundTasks.
+	m.setChatMode("s1", true)
+	m.sessions.Attached.Set([]string{"s1", "s-agy"})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s1", state) }, ggui.Sz(700, 320))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	state.menu.commands.Set([]*protocol.Command{{Name: "tasks", Description: "Claude tasks"}})
+	if act, ok := m.matchTUIActionCommand("s1", state, "/tasks"); ok {
+		t.Fatalf("expected Claude's own /tasks command not to be hijacked as TUI action %q", act)
+	}
+	m.setComposerDraft("s1", "/tasks")
+	// Close menu so plain Enter hits sendComposer directly (just as pasting + Enter or closed menu does).
+	state.menu.closed.Set("/tasks")
+	p.Frame()
+	if field, ok := p.Semantics().Find(ggui.RoleTextField, "Message"); ok {
+		p.Click(field.Rect.Center())
+		p.Type(ggui.Mods{}, ggui.KeyEnter)
+	}
+	probeUntil(t, p, "Claude /tasks sent as text prompt", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(sentTexts, "/tasks")
+	})
+	mu.Lock()
+	if slices.Contains(sentActions, agent.TUIActionBackgroundTasks) {
+		mu.Unlock()
+		t.Fatal("Claude /tasks unexpectedly triggered TUIActionBackgroundTasks")
+	}
+	mu.Unlock()
+
+	// (b) On agy, where "artifact" is a static builtin in agy/commands.go, "/artifact" MUST NOT be hijacked
+	// even before ListCommands populates state.menu.commands, while "/transcript" still triggers toggle_transcript!
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		Id:      "s-agy",
+		NodeId:  "n1",
+		Agent:   "agy",
+		Project: "/work",
+		State:   protocol.StateRunning,
+		Status:  protocol.AgentIdle,
+		Caps:    protocol.CapChat,
+		Controls: &protocol.AgentControls{
+			TuiActions: []string{
+				agent.TUIActionToggleTranscript,
+				agent.TUIActionArtifactReview,
+			},
+		},
+	}})
+	m.selectSession("s-agy")
+	m.setChatMode("s-agy", true)
+	agyState := m.chatState("s-agy")
+	if act, ok := m.matchTUIActionCommand("s-agy", agyState, "/artifact"); ok {
+		t.Fatalf("expected agy builtin /artifact not to be hijacked as TUI action %q", act)
+	}
+	m.setComposerDraft("s-agy", "/art")
+	for _, it := range m.menuItems("s-agy", agyState) {
+		if it.name == "/artifact" && it.tag == commandSource("mako") {
+			t.Fatalf("expected agy /artifact not to be shadowed by Mako TUI action menu item: %+v", it)
+		}
+	}
+	if act, ok := m.matchTUIActionCommand("s-agy", agyState, "/transcript"); !ok || act != agent.TUIActionToggleTranscript {
+		t.Fatalf("expected non-colliding /transcript on agy to match toggle_transcript, got (%q, %v)", act, ok)
+	}
 }
