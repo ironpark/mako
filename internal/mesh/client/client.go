@@ -959,3 +959,14 @@ func (c *Client) KillSessionProcess(ctx context.Context, req *protocol.KillSessi
 func (c *Client) SendAgentMessage(ctx context.Context, req *protocol.SendAgentMessage) (*protocol.AgentMessage, error) {
 	return request[*protocol.AgentMessage](ctx, c, protocol.TypeSendAgentMessage, req)
 }
+
+// ListExternalACPSessions queries a configured ACP agent via session/list.
+func (c *Client) ListExternalACPSessions(ctx context.Context, req *protocol.ListExternalACPSessions) (*protocol.ExternalACPSessions, error) {
+	return request[*protocol.ExternalACPSessions](ctx, c, protocol.TypeListExternalACPSessions, req)
+}
+
+// ImportExternalACPSession imports an external ACP session into Mako's saved
+// session store.
+func (c *Client) ImportExternalACPSession(ctx context.Context, req *protocol.ImportExternalACPSession) (*protocol.ImportedExternalACPSession, error) {
+	return request[*protocol.ImportedExternalACPSession](ctx, c, protocol.TypeImportExternalACPSession, req)
+}

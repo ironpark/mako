@@ -60,10 +60,6 @@ var acpVersionCache = acpproto.DefaultVersionCache
 
 func truncateUTF8(s string, maxBytes int) string     { return bridgehost.TruncateUTF8(s, maxBytes) }
 func truncateUTF8Tail(s string, maxBytes int) string { return bridgehost.TruncateUTF8Tail(s, maxBytes) }
-func prepareACPCommand(cmd *exec.Cmd)                { bridgehost.PrepareProcessGroup(cmd) }
-func killACPProcessGroup(pid int, exited <-chan struct{}, grace time.Duration) {
-	bridgehost.KillProcessGroup(pid, exited, grace)
-}
 
 type acpToolState struct {
 	id        string
@@ -221,6 +217,7 @@ type Bridge struct {
 	checkpointWake  chan struct{}
 	exitStatus      atomic.Pointer[int64]
 	replaying       atomic.Bool
+	hydrating       atomic.Bool
 
 	// Domain 1a: Blocking v2 session/prompt serialization.
 	v2PromptMu sync.Mutex
@@ -236,14 +233,16 @@ type Bridge struct {
 	checkpointBytes int
 
 	// Domain 3: Transcript record append / replay deduplication / fork stat.
-	transcriptMu  sync.Mutex
-	replayRecords []acp.Record
+	transcriptMu    sync.Mutex
+	replayRecords   []acp.Record
+	hydratedRecords []acp.Record
 
 	// Domain 4: Unified short-held in-memory state lock (strict leaf).
 	mu sync.RWMutex
 
 	// Process & session attachment state (guarded by mu).
 	exec       *sessionstore.Exec // current process/transport generation
+	directProc *acpDirectProcessTransport
 	activePID  int
 	sess       *session.Session
 	hasExited  bool
@@ -254,6 +253,8 @@ type Bridge struct {
 	seq          int64
 	stepNum      uint64
 	curStep      string
+	curUserMsgID string
+	curUserText  strings.Builder
 	curMsgID     string
 	curText      strings.Builder
 	curThought   strings.Builder
@@ -504,6 +505,7 @@ func (m *Manager) Start(
 	resumedFallback := b.resumedFallback
 	b.mu.RUnlock()
 	if resumedFallback && transcriptPath != "" {
+		b.discardHydratedRecords()
 		if makoDir, cerr := m.runtime().GetConfigDir(); cerr == nil && makoDir != "" {
 			conversationID = bridgehost.NewUUID()
 			transcriptPath = acp.LogPath(makoDir, conversationID)
@@ -530,6 +532,7 @@ func (m *Manager) Start(
 		return nil, fmt.Errorf("acp transcript: %w", err)
 	}
 	b.logWriter.Store(writer)
+	b.flushHydratedRecords(writer)
 
 	if b.transport != nil {
 		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID.Load(), protoVer
@@ -588,7 +591,40 @@ func (b *Bridge) appendRecord(rec acp.Record) {
 		if err := w.Append(rec); err != nil {
 			b.runtime().Logger().Warn("acp transcript append failed", "session", b.sessionID, "type", rec.Type, "err", err)
 		}
+		return
 	}
+	if b.hydrating.Load() {
+		b.hydratedRecords = append(b.hydratedRecords, rec)
+	}
+}
+
+func (b *Bridge) discardHydratedRecords() {
+	b.transcriptMu.Lock()
+	b.hydratedRecords = nil
+	b.transcriptMu.Unlock()
+}
+
+func (b *Bridge) flushHydratedRecords(w *acp.Writer) {
+	if w == nil {
+		return
+	}
+	b.transcriptMu.Lock()
+	records := b.hydratedRecords
+	b.hydratedRecords = nil
+	b.transcriptMu.Unlock()
+	for _, rec := range records {
+		if err := w.Append(rec); err != nil {
+			b.runtime().Logger().Warn("acp transcript hydrate append failed", "session", b.sessionID, "type", rec.Type, "err", err)
+		}
+	}
+}
+
+func transcriptFileHasContent(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	fi, err := os.Stat(path)
+	return err == nil && fi.Size() > 0
 }
 
 // spawnAndInitialize starts the agent's command, or dials its endpoint when
@@ -612,27 +648,36 @@ func (b *Bridge) SpawnAndInitialize(ctx context.Context, verPref string, allowFS
 	}
 	childEnv := agent.BuildChildEnv(os.Environ(), b.launch.Env)
 
-	var spawnedCmds []*exec.Cmd
-	var cmdMu sync.Mutex
-	newCmd := func() *exec.Cmd {
+	var spawnedProcs []*acpDirectProcessTransport
+	var procMu sync.Mutex
+	closeSpawnedProcs := func(keepLast bool) {
+		procMu.Lock()
+		procs := slices.Clone(spawnedProcs)
+		if keepLast && len(procs) > 0 {
+			procs = procs[:len(procs)-1]
+			spawnedProcs = spawnedProcs[len(spawnedProcs)-1:]
+		} else {
+			spawnedProcs = nil
+		}
+		procMu.Unlock()
+		for _, prev := range procs {
+			prev.Kill(0)
+			_ = prev.Close()
+		}
+	}
+	dialDirect := func(ctx context.Context) (acpgo.Transport, error) {
 		// D2: Rotate *Exec with ScopeProbe on every direct child process attempt
 		// so rejected negotiation probes and the fallback child never share a generation.
 		_, _ = b.BeginProbeExec("")
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Dir = b.project
-		cmd.Env = childEnv
-		cmd.Stderr = b.stderr
-		prepareACPCommand(cmd)
-		cmdMu.Lock()
-		// Clean up any previous probe attempt's process group before starting the next.
-		for _, prev := range spawnedCmds {
-			if prev.Process != nil {
-				killACPProcessGroup(prev.Process.Pid, nil, 0)
-			}
+		closeSpawnedProcs(false)
+		proc, err := startACPDirectProcess(ctx, argv, b.project, childEnv, b.stderr)
+		if err != nil {
+			return nil, err
 		}
-		spawnedCmds = append(spawnedCmds, cmd)
-		cmdMu.Unlock()
-		return cmd
+		procMu.Lock()
+		spawnedProcs = append(spawnedProcs, proc)
+		procMu.Unlock()
+		return proc, nil
 	}
 
 	v1Init := b.buildV1InitRequest(allowFS, allowTerm)
@@ -669,19 +714,13 @@ func (b *Bridge) SpawnAndInitialize(ctx context.Context, verPref string, allowFS
 			}
 			return ra, err
 		}
-		return conn.Spawn(ctx, newCmd, acpgo.WithShutdownTimeout(acpCloseGrace))
+		return conn.Connect(ctx, dialDirect, acpgo.WithShutdownTimeout(acpCloseGrace))
 	}
 
 	ra, protoVer, err := acpVersionCache.Negotiate(verPref, b.launch.Command, spawnWith)
 	if err != nil {
 		b.EndCurrentExec(err)
-		cmdMu.Lock()
-		for _, c := range spawnedCmds {
-			if c.Process != nil {
-				killACPProcessGroup(c.Process.Pid, nil, 0)
-			}
-		}
-		cmdMu.Unlock()
+		closeSpawnedProcs(false)
 		if diag := b.stderr.String(); diag != "" {
 			diag = truncateUTF8Tail(diag, 512)
 			return nil, "", fmt.Errorf("acp %s initialize failed: %w: %s", b.agentName, err, diag)
@@ -689,14 +728,17 @@ func (b *Bridge) SpawnAndInitialize(ctx context.Context, verPref string, allowFS
 		return nil, "", fmt.Errorf("acp %s initialize failed: %w", b.agentName, err)
 	}
 
-	// Capture active PID from the last spawned command.
-	cmdMu.Lock()
-	if n := len(spawnedCmds); n > 0 && spawnedCmds[n-1].Process != nil {
+	// Clean up any rejected earlier probe processes and capture active PID / tree.
+	closeSpawnedProcs(true)
+	procMu.Lock()
+	if n := len(spawnedProcs); n > 0 && spawnedProcs[n-1] != nil {
+		active := spawnedProcs[n-1]
 		b.mu.Lock()
-		b.activePID = spawnedCmds[n-1].Process.Pid
+		b.directProc = active
+		b.activePID = active.PID()
 		b.mu.Unlock()
 	}
-	cmdMu.Unlock()
+	procMu.Unlock()
 
 	return ra, protoVer, nil
 }
@@ -739,6 +781,7 @@ func (b *Bridge) authenticate(ctx context.Context, methodID string) error {
 // update queue that would grow indefinitely when updates arrive on acpV2Client.
 func (b *Bridge) openOrResumeSession(ctx context.Context, servers []agent.Server, resumeID string, requireResume bool) error {
 	var prevSessionID string
+	hydrateExternal := resumeID != "" && b.TranscriptPath() != "" && !transcriptFileHasContent(b.TranscriptPath())
 	res, err := acpproto.OpenOrResume(ctx, b.agent, acpproto.OpenRequest{
 		AgentName:       b.agentName,
 		Cwd:             b.project,
@@ -746,7 +789,7 @@ func (b *Bridge) openOrResumeSession(ctx context.Context, servers []agent.Server
 		MCPServers:      servers,
 		ResumeSessionID: resumeID,
 		RequireResume:   requireResume,
-		PreferLoad:      b.coreMeta.AgentSessionID != "",
+		PreferLoad:      b.coreMeta.AgentSessionID != "" || hydrateExternal,
 		OnCapabilities: func(caps acpproto.Capabilities) {
 			b.mu.Lock()
 			b.supportsRes = caps.SupportsResume
@@ -760,8 +803,15 @@ func (b *Bridge) openOrResumeSession(ctx context.Context, servers []agent.Server
 			prevSessionID = b.acpSessionID.Load()
 			b.acpSessionID.Store(id)
 			b.replaying.Store(true)
+			if hydrateExternal {
+				b.hydrating.Store(true)
+			}
 		},
 		OnAfterResume: func(resumeErr error) {
+			if hydrateExternal {
+				b.finishHydration(resumeErr == nil)
+				b.hydrating.Store(false)
+			}
 			b.replaying.Store(false)
 			if resumeErr != nil {
 				b.acpSessionID.Store(prevSessionID)
@@ -919,6 +969,15 @@ func (b *Bridge) PromoteBootstrapExec() {
 
 func (b *Bridge) watchProcess() {
 	err := b.agent.Wait()
+	b.mu.RLock()
+	dp := b.directProc
+	b.mu.RUnlock()
+	if dp != nil {
+		if werr := dp.WaitErr(); werr != nil {
+			err = werr
+		}
+		_ = dp.Close()
+	}
 	close(b.procExited)
 	if b.detached.Load() {
 		return
@@ -952,25 +1011,22 @@ func (b *Bridge) watchProcess() {
 }
 
 func (b *Bridge) killTrackedProcess() {
-	b.mu.Lock()
-	pid := b.activePID
-	b.mu.Unlock()
-	if pid <= 0 {
+	b.mu.RLock()
+	dp := b.directProc
+	b.mu.RUnlock()
+	if dp == nil {
 		return
 	}
-	var exited <-chan struct{}
 	grace := time.Duration(0)
 	if b.watchStarted.Load() {
 		select {
 		case <-b.procExited:
-			// Process was already reaped by Wait(); never signal a potentially reused PID.
-			return
 		default:
+			grace = acpCloseGrace
 		}
-		exited = b.procExited
-		grace = acpCloseGrace
 	}
-	killACPProcessGroup(pid, exited, grace)
+	dp.Kill(grace)
+	_ = dp.Close()
 }
 
 // deleteEphemeralSession removes a temporary probe or one-shot ACP session from
@@ -1325,7 +1381,12 @@ func (b *Bridge) observeStdio(ev core.StdioEvent) (bool, error) {
 		}
 		upd, ok, err := acpproto.DecodeUpdateJSON(b.protoVersion, msg.Params)
 		if err != nil {
-			return false, err
+			// Match direct acp-go connection resilience: skip malformed or
+			// vendor-quirk session/update payloads without tearing down the
+			// live ACP session.
+			b.runtime().Logger().Warn("acp session/update decode skipped", "session", b.sessionID, "agent", b.agentName, "err", err)
+			b.applied = ev.Seq
+			return false, nil
 		}
 		if ok {
 			if err := b.HandleSessionUpdate(b.ctx, upd); err != nil {

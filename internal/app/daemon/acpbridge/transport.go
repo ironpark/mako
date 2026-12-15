@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/netip"
+	"os"
+	"os/exec"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -21,6 +23,7 @@ import (
 	"github.com/ironpark/acp-go/router"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
@@ -407,4 +410,158 @@ func dialACPWebSocket(ctx context.Context, endpoint string, opts ...acphttp.Clie
 		return nil, err
 	}
 	return &acpSocketTransport{Transport: ws, closeSocket: ws.Close}, nil
+}
+
+// acpDirectProcessTransport runs a local stdio ACP child inside a
+// bridgehost.Tree (process group on Unix, kill-on-close Job Object on Windows)
+// when no external mako-core helper binary is configured (interactive fallback,
+// pre-launch catalog probes, and session/list discovery probes).
+type acpDirectProcessTransport struct {
+	stdio      acpgo.Transport
+	stdinW     *os.File
+	stdoutR    *os.File
+	tree       *bridgehost.Tree
+	ctx        context.Context
+	stopOnDone func() bool
+
+	exited       chan struct{}
+	mu           sync.Mutex
+	waitErr      error
+	closeOnce    sync.Once
+	stdoutMu     sync.Mutex
+	stdoutClosed bool
+}
+
+func startACPDirectProcess(ctx context.Context, argv []string, dir string, env []string, stderr io.Writer) (*acpDirectProcessTransport, error) {
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		return nil, err
+	}
+
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderr
+
+	tree, err := bridgehost.StartTree(cmd)
+	_ = stdinR.Close()
+	_ = stdoutW.Close()
+	if err != nil {
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		return nil, err
+	}
+
+	p := &acpDirectProcessTransport{
+		stdio:   acpgo.NewStdioTransport(stdoutR, stdinW),
+		stdinW:  stdinW,
+		stdoutR: stdoutR,
+		tree:    tree,
+		ctx:     ctx,
+		exited:  make(chan struct{}),
+	}
+	p.stopOnDone = context.AfterFunc(ctx, func() {
+		p.Kill(0)
+	})
+	go func() {
+		werr := cmd.Wait()
+		p.mu.Lock()
+		p.waitErr = werr
+		p.mu.Unlock()
+		close(p.exited)
+		// On Windows, closing the kill-on-close Job Object terminates any
+		// surviving grandchildren so inherited stdout/stderr handles close.
+		p.tree.Close()
+		// Unblock any reader if an escaped descendant still holds stdout open.
+		time.AfterFunc(250*time.Millisecond, p.closeStdout)
+	}()
+	return p, nil
+}
+
+func (p *acpDirectProcessTransport) PID() int {
+	if p == nil {
+		return 0
+	}
+	return p.tree.PID()
+}
+
+func (p *acpDirectProcessTransport) Exited() <-chan struct{} {
+	return p.exited
+}
+
+func (p *acpDirectProcessTransport) WaitErr() error {
+	if p == nil {
+		return nil
+	}
+	<-p.exited
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.waitErr
+}
+
+func (p *acpDirectProcessTransport) ReadMessage(ctx context.Context) (jsontext.Value, error) {
+	return p.stdio.ReadMessage(ctx)
+}
+
+func (p *acpDirectProcessTransport) WriteMessage(ctx context.Context, data jsontext.Value) error {
+	return p.stdio.WriteMessage(ctx, data)
+}
+
+func (p *acpDirectProcessTransport) closeStdout() {
+	p.stdoutMu.Lock()
+	if !p.stdoutClosed {
+		p.stdoutClosed = true
+		_ = p.stdoutR.Close()
+	}
+	p.stdoutMu.Unlock()
+}
+
+// Kill terminates the entire process tree (process group on Unix, Job Object on
+// Windows) with optional grace before forced termination.
+func (p *acpDirectProcessTransport) Kill(grace time.Duration) {
+	if p == nil {
+		return
+	}
+	_ = p.stdinW.Close()
+	p.tree.Kill(p.exited, grace)
+}
+
+// Close closes stdin, gives a responsive stdio agent a brief window to exit on
+// EOF before terminating the entire process tree, waits for reap, and closes
+// the tree's OS handle (Win32 Job Object).
+func (p *acpDirectProcessTransport) Close() error {
+	if p == nil {
+		return nil
+	}
+	p.closeOnce.Do(func() {
+		if p.stopOnDone != nil {
+			p.stopOnDone()
+		}
+		_ = p.stdinW.Close()
+		if p.ctx == nil || p.ctx.Err() == nil {
+			timer := time.NewTimer(200 * time.Millisecond)
+			select {
+			case <-p.exited:
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
+		p.tree.Kill(p.exited, acpCloseGrace)
+		p.closeStdout()
+		<-p.exited
+		p.tree.Close()
+	})
+	return nil
+}
+
+func (p *acpDirectProcessTransport) Detach() error {
+	return p.Close()
 }

@@ -1,0 +1,67 @@
+// External ACP session discovery (session/list) and import into Mako's
+// saved session store.
+syntax = "proto3";
+
+package mako.v2;
+
+import "google/protobuf/timestamp.proto";
+import "mako/v2/session.proto";
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// ListExternalACPSessions probes a configured ACP agent via session/list and
+// returns its persisted sessions annotated against Mako's session store; the
+// reply is ExternalACPSessions.
+message ListExternalACPSessions {
+  string node_id = 1;
+  string agent = 2;
+  // cwd optionally restricts session/list to an exact workspace directory.
+  string cwd = 3;
+  // exclude_imported omits sessions already tracked in Mako's session store.
+  bool exclude_imported = 4;
+}
+
+// ExternalACPSession is one session returned by an ACP agent's session/list.
+message ExternalACPSession {
+  string acp_session_id = 1;
+  string cwd = 2;
+  repeated string additional_directories = 3;
+  string title = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  string raw_updated_at = 6;
+  bool archived = 7;
+  // already_imported is true when Mako already tracks this ACP session ID for
+  // the queried agent; mako_session_id names that Mako session when visible to
+  // the caller.
+  bool already_imported = 8;
+  string mako_session_id = 9;
+}
+
+// ExternalACPSessions is the reply to ListExternalACPSessions.
+message ExternalACPSessions {
+  string agent = 1;
+  string protocol_version = 2;
+  repeated ExternalACPSession sessions = 3;
+}
+
+// ImportExternalACPSession imports a discovered external ACP session into
+// Mako's saved session store so it appears immediately in ListSessions and
+// resumes via session/load or session/resume when opened; the reply is
+// ImportedExternalACPSession.
+message ImportExternalACPSession {
+  string node_id = 1;
+  string agent = 2;
+  string profile = 3;
+  string acp_session_id = 4;
+  // cwd is the session's workspace directory; when empty, the daemon queries
+  // session/list to resolve the session's reported cwd and title.
+  string cwd = 5;
+  repeated string additional_directories = 6;
+  string title = 7;
+}
+
+// ImportedExternalACPSession is the reply to ImportExternalACPSession.
+message ImportedExternalACPSession {
+  SessionInfo session = 1;
+  bool already_existed = 2;
+}

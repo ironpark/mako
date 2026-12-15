@@ -8,6 +8,7 @@ syntax = "proto3";
 
 package mako.v2;
 
+import "mako/v2/acp_discover.proto";
 import "mako/v2/chat.proto";
 import "mako/v2/decision.proto";
 import "mako/v2/devices.proto";
@@ -332,6 +333,12 @@ message Envelope {
     SessionProcesses session_processes = 243;
     KillSessionProcess kill_session_process = 244;
     KillSessionProcessResult kill_session_process_result = 245;
+
+    // External ACP session discovery (session/list) and import (issue 81).
+    ListExternalACPSessions list_external_acp_sessions = 266;
+    ExternalACPSessions external_acp_sessions = 267;
+    ImportExternalACPSession import_external_acp_session = 268;
+    ImportedExternalACPSession imported_external_acp_session = 269;
   }
 }
 

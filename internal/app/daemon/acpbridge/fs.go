@@ -152,13 +152,12 @@ type acpManagedTerminal struct {
 }
 
 // kill interrupts the terminal's command and everything it spawned, keeping
-// its ID live so a WaitForTerminalExit blocked on it unwinds.
+// its ID live so a WaitForTerminalExit blocked on it unwinds. Calling
+// mt.tree.Kill unconditionally ensures a Win32 Job Object terminates surviving
+// background grandchildren even if the root shell command already exited, while
+// Unix KillProcessGroup checks mt.exited internally to avoid PID reuse.
 func (mt *acpManagedTerminal) kill() {
-	select {
-	case <-mt.exited:
-	default:
-		mt.tree.Kill(mt.exited, acpTerminalKillGrace)
-	}
+	mt.tree.Kill(mt.exited, acpTerminalKillGrace)
 }
 
 // release kills the terminal and frees its process tree: on Windows, closing

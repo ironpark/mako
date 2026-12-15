@@ -55,6 +55,8 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents                       list agents and profiles this node can launch
+  mako acp <presets|sessions|import|install>
+                                     manage ACP presets, discover/import external ACP sessions, or install verified ACP binaries
   mako whoami [--json]              show active node, connection mode, session, and project context
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
@@ -252,6 +254,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
+	}
+	if args[0] == "acp" {
+		return acpCmd(context.Background(), daemonAddr, autoStart, nodeID, project, args[1:], os.Stdout, os.Stderr)
 	}
 	if args[0] == "meta" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
 		_, err := io.WriteString(os.Stdout, metaCmdUsage)

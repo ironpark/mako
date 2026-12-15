@@ -218,6 +218,10 @@ const (
 	TypeSessionProcesses              Type = "session_processes"
 	TypeKillSessionProcess            Type = "kill_session_process"
 	TypeKillSessionProcessResult      Type = "kill_session_process_result"
+	TypeListExternalACPSessions       Type = "list_external_acp_sessions"
+	TypeExternalACPSessions           Type = "external_acp_sessions"
+	TypeImportExternalACPSession      Type = "import_external_acp_session"
+	TypeImportedExternalACPSession    Type = "imported_external_acp_session"
 )
 
 // CaptureSession output formats.

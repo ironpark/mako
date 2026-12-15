@@ -58,11 +58,18 @@ const ShellName = spec.ShellName
 // Pure schema types re-exported as Go type aliases for zero-churn compatibility.
 type (
 	ACPSettings    = spec.ACPSettings
+	ACPPreset      = spec.ACPPreset
 	ClaudeSettings = spec.ClaudeSettings
 	Agent          = spec.Agent
 	Profile        = spec.Profile
 	Shell          = spec.Shell
 )
+
+// ACPPresets returns the catalog of well-known third-party ACP CLI presets.
+func ACPPresets() []ACPPreset { return spec.ACPPresets() }
+
+// LookupACPPreset finds a built-in ACP preset by its ID (case-insensitive).
+func LookupACPPreset(id string) (ACPPreset, bool) { return spec.LookupACPPreset(id) }
 
 // Builtin holds the default command line for each known terminal agent.
 var Builtin = spec.Builtin

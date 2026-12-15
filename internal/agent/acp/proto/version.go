@@ -111,7 +111,13 @@ func (c *VersionCache) Negotiate(
 	ra, err := connect(mode)
 	if err != nil && usedCache {
 		c.Delete(cacheKey)
+		mode = VersionAuto
 		ra, err = connect(VersionAuto)
+	}
+	if err != nil && (mode == "" || mode == VersionAuto) && shouldFallbackStrictV1(err) {
+		if v1Agent, v1Err := connect(Version1); v1Err == nil {
+			ra, err = v1Agent, nil
+		}
 	}
 	if err != nil {
 		return nil, "", err
@@ -204,4 +210,16 @@ func IsAuthRequiredError(err error) (string, bool) {
 		return reqErr.Message, true
 	}
 	return "", false
+}
+
+// shouldFallbackStrictV1 reports whether an auto-negotiation error from a v2
+// initialize probe was a JSON-RPC error from a live server (such as -32603 or
+// -32000 from a strict v1-only third-party CLI rejecting the v2 payload shape)
+// that warrants trying ACP v1 before failing initialization.
+func shouldFallbackStrictV1(err error) bool {
+	if err == nil || errors.Is(err, router.ErrNoCommonVersion) {
+		return false
+	}
+	var reqErr *acpgo.RequestError
+	return errors.As(err, &reqErr)
 }

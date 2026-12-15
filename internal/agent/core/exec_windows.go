@@ -156,9 +156,11 @@ func (c *winExecChild) watch() {
 			c.exitCode = int64(code)
 		}
 	}
-	close(c.exited)
+	// Terminate and close the kill-on-close Job Object before signaling exited
+	// so descendant tools/MCP servers holding inherited stdio pipes exit too.
 	_ = c.job.Terminate(1)
 	_ = c.job.Close()
+	close(c.exited)
 }
 
 func (c *winExecChild) PID() int         { return c.pid }
@@ -196,6 +198,7 @@ func (c *winExecChild) Signal(int) error {
 	case <-c.exited:
 		return nil
 	default:
+		_ = c.job.Terminate(1)
 		return windows.TerminateProcess(c.process, 1)
 	}
 }

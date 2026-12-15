@@ -226,6 +226,10 @@ public  final class Envelope extends
     SESSION_PROCESSES(243),
     KILL_SESSION_PROCESS(244),
     KILL_SESSION_PROCESS_RESULT(245),
+    LIST_EXTERNAL_ACP_SESSIONS(266),
+    EXTERNAL_ACP_SESSIONS(267),
+    IMPORT_EXTERNAL_ACP_SESSION(268),
+    IMPORTED_EXTERNAL_ACP_SESSION(269),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -441,6 +445,10 @@ public  final class Envelope extends
         case 243: return SESSION_PROCESSES;
         case 244: return KILL_SESSION_PROCESS;
         case 245: return KILL_SESSION_PROCESS_RESULT;
+        case 266: return LIST_EXTERNAL_ACP_SESSIONS;
+        case 267: return EXTERNAL_ACP_SESSIONS;
+        case 268: return IMPORT_EXTERNAL_ACP_SESSION;
+        case 269: return IMPORTED_EXTERNAL_ACP_SESSION;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -11429,6 +11437,226 @@ public  final class Envelope extends
     }
   }
 
+  public static final int LIST_EXTERNAL_ACP_SESSIONS_FIELD_NUMBER = 266;
+  /**
+   * <pre>
+   * External ACP session discovery (session/list) and import (issue 81).
+   * </pre>
+   *
+   * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListExternalAcpSessions() {
+    return bodyCase_ == 266;
+  }
+  /**
+   * <pre>
+   * External ACP session discovery (session/list) and import (issue 81).
+   * </pre>
+   *
+   * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListExternalACPSessions getListExternalAcpSessions() {
+    if (bodyCase_ == 266) {
+       return (dev.ironpark.mako.v2.ListExternalACPSessions) body_;
+    }
+    return dev.ironpark.mako.v2.ListExternalACPSessions.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * External ACP session discovery (session/list) and import (issue 81).
+   * </pre>
+   *
+   * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+   */
+  private void setListExternalAcpSessions(dev.ironpark.mako.v2.ListExternalACPSessions value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 266;
+  }
+  /**
+   * <pre>
+   * External ACP session discovery (session/list) and import (issue 81).
+   * </pre>
+   *
+   * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+   */
+  private void mergeListExternalAcpSessions(dev.ironpark.mako.v2.ListExternalACPSessions value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 266 &&
+        body_ != dev.ironpark.mako.v2.ListExternalACPSessions.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListExternalACPSessions.newBuilder((dev.ironpark.mako.v2.ListExternalACPSessions) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 266;
+  }
+  /**
+   * <pre>
+   * External ACP session discovery (session/list) and import (issue 81).
+   * </pre>
+   *
+   * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+   */
+  private void clearListExternalAcpSessions() {
+    if (bodyCase_ == 266) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int EXTERNAL_ACP_SESSIONS_FIELD_NUMBER = 267;
+  /**
+   * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+   */
+  @java.lang.Override
+  public boolean hasExternalAcpSessions() {
+    return bodyCase_ == 267;
+  }
+  /**
+   * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ExternalACPSessions getExternalAcpSessions() {
+    if (bodyCase_ == 267) {
+       return (dev.ironpark.mako.v2.ExternalACPSessions) body_;
+    }
+    return dev.ironpark.mako.v2.ExternalACPSessions.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+   */
+  private void setExternalAcpSessions(dev.ironpark.mako.v2.ExternalACPSessions value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 267;
+  }
+  /**
+   * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+   */
+  private void mergeExternalAcpSessions(dev.ironpark.mako.v2.ExternalACPSessions value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 267 &&
+        body_ != dev.ironpark.mako.v2.ExternalACPSessions.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ExternalACPSessions.newBuilder((dev.ironpark.mako.v2.ExternalACPSessions) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 267;
+  }
+  /**
+   * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+   */
+  private void clearExternalAcpSessions() {
+    if (bodyCase_ == 267) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int IMPORT_EXTERNAL_ACP_SESSION_FIELD_NUMBER = 268;
+  /**
+   * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+   */
+  @java.lang.Override
+  public boolean hasImportExternalAcpSession() {
+    return bodyCase_ == 268;
+  }
+  /**
+   * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ImportExternalACPSession getImportExternalAcpSession() {
+    if (bodyCase_ == 268) {
+       return (dev.ironpark.mako.v2.ImportExternalACPSession) body_;
+    }
+    return dev.ironpark.mako.v2.ImportExternalACPSession.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+   */
+  private void setImportExternalAcpSession(dev.ironpark.mako.v2.ImportExternalACPSession value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 268;
+  }
+  /**
+   * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+   */
+  private void mergeImportExternalAcpSession(dev.ironpark.mako.v2.ImportExternalACPSession value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 268 &&
+        body_ != dev.ironpark.mako.v2.ImportExternalACPSession.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ImportExternalACPSession.newBuilder((dev.ironpark.mako.v2.ImportExternalACPSession) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 268;
+  }
+  /**
+   * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+   */
+  private void clearImportExternalAcpSession() {
+    if (bodyCase_ == 268) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int IMPORTED_EXTERNAL_ACP_SESSION_FIELD_NUMBER = 269;
+  /**
+   * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+   */
+  @java.lang.Override
+  public boolean hasImportedExternalAcpSession() {
+    return bodyCase_ == 269;
+  }
+  /**
+   * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ImportedExternalACPSession getImportedExternalAcpSession() {
+    if (bodyCase_ == 269) {
+       return (dev.ironpark.mako.v2.ImportedExternalACPSession) body_;
+    }
+    return dev.ironpark.mako.v2.ImportedExternalACPSession.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+   */
+  private void setImportedExternalAcpSession(dev.ironpark.mako.v2.ImportedExternalACPSession value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 269;
+  }
+  /**
+   * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+   */
+  private void mergeImportedExternalAcpSession(dev.ironpark.mako.v2.ImportedExternalACPSession value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 269 &&
+        body_ != dev.ironpark.mako.v2.ImportedExternalACPSession.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ImportedExternalACPSession.newBuilder((dev.ironpark.mako.v2.ImportedExternalACPSession) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 269;
+  }
+  /**
+   * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+   */
+  private void clearImportedExternalAcpSession() {
+    if (bodyCase_ == 269) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -22284,6 +22512,222 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * External ACP session discovery (session/list) and import (issue 81).
+     * </pre>
+     *
+     * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListExternalAcpSessions() {
+      return instance.hasListExternalAcpSessions();
+    }
+    /**
+     * <pre>
+     * External ACP session discovery (session/list) and import (issue 81).
+     * </pre>
+     *
+     * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListExternalACPSessions getListExternalAcpSessions() {
+      return instance.getListExternalAcpSessions();
+    }
+    /**
+     * <pre>
+     * External ACP session discovery (session/list) and import (issue 81).
+     * </pre>
+     *
+     * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+     */
+    public Builder setListExternalAcpSessions(dev.ironpark.mako.v2.ListExternalACPSessions value) {
+      copyOnWrite();
+      instance.setListExternalAcpSessions(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * External ACP session discovery (session/list) and import (issue 81).
+     * </pre>
+     *
+     * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+     */
+    public Builder setListExternalAcpSessions(
+        dev.ironpark.mako.v2.ListExternalACPSessions.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListExternalAcpSessions(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * External ACP session discovery (session/list) and import (issue 81).
+     * </pre>
+     *
+     * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+     */
+    public Builder mergeListExternalAcpSessions(dev.ironpark.mako.v2.ListExternalACPSessions value) {
+      copyOnWrite();
+      instance.mergeListExternalAcpSessions(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * External ACP session discovery (session/list) and import (issue 81).
+     * </pre>
+     *
+     * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+     */
+    public Builder clearListExternalAcpSessions() {
+      copyOnWrite();
+      instance.clearListExternalAcpSessions();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+     */
+    @java.lang.Override
+    public boolean hasExternalAcpSessions() {
+      return instance.hasExternalAcpSessions();
+    }
+    /**
+     * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ExternalACPSessions getExternalAcpSessions() {
+      return instance.getExternalAcpSessions();
+    }
+    /**
+     * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+     */
+    public Builder setExternalAcpSessions(dev.ironpark.mako.v2.ExternalACPSessions value) {
+      copyOnWrite();
+      instance.setExternalAcpSessions(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+     */
+    public Builder setExternalAcpSessions(
+        dev.ironpark.mako.v2.ExternalACPSessions.Builder builderForValue) {
+      copyOnWrite();
+      instance.setExternalAcpSessions(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+     */
+    public Builder mergeExternalAcpSessions(dev.ironpark.mako.v2.ExternalACPSessions value) {
+      copyOnWrite();
+      instance.mergeExternalAcpSessions(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+     */
+    public Builder clearExternalAcpSessions() {
+      copyOnWrite();
+      instance.clearExternalAcpSessions();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+     */
+    @java.lang.Override
+    public boolean hasImportExternalAcpSession() {
+      return instance.hasImportExternalAcpSession();
+    }
+    /**
+     * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ImportExternalACPSession getImportExternalAcpSession() {
+      return instance.getImportExternalAcpSession();
+    }
+    /**
+     * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+     */
+    public Builder setImportExternalAcpSession(dev.ironpark.mako.v2.ImportExternalACPSession value) {
+      copyOnWrite();
+      instance.setImportExternalAcpSession(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+     */
+    public Builder setImportExternalAcpSession(
+        dev.ironpark.mako.v2.ImportExternalACPSession.Builder builderForValue) {
+      copyOnWrite();
+      instance.setImportExternalAcpSession(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+     */
+    public Builder mergeImportExternalAcpSession(dev.ironpark.mako.v2.ImportExternalACPSession value) {
+      copyOnWrite();
+      instance.mergeImportExternalAcpSession(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+     */
+    public Builder clearImportExternalAcpSession() {
+      copyOnWrite();
+      instance.clearImportExternalAcpSession();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+     */
+    @java.lang.Override
+    public boolean hasImportedExternalAcpSession() {
+      return instance.hasImportedExternalAcpSession();
+    }
+    /**
+     * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ImportedExternalACPSession getImportedExternalAcpSession() {
+      return instance.getImportedExternalAcpSession();
+    }
+    /**
+     * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+     */
+    public Builder setImportedExternalAcpSession(dev.ironpark.mako.v2.ImportedExternalACPSession value) {
+      copyOnWrite();
+      instance.setImportedExternalAcpSession(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+     */
+    public Builder setImportedExternalAcpSession(
+        dev.ironpark.mako.v2.ImportedExternalACPSession.Builder builderForValue) {
+      copyOnWrite();
+      instance.setImportedExternalAcpSession(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+     */
+    public Builder mergeImportedExternalAcpSession(dev.ironpark.mako.v2.ImportedExternalACPSession value) {
+      copyOnWrite();
+      instance.mergeImportedExternalAcpSession(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+     */
+    public Builder clearImportedExternalAcpSession() {
+      copyOnWrite();
+      instance.clearImportedExternalAcpSession();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -22504,9 +22948,13 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SessionProcesses.class,
             dev.ironpark.mako.v2.KillSessionProcess.class,
             dev.ironpark.mako.v2.KillSessionProcessResult.class,
+            dev.ironpark.mako.v2.ListExternalACPSessions.class,
+            dev.ironpark.mako.v2.ExternalACPSessions.class,
+            dev.ironpark.mako.v2.ImportExternalACPSession.class,
+            dev.ironpark.mako.v2.ImportedExternalACPSession.class,
           };
           java.lang.String info =
-              "\u0000\u00ca\u0001\u0000\u0001\u00f5\u00ca\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00ce\u0001\u0000\u0001\u010d\u00ce\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -22533,7 +22981,8 @@ public  final class Envelope extends
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
               "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
               "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1" +
-              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000";
+              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u010a<\u0000\u010b<\u0000" +
+              "\u010c<\u0000\u010d<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

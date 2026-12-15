@@ -95,6 +95,7 @@ type Daemon struct {
 	codex           *codexbridge.Manager
 	acpOnce         sync.Once
 	acp             *acpbridge.Manager
+	acpImportMu     sync.Mutex
 	ompRPCBridges   map[string]*ompRPCBridge // guarded by auxMu
 	goalActions     goalActionGuard
 	sideQuestions   sideQuestionGuard
@@ -806,7 +807,8 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeSend, protocol.TypeCaptureSession, protocol.TypeWaitSession,
 		protocol.TypeAnswerQuestion, protocol.TypeAnswerDialog, protocol.TypeSeeSession,
 		protocol.TypeConfigureAgent, protocol.TypeSleepSession, protocol.TypeResumeSession,
-		protocol.TypeListAgentModels, protocol.TypeReadAccountUsage, protocol.TypeReadUsageAnalytics, protocol.TypeListCoreProcesses, protocol.TypeKillCoreProcess, protocol.TypeRewindSession,
+		protocol.TypeListAgentModels, protocol.TypeListExternalACPSessions, protocol.TypeImportExternalACPSession,
+		protocol.TypeReadAccountUsage, protocol.TypeReadUsageAnalytics, protocol.TypeListCoreProcesses, protocol.TypeKillCoreProcess, protocol.TypeRewindSession,
 		protocol.TypeGoalAction, protocol.TypeAskSideQuestion, protocol.TypeOMPAction,
 		protocol.TypeSwitchSessionAgent, protocol.TypeBranchSessionFromTurn, protocol.TypePromoteToWorktree,
 		protocol.TypeListWorktreeLeftovers, protocol.TypeResolveWorktreeLeftover,
@@ -1006,6 +1008,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleResumeSession(ctx, stream, env)
 	case protocol.TypeListAgentModels:
 		return d.handleListAgentModels(ctx, stream, env)
+	case protocol.TypeListExternalACPSessions:
+		return d.handleListExternalACPSessions(ctx, stream, env)
+	case protocol.TypeImportExternalACPSession:
+		return d.handleImportExternalACPSession(ctx, stream, env)
 	case protocol.TypeReadAccountUsage:
 		return d.handleReadAccountUsage(ctx, stream, env)
 	case protocol.TypeReadUsageAnalytics:

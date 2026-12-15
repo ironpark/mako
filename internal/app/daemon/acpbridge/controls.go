@@ -742,9 +742,105 @@ func (b *Bridge) AvailableCommands() *protocol.Commands {
 
 // Streaming & transcript helpers ---------------------------------------------
 
-func (b *Bridge) appendAssistantDelta(msgID, delta string) {
-	if delta == "" || b.replaying.Load() {
+func (b *Bridge) skipReplay() bool {
+	return b.replaying.Load() && !b.hydrating.Load()
+}
+
+func (b *Bridge) appendHydratedUserDelta(msgID, delta string) {
+	if delta == "" || !b.hydrating.Load() {
 		return
+	}
+	b.flushOpenMessage()
+	var flushed *acp.Record
+	b.mu.Lock()
+	if msgID != "" && b.curUserMsgID != "" && msgID != b.curUserMsgID && b.curUserText.Len() > 0 {
+		flushed = &acp.Record{
+			Type: "user",
+			ID:   b.curUserMsgID,
+			Text: b.curUserText.String(),
+		}
+		b.curUserText.Reset()
+		b.curUserMsgID = msgID
+	} else if msgID != "" && b.curUserMsgID == "" {
+		b.curUserMsgID = msgID
+	}
+	b.curUserText.WriteString(delta)
+	b.mu.Unlock()
+	if flushed != nil {
+		b.appendRecord(*flushed)
+	}
+}
+
+func (b *Bridge) replaceHydratedUserText(msgID, fullText string) {
+	if !b.hydrating.Load() {
+		return
+	}
+	b.flushOpenMessage()
+	var flushed *acp.Record
+	b.mu.Lock()
+	if msgID != "" && b.curUserMsgID != "" && msgID != b.curUserMsgID && b.curUserText.Len() > 0 {
+		flushed = &acp.Record{
+			Type: "user",
+			ID:   b.curUserMsgID,
+			Text: b.curUserText.String(),
+		}
+		b.curUserText.Reset()
+	}
+	b.curUserMsgID = msgID
+	b.curUserText.Reset()
+	b.curUserText.WriteString(fullText)
+	b.mu.Unlock()
+	if flushed != nil {
+		b.appendRecord(*flushed)
+	}
+}
+
+func (b *Bridge) flushOpenUserMessage() {
+	b.mu.Lock()
+	text := b.curUserText.String()
+	msgID := b.curUserMsgID
+	b.curUserText.Reset()
+	b.curUserMsgID = ""
+	b.mu.Unlock()
+
+	if strings.TrimSpace(text) != "" {
+		b.appendRecord(acp.Record{
+			Type: "user",
+			ID:   cmp.Or(msgID, bridgehost.NewUUID()),
+			Text: text,
+		})
+	}
+}
+
+func (b *Bridge) finishHydration(ok bool) {
+	if ok {
+		b.flushOpenUserMessage()
+		b.flushOpenMessage()
+		b.mu.Lock()
+		b.tools = map[string]*acpToolState{}
+		b.curStep = ""
+		b.mu.Unlock()
+		return
+	}
+	b.mu.Lock()
+	b.curUserText.Reset()
+	b.curUserMsgID = ""
+	b.curText.Reset()
+	b.curThought.Reset()
+	b.curImages = nil
+	b.curMsgID = ""
+	b.curStep = ""
+	b.tools = map[string]*acpToolState{}
+	b.mu.Unlock()
+	b.discardHydratedRecords()
+}
+
+func (b *Bridge) appendAssistantDelta(msgID, delta string) {
+	if delta == "" || b.skipReplay() {
+		return
+	}
+	if b.hydrating.Load() {
+		b.flushOpenUserMessage()
 	}
 	var flushed *acp.Record
 	b.mu.Lock()
@@ -775,6 +871,9 @@ func (b *Bridge) appendAssistantDelta(msgID, delta string) {
 	if flushed != nil {
 		b.appendRecord(*flushed)
 	}
+	if b.replaying.Load() {
+		return
+	}
 	b.hooks().TakeLive(bridgehost.LivePost{
 		Session: b.sessionID,
 		Step:    step,
@@ -786,8 +885,11 @@ func (b *Bridge) appendAssistantDelta(msgID, delta string) {
 }
 
 func (b *Bridge) replaceAssistantText(msgID, fullText string, images []string) {
-	if b.replaying.Load() {
+	if b.skipReplay() {
 		return
+	}
+	if b.hydrating.Load() {
+		b.flushOpenUserMessage()
 	}
 	var flushed *acp.Record
 	b.mu.Lock()
@@ -813,6 +915,9 @@ func (b *Bridge) replaceAssistantText(msgID, fullText string, images []string) {
 
 	if flushed != nil {
 		b.appendRecord(*flushed)
+	}
+	if b.replaying.Load() {
+		return
 	}
 	if fullText != "" {
 		b.hooks().TakeLive(bridgehost.LivePost{
@@ -913,8 +1018,11 @@ func (b *Bridge) emitToolUpdate(
 	termID string,
 	appendContent bool,
 ) {
-	if id == "" || b.replaying.Load() {
+	if id == "" || b.skipReplay() {
 		return
+	}
+	if b.hydrating.Load() {
+		b.flushOpenUserMessage()
 	}
 	// Flush preceding assistant text so transcript ordering preserves text -> tool -> text.
 	b.flushOpenMessage()
@@ -1034,13 +1142,15 @@ func (b *Bridge) emitToolUpdate(
 			Detail: detail,
 			Text:   inputJSON,
 		})
-		pieces := []bridgehost.LivePiece{{Kind: "tool", Index: toolIdx, Tool: toolDisplay}}
-		if detail != "" {
-			pieces = append(pieces, bridgehost.LivePiece{Kind: "input", Index: toolIdx, Text: detail})
-		}
-		b.hooks().TakeLive(bridgehost.LivePost{Session: b.sessionID, Step: step, Pieces: pieces})
-		if s := b.session(); s != nil {
-			s.FeedVirtual([]byte(fmt.Sprintf("\r\n\x1b[33m[%s]\x1b[0m %s\r\n", toolDisplay, detail)))
+		if !b.replaying.Load() {
+			pieces := []bridgehost.LivePiece{{Kind: "tool", Index: toolIdx, Tool: toolDisplay}}
+			if detail != "" {
+				pieces = append(pieces, bridgehost.LivePiece{Kind: "input", Index: toolIdx, Text: detail})
+			}
+			b.hooks().TakeLive(bridgehost.LivePost{Session: b.sessionID, Step: step, Pieces: pieces})
+			if s := b.session(); s != nil {
+				s.FeedVirtual([]byte(fmt.Sprintf("\r\n\x1b[33m[%s]\x1b[0m %s\r\n", toolDisplay, detail)))
+			}
 		}
 	}
 
@@ -1077,7 +1187,9 @@ func (b *Bridge) emitToolUpdate(
 		b.stepNum++
 		b.curStep = fmt.Sprintf("acp:%d", b.stepNum)
 		b.mu.Unlock()
-		b.hooks().TakeLive(bridgehost.LivePost{Session: b.sessionID, Step: step, End: true})
+		if !b.replaying.Load() {
+			b.hooks().TakeLive(bridgehost.LivePost{Session: b.sessionID, Step: step, End: true})
+		}
 	}
 }
 

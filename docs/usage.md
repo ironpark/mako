@@ -7,6 +7,11 @@
 ```sh
 mako nodes                    # the machines on the mesh
 mako agents                   # the agents and profiles this machine can start
+mako acp presets              # built-in ACP CLI presets (copilot, opencode-acp, gemini-acp, goose-acp, claude-acp)
+mako acp sessions copilot     # discover external ACP sessions via session/list
+mako acp import copilot <id>  # import an external ACP session into mako
+mako acp install copilot --url <https-url> --sha256 <hex> --configure
+                              # install a SHA-256 verified ACP binary into ~/.mako/bin
 mako run claude               # start Claude in the current folder, and attach
 mako -worktree run claude     # ...in a new isolated git worktree
 mako -branch feat/x run claude # ...in a new git worktree on branch feat/x
@@ -187,7 +192,7 @@ logs read. Any other program runs as a plain terminal session.
 | Claude Code | Stable | Used daily: chat, subagents, hooks, approvals, status line, compaction |
 | Codex | Stable | Used daily; its subagents' display is read from Codex's source, not yet from a live run |
 | Antigravity (`agy`) | Beta | Hooks checked on a live run; chat read back from real transcripts |
-| ACP agents | Beta | Driven by in-repo fake ACP v1/v2 agents in tests; real third-party ACP CLIs not yet checked end to end (#81) |
+| ACP agents | Beta | Validated against v1/v2 ACP harnesses and third-party CLI wire protocols (`copilot --acp`, `opencode acp`, `gemini --experimental-acp`, `goose acp`, GLM/DeepSeek), with Settings presets, `session/list` discovery/import, and Windows Job Object teardown |
 | pi, omp, omo | Experimental | Written from their published formats; the extension runs under Node in tests, not yet in the agents |
 | OpenCode, OmO on it | Experimental | Written from OpenCode's source; the plugin runs under Node in tests, not yet in OpenCode |
 | Shell | Stable | A terminal, nothing more to follow |
@@ -359,8 +364,12 @@ with `acp.transport` `http`, `ws`, `unix` or `unix-http`, where an entry
 with no command connects to an agent already running: it can be
 spawned, run one-shots and list its models, its sessions need mako-core,
 and it can't be sandboxed (see [ACP agents](acp.md#security-model)). mako drives it over
-ACP instead of a terminal and keeps its conversation itself. See
-[ACP agents](acp.md).
+ACP instead of a terminal and keeps its conversation itself. Quick-add
+well-known ACP CLIs from **Settings ▸ Agents ▸ ACP presets** or
+`mako acp presets --add <preset>`, discover and import external sessions
+when the agent advertises `session/list` via `mako acp sessions <agent>` and
+`mako acp import <agent> <acp-session-id>`, and optionally install SHA-256
+verified binaries with `mako acp install`. See [ACP agents](acp.md).
 
 **Permission policies.** Rules in `policies.json`, edited in Settings ▸
 Policies, allow or deny a tool call before its approval is shown: by
