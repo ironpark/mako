@@ -10,6 +10,7 @@ package mako.v2;
 
 import "mako/v2/actions.proto";
 import "mako/v2/chat.proto";
+import "mako/v2/client_actions.proto";
 import "mako/v2/decision.proto";
 import "mako/v2/devices.proto";
 import "mako/v2/doctor.proto";
@@ -369,6 +370,16 @@ message Envelope {
     ActionPromptEvent action_prompt_event = 289;
     AnswerActionPrompt answer_action_prompt = 290;
     AnswerActionPromptResult answer_action_prompt_result = 291;
+
+    // Connected UI client listing and opt-in remote client actions (revision 92).
+    WatchClientActions watch_client_actions = 292;
+    ClientActionRequest client_action_request = 293;
+    ClientActionReply client_action_reply = 294;
+    ListConnectedClients list_connected_clients = 295;
+    ConnectedClients connected_clients = 296;
+    TriggerClientAction trigger_client_action = 297;
+    TriggerClientActionResult trigger_client_action_result = 298;
+    ClientActionRegistered client_action_registered = 299;
   }
 }
 

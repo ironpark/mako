@@ -106,6 +106,7 @@ type Daemon struct {
 	approvals       approvals
 	turns           turnCheckpoints    // whether each session's turn has its checkpoint; see checkpoints.go
 	layouts         windowLayouts      // the window layouts' changes staged here, and what is node-local of them; see layouts.go
+	clientActions   clientRegistry     // connected UI clients and opt-in remote actions; see client_actions.go
 	metaPromptAsks  metaPromptAsks     // the meta prompts agents ask the user to save; see agent_metaprompts.go
 	metaMigrateMu   sync.Mutex         // guards one-time v1 template migration per target directory
 	metaMigratedDir string             // last meta-prompts directory auto-migrated
@@ -869,6 +870,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeWatchActionPrompts, protocol.TypeAnswerActionPrompt,
 		protocol.TypeSearch,
 		protocol.TypeWatchBlock, protocol.TypeBlockEvent, protocol.TypeListAgentBlocks, protocol.TypeListPanels,
+		protocol.TypeListConnectedClients, protocol.TypeTriggerClientAction,
 		protocol.TypeSyncPluginDB, protocol.TypeSyncPluginConfig, protocol.TypeSyncAgentConfig,
 		protocol.TypeResize, protocol.TypeInput:
 		return true
@@ -1183,6 +1185,12 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleListAgentBlocks(ctx, stream, env)
 	case protocol.TypeListPanels:
 		return d.handleListPanels(ctx, stream, env)
+	case protocol.TypeWatchClientActions:
+		return d.handleWatchClientActions(ctx, stream, env, fromPeer)
+	case protocol.TypeListConnectedClients:
+		return d.handleListConnectedClients(ctx, stream, env)
+	case protocol.TypeTriggerClientAction:
+		return d.handleTriggerClientAction(ctx, stream, env)
 	case protocol.TypeListRegistries, protocol.TypeRegistryAction, protocol.TypeSearchPlugins, protocol.TypeInstallPlugin:
 		return d.handlePluginStore(ctx, stream, env, fromPeer)
 	case protocol.TypeSyncPluginDB:

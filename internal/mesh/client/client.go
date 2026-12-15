@@ -989,3 +989,126 @@ func (c *Client) KillSessionProcess(ctx context.Context, req *protocol.KillSessi
 func (c *Client) SendAgentMessage(ctx context.Context, req *protocol.SendAgentMessage) (*protocol.AgentMessage, error) {
 	return request[*protocol.AgentMessage](ctx, c, protocol.TypeSendAgentMessage, req)
 }
+
+// OpenStream opens a dedicated greeted protocol stream to the connected daemon.
+// Callers are responsible for closing the returned stream when done.
+func (c *Client) OpenStream(ctx context.Context) (*transport.Stream, error) {
+	return c.stream(ctx)
+}
+
+// ListConnectedClients lists UI clients registered with the connected daemon
+// (or on req.NodeId across the mesh).
+func (c *Client) ListConnectedClients(ctx context.Context, req *protocol.ListConnectedClients) (*protocol.ConnectedClients, error) {
+	if req == nil {
+		req = &protocol.ListConnectedClients{}
+	}
+	return request[*protocol.ConnectedClients](ctx, c, protocol.TypeListConnectedClients, req)
+}
+
+// TriggerClientAction triggers an app-level UI action on an opt-in connected
+// UI client.
+func (c *Client) TriggerClientAction(ctx context.Context, req *protocol.TriggerClientAction) (*protocol.TriggerClientActionResult, error) {
+	return request[*protocol.TriggerClientActionResult](ctx, c, protocol.TypeTriggerClientAction, req)
+}
+
+// WatchClientActions registers a UI client with its local daemon, forwards live
+// state updates from updates, and invokes onAction for each incoming
+// ClientActionRequest until ctx ends or the stream closes.
+func (c *Client) WatchClientActions(
+	ctx context.Context,
+	initial *protocol.ConnectedClientInfo,
+	updates <-chan *protocol.ConnectedClientInfo,
+	onAction func(context.Context, *protocol.ClientActionRequest) *protocol.ClientActionReply,
+) error {
+	s, err := c.stream(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Hangup()
+	stop := context.AfterFunc(ctx, func() { _ = s.Hangup() })
+	defer stop()
+
+	if _, err := transport.CallContext[*protocol.ClientActionRegistered](ctx, s, protocol.TypeWatchClientActions, &protocol.WatchClientActions{Client: initial}); err != nil {
+		return err
+	}
+
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if updates != nil {
+		go func() {
+			for {
+				select {
+				case info, ok := <-updates:
+					if !ok {
+						return
+					}
+					if s.Send(protocol.TypeWatchClientActions, "", &protocol.WatchClientActions{Client: info}) != nil {
+						return
+					}
+				case <-streamCtx.Done():
+					return
+				}
+			}
+		}()
+	}
+
+	for {
+		env, err := s.Recv()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		if e := env.GetError(); e != nil {
+			return &protocol.CodedError{Code: e.GetCode(), Message: "remote: " + e.GetMessage(), Args: e.GetArgs()}
+		}
+		if env.Type() != protocol.TypeClientActionRequest {
+			continue
+		}
+		req, err := protocol.Body[*protocol.ClientActionRequest](env)
+		if err != nil {
+			continue
+		}
+		actCtx, actCancel := clientActionContext(streamCtx, env, req)
+		var rep *protocol.ClientActionReply
+		if onAction != nil {
+			rep = onAction(actCtx, req)
+		}
+		actCancel()
+		if rep == nil {
+			rep = &protocol.ClientActionReply{
+				Ok:        false,
+				ErrorCode: protocol.CodeRemoteControlDisabled,
+				Message:   "remote control handler unavailable",
+			}
+		}
+		rep.RequestId = req.GetRequestId()
+		if err := s.Send(protocol.TypeClientActionReply, env.GetId(), rep); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+	}
+}
+
+func clientActionContext(parent context.Context, env *protocol.Envelope, req *protocol.ClientActionRequest) (context.Context, context.CancelFunc) {
+	var stops []context.CancelFunc
+	ctx := parent
+	if within := transport.Within(env); within > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, within)
+		stops = append(stops, cancel)
+	}
+	if exp := protocol.TimeOf(req.GetExpiresAt()); !exp.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, exp)
+		stops = append(stops, cancel)
+	}
+	return ctx, func() {
+		for i := len(stops) - 1; i >= 0; i-- {
+			stops[i]()
+		}
+	}
+}

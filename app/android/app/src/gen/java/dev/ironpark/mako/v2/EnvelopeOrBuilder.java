@@ -2882,5 +2882,101 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.AnswerActionPromptResult getAnswerActionPromptResult();
 
+  /**
+   * <pre>
+   * Connected UI client listing and opt-in remote client actions (revision 92).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+   * @return Whether the watchClientActions field is set.
+   */
+  boolean hasWatchClientActions();
+  /**
+   * <pre>
+   * Connected UI client listing and opt-in remote client actions (revision 92).
+   * </pre>
+   *
+   * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
+   * @return The watchClientActions.
+   */
+  dev.ironpark.mako.v2.WatchClientActions getWatchClientActions();
+
+  /**
+   * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+   * @return Whether the clientActionRequest field is set.
+   */
+  boolean hasClientActionRequest();
+  /**
+   * <code>.mako.v2.ClientActionRequest client_action_request = 293 [json_name = "clientActionRequest"];</code>
+   * @return The clientActionRequest.
+   */
+  dev.ironpark.mako.v2.ClientActionRequest getClientActionRequest();
+
+  /**
+   * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+   * @return Whether the clientActionReply field is set.
+   */
+  boolean hasClientActionReply();
+  /**
+   * <code>.mako.v2.ClientActionReply client_action_reply = 294 [json_name = "clientActionReply"];</code>
+   * @return The clientActionReply.
+   */
+  dev.ironpark.mako.v2.ClientActionReply getClientActionReply();
+
+  /**
+   * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+   * @return Whether the listConnectedClients field is set.
+   */
+  boolean hasListConnectedClients();
+  /**
+   * <code>.mako.v2.ListConnectedClients list_connected_clients = 295 [json_name = "listConnectedClients"];</code>
+   * @return The listConnectedClients.
+   */
+  dev.ironpark.mako.v2.ListConnectedClients getListConnectedClients();
+
+  /**
+   * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+   * @return Whether the connectedClients field is set.
+   */
+  boolean hasConnectedClients();
+  /**
+   * <code>.mako.v2.ConnectedClients connected_clients = 296 [json_name = "connectedClients"];</code>
+   * @return The connectedClients.
+   */
+  dev.ironpark.mako.v2.ConnectedClients getConnectedClients();
+
+  /**
+   * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+   * @return Whether the triggerClientAction field is set.
+   */
+  boolean hasTriggerClientAction();
+  /**
+   * <code>.mako.v2.TriggerClientAction trigger_client_action = 297 [json_name = "triggerClientAction"];</code>
+   * @return The triggerClientAction.
+   */
+  dev.ironpark.mako.v2.TriggerClientAction getTriggerClientAction();
+
+  /**
+   * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+   * @return Whether the triggerClientActionResult field is set.
+   */
+  boolean hasTriggerClientActionResult();
+  /**
+   * <code>.mako.v2.TriggerClientActionResult trigger_client_action_result = 298 [json_name = "triggerClientActionResult"];</code>
+   * @return The triggerClientActionResult.
+   */
+  dev.ironpark.mako.v2.TriggerClientActionResult getTriggerClientActionResult();
+
+  /**
+   * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+   * @return Whether the clientActionRegistered field is set.
+   */
+  boolean hasClientActionRegistered();
+  /**
+   * <code>.mako.v2.ClientActionRegistered client_action_registered = 299 [json_name = "clientActionRegistered"];</code>
+   * @return The clientActionRegistered.
+   */
+  dev.ironpark.mako.v2.ClientActionRegistered getClientActionRegistered();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

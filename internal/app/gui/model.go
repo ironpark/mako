@@ -171,6 +171,14 @@ type model struct {
 
 	// updater drives in-app Sparkle 2 updates via ggui/ship/updater.
 	updater *updaterState
+
+	// remoteControl holds this window's in-memory opt-in for incoming remote
+	// UI actions; it always starts false per window and is never written to
+	// shared gui.json.
+	remoteControl *ggui.StateValue[bool]
+	// clientActions registers this desktop window with makod and executes
+	// opt-in remote client actions; see client_actions.go.
+	clientActions *guiClientActions
 }
 
 func newModel(cfg *config.Config, addr string) *model {
@@ -223,6 +231,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		Tunnels:       newTunnelState(),
 		Shell:         newShellView(),
 		updater:       newUpdaterState(),
+		remoteControl: ggui.State(false),
 	}
 	m.transfers = newTransferTracker(m)
 	m.layout.initNodeStates(m.builtinNodeStates())
@@ -239,6 +248,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.Pick = newFolderPick(m)
 	m.Proj = newProjectAsk()
 	m.persist = newPersister(func() func(func()) { return m.post })
+	m.clientActions = newGUIClientActions(m.buildClientInfoSnapshot())
 	return m
 }
 

@@ -1033,6 +1033,17 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = d.promotions.Put(PromotionEntry{Token: "tok-ssh-audit", SessionID: sshID, Repo: proj, Phase: PromoOrphaned})
+	clientEntry, _, _ := d.clientActions.register(d.config().NodeID, &protocol.ConnectedClientInfo{
+		ClientId:             "audit-gui",
+		ClientName:           "mako-gui",
+		Kind:                 protocol.ClientKindDesktop,
+		Hostname:             secretMarker,
+		Pid:                  42424,
+		RemoteControlEnabled: true,
+		ActiveSpace:          secretMarker,
+		ActiveSessionId:      sshID,
+	})
+	t.Cleanup(func() { d.clientActions.unregister(clientEntry) })
 
 	type rpcCase struct {
 		body       proto.Message
@@ -1049,6 +1060,7 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeReadProjectAgents:     {body: &protocol.ReadProjectAgents{Path: proj}},
 		protocol.TypeListAgentBlocks:       {body: &protocol.ListAgentBlocks{}},
 		protocol.TypeListPanels:            {body: &protocol.ListPanels{}},
+		protocol.TypeListConnectedClients:  {body: &protocol.ListConnectedClients{}},
 		protocol.TypeListWorktreeLeftovers: {body: &protocol.ListWorktreeLeftovers{}},
 		protocol.TypeListDevices:           {body: &protocol.ListDevices{}},
 		protocol.TypeListLeases:            {body: &protocol.ListLeases{}},
@@ -1144,6 +1156,7 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeAnswerActionPrompt:      {body: &protocol.AnswerActionPrompt{NodeId: sshNode, PromptId: "p"}, expectDeny: true},
 		protocol.TypeWatchBlock:              {body: &protocol.WatchBlock{Block: agentstore.Name(sshID, "panel")}, expectDeny: true},
 		protocol.TypeBlockEvent:              {body: &protocol.BlockEvent{Block: agentstore.Name(sshID, "panel"), Kind: "tap"}, expectDeny: true},
+		protocol.TypeTriggerClientAction:     {body: &protocol.TriggerClientAction{NodeId: sshNode, Action: protocol.ClientActionFocusWindow}, expectDeny: true},
 		protocol.TypeResize:                  {body: &protocol.Resize{SessionId: sshID, Cols: 80, Rows: 24}, expectDeny: true},
 		protocol.TypeInput:                   {body: &protocol.Input{SessionId: sshID, Data: []byte("ls\n")}, expectDeny: true},
 	}

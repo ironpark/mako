@@ -194,7 +194,7 @@ type paneLayoutDoc struct {
 }
 
 func (n *paneLayoutDoc) hasGroup(id int) bool {
-	if n == nil || id == 0 {
+	if n == nil || id <= 0 {
 		return false
 	}
 	if n.Group != nil {
@@ -202,7 +202,6 @@ func (n *paneLayoutDoc) hasGroup(id int) bool {
 	}
 	return n.First.hasGroup(id) || n.Second.hasGroup(id)
 }
-
 func (n *paneLayoutDoc) groupCount() int {
 	if n == nil {
 		return 0

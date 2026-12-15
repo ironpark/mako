@@ -2977,7 +2977,6 @@ var catalogKo = gguii18n.Catalog{
 		"Share with %s":        "%s에 공유",
 		"%d%% · %s":            "%d%% · %s",
 		"Shown in the file manager rather than run directly.": "바로 실행하지 않고 파일 관리자에서 보여줍니다.",
-
 		// Diagnostics & crash recovery
 		"Diagnostics": "진단",
 		"Inspect node health checks, recent crash reports, and export secret-redacted diagnostic bundles.": "노드 상태 점검과 최근 충돌 기록을 확인하고, 비밀 정보가 마스킹된 진단 번들을 내보냅니다.",
@@ -3002,6 +3001,9 @@ var catalogKo = gguii18n.Catalog{
 		"%s %s · PID %d · %s":                   "%s %s · PID %d · %s",
 		"%s recovered from an unexpected crash": "%s에서 예기치 않은 충돌이 감지되었습니다",
 		"Open Diagnostics":                      "진단 열기",
+
+		"Allow remote control": "원격 제어 허용",
+		"Let CLI commands, agents, and paired mesh peers trigger window actions on this window while enabled, such as focusing a session, switching spaces, or zooming a pane.": "원격 제어가 켜져 있는 동안 CLI 명령, 에이전트, 페어링된 메시 피어가 세션 포커스, 스페이스 전환, 분할 창 확대 등 이 창의 동작을 실행할 수 있게 허용합니다.",
 
 		// Custom actions & cross-device palette prompts (custom_actions.go).
 		"Custom action prompt":   "사용자 지정 작업 입력",

@@ -51,6 +51,9 @@ type daemonLink struct {
 	// endWatch ends the watch stream open, nil for none, so the next asks
 	// again whether this window holds approvals, as the setting changed.
 	endWatch atomic.Pointer[context.CancelFunc]
+	// endClientActionsWatch ends the WatchClientActions stream open, nil for
+	// none, so sleep/wake resume reconnects immediately.
+	endClientActionsWatch atomic.Pointer[context.CancelFunc]
 	// accessStale, wsStale and devicesStale say the next poll asks for
 	// Access, the workspace and the devices again, as the daemon says they
 	// changed; the first two start set, and the devices are first asked
@@ -309,6 +312,7 @@ func (m *model) start(ctx context.Context, post func(func())) {
 		}
 	}()
 	go m.watch(ctx)
+	go m.watchClientActions(ctx)
 	go m.watchActionPrompts(ctx)
 	go m.watchOpenTargets(ctx)
 }
