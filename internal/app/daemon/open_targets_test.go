@@ -256,6 +256,58 @@ func TestOpenTargetPushFallbackReverseTrust(t *testing.T) {
 	}
 }
 
+// A node that names the receiving node as an event's origin would have the
+// receiver open the target as its own, unfetched and unchecked.
+func TestOpenTargetOriginIsNotTakenFromAPeer(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	desktop := meshDaemon(t, "desktop")
+	worker := meshDaemon(t, "worker", p2pAddr(desktop))
+	letIn(t, desktop, worker)
+	addSession(t, desktop, "on-desktop")
+
+	fromDesktop := dialDaemon(t, desktop)
+	fromWorker := dialDaemon(t, worker)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	waitFor(t, "worker routing to desktop", func() bool {
+		return lists(ctx, fromWorker, "on-desktop")
+	})
+
+	ready := make(chan struct{})
+	events := make(chan *protocol.OpenTargetEvent, 4)
+	go func() {
+		_ = fromDesktop.WatchOpenTargets(ctx, &protocol.WatchOpenTargets{}, func() {
+			close(ready)
+		}, func(ev *protocol.OpenTargetEvent) {
+			events <- ev
+		})
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("desktop WatchOpenTargets did not become ready")
+	}
+
+	self := desktop.config().NodeID
+	res, err := fromWorker.OpenTarget(ctx, &protocol.OpenTarget{
+		NodeId: self, Kind: protocol.OpenKindFile, Target: "/etc/passwd", OriginNodeId: self,
+	})
+	if err == nil && res.GetDelivered() {
+		t.Fatalf("an event naming the receiver as its origin was delivered: %+v", res)
+	}
+	if got := desktop.remoteOpenOrigin(self, worker.config().NodeID); got != worker.config().NodeID {
+		t.Fatalf("a relayed event keeps the receiver as its origin: %q", got)
+	}
+	if got := desktop.remoteOpenOrigin("elsewhere", worker.config().NodeID); got != "elsewhere" {
+		t.Fatalf("a relayed event lost its origin: %q", got)
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("desktop received %+v", ev)
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
 func TestSessionEnvDefaultBrowser(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	cfg := config.Default()
