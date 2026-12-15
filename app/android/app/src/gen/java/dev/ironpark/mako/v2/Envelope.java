@@ -242,6 +242,14 @@ public  final class Envelope extends
     DETECT_SESSION_PORTS(281),
     DETECTED_SESSION_PORTS(282),
     FORWARD_SSH_AGENT(283),
+    LIST_CUSTOM_ACTIONS(284),
+    CUSTOM_ACTIONS(285),
+    RUN_CUSTOM_ACTION(286),
+    CUSTOM_ACTION_RESULT(287),
+    WATCH_ACTION_PROMPTS(288),
+    ACTION_PROMPT_EVENT(289),
+    ANSWER_ACTION_PROMPT(290),
+    ANSWER_ACTION_PROMPT_RESULT(291),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -473,6 +481,14 @@ public  final class Envelope extends
         case 281: return DETECT_SESSION_PORTS;
         case 282: return DETECTED_SESSION_PORTS;
         case 283: return FORWARD_SSH_AGENT;
+        case 284: return LIST_CUSTOM_ACTIONS;
+        case 285: return CUSTOM_ACTIONS;
+        case 286: return RUN_CUSTOM_ACTION;
+        case 287: return CUSTOM_ACTION_RESULT;
+        case 288: return WATCH_ACTION_PROMPTS;
+        case 289: return ACTION_PROMPT_EVENT;
+        case 290: return ANSWER_ACTION_PROMPT;
+        case 291: return ANSWER_ACTION_PROMPT_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -12326,6 +12342,426 @@ public  final class Envelope extends
     }
   }
 
+  public static final int LIST_CUSTOM_ACTIONS_FIELD_NUMBER = 284;
+  /**
+   * <pre>
+   * Lightweight QuickJS custom actions and cross-device command palette prompts.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListCustomActions() {
+    return bodyCase_ == 284;
+  }
+  /**
+   * <pre>
+   * Lightweight QuickJS custom actions and cross-device command palette prompts.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListCustomActions getListCustomActions() {
+    if (bodyCase_ == 284) {
+       return (dev.ironpark.mako.v2.ListCustomActions) body_;
+    }
+    return dev.ironpark.mako.v2.ListCustomActions.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Lightweight QuickJS custom actions and cross-device command palette prompts.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+   */
+  private void setListCustomActions(dev.ironpark.mako.v2.ListCustomActions value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 284;
+  }
+  /**
+   * <pre>
+   * Lightweight QuickJS custom actions and cross-device command palette prompts.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+   */
+  private void mergeListCustomActions(dev.ironpark.mako.v2.ListCustomActions value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 284 &&
+        body_ != dev.ironpark.mako.v2.ListCustomActions.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListCustomActions.newBuilder((dev.ironpark.mako.v2.ListCustomActions) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 284;
+  }
+  /**
+   * <pre>
+   * Lightweight QuickJS custom actions and cross-device command palette prompts.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+   */
+  private void clearListCustomActions() {
+    if (bodyCase_ == 284) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CUSTOM_ACTIONS_FIELD_NUMBER = 285;
+  /**
+   * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+   */
+  @java.lang.Override
+  public boolean hasCustomActions() {
+    return bodyCase_ == 285;
+  }
+  /**
+   * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.CustomActions getCustomActions() {
+    if (bodyCase_ == 285) {
+       return (dev.ironpark.mako.v2.CustomActions) body_;
+    }
+    return dev.ironpark.mako.v2.CustomActions.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+   */
+  private void setCustomActions(dev.ironpark.mako.v2.CustomActions value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 285;
+  }
+  /**
+   * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+   */
+  private void mergeCustomActions(dev.ironpark.mako.v2.CustomActions value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 285 &&
+        body_ != dev.ironpark.mako.v2.CustomActions.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.CustomActions.newBuilder((dev.ironpark.mako.v2.CustomActions) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 285;
+  }
+  /**
+   * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+   */
+  private void clearCustomActions() {
+    if (bodyCase_ == 285) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int RUN_CUSTOM_ACTION_FIELD_NUMBER = 286;
+  /**
+   * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRunCustomAction() {
+    return bodyCase_ == 286;
+  }
+  /**
+   * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RunCustomAction getRunCustomAction() {
+    if (bodyCase_ == 286) {
+       return (dev.ironpark.mako.v2.RunCustomAction) body_;
+    }
+    return dev.ironpark.mako.v2.RunCustomAction.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+   */
+  private void setRunCustomAction(dev.ironpark.mako.v2.RunCustomAction value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 286;
+  }
+  /**
+   * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+   */
+  private void mergeRunCustomAction(dev.ironpark.mako.v2.RunCustomAction value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 286 &&
+        body_ != dev.ironpark.mako.v2.RunCustomAction.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RunCustomAction.newBuilder((dev.ironpark.mako.v2.RunCustomAction) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 286;
+  }
+  /**
+   * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+   */
+  private void clearRunCustomAction() {
+    if (bodyCase_ == 286) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CUSTOM_ACTION_RESULT_FIELD_NUMBER = 287;
+  /**
+   * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasCustomActionResult() {
+    return bodyCase_ == 287;
+  }
+  /**
+   * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.CustomActionResult getCustomActionResult() {
+    if (bodyCase_ == 287) {
+       return (dev.ironpark.mako.v2.CustomActionResult) body_;
+    }
+    return dev.ironpark.mako.v2.CustomActionResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+   */
+  private void setCustomActionResult(dev.ironpark.mako.v2.CustomActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 287;
+  }
+  /**
+   * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+   */
+  private void mergeCustomActionResult(dev.ironpark.mako.v2.CustomActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 287 &&
+        body_ != dev.ironpark.mako.v2.CustomActionResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.CustomActionResult.newBuilder((dev.ironpark.mako.v2.CustomActionResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 287;
+  }
+  /**
+   * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+   */
+  private void clearCustomActionResult() {
+    if (bodyCase_ == 287) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int WATCH_ACTION_PROMPTS_FIELD_NUMBER = 288;
+  /**
+   * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+   */
+  @java.lang.Override
+  public boolean hasWatchActionPrompts() {
+    return bodyCase_ == 288;
+  }
+  /**
+   * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.WatchActionPrompts getWatchActionPrompts() {
+    if (bodyCase_ == 288) {
+       return (dev.ironpark.mako.v2.WatchActionPrompts) body_;
+    }
+    return dev.ironpark.mako.v2.WatchActionPrompts.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+   */
+  private void setWatchActionPrompts(dev.ironpark.mako.v2.WatchActionPrompts value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 288;
+  }
+  /**
+   * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+   */
+  private void mergeWatchActionPrompts(dev.ironpark.mako.v2.WatchActionPrompts value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 288 &&
+        body_ != dev.ironpark.mako.v2.WatchActionPrompts.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.WatchActionPrompts.newBuilder((dev.ironpark.mako.v2.WatchActionPrompts) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 288;
+  }
+  /**
+   * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+   */
+  private void clearWatchActionPrompts() {
+    if (bodyCase_ == 288) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int ACTION_PROMPT_EVENT_FIELD_NUMBER = 289;
+  /**
+   * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasActionPromptEvent() {
+    return bodyCase_ == 289;
+  }
+  /**
+   * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ActionPromptEvent getActionPromptEvent() {
+    if (bodyCase_ == 289) {
+       return (dev.ironpark.mako.v2.ActionPromptEvent) body_;
+    }
+    return dev.ironpark.mako.v2.ActionPromptEvent.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+   */
+  private void setActionPromptEvent(dev.ironpark.mako.v2.ActionPromptEvent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 289;
+  }
+  /**
+   * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+   */
+  private void mergeActionPromptEvent(dev.ironpark.mako.v2.ActionPromptEvent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 289 &&
+        body_ != dev.ironpark.mako.v2.ActionPromptEvent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ActionPromptEvent.newBuilder((dev.ironpark.mako.v2.ActionPromptEvent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 289;
+  }
+  /**
+   * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+   */
+  private void clearActionPromptEvent() {
+    if (bodyCase_ == 289) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int ANSWER_ACTION_PROMPT_FIELD_NUMBER = 290;
+  /**
+   * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+   */
+  @java.lang.Override
+  public boolean hasAnswerActionPrompt() {
+    return bodyCase_ == 290;
+  }
+  /**
+   * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.AnswerActionPrompt getAnswerActionPrompt() {
+    if (bodyCase_ == 290) {
+       return (dev.ironpark.mako.v2.AnswerActionPrompt) body_;
+    }
+    return dev.ironpark.mako.v2.AnswerActionPrompt.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+   */
+  private void setAnswerActionPrompt(dev.ironpark.mako.v2.AnswerActionPrompt value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 290;
+  }
+  /**
+   * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+   */
+  private void mergeAnswerActionPrompt(dev.ironpark.mako.v2.AnswerActionPrompt value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 290 &&
+        body_ != dev.ironpark.mako.v2.AnswerActionPrompt.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.AnswerActionPrompt.newBuilder((dev.ironpark.mako.v2.AnswerActionPrompt) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 290;
+  }
+  /**
+   * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+   */
+  private void clearAnswerActionPrompt() {
+    if (bodyCase_ == 290) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int ANSWER_ACTION_PROMPT_RESULT_FIELD_NUMBER = 291;
+  /**
+   * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasAnswerActionPromptResult() {
+    return bodyCase_ == 291;
+  }
+  /**
+   * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.AnswerActionPromptResult getAnswerActionPromptResult() {
+    if (bodyCase_ == 291) {
+       return (dev.ironpark.mako.v2.AnswerActionPromptResult) body_;
+    }
+    return dev.ironpark.mako.v2.AnswerActionPromptResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+   */
+  private void setAnswerActionPromptResult(dev.ironpark.mako.v2.AnswerActionPromptResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 291;
+  }
+  /**
+   * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+   */
+  private void mergeAnswerActionPromptResult(dev.ironpark.mako.v2.AnswerActionPromptResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 291 &&
+        body_ != dev.ironpark.mako.v2.AnswerActionPromptResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.AnswerActionPromptResult.newBuilder((dev.ironpark.mako.v2.AnswerActionPromptResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 291;
+  }
+  /**
+   * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+   */
+  private void clearAnswerActionPromptResult() {
+    if (bodyCase_ == 291) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -24027,6 +24463,414 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Lightweight QuickJS custom actions and cross-device command palette prompts.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListCustomActions() {
+      return instance.hasListCustomActions();
+    }
+    /**
+     * <pre>
+     * Lightweight QuickJS custom actions and cross-device command palette prompts.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListCustomActions getListCustomActions() {
+      return instance.getListCustomActions();
+    }
+    /**
+     * <pre>
+     * Lightweight QuickJS custom actions and cross-device command palette prompts.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+     */
+    public Builder setListCustomActions(dev.ironpark.mako.v2.ListCustomActions value) {
+      copyOnWrite();
+      instance.setListCustomActions(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Lightweight QuickJS custom actions and cross-device command palette prompts.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+     */
+    public Builder setListCustomActions(
+        dev.ironpark.mako.v2.ListCustomActions.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListCustomActions(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Lightweight QuickJS custom actions and cross-device command palette prompts.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+     */
+    public Builder mergeListCustomActions(dev.ironpark.mako.v2.ListCustomActions value) {
+      copyOnWrite();
+      instance.mergeListCustomActions(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Lightweight QuickJS custom actions and cross-device command palette prompts.
+     * </pre>
+     *
+     * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+     */
+    public Builder clearListCustomActions() {
+      copyOnWrite();
+      instance.clearListCustomActions();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+     */
+    @java.lang.Override
+    public boolean hasCustomActions() {
+      return instance.hasCustomActions();
+    }
+    /**
+     * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.CustomActions getCustomActions() {
+      return instance.getCustomActions();
+    }
+    /**
+     * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+     */
+    public Builder setCustomActions(dev.ironpark.mako.v2.CustomActions value) {
+      copyOnWrite();
+      instance.setCustomActions(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+     */
+    public Builder setCustomActions(
+        dev.ironpark.mako.v2.CustomActions.Builder builderForValue) {
+      copyOnWrite();
+      instance.setCustomActions(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+     */
+    public Builder mergeCustomActions(dev.ironpark.mako.v2.CustomActions value) {
+      copyOnWrite();
+      instance.mergeCustomActions(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+     */
+    public Builder clearCustomActions() {
+      copyOnWrite();
+      instance.clearCustomActions();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRunCustomAction() {
+      return instance.hasRunCustomAction();
+    }
+    /**
+     * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RunCustomAction getRunCustomAction() {
+      return instance.getRunCustomAction();
+    }
+    /**
+     * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+     */
+    public Builder setRunCustomAction(dev.ironpark.mako.v2.RunCustomAction value) {
+      copyOnWrite();
+      instance.setRunCustomAction(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+     */
+    public Builder setRunCustomAction(
+        dev.ironpark.mako.v2.RunCustomAction.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRunCustomAction(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+     */
+    public Builder mergeRunCustomAction(dev.ironpark.mako.v2.RunCustomAction value) {
+      copyOnWrite();
+      instance.mergeRunCustomAction(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+     */
+    public Builder clearRunCustomAction() {
+      copyOnWrite();
+      instance.clearRunCustomAction();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasCustomActionResult() {
+      return instance.hasCustomActionResult();
+    }
+    /**
+     * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.CustomActionResult getCustomActionResult() {
+      return instance.getCustomActionResult();
+    }
+    /**
+     * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+     */
+    public Builder setCustomActionResult(dev.ironpark.mako.v2.CustomActionResult value) {
+      copyOnWrite();
+      instance.setCustomActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+     */
+    public Builder setCustomActionResult(
+        dev.ironpark.mako.v2.CustomActionResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setCustomActionResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+     */
+    public Builder mergeCustomActionResult(dev.ironpark.mako.v2.CustomActionResult value) {
+      copyOnWrite();
+      instance.mergeCustomActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+     */
+    public Builder clearCustomActionResult() {
+      copyOnWrite();
+      instance.clearCustomActionResult();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+     */
+    @java.lang.Override
+    public boolean hasWatchActionPrompts() {
+      return instance.hasWatchActionPrompts();
+    }
+    /**
+     * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.WatchActionPrompts getWatchActionPrompts() {
+      return instance.getWatchActionPrompts();
+    }
+    /**
+     * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+     */
+    public Builder setWatchActionPrompts(dev.ironpark.mako.v2.WatchActionPrompts value) {
+      copyOnWrite();
+      instance.setWatchActionPrompts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+     */
+    public Builder setWatchActionPrompts(
+        dev.ironpark.mako.v2.WatchActionPrompts.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWatchActionPrompts(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+     */
+    public Builder mergeWatchActionPrompts(dev.ironpark.mako.v2.WatchActionPrompts value) {
+      copyOnWrite();
+      instance.mergeWatchActionPrompts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+     */
+    public Builder clearWatchActionPrompts() {
+      copyOnWrite();
+      instance.clearWatchActionPrompts();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasActionPromptEvent() {
+      return instance.hasActionPromptEvent();
+    }
+    /**
+     * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ActionPromptEvent getActionPromptEvent() {
+      return instance.getActionPromptEvent();
+    }
+    /**
+     * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+     */
+    public Builder setActionPromptEvent(dev.ironpark.mako.v2.ActionPromptEvent value) {
+      copyOnWrite();
+      instance.setActionPromptEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+     */
+    public Builder setActionPromptEvent(
+        dev.ironpark.mako.v2.ActionPromptEvent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setActionPromptEvent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+     */
+    public Builder mergeActionPromptEvent(dev.ironpark.mako.v2.ActionPromptEvent value) {
+      copyOnWrite();
+      instance.mergeActionPromptEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+     */
+    public Builder clearActionPromptEvent() {
+      copyOnWrite();
+      instance.clearActionPromptEvent();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+     */
+    @java.lang.Override
+    public boolean hasAnswerActionPrompt() {
+      return instance.hasAnswerActionPrompt();
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.AnswerActionPrompt getAnswerActionPrompt() {
+      return instance.getAnswerActionPrompt();
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+     */
+    public Builder setAnswerActionPrompt(dev.ironpark.mako.v2.AnswerActionPrompt value) {
+      copyOnWrite();
+      instance.setAnswerActionPrompt(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+     */
+    public Builder setAnswerActionPrompt(
+        dev.ironpark.mako.v2.AnswerActionPrompt.Builder builderForValue) {
+      copyOnWrite();
+      instance.setAnswerActionPrompt(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+     */
+    public Builder mergeAnswerActionPrompt(dev.ironpark.mako.v2.AnswerActionPrompt value) {
+      copyOnWrite();
+      instance.mergeAnswerActionPrompt(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+     */
+    public Builder clearAnswerActionPrompt() {
+      copyOnWrite();
+      instance.clearAnswerActionPrompt();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasAnswerActionPromptResult() {
+      return instance.hasAnswerActionPromptResult();
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.AnswerActionPromptResult getAnswerActionPromptResult() {
+      return instance.getAnswerActionPromptResult();
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+     */
+    public Builder setAnswerActionPromptResult(dev.ironpark.mako.v2.AnswerActionPromptResult value) {
+      copyOnWrite();
+      instance.setAnswerActionPromptResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+     */
+    public Builder setAnswerActionPromptResult(
+        dev.ironpark.mako.v2.AnswerActionPromptResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setAnswerActionPromptResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+     */
+    public Builder mergeAnswerActionPromptResult(dev.ironpark.mako.v2.AnswerActionPromptResult value) {
+      copyOnWrite();
+      instance.mergeAnswerActionPromptResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+     */
+    public Builder clearAnswerActionPromptResult() {
+      copyOnWrite();
+      instance.clearAnswerActionPromptResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -24263,9 +25107,17 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.DetectSessionPorts.class,
             dev.ironpark.mako.v2.DetectedSessionPorts.class,
             dev.ironpark.mako.v2.ForwardSSHAgent.class,
+            dev.ironpark.mako.v2.ListCustomActions.class,
+            dev.ironpark.mako.v2.CustomActions.class,
+            dev.ironpark.mako.v2.RunCustomAction.class,
+            dev.ironpark.mako.v2.CustomActionResult.class,
+            dev.ironpark.mako.v2.WatchActionPrompts.class,
+            dev.ironpark.mako.v2.ActionPromptEvent.class,
+            dev.ironpark.mako.v2.AnswerActionPrompt.class,
+            dev.ironpark.mako.v2.AnswerActionPromptResult.class,
           };
           java.lang.String info =
-              "\u0000\u00da\u0001\u0000\u0001\u011b\u00da\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00e2\u0001\u0000\u0001\u0123\u00e2\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -24295,7 +25147,8 @@ public  final class Envelope extends
               "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u00fa<\u0000\u00fb<\u0000" +
               "\u00fc<\u0000\u00fd<\u0000\u0104<\u0000\u0105<\u0000\u0106<\u0000\u0107<\u0000\u0114" +
               "<\u0000\u0115<\u0000\u0116<\u0000\u0117<\u0000\u0118<\u0000\u0119<\u0000\u011a<\u0000" +
-              "\u011b<\u0000";
+              "\u011b<\u0000\u011c<\u0000\u011d<\u0000\u011e<\u0000\u011f<\u0000\u0120<\u0000\u0121" +
+              "<\u0000\u0122<\u0000\u0123<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

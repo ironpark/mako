@@ -305,6 +305,9 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		{file: "skill.go", fn: "skillStatusCmd", cmdPath: []string{"skill", "status"}},
 		{file: "skill.go", fn: "skillSetupCmd", cmdPath: []string{"skill", "setup"}},
 		{file: "skill.go", fn: "skillRemoveCmd", cmdPath: []string{"skill", "remove"}},
+		{file: "actions.go", fn: "actionListCmd", cmdPath: []string{"action", "list"}},
+		{file: "actions.go", fn: "actionRunCmd", cmdPath: []string{"action", "run"}},
+		{file: "config_check.go", fn: "configCheckCmd", cmdPath: []string{"config", "check"}},
 	}
 	for _, chk := range flagSetChecks {
 		parsed, err := parser.ParseFile(fset, chk.file, nil, 0)

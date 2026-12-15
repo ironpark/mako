@@ -59,6 +59,8 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents [--json]              list agents and profiles this node can launch
+  mako action [list|run <id>]       list or run lightweight custom actions from actions.js
+  mako config check [--json]        validate config.json, gui.json, and actions.js
   mako open [--node <node>] [--no-tunnel] [--allow-unsafe] [--wait] [--tunnel-timeout <dur>] [--json] <url|path|node:path>
                                      open a URL or file on your local desktop (auto-tunnels remote localhost)
   mako open --listen [--session <id>] [--no-tunnel] [--allow-unsafe] [--tunnel-timeout <dur>] [--json]
@@ -353,6 +355,13 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
 	}
+	if args[0] == "config" {
+		return configCmd(context.Background(), daemonAddr, args[1:], os.Stdout)
+	}
+	if args[0] == "action" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
+		_, err := io.WriteString(os.Stdout, actionCmdUsage)
+		return err
+	}
 	if args[0] == "skill" {
 		return skillCmd(args[1:], os.Stdout, os.Stderr)
 	}
@@ -537,6 +546,8 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		return err
 	case "goal":
 		return goalCmd(ctx, c, nodeID, args[1:])
+	case "action":
+		return actionCmd(ctx, c, nodeID, project, args[1:], os.Stdout, os.Stderr)
 	case "meta":
 		return metaCmd(ctx, c, nodeID, project, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "plugins":

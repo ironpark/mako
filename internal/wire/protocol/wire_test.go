@@ -69,6 +69,8 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeRunDoctor, TypeDoctorReport, TypeExportDiagnosticBundle, TypeDiagnosticBundleResult,
 		TypeForwardDial, TypeForwardConnected, TypeRemoteForwardListen, TypeRemoteForwardEvent, TypeRemoteForwardAccept,
 		TypeDetectSessionPorts, TypeDetectedSessionPorts, TypeForwardSSHAgent,
+		TypeListCustomActions, TypeCustomActions, TypeRunCustomAction, TypeCustomActionResult,
+		TypeWatchActionPrompts, TypeActionPromptEvent, TypeAnswerActionPrompt, TypeAnswerActionPromptResult,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {

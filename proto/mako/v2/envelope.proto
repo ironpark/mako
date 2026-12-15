@@ -8,6 +8,7 @@ syntax = "proto3";
 
 package mako.v2;
 
+import "mako/v2/actions.proto";
 import "mako/v2/chat.proto";
 import "mako/v2/decision.proto";
 import "mako/v2/devices.proto";
@@ -358,6 +359,16 @@ message Envelope {
     DetectSessionPorts detect_session_ports = 281;
     DetectedSessionPorts detected_session_ports = 282;
     ForwardSSHAgent forward_ssh_agent = 283;
+
+    // Lightweight QuickJS custom actions and cross-device command palette prompts.
+    ListCustomActions list_custom_actions = 284;
+    CustomActions custom_actions = 285;
+    RunCustomAction run_custom_action = 286;
+    CustomActionResult custom_action_result = 287;
+    WatchActionPrompts watch_action_prompts = 288;
+    ActionPromptEvent action_prompt_event = 289;
+    AnswerActionPrompt answer_action_prompt = 290;
+    AnswerActionPromptResult answer_action_prompt_result = 291;
   }
 }
 

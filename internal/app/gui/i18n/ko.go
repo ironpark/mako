@@ -3003,6 +3003,13 @@ var catalogKo = gguii18n.Catalog{
 		"%s recovered from an unexpected crash": "%s에서 예기치 않은 충돌이 감지되었습니다",
 		"Open Diagnostics":                      "진단 열기",
 
+		// Custom actions & cross-device palette prompts (custom_actions.go).
+		"Custom action prompt":   "사용자 지정 작업 입력",
+		"Answer pending prompt…": "대기 중인 프롬프트에 답변…",
+		"Type a value…":          "값을 입력하세요…",
+		"Filter options…":        "항목 검색…",
+		"Submit":                 "제출",
+
 		// Queue/steer submission & canonical TUI actions (Revision 88)
 		"Queue":                                                         "대기열 추가",
 		"Queue for next turn":                                           "다음 턴에 실행하도록 대기열에 추가",

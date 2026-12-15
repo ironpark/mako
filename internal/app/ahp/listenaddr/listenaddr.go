@@ -1,7 +1,7 @@
 // Package listenaddr checks the TCP address that the Agent Host Protocol
-// endpoint listens on (docs/ahp.md). It needs only the standard library, so
-// the daemon bases its sandbox policy on it without the AHP server, which
-// mobile builds leave out.
+// endpoint listens on (docs/ahp.md). It delegates core address validation to
+// internal/wire/config so runtime AHP serving and `mako config check` share a
+// single definition without pulling in the AHP HTTP/WebSocket server.
 package listenaddr
 
 import (
@@ -9,6 +9,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 // Check refuses addr as the endpoint's listen address. Without allowRemote,
@@ -19,25 +21,7 @@ import (
 // a fixed number from 1 to 65535: workspace sandboxes close that port on
 // every host, and they must know it before the endpoint listens.
 func Check(addr string, allowRemote bool) error {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("ahp: listen %q: %w", addr, err)
-	}
-	if allowRemote {
-		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			return fmt.Errorf("ahp: listen %q needs a fixed port from 1 to 65535 with ahp.allow_remote", addr)
-		}
-	}
-	if LoopbackHost(host) {
-		return nil
-	}
-	if !allowRemote {
-		return fmt.Errorf("ahp: listen %q is not a loopback address (set ahp.allow_remote to listen on another address)", addr)
-	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsGlobalUnicast() {
-		return fmt.Errorf("ahp: listen %q must be one IP address of this machine, not every interface or a host name", addr)
-	}
-	return nil
+	return config.CheckAHPListen(addr, allowRemote)
 }
 
 // CheckBound refuses bound, the IP address that the endpoint bound for addr,
@@ -76,9 +60,5 @@ func RemotePort(addr string) int {
 
 // LoopbackHost reports whether host is localhost or a loopback IP address.
 func LoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return config.LoopbackHost(host)
 }

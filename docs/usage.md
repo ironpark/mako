@@ -46,6 +46,9 @@ mako open <url|path|node:path> # open URL or file locally (auto-tunnels remote l
 eval "$(mako open --env)"     # set BROWSER=mako-open for CLI OAuth flows
 mako cp [-rp] <src>... <dst>  # atomic scp-style file & directory copy across nodes
 mako whoami [--json]          # current node, connection mode, session, and project
+mako action list [--json]     # list custom actions registered in $MAKO_HOME/actions.js
+mako action run <id> [--input <val>...] [--json] # run a custom action
+mako config check [--json]    # validate config.json, gui.json, and actions.js
 mako doctor [--json] [--ssh] [--bundle diag.zip] [--anonymize]
                               # health checks, recent crash reports, and secret-redacted diagnostic bundle
 mako skill [status|setup|remove] # manage Mako skills and hooks for external agents
@@ -1391,6 +1394,60 @@ mako skips its commands, in the window you are in. If the file changes
 before you trust it, mako refuses the trust, and the dialog offers Reload
 to show the file as it reads now. The trust is kept on the machine of the
 repository, in `repo-trust.json` in its configuration folder.
+
+## Custom actions (`actions.js`) and `mako config check`
+
+For personal workflows that do not need a full plugin manifest and directory,
+create `$MAKO_HOME/actions.js`. `makod` runs it inside an isolated QuickJS
+runtime and reloads it automatically when its modification time changes:
+
+```js
+mako.action("deploy-branch", {
+  title: "Deploy Branch",
+  description: "Pick target environment and branch across connected devices",
+  shortcut: "cmd+shift+y",
+}, async (ctx) => {
+  const env = await mako.pick("Target environment?", [
+    { id: "staging", label: "Staging" },
+    { id: "prod", label: "Production" },
+  ]);
+  if (!env) return null;
+  const branch = await mako.input("Branch to deploy?", { defaultValue: "main" });
+  if (!branch) return null;
+  await mako.sessions.open("claude", {
+    project: ctx.project,
+    name: `${env}:${branch}`,
+    prompt: `Deploy ${branch} to ${env}`,
+  });
+  return { env, branch };
+});
+
+mako.on("session.done", (ev) => {
+  mako.log("turn finished:", ev.sessionId, ev.turnId);
+});
+
+mako.every("5m", async () => {
+  const running = await mako.sessions.list({ state: "running" });
+  mako.log("running sessions:", running.length);
+});
+```
+
+- **Command Palette & Shortcuts.** Custom actions appear under `Action: …` in
+  the desktop Command Palette (`⌘K`) and can also be bound in `$MAKO_HOME/gui.json`
+  under `"shortcuts": { "action:deploy-branch": "cmd+shift+y" }`.
+- **Cross-device prompts.** `await mako.input(...)` and `await mako.pick(...)`
+  open in the Command Palette of every connected client (including paired mesh
+  peers); the first device to answer resumes QuickJS execution and dismisses the
+  prompt everywhere else.
+- **Session & lifecycle APIs.** `mako.sessions.{list,open,send,rename}` operate
+  on peer-visible sessions, `mako.on(...)` subscribes to `session.created`,
+  `session.status`, `session.done`, and `session.exited`, and `mako.every(...)`
+  runs periodic timers (>= `1s`) stopped cleanly on reload or daemon shutdown.
+- **CLI & config validation.** Run `mako action list [--json]` and
+  `mako action run <id> [--input <val>...] [--json]` from the terminal, and run
+  `mako config check [--json]` to validate `config.json`, `gui.json`, and
+  `actions.js` for typos, unknown fields, and syntax/schema errors before
+  reloading.
 
 ## Remote browser (`mako open`) and file copy (`mako cp`)
 

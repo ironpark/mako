@@ -443,6 +443,17 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 				Message: "meta prompts require an updated daemon on the target node",
 			}
 		}
+	case *protocol.ListCustomActions, *protocol.RunCustomAction,
+		*protocol.WatchActionPrompts, *protocol.AnswerActionPrompt:
+		if isLocalOnlyAHP(ctx) {
+			return nil, errors.New("ahp scope is local; remote nodes are not allowed")
+		}
+		if rev := node.GetRevision(); rev > 0 && rev < protocol.RevisionCustomActions {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "custom actions require an updated daemon on the target node",
+			}
+		}
 	case *protocol.OpenTarget, *protocol.WatchOpenTargets:
 		if node.GetRevision() < protocol.RevisionOpenAndAtomicCopy {
 			return nil, &protocol.CodedError{

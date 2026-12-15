@@ -33,6 +33,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/customactions"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/p2p"
@@ -170,9 +171,11 @@ type Daemon struct {
 	leases leases                 // the devices this node borrows
 
 	agentFile        agentFile
-	plugins          *plugin.Manager // the node's plugins; see plugins.go
-	pluginsDir       string          // the folder they are read from
-	store            *store.Store    // the registries the plugins are installed from; see pluginstore.go
+	actionsMu        sync.Mutex
+	customActions    *customactions.Engine // lightweight QuickJS actions.js runtime; see custom_actions.go
+	plugins          *plugin.Manager       // the node's plugins; see plugins.go
+	pluginsDir       string                // the folder they are read from
+	store            *store.Store          // the registries the plugins are installed from; see pluginstore.go
 	decisionsMu      sync.Mutex
 	textModelSetMu   sync.Mutex              // serializes SetTextModel vault + config transitions
 	vault            *providervault.Vault    // shared provider API key vault; see decisions.go
@@ -568,11 +571,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.refreshSidecars()
 	pluginsDone := d.startPlugins(ctx, dir)
+	d.startCustomActions(ctx)
 	d.ensureMetaPromptsMigrated()
 	d.captureLocalPluginConfig()
 	d.captureLocalAgentConfig()
 	defer func() {
 		cancel()
+		d.closeCustomActions()
 		<-pluginsDone
 		d.configSyncWG.Wait()
 		d.conversations.stopAndWait()
@@ -860,6 +865,8 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeRunAgentPrompt,
 		protocol.TypeListMetaPrompts, protocol.TypeSaveMetaPrompt, protocol.TypeDeleteMetaPrompt,
 		protocol.TypeRunMetaPrompt, protocol.TypeMigrateMetaPrompts,
+		protocol.TypeListCustomActions, protocol.TypeRunCustomAction,
+		protocol.TypeWatchActionPrompts, protocol.TypeAnswerActionPrompt,
 		protocol.TypeSearch,
 		protocol.TypeWatchBlock, protocol.TypeBlockEvent, protocol.TypeListAgentBlocks, protocol.TypeListPanels,
 		protocol.TypeSyncPluginDB, protocol.TypeSyncPluginConfig, protocol.TypeSyncAgentConfig,
@@ -886,6 +893,9 @@ func peerRejectedError(t protocol.Type) error {
 func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	if fromPeer {
 		ctx = withFromPeer(ctx)
+		if env.Type() == "" {
+			return &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "unsupported request"}
+		}
 		if !peerAllowedMessageType(env.Type()) {
 			return peerRejectedError(env.Type())
 		}
@@ -1139,6 +1149,14 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleRunMetaPrompt(ctx, stream, env, fromPeer)
 	case protocol.TypeMigrateMetaPrompts:
 		return d.handleMigrateMetaPrompts(ctx, stream, env, fromPeer)
+	case protocol.TypeListCustomActions:
+		return d.handleListCustomActions(ctx, stream, env, fromPeer)
+	case protocol.TypeRunCustomAction:
+		return d.handleRunCustomAction(ctx, stream, env, fromPeer)
+	case protocol.TypeWatchActionPrompts:
+		return d.handleWatchActionPrompts(ctx, stream, env, fromPeer)
+	case protocol.TypeAnswerActionPrompt:
+		return d.handleAnswerActionPrompt(ctx, stream, env)
 	case protocol.TypeTestSSHHost:
 		return d.handleTestSSHHost(ctx, stream, env, fromPeer)
 	case protocol.TypeInstallSSHHost:
