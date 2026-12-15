@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -44,7 +45,8 @@ func agentTokenFile(run, session string) string {
 }
 
 type projectAgents struct {
-	syncMu         sync.Mutex // serializes live MCP tool and file sync across peers
+	syncMu         sync.Mutex  // serializes live MCP tool and file sync across peers
+	resyncNeeded   atomic.Bool // coalesces re-entrant onConfigReloaded sync requests while syncMu is held
 	mu             sync.Mutex
 	socket         string // the stdio bridge's Unix socket
 	cliSocket      string // agent-cli.sock for mako-msg CLI & agy-sidecar
@@ -550,6 +552,9 @@ func (d *Daemon) serveAgentMCP(ctx context.Context, conn net.Conn) {
 	d.projectAgents.syncMu.Lock()
 	server, sig := d.newProjectAgentServer(peer, snap, enabled)
 	d.projectAgents.trackServer(peer, server, sig)
+	if d.projectAgents.resyncNeeded.Load() {
+		d.syncProjectAgentsLocked()
+	}
 	d.projectAgents.syncMu.Unlock()
 	defer d.projectAgents.untrackServer(peer, server)
 
