@@ -691,8 +691,8 @@ func TestShortcutsSettingsRendersSequencesModesAndKorean(t *testing.T) {
 	m.Prefs.Update(func(pr prefs) prefs {
 		pr.SequenceTimeoutMs = 1200
 		pr.KeySequences = map[string]string{
-			"ctrl+w":   "next_tab",
-			"ctrl+w>h": "focus_pane_left", // intentional prefix conflict
+			"ctrl+g":   "focus_pane_right",
+			"ctrl+g>h": "focus_pane_left", // intentional prefix conflict
 		}
 		pr.KeyModes = map[string]keymap.ModeConfig{
 			"resize": {

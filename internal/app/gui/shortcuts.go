@@ -1118,7 +1118,24 @@ func shortcutsSettings(m *model) ggui.Widget {
 				widget.Expanded(widget.Text(T("Some shortcuts use the same key combination. Change one so both can be triggered separately.")).Size(12.5).Color(skin.DotWaiting)),
 			).Gap(10).Align(widget.AlignCenter)).Pad(10, 14).Fill(skin.Surface1).Border(1, skin.DotWaiting).Radius(8)
 			children = append(children, banner)
-		} else if len(resolved.Issues) > 0 {
+		}
+		hasExtraIssue := false
+		for _, iss := range resolved.Issues {
+			if iss.Mode != "normal" || iss.Kind != keymap.IssueDuplicateConflict {
+				hasExtraIssue = true
+				break
+			}
+			for _, act := range iss.Actions {
+				if _, ok := shortcutByID(act); !ok {
+					hasExtraIssue = true
+					break
+				}
+			}
+			if hasExtraIssue {
+				break
+			}
+		}
+		if hasExtraIssue {
 			banner := widget.Box(widget.Row(
 				iconColored("shield-alert", skin.DotWaiting).Size(15),
 				widget.Expanded(widget.Text(T("Keymap conflicts or invalid bindings were detected. Run `mako keymap conflicts` for details.")).Size(12.5).Color(skin.DotWaiting)),
