@@ -537,10 +537,6 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 	return s, nil
 }
 
-func (d *Daemon) preflightLaunch(ctx context.Context, req *protocol.OpenSession, inherited string) error {
-	return d.preflightLaunchOriginForRecord(ctx, req, launchgate.SandboxOrigin{ParentFloor: inherited}, nil)
-}
-
 func (d *Daemon) preflightLaunchForRecord(ctx context.Context, req *protocol.OpenSession, inherited string, rec *sessionstore.Record) error {
 	return d.preflightLaunchOriginForRecord(ctx, req, launchgate.SandboxOrigin{ParentFloor: inherited}, rec)
 }
