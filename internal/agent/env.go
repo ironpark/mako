@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/ironpark/mako/internal/sys/makoenv"
 )
 
 // sessionScopedEnvKeys are environment variables tied to one particular Mako
@@ -70,13 +72,17 @@ func IsSessionScopedEnv(key string) bool {
 	return strings.HasPrefix(upper, makoMCPTokenEnvPrefix) && len(upper) > len(makoMCPTokenEnvPrefix)
 }
 
+func isInheritedMakoSSHAuthSock(key, val string) bool {
+	return strings.EqualFold(key, "SSH_AUTH_SOCK") && makoenv.IsMakoSSHAgentSocket(val, "")
+}
+
 // SanitizeEnv returns a copy of environ with all session-scoped variables
 // removed. The input slice is not modified.
 func SanitizeEnv(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
-		k, _, ok := cutEnv(kv)
-		if !ok || IsSessionScopedEnv(k) {
+		k, v, ok := cutEnv(kv)
+		if !ok || IsSessionScopedEnv(k) || isInheritedMakoSSHAuthSock(k, v) {
 			continue
 		}
 		out = append(out, kv)
@@ -92,7 +98,7 @@ func SanitizeEnvMap(env map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(env))
 	for k, v := range env {
-		if IsSessionScopedEnv(k) {
+		if IsSessionScopedEnv(k) || isInheritedMakoSSHAuthSock(k, v) {
 			continue
 		}
 		out[k] = v
@@ -137,7 +143,11 @@ func lookupChildEnv(overrides map[string]string, key string, caseInsensitive boo
 	if IsSessionScopedEnv(key) {
 		return ""
 	}
-	return getenv(key)
+	val := getenv(key)
+	if isInheritedMakoSSHAuthSock(key, val) {
+		return ""
+	}
+	return val
 }
 
 // BuildChildEnv constructs a child process environment from a sanitized copy
@@ -163,8 +173,8 @@ func buildChildEnv(ambient []string, overrides map[string]string, caseInsensitiv
 	out := make([]string, 0, len(ambient)+len(overrideKeys))
 	seenIdx := make(map[string]int, len(ambient))
 	for _, kv := range ambient {
-		k, _, ok := cutEnv(kv)
-		if !ok || k == "" || IsSessionScopedEnv(k) {
+		k, v, ok := cutEnv(kv)
+		if !ok || k == "" || IsSessionScopedEnv(k) || isInheritedMakoSSHAuthSock(k, v) {
 			continue
 		}
 		nk := norm(k)
@@ -200,7 +210,7 @@ func buildChildEnv(ambient []string, overrides map[string]string, caseInsensitiv
 // does not linger for the daemon's lifetime.
 func SanitizeProcessEnv() {
 	for _, kv := range os.Environ() {
-		if k, _, ok := cutEnv(kv); ok && IsSessionScopedEnv(k) {
+		if k, v, ok := cutEnv(kv); ok && (IsSessionScopedEnv(k) || isInheritedMakoSSHAuthSock(k, v)) {
 			_ = os.Unsetenv(k)
 		}
 	}

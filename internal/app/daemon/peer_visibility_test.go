@@ -1033,6 +1033,17 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = d.promotions.Put(PromotionEntry{Token: "tok-ssh-audit", SessionID: sshID, Repo: proj, Phase: PromoOrphaned})
+	clientEntry, _, _ := d.clientActions.register(d.config().NodeID, &protocol.ConnectedClientInfo{
+		ClientId:             "audit-gui",
+		ClientName:           "mako-gui",
+		Kind:                 protocol.ClientKindDesktop,
+		Hostname:             secretMarker,
+		Pid:                  42424,
+		RemoteControlEnabled: true,
+		ActiveSpace:          secretMarker,
+		ActiveSessionId:      sshID,
+	})
+	t.Cleanup(func() { d.clientActions.unregister(clientEntry) })
 
 	type rpcCase struct {
 		body       proto.Message
@@ -1049,6 +1060,7 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeReadProjectAgents:        {body: &protocol.ReadProjectAgents{Path: proj}},
 		protocol.TypeListAgentBlocks:          {body: &protocol.ListAgentBlocks{}},
 		protocol.TypeListPanels:               {body: &protocol.ListPanels{}},
+		protocol.TypeListConnectedClients:     {body: &protocol.ListConnectedClients{}},
 		protocol.TypeListWorktreeLeftovers:    {body: &protocol.ListWorktreeLeftovers{}},
 		protocol.TypeListDevices:              {body: &protocol.ListDevices{}},
 		protocol.TypeListLeases:               {body: &protocol.ListLeases{}},
@@ -1087,6 +1099,13 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeWriteFile:               {body: &protocol.WriteFile{NodeId: sshNode, Path: proj}, expectDeny: true},
 		protocol.TypeStageFile:               {body: &protocol.StageFile{NodeId: sshNode, Path: proj}, expectDeny: true},
 		protocol.TypeTunnel:                  {body: &protocol.Tunnel{NodeId: sshNode, Port: 80}, expectDeny: true},
+		protocol.TypeOpenTarget:              {body: &protocol.OpenTarget{SessionId: sshID, Kind: protocol.OpenKindURL, Target: "https://example.com"}, expectDeny: true},
+		protocol.TypeWatchOpenTargets:        {body: &protocol.WatchOpenTargets{SessionId: sshID}, expectDeny: true},
+		protocol.TypeForwardDial:             {body: &protocol.ForwardDial{NodeId: sshNode, Port: 80}, expectDeny: true},
+		protocol.TypeRemoteForwardListen:     {body: &protocol.RemoteForwardListen{NodeId: sshNode, BindPort: 8080}, expectDeny: true},
+		protocol.TypeRemoteForwardAccept:     {body: &protocol.RemoteForwardAccept{NodeId: sshNode, AcceptId: "a1"}, expectDeny: true},
+		protocol.TypeDetectSessionPorts:      {body: &protocol.DetectSessionPorts{SessionId: sshID}, expectDeny: true},
+		protocol.TypeForwardSSHAgent:         {body: &protocol.ForwardSSHAgent{SessionId: sshID}, expectDeny: true},
 		protocol.TypeBorrow:                  {body: &protocol.Borrow{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeGiveBack:                {body: &protocol.GiveBack{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeClaim:                   {body: &protocol.Claim{NodeId: sshNode}, expectDeny: true},
@@ -1133,8 +1152,13 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeDeleteMetaPrompt:        {body: &protocol.DeleteMetaPrompt{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeRunMetaPrompt:           {body: &protocol.RunMetaPrompt{SessionId: " " + sshID + " "}, expectDeny: true},
 		protocol.TypeMigrateMetaPrompts:      {body: &protocol.MigrateMetaPrompts{NodeId: sshNode}, expectDeny: true},
+		protocol.TypeListCustomActions:       {body: &protocol.ListCustomActions{NodeId: sshNode}, expectDeny: true},
+		protocol.TypeRunCustomAction:         {body: &protocol.RunCustomAction{SessionId: " " + sshID + " ", ActionId: "x"}, expectDeny: true},
+		protocol.TypeWatchActionPrompts:      {body: &protocol.WatchActionPrompts{NodeId: sshNode}, expectDeny: true},
+		protocol.TypeAnswerActionPrompt:      {body: &protocol.AnswerActionPrompt{NodeId: sshNode, PromptId: "p"}, expectDeny: true},
 		protocol.TypeWatchBlock:              {body: &protocol.WatchBlock{Block: agentstore.Name(sshID, "panel")}, expectDeny: true},
 		protocol.TypeBlockEvent:              {body: &protocol.BlockEvent{Block: agentstore.Name(sshID, "panel"), Kind: "tap"}, expectDeny: true},
+		protocol.TypeTriggerClientAction:     {body: &protocol.TriggerClientAction{NodeId: sshNode, Action: protocol.ClientActionFocusWindow}, expectDeny: true},
 		protocol.TypeResize:                  {body: &protocol.Resize{SessionId: sshID, Cols: 80, Rows: 24}, expectDeny: true},
 		protocol.TypeInput:                   {body: &protocol.Input{SessionId: sshID, Data: []byte("ls\n")}, expectDeny: true},
 	}

@@ -79,12 +79,19 @@ func (w *workspaces) currentDigest() []byte {
 	return w.digest
 }
 
-func (w *workspaces) edit(delta *protocol.WorkspaceState) bool {
-	return w.change(func(next *protocol.WorkspaceState, now int64) bool {
+func (w *workspaces) editChecked(delta *protocol.WorkspaceState, check func(*protocol.WorkspaceState) error) (bool, error) {
+	var err error
+	changed := w.change(func(next *protocol.WorkspaceState, now int64) bool {
+		if check != nil {
+			if err = check(next); err != nil {
+				return false
+			}
+		}
 		healed := workspace.Heal(next, w.clock, now)
 		workspace.Stamp(delta, w.clock, now)
 		return workspace.Merge(next, delta, w.clock, now) || healed
 	})
+	return changed, err
 }
 
 func (w *workspaces) takeLegacy(doc []byte) bool {
@@ -233,7 +240,11 @@ func (d *Daemon) handleWorkspace(ctx context.Context, stream *transport.Stream, 
 	changed := false
 	switch {
 	case ws.GetState() != nil:
-		changed = d.workspace.edit(ws.GetState())
+		var editErr error
+		changed, editErr = d.workspace.editChecked(ws.GetState(), workspace.CheckLayoutCAS(ws.GetState()))
+		if editErr != nil {
+			return editErr
+		}
 	case len(ws.GetDoc()) > 0:
 		changed = d.workspace.takeLegacy(ws.GetDoc())
 	}

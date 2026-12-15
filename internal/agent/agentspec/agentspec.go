@@ -163,6 +163,11 @@ type Launch struct {
 	Model      string
 	Effort     string
 	Permission string
+	// SSHAgentSock and SSHAgentFallback record non-secret per-session dynamic
+	// SSH-agent socket paths so core-hosted sessions rebind them across daemon
+	// restarts.
+	SSHAgentSock     string
+	SSHAgentFallback string
 }
 
 // IsACP reports whether this launch uses the Agent Client Protocol.

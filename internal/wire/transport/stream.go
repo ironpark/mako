@@ -187,6 +187,20 @@ func (s *Stream) Send(t protocol.Type, id string, msg proto.Message) error {
 	return s.send(env)
 }
 
+// SendWithin writes one frame like Send, stamping within (> 0) as the
+// envelope's within_ms deadline budget before writing under the stream's write
+// lock and stream packer.
+func (s *Stream) SendWithin(t protocol.Type, id string, within time.Duration, msg proto.Message) error {
+	env, err := protocol.Encode(t, id, msg)
+	if err != nil {
+		return err
+	}
+	if within > 0 {
+		env.WithinMs = uint32(min(max(within.Milliseconds(), 1), math.MaxUint32))
+	}
+	return s.send(env)
+}
+
 // send writes env as one frame, under wmu: a packed stream's encoder moves
 // on with each frame it packs, so the frames must reach the wire in the
 // order they were packed, which two sends racing between packing and

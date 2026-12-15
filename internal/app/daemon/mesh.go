@@ -84,7 +84,7 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 	}
 	var owner ssh.Signer
 	if cfg.SSHKey != "" {
-		if owner, err = p2p.LoadSigner(fsutil.ExpandHome(cfg.SSHKey)); err != nil {
+		if owner, err = p2p.LoadSignerWithAgentSock(fsutil.ExpandHome(cfg.SSHKey), d.hostSSHAuthSock()); err != nil {
 			d.log.Warn("the SSH key cannot vouch for this node; it is let in by its own key alone", "key", cfg.SSHKey, "err", err)
 		}
 	}

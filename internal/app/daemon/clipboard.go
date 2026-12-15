@@ -34,5 +34,9 @@ func writeClipTools(dir, program, socket string) (string, error) {
 			return "", err
 		}
 	}
+	openScript := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, protocol.ArgAgentOpen, socket}) + " \"$@\"\n"
+	if err := fsutil.WriteMode(filepath.Join(folder, "mako-open"), []byte(openScript), 0o700); err != nil {
+		return "", err
+	}
 	return folder, nil
 }

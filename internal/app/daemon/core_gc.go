@@ -76,6 +76,7 @@ func gcCoreArtifacts(runDir, currentBuildHash string, keepSessionIDs, keepRunKey
 
 	var errs []error
 	errs = append(errs, gcRunSessionFiles(cleanRun, keepSessionIDs))
+	errs = append(errs, gcSessionSSHAgentSockets(cleanRun, keepSessionIDs))
 	for _, subdir := range []string{hookTokenDir, liveTokenDir, agentTokenDir} {
 		errs = append(errs, gcTokenDir(cleanRun, subdir, keepSessionIDs))
 	}

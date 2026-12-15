@@ -3,7 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -28,6 +32,10 @@ type toSessionTargeted interface {
 
 type fromSessionTargeted interface {
 	GetFromSessionId() string
+}
+
+type originNodeTargeted interface {
+	GetOriginNodeId() string
 }
 
 func isSSHNodeID(nodeID string) bool {
@@ -200,6 +208,11 @@ func (d *Daemon) denyPeerRequest(ctx context.Context, req any) error {
 	if err := d.denyPeerSSHTarget(ctx, nodeID, localSessionID(req)); err != nil {
 		return err
 	}
+	if on, ok := req.(originNodeTargeted); ok {
+		if !d.peerVisibleNode(on.GetOriginNodeId()) {
+			return errPeerSSHHostDenied
+		}
+	}
 	if ts, ok := req.(toSessionTargeted); ok {
 		if toID := strings.TrimSpace(ts.GetToSessionId()); toID != "" && d.isLocalSSHSession(toID) {
 			return errPeerSSHHostDenied
@@ -231,4 +244,69 @@ func (d *Daemon) denyPeerRequest(ctx context.Context, req any) error {
 		}
 	}
 	return nil
+}
+
+// resolvePeerFocusSession resolves a peer caller's focus_session query strictly
+// against the daemon's peer-visible session set, returning the exact canonical
+// session ID or an identical "unknown session" error whether query misses or
+// matches a hidden direct-SSH or tunneled-SSH session.
+func (d *Daemon) resolvePeerFocusSession(query string) (string, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return "", &protocol.CodedError{
+			Code:    protocol.CodeInvalidClientAction,
+			Message: "focus_session requires a <session-id> argument",
+		}
+	}
+	visible := appendUnlisted(d.listSessionsForCaller(true), d.meshSessions(d.routing()))
+	peerSet := make([]*protocol.SessionInfo, 0, len(visible))
+	for _, info := range visible {
+		if d.peerVisibleSessionInfo(info) {
+			peerSet = append(peerSet, info)
+		}
+	}
+	for _, info := range peerSet {
+		if info.GetId() == q {
+			return info.GetId(), nil
+		}
+	}
+	var matches []*protocol.SessionInfo
+	for _, info := range peerSet {
+		if strings.EqualFold(info.GetName(), q) && info.GetName() != "" {
+			matches = append(matches, info)
+			continue
+		}
+		if len(q) >= 4 && strings.HasPrefix(strings.ToLower(info.GetId()), strings.ToLower(q)) {
+			matches = append(matches, info)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0].GetId(), nil
+	case 0:
+		return "", fmt.Errorf("unknown session %q", q)
+	default:
+		ids := make([]string, len(matches))
+		for i, s := range matches {
+			ids[i] = s.GetId()
+		}
+		slices.Sort(ids)
+		return "", fmt.Errorf("session %q is ambiguous (%s)", q, strings.Join(ids, ", "))
+	}
+}
+
+// sanitizeClientInfoForCaller scrubs host and window activity metadata
+// (Hostname, Pid, ActiveSpace, and ActiveSessionId) when answering a mesh peer,
+// keeping only the non-sensitive targeting metadata needed to address an
+// opted-in client while leaving local front-end responses untouched.
+func (d *Daemon) sanitizeClientInfoForCaller(ctx context.Context, info *protocol.ConnectedClientInfo) *protocol.ConnectedClientInfo {
+	if info == nil || !isFromPeer(ctx) {
+		return info
+	}
+	cp := proto.CloneOf(info)
+	cp.Hostname = ""
+	cp.Pid = 0
+	cp.ActiveSpace = ""
+	cp.ActiveSessionId = ""
+	return cp
 }

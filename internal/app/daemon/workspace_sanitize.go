@@ -189,6 +189,37 @@ type paneLayoutDoc struct {
 	Ratio    float64        `json:"Ratio,omitempty"`
 	First    *paneLayoutDoc `json:"First,omitempty"`
 	Second   *paneLayoutDoc `json:"Second,omitempty"`
+	Focused  int            `json:"Focused,omitempty"`
+	Zoomed   int            `json:"Zoomed,omitempty"`
+}
+
+func (n *paneLayoutDoc) hasGroup(id int) bool {
+	if n == nil || id <= 0 {
+		return false
+	}
+	if n.Group != nil {
+		return n.Group.ID == id
+	}
+	return n.First.hasGroup(id) || n.Second.hasGroup(id)
+}
+func (n *paneLayoutDoc) groupCount() int {
+	if n == nil {
+		return 0
+	}
+	if n.Group != nil {
+		return 1
+	}
+	return n.First.groupCount() + n.Second.groupCount()
+}
+
+func clearInnerPaneRootFlags(n *paneLayoutDoc) {
+	if n == nil {
+		return
+	}
+	n.Focused = 0
+	n.Zoomed = 0
+	clearInnerPaneRootFlags(n.First)
+	clearInnerPaneRootFlags(n.Second)
 }
 
 type paneGroupDoc struct {
@@ -277,12 +308,20 @@ func stripSSHTabsFromPaneEntry(doc []byte, tabNodes map[string]string, isHidden 
 	if err := json.Unmarshal(doc, &root); err != nil {
 		return doc, cleanedNodes, changed, false
 	}
+	origFocused, origZoomed := root.Focused, root.Zoomed
 	pruned, docChanged := stripSSHTabsFromPaneTree(&root, hidden)
 	if !docChanged {
 		return doc, cleanedNodes, changed, false
 	}
 	if pruned == nil {
 		return nil, nil, true, true
+	}
+	clearInnerPaneRootFlags(pruned)
+	if pruned.hasGroup(origFocused) {
+		pruned.Focused = origFocused
+	}
+	if pruned.groupCount() > 1 && pruned.hasGroup(origZoomed) && (pruned.Focused == 0 || pruned.Focused == origZoomed) {
+		pruned.Zoomed = origZoomed
 	}
 	out, err := json.Marshal(pruned)
 	if err != nil {

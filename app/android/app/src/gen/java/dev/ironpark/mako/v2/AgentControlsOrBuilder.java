@@ -140,4 +140,53 @@ public interface AgentControlsOrBuilder extends
    * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
    */
   int getModelCatalogCount();
+
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 88): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @return A list containing the tuiActions.
+   */
+  java.util.List<java.lang.String>
+      getTuiActionsList();
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 88): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @return The count of tuiActions.
+   */
+  int getTuiActionsCount();
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 88): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @param index The index of the element to return.
+   * @return The tuiActions at the given index.
+   */
+  java.lang.String getTuiActions(int index);
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 88): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @param index The index of the element to return.
+   * @return The tuiActions at the given index.
+   */
+  com.google.protobuf.ByteString
+      getTuiActionsBytes(int index);
 }

@@ -50,6 +50,11 @@ var builtins = []agent.Command{
 	{Name: "vim", Description: "Toggle between Vim and normal editing modes"},
 }
 
+// BuiltinCommands returns Claude Code's static built-in slash commands without disk I/O.
+func (*Agent) BuiltinCommands() []agent.Command {
+	return append([]agent.Command(nil), builtins...)
+}
+
 // Commands are Claude Code's own commands, then the user's and the
 // project's commands and skills, then those of the plugins enabled for
 // the project.

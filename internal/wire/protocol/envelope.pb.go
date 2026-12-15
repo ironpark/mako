@@ -242,6 +242,10 @@ type Envelope struct {
 	//	*Envelope_SessionProcesses
 	//	*Envelope_KillSessionProcess
 	//	*Envelope_KillSessionProcessResult
+	//	*Envelope_OpenTarget
+	//	*Envelope_OpenTargetResult
+	//	*Envelope_WatchOpenTargets
+	//	*Envelope_OpenTargetEvent
 	//	*Envelope_RunDoctor
 	//	*Envelope_DoctorReport
 	//	*Envelope_ExportDiagnosticBundle
@@ -250,6 +254,30 @@ type Envelope struct {
 	//	*Envelope_ExternalAcpSessions
 	//	*Envelope_ImportExternalAcpSession
 	//	*Envelope_ImportedExternalAcpSession
+	//	*Envelope_ForwardDial
+	//	*Envelope_ForwardConnected
+	//	*Envelope_RemoteForwardListen
+	//	*Envelope_RemoteForwardEvent
+	//	*Envelope_RemoteForwardAccept
+	//	*Envelope_DetectSessionPorts
+	//	*Envelope_DetectedSessionPorts
+	//	*Envelope_ForwardSshAgent
+	//	*Envelope_ListCustomActions
+	//	*Envelope_CustomActions
+	//	*Envelope_RunCustomAction
+	//	*Envelope_CustomActionResult
+	//	*Envelope_WatchActionPrompts
+	//	*Envelope_ActionPromptEvent
+	//	*Envelope_AnswerActionPrompt
+	//	*Envelope_AnswerActionPromptResult
+	//	*Envelope_WatchClientActions
+	//	*Envelope_ClientActionRequest
+	//	*Envelope_ClientActionReply
+	//	*Envelope_ListConnectedClients
+	//	*Envelope_ConnectedClients
+	//	*Envelope_TriggerClientAction
+	//	*Envelope_TriggerClientActionResult
+	//	*Envelope_ClientActionRegistered
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2106,6 +2134,42 @@ func (x *Envelope) GetKillSessionProcessResult() *KillSessionProcessResult {
 	return nil
 }
 
+func (x *Envelope) GetOpenTarget() *OpenTarget {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_OpenTarget); ok {
+			return x.OpenTarget
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetOpenTargetResult() *OpenTargetResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_OpenTargetResult); ok {
+			return x.OpenTargetResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetWatchOpenTargets() *WatchOpenTargets {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_WatchOpenTargets); ok {
+			return x.WatchOpenTargets
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetOpenTargetEvent() *OpenTargetEvent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_OpenTargetEvent); ok {
+			return x.OpenTargetEvent
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetRunDoctor() *RunDoctor {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_RunDoctor); ok {
@@ -2173,6 +2237,222 @@ func (x *Envelope) GetImportedExternalAcpSession() *ImportedExternalACPSession {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_ImportedExternalAcpSession); ok {
 			return x.ImportedExternalAcpSession
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetForwardDial() *ForwardDial {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ForwardDial); ok {
+			return x.ForwardDial
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetForwardConnected() *ForwardConnected {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ForwardConnected); ok {
+			return x.ForwardConnected
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRemoteForwardListen() *RemoteForwardListen {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RemoteForwardListen); ok {
+			return x.RemoteForwardListen
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRemoteForwardEvent() *RemoteForwardEvent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RemoteForwardEvent); ok {
+			return x.RemoteForwardEvent
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRemoteForwardAccept() *RemoteForwardAccept {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RemoteForwardAccept); ok {
+			return x.RemoteForwardAccept
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDetectSessionPorts() *DetectSessionPorts {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_DetectSessionPorts); ok {
+			return x.DetectSessionPorts
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDetectedSessionPorts() *DetectedSessionPorts {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_DetectedSessionPorts); ok {
+			return x.DetectedSessionPorts
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetForwardSshAgent() *ForwardSSHAgent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ForwardSshAgent); ok {
+			return x.ForwardSshAgent
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetListCustomActions() *ListCustomActions {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListCustomActions); ok {
+			return x.ListCustomActions
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetCustomActions() *CustomActions {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_CustomActions); ok {
+			return x.CustomActions
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRunCustomAction() *RunCustomAction {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RunCustomAction); ok {
+			return x.RunCustomAction
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetCustomActionResult() *CustomActionResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_CustomActionResult); ok {
+			return x.CustomActionResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetWatchActionPrompts() *WatchActionPrompts {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_WatchActionPrompts); ok {
+			return x.WatchActionPrompts
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetActionPromptEvent() *ActionPromptEvent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ActionPromptEvent); ok {
+			return x.ActionPromptEvent
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetAnswerActionPrompt() *AnswerActionPrompt {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_AnswerActionPrompt); ok {
+			return x.AnswerActionPrompt
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetAnswerActionPromptResult() *AnswerActionPromptResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_AnswerActionPromptResult); ok {
+			return x.AnswerActionPromptResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetWatchClientActions() *WatchClientActions {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_WatchClientActions); ok {
+			return x.WatchClientActions
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetClientActionRequest() *ClientActionRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ClientActionRequest); ok {
+			return x.ClientActionRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetClientActionReply() *ClientActionReply {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ClientActionReply); ok {
+			return x.ClientActionReply
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetListConnectedClients() *ListConnectedClients {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListConnectedClients); ok {
+			return x.ListConnectedClients
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetConnectedClients() *ConnectedClients {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ConnectedClients); ok {
+			return x.ConnectedClients
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTriggerClientAction() *TriggerClientAction {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TriggerClientAction); ok {
+			return x.TriggerClientAction
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetTriggerClientActionResult() *TriggerClientActionResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_TriggerClientActionResult); ok {
+			return x.TriggerClientActionResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetClientActionRegistered() *ClientActionRegistered {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ClientActionRegistered); ok {
+			return x.ClientActionRegistered
 		}
 	}
 	return nil
@@ -3026,6 +3306,23 @@ type Envelope_KillSessionProcessResult struct {
 	KillSessionProcessResult *KillSessionProcessResult `protobuf:"bytes,245,opt,name=kill_session_process_result,json=killSessionProcessResult,proto3,oneof"`
 }
 
+type Envelope_OpenTarget struct {
+	// Remote URL and file open forwarding (mako open / $BROWSER).
+	OpenTarget *OpenTarget `protobuf:"bytes,250,opt,name=open_target,json=openTarget,proto3,oneof"`
+}
+
+type Envelope_OpenTargetResult struct {
+	OpenTargetResult *OpenTargetResult `protobuf:"bytes,251,opt,name=open_target_result,json=openTargetResult,proto3,oneof"`
+}
+
+type Envelope_WatchOpenTargets struct {
+	WatchOpenTargets *WatchOpenTargets `protobuf:"bytes,252,opt,name=watch_open_targets,json=watchOpenTargets,proto3,oneof"`
+}
+
+type Envelope_OpenTargetEvent struct {
+	OpenTargetEvent *OpenTargetEvent `protobuf:"bytes,253,opt,name=open_target_event,json=openTargetEvent,proto3,oneof"`
+}
+
 type Envelope_RunDoctor struct {
 	// Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
 	RunDoctor *RunDoctor `protobuf:"bytes,260,opt,name=run_doctor,json=runDoctor,proto3,oneof"`
@@ -3058,6 +3355,106 @@ type Envelope_ImportExternalAcpSession struct {
 
 type Envelope_ImportedExternalAcpSession struct {
 	ImportedExternalAcpSession *ImportedExternalACPSession `protobuf:"bytes,269,opt,name=imported_external_acp_session,json=importedExternalAcpSession,proto3,oneof"`
+}
+
+type Envelope_ForwardDial struct {
+	// CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+	// SSH agent forwarding.
+	ForwardDial *ForwardDial `protobuf:"bytes,276,opt,name=forward_dial,json=forwardDial,proto3,oneof"`
+}
+
+type Envelope_ForwardConnected struct {
+	ForwardConnected *ForwardConnected `protobuf:"bytes,277,opt,name=forward_connected,json=forwardConnected,proto3,oneof"`
+}
+
+type Envelope_RemoteForwardListen struct {
+	RemoteForwardListen *RemoteForwardListen `protobuf:"bytes,278,opt,name=remote_forward_listen,json=remoteForwardListen,proto3,oneof"`
+}
+
+type Envelope_RemoteForwardEvent struct {
+	RemoteForwardEvent *RemoteForwardEvent `protobuf:"bytes,279,opt,name=remote_forward_event,json=remoteForwardEvent,proto3,oneof"`
+}
+
+type Envelope_RemoteForwardAccept struct {
+	RemoteForwardAccept *RemoteForwardAccept `protobuf:"bytes,280,opt,name=remote_forward_accept,json=remoteForwardAccept,proto3,oneof"`
+}
+
+type Envelope_DetectSessionPorts struct {
+	DetectSessionPorts *DetectSessionPorts `protobuf:"bytes,281,opt,name=detect_session_ports,json=detectSessionPorts,proto3,oneof"`
+}
+
+type Envelope_DetectedSessionPorts struct {
+	DetectedSessionPorts *DetectedSessionPorts `protobuf:"bytes,282,opt,name=detected_session_ports,json=detectedSessionPorts,proto3,oneof"`
+}
+
+type Envelope_ForwardSshAgent struct {
+	ForwardSshAgent *ForwardSSHAgent `protobuf:"bytes,283,opt,name=forward_ssh_agent,json=forwardSshAgent,proto3,oneof"`
+}
+
+type Envelope_ListCustomActions struct {
+	// Lightweight QuickJS custom actions and cross-device command palette prompts.
+	ListCustomActions *ListCustomActions `protobuf:"bytes,284,opt,name=list_custom_actions,json=listCustomActions,proto3,oneof"`
+}
+
+type Envelope_CustomActions struct {
+	CustomActions *CustomActions `protobuf:"bytes,285,opt,name=custom_actions,json=customActions,proto3,oneof"`
+}
+
+type Envelope_RunCustomAction struct {
+	RunCustomAction *RunCustomAction `protobuf:"bytes,286,opt,name=run_custom_action,json=runCustomAction,proto3,oneof"`
+}
+
+type Envelope_CustomActionResult struct {
+	CustomActionResult *CustomActionResult `protobuf:"bytes,287,opt,name=custom_action_result,json=customActionResult,proto3,oneof"`
+}
+
+type Envelope_WatchActionPrompts struct {
+	WatchActionPrompts *WatchActionPrompts `protobuf:"bytes,288,opt,name=watch_action_prompts,json=watchActionPrompts,proto3,oneof"`
+}
+
+type Envelope_ActionPromptEvent struct {
+	ActionPromptEvent *ActionPromptEvent `protobuf:"bytes,289,opt,name=action_prompt_event,json=actionPromptEvent,proto3,oneof"`
+}
+
+type Envelope_AnswerActionPrompt struct {
+	AnswerActionPrompt *AnswerActionPrompt `protobuf:"bytes,290,opt,name=answer_action_prompt,json=answerActionPrompt,proto3,oneof"`
+}
+
+type Envelope_AnswerActionPromptResult struct {
+	AnswerActionPromptResult *AnswerActionPromptResult `protobuf:"bytes,291,opt,name=answer_action_prompt_result,json=answerActionPromptResult,proto3,oneof"`
+}
+
+type Envelope_WatchClientActions struct {
+	// Connected UI client listing and opt-in remote client actions (revision 92).
+	WatchClientActions *WatchClientActions `protobuf:"bytes,292,opt,name=watch_client_actions,json=watchClientActions,proto3,oneof"`
+}
+
+type Envelope_ClientActionRequest struct {
+	ClientActionRequest *ClientActionRequest `protobuf:"bytes,293,opt,name=client_action_request,json=clientActionRequest,proto3,oneof"`
+}
+
+type Envelope_ClientActionReply struct {
+	ClientActionReply *ClientActionReply `protobuf:"bytes,294,opt,name=client_action_reply,json=clientActionReply,proto3,oneof"`
+}
+
+type Envelope_ListConnectedClients struct {
+	ListConnectedClients *ListConnectedClients `protobuf:"bytes,295,opt,name=list_connected_clients,json=listConnectedClients,proto3,oneof"`
+}
+
+type Envelope_ConnectedClients struct {
+	ConnectedClients *ConnectedClients `protobuf:"bytes,296,opt,name=connected_clients,json=connectedClients,proto3,oneof"`
+}
+
+type Envelope_TriggerClientAction struct {
+	TriggerClientAction *TriggerClientAction `protobuf:"bytes,297,opt,name=trigger_client_action,json=triggerClientAction,proto3,oneof"`
+}
+
+type Envelope_TriggerClientActionResult struct {
+	TriggerClientActionResult *TriggerClientActionResult `protobuf:"bytes,298,opt,name=trigger_client_action_result,json=triggerClientActionResult,proto3,oneof"`
+}
+
+type Envelope_ClientActionRegistered struct {
+	ClientActionRegistered *ClientActionRegistered `protobuf:"bytes,299,opt,name=client_action_registered,json=clientActionRegistered,proto3,oneof"`
 }
 
 func (*Envelope_Hello) isEnvelope_Body() {}
@@ -3460,6 +3857,14 @@ func (*Envelope_KillSessionProcess) isEnvelope_Body() {}
 
 func (*Envelope_KillSessionProcessResult) isEnvelope_Body() {}
 
+func (*Envelope_OpenTarget) isEnvelope_Body() {}
+
+func (*Envelope_OpenTargetResult) isEnvelope_Body() {}
+
+func (*Envelope_WatchOpenTargets) isEnvelope_Body() {}
+
+func (*Envelope_OpenTargetEvent) isEnvelope_Body() {}
+
 func (*Envelope_RunDoctor) isEnvelope_Body() {}
 
 func (*Envelope_DoctorReport) isEnvelope_Body() {}
@@ -3475,6 +3880,54 @@ func (*Envelope_ExternalAcpSessions) isEnvelope_Body() {}
 func (*Envelope_ImportExternalAcpSession) isEnvelope_Body() {}
 
 func (*Envelope_ImportedExternalAcpSession) isEnvelope_Body() {}
+
+func (*Envelope_ForwardDial) isEnvelope_Body() {}
+
+func (*Envelope_ForwardConnected) isEnvelope_Body() {}
+
+func (*Envelope_RemoteForwardListen) isEnvelope_Body() {}
+
+func (*Envelope_RemoteForwardEvent) isEnvelope_Body() {}
+
+func (*Envelope_RemoteForwardAccept) isEnvelope_Body() {}
+
+func (*Envelope_DetectSessionPorts) isEnvelope_Body() {}
+
+func (*Envelope_DetectedSessionPorts) isEnvelope_Body() {}
+
+func (*Envelope_ForwardSshAgent) isEnvelope_Body() {}
+
+func (*Envelope_ListCustomActions) isEnvelope_Body() {}
+
+func (*Envelope_CustomActions) isEnvelope_Body() {}
+
+func (*Envelope_RunCustomAction) isEnvelope_Body() {}
+
+func (*Envelope_CustomActionResult) isEnvelope_Body() {}
+
+func (*Envelope_WatchActionPrompts) isEnvelope_Body() {}
+
+func (*Envelope_ActionPromptEvent) isEnvelope_Body() {}
+
+func (*Envelope_AnswerActionPrompt) isEnvelope_Body() {}
+
+func (*Envelope_AnswerActionPromptResult) isEnvelope_Body() {}
+
+func (*Envelope_WatchClientActions) isEnvelope_Body() {}
+
+func (*Envelope_ClientActionRequest) isEnvelope_Body() {}
+
+func (*Envelope_ClientActionReply) isEnvelope_Body() {}
+
+func (*Envelope_ListConnectedClients) isEnvelope_Body() {}
+
+func (*Envelope_ConnectedClients) isEnvelope_Body() {}
+
+func (*Envelope_TriggerClientAction) isEnvelope_Body() {}
+
+func (*Envelope_TriggerClientActionResult) isEnvelope_Body() {}
+
+func (*Envelope_ClientActionRegistered) isEnvelope_Body() {}
 
 // Error reports a failed request, in place of its reply.
 type Error struct {
@@ -3545,7 +3998,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xffi\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xc7{\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3775,7 +4228,12 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x16list_session_processes\x18\xf2\x01 \x01(\v2\x1d.mako.v2.ListSessionProcessesH\x00R\x14listSessionProcesses\x12I\n" +
 	"\x11session_processes\x18\xf3\x01 \x01(\v2\x19.mako.v2.SessionProcessesH\x00R\x10sessionProcesses\x12P\n" +
 	"\x14kill_session_process\x18\xf4\x01 \x01(\v2\x1b.mako.v2.KillSessionProcessH\x00R\x12killSessionProcess\x12c\n" +
-	"\x1bkill_session_process_result\x18\xf5\x01 \x01(\v2!.mako.v2.KillSessionProcessResultH\x00R\x18killSessionProcessResult\x124\n" +
+	"\x1bkill_session_process_result\x18\xf5\x01 \x01(\v2!.mako.v2.KillSessionProcessResultH\x00R\x18killSessionProcessResult\x127\n" +
+	"\vopen_target\x18\xfa\x01 \x01(\v2\x13.mako.v2.OpenTargetH\x00R\n" +
+	"openTarget\x12J\n" +
+	"\x12open_target_result\x18\xfb\x01 \x01(\v2\x19.mako.v2.OpenTargetResultH\x00R\x10openTargetResult\x12J\n" +
+	"\x12watch_open_targets\x18\xfc\x01 \x01(\v2\x19.mako.v2.WatchOpenTargetsH\x00R\x10watchOpenTargets\x12G\n" +
+	"\x11open_target_event\x18\xfd\x01 \x01(\v2\x18.mako.v2.OpenTargetEventH\x00R\x0fopenTargetEvent\x124\n" +
 	"\n" +
 	"run_doctor\x18\x84\x02 \x01(\v2\x12.mako.v2.RunDoctorH\x00R\trunDoctor\x12=\n" +
 	"\rdoctor_report\x18\x85\x02 \x01(\v2\x15.mako.v2.DoctorReportH\x00R\fdoctorReport\x12\\\n" +
@@ -3784,7 +4242,31 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x1alist_external_acp_sessions\x18\x8a\x02 \x01(\v2 .mako.v2.ListExternalACPSessionsH\x00R\x17listExternalAcpSessions\x12S\n" +
 	"\x15external_acp_sessions\x18\x8b\x02 \x01(\v2\x1c.mako.v2.ExternalACPSessionsH\x00R\x13externalAcpSessions\x12c\n" +
 	"\x1bimport_external_acp_session\x18\x8c\x02 \x01(\v2!.mako.v2.ImportExternalACPSessionH\x00R\x18importExternalAcpSession\x12i\n" +
-	"\x1dimported_external_acp_session\x18\x8d\x02 \x01(\v2#.mako.v2.ImportedExternalACPSessionH\x00R\x1aimportedExternalAcpSessionB\x06\n" +
+	"\x1dimported_external_acp_session\x18\x8d\x02 \x01(\v2#.mako.v2.ImportedExternalACPSessionH\x00R\x1aimportedExternalAcpSession\x12:\n" +
+	"\fforward_dial\x18\x94\x02 \x01(\v2\x14.mako.v2.ForwardDialH\x00R\vforwardDial\x12I\n" +
+	"\x11forward_connected\x18\x95\x02 \x01(\v2\x19.mako.v2.ForwardConnectedH\x00R\x10forwardConnected\x12S\n" +
+	"\x15remote_forward_listen\x18\x96\x02 \x01(\v2\x1c.mako.v2.RemoteForwardListenH\x00R\x13remoteForwardListen\x12P\n" +
+	"\x14remote_forward_event\x18\x97\x02 \x01(\v2\x1b.mako.v2.RemoteForwardEventH\x00R\x12remoteForwardEvent\x12S\n" +
+	"\x15remote_forward_accept\x18\x98\x02 \x01(\v2\x1c.mako.v2.RemoteForwardAcceptH\x00R\x13remoteForwardAccept\x12P\n" +
+	"\x14detect_session_ports\x18\x99\x02 \x01(\v2\x1b.mako.v2.DetectSessionPortsH\x00R\x12detectSessionPorts\x12V\n" +
+	"\x16detected_session_ports\x18\x9a\x02 \x01(\v2\x1d.mako.v2.DetectedSessionPortsH\x00R\x14detectedSessionPorts\x12G\n" +
+	"\x11forward_ssh_agent\x18\x9b\x02 \x01(\v2\x18.mako.v2.ForwardSSHAgentH\x00R\x0fforwardSshAgent\x12M\n" +
+	"\x13list_custom_actions\x18\x9c\x02 \x01(\v2\x1a.mako.v2.ListCustomActionsH\x00R\x11listCustomActions\x12@\n" +
+	"\x0ecustom_actions\x18\x9d\x02 \x01(\v2\x16.mako.v2.CustomActionsH\x00R\rcustomActions\x12G\n" +
+	"\x11run_custom_action\x18\x9e\x02 \x01(\v2\x18.mako.v2.RunCustomActionH\x00R\x0frunCustomAction\x12P\n" +
+	"\x14custom_action_result\x18\x9f\x02 \x01(\v2\x1b.mako.v2.CustomActionResultH\x00R\x12customActionResult\x12P\n" +
+	"\x14watch_action_prompts\x18\xa0\x02 \x01(\v2\x1b.mako.v2.WatchActionPromptsH\x00R\x12watchActionPrompts\x12M\n" +
+	"\x13action_prompt_event\x18\xa1\x02 \x01(\v2\x1a.mako.v2.ActionPromptEventH\x00R\x11actionPromptEvent\x12P\n" +
+	"\x14answer_action_prompt\x18\xa2\x02 \x01(\v2\x1b.mako.v2.AnswerActionPromptH\x00R\x12answerActionPrompt\x12c\n" +
+	"\x1banswer_action_prompt_result\x18\xa3\x02 \x01(\v2!.mako.v2.AnswerActionPromptResultH\x00R\x18answerActionPromptResult\x12P\n" +
+	"\x14watch_client_actions\x18\xa4\x02 \x01(\v2\x1b.mako.v2.WatchClientActionsH\x00R\x12watchClientActions\x12S\n" +
+	"\x15client_action_request\x18\xa5\x02 \x01(\v2\x1c.mako.v2.ClientActionRequestH\x00R\x13clientActionRequest\x12M\n" +
+	"\x13client_action_reply\x18\xa6\x02 \x01(\v2\x1a.mako.v2.ClientActionReplyH\x00R\x11clientActionReply\x12V\n" +
+	"\x16list_connected_clients\x18\xa7\x02 \x01(\v2\x1d.mako.v2.ListConnectedClientsH\x00R\x14listConnectedClients\x12I\n" +
+	"\x11connected_clients\x18\xa8\x02 \x01(\v2\x19.mako.v2.ConnectedClientsH\x00R\x10connectedClients\x12S\n" +
+	"\x15trigger_client_action\x18\xa9\x02 \x01(\v2\x1c.mako.v2.TriggerClientActionH\x00R\x13triggerClientAction\x12f\n" +
+	"\x1ctrigger_client_action_result\x18\xaa\x02 \x01(\v2\".mako.v2.TriggerClientActionResultH\x00R\x19triggerClientActionResult\x12\\\n" +
+	"\x18client_action_registered\x18\xab\x02 \x01(\v2\x1f.mako.v2.ClientActionRegisteredH\x00R\x16clientActionRegisteredB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -4006,14 +4488,42 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*SessionProcesses)(nil),              // 198: mako.v2.SessionProcesses
 	(*KillSessionProcess)(nil),            // 199: mako.v2.KillSessionProcess
 	(*KillSessionProcessResult)(nil),      // 200: mako.v2.KillSessionProcessResult
-	(*RunDoctor)(nil),                     // 201: mako.v2.RunDoctor
-	(*DoctorReport)(nil),                  // 202: mako.v2.DoctorReport
-	(*ExportDiagnosticBundle)(nil),        // 203: mako.v2.ExportDiagnosticBundle
-	(*DiagnosticBundleResult)(nil),        // 204: mako.v2.DiagnosticBundleResult
-	(*ListExternalACPSessions)(nil),       // 205: mako.v2.ListExternalACPSessions
-	(*ExternalACPSessions)(nil),           // 206: mako.v2.ExternalACPSessions
-	(*ImportExternalACPSession)(nil),      // 207: mako.v2.ImportExternalACPSession
-	(*ImportedExternalACPSession)(nil),    // 208: mako.v2.ImportedExternalACPSession
+	(*OpenTarget)(nil),                    // 201: mako.v2.OpenTarget
+	(*OpenTargetResult)(nil),              // 202: mako.v2.OpenTargetResult
+	(*WatchOpenTargets)(nil),              // 203: mako.v2.WatchOpenTargets
+	(*OpenTargetEvent)(nil),               // 204: mako.v2.OpenTargetEvent
+	(*RunDoctor)(nil),                     // 205: mako.v2.RunDoctor
+	(*DoctorReport)(nil),                  // 206: mako.v2.DoctorReport
+	(*ExportDiagnosticBundle)(nil),        // 207: mako.v2.ExportDiagnosticBundle
+	(*DiagnosticBundleResult)(nil),        // 208: mako.v2.DiagnosticBundleResult
+	(*ListExternalACPSessions)(nil),       // 209: mako.v2.ListExternalACPSessions
+	(*ExternalACPSessions)(nil),           // 210: mako.v2.ExternalACPSessions
+	(*ImportExternalACPSession)(nil),      // 211: mako.v2.ImportExternalACPSession
+	(*ImportedExternalACPSession)(nil),    // 212: mako.v2.ImportedExternalACPSession
+	(*ForwardDial)(nil),                   // 213: mako.v2.ForwardDial
+	(*ForwardConnected)(nil),              // 214: mako.v2.ForwardConnected
+	(*RemoteForwardListen)(nil),           // 215: mako.v2.RemoteForwardListen
+	(*RemoteForwardEvent)(nil),            // 216: mako.v2.RemoteForwardEvent
+	(*RemoteForwardAccept)(nil),           // 217: mako.v2.RemoteForwardAccept
+	(*DetectSessionPorts)(nil),            // 218: mako.v2.DetectSessionPorts
+	(*DetectedSessionPorts)(nil),          // 219: mako.v2.DetectedSessionPorts
+	(*ForwardSSHAgent)(nil),               // 220: mako.v2.ForwardSSHAgent
+	(*ListCustomActions)(nil),             // 221: mako.v2.ListCustomActions
+	(*CustomActions)(nil),                 // 222: mako.v2.CustomActions
+	(*RunCustomAction)(nil),               // 223: mako.v2.RunCustomAction
+	(*CustomActionResult)(nil),            // 224: mako.v2.CustomActionResult
+	(*WatchActionPrompts)(nil),            // 225: mako.v2.WatchActionPrompts
+	(*ActionPromptEvent)(nil),             // 226: mako.v2.ActionPromptEvent
+	(*AnswerActionPrompt)(nil),            // 227: mako.v2.AnswerActionPrompt
+	(*AnswerActionPromptResult)(nil),      // 228: mako.v2.AnswerActionPromptResult
+	(*WatchClientActions)(nil),            // 229: mako.v2.WatchClientActions
+	(*ClientActionRequest)(nil),           // 230: mako.v2.ClientActionRequest
+	(*ClientActionReply)(nil),             // 231: mako.v2.ClientActionReply
+	(*ListConnectedClients)(nil),          // 232: mako.v2.ListConnectedClients
+	(*ConnectedClients)(nil),              // 233: mako.v2.ConnectedClients
+	(*TriggerClientAction)(nil),           // 234: mako.v2.TriggerClientAction
+	(*TriggerClientActionResult)(nil),     // 235: mako.v2.TriggerClientActionResult
+	(*ClientActionRegistered)(nil),        // 236: mako.v2.ClientActionRegistered
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4216,19 +4726,47 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	198, // 197: mako.v2.Envelope.session_processes:type_name -> mako.v2.SessionProcesses
 	199, // 198: mako.v2.Envelope.kill_session_process:type_name -> mako.v2.KillSessionProcess
 	200, // 199: mako.v2.Envelope.kill_session_process_result:type_name -> mako.v2.KillSessionProcessResult
-	201, // 200: mako.v2.Envelope.run_doctor:type_name -> mako.v2.RunDoctor
-	202, // 201: mako.v2.Envelope.doctor_report:type_name -> mako.v2.DoctorReport
-	203, // 202: mako.v2.Envelope.export_diagnostic_bundle:type_name -> mako.v2.ExportDiagnosticBundle
-	204, // 203: mako.v2.Envelope.diagnostic_bundle_result:type_name -> mako.v2.DiagnosticBundleResult
-	205, // 204: mako.v2.Envelope.list_external_acp_sessions:type_name -> mako.v2.ListExternalACPSessions
-	206, // 205: mako.v2.Envelope.external_acp_sessions:type_name -> mako.v2.ExternalACPSessions
-	207, // 206: mako.v2.Envelope.import_external_acp_session:type_name -> mako.v2.ImportExternalACPSession
-	208, // 207: mako.v2.Envelope.imported_external_acp_session:type_name -> mako.v2.ImportedExternalACPSession
-	208, // [208:208] is the sub-list for method output_type
-	208, // [208:208] is the sub-list for method input_type
-	208, // [208:208] is the sub-list for extension type_name
-	208, // [208:208] is the sub-list for extension extendee
-	0,   // [0:208] is the sub-list for field type_name
+	201, // 200: mako.v2.Envelope.open_target:type_name -> mako.v2.OpenTarget
+	202, // 201: mako.v2.Envelope.open_target_result:type_name -> mako.v2.OpenTargetResult
+	203, // 202: mako.v2.Envelope.watch_open_targets:type_name -> mako.v2.WatchOpenTargets
+	204, // 203: mako.v2.Envelope.open_target_event:type_name -> mako.v2.OpenTargetEvent
+	205, // 204: mako.v2.Envelope.run_doctor:type_name -> mako.v2.RunDoctor
+	206, // 205: mako.v2.Envelope.doctor_report:type_name -> mako.v2.DoctorReport
+	207, // 206: mako.v2.Envelope.export_diagnostic_bundle:type_name -> mako.v2.ExportDiagnosticBundle
+	208, // 207: mako.v2.Envelope.diagnostic_bundle_result:type_name -> mako.v2.DiagnosticBundleResult
+	209, // 208: mako.v2.Envelope.list_external_acp_sessions:type_name -> mako.v2.ListExternalACPSessions
+	210, // 209: mako.v2.Envelope.external_acp_sessions:type_name -> mako.v2.ExternalACPSessions
+	211, // 210: mako.v2.Envelope.import_external_acp_session:type_name -> mako.v2.ImportExternalACPSession
+	212, // 211: mako.v2.Envelope.imported_external_acp_session:type_name -> mako.v2.ImportedExternalACPSession
+	213, // 212: mako.v2.Envelope.forward_dial:type_name -> mako.v2.ForwardDial
+	214, // 213: mako.v2.Envelope.forward_connected:type_name -> mako.v2.ForwardConnected
+	215, // 214: mako.v2.Envelope.remote_forward_listen:type_name -> mako.v2.RemoteForwardListen
+	216, // 215: mako.v2.Envelope.remote_forward_event:type_name -> mako.v2.RemoteForwardEvent
+	217, // 216: mako.v2.Envelope.remote_forward_accept:type_name -> mako.v2.RemoteForwardAccept
+	218, // 217: mako.v2.Envelope.detect_session_ports:type_name -> mako.v2.DetectSessionPorts
+	219, // 218: mako.v2.Envelope.detected_session_ports:type_name -> mako.v2.DetectedSessionPorts
+	220, // 219: mako.v2.Envelope.forward_ssh_agent:type_name -> mako.v2.ForwardSSHAgent
+	221, // 220: mako.v2.Envelope.list_custom_actions:type_name -> mako.v2.ListCustomActions
+	222, // 221: mako.v2.Envelope.custom_actions:type_name -> mako.v2.CustomActions
+	223, // 222: mako.v2.Envelope.run_custom_action:type_name -> mako.v2.RunCustomAction
+	224, // 223: mako.v2.Envelope.custom_action_result:type_name -> mako.v2.CustomActionResult
+	225, // 224: mako.v2.Envelope.watch_action_prompts:type_name -> mako.v2.WatchActionPrompts
+	226, // 225: mako.v2.Envelope.action_prompt_event:type_name -> mako.v2.ActionPromptEvent
+	227, // 226: mako.v2.Envelope.answer_action_prompt:type_name -> mako.v2.AnswerActionPrompt
+	228, // 227: mako.v2.Envelope.answer_action_prompt_result:type_name -> mako.v2.AnswerActionPromptResult
+	229, // 228: mako.v2.Envelope.watch_client_actions:type_name -> mako.v2.WatchClientActions
+	230, // 229: mako.v2.Envelope.client_action_request:type_name -> mako.v2.ClientActionRequest
+	231, // 230: mako.v2.Envelope.client_action_reply:type_name -> mako.v2.ClientActionReply
+	232, // 231: mako.v2.Envelope.list_connected_clients:type_name -> mako.v2.ListConnectedClients
+	233, // 232: mako.v2.Envelope.connected_clients:type_name -> mako.v2.ConnectedClients
+	234, // 233: mako.v2.Envelope.trigger_client_action:type_name -> mako.v2.TriggerClientAction
+	235, // 234: mako.v2.Envelope.trigger_client_action_result:type_name -> mako.v2.TriggerClientActionResult
+	236, // 235: mako.v2.Envelope.client_action_registered:type_name -> mako.v2.ClientActionRegistered
+	236, // [236:236] is the sub-list for method output_type
+	236, // [236:236] is the sub-list for method input_type
+	236, // [236:236] is the sub-list for extension type_name
+	236, // [236:236] is the sub-list for extension extendee
+	0,   // [0:236] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4237,17 +4775,21 @@ func file_mako_v2_envelope_proto_init() {
 		return
 	}
 	file_mako_v2_acp_discover_proto_init()
+	file_mako_v2_actions_proto_init()
 	file_mako_v2_chat_proto_init()
+	file_mako_v2_client_actions_proto_init()
 	file_mako_v2_decision_proto_init()
 	file_mako_v2_devices_proto_init()
 	file_mako_v2_doctor_proto_init()
 	file_mako_v2_files_proto_init()
+	file_mako_v2_forward_proto_init()
 	file_mako_v2_git_proto_init()
 	file_mako_v2_forge_proto_init()
 	file_mako_v2_host_proto_init()
 	file_mako_v2_mesh_proto_init()
 	file_mako_v2_metaprompts_proto_init()
 	file_mako_v2_omp_rpc_proto_init()
+	file_mako_v2_open_proto_init()
 	file_mako_v2_plugins_proto_init()
 	file_mako_v2_policy_proto_init()
 	file_mako_v2_pluginstore_proto_init()
@@ -4458,6 +5000,10 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SessionProcesses)(nil),
 		(*Envelope_KillSessionProcess)(nil),
 		(*Envelope_KillSessionProcessResult)(nil),
+		(*Envelope_OpenTarget)(nil),
+		(*Envelope_OpenTargetResult)(nil),
+		(*Envelope_WatchOpenTargets)(nil),
+		(*Envelope_OpenTargetEvent)(nil),
 		(*Envelope_RunDoctor)(nil),
 		(*Envelope_DoctorReport)(nil),
 		(*Envelope_ExportDiagnosticBundle)(nil),
@@ -4466,6 +5012,30 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_ExternalAcpSessions)(nil),
 		(*Envelope_ImportExternalAcpSession)(nil),
 		(*Envelope_ImportedExternalAcpSession)(nil),
+		(*Envelope_ForwardDial)(nil),
+		(*Envelope_ForwardConnected)(nil),
+		(*Envelope_RemoteForwardListen)(nil),
+		(*Envelope_RemoteForwardEvent)(nil),
+		(*Envelope_RemoteForwardAccept)(nil),
+		(*Envelope_DetectSessionPorts)(nil),
+		(*Envelope_DetectedSessionPorts)(nil),
+		(*Envelope_ForwardSshAgent)(nil),
+		(*Envelope_ListCustomActions)(nil),
+		(*Envelope_CustomActions)(nil),
+		(*Envelope_RunCustomAction)(nil),
+		(*Envelope_CustomActionResult)(nil),
+		(*Envelope_WatchActionPrompts)(nil),
+		(*Envelope_ActionPromptEvent)(nil),
+		(*Envelope_AnswerActionPrompt)(nil),
+		(*Envelope_AnswerActionPromptResult)(nil),
+		(*Envelope_WatchClientActions)(nil),
+		(*Envelope_ClientActionRequest)(nil),
+		(*Envelope_ClientActionReply)(nil),
+		(*Envelope_ListConnectedClients)(nil),
+		(*Envelope_ConnectedClients)(nil),
+		(*Envelope_TriggerClientAction)(nil),
+		(*Envelope_TriggerClientActionResult)(nil),
+		(*Envelope_ClientActionRegistered)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

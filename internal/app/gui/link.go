@@ -51,6 +51,9 @@ type daemonLink struct {
 	// endWatch ends the watch stream open, nil for none, so the next asks
 	// again whether this window holds approvals, as the setting changed.
 	endWatch atomic.Pointer[context.CancelFunc]
+	// endClientActionsWatch ends the WatchClientActions stream open, nil for
+	// none, so sleep/wake resume reconnects immediately.
+	endClientActionsWatch atomic.Pointer[context.CancelFunc]
 	// accessStale, wsStale and devicesStale say the next poll asks for
 	// Access, the workspace and the devices again, as the daemon says they
 	// changed; the first two start set, and the devices are first asked
@@ -58,12 +61,14 @@ type daemonLink struct {
 	accessStale  atomic.Bool
 	wsStale      atomic.Bool
 	devicesStale atomic.Bool
-	// pluginsStale, agentBlocksStale, configStale, and doctorStale say the next
-	// poll reloads plugins, agent blocks, synced config, or node diagnostics.
-	pluginsStale     atomic.Bool
-	agentBlocksStale atomic.Bool
-	configStale      atomic.Bool
-	doctorStale      atomic.Bool
+	// pluginsStale, customActionsStale, agentBlocksStale, configStale, and
+	// doctorStale say the next poll reloads plugins, custom actions, agent
+	// blocks, synced config, or node diagnostics.
+	pluginsStale       atomic.Bool
+	customActionsStale atomic.Bool
+	agentBlocksStale   atomic.Bool
+	configStale        atomic.Bool
+	doctorStale        atomic.Bool
 }
 
 func newDaemonLink(addr, daemon string) *daemonLink {
@@ -260,6 +265,7 @@ func (l *daemonLink) stale() {
 	l.accessStale.Store(true)
 	l.wsStale.Store(true)
 	l.pluginsStale.Store(true)
+	l.customActionsStale.Store(true)
 	l.agentBlocksStale.Store(true)
 	l.doctorStale.Store(true)
 }
@@ -306,6 +312,9 @@ func (m *model) start(ctx context.Context, post func(func())) {
 		}
 	}()
 	go m.watch(ctx)
+	go m.watchClientActions(ctx)
+	go m.watchActionPrompts(ctx)
+	go m.watchOpenTargets(ctx)
 }
 
 // watchedPollInterval is how often the GUI polls while its daemon tells
@@ -534,6 +543,13 @@ func (m *model) poll(ctx context.Context) {
 		}
 	}
 	configStale := m.link.configStale.Swap(false)
+	var customActions *protocol.CustomActions
+	if caStale := m.link.customActionsStale.Swap(false); caStale || configStale || !m.link.watching.Load() {
+		if customActions, err = c.ListCustomActions(reqCtx, nil); err != nil {
+			customActions = nil
+			askAgain(&m.link.customActionsStale, caStale, err)
+		}
+	}
 	docStale := m.link.doctorStale.Swap(false)
 	self := c.Node()
 	now := time.Now()
@@ -616,6 +632,9 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if agentBlocks != nil && m.link.generation() == gen {
 			m.setAgentBlocks(agentBlocks.GetBlocks())
+		}
+		if customActions != nil && m.link.generation() == gen {
+			m.setCustomActions(customActions)
 		}
 		if configStale && m.link.generation() == gen {
 			m.reloadSyncedConfig()

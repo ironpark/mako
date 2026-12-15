@@ -64,6 +64,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/gostty",
 				"github.com/ironpark/mako/internal/agent",
 				"github.com/ironpark/mako/internal/agent/registry",
+				"github.com/ironpark/mako/internal/customactions",
 				"github.com/ironpark/mako/internal/dev/zedhost",
 			},
 		},
@@ -77,6 +78,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/mako/internal/agent/transcript",
 				"github.com/ironpark/mako/internal/agent",
 				"github.com/ironpark/mako/internal/agent/registry",
+				"github.com/ironpark/mako/internal/customactions",
 			},
 		},
 		{
@@ -113,8 +115,16 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/gostty",
 				"github.com/ironpark/mako/internal/agent/metaprompt",
 				"github.com/ironpark/mako/internal/agent/registry",
+				"github.com/ironpark/mako/internal/customactions",
 				"github.com/ironpark/mako/internal/dev/mcp/resolver",
 				"github.com/ironpark/mako/internal/plugin",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/customactions/spec",
+			forbidden: []string{
+				"github.com/ironpark/qngg",
+				"github.com/ironpark/wasmtime-pure-go",
 			},
 		},
 		{
@@ -153,6 +163,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/mako/internal/agent/session",
 				"github.com/ironpark/mako/internal/agent/registry",
 				"github.com/ironpark/mako/internal/agent/metaprompt",
+				"github.com/ironpark/mako/internal/customactions",
 				"github.com/ironpark/mako/internal/dev/gitops",
 				"github.com/ironpark/mako/internal/dev/forge",
 				"github.com/ironpark/mako/internal/dev/zedhost",
@@ -170,6 +181,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/go-git/go-git/v5",
 				"github.com/ironpark/qngg",
 				"github.com/ironpark/mako/internal/agent/metaprompt",
+				"github.com/ironpark/mako/internal/customactions",
 				"github.com/ironpark/mako/internal/dev/gitops",
 				"github.com/ironpark/mako/internal/dev/mcp/resolver",
 				"github.com/ironpark/mako/internal/dev/zedhost",

@@ -1312,6 +1312,8 @@ func (b *Bridge) startTransport(ctx context.Context, argv, env []string) (detach
 		Env:                 env,
 		Dir:                 b.project,
 		Scope:               runID,
+		SSHAgentSock:        b.launch.SSHAgentSock,
+		SSHAgentFallback:    b.launch.SSHAgentFallback,
 		ACP:                 &meta,
 		MaxDetachedLogBytes: rt.MaxDetachedLogBytes,
 	}

@@ -72,7 +72,7 @@ func parseFlagsBeforeDashDash(fs *flag.FlagSet, args []string) ([]string, error)
 
 func buildSendRequest(args []string, stdin io.Reader, stderr io.Writer) (*protocol.Send, error) {
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	enter := fs.Bool("enter", false, "press Enter after sending text")
 	raw := fs.Bool("raw", false, "write text directly to the PTY without bracketed paste or agent hooks")
 	fromStdin := fs.Bool("stdin", false, "read text to send from standard input")
@@ -82,7 +82,7 @@ func buildSendRequest(args []string, stdin io.Reader, stderr io.Writer) (*protoc
 		return nil, err
 	}
 	if len(pos) < 1 {
-		return nil, errors.New("send needs a session ID")
+		return nil, usageErrorf("send needs a session ID")
 	}
 	sessionID := pos[0]
 	textArgs := pos[1:]
@@ -90,7 +90,7 @@ func buildSendRequest(args []string, stdin io.Reader, stderr io.Writer) (*protoc
 	var text string
 	if *fromStdin {
 		if len(textArgs) > 0 {
-			return nil, errors.New("send -stdin takes no text arguments")
+			return nil, usageErrorf("send -stdin takes no text arguments")
 		}
 		data, err := io.ReadAll(io.LimitReader(stdin, maxSendStdinBytes+1))
 		if err != nil {
@@ -104,7 +104,7 @@ func buildSendRequest(args []string, stdin io.Reader, stderr io.Writer) (*protoc
 		text = strings.Join(textArgs, " ")
 	}
 	if text == "" && !*enter {
-		return nil, errors.New("send needs text, -stdin, or -enter")
+		return nil, usageErrorf("send needs text, -stdin, or -enter")
 	}
 
 	req := &protocol.Send{
@@ -142,7 +142,7 @@ func sendCmd(ctx context.Context, c *client.Client, nodeID string, args []string
 
 func sendKeyCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("send-key", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	delay := fs.Duration("delay", 0, "delay between consecutive key presses")
 
 	pos, err := parseFlagsBeforeDashDash(fs, args)
@@ -150,10 +150,10 @@ func sendKeyCmd(ctx context.Context, c *client.Client, nodeID string, args []str
 		return err
 	}
 	if *delay < 0 {
-		return errors.New("send-key -delay must be non-negative")
+		return usageErrorf("send-key -delay must be non-negative")
 	}
 	if len(pos) < 2 {
-		return errors.New("send-key needs a session ID and at least one key name")
+		return usageErrorf("send-key needs a session ID and at least one key name")
 	}
 	sessionID := pos[0]
 	keys := pos[1:]
@@ -208,7 +208,7 @@ func normalizeCLICaptureFormat(format string) (string, error) {
 
 func captureCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("capture", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	formatFlag := fs.String("format", protocol.CaptureFormatText, "output format: text, html, or vt")
 	screenOnly := fs.Bool("screen", false, "capture only the visible screen without scrollback")
 	unwrap := fs.Bool("unwrap", false, "join soft-wrapped terminal rows into logical lines")
@@ -218,7 +218,7 @@ func captureCmd(ctx context.Context, c *client.Client, nodeID string, args []str
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("capture needs a session ID")
+		return usageErrorf("capture needs a session ID")
 	}
 	format, err := normalizeCLICaptureFormat(*formatFlag)
 	if err != nil {
@@ -254,7 +254,7 @@ func captureCmd(ctx context.Context, c *client.Client, nodeID string, args []str
 
 func waitCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	timeout := fs.Duration("timeout", 0, "maximum time to wait before timing out")
 
 	pos, err := parseFlagsBeforeDashDash(fs, args)
@@ -262,10 +262,10 @@ func waitCmd(ctx context.Context, c *client.Client, nodeID string, args []string
 		return err
 	}
 	if *timeout < 0 {
-		return errors.New("wait -timeout must be non-negative")
+		return usageErrorf("wait -timeout must be non-negative")
 	}
 	if len(pos) != 1 {
-		return errors.New("wait needs a session ID")
+		return usageErrorf("wait needs a session ID")
 	}
 	sessionID := pos[0]
 	waitCtx := ctx

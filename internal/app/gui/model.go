@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -110,6 +111,9 @@ type model struct {
 	toaster *ui.ToasterWidget // notices over the window, such as a dropped file sent
 
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
+	openTempDir     string                       // optional temp root for staged remote OpenTarget files in tests
+	openFwdMu       sync.Mutex                   // guards lazy initialization of openForwarder
+	openForwarder   *openforward.Forwarder       // 5-min idle auto-forwarder for OpenTargetEvent URLs
 	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
 	ws              *wsState                     // how the workspace is kept and written down; see wsstate.go
 	layout          *layoutState                 // UI-goroutine-only tab, pane, drag, multi-window, and doc state; see layout_state.go
@@ -131,9 +135,10 @@ type model struct {
 	hl  *highlighter // highlighting, which takes languages from ext; see highlight.go
 	ext *extState    // the extensions and MCP servers; see extstate.go
 	// plugins are the daemon's plugins; see plugins.go.
-	plugins   *pluginsState
-	providers *providersState // decision-model & API keys; see providers.go
-	policies  *policiesState  // the daemon's permission policies; see policies.go
+	plugins       *pluginsState
+	customActions *customActionsState // lightweight QuickJS actions.js & cross-device prompts; see custom_actions.go
+	providers     *providersState     // decision-model & API keys; see providers.go
+	policies      *policiesState      // the daemon's permission policies; see policies.go
 	// store is the plugin store's: the registries' listings and the
 	// registries themselves; see pluginstore.go.
 	store *storeState
@@ -166,6 +171,14 @@ type model struct {
 
 	// updater drives in-app Sparkle 2 updates via ggui/ship/updater.
 	updater *updaterState
+
+	// remoteControl holds this window's in-memory opt-in for incoming remote
+	// UI actions; it always starts false per window and is never written to
+	// shared gui.json.
+	remoteControl *ggui.StateValue[bool]
+	// clientActions registers this desktop window with makod and executes
+	// opt-in remote client actions; see client_actions.go.
+	clientActions *guiClientActions
 }
 
 func newModel(cfg *config.Config, addr string) *model {
@@ -181,42 +194,44 @@ func newModel(cfg *config.Config, addr string) *model {
 	blocks := builtinBlocks()
 	doc := layoutdoc.Default()
 	m := &model{
-		cfg:          cfg,
-		link:         newDaemonLink(addr, p.Daemon),
-		Prefs:        prefsSig,
-		Spaces:       ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
-		Themes:       ggui.State(loadThemes()).WithEqual(maps.Equal),
-		ThemesRead:   ggui.State(0),
-		Fonts:        ggui.State(fontCatalog{}),
-		FontsGen:     ggui.State(uint64(0)),
-		fontLoader:   newFontLoader(),
-		settings:     newSettingsState(cfg),
-		overlays:     newOverlayState(),
-		chrome:       newChromeState(prefsSig, p.SidebarSplit),
-		pickers:      newPickerState(),
-		ext:          newExtState(cfg),
-		plugins:      newPluginsState(),
-		providers:    newProvidersState(),
-		policies:     newPoliciesState(),
-		store:        newStoreState(),
-		files:        newFilesState(),
-		ws:           newWsState(),
-		layout:       newLayoutState(doc, blocks, prefsSig),
-		windows:      newWindowRegistry(),
-		sessions:     newSessionViewState(cfg),
-		prefsWriter:  &fileWriter{what: "settings"},
-		titleCache:   loadTitleCache(time.Now()),
-		hl:           newHighlighter(),
-		toaster:      ui.NewToaster(),
-		Devices:      ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
-		AccountUsage: newAccountUsageState(),
-		Races:        newRaceState(),
-		diffChanges:  newDiffChangesState(),
-		diffSearch:   newDiffSearchState(),
-		Forge:        newForgeState(),
-		Tunnels:      newTunnelState(),
-		Shell:        newShellView(),
-		updater:      newUpdaterState(),
+		cfg:           cfg,
+		link:          newDaemonLink(addr, p.Daemon),
+		Prefs:         prefsSig,
+		Spaces:        ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
+		Themes:        ggui.State(loadThemes()).WithEqual(maps.Equal),
+		ThemesRead:    ggui.State(0),
+		Fonts:         ggui.State(fontCatalog{}),
+		FontsGen:      ggui.State(uint64(0)),
+		fontLoader:    newFontLoader(),
+		settings:      newSettingsState(cfg),
+		overlays:      newOverlayState(),
+		chrome:        newChromeState(prefsSig, p.SidebarSplit),
+		pickers:       newPickerState(),
+		ext:           newExtState(cfg),
+		plugins:       newPluginsState(),
+		customActions: newCustomActionsState(),
+		providers:     newProvidersState(),
+		policies:      newPoliciesState(),
+		store:         newStoreState(),
+		files:         newFilesState(),
+		ws:            newWsState(),
+		layout:        newLayoutState(doc, blocks, prefsSig),
+		windows:       newWindowRegistry(),
+		sessions:      newSessionViewState(cfg),
+		prefsWriter:   &fileWriter{what: "settings"},
+		titleCache:    loadTitleCache(time.Now()),
+		hl:            newHighlighter(),
+		toaster:       ui.NewToaster(),
+		Devices:       ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
+		AccountUsage:  newAccountUsageState(),
+		Races:         newRaceState(),
+		diffChanges:   newDiffChangesState(),
+		diffSearch:    newDiffSearchState(),
+		Forge:         newForgeState(),
+		Tunnels:       newTunnelState(),
+		Shell:         newShellView(),
+		updater:       newUpdaterState(),
+		remoteControl: ggui.State(false),
 	}
 	m.transfers = newTransferTracker(m)
 	m.layout.initNodeStates(m.builtinNodeStates())
@@ -233,6 +248,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.Pick = newFolderPick(m)
 	m.Proj = newProjectAsk()
 	m.persist = newPersister(func() func(func()) { return m.post })
+	m.clientActions = newGUIClientActions(m.buildClientInfoSnapshot())
 	return m
 }
 
@@ -872,6 +888,7 @@ func (m *model) shutdown() {
 	m.titleCache.writer.wait()
 	m.hl.close()
 	m.closeTunnels()
+	m.closeOpenTargets()
 	m.dropConns()
 	m.link.hangUp()
 	m.stopDaemonOnShutdown()
