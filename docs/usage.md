@@ -40,6 +40,8 @@ mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 mako whoami [--json]          # current node, connection mode, session, and project
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
+mako terminfo setup           # install xterm-ghostty terminfo locally and add SSH fallback guard
+mako terminfo host install <host> # compile xterm-ghostty on a remote SSH host and exempt it from fallback
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
 ```
 
@@ -75,6 +77,42 @@ KillMode=process
 With this setting, `systemctl --user restart makod` stops only the main
 daemon process. The cores and agents keep running, and the new daemon
 reattaches to them.
+
+### Ghostty terminfo and OpenSSH fallback guard
+
+When connecting over OpenSSH from a Ghostty terminal (`TERM=xterm-ghostty`)
+to remote hosts that lack the `xterm-ghostty` terminfo entry, remote shells
+and TUI tools can report `unknown terminal type` or mis-handle keys and
+colors. `mako terminfo` automates local compilation, safe fallback for
+unprovisioned hosts, and one-step remote installation:
+
+```sh
+mako terminfo setup [--ssh-config <path>] [--terminfo-dir <dir>] [--dry-run] [--json]
+mako terminfo [status] [--ssh-config <path>] [--terminfo-dir <dir>] [--json]
+mako terminfo remove [--ssh-config <path>] [--json]
+
+mako terminfo host install [--ssh-config <path>] [--port <p>] [--identity <key>] [--json] <host> [host...]
+mako terminfo host list [--ssh-config <path>] [--json]
+mako terminfo host remove [--ssh-config <path>] [--json] <host> [host...]
+```
+
+- **`mako terminfo setup`** compiles the embedded `xterm-ghostty` terminfo
+  entry locally via `tic -x -o <dir> -` (defaulting to `$TERMINFO` or
+  `~/.terminfo`, or skipping compilation gracefully when `xterm-ghostty` is
+  already available and `tic` is absent) and writes a managed OpenSSH guard
+  snippet (`~/.ssh/mako_terminfo_config`, mode `0600`) included near the top
+  of `~/.ssh/config` inside a `# BEGIN MAKO TERMINFO` / `# END MAKO TERMINFO`
+  block. When `TERM=xterm-ghostty`, any SSH host not registered in the guard
+  receives `SetEnv TERM=xterm-256color` during OpenSSH's `Match final` pass
+  (preserving any explicit `SetEnv` already configured on a `Host` block).
+- **`mako terminfo host install <host>...`** connects to each host over `ssh`,
+  pipes the canonical `xterm-ghostty` terminfo source into `tic -x -`,
+  verifies remote compilation succeeded, and atomically registers the host
+  pattern in the local guard so connections to that host keep
+  `TERM=xterm-ghostty`.
+- **`mako terminfo status`**, **`host list`**, **`host remove`**, and
+  **`remove`** inspect or cleanly undo the managed guard without altering
+  existing user SSH rules.
 
 ### Layout control
 

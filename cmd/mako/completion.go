@@ -654,6 +654,87 @@ var cliCommandCatalog = []cliCommandSpec{
 			{Name: "discover", Summary: "List concrete Host aliases from SSH config"},
 		},
 	},
+	{
+		Name:    "terminfo",
+		Summary: "Manage Ghostty xterm-ghostty terminfo and OpenSSH fallback guard",
+		Flags: []cliFlagSpec{
+			{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+			{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "status",
+				Summary:     "Report local terminfo availability, SSH guard status, and registered hosts",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "setup",
+				Summary:     "Install xterm-ghostty locally and configure the OpenSSH fallback guard",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+					{Name: "dry-run", Summary: "Preview changes without compiling or writing files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "remove",
+				Aliases:     []string{"rm"},
+				Summary:     "Remove the managed OpenSSH terminfo fallback guard",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:    "host",
+				Summary: "Install terminfo on remote SSH hosts and manage registered guard hosts",
+				Subcommands: []cliCommandSpec{
+					{
+						Name:        "install",
+						Summary:     "Compile xterm-ghostty on remote host(s) over SSH and register in local guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "port", ValueName: "port", Summary: "SSH port", DoubleDash: true},
+							{Name: "identity", ValueName: "key", Summary: "SSH identity file", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+						Args: []cliArgSpec{{Name: "host", Variadic: true}},
+					},
+					{
+						Name:        "list",
+						Aliases:     []string{"ls"},
+						Summary:     "List remote hosts registered in the SSH fallback guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+					},
+					{
+						Name:        "remove",
+						Aliases:     []string{"rm"},
+						Summary:     "Unregister remote host(s) from the SSH fallback guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+						Args: []cliArgSpec{{Name: "host", Variadic: true}},
+					},
+				},
+			},
+		},
+	},
 	{Name: "devices", Summary: "List devices attached to every node"},
 	{Name: "borrow", Summary: "Borrow a device from another node", Args: []cliArgSpec{{Name: "device"}}},
 	{Name: "return", Summary: "Return a borrowed device", Args: []cliArgSpec{{Name: "device"}}},
