@@ -380,6 +380,8 @@ func (m *model) editLayoutForKey(key string, fn func(root *layoutNode) int) int 
 			root.Zoomed = 0
 		} else if root.Zoomed == prevZoomed && (!samePaneTopology(base, root) || (rawFocus != 0 && focus != root.Zoomed)) {
 			root.Zoomed = 0
+		} else if root.Focused != 0 && root.Focused != root.Zoomed {
+			root.Focused = root.Zoomed
 		}
 	}
 	m.ws.layouts[key] = root

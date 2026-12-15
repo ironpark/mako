@@ -172,7 +172,7 @@ func projectsDirs(args []string) error {
 				kept = append(kept, d)
 			}
 			if !removed {
-				return config.MergeReport{}, fmt.Errorf("project storage directory %q not found", rest[0])
+				return config.MergeReport{}, notFoundErrorf("project storage directory %q not found", rest[0])
 			}
 			doc.Config.ProjectDirs = kept
 			doc.MarkSection("project_dirs")

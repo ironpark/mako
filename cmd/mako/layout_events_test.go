@@ -20,6 +20,7 @@ import (
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
@@ -479,10 +480,12 @@ func TestEventsStreamEndToEnd(t *testing.T) {
 }
 
 type fakeEventSnapshotSource struct {
-	nodes    []*protocol.Node
-	sessions []*protocol.SessionInfo
-	ws       *protocol.WorkspaceState
-	remoteWS map[string]*protocol.WorkspaceState
+	nodes         []*protocol.Node
+	sessions      []*protocol.SessionInfo
+	ws            *protocol.WorkspaceState
+	remoteWS      map[string]*protocol.WorkspaceState
+	remoteWSErr   map[string]error
+	remoteWSCalls map[string]int
 }
 
 func (f *fakeEventSnapshotSource) Nodes(context.Context) ([]*protocol.Node, error) {
@@ -498,6 +501,14 @@ func (f *fakeEventSnapshotSource) Workspace(context.Context) (*protocol.Workspac
 }
 
 func (f *fakeEventSnapshotSource) WorkspaceOf(_ context.Context, node string) (*protocol.Workspace, error) {
+	if f.remoteWSCalls != nil {
+		f.remoteWSCalls[node]++
+	}
+	if f.remoteWSErr != nil {
+		if err, ok := f.remoteWSErr[node]; ok && err != nil {
+			return nil, err
+		}
+	}
 	if f.remoteWS != nil {
 		if st, ok := f.remoteWS[node]; ok {
 			return &protocol.Workspace{State: st}, nil
@@ -1758,4 +1769,289 @@ func FuzzClassifyCLIError(f *testing.F) {
 			t.Fatalf("renderCLIError invalid JSON for %q: %v (%s)", msg, err, buf.String())
 		}
 	})
+}
+
+func TestEventsRemoteNodeDisconnectAndInitialOfflineDoNotAbort(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	ctx := context.Background()
+
+	local := &protocol.Node{Id: "node-local-1111", Name: "alpha"}
+	peer := &protocol.Node{Id: "node-peer-2222", Name: "beta"}
+
+	// 1. Remote peer listed in Nodes at startup but offline/untrusted (WorkspaceOf errors):
+	// initial step must not fail.
+	offlineSrc := &fakeEventSnapshotSource{
+		nodes: []*protocol.Node{local, peer},
+		ws:    &protocol.WorkspaceState{},
+		remoteWSErr: map[string]error{
+			peer.Id: errors.New("remote: beta has not let this node in; ask it to"),
+		},
+		remoteWSCalls: map[string]int{},
+	}
+	offlineTracker := newEventStateTracker(local)
+	offlineFilter := &eventFilter{nodeRef: "beta"}
+	initEvs, err := offlineTracker.step(ctx, offlineSrc, &protocol.Changed{Nodes: true, Sessions: true, Workspace: true}, true, offlineFilter)
+	if err != nil {
+		t.Fatalf("initial step with untrusted/offline remote WorkspaceOf failed: %v", err)
+	}
+	if len(initEvs) != 1 || initEvs[0].Type != "daemon.connected" {
+		t.Fatalf("expected daemon.connected on initial step, got %+v", initEvs)
+	}
+
+	// 2. Remote peer absent at startup, then connects on ch.Nodes:
+	// WorkspaceOf is called once (not twice in the same step), then when peer disconnects
+	// and WorkspaceOf would fail, WorkspaceOf is not called and node.removed + session.removed are emitted cleanly.
+	src := &fakeEventSnapshotSource{
+		nodes:         []*protocol.Node{local},
+		ws:            &protocol.WorkspaceState{},
+		remoteWS:      map[string]*protocol.WorkspaceState{peer.Id: {}},
+		remoteWSErr:   map[string]error{},
+		remoteWSCalls: map[string]int{},
+	}
+	tracker := newEventStateTracker(local)
+	filter := &eventFilter{nodeRef: "beta"}
+	if _, err := tracker.step(ctx, src, &protocol.Changed{Nodes: true, Sessions: true, Workspace: true}, true, filter); err != nil {
+		t.Fatalf("initial step before peer joins: %v", err)
+	}
+	if calls := src.remoteWSCalls[peer.Id]; calls != 0 {
+		t.Fatalf("expected 0 WorkspaceOf calls while peer absent, got %d", calls)
+	}
+
+	// Peer joins with a session.
+	src.nodes = []*protocol.Node{local, peer}
+	src.sessions = []*protocol.SessionInfo{
+		{Id: "peer-sess-1", NodeId: peer.Id, Agent: "claude", State: protocol.StateRunning, Status: "working"},
+	}
+	evs, err := tracker.step(ctx, src, &protocol.Changed{Nodes: true, Sessions: true}, false, filter)
+	if err != nil {
+		t.Fatalf("peer join step: %v", err)
+	}
+	if calls := src.remoteWSCalls[peer.Id]; calls != 1 {
+		t.Fatalf("expected exactly 1 WorkspaceOf call when peer first appears, got %d", calls)
+	}
+	var gotTypes []string
+	for _, ev := range evs {
+		if filter.matches(ev) {
+			gotTypes = append(gotTypes, ev.Type)
+		}
+	}
+	if !slices.Equal(gotTypes, []string{"node.added", "session.created"}) {
+		t.Fatalf("unexpected join events: %v (full=%+v)", gotTypes, evs)
+	}
+
+	// Transient WorkspaceOf error while peer is still in Nodes must not drop session events.
+	src.remoteWSErr[peer.Id] = errors.New("remote: peer link reset")
+	src.sessions = []*protocol.SessionInfo{
+		{Id: "peer-sess-1", NodeId: peer.Id, Agent: "claude", State: protocol.StateRunning, Status: "idle"},
+	}
+	evs, err = tracker.step(ctx, src, &protocol.Changed{Sessions: true, Workspace: true}, false, filter)
+	if err != nil {
+		t.Fatalf("transient WorkspaceOf error during session update should be non-fatal: %v", err)
+	}
+	if len(evs) != 1 || evs[0].Type != "session.status" || evs[0].Status != "idle" {
+		t.Fatalf("expected session.status preserved despite WorkspaceOf error, got %+v", evs)
+	}
+
+	// Peer disconnects completely: removed from Nodes and Sessions while WorkspaceOf errors.
+	callsBeforeDisconnect := src.remoteWSCalls[peer.Id]
+	src.nodes = []*protocol.Node{local}
+	src.sessions = nil
+	evs, err = tracker.step(ctx, src, &protocol.Changed{Nodes: true, Sessions: true}, false, filter)
+	if err != nil {
+		t.Fatalf("peer disconnect step failed instead of emitting node.removed: %v", err)
+	}
+	if after := src.remoteWSCalls[peer.Id]; after != callsBeforeDisconnect {
+		t.Fatalf("expected 0 WorkspaceOf calls after peer left Nodes, got %d -> %d", callsBeforeDisconnect, after)
+	}
+	gotTypes = nil
+	for _, ev := range evs {
+		if filter.matches(ev) {
+			gotTypes = append(gotTypes, ev.Type)
+		}
+	}
+	if !slices.Equal(gotTypes, []string{"node.removed", "session.removed"}) {
+		t.Fatalf("expected [node.removed session.removed] on peer disconnect, got %v (full=%+v)", gotTypes, evs)
+	}
+}
+
+func TestTypedNotFoundVsOperationalErrorClassification(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	// 1. Operational, remote, agent, plugin, and exec errors mentioning "no agent ",
+	// "no node ", "no session ", "no plugin ", etc. mid-sentence must exit 1 (operational_error).
+	for _, msg := range []string{
+		"the plugin clock asks to start no agent now",
+		"remote: the plugin clock asks to start no agent now",
+		"remote: cluster check failed because no node responded within 5s",
+		"remote: git hook skipped: no session worktree at target folder",
+		"remote: sandbox restricted: session has no plugin tools enabled",
+		"remote: workspace has no project roots configured",
+		"remote: scheduler idle: no routine runnable now",
+		"remote: config reload: no ssh host enabled",
+		"exec: wrapper failed when no agent binary was found on remote host",
+	} {
+		for _, err := range []error{
+			errors.New(msg),
+			&protocol.CodedError{Message: msg},
+		} {
+			code, errCode, _, _ := classifyCLIError(err)
+			if code != exitOperational || errCode != errCodeOperational {
+				t.Fatalf("operational error %q (%T) misclassified as (%d, %q), want (%d, %q)",
+					msg, err, code, errCode, exitOperational, errCodeOperational)
+			}
+		}
+	}
+
+	// 2. Typed notFoundError from local CLI target lookups exits 3 (not_found).
+	nfErr := notFoundErrorf("no SSH host matching %q", "prod")
+	if _, ok := errors.AsType[*notFoundError](nfErr); !ok {
+		t.Fatalf("expected *notFoundError from notFoundErrorf, got %T", nfErr)
+	}
+	if _, err := matchSSHHost(nil, "missing-host"); err == nil {
+		t.Fatal("expected matchSSHHost miss to fail")
+	} else if _, ok := errors.AsType[*notFoundError](err); !ok {
+		t.Fatalf("expected matchSSHHost miss to return *notFoundError, got %T (%v)", err, err)
+	} else if code, errCode, _, _ := classifyCLIError(err); code != exitNotFound || errCode != errCodeNotFound {
+		t.Fatalf("matchSSHHost miss classified as (%d, %q), want (3, not_found)", code, errCode)
+	}
+
+	// 3. Anchored daemon resource-lookup RPC errors still exit 3 (not_found).
+	for _, rpcMsg := range []string{
+		`remote: unknown session "s-missing"`,
+		`remote: remote: unknown node "n-missing"`,
+		`remote: unknown SSH host "ssh:box"`,
+		`remote: unknown agent "nonexistent"`,
+		`remote: agent "claude" has no profile "missing"`,
+		`remote: no session "s-missing" runs on this node`,
+		`remote: no agent "nonexistent" on this node`,
+		`remote: no routine has the ID or the name "nightly", or more than one has that name`,
+		`remote: meta prompt "review" not found`,
+		`remote: promotion token "tok-1" not found`,
+		`remote: resolve worktree leftover: unknown token "tok-1"`,
+	} {
+		code, errCode, _, _ := classifyCLIError(&protocol.CodedError{Message: rpcMsg})
+		if code != exitNotFound || errCode != errCodeNotFound {
+			t.Fatalf("anchored daemon lookup error %q classified as (%d, %q), want (3, not_found)", rpcMsg, code, errCode)
+		}
+	}
+}
+
+func TestLayoutRejectsDirectSSHNodesAndSessionsUpfront(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	localNode := &protocol.Node{
+		Id:       "local-node-1",
+		Name:     "local-box",
+		Revision: protocol.Revision,
+	}
+	initialTree := &workspace.PaneNode{
+		ID:      1,
+		Ratio:   0.5,
+		Focused: 1,
+		Zoomed:  1,
+		First:   &workspace.PaneNode{ID: 2, Group: &workspace.PaneGroup{ID: 1, Tabs: []string{"s-local-1"}, Active: "s-local-1"}},
+		Second:  &workspace.PaneNode{ID: 3, Group: &workspace.PaneGroup{ID: 2, Tabs: []string{"s-local-2"}, Active: "s-local-2"}},
+	}
+	docBytes, err := workspace.MarshalPaneTree(initialTree)
+	if err != nil {
+		t.Fatalf("MarshalPaneTree: %v", err)
+	}
+
+	var (
+		mu                sync.Mutex
+		openSessionCalls  int
+		setWorkspaceCalls int
+	)
+	c := dialFakeDaemon(t, localNode, func(s *transport.Stream, env *protocol.Envelope) {
+		switch env.Type() {
+		case protocol.TypeGetWorkspace:
+			_ = s.Send(protocol.TypeWorkspace, env.GetId(), &protocol.Workspace{
+				State: &protocol.WorkspaceState{
+					Layouts: map[string]*protocol.LayoutEntry{
+						"all|": {
+							Doc: docBytes,
+							TabNodes: map[string]string{
+								"s-local-1": localNode.Id,
+								"s-local-2": localNode.Id,
+							},
+						},
+					},
+				},
+			})
+		case protocol.TypeListSess:
+			_ = s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{
+				Sessions: []*protocol.SessionInfo{
+					{Id: "s-local-1", NodeId: localNode.Id, Agent: "shell", State: protocol.StateRunning},
+					{Id: "s-local-2", NodeId: localNode.Id, Agent: "shell", State: protocol.StateRunning},
+					{Id: "s-ssh-node", NodeId: "ssh:box", Agent: "shell", State: protocol.StateRunning},
+					{Id: "s-ssh-cap", NodeId: localNode.Id, Agent: "shell", State: protocol.StateRunning, Caps: protocol.CapDirectSSH},
+				},
+			})
+		case protocol.TypeOpenSession:
+			mu.Lock()
+			openSessionCalls++
+			mu.Unlock()
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected OpenSession"})
+		case protocol.TypeWorkspace:
+			mu.Lock()
+			setWorkspaceCalls++
+			mu.Unlock()
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected SetWorkspace"})
+		default:
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
+		}
+	})
+
+	ctx := t.Context()
+	workDir := t.TempDir()
+
+	// 1. `--node ssh:box` is rejected upfront across all layout subcommands without spawning shells or writing workspace.
+	for _, args := range [][]string{
+		{"show", "--json"},
+		{"split", "-h", "--json"},
+		{"focus", "1", "--json"},
+		{"zoom", "--toggle", "--json"},
+		{"move", "1", "2", "--json"},
+		{"swap", "1", "2", "--json"},
+		{"resize", "1", "--ratio", "0.6", "--json"},
+	} {
+		var out bytes.Buffer
+		err := layoutCmd(ctx, c, "ssh:box", workDir, args, &out)
+		if err == nil {
+			t.Fatalf("expected layout %v with node ssh:box to fail, got output %s", args, out.String())
+		}
+		if code, errCode, _, _ := classifyCLIError(err); code != exitUsage || errCode != errCodeUsage {
+			t.Fatalf("layout %v with node ssh:box classified as (%d, %q), want (2, usage_error): %v", args, code, errCode, err)
+		}
+	}
+
+	// 2. Direct-SSH session targets (both `ssh:` NodeId and CapDirectSSH) are rejected before OpenSession or SetWorkspace.
+	for _, sshSess := range []string{"s-ssh-node", "s-ssh-cap"} {
+		for _, args := range [][]string{
+			{"split", "-h", "--session", sshSess, "--json"},
+			{"split", "-h", "--target", sshSess, "--json"},
+			{"focus", sshSess, "--json"},
+			{"move", sshSess, "1", "--json"},
+			{"move", "1", sshSess, "--json"},
+			{"zoom", sshSess, "--json"},
+			{"swap", sshSess, "1", "--json"},
+			{"resize", sshSess, "--ratio", "0.6", "--json"},
+		} {
+			var out bytes.Buffer
+			err := layoutCmd(ctx, c, "", workDir, args, &out)
+			if err == nil {
+				t.Fatalf("expected layout %v for direct-SSH session %q to fail, got %s", args, sshSess, out.String())
+			}
+			if code, errCode, _, _ := classifyCLIError(err); code != exitUsage || errCode != errCodeUsage {
+				t.Fatalf("layout %v for %q classified as (%d, %q), want (2, usage_error): %v", args, sshSess, code, errCode, err)
+			}
+		}
+	}
+
+	mu.Lock()
+	gotOpen, gotSet := openSessionCalls, setWorkspaceCalls
+	mu.Unlock()
+	if gotOpen != 0 || gotSet != 0 {
+		t.Fatalf("expected 0 OpenSession and 0 SetWorkspace calls on rejected direct-SSH layout mutations, got open=%d set=%d", gotOpen, gotSet)
+	}
 }

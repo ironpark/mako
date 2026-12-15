@@ -186,6 +186,9 @@ func layoutShowCmd(ctx context.Context, c *client.Client, nodeID string, args []
 	if len(pos) > 0 {
 		return usageErrorf("layout show takes no positional arguments (got %q)", pos[0])
 	}
+	if err := rejectDirectSSHNode("show", nodeID); err != nil {
+		return err
+	}
 
 	st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
 	if err != nil {
@@ -270,12 +273,25 @@ func layoutSplitCmd(ctx context.Context, c *client.Client, nodeID, defaultProjec
 	if err := workspace.ValidateSplitRatio(*ratio); err != nil {
 		return usageError(err)
 	}
+	if err := rejectDirectSSHNode("split", nodeID); err != nil {
+		return err
+	}
 
 	envSession, _ := envSessionContext(os.Getenv)
 	targetRef := strings.TrimSpace(*targetFlag)
 	sessionRef := strings.TrimSpace(*sessionFlag)
 
 	resolveSplitTarget := func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, int, *workspace.PaneGroup, error) {
+		if targetRef != "" {
+			if s := matchLayoutSession(sessions, targetRef); s != nil && isDirectSSHSession(s) {
+				return "", nil, nil, 0, nil, rejectDirectSSHSession("split", s)
+			}
+		}
+		if sessionRef != "" {
+			if s := matchLayoutSession(sessions, sessionRef); s != nil && isDirectSSHSession(s) {
+				return "", nil, nil, 0, nil, rejectDirectSSHSession("split", s)
+			}
+		}
 		hintSession := envSession
 		if targetRef != "" {
 			if s := matchLayoutSession(sessions, targetRef); s != nil {
@@ -338,6 +354,9 @@ func layoutSplitCmd(ctx context.Context, c *client.Client, nodeID, defaultProjec
 		if err != nil {
 			return err
 		}
+		if err := rejectDirectSSHNode("split", openNodeID); err != nil {
+			return err
+		}
 		cols, rows := client.WindowSize()
 		opened, err := c.Open(ctx, &protocol.OpenSession{
 			NodeId:  openNodeID,
@@ -365,6 +384,9 @@ func layoutSplitCmd(ctx context.Context, c *client.Client, nodeID, defaultProjec
 				tabNodes[splitSessionID] = openedNodeID
 			}
 		} else {
+			if s := matchLayoutSession(sessions, sessionRef); s != nil && isDirectSSHSession(s) {
+				return "", nil, nil, rejectDirectSSHSession("split", s)
+			}
 			if g := root.GroupOf(sessionRef); g != nil {
 				splitSessionID = sessionRef
 			} else if s := matchLayoutSession(sessions, sessionRef); s != nil {
@@ -427,6 +449,9 @@ func layoutFocusCmd(ctx context.Context, c *client.Client, nodeID string, args [
 	if target == "" {
 		return usageErrorf("layout focus needs a non-empty target")
 	}
+	if err := rejectDirectSSHNode("focus", nodeID); err != nil {
+		return err
+	}
 
 	envSession, _ := envSessionContext(os.Getenv)
 
@@ -434,6 +459,9 @@ func layoutFocusCmd(ctx context.Context, c *client.Client, nodeID string, args [
 		hint := envSession
 		if !isFocusDirection(target) {
 			if s := matchLayoutSession(sessions, target); s != nil {
+				if isDirectSSHSession(s) {
+					return "", nil, nil, rejectDirectSSHSession("focus", s)
+				}
 				hint = s.GetId()
 			} else {
 				hint = target
@@ -539,6 +567,9 @@ func layoutZoomCmd(ctx context.Context, c *client.Client, nodeID string, args []
 			ctxVisited = true
 		}
 	})
+	if err := rejectDirectSSHNode("zoom", nodeID); err != nil {
+		return err
+	}
 
 	envSession, _ := envSessionContext(os.Getenv)
 
@@ -546,6 +577,9 @@ func layoutZoomCmd(ctx context.Context, c *client.Client, nodeID string, args []
 		hint := envSession
 		if len(pos) == 1 {
 			if s := matchLayoutSession(sessions, pos[0]); s != nil {
+				if isDirectSSHSession(s) {
+					return "", nil, nil, rejectDirectSSHSession("zoom", s)
+				}
 				hint = s.GetId()
 			} else {
 				hint = pos[0]
@@ -618,10 +652,18 @@ func layoutMoveCmd(ctx context.Context, c *client.Client, nodeID string, args []
 			ctxVisited = true
 		}
 	})
+	if err := rejectDirectSSHNode("move", nodeID); err != nil {
+		return err
+	}
 
 	envSession, _ := envSessionContext(os.Getenv)
 
 	key, nextRoot, err := mutatePaneLayoutWithCAS(ctx, c, nodeID, func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, error) {
+		for _, ref := range pos {
+			if s := matchLayoutSession(sessions, ref); s != nil && isDirectSSHSession(s) {
+				return "", nil, nil, rejectDirectSSHSession("move", s)
+			}
+		}
 		hint := envSession
 		if s := matchLayoutSession(sessions, pos[1]); s != nil {
 			hint = s.GetId()
@@ -698,10 +740,18 @@ func layoutSwapCmd(ctx context.Context, c *client.Client, nodeID string, args []
 			ctxVisited = true
 		}
 	})
+	if err := rejectDirectSSHNode("swap", nodeID); err != nil {
+		return err
+	}
 
 	envSession, _ := envSessionContext(os.Getenv)
 
 	key, nextRoot, err := mutatePaneLayoutWithCAS(ctx, c, nodeID, func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, error) {
+		for _, ref := range pos {
+			if s := matchLayoutSession(sessions, ref); s != nil && isDirectSSHSession(s) {
+				return "", nil, nil, rejectDirectSSHSession("swap", s)
+			}
+		}
 		hint := envSession
 		if s := matchLayoutSession(sessions, pos[0]); s != nil {
 			hint = s.GetId()
@@ -808,6 +858,9 @@ func layoutResizeCmd(ctx context.Context, c *client.Client, nodeID string, args 
 		}
 		deltaPtr = deltaFlag
 	}
+	if err := rejectDirectSSHNode("resize", nodeID); err != nil {
+		return err
+	}
 
 	envSession, _ := envSessionContext(os.Getenv)
 
@@ -815,6 +868,9 @@ func layoutResizeCmd(ctx context.Context, c *client.Client, nodeID string, args 
 		hint := envSession
 		if len(pos) == 1 {
 			if s := matchLayoutSession(sessions, pos[0]); s != nil {
+				if isDirectSSHSession(s) {
+					return "", nil, nil, rejectDirectSSHSession("resize", s)
+				}
 				hint = s.GetId()
 			}
 		}
@@ -862,6 +918,28 @@ func layoutResizeCmd(ctx context.Context, c *client.Client, nodeID string, args 
 // --- Helpers ---
 
 const maxLayoutCASAttempts = 16
+
+func isDirectSSHSession(s *protocol.SessionInfo) bool {
+	if s == nil {
+		return false
+	}
+	return config.IsSSHNodeID(s.GetNodeId()) || s.GetCaps()&protocol.CapDirectSSH != 0
+}
+
+func rejectDirectSSHNode(sub, nodeID string) error {
+	trimmed := strings.TrimSpace(nodeID)
+	if config.IsSSHNodeID(trimmed) {
+		return usageErrorf("layout %s does not support direct-SSH node %q; direct-SSH sessions are not persisted in shared workspace layouts", sub, trimmed)
+	}
+	return nil
+}
+
+func rejectDirectSSHSession(sub string, s *protocol.SessionInfo) error {
+	if isDirectSSHSession(s) {
+		return usageErrorf("layout %s does not support direct-SSH session %q; direct-SSH sessions are not persisted in shared workspace layouts", sub, s.GetId())
+	}
+	return nil
+}
 
 func isRemoteWorkspaceNode(c *client.Client, nodeID string) bool {
 	if nodeID == "" || config.IsSSHNodeID(nodeID) {
@@ -1524,7 +1602,7 @@ func mapPaneMutationError(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, workspace.ErrPaneNotFound), errors.Is(err, workspace.ErrSplitNotFound):
-		return notFoundError(err)
+		return wrapNotFoundError(err)
 	case errors.Is(err, workspace.ErrInvalidRatio), errors.Is(err, workspace.ErrInvalidPosition):
 		return usageError(err)
 	default:

@@ -528,6 +528,11 @@ func (t *eventStateTracker) fetchWorkspace(ctx context.Context, c eventSnapshotS
 	return c.Workspace(ctx)
 }
 
+func (t *eventStateTracker) isRemoteWorkspaceNode(wsNodeID string) bool {
+	localID := t.localNode.GetId()
+	return wsNodeID != "" && wsNodeID != localID && !config.IsSSHNodeID(wsNodeID)
+}
+
 func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch *protocol.Changed, initial bool, filter *eventFilter) ([]cliLifecycleEvent, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -545,11 +550,6 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 		if err := filter.refreshResolutions(nodes, sessions); err != nil {
 			return nil, err
 		}
-		t.wsNodeID = t.targetWorkspaceNodeID(filter)
-		ws, err := t.fetchWorkspace(qctx, c, t.wsNodeID)
-		if err != nil {
-			return nil, err
-		}
 		for _, n := range nodes {
 			if n.GetId() != "" {
 				t.nodes[n.GetId()] = proto.CloneOf(n)
@@ -561,7 +561,22 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 				t.sessions[s.GetId()] = proto.CloneOf(s)
 			}
 		}
-		t.paneLayouts, t.windowLayouts = snapshotWorkspaceLayouts(ws.GetState())
+		t.wsNodeID = t.targetWorkspaceNodeID(filter)
+		if t.isRemoteWorkspaceNode(t.wsNodeID) {
+			if t.nodes[t.wsNodeID] != nil {
+				if ws, werr := t.fetchWorkspace(qctx, c, t.wsNodeID); werr == nil {
+					t.paneLayouts, t.windowLayouts = snapshotWorkspaceLayouts(ws.GetState())
+				} else if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+			}
+		} else {
+			ws, err := t.fetchWorkspace(qctx, c, t.wsNodeID)
+			if err != nil {
+				return nil, err
+			}
+			t.paneLayouts, t.windowLayouts = snapshotWorkspaceLayouts(ws.GetState())
+		}
 
 		localID := t.localNode.GetId()
 		localName := t.localNode.GetName()
@@ -590,6 +605,7 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 	}
 
 	var out []cliLifecycleEvent
+	wsFetchedInNodes := false
 
 	if ch.GetNodes() {
 		nodes, err := c.Nodes(qctx)
@@ -608,12 +624,6 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 		}
 		if err := filter.refreshResolutions(nodeSlice, nil); err != nil {
 			return nil, err
-		}
-		if nextWSNode := t.targetWorkspaceNodeID(filter); nextWSNode != t.wsNodeID {
-			t.wsNodeID = nextWSNode
-			if ws, werr := t.fetchWorkspace(qctx, c, t.wsNodeID); werr == nil {
-				t.paneLayouts, t.windowLayouts = snapshotWorkspaceLayouts(ws.GetState())
-			}
 		}
 
 		for _, n := range nodes {
@@ -634,6 +644,28 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 			}
 		}
 		t.nodes = curNodes
+
+		if nextWSNode := t.targetWorkspaceNodeID(filter); nextWSNode != t.wsNodeID {
+			t.wsNodeID = nextWSNode
+			t.paneLayouts = map[string][]byte{}
+			t.windowLayouts = map[string][]byte{}
+			wsFetchedInNodes = true
+			if t.isRemoteWorkspaceNode(t.wsNodeID) {
+				if t.nodes[t.wsNodeID] != nil {
+					if ws, werr := t.fetchWorkspace(qctx, c, t.wsNodeID); werr == nil {
+						t.paneLayouts, t.windowLayouts = snapshotWorkspaceLayouts(ws.GetState())
+					} else if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+				}
+			} else {
+				ws, werr := t.fetchWorkspace(qctx, c, t.wsNodeID)
+				if werr != nil {
+					return nil, werr
+				}
+				t.paneLayouts, t.windowLayouts = snapshotWorkspaceLayouts(ws.GetState())
+			}
+		}
 	}
 
 	if ch.GetSessions() {
@@ -765,109 +797,117 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 		t.sessions = curSessions
 	}
 
-	if ch.GetWorkspace() || (ch.GetNodes() && t.wsNodeID != "" && t.wsNodeID != t.localNode.GetId()) {
+	remoteWS := t.isRemoteWorkspaceNode(t.wsNodeID)
+	shouldFetchWS := !wsFetchedInNodes && (ch.GetWorkspace() || (ch.GetNodes() && remoteWS)) && (!remoteWS || t.nodes[t.wsNodeID] != nil)
+	if shouldFetchWS {
 		ws, err := t.fetchWorkspace(qctx, c, t.wsNodeID)
 		if err != nil {
-			return nil, err
-		}
-		curPanes, curWindows := snapshotWorkspaceLayouts(ws.GetState())
-		localID := t.localNode.GetId()
-		stampID := cmp.Or(t.wsNodeID, localID)
-		stampName := t.nodeNames[stampID]
-		if stampName == "" && stampID == localID {
-			stampName = t.localNode.GetName()
-		}
+			if !remoteWS {
+				return nil, err
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+		} else {
+			curPanes, curWindows := snapshotWorkspaceLayouts(ws.GetState())
+			localID := t.localNode.GetId()
+			stampID := cmp.Or(t.wsNodeID, localID)
+			stampName := t.nodeNames[stampID]
+			if stampName == "" && stampID == localID {
+				stampName = t.localNode.GetName()
+			}
 
-		for _, key := range slices.Sorted(maps.Keys(curPanes)) {
-			doc := curPanes[key]
-			if bytes.Equal(t.paneLayouts[key], doc) {
-				continue
-			}
-			normKey := normalizeStoredLayoutKey(key)
-			sp, ctxStr := workspace.SplitLayoutKey(normKey)
-			info := &cliLayoutEventInfo{
-				Kind:    "panes",
-				Action:  "updated",
-				Key:     normKey,
-				SpaceID: sp,
-				Context: ctxStr,
-			}
-			if tree, err := workspace.ParsePaneTree(doc); err == nil {
-				groups := tree.Groups()
-				info.Panes = len(groups)
-				info.FocusedPane = tree.EffectiveFocus("")
-				if tree.Zoomed != 0 && tree.FindGroup(tree.Zoomed) != nil {
-					info.ZoomedPane = tree.Zoomed
+			for _, key := range slices.Sorted(maps.Keys(curPanes)) {
+				doc := curPanes[key]
+				if bytes.Equal(t.paneLayouts[key], doc) {
+					continue
 				}
-				if fg := tree.FindGroup(info.FocusedPane); fg != nil {
-					info.ActiveSession = fg.Active
-				}
-			}
-			out = append(out, cliLifecycleEvent{
-				Timestamp: now,
-				Type:      "layout.updated",
-				NodeID:    stampID,
-				NodeName:  stampName,
-				SessionID: info.ActiveSession,
-				Layout:    info,
-			})
-		}
-		for _, key := range slices.Sorted(maps.Keys(t.paneLayouts)) {
-			if _, ok := curPanes[key]; ok {
-				continue
-			}
-			normKey := normalizeStoredLayoutKey(key)
-			sp, ctxStr := workspace.SplitLayoutKey(normKey)
-			out = append(out, cliLifecycleEvent{
-				Timestamp: now,
-				Type:      "layout.updated",
-				NodeID:    stampID,
-				NodeName:  stampName,
-				Layout: &cliLayoutEventInfo{
+				normKey := normalizeStoredLayoutKey(key)
+				sp, ctxStr := workspace.SplitLayoutKey(normKey)
+				info := &cliLayoutEventInfo{
 					Kind:    "panes",
-					Action:  "deleted",
+					Action:  "updated",
 					Key:     normKey,
 					SpaceID: sp,
 					Context: ctxStr,
-				},
-			})
-		}
-
-		for _, name := range slices.Sorted(maps.Keys(curWindows)) {
-			if bytes.Equal(t.windowLayouts[name], curWindows[name]) {
-				continue
+				}
+				if tree, err := workspace.ParsePaneTree(doc); err == nil {
+					groups := tree.Groups()
+					info.Panes = len(groups)
+					info.FocusedPane = tree.EffectiveFocus("")
+					if tree.Zoomed != 0 && tree.FindGroup(tree.Zoomed) != nil {
+						info.ZoomedPane = tree.Zoomed
+					}
+					if fg := tree.FindGroup(info.FocusedPane); fg != nil {
+						info.ActiveSession = fg.Active
+					}
+				}
+				out = append(out, cliLifecycleEvent{
+					Timestamp: now,
+					Type:      "layout.updated",
+					NodeID:    stampID,
+					NodeName:  stampName,
+					SessionID: info.ActiveSession,
+					Layout:    info,
+				})
 			}
-			out = append(out, cliLifecycleEvent{
-				Timestamp: now,
-				Type:      "layout.updated",
-				NodeID:    stampID,
-				NodeName:  stampName,
-				Layout: &cliLayoutEventInfo{
-					Kind:     "window",
-					Action:   "updated",
-					Document: name,
-				},
-			})
-		}
-		for _, name := range slices.Sorted(maps.Keys(t.windowLayouts)) {
-			if _, ok := curWindows[name]; ok {
-				continue
+			for _, key := range slices.Sorted(maps.Keys(t.paneLayouts)) {
+				if _, ok := curPanes[key]; ok {
+					continue
+				}
+				normKey := normalizeStoredLayoutKey(key)
+				sp, ctxStr := workspace.SplitLayoutKey(normKey)
+				out = append(out, cliLifecycleEvent{
+					Timestamp: now,
+					Type:      "layout.updated",
+					NodeID:    stampID,
+					NodeName:  stampName,
+					Layout: &cliLayoutEventInfo{
+						Kind:    "panes",
+						Action:  "deleted",
+						Key:     normKey,
+						SpaceID: sp,
+						Context: ctxStr,
+					},
+				})
 			}
-			out = append(out, cliLifecycleEvent{
-				Timestamp: now,
-				Type:      "layout.updated",
-				NodeID:    stampID,
-				NodeName:  stampName,
-				Layout: &cliLayoutEventInfo{
-					Kind:     "window",
-					Action:   "deleted",
-					Document: name,
-				},
-			})
-		}
 
-		t.paneLayouts = curPanes
-		t.windowLayouts = curWindows
+			for _, name := range slices.Sorted(maps.Keys(curWindows)) {
+				if bytes.Equal(t.windowLayouts[name], curWindows[name]) {
+					continue
+				}
+				out = append(out, cliLifecycleEvent{
+					Timestamp: now,
+					Type:      "layout.updated",
+					NodeID:    stampID,
+					NodeName:  stampName,
+					Layout: &cliLayoutEventInfo{
+						Kind:     "window",
+						Action:   "updated",
+						Document: name,
+					},
+				})
+			}
+			for _, name := range slices.Sorted(maps.Keys(t.windowLayouts)) {
+				if _, ok := curWindows[name]; ok {
+					continue
+				}
+				out = append(out, cliLifecycleEvent{
+					Timestamp: now,
+					Type:      "layout.updated",
+					NodeID:    stampID,
+					NodeName:  stampName,
+					Layout: &cliLayoutEventInfo{
+						Kind:     "window",
+						Action:   "deleted",
+						Document: name,
+					},
+				})
+			}
+
+			t.paneLayouts = curPanes
+			t.windowLayouts = curWindows
+		}
 	}
 
 	return out, nil

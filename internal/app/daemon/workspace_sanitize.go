@@ -203,6 +203,16 @@ func (n *paneLayoutDoc) hasGroup(id int) bool {
 	return n.First.hasGroup(id) || n.Second.hasGroup(id)
 }
 
+func (n *paneLayoutDoc) groupCount() int {
+	if n == nil {
+		return 0
+	}
+	if n.Group != nil {
+		return 1
+	}
+	return n.First.groupCount() + n.Second.groupCount()
+}
+
 func clearInnerPaneRootFlags(n *paneLayoutDoc) {
 	if n == nil {
 		return
@@ -311,7 +321,7 @@ func stripSSHTabsFromPaneEntry(doc []byte, tabNodes map[string]string, isHidden 
 	if pruned.hasGroup(origFocused) {
 		pruned.Focused = origFocused
 	}
-	if pruned.hasGroup(origZoomed) {
+	if pruned.groupCount() > 1 && pruned.hasGroup(origZoomed) && (pruned.Focused == 0 || pruned.Focused == origZoomed) {
 		pruned.Zoomed = origZoomed
 	}
 	out, err := json.Marshal(pruned)

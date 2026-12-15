@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -72,15 +73,37 @@ func usageErrorf(format string, args ...any) error {
 	return usageError(fmt.Errorf(format, args...))
 }
 
-func notFoundError(err error) error {
+// notFoundError marks local CLI resource-lookup misses (unknown session, node,
+// pane, split, space, project dir, meta prompt, plugin, SSH host, or secret)
+// so exit-code classification uses typed error wrapping rather than unanchored
+// substring matching on arbitrary operational error messages.
+type notFoundError struct {
+	err error
+}
+
+func (e *notFoundError) Error() string {
+	if e == nil || e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
+func (e *notFoundError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func wrapNotFoundError(err error) error {
 	if err == nil {
 		return nil
 	}
-	return &cliTypedError{exitCode: exitNotFound, errCode: errCodeNotFound, err: err}
+	return &notFoundError{err: err}
 }
 
 func notFoundErrorf(format string, args ...any) error {
-	return notFoundError(fmt.Errorf(format, args...))
+	return wrapNotFoundError(fmt.Errorf(format, args...))
 }
 
 func unreachableError(err error) error {
@@ -179,6 +202,12 @@ func classifyCLIError(err error) (exitCode int, errCode string, msg string, quie
 		}
 		return exitErr.code, errCodeOperational, exitErr.msg, false
 	}
+	if nf, ok := errors.AsType[*notFoundError](err); ok {
+		return exitNotFound, errCodeNotFound, nf.Error(), false
+	}
+	if errors.Is(err, keychain.ErrNotFound) {
+		return exitNotFound, errCodeNotFound, err.Error(), false
+	}
 	if typed, ok := errors.AsType[*cliTypedError](err); ok {
 		return typed.exitCode, typed.errCode, typed.Error(), false
 	}
@@ -262,43 +291,50 @@ func hasCLICommandPrefix(lower string) bool {
 	return first == "mako" || findCommand(cliCommandCatalog, first) != nil
 }
 
+func stripRemoteRPCWrapper(lower string) string {
+	s := strings.TrimSpace(lower)
+	// Strip at most two leading "remote: " transport wrappers (local daemon + one forwarded peer hop).
+	for range 2 {
+		next, ok := strings.CutPrefix(s, "remote: ")
+		if !ok {
+			break
+		}
+		s = strings.TrimSpace(next)
+	}
+	return s
+}
+
 func isNotFoundErrorMessage(lower string) bool {
-	for _, sub := range []string{
+	s := stripRemoteRPCWrapper(lower)
+	for _, prefix := range []string{
 		"unknown session ",
-		"no session ",
+		"resume move: unknown session ",
 		"unknown node ",
-		"no such node",
-		"no node ",
-		"unknown pane ",
-		"unknown split ",
-		"unknown space ",
-		"unknown window layout ",
-		"unknown project ",
-		"no project ",
-		"no agent ",
-		"unknown routine ",
-		"no routine ",
-		"unknown meta prompt ",
-		"meta prompt not found",
-		"unknown plugin ",
-		"no plugin ",
 		"unknown ssh host ",
-		"no ssh host ",
+		"unknown agent ",
+		"unknown meta prompt",
+		"unknown plugin ",
+		"resolve worktree leftover: unknown token ",
+		"no routine has the id ",
 	} {
-		if strings.Contains(lower, sub) {
+		if strings.HasPrefix(s, prefix) {
 			return true
 		}
 	}
-	if strings.HasPrefix(lower, "pane not found") || strings.HasPrefix(lower, "split not found") {
+	if strings.HasPrefix(s, `no session "`) && strings.HasSuffix(s, " runs on this node") {
+		return true
+	}
+	if strings.HasPrefix(s, `no agent "`) && strings.HasSuffix(s, " on this node") {
+		return true
+	}
+	if strings.HasPrefix(s, `agent "`) && strings.Contains(s, `" has no profile "`) && strings.HasSuffix(s, `"`) {
 		return true
 	}
 	for _, prefix := range []string{
 		"meta prompt ",
-		"project storage directory ",
-		"legacy api = 1 plugin ",
 		"promotion token ",
 	} {
-		if strings.HasPrefix(lower, prefix) && strings.HasSuffix(lower, " not found") {
+		if strings.HasPrefix(s, prefix) && strings.HasSuffix(s, " not found") {
 			return true
 		}
 	}

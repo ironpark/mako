@@ -403,6 +403,9 @@ func (m *model) togglePaneZoomInKey(key string, groupID int) int {
 			root.Zoomed = 0
 		} else if len(root.groups()) > 1 {
 			root.Zoomed = groupID
+			if root.Focused != 0 && root.Focused != root.Zoomed {
+				root.Focused = root.Zoomed
+			}
 		}
 		return groupID
 	})

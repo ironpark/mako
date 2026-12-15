@@ -2,10 +2,14 @@ package workspace
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
 	"testing"
+
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/crdt"
 )
 
 func TestPaneTreeLegacyJSONParity(t *testing.T) {
@@ -582,4 +586,49 @@ func FuzzPaneTreeMutations(f *testing.F) {
 			assertPaneTreeInvariants(t, root)
 		}
 	})
+}
+
+func TestDocumentDiffViewPreservesPaneFocusAndZoom(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	tree := &PaneNode{
+		ID:      1,
+		Ratio:   0.5,
+		Focused: 1,
+		Zoomed:  1,
+		First:   &PaneNode{ID: 2, Group: &PaneGroup{ID: 1, Tabs: []string{"s1"}, Active: "s1"}},
+		Second:  &PaneNode{ID: 3, Group: &PaneGroup{ID: 2, Tabs: []string{"s2"}, Active: "s2"}},
+	}
+	rawDoc, err := json.Marshal(document{
+		Layouts: map[string]*docPane{"all|": tree},
+	})
+	if err != nil {
+		t.Fatalf("marshal document: %v", err)
+	}
+	delta, err := Diff(nil, nil, rawDoc)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	clk := crdt.NewClock("n1", false)
+	st := &protocol.WorkspaceState{}
+	Stamp(delta, clk, 1000)
+	Merge(st, delta, clk, 1000)
+
+	viewRaw := View(st)
+	var outDoc document
+	if err := json.Unmarshal(viewRaw, &outDoc); err != nil {
+		t.Fatalf("unmarshal View: %v", err)
+	}
+	gotPane := outDoc.Layouts["all|"]
+	if gotPane == nil || gotPane.Focused != 1 || gotPane.Zoomed != 1 {
+		t.Fatalf("View lost Focused/Zoomed: %+v", gotPane)
+	}
+	entry := Layout(st, "all|")
+	parsed, err := ParsePaneTree(entry.GetDoc())
+	if err != nil {
+		t.Fatalf("ParsePaneTree: %v", err)
+	}
+	if parsed.Focused != 1 || parsed.Zoomed != 1 {
+		t.Fatalf("ParsePaneTree after Diff/Merge got Focused=%d Zoomed=%d, want (1, 1)", parsed.Focused, parsed.Zoomed)
+	}
 }

@@ -717,6 +717,73 @@ func TestRemoteSyncTabAddPreservesFocusedTab(t *testing.T) {
 	}
 }
 
+func TestRemoteTabSwitchAfterCLIFocusPreservesLocalFocus(t *testing.T) {
+	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
+	wa, pa := windowOn(t, da)
+	key := layoutKey(allSpaceID, "")
+
+	wa.showTab("s1")
+	wa.showTab("s2")
+	wa.showTab("s3")
+	pane1 := wa.layout.peekFocusGroup()
+	wa.splitTab("s2", pane1, dropRight)
+	pane2 := wa.layout.peekFocusGroup()
+	wa.moveTab("s3", pane2, 1)
+	wa.moveTab("s2", pane2, 0) // pane2 has [s2, s3] with Active == s2
+	pa.Frame()
+	wa.saveWorkspace()
+
+	// Simulate CLI `mako layout focus <pane2>` writing Focused == pane2 into the CRDT.
+	db.pull(da)
+	cliTree := wa.layout.peekTree().clone()
+	cliTree.Focused = pane2
+	cliTree.group(pane2).Active = "s2"
+	db.edit(t, workspaceDoc{
+		Layouts: map[string]*layoutNode{key: cliTree},
+	})
+	da.pull(db)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+	if wa.layout.peekFocusGroup() != pane2 {
+		t.Fatalf("expected initial CLI focus %d to be adopted, got %d", pane2, wa.layout.peekFocusGroup())
+	}
+
+	// User on GUI #1 clicks back to pane 1 (local focus stays on pane 1 without rewriting Focused == pane2 in doc).
+	wa.focusGroup(pane1)
+	pa.Frame()
+	if wa.layout.peekFocusGroup() != pane1 || wa.layout.peekActiveTab() != "s1" {
+		t.Fatalf("expected GUI #1 focused on pane %d (s1), got focus=%d active=%q", pane1, wa.layout.peekFocusGroup(), wa.layout.peekActiveTab())
+	}
+
+	// GUI #2 switches active tab in pane 2 from s2 to s3 (and adds s4) while Focused == pane2 remains in the doc.
+	remoteTree := cliTree.clone()
+	remoteTree.group(pane2).Tabs = []string{"s2", "s3", "s4"}
+	remoteTree.group(pane2).Active = "s3"
+	db.edit(t, workspaceDoc{
+		Layouts: map[string]*layoutNode{key: remoteTree},
+	})
+	da.pull(db)
+
+	givenBefore := len(da.given)
+	wa.takeWorkspace(da.get())
+	pa.Frame()
+
+	// GUI #1 must stay focused on pane 1 and keep pane 2's local active tab s2 via preserveActiveTabs.
+	if wa.layout.peekFocusGroup() != pane1 {
+		t.Fatalf("remote tab switch in pane %d hijacked GUI #1 focus to %d, want %d", pane2, wa.layout.peekFocusGroup(), pane1)
+	}
+	if wa.layout.peekActiveTab() != "s1" {
+		t.Fatalf("GUI #1 Selected = %q, want s1", wa.layout.peekActiveTab())
+	}
+	if gotActive := wa.layout.peekTree().group(pane2).Active; gotActive != "s2" {
+		t.Fatalf("preserveActiveTabs overwritten on pane %d: Active = %q, want s2", pane2, gotActive)
+	}
+	wa.saveWorkspace()
+	if len(da.given) != givenBefore {
+		t.Fatalf("preserving local focus sent spurious edit (%d -> %d)", givenBefore, len(da.given))
+	}
+}
+
 // A remote sync that only changes Active on the current layout (taking the
 // early-return path in showDoc) while removing a tab from a background layout
 // must still release the closed background tab's terminal via forgetClosedTabs.

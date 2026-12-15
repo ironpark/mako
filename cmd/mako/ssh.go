@@ -126,7 +126,7 @@ func matchSSHHost(hosts []config.SSHHost, query string) (int, error) {
 			return i, nil
 		}
 	}
-	return -1, fmt.Errorf("no SSH host matching %q", query)
+	return -1, notFoundErrorf("no SSH host matching %q", query)
 }
 
 func sshRemove(args []string) error {
