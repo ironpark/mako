@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/ironpark/mako/internal/wire/apicatalog"
 )
 
 const completionCmdUsage = `Usage:
@@ -108,6 +110,26 @@ var keymapInspectFlags = []cliFlagSpec{
 	{Name: "conflicts", Summary: "Show only bindings with conflicts and validation issues", DoubleDash: true},
 	{Name: "check", Summary: "Exit non-zero when conflicts or invalid bindings exist", DoubleDash: true},
 	{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+}
+
+var apiMethodChoices = func() []completionItem {
+	methods := apicatalog.Methods()
+	items := make([]completionItem, len(methods))
+	for i, m := range methods {
+		items[i] = completionItem{Value: m.Name, Description: m.Summary}
+	}
+	return items
+}()
+
+var clientActionChoices = []completionItem{
+	{Value: "focus-session", Description: "Focus a session tab in the desktop window"},
+	{Value: "zoom-pane", Description: "Maximize the focused split pane"},
+	{Value: "unzoom-pane", Description: "Restore split panes from zoom"},
+	{Value: "toggle-zoom", Description: "Toggle zoom on the focused split pane"},
+	{Value: "switch-space", Description: "Switch sidebar space by name, ID, index, or all"},
+	{Value: "open-settings", Description: "Open Settings (optionally at a section)"},
+	{Value: "open-palette", Description: "Open the command palette"},
+	{Value: "focus-window", Description: "Bring the Mako desktop window to the front"},
 }
 
 var cliGlobalFlags = []cliFlagSpec{
@@ -488,6 +510,52 @@ var cliCommandCatalog = []cliCommandSpec{
 			{Name: "node", ValueName: "node", Summary: "Filter events by node ID or name", DoubleDash: true},
 			{Name: "limit", ValueName: "count", Summary: "Stop after emitting N matching events", DoubleDash: true},
 			{Name: "count", ValueName: "count", Summary: "Stop after emitting N matching events", DoubleDash: true},
+		},
+	},
+	{
+		Name:        "open",
+		Summary:     "Open a URL or file on the local client (auto-tunnels remote localhost)",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "env", Summary: "Print shell export setting BROWSER=mako-open", DoubleDash: true},
+			{
+				Name:       "shell",
+				ValueName:  "shell",
+				Summary:    "Shell syntax for --env: sh, fish, or pwsh",
+				DoubleDash: true,
+				Value: valueSpec{
+					Choices: []completionItem{
+						{Value: "sh", Description: "POSIX sh / bash / zsh syntax"},
+						{Value: "fish", Description: "Fish shell syntax"},
+						{Value: "pwsh", Description: "PowerShell syntax"},
+					},
+				},
+			},
+			{Name: "listen", Summary: "Listen for remote session open events and launch them locally", DoubleDash: true},
+			{Name: "session", ValueName: "id", Summary: "Restrict --listen to a specific session ID", DoubleDash: true},
+			{Name: "node", ValueName: "node", Summary: "Open target originating from a remote node", DoubleDash: true},
+			{Name: "no-tunnel", Summary: "Disable automatic localhost port forwarding", DoubleDash: true},
+			{Name: "allow-unsafe", Summary: "Open non-passive remote file types directly with OS handler", DoubleDash: true},
+			{Name: "wait", Summary: "Keep running while forwarded localhost tunnels remain active", DoubleDash: true},
+			{Name: "tunnel-timeout", ValueName: "dur", Summary: "Idle timeout for auto-forwarded localhost tunnels", DoubleDash: true},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Args: []cliArgSpec{
+			{Name: "target", Value: fileValue, Variadic: true},
+		},
+	},
+	{
+		Name:        "cp",
+		Summary:     "Copy files and directories atomically across local and <node>:<path> endpoints",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "r", Summary: "Copy directories recursively"},
+			{Name: "R", Summary: "Copy directories recursively"},
+			{Name: "p", Summary: "Preserve file permissions and modification times"},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Args: []cliArgSpec{
+			{Name: "path", Value: fileValue, Variadic: true},
 		},
 	},
 	{
@@ -1187,6 +1255,130 @@ var cliCommandCatalog = []cliCommandSpec{
 				Args: []cliArgSpec{
 					{Name: "registry-folder", Value: dirValue},
 					{Name: "package", Value: fileValue},
+				},
+			},
+		},
+	},
+	{
+		Name:    "api",
+		Summary: "Inspect and invoke live daemon RPC methods",
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "list",
+				Aliases:     []string{"ls"},
+				Summary:     "List daemon RPC methods, min revisions, and live support",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+					{Name: "offline", Summary: "Inspect built-in schema catalog without connecting to makod", DoubleDash: true},
+					{Name: "filter", ValueName: "substr", Summary: "Filter methods by substring", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "describe",
+				Aliases:     []string{"desc", "show"},
+				Summary:     "Show request/response schemas, enums, and a call example",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+					{Name: "offline", Summary: "Describe method without connecting to makod", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "method", Value: valueSpec{Choices: apiMethodChoices}},
+				},
+			},
+			{
+				Name:        "call",
+				Aliases:     []string{"invoke"},
+				Summary:     "Invoke a daemon RPC directly with JSON",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "node", ValueName: "node", Summary: "Target node ID or name", DoubleDash: true},
+					{Name: "stream", Summary: "Read multi-frame NDJSON responses", DoubleDash: true},
+					{Name: "limit", ValueName: "n", Summary: "Stop streaming after N response frames", DoubleDash: true},
+					{Name: "timeout", ValueName: "dur", Summary: "Request timeout (e.g. 10s)", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "method", Value: valueSpec{Choices: apiMethodChoices}},
+					{Name: "json-body"},
+				},
+			},
+		},
+	},
+	{
+		Name:    "client",
+		Summary: "List connected UI clients and trigger opt-in remote actions",
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "list",
+				Aliases:     []string{"ls"},
+				Summary:     "List UI clients connected to the daemon",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "action",
+				Aliases:     []string{"act"},
+				Summary:     "Trigger an opt-in UI action on a connected desktop client",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "client", ValueName: "id|name", Summary: "Target client ID or name", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "action", Value: valueSpec{Choices: clientActionChoices}},
+					{Name: "args", Variadic: true},
+				},
+			},
+		},
+	},
+	{
+		Name:    "action",
+		Summary: "List or run lightweight QuickJS custom actions from actions.js",
+		Flags: []cliFlagSpec{
+			{Name: "reload", Summary: "Re-read actions.js from disk before listing", DoubleDash: true},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "list",
+				Aliases:     []string{"ls"},
+				Summary:     "List registered custom actions",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "reload", Summary: "Re-read actions.js from disk before listing", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "run",
+				Summary:     "Run a custom action",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "input", ValueName: "val", Summary: "Pre-supplied answer for interactive prompts", DoubleDash: true, Repeatable: true},
+					{Name: "project", ValueName: "dir", Summary: "Project directory", DoubleDash: true, Value: dirValue},
+					{Name: "session", ValueName: "id", Summary: "Session ID context", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "id"},
+					{Name: "args", Variadic: true},
+				},
+			},
+		},
+	},
+	{
+		Name:    "config",
+		Summary: "Validate Mako configuration files",
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "check",
+				Summary:     "Validate config.json, gui.json, and actions.js before reloading",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
 			},
 		},

@@ -134,6 +134,7 @@ func setup(m *model) {
 	followWindowFocus(m)
 	followUpdater(m)
 	setupWorkspace(m)
+	m.syncClientActionsState()
 	ggui.Effect(func() ggui.Cleanup {
 		reduced := ggui.SystemReducedMotion().Get()
 		if cur := ggui.Untrack(ggui.UseEnv); cur.ReducedMotion() != reduced {
@@ -206,7 +207,12 @@ func setup(m *model) {
 		if p.UpdateChannel != prev.UpdateChannel {
 			m.setUpdaterChannel(p.UpdateChannel)
 		}
+		m.syncClientActionsState()
 	})
+	ggui.Watch(m.remoteControl, func(bool) { m.syncClientActionsState() })
+	ggui.Watch(m.layout.Selected, func(string) { m.syncClientActionsState() })
+	ggui.Watch(m.layout.Layout, func(*layoutNode) { m.syncClientActionsState() })
+	ggui.Watch(m.spaceSet, func(spaceSet) { m.syncClientActionsState() })
 	ggui.Watch(m.settings.Page, func(page string) {
 		if page != "settings" {
 			m.stopRecordingShortcut()
@@ -258,6 +264,10 @@ func (m *model) handlePowerEvent(ev ggui.PowerEvent) {
 	if end := m.link.endWatch.Load(); end != nil {
 		(*end)()
 	}
+	if end := m.link.endClientActionsWatch.Load(); end != nil {
+		(*end)()
+	}
+	m.clientActions.wake()
 	m.link.pollNow()
 	if m.sessions.Conn != nil && m.sessions.peekConn().OK {
 		m.attachVisible()

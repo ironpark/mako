@@ -15,6 +15,7 @@ func followWindowFocus(m *model) {
 	}
 	ggui.Effect(func() ggui.Cleanup {
 		termview.SetWindowFocus(m.window.Focused().Get())
+		ggui.UntrackDo(m.syncClientActionsState)
 		return nil
 	})
 	m.watchWindowKeymapFocus("", m.window.Focused())

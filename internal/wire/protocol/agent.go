@@ -33,7 +33,27 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionForward
+const Revision = RevisionClientActions
+
+// RevisionClientActions adds connected UI client registration, listing, and
+// opt-in remote client actions (WatchClientActions, ClientActionRequest,
+// ClientActionReply, ListConnectedClients, ConnectedClients,
+// TriggerClientAction, TriggerClientActionResult, ClientActionRegistered,
+// Envelope 292-299).
+const RevisionClientActions = 92
+
+// RevisionCustomActions adds single-file QuickJS custom actions
+// ($MAKO_HOME/actions.js) and cross-device interactive Command Palette prompts
+// (ListCustomActions, CustomActions, RunCustomAction, CustomActionResult,
+// WatchActionPrompts, ActionPromptEvent, AnswerActionPrompt,
+// AnswerActionPromptResult, Envelope 284-291).
+const RevisionCustomActions = 91
+
+// RevisionOpenAndAtomicCopy adds OpenTarget, OpenTargetResult,
+// WatchOpenTargets and OpenTargetEvent (Envelope 250-253), FileOp.replace /
+// mtime_unix_nano / mode for atomic file replacement with preserved metadata,
+// and permission mode bits on DirEntry, File and WriteFile.
+const RevisionOpenAndAtomicCopy = 90
 
 // RevisionForward adds bidirectional TCP and Unix domain socket forwarding
 // (ForwardDial, ForwardConnected, RemoteForwardListen, RemoteForwardEvent,

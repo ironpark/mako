@@ -42,11 +42,22 @@ mako -device pixel run claude # ...or give it to an agent
 mako access                   # this machine's key, requests, and the keys let in
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
+mako open <url|path|node:path> # open URL or file locally (auto-tunnels remote localhost)
+eval "$(mako open --env)"     # set BROWSER=mako-open for CLI OAuth flows
+mako cp [-rp] <src>... <dst>  # atomic scp-style file & directory copy across nodes
 mako whoami [--json]          # current node, connection mode, session, and project
+mako action list [--json]     # list custom actions registered in $MAKO_HOME/actions.js
+mako action run <id> [--input <val>...] [--json] # run a custom action
+mako config check [--json]    # validate config.json, gui.json, and actions.js
 mako doctor [--json] [--ssh] [--bundle diag.zip] [--anonymize]
                               # health checks, recent crash reports, and secret-redacted diagnostic bundle
 mako skill [status|setup|remove] # manage Mako skills and hooks for external agents
 mako keymap [--check] [--json] # inspect GUI shortcuts, sequences, modal modes, and conflicts
+mako api list                 # inspect live makod RPC methods, min revisions, and support
+mako api describe list_dir    # show request/response schema, enums, and call example
+mako api call list_dir '{"path":"."}' # invoke any daemon RPC directly with JSON
+mako client list              # list connected UI clients (such as mako-gui)
+mako client action zoom-pane  # trigger an opt-in UI action on a connected desktop client
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 mako terminfo setup           # install xterm-ghostty terminfo locally and add SSH fallback guard
 mako terminfo host install <host> # compile xterm-ghostty on a remote SSH host and exempt it from fallback
@@ -290,6 +301,51 @@ or crashed (without auto-starting the daemon).
   `crash.log`, redacted `$MAKO_HOME/crashes/*`, plugin manifest summaries
   without plugin storage or secrets, and sanitized mesh topology). Pass
   `--anonymize` to hash peer/node IDs, node names, hostnames, and `$HOME` paths.
+
+### Self-documenting daemon API (`mako api`)
+
+`mako api` introspects the protobuf `Envelope` schema and compares each RPC
+method's minimum protocol revision against the connected `makod` at runtime:
+
+```sh
+mako api list                               # list methods, modes, min revisions, and live support
+mako api list --filter session --json       # machine-readable catalog filtered by substring
+mako api list --offline                     # inspect the CLI's schema catalog without dialing makod
+mako api describe list_dir                  # request/response field tables, enums, and call example
+mako api describe ListDir --json            # full JSON Schema and example payload (snake_case or PascalCase)
+mako api call list_dir '{"path":"."}'       # invoke a unary RPC and print formatted JSON
+mako api call --node gpu-box list_dir @req.json # set node_id automatically if omitted in JSON
+mako api call --stream --limit 5 watch '{}' # stream multi-frame responses as NDJSON lines
+```
+
+Payloads can be passed as an inline JSON argument, `@path/to/file.json`, or `-`
+to read from standard input. When `--node <node>` (or global `-node`) is given,
+`mako api call` populates `node_id` automatically if the request message is
+routed and `node_id` is not already set in the JSON payload.
+
+### Connected UI clients and opt-in remote control (`mako client`)
+
+Connected desktop windows register with `makod` while open. Remote UI actions
+are **disabled by default** on every new window and must be turned on per window
+in **Settings ▸ General ▸ Allow remote control** before `makod` will forward any
+action to that client (consent is kept in memory per window, never shared across
+windows via `gui.json`).
+
+```sh
+mako client list                                    # list connected UI clients and remote-control status
+mako client list --json                             # inspect client IDs, active space, session, and zoom state
+mako client action focus-session <session-id>       # focus a session tab in the desktop window
+mako client action zoom-pane                        # maximize the focused split pane
+mako client action unzoom-pane                      # restore split panes from zoom
+mako client action toggle-zoom                      # toggle split-pane zoom
+mako client action switch-space Work                # switch space by name, ID, 1-based index, or "all"
+mako client action open-settings general            # open Settings (optionally at a section)
+mako client action open-palette "theme"             # open the command palette
+mako client action --client <id|name> focus-window  # bring a specific desktop window to the front
+```
+
+Agents with the built-in Mako MCP server enabled also receive `list_clients`
+and `trigger_client_action` tools, governed by the same opt-in check.
 
 ## The desktop app
 
@@ -1459,3 +1515,123 @@ mako skips its commands, in the window you are in. If the file changes
 before you trust it, mako refuses the trust, and the dialog offers Reload
 to show the file as it reads now. The trust is kept on the machine of the
 repository, in `repo-trust.json` in its configuration folder.
+
+## Custom actions (`actions.js`) and `mako config check`
+
+For personal workflows that do not need a full plugin manifest and directory,
+create `$MAKO_HOME/actions.js`. `makod` runs it inside an isolated QuickJS
+runtime and reloads it automatically when its modification time changes:
+
+```js
+mako.action("deploy-branch", {
+  title: "Deploy Branch",
+  description: "Pick target environment and branch across connected devices",
+  shortcut: "cmd+shift+y",
+}, async (ctx) => {
+  const env = await mako.pick("Target environment?", [
+    { id: "staging", label: "Staging" },
+    { id: "prod", label: "Production" },
+  ]);
+  if (!env) return null;
+  const branch = await mako.input("Branch to deploy?", { defaultValue: "main" });
+  if (!branch) return null;
+  await mako.sessions.open("claude", {
+    project: ctx.project,
+    name: `${env}:${branch}`,
+    prompt: `Deploy ${branch} to ${env}`,
+  });
+  return { env, branch };
+});
+
+mako.on("session.done", (ev) => {
+  mako.log("turn finished:", ev.sessionId, ev.turnId);
+});
+
+mako.every("5m", async () => {
+  const running = await mako.sessions.list({ state: "running" });
+  mako.log("running sessions:", running.length);
+});
+```
+
+- **Command Palette & Shortcuts.** Custom actions appear under `Action: …` in
+  the desktop Command Palette (`⌘K`) and can also be bound in `$MAKO_HOME/gui.json`
+  under `"shortcuts": { "action:deploy-branch": "cmd+shift+y" }`.
+- **Cross-device prompts.** `await mako.input(...)` and `await mako.pick(...)`
+  open in the Command Palette of every connected client (including paired mesh
+  peers); the first device to answer resumes QuickJS execution and dismisses the
+  prompt everywhere else.
+- **Session & lifecycle APIs.** `mako.sessions.{list,open,send,rename}` operate
+  on peer-visible sessions, `mako.on(...)` subscribes to `session.created`,
+  `session.status`, `session.done`, and `session.exited`, and `mako.every(...)`
+  runs periodic timers (>= `1s`) stopped cleanly on reload or daemon shutdown.
+- **CLI & config validation.** Run `mako action list [--json]` and
+  `mako action run <id> [--input <val>...] [--json]` from the terminal, and run
+  `mako config check [--json]` to validate `config.json`, `gui.json`, and
+  `actions.js` for typos, unknown fields, and syntax/schema errors before
+  reloading.
+
+## Remote browser (`mako open`) and file copy (`mako cp`)
+
+### Opening URLs, OAuth flows, and files (`mako open`)
+
+`mako open` launches URLs and files in your local client's default browser or
+desktop application, even when invoked inside a remote session over the Mako
+mesh or an SSH host.
+
+Sessions started by `makod` automatically export `BROWSER=mako-open` whenever
+`BROWSER` is unset (via a single-word `mako-open` helper shim placed on session
+`PATH`), so CLI tools that launch browser OAuth flows directly or via shell
+(`gh auth login`, `gcloud auth login`, `npm login`, Python `webbrowser`,
+`xdg-open` fallbacks, etc.) open directly on your connected laptop (`mako-gui`,
+`mako attach`, or `mako open --listen`). You can also configure standalone
+shells with:
+
+```sh
+eval "$(mako open --env)"               # POSIX sh / bash / zsh
+mako open --env --shell fish | source   # Fish
+mako open --env --shell pwsh | Invoke-Expression # PowerShell
+```
+
+When a remote session (or `mako open --node <remote-node> <url>`) opens a
+loopback URL (`http://localhost:<port>/...`, `127.0.0.1`, or `[::1]`) or an
+external OAuth authorize URL carrying a loopback `redirect_uri`:
+
+- Mako automatically opens a local loopback TCP forwarder tunneling through the
+  mesh to `<remote-node>:<port>`.
+- It binds `127.0.0.1:<port>` (and `[::1]:<port>` when IPv6 is enabled) whenever
+  that port is free locally so OAuth `redirect_uri=http://localhost:<port>/callback`
+  parameters work byte-for-byte unchanged, falling back to a free local port and
+  rewriting the callback port only when `<port>` is already occupied on your
+  client machine.
+- Forwarded listeners close automatically after 5 minutes of inactivity
+  (configurable via `--tunnel-timeout <dur>` or kept open with `--wait`; pass
+  `--no-tunnel` to disable loopback forwarding).
+
+When `mako open` targets a remote file (`mako open build-box:~/docs/spec.pdf`,
+`mako open ssh:prod:/var/log/app.log`, or `mako open ./notes.md` inside a remote
+session), the client downloads the file (up to 64 MiB) into a `0700` local
+temporary folder preserving its base filename. Passive media, document, and
+plain-text extensions (`.pdf`, `.png`, `.jpg`, `.gif`, `.webp`, `.txt`, `.md`,
+`.log`, `.csv`, `.json`, etc.) open directly, while executable, script, or
+handler extensions are safely revealed in the OS file manager instead of
+executed unless `--allow-unsafe` is passed.
+
+### Atomic cross-node file and directory copy (`mako cp`)
+
+`mako cp` copies files and directories across local paths and `<node>:<path>`
+endpoints (`local -> remote`, `remote -> local`, `remoteA -> remoteB`, and
+`local -> local`), expanding `~/` against each remote node's home directory and
+treating Windows drive paths (`C:\...`, `C:/...`) as local paths:
+
+```sh
+mako cp ./artifact.tar.gz build-box:~/releases/
+mako cp build-box:/var/log/app.log ./app.log
+mako cp -r laptop:~/project/dist prod:/srv/www/dist
+mako cp --json box-a:~/out.bin box-b:/tmp/out.bin
+```
+
+Every file destination (local or remote) is written in chunks to a sibling
+`.mako-cp-*.tmp` file in the destination directory and atomically renamed into
+place only after the full byte count is verified; on any mid-transfer failure,
+the temporary file is removed and any pre-existing destination file remains
+untouched.

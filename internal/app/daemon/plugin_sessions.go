@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	actionspec "github.com/ironpark/mako/internal/customactions/spec"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -60,7 +61,10 @@ var lifecycleTopics = map[session.LifecycleEventKind]string{
 }
 
 func (d *Daemon) pluginLifecycleWanted(kind session.LifecycleEventKind) bool {
-	return d.plugins != nil && d.plugins.TopicWanted(lifecycleTopics[kind])
+	if d.plugins != nil && d.plugins.TopicWanted(lifecycleTopics[kind]) {
+		return true
+	}
+	return d.customActionsTopicWanted(customActionLifecycleTopics[kind])
 }
 
 // Session calls this after accepting the report and checking interest.
@@ -68,10 +72,13 @@ func (d *Daemon) pluginLifecycleEvent(ev session.LifecycleEvent) {
 	if !d.peerVisibleSessionInfo(ev.Session) {
 		return
 	}
-	d.plugins.OnSessionLifecycle(plugin.SessionLifecycleEvent{
-		Topic: lifecycleTopics[ev.Kind], Session: ev.Session, PreviousStatus: ev.PreviousStatus,
-		TurnID: ev.TurnID, ApprovalID: ev.ApprovalID, ApprovalTool: ev.ApprovalTool,
-	})
+	if d.plugins != nil {
+		d.plugins.OnSessionLifecycle(plugin.SessionLifecycleEvent{
+			Topic: lifecycleTopics[ev.Kind], Session: ev.Session, PreviousStatus: ev.PreviousStatus,
+			TurnID: ev.TurnID, ApprovalID: ev.ApprovalID, ApprovalTool: ev.ApprovalTool,
+		})
+	}
+	d.emitCustomActionLifecycle(customActionLifecycleTopics[ev.Kind], ev.Session, ev.PreviousStatus, ev.TurnID)
 }
 
 // Registration, exit and sleep have their own commit points in the daemon.
@@ -88,12 +95,14 @@ func (d *Daemon) publishPluginSession(topic string, snapshot func() *protocol.Se
 
 func (d *Daemon) pluginSessionStarted(s *session.Session) {
 	d.storeSessions().ClearTransportLost(s.ID())
-	d.publishPluginSession(plugin.TopicSessionStarted, func() *protocol.SessionInfo {
+	snap := func() *protocol.SessionInfo {
 		info := s.Info()
 		// A short-lived child can exit before registration finishes.
 		info.State, info.ExitCode = protocol.StateRunning, nil
 		return info
-	})
+	}
+	d.publishPluginSession(plugin.TopicSessionStarted, snap)
+	d.publishCustomActionSession(actionspec.EventSessionCreated, snap)
 }
 
 func (d *Daemon) pluginSessionExited(s *session.Session) {
@@ -101,6 +110,7 @@ func (d *Daemon) pluginSessionExited(s *session.Session) {
 	// closing it. Only the registered session's exit ends that session.
 	if registered, _ := d.sessions.get(s.ID()); registered == s {
 		d.publishPluginSession(plugin.TopicSessionEnded, s.Info)
+		d.publishCustomActionSession(actionspec.EventSessionExited, s.Info)
 	}
 }
 

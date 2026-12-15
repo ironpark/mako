@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // ActionSpec describes a bindable GUI action.
@@ -201,12 +202,21 @@ func ParseCustomAction(raw string) (id, canonical string, handled bool, err erro
 	if len(s) < len("action:") || !strings.EqualFold(s[:len("action:")], "action:") {
 		return "", "", false, nil
 	}
-	target := strings.TrimSpace(s[len("action:"):])
+	rawTarget := s[len("action:"):]
+	target := strings.TrimSpace(rawTarget)
 	if target == "" {
 		return "", "", true, fmt.Errorf("custom action %q is missing action ID", raw)
 	}
-	if strings.ContainsAny(target, " \t\r\n") {
-		return "", "", true, fmt.Errorf("custom action %q cannot contain whitespace", raw)
+	if rawTarget != target {
+		return "", "", true, fmt.Errorf("custom action %q must not have leading or trailing whitespace", raw)
+	}
+	if len(target) > 128 {
+		return "", "", true, fmt.Errorf("custom action %q exceeds 128 characters", raw)
+	}
+	for _, r := range target {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return "", "", true, fmt.Errorf("custom action %q cannot contain whitespace or control characters", raw)
+		}
 	}
 	return target, "action:" + target, true, nil
 }

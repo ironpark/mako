@@ -273,6 +273,8 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		{file: "terminal.go", fn: "sendKeyCmd", cmdPath: []string{"send-key"}},
 		{file: "terminal.go", fn: "captureCmd", cmdPath: []string{"capture"}},
 		{file: "terminal.go", fn: "waitCmd", cmdPath: []string{"wait"}},
+		{file: "open.go", fn: "parseOpenArgs", cmdPath: []string{"open"}},
+		{file: "cp.go", fn: "runCp", cmdPath: []string{"cp"}},
 		{file: "forward.go", fn: "parseForwardMainArgs", cmdPath: []string{"forward"}},
 		{file: "forward.go", fn: "parseForwardSSHAgentArgs", cmdPath: []string{"forward", "ssh-agent"}},
 		{file: "whoami.go", fn: "whoamiCmd", cmdPath: []string{"whoami"}},
@@ -307,6 +309,14 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		{file: "skill.go", fn: "skillStatusCmd", cmdPath: []string{"skill", "status"}},
 		{file: "skill.go", fn: "skillSetupCmd", cmdPath: []string{"skill", "setup"}},
 		{file: "skill.go", fn: "skillRemoveCmd", cmdPath: []string{"skill", "remove"}},
+		{file: "api.go", fn: "apiListCmd", cmdPath: []string{"api", "list"}},
+		{file: "api.go", fn: "apiDescribeCmd", cmdPath: []string{"api", "describe"}},
+		{file: "api.go", fn: "apiCallCmd", cmdPath: []string{"api", "call"}},
+		{file: "client_actions.go", fn: "clientListCmd", cmdPath: []string{"client", "list"}},
+		{file: "client_actions.go", fn: "clientActionCmd", cmdPath: []string{"client", "action"}},
+		{file: "actions.go", fn: "actionListCmd", cmdPath: []string{"action", "list"}},
+		{file: "actions.go", fn: "actionRunCmd", cmdPath: []string{"action", "run"}},
+		{file: "config_check.go", fn: "configCheckCmd", cmdPath: []string{"config", "check"}},
 	}
 	for _, chk := range flagSetChecks {
 		parsed, err := parser.ParseFile(fset, chk.file, nil, 0)
@@ -427,7 +437,7 @@ func TestCompleteEngine(t *testing.T) {
 			prev:          nil,
 			cur:           "",
 			wantDirective: directiveNone,
-			wantContains:  []string{"ls", "run", "whoami", "keymap", "completion", "meta", "plugins", "projects"},
+			wantContains:  []string{"ls", "run", "open", "cp", "whoami", "keymap", "completion", "meta", "plugins", "projects"},
 		},
 		{
 			name:          "keymap subcommands",
@@ -456,6 +466,27 @@ func TestCompleteEngine(t *testing.T) {
 			cur:           "--",
 			wantDirective: directiveNone,
 			wantExact:     []string{"--config", "--json", "--mode", "--platform"},
+		},
+		{
+			name:          "open flags",
+			prev:          []string{"open"},
+			cur:           "--",
+			wantDirective: directiveNone,
+			wantExact:     []string{"--allow-unsafe", "--env", "--json", "--listen", "--no-tunnel", "--node", "--session", "--shell", "--tunnel-timeout", "--wait"},
+		},
+		{
+			name:          "open shell choices",
+			prev:          []string{"open", "--env", "--shell"},
+			cur:           "",
+			wantDirective: directiveNone,
+			wantExact:     []string{"fish", "pwsh", "sh"},
+		},
+		{
+			name:          "cp flags",
+			prev:          []string{"cp"},
+			cur:           "-",
+			wantDirective: directiveNone,
+			wantExact:     []string{"--json", "-R", "-p", "-r"},
 		},
 		{
 			name:          "meta subcommands",

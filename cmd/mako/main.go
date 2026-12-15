@@ -59,6 +59,16 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents [--json]              list agents and profiles this node can launch
+  mako action [list|run <id>]       list or run lightweight custom actions from actions.js
+  mako config check [--json]        validate config.json, gui.json, and actions.js
+  mako open [--node <node>] [--no-tunnel] [--allow-unsafe] [--wait] [--tunnel-timeout <dur>] [--json] <url|path|node:path>
+                                     open a URL or file on your local desktop (auto-tunnels remote localhost)
+  mako open --listen [--session <id>] [--no-tunnel] [--allow-unsafe] [--tunnel-timeout <dur>] [--json]
+                                     listen for remote session open events and launch them locally
+  mako open --env [--shell sh|fish|pwsh]
+                                     print shell export setting BROWSER=mako-open
+  mako cp [-r|-R] [-p] [--json] <src>... <dst>
+                                     atomically copy files and directories across local and <node>:<path> endpoints
   mako layout [show|split|focus|zoom|move|swap|resize] [options]
                                      inspect or arrange workspace panes and splits
   mako events [--json] [--type <types>] [--session <id>] [--node <node>] [--limit <n>]
@@ -70,6 +80,17 @@ Usage:
                                      run health checks, list crash dumps, or export a redacted diagnostic bundle
   mako keymap [--check] [--json]    inspect GUI keyboard shortcuts, sequences, modal modes, and conflicts
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
+
+Daemon API & connected clients:
+  mako api list [--json] [--offline] [--filter <substr>]
+                                     list daemon RPC methods, min revisions, and live support
+  mako api describe <method> [--json] [--offline]
+                                     show request/response schemas, enums, and a call example
+  mako api call [--node <node>] [--stream] [--limit <n>] [--timeout <dur>] <method> [json-body | @path | -]
+                                     invoke a daemon RPC directly with JSON
+  mako client [list] [--json]       list UI clients connected to the daemon
+  mako client action [--client <id|name>] [--json] <action> [args...]
+                                     trigger an opt-in UI action on a connected desktop client
 
 Daemon (local background daemon lifecycle):
   mako daemon [status] [--json]     show local daemon status, PID, socket, and log path
@@ -244,6 +265,13 @@ Flags:
 `
 
 func main() {
+	if strings.EqualFold(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), "mako-open") {
+		if err := run(append([]string{"open"}, os.Args[1:]...), "", true, "", "", false, "", false, false, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "mako-open:", protocol.Printable(err.Error()))
+			os.Exit(1)
+		}
+		return
+	}
 	rawArgs := os.Args[1:]
 	wantJSON := argsWantJSON(rawArgs)
 
@@ -333,6 +361,12 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 			project:    project,
 		}, args[1:], os.Stdout, os.Stderr)
 	}
+	if args[0] == "open" && openIsOfflineArgs(args[1:]) {
+		return openOfflineCmd(args[1:], os.Stdout, os.Stderr)
+	}
+	if args[0] == "cp" && cpIsOfflineArgs(args[1:]) {
+		return cpOfflineCmd(os.Stdout)
+	}
 	if args[0] == "doctor" {
 		return doctorCmd(context.Background(), doctorOptions{
 			daemonAddr: daemonAddr,
@@ -344,8 +378,27 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	if args[0] == "keymap" {
 		return keymapCmd(args[1:], os.Stdout, os.Stderr)
 	}
+	if args[0] == "config" {
+		return configCmd(context.Background(), daemonAddr, args[1:], os.Stdout)
+	}
+	if args[0] == "action" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
+		_, err := io.WriteString(os.Stdout, actionCmdUsage)
+		return err
+	}
 	if args[0] == "skill" {
 		return skillCmd(args[1:], os.Stdout, os.Stderr)
+	}
+	if args[0] == "api" {
+		return apiCmd(context.Background(), apiCmdOptions{
+			daemonAddr: daemonAddr,
+			autoStart:  autoStart,
+			nodeRef:    nodeID,
+		}, args[1:], os.Stdin, os.Stdout, os.Stderr)
+	}
+	if args[0] == "client" {
+		if handled, err := tryClientHelp(args[1:], os.Stdout); handled {
+			return err
+		}
 	}
 	if args[0] == "meta" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
 		_, err := io.WriteString(os.Stdout, metaCmdUsage)
@@ -437,7 +490,11 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		if nodeID, err = sessionNode(ctx, c, nodeID, args[1]); err != nil {
 			return err
 		}
-		return c.Attach(ctx, &protocol.Attach{SessionId: args[1], NodeId: nodeID, Replay: true})
+		return attachWithOpenWatch(ctx, c, &protocol.Attach{SessionId: args[1], NodeId: nodeID, Replay: true})
+	case "open":
+		return openCmd(ctx, c, nodeID, args[1:], os.Stdout, os.Stderr)
+	case "cp":
+		return cpCmd(ctx, c, args[1:], os.Stdout, os.Stderr)
 	case "resume":
 		return resumeCmd(ctx, c, nodeID, args[1:])
 	case "kill":
@@ -524,12 +581,16 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		return err
 	case "goal":
 		return goalCmd(ctx, c, nodeID, args[1:])
+	case "action":
+		return actionCmd(ctx, c, nodeID, project, args[1:], os.Stdout, os.Stderr)
 	case "meta":
 		return metaCmd(ctx, c, nodeID, project, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "plugins":
 		return plugins(ctx, c, nodeID, args[1:])
 	case "projects":
 		return projectsCmd(ctx, c, cfg, nodeID, args[1:])
+	case "client":
+		return clientCmd(ctx, c, nodeID, args[1:], os.Stdout)
 	default:
 		return usageErrorf("unknown command %q", args[0])
 	}
@@ -952,7 +1013,7 @@ func runAgentWithOptions(ctx context.Context, c *client.Client, nodeID, project 
 		}
 		return waitExit(ctx, c, info.GetNodeId(), info.GetId(), opts.timeout)
 	}
-	return c.Attach(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: false})
+	return attachWithOpenWatch(ctx, c, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: false})
 }
 
 // worktreeOpenWait is how long mako run waits for a session that starts
@@ -1011,7 +1072,7 @@ func resumeCmd(ctx context.Context, c *client.Client, nodeID string, args []stri
 	}
 	if attach {
 		fmt.Fprintf(os.Stderr, "[mako] resumed %s on %s\r\n", info.GetId(), short(info.GetNodeId()))
-		return c.Attach(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: true})
+		return attachWithOpenWatch(ctx, c, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: true})
 	}
 	fmt.Printf("resumed %s (%s)\n", info.GetId(), info.GetState())
 	return nil

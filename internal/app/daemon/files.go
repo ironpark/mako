@@ -86,7 +86,7 @@ func (d *Daemon) handleWriteFile(ctx context.Context, stream *transport.Stream, 
 			if r.GetOffset() > 0 {
 				return writePiece(r.GetPath(), r.GetOffset(), r.GetData())
 			}
-			return writeFile(r.GetPath(), r.GetData(), protocol.TimeOf(r.GetModTime()))
+			return writeFileWithMode(r.GetPath(), r.GetData(), protocol.TimeOf(r.GetModTime()), r.GetMode())
 		})
 }
 
@@ -785,12 +785,14 @@ func listDir(path string) (*protocol.Dir, error) {
 		de := &protocol.DirEntry{Name: e.Name(), Dir: e.IsDir(), Link: e.Type()&os.ModeSymlink != 0}
 		if info, err := e.Info(); err == nil {
 			de.Size, de.ModTime = info.Size(), protocol.Time(info.ModTime())
+			de.Mode = uint32(info.Mode().Perm())
 		}
 		if de.GetLink() {
 			// A link is shown as what it points to, so one to a
 			// directory opens like one.
 			if target, err := os.Stat(filepath.Join(path, e.Name())); err == nil {
 				de.Dir = target.IsDir()
+				de.Mode = uint32(target.Mode().Perm())
 			}
 		}
 		out.Entries = append(out.Entries, de)
@@ -871,7 +873,7 @@ func readFile(path string, limit int) (*protocol.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Truncated: info.Size() > int64(len(data))}
+	out := &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm()), Truncated: info.Size() > int64(len(data))}
 	if isBinary(data, out.GetTruncated()) {
 		out.Binary = true
 		return out, nil
@@ -897,7 +899,7 @@ func readPiece(path string, offset int64, limit int) (*protocol.File, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	return &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Data: data[:n],
+	return &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm()), Data: data[:n],
 		Truncated: offset+int64(n) < info.Size()}, nil
 }
 
@@ -926,7 +928,7 @@ func writePiece(path string, offset int64, data []byte) (*protocol.File, error) 
 	if info, err = f.Stat(); err != nil {
 		return nil, err
 	}
-	return &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime())}, f.Close()
+	return &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm())}, f.Close()
 }
 
 // writeFile replaces a file's contents, or creates it. The data goes to a
@@ -935,6 +937,10 @@ func writePiece(path string, offset int64, data []byte) (*protocol.File, error) 
 // through to its target. Unless was is zero, a file changed since then is
 // left alone.
 func writeFile(path string, data []byte, was time.Time) (*protocol.File, error) {
+	return writeFileWithMode(path, data, was, 0)
+}
+
+func writeFileWithMode(path string, data []byte, was time.Time, reqMode uint32) (*protocol.File, error) {
 	if err := absolute(path); err != nil {
 		return nil, err
 	}
@@ -954,6 +960,9 @@ func writeFile(path string, data []byte, was time.Time) (*protocol.File, error) 
 	case !errors.Is(err, os.ErrNotExist):
 		return nil, err
 	}
+	if reqMode&0o777 != 0 {
+		mode = os.FileMode(reqMode) & 0o777
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".mako-*")
 	if err != nil {
 		return nil, err
@@ -970,14 +979,14 @@ func writeFile(path string, data []byte, was time.Time) (*protocol.File, error) 
 	if err := tmp.Close(); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := fsutil.ReplaceFile(tmp.Name(), path); err != nil {
 		return nil, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	return &protocol.File{Path: asked, Size: info.Size(), ModTime: protocol.Time(info.ModTime())}, nil
+	return &protocol.File{Path: asked, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm())}, nil
 }
 
 // readImage reads an image file whole, or only its size when it is larger
@@ -993,7 +1002,7 @@ func readImage(path string) (*protocol.File, error) {
 	if info.IsDir() {
 		return nil, errors.New("a directory is not a file")
 	}
-	out := &protocol.File{Path: path, Size: info.Size(), Binary: true}
+	out := &protocol.File{Path: path, Size: info.Size(), Binary: true, Mode: uint32(info.Mode().Perm())}
 	if info.Size() > maxImage {
 		out.Truncated = true
 		return out, nil
@@ -1040,10 +1049,34 @@ func fileOp(r *protocol.FileOp) (*protocol.File, error) {
 			return nil, err
 		}
 		to := filepath.Clean(r.GetTo())
-		if _, err := os.Lstat(to); err == nil {
-			return nil, fmt.Errorf("%s already exists", filepath.Base(to))
+		if filepath.Dir(to) == to {
+			return nil, errors.New("not the root of the file system")
 		}
-		return &protocol.File{Path: to}, os.Rename(p, to)
+		if dstInfo, err := os.Lstat(to); err == nil {
+			if !r.GetReplace() {
+				return nil, fmt.Errorf("%s already exists", filepath.Base(to))
+			}
+			if dstInfo.IsDir() {
+				return nil, fmt.Errorf("%s is a directory", filepath.Base(to))
+			}
+			srcInfo, serr := os.Lstat(p)
+			if serr != nil {
+				return nil, serr
+			}
+			if srcInfo.IsDir() {
+				return nil, fmt.Errorf("cannot replace %s with a directory", filepath.Base(to))
+			}
+		}
+		if err := renamePathWithMeta(p, to, r.GetReplace(), r.GetMtimeUnixNano(), r.GetMode()); err != nil {
+			return nil, err
+		}
+		out := &protocol.File{Path: to}
+		if info, err := os.Stat(to); err == nil {
+			out.Size = info.Size()
+			out.ModTime = protocol.Time(info.ModTime())
+			out.Mode = uint32(info.Mode().Perm())
+		}
+		return out, nil
 	case protocol.FileDelete:
 		if _, err := os.Lstat(p); err != nil {
 			return nil, err
@@ -1116,4 +1149,42 @@ func copyFile(from, to string, mode fs.FileMode) error {
 		return err
 	}
 	return dst.Close()
+}
+
+func renamePathWithMeta(from, to string, replace bool, mtimeUnixNano int64, reqMode uint32) error {
+	if replace {
+		if f, err := os.OpenFile(from, os.O_RDWR, 0); err == nil {
+			_ = f.Sync()
+			_ = f.Close()
+		}
+	}
+	perm := fs.FileMode(reqMode & 0o777)
+	if mtimeUnixNano != 0 || perm != 0 {
+		srcInfo, err := os.Lstat(from)
+		if err != nil {
+			return err
+		}
+		if srcInfo.Mode()&os.ModeSymlink != 0 {
+			return errors.New("cannot set mode or modification time on a symbolic link")
+		}
+		if mtimeUnixNano != 0 {
+			mtime := time.Unix(0, mtimeUnixNano)
+			if err := os.Chtimes(from, mtime, mtime); err != nil {
+				return err
+			}
+		}
+		if perm != 0 {
+			if err := os.Chmod(from, perm); err != nil {
+				return err
+			}
+		}
+	}
+	if replace {
+		if err := fsutil.ReplaceFile(from, to); err != nil {
+			return err
+		}
+		fsutil.SyncDir(filepath.Dir(to))
+		return nil
+	}
+	return os.Rename(from, to)
 }

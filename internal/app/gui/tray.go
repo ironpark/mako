@@ -111,6 +111,7 @@ func (m *model) closeToTray() bool {
 // the macOS Dock when HideDock is enabled (configured via App.SetHideDockInTray).
 func (m *model) hideWindow() {
 	m.chrome.markHidden()
+	defer m.syncClientActionsState()
 	if m.app != nil {
 		m.app.HideToTray()
 		return
@@ -129,6 +130,7 @@ func (m *model) hideWindow() {
 // on macOS.
 func (m *model) showWindow() {
 	m.chrome.markShown()
+	defer m.syncClientActionsState()
 	if m.app != nil {
 		m.app.ShowFromTray()
 		return
