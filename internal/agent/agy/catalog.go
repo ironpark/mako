@@ -3,7 +3,6 @@ package agy
 import (
 	"cmp"
 	"context"
-	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -237,19 +236,4 @@ func parseModelsOutput(out string) []agent.ModelInfo {
 		})
 	}
 	return models
-}
-
-func mergeEnv(base []string, overrides map[string]string) []string {
-	m := make(map[string]string, len(base)+len(overrides))
-	for _, kv := range base {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			m[k] = v
-		}
-	}
-	maps.Copy(m, overrides)
-	out := make([]string, 0, len(m))
-	for _, k := range slices.Sorted(maps.Keys(m)) {
-		out = append(out, k+"="+m[k])
-	}
-	return out
 }
