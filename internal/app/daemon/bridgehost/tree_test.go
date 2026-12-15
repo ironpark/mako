@@ -102,9 +102,40 @@ func TestTreeKillReachesGrandchildren(t *testing.T) {
 
 func TestNilTreeIsInert(t *testing.T) {
 	var tree *Tree
+	tree.WaitLeaderExit()
+	if err := tree.Reap(nil); err != nil {
+		t.Fatalf("nil Reap(nil) = %v", err)
+	}
 	tree.Kill(nil, 0)
 	tree.Close()
-	if tree.PID() != 0 {
-		t.Fatalf("nil PID() = %d", tree.PID())
+	if tree.PID() != 0 || tree.PIDSignalsSent() != 0 {
+		t.Fatalf("nil PID()=%d PIDSignalsSent()=%d", tree.PID(), tree.PIDSignalsSent())
+	}
+}
+
+func TestTreePreReapSweepAndZeroPostReapSignals(t *testing.T) {
+	tree, cmd, grandchild := startHelperTree(t, true)
+
+	// Wait for the early-exiting parent without reaping its PID.
+	tree.WaitLeaderExit()
+	// Terminate surviving process-group members while leader PID is still un-reaped.
+	tree.Kill(nil, 0)
+	waitGone(t, grandchild)
+
+	if err := tree.Reap(cmd); err != nil {
+		t.Fatalf("Reap: %v", err)
+	}
+	signalsAtReap := tree.PIDSignalsSent()
+
+	// Once Reap has completed, further Kill calls (even with exited == nil)
+	// must NEVER issue PID/PGID signals that could hit a reused PID.
+	exited := make(chan struct{})
+	close(exited)
+	tree.Kill(exited, 50*time.Millisecond)
+	tree.Kill(nil, 0)
+	tree.Close()
+
+	if got := tree.PIDSignalsSent(); got != signalsAtReap {
+		t.Fatalf("post-reap PIDSignalsSent = %d, want %d (no signals after Reap)", got, signalsAtReap)
 	}
 }

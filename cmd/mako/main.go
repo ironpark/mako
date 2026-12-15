@@ -59,6 +59,8 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents [--json]              list agents and profiles this node can launch
+  mako acp <presets|sessions|import|install>
+                                     manage ACP presets, discover/import external ACP sessions, or install verified ACP binaries
   mako action [list|run <id>]       list or run lightweight custom actions from actions.js
   mako config check [--json]        validate config.json, gui.json, and actions.js
   mako open [--node <node>] [--no-tunnel] [--allow-unsafe] [--wait] [--tunnel-timeout <dur>] [--json] <url|path|node:path>
@@ -374,6 +376,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
+	}
+	if args[0] == "acp" {
+		return acpCmd(context.Background(), daemonAddr, autoStart, nodeID, project, args[1:], os.Stdout, os.Stderr)
 	}
 	if args[0] == "keymap" {
 		return keymapCmd(args[1:], os.Stdout, os.Stderr)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ironpark/acp-go/acp1"
@@ -24,6 +25,7 @@ type Capabilities struct {
 	SupportsFork           bool
 	SupportsClose          bool
 	SupportsDelete         bool
+	SupportsList           bool
 	SupportsOptions        bool
 	SupportsAdditionalDirs bool
 	SupportsPromptImage    bool
@@ -49,6 +51,7 @@ func V1Capabilities(init *acp1.InitializeResponse) Capabilities {
 		SupportsFork:           sessCaps.GetFork() != nil,
 		SupportsClose:          sessCaps.GetClose() != nil,
 		SupportsDelete:         sessCaps.GetDelete() != nil,
+		SupportsList:           sessCaps.GetList() != nil,
 		SupportsOptions:        sessCaps.GetOptions() != nil,
 		SupportsAdditionalDirs: sessCaps.GetAdditionalDirectories() != nil,
 		SupportsPromptImage:    promptCaps != nil && promptCaps.GetImage(),
@@ -72,6 +75,7 @@ func V2Capabilities(init *acp2.InitializeResponse) Capabilities {
 		SupportsFork:           sessCaps.GetFork() != nil,
 		SupportsClose:          hasSession,
 		SupportsDelete:         sessCaps.GetDelete() != nil,
+		SupportsList:           hasSession,
 		SupportsOptions:        sessCaps.GetOptions() != nil,
 		SupportsAdditionalDirs: sessCaps.GetAdditionalDirectories() != nil,
 		SupportsPromptImage:    promptCaps != nil && promptCaps.GetImage() != nil,
@@ -530,6 +534,198 @@ func ProbeSessionOptions(ctx context.Context, ra *router.Agent, cwd string) (boo
 		return true, res, nil
 	}
 	return false, nil, nil
+}
+
+// ErrListSessionsUnsupported is returned by ListSessions when the connected
+// ACP agent did not advertise session/list support during initialize.
+var ErrListSessionsUnsupported = errors.New("acp agent does not advertise session/list")
+
+const (
+	maxListSessionPages = 32
+	maxListSessions     = 1000
+)
+
+// ExternalSession carries normalized metadata for one session returned by
+// ACP session/list.
+type ExternalSession struct {
+	SessionID             string
+	Cwd                   string
+	AdditionalDirectories []string
+	Title                 string
+	UpdatedAt             time.Time
+	RawUpdatedAt          string
+	Archived              bool
+}
+
+type rawListedSession struct {
+	id       string
+	cwd      string
+	addDirs  []string
+	title    string
+	rawTS    string
+	archived bool
+}
+
+// ListSessions queries an initialized ACP v1 or v2 agent via session/list,
+// following nextCursor pagination up to a safe bound. When cwd is non-empty,
+// it is resolved to a clean absolute path and passed as the session/list cwd
+// filter.
+func ListSessions(ctx context.Context, ra *router.Agent, cwd string) ([]ExternalSession, error) {
+	if ra == nil || (ra.V1 == nil && ra.V2 == nil) {
+		return nil, errors.New("acp session/list: missing agent connection")
+	}
+	if !SessionCapabilities(ra).SupportsList {
+		return nil, ErrListSessionsUnsupported
+	}
+
+	var cleanCwd string
+	if trimmed := strings.TrimSpace(cwd); trimmed != "" {
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("acp session/list cwd: %w", err)
+		}
+		cleanCwd = filepath.Clean(abs)
+	}
+
+	fetchPage := func(cursor *string) ([]rawListedSession, *string, error) {
+		if ra.V2 != nil {
+			req := &acp2.ListSessionsRequest{}
+			if cleanCwd != "" {
+				c := acp2.AbsolutePath(cleanCwd)
+				req.Cwd = &c
+			}
+			if cursor != nil {
+				cur := acp2.SessionListCursor(*cursor)
+				req.Cursor = &cur
+			}
+			resp, err := ra.V2.ListSessions(ctx, req)
+			if err != nil {
+				return nil, nil, fmt.Errorf("acp v2 session/list: %w", err)
+			}
+			if resp == nil {
+				return nil, nil, nil
+			}
+			items := make([]rawListedSession, 0, len(resp.Sessions))
+			for _, s := range resp.Sessions {
+				var dirs []string
+				if len(s.AdditionalDirectories) > 0 {
+					dirs = make([]string, 0, len(s.AdditionalDirectories))
+					for _, d := range s.AdditionalDirectories {
+						if ds := strings.TrimSpace(string(d)); ds != "" {
+							dirs = append(dirs, ds)
+						}
+					}
+				}
+				items = append(items, rawListedSession{
+					id:       string(s.SessionID),
+					cwd:      string(s.Cwd),
+					addDirs:  dirs,
+					title:    s.GetTitle(),
+					rawTS:    s.GetUpdatedAt(),
+					archived: s.GetArchived(),
+				})
+			}
+			var next *string
+			if resp.NextCursor != nil {
+				v := string(*resp.NextCursor)
+				next = &v
+			}
+			return items, next, nil
+		}
+
+		req := &acp1.ListSessionsRequest{}
+		if cleanCwd != "" {
+			c := cleanCwd
+			req.Cwd = &c
+		}
+		if cursor != nil {
+			cur := *cursor
+			req.Cursor = &cur
+		}
+		resp, err := ra.V1.ListSessions(ctx, req)
+		if err != nil {
+			return nil, nil, fmt.Errorf("acp v1 session/list: %w", err)
+		}
+		if resp == nil {
+			return nil, nil, nil
+		}
+		items := make([]rawListedSession, 0, len(resp.Sessions))
+		for _, s := range resp.Sessions {
+			var dirs []string
+			if len(s.AdditionalDirectories) > 0 {
+				dirs = make([]string, 0, len(s.AdditionalDirectories))
+				for _, d := range s.AdditionalDirectories {
+					if ds := strings.TrimSpace(d); ds != "" {
+						dirs = append(dirs, ds)
+					}
+				}
+			}
+			items = append(items, rawListedSession{
+				id:       string(s.SessionID),
+				cwd:      s.Cwd,
+				addDirs:  dirs,
+				title:    s.GetTitle(),
+				rawTS:    s.GetUpdatedAt(),
+				archived: s.GetArchived(),
+			})
+		}
+		return items, resp.NextCursor, nil
+	}
+
+	var (
+		out         []ExternalSession
+		cursor      *string
+		seenCursors = map[string]bool{}
+		seenIDs     = map[string]bool{}
+	)
+	for range maxListSessionPages {
+		items, nextCursor, err := fetchPage(cursor)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			id := strings.TrimSpace(item.id)
+			if id == "" || seenIDs[id] {
+				continue
+			}
+			seenIDs[id] = true
+			rawTS := strings.TrimSpace(item.rawTS)
+			out = append(out, ExternalSession{
+				SessionID:             id,
+				Cwd:                   strings.TrimSpace(item.cwd),
+				AdditionalDirectories: item.addDirs,
+				Title:                 strings.TrimSpace(item.title),
+				UpdatedAt:             parseACPTime(rawTS),
+				RawUpdatedAt:          rawTS,
+				Archived:              item.archived,
+			})
+			if len(out) >= maxListSessions {
+				return out, nil
+			}
+		}
+		if nextCursor == nil {
+			break
+		}
+		next := *nextCursor
+		if seenCursors[next] {
+			break
+		}
+		seenCursors[next] = true
+		cursor = &next
+	}
+	return out, nil
+}
+
+func parseACPTime(raw string) time.Time {
+	if raw == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
 }
 
 // RunOneShotPrompt executes a single text prompt turn on v2 or v1 and returns

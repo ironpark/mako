@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -23,9 +25,15 @@ import (
 //
 // A nil *Tree is valid and does nothing.
 type Tree struct {
-	pid  int
-	proc *os.Process
-	job  *procscope.Job // nil when the system would not nest the command in one
+	pid        int
+	proc       *os.Process
+	job        *procscope.Job // nil when the system would not nest the command in one
+	mu         sync.Mutex
+	waitHandle windows.Handle
+	waitRefs   int
+	waitClosed bool
+	reaped     bool
+	pidSignals atomic.Int64
 }
 
 // startTree creates cmd suspended, puts it in a fresh kill-on-close job and
@@ -50,6 +58,9 @@ func startTree(cmd *exec.Cmd) (*Tree, error) {
 		return nil, err
 	}
 	t := &Tree{pid: cmd.Process.Pid, proc: cmd.Process}
+	if h, herr := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(t.pid)); herr == nil {
+		t.waitHandle = h
+	}
 	if job == nil {
 		return t, nil
 	}
@@ -116,11 +127,75 @@ func (t *Tree) kill(exited <-chan struct{}, _ time.Duration) {
 		default:
 		}
 	}
+	t.mu.Lock()
+	if t.reaped {
+		t.mu.Unlock()
+		return
+	}
+	t.pidSignals.Add(1)
 	_ = t.proc.Kill()
+	t.mu.Unlock()
+}
+
+func (t *Tree) closeWaitHandleLocked() windows.Handle {
+	t.waitClosed = true
+	if t.waitRefs > 0 || t.waitHandle == 0 {
+		return 0
+	}
+	h := t.waitHandle
+	t.waitHandle = 0
+	return h
+}
+
+func (t *Tree) waitLeaderExit() {
+	t.mu.Lock()
+	if t.waitClosed || t.waitHandle == 0 {
+		t.mu.Unlock()
+		return
+	}
+	h := t.waitHandle
+	t.waitRefs++
+	t.mu.Unlock()
+
+	_, _ = windows.WaitForSingleObject(h, windows.INFINITE)
+
+	t.mu.Lock()
+	t.waitRefs--
+	var closeH windows.Handle
+	if t.waitRefs == 0 && t.waitClosed && t.waitHandle != 0 {
+		closeH = t.waitHandle
+		t.waitHandle = 0
+	}
+	t.mu.Unlock()
+	if closeH != 0 {
+		_ = windows.CloseHandle(closeH)
+	}
+}
+
+func (t *Tree) reap(cmd *exec.Cmd) error {
+	t.mu.Lock()
+	t.reaped = true
+	h := t.closeWaitHandleLocked()
+	t.mu.Unlock()
+	if h != 0 {
+		_ = windows.CloseHandle(h)
+	}
+	if cmd == nil {
+		return nil
+	}
+	return cmd.Wait()
 }
 
 func (t *Tree) close() {
+	// Close the Job Object first so any blocked WaitForSingleObject unblocks
+	// promptly; waitHandle is only closed once no goroutine is waiting on it.
 	if t.job != nil {
 		_ = t.job.Close()
+	}
+	t.mu.Lock()
+	h := t.closeWaitHandleLocked()
+	t.mu.Unlock()
+	if h != 0 {
+		_ = windows.CloseHandle(h)
 	}
 }

@@ -1805,3 +1805,53 @@ func TestAgentSyncConflictBannerShownForOfferedAndNotInstalledAgents(t *testing.
 		})
 	}
 }
+
+func TestAddACPPresetsInSettings(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	t.Setenv("PATH", "")
+
+	cfg := config.Default()
+	cfg.Agents = map[string]agentspec.Agent{}
+	m := newModel(cfg, "")
+	defer m.shutdown()
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, widget.Scroll(agentSettings(m)))
+	}, ggui.Sz(1080, 2600))
+	defer p.Close()
+	p.Frame()
+
+	btn, ok := p.Semantics().Find(ggui.RoleButton, Tf("Add %s preset", "copilot"))
+	if !ok {
+		t.Fatalf("missing Add copilot preset button:\n%s", p.Semantics().String())
+	}
+	p.Click(btn.Rect.Center())
+	p.Frame()
+
+	// Once added, the preset button disappears and is replaced by Already added.
+	if _, stillThere := p.Semantics().Find(ggui.RoleButton, Tf("Add %s preset", "copilot")); stillThere {
+		t.Fatal("Add copilot preset button still active after adding preset")
+	}
+	if _, dupErr := m.addACPPreset("copilot"); dupErr == nil {
+		t.Fatal("duplicate addACPPreset(copilot) should fail")
+	}
+
+	got, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
+	if err != nil {
+		t.Fatalf("applyAgents: %v", err)
+	}
+	ag, ok := got["copilot"]
+	if !ok {
+		t.Fatalf("copilot missing from applied agents: %+v", got)
+	}
+	if !ag.IsACP() || !slices.Equal(ag.Command, []string{"copilot", "--acp"}) {
+		t.Fatalf("unexpected copilot preset spec: %+v", ag)
+	}
+	wantSandbox := ""
+	if runtime.GOOS == "darwin" {
+		wantSandbox = agentspec.SandboxWorkspace
+	}
+	if ag.Sandbox != wantSandbox {
+		t.Fatalf("copilot sandbox = %q, want %q", ag.Sandbox, wantSandbox)
+	}
+}

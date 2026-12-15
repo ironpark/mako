@@ -2690,6 +2690,58 @@ public interface EnvelopeOrBuilder extends
 
   /**
    * <pre>
+   * External ACP session discovery (session/list) and import (issue 81).
+   * </pre>
+   *
+   * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+   * @return Whether the listExternalAcpSessions field is set.
+   */
+  boolean hasListExternalAcpSessions();
+  /**
+   * <pre>
+   * External ACP session discovery (session/list) and import (issue 81).
+   * </pre>
+   *
+   * <code>.mako.v2.ListExternalACPSessions list_external_acp_sessions = 266 [json_name = "listExternalAcpSessions"];</code>
+   * @return The listExternalAcpSessions.
+   */
+  dev.ironpark.mako.v2.ListExternalACPSessions getListExternalAcpSessions();
+
+  /**
+   * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+   * @return Whether the externalAcpSessions field is set.
+   */
+  boolean hasExternalAcpSessions();
+  /**
+   * <code>.mako.v2.ExternalACPSessions external_acp_sessions = 267 [json_name = "externalAcpSessions"];</code>
+   * @return The externalAcpSessions.
+   */
+  dev.ironpark.mako.v2.ExternalACPSessions getExternalAcpSessions();
+
+  /**
+   * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+   * @return Whether the importExternalAcpSession field is set.
+   */
+  boolean hasImportExternalAcpSession();
+  /**
+   * <code>.mako.v2.ImportExternalACPSession import_external_acp_session = 268 [json_name = "importExternalAcpSession"];</code>
+   * @return The importExternalAcpSession.
+   */
+  dev.ironpark.mako.v2.ImportExternalACPSession getImportExternalAcpSession();
+
+  /**
+   * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+   * @return Whether the importedExternalAcpSession field is set.
+   */
+  boolean hasImportedExternalAcpSession();
+  /**
+   * <code>.mako.v2.ImportedExternalACPSession imported_external_acp_session = 269 [json_name = "importedExternalAcpSession"];</code>
+   * @return The importedExternalAcpSession.
+   */
+  dev.ironpark.mako.v2.ImportedExternalACPSession getImportedExternalAcpSession();
+
+  /**
+   * <pre>
    * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
    * SSH agent forwarding.
    * </pre>

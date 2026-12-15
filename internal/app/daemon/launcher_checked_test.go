@@ -102,7 +102,7 @@ func TestCheckedLaunchGatesAndAux(t *testing.T) {
 	if _, err := zero.RelocateDir(d, "s1", proj, nil); err == nil {
 		t.Fatal("zero launchgate.CheckedLaunch.RelocateDir() succeeded, want error")
 	}
-	if _, err := d.startACPBridge(t.Context(), nil, nil, "s1", zero, nil, "c1", filepath.Join(dir, "c1.acp.jsonl"), "", false); err == nil {
+	if _, err := d.startACPBridge(t.Context(), nil, nil, "s1", zero, nil, "c1", filepath.Join(dir, "c1.acp.jsonl"), "", false, false); err == nil {
 		t.Fatal("startACPBridge accepted zero launchgate.CheckedLaunch")
 	}
 	if _, err := d.runACPOneShot(t.Context(), &protocol.RunAgentPrompt{Prompt: "hi"}, "text", zero, "os1"); err == nil {

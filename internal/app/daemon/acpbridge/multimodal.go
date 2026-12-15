@@ -648,8 +648,11 @@ func acpFileURI(absPath string) string {
 // appendAssistantImage keeps an inline base64 image from an ACP assistant
 // update as a local file and attaches it to the active assistant message.
 func (b *Bridge) appendAssistantImage(msgID, mimeType, base64Data string) {
-	if base64Data == "" || b.replaying.Load() {
+	if base64Data == "" || b.skipReplay() {
 		return
+	}
+	if b.hydrating.Load() {
+		b.flushOpenUserMessage()
 	}
 	path, err := agent.KeepImage(mimeType, base64Data)
 	if err != nil || path == "" {

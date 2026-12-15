@@ -63,6 +63,16 @@ type IdleState struct {
 }
 
 type (
+	// UserMessageChunk appends a replayed or echoed user text delta.
+	UserMessageChunk struct {
+		MessageID string
+		Text      string
+	}
+	// UserMessageReplace replaces the current user message text (v2).
+	UserMessageReplace struct {
+		MessageID string
+		Text      string
+	}
 	// AgentMessageChunk appends a streamed assistant text delta.
 	AgentMessageChunk struct {
 		MessageID string
@@ -169,6 +179,8 @@ type (
 	}
 )
 
+func (UserMessageChunk) isUpdateBody()        {}
+func (UserMessageReplace) isUpdateBody()      {}
 func (AgentMessageChunk) isUpdateBody()       {}
 func (AgentMessageImage) isUpdateBody()       {}
 func (AgentMessageReplace) isUpdateBody()     {}
@@ -268,6 +280,10 @@ func NormalizeV1Update(params *acp1.SessionNotification) (SessionUpdate, bool) {
 		Version:   Version1,
 	}
 	switch u := params.Update.Variant().(type) {
+	case acp1.SessionUpdateUserMessageChunk:
+		if text, ok := acp1.TextOf(u.Content); ok {
+			upd.Body = UserMessageChunk{MessageID: string(u.GetMessageID()), Text: text}
+		}
 	case acp1.SessionUpdateAgentMessageChunk:
 		if text, ok := acp1.TextOf(u.Content); ok {
 			upd.Body = AgentMessageChunk{MessageID: string(u.GetMessageID()), Text: text}
@@ -402,6 +418,14 @@ func NormalizeV2Update(params *acp2.UpdateSessionNotification) (SessionUpdate, b
 		Version:   Version2,
 	}
 	switch u := params.Update.Variant().(type) {
+	case acp2.SessionUpdateUserMessageChunk:
+		if text, ok := acp2.TextOf(u.Content); ok {
+			upd.Body = UserMessageChunk{MessageID: string(u.MessageID), Text: text}
+		}
+	case acp2.SessionUpdateUserMessage:
+		if blocks, ok := u.Content.Get(); ok {
+			upd.Body = UserMessageReplace{MessageID: string(u.MessageID), Text: acp2.JoinTexts(blocks)}
+		}
 	case acp2.SessionUpdateAgentMessageChunk:
 		if text, ok := acp2.TextOf(u.Content); ok {
 			upd.Body = AgentMessageChunk{MessageID: string(u.MessageID), Text: text}

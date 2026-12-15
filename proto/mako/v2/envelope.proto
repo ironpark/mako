@@ -8,6 +8,7 @@ syntax = "proto3";
 
 package mako.v2;
 
+import "mako/v2/acp_discover.proto";
 import "mako/v2/actions.proto";
 import "mako/v2/chat.proto";
 import "mako/v2/client_actions.proto";
@@ -349,6 +350,12 @@ message Envelope {
     DoctorReport doctor_report = 261;
     ExportDiagnosticBundle export_diagnostic_bundle = 262;
     DiagnosticBundleResult diagnostic_bundle_result = 263;
+
+    // External ACP session discovery (session/list) and import (issue 81).
+    ListExternalACPSessions list_external_acp_sessions = 266;
+    ExternalACPSessions external_acp_sessions = 267;
+    ImportExternalACPSession import_external_acp_session = 268;
+    ImportedExternalACPSession imported_external_acp_session = 269;
 
     // CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
     // SSH agent forwarding.

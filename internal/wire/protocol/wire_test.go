@@ -67,6 +67,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeListSessionProcesses, TypeSessionProcesses, TypeKillSessionProcess, TypeKillSessionProcessResult,
 		TypeOpenTarget, TypeOpenTargetResult, TypeWatchOpenTargets, TypeOpenTargetEvent,
 		TypeRunDoctor, TypeDoctorReport, TypeExportDiagnosticBundle, TypeDiagnosticBundleResult,
+		TypeListExternalACPSessions, TypeExternalACPSessions, TypeImportExternalACPSession, TypeImportedExternalACPSession,
 		TypeForwardDial, TypeForwardConnected, TypeRemoteForwardListen, TypeRemoteForwardEvent, TypeRemoteForwardAccept,
 		TypeDetectSessionPorts, TypeDetectedSessionPorts, TypeForwardSSHAgent,
 		TypeListCustomActions, TypeCustomActions, TypeRunCustomAction, TypeCustomActionResult,

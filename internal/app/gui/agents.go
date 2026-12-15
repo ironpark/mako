@@ -876,6 +876,34 @@ func (m *model) addAgent(name string) error {
 	return nil
 }
 
+// addACPPreset quick-adds a built-in ACP CLI preset (command, protocol,
+// version preference, and OS-effective sandbox) to the draft.
+func (m *model) addACPPreset(presetID string) (string, error) {
+	preset, ok := agentspec.LookupACPPreset(presetID)
+	if !ok {
+		return "", fmt.Errorf(T("unknown ACP preset %s"), presetID)
+	}
+	rows := ggui.Peek(m.settings.AgentDraft)
+	if slices.ContainsFunc(rows, func(r agentDraft) bool { return strings.TrimSpace(r.Agent) == preset.ID }) {
+		return "", fmt.Errorf(T("there is already an agent named %s"), preset.ID)
+	}
+	ag := preset.Agent()
+	draft := agentDraft{
+		ID:               m.nextAgentID(),
+		Agent:            preset.ID,
+		Command:          agentspec.JoinArgs(ag.Command),
+		Sandbox:          strings.TrimSpace(ag.Sandbox),
+		Protocol:         agentspec.ProtocolACP,
+		ACPVersion:       normDraftACPVersion(preset.Version),
+		ACPAllowFS:       preset.AllowFS,
+		ACPAllowTerminal: preset.AllowTerminal,
+		AllowAgent:       true,
+		AllowMetaPrompt:  true,
+	}
+	m.settings.AgentDraft.Set(append(slices.Clone(rows), draft))
+	return preset.ID, nil
+}
+
 // removeAgentRow drops a profile, or an agent with its profiles.
 func (m *model) removeAgentRow(id int) {
 	rows := ggui.Peek(m.settings.AgentDraft)
@@ -944,6 +972,56 @@ func agentSettings(m *model) ggui.Widget {
 				"name", T("New agent name"), name, note, add, compact),
 		)
 	}
+	acpPresets := func() ggui.Widget {
+		mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
+		rows := ggui.Peek(m.settings.AgentDraft)
+		presets := agentspec.ACPPresets()
+		items := make([]ggui.Widget, 0, len(presets)*2+1)
+		items = append(items, widget.Box(widget.Column(
+			widget.Text(T("ACP presets")).Size(13).Weight(ggui.WeightMedium),
+			muted(widget.Text(T("Quick-add well-known ACP CLIs with their recommended command, version, and sandbox settings.")).Size(11.5)),
+		).Gap(2).Stretch()).Pad(10, 14, 6, 14))
+		for _, p := range presets {
+			preset := p
+			already := slices.ContainsFunc(rows, func(r agentDraft) bool {
+				return !r.IsProfile && strings.TrimSpace(r.Agent) == preset.ID
+			})
+			titleRow := []ggui.Widget{
+				widget.Text(preset.Label).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
+			}
+			if preset.Installed() {
+				titleRow = append(titleRow,
+					widget.Box(widget.Text(T("Installed")).Size(10.5).Color(skin.Muted)).
+						Fill(skin.Surface2).Radius(999).Pad(1, 7),
+				)
+			}
+			var action ggui.Widget
+			if already {
+				action = muted(widget.Text(T("Already added")).Size(11.5).NoWrap())
+			} else {
+				action = ui.Button(T("Add"), func() {
+					added, err := m.addACPPreset(preset.ID)
+					if err != nil {
+						note.Set(err.Error())
+						return
+					}
+					note.Set("")
+					open.Set(added)
+				}).Outline().Pad(4, 10).Radius(6).Name(Tf("Add %s preset", preset.ID))
+			}
+			items = append(items,
+				hline(),
+				widget.Box(widget.Row(
+					widget.Expanded(widget.Column(
+						widget.Row(titleRow...).Gap(6).Align(widget.AlignCenter),
+						muted(widget.Text(agentspec.JoinArgs(preset.Command)).Size(11.5).Style(mono).NoWrap().Ellipsis()),
+					).Gap(2).Stretch()),
+					action,
+				).Gap(10).Align(widget.AlignCenter)).Pad(8, 14),
+			)
+		}
+		return card(items...)
+	}
 
 	agents := ggui.Keyed(shape, func(string) ggui.Widget {
 		groups := agentDraftGroups(ggui.Peek(m.settings.AgentDraft))
@@ -964,7 +1042,7 @@ func agentSettings(m *model) ggui.Widget {
 			if len(missing) > 0 {
 				out = append(out, section(T("Not installed"), card(missing...)))
 			}
-			return widget.Column(append(out, addAgent(!inline))...).Gap(pick[float64](inline, pageGap, 20)).Stretch()
+			return widget.Column(append(out, addAgent(!inline), acpPresets())...).Gap(pick[float64](inline, pageGap, 20)).Stretch()
 		}
 		detail := ggui.Keyed(shown, func(name string) ggui.Widget {
 			for _, g := range groups {

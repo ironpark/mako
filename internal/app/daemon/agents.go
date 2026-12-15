@@ -493,7 +493,7 @@ func (d *Daemon) onConfigReloaded() {
 	if d.syncsPlugins() {
 		d.captureLocalPluginConfig()
 	}
-	d.syncProjectAgents()
+	d.syncProjectAgentsFromReload()
 	d.changes.fire(true, true)
 	d.pokeStatus()
 }

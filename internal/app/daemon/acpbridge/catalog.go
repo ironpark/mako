@@ -387,7 +387,7 @@ func (m *Manager) probeModelCatalog(
 	}
 
 	if m.resolveLaunchSecretsFn != nil {
-		if err := m.resolveLaunchSecretsFn(probeCtx, agentName, configured, &launch); err != nil {
+		if err := m.resolveLaunchSecretsFn(probeCtx, agentName, "", configured, &launch); err != nil {
 			return nil, err
 		}
 	}

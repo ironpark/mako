@@ -445,9 +445,50 @@ func (d *Daemon) syncPeerServerLocked(peer *agentPeer, srv *sdk.Server, snap age
 // syncProjectAgents updates every running session's built-in MCP server
 // tools, descriptions and per-session MCP configuration files in real time.
 func (d *Daemon) syncProjectAgents() {
+	// Prime any pending config.json disk reload before acquiring syncMu.
+	_ = d.followed()
 	d.projectAgents.syncMu.Lock()
-	defer d.projectAgents.syncMu.Unlock()
+	defer d.unlockAndDrainProjectAgents()
+	d.syncProjectAgentsLocked()
+}
 
+// syncProjectAgentsFromReload is invoked from onConfigReloaded during
+// followed(). Storing resyncNeeded before TryLock ensures concurrent reloads
+// never suffer a lost wakeup against another holder's unlock, while re-entrant
+// calls on the same goroutine return immediately without deadlocking.
+func (d *Daemon) syncProjectAgentsFromReload() {
+	d.projectAgents.resyncNeeded.Store(true)
+	if !d.projectAgents.syncMu.TryLock() {
+		return
+	}
+	defer d.unlockAndDrainProjectAgents()
+	d.syncProjectAgentsLocked()
+}
+
+func (d *Daemon) unlockAndDrainProjectAgents() {
+	for {
+		d.projectAgents.syncMu.Unlock()
+		if !d.projectAgents.resyncNeeded.Load() {
+			return
+		}
+		if !d.projectAgents.syncMu.TryLock() {
+			return
+		}
+		d.syncProjectAgentsLocked()
+	}
+}
+
+func (d *Daemon) syncProjectAgentsLocked() {
+	for {
+		d.projectAgents.resyncNeeded.Store(false)
+		d.syncProjectAgentsPassLocked()
+		if !d.projectAgents.resyncNeeded.Load() {
+			return
+		}
+	}
+}
+
+func (d *Daemon) syncProjectAgentsPassLocked() {
 	snap := d.agentMCPSnapshot()
 	type tracked struct {
 		peer          *agentPeer

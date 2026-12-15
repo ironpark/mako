@@ -973,7 +973,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		launch.ACP, launch.Command = &acp, nil
 	}
 	launch.Sandbox = baseDef.Sandbox
-	dirs := d.projectDirs(info.GetProject())
+	dirs := d.sessionExtraDirs(info.GetProject(), rec)
 	var box *sandbox.Spec
 	if baseDef.Sandbox != "" {
 		home, err := d.withSandboxHome(info.GetAgent(), &launch)

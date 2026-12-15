@@ -253,6 +253,8 @@ var rawDefs = []methodDef{
 
 	// Agent models, providers, usage, policies, routines, SSH, meta prompts
 	{req: protocol.TypeListAgentModels, resps: []protocol.Type{protocol.TypeAgentModels}, mode: ModeUnary, minRev: protocol.RevisionAgentHomeAndModels, category: "agents", summary: "Discover available models for an agent"},
+	{req: protocol.TypeListExternalACPSessions, resps: []protocol.Type{protocol.TypeExternalACPSessions}, mode: ModeUnary, minRev: protocol.RevisionACPSessionDiscovery, category: "agents", summary: "Discover external ACP sessions persisted by a configured ACP agent via session/list"},
+	{req: protocol.TypeImportExternalACPSession, resps: []protocol.Type{protocol.TypeImportedExternalACPSession}, mode: ModeUnary, minRev: protocol.RevisionACPSessionDiscovery, category: "agents", summary: "Import a discovered external ACP session into Mako's saved session store"},
 	{req: protocol.TypeInspectAgentHome, resps: []protocol.Type{protocol.TypeAgentHomeInfo}, mode: ModeUnary, minRev: protocol.RevisionAgentHomeAndModels, category: "agents", localOnly: true, summary: "Inspect global vs Mako-isolated agent home state"},
 	{req: protocol.TypeMigrateAgentHome, resps: []protocol.Type{protocol.TypeAgentHomeMigrated}, mode: ModeUnary, minRev: protocol.RevisionAgentHomeAndModels, category: "agents", localOnly: true, summary: "Copy global agent credentials/settings into Mako's isolated home"},
 	{req: protocol.TypeRunAgentPrompt, resps: []protocol.Type{protocol.TypeAgentPromptResult}, mode: ModeUnary, minRev: protocol.RevisionTemplatesAndDecisions, category: "agents", summary: "Run a one-shot non-interactive agent prompt"},

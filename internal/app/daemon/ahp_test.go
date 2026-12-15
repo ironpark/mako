@@ -333,13 +333,31 @@ func ahpCreate(t *testing.T, ctx context.Context, cmd ...string) *ahpCreated {
 		t.Fatalf("resolveSessionConfig = %+v, want no options", cfg)
 	}
 
+	// Wait for the bridge to advertise tester on ahp-root:// before calling
+	// createSession so fast polling cannot exhaust createBurst (3 tokens at 0.2/s).
+	rootRes, rootSub, err := c.Subscribe(ctx, ahptypes.RootResourceURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := *rootRes.Snapshot.State.Root
+	for !slices.ContainsFunc(root.Agents, func(a ahptypes.AgentInfo) bool { return a.Provider == provider }) {
+		select {
+		case ev := <-rootSub.Events():
+			if act, ok := ev.(ahpclient.SubscriptionEventAction); ok && act.Envelope.RejectionReason == nil {
+				ahpclient.ApplyActionToRoot(&root, act.Envelope.Action)
+			}
+		case <-ctx.Done():
+			t.Fatalf("provider %q never advertised on root: %+v", provider, root.Agents)
+		}
+	}
+
 	// tester has no session yet, but the node can start it.
 	uri := "ahp-session:/from-vscode"
 	dir := (&url.URL{Scheme: "file", Path: project}).String()
-	waitFor(t, "a session of tester created", func() bool {
-		var out json.RawMessage
-		return c.Request(ctx, "createSession", ahptypes.CreateSessionParams{Channel: uri, Provider: &provider, WorkingDirectories: []string{dir}}, &out) == nil
-	})
+	var out json.RawMessage
+	if err := c.Request(ctx, "createSession", ahptypes.CreateSessionParams{Channel: uri, Provider: &provider, WorkingDirectories: []string{dir}}, &out); err != nil {
+		t.Fatalf("a session of tester created: %v", err)
+	}
 	res, sub, err := c.Subscribe(ctx, uri)
 	if err != nil {
 		t.Fatal(err)

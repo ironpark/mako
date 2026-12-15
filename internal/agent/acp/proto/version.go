@@ -9,7 +9,10 @@ package proto
 
 import (
 	"cmp"
+	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 
 	acpgo "github.com/ironpark/acp-go"
@@ -109,9 +112,18 @@ func (c *VersionCache) Negotiate(
 		}
 	}
 	ra, err := connect(mode)
-	if err != nil && usedCache {
+	if err != nil && usedCache && shouldRetryUncachedAuto(err) {
 		c.Delete(cacheKey)
+		mode = VersionAuto
 		ra, err = connect(VersionAuto)
+	}
+	if err != nil && (mode == "" || mode == VersionAuto) && shouldFallbackStrictV1(err) {
+		v1Agent, v1Err := connect(Version1)
+		if v1Err == nil {
+			ra, err = v1Agent, nil
+		} else {
+			err = fmt.Errorf("%w (after v2 probe: %w)", v1Err, err)
+		}
 	}
 	if err != nil {
 		return nil, "", err
@@ -204,4 +216,109 @@ func IsAuthRequiredError(err error) (string, bool) {
 		return reqErr.Message, true
 	}
 	return "", false
+}
+
+type v1AttemptedError struct {
+	err error
+}
+
+func (e *v1AttemptedError) Error() string { return e.err.Error() }
+func (e *v1AttemptedError) Unwrap() error { return e.err }
+
+// MarkV1Attempted annotates err to record that ACP v1 initialization was
+// already attempted during auto-negotiation (for example via router fallback),
+// preventing Negotiate from spawning another strict-v1 fallback process.
+func MarkV1Attempted(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &v1AttemptedError{err: err}
+}
+
+func wasV1Attempted(err error) bool {
+	var marker *v1AttemptedError
+	return errors.As(err, &marker)
+}
+
+func isNonNegotiationError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var reqErr *acpgo.RequestError
+	if !errors.As(err, &reqErr) {
+		return false
+	}
+	switch int(reqErr.Code) {
+	case int(acpgo.ErrorCodeAuthRequired),
+		int(acpgo.ErrorCodeMethodNotFound),
+		int(acpgo.ErrorCodeRequestCancelled):
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldRetryUncachedAuto(err error) bool {
+	return err != nil && !isNonNegotiationError(err)
+}
+
+// shouldFallbackStrictV1 reports whether an auto-negotiation error from a v2
+// initialize probe (where v1 was NOT yet attempted) looks like a v2 schema or
+// protocol-version compatibility rejection from a strict v1-only agent (such
+// as -32022 without supported versions, or -32603/-32700 serde/zod validation
+// failure on v2 InitializeRequest fields) that warrants trying ACP v1 once.
+func shouldFallbackStrictV1(err error) bool {
+	if err == nil || wasV1Attempted(err) || errors.Is(err, router.ErrNoCommonVersion) || isNonNegotiationError(err) {
+		return false
+	}
+	var reqErr *acpgo.RequestError
+	if !errors.As(err, &reqErr) {
+		return false
+	}
+	switch int(reqErr.Code) {
+	case int(acpgo.ErrorCodeUnsupportedProtocolVersion),
+		int(acpgo.ErrorCodeInvalidParams),
+		int(acpgo.ErrorCodeInvalidRequest):
+		return true
+	case int(acpgo.ErrorCodeInternalError),
+		int(acpgo.ErrorCodeParseError):
+		return isV2InitSchemaMismatchMessage(reqErr.Message)
+	default:
+		return false
+	}
+}
+
+var v2InitSchemaMismatchTokens = []string{
+	"protocolversion",
+	"protocol version",
+	"clientcapabilities",
+	"clientinfo",
+	"missing field",
+	"unknown field",
+	"unexpected field",
+	"unrecognized field",
+	"unrecognized_keys",
+	"unrecognized key",
+	"invalid type",
+	"did not match any variant",
+	"deserialize",
+	"unmarshal",
+	"schema",
+	"validation",
+}
+
+func isV2InitSchemaMismatchMessage(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	if lower == "" {
+		return false
+	}
+	for _, tok := range v2InitSchemaMismatchTokens {
+		if strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	return false
 }

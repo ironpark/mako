@@ -108,6 +108,146 @@ func TestVersionCacheAndNegotiate(t *testing.T) {
 	}
 }
 
+func TestNegotiateStrictV1FallbackGuards(t *testing.T) {
+	t.Parallel()
+
+	raV1 := &router.Agent{V1: &acp1.RemoteAgent{}}
+	raV2 := &router.Agent{V2: &acp2.RemoteAgent{}}
+
+	t.Run("non_compat_errors_never_trigger_v1_fallback", func(t *testing.T) {
+		nonFallbackErrors := []struct {
+			name string
+			err  error
+		}{
+			{"auth_required_-32000", acpgo.AuthRequired("login required")},
+			{"method_not_found_-32601", &acpgo.RequestError{Code: acpgo.ErrorCodeMethodNotFound, Message: "Method not found"}},
+			{"request_cancelled_-32800", &acpgo.RequestError{Code: acpgo.ErrorCodeRequestCancelled, Message: "Request cancelled"}},
+			{"transient_internal_-32603", &acpgo.RequestError{Code: acpgo.ErrorCodeInternalError, Message: "internal server error: upstream timeout"}},
+			{"no_common_version", fmt.Errorf("%w: agent supports [3]", router.ErrNoCommonVersion)},
+			{"v1_already_attempted", MarkV1Attempted(acpgo.InvalidParams("v1 rejected params"))},
+			{"context_canceled", context.Canceled},
+		}
+
+		for _, tc := range nonFallbackErrors {
+			cache := &VersionCache{}
+			cmd := []string{os.Args[0], "no-fallback-" + tc.name}
+			var modes []string
+			_, _, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+				modes = append(modes, mode)
+				return nil, tc.err
+			})
+			if err == nil {
+				t.Fatalf("%s: expected error", tc.name)
+			}
+			if !slices.Equal(modes, []string{VersionAuto}) {
+				t.Fatalf("%s: modes = %v, want single [auto] attempt without strict-v1 respawn", tc.name, modes)
+			}
+			if cached, ok := cache.Load(BinaryCacheKey(cmd)); ok {
+				t.Fatalf("%s: unexpected cached version %q on error", tc.name, cached)
+			}
+		}
+	})
+
+	t.Run("cached_v2_auth_or_cancel_does_not_respawn_4x_or_downgrade", func(t *testing.T) {
+		cache := &VersionCache{}
+		cmd := []string{os.Args[0], "cached-v2-agent"}
+		key := BinaryCacheKey(cmd)
+		cache.Store(key, Version2)
+
+		for _, failErr := range []error{
+			acpgo.AuthRequired("token expired"),
+			&acpgo.RequestError{Code: acpgo.ErrorCodeRequestCancelled, Message: "cancelled"},
+			context.DeadlineExceeded,
+		} {
+			var modes []string
+			_, _, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+				modes = append(modes, mode)
+				return nil, failErr
+			})
+			if !errors.Is(err, failErr) {
+				t.Fatalf("err = %v, want %v", err, failErr)
+			}
+			if !slices.Equal(modes, []string{Version2}) {
+				t.Fatalf("modes = %v, want single [v2] attempt for %v", modes, failErr)
+			}
+		}
+
+		// A transient -32603 on cold start must NOT downgrade a v2 agent to v1.
+		transientCache := &VersionCache{}
+		transientCmd := []string{os.Args[0], "transient-v2-agent"}
+		transientFailedOnce := false
+		var modes []string
+		_, _, err := transientCache.Negotiate(VersionAuto, transientCmd, func(mode string) (*router.Agent, error) {
+			modes = append(modes, mode)
+			if !transientFailedOnce {
+				transientFailedOnce = true
+				return nil, &acpgo.RequestError{Code: acpgo.ErrorCodeInternalError, Message: "temporary service unavailable"}
+			}
+			return raV1, nil
+		})
+		if err == nil || !slices.Equal(modes, []string{VersionAuto}) {
+			t.Fatalf("transient v2 error should fail once without falling back to v1: err=%v modes=%v", err, modes)
+		}
+		// Next launch succeeds on v2 and caches v2.
+		_, ver, err := transientCache.Negotiate(VersionAuto, transientCmd, func(mode string) (*router.Agent, error) {
+			return raV2, nil
+		})
+		if err != nil || ver != Version2 {
+			t.Fatalf("recovery negotiate = (%q, %v), want v2", ver, err)
+		}
+	})
+
+	t.Run("v2_schema_or_version_rejection_falls_back_to_v1_and_surfaces_v1_error", func(t *testing.T) {
+		schemaErrors := []error{
+			&acpgo.RequestError{Code: acpgo.ErrorCodeUnsupportedProtocolVersion, Message: "protocolVersion 2 unsupported"},
+			&acpgo.RequestError{Code: acpgo.ErrorCodeInternalError, Message: "missing field `clientCapabilities` at line 1 column 42"},
+			&acpgo.RequestError{Code: acpgo.ErrorCodeParseError, Message: "failed to deserialize initialize schema"},
+		}
+		for i, v2Err := range schemaErrors {
+			cache := &VersionCache{}
+			cmd := []string{os.Args[0], fmt.Sprintf("strict-v1-ok-%d", i)}
+			var modes []string
+			ra, ver, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+				modes = append(modes, mode)
+				if mode == Version1 {
+					return raV1, nil
+				}
+				return nil, v2Err
+			})
+			if err != nil || ra != raV1 || ver != Version1 {
+				t.Fatalf("case %d: got (%v, %q, %v), want v1", i, ra, ver, err)
+			}
+			if !slices.Equal(modes, []string{VersionAuto, Version1}) {
+				t.Fatalf("case %d: modes = %v, want [auto v1]", i, modes)
+			}
+			if cached, ok := cache.Load(BinaryCacheKey(cmd)); !ok || cached != Version1 {
+				t.Fatalf("case %d: cached = (%q, %v), want (v1, true)", i, cached, ok)
+			}
+		}
+
+		// When strict-v1 fallback also fails, v1Err must be surfaced and nothing cached.
+		cache := &VersionCache{}
+		cmd := []string{os.Args[0], "strict-v1-both-fail"}
+		v2Err := &acpgo.RequestError{Code: acpgo.ErrorCodeUnsupportedProtocolVersion, Message: "v2 unsupported"}
+		v1Err := acpgo.AuthRequired("v1 api key missing")
+		_, _, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+			if mode == Version1 {
+				return nil, v1Err
+			}
+			return nil, v2Err
+		})
+		if err == nil || !strings.Contains(err.Error(), "v1 api key missing") {
+			t.Fatalf("expected v1Err surfaced on fallback failure, got %v", err)
+		}
+		if msg, ok := IsAuthRequiredError(err); !ok || !strings.Contains(msg, "v1 api key missing") {
+			t.Fatalf("IsAuthRequiredError on fallback failure = (%q, %v), want v1 auth error", msg, ok)
+		}
+		if cached, ok := cache.Load(BinaryCacheKey(cmd)); ok {
+			t.Fatalf("unexpected cached version %q when fallback failed", cached)
+		}
+	})
+}
+
 func pipeTransports(t *testing.T) (client, srv acpgo.Transport) {
 	t.Helper()
 	toClient, fromAgent := io.Pipe()
@@ -130,23 +270,42 @@ type stubV1Agent struct {
 	closed     []string
 	modeSet    string
 	authMethod string
+	allowList  bool
+	listFn     func(*acp1.ListSessionsRequest) (*acp1.ListSessionsResponse, error)
 }
 
 func (a *stubV1Agent) Initialize(context.Context, *acp1.InitializeRequest) (*acp1.InitializeResponse, error) {
+	a.mu.Lock()
+	allowList := a.allowList
+	a.mu.Unlock()
+	sessCaps := &acp1.SessionCapabilities{
+		Resume:  &acp1.SessionResumeCapabilities{},
+		Fork:    &acp1.SessionForkCapabilities{},
+		Close:   &acp1.SessionCloseCapabilities{},
+		Delete:  &acp1.SessionDeleteCapabilities{},
+		Options: &acp1.SessionOptionsCapabilities{},
+	}
+	if allowList {
+		sessCaps.List = &acp1.SessionListCapabilities{}
+	}
 	return &acp1.InitializeResponse{
 		ProtocolVersion: acp1.ProtocolVersion,
 		AuthMethods:     []acp1.AuthMethod{acp1.NewAuthMethod(acp1.AuthMethodAgent{ID: "token", Name: "Token"})},
 		AgentCapabilities: &acp1.AgentCapabilities{
-			LoadSession: ptr(true),
-			SessionCapabilities: &acp1.SessionCapabilities{
-				Resume:  &acp1.SessionResumeCapabilities{},
-				Fork:    &acp1.SessionForkCapabilities{},
-				Close:   &acp1.SessionCloseCapabilities{},
-				Delete:  &acp1.SessionDeleteCapabilities{},
-				Options: &acp1.SessionOptionsCapabilities{},
-			},
+			LoadSession:         ptr(true),
+			SessionCapabilities: sessCaps,
 		},
 	}, nil
+}
+
+func (a *stubV1Agent) ListSessions(_ context.Context, p *acp1.ListSessionsRequest) (*acp1.ListSessionsResponse, error) {
+	a.mu.Lock()
+	fn := a.listFn
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(p)
+	}
+	return &acp1.ListSessionsResponse{}, nil
 }
 
 func (a *stubV1Agent) Authenticate(_ context.Context, p *acp1.AuthenticateRequest) (*acp1.AuthenticateResponse, error) {
@@ -256,26 +415,35 @@ func (a *stubV1Agent) GetSessionOptions(context.Context, *acp1.SessionOptionsReq
 }
 
 type stubV2Agent struct {
-	conn       *acp2.AgentSideConnection
-	mu         sync.Mutex
-	nextID     int
-	resumeErr  error
-	deleted    []string
-	closed     []string
-	authMethod string
+	conn           *acp2.AgentSideConnection
+	mu             sync.Mutex
+	nextID         int
+	resumeErr      error
+	deleted        []string
+	closed         []string
+	authMethod     string
+	disableSession bool
+	listFn         func(*acp2.ListSessionsRequest) (*acp2.ListSessionsResponse, error)
 }
 
 func (a *stubV2Agent) Initialize(context.Context, *acp2.InitializeRequest) (*acp2.InitializeResponse, error) {
+	a.mu.Lock()
+	disableSession := a.disableSession
+	a.mu.Unlock()
+	var sessCaps *acp2.SessionCapabilities
+	if !disableSession {
+		sessCaps = &acp2.SessionCapabilities{
+			Fork:    &acp2.SessionForkCapabilities{},
+			Delete:  &acp2.SessionDeleteCapabilities{},
+			Options: &acp2.SessionOptionsCapabilities{},
+		}
+	}
 	return &acp2.InitializeResponse{
 		ProtocolVersion: acp2.ProtocolVersion,
 		Info:            acp2.Implementation{Name: "stub-v2", Version: "1.0"},
 		AuthMethods:     []acp2.AuthMethod{acp2.NewAuthMethod(acp2.AuthMethodAgent{MethodID: "token", Name: "Token"})},
 		Capabilities: &acp2.AgentCapabilities{
-			Session: &acp2.SessionCapabilities{
-				Fork:    &acp2.SessionForkCapabilities{},
-				Delete:  &acp2.SessionDeleteCapabilities{},
-				Options: &acp2.SessionOptionsCapabilities{},
-			},
+			Session: sessCaps,
 		},
 	}, nil
 }
@@ -304,7 +472,13 @@ func (a *stubV2Agent) NewSession(context.Context, *acp2.NewSessionRequest) (*acp
 	}, nil
 }
 
-func (a *stubV2Agent) ListSessions(context.Context, *acp2.ListSessionsRequest) (*acp2.ListSessionsResponse, error) {
+func (a *stubV2Agent) ListSessions(_ context.Context, p *acp2.ListSessionsRequest) (*acp2.ListSessionsResponse, error) {
+	a.mu.Lock()
+	fn := a.listFn
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(p)
+	}
 	return &acp2.ListSessionsResponse{}, nil
 }
 
@@ -538,6 +712,194 @@ func TestSessionLifecycleV1AndV2(t *testing.T) {
 		defer srv.mu.Unlock()
 		if !slices.Contains(srv.closed, "v2-forked") || !slices.Contains(srv.deleted, resNew.SessionID) {
 			t.Fatalf("closed=%v deleted=%v", srv.closed, srv.deleted)
+		}
+	})
+}
+
+func TestListSessionsV1AndV2Pagination(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unsupported_when_not_advertised", func(t *testing.T) {
+		ctx := t.Context()
+		// ACP v1 omits sessionCapabilities.list unless explicitly advertised.
+		v1ClientTr, v1SrvTr := pipeTransports(t)
+		v1Conn := acp1.NewAgentSideConnection(func(c *acp1.AgentSideConnection) acp1.Agent {
+			return &stubV1Agent{conn: c, allowList: false}
+		}, v1SrvTr)
+		go func() { _ = v1Conn.Start(ctx) }()
+
+		h := &recordingHandler{}
+		c1 := NewConnector(Version1, func(*acp1.ClientSideConnection) acp1.Client { return NewV1Client(h) }, BuildV1InitRequest("mako", "test", false, false), nil, nil)
+		ra1, err := c1.Connect(ctx, func(context.Context) (acpgo.Transport, error) { return v1ClientTr, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ra1.Close() })
+		if SessionCapabilities(ra1).SupportsList {
+			t.Fatal("v1 SupportsList should be false when sessionCapabilities.list is omitted")
+		}
+		if _, err := ListSessions(ctx, ra1, ""); !errors.Is(err, ErrListSessionsUnsupported) {
+			t.Fatalf("v1 ListSessions err = %v, want ErrListSessionsUnsupported", err)
+		}
+
+		// ACP v2 omits capabilities.session when session methods are unsupported.
+		clientTr, srvTr := pipeTransports(t)
+		agentConn := acp2.NewAgentSideConnection(func(c *acp2.AgentSideConnection) acp2.Agent {
+			return &stubV2Agent{conn: c, disableSession: true}
+		}, srvTr)
+		go func() { _ = agentConn.Start(ctx) }()
+
+		conn := NewConnector(Version2, nil, nil, func(*acp2.ClientSideConnection) acp2.Client { return NewV2Client(h) }, BuildV2InitRequest("mako", "test"))
+		ra, err := conn.Connect(ctx, func(context.Context) (acpgo.Transport, error) { return clientTr, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ra.Close() })
+
+		if SessionCapabilities(ra).SupportsList {
+			t.Fatal("v2 SupportsList should be false when capabilities.session is omitted")
+		}
+		if _, err := ListSessions(ctx, ra, ""); !errors.Is(err, ErrListSessionsUnsupported) {
+			t.Fatalf("v2 ListSessions err = %v, want ErrListSessionsUnsupported", err)
+		}
+	})
+
+	t.Run("v1_pagination_empty_cursor_and_cycle_guard", func(t *testing.T) {
+		ctx := t.Context()
+		workDir := t.TempDir()
+		clientTr, srvTr := pipeTransports(t)
+		var calls int
+		agentConn := acp1.NewAgentSideConnection(func(c *acp1.AgentSideConnection) acp1.Agent {
+			return &stubV1Agent{
+				conn:      c,
+				allowList: true,
+				listFn: func(req *acp1.ListSessionsRequest) (*acp1.ListSessionsResponse, error) {
+					calls++
+					if req.Cwd == nil || *req.Cwd != workDir {
+						return nil, fmt.Errorf("unexpected cwd %v, want %q", req.Cwd, workDir)
+					}
+					switch {
+					case req.Cursor == nil:
+						// Empty string is a valid non-nil cursor per ACP spec.
+						empty := ""
+						title := "First V1 Session"
+						ts := "2026-04-10T12:00:00Z"
+						return &acp1.ListSessionsResponse{
+							Sessions: []acp1.SessionInfo{
+								{SessionID: "ext-v1-1", Cwd: workDir, Title: &title, UpdatedAt: &ts},
+							},
+							NextCursor: &empty,
+						}, nil
+					case *req.Cursor == "":
+						c2 := "page-2"
+						title := "Second V1 Session"
+						return &acp1.ListSessionsResponse{
+							Sessions: []acp1.SessionInfo{
+								// Duplicate ID ext-v1-1 must be deduplicated.
+								{SessionID: "ext-v1-1", Cwd: workDir},
+								{SessionID: "ext-v1-2", Cwd: workDir, Title: &title},
+							},
+							NextCursor: &c2,
+						}, nil
+					default:
+						// Return repeated cursor to verify cycle termination.
+						c2 := "page-2"
+						return &acp1.ListSessionsResponse{
+							Sessions:   []acp1.SessionInfo{{SessionID: "ext-v1-3", Cwd: workDir}},
+							NextCursor: &c2,
+						}, nil
+					}
+				},
+			}
+		}, srvTr)
+		go func() { _ = agentConn.Start(ctx) }()
+
+		h := &recordingHandler{}
+		conn := NewConnector(Version1, func(*acp1.ClientSideConnection) acp1.Client { return NewV1Client(h) }, BuildV1InitRequest("mako", "test", false, false), nil, nil)
+		ra, err := conn.Connect(ctx, func(context.Context) (acpgo.Transport, error) { return clientTr, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ra.Close() })
+
+		if !SessionCapabilities(ra).SupportsList {
+			t.Fatal("SupportsList should be true on v1")
+		}
+		got, err := ListSessions(ctx, ra, workDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls != 3 {
+			t.Fatalf("calls = %d, want 3 (cycle must stop)", calls)
+		}
+		if len(got) != 3 {
+			t.Fatalf("len(got) = %d, want 3: %#v", len(got), got)
+		}
+		if got[0].SessionID != "ext-v1-1" || got[0].Title != "First V1 Session" || got[0].UpdatedAt.IsZero() {
+			t.Fatalf("got[0] = %#v", got[0])
+		}
+		if got[1].SessionID != "ext-v1-2" || got[2].SessionID != "ext-v1-3" {
+			t.Fatalf("got = %#v", got)
+		}
+	})
+
+	t.Run("v2_pagination", func(t *testing.T) {
+		ctx := t.Context()
+		workDir := t.TempDir()
+		extraDir := t.TempDir()
+		clientTr, srvTr := pipeTransports(t)
+		agentConn := acp2.NewAgentSideConnection(func(c *acp2.AgentSideConnection) acp2.Agent {
+			return &stubV2Agent{
+				conn: c,
+				listFn: func(req *acp2.ListSessionsRequest) (*acp2.ListSessionsResponse, error) {
+					if req.Cursor == nil {
+						next := acp2.SessionListCursor("tok-2")
+						title := "Copilot Session"
+						ts := "2026-04-12T08:30:00.5Z"
+						return &acp2.ListSessionsResponse{
+							Sessions: []acp2.SessionInfo{{
+								SessionID:             "ext-v2-a",
+								Cwd:                   acp2.AbsolutePath(workDir),
+								AdditionalDirectories: []acp2.AbsolutePath{acp2.AbsolutePath(extraDir)},
+								Title:                 &title,
+								UpdatedAt:             &ts,
+							}},
+							NextCursor: &next,
+						}, nil
+					}
+					archived := true
+					return &acp2.ListSessionsResponse{
+						Sessions: []acp2.SessionInfo{{
+							SessionID: "ext-v2-b",
+							Cwd:       acp2.AbsolutePath(workDir),
+							Archived:  &archived,
+						}},
+					}, nil
+				},
+			}
+		}, srvTr)
+		go func() { _ = agentConn.Start(ctx) }()
+
+		h := &recordingHandler{}
+		conn := NewConnector(Version2, nil, nil, func(*acp2.ClientSideConnection) acp2.Client { return NewV2Client(h) }, BuildV2InitRequest("mako", "test"))
+		ra, err := conn.Connect(ctx, func(context.Context) (acpgo.Transport, error) { return clientTr, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ra.Close() })
+
+		got, err := ListSessions(ctx, ra, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("len(got) = %d, want 2: %#v", len(got), got)
+		}
+		if got[0].SessionID != "ext-v2-a" || got[0].Title != "Copilot Session" || !slices.Equal(got[0].AdditionalDirectories, []string{extraDir}) {
+			t.Fatalf("got[0] = %#v", got[0])
+		}
+		if got[1].SessionID != "ext-v2-b" || !got[1].Archived {
+			t.Fatalf("got[1] = %#v", got[1])
 		}
 	})
 }

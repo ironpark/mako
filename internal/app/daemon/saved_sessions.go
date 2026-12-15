@@ -537,12 +537,16 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 	return s, nil
 }
 
-func (d *Daemon) preflightLaunch(ctx context.Context, req *protocol.OpenSession, inherited string) error {
-	return d.preflightLaunchOrigin(ctx, req, launchgate.SandboxOrigin{ParentFloor: inherited})
+func (d *Daemon) preflightLaunchForRecord(ctx context.Context, req *protocol.OpenSession, inherited string, rec *sessionstore.Record) error {
+	return d.preflightLaunchOriginForRecord(ctx, req, launchgate.SandboxOrigin{ParentFloor: inherited}, rec)
 }
 
 func (d *Daemon) preflightLaunchOrigin(ctx context.Context, req *protocol.OpenSession, origin launchgate.SandboxOrigin) error {
-	launch, err := recordResolveLaunch(nil, req, req.GetEnv(), d.agents())
+	return d.preflightLaunchOriginForRecord(ctx, req, origin, nil)
+}
+
+func (d *Daemon) preflightLaunchOriginForRecord(ctx context.Context, req *protocol.OpenSession, origin launchgate.SandboxOrigin, rec *sessionstore.Record) error {
+	launch, err := recordResolveLaunch(rec, req, req.GetEnv(), d.agents())
 	if err != nil {
 		return err
 	}
@@ -554,7 +558,7 @@ func (d *Daemon) preflightLaunchOrigin(ctx context.Context, req *protocol.OpenSe
 	}
 	var extraDirs []string
 	if dir != "" {
-		extraDirs = d.projectDirs(dir)
+		extraDirs = d.sessionExtraDirs(dir, rec)
 	}
 	// Preflight checks launch eligibility + sandbox confinement without
 	// requiring dir to exist when Project is omitted.

@@ -990,6 +990,17 @@ func (c *Client) SendAgentMessage(ctx context.Context, req *protocol.SendAgentMe
 	return request[*protocol.AgentMessage](ctx, c, protocol.TypeSendAgentMessage, req)
 }
 
+// ListExternalACPSessions queries a configured ACP agent via session/list.
+func (c *Client) ListExternalACPSessions(ctx context.Context, req *protocol.ListExternalACPSessions) (*protocol.ExternalACPSessions, error) {
+	return request[*protocol.ExternalACPSessions](ctx, c, protocol.TypeListExternalACPSessions, req)
+}
+
+// ImportExternalACPSession imports an external ACP session into Mako's saved
+// session store.
+func (c *Client) ImportExternalACPSession(ctx context.Context, req *protocol.ImportExternalACPSession) (*protocol.ImportedExternalACPSession, error) {
+	return request[*protocol.ImportedExternalACPSession](ctx, c, protocol.TypeImportExternalACPSession, req)
+}
+
 // OpenStream opens a dedicated greeted protocol stream to the connected daemon.
 // Callers are responsible for closing the returned stream when done.
 func (c *Client) OpenStream(ctx context.Context) (*transport.Stream, error) {

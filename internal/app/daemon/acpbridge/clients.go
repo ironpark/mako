@@ -246,12 +246,20 @@ func (b *Bridge) HandleSessionUpdate(_ context.Context, upd acpproto.SessionUpda
 		return nil
 	}
 	switch u := upd.Body.(type) {
+	case acpproto.UserMessageChunk:
+		if b.hydrating.Load() {
+			b.appendHydratedUserDelta(u.MessageID, u.Text)
+		}
+	case acpproto.UserMessageReplace:
+		if b.hydrating.Load() {
+			b.replaceHydratedUserText(u.MessageID, u.Text)
+		}
 	case acpproto.AgentMessageChunk:
 		b.appendAssistantDelta(u.MessageID, u.Text)
 	case acpproto.AgentMessageImage:
 		b.appendAssistantImage(u.MessageID, u.MIMEType, u.Data)
 	case acpproto.AgentMessageReplace:
-		if b.replaying.Load() {
+		if b.replaying.Load() && !b.hydrating.Load() {
 			return nil
 		}
 		var imgs []string
@@ -534,7 +542,7 @@ func (m *Manager) RunOneShot(
 	// rejected immediately so the call never blocks indefinitely.
 	bridge, err := m.Start(
 		runCtx, nil, nil, runID, cl,
-		nil, convID, logPath, "", false,
+		nil, convID, logPath, "", false, false,
 	)
 	if err != nil {
 		return nil, err

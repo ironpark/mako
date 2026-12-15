@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -122,15 +124,20 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	}
 	savedSandbox := ""
 	var pinnedRepo, pinnedRemote *string
+	var savedExtraDirs []string
 	if hasSaved {
 		savedSandbox = saved.Def.Sandbox
 		pinnedRepo = saved.Def.PinnedRepo
 		pinnedRemote = saved.Def.PinnedRemote
+		if len(saved.Place.ExtraDirs) > 0 &&
+			(saved.Place.Project == "" || nextReq.GetProject() == "" || filepath.Clean(saved.Place.Project) == filepath.Clean(nextReq.GetProject())) {
+			savedExtraDirs = slices.Clone(saved.Place.ExtraDirs)
+		}
 	}
 	// The session the rewind or fork starts runs in the sandbox this one ran
 	// in, at least: one its launch can't run in is refused before the agent
 	// forks the conversation, or its transcript is copied.
-	if err := d.preflightLaunch(ctx, nextReq, savedSandbox); err != nil {
+	if err := d.preflightLaunchForRecord(ctx, nextReq, savedSandbox, saved); err != nil {
 		return nil, err
 	}
 	if err := d.checkSessionLimit(""); err != nil {
@@ -179,7 +186,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	}
 
 	freshOMPACP := zeroTurns && recordIsOMPACPFor(saved, info)
-	if zeroTurns && !freshOMPACP {
+	if zeroTurns && !freshOMPACP && len(savedExtraDirs) == 0 {
 		// A conversation of its own, in the sandbox the session ran in
 		// at least, which its parent may have given it and its agent's
 		// settings no longer do.
@@ -210,7 +217,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	if sameTarget {
 		copyEnvFrom = sessionID
 	}
-	s, err := d.openForkedSession(ctx, copyEnvFrom, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, savedSandbox, pinnedRepo, pinnedRemote, freshOMPACP)
+	s, err := d.openForkedSession(ctx, copyEnvFrom, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, savedSandbox, pinnedRepo, pinnedRemote, savedExtraDirs, freshOMPACP, zeroTurns)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +309,7 @@ func (d *Daemon) rewindCodexSession(
 		AgentName: agentName,
 		Profile:   nextReq.GetProfile(),
 		Dir:       info.GetProject(),
-		ExtraDirs: d.projectDirs(info.GetProject()),
+		ExtraDirs: d.sessionExtraDirs(info.GetProject(), saved),
 		Origin:    origin,
 		OneShot:   true,
 	})
@@ -386,16 +393,19 @@ func (d *Daemon) rewindCodexSession(
 
 // openForkedSession starts a brand-new Mako session bound to a freshly forked
 // conversation ID and transcript path.
-// A zero-turn OMP ACP rewind uses the same seed to keep the source protocol.
+// A zero-turn OMP ACP rewind (or a zero-turn rewind of a multi-root session
+// carrying Place.ExtraDirs) uses the same seed to preserve protocol and extra
+// workspace directories.
 func (d *Daemon) openForkedSession(
 	ctx context.Context,
 	sourceID string,
 	req *protocol.OpenSession,
 	name, conversationID, transcriptPath, acpSessionID, sandboxOf string,
 	pinnedRepo, pinnedRemote *string,
-	freshOMPACP bool,
+	extraDirs []string,
+	freshOMPACP, forceFresh bool,
 ) (*session.Session, error) {
-	if conversationID == "" && !freshOMPACP {
+	if conversationID == "" && !freshOMPACP && !forceFresh {
 		return nil, errors.New("rewind: forked conversation ID is empty")
 	}
 	id := newSessionID()
@@ -416,8 +426,9 @@ func (d *Daemon) openForkedSession(
 			Name: name,
 		},
 		Place: sessionstore.Place{
-			Project:  req.GetProject(),
-			Worktree: proto.CloneOf(req.GetWorktree()),
+			Project:   req.GetProject(),
+			ExtraDirs: slices.Clone(extraDirs),
+			Worktree:  proto.CloneOf(req.GetWorktree()),
 		},
 		Conv: sessionstore.Conversation{
 			ConversationID: conversationID,
@@ -425,7 +436,7 @@ func (d *Daemon) openForkedSession(
 			ACPSessionID:   acpSessionID,
 		},
 		Outbox: sessionstore.Outbox{
-			ForceFresh: freshOMPACP,
+			ForceFresh: freshOMPACP || forceFresh,
 		},
 	}
 

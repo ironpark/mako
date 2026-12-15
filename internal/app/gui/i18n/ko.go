@@ -508,6 +508,10 @@ var catalogKo = gguii18n.Catalog{
 		"line %d: write it as NAME=value":                           "%d번째 줄: NAME=value 형식으로 쓰세요",
 		"an agent's name has no spaces or colons":                   "에이전트 이름에 공백이나 콜론을 쓸 수 없습니다",
 		"there is already an agent named %s":                        "%s라는 에이전트가 이미 있습니다",
+		"unknown ACP preset %s":                                     "알 수 없는 ACP 프리셋: %s",
+		"ACP presets":                                               "ACP 프리셋",
+		"Quick-add well-known ACP CLIs with their recommended command, version, and sandbox settings.": "주요 ACP CLI를 권장 명령, 버전, 샌드박스 설정과 함께 빠르게 추가합니다.",
+		"Add %s preset": "%s 프리셋 추가",
 
 		// Settings: nodes and about
 		"mako runs terminal agents on any of your computers and drives them from one place.": "mako는 내 모든 컴퓨터에서 터미널 에이전트를 실행하고 한곳에서 다룹니다.",

@@ -134,5 +134,24 @@ Configure ACP agents in `~/.mako/config.json` under `"agents"`, or through **Set
 - **Permission Policies**: Every ACP `session/request_permission` call is normalized to Mako's canonical tool kinds (`read`, `edit`, `write`, `search`, `shell`, `fetch`, `web_search`) and evaluated against `policies.json` and `.mako/policy.toml` before surfacing an approval card or honoring `permission: "yolo"`. An explicit `deny` rule can never be bypassed by YOLO mode.
 - **Safe-by-default v1 client callbacks**: Both `acp.allow_fs` and `acp.allow_terminal` default to `false` (not advertised in `clientCapabilities`). When enabled:
   - `fs/*` paths are symlink-resolved, verified against the session's workspace roots, opened via `os.Root` to eliminate symlink TOCTOU races, blocked from touching `.git/hooks`, `.git/config`, `.git/modules`, `~/.mako`, or `~/.ssh`, and evaluated against Mako deny policies.
-  - `terminal/*` commands are evaluated against Mako deny policies, verified to run within workspace roots, wrapped in the session's `sandbox.Command` when sandboxed, stripped of sensitive sandbox env overrides, and terminated by process group (`-pgid`) on kill, release, or session close.
-- **Process group cleanup**: Every ACP subprocess runs in its own process group (`Setpgid: true`), and teardown kills `-pgid` so grandchild processes never leak.
+  - `terminal/*` commands are evaluated against Mako deny policies, verified to run within workspace roots, wrapped in the session's `sandbox.Command` when sandboxed, stripped of sensitive sandbox env overrides, and terminated as a full process tree (`-pgid` on Unix, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Win32 Job Object on Windows) on kill, release, or session close.
+- **Process-tree cleanup**: Every ACP subprocess and client-hosted terminal runs in its own process group (`Setpgid: true`, `-pgid` teardown) on Unix and inside a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Win32 Job Object on Windows so grandchild processes never leak on cancel, fallback probe rejection, kill, or shutdown.
+
+---
+
+## Presets, External Session Discovery (`session/list`), and Verified Binary Install
+
+- **Quick-add presets**: Add built-in presets (`copilot`, `opencode-acp`, `gemini-acp`, `goose-acp`, `claude-code-acp` as `claude-acp`) from **Settings ▸ Agents ▸ ACP presets** or from the CLI:
+  ```sh
+  mako acp presets
+  mako acp presets --add copilot
+  ```
+- **External session discovery & import**: When a configured ACP agent advertises `session/list`, discover its persisted sessions and import any session into Mako's session store (preserving `additionalDirectories` and hydrating prior conversation turns via `session/load` when resumed):
+  ```sh
+  mako acp sessions copilot[:profile] [--profile <name>] [--cwd <dir>] [--unimported]
+  mako acp import copilot[:profile] <acp-session-id> [--profile <name>] [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach]
+  ```
+- **SHA-256 verified binary installer**: Download raw binaries or `.tar.gz`/`.zip` archives over HTTPS and atomically install them into `<mako-config-dir>/bin` (which Mako searches automatically alongside `PATH`) only after SHA-256 verification succeeds. Pass `--configure` to register the agent in `config.json` (and `--force` to overwrite an existing or built-in entry):
+  ```sh
+  mako acp install copilot --url https://example.com/copilot.tar.gz --sha256 <64-hex> [--configure] [--force]
+  ```

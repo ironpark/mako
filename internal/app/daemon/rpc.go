@@ -403,6 +403,14 @@ func stampTunnelReply[R proto.Message](d *Daemon, nodeID string, reply R) R {
 				return any(cp).(R)
 			}
 		}
+	case *protocol.ImportedExternalACPSession:
+		if v != nil {
+			if cpSI, ok := restampNodeID(v.GetSession(), remoteID, nodeID); ok {
+				cp := proto.CloneOf(v)
+				cp.Session = cpSI
+				return any(cp).(R)
+			}
+		}
 	}
 	return reply
 }
@@ -441,6 +449,13 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
 				Message: "meta prompts require an updated daemon on the target node",
+			}
+		}
+	case *protocol.ListExternalACPSessions, *protocol.ImportExternalACPSession:
+		if node.GetRevision() < protocol.RevisionACPSessionDiscovery {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "external ACP session discovery requires an updated daemon on the target node",
 			}
 		}
 	case *protocol.ListConnectedClients, *protocol.TriggerClientAction:

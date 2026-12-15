@@ -559,6 +559,86 @@ var cliCommandCatalog = []cliCommandSpec{
 		},
 	},
 	{
+		Name:    "acp",
+		Summary: "Manage ACP presets, external sessions, and verified ACP agent binaries",
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "presets",
+				Summary:     "List or quick-add built-in ACP CLI presets",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{
+						Name:       "add",
+						ValueName:  "preset",
+						Summary:    "Quick-add a built-in ACP preset to config.json",
+						DoubleDash: true,
+						Value:      valueSpec{Choices: acpPresetCompletionChoices()},
+					},
+					{Name: "name", ValueName: "agent", Summary: "Override agent key when adding a preset", DoubleDash: true},
+					{Name: "force", Summary: "Overwrite existing agent configuration when adding", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "sessions",
+				Summary:     "Discover external ACP sessions via session/list",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "profile", ValueName: "name", Summary: "Agent profile name", DoubleDash: true},
+					{Name: "cwd", ValueName: "dir", Summary: "Filter external sessions by workspace directory", DoubleDash: true, Value: dirValue},
+					{Name: "unimported", Summary: "Omit sessions already imported into Mako", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{{Name: "agent[:profile]"}},
+			},
+			{
+				Name:        "import",
+				Summary:     "Import an external ACP session into Mako's session store",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "profile", ValueName: "name", Summary: "Agent profile name", DoubleDash: true},
+					{Name: "cwd", ValueName: "dir", Summary: "Workspace directory (auto-resolved via session/list when omitted)", DoubleDash: true, Value: dirValue},
+					{Name: "add-dir", ValueName: "dir", Summary: "Additional workspace directory (repeatable)", DoubleDash: true, Value: dirValue},
+					{Name: "title", ValueName: "title", Summary: "Custom session title override", DoubleDash: true},
+					{Name: "attach", Summary: "Resume and attach to the imported session immediately", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "agent[:profile]"},
+					{Name: "acp-session-id"},
+				},
+			},
+			{
+				Name:        "install",
+				Summary:     "Download and atomically install a SHA-256 verified ACP binary",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "url", ValueName: "url", Summary: "HTTPS download URL for the binary or archive", DoubleDash: true},
+					{Name: "sha256", ValueName: "hex", Summary: "Expected 64-character hex SHA-256 checksum", DoubleDash: true},
+					{Name: "dir", ValueName: "dir", Summary: "Installation directory (default: <mako-config-dir>/bin)", DoubleDash: true, Value: dirValue},
+					{
+						Name:       "format",
+						ValueName:  "format",
+						Summary:    "Payload format: raw, tar.gz, or zip",
+						DoubleDash: true,
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "raw", Description: "Raw executable binary"},
+								{Value: "tar.gz", Description: "Gzip-compressed tar archive"},
+								{Value: "zip", Description: "ZIP archive"},
+							},
+						},
+					},
+					{Name: "configure", Summary: "Register or update the ACP agent in config.json", DoubleDash: true},
+					{Name: "force", Summary: "Overwrite an existing or built-in agent entry when --configure is set", DoubleDash: true},
+					{Name: "allow-insecure-http", Summary: "Permit plain http:// URLs for non-loopback mirrors", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{{Name: "name-or-preset", Value: valueSpec{Choices: acpPresetCompletionChoices()}}},
+			},
+		},
+	},
+	{
 		Name:    "skill",
 		Summary: "Manage Mako skills and startup hooks for external agents",
 		Subcommands: []cliCommandSpec{

@@ -152,13 +152,12 @@ type acpManagedTerminal struct {
 }
 
 // kill interrupts the terminal's command and everything it spawned, keeping
-// its ID live so a WaitForTerminalExit blocked on it unwinds.
+// its ID live so a WaitForTerminalExit blocked on it unwinds. On Windows, a
+// Job Object handle terminates surviving background grandchildren even if the
+// root command already exited; on Unix, Tree.Kill never signals -pid once the
+// root command has been reaped, avoiding any reused-PID hazard.
 func (mt *acpManagedTerminal) kill() {
-	select {
-	case <-mt.exited:
-	default:
-		mt.tree.Kill(mt.exited, acpTerminalKillGrace)
-	}
+	mt.tree.Kill(mt.exited, acpTerminalKillGrace)
 }
 
 // release kills the terminal and frees its process tree: on Windows, closing
@@ -166,6 +165,13 @@ func (mt *acpManagedTerminal) kill() {
 func (mt *acpManagedTerminal) release() {
 	mt.kill()
 	mt.tree.Close()
+}
+
+func (b *Bridge) effectiveTerminalWaitDelay() time.Duration {
+	if b != nil && b.terminalWaitDelay > 0 {
+		return b.terminalWaitDelay
+	}
+	return acpTerminalWaitDelay
 }
 
 // acpTailBuffer keeps at most limit bytes of terminal output, truncating from
@@ -1179,19 +1185,31 @@ func (b *Bridge) CreateTerminal(ctx context.Context, params *acp1.CreateTerminal
 			limit = int(*params.OutputByteLimit)
 		}
 	}
-	outBuf := newACPTailBuffer(limit)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = cwd
-	cmd.Env = agent.BuildChildEnv(os.Environ(), env)
-	cmd.Stdout = outBuf
-	cmd.Stderr = outBuf
-	cmd.WaitDelay = acpTerminalWaitDelay
-
-	tree, err := bridgehost.StartTree(cmd)
+	outR, outW, err := os.Pipe()
 	if err != nil {
 		releaseSlot()
 		return nil, err
 	}
+	outBuf := newACPTailBuffer(limit)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = cwd
+	cmd.Env = agent.BuildChildEnv(os.Environ(), env)
+	cmd.Stdout = outW
+	cmd.Stderr = outW
+
+	tree, err := bridgehost.StartTree(cmd)
+	_ = outW.Close()
+	if err != nil {
+		_ = outR.Close()
+		releaseSlot()
+		return nil, err
+	}
+	pipeDone := make(chan struct{})
+	go func() {
+		defer close(pipeDone)
+		_, _ = io.Copy(outBuf, outR)
+		_ = outR.Close()
+	}()
 	mt := &acpManagedTerminal{
 		id:     termID,
 		cmd:    cmd,
@@ -1204,15 +1222,37 @@ func (b *Bridge) CreateTerminal(ctx context.Context, params *acp1.CreateTerminal
 		delete(b.terms, termID)
 		b.mu.Unlock()
 		tree.Kill(nil, 0)
-		_ = cmd.Wait()
+		_ = outR.Close()
+		<-pipeDone
+		_ = tree.Reap(cmd)
 		tree.Close()
 		return nil, errors.New("acp terminal: session closed")
 	}
 	b.terms[termID] = mt
 	b.mu.Unlock()
 
+	waitDelay := b.effectiveTerminalWaitDelay()
 	go func() {
-		err := cmd.Wait()
+		// Wait for the root terminal command to exit without reaping its PID.
+		tree.WaitLeaderExit()
+
+		// Give inherited stdio pipes up to waitDelay to drain naturally. If
+		// background descendants hold stdout/stderr open past waitDelay, kill
+		// the process group immediately while the leader PID is still un-reaped
+		// (never deferred until a future terminal/release after Wait reaped pid).
+		select {
+		case <-pipeDone:
+		case <-time.After(waitDelay):
+			tree.Kill(nil, 0)
+			select {
+			case <-pipeDone:
+			case <-time.After(100 * time.Millisecond):
+				_ = outR.Close()
+				<-pipeDone
+			}
+		}
+
+		err := tree.Reap(cmd)
 		status := &acp1.TerminalExitStatus{}
 		if err == nil {
 			code := uint32(0)
