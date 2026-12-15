@@ -174,40 +174,9 @@ type originPattern struct {
 func parseOriginPatterns(raw []string) ([]originPattern, error) {
 	out := make([]originPattern, 0, len(raw))
 	for _, s := range raw {
-		scheme, rest, ok := strings.Cut(s, "://")
-		if !ok {
-			return nil, fmt.Errorf("ahp: origin %q must include scheme (http:// or https://)", s)
-		}
-		scheme = strings.ToLower(scheme)
-		if scheme != "http" && scheme != "https" {
-			return nil, fmt.Errorf("ahp: origin %q has unsupported scheme %q", s, scheme)
-		}
-		if rest == "" || strings.ContainsAny(rest, `/?#@\`) {
-			return nil, fmt.Errorf("ahp: origin %q must be scheme://host[:port]", s)
-		}
-		hostPat := strings.ToLower(rest)
-		if strings.ContainsAny(hostPat, "[]") {
-			if !strings.HasPrefix(hostPat, "[") {
-				return nil, fmt.Errorf("ahp: bad origin pattern %q: unexpected bracket", s)
-			}
-			closeIdx := strings.IndexByte(hostPat, ']')
-			if closeIdx <= 1 {
-				return nil, fmt.Errorf("ahp: bad origin pattern %q: invalid IPv6 host", s)
-			}
-			ipLit := hostPat[1:closeIdx]
-			if net.ParseIP(ipLit) == nil || !strings.Contains(ipLit, ":") {
-				return nil, fmt.Errorf("ahp: bad origin pattern %q: invalid IPv6 host %q", s, ipLit)
-			}
-			suffix := hostPat[closeIdx+1:]
-			if strings.ContainsAny(suffix, "[]") || (suffix != "" && !strings.HasPrefix(suffix, ":")) {
-				return nil, fmt.Errorf("ahp: bad origin pattern %q: invalid port suffix %q", s, suffix)
-			}
-			// Escape IPv6 brackets so path.Match matches them literally
-			// instead of treating [...] as a character-class expression.
-			hostPat = `\[` + ipLit + `\]` + suffix
-		}
-		if _, err := path.Match(hostPat, ""); err != nil {
-			return nil, fmt.Errorf("ahp: bad origin pattern %q: %w", s, err)
+		scheme, hostPat, err := config.ParseAHPOriginPattern(s)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, originPattern{scheme: scheme, host: hostPat})
 	}

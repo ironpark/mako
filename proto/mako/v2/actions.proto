@@ -75,10 +75,12 @@ message ActionPrompt {
 }
 
 // WatchActionPrompts subscribes to live custom-action prompt lifecycle events.
-// When node_id is empty on a local front-end stream, the daemon streams prompts
-// from itself and reachable trusted mesh peers.
+// When node_id is empty on a local front-end stream and local_only is false,
+// the daemon streams prompts from itself and reachable trusted mesh peers.
+// Peer watchers set local_only to prevent cascading fan-out or loops.
 message WatchActionPrompts {
   string node_id = 1;
+  bool local_only = 2;
 }
 
 // ActionPromptEvent notifies subscribers when an interactive prompt opens or

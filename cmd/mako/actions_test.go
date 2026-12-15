@@ -16,11 +16,12 @@ import (
 
 func TestActionListAndRunWithInputs(t *testing.T) {
 	var (
-		mu         sync.Mutex
-		promptSubs []chan *protocol.ActionPromptEvent
-		openPrompt *protocol.ActionPromptEvent
-		answers    []*protocol.AnswerActionPrompt
-		answerCh   = make(chan string, 4)
+		mu              sync.Mutex
+		promptSubs      []chan *protocol.ActionPromptEvent
+		openPrompt      *protocol.ActionPromptEvent
+		answers         []*protocol.AnswerActionPrompt
+		answerCh        = make(chan *protocol.AnswerActionPrompt, 4)
+		failPromptWatch bool
 	)
 
 	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
@@ -41,6 +42,14 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 			})
 
 		case protocol.TypeWatchActionPrompts:
+			mu.Lock()
+			shouldFail := failPromptWatch
+			mu.Unlock()
+			if shouldFail {
+				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "prompt watch refused"})
+				return
+			}
+
 			subCh := make(chan *protocol.ActionPromptEvent, 8)
 			mu.Lock()
 			if openPrompt != nil {
@@ -72,7 +81,7 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 			mu.Lock()
 			answers = append(answers, req)
 			mu.Unlock()
-			answerCh <- req.GetValue()
+			answerCh <- req
 			_ = s.Send(protocol.TypeAnswerActionPromptResult, env.GetId(), &protocol.AnswerActionPromptResult{
 				PromptId: req.GetPromptId(),
 				Accepted: true,
@@ -80,8 +89,7 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 
 		case protocol.TypeRunCustomAction:
 			req, _ := protocol.Body[*protocol.RunCustomAction](env)
-			// Emit a pick prompt and an input prompt to any subscribed WatchActionPrompts stream.
-			sendPrompt := func(p *protocol.ActionPrompt) string {
+			sendPrompt := func(p *protocol.ActionPrompt) (string, bool) {
 				ev := &protocol.ActionPromptEvent{
 					PromptId: p.GetPromptId(),
 					NodeId:   "local-node",
@@ -102,13 +110,13 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 						openPrompt = nil
 					}
 					mu.Unlock()
-					return ans
+					return ans.GetValue(), ans.GetCancelled()
 				case <-t.Context().Done():
-					return ""
+					return "", true
 				}
 			}
 
-			picked := sendPrompt(&protocol.ActionPrompt{
+			picked, c1 := sendPrompt(&protocol.ActionPrompt{
 				PromptId: "p-1",
 				NodeId:   "local-node",
 				ActionId: req.GetActionId(),
@@ -120,7 +128,11 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 					{Id: "prod", Label: "Production"},
 				},
 			})
-			typed := sendPrompt(&protocol.ActionPrompt{
+			if c1 {
+				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "prompt cancelled"})
+				return
+			}
+			typed, c2 := sendPrompt(&protocol.ActionPrompt{
 				PromptId: "p-2",
 				NodeId:   "local-node",
 				ActionId: req.GetActionId(),
@@ -128,6 +140,10 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 				Kind:     protocol.ActionPromptKindInput,
 				Prompt:   "Branch?",
 			})
+			if c2 {
+				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "prompt cancelled"})
+				return
+			}
 			valBytes, _ := json.Marshal(map[string]any{
 				"env":    picked,
 				"branch": typed,
@@ -171,7 +187,7 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 	errBuf.Reset()
 	if err := actionCmd(t.Context(), c, "", "", []string{
 		"run", "deploy",
-		"--input", "Production", // matches Label -> resolves to Id "prod"
+		"--input", "Production",
 		"--input", "feat/101",
 		"--json",
 		"region=us-east",
@@ -199,17 +215,44 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 	if gotAnswers != 2 {
 		t.Fatalf("answers count = %d, want 2", gotAnswers)
 	}
+
+	// 3. Supplying fewer --input values than prompts fails fast and cancels the extra prompt instead of hanging!
+	out.Reset()
+	errBuf.Reset()
+	shortErr := actionCmd(t.Context(), c, "", "", []string{
+		"run", "deploy",
+		"--input", "Production",
+	}, &out, &errBuf)
+	if shortErr == nil || !strings.Contains(shortErr.Error(), "only 1 --input value(s) were supplied") {
+		t.Fatalf("expected insufficient --input error, got %v", shortErr)
+	}
+
+	// 4. WatchActionPrompts error is surfaced immediately instead of ignored!
+	mu.Lock()
+	failPromptWatch = true
+	mu.Unlock()
+	watchErr := actionCmd(t.Context(), c, "", "", []string{
+		"run", "deploy",
+		"--input", "Production",
+	}, &out, &errBuf)
+	if watchErr == nil || !strings.Contains(watchErr.Error(), "prompt watch refused") {
+		t.Fatalf("expected WatchActionPrompts error, got %v", watchErr)
+	}
 }
 
 func TestConfigCheckValidAndBrokenFiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("MAKO_HOME", home)
 
-	// Valid config.json, gui.json, and actions.js -> exit 0.
+	// Valid config.json (with wildcard ahp.origins), gui.json (with key_sequences), and actions.js -> exit 0.
 	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{
   "node_id": "n-1",
   "name": "laptop",
-  "p2p": { "disabled": true }
+  "p2p": { "disabled": true },
+  "ahp": {
+    "listen": "127.0.0.1:8787",
+    "origins": ["http://localhost:*", "http://127.0.0.1:*"]
+  }
 }`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +260,11 @@ func TestConfigCheckValidAndBrokenFiles(t *testing.T) {
   "theme": "dark",
   "shortcuts": {
     "action:ship": "cmd+shift+y"
-  }
+  },
+  "key_sequences": {
+    "g p": "command_palette"
+  },
+  "sequence_timeout_ms": 400
 }`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -283,5 +330,62 @@ mako.every("10s", () => {});
 		if !strings.Contains(out.String(), needle) {
 			t.Fatalf("text output missing %q:\n%s", needle, out.String())
 		}
+	}
+
+	// Connected daemon check_only errors (e.g. hanging script step-budget interrupt
+	// or RPC error) must NOT be swallowed as OK when pure-Go ValidateSource passed!
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"node_id":"n-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "gui.json"), []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "actions.js"), []byte(`while (true) {}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sockDir, err := os.MkdirTemp("/tmp", "mkchk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "d.sock")
+	ln, err := transport.Listen(sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				s := transport.NewStream(conn)
+				if _, rerr := s.Recv(); rerr != nil {
+					return
+				}
+				node := &protocol.Node{Id: "local", Name: "local", Revision: protocol.RevisionCustomActions}
+				if serr := s.Send(protocol.TypeWelcome, "", &protocol.Welcome{Node: node}); serr != nil {
+					return
+				}
+				env, rerr := s.Recv()
+				if rerr != nil {
+					return
+				}
+				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "execution interrupted: exceeded step budget"})
+			}()
+		}
+	}()
+
+	out.Reset()
+	err = configCmd(t.Context(), sockPath, []string{"check", "--json"}, &out)
+	if !errors.As(err, &exitErr) || exitErr.code == 0 {
+		t.Fatalf("expected connected daemon check error to fail config check, got %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "exceeded step budget") {
+		t.Fatalf("expected daemon step-budget error in report, got:\n%s", out.String())
 	}
 }

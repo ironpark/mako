@@ -22,13 +22,21 @@ import (
 )
 
 var (
-	errCustomActionsDirectSSH = errors.New("custom actions require a Mako daemon and are not supported on direct-SSH hosts")
-	errCustomActionsCheckPeer = errors.New("check_only is only allowed on the local daemon socket")
+	errCustomActionsDirectSSH      = errors.New("custom actions require a Mako daemon and are not supported on direct-SSH hosts")
+	errCustomActionsCheckLocalOnly = errors.New("check_only is only allowed on the local daemon socket")
+	errCustomActionsExternalCreate = errors.New("mako.sessions.open is disabled for external AHP front-ends without ahp.allow_create")
 )
 
 var customActionLifecycleTopics = map[session.LifecycleEventKind]string{
 	session.LifecycleStatus:        actionspec.EventSessionStatus,
 	session.LifecycleTurnCompleted: actionspec.EventSessionDone,
+}
+
+func (d *Daemon) allowExternalCreate(ctx context.Context) bool {
+	if !isExternalFrontEnd(ctx) {
+		return true
+	}
+	return d.config().AHP.AllowCreate
 }
 
 func (d *Daemon) customActionsDir() string {
@@ -49,7 +57,7 @@ func (d *Daemon) actionsEngine() *customactions.Engine {
 	var scriptPath, cacheDir string
 	if dir != "" {
 		scriptPath = filepath.Join(dir, "actions.js")
-		cacheDir = filepath.Join(dir, "cache", "qngg-actions")
+		cacheDir = filepath.Join(dir, "plugin-data", ".compiled", "_qngg")
 	}
 	d.customActions = customactions.New(customactions.Config{
 		ScriptPath: scriptPath,
@@ -190,6 +198,9 @@ func (h daemonCustomActionsHost) ListSessions(_ context.Context) ([]customaction
 }
 
 func (h daemonCustomActionsHost) OpenSession(ctx context.Context, req customactions.OpenSessionRequest) (customactions.SessionSummary, error) {
+	if !h.d.allowExternalCreate(ctx) {
+		return customactions.SessionSummary{}, errCustomActionsExternalCreate
+	}
 	agentName, profile := splitCustomActionAgentTarget(req.Agent, req.Profile)
 	if agentName == "" {
 		return customactions.SessionSummary{}, errors.New("mako.sessions.open: agent is required")
@@ -214,7 +225,22 @@ func (h daemonCustomActionsHost) OpenSession(ctx context.Context, req customacti
 	origin := launchgate.SandboxOrigin{
 		FolderTaint: h.d.folderSandbox(project),
 	}
-	s, err := h.d.openSession(launchgate.WithOrigin(ctx, origin), openReq)
+	spawnCtx := ctx
+	if callerSID := customactions.CallerSessionID(ctx); callerSID != "" {
+		pmode, pknown := h.d.storeSessions().Sandbox(callerSID)
+		if !pknown {
+			return customactions.SessionSummary{}, fmt.Errorf("mako.sessions.open: unknown invoking session %q: cannot determine sandbox", callerSID)
+		}
+		openReq.ParentSessionId = callerSID
+		floor := pmode
+		if ref, refErr := h.d.storeSessions().LiveExecRef(callerSID); refErr == nil && !ref.IsZero() {
+			origin.Parent = ref
+			floor = launchgate.JoinFloors(floor, ref.Origin().SandboxFloor)
+		}
+		origin.ParentFloor = floor
+		spawnCtx = withSandboxFloor(spawnCtx, floor)
+	}
+	s, err := h.d.openSession(launchgate.WithOrigin(spawnCtx, origin), openReq)
 	if err != nil {
 		return customactions.SessionSummary{}, err
 	}
@@ -280,11 +306,20 @@ func (d *Daemon) handleListCustomActions(ctx context.Context, stream *transport.
 	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
-	if (fromPeer || isFromPeer(ctx)) && (req.GetCheckOnly() || len(req.GetCheckSource()) > 0) {
-		return errCustomActionsCheckPeer
+	isCheck := req.GetCheckOnly() || len(req.GetCheckSource()) > 0
+	if isCheck {
+		if fromPeer || isFromPeer(ctx) || isExternalFrontEnd(ctx) || !d.local(req.GetNodeId()) {
+			return errCustomActionsCheckLocalOnly
+		}
+		if len(req.GetCheckSource()) > 0 && !req.GetCheckOnly() {
+			return errors.New("check_source requires check_only")
+		}
 	}
 	if d.isDirectSSH(req.GetNodeId()) {
 		return errCustomActionsDirectSSH
+	}
+	if !d.local(req.GetNodeId()) && isLocalOnlyAHP(ctx) {
+		return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
 	}
 	reqCtx, stop := requestContext(ctx, stream, env)
 	defer stop()
@@ -320,6 +355,14 @@ func (d *Daemon) handleRunCustomAction(ctx context.Context, stream *transport.St
 	}
 	if d.isDirectSSH(req.GetNodeId()) {
 		return errCustomActionsDirectSSH
+	}
+	if !d.local(req.GetNodeId()) {
+		if isLocalOnlyAHP(ctx) {
+			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
+		}
+		if !d.allowExternalCreate(ctx) {
+			return errCustomActionsExternalCreate
+		}
 	}
 	if (fromPeer || isFromPeer(ctx)) && d.local(req.GetNodeId()) {
 		if sid := strings.TrimSpace(req.GetSessionId()); sid != "" && !d.peerVisibleLocalSession(sid) {
@@ -358,12 +401,15 @@ func (d *Daemon) handleAnswerActionPrompt(ctx context.Context, stream *transport
 	if d.isDirectSSH(req.GetNodeId()) {
 		return errCustomActionsDirectSSH
 	}
+	if !d.local(req.GetNodeId()) && isLocalOnlyAHP(ctx) {
+		return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
+	}
 	reqCtx, stop := requestContext(ctx, stream, env)
 	defer stop()
 
 	var reply *protocol.AnswerActionPromptResult
 	if d.local(req.GetNodeId()) {
-		reply = d.actionsEngine().AnswerPrompt(req.GetPromptId(), req.GetValue(), req.GetCancelled())
+		reply, err = d.actionsEngine().AnswerPrompt(req.GetPromptId(), req.GetValue(), req.GetCancelled())
 	} else {
 		reply, err = forward[*protocol.AnswerActionPromptResult](reqCtx, d, env.Type(), req)
 	}
@@ -390,7 +436,19 @@ func (d *Daemon) handleWatchActionPrompts(ctx context.Context, stream *transport
 		if isLocalOnlyAHP(ctx) {
 			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", targetNode)
 		}
-		return d.relayToPeer(ctx, protocol.TypeWatchActionPrompts, req, stream)
+		node, nerr := d.node(targetNode)
+		if nerr != nil {
+			return nerr
+		}
+		if node.GetRevision() < protocol.RevisionCustomActions {
+			return &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "custom actions require an updated daemon on the target node",
+			}
+		}
+		relayed := proto.CloneOf(req)
+		relayed.LocalOnly = true
+		return d.relayToPeer(ctx, protocol.TypeWatchActionPrompts, relayed, stream)
 	}
 
 	wctx, wcancel := context.WithCancel(ctx)
@@ -431,9 +489,10 @@ func (d *Daemon) handleWatchActionPrompts(ctx context.Context, stream *transport
 		})
 	})
 
-	// Local front-ends subscribing with an empty node_id also receive live
-	// prompts from reachable mesh peers (never re-fanned out on peer streams).
-	if !fromPeer && !isFromPeer(ctx) && targetNode == "" && !isLocalOnlyAHP(ctx) {
+	// Local front-ends subscribing with an empty node_id and local_only == false
+	// also receive live prompts from reachable mesh peers (never re-fanned out
+	// on peer streams, local_only streams, or SSH daemon-tunnel peer watches).
+	if !req.GetLocalOnly() && !fromPeer && !isFromPeer(ctx) && targetNode == "" && !isLocalOnlyAHP(ctx) {
 		bgWG.Go(func() {
 			d.watchMeshPeerActionPrompts(wctx, pushEvent)
 		})
@@ -524,6 +583,18 @@ func (d *Daemon) watchMeshPeerActionPrompts(ctx context.Context, push func(*prot
 	}
 }
 
+func isUnsupportedPeerActionWatchErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if protocol.HasCode(err, protocol.CodeUnsupported) {
+		return true
+	}
+	// Pre-revision-85 daemons reject unknown peer message types before switch
+	// dispatch with "<empty> is only allowed on the local daemon socket".
+	return strings.Contains(err.Error(), "only allowed on the local daemon socket")
+}
+
 func (d *Daemon) followOnePeerActionPrompts(ctx context.Context, peerID string, push func(*protocol.ActionPromptEvent) error) {
 	openPrompts := map[string]*protocol.ActionPrompt{}
 	flushOpen := func() {
@@ -550,6 +621,14 @@ func (d *Daemon) followOnePeerActionPrompts(ctx context.Context, peerID string, 
 				continue
 			}
 		}
+		if rev := node.GetRevision(); rev > 0 && rev < protocol.RevisionCustomActions {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(30 * time.Second):
+				continue
+			}
+		}
 		openCtx, openCancel := context.WithTimeout(ctx, 10*time.Second)
 		peerStream, err := d.peerStream(openCtx, node)
 		openCancel()
@@ -563,15 +642,16 @@ func (d *Daemon) followOnePeerActionPrompts(ctx context.Context, peerID string, 
 		}
 
 		stop := context.AfterFunc(ctx, func() { _ = peerStream.Hangup() })
-		wireReq := routed(&protocol.WatchActionPrompts{NodeId: peerID})
+		// Always set LocalOnly: true so remote daemons never cascade WatchActionPrompts
+		// fan-out. Keep NodeId: peerID on IVNP mesh streams so intermediate `via`
+		// hops relay the watch to multi-hop targets instead of serving their own
+		// prompts; prepareDaemonRequest clears NodeId only for SSH daemon tunnels.
+		var wireReq routed = &protocol.WatchActionPrompts{
+			NodeId:    peerID,
+			LocalOnly: true,
+		}
 		if d.ssh != nil && d.ssh.isDaemonTunnel(peerID) {
 			wireReq = d.ssh.prepareDaemonRequest(peerID, wireReq)
-		}
-		// Peer receives empty NodeId so it serves its own local prompts without forwarding.
-		if wr, ok := wireReq.(*protocol.WatchActionPrompts); ok && !(d.ssh != nil && d.ssh.isDaemonTunnel(peerID)) {
-			wr = proto.CloneOf(wr)
-			wr.NodeId = ""
-			wireReq = wr
 		}
 
 		sendErr := peerStream.Send(protocol.TypeWatchActionPrompts, "", wireReq)
@@ -613,7 +693,7 @@ func (d *Daemon) followOnePeerActionPrompts(ctx context.Context, peerID string, 
 		if ctx.Err() != nil {
 			return
 		}
-		if protocol.HasCode(recvErr, protocol.CodeUnsupported) {
+		if isUnsupportedPeerActionWatchErr(recvErr) {
 			// Older peer daemon without custom actions support; back off.
 			select {
 			case <-ctx.Done():

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/ironpark/qngg"
 	"github.com/ironpark/qngg/aot"
@@ -33,18 +34,47 @@ import (
 var preludeJS string
 
 const (
-	jsMemoryLimit        = 64 << 20
-	jsStackLimit         = 1 << 20
-	defaultStepTimeout   = 5 * time.Second
-	defaultWatchInterval = 1 * time.Second
-	maxConcurrentHostOps = 16
-	maxRunLogs           = 200
+	jsMemoryLimit                  = 64 << 20
+	jsStackLimit                   = 1 << 20
+	defaultStepTimeout             = 5 * time.Second
+	defaultWatchInterval           = 1 * time.Second
+	defaultBackgroundPromptTimeout = 60 * time.Second
+	maxConcurrentHostOps           = 16
+	maxQueuedBackgroundEvents      = 512
+	maxRunLogs                     = 200
+	maxCallerRunIDLen              = 128
 )
 
 var (
 	sharedCachesMu sync.Mutex
 	sharedCaches   = map[string]qngg.Cache{}
 )
+
+func loadOrCreateCacheHMACKey(dir string) []byte {
+	const keyLen = 32
+	keyPath := filepath.Join(dir, ".hmac-key")
+	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
+		return b
+	}
+	key := make([]byte, keyLen)
+	_, _ = rand.Read(key)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return key
+	}
+	f, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, werr := f.Write(key)
+		cerr := f.Close()
+		if werr == nil && cerr == nil {
+			return key
+		}
+		_ = os.Remove(keyPath)
+	}
+	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
+		return b
+	}
+	return key
+}
 
 func getSharedJSCache(dir string) (qngg.Cache, error) {
 	if dir == "" {
@@ -55,18 +85,7 @@ func getSharedJSCache(dir string) (qngg.Cache, error) {
 	if c, ok := sharedCaches[dir]; ok {
 		return c, nil
 	}
-	keyPath := filepath.Join(dir, ".hmac-key")
-	var key []byte
-	if b, err := os.ReadFile(keyPath); err == nil && len(b) == 32 {
-		key = b
-	} else {
-		key = make([]byte, 32)
-		_, _ = rand.Read(key)
-		if os.MkdirAll(dir, 0o700) == nil {
-			_ = os.WriteFile(keyPath, key, 0o600)
-		}
-	}
-	c, err := qngg.NewDirCache(dir, qngg.WithHMACKey(key))
+	c, err := qngg.NewDirCache(dir, qngg.WithHMACKey(loadOrCreateCacheHMACKey(dir)))
 	if err != nil {
 		return nil, err
 	}
@@ -76,29 +95,35 @@ func getSharedJSCache(dir string) (qngg.Cache, error) {
 
 // Config configures an Engine instance.
 type Config struct {
-	ScriptPath    string
-	CacheDir      string
-	Host          Host
-	Logger        *slog.Logger
-	MinInterval   time.Duration
-	StepTimeout   time.Duration
-	WatchInterval time.Duration
-	OnChange      func()
+	ScriptPath              string
+	CacheDir                string
+	Host                    Host
+	Logger                  *slog.Logger
+	MinInterval             time.Duration
+	StepTimeout             time.Duration
+	WatchInterval           time.Duration
+	BackgroundPromptTimeout time.Duration
+	OnChange                func()
 }
 
 // Engine manages the lifecycle, hot-reloading, prompt broker, and QuickJS
 // execution of $MAKO_HOME/actions.js.
 type Engine struct {
-	scriptPath    string
-	cacheDir      string
-	host          Host
-	log           *slog.Logger
-	minInterval   time.Duration
-	stepTimeout   time.Duration
-	watchInterval time.Duration
-	onChange      func()
+	scriptPath      string
+	cacheDir        string
+	host            Host
+	log             *slog.Logger
+	minInterval     time.Duration
+	stepTimeout     time.Duration
+	watchInterval   time.Duration
+	bgPromptTimeout time.Duration
+	onChange        func()
 
-	prompts *promptBroker
+	prompts   *promptBroker
+	nextGenID atomic.Uint64
+
+	activeRunsMu sync.Mutex
+	activeRunIDs map[string]struct{}
 
 	syncMu sync.Mutex // serializes disk stat/reload transitions
 
@@ -111,8 +136,10 @@ type Engine struct {
 	hasStat     bool
 	gen         *generation
 
-	bgCancel context.CancelFunc
-	bgDone   chan struct{}
+	bgCancel   context.CancelFunc
+	bgDone     chan struct{}
+	engineCtx  context.Context
+	engineStop context.CancelFunc
 }
 
 // New creates a new custom actions Engine.
@@ -133,17 +160,63 @@ func New(cfg Config) *Engine {
 	if watchIv <= 0 {
 		watchIv = defaultWatchInterval
 	}
-	return &Engine{
-		scriptPath:    cfg.ScriptPath,
-		cacheDir:      cfg.CacheDir,
-		host:          cfg.Host,
-		log:           log,
-		minInterval:   minIv,
-		stepTimeout:   step,
-		watchInterval: watchIv,
-		onChange:      cfg.OnChange,
-		prompts:       newPromptBroker(),
+	bgPromptTimeout := cfg.BackgroundPromptTimeout
+	if bgPromptTimeout <= 0 {
+		bgPromptTimeout = defaultBackgroundPromptTimeout
 	}
+	engCtx, engStop := context.WithCancel(context.Background())
+	return &Engine{
+		scriptPath:      cfg.ScriptPath,
+		cacheDir:        cfg.CacheDir,
+		host:            cfg.Host,
+		log:             log,
+		minInterval:     minIv,
+		stepTimeout:     step,
+		watchInterval:   watchIv,
+		bgPromptTimeout: bgPromptTimeout,
+		onChange:        cfg.OnChange,
+		prompts:         newPromptBroker(),
+		activeRunIDs:    map[string]struct{}{},
+		engineCtx:       engCtx,
+		engineStop:      engStop,
+	}
+}
+
+func validateCallerRunID(runID string) error {
+	if len(runID) > maxCallerRunIDLen {
+		return fmt.Errorf("run_id exceeds %d bytes", maxCallerRunIDLen)
+	}
+	for _, r := range runID {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return errors.New("run_id must not contain whitespace or control characters")
+		}
+	}
+	return nil
+}
+
+func (e *Engine) claimRunID(runID string) error {
+	if err := validateCallerRunID(runID); err != nil {
+		return err
+	}
+	e.activeRunsMu.Lock()
+	defer e.activeRunsMu.Unlock()
+	if _, exists := e.activeRunIDs[runID]; exists {
+		return &protocol.CodedError{
+			Code:    protocol.CodeConflict,
+			Message: fmt.Sprintf("custom action run_id %q is already in flight", runID),
+		}
+	}
+	e.activeRunIDs[runID] = struct{}{}
+	return nil
+}
+
+func (e *Engine) releaseRunID(runID string) {
+	if runID == "" {
+		return
+	}
+	e.activeRunsMu.Lock()
+	delete(e.activeRunIDs, runID)
+	e.activeRunsMu.Unlock()
 }
 
 // Start performs an initial load of actions.js and runs a background mtime
@@ -177,8 +250,8 @@ func (e *Engine) Start(ctx context.Context) {
 	}()
 }
 
-// Close stops background watchers, periodic mako.every timers, cancels any
-// pending interactive prompts, and tears down the active QuickJS runtime.
+// Close stops background watchers, periodic mako.every timers, tears down the
+// active QuickJS runtime first, and then cancels any pending interactive prompts.
 func (e *Engine) Close() {
 	e.syncMu.Lock()
 	e.stateMu.Lock()
@@ -188,6 +261,7 @@ func (e *Engine) Close() {
 		return
 	}
 	e.closed = true
+	engStop := e.engineStop
 	bgCancel := e.bgCancel
 	bgDone := e.bgDone
 	oldGen := e.gen
@@ -195,16 +269,20 @@ func (e *Engine) Close() {
 	e.stateMu.Unlock()
 	e.syncMu.Unlock()
 
+	if engStop != nil {
+		engStop()
+	}
+
 	if bgCancel != nil {
 		bgCancel()
 	}
 	if bgDone != nil {
 		<-bgDone
 	}
-	e.prompts.cancelAll()
 	if oldGen != nil {
 		oldGen.close()
 	}
+	e.prompts.cancelAll()
 }
 
 // WatchPrompts subscribes to live mako.input / mako.pick prompt events on this node.
@@ -213,14 +291,14 @@ func (e *Engine) WatchPrompts(ctx context.Context, fn func(*protocol.ActionPromp
 }
 
 // AnswerPrompt submits a device's answer or cancellation for promptID.
-// The first answer across all connected devices wins.
-func (e *Engine) AnswerPrompt(promptID, value string, cancelled bool) *protocol.AnswerActionPromptResult {
+// The first valid answer across all connected devices wins.
+func (e *Engine) AnswerPrompt(promptID, value string, cancelled bool) (*protocol.AnswerActionPromptResult, error) {
 	return e.prompts.answer(promptID, value, cancelled)
 }
 
 // Check dry-validates src (or reads ScriptPath from disk when src is nil) in an
-// isolated QuickJS runtime without replacing the active generation or starting
-// periodic timers.
+// isolated QuickJS runtime without touching the live host/prompt broker,
+// replacing the active generation, or starting periodic timers.
 func (e *Engine) Check(ctx context.Context, src []byte) (*protocol.CustomActions, error) {
 	if src == nil {
 		if e.scriptPath == "" {
@@ -239,19 +317,7 @@ func (e *Engine) Check(ctx context.Context, src []byte) (*protocol.CustomActions
 		src = data
 	}
 
-	res := spec.ValidateSource(string(src))
-	if !res.OK() {
-		msgs := make([]string, len(res.Errors))
-		for i, d := range res.Errors {
-			msgs[i] = d.Error()
-		}
-		return &protocol.CustomActions{
-			Present:   true,
-			LoadError: strings.Join(msgs, "; "),
-		}, nil
-	}
-
-	gen, err := e.buildGeneration(ctx, string(src), spec.MinInterval, true)
+	gen, err := e.buildGeneration(ctx, string(src), e.minInterval, true)
 	if err != nil {
 		return &protocol.CustomActions{
 			Present:   true,
@@ -264,10 +330,16 @@ func (e *Engine) Check(ctx context.Context, src []byte) (*protocol.CustomActions
 }
 
 // Sync checks whether ScriptPath appeared, disappeared, or changed mtime/size on
-// disk (or reloads unconditionally when force is true).
+// disk (or reloads unconditionally when force is true). Generation compilation
+// runs under the engine's own lifecycle context (bounded by stepTimeout) rather
+// than an individual RPC caller's context so a cancelled client request can
+// never tear down a healthy generation or cache a context error as loadErr.
 func (e *Engine) Sync(ctx context.Context, force bool) error {
 	if e.scriptPath == "" {
 		return nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
@@ -304,8 +376,8 @@ func (e *Engine) Sync(ctx context.Context, force bool) error {
 		e.stateMu.Unlock()
 
 		if old != nil {
-			e.prompts.cancelAll()
 			old.close()
+			e.prompts.cancelGeneration(old.id)
 			e.notifyChange()
 		}
 		return nil
@@ -333,21 +405,16 @@ func (e *Engine) Sync(ctx context.Context, force bool) error {
 
 	var loadErrStr string
 	var nextGen *generation
-
-	specRes := spec.ValidateSourceWithMinInterval(string(data), e.minInterval)
-	if !specRes.OK() {
-		msgs := make([]string, len(specRes.Errors))
-		for i, d := range specRes.Errors {
-			msgs[i] = d.Error()
+	gen, berr := e.buildGeneration(e.engineCtx, string(data), e.minInterval, false)
+	if berr != nil {
+		// If the engine itself is shutting down, abort without closing the previous
+		// generation or caching a context cancellation error over the file's mtime/size.
+		if e.engineCtx.Err() != nil || errors.Is(berr, context.Canceled) {
+			return berr
 		}
-		loadErrStr = strings.Join(msgs, "; ")
+		loadErrStr = berr.Error()
 	} else {
-		gen, berr := e.buildGeneration(ctx, string(data), e.minInterval, false)
-		if berr != nil {
-			loadErrStr = berr.Error()
-		} else {
-			nextGen = gen
-		}
+		nextGen = gen
 	}
 
 	e.stateMu.Lock()
@@ -368,8 +435,10 @@ func (e *Engine) Sync(ctx context.Context, force bool) error {
 	e.stateMu.Unlock()
 
 	if oldGen != nil {
-		e.prompts.cancelAll()
+		// Close oldGen BEFORE cancelling its open prompts so prompt cancel
+		// callbacks see oldGen closed and never resume JS continuations on it.
 		oldGen.close()
+		e.prompts.cancelGeneration(oldGen.id)
 	}
 	if nextGen != nil {
 		nextGen.startTimers()
@@ -391,7 +460,17 @@ func (e *Engine) notifyChange() {
 // List returns the currently registered custom actions, reloading from disk
 // first if reload is true or if actions.js changed mtime.
 func (e *Engine) List(ctx context.Context, reload bool) (*protocol.CustomActions, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	_ = e.Sync(ctx, reload)
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 
 	e.stateMu.RLock()
 	present := e.present
@@ -441,6 +520,11 @@ func (e *Engine) Emit(eventName string, ev LifecycleEvent) {
 // Run executes a registered custom action and waits for its sync or async
 // handler (including any cross-device mako.input / mako.pick prompts) to settle.
 func (e *Engine) Run(ctx context.Context, req *protocol.RunCustomAction) (*protocol.CustomActionResult, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if req == nil || strings.TrimSpace(req.GetActionId()) == "" {
 		return nil, errors.New("custom action id is required")
 	}
@@ -488,24 +572,38 @@ type inFlightRun struct {
 	actionID string
 	kind     string // "action", "event", "timer"
 	ctx      context.Context
+	claimed  bool
 	logs     []string
 	settled  bool
 	done     chan runOutcome
 }
 
+type userTimerEntry struct {
+	runID string
+	timer *time.Timer
+}
+
 type generation struct {
+	id          uint64
 	engine      *Engine
 	rt          *qngg.Runtime
 	ctrl        *qngg.Value
 	ctx         context.Context
 	cancel      context.CancelFunc
 	actorDone   chan struct{}
-	jobs        chan func()
 	hostSem     chan struct{}
 	poisoned    atomic.Bool
 	closeOnce   sync.Once
 	timersWG    sync.WaitGroup
 	timerCancel context.CancelFunc
+
+	mailboxMu sync.Mutex
+	closed    bool
+	mailbox   []func()
+	mailboxCh chan struct{}
+
+	uTimersMu sync.Mutex
+	uTimers   map[int64]*userTimerEntry
 
 	actions   []*protocol.CustomActionInfo
 	actionSet map[string]*protocol.CustomActionInfo
@@ -544,13 +642,15 @@ func (e *Engine) buildGeneration(parentCtx context.Context, src string, minInter
 
 	genCtx, genCancel := context.WithCancel(context.Background())
 	g := &generation{
+		id:        e.nextGenID.Add(1),
 		engine:    e,
 		rt:        rt,
 		ctx:       genCtx,
 		cancel:    genCancel,
 		actorDone: make(chan struct{}),
-		jobs:      make(chan func(), 256),
+		mailboxCh: make(chan struct{}, 1),
 		hostSem:   make(chan struct{}, maxConcurrentHostOps),
+		uTimers:   map[int64]*userTimerEntry{},
 		actionSet: map[string]*protocol.CustomActionInfo{},
 		eventSet:  map[string]bool{},
 		runs:      map[string]*inFlightRun{},
@@ -560,11 +660,16 @@ func (e *Engine) buildGeneration(parentCtx context.Context, src string, minInter
 	defer func() {
 		if !ok {
 			genCancel()
+			if g.ctrl != nil {
+				freeQuietly(g.ctrl)
+				g.ctrl = nil
+			}
 			closeQuietly(rt)
+			g.rt = nil
 		}
 	}()
 
-	if err := g.installBindings(minInterval); err != nil {
+	if err := g.installBindings(minInterval, checkOnly); err != nil {
 		return nil, err
 	}
 
@@ -589,22 +694,16 @@ func (e *Engine) buildGeneration(parentCtx context.Context, src string, minInter
 
 	uVal, err := rt.Eval(stepCtx, src, qngg.WithFilename("actions.js"))
 	if err != nil {
-		freeQuietly(ctrl)
-		g.ctrl = nil
 		return nil, formatJSError(err)
 	}
 	freeQuietly(uVal)
 
 	summaryJSON, err := ctrl.InvokeAs[string](stepCtx, "sealAndSummarize")
 	if err != nil {
-		freeQuietly(ctrl)
-		g.ctrl = nil
 		return nil, formatJSError(err)
 	}
 	var sum preludeSummary
 	if err := json.Unmarshal([]byte(summaryJSON), &sum); err != nil {
-		freeQuietly(ctrl)
-		g.ctrl = nil
 		return nil, fmt.Errorf("decode actions summary: %w", err)
 	}
 	for _, a := range sum.Actions {
@@ -627,6 +726,14 @@ func (e *Engine) buildGeneration(parentCtx context.Context, src string, minInter
 
 	ok = true
 	if checkOnly {
+		g.mailboxMu.Lock()
+		g.closed = true
+		g.mailboxMu.Unlock()
+		genCancel()
+		freeQuietly(g.ctrl)
+		g.ctrl = nil
+		closeQuietly(g.rt)
+		g.rt = nil
 		close(g.actorDone)
 		return g, nil
 	}
@@ -649,7 +756,7 @@ func (g *generation) protoSummary() *protocol.CustomActions {
 	}
 }
 
-func (g *generation) installBindings(minInterval time.Duration) error {
+func (g *generation) installBindings(minInterval time.Duration, checkOnly bool) error {
 	if err := g.rt.Set("__makoValidateAction", func(id, rawShortcut string) (string, error) {
 		if err := spec.ValidateActionID(id); err != nil {
 			return "", err
@@ -688,6 +795,29 @@ func (g *generation) installBindings(minInterval time.Duration) error {
 		return err
 	}
 
+	if checkOnly {
+		if err := g.rt.Set("__makoRecordLog", func(_, _, _ string) {}); err != nil {
+			return err
+		}
+		if err := g.rt.Set("__makoSettleRun", func(_ string, _ bool, _, _ string) {}); err != nil {
+			return err
+		}
+		if err := g.rt.Set("__makoStartHostOp", func(_, _, op, _ string) error {
+			return fmt.Errorf("host operation %q is forbidden during check_only validation", op)
+		}); err != nil {
+			return err
+		}
+		if err := g.rt.Set("__makoScheduleTimer", func(_ string, _, _ int64) error {
+			return errors.New("timers are forbidden during check_only validation")
+		}); err != nil {
+			return err
+		}
+		if err := g.rt.Set("__makoCancelTimer", func(_ int64) {}); err != nil {
+			return err
+		}
+		return nil
+	}
+
 	if err := g.rt.Set("__makoRecordLog", func(runID, level, msg string) {
 		g.appendRunLog(runID, level, msg)
 	}); err != nil {
@@ -700,8 +830,20 @@ func (g *generation) installBindings(minInterval time.Duration) error {
 		return err
 	}
 
-	if err := g.rt.Set("__makoStartHostOp", func(runID, reqID, op, payloadJSON string) {
-		g.startHostOp(runID, reqID, op, payloadJSON)
+	if err := g.rt.Set("__makoStartHostOp", func(runID, reqID, op, payloadJSON string) error {
+		return g.startHostOp(runID, reqID, op, payloadJSON)
+	}); err != nil {
+		return err
+	}
+
+	if err := g.rt.Set("__makoScheduleTimer", func(runID string, timerID, delayMS int64) error {
+		return g.scheduleUserTimer(runID, timerID, delayMS)
+	}); err != nil {
+		return err
+	}
+
+	if err := g.rt.Set("__makoCancelTimer", func(timerID int64) {
+		g.cancelUserTimer(timerID)
 	}); err != nil {
 		return err
 	}
@@ -709,9 +851,84 @@ func (g *generation) installBindings(minInterval time.Duration) error {
 	return nil
 }
 
+func (g *generation) scheduleUserTimer(runID string, timerID, delayMS int64) error {
+	run := g.lookupRun(runID)
+	if run == nil {
+		return errors.New("timer requires an active custom action, event, or timer run")
+	}
+	if delayMS < 0 {
+		delayMS = 0
+	}
+	d := time.Duration(delayMS) * time.Millisecond
+
+	g.uTimersMu.Lock()
+	if prev, ok := g.uTimers[timerID]; ok {
+		prev.timer.Stop()
+		delete(g.uTimers, timerID)
+	}
+	if g.ctx.Err() != nil || (run.ctx != nil && run.ctx.Err() != nil) {
+		g.uTimersMu.Unlock()
+		return nil
+	}
+	var entry *userTimerEntry
+	tm := time.AfterFunc(d, func() {
+		g.uTimersMu.Lock()
+		if cur, ok := g.uTimers[timerID]; ok && cur == entry {
+			delete(g.uTimers, timerID)
+		}
+		g.uTimersMu.Unlock()
+
+		if g.ctx.Err() != nil || (run.ctx != nil && run.ctx.Err() != nil) {
+			return
+		}
+		g.enqueue(func() {
+			if ierr := g.invokeAndDrain("fireUserTimer", runID, timerID); ierr != nil {
+				g.settleRun(runID, false, "", ierr.Error())
+			}
+		})
+	})
+	entry = &userTimerEntry{runID: runID, timer: tm}
+	g.uTimers[timerID] = entry
+	g.uTimersMu.Unlock()
+	return nil
+}
+
+func (g *generation) cancelUserTimer(timerID int64) {
+	g.uTimersMu.Lock()
+	if entry, ok := g.uTimers[timerID]; ok {
+		entry.timer.Stop()
+		delete(g.uTimers, timerID)
+	}
+	g.uTimersMu.Unlock()
+}
+
+func (g *generation) cancelRunUserTimers(runID string) {
+	if runID == "" {
+		return
+	}
+	g.uTimersMu.Lock()
+	for id, entry := range g.uTimers {
+		if entry.runID == runID {
+			entry.timer.Stop()
+			delete(g.uTimers, id)
+		}
+	}
+	g.uTimersMu.Unlock()
+}
+
+func (g *generation) cancelAllUserTimers() {
+	g.uTimersMu.Lock()
+	for id, entry := range g.uTimers {
+		entry.timer.Stop()
+		delete(g.uTimers, id)
+	}
+	g.uTimersMu.Unlock()
+}
+
 func (g *generation) actorLoop() {
 	defer close(g.actorDone)
 	defer func() {
+		g.cancelAllUserTimers()
 		if g.ctrl != nil {
 			freeQuietly(g.ctrl)
 			g.ctrl = nil
@@ -724,12 +941,27 @@ func (g *generation) actorLoop() {
 	}()
 
 	for {
-		select {
-		case <-g.ctx.Done():
+		g.mailboxMu.Lock()
+		if g.closed {
+			g.mailboxMu.Unlock()
 			return
-		case fn := <-g.jobs:
-			if g.poisoned.Load() {
+		}
+		batch := g.mailbox
+		g.mailbox = nil
+		g.mailboxMu.Unlock()
+
+		if len(batch) == 0 {
+			select {
+			case <-g.ctx.Done():
+				return
+			case <-g.mailboxCh:
 				continue
+			}
+		}
+
+		for _, fn := range batch {
+			if g.poisoned.Load() || g.ctx.Err() != nil {
+				break
 			}
 			fn()
 		}
@@ -779,29 +1011,52 @@ func (g *generation) invokeAndDrain(method string, args ...any) error {
 func (g *generation) markPoisoned(err error) {
 	if g.poisoned.CompareAndSwap(false, true) {
 		g.engine.log.Warn("custom actions QuickJS runtime exceeded step budget or trapped; isolating generation", "err", err)
+		g.cancelAllUserTimers()
 		g.failAllRuns(formatJSError(err))
 	}
 }
 
+// enqueue appends fn to the generation's actor mailbox without ever blocking,
+// preventing self-deadlock even if invoked synchronously from within actorLoop.
 func (g *generation) enqueue(fn func()) bool {
 	if g.poisoned.Load() {
 		return false
 	}
-	select {
-	case <-g.ctx.Done():
+	g.mailboxMu.Lock()
+	if g.closed || g.poisoned.Load() {
+		g.mailboxMu.Unlock()
 		return false
-	case g.jobs <- fn:
-		return true
 	}
+	g.mailbox = append(g.mailbox, fn)
+	g.mailboxMu.Unlock()
+
+	select {
+	case g.mailboxCh <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func (g *generation) pendingMailboxLen() int {
+	g.mailboxMu.Lock()
+	n := len(g.mailbox)
+	g.mailboxMu.Unlock()
+	return n
 }
 
 func (g *generation) close() {
 	g.closeOnce.Do(func() {
+		g.mailboxMu.Lock()
+		g.closed = true
+		g.mailbox = nil
+		g.mailboxMu.Unlock()
+
+		g.cancelAllUserTimers()
 		if g.timerCancel != nil {
 			g.timerCancel()
 		}
-		g.timersWG.Wait()
 		g.cancel()
+		g.timersWG.Wait()
 		<-g.actorDone
 	})
 }
@@ -841,16 +1096,41 @@ func (g *generation) startTimers() {
 	}
 }
 
-func (g *generation) registerRun(run *inFlightRun) {
+func (g *generation) registerRun(run *inFlightRun, claimGlobal bool) error {
+	if claimGlobal {
+		if err := g.engine.claimRunID(run.runID); err != nil {
+			return err
+		}
+		run.claimed = true
+	}
 	g.runsMu.Lock()
+	if _, exists := g.runs[run.runID]; exists {
+		g.runsMu.Unlock()
+		if run.claimed {
+			g.engine.releaseRunID(run.runID)
+			run.claimed = false
+		}
+		return &protocol.CodedError{
+			Code:    protocol.CodeConflict,
+			Message: fmt.Sprintf("custom action run_id %q is already in flight", run.runID),
+		}
+	}
 	g.runs[run.runID] = run
 	g.runsMu.Unlock()
+	return nil
 }
 
 func (g *generation) lookupRun(runID string) *inFlightRun {
+	if runID == "" {
+		return nil
+	}
 	g.runsMu.Lock()
 	defer g.runsMu.Unlock()
-	return g.runs[runID]
+	r := g.runs[runID]
+	if r != nil && r.settled {
+		return nil
+	}
+	return r
 }
 
 func (g *generation) appendRunLog(runID, level, msg string) {
@@ -884,10 +1164,18 @@ func (g *generation) settleRun(runID string, ok bool, valueJSON, errMsg string) 
 		return
 	}
 	r.settled = true
+	claimed := r.claimed
+	r.claimed = false
 	logs := make([]string, len(r.logs))
 	copy(logs, r.logs)
 	delete(g.runs, runID)
 	g.runsMu.Unlock()
+
+	if claimed {
+		g.engine.releaseRunID(runID)
+	}
+	g.cancelRunUserTimers(runID)
+	g.engine.prompts.cancelRun(runID)
 
 	var err error
 	if !ok {
@@ -918,6 +1206,10 @@ func (g *generation) failAllRuns(err error) {
 	g.runsMu.Unlock()
 
 	for _, r := range pending {
+		if r.claimed {
+			g.engine.releaseRunID(r.runID)
+		}
+		g.cancelRunUserTimers(r.runID)
 		g.engine.prompts.cancelRun(r.runID)
 		select {
 		case r.done <- runOutcome{logs: r.logs, err: err}:
@@ -955,14 +1247,17 @@ func (g *generation) runAction(ctx context.Context, req *protocol.RunCustomActio
 		return nil, err
 	}
 
+	runCtx := withCallerSessionID(ctx, req.GetSessionId())
 	run := &inFlightRun{
 		runID:    runID,
 		actionID: actionID,
 		kind:     "action",
-		ctx:      ctx,
+		ctx:      runCtx,
 		done:     make(chan runOutcome, 1),
 	}
-	g.registerRun(run)
+	if err := g.registerRun(run, true); err != nil {
+		return nil, err
+	}
 
 	if !g.enqueue(func() {
 		if ierr := g.invokeAndDrain("startAction", runID, actionID, string(ctxPayload)); ierr != nil {
@@ -993,25 +1288,41 @@ func (g *generation) runAction(ctx context.Context, req *protocol.RunCustomActio
 		return nil, ctx.Err()
 
 	case <-g.actorDone:
-		g.engine.prompts.cancelRun(runID)
+		g.settleRun(runID, false, "", "custom actions runtime reloaded or stopped")
 		return nil, errors.New("custom actions runtime reloaded or stopped")
 	}
 }
 
 func (g *generation) dispatchEvent(eventName string, ev LifecycleEvent) {
+	if g.pendingMailboxLen() >= maxQueuedBackgroundEvents {
+		g.engine.log.Warn("dropping custom actions lifecycle event; actor queue full", "event", eventName)
+		return
+	}
 	payload, err := json.Marshal(ev)
 	if err != nil {
 		return
+	}
+	evCtx := g.ctx
+	if sid := strings.TrimSpace(ev.SessionID); sid != "" {
+		localNode := ""
+		if g.engine.host != nil {
+			localNode = g.engine.host.NodeID()
+		}
+		if ev.NodeID == "" || ev.NodeID == localNode {
+			evCtx = withCallerSessionID(evCtx, sid)
+		}
 	}
 	runID := randomHexID("ev-")
 	run := &inFlightRun{
 		runID:    runID,
 		actionID: eventName,
 		kind:     "event",
-		ctx:      g.ctx,
+		ctx:      evCtx,
 		done:     make(chan runOutcome, 1),
 	}
-	g.registerRun(run)
+	if err := g.registerRun(run, false); err != nil {
+		return
+	}
 	if !g.enqueue(func() {
 		if ierr := g.invokeAndDrain("startEvent", runID, eventName, string(payload)); ierr != nil {
 			g.settleRun(runID, false, "", ierr.Error())
@@ -1039,16 +1350,19 @@ func (g *generation) dispatchTimer(tCtx context.Context, idx int, iv time.Durati
 		ctx:      tCtx,
 		done:     make(chan runOutcome, 1),
 	}
-	g.registerRun(run)
+	if err := g.registerRun(run, false); err != nil {
+		onDone()
+		return
+	}
 
 	go func() {
 		defer onDone()
 		select {
 		case <-run.done:
 		case <-tCtx.Done():
-			g.engine.prompts.cancelRun(runID)
+			g.settleRun(runID, false, "", "timer stopped")
 		case <-g.actorDone:
-			g.engine.prompts.cancelRun(runID)
+			g.settleRun(runID, false, "", "runtime stopped")
 		}
 	}()
 
@@ -1061,16 +1375,47 @@ func (g *generation) dispatchTimer(tCtx context.Context, idx int, iv time.Durati
 	}
 }
 
-func (g *generation) startHostOp(runID, reqID, op, payloadJSON string) {
-	run := g.lookupRun(runID)
-	opCtx := g.ctx
-	actionID := ""
-	if run != nil {
-		if run.ctx != nil {
-			opCtx = run.ctx
+func (g *generation) openManagedPrompt(run *inFlightRun, p *protocol.ActionPrompt, deliver func(ok bool, res any, opErr error)) error {
+	var timeoutMu sync.Mutex
+	var timeoutTimer *time.Timer
+	stopTimeout := func() {
+		timeoutMu.Lock()
+		tm := timeoutTimer
+		timeoutTimer = nil
+		timeoutMu.Unlock()
+		if tm != nil {
+			tm.Stop()
 		}
-		actionID = run.actionID
 	}
+
+	promptID, err := g.engine.prompts.openPrompt(g.id, p, func(out promptOutcome) {
+		stopTimeout()
+		deliver(true, out, nil)
+	})
+	if err != nil {
+		return err
+	}
+
+	if run.kind != "action" && g.engine.bgPromptTimeout > 0 {
+		timeoutMu.Lock()
+		timeoutTimer = time.AfterFunc(g.engine.bgPromptTimeout, func() {
+			g.engine.prompts.cancelPrompt(promptID)
+		})
+		timeoutMu.Unlock()
+	}
+	return nil
+}
+
+func (g *generation) startHostOp(runID, reqID, op, payloadJSON string) error {
+	run := g.lookupRun(runID)
+	if run == nil {
+		return errors.New("host operation requires an active custom action, event, or timer run")
+	}
+	opCtx := g.ctx
+	if run.ctx != nil {
+		opCtx = run.ctx
+	}
+	actionID := run.actionID
 	nodeID := ""
 	if g.engine.host != nil {
 		nodeID = g.engine.host.NodeID()
@@ -1110,10 +1455,9 @@ func (g *generation) startHostOp(runID, reqID, op, payloadJSON string) {
 			DefaultValue string `json:"defaultValue"`
 		}
 		if err := json.Unmarshal([]byte(payloadJSON), &req); err != nil {
-			deliver(false, nil, err)
-			return
+			return err
 		}
-		g.engine.prompts.openPrompt(&protocol.ActionPrompt{
+		return g.openManagedPrompt(run, &protocol.ActionPrompt{
 			NodeId:       nodeID,
 			ActionId:     actionID,
 			RunId:        runID,
@@ -1122,9 +1466,7 @@ func (g *generation) startHostOp(runID, reqID, op, payloadJSON string) {
 			Prompt:       req.Prompt,
 			Placeholder:  req.Placeholder,
 			DefaultValue: req.DefaultValue,
-		}, func(out promptOutcome) {
-			deliver(true, out, nil)
-		})
+		}, deliver)
 
 	case "prompt.pick":
 		var req struct {
@@ -1138,8 +1480,7 @@ func (g *generation) startHostOp(runID, reqID, op, payloadJSON string) {
 			} `json:"items"`
 		}
 		if err := json.Unmarshal([]byte(payloadJSON), &req); err != nil {
-			deliver(false, nil, err)
-			return
+			return err
 		}
 		items := make([]*protocol.ActionPromptItem, len(req.Items))
 		for i, it := range req.Items {
@@ -1149,7 +1490,7 @@ func (g *generation) startHostOp(runID, reqID, op, payloadJSON string) {
 				Description: it.Description,
 			}
 		}
-		g.engine.prompts.openPrompt(&protocol.ActionPrompt{
+		return g.openManagedPrompt(run, &protocol.ActionPrompt{
 			NodeId:      nodeID,
 			ActionId:    actionID,
 			RunId:       runID,
@@ -1158,9 +1499,7 @@ func (g *generation) startHostOp(runID, reqID, op, payloadJSON string) {
 			Prompt:      req.Prompt,
 			Placeholder: req.Placeholder,
 			Items:       items,
-		}, func(out promptOutcome) {
-			deliver(true, out, nil)
-		})
+		}, deliver)
 
 	case "sessions.list", "sessions.open", "sessions.send", "sessions.rename":
 		go func() {
@@ -1215,9 +1554,10 @@ func (g *generation) startHostOp(runID, reqID, op, payloadJSON string) {
 				deliver(err == nil, sum, err)
 			}
 		}()
+		return nil
 
 	default:
-		deliver(false, nil, fmt.Errorf("unknown host op %q", op))
+		return fmt.Errorf("unknown host op %q", op)
 	}
 }
 

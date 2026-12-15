@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -78,6 +80,26 @@ type Host interface {
 	RenameSession(ctx context.Context, sessionID, name string) (SessionSummary, error)
 }
 
+type callerSessionIDKey struct{}
+
+func withCallerSessionID(ctx context.Context, sessionID string) context.Context {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, callerSessionIDKey{}, sessionID)
+}
+
+// CallerSessionID returns the invoking session ID bound to ctx for the active
+// custom action or lifecycle hook run, or "" for sessionless invocations.
+func CallerSessionID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(callerSessionIDKey{}).(string)
+	return v
+}
+
 type promptOutcome struct {
 	Value     string `json:"value"`
 	Cancelled bool   `json:"cancelled"`
@@ -85,12 +107,14 @@ type promptOutcome struct {
 
 type activePrompt struct {
 	seq    uint64
+	genID  uint64
 	runID  string
 	prompt *protocol.ActionPrompt
 	done   func(promptOutcome)
 }
 
 const (
+	maxOpenPrompts      = 32
 	maxAnsweredHistory  = 256
 	promptWatchChanSize = 64
 )
@@ -121,8 +145,15 @@ func randomHexID(prefix string) string {
 	return prefix + hex.EncodeToString(b[:])
 }
 
-func (b *promptBroker) openPrompt(p *protocol.ActionPrompt, onDone func(promptOutcome)) string {
+func (b *promptBroker) openPrompt(genID uint64, p *protocol.ActionPrompt, onDone func(promptOutcome)) (string, error) {
+	if strings.TrimSpace(p.GetRunId()) == "" {
+		return "", errors.New("interactive prompt requires an active run")
+	}
 	b.mu.Lock()
+	if len(b.open) >= maxOpenPrompts {
+		b.mu.Unlock()
+		return "", fmt.Errorf("too many concurrent action prompts (%d)", maxOpenPrompts)
+	}
 	if p.PromptId == "" {
 		p.PromptId = randomHexID("ap-")
 	}
@@ -133,6 +164,7 @@ func (b *promptBroker) openPrompt(p *protocol.ActionPrompt, onDone func(promptOu
 	cloned := proto.CloneOf(p)
 	b.open[cloned.PromptId] = &activePrompt{
 		seq:    b.nextSeq,
+		genID:  genID,
 		runID:  cloned.GetRunId(),
 		prompt: cloned,
 		done:   onDone,
@@ -145,14 +177,23 @@ func (b *promptBroker) openPrompt(p *protocol.ActionPrompt, onDone func(promptOu
 	}
 	b.broadcastLocked(ev)
 	b.mu.Unlock()
-	return cloned.GetPromptId()
+	return cloned.GetPromptId(), nil
 }
 
-func (b *promptBroker) answer(promptID, value string, cancelled bool) *protocol.AnswerActionPromptResult {
+func validPickValue(items []*protocol.ActionPromptItem, value string) bool {
+	for _, it := range items {
+		if it.GetId() == value {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *promptBroker) answer(promptID, value string, cancelled bool) (*protocol.AnswerActionPromptResult, error) {
 	promptID = strings.TrimSpace(promptID)
 	res := &protocol.AnswerActionPromptResult{PromptId: promptID}
 	if promptID == "" {
-		return res
+		return res, nil
 	}
 
 	b.mu.Lock()
@@ -160,7 +201,13 @@ func (b *promptBroker) answer(promptID, value string, cancelled bool) *protocol.
 	if !ok {
 		res.AlreadyAnswered = b.answered[promptID]
 		b.mu.Unlock()
-		return res
+		return res, nil
+	}
+	if !cancelled && ap.prompt.GetKind() == protocol.ActionPromptKindPick {
+		if !validPickValue(ap.prompt.GetItems(), value) {
+			b.mu.Unlock()
+			return nil, fmt.Errorf("invalid choice %q for pick prompt %q", value, promptID)
+		}
 	}
 	delete(b.open, promptID)
 	b.recordAnsweredLocked(promptID)
@@ -179,7 +226,33 @@ func (b *promptBroker) answer(promptID, value string, cancelled bool) *protocol.
 	if done != nil {
 		done(promptOutcome{Value: value, Cancelled: cancelled})
 	}
-	return res
+	return res, nil
+}
+
+// cancelPrompt closes and cancels a single open prompt by ID (for example when
+// a background mako.on / mako.every prompt times out).
+func (b *promptBroker) cancelPrompt(promptID string) {
+	if promptID == "" {
+		return
+	}
+	var done func(promptOutcome)
+	b.mu.Lock()
+	if ap, ok := b.open[promptID]; ok {
+		delete(b.open, promptID)
+		b.recordAnsweredLocked(promptID)
+		b.broadcastLocked(&protocol.ActionPromptEvent{
+			PromptId:  promptID,
+			NodeId:    ap.prompt.GetNodeId(),
+			Closed:    true,
+			Cancelled: true,
+			Prompt:    proto.CloneOf(ap.prompt),
+		})
+		done = ap.done
+	}
+	b.mu.Unlock()
+	if done != nil {
+		done(promptOutcome{Cancelled: true})
+	}
 }
 
 // cancelRun closes and dismisses all still-open prompts belonging to runID
@@ -214,7 +287,39 @@ func (b *promptBroker) cancelRun(runID string) {
 	}
 }
 
-// cancelAll closes and dismisses all open prompts (on script reload or daemon shutdown).
+// cancelGeneration closes and dismisses all open prompts belonging to genID
+// after that generation has been closed.
+func (b *promptBroker) cancelGeneration(genID uint64) {
+	if genID == 0 {
+		return
+	}
+	var callbacks []func(promptOutcome)
+	b.mu.Lock()
+	for id, ap := range b.open {
+		if ap.genID != genID {
+			continue
+		}
+		delete(b.open, id)
+		b.recordAnsweredLocked(id)
+		b.broadcastLocked(&protocol.ActionPromptEvent{
+			PromptId:  id,
+			NodeId:    ap.prompt.GetNodeId(),
+			Closed:    true,
+			Cancelled: true,
+			Prompt:    proto.CloneOf(ap.prompt),
+		})
+		if ap.done != nil {
+			callbacks = append(callbacks, ap.done)
+		}
+	}
+	b.mu.Unlock()
+
+	for _, fn := range callbacks {
+		fn(promptOutcome{Cancelled: true})
+	}
+}
+
+// cancelAll closes and dismisses all open prompts (on daemon shutdown).
 func (b *promptBroker) cancelAll() {
 	var callbacks []func(promptOutcome)
 	b.mu.Lock()

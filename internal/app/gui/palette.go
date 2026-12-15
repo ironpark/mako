@@ -5,6 +5,8 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/app/gui/hangul"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -31,7 +33,7 @@ const maxRecent = 12
 // openPalette shows the palette with an empty search and the commands as
 // things stand now.
 func (m *model) openPalette() {
-	if m.customActions != nil && ggui.Peek(m.customActions.ActivePrompt) != nil {
+	if m.customActions != nil && ggui.Peek(m.customActions.ActivePrompt) != nil && !ggui.Peek(m.customActions.PromptHidden) {
 		m.pickers.PaletteOpen.Set(true)
 		return
 	}
@@ -45,6 +47,8 @@ func (m *model) openPalette() {
 
 // paletteDialog is the palette over the window, which closes as it runs
 // what was chosen, or surfaces an active cross-device custom action prompt.
+// Pressing Escape or clicking outside hides an open prompt locally on this
+// window without cancelling it globally for other connected devices.
 func paletteDialog(m *model) ggui.Widget {
 	m.pickers.palette = newPicker(m.pickers.PaletteOpen, m.pickers.PaletteQuery, m.paletteRows)
 	m.pickers.palette.Placeholder = T("Execute a command…")
@@ -56,18 +60,30 @@ func paletteDialog(m *model) ggui.Widget {
 		open := m.pickers.PaletteOpen.Get()
 		if !open && m.customActions != nil {
 			ggui.UntrackDo(func() {
-				if cur := ggui.Peek(m.customActions.ActivePrompt); cur != nil {
-					m.cancelActionPrompt(cur)
+				if ggui.Peek(m.customActions.ActivePrompt) != nil && !ggui.Peek(m.customActions.PromptHidden) {
+					m.customActions.PromptHidden.Set(true)
 				}
 			})
 		}
 		return nil
 	})
-	return ggui.View(m.customActions.ActivePrompt, func(ap *protocol.ActionPrompt) ggui.Widget {
-		if ap == nil {
+	type promptView struct {
+		prompt *protocol.ActionPrompt
+		hidden bool
+	}
+	shownPrompt := ggui.Derived(func() promptView {
+		return promptView{
+			prompt: m.customActions.ActivePrompt.Get(),
+			hidden: m.customActions.PromptHidden.Get(),
+		}
+	}).WithEqual(func(a, b promptView) bool {
+		return a.hidden == b.hidden && proto.Equal(a.prompt, b.prompt)
+	})
+	return ggui.View(shownPrompt, func(pv promptView) ggui.Widget {
+		if pv.prompt == nil || pv.hidden {
 			return cmdDialog
 		}
-		return m.actionPromptDialog(ap)
+		return m.actionPromptDialog(pv.prompt)
 	})
 }
 

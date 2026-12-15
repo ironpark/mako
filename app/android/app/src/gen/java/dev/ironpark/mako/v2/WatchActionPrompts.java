@@ -8,8 +8,9 @@ package dev.ironpark.mako.v2;
 /**
  * <pre>
  * WatchActionPrompts subscribes to live custom-action prompt lifecycle events.
- * When node_id is empty on a local front-end stream, the daemon streams prompts
- * from itself and reachable trusted mesh peers.
+ * When node_id is empty on a local front-end stream and local_only is false,
+ * the daemon streams prompts from itself and reachable trusted mesh peers.
+ * Peer watchers set local_only to prevent cascading fan-out or loops.
  * </pre>
  *
  * Protobuf type {@code mako.v2.WatchActionPrompts}
@@ -68,6 +69,32 @@ public  final class WatchActionPrompts extends
     checkByteStringIsUtf8(value);
     nodeId_ = value.toStringUtf8();
 
+  }
+
+  public static final int LOCAL_ONLY_FIELD_NUMBER = 2;
+  private boolean localOnly_;
+  /**
+   * <code>bool local_only = 2 [json_name = "localOnly"];</code>
+   * @return The localOnly.
+   */
+  @java.lang.Override
+  public boolean getLocalOnly() {
+    return localOnly_;
+  }
+  /**
+   * <code>bool local_only = 2 [json_name = "localOnly"];</code>
+   * @param value The localOnly to set.
+   */
+  private void setLocalOnly(boolean value) {
+    
+    localOnly_ = value;
+  }
+  /**
+   * <code>bool local_only = 2 [json_name = "localOnly"];</code>
+   */
+  private void clearLocalOnly() {
+
+    localOnly_ = false;
   }
 
   public static dev.ironpark.mako.v2.WatchActionPrompts parseFrom(
@@ -156,8 +183,9 @@ public  final class WatchActionPrompts extends
   /**
    * <pre>
    * WatchActionPrompts subscribes to live custom-action prompt lifecycle events.
-   * When node_id is empty on a local front-end stream, the daemon streams prompts
-   * from itself and reachable trusted mesh peers.
+   * When node_id is empty on a local front-end stream and local_only is false,
+   * the daemon streams prompts from itself and reachable trusted mesh peers.
+   * Peer watchers set local_only to prevent cascading fan-out or loops.
    * </pre>
    *
    * Protobuf type {@code mako.v2.WatchActionPrompts}
@@ -222,6 +250,34 @@ public  final class WatchActionPrompts extends
       return this;
     }
 
+    /**
+     * <code>bool local_only = 2 [json_name = "localOnly"];</code>
+     * @return The localOnly.
+     */
+    @java.lang.Override
+    public boolean getLocalOnly() {
+      return instance.getLocalOnly();
+    }
+    /**
+     * <code>bool local_only = 2 [json_name = "localOnly"];</code>
+     * @param value The localOnly to set.
+     * @return This builder for chaining.
+     */
+    public Builder setLocalOnly(boolean value) {
+      copyOnWrite();
+      instance.setLocalOnly(value);
+      return this;
+    }
+    /**
+     * <code>bool local_only = 2 [json_name = "localOnly"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearLocalOnly() {
+      copyOnWrite();
+      instance.clearLocalOnly();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.WatchActionPrompts)
   }
   @java.lang.Override
@@ -239,9 +295,11 @@ public  final class WatchActionPrompts extends
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
             "nodeId_",
+            "localOnly_",
           };
           java.lang.String info =
-              "\u0000\u0001\u0000\u0000\u0001\u0001\u0001\u0000\u0000\u0000\u0001\u0208";
+              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0208\u0002\u0007" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

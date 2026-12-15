@@ -33,7 +33,14 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionProcesses
+const Revision = RevisionCustomActions
+
+// RevisionCustomActions adds single-file QuickJS custom actions
+// ($MAKO_HOME/actions.js) and cross-device interactive Command Palette prompts
+// (ListCustomActions, CustomActions, RunCustomAction, CustomActionResult,
+// WatchActionPrompts, ActionPromptEvent, AnswerActionPrompt,
+// AnswerActionPromptResult, Envelope 284-291).
+const RevisionCustomActions = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one

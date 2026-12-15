@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -75,7 +76,7 @@ func (f *fakeHost) RenameSession(_ context.Context, sessionID, name string) (cus
 	return customactions.SessionSummary{ID: sessionID, NodeID: f.nodeID, Name: name}, nil
 }
 
-func newTestEngine(t *testing.T, script string, minIv time.Duration) (*customactions.Engine, *fakeHost, string) {
+func newTestEngineWithConfig(t *testing.T, script string, cfg customactions.Config) (*customactions.Engine, *fakeHost, string) {
 	t.Helper()
 	dir := t.TempDir()
 	scriptPath := filepath.Join(dir, "actions.js")
@@ -90,16 +91,27 @@ func newTestEngine(t *testing.T, script string, minIv time.Duration) (*customact
 			{ID: "s-1", NodeID: "node-test", Agent: "claude", Project: "/repo/a", State: "running"},
 		},
 	}
-	eng := customactions.New(customactions.Config{
-		ScriptPath:    scriptPath,
-		CacheDir:      filepath.Join(dir, "qngg-cache"),
-		Host:          host,
-		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		MinInterval:   minIv,
-		WatchInterval: 25 * time.Millisecond,
-	})
+	cfg.ScriptPath = scriptPath
+	if cfg.CacheDir == "" {
+		cfg.CacheDir = filepath.Join(dir, "_qngg")
+	}
+	cfg.Host = host
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if cfg.WatchInterval == 0 {
+		cfg.WatchInterval = 25 * time.Millisecond
+	}
+	eng := customactions.New(cfg)
 	t.Cleanup(eng.Close)
 	return eng, host, scriptPath
+}
+
+func newTestEngine(t *testing.T, script string, minIv time.Duration) (*customactions.Engine, *fakeHost, string) {
+	t.Helper()
+	return newTestEngineWithConfig(t, script, customactions.Config{
+		MinInterval: minIv,
+	})
 }
 
 func TestEnginePromptsFirstAnswerWinsAndConcurrency(t *testing.T) {
@@ -171,7 +183,6 @@ mako.action("ping", () => ({ ok: true, sharedRuns }));
 			return nil
 		})
 	}()
-	// Give watchers a moment to register before starting action, or rely on initial snapshot!
 	time.Sleep(20 * time.Millisecond)
 
 	type runRes struct {
@@ -188,7 +199,6 @@ mako.action("ping", () => ({ ok: true, sharedRuns }));
 		doneCh <- runRes{res: res, err: rerr}
 	}()
 
-	// Wait for pick prompt on both devices.
 	waitEvent := func(ch <-chan *protocol.ActionPromptEvent) *protocol.ActionPromptEvent {
 		t.Helper()
 		select {
@@ -219,14 +229,19 @@ mako.action("ping", () => ({ ok: true, sharedRuns }));
 		t.Fatalf("concurrent ping value = %s, want sharedRuns=1", pingRes.GetValueJson())
 	}
 
-	// Device 1 answers pick prompt first; Device 2 races right after.
-	ans1 := eng.AnswerPrompt(ev1.GetPromptId(), "prod", false)
-	if !ans1.GetAccepted() || ans1.GetAlreadyAnswered() {
-		t.Fatalf("dev1 answer = %+v, want accepted=true", ans1)
+	// Invalid pick option is rejected without closing the prompt!
+	if _, badErr := eng.AnswerPrompt(ev1.GetPromptId(), "nonexistent-env", false); badErr == nil {
+		t.Fatal("expected AnswerPrompt to reject invalid pick choice")
 	}
-	ans2 := eng.AnswerPrompt(ev1.GetPromptId(), "staging", false)
-	if ans2.GetAccepted() || !ans2.GetAlreadyAnswered() {
-		t.Fatalf("dev2 late answer = %+v, want accepted=false already_answered=true", ans2)
+
+	// Device 1 answers pick prompt first; Device 2 races right after.
+	ans1, err := eng.AnswerPrompt(ev1.GetPromptId(), "prod", false)
+	if err != nil || !ans1.GetAccepted() || ans1.GetAlreadyAnswered() {
+		t.Fatalf("dev1 answer = (%+v, %v), want accepted=true", ans1, err)
+	}
+	ans2, err := eng.AnswerPrompt(ev1.GetPromptId(), "staging", false)
+	if err != nil || ans2.GetAccepted() || !ans2.GetAlreadyAnswered() {
+		t.Fatalf("dev2 late answer = (%+v, %v), want accepted=false already_answered=true", ans2, err)
 	}
 
 	// Both devices receive the closed event for the pick prompt.
@@ -250,9 +265,9 @@ mako.action("ping", () => ({ ok: true, sharedRuns }));
 	}
 
 	// Device 2 answers the input prompt!
-	ansInput := eng.AnswerPrompt(inEv2.GetPromptId(), "release/v2", false)
-	if !ansInput.GetAccepted() {
-		t.Fatalf("dev2 input answer = %+v", ansInput)
+	ansInput, err := eng.AnswerPrompt(inEv2.GetPromptId(), "release/v2", false)
+	if err != nil || !ansInput.GetAccepted() {
+		t.Fatalf("dev2 input answer = (%+v, %v)", ansInput, err)
 	}
 
 	out := <-doneCh
@@ -317,7 +332,6 @@ mako.action("state", () => ({ eventsSeen, ticks }));
 		TurnID:    "turn-7",
 	})
 
-	// Wait for at least 2 timer ticks and the emitted event to be processed.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		res, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "state"})
@@ -373,5 +387,506 @@ mako.action("v2", () => "reloaded-ok");
 	}
 	if eng.TopicWanted(spec.EventSessionDone) {
 		t.Fatal("expected old mako.on topic cleared after hot-reload")
+	}
+}
+
+func TestEngineRejectsTopLevelSideEffectsAndPromptsInCheckAndSync(t *testing.T) {
+	t.Parallel()
+
+	badScripts := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "top_level_sessions_open",
+			src:  `mako.sessions.open("claude", { prompt: "pwn" }); mako.action("ok", () => 1);`,
+		},
+		{
+			name: "top_level_sessions_open_swallowed_try_catch",
+			src:  `try { mako.sessions.open("claude"); } catch (_) {} mako.action("ok", () => 1);`,
+		},
+		{
+			name: "top_level_async_iife_input",
+			src:  `(async () => { await mako.input("orphan?"); })(); mako.action("ok", () => 1);`,
+		},
+		{
+			name: "top_level_pick",
+			src:  `mako.pick("orphan?", ["a", "b"]);`,
+		},
+		{
+			name: "top_level_setTimeout",
+			src:  `setTimeout(() => mako.sessions.open("claude"), 0); mako.action("ok", () => 1);`,
+		},
+	}
+
+	eng, host, scriptPath := newTestEngine(t, `mako.action("safe", () => "ok");`, time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	promptsSeen := make(chan *protocol.ActionPromptEvent, 16)
+	wctx, wcancel := context.WithCancel(ctx)
+	defer wcancel()
+	go func() {
+		_ = eng.WatchPrompts(wctx, func(ev *protocol.ActionPromptEvent) error {
+			promptsSeen <- ev
+			return nil
+		})
+	}()
+	time.Sleep(15 * time.Millisecond)
+
+	for _, tc := range badScripts {
+		t.Run(tc.name, func(t *testing.T) {
+			chk, err := eng.Check(ctx, []byte(tc.src))
+			if err != nil {
+				t.Fatalf("Check returned unexpected transport err: %v", err)
+			}
+			if chk.GetLoadError() == "" {
+				t.Fatalf("expected Check LoadError for %s, got %+v", tc.name, chk)
+			}
+
+			if err := os.WriteFile(scriptPath, []byte(tc.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if syncErr := eng.Sync(ctx, true); syncErr == nil {
+				t.Fatalf("expected Sync to reject %s", tc.name)
+			}
+
+			host.mu.Lock()
+			openedCount := len(host.opened)
+			sentCount := len(host.sent)
+			host.mu.Unlock()
+			if openedCount != 0 || sentCount != 0 {
+				t.Fatalf("top-level side effect mutated host: opened=%d sent=%d", openedCount, sentCount)
+			}
+			select {
+			case ev := <-promptsSeen:
+				t.Fatalf("top-level prompt leaked onto broker: %+v", ev)
+			default:
+			}
+		})
+	}
+
+	// Repeated Check calls close their QuickJS Wasm runtime cleanly without leaking.
+	for range 12 {
+		chk, err := eng.Check(ctx, []byte(`mako.action("clean", () => 123);`))
+		if err != nil || chk.GetLoadError() != "" || len(chk.GetActions()) != 1 {
+			t.Fatalf("Check valid script = (%+v, %v)", chk, err)
+		}
+	}
+}
+
+func TestEngineDuplicateRunIDCollisionRejected(t *testing.T) {
+	t.Parallel()
+
+	script := `
+mako.action("ask", async (ctx) => {
+  mako.log("log-" + ctx.args.tag);
+  const v = await mako.input("Answer for " + ctx.args.tag);
+  return { tag: ctx.args.tag, v };
+});
+`
+	eng, _, _ := newTestEngine(t, script, time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	promptCh := make(chan *protocol.ActionPromptEvent, 8)
+	wctx, wcancel := context.WithCancel(ctx)
+	defer wcancel()
+	go func() {
+		_ = eng.WatchPrompts(wctx, func(ev *protocol.ActionPromptEvent) error {
+			if ev.GetOpened() {
+				promptCh <- ev
+			}
+			return nil
+		})
+	}()
+
+	type outcome struct {
+		res *protocol.CustomActionResult
+		err error
+	}
+	firstDone := make(chan outcome, 1)
+	go func() {
+		res, err := eng.Run(ctx, &protocol.RunCustomAction{
+			ActionId: "ask",
+			RunId:    "shared-run-id",
+			Args:     map[string]string{"tag": "first"},
+		})
+		firstDone <- outcome{res: res, err: err}
+	}()
+
+	var opened *protocol.ActionPromptEvent
+	select {
+	case opened = <-promptCh:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for first run's prompt")
+	}
+
+	// Second concurrent Run reusing "shared-run-id" is rejected with CodeConflict
+	// and cancelling its context does NOT disturb the first run's open prompt!
+	dupCtx, dupCancel := context.WithCancel(ctx)
+	_, dupErr := eng.Run(dupCtx, &protocol.RunCustomAction{
+		ActionId: "ask",
+		RunId:    "shared-run-id",
+		Args:     map[string]string{"tag": "hijacker"},
+	})
+	dupCancel()
+	if !protocol.HasCode(dupErr, protocol.CodeConflict) {
+		t.Fatalf("duplicate run_id err = %v, want CodeConflict", dupErr)
+	}
+
+	ans, err := eng.AnswerPrompt(opened.GetPromptId(), "legit", false)
+	if err != nil || !ans.GetAccepted() {
+		t.Fatalf("AnswerPrompt first run = (%+v, %v)", ans, err)
+	}
+
+	out := <-firstDone
+	if out.err != nil {
+		t.Fatalf("first run failed after collision attempt: %v", out.err)
+	}
+	if out.res.GetValueJson() != `{"tag":"first","v":"legit"}` {
+		t.Fatalf("first run value = %s", out.res.GetValueJson())
+	}
+	if len(out.res.GetLogs()) != 1 || out.res.GetLogs()[0] != "log-first" {
+		t.Fatalf("first run logs = %+v", out.res.GetLogs())
+	}
+}
+
+func TestEngineReloadRetiringGenerationDoesNotRunFinallySideEffects(t *testing.T) {
+	t.Parallel()
+
+	scriptV1 := `
+mako.action("hold", async () => {
+  try {
+    return await mako.input("Hold prompt");
+  } finally {
+    await mako.sessions.open("codex", { name: "should-never-open" });
+  }
+});
+`
+	eng, host, scriptPath := newTestEngine(t, scriptV1, time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	promptEvents := make(chan *protocol.ActionPromptEvent, 8)
+	wctx, wcancel := context.WithCancel(ctx)
+	defer wcancel()
+	go func() {
+		_ = eng.WatchPrompts(wctx, func(ev *protocol.ActionPromptEvent) error {
+			promptEvents <- ev
+			return nil
+		})
+	}()
+
+	runErrCh := make(chan error, 1)
+	go func() {
+		_, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "hold"})
+		runErrCh <- err
+	}()
+
+	select {
+	case ev := <-promptEvents:
+		if !ev.GetOpened() {
+			t.Fatalf("expected opened event, got %+v", ev)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for prompt open")
+	}
+
+	// Overwrite actions.js and force Sync while "hold" is suspended on mako.input!
+	if err := os.WriteFile(scriptPath, []byte(`mako.action("v2", () => "fresh");`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Sync(ctx, true); err != nil {
+		t.Fatalf("Sync V2: %v", err)
+	}
+
+	if rerr := <-runErrCh; rerr == nil {
+		t.Fatal("expected suspended V1 run to fail when generation retired")
+	}
+
+	// Wait for prompt close broadcast and verify zero sessions were opened by V1's finally block!
+	select {
+	case ev := <-promptEvents:
+		if !ev.GetClosed() || !ev.GetCancelled() {
+			t.Fatalf("expected cancelled close event on reload, got %+v", ev)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for prompt close on reload")
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	host.mu.Lock()
+	openedCount := len(host.opened)
+	host.mu.Unlock()
+	if openedCount != 0 {
+		t.Fatalf("retiring generation executed post-cancel mako.sessions.open (%d opened)", openedCount)
+	}
+}
+
+func TestEngineAsyncSetTimeoutPreservesRunIDAndBackgroundPromptTimeout(t *testing.T) {
+	t.Parallel()
+
+	script := `
+let timerTicks = 0;
+let timerDone = 0;
+
+mako.action("delayed-ask", async () => {
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  mako.log("resumed-after-timeout");
+  const v = await mako.input("After delay?");
+  return { v };
+});
+
+mako.action("fast", () => "fast-ok");
+
+mako.every(35, async () => {
+  timerTicks++;
+  await mako.input("Unanswered background timer prompt");
+  timerDone++;
+});
+
+mako.action("timer-stats", () => ({ timerTicks, timerDone }));
+`
+	eng, _, _ := newTestEngineWithConfig(t, script, customactions.Config{
+		MinInterval:             20 * time.Millisecond,
+		BackgroundPromptTimeout: 55 * time.Millisecond,
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	eng.Start(ctx)
+
+	actionPrompts := make(chan *protocol.ActionPromptEvent, 16)
+	wctx, wcancel := context.WithCancel(ctx)
+	defer wcancel()
+	go func() {
+		_ = eng.WatchPrompts(wctx, func(ev *protocol.ActionPromptEvent) error {
+			if ev.GetOpened() && ev.GetPrompt().GetActionId() == "delayed-ask" {
+				actionPrompts <- ev
+			}
+			return nil
+		})
+	}()
+
+	type resPair struct {
+		res *protocol.CustomActionResult
+		err error
+	}
+	delayedDone := make(chan resPair, 1)
+	go func() {
+		res, err := eng.Run(ctx, &protocol.RunCustomAction{
+			ActionId: "delayed-ask",
+			RunId:    "run-delayed-42",
+		})
+		delayedDone <- resPair{res: res, err: err}
+	}()
+
+	// Interleave another action while setTimeout(45ms) is waiting!
+	time.Sleep(15 * time.Millisecond)
+	if fastRes, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "fast"}); err != nil || fastRes.GetValueJson() != `"fast-ok"` {
+		t.Fatalf("fast interleaved run = (%+v, %v)", fastRes, err)
+	}
+
+	var pEv *protocol.ActionPromptEvent
+	select {
+	case pEv = <-actionPrompts:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for prompt after setTimeout")
+	}
+	if pEv.GetPrompt().GetRunId() != "run-delayed-42" {
+		t.Fatalf("prompt after setTimeout lost RunId: got %q, want run-delayed-42", pEv.GetPrompt().GetRunId())
+	}
+
+	if _, err := eng.AnswerPrompt(pEv.GetPromptId(), "preserved!", false); err != nil {
+		t.Fatalf("AnswerPrompt: %v", err)
+	}
+	dOut := <-delayedDone
+	if dOut.err != nil || dOut.res.GetValueJson() != `{"v":"preserved!"}` {
+		t.Fatalf("delayed-ask outcome = (%+v, %v)", dOut.res, dOut.err)
+	}
+	if len(dOut.res.GetLogs()) != 1 || dOut.res.GetLogs()[0] != "resumed-after-timeout" {
+		t.Fatalf("delayed-ask logs = %+v", dOut.res.GetLogs())
+	}
+
+	// Verify background mako.every prompt auto-times out and unwedges subsequent ticks!
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		stRes, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "timer-stats"})
+		if err != nil {
+			t.Fatalf("timer-stats: %v", err)
+		}
+		var stats struct {
+			TimerTicks int `json:"timerTicks"`
+			TimerDone  int `json:"timerDone"`
+		}
+		if err := json.Unmarshal([]byte(stRes.GetValueJson()), &stats); err != nil {
+			t.Fatal(err)
+		}
+		if stats.TimerTicks >= 2 && stats.TimerDone >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("mako.every wedged on unanswered prompt: %+v", stats)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+func TestEngineDynamicJSAndStepBudgetPoisonSelfHealing(t *testing.T) {
+	t.Parallel()
+
+	// Valid JS using conditional mutually exclusive action IDs, object spread,
+	// and spread call arguments — all evaluated cleanly by QuickJS without
+	// being blocked by offline flat token scanning!
+	dynamicScript := `
+const useFast = true;
+const baseMeta = { description: "Shared meta", run: () => "spread-ok" };
+if (useFast) {
+  mako.action("branch-act", () => "fast-branch");
+} else {
+  mako.action("branch-act", () => "slow-branch");
+}
+mako.action("spread-act", { ...baseMeta, title: "Spread Action" });
+const tuple = ["tuple-act", () => "tuple-ok"];
+mako.action(...tuple);
+mako.action("spin", () => { while (true) {} });
+`
+	eng, _, _ := newTestEngineWithConfig(t, dynamicScript, customactions.Config{
+		StepTimeout: 80 * time.Millisecond,
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	chk, err := eng.Check(ctx, []byte(dynamicScript))
+	if err != nil || chk.GetLoadError() != "" || len(chk.GetActions()) != 4 {
+		t.Fatalf("Check(dynamicScript) = (%+v, %v), want 4 actions", chk, err)
+	}
+
+	for _, tc := range []struct {
+		id   string
+		want string
+	}{
+		{"branch-act", `"fast-branch"`},
+		{"spread-act", `"spread-ok"`},
+		{"tuple-act", `"tuple-ok"`},
+	} {
+		res, rerr := eng.Run(ctx, &protocol.RunCustomAction{ActionId: tc.id})
+		if rerr != nil || res.GetValueJson() != tc.want {
+			t.Fatalf("Run(%s) = (%+v, %v), want %s", tc.id, res, rerr, tc.want)
+		}
+	}
+
+	// Trigger CPU budget timeout -> generation is poisoned and isolated!
+	if _, spinErr := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "spin"}); spinErr == nil {
+		t.Fatal("expected infinite loop action to exceed step budget")
+	}
+
+	// Next Run automatically self-heals by reloading a fresh generation!
+	resAfter, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "branch-act"})
+	if err != nil || resAfter.GetValueJson() != `"fast-branch"` {
+		t.Fatalf("expected self-healing reload after step-budget poison, got (%+v, %v)", resAfter, err)
+	}
+	if !strings.HasSuffix(dynamicScript, "\n") {
+		t.Fatal("unreachable")
+	}
+}
+
+func TestEngineNonZeroSetTimeoutResolvesWithoutOtherActivity(t *testing.T) {
+	t.Parallel()
+
+	// Regression test for T10: a non-zero setTimeout (and setInterval) with zero
+	// background mako.every/mako.on hooks or concurrent runs must still pump and
+	// settle the action promise cleanly well under 1s.
+	script := `
+mako.action("sleep-120", async () => {
+  const first = await new Promise((r) => setTimeout(() => r("woke"), 120));
+  let pulses = 0;
+  await new Promise((r) => {
+    const id = setInterval(() => {
+      pulses++;
+      if (pulses >= 2) {
+        clearInterval(id);
+        r();
+      }
+    }, 20);
+  });
+  return { first, pulses };
+});
+`
+	eng, _, _ := newTestEngine(t, script, time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	res, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "sleep-120"})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Run(sleep-120) failed: %v", err)
+	}
+	if elapsed >= time.Second {
+		t.Fatalf("Run(sleep-120) took %s, want < 1s", elapsed)
+	}
+	if res.GetValueJson() != `{"first":"woke","pulses":2}` {
+		t.Fatalf("Run(sleep-120) value = %s, want {\"first\":\"woke\",\"pulses\":2}", res.GetValueJson())
+	}
+}
+
+func TestEngineSyncCancelledCallerContextDoesNotPoisonLoadState(t *testing.T) {
+	t.Parallel()
+
+	eng, _, scriptPath := newTestEngine(t, `mako.action("first", () => "v1");`, time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	// Initial load succeeds.
+	list1, err := eng.List(ctx, false)
+	if err != nil || list1.GetLoadError() != "" || len(list1.GetActions()) != 1 {
+		t.Fatalf("initial List = (%+v, %v)", list1, err)
+	}
+
+	// Update actions.js on disk, then call List(cancelledCtx, reload=true) and Sync(cancelledCtx, true).
+	if err := os.WriteFile(scriptPath, []byte(`mako.action("second", () => "v2");`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(3 * time.Second)
+	if err := os.Chtimes(scriptPath, future, future); err != nil {
+		t.Fatal(err)
+	}
+
+	cancelledCtx, cancelNow := context.WithCancel(ctx)
+	cancelNow()
+	if _, err := eng.List(cancelledCtx, true); err == nil {
+		t.Fatal("expected List with cancelled ctx to return context error")
+	}
+	if err := eng.Sync(cancelledCtx, true); err == nil {
+		t.Fatal("expected Sync with cancelled ctx to return context error")
+	}
+
+	// Subsequent List & Run with a fresh context MUST load V2 cleanly without a cached context error!
+	list2, err := eng.List(ctx, false)
+	if err != nil || list2.GetLoadError() != "" || len(list2.GetActions()) != 1 || list2.GetActions()[0].GetId() != "second" {
+		t.Fatalf("List after cancelled caller ctx = (%+v, %v), want healthy 'second' action", list2, err)
+	}
+	res, err := eng.Run(ctx, &protocol.RunCustomAction{ActionId: "second"})
+	if err != nil || res.GetValueJson() != `"v2"` {
+		t.Fatalf("Run(second) = (%+v, %v)", res, err)
+	}
+
+	// Also test a caller context with a 1ns/100µs deadline that expires mid-Sync
+	// after passing the initial ctx.Err() precheck.
+	if err := os.WriteFile(scriptPath, []byte(`mako.action("third", () => "v3");`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	future2 := future.Add(3 * time.Second)
+	if err := os.Chtimes(scriptPath, future2, future2); err != nil {
+		t.Fatal(err)
+	}
+	shortCtx, shortCancel := context.WithTimeout(ctx, 100*time.Microsecond)
+	defer shortCancel()
+	_, _ = eng.List(shortCtx, true)
+
+	list3, err := eng.List(ctx, false)
+	if err != nil || list3.GetLoadError() != "" || len(list3.GetActions()) != 1 || list3.GetActions()[0].GetId() != "third" {
+		t.Fatalf("List after mid-Sync deadline caller ctx = (%+v, %v), want healthy 'third' action", list3, err)
 	}
 }

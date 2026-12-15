@@ -269,6 +269,7 @@ error { message: "unknown session \"7f3a…\"", code: "" }
 | `no_plugin` | A `watch_block` or `block_event` of a plugin the node does not have, or a node that runs no plugins: asking again changes nothing until the plugin is installed (revision 31). |
 | `not_taken` | A `session_action` that the session's host refused: it changed nothing, and sending it again changes nothing either (revision 54). Any other error of a `session_action`, as one from a daemon that passed it on, may come after the host took it. |
 | `delivery_uncertain` | A `session_action` whose request bytes were already written to the agent backend before acknowledgment was lost or timed out (revision 77). Callers must treat it as settled (do not auto-retry and do not restore the draft as unsent); the host remembers the settled error for that `client_seq`. |
+| `conflict` | A `run_custom_action` whose caller-supplied `run_id` collides with an already in-flight run on that node (revision 85). |
 
 From revision 34, the plugin store's refusals, and a plugin enabled while
 it is blocked, carry a code and `args`, what its sentence names, in
@@ -1066,6 +1067,24 @@ run of status `skipped`. Revision 53.
 |---|---|---|---|
 | `list_routines` | `ListRoutines` | `routines` | The node's routines, and its latest `runs` (at most `runs` of them, newest first); `runs_error` says why the runs could not be read. Routed by `node_id`. |
 | `routine_action` | `RoutineAction` | `routines` | `op` `add` (`spec`, given an ID of its own, and last of the reply's routines), `update` (`spec`, by its ID), `remove`, `enable`, `disable` or `run` the routine `routine` names, by ID or by a name no other routine has. `run` starts it now, as its triggers would but for their limits, and the reply's `session` is the session started. The reply is the node's routines after. Routed by `node_id`. |
+
+### Custom actions
+
+A node's daemon loads its optional `$MAKO_HOME/actions.js` into an isolated
+QuickJS runtime (`mako.action`, `mako.on`, `mako.every`), hot-reloading by
+mtime/size and coordinating cross-device `mako.input` and `mako.pick` prompts
+where the first answer across all connected front-ends wins. Dry-run
+validation (`check_only` / `check_source`) is restricted to local non-external
+front-ends; all four RPCs fail closed on direct-SSH hosts and obey
+`ahp.scope = "local"` and `ahp.allow_create` for external front-ends. Envelope
+`284`..`291`. Revision 85.
+
+| Request | Payload | Reply | |
+|---|---|---|---|
+| `list_custom_actions` | `ListCustomActions` | `custom_actions` | Lists the custom actions registered in `actions.js` (`reload` re-reads from disk; `check_only` / `check_source` dry-validates in an isolated runtime on the local daemon socket only). Routed by `node_id`. |
+| `run_custom_action` | `RunCustomAction` | `custom_action_result` | Executes `action_id` with `args`, optional `session_id` and `project`, and optional unique `run_id` (duplicate in-flight `run_id`s fail with `conflict`), returning `value_json` and captured `logs`. Routed by `node_id`. |
+| `watch_action_prompts` | `WatchActionPrompts` | `action_prompt_event` stream | Streams prompt open/close events. Local front-ends subscribing with empty `node_id` and `local_only: false` also receive prompts from reachable trusted peers; peer watchers set `local_only: true` so prompt streams never cascade. |
+| `answer_action_prompt` | `AnswerActionPrompt` | `answer_action_prompt_result` | Submits an answer or cancellation for `prompt_id` (first answer wins; `pick` prompts reject values outside `items`). Routed by `node_id`. |
 
 ### Plugins
 

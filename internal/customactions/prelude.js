@@ -12,17 +12,29 @@ const __makoActionsPrelude = (() => {
   delete globalThis.__makoSettleRun;
   const __recordLog = globalThis.__makoRecordLog;
   delete globalThis.__makoRecordLog;
+  const __scheduleTimer = globalThis.__makoScheduleTimer;
+  delete globalThis.__makoScheduleTimer;
+  const __cancelTimer = globalThis.__makoCancelTimer;
+  delete globalThis.__makoCancelTimer;
 
   const __rawSetTimeout = globalThis.setTimeout;
+  for (const name of ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "std", "os"]) {
+    try {
+      delete globalThis[name];
+    } catch (_) {}
+  }
 
   const __actions = new Map();
   const __actionList = [];
   const __events = new Map();
   const __timers = [];
   const __pending = new Map();
+  const __userTimers = new Map();
 
   let __registrationClosed = false;
+  let __registrationError = "";
   let __nextReqId = 1;
+  let __nextTimerId = 1;
   let __currentRunId = "";
 
   function __drain() {
@@ -33,6 +45,98 @@ const __makoActionsPrelude = (() => {
       }, 0);
     });
   }
+
+  function __withRun(runId, fn) {
+    return function (...args) {
+      const prev = __currentRunId;
+      if (runId) {
+        __currentRunId = runId;
+      }
+      try {
+        return fn.apply(this, args);
+      } finally {
+        if (prev) {
+          __currentRunId = prev;
+        }
+      }
+    };
+  }
+
+  // Propagate lexical run context across explicit Promise .then/.catch/.finally chains.
+  const __origPromiseThen = Promise.prototype.then;
+  Promise.prototype.then = function (onFulfilled, onRejected) {
+    const captured = __currentRunId;
+    const wf = typeof onFulfilled === "function" && captured
+      ? __withRun(captured, onFulfilled)
+      : onFulfilled;
+    const wr = typeof onRejected === "function" && captured
+      ? __withRun(captured, onRejected)
+      : onRejected;
+    return __origPromiseThen.call(this, wf, wr);
+  };
+
+  function __requireRuntimeContext(apiName) {
+    if (!__registrationClosed) {
+      const msg = `${apiName} cannot be called at top level while loading actions.js`;
+      if (!__registrationError) {
+        __registrationError = msg;
+      }
+      throw new Error(msg);
+    }
+    if (!__currentRunId) {
+      throw new Error(`${apiName} must be called inside a mako.action, mako.on, or mako.every handler`);
+    }
+    return __currentRunId;
+  }
+
+  function __cleanupRunTimers(runId) {
+    if (!runId) return;
+    for (const [id, entry] of __userTimers.entries()) {
+      if (entry.runId === runId) {
+        __userTimers.delete(id);
+        try {
+          __cancelTimer(id);
+        } catch (_) {}
+      }
+    }
+  }
+
+  function __installUserTimer(repeat, cb, delay, args) {
+    const apiName = repeat ? "setInterval()" : "setTimeout()";
+    const runId = __requireRuntimeContext(apiName);
+    if (typeof cb !== "function") {
+      throw new TypeError(`${apiName} callback must be a function`);
+    }
+    const n = Number(delay);
+    const ms = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    const id = __nextTimerId++;
+    __userTimers.set(id, {
+      runId,
+      repeat,
+      ms,
+      fn: () => cb(...args),
+    });
+    __scheduleTimer(runId, id, ms);
+    return id;
+  }
+
+  function __clearUserTimer(id) {
+    const n = Number(id);
+    if (Number.isFinite(n) && __userTimers.delete(n)) {
+      try {
+        __cancelTimer(n);
+      } catch (_) {}
+    }
+  }
+
+  globalThis.setTimeout = function (cb, delay, ...args) {
+    return __installUserTimer(false, cb, delay, args);
+  };
+  globalThis.setInterval = function (cb, delay, ...args) {
+    return __installUserTimer(true, cb, delay, args);
+  };
+  globalThis.clearTimeout = __clearUserTimer;
+  globalThis.clearInterval = __clearUserTimer;
 
   function __formatArg(v) {
     if (typeof v === "string") return v;
@@ -54,24 +158,8 @@ const __makoActionsPrelude = (() => {
     __recordLog(__currentRunId || "", level, text);
   }
 
-  function __withRun(runId, fn) {
-    return (...args) => {
-      const prev = __currentRunId;
-      __currentRunId = runId;
-      try {
-        return fn(...args);
-      } finally {
-        // Keep __currentRunId set across synchronous microtask continuations
-        // within this turn; __drain()'s 0ms timer clears it once idle.
-        if (prev) {
-          __currentRunId = prev;
-        }
-      }
-    };
-  }
-
-  function __hostCall(op, payloadObj) {
-    const runId = __currentRunId || "";
+  function __hostCall(apiName, op, payloadObj) {
+    const runId = __requireRuntimeContext(apiName);
     const reqId = String(__nextReqId++);
     const payload = JSON.stringify(payloadObj === undefined ? {} : payloadObj);
     return new Promise((resolve, reject) => {
@@ -175,7 +263,8 @@ const __makoActionsPrelude = (() => {
     __timers.push({ intervalMs: ms, fn });
   }
 
-  async function input(promptOrOpts, maybeOpts) {
+  function input(promptOrOpts, maybeOpts) {
+    __requireRuntimeContext("mako.input()");
     let opts = {};
     if (typeof promptOrOpts === "string") {
       opts = Object.assign({}, maybeOpts && typeof maybeOpts === "object" ? maybeOpts : {}, {
@@ -189,19 +278,20 @@ const __makoActionsPrelude = (() => {
     const defaultValue = opts.defaultValue !== undefined
       ? String(opts.defaultValue)
       : (opts.default !== undefined ? String(opts.default) : "");
-    const res = await __hostCall("prompt.input", {
+    return __hostCall("mako.input()", "prompt.input", {
       title: typeof opts.title === "string" ? opts.title : "",
       prompt: typeof opts.prompt === "string" ? opts.prompt : "",
       placeholder: typeof opts.placeholder === "string" ? opts.placeholder : "",
       defaultValue,
-    });
-    if (res && res.cancelled) {
-      if (opts.throwOnCancel) {
-        throw new Error("input prompt cancelled");
+    }).then((res) => {
+      if (res && res.cancelled) {
+        if (opts.throwOnCancel) {
+          throw new Error("input prompt cancelled");
+        }
+        return null;
       }
-      return null;
-    }
-    return res ? res.value : null;
+      return res ? res.value : null;
+    });
   }
 
   function __normalizePickItems(rawItems) {
@@ -231,7 +321,8 @@ const __makoActionsPrelude = (() => {
     return items;
   }
 
-  async function pick(arg0, arg1, arg2) {
+  function pick(arg0, arg1, arg2) {
+    __requireRuntimeContext("mako.pick()");
     let opts = {};
     let rawItems;
     if (Array.isArray(arg0)) {
@@ -256,45 +347,49 @@ const __makoActionsPrelude = (() => {
 
     const norm = __normalizePickItems(rawItems);
     if (norm.length === 0) {
-      return null;
+      return Promise.resolve(null);
     }
     const wireItems = norm.map(({ id, label, description }) => ({ id, label, description }));
-    const res = await __hostCall("prompt.pick", {
+    return __hostCall("mako.pick()", "prompt.pick", {
       title: typeof opts.title === "string" ? opts.title : "",
       prompt: typeof opts.prompt === "string" ? opts.prompt : "",
       placeholder: typeof opts.placeholder === "string" ? opts.placeholder : "",
       items: wireItems,
-    });
-    if (res && res.cancelled) {
-      if (opts.throwOnCancel) {
-        throw new Error("pick prompt cancelled");
+    }).then((res) => {
+      if (res && res.cancelled) {
+        if (opts.throwOnCancel) {
+          throw new Error("pick prompt cancelled");
+        }
+        return null;
       }
-      return null;
-    }
-    const chosenId = res ? res.value : "";
-    if (opts.returnItem) {
-      const hit = norm.find((it) => it.id === chosenId);
-      return hit ? hit.raw : null;
-    }
-    return chosenId;
+      const chosenId = res ? res.value : "";
+      if (opts.returnItem) {
+        const hit = norm.find((it) => it.id === chosenId);
+        return hit ? hit.raw : null;
+      }
+      return chosenId;
+    });
   }
 
   const sessions = Object.freeze({
-    async list(filter) {
-      const list = await __hostCall("sessions.list", {});
-      if (!filter || typeof filter !== "object") {
-        return list;
-      }
-      return list.filter((s) => {
-        if (filter.project && s.project !== filter.project) return false;
-        if (filter.agent && s.agent !== filter.agent) return false;
-        if (filter.state && s.state !== filter.state) return false;
-        if (filter.status && s.status !== filter.status) return false;
-        return true;
+    list(filter) {
+      __requireRuntimeContext("mako.sessions.list()");
+      return __hostCall("mako.sessions.list()", "sessions.list", {}).then((list) => {
+        if (!filter || typeof filter !== "object") {
+          return list;
+        }
+        return list.filter((s) => {
+          if (filter.project && s.project !== filter.project) return false;
+          if (filter.agent && s.agent !== filter.agent) return false;
+          if (filter.state && s.state !== filter.state) return false;
+          if (filter.status && s.status !== filter.status) return false;
+          return true;
+        });
       });
     },
 
-    async open(arg0, arg1) {
+    open(arg0, arg1) {
+      __requireRuntimeContext("mako.sessions.open()");
       let opts;
       if (typeof arg0 === "string") {
         opts = Object.assign({}, arg1 && typeof arg1 === "object" ? arg1 : {}, { agent: arg0 });
@@ -303,7 +398,7 @@ const __makoActionsPrelude = (() => {
       } else {
         throw new TypeError("mako.sessions.open expects an agent string or options object");
       }
-      return __hostCall("sessions.open", {
+      return __hostCall("mako.sessions.open()", "sessions.open", {
         agent: typeof opts.agent === "string" ? opts.agent : (typeof opts.target === "string" ? opts.target : ""),
         profile: typeof opts.profile === "string" ? opts.profile : "",
         project: typeof opts.project === "string" ? opts.project : "",
@@ -315,7 +410,8 @@ const __makoActionsPrelude = (() => {
       });
     },
 
-    async send(arg0, arg1, arg2) {
+    send(arg0, arg1, arg2) {
+      __requireRuntimeContext("mako.sessions.send()");
       let req;
       if (typeof arg0 === "string") {
         const extra = arg2 && typeof arg2 === "object" ? arg2 : {};
@@ -335,10 +431,11 @@ const __makoActionsPrelude = (() => {
       } else {
         throw new TypeError("mako.sessions.send expects (sessionId, text, opts?) or ({ sessionId, text, ... })");
       }
-      return __hostCall("sessions.send", req);
+      return __hostCall("mako.sessions.send()", "sessions.send", req);
     },
 
-    async rename(arg0, arg1) {
+    rename(arg0, arg1) {
+      __requireRuntimeContext("mako.sessions.rename()");
       let sessionId = "";
       let name = "";
       if (typeof arg0 === "string") {
@@ -350,7 +447,7 @@ const __makoActionsPrelude = (() => {
       } else {
         throw new TypeError("mako.sessions.rename expects (sessionId, name) or ({ sessionId, name })");
       }
-      return __hostCall("sessions.rename", { sessionId, name });
+      return __hostCall("mako.sessions.rename()", "sessions.rename", { sessionId, name });
     },
   });
 
@@ -391,21 +488,25 @@ const __makoActionsPrelude = (() => {
 
   function __runAsync(runId, starter) {
     __currentRunId = runId;
-    Promise.resolve()
-      .then(__withRun(runId, starter))
-      .then(
-        (val) => {
-          __settleRun(runId, true, __serializeOutcome(val), "");
-        },
-        (err) => {
-          __settleRun(runId, false, "", __errString(err));
-        }
-      );
+    __origPromiseThen.call(
+      __origPromiseThen.call(Promise.resolve(), __withRun(runId, starter)),
+      (val) => {
+        __cleanupRunTimers(runId);
+        __settleRun(runId, true, __serializeOutcome(val), "");
+      },
+      (err) => {
+        __cleanupRunTimers(runId);
+        __settleRun(runId, false, "", __errString(err));
+      }
+    );
     return __drain();
   }
 
   return Object.freeze({
     sealAndSummarize() {
+      if (__registrationError) {
+        throw new Error(__registrationError);
+      }
       __registrationClosed = true;
       return JSON.stringify({
         actions: __actionList,
@@ -448,6 +549,30 @@ const __makoActionsPrelude = (() => {
       return __runAsync(runId, () => entry.fn(ev));
     },
 
+    fireUserTimer(runId, timerId) {
+      const entry = __userTimers.get(timerId);
+      if (!entry || entry.runId !== runId) {
+        return __drain();
+      }
+      if (!entry.repeat) {
+        __userTimers.delete(timerId);
+      }
+      __currentRunId = runId;
+      try {
+        __withRun(runId, entry.fn)();
+      } catch (err) {
+        __log("error", "timer callback failed:", __errString(err));
+      }
+      if (entry.repeat && __userTimers.has(timerId)) {
+        try {
+          __scheduleTimer(runId, timerId, entry.ms);
+        } catch (_) {
+          __userTimers.delete(timerId);
+        }
+      }
+      return __drain();
+    },
+
     resolveHostOp(runId, reqId, ok, valJson, errMsg) {
       const pending = __pending.get(reqId);
       if (!pending) {
@@ -468,6 +593,7 @@ const __makoActionsPrelude = (() => {
     },
 
     cancelRun(runId, errMsg) {
+      __cleanupRunTimers(runId);
       for (const [reqId, pending] of __pending.entries()) {
         if (pending.runId === runId) {
           __pending.delete(reqId);

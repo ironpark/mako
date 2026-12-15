@@ -143,7 +143,9 @@ func configCheckCmd(ctx context.Context, daemonAddr string, args []string, stdou
 	}
 	report.Files = append(report.Files, guiEntry)
 
-	// 3. actions.js
+	// 3. actions.js — prefer isolated QuickJS dry-run via makod when running,
+	// falling back to offline pure-Go lexical/spec validation only when makod is
+	// unreachable or predates RevisionCustomActions.
 	actEntry := configFileCheckJSON{File: "actions.js", Path: actionsPath, OK: true}
 	if data, rerr := os.ReadFile(actionsPath); errors.Is(rerr, os.ErrNotExist) {
 		actEntry.Present = false
@@ -153,25 +155,25 @@ func configCheckCmd(ctx context.Context, daemonAddr string, args []string, stdou
 		actEntry.Errors = []configFileDiagnosticJSON{{Message: rerr.Error()}}
 	} else {
 		actEntry.Present = true
-		specRes := actionspec.ValidateSource(string(data))
-		actEntry.Actions = len(specRes.Actions)
-		actEntry.Events = len(specRes.Events)
-		actEntry.Timers = len(specRes.Timers)
-		for _, d := range specRes.Errors {
-			actEntry.OK = false
-			actEntry.Errors = append(actEntry.Errors, configFileDiagnosticJSON{
-				Line:    d.Line,
-				Field:   d.Field,
-				Message: d.Message,
-			})
-		}
-		// When a local makod is running, also perform an isolated QuickJS compile &
-		// top-level dry run without starting timers or mutating active state.
-		if actEntry.OK {
-			if daemonErr := tryDaemonActionsCheck(ctx, daemonAddr, data, &actEntry); daemonErr != "" {
+		checkedByDaemon, daemonErr := tryDaemonActionsCheck(ctx, daemonAddr, data, &actEntry)
+		if checkedByDaemon {
+			if daemonErr != "" {
 				actEntry.OK = false
 				actEntry.Errors = append(actEntry.Errors, configFileDiagnosticJSON{
 					Message: daemonErr,
+				})
+			}
+		} else {
+			specRes := actionspec.ValidateSource(string(data))
+			actEntry.Actions = len(specRes.Actions)
+			actEntry.Events = len(specRes.Events)
+			actEntry.Timers = len(specRes.Timers)
+			for _, d := range specRes.Errors {
+				actEntry.OK = false
+				actEntry.Errors = append(actEntry.Errors, configFileDiagnosticJSON{
+					Line:    d.Line,
+					Field:   d.Field,
+					Message: d.Message,
 				})
 			}
 		}
@@ -223,30 +225,43 @@ func configCheckCmd(ctx context.Context, daemonAddr string, args []string, stdou
 	return nil
 }
 
-func tryDaemonActionsCheck(ctx context.Context, daemonAddr string, src []byte, entry *configFileCheckJSON) string {
+// tryDaemonActionsCheck attempts to dry-check src via a running local makod's
+// isolated QuickJS runtime. It returns checked=false ONLY when makod is
+// unreachable or older than RevisionCustomActions; once connected to a capable
+// daemon, timeouts and RPC errors are reported honestly rather than swallowed.
+func tryDaemonActionsCheck(ctx context.Context, daemonAddr string, src []byte, entry *configFileCheckJSON) (checked bool, errMsg string) {
 	dialCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	c, err := client.Dial(dialCtx, daemonAddr)
 	if err != nil {
-		return ""
+		return false, ""
 	}
 	defer c.Close()
 
-	reqCtx, rcancel := context.WithTimeout(ctx, 3*time.Second)
+	if rev := c.Node().GetRevision(); rev > 0 && rev < protocol.RevisionCustomActions {
+		return false, ""
+	}
+
+	// Allow comfortably more than the daemon's 5s QuickJS step budget so infinite
+	// loops in actions.js return the daemon's step-timeout LoadError instead of
+	// racing a shorter client timeout.
+	reqCtx, rcancel := context.WithTimeout(ctx, 15*time.Second)
 	defer rcancel()
 	res, err := c.ListCustomActions(reqCtx, &protocol.ListCustomActions{
 		CheckOnly:   true,
 		CheckSource: src,
 	})
 	if err != nil {
-		// Older running daemon without ListCustomActions is ignored; pure-Go spec stood.
-		return ""
+		if protocol.HasCode(err, protocol.CodeUnsupported) {
+			return false, ""
+		}
+		return true, err.Error()
 	}
 	if res.GetLoadError() != "" {
-		return res.GetLoadError()
+		return true, res.GetLoadError()
 	}
 	entry.Actions = len(res.GetActions())
 	entry.Events = len(res.GetEvents())
 	entry.Timers = int(res.GetTimerCount())
-	return ""
+	return true, ""
 }

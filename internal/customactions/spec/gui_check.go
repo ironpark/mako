@@ -7,9 +7,19 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 )
+
+// ForwardCompatGUIFields lists forward-compatible gui.json fields (such as
+// multi-key sequences and modal keymaps from PR #225) accepted by CheckGUIJSON
+// before or alongside their presence on gui.prefs.
+var ForwardCompatGUIFields = []string{
+	"key_sequences",
+	"key_modes",
+	"sequence_timeout_ms",
+}
 
 type strictGUIBackdrop struct {
 	Image    string  `json:"image,omitempty"`
@@ -127,6 +137,16 @@ type strictGUIPrefs struct {
 	SyncWorkspace           bool                   `json:"sync_workspace"`
 	Teams                   []strictGUITeam        `json:"teams,omitempty"`
 	Shortcuts               map[string]string      `json:"shortcuts,omitempty"`
+	KeySequences            json.RawMessage        `json:"key_sequences,omitempty"`
+	KeyModes                json.RawMessage        `json:"key_modes,omitempty"`
+	SequenceTimeoutMS       int                    `json:"sequence_timeout_ms,omitempty"`
+}
+
+// GUIPrefsSchemaType exposes the reflected schema struct used by CheckGUIJSON
+// so internal/app/gui tests can enforce 100% field and tag parity with gui.prefs
+// without introducing a cmd/mako -> internal/app/gui dependency.
+func GUIPrefsSchemaType() reflect.Type {
+	return reflect.TypeFor[strictGUIPrefs]()
 }
 
 // CheckGUIJSON strictly validates a gui.json byte payload without mutating
@@ -158,12 +178,12 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 	var diags []Diagnostic
 
 	switch gp.DaemonMode {
-	case "", "auto", "external", "embedded":
+	case "", "auto", "embedded", "external":
 	default:
 		diags = append(diags, Diagnostic{
 			Field:   "daemon_mode",
 			Line:    findKeyLine(data, "daemon_mode"),
-			Message: fmt.Sprintf("invalid daemon_mode %q (want auto or external)", gp.DaemonMode),
+			Message: fmt.Sprintf("invalid daemon_mode %q (want auto, embedded, or external)", gp.DaemonMode),
 		})
 	}
 
@@ -249,6 +269,28 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 			Message: fmt.Sprintf("line_height (%v) cannot be negative", gp.LineHeight),
 		})
 	}
+	if gp.SequenceTimeoutMS < 0 {
+		diags = append(diags, Diagnostic{
+			Field:   "sequence_timeout_ms",
+			Line:    findKeyLine(data, "sequence_timeout_ms"),
+			Message: fmt.Sprintf("sequence_timeout_ms (%d) cannot be negative", gp.SequenceTimeoutMS),
+		})
+	}
+	if err := validateOptionalJSONObject(gp.KeySequences); err != nil {
+		diags = append(diags, Diagnostic{
+			Field:   "key_sequences",
+			Line:    findKeyLine(data, "key_sequences"),
+			Message: err.Error(),
+		})
+	}
+	if err := validateOptionalJSONObject(gp.KeyModes); err != nil {
+		diags = append(diags, Diagnostic{
+			Field:   "key_modes",
+			Line:    findKeyLine(data, "key_modes"),
+			Message: err.Error(),
+		})
+	}
+
 	for id, sz := range gp.LayoutSizes {
 		if !(sz > 0) || math.IsInf(sz, 0) {
 			diags = append(diags, Diagnostic{
@@ -287,6 +329,17 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 	}
 
 	return diags
+}
+
+func validateOptionalJSONObject(raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if trimmed[0] != '{' {
+		return errors.New("expected a JSON object")
+	}
+	return nil
 }
 
 func guiDiagnosticFromJSONErr(data []byte, err error) Diagnostic {

@@ -406,10 +406,24 @@ func ValidateSourceWithMinInterval(src string, minFloor time.Duration) CheckResu
 		return res
 	}
 
-	seenActions := map[string]int{} // action ID -> first declaration line
+	seenTopLevelActions := map[string]int{} // action ID -> first top-level declaration line
+	braceDepth := 0
 
-	for i := 0; i+3 < len(toks); i++ {
+	for i := range len(toks) {
 		t0 := toks[i]
+		if t0.Kind == metaspec.JSTokPunct {
+			switch t0.Text {
+			case "{", "${":
+				braceDepth++
+			case "}":
+				if braceDepth > 0 {
+					braceDepth--
+				}
+			}
+		}
+		if i+3 >= len(toks) {
+			continue
+		}
 		if t0.Kind != metaspec.JSTokIdent || t0.Text != "mako" {
 			continue
 		}
@@ -437,7 +451,7 @@ func ValidateSourceWithMinInterval(src string, minFloor time.Duration) CheckResu
 
 		switch tMethod.Text {
 		case "action":
-			checkActionCall(src, callLine, args, seenActions, &res)
+			checkActionCall(src, callLine, braceDepth == 0, args, seenTopLevelActions, &res)
 		case "on":
 			checkOnCall(src, callLine, args, &res)
 		case "every":
@@ -448,7 +462,19 @@ func ValidateSourceWithMinInterval(src string, minFloor time.Duration) CheckResu
 	return res
 }
 
-func checkActionCall(src string, callLine int, args [][]metaspec.JSToken, seen map[string]int, res *CheckResult) {
+func hasSpreadArg(args [][]metaspec.JSToken) bool {
+	for _, a := range args {
+		if len(a) > 0 && a[0].Kind == metaspec.JSTokPunct && a[0].Text == "..." {
+			return true
+		}
+	}
+	return false
+}
+
+func checkActionCall(src string, callLine int, topLevel bool, args [][]metaspec.JSToken, seenTopLevel map[string]int, res *CheckResult) {
+	if hasSpreadArg(args) {
+		return
+	}
 	if len(args) < 2 || len(args) > 3 {
 		res.Errors = append(res.Errors, Diagnostic{
 			Line:    callLine,
@@ -475,14 +501,18 @@ func checkActionCall(src string, callLine int, args [][]metaspec.JSToken, seen m
 				Field:   "mako.action",
 				Message: fmt.Sprintf("mako.action: %v", err),
 			})
-		} else if firstLine, dup := seen[idStr]; dup {
-			res.Errors = append(res.Errors, Diagnostic{
-				Line:    idLine,
-				Field:   "mako.action",
-				Message: fmt.Sprintf("duplicate mako.action id %q (already registered on line %d)", idStr, firstLine),
-			})
+		} else if topLevel {
+			if firstLine, dup := seenTopLevel[idStr]; dup {
+				res.Errors = append(res.Errors, Diagnostic{
+					Line:    idLine,
+					Field:   "mako.action",
+					Message: fmt.Sprintf("duplicate mako.action id %q (already registered on line %d)", idStr, firstLine),
+				})
+			} else {
+				seenTopLevel[idStr] = idLine
+				decl.ID = idStr
+			}
 		} else {
-			seen[idStr] = idLine
 			decl.ID = idStr
 		}
 	} else if isDefinitelyNonStringLiteral(args[0]) {
@@ -495,15 +525,17 @@ func checkActionCall(src string, callLine int, args [][]metaspec.JSToken, seen m
 
 	if len(args) == 2 {
 		if isObjectLiteral(args[1]) {
-			props := extractObjectProps(args[1])
+			props, hasSpread := extractObjectProps(args[1])
 			applyMetaProps(src, callLine, props, &decl, res)
-			if _, hasRun := props["run"]; !hasRun {
-				if _, hasHandler := props["handler"]; !hasHandler {
-					res.Errors = append(res.Errors, Diagnostic{
-						Line:    tokenSliceLine(src, args[1], callLine),
-						Field:   "mako.action",
-						Message: "mako.action metadata object requires a handler function argument (or run/handler property)",
-					})
+			if !hasSpread {
+				if _, hasRun := props["run"]; !hasRun {
+					if _, hasHandler := props["handler"]; !hasHandler {
+						res.Errors = append(res.Errors, Diagnostic{
+							Line:    tokenSliceLine(src, args[1], callLine),
+							Field:   "mako.action",
+							Message: "mako.action metadata object requires a handler function argument (or run/handler property)",
+						})
+					}
 				}
 			}
 		} else if isNonCallableLiteral(args[1]) {
@@ -516,7 +548,7 @@ func checkActionCall(src string, callLine int, args [][]metaspec.JSToken, seen m
 	} else {
 		// 3 arguments: (id, meta, fn)
 		if isObjectLiteral(args[1]) {
-			props := extractObjectProps(args[1])
+			props, _ := extractObjectProps(args[1])
 			applyMetaProps(src, callLine, props, &decl, res)
 		} else if isDefinitelyNonObjectLiteral(args[1]) {
 			res.Errors = append(res.Errors, Diagnostic{
@@ -582,6 +614,9 @@ func applyMetaProps(src string, callLine int, props map[string][]metaspec.JSToke
 }
 
 func checkOnCall(src string, callLine int, args [][]metaspec.JSToken, res *CheckResult) {
+	if hasSpreadArg(args) {
+		return
+	}
 	if len(args) != 2 {
 		res.Errors = append(res.Errors, Diagnostic{
 			Line:    callLine,
@@ -624,6 +659,9 @@ func checkOnCall(src string, callLine int, args [][]metaspec.JSToken, res *Check
 }
 
 func checkEveryCall(src string, callLine int, args [][]metaspec.JSToken, minFloor time.Duration, res *CheckResult) {
+	if hasSpreadArg(args) {
+		return
+	}
 	if len(args) != 2 {
 		res.Errors = append(res.Errors, Diagnostic{
 			Line:    callLine,
@@ -720,16 +758,21 @@ func isObjectLiteral(toks []metaspec.JSToken) bool {
 		toks[len(toks)-1].Kind == metaspec.JSTokPunct && toks[len(toks)-1].Text == "}"
 }
 
-func extractObjectProps(toks []metaspec.JSToken) map[string][]metaspec.JSToken {
+func extractObjectProps(toks []metaspec.JSToken) (map[string][]metaspec.JSToken, bool) {
 	props := map[string][]metaspec.JSToken{}
+	hasSpread := false
 	if !isObjectLiteral(toks) {
-		return props
+		return props, false
 	}
 	inner := toks[1 : len(toks)-1]
 	depth := 0
 	entryStart := 0
 	processEntry := func(entry []metaspec.JSToken) {
 		if len(entry) == 0 {
+			return
+		}
+		if entry[0].Kind == metaspec.JSTokPunct && entry[0].Text == "..." {
+			hasSpread = true
 			return
 		}
 		// Method shorthand: run(...) { ... } or async run(...) { ... }
@@ -781,7 +824,7 @@ func extractObjectProps(toks []metaspec.JSToken) map[string][]metaspec.JSToken {
 	if entryStart < len(inner) {
 		processEntry(inner[entryStart:])
 	}
-	return props
+	return props, hasSpread
 }
 
 func literalString(toks []metaspec.JSToken) (val string, isLit bool, ok bool) {

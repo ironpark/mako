@@ -582,11 +582,13 @@ func (x *ActionPrompt) GetCreatedAtMs() int64 {
 }
 
 // WatchActionPrompts subscribes to live custom-action prompt lifecycle events.
-// When node_id is empty on a local front-end stream, the daemon streams prompts
-// from itself and reachable trusted mesh peers.
+// When node_id is empty on a local front-end stream and local_only is false,
+// the daemon streams prompts from itself and reachable trusted mesh peers.
+// Peer watchers set local_only to prevent cascading fan-out or loops.
 type WatchActionPrompts struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	LocalOnly     bool                   `protobuf:"varint,2,opt,name=local_only,json=localOnly,proto3" json:"local_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -626,6 +628,13 @@ func (x *WatchActionPrompts) GetNodeId() string {
 		return x.NodeId
 	}
 	return ""
+}
+
+func (x *WatchActionPrompts) GetLocalOnly() bool {
+	if x != nil {
+		return x.LocalOnly
+	}
+	return false
 }
 
 // ActionPromptEvent notifies subscribers when an interactive prompt opens or
@@ -902,9 +911,11 @@ const file_mako_v2_actions_proto_rawDesc = "" +
 	"\rdefault_value\x18\t \x01(\tR\fdefaultValue\x12/\n" +
 	"\x05items\x18\n" +
 	" \x03(\v2\x19.mako.v2.ActionPromptItemR\x05items\x12\"\n" +
-	"\rcreated_at_ms\x18\v \x01(\x03R\vcreatedAtMs\"-\n" +
+	"\rcreated_at_ms\x18\v \x01(\x03R\vcreatedAtMs\"L\n" +
 	"\x12WatchActionPrompts\x12\x17\n" +
-	"\anode_id\x18\x01 \x01(\tR\x06nodeId\"\xc6\x01\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
+	"\n" +
+	"local_only\x18\x02 \x01(\bR\tlocalOnly\"\xc6\x01\n" +
 	"\x11ActionPromptEvent\x12\x1b\n" +
 	"\tprompt_id\x18\x01 \x01(\tR\bpromptId\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x16\n" +

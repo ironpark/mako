@@ -3,6 +3,8 @@ package gui
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"image/color"
 	"slices"
@@ -20,12 +22,16 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-const customActionRunTimeout = 10 * time.Minute
+const (
+	customActionRunTimeout = 10 * time.Minute
+	maxQueuedGUIPrompts    = 32
+)
 
 type customActionsState struct {
 	List         *ggui.StateValue[[]*protocol.CustomActionInfo]
 	LoadError    *ggui.StateValue[string]
 	ActivePrompt *ggui.StateValue[*protocol.ActionPrompt]
+	PromptHidden *ggui.StateValue[bool]
 	PromptQuery  *ggui.StateValue[string]
 	PromptSel    *ggui.StateValue[int]
 	PromptOffset *ggui.StateValue[float64]
@@ -34,6 +40,8 @@ type customActionsState struct {
 	queue        []*protocol.ActionPrompt
 	answered     map[string]bool
 	answeredKeys []string
+	localRuns    map[string]bool
+	localRunKeys []string
 	// Test/observer hook invoked when RunCustomAction finishes (nil in production).
 	onActionResult func(*protocol.CustomActionResult, error)
 }
@@ -53,10 +61,31 @@ func newCustomActionsState() *customActionsState {
 		}),
 		LoadError:    ggui.State(""),
 		ActivePrompt: ggui.State[*protocol.ActionPrompt](nil).WithEqual(func(a, b *protocol.ActionPrompt) bool { return proto.Equal(a, b) }),
+		PromptHidden: ggui.State(false),
 		PromptQuery:  ggui.State(""),
 		PromptSel:    ggui.State(0),
 		PromptOffset: ggui.State(0.0),
 		answered:     map[string]bool{},
+		localRuns:    map[string]bool{},
+	}
+}
+
+func randomGUIRunID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "gui-run-" + hex.EncodeToString(b[:])
+}
+
+func (m *model) rememberLocalActionRun(runID string) {
+	if runID == "" || m.customActions.localRuns[runID] {
+		return
+	}
+	m.customActions.localRuns[runID] = true
+	m.customActions.localRunKeys = append(m.customActions.localRunKeys, runID)
+	if len(m.customActions.localRunKeys) > 256 {
+		evict := m.customActions.localRunKeys[0]
+		m.customActions.localRunKeys = m.customActions.localRunKeys[1:]
+		delete(m.customActions.localRuns, evict)
 	}
 }
 
@@ -72,12 +101,60 @@ func (m *model) setCustomActions(ca *protocol.CustomActions) {
 	m.syncShortcuts()
 }
 
-func (m *model) customActionCommands() []command {
-	list := ggui.Peek(m.customActions.List)
-	if len(list) == 0 {
-		return nil
+func (m *model) revealActiveActionPrompt() {
+	if ggui.Peek(m.customActions.ActivePrompt) == nil {
+		return
 	}
-	out := make([]command, 0, len(list))
+	m.customActions.PromptHidden.Set(false)
+	m.pickers.PaletteOpen.Set(true)
+}
+
+func (m *model) dismissActionPromptLocally() {
+	if ggui.Peek(m.customActions.ActivePrompt) == nil {
+		return
+	}
+	m.customActions.PromptHidden.Set(true)
+	m.pickers.PaletteOpen.Set(false)
+}
+
+func (m *model) actionPromptOriginLabel(ap *protocol.ActionPrompt) (label string, remote bool) {
+	if ap == nil {
+		return "", false
+	}
+	nodes := m.sessions.peekNodes()
+	selfID := selfNode(nodes)
+	nid := strings.TrimSpace(ap.GetNodeId())
+	remote = nid != "" && selfID != "" && nid != selfID
+	var parts []string
+	if nid != "" {
+		if name := cmp.Or(strings.TrimSpace(nodeName(nodes, nid)), short(nid)); name != "" {
+			parts = append(parts, name)
+		}
+	}
+	if aid := strings.TrimSpace(ap.GetActionId()); aid != "" {
+		parts = append(parts, aid)
+	}
+	return strings.Join(parts, " · "), remote
+}
+
+func (m *model) customActionCommands() []command {
+	var out []command
+	if pending := ggui.Peek(m.customActions.ActivePrompt); pending != nil {
+		origin, _ := m.actionPromptOriginLabel(pending)
+		detail := cmp.Or(strings.TrimSpace(pending.GetTitle()), strings.TrimSpace(pending.GetPrompt()), origin)
+		if origin != "" && detail != origin {
+			detail = origin + " — " + detail
+		}
+		out = append(out, command{
+			ID:       "Answer pending prompt…",
+			Category: "Action",
+			Detail:   detail,
+			Keys:     []string{"prompt", "input", "pick", "answer", "pending", pending.GetActionId(), pending.GetNodeId()},
+			Run:      m.revealActiveActionPrompt,
+		})
+	}
+
+	list := ggui.Peek(m.customActions.List)
 	for _, info := range list {
 		id := info.GetId()
 		if id == "" {
@@ -108,11 +185,19 @@ func (m *model) runCustomAction(actionID string) {
 		return
 	}
 	selected := m.layout.peekActiveTab()
-	var sessionID, project string
+	selfID := selfNode(m.sessions.peekNodes())
+	var nodeID, sessionID, project string
 	if isSessionTab(selected) {
-		sessionID = selected
 		if s, ok := m.session(selected); ok {
 			project = s.GetProject()
+			if s.GetCaps()&protocol.CapDirectSSH == 0 {
+				sessionID = selected
+				if nid := strings.TrimSpace(s.GetNodeId()); nid != "" && (selfID == "" || nid != selfID) {
+					nodeID = nid
+				}
+			}
+		} else {
+			sessionID = selected
 		}
 	}
 	if project == "" && m.Roots != nil {
@@ -120,14 +205,19 @@ func (m *model) runCustomAction(actionID string) {
 			project = pr.Roots[pr.Own].Path
 		}
 	}
+	runID := randomGUIRunID()
+	m.rememberLocalActionRun(runID)
 	req := &protocol.RunCustomAction{
+		NodeId:    nodeID,
 		ActionId:  actionID,
 		SessionId: sessionID,
 		Project:   project,
+		RunId:     runID,
 	}
 	fetch(m, customActionRunTimeout, func(ctx context.Context, c *client.Client) (*protocol.CustomActionResult, error) {
 		return c.RunCustomAction(ctx, req)
 	}, func(res *protocol.CustomActionResult, err error) {
+		delete(m.customActions.localRuns, runID)
 		if m.customActions.onActionResult != nil {
 			m.customActions.onActionResult(res, err)
 		}
@@ -139,14 +229,18 @@ func (m *model) runCustomAction(actionID string) {
 
 // watchActionPrompts subscribes to live WatchActionPrompts events from makod
 // while connected, surfacing incoming input/pick prompts in the Command Palette
-// and auto-dismissing them when answered on another device.
+// and auto-dismissing them when answered on another device. As an auxiliary
+// stream, transient errors back off locally without tearing down the daemon link.
 func (m *model) watchActionPrompts(ctx context.Context) {
+	backoff := time.Second
 	for ctx.Err() == nil {
-		wait := time.Second
+		wait := backoff
 		if m.link.isLinked() {
 			gen := m.link.generation()
 			if c, err := m.link.client(ctx); err == nil {
+				received := false
 				err = c.WatchActionPrompts(ctx, nil, func(ev *protocol.ActionPromptEvent) {
+					received = true
 					cloned := proto.CloneOf(ev)
 					m.post(func() {
 						if m.link.generation() != gen {
@@ -163,12 +257,21 @@ func (m *model) watchActionPrompts(ctx context.Context) {
 						m.clearAllActionPrompts()
 					}
 				})
-				if protocol.HasCode(err, protocol.CodeUnsupported) {
+				switch {
+				case protocol.HasCode(err, protocol.CodeUnsupported):
 					wait = time.Minute
-				} else {
-					m.link.lost(c, err)
+					backoff = time.Second
+				case received:
+					backoff = time.Second
+					wait = backoff
+				default:
+					wait = backoff
+					backoff = min(backoff*2, 5*time.Second)
 				}
 			}
+		} else {
+			backoff = time.Second
+			wait = time.Second
 		}
 		select {
 		case <-ctx.Done():
@@ -194,9 +297,37 @@ func (m *model) markPromptAnswered(promptID string) {
 func (m *model) clearAllActionPrompts() {
 	m.customActions.queue = nil
 	if ggui.Peek(m.customActions.ActivePrompt) != nil {
+		wasVisible := !ggui.Peek(m.customActions.PromptHidden)
 		m.customActions.ActivePrompt.Set(nil)
-		m.pickers.PaletteOpen.Set(false)
+		m.customActions.PromptHidden.Set(false)
+		if wasVisible {
+			m.pickers.PaletteOpen.Set(false)
+		}
 	}
+}
+
+// shouldAutoOpenActionPrompt reports whether p should immediately open the
+// Command Palette dialog rather than queuing quietly behind ⌘K. Prompts from
+// runs initiated by this window or interactive local-node actions auto-open;
+// unsolicited remote-peer prompts and background mako.on / mako.every prompts
+// stay queued behind ⌘K so they never steal keyboard focus while typing.
+func (m *model) shouldAutoOpenActionPrompt(p *protocol.ActionPrompt) bool {
+	if p == nil {
+		return false
+	}
+	runID := strings.TrimSpace(p.GetRunId())
+	if runID != "" && m.customActions.localRuns[runID] {
+		return true
+	}
+	if strings.HasPrefix(runID, "tm-") || strings.HasPrefix(runID, "ev-") {
+		return false
+	}
+	selfID := selfNode(m.sessions.peekNodes())
+	nid := strings.TrimSpace(p.GetNodeId())
+	if nid != "" && selfID != "" && nid != selfID {
+		return false
+	}
+	return true
 }
 
 func (m *model) handleActionPromptEvent(ev *protocol.ActionPromptEvent) {
@@ -247,15 +378,19 @@ func (m *model) handleActionPromptEvent(ev *protocol.ActionPromptEvent) {
 
 	if ggui.Peek(m.customActions.ActivePrompt) == nil {
 		m.activateActionPrompt(incoming)
-	} else {
+	} else if len(m.customActions.queue) < maxQueuedGUIPrompts {
 		m.customActions.queue = append(m.customActions.queue, incoming)
 	}
 }
 
 func (m *model) activateActionPrompt(p *protocol.ActionPrompt) {
 	if p == nil {
+		wasVisible := !ggui.Peek(m.customActions.PromptHidden)
 		m.customActions.ActivePrompt.Set(nil)
-		m.pickers.PaletteOpen.Set(false)
+		m.customActions.PromptHidden.Set(false)
+		if wasVisible {
+			m.pickers.PaletteOpen.Set(false)
+		}
 		return
 	}
 	if p.GetKind() == protocol.ActionPromptKindInput {
@@ -265,8 +400,12 @@ func (m *model) activateActionPrompt(p *protocol.ActionPrompt) {
 	}
 	m.customActions.PromptSel.Set(0)
 	m.customActions.PromptOffset.Set(0)
+	autoOpen := m.shouldAutoOpenActionPrompt(p)
+	m.customActions.PromptHidden.Set(!autoOpen)
 	m.customActions.ActivePrompt.Set(p)
-	m.pickers.PaletteOpen.Set(true)
+	if autoOpen {
+		m.pickers.PaletteOpen.Set(true)
+	}
 }
 
 func (m *model) advanceActionPromptQueue() {
@@ -276,8 +415,12 @@ func (m *model) advanceActionPromptQueue() {
 		m.activateActionPrompt(next)
 		return
 	}
+	wasVisible := !ggui.Peek(m.customActions.PromptHidden)
 	m.customActions.ActivePrompt.Set(nil)
-	m.pickers.PaletteOpen.Set(false)
+	m.customActions.PromptHidden.Set(false)
+	if wasVisible {
+		m.pickers.PaletteOpen.Set(false)
+	}
 }
 
 func (m *model) submitActionPrompt(p *protocol.ActionPrompt, value string) {
@@ -397,12 +540,18 @@ func (m *model) actionPromptDialog(ap *protocol.ActionPrompt) ggui.Widget {
 		subtitle = rawPrompt
 	}
 
+	originLabel, isRemote := m.actionPromptOriginLabel(ap)
+
 	var headerCol []ggui.Widget
 	titleRow := []ggui.Widget{
 		widget.Expanded(widget.Text(heading).Size(13.5).Weight(ggui.WeightSemibold).Color(skin.Fg)),
 	}
-	if ap.GetActionId() != "" && ap.GetActionId() != heading {
-		titleRow = append(titleRow, muted(widget.Text(ap.GetActionId()).Size(12).NoWrap()))
+	if originLabel != "" {
+		badgeColor := skin.Muted
+		if isRemote {
+			badgeColor = skin.DotWaiting
+		}
+		titleRow = append(titleRow, widget.Text(originLabel).Size(12).Color(badgeColor).NoWrap())
 	}
 	headerCol = append(headerCol, widget.Row(titleRow...).Gap(8).Align(widget.AlignCenter))
 	if subtitle != "" {
@@ -435,6 +584,7 @@ func (m *model) actionInputPromptDialog(ap *protocol.ActionPrompt, heading strin
 		})
 
 	footer := widget.Row(
+		ui.Button(T("Hide"), m.dismissActionPromptLocally).Ghost().Pad(4, 10).Radius(6),
 		ui.Button(T("Cancel"), func() { m.cancelActionPrompt(ap) }).Ghost().Pad(4, 10).Radius(6),
 		widget.Spacer(),
 		ui.Button(T("Submit"), func() { m.submitActionPrompt(ap, ggui.Peek(m.customActions.PromptQuery)) }).Pad(4, 12).Radius(6),
@@ -550,6 +700,7 @@ func (m *model) actionPickPromptDialog(ap *protocol.ActionPrompt, heading string
 
 	scroll := skin.Scroll(widget.Padding(list, 6, 0, 6, 6)).BindOffset(m.customActions.PromptOffset).Gutter()
 	footer := widget.Row(
+		ui.Button(T("Hide"), m.dismissActionPromptLocally).Ghost().Pad(4, 10).Radius(6),
 		ui.Button(T("Cancel"), func() { m.cancelActionPrompt(ap) }).Ghost().Pad(4, 10).Radius(6),
 		widget.Spacer(),
 		widget.Text(T("Choose")).Size(12.5).Color(skin.Fg).NoWrap(),

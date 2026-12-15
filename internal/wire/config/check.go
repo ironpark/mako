@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,107 +37,18 @@ func (d CheckDiagnostic) Error() string {
 	}
 }
 
-type strictMesh struct {
-	NetID        int      `json:"net_id,omitempty"`
-	ReseedURLs   []string `json:"reseed_urls,omitempty"`
-	ReseedCerts  []string `json:"reseed_certs,omitempty"`
-	Floodfills   []string `json:"floodfills,omitempty"`
-	Admission    string   `json:"admission,omitempty"`
-	AllowRouters []string `json:"allow_routers,omitempty"`
-	Advertise    string   `json:"advertise,omitempty"`
-	Exclusive    bool     `json:"exclusive,omitempty"`
-}
+var (
+	configType     = reflect.TypeFor[Config]()
+	textModelType  = reflect.TypeFor[TextModel]()
+	textFieldsType = reflect.TypeFor[textModelFields]()
+	agentType      = reflect.TypeFor[agentspec.Agent]()
+	profileType    = reflect.TypeFor[agentspec.Profile]()
+	rawMsgType     = reflect.TypeFor[json.RawMessage]()
+)
 
-type strictP2P struct {
-	Disabled      bool            `json:"disabled,omitempty"`
-	Listen        string          `json:"listen,omitempty"`
-	LAN           *bool           `json:"lan,omitempty"`
-	I2PFallback   *bool           `json:"i2p_fallback,omitempty"`
-	RelayedOnly   bool            `json:"relayed_only,omitempty"`
-	Participation string          `json:"participation,omitempty"`
-	Relay         bool            `json:"relay,omitempty"`
-	Relays        []string        `json:"relays,omitempty"`
-	Mesh          json.RawMessage `json:"mesh,omitempty"`
-}
-
-type strictProfile struct {
-	Name                string                   `json:"name"`
-	Description         string                   `json:"description,omitempty"`
-	Args                []string                 `json:"args,omitempty"`
-	ReplaceArgs         bool                     `json:"replace_args,omitempty"`
-	Env                 map[string]string        `json:"env,omitempty"`
-	Model               string                   `json:"model,omitempty"`
-	Effort              string                   `json:"effort,omitempty"`
-	Fast                *bool                    `json:"fast,omitempty"`
-	Permission          string                   `json:"permission,omitempty"`
-	Yolo                *bool                    `json:"yolo,omitempty"`
-	Sandbox             string                   `json:"sandbox,omitempty"`
-	ContextServers      *[]string                `json:"context_servers,omitempty"`
-	AllowAgent          *bool                    `json:"allow_agent,omitempty"`
-	AllowMetaPrompt     *bool                    `json:"allow_meta_prompt,omitempty"`
-	LegacyAllowTemplate *bool                    `json:"allow_template,omitempty"`
-	Claude              agentspec.ClaudeSettings `json:"claude,omitzero"`
-}
-
-type strictAgent struct {
-	Command             []string                 `json:"command"`
-	Args                []string                 `json:"args,omitempty"`
-	Env                 map[string]string        `json:"env,omitempty"`
-	Profiles            []strictProfile          `json:"profiles,omitempty"`
-	Model               string                   `json:"model,omitempty"`
-	Effort              string                   `json:"effort,omitempty"`
-	Fast                *bool                    `json:"fast,omitempty"`
-	Permission          string                   `json:"permission,omitempty"`
-	Yolo                bool                     `json:"yolo,omitempty"`
-	Sandbox             string                   `json:"sandbox,omitempty"`
-	Enabled             *bool                    `json:"enabled,omitempty"`
-	AllowAgent          *bool                    `json:"allow_agent,omitempty"`
-	AllowMetaPrompt     *bool                    `json:"allow_meta_prompt,omitempty"`
-	LegacyAllowTemplate *bool                    `json:"allow_template,omitempty"`
-	Claude              agentspec.ClaudeSettings `json:"claude,omitzero"`
-	Protocol            string                   `json:"protocol,omitempty"`
-	ACP                 *agentspec.ACPSettings   `json:"acp,omitempty"`
-}
-
-type strictMCPCommand struct {
-	Path string            `json:"path"`
-	Args []string          `json:"args,omitempty"`
-	Env  map[string]string `json:"env,omitempty"`
-}
-
-type strictMCPServer struct {
-	Enabled            *bool             `json:"enabled,omitempty"`
-	Settings           json.RawMessage   `json:"settings,omitempty"`
-	Command            *strictMCPCommand `json:"command,omitempty"`
-	AllowExtensionExec bool              `json:"allow_extension_exec,omitempty"`
-}
-
-type strictConfig struct {
-	NodeID         string                     `json:"node_id"`
-	Name           string                     `json:"name"`
-	Domain         string                     `json:"domain"`
-	Peers          []string                   `json:"peers"`
-	Discovery      Discovery                  `json:"discovery"`
-	SSHKey         string                     `json:"ssh_key"`
-	P2P            json.RawMessage            `json:"p2p"`
-	AHP            AHP                        `json:"ahp"`
-	Agents         map[string]json.RawMessage `json:"agents"`
-	IsolateHome    bool                       `json:"isolate_home"`
-	Shell          agentspec.Shell            `json:"shell"`
-	ContextServers map[string]strictMCPServer `json:"context_servers"`
-	Devices        Devices                    `json:"devices"`
-	Workspace      Workspace                  `json:"workspace"`
-	Decision       Decision                   `json:"decision"`
-	TextModel      textModelFields            `json:"text_model"`
-	Handoff        Handoff                    `json:"handoff"`
-	ProjectDirs    []string                   `json:"project_dirs"`
-	SSHHosts       []SSHHost                  `json:"ssh_hosts"`
-	Restore        Restore                    `json:"restore"`
-	PprofAddr      string                     `json:"pprof_addr"`
-}
-
-// CheckConfigJSON strictly validates a config.json byte payload without mutating
-// anything on disk. Unknown fields, malformed JSON, invalid addresses/ports,
+// CheckConfigJSON strictly validates a config.json byte payload directly against
+// the live Config schema without mutating anything on disk. Unknown fields,
+// malformed JSON, invalid addresses/ports, invalid AHP listen/origin patterns,
 // invalid SSH modes, negative limits, and invalid restore policies are reported.
 func CheckConfigJSON(data []byte) []CheckDiagnostic {
 	trimmed := bytes.TrimSpace(data)
@@ -146,20 +59,53 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 		return []CheckDiagnostic{{Line: lineAtByteOffset(data, 0), Message: "config.json root must be a JSON object"}}
 	}
 
-	var sc strictConfig
-	if err := decodeStrictJSON(data, &sc); err != nil {
+	// 1. Validate JSON syntax, trailing tokens, and unknown keys at every
+	// struct level using reflection on the live Config type hierarchy.
+	var rootRaw json.RawMessage
+	if err := decodeSingleJSONValue(data, &rootRaw); err != nil {
+		return []CheckDiagnostic{diagnosticFromJSONError(data, "", err)}
+	}
+	if unknownDiags := checkUnknownFieldsAgainstType(data, rootRaw, configType, ""); len(unknownDiags) > 0 {
+		return unknownDiags
+	}
+
+	// 2. Decode into the live Config struct (invoking all live UnmarshalJSON hooks).
+	var cfg Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
 		return []CheckDiagnostic{diagnosticFromJSONError(data, "", err)}
 	}
 
 	var diags []CheckDiagnostic
 
-	// 1. PprofAddr
-	if _, err := ValidatePprofAddr(sc.PprofAddr); err != nil {
-		diags = append(diags, CheckDiagnostic{Field: "pprof_addr", Message: err.Error()})
+	// 3. TextModel soft-decode errors captured by TextModel.UnmarshalJSON.
+	if tmErr := cfg.TextModel.DecodeError(); tmErr != "" {
+		diags = append(diags, CheckDiagnostic{
+			Field:   "text_model",
+			Line:    findJSONKeyLine(data, "text_model"),
+			Message: tmErr,
+		})
+	} else if strings.TrimSpace(cfg.TextModel.BaseURL) != "" {
+		u, err := url.Parse(strings.TrimSpace(cfg.TextModel.BaseURL))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			diags = append(diags, CheckDiagnostic{
+				Field:   "text_model.base_url",
+				Line:    findJSONKeyLine(data, "base_url"),
+				Message: fmt.Sprintf("invalid base_url %q (expected http:// or https:// URL)", cfg.TextModel.BaseURL),
+			})
+		}
 	}
 
-	// 2. Peers
-	for i, peer := range sc.Peers {
+	// 4. PprofAddr
+	if _, err := ValidatePprofAddr(cfg.PprofAddr); err != nil {
+		diags = append(diags, CheckDiagnostic{
+			Field:   "pprof_addr",
+			Line:    findJSONKeyLine(data, "pprof_addr"),
+			Message: err.Error(),
+		})
+	}
+
+	// 5. Peers
+	for i, peer := range cfg.Peers {
 		if err := validatePeerAddr(peer); err != nil {
 			diags = append(diags, CheckDiagnostic{
 				Field:   fmt.Sprintf("peers[%d]", i),
@@ -168,103 +114,67 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 		}
 	}
 
-	// 3. P2P & P2P.Mesh (bypassing custom UnmarshalJSON to catch unknown fields strictly)
-	if len(sc.P2P) > 0 && !isJSONNull(sc.P2P) {
-		var sp strictP2P
-		if err := decodeStrictJSON(sc.P2P, &sp); err != nil {
-			diags = append(diags, CheckDiagnostic{Field: "p2p", Message: cleanJSONErr(err)})
-		} else {
-			p2pVal := P2P{
-				Disabled:      sp.Disabled,
-				Listen:        sp.Listen,
-				LAN:           sp.LAN,
-				I2PFallback:   sp.I2PFallback,
-				RelayedOnly:   sp.RelayedOnly,
-				Participation: sp.Participation,
-				Relay:         sp.Relay,
-				Relays:        sp.Relays,
-			}
-			if _, _, err := p2pVal.HostPort(); err != nil {
-				diags = append(diags, CheckDiagnostic{Field: "p2p.listen", Message: err.Error()})
-			}
-			if _, ok := NormalizeParticipation(sp.Participation); !ok {
-				diags = append(diags, CheckDiagnostic{
-					Field:   "p2p.participation",
-					Message: fmt.Sprintf("unknown participation mode %q (want off, light, warm, or contributor)", sp.Participation),
-				})
-			}
-			if len(sp.Mesh) > 0 && !isJSONNull(sp.Mesh) {
-				var sm strictMesh
-				if err := decodeStrictJSON(sp.Mesh, &sm); err != nil {
-					diags = append(diags, CheckDiagnostic{Field: "p2p.mesh", Message: cleanJSONErr(err)})
-				} else {
-					var fullP2P P2P
-					if uerr := json.Unmarshal(sc.P2P, &fullP2P); uerr != nil {
-						diags = append(diags, CheckDiagnostic{Field: "p2p.mesh", Message: cleanJSONErr(uerr)})
-					} else if merr := fullP2P.ValidateMesh(); merr != nil {
-						diags = append(diags, CheckDiagnostic{Field: "p2p.mesh", Message: merr.Error()})
-					}
-				}
-			}
-		}
+	// 6. P2P & P2P.Mesh (reusing live P2P.HostPort, NormalizeParticipation, and P2P.ValidateMesh)
+	if _, _, err := cfg.P2P.HostPort(); err != nil {
+		diags = append(diags, CheckDiagnostic{
+			Field:   "p2p.listen",
+			Line:    findJSONKeyLine(data, "listen"),
+			Message: err.Error(),
+		})
+	}
+	if _, ok := NormalizeParticipation(cfg.P2P.Participation); !ok {
+		diags = append(diags, CheckDiagnostic{
+			Field:   "p2p.participation",
+			Line:    findJSONKeyLine(data, "participation"),
+			Message: fmt.Sprintf("unknown participation mode %q (want off, light, warm, or contributor)", cfg.P2P.Participation),
+		})
+	}
+	if merr := cfg.P2P.ValidateMesh(); merr != nil {
+		diags = append(diags, CheckDiagnostic{
+			Field:   "p2p.mesh",
+			Line:    findJSONKeyLine(data, "mesh"),
+			Message: merr.Error(),
+		})
 	}
 
-	// 4. AHP
-	if strings.TrimSpace(sc.AHP.Listen) != "" {
-		if err := validateAHPListen(sc.AHP.Listen, sc.AHP.AllowRemote); err != nil {
-			diags = append(diags, CheckDiagnostic{Field: "ahp.listen", Message: err.Error()})
+	// 7. AHP (reusing shared CheckAHPListen and ParseAHPOriginPattern so wildcard
+	// port patterns like http://localhost:* match ahp.Serve 100%).
+	if strings.TrimSpace(cfg.AHP.Listen) != "" {
+		if err := CheckAHPListen(strings.TrimSpace(cfg.AHP.Listen), cfg.AHP.AllowRemote); err != nil {
+			diags = append(diags, CheckDiagnostic{
+				Field:   "ahp.listen",
+				Line:    findJSONKeyLine(data, "listen"),
+				Message: err.Error(),
+			})
 		}
 	}
-	switch strings.ToLower(strings.TrimSpace(sc.AHP.Scope)) {
+	switch strings.ToLower(strings.TrimSpace(cfg.AHP.Scope)) {
 	case "", "local", "mesh":
 	default:
 		diags = append(diags, CheckDiagnostic{
 			Field:   "ahp.scope",
-			Message: fmt.Sprintf("unknown ahp.scope %q (want local or mesh)", sc.AHP.Scope),
+			Line:    findJSONKeyLine(data, "scope"),
+			Message: fmt.Sprintf("unknown ahp.scope %q (want local or mesh)", cfg.AHP.Scope),
 		})
 	}
-	for i, orig := range sc.AHP.Origins {
-		u, err := url.Parse(strings.TrimSpace(orig))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	for i, orig := range cfg.AHP.Origins {
+		if _, _, err := ParseAHPOriginPattern(strings.TrimSpace(orig)); err != nil {
 			diags = append(diags, CheckDiagnostic{
 				Field:   fmt.Sprintf("ahp.origins[%d]", i),
-				Message: fmt.Sprintf("invalid origin %q (expected http:// or https:// origin)", orig),
+				Line:    findJSONKeyLine(data, "origins"),
+				Message: err.Error(),
 			})
 		}
 	}
 
-	// 5. Agents (strictly checking both legacy []string shorthand and object form)
-	for name, rawAgent := range sc.Agents {
-		if isJSONNull(rawAgent) {
-			continue
-		}
-		trimmedAgent := bytes.TrimSpace(rawAgent)
-		if len(trimmedAgent) > 0 && trimmedAgent[0] == '[' {
-			var cmd []string
-			if err := decodeStrictJSON(rawAgent, &cmd); err != nil {
-				diags = append(diags, CheckDiagnostic{
-					Field:   "agents." + name,
-					Message: cleanJSONErr(err),
-				})
-			}
-			continue
-		}
-		var sa strictAgent
-		if err := decodeStrictJSON(rawAgent, &sa); err != nil {
-			diags = append(diags, CheckDiagnostic{
-				Field:   "agents." + name,
-				Message: cleanJSONErr(err),
-			})
-			continue
-		}
-		var ag agentspec.Agent
-		if err := json.Unmarshal(rawAgent, &ag); err != nil {
-			diags = append(diags, CheckDiagnostic{
-				Field:   "agents." + name,
-				Message: cleanJSONErr(err),
-			})
-			continue
-		}
+	// 8. Agents (sorted by name for deterministic diagnostic order)
+	agentNames := make([]string, 0, len(cfg.Agents))
+	for name := range cfg.Agents {
+		agentNames = append(agentNames, name)
+	}
+	slices.Sort(agentNames)
+	for _, name := range agentNames {
+		ag := cfg.Agents[name]
 		if _, err := ag.EffectiveSandbox(); err != nil {
 			diags = append(diags, CheckDiagnostic{
 				Field:   "agents." + name + ".sandbox",
@@ -302,8 +212,14 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 		}
 	}
 
-	// 6. ContextServers
-	for id, srv := range sc.ContextServers {
+	// 9. ContextServers
+	srvIDs := make([]string, 0, len(cfg.ContextServers))
+	for id := range cfg.ContextServers {
+		srvIDs = append(srvIDs, id)
+	}
+	slices.Sort(srvIDs)
+	for _, id := range srvIDs {
+		srv := cfg.ContextServers[id]
 		if srv.Command != nil && strings.TrimSpace(srv.Command.Path) == "" {
 			diags = append(diags, CheckDiagnostic{
 				Field:   "context_servers." + id + ".command.path",
@@ -312,16 +228,16 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 		}
 	}
 
-	// 7. Devices
-	if strings.TrimSpace(sc.Devices.ADBServer) != "" {
-		if err := validateHostPort(sc.Devices.ADBServer, false); err != nil {
+	// 10. Devices
+	if strings.TrimSpace(cfg.Devices.ADBServer) != "" {
+		if err := validateHostPort(cfg.Devices.ADBServer, false); err != nil {
 			diags = append(diags, CheckDiagnostic{
 				Field:   "devices.adb_server",
 				Message: err.Error(),
 			})
 		}
 	}
-	for i, kind := range sc.Devices.Share {
+	for i, kind := range cfg.Devices.Share {
 		if strings.TrimSpace(kind) != "adb" {
 			diags = append(diags, CheckDiagnostic{
 				Field:   fmt.Sprintf("devices.share[%d]", i),
@@ -330,27 +246,16 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 		}
 	}
 
-	// 8. TextModel
-	if strings.TrimSpace(sc.TextModel.BaseURL) != "" {
-		u, err := url.Parse(strings.TrimSpace(sc.TextModel.BaseURL))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			diags = append(diags, CheckDiagnostic{
-				Field:   "text_model.base_url",
-				Message: fmt.Sprintf("invalid base_url %q (expected http:// or https:// URL)", sc.TextModel.BaseURL),
-			})
-		}
-	}
-
-	// 9. Handoff & Limits
-	if sc.Handoff.BudgetTokens < 0 {
+	// 11. Handoff & Limits
+	if cfg.Handoff.BudgetTokens < 0 {
 		diags = append(diags, CheckDiagnostic{
 			Field:   "handoff.budget_tokens",
-			Message: fmt.Sprintf("budget_tokens (%d) cannot be negative", sc.Handoff.BudgetTokens),
+			Message: fmt.Sprintf("budget_tokens (%d) cannot be negative", cfg.Handoff.BudgetTokens),
 		})
 	}
 
-	// 10. SSHHosts
-	for i, h := range sc.SSHHosts {
+	// 12. SSHHosts
+	for i, h := range cfg.SSHHosts {
 		if err := h.Validate(); err != nil {
 			diags = append(diags, CheckDiagnostic{
 				Field:   fmt.Sprintf("ssh_hosts[%d]", i),
@@ -359,8 +264,8 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 		}
 	}
 
-	// 11. Restore
-	for i, rule := range sc.Restore.Rules {
+	// 13. Restore
+	for i, rule := range cfg.Restore.Rules {
 		rField := fmt.Sprintf("restore.rules[%d]", i)
 		if strings.TrimSpace(rule.Program) == "" {
 			diags = append(diags, CheckDiagnostic{
@@ -374,7 +279,13 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 				Message: fmt.Sprintf("invalid restore flag policy %q (want keep, drop, or refuse)", rule.DefaultFlagPolicy),
 			})
 		}
-		for flagName, action := range rule.Flags {
+		flagNames := make([]string, 0, len(rule.Flags))
+		for flagName := range rule.Flags {
+			flagNames = append(flagNames, flagName)
+		}
+		slices.Sort(flagNames)
+		for _, flagName := range flagNames {
+			action := rule.Flags[flagName]
 			if _, ok := NormalizeFlagAction(action); !ok {
 				diags = append(diags, CheckDiagnostic{
 					Field:   fmt.Sprintf("%s.flags[%q]", rField, flagName),
@@ -393,9 +304,8 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 	return diags
 }
 
-func decodeStrictJSON(data []byte, dst any) error {
+func decodeSingleJSONValue(data []byte, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return err
 	}
@@ -404,6 +314,162 @@ func decodeStrictJSON(data []byte, dst any) error {
 			return errors.New("unexpected trailing JSON data")
 		}
 		return err
+	}
+	return nil
+}
+
+// structJSONFields returns the map of lowercase-sensitive and folded JSON field
+// types derived directly via reflection from the live Go struct type t.
+func structJSONFields(t reflect.Type) map[string]reflect.Type {
+	if t == textModelType {
+		t = textFieldsType
+	}
+	fields := map[string]reflect.Type{}
+	var collect func(st reflect.Type)
+	collect = func(st reflect.Type) {
+		for i := range st.NumField() {
+			f := st.Field(i)
+			if f.Anonymous {
+				ft := f.Type
+				if ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if ft.Kind() == reflect.Struct && f.Tag.Get("json") == "" {
+					collect(ft)
+					continue
+				}
+			}
+			if !f.IsExported() {
+				continue
+			}
+			tag := f.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name, _, _ := strings.Cut(tag, ",")
+			if name == "" {
+				name = f.Name
+			}
+			fields[name] = f.Type
+		}
+	}
+	collect(t)
+	// Legacy allow_template alias absorbed by Agent.UnmarshalJSON & Profile.UnmarshalJSON.
+	if t == agentType || t == profileType {
+		fields["allow_template"] = reflect.TypeFor[*bool]()
+	}
+	return fields
+}
+
+func matchStructField(fields map[string]reflect.Type, key string) (reflect.Type, bool) {
+	if ft, ok := fields[key]; ok {
+		return ft, true
+	}
+	for k, ft := range fields {
+		if strings.EqualFold(k, key) {
+			return ft, true
+		}
+	}
+	return nil, false
+}
+
+func checkUnknownFieldsAgainstType(fullDoc []byte, raw json.RawMessage, t reflect.Type, prefix string) []CheckDiagnostic {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == rawMsgType || t.Kind() == reflect.Interface {
+		return nil
+	}
+
+	switch t.Kind() {
+	case reflect.Struct:
+		// agentspec.Agent also accepts legacy []string command shorthand.
+		if t == agentType && trimmed[0] == '[' {
+			return nil
+		}
+		if trimmed[0] != '{' {
+			return nil // type mismatch will be reported by json.Unmarshal
+		}
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+			return nil
+		}
+		fields := structJSONFields(t)
+		var diags []CheckDiagnostic
+		for dec.More() {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			key, _ := tok.(string)
+			var val json.RawMessage
+			if err := dec.Decode(&val); err != nil {
+				break
+			}
+			fieldPath := key
+			if prefix != "" {
+				fieldPath = prefix + "." + key
+			}
+			ft, ok := matchStructField(fields, key)
+			if !ok {
+				diags = append(diags, CheckDiagnostic{
+					Field:   fieldPath,
+					Line:    findJSONKeyLine(fullDoc, key),
+					Message: fmt.Sprintf("unknown field %q", key),
+				})
+				continue
+			}
+			diags = append(diags, checkUnknownFieldsAgainstType(fullDoc, val, ft, fieldPath)...)
+		}
+		return diags
+
+	case reflect.Map:
+		if t.Key().Kind() != reflect.String || trimmed[0] != '{' {
+			return nil
+		}
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+			return nil
+		}
+		var diags []CheckDiagnostic
+		elemType := t.Elem()
+		for dec.More() {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			key, _ := tok.(string)
+			var val json.RawMessage
+			if err := dec.Decode(&val); err != nil {
+				break
+			}
+			entryPath := key
+			if prefix != "" {
+				entryPath = prefix + "." + key
+			}
+			diags = append(diags, checkUnknownFieldsAgainstType(fullDoc, val, elemType, entryPath)...)
+		}
+		return diags
+
+	case reflect.Slice, reflect.Array:
+		if trimmed[0] != '[' {
+			return nil
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return nil
+		}
+		var diags []CheckDiagnostic
+		elemType := t.Elem()
+		for i, item := range items {
+			itemPath := fmt.Sprintf("%s[%d]", prefix, i)
+			diags = append(diags, checkUnknownFieldsAgainstType(fullDoc, item, elemType, itemPath)...)
+		}
+		return diags
 	}
 	return nil
 }
@@ -486,34 +552,6 @@ func lineAtByteOffset(data []byte, offset int64) int {
 		offset = int64(len(data))
 	}
 	return 1 + bytes.Count(data[:offset], []byte{'\n'})
-}
-
-func validateAHPListen(addr string, allowRemote bool) error {
-	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
-	if err != nil {
-		return fmt.Errorf("ahp.listen %q: %w", addr, err)
-	}
-	n, perr := strconv.Atoi(port)
-	if perr != nil || n < 0 || n > 65535 || (allowRemote && n == 0) {
-		if allowRemote {
-			return fmt.Errorf("ahp.listen %q needs a fixed port from 1 to 65535 when allow_remote is true", addr)
-		}
-		return fmt.Errorf("ahp.listen %q has invalid port %q", addr, port)
-	}
-	if strings.EqualFold(host, "localhost") {
-		return nil
-	}
-	ip, ierr := netip.ParseAddr(host)
-	if ierr == nil && ip.IsLoopback() {
-		return nil
-	}
-	if !allowRemote {
-		return fmt.Errorf("ahp.listen %q must bind a loopback address unless ahp.allow_remote is true", addr)
-	}
-	if ierr != nil || !ip.IsGlobalUnicast() {
-		return fmt.Errorf("ahp.listen %q must be a single unicast IP address of this machine", addr)
-	}
-	return nil
 }
 
 func validatePeerAddr(raw string) error {

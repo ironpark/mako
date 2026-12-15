@@ -1232,6 +1232,8 @@ func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
 				r.Builtins["project"] = expand(p)
 			}
 		}
+	case *protocol.RunCustomAction:
+		r.Project = expand(r.GetProject())
 	}
 	return cp
 }

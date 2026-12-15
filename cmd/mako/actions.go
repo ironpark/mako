@@ -215,17 +215,43 @@ func actionRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 	}
 
 	runID := randomActionRunID()
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 
-	var watchCancel context.CancelFunc
-	var watchWG sync.WaitGroup
+	var (
+		watchCancel context.CancelFunc
+		watchWG     sync.WaitGroup
+		errMu       sync.Mutex
+		asyncErr    error
+	)
+	recordAsyncErr := func(e error) {
+		if e == nil {
+			return
+		}
+		errMu.Lock()
+		if asyncErr == nil {
+			asyncErr = e
+		}
+		errMu.Unlock()
+		cancelRun()
+	}
+	getAsyncErr := func() error {
+		errMu.Lock()
+		defer errMu.Unlock()
+		return asyncErr
+	}
+
 	if len(inputs) > 0 {
-		wctx, wcancel := context.WithCancel(ctx)
+		wctx, wcancel := context.WithCancel(runCtx)
 		watchCancel = wcancel
 		var mu sync.Mutex
 		nextIdx := 0
 		seenPrompts := map[string]bool{}
 		watchWG.Go(func() {
-			_ = c.WatchActionPrompts(wctx, &protocol.WatchActionPrompts{NodeId: nodeID}, func(ev *protocol.ActionPromptEvent) {
+			werr := c.WatchActionPrompts(wctx, &protocol.WatchActionPrompts{
+				NodeId:    nodeID,
+				LocalOnly: nodeID == "",
+			}, func(ev *protocol.ActionPromptEvent) {
 				if !ev.GetOpened() || ev.GetPrompt() == nil || ev.GetPrompt().GetRunId() != runID {
 					return
 				}
@@ -233,23 +259,46 @@ func actionRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 				if pid == "" {
 					pid = ev.GetPrompt().GetPromptId()
 				}
+				targetNode := cmp.Or(ev.GetNodeId(), nodeID)
+
 				mu.Lock()
-				if seenPrompts[pid] || nextIdx >= len(inputs) {
+				if seenPrompts[pid] {
 					mu.Unlock()
 					return
 				}
 				seenPrompts[pid] = true
+				if nextIdx >= len(inputs) {
+					mu.Unlock()
+					promptName := cmp.Or(ev.GetPrompt().GetPrompt(), ev.GetPrompt().GetTitle(), pid)
+					_, _ = c.AnswerActionPrompt(wctx, &protocol.AnswerActionPrompt{
+						NodeId:    targetNode,
+						PromptId:  pid,
+						Cancelled: true,
+					})
+					recordAsyncErr(fmt.Errorf("action %q requested prompt %q (%s), but only %d --input value(s) were supplied", actionID, promptName, ev.GetPrompt().GetKind(), len(inputs)))
+					return
+				}
 				rawVal := inputs[nextIdx]
 				nextIdx++
 				mu.Unlock()
 
 				val := resolvePickInput(ev.GetPrompt(), rawVal)
-				_, _ = c.AnswerActionPrompt(wctx, &protocol.AnswerActionPrompt{
-					NodeId:   cmp.Or(ev.GetNodeId(), nodeID),
+				if _, aerr := c.AnswerActionPrompt(wctx, &protocol.AnswerActionPrompt{
+					NodeId:   targetNode,
 					PromptId: pid,
 					Value:    val,
-				})
+				}); aerr != nil && wctx.Err() == nil {
+					_, _ = c.AnswerActionPrompt(wctx, &protocol.AnswerActionPrompt{
+						NodeId:    targetNode,
+						PromptId:  pid,
+						Cancelled: true,
+					})
+					recordAsyncErr(aerr)
+				}
 			})
+			if werr != nil && wctx.Err() == nil && !errors.Is(werr, context.Canceled) {
+				recordAsyncErr(fmt.Errorf("watch action prompts: %w", werr))
+			}
 		})
 	}
 	defer func() {
@@ -259,7 +308,7 @@ func actionRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 		}
 	}()
 
-	res, err := c.RunCustomAction(ctx, &protocol.RunCustomAction{
+	res, err := c.RunCustomAction(runCtx, &protocol.RunCustomAction{
 		NodeId:    nodeID,
 		ActionId:  actionID,
 		Args:      kvArgs,
@@ -267,6 +316,13 @@ func actionRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 		Project:   projDir,
 		RunId:     runID,
 	})
+	if watchCancel != nil {
+		watchCancel()
+		watchWG.Wait()
+	}
+	if aerr := getAsyncErr(); aerr != nil {
+		return aerr
+	}
 	if err != nil {
 		return err
 	}

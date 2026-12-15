@@ -848,6 +848,9 @@ func peerRejectedError(t protocol.Type) error {
 func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	if fromPeer {
 		ctx = withFromPeer(ctx)
+		if env.Type() == "" {
+			return &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "unsupported request"}
+		}
 		if !peerAllowedMessageType(env.Type()) {
 			return peerRejectedError(env.Type())
 		}

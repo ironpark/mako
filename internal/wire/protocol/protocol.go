@@ -574,6 +574,9 @@ const (
 	// lost or timed out. Callers must treat it as settled (do not auto-retry
 	// and do not restore the draft as unsent).
 	CodeDeliveryUncertain = "delivery_uncertain"
+	// CodeConflict is a request refused because an in-flight operation with
+	// the same caller-supplied identifier is already running.
+	CodeConflict = "conflict"
 )
 
 // HasFeature reports whether a node speaks a protocol extension.
