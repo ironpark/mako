@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -552,5 +553,191 @@ func TestGitRunCommandAmendAndConflictGuard(t *testing.T) {
 	}
 	if git("ls-files", "-u") == "" {
 		t.Fatal("refused commit staged the conflict")
+	}
+}
+
+func TestWriteFileModeZeroPreservesPermissionsAndRenameMetadata(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh test")
+	}
+	// Fake SSH running under an explicit default umask 022 so tests are independent
+	// of the caller's ambient process umask.
+	fakeBin := filepath.Join(t.TempDir(), "fake-ssh-umask022")
+	script := `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then
+    shift
+    shift # target
+    break
+  fi
+  shift
+done
+umask 022
+exec /bin/sh -c "$*"
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldBin := sshremote.SSHBinary
+	sshremote.SSHBinary = fakeBin
+	t.Cleanup(func() { sshremote.SSHBinary = oldBin })
+
+	ctx := context.Background()
+	host := config.SSHHost{ID: "umask-host", Host: "fake.local"}
+	work := t.TempDir()
+
+	// 1. Mode == 0 on an existing 0644 file preserves 0644 (never forces 0600).
+	existing644 := filepath.Join(work, "shared.conf")
+	if err := os.WriteFile(existing644, []byte("before\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(existing644, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteFile(ctx, host, "", work, &protocol.WriteFile{
+		Path: existing644,
+		Data: []byte("after-editor-save\n"),
+		Mode: 0,
+	}); err != nil {
+		t.Fatalf("WriteFile(Mode=0 existing 0644): %v", err)
+	}
+	st644, err := os.Stat(existing644)
+	if err != nil || st644.Mode().Perm() != 0o644 {
+		t.Fatalf("existing 0644 perm after Mode=0 WriteFile = %04o (err=%v), want 0644", st644.Mode().Perm(), err)
+	}
+	if got, _ := os.ReadFile(existing644); string(got) != "after-editor-save\n" {
+		t.Fatalf("existing 0644 content = %q", got)
+	}
+
+	// 2. Mode == 0 on an existing 0755 script preserves 0755.
+	existing755 := filepath.Join(work, "deploy.sh")
+	if err := os.WriteFile(existing755, []byte("#!/bin/sh\necho old\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(existing755, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteFile(ctx, host, "", work, &protocol.WriteFile{
+		Path: existing755,
+		Data: []byte("#!/bin/sh\necho new\n"),
+		Mode: 0,
+	}); err != nil {
+		t.Fatalf("WriteFile(Mode=0 existing 0755): %v", err)
+	}
+	st755, err := os.Stat(existing755)
+	if err != nil || st755.Mode().Perm() != 0o755 {
+		t.Fatalf("existing 0755 perm after Mode=0 WriteFile = %04o (err=%v), want 0755", st755.Mode().Perm(), err)
+	}
+
+	// 3. Mode == 0 on a brand-new file uses the remote shell's default umask (0644 under umask 022).
+	newDefault := filepath.Join(work, "created-default.txt")
+	if _, err := WriteFile(ctx, host, "", work, &protocol.WriteFile{
+		Path: newDefault,
+		Data: []byte("default-umask\n"),
+		Mode: 0,
+	}); err != nil {
+		t.Fatalf("WriteFile(Mode=0 new file): %v", err)
+	}
+	stNew, err := os.Stat(newDefault)
+	if err != nil || stNew.Mode().Perm() != 0o644 {
+		t.Fatalf("new file perm with Mode=0 under umask 022 = %04o (err=%v), want 0644", stNew.Mode().Perm(), err)
+	}
+
+	// 4. Mode == 0600 creates privately under umask 077 without race window and replaces 0644 target as 0600.
+	secretFile := filepath.Join(work, "private.key")
+	if err := os.WriteFile(secretFile, []byte("public-placeholder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(secretFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteFile(ctx, host, "", work, &protocol.WriteFile{
+		Path: secretFile,
+		Data: []byte("top-secret-key"),
+		Mode: 0o600,
+	}); err != nil {
+		t.Fatalf("WriteFile(Mode=0600): %v", err)
+	}
+	stSecret, err := os.Stat(secretFile)
+	if err != nil || stSecret.Mode().Perm() != 0o600 {
+		t.Fatalf("Mode=0600 file perm = %04o (err=%v), want 0600", stSecret.Mode().Perm(), err)
+	}
+
+	// 5. Multi-chunk staging as 0600 followed by FileOp(FileRename) applying read-only 0444 + mtime,
+	// exercised both with python3 and via pure-POSIX fallback (no python3).
+	pastMod := time.Date(2023, 8, 19, 14, 25, 36, 0, time.UTC)
+	for _, hidePython := range []bool{false, true} {
+		if hidePython {
+			noPyBin := filepath.Join(t.TempDir(), "fake-ssh-nopy")
+			noPyScript := `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then
+    shift
+    shift
+    break
+  fi
+  shift
+done
+python3() { return 127; }
+command() {
+  if [ "$1" = "-v" ] && [ "$2" = "python3" ]; then return 1; fi
+  builtin command "$@"
+}
+umask 022
+eval "$*"
+`
+			if err := os.WriteFile(noPyBin, []byte(noPyScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			sshremote.SSHBinary = noPyBin
+		} else {
+			sshremote.SSHBinary = fakeBin
+		}
+
+		suffix := "with-py"
+		if hidePython {
+			suffix = "posix-fallback"
+		}
+		tmpStage := filepath.Join(work, ".stage-"+suffix+".tmp")
+		finalRO := filepath.Join(work, "readonly-"+suffix+".idx")
+
+		if _, err := WriteFile(ctx, host, "", work, &protocol.WriteFile{
+			Path:   tmpStage,
+			Data:   []byte("chunk-1-"),
+			Offset: 0,
+			Mode:   0o600,
+		}); err != nil {
+			t.Fatalf("%s chunk 1: %v", suffix, err)
+		}
+		if _, err := WriteFile(ctx, host, "", work, &protocol.WriteFile{
+			Path:   tmpStage,
+			Data:   []byte("chunk-2"),
+			Offset: 8,
+		}); err != nil {
+			t.Fatalf("%s chunk 2: %v", suffix, err)
+		}
+		if _, err := FileOp(ctx, host, "", work, &protocol.FileOp{
+			Op:            protocol.FileRename,
+			Path:          tmpStage,
+			To:            finalRO,
+			Replace:       true,
+			Mode:          0o444,
+			MtimeUnixNano: pastMod.UnixNano(),
+		}); err != nil {
+			t.Fatalf("%s FileRename(0444 + mtime): %v", suffix, err)
+		}
+		infoRO, err := os.Stat(finalRO)
+		if err != nil {
+			t.Fatalf("%s stat: %v", suffix, err)
+		}
+		if infoRO.Mode().Perm() != 0o444 {
+			t.Fatalf("%s perm = %04o, want 0444", suffix, infoRO.Mode().Perm())
+		}
+		if !infoRO.ModTime().UTC().Truncate(time.Second).Equal(pastMod) {
+			t.Fatalf("%s mtime = %v, want %v", suffix, infoRO.ModTime().UTC(), pastMod)
+		}
+		if got, err := os.ReadFile(finalRO); err != nil || string(got) != "chunk-1-chunk-2" {
+			t.Fatalf("%s content = %q (err=%v)", suffix, got, err)
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -52,11 +54,12 @@ type peerOpenWatch struct {
 }
 
 type openTargetHub struct {
-	mu        sync.Mutex
-	closed    bool
-	nextID    uint64
-	subs      map[uint64]*openTargetSub
-	seenRelay map[string]time.Time
+	mu            sync.Mutex
+	closed        bool
+	nextID        uint64
+	subs          map[uint64]*openTargetSub
+	seenRelay     map[string]time.Time
+	seenPublished map[string]time.Time
 
 	bridgeMu     sync.Mutex
 	bridgeClosed bool
@@ -114,8 +117,10 @@ func (h *openTargetHub) unsubscribe(id uint64) {
 }
 
 // wantedLocalFilters returns the set of session filters needed by active local
-// (!fromPeer && !localOnly) subscribers. A single "" entry indicates at least
-// one wildcard local subscriber wants cross-node open events.
+// (!fromPeer && !localOnly) subscribers. Session-specific filters are kept
+// alongside any wildcard ("") filter so attached clients retain session-level
+// priority (priority 3) on remote hosts instead of collapsing to a wildcard
+// peer watch (priority 1).
 func (h *openTargetHub) wantedLocalFilters() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -127,9 +132,6 @@ func (h *openTargetHub) wantedLocalFilters() []string {
 	for _, sub := range h.subs {
 		if sub.fromPeer || sub.localOnly {
 			continue
-		}
-		if sub.sessionID == "" {
-			return []string{""}
 		}
 		if !seen[sub.sessionID] {
 			seen[sub.sessionID] = true
@@ -192,6 +194,16 @@ func (h *openTargetHub) publish(ev *protocol.OpenTargetEvent, isLocalOrigin, pee
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	if h.seenPublished == nil {
+		h.seenPublished = map[string]time.Time{}
+	}
+	pruneSeenMap(h.seenPublished, now)
+	if eventID != "" {
+		if _, dup := h.seenPublished[eventID]; dup {
+			return 1
+		}
+	}
+
 	var (
 		best     *openTargetSub
 		bestPrio int
@@ -224,12 +236,13 @@ func (h *openTargetHub) publish(ev *protocol.OpenTargetEvent, isLocalOrigin, pee
 	if best == nil {
 		return 0
 	}
-	if eventID != "" {
-		best.seen[eventID] = now
-	}
 	clone := proto.CloneOf(ev)
 	select {
 	case best.ch <- clone:
+		if eventID != "" {
+			h.seenPublished[eventID] = now
+			best.seen[eventID] = now
+		}
 		return 1
 	default:
 		// Drop oldest queued event on a slow subscriber to make room.
@@ -239,6 +252,10 @@ func (h *openTargetHub) publish(ev *protocol.OpenTargetEvent, isLocalOrigin, pee
 		}
 		select {
 		case best.ch <- clone:
+			if eventID != "" {
+				h.seenPublished[eventID] = now
+				best.seen[eventID] = now
+			}
 			return 1
 		default:
 			return 0
@@ -508,7 +525,9 @@ func (d *Daemon) watchSinglePeerOpenTargets(ctx context.Context, key peerOpenWat
 		if cp.GetOriginNodeName() == "" {
 			cp.OriginNodeName = node.GetName()
 		}
-		d.openTargets.markRelayed(cp.GetEventId())
+		if !d.openTargets.markRelayed(cp.GetEventId()) {
+			continue
+		}
 		d.publishOpenEvent(cp, true)
 	}
 }
@@ -680,6 +699,19 @@ func (d *Daemon) handleOpenTarget(ctx context.Context, stream *transport.Stream,
 	target := strings.TrimSpace(req.GetTarget())
 	if target == "" {
 		return errors.New("open target is empty")
+	}
+
+	if !peerCall {
+		if sid := strings.TrimSpace(req.GetSessionId()); sid != "" {
+			if mode, known := d.storeSessions().Sandbox(sid); known && mode != "" {
+				s, _ := d.sessions.get(sid)
+				resolvedTarget, verr := d.validateSandboxedOpenTarget(s, kind, target)
+				if verr != nil {
+					return verr
+				}
+				target = resolvedTarget
+			}
+		}
 	}
 
 	var originNodeID string
@@ -866,6 +898,73 @@ func (d *Daemon) relayWatchOpenTargets(ctx context.Context, req *protocol.WatchO
 	}
 }
 
+// validateSandboxedOpenTarget validates and canonicalizes an open request from
+// a sandboxed session. URLs must pass openforward.IsSafeRemoteURL; files must
+// resolve via EvalSymlinks to an existing regular file strictly inside the
+// session's workspace roots and must carry a passive-viewable extension in
+// openforward.IsSafeRemoteFile. Returns the canonical target to publish so
+// workspace symlinks cannot be retargeted between daemon check and front-end
+// opening.
+func (d *Daemon) validateSandboxedOpenTarget(s *session.Session, kind, target string) (string, error) {
+	switch kind {
+	case protocol.OpenKindURL:
+		if !openforward.IsSafeRemoteURL(target) {
+			return "", errors.New("a sandboxed session can only open http, https, or mailto URLs")
+		}
+		return target, nil
+	case protocol.OpenKindFile:
+		if s == nil {
+			return "", errors.New("unknown sandboxed session")
+		}
+		if !filepath.IsAbs(target) {
+			return "", errors.New("a sandboxed session file target must be an absolute path")
+		}
+		resolvedTarget, err := filepath.EvalSymlinks(filepath.Clean(target))
+		if err != nil {
+			return "", errors.New("a sandboxed session cannot open a missing or unresolvable file")
+		}
+		info, err := os.Stat(resolvedTarget)
+		if err != nil {
+			return "", errors.New("a sandboxed session cannot open a missing file")
+		}
+		if !info.Mode().IsRegular() {
+			return "", errors.New("a sandboxed session can only open regular files")
+		}
+		proj := strings.TrimSpace(s.Info().GetProject())
+		var roots []string
+		if proj != "" {
+			roots = append(roots, proj)
+			roots = append(roots, d.projectDirs(proj)...)
+		}
+		if wt := strings.TrimSpace(s.Info().GetWorktree().GetPath()); wt != "" {
+			roots = append(roots, wt)
+		}
+		allowed := false
+		for _, root := range roots {
+			if strings.TrimSpace(root) == "" {
+				continue
+			}
+			r := filepath.Clean(root)
+			if realRoot, err := filepath.EvalSymlinks(r); err == nil {
+				r = realRoot
+			}
+			if pathscope.Within(resolvedTarget, r) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return "", errors.New("a sandboxed session cannot open files outside its workspace")
+		}
+		if strings.HasPrefix(filepath.Base(resolvedTarget), "-") || !openforward.IsSafeRemoteFile(resolvedTarget) {
+			return "", fmt.Errorf("a sandboxed session cannot open executable or non-passive file %q", filepath.Base(resolvedTarget))
+		}
+		return resolvedTarget, nil
+	default:
+		return "", fmt.Errorf("unsupported open kind %q", kind)
+	}
+}
+
 func (d *Daemon) serveHookOpen(ctx context.Context, conn net.Conn, s *session.Session, raw json.RawMessage) {
 	writeReply := func(reply hookReply) {
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
@@ -889,35 +988,13 @@ func (d *Daemon) serveHookOpen(ctx context.Context, conn net.Conn, s *session.Se
 		return
 	}
 	boxed := d.sandboxed(s.ID())
-	if boxed && kind == protocol.OpenKindFile {
-		cleanTarget := filepath.Clean(target)
-		if real, err := filepath.EvalSymlinks(cleanTarget); err == nil {
-			cleanTarget = real
-		}
-		proj := strings.TrimSpace(s.Info().GetProject())
-		var roots []string
-		if proj != "" {
-			roots = append(roots, proj)
-			roots = append(roots, d.projectDirs(proj)...)
-		}
-		if wt := strings.TrimSpace(s.Info().GetWorktree().GetPath()); wt != "" {
-			roots = append(roots, wt)
-		}
-		allowed := false
-		for _, root := range roots {
-			r := filepath.Clean(root)
-			if realRoot, err := filepath.EvalSymlinks(r); err == nil {
-				r = realRoot
-			}
-			if pathscope.Within(cleanTarget, r) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			writeReply(hookReply{Decision: protocol.DecisionDeny, Message: "a sandboxed session cannot open files outside its workspace"})
+	if boxed {
+		resolvedTarget, verr := d.validateSandboxedOpenTarget(s, kind, target)
+		if verr != nil {
+			writeReply(hookReply{Decision: protocol.DecisionDeny, Message: verr.Error()})
 			return
 		}
+		target = resolvedTarget
 	}
 
 	ev := &protocol.OpenTargetEvent{

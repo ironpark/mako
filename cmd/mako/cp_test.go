@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -494,21 +495,279 @@ func TestPlainEntryNameAndMaliciousRemoteDirEntriesRejected(t *testing.T) {
 	}
 }
 
-func TestCpOfflineHelpAndRevision85Gate(t *testing.T) {
+func TestCpOfflineHelpAndRevisionGate(t *testing.T) {
 	if !cpIsOfflineArgs([]string{"-h"}) || !cpIsOfflineArgs([]string{"--help"}) {
 		t.Fatal("expected -h and --help to be recognized as offline cp args")
 	}
 	if cpIsOfflineArgs([]string{"help", "dst"}) || cpIsOfflineArgs([]string{"--", "--help", "dst"}) {
 		t.Fatal("positional 'help' or '-- --help' must not trigger cp help")
 	}
+	if protocol.Revision != 88 || protocol.RevisionOpenAndAtomicCopy != 88 {
+		t.Fatalf("protocol.Revision = %d, RevisionOpenAndAtomicCopy = %d, want 88", protocol.Revision, protocol.RevisionOpenAndAtomicCopy)
+	}
 
 	local := &protocol.Node{Id: "local", Revision: protocol.Revision}
 	oldNodes := []*protocol.Node{
 		local,
-		{Id: "rev84-node", Name: "old-srv", Revision: protocol.RevisionSessionProcesses}, // 84
+		{Id: "rev87-node", Name: "old-srv", Revision: protocol.RevisionDoctor}, // 87
 	}
-	if err := ensureStrictNodeRevision(local, oldNodes, "rev84-node", protocol.RevisionOpenAndAtomicCopy, "cp"); err == nil {
-		t.Fatal("expected Rev 84 remote destination to be rejected upfront by Revision 85 gate")
+	if err := ensureStrictNodeRevision(local, oldNodes, "rev87-node", protocol.RevisionOpenAndAtomicCopy, "cp"); err == nil {
+		t.Fatal("expected Rev 87 remote destination to be rejected upfront by Revision 88 gate")
+	}
+}
+
+func TestCpMultiChunkReadOnlyAndPreserveMtimeOnRemoteDestinations(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file permission bit test")
+	}
+	serverA := startLinkedMeshNode(t, "ro-box-a", nil)
+	serverB := startLinkedMeshNode(t, "ro-box-b", serverA.client.Node().DialAddrs())
+	laptop := startLinkedMeshNode(t, "ro-laptop", append(serverA.client.Node().DialAddrs(), serverB.client.Node().DialAddrs()...))
+	t.Setenv("MAKO_HOME", laptop.home)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	linkMeshTrust(t, ctx, serverA, laptop)
+	linkMeshTrust(t, ctx, serverB, laptop)
+	waitMeshReachable(t, ctx, laptop, serverA.nodeID)
+	waitMeshReachable(t, ctx, laptop, serverB.nodeID)
+
+	work := t.TempDir()
+	// Small chunk size (256 B) forces >6 chunks for a 1760-byte read-only file.
+	opts := cpOptions{chunkSize: 256, cwd: work}
+	roPayload := bytes.Repeat([]byte("git-pack-readonly-block-0123456789abcdef\n"), 43) // 1763 bytes
+
+	ro0444 := filepath.Join(work, "pack.idx")
+	if err := os.WriteFile(ro0444, roPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mtime0444 := time.Date(2023, 11, 15, 8, 30, 45, 0, time.UTC)
+	if err := os.Chtimes(ro0444, mtime0444, mtime0444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ro0444, 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	ro0555 := filepath.Join(work, "readonly-tool")
+	if err := os.WriteFile(ro0555, roPayload, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mtime0555 := time.Date(2022, 3, 4, 19, 22, 10, 0, time.UTC)
+	if err := os.Chtimes(ro0555, mtime0555, mtime0555); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ro0555, 0o555); err != nil {
+		t.Fatal(err)
+	}
+
+	remoteDirA := t.TempDir()
+	remote0444A := filepath.Join(remoteDirA, "pack.idx")
+	remote0555A := filepath.Join(remoteDirA, "readonly-tool")
+	var out, errBuf bytes.Buffer
+
+	// 1. Multi-chunk upload of 0444 without -p succeeds across all chunks, preserves 0444, and uses fresh mtime.
+	if err := runCp(ctx, laptop.client, opts, []string{ro0444, "ro-box-a:" + remote0444A}, &out, &errBuf); err != nil {
+		t.Fatalf("multi-chunk cp 0444 local->remote: %v", err)
+	}
+	stA1, err := os.Stat(remote0444A)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stA1.Mode().Perm() != 0o444 {
+		t.Fatalf("remote 0444 perm = %04o, want 0444", stA1.Mode().Perm())
+	}
+	if stA1.ModTime().UTC().Year() == 2023 {
+		t.Fatalf("without -p, remote mtime should not be backdated to 2023: %v", stA1.ModTime().UTC())
+	}
+	if got, err := os.ReadFile(remote0444A); err != nil || !bytes.Equal(got, roPayload) {
+		t.Fatalf("remote 0444 bytes mismatch (len=%d, err=%v)", len(got), err)
+	}
+	assertNoCpTempFiles(t, remoteDirA)
+
+	// 2. Overwriting that existing 0444 remote file WITH `cp -p` preserves BOTH 0444 mode AND historical mtime!
+	if err := runCp(ctx, laptop.client, opts, []string{"-p", ro0444, "ro-box-a:" + remote0444A}, &out, &errBuf); err != nil {
+		t.Fatalf("multi-chunk cp -p 0444 overwrite local->remote: %v", err)
+	}
+	stA2, err := os.Stat(remote0444A)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stA2.Mode().Perm() != 0o444 {
+		t.Fatalf("remote 0444 perm after -p = %04o, want 0444", stA2.Mode().Perm())
+	}
+	if !stA2.ModTime().UTC().Truncate(time.Second).Equal(mtime0444) {
+		t.Fatalf("remote 0444 mtime with -p = %v, want %v", stA2.ModTime().UTC(), mtime0444)
+	}
+
+	// 3. Multi-chunk upload of 0555 with `cp -p` preserves 0555 and mtime, and remoteA -> remoteB `cp -p` preserves both too.
+	if err := runCp(ctx, laptop.client, opts, []string{"-p", ro0555, "ro-box-a:" + remote0555A}, &out, &errBuf); err != nil {
+		t.Fatalf("multi-chunk cp -p 0555 local->remote: %v", err)
+	}
+	remoteDirB := t.TempDir()
+	remote0444B := filepath.Join(remoteDirB, "pack.idx")
+	remote0555B := filepath.Join(remoteDirB, "readonly-tool")
+	if err := runCp(ctx, laptop.client, opts, []string{"-p", "ro-box-a:" + remote0444A, "ro-box-b:" + remote0444B}, &out, &errBuf); err != nil {
+		t.Fatalf("multi-chunk cp -p 0444 remoteA->remoteB: %v", err)
+	}
+	if err := runCp(ctx, laptop.client, opts, []string{"-p", "ro-box-a:" + remote0555A, "ro-box-b:" + remote0555B}, &out, &errBuf); err != nil {
+		t.Fatalf("multi-chunk cp -p 0555 remoteA->remoteB: %v", err)
+	}
+	for _, tc := range []struct {
+		p     string
+		perm  fs.FileMode
+		mtime time.Time
+	}{
+		{remote0555A, 0o555, mtime0555},
+		{remote0444B, 0o444, mtime0444},
+		{remote0555B, 0o555, mtime0555},
+	} {
+		st, err := os.Stat(tc.p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != tc.perm {
+			t.Fatalf("%s perm = %04o, want %04o", tc.p, st.Mode().Perm(), tc.perm)
+		}
+		if !st.ModTime().UTC().Truncate(time.Second).Equal(tc.mtime) {
+			t.Fatalf("%s mtime = %v, want %v", tc.p, st.ModTime().UTC(), tc.mtime)
+		}
+		if got, err := os.ReadFile(tc.p); err != nil || !bytes.Equal(got, roPayload) {
+			t.Fatalf("%s content mismatch (err=%v)", tc.p, err)
+		}
+	}
+	assertNoCpTempFiles(t, remoteDirB)
+}
+
+func TestCpWindowsSourceModeSanitizedOnUnixDestinations(t *testing.T) {
+	for _, tc := range []struct {
+		win  bool
+		in   fs.FileMode
+		want fs.FileMode
+	}{
+		{true, 0o666, 0o644},
+		{true, 0o444, 0o444},
+		{true, 0o777, 0o755},
+		{true, 0o555, 0o555},
+		{true, 0, 0},
+		{false, 0o600, 0o600},
+		{false, 0o755, 0o755},
+		{false, 0o664, 0o664},
+		{false, 0o444, 0o444},
+	} {
+		if got := sanitizePermForSource(tc.win, tc.in); got != tc.want {
+			t.Fatalf("sanitizePermForSource(win=%v, %04o) = %04o, want %04o", tc.win, tc.in, got, tc.want)
+		}
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	winPeer := startLinkedMeshNode(t, "win-peer", nil)
+	unixPeer := startLinkedMeshNode(t, "unix-peer", winPeer.client.Node().DialAddrs())
+	laptop := startLinkedMeshNode(t, "unix-laptop", append(winPeer.client.Node().DialAddrs(), unixPeer.client.Node().DialAddrs()...))
+	t.Setenv("MAKO_HOME", laptop.home)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	linkMeshTrust(t, ctx, winPeer, laptop)
+	linkMeshTrust(t, ctx, unixPeer, laptop)
+	waitMeshReachable(t, ctx, laptop, winPeer.nodeID)
+	waitMeshReachable(t, ctx, laptop, unixPeer.nodeID)
+
+	srcDir := t.TempDir()
+	win0666 := filepath.Join(srcDir, "win-regular.txt")
+	if err := os.WriteFile(win0666, []byte("from-windows"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(win0666, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(srcDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(srcDir, 0o755) })
+
+	// 1. Remote Windows source node (Os="windows") -> local Unix and -> remote Unix lands as 0644 (never 0666).
+	engFromWinRemote := &cpEngine{
+		c:           laptop.client,
+		localNodeID: laptop.nodeID,
+		localOS:     "linux",
+		chunkSize:   512,
+		preserve:    true,
+		remoteHome:  map[string]string{},
+		nodeOS: map[string]string{
+			winPeer.nodeID:  "windows",
+			unixPeer.nodeID: "linux",
+			laptop.nodeID:   "linux",
+		},
+	}
+	winSrcEP := cpEndpoint{Remote: true, NodeID: winPeer.nodeID, Path: win0666, ResolvedPath: win0666}
+	localDst := filepath.Join(t.TempDir(), "pulled-from-win.txt")
+	if _, err := engFromWinRemote.copySingleFile(ctx, winSrcEP, win0666, 0o666, time.Time{}, cpEndpoint{ResolvedPath: localDst}, localDst); err != nil {
+		t.Fatalf("copySingleFile(win remote -> local unix): %v", err)
+	}
+	if st, err := os.Stat(localDst); err != nil || st.Mode().Perm() != 0o644 {
+		t.Fatalf("win remote -> local unix perm = %04o (err=%v), want 0644", st.Mode().Perm(), err)
+	}
+
+	remoteUnixDst := filepath.Join(t.TempDir(), "relayed-from-win.txt")
+	if _, err := engFromWinRemote.copySingleFile(ctx, winSrcEP, win0666, 0o666, time.Time{}, cpEndpoint{Remote: true, NodeID: unixPeer.nodeID, ResolvedPath: remoteUnixDst}, remoteUnixDst); err != nil {
+		t.Fatalf("copySingleFile(win remote -> remote unix): %v", err)
+	}
+	if st, err := os.Stat(remoteUnixDst); err != nil || st.Mode().Perm() != 0o644 {
+		t.Fatalf("win remote -> remote unix perm = %04o (err=%v), want 0644", st.Mode().Perm(), err)
+	}
+
+	// 2. Local Windows client (localOS="windows") -> remote Unix and recursive directory copy masks 0666->0644 and 0777->0755.
+	engWinClient := &cpEngine{
+		c:           laptop.client,
+		localNodeID: laptop.nodeID,
+		localOS:     "windows",
+		chunkSize:   512,
+		preserve:    true,
+		remoteHome:  map[string]string{},
+		nodeOS:      map[string]string{unixPeer.nodeID: "linux"},
+	}
+	localWinSrc := cpEndpoint{Remote: false, Path: win0666, ResolvedPath: win0666}
+	pushedFromWin := filepath.Join(t.TempDir(), "pushed-from-win.txt")
+	if _, err := engWinClient.copySingleFile(ctx, localWinSrc, win0666, 0o666, time.Time{}, cpEndpoint{Remote: true, NodeID: unixPeer.nodeID, ResolvedPath: pushedFromWin}, pushedFromWin); err != nil {
+		t.Fatalf("copySingleFile(win client -> remote unix): %v", err)
+	}
+	if st, err := os.Stat(pushedFromWin); err != nil || st.Mode().Perm() != 0o644 {
+		t.Fatalf("win client -> remote unix perm = %04o (err=%v), want 0644", st.Mode().Perm(), err)
+	}
+
+	copiedWinDir := filepath.Join(t.TempDir(), "copied-win-dir")
+	var dirStats cpItemResult
+	if err := engWinClient.copyDirTree(ctx, cpEndpoint{ResolvedPath: srcDir}, srcDir, nil, 0o777, cpEndpoint{ResolvedPath: copiedWinDir}, copiedWinDir, &dirStats); err != nil {
+		t.Fatalf("copyDirTree(win client -> local unix): %v", err)
+	}
+	if st, err := os.Stat(copiedWinDir); err != nil || st.Mode().Perm()&0o022 != 0 {
+		t.Fatalf("copied Windows directory should not be group/world-writable: perm=%04o err=%v", st.Mode().Perm(), err)
+	}
+	if st, err := os.Stat(filepath.Join(copiedWinDir, "win-regular.txt")); err != nil || st.Mode().Perm() != 0o644 {
+		t.Fatalf("copied file inside Windows dir perm = %04o (err=%v), want 0644", st.Mode().Perm(), err)
+	}
+
+	// 3. Explicit Unix modes (0600, 0755, 0664 with -p) are preserved verbatim.
+	unix664 := filepath.Join(t.TempDir(), "group-shared.txt")
+	if err := os.WriteFile(unix664, []byte("group-shared"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unix664, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	remoteUnix664 := filepath.Join(t.TempDir(), "remote-group-shared.txt")
+	if err := runCp(ctx, laptop.client, cpOptions{cwd: t.TempDir()}, []string{"-p", unix664, "unix-peer:" + remoteUnix664}, &out, &errBuf); err != nil {
+		t.Fatalf("cp -p Unix 0664 -> remote Unix: %v", err)
+	}
+	if st, err := os.Stat(remoteUnix664); err != nil || st.Mode().Perm() != 0o664 {
+		t.Fatalf("Unix 0664 -> remote Unix perm = %04o (err=%v), want 0664", st.Mode().Perm(), err)
 	}
 }
 

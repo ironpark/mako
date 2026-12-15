@@ -451,7 +451,7 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 			}
 		}
 	}
-	if fo, ok := req.(*protocol.FileOp); ok && fo.GetReplace() && node.GetRevision() < protocol.RevisionOpenAndAtomicCopy {
+	if fo, ok := req.(*protocol.FileOp); ok && (fo.GetReplace() || fo.GetMtimeUnixNano() != 0 || fo.GetMode() != 0) && node.GetRevision() < protocol.RevisionOpenAndAtomicCopy {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
 			Message: "atomic file replace requires an updated daemon on the target node",

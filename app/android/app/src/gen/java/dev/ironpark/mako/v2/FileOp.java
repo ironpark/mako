@@ -290,6 +290,82 @@ public  final class FileOp extends
     replace_ = false;
   }
 
+  public static final int MTIME_UNIX_NANO_FIELD_NUMBER = 6;
+  private long mtimeUnixNano_;
+  /**
+   * <pre>
+   * optional modification time (Unix nanoseconds) applied on rename
+   * </pre>
+   *
+   * <code>int64 mtime_unix_nano = 6 [json_name = "mtimeUnixNano"];</code>
+   * @return The mtimeUnixNano.
+   */
+  @java.lang.Override
+  public long getMtimeUnixNano() {
+    return mtimeUnixNano_;
+  }
+  /**
+   * <pre>
+   * optional modification time (Unix nanoseconds) applied on rename
+   * </pre>
+   *
+   * <code>int64 mtime_unix_nano = 6 [json_name = "mtimeUnixNano"];</code>
+   * @param value The mtimeUnixNano to set.
+   */
+  private void setMtimeUnixNano(long value) {
+    
+    mtimeUnixNano_ = value;
+  }
+  /**
+   * <pre>
+   * optional modification time (Unix nanoseconds) applied on rename
+   * </pre>
+   *
+   * <code>int64 mtime_unix_nano = 6 [json_name = "mtimeUnixNano"];</code>
+   */
+  private void clearMtimeUnixNano() {
+
+    mtimeUnixNano_ = 0L;
+  }
+
+  public static final int MODE_FIELD_NUMBER = 7;
+  private int mode_;
+  /**
+   * <pre>
+   * optional Unix permission bits (0777) applied on rename
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   * @return The mode.
+   */
+  @java.lang.Override
+  public int getMode() {
+    return mode_;
+  }
+  /**
+   * <pre>
+   * optional Unix permission bits (0777) applied on rename
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   * @param value The mode to set.
+   */
+  private void setMode(int value) {
+    
+    mode_ = value;
+  }
+  /**
+   * <pre>
+   * optional Unix permission bits (0777) applied on rename
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   */
+  private void clearMode() {
+
+    mode_ = 0;
+  }
+
   public static dev.ironpark.mako.v2.FileOp parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -667,6 +743,86 @@ public  final class FileOp extends
       return this;
     }
 
+    /**
+     * <pre>
+     * optional modification time (Unix nanoseconds) applied on rename
+     * </pre>
+     *
+     * <code>int64 mtime_unix_nano = 6 [json_name = "mtimeUnixNano"];</code>
+     * @return The mtimeUnixNano.
+     */
+    @java.lang.Override
+    public long getMtimeUnixNano() {
+      return instance.getMtimeUnixNano();
+    }
+    /**
+     * <pre>
+     * optional modification time (Unix nanoseconds) applied on rename
+     * </pre>
+     *
+     * <code>int64 mtime_unix_nano = 6 [json_name = "mtimeUnixNano"];</code>
+     * @param value The mtimeUnixNano to set.
+     * @return This builder for chaining.
+     */
+    public Builder setMtimeUnixNano(long value) {
+      copyOnWrite();
+      instance.setMtimeUnixNano(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * optional modification time (Unix nanoseconds) applied on rename
+     * </pre>
+     *
+     * <code>int64 mtime_unix_nano = 6 [json_name = "mtimeUnixNano"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearMtimeUnixNano() {
+      copyOnWrite();
+      instance.clearMtimeUnixNano();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * optional Unix permission bits (0777) applied on rename
+     * </pre>
+     *
+     * <code>uint32 mode = 7 [json_name = "mode"];</code>
+     * @return The mode.
+     */
+    @java.lang.Override
+    public int getMode() {
+      return instance.getMode();
+    }
+    /**
+     * <pre>
+     * optional Unix permission bits (0777) applied on rename
+     * </pre>
+     *
+     * <code>uint32 mode = 7 [json_name = "mode"];</code>
+     * @param value The mode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setMode(int value) {
+      copyOnWrite();
+      instance.setMode(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * optional Unix permission bits (0777) applied on rename
+     * </pre>
+     *
+     * <code>uint32 mode = 7 [json_name = "mode"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearMode() {
+      copyOnWrite();
+      instance.clearMode();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.FileOp)
   }
   @java.lang.Override
@@ -688,10 +844,12 @@ public  final class FileOp extends
             "path_",
             "to_",
             "replace_",
+            "mtimeUnixNano_",
+            "mode_",
           };
           java.lang.String info =
-              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0007";
+              "\u0000\u0007\u0000\u0000\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0007\u0006\u0002\u0007\u000b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

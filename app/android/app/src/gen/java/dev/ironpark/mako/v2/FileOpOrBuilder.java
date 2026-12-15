@@ -83,4 +83,24 @@ public interface FileOpOrBuilder extends
    * @return The replace.
    */
   boolean getReplace();
+
+  /**
+   * <pre>
+   * optional modification time (Unix nanoseconds) applied on rename
+   * </pre>
+   *
+   * <code>int64 mtime_unix_nano = 6 [json_name = "mtimeUnixNano"];</code>
+   * @return The mtimeUnixNano.
+   */
+  long getMtimeUnixNano();
+
+  /**
+   * <pre>
+   * optional Unix permission bits (0777) applied on rename
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   * @return The mode.
+   */
+  int getMode();
 }

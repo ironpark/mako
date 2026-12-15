@@ -36,9 +36,9 @@ func (n *Node) DialAddrs() []string {
 const Revision = RevisionOpenAndAtomicCopy
 
 // RevisionOpenAndAtomicCopy adds OpenTarget, OpenTargetResult,
-// WatchOpenTargets and OpenTargetEvent (Envelope 250-253), FileOp.replace
-// for atomic file replacement, and permission mode bits on DirEntry, File
-// and WriteFile.
+// WatchOpenTargets and OpenTargetEvent (Envelope 250-253), FileOp.replace /
+// mtime_unix_nano / mode for atomic file replacement with preserved metadata,
+// and permission mode bits on DirEntry, File and WriteFile.
 const RevisionOpenAndAtomicCopy = 88
 
 // RevisionDoctor adds local node health diagnostics, secret-redacted crash

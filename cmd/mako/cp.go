@@ -186,6 +186,7 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 	eng := &cpEngine{
 		c:           c,
 		localNodeID: localID,
+		localOS:     runtime.GOOS,
 		chunkSize:   chunkSize,
 		cwd:         cwd,
 		preserve:    preserve,
@@ -396,6 +397,7 @@ type endpointStat struct {
 type cpEngine struct {
 	c           *client.Client
 	localNodeID string
+	localOS     string
 	chunkSize   int64
 	cwd         string
 	preserve    bool
@@ -421,6 +423,32 @@ func (e *cpEngine) isWindowsRemote(nodeID string, paths ...string) bool {
 		}
 	}
 	return false
+}
+
+func (e *cpEngine) isWindowsSource(src cpEndpoint, paths ...string) bool {
+	if !src.Remote {
+		localOS := runtime.GOOS
+		if e != nil && e.localOS != "" {
+			localOS = e.localOS
+		}
+		return strings.EqualFold(localOS, "windows")
+	}
+	all := make([]string, 0, 2+len(paths))
+	all = append(all, src.ResolvedPath, src.Path)
+	all = append(all, paths...)
+	return e.isWindowsRemote(src.NodeID, all...)
+}
+
+// sanitizePermForSource masks synthetic Windows permission bits (where Go
+// reports 0666 for writable regular files and 0777 for directories) so copying
+// from Windows to a Unix destination never creates world- or group-writable
+// files or directories.
+func sanitizePermForSource(winSrc bool, perm fs.FileMode) fs.FileMode {
+	perm &= 0o777
+	if perm == 0 || !winSrc {
+		return perm
+	}
+	return perm &^ 0o022
 }
 
 func (e *cpEngine) nodeHome(ctx context.Context, nodeID string) (string, error) {
@@ -873,7 +901,8 @@ func (e *cpEngine) ensureTargetDir(ctx context.Context, dst cpEndpoint, dirPath 
 }
 
 func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir string, cachedDir *protocol.Dir, perm fs.FileMode, dst cpEndpoint, dstDir string, stats *cpItemResult) error {
-	created, err := e.ensureTargetDir(ctx, dst, dstDir, perm)
+	dirPerm := sanitizePermForSource(e.isWindowsSource(src, srcDir), perm)
+	created, err := e.ensureTargetDir(ctx, dst, dstDir, dirPerm)
 	if err != nil {
 		return err
 	}
@@ -989,7 +1018,7 @@ func (e *cpEngine) copySingleFile(ctx context.Context, src cpEndpoint, srcPath s
 	if !dst.Remote {
 		return e.copyToLocalAtomic(ctx, src, srcPath, srcPerm, srcMod, dstPath)
 	}
-	return e.copyToRemoteAtomic(ctx, src, srcPath, srcPerm, dst.NodeID, dstPath)
+	return e.copyToRemoteAtomic(ctx, src, srcPath, srcPerm, srcMod, dst.NodeID, dstPath)
 }
 
 // streamSourceFile streams chunks of srcPath (either local or remote) to
@@ -1162,10 +1191,9 @@ func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPat
 	if expectedSize >= 0 && total != expectedSize {
 		return 0, fmt.Errorf("size mismatch writing %s: wrote %d bytes, expected %d", dstPath, total, expectedSize)
 	}
-	finalPerm := cmp.Or(srcPerm, discoveredPerm, existingDstPerm, fs.FileMode(0o644))
-	if err := f.Chmod(finalPerm); err != nil {
-		return 0, err
-	}
+	winSrc := e.isWindowsSource(src, srcPath)
+	cleanSrcPerm := sanitizePermForSource(winSrc, cmp.Or(srcPerm, discoveredPerm))
+	finalPerm := cmp.Or(cleanSrcPerm, existingDstPerm, fs.FileMode(0o644))
 	if err := f.Sync(); err != nil {
 		return 0, err
 	}
@@ -1174,24 +1202,29 @@ func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPat
 	if err := closeFile.Close(); err != nil {
 		return 0, err
 	}
-	if err := fsutil.ReplaceFile(tmpPath, dstPath); err != nil {
-		return 0, err
-	}
-	committed = true
 	if e.preserve {
 		mod := srcMod
 		if mod.IsZero() {
 			mod = discoveredMod
 		}
 		if !mod.IsZero() {
-			_ = os.Chtimes(dstPath, mod, mod)
+			if err := os.Chtimes(tmpPath, mod, mod); err != nil {
+				return 0, err
+			}
 		}
 	}
+	if err := os.Chmod(tmpPath, finalPerm); err != nil {
+		return 0, err
+	}
+	if err := fsutil.ReplaceFile(tmpPath, dstPath); err != nil {
+		return 0, err
+	}
+	committed = true
 	fsutil.SyncDir(parentDir)
 	return total, nil
 }
 
-func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, dstNodeID, dstPath string) (written int64, err error) {
+func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, srcMod time.Time, dstNodeID, dstPath string) (written int64, err error) {
 	parentDir, base := splitRemoteParentBase(dstPath)
 	if base == "" {
 		return 0, fmt.Errorf("invalid remote file destination %q", dstPath)
@@ -1223,12 +1256,14 @@ func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPa
 		expectedSize int64 = -1
 		lastRemoteSz int64 = -1
 	)
-	total, _, _, err := e.streamSourceFile(ctx, src, srcPath, func(off int64, data []byte, expected int64, chunkPerm fs.FileMode, _ time.Time) error {
+	total, discoveredPerm, discoveredMod, err := e.streamSourceFile(ctx, src, srcPath, func(off int64, data []byte, expected int64, _ fs.FileMode, _ time.Time) error {
 		expectedSize = expected
-		var mode uint32
+		var stageMode uint32
 		if off == 0 {
-			finalPerm := cmp.Or(srcPerm, chunkPerm, existingDstPerm, fs.FileMode(0o644))
-			mode = uint32(finalPerm & 0o777)
+			// Always stage the temporary file as 0600 across all chunks so
+			// secret contents remain private and read-only sources (0444 / 0555)
+			// remain writable for subsequent chunks.
+			stageMode = 0o600
 		}
 		tempCreated = true
 		reply, werr := e.c.WriteFile(ctx, &protocol.WriteFile{
@@ -1236,7 +1271,7 @@ func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPa
 			Path:   tmpPath,
 			Data:   data,
 			Offset: off,
-			Mode:   mode,
+			Mode:   stageMode,
 		})
 		if werr != nil {
 			return werr
@@ -1260,12 +1295,30 @@ func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPa
 	if lastRemoteSz >= 0 && lastRemoteSz != total {
 		return 0, fmt.Errorf("remote staged size mismatch for %s on %s: remote has %d bytes, expected %d", dstPath, short(dstNodeID), lastRemoteSz, total)
 	}
+	winSrc := e.isWindowsSource(src, srcPath)
+	cleanSrcPerm := sanitizePermForSource(winSrc, cmp.Or(srcPerm, discoveredPerm))
+	finalPerm := cmp.Or(cleanSrcPerm, existingDstPerm, fs.FileMode(0o644))
+	var mtimeNano int64
+	if e.preserve {
+		mod := srcMod
+		if mod.IsZero() {
+			mod = discoveredMod
+		}
+		if !mod.IsZero() {
+			mtimeNano = mod.UnixNano()
+			if mtimeNano == 0 {
+				mtimeNano = 1
+			}
+		}
+	}
 	if _, err := e.c.FileOp(ctx, &protocol.FileOp{
-		NodeId:  dstNodeID,
-		Op:      protocol.FileRename,
-		Path:    tmpPath,
-		To:      dstPath,
-		Replace: true,
+		NodeId:        dstNodeID,
+		Op:            protocol.FileRename,
+		Path:          tmpPath,
+		To:            dstPath,
+		Replace:       true,
+		MtimeUnixNano: mtimeNano,
+		Mode:          uint32(finalPerm & 0o777),
 	}); err != nil {
 		return 0, err
 	}

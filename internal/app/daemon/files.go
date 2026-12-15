@@ -1067,7 +1067,16 @@ func fileOp(r *protocol.FileOp) (*protocol.File, error) {
 				return nil, fmt.Errorf("cannot replace %s with a directory", filepath.Base(to))
 			}
 		}
-		return &protocol.File{Path: to}, renamePath(p, to, r.GetReplace())
+		if err := renamePathWithMeta(p, to, r.GetReplace(), r.GetMtimeUnixNano(), r.GetMode()); err != nil {
+			return nil, err
+		}
+		out := &protocol.File{Path: to}
+		if info, err := os.Stat(to); err == nil {
+			out.Size = info.Size()
+			out.ModTime = protocol.Time(info.ModTime())
+			out.Mode = uint32(info.Mode().Perm())
+		}
+		return out, nil
 	case protocol.FileDelete:
 		if _, err := os.Lstat(p); err != nil {
 			return nil, err
@@ -1142,12 +1151,35 @@ func copyFile(from, to string, mode fs.FileMode) error {
 	return dst.Close()
 }
 
-func renamePath(from, to string, replace bool) error {
+func renamePathWithMeta(from, to string, replace bool, mtimeUnixNano int64, reqMode uint32) error {
 	if replace {
 		if f, err := os.OpenFile(from, os.O_RDWR, 0); err == nil {
 			_ = f.Sync()
 			_ = f.Close()
 		}
+	}
+	perm := fs.FileMode(reqMode & 0o777)
+	if mtimeUnixNano != 0 || perm != 0 {
+		srcInfo, err := os.Lstat(from)
+		if err != nil {
+			return err
+		}
+		if srcInfo.Mode()&os.ModeSymlink != 0 {
+			return errors.New("cannot set mode or modification time on a symbolic link")
+		}
+		if mtimeUnixNano != 0 {
+			mtime := time.Unix(0, mtimeUnixNano)
+			if err := os.Chtimes(from, mtime, mtime); err != nil {
+				return err
+			}
+		}
+		if perm != 0 {
+			if err := os.Chmod(from, perm); err != nil {
+				return err
+			}
+		}
+	}
+	if replace {
 		if err := fsutil.ReplaceFile(from, to); err != nil {
 			return err
 		}

@@ -119,6 +119,8 @@ message FileOp {
   string path = 3;
   string to = 4; // where a rename moves path
   bool replace = 5; // when true on rename, atomically replaces an existing non-directory file
+  int64 mtime_unix_nano = 6; // optional modification time (Unix nanoseconds) applied on rename
+  uint32 mode = 7; // optional Unix permission bits (0777) applied on rename
 }
 
 // Search lists a project's files, or the lines holding query.

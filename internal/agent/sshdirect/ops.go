@@ -253,21 +253,32 @@ func WriteFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 	var script string
 	if req.GetOffset() > 0 {
 		// Append chunk at offset for chunked uploads.
-		script = fmt.Sprintf(`_p=%s
+		script = fmt.Sprintf(`set -e
+_p=%s
 cat >> "$_p"
 _sz="$(wc -c < "$_p" | tr -d ' ')"
 printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
-	} else {
-		chmodCmd := ""
-		if perm := req.GetMode() & 0o777; perm != 0 {
-			chmodCmd = fmt.Sprintf(" && chmod %o \"$_tmp\"", perm)
-		}
-		script = fmt.Sprintf(`_p=%s
+	} else if perm := req.GetMode() & 0o777; perm != 0 {
+		script = fmt.Sprintf(`set -e
+_p=%s
 mkdir -p -- "$(dirname -- "$_p")"
 _tmp="$_p.mako.tmp.$$"
-(umask 077 && cat > "$_tmp")%s && mv -f -- "$_tmp" "$_p"
+trap 'rm -f -- "$_tmp"' EXIT
+(umask 077 && cat > "$_tmp")
+chmod %o "$_tmp"
+mv -f -- "$_tmp" "$_p"
+trap - EXIT
 _sz="$(wc -c < "$_p" | tr -d ' ')"
-printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target), chmodCmd)
+printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target), perm)
+	} else {
+		// With Mode == 0, preserve an existing file's permissions in place and
+		// let newly created files inherit the remote shell's default umask.
+		script = fmt.Sprintf(`set -e
+_p=%s
+mkdir -p -- "$(dirname -- "$_p")"
+cat > "$_p"
+_sz="$(wc -c < "$_p" | tr -d ' ')"
+printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
 	}
 	out, err := sshremote.RunSSHStdin(ctx, h, controlPath, script, bytes.NewReader(req.GetData()))
 	if err != nil {
@@ -278,6 +289,7 @@ printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target), chmodCmd)
 		Path:    target,
 		Size:    size,
 		ModTime: timestamppb.Now(),
+		Mode:    req.GetMode() & 0o777,
 	}, nil
 }
 
@@ -299,19 +311,45 @@ func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 		if err != nil {
 			return nil, err
 		}
+		perm := req.GetMode() & 0o777
+		mtimeNS := req.GetMtimeUnixNano()
+		metaSnippet := ""
+		if mtimeNS != 0 || perm != 0 {
+			var b strings.Builder
+			b.WriteString("\nif [ -L \"$_p\" ]; then echo \"cannot apply mode or mtime to symlink\" >&2; exit 1; fi\n")
+			b.WriteString("if command -v python3 >/dev/null 2>&1; then\n")
+			fmt.Fprintf(&b, "  python3 -c 'import os, sys\np, m, ns = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])\nif os.path.islink(p):\n    sys.exit(1)\nif ns != 0:\n    os.utime(p, ns=(ns, ns))\nif m != 0:\n    os.chmod(p, m)\n' \"$_p\" %d %d\n", perm, mtimeNS)
+			b.WriteString("else\n")
+			if mtimeNS != 0 {
+				tm := time.Unix(0, mtimeNS).UTC()
+				if y := tm.Year(); y >= 1970 && y <= 9999 {
+					fmt.Fprintf(&b, "  TZ=UTC0 touch -m -t %s \"$_p\"\n", tm.Format("200601021504.05"))
+				}
+			}
+			if perm != 0 {
+				fmt.Fprintf(&b, "  chmod %o \"$_p\"\n", perm)
+			}
+			b.WriteString("fi")
+			metaSnippet = b.String()
+		}
 		if req.GetReplace() {
-			script = fmt.Sprintf(`_p=%s; _to=%s
+			script = fmt.Sprintf(`set -e
+_p=%s; _to=%s
 if [ -d "$_to" ] && [ ! -L "$_to" ]; then echo "destination is a directory" >&2; exit 1; fi
 if [ -e "$_to" ] && [ -d "$_p" ] && [ ! -L "$_p" ]; then echo "cannot replace file with directory" >&2; exit 1; fi
-mkdir -p -- "$(dirname -- "$_to")"
+mkdir -p -- "$(dirname -- "$_to")"%s
 if command -v python3 >/dev/null 2>&1; then
   python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$_p" "$_to"
 else
   if [ -L "$_to" ] && [ -d "$_to" ]; then rm -f -- "$_to"; fi
   mv -f -- "$_p" "$_to"
-fi`, sshremote.ShellQuote(p), sshremote.ShellQuote(to))
+fi`, sshremote.ShellQuote(p), sshremote.ShellQuote(to), metaSnippet)
 		} else {
-			script = fmt.Sprintf(`_p=%s; _to=%s; [ ! -e "$_to" ] || { echo "destination exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$_to")" && mv -- "$_p" "$_to"`, sshremote.ShellQuote(p), sshremote.ShellQuote(to))
+			script = fmt.Sprintf(`set -e
+_p=%s; _to=%s
+[ ! -e "$_to" ] && [ ! -L "$_to" ] || { echo "destination exists" >&2; exit 1; }
+mkdir -p -- "$(dirname -- "$_to")"%s
+mv -- "$_p" "$_to"`, sshremote.ShellQuote(p), sshremote.ShellQuote(to), metaSnippet)
 		}
 	case protocol.FileDelete:
 		if home := strings.TrimSpace(remoteHome); home != "" && sshremote.IsRemoteAbsPath(home) && sshremote.SameRemotePath(p, home) {
@@ -337,7 +375,14 @@ fi`, sshremote.ShellQuote(p), sshremote.ShellQuote(to))
 	if to != "" && (req.GetOp() == protocol.FileRename || req.GetOp() == protocol.FileCopy) {
 		resPath = to
 	}
-	return &protocol.File{Path: resPath, ModTime: timestamppb.Now()}, nil
+	res := &protocol.File{Path: resPath, ModTime: timestamppb.Now()}
+	if req.GetMtimeUnixNano() != 0 {
+		res.ModTime = timestamppb.New(time.Unix(0, req.GetMtimeUnixNano()))
+	}
+	if perm := req.GetMode() & 0o777; perm != 0 {
+		res.Mode = perm
+	}
+	return res, nil
 }
 
 // StageFile uploads a dropped file/image chunk to ~/.cache/mako/mako-drops on
