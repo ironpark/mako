@@ -75,8 +75,9 @@ type Options struct {
 	// AllowCreate lets clients start sessions with createSession
 	// (config.AHP.AllowCreate). Without it the bridge refuses createSession
 	// and lists only the agents of the sessions it mirrors.
-	AllowCreate bool
-	Log         *slog.Logger
+	AllowCreate   bool
+	OnClientDelta func(delta int)
+	Log           *slog.Logger
 }
 
 type sessionKey struct {
@@ -172,6 +173,10 @@ func (b *Bridge) ClientID() string { return b.clientID }
 
 // ServeConn serves one AHP connection.
 func (b *Bridge) ServeConn(ctx context.Context, t ahpTransport) error {
+	if b.o.OnClientDelta != nil {
+		b.o.OnClientDelta(1)
+		defer b.o.OnClientDelta(-1)
+	}
 	rate := b.o.MaxDispatchPerSec
 	if rate <= 0 {
 		rate = defaultDispatchRate

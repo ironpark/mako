@@ -161,6 +161,10 @@ type prefs struct {
 	// SequenceTimeoutMs configures how long a pending multi-step key sequence
 	// waits for the next chord before expiring (default 1500ms when 0).
 	SequenceTimeoutMs int `json:"sequence_timeout_ms,omitempty"`
+
+	// DismissedCrashAt records the Unix-millisecond timestamp of the most
+	// recent crash report whose recovery banner was dismissed.
+	DismissedCrashAt int64 `json:"dismissed_crash_at,omitempty"`
 }
 
 func (p prefs) keymapConfig() keymap.FileConfig {

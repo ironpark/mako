@@ -146,6 +146,13 @@ type SidecarInstaller interface {
 // accepted the message before the acknowledgment was lost or timed out.
 var ErrDeliveryUncertain = errors.New("delivery uncertain: prompt was sent but acknowledgment was lost; check the conversation before resending")
 
+// ErrDeliveryUnsupported marks a native message delivery attempt that cannot
+// reach the target session's runtime (for example, missing language-server
+// credentials, mismatched runtime/home, or a conversation not hosted by the
+// target language server), so the daemon should keep messages pending or fall
+// back to PTY delivery without treating the attempt as a transport error.
+var ErrDeliveryUnsupported = errors.New("native message delivery unsupported for this session")
+
 // MessageDeliverer is an agent that can receive incoming messages natively
 // without typing into its PTY (for example, via agy's agentapi send-message).
 type MessageDeliverer interface {

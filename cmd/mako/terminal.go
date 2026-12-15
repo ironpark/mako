@@ -22,13 +22,17 @@ const maxSendStdinBytes = 4 << 20
 // msg is non-empty (such as a wait timeout with code 124), main prints msg to
 // stderr before exiting.
 type exitCodeError struct {
-	code int
-	msg  string
+	code     int
+	msg      string
+	quietErr string
 }
 
 func (e *exitCodeError) Error() string {
 	if e.msg != "" {
 		return e.msg
+	}
+	if e.quietErr != "" {
+		return e.quietErr
 	}
 	return fmt.Sprintf("session exited with status %d", e.code)
 }

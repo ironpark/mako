@@ -15,4 +15,26 @@ public interface ShutdownDaemonResultOrBuilder extends
    * @return The closedSessions.
    */
   int getClosedSessions();
+
+  /**
+   * <pre>
+   * true when if_idle refused shutdown because sessions or clients are active
+   * </pre>
+   *
+   * <code>bool busy = 10 [json_name = "busy"];</code>
+   * @return The busy.
+   */
+  boolean getBusy();
+
+  /**
+   * <code>int32 active_sessions = 11 [json_name = "activeSessions"];</code>
+   * @return The activeSessions.
+   */
+  int getActiveSessions();
+
+  /**
+   * <code>int32 active_clients = 12 [json_name = "activeClients"];</code>
+   * @return The activeClients.
+   */
+  int getActiveClients();
 }

@@ -45,6 +45,8 @@ type SpawnRequest struct {
 	CellHeight uint16
 	// UsageAccount is Spec.UsageAccount, kept with the core.
 	UsageAccount string
+	// MaxDetachedLogBytes caps the detached output ring size in bytes when > 0.
+	MaxDetachedLogBytes int64
 }
 
 // Spawner launches a PTY process backend for a Session.

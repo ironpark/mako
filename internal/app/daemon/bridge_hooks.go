@@ -17,18 +17,19 @@ func (d *Daemon) bridgeRuntime() bridgehost.RuntimeConfig {
 	cfgDir, cfgErr := d.configDir()
 	stage, stageErr := d.stageRoot()
 	return bridgehost.RuntimeConfig{
-		Lifetime:      d.ctx,
-		Log:           d.log,
-		RunDir:        run,
-		RunDirErr:     runErr,
-		ConfigDir:     cfgDir,
-		ConfigDirErr:  cfgErr,
-		StageRoot:     stage,
-		StageRootErr:  stageErr,
-		CoreBinary:    d.coreBinary,
-		CoreBuildHash: d.coreBuildHash,
-		IsolateHome:   d.isolateHome(),
-		Confinement:   d.workspaceSandbox(),
+		Lifetime:            d.ctx,
+		Log:                 d.log,
+		RunDir:              run,
+		RunDirErr:           runErr,
+		ConfigDir:           cfgDir,
+		ConfigDirErr:        cfgErr,
+		StageRoot:           stage,
+		StageRootErr:        stageErr,
+		CoreBinary:          d.coreBinary,
+		CoreBuildHash:       d.coreBuildHash,
+		IsolateHome:         d.isolateHome(),
+		Confinement:         d.workspaceSandbox(),
+		MaxDetachedLogBytes: d.maxDetachedLogBytes(),
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,13 +62,15 @@ type sidecarPush = agentcli.SidecarPush
 type sidecarAck = agentcli.SidecarAck
 
 type agySidecarClient struct {
-	conn   net.Conn
-	enc    *json.Encoder
-	dec    *json.Decoder
-	mu     chan struct{} // 1-buffered lock for write/delivery serialization
-	closed chan struct{} // closed once reader loop finishes
-	ackMu  sync.Mutex
-	acks   map[uint64]chan sidecarAck
+	conn       net.Conn
+	enc        *json.Encoder
+	dec        *json.Decoder
+	home       string
+	appDataDir string
+	mu         chan struct{} // 1-buffered lock for write/delivery serialization
+	closed     chan struct{} // closed once reader loop finishes
+	ackMu      sync.Mutex
+	acks       map[uint64]chan sidecarAck
 }
 
 func (c *agySidecarClient) deliverStatus(ctx context.Context, push sidecarPush) (DeliveryStatus, error) {
@@ -124,6 +127,9 @@ func (c *agySidecarClient) deliverStatus(ctx context.Context, push sidecarPush) 
 			if msg == "" {
 				msg = "sidecar delivery failed"
 			}
+			if ack.Unsupported {
+				return DeliveryUnsupported, nil
+			}
 			if ack.Uncertain {
 				return DeliveryUncertain, fmt.Errorf("%w: %s", agent.ErrDeliveryUncertain, msg)
 			}
@@ -142,13 +148,19 @@ func (c *agySidecarClient) deliverStatus(ctx context.Context, push sidecarPush) 
 }
 
 func (d *Daemon) serveAgySidecar(ctx context.Context, conn net.Conn) {
+	d.serveAgySidecarWithMeta(ctx, conn, "", "")
+}
+
+func (d *Daemon) serveAgySidecarWithMeta(ctx context.Context, conn net.Conn, home, appDataDir string) {
 	client := &agySidecarClient{
-		conn:   conn,
-		enc:    json.NewEncoder(conn),
-		dec:    json.NewDecoder(bufio.NewReader(conn)),
-		mu:     make(chan struct{}, 1),
-		closed: make(chan struct{}),
-		acks:   map[uint64]chan sidecarAck{},
+		conn:       conn,
+		enc:        json.NewEncoder(conn),
+		dec:        json.NewDecoder(bufio.NewReader(conn)),
+		home:       strings.TrimSpace(home),
+		appDataDir: strings.TrimSpace(appDataDir),
+		mu:         make(chan struct{}, 1),
+		closed:     make(chan struct{}),
+		acks:       map[uint64]chan sidecarAck{},
 	}
 	d.projectAgents.mu.Lock()
 	if old := d.projectAgents.agySidecar; old != nil {
@@ -200,9 +212,15 @@ func (d *Daemon) deliverViaAgySidecarStatus(ctx context.Context, push sidecarPus
 	if client == nil {
 		return DeliveryUnsupported, nil
 	}
+	if client.home != "" && push.Home != "" && filepath.Clean(client.home) != filepath.Clean(push.Home) {
+		return DeliveryUnsupported, nil
+	}
+	if client.appDataDir != "" && push.AppDataDir != "" && filepath.Clean(client.appDataDir) != filepath.Clean(push.AppDataDir) {
+		return DeliveryUnsupported, nil
+	}
 	st, err := client.deliverStatus(ctx, push)
-	if st == DeliveryAccepted {
-		return DeliveryAccepted, nil
+	if st == DeliveryAccepted || st == DeliveryUnsupported {
+		return st, nil
 	}
 	d.log.Warn("agy sidecar delivery failed", "session", push.SessionID, "uncertain", st == DeliveryUncertain, "err", err)
 	d.projectAgents.mu.Lock()
