@@ -479,6 +479,9 @@ func sandboxFloorOf(ctx context.Context) string {
 }
 
 func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*session.Session, error) {
+	if d.storeSessions().IsShuttingDown() {
+		return nil, sessionstore.ErrShuttingDown
+	}
 	parent, name, rawPrompt := req.GetParentSessionId(), req.GetName(), req.GetPrompt()
 	prompt := rawPrompt
 	req = proto.CloneOf(req)
@@ -503,6 +506,9 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		ctx = withPeerLaunchArgs(ctx)
 	}
 	if err := d.preflightLaunchOrigin(ctx, req, origin); err != nil {
+		return nil, err
+	}
+	if err := d.checkSessionLimit(""); err != nil {
 		return nil, err
 	}
 	d.maybeGenerateBranchSlug(ctx, req, rawPrompt)
@@ -1433,7 +1439,13 @@ func (d *Daemon) execOriginForRun(run *sessionstore.Run) sessionstore.ExecOrigin
 // spec so *Exec generations track the exact OS process lifetime across start,
 // in-place Session.Restart (D1), and exit (D3).
 func (d *Daemon) bindProcessHooks(spec *session.Spec, run *sessionstore.Run) {
-	if spec == nil || run == nil {
+	if spec == nil {
+		return
+	}
+	if spec.MaxDetachedLogBytes <= 0 {
+		spec.MaxDetachedLogBytes = d.maxDetachedLogBytes()
+	}
+	if run == nil {
 		return
 	}
 	spec.OnProcessDown = func() {

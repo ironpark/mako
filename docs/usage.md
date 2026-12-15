@@ -35,6 +35,8 @@ mako completion <shell>       # generate completions (bash, zsh, fish, powershel
 mako terminfo setup           # install xterm-ghostty terminfo locally and add SSH fallback guard
 mako terminfo host install <host> # compile xterm-ghostty on a remote SSH host and exempt it from fallback
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
+mako daemon install [--ssh <host>] # install makod as a boot/logon OS service
+mako daemon stop --if-idle    # stop makod only when no sessions or clients are active
 ```
 
 ### Stopping and restarting the local daemon
@@ -45,6 +47,12 @@ stays up even if `makod` crashes or you replace it during an upgrade.
 When `makod` starts again, it automatically reattaches to those sessions.
 After a stop, run `mako daemon start` to bring the daemon back.
 
+To stop the daemon **only when idle** (no running sessions and no
+connected CLI, GUI, mobile, or AHP client streams), run
+`mako daemon stop --if-idle` (add `--json` for structured output). If any
+session or client stream is active, `makod` stays up and `mako` exits with
+status `1`, reporting the active session and client counts.
+
 To stop the daemon and close **all running local sessions**, run
 `mako daemon stop --kill-sessions`. This also cleans up the session
 cores. If `makod` has already exited, the command contacts the cores
@@ -53,22 +61,68 @@ directly. If `makod` is unresponsive, use
 the cores. On its own, `--force` allows the CLI to terminate a stuck
 daemon while keeping sessions alive.
 
-#### Linux systemd services
+#### Installing `makod` as an OS service
 
-For a user or system `makod.service` unit, set `KillMode=process` to
-preserve sessions across service restarts. The default `KillMode=control-group`
-stops every process in the unit, including the cores and their agents.
-For a user unit, run `systemctl --user edit makod.service` and add this
-drop-in. For a system unit, use `sudo systemctl edit makod.service`.
+Use `mako daemon install` and `mako daemon uninstall` to configure
+boot/logon startup locally or on a remote SSH machine (`--ssh <host>`):
 
-```ini
-[Service]
-KillMode=process
+```sh
+mako daemon install                                   # install & start on this machine
+mako daemon install --ssh buildbox                    # install & start on a remote SSH host
+mako daemon install --max-sessions 16 --max-detached-log-bytes 4194304
+mako daemon install --dry-run                         # preview unit/plist and commands
+mako daemon uninstall [--ssh <host>]                  # disable and remove the service
 ```
 
-With this setting, `systemctl --user restart makod` stops only the main
-daemon process. The cores and agents keep running, and the new daemon
-reattaches to them.
+- **Linux (`systemd` user unit)**: writes
+  `~/.config/systemd/user/makod.service` with `Restart=on-failure` and
+  `KillMode=process`, then runs `systemctl --user daemon-reload`,
+  `systemctl --user enable makod.service`, and
+  `systemctl --user restart makod.service`. Setting `KillMode=process`
+  preserves `mako-core` session cores across daemon restarts instead of
+  terminating the entire cgroup (if you author a custom system or user
+  unit manually, include `KillMode=process` under `[Service]`). On
+  headless SSH servers, `mako daemon install` also checks `loginctl` user
+  lingering and warns if `sudo loginctl enable-linger $USER` is needed for
+  boot/logged-out persistence.
+- **macOS (`launchd` LaunchAgent)**: writes
+  `~/Library/LaunchAgents/org.gosuda.makod.plist` with `RunAtLoad`,
+  `KeepAlive` (`SuccessfulExit = false`), `AbandonProcessGroup`, and
+  `StandardOutPath` / `StandardErrorPath` pointing at `makod.log`, then
+  bootstraps `gui/<uid>`.
+- **Windows (Scheduled Task or Windows Service)**: with `--windows-mode
+  auto` (the default) or `--windows-mode task`, installs a per-user
+  `ONLOGON` Scheduled Task (`MakoDaemon`) so `makod` runs under your user
+  account with `%APPDATA%\mako`, your SSH keys, and your agent credentials.
+  Pass `--windows-mode service` only when running an administrator-installed
+  binary from a protected system path (such as `C:\Program Files\Mako\makod.exe`)
+  as a `NT AUTHORITY\LocalService` Windows Service (`makod -windows-service`).
+
+#### Resource limits
+
+`makod` supports optional guardrails for headless servers and shared build
+machines, configured either in `config.json` or via CLI flags (flags with
+values `> 0` override `config.json`):
+
+```json
+{
+  "limits": {
+    "max_sessions": 16,
+    "max_detached_log_bytes": 4194304
+  }
+}
+```
+
+- `-max-sessions <n>` / `limits.max_sessions`: caps concurrent active
+  sessions on the daemon (`0` = unlimited). New launches over the limit
+  are refused until an active session exits.
+- `-max-detached-log-bytes <bytes>` / `limits.max_detached_log_bytes`:
+  caps per-session detached output retention:
+  - PTY sessions: caps the `mako-core` detached replay ring buffer (`0` =
+    default `4 MiB` ring) and the daemon's in-memory terminal scrollback.
+  - Exec and stdio ACP cores: caps the `mako-core` stderr diagnostic ring
+    (up to its `64 KiB` default) and the detached stdio ACP RPC queue
+    (`0` = default `8 MiB`, minimum `64 KiB`).
 
 ### Ghostty terminfo and OpenSSH fallback guard
 

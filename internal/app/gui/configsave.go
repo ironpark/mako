@@ -564,6 +564,9 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 	if ok("pprof_addr") {
 		dst.PprofAddr = cp.PprofAddr
 	}
+	if ok("limits") {
+		dst.Limits = cp.Limits
+	}
 }
 
 func (m *model) syncNonFormSignalsFromCfg(cfg *config.Config) {

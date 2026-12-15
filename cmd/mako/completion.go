@@ -307,8 +307,10 @@ var cliCommandCatalog = []cliCommandSpec{
 				Name:    "stop",
 				Summary: "Stop the local daemon",
 				Flags: []cliFlagSpec{
+					{Name: "if-idle", Summary: "Stop only when no sessions or clients are active", DoubleDash: true},
 					{Name: "kill-sessions", Summary: "Close running local sessions", DoubleDash: true},
 					{Name: "force", Summary: "Force stop if graceful shutdown times out"},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
 			},
 			{
@@ -324,6 +326,53 @@ var cliCommandCatalog = []cliCommandSpec{
 				Flags: []cliFlagSpec{
 					{Name: "n", ValueName: "lines", Summary: "Number of log lines to show"},
 					{Name: "f", Summary: "Follow new log lines"},
+				},
+			},
+			{
+				Name:    "install",
+				Summary: "Install and enable makod as an OS service locally or over SSH",
+				Flags: []cliFlagSpec{
+					{Name: "ssh", ValueName: "host", Summary: "Target SSH host ID, name, or [user@]host", DoubleDash: true},
+					{Name: "binary", ValueName: "path", Summary: "Path to makod executable", DoubleDash: true, Value: fileValue},
+					{Name: "max-sessions", ValueName: "count", Summary: "Maximum concurrent active sessions", DoubleDash: true},
+					{Name: "max-detached-log-bytes", ValueName: "bytes", Summary: "Maximum detached session output ring bytes", DoubleDash: true},
+					{
+						Name:       "windows-mode",
+						ValueName:  "mode",
+						Summary:    "Windows startup mechanism (auto, service, task)",
+						DoubleDash: true,
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "auto", Description: "Per-user logon Scheduled Task (default)"},
+								{Value: "service", Description: "Windows Service via sc.exe (LocalService, protected binary path)"},
+								{Value: "task", Description: "User logon Scheduled Task via schtasks.exe"},
+							},
+						},
+					},
+					{Name: "dry-run", Summary: "Preview service definition and commands without applying", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:    "uninstall",
+				Summary: "Disable and remove the makod OS service locally or over SSH",
+				Flags: []cliFlagSpec{
+					{Name: "ssh", ValueName: "host", Summary: "Target SSH host ID, name, or [user@]host", DoubleDash: true},
+					{
+						Name:       "windows-mode",
+						ValueName:  "mode",
+						Summary:    "Windows startup mechanism (auto, service, task)",
+						DoubleDash: true,
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "auto", Description: "Remove Windows Service and/or user logon task"},
+								{Value: "service", Description: "Windows Service via sc.exe"},
+								{Value: "task", Description: "User logon Scheduled Task via schtasks.exe"},
+							},
+						},
+					},
+					{Name: "dry-run", Summary: "Preview uninstall commands without executing", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
 			},
 		},

@@ -71,7 +71,7 @@ func turnText(parts []ahptypes.ResponsePart) string {
 func attachAHPRunner(d *Daemon) {
 	d.SetAHP(func(ctx context.Context, c AHPRunConfig) {
 		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
-			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,
+			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen, OnClientDelta: c.OnClientDelta,
 		})
 	})
 }

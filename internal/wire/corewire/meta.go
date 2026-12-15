@@ -104,6 +104,9 @@ type BootConfig struct {
 	CleanupPaths []string   `json:"cleanup_paths,omitempty"`
 	Codex        *CodexMeta `json:"codex,omitempty"`
 	ACP          *ACPMeta   `json:"acp,omitempty"`
+	// MaxDetachedLogBytes caps the detached output ring / queue size in bytes
+	// when positive (0 uses the mode's default ring capacity).
+	MaxDetachedLogBytes int64 `json:"max_detached_log_bytes,omitempty"`
 }
 
 // ReadyResult is written once by mako-core back to the spawner over the ready

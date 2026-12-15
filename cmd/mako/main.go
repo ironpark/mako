@@ -63,10 +63,14 @@ Usage:
 Daemon (local background daemon lifecycle):
   mako daemon [status]              show local daemon status, PID, socket, and log path
   mako daemon start                 start the local daemon in the background
-  mako daemon stop [-kill-sessions] [-force]
-                                     stop the local daemon gracefully (or close live sessions with -kill-sessions)
+  mako daemon stop [--if-idle] [-kill-sessions] [-force] [--json]
+                                     stop the local daemon gracefully (or only when idle with --if-idle)
   mako daemon restart [-force]      restart the local daemon
   mako daemon logs [-n 100] [-f]    show or follow the local daemon log (makod.log)
+  mako daemon install [--ssh <host>] [--binary <path>] [--max-sessions <n>] [--max-detached-log-bytes <bytes>] [--dry-run] [--json]
+                                     install and enable makod as a systemd, launchd, or Windows service
+  mako daemon uninstall [--ssh <host>] [--dry-run] [--json]
+                                     disable and remove the makod OS service
 
 Projects:
   mako projects [list]              list workspace projects

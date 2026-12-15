@@ -133,6 +133,9 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	if err := d.preflightLaunch(ctx, nextReq, savedSandbox); err != nil {
 		return nil, err
 	}
+	if err := d.checkSessionLimit(""); err != nil {
+		return nil, err
+	}
 
 	forkedName := ""
 	if origName := strings.TrimSpace(info.GetName()); origName != "" {

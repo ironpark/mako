@@ -175,6 +175,7 @@ type agentFile struct {
 	projectDirs      []string
 	sshHosts         []config.SSHHost
 	restore          config.Restore
+	limits           config.Limits
 	autoNameSessions bool
 }
 
@@ -190,6 +191,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.projectDirs = config.NormalizeProjectDirs(c.ProjectDirs)
 	f.sshHosts = config.NormalizeSSHHosts(c.SSHHosts)
 	f.restore = c.Restore.Clone()
+	f.limits = c.Limits
 	f.autoNameSessions = c.AutoNameSessions
 	f.read = true
 }
@@ -207,6 +209,7 @@ func (d *Daemon) syncConfigFromAgentFileLocked(f *agentFile) {
 		c.ProjectDirs = slices.Clone(f.projectDirs)
 		c.SSHHosts = config.CloneSSHHosts(f.sshHosts)
 		c.Restore = f.restore.Clone()
+		c.Limits = f.limits
 		c.AutoNameSessions = f.autoNameSessions
 	})
 }
@@ -229,6 +232,17 @@ func (d *Daemon) FollowAgents(path string) {
 			var file config.Config
 			if json.Unmarshal(body, &file) == nil {
 				file.TakeShell()
+				if lerr := file.Limits.Validate(); lerr != nil {
+					prev := f.limits
+					if !f.read {
+						prev = d.config().Limits
+					}
+					if prev.Validate() != nil {
+						prev = config.Limits{}
+					}
+					d.log.Warn("invalid limits in config; retaining previous limits", "path", path, "err", lerr)
+					file.Limits = prev
+				}
 				f.setFromConfigLocked(&file)
 				f.sum, f.hasSum, f.hasBadSum = sha256.Sum256(body), true, false
 				f.statMod, f.statSize, f.hasStat = fi.ModTime(), fi.Size(), true
@@ -407,6 +421,7 @@ type followedConfig struct {
 	projectDirs      []string
 	sshHosts         []config.SSHHost
 	restore          config.Restore
+	limits           config.Limits
 	autoNameSessions bool
 }
 
@@ -416,7 +431,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, autoNameSessions: f.autoNameSessions}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions}
 	reloaded := false
 	if f.path != "" {
 		fi, err := os.Stat(f.path)
@@ -440,10 +455,14 @@ func (d *Daemon) followed() followedConfig {
 							}
 						} else {
 							file.TakeShell()
+							if lerr := file.Limits.Validate(); lerr != nil {
+								d.log.Warn("invalid limits in config; retaining previous limits", "path", f.path, "err", lerr)
+								file.Limits = f.limits
+							}
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, autoNameSessions: f.autoNameSessions}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, limits: f.limits, autoNameSessions: f.autoNameSessions}
 							reloaded = true
 							d.log.Info("configuration reloaded", "path", f.path)
 						}

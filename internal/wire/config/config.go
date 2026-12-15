@@ -106,6 +106,32 @@ type Config struct {
 	// PprofAddr serves makod's Go net/http/pprof endpoints on a loopback
 	// host:port (for example "127.0.0.1:6061"). Node-local; never synced over P2P.
 	PprofAddr string `json:"pprof_addr,omitempty"`
+	// Limits configures optional node-local resource caps (maximum concurrent
+	// sessions and maximum detached session output log size). Never synced over P2P.
+	Limits Limits `json:"limits,omitzero"`
+}
+
+// Limits configures node-local daemon resource guardrails. Never synced over P2P.
+type Limits struct {
+	// MaxSessions caps concurrent active local sessions (0 for unlimited).
+	MaxSessions int `json:"max_sessions,omitempty"`
+	// MaxDetachedLogBytes caps per-session detached output retention in bytes:
+	//   - PTY sessions: mako-core detached byte replay ring (0 uses 4 MiB
+	//     DefaultRingSize) and makod's in-memory VT scrollback buffer.
+	//   - Exec/stdio cores: mako-core stderr diagnostic ring (up to 64 KiB)
+	//     and stdio ACP detached RPC queue (0 uses 8 MiB default, min 64 KiB).
+	MaxDetachedLogBytes int64 `json:"max_detached_log_bytes,omitempty"`
+}
+
+// Validate checks that resource limit values are non-negative.
+func (l Limits) Validate() error {
+	if l.MaxSessions < 0 {
+		return fmt.Errorf("limits.max_sessions must be >= 0 (got %d)", l.MaxSessions)
+	}
+	if l.MaxDetachedLogBytes < 0 {
+		return fmt.Errorf("limits.max_detached_log_bytes must be >= 0 (got %d)", l.MaxDetachedLogBytes)
+	}
+	return nil
 }
 
 // ValidatePprofAddr checks that addr is empty or a loopback host:port suitable
@@ -692,6 +718,9 @@ func Load() (*Config, error) {
 	cfg := Default()
 	cfg.SSHKey = DefaultSSHKey()
 	if err := json.Unmarshal(body, cfg); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := cfg.Limits.Validate(); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if cfg.NodeID == "" {

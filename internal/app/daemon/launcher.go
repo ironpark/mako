@@ -268,6 +268,12 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 		return live, nil
 	}
 
+	releaseSlot, lerr := d.reserveSessionSlot(id)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer releaseSlot()
+
 	reqEnv := maps.Clone(attempt.req.GetEnv())
 	if len(reqEnv) == 0 {
 		reqEnv = d.sessionRequestEnv(id)
@@ -957,10 +963,11 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		spec.RunID = prep.initialExec.RunID
 		if prep.initialExec.CodexRunID != "" {
 			opts = codexbridge.CoreOptions{
-				CoreBinary:      d.coreBinary,
-				BuildHash:       d.coreBuildHash,
-				CodexRunID:      prep.initialExec.CodexRunID,
-				WriteAheadRunID: d.codexWriteAhead(run),
+				CoreBinary:          d.coreBinary,
+				BuildHash:           d.coreBuildHash,
+				CodexRunID:          prep.initialExec.CodexRunID,
+				MaxDetachedLogBytes: d.maxDetachedLogBytes(),
+				WriteAheadRunID:     d.codexWriteAhead(run),
 			}
 		}
 		runDir, err := d.runDir()
@@ -1212,6 +1219,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		Cols:                 uint16(req.GetCols()),
 		Rows:                 uint16(req.GetRows()),
 		Worktree:             req.GetWorktree(),
+		MaxDetachedLogBytes:  d.maxDetachedLogBytes(),
 		OnChange:             d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent,

@@ -137,13 +137,13 @@ func RunHost(modeStr, metaPath string) error {
 	switch mode {
 	case corewire.ModePTY:
 		child, err = startPTYChild(cfg)
-		ring = NewRing(DefaultRingSize)
+		ring = NewRing(ClampRingSize(cfg.MaxDetachedLogBytes, DefaultRingSize))
 	case corewire.ModeExec:
 		child, err = startExecChild(cfg)
-		ring = NewRing(ExecRingSize)
+		ring = NewRing(min(ExecRingSize, ClampRingSize(cfg.MaxDetachedLogBytes, ExecRingSize)))
 	case corewire.ModeStdio:
 		child, err = startStdioChild(cfg)
-		ring = NewRing(ExecRingSize)
+		ring = NewRing(min(ExecRingSize, ClampRingSize(cfg.MaxDetachedLogBytes, ExecRingSize)))
 	}
 	if err != nil {
 		_ = ln.Close()
