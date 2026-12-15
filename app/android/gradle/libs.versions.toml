@@ -12,6 +12,7 @@ termux = "v0.118.3"
 camerax = "1.7.0"
 zxing = "3.5.4"
 markdown = "0.46.0"
+ratex = "0.1.16"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -35,6 +36,7 @@ camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref =
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 markdown-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown" }
+ratex-android = { module = "io.github.erweixin:ratex-android", version.ref = "ratex" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
