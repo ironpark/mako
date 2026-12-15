@@ -171,16 +171,48 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		return widget.Row(items...).Gap(4).Align(widget.AlignCenter)
 	})
 	leftScroll := widget.Scroll(leftControls).Horizontal().Shrink().Bar(nil).FadeEdges(12)
-	// The agent at work on a turn, with nothing to send, can be stopped.
-	stoppable := ggui.Derived(func() bool {
+	// The agent at work on a turn, with nothing to send, can be stopped; when
+	// working with a sendable draft on a Queue/Steer-capable session, primary
+	// submission queues for the next turn alongside a secondary Steer action.
+	type primaryMode uint8
+	const (
+		primarySend primaryMode = iota
+		primaryStop
+		primaryQueue
+	)
+	primary := ggui.Derived(func() primaryMode {
 		s, ok := sessionIn(m.sessions.list(), id)
-		return ok && s.GetStatus() == protocol.AgentWorking && !state.sendable()
-	})
-	button := ggui.View(stoppable, func(stop bool) ggui.Widget {
-		if stop {
-			return ui.Tooltip(roundButton("square", T("Stop"), func() { m.stopTurn(id) }, disabled), T("Stop the agent's turn"))
+		if !ok || s.GetStatus() != protocol.AgentWorking {
+			return primarySend
 		}
-		return roundButton("arrow-up", T("Send"), func() { m.sendComposer(id) }, disabled)
+		if !state.sendable() {
+			return primaryStop
+		}
+		if m.canQueueSteer(id) {
+			return primaryQueue
+		}
+		return primarySend
+	})
+	steerVisible := ggui.Derived(func() bool {
+		return primary.Get() == primaryQueue
+	})
+	steerBtn := ggui.If(steerVisible, func() ggui.Widget {
+		label := T("Steer with draft")
+		return ui.Tooltip(ui.ButtonWith(icon("send-horizontal").Size(16).Color(skin.Muted), func() {
+			m.sendComposerWithMode(id, protocol.SubmitMode_SUBMIT_MODE_STEER)
+		}).Ghost().Pad(5).Radius(8).Name(label).BindDisabled(disabled), label)
+	})
+	button := ggui.View(primary, func(pm primaryMode) ggui.Widget {
+		switch pm {
+		case primaryStop:
+			return ui.Tooltip(roundButton("square", T("Stop"), func() { m.stopTurn(id) }, disabled), T("Stop the agent's turn"))
+		case primaryQueue:
+			return ui.Tooltip(roundButton("clock", T("Queue"), func() {
+				m.sendComposerWithMode(id, protocol.SubmitMode_SUBMIT_MODE_QUEUE)
+			}, disabled), T("Queue for next turn"))
+		default:
+			return roundButton("arrow-up", T("Send"), func() { m.sendComposer(id) }, disabled)
+		}
 	})
 	var row []ggui.Widget
 	if !compact {
@@ -195,7 +227,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 				Ghost().Pad(5).Radius(8).Name(T("Type in the terminal")).BindDisabled(disabled), T("Type in the terminal"))
 		}))
 	}
-	row = append(row, m.ompSteerButton(id, state, disabled), button)
+	row = append(row, m.ompSteerButton(id, state, disabled), steerBtn, button)
 	return composerParts{attach: attach, controls: leftScroll, actions: widget.Row(row...).Gap(6).Align(widget.AlignCenter)}
 }
 
@@ -258,6 +290,7 @@ func (m *model) stopTurn(id string) {
 		}
 		return
 	}
+	nodeID := m.remoteID(s.GetNodeId())
 	ggui.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -265,10 +298,10 @@ func (m *model) stopTurn(id string) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, err = c.Send(ctx, &protocol.Send{NodeId: s.GetNodeId(), SessionId: id, Keys: keys})
+		_, err = c.Send(ctx, &protocol.Send{NodeId: nodeID, SessionId: id, Keys: keys})
 		return struct{}{}, err
 	}, func(_ struct{}, err error) {
-		if err != nil && conn != nil {
+		if err != nil && conn != nil && (client.Unreachable(err) || protocol.HasCode(err, protocol.CodeUnsupported)) {
 			conn.Send(keys)
 		}
 	})

@@ -1899,7 +1899,7 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		s.SetConversation("th-live-1", "")
 		d.refreshSessionDynamicCaps(s)
 
-		wantBefore := protocol.CapRewind | protocol.CapRewindFresh | protocol.CapGoal
+		wantBefore := protocol.CapRewind | protocol.CapRewindFresh | protocol.CapGoal | protocol.CapQueueSteer
 		if got := s.Info().GetCaps() & session.DynamicSessionCapMask; got != wantBefore {
 			t.Fatalf("initial managed Codex dynamic caps = %#x, want %#x", got, wantBefore)
 		}
@@ -1980,9 +1980,9 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		if s.Info().GetControls().GetFastMode() {
 			t.Fatal("Controls.FastMode stayed true after Codex app-server bridge crashed while PTY remained alive")
 		}
-		wantOffline := protocol.CapRewind | protocol.CapRewindFresh
+		wantOffline := protocol.CapRewind | protocol.CapRewindFresh | protocol.CapQueueSteer
 		if got := s.Info().GetCaps() & session.DynamicSessionCapMask; got != wantOffline {
-			t.Fatalf("post-crash Codex dynamic caps = %#x, want %#x (CapRewind|CapRewindFresh only)", got, wantOffline)
+			t.Fatalf("post-crash Codex dynamic caps = %#x, want %#x (CapRewind|CapRewindFresh|CapQueueSteer)", got, wantOffline)
 		}
 	})
 
@@ -2099,12 +2099,12 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		if got := acpSess.Info().GetCaps(); got != wantACPCaps {
 			t.Fatalf("pre-restart ACP caps = %#x, want %#x", got, wantACPCaps)
 		}
-		wantPTYDyn := protocol.CapRewind | protocol.CapRewindByMessageID | protocol.CapRewindFresh | protocol.CapGoal
+		wantPTYDyn := protocol.CapRewind | protocol.CapRewindByMessageID | protocol.CapRewindFresh | protocol.CapGoal | protocol.CapQueueSteer
 		wantPTYCaps := agentreg.Caps("claude") | wantPTYDyn
 		if got := ptySess.Info().GetCaps(); got != wantPTYCaps {
 			t.Fatalf("pre-restart PTY claude caps = %#x, want %#x", got, wantPTYCaps)
 		}
-		wantOMPRunningCaps := agentreg.Caps("omp") | ompRPCCaps | protocol.CapGoal
+		wantOMPRunningCaps := agentreg.Caps("omp") | ompRPCCaps | protocol.CapGoal | protocol.CapQueueSteer
 		if got := ompSess.Info().GetCaps(); got != wantOMPRunningCaps {
 			t.Fatalf("pre-restart OMP RPC caps = %#x, want %#x", got, wantOMPRunningCaps)
 		}

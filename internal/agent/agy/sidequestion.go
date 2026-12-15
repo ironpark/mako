@@ -59,7 +59,7 @@ func (a *Agent) SideQuestionCanAsk(screen, title string) (bool, string) {
 			return false, "a slash command menu is open in the terminal"
 		}
 	}
-	if a.Recall(trimmed) != nil {
+	if a.hasOverlayView(trimmed) {
 		return false, "a modal view is open over the prompt"
 	}
 	if agent.ScreenShowsCompacting(trimmed) {
@@ -256,8 +256,17 @@ func (*Agent) SideQuestionExpand(screen string) []byte {
 
 // SideQuestionDismiss returns Escape only while agy's `/btw` overlay is visible.
 func (a *Agent) SideQuestionDismiss(screen string) []byte {
+	return a.SideQuestionDismissFor(screen, agent.KeymapContext{})
+}
+
+// SideQuestionDismissFor resolves agy's overlay dismiss shortcut against kc's
+// user keybindings and live terminal keyboard mode.
+func (a *Agent) SideQuestionDismissFor(screen string, kc agent.KeymapContext) []byte {
 	if _, st := a.SideQuestionParse(screen); st != agent.SideQuestionNone {
-		return []byte("\x1b")
+		km := loadAgyKeymap(kc.Env)
+		if b, _, err := km.encodeAction(kc, agyActCancel); err == nil {
+			return b
+		}
 	}
 	return nil
 }
@@ -289,7 +298,7 @@ func (a *Agent) InspectComposer(screen, title string, cursorX, cursorY, cols, ro
 			return agent.ComposerState{}
 		}
 	}
-	if a.Recall(trimmed) != nil {
+	if a.hasOverlayView(trimmed) {
 		return agent.ComposerState{}
 	}
 

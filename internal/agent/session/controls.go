@@ -37,20 +37,20 @@ func controls(name string) *protocol.AgentControls {
 }
 
 // controlsLocked returns the session's active AgentControls, including
-// dynamic model catalogs and native bridge capabilities such as Codex Fast
-// Mode while running.
+// dynamic model catalogs, native bridge capabilities such as Codex Fast Mode,
+// and keymap-resolved PTY TUI actions while running.
 func (s *Session) controlsLocked() *protocol.AgentControls {
 	c := controls(s.spec.Agent)
 	if s.state == protocol.StateExited {
 		return c
 	}
-	if len(c.GetModes()) == 0 && len(s.dynamicModes) > 0 {
+	if len(s.dynamicModes) > 0 {
 		if c == nil {
 			c = &protocol.AgentControls{}
 		}
 		c.Modes = slices.Clone(s.dynamicModes)
 	}
-	if len(c.GetModels()) == 0 && len(s.dynamicModels) > 0 {
+	if len(s.dynamicModels) > 0 {
 		if c == nil {
 			c = &protocol.AgentControls{}
 		}
@@ -65,7 +65,7 @@ func (s *Session) controlsLocked() *protocol.AgentControls {
 			c.ModelCatalog[i] = proto.CloneOf(model)
 		}
 	}
-	if len(c.GetEfforts()) == 0 && len(s.dynamicEfforts) > 0 {
+	if len(s.dynamicEfforts) > 0 {
 		if c == nil {
 			c = &protocol.AgentControls{}
 		}
@@ -76,6 +76,22 @@ func (s *Session) controlsLocked() *protocol.AgentControls {
 			c = &protocol.AgentControls{}
 		}
 		c.FastMode = true
+	}
+	if s.state == protocol.StateRunning && !s.headless && !s.spec.Remote && s.term != nil {
+		if ta, ok := registry.As[agent.TUIActions](s.spec.Agent); ok {
+			resolved := ta.TUIActions(s.keymapContextLocked())
+			if len(resolved) > 0 {
+				if c == nil {
+					c = &protocol.AgentControls{}
+				}
+				c.TuiActions = make([]string, 0, len(resolved))
+				for _, act := range resolved {
+					if act.ID != "" && !slices.Contains(c.TuiActions, act.ID) {
+						c.TuiActions = append(c.TuiActions, act.ID)
+					}
+				}
+			}
+		}
 	}
 	return c
 }
@@ -346,11 +362,25 @@ func (s *Session) Configure(mode, model, effort string) error {
 	return nil
 }
 
-// setMode presses the agent's mode key, back at its prompt, until its
-// screen names mode, once round its modes at most.
+// setMode presses the agent's resolved mode key, back at its prompt, until its
+// screen names mode, once round its modes at most. When mode cycling is
+// explicitly unbound in the user's keymap, it falls back to the driver's slash
+// command for targetMode if available instead of writing raw key bytes.
 func (s *Session) setMode(mode string) error {
 	m, _ := registry.As[agent.Modes](s.spec.Agent)
+	if m == nil {
+		return fmt.Errorf("the agent takes no mode %q", mode)
+	}
 	s.recall()
+	km, hasKeymap := m.(agent.KeymapModes)
+	kc := s.KeymapContext()
+	var modeKey []byte
+	if hasKeymap {
+		modeKey = km.ModeKeyFor(kc)
+	} else {
+		modeKey = m.ModeKey()
+	}
+	usedFallbackCmd := false
 	for range len(m.Modes()) + 2 {
 		screen, seen, ok := s.recallScreen()
 		if !ok {
@@ -362,7 +392,22 @@ func (s *Session) setMode(mode string) error {
 		case "":
 			return errors.New("the agent shows no mode now")
 		}
-		if _, err := s.Write(m.ModeKey()); err != nil {
+		if len(modeKey) == 0 {
+			if !usedFallbackCmd && hasKeymap {
+				if cmd := km.ModeFallbackCommand(mode, kc); cmd != "" {
+					usedFallbackCmd = true
+					if err := s.Send(cmd, s.EncodeEnter()); err != nil {
+						return err
+					}
+					if !s.awaitFoot(screen, seen) {
+						return errors.New("session: exited")
+					}
+					continue
+				}
+			}
+			return fmt.Errorf("mode cycling shortcut is unbound and the agent offers no command for %q mode", mode)
+		}
+		if _, err := s.Write(modeKey); err != nil {
 			return err
 		}
 		if !s.awaitFoot(screen, seen) {
@@ -370,6 +415,89 @@ func (s *Session) setMode(mode string) error {
 		}
 	}
 	return fmt.Errorf("the agent offers no %q mode now", mode)
+}
+
+// chordEscapeGap separates a bare legacy ESC byte from a subsequent chord step
+// so TUI input parsers recognize two distinct presses (such as Esc Esc) rather
+// than Alt+<next>.
+const chordEscapeGap = 60 * time.Millisecond
+
+func (s *Session) writeChordTokens(kc agent.KeymapContext, tokens []string) error {
+	if len(tokens) == 0 {
+		return nil
+	}
+	if len(tokens) == 1 {
+		b, err := kc.EncodeKeys(tokens)
+		if err != nil {
+			return err
+		}
+		_, err = s.Write(b)
+		return err
+	}
+	steps := make([][]byte, len(tokens))
+	for i, tok := range tokens {
+		b, err := kc.EncodeKeys([]string{tok})
+		if err != nil {
+			return err
+		}
+		steps[i] = b
+	}
+	for i, step := range steps {
+		if i > 0 && len(steps[i-1]) == 1 && steps[i-1][0] == 0x1b {
+			time.Sleep(chordEscapeGap)
+		}
+		if _, err := s.Write(step); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RunTUIAction triggers a canonical agent-agnostic TUI action ("rewind",
+// "toggle_transcript", "background_tasks", "artifact_review") resolved against
+// the session's active user keybindings and live terminal keyboard protocol.
+func (s *Session) RunTUIAction(actionID string) error {
+	s.mu.Lock()
+	running := s.state == protocol.StateRunning && s.term != nil
+	headless := s.headless
+	remote := s.spec.Remote
+	agentName := s.spec.Agent
+	s.mu.Unlock()
+
+	if headless {
+		return errors.New("session: headless session does not support TUI actions")
+	}
+	if remote {
+		return errors.New("session: direct-SSH session does not support TUI actions")
+	}
+	if !running {
+		return errors.New("session: exited")
+	}
+	ta, ok := registry.As[agent.TUIActions](agentName)
+	if !ok {
+		return fmt.Errorf("agent %q does not support TUI actions", agentName)
+	}
+	kc := s.KeymapContext()
+	var matched *agent.TUIAction
+	for _, act := range ta.TUIActions(kc) {
+		if act.ID == actionID {
+			matched = &act
+			break
+		}
+	}
+	if matched == nil {
+		return fmt.Errorf("TUI action %q is unavailable or unbound", actionID)
+	}
+	if actionID != agent.TUIActionToggleTranscript {
+		s.recall()
+	}
+	if len(matched.Keys) > 0 {
+		return s.writeChordTokens(kc, matched.Keys)
+	}
+	if matched.Command != "" {
+		return s.Send(matched.Command, s.EncodeEnter())
+	}
+	return fmt.Errorf("TUI action %q has no bound key or fallback command", actionID)
 }
 
 // confirmWait is how long the agent is given to ask before it switches.

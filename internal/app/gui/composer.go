@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // The message composer's state: drafts, attachments, sending and recall.
@@ -80,6 +82,10 @@ func composed(text string, attached []string, project string) string {
 // A `/btw ...` (or Codex `/side ...`) draft is intercepted as a side question
 // so it never interrupts the turn, queues a follow-up, or enters chat history.
 func (m *model) sendComposer(id string) {
+	m.sendComposerWithMode(id, protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED)
+}
+
+func (m *model) sendComposerWithMode(id string, mode protocol.SubmitMode) {
 	state := m.chatState(id)
 	draft := m.composerDraft(id)
 	if m.takeOMPRPCCommand(id, state, draft) || ggui.Peek(state.ompSteering) {
@@ -127,13 +133,31 @@ func (m *model) sendComposer(id string) {
 			return
 		}
 	}
+	if action, matched := m.matchTUIActionCommand(id, draft); matched && len(ggui.Peek(state.attached)) == 0 {
+		if m.composerDraft(id) == draft {
+			m.setComposerDraft(id, "")
+		}
+		m.runTUIAction(id, action)
+		return
+	}
 	conn := m.sessions.connOf(id)
 	if conn == nil && (!ok || !m.link.isLinked()) {
 		return
 	}
 	// A draft that calls a template sends the prompt it makes, and stays
 	// as it is while the call is wrong.
-	m.expandDraft(id, state, draft, func(prompt string) { m.sendPrompt(id, state, draft, prompt) })
+	m.expandDraft(id, state, draft, func(prompt string) {
+		effectiveMode := mode
+		if effectiveMode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED && m.canQueueSteerPeek(id) {
+			if cur, found := m.session(id); found && cur.GetStatus() == protocol.AgentWorking {
+				trimmed := strings.TrimSpace(prompt)
+				if !strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "!") {
+					effectiveMode = protocol.SubmitMode_SUBMIT_MODE_QUEUE
+				}
+			}
+		}
+		m.sendPromptWithMode(id, state, draft, prompt, effectiveMode)
+	})
 }
 
 func (s *chatState) openModelPicker() {
@@ -142,10 +166,10 @@ func (s *chatState) openModelPicker() {
 	s.modelPicker.open.Set(true)
 }
 
-// sendPrompt sends prompt, what draft makes, to session id, with the files
-// attached to the draft; and clears the composer, unless it has been
+// sendPromptWithMode sends prompt, what draft makes, to session id, with the
+// files attached to the draft; and clears the composer, unless it has been
 // written in since, as it may while a template's scripts run.
-func (m *model) sendPrompt(id string, state *chatState, draft, prompt string) {
+func (m *model) sendPromptWithMode(id string, state *chatState, draft, prompt string, mode protocol.SubmitMode) {
 	conn := m.sessions.connOf(id)
 	s, ok := m.session(id)
 	if conn == nil && (!ok || !m.link.isLinked()) {
@@ -156,7 +180,7 @@ func (m *model) sendPrompt(id string, state *chatState, draft, prompt string) {
 		return
 	}
 	text := composed(prompt, attached, s.GetProject())
-	if err := m.submit(id, conn, draft, text); err != nil {
+	if err := m.submitWithMode(id, conn, draft, text, mode); err != nil {
 		state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
 		return
 	}

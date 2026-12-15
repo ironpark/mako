@@ -44,4 +44,25 @@ public interface HostSendPromptOrBuilder extends
    * @return The keys.
    */
   com.google.protobuf.ByteString getKeys();
+
+  /**
+   * <pre>
+   * submit_mode selects native agent Queue vs Steer submission while a turn
+   * is active (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+   * @return The enum numeric value on the wire for submitMode.
+   */
+  int getSubmitModeValue();
+  /**
+   * <pre>
+   * submit_mode selects native agent Queue vs Steer submission while a turn
+   * is active (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+   * @return The submitMode.
+   */
+  dev.ironpark.mako.v2.SubmitMode getSubmitMode();
 }

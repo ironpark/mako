@@ -24,6 +24,7 @@ public  final class AgentControls extends
     models_ = emptyProtobufList();
     efforts_ = emptyProtobufList();
     modelCatalog_ = emptyProtobufList();
+    tuiActions_ = emptyProtobufList();
   }
   public static final int MODES_FIELD_NUMBER = 1;
   private com.google.protobuf.Internal.ProtobufList<java.lang.String> modes_;
@@ -528,6 +529,153 @@ public  final class AgentControls extends
   private void removeModelCatalog(int index) {
     ensureModelCatalogIsMutable();
     modelCatalog_.remove(index);
+  }
+
+  public static final int TUI_ACTIONS_FIELD_NUMBER = 6;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> tuiActions_;
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @return A list containing the tuiActions.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getTuiActionsList() {
+    return tuiActions_;
+  }
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @return The count of tuiActions.
+   */
+  @java.lang.Override
+  public int getTuiActionsCount() {
+    return tuiActions_.size();
+  }
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @param index The index of the element to return.
+   * @return The tuiActions at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getTuiActions(int index) {
+    return tuiActions_.get(index);
+  }
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the tuiActions at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getTuiActionsBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        tuiActions_.get(index));
+  }
+  private void ensureTuiActionsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        tuiActions_;  if (!tmp.isModifiable()) {
+      tuiActions_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @param index The index to set the value at.
+   * @param value The tuiActions to set.
+   */
+  private void setTuiActions(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureTuiActionsIsMutable();
+    tuiActions_.set(index, value);
+  }
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @param value The tuiActions to add.
+   */
+  private void addTuiActions(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureTuiActionsIsMutable();
+    tuiActions_.add(value);
+  }
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @param values The tuiActions to add.
+   */
+  private void addAllTuiActions(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureTuiActionsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, tuiActions_);
+  }
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   */
+  private void clearTuiActions() {
+    tuiActions_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+   * available on this running PTY session (revision 85): "rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review".
+   * </pre>
+   *
+   * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+   * @param value The bytes of the tuiActions to add.
+   */
+  private void addTuiActionsBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureTuiActionsIsMutable();
+    tuiActions_.add(value.toStringUtf8());
   }
 
   public static dev.ironpark.mako.v2.AgentControls parseFrom(
@@ -1149,6 +1297,152 @@ public  final class AgentControls extends
       return this;
     }
 
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @return A list containing the tuiActions.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getTuiActionsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getTuiActionsList());
+    }
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @return The count of tuiActions.
+     */
+    @java.lang.Override
+    public int getTuiActionsCount() {
+      return instance.getTuiActionsCount();
+    }
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @param index The index of the element to return.
+     * @return The tuiActions at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getTuiActions(int index) {
+      return instance.getTuiActions(index);
+    }
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the tuiActions at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getTuiActionsBytes(int index) {
+      return instance.getTuiActionsBytes(index);
+    }
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @param index The index to set the value at.
+     * @param value The tuiActions to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTuiActions(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setTuiActions(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @param value The tuiActions to add.
+     * @return This builder for chaining.
+     */
+    public Builder addTuiActions(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addTuiActions(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @param values The tuiActions to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllTuiActions(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllTuiActions(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTuiActions() {
+      copyOnWrite();
+      instance.clearTuiActions();
+      return this;
+    }
+    /**
+     * <pre>
+     * tui_actions lists canonical agent-agnostic TUI actions currently bound or
+     * available on this running PTY session (revision 85): "rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review".
+     * </pre>
+     *
+     * <code>repeated string tui_actions = 6 [json_name = "tuiActions"];</code>
+     * @param value The bytes of the tuiActions to add.
+     * @return This builder for chaining.
+     */
+    public Builder addTuiActionsBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addTuiActionsBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AgentControls)
   }
   @java.lang.Override
@@ -1171,10 +1465,11 @@ public  final class AgentControls extends
             "fastMode_",
             "modelCatalog_",
             dev.ironpark.mako.v2.AgentModel.class,
+            "tuiActions_",
           };
           java.lang.String info =
-              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0004\u0000\u0001\u021a\u0002\u021a" +
-              "\u0003\u021a\u0004\u0007\u0005\u001b";
+              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0005\u0000\u0001\u021a\u0002\u021a" +
+              "\u0003\u021a\u0004\u0007\u0005\u001b\u0006\u021a";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

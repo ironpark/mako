@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/gostty"
 	"github.com/ironpark/gostty/input"
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/kitty"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -296,6 +297,18 @@ func (s *Session) EncodeNamedKeys(names []string) ([]byte, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state != protocol.StateRunning || s.term == nil {
+		return nil, errors.New("session: exited")
+	}
+	return encodeNamedKeysWithTerm(s.term.Terminal(), names)
+}
+
+func encodeNamedKeysWithTerm(term *gostty.Terminal, names []string) ([]byte, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
 	type parsedKey struct {
 		name string
 		ev   input.KeyEvent
@@ -309,14 +322,7 @@ func (s *Session) EncodeNamedKeys(names []string) ([]byte, error) {
 		}
 		parsed = append(parsed, parsedKey{name: name, ev: ev, text: text})
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.state != protocol.StateRunning {
-		return nil, errors.New("session: exited")
-	}
 	var buf bytes.Buffer
-	term := s.term.Terminal()
 	for _, pk := range parsed {
 		if err := encodeKeyToken(&buf, term, pk.ev, pk.text); err != nil {
 			if errors.Is(err, errNoKeyEncoding) {
@@ -326,6 +332,82 @@ func (s *Session) EncodeNamedKeys(names []string) ([]byte, error) {
 		}
 	}
 	return buf.Bytes(), nil
+}
+
+var keymapEnvKeys = []string{
+	"HOME",
+	"USERPROFILE",
+	"XDG_CONFIG_HOME",
+	"CLAUDE_CONFIG_DIR",
+	"CODEX_HOME",
+}
+
+func (s *Session) keymapEnvLocked() map[string]string {
+	if len(s.env) == 0 && len(s.spec.Env) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(keymapEnvKeys))
+	if len(s.env) > 0 {
+		// Seed explicit empty strings so unset agent home overrides in the
+		// child environment do not fall back to the daemon's os.Getenv.
+		for _, k := range keymapEnvKeys {
+			out[k] = ""
+		}
+		for _, kv := range s.env {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			for _, want := range keymapEnvKeys {
+				if k == want {
+					out[k] = v
+					break
+				}
+			}
+		}
+	}
+	for _, k := range keymapEnvKeys {
+		if v, ok := s.spec.Env[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// KeymapContext builds an agent.KeymapContext for this session using its
+// effective environment, project directory, and live terminal key encoder.
+func (s *Session) KeymapContext() agent.KeymapContext {
+	s.mu.Lock()
+	env := s.keymapEnvLocked()
+	project := s.spec.Project
+	hasTerm := s.state == protocol.StateRunning && s.term != nil && !s.headless
+	s.mu.Unlock()
+
+	var enc agent.KeyEncoder
+	if hasTerm {
+		enc = s.EncodeNamedKeys
+	}
+	return agent.KeymapContext{
+		Env:     env,
+		Project: project,
+		Encode:  enc,
+	}
+}
+
+// keymapContextLocked builds a lock-free agent.KeymapContext while s.mu is held.
+func (s *Session) keymapContextLocked() agent.KeymapContext {
+	var enc agent.KeyEncoder
+	if s.state == protocol.StateRunning && s.term != nil && !s.headless {
+		term := s.term.Terminal()
+		enc = func(names []string) ([]byte, error) {
+			return encodeNamedKeysWithTerm(term, names)
+		}
+	}
+	return agent.KeymapContext{
+		Env:     s.keymapEnvLocked(),
+		Project: s.spec.Project,
+		Encode:  enc,
+	}
 }
 
 // libghostty on darwin fixes macos_option_as_alt = .false in

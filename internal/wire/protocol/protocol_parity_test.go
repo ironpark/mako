@@ -82,11 +82,60 @@ func TestProviderParityCapabilityBitLayout(t *testing.T) {
 		"CapAutoMemory":        {protocol.CapAutoMemory, 1 << 15},
 		"CapNoToolsOneShot":    {protocol.CapNoToolsOneShot, 1 << 16},
 		"CapGoal":              {protocol.CapGoal, 1 << 17},
+		"CapQueueSteer":        {protocol.CapQueueSteer, 1 << 18},
 	}
 	for name, tc := range wantBits {
 		if tc.got != tc.want {
 			t.Errorf("%s = %#x, want %#x", name, tc.got, tc.want)
 		}
+	}
+}
+
+func TestQueueSteerRevisionAndRoundTrip(t *testing.T) {
+	if protocol.Revision < protocol.RevisionQueueSteer || protocol.RevisionQueueSteer != 85 {
+		t.Fatalf("Revision=%d RevisionQueueSteer=%d, want >=85 and 85", protocol.Revision, protocol.RevisionQueueSteer)
+	}
+	send := &protocol.Send{
+		NodeId:     "n1",
+		SessionId:  "s1",
+		Text:       "follow up next turn",
+		SubmitMode: protocol.SubmitMode_SUBMIT_MODE_QUEUE,
+		TuiAction:  "toggle_transcript",
+	}
+	rawSend, err := proto.Marshal(send)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotSend protocol.Send
+	if err := proto.Unmarshal(rawSend, &gotSend); err != nil || !proto.Equal(send, &gotSend) {
+		t.Fatalf("Send round-trip mismatch: %v, err=%v", &gotSend, err)
+	}
+
+	hsp := &protocol.HostSendPrompt{
+		Text:       "steer immediately",
+		ClearDraft: true,
+		SubmitMode: protocol.SubmitMode_SUBMIT_MODE_STEER,
+	}
+	rawHSP, err := proto.Marshal(hsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotHSP protocol.HostSendPrompt
+	if err := proto.Unmarshal(rawHSP, &gotHSP); err != nil || !proto.Equal(hsp, &gotHSP) {
+		t.Fatalf("HostSendPrompt round-trip mismatch: %v, err=%v", &gotHSP, err)
+	}
+
+	ctrl := &protocol.AgentControls{
+		Modes:      []string{"default", "plan"},
+		TuiActions: []string{"rewind", "toggle_transcript", "background_tasks", "artifact_review"},
+	}
+	rawCtrl, err := proto.Marshal(ctrl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotCtrl protocol.AgentControls
+	if err := proto.Unmarshal(rawCtrl, &gotCtrl); err != nil || !proto.Equal(ctrl, &gotCtrl) {
+		t.Fatalf("AgentControls round-trip mismatch: %v, err=%v", &gotCtrl, err)
 	}
 }
 

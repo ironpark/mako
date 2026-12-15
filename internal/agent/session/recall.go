@@ -36,13 +36,20 @@ func (s *Session) recall() {
 	if !ok {
 		return
 	}
+	kr, hasKeymap := r.(agent.KeymapRecaller)
+	kc := s.KeymapContext()
 	for range recallSteps {
 		screen, seen, ok := s.recallScreen()
 		if !ok {
 			return
 		}
-		keys := r.Recall(screen)
-		if keys == nil {
+		var keys []byte
+		if hasKeymap {
+			keys = kr.RecallFor(screen, kc)
+		} else {
+			keys = r.Recall(screen)
+		}
+		if len(keys) == 0 {
 			return
 		}
 		if _, err := s.Write(keys); err != nil {

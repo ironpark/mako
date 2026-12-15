@@ -665,6 +665,18 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 			}
 			switch {
 			case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
+				if ev.Mods.Ctrl || ev.Mods.Meta {
+					if s, ok := m.session(id); ok && s.GetStatus() == protocol.AgentWorking {
+						if m.ompRPCControls(id) {
+							m.steerOMPQueue(id, state)
+							return true
+						}
+						if m.canQueueSteerPeek(id) {
+							m.sendComposerWithMode(id, protocol.SubmitMode_SUBMIT_MODE_STEER)
+							return true
+						}
+					}
+				}
 				m.sendComposer(id)
 				return true
 			case ev.Key == ggui.KeyEscape && plain:

@@ -24,7 +24,7 @@ const (
 	keyQuit    = "q"
 )
 
-// recallRules are the views over the prompt, each left by recallKeys.
+// recallRules are the views over the prompt.
 var recallRules = detect.MustCompile([]detect.Rule{
 	transcriptViewer,
 	{
@@ -42,24 +42,50 @@ var recallRules = detect.MustCompile([]detect.Rule{
 	},
 })
 
-// recallKeys leave each of recallRules' views.
-var recallKeys = map[string]string{
-	"transcript_viewer": keyQuit,
-	"command_center":    keyEscape,
-	"shortcuts":         keyEscape,
-	"sub_agent":         keyAltLeft,
-}
-
 // askingRules tell request_user_input's dialog.
 var askingRules = detect.MustCompile([]detect.Rule{{ID: "asking", Region: detect.Bottom(3), Any: questionDialog}})
 
 // Recall is what takes Codex a step back to its own prompt from the
 // screen shown.
-func (*Agent) Recall(screen string) []byte {
-	if keys, ok := recallKeys[recallRules.Detect(detect.Input{Screen: screen}).ID]; ok {
-		return []byte(keys)
+func (a *Agent) Recall(screen string) []byte {
+	return a.RecallFor(screen, agent.KeymapContext{})
+}
+
+// RecallFor resolves the key sequence that steps Codex back toward its main
+// prompt using kc's user/project keybindings and live terminal keyboard mode.
+func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
+	id := recallRules.Detect(detect.Input{Screen: screen}).ID
+	if id == "" {
+		if _, st := a.SideQuestionParse(screen); st != agent.SideQuestionNone {
+			km := loadCodexKeymap(kc.Env, kc.Project)
+			if b, _, err := km.encodeAction(kc, codexActInterrupt); err == nil {
+				return b
+			}
+		}
+		return nil
+	}
+	km := loadCodexKeymap(kc.Env, kc.Project)
+	switch id {
+	case "transcript_viewer":
+		for _, act := range []string{codexActTranscriptExit, codexActToggleTranscript} {
+			if b, _, err := km.encodeAction(kc, act); err == nil {
+				return b
+			}
+		}
+	case "command_center", "shortcuts":
+		if b, _, err := km.encodeAction(kc, codexActInterrupt); err == nil {
+			return b
+		}
+	case "sub_agent":
+		if b, _, err := km.encodeAction(kc, codexActSubagentPrev); err == nil {
+			return b
+		}
 	}
 	return nil
+}
+
+func (*Agent) hasOverlayOrSubagentView(screen string) bool {
+	return recallRules.Detect(detect.Input{Screen: screen}).ID != ""
 }
 
 // Asking reports whether the screen shows request_user_input's dialog.

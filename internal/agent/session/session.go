@@ -46,13 +46,15 @@ const (
 )
 
 // DynamicSessionCapMask is the bitmask of per-session dynamic capability bits
-// owned exclusively by Session.SetDynamicCaps (bits 8..11 rev 77, bit 17 rev 78).
+// owned exclusively by Session.SetDynamicCaps (bits 8..11 rev 77, bit 17 rev 78,
+// bit 18 rev 85).
 // Static driver caps (registry.Caps) and Spec.Caps must never set these bits.
 const DynamicSessionCapMask = protocol.CapRewind |
 	protocol.CapRewindByMessageID |
 	protocol.CapRewindFresh |
 	protocol.CapForkTip |
-	protocol.CapGoal
+	protocol.CapGoal |
+	protocol.CapQueueSteer
 
 // LifecycleEvent describes an accepted report with the session as it stood
 // at that transition. Turn and approval IDs are scoped to the session.
@@ -1368,6 +1370,43 @@ func (s *Session) Send(text string, keys []byte) error {
 		s.recall()
 	}
 	return s.send(text, keys)
+}
+
+// SubmitWithMode submits text using the driver's resolved keymap sequence for
+// mode (SubmitDefault, SubmitSteer, or SubmitQueue).
+func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) error {
+	if mode == agent.SubmitDefault {
+		return s.Send(text, s.EncodeEnter())
+	}
+	if s.headless {
+		return errors.New("session: headless session does not accept PTY key submission")
+	}
+	qs, ok := registry.As[agent.QueueSteer](s.spec.Agent)
+	if !ok {
+		return fmt.Errorf("agent %q does not support mid-turn queue/steer submission", s.spec.Agent)
+	}
+	keys, err := qs.SubmitKeys(mode, s.KeymapContext())
+	if err != nil {
+		return err
+	}
+	return s.Send(text, keys)
+}
+
+// InterruptBytes returns the key sequence that interrupts an active turn on
+// this session, honoring the user's configured TUI keybindings and live
+// terminal keyboard protocol flags.
+func (s *Session) InterruptBytes() []byte {
+	km := s.KeymapContext()
+	if e, ok := registry.Lookup(s.spec.Agent); ok {
+		if keys := agent.InterruptFor(e.Driver, km); len(keys) > 0 {
+			return keys
+		}
+		return nil
+	}
+	if keys, err := s.EncodeNamedKeys([]string{"Escape"}); err == nil && len(keys) > 0 {
+		return keys
+	}
+	return []byte{0x1b}
 }
 
 // PasteGap is how long a paste of n bytes should settle before trailing keys

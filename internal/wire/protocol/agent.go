@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionProcesses
+const Revision = RevisionQueueSteer
+
+// RevisionQueueSteer adds unified mid-turn Queue vs Steer submission
+// (CapQueueSteer, SubmitMode on Send and HostSendPrompt) and agent-agnostic
+// TUI actions (AgentControls.tui_actions, Send.tui_action).
+const RevisionQueueSteer = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one
@@ -527,6 +532,9 @@ const (
 
 	// Dynamic per-session goal capability (revision 78, bit 17).
 	CapGoal // session backend supports setting/managing goals via GoalAction
+
+	// Dynamic per-session mid-turn queue/steer capability (revision 85, bit 18).
+	CapQueueSteer // session backend supports distinct Queue vs Steer submission while working
 )
 
 // Modes reported on SideQuestionAnswer.Mode.

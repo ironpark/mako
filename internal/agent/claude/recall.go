@@ -35,20 +35,63 @@ var recallRules = detect.MustCompile([]detect.Rule{transcriptViewer, btwOverlay,
 // screen shown: out of its transcript, /btw overlay, or model picker, or toward
 // main in the agents' list, which is under the prompt box's lower rule.
 func (a *Agent) Recall(screen string) []byte {
+	return a.RecallFor(screen, agent.KeymapContext{})
+}
+
+// RecallFor resolves the key sequence that steps Claude Code back toward its
+// main prompt using kc's user keybindings and live terminal keyboard mode.
+func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
 	trimmed := strings.TrimRight(screen, " \t\r\n")
 	in := detect.Input{Screen: trimmed}
 	switch recallRules.Detect(in).ID {
 	case "transcript_viewer":
-		return []byte(ctrlO)
+		km := loadClaudeKeymap(kc.Env)
+		cands := km.candidates([]string{"transcript", "global"}, "app:toggleTranscript", "transcript:exit")
+		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil {
+			return b
+		}
+		return nil
 	case "btw_overlay", "model_picker":
-		return []byte(keyEscape)
+		km := loadClaudeKeymap(kc.Env)
+		cands := km.candidates([]string{"confirmation", "chat", "global"}, "confirmation:cancel", "chat:cancel")
+		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil {
+			return b
+		}
+		return nil
 	}
 	if _, st := a.SideQuestionParse(trimmed); st != agent.SideQuestionNone {
-		return []byte(keyEscape)
+		km := loadClaudeKeymap(kc.Env)
+		cands := km.candidates([]string{"confirmation", "chat", "global"}, "confirmation:cancel", "chat:cancel")
+		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil {
+			return b
+		}
+		return nil
 	}
+	step := recallSubagentStep(in)
+	if step == "" {
+		return nil
+	}
+	if b, err := kc.EncodeKeys([]string{step}); err == nil {
+		return b
+	}
+	return nil
+}
+
+func (a *Agent) hasOverlayOrSubagentView(trimmed string) bool {
+	in := detect.Input{Screen: trimmed}
+	if recallRules.Detect(in).ID != "" {
+		return true
+	}
+	if _, st := a.SideQuestionParse(trimmed); st != agent.SideQuestionNone {
+		return true
+	}
+	return recallSubagentStep(in) != ""
+}
+
+func recallSubagentStep(in detect.Input) string {
 	below := detect.AfterRule(in)
 	if below == in.Screen {
-		return nil // no rule, no prompt box
+		return "" // no rule, no prompt box
 	}
 	keys, mainAt, mainShown, pickedAt := false, -1, false, -1
 	for i, l := range strings.Split(below, "\n") {
@@ -68,12 +111,12 @@ func (a *Agent) Recall(screen string) []byte {
 	}
 	switch {
 	case mainAt < 0 || mainShown:
-		return nil // no agents' list, or main shown: text typed reaches it
+		return "" // no agents' list, or main shown: text typed reaches it
 	case !keys:
-		return []byte(keyDown) // from the prompt into the list
+		return "Down" // from the prompt into the list
 	case pickedAt == mainAt:
-		return []byte(keyEnter) // view main
+		return "Enter" // view main
 	default:
-		return []byte(keyUp)
+		return "Up"
 	}
 }

@@ -235,6 +235,12 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 	}
 
 	var seenOverlay bool
+	dismissKeys := func(scr string) []byte {
+		if ksq, ok := sq.(agent.KeymapSideQuestion); ok {
+			return ksq.SideQuestionDismissFor(scr, s.KeymapContext())
+		}
+		return sq.SideQuestionDismiss(scr)
+	}
 	dismissIfOpen := func() {
 		if !seenOverlay {
 			return
@@ -247,7 +253,7 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 		if !ok {
 			return
 		}
-		if keys := sq.SideQuestionDismiss(cur); len(keys) > 0 {
+		if keys := dismissKeys(cur); len(keys) > 0 {
 			_, _ = s.Write(keys)
 		}
 	}
@@ -319,7 +325,7 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 						continue
 					}
 				}
-				if keys := sq.SideQuestionDismiss(curScreen); len(keys) > 0 {
+				if keys := dismissKeys(curScreen); len(keys) > 0 {
 					_, _ = s.Write(keys)
 				}
 				return merged, nil

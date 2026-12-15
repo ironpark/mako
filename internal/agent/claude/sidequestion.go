@@ -49,7 +49,7 @@ func (a *Agent) SideQuestionCanAsk(screen, title string) (bool, string) {
 			return false, "a modal view is open over the prompt"
 		}
 	}
-	if a.Recall(trimmed) != nil {
+	if a.hasOverlayOrSubagentView(trimmed) {
 		return false, "another view is open over the main prompt"
 	}
 	if agent.ScreenShowsCompacting(trimmed) {
@@ -258,8 +258,18 @@ func findClaudeBtwOverlay(screen string) (claudeBtwOverlay, bool) {
 // SideQuestionDismiss returns Escape only while Claude Code's `/btw` overlay
 // is currently visible on screen.
 func (a *Agent) SideQuestionDismiss(screen string) []byte {
+	return a.SideQuestionDismissFor(screen, agent.KeymapContext{})
+}
+
+// SideQuestionDismissFor resolves Claude Code's overlay dismiss shortcut
+// against kc's user keybindings and live terminal keyboard mode.
+func (a *Agent) SideQuestionDismissFor(screen string, kc agent.KeymapContext) []byte {
 	if _, st := a.SideQuestionParse(screen); st != agent.SideQuestionNone {
-		return []byte("\x1b")
+		km := loadClaudeKeymap(kc.Env)
+		cands := km.candidates([]string{"confirmation", "chat", "global"}, "confirmation:cancel", "chat:cancel")
+		if b, _, err := encodeFirstDistinct(kc, cands, false); err == nil {
+			return b
+		}
 	}
 	return nil
 }
@@ -290,7 +300,7 @@ func (a *Agent) InspectComposer(screen, title string, cursorX, cursorY, cols, ro
 			return agent.ComposerState{}
 		}
 	}
-	if a.Recall(trimmed) != nil {
+	if a.hasOverlayOrSubagentView(trimmed) {
 		return agent.ComposerState{}
 	}
 

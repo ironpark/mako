@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -162,7 +163,7 @@ func pendingTurns(pending []pendingMessage) []chatTurnItem {
 // that hosts the session, it goes as the host's action, taken once, and
 // empties the draft there too: tried again until the host answers, and
 // through the terminal only from a host that does not know the action.
-func (m *model) submit(id string, conn *termConn, draft, text string) error {
+func (m *model) submitWithMode(id string, conn *termConn, draft, text string, mode protocol.SubmitMode) error {
 	s, ok := m.session(id)
 	rpc := isOMPRPCSession(s)
 	if rpc && ggui.Peek(m.chatState(id).ompSteering) {
@@ -173,7 +174,7 @@ func (m *model) submit(id string, conn *termConn, draft, text string) error {
 		enter = conn.Enter()
 	}
 	if !ok || !m.link.isLinked() {
-		if conn == nil || rpc {
+		if conn == nil || rpc || mode != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
 			return errors.New("session is not connected")
 		}
 		return conn.SendText(text)
@@ -183,12 +184,17 @@ func (m *model) submit(id string, conn *termConn, draft, text string) error {
 	}
 	nodeID := m.remoteID(s.GetNodeId())
 	var hosted *protocol.SessionAction
-	if m.hostable(id) {
+	if m.hostable(id) && (mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED || m.canQueueSteerPeek(id)) {
 		state := m.chatState(id)
 		m.sendingPrompt(state, text)
 		hosted = &protocol.SessionAction{
 			NodeId: nodeID, SessionId: id, ClientId: hostClient.id, ClientSeq: hostClient.seq.Add(1),
-			Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, Keys: enter, ClearDraft: true}},
+			Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{
+				Text:       text,
+				Keys:       enter,
+				ClearDraft: true,
+				SubmitMode: mode,
+			}},
 		}
 	}
 	dial := m.hostDialer()
@@ -207,7 +213,11 @@ func (m *model) submit(id string, conn *termConn, draft, text string) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, err = c.Send(ctx, &protocol.Send{NodeId: nodeID, SessionId: id, Text: text, Keys: enter})
+		req := &protocol.Send{NodeId: nodeID, SessionId: id, Text: text, SubmitMode: mode}
+		if mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED {
+			req.Keys = enter
+		}
+		_, err = c.Send(ctx, req)
 		return struct{}{}, err
 	}, func(_ struct{}, err error) {
 		switch {
@@ -224,7 +234,7 @@ func (m *model) submit(id string, conn *termConn, draft, text string) error {
 			// Uncertain delivery after provider write: never fall back to PTY
 			// or restore the prompt as unsent (risks duplicate submission).
 			m.chatState(id).host.setSendNote(Tf("The message may not have been sent: %s", err.Error()))
-		case !rpc && (hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported)):
+		case mode == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED && !rpc && (hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported)):
 			if conn == nil {
 				m.promptRefused(id, text, err)
 				return
@@ -232,7 +242,8 @@ func (m *model) submit(id string, conn *termConn, draft, text string) error {
 			if ferr := conn.SendText(text); ferr != nil {
 				m.promptRefused(id, text, ferr)
 			}
-		case protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported):
+		case protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported) ||
+			(hosted == nil && mode != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED && !client.Unreachable(err)):
 			m.promptRefused(id, text, err)
 		default:
 			// Lost on the way, after the host may have taken it: not sent

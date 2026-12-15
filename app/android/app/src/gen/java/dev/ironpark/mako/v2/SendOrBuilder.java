@@ -111,4 +111,49 @@ public interface SendOrBuilder extends
    * @return The raw.
    */
   boolean getRaw();
+
+  /**
+   * <pre>
+   * submit_mode selects Queue vs Steer submission when sending text while the
+   * session's agent is working (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+   * @return The enum numeric value on the wire for submitMode.
+   */
+  int getSubmitModeValue();
+  /**
+   * <pre>
+   * submit_mode selects Queue vs Steer submission when sending text while the
+   * session's agent is working (revision 85).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+   * @return The submitMode.
+   */
+  dev.ironpark.mako.v2.SubmitMode getSubmitMode();
+
+  /**
+   * <pre>
+   * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review") resolved
+   * against the session's active keymap and terminal keyboard modes (revision 85).
+   * </pre>
+   *
+   * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+   * @return The tuiAction.
+   */
+  java.lang.String getTuiAction();
+  /**
+   * <pre>
+   * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review") resolved
+   * against the session's active keymap and terminal keyboard modes (revision 85).
+   * </pre>
+   *
+   * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+   * @return The bytes for tuiAction.
+   */
+  com.google.protobuf.ByteString
+      getTuiActionBytes();
 }
