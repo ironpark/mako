@@ -19,4 +19,14 @@ public interface ShutdownDaemonOrBuilder extends
    * @return The killSessions.
    */
   boolean getKillSessions();
+
+  /**
+   * <pre>
+   * true: stop only when no local sessions or client streams are active
+   * </pre>
+   *
+   * <code>bool if_idle = 10 [json_name = "ifIdle"];</code>
+   * @return The ifIdle.
+   */
+  boolean getIfIdle();
 }

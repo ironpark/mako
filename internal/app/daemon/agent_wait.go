@@ -150,7 +150,7 @@ func (d *Daemon) watchProjectAgent(peer *agentPeer, in watchAgentArgs) (watchAge
 		default:
 			text = fmt.Sprintf("Watch %s triggered (%s).", watchID, reason)
 		}
-		if _, err := d.projectAgents.messages.note(in.SessionID, peer.id, text, callerInfo.GetProject()); err != nil {
+		if _, err := d.projectAgents.messages.note(in.SessionID, peer.id, text, d.projectScope(callerInfo)); err != nil {
 			d.log.Warn("agent watch: notification not sent", "watch", watchID, "to", peer.id, "target", in.SessionID, "err", err)
 		}
 	}()

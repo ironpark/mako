@@ -1142,10 +1142,22 @@ func (b *Bridge) startTransport(ctx context.Context, argv, env []string) (detach
 	if err != nil {
 		return nil, err
 	}
-	cfg := corewire.BootConfig{SessionID: b.sessionID, RunID: runID, Role: "acp", BuildHash: b.runtime().CoreBuildHash, Argv: argv, Env: env, Dir: b.project, Scope: runID, ACP: &meta}
+	rt := b.runtime()
+	cfg := corewire.BootConfig{
+		SessionID:           b.sessionID,
+		RunID:               runID,
+		Role:                "acp",
+		BuildHash:           rt.CoreBuildHash,
+		Argv:                argv,
+		Env:                 env,
+		Dir:                 b.project,
+		Scope:               runID,
+		ACP:                 &meta,
+		MaxDetachedLogBytes: rt.MaxDetachedLogBytes,
+	}
 	b.runID = runID
 	if meta.Transport == "stdio" {
-		peer, m, err := core.SpawnStdio(ctx, b.runtime().CoreBinary, run, cfg)
+		peer, m, err := core.SpawnStdio(ctx, rt.CoreBinary, run, cfg)
 		if err != nil {
 			if store := b.store(); store != nil {
 				store.EndExec(probeExec, err)

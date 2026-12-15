@@ -38,7 +38,17 @@ const Revision = RevisionDoctor
 // RevisionDoctor adds local node health diagnostics, secret-redacted crash
 // dump summaries, and diagnostic .zip bundle export (RunDoctor, DoctorReport,
 // ExportDiagnosticBundle, DiagnosticBundleResult, Envelope 260-263).
-const RevisionDoctor = 85
+const RevisionDoctor = 87
+
+// RevisionIdleShutdown adds ShutdownDaemon.if_idle (field 10) and
+// ShutdownDaemonResult.busy / active_sessions / active_clients (fields 10-12)
+// so `mako daemon stop --if-idle` refuses shutdown when sessions or client
+// streams are active.
+const RevisionIdleShutdown = 86
+
+// RevisionAutoName adds OpenSession.auto_name for per-session opt-in automatic
+// session naming and the built-in mako MCP server's rename_session tool.
+const RevisionAutoName = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one

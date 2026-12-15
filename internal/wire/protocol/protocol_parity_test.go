@@ -162,3 +162,23 @@ func TestGitForgeHostOpsRevisionAndRoundTrip(t *testing.T) {
 		t.Fatalf("ForgeRun round-trip mismatch: %v, err=%v", &gotFR, err)
 	}
 }
+
+func TestAutoNameRevisionAndOpenSessionRoundTrip(t *testing.T) {
+	if protocol.Revision < protocol.RevisionAutoName || protocol.RevisionAutoName != 85 {
+		t.Fatalf("Revision=%d RevisionAutoName=%d, want >=85 and 85", protocol.Revision, protocol.RevisionAutoName)
+	}
+	req := &protocol.OpenSession{
+		Agent:    "claude",
+		Project:  "/repo",
+		Prompt:   "Audit OAuth token refresh",
+		AutoName: true,
+	}
+	raw, err := proto.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got protocol.OpenSession
+	if err := proto.Unmarshal(raw, &got); err != nil || !proto.Equal(req, &got) {
+		t.Fatalf("OpenSession.auto_name round-trip mismatch: %v, err=%v", &got, err)
+	}
+}

@@ -285,6 +285,13 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	// while the snapshot and transfer run. EndRun deletes runs[id], so
 	// Reader.Info(id) immediately synthesizes StateStopped / empty Status
 	// without any post-failure stopped-state patching (Invariants I1, I2).
+	if wasRunning {
+		releaseSlot, serr := d.reserveSessionSlot(sessionID)
+		if serr != nil {
+			return nil, serr
+		}
+		defer releaseSlot()
+	}
 	if hasLive {
 		endSwitchClose, err := d.stopLiveSessionForTransition(lease, live)
 		if err != nil {

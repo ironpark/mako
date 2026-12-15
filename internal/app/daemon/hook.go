@@ -692,6 +692,12 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			}
 		}
 	}
+	if msg.External {
+		if name == agentspec.ShellName && msg.Agent != "" {
+			d.serveExternalShellHook(ctx, s, msg)
+		}
+		return
+	}
 	if msg.Agent != "" && msg.Agent != name {
 		return
 	}
@@ -787,6 +793,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	case agent.ToolDone:
 		s.ReportToolDone(msg.Seq)
 	case agent.Prompted:
+		d.maybeAutoNameSessionFromPrompt(ctx, s, ev.Prompt)
 		if !s.ReportStatus(protocol.AgentWorking, msg.Seq) {
 			// Codex app-server turn/started or agy statusLine heartbeats can
 			// advance statusSeq in-process before the external prompt hook
@@ -1231,6 +1238,45 @@ func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession 
 		})
 	default:
 		writeReply(hookReply{Output: preTool.PreToolPassReply()})
+	}
+}
+
+// serveExternalShellHook handles lifecycle and prompt events reported by a
+// `mako skill setup` external agent hook running inside a plain Mako shell
+// session, updating status and opt-in automatic session naming without
+// mutating native agent conversation bindings.
+func (d *Daemon) serveExternalShellHook(ctx context.Context, s *session.Session, msg hookMessage) {
+	hooks, ok := agentreg.As[agent.Hooks](msg.Agent)
+	if !ok {
+		return
+	}
+	ev, ok := hooks.Event(msg.Input)
+	if !ok {
+		return
+	}
+	switch ev.Kind {
+	case agent.Started:
+		if s.ReportConversationStart(msg.Seq) {
+			s.ClearAuthError(msg.Seq)
+		}
+	case agent.Prompted:
+		d.maybeAutoNameSessionFromPrompt(ctx, s, ev.Prompt)
+		s.ReportStatus(protocol.AgentWorking, msg.Seq)
+	case agent.ToolDone:
+		s.ReportToolDone(msg.Seq)
+	case agent.Compacting:
+		s.ReportToolStatus(protocol.AgentCompacting, msg.Seq)
+	case agent.Waiting:
+		s.ReportToolStatus(protocol.AgentWaiting, msg.Seq)
+	case agent.Stopped:
+		s.ReportTurnEnd(msg.Seq)
+	case agent.Ended:
+		s.ReportSessionEnd(msg.Seq)
+	case agent.Idle:
+		s.ReportStatus(protocol.AgentIdle, msg.Seq)
+		if ev.AuthError != nil {
+			s.ReportAuthError(enrichAuthError(msg.Agent, d.sessionAuthEnv(s), ev.AuthError), msg.Seq)
+		}
 	}
 }
 

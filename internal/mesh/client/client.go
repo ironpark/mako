@@ -194,9 +194,17 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 // ShutdownDaemon requests a local daemon shutdown and returns the number of
 // sessions it closed. By default, running sessions detach and stay alive.
 func (c *Client) ShutdownDaemon(ctx context.Context, killSessions bool) (uint32, error) {
-	reply, err := request[*protocol.ShutdownDaemonResult](ctx, c, protocol.TypeShutdownDaemon,
-		&protocol.ShutdownDaemon{KillSessions: killSessions})
+	reply, err := c.ShutdownDaemonWithOptions(ctx, &protocol.ShutdownDaemon{KillSessions: killSessions})
 	return reply.GetClosedSessions(), err
+}
+
+// ShutdownDaemonWithOptions sends a local ShutdownDaemon request and returns
+// the full ShutdownDaemonResult (including idle-check busy counts).
+func (c *Client) ShutdownDaemonWithOptions(ctx context.Context, req *protocol.ShutdownDaemon) (*protocol.ShutdownDaemonResult, error) {
+	if req == nil {
+		req = &protocol.ShutdownDaemon{}
+	}
+	return request[*protocol.ShutdownDaemonResult](ctx, c, protocol.TypeShutdownDaemon, req)
 }
 
 // Nodes lists the daemons the mesh knows about.

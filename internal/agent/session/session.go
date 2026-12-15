@@ -145,6 +145,9 @@ type Spec struct {
 	Spawner Spawner
 	// RunID identifies this launch instance (16-hex) when Spawner is used.
 	RunID string
+	// MaxDetachedLogBytes caps detached output ring and terminal scrollback
+	// retention in bytes when positive.
+	MaxDetachedLogBytes int64
 }
 
 type restartRequest struct {
@@ -198,6 +201,8 @@ type Session struct {
 	ompQueueCount         uint32                   // guarded by mu
 	ompQueueRevision      uint64                   // guarded by mu
 	name                  string                   // guarded by mu
+	nameRev               uint64                   // highest persisted Meta.Rev applied to name; guarded by mu
+	userNamed             bool                     // true once an explicit user rename/clear applied; guarded by mu
 	autoTitle             string                   // guarded by mu
 	title                 string                   // latest terminal title, guarded by mu
 	notice                *protocol.Notice         // the program's last notification, guarded by mu
@@ -319,7 +324,7 @@ func Start(spec Spec) (*Session, error) {
 		spec.Rows = 24
 	}
 
-	term, err := gostty.New(spec.Cols, spec.Rows)
+	term, err := newSessionTerminal(spec.Cols, spec.Rows, spec.MaxDetachedLogBytes)
 	if err != nil {
 		return nil, fmt.Errorf("session: terminal: %w", err)
 	}
@@ -339,17 +344,18 @@ func Start(spec Spec) (*Session, error) {
 	var p proc
 	if spec.Spawner != nil {
 		p, err = spec.Spawner.Spawn(context.Background(), SpawnRequest{
-			SessionID:    spec.ID,
-			RunID:        spec.RunID,
-			Command:      slices.Clone(spec.Command),
-			Dir:          workDir,
-			Env:          slices.Clone(env),
-			Scope:        scope,
-			Cols:         spec.Cols,
-			Rows:         spec.Rows,
-			CellWidth:    spec.CellWidth,
-			CellHeight:   spec.CellHeight,
-			UsageAccount: spec.UsageAccount,
+			SessionID:           spec.ID,
+			RunID:               spec.RunID,
+			Command:             slices.Clone(spec.Command),
+			Dir:                 workDir,
+			Env:                 slices.Clone(env),
+			Scope:               scope,
+			Cols:                spec.Cols,
+			Rows:                spec.Rows,
+			CellWidth:           spec.CellWidth,
+			CellHeight:          spec.CellHeight,
+			UsageAccount:        spec.UsageAccount,
+			MaxDetachedLogBytes: spec.MaxDetachedLogBytes,
 		})
 	} else {
 		p, err = startProc(spec.Command, workDir, env, spec.Cols, spec.Rows)
@@ -409,7 +415,7 @@ func StartHeadless(spec Spec) (*Session, error) {
 	if spec.Rows == 0 {
 		spec.Rows = 24
 	}
-	term, err := gostty.New(spec.Cols, spec.Rows)
+	term, err := newSessionTerminal(spec.Cols, spec.Rows, spec.MaxDetachedLogBytes)
 	if err != nil {
 		return nil, fmt.Errorf("session: terminal: %w", err)
 	}
@@ -1217,8 +1223,62 @@ func (s *Session) LastOutput() time.Time {
 // SetName names the session, "" for none.
 func (s *Session) SetName(name string) {
 	s.mu.Lock()
+	changed := s.name != name
 	s.name = name
+	if changed {
+		s.changedLocked()
+	}
 	s.mu.Unlock()
+}
+
+// SetNameRev updates the session's live name ordered by persisted Meta.Rev.
+// Once userNamed is set, subsequent non-user (auto/MCP) updates are rejected,
+// and lower-Rev updates never overwrite higher-Rev updates in memory.
+func (s *Session) SetNameRev(name string, rev uint64, userNamed bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !userNamed && s.userNamed {
+		return false
+	}
+	if rev > 0 {
+		if rev < s.nameRev {
+			return false
+		}
+		s.nameRev = rev
+	}
+	if userNamed {
+		s.userNamed = true
+	}
+	if s.name != name {
+		s.name = name
+		s.changedLocked()
+	}
+	return true
+}
+
+// TrySetAutoNameNoRecord atomically applies an auto/agent-assigned name on a
+// live session that has no persisted sessionstore Record.
+func (s *Session) TrySetAutoNameNoRecord(name, expectedPrevAuto string, allowOverwriteAnyAuto bool) (curName string, applied bool, blockedByUser bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.userNamed {
+		return s.name, false, true
+	}
+	if !allowOverwriteAnyAuto {
+		if expectedPrevAuto == "" {
+			if s.name != "" {
+				return s.name, false, false
+			}
+		} else if s.name != "" && s.name != expectedPrevAuto {
+			return s.name, false, false
+		}
+	}
+	if s.name == name {
+		return s.name, false, false
+	}
+	s.name = name
+	s.changedLocked()
+	return s.name, true, false
 }
 
 // SetTitle gives the session the title its program set before it started
@@ -1640,9 +1700,33 @@ func (s *Session) Subscribe() *Subscription {
 // Watched reports whether anything follows what the session prints: a
 // front-end attached to its terminal, or an agent waiting on its output.
 func (s *Session) Watched() bool {
+	return s.SubscriberCount() > 0
+}
+
+// SubscriberCount returns the number of active live output subscribers on s.
+func (s *Session) SubscriberCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.subs) > 0
+	return len(s.subs)
+}
+
+func newSessionTerminal(cols, rows uint16, maxDetachedLogBytes int64) (*gostty.Session, error) {
+	if maxDetachedLogBytes <= 0 {
+		return gostty.New(cols, rows)
+	}
+	const maxCap = 1 << 30
+	clamped := min(maxDetachedLogBytes, maxCap)
+	term, err := gostty.New(cols, rows, gostty.WithTerminalOptions(gostty.WithScrollbackMaxBytes(uint(clamped))))
+	if err != nil {
+		if errors.Is(err, gostty.ErrInvalidScrollbackLimit) || errors.Is(err, gostty.ErrScrollbackLimitOverflow) {
+			if fallback, ferr := gostty.New(cols, rows, gostty.WithTerminalOptions(gostty.WithScrollbackMaxLines(0))); ferr == nil {
+				return fallback, nil
+			}
+			return gostty.New(cols, rows)
+		}
+		return nil, err
+	}
+	return term, nil
 }
 
 // SubagentsWorking reports whether subagents the agent started are at
@@ -1997,6 +2081,7 @@ func (s *Session) runRestart(req *restartRequest) error {
 	sessionID := s.spec.ID
 	spawner := s.spec.Spawner
 	usageAccount := s.spec.UsageAccount
+	maxDetachedLogBytes := s.spec.MaxDetachedLogBytes
 	workDir := s.spec.Project
 	if s.spec.Remote {
 		workDir = ""
@@ -2019,17 +2104,18 @@ func (s *Session) runRestart(req *restartRequest) error {
 			}
 		}()
 		newProc, err = spawner.Spawn(sctx, SpawnRequest{
-			SessionID:    sessionID,
-			RunID:        newRunID,
-			Command:      slices.Clone(argv),
-			Dir:          workDir,
-			Env:          slices.Clone(newEnv),
-			Scope:        newScope,
-			Cols:         cols,
-			Rows:         rows,
-			CellWidth:    cellW,
-			CellHeight:   cellH,
-			UsageAccount: usageAccount,
+			SessionID:           sessionID,
+			RunID:               newRunID,
+			Command:             slices.Clone(argv),
+			Dir:                 workDir,
+			Env:                 slices.Clone(newEnv),
+			Scope:               newScope,
+			Cols:                cols,
+			Rows:                rows,
+			CellWidth:           cellW,
+			CellHeight:          cellH,
+			UsageAccount:        usageAccount,
+			MaxDetachedLogBytes: maxDetachedLogBytes,
 		})
 		close(stopSpawnWatch)
 		scancel()

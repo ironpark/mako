@@ -72,6 +72,7 @@ type runCmdArgs struct {
 	setupSync   bool
 	wait        bool
 	timeout     time.Duration
+	autoName    bool
 }
 
 // parseRunCmdArgs parses optional run-scoped flags placed after `mako run`
@@ -100,6 +101,9 @@ func parseRunCmdArgs(args []string, useWorktree bool, branch string, setupSync b
 			i++
 		case a == "-wait" || a == "--wait":
 			out.wait = true
+			i++
+		case a == "-auto-name" || a == "--auto-name":
+			out.autoName = true
 			i++
 		case a == "-timeout" || a == "--timeout":
 			if i+1 >= len(args) {
