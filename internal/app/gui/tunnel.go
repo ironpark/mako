@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -78,26 +79,12 @@ const tunnelTimeout = 10 * time.Second
 // a name under it, a loopback address, or the any-address a server
 // listening on every interface prints.
 func loopbackHost(host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+	return openforward.IsLoopbackHost(host)
 }
 
 // webPort is the port a web address names, or its scheme's.
 func webPort(u *url.URL) int {
-	if p, err := strconv.Atoi(u.Port()); err == nil {
-		return p
-	}
-	switch u.Scheme {
-	case "https", "wss":
-		return 443
-	case "http", "ws":
-		return 80
-	}
-	return 0
+	return openforward.WebPort(u)
 }
 
 func (m *model) openExternal(raw string) {

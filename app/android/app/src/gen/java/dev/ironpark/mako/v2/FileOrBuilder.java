@@ -64,4 +64,14 @@ public interface FileOrBuilder extends
    * @return The modTime.
    */
   com.google.protobuf.Timestamp getModTime();
+
+  /**
+   * <pre>
+   * Unix permission bits (0777) when known; 0 when unknown
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   * @return The mode.
+   */
+  int getMode();
 }

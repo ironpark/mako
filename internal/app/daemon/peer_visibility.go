@@ -34,6 +34,10 @@ type fromSessionTargeted interface {
 	GetFromSessionId() string
 }
 
+type originNodeTargeted interface {
+	GetOriginNodeId() string
+}
+
 func isSSHNodeID(nodeID string) bool {
 	return config.IsSSHNodeID(strings.TrimSpace(nodeID))
 }
@@ -203,6 +207,11 @@ func (d *Daemon) denyPeerRequest(ctx context.Context, req any) error {
 	}
 	if err := d.denyPeerSSHTarget(ctx, nodeID, localSessionID(req)); err != nil {
 		return err
+	}
+	if on, ok := req.(originNodeTargeted); ok {
+		if !d.peerVisibleNode(on.GetOriginNodeId()) {
+			return errPeerSSHHostDenied
+		}
 	}
 	if ts, ok := req.(toSessionTargeted); ok {
 		if toID := strings.TrimSpace(ts.GetToSessionId()); toID != "" && d.isLocalSSHSession(toID) {

@@ -2,6 +2,7 @@ package gui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -10,6 +11,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 func paneTabs(m *model) [][]string {
@@ -591,6 +593,7 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 func TestPaneZoomToggleUnzoomsOnFocusAndSplitAndKeepsFocusLocal(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.ws.layoutKey = layoutKey(allSpaceID, "")
 	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third"})
 	m.chrome.SidebarOpen.Set(false)
 	m.chrome.DetailsOpen.Set(false)
@@ -627,6 +630,30 @@ func TestPaneZoomToggleUnzoomsOnFocusAndSplitAndKeepsFocusLocal(t *testing.T) {
 	p.Frame()
 	if !m.isPaneZoomedInKey(m.ws.layoutKey, pane1) {
 		t.Fatalf("expected pane %d to be zoomed after clicking Maximize pane, got Zoomed=%d", pane1, m.layout.peekTree().Zoomed)
+	}
+	if m.layout.peekTree().Focused != pane1 || m.layout.peekTree().Zoomed != pane1 {
+		t.Fatalf("expected maximizing pane %d after CLI Focused=%d to realign Focused=%d Zoomed=%d, got Focused=%d Zoomed=%d",
+			pane1, pane2, pane1, pane1, m.layout.peekTree().Focused, m.layout.peekTree().Zoomed)
+	}
+	delta, derr := workspace.Diff(nil, nil, m.docNow())
+	if derr != nil {
+		t.Fatalf("workspace.Diff(docNow): %v", derr)
+	}
+	normKey := m.ws.layoutKey
+	if !strings.Contains(normKey, "|") {
+		normKey += "|"
+	}
+	entry := delta.GetLayouts()[normKey]
+	if entry == nil {
+		t.Fatalf("missing layout entry %q in workspace.Diff(docNow)", normKey)
+	}
+	parsedTree, perr := workspace.ParsePaneTree(entry.GetDoc())
+	if perr != nil {
+		t.Fatalf("workspace.ParsePaneTree(docNow entry): %v", perr)
+	}
+	if parsedTree.Zoomed != pane1 || parsedTree.Focused != pane1 {
+		t.Fatalf("ParsePaneTree round-trip of docNow() got Focused=%d Zoomed=%d, want (%d, %d)",
+			parsedTree.Focused, parsedTree.Zoomed, pane1, pane1)
 	}
 	vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	if vis == nil || vis.Group == nil || vis.Group.ID != pane1 {

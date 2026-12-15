@@ -54,11 +54,11 @@ func TestDaemonCLIOfflineChecks(t *testing.T) {
 		}
 	})
 
-	t.Run("mako_nodes_stopped_socket_exit_1", func(t *testing.T) {
+	t.Run("mako_nodes_stopped_socket_exit_4", func(t *testing.T) {
 		env := newTestEnv(t)
 		_, errOut, code := env.runCLI("-no-autostart", "nodes")
-		if code != 1 {
-			t.Fatalf("mako -no-autostart nodes without daemon exit code = %d, want 1 (stderr=%q)", code, errOut)
+		if code != 4 {
+			t.Fatalf("mako -no-autostart nodes without daemon exit code = %d, want 4 (stderr=%q)", code, errOut)
 		}
 		if !strings.Contains(errOut, "mako:") {
 			t.Fatalf("expected error prefixed with 'mako:', got %q", errOut)
@@ -89,17 +89,17 @@ func TestDaemonCLIOfflineChecks(t *testing.T) {
 			t.Fatalf("mako daemon stop exit=%d stdout=%q stderr=%q", stopCode, stopOut, stopErr)
 		}
 		_, _, offlineCode := env.runCLI("-no-autostart", "nodes")
-		if offlineCode != 1 {
-			t.Fatalf("expected mako -no-autostart nodes to fail after daemon stop, got exit %d", offlineCode)
+		if offlineCode != 4 {
+			t.Fatalf("expected mako -no-autostart nodes to exit 4 after daemon stop, got exit %d", offlineCode)
 		}
 	})
 
-	t.Run("mako_custom_missing_daemon_flag_exit_1", func(t *testing.T) {
+	t.Run("mako_custom_missing_daemon_flag_exit_4", func(t *testing.T) {
 		env := newTestEnv(t)
 		missingSock := filepath.Join(env.tmpDir, "missing.sock")
 		_, errOut, code := env.runCLI("-daemon", missingSock, "ls")
-		if code != 1 {
-			t.Fatalf("mako -daemon <missing> ls exit code = %d, want 1 (stderr=%q)", code, errOut)
+		if code != 4 {
+			t.Fatalf("mako -daemon <missing> ls exit code = %d, want 4 (stderr=%q)", code, errOut)
 		}
 		if errOut == "" {
 			t.Fatal("expected non-empty error on stderr")
@@ -199,8 +199,8 @@ func TestDaemonCLIConnectedAndLifecycle(t *testing.T) {
 	t.Run("clean_sigterm_shutdown", func(t *testing.T) {
 		d.stop(t)
 		_, _, code := env.runCLI("-no-autostart", "nodes")
-		if code != 1 {
-			t.Fatalf("expected mako -no-autostart nodes to fail after SIGTERM shutdown, got exit %d", code)
+		if code != 4 {
+			t.Fatalf("expected mako -no-autostart nodes to exit 4 after SIGTERM shutdown, got exit %d", code)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()

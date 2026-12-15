@@ -816,13 +816,10 @@ func (m *model) showDoc(doc workspaceDoc) {
 			}
 		}
 		focus = preserveActiveTabs(root, shown, prevFocus, m.subagentParentID)
-		if incomingFocus != 0 && root.group(incomingFocus) != nil {
-			prevGroup := shown.group(incomingFocus)
-			if incomingFocus != shown.Focused || (prevGroup != nil && incomingActive != "" && incomingActive != prevGroup.Active) {
-				focus = incomingFocus
-				if incomingActive != "" && slices.Contains(root.group(incomingFocus).Tabs, incomingActive) {
-					root.group(incomingFocus).Active = incomingActive
-				}
+		if incomingFocus != 0 && incomingFocus != shown.Focused && root.group(incomingFocus) != nil {
+			focus = incomingFocus
+			if incomingActive != "" && slices.Contains(root.group(incomingFocus).Tabs, incomingActive) {
+				root.group(incomingFocus).Active = incomingActive
 			}
 		}
 		if root.Zoomed != 0 && root.Zoomed != shown.Zoomed && root.group(root.Zoomed) != nil {

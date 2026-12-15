@@ -231,6 +231,8 @@ func (l *layoutState) commitTree(layoutKey string, fn func(root *layoutNode) int
 			root.Zoomed = 0
 		} else if root.Zoomed == prevZoomed && (!samePaneTopology(prev, root) || focus != root.Zoomed) {
 			root.Zoomed = 0
+		} else if root.Focused != 0 && root.Focused != root.Zoomed {
+			root.Focused = root.Zoomed
 		}
 	}
 	var tabs []string

@@ -218,10 +218,36 @@ const (
 	TypeSessionProcesses              Type = "session_processes"
 	TypeKillSessionProcess            Type = "kill_session_process"
 	TypeKillSessionProcessResult      Type = "kill_session_process_result"
+	TypeOpenTarget                    Type = "open_target"
+	TypeOpenTargetResult              Type = "open_target_result"
+	TypeWatchOpenTargets              Type = "watch_open_targets"
+	TypeOpenTargetEvent               Type = "open_target_event"
 	TypeRunDoctor                     Type = "run_doctor"
 	TypeDoctorReport                  Type = "doctor_report"
 	TypeExportDiagnosticBundle        Type = "export_diagnostic_bundle"
 	TypeDiagnosticBundleResult        Type = "diagnostic_bundle_result"
+	TypeForwardDial                   Type = "forward_dial"
+	TypeForwardConnected              Type = "forward_connected"
+	TypeRemoteForwardListen           Type = "remote_forward_listen"
+	TypeRemoteForwardEvent            Type = "remote_forward_event"
+	TypeRemoteForwardAccept           Type = "remote_forward_accept"
+	TypeDetectSessionPorts            Type = "detect_session_ports"
+	TypeDetectedSessionPorts          Type = "detected_session_ports"
+	TypeForwardSSHAgent               Type = "forward_ssh_agent"
+	TypeListCustomActions             Type = "list_custom_actions"
+	TypeCustomActions                 Type = "custom_actions"
+	TypeRunCustomAction               Type = "run_custom_action"
+	TypeCustomActionResult            Type = "custom_action_result"
+	TypeWatchActionPrompts            Type = "watch_action_prompts"
+	TypeActionPromptEvent             Type = "action_prompt_event"
+	TypeAnswerActionPrompt            Type = "answer_action_prompt"
+	TypeAnswerActionPromptResult      Type = "answer_action_prompt_result"
+)
+
+// OpenTarget kinds.
+const (
+	OpenKindURL  = "url"
+	OpenKindFile = "file"
 )
 
 // Doctor check and report status values.
@@ -229,6 +255,12 @@ const (
 	DoctorStatusOK   = "OK"
 	DoctorStatusWarn = "WARN"
 	DoctorStatusFail = "FAIL"
+)
+
+// Kinds of an ActionPrompt.
+const (
+	ActionPromptKindInput = "input"
+	ActionPromptKindPick  = "pick"
 )
 
 // CaptureSession output formats.
@@ -571,6 +603,10 @@ const (
 	// lost or timed out. Callers must treat it as settled (do not auto-retry
 	// and do not restore the draft as unsent).
 	CodeDeliveryUncertain = "delivery_uncertain"
+	// CodeConflict is a request refused because another exclusive attachment
+	// or in-flight operation with the same identifier is already active (such
+	// as a concurrent ForwardSSHAgent stream or duplicate custom action run_id).
+	CodeConflict = "conflict"
 )
 
 // HasFeature reports whether a node speaks a protocol extension.

@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package mako.v2;
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// ListCustomActions lists the custom actions registered in a node's actions.js.
+// With reload, the daemon re-reads actions.js from disk first. With check_only
+// (local front-ends only), the daemon dry-compiles and validates actions.js (or
+// check_source when non-empty) in an isolated QuickJS runtime without replacing
+// the active runtime or starting timers.
+message ListCustomActions {
+  string node_id = 1;
+  bool reload = 2;
+  bool check_only = 3;
+  bytes check_source = 4;
+}
+
+// CustomActionInfo describes one registered mako.action(...) entry.
+message CustomActionInfo {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string shortcut = 4;
+}
+
+// CustomActions answers ListCustomActions.
+message CustomActions {
+  repeated CustomActionInfo actions = 1;
+  bool present = 2;
+  string load_error = 3;
+  repeated string events = 4;
+  uint32 timer_count = 5;
+}
+
+// RunCustomAction invokes a registered custom action on a node.
+message RunCustomAction {
+  string node_id = 1;
+  string action_id = 2;
+  map<string, string> args = 3;
+  string session_id = 4;
+  string project = 5;
+  string run_id = 6;
+}
+
+// CustomActionResult answers RunCustomAction once its sync or async handler settles.
+message CustomActionResult {
+  string action_id = 1;
+  string run_id = 2;
+  string value_json = 3;
+  repeated string logs = 4;
+}
+
+// ActionPromptItem is one selectable option in a mako.pick(...) prompt.
+message ActionPromptItem {
+  string id = 1;
+  string label = 2;
+  string description = 3;
+}
+
+// ActionPrompt describes a suspended mako.input(...) or mako.pick(...) request
+// waiting for an answer from any connected device's command palette or CLI.
+message ActionPrompt {
+  string prompt_id = 1;
+  string node_id = 2;
+  string action_id = 3;
+  string run_id = 4;
+  string kind = 5; // "input" or "pick"
+  string title = 6;
+  string prompt = 7;
+  string placeholder = 8;
+  string default_value = 9;
+  repeated ActionPromptItem items = 10;
+  int64 created_at_ms = 11;
+}
+
+// WatchActionPrompts subscribes to live custom-action prompt lifecycle events.
+// When node_id is empty on a local front-end stream and local_only is false,
+// the daemon streams prompts from itself and reachable trusted mesh peers.
+// Peer watchers set local_only to prevent cascading fan-out or loops.
+message WatchActionPrompts {
+  string node_id = 1;
+  bool local_only = 2;
+}
+
+// ActionPromptEvent notifies subscribers when an interactive prompt opens or
+// closes (because a device answered or cancelled it, or the action ended).
+message ActionPromptEvent {
+  string prompt_id = 1;
+  string node_id = 2;
+  bool opened = 3;
+  bool closed = 4;
+  bool cancelled = 5;
+  ActionPrompt prompt = 6;
+}
+
+// AnswerActionPrompt submits a user's response (or cancellation) for prompt_id.
+// The first answer across all connected devices wins.
+message AnswerActionPrompt {
+  string node_id = 1;
+  string prompt_id = 2;
+  string value = 3;
+  bool cancelled = 4;
+}
+
+// AnswerActionPromptResult reports whether this device's answer won the race.
+message AnswerActionPromptResult {
+  string prompt_id = 1;
+  bool accepted = 2;
+  bool already_answered = 3;
+}

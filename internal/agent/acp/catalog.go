@@ -119,7 +119,7 @@ func hashCatalogConfigEnv(env map[string]string) string {
 	h := sha256.New()
 	wrote := false
 	for _, k := range slices.Sorted(maps.Keys(env)) {
-		if agent.IsSessionScopedEnv(k) || strings.HasPrefix(k, "AGENT_MAKO_") {
+		if agent.IsSessionScopedEnv(k) || strings.HasPrefix(k, "AGENT_MAKO_") || k == "SSH_AUTH_SOCK" {
 			continue
 		}
 		wrote = true

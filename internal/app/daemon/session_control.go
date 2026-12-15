@@ -79,10 +79,53 @@ type turnSubmitter interface {
 	HeadlessLabel() string
 }
 
+// modeTurnSubmitter is an optional extension implemented by native turn
+// controllers that distinguish queued follow-up prompts from mid-turn steering.
+type modeTurnSubmitter interface {
+	SubmitUserTurnWithMode(ctx context.Context, text string, mode agent.SubmitMode) (DeliveryStatus, error)
+}
+
+func submitModeFromProto(m protocol.SubmitMode) agent.SubmitMode {
+	switch m {
+	case protocol.SubmitMode_SUBMIT_MODE_STEER:
+		return agent.SubmitSteer
+	case protocol.SubmitMode_SUBMIT_MODE_QUEUE:
+		return agent.SubmitQueue
+	default:
+		return agent.SubmitDefault
+	}
+}
+
 func (b *ompRPCBridge) HeadlessLabel() string { return "OMP RPC" }
 
 func (b *ompRPCBridge) SubmitUserTurn(ctx context.Context, text string) (DeliveryStatus, error) {
 	return b.promptStatus(ctx, text)
+}
+
+func (b *ompRPCBridge) SubmitUserTurnWithMode(ctx context.Context, text string, mode agent.SubmitMode) (DeliveryStatus, error) {
+	if mode != agent.SubmitSteer || b.session == nil || !protocol.AtWork(b.session.Info().GetStatus()) {
+		return b.promptStatus(ctx, text)
+	}
+	if err := ompRPCPromptAllowed(text); err != nil {
+		return DeliveryUnsentError, err
+	}
+	if err := b.d.admitOMPRPCPrompt(b); err != nil {
+		return DeliveryUnsentError, err
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return DeliveryUnsentError, ctx.Err()
+	}
+	if b.closing.Load() || (b.ctx != nil && b.ctx.Err() != nil) || (b.client != nil && b.client.Err() != nil) || (b.client == nil && b.commands.Transport == nil) {
+		return DeliveryUnsentError, errors.New("OMP RPC session is closed")
+	}
+	err := b.commands.Steer(ctx, omprpc.SteerCommand{Message: text})
+	if err == nil {
+		return DeliveryAccepted, nil
+	}
+	if _, ok := errors.AsType[*omprpc.CommandError](err); ok {
+		return DeliveryUnsentError, err
+	}
+	return DeliveryUncertain, err
 }
 
 func (b *ompRPCBridge) InterruptTurn(ctx context.Context) (DeliveryStatus, error) {
@@ -132,6 +175,10 @@ func (codexTurnControl) HeadlessLabel() string { return "" }
 
 func (c codexTurnControl) SubmitUserTurn(ctx context.Context, text string) (DeliveryStatus, error) {
 	return c.b.DeliverMessageStatus(ctx, text)
+}
+
+func (c codexTurnControl) SubmitUserTurnWithMode(ctx context.Context, text string, mode agent.SubmitMode) (DeliveryStatus, error) {
+	return c.b.DeliverMessageWithModeStatus(ctx, text, mode)
 }
 
 func (c codexTurnControl) InterruptTurn(ctx context.Context) (DeliveryStatus, error) {
@@ -447,23 +494,57 @@ func (d *Daemon) computeSessionGoalCap(
 	return 0
 }
 
-// computeDynamicSessionCaps computes the dynamic capability bits (bits 8..11
-// and bit 17 / CapGoal) for a session without acquiring store locks.
+// computeSessionQueueSteerCap returns protocol.CapQueueSteer only when the
+// session is running and its actual backend supports explicit queue vs. steer
+// prompt submission while working: OMP RPC, a live Codex app-server bridge, or
+// a native PTY QueueSteer driver (never direct-SSH, ACP, or custom wrappers).
+func (d *Daemon) computeSessionQueueSteerCap(
+	info *protocol.SessionInfo,
+	saved *sessionstore.Record,
+	hasLiveCodexBridge bool,
+	configured map[string]agentspec.Agent,
+) uint32 {
+	if info == nil || info.GetState() != protocol.StateRunning {
+		return 0
+	}
+	if config.IsSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0 {
+		return 0
+	}
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(saved) {
+		return protocol.CapQueueSteer
+	}
+	if hasLiveCodexBridge {
+		return protocol.CapQueueSteer
+	}
+	if drv, ok := d.nativeSessionDriver(info, saved, configured); ok {
+		if _, canQS := drv.(agent.QueueSteer); canQS {
+			return protocol.CapQueueSteer
+		}
+	}
+	return 0
+}
+
+// computeDynamicSessionCaps computes the dynamic capability bits (bits 8..11,
+// bit 17 / CapGoal, and bit 18 / CapQueueSteer) for a session without acquiring
+// store locks.
 func (d *Daemon) computeDynamicSessionCaps(
 	info *protocol.SessionInfo,
 	saved *sessionstore.Record,
 	hasLiveACPForkTip bool,
 	configured map[string]agentspec.Agent,
 ) uint32 {
+	hasLiveCodexBridge := false
 	hasLiveCodexGoal := false
 	if d != nil && info != nil && info.GetId() != "" && info.GetState() == protocol.StateRunning {
 		if cb := d.codexBridge(info.GetId()); cb != nil {
+			hasLiveCodexBridge = true
 			canEdit, _ := cb.GoalActionCapabilities()
 			hasLiveCodexGoal = canEdit
 		}
 	}
 	return d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, "", configured).dynamicCaps |
-		d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured)
+		d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured) |
+		d.computeSessionQueueSteerCap(info, saved, hasLiveCodexBridge, configured)
 }
 
 // nativeAgentDriver resolves command[0] via agent.Find / exec.LookPath and
@@ -521,17 +602,20 @@ func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 		hasLiveACPForkTip := b != nil && b.CanFork() && info.GetState() == protocol.StateRunning
 		cb := d.codexBridge(s.ID())
 		liveThreadID := ""
+		hasLiveCodexBridge := false
 		hasLiveCodexGoal := false
 		if cb != nil {
 			liveThreadID = cb.ThreadID()
 			if info.GetState() == protocol.StateRunning {
+				hasLiveCodexBridge = true
 				canEdit, _ := cb.GoalActionCapabilities()
 				hasLiveCodexGoal = canEdit
 			}
 		}
 		configured := d.agents()
 		dyn := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, configured).dynamicCaps |
-			d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured)
+			d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured) |
+			d.computeSessionQueueSteerCap(info, saved, hasLiveCodexBridge, configured)
 		var fastSupported *bool
 		isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(saved)
 		if !isOMPRPC && !recordIsACPFor(saved, info, configured) {

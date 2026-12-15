@@ -33,6 +33,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/customactions"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/p2p"
@@ -112,6 +113,7 @@ type Daemon struct {
 	secretAsks      secretAsks         // the secrets agents ask the user for, waiting; see agent_secrets.go
 	secrets         sessionSecrets     // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
 	reqEnv          sessionRequestEnvs // ephemeral OpenSession.Env held in memory alone; see req_env.go
+	openTargets     openTargetHub      // remote URL/file open subscribers and peer watches; see open_targets.go
 	routines        routineRunner      // the routines' files and the runs they start; see routines.go
 	peers           *peerTable
 	ssh             *sshManager
@@ -170,9 +172,11 @@ type Daemon struct {
 	leases leases                 // the devices this node borrows
 
 	agentFile        agentFile
-	plugins          *plugin.Manager // the node's plugins; see plugins.go
-	pluginsDir       string          // the folder they are read from
-	store            *store.Store    // the registries the plugins are installed from; see pluginstore.go
+	actionsMu        sync.Mutex
+	customActions    *customactions.Engine // lightweight QuickJS actions.js runtime; see custom_actions.go
+	plugins          *plugin.Manager       // the node's plugins; see plugins.go
+	pluginsDir       string                // the folder they are read from
+	store            *store.Store          // the registries the plugins are installed from; see pluginstore.go
 	decisionsMu      sync.Mutex
 	textModelSetMu   sync.Mutex              // serializes SetTextModel vault + config transitions
 	vault            *providervault.Vault    // shared provider API key vault; see decisions.go
@@ -229,7 +233,9 @@ type Daemon struct {
 	clipTools string
 	// sshAgentProxy is the daemon's filtered SSH-agent proxy Unix socket path
 	// for workspace-ssh sandboxes; "" before listenSSHAgentProxy starts.
-	sshAgentProxy string
+	sshAgentProxy    string
+	sessionSSHAgents dynamicSSHAgents
+	forwards         remoteForwards
 
 	fileWatcher       FileWatcher
 	socketControl     func(network, address string, c syscall.RawConn) error
@@ -321,7 +327,17 @@ func (d *Daemon) updateConfig(fn func(*config.Config)) {
 func (d *Daemon) Ready() <-chan struct{} { return d.ready }
 
 // Socket is the socket the daemon listens on. Valid after Ready.
-func (d *Daemon) Socket() string { return d.socket }
+func (d *Daemon) Socket() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.socket
+}
+
+func (d *Daemon) setSocketPath(s string) {
+	d.mu.Lock()
+	d.socket = s
+	d.mu.Unlock()
+}
 
 // Self describes this daemon as a node record for local callers.
 func (d *Daemon) Self() *protocol.Node {
@@ -491,6 +507,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	// The requests being served end, and are waited for, before the sessions
 	// are detached: a session one of them opens is detached with the rest.
+	defer d.sessionSSHAgents.closeAll()
+	defer d.forwards.closeAll()
 	defer d.requests.closeAndWait()
 	if err := d.projectAgents.messages.load(dir); err != nil {
 		return err
@@ -554,15 +572,19 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.refreshSidecars()
 	pluginsDone := d.startPlugins(ctx, dir)
+	d.startCustomActions(ctx)
 	d.ensureMetaPromptsMigrated()
 	d.captureLocalPluginConfig()
 	d.captureLocalAgentConfig()
 	defer func() {
 		cancel()
+		d.closeCustomActions()
 		<-pluginsDone
 		d.configSyncWG.Wait()
 		d.conversations.stopAndWait()
 	}()
+	socket := filepath.Join(run, "daemon.sock")
+	d.setSocketPath(socket)
 	d.p2pErr.Store(nil)
 	if !cfg.P2P.Disabled {
 		if err := d.startP2P(ctx, dir); err != nil {
@@ -584,14 +606,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.ssh.start(ctx, run, cfg.SSHHosts)
 	defer d.ssh.close()
+	defer d.openTargets.closeAndWait()
 	d.syncPprof()
 	defer d.pprof.close()
-	socket := filepath.Join(run, "daemon.sock")
 	d.ln, err = transport.Listen(socket)
 	if err != nil {
+		d.setSocketPath("")
 		return err
 	}
-	d.socket = socket
 	defer d.ln.Close()
 	d.log.Info("daemon listening", "socket", socket, "node", cfg.NodeID, "name", cfg.Name)
 	close(d.ready)
@@ -821,7 +843,9 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeOpenSession, protocol.TypeCloseSess, protocol.TypeRenameSess,
 		protocol.TypeListCommands, protocol.TypeAttach,
 		protocol.TypeWatchFiles, protocol.TypeListDir, protocol.TypeReadFile, protocol.TypeWriteFile, protocol.TypeStageFile,
-		protocol.TypeTunnel,
+		protocol.TypeTunnel, protocol.TypeOpenTarget, protocol.TypeWatchOpenTargets,
+		protocol.TypeForwardDial, protocol.TypeRemoteForwardListen, protocol.TypeRemoteForwardAccept,
+		protocol.TypeDetectSessionPorts, protocol.TypeForwardSSHAgent,
 		protocol.TypeListDevices, protocol.TypeBorrow, protocol.TypeGiveBack, protocol.TypeListLeases,
 		protocol.TypeClaim, protocol.TypeDeviceConn, protocol.TypeDeviceListen, protocol.TypeDeviceAccept,
 		protocol.TypeGitStatus, protocol.TypeGitDiff, protocol.TypeFileOp, protocol.TypeGitLog,
@@ -842,6 +866,8 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeRunAgentPrompt,
 		protocol.TypeListMetaPrompts, protocol.TypeSaveMetaPrompt, protocol.TypeDeleteMetaPrompt,
 		protocol.TypeRunMetaPrompt, protocol.TypeMigrateMetaPrompts,
+		protocol.TypeListCustomActions, protocol.TypeRunCustomAction,
+		protocol.TypeWatchActionPrompts, protocol.TypeAnswerActionPrompt,
 		protocol.TypeSearch,
 		protocol.TypeWatchBlock, protocol.TypeBlockEvent, protocol.TypeListAgentBlocks, protocol.TypeListPanels,
 		protocol.TypeListConnectedClients, protocol.TypeTriggerClientAction,
@@ -869,6 +895,9 @@ func peerRejectedError(t protocol.Type) error {
 func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	if fromPeer {
 		ctx = withFromPeer(ctx)
+		if env.Type() == "" {
+			return &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "unsupported request"}
+		}
 		if !peerAllowedMessageType(env.Type()) {
 			return peerRejectedError(env.Type())
 		}
@@ -945,6 +974,22 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 
 	case protocol.TypeTunnel:
 		return d.handleTunnel(ctx, stream, env)
+	case protocol.TypeForwardDial:
+		return d.handleForwardDial(ctx, stream, env)
+	case protocol.TypeRemoteForwardListen:
+		return d.handleRemoteForwardListen(ctx, stream, env)
+	case protocol.TypeRemoteForwardAccept:
+		return d.handleRemoteForwardAccept(ctx, stream, env)
+	case protocol.TypeDetectSessionPorts:
+		return d.handleDetectSessionPorts(ctx, stream, env)
+	case protocol.TypeForwardSSHAgent:
+		return d.handleForwardSSHAgent(ctx, stream, env)
+
+	case protocol.TypeOpenTarget:
+		return d.handleOpenTarget(ctx, stream, env, fromPeer)
+
+	case protocol.TypeWatchOpenTargets:
+		return d.handleWatchOpenTargets(ctx, stream, env, fromPeer)
 
 	case protocol.TypeListDevices:
 		return d.handleListDevices(ctx, stream, env, fromPeer)
@@ -1106,6 +1151,14 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleRunMetaPrompt(ctx, stream, env, fromPeer)
 	case protocol.TypeMigrateMetaPrompts:
 		return d.handleMigrateMetaPrompts(ctx, stream, env, fromPeer)
+	case protocol.TypeListCustomActions:
+		return d.handleListCustomActions(ctx, stream, env, fromPeer)
+	case protocol.TypeRunCustomAction:
+		return d.handleRunCustomAction(ctx, stream, env, fromPeer)
+	case protocol.TypeWatchActionPrompts:
+		return d.handleWatchActionPrompts(ctx, stream, env, fromPeer)
+	case protocol.TypeAnswerActionPrompt:
+		return d.handleAnswerActionPrompt(ctx, stream, env)
 	case protocol.TypeTestSSHHost:
 		return d.handleTestSSHHost(ctx, stream, env, fromPeer)
 	case protocol.TypeInstallSSHHost:

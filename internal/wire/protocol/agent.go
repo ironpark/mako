@@ -40,7 +40,32 @@ const Revision = RevisionClientActions
 // ClientActionReply, ListConnectedClients, ConnectedClients,
 // TriggerClientAction, TriggerClientActionResult, ClientActionRegistered,
 // Envelope 292-299).
-const RevisionClientActions = 88
+const RevisionClientActions = 92
+
+// RevisionCustomActions adds single-file QuickJS custom actions
+// ($MAKO_HOME/actions.js) and cross-device interactive Command Palette prompts
+// (ListCustomActions, CustomActions, RunCustomAction, CustomActionResult,
+// WatchActionPrompts, ActionPromptEvent, AnswerActionPrompt,
+// AnswerActionPromptResult, Envelope 284-291).
+const RevisionCustomActions = 91
+
+// RevisionOpenAndAtomicCopy adds OpenTarget, OpenTargetResult,
+// WatchOpenTargets and OpenTargetEvent (Envelope 250-253), FileOp.replace /
+// mtime_unix_nano / mode for atomic file replacement with preserved metadata,
+// and permission mode bits on DirEntry, File and WriteFile.
+const RevisionOpenAndAtomicCopy = 90
+
+// RevisionForward adds bidirectional TCP and Unix domain socket forwarding
+// (ForwardDial, ForwardConnected, RemoteForwardListen, RemoteForwardEvent,
+// RemoteForwardAccept), session listening-port discovery (DetectSessionPorts,
+// SessionListeningPort, DetectedSessionPorts), and live dynamic SSH-agent
+// forwarding (ForwardSSHAgent, Envelope 276-283).
+const RevisionForward = 89
+
+// RevisionQueueSteer adds unified mid-turn Queue vs Steer submission
+// (CapQueueSteer, SubmitMode on Send and HostSendPrompt) and agent-agnostic
+// TUI actions (AgentControls.tui_actions, Send.tui_action).
+const RevisionQueueSteer = 88
 
 // RevisionDoctor adds local node health diagnostics, secret-redacted crash
 // dump summaries, and diagnostic .zip bundle export (RunDoctor, DoctorReport,
@@ -549,6 +574,9 @@ const (
 
 	// Dynamic per-session goal capability (revision 78, bit 17).
 	CapGoal // session backend supports setting/managing goals via GoalAction
+
+	// Dynamic per-session mid-turn queue/steer capability (revision 88, bit 18).
+	CapQueueSteer // session backend supports distinct Queue vs Steer submission while working
 )
 
 // Modes reported on SideQuestionAnswer.Mode.

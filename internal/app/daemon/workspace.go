@@ -408,7 +408,11 @@ func (d *Daemon) handleWorkspace(ctx context.Context, stream *transport.Stream, 
 	changed := false
 	switch {
 	case ws.GetState() != nil:
-		changed, _ = d.editWorkspace(ws.GetState(), nil, true)
+		var editErr error
+		changed, editErr = d.editWorkspace(ws.GetState(), workspace.CheckLayoutCAS(ws.GetState()), true)
+		if editErr != nil {
+			return editErr
+		}
 	case len(ws.GetDoc()) > 0:
 		changed = d.workspace.takeLegacy(ws.GetDoc())
 	}

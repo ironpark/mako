@@ -212,6 +212,21 @@ var rawDefs = []methodDef{
 	{req: protocol.TypeStageFile, resps: []protocol.Type{protocol.TypeStaged}, mode: ModeUnary, minRev: 1, category: "files", summary: "Stage an uploaded attachment or pasted file on a node"},
 	{req: protocol.TypeWatchFiles, resps: []protocol.Type{protocol.TypeFilesChanged}, mode: ModeStream, minRev: protocol.RevisionWatchFiles, category: "files", summary: "Stream file system change events under watched directories"},
 	{req: protocol.TypeTunnel, resps: []protocol.Type{protocol.TypeTunneled}, mode: ModeUnary, minRev: protocol.RevisionTransfers, category: "files", rawStream: true, summary: "Open a TCP port tunnel to a node (upgrades stream to raw bytes)"},
+	{req: protocol.TypeOpenTarget, resps: []protocol.Type{protocol.TypeOpenTargetResult}, mode: ModeUnary, minRev: protocol.RevisionOpenAndAtomicCopy, category: "files", summary: "Request a watching desktop or CLI client to open a URL or file"},
+	{req: protocol.TypeWatchOpenTargets, resps: []protocol.Type{protocol.TypeOpenTargetEvent}, mode: ModeStream, minRev: protocol.RevisionOpenAndAtomicCopy, category: "files", summary: "Stream remote URL and file open events for local launching"},
+
+	// Port/socket forwarding & dynamic SSH-agent forwarding
+	{req: protocol.TypeForwardDial, resps: []protocol.Type{protocol.TypeForwardConnected}, mode: ModeUnary, minRev: protocol.RevisionForward, category: "forward", rawStream: true, summary: "Open a forwarded loopback TCP or Unix socket stream to a node"},
+	{req: protocol.TypeRemoteForwardListen, resps: []protocol.Type{protocol.TypeRemoteForwardEvent}, mode: ModeStream, minRev: protocol.RevisionForward, category: "forward", summary: "Listen on a remote node's loopback port or Unix socket and stream incoming accepts"},
+	{req: protocol.TypeRemoteForwardAccept, resps: []protocol.Type{protocol.TypeForwardConnected}, mode: ModeUnary, minRev: protocol.RevisionForward, category: "forward", rawStream: true, summary: "Accept an incoming reverse-forwarded connection on a raw byte stream"},
+	{req: protocol.TypeDetectSessionPorts, resps: []protocol.Type{protocol.TypeDetectedSessionPorts}, mode: ModeUnary, minRev: protocol.RevisionForward, category: "forward", summary: "Detect listening loopback TCP ports owned by a session's process tree"},
+	{req: protocol.TypeForwardSSHAgent, resps: []protocol.Type{protocol.TypeForwardConnected}, mode: ModeUnary, minRev: protocol.RevisionForward, category: "forward", rawStream: true, summary: "Attach a live dynamic SSH-agent forwarding stream to a session"},
+
+	// Custom actions & cross-device prompts
+	{req: protocol.TypeListCustomActions, resps: []protocol.Type{protocol.TypeCustomActions}, mode: ModeUnary, minRev: protocol.RevisionCustomActions, category: "actions", summary: "List or check lightweight QuickJS custom actions from actions.js"},
+	{req: protocol.TypeRunCustomAction, resps: []protocol.Type{protocol.TypeCustomActionResult}, mode: ModeUnary, minRev: protocol.RevisionCustomActions, category: "actions", summary: "Execute a registered QuickJS custom action on a node"},
+	{req: protocol.TypeWatchActionPrompts, resps: []protocol.Type{protocol.TypeActionPromptEvent}, mode: ModeStream, minRev: protocol.RevisionCustomActions, category: "actions", summary: "Stream interactive custom-action input/pick prompts across devices"},
+	{req: protocol.TypeAnswerActionPrompt, resps: []protocol.Type{protocol.TypeAnswerActionPromptResult}, mode: ModeUnary, minRev: protocol.RevisionCustomActions, category: "actions", summary: "Submit or cancel an answer to an open custom-action prompt"},
 
 	// Git & Forge
 	{req: protocol.TypeGitStatus, resps: []protocol.Type{protocol.TypeGitChanges}, mode: ModeUnary, minRev: 1, category: "git", summary: "Inspect git working tree status, branches, stashes, and worktrees"},

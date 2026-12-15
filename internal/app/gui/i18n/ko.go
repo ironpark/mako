@@ -2976,6 +2976,7 @@ var catalogKo = gguii18n.Catalog{
 		"Message to the agent": "에이전트에게 보낼 메시지",
 		"Share with %s":        "%s에 공유",
 		"%d%% · %s":            "%d%% · %s",
+		"Shown in the file manager rather than run directly.": "바로 실행하지 않고 파일 관리자에서 보여줍니다.",
 		// Diagnostics & crash recovery
 		"Diagnostics": "진단",
 		"Inspect node health checks, recent crash reports, and export secret-redacted diagnostic bundles.": "노드 상태 점검과 최근 충돌 기록을 확인하고, 비밀 정보가 마스킹된 진단 번들을 내보냅니다.",
@@ -3003,5 +3004,27 @@ var catalogKo = gguii18n.Catalog{
 
 		"Allow remote control": "원격 제어 허용",
 		"Let CLI commands, agents, and paired mesh peers trigger window actions on this window while enabled, such as focusing a session, switching spaces, or zooming a pane.": "원격 제어가 켜져 있는 동안 CLI 명령, 에이전트, 페어링된 메시 피어가 세션 포커스, 스페이스 전환, 분할 창 확대 등 이 창의 동작을 실행할 수 있게 허용합니다.",
+
+		// Custom actions & cross-device palette prompts (custom_actions.go).
+		"Custom action prompt":   "사용자 지정 작업 입력",
+		"Answer pending prompt…": "대기 중인 프롬프트에 답변…",
+		"Type a value…":          "값을 입력하세요…",
+		"Filter options…":        "항목 검색…",
+		"Submit":                 "제출",
+
+		// Queue/steer submission & canonical TUI actions (Revision 88)
+		"Queue":                                                         "대기열 추가",
+		"Queue for next turn":                                           "다음 턴에 실행하도록 대기열에 추가",
+		"Toggle terminal transcript":                                    "터미널 트랜스크립트 전환",
+		"Open terminal background tasks":                                "터미널 백그라운드 작업 열기",
+		"Open terminal artifact review":                                 "터미널 아티팩트 리뷰 열기",
+		"Open terminal rewind picker":                                   "터미널 되돌리기 선택기 열기",
+		"Could not run terminal action":                                 "터미널 동작을 실행할 수 없음",
+		"Could not run terminal action: %s":                             "터미널 동작을 실행할 수 없음: %s",
+		"Could not stop the turn: %s":                                   "턴을 중단할 수 없음: %s",
+		"Toggle transcript or expand tool output in the agent terminal": "에이전트 터미널에서 트랜스크립트 또는 도구 출력을 펼치거나 접습니다",
+		"Open background tasks or sub-agents in the agent terminal":     "에이전트 터미널에서 백그라운드 작업 또는 서브에이전트 화면을 엽니다",
+		"Open artifact review in the agent terminal":                    "에이전트 터미널에서 아티팩트 리뷰 화면을 엽니다",
+		"Open the agent terminal rewind and checkpoint picker":          "에이전트 터미널의 되돌리기 및 체크포인트 선택기를 엽니다",
 	},
 }

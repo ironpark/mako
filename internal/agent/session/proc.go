@@ -44,7 +44,9 @@ type SpawnRequest struct {
 	CellWidth  uint16
 	CellHeight uint16
 	// UsageAccount is Spec.UsageAccount, kept with the core.
-	UsageAccount string
+	UsageAccount     string
+	SSHAgentSock     string
+	SSHAgentFallback string
 	// MaxDetachedLogBytes caps the detached output ring size in bytes when > 0.
 	MaxDetachedLogBytes int64
 }

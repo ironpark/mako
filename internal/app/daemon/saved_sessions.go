@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -866,6 +867,70 @@ func (d *Daemon) setSessionEnv(id, parent, parentNode string, req *protocol.Open
 	if !launch.IsACP() && d.clipTools != "" {
 		launch.SetEnv("PATH", d.clipTools+string(os.PathListSeparator)+cmp.Or(launch.Env["PATH"], os.Getenv("PATH")))
 	}
+	if d.socket != "" && d.dir != "" && !hasLaunchEnvKey(launch.Env, "MAKO_HOME") {
+		if curDir, err := config.Dir(); err != nil || filepath.Clean(curDir) != filepath.Clean(d.dir) {
+			launch.SetEnv("MAKO_HOME", d.dir)
+		}
+	}
+	if !hasLaunchEnvKey(launch.Env, "BROWSER") && strings.TrimSpace(os.Getenv("BROWSER")) == "" {
+		effectivePath := cmp.Or(agent.LookupChildEnv(launch.Env, "PATH"), os.Getenv("PATH"))
+		if hasExecutableInPath("mako-open", effectivePath) {
+			launch.SetEnv("BROWSER", "mako-open")
+		}
+	}
+}
+
+func hasLaunchEnvKey(env map[string]string, key string) bool {
+	if len(env) == 0 {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		want := strings.ToUpper(key)
+		for k := range env {
+			if strings.ToUpper(k) == want {
+				return true
+			}
+		}
+		return false
+	}
+	_, ok := env[key]
+	return ok
+}
+
+func hasExecutableInPath(name, pathEnv string) bool {
+	if name == "" || pathEnv == "" {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		rawExt := os.Getenv("PATHEXT")
+		if rawExt == "" {
+			rawExt = ".COM;.EXE;.BAT;.CMD"
+		}
+		exts := strings.Split(strings.ToLower(rawExt), ";")
+		for _, dir := range filepath.SplitList(pathEnv) {
+			if dir == "" {
+				continue
+			}
+			for _, ext := range exts {
+				if ext == "" {
+					continue
+				}
+				if info, err := os.Stat(filepath.Join(dir, name+ext)); err == nil && !info.IsDir() {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir == "" {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // waitSessionCleanupByID waits for an exited or slept session with the same ID

@@ -110,6 +110,9 @@ func secretsCmd(env secretsEnv, args []string) error {
 		}
 		if err := kc.Delete(e.Service, e.Account); err != nil {
 			if !errors.Is(err, keychain.ErrNotFound) || !slices.Contains(listed, e) {
+				if errors.Is(err, keychain.ErrNotFound) {
+					return wrapNotFoundError(err)
+				}
 				return err
 			}
 		}

@@ -1282,7 +1282,10 @@ type HostSendPrompt struct {
 	ClearDraft bool                   `protobuf:"varint,3,opt,name=clear_draft,json=clearDraft,proto3" json:"clear_draft,omitempty"`
 	// keys submit it, as the front-end's terminal sends Enter; "\r" when
 	// empty.
-	Keys          []byte `protobuf:"bytes,4,opt,name=keys,proto3" json:"keys,omitempty"`
+	Keys []byte `protobuf:"bytes,4,opt,name=keys,proto3" json:"keys,omitempty"`
+	// submit_mode selects native agent Queue vs Steer submission while a turn
+	// is active (revision 88).
+	SubmitMode    SubmitMode `protobuf:"varint,5,opt,name=submit_mode,json=submitMode,proto3,enum=mako.v2.SubmitMode" json:"submit_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1343,6 +1346,13 @@ func (x *HostSendPrompt) GetKeys() []byte {
 		return x.Keys
 	}
 	return nil
+}
+
+func (x *HostSendPrompt) GetSubmitMode() SubmitMode {
+	if x != nil {
+		return x.SubmitMode
+	}
+	return SubmitMode_SUBMIT_MODE_UNSPECIFIED
 }
 
 type HostCancelQueued struct {
@@ -1563,13 +1573,15 @@ const file_mako_v2_host_proto_rawDesc = "" +
 	"\x0fanswer_approval\x18\r \x01(\v2\x17.mako.v2.AnswerApprovalH\x00R\x0eanswerApprovalB\b\n" +
 	"\x06action\"\"\n" +
 	"\fHostSetDraft\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text\"o\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"\xa5\x01\n" +
 	"\x0eHostSendPrompt\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\bR\x05queue\x12\x1f\n" +
 	"\vclear_draft\x18\x03 \x01(\bR\n" +
 	"clearDraft\x12\x12\n" +
-	"\x04keys\x18\x04 \x01(\fR\x04keys\"\"\n" +
+	"\x04keys\x18\x04 \x01(\fR\x04keys\x124\n" +
+	"\vsubmit_mode\x18\x05 \x01(\x0e2\x13.mako.v2.SubmitModeR\n" +
+	"submitMode\"\"\n" +
 	"\x10HostCancelQueued\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"z\n" +
 	"\x13SessionActionResult\x12\x10\n" +
@@ -1618,6 +1630,7 @@ var file_mako_v2_host_proto_goTypes = []any{
 	(*SubAgent)(nil),              // 23: mako.v2.SubAgent
 	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
 	(*AnswerApproval)(nil),        // 25: mako.v2.AnswerApproval
+	(SubmitMode)(0),               // 26: mako.v2.SubmitMode
 }
 var file_mako_v2_host_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.HostSubscribed.state:type_name -> mako.v2.HostState
@@ -1650,11 +1663,12 @@ var file_mako_v2_host_proto_depIdxs = []int32{
 	15, // 27: mako.v2.SessionAction.send_prompt:type_name -> mako.v2.HostSendPrompt
 	16, // 28: mako.v2.SessionAction.cancel_queued:type_name -> mako.v2.HostCancelQueued
 	25, // 29: mako.v2.SessionAction.answer_approval:type_name -> mako.v2.AnswerApproval
-	30, // [30:30] is the sub-list for method output_type
-	30, // [30:30] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	26, // 30: mako.v2.HostSendPrompt.submit_mode:type_name -> mako.v2.SubmitMode
+	31, // [31:31] is the sub-list for method output_type
+	31, // [31:31] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_host_proto_init() }
