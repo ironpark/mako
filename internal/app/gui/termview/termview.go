@@ -45,6 +45,12 @@ type Style struct {
 	Scrollback   int
 	FormatExit   func(code int) string
 	FormatErr    func(err error) string
+	// YieldChord reports whether ev belongs to a window-level key sequence or
+	// active modal key mode rather than the terminal.
+	YieldChord func(ev ggui.KeyEvent) bool
+	// KeyGrabbed reports whether a temporary window-level sequence or modal
+	// capture holds focus so transient focus transitions are not reported to PTY.
+	KeyGrabbed func() bool
 }
 
 func defaultStyle() Style {
@@ -438,7 +444,15 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		t.focused = ev.Kind == ggui.KeyFocus
-		t.conn.focusView(t.focused)
+		var grabbed bool
+		if t.Style != nil {
+			if st := t.Style(); st.KeyGrabbed != nil && st.KeyGrabbed() {
+				grabbed = true
+			}
+		}
+		if !grabbed {
+			t.conn.focusView(t.focused)
+		}
 		t.blink = time.Time{}
 		if !t.focused {
 			t.imeSession.Confirm()
@@ -831,6 +845,11 @@ func (t *View) ConsumesKey(ev ggui.KeyEvent) bool { return ev.Kind == ggui.KeyPr
 // shortcut, so the terminal can decide whether Ctrl+C copies or interrupts.
 // Dedicated copy is claimed only with selected text, leaving ⌘C to the app otherwise.
 func (t *View) ClaimsChord(ev ggui.KeyEvent) bool {
+	if t.Style != nil {
+		if st := t.Style(); st.YieldChord != nil && st.YieldChord(ev) {
+			return false
+		}
+	}
 	switch {
 	case ev.Key == ggui.KeyTab, isPaste(ev), isSelectAll(ev):
 		return true

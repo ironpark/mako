@@ -58,6 +58,7 @@ func window(m *model) ggui.Widget {
 		layoutBar(m),
 		pluginAskBar(m),
 		pluginAgentBar(m),
+		keyCaptureOverlay(m),
 		// Under the dialogs settings open, a folder's picker say.
 		settingsDialog(m),
 		folderPickerDialog(m),
@@ -506,6 +507,7 @@ func workspaceHeader(m *model) ggui.Widget {
 		titlebarGap(room, 2),
 		toggle(false),
 		widget.Expanded(title),
+		keymapStatusBadge(m),
 		toggle(true),
 	).Gap(8)).Pad(0, 10, 0, 0).BindHeight(m.headerHeightVal()))
 }

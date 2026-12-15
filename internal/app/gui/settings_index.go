@@ -36,6 +36,8 @@ var settingsIndex = []settingsEntry{
 	{Section: "spaces", Heading: "", Title: "All sessions", Hint: "A space of every session, before the others. Left out, the sidebar shows only the spaces you add."},
 	{Section: "spaces", Heading: "", Title: "Default space", Hint: "Where a new project goes that the owners of no space place."},
 	{Section: "spaces", Heading: "", Title: "Copy from another node", Hint: "Take the spaces, projects, names, looks and pins of a node's windows in place of these. A node shows its own only to one it lets in."},
+	{Section: "shortcuts", Heading: "", Title: "Sequence timeout", Hint: "Milliseconds to wait for the next key in a multi-step sequence."},
+	{Section: "shortcuts", Heading: "", Title: "Modal key modes", Hint: "Named temporary key modes configured under key_modes in gui.json. Press Esc to exit any active mode."},
 	{Section: "shortcuts", Heading: "", Title: "Copy selection", Hint: ""},
 	{Section: "shortcuts", Heading: "", Title: "Paste", Hint: "Bracketed when the program asks for it."},
 	{Section: "shortcuts", Heading: "", Title: "Select all", Hint: "The whole scrollback."},

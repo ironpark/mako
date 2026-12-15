@@ -35,6 +35,7 @@ type Style struct {
 	FontSize    float64
 	LineHeight  float64
 	CursorBlink bool
+	YieldChord  func(ev ggui.KeyEvent) bool
 }
 
 // Editor edits a file's text in a grid of monospaced cells.
@@ -1044,6 +1045,11 @@ func (e *Editor) ConsumesKey(ev ggui.KeyEvent) bool {
 func (e *Editor) ClaimsChord(ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress {
 		return false
+	}
+	if e.style != nil {
+		if st := e.style(); st.YieldChord != nil && st.YieldChord(ev) {
+			return false
+		}
 	}
 	switch ev.Key {
 	case ggui.KeyArrowUp, ggui.KeyArrowDown, ggui.KeyPageUp, ggui.KeyPageDown:

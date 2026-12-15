@@ -29,6 +29,7 @@ mako access                   # this machine's key, requests, and the keys let i
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 mako whoami [--json]          # current node, connection mode, session, and project
+mako keymap [--check] [--json] # inspect GUI shortcuts, sequences, modal modes, and conflicts
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
 ```
@@ -141,7 +142,8 @@ reattaches to them.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.
-- **Command palette** (⌘K), **go to file** (⌘P), and English and Korean
+- **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
+  and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.
 - **Remote SSH hosts.** Connect to any Linux or macOS server over OpenSSH
   directly from the New Session **Environment** picker (**Add SSH host…**) or
@@ -387,6 +389,59 @@ Code. It is off by default. See [AHP endpoint](ahp.md) and
 `config.json`, in OpenSSH's format: other machines' own keys, which
 `mako access` prints, and SSH keys. Edit it by hand or with `mako access`,
 `allow`, `deny`, `trust` and `revoke`; a change holds at once.
+
+**Keyboard shortcuts, multi-step sequences, and modal key modes (`gui.json`).**
+The desktop app stores its keyboard bindings in `gui.json` inside `MAKO_HOME`
+(edited in **Settings ▸ Shortcuts** or directly in `gui.json`). Both primary
+`shortcuts` overrides and custom `key_sequences` support multi-step `>` chord
+sequences (such as `"ctrl+b>c"` or `"ctrl+b>%"`) with a configurable pending
+timeout (`sequence_timeout_ms`, default `1500` ms) and live header indicator;
+pressing `Escape` cancels any pending prefix cleanly. `key_modes` defines named
+modal key modes (such as a tmux/Vim-style `resize` or `goto` mode) entered via
+`"mode:<name>"` (or `"mode:enter:<name>"`) with `exclusive` (swallow unmatched
+keys vs pass them through) and `one_shot` (exit automatically after one action
+vs stay sticky) options; every modal mode always exits cleanly on `Escape` (or
+`"mode:exit"`):
+
+```json
+{
+  "sequence_timeout_ms": 1500,
+  "shortcuts": {
+    "new_session": "ctrl+b>c"
+  },
+  "key_sequences": {
+    "ctrl+b>%": "split_pane_right",
+    "ctrl+b>\"": "split_pane_down",
+    "ctrl+b>r": "mode:resize"
+  },
+  "key_modes": {
+    "resize": {
+      "description": "Resize and equalize split panes",
+      "exclusive": true,
+      "one_shot": false,
+      "bindings": {
+        "h": "resize_pane_left",
+        "j": "resize_pane_down",
+        "k": "resize_pane_up",
+        "l": "resize_pane_right",
+        "=": "reset_pane_sizes",
+        "q": "mode:exit"
+      }
+    }
+  }
+}
+```
+
+Inspect resolved bindings and check for exact-duplicate conflicts,
+prefix-shadowing conflicts (such as `ctrl+b` vs `ctrl+b>c`), malformed chords,
+unknown actions, or undefined target modes without starting a daemon:
+
+```sh
+mako keymap                         # list resolved normal and modal bindings
+mako keymap --platform linux --check # exit 1 if any conflicts or invalid bindings exist
+mako keymap conflicts [--json]      # show only conflicts and validation issues
+mako keymap modes [--json]          # list configured modal key modes
+```
 
 **Automatic session and trusted program restore (`restore`).** Across a host
 reboot or crash (where `mako-core` processes no longer exist), `makod` can

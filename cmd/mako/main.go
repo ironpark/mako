@@ -56,6 +56,7 @@ Usage:
                                      view, set, or clear a session's goal
   mako agents                       list agents and profiles this node can launch
   mako whoami [--json]              show active node, connection mode, session, and project context
+  mako keymap [--check] [--json]    inspect GUI keyboard shortcuts, sequences, modal modes, and conflicts
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
 Daemon (local background daemon lifecycle):
@@ -65,6 +66,14 @@ Daemon (local background daemon lifecycle):
                                      stop the local daemon gracefully (or close live sessions with -kill-sessions)
   mako daemon restart [-force]      restart the local daemon
   mako daemon logs [-n 100] [-f]    show or follow the local daemon log (makod.log)
+
+Keymap (GUI keyboard shortcuts, multi-step '>' sequences, and modal key modes):
+  mako keymap [list|inspect] [--config <gui.json>] [--platform <os>] [--mode <name>] [--conflicts] [--check] [--json]
+                                     show resolved normal and modal bindings and flag conflicts
+  mako keymap conflicts [--config <gui.json>] [--platform <os>] [--mode <name>] [--json]
+                                     list keymap conflicts and invalid bindings (exits 1 if any)
+  mako keymap modes [--config <gui.json>] [--platform <os>] [--json]
+                                     list configured named modal key modes
 
 Projects:
   mako projects [list]              list workspace projects
@@ -252,6 +261,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
+	}
+	if args[0] == "keymap" {
+		return keymapCmd(args[1:], os.Stdout, os.Stderr)
 	}
 	if args[0] == "meta" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
 		_, err := io.WriteString(os.Stdout, metaCmdUsage)

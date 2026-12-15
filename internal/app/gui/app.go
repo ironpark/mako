@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -196,7 +197,10 @@ func setup(m *model) {
 		if p.DaemonMode != prev.DaemonMode || p.Daemon != prev.Daemon {
 			m.applyDaemonMode()
 		}
-		if !maps.Equal(p.Shortcuts, prev.Shortcuts) {
+		if !maps.Equal(p.Shortcuts, prev.Shortcuts) ||
+			!maps.Equal(p.KeySequences, prev.KeySequences) ||
+			!reflect.DeepEqual(p.KeyModes, prev.KeyModes) ||
+			p.SequenceTimeoutMs != prev.SequenceTimeoutMs {
 			m.syncShortcuts()
 		}
 		if p.UpdateChannel != prev.UpdateChannel {

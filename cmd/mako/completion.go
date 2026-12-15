@@ -88,6 +88,21 @@ var (
 	dirValue  = valueSpec{Directive: directiveDirs}
 )
 
+var keymapPlatformChoices = []completionItem{
+	{Value: "darwin", Description: "macOS modifier resolution (cmd -> Meta)"},
+	{Value: "linux", Description: "Linux modifier resolution (cmd -> Ctrl)"},
+	{Value: "windows", Description: "Windows modifier resolution (cmd -> Ctrl)"},
+}
+
+var keymapInspectFlags = []cliFlagSpec{
+	{Name: "config", ValueName: "path", Summary: "Path to gui.json", DoubleDash: true, Value: fileValue},
+	{Name: "platform", ValueName: "os", Summary: "Platform modifier resolution (darwin, linux, windows)", DoubleDash: true, Value: valueSpec{Choices: keymapPlatformChoices}},
+	{Name: "mode", ValueName: "name", Summary: "Filter to normal or a named modal key mode", DoubleDash: true},
+	{Name: "conflicts", Summary: "Show only bindings with conflicts and validation issues", DoubleDash: true},
+	{Name: "check", Summary: "Exit non-zero when conflicts or invalid bindings exist", DoubleDash: true},
+	{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+}
+
 var cliGlobalFlags = []cliFlagSpec{
 	{Name: "daemon", ValueName: "path", Summary: "Daemon socket path", Value: fileValue},
 	{Name: "no-autostart", Summary: "Do not start the local daemon automatically"},
@@ -240,6 +255,43 @@ var cliCommandCatalog = []cliCommandSpec{
 		Summary: "Show the active node, connection mode, session, and project context",
 		Flags: []cliFlagSpec{
 			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+	},
+	{
+		Name:    "keymap",
+		Summary: "Inspect GUI keyboard shortcuts, multi-step sequences, modal modes, and conflicts",
+		Flags:   keymapInspectFlags,
+		Subcommands: []cliCommandSpec{
+			{
+				Name:    "list",
+				Aliases: []string{"ls"},
+				Summary: "Show resolved normal and modal bindings",
+				Flags:   keymapInspectFlags,
+			},
+			{
+				Name:    "inspect",
+				Summary: "Show resolved normal and modal bindings",
+				Flags:   keymapInspectFlags,
+			},
+			{
+				Name:    "conflicts",
+				Summary: "List exact-duplicate, prefix-shadowing, and validation issues",
+				Flags: []cliFlagSpec{
+					{Name: "config", ValueName: "path", Summary: "Path to gui.json", DoubleDash: true, Value: fileValue},
+					{Name: "platform", ValueName: "os", Summary: "Platform modifier resolution (darwin, linux, windows)", DoubleDash: true, Value: valueSpec{Choices: keymapPlatformChoices}},
+					{Name: "mode", ValueName: "name", Summary: "Filter to normal or a named modal key mode", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:    "modes",
+				Summary: "List configured named modal key modes",
+				Flags: []cliFlagSpec{
+					{Name: "config", ValueName: "path", Summary: "Path to gui.json", DoubleDash: true, Value: fileValue},
+					{Name: "platform", ValueName: "os", Summary: "Platform modifier resolution (darwin, linux, windows)", DoubleDash: true, Value: valueSpec{Choices: keymapPlatformChoices}},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
 		},
 	},
 	{
