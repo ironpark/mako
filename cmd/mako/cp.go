@@ -555,6 +555,12 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 	return res, nil
 }
 
+// plainEntryName reports whether name is one path element on every platform a
+// copy may write to.
+func plainEntryName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
+}
+
 func joinTargetPath(remote bool, dir, name string) string {
 	if remote {
 		return joinRemotePath(dir, name)
@@ -692,6 +698,11 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 	for _, entry := range dirListing.GetEntries() {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// The listing is the other node's word: a name that is more than one
+		// path element would be written outside the destination.
+		if !plainEntryName(entry.GetName()) {
+			return fmt.Errorf("%s lists an entry named %q, which is not a file name", srcDir, entry.GetName())
 		}
 		childSrc := joinRemotePath(srcDir, entry.GetName())
 		childDst := joinTargetPath(dst.Remote, dstDir, entry.GetName())

@@ -412,3 +412,16 @@ func TestCpAtomicRollbackOnMidTransferError(t *testing.T) {
 	}
 	assertNoCpTempFiles(t, remoteDstDir)
 }
+
+func TestPlainEntryName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"a.txt": true, ".env": true, "..hidden": true, "a b": true,
+		"": false, ".": false, "..": false,
+		"../x": false, "a/b": false, "/abs": false,
+		`..\x`: false, `a\b`: false, "a\x00b": false,
+	} {
+		if got := plainEntryName(name); got != want {
+			t.Errorf("plainEntryName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
