@@ -631,7 +631,7 @@ func visibleLayoutNode(root *layoutNode, detached map[paneRef]bool, key string) 
 	if root == nil {
 		return nil
 	}
-	if root.Zoomed > 0 && !detached[paneRef{Key: key, GroupID: root.Zoomed}] {
+	if root.isPaneZoomed(root.Zoomed) && !detached[paneRef{Key: key, GroupID: root.Zoomed}] {
 		for _, l := range root.leaves() {
 			if l.Group != nil && l.Group.ID == root.Zoomed {
 				return l

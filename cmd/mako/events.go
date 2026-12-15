@@ -971,18 +971,11 @@ func effectiveSessionEventStatus(s *protocol.SessionInfo) string {
 }
 
 func sessionExitCodePtr(s *protocol.SessionInfo) *int64 {
-	if s == nil {
+	if s == nil || s.ExitCode == nil {
 		return nil
 	}
-	if s.ExitCode != nil {
-		code := s.GetExitCode()
-		return &code
-	}
-	if s.GetState() == protocol.StateExited {
-		zero := int64(0)
-		return &zero
-	}
-	return nil
+	code := s.GetExitCode()
+	return &code
 }
 
 func sessionExitCodeChanged(a, b *protocol.SessionInfo) bool {

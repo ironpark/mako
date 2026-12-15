@@ -1581,4 +1581,181 @@ func TestHelpOutputOfflineHelpExitCodeClassificationAndCleanJSONErrors(t *testin
 			t.Fatalf("%s: unexpected JSON error payload %+v", tc.name, payload)
 		}
 	}
+
+	// Inline #6: Daemon/remote operational errors containing " needs a " or " takes a "
+	// must NOT be misclassified as exit code 2 (usage_error).
+	for _, opMsg := range []string{
+		"plugin foo needs a restart",
+		"remote service takes a lock",
+		"git: repository needs an initial commit",
+	} {
+		if code, errCode, _, _ := classifyCLIError(errors.New(opMsg)); code != exitOperational || errCode != errCodeOperational {
+			t.Fatalf("operational message %q misclassified as (%d, %q), want (%d, %q)", opMsg, code, errCode, exitOperational, errCodeOperational)
+		}
+	}
+
+	// Inline #10: Stored malformed document `{"First":{},"Second":{}}` must not panic
+	// when `mako layout focus <session>` focuses a running session.
+	focusDir := t.TempDir()
+	focusSess, err := c.Open(ctx, &protocol.OpenSession{
+		Agent:   agentspec.ShellName,
+		Name:    "malformed-doc-sess",
+		Project: focusDir,
+		Args:    []string{"-c", "sleep 30"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatalf("Open focusSess: %v", err)
+	}
+	t.Cleanup(func() {
+		kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer kcancel()
+		_ = c.Kill(kctx, &protocol.CloseSession{SessionId: focusSess.GetId()})
+	})
+	if _, err := c.SetWorkspace(ctx, &protocol.Workspace{
+		State: &protocol.WorkspaceState{
+			Layouts: map[string]*protocol.LayoutEntry{
+				"all|": {Doc: []byte(`{"First":{},"Second":{}}`)},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("SetWorkspace malformed doc: %v", err)
+	}
+	var focusBuf bytes.Buffer
+	if err := layoutCmd(ctx, c, "", focusDir, []string{"focus", focusSess.GetId(), "--json"}, &focusBuf); err != nil {
+		t.Fatalf("layout focus on malformed stored doc failed: %v", err)
+	}
+	var focusView layoutViewJSON
+	if err := json.Unmarshal(focusBuf.Bytes(), &focusView); err != nil || focusView.ActiveSession != focusSess.GetId() {
+		t.Fatalf("unexpected focus view after malformed doc recovery: %s (err=%v)", focusBuf.String(), err)
+	}
+}
+
+func TestEventsOmitUnknownExitCodeAndNoNodePrefixFallback(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	ctx := context.Background()
+
+	local := &protocol.Node{Id: "node-local-1111", Name: "alpha"}
+	peer1 := &protocol.Node{Id: "node-peer-2222", Name: "beta"}
+	peer2 := &protocol.Node{Id: "node-peer-2299", Name: "gamma"}
+
+	// Inline #5 (node side): Once --node "node-peer-22" resolves to "node-peer-2222",
+	// a later node "node-peer-2299" must not leak through prefix fallback.
+	src := &fakeEventSnapshotSource{
+		nodes: []*protocol.Node{local, peer1},
+		sessions: []*protocol.SessionInfo{
+			{Id: "s-unknown-exit", NodeId: peer1.Id, Agent: "claude", State: protocol.StateRunning},
+			{Id: "s-zero-exit", NodeId: peer1.Id, Agent: "claude", State: protocol.StateRunning},
+		},
+		ws: &protocol.WorkspaceState{},
+		remoteWS: map[string]*protocol.WorkspaceState{
+			peer1.Id: {},
+		},
+	}
+	tracker := newEventStateTracker(local)
+	nodeFilter := &eventFilter{nodeRef: "node-peer-22"}
+	if _, err := tracker.step(ctx, src, &protocol.Changed{Nodes: true, Sessions: true, Workspace: true}, true, nodeFilter); err != nil {
+		t.Fatalf("initial step: %v", err)
+	}
+	if nodeFilter.nodeID != peer1.Id {
+		t.Fatalf("expected nodeID resolved to %s, got %s", peer1.Id, nodeFilter.nodeID)
+	}
+
+	// Add peer2 (same prefix "node-peer-22") and transition both peer1 sessions to exited:
+	// - s-unknown-exit has ExitCode == nil (daemon gave none -> must omit exit_code, matching ls --json)
+	// - s-zero-exit has ExitCode == &0 (explicit 0 -> must emit exit_code: 0)
+	zero := int64(0)
+	src.nodes = []*protocol.Node{local, peer1, peer2}
+	src.sessions = []*protocol.SessionInfo{
+		{Id: "s-unknown-exit", NodeId: peer1.Id, Agent: "claude", State: protocol.StateExited, ExitCode: nil},
+		{Id: "s-zero-exit", NodeId: peer1.Id, Agent: "claude", State: protocol.StateExited, ExitCode: &zero},
+		{Id: "s-peer2", NodeId: peer2.Id, Agent: "claude", State: protocol.StateRunning},
+	}
+	evs, err := tracker.step(ctx, src, &protocol.Changed{Nodes: true, Sessions: true}, false, nodeFilter)
+	if err != nil {
+		t.Fatalf("second step: %v", err)
+	}
+	var matched []cliLifecycleEvent
+	for _, ev := range evs {
+		if nodeFilter.matches(ev) {
+			matched = append(matched, ev)
+		}
+	}
+	if len(matched) != 2 {
+		t.Fatalf("expected exactly 2 events for %s (no leak from %s), got %+v", peer1.Id, peer2.Id, matched)
+	}
+	for _, ev := range matched {
+		if ev.NodeID != peer1.Id {
+			t.Fatalf("leaked event from wrong node: %+v", ev)
+		}
+		switch ev.SessionID {
+		case "s-unknown-exit":
+			if ev.ExitCode != nil {
+				t.Fatalf("expected nil ExitCode when daemon gave none, got %d", *ev.ExitCode)
+			}
+		case "s-zero-exit":
+			if ev.ExitCode == nil || *ev.ExitCode != 0 {
+				t.Fatalf("expected explicit ExitCode=0, got %v", ev.ExitCode)
+			}
+		default:
+			t.Fatalf("unexpected session event: %+v", ev)
+		}
+	}
+}
+
+func FuzzEventFilterMatchesType(f *testing.F) {
+	for _, seed := range []struct{ raw, eventType string }{
+		{"", "session.created"},
+		{"*", "session.created"},
+		{"session.*", "session.exited"},
+		{"session,layout.updated", "layout.updated"},
+		{"node.,daemon.*", "node.added"},
+		{"session.approval", "session.status"},
+	} {
+		f.Add(seed.raw, seed.eventType)
+	}
+	f.Fuzz(func(t *testing.T, raw, eventType string) {
+		patterns, err := parseEventTypePatterns(raw)
+		if err != nil {
+			if code, _, _, _ := classifyCLIError(err); code != exitUsage {
+				t.Fatalf("parseEventTypePatterns(%q) error classified as %d, want %d: %v", raw, code, exitUsage, err)
+			}
+			return
+		}
+		filter := &eventFilter{typePatterns: patterns}
+		got := filter.matchesType(eventType)
+		if len(filter.typePatterns) == 0 && !got {
+			t.Fatalf("empty type filter rejected %q", eventType)
+		}
+	})
+}
+
+func FuzzClassifyCLIError(f *testing.F) {
+	for _, seed := range []string{
+		"",
+		"boom",
+		"flag provided but not defined: -bad",
+		"unknown session \"abc\"",
+		"plugin foo needs a restart",
+		"git: command not found",
+		"send needs a session ID",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, msg string) {
+		code, errCode, _, quiet := classifyCLIError(errors.New(msg))
+		if quiet || code == exitOK || errCode == "" {
+			t.Fatalf("non-nil error %q classified as exit=%d code=%q quiet=%v", msg, code, errCode, quiet)
+		}
+		var buf bytes.Buffer
+		rendered := renderCLIError(&buf, errors.New(msg), true)
+		if rendered != code {
+			t.Fatalf("renderCLIError=%d != classifyCLIError=%d", rendered, code)
+		}
+		var payload cliJSONError
+		if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &payload); err != nil {
+			t.Fatalf("renderCLIError invalid JSON for %q: %v (%s)", msg, err, buf.String())
+		}
+	})
 }

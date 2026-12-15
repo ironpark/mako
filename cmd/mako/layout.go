@@ -466,7 +466,12 @@ func layoutFocusCmd(ctx context.Context, c *client.Client, nodeID string, args [
 			focusID := base.EffectiveFocus(envSession)
 			g := base.FindGroup(focusID)
 			if g == nil {
-				g = base.Groups()[0]
+				if groups := base.Groups(); len(groups) > 0 {
+					g = groups[0]
+				} else {
+					base = workspace.NewPaneTree()
+					g = base.Groups()[0]
+				}
 			}
 			if !slices.Contains(g.Tabs, s.GetId()) {
 				g.Tabs = append(g.Tabs, s.GetId())

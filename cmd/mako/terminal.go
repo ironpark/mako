@@ -78,7 +78,7 @@ func buildSendRequest(args []string, stdin io.Reader, stderr io.Writer) (*protoc
 		return nil, err
 	}
 	if len(pos) < 1 {
-		return nil, errors.New("send needs a session ID")
+		return nil, usageErrorf("send needs a session ID")
 	}
 	sessionID := pos[0]
 	textArgs := pos[1:]
@@ -86,7 +86,7 @@ func buildSendRequest(args []string, stdin io.Reader, stderr io.Writer) (*protoc
 	var text string
 	if *fromStdin {
 		if len(textArgs) > 0 {
-			return nil, errors.New("send -stdin takes no text arguments")
+			return nil, usageErrorf("send -stdin takes no text arguments")
 		}
 		data, err := io.ReadAll(io.LimitReader(stdin, maxSendStdinBytes+1))
 		if err != nil {
@@ -100,7 +100,7 @@ func buildSendRequest(args []string, stdin io.Reader, stderr io.Writer) (*protoc
 		text = strings.Join(textArgs, " ")
 	}
 	if text == "" && !*enter {
-		return nil, errors.New("send needs text, -stdin, or -enter")
+		return nil, usageErrorf("send needs text, -stdin, or -enter")
 	}
 
 	req := &protocol.Send{
@@ -146,10 +146,10 @@ func sendKeyCmd(ctx context.Context, c *client.Client, nodeID string, args []str
 		return err
 	}
 	if *delay < 0 {
-		return errors.New("send-key -delay must be non-negative")
+		return usageErrorf("send-key -delay must be non-negative")
 	}
 	if len(pos) < 2 {
-		return errors.New("send-key needs a session ID and at least one key name")
+		return usageErrorf("send-key needs a session ID and at least one key name")
 	}
 	sessionID := pos[0]
 	keys := pos[1:]
@@ -214,7 +214,7 @@ func captureCmd(ctx context.Context, c *client.Client, nodeID string, args []str
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("capture needs a session ID")
+		return usageErrorf("capture needs a session ID")
 	}
 	format, err := normalizeCLICaptureFormat(*formatFlag)
 	if err != nil {
@@ -258,10 +258,10 @@ func waitCmd(ctx context.Context, c *client.Client, nodeID string, args []string
 		return err
 	}
 	if *timeout < 0 {
-		return errors.New("wait -timeout must be non-negative")
+		return usageErrorf("wait -timeout must be non-negative")
 	}
 	if len(pos) != 1 {
-		return errors.New("wait needs a session ID")
+		return usageErrorf("wait needs a session ID")
 	}
 	sessionID := pos[0]
 	waitCtx := ctx

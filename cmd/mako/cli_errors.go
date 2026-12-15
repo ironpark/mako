@@ -214,9 +214,12 @@ func isUsageErrorMessage(lower string) bool {
 		"flag needs an argument:",
 		"invalid value ",
 		"invalid boolean value ",
+		"invalid -",
 		"unknown command ",
 		"unknown flag ",
 		"unexpected argument",
+		"unexpected positional argument",
+		"unsupported capture format ",
 		"usage:",
 	} {
 		if strings.HasPrefix(lower, prefix) {
@@ -229,23 +232,34 @@ func isUsageErrorMessage(lower string) bool {
 		strings.Contains(lower, " shell ")) {
 		return true
 	}
-	for _, sub := range []string{
-		" takes no arguments",
-		" takes no positional arguments",
-		" needs a ",
-		" needs an ",
-		" needs text",
-		" takes a ",
-		" takes one ",
-		"unsupported capture format ",
-		"must be non-negative",
-		"must be >= 0",
-	} {
-		if strings.Contains(lower, sub) {
-			return true
+	if hasCLICommandPrefix(lower) {
+		for _, sub := range []string{
+			" takes no arguments",
+			" takes no positional arguments",
+			" takes no text arguments",
+			" needs a ",
+			" needs an ",
+			" needs text",
+			" takes a ",
+			" takes one ",
+			"must be non-negative",
+			"must be >= 0",
+		} {
+			if strings.Contains(lower, sub) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func hasCLICommandPrefix(lower string) bool {
+	first, _, ok := strings.Cut(strings.TrimSpace(lower), " ")
+	if !ok || first == "" {
+		return false
+	}
+	first = strings.TrimSuffix(first, ":")
+	return first == "mako" || findCommand(cliCommandCatalog, first) != nil
 }
 
 func isNotFoundErrorMessage(lower string) bool {
