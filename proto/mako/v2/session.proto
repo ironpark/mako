@@ -328,6 +328,10 @@ message AgentControls {
   // model_catalog gives names and metadata for this session's models when
   // the running agent discovers them independently of its launch defaults (revision 72).
   repeated AgentModel model_catalog = 5;
+  // tui_actions lists canonical agent-agnostic TUI actions currently bound or
+  // available on this running PTY session (revision 88): "rewind",
+  // "toggle_transcript", "background_tasks", "artifact_review".
+  repeated string tui_actions = 6;
 }
 
 // ConfigureAgent sets what of a session's agent is given: its permission
@@ -537,6 +541,13 @@ message AnswerQuestion {
   repeated QuestionAnswer answers = 4;
 }
 
+// SubmitMode selects how a message is submitted while an agent turn is active (revision 88).
+enum SubmitMode {
+  SUBMIT_MODE_UNSPECIFIED = 0;
+  SUBMIT_MODE_STEER = 1;
+  SUBMIT_MODE_QUEUE = 2;
+}
+
 // Send types into a session without attaching to it: text pasted as its
 // program asked for pastes, bracketed or not, then keys as they are, as
 // "\r" submits it or "\x1b" interrupts. The reply is its SessionInfo.
@@ -552,6 +563,13 @@ message Send {
   // raw writes text and keys directly to the PTY without bracketed paste
   // wrapping or agent prompt delivery hooks (revision 71).
   bool raw = 6;
+  // submit_mode selects Queue vs Steer submission when sending text while the
+  // session's agent is working (revision 88).
+  SubmitMode submit_mode = 7;
+  // tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+  // "toggle_transcript", "background_tasks", "artifact_review") resolved
+  // against the session's active keymap and terminal keyboard modes (revision 88).
+  string tui_action = 8;
 }
 
 // CaptureSession dumps a session's terminal screen and scrollback in plain

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,6 +15,39 @@ import (
 	"github.com/ironpark/mako/internal/agent/routines"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
+
+const routinesCmdUsage = `Usage:
+  mako routines [list]
+  mako routines add --name <name> [--trigger cron|forge_pr_opened|forge_ci_failed] [--schedule <expr>] [--agent <agent[:profile]>] [--project <dir>] [--prompt <text>]
+  mako routines remove <id-or-name>
+  mako routines enable <id-or-name>
+  mako routines disable <id-or-name>
+  mako routines run <id-or-name>
+  mako routines history [-limit <n>]
+`
+
+func routinesHelpIfRequested(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "-h", "-help", "--help", "help":
+		_, err := io.WriteString(stdout, routinesCmdUsage)
+		return true, err
+	case "history":
+		fs := newRoutinesHistoryFlagSet()
+		if err := fs.Parse(rest); errors.Is(err, flag.ErrHelp) {
+			return true, writeFlagUsage(stdout, "Usage: mako routines history [-limit <n>]", fs)
+		}
+	case "add":
+		_, err := routineSpec("", rest, stdout)
+		if errors.Is(err, flag.ErrHelp) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // routineClient is what the routines commands ask of the daemon: a
 // client.Client, or a test's stand-in.
@@ -42,6 +76,9 @@ func routinesCmd(ctx context.Context, c routineClient, nodeID string, args []str
 		return rest[0], nil
 	}
 	switch sub {
+	case "-h", "-help", "--help", "help":
+		_, err := io.WriteString(out, routinesCmdUsage)
+		return err
 	case "list", "ls":
 		reply, err := c.Routines(ctx, &protocol.ListRoutines{NodeId: nodeID, Runs: 1})
 		if err != nil {
@@ -49,8 +86,11 @@ func routinesCmd(ctx context.Context, c routineClient, nodeID string, args []str
 		}
 		return printRoutines(out, reply.GetRoutines())
 	case "add":
-		spec, err := routineSpec(nodeID, rest)
+		spec, err := routineSpec(nodeID, rest, out)
 		if err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
 			return err
 		}
 		reply, err := act("add", "", spec)
@@ -84,16 +124,19 @@ func routinesCmd(ctx context.Context, c routineClient, nodeID string, args []str
 		fmt.Fprintf(out, "%sd routine %s\n", sub, which)
 		return nil
 	case "history":
-		fs := flag.NewFlagSet("routines history", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		limit := fs.Int("limit", 20, "max records")
+		fs := newRoutinesHistoryFlagSet()
+		limit := fs.Lookup("limit")
 		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return writeFlagUsage(out, "Usage: mako routines history [-limit <n>]", fs)
+			}
 			return err
 		}
-		if *limit < 0 {
-			return fmt.Errorf("invalid -limit %d: must be >= 0", *limit)
+		limVal := limit.Value.(flag.Getter).Get().(int)
+		if limVal < 0 {
+			return fmt.Errorf("invalid -limit %d: must be >= 0", limVal)
 		}
-		reply, err := c.Routines(ctx, &protocol.ListRoutines{NodeId: nodeID, Runs: uint32(*limit)})
+		reply, err := c.Routines(ctx, &protocol.ListRoutines{NodeId: nodeID, Runs: uint32(limVal)})
 		if err != nil {
 			return err
 		}
@@ -117,10 +160,17 @@ func routinesCmd(ctx context.Context, c routineClient, nodeID string, args []str
 	}
 }
 
+func newRoutinesHistoryFlagSet() *flag.FlagSet {
+	fs := flag.NewFlagSet("routines history", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	_ = fs.Int("limit", 20, "max records")
+	return fs
+}
+
 // routineSpec is the routine routines add's flags describe; for the local
 // node its project defaults to cwd and is made absolute locally. For a
 // remote node (-node), -project must be given explicitly and is passed as-is.
-func routineSpec(nodeID string, args []string) (*protocol.Routine, error) {
+func routineSpec(nodeID string, args []string, helpOut io.Writer) (*protocol.Routine, error) {
 	fs := flag.NewFlagSet("routines add", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	name := fs.String("name", "", "routine name")
@@ -137,6 +187,9 @@ func routineSpec(nodeID string, args []string) (*protocol.Routine, error) {
 	maxPerPoll := fs.Int("max-per-poll", 0, "runs one Forge poll may start (default 1)")
 	cooldown := fs.String("cooldown", "", "least time between Forge-triggered runs, such as 30m; 0 for none (default 10m)")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) && helpOut != nil {
+			_ = writeFlagUsage(helpOut, "Usage: mako routines add --name <name> [flags]", fs)
+		}
 		return nil, err
 	}
 	if fs.NArg() > 0 {

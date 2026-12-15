@@ -30,6 +30,8 @@ type layoutNode struct {
 	Vertical      bool    // Second is below First rather than beside it
 	Ratio         float64 // First's share of the split
 	First, Second *layoutNode
+	Focused       int `json:",omitempty"` // focused pane group ID when persisted on root
+	Zoomed        int `json:",omitempty"` // maximized pane group ID when persisted on root
 }
 
 // dropEdge is where on a pane a tab is dropped.
@@ -137,12 +139,68 @@ func (n *layoutNode) maxID() int {
 }
 
 // prune closes panes left without tabs, a split giving way to its other
-// side, but keeps the last pane.
+// side, but keeps the last pane. If any pane collapses, Zoomed is cleared.
 func (n *layoutNode) prune() *layoutNode {
+	if n == nil {
+		return nil
+	}
+	origGroups := len(n.groups())
+	focused, zoomed := n.Focused, n.Zoomed
+	out := n.pruneSubtree()
+	if out == nil {
+		return nil
+	}
+	out.clearRootFlags()
+	if focused != 0 && out.group(focused) != nil {
+		out.Focused = focused
+	}
+	if zoomed != 0 && out.group(zoomed) != nil && len(out.groups()) == origGroups {
+		out.Zoomed = zoomed
+	}
+	return out
+}
+
+// samePaneTopology reports whether a and b have identical split and pane group
+// structure, ignoring tab contents, divider ratios, Focused, and Zoomed.
+func samePaneTopology(a, b *layoutNode) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if (a.Group != nil) != (b.Group != nil) {
+		return false
+	}
+	if a.Group != nil {
+		return a.Group.ID == b.Group.ID
+	}
+	return a.ID == b.ID && a.Vertical == b.Vertical &&
+		samePaneTopology(a.First, b.First) && samePaneTopology(a.Second, b.Second)
+}
+
+// isPaneZoomed reports whether pane groupID is currently maximized on n.
+func (n *layoutNode) isPaneZoomed(groupID int) bool {
+	return n != nil && groupID > 0 && n.Zoomed == groupID && n.group(groupID) != nil
+}
+
+// canZoomPane reports whether pane groupID can be maximized or restored on n.
+func (n *layoutNode) canZoomPane(groupID int) bool {
+	return n != nil && n.group(groupID) != nil && (len(n.groups()) > 1 || n.Zoomed != 0)
+}
+
+func (n *layoutNode) clearRootFlags() {
+	if n == nil {
+		return
+	}
+	n.Focused = 0
+	n.Zoomed = 0
+	n.First.clearRootFlags()
+	n.Second.clearRootFlags()
+}
+
+func (n *layoutNode) pruneSubtree() *layoutNode {
 	if n.Group != nil {
 		return n
 	}
-	first, second := n.First.prune(), n.Second.prune()
+	first, second := n.First.pruneSubtree(), n.Second.pruneSubtree()
 	switch {
 	case empty(first):
 		return second
@@ -307,11 +365,70 @@ func (m *model) editLayout(fn func(root *layoutNode) int) {
 	m.syncScopeToTab(active, false)
 }
 
-// focusGroup makes a pane current.
+// focusGroup makes a pane current, unzooming if another pane was maximized.
 func (m *model) focusGroup(id int) {
-	if m.layout.peekFocusGroup() != id {
+	tree := m.layout.peekTree()
+	if m.layout.peekFocusGroup() != id || (tree != nil && tree.Zoomed != 0 && tree.Zoomed != id) {
 		m.editLayout(func(*layoutNode) int { return id })
 	}
+}
+
+// isPaneZoomedInKey reports whether pane groupID is maximized in key's layout.
+func (m *model) isPaneZoomedInKey(key string, groupID int) bool {
+	return m.peekLayoutForKey(key).isPaneZoomed(groupID)
+}
+
+// canTogglePaneZoomInKey reports whether pane groupID in key's layout can be
+// maximized (more than one non-detached pane) or restored (zoom is active).
+func (m *model) canTogglePaneZoomInKey(key string, groupID int) bool {
+	root := m.peekLayoutForKey(key)
+	if !root.canZoomPane(groupID) {
+		return false
+	}
+	if root.Zoomed != 0 {
+		return true
+	}
+	visible := 0
+	for _, g := range root.groups() {
+		if !m.isPaneDetached(paneRef{Key: key, GroupID: g.ID}) {
+			visible++
+		}
+	}
+	return visible > 1
+}
+
+// togglePaneZoomInKey maximizes pane groupID within key's layout, or restores
+// split panes when groupID is already maximized.
+func (m *model) togglePaneZoomInKey(key string, groupID int) int {
+	return m.editLayoutForKey(key, func(root *layoutNode) int {
+		if root.group(groupID) == nil {
+			return 0
+		}
+		if root.Zoomed == groupID {
+			root.Zoomed = 0
+		} else if len(root.groups()) > 1 {
+			root.Zoomed = groupID
+			if root.Focused != 0 && root.Focused != root.Zoomed {
+				root.Focused = root.Zoomed
+			}
+		}
+		return groupID
+	})
+}
+
+// isCurrentPaneZoomed reports whether the main window's focused pane is maximized.
+func (m *model) isCurrentPaneZoomed() bool {
+	return m.isPaneZoomedInKey(m.ws.layoutKey, m.layout.peekFocusGroup())
+}
+
+// canZoomCurrentPane reports whether the main window's focused pane can toggle zoom.
+func (m *model) canZoomCurrentPane() bool {
+	return m.canTogglePaneZoomInKey(m.ws.layoutKey, m.layout.peekFocusGroup())
+}
+
+// toggleCurrentPaneZoom toggles maximization on the main window's focused pane.
+func (m *model) toggleCurrentPaneZoom() {
+	m.togglePaneZoomInKey(m.ws.layoutKey, m.layout.peekFocusGroup())
 }
 
 // showTab shows tab in its pane and makes that pane current, opening it

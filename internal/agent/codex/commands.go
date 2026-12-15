@@ -75,6 +75,11 @@ var builtins = []agent.Command{
 	{Name: "clear", Description: "Clear the terminal and start a new chat"},
 }
 
+// BuiltinCommands returns Codex's static built-in slash commands without disk I/O.
+func (*Agent) BuiltinCommands() []agent.Command {
+	return append([]agent.Command(nil), builtins...)
+}
+
 // Commands are Codex's own commands, the user's custom prompts (prompts:name),
 // user and system skills under CODEX_HOME/skills (~/.codex/skills), and
 // project skills under <project>/.agents/skills.

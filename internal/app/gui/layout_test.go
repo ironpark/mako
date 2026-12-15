@@ -2,6 +2,7 @@ package gui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -10,6 +11,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/workspace"
 )
 
 func paneTabs(m *model) [][]string {
@@ -585,5 +587,101 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	}
 	if ggui.Peek(m.layout.Dragging) || ggui.Peek(m.layout.ChipHeld) != "" {
 		t.Fatalf("drag/hold state not cleared after drop: dragging=%v held=%q", ggui.Peek(m.layout.Dragging), ggui.Peek(m.layout.ChipHeld))
+	}
+}
+
+func TestPaneZoomToggleUnzoomsOnFocusAndSplitAndKeepsFocusLocal(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.ws.layoutKey = layoutKey(allSpaceID, "")
+	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third"})
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
+	m.showTab("s1")
+	m.showTab("s2")
+	pane1 := m.layout.peekFocusGroup()
+	m.splitTab("s2", pane1, dropRight)
+	pane2 := m.layout.peekFocusGroup()
+
+	// Simulate an earlier CLI focus command having persisted Focused on root:
+	// subsequent GUI focus clicks must stay local and not rewrite docNow().
+	seeded := m.layout.peekTree().clone()
+	seeded.Focused = pane2
+	m.setLayoutFocus(seeded, pane2)
+	docBeforeClick := string(m.docNow())
+	m.focusGroup(pane1)
+	if m.layout.peekFocusGroup() != pane1 {
+		t.Fatalf("focusGroup(%d) did not update local FocusGroup", pane1)
+	}
+	if gotDoc := string(m.docNow()); gotDoc != docBeforeClick {
+		t.Fatalf("passive GUI focusGroup mutated persisted workspaceDoc:\nbefore: %s\nafter:  %s", docBeforeClick, gotDoc)
+	}
+
+	// Probe the UI to verify the pane header Maximize/Restore toggle button works.
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	defer p.Close()
+	p.Frame()
+
+	maxBtn, ok := p.Find(T("Maximize pane"))
+	if !ok {
+		t.Fatalf("expected Maximize pane button when 2 panes are visible")
+	}
+	p.Click(maxBtn.Center())
+	p.Frame()
+	if !m.isPaneZoomedInKey(m.ws.layoutKey, pane1) {
+		t.Fatalf("expected pane %d to be zoomed after clicking Maximize pane, got Zoomed=%d", pane1, m.layout.peekTree().Zoomed)
+	}
+	if m.layout.peekTree().Focused != pane1 || m.layout.peekTree().Zoomed != pane1 {
+		t.Fatalf("expected maximizing pane %d after CLI Focused=%d to realign Focused=%d Zoomed=%d, got Focused=%d Zoomed=%d",
+			pane1, pane2, pane1, pane1, m.layout.peekTree().Focused, m.layout.peekTree().Zoomed)
+	}
+	delta, derr := workspace.Diff(nil, nil, m.docNow())
+	if derr != nil {
+		t.Fatalf("workspace.Diff(docNow): %v", derr)
+	}
+	normKey := m.ws.layoutKey
+	if !strings.Contains(normKey, "|") {
+		normKey += "|"
+	}
+	entry := delta.GetLayouts()[normKey]
+	if entry == nil {
+		t.Fatalf("missing layout entry %q in workspace.Diff(docNow)", normKey)
+	}
+	parsedTree, perr := workspace.ParsePaneTree(entry.GetDoc())
+	if perr != nil {
+		t.Fatalf("workspace.ParsePaneTree(docNow entry): %v", perr)
+	}
+	if parsedTree.Zoomed != pane1 || parsedTree.Focused != pane1 {
+		t.Fatalf("ParsePaneTree round-trip of docNow() got Focused=%d Zoomed=%d, want (%d, %d)",
+			parsedTree.Focused, parsedTree.Zoomed, pane1, pane1)
+	}
+	vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
+	if vis == nil || vis.Group == nil || vis.Group.ID != pane1 {
+		t.Fatalf("visibleLayoutNode while zoomed = %+v, want single leaf %d", vis, pane1)
+	}
+	if _, ok := p.Find(T("Restore pane")); !ok {
+		t.Fatalf("expected Restore pane button on zoomed pane header")
+	}
+
+	// Activating a session in pane 2 (e.g. from sidebar) must exit zoom so pane 2 is visible.
+	m.showTab("s2")
+	p.Frame()
+	if m.layout.peekTree().Zoomed != 0 || m.layout.peekFocusGroup() != pane2 {
+		t.Fatalf("showTab(s2) while pane 1 zoomed left Zoomed=%d FocusGroup=%d, want (0, %d)", m.layout.peekTree().Zoomed, m.layout.peekFocusGroup(), pane2)
+	}
+	visAfterFocus := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
+	if visAfterFocus == nil || len(visAfterFocus.groups()) != 2 {
+		t.Fatalf("expected both panes visible after focusing pane 2, got %+v", visAfterFocus)
+	}
+
+	// Splitting while zoomed must also exit zoom.
+	m.showTab("s3")
+	m.togglePaneZoomInKey(m.ws.layoutKey, pane2)
+	if !m.isCurrentPaneZoomed() {
+		t.Fatalf("expected pane %d zoomed before split", pane2)
+	}
+	m.splitTab("s3", pane2, dropBottom)
+	if m.layout.peekTree().Zoomed != 0 {
+		t.Fatalf("expected splitTab while zoomed to clear Zoomed, got %d", m.layout.peekTree().Zoomed)
 	}
 }

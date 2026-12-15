@@ -357,7 +357,7 @@ func metaShowCmd(ctx context.Context, c *client.Client, nodeID, defaultProject s
 		}
 	}
 	if found == nil {
-		return fmt.Errorf("meta prompt %q not found", name)
+		return notFoundErrorf("meta prompt %q not found", name)
 	}
 
 	if *asJSON {

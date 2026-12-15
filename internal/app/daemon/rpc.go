@@ -443,6 +443,13 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 				Message: "meta prompts require an updated daemon on the target node",
 			}
 		}
+	case *protocol.DetectSessionPorts:
+		if node.GetRevision() > 0 && node.GetRevision() < protocol.RevisionForward {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "session port detection requires an updated daemon on the target node",
+			}
+		}
 	}
 	return d.peerStream(ctx, node)
 }

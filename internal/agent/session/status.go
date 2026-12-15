@@ -69,6 +69,7 @@ func (s *Session) watchTime() {
 		case <-s.done:
 			return
 		case now := <-t.C:
+			s.maybeRefreshTUIActions(now)
 			s.mu.Lock()
 			if s.state == protocol.StateRunning {
 				s.recomputeLocked(now)

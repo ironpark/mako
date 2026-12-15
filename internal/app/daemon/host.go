@@ -1346,9 +1346,10 @@ func (h *sessionHost) sendPrompt(ctx context.Context, origin *protocol.HostOrigi
 	case text == "" && len(keys) == 0:
 		return nil, errors.New("a prompt has text or keys")
 	}
-	// Text with no keys is submitted as the composer submits it, queued or
-	// not.
-	if text != "" && len(keys) == 0 {
+	mode := submitModeFromProto(p.GetSubmitMode())
+	// Text with no keys is submitted as the composer submits it when using the
+	// default submit mode (or when queued in the offline host prompt queue).
+	if text != "" && len(keys) == 0 && (p.GetSubmitMode() == protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED || p.GetQueue()) {
 		keys = []byte{'\r'}
 	}
 	if p.GetQueue() {
@@ -1360,7 +1361,7 @@ func (h *sessionHost) sendPrompt(ctx context.Context, origin *protocol.HostOrigi
 	if shut {
 		return nil, errHostClosed
 	}
-	if err := h.d.sendToSession(ctx, s, text, keys); err != nil {
+	if err := h.d.sendToSessionWithMode(ctx, s, text, keys, mode); err != nil {
 		if errors.Is(err, ErrDeliveryUncertain) && p.GetClearDraft() {
 			h.mu.Lock()
 			if !h.shut {
@@ -1582,6 +1583,23 @@ func (d *Daemon) handleSessionAction(ctx context.Context, stream *transport.Stre
 	}
 	if req, err := protocol.Body[*protocol.SessionAction](env); err == nil {
 		markExternalAnswer(ctx, req.GetAnswerApproval())
+		if req.GetSendPrompt().GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED &&
+			!d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
+			if err := d.denyPeerRequest(ctx, req); err != nil {
+				return err
+			}
+			if node, nerr := d.node(req.GetNodeId()); nerr == nil && node != nil && node.GetRevision() > 0 && node.GetRevision() < protocol.RevisionQueueSteer {
+				name := node.GetName()
+				if name == "" {
+					name = node.GetId()
+				}
+				return &protocol.CodedError{
+					Code: protocol.CodeUnsupported,
+					Message: fmt.Sprintf("node %s runs protocol revision %d (need >= %d for queue/steer submit mode); upgrade and restart makod on that node",
+						name, node.GetRevision(), protocol.RevisionQueueSteer),
+				}
+			}
+		}
 	}
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionActionResult, func(r *protocol.SessionAction) (*protocol.SessionActionResult, error) {
 		res, err := d.sessionAction(ctx, r, fromPeer)

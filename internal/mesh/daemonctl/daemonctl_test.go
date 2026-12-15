@@ -553,3 +553,61 @@ func TestIsDefaultSocketLockStatusAndInspectNoSideEffects(t *testing.T) {
 		t.Fatalf("LockStatus(locked) = (%v, %d), want (true, %d)", held, pid, os.Getpid())
 	}
 }
+
+func TestCleanEnvForDirStripsOrResolvesMakoSSHAgentProxySock(t *testing.T) {
+	home := t.TempDir()
+	runDir, err := config.RunDir(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runDir) })
+
+	proxySock := filepath.Join(runDir, "sa", "sa-sessionA.sock")
+	if runtime.GOOS != "windows" && len(proxySock) > 96 {
+		// Use makoenv's computed SessionSSHAgentDir via CleanEnvForDir detection.
+		proxySock = "/tmp/mako-sa-501-deadbe/sa-sessionA.sock"
+	}
+
+	// 1. Without a persisted real upstream fallback, CleanEnvForDir strips Mako's sa-*.sock completely.
+	cleaned := CleanEnvForDir([]string{
+		"PATH=/usr/bin",
+		"GGUI_VIEWER=1",
+		"SSH_AUTH_SOCK=" + proxySock,
+	}, home)
+	for _, entry := range cleaned {
+		if strings.HasPrefix(entry, "GGUI_") || strings.HasPrefix(entry, "SSH_AUTH_SOCK=") {
+			t.Fatalf("CleanEnvForDir retained unexpected entry %q in %v", entry, cleaned)
+		}
+	}
+
+	// 2. Real non-Mako SSH_AUTH_SOCK is preserved untouched.
+	realSock := "/tmp/real-system-ssh-agent.sock"
+	if runtime.GOOS == "windows" {
+		realSock = `C:\Temp\real-system-ssh-agent.sock`
+	}
+	cleanedReal := CleanEnvForDir([]string{"SSH_AUTH_SOCK=" + realSock}, home)
+	if !slices.Contains(cleanedReal, "SSH_AUTH_SOCK="+realSock) {
+		t.Fatalf("CleanEnvForDir dropped real SSH_AUTH_SOCK: %v", cleanedReal)
+	}
+
+	// 3. When core metadata records a real non-Mako SSHAgentFallback for sa-sessionA.sock,
+	// CleanEnvForDir resolves SSH_AUTH_SOCK back to that real host upstream.
+	metaPath, err := corewire.MetadataPath(runDir, "sessionA", "0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := corewire.WriteMetadataAtomic(metaPath, corewire.Metadata{
+		ProtoVersion:     corewire.ProtoVersion,
+		SessionID:        "sessionA",
+		RunID:            "0123456789abcdef",
+		Mode:             corewire.ModePTY,
+		SSHAgentSock:     proxySock,
+		SSHAgentFallback: realSock,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cleanedResolved := CleanEnvForDir([]string{"SSH_AUTH_SOCK=" + proxySock}, home)
+	if !slices.Contains(cleanedResolved, "SSH_AUTH_SOCK="+realSock) {
+		t.Fatalf("CleanEnvForDir = %v, want resolved SSH_AUTH_SOCK=%s", cleanedResolved, realSock)
+	}
+}

@@ -37,6 +37,7 @@ var actionCatalog = []ActionSpec{
 	{ID: "deny_approval", Default: "cmd+.", Label: "Deny the approval asked for", WindowPrimary: true},
 	{ID: "toggle_sidebar", Default: "cmd+b", Label: "Toggle sidebar", WindowPrimary: true},
 	{ID: "toggle_details", Default: "cmd+shift+d", Label: "Toggle details panel", WindowPrimary: true},
+	{ID: "toggle_pane_zoom", Default: "cmd+shift+m", Label: "Toggle pane zoom", WindowPrimary: true},
 	{ID: "open_settings", Default: "cmd+,", Label: "Open settings", WindowPrimary: true},
 	{ID: "quick_open", Default: "cmd+p", Label: "Go to file", WindowPrimary: true},
 	{ID: "search_project", Default: "cmd+shift+f", Label: "Search the project", WindowPrimary: true},

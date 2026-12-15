@@ -936,6 +936,8 @@ func (m *model) shortcutAction(id string) func() {
 		return func() { ggui.Toggle(m.chrome.SidebarOpen) }
 	case "toggle_details":
 		return func() { ggui.Toggle(m.chrome.DetailsOpen) }
+	case "toggle_pane_zoom":
+		return m.toggleCurrentPaneZoom
 	case "open_settings":
 		return func() { m.openSettings("") }
 	case "quick_open":

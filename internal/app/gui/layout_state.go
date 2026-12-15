@@ -207,9 +207,14 @@ func (l *layoutState) activeTabOfFocusedPane() string {
 // FocusGroup, Tabs, Selected, prunes stale tab eases for layoutKey, bumps
 // wsRev, and returns the newly active tab ID.
 func (l *layoutState) commitTree(layoutKey string, fn func(root *layoutNode) int, tabKeys func(tabs []string) func(string) string) string {
-	root := ggui.Peek(l.Layout).clone()
+	prev := ggui.Peek(l.Layout)
+	root := prev.clone()
+	prevZoomed := root.Zoomed
 	focus := fn(root)
 	root = root.prune()
+	if root == nil {
+		root = newLayout()
+	}
 	var all []string
 	for _, g := range root.groups() {
 		all = append(all, g.Tabs...)
@@ -223,6 +228,56 @@ func (l *layoutState) commitTree(layoutKey string, fn func(root *layoutNode) int
 	}
 	if root.group(focus) == nil {
 		focus = root.groups()[0].ID
+	}
+	if root.Zoomed != 0 {
+		if root.group(root.Zoomed) == nil {
+			root.Zoomed = 0
+		} else if root.Zoomed == prevZoomed && (!samePaneTopology(prev, root) || focus != root.Zoomed) {
+			root.Zoomed = 0
+		} else if root.Focused != 0 && root.Focused != root.Zoomed {
+			root.Focused = root.Zoomed
+		}
+	}
+	var tabs []string
+	for _, g := range root.groups() {
+		tabs = append(tabs, g.Tabs...)
+	}
+	active := root.group(focus).Active
+	l.Layout.Set(root)
+	l.FocusGroup.Set(focus)
+	l.Tabs.Set(tabs)
+	l.Selected.Set(active)
+	l.pruneTabEases(layoutKey, root)
+	l.bumpRev()
+	return active
+}
+
+// replaceTree installs a newly loaded or synced layout tree for layoutKey
+// without comparing topology against whichever layout tree was shown previously.
+func (l *layoutState) replaceTree(layoutKey string, next *layoutNode, focus int, tabKeys func(tabs []string) func(string) string) string {
+	root := next.clone().prune()
+	if root == nil {
+		root = newLayout()
+	}
+	var all []string
+	for _, g := range root.groups() {
+		all = append(all, g.Tabs...)
+	}
+	key := tabKeys(all)
+	for _, g := range root.groups() {
+		g.Tabs = tabsByProject(g.Tabs, key)
+	}
+	if focus == 0 || root.group(focus) == nil {
+		if root.Zoomed != 0 && root.group(root.Zoomed) != nil {
+			focus = root.Zoomed
+		} else if root.Focused != 0 && root.group(root.Focused) != nil {
+			focus = root.Focused
+		} else {
+			focus = root.groups()[0].ID
+		}
+	}
+	if root.Zoomed != 0 && (root.group(root.Zoomed) == nil || focus != root.Zoomed) {
+		root.Zoomed = 0
 	}
 	var tabs []string
 	for _, g := range root.groups() {

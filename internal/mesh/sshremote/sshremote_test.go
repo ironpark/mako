@@ -2,6 +2,7 @@ package sshremote
 
 import (
 	"context"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -1365,4 +1366,61 @@ func TestEnsureRemoteMakodHardeningAndParity(t *testing.T) {
 			t.Fatalf("probeScript must guard macOS .app bundle search by Darwin OS:\n%s", script)
 		}
 	})
+}
+
+func TestOpenLoopbackTunnelTargetHostFormatting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fake ssh test")
+	}
+	fakeSSH := filepath.Join(t.TempDir(), "fake-ssh")
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"-W\" ]; then\n" +
+		"  printf '%s' \"$2\"\n" +
+		"  exit 0\n" +
+		"fi\n" +
+		"exit 1\n"
+	if err := os.WriteFile(fakeSSH, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := SSHBinary
+	SSHBinary = fakeSSH
+	t.Cleanup(func() { SSHBinary = old })
+
+	h := config.SSHHost{ID: "box", Host: "box.internal", User: "ops"}
+	for _, tc := range []struct {
+		targetHost string
+		port       int
+		wantTarget string
+		wantErr    bool
+	}{
+		{"::1", 3000, "[::1]:3000", false},
+		{"[::1]", 3000, "[::1]:3000", false},
+		{"127.0.0.1", 8080, "127.0.0.1:8080", false},
+		{"", 5173, "localhost:5173", false},
+		{"localhost", 5173, "localhost:5173", false},
+		{"app.localhost", 5173, "localhost:5173", false},
+		{"10.0.0.5", 3000, "", true},
+		{"example.com", 3000, "", true},
+		{"127.0.0.1", 0, "", true},
+	} {
+		conn, addr, err := OpenLoopbackTunnel(context.Background(), h, "", tc.targetHost, tc.port)
+		if tc.wantErr {
+			if err == nil {
+				_ = conn.Close()
+				t.Fatalf("OpenLoopbackTunnel(%q, %d) unexpectedly succeeded (addr=%q)", tc.targetHost, tc.port, addr)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("OpenLoopbackTunnel(%q, %d) error: %v", tc.targetHost, tc.port, err)
+		}
+		out, rerr := io.ReadAll(conn)
+		_ = conn.Close()
+		if rerr != nil {
+			t.Fatalf("read fake ssh output for (%q, %d): %v", tc.targetHost, tc.port, rerr)
+		}
+		if addr != tc.wantTarget || string(out) != tc.wantTarget {
+			t.Fatalf("OpenLoopbackTunnel(%q, %d) = (addr=%q, argv=%q), want %q", tc.targetHost, tc.port, addr, string(out), tc.wantTarget)
+		}
+	}
 }
