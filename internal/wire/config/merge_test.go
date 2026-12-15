@@ -756,3 +756,36 @@ func TestSameAgentOwnFieldsDetectsACPTransportAndEndpoint(t *testing.T) {
 		t.Fatal("endpoint-only ACP built-in must not be treated as default built-in")
 	}
 }
+
+func TestAutoNameSessionsDocumentAndMerge(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+
+	res, err := Edit(EditOptions{}, func(doc *Document) (MergeReport, error) {
+		var rep MergeReport
+		doc.Config.AutoNameSessions = MergeAutoNameSessions(false, true, false, &rep)
+		doc.MarkSection("auto_name_sessions")
+		return rep, nil
+	})
+	if err != nil {
+		t.Fatalf("Edit auto_name_sessions: %v", err)
+	}
+	if !res.Changed || !res.Saved.AutoNameSessions {
+		t.Fatalf("expected AutoNameSessions=true, got changed=%v saved=%+v", res.Changed, res.Saved)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !loaded.AutoNameSessions {
+		t.Fatal("expected reloaded AutoNameSessions=true")
+	}
+
+	var rep MergeReport
+	if got := MergeAutoNameSessions(false, false, true, &rep); !got || !rep.Empty() {
+		t.Fatalf("unchanged ours should keep theirs=true cleanly: got=%v rep=%+v", got, rep)
+	}
+	if got := MergeAutoNameSessions(true, false, false, &rep); got || !rep.Empty() {
+		t.Fatalf("converged false should keep false without conflict: got=%v rep=%+v", got, rep)
+	}
+}

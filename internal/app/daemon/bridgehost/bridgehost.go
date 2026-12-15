@@ -58,6 +58,8 @@ type RuntimeConfig struct {
 	IsolateHome bool
 	// Confinement confines the daemon's sandboxed launches.
 	Confinement launchgate.Confinement
+	// MaxDetachedLogBytes caps detached session core output rings when > 0.
+	MaxDetachedLogBytes int64
 }
 
 // GetRunDir returns c.RunDir and c.RunDirErr.

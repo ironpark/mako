@@ -253,6 +253,13 @@ func CheckConfigJSON(data []byte) []CheckDiagnostic {
 			Message: fmt.Sprintf("budget_tokens (%d) cannot be negative", cfg.Handoff.BudgetTokens),
 		})
 	}
+	if err := cfg.Limits.Validate(); err != nil {
+		diags = append(diags, CheckDiagnostic{
+			Field:   "limits",
+			Line:    findJSONKeyLine(data, "limits"),
+			Message: err.Error(),
+		})
+	}
 
 	// 12. SSHHosts
 	for i, h := range cfg.SSHHosts {

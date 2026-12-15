@@ -8,6 +8,7 @@
 mako nodes                    # the machines on the mesh
 mako agents                   # the agents and profiles this machine can start
 mako run claude               # start Claude in the current folder, and attach
+mako run -auto-name claude    # ...and name the session from its first task prompt
 mako -worktree run claude     # ...in a new isolated git worktree
 mako -branch feat/x run claude # ...in a new git worktree on branch feat/x
 mako run claude:opus          # ...with its "opus" profile
@@ -32,10 +33,15 @@ mako whoami [--json]          # current node, connection mode, session, and proj
 mako action list [--json]     # list custom actions registered in $MAKO_HOME/actions.js
 mako action run <id> [--input <val>...] [--json] # run a custom action
 mako config check [--json]    # validate config.json, gui.json, and actions.js
+mako doctor [--json] [--ssh] [--bundle diag.zip] [--anonymize]
+                              # health checks, recent crash reports, and secret-redacted diagnostic bundle
+mako skill [status|setup|remove] # manage Mako skills and hooks for external agents
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 mako terminfo setup           # install xterm-ghostty terminfo locally and add SSH fallback guard
 mako terminfo host install <host> # compile xterm-ghostty on a remote SSH host and exempt it from fallback
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
+mako daemon install [--ssh <host>] # install makod as a boot/logon OS service
+mako daemon stop --if-idle    # stop makod only when no sessions or clients are active
 ```
 
 ### Stopping and restarting the local daemon
@@ -46,6 +52,12 @@ stays up even if `makod` crashes or you replace it during an upgrade.
 When `makod` starts again, it automatically reattaches to those sessions.
 After a stop, run `mako daemon start` to bring the daemon back.
 
+To stop the daemon **only when idle** (no running sessions and no
+connected CLI, GUI, mobile, or AHP client streams), run
+`mako daemon stop --if-idle` (add `--json` for structured output). If any
+session or client stream is active, `makod` stays up and `mako` exits with
+status `1`, reporting the active session and client counts.
+
 To stop the daemon and close **all running local sessions**, run
 `mako daemon stop --kill-sessions`. This also cleans up the session
 cores. If `makod` has already exited, the command contacts the cores
@@ -54,22 +66,68 @@ directly. If `makod` is unresponsive, use
 the cores. On its own, `--force` allows the CLI to terminate a stuck
 daemon while keeping sessions alive.
 
-#### Linux systemd services
+#### Installing `makod` as an OS service
 
-For a user or system `makod.service` unit, set `KillMode=process` to
-preserve sessions across service restarts. The default `KillMode=control-group`
-stops every process in the unit, including the cores and their agents.
-For a user unit, run `systemctl --user edit makod.service` and add this
-drop-in. For a system unit, use `sudo systemctl edit makod.service`.
+Use `mako daemon install` and `mako daemon uninstall` to configure
+boot/logon startup locally or on a remote SSH machine (`--ssh <host>`):
 
-```ini
-[Service]
-KillMode=process
+```sh
+mako daemon install                                   # install & start on this machine
+mako daemon install --ssh buildbox                    # install & start on a remote SSH host
+mako daemon install --max-sessions 16 --max-detached-log-bytes 4194304
+mako daemon install --dry-run                         # preview unit/plist and commands
+mako daemon uninstall [--ssh <host>]                  # disable and remove the service
 ```
 
-With this setting, `systemctl --user restart makod` stops only the main
-daemon process. The cores and agents keep running, and the new daemon
-reattaches to them.
+- **Linux (`systemd` user unit)**: writes
+  `~/.config/systemd/user/makod.service` with `Restart=on-failure` and
+  `KillMode=process`, then runs `systemctl --user daemon-reload`,
+  `systemctl --user enable makod.service`, and
+  `systemctl --user restart makod.service`. Setting `KillMode=process`
+  preserves `mako-core` session cores across daemon restarts instead of
+  terminating the entire cgroup (if you author a custom system or user
+  unit manually, include `KillMode=process` under `[Service]`). On
+  headless SSH servers, `mako daemon install` also checks `loginctl` user
+  lingering and warns if `sudo loginctl enable-linger $USER` is needed for
+  boot/logged-out persistence.
+- **macOS (`launchd` LaunchAgent)**: writes
+  `~/Library/LaunchAgents/org.gosuda.makod.plist` with `RunAtLoad`,
+  `KeepAlive` (`SuccessfulExit = false`), `AbandonProcessGroup`, and
+  `StandardOutPath` / `StandardErrorPath` pointing at `makod.log`, then
+  bootstraps `gui/<uid>`.
+- **Windows (Scheduled Task or Windows Service)**: with `--windows-mode
+  auto` (the default) or `--windows-mode task`, installs a per-user
+  `ONLOGON` Scheduled Task (`MakoDaemon`) so `makod` runs under your user
+  account with `%APPDATA%\mako`, your SSH keys, and your agent credentials.
+  Pass `--windows-mode service` only when running an administrator-installed
+  binary from a protected system path (such as `C:\Program Files\Mako\makod.exe`)
+  as a `NT AUTHORITY\LocalService` Windows Service (`makod -windows-service`).
+
+#### Resource limits
+
+`makod` supports optional guardrails for headless servers and shared build
+machines, configured either in `config.json` or via CLI flags (flags with
+values `> 0` override `config.json`):
+
+```json
+{
+  "limits": {
+    "max_sessions": 16,
+    "max_detached_log_bytes": 4194304
+  }
+}
+```
+
+- `-max-sessions <n>` / `limits.max_sessions`: caps concurrent active
+  sessions on the daemon (`0` = unlimited). New launches over the limit
+  are refused until an active session exits.
+- `-max-detached-log-bytes <bytes>` / `limits.max_detached_log_bytes`:
+  caps per-session detached output retention:
+  - PTY sessions: caps the `mako-core` detached replay ring buffer (`0` =
+    default `4 MiB` ring) and the daemon's in-memory terminal scrollback.
+  - Exec and stdio ACP cores: caps the `mako-core` stderr diagnostic ring
+    (up to its `64 KiB` default) and the detached stdio ACP RPC queue
+    (`0` = default `8 MiB`, minimum `64 KiB`).
 
 ### Ghostty terminfo and OpenSSH fallback guard
 
@@ -110,6 +168,25 @@ mako terminfo host remove [--ssh-config <path>] [--json] <host> [host...]
 - **`mako terminfo status`**, **`host list`**, **`host remove`**, and
   **`remove`** inspect or cleanly undo the managed guard without altering
   existing user SSH rules.
+
+### Diagnostics, crash dumps, and support bundles
+
+Run `mako doctor` (or open **Settings ▸ Diagnostics** in `mako-gui`) to inspect
+the health of your installation across daemon/socket state, IVNP networking and
+discovery, installed coding agent binaries, keychain and OS sandbox backends,
+plugins, meta prompts, and recent crash dumps under `$MAKO_HOME/crashes/`.
+`mako doctor` works both while `makod` is running and while `makod` is stopped
+or crashed (without auto-starting the daemon).
+
+- `mako doctor --json` prints the structured diagnostic report as JSON.
+- `mako doctor --ssh` also probes configured SSH hosts for connectivity and
+  remote `makod` version parity.
+- `mako doctor --bundle <out.zip> [--anonymize]` writes a mode-`0600` `.zip`
+  archive scrubbed through Mako's secret redaction pipeline (`doctor.json`,
+  `metadata.json`, sanitized `config.json`, redacted tails of `makod.log` and
+  `crash.log`, redacted `$MAKO_HOME/crashes/*`, plugin manifest summaries
+  without plugin storage or secrets, and sanitized mesh topology). Pass
+  `--anonymize` to hash peer/node IDs, node names, hostnames, and `$HOME` paths.
 
 ## The desktop app
 
@@ -309,6 +386,30 @@ sessions also support the **Program Status Protocol (OSC 7501)**, allowing tools
   omo and OpenCode are new and have been tried against their published
   formats rather than long use.
 
+### External launches and `mako skill`
+
+Mako automatically wires up its built-in `mako` skill and lifecycle hooks for
+sessions it launches directly, while agents started outside Mako or inside a
+plain shell session can be integrated with `mako skill`:
+
+```sh
+mako skill status [--json]                  # inspect detected agents and skill/hook status
+mako skill setup [-agent <name>] [--all]    # install Mako skill tree and external hooks
+mako skill remove [-agent <name>] [--force] # remove only Mako-managed skill and hook entries
+```
+
+`mako skill` manages **Claude Code** (`claude`, `~/.claude` or
+`$CLAUDE_CONFIG_DIR`), **Codex** (`codex`, `~/.codex` or `$CODEX_HOME`),
+**OpenCode** (`opencode`, `~/.config/opencode` or `$XDG_CONFIG_HOME/opencode`),
+and **Pi** (`pi`, `~/.pi/agent` or `$PI_CODING_AGENT_DIR`). Each installed
+`skills/mako/.mako-managed.json` manifest tracks file digests so `status`
+distinguishes `installed`, `outdated`, `modified`, and `missing`, and `remove`
+deletes only Mako-managed files and hook entries while leaving your own
+settings, hooks, and locally edited files untouched (pass `--force` to
+overwrite or remove locally modified Mako files). External hooks exit
+immediately when `MAKO_SESSION` is unset or `makod` is not running, so
+standalone CLI runs are never slowed down or broken.
+
 ## Devices
 
 An Android device or emulator attached to one machine can be used from
@@ -432,6 +533,15 @@ Code. It is off by default. See [AHP endpoint](ahp.md) and
 `config.json`, in OpenSSH's format: other machines' own keys, which
 `mako access` prints, and SSH keys. Edit it by hand or with `mako access`,
 `allow`, `deny`, `trust` and `revoke`; a change holds at once.
+
+**Automatic session naming (`auto_name_sessions`).** Set
+`"auto_name_sessions": true` in `config.json` (or pass `mako run -auto-name`
+for a single session) to opt in to automatic session naming. When enabled and a
+session has no explicit user-chosen name, Mako derives a concise initial
+session name from the first task prompt (refining it asynchronously via
+`text_model` when configured) and exposes `rename_session` on the built-in
+`mako` MCP server so the agent can name or refine its session after the task it
+is working on without ever overwriting a user-assigned name.
 
 **Automatic session and trusted program restore (`restore`).** Across a host
 reboot or crash (where `mako-core` processes no longer exist), `makod` can

@@ -137,6 +137,7 @@ type strictGUIPrefs struct {
 	SyncWorkspace           bool                   `json:"sync_workspace"`
 	Teams                   []strictGUITeam        `json:"teams,omitempty"`
 	Shortcuts               map[string]string      `json:"shortcuts,omitempty"`
+	DismissedCrashAt        int64                  `json:"dismissed_crash_at,omitempty"`
 	KeySequences            json.RawMessage        `json:"key_sequences,omitempty"`
 	KeyModes                json.RawMessage        `json:"key_modes,omitempty"`
 	SequenceTimeoutMS       int                    `json:"sequence_timeout_ms,omitempty"`

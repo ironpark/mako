@@ -590,7 +590,7 @@ func isUnsupportedPeerActionWatchErr(err error) bool {
 	if protocol.HasCode(err, protocol.CodeUnsupported) {
 		return true
 	}
-	// Pre-revision-85 daemons reject unknown peer message types before switch
+	// Pre-revision-88 daemons reject unknown peer message types before switch
 	// dispatch with "<empty> is only allowed on the local daemon socket".
 	return strings.Contains(err.Error(), "only allowed on the local daemon socket")
 }

@@ -92,12 +92,13 @@ type AgentMCPHello struct {
 
 // HookMessage is sent by hook, statusline, and clip helpers on hooks.sock.
 type HookMessage struct {
-	Session string          `json:"session"`
-	Token   string          `json:"token,omitempty"`
-	Agent   string          `json:"agent,omitempty"`
-	Seq     int64           `json:"seq"`
-	Kind    string          `json:"kind,omitempty"`
-	Input   json.RawMessage `json:"input"`
+	Session  string          `json:"session"`
+	Token    string          `json:"token,omitempty"`
+	Agent    string          `json:"agent,omitempty"`
+	External bool            `json:"external,omitempty"`
+	Seq      int64           `json:"seq"`
+	Kind     string          `json:"kind,omitempty"`
+	Input    json.RawMessage `json:"input"`
 }
 
 // HookReply answers a hook request.

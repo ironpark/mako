@@ -218,6 +218,10 @@ const (
 	TypeSessionProcesses              Type = "session_processes"
 	TypeKillSessionProcess            Type = "kill_session_process"
 	TypeKillSessionProcessResult      Type = "kill_session_process_result"
+	TypeRunDoctor                     Type = "run_doctor"
+	TypeDoctorReport                  Type = "doctor_report"
+	TypeExportDiagnosticBundle        Type = "export_diagnostic_bundle"
+	TypeDiagnosticBundleResult        Type = "diagnostic_bundle_result"
 	TypeListCustomActions             Type = "list_custom_actions"
 	TypeCustomActions                 Type = "custom_actions"
 	TypeRunCustomAction               Type = "run_custom_action"
@@ -226,6 +230,13 @@ const (
 	TypeActionPromptEvent             Type = "action_prompt_event"
 	TypeAnswerActionPrompt            Type = "answer_action_prompt"
 	TypeAnswerActionPromptResult      Type = "answer_action_prompt_result"
+)
+
+// Doctor check and report status values.
+const (
+	DoctorStatusOK   = "OK"
+	DoctorStatusWarn = "WARN"
+	DoctorStatusFail = "FAIL"
 )
 
 // Kinds of an ActionPrompt.

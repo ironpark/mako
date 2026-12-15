@@ -12,6 +12,7 @@ import "mako/v2/actions.proto";
 import "mako/v2/chat.proto";
 import "mako/v2/decision.proto";
 import "mako/v2/devices.proto";
+import "mako/v2/doctor.proto";
 import "mako/v2/files.proto";
 import "mako/v2/git.proto";
 import "mako/v2/forge.proto";
@@ -333,6 +334,12 @@ message Envelope {
     SessionProcesses session_processes = 243;
     KillSessionProcess kill_session_process = 244;
     KillSessionProcessResult kill_session_process_result = 245;
+
+    // Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+    RunDoctor run_doctor = 260;
+    DoctorReport doctor_report = 261;
+    ExportDiagnosticBundle export_diagnostic_bundle = 262;
+    DiagnosticBundleResult diagnostic_bundle_result = 263;
 
     // Lightweight QuickJS custom actions and cross-device command palette prompts.
     ListCustomActions list_custom_actions = 284;

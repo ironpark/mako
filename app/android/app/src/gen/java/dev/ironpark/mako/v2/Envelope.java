@@ -226,6 +226,10 @@ public  final class Envelope extends
     SESSION_PROCESSES(243),
     KILL_SESSION_PROCESS(244),
     KILL_SESSION_PROCESS_RESULT(245),
+    RUN_DOCTOR(260),
+    DOCTOR_REPORT(261),
+    EXPORT_DIAGNOSTIC_BUNDLE(262),
+    DIAGNOSTIC_BUNDLE_RESULT(263),
     LIST_CUSTOM_ACTIONS(284),
     CUSTOM_ACTIONS(285),
     RUN_CUSTOM_ACTION(286),
@@ -449,6 +453,10 @@ public  final class Envelope extends
         case 243: return SESSION_PROCESSES;
         case 244: return KILL_SESSION_PROCESS;
         case 245: return KILL_SESSION_PROCESS_RESULT;
+        case 260: return RUN_DOCTOR;
+        case 261: return DOCTOR_REPORT;
+        case 262: return EXPORT_DIAGNOSTIC_BUNDLE;
+        case 263: return DIAGNOSTIC_BUNDLE_RESULT;
         case 284: return LIST_CUSTOM_ACTIONS;
         case 285: return CUSTOM_ACTIONS;
         case 286: return RUN_CUSTOM_ACTION;
@@ -11440,6 +11448,226 @@ public  final class Envelope extends
    */
   private void clearKillSessionProcessResult() {
     if (bodyCase_ == 245) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int RUN_DOCTOR_FIELD_NUMBER = 260;
+  /**
+   * <pre>
+   * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+   * </pre>
+   *
+   * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRunDoctor() {
+    return bodyCase_ == 260;
+  }
+  /**
+   * <pre>
+   * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+   * </pre>
+   *
+   * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RunDoctor getRunDoctor() {
+    if (bodyCase_ == 260) {
+       return (dev.ironpark.mako.v2.RunDoctor) body_;
+    }
+    return dev.ironpark.mako.v2.RunDoctor.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+   * </pre>
+   *
+   * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+   */
+  private void setRunDoctor(dev.ironpark.mako.v2.RunDoctor value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 260;
+  }
+  /**
+   * <pre>
+   * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+   * </pre>
+   *
+   * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+   */
+  private void mergeRunDoctor(dev.ironpark.mako.v2.RunDoctor value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 260 &&
+        body_ != dev.ironpark.mako.v2.RunDoctor.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RunDoctor.newBuilder((dev.ironpark.mako.v2.RunDoctor) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 260;
+  }
+  /**
+   * <pre>
+   * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+   * </pre>
+   *
+   * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+   */
+  private void clearRunDoctor() {
+    if (bodyCase_ == 260) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int DOCTOR_REPORT_FIELD_NUMBER = 261;
+  /**
+   * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+   */
+  @java.lang.Override
+  public boolean hasDoctorReport() {
+    return bodyCase_ == 261;
+  }
+  /**
+   * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.DoctorReport getDoctorReport() {
+    if (bodyCase_ == 261) {
+       return (dev.ironpark.mako.v2.DoctorReport) body_;
+    }
+    return dev.ironpark.mako.v2.DoctorReport.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+   */
+  private void setDoctorReport(dev.ironpark.mako.v2.DoctorReport value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 261;
+  }
+  /**
+   * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+   */
+  private void mergeDoctorReport(dev.ironpark.mako.v2.DoctorReport value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 261 &&
+        body_ != dev.ironpark.mako.v2.DoctorReport.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.DoctorReport.newBuilder((dev.ironpark.mako.v2.DoctorReport) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 261;
+  }
+  /**
+   * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+   */
+  private void clearDoctorReport() {
+    if (bodyCase_ == 261) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int EXPORT_DIAGNOSTIC_BUNDLE_FIELD_NUMBER = 262;
+  /**
+   * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+   */
+  @java.lang.Override
+  public boolean hasExportDiagnosticBundle() {
+    return bodyCase_ == 262;
+  }
+  /**
+   * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ExportDiagnosticBundle getExportDiagnosticBundle() {
+    if (bodyCase_ == 262) {
+       return (dev.ironpark.mako.v2.ExportDiagnosticBundle) body_;
+    }
+    return dev.ironpark.mako.v2.ExportDiagnosticBundle.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+   */
+  private void setExportDiagnosticBundle(dev.ironpark.mako.v2.ExportDiagnosticBundle value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 262;
+  }
+  /**
+   * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+   */
+  private void mergeExportDiagnosticBundle(dev.ironpark.mako.v2.ExportDiagnosticBundle value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 262 &&
+        body_ != dev.ironpark.mako.v2.ExportDiagnosticBundle.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ExportDiagnosticBundle.newBuilder((dev.ironpark.mako.v2.ExportDiagnosticBundle) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 262;
+  }
+  /**
+   * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+   */
+  private void clearExportDiagnosticBundle() {
+    if (bodyCase_ == 262) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int DIAGNOSTIC_BUNDLE_RESULT_FIELD_NUMBER = 263;
+  /**
+   * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasDiagnosticBundleResult() {
+    return bodyCase_ == 263;
+  }
+  /**
+   * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.DiagnosticBundleResult getDiagnosticBundleResult() {
+    if (bodyCase_ == 263) {
+       return (dev.ironpark.mako.v2.DiagnosticBundleResult) body_;
+    }
+    return dev.ironpark.mako.v2.DiagnosticBundleResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+   */
+  private void setDiagnosticBundleResult(dev.ironpark.mako.v2.DiagnosticBundleResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 263;
+  }
+  /**
+   * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+   */
+  private void mergeDiagnosticBundleResult(dev.ironpark.mako.v2.DiagnosticBundleResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 263 &&
+        body_ != dev.ironpark.mako.v2.DiagnosticBundleResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.DiagnosticBundleResult.newBuilder((dev.ironpark.mako.v2.DiagnosticBundleResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 263;
+  }
+  /**
+   * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+   */
+  private void clearDiagnosticBundleResult() {
+    if (bodyCase_ == 263) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -22722,6 +22950,222 @@ public  final class Envelope extends
 
     /**
      * <pre>
+     * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+     * </pre>
+     *
+     * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRunDoctor() {
+      return instance.hasRunDoctor();
+    }
+    /**
+     * <pre>
+     * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+     * </pre>
+     *
+     * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RunDoctor getRunDoctor() {
+      return instance.getRunDoctor();
+    }
+    /**
+     * <pre>
+     * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+     * </pre>
+     *
+     * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+     */
+    public Builder setRunDoctor(dev.ironpark.mako.v2.RunDoctor value) {
+      copyOnWrite();
+      instance.setRunDoctor(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+     * </pre>
+     *
+     * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+     */
+    public Builder setRunDoctor(
+        dev.ironpark.mako.v2.RunDoctor.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRunDoctor(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+     * </pre>
+     *
+     * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+     */
+    public Builder mergeRunDoctor(dev.ironpark.mako.v2.RunDoctor value) {
+      copyOnWrite();
+      instance.mergeRunDoctor(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+     * </pre>
+     *
+     * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+     */
+    public Builder clearRunDoctor() {
+      copyOnWrite();
+      instance.clearRunDoctor();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+     */
+    @java.lang.Override
+    public boolean hasDoctorReport() {
+      return instance.hasDoctorReport();
+    }
+    /**
+     * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.DoctorReport getDoctorReport() {
+      return instance.getDoctorReport();
+    }
+    /**
+     * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+     */
+    public Builder setDoctorReport(dev.ironpark.mako.v2.DoctorReport value) {
+      copyOnWrite();
+      instance.setDoctorReport(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+     */
+    public Builder setDoctorReport(
+        dev.ironpark.mako.v2.DoctorReport.Builder builderForValue) {
+      copyOnWrite();
+      instance.setDoctorReport(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+     */
+    public Builder mergeDoctorReport(dev.ironpark.mako.v2.DoctorReport value) {
+      copyOnWrite();
+      instance.mergeDoctorReport(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+     */
+    public Builder clearDoctorReport() {
+      copyOnWrite();
+      instance.clearDoctorReport();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+     */
+    @java.lang.Override
+    public boolean hasExportDiagnosticBundle() {
+      return instance.hasExportDiagnosticBundle();
+    }
+    /**
+     * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ExportDiagnosticBundle getExportDiagnosticBundle() {
+      return instance.getExportDiagnosticBundle();
+    }
+    /**
+     * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+     */
+    public Builder setExportDiagnosticBundle(dev.ironpark.mako.v2.ExportDiagnosticBundle value) {
+      copyOnWrite();
+      instance.setExportDiagnosticBundle(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+     */
+    public Builder setExportDiagnosticBundle(
+        dev.ironpark.mako.v2.ExportDiagnosticBundle.Builder builderForValue) {
+      copyOnWrite();
+      instance.setExportDiagnosticBundle(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+     */
+    public Builder mergeExportDiagnosticBundle(dev.ironpark.mako.v2.ExportDiagnosticBundle value) {
+      copyOnWrite();
+      instance.mergeExportDiagnosticBundle(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+     */
+    public Builder clearExportDiagnosticBundle() {
+      copyOnWrite();
+      instance.clearExportDiagnosticBundle();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasDiagnosticBundleResult() {
+      return instance.hasDiagnosticBundleResult();
+    }
+    /**
+     * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.DiagnosticBundleResult getDiagnosticBundleResult() {
+      return instance.getDiagnosticBundleResult();
+    }
+    /**
+     * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+     */
+    public Builder setDiagnosticBundleResult(dev.ironpark.mako.v2.DiagnosticBundleResult value) {
+      copyOnWrite();
+      instance.setDiagnosticBundleResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+     */
+    public Builder setDiagnosticBundleResult(
+        dev.ironpark.mako.v2.DiagnosticBundleResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setDiagnosticBundleResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+     */
+    public Builder mergeDiagnosticBundleResult(dev.ironpark.mako.v2.DiagnosticBundleResult value) {
+      copyOnWrite();
+      instance.mergeDiagnosticBundleResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+     */
+    public Builder clearDiagnosticBundleResult() {
+      copyOnWrite();
+      instance.clearDiagnosticBundleResult();
+      return this;
+    }
+
+    /**
+     * <pre>
      * Lightweight QuickJS custom actions and cross-device command palette prompts.
      * </pre>
      *
@@ -23348,6 +23792,10 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SessionProcesses.class,
             dev.ironpark.mako.v2.KillSessionProcess.class,
             dev.ironpark.mako.v2.KillSessionProcessResult.class,
+            dev.ironpark.mako.v2.RunDoctor.class,
+            dev.ironpark.mako.v2.DoctorReport.class,
+            dev.ironpark.mako.v2.ExportDiagnosticBundle.class,
+            dev.ironpark.mako.v2.DiagnosticBundleResult.class,
             dev.ironpark.mako.v2.ListCustomActions.class,
             dev.ironpark.mako.v2.CustomActions.class,
             dev.ironpark.mako.v2.RunCustomAction.class,
@@ -23358,7 +23806,7 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.AnswerActionPromptResult.class,
           };
           java.lang.String info =
-              "\u0000\u00d2\u0001\u0000\u0001\u0123\u00d2\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00d6\u0001\u0000\u0001\u0123\u00d6\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -23385,8 +23833,9 @@ public  final class Envelope extends
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
               "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
               "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1" +
-              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u011c<\u0000\u011d<\u0000" +
-              "\u011e<\u0000\u011f<\u0000\u0120<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000";
+              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u0104<\u0000\u0105<\u0000" +
+              "\u0106<\u0000\u0107<\u0000\u011c<\u0000\u011d<\u0000\u011e<\u0000\u011f<\u0000\u0120" +
+              "<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

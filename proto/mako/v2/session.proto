@@ -58,6 +58,9 @@ message OpenSession {
   // omp_acp runs a new omp session over ACP instead of its terminal (revision 72).
   // The choice is kept with this session when it is reopened.
   bool omp_acp = 17;
+  // auto_name enables opt-in automatic session naming for this session when it
+  // starts without an explicit user-assigned name.
+  bool auto_name = 18;
 }
 
 // Worktree is a git worktree made for one session.

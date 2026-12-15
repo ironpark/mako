@@ -269,7 +269,7 @@ error { message: "unknown session \"7f3a…\"", code: "" }
 | `no_plugin` | A `watch_block` or `block_event` of a plugin the node does not have, or a node that runs no plugins: asking again changes nothing until the plugin is installed (revision 31). |
 | `not_taken` | A `session_action` that the session's host refused: it changed nothing, and sending it again changes nothing either (revision 54). Any other error of a `session_action`, as one from a daemon that passed it on, may come after the host took it. |
 | `delivery_uncertain` | A `session_action` whose request bytes were already written to the agent backend before acknowledgment was lost or timed out (revision 77). Callers must treat it as settled (do not auto-retry and do not restore the draft as unsent); the host remembers the settled error for that `client_seq`. |
-| `conflict` | A `run_custom_action` whose caller-supplied `run_id` collides with an already in-flight run on that node (revision 85). |
+| `conflict` | A `run_custom_action` whose caller-supplied `run_id` collides with an already in-flight run on that node (revision 88). |
 
 From revision 34, the plugin store's refusals, and a plugin enabled while
 it is blocked, carry a code and `args`, what its sentence names, in
@@ -1077,7 +1077,7 @@ where the first answer across all connected front-ends wins. Dry-run
 validation (`check_only` / `check_source`) is restricted to local non-external
 front-ends; all four RPCs fail closed on direct-SSH hosts and obey
 `ahp.scope = "local"` and `ahp.allow_create` for external front-ends. Envelope
-`284`..`291`. Revision 85.
+`284`..`291`. Revision 88.
 
 | Request | Payload | Reply | |
 |---|---|---|---|
