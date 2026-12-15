@@ -222,6 +222,12 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 			})
 		}
 	}
+	for _, item := range m.tuiActionMenuItems(id, query, state, all) {
+		if len(items) >= maxMenuItems {
+			break
+		}
+		items = append(items, item)
+	}
 	cmds := matchByName(all, query, (*protocol.Command).GetName)
 	for _, c := range cmds[:min(len(cmds), maxMenuItems-len(items))] {
 		tag := ""

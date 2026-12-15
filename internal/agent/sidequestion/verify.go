@@ -72,7 +72,11 @@ func VerifySubmitSnapshot(snap session.ViewportSnapshot, sq agent.SideQuestion, 
 			}
 		}
 	}
-	if rc, ok := agentreg.As[agent.Recaller](agentName); ok && rc.Recall(trimmed) != nil {
+	if od, ok := agentreg.As[agent.OverlayDetector](agentName); ok {
+		if od.HasOverlayView(trimmed) {
+			return errors.New("cannot submit side question: another view is open over the main prompt")
+		}
+	} else if rc, ok := agentreg.As[agent.Recaller](agentName); ok && rc.Recall(trimmed) != nil {
 		return errors.New("cannot submit side question: another view is open over the main prompt")
 	}
 	maskedLines := strings.Split(maskedLower, "\n")

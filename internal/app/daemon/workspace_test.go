@@ -555,3 +555,50 @@ func TestAnEditIsRoutedAlongAChain(t *testing.T) {
 		t.Errorf("the server on the way kept %v", server.workspace.get(false).GetState())
 	}
 }
+
+func TestStripSSHTabsFromPaneEntryClearsZoomOnCollapse(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	// 1. 2-pane split with pane 1 zoomed and pane 2 holding a direct-SSH tab:
+	// stripping pane 2 collapses the layout to 1 pane and must clear Zoomed = 0.
+	twoPaneDoc := []byte(`{"ID":1,"Ratio":0.5,"Focused":1,"Zoomed":1,"First":{"ID":2,"Group":{"ID":1,"Tabs":["local-s1"],"Active":"local-s1"}},"Second":{"ID":3,"Group":{"ID":2,"Tabs":["ssh-s2"],"Active":"ssh-s2"}}}`)
+	tabNodes := map[string]string{
+		"local-s1": "node-local",
+		"ssh-s2":   "ssh:prod",
+	}
+	cleaned, cleanedNodes, stripped, del := stripSSHTabsFromPaneEntry(twoPaneDoc, tabNodes, nil)
+	if !stripped || del {
+		t.Fatalf("expected stripped=true del=false, got stripped=%v del=%v", stripped, del)
+	}
+	if _, hasSSH := cleanedNodes["ssh-s2"]; hasSSH || cleanedNodes["local-s1"] != "node-local" {
+		t.Fatalf("unexpected cleanedNodes: %+v", cleanedNodes)
+	}
+	parsed, err := workspace.ParsePaneTree(cleaned)
+	if err != nil {
+		t.Fatalf("ParsePaneTree(cleaned): %v", err)
+	}
+	if len(parsed.Groups()) != 1 || parsed.Focused != 1 || parsed.Zoomed != 0 {
+		t.Fatalf("expected 1 pane with Focused=1 Zoomed=0 after SSH collapse, got groups=%d Focused=%d Zoomed=%d (%s)",
+			len(parsed.Groups()), parsed.Focused, parsed.Zoomed, string(cleaned))
+	}
+
+	// 2. 3-pane split where the zoomed pane itself is an SSH-only pane:
+	// stripping it leaves 2 local panes and clears Zoomed = 0.
+	threePaneDoc := []byte(`{"ID":1,"Ratio":0.5,"Focused":3,"Zoomed":3,"First":{"ID":2,"Group":{"ID":1,"Tabs":["local-s1"],"Active":"local-s1"}},"Second":{"ID":4,"Ratio":0.5,"First":{"ID":5,"Group":{"ID":2,"Tabs":["local-s2"],"Active":"local-s2"}},"Second":{"ID":6,"Group":{"ID":3,"Tabs":["ssh-s3"],"Active":"ssh-s3"}}}}`)
+	cleaned3, _, stripped3, del3 := stripSSHTabsFromPaneEntry(threePaneDoc, map[string]string{
+		"local-s1": "node-local",
+		"local-s2": "node-local",
+		"ssh-s3":   "ssh:prod",
+	}, nil)
+	if !stripped3 || del3 {
+		t.Fatalf("expected stripped3=true del3=false, got stripped=%v del=%v", stripped3, del3)
+	}
+	parsed3, err := workspace.ParsePaneTree(cleaned3)
+	if err != nil {
+		t.Fatalf("ParsePaneTree(cleaned3): %v", err)
+	}
+	if len(parsed3.Groups()) != 2 || parsed3.Focused != 0 || parsed3.Zoomed != 0 {
+		t.Fatalf("expected 2 panes with Focused=0 Zoomed=0 after zoomed SSH pane removed, got groups=%d Focused=%d Zoomed=%d",
+			len(parsed3.Groups()), parsed3.Focused, parsed3.Zoomed)
+	}
+}

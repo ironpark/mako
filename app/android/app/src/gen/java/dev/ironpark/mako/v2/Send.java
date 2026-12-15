@@ -26,6 +26,7 @@ public  final class Send extends
     text_ = "";
     keys_ = com.google.protobuf.ByteString.EMPTY;
     keyNames_ = emptyProtobufList();
+    tuiAction_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -381,6 +382,151 @@ public  final class Send extends
   private void clearRaw() {
 
     raw_ = false;
+  }
+
+  public static final int SUBMIT_MODE_FIELD_NUMBER = 7;
+  private int submitMode_;
+  /**
+   * <pre>
+   * submit_mode selects Queue vs Steer submission when sending text while the
+   * session's agent is working (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+   * @return The enum numeric value on the wire for submitMode.
+   */
+  @java.lang.Override
+  public int getSubmitModeValue() {
+    return submitMode_;
+  }
+  /**
+   * <pre>
+   * submit_mode selects Queue vs Steer submission when sending text while the
+   * session's agent is working (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+   * @return The submitMode.
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SubmitMode getSubmitMode() {
+    dev.ironpark.mako.v2.SubmitMode result = dev.ironpark.mako.v2.SubmitMode.forNumber(submitMode_);
+    return result == null ? dev.ironpark.mako.v2.SubmitMode.UNRECOGNIZED : result;
+  }
+  /**
+   * <pre>
+   * submit_mode selects Queue vs Steer submission when sending text while the
+   * session's agent is working (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+   * @param value The enum numeric value on the wire for submitMode to set.
+   */
+  private void setSubmitModeValue(int value) {
+      submitMode_ = value;
+  }
+  /**
+   * <pre>
+   * submit_mode selects Queue vs Steer submission when sending text while the
+   * session's agent is working (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+   * @param value The submitMode to set.
+   * @throws IllegalArgumentException if UNRECOGNIZED is provided.
+   */
+  private void setSubmitMode(dev.ironpark.mako.v2.SubmitMode value) {
+    submitMode_ = value.getNumber();
+
+  }
+  /**
+   * <pre>
+   * submit_mode selects Queue vs Steer submission when sending text while the
+   * session's agent is working (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+   */
+  private void clearSubmitMode() {
+
+    submitMode_ = 0;
+  }
+
+  public static final int TUI_ACTION_FIELD_NUMBER = 8;
+  private java.lang.String tuiAction_;
+  /**
+   * <pre>
+   * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review") resolved
+   * against the session's active keymap and terminal keyboard modes (revision 88).
+   * </pre>
+   *
+   * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+   * @return The tuiAction.
+   */
+  @java.lang.Override
+  public java.lang.String getTuiAction() {
+    return tuiAction_;
+  }
+  /**
+   * <pre>
+   * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review") resolved
+   * against the session's active keymap and terminal keyboard modes (revision 88).
+   * </pre>
+   *
+   * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+   * @return The bytes for tuiAction.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getTuiActionBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(tuiAction_);
+  }
+  /**
+   * <pre>
+   * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review") resolved
+   * against the session's active keymap and terminal keyboard modes (revision 88).
+   * </pre>
+   *
+   * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+   * @param value The tuiAction to set.
+   */
+  private void setTuiAction(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    tuiAction_ = value;
+  }
+  /**
+   * <pre>
+   * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review") resolved
+   * against the session's active keymap and terminal keyboard modes (revision 88).
+   * </pre>
+   *
+   * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+   */
+  private void clearTuiAction() {
+
+    tuiAction_ = getDefaultInstance().getTuiAction();
+  }
+  /**
+   * <pre>
+   * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+   * "toggle_transcript", "background_tasks", "artifact_review") resolved
+   * against the session's active keymap and terminal keyboard modes (revision 88).
+   * </pre>
+   *
+   * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+   * @param value The bytes for tuiAction to set.
+   */
+  private void setTuiActionBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    tuiAction_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.Send parseFrom(
@@ -850,6 +996,157 @@ public  final class Send extends
       return this;
     }
 
+    /**
+     * <pre>
+     * submit_mode selects Queue vs Steer submission when sending text while the
+     * session's agent is working (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+     * @return The enum numeric value on the wire for submitMode.
+     */
+    @java.lang.Override
+    public int getSubmitModeValue() {
+      return instance.getSubmitModeValue();
+    }
+    /**
+     * <pre>
+     * submit_mode selects Queue vs Steer submission when sending text while the
+     * session's agent is working (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+     * @param value The submitMode to set.
+     * @throws IllegalArgumentException if UNRECOGNIZED is provided.
+     * @return This builder for chaining.
+     */
+    public Builder setSubmitModeValue(int value) {
+      copyOnWrite();
+      instance.setSubmitModeValue(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * submit_mode selects Queue vs Steer submission when sending text while the
+     * session's agent is working (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+     * @return The submitMode.
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SubmitMode getSubmitMode() {
+      return instance.getSubmitMode();
+    }
+    /**
+     * <pre>
+     * submit_mode selects Queue vs Steer submission when sending text while the
+     * session's agent is working (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+     * @param value The enum numeric value on the wire for submitMode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSubmitMode(dev.ironpark.mako.v2.SubmitMode value) {
+      copyOnWrite();
+      instance.setSubmitMode(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * submit_mode selects Queue vs Steer submission when sending text while the
+     * session's agent is working (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 7 [json_name = "submitMode"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSubmitMode() {
+      copyOnWrite();
+      instance.clearSubmitMode();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review") resolved
+     * against the session's active keymap and terminal keyboard modes (revision 88).
+     * </pre>
+     *
+     * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+     * @return The tuiAction.
+     */
+    @java.lang.Override
+    public java.lang.String getTuiAction() {
+      return instance.getTuiAction();
+    }
+    /**
+     * <pre>
+     * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review") resolved
+     * against the session's active keymap and terminal keyboard modes (revision 88).
+     * </pre>
+     *
+     * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+     * @return The bytes for tuiAction.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getTuiActionBytes() {
+      return instance.getTuiActionBytes();
+    }
+    /**
+     * <pre>
+     * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review") resolved
+     * against the session's active keymap and terminal keyboard modes (revision 88).
+     * </pre>
+     *
+     * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+     * @param value The tuiAction to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTuiAction(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setTuiAction(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review") resolved
+     * against the session's active keymap and terminal keyboard modes (revision 88).
+     * </pre>
+     *
+     * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTuiAction() {
+      copyOnWrite();
+      instance.clearTuiAction();
+      return this;
+    }
+    /**
+     * <pre>
+     * tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+     * "toggle_transcript", "background_tasks", "artifact_review") resolved
+     * against the session's active keymap and terminal keyboard modes (revision 88).
+     * </pre>
+     *
+     * <code>string tui_action = 8 [json_name = "tuiAction"];</code>
+     * @param value The bytes for tuiAction to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTuiActionBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setTuiActionBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Send)
   }
   @java.lang.Override
@@ -872,10 +1169,12 @@ public  final class Send extends
             "keys_",
             "keyNames_",
             "raw_",
+            "submitMode_",
+            "tuiAction_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\n\u0005\u021a\u0006\u0007";
+              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\n\u0005\u021a\u0006\u0007\u0007\f\b\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

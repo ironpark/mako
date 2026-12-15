@@ -235,6 +235,21 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 	}
 
 	var seenOverlay bool
+	dismissSteps := func(scr string) [][]byte {
+		if kssq, ok := sq.(agent.KeymapStepSideQuestion); ok {
+			return kssq.SideQuestionDismissStepsFor(scr, s.KeymapContext())
+		}
+		if ksq, ok := sq.(agent.KeymapSideQuestion); ok {
+			if keys := ksq.SideQuestionDismissFor(scr, s.KeymapContext()); len(keys) > 0 {
+				return [][]byte{keys}
+			}
+			return nil
+		}
+		if keys := sq.SideQuestionDismiss(scr); len(keys) > 0 {
+			return [][]byte{keys}
+		}
+		return nil
+	}
 	dismissIfOpen := func() {
 		if !seenOverlay {
 			return
@@ -247,8 +262,8 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 		if !ok {
 			return
 		}
-		if keys := sq.SideQuestionDismiss(cur); len(keys) > 0 {
-			_, _ = s.Write(keys)
+		if steps := dismissSteps(cur); len(steps) > 0 {
+			_ = s.WriteChordSteps(steps)
 		}
 	}
 
@@ -319,8 +334,8 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 						continue
 					}
 				}
-				if keys := sq.SideQuestionDismiss(curScreen); len(keys) > 0 {
-					_, _ = s.Write(keys)
+				if steps := dismissSteps(curScreen); len(steps) > 0 {
+					_ = s.WriteChordSteps(steps)
 				}
 				return merged, nil
 			}

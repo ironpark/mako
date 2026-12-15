@@ -608,7 +608,7 @@ func migratePluginsCmd(ctx context.Context, c *client.Client, nodeID string, arg
 		pluginItems = append(pluginItems, it)
 	}
 	if targetID != "" && len(pluginItems) == 0 {
-		return fmt.Errorf("legacy api = 1 plugin %q not found", targetID)
+		return notFoundErrorf("legacy api = 1 plugin %q not found", targetID)
 	}
 
 	report := pluginMigrateReportJSON{

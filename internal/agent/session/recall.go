@@ -36,16 +36,31 @@ func (s *Session) recall() {
 	if !ok {
 		return
 	}
+	kr, hasKeymap := r.(agent.KeymapRecaller)
+	ksr, hasStepKeymap := r.(agent.KeymapStepRecaller)
+	kc := s.KeymapContext()
 	for range recallSteps {
 		screen, seen, ok := s.recallScreen()
 		if !ok {
 			return
 		}
-		keys := r.Recall(screen)
-		if keys == nil {
+		var steps [][]byte
+		switch {
+		case hasStepKeymap:
+			steps = ksr.RecallStepsFor(screen, kc)
+		case hasKeymap:
+			if keys := kr.RecallFor(screen, kc); len(keys) > 0 {
+				steps = [][]byte{keys}
+			}
+		default:
+			if keys := r.Recall(screen); len(keys) > 0 {
+				steps = [][]byte{keys}
+			}
+		}
+		if len(steps) == 0 {
 			return
 		}
-		if _, err := s.Write(keys); err != nil {
+		if err := s.writeChordSteps(steps, true); err != nil {
 			return
 		}
 		if !s.awaitFoot(screen, seen) {

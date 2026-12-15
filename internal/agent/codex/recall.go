@@ -24,7 +24,7 @@ const (
 	keyQuit    = "q"
 )
 
-// recallRules are the views over the prompt, each left by recallKeys.
+// recallRules are the views over the prompt.
 var recallRules = detect.MustCompile([]detect.Rule{
 	transcriptViewer,
 	{
@@ -42,24 +42,71 @@ var recallRules = detect.MustCompile([]detect.Rule{
 	},
 })
 
-// recallKeys leave each of recallRules' views.
-var recallKeys = map[string]string{
-	"transcript_viewer": keyQuit,
-	"command_center":    keyEscape,
-	"shortcuts":         keyEscape,
-	"sub_agent":         keyAltLeft,
-}
-
 // askingRules tell request_user_input's dialog.
 var askingRules = detect.MustCompile([]detect.Rule{{ID: "asking", Region: detect.Bottom(3), Any: questionDialog}})
 
 // Recall is what takes Codex a step back to its own prompt from the
 // screen shown.
-func (*Agent) Recall(screen string) []byte {
-	if keys, ok := recallKeys[recallRules.Detect(detect.Input{Screen: screen}).ID]; ok {
-		return []byte(keys)
+func (a *Agent) Recall(screen string) []byte {
+	return a.RecallFor(screen, agent.KeymapContext{})
+}
+
+// RecallFor resolves the key sequence that steps Codex back toward its main
+// prompt using kc's user/project keybindings and live terminal keyboard mode.
+func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.RecallStepsFor(screen, kc))
+}
+
+// RecallStepsFor resolves per-step encoded chord slices that step Codex back
+// toward its main prompt.
+func (a *Agent) RecallStepsFor(screen string, kc agent.KeymapContext) [][]byte {
+	id := recallRules.Detect(detect.Input{Screen: screen}).ID
+	if id == "" {
+		if _, st := a.SideQuestionParse(screen); st != agent.SideQuestionNone {
+			km := loadCodexKeymap(kc)
+			if steps, _, err := km.encodeActionSteps(kc, codexActInterrupt, true); err == nil {
+				return steps
+			}
+		}
+		return nil
+	}
+	km := loadCodexKeymap(kc)
+	switch id {
+	case "transcript_viewer":
+		for _, act := range []string{codexActTranscriptExit, codexActToggleTranscript} {
+			if steps, _, err := km.encodeActionSteps(kc, act, true); err == nil {
+				return steps
+			}
+		}
+	case "command_center", "shortcuts":
+		if steps, _, err := km.encodeActionSteps(kc, codexActInterrupt, true); err == nil {
+			return steps
+		}
+	case "sub_agent":
+		if steps, _, err := km.encodeActionSteps(kc, codexActSubagentPrev, true); err == nil {
+			return steps
+		}
 	}
 	return nil
+}
+
+// HasOverlayView reports whether an overlay, transcript pager, command center,
+// shortcuts view, or sub-agent view covers Codex's main prompt, independent of
+// user keymap unbinds.
+func (a *Agent) HasOverlayView(screen string) bool {
+	trimmed := strings.TrimRight(screen, " \t\r\n")
+	if trimmed == "" {
+		return false
+	}
+	if a.hasOverlayOrSubagentView(trimmed) {
+		return true
+	}
+	_, st := a.SideQuestionParse(trimmed)
+	return st != agent.SideQuestionNone
+}
+
+func (*Agent) hasOverlayOrSubagentView(screen string) bool {
+	return recallRules.Detect(detect.Input{Screen: screen}).ID != ""
 }
 
 // Asking reports whether the screen shows request_user_input's dialog.
