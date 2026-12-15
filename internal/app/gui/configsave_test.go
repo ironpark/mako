@@ -382,3 +382,49 @@ func TestMultipleWindowsSequentialSavesAndBrokenSectionPreservation(t *testing.T
 		t.Fatalf("ProjectDirs = %v, want [~/Code]", doc.Config.ProjectDirs)
 	}
 }
+
+func TestSettingsSavesPreserveLimitsSection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	initCfg := config.Default()
+	initCfg.Name = "limits-gui-box"
+	initCfg.Limits = config.Limits{MaxSessions: 16, MaxDetachedLogBytes: 4 << 20}
+	m := newModel(onDisk(t, initCfg), "")
+
+	if !config.SameLimits(m.cfg.Limits, initCfg.Limits) {
+		t.Fatalf("initial model Limits = %+v, want %+v", m.cfg.Limits, initCfg.Limits)
+	}
+
+	// Update limits externally on disk while GUI is open, then run both immediate
+	// saves and shared Host+Agents save.
+	disk := initCfg.Clone()
+	disk.Limits = config.Limits{MaxSessions: 24, MaxDetachedLogBytes: 8 << 20}
+	if err := config.Save(disk); err != nil {
+		t.Fatal(err)
+	}
+
+	m.setHandoffBudget(12000)
+	m.persistIsolateHome(true)
+	hd := ggui.Peek(m.settings.Host)
+	hd.Name = "limits-gui-renamed"
+	m.settings.Host.Set(hd)
+	m.saveHost()
+
+	wantLimits := config.Limits{MaxSessions: 24, MaxDetachedLogBytes: 8 << 20}
+	if !config.SameLimits(m.cfg.Limits, wantLimits) {
+		t.Fatalf("in-memory m.cfg.Limits after GUI save = %+v, want %+v", m.cfg.Limits, wantLimits)
+	}
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load after GUI save: %v", err)
+	}
+	if loaded.Name != "limits-gui-renamed" || !loaded.IsolateHome || loaded.Handoff.BudgetTokens != 12000 {
+		t.Fatalf("GUI edits did not persist: %+v", loaded)
+	}
+	if !config.SameLimits(loaded.Limits, wantLimits) {
+		t.Fatalf("on-disk Limits wiped/altered by GUI save: got %+v, want %+v", loaded.Limits, wantLimits)
+	}
+}

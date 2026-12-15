@@ -88,7 +88,7 @@ func terminfoStatusCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 	fs := flag.NewFlagSet("terminfo status", flag.ContinueOnError)
 	configureSubcommandFlagSet(fs, args, stderr)
 	sshConfig := fs.String("ssh-config", "", "OpenSSH client config path (default: ~/.ssh/config)")
-	terminfoDir := fs.String("terminfo-dir", "", "local terminfo directory (default: $TERMINFO or ~/.terminfo)")
+	terminfoDir := fs.String("terminfo-dir", "", "local terminfo directory (default: ~/.terminfo)")
 	asJSON := fs.Bool("json", false, "output JSON")
 
 	pos, err := parseInterleaved(fs, args)
@@ -135,6 +135,9 @@ func terminfoStatusCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 	if st.Guard.Detail != "" {
 		fmt.Fprintf(tw, "note:\t%s\n", protocol.PrintableLine(st.Guard.Detail))
 	}
+	for _, w := range st.Guard.Warnings {
+		fmt.Fprintf(tw, "warning:\t%s\n", protocol.PrintableLine(w))
+	}
 	return tw.Flush()
 }
 
@@ -146,7 +149,7 @@ func terminfoSetupCmd(ctx context.Context, args []string, stdout, stderr io.Writ
 	fs := flag.NewFlagSet("terminfo setup", flag.ContinueOnError)
 	configureSubcommandFlagSet(fs, args, stderr)
 	sshConfig := fs.String("ssh-config", "", "OpenSSH client config path (default: ~/.ssh/config)")
-	terminfoDir := fs.String("terminfo-dir", "", "local terminfo directory (default: $TERMINFO or ~/.terminfo)")
+	terminfoDir := fs.String("terminfo-dir", "", "local terminfo directory (default: ~/.terminfo)")
 	dryRun := fs.Bool("dry-run", false, "preview changes without compiling or writing files")
 	asJSON := fs.Bool("json", false, "output JSON")
 
@@ -202,6 +205,9 @@ func terminfoSetupCmd(ctx context.Context, args []string, stdout, stderr io.Writ
 		fmt.Fprintf(stdout, "%sWould update OpenSSH fallback guard in %s\n", prefix, protocol.PrintableLine(res.Guard.SSHConfigPath))
 	case "would_unchanged":
 		fmt.Fprintf(stdout, "%sOpenSSH fallback guard already up to date in %s\n", prefix, protocol.PrintableLine(res.Guard.SSHConfigPath))
+	}
+	for _, w := range res.Guard.Warnings {
+		fmt.Fprintf(stderr, "warning: %s\n", protocol.PrintableLine(w))
 	}
 	return nil
 }
@@ -279,7 +285,7 @@ func terminfoHostInstallCmd(ctx context.Context, args []string, stdout, stderr i
 		return errors.New("terminfo host install requires at least one <host>")
 	}
 	if *port < 0 || *port > 65535 {
-		return fmt.Errorf("--port %d must be between 1 and 65535", *port)
+		return fmt.Errorf("--port %d must be 0 (default) or between 1 and 65535", *port)
 	}
 
 	res, err := terminfo.InstallHosts(ctx, pos, terminfo.HostInstallOptions{

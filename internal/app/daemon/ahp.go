@@ -20,13 +20,14 @@ type AHPRunner func(ctx context.Context, cfg AHPRunConfig)
 
 // AHPRunConfig holds the daemon dependencies an AHPRunner needs.
 type AHPRunConfig struct {
-	Dir      string
-	Run      string
-	Config   config.AHP
-	NodeID   string
-	Log      *slog.Logger
-	DialConn func(ctx context.Context) (net.Conn, error)
-	OnListen func(addr string)
+	Dir           string
+	Run           string
+	Config        config.AHP
+	NodeID        string
+	Log           *slog.Logger
+	DialConn      func(ctx context.Context) (net.Conn, error)
+	OnListen      func(addr string)
+	OnClientDelta func(delta int)
 }
 
 type externalFrontEndKey struct{}
@@ -183,12 +184,13 @@ func (d *Daemon) serveAHP(ctx context.Context, dir, run string, cfg config.AHP) 
 		nodeScope = d.config().NodeID
 	}
 	runner(ctx, AHPRunConfig{
-		Dir:      dir,
-		Run:      run,
-		Config:   cfg,
-		NodeID:   nodeScope,
-		Log:      d.log,
-		DialConn: func(cctx context.Context) (net.Conn, error) { return d.DialAHPConn(cctx, localOnly) },
-		OnListen: d.setAHPAddr,
+		Dir:           dir,
+		Run:           run,
+		Config:        cfg,
+		NodeID:        nodeScope,
+		Log:           d.log,
+		DialConn:      func(cctx context.Context) (net.Conn, error) { return d.DialAHPConn(cctx, localOnly) },
+		OnListen:      d.setAHPAddr,
+		OnClientDelta: func(delta int) { d.ahpClients.Add(int32(delta)) },
 	})
 }

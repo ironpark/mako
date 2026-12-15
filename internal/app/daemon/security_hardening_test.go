@@ -1123,6 +1123,8 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 		{protocol.TypeInspectAgentHome, &protocol.InspectAgentHome{}},
 		{protocol.TypeMigrateAgentHome, &protocol.MigrateAgentHome{}},
 		{protocol.TypeShutdownDaemon, &protocol.ShutdownDaemon{}},
+		{protocol.TypeRunDoctor, &protocol.RunDoctor{}},
+		{protocol.TypeExportDiagnosticBundle, &protocol.ExportDiagnosticBundle{}},
 	}
 	for _, tc := range blockedRPCs {
 		reply := peerRPC(t, d, tc.typ, tc.body)

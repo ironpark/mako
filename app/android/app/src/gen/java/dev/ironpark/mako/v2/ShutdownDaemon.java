@@ -59,6 +59,44 @@ public  final class ShutdownDaemon extends
     killSessions_ = false;
   }
 
+  public static final int IF_IDLE_FIELD_NUMBER = 10;
+  private boolean ifIdle_;
+  /**
+   * <pre>
+   * true: stop only when no local sessions or client streams are active
+   * </pre>
+   *
+   * <code>bool if_idle = 10 [json_name = "ifIdle"];</code>
+   * @return The ifIdle.
+   */
+  @java.lang.Override
+  public boolean getIfIdle() {
+    return ifIdle_;
+  }
+  /**
+   * <pre>
+   * true: stop only when no local sessions or client streams are active
+   * </pre>
+   *
+   * <code>bool if_idle = 10 [json_name = "ifIdle"];</code>
+   * @param value The ifIdle to set.
+   */
+  private void setIfIdle(boolean value) {
+    
+    ifIdle_ = value;
+  }
+  /**
+   * <pre>
+   * true: stop only when no local sessions or client streams are active
+   * </pre>
+   *
+   * <code>bool if_idle = 10 [json_name = "ifIdle"];</code>
+   */
+  private void clearIfIdle() {
+
+    ifIdle_ = false;
+  }
+
   public static dev.ironpark.mako.v2.ShutdownDaemon parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -201,6 +239,46 @@ public  final class ShutdownDaemon extends
       return this;
     }
 
+    /**
+     * <pre>
+     * true: stop only when no local sessions or client streams are active
+     * </pre>
+     *
+     * <code>bool if_idle = 10 [json_name = "ifIdle"];</code>
+     * @return The ifIdle.
+     */
+    @java.lang.Override
+    public boolean getIfIdle() {
+      return instance.getIfIdle();
+    }
+    /**
+     * <pre>
+     * true: stop only when no local sessions or client streams are active
+     * </pre>
+     *
+     * <code>bool if_idle = 10 [json_name = "ifIdle"];</code>
+     * @param value The ifIdle to set.
+     * @return This builder for chaining.
+     */
+    public Builder setIfIdle(boolean value) {
+      copyOnWrite();
+      instance.setIfIdle(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * true: stop only when no local sessions or client streams are active
+     * </pre>
+     *
+     * <code>bool if_idle = 10 [json_name = "ifIdle"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearIfIdle() {
+      copyOnWrite();
+      instance.clearIfIdle();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ShutdownDaemon)
   }
   @java.lang.Override
@@ -218,9 +296,10 @@ public  final class ShutdownDaemon extends
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
             "killSessions_",
+            "ifIdle_",
           };
           java.lang.String info =
-              "\u0000\u0001\u0000\u0000\u0001\u0001\u0001\u0000\u0000\u0000\u0001\u0007";
+              "\u0000\u0002\u0000\u0000\u0001\n\u0002\u0000\u0000\u0000\u0001\u0007\n\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

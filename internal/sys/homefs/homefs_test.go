@@ -142,6 +142,15 @@ func TestPathsOutsideTheSandboxHomesAreAsTheyAre(t *testing.T) {
 	if !Within(filepath.Join(outside, "x"), outside) || Within(outside, filepath.Join(outside, "x")) {
 		t.Fatal("Within")
 	}
+	if err := Write(link, []byte(`{"token":"updated"}`)); err != nil {
+		t.Fatalf("Write(link): %v", err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("Write replaced outside symlink with regular file: fi=%v err=%v", fi, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(outside, "secret.json")); err != nil || string(b) != `{"token":"updated"}` {
+		t.Fatalf("Write did not update symlink target: %q, %v", b, err)
+	}
 }
 
 func TestSandboxHomePathsInAnotherCase(t *testing.T) {

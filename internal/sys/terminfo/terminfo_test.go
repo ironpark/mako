@@ -22,7 +22,7 @@ func setupIsolatedEnv(t *testing.T) isolatedEnv {
 	t.Helper()
 	base := t.TempDir()
 	home := filepath.Join(base, "home")
-	terminfoDir := filepath.Join(base, "terminfo")
+	terminfoDir := filepath.Join(home, ".terminfo")
 	makoHome := filepath.Join(base, "mako")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatalf("mkdir home: %v", err)
@@ -32,7 +32,9 @@ func setupIsolatedEnv(t *testing.T) isolatedEnv {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("TERMINFO", terminfoDir)
+	// Point $TERMINFO at a separate path (simulating Ghostty's app bundle) to
+	// ensure default resolution targets ~/.terminfo and never writes into $TERMINFO.
+	t.Setenv("TERMINFO", filepath.Join(base, "external-ghostty-bundle-terminfo"))
 	t.Setenv("MAKO_HOME", makoHome)
 	return isolatedEnv{
 		home:        home,
@@ -90,8 +92,9 @@ func TestNormalizeHostPatternAndValidateSSHTarget(t *testing.T) {
 		{raw: "prod", wantTarget: "prod", wantPattern: "prod"},
 		{raw: "  ubuntu@prod.example.com ", wantTarget: "ubuntu@prod.example.com", wantPattern: "prod.example.com"},
 		{raw: "deploy.user@10.0.0.5", wantTarget: "deploy.user@10.0.0.5", wantPattern: "10.0.0.5"},
-		{raw: "root@[::1]", wantTarget: "root@[::1]", wantPattern: "::1"},
+		{raw: "root@[::1]", wantTarget: "root@::1", wantPattern: "::1"},
 		{raw: "ssh://alice@box.internal:2222", wantTarget: "ssh://alice@box.internal:2222", wantPattern: "box.internal"},
+		{raw: "ProdBox", wantTarget: "ProdBox", wantPattern: "prodbox"},
 	}
 	for _, tc := range valid {
 		target, pat, err := ValidateSSHTarget(tc.raw)
@@ -123,6 +126,9 @@ func TestNormalizeHostPatternAndValidateSSHTarget(t *testing.T) {
 		"host$env",
 		"*.wildcard.example.com",
 		"web-?",
+		"ssh://user@host/path",
+		"ssh://user@host?q=1",
+		"ssh://user@host#frag",
 	}
 	for _, raw := range invalid {
 		if _, _, err := ValidateSSHTarget(raw); err == nil {
@@ -530,6 +536,193 @@ func TestInstallHostsDoesNotRegisterOnRemoteFailure(t *testing.T) {
 	if len(hosts) != 0 || st.Active {
 		t.Errorf("failed remote install must not initialize guard or register host: hosts=%v st=%+v", hosts, st)
 	}
+}
+
+func TestResolveTerminfoDirIgnoresGhosttyBundleEnv(t *testing.T) {
+	env := setupIsolatedEnv(t)
+	bundleDir := filepath.Join(t.TempDir(), "Ghostty.app", "Contents", "Resources", "terminfo")
+	t.Setenv("TERMINFO", bundleDir)
+
+	dir, err := ResolveTerminfoDir("")
+	if err != nil {
+		t.Fatalf("ResolveTerminfoDir: %v", err)
+	}
+	if dir != env.terminfoDir {
+		t.Fatalf("ResolveTerminfoDir(\"\") = %q, want %q (must not target $TERMINFO %q)", dir, env.terminfoDir, bundleDir)
+	}
+	explicit, err := ResolveTerminfoDir(bundleDir)
+	if err != nil || explicit != bundleDir {
+		t.Fatalf("explicit ResolveTerminfoDir = (%q, %v), want %q", explicit, err, bundleDir)
+	}
+}
+
+func TestSymlinkSSHConfigPreservedAndLeadingBlankLinesRoundTrip(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink test runs on Unix")
+	}
+	env := setupIsolatedEnv(t)
+	if err := os.MkdirAll(filepath.Dir(env.sshConfig), 0o700); err != nil {
+		t.Fatalf("mkdir .ssh: %v", err)
+	}
+	dotfiles := filepath.Join(t.TempDir(), "dotfiles-ssh-config")
+	original := "\n\nHost dotbox\n    HostName 10.1.2.3\n"
+	if err := os.WriteFile(dotfiles, []byte(original), 0o600); err != nil {
+		t.Fatalf("write dotfiles: %v", err)
+	}
+	if err := os.Symlink(dotfiles, env.sshConfig); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	if _, err := EnsureGuard("", []string{"dotbox"}, true, false); err != nil {
+		t.Fatalf("EnsureGuard on symlink: %v", err)
+	}
+	fi, err := os.Lstat(env.sshConfig)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected %s to remain a symlink after EnsureGuard, fi=%v err=%v", env.sshConfig, fi, err)
+	}
+	targetAfterSetup, _ := os.ReadFile(dotfiles)
+	if !strings.Contains(string(targetAfterSetup), GuardBlockBegin) {
+		t.Fatalf("expected symlink target to receive managed block, got:\n%s", targetAfterSetup)
+	}
+
+	if _, err := RemoveGuard(""); err != nil {
+		t.Fatalf("RemoveGuard on symlink: %v", err)
+	}
+	fi, err = os.Lstat(env.sshConfig)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected %s to remain a symlink after RemoveGuard", env.sshConfig)
+	}
+	targetAfterRemove, _ := os.ReadFile(dotfiles)
+	if string(targetAfterRemove) != original {
+		t.Fatalf("leading blank lines not preserved byte-for-byte:\ngot:  %q\nwant: %q", string(targetAfterRemove), original)
+	}
+}
+
+func TestGuardOwnershipCaseInsensitiveMalformedAndDisabledBlock(t *testing.T) {
+	env := setupIsolatedEnv(t)
+	if err := os.MkdirAll(filepath.Dir(env.sshConfig), 0o700); err != nil {
+		t.Fatalf("mkdir .ssh: %v", err)
+	}
+	guardPath := GuardFilePath(env.sshConfig)
+
+	// 1. Refuse to overwrite or remove an unmanaged mako_terminfo_config file.
+	if err := os.WriteFile(guardPath, []byte("# user custom file\nHost foo\n"), 0o600); err != nil {
+		t.Fatalf("write custom guard: %v", err)
+	}
+	if _, err := EnsureGuard("", nil, true, false); err == nil {
+		t.Fatal("expected EnsureGuard to refuse overwriting unmanaged guard file")
+	}
+	if _, err := RemoveGuard(""); err == nil {
+		t.Fatal("expected RemoveGuard to refuse deleting unmanaged guard file")
+	}
+	_ = os.Remove(guardPath)
+
+	// 2. Case-insensitive deduplication and removal.
+	if _, err := EnsureGuard("", []string{"Prod", "prod", "Staging"}, true, false); err != nil {
+		t.Fatalf("EnsureGuard: %v", err)
+	}
+	hosts, _, err := ListHosts("")
+	if err != nil {
+		t.Fatalf("ListHosts: %v", err)
+	}
+	if !slices.Equal(hosts, []string{"prod", "staging"}) {
+		t.Fatalf("case-insensitive hosts = %v, want [prod staging]", hosts)
+	}
+	removed, remaining, _, err := RemoveHosts("", []string{"PROD"})
+	if err != nil {
+		t.Fatalf("RemoveHosts(PROD): %v", err)
+	}
+	if !slices.Equal(removed, []string{"prod"}) || !slices.Equal(remaining, []string{"staging"}) {
+		t.Fatalf("removed=%v remaining=%v, want [prod]/[staging]", removed, remaining)
+	}
+
+	// 3. Disabled Include block: RemoveHosts updates guard file without re-inserting block into ~/.ssh/config.
+	userOnly := "Host kept\n    HostName 10.0.0.2\n"
+	if err := os.WriteFile(env.sshConfig, []byte(userOnly), 0o600); err != nil {
+		t.Fatalf("write userOnly: %v", err)
+	}
+	removed, remaining, _, err = RemoveHosts("", []string{"staging"})
+	if err != nil {
+		t.Fatalf("RemoveHosts with disabled block: %v", err)
+	}
+	if !slices.Equal(removed, []string{"staging"}) || len(remaining) != 0 {
+		t.Fatalf("removed=%v remaining=%v, want [staging]/[]", removed, remaining)
+	}
+	cfgAfter, _ := os.ReadFile(env.sshConfig)
+	if string(cfgAfter) != userOnly {
+		t.Fatalf("RemoveHosts re-enabled disabled Include block:\n%s", cfgAfter)
+	}
+
+	// 4. Malformed block: RemoveHosts fails loudly and InspectGuard still surfaces existing hosts.
+	if _, err := EnsureGuard("", []string{"alpha"}, true, false); err != nil {
+		t.Fatalf("EnsureGuard: %v", err)
+	}
+	if err := os.WriteFile(env.sshConfig, []byte("# BEGIN MAKO TERMINFO\nHost oops\n"), 0o600); err != nil {
+		t.Fatalf("write broken: %v", err)
+	}
+	st, err := InspectGuard("")
+	if err != nil {
+		t.Fatalf("InspectGuard(broken): %v", err)
+	}
+	if st.State != "incomplete" || !slices.Equal(st.Hosts, []string{"alpha"}) {
+		t.Fatalf("InspectGuard(broken) = %+v, want incomplete with hosts [alpha]", st)
+	}
+	if _, _, _, err := RemoveHosts("", []string{"alpha"}); err == nil {
+		t.Fatal("expected RemoveHosts to fail on malformed SSH config block")
+	}
+}
+
+func TestSetEnvConflictWarningAndRemoteDashFPolicy(t *testing.T) {
+	env := setupIsolatedEnv(t)
+	if err := os.MkdirAll(filepath.Dir(env.sshConfig), 0o700); err != nil {
+		t.Fatalf("mkdir .ssh: %v", err)
+	}
+	cfg := "Host *\n    SetEnv EDITOR=vi\n\nHost ok\n    SetEnv TERM=vt100\n"
+	if err := os.WriteFile(env.sshConfig, []byte(cfg), 0o600); err != nil {
+		t.Fatalf("write cfg: %v", err)
+	}
+	res, err := EnsureGuard("", nil, true, false)
+	if err != nil {
+		t.Fatalf("EnsureGuard: %v", err)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "EDITOR=vi") {
+		t.Fatalf("expected 1 SetEnv conflict warning for EDITOR=vi, got %v", res.Warnings)
+	}
+
+	// Remote SSH args: omit -F when SSHConfigPath is default; include BatchMode=yes.
+	defaultArgs := buildRemoteSSHArgs("prod", "", 0, "", 15)
+	if slices.Contains(defaultArgs, "-F") {
+		t.Errorf("default remote SSH args must not pass -F: %v", defaultArgs)
+	}
+	if !slices.Contains(defaultArgs, "BatchMode=yes") {
+		t.Errorf("remote SSH args must include BatchMode=yes: %v", defaultArgs)
+	}
+}
+
+func FuzzNormalizeHostPatternAndManagedBlock(f *testing.F) {
+	f.Add("prod", "Host a\n    HostName 1.2.3.4\n")
+	f.Add("root@[::1]", "\n\nHost b\n")
+	f.Add("ssh://alice@box:22/bad", "# BEGIN MAKO TERMINFO\n")
+	f.Add("-oProxyCommand=evil", "Host c\r\n    User u\r\n")
+	f.Fuzz(func(t *testing.T, rawHost, cfg string) {
+		if p, err := NormalizeHostPattern(rawHost); err == nil {
+			if p == "" || p != strings.ToLower(p) {
+				t.Fatalf("invalid normalized pattern %q from %q", p, rawHost)
+			}
+			if _, rerr := RenderGuardFile([]string{p}); rerr != nil {
+				t.Fatalf("RenderGuardFile(%q) failed: %v", p, rerr)
+			}
+		}
+		if _, err := locateManagedBlock(cfg); err == nil {
+			updated, uerr := upsertManagedBlock(cfg, "~/.ssh/mako_terminfo_config")
+			if uerr != nil {
+				t.Fatalf("upsertManagedBlock failed on valid cfg: %v", uerr)
+			}
+			if _, serr := locateManagedBlock(updated); serr != nil {
+				t.Fatalf("locateManagedBlock failed after upsert: %v", serr)
+			}
+		}
+	})
 }
 
 func writeFakeExecutable(t *testing.T, dir, name, script string) string {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -76,11 +77,39 @@ internal object MathCache {
 
     private val typeset = mutableStateMapOf<MathKey, Typeset>()
     private val order = ArrayDeque<MathKey>() // as they came, the oldest first
+    private val pinned = HashMap<MathKey, Int>() // active composition reference counts
     private val asked = HashSet<MathKey>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** The formula of key, or null while it is not laid out. */
     operator fun get(key: MathKey): Typeset? = typeset[key]
+
+    /** Pins [keys] while composed so a page with > [KEPT] formulas never thrashes. Main thread only. */
+    fun retain(keys: Collection<MathKey>) {
+        for (k in keys) pinned[k] = (pinned[k] ?: 0) + 1
+    }
+
+    /** Releases [keys] when disposed and reclaims any unpinned overflow entries. Main thread only. */
+    fun release(keys: Collection<MathKey>) {
+        for (k in keys) {
+            val n = (pinned[k] ?: 0) - 1
+            if (n <= 0) pinned.remove(k) else pinned[k] = n
+        }
+        evict()
+    }
+
+    private fun evict() {
+        var scanned = 0
+        while (order.size > KEPT && scanned < order.size) {
+            val oldest = order.removeFirst()
+            if ((pinned[oldest] ?: 0) > 0) {
+                order.addLast(oldest)
+                scanned++
+            } else {
+                typeset.remove(oldest)
+            }
+        }
+    }
 
     /** Lays the formula of key out, once. Called on the main thread. */
     fun ask(context: Context, key: MathKey) {
@@ -98,9 +127,9 @@ internal object MathCache {
             }
             withContext(Dispatchers.Main) {
                 asked.remove(key)
+                if (key !in typeset) order.addLast(key)
                 typeset[key] = result
-                order.addLast(key)
-                while (order.size > KEPT) typeset.remove(order.removeFirst())
+                evict()
             }
         }
     }
@@ -110,7 +139,12 @@ internal object MathCache {
 @Composable
 internal fun TypesetFormulas(math: MathText, ink: Int) {
     val context = LocalContext.current
-    val missing = math.formulas.map { MathKey(it.tex, it.display, ink) }.filter { MathCache[it] == null }
+    val keys = remember(math, ink) { math.formulas.map { MathKey(it.tex, it.display, ink) }.distinct() }
+    DisposableEffect(keys) {
+        MathCache.retain(keys)
+        onDispose { MathCache.release(keys) }
+    }
+    val missing = keys.filter { MathCache[it] == null }
     LaunchedEffect(missing) { missing.forEach { MathCache.ask(context, it) } }
 }
 
@@ -147,9 +181,10 @@ internal fun mathInlineContent(math: MathText, ink: Int): Map<String, InlineText
         content[inlineId(key)] = InlineTextContent(
             Placeholder(width.em, (2 * half).em, PlaceholderVerticalAlign.TextCenter),
         ) {
+            val holder = remember(list) { InlineRendererHolder(list) }
             Canvas(Modifier.fillMaxSize().semantics { contentDescription = f.tex }) {
                 val em = size.height / (2 * half)
-                drawFormula(list, em * MATH_SCALE, baseline = (half + textCentre) * em)
+                drawFormula(holder, em * MATH_SCALE, baseline = (half + textCentre) * em)
             }
         }
     }
@@ -180,9 +215,24 @@ internal fun AnnotatedString.Builder.appendWithMath(text: String, math: MathText
     append(text, from, text.length)
 }
 
+/** Caches the RaTeXRenderer for an inline DisplayList across draw frames at the same fontPx. */
+private class InlineRendererHolder(private val list: DisplayList) {
+    private var lastFontPx = Float.NaN
+    private var cached: RaTeXRenderer? = null
+
+    fun renderer(fontPx: Float): RaTeXRenderer {
+        val r = cached
+        if (r != null && lastFontPx == fontPx) return r
+        return RaTeXRenderer(list, fontPx) { RaTeXFontLoader.getTypeface(it) }.also {
+            lastFontPx = fontPx
+            cached = it
+        }
+    }
+}
+
 /** Draws list at fontPx an em, its baseline that far under the top. */
-private fun DrawScope.drawFormula(list: DisplayList, fontPx: Float, baseline: Float) {
-    val renderer = RaTeXRenderer(list, fontPx) { RaTeXFontLoader.getTypeface(it) }
+private fun DrawScope.drawFormula(holder: InlineRendererHolder, fontPx: Float, baseline: Float) {
+    val renderer = holder.renderer(fontPx)
     translate(top = baseline - renderer.heightPx) {
         drawIntoCanvas { renderer.draw(it.nativeCanvas) }
     }
@@ -197,6 +247,10 @@ private fun DrawScope.drawFormula(list: DisplayList, fontPx: Float, baseline: Fl
 internal fun MathBlock(tex: String, style: TextStyle, ink: Int, written: @Composable () -> Unit) {
     val context = LocalContext.current
     val key = MathKey(tex.trim(), true, ink)
+    DisposableEffect(key) {
+        MathCache.retain(listOf(key))
+        onDispose { MathCache.release(listOf(key)) }
+    }
     val typeset = MathCache[key]
     LaunchedEffect(key, typeset == null) { if (typeset == null) MathCache.ask(context, key) }
     when (typeset) {
