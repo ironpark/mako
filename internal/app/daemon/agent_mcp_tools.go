@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -124,13 +123,17 @@ type sendMessageArgs struct {
 	Text string `json:"text"`
 }
 type readMessagesArgs struct {
-	AfterID    uint64 `json:"after_id,omitempty" jsonschema:"Return messages newer than this cursor. Reading does not consume messages."`
-	AckThrough uint64 `json:"ack_through,omitempty" jsonschema:"Acknowledge messages through this ID from a previous successful read."`
-	Limit      int    `json:"limit,omitempty" jsonschema:"Maximum messages, 1 to 100; defaults to 50."`
+	AfterID        uint64 `json:"after_id,omitempty" jsonschema:"Return messages newer than this cursor. Reading does not consume messages."`
+	AckThrough     uint64 `json:"ack_through,omitempty" jsonschema:"Acknowledge pending inbox messages through this ID from a previous successful read. Cannot be combined with include_history, state, or include_sent."`
+	Limit          int    `json:"limit,omitempty" jsonschema:"Maximum messages, 1 to 100; defaults to 50."`
+	IncludeHistory bool   `json:"include_history,omitempty" jsonschema:"When true, read from your session-scoped message history (including delivered, uncertain, acknowledged, and pending messages) instead of only pending inbox entries. Strictly read-only and scoped to your own session within this project."`
+	State          string `json:"state,omitempty" jsonschema:"Optional comma-separated delivery state filter for history queries: pending, delivered, uncertain, acknowledged, relayed, removed, or all. Setting state implies include_history=true."`
+	IncludeSent    bool   `json:"include_sent,omitempty" jsonschema:"When true, also include messages sent by your session (from == self) alongside incoming messages (to == self) in read-only history queries. Implies include_history=true."`
 }
 type readMessagesResult struct {
 	Messages    []agentMessage `json:"messages"`
 	NextAfterID uint64         `json:"next_after_id"`
+	HasMore     bool           `json:"has_more,omitempty"`
 }
 type stopAgentArgs struct {
 	SessionID string `json:"session_id"`
@@ -146,6 +149,8 @@ var agentMCPToolNames = []string{
 	toolListBlocks, toolGetLayout, toolSetLayout, toolPatchLayout, toolUndoLayout,
 	toolShowUI, toolUpdateUI, toolCloseUI, toolSaveMetaPrompt, toolListMetaPrompts, toolRequestSecret,
 }
+
+var agentMCPAllToolNames = append(slices.Clone(agentMCPToolNames), toolRenameSession)
 
 type agentMCPSnapshot struct {
 	available             []availableAgent
@@ -275,7 +280,7 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	var waitGuidance string
 	switch info.GetAgent() {
 	case "agy":
-		waitGuidance = "Incoming Mako messages, child status notes, and watch_agent notifications are pushed directly into your Antigravity conversation via agentapi/sidecar and wake you automatically. NEVER poll read_messages in a loop: after spawning or messaging a teammate, continue other work or end your turn and you will be woken up when replies arrive. Use watch_agent (non-blocking) if you want a push notification when an agent's turn ends or prints specific terminal text."
+		waitGuidance = "Incoming Mako messages, child status notes, and watch_agent notifications are delivered into your Antigravity session automatically once your turn ends (via verified native push when available, otherwise typed into your prompt). NEVER poll read_messages in a loop: after spawning or messaging a teammate, continue other work or end your turn and you will be woken up when replies arrive. Use watch_agent (non-blocking) for a notification when an agent's turn ends or prints specific terminal text, or read_messages(include_history=true) to inspect your own delivered/uncertain message history read-only."
 	case "claude":
 		waitGuidance = "Incoming Mako messages, child status notes, and watch_agent notifications are pushed natively into your Claude Code session by the Mako mod as soon as your turn is idle (no PTY typing or polling needed). NEVER poll read_messages in a loop: once you have delegated work, simply report what you spawned and END YOUR TURN—Mako will automatically start a new turn with the child's reply or notification. Use watch_agent (non-blocking) to register a push notification for a turn ending or terminal output matching text, or `mako-msg wait --all-children` via Bash(run_in_background=true) if you must wait while staying in-turn."
 	default:
@@ -286,12 +291,16 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 		pluginHint = fmt.Sprintf(" Available plugins via CLI (`mako-plugin list`, `mako-plugin help <plugin> [tool]`, `mako-plugin call <plugin> <tool> [--param val | --json ...]`): %s.", strings.Join(ids, ", "))
 	}
 	projectHint := " Manage Mako workspace projects from the shell with `mako-project list`, `mako-project dirs`, and `mako-project add <path-or-git-url> [--dir <base-dir>] [--name <name>] [--space <space>]`. When a command needs a password, token or other secret, never ask the user for it in chat: call request_secret, then run the command with `mako-secret exec --stdin <id> -- <command>` (see its other modes in the tool's description)."
+	autoNameHint := ""
+	if d.sessionAutoNameEnabled(peer.id) && !d.sessionHasCustomUserName(peer.id) {
+		autoNameHint = " Automatic session naming is enabled for this session: once your task is clear, you can call rename_session with a concise task title (3-6 words) to name or refine your session title (user-assigned names are preserved automatically)."
+	}
 	parentLabel := peer.parent
 	if parentLabel != "" && peer.parentNode != "" {
 		parentLabel = fmt.Sprintf("%s (on %s)", peer.parent, d.nodeName(peer.parentNode))
 	}
-	return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Before delegating, use list_agent_profiles to inspect spawnable agent configurations and profile presets (on this node and other nodes of this project, with descriptions, models, efforts and YOLO settings), or list_agents to inspect active project sessions and project nodes. Choose a spawnable preset whose specialties match the task, then pass its agent and profile names to spawn_agent (omit profile for an agent default; pass node and optionally folder to spawn on another node of this project). Use send_message to communicate, with agents of this project on other nodes too, which list_agents lists with their node. %s Report results to the parent with send_message. Of an agent you spawned that waits on the user, or exits without reporting, you hear in a Mako note. stop_agent only stops agents you spawned (locally or on other nodes). The mako window's layout is a document you read with get_layout and list_blocks; set_layout, patch_layout and undo_layout change it once the user allows, and only what the user keeps stays. show_ui shows a block of UI of yours in the window, a form say, and the user's taps on it come back to you as messages from the window; update_ui and close_ui change and close it. A UI to keep is a plugin: list_blocks names the folder to write one into.%s%s",
-		peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectHint, pluginHint)
+	return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Before delegating, use list_agent_profiles to inspect spawnable agent configurations and profile presets (on this node and other nodes of this project, with descriptions, models, efforts and YOLO settings), or list_agents to inspect active project sessions and project nodes. Choose a spawnable preset whose specialties match the task, then pass its agent and profile names to spawn_agent (omit profile for an agent default; pass node and optionally folder to spawn on another node of this project). Use send_message to communicate, with agents of this project on other nodes too, which list_agents lists with their node. %s Report results to the parent with send_message. Of an agent you spawned that waits on the user, or exits without reporting, you hear in a Mako note. stop_agent only stops agents you spawned (locally or on other nodes). The mako window's layout is a document you read with get_layout and list_blocks; set_layout, patch_layout and undo_layout change it once the user allows, and only what the user keeps stays. show_ui shows a block of UI of yours in the window, a form say, and the user's taps on it come back to you as messages from the window; update_ui and close_ui change and close it. A UI to keep is a plugin: list_blocks names the folder to write one into.%s%s%s",
+		peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectHint, pluginHint, autoNameHint)
 }
 
 func (d *Daemon) usablePluginIDs(peer *agentPeer) []string {
@@ -313,6 +322,24 @@ func (d *Daemon) usablePluginIDs(peer *agentPeer) []string {
 	return ids
 }
 
+func (d *Daemon) peerMCPSignature(peer *agentPeer, snap agentMCPSnapshot) string {
+	if peer != nil && d.sessionAutoNameEnabled(peer.id) {
+		return snap.signature + ":autoname=1"
+	}
+	return snap.signature + ":autoname=0"
+}
+
+func (d *Daemon) syncRenameSessionTool(server *sdk.Server, peer *agentPeer) {
+	if peer != nil && d.sessionAutoNameEnabled(peer.id) {
+		sdk.AddTool(server, &sdk.Tool{Name: toolRenameSession, Description: "Name your own Mako session with a concise single-line task title (for example, 'Fix OAuth token refresh race') when the session has no custom user-assigned name. Never overwrites a name chosen explicitly by the user."}, func(_ context.Context, _ *sdk.CallToolRequest, in renameSessionArgs) (*sdk.CallToolResult, renameSessionResult, error) {
+			out, err := d.renameOwnSessionFromAgent(peer, in.Name)
+			return nil, out, err
+		})
+		return
+	}
+	server.RemoveTools(toolRenameSession)
+}
+
 func (d *Daemon) newProjectAgentServer(peer *agentPeer, snap agentMCPSnapshot, enabled bool) (*sdk.Server, string) {
 	server := sdk.NewServer(&sdk.Implementation{Name: "mako", Version: config.Version}, &sdk.ServerOptions{
 		Logger: d.log,
@@ -326,7 +353,7 @@ func (d *Daemon) newProjectAgentServer(peer *agentPeer, snap agentMCPSnapshot, e
 		return server, agentMCPSigDisabled
 	}
 	d.registerProjectAgentTools(server, peer, snap)
-	return server, snap.signature
+	return server, d.peerMCPSignature(peer, snap)
 }
 
 func (d *Daemon) addDynamicAgentTools(server *sdk.Server, peer *agentPeer, snap agentMCPSnapshot) {
@@ -343,6 +370,7 @@ func (d *Daemon) addDynamicAgentTools(server *sdk.Server, peer *agentPeer, snap 
 		return nil, out, err
 	})
 	d.addListBlocksTool(server, peer, snap.listBlocksDesc)
+	d.syncRenameSessionTool(server, peer)
 }
 
 func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, snap agentMCPSnapshot) {
@@ -357,22 +385,9 @@ func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, 
 		msg, err := d.sendAgentMessage(ctx, peer, in.To, in.Text)
 		return nil, msg, err
 	})
-	sdk.AddTool(server, &sdk.Tool{Name: "read_messages", Description: "Read pending messages currently in your inbox (instant, non-blocking snapshot). Incoming messages and watch_agent notifications are pushed into your session automatically once your turn ends; do not poll read_messages in a loop. Use after_id for pagination and ack_through to acknowledge processed messages.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in readMessagesArgs) (*sdk.CallToolResult, readMessagesResult, error) {
-		if _, err := d.projectCaller(peer); err != nil {
-			return nil, readMessagesResult{}, err
-		}
-		if in.Limit == 0 {
-			in.Limit = 50
-		}
-		if in.Limit < 1 || in.Limit > 100 {
-			return nil, readMessagesResult{}, errors.New("limit must be 1..100")
-		}
-		messages, err := d.projectAgents.messages.read(ctx, peer.id, in.AfterID, in.AckThrough, in.Limit, 0)
-		next := max(in.AfterID, in.AckThrough)
-		if len(messages) > 0 {
-			next = messages[len(messages)-1].ID
-		}
-		return nil, readMessagesResult{Messages: messages, NextAfterID: next}, err
+	sdk.AddTool(server, &sdk.Tool{Name: "read_messages", Description: "Read pending messages currently in your inbox (instant, non-blocking snapshot), or inspect your own session-scoped message history with include_history=true / state=... (e.g. state='delivered,uncertain') to recover already-delivered or uncertain messages read-only. Incoming messages and watch_agent notifications are delivered into your session automatically once your turn ends; do not poll read_messages in a loop. Use after_id for pagination and ack_through (pending inbox only) to acknowledge processed messages.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in readMessagesArgs) (*sdk.CallToolResult, readMessagesResult, error) {
+		out, err := d.readAgentMessages(ctx, peer, in)
+		return nil, out, err
 	})
 	sdk.AddTool(server, &sdk.Tool{Name: "watch_agent", Description: "Register a non-blocking one-shot notification for another agent in this project: Mako pushes a note into your session when its current turn ends (until=turn, default) or when its terminal prints matching text (until=output, this node only), or early if it waits on the user or exits. Returns immediately—continue other work or end your turn to receive the notification."}, func(ctx context.Context, _ *sdk.CallToolRequest, in watchAgentArgs) (*sdk.CallToolResult, watchAgentResult, error) {
 		out, err := d.watchProjectAgent(peer, in)
@@ -399,19 +414,20 @@ func (d *Daemon) syncPeerServerLocked(peer *agentPeer, srv *sdk.Server, snap age
 	if !tracked {
 		return
 	}
+	wantSig := d.peerMCPSignature(peer, snap)
 	var nextSig string
 	switch {
 	case !enabled && prev == agentMCPSigDisabled:
 		return
 	case !enabled:
-		srv.RemoveTools(agentMCPToolNames...)
+		srv.RemoveTools(agentMCPAllToolNames...)
 		nextSig = agentMCPSigDisabled
 	case prev == agentMCPSigDisabled:
 		d.registerProjectAgentTools(srv, peer, snap)
-		nextSig = snap.signature
-	case prev != snap.signature:
+		nextSig = wantSig
+	case prev != wantSig:
 		d.addDynamicAgentTools(srv, peer, snap)
-		nextSig = snap.signature
+		nextSig = wantSig
 	default:
 		return
 	}

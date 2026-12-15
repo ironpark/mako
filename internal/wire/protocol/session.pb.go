@@ -160,7 +160,10 @@ type OpenSession struct {
 	Yolo   *bool  `protobuf:"varint,16,opt,name=yolo,proto3,oneof" json:"yolo,omitempty"`
 	// omp_acp runs a new omp session over ACP instead of its terminal (revision 72).
 	// The choice is kept with this session when it is reopened.
-	OmpAcp        bool `protobuf:"varint,17,opt,name=omp_acp,json=ompAcp,proto3" json:"omp_acp,omitempty"`
+	OmpAcp bool `protobuf:"varint,17,opt,name=omp_acp,json=ompAcp,proto3" json:"omp_acp,omitempty"`
+	// auto_name enables opt-in automatic session naming for this session when it
+	// starts without an explicit user-assigned name.
+	AutoName      bool `protobuf:"varint,18,opt,name=auto_name,json=autoName,proto3" json:"auto_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -310,6 +313,13 @@ func (x *OpenSession) GetYolo() bool {
 func (x *OpenSession) GetOmpAcp() bool {
 	if x != nil {
 		return x.OmpAcp
+	}
+	return false
+}
+
+func (x *OpenSession) GetAutoName() bool {
+	if x != nil {
+		return x.AutoName
 	}
 	return false
 }
@@ -5893,7 +5903,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\tapprovals\x18\x01 \x01(\bR\tapprovals\x12\x18\n" +
 	"\asecrets\x18\x02 \x01(\bR\asecrets\"<\n" +
 	"\bSessions\x120\n" +
-	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\x9f\x04\n" +
+	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\xbc\x04\n" +
 	"\vOpenSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x18\n" +
@@ -5912,7 +5922,8 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x05model\x18\x0e \x01(\tR\x05model\x12\x16\n" +
 	"\x06effort\x18\x0f \x01(\tR\x06effort\x12\x17\n" +
 	"\x04yolo\x18\x10 \x01(\bH\x00R\x04yolo\x88\x01\x01\x12\x17\n" +
-	"\aomp_acp\x18\x11 \x01(\bR\x06ompAcp\x1a6\n" +
+	"\aomp_acp\x18\x11 \x01(\bR\x06ompAcp\x12\x1b\n" +
+	"\tauto_name\x18\x12 \x01(\bR\bautoName\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\a\n" +

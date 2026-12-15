@@ -931,7 +931,7 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 // notifier tells the front-ends watching their daemon what changed.
 type notifier struct {
 	mu       sync.Mutex
-	watchers map[chan *protocol.Changed]struct{}
+	watchers map[chan *protocol.Changed]bool // true for external client Watch streams
 }
 
 // fire tells every watcher that the nodes or the sessions changed.
@@ -985,21 +985,38 @@ func (n *notifier) send(c *protocol.Changed) {
 	}
 }
 
-// watched reports whether any front-end is watching.
+// watched reports whether any subscriber (front-end or internal) is watching.
 func (n *notifier) watched() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return len(n.watchers) > 0
 }
 
-// watch is a feed of changes until stop.
+// clientWatcherCount returns the number of active external client Watch feeds.
+func (n *notifier) clientWatcherCount() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	count := 0
+	for _, isClient := range n.watchers {
+		if isClient {
+			count++
+		}
+	}
+	return count
+}
+
+// watch is an internal feed of changes until stop.
 func (n *notifier) watch() (feed <-chan *protocol.Changed, stop func()) {
+	return n.watchWith(false)
+}
+
+func (n *notifier) watchWith(isClient bool) (feed <-chan *protocol.Changed, stop func()) {
 	ch := make(chan *protocol.Changed, 1)
 	n.mu.Lock()
 	if n.watchers == nil {
-		n.watchers = map[chan *protocol.Changed]struct{}{}
+		n.watchers = map[chan *protocol.Changed]bool{}
 	}
-	n.watchers[ch] = struct{}{}
+	n.watchers[ch] = isClient
 	n.mu.Unlock()
 	return ch, func() {
 		n.mu.Lock()
@@ -1022,7 +1039,7 @@ func (d *Daemon) handleWatch(ctx context.Context, stream *transport.Stream, env 
 	if req.GetLayouts() && !fromPeer {
 		defer d.layouts.hold()()
 	}
-	feed, stop := d.changes.watch()
+	feed, stop := d.changes.watchWith(!isExternalFrontEnd(ctx))
 	defer stop()
 	d.pokeStatus()
 	// The first says the daemon watches, and that everything is new to

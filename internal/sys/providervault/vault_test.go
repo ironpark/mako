@@ -114,3 +114,41 @@ func TestVaultAnthropicAndSchemeOriginSlotIsolation(t *testing.T) {
 		t.Fatal("deleted custom slot still present")
 	}
 }
+
+func TestVaultCachedValuesNeverTouchesColdKeychain(t *testing.T) {
+	dir := t.TempDir()
+	seedKC := &keychain.Fake{}
+	seedVault := New(dir, seedKC, "")
+	if err := seedVault.Set(ProviderOpenAI, "cold-openai-key-12345"); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedVault.Set(ProviderAnthropic, "warm-anthropic-key-67890"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate fresh daemon startup with a cold OS keychain whose slots are
+	// listed in provider-keys-index.json on disk, but not yet fetched into RAM.
+	coldVault := New(dir, seedKC, "")
+	seedKC.Calls = 0
+
+	if got := coldVault.CachedValues(); len(got) != 0 {
+		t.Fatalf("cold CachedValues() = %v, want empty", got)
+	}
+	if seedKC.Calls != 0 {
+		t.Fatalf("CachedValues() triggered %d keychain calls on cold vault, want 0", seedKC.Calls)
+	}
+
+	// Warm a single slot via Get; subsequent CachedValues() must return only
+	// that warmed value with zero additional keychain calls.
+	if val, ok, err := coldVault.Get(ProviderAnthropic); err != nil || !ok || val != "warm-anthropic-key-67890" {
+		t.Fatalf("Get(anthropic) = %q %v %v", val, ok, err)
+	}
+	callsAfterWarm := seedKC.Calls
+	cached := coldVault.CachedValues()
+	if seedKC.Calls != callsAfterWarm {
+		t.Fatalf("CachedValues() made extra keychain calls: before=%d after=%d", callsAfterWarm, seedKC.Calls)
+	}
+	if len(cached) != 1 || cached[0] != "warm-anthropic-key-67890" {
+		t.Fatalf("CachedValues() = %v, want [warm-anthropic-key-67890]", cached)
+	}
+}

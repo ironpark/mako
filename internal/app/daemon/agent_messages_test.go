@@ -248,3 +248,112 @@ func TestAgentMessagesPostCloseFallsBackToSync(t *testing.T) {
 		t.Fatalf("post-close synchronous persistence failed: got=%+v err=%v", got, err)
 	}
 }
+
+func TestAgentMessagesReadHistoryScopingAndPagination(t *testing.T) {
+	var store agentMessages
+	m1, err := store.send("worker-1", "coord", "first delivered", "/proj-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.delivered("coord", m1.ID); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := store.send("worker-2", "coord", "uncertain reply", "/proj-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.deliveredUncertain("coord", m2.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Unrelated conversation in the same project must never leak to coord.
+	if _, err := store.send("worker-1", "worker-2", "private between workers", "/proj-a"); err != nil {
+		t.Fatal(err)
+	}
+	// Message sent BY coord (outbound).
+	mOut, err := store.send("coord", "worker-1", "please review", "/proj-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Message addressed to coord in another project (blocked by allow predicate).
+	mForeign, err := store.send("other-proj-peer", "coord", "cross-project secret", "/proj-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.delivered("coord", mForeign.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Still-pending message to coord.
+	mPending, err := store.send("worker-3", "coord", "still pending", "/proj-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	allowProjA := func(rec agentMessageRecord) bool {
+		return rec.Project == "" || rec.Project == "/proj-a"
+	}
+
+	// Default history query (incoming only, all states) recovers delivered, uncertain, and pending.
+	got, hasMore := store.readHistory("coord", 0, 50, false, nil, allowProjA)
+	if hasMore {
+		t.Fatal("unexpected hasMore=true")
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d messages, want 3: %+v", len(got), got)
+	}
+	if got[0].ID != m1.ID || got[0].State != "delivered" || got[1].ID != m2.ID || got[1].State != "uncertain" || got[2].ID != mPending.ID || got[2].State != "pending" {
+		t.Fatalf("unexpected history records: %+v", got)
+	}
+
+	// State filter: delivered + uncertain only.
+	states, err := parseMessageStateFilter("delivered, uncertain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, _ := store.readHistory("coord", 0, 50, false, states, allowProjA)
+	if len(filtered) != 2 || filtered[0].ID != m1.ID || filtered[1].ID != m2.ID {
+		t.Fatalf("filtered delivered,uncertain = %+v", filtered)
+	}
+
+	// includeSent=true includes coord's outbound message but still excludes worker-1 -> worker-2 and /proj-b.
+	withSent, _ := store.readHistory("coord", 0, 50, true, nil, allowProjA)
+	if len(withSent) != 4 || withSent[2].ID != mOut.ID {
+		t.Fatalf("withSent = %+v", withSent)
+	}
+
+	// Pagination with limit=2 and after cursor.
+	page1, more1 := store.readHistory("coord", 0, 2, false, nil, allowProjA)
+	if !more1 || len(page1) != 2 || page1[0].ID != m1.ID || page1[1].ID != m2.ID {
+		t.Fatalf("page1 = (%+v, more=%v)", page1, more1)
+	}
+	page2, more2 := store.readHistory("coord", page1[len(page1)-1].ID, 2, false, nil, allowProjA)
+	if more2 || len(page2) != 1 || page2[0].ID != mPending.ID {
+		t.Fatalf("page2 = (%+v, more=%v)", page2, more2)
+	}
+
+	// History reads are strictly read-only: pending inbox must remain untouched.
+	pending, _ := store.pending("coord")
+	if len(pending) != 1 || pending[0].ID != mPending.ID {
+		t.Fatalf("pending inbox mutated by history read: %+v", pending)
+	}
+}
+
+func FuzzParseMessageStateFilter(f *testing.F) {
+	f.Add("")
+	f.Add("all")
+	f.Add("delivered,uncertain")
+	f.Add("PENDING, acknowledged")
+	f.Add("delivered,all")
+	f.Add("delivered,")
+	f.Add("unknown")
+	f.Fuzz(func(t *testing.T, raw string) {
+		states, err := parseMessageStateFilter(raw)
+		if err != nil {
+			return
+		}
+		for k, v := range states {
+			if !v || !validMessageStates[k] {
+				t.Fatalf("parseMessageStateFilter(%q) returned invalid key %q=%v", raw, k, v)
+			}
+		}
+	})
+}

@@ -80,6 +80,8 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
     implementation(libs.markdown.m3)
+    // The typesetter of mathematics, as the desktop's is (Math.kt).
+    implementation(libs.ratex.android)
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.protobuf.javalite)

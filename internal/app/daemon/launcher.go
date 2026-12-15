@@ -268,6 +268,12 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 		return live, nil
 	}
 
+	releaseSlot, lerr := d.reserveSessionSlot(id)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer releaseSlot()
+
 	reqEnv := maps.Clone(attempt.req.GetEnv())
 	if len(reqEnv) == 0 {
 		reqEnv = d.sessionRequestEnv(id)
@@ -474,8 +480,8 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 
 	// Re-apply latest independent Meta (e.g. a concurrent rename during start).
 	if latestRec, ok := d.storeSessions().Get(id); ok {
-		if latestRec.Meta.Name != "" {
-			s.SetName(latestRec.Meta.Name)
+		if latestRec.Meta.Name != "" || latestRec.Meta.UserNamed || latestRec.Meta.Rev > 0 {
+			s.SetNameRev(latestRec.Meta.Name, latestRec.Meta.Rev, latestRec.Meta.UserNamed)
 		}
 		if (!spawnRes.preserveTitles || s.AutoTitle() == "") && latestRec.Meta.AutoTitle != "" {
 			s.SetAutoTitle(latestRec.Meta.AutoTitle)
@@ -535,8 +541,8 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 	}
 
 	// Re-sync any concurrent rename that landed between liveInfo read and CommitRun.
-	if committedRec != nil && committedRec.Meta.Name != "" && committedRec.Meta.Name != s.Info().GetName() {
-		s.SetName(committedRec.Meta.Name)
+	if committedRec != nil && (committedRec.Meta.Name != s.Info().GetName() || committedRec.Meta.UserNamed || committedRec.Meta.Rev > 0) {
+		s.SetNameRev(committedRec.Meta.Name, committedRec.Meta.Rev, committedRec.Meta.UserNamed)
 	}
 
 	if spawnRes.postCommit != nil {
@@ -968,10 +974,11 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		spec.RunID = prep.initialExec.RunID
 		if prep.initialExec.CodexRunID != "" {
 			opts = codexbridge.CoreOptions{
-				CoreBinary:      d.coreBinary,
-				BuildHash:       d.coreBuildHash,
-				CodexRunID:      prep.initialExec.CodexRunID,
-				WriteAheadRunID: d.codexWriteAhead(run),
+				CoreBinary:          d.coreBinary,
+				BuildHash:           d.coreBuildHash,
+				CodexRunID:          prep.initialExec.CodexRunID,
+				MaxDetachedLogBytes: d.maxDetachedLogBytes(),
+				WriteAheadRunID:     d.codexWriteAhead(run),
 			}
 		}
 		runDir, err := d.runDir()
@@ -1225,6 +1232,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		Cols:                 uint16(req.GetCols()),
 		Rows:                 uint16(req.GetRows()),
 		Worktree:             req.GetWorktree(),
+		MaxDetachedLogBytes:  d.maxDetachedLogBytes(),
 		OnChange:             d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
@@ -1250,7 +1258,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	}
 	s.SetConversation(l.conversationID, l.transcriptPath)
 	if st.existed && st.prior != nil {
-		s.SetName(st.prior.Meta.Name)
+		s.SetNameRev(st.prior.Meta.Name, st.prior.Meta.Rev, st.prior.Meta.UserNamed)
 		s.SetAutoTitle(st.prior.Meta.AutoTitle)
 		s.SetTitle(st.prior.Meta.Title)
 	}

@@ -240,18 +240,23 @@ func (m *Manager) startAppServerProcess(ctx context.Context, cfg ServerLaunchCon
 			if buildHash == "" {
 				buildHash = core.StagedBuildHash(cfg.CoreBinary)
 			}
+			maxLogBytes := cfg.MaxDetachedLogBytes
+			if maxLogBytes <= 0 {
+				maxLogBytes = m.runtime().MaxDetachedLogBytes
+			}
 			bootCfg := corewire.BootConfig{
-				SessionID:    cfg.SessionID,
-				RunID:        runID,
-				Role:         "codex-server",
-				Mode:         corewire.ModeExec,
-				BuildHash:    buildHash,
-				Argv:         argv,
-				Dir:          cfg.Project,
-				Env:          MergeEnvSlice(os.Environ(), serverEnv),
-				Scope:        scope,
-				CleanupPaths: tr.coreCleanupPaths(),
-				Codex:        tr.initialCodexMeta(),
+				SessionID:           cfg.SessionID,
+				RunID:               runID,
+				Role:                "codex-server",
+				Mode:                corewire.ModeExec,
+				BuildHash:           buildHash,
+				Argv:                argv,
+				Dir:                 cfg.Project,
+				Env:                 MergeEnvSlice(os.Environ(), serverEnv),
+				Scope:               scope,
+				CleanupPaths:        tr.coreCleanupPaths(),
+				Codex:               tr.initialCodexMeta(),
+				MaxDetachedLogBytes: maxLogBytes,
 			}
 			var spawnErr error
 			coreClient, _, spawnErr = core.Spawn(ctx, cfg.CoreBinary, cfg.RunDir, bootCfg)
@@ -606,10 +611,11 @@ func (m *Manager) SandboxedTUI(box *sandbox.Spec, tuiCmd []string) ([]string, er
 }
 
 type CoreOptions struct {
-	CoreBinary      string
-	BuildHash       string
-	CodexRunID      string
-	WriteAheadRunID func(codexRunID string) error
+	CoreBinary          string
+	BuildHash           string
+	CodexRunID          string
+	MaxDetachedLogBytes int64
+	WriteAheadRunID     func(codexRunID string) error
 }
 
 // prepareCodexAppServer starts a per-session `codex app-server` for native Codex
@@ -673,21 +679,26 @@ func (m *Manager) PrepareWithCore(
 	// `mako hook` routes events back to this session.
 	serverEnv["MAKO_SESSION"] = sessionID
 
+	maxLogBytes := coreOpts.MaxDetachedLogBytes
+	if maxLogBytes <= 0 {
+		maxLogBytes = rt.MaxDetachedLogBytes
+	}
 	cfg := ServerLaunchConfig{
-		RunDir:          runDir,
-		SessionID:       sessionID,
-		Project:         project,
-		Split:           split,
-		ServerEnv:       serverEnv,
-		StateDirKey:     StateDirKey(serverEnv),
-		CoreBinary:      coreOpts.CoreBinary,
-		BuildHash:       coreOpts.BuildHash,
-		CodexRunID:      coreOpts.CodexRunID,
-		WriteAheadRunID: coreOpts.WriteAheadRunID,
-		Checked:         cl,
-		Sandbox:         box,
-		Sandboxed:       cl.Sandbox() != "",
-		Run:             run,
+		RunDir:              runDir,
+		SessionID:           sessionID,
+		Project:             project,
+		Split:               split,
+		ServerEnv:           serverEnv,
+		StateDirKey:         StateDirKey(serverEnv),
+		CoreBinary:          coreOpts.CoreBinary,
+		BuildHash:           coreOpts.BuildHash,
+		CodexRunID:          coreOpts.CodexRunID,
+		MaxDetachedLogBytes: maxLogBytes,
+		WriteAheadRunID:     coreOpts.WriteAheadRunID,
+		Checked:             cl,
+		Sandbox:             box,
+		Sandboxed:           cl.Sandbox() != "",
+		Run:                 run,
 	}
 
 	started, err := m.startAppServerProcess(ctx, cfg)
@@ -1078,6 +1089,9 @@ func (m *Manager) Reattach(
 		cfgCopy := *cfg
 		if cfgCopy.CodexRunID == "" {
 			cfgCopy.CodexRunID = meta.RunID
+		}
+		if cfgCopy.MaxDetachedLogBytes <= 0 {
+			cfgCopy.MaxDetachedLogBytes = m.runtime().MaxDetachedLogBytes
 		}
 		bridge.launchCfg = &cfgCopy
 		bridge.sandboxed = cfgCopy.Sandboxed || cfgCopy.Sandbox != nil

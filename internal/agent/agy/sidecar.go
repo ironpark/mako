@@ -7,90 +7,44 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/helper"
 	"github.com/ironpark/mako/internal/sys/homefs"
-	"github.com/ironpark/mako/internal/sys/safeexec"
 )
-
-const deliverTimeout = 10 * time.Second
 
 var _ agent.SidecarDeliverer = (*Agent)(nil)
 
 var sidecarMu sync.Mutex
 
 // DeliverMessage pushes a message natively into an active agy conversation via
-// `agy agentapi send-message`, waking the conversation reactively without
-// typing into its PTY.
+// verified `agentapi` delivery, only returning nil when the target language
+// server is confirmed to host and accept/wake the conversation.
 func (*Agent) DeliverMessage(ctx context.Context, conversationID, title, text string, env map[string]string) error {
-	if strings.TrimSpace(conversationID) == "" {
-		return errors.New("agy: missing conversation ID")
+	var targetHome string
+	if env != nil {
+		targetHome = env["HOME"]
 	}
-	bin := resolveAgentAPI(env)
-	var args []string
-	if filepath.Base(bin) == "agentapi" {
-		args = append(args, "send-message")
-	} else {
-		args = append(args, "agentapi", "send-message")
+	err := helper.DeliverAgyMessage(ctx, helper.AgyDeliverOptions{
+		ConversationID:    conversationID,
+		Title:             title,
+		Text:              text,
+		TargetHome:        targetHome,
+		Env:               env,
+		InheritProcessEnv: false,
+	})
+	if err == nil {
+		return nil
 	}
-	if title != "" {
-		args = append(args, "--title="+title)
+	if errors.Is(err, helper.ErrSidecarDeliveryUnsupported) {
+		return fmt.Errorf("%w: %w", agent.ErrDeliveryUnsupported, err)
 	}
-	args = append(args, conversationID, text)
-
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+	if errors.Is(err, helper.ErrSidecarDeliveryUncertain) {
+		return fmt.Errorf("%w: %w", agent.ErrDeliveryUncertain, err)
 	}
-	tctx, cancel := context.WithTimeout(ctx, deliverTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(tctx, bin, args...)
-	if len(env) > 0 {
-		cmd.Env = mergeEnv(os.Environ(), env)
-	}
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if err := safeexec.Start(cmd); err != nil {
-		return fmt.Errorf("agy agentapi send-message: %w", err)
-	}
-	if err := cmd.Wait(); err != nil {
-		msg := strings.TrimSpace(out.String())
-		// Once the child process started, a timeout or cancellation means
-		// agentapi may already have accepted the message before it was killed.
-		if tctx.Err() != nil {
-			if msg != "" {
-				return fmt.Errorf("agy agentapi send-message: %w: %w: %s", agent.ErrDeliveryUncertain, tctx.Err(), msg)
-			}
-			return fmt.Errorf("agy agentapi send-message: %w: %w", agent.ErrDeliveryUncertain, tctx.Err())
-		}
-		if msg != "" {
-			return fmt.Errorf("agy agentapi send-message: %w: %s", err, msg)
-		}
-		return fmt.Errorf("agy agentapi send-message: %w", err)
-	}
-	return nil
-}
-
-func resolveAgentAPI(env map[string]string) string {
-	home := env["HOME"]
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	if home != "" {
-		wrapper := filepath.Join(home, ".gemini", "antigravity-cli", "bin", "agentapi")
-		if fi, err := os.Stat(wrapper); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
-			return wrapper
-		}
-	}
-	if p, err := agent.Find("agy"); err == nil {
-		return p
-	}
-	return "agy"
+	return err
 }
 
 // sidecarFile is Mako's managed agy sidecar manifest path, honoring HOME in env.

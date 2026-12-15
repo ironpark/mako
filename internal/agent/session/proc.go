@@ -47,6 +47,8 @@ type SpawnRequest struct {
 	UsageAccount     string
 	SSHAgentSock     string
 	SSHAgentFallback string
+	// MaxDetachedLogBytes caps the detached output ring size in bytes when > 0.
+	MaxDetachedLogBytes int64
 }
 
 // Spawner launches a PTY process backend for a Session.

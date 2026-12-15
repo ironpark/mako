@@ -83,6 +83,13 @@ var completionShellChoices = []completionItem{
 	{Value: "nushell", Description: "Nushell completion script"},
 }
 
+var skillExternalAgentChoices = []completionItem{
+	{Value: "claude", Description: "Claude Code"},
+	{Value: "codex", Description: "Codex"},
+	{Value: "opencode", Description: "OpenCode"},
+	{Value: "pi", Description: "Pi"},
+}
+
 var (
 	fileValue = valueSpec{Directive: directiveFiles}
 	dirValue  = valueSpec{Directive: directiveDirs}
@@ -111,6 +118,7 @@ var cliCommandCatalog = []cliCommandSpec{
 			{Name: "worktree", Summary: "Start the session in a new git worktree"},
 			{Name: "branch", ValueName: "name", Summary: "Branch name for the new worktree"},
 			{Name: "setup-sync", Summary: "Wait for worktree setup_cmd completion"},
+			{Name: "auto-name", Summary: "Automatically name the session from its task prompt"},
 			{Name: "wait", Summary: "Wait for the session to exit and return its exit status"},
 			{Name: "timeout", ValueName: "dur", Summary: "Maximum time to wait before timing out"},
 		},
@@ -266,10 +274,58 @@ var cliCommandCatalog = []cliCommandSpec{
 	},
 	{Name: "agents", Summary: "List agents and profiles this node can launch"},
 	{
+		Name:    "skill",
+		Summary: "Manage Mako skills and startup hooks for external agents",
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "status",
+				Summary:     "Show external agent skill and hook status",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "setup",
+				Summary:     "Install or update Mako skills and startup hooks for external agents",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "all", Summary: "Install for all supported agents even when not detected", DoubleDash: true},
+					{Name: "force", Summary: "Overwrite locally modified Mako skill or hook files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "remove",
+				Aliases:     []string{"rm"},
+				Summary:     "Remove Mako-managed external skills and startup hooks",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "force", Summary: "Also remove locally modified Mako skill or hook files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+		},
+	},
+	{
 		Name:    "whoami",
 		Summary: "Show the active node, connection mode, session, and project context",
 		Flags: []cliFlagSpec{
 			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+	},
+	{
+		Name:        "doctor",
+		Summary:     "Run health checks, inspect crashes, or export a redacted diagnostic bundle",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+			{Name: "ssh", Summary: "Probe configured SSH hosts for reachability and remote makod parity", DoubleDash: true},
+			{Name: "bundle", ValueName: "out.zip", Summary: "Write a secret-redacted diagnostic bundle .zip", DoubleDash: true, Value: fileValue},
+			{Name: "anonymize", Summary: "Anonymize peer IDs, node names, hostnames, and $HOME paths", DoubleDash: true},
 		},
 	},
 	{
@@ -292,8 +348,10 @@ var cliCommandCatalog = []cliCommandSpec{
 				Name:    "stop",
 				Summary: "Stop the local daemon",
 				Flags: []cliFlagSpec{
+					{Name: "if-idle", Summary: "Stop only when no sessions or clients are active", DoubleDash: true},
 					{Name: "kill-sessions", Summary: "Close running local sessions", DoubleDash: true},
 					{Name: "force", Summary: "Force stop if graceful shutdown times out"},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
 			},
 			{
@@ -309,6 +367,53 @@ var cliCommandCatalog = []cliCommandSpec{
 				Flags: []cliFlagSpec{
 					{Name: "n", ValueName: "lines", Summary: "Number of log lines to show"},
 					{Name: "f", Summary: "Follow new log lines"},
+				},
+			},
+			{
+				Name:    "install",
+				Summary: "Install and enable makod as an OS service locally or over SSH",
+				Flags: []cliFlagSpec{
+					{Name: "ssh", ValueName: "host", Summary: "Target SSH host ID, name, or [user@]host", DoubleDash: true},
+					{Name: "binary", ValueName: "path", Summary: "Path to makod executable", DoubleDash: true, Value: fileValue},
+					{Name: "max-sessions", ValueName: "count", Summary: "Maximum concurrent active sessions", DoubleDash: true},
+					{Name: "max-detached-log-bytes", ValueName: "bytes", Summary: "Maximum detached session output ring bytes", DoubleDash: true},
+					{
+						Name:       "windows-mode",
+						ValueName:  "mode",
+						Summary:    "Windows startup mechanism (auto, service, task)",
+						DoubleDash: true,
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "auto", Description: "Per-user logon Scheduled Task (default)"},
+								{Value: "service", Description: "Windows Service via sc.exe (LocalService, protected binary path)"},
+								{Value: "task", Description: "User logon Scheduled Task via schtasks.exe"},
+							},
+						},
+					},
+					{Name: "dry-run", Summary: "Preview service definition and commands without applying", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:    "uninstall",
+				Summary: "Disable and remove the makod OS service locally or over SSH",
+				Flags: []cliFlagSpec{
+					{Name: "ssh", ValueName: "host", Summary: "Target SSH host ID, name, or [user@]host", DoubleDash: true},
+					{
+						Name:       "windows-mode",
+						ValueName:  "mode",
+						Summary:    "Windows startup mechanism (auto, service, task)",
+						DoubleDash: true,
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "auto", Description: "Remove Windows Service and/or user logon task"},
+								{Value: "service", Description: "Windows Service via sc.exe"},
+								{Value: "task", Description: "User logon Scheduled Task via schtasks.exe"},
+							},
+						},
+					},
+					{Name: "dry-run", Summary: "Preview uninstall commands without executing", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
 			},
 		},
@@ -468,6 +573,87 @@ var cliCommandCatalog = []cliCommandSpec{
 				Args: []cliArgSpec{{Name: "id-or-name|host"}},
 			},
 			{Name: "discover", Summary: "List concrete Host aliases from SSH config"},
+		},
+	},
+	{
+		Name:    "terminfo",
+		Summary: "Manage Ghostty xterm-ghostty terminfo and OpenSSH fallback guard",
+		Flags: []cliFlagSpec{
+			{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+			{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "status",
+				Summary:     "Report local terminfo availability, SSH guard status, and registered hosts",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "setup",
+				Summary:     "Install xterm-ghostty locally and configure the OpenSSH fallback guard",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+					{Name: "dry-run", Summary: "Preview changes without compiling or writing files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "remove",
+				Aliases:     []string{"rm"},
+				Summary:     "Remove the managed OpenSSH terminfo fallback guard",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:    "host",
+				Summary: "Install terminfo on remote SSH hosts and manage registered guard hosts",
+				Subcommands: []cliCommandSpec{
+					{
+						Name:        "install",
+						Summary:     "Compile xterm-ghostty on remote host(s) over SSH and register in local guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "port", ValueName: "port", Summary: "SSH port", DoubleDash: true},
+							{Name: "identity", ValueName: "key", Summary: "SSH identity file", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+						Args: []cliArgSpec{{Name: "host", Variadic: true}},
+					},
+					{
+						Name:        "list",
+						Aliases:     []string{"ls"},
+						Summary:     "List remote hosts registered in the SSH fallback guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+					},
+					{
+						Name:        "remove",
+						Aliases:     []string{"rm"},
+						Summary:     "Unregister remote host(s) from the SSH fallback guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+						Args: []cliArgSpec{{Name: "host", Variadic: true}},
+					},
+				},
+			},
 		},
 	},
 	{Name: "devices", Summary: "List devices attached to every node"},

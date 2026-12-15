@@ -33,7 +33,7 @@ Usage:
   mako addrs                        print this daemon's IVNP addresses (.b32.i2p and
                                      local hints), to list as another's peer
   mako ls                           list agent sessions
-  mako run [-worktree] [-branch <name>] [-setup-sync] [-wait] [-timeout <dur>] <agent>[:<profile>] [-- args...]
+  mako run [-worktree] [-branch <name>] [-setup-sync] [-auto-name] [-wait] [-timeout <dur>] <agent>[:<profile>] [-- args...]
                                      start an agent or shell and attach (or wait for exit with -wait)
   mako attach <session-id>          attach to a running session
   mako send [-enter] [-raw] [-stdin] <session-id> [text...]
@@ -59,16 +59,24 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents                       list agents and profiles this node can launch
+  mako skill [status|setup|remove] [-agent <name>] [--all] [--force] [--json]
+                                     manage Mako skills and startup hooks for external agents
   mako whoami [--json]              show active node, connection mode, session, and project context
+  mako doctor [--json] [--ssh] [--bundle <out.zip>] [--anonymize]
+                                     run health checks, list crash dumps, or export a redacted diagnostic bundle
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
 Daemon (local background daemon lifecycle):
   mako daemon [status]              show local daemon status, PID, socket, and log path
   mako daemon start                 start the local daemon in the background
-  mako daemon stop [-kill-sessions] [-force]
-                                     stop the local daemon gracefully (or close live sessions with -kill-sessions)
+  mako daemon stop [--if-idle] [-kill-sessions] [-force] [--json]
+                                     stop the local daemon gracefully (or only when idle with --if-idle)
   mako daemon restart [-force]      restart the local daemon
   mako daemon logs [-n 100] [-f]    show or follow the local daemon log (makod.log)
+  mako daemon install [--ssh <host>] [--binary <path>] [--max-sessions <n>] [--max-detached-log-bytes <bytes>] [--dry-run] [--json]
+                                     install and enable makod as a systemd, launchd, or Windows service
+  mako daemon uninstall [--ssh <host>] [--dry-run] [--json]
+                                     disable and remove the makod OS service
 
 Projects:
   mako projects [list]              list workspace projects
@@ -103,6 +111,20 @@ Remote SSH hosts:
   mako ssh install <id-or-name|host> [-binary <path>] [-dest <remote-path>]
                                      install or update makod on a remote SSH host
   mako ssh discover                 list concrete Host aliases from ~/.ssh/config
+
+Terminfo (Ghostty xterm-ghostty terminfo & OpenSSH fallback guard):
+  mako terminfo [status] [--ssh-config <path>] [--terminfo-dir <dir>] [--json]
+                                     show local terminfo availability, SSH fallback guard, and registered hosts
+  mako terminfo setup [--ssh-config <path>] [--terminfo-dir <dir>] [--dry-run] [--json]
+                                     install xterm-ghostty locally and configure OpenSSH TERM=xterm-256color fallback
+  mako terminfo remove [--ssh-config <path>] [--json]
+                                     remove the managed OpenSSH fallback guard block
+  mako terminfo host install [--ssh-config <path>] [--port <p>] [--identity <key>] [--json] <host> [host...]
+                                     compile xterm-ghostty on remote host(s) over SSH and register in local guard
+  mako terminfo host list [--ssh-config <path>] [--json]
+                                     list remote hosts registered in the SSH fallback guard
+  mako terminfo host remove [--ssh-config <path>] [--json] <host> [host...]
+                                     unregister remote host(s) from the SSH fallback guard
 
 Devices (docs/devices.md: one node's devices, used from another):
   mako devices                      list the devices attached to every node
@@ -254,8 +276,16 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 			project:    project,
 		}, args[1:], os.Stdout, os.Stderr)
 	}
+	if args[0] == "doctor" {
+		return doctorCmd(context.Background(), doctorOptions{
+			daemonAddr: daemonAddr,
+		}, args[1:], os.Stdout, os.Stderr)
+	}
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
+	}
+	if args[0] == "skill" {
+		return skillCmd(args[1:], os.Stdout, os.Stderr)
 	}
 	if args[0] == "meta" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
 		_, err := io.WriteString(os.Stdout, metaCmdUsage)
@@ -273,6 +303,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "ssh" {
 		return sshCmd(args[1:])
+	}
+	if args[0] == "terminfo" {
+		return terminfoCmd(context.Background(), args[1:], os.Stdout, os.Stderr)
 	}
 	if args[0] == "secrets" {
 		env, err := systemSecretsEnv()
@@ -320,7 +353,7 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		if err != nil {
 			return err
 		}
-		return runAgent(ctx, c, nodeID, project, runOpts.useWorktree, runOpts.branch, runOpts.setupSync, runOpts.wait, runOpts.timeout, runOpts.agent, runOpts.extraArgs, devices)
+		return runAgentWithOptions(ctx, c, nodeID, project, runOpts, devices)
 	case "send":
 		return sendCmd(ctx, c, nodeID, args[1:], os.Stdin, os.Stderr)
 	case "send-key":
@@ -837,9 +870,22 @@ func resolveProjectPath(flagProject, cwd string, remote bool) (path, source stri
 }
 
 func runAgent(ctx context.Context, c *client.Client, nodeID, project string, useWorktree bool, branch string, setupSync bool, wait bool, timeout time.Duration, target string, extra, devices []string) error {
-	agent, profile := agentspec.SplitTarget(target)
+	return runAgentWithOptions(ctx, c, nodeID, project, runCmdArgs{
+		agent:       target,
+		extraArgs:   extra,
+		useWorktree: useWorktree,
+		branch:      branch,
+		setupSync:   setupSync,
+		wait:        wait,
+		timeout:     timeout,
+	}, devices)
+}
+
+func runAgentWithOptions(ctx context.Context, c *client.Client, nodeID, project string, opts runCmdArgs, devices []string) error {
+	agent, profile := agentspec.SplitTarget(opts.agent)
 	// "mako run <agent> -- args" separates agent arguments; the separator
 	// itself is not one of them.
+	extra := opts.extraArgs
 	if len(extra) > 0 && extra[0] == "--" {
 		extra = extra[1:]
 	}
@@ -850,26 +896,32 @@ func runAgent(ctx context.Context, c *client.Client, nodeID, project string, use
 	}
 	cols, rows := client.WindowSize()
 
-	if wait {
+	if opts.wait {
 		if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionTerminalIO, "run --wait"); err != nil {
+			return err
+		}
+	}
+	if opts.autoName {
+		if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionAutoName, "run --auto-name"); err != nil {
 			return err
 		}
 	}
 
 	req := &protocol.OpenSession{
-		Devices: devices,
-		NodeId:  nodeID,
-		Agent:   agent,
-		Profile: profile,
-		Project: abs,
-		Args:    extra,
-		Cols:    uint32(cols),
-		Rows:    uint32(rows),
+		Devices:  devices,
+		NodeId:   nodeID,
+		Agent:    agent,
+		Profile:  profile,
+		Project:  abs,
+		Args:     extra,
+		Cols:     uint32(cols),
+		Rows:     uint32(rows),
+		AutoName: opts.autoName,
 	}
 	openCtx := ctx
-	if useWorktree {
-		wt := &protocol.Worktree{Branch: branch}
-		if setupSync {
+	if opts.useWorktree {
+		wt := &protocol.Worktree{Branch: opts.branch}
+		if opts.setupSync {
 			wt.SetupAsync = new(false)
 		}
 		req.Worktree = wt
@@ -887,13 +939,13 @@ func runAgent(ctx context.Context, c *client.Client, nodeID, project string, use
 	fmt.Fprint(os.Stderr, repoHooksNotice(ctx, c.RepoTrust, nodeID, info))
 	fmt.Fprintf(os.Stderr, "[mako] session %s on %s\r\n", info.GetId(), short(info.GetNodeId()))
 	fmt.Fprint(os.Stderr, skippedHooksNotice(nodeID, info.GetWorktree()))
-	if wait {
+	if opts.wait {
 		if target := info.GetNodeId(); target != "" && target != nodeID {
 			if err := ensureRevisionSupport(ctx, c, target, protocol.RevisionTerminalIO, "run --wait"); err != nil {
 				return err
 			}
 		}
-		return waitExit(ctx, c, info.GetNodeId(), info.GetId(), timeout)
+		return waitExit(ctx, c, info.GetNodeId(), info.GetId(), opts.timeout)
 	}
 	return c.Attach(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: false})
 }
