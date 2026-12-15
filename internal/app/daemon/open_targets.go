@@ -401,14 +401,12 @@ func (d *Daemon) watchSinglePeerOpenTargets(ctx context.Context, key peerOpenWat
 			markReady()
 			continue
 		}
+		// The watch asked for that daemon's own events only, so it is
+		// their origin whatever they say.
 		cp := proto.CloneOf(ev)
-		if isTunnel {
-			cp.OriginNodeId = key.nodeID
-			if cp.GetOriginNodeName() == "" {
-				cp.OriginNodeName = node.GetName()
-			}
-		} else if cp.GetOriginNodeId() == "" {
-			cp.OriginNodeId = key.nodeID
+		cp.OriginNodeId = key.nodeID
+		if isTunnel && cp.GetOriginNodeName() == "" {
+			cp.OriginNodeName = node.GetName()
 		}
 		d.openTargets.markRelayed(cp.GetEventId())
 		d.openTargets.publish(cp, true)
@@ -450,6 +448,9 @@ func (d *Daemon) handleOpenTarget(ctx context.Context, stream *transport.Stream,
 		eventID = newOpenEventID()
 	}
 	originNodeID := cmp.Or(strings.TrimSpace(req.GetOriginNodeId()), d.config().NodeID)
+	if isFromPeer(ctx) && originNodeID == d.config().NodeID {
+		return errors.New("open target: a peer cannot name this node as the origin")
+	}
 	originNodeName := cmp.Or(strings.TrimSpace(req.GetOriginNodeName()), d.config().Name)
 
 	if !d.openTargets.markRelayed(eventID) {
@@ -558,6 +559,18 @@ func (d *Daemon) handleWatchOpenTargets(ctx context.Context, stream *transport.S
 	}
 }
 
+// remoteOpenOrigin is the origin of an open event that came from the node
+// from. A front-end opens what originates on its own machine as it is, without
+// fetching or checking it, so another node is never believed when it names
+// this one.
+func (d *Daemon) remoteOpenOrigin(claimed, from string) string {
+	claimed = strings.TrimSpace(claimed)
+	if claimed == "" || claimed == d.config().NodeID {
+		return from
+	}
+	return claimed
+}
+
 func (d *Daemon) relayWatchOpenTargets(ctx context.Context, req *protocol.WatchOpenTargets, clientStream *transport.Stream, reqID string) (err error) {
 	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
@@ -611,9 +624,9 @@ func (d *Daemon) relayWatchOpenTargets(ctx context.Context, req *protocol.WatchO
 				if ev.GetOriginNodeName() == "" {
 					ev.OriginNodeName = node.GetName()
 				}
-			} else if ev.GetOriginNodeId() == "" {
+			} else if origin := d.remoteOpenOrigin(ev.GetOriginNodeId(), node.GetId()); origin != ev.GetOriginNodeId() {
 				ev = proto.CloneOf(ev)
-				ev.OriginNodeId = node.GetId()
+				ev.OriginNodeId = origin
 			}
 		}
 		if serr := clientStream.Send(protocol.TypeOpenTargetEvent, reqID, ev); serr != nil {
