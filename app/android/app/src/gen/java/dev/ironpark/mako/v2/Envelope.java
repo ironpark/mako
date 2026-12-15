@@ -226,10 +226,22 @@ public  final class Envelope extends
     SESSION_PROCESSES(243),
     KILL_SESSION_PROCESS(244),
     KILL_SESSION_PROCESS_RESULT(245),
+    OPEN_TARGET(250),
+    OPEN_TARGET_RESULT(251),
+    WATCH_OPEN_TARGETS(252),
+    OPEN_TARGET_EVENT(253),
     RUN_DOCTOR(260),
     DOCTOR_REPORT(261),
     EXPORT_DIAGNOSTIC_BUNDLE(262),
     DIAGNOSTIC_BUNDLE_RESULT(263),
+    FORWARD_DIAL(276),
+    FORWARD_CONNECTED(277),
+    REMOTE_FORWARD_LISTEN(278),
+    REMOTE_FORWARD_EVENT(279),
+    REMOTE_FORWARD_ACCEPT(280),
+    DETECT_SESSION_PORTS(281),
+    DETECTED_SESSION_PORTS(282),
+    FORWARD_SSH_AGENT(283),
     LIST_CUSTOM_ACTIONS(284),
     CUSTOM_ACTIONS(285),
     RUN_CUSTOM_ACTION(286),
@@ -453,10 +465,22 @@ public  final class Envelope extends
         case 243: return SESSION_PROCESSES;
         case 244: return KILL_SESSION_PROCESS;
         case 245: return KILL_SESSION_PROCESS_RESULT;
+        case 250: return OPEN_TARGET;
+        case 251: return OPEN_TARGET_RESULT;
+        case 252: return WATCH_OPEN_TARGETS;
+        case 253: return OPEN_TARGET_EVENT;
         case 260: return RUN_DOCTOR;
         case 261: return DOCTOR_REPORT;
         case 262: return EXPORT_DIAGNOSTIC_BUNDLE;
         case 263: return DIAGNOSTIC_BUNDLE_RESULT;
+        case 276: return FORWARD_DIAL;
+        case 277: return FORWARD_CONNECTED;
+        case 278: return REMOTE_FORWARD_LISTEN;
+        case 279: return REMOTE_FORWARD_EVENT;
+        case 280: return REMOTE_FORWARD_ACCEPT;
+        case 281: return DETECT_SESSION_PORTS;
+        case 282: return DETECTED_SESSION_PORTS;
+        case 283: return FORWARD_SSH_AGENT;
         case 284: return LIST_CUSTOM_ACTIONS;
         case 285: return CUSTOM_ACTIONS;
         case 286: return RUN_CUSTOM_ACTION;
@@ -11453,6 +11477,226 @@ public  final class Envelope extends
     }
   }
 
+  public static final int OPEN_TARGET_FIELD_NUMBER = 250;
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOpenTarget() {
+    return bodyCase_ == 250;
+  }
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OpenTarget getOpenTarget() {
+    if (bodyCase_ == 250) {
+       return (dev.ironpark.mako.v2.OpenTarget) body_;
+    }
+    return dev.ironpark.mako.v2.OpenTarget.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  private void setOpenTarget(dev.ironpark.mako.v2.OpenTarget value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 250;
+  }
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  private void mergeOpenTarget(dev.ironpark.mako.v2.OpenTarget value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 250 &&
+        body_ != dev.ironpark.mako.v2.OpenTarget.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OpenTarget.newBuilder((dev.ironpark.mako.v2.OpenTarget) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 250;
+  }
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  private void clearOpenTarget() {
+    if (bodyCase_ == 250) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int OPEN_TARGET_RESULT_FIELD_NUMBER = 251;
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOpenTargetResult() {
+    return bodyCase_ == 251;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OpenTargetResult getOpenTargetResult() {
+    if (bodyCase_ == 251) {
+       return (dev.ironpark.mako.v2.OpenTargetResult) body_;
+    }
+    return dev.ironpark.mako.v2.OpenTargetResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  private void setOpenTargetResult(dev.ironpark.mako.v2.OpenTargetResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 251;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  private void mergeOpenTargetResult(dev.ironpark.mako.v2.OpenTargetResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 251 &&
+        body_ != dev.ironpark.mako.v2.OpenTargetResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OpenTargetResult.newBuilder((dev.ironpark.mako.v2.OpenTargetResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 251;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  private void clearOpenTargetResult() {
+    if (bodyCase_ == 251) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int WATCH_OPEN_TARGETS_FIELD_NUMBER = 252;
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  @java.lang.Override
+  public boolean hasWatchOpenTargets() {
+    return bodyCase_ == 252;
+  }
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.WatchOpenTargets getWatchOpenTargets() {
+    if (bodyCase_ == 252) {
+       return (dev.ironpark.mako.v2.WatchOpenTargets) body_;
+    }
+    return dev.ironpark.mako.v2.WatchOpenTargets.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  private void setWatchOpenTargets(dev.ironpark.mako.v2.WatchOpenTargets value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 252;
+  }
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  private void mergeWatchOpenTargets(dev.ironpark.mako.v2.WatchOpenTargets value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 252 &&
+        body_ != dev.ironpark.mako.v2.WatchOpenTargets.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.WatchOpenTargets.newBuilder((dev.ironpark.mako.v2.WatchOpenTargets) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 252;
+  }
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  private void clearWatchOpenTargets() {
+    if (bodyCase_ == 252) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int OPEN_TARGET_EVENT_FIELD_NUMBER = 253;
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOpenTargetEvent() {
+    return bodyCase_ == 253;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OpenTargetEvent getOpenTargetEvent() {
+    if (bodyCase_ == 253) {
+       return (dev.ironpark.mako.v2.OpenTargetEvent) body_;
+    }
+    return dev.ironpark.mako.v2.OpenTargetEvent.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  private void setOpenTargetEvent(dev.ironpark.mako.v2.OpenTargetEvent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 253;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  private void mergeOpenTargetEvent(dev.ironpark.mako.v2.OpenTargetEvent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 253 &&
+        body_ != dev.ironpark.mako.v2.OpenTargetEvent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OpenTargetEvent.newBuilder((dev.ironpark.mako.v2.OpenTargetEvent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 253;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  private void clearOpenTargetEvent() {
+    if (bodyCase_ == 253) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static final int RUN_DOCTOR_FIELD_NUMBER = 260;
   /**
    * <pre>
@@ -11668,6 +11912,431 @@ public  final class Envelope extends
    */
   private void clearDiagnosticBundleResult() {
     if (bodyCase_ == 263) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FORWARD_DIAL_FIELD_NUMBER = 276;
+  /**
+   * <pre>
+   * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+   * SSH agent forwarding.
+   * </pre>
+   *
+   * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+   */
+  @java.lang.Override
+  public boolean hasForwardDial() {
+    return bodyCase_ == 276;
+  }
+  /**
+   * <pre>
+   * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+   * SSH agent forwarding.
+   * </pre>
+   *
+   * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ForwardDial getForwardDial() {
+    if (bodyCase_ == 276) {
+       return (dev.ironpark.mako.v2.ForwardDial) body_;
+    }
+    return dev.ironpark.mako.v2.ForwardDial.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+   * SSH agent forwarding.
+   * </pre>
+   *
+   * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+   */
+  private void setForwardDial(dev.ironpark.mako.v2.ForwardDial value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 276;
+  }
+  /**
+   * <pre>
+   * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+   * SSH agent forwarding.
+   * </pre>
+   *
+   * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+   */
+  private void mergeForwardDial(dev.ironpark.mako.v2.ForwardDial value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 276 &&
+        body_ != dev.ironpark.mako.v2.ForwardDial.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ForwardDial.newBuilder((dev.ironpark.mako.v2.ForwardDial) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 276;
+  }
+  /**
+   * <pre>
+   * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+   * SSH agent forwarding.
+   * </pre>
+   *
+   * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+   */
+  private void clearForwardDial() {
+    if (bodyCase_ == 276) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FORWARD_CONNECTED_FIELD_NUMBER = 277;
+  /**
+   * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+   */
+  @java.lang.Override
+  public boolean hasForwardConnected() {
+    return bodyCase_ == 277;
+  }
+  /**
+   * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ForwardConnected getForwardConnected() {
+    if (bodyCase_ == 277) {
+       return (dev.ironpark.mako.v2.ForwardConnected) body_;
+    }
+    return dev.ironpark.mako.v2.ForwardConnected.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+   */
+  private void setForwardConnected(dev.ironpark.mako.v2.ForwardConnected value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 277;
+  }
+  /**
+   * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+   */
+  private void mergeForwardConnected(dev.ironpark.mako.v2.ForwardConnected value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 277 &&
+        body_ != dev.ironpark.mako.v2.ForwardConnected.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ForwardConnected.newBuilder((dev.ironpark.mako.v2.ForwardConnected) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 277;
+  }
+  /**
+   * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+   */
+  private void clearForwardConnected() {
+    if (bodyCase_ == 277) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int REMOTE_FORWARD_LISTEN_FIELD_NUMBER = 278;
+  /**
+   * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRemoteForwardListen() {
+    return bodyCase_ == 278;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RemoteForwardListen getRemoteForwardListen() {
+    if (bodyCase_ == 278) {
+       return (dev.ironpark.mako.v2.RemoteForwardListen) body_;
+    }
+    return dev.ironpark.mako.v2.RemoteForwardListen.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+   */
+  private void setRemoteForwardListen(dev.ironpark.mako.v2.RemoteForwardListen value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 278;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+   */
+  private void mergeRemoteForwardListen(dev.ironpark.mako.v2.RemoteForwardListen value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 278 &&
+        body_ != dev.ironpark.mako.v2.RemoteForwardListen.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RemoteForwardListen.newBuilder((dev.ironpark.mako.v2.RemoteForwardListen) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 278;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+   */
+  private void clearRemoteForwardListen() {
+    if (bodyCase_ == 278) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int REMOTE_FORWARD_EVENT_FIELD_NUMBER = 279;
+  /**
+   * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRemoteForwardEvent() {
+    return bodyCase_ == 279;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RemoteForwardEvent getRemoteForwardEvent() {
+    if (bodyCase_ == 279) {
+       return (dev.ironpark.mako.v2.RemoteForwardEvent) body_;
+    }
+    return dev.ironpark.mako.v2.RemoteForwardEvent.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+   */
+  private void setRemoteForwardEvent(dev.ironpark.mako.v2.RemoteForwardEvent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 279;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+   */
+  private void mergeRemoteForwardEvent(dev.ironpark.mako.v2.RemoteForwardEvent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 279 &&
+        body_ != dev.ironpark.mako.v2.RemoteForwardEvent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RemoteForwardEvent.newBuilder((dev.ironpark.mako.v2.RemoteForwardEvent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 279;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+   */
+  private void clearRemoteForwardEvent() {
+    if (bodyCase_ == 279) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int REMOTE_FORWARD_ACCEPT_FIELD_NUMBER = 280;
+  /**
+   * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRemoteForwardAccept() {
+    return bodyCase_ == 280;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RemoteForwardAccept getRemoteForwardAccept() {
+    if (bodyCase_ == 280) {
+       return (dev.ironpark.mako.v2.RemoteForwardAccept) body_;
+    }
+    return dev.ironpark.mako.v2.RemoteForwardAccept.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+   */
+  private void setRemoteForwardAccept(dev.ironpark.mako.v2.RemoteForwardAccept value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 280;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+   */
+  private void mergeRemoteForwardAccept(dev.ironpark.mako.v2.RemoteForwardAccept value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 280 &&
+        body_ != dev.ironpark.mako.v2.RemoteForwardAccept.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RemoteForwardAccept.newBuilder((dev.ironpark.mako.v2.RemoteForwardAccept) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 280;
+  }
+  /**
+   * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+   */
+  private void clearRemoteForwardAccept() {
+    if (bodyCase_ == 280) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int DETECT_SESSION_PORTS_FIELD_NUMBER = 281;
+  /**
+   * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+   */
+  @java.lang.Override
+  public boolean hasDetectSessionPorts() {
+    return bodyCase_ == 281;
+  }
+  /**
+   * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.DetectSessionPorts getDetectSessionPorts() {
+    if (bodyCase_ == 281) {
+       return (dev.ironpark.mako.v2.DetectSessionPorts) body_;
+    }
+    return dev.ironpark.mako.v2.DetectSessionPorts.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+   */
+  private void setDetectSessionPorts(dev.ironpark.mako.v2.DetectSessionPorts value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 281;
+  }
+  /**
+   * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+   */
+  private void mergeDetectSessionPorts(dev.ironpark.mako.v2.DetectSessionPorts value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 281 &&
+        body_ != dev.ironpark.mako.v2.DetectSessionPorts.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.DetectSessionPorts.newBuilder((dev.ironpark.mako.v2.DetectSessionPorts) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 281;
+  }
+  /**
+   * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+   */
+  private void clearDetectSessionPorts() {
+    if (bodyCase_ == 281) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int DETECTED_SESSION_PORTS_FIELD_NUMBER = 282;
+  /**
+   * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+   */
+  @java.lang.Override
+  public boolean hasDetectedSessionPorts() {
+    return bodyCase_ == 282;
+  }
+  /**
+   * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.DetectedSessionPorts getDetectedSessionPorts() {
+    if (bodyCase_ == 282) {
+       return (dev.ironpark.mako.v2.DetectedSessionPorts) body_;
+    }
+    return dev.ironpark.mako.v2.DetectedSessionPorts.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+   */
+  private void setDetectedSessionPorts(dev.ironpark.mako.v2.DetectedSessionPorts value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 282;
+  }
+  /**
+   * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+   */
+  private void mergeDetectedSessionPorts(dev.ironpark.mako.v2.DetectedSessionPorts value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 282 &&
+        body_ != dev.ironpark.mako.v2.DetectedSessionPorts.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.DetectedSessionPorts.newBuilder((dev.ironpark.mako.v2.DetectedSessionPorts) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 282;
+  }
+  /**
+   * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+   */
+  private void clearDetectedSessionPorts() {
+    if (bodyCase_ == 282) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FORWARD_SSH_AGENT_FIELD_NUMBER = 283;
+  /**
+   * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasForwardSshAgent() {
+    return bodyCase_ == 283;
+  }
+  /**
+   * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ForwardSSHAgent getForwardSshAgent() {
+    if (bodyCase_ == 283) {
+       return (dev.ironpark.mako.v2.ForwardSSHAgent) body_;
+    }
+    return dev.ironpark.mako.v2.ForwardSSHAgent.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+   */
+  private void setForwardSshAgent(dev.ironpark.mako.v2.ForwardSSHAgent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 283;
+  }
+  /**
+   * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+   */
+  private void mergeForwardSshAgent(dev.ironpark.mako.v2.ForwardSSHAgent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 283 &&
+        body_ != dev.ironpark.mako.v2.ForwardSSHAgent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ForwardSSHAgent.newBuilder((dev.ironpark.mako.v2.ForwardSSHAgent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 283;
+  }
+  /**
+   * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+   */
+  private void clearForwardSshAgent() {
+    if (bodyCase_ == 283) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -22950,6 +23619,222 @@ public  final class Envelope extends
 
     /**
      * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOpenTarget() {
+      return instance.hasOpenTarget();
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OpenTarget getOpenTarget() {
+      return instance.getOpenTarget();
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    public Builder setOpenTarget(dev.ironpark.mako.v2.OpenTarget value) {
+      copyOnWrite();
+      instance.setOpenTarget(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    public Builder setOpenTarget(
+        dev.ironpark.mako.v2.OpenTarget.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOpenTarget(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    public Builder mergeOpenTarget(dev.ironpark.mako.v2.OpenTarget value) {
+      copyOnWrite();
+      instance.mergeOpenTarget(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    public Builder clearOpenTarget() {
+      copyOnWrite();
+      instance.clearOpenTarget();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOpenTargetResult() {
+      return instance.hasOpenTargetResult();
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OpenTargetResult getOpenTargetResult() {
+      return instance.getOpenTargetResult();
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    public Builder setOpenTargetResult(dev.ironpark.mako.v2.OpenTargetResult value) {
+      copyOnWrite();
+      instance.setOpenTargetResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    public Builder setOpenTargetResult(
+        dev.ironpark.mako.v2.OpenTargetResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOpenTargetResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    public Builder mergeOpenTargetResult(dev.ironpark.mako.v2.OpenTargetResult value) {
+      copyOnWrite();
+      instance.mergeOpenTargetResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    public Builder clearOpenTargetResult() {
+      copyOnWrite();
+      instance.clearOpenTargetResult();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    @java.lang.Override
+    public boolean hasWatchOpenTargets() {
+      return instance.hasWatchOpenTargets();
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.WatchOpenTargets getWatchOpenTargets() {
+      return instance.getWatchOpenTargets();
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    public Builder setWatchOpenTargets(dev.ironpark.mako.v2.WatchOpenTargets value) {
+      copyOnWrite();
+      instance.setWatchOpenTargets(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    public Builder setWatchOpenTargets(
+        dev.ironpark.mako.v2.WatchOpenTargets.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWatchOpenTargets(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    public Builder mergeWatchOpenTargets(dev.ironpark.mako.v2.WatchOpenTargets value) {
+      copyOnWrite();
+      instance.mergeWatchOpenTargets(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    public Builder clearWatchOpenTargets() {
+      copyOnWrite();
+      instance.clearWatchOpenTargets();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOpenTargetEvent() {
+      return instance.hasOpenTargetEvent();
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OpenTargetEvent getOpenTargetEvent() {
+      return instance.getOpenTargetEvent();
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    public Builder setOpenTargetEvent(dev.ironpark.mako.v2.OpenTargetEvent value) {
+      copyOnWrite();
+      instance.setOpenTargetEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    public Builder setOpenTargetEvent(
+        dev.ironpark.mako.v2.OpenTargetEvent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOpenTargetEvent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    public Builder mergeOpenTargetEvent(dev.ironpark.mako.v2.OpenTargetEvent value) {
+      copyOnWrite();
+      instance.mergeOpenTargetEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    public Builder clearOpenTargetEvent() {
+      copyOnWrite();
+      instance.clearOpenTargetEvent();
+      return this;
+    }
+
+    /**
+     * <pre>
      * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
      * </pre>
      *
@@ -23161,6 +24046,420 @@ public  final class Envelope extends
     public Builder clearDiagnosticBundleResult() {
       copyOnWrite();
       instance.clearDiagnosticBundleResult();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+     * SSH agent forwarding.
+     * </pre>
+     *
+     * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+     */
+    @java.lang.Override
+    public boolean hasForwardDial() {
+      return instance.hasForwardDial();
+    }
+    /**
+     * <pre>
+     * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+     * SSH agent forwarding.
+     * </pre>
+     *
+     * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ForwardDial getForwardDial() {
+      return instance.getForwardDial();
+    }
+    /**
+     * <pre>
+     * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+     * SSH agent forwarding.
+     * </pre>
+     *
+     * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+     */
+    public Builder setForwardDial(dev.ironpark.mako.v2.ForwardDial value) {
+      copyOnWrite();
+      instance.setForwardDial(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+     * SSH agent forwarding.
+     * </pre>
+     *
+     * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+     */
+    public Builder setForwardDial(
+        dev.ironpark.mako.v2.ForwardDial.Builder builderForValue) {
+      copyOnWrite();
+      instance.setForwardDial(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+     * SSH agent forwarding.
+     * </pre>
+     *
+     * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+     */
+    public Builder mergeForwardDial(dev.ironpark.mako.v2.ForwardDial value) {
+      copyOnWrite();
+      instance.mergeForwardDial(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+     * SSH agent forwarding.
+     * </pre>
+     *
+     * <code>.mako.v2.ForwardDial forward_dial = 276 [json_name = "forwardDial"];</code>
+     */
+    public Builder clearForwardDial() {
+      copyOnWrite();
+      instance.clearForwardDial();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+     */
+    @java.lang.Override
+    public boolean hasForwardConnected() {
+      return instance.hasForwardConnected();
+    }
+    /**
+     * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ForwardConnected getForwardConnected() {
+      return instance.getForwardConnected();
+    }
+    /**
+     * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+     */
+    public Builder setForwardConnected(dev.ironpark.mako.v2.ForwardConnected value) {
+      copyOnWrite();
+      instance.setForwardConnected(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+     */
+    public Builder setForwardConnected(
+        dev.ironpark.mako.v2.ForwardConnected.Builder builderForValue) {
+      copyOnWrite();
+      instance.setForwardConnected(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+     */
+    public Builder mergeForwardConnected(dev.ironpark.mako.v2.ForwardConnected value) {
+      copyOnWrite();
+      instance.mergeForwardConnected(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForwardConnected forward_connected = 277 [json_name = "forwardConnected"];</code>
+     */
+    public Builder clearForwardConnected() {
+      copyOnWrite();
+      instance.clearForwardConnected();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRemoteForwardListen() {
+      return instance.hasRemoteForwardListen();
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RemoteForwardListen getRemoteForwardListen() {
+      return instance.getRemoteForwardListen();
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+     */
+    public Builder setRemoteForwardListen(dev.ironpark.mako.v2.RemoteForwardListen value) {
+      copyOnWrite();
+      instance.setRemoteForwardListen(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+     */
+    public Builder setRemoteForwardListen(
+        dev.ironpark.mako.v2.RemoteForwardListen.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRemoteForwardListen(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+     */
+    public Builder mergeRemoteForwardListen(dev.ironpark.mako.v2.RemoteForwardListen value) {
+      copyOnWrite();
+      instance.mergeRemoteForwardListen(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardListen remote_forward_listen = 278 [json_name = "remoteForwardListen"];</code>
+     */
+    public Builder clearRemoteForwardListen() {
+      copyOnWrite();
+      instance.clearRemoteForwardListen();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRemoteForwardEvent() {
+      return instance.hasRemoteForwardEvent();
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RemoteForwardEvent getRemoteForwardEvent() {
+      return instance.getRemoteForwardEvent();
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+     */
+    public Builder setRemoteForwardEvent(dev.ironpark.mako.v2.RemoteForwardEvent value) {
+      copyOnWrite();
+      instance.setRemoteForwardEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+     */
+    public Builder setRemoteForwardEvent(
+        dev.ironpark.mako.v2.RemoteForwardEvent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRemoteForwardEvent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+     */
+    public Builder mergeRemoteForwardEvent(dev.ironpark.mako.v2.RemoteForwardEvent value) {
+      copyOnWrite();
+      instance.mergeRemoteForwardEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardEvent remote_forward_event = 279 [json_name = "remoteForwardEvent"];</code>
+     */
+    public Builder clearRemoteForwardEvent() {
+      copyOnWrite();
+      instance.clearRemoteForwardEvent();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRemoteForwardAccept() {
+      return instance.hasRemoteForwardAccept();
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RemoteForwardAccept getRemoteForwardAccept() {
+      return instance.getRemoteForwardAccept();
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+     */
+    public Builder setRemoteForwardAccept(dev.ironpark.mako.v2.RemoteForwardAccept value) {
+      copyOnWrite();
+      instance.setRemoteForwardAccept(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+     */
+    public Builder setRemoteForwardAccept(
+        dev.ironpark.mako.v2.RemoteForwardAccept.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRemoteForwardAccept(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+     */
+    public Builder mergeRemoteForwardAccept(dev.ironpark.mako.v2.RemoteForwardAccept value) {
+      copyOnWrite();
+      instance.mergeRemoteForwardAccept(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RemoteForwardAccept remote_forward_accept = 280 [json_name = "remoteForwardAccept"];</code>
+     */
+    public Builder clearRemoteForwardAccept() {
+      copyOnWrite();
+      instance.clearRemoteForwardAccept();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+     */
+    @java.lang.Override
+    public boolean hasDetectSessionPorts() {
+      return instance.hasDetectSessionPorts();
+    }
+    /**
+     * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.DetectSessionPorts getDetectSessionPorts() {
+      return instance.getDetectSessionPorts();
+    }
+    /**
+     * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+     */
+    public Builder setDetectSessionPorts(dev.ironpark.mako.v2.DetectSessionPorts value) {
+      copyOnWrite();
+      instance.setDetectSessionPorts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+     */
+    public Builder setDetectSessionPorts(
+        dev.ironpark.mako.v2.DetectSessionPorts.Builder builderForValue) {
+      copyOnWrite();
+      instance.setDetectSessionPorts(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+     */
+    public Builder mergeDetectSessionPorts(dev.ironpark.mako.v2.DetectSessionPorts value) {
+      copyOnWrite();
+      instance.mergeDetectSessionPorts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DetectSessionPorts detect_session_ports = 281 [json_name = "detectSessionPorts"];</code>
+     */
+    public Builder clearDetectSessionPorts() {
+      copyOnWrite();
+      instance.clearDetectSessionPorts();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+     */
+    @java.lang.Override
+    public boolean hasDetectedSessionPorts() {
+      return instance.hasDetectedSessionPorts();
+    }
+    /**
+     * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.DetectedSessionPorts getDetectedSessionPorts() {
+      return instance.getDetectedSessionPorts();
+    }
+    /**
+     * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+     */
+    public Builder setDetectedSessionPorts(dev.ironpark.mako.v2.DetectedSessionPorts value) {
+      copyOnWrite();
+      instance.setDetectedSessionPorts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+     */
+    public Builder setDetectedSessionPorts(
+        dev.ironpark.mako.v2.DetectedSessionPorts.Builder builderForValue) {
+      copyOnWrite();
+      instance.setDetectedSessionPorts(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+     */
+    public Builder mergeDetectedSessionPorts(dev.ironpark.mako.v2.DetectedSessionPorts value) {
+      copyOnWrite();
+      instance.mergeDetectedSessionPorts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DetectedSessionPorts detected_session_ports = 282 [json_name = "detectedSessionPorts"];</code>
+     */
+    public Builder clearDetectedSessionPorts() {
+      copyOnWrite();
+      instance.clearDetectedSessionPorts();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasForwardSshAgent() {
+      return instance.hasForwardSshAgent();
+    }
+    /**
+     * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ForwardSSHAgent getForwardSshAgent() {
+      return instance.getForwardSshAgent();
+    }
+    /**
+     * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+     */
+    public Builder setForwardSshAgent(dev.ironpark.mako.v2.ForwardSSHAgent value) {
+      copyOnWrite();
+      instance.setForwardSshAgent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+     */
+    public Builder setForwardSshAgent(
+        dev.ironpark.mako.v2.ForwardSSHAgent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setForwardSshAgent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+     */
+    public Builder mergeForwardSshAgent(dev.ironpark.mako.v2.ForwardSSHAgent value) {
+      copyOnWrite();
+      instance.mergeForwardSshAgent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ForwardSSHAgent forward_ssh_agent = 283 [json_name = "forwardSshAgent"];</code>
+     */
+    public Builder clearForwardSshAgent() {
+      copyOnWrite();
+      instance.clearForwardSshAgent();
       return this;
     }
 
@@ -23792,10 +25091,22 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SessionProcesses.class,
             dev.ironpark.mako.v2.KillSessionProcess.class,
             dev.ironpark.mako.v2.KillSessionProcessResult.class,
+            dev.ironpark.mako.v2.OpenTarget.class,
+            dev.ironpark.mako.v2.OpenTargetResult.class,
+            dev.ironpark.mako.v2.WatchOpenTargets.class,
+            dev.ironpark.mako.v2.OpenTargetEvent.class,
             dev.ironpark.mako.v2.RunDoctor.class,
             dev.ironpark.mako.v2.DoctorReport.class,
             dev.ironpark.mako.v2.ExportDiagnosticBundle.class,
             dev.ironpark.mako.v2.DiagnosticBundleResult.class,
+            dev.ironpark.mako.v2.ForwardDial.class,
+            dev.ironpark.mako.v2.ForwardConnected.class,
+            dev.ironpark.mako.v2.RemoteForwardListen.class,
+            dev.ironpark.mako.v2.RemoteForwardEvent.class,
+            dev.ironpark.mako.v2.RemoteForwardAccept.class,
+            dev.ironpark.mako.v2.DetectSessionPorts.class,
+            dev.ironpark.mako.v2.DetectedSessionPorts.class,
+            dev.ironpark.mako.v2.ForwardSSHAgent.class,
             dev.ironpark.mako.v2.ListCustomActions.class,
             dev.ironpark.mako.v2.CustomActions.class,
             dev.ironpark.mako.v2.RunCustomAction.class,
@@ -23806,7 +25117,7 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.AnswerActionPromptResult.class,
           };
           java.lang.String info =
-              "\u0000\u00d6\u0001\u0000\u0001\u0123\u00d6\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00e2\u0001\u0000\u0001\u0123\u00e2\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -23833,9 +25144,11 @@ public  final class Envelope extends
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
               "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
               "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1" +
-              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u0104<\u0000\u0105<\u0000" +
-              "\u0106<\u0000\u0107<\u0000\u011c<\u0000\u011d<\u0000\u011e<\u0000\u011f<\u0000\u0120" +
-              "<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000";
+              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u00fa<\u0000\u00fb<\u0000" +
+              "\u00fc<\u0000\u00fd<\u0000\u0104<\u0000\u0105<\u0000\u0106<\u0000\u0107<\u0000\u0114" +
+              "<\u0000\u0115<\u0000\u0116<\u0000\u0117<\u0000\u0118<\u0000\u0119<\u0000\u011a<\u0000" +
+              "\u011b<\u0000\u011c<\u0000\u011d<\u0000\u011e<\u0000\u011f<\u0000\u0120<\u0000\u0121" +
+              "<\u0000\u0122<\u0000\u0123<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

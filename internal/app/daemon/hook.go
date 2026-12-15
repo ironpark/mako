@@ -571,6 +571,10 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		}
 		return
 	}
+	if msg.Kind == protocol.ArgAgentOpen {
+		d.serveHookOpen(ctx, conn, s, msg.Input)
+		return
+	}
 	name := s.Agent()
 	if msg.Kind == statusArg {
 		if filter, ok := agentreg.As[agent.StatusLineSubAgentFilter](name); ok && filter.IsSubAgentStatus(msg.Input) {

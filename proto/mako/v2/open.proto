@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package mako.v2;
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// OpenTarget asks the daemon to forward a URL or file open request to any
+// connected front-ends watching the session or mesh (such as mako-gui,
+// mako attach, or mako open --listen).
+message OpenTarget {
+  string node_id = 1;
+  string session_id = 2;
+  string origin_node_id = 3;
+  string kind = 4; // "url" or "file"
+  string target = 5; // URL or absolute file path on origin_node_id
+  bool no_tunnel = 6;
+  string event_id = 7;
+  uint32 hops = 8;
+  string origin_node_name = 9;
+}
+
+// OpenTargetResult answers OpenTarget.
+message OpenTargetResult {
+  bool delivered = 1;
+  int32 subscribers = 2;
+  string event_id = 3;
+}
+
+// WatchOpenTargets subscribes a front-end (or upstream daemon bridge) to
+// OpenTargetEvent frames until the stream closes. An initial OpenTargetEvent
+// with ready=true confirms the subscription is active.
+message WatchOpenTargets {
+  string node_id = 1;
+  string session_id = 2; // empty watches all sessions
+  bool local_only = 3; // watch only this daemon's own OpenTarget events
+}
+
+// OpenTargetEvent delivers one open request (or the initial ready ack) on a
+// WatchOpenTargets stream.
+message OpenTargetEvent {
+  string event_id = 1;
+  string session_id = 2;
+  string origin_node_id = 3;
+  string kind = 4; // "url" or "file"
+  string target = 5;
+  bool no_tunnel = 6;
+  string origin_node_name = 7;
+  bool ready = 8;
+}

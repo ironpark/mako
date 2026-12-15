@@ -109,6 +109,14 @@ type HookReply struct {
 	Retry    bool            `json:"retry,omitempty"`
 }
 
+// AgentOpenInput is the JSON payload sent on hooks.sock with Kind == ArgAgentOpen
+// by the single-word `mako-open` session $BROWSER shim.
+type AgentOpenInput struct {
+	Kind     string `json:"kind"` // "url" or "file"
+	Target   string `json:"target"`
+	NoTunnel bool   `json:"no_tunnel,omitempty"`
+}
+
 // Request is the JSON request envelope on agent-cli.sock.
 type Request struct {
 	Session string `json:"session"`

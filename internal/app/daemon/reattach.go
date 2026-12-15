@@ -401,6 +401,8 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 		Env: pty.meta.TranscriptEnv, RunID: rp.Exec.RunID,
 		MaxDetachedLogBytes:  d.maxDetachedLogBytes(),
 		OnChange:             d.pokeStatus,
+		SSHAgentSock:         pty.meta.SSHAgentSock,
+		SSHAgentFallback:     pty.meta.SSHAgentFallback,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
 		OnResumeHint:         func(h *resume.Hint) { d.persistResumeHint(activeRun, h) },
@@ -587,11 +589,22 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 	reattachOK = true
 
 	release := d.restoreSessionTokens(run, baseDef, launch, pty.meta)
+	var stopSSHAgentProxy func()
+	if baseDef.Sandbox == "" && runtime.GOOS != "windows" && pty.meta.SSHAgentSock != "" {
+		if _, _, stopFn, perr := d.startSessionSSHAgentProxyWithRun(ptyRun, id, pty.meta.SSHAgentFallback, pty.meta.SSHAgentSock); perr == nil {
+			stopSSHAgentProxy = stopFn
+		} else {
+			d.log.Warn("restore session ssh-agent proxy: not listening", "id", id, "err", perr)
+		}
+	}
 	d.bindSessionTokensToExec(id, reattachedExec.Ref())
 	done := d.wireLiveSession(s, committedRec)
 	d.pluginSessionStarted(s)
 	finalRP := activeRun.Persist()
 	d.postWireLiveSession(s, committedRec, activeRun, func() {
+		if stopSSHAgentProxy != nil {
+			stopSSHAgentProxy()
+		}
 		if bridge != nil {
 			bridge.Close()
 		}
@@ -854,6 +867,13 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 	}
 	launch.SetEnv("MAKO_SESSION", id)
 	d.setSessionEnv(id, rec.Def.ParentID, rec.Def.ParentNodeID, r, &launch)
+	if rec.Def.Sandbox == "" {
+		if proxy, ok := d.sessionSSHAgents.get(id); ok && proxy != nil && proxy.sockPath != "" {
+			launch.SetEnv("SSH_AUTH_SOCK", proxy.sockPath)
+			launch.SSHAgentSock = proxy.sockPath
+			launch.SSHAgentFallback = proxy.fallbackSock
+		}
+	}
 	launch.Command = withProjectDirs("codex", launch.Command, extra)
 	servers := d.resolveExternalServers(ctx, launch.ContextServers)
 	if d.sessionAgentMCPEnabled(sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)) && d.projectAgents.peer(id) != nil {
@@ -1006,6 +1026,24 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 			return false, errors.New("missing saved OMP ACP session ID")
 		}
 	}
+	var stopSSHAgentProxy func()
+	success := false
+	defer func() {
+		if !success && stopSSHAgentProxy != nil {
+			stopSSHAgentProxy()
+		}
+	}()
+	if baseDef.Sandbox == "" && runtime.GOOS != "windows" && peer != nil && peer.meta.SSHAgentSock != "" {
+		peerRun := cmp.Or(peer.runDir, run)
+		if proxySock, fallbackSock, stopFn, perr := d.startSessionSSHAgentProxyWithRun(peerRun, id, peer.meta.SSHAgentFallback, peer.meta.SSHAgentSock); perr == nil && proxySock != "" {
+			stopSSHAgentProxy = stopFn
+			launch.SetEnv("SSH_AUTH_SOCK", proxySock)
+			launch.SSHAgentSock = proxySock
+			launch.SSHAgentFallback = fallbackSock
+		} else if perr != nil {
+			d.log.Warn("restore ACP session ssh-agent proxy: not listening", "id", id, "err", perr)
+		}
+	}
 	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
 		Run:            activeRun,
 		RunID:          rp.Exec.RunID,
@@ -1050,7 +1088,6 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		b.Cancel()
 		return false, err
 	}
-	success := false
 	defer func() {
 		if !success {
 			b.AbortReattach()
@@ -1150,6 +1187,9 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 	d.pluginSessionStarted(s)
 	finalRP := activeRun.Persist()
 	d.postWireLiveSession(s, committedRec, activeRun, func() {
+		if stopSSHAgentProxy != nil {
+			stopSSHAgentProxy()
+		}
 		_ = b.Close()
 		d.removeACPBridge(id, b)
 		release()

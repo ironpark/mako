@@ -60,4 +60,14 @@ public interface DirEntryOrBuilder extends
    * @return The ignored.
    */
   boolean getIgnored();
+
+  /**
+   * <pre>
+   * Unix permission bits (0777) when known; 0 when unknown
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   * @return The mode.
+   */
+  int getMode();
 }

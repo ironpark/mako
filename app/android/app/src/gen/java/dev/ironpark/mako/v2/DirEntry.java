@@ -232,6 +232,44 @@ public  final class DirEntry extends
     ignored_ = false;
   }
 
+  public static final int MODE_FIELD_NUMBER = 7;
+  private int mode_;
+  /**
+   * <pre>
+   * Unix permission bits (0777) when known; 0 when unknown
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   * @return The mode.
+   */
+  @java.lang.Override
+  public int getMode() {
+    return mode_;
+  }
+  /**
+   * <pre>
+   * Unix permission bits (0777) when known; 0 when unknown
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   * @param value The mode to set.
+   */
+  private void setMode(int value) {
+    
+    mode_ = value;
+  }
+  /**
+   * <pre>
+   * Unix permission bits (0777) when known; 0 when unknown
+   * </pre>
+   *
+   * <code>uint32 mode = 7 [json_name = "mode"];</code>
+   */
+  private void clearMode() {
+
+    mode_ = 0;
+  }
+
   public static dev.ironpark.mako.v2.DirEntry parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -553,6 +591,46 @@ public  final class DirEntry extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Unix permission bits (0777) when known; 0 when unknown
+     * </pre>
+     *
+     * <code>uint32 mode = 7 [json_name = "mode"];</code>
+     * @return The mode.
+     */
+    @java.lang.Override
+    public int getMode() {
+      return instance.getMode();
+    }
+    /**
+     * <pre>
+     * Unix permission bits (0777) when known; 0 when unknown
+     * </pre>
+     *
+     * <code>uint32 mode = 7 [json_name = "mode"];</code>
+     * @param value The mode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setMode(int value) {
+      copyOnWrite();
+      instance.setMode(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Unix permission bits (0777) when known; 0 when unknown
+     * </pre>
+     *
+     * <code>uint32 mode = 7 [json_name = "mode"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearMode() {
+      copyOnWrite();
+      instance.clearMode();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.DirEntry)
   }
   @java.lang.Override
@@ -576,10 +654,11 @@ public  final class DirEntry extends
             "size_",
             "modTime_",
             "ignored_",
+            "mode_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0001\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\u0007" +
-              "\u0003\u0007\u0004\u0002\u0005\u1009\u0000\u0006\u0007";
+              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0007" +
+              "\u0003\u0007\u0004\u0002\u0005\u1009\u0000\u0006\u0007\u0007\u000b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

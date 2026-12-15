@@ -51,6 +51,7 @@ var BuiltinShortcutIDs = []string{
 	"deny_approval",
 	"toggle_sidebar",
 	"toggle_details",
+	"toggle_pane_zoom",
 	"open_settings",
 	"quick_open",
 	"search_project",

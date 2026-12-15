@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -110,6 +111,9 @@ type model struct {
 	toaster *ui.ToasterWidget // notices over the window, such as a dropped file sent
 
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
+	openTempDir     string                       // optional temp root for staged remote OpenTarget files in tests
+	openFwdMu       sync.Mutex                   // guards lazy initialization of openForwarder
+	openForwarder   *openforward.Forwarder       // 5-min idle auto-forwarder for OpenTargetEvent URLs
 	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
 	ws              *wsState                     // how the workspace is kept and written down; see wsstate.go
 	layout          *layoutState                 // UI-goroutine-only tab, pane, drag, multi-window, and doc state; see layout_state.go
@@ -874,6 +878,7 @@ func (m *model) shutdown() {
 	m.titleCache.writer.wait()
 	m.hl.close()
 	m.closeTunnels()
+	m.closeOpenTargets()
 	m.dropConns()
 	m.link.hangUp()
 	m.stopDaemonOnShutdown()

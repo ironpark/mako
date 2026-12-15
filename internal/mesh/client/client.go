@@ -390,10 +390,22 @@ func (c *Client) Commands(ctx context.Context, req *protocol.ListCommands) (*pro
 	return request[*protocol.Commands](ctx, c, protocol.TypeListCommands, req)
 }
 
-// Send gives a session text pasted, then keys typed after it, the node
-// waiting between the two, and returns the session as it is now.
+// Send gives a session text pasted, then keys typed after it (or submits with
+// an explicit SubmitMode or runs a canonical TUIAction), and returns the
+// session as it is now.
 func (c *Client) Send(ctx context.Context, req *protocol.Send) (*protocol.SessionInfo, error) {
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeSend, req)
+}
+
+// RunTUIAction invokes a canonical agent-agnostic TUI action (such as
+// "toggle_transcript", "background_tasks", "artifact_review", or "rewind") on
+// a live PTY session via its resolved keybinding or slash-command fallback.
+func (c *Client) RunTUIAction(ctx context.Context, nodeID, sessionID, action string) (*protocol.SessionInfo, error) {
+	return c.Send(ctx, &protocol.Send{
+		NodeId:    nodeID,
+		SessionId: sessionID,
+		TuiAction: action,
+	})
 }
 
 // Capture dumps a session's terminal screen and scrollback in text, html, or vt format.

@@ -2,22 +2,25 @@ package p2p
 
 import (
 	"net"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/Microsoft/go-winio"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 )
 
 // opensshAgentPipe is the pipe Windows' own OpenSSH agent serves, which
 // sets no SSH_AUTH_SOCK.
 const opensshAgentPipe = `\\.\pipe\openssh-ssh-agent`
 
-// dialSSHAgent connects to the SSH agent: the pipe or socket SSH_AUTH_SOCK
-// names, else Windows' own.
-func dialSSHAgent() (net.Conn, error) {
+// dialSSHAgentAt connects to the SSH agent: the pipe or socket sock names,
+// else Windows' own.
+func dialSSHAgentAt(sock string) (net.Conn, error) {
 	timeout := 2 * time.Second
-	sock := os.Getenv("SSH_AUTH_SOCK")
+	sock = strings.TrimSpace(sock)
+	if makoenv.IsMakoSSHAgentSocket(sock, "") {
+		sock = ""
+	}
 	if len(sock) >= 9 && (strings.EqualFold(sock[:9], `\\.\pipe\`) || strings.EqualFold(sock[:9], `//./pipe/`)) {
 		return winio.DialPipe(sock, &timeout)
 	}

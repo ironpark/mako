@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/ironpark/mako/internal/sys/makoenv"
@@ -100,10 +101,12 @@ type BootConfig struct {
 	TranscriptEnv map[string]string `json:"transcript_env,omitempty"`
 	// UsageAccount is the account the session reports its usage to, in a
 	// form that holds no secret (usage.Account.Encode).
-	UsageAccount string     `json:"usage_account,omitempty"`
-	CleanupPaths []string   `json:"cleanup_paths,omitempty"`
-	Codex        *CodexMeta `json:"codex,omitempty"`
-	ACP          *ACPMeta   `json:"acp,omitempty"`
+	UsageAccount     string     `json:"usage_account,omitempty"`
+	SSHAgentSock     string     `json:"ssh_agent_sock,omitempty"`
+	SSHAgentFallback string     `json:"ssh_agent_fallback,omitempty"`
+	CleanupPaths     []string   `json:"cleanup_paths,omitempty"`
+	Codex            *CodexMeta `json:"codex,omitempty"`
+	ACP              *ACPMeta   `json:"acp,omitempty"`
 	// MaxDetachedLogBytes caps the detached output ring / queue size in bytes
 	// when positive (0 uses the mode's default ring capacity).
 	MaxDetachedLogBytes int64 `json:"max_detached_log_bytes,omitempty"`
@@ -123,29 +126,31 @@ type ReadyResult struct {
 // Metadata is atomically persisted to run/cores/<file_key>.json (0600).
 // Sensitive argv/env are never stored here.
 type Metadata struct {
-	ProtoVersion   int               `json:"proto_version"`
-	CoreBuild      string            `json:"core_build"`
-	CoreVersion    string            `json:"core_version,omitempty"`
-	SessionID      string            `json:"session_id"`
-	RunID          string            `json:"run_id"`
-	Role           string            `json:"role"`
-	Mode           Mode              `json:"mode"`
-	CorePID        int               `json:"core_pid"`
-	CoreStartedNS  int64             `json:"core_started_ns"`
-	AgentPID       int               `json:"agent_pid"`
-	AgentStartedNS int64             `json:"agent_started_ns"`
-	Token          string            `json:"token"`
-	Scope          string            `json:"scope"`
-	Cols           uint16            `json:"cols,omitempty"`
-	Rows           uint16            `json:"rows,omitempty"`
-	TranscriptEnv  map[string]string `json:"transcript_env,omitempty"`
-	UsageAccount   string            `json:"usage_account,omitempty"`
-	CleanupPaths   []string          `json:"cleanup_paths,omitempty"`
-	Codex          *CodexMeta        `json:"codex,omitempty"`
-	ACP            *ACPMeta          `json:"acp,omitempty"`
-	Exited         bool              `json:"exited"`
-	ExitCode       int64             `json:"exit_code"`
-	ExitedAt       *time.Time        `json:"exited_at,omitempty"`
+	ProtoVersion     int               `json:"proto_version"`
+	CoreBuild        string            `json:"core_build"`
+	CoreVersion      string            `json:"core_version,omitempty"`
+	SessionID        string            `json:"session_id"`
+	RunID            string            `json:"run_id"`
+	Role             string            `json:"role"`
+	Mode             Mode              `json:"mode"`
+	CorePID          int               `json:"core_pid"`
+	CoreStartedNS    int64             `json:"core_started_ns"`
+	AgentPID         int               `json:"agent_pid"`
+	AgentStartedNS   int64             `json:"agent_started_ns"`
+	Token            string            `json:"token"`
+	Scope            string            `json:"scope"`
+	Cols             uint16            `json:"cols,omitempty"`
+	Rows             uint16            `json:"rows,omitempty"`
+	TranscriptEnv    map[string]string `json:"transcript_env,omitempty"`
+	UsageAccount     string            `json:"usage_account,omitempty"`
+	SSHAgentSock     string            `json:"ssh_agent_sock,omitempty"`
+	SSHAgentFallback string            `json:"ssh_agent_fallback,omitempty"`
+	CleanupPaths     []string          `json:"cleanup_paths,omitempty"`
+	Codex            *CodexMeta        `json:"codex,omitempty"`
+	ACP              *ACPMeta          `json:"acp,omitempty"`
+	Exited           bool              `json:"exited"`
+	ExitCode         int64             `json:"exit_code"`
+	ExitedAt         *time.Time        `json:"exited_at,omitempty"`
 }
 
 // CodexMeta tracks an app-server transport across daemon restarts.
@@ -209,4 +214,88 @@ func CloseAllInDir(ctx context.Context, runDir string, grace time.Duration) (int
 		return CloseAllInDirFunc(ctx, runDir, grace)
 	}
 	return 0, nil
+}
+
+// ResolveHostSSHAuthSock sanitizes an inherited SSH_AUTH_SOCK path for a daemon
+// rooted at makoDir. Non-Mako sockets are returned trimmed as-is. If sockPath
+// points to a Mako per-session or sandbox SSH-agent proxy socket, any real
+// non-Mako SSHAgentFallback recorded in makoDir's secure core metadata is
+// returned; otherwise "" is returned so a Mako proxy socket is never adopted
+// as the daemon's upstream SSH agent.
+func ResolveHostSSHAuthSock(sockPath, makoDir string) string {
+	sock := strings.TrimSpace(sockPath)
+	if sock == "" {
+		return ""
+	}
+	if !makoenv.IsMakoSSHAgentSocket(sock, makoDir) {
+		return sock
+	}
+	dir := strings.TrimSpace(makoDir)
+	if dir == "" {
+		if resolved, err := makoenv.Dir(); err == nil {
+			dir = resolved
+		}
+	}
+	if dir == "" {
+		return ""
+	}
+	var runDirs []string
+	if r, err := makoenv.RunDirPath(dir); err == nil && r != "" {
+		runDirs = append(runDirs, r)
+	}
+	if legacy := makoenv.LegacyRunDir(dir); legacy != "" && legacy != runDirs[0] {
+		runDirs = append(runDirs, legacy)
+	}
+	cleanSock := filepath.Clean(sock)
+	canonSock := evalPathWithTail(cleanSock)
+	for _, r := range runDirs {
+		if !makoenv.IsSecureExistingDir(r) {
+			continue
+		}
+		coresDir := filepath.Join(r, "cores")
+		if !makoenv.IsSecureExistingDir(coresDir) {
+			continue
+		}
+		entries, err := os.ReadDir(coresDir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() || filepath.Ext(e.Name()) != ".json" {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(coresDir, e.Name()))
+			if err != nil {
+				continue
+			}
+			var m Metadata
+			if err := json.Unmarshal(raw, &m); err != nil || m.SSHAgentSock == "" {
+				continue
+			}
+			mClean := filepath.Clean(m.SSHAgentSock)
+			mCanon := evalPathWithTail(mClean)
+			if !eqSocketPath(cleanSock, mClean) && !eqSocketPath(canonSock, mCanon) {
+				continue
+			}
+			fb := strings.TrimSpace(m.SSHAgentFallback)
+			if fb != "" && filepath.IsAbs(fb) && !makoenv.IsMakoSSHAgentSocket(fb, dir) {
+				return fb
+			}
+		}
+	}
+	return ""
+}
+
+func evalPathWithTail(clean string) string {
+	return makoenv.CanonicalizePathWithMissingTail(clean)
+}
+
+func eqSocketPath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return false
 }

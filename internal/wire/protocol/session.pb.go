@@ -22,6 +22,56 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// SubmitMode selects how a message is submitted while an agent turn is active (revision 88).
+type SubmitMode int32
+
+const (
+	SubmitMode_SUBMIT_MODE_UNSPECIFIED SubmitMode = 0
+	SubmitMode_SUBMIT_MODE_STEER       SubmitMode = 1
+	SubmitMode_SUBMIT_MODE_QUEUE       SubmitMode = 2
+)
+
+// Enum value maps for SubmitMode.
+var (
+	SubmitMode_name = map[int32]string{
+		0: "SUBMIT_MODE_UNSPECIFIED",
+		1: "SUBMIT_MODE_STEER",
+		2: "SUBMIT_MODE_QUEUE",
+	}
+	SubmitMode_value = map[string]int32{
+		"SUBMIT_MODE_UNSPECIFIED": 0,
+		"SUBMIT_MODE_STEER":       1,
+		"SUBMIT_MODE_QUEUE":       2,
+	}
+)
+
+func (x SubmitMode) Enum() *SubmitMode {
+	p := new(SubmitMode)
+	*p = x
+	return p
+}
+
+func (x SubmitMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SubmitMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_mako_v2_session_proto_enumTypes[0].Descriptor()
+}
+
+func (SubmitMode) Type() protoreflect.EnumType {
+	return &file_mako_v2_session_proto_enumTypes[0]
+}
+
+func (x SubmitMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SubmitMode.Descriptor instead.
+func (SubmitMode) EnumDescriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{0}
+}
+
 // ListSessions asks for the mesh's sessions.
 type ListSessions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1471,7 +1521,11 @@ type AgentControls struct {
 	FastMode bool `protobuf:"varint,4,opt,name=fast_mode,json=fastMode,proto3" json:"fast_mode,omitempty"`
 	// model_catalog gives names and metadata for this session's models when
 	// the running agent discovers them independently of its launch defaults (revision 72).
-	ModelCatalog  []*AgentModel `protobuf:"bytes,5,rep,name=model_catalog,json=modelCatalog,proto3" json:"model_catalog,omitempty"`
+	ModelCatalog []*AgentModel `protobuf:"bytes,5,rep,name=model_catalog,json=modelCatalog,proto3" json:"model_catalog,omitempty"`
+	// tui_actions lists canonical agent-agnostic TUI actions currently bound or
+	// available on this running PTY session (revision 88): "rewind",
+	// "toggle_transcript", "background_tasks", "artifact_review".
+	TuiActions    []string `protobuf:"bytes,6,rep,name=tui_actions,json=tuiActions,proto3" json:"tui_actions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1537,6 +1591,13 @@ func (x *AgentControls) GetFastMode() bool {
 func (x *AgentControls) GetModelCatalog() []*AgentModel {
 	if x != nil {
 		return x.ModelCatalog
+	}
+	return nil
+}
+
+func (x *AgentControls) GetTuiActions() []string {
+	if x != nil {
+		return x.TuiActions
 	}
 	return nil
 }
@@ -2849,7 +2910,14 @@ type Send struct {
 	KeyNames []string `protobuf:"bytes,5,rep,name=key_names,json=keyNames,proto3" json:"key_names,omitempty"`
 	// raw writes text and keys directly to the PTY without bracketed paste
 	// wrapping or agent prompt delivery hooks (revision 71).
-	Raw           bool `protobuf:"varint,6,opt,name=raw,proto3" json:"raw,omitempty"`
+	Raw bool `protobuf:"varint,6,opt,name=raw,proto3" json:"raw,omitempty"`
+	// submit_mode selects Queue vs Steer submission when sending text while the
+	// session's agent is working (revision 88).
+	SubmitMode SubmitMode `protobuf:"varint,7,opt,name=submit_mode,json=submitMode,proto3,enum=mako.v2.SubmitMode" json:"submit_mode,omitempty"`
+	// tui_action triggers a canonical agent-agnostic TUI action ("rewind",
+	// "toggle_transcript", "background_tasks", "artifact_review") resolved
+	// against the session's active keymap and terminal keyboard modes (revision 88).
+	TuiAction     string `protobuf:"bytes,8,opt,name=tui_action,json=tuiAction,proto3" json:"tui_action,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2924,6 +2992,20 @@ func (x *Send) GetRaw() bool {
 		return x.Raw
 	}
 	return false
+}
+
+func (x *Send) GetSubmitMode() SubmitMode {
+	if x != nil {
+		return x.SubmitMode
+	}
+	return SubmitMode_SUBMIT_MODE_UNSPECIFIED
+}
+
+func (x *Send) GetTuiAction() string {
+	if x != nil {
+		return x.TuiAction
+	}
+	return ""
 }
 
 // CaptureSession dumps a session's terminal screen and scrollback in plain
@@ -6044,13 +6126,15 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x16\n" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x1c\n" +
 	"\tobjective\x18\x04 \x01(\tR\tobjective\x12'\n" +
-	"\x0ftarget_revision\x18\x05 \x01(\tR\x0etargetRevision\"\xae\x01\n" +
+	"\x0ftarget_revision\x18\x05 \x01(\tR\x0etargetRevision\"\xcf\x01\n" +
 	"\rAgentControls\x12\x14\n" +
 	"\x05modes\x18\x01 \x03(\tR\x05modes\x12\x16\n" +
 	"\x06models\x18\x02 \x03(\tR\x06models\x12\x18\n" +
 	"\aefforts\x18\x03 \x03(\tR\aefforts\x12\x1b\n" +
 	"\tfast_mode\x18\x04 \x01(\bR\bfastMode\x128\n" +
-	"\rmodel_catalog\x18\x05 \x03(\v2\x13.mako.v2.AgentModelR\fmodelCatalog\"\xd9\x01\n" +
+	"\rmodel_catalog\x18\x05 \x03(\v2\x13.mako.v2.AgentModelR\fmodelCatalog\x12\x1f\n" +
+	"\vtui_actions\x18\x06 \x03(\tR\n" +
+	"tuiActions\"\xd9\x01\n" +
 	"\x0eConfigureAgent\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -6163,7 +6247,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12/\n" +
 	"\tquestions\x18\x03 \x03(\v2\x11.mako.v2.QuestionR\tquestions\x121\n" +
-	"\aanswers\x18\x04 \x03(\v2\x17.mako.v2.QuestionAnswerR\aanswers\"\x95\x01\n" +
+	"\aanswers\x18\x04 \x03(\v2\x17.mako.v2.QuestionAnswerR\aanswers\"\xea\x01\n" +
 	"\x04Send\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -6171,7 +6255,11 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x12\n" +
 	"\x04keys\x18\x04 \x01(\fR\x04keys\x12\x1b\n" +
 	"\tkey_names\x18\x05 \x03(\tR\bkeyNames\x12\x10\n" +
-	"\x03raw\x18\x06 \x01(\bR\x03raw\"\x99\x01\n" +
+	"\x03raw\x18\x06 \x01(\bR\x03raw\x124\n" +
+	"\vsubmit_mode\x18\a \x01(\x0e2\x13.mako.v2.SubmitModeR\n" +
+	"submitMode\x12\x1d\n" +
+	"\n" +
+	"tui_action\x18\b \x01(\tR\ttuiAction\"\x99\x01\n" +
 	"\x0eCaptureSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -6440,7 +6528,12 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\rignored_files\x18\b \x03(\tR\fignoredFiles\x12\x18\n" +
 	"\amessage\x18\t \x01(\tR\amessage\x12\x1a\n" +
 	"\bwarnings\x18\n" +
-	" \x03(\tR\bwarningsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	" \x03(\tR\bwarnings*W\n" +
+	"\n" +
+	"SubmitMode\x12\x1b\n" +
+	"\x17SUBMIT_MODE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11SUBMIT_MODE_STEER\x10\x01\x12\x15\n" +
+	"\x11SUBMIT_MODE_QUEUE\x10\x02B1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_session_proto_rawDescOnce sync.Once
@@ -6454,129 +6547,132 @@ func file_mako_v2_session_proto_rawDescGZIP() []byte {
 	return file_mako_v2_session_proto_rawDescData
 }
 
+var file_mako_v2_session_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
 var file_mako_v2_session_proto_goTypes = []any{
-	(*ListSessions)(nil),                  // 0: mako.v2.ListSessions
-	(*Sessions)(nil),                      // 1: mako.v2.Sessions
-	(*OpenSession)(nil),                   // 2: mako.v2.OpenSession
-	(*Worktree)(nil),                      // 3: mako.v2.Worktree
-	(*SessionInfo)(nil),                   // 4: mako.v2.SessionInfo
-	(*WorktreeSetupStatus)(nil),           // 5: mako.v2.WorktreeSetupStatus
-	(*ProgramStatus)(nil),                 // 6: mako.v2.ProgramStatus
-	(*AuthError)(nil),                     // 7: mako.v2.AuthError
-	(*GoalStatus)(nil),                    // 8: mako.v2.GoalStatus
-	(*GoalAction)(nil),                    // 9: mako.v2.GoalAction
-	(*AgentControls)(nil),                 // 10: mako.v2.AgentControls
-	(*ConfigureAgent)(nil),                // 11: mako.v2.ConfigureAgent
-	(*ScreenDialog)(nil),                  // 12: mako.v2.ScreenDialog
-	(*AnswerDialog)(nil),                  // 13: mako.v2.AnswerDialog
-	(*Notice)(nil),                        // 14: mako.v2.Notice
-	(*BackgroundTask)(nil),                // 15: mako.v2.BackgroundTask
-	(*Approval)(nil),                      // 16: mako.v2.Approval
-	(*ApprovalOption)(nil),                // 17: mako.v2.ApprovalOption
-	(*Question)(nil),                      // 18: mako.v2.Question
-	(*QuestionOption)(nil),                // 19: mako.v2.QuestionOption
-	(*QuestionAnswer)(nil),                // 20: mako.v2.QuestionAnswer
-	(*CloseSession)(nil),                  // 21: mako.v2.CloseSession
-	(*RenameSession)(nil),                 // 22: mako.v2.RenameSession
-	(*SleepSession)(nil),                  // 23: mako.v2.SleepSession
-	(*ResumeSession)(nil),                 // 24: mako.v2.ResumeSession
-	(*SeeSession)(nil),                    // 25: mako.v2.SeeSession
-	(*AnswerApproval)(nil),                // 26: mako.v2.AnswerApproval
-	(*AnswerQuestion)(nil),                // 27: mako.v2.AnswerQuestion
-	(*Send)(nil),                          // 28: mako.v2.Send
-	(*CaptureSession)(nil),                // 29: mako.v2.CaptureSession
-	(*CapturedScreen)(nil),                // 30: mako.v2.CapturedScreen
-	(*WaitSession)(nil),                   // 31: mako.v2.WaitSession
-	(*Attach)(nil),                        // 32: mako.v2.Attach
-	(*Input)(nil),                         // 33: mako.v2.Input
-	(*Output)(nil),                        // 34: mako.v2.Output
-	(*Resize)(nil),                        // 35: mako.v2.Resize
-	(*TerminalColors)(nil),                // 36: mako.v2.TerminalColors
-	(*ProgressReport)(nil),                // 37: mako.v2.ProgressReport
-	(*Snapshot)(nil),                      // 38: mako.v2.Snapshot
-	(*Exited)(nil),                        // 39: mako.v2.Exited
-	(*ListCommands)(nil),                  // 40: mako.v2.ListCommands
-	(*Commands)(nil),                      // 41: mako.v2.Commands
-	(*Command)(nil),                       // 42: mako.v2.Command
-	(*ListAgentModels)(nil),               // 43: mako.v2.ListAgentModels
-	(*AgentModel)(nil),                    // 44: mako.v2.AgentModel
-	(*AgentModels)(nil),                   // 45: mako.v2.AgentModels
-	(*InspectAgentHome)(nil),              // 46: mako.v2.InspectAgentHome
-	(*AgentHomeInfo)(nil),                 // 47: mako.v2.AgentHomeInfo
-	(*MigrateAgentHome)(nil),              // 48: mako.v2.MigrateAgentHome
-	(*AgentHomeMigrated)(nil),             // 49: mako.v2.AgentHomeMigrated
-	(*RunAgentPrompt)(nil),                // 50: mako.v2.RunAgentPrompt
-	(*AgentPromptResult)(nil),             // 51: mako.v2.AgentPromptResult
-	(*SwitchSessionAgent)(nil),            // 52: mako.v2.SwitchSessionAgent
-	(*SwitchSessionAgentResult)(nil),      // 53: mako.v2.SwitchSessionAgentResult
-	(*HandoffSummary)(nil),                // 54: mako.v2.HandoffSummary
-	(*ListMCPExtensionConfigs)(nil),       // 55: mako.v2.ListMCPExtensionConfigs
-	(*MCPExtensionConfig)(nil),            // 56: mako.v2.MCPExtensionConfig
-	(*MCPExtensionConfigs)(nil),           // 57: mako.v2.MCPExtensionConfigs
-	(*PromoteToWorktree)(nil),             // 58: mako.v2.PromoteToWorktree
-	(*PromoteToWorktreeResult)(nil),       // 59: mako.v2.PromoteToWorktreeResult
-	(*BranchSessionFromTurn)(nil),         // 60: mako.v2.BranchSessionFromTurn
-	(*BranchSessionResult)(nil),           // 61: mako.v2.BranchSessionResult
-	(*WorktreeLeftover)(nil),              // 62: mako.v2.WorktreeLeftover
-	(*ListWorktreeLeftovers)(nil),         // 63: mako.v2.ListWorktreeLeftovers
-	(*WorktreeLeftovers)(nil),             // 64: mako.v2.WorktreeLeftovers
-	(*ResolveWorktreeLeftover)(nil),       // 65: mako.v2.ResolveWorktreeLeftover
-	(*ResolveWorktreeLeftoverResult)(nil), // 66: mako.v2.ResolveWorktreeLeftoverResult
-	nil,                                   // 67: mako.v2.OpenSession.EnvEntry
-	(*timestamppb.Timestamp)(nil),         // 68: google.protobuf.Timestamp
-	(*OMPForm)(nil),                       // 69: mako.v2.OMPForm
+	(SubmitMode)(0),                       // 0: mako.v2.SubmitMode
+	(*ListSessions)(nil),                  // 1: mako.v2.ListSessions
+	(*Sessions)(nil),                      // 2: mako.v2.Sessions
+	(*OpenSession)(nil),                   // 3: mako.v2.OpenSession
+	(*Worktree)(nil),                      // 4: mako.v2.Worktree
+	(*SessionInfo)(nil),                   // 5: mako.v2.SessionInfo
+	(*WorktreeSetupStatus)(nil),           // 6: mako.v2.WorktreeSetupStatus
+	(*ProgramStatus)(nil),                 // 7: mako.v2.ProgramStatus
+	(*AuthError)(nil),                     // 8: mako.v2.AuthError
+	(*GoalStatus)(nil),                    // 9: mako.v2.GoalStatus
+	(*GoalAction)(nil),                    // 10: mako.v2.GoalAction
+	(*AgentControls)(nil),                 // 11: mako.v2.AgentControls
+	(*ConfigureAgent)(nil),                // 12: mako.v2.ConfigureAgent
+	(*ScreenDialog)(nil),                  // 13: mako.v2.ScreenDialog
+	(*AnswerDialog)(nil),                  // 14: mako.v2.AnswerDialog
+	(*Notice)(nil),                        // 15: mako.v2.Notice
+	(*BackgroundTask)(nil),                // 16: mako.v2.BackgroundTask
+	(*Approval)(nil),                      // 17: mako.v2.Approval
+	(*ApprovalOption)(nil),                // 18: mako.v2.ApprovalOption
+	(*Question)(nil),                      // 19: mako.v2.Question
+	(*QuestionOption)(nil),                // 20: mako.v2.QuestionOption
+	(*QuestionAnswer)(nil),                // 21: mako.v2.QuestionAnswer
+	(*CloseSession)(nil),                  // 22: mako.v2.CloseSession
+	(*RenameSession)(nil),                 // 23: mako.v2.RenameSession
+	(*SleepSession)(nil),                  // 24: mako.v2.SleepSession
+	(*ResumeSession)(nil),                 // 25: mako.v2.ResumeSession
+	(*SeeSession)(nil),                    // 26: mako.v2.SeeSession
+	(*AnswerApproval)(nil),                // 27: mako.v2.AnswerApproval
+	(*AnswerQuestion)(nil),                // 28: mako.v2.AnswerQuestion
+	(*Send)(nil),                          // 29: mako.v2.Send
+	(*CaptureSession)(nil),                // 30: mako.v2.CaptureSession
+	(*CapturedScreen)(nil),                // 31: mako.v2.CapturedScreen
+	(*WaitSession)(nil),                   // 32: mako.v2.WaitSession
+	(*Attach)(nil),                        // 33: mako.v2.Attach
+	(*Input)(nil),                         // 34: mako.v2.Input
+	(*Output)(nil),                        // 35: mako.v2.Output
+	(*Resize)(nil),                        // 36: mako.v2.Resize
+	(*TerminalColors)(nil),                // 37: mako.v2.TerminalColors
+	(*ProgressReport)(nil),                // 38: mako.v2.ProgressReport
+	(*Snapshot)(nil),                      // 39: mako.v2.Snapshot
+	(*Exited)(nil),                        // 40: mako.v2.Exited
+	(*ListCommands)(nil),                  // 41: mako.v2.ListCommands
+	(*Commands)(nil),                      // 42: mako.v2.Commands
+	(*Command)(nil),                       // 43: mako.v2.Command
+	(*ListAgentModels)(nil),               // 44: mako.v2.ListAgentModels
+	(*AgentModel)(nil),                    // 45: mako.v2.AgentModel
+	(*AgentModels)(nil),                   // 46: mako.v2.AgentModels
+	(*InspectAgentHome)(nil),              // 47: mako.v2.InspectAgentHome
+	(*AgentHomeInfo)(nil),                 // 48: mako.v2.AgentHomeInfo
+	(*MigrateAgentHome)(nil),              // 49: mako.v2.MigrateAgentHome
+	(*AgentHomeMigrated)(nil),             // 50: mako.v2.AgentHomeMigrated
+	(*RunAgentPrompt)(nil),                // 51: mako.v2.RunAgentPrompt
+	(*AgentPromptResult)(nil),             // 52: mako.v2.AgentPromptResult
+	(*SwitchSessionAgent)(nil),            // 53: mako.v2.SwitchSessionAgent
+	(*SwitchSessionAgentResult)(nil),      // 54: mako.v2.SwitchSessionAgentResult
+	(*HandoffSummary)(nil),                // 55: mako.v2.HandoffSummary
+	(*ListMCPExtensionConfigs)(nil),       // 56: mako.v2.ListMCPExtensionConfigs
+	(*MCPExtensionConfig)(nil),            // 57: mako.v2.MCPExtensionConfig
+	(*MCPExtensionConfigs)(nil),           // 58: mako.v2.MCPExtensionConfigs
+	(*PromoteToWorktree)(nil),             // 59: mako.v2.PromoteToWorktree
+	(*PromoteToWorktreeResult)(nil),       // 60: mako.v2.PromoteToWorktreeResult
+	(*BranchSessionFromTurn)(nil),         // 61: mako.v2.BranchSessionFromTurn
+	(*BranchSessionResult)(nil),           // 62: mako.v2.BranchSessionResult
+	(*WorktreeLeftover)(nil),              // 63: mako.v2.WorktreeLeftover
+	(*ListWorktreeLeftovers)(nil),         // 64: mako.v2.ListWorktreeLeftovers
+	(*WorktreeLeftovers)(nil),             // 65: mako.v2.WorktreeLeftovers
+	(*ResolveWorktreeLeftover)(nil),       // 66: mako.v2.ResolveWorktreeLeftover
+	(*ResolveWorktreeLeftoverResult)(nil), // 67: mako.v2.ResolveWorktreeLeftoverResult
+	nil,                                   // 68: mako.v2.OpenSession.EnvEntry
+	(*timestamppb.Timestamp)(nil),         // 69: google.protobuf.Timestamp
+	(*OMPForm)(nil),                       // 70: mako.v2.OMPForm
 }
 var file_mako_v2_session_proto_depIdxs = []int32{
-	4,  // 0: mako.v2.Sessions.sessions:type_name -> mako.v2.SessionInfo
-	67, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
-	3,  // 2: mako.v2.OpenSession.worktree:type_name -> mako.v2.Worktree
-	68, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
-	68, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
-	68, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
-	16, // 6: mako.v2.SessionInfo.approval:type_name -> mako.v2.Approval
-	3,  // 7: mako.v2.SessionInfo.worktree:type_name -> mako.v2.Worktree
-	68, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
-	15, // 9: mako.v2.SessionInfo.tasks:type_name -> mako.v2.BackgroundTask
-	14, // 10: mako.v2.SessionInfo.notice:type_name -> mako.v2.Notice
-	12, // 11: mako.v2.SessionInfo.dialog:type_name -> mako.v2.ScreenDialog
-	10, // 12: mako.v2.SessionInfo.controls:type_name -> mako.v2.AgentControls
-	7,  // 13: mako.v2.SessionInfo.auth_error:type_name -> mako.v2.AuthError
-	8,  // 14: mako.v2.SessionInfo.goal:type_name -> mako.v2.GoalStatus
-	5,  // 15: mako.v2.SessionInfo.worktree_setup:type_name -> mako.v2.WorktreeSetupStatus
-	6,  // 16: mako.v2.SessionInfo.program_status:type_name -> mako.v2.ProgramStatus
-	68, // 17: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
-	68, // 18: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
-	68, // 19: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
-	44, // 20: mako.v2.AgentControls.model_catalog:type_name -> mako.v2.AgentModel
-	68, // 21: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
-	18, // 22: mako.v2.Approval.questions:type_name -> mako.v2.Question
-	17, // 23: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
-	69, // 24: mako.v2.Approval.omp_form:type_name -> mako.v2.OMPForm
-	19, // 25: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
-	20, // 26: mako.v2.AnswerApproval.answers:type_name -> mako.v2.QuestionAnswer
-	18, // 27: mako.v2.AnswerQuestion.questions:type_name -> mako.v2.Question
-	20, // 28: mako.v2.AnswerQuestion.answers:type_name -> mako.v2.QuestionAnswer
-	36, // 29: mako.v2.Resize.colors:type_name -> mako.v2.TerminalColors
-	37, // 30: mako.v2.Snapshot.progress:type_name -> mako.v2.ProgressReport
-	6,  // 31: mako.v2.Snapshot.program_status:type_name -> mako.v2.ProgramStatus
-	42, // 32: mako.v2.Commands.commands:type_name -> mako.v2.Command
-	44, // 33: mako.v2.AgentModels.models:type_name -> mako.v2.AgentModel
-	4,  // 34: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
-	54, // 35: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
-	56, // 36: mako.v2.MCPExtensionConfigs.configs:type_name -> mako.v2.MCPExtensionConfig
-	4,  // 37: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
-	4,  // 38: mako.v2.BranchSessionResult.session:type_name -> mako.v2.SessionInfo
-	54, // 39: mako.v2.BranchSessionResult.handoff:type_name -> mako.v2.HandoffSummary
-	68, // 40: mako.v2.WorktreeLeftover.created_at:type_name -> google.protobuf.Timestamp
-	68, // 41: mako.v2.WorktreeLeftover.updated_at:type_name -> google.protobuf.Timestamp
-	62, // 42: mako.v2.WorktreeLeftovers.leftovers:type_name -> mako.v2.WorktreeLeftover
-	4,  // 43: mako.v2.ResolveWorktreeLeftoverResult.session:type_name -> mako.v2.SessionInfo
-	44, // [44:44] is the sub-list for method output_type
-	44, // [44:44] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	5,  // 0: mako.v2.Sessions.sessions:type_name -> mako.v2.SessionInfo
+	68, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
+	4,  // 2: mako.v2.OpenSession.worktree:type_name -> mako.v2.Worktree
+	69, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
+	69, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
+	69, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
+	17, // 6: mako.v2.SessionInfo.approval:type_name -> mako.v2.Approval
+	4,  // 7: mako.v2.SessionInfo.worktree:type_name -> mako.v2.Worktree
+	69, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
+	16, // 9: mako.v2.SessionInfo.tasks:type_name -> mako.v2.BackgroundTask
+	15, // 10: mako.v2.SessionInfo.notice:type_name -> mako.v2.Notice
+	13, // 11: mako.v2.SessionInfo.dialog:type_name -> mako.v2.ScreenDialog
+	11, // 12: mako.v2.SessionInfo.controls:type_name -> mako.v2.AgentControls
+	8,  // 13: mako.v2.SessionInfo.auth_error:type_name -> mako.v2.AuthError
+	9,  // 14: mako.v2.SessionInfo.goal:type_name -> mako.v2.GoalStatus
+	6,  // 15: mako.v2.SessionInfo.worktree_setup:type_name -> mako.v2.WorktreeSetupStatus
+	7,  // 16: mako.v2.SessionInfo.program_status:type_name -> mako.v2.ProgramStatus
+	69, // 17: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
+	69, // 18: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
+	69, // 19: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
+	45, // 20: mako.v2.AgentControls.model_catalog:type_name -> mako.v2.AgentModel
+	69, // 21: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
+	19, // 22: mako.v2.Approval.questions:type_name -> mako.v2.Question
+	18, // 23: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
+	70, // 24: mako.v2.Approval.omp_form:type_name -> mako.v2.OMPForm
+	20, // 25: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
+	21, // 26: mako.v2.AnswerApproval.answers:type_name -> mako.v2.QuestionAnswer
+	19, // 27: mako.v2.AnswerQuestion.questions:type_name -> mako.v2.Question
+	21, // 28: mako.v2.AnswerQuestion.answers:type_name -> mako.v2.QuestionAnswer
+	0,  // 29: mako.v2.Send.submit_mode:type_name -> mako.v2.SubmitMode
+	37, // 30: mako.v2.Resize.colors:type_name -> mako.v2.TerminalColors
+	38, // 31: mako.v2.Snapshot.progress:type_name -> mako.v2.ProgressReport
+	7,  // 32: mako.v2.Snapshot.program_status:type_name -> mako.v2.ProgramStatus
+	43, // 33: mako.v2.Commands.commands:type_name -> mako.v2.Command
+	45, // 34: mako.v2.AgentModels.models:type_name -> mako.v2.AgentModel
+	5,  // 35: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
+	55, // 36: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
+	57, // 37: mako.v2.MCPExtensionConfigs.configs:type_name -> mako.v2.MCPExtensionConfig
+	5,  // 38: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
+	5,  // 39: mako.v2.BranchSessionResult.session:type_name -> mako.v2.SessionInfo
+	55, // 40: mako.v2.BranchSessionResult.handoff:type_name -> mako.v2.HandoffSummary
+	69, // 41: mako.v2.WorktreeLeftover.created_at:type_name -> google.protobuf.Timestamp
+	69, // 42: mako.v2.WorktreeLeftover.updated_at:type_name -> google.protobuf.Timestamp
+	63, // 43: mako.v2.WorktreeLeftovers.leftovers:type_name -> mako.v2.WorktreeLeftover
+	5,  // 44: mako.v2.ResolveWorktreeLeftoverResult.session:type_name -> mako.v2.SessionInfo
+	45, // [45:45] is the sub-list for method output_type
+	45, // [45:45] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_session_proto_init() }
@@ -6599,13 +6695,14 @@ func file_mako_v2_session_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_session_proto_rawDesc), len(file_mako_v2_session_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   68,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_mako_v2_session_proto_goTypes,
 		DependencyIndexes: file_mako_v2_session_proto_depIdxs,
+		EnumInfos:         file_mako_v2_session_proto_enumTypes,
 		MessageInfos:      file_mako_v2_session_proto_msgTypes,
 	}.Build()
 	File_mako_v2_session_proto = out.File

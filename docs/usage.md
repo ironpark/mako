@@ -5,23 +5,36 @@
 ## Command line
 
 ```sh
-mako nodes                    # the machines on the mesh
-mako agents                   # the agents and profiles this machine can start
+mako nodes [--json]           # the machines on the mesh
+mako agents [--json]          # the agents and profiles this machine can start
 mako run claude               # start Claude in the current folder, and attach
 mako run -auto-name claude    # ...and name the session from its first task prompt
 mako -worktree run claude     # ...in a new isolated git worktree
 mako -branch feat/x run claude # ...in a new git worktree on branch feat/x
 mako run claude:opus          # ...with its "opus" profile
 mako -node <id> run codex     # ...on another machine
-mako ls                       # every session on the mesh
+mako ls [--json]              # every session on the mesh
 mako attach <session-id>      # pick a session up again
 mako send <session-id> "ls" --enter # send text to a session terminal
 mako send-key <session-id> Ctrl+C   # send named key presses to a session terminal
 mako capture <session-id> --format text # dump screen and scrollback (text, html, vt)
 mako wait <session-id>        # block until a session exits and return its exit code
+mako forward -L 8080:3000 <node> # forward local TCP port or Unix socket (-L) or reverse (-R)
+mako forward --auto --open <session-id> # detect listening port in session and open locally
+mako forward ssh-agent <session-id> # attach local SSH_AUTH_SOCK to a live session without restarting shells
 mako run --wait shell -- -c 'go test ./...' # run a command and return its exit code
 mako rename <session-id> api  # name it
 mako kill <session-id>        # end it
+mako layout [show] [--json]   # inspect the active workspace pane tree or window layout
+mako layout split -h          # split the focused pane horizontally (or -v vertically)
+mako layout focus right       # focus a pane, session, or direction (left|right|up|down|next|prev)
+mako layout zoom [--toggle]   # maximize or restore a pane within its layout
+mako layout move <a> <b>      # move a session or pane (--position left|right|top|bottom|tab)
+mako layout swap <a> <b>      # swap two panes or session tabs in place
+mako layout resize --ratio 0.6 # adjust a pane split ratio (--ratio or --delta)
+mako events --json            # stream live daemon, node, session, and layout events as NDJSON
+mako daemon [status] [--json] # inspect or control the local daemon
+mako projects [list] [--json] # manage tracked projects in the workspace
 mako addrs                    # this daemon's addresses, to give other nodes
 mako devices                  # devices attached to the mesh's machines
 eval "$(mako borrow pixel)"   # use another machine's Android device with adb here
@@ -29,6 +42,9 @@ mako -device pixel run claude # ...or give it to an agent
 mako access                   # this machine's key, requests, and the keys let in
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
+mako open <url|path|node:path> # open URL or file locally (auto-tunnels remote localhost)
+eval "$(mako open --env)"     # set BROWSER=mako-open for CLI OAuth flows
+mako cp [-rp] <src>... <dst>  # atomic scp-style file & directory copy across nodes
 mako whoami [--json]          # current node, connection mode, session, and project
 mako action list [--json]     # list custom actions registered in $MAKO_HOME/actions.js
 mako action run <id> [--input <val>...] [--json] # run a custom action
@@ -168,6 +184,98 @@ mako terminfo host remove [--ssh-config <path>] [--json] <host> [host...]
 - **`mako terminfo status`**, **`host list`**, **`host remove`**, and
   **`remove`** inspect or cleanly undo the managed guard without altering
   existing user SSH rules.
+
+### Layout control
+
+`mako layout` inspects and mutates workspace pane trees directly through the
+daemon's workspace CRDT, so connected `mako-gui` windows update immediately:
+
+```sh
+mako layout show [--space <space>] [--context <ctx>] [--all] [--json]
+mako layout show --window default [--json]
+mako layout split [-h|-v|--direction horizontal|vertical] [--ratio 0.5] [--target <pane-or-session>] [--session <session-id>] [--json]
+mako layout focus <pane-id|session-id|left|right|up|down|next|prev> [--json]
+mako layout zoom [--on|--off|--toggle] [<pane-id|session-id>] [--json]
+mako layout move <src-pane-or-session> <dst-pane-or-target> [--position left|right|top|bottom|tab] [--json]
+mako layout swap <pane-or-session-a> <pane-or-session-b> [--json]
+mako layout resize [<pane-or-split-id>] <--ratio <0.1..0.9> | --delta <+/-float>> [--json]
+```
+
+- When `mako layout split` is called without `--session`, it opens a new `shell`
+  session in the target pane's node and project folder and places it into the
+  newly split pane.
+- Targets accept numeric pane IDs (`2`, `#2`, `pane:2`), session IDs (exact or
+  unique prefix), or session names; `resize` also accepts `split:<id>`.
+- Inside a Mako session (`MAKO_SESSION_ID`), `mako layout` automatically
+  defaults to the layout and pane containing that session unless `--space` or
+  `--context` overrides it.
+
+### Live NDJSON event streaming
+
+`mako events` subscribes to live daemon state updates and writes one event per
+line, flushed immediately:
+
+```sh
+mako events --json
+mako events --json --type 'session.*' --limit 10
+mako events --json --session <session-id> --node <node>
+```
+
+Emitted event `type` values:
+
+- `daemon.connected` — initial handshake with the connected daemon (`daemon` info).
+- `node.added`, `node.updated`, `node.removed` — mesh peer transitions.
+- `session.created` — a new session appeared (`agent`, `profile`, `project`, `state`, `status`).
+- `session.status` — session activity transitions (`idle`, `working`, `waiting`, `done`) or state changes.
+- `session.renamed` — session name updated (`name`, `previous_name`).
+- `session.approval` — tool approval `requested` or `cleared` (`approval.id`, `approval.tool`, `approval.kind`, `approval.detail`).
+- `session.exited` — session process exited (`exit_code`, including `0`).
+- `session.removed` — session closed and removed from the daemon.
+- `layout.updated` — workspace pane tree or window layout document changed or was deleted.
+
+Filter flags: `--type` accepts comma-separated exact names or trailing `*`
+prefixes (for example `session.*,layout.updated`); `--session` and `--node`
+accept IDs, names, or unique ID prefixes (ambiguous prefixes fail with exit
+code `2`, and once resolved, filtering matches the resolved exact ID rather than
+later sessions/nodes sharing the raw prefix); `--limit` (alias `--count`) stops
+and exits `0` after emitting `N` matching events. `SIGINT` and `SIGTERM` also
+stop streaming cleanly with exit code `0`.
+
+Snapshot coalescing: `mako events` subscribes to coalesced daemon `Watch`
+notifications and diffs `ListNodes`, `ListSessions`, and `GetWorkspace`
+snapshots on each notification. Causal transitions observed within a snapshot
+diff (such as `session.created` before `session.exited`, or an old approval
+`cleared` before a replacement approval `requested`) are emitted in deterministic
+order, while sub-poll transient states that appear and revert completely between
+two snapshots (for example a tool approval requested and cleared before the next
+snapshot is read) may be coalesced.
+
+### JSON output and exit codes
+
+Pass `--json` for machine-readable JSON output on `mako ls`, `mako nodes`,
+`mako agents`, `mako daemon [status]`, `mako projects [list]`, `mako whoami`,
+`mako layout ...`, `mako events`, and `mako meta ...`. When `--json` is passed
+and a command fails, `mako` writes a structured single-line JSON error object
+to `stderr`:
+
+```json
+{"error":"unknown session \"abc\"","code":"not_found","exit_code":3}
+```
+
+CLI commands return predictable exit codes for shell scripting:
+
+| Exit code | Error `code` | Meaning |
+| --- | --- | --- |
+| `0` | — | Success (including `--help`, `--limit` reached, or `SIGINT`/`SIGTERM` on `mako events`) |
+| `1` | `operational_error` | General operational failure |
+| `2` | `usage_error` | Invalid command, flag, or argument |
+| `3` | `not_found` | Target session, node, pane, split, space, project, or routine not found |
+| `4` | `daemon_unreachable` | Local or target daemon socket could not be reached |
+| `124` | `timeout` | `mako wait --timeout` expired before the session exited |
+
+`mako wait` and `mako run --wait` forward a non-zero child session's exit code
+(`1..255`, clamping values outside `0..255` to `1`) directly as `mako`'s own
+exit status without extra error chatter.
 
 ### Diagnostics, crash dumps, and support bundles
 
@@ -1340,3 +1448,69 @@ mako.every("5m", async () => {
   `mako config check [--json]` to validate `config.json`, `gui.json`, and
   `actions.js` for typos, unknown fields, and syntax/schema errors before
   reloading.
+
+## Remote browser (`mako open`) and file copy (`mako cp`)
+
+### Opening URLs, OAuth flows, and files (`mako open`)
+
+`mako open` launches URLs and files in your local client's default browser or
+desktop application, even when invoked inside a remote session over the Mako
+mesh or an SSH host.
+
+Sessions started by `makod` automatically export `BROWSER=mako-open` whenever
+`BROWSER` is unset (via a single-word `mako-open` helper shim placed on session
+`PATH`), so CLI tools that launch browser OAuth flows directly or via shell
+(`gh auth login`, `gcloud auth login`, `npm login`, Python `webbrowser`,
+`xdg-open` fallbacks, etc.) open directly on your connected laptop (`mako-gui`,
+`mako attach`, or `mako open --listen`). You can also configure standalone
+shells with:
+
+```sh
+eval "$(mako open --env)"               # POSIX sh / bash / zsh
+mako open --env --shell fish | source   # Fish
+mako open --env --shell pwsh | Invoke-Expression # PowerShell
+```
+
+When a remote session (or `mako open --node <remote-node> <url>`) opens a
+loopback URL (`http://localhost:<port>/...`, `127.0.0.1`, or `[::1]`) or an
+external OAuth authorize URL carrying a loopback `redirect_uri`:
+
+- Mako automatically opens a local loopback TCP forwarder tunneling through the
+  mesh to `<remote-node>:<port>`.
+- It binds `127.0.0.1:<port>` (and `[::1]:<port>` when IPv6 is enabled) whenever
+  that port is free locally so OAuth `redirect_uri=http://localhost:<port>/callback`
+  parameters work byte-for-byte unchanged, falling back to a free local port and
+  rewriting the callback port only when `<port>` is already occupied on your
+  client machine.
+- Forwarded listeners close automatically after 5 minutes of inactivity
+  (configurable via `--tunnel-timeout <dur>` or kept open with `--wait`; pass
+  `--no-tunnel` to disable loopback forwarding).
+
+When `mako open` targets a remote file (`mako open build-box:~/docs/spec.pdf`,
+`mako open ssh:prod:/var/log/app.log`, or `mako open ./notes.md` inside a remote
+session), the client downloads the file (up to 64 MiB) into a `0700` local
+temporary folder preserving its base filename. Passive media, document, and
+plain-text extensions (`.pdf`, `.png`, `.jpg`, `.gif`, `.webp`, `.txt`, `.md`,
+`.log`, `.csv`, `.json`, etc.) open directly, while executable, script, or
+handler extensions are safely revealed in the OS file manager instead of
+executed unless `--allow-unsafe` is passed.
+
+### Atomic cross-node file and directory copy (`mako cp`)
+
+`mako cp` copies files and directories across local paths and `<node>:<path>`
+endpoints (`local -> remote`, `remote -> local`, `remoteA -> remoteB`, and
+`local -> local`), expanding `~/` against each remote node's home directory and
+treating Windows drive paths (`C:\...`, `C:/...`) as local paths:
+
+```sh
+mako cp ./artifact.tar.gz build-box:~/releases/
+mako cp build-box:/var/log/app.log ./app.log
+mako cp -r laptop:~/project/dist prod:/srv/www/dist
+mako cp --json box-a:~/out.bin box-b:/tmp/out.bin
+```
+
+Every file destination (local or remote) is written in chunks to a sibling
+`.mako-cp-*.tmp` file in the destination directory and atomically renamed into
+place only after the full byte count is verified; on any mid-transfer failure,
+the temporary file is removed and any pre-existing destination file remains
+untouched.

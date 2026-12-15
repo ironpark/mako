@@ -56,4 +56,14 @@ public interface WriteFileOrBuilder extends
    * @return The offset.
    */
   long getOffset();
+
+  /**
+   * <pre>
+   * optional Unix permission bits (0777) applied at offset 0
+   * </pre>
+   *
+   * <code>uint32 mode = 6 [json_name = "mode"];</code>
+   * @return The mode.
+   */
+  int getMode();
 }

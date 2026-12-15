@@ -1479,6 +1479,62 @@ func (b *Bridge) DeliverMessage(ctx context.Context, text string) error {
 	return err
 }
 
+// DeliverMessageWithModeStatus submits text according to mode: SubmitDefault
+// and SubmitQueue enqueue via thread/queue/add (or start an idle turn via
+// turn/start), while SubmitSteer steers an in-flight turn via turn/steer when
+// an active turn ID is known, falling back to DeliveryUnsupported if no turn ID
+// is known yet so the caller can steer via the PTY.
+func (b *Bridge) DeliverMessageWithModeStatus(ctx context.Context, text string, mode agent.SubmitMode) (bridgehost.DeliveryStatus, error) {
+	if mode != agent.SubmitSteer {
+		return b.DeliverMessageStatus(ctx, text)
+	}
+	if ctx == nil {
+		ctx = b.ctx
+	}
+	tctx, cancel := context.WithTimeout(ctx, codexRPCTimeout)
+	defer cancel()
+
+	if err := b.waitAbort(tctx); err != nil {
+		return bridgehost.DeliveryUnsentError, err
+	}
+	client := b.CurrentClient()
+	if client == nil {
+		return bridgehost.DeliveryUnsentError, errors.New("codex app-server: disconnected")
+	}
+	tid, err := b.resolveThreadID(tctx, client)
+	if err != nil {
+		return bridgehost.DeliveryUnsentError, err
+	}
+
+	b.mu.Lock()
+	turnActive, turnID := b.turnActive, b.activeTurnID
+	b.mu.Unlock()
+
+	if !turnActive {
+		return b.DeliverMessageStatus(ctx, text)
+	}
+	if turnID == "" {
+		return bridgehost.DeliveryUnsupported, nil
+	}
+
+	input := []appserver.UserInput{{Type: "text", Text: text}}
+	_, err = client.TurnSteer(tctx, appserver.TurnSteerParams{
+		ThreadID:       tid,
+		ExpectedTurnID: turnID,
+		Input:          input,
+	})
+	if err == nil || errors.Is(err, appserver.ErrResponseDecode) {
+		return bridgehost.DeliveryAccepted, nil
+	}
+	if errors.Is(err, appserver.ErrResponseUncertain) {
+		return bridgehost.DeliveryUncertain, err
+	}
+	if appserver.IsMethodNotFound(err) {
+		return bridgehost.DeliveryUnsupported, err
+	}
+	return bridgehost.DeliveryUnsentError, err
+}
+
 func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgehost.DeliveryStatus, error) {
 	if ctx == nil {
 		ctx = b.ctx

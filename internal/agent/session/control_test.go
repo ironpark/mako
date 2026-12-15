@@ -103,10 +103,10 @@ func TestFastModeControlsStateAndExitCleanup(t *testing.T) {
 		}
 	}
 
-	// Initially unsupported: Controls is nil for codex and FastMode is false.
+	// Initially unsupported: Codex TUI fallback exposes default/plan modes with FastMode false.
 	info := s.Info()
-	if info.GetControls() != nil || info.GetFastMode() {
-		t.Fatalf("initial codex session controls=%v fastMode=%v, want nil / false", info.GetControls(), info.GetFastMode())
+	if info.GetControls().GetFastMode() || info.GetFastMode() || len(info.GetControls().GetModes()) != 2 {
+		t.Fatalf("initial codex session controls=%v fastMode=%v, want [default plan] / false", info.GetControls(), info.GetFastMode())
 	}
 
 	// Enabling fast mode support allocates AgentControls{FastMode: true} and notifies once.
@@ -377,8 +377,10 @@ func TestSetDynamicControlsAndAtomicCodexDemotion(t *testing.T) {
 		t.Fatalf("atomic demotion wakeup: closed=%v pokes=%d, want true / 1", closed(ch), pokes)
 	}
 	info := codexSess.Info()
-	if info.GetCaps()&protocol.CapGoal != 0 || info.GetControls() != nil {
-		t.Fatalf("after Codex demotion: caps=%#x controls=%+v, want 0 / nil", info.GetCaps(), info.GetControls())
+	if info.GetCaps()&protocol.CapGoal != 0 || info.GetControls().GetFastMode() ||
+		len(info.GetControls().GetModels()) != 0 || len(info.GetControls().GetEfforts()) != 0 ||
+		len(info.GetControls().GetModelCatalog()) != 0 || len(info.GetControls().GetModes()) != 2 {
+		t.Fatalf("after Codex demotion: caps=%#x controls=%+v, want 0 / TUI [default plan] fallback only", info.GetCaps(), info.GetControls())
 	}
 
 	// Non-Codex (agy) dynamic models must NOT be cleared by fastSupported=false.

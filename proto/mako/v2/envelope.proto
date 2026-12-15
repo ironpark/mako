@@ -14,12 +14,14 @@ import "mako/v2/decision.proto";
 import "mako/v2/devices.proto";
 import "mako/v2/doctor.proto";
 import "mako/v2/files.proto";
+import "mako/v2/forward.proto";
 import "mako/v2/git.proto";
 import "mako/v2/forge.proto";
 import "mako/v2/host.proto";
 import "mako/v2/mesh.proto";
 import "mako/v2/metaprompts.proto";
 import "mako/v2/omp_rpc.proto";
+import "mako/v2/open.proto";
 import "mako/v2/plugins.proto";
 import "mako/v2/policy.proto";
 import "mako/v2/pluginstore.proto";
@@ -335,11 +337,28 @@ message Envelope {
     KillSessionProcess kill_session_process = 244;
     KillSessionProcessResult kill_session_process_result = 245;
 
+    // Remote URL and file open forwarding (mako open / $BROWSER).
+    OpenTarget open_target = 250;
+    OpenTargetResult open_target_result = 251;
+    WatchOpenTargets watch_open_targets = 252;
+    OpenTargetEvent open_target_event = 253;
+
     // Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
     RunDoctor run_doctor = 260;
     DoctorReport doctor_report = 261;
     ExportDiagnosticBundle export_diagnostic_bundle = 262;
     DiagnosticBundleResult diagnostic_bundle_result = 263;
+
+    // CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+    // SSH agent forwarding.
+    ForwardDial forward_dial = 276;
+    ForwardConnected forward_connected = 277;
+    RemoteForwardListen remote_forward_listen = 278;
+    RemoteForwardEvent remote_forward_event = 279;
+    RemoteForwardAccept remote_forward_accept = 280;
+    DetectSessionPorts detect_session_ports = 281;
+    DetectedSessionPorts detected_session_ports = 282;
+    ForwardSSHAgent forward_ssh_agent = 283;
 
     // Lightweight QuickJS custom actions and cross-device command palette prompts.
     ListCustomActions list_custom_actions = 284;

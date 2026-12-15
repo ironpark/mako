@@ -215,6 +215,8 @@ func (m *model) commands() []command {
 		command{ID: "Project agents", Category: "View", Keys: []string{"mcp", "monitor", "messages"}, Run: func() { m.revealBlock(agentsTab) }},
 		command{ID: "Toggle details panel", Category: "View", Keys: []string{"files", "changes"}, Shortcut: m.shortcutChord("toggle_details"),
 			Run: func() { m.chrome.toggleDetails() }},
+		command{ID: pick(m.isCurrentPaneZoomed(), "Restore pane", "Maximize pane"), Category: "View", Keys: []string{"zoom", "maximize", "restore", "unzoom", "pane", "split"},
+			Shortcut: m.shortcutChord("toggle_pane_zoom"), Disabled: !m.canZoomCurrentPane(), Run: m.toggleCurrentPaneZoom},
 		command{ID: "Open pane in new window", Category: "View", Keys: []string{"popout", "detach", "window", "pane", "split", "multi"},
 			Disabled: selected == "", Run: m.popoutCurrentPane},
 		command{ID: "Return all detached panes", Category: "View", Keys: []string{"dock", "attach", "window", "pane", "restore", "multi"},
@@ -253,6 +255,7 @@ func (m *model) commands() []command {
 			m.Prefs.Update(func(p prefs) prefs { p.Theme = t; return p })
 		}})
 	}
+	cmds = append(cmds, m.tuiActionPaletteCommands(selected)...)
 	cmds = append(cmds, m.pluginCommands()...)
 	cmds = append(cmds, m.customActionCommands()...)
 	// The window's layout is put right from here, outside it, whatever it

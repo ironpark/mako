@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -64,7 +65,10 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeListCoreProcesses, TypeCoreProcesses, TypeKillCoreProcess, TypeKillCoreProcessResult,
 		TypeWatchMessages, TypeSessionMessages, TypeSendAgentMessage,
 		TypeListSessionProcesses, TypeSessionProcesses, TypeKillSessionProcess, TypeKillSessionProcessResult,
+		TypeOpenTarget, TypeOpenTargetResult, TypeWatchOpenTargets, TypeOpenTargetEvent,
 		TypeRunDoctor, TypeDoctorReport, TypeExportDiagnosticBundle, TypeDiagnosticBundleResult,
+		TypeForwardDial, TypeForwardConnected, TypeRemoteForwardListen, TypeRemoteForwardEvent, TypeRemoteForwardAccept,
+		TypeDetectSessionPorts, TypeDetectedSessionPorts, TypeForwardSSHAgent,
 		TypeListCustomActions, TypeCustomActions, TypeRunCustomAction, TypeCustomActionResult,
 		TypeWatchActionPrompts, TypeActionPromptEvent, TypeAnswerActionPrompt, TypeAnswerActionPromptResult,
 	}
@@ -131,6 +135,84 @@ func TestWaitSessionRoundTrip(t *testing.T) {
 	decoded, err := Body[*WaitSession](got)
 	if err != nil || !proto.Equal(decoded, req) {
 		t.Fatalf("got %v, %v; want %v", decoded, err, req)
+	}
+}
+
+func TestOpenTargetMessagesRoundTrip(t *testing.T) {
+	cases := []struct {
+		typ Type
+		id  string
+		msg proto.Message
+	}{
+		{
+			typ: TypeOpenTarget,
+			id:  "open-1",
+			msg: &OpenTarget{
+				NodeId:         "node-a",
+				SessionId:      "sess-1",
+				OriginNodeId:   "node-b",
+				OriginNodeName: "devbox",
+				Kind:           OpenKindURL,
+				Target:         "http://localhost:3000/oauth/callback?code=abc",
+				NoTunnel:       false,
+				EventId:        "ev-1",
+				Hops:           1,
+			},
+		},
+		{
+			typ: TypeOpenTargetResult,
+			id:  "open-1",
+			msg: &OpenTargetResult{
+				Delivered:   true,
+				Subscribers: 2,
+				EventId:     "ev-1",
+			},
+		},
+		{
+			typ: TypeWatchOpenTargets,
+			id:  "watch-open-1",
+			msg: &WatchOpenTargets{
+				NodeId:    "node-b",
+				SessionId: "sess-1",
+				LocalOnly: true,
+			},
+		},
+		{
+			typ: TypeOpenTargetEvent,
+			id:  "watch-open-1",
+			msg: &OpenTargetEvent{
+				EventId:        "ev-1",
+				SessionId:      "sess-1",
+				OriginNodeId:   "node-b",
+				OriginNodeName: "devbox",
+				Kind:           OpenKindFile,
+				Target:         "/tmp/report.pdf",
+				NoTunnel:       true,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.typ), func(t *testing.T) {
+			env, err := Encode(tc.typ, tc.id, tc.msg)
+			if err != nil {
+				t.Fatalf("Encode(%s): %v", tc.typ, err)
+			}
+			var wire bytes.Buffer
+			if err := WriteFrame(&wire, env, false); err != nil {
+				t.Fatalf("WriteFrame: %v", err)
+			}
+			got, err := ReadFrame(&wire)
+			if err != nil {
+				t.Fatalf("ReadFrame: %v", err)
+			}
+			if got.Type() != tc.typ || got.GetId() != tc.id {
+				t.Fatalf("got type=%q id=%q, want %q %q", got.Type(), got.GetId(), tc.typ, tc.id)
+			}
+			decoded, err := Body[proto.Message](got)
+			if err != nil || !proto.Equal(decoded, tc.msg) {
+				t.Fatalf("decoded = %v (%v), want %v", decoded, err, tc.msg)
+			}
+		})
 	}
 }
 
@@ -707,4 +789,244 @@ func TestPromptSHA256Golden(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestForwardMessagesAndSSHAgentMuxRoundTrip(t *testing.T) {
+	cases := []struct {
+		typ Type
+		id  string
+		msg proto.Message
+	}{
+		{
+			typ: TypeForwardDial,
+			id:  "fwd-dial",
+			msg: &ForwardDial{NodeId: "n1", Host: "127.0.0.1", Port: 8080},
+		},
+		{
+			typ: TypeForwardConnected,
+			id:  "fwd-conn",
+			msg: &ForwardConnected{Addr: "127.0.0.1:8080", UnixPath: "/tmp/a.sock"},
+		},
+		{
+			typ: TypeRemoteForwardListen,
+			id:  "rf-listen",
+			msg: &RemoteForwardListen{NodeId: "n1", BindHost: "127.0.0.1", BindPort: 0},
+		},
+		{
+			typ: TypeRemoteForwardEvent,
+			id:  "rf-ev",
+			msg: &RemoteForwardEvent{ListenerId: "l1", BoundAddr: "127.0.0.1", BoundPort: 51234, AcceptId: "a1"},
+		},
+		{
+			typ: TypeRemoteForwardAccept,
+			id:  "rf-acc",
+			msg: &RemoteForwardAccept{NodeId: "n1", ListenerId: "l1", AcceptId: "a1"},
+		},
+		{
+			typ: TypeDetectSessionPorts,
+			id:  "det-req",
+			msg: &DetectSessionPorts{NodeId: "n1", SessionId: "s1"},
+		},
+		{
+			typ: TypeDetectedSessionPorts,
+			id:  "det-res",
+			msg: &DetectedSessionPorts{
+				SessionId: "s1",
+				Ports: []*SessionListeningPort{
+					{Port: 3000, Host: "127.0.0.1", Pid: 123, Process: "node", Source: "process", Url: "http://localhost:3000"},
+				},
+			},
+		},
+		{
+			typ: TypeForwardSSHAgent,
+			id:  "fwd-sa",
+			msg: &ForwardSSHAgent{NodeId: "n1", SessionId: "s1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.typ), func(t *testing.T) {
+			env, err := Encode(tc.typ, tc.id, tc.msg)
+			if err != nil {
+				t.Fatalf("Encode(%s): %v", tc.typ, err)
+			}
+			var wire bytes.Buffer
+			if err := WriteFrame(&wire, env, false); err != nil {
+				t.Fatalf("WriteFrame: %v", err)
+			}
+			got, err := ReadFrame(&wire)
+			if err != nil {
+				t.Fatalf("ReadFrame: %v", err)
+			}
+			if got.Type() != tc.typ || got.GetId() != tc.id {
+				t.Fatalf("got type=%q id=%q, want %q %q", got.Type(), got.GetId(), tc.typ, tc.id)
+			}
+			decoded, err := Body[proto.Message](got)
+			if err != nil || !proto.Equal(decoded, tc.msg) {
+				t.Fatalf("decoded = %v (%v), want %v", decoded, err, tc.msg)
+			}
+		})
+	}
+
+	var muxBuf bytes.Buffer
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 0, nil, 0); err != nil {
+		t.Fatalf("keepalive write: %v", err)
+	}
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 7, []byte{SSHAgentMsgRequestIdentities}, 0); err != nil {
+		t.Fatalf("mux write: %v", err)
+	}
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 7, nil, 0); err != nil {
+		t.Fatalf("session close write: %v", err)
+	}
+	id0, p0, err := ReadSSHAgentMuxFrame(&muxBuf, 0)
+	if err != nil || id0 != 0 || len(p0) != 0 {
+		t.Fatalf("keepalive read: id=%d payload=%v err=%v", id0, p0, err)
+	}
+	id1, p1, err := ReadSSHAgentMuxFrame(&muxBuf, 0)
+	if err != nil || id1 != 7 || !bytes.Equal(p1, []byte{SSHAgentMsgRequestIdentities}) {
+		t.Fatalf("mux read: id=%d payload=%v err=%v", id1, p1, err)
+	}
+	id2, p2, err := ReadSSHAgentMuxFrame(&muxBuf, 0)
+	if err != nil || id2 != 7 || len(p2) != 0 {
+		t.Fatalf("session close read: id=%d payload=%v err=%v", id2, p2, err)
+	}
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 1, make([]byte, 32), 16); !errors.Is(err, ErrSSHAgentFrameSize) {
+		t.Fatalf("expected ErrSSHAgentFrameSize, got %v", err)
+	}
+	if err := WriteSSHAgentMuxFrame(&muxBuf, 0, []byte{SSHAgentMsgRequestIdentities}, 0); !errors.Is(err, ErrSSHAgentFrameSize) {
+		t.Fatalf("expected ErrSSHAgentFrameSize for id=0 non-empty payload, got %v", err)
+	}
+
+	// Verify IsAllowedSSHAgentRequest allowlist and denylist.
+	if !IsAllowedSSHAgentRequest([]byte{SSHAgentMsgRequestIdentities}) {
+		t.Fatal("expected REQUEST_IDENTITIES to be allowed")
+	}
+	extBind := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.comextra")...)
+	if !IsAllowedSSHAgentRequest(extBind) {
+		t.Fatal("expected session-bind@openssh.com extension to be allowed")
+	}
+	extBad := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 8}, []byte("evil-ext")...)
+	if IsAllowedSSHAgentRequest(extBad) {
+		t.Fatal("expected unknown extension to be denied")
+	}
+	for _, mut := range []byte{17, 18, 19, 20, 21, 22, 23, 25, 26} {
+		if IsAllowedSSHAgentRequest([]byte{mut, 0, 0, 0, 0}) {
+			t.Fatalf("expected mutating ssh-agent message %d to be denied", mut)
+		}
+	}
+	sshsigData := []byte("SSHSIG\x00\x00\x00\x03git\x00\x00\x00\x00\x00\x00\x00\x06sha512\x00\x00\x00\x04hash")
+	buildSignReq := func(data []byte) []byte {
+		var b bytes.Buffer
+		b.WriteByte(SSHAgentMsgSignRequest)
+		b.Write([]byte{0, 0, 0, 4, 'k', 'e', 'y', '!'})
+		var dlen [4]byte
+		dlen[0] = byte(len(data) >> 24)
+		dlen[1] = byte(len(data) >> 16)
+		dlen[2] = byte(len(data) >> 8)
+		dlen[3] = byte(len(data))
+		b.Write(dlen[:])
+		b.Write(data)
+		b.Write([]byte{0, 0, 0, 0})
+		return b.Bytes()
+	}
+	if !IsAllowedSSHAgentRequest(buildSignReq(sshsigData)) {
+		t.Fatal("expected SSHSIG sign request to be allowed")
+	}
+	if IsAllowedSSHAgentRequest(buildSignReq([]byte("mako-node-cert/1\x00peer\x0099999"))) {
+		t.Fatal("expected mako-node-cert sign request to be denied")
+	}
+	if IsAllowedSSHAgentRequest(buildSignReq([]byte("arbitrary-raw-oracle-data"))) {
+		t.Fatal("expected arbitrary raw sign request to be denied")
+	}
+
+	// Verify IsSSHSessionBindExtensionFrame bounds safety across 0..28-byte truncated frames.
+	for l := 0; l <= 28; l++ {
+		short := make([]byte, l)
+		for i := range short {
+			switch i {
+			case 0:
+				short[i] = SSHAgentMsgExtension
+			case 1, 2, 3:
+				short[i] = 0
+			case 4:
+				short[i] = 24
+			default:
+				short[i] = "session-bind@openssh.com"[i-5]
+			}
+		}
+		if IsSSHSessionBindExtensionFrame(short) {
+			t.Fatalf("expected %d-byte truncated extension frame to return false", l)
+		}
+	}
+	exactBind := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.com")...)
+	if !IsSSHSessionBindExtensionFrame(exactBind) {
+		t.Fatal("expected 29-byte session-bind@openssh.com frame to return true")
+	}
+	if !IsSSHSessionBindExtensionFrame(extBind) {
+		t.Fatal("expected >29-byte session-bind@openssh.com frame to return true")
+	}
+	wrongLenBind := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 25}, []byte("session-bind@openssh.com!")...)
+	if IsSSHSessionBindExtensionFrame(wrongLenBind) {
+		t.Fatal("expected mismatched length extension frame to return false")
+	}
+	wrongNameBind := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("not-session-bind@openssh")...)
+	if IsSSHSessionBindExtensionFrame(wrongNameBind) {
+		t.Fatal("expected wrong 24-byte extension name to return false")
+	}
+}
+
+func FuzzReadSSHAgentMuxFrame(f *testing.F) {
+	f.Add([]byte{0, 0, 0, 0, 0, 0, 0, 0}, uint16(64))
+	f.Add([]byte{0, 0, 0, 7, 0, 0, 0, 0}, uint16(64))
+	f.Add([]byte{0, 0, 0, 1, 0, 0, 0, 1, SSHAgentMsgRequestIdentities}, uint16(256))
+	f.Add([]byte{0, 0, 0, 0, 0, 0, 0, 1, SSHAgentMsgRequestIdentities}, uint16(256))
+	f.Fuzz(func(t *testing.T, data []byte, limit uint16) {
+		maxSize := uint32(limit)
+		if maxSize == 0 {
+			maxSize = 1024
+		}
+		r := bytes.NewReader(data)
+		for r.Len() > 0 {
+			id, payload, err := ReadSSHAgentMuxFrame(r, maxSize)
+			if err != nil {
+				return
+			}
+			if uint32(len(payload)) > maxSize {
+				t.Fatalf("payload length %d exceeded maxSize %d", len(payload), maxSize)
+			}
+			if id == 0 && len(payload) != 0 {
+				t.Fatalf("unexpected non-empty payload for id=0: %d bytes", len(payload))
+			}
+			_ = IsAllowedSSHAgentRequest(payload)
+			_ = IsSSHSessionBindExtensionFrame(payload)
+			var out bytes.Buffer
+			if err := WriteSSHAgentMuxFrame(&out, id, payload, maxSize); err != nil {
+				t.Fatalf("WriteSSHAgentMuxFrame roundtrip failed: %v", err)
+			}
+			id2, payload2, err := ReadSSHAgentMuxFrame(&out, maxSize)
+			if err != nil || id2 != id || !bytes.Equal(payload2, payload) {
+				t.Fatalf("roundtrip mismatch: got (%d, %x, %v), want (%d, %x)", id2, payload2, err, id, payload)
+			}
+		}
+	})
+}
+
+func FuzzIsSSHSessionBindExtensionFrame(f *testing.F) {
+	f.Add([]byte(nil))
+	f.Add([]byte{SSHAgentMsgExtension})
+	f.Add([]byte{SSHAgentMsgExtension, 0, 0, 0, 24})
+	f.Add([]byte{SSHAgentMsgExtension, 0, 0, 0, 24, 's'})
+	f.Add(append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.co")...))
+	f.Add(append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.com")...))
+	f.Add(append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.com\x00\x00\x00\x04host")...))
+	f.Fuzz(func(t *testing.T, payload []byte) {
+		got := IsSSHSessionBindExtensionFrame(payload)
+		if got {
+			if len(payload) < 29 || payload[0] != SSHAgentMsgExtension {
+				t.Fatalf("unexpected true for %x (len=%d)", payload, len(payload))
+			}
+			if !IsAllowedSSHAgentRequest(payload) {
+				t.Fatalf("valid session-bind header %x was rejected by IsAllowedSSHAgentRequest", payload)
+			}
+		}
+	})
 }

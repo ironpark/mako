@@ -1234,6 +1234,14 @@ func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
 		}
 	case *protocol.RunCustomAction:
 		r.Project = expand(r.GetProject())
+	case *protocol.ForwardDial:
+		if strings.HasPrefix(strings.TrimSpace(r.GetUnixPath()), "~") {
+			r.UnixPath = expand(r.GetUnixPath())
+		}
+	case *protocol.RemoteForwardListen:
+		if strings.HasPrefix(strings.TrimSpace(r.GetUnixPath()), "~") {
+			r.UnixPath = expand(r.GetUnixPath())
+		}
 	}
 	return cp
 }

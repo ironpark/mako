@@ -39,6 +39,7 @@ func publish(op string, args []string) error {
 		return nil
 	case "pack", "sign":
 		fs := flag.NewFlagSet("plugins "+op, flag.ContinueOnError)
+		configureSubcommandFlagSet(fs, args, os.Stderr)
 		keyFile := fs.String("key", "", "the publisher's private key, from plugins keygen")
 		out := fs.String("o", "", "the package to write (default <id>-<version>.makoplugin here)")
 		in, err := parseInterleaved(fs, args)
@@ -85,6 +86,7 @@ func publish(op string, args []string) error {
 		return describe(path, data, pkg)
 	case "verify":
 		fs := flag.NewFlagSet("plugins verify", flag.ContinueOnError)
+		configureSubcommandFlagSet(fs, args, os.Stderr)
 		want := fs.String("key", "", "the publisher key it must be signed by")
 		in, err := parseInterleaved(fs, args)
 		if err != nil {
@@ -125,6 +127,7 @@ func publish(op string, args []string) error {
 // pushed.
 func indexPackage(args []string) error {
 	fs := flag.NewFlagSet("plugins index", flag.ContinueOnError)
+	configureSubcommandFlagSet(fs, args, os.Stderr)
 	url := fs.String("url", "", "where the package is downloaded from")
 	name := fs.String("name", "", "the plugin's name, as the store shows it")
 	description := fs.String("description", "", "a line saying what it does")

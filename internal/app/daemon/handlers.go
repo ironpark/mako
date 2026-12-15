@@ -256,6 +256,17 @@ func (d *Daemon) handleSend(ctx context.Context, stream *transport.Stream, env *
 				name, node.GetRevision(), protocol.RevisionTerminalIO)
 		}
 	}
+	if (req.GetSubmitMode() != protocol.SubmitMode_SUBMIT_MODE_UNSPECIFIED || strings.TrimSpace(req.GetTuiAction()) != "") &&
+		!d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
+		if node, nerr := d.node(req.GetNodeId()); nerr == nil && node != nil && node.GetRevision() > 0 && node.GetRevision() < protocol.RevisionQueueSteer {
+			name := node.GetName()
+			if name == "" {
+				name = node.GetId()
+			}
+			return fmt.Errorf("node %s runs protocol revision %d (need >= %d for queue/steer submit mode or TUI actions); upgrade and restart makod on that node",
+				name, node.GetRevision(), protocol.RevisionQueueSteer)
+		}
+	}
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.Send) (*protocol.SessionInfo, error) {
 		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
@@ -353,16 +364,36 @@ func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r
 	keys := r.GetKeys()
 	keyNames := r.GetKeyNames()
 	raw := r.GetRaw()
+	tuiAction := strings.TrimSpace(r.GetTuiAction())
+	mode := submitModeFromProto(r.GetSubmitMode())
+
+	if tuiAction != "" {
+		if text != "" || len(keys) > 0 || len(keyNames) > 0 || raw || mode != agent.SubmitDefault {
+			return errors.New("tui_action cannot be combined with text, keys, raw input, or submit_mode")
+		}
+		ctrl, err := d.turnSubmitterFor(s)
+		if err != nil {
+			return err
+		}
+		if ctrl != nil && ctrl.HeadlessLabel() != "" {
+			return fmt.Errorf("TUI action %q is not supported for headless %s sessions", tuiAction, ctrl.HeadlessLabel())
+		}
+		return s.RunTUIAction(tuiAction)
+	}
+
+	if mode != agent.SubmitDefault && (raw || len(keyNames) > 0 || (len(keys) > 0 && !isSubmitKeys(keys))) {
+		return errors.New("queue/steer submit_mode requires non-raw prompt text without extra keys")
+	}
 
 	ctrl, err := d.turnSubmitterFor(s)
 	if err != nil {
 		return err
 	}
 	if ctrl != nil && ctrl.HeadlessLabel() != "" {
-		return d.sendToHeadless(ctx, s, ctrl, text, keys, keyNames, raw)
+		return d.sendToHeadlessWithMode(ctx, s, ctrl, text, keys, keyNames, raw, mode)
 	}
 	if len(keyNames) == 0 && !raw {
-		return d.sendToSession(ctx, s, text, keys)
+		return d.sendToSessionWithMode(ctx, s, text, keys, mode)
 	}
 
 	var encoded []byte
@@ -390,7 +421,7 @@ func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r
 		_, err := s.Write(payload)
 		return err
 	}
-	return d.sendToSession(ctx, s, text, keys)
+	return d.sendToSessionInternal(ctx, s, text, keys, len(keyNames) > 0, mode)
 }
 
 func isHeadlessInterruptKey(ev input.KeyEvent) bool {
@@ -406,8 +437,11 @@ func isHeadlessInterruptBytes(keys []byte) bool {
 	return isInterruptKeys(keys) || bytes.Equal(keys, []byte("\x03"))
 }
 
-func (d *Daemon) sendToHeadless(ctx context.Context, s *session.Session, t turnSubmitter, text string, keys []byte, keyNames []string, raw bool) error {
+func (d *Daemon) sendToHeadlessWithMode(ctx context.Context, s *session.Session, t turnSubmitter, text string, keys []byte, keyNames []string, raw bool, mode agent.SubmitMode) error {
 	label := t.HeadlessLabel()
+	if mode != agent.SubmitDefault && strings.TrimSpace(text) == "" {
+		return errors.New("queue/steer submit_mode requires prompt text")
+	}
 	// 1. Bare interrupt: raw or non-raw Escape / Ctrl+C.
 	if text == "" {
 		if len(keyNames) == 0 && len(keys) > 0 && isHeadlessInterruptBytes(keys) {
@@ -462,7 +496,19 @@ func (d *Daemon) sendToHeadless(ctx context.Context, s *session.Session, t turnS
 			validKeys = true
 		}
 		if validKeys {
-			st, err := t.SubmitUserTurn(ctx, text)
+			var (
+				st  DeliveryStatus
+				err error
+			)
+			if mode != agent.SubmitDefault {
+				mt, ok := t.(modeTurnSubmitter)
+				if !ok {
+					return fmt.Errorf("queue/steer submit mode is not supported for headless %s sessions", label)
+				}
+				st, err = mt.SubmitUserTurnWithMode(ctx, text, mode)
+			} else {
+				st, err = t.SubmitUserTurn(ctx, text)
+			}
 			switch st {
 			case DeliveryAccepted:
 				s.ClearAuthErrorNow()
@@ -507,21 +553,61 @@ func (d *Daemon) requireOMPRPCBridge(id string) (*ompRPCBridge, error) {
 // then keys. A bare interrupt goes to an agent that stops its turn itself,
 // and a prompt to one that takes prompts itself, the terminal otherwise.
 func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text string, keys []byte) error {
+	return d.sendToSessionWithMode(ctx, s, text, keys, agent.SubmitDefault)
+}
+
+func (d *Daemon) sendToSessionWithMode(ctx context.Context, s *session.Session, text string, keys []byte, mode agent.SubmitMode) error {
+	return d.sendToSessionInternal(ctx, s, text, keys, false, mode)
+}
+
+func (d *Daemon) sendToSessionInternal(ctx context.Context, s *session.Session, text string, keys []byte, hasExplicitKeyNames bool, mode agent.SubmitMode) error {
 	ctrl, err := d.turnSubmitterFor(s)
 	if err != nil {
 		return err
 	}
 	if ctrl != nil && ctrl.HeadlessLabel() != "" {
-		return d.sendToHeadless(ctx, s, ctrl, text, keys, nil, false)
+		return d.sendToHeadlessWithMode(ctx, s, ctrl, text, keys, nil, false, mode)
 	}
-	if ctrl != nil && canAbortTurnNatively(s, text, keys) {
-		st, err := ctrl.InterruptTurn(ctx)
-		switch st {
-		case DeliveryAccepted:
-			return nil
-		case DeliveryUncertain:
-			return newUncertainDeliveryError(err)
+	if mode != agent.SubmitDefault {
+		if strings.TrimSpace(text) == "" {
+			return errors.New("queue/steer submit_mode requires prompt text")
 		}
+		if len(keys) > 0 && !isSubmitKeys(keys) {
+			return errors.New("queue/steer submit_mode cannot be combined with custom keys")
+		}
+		deliveredNatively := false
+		if mt, ok := ctrl.(modeTurnSubmitter); ok && canDeliverUserPromptNatively(s, text, []byte{'\r'}) {
+			st, err := mt.SubmitUserTurnWithMode(ctx, text, mode)
+			switch st {
+			case DeliveryAccepted:
+				deliveredNatively = true
+			case DeliveryUncertain:
+				d.log.Warn("native user prompt delivery uncertain; skipping PTY fallback to prevent duplicate submission", "session", s.ID(), "mode", mode, "err", err)
+				return newUncertainDeliveryError(err)
+			case DeliveryUnsentError:
+				d.log.Warn("native user prompt delivery failed before acceptance; falling back to PTY", "session", s.ID(), "mode", mode, "err", err)
+			}
+		}
+		if !deliveredNatively {
+			if err := s.SubmitWithMode(text, mode); err != nil {
+				return err
+			}
+		}
+		s.ClearAuthErrorNow()
+		d.maybeAutoNameSession(ctx, s, "", text)
+		return nil
+	}
+	if !hasExplicitKeyNames && canAbortTurnNatively(s, text, keys) {
+		if ctrl != nil {
+			st, err := ctrl.InterruptTurn(ctx)
+			switch st {
+			case DeliveryAccepted:
+				return nil
+			case DeliveryUncertain:
+				return newUncertainDeliveryError(err)
+			}
+		}
+		return s.SendInterrupt()
 	}
 	submitted := isSubmitKeys(keys)
 	deliveredNatively := false
@@ -563,7 +649,10 @@ func isInterruptKeys(keys []byte) bool {
 }
 
 // canAbortTurnNatively reports whether a Send request is a bare interrupt
-// request safe to route through an agent's native turn-abort controller.
+// request safe to route through turn-abort handling (native controller or
+// keymap-resolved interrupt shortcut). Bare Escape while idle, during an open
+// terminal dialog, or while waiting on a terminal prompt without an out-of-band
+// approval card is passed straight through to the PTY untouched.
 func canAbortTurnNatively(s *session.Session, text string, keys []byte) bool {
 	if text != "" || !isInterruptKeys(keys) {
 		return false
@@ -578,7 +667,7 @@ func canAbortTurnNatively(s *session.Session, text string, keys []byte) bool {
 	if info.GetStatus() == protocol.AgentWaiting && info.GetApproval() == nil {
 		return false
 	}
-	return true
+	return protocol.AtWork(info.GetStatus()) || info.GetBusy() || info.GetApproval() != nil
 }
 
 // isSubmitKeys reports whether keys is a plain Enter submission from the

@@ -112,6 +112,7 @@ type Daemon struct {
 	secretAsks      secretAsks         // the secrets agents ask the user for, waiting; see agent_secrets.go
 	secrets         sessionSecrets     // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
 	reqEnv          sessionRequestEnvs // ephemeral OpenSession.Env held in memory alone; see req_env.go
+	openTargets     openTargetHub      // remote URL/file open subscribers and peer watches; see open_targets.go
 	routines        routineRunner      // the routines' files and the runs they start; see routines.go
 	peers           *peerTable
 	ssh             *sshManager
@@ -231,7 +232,9 @@ type Daemon struct {
 	clipTools string
 	// sshAgentProxy is the daemon's filtered SSH-agent proxy Unix socket path
 	// for workspace-ssh sandboxes; "" before listenSSHAgentProxy starts.
-	sshAgentProxy string
+	sshAgentProxy    string
+	sessionSSHAgents dynamicSSHAgents
+	forwards         remoteForwards
 
 	fileWatcher       FileWatcher
 	socketControl     func(network, address string, c syscall.RawConn) error
@@ -323,7 +326,17 @@ func (d *Daemon) updateConfig(fn func(*config.Config)) {
 func (d *Daemon) Ready() <-chan struct{} { return d.ready }
 
 // Socket is the socket the daemon listens on. Valid after Ready.
-func (d *Daemon) Socket() string { return d.socket }
+func (d *Daemon) Socket() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.socket
+}
+
+func (d *Daemon) setSocketPath(s string) {
+	d.mu.Lock()
+	d.socket = s
+	d.mu.Unlock()
+}
 
 // Self describes this daemon as a node record for local callers.
 func (d *Daemon) Self() *protocol.Node {
@@ -493,6 +506,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	// The requests being served end, and are waited for, before the sessions
 	// are detached: a session one of them opens is detached with the rest.
+	defer d.sessionSSHAgents.closeAll()
+	defer d.forwards.closeAll()
 	defer d.requests.closeAndWait()
 	if err := d.projectAgents.messages.load(dir); err != nil {
 		return err
@@ -567,6 +582,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.configSyncWG.Wait()
 		d.conversations.stopAndWait()
 	}()
+	socket := filepath.Join(run, "daemon.sock")
+	d.setSocketPath(socket)
 	d.p2pErr.Store(nil)
 	if !cfg.P2P.Disabled {
 		if err := d.startP2P(ctx, dir); err != nil {
@@ -588,14 +605,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.ssh.start(ctx, run, cfg.SSHHosts)
 	defer d.ssh.close()
+	defer d.openTargets.closeAndWait()
 	d.syncPprof()
 	defer d.pprof.close()
-	socket := filepath.Join(run, "daemon.sock")
 	d.ln, err = transport.Listen(socket)
 	if err != nil {
+		d.setSocketPath("")
 		return err
 	}
-	d.socket = socket
 	defer d.ln.Close()
 	d.log.Info("daemon listening", "socket", socket, "node", cfg.NodeID, "name", cfg.Name)
 	close(d.ready)
@@ -825,7 +842,9 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeOpenSession, protocol.TypeCloseSess, protocol.TypeRenameSess,
 		protocol.TypeListCommands, protocol.TypeAttach,
 		protocol.TypeWatchFiles, protocol.TypeListDir, protocol.TypeReadFile, protocol.TypeWriteFile, protocol.TypeStageFile,
-		protocol.TypeTunnel,
+		protocol.TypeTunnel, protocol.TypeOpenTarget, protocol.TypeWatchOpenTargets,
+		protocol.TypeForwardDial, protocol.TypeRemoteForwardListen, protocol.TypeRemoteForwardAccept,
+		protocol.TypeDetectSessionPorts, protocol.TypeForwardSSHAgent,
 		protocol.TypeListDevices, protocol.TypeBorrow, protocol.TypeGiveBack, protocol.TypeListLeases,
 		protocol.TypeClaim, protocol.TypeDeviceConn, protocol.TypeDeviceListen, protocol.TypeDeviceAccept,
 		protocol.TypeGitStatus, protocol.TypeGitDiff, protocol.TypeFileOp, protocol.TypeGitLog,
@@ -953,6 +972,22 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 
 	case protocol.TypeTunnel:
 		return d.handleTunnel(ctx, stream, env)
+	case protocol.TypeForwardDial:
+		return d.handleForwardDial(ctx, stream, env)
+	case protocol.TypeRemoteForwardListen:
+		return d.handleRemoteForwardListen(ctx, stream, env)
+	case protocol.TypeRemoteForwardAccept:
+		return d.handleRemoteForwardAccept(ctx, stream, env)
+	case protocol.TypeDetectSessionPorts:
+		return d.handleDetectSessionPorts(ctx, stream, env)
+	case protocol.TypeForwardSSHAgent:
+		return d.handleForwardSSHAgent(ctx, stream, env)
+
+	case protocol.TypeOpenTarget:
+		return d.handleOpenTarget(ctx, stream, env, fromPeer)
+
+	case protocol.TypeWatchOpenTargets:
+		return d.handleWatchOpenTargets(ctx, stream, env, fromPeer)
 
 	case protocol.TypeListDevices:
 		return d.handleListDevices(ctx, stream, env, fromPeer)

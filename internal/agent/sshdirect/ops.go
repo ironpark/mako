@@ -62,10 +62,11 @@ for e in it:
         is_dir = e.is_dir(follow_symlinks=True)
         size = 0 if is_dir else st.st_size
         mtime = int(st.st_mtime)
+        mode = st.st_mode & 0o777
     except OSError:
-        is_dir, is_link, size, mtime = False, e.is_symlink(), 0, 0
+        is_dir, is_link, size, mtime, mode = False, e.is_symlink(), 0, 0, 0
     name = e.name.replace("\n", "")
-    print(f"E\t{1 if is_dir else 0}\t{1 if is_link else 0}\t{size}\t{mtime}\t{name}")
+    print(f"E\t{1 if is_dir else 0}\t{1 if is_link else 0}\t{size}\t{mtime}\t{mode}\t{name}")
 PY
 else
   for _f in "$_abs"/* "$_abs"/.[!.]* "$_abs"/..?*; do
@@ -74,7 +75,7 @@ else
     _d=0; [ -d "$_f" ] && _d=1
     _l=0; [ -L "$_f" ] && _l=1
     _s=0; [ "$_d" = "0" ] && _s="$(wc -c < "$_f" 2>/dev/null | tr -d ' ' || echo 0)"
-    printf 'E\t%%s\t%%s\t%%s\t0\t%%s\n' "$_d" "$_l" "$_s" "$_n"
+    printf 'E\t%%s\t%%s\t%%s\t0\t0\t%%s\n' "$_d" "$_l" "$_s" "$_n"
   done
 fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
 
@@ -96,17 +97,26 @@ func parseListDirOutput(raw, fallbackPath string) *protocol.Dir {
 		if !strings.HasPrefix(line, "E\t") {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 6)
-		if len(parts) < 6 || parts[5] == "" {
+		parts := strings.SplitN(line, "\t", 7)
+		var namePart string
+		var mode uint64
+		if len(parts) == 7 {
+			mode, _ = strconv.ParseUint(parts[5], 10, 32)
+			namePart = parts[6]
+		} else if len(parts) == 6 {
+			namePart = parts[5]
+		}
+		if namePart == "" {
 			continue
 		}
 		size, _ := strconv.ParseInt(parts[3], 10, 64)
 		mtime, _ := strconv.ParseInt(parts[4], 10, 64)
 		entry := &protocol.DirEntry{
-			Name: parts[5],
+			Name: namePart,
 			Dir:  parts[1] == "1",
 			Link: parts[2] == "1",
 			Size: size,
+			Mode: uint32(mode) & 0o777,
 		}
 		if mtime > 0 {
 			entry.ModTime = timestamppb.New(time.Unix(mtime, 0))
@@ -141,25 +151,31 @@ if command -v python3 >/dev/null 2>&1; then
   python3 - "$_p" <<'PY'
 import os, sys
 st = os.stat(sys.argv[1])
-print(f"{st.st_size}\t{int(st.st_mtime)}\t{os.path.realpath(sys.argv[1])}")
+print(f"{st.st_size}\t{int(st.st_mtime)}\t{st.st_mode & 0o777}\t{os.path.realpath(sys.argv[1])}")
 PY
 else
   _sz="$(wc -c < "$_p" | tr -d ' ')"
-  printf '%%s\t0\t%%s\n' "$_sz" "$_p"
+  printf '%%s\t0\t0\t%%s\n' "$_sz" "$_p"
 fi`, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
 
 	statOut, err := sshremote.RunSSH(ctx, h, controlPath, statScript)
 	if err != nil {
 		return nil, err
 	}
-	parts := strings.SplitN(strings.TrimSpace(string(statOut)), "\t", 3)
+	parts := strings.SplitN(strings.TrimSpace(string(statOut)), "\t", 4)
 	if len(parts) < 2 {
 		return nil, fmt.Errorf("failed to stat remote file %q", target)
 	}
 	size, _ := strconv.ParseInt(parts[0], 10, 64)
 	mtime, _ := strconv.ParseInt(parts[1], 10, 64)
+	var fileMode uint64
 	resolvedPath := target
-	if len(parts) == 3 && parts[2] != "" {
+	if len(parts) == 4 {
+		fileMode, _ = strconv.ParseUint(parts[2], 10, 32)
+		if parts[3] != "" {
+			resolvedPath = parts[3]
+		}
+	} else if len(parts) == 3 && parts[2] != "" {
 		resolvedPath = parts[2]
 	}
 
@@ -195,6 +211,7 @@ fi`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `
 	res := &protocol.File{
 		Path: resolvedPath,
 		Size: size,
+		Mode: uint32(fileMode) & 0o777,
 	}
 	if mtime > 0 {
 		res.ModTime = timestamppb.New(time.Unix(mtime, 0))
@@ -236,15 +253,30 @@ func WriteFile(ctx context.Context, h config.SSHHost, controlPath, remoteHome st
 	var script string
 	if req.GetOffset() > 0 {
 		// Append chunk at offset for chunked uploads.
-		script = fmt.Sprintf(`_p=%s
+		script = fmt.Sprintf(`set -e
+_p=%s
 cat >> "$_p"
 _sz="$(wc -c < "$_p" | tr -d ' ')"
 printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
-	} else {
-		script = fmt.Sprintf(`_p=%s
+	} else if perm := req.GetMode() & 0o777; perm != 0 {
+		script = fmt.Sprintf(`set -e
+_p=%s
 mkdir -p -- "$(dirname -- "$_p")"
 _tmp="$_p.mako.tmp.$$"
-cat > "$_tmp" && mv -f -- "$_tmp" "$_p"
+trap 'rm -f -- "$_tmp"' EXIT
+(umask 077 && cat > "$_tmp")
+chmod %o "$_tmp"
+mv -f -- "$_tmp" "$_p"
+trap - EXIT
+_sz="$(wc -c < "$_p" | tr -d ' ')"
+printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target), perm)
+	} else {
+		// With Mode == 0, preserve an existing file's permissions in place and
+		// let newly created files inherit the remote shell's default umask.
+		script = fmt.Sprintf(`set -e
+_p=%s
+mkdir -p -- "$(dirname -- "$_p")"
+cat > "$_p"
 _sz="$(wc -c < "$_p" | tr -d ' ')"
 printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
 	}
@@ -257,6 +289,7 @@ printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
 		Path:    target,
 		Size:    size,
 		ModTime: timestamppb.Now(),
+		Mode:    req.GetMode() & 0o777,
 	}, nil
 }
 
@@ -278,7 +311,46 @@ func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 		if err != nil {
 			return nil, err
 		}
-		script = fmt.Sprintf(`_p=%s; _to=%s; [ ! -e "$_to" ] || { echo "destination exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$_to")" && mv -- "$_p" "$_to"`, sshremote.ShellQuote(p), sshremote.ShellQuote(to))
+		perm := req.GetMode() & 0o777
+		mtimeNS := req.GetMtimeUnixNano()
+		metaSnippet := ""
+		if mtimeNS != 0 || perm != 0 {
+			var b strings.Builder
+			b.WriteString("\nif [ -L \"$_p\" ]; then echo \"cannot apply mode or mtime to symlink\" >&2; exit 1; fi\n")
+			b.WriteString("if command -v python3 >/dev/null 2>&1; then\n")
+			fmt.Fprintf(&b, "  python3 -c 'import os, sys\np, m, ns = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])\nif os.path.islink(p):\n    sys.exit(1)\nif ns != 0:\n    os.utime(p, ns=(ns, ns))\nif m != 0:\n    os.chmod(p, m)\n' \"$_p\" %d %d\n", perm, mtimeNS)
+			b.WriteString("else\n")
+			if mtimeNS != 0 {
+				tm := time.Unix(0, mtimeNS).UTC()
+				if y := tm.Year(); y >= 1970 && y <= 9999 {
+					fmt.Fprintf(&b, "  TZ=UTC0 touch -m -t %s \"$_p\"\n", tm.Format("200601021504.05"))
+				}
+			}
+			if perm != 0 {
+				fmt.Fprintf(&b, "  chmod %o \"$_p\"\n", perm)
+			}
+			b.WriteString("fi")
+			metaSnippet = b.String()
+		}
+		if req.GetReplace() {
+			script = fmt.Sprintf(`set -e
+_p=%s; _to=%s
+if [ -d "$_to" ] && [ ! -L "$_to" ]; then echo "destination is a directory" >&2; exit 1; fi
+if [ -e "$_to" ] && [ -d "$_p" ] && [ ! -L "$_p" ]; then echo "cannot replace file with directory" >&2; exit 1; fi
+mkdir -p -- "$(dirname -- "$_to")"%s
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$_p" "$_to"
+else
+  if [ -L "$_to" ] && [ -d "$_to" ]; then rm -f -- "$_to"; fi
+  mv -f -- "$_p" "$_to"
+fi`, sshremote.ShellQuote(p), sshremote.ShellQuote(to), metaSnippet)
+		} else {
+			script = fmt.Sprintf(`set -e
+_p=%s; _to=%s
+[ ! -e "$_to" ] && [ ! -L "$_to" ] || { echo "destination exists" >&2; exit 1; }
+mkdir -p -- "$(dirname -- "$_to")"%s
+mv -- "$_p" "$_to"`, sshremote.ShellQuote(p), sshremote.ShellQuote(to), metaSnippet)
+		}
 	case protocol.FileDelete:
 		if home := strings.TrimSpace(remoteHome); home != "" && sshremote.IsRemoteAbsPath(home) && sshremote.SameRemotePath(p, home) {
 			return nil, errors.New("not the home directory")
@@ -303,7 +375,14 @@ func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 	if to != "" && (req.GetOp() == protocol.FileRename || req.GetOp() == protocol.FileCopy) {
 		resPath = to
 	}
-	return &protocol.File{Path: resPath, ModTime: timestamppb.Now()}, nil
+	res := &protocol.File{Path: resPath, ModTime: timestamppb.Now()}
+	if req.GetMtimeUnixNano() != 0 {
+		res.ModTime = timestamppb.New(time.Unix(0, req.GetMtimeUnixNano()))
+	}
+	if perm := req.GetMode() & 0o777; perm != 0 {
+		res.Mode = perm
+	}
+	return res, nil
 }
 
 // StageFile uploads a dropped file/image chunk to ~/.cache/mako/mako-drops on
