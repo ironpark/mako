@@ -981,7 +981,11 @@ func (d *Daemon) renameSession(id, name string) (*protocol.SessionInfo, error) {
 		}
 	}
 	if live {
-		s.SetName(name)
+		var rev uint64
+		if updated != nil {
+			rev = updated.Meta.Rev
+		}
+		s.SetNameRev(name, rev, true)
 		return s.Info(), nil
 	}
 	return d.synthesizeStoppedInfo(updated, d.agents()), nil

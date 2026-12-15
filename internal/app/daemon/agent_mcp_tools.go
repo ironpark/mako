@@ -142,10 +142,12 @@ type stopAgentResult struct {
 const agentMCPSigDisabled = "disabled"
 
 var agentMCPToolNames = []string{
-	"list_agents", "list_agent_profiles", "spawn_agent", "send_message", "read_messages", "watch_agent", "read_agent", "stop_agent", toolRenameSession,
+	"list_agents", "list_agent_profiles", "spawn_agent", "send_message", "read_messages", "watch_agent", "read_agent", "stop_agent",
 	toolListBlocks, toolGetLayout, toolSetLayout, toolPatchLayout, toolUndoLayout,
 	toolShowUI, toolUpdateUI, toolCloseUI, toolSaveMetaPrompt, toolListMetaPrompts, toolRequestSecret,
 }
+
+var agentMCPAllToolNames = append(slices.Clone(agentMCPToolNames), toolRenameSession)
 
 type agentMCPSnapshot struct {
 	available             []availableAgent
@@ -317,6 +319,24 @@ func (d *Daemon) usablePluginIDs(peer *agentPeer) []string {
 	return ids
 }
 
+func (d *Daemon) peerMCPSignature(peer *agentPeer, snap agentMCPSnapshot) string {
+	if peer != nil && d.sessionAutoNameEnabled(peer.id) {
+		return snap.signature + ":autoname=1"
+	}
+	return snap.signature + ":autoname=0"
+}
+
+func (d *Daemon) syncRenameSessionTool(server *sdk.Server, peer *agentPeer) {
+	if peer != nil && d.sessionAutoNameEnabled(peer.id) {
+		sdk.AddTool(server, &sdk.Tool{Name: toolRenameSession, Description: "Name your own Mako session with a concise single-line task title (for example, 'Fix OAuth token refresh race') when the session has no custom user-assigned name. Never overwrites a name chosen explicitly by the user."}, func(_ context.Context, _ *sdk.CallToolRequest, in renameSessionArgs) (*sdk.CallToolResult, renameSessionResult, error) {
+			out, err := d.renameOwnSessionFromAgent(peer, in.Name)
+			return nil, out, err
+		})
+		return
+	}
+	server.RemoveTools(toolRenameSession)
+}
+
 func (d *Daemon) newProjectAgentServer(peer *agentPeer, snap agentMCPSnapshot, enabled bool) (*sdk.Server, string) {
 	server := sdk.NewServer(&sdk.Implementation{Name: "mako", Version: config.Version}, &sdk.ServerOptions{
 		Logger: d.log,
@@ -330,7 +350,7 @@ func (d *Daemon) newProjectAgentServer(peer *agentPeer, snap agentMCPSnapshot, e
 		return server, agentMCPSigDisabled
 	}
 	d.registerProjectAgentTools(server, peer, snap)
-	return server, snap.signature
+	return server, d.peerMCPSignature(peer, snap)
 }
 
 func (d *Daemon) addDynamicAgentTools(server *sdk.Server, peer *agentPeer, snap agentMCPSnapshot) {
@@ -347,6 +367,7 @@ func (d *Daemon) addDynamicAgentTools(server *sdk.Server, peer *agentPeer, snap 
 		return nil, out, err
 	})
 	d.addListBlocksTool(server, peer, snap.listBlocksDesc)
+	d.syncRenameSessionTool(server, peer)
 }
 
 func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, snap agentMCPSnapshot) {
@@ -390,10 +411,6 @@ func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, 
 		out, err := d.stopProjectAgent(ctx, peer, in.SessionID)
 		return nil, out, err
 	})
-	sdk.AddTool(server, &sdk.Tool{Name: toolRenameSession, Description: "Name your own Mako session with a concise single-line task title (for example, 'Fix OAuth token refresh race') when the session has no custom user-assigned name. Never overwrites a name chosen explicitly by the user."}, func(_ context.Context, _ *sdk.CallToolRequest, in renameSessionArgs) (*sdk.CallToolResult, renameSessionResult, error) {
-		out, err := d.renameOwnSessionFromAgent(peer, in.Name)
-		return nil, out, err
-	})
 	d.addStaticLayoutTools(server, peer)
 	d.addUITools(server, peer)
 	d.addMetaPromptTools(server, peer)
@@ -407,19 +424,20 @@ func (d *Daemon) syncPeerServerLocked(peer *agentPeer, srv *sdk.Server, snap age
 	if !tracked {
 		return
 	}
+	wantSig := d.peerMCPSignature(peer, snap)
 	var nextSig string
 	switch {
 	case !enabled && prev == agentMCPSigDisabled:
 		return
 	case !enabled:
-		srv.RemoveTools(agentMCPToolNames...)
+		srv.RemoveTools(agentMCPAllToolNames...)
 		nextSig = agentMCPSigDisabled
 	case prev == agentMCPSigDisabled:
 		d.registerProjectAgentTools(srv, peer, snap)
-		nextSig = snap.signature
-	case prev != snap.signature:
+		nextSig = wantSig
+	case prev != wantSig:
 		d.addDynamicAgentTools(srv, peer, snap)
-		nextSig = snap.signature
+		nextSig = wantSig
 	default:
 		return
 	}

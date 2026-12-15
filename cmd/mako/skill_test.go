@@ -106,8 +106,8 @@ func TestSkillCLISetupStatusRemoveTextAndJSON(t *testing.T) {
 	if byAgent["claude"].Action != "installed" || byAgent["claude"].Status != skills.StatusInstalled {
 		t.Fatalf("setup claude = %+v", byAgent["claude"])
 	}
-	if byAgent["codex"].Action != "installed" || byAgent["codex"].Status != skills.StatusInstalled {
-		t.Fatalf("setup codex = %+v", byAgent["codex"])
+	if byAgent["codex"].Action != "installed" || byAgent["codex"].SkillStatus != skills.StatusInstalled || byAgent["codex"].HookStatus != skills.StatusOutdated || byAgent["codex"].Status != skills.StatusOutdated {
+		t.Fatalf("setup codex (untrusted config.toml) = %+v", byAgent["codex"])
 	}
 	if byAgent["opencode"].Action != "skipped" || byAgent["pi"].Action != "skipped" {
 		t.Fatalf("expected opencode/pi skipped: opencode=%+v pi=%+v", byAgent["opencode"], byAgent["pi"])

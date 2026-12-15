@@ -2,28 +2,38 @@ package skills
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/ironpark/mako/internal/agent/agentspec/spec"
+	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 const (
 	// ManagedManifestFile records SHA-256 digests of Mako-installed skill and
-	// hook files inside <skillsRoot>/mako/.mako-managed.json so status and
-	// remove distinguish clean installs, Mako upgrades, and user modifications.
+	// hook files inside <skillsRoot>/mako/.mako-managed.json so status, setup,
+	// daemon sync, and remove distinguish clean installs, Mako upgrades, and
+	// user modifications.
 	ManagedManifestFile = ".mako-managed.json"
 
 	// ExternalHookMarkerComment tags standalone external plugin/extension files
@@ -31,6 +41,7 @@ const (
 	ExternalHookMarkerComment = "// mako-managed-external-hook"
 
 	managedManifestVersion = 1
+	externalOptOutFileName = "external-skills-optout.json"
 )
 
 // InstallStatus describes the state of Mako's external skill & hook integration
@@ -48,14 +59,33 @@ const (
 // deterministic display order.
 var ExternalAgents = []string{"claude", "codex", "opencode", "pi"}
 
-var externalHookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop"}
+var (
+	claudeExternalHookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"}
+	codexExternalHookEvents  = []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
+)
+
+func externalHookEventsForAgent(agentName string) []string {
+	switch agentName {
+	case "codex":
+		return codexExternalHookEvents
+	default:
+		return claudeExternalHookEvents
+	}
+}
+
+func codexExternalHookTimeout(event string) int {
+	if event == "SessionEnd" {
+		return 3
+	}
+	return 10
+}
 
 // ManagedManifest is persisted at <skillsRoot>/mako/.mako-managed.json.
 type ManagedManifest struct {
 	Version     int               `json:"version"`
 	MakoVersion string            `json:"mako_version,omitempty"`
-	Agent       string            `json:"agent"`
-	HookCommand string            `json:"hook_command"`
+	Agent       string            `json:"agent,omitempty"`
+	HookCommand string            `json:"hook_command,omitempty"`
 	Files       map[string]string `json:"files"`
 	HookFiles   map[string]string `json:"hook_files,omitempty"`
 }
@@ -135,6 +165,143 @@ func NormalizeExternalAgents(filter []string) ([]string, error) {
 		return slices.Clone(ExternalAgents), nil
 	}
 	return out, nil
+}
+
+func resolveMakoHomeDir(env map[string]string) (string, error) {
+	if custom := strings.TrimSpace(lookupChildEnv(env, makoenv.EnvHome)); custom != "" {
+		if !filepath.IsAbs(custom) {
+			if abs, err := filepath.Abs(custom); err == nil {
+				custom = abs
+			}
+		}
+		return filepath.Clean(custom), nil
+	}
+	return makoenv.Dir()
+}
+
+func makoHomeFromOverridesDir(overridesDir string) string {
+	if strings.TrimSpace(overridesDir) != "" {
+		clean := overridesDir
+		if !filepath.IsAbs(clean) {
+			if abs, err := filepath.Abs(clean); err == nil {
+				clean = abs
+			}
+		}
+		return filepath.Dir(filepath.Clean(clean))
+	}
+	dir, _ := makoenv.Dir()
+	return dir
+}
+
+type externalOptOutState struct {
+	RemovedRoots []string `json:"removed_roots,omitempty"`
+}
+
+func skillRootIdentityForms(skillsRoot string) []string {
+	if strings.TrimSpace(skillsRoot) == "" {
+		return nil
+	}
+	p := skillsRoot
+	if !filepath.IsAbs(p) {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+	}
+	p = filepath.Clean(p)
+	out := []string{p}
+	if real := resolveExistingPrefix(p); real != "" && real != p {
+		out = append(out, real)
+	}
+	return out
+}
+
+func resolveExistingPrefix(p string) string {
+	rest := ""
+	for cur := filepath.Clean(p); ; {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			if rest == "" {
+				return filepath.Clean(real)
+			}
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(p)
+		}
+		if rest == "" {
+			rest = filepath.Base(cur)
+		} else {
+			rest = filepath.Join(filepath.Base(cur), rest)
+		}
+		cur = parent
+	}
+}
+
+func isSkillRootOptedOut(makoHomeDir, skillsRoot string) bool {
+	if makoHomeDir == "" || skillsRoot == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(makoHomeDir, externalOptOutFileName))
+	if err != nil {
+		return false
+	}
+	var st externalOptOutState
+	if json.Unmarshal(raw, &st) != nil || len(st.RemovedRoots) == 0 {
+		return false
+	}
+	forms := skillRootIdentityForms(skillsRoot)
+	for _, recorded := range st.RemovedRoots {
+		for _, recForm := range skillRootIdentityForms(recorded) {
+			if slices.Contains(forms, recForm) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func setSkillRootOptOut(makoHomeDir, skillsRoot string, optedOut bool) error {
+	if makoHomeDir == "" || skillsRoot == "" {
+		return nil
+	}
+	optPath := filepath.Join(makoHomeDir, externalOptOutFileName)
+	var st externalOptOutState
+	if raw, err := os.ReadFile(optPath); err == nil {
+		_ = json.Unmarshal(raw, &st)
+	}
+	forms := skillRootIdentityForms(skillsRoot)
+	var kept []string
+	for _, existing := range st.RemovedRoots {
+		match := false
+		for _, recForm := range skillRootIdentityForms(existing) {
+			if slices.Contains(forms, recForm) {
+				match = true
+				break
+			}
+		}
+		if !match {
+			kept = append(kept, filepath.Clean(existing))
+		}
+	}
+	if optedOut && len(forms) > 0 {
+		kept = append(kept, forms[0])
+	}
+	slices.Sort(kept)
+	kept = slices.Compact(kept)
+	if len(kept) == 0 {
+		if err := os.Remove(optPath); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(makoHomeDir, 0o700); err != nil {
+		return err
+	}
+	body, err := json.MarshalIndent(externalOptOutState{RemovedRoots: kept}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsutil.Write(optPath, append(body, '\n'))
 }
 
 func externalAgentConfigDir(agentName string, env map[string]string) (string, error) {
@@ -218,33 +385,85 @@ func detectExternalAgent(agentName, configDir string, findBin func(string, ...st
 	return binPath != "" || hasDir, binPath
 }
 
-func resolveExternalHookEndpoints(opts ExternalOptions) (hookBin, hooksSock string, err error) {
+func resolveExternalHookEndpoints(opts ExternalOptions, stageStable bool) (hookBin, hooksSock string, err error) {
 	findBin := opts.FindBinary
 	if findBin == nil {
 		findBin = safeexec.FindBinary
 	}
+	makoHome, herr := resolveMakoHomeDir(opts.Env)
+	if herr != nil && strings.TrimSpace(opts.HooksSock) == "" {
+		return "", "", herr
+	}
+	var runDir string
+	if makoHome != "" {
+		runDir, herr = makoenv.RunDirPath(makoHome)
+		if herr != nil && strings.TrimSpace(opts.HooksSock) == "" {
+			return "", "", herr
+		}
+	}
+
 	hooksSock = strings.TrimSpace(opts.HooksSock)
 	if hooksSock == "" {
-		makoHome := strings.TrimSpace(lookupChildEnv(opts.Env, makoenv.EnvHome))
-		runDir, rerr := makoenv.RunDirPath(makoHome)
-		if rerr != nil {
-			return "", "", rerr
-		}
 		hooksSock = filepath.Join(runDir, "hooks.sock")
+	} else if !filepath.IsAbs(hooksSock) {
+		if abs, aerr := filepath.Abs(hooksSock); aerr == nil {
+			hooksSock = abs
+		}
 	}
 
 	hookBin = strings.TrimSpace(opts.HookBinary)
 	if hookBin != "" {
+		if strings.ContainsAny(hookBin, `/\`) && !filepath.IsAbs(hookBin) {
+			if abs, aerr := filepath.Abs(hookBin); aerr == nil {
+				hookBin = abs
+			}
+		}
 		return hookBin, hooksSock, nil
 	}
+
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+
+	// Prefer the build-independent <runDir>/cores/bin/mako-core symlink kept up
+	// to date by makod (core.LinkStable) so external hook configs survive Nix,
+	// Homebrew Cellar, and app-bundle upgrades without pointing into transient
+	// versioned directories returned by os.Executable().
+	if runDir != "" {
+		stableLink := filepath.Join(runDir, "cores", "bin", core.StableName())
+		if stageStable {
+			if src := locateCoreSourceBinary(opts.Env, findBin, ext); src != "" {
+				if staged, _, serr := core.PrepareBinaryFrom(runDir, src); serr == nil {
+					if linked, lerr := core.LinkStable(staged); lerr == nil {
+						return linked, hooksSock, nil
+					}
+					return staged, hooksSock, nil
+				}
+			}
+		}
+		if fi, serr := os.Stat(stableLink); serr == nil && !fi.IsDir() {
+			return stableLink, hooksSock, nil
+		}
+	}
+
 	if envBin := strings.TrimSpace(lookupChildEnv(opts.Env, "MAKO_CORE_BIN")); envBin != "" {
+		if !filepath.IsAbs(envBin) {
+			if abs, aerr := filepath.Abs(envBin); aerr == nil {
+				envBin = abs
+			}
+		}
 		if fi, serr := os.Stat(envBin); serr == nil && !fi.IsDir() {
 			return envBin, hooksSock, nil
 		}
 	}
-	ext := ""
-	if runtime.GOOS == "windows" {
-		ext = ".exe"
+
+	// Prefer stable PATH entries (e.g. ~/.nix-profile/bin/mako-core or
+	// /opt/homebrew/bin/mako-core) before falling back to os.Executable().
+	for _, candidate := range []string{"mako-core", "makod"} {
+		if p, ferr := findBin(candidate); ferr == nil && p != "" {
+			return p, hooksSock, nil
+		}
 	}
 	if exe, eerr := os.Executable(); eerr == nil && exe != "" {
 		exeDir := filepath.Dir(exe)
@@ -255,12 +474,32 @@ func resolveExternalHookEndpoints(opts ExternalOptions) (hookBin, hooksSock stri
 			}
 		}
 	}
-	for _, candidate := range []string{"mako-core", "makod"} {
-		if p, ferr := findBin(candidate); ferr == nil && p != "" {
-			return p, hooksSock, nil
+	return "mako-core" + ext, hooksSock, nil
+}
+
+func locateCoreSourceBinary(env map[string]string, findBin func(string, ...string) (string, error), ext string) string {
+	if envBin := strings.TrimSpace(lookupChildEnv(env, "MAKO_CORE_BIN")); envBin != "" {
+		if !filepath.IsAbs(envBin) {
+			if abs, err := filepath.Abs(envBin); err == nil {
+				envBin = abs
+			}
+		}
+		if fi, err := os.Stat(envBin); err == nil && !fi.IsDir() {
+			return envBin
 		}
 	}
-	return "mako-core" + ext, hooksSock, nil
+	if p, err := findBin("mako-core"); err == nil && p != "" {
+		if fi, serr := os.Stat(p); serr == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		p := filepath.Join(filepath.Dir(exe), "mako-core"+ext)
+		if fi, serr := os.Stat(p); serr == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return ""
 }
 
 func externalBaseHookCommand(hookBin, hooksSock, agentName string) string {
@@ -292,7 +531,7 @@ func sha256Hex(data []byte) string {
 
 func effectiveMakoSkillFiles(env map[string]string) (map[string][]byte, error) {
 	overridesDir := ""
-	if makoHome := strings.TrimSpace(lookupChildEnv(env, makoenv.EnvHome)); makoHome != "" {
+	if makoHome, err := resolveMakoHomeDir(env); err == nil && makoHome != "" {
 		overridesDir = filepath.Join(makoHome, "skills")
 	} else {
 		overridesDir, _ = OverridesDir()
@@ -315,31 +554,345 @@ func effectiveMakoSkillFiles(env map[string]string) (map[string][]byte, error) {
 	return out, nil
 }
 
-func readManagedManifest(skillDir string) (*ManagedManifest, error) {
-	path := filepath.Join(skillDir, ManagedManifestFile)
-	body, err := homefs.ReadFile(path)
+// validateManifestRelPath enforces strict relative path safety for keys inside
+// ManagedManifest.Files, rejecting path traversal (".."), absolute paths,
+// backslashes, empty/"." paths, drive letters, and ManagedManifestFile itself.
+func validateManifestRelPath(rel string) error {
+	if rel == "" || rel == "." {
+		return fmt.Errorf("empty or current-dir manifest path %q", rel)
+	}
+	if strings.ContainsAny(rel, "\\:\x00") {
+		return fmt.Errorf("disallowed character in manifest path %q", rel)
+	}
+	if rel != path.Clean(rel) {
+		return fmt.Errorf("unclean manifest path %q", rel)
+	}
+	if rel == ManagedManifestFile || path.Base(rel) == ManagedManifestFile {
+		return fmt.Errorf("reserved manifest filename %q", rel)
+	}
+	if !fs.ValidPath(rel) || !filepath.IsLocal(rel) || !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return fmt.Errorf("non-local manifest path %q", rel)
+	}
+	return nil
+}
+
+func validateManifestHookPath(rel string) error {
+	if rel == "" || rel == "." {
+		return fmt.Errorf("empty or current-dir hook path %q", rel)
+	}
+	if strings.ContainsAny(rel, "\\:\x00") {
+		return fmt.Errorf("disallowed character in hook path %q", rel)
+	}
+	if rel != path.Clean(rel) {
+		return fmt.Errorf("unclean hook path %q", rel)
+	}
+	if !fs.ValidPath(rel) || !filepath.IsLocal(rel) || !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return fmt.Errorf("non-local hook path %q", rel)
+	}
+	return nil
+}
+
+func openSkillDirRoot(skillDir string, create bool) (*os.Root, error) {
+	if skillDir == "" {
+		return nil, errors.New("empty skill directory")
+	}
+	if err := homefs.CheckConfined(skillDir); err != nil {
+		return nil, err
+	}
+	fi, err := homefs.Lstat(skillDir)
+	if os.IsNotExist(err) {
+		if !create {
+			return nil, os.ErrNotExist
+		}
+		if err := homefs.MkdirAll(skillDir, 0o755); err != nil {
+			return nil, err
+		}
+		fi, err = homefs.Lstat(skillDir)
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
+		return nil, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s is a symbolic link", skillDir)
+	}
+	if !fi.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", skillDir)
+	}
+	return os.OpenRoot(skillDir)
+}
+
+func readRootSkillFile(root *os.Root, relSlash string) ([]byte, error) {
+	if err := validateManifestRelPath(relSlash); err != nil {
+		return nil, err
+	}
+	relNative := filepath.FromSlash(relSlash)
+	fi, err := root.Lstat(relNative)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("skill file %s is a symbolic link", relSlash)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("skill file %s is not a regular file", relSlash)
+	}
+	return root.ReadFile(relNative)
+}
+
+func writeRootFile(root *os.Root, relSlash string, data []byte, perm fs.FileMode) error {
+	if relSlash != ManagedManifestFile {
+		if err := validateManifestRelPath(relSlash); err != nil {
+			return err
+		}
+	}
+	relNative := filepath.FromSlash(relSlash)
+	dir, name := filepath.Split(relNative)
+	if dir != "" {
+		cleanDir := filepath.Clean(dir)
+		if err := root.MkdirAll(cleanDir, 0o755); err != nil {
+			return err
+		}
+	}
+	var tmp string
+	var f *os.File
+	var err error
+	for range 100 {
+		var b [6]byte
+		_, _ = rand.Read(b[:])
+		tmp = filepath.Join(dir, "."+name+"-"+hex.EncodeToString(b[:]))
+		f, err = root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Remove(tmp) }()
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if perm != 0o600 {
+		_ = f.Chmod(perm)
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return root.Rename(tmp, relNative)
+}
+
+func removeRootSkillFile(root *os.Root, relSlash string) error {
+	if err := validateManifestRelPath(relSlash); err != nil {
+		return err
+	}
+	relNative := filepath.FromSlash(relSlash)
+	if err := root.Remove(relNative); err != nil {
+		return err
+	}
+	pruneEmptyRootDirs(root, path.Dir(relSlash))
+	return nil
+}
+
+func pruneEmptyRootDirs(root *os.Root, relSlashDir string) {
+	for cur := path.Clean(relSlashDir); cur != "." && cur != "/" && cur != ""; cur = path.Dir(cur) {
+		relNative := filepath.FromSlash(cur)
+		fi, err := root.Lstat(relNative)
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+			break
+		}
+		if err := root.Remove(relNative); err != nil {
+			break
+		}
+	}
+}
+
+// removeEmptyDirIfReal removes dir only when dir is an existing, empty, real
+// directory (never a symbolic link), so GNU Stow / Chezmoi / Nix Home Manager
+// symlinks for skills/, plugins/, or extensions/ are never unlinked.
+func removeEmptyDirIfReal(dir string) {
+	if dir == "" {
+		return
+	}
+	fi, err := homefs.Lstat(dir)
+	if err != nil {
+		return
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return
+	}
+	_ = homefs.Remove(dir)
+}
+
+func readManagedManifest(skillDir string) (*ManagedManifest, error) {
+	root, err := openSkillDirRoot(skillDir, false)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
+		return nil, err
+	}
+	defer root.Close()
+	return readManagedManifestRoot(root)
+}
+
+func readManagedManifestRoot(root *os.Root) (*ManagedManifest, error) {
+	fi, err := root.Lstat(ManagedManifestFile)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", ManagedManifestFile)
+	}
+	body, err := root.ReadFile(ManagedManifestFile)
+	if err != nil {
 		return nil, err
 	}
 	var m ManagedManifest
 	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, err
 	}
+	for rel := range m.Files {
+		if err := validateManifestRelPath(rel); err != nil {
+			return nil, fmt.Errorf("invalid files entry in %s: %w", ManagedManifestFile, err)
+		}
+	}
+	for rel := range m.HookFiles {
+		if err := validateManifestHookPath(rel); err != nil {
+			return nil, fmt.Errorf("invalid hook_files entry in %s: %w", ManagedManifestFile, err)
+		}
+	}
 	return &m, nil
 }
 
-func writeManagedManifest(skillDir string, m ManagedManifest) error {
-	if err := homefs.MkdirAll(skillDir, 0o755); err != nil {
-		return err
+func writeManagedManifestRoot(root *os.Root, m ManagedManifest) (bool, error) {
+	for rel := range m.Files {
+		if err := validateManifestRelPath(rel); err != nil {
+			return false, err
+		}
+	}
+	for rel := range m.HookFiles {
+		if err := validateManifestHookPath(rel); err != nil {
+			return false, err
+		}
 	}
 	body, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
+		return false, err
+	}
+	payload := append(body, '\n')
+	if existing, rerr := root.ReadFile(ManagedManifestFile); rerr == nil && bytes.Equal(existing, payload) {
+		return false, nil
+	}
+	if err := writeRootFile(root, ManagedManifestFile, payload, 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// syncManagedSkillDir synchronizes desiredFiles into skillDir using os.OpenRoot
+// confinement and .mako-managed.json hash tracking (preserving any HookCommand
+// and HookFiles recorded by SetupExternal as well as locally modified or
+// unmanaged user skill files).
+func syncManagedSkillDir(skillDir string, desiredFiles map[string][]byte) error {
+	prevManifest, manifestErr := readManagedManifest(skillDir)
+	if manifestErr != nil {
+		return fmt.Errorf("invalid %s in %s: %w", ManagedManifestFile, skillDir, manifestErr)
+	}
+	root, err := openSkillDirRoot(skillDir, true)
+	if err != nil {
 		return err
 	}
-	return homefs.Write(filepath.Join(skillDir, ManagedManifestFile), append(body, '\n'))
+	defer root.Close()
+
+	if prevManifest == nil {
+		for _, rel := range slices.Sorted(maps.Keys(desiredFiles)) {
+			desired := desiredFiles[rel]
+			existing, rerr := readRootSkillFile(root, rel)
+			if rerr == nil {
+				if bytes.Equal(existing, desired) {
+					continue
+				}
+				if !bytes.Contains(existing, []byte(ManagedMarker)) {
+					continue
+				}
+			} else if !errors.Is(rerr, fs.ErrNotExist) {
+				return fmt.Errorf("read %s: %w", filepath.Join(skillDir, filepath.FromSlash(rel)), rerr)
+			}
+			if err := writeRootFile(root, rel, desired, 0o644); err != nil {
+				return fmt.Errorf("write %s: %w", filepath.Join(skillDir, filepath.FromSlash(rel)), err)
+			}
+		}
+		return nil
+	}
+
+	newManifest := ManagedManifest{
+		Version:     managedManifestVersion,
+		MakoVersion: config.Version,
+		Agent:       prevManifest.Agent,
+		HookCommand: prevManifest.HookCommand,
+		Files:       maps.Clone(prevManifest.Files),
+	}
+	if newManifest.Files == nil {
+		newManifest.Files = make(map[string]string, len(desiredFiles))
+	}
+	if len(prevManifest.HookFiles) > 0 {
+		newManifest.HookFiles = maps.Clone(prevManifest.HookFiles)
+	}
+
+	for _, rel := range slices.Sorted(maps.Keys(desiredFiles)) {
+		desired := desiredFiles[rel]
+		wantHash := sha256Hex(desired)
+		existing, rerr := readRootSkillFile(root, rel)
+		if rerr == nil {
+			gotHash := sha256Hex(existing)
+			if gotHash == wantHash {
+				newManifest.Files[rel] = wantHash
+				continue
+			}
+			if mHash, ok := prevManifest.Files[rel]; ok {
+				if gotHash != mHash {
+					// Locally modified since install: preserve user edits and baseline hash.
+					continue
+				}
+			} else if !bytes.Contains(existing, []byte(ManagedMarker)) {
+				continue
+			}
+		} else if !errors.Is(rerr, fs.ErrNotExist) {
+			return fmt.Errorf("read %s: %w", filepath.Join(skillDir, filepath.FromSlash(rel)), rerr)
+		}
+		if err := writeRootFile(root, rel, desired, 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", filepath.Join(skillDir, filepath.FromSlash(rel)), err)
+		}
+		newManifest.Files[rel] = wantHash
+	}
+
+	for _, rel := range slices.Sorted(maps.Keys(prevManifest.Files)) {
+		if _, stillDesired := desiredFiles[rel]; stillDesired {
+			continue
+		}
+		data, rerr := readRootSkillFile(root, rel)
+		if errors.Is(rerr, fs.ErrNotExist) {
+			delete(newManifest.Files, rel)
+			continue
+		}
+		if rerr == nil && sha256Hex(data) == prevManifest.Files[rel] {
+			if removeRootSkillFile(root, rel) == nil {
+				delete(newManifest.Files, rel)
+			}
+		}
+	}
+
+	if _, err := writeManagedManifestRoot(root, newManifest); err != nil {
+		return err
+	}
+	return nil
 }
 
 func openCodeExternalPluginSource(hookCmd string) []byte {
@@ -500,16 +1053,14 @@ func inspectSkillDirStatus(skillDir string, desiredFiles map[string][]byte, mani
 	if manifestErr != nil {
 		return StatusModified, []string{fmt.Sprintf("invalid %s: %v", ManagedManifestFile, manifestErr)}
 	}
-	fi, err := homefs.Stat(skillDir)
-	if os.IsNotExist(err) {
+	root, err := openSkillDirRoot(skillDir, false)
+	if errors.Is(err, fs.ErrNotExist) {
 		return StatusMissing, nil
 	}
 	if err != nil {
 		return StatusModified, []string{err.Error()}
 	}
-	if !fi.IsDir() {
-		return StatusModified, []string{fmt.Sprintf("%s is not a directory", skillDir)}
-	}
+	defer root.Close()
 
 	desiredHashes := make(map[string]string, len(desiredFiles))
 	for rel, content := range desiredFiles {
@@ -518,19 +1069,28 @@ func inspectSkillDirStatus(skillDir string, desiredFiles map[string][]byte, mani
 
 	if manifest == nil {
 		foundAny := false
+		outdated := false
+		var details []string
 		var modified []string
 		for _, rel := range slices.Sorted(maps.Keys(desiredFiles)) {
-			p := filepath.Join(skillDir, filepath.FromSlash(rel))
-			data, rerr := homefs.ReadFile(p)
-			if os.IsNotExist(rerr) {
+			data, rerr := readRootSkillFile(root, rel)
+			if errors.Is(rerr, fs.ErrNotExist) {
+				outdated = true
+				details = append(details, fmt.Sprintf("missing skill file mako/%s", rel))
 				continue
 			}
 			foundAny = true
 			if rerr != nil {
-				return StatusModified, []string{rerr.Error()}
+				modified = append(modified, rerr.Error())
+				continue
 			}
-			if !bytes.Contains(data, []byte(ManagedMarker)) && sha256Hex(data) != desiredHashes[rel] {
-				modified = append(modified, fmt.Sprintf("mako/%s modified without managed marker", rel))
+			if sha256Hex(data) != desiredHashes[rel] {
+				if !bytes.Contains(data, []byte(ManagedMarker)) {
+					modified = append(modified, fmt.Sprintf("mako/%s modified without managed marker", rel))
+				} else {
+					outdated = true
+					details = append(details, fmt.Sprintf("skill file mako/%s is outdated", rel))
+				}
 			}
 		}
 		if len(modified) > 0 {
@@ -539,55 +1099,70 @@ func inspectSkillDirStatus(skillDir string, desiredFiles map[string][]byte, mani
 		if !foundAny {
 			return StatusMissing, nil
 		}
-		return StatusOutdated, []string{fmt.Sprintf("missing %s manifest", ManagedManifestFile)}
+		if outdated {
+			return StatusOutdated, details
+		}
+		return StatusInstalled, nil
 	}
 
 	var details []string
+	var modified []string
 	outdated := false
+	foundAnyOnDisk := false
 	for _, rel := range slices.Sorted(maps.Keys(desiredHashes)) {
 		wantHash := desiredHashes[rel]
-		p := filepath.Join(skillDir, filepath.FromSlash(rel))
-		data, rerr := homefs.ReadFile(p)
-		if os.IsNotExist(rerr) {
+		data, rerr := readRootSkillFile(root, rel)
+		if errors.Is(rerr, fs.ErrNotExist) {
 			outdated = true
 			details = append(details, fmt.Sprintf("missing skill file mako/%s", rel))
 			continue
 		}
+		foundAnyOnDisk = true
 		if rerr != nil {
-			return StatusModified, []string{rerr.Error()}
+			modified = append(modified, rerr.Error())
+			continue
 		}
 		gotHash := sha256Hex(data)
 		manifestHash, inManifest := manifest.Files[rel]
 		if inManifest {
 			if gotHash != manifestHash && gotHash != wantHash {
-				return StatusModified, []string{fmt.Sprintf("skill file mako/%s was modified locally", rel)}
-			}
-			if gotHash != wantHash {
+				modified = append(modified, fmt.Sprintf("skill file mako/%s was modified locally", rel))
+			} else if gotHash != wantHash {
 				outdated = true
 				details = append(details, fmt.Sprintf("skill file mako/%s is outdated", rel))
 			}
 		} else if gotHash != wantHash {
 			if !bytes.Contains(data, []byte(ManagedMarker)) {
-				return StatusModified, []string{fmt.Sprintf("skill file mako/%s exists without managed marker", rel)}
+				modified = append(modified, fmt.Sprintf("skill file mako/%s exists without managed marker", rel))
+			} else {
+				outdated = true
+				details = append(details, fmt.Sprintf("skill file mako/%s is outdated", rel))
 			}
-			outdated = true
-			details = append(details, fmt.Sprintf("skill file mako/%s is outdated", rel))
 		}
 	}
 	for _, rel := range slices.Sorted(maps.Keys(manifest.Files)) {
 		if _, ok := desiredHashes[rel]; ok {
 			continue
 		}
-		p := filepath.Join(skillDir, filepath.FromSlash(rel))
-		data, rerr := homefs.ReadFile(p)
-		if os.IsNotExist(rerr) {
+		data, rerr := readRootSkillFile(root, rel)
+		if errors.Is(rerr, fs.ErrNotExist) {
 			continue
 		}
+		foundAnyOnDisk = true
 		if rerr != nil || sha256Hex(data) != manifest.Files[rel] {
-			return StatusModified, []string{fmt.Sprintf("retired skill file mako/%s was modified locally", rel)}
+			modified = append(modified, fmt.Sprintf("retired skill file mako/%s was modified locally", rel))
+			continue
 		}
 		outdated = true
 		details = append(details, fmt.Sprintf("retired skill file mako/%s needs cleanup", rel))
+	}
+	if len(modified) > 0 {
+		return StatusModified, modified
+	}
+	// If .mako-managed.json exists solely to retain preserved HookFiles after
+	// `mako skill remove` removed all skill files, SkillStatus is missing.
+	if len(manifest.Files) == 0 && !foundAnyOnDisk {
+		return StatusMissing, nil
 	}
 	if outdated {
 		return StatusOutdated, details
@@ -617,6 +1192,16 @@ func parseJSONObjectFile(path string) (map[string]json.RawMessage, bool, error) 
 	return doc, true, nil
 }
 
+func isJSONArrayRaw(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && trimmed[0] == '['
+}
+
+func isJSONNullOrEmpty(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
 func inspectJSONHooksStatus(path, agentName, hookBin, hooksSock string) (InstallStatus, []string) {
 	doc, exists, err := parseJSONObjectFile(path)
 	if !exists {
@@ -626,7 +1211,7 @@ func inspectJSONHooksStatus(path, agentName, hookBin, hooksSock string) (Install
 		return StatusModified, []string{fmt.Sprintf("malformed JSON in %s: %v", filepath.Base(path), err)}
 	}
 	rawHooks, hasHooks := doc["hooks"]
-	if !hasHooks || len(bytes.TrimSpace(rawHooks)) == 0 || bytes.Equal(bytes.TrimSpace(rawHooks), []byte("null")) {
+	if !hasHooks || isJSONNullOrEmpty(rawHooks) {
 		return StatusMissing, nil
 	}
 	var hooksMap map[string]json.RawMessage
@@ -634,13 +1219,18 @@ func inspectJSONHooksStatus(path, agentName, hookBin, hooksSock string) (Install
 		return StatusModified, []string{fmt.Sprintf("malformed hooks table in %s", filepath.Base(path))}
 	}
 
+	targetEvents := externalHookEventsForAgent(agentName)
 	sawAnyMako := false
 	allExact := true
 	var details []string
-	for _, ev := range externalHookEvents {
+	for _, ev := range targetEvents {
 		wantCmd := externalEventHookCommand(hookBin, hooksSock, agentName, ev)
+		wantTimeout := 0
+		if agentName == "codex" {
+			wantTimeout = codexExternalHookTimeout(ev)
+		}
 		rawList, ok := hooksMap[ev]
-		if !ok {
+		if !ok || isJSONNullOrEmpty(rawList) {
 			allExact = false
 			continue
 		}
@@ -658,6 +1248,7 @@ func inspectJSONHooksStatus(path, agentName, hookBin, hooksSock string) (Install
 			var handlers []struct {
 				Type    string `json:"type"`
 				Command string `json:"command"`
+				Timeout int    `json:"timeout"`
 			}
 			if json.Unmarshal(rawHandlers, &handlers) != nil {
 				continue
@@ -667,7 +1258,8 @@ func inspectJSONHooksStatus(path, agentName, hookBin, hooksSock string) (Install
 					continue
 				}
 				sawAnyMako = true
-				if h.Command == wantCmd {
+				timeoutMatch := agentName != "codex" || h.Timeout == wantTimeout
+				if h.Command == wantCmd && timeoutMatch {
 					evExact++
 				} else {
 					evOtherMako++
@@ -679,9 +1271,10 @@ func inspectJSONHooksStatus(path, agentName, hookBin, hooksSock string) (Install
 			details = append(details, fmt.Sprintf("hooks.%s needs update", ev))
 		}
 	}
-	// Also check non-target events in case an older version registered one.
+	// Also check non-target event arrays in case an older version registered one,
+	// while ignoring non-array metadata keys (such as hooks.state).
 	for ev, rawList := range hooksMap {
-		if slices.Contains(externalHookEvents, ev) {
+		if slices.Contains(targetEvents, ev) || !isJSONArrayRaw(rawList) {
 			continue
 		}
 		var groups []map[string]json.RawMessage
@@ -714,35 +1307,48 @@ func inspectJSONHooksStatus(path, agentName, hookBin, hooksSock string) (Install
 	return StatusOutdated, details
 }
 
-func upsertJSONHooksFile(path, agentName, hookBin, hooksSock string, withTimeout bool) error {
+func upsertJSONHooksFile(path, agentName, hookBin, hooksSock string, withCodexTimeout bool) (bool, error) {
 	doc, exists, err := parseJSONObjectFile(path)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return false, fmt.Errorf("read %s: %w", path, err)
 	}
 	if !exists || doc == nil {
 		doc = map[string]json.RawMessage{}
 	}
 
 	hooksMap := map[string]json.RawMessage{}
-	if rawHooks, ok := doc["hooks"]; ok && len(bytes.TrimSpace(rawHooks)) > 0 && !bytes.Equal(bytes.TrimSpace(rawHooks), []byte("null")) {
+	if rawHooks, ok := doc["hooks"]; ok && !isJSONNullOrEmpty(rawHooks) {
 		if err := json.Unmarshal(rawHooks, &hooksMap); err != nil || hooksMap == nil {
-			return fmt.Errorf("parse hooks object in %s: invalid JSON object", path)
+			return false, fmt.Errorf("parse hooks object in %s: invalid JSON object", path)
 		}
 	}
 
-	// Strip any prior Mako external hook handlers across all events while
-	// keeping every user matcher and handler verbatim.
+	targetEvents := externalHookEventsForAgent(agentName)
+
+	// Strip any prior Mako external hook handlers across event arrays while
+	// keeping non-array keys (e.g. hooks.state), untouched empty hook arrays,
+	// and every user matcher and handler verbatim.
 	for ev, rawList := range maps.Clone(hooksMap) {
-		cleaned, err := stripMakoFromEventGroups(rawList, agentName)
+		isTarget := slices.Contains(targetEvents, ev)
+		if !isJSONArrayRaw(rawList) {
+			if isTarget && !isJSONNullOrEmpty(rawList) {
+				return false, fmt.Errorf("parse hooks.%s in %s: expected JSON array", ev, path)
+			}
+			continue
+		}
+		cleaned, stripped, err := stripMakoFromEventGroupsTracked(rawList, agentName)
 		if err != nil {
-			return fmt.Errorf("parse hooks.%s in %s: %w", ev, path, err)
+			return false, fmt.Errorf("parse hooks.%s in %s: %w", ev, path, err)
+		}
+		if !stripped {
+			continue
 		}
 		if len(cleaned) == 0 {
 			delete(hooksMap, ev)
 		} else {
 			b, err := marshalNoEscape(cleaned)
 			if err != nil {
-				return err
+				return false, err
 			}
 			hooksMap[ev] = b
 		}
@@ -757,35 +1363,35 @@ func upsertJSONHooksFile(path, agentName, hookBin, hooksSock string, withTimeout
 		Hooks []hookHandler `json:"hooks"`
 	}
 
-	for _, ev := range externalHookEvents {
+	for _, ev := range targetEvents {
 		var groups []json.RawMessage
-		if existing, ok := hooksMap[ev]; ok {
+		if existing, ok := hooksMap[ev]; ok && !isJSONNullOrEmpty(existing) {
 			if err := json.Unmarshal(existing, &groups); err != nil {
-				return fmt.Errorf("parse hooks.%s in %s: %w", ev, path, err)
+				return false, fmt.Errorf("parse hooks.%s in %s: %w", ev, path, err)
 			}
 		}
 		h := hookHandler{
 			Type:    "command",
 			Command: externalEventHookCommand(hookBin, hooksSock, agentName, ev),
 		}
-		if withTimeout {
-			h.Timeout = 10
+		if withCodexTimeout {
+			h.Timeout = codexExternalHookTimeout(ev)
 		}
 		addedRaw, err := marshalNoEscape(hookGroup{Hooks: []hookHandler{h}})
 		if err != nil {
-			return err
+			return false, err
 		}
 		groups = append(groups, addedRaw)
 		listRaw, err := marshalNoEscape(groups)
 		if err != nil {
-			return err
+			return false, err
 		}
 		hooksMap[ev] = listRaw
 	}
 
 	hooksRaw, err := marshalNoEscape(hooksMap)
 	if err != nil {
-		return err
+		return false, err
 	}
 	doc["hooks"] = hooksRaw
 	return writeFormattedJSONObject(path, doc)
@@ -800,7 +1406,7 @@ func removeJSONHooksFromFile(path, agentName string, deleteIfEmpty bool) (bool, 
 		return false, fmt.Errorf("read %s: %w", path, err)
 	}
 	rawHooks, ok := doc["hooks"]
-	if !ok || len(bytes.TrimSpace(rawHooks)) == 0 || bytes.Equal(bytes.TrimSpace(rawHooks), []byte("null")) {
+	if !ok || isJSONNullOrEmpty(rawHooks) {
 		return false, nil
 	}
 	var hooksMap map[string]json.RawMessage
@@ -810,6 +1416,9 @@ func removeJSONHooksFromFile(path, agentName string, deleteIfEmpty bool) (bool, 
 
 	changed := false
 	for ev, rawList := range maps.Clone(hooksMap) {
+		if !isJSONArrayRaw(rawList) {
+			continue
+		}
 		cleaned, stripped, err := stripMakoFromEventGroupsTracked(rawList, agentName)
 		if err != nil {
 			return false, fmt.Errorf("parse hooks.%s in %s: %w", ev, path, err)
@@ -841,20 +1450,17 @@ func removeJSONHooksFromFile(path, agentName string, deleteIfEmpty bool) (bool, 
 		doc["hooks"] = hooksRaw
 	}
 	if len(doc) == 0 && deleteIfEmpty {
-		if err := homefs.Remove(path); err != nil && !os.IsNotExist(err) {
-			return false, err
+		if fi, lerr := homefs.Lstat(path); lerr == nil && fi.Mode()&os.ModeSymlink == 0 {
+			if err := homefs.Remove(path); err != nil && !os.IsNotExist(err) {
+				return false, err
+			}
+			return true, nil
 		}
-		return true, nil
 	}
-	if err := writeFormattedJSONObject(path, doc); err != nil {
+	if _, err := writeFormattedJSONObject(path, doc); err != nil {
 		return false, err
 	}
 	return true, nil
-}
-
-func stripMakoFromEventGroups(rawList json.RawMessage, agentName string) ([]json.RawMessage, error) {
-	out, _, err := stripMakoFromEventGroupsTracked(rawList, agentName)
-	return out, err
 }
 
 func stripMakoFromEventGroupsTracked(rawList json.RawMessage, agentName string) ([]json.RawMessage, bool, error) {
@@ -924,20 +1530,115 @@ func marshalNoEscape(v any) (json.RawMessage, error) {
 	return json.RawMessage(bytes.TrimSpace(buf.Bytes())), nil
 }
 
-func writeFormattedJSONObject(path string, doc map[string]json.RawMessage) error {
+func writeFormattedJSONObject(path string, doc map[string]json.RawMessage) (bool, error) {
 	raw, err := marshalNoEscape(doc)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var indented bytes.Buffer
 	if err := json.Indent(&indented, raw, "", "  "); err != nil {
-		return err
+		return false, err
 	}
 	indented.WriteByte('\n')
-	if err := homefs.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+	payload := indented.Bytes()
+	if existing, rerr := homefs.ReadFile(path); rerr == nil && bytes.Equal(existing, payload) {
+		return false, nil
 	}
-	return homefs.Write(path, indented.Bytes())
+	if err := homefs.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, err
+	}
+	if err := homefs.Write(path, payload); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func codexEventKey(name string) string {
+	var b strings.Builder
+	for i, r := range name {
+		if unicode.IsUpper(r) {
+			if i > 0 {
+				b.WriteByte('_')
+			}
+			r = unicode.ToLower(r)
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// CodexExternalHookTrustedHash returns Codex's sha256:... trust digest for an
+// external hook handler (matching internal/agent/codex.hookHash).
+func CodexExternalHookTrustedHash(eventName, command string, timeout int) string {
+	identity := map[string]any{
+		"event_name": codexEventKey(eventName),
+		"hooks": []map[string]any{{
+			"type": "command", "command": command, "timeout": timeout, "async": false,
+		}},
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(identity); err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(bytes.TrimRight(buf.Bytes(), "\n"))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+type codexExternalConfigTOML struct {
+	Features struct {
+		CodexHooks *bool `toml:"codex_hooks"`
+	} `toml:"features"`
+	Hooks struct {
+		State map[string]struct {
+			TrustedHash string `toml:"trusted_hash"`
+		} `toml:"state"`
+	} `toml:"hooks"`
+}
+
+func inspectCodexHookEnablement(configDir, hookBin, hooksSock string) (InstallStatus, []string) {
+	tomlPath := filepath.Join(configDir, "config.toml")
+	body, err := homefs.ReadFile(tomlPath)
+	if err != nil && !os.IsNotExist(err) {
+		return StatusModified, []string{fmt.Sprintf("read config.toml: %v", err)}
+	}
+	var parsed codexExternalConfigTOML
+	if err == nil {
+		content := strings.TrimSpace(string(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))))
+		if content != "" {
+			if _, derr := toml.Decode(content, &parsed); derr != nil {
+				return StatusModified, []string{fmt.Sprintf("malformed TOML in config.toml: %v", derr)}
+			}
+		}
+	}
+
+	var details []string
+	if parsed.Features.CodexHooks == nil || !*parsed.Features.CodexHooks {
+		details = append(details, "codex hooks feature is not enabled in config.toml (set [features] codex_hooks = true)")
+	}
+	trusted := make(map[string]bool, len(parsed.Hooks.State))
+	for _, entry := range parsed.Hooks.State {
+		if h := strings.TrimSpace(entry.TrustedHash); h != "" {
+			trusted[h] = true
+		}
+	}
+	allTrusted := true
+	for _, ev := range externalHookEventsForAgent("codex") {
+		wantCmd := externalEventHookCommand(hookBin, hooksSock, "codex", ev)
+		wantHash := CodexExternalHookTrustedHash(ev, wantCmd, codexExternalHookTimeout(ev))
+		if !trusted[wantHash] {
+			allTrusted = false
+			break
+		}
+	}
+	if !allTrusted {
+		details = append(details, "codex hooks in hooks.json are not trusted in config.toml (approve via /hooks in Codex)")
+	}
+	if len(details) > 0 {
+		return StatusOutdated, details
+	}
+	return StatusInstalled, nil
 }
 
 func inspectHookFileStatus(hookPath, relHookPath string, desired []byte, manifest *ManagedManifest) (InstallStatus, []string) {
@@ -954,13 +1655,18 @@ func inspectHookFileStatus(hookPath, relHookPath string, desired []byte, manifes
 		if manifest == nil {
 			return StatusOutdated, []string{fmt.Sprintf("missing %s manifest", ManagedManifestFile)}
 		}
+		if _, tracked := manifest.HookFiles[relHookPath]; !tracked {
+			return StatusOutdated, []string{fmt.Sprintf("%s is not recorded in %s", relHookPath, ManagedManifestFile)}
+		}
 		return StatusInstalled, nil
 	}
 	if manifest != nil {
-		if mHash, ok := manifest.HookFiles[relHookPath]; ok && diskHash == mHash {
-			return StatusOutdated, []string{fmt.Sprintf("%s is outdated", relHookPath)}
+		if mHash, ok := manifest.HookFiles[relHookPath]; ok {
+			if diskHash == mHash {
+				return StatusOutdated, []string{fmt.Sprintf("%s is outdated", relHookPath)}
+			}
+			return StatusModified, []string{fmt.Sprintf("%s was modified locally", relHookPath)}
 		}
-		return StatusModified, []string{fmt.Sprintf("%s was modified locally", relHookPath)}
 	}
 	if bytes.Contains(data, []byte(ExternalHookMarkerComment)) {
 		return StatusOutdated, []string{fmt.Sprintf("%s is outdated", relHookPath)}
@@ -968,10 +1674,10 @@ func inspectHookFileStatus(hookPath, relHookPath string, desired []byte, manifes
 	return StatusModified, []string{fmt.Sprintf("%s exists without Mako managed header", relHookPath)}
 }
 
-func inspectOneExternalAgent(agentName string, opts ExternalOptions, desiredFiles map[string][]byte, hookBin, hooksSock string) (AgentIntegrationStatus, *ManagedManifest, error) {
+func inspectOneExternalAgent(agentName string, opts ExternalOptions, desiredFiles map[string][]byte, hookBin, hooksSock string) (AgentIntegrationStatus, *ManagedManifest, error, error) {
 	configDir, err := externalAgentConfigDir(agentName, opts.Env)
 	if err != nil {
-		return AgentIntegrationStatus{}, nil, err
+		return AgentIntegrationStatus{}, nil, nil, err
 	}
 	detected, binPath := detectExternalAgent(agentName, configDir, opts.FindBinary)
 	skillDir := filepath.Join(configDir, "skills", "mako")
@@ -984,8 +1690,13 @@ func inspectOneExternalAgent(agentName string, opts ExternalOptions, desiredFile
 	var hookDetails []string
 	baseHookCmd := externalBaseHookCommand(hookBin, hooksSock, agentName)
 	switch agentName {
-	case "claude", "codex":
+	case "claude":
 		hookStatus, hookDetails = inspectJSONHooksStatus(hookPath, agentName, hookBin, hooksSock)
+	case "codex":
+		hookStatus, hookDetails = inspectJSONHooksStatus(hookPath, agentName, hookBin, hooksSock)
+		if hookStatus == StatusInstalled {
+			hookStatus, hookDetails = inspectCodexHookEnablement(configDir, hookBin, hooksSock)
+		}
 	case "opencode":
 		hookStatus, hookDetails = inspectHookFileStatus(hookPath, relHookPath, openCodeExternalPluginSource(baseHookCmd), manifest)
 	case "pi":
@@ -993,9 +1704,16 @@ func inspectOneExternalAgent(agentName string, opts ExternalOptions, desiredFile
 	}
 
 	details := append(slices.Clone(skillDetails), hookDetails...)
-	if manifest != nil && skillStatus == StatusInstalled && hookStatus == StatusInstalled && manifest.HookCommand != "" && manifest.HookCommand != baseHookCmd {
+	if manifest == nil && hookStatus == StatusInstalled {
+		hookStatus = StatusOutdated
+		details = append(details, fmt.Sprintf("missing %s manifest", ManagedManifestFile))
+	}
+	if manifest != nil && skillStatus == StatusInstalled && hookStatus == StatusInstalled && manifest.HookCommand != baseHookCmd {
 		hookStatus = StatusOutdated
 		details = append(details, "manifest hook command is outdated")
+	}
+	if skillStatus == StatusInstalled && hookStatus == StatusMissing {
+		details = append(details, "external hooks are not installed (run 'mako skill setup')")
 	}
 
 	st := AgentIntegrationStatus{
@@ -1011,7 +1729,7 @@ func inspectOneExternalAgent(agentName string, opts ExternalOptions, desiredFile
 		Status:      combineInstallStatus(skillStatus, hookStatus),
 		Details:     details,
 	}
-	return st, manifest, nil
+	return st, manifest, manifestErr, nil
 }
 
 // StatusExternal inspects the installation status of Mako's skill tree and
@@ -1026,13 +1744,13 @@ func StatusExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	hookBin, hooksSock, err := resolveExternalHookEndpoints(opts)
+	hookBin, hooksSock, err := resolveExternalHookEndpoints(opts, false)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]AgentIntegrationStatus, 0, len(agents))
 	for _, agentName := range agents {
-		st, _, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
+		st, _, _, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
 		if err != nil {
 			return nil, err
 		}
@@ -1055,14 +1773,15 @@ func SetupExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	hookBin, hooksSock, err := resolveExternalHookEndpoints(opts)
+	hookBin, hooksSock, err := resolveExternalHookEndpoints(opts, true)
 	if err != nil {
 		return nil, err
 	}
+	makoHomeDir, _ := resolveMakoHomeDir(opts.Env)
 
 	out := make([]AgentIntegrationStatus, 0, len(agents))
 	for _, agentName := range agents {
-		before, prevManifest, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
+		before, prevManifest, manifestErr, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
 		if err != nil {
 			return nil, err
 		}
@@ -1071,12 +1790,19 @@ func SetupExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 			out = append(out, before)
 			continue
 		}
+		if manifestErr != nil {
+			return nil, fmt.Errorf("invalid %s in %s: %w", ManagedManifestFile, before.SkillDir, manifestErr)
+		}
+		skillsRoot := filepath.Dir(before.SkillDir)
+		_ = setSkillRootOptOut(makoHomeDir, skillsRoot, false)
+
 		if before.Status == StatusInstalled && !opts.Force {
 			before.Action = "unchanged"
 			out = append(out, before)
 			continue
 		}
 
+		diskChanged := false
 		baseHookCmd := externalBaseHookCommand(hookBin, hooksSock, agentName)
 		newManifest := ManagedManifest{
 			Version:     managedManifestVersion,
@@ -1092,141 +1818,175 @@ func SetupExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 			}
 		}
 
-		// 1. Sync skill files, respecting locally modified files unless Force is set.
-		for _, rel := range slices.Sorted(maps.Keys(desiredFiles)) {
-			desired := desiredFiles[rel]
-			wantHash := sha256Hex(desired)
-			dst := filepath.Join(before.SkillDir, filepath.FromSlash(rel))
-			existing, rerr := homefs.ReadFile(dst)
-			if rerr == nil {
-				gotHash := sha256Hex(existing)
-				if gotHash == wantHash {
-					newManifest.Files[rel] = wantHash
-					continue
-				}
-				if !opts.Force {
-					if prevManifest != nil {
-						if mHash, ok := prevManifest.Files[rel]; ok && gotHash != mHash {
-							// User modified this file since setup: keep user file and old manifest hash.
-							continue
-						}
-					} else if !bytes.Contains(existing, []byte(ManagedMarker)) {
+		// 1. Sync skill files inside os.OpenRoot(before.SkillDir), respecting locally
+		// modified and unmanaged user files unless Force is set.
+		root, err := openSkillDirRoot(before.SkillDir, true)
+		if err != nil {
+			return nil, err
+		}
+		syncErr := func() error {
+			defer root.Close()
+
+			for _, rel := range slices.Sorted(maps.Keys(desiredFiles)) {
+				desired := desiredFiles[rel]
+				wantHash := sha256Hex(desired)
+				existing, rerr := readRootSkillFile(root, rel)
+				if rerr == nil {
+					gotHash := sha256Hex(existing)
+					if gotHash == wantHash {
+						newManifest.Files[rel] = wantHash
 						continue
 					}
+					if !opts.Force {
+						if prevManifest != nil {
+							if mHash, ok := prevManifest.Files[rel]; ok {
+								if gotHash != mHash {
+									// User modified this file since setup: keep user file and old manifest hash.
+									continue
+								}
+							} else if !bytes.Contains(existing, []byte(ManagedMarker)) {
+								// Unmanaged user file that was never installed by Mako: keep untouched.
+								continue
+							}
+						} else if !bytes.Contains(existing, []byte(ManagedMarker)) {
+							continue
+						}
+					}
+				} else if !errors.Is(rerr, fs.ErrNotExist) {
+					if !opts.Force {
+						return fmt.Errorf("read %s: %w", filepath.Join(before.SkillDir, filepath.FromSlash(rel)), rerr)
+					}
 				}
-			} else if !os.IsNotExist(rerr) {
-				return nil, fmt.Errorf("read %s: %w", dst, rerr)
+				if err := writeRootFile(root, rel, desired, 0o644); err != nil {
+					return fmt.Errorf("write %s: %w", filepath.Join(before.SkillDir, filepath.FromSlash(rel)), err)
+				}
+				diskChanged = true
+				newManifest.Files[rel] = wantHash
 			}
-			if err := homefs.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return nil, fmt.Errorf("mkdir %s: %w", filepath.Dir(dst), err)
-			}
-			if err := homefs.Write(dst, desired); err != nil {
-				return nil, fmt.Errorf("write %s: %w", dst, err)
-			}
-			newManifest.Files[rel] = wantHash
-		}
 
-		// Clean up retired skill files tracked by previous manifest if unmodified.
-		if prevManifest != nil {
-			for _, rel := range slices.Sorted(maps.Keys(prevManifest.Files)) {
-				if _, stillDesired := desiredFiles[rel]; stillDesired {
-					continue
-				}
-				p := filepath.Join(before.SkillDir, filepath.FromSlash(rel))
-				data, rerr := homefs.ReadFile(p)
-				if os.IsNotExist(rerr) {
-					delete(newManifest.Files, rel)
-					continue
-				}
-				if rerr == nil && (opts.Force || sha256Hex(data) == prevManifest.Files[rel]) {
-					if homefs.Remove(p) == nil {
-						pruneEmptyHomefsDirsUpTo(filepath.Dir(p), before.SkillDir)
+			// Clean up retired skill files tracked by previous manifest if unmodified.
+			if prevManifest != nil {
+				for _, rel := range slices.Sorted(maps.Keys(prevManifest.Files)) {
+					if _, stillDesired := desiredFiles[rel]; stillDesired {
+						continue
+					}
+					data, rerr := readRootSkillFile(root, rel)
+					if errors.Is(rerr, fs.ErrNotExist) {
 						delete(newManifest.Files, rel)
+						continue
+					}
+					if (rerr == nil && sha256Hex(data) == prevManifest.Files[rel]) || opts.Force {
+						if removeRootSkillFile(root, rel) == nil {
+							diskChanged = true
+							delete(newManifest.Files, rel)
+						}
 					}
 				}
 			}
-		}
 
-		// Prune legacy managed skills (mako-plugin, mako-template) beside mako/.
-		skillsRoot := filepath.Dir(before.SkillDir)
-		for _, legacy := range LegacyBuiltinNames {
-			legacyFile := filepath.Join(skillsRoot, legacy, "SKILL.md")
-			if existing, rerr := homefs.ReadFile(legacyFile); rerr == nil && bytes.Contains(existing, []byte(ManagedMarker)) {
-				if homefs.Remove(legacyFile) == nil {
-					_ = homefs.Remove(filepath.Dir(legacyFile))
+			// Prune legacy managed skills (mako-plugin, mako-template) beside mako/.
+			for _, legacy := range LegacyBuiltinNames {
+				legacyFile := filepath.Join(skillsRoot, legacy, "SKILL.md")
+				if existing, rerr := homefs.ReadFile(legacyFile); rerr == nil && bytes.Contains(existing, []byte(ManagedMarker)) {
+					if homefs.Remove(legacyFile) == nil {
+						diskChanged = true
+						removeEmptyDirIfReal(filepath.Dir(legacyFile))
+					}
 				}
 			}
-		}
 
-		// 2. Install/update external hooks.
-		hookPath, relHookPath := externalAgentHookPath(agentName, before.ConfigDir)
-		switch agentName {
-		case "claude":
-			if err := upsertJSONHooksFile(hookPath, "claude", hookBin, hooksSock, false); err != nil {
-				return nil, err
-			}
-		case "codex":
-			if err := upsertJSONHooksFile(hookPath, "codex", hookBin, hooksSock, true); err != nil {
-				return nil, err
-			}
-		case "opencode", "pi":
-			var desiredHook []byte
-			if agentName == "opencode" {
-				desiredHook = openCodeExternalPluginSource(baseHookCmd)
-			} else {
-				desiredHook = piExternalExtensionSource(baseHookCmd)
-			}
-			wantHookHash := sha256Hex(desiredHook)
-			writeHook := true
-			if existing, rerr := homefs.ReadFile(hookPath); rerr == nil {
-				gotHash := sha256Hex(existing)
-				if gotHash == wantHookHash {
-					writeHook = false
+			// 2. Install/update external hooks.
+			hookPath, relHookPath := externalAgentHookPath(agentName, before.ConfigDir)
+			switch agentName {
+			case "claude":
+				changed, herr := upsertJSONHooksFile(hookPath, "claude", hookBin, hooksSock, false)
+				if herr != nil {
+					return herr
+				}
+				if changed {
+					diskChanged = true
+				}
+			case "codex":
+				changed, herr := upsertJSONHooksFile(hookPath, "codex", hookBin, hooksSock, true)
+				if herr != nil {
+					return herr
+				}
+				if changed {
+					diskChanged = true
+				}
+			case "opencode", "pi":
+				var desiredHook []byte
+				if agentName == "opencode" {
+					desiredHook = openCodeExternalPluginSource(baseHookCmd)
+				} else {
+					desiredHook = piExternalExtensionSource(baseHookCmd)
+				}
+				wantHookHash := sha256Hex(desiredHook)
+				writeHook := true
+				if existing, rerr := homefs.ReadFile(hookPath); rerr == nil {
+					gotHash := sha256Hex(existing)
+					if gotHash == wantHookHash {
+						writeHook = false
+						if newManifest.HookFiles == nil {
+							newManifest.HookFiles = map[string]string{}
+						}
+						newManifest.HookFiles[relHookPath] = wantHookHash
+					} else if !opts.Force {
+						managedUnmodified := false
+						if prevManifest != nil {
+							if mHash, ok := prevManifest.HookFiles[relHookPath]; ok {
+								managedUnmodified = gotHash == mHash
+							} else if len(prevManifest.HookFiles) == 0 && prevManifest.HookCommand == "" && bytes.Contains(existing, []byte(ExternalHookMarkerComment)) {
+								managedUnmodified = true
+							}
+						} else if bytes.Contains(existing, []byte(ExternalHookMarkerComment)) {
+							managedUnmodified = true
+						}
+						if !managedUnmodified {
+							writeHook = false
+						}
+					}
+				} else if !os.IsNotExist(rerr) {
+					return fmt.Errorf("read %s: %w", hookPath, rerr)
+				}
+				if writeHook {
+					if err := homefs.MkdirAll(filepath.Dir(hookPath), 0o755); err != nil {
+						return fmt.Errorf("mkdir %s: %w", filepath.Dir(hookPath), err)
+					}
+					if err := homefs.Write(hookPath, desiredHook); err != nil {
+						return fmt.Errorf("write %s: %w", hookPath, err)
+					}
+					diskChanged = true
 					if newManifest.HookFiles == nil {
 						newManifest.HookFiles = map[string]string{}
 					}
 					newManifest.HookFiles[relHookPath] = wantHookHash
-				} else if !opts.Force {
-					managedUnmodified := false
-					if prevManifest != nil {
-						if mHash, ok := prevManifest.HookFiles[relHookPath]; ok && gotHash == mHash {
-							managedUnmodified = true
-						}
-					} else if bytes.Contains(existing, []byte(ExternalHookMarkerComment)) {
-						managedUnmodified = true
-					}
-					if !managedUnmodified {
-						writeHook = false
-					}
 				}
-			} else if !os.IsNotExist(rerr) {
-				return nil, fmt.Errorf("read %s: %w", hookPath, rerr)
 			}
-			if writeHook {
-				if err := homefs.MkdirAll(filepath.Dir(hookPath), 0o755); err != nil {
-					return nil, fmt.Errorf("mkdir %s: %w", filepath.Dir(hookPath), err)
-				}
-				if err := homefs.Write(hookPath, desiredHook); err != nil {
-					return nil, fmt.Errorf("write %s: %w", hookPath, err)
-				}
-				if newManifest.HookFiles == nil {
-					newManifest.HookFiles = map[string]string{}
-				}
-				newManifest.HookFiles[relHookPath] = wantHookHash
+
+			manifestChanged, merr := writeManagedManifestRoot(root, newManifest)
+			if merr != nil {
+				return fmt.Errorf("write manifest for %s: %w", agentName, merr)
 			}
+			if manifestChanged {
+				diskChanged = true
+			}
+			return nil
+		}()
+		if syncErr != nil {
+			return nil, syncErr
 		}
 
-		if err := writeManagedManifest(before.SkillDir, newManifest); err != nil {
-			return nil, fmt.Errorf("write manifest for %s: %w", agentName, err)
-		}
-
-		after, _, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
+		after, _, _, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
 		if err != nil {
 			return nil, err
 		}
-		if before.Status == StatusMissing {
+		switch {
+		case before.Status == StatusMissing:
 			after.Action = "installed"
-		} else {
+		case !diskChanged && !opts.Force:
+			after.Action = "unchanged"
+		default:
 			after.Action = "updated"
 		}
 		out = append(out, after)
@@ -1236,8 +1996,8 @@ func SetupExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 
 // RemoveExternal deletes Mako-managed external skill files, manifest markers,
 // and startup hook entries for the selected agents while leaving all user
-// files, custom hooks, and locally modified files intact (unless opts.Force is
-// true for modified skill/plugin files).
+// files, custom hooks, symlinked directories, and locally modified files intact
+// (unless opts.Force is true for modified skill/plugin files).
 func RemoveExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 	agents, err := NormalizeExternalAgents(opts.Agents)
 	if err != nil {
@@ -1247,26 +2007,34 @@ func RemoveExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	hookBin, hooksSock, err := resolveExternalHookEndpoints(opts)
+	hookBin, hooksSock, err := resolveExternalHookEndpoints(opts, false)
 	if err != nil {
 		return nil, err
 	}
+	makoHomeDir, _ := resolveMakoHomeDir(opts.Env)
 
 	out := make([]AgentIntegrationStatus, 0, len(agents))
 	for _, agentName := range agents {
-		before, manifest, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
+		before, manifest, manifestErr, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
 		if err != nil {
 			return nil, err
 		}
+		if manifestErr != nil {
+			return nil, fmt.Errorf("invalid %s in %s: %w", ManagedManifestFile, before.SkillDir, manifestErr)
+		}
+		skillsRoot := filepath.Dir(before.SkillDir)
 		if before.Status == StatusMissing {
+			_ = setSkillRootOptOut(makoHomeDir, skillsRoot, true)
 			before.Action = "unchanged"
 			out = append(out, before)
 			continue
 		}
 
 		changed := false
+		preservedFiles := map[string]string{}
+		preservedHookFiles := map[string]string{}
 
-		// 1. Remove Mako-managed skill files.
+		// 1. Remove Mako-managed skill files inside os.OpenRoot(before.SkillDir).
 		candidates := make(map[string]string, len(desiredFiles))
 		for rel := range desiredFiles {
 			candidates[rel] = ""
@@ -1276,43 +2044,59 @@ func RemoveExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 				candidates[rel] = h
 			}
 		}
-		for _, rel := range slices.Sorted(maps.Keys(candidates)) {
-			manifestHash := candidates[rel]
-			p := filepath.Join(before.SkillDir, filepath.FromSlash(rel))
-			data, rerr := homefs.ReadFile(p)
-			if os.IsNotExist(rerr) {
-				continue
-			}
-			if rerr != nil {
-				return nil, fmt.Errorf("read %s: %w", p, rerr)
-			}
-			canDelete := opts.Force
-			if !canDelete {
+
+		root, rootErr := openSkillDirRoot(before.SkillDir, false)
+		if rootErr != nil && !errors.Is(rootErr, fs.ErrNotExist) {
+			return nil, rootErr
+		}
+		if root != nil {
+			for _, rel := range slices.Sorted(maps.Keys(candidates)) {
+				manifestHash := candidates[rel]
+				if opts.Force {
+					if fi, lerr := root.Lstat(filepath.FromSlash(rel)); lerr == nil {
+						if fi.IsDir() {
+							root.Close()
+							return nil, fmt.Errorf("remove %s: path is a directory", filepath.Join(before.SkillDir, filepath.FromSlash(rel)))
+						}
+						if err := removeRootSkillFile(root, rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+							root.Close()
+							return nil, fmt.Errorf("remove %s: %w", filepath.Join(before.SkillDir, filepath.FromSlash(rel)), err)
+						}
+						changed = true
+					} else if !errors.Is(lerr, fs.ErrNotExist) {
+						root.Close()
+						return nil, fmt.Errorf("stat %s: %w", filepath.Join(before.SkillDir, filepath.FromSlash(rel)), lerr)
+					}
+					continue
+				}
+
+				data, rerr := readRootSkillFile(root, rel)
+				if errors.Is(rerr, fs.ErrNotExist) {
+					continue
+				}
+				if rerr != nil {
+					root.Close()
+					return nil, fmt.Errorf("read %s: %w", filepath.Join(before.SkillDir, filepath.FromSlash(rel)), rerr)
+				}
+				canDelete := false
 				if manifest != nil && manifestHash != "" {
 					canDelete = sha256Hex(data) == manifestHash
 				} else if manifest == nil {
 					canDelete = bytes.Contains(data, []byte(ManagedMarker))
 				}
+				if !canDelete {
+					if manifest != nil && manifestHash != "" {
+						preservedFiles[rel] = manifestHash
+					}
+					continue
+				}
+				if err := removeRootSkillFile(root, rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					root.Close()
+					return nil, fmt.Errorf("remove %s: %w", filepath.Join(before.SkillDir, filepath.FromSlash(rel)), err)
+				}
+				changed = true
 			}
-			if !canDelete {
-				continue
-			}
-			if err := homefs.Remove(p); err != nil && !os.IsNotExist(err) {
-				return nil, fmt.Errorf("remove %s: %w", p, err)
-			}
-			changed = true
-			pruneEmptyHomefsDirsUpTo(filepath.Dir(p), before.SkillDir)
 		}
-
-		// Remove .mako-managed.json and prune empty mako skill dir (and skills/ only if empty).
-		manifestPath := filepath.Join(before.SkillDir, ManagedManifestFile)
-		if err := homefs.Remove(manifestPath); err == nil {
-			changed = true
-		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("remove %s: %w", manifestPath, err)
-		}
-		_ = homefs.Remove(before.SkillDir)
-		_ = homefs.Remove(filepath.Dir(before.SkillDir))
 
 		// 2. Remove Mako-managed hooks.
 		hookPath, relHookPath := externalAgentHookPath(agentName, before.ConfigDir)
@@ -1320,6 +2104,9 @@ func RemoveExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 		case "claude":
 			removed, rerr := removeJSONHooksFromFile(hookPath, "claude", false)
 			if rerr != nil {
+				if root != nil {
+					root.Close()
+				}
 				return nil, rerr
 			}
 			if removed {
@@ -1328,6 +2115,9 @@ func RemoveExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 		case "codex":
 			removed, rerr := removeJSONHooksFromFile(hookPath, "codex", true)
 			if rerr != nil {
+				if root != nil {
+					root.Close()
+				}
 				return nil, rerr
 			}
 			if removed {
@@ -1347,17 +2137,71 @@ func RemoveExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 				}
 				if canDelete {
 					if err := homefs.Remove(hookPath); err != nil && !os.IsNotExist(err) {
+						if root != nil {
+							root.Close()
+						}
 						return nil, fmt.Errorf("remove %s: %w", hookPath, err)
 					}
 					changed = true
-					_ = homefs.Remove(filepath.Dir(hookPath))
+					removeEmptyDirIfReal(filepath.Dir(hookPath))
+				} else if manifest != nil {
+					if mHash, ok := manifest.HookFiles[relHookPath]; ok && mHash != "" {
+						preservedHookFiles[relHookPath] = mHash
+					}
 				}
 			} else if !os.IsNotExist(rerr) {
+				if root != nil {
+					root.Close()
+				}
 				return nil, fmt.Errorf("read %s: %w", hookPath, rerr)
 			}
 		}
 
-		after, _, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
+		// 3. Retain .mako-managed.json ONLY for locally modified managed files that
+		// were preserved (so subsequent setup/remove still detects that they differ
+		// from their installed baseline hash); delete it completely otherwise.
+		if len(preservedFiles) > 0 || len(preservedHookFiles) > 0 {
+			if root == nil {
+				var oerr error
+				root, oerr = openSkillDirRoot(before.SkillDir, true)
+				if oerr != nil {
+					return nil, oerr
+				}
+			}
+			retained := ManagedManifest{
+				Version:     managedManifestVersion,
+				MakoVersion: config.Version,
+				Agent:       agentName,
+				Files:       preservedFiles,
+			}
+			if len(preservedHookFiles) > 0 {
+				retained.HookFiles = preservedHookFiles
+			}
+			manifestChanged, merr := writeManagedManifestRoot(root, retained)
+			root.Close()
+			if merr != nil {
+				return nil, fmt.Errorf("write retained manifest for %s: %w", agentName, merr)
+			}
+			if manifestChanged && manifest != nil && (len(manifest.Files) != len(preservedFiles) || len(manifest.HookFiles) != len(preservedHookFiles) || manifest.HookCommand != "") {
+				changed = true
+			}
+		} else {
+			if root != nil {
+				if err := root.Remove(ManagedManifestFile); err == nil {
+					changed = true
+				} else if !errors.Is(err, fs.ErrNotExist) {
+					root.Close()
+					return nil, fmt.Errorf("remove %s: %w", filepath.Join(before.SkillDir, ManagedManifestFile), err)
+				}
+				root.Close()
+			}
+			removeEmptyDirIfReal(before.SkillDir)
+			removeEmptyDirIfReal(skillsRoot)
+		}
+
+		_ = setSkillRootOptOut(makoHomeDir, skillsRoot, true)
+
+		after, _, _, err := inspectOneExternalAgent(agentName, opts, desiredFiles, hookBin, hooksSock)
 		if err != nil {
 			return nil, err
 		}
@@ -1369,13 +2213,4 @@ func RemoveExternal(opts ExternalOptions) ([]AgentIntegrationStatus, error) {
 		out = append(out, after)
 	}
 	return out, nil
-}
-
-func pruneEmptyHomefsDirsUpTo(dir, stop string) {
-	stop = filepath.Clean(stop)
-	for cur := filepath.Clean(dir); cur != stop && strings.HasPrefix(cur, stop+string(filepath.Separator)); cur = filepath.Dir(cur) {
-		if err := homefs.Remove(cur); err != nil {
-			break
-		}
-	}
 }

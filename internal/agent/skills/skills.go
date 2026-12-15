@@ -213,8 +213,13 @@ func Names() []string {
 // OverridesDir returns Mako's skill override directory (<configDir>/skills),
 // honoring MAKO_HOME to match internal/config.SkillsDir without an import cycle.
 func OverridesDir() (string, error) {
-	if custom := os.Getenv("MAKO_HOME"); custom != "" {
-		return filepath.Join(custom, "skills"), nil
+	if custom := strings.TrimSpace(os.Getenv("MAKO_HOME")); custom != "" {
+		if !filepath.IsAbs(custom) {
+			if abs, err := filepath.Abs(custom); err == nil {
+				custom = abs
+			}
+		}
+		return filepath.Join(filepath.Clean(custom), "skills"), nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -475,35 +480,29 @@ func SyncToDir(skillsRoot string) error {
 }
 
 // SyncFromOverridesDir is SyncToDir reading overrides from overridesDir.
+// It uses the same os.Root confinement, .mako-managed.json hash tracking, and
+// `mako skill remove` opt-out registry as SetupExternal/StatusExternal/RemoveExternal
+// so background daemon syncs neither clobber locally modified/removed skills
+// nor leave untracked files that `mako skill status` would flag as missing a manifest.
 func SyncFromOverridesDir(overridesDir, skillsRoot string) error {
 	if skillsRoot == "" {
 		return nil
 	}
+	if isSkillRootOptedOut(makoHomeFromOverridesDir(overridesDir), skillsRoot) {
+		return nil
+	}
 	for _, sk := range EffectiveFrom(overridesDir) {
+		skillDir := filepath.Join(skillsRoot, sk.Name)
+		desired := make(map[string][]byte, len(sk.Files))
 		for _, f := range sk.Files {
-			dst := filepath.Join(skillsRoot, sk.Name, filepath.FromSlash(f.Path))
-			desired := ensureManagedContent(f.Content)
-			existing, err := homefs.ReadFile(dst)
-			if err == nil {
-				if bytes.Equal(existing, desired) {
-					continue
-				}
-				if !bytes.Contains(existing, []byte(ManagedMarker)) {
-					continue // manually placed skill file without marker: leave untouched
-				}
-			} else if !os.IsNotExist(err) {
-				return fmt.Errorf("read %s: %w", dst, err)
-			}
-			if err := homefs.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return fmt.Errorf("mkdir %s: %w", filepath.Dir(dst), err)
-			}
-			if err := homefs.Write(dst, desired); err != nil {
-				return fmt.Errorf("write %s: %w", dst, err)
-			}
+			desired[f.Path] = ensureManagedContent(f.Content)
+		}
+		if err := syncManagedSkillDir(skillDir, desired); err != nil {
+			return err
 		}
 	}
 	// Remove superseded managed legacy skill files (e.g. mako-plugin, mako-template)
-	// while leaving user-authored copies without ManagedMarker untouched.
+	// while leaving user-authored copies without ManagedMarker and symlinked dirs untouched.
 	for _, legacy := range LegacyBuiltinNames {
 		if _, active := BuiltinByName(legacy); active {
 			continue
@@ -514,7 +513,7 @@ func SyncFromOverridesDir(overridesDir, skillsRoot string) error {
 			continue
 		}
 		if homefs.Remove(legacyFile) == nil {
-			_ = homefs.Remove(filepath.Dir(legacyFile))
+			removeEmptyDirIfReal(filepath.Dir(legacyFile))
 		}
 	}
 	return nil

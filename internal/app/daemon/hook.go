@@ -1255,6 +1255,10 @@ func (d *Daemon) serveExternalShellHook(ctx context.Context, s *session.Session,
 		return
 	}
 	switch ev.Kind {
+	case agent.Started:
+		if s.ReportConversationStart(msg.Seq) {
+			s.ClearAuthError(msg.Seq)
+		}
 	case agent.Prompted:
 		d.maybeAutoNameSessionFromPrompt(ctx, s, ev.Prompt)
 		s.ReportStatus(protocol.AgentWorking, msg.Seq)
@@ -1262,10 +1266,17 @@ func (d *Daemon) serveExternalShellHook(ctx context.Context, s *session.Session,
 		s.ReportToolDone(msg.Seq)
 	case agent.Compacting:
 		s.ReportToolStatus(protocol.AgentCompacting, msg.Seq)
+	case agent.Waiting:
+		s.ReportToolStatus(protocol.AgentWaiting, msg.Seq)
 	case agent.Stopped:
 		s.ReportTurnEnd(msg.Seq)
-	case agent.Ended, agent.Idle:
+	case agent.Ended:
+		s.ReportSessionEnd(msg.Seq)
+	case agent.Idle:
 		s.ReportStatus(protocol.AgentIdle, msg.Seq)
+		if ev.AuthError != nil {
+			s.ReportAuthError(enrichAuthError(msg.Agent, d.sessionAuthEnv(s), ev.AuthError), msg.Seq)
+		}
 	}
 }
 

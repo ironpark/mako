@@ -523,6 +523,7 @@ func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text str
 			return newUncertainDeliveryError(err)
 		}
 	}
+	submitted := isSubmitKeys(keys)
 	deliveredNatively := false
 	if ctrl != nil && canDeliverUserPromptNatively(s, text, keys) {
 		st, err := ctrl.SubmitUserTurn(ctx, text)
@@ -537,7 +538,7 @@ func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text str
 		}
 	}
 	if !deliveredNatively {
-		if isSubmitKeys(keys) {
+		if submitted {
 			keys = s.EncodeEnter()
 		}
 		if err := s.Send(text, keys); err != nil {
@@ -546,7 +547,7 @@ func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text str
 	}
 	if strings.TrimSpace(text) != "" {
 		s.ClearAuthErrorNow()
-		if isSubmitKeys(keys) {
+		if submitted {
 			d.maybeAutoNameSession(ctx, s, "", text)
 		}
 	}
@@ -581,12 +582,15 @@ func canAbortTurnNatively(s *session.Session, text string, keys []byte) bool {
 }
 
 // isSubmitKeys reports whether keys is a plain Enter submission from the
-// composer (standard CR/LF or Kitty CSI-u Enter).
+// composer or CLI (standard CR/LF or Kitty CSI-u Enter, including event-type forms).
 func isSubmitKeys(keys []byte) bool {
 	return bytes.Equal(keys, []byte("\r")) ||
 		bytes.Equal(keys, []byte("\n")) ||
 		bytes.Equal(keys, []byte("\x1b[13u")) ||
-		bytes.Equal(keys, []byte("\x1b[13;1u"))
+		bytes.Equal(keys, []byte("\x1b[13;1u")) ||
+		bytes.Equal(keys, []byte("\x1b[13:1u")) ||
+		bytes.Equal(keys, []byte("\x1b[13;1:1u")) ||
+		bytes.Equal(keys, []byte("\x1b[13;1:1u\x1b[13;1:3u"))
 }
 
 // canDeliverUserPromptNatively reports whether a Send request is a regular

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -92,7 +93,7 @@ func (d *Daemon) autoNameSessionWithPrompt(ctx context.Context, s *session.Sessi
 		return
 	}
 	if len(fallback) > maxSessionName {
-		fallback = strings.TrimSpace(fallback[:maxSessionName])
+		fallback = textgen.ClipUTF8(fallback, maxSessionName)
 	}
 	if !d.setAutoSessionNameIfAllowed(sessionID, fallback, "") {
 		return
@@ -153,6 +154,9 @@ func (d *Daemon) autoNameSessionWithPrompt(ctx context.Context, s *session.Sessi
 		if len(title) > maxSessionName {
 			title = protocol.CleanTitle(title)
 		}
+		if len(title) > maxSessionName {
+			title = textgen.ClipUTF8(title, maxSessionName)
+		}
 		d.setAutoSessionNameIfAllowed(sessionID, title, fallback)
 	}()
 }
@@ -163,17 +167,17 @@ func (d *Daemon) autoNameSessionWithPrompt(ctx context.Context, s *session.Sessi
 // user. When expectedPrevAuto != "", it upgrades only if the session is still
 // empty or still carries expectedPrevAuto as an auto-assigned name.
 func (d *Daemon) setAutoSessionNameIfAllowed(id, name, expectedPrevAuto string) bool {
-	name = strings.Join(strings.Fields(protocol.PrintableLine(name)), " ")
-	if id == "" || name == "" || len(name) > maxSessionName {
+	name = protocol.SanitizeTitleLine(name)
+	if id == "" || name == "" || len(name) > maxSessionName || !utf8.ValidString(name) {
 		return false
 	}
-	_, hasRec := d.storeSessions().Get(id)
+	hasRec := d.storeSessions().HasRecord(id)
 	s, live := d.sessions.get(id)
 	if !hasRec && !live {
 		return false
 	}
 	if hasRec {
-		changed := d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
+		updated, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
 			if m.UserNamed {
 				return false
 			}
@@ -193,21 +197,16 @@ func (d *Daemon) setAutoSessionNameIfAllowed(id, name, expectedPrevAuto string) 
 			m.AutoNamed = true
 			return true
 		})
-		if !changed {
+		if err != nil || !changed {
+			return false
+		}
+		if live && !s.SetNameRev(name, updated.Meta.Rev, false) {
 			return false
 		}
 	} else if live {
-		cur := s.Info().GetName()
-		if expectedPrevAuto == "" {
-			if cur != "" {
-				return false
-			}
-		} else if cur != "" && cur != expectedPrevAuto {
+		if _, applied, _ := s.TrySetAutoNameNoRecord(name, expectedPrevAuto, false); !applied {
 			return false
 		}
-	}
-	if live {
-		s.SetName(name)
 	}
 	d.changes.fire(true, false)
 	d.pokeStatus()
@@ -221,36 +220,34 @@ func (d *Daemon) renameOwnSessionFromAgent(peer *agentPeer, rawName string) (ren
 	if _, err := d.projectCaller(peer); err != nil {
 		return renameSessionResult{}, err
 	}
-	clean := strings.Join(strings.Fields(protocol.PrintableLine(rawName)), " ")
+	if !d.sessionAutoNameEnabled(peer.id) {
+		return renameSessionResult{}, errors.New("automatic session naming is disabled for this session")
+	}
+	clean := protocol.SanitizeTitleLine(rawName)
 	clean = strings.Trim(clean, "\"'`")
 	clean = strings.TrimSpace(clean)
 	if clean == "" {
 		return renameSessionResult{}, errors.New("name must not be empty")
+	}
+	if !utf8.ValidString(clean) {
+		return renameSessionResult{}, errors.New("name must be valid UTF-8")
 	}
 	if len(clean) > maxSessionName {
 		return renameSessionResult{}, fmt.Errorf("a session name is at most %d bytes", maxSessionName)
 	}
 
 	id := peer.id
-	rec, hasRec := d.storeSessions().Get(id)
+	hasRec := d.storeSessions().HasRecord(id)
 	s, live := d.sessions.get(id)
 	if !hasRec && !live {
 		return renameSessionResult{}, fmt.Errorf("unknown session %q", id)
 	}
 
 	if hasRec {
-		if rec.Meta.UserNamed || (rec.Meta.Name != "" && !rec.Meta.AutoNamed) {
-			return renameSessionResult{
-				SessionID: id,
-				Name:      rec.Meta.Name,
-				Renamed:   false,
-				Reason:    "session already has a user-assigned name",
-			}, nil
-		}
 		blocked := false
-		currentName := rec.Meta.Name
+		var currentName string
 		alreadySame := false
-		changed := d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
+		updated, changed, err := d.storeSessions().CommitMeta(id, func(m *sessionstore.Meta) bool {
 			if m.UserNamed || (m.Name != "" && !m.AutoNamed) {
 				blocked = true
 				currentName = m.Name
@@ -266,6 +263,9 @@ func (d *Daemon) renameOwnSessionFromAgent(peer *agentPeer, rawName string) (ren
 			currentName = clean
 			return true
 		})
+		if err != nil {
+			return renameSessionResult{}, err
+		}
 		if blocked {
 			return renameSessionResult{
 				SessionID: id,
@@ -275,8 +275,8 @@ func (d *Daemon) renameOwnSessionFromAgent(peer *agentPeer, rawName string) (ren
 			}, nil
 		}
 		if alreadySame {
-			if live && s.Info().GetName() != clean {
-				s.SetName(clean)
+			if live && updated != nil {
+				s.SetNameRev(clean, updated.Meta.Rev, false)
 			}
 			return renameSessionResult{
 				SessionID: id,
@@ -287,8 +287,12 @@ func (d *Daemon) renameOwnSessionFromAgent(peer *agentPeer, rawName string) (ren
 		if !changed && !live {
 			return renameSessionResult{}, fmt.Errorf("unknown session %q", id)
 		}
+		if live && updated != nil {
+			s.SetNameRev(clean, updated.Meta.Rev, false)
+		}
 	} else if live {
-		if cur := s.Info().GetName(); cur != "" {
+		cur, applied, blockedByUser := s.TrySetAutoNameNoRecord(clean, "", true)
+		if blockedByUser {
 			return renameSessionResult{
 				SessionID: id,
 				Name:      cur,
@@ -296,11 +300,15 @@ func (d *Daemon) renameOwnSessionFromAgent(peer *agentPeer, rawName string) (ren
 				Reason:    "session already has a user-assigned name",
 			}, nil
 		}
+		if !applied {
+			return renameSessionResult{
+				SessionID: id,
+				Name:      cur,
+				Renamed:   false,
+			}, nil
+		}
 	}
 
-	if live {
-		s.SetName(clean)
-	}
 	d.changes.fire(true, false)
 	d.pokeStatus()
 	return renameSessionResult{

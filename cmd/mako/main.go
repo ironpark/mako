@@ -863,6 +863,11 @@ func runAgentWithOptions(ctx context.Context, c *client.Client, nodeID, project 
 			return err
 		}
 	}
+	if opts.autoName {
+		if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionAutoName, "run --auto-name"); err != nil {
+			return err
+		}
+	}
 
 	req := &protocol.OpenSession{
 		Devices:  devices,

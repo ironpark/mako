@@ -42,7 +42,7 @@ var OwnershipTable = []FieldOwnership{
 	{Field: "ID", Owner: "CommitRun, SeedRecord", Witness: "*Lease", MergeOnCommit: false},
 	{Field: "Rev", Owner: "Store.Commit (monotonic)", Witness: "Store", MergeOnCommit: false},
 	{Field: "Def", Owner: "CommitRun, CommitSwitch, Move(Request)", Witness: "*Lease", MergeOnCommit: false},
-	{Field: "Meta", Owner: "SetName, SetTitles, RunSetAgentTitle, CommitRun(stagedNames)", Witness: "Independent / *Run", MergeOnCommit: true},
+	{Field: "Meta", Owner: "SetName, CommitMeta, SetTitles, RunSetAgentTitle, CommitRun(stagedNames)", Witness: "Independent / *Run", MergeOnCommit: true},
 	{Field: "Place", Owner: "CommitRun(initial), Move(Promote)", Witness: "*Lease", MergeOnCommit: false},
 	{Field: "Conv", Owner: "CommitRun, RunBindConversation, Move, CommitSwitch, RelocateHome", Witness: "*Lease / *Run / *HomeExclusiveGate", MergeOnCommit: false},
 	{Field: "Provider", Owner: "CommitRun, RunReportProvider", Witness: "*Lease / *Run", MergeOnCommit: true},

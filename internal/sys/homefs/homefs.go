@@ -298,14 +298,33 @@ func MkdirAll(path string, perm fs.FileMode) error {
 }
 
 // Write is fsutil.Write: it replaces the file at path whole, through a
-// file of its own beside it renamed over path.
+// file of its own beside it renamed over path. Outside sandbox homes, if path
+// is an existing symbolic link (e.g. Stow/Chezmoi dotfiles), Write resolves the
+// symlink target first so atomic rename updates the target file without
+// replacing the user's symlink with a regular file.
 func Write(path string, data []byte) error {
 	r, rel, err := home(path, false)
 	if err != nil {
 		return err
 	}
 	if r == nil {
-		return fsutil.Write(path, data)
+		target := path
+		if info, lerr := os.Lstat(path); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
+			if real, eerr := filepath.EvalSymlinks(path); eerr == nil {
+				target = real
+			} else if resolved := resolve(path); resolved != filepath.Clean(path) {
+				target = resolved
+			}
+			if target != path {
+				if InSandbox(target) {
+					return Write(target, data)
+				}
+				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+					return err
+				}
+			}
+		}
+		return fsutil.Write(target, data)
 	}
 	defer r.Close()
 	if rel == "." {

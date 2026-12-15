@@ -827,6 +827,27 @@ func (tx *Tx) SetName(id, name string) (*Record, error) {
 	return rec.Clone(), nil
 }
 
+// UpdateMeta conditionally mutates Record.Meta inside a serialized Store.Commit
+// transaction (independent of any Lease). If fn returns false, the transaction
+// leaves Record untouched without performing disk I/O.
+func (tx *Tx) UpdateMeta(id string, fn func(*Meta) bool) (*Record, bool, error) {
+	cur, ok := tx.nextRecords[id]
+	if !ok || cur == nil {
+		return nil, false, fmt.Errorf("unknown session %q", id)
+	}
+	meta := cur.Meta
+	if !fn(&meta) {
+		return cur.Clone(), false, nil
+	}
+	rec := tx.mutRecord(id)
+	meta.Rev = rec.Meta.Rev + 1
+	rec.Meta = meta
+	rec.Rev++
+	tx.metaTouched[id] = true
+	tx.dirty = true
+	return rec.Clone(), true, nil
+}
+
 // RelocateHome durably updates Conv.TranscriptPath for sessions owned by agents
 // exclusively locked under gate.
 func (tx *Tx) RelocateHome(gate *HomeExclusiveGate, updates map[string]string) error {
