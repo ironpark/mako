@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -59,6 +60,11 @@ type Manager struct {
 	mu      sync.Mutex
 	bridges map[string]*Bridge
 	catalog acpCatalogCache
+
+	discoverMu       sync.Mutex
+	discoverFlights  map[string]*acpListSessionsFlight
+	discoverSem      chan struct{}
+	listProbeTimeout time.Duration
 
 	store                     *sessionstore.Store
 	hooks                     bridgehost.Hooks

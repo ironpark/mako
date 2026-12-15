@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,18 +13,24 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	acpinstall "github.com/ironpark/mako/internal/agent/acp/acpinstall"
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 func startMockACPDaemon(t *testing.T, onList func(*protocol.ListExternalACPSessions) *protocol.ExternalACPSessions, onImport func(*protocol.ImportExternalACPSession) *protocol.ImportedExternalACPSession) string {
+	return startMockACPDaemonWithRevision(t, protocol.RevisionACPSessionDiscovery, onList, onImport)
+}
+
+func startMockACPDaemonWithRevision(t *testing.T, rev int64, onList func(*protocol.ListExternalACPSessions) *protocol.ExternalACPSessions, onImport func(*protocol.ImportExternalACPSession) *protocol.ImportedExternalACPSession) string {
 	t.Helper()
 	sock := shortTempSock(t)
 	ln, err := net.Listen("unix", sock)
@@ -50,7 +58,7 @@ func startMockACPDaemon(t *testing.T, onList func(*protocol.ListExternalACPSessi
 					return
 				}
 				_ = s.Send(protocol.TypeWelcome, "", &protocol.Welcome{
-					Node: &protocol.Node{Id: "local-acp-node", Name: "acp-node"},
+					Node: &protocol.Node{Id: "local-acp-node", Name: "acp-node", Revision: rev},
 				})
 				for {
 					env, err := protocol.ReadFrame(s)
@@ -204,10 +212,174 @@ func TestACPPresetsInstallSessionsAndImportCLI(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := acpCmd(t.Context(), sock, false, "", "", []string{"import", "copilot", "ext-sess-77", "--json"}, &out, &out); err != nil {
+	if err := acpCmd(t.Context(), sock, false, "", "", []string{"import", "copilot", "ext-sess-77", "--add-dir", projDir, "--json"}, &out, &out); err != nil {
 		t.Fatalf("acp import --json: %v", err)
 	}
 	if !strings.Contains(out.String(), `"session_id": "mako-imp-77"`) {
 		t.Fatalf("acp import --json output = %q", out.String())
+	}
+}
+
+func TestACPInstallDefaultBinDiscoveryForceGuardAndRevisionGate(t *testing.T) {
+	makoHome := t.TempDir()
+	t.Setenv("MAKO_HOME", makoHome)
+	// Isolate PATH so default bin discovery is tested without system PATH entries.
+	t.Setenv("PATH", t.TempDir())
+
+	rawBin := []byte("#!/bin/sh\necho custom-acp-bin\n")
+	rawSum := sha256.Sum256(rawBin)
+	rawSHA := hex.EncodeToString(rawSum[:])
+
+	exeName := acpinstall.ExecutableNameForOS("claude-code-acp", runtime.GOOS)
+	var tarBuf bytes.Buffer
+	gz := gzip.NewWriter(&tarBuf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "bin/" + exeName, Mode: 0o755, Size: int64(len(rawBin))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(rawBin); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tarBytes := tarBuf.Bytes()
+	tarSum := sha256.Sum256(tarBytes)
+	tarSHA := hex.EncodeToString(tarSum[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/claude-code-acp.tar.gz":
+			_, _ = w.Write(tarBytes)
+		default:
+			_, _ = w.Write(rawBin)
+		}
+	}))
+	defer srv.Close()
+
+	// 1. Install preset into default <MAKO_HOME>/bin WITHOUT --configure or --dir:
+	// preset.Installed() and `mako acp presets --json` must immediately report installed=true,
+	// and archive vs binary SHA-256/bytes must be distinct and unambiguous.
+	var out bytes.Buffer
+	if err := acpCmd(t.Context(), "", false, "", "", []string{
+		"install", "claude-acp",
+		"--url", srv.URL + "/claude-code-acp.tar.gz",
+		"--sha256", tarSHA,
+		"--json",
+	}, &out, &out); err != nil {
+		t.Fatalf("acp install default dir: %v", err)
+	}
+	var instRes map[string]any
+	if err := json.Unmarshal(out.Bytes(), &instRes); err != nil {
+		t.Fatalf("unmarshal install json: %v", err)
+	}
+	if instRes["archive_sha256"] != tarSHA || instRes["binary_sha256"] != rawSHA {
+		t.Fatalf("archive/binary sha256 mismatch: %+v", instRes)
+	}
+	if int64(instRes["binary_bytes"].(float64)) != int64(len(rawBin)) || int64(instRes["archive_bytes"].(float64)) != int64(len(tarBytes)) {
+		t.Fatalf("archive/binary bytes mismatch: %+v", instRes)
+	}
+	preset, ok := agentspec.LookupACPPreset("claude-acp")
+	if !ok || !preset.Installed() {
+		t.Fatalf("preset claude-acp should be installed in default mako bin dir without --configure")
+	}
+
+	// 2. --configure refuses to clobber built-in agents ("claude") or existing
+	// configured agents (preserving Env/Profiles) unless --force is passed.
+	out.Reset()
+	if err := acpCmd(t.Context(), "", false, "", "", []string{
+		"install", "claude",
+		"--url", srv.URL + "/claude",
+		"--sha256", rawSHA,
+		"--configure",
+	}, &out, &out); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("expected built-in agent overwrite refusal without --force, got %v", err)
+	}
+
+	if _, err := config.Edit(config.EditOptions{}, func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.Agents = map[string]agentspec.Agent{
+			"goose-acp": {
+				Command:  []string{"goose", "acp"},
+				Env:      map[string]string{"KEEP_ME": "secret"},
+				Profiles: []agentspec.Profile{{Name: "fast", Model: "gpt-5"}},
+				Protocol: agentspec.ProtocolACP,
+			},
+		}
+		doc.MarkAgent("goose-acp")
+		return config.MergeReport{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	if err := acpCmd(t.Context(), "", false, "", "", []string{
+		"install", "goose-acp",
+		"--url", srv.URL + "/goose",
+		"--sha256", rawSHA,
+		"--configure",
+	}, &out, &out); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("expected existing agent overwrite refusal without --force, got %v", err)
+	}
+	cfgAfterRefusal, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgAfterRefusal.Agents["goose-acp"].Env["KEEP_ME"] != "secret" || len(cfgAfterRefusal.Agents["goose-acp"].Profiles) != 1 {
+		t.Fatalf("existing goose-acp config was clobbered without --force: %+v", cfgAfterRefusal.Agents["goose-acp"])
+	}
+
+	// Passing --force explicitly allows replacing the configured agent entry.
+	out.Reset()
+	if err := acpCmd(t.Context(), "", false, "", "", []string{
+		"install", "goose-acp",
+		"--url", srv.URL + "/goose",
+		"--sha256", rawSHA,
+		"--configure",
+		"--force",
+	}, &out, &out); err != nil {
+		t.Fatalf("acp install --configure --force: %v", err)
+	}
+
+	// 3. Dynamic completion items for `acp install <TAB>` and `acp presets --add <TAB>`
+	// match agentspec.ACPPresets().
+	gotInstall := itemValues(complete([]string{"acp", "install"}, ""))
+	gotAdd := itemValues(complete([]string{"acp", "presets", "--add"}, ""))
+	for _, p := range agentspec.ACPPresets() {
+		if !slices.Contains(gotInstall, p.ID) {
+			t.Fatalf("acp install completion %v missing preset %q", gotInstall, p.ID)
+		}
+		if !slices.Contains(gotAdd, p.ID) {
+			t.Fatalf("acp presets --add completion %v missing preset %q", gotAdd, p.ID)
+		}
+	}
+
+	// 4. Outdated daemon (< RevisionACPSessionDiscovery) is rejected by CLI revision gate
+	// before sending ListExternalACPSessions or ImportExternalACPSession.
+	rpcCalled := false
+	oldSock := startMockACPDaemonWithRevision(t, protocol.RevisionACPSessionDiscovery-1,
+		func(*protocol.ListExternalACPSessions) *protocol.ExternalACPSessions {
+			rpcCalled = true
+			return &protocol.ExternalACPSessions{}
+		},
+		func(*protocol.ImportExternalACPSession) *protocol.ImportedExternalACPSession {
+			rpcCalled = true
+			return &protocol.ImportedExternalACPSession{}
+		},
+	)
+	for _, subArgs := range [][]string{
+		{"sessions", "copilot"},
+		{"import", "copilot", "ext-1"},
+	} {
+		out.Reset()
+		err := acpCmd(t.Context(), oldSock, false, "", "", subArgs, &out, &out)
+		if err == nil || !strings.Contains(err.Error(), "protocol revision") {
+			t.Fatalf("expected revision gate error for %v, got %v", subArgs, err)
+		}
+	}
+	if rpcCalled {
+		t.Fatal("RPC sent to outdated daemon despite revision gate")
 	}
 }

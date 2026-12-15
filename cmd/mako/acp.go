@@ -25,9 +25,32 @@ import (
 const acpCmdUsage = `Usage:
   mako acp presets [--add <preset>] [--name <agent>] [--force] [--json]
   mako acp sessions <agent> [--cwd <dir>] [--unimported] [--json]
-  mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--title <title>] [--attach] [--json]
-  mako acp install <name-or-preset> --url <https-url> --sha256 <hex> [--dir <dir>] [--format raw|tar.gz|zip] [--configure] [--allow-insecure-http] [--json]
+  mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]
+  mako acp install <name-or-preset> --url <https-url> --sha256 <hex> [--dir <dir>] [--format raw|tar.gz|zip] [--configure] [--force] [--allow-insecure-http] [--json]
 `
+
+type acpMultiStringFlag []string
+
+func (f *acpMultiStringFlag) String() string { return strings.Join(*f, ",") }
+func (f *acpMultiStringFlag) Set(v string) error {
+	if s := strings.TrimSpace(v); s != "" {
+		*f = append(*f, s)
+	}
+	return nil
+}
+
+func acpPresetCompletionChoices() []completionItem {
+	presets := agentspec.ACPPresets()
+	items := make([]completionItem, len(presets))
+	for i, p := range presets {
+		desc := p.Label
+		if len(p.Command) > 0 {
+			desc = fmt.Sprintf("%s (%s)", p.Label, agentspec.JoinArgs(p.Command))
+		}
+		items[i] = completionItem{Value: p.ID, Description: desc}
+	}
+	return items
+}
 
 type acpDaemonConn struct {
 	client *client.Client
@@ -124,6 +147,9 @@ func acpPresetsCmd(args []string, stdout io.Writer) error {
 			}
 			if _, exists := doc.Config.Agents[targetName]; exists && !*force {
 				return config.MergeReport{}, fmt.Errorf("agent %q is already configured (use --force to overwrite)", targetName)
+			}
+			if _, isBuiltin := agentspec.Builtin[targetName]; isBuiltin && !*force {
+				return config.MergeReport{}, fmt.Errorf("%q is a built-in agent (use --force or --name to overwrite)", targetName)
 			}
 			doc.Config.Agents[targetName] = ag
 			doc.MarkAgent(targetName)
@@ -228,6 +254,10 @@ func acpSessionsCmd(ctx context.Context, dial acpDaemonDialer, defaultProject st
 	}
 	defer conn.close()
 
+	if err := ensureRevisionSupport(ctx, conn.client, conn.nodeID, protocol.RevisionACPSessionDiscovery, "acp sessions"); err != nil {
+		return err
+	}
+
 	cwd := strings.TrimSpace(*cwdFlag)
 	if cwd == "" {
 		cwd = strings.TrimSpace(defaultProject)
@@ -303,6 +333,8 @@ func acpImportCmd(ctx context.Context, dial acpDaemonDialer, defaultProject stri
 	fs := flag.NewFlagSet("acp import", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	cwdFlag := fs.String("cwd", "", "workspace directory (auto-resolved via session/list when omitted)")
+	var addDirs acpMultiStringFlag
+	fs.Var(&addDirs, "add-dir", "additional workspace directory (repeatable)")
 	titleFlag := fs.String("title", "", "custom session title override")
 	attach := fs.Bool("attach", false, "resume and attach to the imported session immediately")
 	asJSON := fs.Bool("json", false, "output JSON")
@@ -310,12 +342,12 @@ func acpImportCmd(ctx context.Context, dial acpDaemonDialer, defaultProject stri
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return writeFlagUsage(stdout, "Usage: mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--title <title>] [--attach] [--json]", fs)
+			return writeFlagUsage(stdout, "Usage: mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]", fs)
 		}
 		return err
 	}
 	if len(pos) != 2 {
-		return errors.New("usage: mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--title <title>] [--attach] [--json]")
+		return errors.New("usage: mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]")
 	}
 	if *attach && *asJSON {
 		return errors.New("acp import: --attach and --json cannot be combined")
@@ -333,23 +365,41 @@ func acpImportCmd(ctx context.Context, dial acpDaemonDialer, defaultProject stri
 	}
 	defer conn.close()
 
+	if err := ensureRevisionSupport(ctx, conn.client, conn.nodeID, protocol.RevisionACPSessionDiscovery, "acp import"); err != nil {
+		return err
+	}
+
+	remoteTarget := isRemoteTargetNode(conn.client, conn.nodeID)
 	cwd := strings.TrimSpace(*cwdFlag)
 	if cwd == "" {
 		cwd = strings.TrimSpace(defaultProject)
 	}
-	if cwd != "" && !isRemoteTargetNode(conn.client, conn.nodeID) {
+	if cwd != "" && !remoteTarget {
 		if abs, aerr := filepath.Abs(cwd); aerr == nil {
 			cwd = filepath.Clean(abs)
 		}
 	}
+	var cleanedAddDirs []string
+	if len(addDirs) > 0 {
+		cleanedAddDirs = make([]string, 0, len(addDirs))
+		for _, d := range addDirs {
+			if !remoteTarget {
+				if abs, aerr := filepath.Abs(d); aerr == nil {
+					d = filepath.Clean(abs)
+				}
+			}
+			cleanedAddDirs = append(cleanedAddDirs, d)
+		}
+	}
 
 	res, err := conn.client.ImportExternalACPSession(ctx, &protocol.ImportExternalACPSession{
-		NodeId:       conn.nodeID,
-		Agent:        agentName,
-		Profile:      profile,
-		AcpSessionId: acpSessionID,
-		Cwd:          cwd,
-		Title:        strings.TrimSpace(*titleFlag),
+		NodeId:                conn.nodeID,
+		Agent:                 agentName,
+		Profile:               profile,
+		AcpSessionId:          acpSessionID,
+		Cwd:                   cwd,
+		Title:                 strings.TrimSpace(*titleFlag),
+		AdditionalDirectories: cleanedAddDirs,
 	})
 	if err != nil {
 		return err
@@ -400,21 +450,22 @@ func acpInstallCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	rawURL := fs.String("url", "", "HTTPS download URL for the binary or archive")
 	sha := fs.String("sha256", "", "expected 64-character hex SHA-256 checksum")
-	destDir := fs.String("dir", "", "installation directory (default: ~/.mako/bin)")
+	destDir := fs.String("dir", "", "installation directory (default: <mako-config-dir>/bin)")
 	format := fs.String("format", "", "payload format: raw, tar.gz, or zip (auto-detected when omitted)")
 	configure := fs.Bool("configure", false, "register or update the ACP agent in config.json")
+	force := fs.Bool("force", false, "overwrite an existing or built-in agent entry when --configure is set")
 	insecure := fs.Bool("allow-insecure-http", false, "permit plain http:// URLs for non-loopback mirrors")
 	asJSON := fs.Bool("json", false, "output JSON")
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return writeFlagUsage(stdout, "Usage: mako acp install <name-or-preset> --url <https-url> --sha256 <hex> [--dir <dir>] [--format raw|tar.gz|zip] [--configure] [--allow-insecure-http] [--json]", fs)
+			return writeFlagUsage(stdout, "Usage: mako acp install <name-or-preset> --url <https-url> --sha256 <hex> [--dir <dir>] [--format raw|tar.gz|zip] [--configure] [--force] [--allow-insecure-http] [--json]", fs)
 		}
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: mako acp install <name-or-preset> --url <https-url> --sha256 <hex> [--dir <dir>] [--format raw|tar.gz|zip] [--configure] [--json]")
+		return errors.New("usage: mako acp install <name-or-preset> --url <https-url> --sha256 <hex> [--dir <dir>] [--format raw|tar.gz|zip] [--configure] [--force] [--json]")
 	}
 	if strings.TrimSpace(*rawURL) == "" {
 		return errors.New("acp install: --url is required")
@@ -431,8 +482,22 @@ func acpInstallCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		binName = preset.Binary
 		agentKey = preset.ID
 	}
-	if *configure && !agentspec.ValidName(agentKey) {
-		return fmt.Errorf("acp install: invalid agent name %q for --configure", agentKey)
+	if *configure {
+		if !agentspec.ValidName(agentKey) {
+			return fmt.Errorf("acp install: invalid agent name %q for --configure", agentKey)
+		}
+		if !*force {
+			cfg, cerr := config.Load()
+			if cerr != nil {
+				return cerr
+			}
+			if _, exists := cfg.Agents[agentKey]; exists {
+				return fmt.Errorf("acp install: agent %q is already configured (use --force to overwrite)", agentKey)
+			}
+			if _, isBuiltin := agentspec.Builtin[agentKey]; isBuiltin {
+				return fmt.Errorf("acp install: %q is a built-in agent (use --force or a distinct name to overwrite)", agentKey)
+			}
+		}
 	}
 
 	dir := strings.TrimSpace(*destDir)
@@ -475,6 +540,14 @@ func acpInstallCmd(ctx context.Context, args []string, stdout io.Writer) error {
 			if doc.Config.Agents == nil {
 				doc.Config.Agents = map[string]agentspec.Agent{}
 			}
+			if !*force {
+				if _, exists := doc.Config.Agents[agentKey]; exists {
+					return config.MergeReport{}, fmt.Errorf("acp install: agent %q is already configured (use --force to overwrite)", agentKey)
+				}
+				if _, isBuiltin := agentspec.Builtin[agentKey]; isBuiltin {
+					return config.MergeReport{}, fmt.Errorf("acp install: %q is a built-in agent (use --force or a distinct name to overwrite)", agentKey)
+				}
+			}
 			doc.Config.Agents[agentKey] = ag
 			doc.MarkAgent(agentKey)
 			return config.MergeReport{}, nil
@@ -487,15 +560,25 @@ func acpInstallCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(map[string]any{
-			"name":       binName,
-			"agent":      agentKey,
-			"path":       res.Path,
-			"sha256":     res.SHA256,
-			"bytes":      res.Bytes,
-			"configured": *configure,
+			"name":           binName,
+			"agent":          agentKey,
+			"path":           res.Path,
+			"format":         res.Format,
+			"sha256":         res.SHA256,
+			"bytes":          res.Bytes,
+			"archive_sha256": res.ArchiveSHA256,
+			"archive_bytes":  res.ArchiveBytes,
+			"binary_sha256":  res.BinarySHA256,
+			"binary_bytes":   res.BinaryBytes,
+			"configured":     *configure,
 		})
 	}
-	fmt.Fprintf(stdout, "Installed %s (%d bytes, sha256:%s) -> %s\n", binName, res.Bytes, res.SHA256, res.Path)
+	if res.Format != "" && res.Format != "raw" {
+		fmt.Fprintf(stdout, "Installed %s (%d bytes binary sha256:%s; from %s archive %d bytes, sha256:%s) -> %s\n",
+			binName, res.BinaryBytes, res.BinarySHA256, res.Format, res.ArchiveBytes, res.ArchiveSHA256, res.Path)
+	} else {
+		fmt.Fprintf(stdout, "Installed %s (%d bytes, sha256:%s) -> %s\n", binName, res.BinaryBytes, res.BinarySHA256, res.Path)
+	}
 	if *configure {
 		fmt.Fprintf(stdout, "Configured ACP agent %q in config.json\n", agentKey)
 	}

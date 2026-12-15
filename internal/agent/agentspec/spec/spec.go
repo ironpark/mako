@@ -761,7 +761,7 @@ var installedSeen struct {
 	m map[installedKey]installedAt
 }
 
-type installedKey struct{ program, path string }
+type installedKey struct{ program, path, makoHome string }
 
 type installedAt struct {
 	ok bool
@@ -769,23 +769,64 @@ type installedAt struct {
 }
 
 // installed reports whether program can be run, looking it up on the PATH
-// at most every installedFor.
+// at most every installedFor and checking Mako's managed bin directories
+// (<mako-config-dir>/bin and ~/.mako/bin).
 func installed(program string) bool {
-	key := installedKey{program, os.Getenv("PATH")}
+	if program == "" {
+		return false
+	}
+	key := installedKey{program, os.Getenv("PATH"), os.Getenv("MAKO_HOME")}
 	installedSeen.Lock()
 	seen, ok := installedSeen.m[key]
 	installedSeen.Unlock()
-	if ok && time.Since(seen.at) < installedFor {
-		return seen.ok
+	if ok && seen.ok && time.Since(seen.at) < installedFor {
+		return true
 	}
-	_, err := exec.LookPath(program)
-	installedSeen.Lock()
-	if installedSeen.m == nil {
-		installedSeen.m = map[installedKey]installedAt{}
+	if !ok || time.Since(seen.at) >= installedFor {
+		_, err := exec.LookPath(program)
+		found := err == nil
+		installedSeen.Lock()
+		if installedSeen.m == nil {
+			installedSeen.m = map[installedKey]installedAt{}
+		}
+		installedSeen.m[key] = installedAt{ok: found, at: time.Now()}
+		installedSeen.Unlock()
+		if found {
+			return true
+		}
 	}
-	installedSeen.m[key] = installedAt{ok: err == nil, at: time.Now()}
-	installedSeen.Unlock()
-	return err == nil
+	return installedInMakoBin(program)
+}
+
+func installedInMakoBin(program string) bool {
+	if strings.ContainsAny(program, `/\`) {
+		return false
+	}
+	var dirs []string
+	if mh := strings.TrimSpace(os.Getenv("MAKO_HOME")); mh != "" {
+		dirs = append(dirs, filepath.Join(mh, "bin"))
+	} else if cfgBase, err := os.UserConfigDir(); err == nil && cfgBase != "" {
+		dirs = append(dirs, filepath.Join(cfgBase, "mako", "bin"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, ".mako", "bin"))
+	}
+	names := []string{program}
+	if runtime.GOOS == "windows" && filepath.Ext(program) == "" {
+		names = []string{program + ".exe", program + ".cmd", program + ".bat", program + ".com"}
+	}
+	for _, dir := range dirs {
+		for _, name := range names {
+			fi, err := os.Stat(filepath.Join(dir, name))
+			if err != nil || !fi.Mode().IsRegular() {
+				continue
+			}
+			if runtime.GOOS == "windows" || fi.Mode().Perm()&0o111 != 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Names lists the agents a node can launch, sorted.

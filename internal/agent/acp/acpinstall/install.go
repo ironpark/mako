@@ -29,6 +29,10 @@ import (
 // archive (512 MiB) when InstallOptions.MaxBytes is unset.
 const DefaultMaxInstallBytes int64 = 512 << 20
 
+// maxArchiveDecompressedBytes caps the cumulative decompressed byte stream
+// across all entries (including skipped entries) when reading a .tar.gz archive.
+const maxArchiveDecompressedBytes int64 = 1 << 30
+
 // ErrChecksumMismatch is returned by InstallBinary when the downloaded payload
 // does not match the required SHA-256 digest.
 var ErrChecksumMismatch = errors.New("acp install: sha256 checksum mismatch")
@@ -61,11 +65,23 @@ type InstallOptions struct {
 	AllowInsecureHTTP bool
 }
 
-// InstallResult reports the verified binary installed by InstallBinary.
+// InstallResult reports the verified download and installed executable
+// produced by InstallBinary.
+//
+// For raw binary downloads, ArchiveSHA256 == BinarySHA256 == SHA256 and
+// ArchiveBytes == BinaryBytes == Bytes. For .tar.gz and .zip archives,
+// ArchiveSHA256 and ArchiveBytes describe the verified archive payload
+// matching InstallOptions.SHA256, while BinarySHA256, BinaryBytes, and Bytes
+// describe the extracted executable written to Path.
 type InstallResult struct {
-	Path   string `json:"path"`
-	SHA256 string `json:"sha256"`
-	Bytes  int64  `json:"bytes"`
+	Path          string `json:"path"`
+	Format        string `json:"format"`
+	SHA256        string `json:"sha256"`
+	Bytes         int64  `json:"bytes"`
+	ArchiveSHA256 string `json:"archive_sha256"`
+	ArchiveBytes  int64  `json:"archive_bytes"`
+	BinarySHA256  string `json:"binary_sha256"`
+	BinaryBytes   int64  `json:"binary_bytes"`
 }
 
 // DefaultBinDir returns the default directory under makoDir where Mako installs
@@ -292,9 +308,14 @@ func InstallBinary(ctx context.Context, opts InstallOptions) (InstallResult, err
 		dlTmp = nil
 		keepDL = true
 		return InstallResult{
-			Path:   destPath,
-			SHA256: gotSHA,
-			Bytes:  written,
+			Path:          destPath,
+			Format:        format,
+			SHA256:        gotSHA,
+			Bytes:         written,
+			ArchiveSHA256: gotSHA,
+			ArchiveBytes:  written,
+			BinarySHA256:  gotSHA,
+			BinaryBytes:   written,
 		}, nil
 	}
 
@@ -319,12 +340,15 @@ func InstallBinary(ctx context.Context, opts InstallOptions) (InstallResult, err
 		}
 	}()
 
-	var extractedBytes int64
+	var (
+		extractedBytes int64
+		binarySHA      string
+	)
 	switch format {
 	case "tar.gz":
-		extractedBytes, err = extractBinaryFromTarGz(dlPath, targetExe, maxBytes, stageTmp)
+		extractedBytes, binarySHA, err = extractBinaryFromTarGz(dlPath, targetExe, maxBytes, stageTmp)
 	case "zip":
-		extractedBytes, err = extractBinaryFromZip(dlPath, targetExe, maxBytes, stageTmp)
+		extractedBytes, binarySHA, err = extractBinaryFromZip(dlPath, targetExe, maxBytes, stageTmp)
 	default:
 		err = fmt.Errorf("acp install: unsupported archive format %q", format)
 	}
@@ -340,9 +364,14 @@ func InstallBinary(ctx context.Context, opts InstallOptions) (InstallResult, err
 	keepStage = true
 
 	return InstallResult{
-		Path:   destPath,
-		SHA256: gotSHA,
-		Bytes:  extractedBytes,
+		Path:          destPath,
+		Format:        format,
+		SHA256:        gotSHA,
+		Bytes:         extractedBytes,
+		ArchiveSHA256: gotSHA,
+		ArchiveBytes:  written,
+		BinarySHA256:  binarySHA,
+		BinaryBytes:   extractedBytes,
 	}, nil
 }
 
@@ -364,9 +393,6 @@ func finalizeExecutableTemp(f *os.File, destPath string) error {
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		return fmt.Errorf("acp install: atomic install %s: %w", destPath, err)
 	}
-	if runtime.GOOS != "windows" {
-		_ = os.Chmod(destPath, 0o755)
-	}
 	return nil
 }
 
@@ -385,73 +411,152 @@ func matchesArchiveBinaryName(entryName, targetExe string) bool {
 	return false
 }
 
-func extractBinaryFromTarGz(archivePath, targetExe string, maxBytes int64, dst io.Writer) (int64, error) {
+// scoreArchiveCandidate ranks archive entries whose basename matches targetExe
+// so executable binaries (e.g. bin/copilot with 0755) win over non-executable
+// shell completions or docs sharing the same basename (e.g. completions/copilot).
+func scoreArchiveCandidate(entryName string, mode os.FileMode) int {
+	cleaned := path.Clean(strings.ReplaceAll(strings.TrimSpace(entryName), `\`, "/"))
+	segs := strings.Split(strings.ToLower(strings.TrimPrefix(cleaned, "/")), "/")
+	score := 0
+	if mode.Perm()&0o111 != 0 {
+		score += 100
+	}
+	if len(segs) >= 2 && segs[len(segs)-2] == "bin" {
+		score += 50
+	}
+	if len(segs) <= 2 {
+		score += 20
+	}
+	for _, dir := range segs[:max(len(segs)-1, 0)] {
+		switch dir {
+		case "completions", "completion", "bash-completion", "bash_completion.d",
+			"zsh", "fish", "man", "doc", "docs", "share", "examples", "example",
+			"test", "tests", "contrib":
+			score -= 200
+		}
+	}
+	return score
+}
+
+func archiveDecompressedLimit(maxBytes int64) int64 {
+	if maxBytes <= 0 || maxBytes >= maxArchiveDecompressedBytes/4 {
+		return maxArchiveDecompressedBytes
+	}
+	return maxBytes * 4
+}
+
+func extractBinaryFromTarGz(archivePath, targetExe string, maxBytes int64, dst *os.File) (int64, string, error) {
 	f, err := os.Open(archivePath)
 	if err != nil {
-		return 0, fmt.Errorf("acp install: open tar.gz: %w", err)
+		return 0, "", fmt.Errorf("acp install: open tar.gz: %w", err)
 	}
 	defer f.Close()
 
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return 0, fmt.Errorf("acp install: gunzip archive: %w", err)
+		return 0, "", fmt.Errorf("acp install: gunzip archive: %w", err)
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	decompLimit := archiveDecompressedLimit(maxBytes)
+	limitedGZ := &io.LimitedReader{R: gz, N: decompLimit + 1}
+	tr := tar.NewReader(limitedGZ)
+
+	var (
+		found     bool
+		bestScore int
+		bestBytes int64
+		bestSHA   string
+	)
 	for {
 		hdr, err := tr.Next()
+		if limitedGZ.N <= 0 {
+			return 0, "", fmt.Errorf("acp install: decompressed tar.gz stream exceeds %d bytes", decompLimit)
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return 0, fmt.Errorf("acp install: read tar entry: %w", err)
+			return 0, "", fmt.Errorf("acp install: read tar entry: %w", err)
 		}
-		if hdr.Typeflag != tar.TypeReg {
+		if hdr.Typeflag != tar.TypeReg || !hdr.FileInfo().Mode().IsRegular() {
 			continue
 		}
 		if !matchesArchiveBinaryName(hdr.Name, targetExe) {
 			continue
 		}
-		n, err := io.Copy(dst, io.LimitReader(tr, maxBytes+1))
-		if err != nil {
-			return 0, fmt.Errorf("acp install: extract %s: %w", targetExe, err)
+		score := scoreArchiveCandidate(hdr.Name, hdr.FileInfo().Mode())
+		if found && score <= bestScore {
+			continue
+		}
+		if _, err := dst.Seek(0, io.SeekStart); err != nil {
+			return 0, "", fmt.Errorf("acp install: rewind staging file: %w", err)
+		}
+		if err := dst.Truncate(0); err != nil {
+			return 0, "", fmt.Errorf("acp install: truncate staging file: %w", err)
+		}
+		binHasher := sha256.New()
+		n, copyErr := io.Copy(io.MultiWriter(dst, binHasher), io.LimitReader(tr, maxBytes+1))
+		if limitedGZ.N <= 0 {
+			return 0, "", fmt.Errorf("acp install: decompressed tar.gz stream exceeds %d bytes", decompLimit)
+		}
+		if copyErr != nil {
+			return 0, "", fmt.Errorf("acp install: extract %s: %w", targetExe, copyErr)
 		}
 		if n > maxBytes {
-			return 0, fmt.Errorf("acp install: extracted binary %s exceeds %d bytes", targetExe, maxBytes)
+			return 0, "", fmt.Errorf("acp install: extracted binary %s exceeds %d bytes", targetExe, maxBytes)
 		}
-		return n, nil
+		found = true
+		bestScore = score
+		bestBytes = n
+		bestSHA = hex.EncodeToString(binHasher.Sum(nil))
 	}
-	return 0, fmt.Errorf("acp install: executable %q not found in tar.gz archive", targetExe)
+	if !found {
+		return 0, "", fmt.Errorf("acp install: executable %q not found in tar.gz archive", targetExe)
+	}
+	return bestBytes, bestSHA, nil
 }
 
-func extractBinaryFromZip(archivePath, targetExe string, maxBytes int64, dst io.Writer) (int64, error) {
+func extractBinaryFromZip(archivePath, targetExe string, maxBytes int64, dst io.Writer) (int64, string, error) {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
-		return 0, fmt.Errorf("acp install: open zip: %w", err)
+		return 0, "", fmt.Errorf("acp install: open zip: %w", err)
 	}
 	defer zr.Close()
 
+	var (
+		bestFile  *zip.File
+		bestScore int
+	)
 	for _, zf := range zr.File {
-		if zf.FileInfo().IsDir() || zf.Mode()&os.ModeSymlink != 0 {
+		if !zf.Mode().IsRegular() {
 			continue
 		}
 		if !matchesArchiveBinaryName(zf.Name, targetExe) {
 			continue
 		}
-		rc, err := zf.Open()
-		if err != nil {
-			return 0, fmt.Errorf("acp install: open zip entry %s: %w", zf.Name, err)
+		score := scoreArchiveCandidate(zf.Name, zf.Mode())
+		if bestFile == nil || score > bestScore {
+			bestFile = zf
+			bestScore = score
 		}
-		n, copyErr := io.Copy(dst, io.LimitReader(rc, maxBytes+1))
-		_ = rc.Close()
-		if copyErr != nil {
-			return 0, fmt.Errorf("acp install: extract %s: %w", targetExe, copyErr)
-		}
-		if n > maxBytes {
-			return 0, fmt.Errorf("acp install: extracted binary %s exceeds %d bytes", targetExe, maxBytes)
-		}
-		return n, nil
 	}
-	return 0, fmt.Errorf("acp install: executable %q not found in zip archive", targetExe)
+	if bestFile == nil {
+		return 0, "", fmt.Errorf("acp install: executable %q not found in zip archive", targetExe)
+	}
+
+	rc, err := bestFile.Open()
+	if err != nil {
+		return 0, "", fmt.Errorf("acp install: open zip entry %s: %w", bestFile.Name, err)
+	}
+	binHasher := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(dst, binHasher), io.LimitReader(rc, maxBytes+1))
+	_ = rc.Close()
+	if copyErr != nil {
+		return 0, "", fmt.Errorf("acp install: extract %s: %w", targetExe, copyErr)
+	}
+	if n > maxBytes {
+		return 0, "", fmt.Errorf("acp install: extracted binary %s exceeds %d bytes", targetExe, maxBytes)
+	}
+	return n, hex.EncodeToString(binHasher.Sum(nil)), nil
 }

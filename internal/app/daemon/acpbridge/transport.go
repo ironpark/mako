@@ -412,6 +412,8 @@ func dialACPWebSocket(ctx context.Context, endpoint string, opts ...acphttp.Clie
 	return &acpSocketTransport{Transport: ws, closeSocket: ws.Close}, nil
 }
 
+const acpDirectWaitDelay = 250 * time.Millisecond
+
 // acpDirectProcessTransport runs a local stdio ACP child inside a
 // bridgehost.Tree (process group on Unix, kill-on-close Job Object on Windows)
 // when no external mako-core helper binary is configured (interactive fallback,
@@ -429,6 +431,7 @@ type acpDirectProcessTransport struct {
 	waitErr      error
 	closeOnce    sync.Once
 	stdoutMu     sync.Mutex
+	stdoutTimer  *time.Timer
 	stdoutClosed bool
 }
 
@@ -450,6 +453,7 @@ func startACPDirectProcess(ctx context.Context, argv []string, dir string, env [
 	cmd.Stdin = stdinR
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderr
+	cmd.WaitDelay = acpDirectWaitDelay
 
 	tree, err := bridgehost.StartTree(cmd)
 	_ = stdinR.Close()
@@ -473,15 +477,27 @@ func startACPDirectProcess(ctx context.Context, argv []string, dir string, env [
 	})
 	go func() {
 		werr := cmd.Wait()
+		if errors.Is(werr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 0 {
+			werr = nil
+		}
 		p.mu.Lock()
 		p.waitErr = werr
 		p.mu.Unlock()
-		close(p.exited)
-		// On Windows, closing the kill-on-close Job Object terminates any
-		// surviving grandchildren so inherited stdout/stderr handles close.
+		// Terminate and release the process tree before signaling exited so
+		// surviving grandchildren in the Unix process group or Win32 Job Object
+		// close inherited stdout/stderr handles immediately, letting buffered
+		// final stdout JSON-RPC frames drain cleanly to EOF.
+		p.tree.Kill(nil, 0)
 		p.tree.Close()
-		// Unblock any reader if an escaped descendant still holds stdout open.
-		time.AfterFunc(250*time.Millisecond, p.closeStdout)
+		close(p.exited)
+		// Safety net: if a descendant escaped the process group (e.g. setsid on
+		// Unix or nested job unavailable on Windows) and still holds stdout open
+		// after tree teardown, unblock the reader after acpCloseGrace.
+		p.stdoutMu.Lock()
+		if !p.stdoutClosed {
+			p.stdoutTimer = time.AfterFunc(acpCloseGrace, p.closeStdout)
+		}
+		p.stdoutMu.Unlock()
 	}()
 	return p, nil
 }
@@ -517,6 +533,10 @@ func (p *acpDirectProcessTransport) WriteMessage(ctx context.Context, data jsont
 
 func (p *acpDirectProcessTransport) closeStdout() {
 	p.stdoutMu.Lock()
+	if p.stdoutTimer != nil {
+		p.stdoutTimer.Stop()
+		p.stdoutTimer = nil
+	}
 	if !p.stdoutClosed {
 		p.stdoutClosed = true
 		_ = p.stdoutR.Close()
@@ -536,7 +556,7 @@ func (p *acpDirectProcessTransport) Kill(grace time.Duration) {
 
 // Close closes stdin, gives a responsive stdio agent a brief window to exit on
 // EOF before terminating the entire process tree, waits for reap, and closes
-// the tree's OS handle (Win32 Job Object).
+// the tree's OS handle (Win32 Job Object) and stdout pipe.
 func (p *acpDirectProcessTransport) Close() error {
 	if p == nil {
 		return nil
@@ -555,9 +575,9 @@ func (p *acpDirectProcessTransport) Close() error {
 			}
 		}
 		p.tree.Kill(p.exited, acpCloseGrace)
-		p.closeStdout()
 		<-p.exited
 		p.tree.Close()
+		p.closeStdout()
 	})
 	return nil
 }

@@ -557,6 +557,15 @@ type ExternalSession struct {
 	Archived              bool
 }
 
+type rawListedSession struct {
+	id       string
+	cwd      string
+	addDirs  []string
+	title    string
+	rawTS    string
+	archived bool
+}
+
 // ListSessions queries an initialized ACP v1 or v2 agent via session/list,
 // following nextCursor pagination up to a safe bound. When cwd is non-empty,
 // it is resolved to a clean absolute path and passed as the session/list cwd
@@ -578,13 +587,7 @@ func ListSessions(ctx context.Context, ra *router.Agent, cwd string) ([]External
 		cleanCwd = filepath.Clean(abs)
 	}
 
-	var (
-		out         []ExternalSession
-		cursor      *string
-		seenCursors = map[string]bool{}
-		seenIDs     = map[string]bool{}
-	)
-	for range maxListSessionPages {
+	fetchPage := func(cursor *string) ([]rawListedSession, *string, error) {
 		if ra.V2 != nil {
 			req := &acp2.ListSessionsRequest{}
 			if cleanCwd != "" {
@@ -597,50 +600,37 @@ func ListSessions(ctx context.Context, ra *router.Agent, cwd string) ([]External
 			}
 			resp, err := ra.V2.ListSessions(ctx, req)
 			if err != nil {
-				return nil, fmt.Errorf("acp v2 session/list: %w", err)
+				return nil, nil, fmt.Errorf("acp v2 session/list: %w", err)
 			}
 			if resp == nil {
-				break
+				return nil, nil, nil
 			}
+			items := make([]rawListedSession, 0, len(resp.Sessions))
 			for _, s := range resp.Sessions {
-				id := strings.TrimSpace(string(s.SessionID))
-				if id == "" || seenIDs[id] {
-					continue
-				}
-				seenIDs[id] = true
-				var addDirs []string
+				var dirs []string
 				if len(s.AdditionalDirectories) > 0 {
-					addDirs = make([]string, 0, len(s.AdditionalDirectories))
+					dirs = make([]string, 0, len(s.AdditionalDirectories))
 					for _, d := range s.AdditionalDirectories {
 						if ds := strings.TrimSpace(string(d)); ds != "" {
-							addDirs = append(addDirs, ds)
+							dirs = append(dirs, ds)
 						}
 					}
 				}
-				rawTS := strings.TrimSpace(s.GetUpdatedAt())
-				out = append(out, ExternalSession{
-					SessionID:             id,
-					Cwd:                   strings.TrimSpace(string(s.Cwd)),
-					AdditionalDirectories: addDirs,
-					Title:                 strings.TrimSpace(s.GetTitle()),
-					UpdatedAt:             parseACPTime(rawTS),
-					RawUpdatedAt:          rawTS,
-					Archived:              s.GetArchived(),
+				items = append(items, rawListedSession{
+					id:       string(s.SessionID),
+					cwd:      string(s.Cwd),
+					addDirs:  dirs,
+					title:    s.GetTitle(),
+					rawTS:    s.GetUpdatedAt(),
+					archived: s.GetArchived(),
 				})
-				if len(out) >= maxListSessions {
-					return out, nil
-				}
 			}
-			if resp.NextCursor == nil {
-				break
+			var next *string
+			if resp.NextCursor != nil {
+				v := string(*resp.NextCursor)
+				next = &v
 			}
-			next := string(*resp.NextCursor)
-			if seenCursors[next] {
-				break
-			}
-			seenCursors[next] = true
-			cursor = &next
-			continue
+			return items, next, nil
 		}
 
 		req := &acp1.ListSessionsRequest{}
@@ -654,44 +644,69 @@ func ListSessions(ctx context.Context, ra *router.Agent, cwd string) ([]External
 		}
 		resp, err := ra.V1.ListSessions(ctx, req)
 		if err != nil {
-			return nil, fmt.Errorf("acp v1 session/list: %w", err)
+			return nil, nil, fmt.Errorf("acp v1 session/list: %w", err)
 		}
 		if resp == nil {
-			break
+			return nil, nil, nil
 		}
+		items := make([]rawListedSession, 0, len(resp.Sessions))
 		for _, s := range resp.Sessions {
-			id := strings.TrimSpace(string(s.SessionID))
+			var dirs []string
+			if len(s.AdditionalDirectories) > 0 {
+				dirs = make([]string, 0, len(s.AdditionalDirectories))
+				for _, d := range s.AdditionalDirectories {
+					if ds := strings.TrimSpace(d); ds != "" {
+						dirs = append(dirs, ds)
+					}
+				}
+			}
+			items = append(items, rawListedSession{
+				id:       string(s.SessionID),
+				cwd:      s.Cwd,
+				addDirs:  dirs,
+				title:    s.GetTitle(),
+				rawTS:    s.GetUpdatedAt(),
+				archived: s.GetArchived(),
+			})
+		}
+		return items, resp.NextCursor, nil
+	}
+
+	var (
+		out         []ExternalSession
+		cursor      *string
+		seenCursors = map[string]bool{}
+		seenIDs     = map[string]bool{}
+	)
+	for range maxListSessionPages {
+		items, nextCursor, err := fetchPage(cursor)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			id := strings.TrimSpace(item.id)
 			if id == "" || seenIDs[id] {
 				continue
 			}
 			seenIDs[id] = true
-			var addDirs []string
-			if len(s.AdditionalDirectories) > 0 {
-				addDirs = make([]string, 0, len(s.AdditionalDirectories))
-				for _, d := range s.AdditionalDirectories {
-					if ds := strings.TrimSpace(d); ds != "" {
-						addDirs = append(addDirs, ds)
-					}
-				}
-			}
-			rawTS := strings.TrimSpace(s.GetUpdatedAt())
+			rawTS := strings.TrimSpace(item.rawTS)
 			out = append(out, ExternalSession{
 				SessionID:             id,
-				Cwd:                   strings.TrimSpace(s.Cwd),
-				AdditionalDirectories: addDirs,
-				Title:                 strings.TrimSpace(s.GetTitle()),
+				Cwd:                   strings.TrimSpace(item.cwd),
+				AdditionalDirectories: item.addDirs,
+				Title:                 strings.TrimSpace(item.title),
 				UpdatedAt:             parseACPTime(rawTS),
 				RawUpdatedAt:          rawTS,
-				Archived:              s.GetArchived(),
+				Archived:              item.archived,
 			})
 			if len(out) >= maxListSessions {
 				return out, nil
 			}
 		}
-		if resp.NextCursor == nil {
+		if nextCursor == nil {
 			break
 		}
-		next := *resp.NextCursor
+		next := *nextCursor
 		if seenCursors[next] {
 			break
 		}

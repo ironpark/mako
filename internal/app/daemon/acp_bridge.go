@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -245,9 +247,68 @@ func (d *Daemon) listExternalACPSessionsLocal(ctx context.Context, req *protocol
 	}, nil
 }
 
+var minImportedACPTimestamp = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func clampImportedACPTime(ts, now time.Time) (time.Time, bool) {
+	if ts.IsZero() {
+		return time.Time{}, false
+	}
+	u := ts.UTC()
+	if u.Before(minImportedACPTimestamp) {
+		return time.Time{}, false
+	}
+	if u.After(now) {
+		return now, true
+	}
+	return u, true
+}
+
+func evalCleanDir(p string) string {
+	clean := filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(clean); err == nil && filepath.IsAbs(real) {
+		return filepath.Clean(real)
+	}
+	return clean
+}
+
+func (d *Daemon) validateImportedACPWorkspaceDir(dir, makoDir string) error {
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		return fmt.Errorf("workspace directory %q does not exist", dir)
+	}
+	resolved := evalCleanDir(dir)
+	if filepath.Dir(resolved) == resolved {
+		return fmt.Errorf("refusing filesystem root %q as session workspace", dir)
+	}
+	var protected []string
+	if makoDir != "" {
+		protected = append(protected, evalCleanDir(makoDir))
+	}
+	if runDir, rerr := d.runDir(); rerr == nil && runDir != "" {
+		protected = append(protected, evalCleanDir(runDir))
+	}
+	if userHome, herr := os.UserHomeDir(); herr == nil && userHome != "" {
+		cleanHome := evalCleanDir(userHome)
+		if resolved == cleanHome {
+			return fmt.Errorf("refusing user home directory %q as session workspace", dir)
+		}
+		protected = append(protected, evalCleanDir(filepath.Join(userHome, ".ssh")))
+	}
+	for _, p := range protected {
+		if p == "" {
+			continue
+		}
+		if pathscope.Within(resolved, p) || pathscope.Within(p, resolved) {
+			return fmt.Errorf("refusing protected directory %q as session workspace", dir)
+		}
+	}
+	return nil
+}
+
 func (d *Daemon) trackedACPSessionIDs(agentName string, fromPeer bool) map[string]string {
 	tracked := map[string]string{}
-	for _, rec := range d.storeSessions().AllRecords() {
+	records := d.storeSessions().AllRecords()
+	for _, rec := range records {
 		if fromPeer && !d.peerVisibleLocalSession(rec.ID) {
 			continue
 		}
@@ -261,6 +322,11 @@ func (d *Daemon) trackedACPSessionIDs(agentName string, fromPeer bool) map[strin
 				}
 			}
 		}
+	}
+	for _, rec := range records {
+		if fromPeer && !d.peerVisibleLocalSession(rec.ID) {
+			continue
+		}
 		for _, seg := range rec.Conv.Segments {
 			if seg.Agent == agentName {
 				if sid := strings.TrimSpace(seg.ACPSessionID); sid != "" && tracked[sid] == "" {
@@ -272,32 +338,63 @@ func (d *Daemon) trackedACPSessionIDs(agentName string, fromPeer bool) map[strin
 	return tracked
 }
 
-func (d *Daemon) findExistingACPSessionInfo(agentName, acpSessionID string, fromPeer bool, configured map[string]agentspec.Agent) (*protocol.SessionInfo, bool, error) {
-	for _, rec := range d.storeSessions().AllRecords() {
-		matched := rec.Def.Agent == agentName && strings.TrimSpace(rec.Conv.ACPSessionID) == acpSessionID
-		if !matched && rec.Def.Agent == agentName {
-			if b := d.acpBridge(rec.ID); b != nil && strings.TrimSpace(b.ACPSessionID()) == acpSessionID {
-				matched = true
-			}
-		}
-		if !matched {
-			continue
-		}
-		if fromPeer && !d.peerVisibleLocalSession(rec.ID) {
-			return nil, false, errPeerSSHHostDenied
-		}
-		if live, ok := d.sessions.get(rec.ID); ok {
-			info := d.withHead(live.Info())
-			info.ParentSessionId = rec.Def.ParentID
-			info.ParentNodeId = rec.Def.ParentNodeID
-			if fromPeer && info.GetParentSessionId() != "" && info.GetParentNodeId() == "" && !d.peerVisibleLocalSession(info.GetParentSessionId()) {
-				info.ParentSessionId = ""
-			}
-			return info, true, nil
-		}
-		return d.withHead(d.synthesizeStoppedInfo(rec, configured)), true, nil
+func (d *Daemon) recordMatchesPrimaryACPSession(rec *sessionstore.Record, agentName, acpSessionID string) bool {
+	if rec.Def.Agent != agentName {
+		return false
 	}
-	return nil, false, nil
+	if strings.TrimSpace(rec.Conv.ACPSessionID) == acpSessionID {
+		return true
+	}
+	if b := d.acpBridge(rec.ID); b != nil && strings.TrimSpace(b.ACPSessionID()) == acpSessionID {
+		return true
+	}
+	return false
+}
+
+func recordMatchesSegmentACPSession(rec *sessionstore.Record, agentName, acpSessionID string) bool {
+	for _, seg := range rec.Conv.Segments {
+		if seg.Agent == agentName && strings.TrimSpace(seg.ACPSessionID) == acpSessionID {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Daemon) findExistingACPSessionInfo(agentName, acpSessionID string, fromPeer bool, configured map[string]agentspec.Agent) (*protocol.SessionInfo, bool, error) {
+	records := d.storeSessions().AllRecords()
+	var matched *sessionstore.Record
+	for _, rec := range records {
+		if d.recordMatchesPrimaryACPSession(rec, agentName, acpSessionID) {
+			matched = rec
+			break
+		}
+	}
+	if matched == nil {
+		for _, rec := range records {
+			if recordMatchesSegmentACPSession(rec, agentName, acpSessionID) {
+				matched = rec
+				break
+			}
+		}
+	}
+	if matched == nil {
+		return nil, false, nil
+	}
+	if fromPeer && !d.peerVisibleLocalSession(matched.ID) {
+		return nil, false, errPeerSSHHostDenied
+	}
+	var info *protocol.SessionInfo
+	if live, ok := d.sessions.get(matched.ID); ok {
+		info = d.withHead(live.Info())
+		info.ParentSessionId = matched.Def.ParentID
+		info.ParentNodeId = matched.Def.ParentNodeID
+	} else {
+		info = d.withHead(d.synthesizeStoppedInfo(matched, configured))
+	}
+	if fromPeer {
+		info.ParentSessionId, info.ParentNodeId = d.maskPeerParent(info.GetParentSessionId(), info.GetParentNodeId())
+	}
+	return info, true, nil
 }
 
 func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protocol.ImportExternalACPSession) (*protocol.ImportedExternalACPSession, error) {
@@ -360,31 +457,68 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 	if rawCwd == "" {
 		return nil, fmt.Errorf("external ACP session %q has an empty workspace directory; specify --cwd explicitly", acpSessionID)
 	}
-	project, err := normalizeLocalProjectPath(rawCwd)
-	if err != nil {
-		return nil, fmt.Errorf("import external ACP session cwd: %w", err)
-	}
-	if fi, serr := os.Stat(project); serr != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("import external ACP session: workspace directory %q does not exist", project)
-	}
 
 	makoDir, err := d.configDir()
 	if err != nil {
 		return nil, err
 	}
 
-	d.acpImportMu.Lock()
-	defer d.acpImportMu.Unlock()
-
-	configured = d.agents()
-	if existing, found, ferr := d.findExistingACPSessionInfo(agentName, acpSessionID, fromPeer, configured); ferr != nil {
-		return nil, ferr
-	} else if found {
-		return &protocol.ImportedExternalACPSession{
-			Session:        existing,
-			AlreadyExisted: true,
-		}, nil
+	project, err := normalizeLocalProjectPath(rawCwd)
+	if err != nil {
+		return nil, fmt.Errorf("import external ACP session cwd: %w", err)
 	}
+	if err := d.validateImportedACPWorkspaceDir(project, makoDir); err != nil {
+		return nil, fmt.Errorf("import external ACP session: %w", err)
+	}
+
+	var rawExtraDirs []string
+	if discovered != nil && len(discovered.AdditionalDirectories) > 0 {
+		rawExtraDirs = append(rawExtraDirs, discovered.AdditionalDirectories...)
+	}
+	if len(req.GetAdditionalDirectories()) > 0 {
+		rawExtraDirs = append(rawExtraDirs, req.GetAdditionalDirectories()...)
+	}
+	var extraDirs []string
+	for _, rawDir := range rawExtraDirs {
+		trimmed := strings.TrimSpace(rawDir)
+		if trimmed == "" {
+			continue
+		}
+		normDir, nerr := normalizeLocalProjectPath(trimmed)
+		if nerr != nil {
+			return nil, fmt.Errorf("import external ACP session additional directory %q: %w", trimmed, nerr)
+		}
+		if err := d.validateImportedACPWorkspaceDir(normDir, makoDir); err != nil {
+			return nil, fmt.Errorf("import external ACP session additional directory: %w", err)
+		}
+		if normDir == project || slices.Contains(extraDirs, normDir) {
+			continue
+		}
+		extraDirs = append(extraDirs, normDir)
+	}
+
+	mergedCheckExtra := slices.Clone(d.projectDirs(project))
+	for _, ed := range extraDirs {
+		if !slices.Contains(mergedCheckExtra, ed) {
+			mergedCheckExtra = append(mergedCheckExtra, ed)
+		}
+	}
+	checked, err := d.checkLaunchAndSandbox(ctx, launch, checkLaunchOpts{
+		RunID:     "import-check-" + conversationUUID(),
+		AgentName: agentName,
+		Profile:   profile,
+		Dir:       project,
+		ExtraDirs: mergedCheckExtra,
+		OneShot:   true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("import external ACP session: %w", err)
+	}
+
+	// Run git inspection and acquire session/home leases outside acpImportMu so
+	// slow git subprocesses or home-gate waits never serialize unrelated imports.
+	_, repo, _, remote := gitops.Head(project)
+	wt := linkedWorktreeForPath(project)
 
 	id := newSessionID()
 	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseStart)
@@ -402,8 +536,6 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 	nodeID := d.config().NodeID
 	convID := conversationUUID()
 	transcriptPath := acp.LogPath(makoDir, convID)
-	_, repo, _, remote := gitops.Head(project)
-	wt := linkedWorktreeForPath(project)
 
 	var meta sessionstore.Meta
 	if explicitTitle != "" {
@@ -415,10 +547,11 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 	now := time.Now().UTC()
 	startedAt := now
 	var lastMsg *time.Time
-	if discovered != nil && !discovered.UpdatedAt.IsZero() {
-		ts := discovered.UpdatedAt.UTC()
-		startedAt = ts
-		lastMsg = &ts
+	if discovered != nil {
+		if clamped, ok := clampImportedACPTime(discovered.UpdatedAt, now); ok {
+			startedAt = clamped
+			lastMsg = &clamped
+		}
 	}
 
 	openReq := &protocol.OpenSession{
@@ -437,14 +570,15 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 			Profile:      profile,
 			Protocol:     agentspec.ProtocolACP,
 			Headless:     true,
-			Sandbox:      launch.Sandbox,
+			Sandbox:      checked.Sandbox(),
 			PinnedRepo:   &repo,
 			PinnedRemote: &remote,
 		},
 		Meta: meta,
 		Place: sessionstore.Place{
-			Project:  project,
-			Worktree: wt,
+			Project:   project,
+			ExtraDirs: extraDirs,
+			Worktree:  wt,
 		},
 		Conv: sessionstore.Conversation{
 			ConversationID: convID,
@@ -457,18 +591,37 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 		},
 	}
 
+	d.acpImportMu.Lock()
+	configured = d.agents()
+	if existing, found, ferr := d.findExistingACPSessionInfo(agentName, acpSessionID, fromPeer, configured); ferr != nil {
+		d.acpImportMu.Unlock()
+		return nil, ferr
+	} else if found {
+		d.acpImportMu.Unlock()
+		return &protocol.ImportedExternalACPSession{
+			Session:        existing,
+			AlreadyExisted: true,
+		}, nil
+	}
+
 	var committed *sessionstore.Record
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+	err = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 		var serr error
 		committed, serr = tx.SeedRecord(lease, seed)
 		return serr
-	}); err != nil {
+	})
+	d.acpImportMu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 
 	d.pokeStatus()
+	info := d.withHead(d.synthesizeStoppedInfo(committed, configured))
+	if fromPeer {
+		info.ParentSessionId, info.ParentNodeId = d.maskPeerParent(info.GetParentSessionId(), info.GetParentNodeId())
+	}
 	return &protocol.ImportedExternalACPSession{
-		Session:        d.withHead(d.synthesizeStoppedInfo(committed, configured)),
+		Session:        info,
 		AlreadyExisted: false,
 	}, nil
 }

@@ -50,6 +50,18 @@ func installDirs(goos, home string, env func(string) string, dirs []string) []st
 	for _, d := range dirs {
 		under(home, d)
 	}
+	if makoHome := env("MAKO_HOME"); makoHome != "" {
+		out = append(out, filepath.Join(makoHome, "bin"))
+	}
+	switch goos {
+	case "darwin":
+		under(home, "Library", "Application Support", "mako", "bin")
+	case "windows":
+		under(env("APPDATA"), "mako", "bin")
+	default:
+		under(cmp.Or(env("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), "mako", "bin")
+	}
+	under(home, ".mako", "bin")
 	if goos == "windows" {
 		under(home, ".local", "bin")
 		under(env("APPDATA"), "npm")

@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionProcesses
+const Revision = RevisionACPSessionDiscovery
+
+// RevisionACPSessionDiscovery adds external ACP session discovery and import
+// RPCs (ListExternalACPSessions, ExternalACPSessions, ImportExternalACPSession,
+// ImportedExternalACPSession, Envelope 266-269).
+const RevisionACPSessionDiscovery = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one

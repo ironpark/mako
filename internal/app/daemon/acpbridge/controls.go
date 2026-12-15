@@ -746,6 +746,21 @@ func (b *Bridge) skipReplay() bool {
 	return b.replaying.Load() && !b.hydrating.Load()
 }
 
+func appendCappedUTF8(buf *strings.Builder, delta string, maxBytes int) {
+	if maxBytes <= 0 {
+		buf.WriteString(delta)
+		return
+	}
+	room := maxBytes - buf.Len()
+	if room <= 0 {
+		return
+	}
+	if len(delta) > room {
+		delta = truncateUTF8(delta, room)
+	}
+	buf.WriteString(delta)
+}
+
 func (b *Bridge) appendHydratedUserDelta(msgID, delta string) {
 	if delta == "" || !b.hydrating.Load() {
 		return
@@ -764,7 +779,7 @@ func (b *Bridge) appendHydratedUserDelta(msgID, delta string) {
 	} else if msgID != "" && b.curUserMsgID == "" {
 		b.curUserMsgID = msgID
 	}
-	b.curUserText.WriteString(delta)
+	appendCappedUTF8(&b.curUserText, delta, acpMaxHydratedRecordText)
 	b.mu.Unlock()
 	if flushed != nil {
 		b.appendRecord(*flushed)
@@ -776,6 +791,9 @@ func (b *Bridge) replaceHydratedUserText(msgID, fullText string) {
 		return
 	}
 	b.flushOpenMessage()
+	if len(fullText) > acpMaxHydratedRecordText {
+		fullText = truncateUTF8(fullText, acpMaxHydratedRecordText) + "…"
+	}
 	var flushed *acp.Record
 	b.mu.Lock()
 	if msgID != "" && b.curUserMsgID != "" && msgID != b.curUserMsgID && b.curUserText.Len() > 0 {
@@ -863,7 +881,11 @@ func (b *Bridge) appendAssistantDelta(msgID, delta string) {
 		b.stepNum++
 		b.curStep = fmt.Sprintf("acp:%d", b.stepNum)
 	}
-	b.curText.WriteString(delta)
+	if b.hydrating.Load() {
+		appendCappedUTF8(&b.curText, delta, acpMaxHydratedRecordText)
+	} else {
+		b.curText.WriteString(delta)
+	}
 	step := b.curStep
 	idx := b.textIdx
 	b.mu.Unlock()
@@ -890,6 +912,9 @@ func (b *Bridge) replaceAssistantText(msgID, fullText string, images []string) {
 	}
 	if b.hydrating.Load() {
 		b.flushOpenUserMessage()
+		if len(fullText) > acpMaxHydratedRecordText {
+			fullText = truncateUTF8(fullText, acpMaxHydratedRecordText) + "…"
+		}
 	}
 	var flushed *acp.Record
 	b.mu.Lock()
@@ -1243,8 +1268,12 @@ func (b *Bridge) recordContextUsage(used, size uint64, costUSD float64) {
 }
 
 func (b *Bridge) recordPlan(planID string, entries []acp.PlanEntry) {
-	if len(entries) == 0 || b.replaying.Load() {
+	if len(entries) == 0 || b.skipReplay() {
 		return
+	}
+	if b.hydrating.Load() {
+		b.flushOpenUserMessage()
+		b.flushOpenMessage()
 	}
 	b.appendRecord(acp.Record{
 		Type:    "plan",
@@ -1254,8 +1283,12 @@ func (b *Bridge) recordPlan(planID string, entries []acp.PlanEntry) {
 }
 
 func (b *Bridge) recordSubagent(id, title, desc string, running *bool) {
-	if id == "" || b.replaying.Load() {
+	if id == "" || b.skipReplay() {
 		return
+	}
+	if b.hydrating.Load() {
+		b.flushOpenUserMessage()
+		b.flushOpenMessage()
 	}
 	b.appendRecord(acp.Record{
 		Type:        "subagent",
@@ -1264,7 +1297,9 @@ func (b *Bridge) recordSubagent(id, title, desc string, running *bool) {
 		Description: cmp.Or(desc, title),
 		Running:     running,
 	})
-	if s := b.session(); s != nil && running != nil {
-		s.ReportSubagent(b.conversationID, id, *running, b.nextSeq())
+	if !b.replaying.Load() {
+		if s := b.session(); s != nil && running != nil {
+			s.ReportSubagent(b.conversationID, id, *running, b.nextSeq())
+		}
 	}
 }

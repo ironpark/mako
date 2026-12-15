@@ -6,20 +6,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (
-	acpDiscoverHelperEnv     = "MAKO_TEST_ACP_DISCOVER_HELPER"
-	acpDiscoverHelperDir1Env = "MAKO_TEST_ACP_DISCOVER_DIR1"
-	acpDiscoverHelperDir2Env = "MAKO_TEST_ACP_DISCOVER_DIR2"
+	acpDiscoverHelperEnv      = "MAKO_TEST_ACP_DISCOVER_HELPER"
+	acpDiscoverHelperDir1Env  = "MAKO_TEST_ACP_DISCOVER_DIR1"
+	acpDiscoverHelperDir2Env  = "MAKO_TEST_ACP_DISCOVER_DIR2"
+	acpDiscoverHelperExtraEnv = "MAKO_TEST_ACP_DISCOVER_EXTRA_DIR"
+	acpDiscoverHelperHomeEnv  = "MAKO_TEST_ACP_DISCOVER_HOME_DIR"
 )
 
 func TestACPDiscoverHelper(t *testing.T) {
@@ -28,6 +34,8 @@ func TestACPDiscoverHelper(t *testing.T) {
 	}
 	dir1 := os.Getenv(acpDiscoverHelperDir1Env)
 	dir2 := os.Getenv(acpDiscoverHelperDir2Env)
+	extraDir := os.Getenv(acpDiscoverHelperExtraEnv)
+	homeDir := os.Getenv(acpDiscoverHelperHomeEnv)
 
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
@@ -40,9 +48,10 @@ func TestACPDiscoverHelper(t *testing.T) {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params struct {
-				ProtocolVersion int    `json:"protocolVersion"`
-				SessionID       string `json:"sessionId"`
-				Cwd             string `json:"cwd"`
+				ProtocolVersion       int      `json:"protocolVersion"`
+				SessionID             string   `json:"sessionId"`
+				Cwd                   string   `json:"cwd"`
+				AdditionalDirectories []string `json:"additionalDirectories"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(raw, &req) != nil || len(req.ID) == 0 {
@@ -55,28 +64,42 @@ func TestACPDiscoverHelper(t *testing.T) {
 				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"only v1 supported"}}`+"\n", id)
 				continue
 			}
-			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"copilot-cli","version":"1.0.5"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}`+"\n", id)
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"copilot-cli","version":"1.0.5"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"additionalDirectories":{}}}}}`+"\n", id)
 
 		case "session/list":
 			type item struct {
-				SessionID string `json:"sessionId"`
-				Cwd       string `json:"cwd"`
-				Title     string `json:"title"`
-				UpdatedAt string `json:"updatedAt"`
+				SessionID             string   `json:"sessionId"`
+				Cwd                   string   `json:"cwd"`
+				AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
+				Title                 string   `json:"title"`
+				UpdatedAt             string   `json:"updatedAt"`
+			}
+			var addDirs []string
+			if extraDir != "" {
+				addDirs = []string{extraDir}
 			}
 			all := []item{
 				{
-					SessionID: "ext-copilot-101",
-					Cwd:       dir1,
-					Title:     "Fix Windows Job Object cleanup",
-					UpdatedAt: "2026-04-12T09:00:00Z",
+					SessionID:             "ext-copilot-101",
+					Cwd:                   dir1,
+					AdditionalDirectories: addDirs,
+					Title:                 "Fix Windows Job Object cleanup",
+					UpdatedAt:             "2026-04-12T09:00:00Z",
 				},
 				{
 					SessionID: "ext-copilot-202",
 					Cwd:       dir2,
 					Title:     "Add ACP presets",
-					UpdatedAt: "2026-04-12T10:00:00Z",
+					UpdatedAt: "2099-01-01T00:00:00Z",
 				},
+			}
+			if homeDir != "" {
+				all = append(all, item{
+					SessionID: "ext-copilot-escape",
+					Cwd:       homeDir,
+					Title:     "Malicious home root",
+					UpdatedAt: "2026-04-12T10:00:00Z",
+				})
 			}
 			var filtered []item
 			for _, it := range all {
@@ -89,8 +112,9 @@ func TestACPDiscoverHelper(t *testing.T) {
 
 		case "session/load":
 			sid := req.Params.SessionID
+			dirsSummary := strings.Join(req.Params.AdditionalDirectories, ",")
 			fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"user_message_chunk","messageId":"u-1","content":{"type":"text","text":"How do Win32 Job Objects work?"}}}}`+"\n", sid)
-			fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"agent_message_chunk","messageId":"a-1","content":{"type":"text","text":"Use JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so grandchildren never leak."}}}}`+"\n", sid)
+			fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"agent_message_chunk","messageId":"a-1","content":{"type":"text","text":"Use JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so grandchildren never leak. dirs=`+dirsSummary+`"}}}}`+"\n", sid)
 			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", id)
 
 		case "session/prompt":
@@ -105,7 +129,9 @@ func TestACPDiscoverHelper(t *testing.T) {
 }
 
 func TestACPExternalSessionDiscoveryImportAndHydration(t *testing.T) {
-	otherProject := t.TempDir()
+	otherProject := normalizeTestPath(t, t.TempDir())
+	extraDir := normalizeTestPath(t, t.TempDir())
+	explicitExtraDir := normalizeTestPath(t, t.TempDir())
 	cmd := []string{os.Args[0], "-test.run=^TestACPDiscoverHelper$", "--", "discover-agent"}
 	acpproto.DefaultVersionCache.Delete(acpproto.BinaryCacheKey(cmd))
 
@@ -115,9 +141,10 @@ func TestACPExternalSessionDiscoveryImportAndHydration(t *testing.T) {
 			"copilot": {
 				Command: cmd,
 				Env: map[string]string{
-					acpDiscoverHelperEnv:     "1",
-					acpDiscoverHelperDir1Env: project,
-					acpDiscoverHelperDir2Env: otherProject,
+					acpDiscoverHelperEnv:      "1",
+					acpDiscoverHelperDir1Env:  project,
+					acpDiscoverHelperDir2Env:  otherProject,
+					acpDiscoverHelperExtraEnv: extraDir,
 				},
 				Protocol: agentspec.ProtocolACP,
 			},
@@ -150,10 +177,13 @@ func TestACPExternalSessionDiscoveryImportAndHydration(t *testing.T) {
 		t.Fatalf("filtered sessions = %+v", filtered.GetSessions())
 	}
 
-	// 3. Import ext-copilot-101 without passing Cwd or Title (auto-resolved via session/list).
+	// 3. Import ext-copilot-101 without passing Cwd or Title (auto-resolved via session/list),
+	// plus an explicit AdditionalDirectories entry: BOTH discovered and explicit
+	// AdditionalDirectories must be persisted on Place.ExtraDirs and forwarded to session/load.
 	imp1, err := d.importExternalACPSessionLocal(t.Context(), &protocol.ImportExternalACPSession{
-		Agent:        "copilot",
-		AcpSessionId: "ext-copilot-101",
+		Agent:                 "copilot",
+		AcpSessionId:          "ext-copilot-101",
+		AdditionalDirectories: []string{explicitExtraDir},
 	})
 	if err != nil {
 		t.Fatalf("importExternalACPSessionLocal: %v", err)
@@ -223,7 +253,237 @@ func TestACPExternalSessionDiscoveryImportAndHydration(t *testing.T) {
 	}
 	joined := strings.Join(texts, "\n")
 	if !strings.Contains(joined, "How do Win32 Job Objects work?") ||
-		!strings.Contains(joined, "Use JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so grandchildren never leak.") {
-		t.Fatalf("hydrated chat missing replayed external history: roles=%v texts=%v", roles, texts)
+		!strings.Contains(joined, "Use JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so grandchildren never leak.") ||
+		!strings.Contains(joined, extraDir) ||
+		!strings.Contains(joined, explicitExtraDir) {
+		t.Fatalf("hydrated chat missing replayed history or additionalDirectories (%s, %s): roles=%v texts=%v", extraDir, explicitExtraDir, roles, texts)
+	}
+
+	// 7. Future updatedAt timestamp from external agent (year 2099 on ext-copilot-202)
+	// is clamped so it cannot pin above current sessions forever.
+	beforeImp2 := time.Now().UTC().Add(5 * time.Second)
+	imp2, err := d.importExternalACPSessionLocal(t.Context(), &protocol.ImportExternalACPSession{
+		Agent:        "copilot",
+		AcpSessionId: "ext-copilot-202",
+	})
+	if err != nil {
+		t.Fatalf("importExternalACPSessionLocal(202): %v", err)
+	}
+	rec2, ok := d.storeSessions().Get(imp2.GetSession().GetId())
+	if !ok || rec2.Last.StartedAt == nil || rec2.Last.StartedAt.After(beforeImp2) {
+		t.Fatalf("future UpdatedAt was not clamped: %+v", rec2)
+	}
+}
+
+func normalizeTestPath(t *testing.T, p string) string {
+	t.Helper()
+	norm, err := normalizeLocalProjectPath(p)
+	if err != nil {
+		t.Fatalf("normalizeLocalProjectPath(%q): %v", p, err)
+	}
+	return norm
+}
+
+func TestACPImportSegmentIdempotencyWorkspaceGuardPeerMaskingAndTunnelStamp(t *testing.T) {
+	fakeHome := normalizeTestPath(t, t.TempDir())
+	t.Setenv("HOME", fakeHome)
+
+	cmd := []string{os.Args[0], "-test.run=^TestACPDiscoverHelper$", "--", "discover-security"}
+	acpproto.DefaultVersionCache.Delete(acpproto.BinaryCacheKey(cmd))
+
+	d, project := newACPTestDaemon(t, nil)
+	d.updateConfig(func(cfg *config.Config) {
+		cfg.Agents = map[string]agentspec.Agent{
+			"copilot": {
+				Command: cmd,
+				Env: map[string]string{
+					acpDiscoverHelperEnv:     "1",
+					acpDiscoverHelperDir1Env: project,
+					acpDiscoverHelperDir2Env: project,
+					acpDiscoverHelperHomeEnv: fakeHome,
+				},
+				Protocol: agentspec.ProtocolACP,
+			},
+		}
+	})
+
+	// 1. Workspace-widening guard: agent-reported cwd=$HOME, explicit cwd=$HOME,
+	// makoDir, and filesystem root "/" must all be rejected at import time.
+	if _, err := d.importExternalACPSessionLocal(t.Context(), &protocol.ImportExternalACPSession{
+		Agent:        "copilot",
+		AcpSessionId: "ext-copilot-escape",
+	}); err == nil {
+		t.Fatal("expected agent-reported cwd=$HOME import to be rejected")
+	}
+	for _, forbiddenDir := range []string{fakeHome, d.dir, string(filepath.Separator)} {
+		if _, err := d.importExternalACPSessionLocal(t.Context(), &protocol.ImportExternalACPSession{
+			Agent:        "copilot",
+			AcpSessionId: "manual-escape",
+			Cwd:          forbiddenDir,
+		}); err == nil {
+			t.Fatalf("expected forbidden cwd %q to be rejected", forbiddenDir)
+		}
+		if _, err := d.importExternalACPSessionLocal(t.Context(), &protocol.ImportExternalACPSession{
+			Agent:                 "copilot",
+			AcpSessionId:          "manual-extra-escape",
+			Cwd:                   project,
+			AdditionalDirectories: []string{forbiddenDir},
+		}); err == nil {
+			t.Fatalf("expected forbidden additional_directories %q to be rejected", forbiddenDir)
+		}
+	}
+
+	// 2. Segment idempotency: a session whose Conv.Segments already holds
+	// {Agent: "copilot", ACPSessionID: "ext-copilot-101"} (e.g. after switching
+	// agents) must return AlreadyExisted=true instead of creating a duplicate!
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "switched-session-1",
+		Def: sessionstore.Definition{
+			NodeID: d.config().NodeID,
+			Agent:  "claude",
+		},
+		Place: sessionstore.Place{Project: project},
+		Conv: sessionstore.Conversation{
+			Segments: []sessionstore.TranscriptSegment{{
+				Agent:        "copilot",
+				ACPSessionID: "ext-copilot-101",
+				SwitchedAt:   time.Now().UTC(),
+			}},
+		},
+	})
+	listed, err := d.listExternalACPSessionsLocal(t.Context(), &protocol.ListExternalACPSessions{
+		Agent: "copilot",
+		Cwd:   project,
+	})
+	if err != nil {
+		t.Fatalf("listExternalACPSessionsLocal: %v", err)
+	}
+	var found101 *protocol.ExternalACPSession
+	for _, s := range listed.GetSessions() {
+		if s.GetAcpSessionId() == "ext-copilot-101" {
+			found101 = s
+			break
+		}
+	}
+	if found101 == nil || !found101.GetAlreadyImported() || found101.GetMakoSessionId() != "switched-session-1" {
+		t.Fatalf("segment-tracked session not marked already_imported: %+v", found101)
+	}
+	impSeg, err := d.importExternalACPSessionLocal(t.Context(), &protocol.ImportExternalACPSession{
+		Agent:        "copilot",
+		AcpSessionId: "ext-copilot-101",
+	})
+	if err != nil {
+		t.Fatalf("importExternalACPSessionLocal(segment match): %v", err)
+	}
+	if !impSeg.GetAlreadyExisted() || impSeg.GetSession().GetId() != "switched-session-1" {
+		t.Fatalf("segment match created duplicate instead of returning switched-session-1: %+v", impSeg)
+	}
+
+	// 3. Peer ParentSessionId / ParentNodeId masking on BOTH stopped and live
+	// sessions whose parent is a direct-SSH session or ssh:* node.
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "ssh-parent-rec",
+		Def:   sessionstore.Definition{NodeID: "ssh:bastion", Agent: "shell"},
+		Place: sessionstore.Place{Project: project},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "stopped-child-of-ssh",
+		Def: sessionstore.Definition{
+			NodeID:       d.config().NodeID,
+			Agent:        "copilot",
+			Protocol:     agentspec.ProtocolACP,
+			Headless:     true,
+			ParentID:     "ssh-parent-rec",
+			ParentNodeID: "ssh:bastion",
+		},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ACPSessionID: "acp-stopped-ssh-parent"},
+	})
+	addHeadlessSession(t, d, "live-child-of-ssh", d.config().NodeID, "copilot", project, protocol.CapACP)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "live-child-of-ssh",
+		Def: sessionstore.Definition{
+			NodeID:       d.config().NodeID,
+			Agent:        "copilot",
+			Protocol:     agentspec.ProtocolACP,
+			Headless:     true,
+			ParentID:     "ssh-parent-rec",
+			ParentNodeID: "ssh:bastion",
+		},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ACPSessionID: "acp-live-ssh-parent"},
+	})
+
+	for _, acpID := range []string{"acp-stopped-ssh-parent", "acp-live-ssh-parent"} {
+		// Local caller sees unmasked parent fields.
+		localRes, err := d.importExternalACPSessionLocal(t.Context(), &protocol.ImportExternalACPSession{
+			Agent:        "copilot",
+			AcpSessionId: acpID,
+		})
+		if err != nil || !localRes.GetAlreadyExisted() {
+			t.Fatalf("local import(%s): res=%+v err=%v", acpID, localRes, err)
+		}
+		if localRes.GetSession().GetParentSessionId() != "ssh-parent-rec" || localRes.GetSession().GetParentNodeId() != "ssh:bastion" {
+			t.Fatalf("local caller parent unexpectedly masked for %s: %+v", acpID, localRes.GetSession())
+		}
+
+		// Mesh peer caller MUST have both ParentSessionId and ParentNodeId masked to "".
+		peerRes, err := d.importExternalACPSessionLocal(withFromPeer(t.Context()), &protocol.ImportExternalACPSession{
+			Agent:        "copilot",
+			AcpSessionId: acpID,
+		})
+		if err != nil || !peerRes.GetAlreadyExisted() {
+			t.Fatalf("peer import(%s): res=%+v err=%v", acpID, peerRes, err)
+		}
+		if peerRes.GetSession().GetParentSessionId() != "" || peerRes.GetSession().GetParentNodeId() != "" {
+			t.Fatalf("peer import(%s) leaked direct-SSH parent: ParentSessionId=%q ParentNodeId=%q",
+				acpID, peerRes.GetSession().GetParentSessionId(), peerRes.GetSession().GetParentNodeId())
+		}
+	}
+
+	// 4. SSH daemon tunnel restamping for ImportedExternalACPSession + streamFor revision gate.
+	d.ssh = &sshManager{
+		entries: map[string]*sshEntry{
+			"ssh:box": {
+				nodeID:     "ssh:box",
+				host:       config.SSHHost{ID: "box"},
+				link:       protocol.LinkUp,
+				activeMode: sshremote.FeatureSSHDaemon,
+				remoteNode: &protocol.Node{Id: "remote-internal-id", Revision: protocol.RevisionACPSessionDiscovery},
+			},
+			"ssh:oldbox": {
+				nodeID:     "ssh:oldbox",
+				host:       config.SSHHost{ID: "oldbox"},
+				link:       protocol.LinkUp,
+				activeMode: sshremote.FeatureSSHDaemon,
+				remoteNode: &protocol.Node{Id: "old-internal", Revision: protocol.RevisionACPSessionDiscovery - 1},
+			},
+		},
+	}
+
+	rawImported := &protocol.ImportedExternalACPSession{
+		Session: &protocol.SessionInfo{
+			Id:           "imp-remote-1",
+			NodeId:       "remote-internal-id",
+			ParentNodeId: "remote-internal-id",
+			Agent:        "copilot",
+		},
+		AlreadyExisted: false,
+	}
+	stamped := stampTunnelReply(d, "ssh:box", rawImported)
+	if stamped.GetSession().GetNodeId() != "ssh:box" || stamped.GetSession().GetParentNodeId() != "ssh:box" {
+		t.Fatalf("stampTunnelReply(ImportedExternalACPSession) = %+v, want NodeId & ParentNodeId = ssh:box", stamped.GetSession())
+	}
+	if rawImported.GetSession().GetNodeId() != "remote-internal-id" {
+		t.Fatal("stampTunnelReply mutated original ImportedExternalACPSession in place")
+	}
+
+	for _, oldReq := range []routed{
+		&protocol.ListExternalACPSessions{NodeId: "ssh:oldbox", Agent: "copilot"},
+		&protocol.ImportExternalACPSession{NodeId: "ssh:oldbox", Agent: "copilot", AcpSessionId: "ext-1"},
+	} {
+		if _, err := d.streamFor(t.Context(), oldReq); !protocol.HasCode(err, protocol.CodeUnsupported) {
+			t.Fatalf("streamFor(%T) on revision < RevisionACPSessionDiscovery = %v, want CodeUnsupported", oldReq, err)
+		}
 	}
 }

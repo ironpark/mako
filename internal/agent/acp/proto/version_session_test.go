@@ -108,6 +108,146 @@ func TestVersionCacheAndNegotiate(t *testing.T) {
 	}
 }
 
+func TestNegotiateStrictV1FallbackGuards(t *testing.T) {
+	t.Parallel()
+
+	raV1 := &router.Agent{V1: &acp1.RemoteAgent{}}
+	raV2 := &router.Agent{V2: &acp2.RemoteAgent{}}
+
+	t.Run("non_compat_errors_never_trigger_v1_fallback", func(t *testing.T) {
+		nonFallbackErrors := []struct {
+			name string
+			err  error
+		}{
+			{"auth_required_-32000", acpgo.AuthRequired("login required")},
+			{"method_not_found_-32601", &acpgo.RequestError{Code: acpgo.ErrorCodeMethodNotFound, Message: "Method not found"}},
+			{"request_cancelled_-32800", &acpgo.RequestError{Code: acpgo.ErrorCodeRequestCancelled, Message: "Request cancelled"}},
+			{"transient_internal_-32603", &acpgo.RequestError{Code: acpgo.ErrorCodeInternalError, Message: "internal server error: upstream timeout"}},
+			{"no_common_version", fmt.Errorf("%w: agent supports [3]", router.ErrNoCommonVersion)},
+			{"v1_already_attempted", MarkV1Attempted(acpgo.InvalidParams("v1 rejected params"))},
+			{"context_canceled", context.Canceled},
+		}
+
+		for _, tc := range nonFallbackErrors {
+			cache := &VersionCache{}
+			cmd := []string{os.Args[0], "no-fallback-" + tc.name}
+			var modes []string
+			_, _, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+				modes = append(modes, mode)
+				return nil, tc.err
+			})
+			if err == nil {
+				t.Fatalf("%s: expected error", tc.name)
+			}
+			if !slices.Equal(modes, []string{VersionAuto}) {
+				t.Fatalf("%s: modes = %v, want single [auto] attempt without strict-v1 respawn", tc.name, modes)
+			}
+			if cached, ok := cache.Load(BinaryCacheKey(cmd)); ok {
+				t.Fatalf("%s: unexpected cached version %q on error", tc.name, cached)
+			}
+		}
+	})
+
+	t.Run("cached_v2_auth_or_cancel_does_not_respawn_4x_or_downgrade", func(t *testing.T) {
+		cache := &VersionCache{}
+		cmd := []string{os.Args[0], "cached-v2-agent"}
+		key := BinaryCacheKey(cmd)
+		cache.Store(key, Version2)
+
+		for _, failErr := range []error{
+			acpgo.AuthRequired("token expired"),
+			&acpgo.RequestError{Code: acpgo.ErrorCodeRequestCancelled, Message: "cancelled"},
+			context.DeadlineExceeded,
+		} {
+			var modes []string
+			_, _, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+				modes = append(modes, mode)
+				return nil, failErr
+			})
+			if !errors.Is(err, failErr) {
+				t.Fatalf("err = %v, want %v", err, failErr)
+			}
+			if !slices.Equal(modes, []string{Version2}) {
+				t.Fatalf("modes = %v, want single [v2] attempt for %v", modes, failErr)
+			}
+		}
+
+		// A transient -32603 on cold start must NOT downgrade a v2 agent to v1.
+		transientCache := &VersionCache{}
+		transientCmd := []string{os.Args[0], "transient-v2-agent"}
+		transientFailedOnce := false
+		var modes []string
+		_, _, err := transientCache.Negotiate(VersionAuto, transientCmd, func(mode string) (*router.Agent, error) {
+			modes = append(modes, mode)
+			if !transientFailedOnce {
+				transientFailedOnce = true
+				return nil, &acpgo.RequestError{Code: acpgo.ErrorCodeInternalError, Message: "temporary service unavailable"}
+			}
+			return raV1, nil
+		})
+		if err == nil || !slices.Equal(modes, []string{VersionAuto}) {
+			t.Fatalf("transient v2 error should fail once without falling back to v1: err=%v modes=%v", err, modes)
+		}
+		// Next launch succeeds on v2 and caches v2.
+		_, ver, err := transientCache.Negotiate(VersionAuto, transientCmd, func(mode string) (*router.Agent, error) {
+			return raV2, nil
+		})
+		if err != nil || ver != Version2 {
+			t.Fatalf("recovery negotiate = (%q, %v), want v2", ver, err)
+		}
+	})
+
+	t.Run("v2_schema_or_version_rejection_falls_back_to_v1_and_surfaces_v1_error", func(t *testing.T) {
+		schemaErrors := []error{
+			&acpgo.RequestError{Code: acpgo.ErrorCodeUnsupportedProtocolVersion, Message: "protocolVersion 2 unsupported"},
+			&acpgo.RequestError{Code: acpgo.ErrorCodeInternalError, Message: "missing field `clientCapabilities` at line 1 column 42"},
+			&acpgo.RequestError{Code: acpgo.ErrorCodeParseError, Message: "failed to deserialize initialize schema"},
+		}
+		for i, v2Err := range schemaErrors {
+			cache := &VersionCache{}
+			cmd := []string{os.Args[0], fmt.Sprintf("strict-v1-ok-%d", i)}
+			var modes []string
+			ra, ver, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+				modes = append(modes, mode)
+				if mode == Version1 {
+					return raV1, nil
+				}
+				return nil, v2Err
+			})
+			if err != nil || ra != raV1 || ver != Version1 {
+				t.Fatalf("case %d: got (%v, %q, %v), want v1", i, ra, ver, err)
+			}
+			if !slices.Equal(modes, []string{VersionAuto, Version1}) {
+				t.Fatalf("case %d: modes = %v, want [auto v1]", i, modes)
+			}
+			if cached, ok := cache.Load(BinaryCacheKey(cmd)); !ok || cached != Version1 {
+				t.Fatalf("case %d: cached = (%q, %v), want (v1, true)", i, cached, ok)
+			}
+		}
+
+		// When strict-v1 fallback also fails, v1Err must be surfaced and nothing cached.
+		cache := &VersionCache{}
+		cmd := []string{os.Args[0], "strict-v1-both-fail"}
+		v2Err := &acpgo.RequestError{Code: acpgo.ErrorCodeUnsupportedProtocolVersion, Message: "v2 unsupported"}
+		v1Err := acpgo.AuthRequired("v1 api key missing")
+		_, _, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+			if mode == Version1 {
+				return nil, v1Err
+			}
+			return nil, v2Err
+		})
+		if err == nil || !strings.Contains(err.Error(), "v1 api key missing") {
+			t.Fatalf("expected v1Err surfaced on fallback failure, got %v", err)
+		}
+		if msg, ok := IsAuthRequiredError(err); !ok || !strings.Contains(msg, "v1 api key missing") {
+			t.Fatalf("IsAuthRequiredError on fallback failure = (%q, %v), want v1 auth error", msg, ok)
+		}
+		if cached, ok := cache.Load(BinaryCacheKey(cmd)); ok {
+			t.Fatalf("unexpected cached version %q when fallback failed", cached)
+		}
+	})
+}
+
 func pipeTransports(t *testing.T) (client, srv acpgo.Transport) {
 	t.Helper()
 	toClient, fromAgent := io.Pipe()

@@ -45,11 +45,14 @@ import (
 )
 
 const (
-	acpInitTimeout       = 45 * time.Second
-	acpCancelTimeout     = 5 * time.Second
-	acpCloseGrace        = 2 * time.Second
-	acpMaxStderrTailSize = 16 << 10
-	acpMaxToolOutputSize = 256 << 10
+	acpInitTimeout           = 45 * time.Second
+	acpCancelTimeout         = 5 * time.Second
+	acpCloseGrace            = 2 * time.Second
+	acpMaxStderrTailSize     = 16 << 10
+	acpMaxToolOutputSize     = 256 << 10
+	acpMaxHydratedRecords    = 4096
+	acpMaxHydratedBytes      = 16 << 20
+	acpMaxHydratedRecordText = 1 << 20
 )
 
 // acpVersionCache remembers the negotiated ACP protocol version ("v1" or "v2")
@@ -170,7 +173,7 @@ func (b *Bridge) ownsUpdate(id string) bool {
 //     blocking I/O, RPCs, approval waits, subprocess spawn/wait/kill, or hooks):
 //     - mu (sync.RWMutex): absorbs procMu, cfgMu, stateMu, turnMu,
 //     permGrantsMu, and termsMu. Guards process/session attachment lifecycle
-//     (exec, activePID, sess, hasExited, exitedCode), dynamic controls &
+//     (exec, sess, hasExited, exitedCode), dynamic controls &
 //     capability flags (legacyModes, currentMode, userMode, modeOpt,
 //     modelOpt, effortOpt, supports*, resumedFallback, lastUsage*), open-turn
 //     streaming/tools/v2Terms/commands state, v1 turn cancellation handle &
@@ -206,18 +209,19 @@ type Bridge struct {
 	watchStarted atomic.Bool
 	closeOnce    sync.Once
 
-	transport       detachableTransport
-	stdio           *core.StdioClient
-	execCore        *core.Client
-	coreMeta        corewire.ACPMeta
-	runID           string
-	agentPID        int
-	detached        atomic.Bool
-	checkpointReady atomic.Bool
-	checkpointWake  chan struct{}
-	exitStatus      atomic.Pointer[int64]
-	replaying       atomic.Bool
-	hydrating       atomic.Bool
+	transport         detachableTransport
+	stdio             *core.StdioClient
+	execCore          *core.Client
+	coreMeta          corewire.ACPMeta
+	runID             string
+	agentPID          int
+	detached          atomic.Bool
+	checkpointReady   atomic.Bool
+	checkpointWake    chan struct{}
+	exitStatus        atomic.Pointer[int64]
+	replaying         atomic.Bool
+	hydrating         atomic.Bool
+	pendingTranscript atomic.Bool
 
 	// Domain 1a: Blocking v2 session/prompt serialization.
 	v2PromptMu sync.Mutex
@@ -233,9 +237,11 @@ type Bridge struct {
 	checkpointBytes int
 
 	// Domain 3: Transcript record append / replay deduplication / fork stat.
-	transcriptMu    sync.Mutex
-	replayRecords   []acp.Record
-	hydratedRecords []acp.Record
+	transcriptMu      sync.Mutex
+	replayRecords     []acp.Record
+	hydratedRecords   []acp.Record
+	hydratedBytes     int
+	hydratedTruncated bool
 
 	// Domain 4: Unified short-held in-memory state lock (strict leaf).
 	mu sync.RWMutex
@@ -243,7 +249,6 @@ type Bridge struct {
 	// Process & session attachment state (guarded by mu).
 	exec       *sessionstore.Exec // current process/transport generation
 	directProc *acpDirectProcessTransport
-	activePID  int
 	sess       *session.Session
 	hasExited  bool
 	exitedCode int64
@@ -447,6 +452,9 @@ func (m *Manager) Start(
 		ConversationID: conversationID,
 		TranscriptPath: transcriptPath,
 	})
+	if transcriptPath != "" {
+		b.pendingTranscript.Store(true)
+	}
 	b.coreMeta.Transport = MetaTransport(transport)
 	if launch.ACP != nil {
 		b.coreMeta.Endpoint = launch.ACP.Endpoint
@@ -525,14 +533,15 @@ func (m *Manager) Start(
 		})
 	}
 
-	// Open Mako-owned JSONL transcript and publish atomically.
+	// Open Mako-owned JSONL transcript and publish atomically after flushing
+	// any buffered session/load hydration (and pre-writer live) records under
+	// transcriptMu so live updates can never land ahead of hydrated history.
 	writer, err := acp.OpenWriter(transcriptPath, conversationID, b.acpSessionID.Load(), project, agentName, protoVer)
 	if err != nil {
 		_ = b.Close()
 		return nil, fmt.Errorf("acp transcript: %w", err)
 	}
-	b.logWriter.Store(writer)
-	b.flushHydratedRecords(writer)
+	b.publishTranscriptWriter(writer)
 
 	if b.transport != nil {
 		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID.Load(), protoVer
@@ -593,30 +602,79 @@ func (b *Bridge) appendRecord(rec acp.Record) {
 		}
 		return
 	}
-	if b.hydrating.Load() {
-		b.hydratedRecords = append(b.hydratedRecords, rec)
+	if b.hydrating.Load() || (!b.replaying.Load() && b.pendingTranscript.Load()) {
+		b.bufferHydratedRecordLocked(rec)
+	}
+}
+
+func estimateHydratedRecordBytes(rec acp.Record) int {
+	n := 64 + len(rec.Type) + len(rec.ID) + len(rec.Text) + len(rec.Tool) + len(rec.Kind) + len(rec.Detail) + len(rec.Description)
+	for _, img := range rec.Images {
+		n += 16 + len(img)
+	}
+	for _, e := range rec.Entries {
+		n += 24 + len(e.Content) + len(e.Priority) + len(e.Status)
+	}
+	return n
+}
+
+func (b *Bridge) bufferHydratedRecordLocked(rec acp.Record) {
+	truncated := false
+	if len(rec.Text) > acpMaxHydratedRecordText {
+		rec.Text = truncateUTF8(rec.Text, acpMaxHydratedRecordText) + "…"
+		truncated = true
+	}
+	sz := estimateHydratedRecordBytes(rec)
+	b.hydratedRecords = append(b.hydratedRecords, rec)
+	b.hydratedBytes += sz
+	evicted := false
+	for len(b.hydratedRecords) > acpMaxHydratedRecords || (len(b.hydratedRecords) > 1 && b.hydratedBytes > acpMaxHydratedBytes) {
+		b.hydratedBytes -= estimateHydratedRecordBytes(b.hydratedRecords[0])
+		b.hydratedRecords[0] = acp.Record{}
+		b.hydratedRecords = b.hydratedRecords[1:]
+		evicted = true
+	}
+	if b.hydratedBytes < 0 {
+		b.hydratedBytes = 0
+	}
+	if cap(b.hydratedRecords) > 256 && cap(b.hydratedRecords) > 2*len(b.hydratedRecords) {
+		b.hydratedRecords = slices.Clone(b.hydratedRecords)
+	}
+	if (truncated || evicted) && !b.hydratedTruncated {
+		b.hydratedTruncated = true
+		b.runtime().Logger().Warn(
+			"acp session/load hydration exceeded memory cap; truncating buffered history",
+			"session", b.sessionID,
+			"max_records", acpMaxHydratedRecords,
+			"max_bytes", acpMaxHydratedBytes,
+		)
 	}
 }
 
 func (b *Bridge) discardHydratedRecords() {
 	b.transcriptMu.Lock()
 	b.hydratedRecords = nil
+	b.hydratedBytes = 0
+	b.hydratedTruncated = false
 	b.transcriptMu.Unlock()
 }
 
-func (b *Bridge) flushHydratedRecords(w *acp.Writer) {
+func (b *Bridge) publishTranscriptWriter(w *acp.Writer) {
 	if w == nil {
 		return
 	}
 	b.transcriptMu.Lock()
-	records := b.hydratedRecords
-	b.hydratedRecords = nil
-	b.transcriptMu.Unlock()
-	for _, rec := range records {
+	defer b.transcriptMu.Unlock()
+	for _, rec := range b.hydratedRecords {
 		if err := w.Append(rec); err != nil {
 			b.runtime().Logger().Warn("acp transcript hydrate append failed", "session", b.sessionID, "type", rec.Type, "err", err)
 		}
 	}
+	b.hydratedRecords = nil
+	b.hydratedBytes = 0
+	b.hydratedTruncated = false
+	b.logWriter.Store(w)
+	b.pendingTranscript.Store(false)
 }
 
 func transcriptFileHasContent(path string) bool {
@@ -685,7 +743,12 @@ func (b *Bridge) SpawnAndInitialize(ctx context.Context, verPref string, allowFS
 
 	newV1 := func(_ *acp1.ClientSideConnection) acp1.Client { return b.V1Client(allowFS, allowTerm) }
 	spawnWith := func(mode string) (*router.Agent, error) {
-		conn := acpproto.NewConnector(mode, newV1, v1Init, b.newV2Client, v2Init)
+		var v1Attempted atomic.Bool
+		trackedNewV1 := func(c *acp1.ClientSideConnection) acp1.Client {
+			v1Attempted.Store(true)
+			return newV1(c)
+		}
+		conn := acpproto.NewConnector(mode, trackedNewV1, v1Init, b.newV2Client, v2Init)
 		// An endpoint-only agent is dialed (startTransport), with or
 		// without a core: there is no process for one to own. A session of
 		// one needs a core all the same (Daemon.checkLaunch).
@@ -711,10 +774,17 @@ func (b *Bridge) SpawnAndInitialize(ctx context.Context, verPref string, allowFS
 					_ = b.execCore.Close(acpCloseGrace)
 					b.execCore = nil
 				}
+				if v1Attempted.Load() {
+					err = acpproto.MarkV1Attempted(err)
+				}
 			}
 			return ra, err
 		}
-		return conn.Connect(ctx, dialDirect, acpgo.WithShutdownTimeout(acpCloseGrace))
+		ra, err := conn.Connect(ctx, dialDirect, acpgo.WithShutdownTimeout(acpCloseGrace))
+		if err != nil && v1Attempted.Load() {
+			err = acpproto.MarkV1Attempted(err)
+		}
+		return ra, err
 	}
 
 	ra, protoVer, err := acpVersionCache.Negotiate(verPref, b.launch.Command, spawnWith)
@@ -728,14 +798,13 @@ func (b *Bridge) SpawnAndInitialize(ctx context.Context, verPref string, allowFS
 		return nil, "", fmt.Errorf("acp %s initialize failed: %w", b.agentName, err)
 	}
 
-	// Clean up any rejected earlier probe processes and capture active PID / tree.
+	// Clean up any rejected earlier probe processes and capture active tree.
 	closeSpawnedProcs(true)
 	procMu.Lock()
 	if n := len(spawnedProcs); n > 0 && spawnedProcs[n-1] != nil {
 		active := spawnedProcs[n-1]
 		b.mu.Lock()
 		b.directProc = active
-		b.activePID = active.PID()
 		b.mu.Unlock()
 	}
 	procMu.Unlock()
@@ -781,6 +850,10 @@ func (b *Bridge) authenticate(ctx context.Context, methodID string) error {
 // update queue that would grow indefinitely when updates arrive on acpV2Client.
 func (b *Bridge) openOrResumeSession(ctx context.Context, servers []agent.Server, resumeID string, requireResume bool) error {
 	var prevSessionID string
+	// Mako-created ACP sessions always write a non-empty JSONL header record in
+	// acp.OpenWriter during initial Start, so an empty/missing transcript file
+	// on resume uniquely identifies an imported external session awaiting its
+	// first session/load transcript hydration.
 	hydrateExternal := resumeID != "" && b.TranscriptPath() != "" && !transcriptFileHasContent(b.TranscriptPath())
 	res, err := acpproto.OpenOrResume(ctx, b.agent, acpproto.OpenRequest{
 		AgentName:       b.agentName,
@@ -804,6 +877,7 @@ func (b *Bridge) openOrResumeSession(ctx context.Context, servers []agent.Server
 			b.acpSessionID.Store(id)
 			b.replaying.Store(true)
 			if hydrateExternal {
+				b.pendingTranscript.Store(true)
 				b.hydrating.Store(true)
 			}
 		},
@@ -1098,6 +1172,8 @@ func (b *Bridge) Close() error {
 		}
 
 		b.flushOpenMessage()
+		b.pendingTranscript.Store(false)
+		b.discardHydratedRecords()
 		if w := b.logWriter.Swap(nil); w != nil {
 			_ = w.Close()
 		}
@@ -1381,12 +1457,7 @@ func (b *Bridge) observeStdio(ev core.StdioEvent) (bool, error) {
 		}
 		upd, ok, err := acpproto.DecodeUpdateJSON(b.protoVersion, msg.Params)
 		if err != nil {
-			// Match direct acp-go connection resilience: skip malformed or
-			// vendor-quirk session/update payloads without tearing down the
-			// live ACP session.
-			b.runtime().Logger().Warn("acp session/update decode skipped", "session", b.sessionID, "agent", b.agentName, "err", err)
-			b.applied = ev.Seq
-			return false, nil
+			return false, err
 		}
 		if ok {
 			if err := b.HandleSessionUpdate(b.ctx, upd); err != nil {
@@ -1570,6 +1641,8 @@ func (b *Bridge) Detach() error {
 			_ = b.agent.Close()
 		}
 		b.closeAllTerminals()
+		b.pendingTranscript.Store(false)
+		b.discardHydratedRecords()
 		if w := b.logWriter.Swap(nil); w != nil {
 			err = errors.Join(err, w.Close())
 		}

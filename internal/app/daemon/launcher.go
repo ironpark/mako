@@ -413,7 +413,7 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 				AgentName: st.req.GetAgent(),
 				Profile:   st.req.GetProfile(),
 				Dir:       st.req.GetProject(),
-				ExtraDirs: d.projectDirs(st.req.GetProject()),
+				ExtraDirs: d.sessionExtraDirs(st.req.GetProject(), st.prior),
 				Origin:    st.origin,
 			})
 		}
@@ -826,12 +826,42 @@ func prepareLocalLaunchCommon(
 		Project:  req.GetProject(),
 		Worktree: proto.CloneOf(req.GetWorktree()),
 	}
+	if existed && len(previous.Place.ExtraDirs) > 0 &&
+		(previous.Place.Project == "" || filepath.Clean(previous.Place.Project) == filepath.Clean(place.Project)) {
+		place.ExtraDirs = slices.Clone(previous.Place.ExtraDirs)
+	}
 	if existed && previous.Place.PromotionToken != "" &&
 		previous.Place.Worktree.GetPath() != "" &&
 		previous.Place.Worktree.GetPath() == place.Worktree.GetPath() {
 		place.PromotionToken = previous.Place.PromotionToken
 	}
 	return ctxOut, def, place, claimed, nil
+}
+
+// sessionExtraDirs combines subproject directories discovered under dir with
+// any per-session additional workspace directories persisted on rec.Place
+// (such as multi-root directories imported from an external ACP session).
+func (d *Daemon) sessionExtraDirs(dir string, rec *sessionstore.Record) []string {
+	base := d.projectDirs(dir)
+	if rec == nil || len(rec.Place.ExtraDirs) == 0 {
+		return base
+	}
+	cleanDir := ""
+	if dir != "" {
+		cleanDir = filepath.Clean(dir)
+	}
+	if rec.Place.Project != "" && cleanDir != "" && filepath.Clean(rec.Place.Project) != cleanDir {
+		return base
+	}
+	out := slices.Clone(base)
+	for _, extra := range rec.Place.ExtraDirs {
+		clean := filepath.Clean(strings.TrimSpace(extra))
+		if clean == "" || clean == "." || (cleanDir != "" && clean == cleanDir) || slices.Contains(out, clean) {
+			continue
+		}
+		out = append(out, clean)
+	}
+	return out
 }
 
 // -----------------------------------------------------------------------------
@@ -855,7 +885,7 @@ func (l *ptyLauncher) resolveLaunch(ctx context.Context, st *startState) (launch
 		AgentName: st.req.GetAgent(),
 		Profile:   st.req.GetProfile(),
 		Dir:       st.req.GetProject(),
-		ExtraDirs: st.d.projectDirs(st.req.GetProject()),
+		ExtraDirs: st.d.sessionExtraDirs(st.req.GetProject(), st.prior),
 		Origin:    st.origin,
 	})
 }
@@ -1097,7 +1127,7 @@ func (l *acpLauncher) resolveLaunch(ctx context.Context, st *startState) (launch
 		AgentName: st.req.GetAgent(),
 		Profile:   st.req.GetProfile(),
 		Dir:       st.req.GetProject(),
-		ExtraDirs: st.d.projectDirs(st.req.GetProject()),
+		ExtraDirs: st.d.sessionExtraDirs(st.req.GetProject(), st.prior),
 		Origin:    st.origin,
 	})
 }

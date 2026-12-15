@@ -33,7 +33,7 @@ func (b *Bridge) OpenReattachTranscript(s *session.Session, exec *sessionstore.E
 	if err != nil {
 		return err
 	}
-	b.logWriter.Store(writer)
+	b.publishTranscriptWriter(writer)
 	return nil
 }
 

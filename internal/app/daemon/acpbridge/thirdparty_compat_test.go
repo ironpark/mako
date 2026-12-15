@@ -116,8 +116,8 @@ func TestThirdPartyACPCLIHelper(t *testing.T) {
 				writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"deepseek-harness","version":"0.2.1"},"agentCapabilities":{"loadSession":false}}}`, id))
 			case "glm-strict-v1":
 				if msg.Params.ProtocolVersion != 1 {
-					// GLM wrapper returning -32000 server error when probing v2 initialize.
-					writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"protocolVersion 2 is not supported by glm-acp-bridge"}}`, id))
+					// GLM wrapper returning -32022 unsupported protocol version without data.supported.
+					writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32022,"message":"protocolVersion 2 is not supported by glm-acp-bridge"}}`, id))
 					continue
 				}
 				writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"glm-acp-bridge","version":"0.3.0"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}`, id))
@@ -336,7 +336,7 @@ func TestThirdPartyACPCLIWireCompatibility(t *testing.T) {
 			if err != nil {
 				t.Fatalf("OpenWriter: %v", err)
 			}
-			b.logWriter.Store(writer)
+			b.publishTranscriptWriter(writer)
 			b.StartLoops()
 			b.Attach(sess)
 

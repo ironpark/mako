@@ -192,7 +192,7 @@ logs read. Any other program runs as a plain terminal session.
 | Claude Code | Stable | Used daily: chat, subagents, hooks, approvals, status line, compaction |
 | Codex | Stable | Used daily; its subagents' display is read from Codex's source, not yet from a live run |
 | Antigravity (`agy`) | Beta | Hooks checked on a live run; chat read back from real transcripts |
-| ACP agents | Beta | Validated against v1/v2 ACP harnesses and third-party CLI wire protocols (`copilot --acp`, `opencode acp`, `gemini --experimental-acp`, `goose acp`, GLM/DeepSeek), with Settings presets, `session/list` discovery/import, and Windows Job Object teardown |
+| ACP agents | Beta | Validated against `acp-go` v1/v2 conformance suites and simulated wire-protocol harnesses for third-party CLIs (`copilot --acp`, `opencode acp`, `gemini --experimental-acp`, `goose acp`, GLM/DeepSeek; not yet against live proprietary binaries in CI), with Settings presets, `session/list` discovery/import, and Windows Job Object teardown |
 | pi, omp, omo | Experimental | Written from their published formats; the extension runs under Node in tests, not yet in the agents |
 | OpenCode, OmO on it | Experimental | Written from OpenCode's source; the plugin runs under Node in tests, not yet in OpenCode |
 | Shell | Stable | A terminal, nothing more to follow |

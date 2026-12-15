@@ -146,12 +146,12 @@ Configure ACP agents in `~/.mako/config.json` under `"agents"`, or through **Set
   mako acp presets
   mako acp presets --add copilot
   ```
-- **External session discovery & import**: When a configured ACP agent advertises `session/list`, discover its persisted sessions and import any session into Mako's session store (hydrating prior conversation turns via `session/load` when resumed):
+- **External session discovery & import**: When a configured ACP agent advertises `session/list`, discover its persisted sessions and import any session into Mako's session store (preserving `additionalDirectories` and hydrating prior conversation turns via `session/load` when resumed):
   ```sh
   mako acp sessions copilot [--cwd <dir>] [--unimported]
-  mako acp import copilot <acp-session-id> [--cwd <dir>] [--title <title>] [--attach]
+  mako acp import copilot <acp-session-id> [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach]
   ```
-- **SHA-256 verified binary installer**: Download raw binaries or `.tar.gz`/`.zip` archives over HTTPS and atomically install them only after SHA-256 verification succeeds:
+- **SHA-256 verified binary installer**: Download raw binaries or `.tar.gz`/`.zip` archives over HTTPS and atomically install them into `<mako-config-dir>/bin` (which Mako searches automatically alongside `PATH`) only after SHA-256 verification succeeds. Pass `--configure` to register the agent in `config.json` (and `--force` to overwrite an existing or built-in entry):
   ```sh
-  mako acp install copilot --url https://example.com/copilot.tar.gz --sha256 <64-hex> --configure
+  mako acp install copilot --url https://example.com/copilot.tar.gz --sha256 <64-hex> [--configure] [--force]
   ```

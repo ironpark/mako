@@ -198,7 +198,11 @@ func (c *winExecChild) Signal(int) error {
 	case <-c.exited:
 		return nil
 	default:
-		_ = c.job.Terminate(1)
+		if c.job != nil {
+			if err := c.job.Terminate(1); err == nil {
+				return nil
+			}
+		}
 		return windows.TerminateProcess(c.process, 1)
 	}
 }
@@ -214,7 +218,6 @@ func (c *winExecChild) SweepAndClose(time.Duration, string) error {
 	case <-c.exited:
 	default:
 		_ = c.Signal(0)
-		_ = c.job.Terminate(1)
 		<-c.exited
 	}
 	_ = c.job.Close()

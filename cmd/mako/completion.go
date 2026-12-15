@@ -249,15 +249,7 @@ var cliCommandCatalog = []cliCommandSpec{
 						ValueName:  "preset",
 						Summary:    "Quick-add a built-in ACP preset to config.json",
 						DoubleDash: true,
-						Value: valueSpec{
-							Choices: []completionItem{
-								{Value: "copilot", Description: "GitHub Copilot CLI (copilot --acp)"},
-								{Value: "opencode-acp", Description: "OpenCode ACP (opencode acp)"},
-								{Value: "gemini-acp", Description: "Gemini CLI ACP (gemini --experimental-acp)"},
-								{Value: "goose-acp", Description: "Block Goose ACP (goose acp)"},
-								{Value: "claude-acp", Description: "Claude Code ACP (claude-code-acp)"},
-							},
-						},
+						Value:      valueSpec{Choices: acpPresetCompletionChoices()},
 					},
 					{Name: "name", ValueName: "agent", Summary: "Override agent key when adding a preset", DoubleDash: true},
 					{Name: "force", Summary: "Overwrite existing agent configuration when adding", DoubleDash: true},
@@ -281,6 +273,7 @@ var cliCommandCatalog = []cliCommandSpec{
 				Interleaved: true,
 				Flags: []cliFlagSpec{
 					{Name: "cwd", ValueName: "dir", Summary: "Workspace directory (auto-resolved via session/list when omitted)", DoubleDash: true, Value: dirValue},
+					{Name: "add-dir", ValueName: "dir", Summary: "Additional workspace directory (repeatable)", DoubleDash: true, Value: dirValue},
 					{Name: "title", ValueName: "title", Summary: "Custom session title override", DoubleDash: true},
 					{Name: "attach", Summary: "Resume and attach to the imported session immediately", DoubleDash: true},
 					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
@@ -297,7 +290,7 @@ var cliCommandCatalog = []cliCommandSpec{
 				Flags: []cliFlagSpec{
 					{Name: "url", ValueName: "url", Summary: "HTTPS download URL for the binary or archive", DoubleDash: true},
 					{Name: "sha256", ValueName: "hex", Summary: "Expected 64-character hex SHA-256 checksum", DoubleDash: true},
-					{Name: "dir", ValueName: "dir", Summary: "Installation directory (default: ~/.mako/bin)", DoubleDash: true, Value: dirValue},
+					{Name: "dir", ValueName: "dir", Summary: "Installation directory (default: <mako-config-dir>/bin)", DoubleDash: true, Value: dirValue},
 					{
 						Name:       "format",
 						ValueName:  "format",
@@ -312,10 +305,11 @@ var cliCommandCatalog = []cliCommandSpec{
 						},
 					},
 					{Name: "configure", Summary: "Register or update the ACP agent in config.json", DoubleDash: true},
+					{Name: "force", Summary: "Overwrite an existing or built-in agent entry when --configure is set", DoubleDash: true},
 					{Name: "allow-insecure-http", Summary: "Permit plain http:// URLs for non-loopback mirrors", DoubleDash: true},
 					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
-				Args: []cliArgSpec{{Name: "name-or-preset"}},
+				Args: []cliArgSpec{{Name: "name-or-preset", Value: valueSpec{Choices: acpPresetCompletionChoices()}}},
 			},
 		},
 	},

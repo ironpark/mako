@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/acp-go/acp1"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
@@ -31,16 +32,16 @@ func TestACPProcessTreeHelper(t *testing.T) {
 
 	case "terminal-parent":
 		child := exec.Command(os.Args[0], "-test.run=^TestACPProcessTreeHelper$")
-		child.Env = append(os.Environ(), acpTreeTestHelperEnv+"=grandchild")
+		child.Env = agent.BuildChildEnv(os.Environ(), map[string]string{acpTreeTestHelperEnv: "grandchild"})
+		if os.Getenv("TEST_INHERIT_STDIO") != "" {
+			child.Stdout = os.Stdout
+			child.Stderr = os.Stderr
+		}
 		if err := child.Start(); err != nil {
 			os.Exit(2)
 		}
-		if pidFile := os.Getenv("MAKO_ACP_TEST_PID_FILE"); pidFile != "" {
-			_ = os.WriteFile(pidFile+".tmp", []byte(strconv.Itoa(child.Process.Pid)), 0o600)
-			_ = os.Rename(pidFile+".tmp", pidFile)
-		}
 		fmt.Println(child.Process.Pid)
-		if os.Getenv("MAKO_ACP_TEST_EXIT_EARLY") != "" {
+		if os.Getenv("MAKO_ACP_TEST_EXIT_EARLY") != "" || os.Getenv("TEST_EXIT_EARLY") != "" {
 			os.Exit(0)
 		}
 		time.Sleep(time.Minute)
@@ -48,7 +49,13 @@ func TestACPProcessTreeHelper(t *testing.T) {
 
 	case "acp-v1-agent":
 		child := exec.Command(os.Args[0], "-test.run=^TestACPProcessTreeHelper$")
-		child.Env = append(os.Environ(), acpTreeTestHelperEnv+"=grandchild")
+		child.Env = agent.BuildChildEnv(os.Environ(), map[string]string{acpTreeTestHelperEnv: "grandchild"})
+		if os.Getenv("MAKO_ACP_TEST_INHERIT_STDERR") != "" {
+			child.Stderr = os.Stderr
+		}
+		if os.Getenv("MAKO_ACP_TEST_INHERIT_STDOUT") != "" {
+			child.Stdout = os.Stdout
+		}
 		if err := child.Start(); err != nil {
 			os.Exit(2)
 		}
@@ -85,6 +92,12 @@ func TestACPProcessTreeHelper(t *testing.T) {
 				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}}`+"\n", string(req.ID))
 			case "session/new":
 				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-tree-1"}}`+"\n", string(req.ID))
+				if os.Getenv("MAKO_ACP_TEST_EXIT_EARLY") != "" {
+					// Write a final stdout notification right before exiting while the
+					// grandchild still holds inherited stderr (and/or stdout) open.
+					fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-tree-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"final-before-early-exit"}}}}` + "\n")
+					os.Exit(0)
+				}
 			default:
 				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", string(req.ID))
 			}
@@ -235,22 +248,19 @@ func TestV1ClientTerminalKillAndReleaseCleanGrandchildren(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = b.Close() })
 
-	spawnTerm := func(name string) (acp1.TerminalID, int) {
+	spawnTerm := func(name string, extraEnv ...acp1.EnvVariable) (acp1.TerminalID, int) {
 		t.Helper()
-		pidFile := filepath.Join(proj, name+".pid")
+		envVars := append([]acp1.EnvVariable{{Name: "TEST_TERM_CASE", Value: name}}, extraEnv...)
 		resp, err := b.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 			SessionID: "acp-s1",
 			Command:   os.Args[0],
 			Args:      []string{"-test.run=^TestACPProcessTreeHelper$"},
 			Cwd:       &proj,
-			Env: []acp1.EnvVariable{
-				{Name: "TEST_TERM_CASE", Value: name},
-			},
+			Env:       envVars,
 		})
 		if err != nil {
 			t.Fatalf("CreateTerminal(%s): %v", name, err)
 		}
-		_ = pidFile
 		var grandchildPID int
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -308,12 +318,164 @@ func TestV1ClientTerminalKillAndReleaseCleanGrandchildren(t *testing.T) {
 	}
 	waitTestPIDGone(t, gpid2)
 
-	// 3. Bridge.Close tears down any remaining client-hosted terminals + grandchildren.
+	// 3. Early-exiting parent (MAKO_ACP_TEST_EXIT_EARLY / TEST_EXIT_EARLY) whose
+	// grandchild holds inherited stdout+stderr open reports exit code 0 after
+	// WaitDelay and reaps the grandchild on ReleaseTerminal.
+	tidEarly, gpidEarly := spawnTerm("early-exit",
+		acp1.EnvVariable{Name: "TEST_INHERIT_STDIO", Value: "1"},
+		acp1.EnvVariable{Name: "TEST_EXIT_EARLY", Value: "1"},
+	)
+	waitResp, err := b.WaitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{
+		SessionID:  "acp-s1",
+		TerminalID: tidEarly,
+	})
+	if err != nil {
+		t.Fatalf("WaitForTerminalExit(early-exit): %v", err)
+	}
+	if waitResp.ExitCode == nil || *waitResp.ExitCode != 0 {
+		t.Fatalf("WaitForTerminalExit(early-exit) code = %v, want 0", waitResp.ExitCode)
+	}
+	if _, err := b.ReleaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{
+		SessionID:  "acp-s1",
+		TerminalID: tidEarly,
+	}); err != nil {
+		t.Fatalf("ReleaseTerminal(tidEarly): %v", err)
+	}
+	waitTestPIDGone(t, gpidEarly)
+
+	// 4. Bridge.Close tears down any remaining client-hosted terminals + grandchildren.
 	_, gpid3 := spawnTerm("close")
 	if err := b.Close(); err != nil {
 		t.Fatalf("Bridge.Close: %v", err)
 	}
 	waitTestPIDGone(t, gpid3)
+}
+
+func TestDirectACPSubprocessEarlyExitWithInheritedStderrDoesNotDeadlock(t *testing.T) {
+	makoHome := t.TempDir()
+	t.Setenv("MAKO_HOME", makoHome)
+	proj := t.TempDir()
+
+	for _, tc := range []struct {
+		name          string
+		inheritStdout bool
+	}{
+		{name: "grandchild_holds_stderr", inheritStdout: false},
+		{name: "grandchild_holds_stderr_and_stdout", inheritStdout: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidDir := t.TempDir()
+			cmd := []string{os.Args[0], "-test.run=^TestACPProcessTreeHelper$", "--", "early-exit-" + tc.name}
+			acpVersionCache.Delete(acpprotoCacheKeyForTest(cmd))
+
+			env := map[string]string{
+				acpTreeTestHelperEnv:           "acp-v1-agent",
+				"MAKO_ACP_TEST_PID_DIR":        pidDir,
+				"MAKO_ACP_TEST_EXIT_EARLY":     "1",
+				"MAKO_ACP_TEST_INHERIT_STDERR": "1",
+			}
+			if tc.inheritStdout {
+				env["MAKO_ACP_TEST_INHERIT_STDOUT"] = "1"
+			}
+
+			convID := bridgehost.NewUUID()
+			logPath := acp.LogPath(makoHome, convID)
+			mgr := NewManager(ManagerConfig{
+				StaticRuntime: bridgehost.RuntimeConfig{
+					ConfigDir: makoHome,
+					RunDir:    filepath.Join(makoHome, "run"),
+				},
+			})
+			b := mgr.NewBridge(BridgeOptions{
+				SessionID:      "sess-early-" + tc.name,
+				AgentName:      "early-tree-agent",
+				Project:        proj,
+				ConversationID: convID,
+				TranscriptPath: logPath,
+				Launch: agentspec.Launch{
+					Launch: agent.Launch{
+						Command: cmd,
+						Env:     env,
+					},
+					Protocol: agentspec.ProtocolACP,
+					ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1},
+				},
+			})
+			b.pendingTranscript.Store(true)
+			t.Cleanup(func() { _ = b.Close() })
+
+			ra, ver, err := b.SpawnAndInitialize(b.ctx, agentspec.ACPVersion1, false, false)
+			if err != nil {
+				t.Fatalf("SpawnAndInitialize: %v", err)
+			}
+			b.applyMu.Lock()
+			b.agent = ra
+			b.protoVersion = ver
+			b.applyMu.Unlock()
+
+			pids := readRecordedPIDs(t, pidDir)
+			for _, pid := range pids {
+				pid := pid
+				t.Cleanup(func() {
+					if p, err := os.FindProcess(pid); err == nil {
+						_ = p.Kill()
+					}
+				})
+			}
+			if len(pids) != 1 {
+				t.Fatalf("expected 1 grandchild PID, got %v", pids)
+			}
+			writer, err := acp.OpenWriter(logPath, convID, "sess-tree-1", proj, "early-tree-agent", ver)
+			if err != nil {
+				t.Fatalf("OpenWriter: %v", err)
+			}
+			b.publishTranscriptWriter(writer)
+			b.StartLoops()
+
+			// openOrResumeSession triggers session/new, after which the child writes
+			// a final session/update chunk and exits immediately while its grandchild
+			// still holds inherited stderr (and stdout) open.
+			if err := b.openOrResumeSession(t.Context(), nil, "", false); err != nil {
+				t.Fatalf("openOrResumeSession: %v", err)
+			}
+
+			select {
+			case <-b.procExited:
+			case <-time.After(5 * time.Second):
+				t.Fatal("watchProcess deadlocked after ACP child exited with grandchild holding inherited pipe open")
+			}
+
+			for _, pid := range pids {
+				waitTestPIDGone(t, pid)
+			}
+
+			b.mu.RLock()
+			exitCode := b.exitedCode
+			b.mu.RUnlock()
+			if exitCode != 0 {
+				t.Fatalf("exitedCode = %d, want 0 (exec.ErrWaitDelay must normalize to clean exit 0)", exitCode)
+			}
+
+			closeDone := make(chan error, 1)
+			go func() { closeDone <- b.Close() }()
+			select {
+			case cerr := <-closeDone:
+				if cerr != nil {
+					t.Fatalf("Bridge.Close: %v", cerr)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("Bridge.Close deadlocked")
+			}
+
+			rawLog, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", logPath, err)
+			}
+			if !strings.Contains(string(rawLog), "final-before-early-exit") {
+				t.Fatalf("final stdout frame truncated before EOF drain: got %q", string(rawLog))
+			}
+		})
+	}
 }
 
 func acpprotoCacheKeyForTest(cmd []string) string {

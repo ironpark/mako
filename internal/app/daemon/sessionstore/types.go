@@ -214,16 +214,19 @@ type Meta struct {
 	Rev       uint64 `json:"rev,omitempty"`
 }
 
-// Place records the session's current project directory, worktree descriptor,
-// and deterministic PromotionToken linking to promotions.json.
+// Place records the session's current project directory, optional additional
+// workspace directories, worktree descriptor, and deterministic PromotionToken
+// linking to promotions.json.
 type Place struct {
 	Project        string             `json:"project,omitempty"`
+	ExtraDirs      []string           `json:"extra_dirs,omitempty"`
 	Worktree       *protocol.Worktree `json:"worktree,omitempty"`
 	PromotionToken string             `json:"promotion_token,omitempty"`
 }
 
 type placeJSON struct {
 	Project        string          `json:"project,omitempty"`
+	ExtraDirs      []string        `json:"extra_dirs,omitempty"`
 	Worktree       json.RawMessage `json:"worktree,omitempty"`
 	PromotionToken string          `json:"promotion_token,omitempty"`
 }
@@ -239,6 +242,7 @@ func (p Place) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(placeJSON{
 		Project:        p.Project,
+		ExtraDirs:      slices.Clone(p.ExtraDirs),
 		Worktree:       rawWT,
 		PromotionToken: p.PromotionToken,
 	})
@@ -258,6 +262,7 @@ func (p *Place) UnmarshalJSON(data []byte) error {
 	}
 	*p = Place{
 		Project:        raw.Project,
+		ExtraDirs:      slices.Clone(raw.ExtraDirs),
 		Worktree:       wt,
 		PromotionToken: raw.PromotionToken,
 	}
@@ -265,6 +270,7 @@ func (p *Place) UnmarshalJSON(data []byte) error {
 }
 
 func (p Place) Clone() Place {
+	p.ExtraDirs = slices.Clone(p.ExtraDirs)
 	p.Worktree = proto.CloneOf(p.Worktree)
 	return p
 }

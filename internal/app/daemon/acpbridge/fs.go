@@ -149,15 +149,24 @@ type acpManagedTerminal struct {
 
 	mu         sync.Mutex
 	exitStatus *acp1.TerminalExitStatus
+	orphanLeft bool
 }
 
 // kill interrupts the terminal's command and everything it spawned, keeping
 // its ID live so a WaitForTerminalExit blocked on it unwinds. Calling
 // mt.tree.Kill unconditionally ensures a Win32 Job Object terminates surviving
 // background grandchildren even if the root shell command already exited, while
-// Unix KillProcessGroup checks mt.exited internally to avoid PID reuse.
+// Unix KillProcessGroup checks mt.exited internally to avoid PID reuse (and
+// sweeps surviving process-group orphans once if cmd.Wait hit ErrWaitDelay).
 func (mt *acpManagedTerminal) kill() {
 	mt.tree.Kill(mt.exited, acpTerminalKillGrace)
+	mt.mu.Lock()
+	orphan := mt.orphanLeft
+	mt.orphanLeft = false
+	mt.mu.Unlock()
+	if orphan {
+		mt.tree.Kill(nil, 0)
+	}
 }
 
 // release kills the terminal and frees its process tree: on Windows, closing
@@ -1212,6 +1221,10 @@ func (b *Bridge) CreateTerminal(ctx context.Context, params *acp1.CreateTerminal
 
 	go func() {
 		err := cmd.Wait()
+		waitDelayHit := errors.Is(err, exec.ErrWaitDelay)
+		if waitDelayHit && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 0 {
+			err = nil
+		}
 		status := &acp1.TerminalExitStatus{}
 		if err == nil {
 			code := uint32(0)
@@ -1232,6 +1245,7 @@ func (b *Bridge) CreateTerminal(ctx context.Context, params *acp1.CreateTerminal
 		}
 		mt.mu.Lock()
 		mt.exitStatus = status
+		mt.orphanLeft = waitDelayHit
 		mt.mu.Unlock()
 		close(mt.exited)
 	}()
