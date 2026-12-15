@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"github.com/ironpark/mako/internal/app/gui/signal"
+
 	"context"
 	"fmt"
 	"image"
@@ -212,16 +214,16 @@ func (m *model) filesRoot() fileRoot {
 	sel := m.layout.activeTab()
 	switch {
 	case isDocTab(sel):
-		return m.layout.Docs.Get()[sel].Root
+		return signal.Get(m.layout.Docs)[sel].Root
 	case isDiffTab(sel):
-		return m.layout.Diffs.Get()[sel].Root
+		return signal.Get(m.layout.Diffs)[sel].Root
 	case isPluginTab(sel):
-		if r := m.layout.PluginTabs.Get()[sel].Root; r.Path != "" {
+		if r := signal.Get(m.layout.PluginTabs)[sel].Root; r.Path != "" {
 			return r
 		}
 	}
-	curScope := m.chrome.Scope.Get()
-	defs := m.Spaces.Get().Projects
+	curScope := signal.Get(m.chrome.Scope)
+	defs := signal.Get(m.Spaces).Projects
 	if s, ok := sessionIn(m.sessions.list(), sel); ok {
 		if curScope.Section == "" || curScope.holds(sessionScope(defs, s)) {
 			return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
@@ -240,7 +242,7 @@ func (m *model) filesRoot() fileRoot {
 // set, keeping what was read before on show until the new entries come.
 func (m *model) loadDir(node, path string, force bool) {
 	key := dirKey(node, path)
-	dirs := ggui.Peek(m.files.Dirs)
+	dirs := signal.Peek(m.files.Dirs)
 	if l, ok := dirs[key]; ok && (l.Loading || !force) {
 		return
 	}
@@ -248,19 +250,19 @@ func (m *model) loadDir(node, path string, force bool) {
 	l := next[key]
 	l.Loading = true
 	next[key] = l
-	m.files.Dirs.Set(next)
+	signal.Set(m.files.Dirs, next)
 
 	req := &protocol.ListDir{NodeId: m.remoteID(node), Path: path}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Dir, error) {
 		return c.ListDir(ctx, req)
 	}, func(dir *protocol.Dir, err error) {
-		next := maps.Clone(ggui.Peek(m.files.Dirs))
+		next := maps.Clone(signal.Peek(m.files.Dirs))
 		if err != nil {
 			next[key] = dirListing{Err: err.Error()}
 		} else {
 			next[key] = dirListing{Entries: dir.GetEntries()}
 		}
-		m.files.Dirs.Set(next)
+		signal.Set(m.files.Dirs, next)
 	})
 }
 
@@ -271,10 +273,10 @@ func (m *model) loadDir(node, path string, force bool) {
 // folder picker is open on, as either goes anywhere there. A folder let
 // go of is read again when it is opened.
 func (m *model) pruneDirs() {
-	roots := ggui.Peek(m.Roots).Roots
-	open := ggui.Peek(m.files.Open)
-	picking := ggui.Peek(m.Pick.On)
-	dirs := ggui.Peek(m.files.Dirs)
+	roots := signal.Peek(m.Roots).Roots
+	open := signal.Peek(m.files.Open)
+	picking := signal.Peek(m.Pick.On)
+	dirs := signal.Peek(m.files.Dirs)
 	keep := func(key string, l dirListing) bool {
 		node, p := splitKey(key)
 		return l.Loading || open[key] || m.files.browsing[node] > 0 || picking && node == m.Pick.Node ||
@@ -291,21 +293,21 @@ func (m *model) pruneDirs() {
 		delete(next, key)
 	}
 	if next != nil {
-		m.files.Dirs.Set(next)
+		signal.Set(m.files.Dirs, next)
 	}
 }
 
 // refreshFiles reads the project again, every folder of it shown, and
 // every folder open in them.
 func (m *model) refreshFiles() {
-	for _, g := range ggui.Peek(m.diffChanges.FileGroups) {
+	for _, g := range signal.Peek(m.diffChanges.FileGroups) {
 		m.loadDiffChanges(g, true)
 	}
-	open := ggui.Peek(m.files.Open)
-	for _, r := range ggui.Peek(m.Roots).Roots {
+	open := signal.Peek(m.files.Open)
+	for _, r := range signal.Peek(m.Roots).Roots {
 		m.reloadOpen(r.Node, r.Path, open)
 	}
-	if p := ggui.Peek(m.files.Preview); p.Key != "" {
+	if p := signal.Peek(m.files.Preview); p.Key != "" {
 		m.openPreview(p.fileItem)
 	}
 }
@@ -327,14 +329,14 @@ func (m *model) children(it fileItem) []fileItem {
 	if !it.Dir || it.Stub {
 		return nil
 	}
-	l, ok := m.files.Dirs.Get()[it.Key]
+	l, ok := signal.Get(m.files.Dirs)[it.Key]
 	switch {
 	case l.Err != "":
 		return []fileItem{{Key: it.Key + "\x00stub", Name: l.Err, Stub: true}}
 	case !ok || (l.Loading && l.Entries == nil):
 		return []fileItem{{Key: it.Key + "\x00stub", Name: T("Loading…"), Stub: true}}
 	}
-	hidden := m.Prefs.Get().ShowHidden
+	hidden := signal.Get(m.Prefs).ShowHidden
 	items := make([]fileItem, 0, len(l.Entries))
 	for _, e := range l.Entries {
 		if !hidden && strings.HasPrefix(e.GetName(), ".") {
@@ -412,17 +414,17 @@ func baseName(p string) string { return path.Base(strings.ReplaceAll(p, `\`, "/"
 
 // toggleHidden shows or hides dotfiles in the Files tab.
 func (m *model) toggleHidden() {
-	m.Prefs.Update(func(p prefs) prefs { p.ShowHidden = !p.ShowHidden; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShowHidden = !p.ShowHidden; return p })
 }
 
 // toggleDir opens a closed folder, reading it, and closes an open one.
 func (m *model) toggleDir(it fileItem) {
-	open := maps.Clone(ggui.Peek(m.files.Open))
+	open := maps.Clone(signal.Peek(m.files.Open))
 	open[it.Key] = !open[it.Key]
 	if open[it.Key] {
 		m.loadDir(it.Node, it.Path, false)
 	}
-	m.files.Open.Set(open)
+	signal.Set(m.files.Open, open)
 }
 
 // fetchImage reads an image file from its node and decodes it, off the
@@ -456,9 +458,9 @@ func decodeImage(data []byte, svg bool) (decodedImage, error) {
 // openPreview reads an image into the preview under the tree; any other
 // file opens in a tab.
 func (m *model) openPreview(it fileItem) {
-	m.files.Preview.Set(filePreview{fileItem: it, Loading: true})
+	signal.Set(m.files.Preview, filePreview{fileItem: it, Loading: true})
 	fetchImage(m, it.Node, it.Path, ggui.Size{}, func(d decodedImage, err error) {
-		if ggui.Peek(m.files.Preview).Key != it.Key {
+		if signal.Peek(m.files.Preview).Key != it.Key {
 			return // another file was chosen meanwhile
 		}
 		p := filePreview{fileItem: it, File: d.File}
@@ -468,7 +470,7 @@ func (m *model) openPreview(it fileItem) {
 		case d.Img != nil:
 			p.Img = ggfx.NewImageFromImage(d.Img)
 		}
-		m.files.Preview.Set(p)
+		signal.Set(m.files.Preview, p)
 	})
 }
 
@@ -481,7 +483,7 @@ func (m *model) insertPath(id, path string) {
 	if id == "" {
 		return
 	}
-	root := ggui.Untrack(m.filesRoot)
+	root := signal.Untrack(m.filesRoot)
 	rel := path
 	if r := subfolder(path, root.Path); r != "" {
 		rel = r
@@ -504,7 +506,7 @@ func filesPanelView(m *model, at blockPlace) blockView {
 	hasRoots := ggui.Map(shown, func(p panelRoots) bool { return len(p.Roots) > 0 })
 	tools := ggui.View(shown, func(p panelRoots) ggui.Widget {
 		if len(p.Roots) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return filesHeaderRow(m, p, !at.Solo)
 	})
@@ -544,17 +546,17 @@ func filesPanelBody(m *model, withHeader bool) ggui.Widget {
 	// The project is read when it is shown, and a new one clears the
 	// preview of the last. Of a project of several folders, the session's
 	// own opens at first, and those left open are read.
-	ggui.Effect(func() ggui.Cleanup {
-		p := shown.Get()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		p := read.Get(shown)
 		if len(p.Roots) == 0 {
 			return nil
 		}
-		open := ggui.Peek(m.files.Open)
+		open := signal.Peek(m.files.Open)
 		own := p.own()
 		if _, seen := open[dirKey(own.Node, own.Path)]; p.multi() && !seen {
 			open = maps.Clone(open)
 			open[dirKey(own.Node, own.Path)] = true
-			m.files.Open.Set(open)
+			signal.Set(m.files.Open, open)
 		}
 		m.pruneDirs()
 		for _, r := range p.Roots {
@@ -562,10 +564,10 @@ func filesPanelBody(m *model, withHeader bool) ggui.Widget {
 				m.loadDir(r.Node, r.Path, false)
 			}
 		}
-		if pv := ggui.Peek(m.files.Preview); pv.Key != "" && !slices.ContainsFunc(p.Roots, func(r panelRoot) bool {
+		if pv := signal.Peek(m.files.Preview); pv.Key != "" && !slices.ContainsFunc(p.Roots, func(r panelRoot) bool {
 			return pv.Node == r.Node && strings.HasPrefix(pv.Path, r.Path)
 		}) {
-			m.files.Preview.Set(filePreview{})
+			signal.Set(m.files.Preview, filePreview{})
 		}
 		return nil
 	})
@@ -593,7 +595,7 @@ func (m *model) rootItems(p panelRoots) []fileItem {
 
 func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 	r := p.own()
-	roots := ggui.Derived(func() []fileItem { return m.rootItems(p) })
+	roots := ggui.Derived(func(read ggui.Read) []fileItem { return m.rootItems(p) })
 	// A folder of the project inside another is shown at the top, and not
 	// again in the one it is in: the tree keys a folder by where it is.
 	tops := map[string]bool{}
@@ -609,12 +611,12 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 		}
 		return slices.DeleteFunc(kids, func(k fileItem) bool { return tops[k.Key] })
 	}
-	marks := ggui.Derived(func() map[string]string {
-		return m.fileGitMarks(m.diffChanges.FileGroups.Get(), m.diffChanges.Groups.Get())
+	marks := ggui.Derived(func(read ggui.Read) map[string]string {
+		return m.fileGitMarks(read.Get(m.diffChanges.FileGroups), read.Get(m.diffChanges.Groups))
 	}).WithEqual(maps.Equal)
 	tree := ui.Tree(roots, func(it fileItem) string { return it.Key }, children,
 		func(item ggui.Readable[fileItem]) ggui.Widget {
-			it := ggui.Untrack(item.Get)
+			it := signal.Peek(item)
 			if it.Stub {
 				return muted(widget.Text(it.Name).Size(12.5).NoWrap().Ellipsis())
 			}
@@ -665,7 +667,7 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 	note := reveal(ggui.Map(m.files.Note, func(s string) bool { return s != "" }), func() ggui.Widget {
 		return widget.Box(widget.Row(
 			widget.Expanded(widget.TextOf(m.files.Note).Size(12).Color(skin.DotDown)),
-			iconButton("x", T("Dismiss"), func() { m.files.Note.Set("") }),
+			iconButton("x", T("Dismiss"), func() { signal.Set(m.files.Note, "") }),
 		).Gap(6)).Pad(4, 6, 4, 12)
 	})
 	hasPreview := ggui.Map(m.files.Preview, func(p filePreview) bool { return p.Key != "" })
@@ -680,8 +682,8 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 		m.copyInto(r.Node, r.Path, paths)
 	})
 	list = widget.DropZone(list, func(d widget.Dropped[pathDrag]) { m.dropInto(d.Value, root) })
-	list = ui.ContextMenuFunc(list, func() []ggui.Widget {
-		return append(folderItems(m, root, m.askFile), ui.MenuSeparator(), ui.MenuItem(T("Refresh"), m.refreshFiles))
+	list = ui.ContextMenuFunc(list, func() []ui.MenuEntry {
+		return append(folderItems(m, root, m.askFile), ui.MenuSeparator(), ui.MenuItem(T("Refresh"), signal.Action(m.refreshFiles)))
 	}).Name(T("File actions"))
 	if !withHeader {
 		split := ggui.State(0.55)
@@ -746,7 +748,7 @@ func previewPane(m *model) ggui.Widget {
 		case p.Err == "":
 			info = byteSize(p.File.GetSize())
 		}
-		var enlarge ggui.Widget = widget.Box()
+		var enlarge ggui.Widget = widget.EmptyBox()
 		if p.Img != nil {
 			enlarge = iconButton("maximize-2", T("Enlarge"), func() { m.showImage(p.Name, p.Img) })
 		}
@@ -760,7 +762,7 @@ func previewPane(m *model) ggui.Widget {
 				enlarge,
 				iconButton("terminal", T("Insert path in the message"), func() { m.insertPath("", path) }),
 				iconButton("copy", T("Copy path"), func() { ggui.CurrentClipboard().Write(path) }),
-				iconButton("x", T("Close preview"), func() { m.files.Preview.Set(filePreview{}); m.files.Sel.Set("") }),
+				iconButton("x", T("Close preview"), func() { signal.Set(m.files.Preview, filePreview{}); signal.Set(m.files.Sel, "") }),
 			).Gap(2),
 		)
 	})
@@ -773,7 +775,7 @@ func previewPane(m *model) ggui.Widget {
 			note = p.Err
 		case p.Img != nil:
 			// Clicked, it shows as large as the window allows.
-			img := widget.Pointer(widget.Image(p.Img).Alt(p.Name)).OnTap(func() { m.showImage(p.Name, p.Img) })
+			img := widget.Pointer(widget.Image(p.Img).Alt(p.Name)).OnTap(func(ggui.UI) { m.showImage(p.Name, p.Img) })
 			return widget.Padding(widget.Center(img), 12)
 		case p.File.GetTruncated():
 			note = Tf("An image of %s, too large to show.", byteSize(p.File.GetSize()))

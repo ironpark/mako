@@ -17,7 +17,9 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -112,16 +114,16 @@ func sonarSessions(m *model, id string) []string {
 // sonarButton opens session id's Sonar, saying how many processes its
 // team runs, as last counted.
 func sonarButton(m *model, id string, state *chatState) ggui.Widget {
-	count := ggui.Derived(func() int {
+	count := ggui.Derived(func(read ggui.Read) int {
 		n := 0
-		for _, list := range state.sonarCount.Get() {
+		for _, list := range read.Get(state.sonarCount) {
 			n += list
 		}
 		return n
 	})
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		load := func() { m.countSonar(id, state) }
-		ggui.UntrackDo(load)
+		signal.UntrackDo(load)
 		return m.every(10*time.Second, load)
 	})
 	return ggui.View(count, func(n int) ggui.Widget {
@@ -129,7 +131,7 @@ func sonarButton(m *model, id string, state *chatState) ggui.Widget {
 		if n > 0 {
 			face = append(face, muted(widget.Text(strconv.Itoa(n)).Size(11).Font(ggui.DefaultMonoFont()).NoWrap()))
 		}
-		button := ui.ButtonWith(widget.Row(face...).Gap(6).Align(widget.AlignCenter), func() { state.sonarOpen.Set(true) }).Ghost().Pad(3, 9).Name(T("Sonar"))
+		button := ui.ButtonWith(widget.Row(face...).Gap(6).Align(widget.AlignCenter), func(turn ggui.UI) { turn.Set(state.sonarOpen, true) }).Ghost().Pad(3, 9).Name(T("Sonar"))
 		return ui.Tooltip(button, T("What this session and its agents run"))
 	})
 }
@@ -149,7 +151,7 @@ func (m *model) countSonar(id string, state *chatState) {
 				}
 			}
 		}
-		state.sonarCount.Set(counts)
+		signal.Set(state.sonarCount, counts)
 	})
 }
 
@@ -209,7 +211,7 @@ func (m *model) killSessionProcess(sid string, pid int32, done func(error)) {
 // sonarDialog is session id's Sonar, while it is open.
 func sonarDialog(m *model, id string, state *chatState) ggui.Widget {
 	body := ggui.If(state.sonarOpen, func() ggui.Widget { return sonarBody(m, id, state) })
-	return ui.Dialog(state.sonarOpen, body).Name(T("Sonar")).Compact().CloseButton(false).Width(1060)
+	return surface.Present(state.sonarOpen, ui.Dialog("", body).Name(T("Sonar")).Compact().CloseButton(false).Width(1060))
 }
 
 func sonarBody(m *model, id string, state *chatState) ggui.Widget {
@@ -225,24 +227,24 @@ func sonarBody(m *model, id string, state *chatState) ggui.Widget {
 			if !mounted {
 				return
 			}
-			sv.supported.Set(supported)
+			signal.Set(sv.supported, supported)
 			if err != nil {
-				sv.problem.Set(nodeErr(err))
+				signal.Set(sv.problem, nodeErr(err))
 				return
 			}
-			sv.problem.Set("")
-			sv.procs.Set(got)
+			signal.Set(sv.problem, "")
+			signal.Set(sv.procs, got)
 		})
 		m.readSonarAgents(id, sv)
 	}
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		mounted = true
-		ggui.UntrackDo(refresh)
+		signal.UntrackDo(refresh)
 		stop := m.every(sonarRefresh, refresh)
 		return func() { mounted = false; stop() }
 	})
-	rows := ggui.Derived(func() []sonarRow {
-		return sonarRows(m, id, sv.procs.Get(), sv.omp.Get())
+	rows := ggui.Derived(func(read ggui.Read) []sonarRow {
+		return sonarRows(m, id, read.Get(sv.procs), read.Get(sv.omp))
 	})
 	tabs := ui.ToggleGroup(sv.view).Options([]sonarView{sonarAll, sonarAgents, sonarProcs}).Format(func(v sonarView) string {
 		switch v {
@@ -253,8 +255,8 @@ func sonarBody(m *model, id string, state *chatState) ggui.Widget {
 		}
 		return T("All")
 	}).Name(T("View"))
-	filters := uitheme.Override(func(t *uitheme.Theme) {
-		t.Muted = skin.Surface3.In(t)
+	filters := uitheme.Override(func(t *uitheme.Tokens) {
+		t.Muted = skin.Surface3.In(uitheme.New(*t))
 	}, tabs)
 	s, _ := m.session(id)
 	head := widget.Row(
@@ -263,11 +265,11 @@ func sonarBody(m *model, id string, state *chatState) ggui.Widget {
 		widget.Shrinkable(muted(widget.Text(prettyPath(s.GetProject())).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis())),
 		widget.Spacer(),
 		widget.Box(filters).Fill(skin.Sidebar).Pad(2).Radius(9),
-		iconButton("x", T("Close"), func() { state.sonarOpen.Set(false) }),
+		iconButton("x", T("Close"), func() { signal.Set(state.sonarOpen, false) }),
 	).Gap(10).Align(widget.AlignCenter)
-	shownRows := ggui.Derived(func() []sonarRow {
-		all := rows.Get()
-		view := sv.view.Get()
+	shownRows := ggui.Derived(func(read ggui.Read) []sonarRow {
+		all := read.Get(rows)
+		view := read.Get(sv.view)
 		var shown []sonarRow
 		for _, r := range all {
 			proc := r.Kind == sonarProc || r.Kind == sonarTask
@@ -283,7 +285,7 @@ func sonarBody(m *model, id string, state *chatState) ggui.Widget {
 		return shown
 	})
 	table := ggui.Reactive(func() ggui.Widget {
-		shown := shownRows.Get()
+		shown := signal.Get(shownRows)
 		var lines []ggui.Widget
 		for _, r := range shown {
 			lines = append(lines, sonarLine(m, id, sv, r))
@@ -294,16 +296,16 @@ func sonarBody(m *model, id string, state *chatState) ggui.Widget {
 		return skin.Scroll(widget.Column(lines...).Stretch())
 	})
 	note := ggui.Reactive(func() ggui.Widget {
-		if p := sv.problem.Get(); p != "" {
+		if p := signal.Get(sv.problem); p != "" {
 			return widget.Text(p).Size(11.5).Color(skin.DotDown)
 		}
-		if !sv.supported.Get() {
+		if !signal.Get(sv.supported) {
 			return muted(widget.Text(T("This node cannot read its processes: its agents alone are listed.")).Size(11.5))
 		}
-		return sonarFooter(m, id, sv, shownRows.Get())
+		return sonarFooter(m, id, sv, signal.Get(shownRows))
 	})
 	return widget.Box(widget.Column(
-		widget.Padding(widget.Column(head, ggui.Reactive(func() ggui.Widget { return sonarTotals(rows.Get()) })).Gap(12).Stretch(), 14, 16),
+		widget.Padding(widget.Column(head, ggui.Reactive(func() ggui.Widget { return sonarTotals(signal.Get(rows)) })).Gap(12).Stretch(), 14, 16),
 		sonarHeader(), hline(), widget.Expanded(table), hline(),
 		widget.Box(note).Pad(12, 16).Fill(skin.Surface1).Corners(ggui.Corners{BottomLeft: 12, BottomRight: 12}),
 	).Stretch()).Height(680).Fill(skin.Surface0).Radius(12)
@@ -321,12 +323,12 @@ func (m *model) readSonarAgents(id string, sv *sonarState) {
 				if err != nil {
 					return
 				}
-				next := maps.Clone(ggui.Peek(sv.omp))
+				next := maps.Clone(signal.Peek(sv.omp))
 				if next == nil {
 					next = map[string][]ompview.Subagent{}
 				}
 				next[sid] = list
-				sv.omp.Set(next)
+				signal.Set(sv.omp, next)
 			})
 		case sid != id:
 			m.readChat(sid, "", m.chatState(sid), func() bool { return true })
@@ -411,7 +413,7 @@ func ompSubRows(m *model, sid string, subs []ompview.Subagent, depth int) []sona
 // work, which no row stops: their agent stops them only all together.
 func chatSubRows(m *model, sid string, depth int) []sonarRow {
 	var out []sonarRow
-	for _, a := range ggui.Peek(m.chatState(sid).result).Chat.GetAgents() {
+	for _, a := range signal.Peek(m.chatState(sid).result).Chat.GetAgents() {
 		if !a.GetRunning() {
 			continue
 		}
@@ -582,7 +584,7 @@ func sonarTotals(rows []sonarRow) ggui.Widget {
 		var cells []ggui.Widget
 		for i, item := range items {
 			if i > 0 {
-				cells = append(cells, widget.Box().Size(1, 36).Fill(skin.BorderAccent))
+				cells = append(cells, widget.EmptyBox().Size(1, 36).Fill(skin.BorderAccent))
 			}
 			cells = append(cells, item)
 		}
@@ -611,12 +613,12 @@ func sonarHeader() ggui.Widget {
 	cell := func(s string) ggui.Widget {
 		return muted(widget.Text(s).Size(11.5).Weight(ggui.WeightMedium).NoWrap())
 	}
-	return widget.Box(sonarCells(cell(T("Name")), cell(T("Status")), widget.Box().Width(7), cell(T("CPU")), cell(T("Memory")),
-		cell(T("Elapsed")), cell("PID"), widget.Box())).Pad(8, 16)
+	return widget.Box(sonarCells(cell(T("Name")), cell(T("Status")), widget.EmptyBox().Width(7), cell(T("CPU")), cell(T("Memory")),
+		cell(T("Elapsed")), cell("PID"), widget.EmptyBox())).Pad(8, 16)
 }
 
 func sonarMeter(share float64, tint color.Color) ggui.Widget {
-	bar := widget.Box().Size(34*min(max(share, 0), 1), 4).Radius(2).Fill(tint)
+	bar := widget.EmptyBox().Size(34*min(max(share, 0), 1), 4).Radius(2).Fill(tint)
 	return widget.Box(widget.Align(bar).At(0, .5)).Size(34, 4).Fill(skin.Surface3).Radius(2)
 }
 
@@ -647,8 +649,8 @@ func sonarName(m *model, r sonarRow) ggui.Widget {
 		if r.Note != "" && r.Note != r.Name {
 			parts = append(parts, muted(widget.Text(r.Note).Size(11).NoWrap()))
 		}
-		u := m.chatState(r.Session).result.Get().Chat.GetUsage()
-		live := m.usageState(r.Session).usage.Get()
+		u := signal.Get(m.chatState(r.Session).result).Chat.GetUsage()
+		live := signal.Get(m.usageState(r.Session).usage)
 		model := modelName(cmp.Or(u.GetModel(), live.GetModel()))
 		if effort := cmp.Or(u.GetEffort(), live.GetEffort()); model != "" && effort != "" {
 			model += " · " + effort
@@ -684,10 +686,10 @@ func sonarStopButton(name string, stop func()) ggui.Widget {
 	hover := ggui.State(false)
 	symbol := ggui.View(hover, func(over bool) ggui.Widget {
 		tint := pick(over, skin.DotDown, skin.Muted)
-		return widget.Box(widget.Center(widget.Box().Size(7, 7).Fill(tint).Radius(1.5))).Size(16, 16).Radius(8).Border(1, tint)
+		return widget.Box(widget.Center(widget.EmptyBox().Size(7, 7).Fill(tint).Radius(1.5))).Size(16, 16).Radius(8).Border(1, tint)
 	})
-	button := ui.ButtonWith(symbol, stop).Ghost().Pad(6).Radius(7).Name(label)
-	return ui.Tooltip(widget.Pointer(button).OnHover(hover.Set), label)
+	button := ui.ButtonWith(symbol, signal.Action(stop)).Ghost().Pad(6).Radius(7).Name(label)
+	return ui.Tooltip(widget.Pointer(button).OnHover(signal.Setter(hover)), label)
 }
 
 func sonarLine(m *model, id string, sv *sonarState, r sonarRow) ggui.Widget {
@@ -706,7 +708,7 @@ func sonarLine(m *model, id string, sv *sonarState, r sonarRow) ggui.Widget {
 	if r.PID > 0 {
 		pid = strconv.Itoa(int(r.PID))
 	}
-	var stop ggui.Widget = widget.Box()
+	var stop ggui.Widget = widget.EmptyBox()
 	switch {
 	case r.Stop != nil:
 		stop = sonarStop(r.Name, r.Stop, sv)
@@ -730,9 +732,9 @@ func sonarLine(m *model, id string, sv *sonarState, r sonarRow) ggui.Widget {
 	face := ggui.Reactive(func() ggui.Widget {
 		var bg color.Color = color.Transparent
 		switch {
-		case sv.selected.Get() == r.Key:
+		case signal.Get(sv.selected) == r.Key:
 			bg = skin.AccentBright.Alpha(.13)
-		case hover.Get():
+		case signal.Get(hover):
 			bg = skin.Surface3.Alpha(.65)
 		case r.Kind == sonarAgent:
 			bg = skin.Surface2.Alpha(.75)
@@ -740,9 +742,9 @@ func sonarLine(m *model, id string, sv *sonarState, r sonarRow) ggui.Widget {
 		return widget.Box(row).Height(pick(r.Kind == sonarAgent, 42.0, 35.0)).Pad(0, 16).Fill(bg)
 	})
 	selectRow := func() {
-		sv.selected.Update(func(key string) string { return pick(key == r.Key, "", r.Key) })
+		signal.Update(sv.selected, func(key string) string { return pick(key == r.Key, "", r.Key) })
 	}
-	return widget.Pointer(widget.Tap(face, selectRow).Cursor(ggui.CursorShapePointer)).OnHover(hover.Set)
+	return widget.Pointer(widget.Tap(face, signal.Action(selectRow)).Cursor(ggui.CursorShapePointer)).OnHover(signal.Setter(hover))
 }
 
 // sonarStop is a stop button that runs stop, and says so while it does.
@@ -753,11 +755,11 @@ func sonarStop(name string, stop func(done func(error)), sv *sonarState) ggui.Wi
 			return ui.Tooltip(widget.Box(icon("loader-circle").Size(16)).Pad(6), T("Stopping…"))
 		}
 		return sonarStopButton(name, func() {
-			busy.Set(true)
+			signal.Set(busy, true)
 			stop(func(err error) {
-				busy.Set(false)
+				signal.Set(busy, false)
 				if err != nil {
-					sv.problem.Set(nodeErr(err))
+					signal.Set(sv.problem, nodeErr(err))
 				}
 			})
 		})
@@ -767,7 +769,7 @@ func sonarStop(name string, stop func(done func(error)), sv *sonarState) ggui.Wi
 // sonarFooter is what the selected row is: a process's whole command, or
 // an agent's thread to open.
 func sonarFooter(m *model, id string, sv *sonarState, rows []sonarRow) ggui.Widget {
-	key := sv.selected.Get()
+	key := signal.Get(sv.selected)
 	i := slices.IndexFunc(rows, func(r sonarRow) bool { return r.Key == key })
 	if i < 0 {
 		return widget.Row(icon("info").Size(14), widget.Expanded(muted(widget.Text(T("Pick a row to see its command or open its thread. Stopping the main turn leaves background work running.")).Size(11.5)))).Gap(8).Align(widget.AlignCenter)
@@ -781,8 +783,8 @@ func sonarFooter(m *model, id string, sv *sonarState, rows []sonarRow) ggui.Widg
 	}
 	if r.Kind == sonarAgent && r.Session != id {
 		state := m.chatState(id)
-		parts = append(parts, ui.Button(T("Open its thread"), func() {
-			state.sonarOpen.Set(false)
+		parts = append(parts, ui.Button(T("Open its thread"), func(turn ggui.UI) {
+			turn.Set(state.sonarOpen, false)
 			m.openThread(id, r.Session)
 		}).Ghost().Pad(3, 8))
 	}

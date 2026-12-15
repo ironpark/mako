@@ -74,5 +74,5 @@ func titlebar(m *model, w ggui.Widget) ggui.Widget {
 // titlebarGap is the start of a header: pad wide, or as wide as the
 // traffic lights need, room, when they stand there.
 func titlebarGap(room ggui.Readable[float64], pad float64) ggui.Widget {
-	return widget.Box().BindWidth(ggui.Map(room, func(r float64) float64 { return max(r, pad) }))
+	return widget.EmptyBox().BindWidth(ggui.Map(room, func(r float64) float64 { return max(r, pad) }))
 }

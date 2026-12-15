@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -21,16 +22,16 @@ func TestProjectSearchFieldDeletesALineWithCmd(t *testing.T) {
 		p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
 	}
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-	if got := ggui.Peek(m.overlays.SearchQuery); got != "beta" {
+	if got := signal.Peek(m.overlays.SearchQuery); got != "beta" {
 		t.Fatalf("after Cmd+Backspace: got %q, want %q", got, "beta")
 	}
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Peek(m.overlays.SearchQuery); got != "" {
+	if got := signal.Peek(m.overlays.SearchQuery); got != "" {
 		t.Fatalf("after Cmd+Fn+Backspace: got %q, want empty", got)
 	}
 	p.Text("alpha beta")
 	p.Type(ggui.Mods{Alt: true}, ggui.KeyBackspace)
-	if got := ggui.Peek(m.overlays.SearchQuery); got != "alpha " {
+	if got := signal.Peek(m.overlays.SearchQuery); got != "alpha " {
 		t.Fatalf("after Option+Backspace: got %q, want %q", got, "alpha ")
 	}
 }

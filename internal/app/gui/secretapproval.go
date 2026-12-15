@@ -15,6 +15,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/secretseal"
@@ -226,29 +227,29 @@ func (m *model) secretAuthHost() ggui.AuthHost {
 // under it. Taken, what was typed is cleared.
 func (m *model) answerSecretApproval(id string, a *protocol.Approval) {
 	d := m.secretDraftOf(id, a)
-	if ggui.Peek(d.sending) || ggui.Peek(d.authenticating) {
+	if signal.Peek(d.sending) || signal.Peek(d.authenticating) {
 		return
 	}
 	info, ok := m.session(id)
 	if !ok {
 		return
 	}
-	if why := validateSecretText(ggui.Peek(d.text)); why != "" {
-		d.err.Set(why)
+	if why := validateSecretText(signal.Peek(d.text)); why != "" {
+		signal.Set(d.err, why)
 		return
 	}
 	if ah := m.secretAuthHost(); ah != nil {
 		if auth := ah.Authenticator(); auth != nil && auth.CanAuthenticate() {
 			reason := secretAuthReason(a, info, m.sessions.peekNodes())
-			d.err.Set("")
-			d.authenticating.Set(true)
+			signal.Set(d.err, "")
+			signal.Set(d.authenticating, true)
 			ah.Authenticate(context.Background(), reason, func(err error) {
-				d.authenticating.Set(false)
+				signal.Set(d.authenticating, false)
 				if !m.overlays.isCurrentSecretDraft(id, a.GetId(), d) {
 					return
 				}
 				if err != nil {
-					d.err.Set(secretAuthError(err, ggui.Peek(d.text)))
+					signal.Set(d.err, secretAuthError(err, signal.Peek(d.text)))
 					return
 				}
 				curInfo, ok := m.session(id)
@@ -274,31 +275,31 @@ func validateSecretText(text string) string {
 }
 
 func (m *model) sealAndSendSecret(id string, info *protocol.SessionInfo, a *protocol.Approval, d *secretDraft) {
-	text := ggui.Peek(d.text)
+	text := signal.Peek(d.text)
 	if why := validateSecretText(text); why != "" {
-		d.err.Set(why)
+		signal.Set(d.err, why)
 		return
 	}
 	plain := []byte(text)
 	sealed, err := secretseal.Seal(a.GetSecretPub(), id, a.GetId(), plain)
 	clear(plain)
 	if err != nil {
-		d.err.Set(T("The request's key does not read, so the secret cannot be sealed. Decline it, and have the agent ask again."))
+		signal.Set(d.err, T("The request's key does not read, so the secret cannot be sealed. Decline it, and have the agent ask again."))
 		return
 	}
 	req := &protocol.AnswerApproval{
 		NodeId: m.remoteID(info.GetNodeId()), SessionId: id,
 		ApprovalId: a.GetId(), Decision: protocol.DecisionAllow, Secret: sealed,
 	}
-	d.err.Set("")
-	d.sending.Set(true)
+	signal.Set(d.err, "")
+	signal.Set(d.sending, true)
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 		return c.AnswerApproval(ctx, req)
 	}, func(_ *protocol.SessionInfo, err error) {
 		clear(sealed)
-		d.sending.Set(false)
+		signal.Set(d.sending, false)
 		if err != nil {
-			d.err.Set(secretRefusal(err, ggui.Peek(d.text)))
+			signal.Set(d.err, secretRefusal(err, signal.Peek(d.text)))
 			return
 		}
 		m.dropSecretDraft(id, a.GetId())
@@ -375,7 +376,7 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 	info, _ := m.session(id)
 	r := readSecretRequestFor(a, info, m.sessions.nodes())
 	d := m.secretDraftOf(id, a)
-	busy := ggui.Derived(func() bool { return d.authenticating.Get() || d.sending.Get() })
+	busy := ggui.Derived(func(read ggui.Read) bool { return read.Get(d.authenticating) || read.Get(d.sending) })
 	head := widget.Row(
 		icon("key-round").Size(16).Color(skin.DotWaiting),
 		widget.Expanded(widget.Text(T("The agent asks for a secret")).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
@@ -399,7 +400,7 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 		quote = append(quote, widget.Text(r.Name).Size(13).Weight(ggui.WeightMedium).Selectable())
 	}
 	if r.Prompt != "" {
-		quote = append(quote, widget.Box(skin.Scroll(widget.Text(r.Prompt).Size(12.5).Selectable()).Shrink()).MaxHeight(160))
+		quote = append(quote, widget.Box(widget.HugY(skin.Scroll(widget.Text(r.Prompt).Size(12.5).Selectable()))).MaxHeight(160))
 	}
 	if r.Env != "" {
 		quote = append(quote, muted(widget.Text(Tf("For %s", "$"+r.Env)).Size(12).Font(ggui.DefaultMonoFont())))
@@ -409,7 +410,7 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 	if len(a.GetSecretPub()) == 0 {
 		rows = append(rows,
 			widget.Text(T("The request carries no key to seal the secret with. Decline it, and have the agent ask again.")).Size(12.5).Color(uitheme.Destructive),
-			widget.Wrap(ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline()).Gap(8),
+			widget.Wrap(ui.Button(T("Decline"), func(ggui.UI) { m.declineSecret(id, a) }).Outline()).Gap(8),
 		)
 		return approvalFrame(widget.Column(rows...).Gap(10).Stretch())
 	}
@@ -427,27 +428,27 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 		}
 		return f
 	})
-	blank := ggui.Derived(func() bool { return d.text.Get() == "" || busy.Get() })
-	status := ggui.Derived(func() string {
+	blank := ggui.Derived(func(read ggui.Read) bool { return read.Get(d.text) == "" || read.Get(busy) })
+	status := ggui.Derived(func(read ggui.Read) string {
 		switch {
-		case d.authenticating.Get():
+		case read.Get(d.authenticating):
 			return T("Verifying…")
-		case d.sending.Get():
+		case read.Get(d.sending):
 			return T("Sending…")
 		default:
 			return T("Send secret")
 		}
 	})
 	buttons := ggui.View(status, func(label string) ggui.Widget {
-		isBusy := ggui.Peek(busy)
+		isBusy := signal.Peek(busy)
 		return widget.Wrap(
-			ui.Button(label, send).BindDisabled(blank),
-			ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline().Disabled(isBusy),
+			ui.Button(label, signal.Action(send)).BindDisabled(blank),
+			ui.Button(T("Decline"), func(ggui.UI) { m.declineSecret(id, a) }).Outline().Disabled(isBusy),
 		).Gap(8).RunGap(8).Align(widget.AlignCenter)
 	})
 	problem := ggui.View(d.err, func(msg string) ggui.Widget {
 		if msg == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Text(msg).Size(12.5).Color(uitheme.Destructive)
 	})

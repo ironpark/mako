@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -166,7 +167,7 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 			return
 		}
 		open := func(start string) {
-			m.openNew(node, folder).Form.Update(func(f newSession) newSession {
+			signal.Update(m.openNew(node, folder).Form, func(f newSession) newSession {
 				f.Prompt = o.GetText()
 				if o.GetWorktree() {
 					f.Worktree, f.Branch, f.Base, f.Start = true, o.GetBranch(), o.GetBase(), start

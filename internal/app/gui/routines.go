@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/routines"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -51,7 +52,7 @@ func routineSettings(m *model) ggui.Widget {
 
 	name := ggui.State("")
 	project := ggui.State(m.launchProject(m.sessions.selfID()))
-	agentTarget := ggui.State(cmp.Or(ggui.Peek(m.Prefs).DefaultAgent, "claude"))
+	agentTarget := ggui.State(cmp.Or(signal.Peek(m.Prefs).DefaultAgent, "claude"))
 	trigger := ggui.State(string(routines.TriggerCron))
 	schedule := ggui.State("0 9 * * 1-5")
 	worktree := ggui.State(true)
@@ -61,48 +62,48 @@ func routineSettings(m *model) ggui.Widget {
 	maxPerPoll := ggui.State(strconv.Itoa(routines.DefaultMaxPerPoll))
 	cooldown := ggui.State("10m")
 
-	targets := ggui.Derived(func() []string {
+	targets := ggui.Derived(func(read ggui.Read) []string {
 		return sessionAgentTargets(nodeTargets(m.sessions.nodes(), m.sessions.conn().Self.GetId(), m.sessions.agents()))
 	}).WithEqual(slices.Equal)
 
 	show := func(res *protocol.Routines) {
-		items.Set(res.GetRoutines())
-		runs.Set(res.GetRuns())
-		runsErr.Set(res.GetRunsError())
-		loaded.Set(true)
+		signal.Set(items, res.GetRoutines())
+		signal.Set(runs, res.GetRuns())
+		signal.Set(runsErr, res.GetRunsError())
+		signal.Set(loaded, true)
 	}
 	load := func() {
-		loading.Set(true)
+		signal.Set(loading, true)
 		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Routines, error) {
 			return c.Routines(ctx, &protocol.ListRoutines{Runs: routineRunsShown})
 		}, func(res *protocol.Routines, err error) {
-			loading.Set(false)
+			signal.Set(loading, false)
 			if err != nil {
-				loadErr.Set(nodeErr(err))
+				signal.Set(loadErr, nodeErr(err))
 				return
 			}
-			loadErr.Set("")
+			signal.Set(loadErr, "")
 			show(res)
 		})
 	}
 	// act asks the daemon for one change; its reply, or a fresh read after
 	// a refusal, is what the page shows next.
 	act := func(req *protocol.RoutineAction, done func(*protocol.Routines, error)) {
-		if ggui.Peek(busy) {
+		if signal.Peek(busy) {
 			return
 		}
-		busy.Set(true)
+		signal.Set(busy, true)
 		req.Runs = routineRunsShown
 		fetch(m, 90*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Routines, error) {
 			return c.ActRoutine(ctx, req)
 		}, func(res *protocol.Routines, err error) {
-			busy.Set(false)
+			signal.Set(busy, false)
 			if err != nil {
-				errText.Set(nodeErr(err))
+				signal.Set(errText, nodeErr(err))
 				load()
 			} else {
-				errText.Set("")
-				loadErr.Set("")
+				signal.Set(errText, "")
+				signal.Set(loadErr, "")
 				show(res)
 			}
 			if done != nil {
@@ -124,33 +125,33 @@ func routineSettings(m *model) ggui.Widget {
 	}
 
 	addRoutine := func() {
-		proj := strings.TrimSpace(ggui.Peek(project))
+		proj := strings.TrimSpace(signal.Peek(project))
 		if proj != "" {
 			if abs, err := filepath.Abs(proj); err == nil {
 				proj = abs
 			}
 		}
-		concurrent, _ := strconv.Atoi(ggui.Peek(maxConcurrent))
-		perPoll, _ := strconv.Atoi(ggui.Peek(maxPerPoll))
+		concurrent, _ := strconv.Atoi(signal.Peek(maxConcurrent))
+		perPoll, _ := strconv.Atoi(signal.Peek(maxPerPoll))
 		r := routines.Routine{
-			Name:          ggui.Peek(name),
+			Name:          signal.Peek(name),
 			Enabled:       true,
-			Trigger:       routines.TriggerKind(ggui.Peek(trigger)),
-			Schedule:      ggui.Peek(schedule),
+			Trigger:       routines.TriggerKind(signal.Peek(trigger)),
+			Schedule:      signal.Peek(schedule),
 			Project:       proj,
-			Agent:         ggui.Peek(agentTarget),
-			Worktree:      ggui.Peek(worktree),
-			Prompt:        ggui.Peek(prompt),
+			Agent:         signal.Peek(agentTarget),
+			Worktree:      signal.Peek(worktree),
+			Prompt:        signal.Peek(prompt),
 			MaxConcurrent: concurrent,
 		}.Normalized()
 		if r.Trigger == routines.TriggerCron {
 			r.MaxPerPoll, r.Cooldown, r.AllowExternal = 0, "", false
 		} else {
 			r.Schedule = ""
-			r.MaxPerPoll, r.Cooldown, r.AllowExternal = perPoll, ggui.Peek(cooldown), ggui.Peek(allowExternal)
+			r.MaxPerPoll, r.Cooldown, r.AllowExternal = perPoll, signal.Peek(cooldown), signal.Peek(allowExternal)
 		}
 		if err := r.Validate(); err != nil {
-			errText.Set(err.Error())
+			signal.Set(errText, err.Error())
 			return
 		}
 		spec := &protocol.Routine{
@@ -160,25 +161,25 @@ func routineSettings(m *model) ggui.Widget {
 		}
 		act(&protocol.RoutineAction{Op: "add", Spec: spec}, func(_ *protocol.Routines, err error) {
 			if err == nil {
-				name.Set("")
-				prompt.Set("")
+				signal.Set(name, "")
+				signal.Set(prompt, "")
 			}
 		})
 	}
 
 	listView := ggui.Reactive(func() ggui.Widget {
-		list := items.Get()
-		isBusy := busy.Get()
-		if !loaded.Get() {
-			if e := loadErr.Get(); e != "" && !loading.Get() {
+		list := signal.Get(items)
+		isBusy := signal.Get(busy)
+		if !signal.Get(loaded) {
+			if e := signal.Get(loadErr); e != "" && !signal.Get(loading) {
 				return card(widget.Box(widget.Row(
 					widget.Expanded(warnLine("circle-slash", skin.DiffRemoved, Tf("Could not read this node's routines: %s", e))),
-					ui.Button(T("Retry"), load).Outline(),
+					ui.Button(T("Retry"), signal.Action(load)).Outline(),
 				).Gap(12).Align(widget.AlignCenter)).Pad(14, 16))
 			}
 			return card(widget.Box(widget.Row(
 				widget.Expanded(muted(widget.Text(T("Reading this node's routines…")).Size(12.5))),
-				ui.Button(T("Retry"), load).Outline().Disabled(loading.Get()),
+				ui.Button(T("Retry"), signal.Action(load)).Outline().Disabled(signal.Get(loading)),
 			).Gap(12).Align(widget.AlignCenter)).Pad(14, 16))
 		}
 		if len(list) == 0 {
@@ -208,8 +209,8 @@ func routineSettings(m *model) ggui.Widget {
 						widget.Text(r.GetName()).Size(13.5).Weight(ggui.WeightSemibold),
 						muted(widget.Text(subtitle).Size(12).NoWrap().Ellipsis()),
 					).Gap(2).Stretch()),
-					ui.Button(T("Run now"), func() { runNow(r) }).Outline().Pad(4, 10).Radius(6).Disabled(isBusy),
-					ui.Button(pick(r.GetEnabled(), T("Disable"), T("Enable")), func() {
+					ui.Button(T("Run now"), func(ggui.UI) { runNow(r) }).Outline().Pad(4, 10).Radius(6).Disabled(isBusy),
+					ui.Button(pick(r.GetEnabled(), T("Disable"), T("Enable")), func(ggui.UI) {
 						act(&protocol.RoutineAction{Op: toggle, Routine: r.GetId()}, nil)
 					}).Ghost().Pad(4, 8).Radius(6).Disabled(isBusy),
 					iconButton("x", T("Delete routine"), func() {
@@ -227,7 +228,7 @@ func routineSettings(m *model) ggui.Widget {
 	// lose its focus, caret and composition; only its hint reads it.
 	limits := []string{"1", "2", "3", "5", "10"}
 	triggerFields := ggui.Reactive(func() ggui.Widget {
-		if trigger.Get() != string(routines.TriggerCron) {
+		if signal.Get(trigger) != string(routines.TriggerCron) {
 			return widget.Column(
 				widget.Row(
 					widget.Box(ui.Select(maxPerPoll).Options(limits).Format(func(v string) string { return Tf("Runs per poll: %s", v) }).Name(T("Runs per poll"))).Width(200),
@@ -243,14 +244,14 @@ func routineSettings(m *model) ggui.Widget {
 			).Gap(8).Stretch()
 		}
 		hint := ggui.Reactive(func() ggui.Widget {
-			sched, err := routines.ParseSchedule(schedule.Get())
+			sched, err := routines.ParseSchedule(signal.Get(schedule))
 			if err != nil {
 				return widget.Text(err.Error()).Size(12).Color(skin.DotDown)
 			}
 			if next := sched.Next(time.Now()); !next.IsZero() {
 				return muted(widget.Text(Tf("Next run: %s", next.Local().Format("2006-01-02 15:04"))).Size(12))
 			}
-			return widget.Box()
+			return widget.EmptyBox()
 		})
 		return widget.Column(
 			ui.TextField(schedule).Placeholder("0 9 * * 1-5 / @hourly / @every 30m").Name(T("Schedule")),
@@ -286,24 +287,24 @@ func routineSettings(m *model) ggui.Widget {
 			).Gap(10).Align(widget.AlignCenter),
 			ui.TextField(prompt).Lines(3).Placeholder(T("Prompt to run when triggered")).Name(T("Prompt")),
 			ggui.Reactive(func() ggui.Widget {
-				if e := errText.Get(); e != "" {
+				if e := signal.Get(errText); e != "" {
 					return widget.Text(e).Size(12).Color(skin.DotDown)
 				}
-				return widget.Box()
+				return widget.EmptyBox()
 			}),
 			widget.Row(widget.Spacer(), ggui.Reactive(func() ggui.Widget {
-				return ui.Button(T("Add routine"), addRoutine).Disabled(busy.Get())
+				return ui.Button(T("Add routine"), signal.Action(addRoutine)).Disabled(signal.Get(busy))
 			})).Align(widget.AlignCenter),
 		).Gap(10).Stretch()).Pad(14, 16),
 	)
 
 	historyView := ggui.Reactive(func() ggui.Widget {
-		list := runs.Get()
-		if e := runsErr.Get(); e != "" {
+		list := signal.Get(runs)
+		if e := signal.Get(runsErr); e != "" {
 			return card(widget.Box(warnLine("circle-slash", skin.DiffRemoved, Tf("Could not read the routines' runs: %s", e))).Pad(12, 16))
 		}
 		if len(list) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		rows := make([]ggui.Widget, 0, len(list)+1)
 		rows = append(rows, widget.Box(widget.Text(T("Recent runs")).Size(13).Weight(ggui.WeightSemibold)).Pad(10, 16))

@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -14,7 +15,7 @@ import (
 func TestAuthErrorStatusAndAttention(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs { p.Notify = false; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Notify = false; return p })
 
 	ae := &protocol.AuthError{
 		Kind:     protocol.AuthErrorOAuthExpired,
@@ -30,7 +31,7 @@ func TestAuthErrorStatusAndAttention(t *testing.T) {
 		Status:    protocol.AgentIdle,
 		AuthError: ae,
 	}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
 
 	if got := m.dotOf(s); got != dotError {
 		t.Fatalf("dotOf = %v, want dotError", got)
@@ -68,7 +69,7 @@ func TestAuthErrorCardAndBarRenderAndCopyCommand(t *testing.T) {
 		Guidance: "Run `claude auth login` on the host machine.",
 		Command:  "claude auth login",
 	}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:        "s1",
 		Agent:     "claude",
 		State:     protocol.StateRunning,
@@ -98,7 +99,7 @@ func TestAuthErrorCardAndBarRenderAndCopyCommand(t *testing.T) {
 
 	// Clearing AuthError collapses the card cleanly.
 	p.Post(func() {
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:     "s1",
 			Agent:  "claude",
 			State:  protocol.StateRunning,
@@ -111,7 +112,7 @@ func TestAuthErrorCardAndBarRenderAndCopyCommand(t *testing.T) {
 	}
 
 	// authErrorBar renders cleanly when active.
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:        "s1",
 		Agent:     "claude",
 		State:     protocol.StateRunning,

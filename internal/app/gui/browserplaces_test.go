@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -25,8 +26,8 @@ func TestBrowserListsTheNodesProjects(t *testing.T) {
 	if _, ok := p.Find("server"); ok {
 		t.Fatal("a project listed before there is one")
 	}
-	m.Spaces.Set(spaceList{Projects: []project{product()}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.Spaces, spaceList{Projects: []project{product()}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "else0000", NodeId: "mac", Project: "/w/else", State: protocol.StateRunning},
 		{Id: "away0000", NodeId: "pc", Project: "/x/away", State: protocol.StateRunning},
 	})

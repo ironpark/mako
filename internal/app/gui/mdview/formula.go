@@ -12,6 +12,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/app/gui/texmath"
 )
 
@@ -49,7 +50,7 @@ func (r *mdRenderer) mathSpan(n *mathInline, style mdStyle) widget.TextSpan {
 	}
 	return widget.WidgetSpan(ggui.View(f, func(v Formula) ggui.Widget {
 		if v.List != nil {
-			return texmath.View(v.List, size*mathScale, ink).Named(n.tex)
+			return surface.Widget(texmath.View(v.List, size*mathScale, ink).Named(n.tex))
 		}
 		src := widget.RichText(code.span(n.source)).Size(size)
 		if v.Err != "" {
@@ -77,8 +78,8 @@ func (r *mdRenderer) math(tex string, closed bool, block func() ggui.Widget) ggu
 		switch {
 		case v.List != nil:
 			view := texmath.View(v.List, mdBodySize*mathScale, skin.Fg).Named(tex)
-			line := widget.RichText(widget.WidgetSpan(view).Alt(written)).NoWrap().Selectable()
-			return &centred{child: widget.Padding(line, 4, 0, 4, 0)}
+			line := widget.RichText(widget.WidgetSpan(surface.Widget(view)).Alt(written)).NoWrap().Selectable()
+			return surface.Widget(&centred{child: widget.Padding(line, 4, 0, 4, 0)})
 		case v.Err == "":
 			return block()
 		}
@@ -112,13 +113,13 @@ type centred struct {
 
 func (c *centred) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.shown, c.x = c.child, 0
-	c.size = c.child.Layout(ggui.Loose(ggui.Sz(math.Inf(1), cs.MaxH)), env)
+	c.size = ggui.MeasureWidget(c.child, ggui.Loose(ggui.Sz(math.Inf(1), cs.MaxH)), env)
 	if c.size.W > cs.MaxW {
 		if c.scroll == nil {
 			c.scroll = skin.Scroll(c.child).Horizontal()
 		}
 		c.shown = c.scroll
-		c.size = c.shown.Layout(ggui.Loose(ggui.Sz(cs.MaxW, cs.MaxH)), env)
+		c.size = ggui.MeasureWidget(c.shown, ggui.Loose(ggui.Sz(cs.MaxW, cs.MaxH)), env)
 	} else if !math.IsInf(cs.MaxW, 1) {
 		c.x = (cs.MaxW - c.size.W) / 2
 	}

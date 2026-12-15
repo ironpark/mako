@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -71,7 +72,7 @@ func TestSidebarProjectHoverNewSession(t *testing.T) {
 	p.Click(center(plus.Rect))
 	p.Frame()
 	tab := m.layout.peekActiveTab()
-	if !isLaunchTab(tab) || m.sessions.launches[tab] == nil || ggui.Peek(m.sessions.launches[tab].Form).Project != "/w/acp-go" {
+	if !isLaunchTab(tab) || m.sessions.launches[tab] == nil || signal.Peek(m.sessions.launches[tab].Form).Project != "/w/acp-go" {
 		t.Fatalf("expected launch tab in /w/acp-go, got tab=%q", tab)
 	}
 
@@ -88,7 +89,7 @@ func TestSidebarProjectHoverNewSession(t *testing.T) {
 	p.Click(center(subPlus.Rect))
 	p.Frame()
 	tab = m.layout.peekActiveTab()
-	if !isLaunchTab(tab) || m.sessions.launches[tab] == nil || ggui.Peek(m.sessions.launches[tab].Form).Project != "/w/mako" {
+	if !isLaunchTab(tab) || m.sessions.launches[tab] == nil || signal.Peek(m.sessions.launches[tab].Form).Project != "/w/mako" {
 		t.Fatalf("expected launch tab in /w/mako, got tab=%q", tab)
 	}
 }
@@ -137,7 +138,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 
 	// Remove all sessions from /w/ggui so it is an empty sub-project while
 	// /w/mako still has sessions.
-	sessions := ggui.Peek(m.sessions.Sessions)
+	sessions := signal.Peek(m.sessions.Sessions)
 	var kept []*protocol.SessionInfo
 	var makoSession string
 	for _, s := range sessions {
@@ -149,7 +150,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 		}
 		kept = append(kept, s)
 	}
-	m.sessions.Sessions.Set(kept)
+	signal.Set(m.sessions.Sessions, kept)
 	if makoSession == "" {
 		t.Fatal("expected a session in /w/mako")
 	}
@@ -177,7 +178,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 
 	// 1) openNew("", "") (Cmd+T, empty-state button, command palette) targets /w/ggui.
 	l := m.openNew("", "")
-	if got := ggui.Peek(l.Form); got.NodeID != "studio" || got.Project != "/w/ggui" {
+	if got := signal.Peek(l.Form); got.NodeID != "studio" || got.Project != "/w/ggui" {
 		t.Fatalf("openNew(\"\", \"\") got (%q, %q), want (\"studio\", \"/w/ggui\")", got.NodeID, got.Project)
 	}
 
@@ -189,7 +190,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 		return g.ID
 	})
 	m.setScope(scopeKey{Section: "xxgg", Root: rootKey(gguiRoot)})
-	group := ggui.Derived(func() tabGroup { return *m.layout.Layout.Get().groups()[0] })
+	group := ggui.Derived(func(read ggui.Read) tabGroup { return *read.Get(m.layout.Layout).groups()[0] })
 	p := ggui.ProbeBuilder(func() ggui.Widget { return paneTabBar(m, 1, group) }, ggui.Sz(800, 48))
 	defer p.Close()
 	p.Frame()
@@ -203,7 +204,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 	if !isLaunchTab(tab) || m.sessions.launches[tab] == nil {
 		t.Fatalf("expected launch tab, got %q", tab)
 	}
-	if got := ggui.Peek(m.sessions.launches[tab].Form); got.NodeID != "studio" || got.Project != "/w/ggui" {
+	if got := signal.Peek(m.sessions.launches[tab].Form); got.NodeID != "studio" || got.Project != "/w/ggui" {
 		t.Fatalf("pane + button got (%q, %q), want (\"studio\", \"/w/ggui\")", got.NodeID, got.Project)
 	}
 }
@@ -215,7 +216,7 @@ func TestPickScopePopulatesFilesRootWithoutSession(t *testing.T) {
 	m := newModel(config.Default(), "")
 	sidebarPreview(m)
 	// Clear all sessions
-	m.sessions.Sessions.Set(nil)
+	signal.Set(m.sessions.Sessions, nil)
 	m.setLayout(newLayout())
 
 	// Scope to empty #ggui
@@ -242,7 +243,7 @@ func TestPickSubProjectSwitchesActiveTab(t *testing.T) {
 	sidebarPreview(m)
 
 	var makoSession, gguiSession string
-	for _, s := range ggui.Peek(m.sessions.Sessions) {
+	for _, s := range signal.Peek(m.sessions.Sessions) {
 		if s.GetProject() == "/w/mako" && makoSession == "" {
 			makoSession = s.GetId()
 		}
@@ -277,7 +278,7 @@ func TestPickSubProjectSwitchesActiveTab(t *testing.T) {
 	if got := m.layout.peekActiveTab(); got != gguiSession {
 		t.Fatalf("m.Selected = %q, want %q", got, gguiSession)
 	}
-	if got := m.layout.Layout.Get().groups()[0].Active; got != gguiSession {
+	if got := signal.Get(m.layout.Layout).groups()[0].Active; got != gguiSession {
 		t.Fatalf("active tab = %q, want %q", got, gguiSession)
 	}
 }
@@ -377,8 +378,8 @@ func TestProjectsPanelMachineFilterUI(t *testing.T) {
 
 	// Agents list remains unfiltered by ProjectMachine.
 	agents := m.listAgents(st, 0, agentView{Group: agentGroupNone})
-	if agents.shown() != len(ggui.Peek(m.sessions.Sessions)) {
-		t.Fatalf("agents list affected by project machine filter: got %d, want %d", agents.shown(), len(ggui.Peek(m.sessions.Sessions)))
+	if agents.shown() != len(signal.Peek(m.sessions.Sessions)) {
+		t.Fatalf("agents list affected by project machine filter: got %d, want %d", agents.shown(), len(signal.Peek(m.sessions.Sessions)))
 	}
 
 	// Filtering to a machine with no projects shows the reset button, and clicking it clears the filter.
@@ -397,7 +398,7 @@ func TestProjectsPanelMachineFilterUI(t *testing.T) {
 	for range 3 {
 		p.Frame()
 	}
-	if got := ggui.Peek(m.Prefs).ProjectMachine; got != "" {
+	if got := signal.Peek(m.Prefs).ProjectMachine; got != "" {
 		t.Fatalf("ProjectMachine = %q after reset click, want empty", got)
 	}
 	if !has("acp-go") || !has("XXGG/MAKO") {
@@ -405,9 +406,9 @@ func TestProjectsPanelMachineFilterUI(t *testing.T) {
 	}
 
 	// Single-machine setup hides the machine filter dropdown.
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "studio", Name: "MacStudio.local", Os: "darwin", Source: "self"}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: "studio", Project: "/w/acp-go", Agent: "claude", State: protocol.StateRunning}})
-	m.Spaces.Set(spaceList{})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "studio", Name: "MacStudio.local", Os: "darwin", Source: "self"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", NodeId: "studio", Project: "/w/acp-go", Agent: "claude", State: protocol.StateRunning}})
+	signal.Set(m.Spaces, spaceList{})
 	for range 3 {
 		p.Frame()
 	}
@@ -422,7 +423,7 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	sidebarPreview(m)
 
 	var makoSession, gguiSession, acpSession string
-	for _, s := range ggui.Peek(m.sessions.Sessions) {
+	for _, s := range signal.Peek(m.sessions.Sessions) {
 		switch s.GetProject() {
 		case "/w/mako":
 			if makoSession == "" {
@@ -453,57 +454,57 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	acpScope := sessionScope(m.projectsNow(), func() *protocol.SessionInfo { s, _ := m.session(acpSession); return s }())
 
 	// Initially no scope is picked.
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("initial scope = %+v, want zero", got)
 	}
 
 	// Selecting a session tab moves the sidebar active project to its sub-project.
 	m.selectSession(makoSession)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != makoScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after selectSession(mako): scope = %+v, want %+v", got, makoScope)
 	}
 
 	// Switching to another sub-project's tab moves the sidebar active project to it.
 	m.selectSession(gguiSession)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != gguiScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != gguiScope {
 		t.Fatalf("after selectSession(ggui): scope = %+v, want %+v", got, gguiScope)
 	}
 
 	// Opening/selecting a doc tab from another project moves the sidebar active project there.
 	acpDoc := docTabID("studio", "/w/acp-go/main.go")
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		acpDoc: {Node: "studio", Path: "/w/acp-go/main.go", Root: fileRoot{Node: "studio", Path: "/w/acp-go"}},
 	})
 	m.showTab(acpDoc)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != acpScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != acpScope {
 		t.Fatalf("after showTab(acpDoc): scope = %+v, want %+v", got, acpScope)
 	}
 
 	// Opening/selecting a diff tab moves the sidebar active project to its repo's sub-project.
 	makoDiff := diffPrefix + "mako-main"
-	m.layout.Diffs.Set(map[string]diffTab{
+	signal.Set(m.layout.Diffs, map[string]diffTab{
 		makoDiff: {Root: fileRoot{Node: "studio", Path: "/w/mako"}, Repo: "/w/mako", File: &protocol.GitFile{Path: "main.go"}},
 	})
 	m.showTab(makoDiff)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != makoScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after showTab(makoDiff): scope = %+v, want %+v", got, makoScope)
 	}
 
 	// Focusing another split pane moves the sidebar active project to that pane's active tab.
 	m.splitTab(gguiSession, m.layout.peekFocusGroup(), dropRight)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != gguiScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != gguiScope {
 		t.Fatalf("after splitTab(ggui): scope = %+v, want %+v", got, gguiScope)
 	}
 	pane1 := m.layout.peekTree().groupOf(makoDiff).ID
 	m.focusGroup(pane1)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != makoScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after focusGroup(pane1): scope = %+v, want %+v", got, makoScope)
 	}
 
 	// Closing the active tab follows the newly active neighboring tab.
 	m.showTab(gguiSession)
 	m.closeTab(gguiSession)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != makoScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after closeTab(ggui): scope = %+v, want %+v", got, makoScope)
 	}
 
@@ -511,25 +512,25 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	// and background syncScopeToTab(..., false) does not undo it.
 	parentScope := scopeKey{Section: "xxgg"}
 	m.setScope(parentScope)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != parentScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != parentScope {
 		t.Fatalf("after setScope(parent): scope = %+v, want %+v", got, parentScope)
 	}
 	m.syncScopeToTab(m.layout.peekActiveTab(), false)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != parentScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != parentScope {
 		t.Fatalf("background sync overrode explicit parent scope: got %+v, want %+v", got, parentScope)
 	}
 
 	// Explicit unscope via pickScope is preserved until the user selects a tab again.
 	m.pickScope(parentScope)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("after unscope pickScope: scope = %+v, want zero", got)
 	}
 	m.syncScopeToTab(m.layout.peekActiveTab(), false)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("background sync overrode explicit unscope: got %+v, want zero", got)
 	}
 	m.showTab(acpDoc)
-	if got := ggui.Peek(m.chrome.Scope).scopeKey; got != acpScope {
+	if got := signal.Peek(m.chrome.Scope).scopeKey; got != acpScope {
 		t.Fatalf("explicit tab select after unscope: scope = %+v, want %+v", got, acpScope)
 	}
 }

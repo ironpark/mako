@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // What reads as a link around a place in a line, and what does not.
@@ -137,7 +139,7 @@ func TestCommandClickFollowsALink(t *testing.T) {
 	view := NewView(conn, defaultStyle, false)
 	var followed []string
 	view.OnLink(func(target, cwd string) { followed = append(followed, target) })
-	p := ggui.NewProbe(view, ggui.Sz(800, 400))
+	p := ggui.NewProbe(surface.Widget(view), ggui.Sz(800, 400))
 	defer func() { p.Close(); close(link.in); conn.Close() }()
 	link.output(t, "\x1b[?1000h\x1b[?1006hsaved out/plot.png")
 	// Links are found on the screen as last painted, which the output may

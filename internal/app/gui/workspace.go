@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -143,7 +144,7 @@ func setupWorkspace(m *model) {
 	if m.ws.give == nil {
 		m.ws.give = m.giveDaemon
 	}
-	m.Spaces.Set(f.Doc.spaceList)
+	signal.Set(m.Spaces, f.Doc.spaceList)
 	m.ws.layoutKey = m.shownKey()
 	m.setLayout(m.takeLayout(m.ws.layoutKey))
 	// What the window had is what its edits are of, but for edits it had
@@ -156,51 +157,51 @@ func setupWorkspace(m *model) {
 	m.migrateProjectKeys()
 	m.showLayout(m.shownKey())
 	// Another space shows its own, and the sidebar follows its active tab.
-	shown := ggui.Derived(func() string { p := m.spaces(); return p.spaceID(p.Space) })
-	ggui.Watch(shown, func(string) {
+	shown := ggui.Derived(func(read ggui.Read) string { p := m.spaces(); return p.spaceID(p.Space) })
+	signal.Watch(shown, func(string) {
 		m.showLayout(m.shownKey())
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
-	ggui.Watch(m.sessions.Sessions, func([]*protocol.SessionInfo) {
+	signal.Watch(m.sessions.Sessions, func([]*protocol.SessionInfo) {
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
-	ggui.Watch(m.Spaces, func(spaceList) { m.workspaceChanged() })
+	signal.Watch(m.Spaces, func(spaceList) { m.workspaceChanged() })
 	// The daemons hear of the projects as they change, not at the next poll.
 	projects := ggui.Distinct(ggui.Map(m.Spaces, func(l spaceList) []project { return l.Projects }), slicesEqual)
-	ggui.Watch(projects, func([]project) { m.pushProjects(m.sessions.peekNodes()) })
-	ggui.Watch(m.layout.Layout, func(*layoutNode) { m.workspaceChanged() })
+	signal.Watch(projects, func([]project) { m.pushProjects(m.sessions.peekNodes()) })
+	signal.Watch(m.layout.Layout, func(*layoutNode) { m.workspaceChanged() })
 	followWindowLayout(m)
 }
 
 // moveOldSpaces moves the spaces the settings kept, before the workspace
 // kept them, into the workspace, the one shown with them.
 func moveOldSpaces(m *model) {
-	p := ggui.Peek(m.Prefs)
+	p := signal.Peek(m.Prefs)
 	if len(p.OldPinned) > 0 || len(p.OldPinnedProjects) > 0 {
-		m.Spaces.Update(func(l spaceList) spaceList {
+		signal.Update(m.Spaces, func(l spaceList) spaceList {
 			if len(l.Pinned) == 0 && len(l.PinnedProjects) == 0 {
 				l.Pinned, l.PinnedProjects = p.OldPinned, p.OldPinnedProjects
 			}
 			return l
 		})
-		m.Prefs.Update(func(q prefs) prefs { q.OldPinned, q.OldPinnedProjects = nil, nil; return q })
+		signal.Update(m.Prefs, func(q prefs) prefs { q.OldPinned, q.OldPinnedProjects = nil, nil; return q })
 	}
 	if len(p.OldSpaces) == 0 {
 		return
 	}
-	if len(ggui.Peek(m.Spaces).Spaces) == 0 {
+	if len(signal.Peek(m.Spaces).Spaces) == 0 {
 		old := slices.Clone(p.OldSpaces)
 		for i := range old {
 			if old[i].ID == "" {
 				old[i].ID = newSpaceID()
 			}
 		}
-		m.Spaces.Set(spaceList{Spaces: old})
+		signal.Set(m.Spaces, spaceList{Spaces: old})
 		if p.OldSpace > 0 && p.OldSpace <= len(old) {
 			p.ShownSpace = old[p.OldSpace-1].ID
 		}
 	}
-	m.Prefs.Update(func(q prefs) prefs {
+	signal.Update(m.Prefs, func(q prefs) prefs {
 		q.ShownSpace = p.ShownSpace
 		q.OldSpaces, q.OldSpace = nil, 0
 		return q
@@ -478,7 +479,7 @@ func (m *model) preserveLocalSSHSpaceEntries(incoming, prev spaceList) spaceList
 func (m *model) workspaceDocNow() workspaceDoc {
 	layouts := maps.Clone(m.ws.layouts)
 	layouts[m.ws.layoutKey] = m.layout.peekTree()
-	p := m.sharedSpaceList(ggui.Peek(m.Spaces))
+	p := m.sharedSpaceList(signal.Peek(m.Spaces))
 	for id, root := range layouts {
 		if isSSHWorkspaceKey(id) {
 			delete(layouts, id)
@@ -729,8 +730,8 @@ func (m *model) showDoc(doc workspaceDoc) {
 	shownKey, shown := m.ws.layoutKey, m.layout.peekTree().clone()
 	prevFocus := m.layout.peekFocusGroup()
 	prevLayouts := m.ws.layouts
-	prevSpaces := ggui.Peek(m.Spaces)
-	m.Spaces.Set(m.preserveLocalSSHSpaceEntries(doc.spaceList, prevSpaces))
+	prevSpaces := signal.Peek(m.Spaces)
+	signal.Set(m.Spaces, m.preserveLocalSSHSpaceEntries(doc.spaceList, prevSpaces))
 	m.ws.layouts = keyedLayouts(doc.Layouts)
 	maps.Copy(m.layout.tabNodes, doc.TabNodes)
 	m.migrateProjectKeys()
@@ -746,7 +747,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 		sw := m.spaceWindowForKey(key)
 		bgFocus := 0
 		if sw != nil {
-			bgFocus = ggui.Peek(sw.focusGroup)
+			bgFocus = signal.Peek(sw.focusGroup)
 		}
 		if m.hasOpenTransient(prev) {
 			if sameLayout(nonNilLayout(cur), m.keptLayout(prev)) {
@@ -756,7 +757,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 			cur = m.restoreTransientTabs(cur, prev, bgFocus)
 			focus := preserveActiveTabs(cur, prev, bgFocus, m.subagentParentID)
 			if sw != nil && focus != 0 && focus != bgFocus {
-				sw.focusGroup.Set(focus)
+				signal.Set(sw.focusGroup, focus)
 			}
 			m.ws.layouts[key] = cur
 			if !sameLayout(cur, prev) {
@@ -768,7 +769,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 			next := cur.clone()
 			focus := preserveActiveTabs(next, prev, bgFocus, m.subagentParentID)
 			if sw != nil && focus != 0 && focus != bgFocus {
-				sw.focusGroup.Set(focus)
+				signal.Set(sw.focusGroup, focus)
 			}
 			m.ws.layouts[key] = next
 			if !sameLayout(next, prev) {
@@ -785,9 +786,9 @@ func (m *model) showDoc(doc workspaceDoc) {
 		if prevLayouts[key] == nil {
 			bgChanged = true
 			if sw := m.spaceWindowForKey(key); sw != nil {
-				bgFocus := ggui.Peek(sw.focusGroup)
+				bgFocus := signal.Peek(sw.focusGroup)
 				if cur.group(bgFocus) == nil && len(cur.groups()) > 0 {
-					sw.focusGroup.Set(cur.groups()[0].ID)
+					signal.Set(sw.focusGroup, cur.groups()[0].ID)
 				}
 			}
 		}
@@ -847,7 +848,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 		sw := m.spaceWindowForKey(shownKey)
 		shownFocus := prevFocus
 		if sw != nil {
-			shownFocus = ggui.Peek(sw.focusGroup)
+			shownFocus = signal.Peek(sw.focusGroup)
 		}
 		if m.hasOpenTransient(shown) {
 			cur := m.ws.layouts[shownKey]
@@ -857,7 +858,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 				next := m.restoreTransientTabs(cur, shown, shownFocus)
 				nextFocus := preserveActiveTabs(next, shown, shownFocus, m.subagentParentID)
 				if sw != nil && nextFocus != 0 && nextFocus != shownFocus {
-					sw.focusGroup.Set(nextFocus)
+					signal.Set(sw.focusGroup, nextFocus)
 				}
 				m.ws.layouts[shownKey] = next
 			}
@@ -865,7 +866,7 @@ func (m *model) showDoc(doc workspaceDoc) {
 			next := cur.clone()
 			nextFocus := preserveActiveTabs(next, shown, shownFocus, m.subagentParentID)
 			if sw != nil && nextFocus != 0 && nextFocus != shownFocus {
-				sw.focusGroup.Set(nextFocus)
+				signal.Set(sw.focusGroup, nextFocus)
 			}
 			m.ws.layouts[shownKey] = next
 		}
@@ -1070,8 +1071,8 @@ func sameLayout(a, b *layoutNode) bool {
 // in, as one merged or made there does, its tabs moving with it, or done
 // away with it.
 func (m *model) followSections() {
-	l := ggui.Peek(m.Spaces)
-	kept := ggui.Peek(m.Prefs).Projects
+	l := signal.Peek(m.Spaces)
+	kept := signal.Peek(m.Prefs).Projects
 	groups := groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), kept, l.Projects, l.Names)
 	for space, ctx := range m.ws.contexts {
 		section, ok := strings.CutPrefix(ctx, "project:")
@@ -1122,7 +1123,7 @@ func workspaceSyncs(cfg *config.Config) bool {
 // daemon its edits and takes its workspace either way. The switch shows
 // the change at once; the file is written on the persister.
 func (m *model) setWorkspaceSync(on bool) {
-	m.settings.WorkspaceSync.Set(on)
+	signal.Set(m.settings.WorkspaceSync, on)
 	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.Workspace.Sync = &on
 		doc.MarkSection("workspace")
@@ -1132,7 +1133,7 @@ func (m *model) setWorkspaceSync(on bool) {
 
 // setPluginSync toggles peer-to-peer plugin config sync in config.json.
 func (m *model) setPluginSync(on bool) {
-	m.settings.PluginSync.Set(on)
+	signal.Set(m.settings.PluginSync, on)
 	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.Workspace.SyncPlugins = &on
 		doc.MarkSection("workspace")
@@ -1142,7 +1143,7 @@ func (m *model) setPluginSync(on bool) {
 
 // setAgentSync toggles peer-to-peer agent config sync in config.json.
 func (m *model) setAgentSync(on bool) {
-	m.settings.AgentSync.Set(on)
+	signal.Set(m.settings.AgentSync, on)
 	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.Workspace.SyncAgents = &on
 		doc.MarkSection("workspace")

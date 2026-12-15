@@ -20,7 +20,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -106,9 +108,9 @@ func addProjectMenu(m *model) ggui.Widget {
 
 func addProjectMenuFor(m *model, spaceID string) ggui.Widget {
 	return iconMenu(ui.MenuWith(icon("plus"),
-		ui.MenuItem(T("Add folder…"), func() { m.addProjectFolderIn(spaceID) }).Icon(icon("folder-plus").Size(14)),
-		ui.MenuItem(T("Clone from Git URL…"), func() { m.openCloneProjectIn(spaceID) }).Icon(icon("git-branch").Size(14)),
-		ui.MenuItem(T("Import git projects…"), func() { m.openImportProjectsIn(spaceID) }).Icon(icon("lang-git").Size(14)),
+		ui.MenuItem(T("Add folder…"), func(ggui.UI) { m.addProjectFolderIn(spaceID) }).Leading(icon("folder-plus").Size(14)),
+		ui.MenuItem(T("Clone from Git URL…"), func(ggui.UI) { m.openCloneProjectIn(spaceID) }).Leading(icon("git-branch").Size(14)),
+		ui.MenuItem(T("Import git projects…"), func(ggui.UI) { m.openImportProjectsIn(spaceID) }).Leading(icon("lang-git").Size(14)),
 	).Name(T("Add a project")), 6)
 }
 
@@ -122,20 +124,20 @@ func (m *model) openImportProjectsIn(spaceID string) {
 	imp.stopScan()
 	imp.targetSpace = spaceID
 	node := m.sessions.selfID()
-	if filtered := ggui.Peek(m.Prefs).ProjectMachine; filtered != "" {
+	if filtered := signal.Peek(m.Prefs).ProjectMachine; filtered != "" {
 		if n, ok := nodeIn(m.sessions.peekNodes(), filtered); ok && reachable(n) {
 			node = filtered
 		}
 	}
-	imp.Node.Set(node)
-	imp.Folder.Set("")
-	imp.Depth.Set(defaultImportDepth)
-	imp.Query.Set("")
-	imp.Scanning.Set(false)
-	imp.Err.Set("")
-	imp.Repos.Set(nil)
-	imp.Selected.Set(map[string]bool{})
-	imp.Open.Set(true)
+	signal.Set(imp.Node, node)
+	signal.Set(imp.Folder, "")
+	signal.Set(imp.Depth, defaultImportDepth)
+	signal.Set(imp.Query, "")
+	signal.Set(imp.Scanning, false)
+	signal.Set(imp.Err, "")
+	signal.Set(imp.Repos, nil)
+	signal.Set(imp.Selected, map[string]bool{})
+	signal.Set(imp.Open, true)
 }
 
 func (imp *importAsk) stopScan() {
@@ -144,27 +146,27 @@ func (imp *importAsk) stopScan() {
 		imp.cancel()
 		imp.cancel = nil
 	}
-	imp.Scanning.Set(false)
+	signal.Set(imp.Scanning, false)
 }
 
 // startImportScan scans the currently configured folder and node for git
 // repositories in the background.
 func (m *model) startImportScan() {
 	imp := m.Proj.Import
-	node := ggui.Peek(imp.Node)
-	dir := strings.TrimSpace(ggui.Peek(imp.Folder))
-	depth := min(max(ggui.Peek(imp.Depth), 1), maxImportDepth)
+	node := signal.Peek(imp.Node)
+	dir := strings.TrimSpace(signal.Peek(imp.Folder))
+	depth := min(max(signal.Peek(imp.Depth), 1), maxImportDepth)
 	imp.stopScan()
-	imp.Err.Set("")
-	imp.Repos.Set(nil)
-	imp.Selected.Set(map[string]bool{})
+	signal.Set(imp.Err, "")
+	signal.Set(imp.Repos, nil)
+	signal.Set(imp.Selected, map[string]bool{})
 	if dir == "" {
 		return
 	}
 	gen := imp.scanGen
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	imp.cancel = cancel
-	imp.Scanning.Set(true)
+	signal.Set(imp.Scanning, true)
 	local := m.onThisMachine(node)
 	remoteID := m.remoteID(node)
 
@@ -172,13 +174,13 @@ func (m *model) startImportScan() {
 		if imp.scanGen != gen {
 			return
 		}
-		imp.Scanning.Set(false)
+		signal.Set(imp.Scanning, false)
 		imp.cancel = nil
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			imp.Err.Set(nodeErr(err))
+			signal.Set(imp.Err, nodeErr(err))
 			return
 		}
 		marked := m.markExistingRepos(node, repos)
@@ -188,8 +190,8 @@ func (m *model) startImportScan() {
 				sel[r.Path] = true
 			}
 		}
-		imp.Repos.Set(marked)
-		imp.Selected.Set(sel)
+		signal.Set(imp.Repos, marked)
+		signal.Set(imp.Selected, sel)
 	}
 
 	if local {
@@ -209,7 +211,7 @@ func (m *model) startImportScan() {
 	post := m.post
 	if post == nil {
 		cancel()
-		imp.Scanning.Set(false)
+		signal.Set(imp.Scanning, false)
 		return
 	}
 	go func() {
@@ -230,7 +232,7 @@ func (m *model) markExistingRepos(node string, repos []discoveredRepo) []discove
 		return nil
 	}
 	existing := map[string]bool{}
-	for _, k := range ggui.Peek(m.Prefs).Projects {
+	for _, k := range signal.Peek(m.Prefs).Projects {
 		if k.Node == node {
 			existing[k.Path] = true
 		}
@@ -260,11 +262,11 @@ func (m *model) markExistingRepos(node string, repos []discoveredRepo) []discove
 // import dialog to the sidebar and closes the dialog.
 func (m *model) importSelectedRepos() {
 	imp := m.Proj.Import
-	node := ggui.Peek(imp.Node)
+	node := signal.Peek(imp.Node)
 	targetSpace := imp.targetSpace
-	sel := ggui.Peek(imp.Selected)
+	sel := signal.Peek(imp.Selected)
 	var chosen []discoveredRepo
-	for _, r := range ggui.Peek(imp.Repos) {
+	for _, r := range signal.Peek(imp.Repos) {
 		if !r.Existing && sel[r.Path] {
 			chosen = append(chosen, r)
 		}
@@ -273,7 +275,7 @@ func (m *model) importSelectedRepos() {
 		return
 	}
 	imp.stopScan()
-	imp.Open.Set(false)
+	signal.Set(imp.Open, false)
 	m.importGitReposIn(node, chosen, targetSpace)
 }
 
@@ -420,11 +422,11 @@ func (m *model) importGitReposIn(node string, repos []discoveredRepo, targetSpac
 	if len(repos) == 0 {
 		return 0
 	}
-	beforePrefs := slices.Clone(ggui.Peek(m.Prefs).Projects)
-	beforeSpaces := ggui.Peek(m.Spaces)
+	beforePrefs := slices.Clone(signal.Peek(m.Prefs).Projects)
+	beforeSpaces := signal.Peek(m.Spaces)
 
 	var added []keptProject
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		next := slices.Clone(p.Projects)
 		for _, r := range repos {
 			kp := keptProject{Node: node, Path: r.Path, Owner: r.Owner, Remote: r.Remote}
@@ -492,7 +494,7 @@ func (m *model) importGitReposIn(node string, repos []discoveredRepo, targetSpac
 	}
 
 	if len(newLooks) > 0 || len(moveKeys) > 0 || len(joinEdits) > 0 || len(migrateKeys) > 0 {
-		m.Spaces.Update(func(l spaceList) spaceList {
+		signal.Update(m.Spaces, func(l spaceList) spaceList {
 			if len(newLooks) > 0 {
 				l.Looks = maps.Clone(l.Looks)
 				if l.Looks == nil {
@@ -543,9 +545,9 @@ func (m *model) importGitReposIn(node string, repos []discoveredRepo, targetSpac
 		if len(added) == 1 {
 			title = T("Imported 1 project")
 		}
-		m.toaster.Push(ui.Toast(title, "").Action(T("Undo"), func() {
-			m.Prefs.Update(func(p prefs) prefs { p.Projects = beforePrefs; return p })
-			m.Spaces.Update(func(now spaceList) spaceList {
+		m.toaster.Push(ui.Toast(title, "").Action(T("Undo"), func(turn ggui.UI) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.Projects = beforePrefs; return p })
+			turn.Update(m.Spaces, func(now spaceList) spaceList {
 				now.Projects, now.Looks = beforeSpaces.Projects, beforeSpaces.Looks
 				spaces := slices.Clone(now.Spaces)
 				for i := range spaces {
@@ -837,40 +839,40 @@ func sortDiscoveredRepos(repos []discoveredRepo) {
 func importProjectsDialog(m *model) ggui.Widget {
 	imp := m.Proj.Import
 	was := false
-	ggui.Watch(imp.Open, func(on bool) {
+	signal.Watch(imp.Open, func(on bool) {
 		if was && !on {
 			imp.stopScan()
 		}
 		was = on
 	})
 	return ggui.If(imp.Open, func() ggui.Widget {
-		return keyedDialog(imp.Open, importProjectsForm(m)).Title(T("Import git projects")).Width(560)
+		return surface.Present(imp.Open, ui.Dialog(T("Import git projects"), skin.ScrollControls(importProjectsForm(m))).Width(560))
 	})
 }
 
 func importProjectsForm(m *model) ggui.Widget {
 	imp := m.Proj.Import
 	nodeIDs := reachableNodeIDs(m)
-	local := ggui.Derived(func() bool { return imp.Node.Get() == m.sessions.conn().Self.GetId() })
+	local := ggui.Derived(func(read ggui.Read) bool { return read.Get(imp.Node) == m.sessions.conn().Self.GetId() })
 	multiNode := ggui.Map(nodeIDs, func(ids []string) bool { return len(ids) > 1 })
 
-	nodeBind := ggui.Bind(imp.Node.Get, func(id string) {
-		if id == ggui.Peek(imp.Node) {
+	nodeBind := signal.Bind(signal.Getter(imp.Node), func(id string) {
+		if id == signal.Peek(imp.Node) {
 			return
 		}
-		imp.Node.Set(id)
-		imp.Folder.Set("")
+		signal.Set(imp.Node, id)
+		signal.Set(imp.Folder, "")
 		imp.stopScan()
-		imp.Repos.Set(nil)
-		imp.Selected.Set(map[string]bool{})
-		imp.Err.Set("")
+		signal.Set(imp.Repos, nil)
+		signal.Set(imp.Selected, map[string]bool{})
+		signal.Set(imp.Err, "")
 	})
-	depthBind := ggui.Bind(imp.Depth.Get, func(d int) {
-		if d == ggui.Peek(imp.Depth) {
+	depthBind := signal.Bind(signal.Getter(imp.Depth), func(d int) {
+		if d == signal.Peek(imp.Depth) {
 			return
 		}
-		imp.Depth.Set(d)
-		if strings.TrimSpace(ggui.Peek(imp.Folder)) != "" {
+		signal.Set(imp.Depth, d)
+		if strings.TrimSpace(signal.Peek(imp.Folder)) != "" {
 			m.startImportScan()
 		}
 	})
@@ -881,19 +883,19 @@ func importProjectsForm(m *model) ggui.Widget {
 		return Tf("%d levels", d)
 	}
 
-	browseLocal := ui.Button(T("Browse…"), func() {
+	browseLocal := ui.Button(T("Browse…"), func(ggui.UI) {
 		browseInto(func(dir string) {
-			imp.Folder.Set(dir)
+			signal.Set(imp.Folder, dir)
 			m.startImportScan()
 		}, func(d platform.Dialogs) (string, error) {
-			return d.PickFolder(platform.FileDialog{Title: T("Import git projects"), Directory: ggui.Peek(imp.Folder)})
+			return d.PickFolder(platform.FileDialog{Title: T("Import git projects"), Directory: signal.Peek(imp.Folder)})
 		})
 	}).Outline()
 
-	browseRemote := ui.Button(T("Browse…"), func() {
-		m.pickFolderFor(imp.Open, ggui.Peek(imp.Node), ggui.Peek(imp.Folder), imp.Err.Set, func(dir string) {
+	browseRemote := ui.Button(T("Browse…"), func(turn ggui.UI) {
+		m.pickFolderFor(imp.Open, turn.Peek(imp.Node), turn.Peek(imp.Folder), signal.Setter(imp.Err), func(dir string) {
 			if dir != "" {
-				imp.Folder.Set(dir)
+				signal.Set(imp.Folder, dir)
 				m.startImportScan()
 			}
 		})
@@ -907,12 +909,12 @@ func importProjectsForm(m *model) ggui.Widget {
 	).Gap(8).Align(widget.AlignCenter)
 
 	results := ggui.Reactive(func() ggui.Widget {
-		scanning := imp.Scanning.Get()
-		errMsg := imp.Err.Get()
-		repos := imp.Repos.Get()
-		folder := strings.TrimSpace(imp.Folder.Get())
-		query := strings.TrimSpace(strings.ToLower(imp.Query.Get()))
-		sel := imp.Selected.Get()
+		scanning := signal.Get(imp.Scanning)
+		errMsg := signal.Get(imp.Err)
+		repos := signal.Get(imp.Repos)
+		folder := strings.TrimSpace(signal.Get(imp.Folder))
+		query := strings.TrimSpace(strings.ToLower(signal.Get(imp.Query)))
+		sel := signal.Get(imp.Selected)
 
 		switch {
 		case scanning:
@@ -955,15 +957,15 @@ func importProjectsForm(m *model) ggui.Widget {
 		toggleAllLabel := pick(allSelected, T("Deselect all"), T("Select all"))
 		toggleAll := ui.ButtonWith(
 			widget.Text(toggleAllLabel).Size(12).Color(skin.Muted).NoWrap(),
-			func() {
-				next := maps.Clone(ggui.Peek(imp.Selected))
+			func(turn ggui.UI) {
+				next := maps.Clone(turn.Peek(imp.Selected))
 				if next == nil {
 					next = map[string]bool{}
 				}
 				for _, r := range selectable {
 					next[r.Path] = !allSelected
 				}
-				imp.Selected.Set(next)
+				turn.Set(imp.Selected, next)
 			},
 		).Ghost().Pad(4, 8).Radius(6).Disabled(len(selectable) == 0).Name(toggleAllLabel)
 
@@ -983,24 +985,24 @@ func importProjectsForm(m *model) ggui.Widget {
 			hline(),
 		)
 
-		node := ggui.Peek(imp.Node)
-		plan := m.newImportPlanContext(ggui.Peek(m.Prefs).Projects, imp.targetSpace)
+		node := signal.Peek(imp.Node)
+		plan := m.newImportPlanContext(signal.Peek(m.Prefs).Projects, imp.targetSpace)
 		rows := make([]ggui.Widget, 0, len(visible))
 		for _, r := range visible {
 			repo := r
 			checked := !repo.Existing && sel[repo.Path]
 			bind := ggui.Bind(
-				func() bool { return checked },
-				func(on bool) {
+				func(read ggui.Read) bool { return checked },
+				func(turn ggui.UI, on bool) {
 					if repo.Existing {
 						return
 					}
-					next := maps.Clone(ggui.Peek(imp.Selected))
+					next := maps.Clone(turn.Peek(imp.Selected))
 					if next == nil {
 						next = map[string]bool{}
 					}
 					next[repo.Path] = on
-					imp.Selected.Set(next)
+					turn.Set(imp.Selected, next)
 				},
 			)
 			nameCol := []ggui.Widget{
@@ -1048,10 +1050,10 @@ func importProjectsForm(m *model) ggui.Widget {
 	})
 
 	footer := ggui.Reactive(func() ggui.Widget {
-		sel := imp.Selected.Get()
-		scanning := imp.Scanning.Get()
+		sel := signal.Get(imp.Selected)
+		scanning := signal.Get(imp.Scanning)
 		count := 0
-		for _, r := range imp.Repos.Get() {
+		for _, r := range signal.Get(imp.Repos) {
 			if !r.Existing && sel[r.Path] {
 				count++
 			}
@@ -1061,13 +1063,13 @@ func importProjectsForm(m *model) ggui.Widget {
 			label = Tf("Import %d", count)
 		}
 		return widget.Row(
-			ui.Button(T("Cancel"), func() { imp.Open.Set(false) }).Outline(),
-			ui.Button(label, m.importSelectedRepos).Disabled(count == 0 || scanning),
+			ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(imp.Open, false) }).Outline(),
+			ui.Button(label, signal.Action(m.importSelectedRepos)).Disabled(count == 0 || scanning),
 		).Gap(8).Justify(widget.JustifyEnd)
 	})
 
 	quickPicks := projectDirQuickPicks(m, local, imp.Folder, func(dir string) {
-		imp.Folder.Set(dir)
+		signal.Set(imp.Folder, dir)
 		m.startImportScan()
 	})
 

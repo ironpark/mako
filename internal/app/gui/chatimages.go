@@ -13,7 +13,9 @@ import (
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // Images in Chat: those a message holds, which its agent's log held inline
@@ -57,14 +59,14 @@ func chatImage(m *model, node, path string, named bool) ggui.Widget {
 		fetchImage(m, node, path, ggui.Sz(2*thumbW, 2*thumbH), done) // for a screen of twice the pixels
 	})
 	name := baseName(path)
-	open := func() { m.showChatImage(node, path, ggui.Peek(img)) }
+	open := func() { m.showChatImage(node, path, signal.Peek(img)) }
 	return ggui.View(img, func(v mdview.Image) ggui.Widget {
 		var w ggui.Widget
 		switch {
 		case v.Loading:
 			w = widget.Box(ui.Spinner()).Size(64, 64)
 		case v.Img == nil && named:
-			return widget.Box()
+			return widget.EmptyBox()
 		case v.Img == nil:
 			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(thumbW)
 		default:
@@ -72,13 +74,13 @@ func chatImage(m *model, node, path string, named bool) ggui.Widget {
 			scale := min(1, thumbW/max(v.Size.W, 1), thumbH/max(v.Size.H, 1))
 			w = widget.Image(v.Img).Alt(name).Size(v.Size.W*scale, v.Size.H*scale)
 		}
-		thumb := widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), open).Cursor(ggui.CursorShapePointer)
+		thumb := widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), signal.Action(open)).Cursor(ggui.CursorShapePointer)
 		if m == nil || path == "" {
 			return thumb
 		}
-		return ui.ContextMenuFunc(thumb, func() []ggui.Widget {
-			items := []ggui.Widget{
-				ui.MenuItem(T("Open"), open),
+		return ui.ContextMenuFunc(thumb, func() []ui.MenuEntry {
+			items := []ui.MenuEntry{
+				ui.MenuItem(T("Open"), signal.Action(open)),
 			}
 			if ext := m.pathExternalMenuItems(node, path, false, "", nil, m.toastEditorErr); len(ext) > 0 {
 				items = append(items, ui.MenuSeparator())
@@ -114,12 +116,12 @@ func chatImages(m *model, node string, held, named []string) ggui.Widget {
 func attachmentStrip(m *model, id string, state *chatState) ggui.Widget {
 	return ggui.View(state.attached, func(paths []string) ggui.Widget {
 		if len(paths) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		node := ggui.Untrack(func() string { s, _ := m.session(id); return s.GetNodeId() })
+		node := signal.Untrack(func() string { s, _ := m.session(id); return s.GetNodeId() })
 		items := make([]ggui.Widget, len(paths))
 		for i, p := range paths {
-			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func() { m.detachFrom(id, p) }).
+			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(ggui.UI) { m.detachFrom(id, p) }).
 				Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))
 			var item ggui.Widget
 			if isImage(p) {
@@ -128,10 +130,10 @@ func attachmentStrip(m *model, id string, state *chatState) ggui.Widget {
 				item = widget.Box(widget.Row(
 					fileTypeIcon(baseName(p), false, false).Size(14),
 					widget.Text(baseName(p)).Size(12).NoWrap().Ellipsis(),
-					widget.Box().Width(14), // under the corner's button
+					widget.EmptyBox().Width(14), // under the corner's button
 				).Gap(6).Align(widget.AlignCenter)).Fill(skin.Surface2).Border(1, skin.Border).Radius(8).Pad(7, 8).MaxWidth(thumbW)
 			}
-			items[i] = &cornered{child: item, corner: widget.Box(remove).Fill(skin.Surface1).Radius(5)}
+			items[i] = surface.Widget(&cornered{child: item, corner: widget.Box(remove).Fill(skin.Surface1).Radius(5)})
 		}
 		return widget.Box(widget.Wrap(items...).Gap(6).RunGap(6)).Pad(0, 0, 4, 0)
 	})
@@ -145,8 +147,8 @@ type cornered struct {
 }
 
 func (c *cornered) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	size := c.child.Layout(cs.Loosen(), env)
-	c.cornerSize = c.corner.Layout(ggui.Loose(size), env)
+	size := ggui.MeasureWidget(c.child, cs.Loosen(), env)
+	c.cornerSize = ggui.MeasureWidget(c.corner, ggui.Loose(size), env)
 	return size
 }
 
@@ -231,7 +233,7 @@ func (c *imageCache) add(key string) *ggui.StateValue[mdview.Image] {
 
 // set shows v as img, the image added under key, counting its pixels.
 func (c *imageCache) set(key string, img *ggui.StateValue[mdview.Image], v mdview.Image) {
-	img.Set(v)
+	signal.Set(img, v)
 	e, ok := c.keys[key]
 	if !ok || e.weak != weak.Make(img) {
 		return // gone, and read again, while it was read

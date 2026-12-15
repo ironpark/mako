@@ -30,7 +30,7 @@ func (m *model) noteSkippedHooks(s *protocol.SessionInfo) {
 	}
 	note := T("Mako made the worktree but did not run the setup_cmd this file gives, since you have not trusted the file as it reads. Once you trust it, it runs for the worktrees made after.")
 	m.toast(ui.Toast(T("Worktree setup skipped"), Tf("%s is not trusted, so its setup_cmd did not run.", protocol.Printable(f))).
-		Duration(0).Action(T("Review…"), func() { m.askRepoTrust(node, f, note) }))
+		Duration(0).Action(T("Review…"), func(ggui.UI) { m.askRepoTrust(node, f, note) }))
 }
 
 // noteWorktreeSetupStatuses emits a one-time destructive toast whenever an

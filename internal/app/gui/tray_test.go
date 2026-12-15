@@ -6,6 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -16,7 +17,7 @@ func TestTheCloseButtonHidesToTheTrayAndAQuitQuits(t *testing.T) {
 	if m.closeToTray() {
 		t.Fatal("out of tray mode, the close button kept the window")
 	}
-	m.Prefs.Update(func(p prefs) prefs { p.Tray = true; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Tray = true; return p })
 	if !m.closeToTray() {
 		t.Fatal("in tray mode, the close button closed the window")
 	}
@@ -61,7 +62,7 @@ func TestTrayGlobalToggleShortcutLifecycle(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	t.Setenv("MAKO_GLOBAL_SHORTCUT", "")
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs { p.Tray = true; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Tray = true; return p })
 
 	var (
 		supported  = true
@@ -80,7 +81,7 @@ func TestTrayGlobalToggleShortcutLifecycle(t *testing.T) {
 		return func() { removed++ }, nil
 	}
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 100))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(200, 100))
 	defer m.shutdown()
 	defer p.Close()
 	p.Setup(func() { bindGlobalToggleShortcut(nil, m) })
@@ -141,8 +142,8 @@ func TestTrayGlobalToggleShortcutLifecycle(t *testing.T) {
 		t.Fatalf("clear setGlobalToggleShortcut: %v", err)
 	}
 	p.Frame()
-	if ggui.Peek(m.chrome.GlobalToggleShortcut) != "" {
-		t.Fatalf("GlobalToggleShortcut = %q, want empty", ggui.Peek(m.chrome.GlobalToggleShortcut))
+	if signal.Peek(m.chrome.GlobalToggleShortcut) != "" {
+		t.Fatalf("GlobalToggleShortcut = %q, want empty", signal.Peek(m.chrome.GlobalToggleShortcut))
 	}
 
 	// Unsupported platform does not attempt registration.

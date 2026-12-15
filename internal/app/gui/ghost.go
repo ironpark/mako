@@ -12,6 +12,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -95,14 +96,14 @@ func (m *model) ghostFor(id string, state *chatState) string {
 	if s, ok := sessionIn(m.sessions.list(), id); !ok || !restsAtPrompt(s) {
 		return ""
 	}
-	suggestion := state.suggestion.Get()
-	if suggestion == "" || suggestion == state.dismissedSuggestion.Get() {
+	suggestion := signal.Get(state.suggestion)
+	if suggestion == "" || suggestion == signal.Get(state.dismissedSuggestion) {
 		return ""
 	}
 	if len(m.menuItems(id, state)) > 0 {
 		return ""
 	}
-	return ghostSuffix(state.draft.Get(), suggestion)
+	return ghostSuffix(signal.Get(state.draft), suggestion)
 }
 
 // restsAtPrompt reports whether s waits at its prompt for the next message:
@@ -132,7 +133,7 @@ func (m *model) activeGhost(id string, state *chatState, input *widget.TextInput
 	if input != nil && !takesGhost(input) {
 		return ""
 	}
-	return ggui.Untrack(func() string { return m.ghostFor(id, state) })
+	return signal.Untrack(func() string { return m.ghostFor(id, state) })
 }
 
 // acceptGhost accepts the full active ghost suffix into session id's draft.
@@ -145,7 +146,7 @@ func (m *model) acceptGhost(id string, state *chatState, input *widget.TextInput
 		return true
 	}
 	m.takeGhost(id, input, suffix)
-	state.dismissedSuggestion.Set("")
+	signal.Set(state.dismissedSuggestion, "")
 	return true
 }
 
@@ -180,11 +181,11 @@ func (m *model) acceptGhostWord(id string, state *chatState, input *widget.TextI
 
 // dismissGhost hides the current suggestion until the agent offers a new one.
 func (m *model) dismissGhost(state *chatState) bool {
-	suggestion := ggui.Peek(state.suggestion)
-	if suggestion == "" || suggestion == ggui.Peek(state.dismissedSuggestion) {
+	suggestion := signal.Peek(state.suggestion)
+	if suggestion == "" || suggestion == signal.Peek(state.dismissedSuggestion) {
 		return false
 	}
-	state.dismissedSuggestion.Set(suggestion)
+	signal.Set(state.dismissedSuggestion, suggestion)
 	return true
 }
 
@@ -224,22 +225,22 @@ func (m *model) ghostKey(id string, state *chatState, input *widget.TextInputWid
 // suggestion as Tab does, and gives input, the composer's editor, the focus
 // back with its caret after the text.
 func ghostAcceptChip(m *model, id string, state *chatState, input *widget.TextInputWidget, disabled ggui.Readable[bool]) ggui.Widget {
-	active := ggui.Derived(func() bool {
-		if !state.ghostCaret.Get() {
+	active := ggui.Derived(func(read ggui.Read) bool {
+		if !read.Get(state.ghostCaret) {
 			return false
 		}
-		return (m.ompRPCControls(id) && state.media.wordPrediction().suffix.Get() != "") || m.ghostFor(id, state) != ""
+		return (m.ompRPCControls(id) && read.Get(state.media.wordPrediction().suffix) != "") || m.ghostFor(id, state) != ""
 	})
 	return ggui.View(active, func(show bool) ggui.Widget {
 		if !show {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		badge := widget.Row(
 			widget.Box(widget.Text("Tab").Size(10.5).Color(skin.Muted).NoWrap()).
 				Fill(skin.Surface2).Border(1, skin.Border).Radius(4).Pad(1, 5),
 			widget.Text(T("Accept")).Size(11.5).Color(skin.ExtraMuted).NoWrap(),
 		).Gap(5).Align(widget.AlignCenter)
-		btn := ui.ButtonWith(badge, func() {
+		btn := ui.ButtonWith(badge, func(ggui.UI) {
 			if m.acceptGhost(id, state, input) {
 				state.composerFocus.Focus()
 			}
@@ -289,22 +290,22 @@ func newGhostField(m *model, id string, state *chatState, field *ui.TextFieldWid
 
 func (g *ghostField) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.env = env
-	g.state.menu.files.refs.sync(g.state.draft.Get())
+	g.state.menu.files.refs.sync(signal.Get(g.state.draft))
 	// Read reactively, so the field lays out and repaints as a suggestion
 	// arrives, changes, or clears.
 	suffix := g.m.ghostFor(g.id, g.state)
 	if g.m.ompRPCControls(g.id) {
-		_ = g.state.media.wordPrediction().suffix.Get()
+		_ = signal.Get(g.state.media.wordPrediction().suffix)
 	}
 	wantPlaceholder := g.defaultPlaceholder
-	if suffix != "" && ggui.Peek(g.state.draft) == "" {
+	if suffix != "" && signal.Peek(g.state.draft) == "" {
 		wantPlaceholder = ""
 	}
 	if wantPlaceholder != g.lastPlaceholder {
 		g.lastPlaceholder = wantPlaceholder
 		g.field.Placeholder(wantPlaceholder)
 	}
-	return g.child.Layout(c, env)
+	return ggui.MeasureWidget(g.child, c, env)
 }
 
 func (g *ghostField) Baseline() (float64, bool) { return ggui.BaselineOf(g.child) }
@@ -324,7 +325,7 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The chip follows whether the editor would take the suggestion, which
 	// a click or an arrow key changes without a write to any state.
 	g.m.ompMediaPredict(g.id, g.state, g.input)
-	g.state.ghostCaret.Set(takesGhost(g.input) || ompMediaPredictionSuffix(g.state, g.input) != "")
+	signal.Set(g.state.ghostCaret, takesGhost(g.input) || ompMediaPredictionSuffix(g.state, g.input) != "")
 
 	suffix := g.m.activeGhost(g.id, g.state, g.input)
 	if dst == nil || (suffix == "" && len(g.state.menu.files.refs.ranges) == 0) {

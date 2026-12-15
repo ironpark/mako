@@ -5,6 +5,8 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // The workspace is a tree of panes. Each pane is a group of tabs showing
@@ -784,7 +786,7 @@ func (m *model) equalizePanesInKey(key string) {
 		return
 	}
 	if key == m.ws.layoutKey {
-		m.layout.Layout.Set(next)
+		signal.Set(m.layout.Layout, next)
 		m.layout.bumpRev()
 		return
 	}

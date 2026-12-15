@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -41,7 +42,7 @@ const fileWatchRetry = 2 * time.Second
 // what it follows in step with what the window shows. It runs under the
 // window's owner.
 func followFiles(m *model) {
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		want := map[string]*protocol.WatchFiles{}
 		add := func(node string) *protocol.WatchFiles {
 			if !m.nodeAt(node, protocol.RevisionWatchFiles) {
@@ -56,34 +57,34 @@ func followFiles(m *model) {
 		}
 		m.sessions.nodes()
 		m.sessions.conn()
-		for key := range m.files.Dirs.Get() {
+		for key := range read.Get(m.files.Dirs) {
 			if node, p := splitKey(key); p != "" {
 				if r := add(node); r != nil {
 					r.Paths = append(r.Paths, p)
 				}
 			}
 		}
-		for _, d := range m.layout.Docs.Get() {
+		for _, d := range read.Get(m.layout.Docs) {
 			if r := add(d.Node); r != nil && d.Path != "" {
 				r.Paths = append(r.Paths, d.Path)
 			}
 		}
-		if p := m.files.Preview.Get(); p.Path != "" && !p.Dir {
+		if p := read.Get(m.files.Preview); p.Path != "" && !p.Dir {
 			if r := add(p.Node); r != nil {
 				r.Paths = append(r.Paths, p.Path)
 			}
 		}
-		for key, n := range m.files.Trees.Get() {
+		for key, n := range read.Get(m.files.Trees) {
 			if node, p := splitKey(key); n > 0 {
 				if r := add(node); r != nil {
 					r.Trees = append(r.Trees, p)
 				}
 			}
 		}
-		ggui.UntrackDo(func() { m.watchFiles(want) })
+		signal.UntrackDo(func() { m.watchFiles(want) })
 		return nil
 	})
-	ggui.OnCleanup(func() { m.watchFiles(nil) })
+	signal.OnCleanup(func() { m.watchFiles(nil) })
 }
 
 // watchFiles has each node of want follow what it says, and the nodes
@@ -175,7 +176,7 @@ func (m *model) treeWatched(root fileRoot) bool {
 func (m *model) watchTree(root fileRoot) ggui.Cleanup {
 	key := dirKey(root.Node, root.Path)
 	count := func(by int) {
-		m.files.Trees.Update(func(t map[string]int) map[string]int {
+		signal.Update(m.files.Trees, func(t map[string]int) map[string]int {
 			next := maps.Clone(t)
 			if next[key] += by; next[key] <= 0 {
 				delete(next, key)
@@ -199,7 +200,7 @@ func (m *model) filesChanged(node string, ch *protocol.FilesChanged) {
 		}
 	}
 	if paths := ch.GetPaths(); len(paths) > 0 {
-		dirs := ggui.Peek(m.files.Dirs)
+		dirs := signal.Peek(m.files.Dirs)
 		reread := map[string]bool{}
 		for _, p := range paths {
 			for _, dir := range []string{p, parentPath(p)} {
@@ -211,12 +212,12 @@ func (m *model) filesChanged(node string, ch *protocol.FilesChanged) {
 		for dir := range reread {
 			m.loadDir(node, dir, true)
 		}
-		for id, d := range ggui.Peek(m.layout.Docs) {
+		for id, d := range signal.Peek(m.layout.Docs) {
 			if d.Node == node && slices.Contains(paths, d.Path) {
 				m.checkDoc(id)
 			}
 		}
-		if p := ggui.Peek(m.files.Preview); p.Node == node && !p.Dir && slices.Contains(paths, p.Path) {
+		if p := signal.Peek(m.files.Preview); p.Node == node && !p.Dir && slices.Contains(paths, p.Path) {
 			m.openPreview(p.fileItem)
 		}
 	}
@@ -226,12 +227,12 @@ func (m *model) filesChanged(node string, ch *protocol.FilesChanged) {
 // rereadNode reads again all the window shows of node's files, as after
 // its stream opened again, which may have missed changes.
 func (m *model) rereadNode(node string) {
-	for key := range ggui.Peek(m.files.Dirs) {
+	for key := range signal.Peek(m.files.Dirs) {
 		if n, p := splitKey(key); n == node {
 			m.loadDir(n, p, true)
 		}
 	}
-	for id, d := range ggui.Peek(m.layout.Docs) {
+	for id, d := range signal.Peek(m.layout.Docs) {
 		if d.Node == node {
 			m.checkDoc(id)
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/plugin/registry"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -23,11 +24,11 @@ func TestForgeMarkdownImages(t *testing.T) {
 	posted := make(chan func(), 8)
 	m.post = func(fn func()) { posted <- fn }
 	host := guiBlockHost{m: m}
-	m.plugins.List.Set([]*protocol.PluginInfo{{Id: sourceControlPlugin}})
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: sourceControlPlugin}})
 	if _, ok := host.MarkdownHost(gitPluginBlock, nil).(forgePage); ok {
 		t.Fatal("non-bundled plugin gained image access")
 	}
-	m.plugins.List.Set([]*protocol.PluginInfo{{Id: sourceControlPlugin, Bundled: true}})
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: sourceControlPlugin, Bundled: true}})
 	page := host.MarkdownHost(gitPluginBlock, nil).(forgePage)
 	for _, src := range []string{"/tmp/a.png", "file:///tmp/a.png", "http://example.com/a.png", "https://127.0.0.1/a.png"} {
 		if page.Image(src) != nil {
@@ -50,7 +51,7 @@ func TestForgeMarkdownImages(t *testing.T) {
 		if !ok {
 			t.Fatalf("no image requested for %s", path)
 		}
-		for ggui.Peek(state).Loading {
+		for signal.Peek(state).Loading {
 			select {
 			case fn := <-posted:
 				fn()
@@ -58,7 +59,7 @@ func TestForgeMarkdownImages(t *testing.T) {
 				t.Fatalf("loading %s timed out", path)
 			}
 		}
-		if got := ggui.Peek(state); got.Img == nil || got.Size != ggui.Sz(320, 160) {
+		if got := signal.Peek(state); got.Img == nil || got.Size != ggui.Sz(320, 160) {
 			t.Fatalf("%s: %+v", path, got)
 		}
 		if page.Image(srv.URL+path) != state {

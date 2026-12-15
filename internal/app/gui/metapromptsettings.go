@@ -17,7 +17,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -151,7 +153,7 @@ func newMetaPromptPage(m *model) *metaPromptPage {
 // shownBuiltins returns built-in meta prompts not overridden by a user draft or
 // broken user file. Reactive.
 func (pg *metaPromptPage) shownBuiltins() []builtinLine {
-	drafts, broken := pg.drafts.Get(), pg.broken.Get()
+	drafts, broken := signal.Get(pg.drafts), signal.Get(pg.broken)
 	var out []builtinLine
 	for _, b := range pg.builtins {
 		name := b.MP.Name
@@ -181,8 +183,8 @@ func (pg *metaPromptPage) builtin(id int) *spec.MetaPrompt {
 func (pg *metaPromptPage) copyBuiltin(mp *spec.MetaPrompt) {
 	d := pg.draftOf(mp, spec.ScopeUser, "")
 	d.File, d.From = "", mp.Name
-	pg.drafts.Set(append(slices.Clone(ggui.Peek(pg.drafts)), d))
-	pg.open.Set(d.ID)
+	signal.Set(pg.drafts, append(slices.Clone(signal.Peek(pg.drafts)), d))
+	signal.Set(pg.open, d.ID)
 }
 
 func (pg *metaPromptPage) id() int { pg.nextID++; return pg.nextID }
@@ -206,8 +208,8 @@ func (pg *metaPromptPage) reload() {
 
 func (pg *metaPromptPage) load(dropUnsaved bool) {
 	if pg.m == nil || pg.m.link == nil || !pg.m.link.isLinked() {
-		pg.loading.Set(false)
-		pg.loadErr.Set("")
+		signal.Set(pg.loading, false)
+		signal.Set(pg.loadErr, "")
 		return
 	}
 	pg.reloadGen++
@@ -219,15 +221,15 @@ func (pg *metaPromptPage) load(dropUnsaved bool) {
 		IncludeShadowed:  true,
 		IncludeMigration: true,
 	}
-	pg.loading.Set(true)
-	pg.loadErr.Set("")
+	signal.Set(pg.loading, true)
+	signal.Set(pg.loadErr, "")
 	apply := func(res *protocol.MetaPrompts, err error) {
 		if pg.reloadGen != gen {
 			return
 		}
-		pg.loading.Set(false)
+		signal.Set(pg.loading, false)
 		if err != nil {
-			pg.loadErr.Set(err.Error())
+			signal.Set(pg.loadErr, err.Error())
 			return
 		}
 		var drafts []metaPromptDraft
@@ -269,15 +271,15 @@ func (pg *metaPromptPage) load(dropUnsaved bool) {
 		// On initial background load, preserve any unsaved drafts the user
 		// started (via Add or Copy to edit) before the RPC returned.
 		if !dropUnsaved {
-			for _, existing := range ggui.Peek(pg.drafts) {
+			for _, existing := range signal.Peek(pg.drafts) {
 				if existing.File == "" {
 					drafts = append(drafts, existing)
 				}
 			}
 		}
-		pg.drafts.Set(drafts)
-		pg.broken.Set(broken)
-		pg.migrationItems.Set(res.GetMigrationItems())
+		signal.Set(pg.drafts, drafts)
+		signal.Set(pg.broken, broken)
+		signal.Set(pg.migrationItems, res.GetMigrationItems())
 	}
 	if pg.m.post == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -406,18 +408,18 @@ func splitOptions(s string) []string {
 }
 
 func (pg *metaPromptPage) update(id int, f func(*metaPromptDraft)) {
-	drafts := slices.Clone(ggui.Peek(pg.drafts))
+	drafts := slices.Clone(signal.Peek(pg.drafts))
 	for i := range drafts {
 		if drafts[i].ID == id {
 			drafts[i].Args = slices.Clone(drafts[i].Args)
 			f(&drafts[i])
 		}
 	}
-	pg.drafts.Set(drafts)
+	signal.Set(pg.drafts, drafts)
 }
 
 func (pg *metaPromptPage) draft(id int) metaPromptDraft {
-	for _, d := range pg.drafts.Get() {
+	for _, d := range signal.Get(pg.drafts) {
 		if d.ID == id {
 			return d
 		}
@@ -426,12 +428,12 @@ func (pg *metaPromptPage) draft(id int) metaPromptDraft {
 }
 
 func (pg *metaPromptPage) field(id int, f func(*metaPromptDraft) *string) ggui.Binding[string] {
-	return ggui.Bind(func() string { d := pg.draft(id); return *f(&d) },
-		func(v string) { pg.update(id, func(d *metaPromptDraft) { *f(d) = v }) })
+	return ggui.Bind(func(read ggui.Read) string { d := pg.draft(id); return *f(&d) },
+		func(turn ggui.UI, v string) { pg.update(id, func(d *metaPromptDraft) { *f(d) = v }) })
 }
 
 func argField[T any](pg *metaPromptPage, id, arg int, f func(*argDraft) *T) ggui.Binding[T] {
-	return ggui.Bind(func() T {
+	return ggui.Bind(func(read ggui.Read) T {
 		var zero T
 		for _, a := range pg.draft(id).Args {
 			if a.ID == arg {
@@ -439,7 +441,7 @@ func argField[T any](pg *metaPromptPage, id, arg int, f func(*argDraft) *T) ggui
 			}
 		}
 		return zero
-	}, func(v T) {
+	}, func(turn ggui.UI, v T) {
 		pg.update(id, func(d *metaPromptDraft) {
 			for i := range d.Args {
 				if d.Args[i].ID == arg {
@@ -461,8 +463,8 @@ func (pg *metaPromptPage) add(name string) error {
 		Name:  name,
 		Mode:  spec.ModePrompt,
 	}
-	pg.drafts.Set(append(slices.Clone(ggui.Peek(pg.drafts)), d))
-	pg.open.Set(d.ID)
+	signal.Set(pg.drafts, append(slices.Clone(signal.Peek(pg.drafts)), d))
+	signal.Set(pg.open, d.ID)
 	return nil
 }
 
@@ -473,12 +475,12 @@ func (pg *metaPromptPage) checkName(id int, scope spec.Scope, name string) error
 	if scope == "" {
 		scope = spec.ScopeUser
 	}
-	if scope == spec.ScopeUser && spec.BuiltinMetaPrompt(name) != nil && !slices.ContainsFunc(ggui.Peek(pg.drafts), func(d metaPromptDraft) bool {
+	if scope == spec.ScopeUser && spec.BuiltinMetaPrompt(name) != nil && !slices.ContainsFunc(signal.Peek(pg.drafts), func(d metaPromptDraft) bool {
 		return d.ID == id && d.From == name
 	}) {
 		return fmt.Errorf(T("There is a built-in meta prompt named %s; copy it to edit it"), name)
 	}
-	for _, d := range ggui.Peek(pg.drafts) {
+	for _, d := range signal.Peek(pg.drafts) {
 		if d.ID != id && d.Scope == scope && (strings.TrimSpace(d.Name) == name || d.File == name) {
 			return fmt.Errorf(T("There is already a meta prompt named %s"), name)
 		}
@@ -489,7 +491,7 @@ func (pg *metaPromptPage) checkName(id int, scope spec.Scope, name string) error
 // save validates draft id statically and writes it through the daemon's
 // SaveMetaPrompt RPC (removing the old name via DeleteMetaPrompt on rename).
 func (pg *metaPromptPage) save(id int) {
-	d := ggui.Untrack(func() metaPromptDraft { return pg.draft(id) })
+	d := signal.Untrack(func() metaPromptDraft { return pg.draft(id) })
 	if d.Saving {
 		return
 	}
@@ -593,7 +595,7 @@ func (pg *metaPromptPage) revert(id int) {
 // remove deletes draft id on the daemon (via DeleteMetaPrompt when saved) and
 // removes it from the list.
 func (pg *metaPromptPage) remove(m *model, id int) {
-	d := ggui.Untrack(func() metaPromptDraft { return pg.draft(id) })
+	d := signal.Untrack(func() metaPromptDraft { return pg.draft(id) })
 	finish := func(err error) {
 		if err != nil {
 			if m != nil && m.toaster != nil {
@@ -601,7 +603,7 @@ func (pg *metaPromptPage) remove(m *model, id int) {
 			}
 			return
 		}
-		pg.drafts.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(pg.drafts)), func(x metaPromptDraft) bool { return x.ID == id }))
+		signal.Set(pg.drafts, slices.DeleteFunc(slices.Clone(signal.Peek(pg.drafts)), func(x metaPromptDraft) bool { return x.ID == id }))
 		if m != nil {
 			m.invalidateSessionMetaPrompts()
 		}
@@ -675,9 +677,9 @@ func (pg *metaPromptPage) moveArg(id, arg, delta int) {
 
 func metaPromptSettings(m *model) ggui.Widget {
 	pg := newMetaPromptPage(m)
-	shape := ggui.Derived(func() string {
+	shape := ggui.Derived(func(read ggui.Read) string {
 		var b strings.Builder
-		for _, d := range pg.drafts.Get() {
+		for _, d := range read.Get(pg.drafts) {
 			fmt.Fprintf(&b, "%d(%s:", d.ID, d.Scope)
 			for _, a := range d.Args {
 				fmt.Fprintf(&b, "%d,", a.ID)
@@ -689,8 +691,8 @@ func metaPromptSettings(m *model) ggui.Widget {
 		}
 		return b.String()
 	})
-	shown := ggui.Derived(func() int {
-		drafts, builtins, o := pg.drafts.Get(), pg.shownBuiltins(), pg.open.Get()
+	shown := ggui.Derived(func(read ggui.Read) int {
+		drafts, builtins, o := read.Get(pg.drafts), pg.shownBuiltins(), read.Get(pg.open)
 		switch {
 		case slices.ContainsFunc(drafts, func(d metaPromptDraft) bool { return d.ID == o }),
 			slices.ContainsFunc(builtins, func(l builtinLine) bool { return l.ID == o }):
@@ -711,7 +713,7 @@ func metaPromptSettings(m *model) ggui.Widget {
 			}
 		}
 		if len(needing) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		rows := []ggui.Widget{
 			widget.Box(widget.Row(
@@ -720,7 +722,7 @@ func metaPromptSettings(m *model) ggui.Widget {
 					widget.Text(T("Legacy templates need agent migration")).Size(13.5).Weight(ggui.WeightMedium),
 					muted(widget.Text(T("These v1 prompt templates could not be converted deterministically. Let an agent upgrade them to Meta Prompts v2 and propose saving the result.")).Size(12)),
 				).Gap(3).Stretch()),
-				ui.Button(T("Migrate all with Agent"), func() {
+				ui.Button(T("Migrate all with Agent"), func(ggui.UI) {
 					m.startMigrationWithAgent("meta-prompt", "")
 				}).Outline(),
 			).Gap(12).Align(widget.AlignCenter)).Pad(12, 16),
@@ -737,7 +739,7 @@ func metaPromptSettings(m *model) ggui.Widget {
 			}
 			rows = append(rows, widget.Box(widget.Row(
 				widget.Expanded(widget.Column(diagLines...).Gap(3).Stretch()),
-				ui.Button(T("Migrate with Agent"), func() {
+				ui.Button(T("Migrate with Agent"), func(ggui.UI) {
 					m.startMigrationWithAgent("meta-prompt", it.GetName())
 				}).Name(Tf("Migrate %s with Agent", it.GetName())),
 			).Gap(12).Align(widget.AlignCenter)).Pad(10, 16))
@@ -747,7 +749,7 @@ func metaPromptSettings(m *model) ggui.Widget {
 
 	broken := ggui.View(pg.broken, func(broken []brokenMetaPrompt) ggui.Widget {
 		if len(broken) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		rows := make([]ggui.Widget, len(broken))
 		for i, b := range broken {
@@ -758,7 +760,7 @@ func metaPromptSettings(m *model) ggui.Widget {
 
 	loadErrBanner := ggui.View(pg.loadErr, func(errText string) ggui.Widget {
 		if errText == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return card(widget.Box(warnLine("alert-triangle", uitheme.Destructive, errText)).Pad(10, 14))
 	})
@@ -766,18 +768,18 @@ func metaPromptSettings(m *model) ggui.Widget {
 	name := ggui.State("")
 	note := ggui.State("")
 	add := func() {
-		if err := pg.add(ggui.Peek(name)); err != nil {
-			note.Set(err.Error())
+		if err := pg.add(signal.Peek(name)); err != nil {
+			signal.Set(note, err.Error())
 			return
 		}
-		name.Set("")
-		note.Set("")
+		signal.Set(name, "")
+		signal.Set(note, "")
 	}
 	addCard := func(compact bool) ggui.Widget {
 		files := widget.Wrap(
-			ui.Button(T("Open folder"), openFolder(config.MetaPromptsDir)).Ghost(),
-			ui.Button(T("Reload"), pg.reload).Ghost(),
-			ui.Button(T("Language reference"), func() { pg.help.Set(true) }).Ghost(),
+			ui.Button(T("Open folder"), signal.Action(openFolder(config.MetaPromptsDir))).Ghost(),
+			ui.Button(T("Reload"), signal.Action(pg.reload)).Ghost(),
+			ui.Button(T("Language reference"), func(turn ggui.UI) { turn.Set(pg.help, true) }).Ghost(),
 		).Gap(6).RunGap(4)
 		hint := T("Each meta prompt is a Markdown file in ~/.mako/meta-prompts (user) or <repo>/.mako/meta-prompts (project).")
 		var folder ggui.Widget = stackedRow(T("Meta prompt files"), hint, files)
@@ -789,9 +791,9 @@ func metaPromptSettings(m *model) ggui.Widget {
 			folder,
 		)
 	}
-	list := ggui.Keyed(shape, func(string) ggui.Widget {
-		drafts := ggui.Peek(pg.drafts)
-		builtins := ggui.Untrack(pg.shownBuiltins)
+	list := ggui.Remount(shape, func(ggui.Build, string) ggui.Widget {
+		drafts := signal.Peek(pg.drafts)
+		builtins := signal.Untrack(pg.shownBuiltins)
 		items := func(inline bool) ggui.Widget {
 			var items []ggui.Widget
 			if len(drafts) == 0 {
@@ -805,12 +807,12 @@ func metaPromptSettings(m *model) ggui.Widget {
 			}
 			return card(items...)
 		}
-		detail := ggui.Keyed(shown, func(id int) ggui.Widget {
+		detail := ggui.Remount(shown, func(_ ggui.Build, id int) ggui.Widget {
 			if b := pg.builtin(id); b != nil {
 				return builtinDetail(m, pg, b)
 			}
 			if id == 0 {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			return metaPromptDetail(m, pg, pg.draft(id))
 		})
@@ -841,10 +843,7 @@ func metaPromptReference(m *model, open *ggui.StateValue[bool]) ggui.Widget {
 		scroll := skin.Scroll(page).Gutter()
 		return widget.Box(widget.SelectionArea(scroll)).Height(600)
 	})
-	return keyedDialog(open, content).
-		Title(T("Meta prompt language")).
-		Description(T("Front matter, variables, blocks, {@use}, shared-scope scripts, and the mako object, as the built-in //meta teaches agents.")).
-		Width(820)
+	return surface.Present(open, ui.Dialog(T("Meta prompt language"), skin.ScrollControls(content)).Description(T("Front matter, variables, blocks, {@use}, shared-scope scripts, and the mako object, as the built-in //meta teaches agents.")).Width(820))
 }
 
 func metaPromptItem(m *model, pg *metaPromptPage, shown ggui.Readable[int], d metaPromptDraft, inline bool) ggui.Widget {
@@ -874,11 +873,11 @@ func metaPromptItem(m *model, pg *metaPromptPage, shown ggui.Readable[int], d me
 	if !inline {
 		chosen := ggui.Map(shown, func(s int) bool { return s == id })
 		return widget.Box(listItem(widget.Row(label...).Gap(10).Align(widget.AlignCenter), chosen,
-			func() { pg.open.Set(id) }, Tf("%s meta prompt", d.Name))).Pad(4, 8)
+			func() { signal.Set(pg.open, id) }, Tf("%s meta prompt", d.Name))).Pad(4, 8)
 	}
 	isOpen := ggui.Map(pg.open, func(o int) bool { return o == id })
 	head := ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
-		func() { pg.open.Set(pick(ggui.Peek(pg.open) == id, 0, id)) }).
+		func(turn ggui.UI) { turn.Set(pg.open, pick(turn.Peek(pg.open) == id, 0, id)) }).
 		Ghost().Pad(8, 10).Radius(7).Name(Tf("%s meta prompt", d.Name))
 	return widget.Box(widget.Column(
 		head,
@@ -914,22 +913,22 @@ func metaPromptEditor(m *model, pg *metaPromptPage, d metaPromptDraft) ggui.Widg
 			badges = append(badges, pill(T("Script"), skin.DotDone))
 		}
 		if strings.Contains(cur.Body, "mako.") && m != nil {
-			badges = append(badges, ui.Button(T("API keys…"), func() { m.settings.Section.Set("apikeys") }).Ghost().Pad(4, 8).Name(T("Open API keys settings")))
+			badges = append(badges, ui.Button(T("API keys…"), func(turn ggui.UI) { turn.Set(m.settings.Section, "apikeys") }).Ghost().Pad(4, 8).Name(T("Open API keys settings")))
 		}
-		badges = append(badges, iconButton("book-open", T("Language reference"), func() { pg.help.Set(true) }))
+		badges = append(badges, iconButton("book-open", T("Language reference"), func() { signal.Set(pg.help, true) }))
 		return widget.Box(widget.Row(badges...).Gap(8).Align(widget.AlignCenter)).
 			Fill(skin.Surface0).Border(1, skin.Border).Radius(7).Pad(6, 10)
 	})
 
 	modeBind := ggui.Bind(
-		func() string {
+		func(read ggui.Read) string {
 			mode := pg.draft(id).Mode
 			if mode == "" {
 				return string(spec.ModePrompt)
 			}
 			return string(mode)
 		},
-		func(v string) {
+		func(turn ggui.UI, v string) {
 			pg.update(id, func(cur *metaPromptDraft) { cur.Mode = spec.Mode(v) })
 		},
 	)
@@ -963,7 +962,7 @@ func metaPromptEditor(m *model, pg *metaPromptPage, d metaPromptDraft) ggui.Widg
 	}
 	children = append(children,
 		widget.Row(ui.ButtonWith(widget.Row(icon("plus").Size(14), widget.Text(T("Add argument")).Size(13)).Gap(6),
-			func() { pg.addArg(id) }).Ghost().Pad(6, 10).Radius(7).Name(T("Add argument"))),
+			func(ggui.UI) { pg.addArg(id) }).Ghost().Pad(6, 10).Radius(7).Name(T("Add argument"))),
 		compactField(T("Prompt"), T("What it sends, written as Svelte-style markup: {{name}} or {{expression}}, {#if}, {#each}, {#match}, {#snippet}, {@const}, {@render}, and {@use}; type {{ or { to pick. A ```js run block shares top-level const/let declarations with later markup and blocks; a ```js block returns its value into the output."),
 			metaPromptBody(pg, id, mono)),
 		metaPromptPreviewCard(m, pg, id, previewOpen, mono),
@@ -971,19 +970,19 @@ func metaPromptEditor(m *model, pg *metaPromptPage, d metaPromptDraft) ggui.Widg
 			if e := pg.draft(id).Err; e != "" {
 				return widget.Text(e).Size(12).Color(uitheme.Destructive)
 			}
-			return widget.Box()
+			return widget.EmptyBox()
 		}),
 	)
-	edited := ggui.Derived(func() bool { return pg.draft(id).edited() })
-	saving := ggui.Derived(func() bool { return pg.draft(id).Saving })
-	canSave := ggui.Derived(func() bool { return edited.Get() && !saving.Get() })
-	revertable := ggui.Derived(func() bool { return edited.Get() && pg.draft(id).File != "" && !saving.Get() })
+	edited := ggui.Derived(func(read ggui.Read) bool { return pg.draft(id).edited() })
+	saving := ggui.Derived(func(read ggui.Read) bool { return pg.draft(id).Saving })
+	canSave := ggui.Derived(func(read ggui.Read) bool { return read.Get(edited) && !read.Get(saving) })
+	revertable := ggui.Derived(func(read ggui.Read) bool { return read.Get(edited) && pg.draft(id).File != "" && !read.Get(saving) })
 	children = append(children, widget.Row(
-		ui.Button(T("Save"), func() { pg.save(id) }).BindDisabled(not(canSave)),
-		ui.Button(T("Revert"), func() { pg.revert(id) }).Ghost().BindDisabled(not(revertable)),
+		ui.Button(T("Save"), func(ggui.UI) { pg.save(id) }).BindDisabled(not(canSave)),
+		ui.Button(T("Revert"), func(ggui.UI) { pg.revert(id) }).Ghost().BindDisabled(not(revertable)),
 		widget.Spacer(),
-		ui.Button(T("Delete meta prompt"), func() {
-			cur := ggui.Untrack(func() metaPromptDraft { return pg.draft(id) })
+		ui.Button(T("Delete meta prompt"), func(ggui.UI) {
+			cur := signal.Untrack(func() metaPromptDraft { return pg.draft(id) })
 			body := T("Its file is deleted from the meta prompts folder.")
 			if cur.From != "" {
 				body = Tf("Its file is deleted from the meta prompts folder, and the built-in //%s is used again.", cur.From)
@@ -1024,11 +1023,11 @@ func argCard(pg *metaPromptPage, id int, a argDraft, first, last bool, mono ggui
 		typeSelect,
 		ui.Switch(required, T("Required")).Name(T("Required")),
 		widget.Spacer(),
-		ui.Tooltip(ui.ButtonWith(icon("chevron-up").Size(14), func() { pg.moveArg(id, arg, -1) }).
+		ui.Tooltip(ui.ButtonWith(icon("chevron-up").Size(14), func(ggui.UI) { pg.moveArg(id, arg, -1) }).
 			Ghost().Pad(4).Radius(6).BindDisabled(ggui.Const(first)).Name(T("Move argument up")), T("Move up")),
-		ui.Tooltip(ui.ButtonWith(icon("chevron-down").Size(14), func() { pg.moveArg(id, arg, 1) }).
+		ui.Tooltip(ui.ButtonWith(icon("chevron-down").Size(14), func(ggui.UI) { pg.moveArg(id, arg, 1) }).
 			Ghost().Pad(4).Radius(6).BindDisabled(ggui.Const(last)).Name(T("Move argument down")), T("Move down")),
-		ui.ButtonWith(icon("trash-2").Size(14), func() { pg.removeArg(id, arg) }).Ghost().Pad(6).Radius(6).
+		ui.ButtonWith(icon("trash-2").Size(14), func(ggui.UI) { pg.removeArg(id, arg) }).Ghost().Pad(6).Radius(6).
 			Name(T("Remove argument")),
 	).Gap(6).Align(widget.AlignCenter)
 
@@ -1038,16 +1037,16 @@ func argCard(pg *metaPromptPage, id int, a argDraft, first, last bool, mono ggui
 	})
 
 	optionChips := ggui.Reactive(func() ggui.Widget {
-		opts := splitOptions(optionsBind.Get())
+		opts := splitOptions(signal.Get(optionsBind))
 		if len(opts) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		chips := make([]ggui.Widget, 0, len(opts))
 		for _, opt := range opts {
 			val := opt
-			rm := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func() {
-				next := slices.DeleteFunc(splitOptions(ggui.Peek(optionsBind)), func(x string) bool { return x == val })
-				optionsBind.Set(strings.Join(next, ", "))
+			rm := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(turn ggui.UI) {
+				next := slices.DeleteFunc(splitOptions(turn.Peek(optionsBind)), func(x string) bool { return x == val })
+				turn.Set(optionsBind, strings.Join(next, ", "))
 			}).Ghost().Pad(2).Radius(4).Name(Tf("Remove option %s", val))
 			chips = append(chips, widget.Box(widget.Row(
 				widget.Text(val).Size(12).Font(mono.Font).NoWrap(),
@@ -1058,12 +1057,12 @@ func argCard(pg *metaPromptPage, id int, a argDraft, first, last bool, mono ggui
 	})
 
 	defaultControl := ggui.Reactive(func() ggui.Widget {
-		k := kind.Get()
-		req := required.Get()
+		k := signal.Get(kind)
+		req := signal.Get(required)
 		switch {
 		case k.HasOptions():
-			opts := append([]string{""}, splitOptions(optionsBind.Get())...)
-			if cur := defaultBind.Get(); cur != "" && !slices.Contains(opts, cur) {
+			opts := append([]string{""}, splitOptions(signal.Get(optionsBind))...)
+			if cur := signal.Get(defaultBind); cur != "" && !slices.Contains(opts, cur) {
 				opts = append(opts, cur)
 			}
 			return ui.Select(defaultBind).Options(opts).Format(func(v string) string {
@@ -1190,8 +1189,8 @@ func dryRunPreviewKey(projectDir string, source []byte) string {
 // render both the output and the MetaPromptTrace entries.
 func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.StateValue[bool], mono ggui.TextStyle) ggui.Widget {
 	dryState := ggui.State(dryRunPreviewState{}).WithEqual(deepEqual)
-	previewInput := ggui.Derived(func() dryRunPreviewInput {
-		if !open.Get() {
+	previewInput := ggui.Derived(func(read ggui.Read) dryRunPreviewInput {
+		if !read.Get(open) {
 			return dryRunPreviewInput{}
 		}
 		cur := pg.draft(id)
@@ -1220,15 +1219,15 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 			cancel()
 		}
 		runSeq++
-		if st := ggui.Peek(dryState); st.loading {
-			dryState.Set(dryRunPreviewState{})
+		if st := signal.Peek(dryState); st.loading {
+			signal.Set(dryState, dryRunPreviewState{})
 		}
 	}
 
 	triggerDryRun := func(name, projectDir string, source []byte, argsLine string, builtins map[string]string, immediate bool) {
 		key := dryRunPreviewKey(projectDir, source)
 		if m == nil || m.link == nil || !m.link.isLinked() {
-			dryState.Set(dryRunPreviewState{
+			signal.Set(dryState, dryRunPreviewState{
 				key: key,
 				err: T("Connect to a daemon to run a dry-run preview of scripted meta prompts."),
 			})
@@ -1245,7 +1244,7 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 		}
 		runSeq++
 		seq := runSeq
-		dryState.Set(dryRunPreviewState{key: key, loading: true})
+		signal.Set(dryState, dryRunPreviewState{key: key, loading: true})
 
 		execDry := func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1284,15 +1283,15 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 				}
 				if err != nil {
 					if errors.Is(err, context.Canceled) {
-						if st := ggui.Peek(dryState); st.loading && st.key == key {
-							dryState.Set(dryRunPreviewState{})
+						if st := signal.Peek(dryState); st.loading && st.key == key {
+							signal.Set(dryState, dryRunPreviewState{})
 						}
 						return
 					}
-					dryState.Set(dryRunPreviewState{key: key, err: err.Error()})
+					signal.Set(dryState, dryRunPreviewState{key: key, err: err.Error()})
 					return
 				}
-				dryState.Set(dryRunPreviewState{
+				signal.Set(dryState, dryRunPreviewState{
 					key:    key,
 					output: ev.GetOutput(),
 					trace:  ev.GetTrace(),
@@ -1324,8 +1323,8 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 		})
 	}
 
-	ggui.Effect(func() ggui.Cleanup {
-		in := previewInput.Get()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		in := read.Get(previewInput)
 		if !in.open {
 			return nil
 		}
@@ -1337,7 +1336,7 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 		_, argLine := samplePreviewArgs(parsed)
 		builtins := samplePreviewBuiltins(in.projectDir)
 		key := dryRunPreviewKey(in.projectDir, data)
-		if st := ggui.Peek(dryState); st.key != key || st.loading {
+		if st := signal.Peek(dryState); st.key != key || st.loading {
 			triggerDryRun(in.name, in.projectDir, data, argLine, builtins, false)
 		}
 		return cancelPending
@@ -1349,7 +1348,7 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 			widget.Expanded(widget.Text(T("Preview")).Size(13).Weight(ggui.WeightMedium)),
 			chevron(open, 14, skin.Muted),
 		).Gap(8).Align(widget.AlignCenter),
-		func() { open.Set(!ggui.Peek(open)) },
+		func(turn ggui.UI) { turn.Set(open, !turn.Peek(open)) },
 	).Ghost().Pad(6, 10).Radius(7).Name(T("Toggle meta prompt preview"))
 
 	body := reveal(open, func() ggui.Widget {
@@ -1376,11 +1375,11 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 					Pad(10, 12).Radius(7).Fill(skin.Surface0).Border(1, skin.Border)
 			}
 
-			st := dryState.Get()
+			st := signal.Get(dryState)
 			header := widget.Row(
 				pill(T("Dry run"), skin.DotDone),
 				widget.Expanded(muted(widget.Text(T("Read-only calls run live; side effects are stubbed.")).Size(11.5).NoWrap().Ellipsis())),
-				ui.Button(T("Re-run"), func() {
+				ui.Button(T("Re-run"), func(ggui.UI) {
 					triggerDryRun(mp.Name, projDir, data, argLine, builtins, true)
 				}).Ghost().Pad(3, 8).Radius(6).Name(T("Re-run dry-run preview")),
 			).Gap(8).Align(widget.AlignCenter)
@@ -1436,14 +1435,14 @@ func dryRunTraceRow(tr *protocol.MetaPromptTrace, mono ggui.TextStyle) ggui.Widg
 func metaPromptAgents(m *model, agents ggui.Binding[string]) ggui.Widget {
 	picked := func() []string {
 		var out []string
-		for _, a := range splitList(agents.Get()) {
+		for _, a := range splitList(signal.Get(agents)) {
 			if !slices.Contains(out, a) {
 				out = append(out, a)
 			}
 		}
 		return out
 	}
-	set := func(list []string) { agents.Set(strings.Join(list, ", ")) }
+	set := func(list []string) { signal.Set(agents, strings.Join(list, ", ")) }
 	face := widget.Row(
 		widget.Expanded(ggui.Reactive(func() ggui.Widget {
 			list := picked()
@@ -1461,17 +1460,17 @@ func metaPromptAgents(m *model, agents ggui.Binding[string]) ggui.Widget {
 				targets = append(targets, a)
 			}
 		}
-		every := ggui.Bind(func() bool { return len(picked()) == 0 }, func(bool) { set(nil) })
-		items := []ggui.Widget{ui.MenuCheckbox(T("Every agent"), every), ui.MenuSeparator()}
+		every := ggui.Bind(func(read ggui.Read) bool { return len(picked()) == 0 }, func(ggui.UI, bool) { set(nil) })
+		items := []ui.MenuEntry{ui.MenuCheck(T("Every agent"), every), ui.MenuSeparator()}
 		for _, target := range targets {
-			on := ggui.Bind(func() bool { return slices.Contains(picked(), target) }, func(v bool) {
+			on := ggui.Bind(func(read ggui.Read) bool { return slices.Contains(picked(), target) }, func(turn ggui.UI, v bool) {
 				list := slices.DeleteFunc(picked(), func(a string) bool { return a == target })
 				if v {
 					list = append(list, target)
 				}
 				set(list)
 			})
-			items = append(items, ui.MenuCheckbox(targetLabel(target), on))
+			items = append(items, ui.MenuCheck(targetLabel(target), on))
 		}
 		return ui.MenuWith(face, items...).Name(T("Meta prompt agents"))
 	})

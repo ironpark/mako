@@ -140,7 +140,7 @@ func devicesMenu(m *model) ggui.Widget {
 		self := m.sessions.selfID()
 		nodes := m.sessions.peekNodes()
 		borrowed := map[string]bool{}
-		var items []ggui.Widget
+		var items []ui.MenuEntry
 		for _, l := range list.Leases {
 			dev := l.GetDevice()
 			borrowed[dev.Ref()] = true
@@ -153,9 +153,9 @@ func devicesMenu(m *model) ggui.Widget {
 			}
 			items = append(items, ui.MenuItem(label, nil).Disabled(true))
 			env := shellEnv(l.GetEnv())
-			items = append(items, ui.MenuItem(T("Copy its adb environment"), func() { ggui.CurrentClipboard().Write(env) }))
+			items = append(items, ui.MenuItem(T("Copy its adb environment"), func(ggui.UI) { ggui.CurrentClipboard().Write(env) }))
 			if l.GetBorrowed() {
-				items = append(items, ui.MenuItem(T("Give it back"), func() { m.giveBackDevice(l) }))
+				items = append(items, ui.MenuItem(T("Give it back"), func(ggui.UI) { m.giveBackDevice(l) }))
 			}
 			if n := len(l.GetSessions()); n > 0 {
 				items = append(items, ui.MenuItem(Tf("Held by %d sessions", n), nil).Disabled(true))
@@ -171,10 +171,10 @@ func devicesMenu(m *model) ggui.Widget {
 			items = append(items, ui.MenuSeparator())
 		}
 		for _, d := range lendable {
-			items = append(items, ui.MenuItem(Tf("Borrow %s of %s", deviceName(d), nodeName(nodes, d.GetNodeId())), func() { m.borrowDevice(d) }))
+			items = append(items, ui.MenuItem(Tf("Borrow %s of %s", deviceName(d), nodeName(nodes, d.GetNodeId())), func(ggui.UI) { m.borrowDevice(d) }))
 		}
 		if len(items) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		name := Tf("%d devices borrowed", len(list.Leases))
 		if len(list.Leases) == 0 {

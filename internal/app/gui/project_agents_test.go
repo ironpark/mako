@@ -9,7 +9,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -22,7 +24,7 @@ func TestProjectAgentsPanelFiltersMessagesAndOpensSessions(t *testing.T) {
 	m := newModel(config.Default(), "")
 	root := fileRoot{Node: "node", Path: t.TempDir()}
 	snapshot := projectAgentsPreviewData(root)
-	m.sessions.ProjectAgents.Set(projectAgentsView{Root: root, Data: snapshot, Loaded: true, Updated: time.Now()})
+	signal.Set(m.sessions.ProjectAgents, projectAgentsView{Root: root, Data: snapshot, Loaded: true, Updated: time.Now()})
 	for _, a := range snapshot.GetAgents() {
 		m.sessions.dialing[a.GetSession().GetId()] = true
 	}
@@ -78,15 +80,15 @@ func TestProjectAgentHierarchyHandlesMissingParentsAndCycles(t *testing.T) {
 func TestProjectAgentMonitorPollsOnlyWhileShownAndChangesProjects(t *testing.T) {
 	m, p := daemonApp(t)
 	m.launch("sleeper", "", t.TempDir())
-	probeUntil(t, p, "first session", func() bool { return len(ggui.Peek(m.sessions.Sessions)) == 1 })
+	probeUntil(t, p, "first session", func() bool { return len(signal.Peek(m.sessions.Sessions)) == 1 })
 	first := m.layout.peekActiveTab()
-	m.chrome.DetailTab.Set(agentsTab)
-	probeUntil(t, p, "agent monitor", func() bool { return ggui.Peek(m.sessions.ProjectAgents).Loaded })
-	v := ggui.Peek(m.sessions.ProjectAgents)
+	signal.Set(m.chrome.DetailTab, agentsTab)
+	probeUntil(t, p, "agent monitor", func() bool { return signal.Peek(m.sessions.ProjectAgents).Loaded })
+	v := signal.Peek(m.sessions.ProjectAgents)
 	if v.Err != "" || len(v.Data.GetAgents()) != 1 {
 		t.Fatalf("monitor: %+v", v)
 	}
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	p.Frame()
 	before := m.sessions.projectAgentsGen
 	deadline := time.Now().Add(2200 * time.Millisecond)
@@ -98,10 +100,10 @@ func TestProjectAgentMonitorPollsOnlyWhileShownAndChangesProjects(t *testing.T) 
 		t.Fatal("hidden monitor kept polling")
 	}
 	m.launch("sleeper", "", t.TempDir())
-	probeUntil(t, p, "second session", func() bool { return len(ggui.Peek(m.sessions.Sessions)) == 2 && m.layout.peekActiveTab() != first })
-	m.chrome.DetailsOpen.Set(true)
+	probeUntil(t, p, "second session", func() bool { return len(signal.Peek(m.sessions.Sessions)) == 2 && m.layout.peekActiveTab() != first })
+	signal.Set(m.chrome.DetailsOpen, true)
 	probeUntil(t, p, "second project monitor", func() bool {
-		v := ggui.Peek(m.sessions.ProjectAgents)
+		v := signal.Peek(m.sessions.ProjectAgents)
 		return v.Loaded && v.Root == m.filesRoot() && len(v.Data.GetAgents()) == 1 && v.Data.GetAgents()[0].GetSession().GetId() != first
 	})
 }
@@ -109,12 +111,12 @@ func TestProjectAgentMonitorPollsOnlyWhileShownAndChangesProjects(t *testing.T) 
 func TestProjectAgentMonitorExplainsOlderDaemons(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.RevisionProjectAgents - 1}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.RevisionProjectAgents - 1}})
 	m.sessions.projectAgentsBusy = true
 	m.sessions.projectAgentsBusyRoot = fileRoot{Node: "n", Path: "/other"}
 	root := fileRoot{Node: "n", Path: "/project"}
 	m.loadProjectAgents(root)
-	if v := ggui.Peek(m.sessions.ProjectAgents); v.Err == "" || v.Loading || !v.Loaded {
+	if v := signal.Peek(m.sessions.ProjectAgents); v.Err == "" || v.Loading || !v.Loaded {
 		t.Fatalf("old daemon was not explained: %+v", v)
 	}
 	if m.sessions.projectAgentsBusy || m.sessions.projectAgentsBusyRoot != (fileRoot{}) {
@@ -134,7 +136,7 @@ func TestProjectAgentMonitorExplainsOlderDaemons(t *testing.T) {
 func TestLoadProjectAgentsNilPostDoesNotMutateState(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.RevisionProjectAgents}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.RevisionProjectAgents}})
 	m.loadProjectAgents(fileRoot{Node: "n", Path: "/project"})
 	if m.sessions.projectAgentsGen != 0 {
 		t.Fatalf("projectAgentsGen with nil post = %d, want 0", m.sessions.projectAgentsGen)
@@ -142,7 +144,7 @@ func TestLoadProjectAgentsNilPostDoesNotMutateState(t *testing.T) {
 	if m.sessions.projectAgentsBusy || m.sessions.projectAgentsBusyRoot != (fileRoot{}) {
 		t.Fatalf("busy state mutated with nil post: busy=%v root=%+v", m.sessions.projectAgentsBusy, m.sessions.projectAgentsBusyRoot)
 	}
-	if v := ggui.Peek(m.sessions.ProjectAgents); v != (projectAgentsView{}) {
+	if v := signal.Peek(m.sessions.ProjectAgents); v != (projectAgentsView{}) {
 		t.Fatalf("ProjectAgents mutated with nil post: %+v", v)
 	}
 }
@@ -156,7 +158,7 @@ func TestProjectMessagePreviewPreservesUnicode(t *testing.T) {
 
 func TestLoadProjectAgentsDeduplicatesUnchangedBackgroundRefreshes(t *testing.T) {
 	m, p := daemonApp(t)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	p.Frame()
 
 	proj := t.TempDir()
@@ -167,17 +169,17 @@ func TestLoadProjectAgentsDeduplicatesUnchangedBackgroundRefreshes(t *testing.T)
 	if _, err := c.Open(t.Context(), &protocol.OpenSession{Agent: "sleeper", Project: proj, Cols: 80, Rows: 24}); err != nil {
 		t.Fatalf("Open first sleeper: %v", err)
 	}
-	root := fileRoot{Node: ggui.Peek(m.sessions.Conn).Self.GetId(), Path: proj}
+	root := fileRoot{Node: signal.Peek(m.sessions.Conn).Self.GetId(), Path: proj}
 
 	// Initial load flips Loading=true and populates Data + Updated.
 	m.loadProjectAgents(root)
-	if !ggui.Peek(m.sessions.ProjectAgents).Loading {
+	if !signal.Peek(m.sessions.ProjectAgents).Loading {
 		t.Fatal("initial loadProjectAgents did not mark Loading=true")
 	}
 	probeUntil(t, p, "initial project agents load", func() bool {
-		return ggui.Peek(m.sessions.ProjectAgents).Loaded && !m.sessions.projectAgentsBusy
+		return signal.Peek(m.sessions.ProjectAgents).Loaded && !m.sessions.projectAgentsBusy
 	})
-	first := ggui.Peek(m.sessions.ProjectAgents)
+	first := signal.Peek(m.sessions.ProjectAgents)
 	if first.Err != "" || first.Loading || first.Updated.IsZero() || len(first.Data.GetAgents()) != 1 {
 		t.Fatalf("initial ProjectAgents = %+v", first)
 	}
@@ -186,9 +188,9 @@ func TestLoadProjectAgentsDeduplicatesUnchangedBackgroundRefreshes(t *testing.T)
 	var watchFires atomic.Int32
 	watchP := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = m.sessions.ProjectAgents.Get()
+			_ = signal.Get(m.sessions.ProjectAgents)
 			watchFires.Add(1)
-			return widget.Box()
+			return widget.EmptyBox()
 		})
 	}, ggui.Sz(100, 100))
 	defer watchP.Close()
@@ -201,7 +203,7 @@ func TestLoadProjectAgentsDeduplicatesUnchangedBackgroundRefreshes(t *testing.T)
 	if !m.sessions.projectAgentsBusy {
 		t.Fatal("background loadProjectAgents did not set projectAgentsBusy")
 	}
-	if ggui.Peek(m.sessions.ProjectAgents).Loading {
+	if signal.Peek(m.sessions.ProjectAgents).Loading {
 		t.Fatal("background loadProjectAgents flipped Loading=true on already-loaded root")
 	}
 	gen := m.sessions.projectAgentsGen
@@ -212,7 +214,7 @@ func TestLoadProjectAgentsDeduplicatesUnchangedBackgroundRefreshes(t *testing.T)
 	probeUntil(t, p, "background refresh finished", func() bool { return !m.sessions.projectAgentsBusy })
 	watchP.Frame()
 
-	second := ggui.Peek(m.sessions.ProjectAgents)
+	second := signal.Peek(m.sessions.ProjectAgents)
 	if got := watchFires.Load(); got != 0 {
 		t.Fatalf("reactive watcher fired %d times on unchanged background refresh, want 0\nfirst:  %v\nsecond: %v", got, first.Data, second.Data)
 	}
@@ -235,7 +237,7 @@ func TestLoadProjectAgentsDeduplicatesUnchangedBackgroundRefreshes(t *testing.T)
 	if got := watchFires.Load(); got != 1 {
 		t.Fatalf("reactive watcher fired %d times on changed refresh, want 1", got)
 	}
-	third := ggui.Peek(m.sessions.ProjectAgents)
+	third := signal.Peek(m.sessions.ProjectAgents)
 	if len(third.Data.GetAgents()) != 2 || third.Data == first.Data {
 		t.Fatalf("changed refresh did not update Data: %+v", third)
 	}

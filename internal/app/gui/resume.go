@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -123,7 +124,7 @@ type exitedViewState struct {
 }
 
 func (m *model) exitedViewOfSession(id string) ggui.Readable[exitedViewState] {
-	return ggui.Derived(func() exitedViewState {
+	return ggui.Derived(func(read ggui.Read) exitedViewState {
 		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok {
 			return exitedViewState{}
@@ -169,7 +170,7 @@ func (st exitedViewState) buttonLabel() string {
 func exitedCard(m *model, id string) ggui.Widget {
 	return ggui.View(m.exitedViewOfSession(id), func(st exitedViewState) ggui.Widget {
 		if !st.exited {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		head := widget.Row(
 			icon("refresh-cw").Size(15).Color(skin.Muted),
@@ -181,14 +182,14 @@ func exitedCard(m *model, id string) ggui.Widget {
 		}
 		var actions []ggui.Widget
 		if st.canResume {
-			btn := ui.Button(st.buttonLabel(), func() { m.resumeSession(id) })
+			btn := ui.Button(st.buttonLabel(), func(ggui.UI) { m.resumeSession(id) })
 			if st.resuming {
 				btn = btn.Disabled(true)
 			}
 			actions = append(actions, btn)
 		}
 		if m.canSwitchSessionView(id) {
-			actions = append(actions, ui.Button(T("Show terminal"), func() { m.setChatMode(id, false) }).Ghost())
+			actions = append(actions, ui.Button(T("Show terminal"), func(ggui.UI) { m.setChatMode(id, false) }).Ghost())
 		}
 		rows := []ggui.Widget{head, muted(widget.Text(note).Size(12.5))}
 		if len(actions) > 0 {
@@ -196,7 +197,7 @@ func exitedCard(m *model, id string) ggui.Widget {
 		}
 		card := widget.Box(widget.Column(rows...).Gap(10).Stretch()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(12, 14)
-		return &lane{child: arrive(widget.Box(card).Pad(0, 0, 8, 0))}
+		return surface.Widget(&lane{child: arrive(widget.Box(card).Pad(0, 0, 8, 0))})
 	})
 }
 
@@ -205,14 +206,14 @@ func exitedCard(m *model, id string) ggui.Widget {
 func exitedBar(m *model, id string) ggui.Widget {
 	return ggui.View(m.exitedViewOfSession(id), func(st exitedViewState) ggui.Widget {
 		if !st.exited {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		row := []ggui.Widget{
 			icon("refresh-cw").Size(14).Color(skin.Muted),
 			widget.Expanded(widget.Text(st.title()).Size(12.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
 		}
 		if st.canResume {
-			btn := ui.Button(st.buttonLabel(), func() { m.resumeSession(id) }).Outline()
+			btn := ui.Button(st.buttonLabel(), func(ggui.UI) { m.resumeSession(id) }).Outline()
 			if st.resuming {
 				btn = btn.Disabled(true)
 			}

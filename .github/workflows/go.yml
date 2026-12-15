@@ -70,9 +70,7 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: |
-          go vet ./...
-          go vet -tags e2e ./internal/e2e
-          go test -tags e2e -c -o /dev/null ./internal/e2e
+          make vet
           go build ./cmd/...
 
       - name: Vet mobile module

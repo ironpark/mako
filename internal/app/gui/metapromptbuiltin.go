@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
@@ -29,11 +30,11 @@ func builtinItem(m *model, pg *metaPromptPage, shown ggui.Readable[int], l built
 	if !inline {
 		chosen := ggui.Map(shown, func(s int) bool { return s == id })
 		return widget.Box(listItem(widget.Row(label...).Gap(10).Align(widget.AlignCenter), chosen,
-			func() { pg.open.Set(id) }, Tf("%s meta prompt", mp.Name))).Pad(4, 8)
+			func() { signal.Set(pg.open, id) }, Tf("%s meta prompt", mp.Name))).Pad(4, 8)
 	}
 	isOpen := ggui.Map(pg.open, func(o int) bool { return o == id })
 	head := ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(10).Align(widget.AlignCenter),
-		func() { pg.open.Set(pick(ggui.Peek(pg.open) == id, 0, id)) }).
+		func(turn ggui.UI) { turn.Set(pg.open, pick(turn.Peek(pg.open) == id, 0, id)) }).
 		Ghost().Pad(8, 10).Radius(7).Name(Tf("%s meta prompt", mp.Name))
 	return widget.Box(widget.Column(
 		head,
@@ -89,7 +90,7 @@ func builtinView(m *model, pg *metaPromptPage, mp *spec.MetaPrompt) ggui.Widget 
 		widget.Text(strings.TrimSpace("//"+mp.Name+" "+mp.Usage())).Size(12).Font(ggui.DefaultMonoFont()).Color(skin.ExtraMuted),
 		muted(widget.Text(T("Built in to mako. Copy it to edit it: your copy, a meta prompt file of the same name, stands in for it until you delete it.")).Size(12)),
 		codeView(m, mp.Name+".md", string(spec.BuiltinSource(mp.Name))),
-		widget.Row(ui.Button(T("Copy to edit"), func() { pg.copyBuiltin(mp) })).Gap(8),
+		widget.Row(ui.Button(T("Copy to edit"), func(ggui.UI) { pg.copyBuiltin(mp) })).Gap(8),
 	)
 	return widget.Column(rows...).Gap(10).Stretch()
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -68,18 +69,18 @@ func (m *model) searchStore(query string) {
 		return
 	}
 	query = strings.TrimSpace(query)
-	m.store.Results.Set(storeSearch{Query: query, Listings: ggui.Peek(m.store.Results).Listings, Loading: true})
+	signal.Set(m.store.Results, storeSearch{Query: query, Listings: signal.Peek(m.store.Results).Listings, Loading: true})
 	fetch(m, 40*time.Second, func(ctx context.Context, c *client.Client) (*protocol.PluginListings, error) {
 		return c.SearchPlugins(ctx, &protocol.SearchPlugins{Query: query})
 	}, func(found *protocol.PluginListings, err error) {
-		if ggui.Peek(m.store.Results).Query != query {
+		if signal.Peek(m.store.Results).Query != query {
 			return // another search went out meanwhile
 		}
 		r := storeSearch{Query: query, Listings: found.GetListings()}
 		if err != nil {
 			r.Err = errorText(err)
 		}
-		m.store.Results.Set(r)
+		signal.Set(m.store.Results, r)
 		m.loadRegistries() // reading them may have failed, or come back
 	})
 }
@@ -93,7 +94,7 @@ func (m *model) loadRegistries() {
 		return c.Registries(ctx)
 	}, func(regs *protocol.Registries, err error) {
 		if err == nil {
-			m.store.Registries.Set(regs.GetRegistries())
+			signal.Set(m.store.Registries, regs.GetRegistries())
 		}
 	})
 }
@@ -104,21 +105,21 @@ func (m *model) changeRegistry(op, url string) {
 	if m.post == nil {
 		return
 	}
-	m.store.Err.Set("")
+	signal.Set(m.store.Err, "")
 	fetch(m, 40*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Registries, error) {
 		return c.RegistryAction(ctx, &protocol.RegistryAction{Op: op, Url: url})
 	}, func(regs *protocol.Registries, err error) {
 		if err != nil {
-			m.store.Err.Set(errorText(err))
+			signal.Set(m.store.Err, errorText(err))
 			return
 		}
 		if op == protocol.RegistryAdd {
-			m.store.RegistryURL.Set("")
+			signal.Set(m.store.RegistryURL, "")
 		}
-		m.store.Registries.Set(regs.GetRegistries())
-		m.store.Known.Set(map[string][]*protocol.PluginListing{})
+		signal.Set(m.store.Registries, regs.GetRegistries())
+		signal.Set(m.store.Known, map[string][]*protocol.PluginListing{})
 		m.store.asking = map[string]bool{}
-		m.searchStore(ggui.Peek(m.store.Query))
+		m.searchStore(signal.Peek(m.store.Query))
 	})
 }
 
@@ -129,24 +130,24 @@ func (m *model) installPlugin(op, id, registry string) {
 		return
 	}
 	busy := func(on bool) {
-		next := maps.Clone(ggui.Peek(m.store.Busy))
+		next := maps.Clone(signal.Peek(m.store.Busy))
 		if on {
 			next[id] = true
 		} else {
 			delete(next, id)
 		}
-		m.store.Busy.Set(next)
+		signal.Set(m.store.Busy, next)
 	}
 	busy(true)
-	m.store.Err.Set("")
+	signal.Set(m.store.Err, "")
 	fetch(m, 3*time.Minute, func(ctx context.Context, c *client.Client) (*protocol.PluginInstalled, error) {
 		return c.InstallPlugin(ctx, &protocol.InstallPlugin{Op: op, Id: id, Registry: registry})
 	}, func(done *protocol.PluginInstalled, err error) {
 		busy(false)
 		if err != nil {
-			m.store.Err.Set(errorText(err))
+			signal.Set(m.store.Err, errorText(err))
 		}
-		m.store.NewKey.Update(func(k map[string][2]string) map[string][2]string {
+		signal.Update(m.store.NewKey, func(k map[string][2]string) map[string][2]string {
 			next := maps.Clone(k)
 			delete(next, id)
 			if prev := done.GetPreviousFingerprint(); err == nil && prev != "" {
@@ -155,7 +156,7 @@ func (m *model) installPlugin(op, id, registry string) {
 			return next
 		})
 		// What is asked for is asked at once, whatever was put off before.
-		m.plugins.Later.Update(func(l map[string]bool) map[string]bool {
+		signal.Update(m.plugins.Later, func(l map[string]bool) map[string]bool {
 			next := maps.Clone(l)
 			delete(next, id)
 			return next
@@ -164,7 +165,7 @@ func (m *model) installPlugin(op, id, registry string) {
 		m.link.pollNow()
 		delete(m.store.asking, id)
 		m.lookUpPlugin(id)
-		if r := ggui.Peek(m.store.Results); r.Listings != nil || r.Query != "" {
+		if r := signal.Peek(m.store.Results); r.Listings != nil || r.Query != "" {
 			m.searchStore(r.Query)
 		}
 	})
@@ -183,7 +184,7 @@ func (m *model) lookUpPlugin(id string) {
 		if err != nil {
 			return
 		}
-		m.store.Known.Update(func(k map[string][]*protocol.PluginListing) map[string][]*protocol.PluginListing {
+		signal.Update(m.store.Known, func(k map[string][]*protocol.PluginListing) map[string][]*protocol.PluginListing {
 			next := maps.Clone(k)
 			next[id] = found.GetListings()
 			return next

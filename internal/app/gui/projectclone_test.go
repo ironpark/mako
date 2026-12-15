@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -91,15 +92,15 @@ func TestCloneProjectDialogClonesBareRepoIntoDefaultProjectDir(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.sessions.Conn).OK && m.link.isLinked() })
+	probeUntil(t, p, "daemon connected", func() bool { return signal.Peek(m.sessions.Conn).OK && m.link.isLinked() })
 
 	opened := false
 	p.Post(func() {
 		m.openCloneProject()
 		opened = true
 	})
-	probeUntil(t, p, "clone dialog opened", func() bool { return opened && ggui.Peek(m.Proj.Clone.Open) })
-	if got := ggui.Peek(m.Proj.Clone.BaseDir); got != storeDir {
+	probeUntil(t, p, "clone dialog opened", func() bool { return opened && signal.Peek(m.Proj.Clone.Open) })
+	if got := signal.Peek(m.Proj.Clone.BaseDir); got != storeDir {
 		t.Fatalf("openCloneProject BaseDir = %q, want %q", got, storeDir)
 	}
 
@@ -111,24 +112,24 @@ func TestCloneProjectDialogClonesBareRepoIntoDefaultProjectDir(t *testing.T) {
 
 	started := false
 	p.Post(func() {
-		m.Proj.Clone.URL.Set("file://" + bare)
+		signal.Set(m.Proj.Clone.URL, "file://"+bare)
 		m.submitCloneProject()
 		started = true
 	})
-	probeUntil(t, p, "clone finished", func() bool { return started && !ggui.Peek(m.Proj.Clone.Cloning) })
+	probeUntil(t, p, "clone finished", func() bool { return started && !signal.Peek(m.Proj.Clone.Cloning) })
 
-	if errMsg := ggui.Peek(m.Proj.Clone.Err); errMsg != "" {
+	if errMsg := signal.Peek(m.Proj.Clone.Err); errMsg != "" {
 		t.Fatalf("clone failed with error: %s", errMsg)
 	}
-	if ggui.Peek(m.Proj.Clone.Open) {
+	if signal.Peek(m.Proj.Clone.Open) {
 		t.Fatal("clone dialog should close after successful clone")
 	}
 	wantCloned := filepath.Join(storeDir, "demo-app")
 	if _, err := os.Stat(filepath.Join(wantCloned, "README.md")); err != nil {
 		t.Fatalf("cloned repo missing at %s: %v", wantCloned, err)
 	}
-	if len(ggui.Peek(m.Prefs).Projects) != 1 {
-		t.Fatalf("expected 1 project added to sidebar prefs, got %+v", ggui.Peek(m.Prefs).Projects)
+	if len(signal.Peek(m.Prefs).Projects) != 1 {
+		t.Fatalf("expected 1 project added to sidebar prefs, got %+v", signal.Peek(m.Prefs).Projects)
 	}
 }
 
@@ -204,16 +205,16 @@ func TestCloneProjectDialogHTTPSAuthAutoExpandAndClear(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.sessions.Conn).OK && m.link.isLinked() })
+	probeUntil(t, p, "daemon connected", func() bool { return signal.Peek(m.sessions.Conn).OK && m.link.isLinked() })
 
 	opened := false
 	p.Post(func() {
 		m.openCloneProject()
-		m.Proj.Clone.URL.Set(repoURL)
-		m.Proj.Clone.SaveCreds.Set(false)
+		signal.Set(m.Proj.Clone.URL, repoURL)
+		signal.Set(m.Proj.Clone.SaveCreds, false)
 		opened = true
 	})
-	probeUntil(t, p, "clone dialog ready", func() bool { return opened && ggui.Peek(m.Proj.Clone.Open) })
+	probeUntil(t, p, "clone dialog ready", func() bool { return opened && signal.Peek(m.Proj.Clone.Open) })
 
 	dlg := ggui.ProbeBuilder(func() ggui.Widget { return cloneProjectDialog(m) }, ggui.Sz(800, 760))
 	defer dlg.Close()
@@ -227,29 +228,29 @@ func TestCloneProjectDialogHTTPSAuthAutoExpandAndClear(t *testing.T) {
 		m.submitCloneProject()
 		submitted = true
 	})
-	probeUntil(t, p, "unauthenticated clone failed", func() bool { return submitted && !ggui.Peek(m.Proj.Clone.Cloning) })
-	if !ggui.Peek(m.Proj.Clone.AuthOpen) {
-		t.Fatalf("expected AuthOpen=true after HTTPS auth failure, err=%q", ggui.Peek(m.Proj.Clone.Err))
+	probeUntil(t, p, "unauthenticated clone failed", func() bool { return submitted && !signal.Peek(m.Proj.Clone.Cloning) })
+	if !signal.Peek(m.Proj.Clone.AuthOpen) {
+		t.Fatalf("expected AuthOpen=true after HTTPS auth failure, err=%q", signal.Peek(m.Proj.Clone.Err))
 	}
-	if !ggui.Peek(m.Proj.Clone.Open) {
+	if !signal.Peek(m.Proj.Clone.Open) {
 		t.Fatal("dialog should stay open after auth failure")
 	}
 
 	// 2. Entering token succeeds, clears secrets, closes dialog, and keeps .git/config clean.
 	submitted2 := false
 	p.Post(func() {
-		m.Proj.Clone.Password.Set(wantToken)
+		signal.Set(m.Proj.Clone.Password, wantToken)
 		m.submitCloneProject()
 		submitted2 = true
 	})
-	probeUntil(t, p, "authenticated clone finished", func() bool { return submitted2 && !ggui.Peek(m.Proj.Clone.Cloning) })
-	if errMsg := ggui.Peek(m.Proj.Clone.Err); errMsg != "" {
+	probeUntil(t, p, "authenticated clone finished", func() bool { return submitted2 && !signal.Peek(m.Proj.Clone.Cloning) })
+	if errMsg := signal.Peek(m.Proj.Clone.Err); errMsg != "" {
 		t.Fatalf("authenticated clone failed: %s", errMsg)
 	}
-	if ggui.Peek(m.Proj.Clone.Open) {
+	if signal.Peek(m.Proj.Clone.Open) {
 		t.Fatal("clone dialog should close on success")
 	}
-	if got := ggui.Peek(m.Proj.Clone.Password); got != "" {
+	if got := signal.Peek(m.Proj.Clone.Password); got != "" {
 		t.Fatalf("password was not cleared after clone: %q", got)
 	}
 	cfgBytes, err := os.ReadFile(filepath.Join(storeDir, "private-app", ".git", "config"))
@@ -311,20 +312,20 @@ func TestCloneProjectDialogUsesDaemonRPCWhenLinked(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.sessions.Conn).OK && m.link.isLinked() })
+	probeUntil(t, p, "daemon connected", func() bool { return signal.Peek(m.sessions.Conn).OK && m.link.isLinked() })
 
 	started := false
 	p.Post(func() {
 		m.openCloneProject()
-		m.Proj.Clone.URL.Set("file://" + bare)
+		signal.Set(m.Proj.Clone.URL, "file://"+bare)
 		m.submitCloneProject()
 		started = true
 	})
 
 	probeUntil(t, p, "clone completed via daemon RPC", func() bool {
-		return started && !ggui.Peek(m.Proj.Clone.Cloning)
+		return started && !signal.Peek(m.Proj.Clone.Cloning)
 	})
-	if errMsg := ggui.Peek(m.Proj.Clone.Err); errMsg != "" {
+	if errMsg := signal.Peek(m.Proj.Clone.Err); errMsg != "" {
 		t.Fatalf("clone via daemon RPC failed: %s", errMsg)
 	}
 	wantCloned := filepath.Join(storeDir, "rpc-app")

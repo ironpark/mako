@@ -17,8 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -98,11 +97,11 @@ func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T
 
 	// Configure Conn.Self to a distinct local GUI node ID while keeping the
 	// embedded daemon's own NodeID in m.sessions.Nodes as a trusted remote node.
-	conn := ggui.Peek(m.sessions.Conn)
+	conn := signal.Peek(m.sessions.Conn)
 	remoteNodeID := conn.Self.GetId()
 	conn.Self = &protocol.Node{Id: "local-gui-window", Name: "Laptop"}
-	m.sessions.Conn.Set(conn)
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Conn, conn)
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		conn.Self,
 		{
 			Id:       remoteNodeID,
@@ -239,8 +238,8 @@ func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T
 		}
 		return false
 	})
-	if len(ggui.Peek(m.Tunnels.List)) != 0 {
-		t.Fatalf("expected auto-forwarded OpenTarget OAuth tunnel not to create permanent sidebar tunnel, got %+v", ggui.Peek(m.Tunnels.List))
+	if len(signal.Peek(m.Tunnels.List)) != 0 {
+		t.Fatalf("expected auto-forwarded OpenTarget OAuth tunnel not to create permanent sidebar tunnel, got %+v", signal.Peek(m.Tunnels.List))
 	}
 	parsedOAuth, err := url.Parse(openedOAuth)
 	if err != nil {

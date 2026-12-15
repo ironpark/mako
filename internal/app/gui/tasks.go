@@ -14,7 +14,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -163,7 +165,7 @@ func (m *model) openTaskOutput(node string, t *protocol.BackgroundTask) {
 	if path == "" {
 		return
 	}
-	if doc := m.layout.docModel(docTabID(node, path)); doc != nil && ggui.Peek(doc.text) == doc.saved {
+	if doc := m.layout.docModel(docTabID(node, path)); doc != nil && signal.Peek(doc.text) == doc.saved {
 		m.rereadDoc(docTabID(node, path))
 	}
 	m.openFile(fileItem{Key: dirKey(node, path), Node: node, Path: path, Name: baseName(path)})
@@ -196,9 +198,9 @@ func tasksMenu(m *model, s *protocol.SessionInfo) ggui.Widget {
 		return nil
 	}
 	now, id := time.Now(), s.GetId()
-	var items []ggui.Widget
+	var items []ui.MenuEntry
 	for _, t := range latestFirst(s.GetTasks()) {
-		items = append(items, ui.MenuItem(fmt.Sprintf("%s  %s · %s", taskMark(t), taskTitle(t), taskState(t, now)), func() { m.Shell.open(id, t.GetId()) }))
+		items = append(items, ui.MenuItem(fmt.Sprintf("%s  %s · %s", taskMark(t), taskTitle(t), taskState(t, now)), func(ggui.UI) { m.Shell.open(id, t.GetId()) }))
 	}
 	trigger := []ggui.Widget{icon("square-terminal").Size(15).Color(skin.Muted)}
 	if n := s.RunningTasks(); n > 0 {
@@ -215,7 +217,7 @@ func tasksMenu(m *model, s *protocol.SessionInfo) ggui.Widget {
 // Code's footer does, which opens to all its commands, those running
 // first, each to open its details. Nothing shows while none runs.
 func runningTasks(m *model, id string) ggui.Widget {
-	tasks := ggui.Derived(func() []*protocol.BackgroundTask {
+	tasks := ggui.Derived(func(read ggui.Read) []*protocol.BackgroundTask {
 		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok || s.RunningTasks() == 0 {
 			return nil
@@ -227,7 +229,7 @@ func runningTasks(m *model, id string) ggui.Widget {
 	open := ggui.State(false)
 	return ggui.View(tasks, func(list []*protocol.BackgroundTask) ggui.Widget {
 		if len(list) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		// Those running come first.
 		running := slices.IndexFunc(list, func(t *protocol.BackgroundTask) bool { return !t.GetRunning() })
@@ -241,7 +243,7 @@ func runningTasks(m *model, id string) ggui.Widget {
 			ggui.View(open, func(o bool) ggui.Widget {
 				return icon(pick(o, "chevron-down", "chevron-up")).Size(14).Color(skin.Muted)
 			}),
-		).Gap(8).Align(widget.AlignCenter), func() { open.Set(!ggui.Peek(open)) }).Cursor(ggui.CursorShapePointer)
+		).Gap(8).Align(widget.AlignCenter), func(turn ggui.UI) { turn.Set(open, !turn.Peek(open)) }).Cursor(ggui.CursorShapePointer)
 		head = ui.Tooltip(head, T("Background commands"))
 		rows := reveal(open, func() ggui.Widget {
 			out := make([]ggui.Widget, len(list))
@@ -250,8 +252,8 @@ func runningTasks(m *model, id string) ggui.Widget {
 			}
 			return widget.Column(append([]ggui.Widget{hline()}, out...)...).Gap(4).Stretch()
 		})
-		return &lane{child: widget.Box(widget.Column(head, rows).Gap(6).Stretch()).
-			Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(8, 12)}
+		return surface.Widget(&lane{child: widget.Box(widget.Column(head, rows).Gap(6).Stretch()).
+			Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(8, 12)})
 	})
 }
 
@@ -265,7 +267,7 @@ func taskRow(m *model, session string, t *protocol.BackgroundTask) ggui.Widget {
 			return muted(widget.Text(taskState(t, now)).Size(11.5).NoWrap())
 		}),
 	).Gap(8).Align(widget.AlignCenter)
-	return ui.Tooltip(widget.Tap(row, func() { m.Shell.open(session, t.GetId()) }).Cursor(ggui.CursorShapePointer), T("Show its details"))
+	return ui.Tooltip(widget.Tap(row, func(ggui.UI) { m.Shell.open(session, t.GetId()) }).Cursor(ggui.CursorShapePointer), T("Show its details"))
 }
 
 // shellView is the details of the background command shown: which, and
@@ -301,9 +303,9 @@ func newShellView() *shellView {
 
 // open shows task of session.
 func (v *shellView) open(session, task string) {
-	v.At.Set(shellRef{session, task})
-	v.Output.Set(shellOutput{})
-	v.Open.Set(true)
+	signal.Set(v.At, shellRef{session, task})
+	signal.Set(v.Output, shellOutput{})
+	signal.Set(v.Open, true)
 }
 
 // outputTail is how much of a command's output its details show, from the
@@ -314,7 +316,7 @@ const outputTail = 16 << 10
 // as much as outputTail from its end.
 func (m *model) readOutput(node string, t *protocol.BackgroundTask) {
 	v := m.Shell
-	path, at := t.GetOutput(), ggui.Peek(v.At)
+	path, at := t.GetOutput(), signal.Peek(v.At)
 	if path == "" || v.busy && v.reading == at {
 		return
 	}
@@ -334,11 +336,11 @@ func (m *model) readOutput(node string, t *protocol.BackgroundTask) {
 		if v.reading == at {
 			v.busy = false
 		}
-		if ggui.Peek(v.At) != at {
+		if signal.Peek(v.At) != at {
 			return
 		}
 		if err != nil {
-			v.Output.Set(shellOutput{Err: err.Error(), Loaded: true})
+			signal.Set(v.Output, shellOutput{Err: err.Error(), Loaded: true})
 			return
 		}
 		text := agent.StripANSI(string(f.GetData()))
@@ -349,7 +351,7 @@ func (m *model) readOutput(node string, t *protocol.BackgroundTask) {
 				text = text[i+1:]
 			}
 		}
-		v.Output.Set(shellOutput{Text: strings.TrimRight(text, "\n"), Cut: cut, Loaded: true})
+		signal.Set(v.Output, shellOutput{Text: strings.TrimRight(text, "\n"), Cut: cut, Loaded: true})
 	})
 }
 
@@ -360,8 +362,8 @@ func (m *model) readOutput(node string, t *protocol.BackgroundTask) {
 func shellDialog(m *model) ggui.Widget {
 	v := m.Shell
 	// The command as its session last said, and its node.
-	task := ggui.Derived(func() shellTask {
-		at := v.At.Get()
+	task := ggui.Derived(func(read ggui.Read) shellTask {
+		at := read.Get(v.At)
 		s, ok := sessionIn(m.sessions.list(), at.Session)
 		if !ok {
 			return shellTask{}
@@ -375,18 +377,18 @@ func shellDialog(m *model) ggui.Widget {
 	}).WithEqual(func(a, b shellTask) bool { return a.Node == b.Node && protocol.Same(a.Task, b.Task) })
 	// The runtime moves while the command runs.
 	now := ggui.State(time.Now())
-	ggui.Effect(func() ggui.Cleanup {
-		cur := task.Get()
-		if !v.Open.Get() || cur.Task == nil {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		cur := read.Get(task)
+		if !read.Get(v.Open) || cur.Task == nil {
 			return nil
 		}
-		now.Set(time.Now())
+		signal.Set(now, time.Now())
 		m.readOutput(cur.Node, cur.Task)
 		if !cur.Task.GetRunning() {
 			return nil
 		}
 		return m.every(2*time.Second, func() {
-			now.Set(time.Now())
+			signal.Set(now, time.Now())
 			m.readOutput(cur.Node, cur.Task)
 		})
 	})
@@ -437,12 +439,12 @@ func shellDialog(m *model) ggui.Widget {
 		})
 		head := widget.Row(
 			widget.Expanded(widget.Text(T("Output")).Size(12.5).Weight(ggui.WeightMedium)),
-			ui.Button(T("Open in a tab"), func() { v.Open.Set(false); m.openTaskOutput(cur.Node, t) }).Ghost(),
+			ui.Button(T("Open in a tab"), func(turn ggui.UI) { turn.Set(v.Open, false); m.openTaskOutput(cur.Node, t) }).Ghost(),
 		).Align(widget.AlignCenter)
 		rows = append(rows, widget.Column(head, output).Gap(6).Stretch())
 		return widget.Column(rows...).Gap(10).Stretch()
 	})
-	return keyedDialog(v.Open, body).Title(T("Shell details")).Width(680)
+	return surface.Present(v.Open, ui.Dialog(T("Shell details"), skin.ScrollControls(body)).Width(680))
 }
 
 // shellTask is a background command with the node of its session.

@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // What the right panel's lists share: a state said as a word on a wash of
@@ -16,7 +17,7 @@ import (
 
 // pill is a state in a word: label in its colour, on a faint wash of it.
 func pill(label string, c color.Color) ggui.Widget {
-	return &washed{child: widget.Box(widget.Text(label).Size(10.5).Weight(ggui.WeightMedium).Color(c).NoWrap()).Pad(2, 7), color: c}
+	return surface.Widget(&washed{child: widget.Box(widget.Text(label).Size(10.5).Weight(ggui.WeightMedium).Color(c).NoWrap()).Pad(2, 7), color: c})
 }
 
 // washed fills behind its child, rounded to a pill (or radius when > 0), with its colour faint.
@@ -33,7 +34,7 @@ func (w *washed) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if col := ggui.ResolveColor(w.color, env); col != nil {
 		w.tint = uitheme.Fade(col, float64(0x2B)/255)
 	}
-	return w.child.Layout(c, env)
+	return ggui.MeasureWidget(w.child, c, env)
 }
 
 func (w *washed) Paint(dst *ggui.Canvas, r ggui.Rect) {

@@ -10,7 +10,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
@@ -28,7 +30,7 @@ type stackTabDrag struct {
 // to another stack, or drag it onto a stack's body to split top/bottom.
 // Third-party plugin tabs get a compact package glyph before the label, and
 // each tab carries a right-click context menu.
-func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose func(int), labels []string, menus []func() []ggui.Widget) ggui.Widget {
+func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose func(int), labels []string, menus []func() []ui.MenuEntry) ggui.Widget {
 	return ggui.View(chosen, func(current int) ggui.Widget {
 		cells := make([]ggui.Widget, len(labels))
 		for i, label := range labels {
@@ -47,15 +49,15 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 			}
 			content = append(content, widget.Text(label).Size(13).Color(fg).NoWrap())
 			btn := ui.ButtonWith(widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight),
-				func() { choose(idx) }).Ghost().Pad(0, 9).Radius(0).Name(label)
-			var menuFn func() []ggui.Widget
+				func(ggui.UI) { choose(idx) }).Ghost().Pad(0, 9).Radius(0).Name(label)
+			var menuFn func() []ui.MenuEntry
 			if idx < len(menus) {
 				menuFn = menus[idx]
 			}
-			btnWithMenu := ui.ContextMenuFunc(btn, func() []ggui.Widget {
+			btnWithMenu := ui.ContextMenuFunc(btn, func() []ui.MenuEntry {
 				return tabContextMenuItems(m, n, child, menuFn)
 			})
-			var cell ggui.Widget = &underlined{child: btnWithMenu, color: line}
+			var cell ggui.Widget = surface.Widget(&underlined{child: btnWithMenu, color: line})
 
 			// Show a crisp vertical accent bar on the left or right side of the
 			// hovered tab while another stack tab is dragged over it.
@@ -64,8 +66,8 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 			accept := func(d stackTabDrag) bool {
 				return d.BlockID != "" && !(d.StackID == n.ID && d.BlockID == child.ID)
 			}
-			zone := widget.DropZone(marked, func(d widget.Dropped[stackTabDrag]) {
-				hoverSide.Set(0)
+			zone := widget.DropZone(surface.Widget(marked), func(d widget.Dropped[stackTabDrag]) {
+				signal.Set(hoverSide, 0)
 				m.layout.setStackDragging(false)
 				target := idx
 				if d.Size.W > 0 && d.Pos.X >= d.Size.W/2 {
@@ -74,13 +76,13 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 				m.moveStackBlock(d.Value.StackID, d.Value.BlockID, n.ID, target)
 			}).Accept(accept).OnOver(func(d widget.Dropped[stackTabDrag]) {
 				if d.Size.W > 0 && d.Pos.X >= d.Size.W/2 {
-					hoverSide.Set(1)
+					signal.Set(hoverSide, 1)
 				} else {
-					hoverSide.Set(-1)
+					signal.Set(hoverSide, -1)
 				}
 			}).OnHover(func(over bool) {
 				if !over {
-					hoverSide.Set(0)
+					signal.Set(hoverSide, 0)
 				}
 			})
 
@@ -118,12 +120,12 @@ type stackTabDropMark struct {
 
 func (w *stackTabDropMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.accent = ggui.ResolveColor(skin.AccentBright, env)
-	return w.child.Layout(c, env)
+	return ggui.MeasureWidget(w.child, c, env)
 }
 
 func (w *stackTabDropMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(w.child, r)
-	side := w.side.Get()
+	side := signal.Get(w.side)
 	if side == 0 {
 		return
 	}
@@ -154,7 +156,7 @@ func newStackDropZones(m *model, n *layoutdoc.Node) *stackDropZones {
 	}
 	for i, edge := range z.edges {
 		e := edge
-		z.zones[i] = widget.DropZone(widget.Box(), func(d widget.Dropped[stackTabDrag]) {
+		z.zones[i] = widget.DropZone(widget.EmptyBox(), func(d widget.Dropped[stackTabDrag]) {
 			m.layout.setStackDragging(false)
 			switch e {
 			case dropTop:
@@ -179,13 +181,13 @@ func newStackDropZones(m *model, n *layoutdoc.Node) *stackDropZones {
 			return !(d.StackID == n.ID && len(n.Children) <= 1)
 		}).OnHover(func(over bool) {
 			if over {
-				z.hint.Set(e)
-			} else if ggui.Peek(z.hint) == e {
-				z.hint.Set(-1)
+				signal.Set(z.hint, e)
+			} else if signal.Peek(z.hint) == e {
+				signal.Set(z.hint, -1)
 			}
 		})
 	}
-	z.shade = ggui.View(z.hint, func(e dropEdge) ggui.Widget { return &dropShade{edge: e} })
+	z.shade = ggui.View(z.hint, func(e dropEdge) ggui.Widget { return surface.Widget(&dropShade{edge: e}) })
 	return z
 }
 
@@ -199,7 +201,7 @@ func (z *stackDropZones) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	for i, zone := range z.zones {
 		zone.Layout(ggui.Tight(z.rects[i].Size), env)
 	}
-	z.shade.Layout(ggui.Tight(size), env)
+	ggui.MeasureWidget(z.shade, ggui.Tight(size), env)
 	return size
 }
 
@@ -242,7 +244,7 @@ func (m *model) syncStackActives(doc *layoutdoc.Doc) {
 			return true
 		}
 		if st, ok := m.layout.winStates[n.ID]; ok {
-			if cur := ggui.Peek(st.active); cur != "" {
+			if cur := signal.Peek(st.active); cur != "" {
 				n.Active = layoutdoc.StackIndex(n, cur)
 			}
 		}

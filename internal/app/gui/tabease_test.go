@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -15,14 +16,15 @@ import (
 // one opened grows in, pushing them along.
 func TestTabsEaseInAndOutOfTheirBar(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third", "s4": "fourth"})
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "first", "s2": "second", "s3": "third", "s4": "fourth"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	for _, id := range []string{"s1", "s2", "s3"} {
 		m.showTab(id)
 	}
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	defer p.Close()
+	p.Advance(0)
 	x := func(name string) float64 {
 		t.Helper()
 		r, ok := p.Find(name)
@@ -79,7 +81,7 @@ func TestTabEasePlansWhereTabsLeaveFrom(t *testing.T) {
 	built := func(slots []tabSlot) {
 		for _, s := range slots {
 			if !s.Hidden {
-				e.cell(s.ID, widgetNone{}, widgetNone{})
+				e.cell(s.ID, ggui.Empty(), ggui.Empty())
 				e.tabs[s.ID].share.MoveTo(1, ggui.FrameTime(), time.Second) // under way
 			}
 		}
@@ -114,17 +116,18 @@ func TestTabBarKeepsItsScrollAsItsTabsChange(t *testing.T) {
 		ids = append(ids, id)
 		titles[id] = "tab " + id
 	}
-	m.sessions.Titles.Set(titles)
+	signal.Set(m.sessions.Titles, titles)
 	var posted []func()
 	m.post = func(f func()) { posted = append(posted, f) } // the hidden tabs' count
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	for _, id := range ids {
 		m.showTab(id)
 	}
 	m.showTab("a") // the tab shown, at the start
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(700, 500))
 	defer p.Close()
+	p.Advance(0)
 	x := func(name string) float64 {
 		t.Helper()
 		r, ok := p.Find(name)
@@ -152,14 +155,15 @@ func TestTabBarKeepsItsScrollAsItsTabsChange(t *testing.T) {
 // the tab at full width in place instead of collapsing to zero and regrowing.
 func TestReplaceTabKeepsFullWidthWithoutDisappearing(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
-	m.sessions.Titles.Set(map[string]string{"s1": "existing", "s-new": "fresh-agent"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "existing", "s-new": "fresh-agent"})
 	m.showTab("s1")
 	launchID, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/work/app"})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	defer p.Close()
+	p.Advance(0)
 	p.Settle(time.Second)
 
 	before, ok := p.Find(T("New session"))
@@ -214,9 +218,9 @@ func TestTabEaseScopedPerLayoutKey(t *testing.T) {
 // no shrinking ghost tab from old keyA and clears stale tabEase entries.
 func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
-	m.sessions.Titles.Set(map[string]string{"a1": "alpha-one", "a2": "alpha-two", "b1": "beta-one"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
+	signal.Set(m.sessions.Titles, map[string]string{"a1": "alpha-one", "a2": "alpha-two", "b1": "beta-one"})
 
 	keyA := layoutKey(allSpaceID, projectContext("pA"))
 	keyB := layoutKey(allSpaceID, projectContext("pB"))
@@ -226,6 +230,7 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	defer p.Close()
+	p.Advance(0)
 	p.Settle(time.Second)
 
 	if m.layout.tabEases[paneRef{Key: keyA, GroupID: 1}] == nil {
@@ -271,9 +276,9 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 // trees do not leak.
 func TestTabEasePrunedWhenSplitPaneCloses(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
-	m.sessions.Titles.Set(map[string]string{"s1": "pane-one", "s2": "pane-two"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "pane-one", "s2": "pane-two"})
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
 	m.showTab("s1")
 	m.showTab("s2")
@@ -287,6 +292,7 @@ func TestTabEasePrunedWhenSplitPaneCloses(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	defer p.Close()
+	p.Advance(0)
 	p.Settle(time.Second)
 
 	ref1 := paneRef{Key: m.ws.layoutKey, GroupID: pane1}

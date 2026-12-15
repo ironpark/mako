@@ -10,7 +10,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -36,8 +38,8 @@ func (m *model) submitRename() {
 		m.overlays.closeRename()
 		return
 	}
-	name := strings.TrimSpace(ggui.Peek(m.overlays.RenameText))
-	ggui.Async(func() (*protocol.SessionInfo, error) {
+	name := strings.TrimSpace(signal.Peek(m.overlays.RenameText))
+	signal.Async(func() (*protocol.SessionInfo, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -47,7 +49,7 @@ func (m *model) submitRename() {
 		return c.Rename(ctx, &protocol.RenameSession{SessionId: id, NodeId: s.GetNodeId(), Name: name})
 	}, func(info *protocol.SessionInfo, err error) {
 		if err != nil {
-			m.overlays.RenameErr.Set(err.Error())
+			signal.Set(m.overlays.RenameErr, err.Error())
 			return
 		}
 		m.overlays.closeRename()
@@ -87,43 +89,43 @@ func nameDialog(a nameAsk) ggui.Widget {
 	rows = append(rows,
 		ggui.If(hasErr, func() ggui.Widget { return widget.TextOf(a.Err).Size(12).Color(skin.DotDown) }),
 		widget.Row(
-			ui.Button(T("Cancel"), func() { a.Open.Set(false) }).Outline(),
-			ui.Button(a.Action, a.Submit),
+			ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(a.Open, false) }).Outline(),
+			ui.Button(a.Action, signal.Action(a.Submit)),
 		).Gap(8).Justify(widget.JustifyEnd),
 	)
-	return keyedDialog(a.Open, widget.Column(rows...).Gap(16).Stretch()).Title(a.Title).Width(420)
+	return surface.Present(a.Open, ui.Dialog(a.Title, skin.ScrollControls(widget.Column(rows...).Gap(16).Stretch())).Width(420))
 }
 
 // sessionMenu gives a session's tab or sidebar row a context menu; a tab's
 // has Detach tab too. The rows are rebuilt whenever any session's title
 // changes, so the items are made only when the menu opens.
 func sessionMenu(m *model, w ggui.Widget, id, label string, isTab bool) ggui.Widget {
-	return ui.ContextMenuFunc(w, func() []ggui.Widget {
+	return ui.ContextMenuFunc(w, func() []ui.MenuEntry {
 		pin := T("Pin to top")
 		if m.pinned(id) {
 			pin = T("Unpin")
 		}
-		var items []ggui.Widget
+		var items []ui.MenuEntry
 		if s, ok := m.session(id); ok && m.canResume(id) {
 			resuming := m.sessions.peekResuming(id)
-			items = append(items, ui.MenuItem(resumeActionLabel(s, resuming), func() { m.resumeSession(id) }).Disabled(resuming))
+			items = append(items, ui.MenuItem(resumeActionLabel(s, resuming), func(ggui.UI) { m.resumeSession(id) }).Disabled(resuming))
 		}
-		items = append(items, ui.MenuItem(T("Rename…"), func() { m.askRename(id) }), ui.MenuItem(pin, func() { m.togglePin(id) }))
+		items = append(items, ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askRename(id) }), ui.MenuItem(pin, func(ggui.UI) { m.togglePin(id) }))
 		if ok, _ := m.canPromoteToWorktree(id); ok {
-			items = append(items, ui.MenuItem(T("Move to worktree…"), func() { m.askPromoteWorktree(id) }))
+			items = append(items, ui.MenuItem(T("Move to worktree…"), func(ggui.UI) { m.askPromoteWorktree(id) }))
 		}
 		if isTab {
-			items = append(items, ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }))
+			items = append(items, ui.MenuItem(T("Detach tab"), func(ggui.UI) { m.closeTab(id) }))
 		}
 		if s, ok := m.session(id); ok && !m.onThisMachine(s.GetNodeId()) {
 			node, project := s.GetNodeId(), s.GetProject()
 			items = append(items,
-				ui.MenuItem(T("Browse files"), func() { m.openBrowser(node, cmp.Or(project, "~"), "") }),
-				ui.MenuItem(T("Forward a port…"), func() { m.askTunnel(node) }))
+				ui.MenuItem(T("Browse files"), func(ggui.UI) { m.openBrowser(node, cmp.Or(project, "~"), "") }),
+				ui.MenuItem(T("Forward a port…"), func(ggui.UI) { m.askTunnel(node) }))
 		}
 		if teams := teamItems(m, id); len(teams) > 0 {
 			items = append(append(items, ui.MenuSeparator()), teams...)
 		}
-		return append(items, ui.MenuSeparator(), ui.MenuItem(T("Kill session"), func() { m.askKill(id) }))
+		return append(items, ui.MenuSeparator(), ui.MenuItem(T("Kill session"), func(ggui.UI) { m.askKill(id) }))
 	}).Name(Tf("%s actions", label))
 }

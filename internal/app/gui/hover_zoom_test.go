@@ -10,7 +10,7 @@ import (
 
 func TestHoverZoomReturnsToRest(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		tile := ui.ButtonWith(widget.Box().Size(workTileSize, workTileSize), func() {}).Ghost().Pad(0).Name("tile")
+		tile := ui.ButtonWith(widget.EmptyBox().Size(workTileSize, workTileSize), func(ggui.UI) {}).Ghost().Pad(0).Name("tile")
 		return widget.Center(hoverZoom(tile))
 	}, ggui.Sz(160, 120))
 	defer p.Close()

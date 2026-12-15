@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -34,35 +35,37 @@ func pluginsPreview(m *model, id string, semantics func() string, sig string, do
 			return false, nil
 		}
 	}
-	signal := func(name string) previewStep {
+	notifyStep := func(name string) previewStep {
 		return do(func() { _ = os.WriteFile(filepath.Join(sig, name), nil, 0o644) })
 	}
 	plugin := func() *protocol.PluginInfo { return m.pluginOf(id) }
 	state := func(s string) func() bool { return func() bool { return plugin().GetState() == s } }
 	shows := func(text string) func() bool { return func() bool { return strings.Contains(semantics(), text) } }
-	theme := func(t string) func() { return func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = t; return p }) } }
+	theme := func(t string) func() {
+		return func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = t; return p }) }
+	}
 	return []previewStep{
 		do(theme("dark")),
 		waitFor("the daemon", func() bool { return m.sessions.peekConn().OK }),
 		waitFor("the plugin to ask", state(protocol.PluginWaiting)),
 		frames(30), shot("80-plugin-asks"),
-		signal("asked"),
+		notifyStep("asked"),
 		waitFor("the plugin to run", state(protocol.PluginRunning)),
 		waitFor("its runs", shows("lint")),
 		frames(30), shot("81-plugin-block"),
-		do(m.openPalette), do(func() { m.pickers.PaletteQuery.Set("re-run") }), frames(10), shot("82-plugin-palette"),
+		do(m.openPalette), do(func() { signal.Set(m.pickers.PaletteQuery, "re-run") }), frames(10), shot("82-plugin-palette"),
 		do(func() {
-			m.pickers.PaletteOpen.Set(false)
+			signal.Set(m.pickers.PaletteOpen, false)
 			m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginRun, Command: "rerun"})
 		}),
 		waitFor("the command's note", shows("was started again")),
 		frames(20), shot("83-plugin-command"),
 		do(func() { m.openSettings(pluginsSection.id) }), frames(20), shot("84-plugin-settings"),
-		do(func() { m.settings.Page.Set("workspace") }), frames(10),
-		signal("break"),
+		do(func() { signal.Set(m.settings.Page, "workspace") }), frames(10),
+		notifyStep("break"),
 		waitFor("the broken version", func() bool { return plugin().GetStale() }),
 		frames(30), shot("85-plugin-broken"),
-		signal("mend"),
+		notifyStep("mend"),
 		waitFor("the mended version", func() bool {
 			p := plugin()
 			return !p.GetStale() && p.GetError() == "" && p.GetState() == protocol.PluginRunning
@@ -71,9 +74,9 @@ func pluginsPreview(m *model, id string, semantics func() string, sig string, do
 		frames(30), shot("86-plugin-mended"),
 		do(theme("light")), frames(20), shot("87-plugin-light"),
 		do(theme("dark")),
-		signal("runaway"),
+		notifyStep("runaway"),
 		waitFor("the runaway stopped", state(protocol.PluginFailed)),
 		frames(30), shot("88-plugin-stopped"),
-		signal("done"),
+		notifyStep("done"),
 	}
 }

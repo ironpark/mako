@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/plugin/pack"
@@ -69,7 +70,7 @@ func pluginSettings(m *model) ggui.Widget {
 					items = append(items, mi)
 				}
 			}
-			pluginMigrations.Set(items)
+			signal.Set(pluginMigrations, items)
 		}
 		req := &protocol.ListMetaPrompts{IncludeMigration: true}
 		if m.post == nil {
@@ -86,7 +87,7 @@ func pluginSettings(m *model) ggui.Widget {
 		}
 	}
 	migrationCard := ggui.Reactive(func() ggui.Widget {
-		list := m.plugins.List.Get()
+		list := signal.Get(m.plugins.List)
 		shownLegacy := map[string]bool{}
 		for _, p := range list {
 			if !p.GetBundled() && !p.GetInstalled() && p.GetLegacyApi() != nil {
@@ -94,13 +95,13 @@ func pluginSettings(m *model) ggui.Widget {
 			}
 		}
 		var extra []*protocol.MigrationItemInfo
-		for _, mi := range pluginMigrations.Get() {
+		for _, mi := range signal.Get(pluginMigrations) {
 			if !shownLegacy[mi.GetName()] {
 				extra = append(extra, mi)
 			}
 		}
 		if len(extra) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		rows := []ggui.Widget{
 			widget.Box(widget.Row(
@@ -123,7 +124,7 @@ func pluginSettings(m *model) ggui.Widget {
 			}
 			rows = append(rows, widget.Box(widget.Row(
 				widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
-				ui.Button(T("Migrate with Agent"), func() {
+				ui.Button(T("Migrate with Agent"), func(ggui.UI) {
 					m.startMigrationWithAgent("plugin", it.GetName())
 				}).Name(Tf("Migrate %s with Agent", it.GetName())),
 			).Gap(12).Align(widget.AlignCenter)).Pad(10, 16))
@@ -163,7 +164,7 @@ func pluginSyncCard(m *model) ggui.Widget {
 	return card(row(
 		T("Sync plugins across nodes"),
 		T("Share plugin registries, store-installed plugins, non-secret settings and enabled states with mutually trusted nodes. Permissions and secrets stay on each node."),
-		ui.Switch(ggui.Bind(m.settings.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins across nodes")).
+		ui.Switch(signal.Bind(signal.Getter(m.settings.PluginSync), m.setPluginSync), "").Name(T("Sync plugins across nodes")).
 			BindDisabled(ggui.Not(m.settings.WorkspaceSync)),
 	))
 }
@@ -173,7 +174,7 @@ func pluginSyncCard(m *model) ggui.Widget {
 func secretsNote(m *model) ggui.Widget {
 	return ggui.View(m.plugins.Secrets, func(st secretStore) ggui.Widget {
 		if st.Store != "file" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		text := T("This node has no system keychain, so plugins' secrets are kept in a file of each plugin's that only you can read.")
 		if st.Note != "" {
@@ -228,9 +229,9 @@ func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 	act := func(op string) func() {
 		return func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: op}) }
 	}
-	toggle := ui.Button(T("Disable"), act(protocol.PluginDisable)).Outline()
+	toggle := ui.Button(T("Disable"), signal.Action(act(protocol.PluginDisable))).Outline()
 	if p.GetState() == protocol.PluginDisabled || p.GetState() == protocol.PluginFailed {
-		toggle = ui.Button(T("Enable"), act(protocol.PluginEnable)).Outline()
+		toggle = ui.Button(T("Enable"), signal.Action(act(protocol.PluginEnable))).Outline()
 	}
 	buttons := []ggui.Widget{pill(T(stateLabels[p.GetState()]), toneColor(stateTone(p.GetState())))}
 	switch {
@@ -240,11 +241,11 @@ func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 		// What it is, and whose, is the package's: there is nothing to
 		// read again by hand.
 		if p.GetUpdate() != "" {
-			buttons = append(buttons, ui.Button(Tf("Update to %s", p.GetUpdate()), func() { m.installPlugin(protocol.UpdateOp, id, "") }).Secondary())
+			buttons = append(buttons, ui.Button(Tf("Update to %s", p.GetUpdate()), func(ggui.UI) { m.installPlugin(protocol.UpdateOp, id, "") }).Secondary())
 		}
-		buttons = append(buttons, ui.Button(T("Remove"), func() { m.installPlugin(protocol.RemoveOp, id, "") }).Outline())
+		buttons = append(buttons, ui.Button(T("Remove"), func(ggui.UI) { m.installPlugin(protocol.RemoveOp, id, "") }).Outline())
 	default:
-		buttons = append(buttons, ui.Button(T("Reload"), act(protocol.PluginReload)).Outline())
+		buttons = append(buttons, ui.Button(T("Reload"), signal.Action(act(protocol.PluginReload))).Outline())
 	}
 	if p.GetState() != protocol.PluginBlocked {
 		buttons = append(buttons, toggle)
@@ -286,7 +287,7 @@ func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 				widget.Text(Tf("Legacy Plugin API v%d", leg.GetGot())).Size(12.5).Weight(ggui.WeightMedium),
 				muted(widget.Text(hint).Size(12)),
 			).Gap(2).Stretch()),
-			ui.Button(T("Migrate with Agent"), func() {
+			ui.Button(T("Migrate with Agent"), func(ggui.UI) {
 				m.startMigrationWithAgent("plugin", id)
 			}).Name(Tf("Migrate %s with Agent", id)),
 		).Gap(10).Align(widget.AlignCenter)).Pad(12, 16))
@@ -305,7 +306,7 @@ func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 	rows = append(rows, pluginPermissions(m, p, act))
 	if p.GetAgentsAllowed() {
 		rows = append(rows, row(T("Agents"), T("You let it start agents without asking."),
-			ui.Button(T("Ask again"), act(protocol.PluginForgetAgents)).Outline()))
+			ui.Button(T("Ask again"), signal.Action(act(protocol.PluginForgetAgents))).Outline()))
 	}
 	for _, b := range p.GetBlocks() {
 		rows = append(rows, pluginBlockRow(m, b))
@@ -336,17 +337,17 @@ func pluginBlockRow(m *model, b *protocol.PluginBlock) ggui.Widget {
 		var controls []ggui.Widget
 		if placed {
 			controls = append(controls,
-				ui.Button(T("Show"), func() { m.revealBlock(name) }).Secondary(),
-				ui.Button(T("Right tab"), func() { m.placePluginBlock(name, "right-stack") }).Outline(),
-				ui.Button(T("Right column"), func() { m.placePluginBlock(name, "right-column") }).Outline(),
-				ui.Button(T("Bottom"), func() { m.placePluginBlock(name, "bottom") }).Outline(),
-				ui.Button(T("Remove from layout"), func() { m.removePluginBlock(name) }).Outline(),
+				ui.Button(T("Show"), func(ggui.UI) { m.revealBlock(name) }).Secondary(),
+				ui.Button(T("Right tab"), func(ggui.UI) { m.placePluginBlock(name, "right-stack") }).Outline(),
+				ui.Button(T("Right column"), func(ggui.UI) { m.placePluginBlock(name, "right-column") }).Outline(),
+				ui.Button(T("Bottom"), func(ggui.UI) { m.placePluginBlock(name, "bottom") }).Outline(),
+				ui.Button(T("Remove from layout"), func(ggui.UI) { m.removePluginBlock(name) }).Outline(),
 			)
 		} else {
 			controls = append(controls,
-				ui.Button(T("Right tab"), func() { m.placePluginBlock(name, "right-stack") }).Outline(),
-				ui.Button(T("Right column"), func() { m.placePluginBlock(name, "right-column") }).Outline(),
-				ui.Button(T("Bottom"), func() { m.placePluginBlock(name, "bottom") }).Outline(),
+				ui.Button(T("Right tab"), func(ggui.UI) { m.placePluginBlock(name, "right-stack") }).Outline(),
+				ui.Button(T("Right column"), func(ggui.UI) { m.placePluginBlock(name, "right-column") }).Outline(),
+				ui.Button(T("Bottom"), func(ggui.UI) { m.placePluginBlock(name, "bottom") }).Outline(),
 			)
 		}
 		return row(title, name, widget.Row(controls...).Gap(6).Align(widget.AlignCenter))
@@ -389,7 +390,7 @@ func pluginDiagnosticsRow(p *protocol.PluginInfo) ggui.Widget {
 		widget.Row(
 			widget.Expanded(widget.Row(headerParts...).Gap(8).Align(widget.AlignCenter)),
 			ggui.View(open, func(o bool) ggui.Widget {
-				return ui.Button(pick(o, T("Show less"), T("Show more")), func() { open.Set(!o) }).Ghost()
+				return ui.Button(pick(o, T("Show less"), T("Show more")), func(turn ggui.UI) { turn.Set(open, !o) }).Ghost()
 			}),
 		).Gap(8).Align(widget.AlignCenter),
 		reveal(open, func() ggui.Widget {
@@ -401,7 +402,7 @@ func pluginDiagnosticsRow(p *protocol.PluginInfo) ggui.Widget {
 				ts := time.UnixMilli(entry.GetAt()).Local().Format("15:04:05")
 				lines = append(lines, fmt.Sprintf("[%s] %s: %s", ts, strings.ToUpper(entry.GetLevel()), entry.GetMessage()))
 			}
-			return widget.Padding(widget.Box(skin.Scroll(toolBlock(strings.Join(lines, "\n"), false)).Shrink()).MaxHeight(180), 6, 0, 2, 0)
+			return widget.Padding(widget.Box(widget.HugY(skin.Scroll(toolBlock(strings.Join(lines, "\n"), false)))).MaxHeight(180), 6, 0, 2, 0)
 		}),
 	).Gap(4).Stretch()).Pad(10, 16)
 }
@@ -421,7 +422,7 @@ func formatPluginBytes(n int64) string {
 // and the answers.
 func pluginPermissions(m *model, p *protocol.PluginInfo, act func(string) func()) ggui.Widget {
 	if len(p.GetPermissions()) == 0 {
-		return row(T("Permissions"), T("It asks for nothing beyond its blocks, its own settings and the log."), widget.Box())
+		return row(T("Permissions"), T("It asks for nothing beyond its blocks, its own settings and the log."), widget.EmptyBox())
 	}
 	var lines []ggui.Widget
 	for _, perm := range p.GetPermissions() {
@@ -438,9 +439,9 @@ func pluginPermissions(m *model, p *protocol.PluginInfo, act func(string) func()
 	}
 	var buttons []ggui.Widget
 	if len(p.GetAsked()) > 0 {
-		buttons = append(buttons, ui.Button(T("Deny"), act(protocol.PluginDeny)).Outline(), ui.Button(T("Allow"), act(protocol.PluginGrant)))
+		buttons = append(buttons, ui.Button(T("Deny"), signal.Action(act(protocol.PluginDeny))).Outline(), ui.Button(T("Allow"), signal.Action(act(protocol.PluginGrant))))
 	} else {
-		buttons = append(buttons, ui.Button(T("Revoke"), act(protocol.PluginDeny)).Outline())
+		buttons = append(buttons, ui.Button(T("Revoke"), signal.Action(act(protocol.PluginDeny))).Outline())
 	}
 	hint := pick(len(p.GetAsked()) > 0, T("It runs once you allow these."), T("Revoking them stops it."))
 	return stackedRow(T("Permissions"), hint, widget.Column(
@@ -551,7 +552,7 @@ func pluginSettingScopes(m *model, settings []*protocol.PluginSetting) []scopeOp
 
 // setPluginSettingScope records the active settings scope for plugin id.
 func (m *model) setPluginSettingScope(id, scopeKey string) {
-	m.plugins.SettingScope.Update(func(cur map[string]string) map[string]string {
+	signal.Update(m.plugins.SettingScope, func(cur map[string]string) map[string]string {
 		next := maps.Clone(cur)
 		if next == nil {
 			next = map[string]string{}
@@ -569,7 +570,7 @@ func (m *model) setPluginSettingScope(id, scopeKey string) {
 // for a plugin that declares at least one scoped setting.
 func pluginScopedSettingsSection(m *model, id string, settings []*protocol.PluginSetting) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		selectedScope := m.plugins.SettingScope.Get()[id]
+		selectedScope := signal.Get(m.plugins.SettingScope)[id]
 		opts := pluginSettingScopes(m, settings)
 		currentLabel := T("Global default")
 		for _, o := range opts {
@@ -581,10 +582,10 @@ func pluginScopedSettingsSection(m *model, id string, settings []*protocol.Plugi
 		if selectedScope != "" && currentLabel == T("Global default") {
 			currentLabel = m.scopeLabel(selectedScope)
 		}
-		items := make([]ggui.Widget, 0, len(opts))
+		items := make([]ui.MenuEntry, 0, len(opts))
 		for _, o := range opts {
 			key := o.Key
-			items = append(items, ui.MenuItem(o.Label, func() {
+			items = append(items, ui.MenuItem(o.Label, func(ggui.UI) {
 				m.setPluginSettingScope(id, key)
 			}).Checked(key == selectedScope))
 		}
@@ -674,30 +675,30 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 		if !applies || !overridden {
 			return c
 		}
-		return widget.Row(c, ui.Button(T("Reset to default"), func() { set("") }).Outline()).Gap(8).Align(widget.AlignCenter)
+		return widget.Row(c, ui.Button(T("Reset to default"), func(ggui.UI) { set("") }).Outline()).Gap(8).Align(widget.AlignCenter)
 	}
 
 	var control ggui.Widget
 	switch s.GetType() {
 	case "boolean":
 		on := effectiveVal == "true"
-		control = withReset(ui.Switch(ggui.Bind(func() bool { return on }, func(v bool) { on = v; set(strconv.FormatBool(v)) }), "").Name(label))
+		control = withReset(ui.Switch(ggui.Bind(func(read ggui.Read) bool { return on }, func(turn ggui.UI, v bool) { on = v; set(strconv.FormatBool(v)) }), "").Name(label))
 	case "number":
 		n, _ := strconv.ParseFloat(effectiveVal, 64)
-		control = withReset(widget.Box(ui.NumberInput(ggui.Bind(func() float64 { return n }, func(v float64) {
+		control = withReset(widget.Box(ui.NumberInput(ggui.Bind(func(read ggui.Read) float64 { return n }, func(turn ggui.UI, v float64) {
 			n = v
 			set(strconv.FormatFloat(v, 'f', -1, 64))
 		})).Name(label)).Width(140))
 	case "select":
 		v := effectiveVal
-		control = withReset(widget.Box(ui.Select(ggui.Bind(func() string { return v }, func(x string) { v = x; set(x) })).
+		control = withReset(widget.Box(ui.Select(ggui.Bind(func(read ggui.Read) string { return v }, func(turn ggui.UI, x string) { v = x; set(x) })).
 			Options(s.GetOptions()).Name(label)).Width(200))
 	case "secret":
 		draft := ggui.State("")
 		save := func(v string) {
 			if v != "" {
 				set(v)
-				draft.Set("")
+				signal.Set(draft, "")
 			}
 		}
 		var placeholder string
@@ -716,12 +717,12 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 		field := ui.TextField(draft).Key("secret:" + id + ":" + key + ":" + actionScope).Password().Placeholder(placeholder).Name(label).OnCommit(save)
 		parts := []ggui.Widget{widget.Box(field).Width(220)}
 		if applies && overridden {
-			parts = append(parts, ui.Button(T("Reset to default"), func() { set("") }).Outline())
+			parts = append(parts, ui.Button(T("Reset to default"), func(ggui.UI) { set("") }).Outline())
 		} else if !applies && s.GetSet() {
-			parts = append(parts, ui.Button(T("Clear"), func() { set("") }).Outline())
+			parts = append(parts, ui.Button(T("Clear"), func(ggui.UI) { set("") }).Outline())
 		}
 		control = widget.Row(parts...).Gap(8).Align(widget.AlignCenter)
-		desc := strings.TrimSpace(description + " " + secretWhere(ggui.Peek(m.plugins.Secrets)))
+		desc := strings.TrimSpace(description + " " + secretWhere(signal.Peek(m.plugins.Secrets)))
 		return settingRowWithBadges(label, badges, desc, control)
 	default:
 		draft := ggui.State(effectiveVal)
@@ -740,12 +741,12 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 // the first that waits and was not put off in this window. The window
 // draws it outside every document, as it does a layout change's bar.
 func pluginAskBar(m *model) ggui.Widget {
-	waiting := ggui.Derived(func() *protocol.PluginInfo {
-		later := m.plugins.Later.Get()
+	waiting := ggui.Derived(func(read ggui.Read) *protocol.PluginInfo {
+		later := read.Get(m.plugins.Later)
 		if m.layout.stage() != nil {
 			return nil // a layout change is answered first
 		}
-		for _, p := range m.plugins.List.Get() {
+		for _, p := range read.Get(m.plugins.List) {
 			if p.GetState() == protocol.PluginWaiting && !later[p.GetId()] {
 				return p
 			}
@@ -754,7 +755,7 @@ func pluginAskBar(m *model) ggui.Widget {
 	})
 	return ggui.View(waiting, func(p *protocol.PluginInfo) ggui.Widget {
 		if p == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		id := p.GetId()
 		var asks []string
@@ -776,21 +777,21 @@ func pluginAskBar(m *model) ggui.Widget {
 			muted(widget.Text(strings.Join(asks, " · ")).Size(12.5)),
 			muted(widget.Text(by).Size(12.5)),
 		}
-		if k, ok := ggui.Peek(m.store.NewKey)[id]; ok && p.GetInstalled() {
+		if k, ok := signal.Peek(m.store.NewKey)[id]; ok && p.GetInstalled() {
 			lines = append([]ggui.Widget{newKeyLine(k[0], k[1])}, lines...)
 		}
 		body := widget.Column(lines...).Gap(3).Stretch()
 		later := func() {
-			m.plugins.Later.Update(func(l map[string]bool) map[string]bool {
+			signal.Update(m.plugins.Later, func(l map[string]bool) map[string]bool {
 				next := map[string]bool{id: true}
 				maps.Copy(next, l)
 				return next
 			})
 		}
 		buttons := []ggui.Widget{
-			ui.Button(T("Later"), later).Ghost(),
-			ui.Button(T("Deny"), func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginDeny}) }).Outline(),
-			ui.Button(T("Allow"), func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginGrant}) }),
+			ui.Button(T("Later"), signal.Action(later)).Ghost(),
+			ui.Button(T("Deny"), func(ggui.UI) { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginDeny}) }).Outline(),
+			ui.Button(T("Allow"), func(ggui.UI) { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginGrant}) }),
 		}
 		return askBarFrame("package", body, buttons)
 	})
@@ -802,12 +803,12 @@ func pluginAskBar(m *model) ggui.Widget {
 // behind a layout change and a plugin asking for its permissions, which
 // take the same place.
 func pluginAgentBar(m *model) ggui.Widget {
-	asking := ggui.Derived(func() *protocol.PluginInfo {
+	asking := ggui.Derived(func(read ggui.Read) *protocol.PluginInfo {
 		if m.layout.stage() != nil {
 			return nil
 		}
-		later := m.plugins.Later.Get()
-		list := m.plugins.List.Get()
+		later := read.Get(m.plugins.Later)
+		list := read.Get(m.plugins.List)
 		for _, p := range list {
 			if p.GetState() == protocol.PluginWaiting && !later[p.GetId()] {
 				return nil
@@ -822,7 +823,7 @@ func pluginAgentBar(m *model) ggui.Widget {
 	})
 	return ggui.View(asking, func(p *protocol.PluginInfo) ggui.Widget {
 		if p == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		id, ask := p.GetId(), p.GetAgentAsk()
 		answer := func(op, value string) func() {
@@ -857,9 +858,9 @@ func pluginAgentBar(m *model) ggui.Widget {
 		lines = append(lines, muted(widget.Text(note).Size(12.5)))
 		body := widget.Column(lines...).Gap(3).Stretch()
 		buttons := []ggui.Widget{
-			ui.Button(T("Deny"), answer(protocol.PluginDenyAgent, "")).Outline(),
-			ui.Button(alwaysLabel, answer(protocol.PluginAllowAgent, protocol.AgentAlways)).Outline(),
-			ui.Button(T("Allow once"), answer(protocol.PluginAllowAgent, protocol.AgentOnce)),
+			ui.Button(T("Deny"), signal.Action(answer(protocol.PluginDenyAgent, ""))).Outline(),
+			ui.Button(alwaysLabel, signal.Action(answer(protocol.PluginAllowAgent, protocol.AgentAlways))).Outline(),
+			ui.Button(T("Allow once"), signal.Action(answer(protocol.PluginAllowAgent, protocol.AgentOnce))),
 		}
 		return askBarFrame("bot", body, buttons)
 	})

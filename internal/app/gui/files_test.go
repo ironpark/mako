@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -59,7 +60,7 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return signal.Peek(m.sessions.Conn).OK })
 	m.launch("claude", "", project)
 	probeUntil(t, p, "the session", func() bool { return m.layout.peekActiveTab() != "" })
 	session := m.layout.peekActiveTab()
@@ -85,10 +86,10 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	p.Click(f.Center())
 	// A text file opens in a tab, whole, to edit and save.
 	path := filepath.Join(project, "src", "main.go")
-	id := docTabID(ggui.Peek(m.sessions.Conn).Self.GetId(), path)
+	id := docTabID(signal.Peek(m.sessions.Conn).Self.GetId(), path)
 	probeUntil(t, p, "the file's tab", func() bool { d, ok := m.doc(id); return ok && !d.Loading })
-	if m.layout.peekActiveTab() != id || ggui.Peek(m.layout.docs[id].text) != "package main\n" {
-		t.Fatalf("tab %q shows %q", m.layout.peekActiveTab(), ggui.Peek(m.layout.docs[id].text))
+	if m.layout.peekActiveTab() != id || signal.Peek(m.layout.docs[id].text) != "package main\n" {
+		t.Fatalf("tab %q shows %q", m.layout.peekActiveTab(), signal.Peek(m.layout.docs[id].text))
 	}
 	p.Frame()
 	if _, ok := p.Find(T("Message")); ok {
@@ -96,8 +97,8 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	}
 	p.Text("x")
 	p.Frame()
-	if d, _ := m.doc(id); !d.Dirty || ggui.Peek(m.layout.docs[id].text) != "xpackage main\n" {
-		t.Fatalf("after typing: dirty %v, %q", d.Dirty, ggui.Peek(m.layout.docs[id].text))
+	if d, _ := m.doc(id); !d.Dirty || signal.Peek(m.layout.docs[id].text) != "xpackage main\n" {
+		t.Fatalf("after typing: dirty %v, %q", d.Dirty, signal.Peek(m.layout.docs[id].text))
 	}
 	m.saveSelected()
 	probeUntil(t, p, "the save", func() bool { d, _ := m.doc(id); return !d.Saving && !d.Dirty })
@@ -132,29 +133,29 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	p.Move(box.Center())
 	p.Release(box.Center())
 	p.Frame()
-	if got := ggui.Peek(m.chatState(session).attached); len(got) != 1 || filepath.Base(got[0]) != "main.go" || m.composerDraft(session) != "" {
+	if got := signal.Peek(m.chatState(session).attached); len(got) != 1 || filepath.Base(got[0]) != "main.go" || m.composerDraft(session) != "" {
 		t.Fatalf("attached %q, draft %q after the drag, want the file attached", got, m.composerDraft(session))
 	}
 
 	// An image is shown, and enlarged.
 	logoRow, _ := p.FindRole(ggui.RoleTreeItem, "logo.png")
 	p.Click(logoRow.Center())
-	probeUntil(t, p, "the image", func() bool { return ggui.Peek(m.files.Preview).Img != nil })
-	if b := ggui.Peek(m.files.Preview).Img.Bounds(); b.Dx() != 3 || b.Dy() != 2 {
+	probeUntil(t, p, "the image", func() bool { return signal.Peek(m.files.Preview).Img != nil })
+	if b := signal.Peek(m.files.Preview).Img.Bounds(); b.Dx() != 3 || b.Dy() != 2 {
 		t.Fatalf("image of %v, want 3×2", b)
 	}
 	p.Tap(T("Enlarge"))
-	if ggui.Peek(m.files.Viewer) == nil {
+	if signal.Peek(m.files.Viewer) == nil {
 		t.Fatal("the image did not open enlarged")
 	}
-	m.files.Viewer.Set(nil)
+	signal.Set(m.files.Viewer, nil)
 
 	// A folder dropped from the desktop where nothing takes it opens a new
 	// session in it.
 	p.OnDrop(m.dropFolder)
 	p.DropPaths(ggui.Pt(120, 500), filepath.Join(project, "src"))
 	p.Frame()
-	if l := m.launchShown(); l == nil || ggui.Peek(l.Form).Project != filepath.Join(project, "src") {
+	if l := m.launchShown(); l == nil || signal.Peek(l.Form).Project != filepath.Join(project, "src") {
 		t.Fatalf("new session's tab shown: %v", l)
 	}
 }
@@ -163,19 +164,19 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 // project shown, of folders open, and of a node browsed are kept.
 func TestPruneDirsKeepsWhatShows(t *testing.T) {
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Project: "/p"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "n", Project: "/p"}})
 	m.sessions.dialing["s"] = true // no daemon to attach through
 	m.showTab("s")
-	m.files.Open.Set(map[string]bool{dirKey("n", "/open"): true})
+	signal.Set(m.files.Open, map[string]bool{dirKey("n", "/open"): true})
 	m.files.browsing["b"] = 1
 	dirs := map[string]dirListing{}
 	for _, key := range []string{dirKey("n", "/p"), dirKey("n", "/p/sub"), dirKey("n", "/pq"), dirKey("n", "/q"), dirKey("n", "/open"), dirKey("b", "/anywhere")} {
 		dirs[key] = dirListing{}
 	}
 	dirs[dirKey("n", "/reading")] = dirListing{Loading: true}
-	m.files.Dirs.Set(dirs)
+	signal.Set(m.files.Dirs, dirs)
 	m.pruneDirs()
-	got := slices.Sorted(maps.Keys(ggui.Peek(m.files.Dirs)))
+	got := slices.Sorted(maps.Keys(signal.Peek(m.files.Dirs)))
 	want := slices.Sorted(slices.Values([]string{dirKey("n", "/p"), dirKey("n", "/p/sub"), dirKey("n", "/open"), dirKey("b", "/anywhere"), dirKey("n", "/reading")}))
 	if !slices.Equal(got, want) {
 		t.Fatalf("kept %q, want %q", got, want)

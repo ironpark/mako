@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -37,7 +38,7 @@ func TestUntrustedRepoHooksToastOpensTheTrustDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(m.toaster, repoTrustDialog(m)).Expand() }, ggui.Sz(900, 700))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(m.toaster.Widget(), repoTrustDialog(m)).Expand() }, ggui.Sz(900, 700))
 	defer p.Close()
 	m.noteRepoHooks(&protocol.SessionInfo{Id: "plain", Project: t.TempDir()}) // no repository: nothing asked
 	info := &protocol.SessionInfo{Id: "s1", Repo: repo, Project: filepath.Join(repo, "sub")}
@@ -55,7 +56,7 @@ func TestUntrustedRepoHooksToastOpensTheTrustDialog(t *testing.T) {
 	}
 	p.Tap("Review hooks…")
 	runPosted(t, posted)
-	a := ggui.Peek(m.overlays.RepoTrust)
+	a := signal.Peek(m.overlays.RepoTrust)
 	if a.File == nil || string(a.File.GetContent()) != content || !strings.Contains(a.Note, "did not run the hooks") || a.Path != file {
 		t.Fatalf("asked = %+v", a)
 	}

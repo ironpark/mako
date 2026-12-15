@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -70,8 +70,8 @@ func rewindModel(t *testing.T) (*model, *protocol.SessionInfo) {
 	t.Helper()
 	m := newModel(config.Default(), "")
 	info := &protocol.SessionInfo{Id: "s1", Agent: "claude", ConversationId: "c1", NodeId: "self", Project: "/repo", Branch: "main"}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{info})
-	m.chatState("s1").result.Set(chatResult{Chat: &protocol.Chat{Messages: userMsgs("one", "two")}, Loaded: true})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{info})
+	signal.Set(m.chatState("s1").result, chatResult{Chat: &protocol.Chat{Messages: userMsgs("one", "two")}, Loaded: true})
 	return m, info
 }
 
@@ -89,31 +89,31 @@ func listing(t *testing.T, list ...gitops.CheckpointEntry) *protocol.GitResult {
 func TestRewindDialogTakesItsOwnListing(t *testing.T) {
 	m, info := rewindModel(t)
 	st := m.overlays.Rewind
-	msgs := ggui.Peek(m.chatState("s1").result).Chat.GetMessages()
+	msgs := signal.Peek(m.chatState("s1").result).Chat.GetMessages()
 
 	m.openRewindDialog("s1", info, msgs[0], 0, true)
 	first := st.gen
 	m.openRewindDialog("s1", info, msgs[2], 1, true)
 	m.rewindListed(first, listing(t, turnCP("k1", "one")), nil)
-	if !ggui.Peek(st.Loading) || len(ggui.Peek(st.Checkpoints)) != 0 {
+	if !signal.Peek(st.Loading) || len(signal.Peek(st.Checkpoints)) != 0 {
 		t.Fatal("an earlier opening's listing landed")
 	}
 	m.rewindListed(st.gen, listing(t, turnCP("k2", "two"), turnCP("k1", "one")), nil)
-	if got := ggui.Peek(st.Selected); got != "k2" || ggui.Peek(st.Own) != "k2" || ggui.Peek(st.Loading) {
-		t.Fatalf("selected %q own %q", got, ggui.Peek(st.Own))
+	if got := signal.Peek(st.Selected); got != "k2" || signal.Peek(st.Own) != "k2" || signal.Peek(st.Loading) {
+		t.Fatalf("selected %q own %q", got, signal.Peek(st.Own))
 	}
 
 	m.openRewindDialog("s1", info, msgs[0], 0, true)
 	m.closeRewindDialog()
 	m.rewindListed(st.gen-1, listing(t, turnCP("k1", "one")), nil)
-	if len(ggui.Peek(st.Checkpoints)) != 0 {
+	if len(signal.Peek(st.Checkpoints)) != 0 {
 		t.Fatal("a closed dialog's listing landed")
 	}
 
 	m.openRewindDialog("s1", info, msgs[0], 0, true)
 	m.rewindListed(st.gen, nil, errors.New("disk on fire"))
-	if ggui.Peek(st.Err) == "" || ggui.Peek(st.Loading) {
-		t.Fatalf("a failed listing: err %q", ggui.Peek(st.Err))
+	if signal.Peek(st.Err) == "" || signal.Peek(st.Loading) {
+		t.Fatalf("a failed listing: err %q", signal.Peek(st.Err))
 	}
 }
 
@@ -126,21 +126,21 @@ func TestRewindOfCodeNeedsMakodOverSSH(t *testing.T) {
 		t.Fatalf("local code rewind: %v %q", code, why)
 	}
 	ssh := &protocol.SessionInfo{Id: "s2", Agent: "opencode", NodeId: "ssh:box", Project: "/srv/repo", Branch: "main"}
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
 	code, why := m.codeRewind(ssh)
 	if code || why == "" {
 		t.Fatalf("direct SSH code rewind: %v %q", code, why)
 	}
 	msg := &protocol.ChatMessage{Role: "user", Text: "x"}
-	if canRewindTurnAt(ggui.Peek(m.sessions.Conn), ggui.Peek(m.sessions.Nodes), ssh, msg, 0, true, code) {
+	if canRewindTurnAt(signal.Peek(m.sessions.Conn), signal.Peek(m.sessions.Nodes), ssh, msg, 0, true, code) {
 		t.Fatal("rewind offered with nothing to rewind")
 	}
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
 	if code, _ := m.codeRewind(ssh); !code {
 		t.Fatal("makod over SSH rewinds code")
 	}
 	m.openRewindDialog("s2", ssh, msg, 0, false)
-	if !m.overlays.Rewind.Code || !ggui.Peek(m.overlays.Rewind.Loading) {
+	if !m.overlays.Rewind.Code || !signal.Peek(m.overlays.Rewind.Loading) {
 		t.Fatal("the dialog does not list a makod host's checkpoints")
 	}
 }
@@ -165,11 +165,11 @@ func TestRewindPassesTheHistoryItKnows(t *testing.T) {
 func TestCodeRewindRequiresNewerPeerRevision(t *testing.T) {
 	m, _ := rewindModel(t)
 	remote := &protocol.SessionInfo{Id: "s2", Agent: "claude", NodeId: "peer-old", Project: "/srv/repo", Branch: "main"}
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "peer-old", Revision: protocol.RevisionCodeCheckpoints - 1}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "peer-old", Revision: protocol.RevisionCodeCheckpoints - 1}})
 	if code, why := m.codeRewind(remote); code || why == "" {
 		t.Fatalf("old peer codeRewind = %v, %q; want gated with upgrade note", code, why)
 	}
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "peer-old", Revision: protocol.RevisionCodeCheckpoints}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "peer-old", Revision: protocol.RevisionCodeCheckpoints}})
 	if code, why := m.codeRewind(remote); !code || why != "" {
 		t.Fatalf("updated peer codeRewind = %v, %q; want allowed", code, why)
 	}
@@ -319,11 +319,11 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 	}()
 
 	m, _ := rewindModel(t)
-	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "self", Revision: protocol.RevisionProviderParity}})
+	signal.Set(m.sessions.Conn, connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "self", Revision: protocol.RevisionProviderParity}})
 	m.link = newDaemonLink(sock, "")
 	m.link.setLinked(true)
-	m.toaster = ui.NewToaster()
+	m.toaster = newToaster()
 
 	info := &protocol.SessionInfo{
 		Id: "s1", NodeId: "self", Agent: "claude", ConversationId: "conv-1", Project: "/repo", Branch: "main",
@@ -348,11 +348,11 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 
 	// 1. RewindSession fails -> Restoring reserved then released, GitRun NEVER called.
 	m.startCombinedRewind("s1", info, "m1", -1, "retry me", cp)
-	if !ggui.Peek(m.overlays.Rewind.Restoring) {
+	if !signal.Peek(m.overlays.Rewind.Restoring) {
 		t.Fatal("startCombinedRewind did not reserve Restoring immediately")
 	}
 	runPost("failed combined rewind callback")
-	if ggui.Peek(m.overlays.Rewind.Restoring) {
+	if signal.Peek(m.overlays.Rewind.Restoring) {
 		t.Fatal("Restoring was not released after RewindSession failed")
 	}
 
@@ -370,7 +370,7 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 
 	// 2. RewindSession succeeds -> GitRun restore executes next and releases Restoring.
 	m.startCombinedRewind("s1", info, "m1", 1, "retry me", cp)
-	for ggui.Peek(m.overlays.Rewind.Restoring) {
+	for signal.Peek(m.overlays.Rewind.Restoring) {
 		runPost("combined rewind to release Restoring")
 	}
 	mu.Lock()
@@ -446,14 +446,14 @@ func TestPartialHistoryRewindTurnIndexGatedByParityRevision(t *testing.T) {
 	}()
 
 	m, _ := rewindModel(t)
-	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Conn, connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		{Id: "self", Revision: protocol.RevisionProviderParity},
 		{Id: "peer-old", Revision: protocol.RevisionProviderParity - 1},
 	})
 	m.link = newDaemonLink(sock, "")
 	m.link.setLinked(true)
-	m.toaster = ui.NewToaster()
+	m.toaster = newToaster()
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return rewindDialog(m) }, ggui.Sz(640, 480))
 	defer p.Close()

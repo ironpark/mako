@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -43,7 +44,7 @@ func newCtrlCTerminal(tb testing.TB, output string) (*fakeLink, *Conn, *View, *g
 	view := NewView(conn, defaultStyle, false)
 	p := ggui.NewProbe(widget.Column(
 		otherTarget(),
-		widget.Expanded(view),
+		widget.Expanded(surface.Widget(view)),
 	).Stretch(), ggui.Sz(800, 500))
 	tb.Cleanup(func() {
 		p.Close()

@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/uiblock"
 )
@@ -749,7 +750,7 @@ func TestPluginGraphFillGrowAndMinimap(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		form.redraw()
 		v := &treeView{block: "plugin:test/fill", form: form}
-		return widget.Expanded(v.node(tree, false))
+		return v.node(tree, false)
 	}, ggui.Sz(700, 500))
 	defer p.Close()
 	for range 3 {
@@ -1879,7 +1880,7 @@ func TestPluginGraphResetPinsClearsPinnedPosAndUpdatesCamBounds(t *testing.T) {
 				rev = ggui.State(0)
 			}
 			return ggui.Reactive(func() ggui.Widget {
-				_ = rev.Get()
+				_ = signal.Get(rev)
 				builds++
 				form.redraw()
 				v := &treeView{block: "plugin:test/reset-wide", form: form}
@@ -1914,7 +1915,7 @@ func TestPluginGraphResetPinsClearsPinnedPosAndUpdatesCamBounds(t *testing.T) {
 		// Simulate Reset pins (HasPos: true -> false, Pinned: true -> false).
 		nodeA.HasPos, nodeA.Pinned, nodeA.X, nodeA.Y = false, false, 0, 0
 		nodeB.HasPos, nodeB.Pinned, nodeB.X, nodeB.Y = false, false, 0, 0
-		rev.Update(func(x int) int { return x + 1 })
+		signal.Update(rev, func(x int) int { return x + 1 })
 		p.Frame()
 		p.Advance(0)
 		p.Advance(300 * time.Millisecond)
@@ -1964,7 +1965,7 @@ func TestPluginGraphResetPinsClearsPinnedPosAndUpdatesCamBounds(t *testing.T) {
 				rev = ggui.State(0)
 			}
 			return ggui.Reactive(func() ggui.Widget {
-				_ = rev.Get()
+				_ = signal.Get(rev)
 				builds++
 				form.redraw()
 				v := &treeView{
@@ -1982,7 +1983,7 @@ func TestPluginGraphResetPinsClearsPinnedPosAndUpdatesCamBounds(t *testing.T) {
 								n1.Y = payload.Y
 								n1.HasPos = true
 								n1.Pinned = true
-								rev.Update(func(x int) int { return x + 1 })
+								signal.Update(rev, func(x int) int { return x + 1 })
 							}
 						}
 					},
@@ -2025,7 +2026,7 @@ func TestPluginGraphResetPinsClearsPinnedPosAndUpdatesCamBounds(t *testing.T) {
 
 		// Simulate Reset pins (HasPos: true -> false, Pinned: true -> false).
 		n1.HasPos, n1.Pinned, n1.X, n1.Y = false, false, 0, 0
-		rev.Update(func(x int) int { return x + 1 })
+		signal.Update(rev, func(x int) int { return x + 1 })
 		p.Frame()
 		p.Advance(0)
 		p.Advance(300 * time.Millisecond)
@@ -2077,7 +2078,7 @@ func TestPluginGraphNormalMotionFitViewNoCardSizePopOrInwardJump(t *testing.T) {
 				rev = ggui.State(0)
 			}
 			return ggui.Reactive(func() ggui.Widget {
-				_ = rev.Get()
+				_ = signal.Get(rev)
 				builds++
 				form.redraw()
 				v := &treeView{
@@ -2095,7 +2096,7 @@ func TestPluginGraphNormalMotionFitViewNoCardSizePopOrInwardJump(t *testing.T) {
 								nodeB.Y = payload.Y
 								nodeB.HasPos = true
 								nodeB.Pinned = true
-								rev.Update(func(x int) int { return x + 1 })
+								signal.Update(rev, func(x int) int { return x + 1 })
 							}
 						}
 					},
@@ -2208,7 +2209,7 @@ func TestPluginGraphNormalMotionFitViewNoCardSizePopOrInwardJump(t *testing.T) {
 				rev = ggui.State(0)
 			}
 			return ggui.Reactive(func() ggui.Widget {
-				_ = rev.Get()
+				_ = signal.Get(rev)
 				builds++
 				form.redraw()
 				v := &treeView{
@@ -2226,7 +2227,7 @@ func TestPluginGraphNormalMotionFitViewNoCardSizePopOrInwardJump(t *testing.T) {
 								nodeB.Y = payload.Y
 								nodeB.HasPos = true
 								nodeB.Pinned = true
-								rev.Update(func(x int) int { return x + 1 })
+								signal.Update(rev, func(x int) int { return x + 1 })
 							}
 						}
 					},
@@ -2338,7 +2339,7 @@ func TestPluginGraphDeleteDraggedNodeMidDrag(t *testing.T) {
 			rev = ggui.State(0)
 		}
 		return ggui.Reactive(func() ggui.Widget {
-			_ = rev.Get()
+			_ = signal.Get(rev)
 			builds++
 			form.redraw()
 			v := &treeView{
@@ -2377,7 +2378,7 @@ func TestPluginGraphDeleteDraggedNodeMidDrag(t *testing.T) {
 	// Delete n1 via live re-render mid-drag, then continue moving and release.
 	graph.GraphNodes = []*protocol.UiGraphNode{n2}
 	graph.GraphEdges = nil
-	rev.Update(func(x int) int { return x + 1 })
+	signal.Update(rev, func(x int) int { return x + 1 })
 	p.Frame()
 	if builds < 2 {
 		t.Fatalf("expected reactive re-render on mid-drag node deletion, got builds=%d", builds)
@@ -2430,7 +2431,7 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 				rev = ggui.State(0)
 			}
 			return ggui.Reactive(func() ggui.Widget {
-				_ = rev.Get()
+				_ = signal.Get(rev)
 				builds++
 				form.redraw()
 				v := &treeView{
@@ -2448,7 +2449,7 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 								nodeB.Y = payload.Y
 								nodeB.HasPos = true
 								nodeB.Pinned = true
-								rev.Update(func(x int) int { return x + 1 })
+								signal.Update(rev, func(x int) int { return x + 1 })
 							}
 						}
 					},
@@ -2717,7 +2718,7 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 				rev = ggui.State(0)
 			}
 			return ggui.Reactive(func() ggui.Widget {
-				_ = rev.Get()
+				_ = signal.Get(rev)
 				builds++
 				form.redraw()
 				v := &treeView{
@@ -2735,7 +2736,7 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 								nodeB.Y = payload.Y
 								nodeB.HasPos = true
 								nodeB.Pinned = true
-								rev.Update(func(x int) int { return x + 1 })
+								signal.Update(rev, func(x int) int { return x + 1 })
 							}
 						}
 					},
@@ -3088,7 +3089,7 @@ func TestPluginGraphMidDragLiveRerenderPreservesCursorTracking(t *testing.T) {
 				rev = ggui.State(0)
 			}
 			return ggui.Reactive(func() ggui.Widget {
-				_ = rev.Get()
+				_ = signal.Get(rev)
 				form.redraw()
 				v := &treeView{
 					block: "plugin:test" + id,
@@ -3106,7 +3107,7 @@ func TestPluginGraphMidDragLiveRerenderPreservesCursorTracking(t *testing.T) {
 								nodeC.Y = payload.Y
 								nodeC.HasPos = true
 								nodeC.Pinned = true
-								rev.Update(func(x int) int { return x + 1 })
+								signal.Update(rev, func(x int) int { return x + 1 })
 							}
 						}
 					},
@@ -3163,7 +3164,7 @@ func TestPluginGraphMidDragLiveRerenderPreservesCursorTracking(t *testing.T) {
 		nodeA.X = -300
 		nodeA.Y = 0
 		nodeA.HasPos = true
-		rev.Update(func(x int) int { return x + 1 })
+		signal.Update(rev, func(x int) int { return x + 1 })
 		p.Frame()
 
 		pt2 := ggui.Pt(pt1.X-10, pt1.Y-5)
@@ -3228,7 +3229,7 @@ func TestPluginGraphMidDragLiveRerenderPreservesCursorTracking(t *testing.T) {
 		nodeD := &protocol.UiGraphNode{Id: "d", Label: "Node D", Shape: "card", X: 300, Y: 0, HasPos: true}
 		graph.GraphNodes = append(graph.GraphNodes, nodeD)
 		graph.GraphEdges = append(graph.GraphEdges, &protocol.UiGraphEdge{From: "a", To: "d"})
-		rev.Update(func(x int) int { return x + 1 })
+		signal.Update(rev, func(x int) int { return x + 1 })
 		p.Frame()
 
 		pt2 := ggui.Pt(pt1.X-10, pt1.Y-5)
@@ -3289,7 +3290,7 @@ func TestPluginGraphMidDragLiveRerenderPreservesCursorTracking(t *testing.T) {
 		nodeD := &protocol.UiGraphNode{Id: "d", Label: "Node D", Shape: "card", X: 300, Y: 0, HasPos: true}
 		graph.GraphNodes = append(graph.GraphNodes, nodeD)
 		graph.GraphEdges = append(graph.GraphEdges, &protocol.UiGraphEdge{From: "a", To: "d"})
-		rev.Update(func(x int) int { return x + 1 })
+		signal.Update(rev, func(x int) int { return x + 1 })
 		p.Frame()
 
 		// Cross 4px threshold: cursor tracking must stay anchored within <= 2.0px.
@@ -3399,8 +3400,8 @@ func TestPluginGraphMovesInAViewAfterItsFirst(t *testing.T) {
 	shown := ggui.State(true)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			if !shown.Get() {
-				return widget.Box()
+			if !signal.Get(shown) {
+				return widget.EmptyBox()
 			}
 			return ggui.Reactive(func() ggui.Widget {
 				form.redraw()
@@ -3427,9 +3428,9 @@ func TestPluginGraphMovesInAViewAfterItsFirst(t *testing.T) {
 	}
 	settle()
 
-	shown.Set(false)
+	signal.Set(shown, false)
 	settle()
-	shown.Set(true)
+	signal.Set(shown, true)
 	settle()
 
 	st := form.graphState("/g")

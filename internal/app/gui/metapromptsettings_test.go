@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -23,9 +24,9 @@ func newDaemonBackedModel(t *testing.T) (*model, string) {
 	m := newModel(cfg, d.Socket())
 	m.link.setEmbedded(d.Socket())
 	m.link.setLinked(true)
-	m.sessions.Conn.Set(connState{OK: true, Self: d.Self()})
-	m.sessions.Nodes.Set([]*protocol.Node{d.Self()})
-	m.sessions.Agents.Set([]string{"claude", "claude:reviewer", "codex"})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: d.Self()})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{d.Self()})
+	signal.Set(m.sessions.Agents, []string{"claude", "claude:reviewer", "codex"})
 	t.Cleanup(func() { m.link.hangUp() })
 	dir, _ := config.MetaPromptsDir()
 	return m, dir
@@ -46,7 +47,7 @@ func TestMetaPromptSettingsDaemonCRUD(t *testing.T) {
 	if err := pg.add("review"); err == nil {
 		t.Fatal("a name taken twice")
 	}
-	id := ggui.Peek(pg.open)
+	id := signal.Peek(pg.open)
 	pg.update(id, func(d *metaPromptDraft) {
 		d.Description = "Review a file"
 		d.Agents = "claude, codex:fast"
@@ -61,7 +62,7 @@ func TestMetaPromptSettingsDaemonCRUD(t *testing.T) {
 		d.Args[1].Name, d.Args[1].Type, d.Args[1].Options, d.Args[1].Default = "tone", spec.Select, "kind, blunt", "kind"
 	})
 	pg.save(id)
-	if e := ggui.Peek(pg.drafts)[0].Err; e != "" {
+	if e := signal.Peek(pg.drafts)[0].Err; e != "" {
 		t.Fatalf("save: %s", e)
 	}
 	got, broken := spec.LoadDirStatic(dir)
@@ -72,18 +73,18 @@ func TestMetaPromptSettingsDaemonCRUD(t *testing.T) {
 	if mp.Name != "review" || mp.Mode != spec.ModeWorkflow || strings.Join(mp.Tags, ",") != "code,review" || strings.Join(mp.Agents, ",") != "claude,codex:fast" || mp.Usage() != "<file:file> [tone:kind|blunt=kind]" {
 		t.Fatalf("saved %+v, usage %s", mp, mp.Usage())
 	}
-	if ggui.Peek(pg.drafts)[0].edited() {
+	if signal.Peek(pg.drafts)[0].edited() {
 		t.Fatal("a saved meta prompt reads as edited")
 	}
 
 	// Unknown variable is rejected before saving.
 	pg.update(id, func(d *metaPromptDraft) { d.Body = "{{nope}}" })
 	pg.save(id)
-	if e := ggui.Peek(pg.drafts)[0].Err; !strings.Contains(e, "nope") {
+	if e := signal.Peek(pg.drafts)[0].Err; !strings.Contains(e, "nope") {
 		t.Fatalf("saved an invalid meta prompt: %q", e)
 	}
 	pg.revert(id)
-	if d := ggui.Peek(pg.drafts)[0]; d.edited() || d.Body != "Review {{file}} in {{tone}} tone as {{agent}}." {
+	if d := signal.Peek(pg.drafts)[0]; d.edited() || d.Body != "Review {{file}} in {{tone}} tone as {{agent}}." {
 		t.Fatalf("revert left %+v", d)
 	}
 
@@ -98,7 +99,7 @@ func TestMetaPromptSettingsDaemonCRUD(t *testing.T) {
 	}
 
 	pg.remove(m, id)
-	if got, _ := spec.LoadDirStatic(dir); len(got) != 0 || len(ggui.Peek(pg.drafts)) != 0 {
+	if got, _ := spec.LoadDirStatic(dir); len(got) != 0 || len(signal.Peek(pg.drafts)) != 0 {
 		t.Fatal("a deleted meta prompt stayed")
 	}
 }
@@ -162,22 +163,22 @@ func TestMetaPromptSettingsBesideTheList(t *testing.T) {
 func TestMetaPromptAgentsPicker(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Agents.Set([]string{"claude", "claude:work", "codex"})
+	signal.Set(m.sessions.Agents, []string{"claude", "claude:work", "codex"})
 	agents := ggui.State("elsewhere")
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Row(metaPromptAgents(m, agents))), ggui.Sz(400, 500))
 	defer p.Close()
 	p.Tap(T("Meta prompt agents"))
 	p.Tap(targetLabel("claude:work"))
 	p.Tap(targetLabel("codex"))
-	if got := ggui.Peek(agents); got != "elsewhere, claude:work, codex" {
+	if got := signal.Peek(agents); got != "elsewhere, claude:work, codex" {
 		t.Fatalf("checked %q", got)
 	}
 	p.Tap("elsewhere")
-	if got := ggui.Peek(agents); got != "claude:work, codex" {
+	if got := signal.Peek(agents); got != "claude:work, codex" {
 		t.Fatalf("unchecked to %q", got)
 	}
 	p.Tap(T("Every agent"))
-	if got := ggui.Peek(agents); got != "" {
+	if got := signal.Peek(agents); got != "" {
 		t.Fatalf("every agent left %q", got)
 	}
 }
@@ -188,21 +189,21 @@ func TestSelectArgumentEditorRoundTripAndOptionChips(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "deploy.md"), []byte("---\nargs:\n  - name: env\n    type: select\n    options: [dev, fast mode, prod]\n    default: fast mode\n---\n{{env}}\n"), 0o600)
 
 	pg := newMetaPromptPage(m)
-	drafts := ggui.Peek(pg.drafts)
+	drafts := signal.Peek(pg.drafts)
 	if len(drafts) != 1 || drafts[0].Args[0].Type != spec.Select || drafts[0].Args[0].Default != "fast mode" {
 		t.Fatalf("loaded drafts = %+v", drafts)
 	}
 	id := drafts[0].ID
-	pg.open.Set(id)
+	signal.Set(pg.open, id)
 
 	pg.addArg(id)
 	pg.update(id, func(d *metaPromptDraft) { d.Args[1].Name = "region" })
-	pg.moveArg(id, ggui.Peek(pg.drafts)[0].Args[1].ID, -1)
-	if got := ggui.Peek(pg.drafts)[0].Args[0].Name; got != "region" {
+	pg.moveArg(id, signal.Peek(pg.drafts)[0].Args[1].ID, -1)
+	if got := signal.Peek(pg.drafts)[0].Args[0].Name; got != "region" {
 		t.Fatalf("after moveArg up first = %q", got)
 	}
-	pg.moveArg(id, ggui.Peek(pg.drafts)[0].Args[0].ID, 1)
-	pg.removeArg(id, ggui.Peek(pg.drafts)[0].Args[1].ID)
+	pg.moveArg(id, signal.Peek(pg.drafts)[0].Args[0].ID, 1)
+	pg.removeArg(id, signal.Peek(pg.drafts)[0].Args[1].ID)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(metaPromptEditor(m, pg, pg.draft(id))) }, ggui.Sz(800, 1200))
 	defer p.Close()
@@ -255,7 +256,7 @@ func TestMetaPromptSettingsDryRunPreviewAndTrace(t *testing.T) {
 	}
 
 	pg := newMetaPromptPage(m)
-	drafts := ggui.Peek(pg.drafts)
+	drafts := signal.Peek(pg.drafts)
 	if len(drafts) != 1 {
 		t.Fatalf("drafts = %+v", drafts)
 	}
@@ -361,14 +362,14 @@ func TestMetaPromptSettingsDryRunPreviewNeverStuckOnSaveOrToggle(t *testing.T) {
 	m := newModel(cfg, sock)
 	m.link.setEmbedded(sock)
 	m.link.setLinked(true)
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	t.Cleanup(func() { m.link.hangUp() })
 
 	pg := newMetaPromptPage(m)
 	if err := pg.add("scripted"); err != nil {
 		t.Fatal(err)
 	}
-	id := ggui.Peek(pg.open)
+	id := signal.Peek(pg.open)
 	pg.update(id, func(d *metaPromptDraft) {
 		d.Body = "```js run\nconst x = 1;\n```\nVal: {{x}}\n"
 	})
@@ -426,7 +427,7 @@ func TestMetaPromptSettingsDryRunPreviewNeverStuckOnSaveOrToggle(t *testing.T) {
 	p.Frame()
 	waitRun(2, "dry-run #2 started")
 
-	open.Set(false)
+	signal.Set(open, false)
 	p.Frame()
 	probeUntil(t, p, "closing preview canceled in-flight dry-run #2", func() bool {
 		select {
@@ -441,7 +442,7 @@ func TestMetaPromptSettingsDryRunPreviewNeverStuckOnSaveOrToggle(t *testing.T) {
 	})
 
 	// Reopen preview — must re-trigger dry-run #3 and complete, never stuck on loading.
-	open.Set(true)
+	signal.Set(open, true)
 	p.Frame()
 	waitRun(3, "dry-run #3 started after reopen")
 	release <- struct{}{}
@@ -468,9 +469,9 @@ func TestMigrateWithAgentBannersInMetaPromptsAndPlugins(t *testing.T) {
 	m := newModel(cfg, d.Socket())
 	m.link.setEmbedded(d.Socket())
 	m.link.setLinked(true)
-	m.sessions.Conn.Set(connState{OK: true, Self: d.Self()})
-	m.sessions.Nodes.Set([]*protocol.Node{d.Self()})
-	m.sessions.Agents.Set([]string{"claude"})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: d.Self()})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{d.Self()})
+	signal.Set(m.sessions.Agents, []string{"claude"})
 	t.Cleanup(func() { m.link.hangUp() })
 
 	// 1. Settings ▸ Meta Prompts renders migration banner + diagnostics + Migrate with Agent button.
@@ -489,7 +490,7 @@ func TestMigrateWithAgentBannersInMetaPromptsAndPlugins(t *testing.T) {
 	}
 
 	// 2. Settings ▸ Plugins renders Migrate with Agent for a local api = 1 plugin card.
-	m.plugins.List.Set([]*protocol.PluginInfo{
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{
 		{
 			Id:        "my-legacy-plugin",
 			Version:   "0.1.0",

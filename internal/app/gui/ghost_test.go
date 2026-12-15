@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -56,20 +57,20 @@ func TestTookLiveSplitsTheSuggestion(t *testing.T) {
 		{Index: -1, Kind: protocol.LiveKindSuggestion, Text: " Run the tests "},
 		{Index: 0, Kind: "thinking", Text: "Thinking"},
 	}}, read)
-	if got := ggui.Peek(state.suggestion); got != "Run the tests" {
+	if got := signal.Peek(state.suggestion); got != "Run the tests" {
 		t.Fatalf("suggestion = %q", got)
 	}
-	if live := ggui.Peek(state.live); len(live) != 1 || live[0].GetKind() != "thinking" {
+	if live := signal.Peek(state.live); len(live) != 1 || live[0].GetKind() != "thinking" {
 		t.Fatalf("reply blocks = %v, want the thinking block alone", live)
 	}
 
-	state.dismissedSuggestion.Set("Run the tests")
+	signal.Set(state.dismissedSuggestion, "Run the tests")
 	tookLive(state, &protocol.ChatLive{Blocks: []*protocol.LiveBlock{{Index: -1, Kind: protocol.LiveKindSuggestion, Text: "Run the tests"}}}, read)
-	if got := ggui.Peek(state.dismissedSuggestion); got != "Run the tests" {
+	if got := signal.Peek(state.dismissedSuggestion); got != "Run the tests" {
 		t.Fatalf("the same suggestion again ended the dismissal: %q", got)
 	}
 	tookLive(state, &protocol.ChatLive{}, read)
-	if got, dismissed := ggui.Peek(state.suggestion), ggui.Peek(state.dismissedSuggestion); got != "" || dismissed != "" {
+	if got, dismissed := signal.Peek(state.suggestion), signal.Peek(state.dismissedSuggestion); got != "" || dismissed != "" {
 		t.Fatalf("after a frame with none: suggestion %q, dismissed %q", got, dismissed)
 	}
 }
@@ -80,10 +81,10 @@ func ghostComposer(t *testing.T, suggestion string) (*model, *chatState, *ggui.P
 	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentIdle}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentIdle}})
 	state := m.chatState("s")
-	state.suggestion.Set(suggestion)
+	signal.Set(state.suggestion, suggestion)
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(600, 300))
 	t.Cleanup(p.Close)
 	p.Frame()
@@ -108,7 +109,7 @@ func TestGhostTabAcceptsTheSuggestion(t *testing.T) {
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab)
 	p.Text("!")
-	if got := ggui.Peek(state.draft); got != "Run the unit tests!" {
+	if got := signal.Peek(state.draft); got != "Run the unit tests!" {
 		t.Fatalf("draft %q after Tab and typing", got)
 	}
 	if acceptChipShown(p) {
@@ -118,7 +119,7 @@ func TestGhostTabAcceptsTheSuggestion(t *testing.T) {
 	undo := ggui.Mods{Ctrl: runtime.GOOS != "darwin", Meta: runtime.GOOS == "darwin"}
 	p.Type(undo, ggui.KeyZ)
 	p.Type(undo, ggui.KeyZ)
-	if got := ggui.Peek(state.draft); got != "" {
+	if got := signal.Peek(state.draft); got != "" {
 		t.Fatalf("draft %q after undoing the typing and the Tab", got)
 	}
 }
@@ -129,11 +130,11 @@ func TestGhostArrowsAcceptTheRest(t *testing.T) {
 	_, state, p := ghostComposer(t, "Run the unit tests")
 	p.Text("run")
 	p.Type(ggui.Mods{Alt: true}, ggui.KeyArrowRight)
-	if got := ggui.Peek(state.draft); got != "run the" {
+	if got := signal.Peek(state.draft); got != "run the" {
 		t.Fatalf("draft %q after Alt+→, want one more word", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
-	if got := ggui.Peek(state.draft); got != "run the unit tests" {
+	if got := signal.Peek(state.draft); got != "run the unit tests" {
 		t.Fatalf("draft %q after →, want the rest", got)
 	}
 }
@@ -147,7 +148,7 @@ func TestGhostHidesForAnotherDraft(t *testing.T) {
 		t.Fatal("the Accept chip shows for a draft the suggestion does not continue")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab)
-	if got := ggui.Peek(state.draft); got != "fix" {
+	if got := signal.Peek(state.draft); got != "fix" {
 		t.Fatalf("Tab changed the draft to %q", got)
 	}
 }
@@ -160,10 +161,10 @@ func TestGhostEscDismisses(t *testing.T) {
 		t.Fatal("the Accept chip stayed after Esc")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyTab)
-	if got := ggui.Peek(state.draft); got != "" {
+	if got := signal.Peek(state.draft); got != "" {
 		t.Fatalf("Tab took a dismissed suggestion: %q", got)
 	}
-	state.suggestion.Set("Commit the changes")
+	signal.Set(state.suggestion, "Commit the changes")
 	p.Frame()
 	if !acceptChipShown(p) {
 		t.Fatal("a new suggestion did not show after a dismissal")
@@ -174,18 +175,18 @@ func TestGhostEscDismisses(t *testing.T) {
 // menu lists commands.
 func TestGhostYieldsToWorkAndTheCommandMenu(t *testing.T) {
 	m, state, p := ghostComposer(t, "/compact the conversation")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentWorking}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentWorking}})
 	p.Frame()
 	if acceptChipShown(p) {
 		t.Fatal("the Accept chip shows while the agent works")
 	}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentDone}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentDone}})
 	p.Frame()
 	if !acceptChipShown(p) {
 		t.Fatal("no Accept chip once the agent is done")
 	}
 	state.menu.read = time.Now()
-	state.menu.commands.Set([]*protocol.Command{{Name: "compact", Args: "[instructions]"}, {Name: "clear"}})
+	signal.Set(state.menu.commands, []*protocol.Command{{Name: "compact", Args: "[instructions]"}, {Name: "clear"}})
 	p.Text("/c")
 	p.Frame()
 	if acceptChipShown(p) {
@@ -201,7 +202,7 @@ func TestGhostOnlyWhileTheAgentRestsAtItsPrompt(t *testing.T) {
 	idle := func(edit func(s *protocol.SessionInfo)) {
 		s := &protocol.SessionInfo{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentIdle}
 		edit(s)
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
 		p.Frame()
 	}
 	for _, tc := range []struct {
@@ -227,7 +228,7 @@ func TestGhostOnlyWhileTheAgentRestsAtItsPrompt(t *testing.T) {
 			t.Fatalf("no Accept chip once the agent rests again after %s", tc.name)
 		}
 	}
-	m.sessions.Attached.Set(nil)
+	signal.Set(m.sessions.Attached, nil)
 	p.Frame()
 	if acceptChipShown(p) {
 		t.Fatal("the Accept chip shows for a detached session")
@@ -269,7 +270,7 @@ func TestGhostChipClickKeepsTyping(t *testing.T) {
 		t.Fatalf("draft %q after a click on the chip", got)
 	}
 	p.Text("!")
-	if got := ggui.Peek(state.draft); got != "Run the unit tests!" {
+	if got := signal.Peek(state.draft); got != "Run the unit tests!" {
 		t.Fatalf("draft %q after the click and typing, want the text typed after it", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -96,7 +97,7 @@ func (s *graphViewState) applyLayout(lay graphLayout, keepCam, animate bool) {
 	}
 	if s.layoutTarget != nil {
 		pos := maps.Clone(lay.pos)
-		s.layoutTarget.Set(pos)
+		signal.Set(s.layoutTarget, pos)
 		if !s.tweenInit && s.layoutTween != nil {
 			s.layoutTween.Jump(pos)
 		}

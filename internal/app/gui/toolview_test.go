@@ -7,7 +7,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
 	"github.com/ironpark/mako/internal/agent/acp"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -290,7 +292,7 @@ func TestApprovalCardShellFallbackShowsDetailAndArguments(t *testing.T) {
 		if body := approvalBody(m, sessID, a); body != nil {
 			t.Fatal("approvalBody returned non-nil for conflicting ToolShell input")
 		}
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: sessID, Approval: a}})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: sessID, Approval: a}})
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			return approvalCard(m, sessID)
 		}, ggui.Sz(700, 400))
@@ -316,7 +318,7 @@ func TestApprovalCardShellFallbackShowsDetailAndArguments(t *testing.T) {
 		if body := approvalBody(m, sessID, a); body == nil {
 			t.Fatal("approvalBody returned nil for valid command+args ToolShell input")
 		}
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: sessID, Approval: a}})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: sessID, Approval: a}})
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			return approvalCard(m, sessID)
 		}, ggui.Sz(700, 400))

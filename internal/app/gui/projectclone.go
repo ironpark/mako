@@ -15,7 +15,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -57,10 +59,10 @@ func newCloneAsk() *cloneAsk {
 }
 
 func (c *cloneAsk) clearAuth() {
-	c.AuthOpen.Set(false)
-	c.Username.Set("")
-	c.Password.Set("")
-	c.SaveCreds.Set(true)
+	signal.Set(c.AuthOpen, false)
+	signal.Set(c.Username, "")
+	signal.Set(c.Password, "")
+	signal.Set(c.SaveCreds, true)
 }
 
 func (c *cloneAsk) stop() {
@@ -69,7 +71,7 @@ func (c *cloneAsk) stop() {
 		c.cancel()
 		c.cancel = nil
 	}
-	c.Cloning.Set(false)
+	signal.Set(c.Cloning, false)
 }
 
 // openCloneProject opens the dialog to clone a repository by Git URL.
@@ -83,25 +85,25 @@ func (m *model) openCloneProjectIn(spaceID string) {
 	cl.clearAuth()
 	cl.targetSpace = spaceID
 	node := m.sessions.selfID()
-	if filtered := ggui.Peek(m.Prefs).ProjectMachine; filtered != "" {
+	if filtered := signal.Peek(m.Prefs).ProjectMachine; filtered != "" {
 		if n, ok := nodeIn(m.sessions.peekNodes(), filtered); ok && reachable(n) {
 			node = filtered
 		}
 	}
-	cl.Node.Set(node)
-	cl.URL.Set("")
-	cl.Folder.Set("")
-	cl.Err.Set("")
+	signal.Set(cl.Node, node)
+	signal.Set(cl.URL, "")
+	signal.Set(cl.Folder, "")
+	signal.Set(cl.Err, "")
 	if m.onThisMachine(node) {
-		if dirs := ggui.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
-			cl.BaseDir.Set(dirs[0])
+		if dirs := signal.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
+			signal.Set(cl.BaseDir, dirs[0])
 		} else {
-			cl.BaseDir.Set(ggui.Peek(m.Prefs).DefaultProject)
+			signal.Set(cl.BaseDir, signal.Peek(m.Prefs).DefaultProject)
 		}
 	} else {
-		cl.BaseDir.Set("")
+		signal.Set(cl.BaseDir, "")
 	}
-	cl.Open.Set(true)
+	signal.Set(cl.Open, true)
 }
 
 func cloneDestinationPath(local bool, baseDir, folderOverride, rawURL string) (dest, folderName string, err error) {
@@ -133,16 +135,16 @@ func cloneDestinationPath(local bool, baseDir, folderOverride, rawURL string) (d
 
 func (m *model) submitCloneProject() {
 	cl := m.Proj.Clone
-	if ggui.Peek(cl.Cloning) {
+	if signal.Peek(cl.Cloning) {
 		return
 	}
-	node := ggui.Peek(cl.Node)
-	rawURL := strings.TrimSpace(ggui.Peek(cl.URL))
-	baseDir := strings.TrimSpace(ggui.Peek(cl.BaseDir))
-	folderOverride := strings.TrimSpace(ggui.Peek(cl.Folder))
-	username := strings.TrimSpace(ggui.Peek(cl.Username))
-	password := ggui.Peek(cl.Password)
-	saveCreds := ggui.Peek(cl.SaveCreds)
+	node := signal.Peek(cl.Node)
+	rawURL := strings.TrimSpace(signal.Peek(cl.URL))
+	baseDir := strings.TrimSpace(signal.Peek(cl.BaseDir))
+	folderOverride := strings.TrimSpace(signal.Peek(cl.Folder))
+	username := strings.TrimSpace(signal.Peek(cl.Username))
+	password := signal.Peek(cl.Password)
+	saveCreds := signal.Peek(cl.SaveCreds)
 	local := m.onThisMachine(node)
 	remoteID := m.remoteID(node)
 	targetSpace := cl.targetSpace
@@ -157,18 +159,18 @@ func (m *model) submitCloneProject() {
 
 	_, parsedOwner, parsedRemote, parseErr := gitops.ParseGitURL(rawURL)
 	if parseErr != nil {
-		cl.Err.Set(T("Enter a valid Git repository URL (https://, ssh://, or git@host:owner/repo.git)."))
+		signal.Set(cl.Err, T("Enter a valid Git repository URL (https://, ssh://, or git@host:owner/repo.git)."))
 		return
 	}
 	dest, folderName, destErr := cloneDestinationPath(local, baseDir, folderOverride, rawURL)
 	if destErr != nil {
-		cl.Err.Set(destErr.Error())
+		signal.Set(cl.Err, destErr.Error())
 		return
 	}
 
 	cl.stop()
-	cl.Err.Set("")
-	cl.Cloning.Set(true)
+	signal.Set(cl.Err, "")
+	signal.Set(cl.Cloning, true)
 	gen := cl.gen
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	cl.cancel = cancel
@@ -177,20 +179,20 @@ func (m *model) submitCloneProject() {
 		if cl.gen != gen {
 			return
 		}
-		cl.Cloning.Set(false)
+		signal.Set(cl.Cloning, false)
 		cl.cancel = nil
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
 			if gitops.IsHTTPURL(rawURL) && gitops.IsHTTPSAuthError(err.Error()) {
-				cl.AuthOpen.Set(true)
+				signal.Set(cl.AuthOpen, true)
 			}
-			cl.Err.Set(nodeErr(err))
+			signal.Set(cl.Err, nodeErr(err))
 			return
 		}
 		cl.clearAuth()
-		cl.Open.Set(false)
+		signal.Set(cl.Open, false)
 		repo := discoveredRepo{
 			Path:   clonedPath,
 			Name:   cmp.Or(projectName(clonedPath), folderName),
@@ -264,7 +266,7 @@ func (m *model) submitCloneProject() {
 func cloneProjectDialog(m *model) ggui.Widget {
 	cl := m.Proj.Clone
 	was := false
-	ggui.Watch(cl.Open, func(on bool) {
+	signal.Watch(cl.Open, func(on bool) {
 		if was && !on {
 			cl.stop()
 			cl.clearAuth()
@@ -272,63 +274,63 @@ func cloneProjectDialog(m *model) ggui.Widget {
 		was = on
 	})
 	return ggui.If(cl.Open, func() ggui.Widget {
-		return keyedDialog(cl.Open, cloneProjectForm(m)).Title(T("Clone from Git URL")).Width(540)
+		return surface.Present(cl.Open, ui.Dialog(T("Clone from Git URL"), skin.ScrollControls(cloneProjectForm(m))).Width(540))
 	})
 }
 
 func cloneProjectForm(m *model) ggui.Widget {
 	cl := m.Proj.Clone
 	nodeIDs := reachableNodeIDs(m)
-	local := ggui.Derived(func() bool { return cl.Node.Get() == m.sessions.conn().Self.GetId() })
+	local := ggui.Derived(func(read ggui.Read) bool { return read.Get(cl.Node) == m.sessions.conn().Self.GetId() })
 	multiNode := ggui.Map(nodeIDs, func(ids []string) bool { return len(ids) > 1 })
 
-	nodeBind := ggui.Bind(cl.Node.Get, func(id string) {
-		if id == ggui.Peek(cl.Node) {
+	nodeBind := signal.Bind(signal.Getter(cl.Node), func(id string) {
+		if id == signal.Peek(cl.Node) {
 			return
 		}
-		cl.Node.Set(id)
-		cl.Err.Set("")
+		signal.Set(cl.Node, id)
+		signal.Set(cl.Err, "")
 		if m.onThisMachine(id) {
-			if dirs := ggui.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
-				cl.BaseDir.Set(dirs[0])
+			if dirs := signal.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
+				signal.Set(cl.BaseDir, dirs[0])
 			} else {
-				cl.BaseDir.Set(ggui.Peek(m.Prefs).DefaultProject)
+				signal.Set(cl.BaseDir, signal.Peek(m.Prefs).DefaultProject)
 			}
 		} else {
-			cl.BaseDir.Set("")
+			signal.Set(cl.BaseDir, "")
 		}
 	})
 
-	browseLocal := ui.Button(T("Browse…"), func() {
+	browseLocal := ui.Button(T("Browse…"), func(ggui.UI) {
 		browseInto(func(dir string) {
-			cl.BaseDir.Set(dir)
-			cl.Err.Set("")
+			signal.Set(cl.BaseDir, dir)
+			signal.Set(cl.Err, "")
 		}, func(d platform.Dialogs) (string, error) {
-			return d.PickFolder(platform.FileDialog{Title: T("Save location"), Directory: ggui.Peek(cl.BaseDir)})
+			return d.PickFolder(platform.FileDialog{Title: T("Save location"), Directory: signal.Peek(cl.BaseDir)})
 		})
 	}).Outline()
 
-	browseRemote := ui.Button(T("Browse…"), func() {
-		m.pickFolderFor(cl.Open, ggui.Peek(cl.Node), ggui.Peek(cl.BaseDir), cl.Err.Set, func(dir string) {
+	browseRemote := ui.Button(T("Browse…"), func(turn ggui.UI) {
+		m.pickFolderFor(cl.Open, turn.Peek(cl.Node), turn.Peek(cl.BaseDir), signal.Setter(cl.Err), func(dir string) {
 			if dir != "" {
-				cl.BaseDir.Set(dir)
-				cl.Err.Set("")
+				signal.Set(cl.BaseDir, dir)
+				signal.Set(cl.Err, "")
 			}
 		})
 	}).Outline()
 
 	savedLocations := ggui.Reactive(func() ggui.Widget {
-		if !local.Get() {
-			return widget.Box()
+		if !signal.Get(local) {
+			return widget.EmptyBox()
 		}
-		dirs := m.settings.ProjectDirs.Get()
-		cur := strings.TrimSpace(cl.BaseDir.Get())
+		dirs := signal.Get(m.settings.ProjectDirs)
+		cur := strings.TrimSpace(signal.Get(cl.BaseDir))
 		if len(dirs) == 0 {
 			return widget.Row(
 				muted(widget.Text(T("Tip: configure default project locations in Settings ▸ General.")).Size(11.5)),
 				widget.Spacer(),
-				ui.Button(T("Manage…"), func() {
-					cl.Open.Set(false)
+				ui.Button(T("Manage…"), func(turn ggui.UI) {
+					turn.Set(cl.Open, false)
 					m.openSettings("general")
 				}).Ghost().Pad(2, 6).Radius(5),
 			).Gap(8).Align(widget.AlignCenter)
@@ -344,15 +346,15 @@ func cloneProjectForm(m *model) ggui.Widget {
 					icon("folder").Size(12).Color(fgCol),
 					widget.Text(prettyPath(dir)).Size(11.5).Color(fgCol).NoWrap(),
 				).Gap(5).Align(widget.AlignCenter),
-				func() {
-					cl.BaseDir.Set(dir)
-					cl.Err.Set("")
+				func(turn ggui.UI) {
+					turn.Set(cl.BaseDir, dir)
+					turn.Set(cl.Err, "")
 				},
 			).Ghost().Pad(4, 8).Radius(6).Name(prettyPath(dir))
 			chips = append(chips, widget.Box(chip).Border(1, borderCol).Radius(6))
 		}
-		chips = append(chips, ui.Button(T("Manage…"), func() {
-			cl.Open.Set(false)
+		chips = append(chips, ui.Button(T("Manage…"), func(turn ggui.UI) {
+			turn.Set(cl.Open, false)
 			m.openSettings("general")
 		}).Ghost().Pad(4, 8).Radius(6))
 		return widget.Wrap(chips...).Gap(6)
@@ -366,7 +368,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 
 	folderField := ggui.Reactive(func() ggui.Widget {
 		ph := T("Derived from repository URL")
-		if name, _, _, err := gitops.ParseGitURL(cl.URL.Get()); err == nil && name != "" {
+		if name, _, _, err := gitops.ParseGitURL(signal.Get(cl.URL)); err == nil && name != "" {
 			ph = name
 		}
 		return ui.TextField(cl.Folder).Placeholder(ph).Name(T("Folder name")).
@@ -374,15 +376,15 @@ func cloneProjectForm(m *model) ggui.Widget {
 	})
 
 	preview := ggui.Reactive(func() ggui.Widget {
-		if cl.Cloning.Get() {
+		if signal.Get(cl.Cloning) {
 			return muted(widget.Text(T("Cloning repository…")).Size(12))
 		}
-		if errMsg := cl.Err.Get(); errMsg != "" {
+		if errMsg := signal.Get(cl.Err); errMsg != "" {
 			return widget.Text(errMsg).Size(12).Color(skin.DotDown)
 		}
-		dest, _, err := cloneDestinationPath(local.Get(), cl.BaseDir.Get(), cl.Folder.Get(), cl.URL.Get())
+		dest, _, err := cloneDestinationPath(signal.Get(local), signal.Get(cl.BaseDir), signal.Get(cl.Folder), signal.Get(cl.URL))
 		if err != nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Row(
 			icon("folder-plus").Size(13).Color(skin.ExtraMuted),
@@ -391,20 +393,20 @@ func cloneProjectForm(m *model) ggui.Widget {
 	})
 
 	footer := ggui.Reactive(func() ggui.Widget {
-		cloning := cl.Cloning.Get()
-		canSubmit := !cloning && strings.TrimSpace(cl.URL.Get()) != "" && strings.TrimSpace(cl.BaseDir.Get()) != ""
+		cloning := signal.Get(cl.Cloning)
+		canSubmit := !cloning && strings.TrimSpace(signal.Get(cl.URL)) != "" && strings.TrimSpace(signal.Get(cl.BaseDir)) != ""
 		label := pick(cloning, T("Cloning…"), T("Clone & Add"))
 		return widget.Row(
-			ui.Button(T("Cancel"), func() { cl.Open.Set(false) }).Outline(),
-			ui.Button(label, m.submitCloneProject).Disabled(!canSubmit),
+			ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(cl.Open, false) }).Outline(),
+			ui.Button(label, signal.Action(m.submitCloneProject)).Disabled(!canSubmit),
 		).Gap(8).Justify(widget.JustifyEnd)
 	})
 
 	httpsAuthSection := ggui.Reactive(func() ggui.Widget {
-		if !gitops.IsHTTPURL(cl.URL.Get()) {
-			return widget.Box()
+		if !gitops.IsHTTPURL(signal.Get(cl.URL)) {
+			return widget.EmptyBox()
 		}
-		open := cl.AuthOpen.Get()
+		open := signal.Get(cl.AuthOpen)
 		chev := pick(open, "chevron-down", "chevron-right")
 		toggle := ui.ButtonWith(
 			widget.Row(
@@ -412,7 +414,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 				icon("lock").Size(12).Color(skin.Muted),
 				widget.Text(T("HTTPS authentication")).Size(12).Color(skin.Fg).NoWrap(),
 			).Gap(6).Align(widget.AlignCenter),
-			func() { cl.AuthOpen.Set(!open) },
+			func(turn ggui.UI) { turn.Set(cl.AuthOpen, !open) },
 		).Ghost().Pad(4, 6).Radius(6).Name(T("HTTPS authentication"))
 		if !open {
 			return widget.Row(toggle, widget.Spacer()).Align(widget.AlignCenter)
@@ -452,14 +454,14 @@ func cloneProjectForm(m *model) ggui.Widget {
 // inside project dialogs (e.g. Import git projects).
 func projectDirQuickPicks(m *model, local ggui.Readable[bool], current ggui.Readable[string], onPick func(string)) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		if !local.Get() {
-			return widget.Box()
+		if !signal.Get(local) {
+			return widget.EmptyBox()
 		}
-		dirs := m.settings.ProjectDirs.Get()
+		dirs := signal.Get(m.settings.ProjectDirs)
 		if len(dirs) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		cur := strings.TrimSpace(current.Get())
+		cur := strings.TrimSpace(signal.Get(current))
 		chips := make([]ggui.Widget, 0, len(dirs))
 		for _, d := range dirs {
 			dir := d
@@ -471,7 +473,7 @@ func projectDirQuickPicks(m *model, local ggui.Readable[bool], current ggui.Read
 					icon("folder").Size(12).Color(fgCol),
 					widget.Text(prettyPath(dir)).Size(11.5).Color(fgCol).NoWrap(),
 				).Gap(5).Align(widget.AlignCenter),
-				func() { onPick(dir) },
+				func(ggui.UI) { onPick(dir) },
 			).Ghost().Pad(4, 8).Radius(6).Name(prettyPath(dir))
 			chips = append(chips, widget.Box(chip).Border(1, borderCol).Radius(6))
 		}

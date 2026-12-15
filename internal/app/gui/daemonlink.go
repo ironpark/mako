@@ -6,8 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -35,13 +34,13 @@ type daemonState struct {
 // settings', else the -daemon flag's, else the one of this machine's
 // configuration directory.
 func (m *model) externalAddr() string {
-	return cmp.Or(ggui.Peek(m.Prefs).Daemon, m.link.addr) // newModel found the configuration's
+	return cmp.Or(signal.Peek(m.Prefs).Daemon, m.link.addr) // newModel found the configuration's
 }
 
 // applyDaemonMode connects to the configured daemon according to DaemonMode.
 // It runs on the UI goroutine.
 func (m *model) applyDaemonMode() {
-	switch ggui.Peek(m.Prefs).DaemonMode {
+	switch signal.Peek(m.Prefs).DaemonMode {
 	case "external":
 		m.useExternal()
 	default: // auto
@@ -56,7 +55,7 @@ func (m *model) applyDaemonMode() {
 				_ = c.Close()
 			}
 			m.post(func() {
-				if ggui.Peek(m.Prefs).DaemonMode != "auto" {
+				if signal.Peek(m.Prefs).DaemonMode != "auto" {
 					return // the setting moved on while probing
 				}
 				if !client.Unreachable(err) {
@@ -95,7 +94,7 @@ func (m *model) startAutoDaemon(addr string) {
 		defer cancel()
 		err := startDetachedDaemonWith(ctx, addr, spawner)
 		post(func() {
-			if m.settings.daemonGenNow() != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
+			if m.settings.daemonGenNow() != gen || signal.Peek(m.Prefs).DaemonMode != "auto" {
 				return
 			}
 			if err == nil {
@@ -115,11 +114,11 @@ func (m *model) startAutoDaemon(addr string) {
 // it calls show, which surfaces err in the window without dropping healthy
 // terminals. UI goroutine.
 func (m *model) recoverLocalDaemon(err error, show func()) {
-	if ggui.Peek(m.Prefs).DaemonMode != "auto" {
+	if signal.Peek(m.Prefs).DaemonMode != "auto" {
 		show()
 		return
 	}
-	s := ggui.Peek(m.settings.DaemonState)
+	s := signal.Peek(m.settings.DaemonState)
 	if s.Mode != "external" || s.Starting || s.Stopped {
 		show()
 		return
@@ -144,7 +143,7 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 		}
 		post(func() {
 			m.settings.endDaemonProbe()
-			if m.settings.daemonGenNow() != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
+			if m.settings.daemonGenNow() != gen || signal.Peek(m.Prefs).DaemonMode != "auto" {
 				return // the daemon in use changed while probing
 			}
 			if !client.Unreachable(dialErr) {
@@ -291,7 +290,7 @@ func (m *model) restartLocalDaemon() {
 
 // localRunningSessions counts running and starting sessions on the local daemon.
 func (m *model) localRunningSessions() int {
-	s := ggui.Peek(m.settings.DaemonState)
+	s := signal.Peek(m.settings.DaemonState)
 	if !canControlExternal(s) || !m.sessions.peekConn().OK {
 		return 0
 	}
@@ -322,5 +321,5 @@ func (m *model) guardStop() {
 }
 
 func (m *model) setDaemonMode(mode string) {
-	m.Prefs.Update(func(p prefs) prefs { p.DaemonMode = mode; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.DaemonMode = mode; return p })
 }

@@ -8,7 +8,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/workspace"
@@ -90,9 +92,9 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	// No sessions are listed, so nothing dials a daemon; the tabs are
 	// named by their titles.
-	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "first", "s2": "second"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	m.showTab("s1")
 	m.showTab("s2")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
@@ -111,7 +113,7 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 		p.Move(to)
 		p.Release(to)
 		p.Frame()
-		if ggui.Peek(m.layout.Dragging) {
+		if signal.Peek(m.layout.Dragging) {
 			t.Fatal("the drag did not end")
 		}
 	}
@@ -136,9 +138,9 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 // after that tab by the half it is over, and the gap closes with the drop.
 func TestDraggingATabOpensItsDropGap(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "first", "s2": "second"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	m.showTab("s1")
 	m.showTab("s2")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
@@ -153,7 +155,7 @@ func TestDraggingATabOpensItsDropGap(t *testing.T) {
 	p.Move(over)
 	p.Move(over)
 	group := m.layout.peekFocusGroup()
-	if h := ggui.Peek(m.layout.TabHint); h != (tabHint{Group: group, Index: 0}) {
+	if h := signal.Peek(m.layout.TabHint); h != (tabHint{Group: group, Index: 0}) {
 		t.Fatalf("over first's left half the gap is %+v, want before it", h)
 	}
 	p.Release(over)
@@ -161,7 +163,7 @@ func TestDraggingATabOpensItsDropGap(t *testing.T) {
 	if got := paneTabs(m); !samePanes(got, []string{"s2", "s1"}) {
 		t.Fatalf("after the drop: %q", got)
 	}
-	if h := ggui.Peek(m.layout.TabHint); h != (tabHint{}) {
+	if h := signal.Peek(m.layout.TabHint); h != (tabHint{}) {
 		t.Fatalf("the gap %+v stayed open after the drop", h)
 	}
 }
@@ -172,15 +174,15 @@ func TestSidePanelsSlide(t *testing.T) {
 	width := ggui.State[float64](300)
 	var d *drawer
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		d = newDrawer(widget.Box().Fill(skin.Surface1), open, width, false)
-		return widget.Row(d, widget.Expanded(widget.Box())).Stretch()
+		d = newDrawer(widget.EmptyBox().Fill(skin.Surface1), open, width, false)
+		return widget.Row(surface.Widget(d), widget.Expanded(widget.EmptyBox())).Stretch()
 	}, ggui.Sz(800, 400))
 	defer p.Close()
 	p.Frame()
 	if d.w != 0 {
 		t.Fatalf("closed panel is %v wide", d.w)
 	}
-	open.Set(true)
+	signal.Set(open, true)
 	partly := false
 	for range 8 {
 		p.Advance(drawerDuration / 4)
@@ -190,7 +192,7 @@ func TestSidePanelsSlide(t *testing.T) {
 		t.Fatalf("the panel opened to %v without a frame part way open: %v", d.w, partly)
 	}
 	// Dragged wider, it follows.
-	width.Set(420)
+	signal.Set(width, 420)
 	p.Frame()
 	if d.w != 420 {
 		t.Fatalf("the panel is %v wide after a resize to 420", d.w)
@@ -224,9 +226,9 @@ func TestTidyable(t *testing.T) {
 // click on it then closes.
 func TestTabCloseIsThereAndClosesTheTab(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "first", "s2": "second"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	m.showTab("s1")
 	m.showTab("s2")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
@@ -242,7 +244,7 @@ func TestTabCloseIsThereAndClosesTheTab(t *testing.T) {
 	}
 	p.Move(x.Center())
 	p.Click(x.Center())
-	if ggui.Peek(m.overlays.Confirmation).Title == "" && slices.Contains(m.layout.peekTabs(), "s1") {
+	if signal.Peek(m.overlays.Confirmation).Title == "" && slices.Contains(m.layout.peekTabs(), "s1") {
 		t.Fatal("the close button did not close the tab, or ask to")
 	}
 }
@@ -252,19 +254,19 @@ func TestTabCloseIsThereAndClosesTheTab(t *testing.T) {
 func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Prefs.Update(func(p prefs) prefs { p.ConfirmKill = true; p.Language = "en"; return p })
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ConfirmKill = true; p.Language = "en"; return p })
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "claude", Project: "/tmp", State: protocol.StateRunning},
 		{Id: "s2", NodeId: "n1", Agent: "claude", Project: "/tmp", State: protocol.StateRunning},
 	})
-	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "first", "s2": "second"})
 	docID := docTabID("n1", "/tmp/dirty.go")
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		docID: {Node: "n1", Path: "/tmp/dirty.go", Root: fileRoot{Node: "n1", Path: "/tmp"}, Dirty: true},
 	})
 	m.layout.docs[docID] = &document{text: ggui.State("edited"), saved: "orig", preview: ggui.State(false)}
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	m.selectSession("s1")
 	m.showTab("s2")
 	m.showTab(docID)
@@ -291,13 +293,13 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 
 	// Normal click on a running session tab asks for confirmation.
 	clickClose("first", Tf("Close %s", "first"), ggui.Mods{})
-	if ggui.Peek(m.overlays.Confirmation).Title == "" {
+	if signal.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("normal click on running session tab did not open confirmation")
 	}
 	if !slices.Contains(m.layout.peekTabs(), "s1") {
 		t.Fatal("normal click closed s1 before confirmation")
 	}
-	m.overlays.Confirmation.Set(confirmation{})
+	signal.Set(m.overlays.Confirmation, confirmation{})
 	p.Frame()
 
 	// Ctrl+click on the tab body (selecting it) followed by a normal click on
@@ -306,16 +308,16 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	p.ClickWith(first.Center(), ggui.Mods{Ctrl: true})
 	p.Frame()
 	clickClose("first", Tf("Close %s", "first"), ggui.Mods{})
-	if ggui.Peek(m.overlays.Confirmation).Title == "" {
+	if signal.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("normal close click after Ctrl+click on tab body skipped confirmation")
 	}
-	m.overlays.Confirmation.Set(confirmation{})
+	signal.Set(m.overlays.Confirmation, confirmation{})
 	p.Frame()
 
 	// Ctrl+click on the session tab's close button closes it immediately
 	// without opening a confirmation dialog.
 	clickClose("first", Tf("Close %s", "first"), ggui.Mods{Ctrl: true})
-	if got := ggui.Peek(m.overlays.Confirmation).Title; got != "" {
+	if got := signal.Peek(m.overlays.Confirmation).Title; got != "" {
 		t.Fatalf("Ctrl+click on session close button opened confirmation %q", got)
 	}
 	if slices.Contains(m.layout.peekTabs(), "s1") {
@@ -324,19 +326,19 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 
 	// Normal click on a dirty file tab asks for confirmation.
 	clickClose("dirty.go", Tf("Close %s", "dirty.go"), ggui.Mods{})
-	if ggui.Peek(m.overlays.Confirmation).Title == "" {
+	if signal.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("normal click on dirty doc tab did not open confirmation")
 	}
 	if !slices.Contains(m.layout.peekTabs(), docID) {
 		t.Fatal("normal click closed dirty doc tab before confirmation")
 	}
-	m.overlays.Confirmation.Set(confirmation{})
+	signal.Set(m.overlays.Confirmation, confirmation{})
 	p.Frame()
 
 	// Ctrl+click on the dirty file tab's close button closes it immediately
 	// without opening a confirmation dialog.
 	clickClose("dirty.go", Tf("Close %s", "dirty.go"), ggui.Mods{Ctrl: true})
-	if got := ggui.Peek(m.overlays.Confirmation).Title; got != "" {
+	if got := signal.Peek(m.overlays.Confirmation).Title; got != "" {
 		t.Fatalf("Ctrl+click on dirty doc close button opened confirmation %q", got)
 	}
 	if slices.Contains(m.layout.peekTabs(), docID) {
@@ -347,7 +349,7 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 func TestSplitAndMoveTabsPreserveActiveAndGuardSelfSplit(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "a1", NodeId: "n1", Agent: "claude", Project: "/w/api"},
 		{Id: "a2", NodeId: "n1", Agent: "claude", Project: "/w/api"},
 		{Id: "w1", NodeId: "n1", Agent: "codex", Project: "/w/web"},
@@ -384,7 +386,7 @@ func TestSplitAndMoveTabsPreserveActiveAndGuardSelfSplit(t *testing.T) {
 func TestDraggingProjectChipMovesSubprojectTabsAndPreservesClickToFold(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Projects: []project{{
 			ID: "mono", Name: "mono",
 			Roots: []projectRoot{
@@ -393,14 +395,14 @@ func TestDraggingProjectChipMovesSubprojectTabsAndPreservesClickToFold(t *testin
 			},
 		}},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "a1", NodeId: "n1", Agent: "claude", Project: "/w/mono/api", State: protocol.StateRunning},
 		{Id: "a2", NodeId: "n1", Agent: "claude", Project: "/w/mono/api", State: protocol.StateRunning},
 		{Id: "w1", NodeId: "n1", Agent: "codex", Project: "/w/mono/web", State: protocol.StateRunning},
 	})
-	m.sessions.Titles.Set(map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.sessions.Titles, map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	for _, id := range []string{"a1", "a2", "w1"} {
 		m.showTab(id)
 	}
@@ -450,9 +452,9 @@ func TestDraggingProjectChipMovesSubprojectTabsAndPreservesClickToFold(t *testin
 func TestDraggedTabIsRemovedFromTabBarDuringDrag(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third"})
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "first", "s2": "second", "s3": "third"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	for _, id := range []string{"s1", "s2", "s3"} {
 		m.showTab(id)
 	}
@@ -471,7 +473,7 @@ func TestDraggedTabIsRemovedFromTabBarDuringDrag(t *testing.T) {
 	p.Frame()
 
 	// While dragging, the dragged tab itself is absent from the tab bar.
-	if !ggui.Peek(m.layout.Dragging) {
+	if !signal.Peek(m.layout.Dragging) {
 		t.Fatal("expected drag to be active")
 	}
 	if _, found := p.Find("second"); found {
@@ -501,7 +503,7 @@ func TestDraggedTabIsRemovedFromTabBarDuringDrag(t *testing.T) {
 func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Projects: []project{{
 			ID: "mono", Name: "mono",
 			Roots: []projectRoot{
@@ -510,14 +512,14 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 			},
 		}},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "a1", NodeId: "n1", Agent: "claude", Project: "/w/mono/api", State: protocol.StateRunning},
 		{Id: "a2", NodeId: "n1", Agent: "claude", Project: "/w/mono/api", State: protocol.StateRunning},
 		{Id: "w1", NodeId: "n1", Agent: "codex", Project: "/w/mono/web", State: protocol.StateRunning},
 	})
-	m.sessions.Titles.Set(map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.sessions.Titles, map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	for _, id := range []string{"a1", "a2", "w1"} {
 		m.showTab(id)
 	}
@@ -537,7 +539,7 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	from := chip.Center()
 	p.Press(from)
 	p.Advance(tabEaseDuration * 2)
-	if ggui.Peek(m.layout.ChipHeld) == "" {
+	if signal.Peek(m.layout.ChipHeld) == "" {
 		t.Fatal("expected ChipHeld to be set while holding project chip")
 	}
 	if _, found := p.Find("api-1"); found {
@@ -556,7 +558,7 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	// Dragging from the held state lifts the chip and its tabs out of the tab bar like a regular tab.
 	p.Move(ggui.Pt(from.X+12, from.Y))
 	p.Frame()
-	if !ggui.Peek(m.layout.Dragging) {
+	if !signal.Peek(m.layout.Dragging) {
 		t.Fatal("expected dragging state after moving held chip")
 	}
 	if _, found := p.Find(Tf("Fold %s", "api")); found {
@@ -577,7 +579,7 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	over := ggui.Pt(webTab.Rect.Origin.X+webTab.Rect.Size.W-6, webTab.Center().Y)
 	p.Move(over)
 	p.Move(over)
-	if h := ggui.Peek(m.layout.TabHint); h != (tabHint{Group: m.layout.peekFocusGroup(), Index: 3}) {
+	if h := signal.Peek(m.layout.TabHint); h != (tabHint{Group: m.layout.peekFocusGroup(), Index: 3}) {
 		t.Fatalf("expected drop hint at end (index 3) over web-1's right half, got %+v", h)
 	}
 	p.Release(over)
@@ -585,8 +587,8 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 	if got := paneTabs(m); !samePanes(got, []string{"w1", "a1", "a2"}) {
 		t.Fatalf("after dropping api chip after web-1: %q", got)
 	}
-	if ggui.Peek(m.layout.Dragging) || ggui.Peek(m.layout.ChipHeld) != "" {
-		t.Fatalf("drag/hold state not cleared after drop: dragging=%v held=%q", ggui.Peek(m.layout.Dragging), ggui.Peek(m.layout.ChipHeld))
+	if signal.Peek(m.layout.Dragging) || signal.Peek(m.layout.ChipHeld) != "" {
+		t.Fatalf("drag/hold state not cleared after drop: dragging=%v held=%q", signal.Peek(m.layout.Dragging), signal.Peek(m.layout.ChipHeld))
 	}
 }
 
@@ -594,9 +596,9 @@ func TestPaneZoomToggleUnzoomsOnFocusAndSplitAndKeepsFocusLocal(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
-	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third"})
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "first", "s2": "second", "s3": "third"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	m.showTab("s1")
 	m.showTab("s2")
 	pane1 := m.layout.peekFocusGroup()
@@ -655,7 +657,7 @@ func TestPaneZoomToggleUnzoomsOnFocusAndSplitAndKeepsFocusLocal(t *testing.T) {
 		t.Fatalf("ParsePaneTree round-trip of docNow() got Focused=%d Zoomed=%d, want (%d, %d)",
 			parsedTree.Focused, parsedTree.Zoomed, pane1, pane1)
 	}
-	vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
+	vis := visibleLayoutNode(m.layout.peekTree(), signal.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	if vis == nil || vis.Group == nil || vis.Group.ID != pane1 {
 		t.Fatalf("visibleLayoutNode while zoomed = %+v, want single leaf %d", vis, pane1)
 	}
@@ -669,7 +671,7 @@ func TestPaneZoomToggleUnzoomsOnFocusAndSplitAndKeepsFocusLocal(t *testing.T) {
 	if m.layout.peekTree().Zoomed != 0 || m.layout.peekFocusGroup() != pane2 {
 		t.Fatalf("showTab(s2) while pane 1 zoomed left Zoomed=%d FocusGroup=%d, want (0, %d)", m.layout.peekTree().Zoomed, m.layout.peekFocusGroup(), pane2)
 	}
-	visAfterFocus := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
+	visAfterFocus := visibleLayoutNode(m.layout.peekTree(), signal.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	if visAfterFocus == nil || len(visAfterFocus.groups()) != 2 {
 		t.Fatalf("expected both panes visible after focusing pane 2, got %+v", visAfterFocus)
 	}

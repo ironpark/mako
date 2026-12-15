@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -29,17 +30,17 @@ func listed(l agentList) [][]string {
 func TestAgentsListedByScopeStatusAndGroup(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "here", Name: "studio", Source: "self"}, {Id: "box", Name: "box"}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "here", Name: "studio", Source: "self"}, {Id: "box", Name: "box"}})
 	run := func(id, node, dir, status string) *protocol.SessionInfo {
 		return &protocol.SessionInfo{Id: id, NodeId: node, Project: dir, Agent: "claude", State: protocol.StateRunning, Status: status}
 	}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		run("a1", "box", "/w/a", protocol.AgentWorking),
 		run("a2", "here", "/w/a", protocol.AgentWaiting),
 		run("a3", "here", "/w/a", ""),
 		run("b1", "here", "/w/b", protocol.AgentWorking),
 	})
-	m.Spaces.Update(func(l spaceList) spaceList { l.Pinned = []string{"b1"}; return l })
+	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Pinned = []string{"b1"}; return l })
 	st := newSidebarState(m)
 	m.setScope(scopeKey{Section: dirKey("box", "/w/a")})
 	// The clones of a folder with no remote are sections of their own:

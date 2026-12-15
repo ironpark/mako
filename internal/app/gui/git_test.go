@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -113,25 +114,25 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1100, 760))
 	p.Setup(func() { setup(m); m.start(ctx, p.Post) })
 	t.Cleanup(func() { cancel(); m.shutdown(); p.Close() })
-	probeUntil(t, p, "daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	probeUntil(t, p, "daemon", func() bool { return signal.Peek(m.sessions.Conn).OK })
 	m.launch("shell", "", project)
-	probeUntil(t, p, "session", func() bool { return ggui.Untrack(m.filesRoot).Path != "" })
+	probeUntil(t, p, "session", func() bool { return signal.Untrack(m.filesRoot).Path != "" })
 
 	// Files: a file made through the context menu's dialog.
-	root := ggui.Untrack(m.filesRoot)
+	root := signal.Untrack(m.filesRoot)
 	m.askFile(protocol.FileCreate, fileItem{Key: dirKey(root.Node, root.Path), Node: root.Node, Path: root.Path, Name: "project", Dir: true})
-	m.files.Ops.Name.Set("made.txt")
+	signal.Set(m.files.Ops.Name, "made.txt")
 	p.Frame()
 	m.submitFile()
 	probeUntil(t, p, "the new file", func() bool {
 		_, err := os.Stat(filepath.Join(project, "made.txt"))
-		return err == nil && !ggui.Peek(m.files.Ops.NameOpen)
+		return err == nil && !signal.Peek(m.files.Ops.NameOpen)
 	})
 
 	// Switch to the plugin-backed Git panel and wait for changes + history DAG.
-	m.chrome.DetailTab.Set(gitTab)
+	signal.Set(m.chrome.DetailTab, gitTab)
 	gitScope := func() string {
-		return ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+		return signal.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 	}
 	gitTree := func() *protocol.UiNode {
 		return m.blockTreeFor(gitPluginBlock, gitScope())
@@ -145,11 +146,11 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	// Tap a changed file in the tree to verify opening a worktree diff tab via intent.
 	m.blockEvent(gitPluginBlock, gitScope(), changeRow(gitTree(), "main.go").GetId(), protocol.UiTap, "", nil)
 	probeUntil(t, p, "worktree diff", func() bool {
-		d, ok := ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]
+		d, ok := signal.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]
 		return ok && !d.Loading && len(d.Diff.GetLines()) > 0
 	})
 	wtDiff := m.layout.peekActiveTab()
-	if l := ggui.Peek(m.layout.Diffs)[wtDiff].Diff.GetLines()[0]; l.GetOp() != "@" {
+	if l := signal.Peek(m.layout.Diffs)[wtDiff].Diff.GetLines()[0]; l.GetOp() != "@" {
 		t.Fatalf("worktree diff starts %+v, want hunk header", l)
 	}
 	m.askKill(wtDiff)
@@ -163,8 +164,8 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 		btn := findUiNodeSuffix(tr, "commit-btn")
 		return notes != nil && notes.GetCheck() == "off" && btn != nil && btn.GetText() == "Commit 2 files"
 	})
-	if len(ggui.Peek(m.layout.Diffs)) != 0 {
-		t.Fatalf("toggling checkbox opened a diff: %v", ggui.Peek(m.layout.Diffs))
+	if len(signal.Peek(m.layout.Diffs)) != 0 {
+		t.Fatalf("toggling checkbox opened a diff: %v", signal.Peek(m.layout.Diffs))
 	}
 
 	// Submit commit via blockEvent with the commit message form value.
@@ -215,19 +216,19 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 		m.blockEvent(gitPluginBlock, gitScope(), btn.GetId(), protocol.UiTap, "", nil)
 	}
 	probeUntil(t, p, "commit diff", func() bool {
-		d, ok := ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]
+		d, ok := signal.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]
 		return ok && !d.Loading
 	})
 	diff := m.layout.peekActiveTab()
-	if d := ggui.Peek(m.layout.Diffs)[diff]; d.Err != "" || len(d.Diff.GetLines()) == 0 || d.Commit != mergeRow.GetId() {
+	if d := signal.Peek(m.layout.Diffs)[diff]; d.Err != "" || len(d.Diff.GetLines()) == 0 || d.Commit != mergeRow.GetId() {
 		t.Fatalf("commit diff %+v", d)
 	}
 	// The project's panels stay on while the diff's tab shows.
-	if r := ggui.Untrack(m.filesRoot); r.Path != project {
+	if r := signal.Untrack(m.filesRoot); r.Path != project {
 		t.Fatalf("panels show %+v", r)
 	}
 	m.askKill(diff)
-	if _, ok := ggui.Peek(m.layout.Diffs)[diff]; ok || slices.Contains(m.layout.peekTabs(), diff) {
+	if _, ok := signal.Peek(m.layout.Diffs)[diff]; ok || slices.Contains(m.layout.peekTabs(), diff) {
 		t.Fatal("the diff's tab stayed open")
 	}
 
@@ -316,10 +317,10 @@ func TestGitPanelFollowsSelectedRepository(t *testing.T) {
 	second, git2 := gitProject(t)
 	git2("commit", "-q", "--allow-empty", "-m", "One more")
 
-	m.chrome.DetailTab.Set(gitTab)
+	signal.Set(m.chrome.DetailTab, gitTab)
 	m.launch("shell", "", first)
 	scope := func() string {
-		return ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+		return signal.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 	}
 	showGitView(t, m, p, scope, "History")
 	probeUntil(t, p, "first project's history", func() bool {
@@ -334,7 +335,7 @@ func TestGitPanelFollowsSelectedRepository(t *testing.T) {
 	})
 	showGitView(t, m, p, scope, "History")
 	probeUntil(t, p, "second project's history", func() bool {
-		scope := ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+		scope := signal.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 		dag := findUiNodeSuffix(m.blockTreeFor(gitPluginBlock, scope), "history-dag")
 		return dag != nil && len(dag.GetRows()) == 5 && dag.GetRows()[0].GetText() == "One more"
 	})

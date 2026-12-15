@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -143,7 +144,7 @@ func (m *model) openInbox() {
 }
 
 func (m *model) toggleInbox() {
-	if m.chrome.SidebarPage != nil && ggui.Peek(m.chrome.SidebarPage) == sidebarPageInbox && m.settings.onWorkspace() {
+	if m.chrome.SidebarPage != nil && signal.Peek(m.chrome.SidebarPage) == sidebarPageInbox && m.settings.onWorkspace() {
 		m.clearSidebarPage()
 		return
 	}
@@ -269,7 +270,7 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 				return
 			}
 			state := m.chatState(id)
-			state.pending.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == txt }))
+			signal.Set(state.pending, slices.DeleteFunc(slices.Clone(signal.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == txt }))
 			m.connErr(err)
 			return
 		}
@@ -282,7 +283,7 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 		}()
 		return
 	}
-	ggui.Async(run, finish)
+	signal.Async(run, finish)
 }
 
 // openInboxSession navigates from Needs You to session id (optionally switching
@@ -298,8 +299,8 @@ func (m *model) openInboxSession(sw *spaceWindowState, id string, chat bool) {
 		}
 		return
 	}
-	if sw.sidebarPage != nil && ggui.Peek(sw.sidebarPage) != "" {
-		sw.sidebarPage.Set("")
+	if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
+		signal.Set(sw.sidebarPage, "")
 	}
 	s, hasSess := m.session(id)
 	inThisSpace := sw.spaceID == "" || sw.spaceID == allSpaceID
@@ -427,7 +428,7 @@ func inboxSidebarRow(m *model, sw *spaceWindowState) ggui.Widget {
 			}
 		}
 		total := len(items)
-		selected := active != nil && active.Get() == sidebarPageInbox
+		selected := active != nil && signal.Get(active) == sidebarPageInbox
 		iconCol := pick[color.Color](selected, skin.AccentBright, pick[color.Color](urgent > 0, skin.DotWaiting, skin.Muted))
 		textCol := pick[color.Color](selected, skin.Fg, skin.Muted)
 		weight := pick(selected, ggui.WeightSemibold, ggui.WeightMedium)
@@ -443,17 +444,17 @@ func inboxSidebarRow(m *model, sw *spaceWindowState) ggui.Widget {
 			cols = append(cols, widget.Box(widget.Text(strconv.Itoa(total)).Size(11).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap()).
 				Fill(skin.AccentBright.Alpha(0.14)).Radius(9).Pad(1, 7))
 		}
-		item := ui.ButtonWith(widget.Row(cols...).Gap(9).Align(widget.AlignCenter), func() {
+		item := ui.ButtonWith(widget.Row(cols...).Gap(9).Align(widget.AlignCenter), func(turn ggui.UI) {
 			if active == nil {
 				return
 			}
-			if ggui.Peek(active) == sidebarPageInbox {
-				active.Set("")
+			if turn.Peek(active) == sidebarPageInbox {
+				turn.Set(active, "")
 			} else {
 				if sw == nil {
 					m.settings.leaveSettings()
 				}
-				active.Set(sidebarPageInbox)
+				turn.Set(active, sidebarPageInbox)
 			}
 		}).Ghost().Pad(6, 10).Radius(7).Name(T("Needs you"))
 		if selected {
@@ -489,7 +490,7 @@ func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 	filter := ggui.State(inboxFilterAll)
 	return ggui.Reactive(func() ggui.Widget {
 		allItems := collectInboxItems(m.sessions.list(), m.sessions.unread())
-		curFilter := filter.Get()
+		curFilter := signal.Get(filter)
 		shown := filterInboxItems(allItems, curFilter)
 		batchable := batchApprovableItems(allItems)
 
@@ -511,7 +512,7 @@ func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 			if count > 0 {
 				text = fmt.Sprintf("%s (%d)", label, count)
 			}
-			b := ui.Button(text, func() { filter.Set(f) }).Pad(4, 10).Radius(8)
+			b := ui.Button(text, func(turn ggui.UI) { turn.Set(filter, f) }).Pad(4, 10).Radius(8)
 			if !on {
 				b = b.Ghost()
 			}
@@ -527,12 +528,12 @@ func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 
 		var actions []ggui.Widget
 		if len(batchable) > 0 {
-			actions = append(actions, ui.Button(Tf("Allow all approvals (%d)", len(batchable)), func() {
+			actions = append(actions, ui.Button(Tf("Allow all approvals (%d)", len(batchable)), func(ggui.UI) {
 				m.askBatchApproveAll(allItems, sw)
 			}).Pad(4, 10).Radius(8))
 		}
 		if nUnread > 0 {
-			actions = append(actions, ui.Button(T("Mark unread seen"), m.markAllUnreadSeen).Outline().Pad(4, 10).Radius(8))
+			actions = append(actions, ui.Button(T("Mark unread seen"), signal.Action(m.markAllUnreadSeen)).Outline().Pad(4, 10).Radius(8))
 		}
 		toolbarRow := []ggui.Widget{toolbarLeft, widget.Spacer()}
 		toolbarRow = append(toolbarRow, actions...)
@@ -608,7 +609,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 		widget.Expanded(widget.Text(title).Size(14).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
 		widget.Box(widget.Text(badgeText).Size(11).Weight(ggui.WeightMedium).Color(badgeCol).NoWrap()).
 			Fill(badgeCol.Alpha(0.14)).Radius(6).Pad(2, 7),
-		ui.Button(T("Open session"), openSession).Ghost().Pad(4, 8).Radius(6),
+		ui.Button(T("Open session"), signal.Action(openSession)).Ghost().Pad(4, 8).Radius(6),
 	).Gap(8).Align(widget.AlignCenter)
 
 	rows := []ggui.Widget{
@@ -625,32 +626,32 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				widget.Text(T("The agent asks for a secret")).Size(13).Weight(ggui.WeightMedium),
 				muted(widget.Text(readSecretRequest(a).Name).Size(12.5)),
 				widget.Wrap(
-					ui.Button(T("Answer in Chat"), openChat),
-					ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline(),
+					ui.Button(T("Answer in Chat"), signal.Action(openChat)),
+					ui.Button(T("Decline"), func(ggui.UI) { m.declineSecret(id, a) }).Outline(),
 				).Gap(8).RunGap(8),
 			)
 		} else if a.GetOmpForm() != nil {
 			rows = append(rows,
 				widget.Text(a.GetTool()).Size(13).Weight(ggui.WeightMedium).Selectable(),
 				widget.Wrap(
-					ui.Button(T("Answer in Chat"), openChat),
-					ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),
+					ui.Button(T("Answer in Chat"), signal.Action(openChat)),
+					ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
 				).Gap(8).RunGap(8),
 			)
 		} else if len(a.GetQuestions()) > 0 {
 			rows = append(rows,
 				widget.Text(a.GetQuestions()[0].GetQuestion()).Size(13).Selectable(),
 				widget.Wrap(
-					ui.Button(T("Answer in Chat"), openChat),
+					ui.Button(T("Answer in Chat"), signal.Action(openChat)),
 					inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
-					ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),
+					ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
 				).Gap(8).RunGap(8),
 			)
 		} else if a.GetKind() == protocol.ToolExitPlan {
 			rows = append(rows,
 				widget.Text(T("Approve the plan?")).Size(13).Weight(ggui.WeightMedium),
 				widget.Wrap(
-					ui.Button(T("Review in Chat"), openChat),
+					ui.Button(T("Review in Chat"), signal.Action(openChat)),
 					inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
 				).Gap(8).RunGap(8),
 			)
@@ -658,8 +659,8 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			rows = append(rows,
 				widget.Text(T("Save a meta prompt?")).Size(13).Weight(ggui.WeightMedium),
 				widget.Wrap(
-					ui.Button(T("Review in Chat"), openChat),
-					ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),
+					ui.Button(T("Review in Chat"), signal.Action(openChat)),
+					ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
 				).Gap(8).RunGap(8),
 			)
 		} else if a.GetKind() == protocol.ToolLayout {
@@ -683,16 +684,16 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				}
 			}
 			deny := func() {
-				denyWith(m, id, a, ggui.Peek(why))
+				denyWith(m, id, a, signal.Peek(why))
 				m.clearInboxDeny(id, a.GetId())
 			}
 			inTerm := func() {
 				m.decide(id, a, protocol.DecisionTerminal)()
 				m.clearInboxDeny(id, a.GetId())
 			}
-			btns := []ggui.Widget{ui.Button(T("Allow"), allow(""))}
+			btns := []ggui.Widget{ui.Button(T("Allow"), signal.Action(allow("")))}
 			for _, o := range a.GetOptions() {
-				btns = append(btns, ui.Button(optionLabel(o), allow(o.GetId())).Outline())
+				btns = append(btns, ui.Button(optionLabel(o), signal.Action(allow(o.GetId()))).Outline())
 			}
 			btns = append(btns, inTerminalButton(inTerm))
 			rows = append(rows,
@@ -702,7 +703,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 						ui.TextField(why).Key("inbox-deny:"+id+":"+a.GetId()).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() }),
 						nil, nil,
 					)),
-					ui.Button(T("Deny"), deny).Outline(),
+					ui.Button(T("Deny"), signal.Action(deny)).Outline(),
 				).Gap(8).Align(widget.AlignCenter),
 			)
 		}
@@ -717,7 +718,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				Fill(skin.Surface2).Radius(6).Pad(5, 9)
 			rows = append(rows, widget.Wrap(
 				pill,
-				ui.Button(T("Copy command"), func() {
+				ui.Button(T("Copy command"), func(ggui.UI) {
 					ggui.CurrentClipboard().Write(cmd)
 					if m.toaster != nil {
 						m.toaster.Push(ui.Toast(T("Command copied"), cmd))
@@ -733,7 +734,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 		rows = append(rows,
 			widget.Text(summary).Size(13).Color(skin.DotDown).Selectable(),
 			widget.Row(
-				ui.Button(T("Dismiss"), func() { m.markSessionSeen(id) }).Ghost(),
+				ui.Button(T("Dismiss"), func(ggui.UI) { m.markSessionSeen(id) }).Ghost(),
 			).Gap(8).Align(widget.AlignCenter),
 		)
 	case inboxWaiting:
@@ -749,7 +750,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				if idx == int(d.GetSelected()) {
 					label = "❯ " + label
 				}
-				options = append(options, ui.Button(label, func() {
+				options = append(options, ui.Button(label, func(ggui.UI) {
 					m.answerDialog(id, d.GetId(), idx)
 					m.markSessionSeen(id)
 				}).Outline())
@@ -764,15 +765,15 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			rows = append(rows,
 				muted(widget.Text(programStatusSummary(s.GetProgramStatus())).Size(13)),
 				widget.Row(
-					ui.Button(T("Show terminal"), openSession).Outline(),
-					ui.Button(T("Dismiss"), func() { m.markSessionSeen(id) }).Ghost(),
+					ui.Button(T("Show terminal"), signal.Action(openSession)).Outline(),
+					ui.Button(T("Dismiss"), func(ggui.UI) { m.markSessionSeen(id) }).Ghost(),
 				).Gap(8).Align(widget.AlignCenter),
 			)
 		} else {
 			rows = append(rows, muted(widget.Text(T("Waiting for your answer")).Size(13)))
 			reply := m.inboxReplyState(id)
 			send := func() {
-				txt := strings.TrimSpace(ggui.Peek(reply))
+				txt := strings.TrimSpace(signal.Peek(reply))
 				if txt == "" {
 					return
 				}
@@ -785,7 +786,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 					ui.TextField(reply).Key("inbox-reply:"+id).Placeholder(T("Send a quick reply…")).Name(T("Quick reply")).OnSubmit(func(string) { send() }),
 					nil, nil,
 				)),
-				ui.Button(T("Send"), send),
+				ui.Button(T("Send"), signal.Action(send)),
 			).Gap(8).Align(widget.AlignCenter))
 		}
 	case inboxUnread:
@@ -804,9 +805,9 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 		}
 		actions := make([]ggui.Widget, 0, 2)
 		if s.GetCaps()&protocol.CapChat != 0 {
-			actions = append(actions, ui.Button(T("Review in Chat"), openChat).Outline())
+			actions = append(actions, ui.Button(T("Review in Chat"), signal.Action(openChat)).Outline())
 		}
-		actions = append(actions, ui.Button(T("Dismiss"), func() { m.markSessionSeen(id) }).Ghost())
+		actions = append(actions, ui.Button(T("Dismiss"), func(ggui.UI) { m.markSessionSeen(id) }).Ghost())
 		rows = append(rows,
 			muted(widget.Text(bodyText).Size(13)),
 			widget.Row(actions...).Gap(8).Align(widget.AlignCenter),

@@ -12,6 +12,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -53,12 +55,12 @@ func projectAgentsPanel(m *model) ggui.Widget {
 }
 
 func projectAgentsPanelView(m *model, at blockPlace) blockView {
-	root := ggui.Derived(m.filesRoot)
+	root := signal.Derived(m.filesRoot)
 	hasRoot := ggui.Map(root, func(r fileRoot) bool { return r.Path != "" })
 	tools := ggui.Reactive(func() ggui.Widget {
-		r := root.Get()
+		r := signal.Get(root)
 		if r.Path == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		v := m.sessions.projectAgents()
 		meta := T("Loading agents…")
@@ -83,10 +85,10 @@ func projectAgentsPanelView(m *model, at blockPlace) blockView {
 }
 
 func projectAgentsPanelBody(m *model, withHeader bool) ggui.Widget {
-	root := ggui.Derived(m.filesRoot)
+	root := signal.Derived(m.filesRoot)
 	pollWhileShown(m, root, agentsTab, 2*time.Second, m.loadProjectAgents, nil)
 	// The chosen session itself heads its project's agents.
-	agents := ggui.Keyed(root, func(r fileRoot) ggui.Widget {
+	agents := ggui.Remount(root, func(_ ggui.Build, r fileRoot) ggui.Widget {
 		if r.Path == "" {
 			return widget.Box(muted(widget.Text(T("Open a session to monitor its project agents.")).Size(13))).Pad(16)
 		}
@@ -94,7 +96,7 @@ func projectAgentsPanelBody(m *model, withHeader bool) ggui.Widget {
 	})
 	// The card is as tall as what it says while that fits, and scrolls in a
 	// panel shorter than it, rather than its lines drawn over each other.
-	card := skin.Scroll(sessionCard(m)).Shrink()
+	card := widget.HugY(skin.Scroll(sessionCard(m)))
 	return widget.Column(card, hline(), widget.Expanded(agents)).Stretch()
 }
 
@@ -107,7 +109,7 @@ func sessionCard(m *model) ggui.Widget {
 		if !ok {
 			return widget.Box(muted(widget.Text(T("No session selected.")).Size(12.5))).Pad(10, 12)
 		}
-		open := more.Get()
+		open := signal.Get(more)
 		status, tint := projectAgentStatus(s)
 		chevron := pick(open, "chevron-down", "chevron-right")
 		head := ui.ButtonWith(widget.Row(
@@ -116,7 +118,7 @@ func sessionCard(m *model) ggui.Widget {
 			dot(tint),
 			widget.Text(status).Size(11.5).Color(skin.Muted).NoWrap(),
 			icon(chevron).Size(13).Color(skin.ExtraMuted),
-		).Gap(7).Align(widget.AlignCenter), func() { more.Set(!open) }).Ghost().Pad(5, 6).Radius(5).Name(T("Session details"))
+		).Gap(7).Align(widget.AlignCenter), func(turn ggui.UI) { turn.Set(more, !open) }).Ghost().Pad(5, 6).Radius(5).Name(T("Session details"))
 		pair := func(a, b ggui.Widget) ggui.Widget {
 			return widget.Row(widget.Expanded(a), widget.Expanded(b)).Gap(12).Stretch()
 		}
@@ -179,20 +181,20 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 	status := ggui.Reactive(func() ggui.Widget {
 		v := m.sessions.projectAgents()
 		if v.Root != root || v.Err == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Box(widget.Text(v.Err).Size(12).Color(skin.DotWaiting).Selectable()).Pad(6, 12)
 	})
 	agents := ggui.Reactive(func() ggui.Widget {
-		snapshot := data.Get()
+		snapshot := signal.Get(data)
 		if snapshot == nil {
 			v := m.sessions.projectAgents()
 			if !v.Loaded && v.Err == "" {
 				return widget.Box(muted(widget.Text(T("Loading agents…")).Size(12))).Pad(12)
 			}
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		chosen := filter.Get()
+		chosen := signal.Get(filter)
 		byID := projectAgentsByID(snapshot)
 		var rows []ggui.Widget
 		for _, row := range projectAgentRows(snapshot.GetAgents()) {
@@ -204,10 +206,10 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 		return widget.Box(widget.Column(rows...).Stretch()).Pad(2, 0)
 	})
 	agentsHead := ggui.Reactive(func() ggui.Widget {
-		working, waiting, pending := projectAgentCounts(data.Get())
-		var clear ggui.Widget = widget.Box()
-		if filter.Get() != "" {
-			clear = ui.Button(T("All agents"), func() { filter.Set("") }).Ghost().Pad(1, 6).Name(T("All agents"))
+		working, waiting, pending := projectAgentCounts(signal.Get(data))
+		var clear ggui.Widget = widget.EmptyBox()
+		if signal.Get(filter) != "" {
+			clear = ui.Button(T("All agents"), func(turn ggui.UI) { turn.Set(filter, "") }).Ghost().Pad(1, 6).Name(T("All agents"))
 		}
 		// Each count in its state's colour, quiet while it is nothing.
 		count := func(n int, label string, c color.Color) ggui.Widget {
@@ -221,18 +223,18 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 			count(waiting, Tf("%d waiting", waiting), skin.DotWaiting),
 			count(int(pending), Tf("%d unread", pending), skin.DotDone),
 		).Gap(4).Align(widget.AlignCenter)
-		return panelHead(T("Agents"), widget.Align(counts).Left().ShrinkHeight(), clear)
+		return panelHead(T("Agents"), widget.HugY(widget.Align(counts).Left()), clear)
 	})
 	messages := ggui.Reactive(func() ggui.Widget {
-		snapshot := data.Get()
+		snapshot := signal.Get(data)
 		if snapshot == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		byID := projectAgentsByID(snapshot)
-		found := projectAgentMessages(snapshot.GetMessages(), filter.Get())
+		found := projectAgentMessages(snapshot.GetMessages(), signal.Get(filter))
 		rows := make([]ggui.Widget, 0, len(found))
 		for _, msg := range found {
-			rows = append(rows, projectAgentMessage(msg, byID, expanded, filter.Get()))
+			rows = append(rows, projectAgentMessage(msg, byID, expanded, signal.Get(filter)))
 		}
 		if len(rows) == 0 {
 			return widget.Box(emptyNote("message-square", T("No messages yet."))).Height(120)
@@ -241,10 +243,10 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 	})
 	messagesHead := ggui.Reactive(func() ggui.Widget {
 		title := T("Recent messages")
-		if a := projectAgentsByID(data.Get())[filter.Get()]; a != nil {
+		if a := projectAgentsByID(signal.Get(data))[signal.Get(filter)]; a != nil {
 			title = Tf("Messages for %s", projectAgentName(a.GetSession()))
 		}
-		return panelHead(title, widget.Box(), widget.Box())
+		return panelHead(title, widget.EmptyBox(), widget.EmptyBox())
 	})
 	top := widget.Column(agentsHead, widget.Expanded(skin.Scroll(agents))).Stretch()
 	// Oldest first, as a conversation reads, kept at the newest.
@@ -388,12 +390,12 @@ func projectAgentRow(m *model, a *protocol.ProjectAgent, depth int, selected str
 	}
 	line = append(line, dot(tint))
 	button := ui.ButtonWith(widget.Row(line...).Gap(9).Align(widget.AlignCenter),
-		func() { filter.Set(pick(selected == s.GetId(), "", s.GetId())) }).Ghost().Pad(6, 8).Radius(8).Name(Tf("Filter messages for %s", name))
+		func(turn ggui.UI) { turn.Set(filter, pick(selected == s.GetId(), "", s.GetId())) }).Ghost().Pad(6, 8).Radius(8).Name(Tf("Filter messages for %s", name))
 	var content ggui.Widget = ui.Tooltip(button, strings.Join(about, " · "))
 	if selected == s.GetId() {
 		content = widget.Box(content).Radius(8).Fill(skin.Surface2)
 	}
-	open := ui.Tooltip(ui.ButtonWith(icon("chevron-right").Size(13), func() { m.openProjectAgent(s) }).Ghost().Pad(4).Radius(5).Name(Tf("Open session %s", name)), Tf("Open session %s", name))
+	open := ui.Tooltip(ui.ButtonWith(icon("chevron-right").Size(13), func(ggui.UI) { m.openProjectAgent(s) }).Ghost().Pad(4).Radius(5).Name(Tf("Open session %s", name)), Tf("Open session %s", name))
 	return widget.Box(widget.Row(widget.Expanded(content), open).Gap(2).Align(widget.AlignCenter)).Pad(0, 6, 0, 6+float64(min(depth, 4))*14)
 }
 
@@ -450,7 +452,7 @@ func projectAgentMessage(msg *protocol.AgentMessage, byID map[string]*protocol.P
 	}
 	long := len([]rune(msg.GetText())) > 120 || strings.Contains(msg.GetText(), "\n")
 	return ggui.Reactive(func() ggui.Widget {
-		open := expanded.Get() == msg.GetId()
+		open := signal.Get(expanded) == msg.GetId()
 		meta := []ggui.Widget{
 			widget.Expanded(ui.OverflowTooltip(widget.Text(who).Size(10.5).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap().Ellipsis().Align(pick(mine, 1.0, 0.0)))),
 		}
@@ -460,7 +462,7 @@ func projectAgentMessage(msg *protocol.AgentMessage, byID map[string]*protocol.P
 		meta = append(meta, widget.Text(protocol.TimeOf(msg.GetCreatedAt()).Local().Format("15:04")).Size(10).Color(skin.ExtraMuted).NoWrap())
 		if long {
 			meta = append(meta, ui.ButtonWith(icon(pick(open, "chevron-up", "chevron-down")).Size(11).Color(skin.Muted),
-				func() { expanded.Set(pick(open, uint64(0), msg.GetId())) }).Ghost().Pad(1).Radius(4).Name(Tf("Toggle message %d", msg.GetId())))
+				func(turn ggui.UI) { turn.Set(expanded, pick(open, uint64(0), msg.GetId())) }).Ghost().Pad(1).Radius(4).Name(Tf("Toggle message %d", msg.GetId())))
 		}
 		text := widget.Text(msg.GetText()).Size(12).Color(skin.Fg).Selectable()
 		if !open {

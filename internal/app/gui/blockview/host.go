@@ -35,7 +35,7 @@ type Host interface {
 	DiffRows(diff *protocol.Diff, split, wrap bool, selIdx int, onPick func(i int, shift bool)) ggui.Widget
 	// Dialog constructs a modal dialog widget (wrapping keyboard navigation
 	// when provided by the host).
-	Dialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget
+	Dialog(title string, content ggui.Widget) ui.DialogOverlay
 	// HasSession reports whether sessionID is a known live session.
 	HasSession(sessionID string) bool
 	// OpenSession switches focus to sessionID.
@@ -73,7 +73,7 @@ func (Base) CodeWidget(src, _ string) ggui.Widget {
 
 func (Base) DiffRows(diff *protocol.Diff, _, _ bool, _ int, onPick func(i int, shift bool)) ggui.Widget {
 	if diff == nil || len(diff.GetLines()) == 0 {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	rows := make([]ggui.Widget, 0, len(diff.GetLines()))
 	for i, l := range diff.GetLines() {
@@ -90,7 +90,7 @@ func (Base) DiffRows(diff *protocol.Diff, _, _ bool, _ int, onPick func(i int, s
 		}
 		line := widget.Text(fmt.Sprintf("%s%s", prefix, l.GetText())).Font(ggui.DefaultMonoFont()).Size(12).Color(col).NoWrap()
 		if onPick != nil {
-			rows = append(rows, ui.ButtonWith(line, func() { onPick(idx, false) }).Ghost().Pad(1, 6).Radius(3))
+			rows = append(rows, ui.ButtonWith(line, func(ggui.UI) { onPick(idx, false) }).Ghost().Pad(1, 6).Radius(3))
 		} else {
 			rows = append(rows, widget.Box(line).Pad(1, 6))
 		}
@@ -98,8 +98,8 @@ func (Base) DiffRows(diff *protocol.Diff, _, _ bool, _ int, onPick func(i int, s
 	return skin.Scroll(widget.Column(rows...).Stretch())
 }
 
-func (Base) Dialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget {
-	return ui.Dialog(open, content)
+func (Base) Dialog(title string, content ggui.Widget) ui.DialogOverlay {
+	return ui.Dialog(title, content)
 }
 
 func (Base) HasSession(string) bool          { return false }

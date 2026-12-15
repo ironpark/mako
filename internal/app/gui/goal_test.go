@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -18,7 +19,7 @@ func TestGoalBannerDisplaysAndOpensEditDialog(t *testing.T) {
 	t.Cleanup(func() { i18n.Set(old) })
 
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:    "s1",
 		State: protocol.StateRunning,
 		Agent: "codex",
@@ -56,20 +57,20 @@ func TestGoalBannerDisplaysAndOpensEditDialog(t *testing.T) {
 
 	p.Click(editBtn.Rect.Center())
 	p.Frame()
-	if !ggui.Peek(m.overlays.GoalOpen) || ggui.Peek(m.overlays.GoalText) != "ship unified goal status" {
-		t.Fatalf("goalDialog did not open prefilled: open=%v text=%q", ggui.Peek(m.overlays.GoalOpen), ggui.Peek(m.overlays.GoalText))
+	if !signal.Peek(m.overlays.GoalOpen) || signal.Peek(m.overlays.GoalText) != "ship unified goal status" {
+		t.Fatalf("goalDialog did not open prefilled: open=%v text=%q", signal.Peek(m.overlays.GoalOpen), signal.Peek(m.overlays.GoalText))
 	}
 
 	// Empty submission sets a validation error without closing.
-	m.overlays.GoalText.Set("   ")
+	signal.Set(m.overlays.GoalText, "   ")
 	m.submitGoal()
-	if ggui.Peek(m.overlays.GoalErr) == "" || !ggui.Peek(m.overlays.GoalOpen) {
-		t.Fatalf("expected empty objective error, open=%v err=%q", ggui.Peek(m.overlays.GoalOpen), ggui.Peek(m.overlays.GoalErr))
+	if signal.Peek(m.overlays.GoalErr) == "" || !signal.Peek(m.overlays.GoalOpen) {
+		t.Fatalf("expected empty objective error, open=%v err=%q", signal.Peek(m.overlays.GoalOpen), signal.Peek(m.overlays.GoalErr))
 	}
 
 	// Inactive goal hides the banner.
-	m.overlays.GoalOpen.Set(false)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.overlays.GoalOpen, false)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:    "s1",
 		State: protocol.StateRunning,
 		Agent: "codex",
@@ -92,7 +93,7 @@ func TestGoalBannerReactsToConnAndNodesUpdates(t *testing.T) {
 	t.Cleanup(func() { i18n.Set(old) })
 
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:            "s-omp",
 		NodeId:        "peer-1",
 		State:         protocol.StateRunning,
@@ -125,8 +126,8 @@ func TestGoalBannerReactsToConnAndNodesUpdates(t *testing.T) {
 	}
 
 	// Updating Conn and Nodes while the goal is displayed must reactively show Pause & Drop.
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "peer-1", Revision: protocol.RevisionProviderParity}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "peer-1", Revision: protocol.RevisionProviderParity}})
 	p.Frame()
 
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Pause goal"); !ok {

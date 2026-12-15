@@ -3,9 +3,9 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -33,7 +33,7 @@ func TestFileGitMarks(t *testing.T) {
 func TestFilesTabFollowsGitChanges(t *testing.T) {
 	m, p := daemonApp(t)
 	root, git := gitProject(t)
-	m.chrome.DetailTab.Set(filesTab)
+	signal.Set(m.chrome.DetailTab, filesTab)
 	m.launch("shell", "", root)
 	var painted map[string]bool
 	p.OnInspect(func(f *inspect.Frame) {
@@ -46,10 +46,10 @@ func TestFilesTabFollowsGitChanges(t *testing.T) {
 		}
 	})
 	probeUntil(t, p, "file status badges", func() bool { return painted["main.go"] && painted["M"] && painted["A"] })
-	plugins := ggui.Peek(m.plugins.List)
-	m.plugins.List.Set([]*protocol.PluginInfo{{Id: sourceControlPlugin, State: protocol.PluginDisabled}})
+	plugins := signal.Peek(m.plugins.List)
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: sourceControlPlugin, State: protocol.PluginDisabled}})
 	probeUntil(t, p, "no badges with Git disabled", func() bool { return painted["main.go"] && !painted["M"] && !painted["A"] })
-	m.plugins.List.Set(plugins)
+	signal.Set(m.plugins.List, plugins)
 	probeUntil(t, p, "badges after re-enabling Git", func() bool { return painted["main.go"] && painted["M"] && painted["A"] })
 	git("add", "-A")
 	git("commit", "-qm", "Save changes")

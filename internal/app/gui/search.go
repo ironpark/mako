@@ -13,7 +13,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -33,11 +35,11 @@ type quickFiles struct {
 
 // openQuickOpen shows quick open, reading the project's files again.
 func (m *model) openQuickOpen() {
-	root := ggui.Untrack(m.filesRoot)
+	root := signal.Untrack(m.filesRoot)
 	if root.Path == "" {
 		return
 	}
-	m.pickers.QuickQuery.Set("")
+	signal.Set(m.pickers.QuickQuery, "")
 	cur := m.pickers.quickFiles
 	if cur.Root != root {
 		cur = quickFiles{Root: root}
@@ -45,7 +47,7 @@ func (m *model) openQuickOpen() {
 	cur.Loading = true
 	m.pickers.quickFiles = cur
 	m.refreshQuick()
-	m.pickers.QuickOpen.Set(true)
+	signal.Set(m.pickers.QuickOpen, true)
 	m.listProjectFiles(root, func(r *protocol.SearchResult, err error) {
 		if m.pickers.quickFiles.Root != root {
 			return
@@ -165,29 +167,29 @@ func (m *model) openSearch() { m.overlays.openSearch() }
 // line found opens its file there and closes it.
 func searchDialog(m *model) ggui.Widget {
 	content := ggui.If(m.overlays.SearchOpen, func() ggui.Widget { return widget.Box(searchPanel(m)).Height(560) })
-	return ui.Dialog(m.overlays.SearchOpen, content).Title(T("Search the project")).Width(760)
+	return surface.Present(m.overlays.SearchOpen, ui.Dialog(T("Search the project"), content).Width(760))
 }
 
 // runSearch searches the project shown for what the Search field holds.
 func (m *model) runSearch() {
-	root := ggui.Untrack(m.filesRoot)
-	q := ggui.Peek(m.overlays.SearchQuery)
+	root := signal.Untrack(m.filesRoot)
+	q := signal.Peek(m.overlays.SearchQuery)
 	if root.Path == "" || strings.TrimSpace(q) == "" {
 		return
 	}
-	m.overlays.Search.Set(searchView{Root: root, Query: q, Loading: true})
+	signal.Set(m.overlays.Search, searchView{Root: root, Query: q, Loading: true})
 	req := &protocol.Search{NodeId: m.remoteID(root.Node), Root: root.Path, Query: q}
 	fetch(m, 25*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SearchResult, error) {
 		return c.Search(ctx, req)
 	}, func(r *protocol.SearchResult, err error) {
-		if cur := ggui.Peek(m.overlays.Search); cur.Root != root || cur.Query != q {
+		if cur := signal.Peek(m.overlays.Search); cur.Root != root || cur.Query != q {
 			return // another search since
 		}
 		next := searchView{Root: root, Query: q, Result: r}
 		if err != nil {
 			next.Err = nodeErr(err)
 		}
-		m.overlays.Search.Set(next)
+		signal.Set(m.overlays.Search, next)
 	})
 }
 
@@ -245,7 +247,7 @@ func searchResults(m *model, v searchView) ggui.Widget {
 			widget.Box(widget.Text(fmt.Sprint(match.GetLine())).Style(mono).Color(skin.ExtraMuted).NoWrap()).Width(36),
 			widget.Expanded(markQuery(text, v.Query, fold, mono)),
 		).Gap(4)
-		rows = append(rows, ui.ButtonWith(row, func() { m.overlays.closeSearch(); m.openFileAt(it, int(line)) }).Ghost().Pad(2, 12, 2, 18).Radius(0).
+		rows = append(rows, ui.ButtonWith(row, func(ggui.UI) { m.overlays.closeSearch(); m.openFileAt(it, int(line)) }).Ghost().Pad(2, 12, 2, 18).Radius(0).
 			Name(fmt.Sprintf("%s:%d", match.GetPath(), match.GetLine())))
 	}
 	note := Tf("%d results in %d files", len(v.Result.GetMatches()), files)

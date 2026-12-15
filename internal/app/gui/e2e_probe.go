@@ -4,9 +4,10 @@ import (
 	"context"
 
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -30,7 +31,7 @@ func NewAppProbe(cfg *config.Config, addr string, size ggui.Size) *AppProbe {
 	}
 	m := newModel(cfg, addr)
 	if addr != "" {
-		m.Prefs.Update(func(p prefs) prefs {
+		signal.Update(m.Prefs, func(p prefs) prefs {
 			p.DaemonMode = "external"
 			p.Daemon = addr
 			return p
@@ -104,14 +105,12 @@ func NewUiTreeProbe(tree *protocol.UiNode, onEvent func(id, kind, value string),
 		if tree == nil {
 			return ggui.Widget(v.node(&protocol.UiNode{Kind: "column"}, false))
 		}
-		return probeTreeRoot{
+		return surface.Widget(probeTreeRoot{
 			child: v.node(tree, false),
 			fill:  tree.GetFill(),
-		}
+		})
 	}, size)
-	p.Setup(func() {
-		uitheme.Set(skin.Theme(skin.Light))
-	})
+	p.SetEnv(skin.Theme(skin.Light).Apply(ggui.Env{}))
 	p.Frame()
 	return p
 }
@@ -126,10 +125,10 @@ type probeTreeRoot struct {
 
 func (p probeTreeRoot) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p.fill {
-		return p.child.Layout(c, env)
+		return ggui.MeasureWidget(p.child, c, env)
 	}
 	loose := ggui.Constraints{MinW: c.MinW, MaxW: c.MaxW, MinH: 0, MaxH: c.MaxH}
-	return loose.Constrain(p.child.Layout(loose, env))
+	return loose.Constrain(ggui.MeasureWidget(p.child, loose, env))
 }
 
 func (p probeTreeRoot) Paint(dst *ggui.Canvas, r ggui.Rect) {

@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -416,7 +417,7 @@ func setProject(defs []project, p project) []project {
 // Changes ---------------------------------------------------------------------
 
 // projectsNow are the projects, as the workspace holds them.
-func (m *model) projectsNow() []project { return ggui.Peek(m.Spaces).Projects }
+func (m *model) projectsNow() []project { return signal.Peek(m.Spaces).Projects }
 
 // changeProjects changes the projects, the sections' names and the spaces
 // showing them, and moves what was kept by each section's ID in moved to
@@ -425,8 +426,8 @@ func (m *model) projectsNow() []project { return ggui.Peek(m.Spaces).Projects }
 // unless it is "", offers to put the projects, names and spaces back as
 // they were, and moves back what moved.
 func (m *model) changeProjects(notice string, moved map[string]string, fn func(l spaceList) spaceList) {
-	before := ggui.Peek(m.Spaces)
-	m.Spaces.Update(func(l spaceList) spaceList {
+	before := signal.Peek(m.Spaces)
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.Projects = slices.Clone(l.Projects)
 		l.Spaces = slices.Clone(l.Spaces)
 		l.Names = maps.Clone(l.Names)
@@ -450,8 +451,8 @@ func (m *model) changeProjects(notice string, moved map[string]string, fn func(l
 	if notice == "" || m.toaster == nil {
 		return
 	}
-	m.toaster.Push(ui.Toast(notice, "").Action(T("Undo"), func() {
-		m.Spaces.Update(func(now spaceList) spaceList {
+	m.toaster.Push(ui.Toast(notice, "").Action(T("Undo"), func(turn ggui.UI) {
+		turn.Update(m.Spaces, func(now spaceList) spaceList {
 			// The projects, names and spaces' projects as they were; the
 			// rest as it is now.
 			now.Projects, now.Names, now.Looks = before.Projects, before.Names, before.Looks
@@ -670,7 +671,7 @@ func (m *model) joinClones(sessions []*protocol.SessionInfo) {
 		}
 	}
 	apply := func(edits ...edit) {
-		m.Spaces.Update(func(l spaceList) spaceList {
+		signal.Update(m.Spaces, func(l spaceList) spaceList {
 			for _, e := range edits {
 				i := projectByID(l.Projects, e.id)
 				if i < 0 || e.root >= len(l.Projects[i].Roots) {
@@ -693,7 +694,7 @@ func (m *model) joinClones(sessions []*protocol.SessionInfo) {
 	nodes := m.sessions.peekNodes()
 	for _, j := range joins {
 		body := Tf("%s on %s joined %s, as a clone of its repository.", projectName(j.at.Path), nodeName(nodes, j.at.Node), j.into)
-		m.toaster.Push(ui.Toast(T("A new place for a project's folder"), body).Action(T("Take out"), func() { apply(j.undo) }))
+		m.toaster.Push(ui.Toast(T("A new place for a project's folder"), body).Action(T("Take out"), func(ggui.UI) { apply(j.undo) }))
 	}
 }
 
@@ -703,7 +704,7 @@ func (m *model) joinClones(sessions []*protocol.SessionInfo) {
 // tabs a space kept for it.
 func (m *model) migrateProjectKeys() {
 	sections, moved := map[string]string{}, map[string]string{}
-	for _, r := range ggui.Peek(m.Prefs).Projects {
+	for _, r := range signal.Peek(m.Prefs).Projects {
 		if r.Remote != "" {
 			sections[dirKey(r.Node, r.Path)] = "repo:" + r.Remote
 			moved[projectContext(dirKey(r.Node, r.Path))] = projectContext("repo:" + r.Remote)
@@ -718,11 +719,11 @@ func (m *model) migrateProjectKeys() {
 
 // movePins moves the pins of each section in moved to the one it maps to.
 func (m *model) movePins(moved map[string]string) {
-	pins := ggui.Peek(m.Spaces).PinnedProjects
+	pins := signal.Peek(m.Spaces).PinnedProjects
 	if !slices.ContainsFunc(pins, func(k scopeKey) bool { _, ok := moved[k.Section]; return ok }) {
 		return
 	}
-	m.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		out := make([]scopeKey, 0, len(l.PinnedProjects))
 		for _, k := range l.PinnedProjects {
 			k.Section = cmp.Or(moved[k.Section], k.Section)

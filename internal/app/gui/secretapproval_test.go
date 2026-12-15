@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/ggui/platform"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/sys/secretseal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -134,13 +135,13 @@ func secretModel(t *testing.T, fd *fakeSecretDaemon, a *protocol.Approval) *mode
 	t.Setenv("MAKO_HOME", t.TempDir())
 	useEnglish(t)
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
 	if fd != nil {
 		m.link.setDaemon(fd.sock)
 		m.link.setLinked(true)
 		t.Cleanup(func() { m.link.hangUp() })
 	}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning, Approval: a}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning, Approval: a}})
 	return m
 }
 
@@ -191,14 +192,14 @@ func TestASecretIsNeverAllowedWithoutOne(t *testing.T) {
 	fd := startFakeSecretDaemon(t, func(*protocol.AnswerApproval) error { return nil })
 	a := secretApproval(t, "a1", key)
 	m := secretModel(t, fd, a)
-	m.layout.Selected.Set("s")
+	signal.Set(m.layout.Selected, "s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 600))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
 
-	m.askBatchApproveAll(collectInboxItems(ggui.Peek(m.sessions.Sessions), nil), nil)
-	if c := ggui.Peek(m.overlays.Confirmation); c.Title != "" {
+	m.askBatchApproveAll(collectInboxItems(signal.Peek(m.sessions.Sessions), nil), nil)
+	if c := signal.Peek(m.overlays.Confirmation); c.Title != "" {
 		t.Fatalf("a batch allow was offered: %q", c.Title)
 	}
 	m.answerSelected(protocol.DecisionAllow)
@@ -223,7 +224,7 @@ func TestASecretIsNeverAllowedWithoutOne(t *testing.T) {
 func TestTheSecretCard(t *testing.T) {
 	key, _ := secretseal.NewKey()
 	m := secretModel(t, nil, secretApproval(t, "a1", key))
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "studio"}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "studio"}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
 	defer p.Close()
 	p.Frame()
@@ -251,8 +252,8 @@ func TestTheSecretCard(t *testing.T) {
 			t.Errorf("%s is laid out at %v", name, b.Rect)
 		}
 	}
-	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
-	d.text.Set("hunter22")
+	d := m.secretDraftOf("s", signal.Peek(m.approvalOfSession("s")))
+	signal.Set(d.text, "hunter22")
 	p.Frame()
 	sem = p.Semantics()
 	if strings.Contains(sem.String(), "hunter22") {
@@ -266,14 +267,14 @@ func TestTheSecretCard(t *testing.T) {
 		t.Fatal("send is not offered once typed")
 	}
 	// On several lines, what was typed stays.
-	d.multiline.Set(true)
+	signal.Set(d.multiline, true)
 	p.Frame()
 	if field, ok := p.Semantics().Find(ggui.RoleTextField, "Secret"); !ok || field.Value != strings.Repeat("•", 8) {
 		t.Fatalf("on several lines the field shows %q", field.Value)
 	}
 
 	// A request without a key can only be declined.
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", State: protocol.StateRunning, Approval: secretApproval(t, "a2", nil)}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", State: protocol.StateRunning, Approval: secretApproval(t, "a2", nil)}})
 	p.Frame()
 	sem = p.Semantics()
 	if _, ok := sem.Find(ggui.RoleTextField, "Secret"); ok || !strings.Contains(sem.String(), "no key to seal") {
@@ -296,8 +297,8 @@ func TestASecretIsSealedAndWaitsForTheDaemon(t *testing.T) {
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
-	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
-	d.text.Set("hunter22")
+	d := m.secretDraftOf("s", signal.Peek(m.approvalOfSession("s")))
+	signal.Set(d.text, "hunter22")
 	p.Frame()
 	p.Tap("Send secret")
 	frameUntil(t, p, func() bool { return len(fd.gotAnswers()) == 1 })
@@ -324,7 +325,7 @@ func TestASecretIsSealedAndWaitsForTheDaemon(t *testing.T) {
 	}
 	close(release)
 	frameUntil(t, p, func() bool { s, _ := m.session("s"); return s.GetApproval() == nil })
-	if d.text.Get() != "" {
+	if signal.Get(d.text) != "" {
 		t.Fatal("what was typed was kept")
 	}
 	if len(m.overlays.secretDrafts) != 0 {
@@ -344,12 +345,12 @@ func TestARefusedSecretStaysTyped(t *testing.T) {
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
-	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
-	d.text.Set("hunter22")
-	m.answerSecretApproval("s", ggui.Peek(m.approvalOfSession("s")))
-	frameUntil(t, p, func() bool { return d.err.Get() != "" })
-	if d.text.Get() != "hunter22" || d.sending.Get() {
-		t.Fatalf("after a refusal: typed %q, sending %v", d.text.Get(), d.sending.Get())
+	d := m.secretDraftOf("s", signal.Peek(m.approvalOfSession("s")))
+	signal.Set(d.text, "hunter22")
+	m.answerSecretApproval("s", signal.Peek(m.approvalOfSession("s")))
+	frameUntil(t, p, func() bool { return signal.Get(d.err) != "" })
+	if signal.Get(d.text) != "hunter22" || signal.Get(d.sending) {
+		t.Fatalf("after a refusal: typed %q, sending %v", signal.Get(d.text), signal.Get(d.sending))
 	}
 	if s, _ := m.session("s"); s.GetApproval().GetId() != "a1" {
 		t.Fatal("a refused secret's card went")
@@ -359,19 +360,19 @@ func TestARefusedSecretStaysTyped(t *testing.T) {
 		t.Fatalf("the refusal shows:\n%s", sem)
 	}
 	// Nothing typed sends nothing.
-	d.text.Set("")
-	m.answerSecretApproval("s", ggui.Peek(m.approvalOfSession("s")))
-	if d.err.Get() != "Type the secret first." || len(fd.gotAnswers()) != 1 {
-		t.Fatalf("an empty secret: %q, %d answers", d.err.Get(), len(fd.gotAnswers()))
+	signal.Set(d.text, "")
+	m.answerSecretApproval("s", signal.Peek(m.approvalOfSession("s")))
+	if signal.Get(d.err) != "Type the secret first." || len(fd.gotAnswers()) != 1 {
+		t.Fatalf("an empty secret: %q, %d answers", signal.Get(d.err), len(fd.gotAnswers()))
 	}
 	// Declined, what was typed goes.
-	d.text.Set("hunter22")
+	signal.Set(d.text, "hunter22")
 	p.Tap("Decline")
 	frameUntil(t, p, func() bool { return len(fd.gotAnswers()) == 2 })
 	if got := fd.gotAnswers()[1]; got.GetDecision() != protocol.DecisionDeny || len(got.GetSecret()) != 0 {
 		t.Fatalf("declined with %v", got)
 	}
-	if d.text.Get() != "" {
+	if signal.Get(d.text) != "" {
 		t.Fatal("a declined secret's draft was kept")
 	}
 }
@@ -468,10 +469,10 @@ func TestSecretHardeningPlainTextTrustedBadgeAndDraftRetention(t *testing.T) {
 	// retainSecretDrafts clears and deletes drafts for vanished approvals.
 	m := newModel(config.Default(), "")
 	d := m.secretDraftOf("s1", a)
-	d.text.Set("super-secret")
+	signal.Set(d.text, "super-secret")
 	m.retainSecretDrafts(nil)
-	if len(m.overlays.secretDrafts) != 0 || ggui.Peek(d.text) != "" {
-		t.Fatalf("retainSecretDrafts did not clear/drop draft: len=%d text=%q", len(m.overlays.secretDrafts), ggui.Peek(d.text))
+	if len(m.overlays.secretDrafts) != 0 || signal.Peek(d.text) != "" {
+		t.Fatalf("retainSecretDrafts did not clear/drop draft: len=%d text=%q", len(m.overlays.secretDrafts), signal.Peek(d.text))
 	}
 }
 
@@ -510,7 +511,7 @@ func TestSecretApprovalAuthenticatesBeforeSending(t *testing.T) {
 	key, _ := secretseal.NewKey()
 	fd := startFakeSecretDaemon(t, func(*protocol.AnswerApproval) error { return nil })
 	m := secretModel(t, fd, secretApproval(t, "a1", key))
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "studio"}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "studio"}})
 
 	stub := &platform.StubAuthenticator{Available: true}
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
@@ -519,8 +520,8 @@ func TestSecretApprovalAuthenticatesBeforeSending(t *testing.T) {
 	m.post = p.Post
 	p.Frame()
 
-	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
-	d.text.Set("hunter22")
+	d := m.secretDraftOf("s", signal.Peek(m.approvalOfSession("s")))
+	signal.Set(d.text, "hunter22")
 	p.Frame()
 	p.Tap("Send secret")
 
@@ -543,7 +544,7 @@ func TestSecretApprovalAuthenticatesBeforeSending(t *testing.T) {
 	if err != nil || string(plain) != "hunter22" {
 		t.Fatalf("opened %q, %v", plain, err)
 	}
-	if d.text.Get() != "" {
+	if signal.Get(d.text) != "" {
 		t.Fatal("draft secret was not cleared after send")
 	}
 }
@@ -573,17 +574,17 @@ func TestSecretApprovalAuthRefusalKeepsSecretAndDoesNotSend(t *testing.T) {
 			m.post = p.Post
 			p.Frame()
 
-			d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
-			d.text.Set("hunter22")
+			d := m.secretDraftOf("s", signal.Peek(m.approvalOfSession("s")))
+			signal.Set(d.text, "hunter22")
 			p.Frame()
 			p.Tap("Send secret")
 
-			frameUntil(t, p, func() bool { return d.err.Get() != "" })
+			frameUntil(t, p, func() bool { return signal.Get(d.err) != "" })
 			if got := fd.gotAnswers(); len(got) != 0 {
 				t.Fatalf("secret was sent despite auth refusal: %v", got)
 			}
-			if d.text.Get() != "hunter22" || d.authenticating.Get() || d.sending.Get() {
-				t.Fatalf("after auth refusal: text=%q authenticating=%v sending=%v", d.text.Get(), d.authenticating.Get(), d.sending.Get())
+			if signal.Get(d.text) != "hunter22" || signal.Get(d.authenticating) || signal.Get(d.sending) {
+				t.Fatalf("after auth refusal: text=%q authenticating=%v sending=%v", signal.Get(d.text), signal.Get(d.authenticating), signal.Get(d.sending))
 			}
 			if s, _ := m.session("s"); s.GetApproval().GetId() != "a1" {
 				t.Fatal("approval card disappeared after auth refusal")
@@ -617,8 +618,8 @@ func TestSecretApprovalAuthInFlightBlocksResendAndWithdrawnApproval(t *testing.T
 	m.post = p.Post
 	p.Frame()
 
-	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
-	d.text.Set("hunter22")
+	d := m.secretDraftOf("s", signal.Peek(m.approvalOfSession("s")))
+	signal.Set(d.text, "hunter22")
 	p.Frame()
 	p.Tap("Send secret")
 
@@ -636,17 +637,17 @@ func TestSecretApprovalAuthInFlightBlocksResendAndWithdrawnApproval(t *testing.T
 		t.Fatalf("expected disabled Decline button while authenticating:\n%s", sem)
 	}
 	// Duplicate sends and decline calls are ignored while authentication is in flight.
-	m.answerSecretApproval("s", ggui.Peek(m.approvalOfSession("s")))
-	m.declineSecret("s", ggui.Peek(m.approvalOfSession("s")))
+	m.answerSecretApproval("s", signal.Peek(m.approvalOfSession("s")))
+	m.declineSecret("s", signal.Peek(m.approvalOfSession("s")))
 	if len(blocker.recordedCalls()) != 1 {
 		t.Fatalf("duplicate auth calls = %v, want 1", blocker.recordedCalls())
 	}
 
 	// If the approval is withdrawn before auth completes, succeeding auth must not send.
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning}})
-	m.retainSecretDrafts(ggui.Peek(m.sessions.Sessions))
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning}})
+	m.retainSecretDrafts(signal.Peek(m.sessions.Sessions))
 	blocker.release <- nil
-	frameUntil(t, p, func() bool { return !d.authenticating.Get() })
+	frameUntil(t, p, func() bool { return !signal.Get(d.authenticating) })
 	p.Frame()
 	if got := fd.gotAnswers(); len(got) != 0 {
 		t.Fatalf("withdrawn approval still sent secret: %v", got)
@@ -665,8 +666,8 @@ func TestSecretApprovalSkipsAuthWhenAuthenticatorUnavailable(t *testing.T) {
 	m.post = p.Post
 	p.Frame()
 
-	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
-	d.text.Set("hunter22")
+	d := m.secretDraftOf("s", signal.Peek(m.approvalOfSession("s")))
+	signal.Set(d.text, "hunter22")
 	p.Frame()
 	p.Tap("Send secret")
 

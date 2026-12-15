@@ -9,6 +9,8 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 func TestBackdropPlacesAsACSSBackgroundDoes(t *testing.T) {
@@ -78,7 +80,7 @@ func TestASoftenedBackdropIsPlacedAsTheImageIs(t *testing.T) {
 	placed := func(img *widget.AsyncImageWidget, b backdrop) ggui.Rect {
 		t.Helper()
 		layer := &backdropImage{img: img.Fit(ggui.FitFill), b: b.normalized(), scale: 1}
-		p := ggui.NewProbe(layer, room.Size)
+		p := ggui.NewProbe(surface.Widget(layer), room.Size)
 		defer p.Close()
 		if !p.WaitFor(func() bool { p.Frame(); return img.Status() == ggui.Ready }, 5*time.Second) {
 			t.Fatalf("the image did not load: %v", img.Err())

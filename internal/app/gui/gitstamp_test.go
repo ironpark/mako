@@ -6,8 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -44,10 +43,10 @@ func TestTheGitTabFollowsItsRepositorysSessions(t *testing.T) {
 	m, p := daemonApp(t)
 	project, git := gitProject(t)
 
-	m.chrome.DetailTab.Set(gitTab)
+	signal.Set(m.chrome.DetailTab, gitTab)
 	m.launch("shell", "", project)
 	scope := func() string {
-		return ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+		return signal.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 	}
 	showGitView(t, m, p, scope, "History")
 	probeUntil(t, p, "initial history", func() bool {

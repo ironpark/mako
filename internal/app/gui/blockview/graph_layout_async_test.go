@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -87,7 +88,7 @@ func graphProbe(t *testing.T, form *blockForm, graph func() *protocol.UiNode, re
 	t.Helper()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = rev.Get()
+			_ = signal.Get(rev)
 			form.redraw()
 			v := &treeView{block: "plugin:test/async", form: form}
 			return v.node(graph(), false)
@@ -164,7 +165,7 @@ func TestPluginGraphForceLayoutSupersededByTopologyChange(t *testing.T) {
 	interim := st.layout
 
 	cur = asyncGraph("/g", n+5)
-	rev.Update(func(x int) int { return x + 1 })
+	signal.Update(rev, func(x int) int { return x + 1 })
 	p.Frame()
 	second := gate.nextJob(t)
 	if first.ctx.Err() == nil {
@@ -222,7 +223,7 @@ func TestPluginGraphFormCloseCancelsForceLayout(t *testing.T) {
 	assertLayoutMatches(t, st.layout, interim)
 
 	// Closing is not terminal: the same graph drawn again lays out anew.
-	rev.Update(func(x int) int { return x + 1 })
+	signal.Update(rev, func(x int) int { return x + 1 })
 	p.Frame()
 	gate.nextJob(t).finish()
 	if !p.WaitFor(func() bool { return !st.layoutPending() }, 5*time.Second) {
@@ -270,7 +271,7 @@ func TestPluginGraphForceLayoutRapidTopologyChanges(t *testing.T) {
 	p := graphProbe(t, form, func() *protocol.UiNode { return cur }, rev)
 	for i := range 20 {
 		cur = asyncGraph("/g", asyncForceLayoutMinNodes+i)
-		rev.Update(func(x int) int { return x + 1 })
+		signal.Update(rev, func(x int) int { return x + 1 })
 		p.Frame()
 	}
 	st := form.graphState("/g")

@@ -16,7 +16,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -194,46 +196,46 @@ func (m *model) askSwitchAgentIn(windowID, id, preselectTarget, note string) {
 	if ag, _ := agentspec.SplitTarget(chosen); ag != "" && m.post != nil {
 		m.ensureAgentCatalog(ag)
 	}
-	budget := transcript.NormalizeHandoffBudget(ggui.Peek(m.settings.HandoffBudget))
+	budget := transcript.NormalizeHandoffBudget(signal.Peek(m.settings.HandoffBudget))
 	st := m.overlays.SwitchAgent
-	st.WindowID.Set(windowID)
-	st.SessionID.Set(id)
-	st.Target.Set(chosen)
-	st.Model.Set("")
-	st.Budget.Set(strconv.Itoa(budget))
-	st.Note.Set(strings.TrimSpace(note))
-	st.Err.Set("")
-	st.Switching.Set(false)
-	st.Open.Set(true)
+	signal.Set(st.WindowID, windowID)
+	signal.Set(st.SessionID, id)
+	signal.Set(st.Target, chosen)
+	signal.Set(st.Model, "")
+	signal.Set(st.Budget, strconv.Itoa(budget))
+	signal.Set(st.Note, strings.TrimSpace(note))
+	signal.Set(st.Err, "")
+	signal.Set(st.Switching, false)
+	signal.Set(st.Open, true)
 }
 
 func (m *model) submitSwitchAgent() {
 	st := m.overlays.SwitchAgent
-	if ggui.Peek(st.Switching) {
+	if signal.Peek(st.Switching) {
 		return
 	}
-	id := ggui.Peek(st.SessionID)
+	id := signal.Peek(st.SessionID)
 	s, ok := m.session(id)
 	if !ok {
-		st.Open.Set(false)
+		signal.Set(st.Open, false)
 		return
 	}
-	target := strings.TrimSpace(ggui.Peek(st.Target))
+	target := strings.TrimSpace(signal.Peek(st.Target))
 	if target == "" {
-		st.Err.Set(T("Choose an agent to hand off to."))
+		signal.Set(st.Err, T("Choose an agent to hand off to."))
 		return
 	}
 	toAgent, toProfile := agentspec.SplitTarget(target)
-	toModel := strings.TrimSpace(ggui.Peek(st.Model))
-	budget, _ := strconv.Atoi(strings.TrimSpace(ggui.Peek(st.Budget)))
+	toModel := strings.TrimSpace(signal.Peek(st.Model))
+	budget, _ := strconv.Atoi(strings.TrimSpace(signal.Peek(st.Budget)))
 	if budget <= 0 {
-		budget = transcript.NormalizeHandoffBudget(ggui.Peek(m.settings.HandoffBudget))
+		budget = transcript.NormalizeHandoffBudget(signal.Peek(m.settings.HandoffBudget))
 	}
-	note := strings.TrimSpace(ggui.Peek(st.Note))
-	windowID := ggui.Peek(st.WindowID)
+	note := strings.TrimSpace(signal.Peek(st.Note))
+	windowID := signal.Peek(st.WindowID)
 
-	st.Err.Set("")
-	st.Switching.Set(true)
+	signal.Set(st.Err, "")
+	signal.Set(st.Switching, true)
 
 	req := &protocol.SwitchSessionAgent{
 		NodeId:       m.remoteID(s.GetNodeId()),
@@ -244,7 +246,7 @@ func (m *model) submitSwitchAgent() {
 		BudgetTokens: int32(budget),
 		Note:         note,
 	}
-	ggui.Async(func() (*protocol.SwitchSessionAgentResult, error) {
+	signal.Async(func() (*protocol.SwitchSessionAgentResult, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -253,12 +255,12 @@ func (m *model) submitSwitchAgent() {
 		}
 		return c.SwitchSessionAgent(ctx, req)
 	}, func(res *protocol.SwitchSessionAgentResult, err error) {
-		st.Switching.Set(false)
+		signal.Set(st.Switching, false)
 		if err != nil {
-			st.Err.Set(nodeErr(err))
+			signal.Set(st.Err, nodeErr(err))
 			return
 		}
-		st.Open.Set(false)
+		signal.Set(st.Open, false)
 		m.applySwitchAgentResult(id, windowID, toAgent, toProfile, res)
 	})
 }
@@ -287,12 +289,12 @@ func (m *model) applySwitchAgentResult(id, windowID, toAgent, toProfile string, 
 	m.reattachSession(id)
 	if state := m.sessions.chatOf(id); state != nil {
 		state.whole = true
-		state.agent.Set("")
-		state.older.Set(chatPages{})
-		state.pending.Set(nil)
-		state.live.Set(nil)
+		signal.Set(state.agent, "")
+		signal.Set(state.older, chatPages{})
+		signal.Set(state.pending, nil)
+		signal.Set(state.live, nil)
 		if state.menu != nil {
-			state.menu.commands.Set(nil)
+			signal.Set(state.menu.commands, nil)
 			state.menu.read = time.Time{}
 		}
 		if state.loading {
@@ -385,15 +387,15 @@ func agentSwitchMenu(m *model, id, agentName, profile string) ggui.Widget {
 		)
 	}
 	targets := m.switchTargets(id)
-	var items []ggui.Widget
+	var items []ui.MenuEntry
 	for _, t := range targets {
 		tgt := t
-		items = append(items, ui.MenuItem(targetLabel(tgt), func() { m.askSwitchAgent(id, tgt) }).Checked(tgt == curTarget))
+		items = append(items, ui.MenuItem(targetLabel(tgt), func(ggui.UI) { m.askSwitchAgent(id, tgt) }).Checked(tgt == curTarget))
 	}
 	if len(items) > 0 {
 		items = append(items, ui.MenuSeparator())
 	}
-	items = append(items, ui.MenuItem(T("Switch agent with options…"), func() { m.askSwitchAgent(id, "") }))
+	items = append(items, ui.MenuItem(T("Switch agent with options…"), func(ggui.UI) { m.askSwitchAgent(id, "") }))
 
 	chip := widget.Box(widget.Row(
 		agentGlyph(agentName, skin.Muted).Size(14),
@@ -413,32 +415,32 @@ func switchAgentDialog(m *model) ggui.Widget { return switchAgentDialogIn(m, "")
 // appears in the window that opened it.
 func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
 	st := m.overlays.SwitchAgent
-	open := ggui.Bind(func() bool { return st.Open.Get() && st.WindowID.Get() == windowID }, func(v bool) {
+	open := ggui.Bind(func(read ggui.Read) bool { return read.Get(st.Open) && read.Get(st.WindowID) == windowID }, func(turn ggui.UI, v bool) {
 		switch {
 		case v:
-			st.WindowID.Set(windowID)
-			st.Open.Set(true)
-		case ggui.Peek(st.WindowID) == windowID:
-			st.Open.Set(false)
+			turn.Set(st.WindowID, windowID)
+			turn.Set(st.Open, true)
+		case turn.Peek(st.WindowID) == windowID:
+			turn.Set(st.Open, false)
 		}
 	})
 	body := ggui.Reactive(func() ggui.Widget {
-		if !open.Get() {
-			return widget.Box()
+		if !signal.Get(open) {
+			return widget.EmptyBox()
 		}
-		id := st.SessionID.Get()
+		id := signal.Get(st.SessionID)
 		s, ok := m.session(id)
 		if !ok {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		targets := m.switchTargets(id)
-		selectedTarget := st.Target.Get()
-		switching := st.Switching.Get()
-		errText := st.Err.Get()
+		selectedTarget := signal.Get(st.Target)
+		switching := signal.Get(st.Switching)
+		errText := signal.Get(st.Err)
 		curLabel := sessionLabel(s)
 
 		targetAgent, _ := agentspec.SplitTarget(selectedTarget)
-		catalog := m.settings.AgentCatalogs.Get()[targetAgent]
+		catalog := signal.Get(m.settings.AgentCatalogs)[targetAgent]
 		modelOpts := []string{""}
 		modelLabels := map[string]string{"": T("Agent default")}
 		for _, cm := range catalog {
@@ -448,16 +450,16 @@ func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
 			}
 		}
 
-		targetBinding := ggui.Bind(st.Target.Get, func(next string) {
-			st.Target.Set(next)
-			st.Model.Set("")
+		targetBinding := signal.Bind(signal.Getter(st.Target), func(next string) {
+			signal.Set(st.Target, next)
+			signal.Set(st.Model, "")
 			if ag, _ := agentspec.SplitTarget(next); ag != "" && m.post != nil {
 				m.ensureAgentCatalog(ag)
 			}
 		})
 
 		budgetOpts := slices.Clone(handoffBudgetOptions)
-		if curBudget := st.Budget.Get(); curBudget != "" && !slices.Contains(budgetOpts, curBudget) {
+		if curBudget := signal.Get(st.Budget); curBudget != "" && !slices.Contains(budgetOpts, curBudget) {
 			budgetOpts = append(budgetOpts, curBudget)
 		}
 
@@ -505,15 +507,15 @@ func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
 		if switching {
 			switchBtn = ui.ButtonWith(
 				widget.Row(ui.Spinner().Size(13), widget.Text(T("Switching…")).NoWrap()).Gap(6).Align(widget.AlignCenter),
-				func() {},
+				func(ggui.UI) {},
 			).Disabled(true)
 		} else {
-			switchBtn = ui.Button(T("Switch agent"), m.submitSwitchAgent).
+			switchBtn = ui.Button(T("Switch agent"), signal.Action(m.submitSwitchAgent)).
 				BindDisabled(ggui.Map(st.Target, func(v string) bool { return strings.TrimSpace(v) == "" }))
 		}
 		actions := widget.Row(
 			widget.Spacer(),
-			ui.Button(T("Cancel"), func() { st.Open.Set(false) }).Ghost(),
+			ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(st.Open, false) }).Ghost(),
 			switchBtn,
 		).Gap(8).Align(widget.AlignCenter)
 		rows = append(rows, actions)
@@ -521,10 +523,10 @@ func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
 		return widget.Column(rows...).Gap(12).Stretch()
 	})
 
-	return ui.Dialog(open, widget.Column(
+	return surface.Present(open, ui.Dialog("", widget.Column(
 		widget.Text(T("Switch agent mid-session")).Size(16).Weight(ggui.WeightSemibold),
 		body,
-	).Gap(12).Stretch()).Width(460).Name(T("Switch agent mid-session"))
+	).Gap(12).Stretch()).Width(460).Name(T("Switch agent mid-session")))
 }
 
 type handoffDividerMeta struct {
@@ -589,9 +591,9 @@ func handoffDivider(msg *protocol.ChatMessage) ggui.Widget {
 // handoffBudgetCard is the Settings ▸ Agents card configuring the daemon's
 // default token budget for mid-session agent handoffs.
 func handoffBudgetCard(m *model) ggui.Widget {
-	binding := ggui.Bind(func() string {
-		return strconv.Itoa(transcript.NormalizeHandoffBudget(m.settings.HandoffBudget.Get()))
-	}, func(v string) {
+	binding := ggui.Bind(func(read ggui.Read) string {
+		return strconv.Itoa(transcript.NormalizeHandoffBudget(read.Get(m.settings.HandoffBudget)))
+	}, func(turn ggui.UI, v string) {
 		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil {
 			return

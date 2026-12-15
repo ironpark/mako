@@ -11,13 +11,15 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func (m *model) ompQueueInline(id string, open ggui.Binding[bool]) ggui.Widget {
-	count := ggui.Derived(func() uint32 {
+	count := ggui.Derived(func(read ggui.Read) uint32 {
 		if !m.ompRPCControls(id) {
 			return 0
 		}
@@ -26,38 +28,38 @@ func (m *model) ompQueueInline(id string, open ggui.Binding[bool]) ggui.Widget {
 	})
 	return ggui.View(count, func(count uint32) ggui.Widget {
 		if count == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		label := Tf("OMP queue (%d)", count)
-		button := ui.ButtonWith(composerChip("list", label, false), func() { open.Set(true) }).
+		button := ui.ButtonWith(composerChip("list", label, false), func(turn ggui.UI) { turn.Set(open, true) }).
 			Ghost().Pad(0).Name(label)
 		return widget.Box(widget.Row(button).Align(widget.AlignCenter)).Pad(0, 0, 4, 0)
 	})
 }
 
 func (m *model) ompSteerButton(id string, state *chatState, disabled ggui.Readable[bool]) ggui.Widget {
-	visible := ggui.Derived(func() bool {
+	visible := ggui.Derived(func(read ggui.Read) bool {
 		s, _ := sessionIn(m.sessions.list(), id)
 		return m.ompRPCControls(id) && s.GetStatus() == protocol.AgentWorking && state.sendable()
 	})
-	blocked := ggui.Derived(func() bool { return disabled.Get() || state.ompSteering.Get() })
+	blocked := ggui.Derived(func(read ggui.Read) bool { return read.Get(disabled) || read.Get(state.ompSteering) })
 	return ggui.If(visible, func() ggui.Widget {
 		label := T("Steer with draft")
-		return ui.Tooltip(ui.ButtonWith(icon("send-horizontal").Size(16).Color(skin.Muted), func() { m.steerOMPQueue(id, state) }).
+		return ui.Tooltip(ui.ButtonWith(icon("send-horizontal").Size(16).Color(skin.Muted), func(ggui.UI) { m.steerOMPQueue(id, state) }).
 			Ghost().Pad(5).Radius(8).Name(label).BindDisabled(blocked), label)
 	})
 }
 
 func (m *model) steerOMPQueue(id string, state *chatState) {
 	draft := m.composerDraft(id)
-	attached := ggui.Peek(state.attached)
-	if ggui.Peek(state.ompSteering) || (strings.TrimSpace(draft) == "" && len(attached) == 0) {
+	attached := signal.Peek(state.attached)
+	if signal.Peek(state.ompSteering) || (strings.TrimSpace(draft) == "" && len(attached) == 0) {
 		return
 	}
 	m.expandDraft(id, state, draft, func(prompt string) {
 		s, _ := m.session(id)
-		if !m.ompRPCControls(id) || s.GetStatus() != protocol.AgentWorking || ggui.Peek(state.ompSteering) ||
-			m.composerDraft(id) != draft || !slices.Equal(ggui.Peek(state.attached), attached) {
+		if !m.ompRPCControls(id) || s.GetStatus() != protocol.AgentWorking || signal.Peek(state.ompSteering) ||
+			m.composerDraft(id) != draft || !slices.Equal(signal.Peek(state.attached), attached) {
 			return
 		}
 		var imagePaths, files []string
@@ -72,10 +74,10 @@ func (m *model) steerOMPQueue(id string, state *chatState) {
 		node := m.remoteID(s.GetNodeId())
 		local := m.onThisMachine(s.GetNodeId())
 		hostDraft := state.host.host
-		state.ompSteering.Set(true)
+		signal.Set(state.ompSteering, true)
 		state.host.setSendNote("")
 		prev, done := submitAfter(id)
-		ggui.Async(func() (struct{}, error) {
+		signal.Async(func() (struct{}, error) {
 			defer submitDone(id, done)
 			<-prev
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -90,7 +92,7 @@ func (m *model) steerOMPQueue(id string, state *chatState) {
 			}
 			return callOMPAction[struct{}](ctx, c, node, id, "queue.steer", ompview.QueueSteerRequest{Message: message, Images: images})
 		}, func(_ struct{}, err error) {
-			state.ompSteering.Set(false)
+			signal.Set(state.ompSteering, false)
 			if !m.sessions.isCurrentChat(id, state) {
 				return
 			}
@@ -118,15 +120,15 @@ func (m *model) abortOMPQueue(id string) {
 		return
 	}
 	state := m.chatState(id)
-	if ggui.Peek(state.ompSteering) {
+	if signal.Peek(state.ompSteering) {
 		return
 	}
 	s, _ := m.session(id)
 	node := m.remoteID(s.GetNodeId())
-	state.ompSteering.Set(true)
+	signal.Set(state.ompSteering, true)
 	state.host.setSendNote("")
 	prev, done := submitAfter(id)
-	ggui.Async(func() (ompview.QueueRestored, error) {
+	signal.Async(func() (ompview.QueueRestored, error) {
 		defer submitDone(id, done)
 		<-prev
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -149,7 +151,7 @@ func (m *model) abortOMPQueue(id string) {
 		}
 		return result, nil
 	}, func(r ompview.QueueRestored, err error) {
-		state.ompSteering.Set(false)
+		signal.Set(state.ompSteering, false)
 		state := m.chatState(id)
 		if err != nil {
 			state.host.setSendNote(Tf("Could not confirm the stop: %s", nodeErr(err)))
@@ -191,7 +193,7 @@ func (m *model) ompQueuePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 		}), func(a, b uint64) bool { return a == b })
 		var reads uint64
 		refresh := func() {
-			if !ggui.Peek(open) {
+			if !signal.Peek(open) {
 				return
 			}
 			reads++
@@ -201,63 +203,63 @@ func (m *model) ompQueuePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 					return
 				}
 				if err != nil {
-					note.Set(nodeErr(err))
-				} else if v.Revision >= ggui.Peek(view).Revision {
-					view.Set(v)
+					signal.Set(note, nodeErr(err))
+				} else if v.Revision >= signal.Peek(view).Revision {
+					signal.Set(view, v)
 				}
 			})
 		}
-		ggui.Effect(func() ggui.Cleanup {
-			revision.Get()
-			ggui.Untrack(func() struct{} { refresh(); return struct{}{} })
+		signal.Effect(func(read ggui.Read) ggui.Cleanup {
+			read.Get(revision)
+			signal.Untrack(func() struct{} { refresh(); return struct{}{} })
 			return nil
 		})
 		edit := func(op string, req ompview.QueueEditRequest) {
-			if ggui.Peek(busy) {
+			if signal.Peek(busy) {
 				return
 			}
-			busy.Set(true)
-			note.Set("")
+			signal.Set(busy, true)
+			signal.Set(note, "")
 			ompAction(m, id, op, req, func(result ompview.QueueEditResult, err error) {
-				busy.Set(false)
+				signal.Set(busy, false)
 				if err != nil {
-					note.Set(nodeErr(err))
+					signal.Set(note, nodeErr(err))
 				} else if !result.Applied {
-					note.Set(T("That message is no longer editable. The queue may have changed."))
+					signal.Set(note, T("That message is no longer editable. The queue may have changed."))
 				}
 				refresh()
 				m.link.pollNow()
 			})
 		}
 		setMode := func(queue ompview.QueueKind, mode ompview.QueueMode) {
-			if ggui.Peek(busy) {
+			if signal.Peek(busy) {
 				return
 			}
-			busy.Set(true)
-			note.Set("")
+			signal.Set(busy, true)
+			signal.Set(note, "")
 			ompAction(m, id, "queue.mode", ompview.QueueModeRequest{Queue: queue, Mode: mode}, func(v ompview.QueueView, err error) {
-				busy.Set(false)
+				signal.Set(busy, false)
 				if err != nil {
-					note.Set(nodeErr(err))
+					signal.Set(note, nodeErr(err))
 				} else {
 					reads++
-					vNow := ggui.Peek(view)
+					vNow := signal.Peek(view)
 					if vNow.Revision > v.Revision {
 						vNow.SteeringMode, vNow.FollowUpMode, vNow.InterruptMode = v.SteeringMode, v.FollowUpMode, v.InterruptMode
 						v = vNow
 					}
-					view.Set(v)
+					signal.Set(view, v)
 				}
 			})
 		}
 		body := ggui.Reactive(func() ggui.Widget {
-			v := view.Get()
+			v := signal.Get(view)
 			var parts []ggui.Widget
-			if message := note.Get(); message != "" {
+			if message := signal.Get(note); message != "" {
 				parts = append(parts, muted(widget.Text(message).Size(13)))
 			}
 			if v.Revision == 0 {
-				if note.Get() == "" {
+				if signal.Get(note) == "" {
 					parts = append(parts, widget.Row(ui.Spinner(), muted(widget.Text(T("Loading queue…")).Size(13))).Gap(8).Align(widget.AlignCenter))
 				}
 				return widget.Column(parts...).Gap(8).Stretch()
@@ -271,15 +273,15 @@ func (m *model) ompQueuePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 				ompQueueModeRow(T("Interrupt tools"), ompview.QueueInterrupt, v.InterruptMode, busy, setMode),
 			)
 			if len(v.Steering)+len(v.FollowUp) > 0 {
-				blocked := ggui.Derived(func() bool { return busy.Get() || m.chatState(id).ompSteering.Get() })
-				parts = append(parts, widget.Row(ui.Button(T("Stop and restore to draft"), func() {
+				blocked := ggui.Derived(func(read ggui.Read) bool { return read.Get(busy) || read.Get(m.chatState(id).ompSteering) })
+				parts = append(parts, widget.Row(ui.Button(T("Stop and restore to draft"), func(turn ggui.UI) {
 					m.abortOMPQueue(id)
-					open.Set(false)
+					turn.Set(open, false)
 				}).Outline().BindDisabled(blocked)))
 			}
 			return widget.Column(parts...).Gap(10).Stretch()
 		})
-		return keyedDialog(open, widget.Box(skin.Scroll(body)).MaxHeight(500).Pad(16)).Title(T("OMP queue")).Width(540)
+		return surface.Present(open, ui.Dialog(T("OMP queue"), skin.ScrollControls(widget.Box(skin.Scroll(body)).MaxHeight(500).Pad(16))).Width(540))
 	})
 }
 
@@ -316,12 +318,12 @@ func ompQueueLane(label string, queue ompview.QueueKind, revision uint64, messag
 }
 
 func ompQueueRowButton(glyph, label string, blocked ggui.Readable[bool], click func()) ggui.Widget {
-	return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(14).Color(skin.Muted), click).Ghost().Pad(4).Name(label).BindDisabled(blocked), label)
+	return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(14).Color(skin.Muted), signal.Action(click)).Ghost().Pad(4).Name(label).BindDisabled(blocked), label)
 }
 
 func ompQueueModeRow(label string, queue ompview.QueueKind, active ompview.QueueMode, blocked ggui.Readable[bool], set func(ompview.QueueKind, ompview.QueueMode)) ggui.Widget {
 	if active == "" {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	options := [2]ompview.QueueMode{ompview.QueueAll, ompview.QueueOneAtATime}
 	if queue == ompview.QueueInterrupt {
@@ -329,7 +331,7 @@ func ompQueueModeRow(label string, queue ompview.QueueKind, active ompview.Queue
 	}
 	rows := []ggui.Widget{widget.Expanded(muted(widget.Text(label).Size(13)))}
 	for _, mode := range options {
-		button := ui.Button(ompQueueModeLabel(mode), func() { set(queue, mode) }).Pad(4, 8).Radius(6).BindDisabled(blocked)
+		button := ui.Button(ompQueueModeLabel(mode), func(ggui.UI) { set(queue, mode) }).Pad(4, 8).Radius(6).BindDisabled(blocked)
 		if mode == active {
 			button.Outline()
 		} else {

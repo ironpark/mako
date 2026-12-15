@@ -3,6 +3,7 @@ package gui
 import (
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/termview"
 )
 
@@ -13,9 +14,9 @@ func followWindowFocus(m *model) {
 	if m.window == nil {
 		return
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		termview.SetWindowFocus(m.window.Focused().Get())
-		ggui.UntrackDo(m.syncClientActionsState)
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		termview.SetWindowFocus(read.Get(m.window.Focused()))
+		signal.UntrackDo(m.syncClientActionsState)
 		return nil
 	})
 	m.watchWindowKeymapFocus("", m.window.Focused())

@@ -5,7 +5,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // A settings page uses a wide window's room: past settingsWide its
@@ -67,9 +69,9 @@ func (s *settingsColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	default:
 		s.gutter = 0
 	}
-	s.headH = s.head.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
+	s.headH = ggui.MeasureWidget(s.head, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
 	bw := w - s.gutter
-	s.bodyH = s.body.Layout(ggui.Constraints{MinW: bw, MaxW: bw, MaxH: ggui.Unbounded}, env.With(settingsGutterKey, s.gutter)).H
+	s.bodyH = ggui.MeasureWidget(s.body, ggui.Constraints{MinW: bw, MaxW: bw, MaxH: ggui.Unbounded}, env.With(settingsGutterKey, s.gutter)).H
 	return c.Constrain(ggui.Sz(w, s.headH+pageGap+s.bodyH))
 }
 
@@ -100,8 +102,8 @@ func (s *sectionLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.gutter, _ = env.Get(settingsGutterKey)
 	body := ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}
 	if s.gutter > 0 {
-		s.headH = s.beside.Layout(ggui.Constraints{MaxW: s.gutter - settingsGutterGap, MaxH: ggui.Unbounded}, env).H
-		s.bodyH = s.body.Layout(body, env).H
+		s.headH = ggui.MeasureWidget(s.beside, ggui.Constraints{MaxW: s.gutter - settingsGutterGap, MaxH: ggui.Unbounded}, env).H
+		s.bodyH = ggui.MeasureWidget(s.body, body, env).H
 		s.top = besideTop
 		if b, ok := ggui.BaselineOf(s.body); ok {
 			if hb, ok := ggui.BaselineOf(s.beside); ok {
@@ -110,8 +112,8 @@ func (s *sectionLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		return c.Constrain(ggui.Sz(w, max(s.bodyH, s.top+s.headH)))
 	}
-	s.headH = s.over.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
-	s.bodyH = s.body.Layout(body, env).H
+	s.headH = ggui.MeasureWidget(s.over, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
+	s.bodyH = ggui.MeasureWidget(s.body, body, env).H
 	return c.Constrain(ggui.Sz(w, s.headH+sectionGap+s.bodyH))
 }
 
@@ -128,24 +130,24 @@ func (s *sectionLayout) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // section is a heading over its cards, or beside them on a wide page.
 func section(title string, children ...ggui.Widget) ggui.Widget {
-	return &sectionLayout{
+	return surface.Widget(&sectionLayout{
 		over:   widget.Box(muted(widget.Text(title).Size(12.5))).Pad(0, 4),
 		beside: widget.Text(title).Size(13).Weight(ggui.WeightMedium).Color(skin.Muted),
 		body:   widget.Column(children...).Gap(sectionGap).Stretch(),
-	}
+	})
 }
 
 // page is a settings page: its title and what it is for, over its
 // sections.
 func page(title, description string, sections ...ggui.Widget) ggui.Widget {
-	return &settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch()}
+	return surface.Widget(&settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch()})
 }
 
 // widePage is a settings page whose sections arrange into side-by-side
 // columns once the viewport is at least settingsTwoCol wide, dropping the
 // left headings' gutter so the columns use the full content width.
 func widePage(title, description string, sections ...ggui.Widget) ggui.Widget {
-	return &settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch(), twoCol: true}
+	return surface.Widget(&settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch(), twoCol: true})
 }
 
 func pageTitle(title, description string) ggui.Widget {
@@ -161,14 +163,14 @@ func pageTitle(title, description string) ggui.Widget {
 // of items in each wide column so every child widget is created once and
 // keeps its state across window resizes.
 func twoColumns(items []ggui.Widget, left, right []int) ggui.Widget {
-	return &twoColLayout{
+	return surface.Widget(&twoColLayout{
 		breakpoint: settingsTwoCol,
 		colGap:     settingsColumnGap,
 		rowGap:     pageGap,
 		items:      items,
 		left:       left,
 		right:      right,
-	}
+	})
 }
 
 type twoColLayout struct {
@@ -195,7 +197,7 @@ func (l *twoColLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			if i > 0 {
 				y += l.rowGap
 			}
-			sz := item.Layout(childC, env)
+			sz := ggui.MeasureWidget(item, childC, env)
 			l.rects[i] = ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, sz.H))
 			y += sz.H
 		}
@@ -209,7 +211,7 @@ func (l *twoColLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if k > 0 {
 			leftY += l.rowGap
 		}
-		sz := l.items[idx].Layout(childC, colEnv)
+		sz := ggui.MeasureWidget(l.items[idx], childC, colEnv)
 		l.rects[idx] = ggui.Rct(ggui.Pt(0, leftY), ggui.Sz(colW, sz.H))
 		leftY += sz.H
 	}
@@ -217,7 +219,7 @@ func (l *twoColLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if k > 0 {
 			rightY += l.rowGap
 		}
-		sz := l.items[idx].Layout(childC, colEnv)
+		sz := ggui.MeasureWidget(l.items[idx], childC, colEnv)
 		l.rects[idx] = ggui.Rct(ggui.Pt(colW+l.colGap, rightY), ggui.Sz(colW, sz.H))
 		rightY += sz.H
 	}
@@ -247,12 +249,12 @@ func responsiveGrid(breakpoint float64, cols int, colGap, rowGap float64, items 
 // by colsFor from the available width, keeping each child widget alive
 // across resizes.
 func responsiveColumns(colsFor func(w float64) int, colGap, rowGap float64, items ...ggui.Widget) ggui.Widget {
-	return &responsiveGridLayout{
+	return surface.Widget(&responsiveGridLayout{
 		colsFor: colsFor,
 		colGap:  colGap,
 		rowGap:  rowGap,
 		items:   items,
-	}
+	})
 }
 
 type responsiveGridLayout struct {
@@ -277,7 +279,7 @@ func (g *responsiveGridLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 			if i > 0 {
 				y += g.rowGap
 			}
-			sz := item.Layout(childC, env)
+			sz := ggui.MeasureWidget(item, childC, env)
 			g.rects[i] = ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, sz.H))
 			y += sz.H
 		}
@@ -295,7 +297,7 @@ func (g *responsiveGridLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 		rowEnd := min(rowStart+cols, len(g.items))
 		for i := rowStart; i < rowEnd; i++ {
 			col := i - rowStart
-			sz := g.items[i].Layout(childC, colEnv)
+			sz := ggui.MeasureWidget(g.items[i], childC, colEnv)
 			g.rects[i] = ggui.Rct(ggui.Pt(float64(col)*(colW+g.colGap), y), ggui.Sz(colW, sz.H))
 			rowH = max(rowH, sz.H)
 		}
@@ -316,7 +318,7 @@ func (g *responsiveGridLayout) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // Extensions do: it keeps no headings' column, so a wide one has the room
 // to lay its list beside what is chosen in it (listBeside).
 func listPage(title, description string, sections ...ggui.Widget) ggui.Widget {
-	return &settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch(), noGutter: true}
+	return surface.Widget(&settingsColumn{head: pageTitle(title, description), body: widget.Column(sections...).Gap(pageGap).Stretch(), noGutter: true})
 }
 
 // listBesideMinWidth and listBesideMaxWidth bound the width of a
@@ -330,7 +332,7 @@ const (
 // the room, and narrow, the list with what is chosen unfolded in it,
 // where there is not.
 func listBeside(list, detail, narrow ggui.Widget) ggui.Widget {
-	return &listBesideLayout{list: list, detail: detail, narrow: narrow}
+	return surface.Widget(&listBesideLayout{list: list, detail: detail, narrow: narrow})
 }
 
 type listBesideLayout struct {
@@ -347,14 +349,14 @@ func (l *listBesideLayout) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w := c.MaxW
 	l.wide = w >= settingsWide
 	if !l.wide {
-		l.narrowH = l.narrow.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
+		l.narrowH = ggui.MeasureWidget(l.narrow, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
 		return c.Constrain(ggui.Sz(w, l.narrowH))
 	}
 	l.gap = pick[float64](w >= settingsTwoCol, settingsColumnGap, 20)
 	l.listW = min(max(w*0.30, listBesideMinWidth), listBesideMaxWidth)
 	l.detailW = max(w-l.listW-l.gap, 0)
-	l.listH = l.list.Layout(ggui.Constraints{MinW: l.listW, MaxW: l.listW, MaxH: ggui.Unbounded}, env).H
-	l.detailH = l.detail.Layout(ggui.Constraints{MinW: l.detailW, MaxW: l.detailW, MaxH: ggui.Unbounded}, env).H
+	l.listH = ggui.MeasureWidget(l.list, ggui.Constraints{MinW: l.listW, MaxW: l.listW, MaxH: ggui.Unbounded}, env).H
+	l.detailH = ggui.MeasureWidget(l.detail, ggui.Constraints{MinW: l.detailW, MaxW: l.detailW, MaxH: ggui.Unbounded}, env).H
 	return c.Constrain(ggui.Sz(w, max(l.listH, l.detailH)))
 }
 
@@ -371,7 +373,7 @@ func (l *listBesideLayout) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // listItem is a row of a listBeside's list: what it shows, marked while
 // it is the one chosen, which a tap chooses.
 func listItem(content ggui.Widget, chosen ggui.Readable[bool], choose func(), name string) ggui.Widget {
-	button := ui.ButtonWith(content, choose).Ghost().Pad(8, 10).Radius(7).Name(name)
+	button := ui.ButtonWith(content, signal.Action(choose)).Ghost().Pad(8, 10).Radius(7).Name(name)
 	return ggui.View(chosen, func(on bool) ggui.Widget {
 		if on {
 			return widget.Box(button).Fill(skin.SidebarSel).Radius(7)
@@ -392,7 +394,7 @@ func detailCard(head, body ggui.Widget) ggui.Widget {
 // puts its title over the field rather than beside it.
 func addField(title, hint, placeholder, fieldName string, name, note *ggui.StateValue[string], add func(), compact bool) ggui.Widget {
 	field := ui.TextField(name).Placeholder(placeholder).Name(fieldName).OnSubmit(func(string) { add() })
-	button := ui.Button(T("Add"), add).Outline()
+	button := ui.Button(T("Add"), signal.Action(add)).Outline()
 	hasNote := ggui.Map(note, func(s string) bool { return s != "" })
 	noteText := ggui.If(hasNote, func() ggui.Widget { return widget.TextOf(note).Size(12).Color(skin.DotDown) })
 	if compact {
@@ -417,13 +419,13 @@ type settingPair struct {
 
 func (p *settingPair) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	const minLabel, gap, runGap = 168, 24, 8
-	control := p.control.Layout(c.Loosen(), env)
+	control := ggui.MeasureWidget(p.control, c.Loosen(), env)
 	width := c.MaxW - control.W - gap
 	stack := width < minLabel
 	if stack {
 		width = c.MaxW
 	}
-	label := p.label.Layout(ggui.Constraints{MinW: width, MaxW: width, MaxH: c.MaxH}, env)
+	label := ggui.MeasureWidget(p.label, ggui.Constraints{MinW: width, MaxW: width, MaxH: c.MaxH}, env)
 	h := max(label.H, control.H)
 	p.labelRect = ggui.Rct(ggui.Pt(0, (h-label.H)/2), label)
 	p.controlRect = ggui.Rct(ggui.Pt(c.MaxW-control.W, (h-control.H)/2), control)

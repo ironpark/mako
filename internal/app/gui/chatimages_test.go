@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -96,14 +97,14 @@ func TestChatEmbedsMarkdownImagesFromSessionNode(t *testing.T) {
 	p.Frame()
 	embedded, ok := p.Semantics().Find(ggui.RoleImage, "Preview")
 	if !ok {
-		t.Fatalf("missing embedded image: %s (%s)", p.Semantics(), ggui.Peek(img).Err)
+		t.Fatalf("missing embedded image: %s (%s)", p.Semantics(), signal.Peek(img).Err)
 	}
-	if v := ggui.Peek(img); v.Img == nil || v.Img.Bounds().Dx() != 640 {
+	if v := signal.Peek(img); v.Img == nil || v.Img.Bounds().Dx() != 640 {
 		t.Fatal("expected full image resolution")
 	}
 	p.Click(embedded.Rect.Center())
 	p.Frame()
-	if v := ggui.Peek(m.files.Viewer); v == nil || ggui.Peek(v.image) != ggui.Peek(img).Img || ggui.Peek(m.files.Preview).Key != "" {
+	if v := signal.Peek(m.files.Viewer); v == nil || signal.Peek(v.image) != signal.Peek(img).Img || signal.Peek(m.files.Preview).Key != "" {
 		t.Fatal("clicking an embedded image should open the dialog and leave Files alone")
 	}
 	if (pageHost{m: m}).Image(absolute) != nil {

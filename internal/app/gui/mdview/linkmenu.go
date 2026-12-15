@@ -6,6 +6,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // ensureSemantics enables the host's semantics tree lazily when running in a
@@ -31,7 +33,7 @@ func WithLinkMenu(rt *widget.RichTextWidget, host LinkMenuHost) ggui.Widget {
 	}
 	ensureSemantics()
 	scope := &linkScope{child: rt}
-	return ui.ContextMenuAt(scope, func(localAt ggui.Point) []ggui.Widget {
+	return ui.ContextMenuAt(surface.Widget(scope), func(localAt ggui.Point) []ui.MenuEntry {
 		dest := scope.linkAt(localAt)
 		if dest == "" {
 			return nil
@@ -49,7 +51,7 @@ type linkScope struct {
 }
 
 func (s *linkScope) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	return s.child.Layout(cs, env)
+	return ggui.MeasureWidget(s.child, cs, env)
 }
 
 func (s *linkScope) Paint(dst *ggui.Canvas, rect ggui.Rect) {

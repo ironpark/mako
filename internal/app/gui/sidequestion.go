@@ -13,7 +13,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -62,7 +64,7 @@ type sidePanelFrame struct {
 
 func (f *sidePanelFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w := clampSidePanelWidth(f.desired, c.MaxW)
-	return f.child.Layout(ggui.Constraints{
+	return ggui.MeasureWidget(f.child, ggui.Constraints{
 		MinW: w,
 		MaxW: w,
 		MinH: c.MinH,
@@ -213,10 +215,10 @@ func (m *model) openSideQuestion(id string) {
 	sq := state.side
 	info, _ := m.session(id)
 	sq.loadHistory(info)
-	state.thread.peer.Set("") // one panel at the side at a time
-	sq.open.Set(true)
-	sq.asking.Set(true)
-	sq.err.Set("")
+	signal.Set(state.thread.peer, "") // one panel at the side at a time
+	signal.Set(sq.open, true)
+	signal.Set(sq.asking, true)
+	signal.Set(sq.err, "")
 	sq.focus.Focus()
 }
 
@@ -237,7 +239,7 @@ func (m *model) handleSideQuestionEscape(id string) bool {
 		return false
 	}
 	state := m.sessions.chatOf(id)
-	if state == nil || state.side == nil || !ggui.Peek(state.side.open) {
+	if state == nil || state.side == nil || !signal.Peek(state.side.open) {
 		return false
 	}
 	m.dismissSideQuestion(id)
@@ -252,16 +254,16 @@ func (m *model) dismissSideQuestion(id string) {
 		return
 	}
 	sq := state.side
-	sq.open.Set(false)
-	sq.asking.Set(false)
+	signal.Set(sq.open, false)
+	signal.Set(sq.asking, false)
 	if info, _ := m.session(id); isOMPRPCSession(info) {
 		return
 	}
-	wasLoading := ggui.Peek(sq.loading)
+	wasLoading := signal.Peek(sq.loading)
 	sq.close()
-	sq.loading.Set(false)
+	signal.Set(sq.loading, false)
 	if wasLoading {
-		sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+		signal.Update(sq.entries, func(prev []sideChatEntry) []sideChatEntry {
 			next := slices.Clone(prev)
 			for i, n := range slices.Backward(next) {
 				if n.Loading {
@@ -287,13 +289,13 @@ func (m *model) clearSideChat(id string) {
 		return
 	}
 	sq.close()
-	sq.loading.Set(false)
-	sq.draft.Set("")
-	sq.question.Set("")
-	sq.answer.Set("")
-	sq.mode.Set("")
-	sq.err.Set("")
-	sq.entries.Set(nil)
+	signal.Set(sq.loading, false)
+	signal.Set(sq.draft, "")
+	signal.Set(sq.question, "")
+	signal.Set(sq.answer, "")
+	signal.Set(sq.mode, "")
+	signal.Set(sq.err, "")
+	signal.Set(sq.entries, nil)
 	sq.saveHistory()
 	sq.focus.Focus()
 }
@@ -302,8 +304,8 @@ func (m *model) clearSideChat(id string) {
 func (m *model) submitSideQuestion(id string) {
 	state := m.chatState(id)
 	sq := state.side
-	q := strings.TrimSpace(ggui.Peek(sq.draft))
-	if q == "" || ggui.Peek(sq.loading) {
+	q := strings.TrimSpace(signal.Peek(sq.draft))
+	if q == "" || signal.Peek(sq.loading) {
 		return
 	}
 	if capable, _ := m.sideQuestionCapable(id); !capable {
@@ -311,11 +313,11 @@ func (m *model) submitSideQuestion(id string) {
 	}
 	if info, _ := m.session(id); isOMPRPCSession(info) {
 		p := sq.nativeBTW(info.GetConversationId())
-		if _, active := activeBTWTurn(ggui.Peek(p.topics)); active || ggui.Peek(p.requesting) {
+		if _, active := activeBTWTurn(signal.Peek(p.topics)); active || signal.Peek(p.requesting) {
 			return
 		}
 	}
-	sq.draft.Set("")
+	signal.Set(sq.draft, "")
 	m.askSideQuestion(id, q)
 }
 
@@ -374,11 +376,11 @@ func (m *model) askSideQuestion(id, question string) {
 		sq.cancel = nil
 	}
 
-	history := sideHistoryOf(ggui.Peek(sq.entries))
+	history := sideHistoryOf(signal.Peek(sq.entries))
 
 	sq.nextID++
 	entryID := sq.nextID
-	sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+	signal.Update(sq.entries, func(prev []sideChatEntry) []sideChatEntry {
 		next := make([]sideChatEntry, 0, len(prev)+1)
 		for _, e := range prev {
 			if !e.Loading {
@@ -392,13 +394,13 @@ func (m *model) askSideQuestion(id, question string) {
 		})
 	})
 
-	sq.open.Set(true)
-	sq.asking.Set(true)
-	sq.question.Set(question)
-	sq.answer.Set("")
-	sq.mode.Set("")
-	sq.err.Set("")
-	sq.loading.Set(true)
+	signal.Set(sq.open, true)
+	signal.Set(sq.asking, true)
+	signal.Set(sq.question, question)
+	signal.Set(sq.answer, "")
+	signal.Set(sq.mode, "")
+	signal.Set(sq.err, "")
+	signal.Set(sq.loading, true)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	sq.cancel = cancel
@@ -409,7 +411,7 @@ func (m *model) askSideQuestion(id, question string) {
 		Question:  question,
 		History:   history,
 	}
-	ggui.Async(func() (*protocol.SideQuestionAnswer, error) {
+	signal.Async(func() (*protocol.SideQuestionAnswer, error) {
 		defer cancel()
 		c, err := m.link.client(ctx)
 		if err != nil {
@@ -421,11 +423,11 @@ func (m *model) askSideQuestion(id, question string) {
 			return
 		}
 		sq.cancel = nil
-		sq.loading.Set(false)
+		signal.Set(sq.loading, false)
 		if err != nil {
 			errMsg := nodeErr(err)
-			sq.err.Set(errMsg)
-			sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+			signal.Set(sq.err, errMsg)
+			signal.Update(sq.entries, func(prev []sideChatEntry) []sideChatEntry {
 				next := slices.Clone(prev)
 				for i := range next {
 					if next[i].ID == entryID {
@@ -440,9 +442,9 @@ func (m *model) askSideQuestion(id, question string) {
 		}
 		ans := strings.TrimSpace(res.GetAnswer())
 		mode := res.GetMode()
-		sq.answer.Set(ans)
-		sq.mode.Set(mode)
-		sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+		signal.Set(sq.answer, ans)
+		signal.Set(sq.mode, mode)
+		signal.Update(sq.entries, func(prev []sideChatEntry) []sideChatEntry {
 			next := slices.Clone(prev)
 			for i := range next {
 				if next[i].ID == entryID {
@@ -467,11 +469,11 @@ func (m *model) sendSideAnswerToComposer(id, answer string) {
 		return
 	}
 	state := m.chatState(id)
-	existing := strings.TrimRight(ggui.Peek(state.draft), " \t\n")
+	existing := strings.TrimRight(signal.Peek(state.draft), " \t\n")
 	if existing == "" {
-		state.draft.Set(answer)
+		signal.Set(state.draft, answer)
 	} else {
-		state.draft.Set(existing + "\n\n" + answer)
+		signal.Set(state.draft, existing+"\n\n"+answer)
 	}
 	state.composerFocus.Focus()
 }
@@ -485,10 +487,10 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 		capable, reason := canAskSideQuestion(m.sessions.conn(), m.sessions.nodes(), info, m.sessions.agents())
 		if !capable {
 			if reason == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			if info == nil || (!hasCap(info, protocol.CapSideQuestion) && !hasCap(info, protocol.CapChat)) {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			return ui.Tooltip(
 				widget.Box(widget.Row(
@@ -498,10 +500,10 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 				reason,
 			)
 		}
-		open := state.side.open.Get()
-		count := len(state.side.entries.Get())
+		open := signal.Get(state.side.open)
+		count := len(signal.Get(state.side.entries))
 		if isOMPRPCSession(info) && state.side.btw != nil {
-			count = len(state.side.btw.topics.Get())
+			count = len(signal.Get(state.side.btw.topics))
 		}
 		glyphColor := skin.Muted
 		if open {
@@ -515,15 +517,15 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 			icon("sparkles").Size(14).Color(glyphColor),
 			widget.Text(label).Size(12).Weight(ggui.WeightMedium).Color(glyphColor).NoWrap(),
 		).Gap(4).Align(widget.AlignCenter)
-		var btn ggui.Widget = ui.ButtonWith(chip, func() {
-			if ggui.Peek(state.side.open) {
+		var btn ggui.Widget = ui.ButtonWith(chip, func(turn ggui.UI) {
+			if turn.Peek(state.side.open) {
 				m.dismissSideQuestion(id)
 				return
 			}
 			m.openSideQuestion(id)
 		}).Ghost().Pad(4, 6).Radius(8).Name(T("Open side chat")).BindDisabled(disabled)
 		if open {
-			btn = &washed{child: btn, color: skin.AccentBright, radius: 8}
+			btn = surface.Widget(&washed{child: btn, color: skin.AccentBright, radius: 8})
 		}
 		tip := T("Open side chat panel (/side or /btw) without interrupting the turn")
 		if chord := m.shortcutChord("side_question"); chord != "" {
@@ -554,8 +556,8 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 	sq := state.side
 	m.watchOMPBTW(id, state)
 	return ggui.Reactive(func() ggui.Widget {
-		if !sq.open.Get() {
-			return widget.Box()
+		if !signal.Get(sq.open) {
+			return widget.EmptyBox()
 		}
 		info, _ := sessionIn(m.sessions.list(), id)
 		var p *ompBTWPanelState
@@ -563,36 +565,36 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		var entries []sideChatEntry
 		active := false
 		unavailable := false
-		loading := sq.loading.Get()
+		loading := signal.Get(sq.loading)
 		if isOMPRPCSession(info) {
 			p = sq.nativeBTW(info.GetConversationId())
-			topics := p.topics.Get()
+			topics := signal.Get(p.topics)
 			activeQuestion, active = activeBTWTurn(topics)
-			entries = btwTopicEntries(topics, p.selected.Get())
-			loading = active || p.requesting.Get()
+			entries = btwTopicEntries(topics, signal.Get(p.selected))
+			loading = active || signal.Get(p.requesting)
 			unavailable = !m.ompRPCControls(id)
 		} else {
-			entries = sq.entries.Get()
+			entries = signal.Get(sq.entries)
 		}
 		// Compatibility bridge: if tests or callers populate sq.question/sq.answer
 		// directly without going through askSideQuestion, synthesize an entry.
 		if p == nil && len(entries) == 0 {
-			q := strings.TrimSpace(sq.question.Get())
-			a := strings.TrimSpace(sq.answer.Get())
-			e := strings.TrimSpace(sq.err.Get())
-			loading := sq.loading.Get()
+			q := strings.TrimSpace(signal.Get(sq.question))
+			a := strings.TrimSpace(signal.Get(sq.answer))
+			e := strings.TrimSpace(signal.Get(sq.err))
+			loading := signal.Get(sq.loading)
 			if q != "" || a != "" || e != "" || loading {
 				entries = []sideChatEntry{{
 					ID:       1,
 					Question: q,
 					Answer:   a,
-					Mode:     sq.mode.Get(),
+					Mode:     signal.Get(sq.mode),
 					Err:      e,
 					Loading:  loading,
 				}}
 			}
 		}
-		w := sq.panelWidth.Get()
+		w := signal.Get(sq.panelWidth)
 		if w < minSidePanelWidth {
 			w = defaultSidePanelWidth
 		}
@@ -606,19 +608,19 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		}
 		if p != nil {
 			headerItems = append(headerItems, ui.Tooltip(
-				ui.ButtonWith(icon("plus").Size(13).Color(skin.Muted), func() { m.clearSideChat(id) }).
+				ui.ButtonWith(icon("plus").Size(13).Color(skin.Muted), func(ggui.UI) { m.clearSideChat(id) }).
 					Ghost().Pad(4).Radius(6).Name(T("New topic")),
 				T("New topic"),
 			))
 		} else if len(entries) > 0 {
 			headerItems = append(headerItems, ui.Tooltip(
-				ui.ButtonWith(icon("trash-2").Size(13).Color(skin.Muted), func() { m.clearSideChat(id) }).
+				ui.ButtonWith(icon("trash-2").Size(13).Color(skin.Muted), func(ggui.UI) { m.clearSideChat(id) }).
 					Ghost().Pad(4).Radius(6).Name(T("Clear side chat")),
 				T("Clear side chat"),
 			))
 		}
 		headerItems = append(headerItems, ui.Tooltip(
-			ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { m.dismissSideQuestion(id) }).
+			ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(ggui.UI) { m.dismissSideQuestion(id) }).
 				Ghost().Pad(4).Radius(6).Name(T("Close side chat")),
 			T("Close"),
 		))
@@ -627,7 +629,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 			widget.Text(T("Off-topic · not added to main history")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
 		}
 		if p != nil {
-			headerRows = append(headerRows, btwTopicPicker(sq, p, p.topics.Get()), btwPanelMessages(p))
+			headerRows = append(headerRows, btwTopicPicker(sq, p, signal.Get(p.topics)), btwPanelMessages(p))
 		}
 		header := widget.Box(widget.Column(headerRows...).Gap(4).Stretch()).Pad(10, 12)
 
@@ -669,26 +671,26 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 				return false
 			},
 		)
-		sendDisabled := ggui.Derived(func() bool {
-			return loading || unavailable || strings.TrimSpace(sq.draft.Get()) == ""
+		sendDisabled := ggui.Derived(func(read ggui.Read) bool {
+			return loading || unavailable || strings.TrimSpace(read.Get(sq.draft)) == ""
 		})
 		sendBtn := roundButton("arrow-up", T("Ask"), func() { m.submitSideQuestion(id) }, sendDisabled)
 		switch {
 		case p != nil && active:
 			sendBtn = ui.Tooltip(
-				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func() {
+				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func(ggui.UI) {
 					m.cancelOMPBTW(id, sq, p, activeQuestion)
-				}).Ghost().Pad(6).Radius(8).Name(T("Cancel")).Disabled(unavailable || p.requesting.Get()),
+				}).Ghost().Pad(6).Radius(8).Name(T("Cancel")).Disabled(unavailable || signal.Get(p.requesting)),
 				T("Cancel"),
 			)
 		case p != nil && loading:
 			sendBtn = ui.Spinner().Size(16)
 		case loading:
 			sendBtn = ui.Tooltip(
-				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func() {
+				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func(turn ggui.UI) {
 					sq.close()
-					sq.loading.Set(false)
-					sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
+					turn.Set(sq.loading, false)
+					turn.Update(sq.entries, func(prev []sideChatEntry) []sideChatEntry {
 						next := slices.Clone(prev)
 						for i, n := range slices.Backward(next) {
 							if n.Loading {
@@ -710,7 +712,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		footerRows := []ggui.Widget{composerBox}
 		if p != nil {
 			footerRows = append(footerRows, ui.Checkbox(p.suggest, T("Suggest a steering prompt")))
-			if active && activeQuestion.TopicID != p.selected.Get() {
+			if active && activeQuestion.TopicID != signal.Get(p.selected) {
 				footerRows = append(footerRows, muted(widget.Text(T("A side question is running in another topic.")).Size(11.5)))
 			}
 		}
@@ -727,14 +729,14 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		var from, start float64
 		edge := widget.Pointer(widget.Box(vline()).Width(panelEdgeWidth)).
 			Cursor(ggui.CursorShapeEWResize).
-			OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.X, ggui.Peek(sq.panelWidth) }).
+			OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.X, signal.Peek(sq.panelWidth) }).
 			OnDrag(func(ev ggui.PointerEvent) {
-				sq.panelWidth.Set(min(max(start-(ev.Pos.X-from), minSidePanelWidth), maxSidePanelWidth))
+				signal.Set(sq.panelWidth, min(max(start-(ev.Pos.X-from), minSidePanelWidth), maxSidePanelWidth))
 			})
-		return &sidePanelFrame{
+		return surface.Widget(&sidePanelFrame{
 			desired: w,
 			child:   widget.Row(edge, widget.Expanded(panelBody)).Stretch(),
-		}
+		})
 	})
 }
 
@@ -758,7 +760,7 @@ func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) 
 		parts = append(parts, widget.Box(widget.Column(
 			widget.Text(entry.Err).Size(12).Color(skin.DotDown).Selectable(),
 			widget.Row(
-				ui.Button(T("Try again"), func() {
+				ui.Button(T("Try again"), func(ggui.UI) {
 					if q != "" {
 						m.askSideQuestion(id, q)
 					} else {
@@ -794,16 +796,16 @@ func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) 
 			}
 			return ui.ButtonWith(
 				widget.Row(icon(glyph).Size(12).Color(skin.Muted), widget.Text(lbl).Size(11.5).Color(skin.Muted).NoWrap()).Gap(4).Align(widget.AlignCenter),
-				func() {
+				func(turn ggui.UI) {
 					ggui.CurrentClipboard().Write(ans)
-					copied.Set(true)
-					time.AfterFunc(1500*time.Millisecond, func() { m.post(func() { copied.Set(false) }) })
+					turn.Set(copied, true)
+					time.AfterFunc(1500*time.Millisecond, func() { m.post(func() { signal.Set(copied, false) }) })
 				},
 			).Ghost().Pad(3, 7).Radius(6).Name(T("Copy"))
 		})
 		toComposerBtn := ui.ButtonWith(
 			widget.Row(icon("send-horizontal").Size(12).Color(skin.Fg), widget.Text(T("Send to composer")).Size(11.5).NoWrap()).Gap(4).Align(widget.AlignCenter),
-			func() { m.sendSideAnswerToComposer(id, ans) },
+			func(ggui.UI) { m.sendSideAnswerToComposer(id, ans) },
 		).Outline().Pad(3, 8).Radius(6).Name(T("Send to composer"))
 		ansRows = append(ansRows, widget.Wrap(copyBtn, toComposerBtn).Gap(6).RunGap(4).Align(widget.AlignCenter))
 
@@ -814,7 +816,7 @@ func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) 
 		parts = append(parts, widget.Box(widget.Column(
 			widget.Text(T("Suggested steering prompt")).Size(11.5).Weight(ggui.WeightMedium).Color(skin.Fg),
 			widget.Text(entry.Injection).Size(12).Color(skin.Muted).Selectable(),
-			widget.Row(ui.Button(T("Insert steering prompt"), func() {
+			widget.Row(ui.Button(T("Insert steering prompt"), func(ggui.UI) {
 				m.sendSideAnswerToComposer(id, entry.Injection)
 			}).Outline().Pad(3, 8).Radius(6)),
 		).Gap(6).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 10))

@@ -12,7 +12,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -65,11 +67,11 @@ func (m *model) askRepoTrustIn(owner, node, path, note string) {
 			m.toastIn(owner, ui.Toast(T("Already trusted"), protocol.Printable(repoFilePath(f))))
 			return
 		}
-		if ggui.Peek(m.overlays.RepoTrust).Busy {
+		if signal.Peek(m.overlays.RepoTrust).Busy {
 			return // another file's answer is awaited; asking again asks then
 		}
 		ask.File = f
-		m.overlays.RepoTrust.Set(ask)
+		signal.Set(m.overlays.RepoTrust, ask)
 	})
 }
 
@@ -93,17 +95,17 @@ func (m *model) readRepoFile(a repoTrustAsk, done func(*protocol.TrustedFile, er
 
 // trustRepoFile trusts the file the dialog shows, as it showed it.
 func (m *model) trustRepoFile() {
-	a := ggui.Peek(m.overlays.RepoTrust)
+	a := signal.Peek(m.overlays.RepoTrust)
 	if a.File == nil || a.Busy || a.Changed {
 		return
 	}
 	a.Busy, a.Err = true, ""
-	m.overlays.RepoTrust.Set(a)
+	signal.Set(m.overlays.RepoTrust, a)
 	req := &protocol.RepoTrust{NodeId: a.Node, Op: protocol.RepoTrustAllow, Path: a.Path, Sha256: a.File.GetSha256()}
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.RepoTrustInfo, error) {
 		return c.RepoTrust(ctx, req)
 	}, func(_ *protocol.RepoTrustInfo, err error) {
-		cur := ggui.Peek(m.overlays.RepoTrust)
+		cur := signal.Peek(m.overlays.RepoTrust)
 		if cur.File != a.File {
 			return // another asked since
 		}
@@ -114,10 +116,10 @@ func (m *model) trustRepoFile() {
 			} else {
 				cur.Err = err.Error()
 			}
-			m.overlays.RepoTrust.Set(cur)
+			signal.Set(m.overlays.RepoTrust, cur)
 			return
 		}
-		m.overlays.RepoTrust.Set(repoTrustAsk{})
+		signal.Set(m.overlays.RepoTrust, repoTrustAsk{})
 		m.invalidateSessionMetaPrompts()
 		if cur.OnTrusted != nil {
 			cur.OnTrusted()
@@ -130,15 +132,15 @@ func (m *model) trustRepoFile() {
 // reloadRepoFile reads the file the dialog shows again, as it reads now,
 // in place of what it showed.
 func (m *model) reloadRepoFile() {
-	a := ggui.Peek(m.overlays.RepoTrust)
+	a := signal.Peek(m.overlays.RepoTrust)
 	if a.File == nil || a.Busy {
 		return
 	}
 	shown := a.File
 	a.Busy, a.Err = true, ""
-	m.overlays.RepoTrust.Set(a)
+	signal.Set(m.overlays.RepoTrust, a)
 	m.readRepoFile(a, func(f *protocol.TrustedFile, err error) {
-		cur := ggui.Peek(m.overlays.RepoTrust)
+		cur := signal.Peek(m.overlays.RepoTrust)
 		if cur.File != shown {
 			return // another asked since
 		}
@@ -147,7 +149,7 @@ func (m *model) reloadRepoFile() {
 		case err != nil:
 			cur.Err = err.Error()
 		case f.GetTrusted(): // trusted as it reads now, from elsewhere
-			m.overlays.RepoTrust.Set(repoTrustAsk{})
+			signal.Set(m.overlays.RepoTrust, repoTrustAsk{})
 			m.invalidateSessionMetaPrompts()
 			if cur.OnTrusted != nil {
 				cur.OnTrusted()
@@ -158,7 +160,7 @@ func (m *model) reloadRepoFile() {
 		default:
 			cur.File, cur.Changed = f, false
 		}
-		m.overlays.RepoTrust.Set(cur)
+		signal.Set(m.overlays.RepoTrust, cur)
 	})
 }
 
@@ -166,16 +168,16 @@ func (m *model) reloadRepoFile() {
 // it asks about: one whose answer is awaited is asked about in the main
 // window, so the answer is not lost; any other is no longer asked.
 func (m *model) repoTrustClosed(spaceID string) {
-	a := ggui.Peek(m.overlays.RepoTrust)
+	a := signal.Peek(m.overlays.RepoTrust)
 	if a.File == nil || a.Owner != spaceID {
 		return
 	}
 	if !a.Busy {
-		m.overlays.RepoTrust.Set(repoTrustAsk{})
+		signal.Set(m.overlays.RepoTrust, repoTrustAsk{})
 		return
 	}
 	a.Owner = ""
-	m.overlays.RepoTrust.Set(a)
+	signal.Set(m.overlays.RepoTrust, a)
 }
 
 // repoFilePath is where a command file a node showed is, joined as that
@@ -189,7 +191,7 @@ func repoFilePath(f *protocol.TrustedFile) string {
 // window that has the focus, or "" for the main window, as when none has.
 func (m *model) focusedOwner() string {
 	for id, sw := range m.layout.spaceWindows {
-		if sw != nil && sw.win != nil && ggui.Peek(sw.win.Focused()) {
+		if sw != nil && sw.win != nil && signal.Peek(sw.win.Focused()) {
 			return id
 		}
 	}
@@ -225,20 +227,20 @@ func repoTrustDialog(m *model) ggui.Widget { return repoTrustDialogFor(m, "") }
 // control character in it made visible, with what trusting it means. Each
 // window has its own, and shows only what it asks.
 func repoTrustDialogFor(m *model, owner string) ggui.Widget {
-	open := ggui.Bind(func() bool {
-		a := m.overlays.RepoTrust.Get()
+	open := ggui.Bind(func(read ggui.Read) bool {
+		a := read.Get(m.overlays.RepoTrust)
 		return a.File != nil && a.Owner == owner
-	}, func(v bool) {
+	}, func(turn ggui.UI, v bool) {
 		// Cancel, Escape and the scrim close it, but not while an answer
 		// is awaited.
-		if a := ggui.Peek(m.overlays.RepoTrust); !v && a.Owner == owner && !a.Busy {
-			m.overlays.RepoTrust.Set(repoTrustAsk{})
+		if a := turn.Peek(m.overlays.RepoTrust); !v && a.Owner == owner && !a.Busy {
+			turn.Set(m.overlays.RepoTrust, repoTrustAsk{})
 		}
 	})
 	var shown shownFile
 	return ggui.View(m.overlays.RepoTrust, func(a repoTrustAsk) ggui.Widget {
 		if a.File == nil || a.Owner != owner {
-			return keyedDialog(open, widget.Box())
+			return surface.Present(open, ui.Dialog("", skin.ScrollControls(widget.EmptyBox())))
 		}
 		var rows []ggui.Widget
 		if a.Note != "" {
@@ -258,17 +260,14 @@ func repoTrustDialogFor(m *model, owner string) ggui.Widget {
 		if a.Err != "" {
 			rows = append(rows, widget.Text(a.Err).Size(12).Color(skin.DotDown).Selectable())
 		}
-		buttons := []ggui.Widget{ui.Button(T("Cancel"), func() { open.Set(false) }).Outline().Disabled(a.Busy)}
+		buttons := []ggui.Widget{ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(open, false) }).Outline().Disabled(a.Busy)}
 		if a.Changed {
-			buttons = append(buttons, ui.Button(T("Reload"), m.reloadRepoFile).Disabled(a.Busy))
+			buttons = append(buttons, ui.Button(T("Reload"), signal.Action(m.reloadRepoFile)).Disabled(a.Busy))
 		}
 		actionLabel := cmp.Or(a.ActionLabel, T("Trust"))
 		titleText := cmp.Or(a.Title, T("Trust this repository's commands?"))
-		buttons = append(buttons, ui.Button(actionLabel, m.trustRepoFile).Destructive().Disabled(a.Busy || a.Changed))
-		return keyedDialog(open, widget.Column(rows...).Gap(10).Stretch()).
-			Title(titleText).
-			Width(600).
-			Footer(widget.Row(buttons...).Gap(8))
+		buttons = append(buttons, ui.Button(actionLabel, signal.Action(m.trustRepoFile)).Destructive().Disabled(a.Busy || a.Changed))
+		return surface.Present(open, ui.Dialog(titleText, skin.ScrollControls(widget.Column(rows...).Gap(10).Stretch())).Width(600).Footer(widget.Row(buttons...).Gap(8)))
 	})
 }
 

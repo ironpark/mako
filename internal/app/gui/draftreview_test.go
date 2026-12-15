@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -88,14 +89,14 @@ func TestDraftReviewFencesWhatHoldsFences(t *testing.T) {
 func TestDraftReviewResolvesOnSend(t *testing.T) {
 	m := newModel(config.Default(), "")
 	root := fileRoot{Node: "n", Path: "/repo"}
-	m.overlays.DraftReview.Set([]draftReviewComment{
+	signal.Set(m.overlays.DraftReview, []draftReviewComment{
 		{ID: "a", Root: root, LineRef: "a.go:1", SentTo: "s1", Heading: "### 1. a.go:1"},
 		{ID: "b", Root: root, LineRef: "b.go:2", SentTo: "s1", Heading: "### 2. b.go:2"},
 		{ID: "d", Root: root, LineRef: "a.go:1", SentTo: "s1", Heading: "### 3. a.go:1"},
 		{ID: "c", Root: root, LineRef: "c.go:3", SentTo: "s2", Heading: "### 1. c.go:3"},
 	})
 	m.draftReviewSent("s1", "Please address\n\n### 1. a.go:1\nfix\n### 3. a.go:10-12\n")
-	got := ggui.Peek(m.overlays.DraftReview)
+	got := signal.Peek(m.overlays.DraftReview)
 	if !got[0].Resolved || got[1].Resolved || got[2].Resolved || got[0].SentTo != "" || got[1].SentTo != "" || got[2].SentTo != "" {
 		t.Fatalf("after s1 sent: %+v", got)
 	}
@@ -125,7 +126,7 @@ func TestDraftReviewDrawerStaysOpenAcrossRebuilds(t *testing.T) {
 	if _, ok := p.Find(T("Remove comment")); !ok {
 		t.Fatal("the drawer did not open")
 	}
-	rebuild.Set(1)
+	signal.Set(rebuild, 1)
 	if _, ok := p.Find(T("Remove comment")); !ok {
 		t.Fatal("the drawer closed as the diff tab built it again")
 	}
@@ -137,13 +138,13 @@ func TestDraftReviewFollowsTheProjectsAgents(t *testing.T) {
 		t.Fatalf("no disabled send without agents:\n%s", p.Semantics().String())
 	}
 	s := &protocol.SessionInfo{Id: "s1", Agent: "claude", NodeId: root.Node, Project: root.Path, Caps: protocol.CapChat}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
 	want := Tf("Send review (%d) to %s", 1, sessionTitle(s, ""))
 	if _, ok := p.Find(want); !ok {
 		t.Fatalf("no %q once an agent runs", want)
 	}
 	p.Tap(want)
-	if got := ggui.Peek(m.overlays.DraftReview)[0]; got.Resolved || got.SentTo != "s1" {
+	if got := signal.Peek(m.overlays.DraftReview)[0]; got.Resolved || got.SentTo != "s1" {
 		t.Fatalf("putting the review in the composer: %+v", got)
 	}
 }
@@ -158,14 +159,14 @@ func TestAddToReviewNeedsPickedLines(t *testing.T) {
 	}, ggui.Sz(900, 120))
 	t.Cleanup(p.Close)
 	p.Frame()
-	sel.Set(noSel)
+	signal.Set(sel, noSel)
 	p.Tap(T("Add to review"))
-	if got := ggui.Peek(m.overlays.DraftReview); len(got) != 0 {
+	if got := signal.Peek(m.overlays.DraftReview); len(got) != 0 {
 		t.Fatalf("added %+v", got)
 	}
-	sel.Set(lineSel{0, 0})
+	signal.Set(sel, lineSel{0, 0})
 	p.Tap(T("Add to review"))
-	if got := ggui.Peek(m.overlays.DraftReview); len(got) != 1 || got[0].LineRef != "a.go:1" {
+	if got := signal.Peek(m.overlays.DraftReview); len(got) != 1 || got[0].LineRef != "a.go:1" {
 		t.Fatalf("added %+v", got)
 	}
 }
@@ -174,17 +175,17 @@ func TestDraftReviewResolvesCRLFAndTrailingSpaces(t *testing.T) {
 	m := newModel(config.Default(), "")
 	root := fileRoot{Node: "n", Path: "/repo"}
 	m.addDraftReviewComment(root, "a.go", []*protocol.DiffLine{{Op: "+", Text: "x", New: 1}}, "fix")
-	batch, headings := formatDraftReviewBatch(ggui.Peek(m.overlays.DraftReview))
-	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	batch, headings := formatDraftReviewBatch(signal.Peek(m.overlays.DraftReview))
+	signal.Update(m.overlays.DraftReview, func(list []draftReviewComment) []draftReviewComment {
 		list[0].SentTo = "s1"
 		list[0].Heading = headings[list[0].ID]
 		return list
 	})
 	// Simulate CRLF and trailing spaces on the heading line.
-	crlf := strings.ReplaceAll(batch, headings[ggui.Peek(m.overlays.DraftReview)[0].ID], headings[ggui.Peek(m.overlays.DraftReview)[0].ID]+"  ")
+	crlf := strings.ReplaceAll(batch, headings[signal.Peek(m.overlays.DraftReview)[0].ID], headings[signal.Peek(m.overlays.DraftReview)[0].ID]+"  ")
 	crlf = strings.ReplaceAll(crlf, "\n", "\r\n")
 	m.draftReviewSent("s1", crlf)
-	if !ggui.Peek(m.overlays.DraftReview)[0].Resolved {
+	if !signal.Peek(m.overlays.DraftReview)[0].Resolved {
 		t.Fatal("comment should resolve even with CRLF and trailing spaces on heading")
 	}
 }

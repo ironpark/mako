@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // chromeState owns the UI-goroutine-only window chrome: sidebar and details
@@ -69,10 +71,10 @@ func newChromeState(prefsSig *ggui.StateValue[prefs], initialSidebarSplit float6
 		GlobalToggleShortcut: ggui.State(strings.TrimSpace(os.Getenv("MAKO_GLOBAL_SHORTCUT"))),
 	}
 	if prefsSig != nil {
-		c.uiScale = ggui.Derived(func() float64 { return prefsSig.Get().uiScaleFactor() })
-		c.headerH = ggui.Derived(func() float64 { return scaledHeaderHeight(c.uiScale.Get()) })
-		c.tabBarH = ggui.Derived(func() float64 { return scaledChromeHeight(tabBarHeight, c.uiScale.Get()) })
-		c.footerH = ggui.Derived(func() float64 { return scaledChromeHeight(52, c.uiScale.Get()) })
+		c.uiScale = ggui.Derived(func(read ggui.Read) float64 { return read.Get(prefsSig).uiScaleFactor() })
+		c.headerH = ggui.Derived(func(read ggui.Read) float64 { return scaledHeaderHeight(read.Get(c.uiScale)) })
+		c.tabBarH = ggui.Derived(func(read ggui.Read) float64 { return scaledChromeHeight(tabBarHeight, read.Get(c.uiScale)) })
+		c.footerH = ggui.Derived(func(read ggui.Read) float64 { return scaledChromeHeight(52, read.Get(c.uiScale)) })
 	}
 	return c
 }
@@ -83,52 +85,52 @@ func (c *chromeState) peekSidebarPage() string {
 	if c == nil || c.SidebarPage == nil {
 		return ""
 	}
-	return ggui.Peek(c.SidebarPage)
+	return signal.Peek(c.SidebarPage)
 }
 
 func (c *chromeState) sidebarPage() string {
 	if c == nil || c.SidebarPage == nil {
 		return ""
 	}
-	return c.SidebarPage.Get()
+	return signal.Get(c.SidebarPage)
 }
 
 // In a compact window both panels can remain requested. Only the last
 // one selected is visible until the window has room for both again.
 func (c *chromeState) panelVisible(details bool) bool {
-	if !pick(details, c.DetailsOpen, c.SidebarOpen).Get() {
+	if !signal.Get(pick(details, c.DetailsOpen, c.SidebarOpen)) {
 		return false
 	}
-	if !pick(details, c.SidebarOpen, c.DetailsOpen).Get() {
+	if !signal.Get(pick(details, c.SidebarOpen, c.DetailsOpen)) {
 		return true
 	}
-	return c.panelBudget.Get() >= c.SidebarWidth.Get()+c.DetailsWidth.Get()+2*panelEdgeWidth || c.preferDetails.Get() == details
+	return signal.Get(c.panelBudget) >= signal.Get(c.SidebarWidth)+signal.Get(c.DetailsWidth)+2*panelEdgeWidth || signal.Get(c.preferDetails) == details
 }
 
 func (c *chromeState) toggleSidebar() {
-	open := !ggui.Untrack(func() bool { return c.panelVisible(false) })
+	open := !signal.Untrack(func() bool { return c.panelVisible(false) })
 	if open {
-		c.preferDetails.Set(false)
+		signal.Set(c.preferDetails, false)
 	}
-	c.SidebarOpen.Set(open)
+	signal.Set(c.SidebarOpen, open)
 }
 
 func (c *chromeState) toggleDetails() {
-	if ggui.Untrack(func() bool { return c.panelVisible(true) }) {
-		c.DetailsOpen.Set(false)
+	if signal.Untrack(func() bool { return c.panelVisible(true) }) {
+		signal.Set(c.DetailsOpen, false)
 	} else {
 		c.showDetails()
 	}
 }
 
 func (c *chromeState) showDetails() {
-	c.preferDetails.Set(true)
-	c.DetailsOpen.Set(true)
+	signal.Set(c.preferDetails, true)
+	signal.Set(c.DetailsOpen, true)
 }
 
-func (c *chromeState) scope() sidebarScope { return c.Scope.Get() }
+func (c *chromeState) scope() sidebarScope { return signal.Get(c.Scope) }
 
-func (c *chromeState) peekScope() sidebarScope { return ggui.Peek(c.Scope) }
+func (c *chromeState) peekScope() sidebarScope { return signal.Peek(c.Scope) }
 
 // withPickingScope runs fn while pickingScope is suppressed, then records the
 // resulting sync key returned by after.
@@ -147,8 +149,8 @@ func (c *chromeState) shouldSyncScope(syncKey scopeSync, force bool) bool {
 
 func (c *chromeState) markScopeSynced(syncKey scopeSync, want sidebarScope) {
 	c.lastScopeSync = syncKey
-	if ggui.Peek(c.Scope) != want {
-		c.Scope.Set(want)
+	if signal.Peek(c.Scope) != want {
+		signal.Set(c.Scope, want)
 	}
 }
 
@@ -262,13 +264,13 @@ func (c *chromeState) setGlobalToggleShortcut(chord string) error {
 	}
 	chord = strings.TrimSpace(chord)
 	if chord == "" {
-		c.GlobalToggleShortcut.Set("")
+		signal.Set(c.GlobalToggleShortcut, "")
 		return nil
 	}
 	canon, ok := canonicalShortcutChord(chord)
 	if !ok {
 		return fmt.Errorf("invalid global shortcut chord %q", chord)
 	}
-	c.GlobalToggleShortcut.Set(canon)
+	signal.Set(c.GlobalToggleShortcut, canon)
 	return nil
 }

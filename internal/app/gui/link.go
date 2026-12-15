@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -446,7 +447,7 @@ func (m *model) tailDaemonLog() {
 		logs, _ := daemonctl.TailLog(logPath, 400)
 		return logs
 	}, func(logs []string) {
-		post(func() { m.settings.DaemonLog.Set(logs) })
+		post(func() { signal.Set(m.settings.DaemonLog, logs) })
 	})
 }
 
@@ -581,13 +582,13 @@ func (m *model) poll(ctx context.Context) {
 	m.post(func() {
 		m.sessions.setConnected(self)
 		noteAgents(nodes)
-		m.sessions.Nodes.Set(nodes)
+		signal.Set(m.sessions.Nodes, nodes)
 		if fetchAccess {
-			m.settings.Access.Set(access)
+			signal.Set(m.settings.Access, access)
 			m.noteRequests(access)
 		}
 		if devices != nil {
-			m.Devices.Set(*devices)
+			signal.Set(m.Devices, *devices)
 		}
 		// The sidebar keeps the folders it groups, so a folder outlives its
 		// last session: killing that session leaves the folder to start
@@ -610,10 +611,10 @@ func (m *model) poll(ctx context.Context) {
 		sessions = m.keepOpenedAt(sessions, pollStart, pollNow, self.GetId())
 		m.noteStatus(sessions)
 		m.noteWorktreeSetupStatuses(sessions)
-		m.sessions.Sessions.Set(sessions)
+		signal.Set(m.sessions.Sessions, sessions)
 		m.retainSecretDrafts(sessions)
 		m.dropLeftoverTabs(sessions, live, now)
-		m.sessions.Printed.Set(printed)
+		signal.Set(m.sessions.Printed, printed)
 		m.sessions.advanceMinute(time.Now())
 		m.attachVisible()
 		m.sleepIdle(time.Now())

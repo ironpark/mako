@@ -11,7 +11,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -200,14 +202,14 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 			}
 			padded := widget.Padding(rendered, 2, 10, 8, 10)
 			return ggui.View(expanded, func(full bool) ggui.Widget {
-				return &clampedMarkBody{
+				return surface.Widget(&clampedMarkBody{
 					content:     padded,
-					expandBar:   markBodyBar(T("Show more"), "chevron-down", func() { expanded.Set(true) }, T("Collapse"), func() { open.Set(false) }),
-					collapseBar: markBodyBar(T("Show less"), "chevron-up", func() { expanded.Set(false) }, T("Collapse"), func() { open.Set(false) }),
+					expandBar:   markBodyBar(T("Show more"), "chevron-down", func() { signal.Set(expanded, true) }, T("Collapse"), func() { signal.Set(open, false) }),
+					collapseBar: markBodyBar(T("Show less"), "chevron-up", func() { signal.Set(expanded, false) }, T("Collapse"), func() { signal.Set(open, false) }),
 					maxH:        markPreviewMaxHeight,
 					fadeH:       markPreviewFade,
 					expanded:    full,
-				}
+				})
 			})
 		})
 		card := widget.Box(widget.Column(header, body).Stretch()).
@@ -217,7 +219,7 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 		if s, ok := sessionIn(sessions, mk.Session); ok && (mk.Kind == markMessage || mk.Kind == markNote) && s.GetParentSessionId() == id {
 			kid := mk.Session
 			thread := ui.ButtonWith(widget.Row(icon("messages-square").Size(12).Color(skin.Muted), widget.Text(T("Open its thread")).Size(12).Color(skin.Muted).NoWrap()).Gap(5).Align(widget.AlignCenter),
-				func() { m.openThread(id, kid) }).Ghost().Pad(3, 8).Radius(7).Name(T("Open its thread"))
+				func(ggui.UI) { m.openThread(id, kid) }).Ghost().Pad(3, 8).Radius(7).Name(T("Open its thread"))
 			w = widget.Column(w, thread).Gap(2)
 		}
 		rows = append(rows, widget.Align(w).At(pick(mk.Kind == markMetaPrompt, 1.0, 0.0), 0))
@@ -232,8 +234,8 @@ func markBodyBar(primaryLabel, primaryIcon string, onPrimary func(), collapseLab
 	primary := ui.ButtonWith(widget.Row(
 		icon(primaryIcon).Size(12).Color(skin.Muted),
 		widget.Text(primaryLabel).Size(12).Color(skin.Muted).NoWrap(),
-	).Gap(4).Align(widget.AlignCenter), onPrimary).Ghost().Pad(3, 8).Radius(6).Name(primaryLabel)
-	collapse := ui.ButtonWith(widget.Text(collapseLabel).Size(12).Color(skin.ExtraMuted).NoWrap(), onCollapse).
+	).Gap(4).Align(widget.AlignCenter), signal.Action(onPrimary)).Ghost().Pad(3, 8).Radius(6).Name(primaryLabel)
+	collapse := ui.ButtonWith(widget.Text(collapseLabel).Size(12).Color(skin.ExtraMuted).NoWrap(), signal.Action(onCollapse)).
 		Ghost().Pad(3, 8).Radius(6).Name(collapseLabel)
 	return widget.Box(widget.Column(
 		hline(),
@@ -260,7 +262,7 @@ type clampedMarkBody struct {
 
 func (c *clampedMarkBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	bodyCS := ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MaxH: ggui.Unbounded}
-	c.contentSize = c.content.Layout(bodyCS, env)
+	c.contentSize = ggui.MeasureWidget(c.content, bodyCS, env)
 	if c.contentSize.H <= c.maxH+1 {
 		c.clipped = false
 		c.barSize = ggui.Size{}
@@ -268,11 +270,11 @@ func (c *clampedMarkBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	if !c.expanded {
 		c.clipped = true
-		c.barSize = c.expandBar.Layout(bodyCS, env)
+		c.barSize = ggui.MeasureWidget(c.expandBar, bodyCS, env)
 		return cs.Constrain(ggui.Sz(max(c.contentSize.W, c.barSize.W), c.maxH+c.barSize.H))
 	}
 	c.clipped = false
-	c.barSize = c.collapseBar.Layout(bodyCS, env)
+	c.barSize = ggui.MeasureWidget(c.collapseBar, bodyCS, env)
 	return cs.Constrain(ggui.Sz(max(c.contentSize.W, c.barSize.W), c.contentSize.H+c.barSize.H))
 }
 

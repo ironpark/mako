@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
@@ -87,9 +88,9 @@ func (m *model) setPlugins(list []*protocol.PluginInfo) {
 // setPluginList takes the daemon's listing in, with where it keeps the
 // plugins' secrets.
 func (m *model) setPluginList(pl *protocol.Plugins) {
-	m.plugins.Secrets.Set(secretStore{pl.GetSecrets(), pl.GetSecretsNote()})
+	signal.Set(m.plugins.Secrets, secretStore{pl.GetSecrets(), pl.GetSecretsNote()})
 	list := pl.GetPlugins()
-	m.plugins.List.Set(list)
+	signal.Set(m.plugins.List, list)
 	var defs []blockDef
 	for _, p := range list {
 		for _, b := range p.GetBlocks() {
@@ -115,7 +116,7 @@ func (m *model) setPluginList(pl *protocol.Plugins) {
 
 // pluginOf is the plugin of the ID as listed, nil for none.
 func (m *model) pluginOf(id string) *protocol.PluginInfo {
-	for _, p := range ggui.Peek(m.plugins.List) {
+	for _, p := range signal.Peek(m.plugins.List) {
 		if p.GetId() == id {
 			return p
 		}
@@ -256,7 +257,7 @@ func permissionText(p string) string {
 func (m *model) pluginCommands() []command {
 	var out []command
 	doc := m.layout.peekWinDoc()
-	for _, p := range ggui.Peek(m.plugins.List) {
+	for _, p := range signal.Peek(m.plugins.List) {
 		usable := p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning
 		for _, c := range p.GetCommands() {
 			id, cmd := p.GetId(), c.GetId()
@@ -285,7 +286,7 @@ func (m *model) pluginCommands() []command {
 					Run: func() {
 						scopeKey := ""
 						if isScoped(bScope) {
-							scopeKey = ggui.Untrack(func() string { return m.resolveActiveScope(bScope) })
+							scopeKey = signal.Untrack(func() string { return m.resolveActiveScope(bScope) })
 						}
 						m.openPluginTab(pluginTab{
 							Block:    blockName,

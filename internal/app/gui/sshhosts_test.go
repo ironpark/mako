@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -26,10 +27,10 @@ func TestLaunchTabEnvironmentPickerShowsAddSSHHost(t *testing.T) {
 		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect},
 		Agents:   []*protocol.AgentInfo{{Name: "claude"}, {Name: "shell"}},
 	}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self, sshNode})
-	m.settings.SSHHosts.Set([]config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "~/work"}})
-	m.sessions.Agents.Set([]string{"claude"})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self, sshNode})
+	signal.Set(m.settings.SSHHosts, []config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "~/work"}})
+	signal.Set(m.sessions.Agents, []string{"claude"})
 
 	l := m.openNew("studio", "/work/a")
 	tabID := m.layout.peekActiveTab()
@@ -56,7 +57,7 @@ func TestLaunchTabEnvironmentPickerShowsAddSSHHost(t *testing.T) {
 	p.Click(sshItem.Rect.Origin.Add(ggui.Pt(sshItem.Rect.Size.W/2, sshItem.Rect.Size.H/2)))
 	p.Frame()
 
-	got := ggui.Peek(l.Form)
+	got := signal.Peek(l.Form)
 	if got.NodeID != "ssh:gpu1" || got.Project != "~/work" {
 		t.Fatalf("after selecting SSH host: form = (%q, %q), want (ssh:gpu1, ~/work)", got.NodeID, got.Project)
 	}
@@ -76,20 +77,20 @@ func TestSSHHostDialogFillAndSave(t *testing.T) {
 	m.post = func(func()) {}
 	var savedNodeID string
 	m.openAddSSHHost(func(id string) { savedNodeID = id })
-	m.settings.SSH.ConfigHosts.Set([]sshremote.ConfigHost{
+	signal.Set(m.settings.SSH.ConfigHosts, []sshremote.ConfigHost{
 		{Alias: "dev-gpu", HostName: "10.0.0.9", User: "ubuntu", Port: 2222, IdentityFile: "~/.ssh/gpu"},
 	})
-	m.settings.SSH.fillFromConfig(ggui.Peek(m.settings.SSH.ConfigHosts)[0])
-	m.settings.SSH.DefaultDir.Set("~/ml")
+	m.settings.SSH.fillFromConfig(signal.Peek(m.settings.SSH.ConfigHosts)[0])
+	signal.Set(m.settings.SSH.DefaultDir, "~/ml")
 	m.submitSSHHost()
 
-	if ggui.Peek(m.settings.SSH.Open) {
-		t.Fatalf("dialog remained open with err=%q", ggui.Peek(m.settings.SSH.Err))
+	if signal.Peek(m.settings.SSH.Open) {
+		t.Fatalf("dialog remained open with err=%q", signal.Peek(m.settings.SSH.Err))
 	}
 	if !config.IsSSHNodeID(savedNodeID) {
 		t.Fatalf("savedNodeID = %q, want ssh:<id>", savedNodeID)
 	}
-	hosts := ggui.Peek(m.settings.SSHHosts)
+	hosts := signal.Peek(m.settings.SSHHosts)
 	if len(hosts) != 1 || hosts[0].Name != "dev-gpu" || hosts[0].Port != 2222 || hosts[0].DefaultDir != "~/ml" {
 		t.Fatalf("saved hosts = %+v", hosts)
 	}
@@ -104,7 +105,7 @@ func TestSSHHostDialogFillAndSave(t *testing.T) {
 	}
 
 	// Verify Settings ▸ Nodes renders SSH hosts section cleanly.
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		{Id: "local", Name: "Mac", Source: "self"},
 		{Id: hosts[0].NodeID(), Name: "dev-gpu", Source: "ssh", TrustsUs: true, Link: protocol.LinkUp, Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}},
 	})
@@ -149,7 +150,7 @@ func TestSSHHostDialogNameOnlyUsesConfigAlias(t *testing.T) {
 	// found, which the probe runs on its frames.
 	m.post = p.Post
 	m.openAddSSHHost(nil)
-	probeUntil(t, p, "the ~/.ssh/config scan", func() bool { return len(ggui.Peek(m.settings.SSH.ConfigHosts)) == 1 })
+	probeUntil(t, p, "the ~/.ssh/config scan", func() bool { return len(signal.Peek(m.settings.SSH.ConfigHosts)) == 1 })
 	addEnabled := func() bool {
 		p.Frame()
 		n, ok := p.Semantics().Find(ggui.RoleButton, T("Add host"))
@@ -159,19 +160,19 @@ func TestSSHHostDialogNameOnlyUsesConfigAlias(t *testing.T) {
 		return !n.Disabled
 	}
 
-	m.settings.SSH.Name.Set("not-in-config")
+	signal.Set(m.settings.SSH.Name, "not-in-config")
 	if addEnabled() {
 		t.Fatal("Add host is enabled for a name that ~/.ssh/config does not declare and no Host")
 	}
-	m.settings.SSH.Name.Set("dev-gpu")
+	signal.Set(m.settings.SSH.Name, "dev-gpu")
 	if !addEnabled() {
 		t.Fatal("Add host is disabled for a ~/.ssh/config alias as the connection name")
 	}
 	m.submitSSHHost()
-	if ggui.Peek(m.settings.SSH.Open) {
-		t.Fatalf("dialog remained open with err=%q", ggui.Peek(m.settings.SSH.Err))
+	if signal.Peek(m.settings.SSH.Open) {
+		t.Fatalf("dialog remained open with err=%q", signal.Peek(m.settings.SSH.Err))
 	}
-	hosts := ggui.Peek(m.settings.SSHHosts)
+	hosts := signal.Peek(m.settings.SSHHosts)
 	if len(hosts) != 1 || hosts[0].Name != "dev-gpu" || hosts[0].Host != "dev-gpu" || hosts[0].User != "" {
 		t.Fatalf("saved hosts = %+v, want one with Name and Host dev-gpu and no User", hosts)
 	}
@@ -186,9 +187,9 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	m := newModel(cfg, "")
 	m.post = func(func()) {}
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self"}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self})
-	m.Spaces.Set(spaceList{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{{ID: "sp-1", Name: "Work"}, {ID: "sp-2", Name: "Lab"}},
 	})
 
@@ -221,9 +222,9 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	p.Frame()
 	p.Frame()
 
-	if !ggui.Peek(m.Proj.AddOpen) || !ggui.Peek(m.Proj.AddStandalone) {
+	if !signal.Peek(m.Proj.AddOpen) || !signal.Peek(m.Proj.AddStandalone) {
 		t.Fatalf("expected Add folder dialog open in standalone mode, got open=%v standalone=%v",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddStandalone))
+			signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddStandalone))
 	}
 
 	// Add folder dialog exposes "Add SSH host…".
@@ -234,15 +235,15 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	p.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
 	p.Frame()
 
-	if ggui.Peek(m.Proj.AddOpen) || !ggui.Peek(m.settings.SSH.Open) {
+	if signal.Peek(m.Proj.AddOpen) || !signal.Peek(m.settings.SSH.Open) {
 		t.Fatalf("expected SSH host dialog open over Add folder dialog, got addOpen=%v sshOpen=%v",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.settings.SSH.Open))
+			signal.Peek(m.Proj.AddOpen), signal.Peek(m.settings.SSH.Open))
 	}
 
 	// Cancelling SSH host dialog restores the Add folder dialog.
-	m.settings.SSH.Open.Set(false)
+	signal.Set(m.settings.SSH.Open, false)
 	p.Frame()
-	if !ggui.Peek(m.Proj.AddOpen) {
+	if !signal.Peek(m.Proj.AddOpen) {
 		t.Fatal("closing SSH host dialog did not restore Add folder dialog")
 	}
 
@@ -254,25 +255,25 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	p.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
 	p.Frame()
 
-	m.settings.SSH.Name.Set("GPU Box")
-	m.settings.SSH.Host.Set("gpu.local")
-	m.settings.SSH.DefaultDir.Set("/srv/ml")
+	signal.Set(m.settings.SSH.Name, "GPU Box")
+	signal.Set(m.settings.SSH.Host, "gpu.local")
+	signal.Set(m.settings.SSH.DefaultDir, "/srv/ml")
 	m.submitSSHHost()
 	p.Frame()
 
-	if ggui.Peek(m.settings.SSH.Open) || !ggui.Peek(m.Proj.AddOpen) {
+	if signal.Peek(m.settings.SSH.Open) || !signal.Peek(m.Proj.AddOpen) {
 		t.Fatalf("after saving SSH host: sshOpen=%v addOpen=%v err=%q",
-			ggui.Peek(m.settings.SSH.Open), ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.settings.SSH.Err))
+			signal.Peek(m.settings.SSH.Open), signal.Peek(m.Proj.AddOpen), signal.Peek(m.settings.SSH.Err))
 	}
-	hosts := ggui.Peek(m.settings.SSHHosts)
+	hosts := signal.Peek(m.settings.SSHHosts)
 	if len(hosts) != 1 {
 		t.Fatalf("saved SSHHosts = %+v, want 1", hosts)
 	}
 	wantNode := hosts[0].NodeID()
-	if got := ggui.Peek(m.Proj.AddNode); got != wantNode {
+	if got := signal.Peek(m.Proj.AddNode); got != wantNode {
 		t.Fatalf("AddNode = %q, want %q", got, wantNode)
 	}
-	if got := ggui.Peek(m.Proj.AddPath); got != "/srv/ml" {
+	if got := signal.Peek(m.Proj.AddPath); got != "/srv/ml" {
 		t.Fatalf("AddPath = %q, want /srv/ml", got)
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Edit SSH host")); !ok {
@@ -280,11 +281,11 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	}
 
 	// Verify the folder picker view (opened via Browse…) has NO SSH config UI.
-	m.Proj.AddOpen.Set(false)
+	signal.Set(m.Proj.AddOpen, false)
 	m.Pick.Node = wantNode
 	m.Pick.Home = "/home/ubuntu"
 	m.Pick.reset("/srv/ml")
-	m.Pick.On.Set(true)
+	signal.Set(m.Pick.On, true)
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Add SSH host…")); ok {
 		t.Fatalf("folderPickerDialog must not expose 'Add SSH host…':\n%s", p.Semantics().String())
@@ -292,20 +293,20 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Edit SSH host")); ok {
 		t.Fatalf("folderPickerDialog must not expose 'Edit SSH host':\n%s", p.Semantics().String())
 	}
-	m.Pick.On.Set(false)
-	m.Proj.AddOpen.Set(true)
+	signal.Set(m.Pick.On, false)
+	signal.Set(m.Proj.AddOpen, true)
 	p.Frame()
 
 	// Submitting keeps the remote folder in the sidebar under the target space.
 	m.submitAddFolder()
-	if ggui.Peek(m.Proj.AddOpen) {
-		t.Fatalf("Add folder dialog stayed open with err=%q", ggui.Peek(m.Proj.AddErr))
+	if signal.Peek(m.Proj.AddOpen) {
+		t.Fatalf("Add folder dialog stayed open with err=%q", signal.Peek(m.Proj.AddErr))
 	}
-	projects := ggui.Peek(m.Prefs).Projects
+	projects := signal.Peek(m.Prefs).Projects
 	if len(projects) != 1 || projects[0].Node != wantNode || projects[0].Path != "/srv/ml" {
 		t.Fatalf("Prefs.Projects = %+v, want [{%s /srv/ml}]", projects, wantNode)
 	}
-	sp2 := ggui.Peek(m.Spaces).Spaces[1]
+	sp2 := signal.Peek(m.Spaces).Spaces[1]
 	if len(sp2.Projects) != 1 {
 		t.Fatalf("target space sp-2 projects = %v, want 1 placed project", sp2.Projects)
 	}

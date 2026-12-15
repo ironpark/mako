@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -86,7 +87,7 @@ func (m *model) moveInto(d pathDrag, dir fileItem) {
 		return c.FileOp(ctx, req)
 	}, func(_ *protocol.File, err error) {
 		if err != nil {
-			m.files.Note.Set(nodeErr(err))
+			signal.Set(m.files.Note, nodeErr(err))
 			return
 		}
 		m.loadDir(d.Node, parentDir(d.Path), true)
@@ -105,15 +106,15 @@ func litDrop(w ggui.Widget, moved func(pathDrag), drop func([]string)) ggui.Widg
 		}
 		return w
 	})
-	var out ggui.Widget = widget.Pointer(lit).OnDropHover(over.Set).OnDrop(func(ev ggui.DropEvent) {
-		over.Set(false)
+	var out ggui.Widget = widget.Pointer(lit).OnDropHover(signal.Setter(over)).OnDrop(func(ev ggui.DropEvent) {
+		signal.Set(over, false)
 		drop(ev.Paths())
 	})
 	if moved != nil {
 		out = widget.DropZone(out, func(d widget.Dropped[pathDrag]) {
-			over.Set(false)
+			signal.Set(over, false)
 			moved(d.Value)
-		}).OnHover(over.Set)
+		}).OnHover(signal.Setter(over))
 	}
 	return out
 }

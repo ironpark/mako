@@ -9,9 +9,11 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/icons"
 	uitheme "github.com/ironpark/ggui/ui/theme"
+
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -181,7 +183,9 @@ type roundDot struct {
 }
 
 // sizedDot is a roundDot d across.
-func sizedDot(d float64, fill color.Color) ggui.Widget { return &roundDot{d: d, fill: fill} }
+func sizedDot(d float64, fill color.Color) ggui.Widget {
+	return surface.Widget(&roundDot{d: d, fill: fill})
+}
 
 func (r *roundDot) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	r.resolved = ggui.ResolveColor(r.fill, env)

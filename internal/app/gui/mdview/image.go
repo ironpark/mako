@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
@@ -53,9 +54,9 @@ func (r *mdRenderer) image(p mdPicture) ggui.Widget {
 		}
 		pic := fit(v, ggui.Sz(p.width, p.height), label)
 		if opener, ok := r.host.(interface{ OpenImage(string, string, Image) }); ok && p.link == "" {
-			return widget.Tap(pic, func() { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer)
+			return widget.Tap(surface.Widget(pic), func(ggui.UI) { opener.OpenImage(p.dest, label, v) }).Cursor(ggui.CursorShapePointer)
 		}
-		return pic
+		return surface.Widget(pic)
 	})
 }
 
@@ -109,14 +110,11 @@ func (f *fitImage) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.child = widget.Image(f.img).Alt(f.alt).Size(w, h)
 	if f.labels != nil {
 		f.labels.Scale = w / max(f.size.W, 1)
-		f.labels.Layout(env)
+		f.child = widget.Stack(f.child).Over(surface.Widget(f.labels))
 	}
-	return f.child.Layout(ggui.Loose(ggui.Sz(w, h)), env)
+	return ggui.MeasureWidget(f.child, ggui.Loose(ggui.Sz(w, h)), env)
 }
 
 func (f *fitImage) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(f.child, r)
-	if f.labels != nil {
-		f.labels.Paint(dst, r)
-	}
 }

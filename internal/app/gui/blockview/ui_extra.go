@@ -11,7 +11,9 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -117,10 +119,10 @@ func (v *treeView) inputNode(n *protocol.UiNode) ggui.Widget {
 	if isSearch && !n.GetDisabled() {
 		clearBtn := ggui.View(field, func(cur string) ggui.Widget {
 			if cur == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
-			return ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() {
-				field.Set("")
+			return ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(turn ggui.UI) {
+				turn.Set(field, "")
 				v.form.cancelDebounce(id)
 				if n.GetChange() {
 					v.send(id, protocol.UiChange, "")
@@ -186,7 +188,7 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 				if n.GetDisabled() {
 					return
 				}
-				field.Set(o)
+				signal.Set(field, o)
 				if n.GetChange() {
 					v.send(id, protocol.UiChange, o)
 				}
@@ -203,9 +205,9 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 				if on {
 					picked = i
 				}
-				btns = append(btns, ui.ButtonWith(lbl, onTap).Ghost().Pad(9, 8).Radius(4).Disabled(n.GetDisabled()).Name(o))
+				btns = append(btns, ui.ButtonWith(lbl, signal.Action(onTap)).Ghost().Pad(9, 8).Radius(4).Disabled(n.GetDisabled()).Name(o))
 			case "pills":
-				b := ui.Button(o, onTap).Disabled(n.GetDisabled()).Radius(999).Name(o)
+				b := ui.Button(o, signal.Action(onTap)).Disabled(n.GetDisabled()).Radius(999).Name(o)
 				if on {
 					b = b.Secondary()
 				} else {
@@ -213,7 +215,7 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 				}
 				btns = append(btns, b)
 			default:
-				b := ui.Button(o, onTap).Disabled(n.GetDisabled()).Name(o)
+				b := ui.Button(o, signal.Action(onTap)).Disabled(n.GetDisabled()).Name(o)
 				if on {
 					b = b.Secondary()
 				} else {
@@ -225,10 +227,10 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 		if variant == "underline" {
 			tabs := &tabStrip{tabs: btns, active: picked, gap: 2, line: skin.AccentBright,
 				x: v.form.motion(id + "#tab-x"), w: v.form.motion(id + "#tab-w")}
-			return widget.Column(widget.Padding(tabs, 0, 8), hline()).Stretch()
+			return widget.Column(widget.Padding(surface.Widget(tabs), 0, 8), hline()).Stretch()
 		}
 		tabs := widget.Row(btns...).Gap(4).Align(widget.AlignCenter)
-		strip := widget.Scroll(tabs).Horizontal().Shrink().Bar(color.Transparent)
+		strip := widget.HugX(widget.Scroll(tabs).Horizontal().Bar(color.Transparent))
 		switch variant {
 		case "pills":
 			return strip
@@ -250,9 +252,9 @@ func (v *treeView) codeNode(n *protocol.UiNode) ggui.Widget {
 		glyph := pick(done, "check", "copy")
 		col := pick[color.Color](done, skin.DiffAdded, skin.Muted)
 		tip := pick(done, T("Copied"), T("Copy code"))
-		return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(12).Color(col), func() {
+		return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(12).Color(col), func(turn ggui.UI) {
 			ggui.CurrentClipboard().Write(src)
-			copied.Set(true)
+			turn.Set(copied, true)
 		}).Ghost().Pad(4).Radius(5).Name(tip), tip)
 	})
 	var headRow []ggui.Widget
@@ -343,16 +345,16 @@ func (v *treeView) diffNode(n *protocol.UiNode) ggui.Widget {
 	selSt := v.form.local(id+"\x00sel", "-1")
 
 	body := ggui.Reactive(func() ggui.Widget {
-		split := splitSt.Get() == "true"
-		wrap := wrapSt.Get() == "true"
-		selIdx, _ := strconv.Atoi(selSt.Get())
+		split := signal.Get(splitSt) == "true"
+		wrap := signal.Get(wrapSt) == "true"
+		selIdx, _ := strconv.Atoi(signal.Get(selSt))
 		if selIdx < 0 || selIdx >= len(lines) {
 			selIdx = -1
 		}
 
 		toggleBtn := func(glyph, tip string, on bool, onTap func()) ggui.Widget {
 			c := pick[color.Color](on, skin.Fg, skin.ExtraMuted)
-			return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(13).Color(c), onTap).Ghost().Pad(4).Radius(5).Name(tip), tip)
+			return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(13).Color(c), signal.Action(onTap)).Ghost().Pad(4).Radius(5).Name(tip), tip)
 		}
 
 		title := n.GetText()
@@ -377,8 +379,8 @@ func (v *treeView) diffNode(n *protocol.UiNode) ggui.Widget {
 			headItems = append(headItems, widget.Text(fmt.Sprintf("-%d", removed)).Size(11).Font(ggui.DefaultMonoFont()).Color(skin.DiffRemoved).NoWrap())
 		}
 		headItems = append(headItems,
-			toggleBtn("columns-2", T("Side by side"), split, func() { splitSt.Set(strconv.FormatBool(!split)) }),
-			toggleBtn("wrap-text", T("Wrap long lines"), wrap, func() { wrapSt.Set(strconv.FormatBool(!wrap)) }),
+			toggleBtn("columns-2", T("Side by side"), split, func() { signal.Set(splitSt, strconv.FormatBool(!split)) }),
+			toggleBtn("wrap-text", T("Wrap long lines"), wrap, func() { signal.Set(wrapSt, strconv.FormatBool(!wrap)) }),
 		)
 		head := widget.Box(widget.Row(headItems...).Gap(6).Align(widget.AlignCenter)).Pad(4, 8).Fill(skin.Surface2)
 
@@ -390,7 +392,7 @@ func (v *treeView) diffNode(n *protocol.UiNode) ggui.Widget {
 				if n.GetDisabled() {
 					return
 				}
-				selSt.Set(strconv.Itoa(i))
+				signal.Set(selSt, strconv.Itoa(i))
 				if n.GetChange() {
 					v.send(id, protocol.UiChange, strconv.Itoa(i))
 				}
@@ -461,7 +463,7 @@ func (v *treeView) alertNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	}
 	if !bare && n.GetChange() && !n.GetDisabled() {
 		id := n.GetId()
-		rowItems = append(rowItems, ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(bodyFg), func() {
+		rowItems = append(rowItems, ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(bodyFg), func(ggui.UI) {
 			v.send(id, protocol.UiChange, "dismiss")
 		}).Ghost().Pad(4).Radius(5).Name(T("Dismiss")), T("Dismiss")))
 	}
@@ -473,7 +475,7 @@ func (v *treeView) alertNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	case "outline":
 		return widget.Box(inner).Pad(10, 12).Radius(8).Border(1, accent)
 	default: // "" or "soft"
-		return &washed{child: widget.Box(inner).Pad(10, 12).Border(1, uitheme.Fade(accent, float64(0x55)/255)).Radius(8), color: accent, radius: 8}
+		return surface.Widget(&washed{child: widget.Box(inner).Pad(10, 12).Border(1, uitheme.Fade(accent, float64(0x55)/255)).Radius(8), color: accent, radius: 8})
 	}
 }
 
@@ -499,7 +501,7 @@ func (v *treeView) emptyNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			acts = append(acts, v.node(c, true))
 		}
 		if len(acts) > 0 {
-			rows = append(rows, widget.Box().Height(4), widget.Row(acts...).Gap(8).Align(widget.AlignCenter))
+			rows = append(rows, widget.EmptyBox().Height(4), widget.Row(acts...).Gap(8).Align(widget.AlignCenter))
 		}
 	}
 	inner := widget.Box(widget.Column(rows...).Gap(6).Align(widget.AlignCenter)).Pad(20, 24).MaxWidth(360)
@@ -545,7 +547,7 @@ func (v *treeView) statNode(n *protocol.UiNode, tap func(), isTap, bare bool) gg
 	content := widget.Column(rows...).Gap(4).Stretch()
 	card := widget.Box(content).Pad(10, 12).Radius(8).Fill(skin.Surface1).Border(1, skin.Border)
 	if isTap && !n.GetDisabled() {
-		return v.maybeDragDrop(ui.ButtonWith(card, tap).Ghost().Pad(0).Radius(8).Name(cmpTone(n.GetText(), n.GetValue())), n, bare)
+		return v.maybeDragDrop(ui.ButtonWith(card, signal.Action(tap)).Ghost().Pad(0).Radius(8).Name(cmpTone(n.GetText(), n.GetValue())), n, bare)
 	}
 	return v.maybeDragDrop(card, n, bare)
 }
@@ -554,8 +556,8 @@ func (v *treeView) statNode(n *protocol.UiNode, tap func(), isTap, bare bool) gg
 func (v *treeView) radioNode(n *protocol.UiNode) ggui.Widget {
 	id := n.GetId()
 	field := v.form.field(id, n.GetValue())
-	rg := ui.Radios(ggui.Bind(field.Get, func(x string) {
-		field.Set(x)
+	rg := ui.Radios(signal.Bind(signal.Getter(field), func(x string) {
+		signal.Set(field, x)
 		if n.GetChange() {
 			v.send(id, protocol.UiChange, x)
 		}
@@ -598,8 +600,8 @@ func (v *treeView) sliderNode(n *protocol.UiNode) ggui.Widget {
 		return strconv.FormatFloat(f, 'f', -1, 64)
 	}
 	binding := ggui.Bind(
-		func() float64 { return parseVal(field.Get()) },
-		func(val float64) { field.Set(formatVal(clampFloat(val, lo, hi))) },
+		func(read ggui.Read) float64 { return parseVal(read.Get(field)) },
+		func(turn ggui.UI, val float64) { turn.Set(field, formatVal(clampFloat(val, lo, hi))) },
 	)
 	sl := ui.Slider(binding, lo, hi).Disabled(n.GetDisabled()).Name(cmpTone(n.GetText(), cmpTone(n.GetPlaceholder(), T("Slider"))))
 	if step > 0 {
@@ -608,7 +610,7 @@ func (v *treeView) sliderNode(n *protocol.UiNode) ggui.Widget {
 	if n.GetChange() {
 		sl = sl.OnCommit(func(val float64) {
 			s := formatVal(clampFloat(val, lo, hi))
-			field.Set(s)
+			signal.Set(field, s)
 			v.send(id, protocol.UiChange, s)
 		})
 	}
@@ -680,7 +682,7 @@ func (v *treeView) skeletonNode(n *protocol.UiNode) ggui.Widget {
 // spacerNode renders flexible space or a fixed gap box.
 func (v *treeView) spacerNode(n *protocol.UiNode) ggui.Widget {
 	if g := n.GetGap(); g > 0 {
-		return widget.Box().Size(g, g)
+		return widget.EmptyBox().Size(g, g)
 	}
-	return widget.Spacer()
+	return widget.EmptyBox()
 }

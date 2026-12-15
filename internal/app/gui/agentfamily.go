@@ -8,7 +8,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -213,7 +215,7 @@ func familyMarks(m *model, kids []*protocol.SessionInfo) ggui.Widget {
 		rank int
 	}
 	order := map[dotState]int{dotError: 0, dotWaiting: 1, dotWorking: 2, dotDone: 3, dotRest: 4}
-	ranked := ggui.Untrack(func() []kid {
+	ranked := signal.Untrack(func() []kid {
 		out := make([]kid, len(kids))
 		for i, k := range kids {
 			out[i] = kid{k.GetId(), order[m.dotOf(k)]}
@@ -223,7 +225,7 @@ func familyMarks(m *model, kids []*protocol.SessionInfo) ggui.Widget {
 	slices.SortStableFunc(ranked, func(a, b kid) int { return a.rank - b.rank })
 	var dots []ggui.Widget
 	for _, k := range ranked[:min(len(ranked), 3)] {
-		dots = append(dots, &activityDot{state: m.dotFor(k.id)})
+		dots = append(dots, surface.Widget(&activityDot{state: m.dotFor(k.id)}))
 	}
 	if n := len(kids) - 3; n > 0 {
 		dots = append(dots, widget.Text("+"+strconv.Itoa(n)).Size(10.5).Color(skin.Muted).NoWrap())

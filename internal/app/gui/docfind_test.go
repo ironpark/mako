@@ -8,13 +8,14 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func seedDocTab(m *model, path, content string, preview bool) string {
 	id := docTabID("", path)
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		id: {Node: "", Path: path},
 	})
 	m.layout.docs[id] = &document{
@@ -22,7 +23,7 @@ func seedDocTab(m *model, path, content string, preview bool) string {
 		saved:   content,
 		preview: ggui.State(preview),
 	}
-	m.layout.Selected.Set(id)
+	signal.Set(m.layout.Selected, id)
 	return id
 }
 
@@ -40,7 +41,7 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 	// Cmd+F opens find bar with "Find in file" accessible field name.
 	m.openFind()
 	p.Frame()
-	if !ggui.Peek(m.overlays.FindOpen) {
+	if !signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("openFind did not open find bar for doc tab")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleTextField, "Find in file"); !ok {
@@ -54,7 +55,7 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 		t.Fatalf("expected 1/3 after typing haystack:\n%s", got)
 	}
 	ed := m.layout.docs[id].editor
-	if c := ggui.Peek(ed.Caret); c.Line != 1 {
+	if c := signal.Peek(ed.Caret); c.Line != 1 {
 		t.Fatalf("match 1 caret line = %d, want 1", c.Line)
 	}
 
@@ -64,7 +65,7 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 	if got := p.Semantics().String(); !strings.Contains(got, "2/3") {
 		t.Fatalf("expected 2/3 after Enter:\n%s", got)
 	}
-	if c := ggui.Peek(ed.Caret); c.Line != 2 {
+	if c := signal.Peek(ed.Caret); c.Line != 2 {
 		t.Fatalf("match 2 caret line = %d, want 2", c.Line)
 	}
 
@@ -74,7 +75,7 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 	if got := p.Semantics().String(); !strings.Contains(got, "3/3") {
 		t.Fatalf("expected 3/3 after stepSearch(+1):\n%s", got)
 	}
-	if c := ggui.Peek(ed.Caret); c.Line != 3 {
+	if c := signal.Peek(ed.Caret); c.Line != 3 {
 		t.Fatalf("match 3 caret line = %d, want 3", c.Line)
 	}
 
@@ -115,7 +116,7 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 	}
 
 	// Live buffer edit while find is open updates the counter immediately.
-	m.layout.docs[id].text.Set(content + "delta haystack four\n")
+	signal.Set(m.layout.docs[id].text, content+"delta haystack four\n")
 	p.Frame()
 	if got := p.Semantics().String(); !strings.Contains(got, "/4") {
 		t.Fatalf("expected live match count /4 after buffer edit:\n%s", got)
@@ -125,13 +126,13 @@ func TestDocFindInEditorNavigationLiveEditAndEscape(t *testing.T) {
 	// Re-focus find input (Previous match click moved focus to the button).
 	m.openFind()
 	p.Frame()
-	beforeCaret := ggui.Peek(ed.Caret)
+	beforeCaret := signal.Peek(ed.Caret)
 	p.Key("escape")
 	p.Frame()
-	if ggui.Peek(m.overlays.FindOpen) {
+	if signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("Escape left find bar open")
 	}
-	if afterCaret := ggui.Peek(ed.Caret); afterCaret.Line != beforeCaret.Line || afterCaret.Col != beforeCaret.Col {
+	if afterCaret := signal.Peek(ed.Caret); afterCaret.Line != beforeCaret.Line || afterCaret.Col != beforeCaret.Col {
 		t.Fatalf("Escape changed caret from %+v to %+v", beforeCaret, afterCaret)
 	}
 }
@@ -149,11 +150,11 @@ func TestDocFindIgnoresNonSearchableDocs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newModel(config.Default(), "")
 			id := docTabID("", tc.info.Path)
-			m.layout.Docs.Set(map[string]docInfo{id: tc.info})
+			signal.Set(m.layout.Docs, map[string]docInfo{id: tc.info})
 			m.layout.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
-			m.layout.Selected.Set(id)
+			signal.Set(m.layout.Selected, id)
 			m.openFind()
-			if ggui.Peek(m.overlays.FindOpen) {
+			if signal.Peek(m.overlays.FindOpen) {
 				t.Fatalf("openFind opened for %s doc", tc.name)
 			}
 		})
@@ -191,7 +192,7 @@ func TestDocFindInMarkdownPreviewAndToggleContinuity(t *testing.T) {
 		return ""
 	}
 
-	m.overlays.FindText.Set("needle")
+	signal.Set(m.overlays.FindText, "needle")
 	m.openFind()
 	for range 5 {
 		p.Frame()
@@ -224,14 +225,14 @@ func TestDocFindInMarkdownPreviewAndToggleContinuity(t *testing.T) {
 	for range 4 {
 		p.Frame()
 	}
-	if !ggui.Peek(m.overlays.FindOpen) {
+	if !signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("togglePreview closed find bar")
 	}
 	if got := p.Semantics().String(); !strings.Contains(got, "1/3") {
 		t.Fatalf("after toggling to source editor, expected 1/3:\n%s", got)
 	}
 	ed := m.layout.docs[id].editor
-	if c := ggui.Peek(ed.Caret); c.Selected != len("needle") {
+	if c := signal.Peek(ed.Caret); c.Selected != len("needle") {
 		t.Fatalf("source editor did not select 'needle' after toggle: caret=%+v", c)
 	}
 
@@ -240,7 +241,7 @@ func TestDocFindInMarkdownPreviewAndToggleContinuity(t *testing.T) {
 	for range 5 {
 		p.Frame()
 	}
-	if !ggui.Peek(m.overlays.FindOpen) {
+	if !signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("toggling back to preview closed find bar")
 	}
 	if got := p.Semantics().String(); !strings.Contains(got, "1/3") {
@@ -253,7 +254,7 @@ func TestDocFindInMarkdownPreviewAndToggleContinuity(t *testing.T) {
 	// Escape closes find bar cleanly.
 	p.Key("escape")
 	p.Frame()
-	if ggui.Peek(m.overlays.FindOpen) {
+	if signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("Escape left find bar open in preview")
 	}
 	if got := selected(); got != "" {
@@ -281,13 +282,13 @@ func TestWindowShortcutsAndSecondaryWindowFindOwner(t *testing.T) {
 	secHost.Frame()
 
 	// Trigger Cmd+F in secondary window via windowShortcuts.
-	m.overlays.FindText.Set("alpha")
+	signal.Set(m.overlays.FindText, "alpha")
 	secHost.Key("cmd+f")
 	pMain.Frame()
 	secHost.Frame()
 
-	if !ggui.Peek(m.overlays.FindOpen) || ggui.Peek(m.overlays.FindOwner) != secOwner || ggui.Peek(m.overlays.FindTab) != id {
-		t.Fatalf("secondary Cmd+F state: open=%v owner=%q tab=%q", ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.overlays.FindOwner), ggui.Peek(m.overlays.FindTab))
+	if !signal.Peek(m.overlays.FindOpen) || signal.Peek(m.overlays.FindOwner) != secOwner || signal.Peek(m.overlays.FindTab) != id {
+		t.Fatalf("secondary Cmd+F state: open=%v owner=%q tab=%q", signal.Peek(m.overlays.FindOpen), signal.Peek(m.overlays.FindOwner), signal.Peek(m.overlays.FindTab))
 	}
 	if _, ok := secHost.Semantics().Find(ggui.RoleTextField, "Find in file"); !ok {
 		t.Fatalf("secondary window did not show Find in file:\n%s", secHost.Semantics().String())
@@ -318,10 +319,10 @@ func TestWindowShortcutsAndSecondaryWindowFindOwner(t *testing.T) {
 	for range 4 {
 		secHost.Frame()
 	}
-	if !ggui.Peek(m.layout.docs[id].preview) {
+	if !signal.Peek(m.layout.docs[id].preview) {
 		t.Fatal("secondary window Cmd+Shift+V did not toggle Markdown preview")
 	}
-	if !ggui.Peek(m.overlays.FindOpen) {
+	if !signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("secondary window Cmd+Shift+V closed find bar")
 	}
 }
@@ -331,13 +332,13 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	webDest := "https://example.com/guide"
 	mdPath := "/work/proj/README.md"
 	id := docTabID("local", mdPath)
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		id: {Node: "local", Path: mdPath, Root: fileRoot{Node: "local", Path: "/work/proj"}},
 	})
 	m.layout.docs[id] = &document{
@@ -352,9 +353,9 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 	pMain := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(
 			ggui.Reactive(func() ggui.Widget {
-				d, ok := m.layout.Docs.Get()[id]
+				d, ok := signal.Get(m.layout.Docs)[id]
 				if !ok {
-					return widget.Box()
+					return widget.EmptyBox()
 				}
 				return docTab(m, id, d, true, true)
 			}),
@@ -375,8 +376,8 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 		pMain.Frame()
 	}
 
-	if !ggui.Peek(m.overlays.FindOpen) || ggui.Peek(m.overlays.FindOwner) != "" || ggui.Peek(m.overlays.FindTab) != id {
-		t.Fatalf("main tab menu Find… state: open=%v owner=%q tab=%q", ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.overlays.FindOwner), ggui.Peek(m.overlays.FindTab))
+	if !signal.Peek(m.overlays.FindOpen) || signal.Peek(m.overlays.FindOwner) != "" || signal.Peek(m.overlays.FindTab) != id {
+		t.Fatalf("main tab menu Find… state: open=%v owner=%q tab=%q", signal.Peek(m.overlays.FindOpen), signal.Peek(m.overlays.FindOwner), signal.Peek(m.overlays.FindTab))
 	}
 	if _, ok := pMain.Semantics().Find(ggui.RoleTextField, "Find in file"); !ok {
 		t.Fatalf("docTabMenu Find… did not mount Find in file bar:\n%s", pMain.Semantics())
@@ -434,8 +435,8 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 	}
 	pMain.Frame()
 
-	if !ggui.Peek(m.overlays.FindOpen) || ggui.Peek(m.overlays.FindOwner) != secOwner || ggui.Peek(m.overlays.FindTab) != id {
-		t.Fatalf("secondary tab menu Find… state: open=%v owner=%q tab=%q", ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.overlays.FindOwner), ggui.Peek(m.overlays.FindTab))
+	if !signal.Peek(m.overlays.FindOpen) || signal.Peek(m.overlays.FindOwner) != secOwner || signal.Peek(m.overlays.FindTab) != id {
+		t.Fatalf("secondary tab menu Find… state: open=%v owner=%q tab=%q", signal.Peek(m.overlays.FindOpen), signal.Peek(m.overlays.FindOwner), signal.Peek(m.overlays.FindTab))
 	}
 	if _, ok := pSec.Semantics().Find(ggui.RoleTextField, "Find in file"); !ok {
 		t.Fatalf("secondary docTabMenu Find… did not mount Find in file:\n%s", pSec.Semantics())
@@ -458,8 +459,8 @@ func TestDocFindClearsStateOnTabClose(t *testing.T) {
 	p = ggui.ProbeBuilder(func() ggui.Widget {
 		bindShortcuts(p, m)
 		return ggui.Reactive(func() ggui.Widget {
-			if _, ok := m.layout.Docs.Get()[id]; !ok {
-				return widget.Box()
+			if _, ok := signal.Get(m.layout.Docs)[id]; !ok {
+				return widget.EmptyBox()
 			}
 			return docView(m, id, true)
 		})
@@ -472,9 +473,9 @@ func TestDocFindClearsStateOnTabClose(t *testing.T) {
 	p.Frame()
 	p.Text("needle")
 	p.Frame()
-	if !ggui.Peek(m.overlays.FindOpen) || ggui.Peek(m.overlays.FindTab) != id || ggui.Peek(m.overlays.FindOwner) != "" {
+	if !signal.Peek(m.overlays.FindOpen) || signal.Peek(m.overlays.FindTab) != id || signal.Peek(m.overlays.FindOwner) != "" {
 		t.Fatalf("unexpected open find state: open=%v tab=%q owner=%q",
-			ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.overlays.FindTab), ggui.Peek(m.overlays.FindOwner))
+			signal.Peek(m.overlays.FindOpen), signal.Peek(m.overlays.FindTab), signal.Peek(m.overlays.FindOwner))
 	}
 	if got := p.Semantics().String(); !strings.Contains(got, "1/1") {
 		t.Fatalf("expected 1/1 match before close:\n%s", got)
@@ -483,17 +484,17 @@ func TestDocFindClearsStateOnTabClose(t *testing.T) {
 	// Close the doc tab: find state must clear completely.
 	m.closeDoc(id)
 	p.Frame()
-	if ggui.Peek(m.overlays.FindOpen) || ggui.Peek(m.overlays.FindTab) != "" || ggui.Peek(m.overlays.FindOwner) != "" || m.overlays.findStep != nil {
+	if signal.Peek(m.overlays.FindOpen) || signal.Peek(m.overlays.FindTab) != "" || signal.Peek(m.overlays.FindOwner) != "" || m.overlays.findStep != nil {
 		t.Fatalf("find state leaked after closeDoc: open=%v tab=%q owner=%q stepNil=%v",
-			ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.overlays.FindTab), ggui.Peek(m.overlays.FindOwner), m.overlays.findStep == nil)
+			signal.Peek(m.overlays.FindOpen), signal.Peek(m.overlays.FindTab), signal.Peek(m.overlays.FindOwner), m.overlays.findStep == nil)
 	}
 
 	// Escape must work normally afterwards (e.g. leaving Settings returns to workspace).
-	m.settings.Page.Set("settings")
+	signal.Set(m.settings.Page, "settings")
 	p.Frame()
 	p.Key("escape")
 	p.Frame()
-	if got := ggui.Peek(m.settings.Page); got != "workspace" {
+	if got := signal.Peek(m.settings.Page); got != "workspace" {
 		t.Fatalf("Escape after closing doc tab left Page=%q, want %q", got, "workspace")
 	}
 
@@ -504,7 +505,7 @@ func TestDocFindClearsStateOnTabClose(t *testing.T) {
 	}
 	m.showTab(id2)
 	p.Frame()
-	if ggui.Peek(m.overlays.FindOpen) {
+	if signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("reopening the same file unexpectedly left FindOpen == true")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleTextField, "Find in file"); ok {
@@ -513,12 +514,12 @@ func TestDocFindClearsStateOnTabClose(t *testing.T) {
 
 	// Legacy fallback target (FindTab == "" && FindOwner == "" && Selected == id)
 	// also clears before closeTab changes m.Selected.
-	m.overlays.FindOwner.Set("")
-	m.overlays.FindTab.Set("")
-	m.overlays.FindOpen.Set(true)
+	signal.Set(m.overlays.FindOwner, "")
+	signal.Set(m.overlays.FindTab, "")
+	signal.Set(m.overlays.FindOpen, true)
 	m.closeDoc(id2)
-	if ggui.Peek(m.overlays.FindOpen) || ggui.Peek(m.overlays.FindTab) != "" || ggui.Peek(m.overlays.FindOwner) != "" {
+	if signal.Peek(m.overlays.FindOpen) || signal.Peek(m.overlays.FindTab) != "" || signal.Peek(m.overlays.FindOwner) != "" {
 		t.Fatalf("fallback find state leaked after closeDoc: open=%v tab=%q owner=%q",
-			ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.overlays.FindTab), ggui.Peek(m.overlays.FindOwner))
+			signal.Peek(m.overlays.FindOpen), signal.Peek(m.overlays.FindTab), signal.Peek(m.overlays.FindOwner))
 	}
 }

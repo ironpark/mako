@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -19,7 +20,7 @@ import (
 
 // openAgent shows the conversation of session id's subagent agent in its
 // Chat, or the session's own again for "".
-func (m *model) openAgent(id, agent string) { m.chatState(id).agent.Set(agent) }
+func (m *model) openAgent(id, agent string) { signal.Set(m.chatState(id).agent, agent) }
 
 // agentState is the read of session id's subagent agent: the one last
 // shown, kept to come back to with its folds as they were left, or a new
@@ -40,7 +41,7 @@ func (m *model) loadAgentChat(id, agent string, sub *chatState) {
 // agentOf is the subagent agent of the session's chat as last read, nil
 // once it is not listed.
 func agentOf(state *chatState, agent string) *protocol.SubAgent {
-	for _, a := range state.result.Get().Chat.GetAgents() {
+	for _, a := range signal.Get(state.result).Chat.GetAgents() {
 		if a.GetId() == agent {
 			return a
 		}
@@ -53,18 +54,18 @@ func agentOf(state *chatState, agent string) *protocol.SubAgent {
 // turns, read again every few seconds while it is in view.
 func agentChatView(m *model, id string, agent string) ggui.Widget {
 	state, sub := m.chatState(id), m.agentState(id, agent)
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.loadAgentChat(id, agent, sub)
 		unfollow := m.followChat(id, agent, sub, func(then func()) { readThen(sub, then, func() { m.loadAgentChat(id, agent, sub) }) })
 		stop := m.every(2*time.Second, func() {
-			if a := ggui.Untrack(func() *protocol.SubAgent { return agentOf(state, agent) }); (a.GetRunning() || !ggui.Peek(sub.result).Loaded) && pollChat(sub) {
+			if a := signal.Untrack(func() *protocol.SubAgent { return agentOf(state, agent) }); (a.GetRunning() || !signal.Peek(sub.result).Loaded) && pollChat(sub) {
 				m.loadAgentChat(id, agent, sub)
 			}
 		})
 		return func() { unfollow(); stop() }
 	})
 	back := ui.ButtonWith(widget.Row(icon("arrow-left").Size(14).Color(skin.Muted), muted(widget.Text(T("Session")).Size(12.5))).Gap(6),
-		func() { m.openAgent(id, "") }).Ghost().Pad(4, 8).Radius(6).Name(T("Back to the session"))
+		func(ggui.UI) { m.openAgent(id, "") }).Ghost().Pad(4, 8).Radius(6).Name(T("Back to the session"))
 	bar := ggui.Reactive(func() ggui.Widget {
 		a := agentOf(state, agent)
 		title := cmp.Or(a.GetDescription(), a.GetKind(), T("Subagent"))
@@ -82,7 +83,7 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 		).Gap(10).Align(widget.AlignCenter)).Pad(8, 12)
 	})
 	head := ggui.Reactive(func() ggui.Widget {
-		v := sub.result.Get()
+		v := signal.Get(sub.result)
 		switch {
 		case v.Err != "":
 			return widget.Text(v.Err).Size(13).Color(skin.Muted).Selectable()
@@ -91,7 +92,7 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 		case len(v.Chat.GetMessages()) == 0:
 			return muted(widget.Text(T("No messages yet. The conversation updates as the agent saves it.")))
 		}
-		return widget.Box()
+		return widget.EmptyBox()
 	})
 	feed := agentConversation(m, id, sub, head)
 	return widget.Column(
@@ -116,7 +117,7 @@ func agentLink(m *model, id string, a *protocol.SubAgent, w ggui.Widget) ggui.Wi
 		return w
 	}
 	row := widget.Row(widget.Expanded(w), icon("chevron-right").Size(12).Color(skin.ExtraMuted)).Gap(6).Align(widget.AlignCenter)
-	return ui.Tooltip(widget.Tap(row, func() { m.openAgent(id, a.GetId()) }).Cursor(ggui.CursorShapePointer), T("Open its conversation"))
+	return ui.Tooltip(widget.Tap(row, func(ggui.UI) { m.openAgent(id, a.GetId()) }).Cursor(ggui.CursorShapePointer), T("Open its conversation"))
 }
 
 // nodeHas reports whether the node session id runs on is of revision or

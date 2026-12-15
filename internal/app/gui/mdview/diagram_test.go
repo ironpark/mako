@@ -6,6 +6,8 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // diagrams is a host that draws a mermaid block as img.
@@ -35,7 +37,7 @@ func TestADiagramBlockShowsAsItsPicture(t *testing.T) {
 	}
 	pic := ggfx.NewImage(40, 20)
 	defer pic.Deallocate()
-	img.Set(Image{Img: pic, Size: ggui.Sz(40, 20)})
+	signal.Set(img, Image{Img: pic, Size: ggui.Sz(40, 20)})
 	p.Frame()
 	page := p.Semantics().String()
 	if strings.Contains(page, "flowchart LR") || !strings.Contains(page, "mermaid") {
@@ -54,7 +56,7 @@ func TestADiagramBlockShowsAsItsPicture(t *testing.T) {
 	}
 
 	// One that cannot be drawn says why, under its code.
-	img.Set(Image{Err: "line 2: unexpected arrow"})
+	signal.Set(img, Image{Err: "line 2: unexpected arrow"})
 	p.Frame()
 	if page := p.Semantics().String(); !strings.Contains(page, "flowchart LR") || !strings.Contains(page, "unexpected arrow") {
 		t.Fatalf("a mistake is not shown under the code:\n%s", page)

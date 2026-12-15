@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -17,29 +18,29 @@ import (
 // piece at a time, as a row dragged onto another node's folder does.
 
 // clipItems are a row's Copy and Cut.
-func clipItems(m *model, it fileItem) []ggui.Widget {
+func clipItems(m *model, it fileItem) []ui.MenuEntry {
 	clip := func(cut bool) func() {
-		return func() { m.files.Clip.Set(pathDrag{Node: it.Node, Path: it.Path, Dir: it.Dir, Cut: cut}) }
+		return func() { signal.Set(m.files.Clip, pathDrag{Node: it.Node, Path: it.Path, Dir: it.Dir, Cut: cut}) }
 	}
-	return []ggui.Widget{
-		ui.MenuItem(T("Copy"), clip(false)),
-		ui.MenuItem(T("Cut"), clip(true)),
+	return []ui.MenuEntry{
+		ui.MenuItem(T("Copy"), signal.Action(clip(false))),
+		ui.MenuItem(T("Cut"), signal.Action(clip(true))),
 	}
 }
 
 // folderItems are what makes something in the folder dir, asked with ask,
 // and Paste while something is copied.
-func folderItems(m *model, dir fileItem, ask func(op string, it fileItem)) []ggui.Widget {
-	items := []ggui.Widget{
-		ui.MenuItem(T("New file…"), func() { ask(protocol.FileCreate, dir) }),
-		ui.MenuItem(T("New folder…"), func() { ask(protocol.FileMkdir, dir) }),
+func folderItems(m *model, dir fileItem, ask func(op string, it fileItem)) []ui.MenuEntry {
+	items := []ui.MenuEntry{
+		ui.MenuItem(T("New file…"), func(ggui.UI) { ask(protocol.FileCreate, dir) }),
+		ui.MenuItem(T("New folder…"), func(ggui.UI) { ask(protocol.FileMkdir, dir) }),
 	}
 	return append(items, pasteItems(m, dir)...)
 }
 
 // pasteItems is Paste into the folder dir, while something is copied.
-func pasteItems(m *model, dir fileItem) []ggui.Widget {
-	clip := ggui.Peek(m.files.Clip)
+func pasteItems(m *model, dir fileItem) []ui.MenuEntry {
+	clip := signal.Peek(m.files.Clip)
 	if clip.Path == "" {
 		return nil
 	}
@@ -47,17 +48,17 @@ func pasteItems(m *model, dir fileItem) []ggui.Widget {
 	if clip.Node != dir.Node {
 		label = Tf("Paste %s from %s", baseName(clip.Path), nodeName(m.sessions.peekNodes(), clip.Node))
 	}
-	return []ggui.Widget{ui.MenuItem(label, func() { m.pasteInto(dir) })}
+	return []ui.MenuEntry{ui.MenuItem(label, func(ggui.UI) { m.pasteInto(dir) })}
 }
 
 // pasteInto puts what was copied or cut into the folder dir.
 func (m *model) pasteInto(dir fileItem) {
-	clip := ggui.Peek(m.files.Clip)
+	clip := signal.Peek(m.files.Clip)
 	if clip.Path == "" {
 		return
 	}
 	if clip.Cut {
-		m.files.Clip.Set(pathDrag{}) // a move is pasted once
+		signal.Set(m.files.Clip, pathDrag{}) // a move is pasted once
 		if clip.Node == dir.Node {
 			m.moveInto(clip, dir)
 			return
@@ -73,7 +74,7 @@ func (m *model) pasteInto(dir fileItem) {
 func (m *model) placeFile(src pathDrag, dir fileItem) {
 	same := src.Node == dir.Node
 	if same && (dir.Path == src.Path || strings.HasPrefix(dir.Path, src.Path+pathSep(src.Path))) {
-		m.files.Note.Set(T("A folder cannot be copied into itself."))
+		signal.Set(m.files.Note, T("A folder cannot be copied into itself."))
 		return
 	}
 	for _, node := range []string{src.Node, dir.Node} {

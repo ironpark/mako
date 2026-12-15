@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -179,7 +180,7 @@ func raceRig(t *testing.T) (*model, *fakeRaceDaemon) {
 	useEnglish(t)
 	fd := startFakeRaceDaemon(t)
 	m := newModel(&config.Config{NodeID: "local"}, "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -197,8 +198,8 @@ func raceRig(t *testing.T) (*model, *fakeRaceDaemon) {
 		fd.setStatus(wt.GetPath())
 	}
 	fd.setStatus("/repo-s1", &protocol.GitFile{Path: "a.go", Status: protocol.GitModified, Added: 3, Removed: 1})
-	m.sessions.Sessions.Set(sessions)
-	m.Races.Groups.Set([]raceGroup{{ID: "race-1", Prompt: "Fix the login bug", Project: "/repo", NodeID: "local", Entries: entries}})
+	signal.Set(m.sessions.Sessions, sessions)
+	signal.Set(m.Races.Groups, []raceGroup{{ID: "race-1", Prompt: "Fix the login bug", Project: "/repo", NodeID: "local", Entries: entries}})
 	return m, fd
 }
 
@@ -259,11 +260,11 @@ func TestRaceWinnerConfirmSitsAboveTheRaceDialog(t *testing.T) {
 		merge, ok = p.FindRole(ggui.RoleButton, "Merge winner")
 		return ok
 	}, p)
-	if !ggui.Peek(m.Races.Open) {
+	if !signal.Peek(m.Races.Open) {
 		t.Fatal("the race dialog closed under its confirmation")
 	}
 	p.Click(merge.Rect.Center())
-	pump(t, "the merge and the losers' removal", func() bool { return len(fd.ops()) == 4 && ggui.Peek(m.Races.Busy) == "" }, p)
+	pump(t, "the merge and the losers' removal", func() bool { return len(fd.ops()) == 4 && signal.Peek(m.Races.Busy) == "" }, p)
 
 	want := []string{"commit@/repo-s1", "merge@/repo", "remove_worktree@/repo-s2", "remove_worktree@/repo-s3"}
 	if got := fd.ops(); !slices.Equal(got, want) {
@@ -285,7 +286,7 @@ func TestRaceWinnerConfirmSitsAboveTheRaceDialog(t *testing.T) {
 		t.Fatalf("killed %v, want the losers", kills)
 	}
 
-	g, _ := raceGroupByID(ggui.Peek(m.Races.Groups), "race-1")
+	g, _ := raceGroupByID(signal.Peek(m.Races.Groups), "race-1")
 	if g.WinnerID != "s1" || !g.Entries[1].Removed || !g.Entries[2].Removed || g.Entries[0].Removed {
 		t.Fatalf("race after merge = %+v", g)
 	}
@@ -308,9 +309,9 @@ func TestRaceWinnerChangedSinceAskedIsNotMerged(t *testing.T) {
 	m.post = p.Post
 	p.Frame()
 
-	g, _ := raceGroupByID(ggui.Peek(m.Races.Groups), "race-1")
+	g, _ := raceGroupByID(signal.Peek(m.Races.Groups), "race-1")
 	m.askPickRaceWinner(g.ID, "s1")
-	pump(t, "the winner's confirmation", func() bool { return ggui.Peek(m.overlays.Confirmation).Title != "" }, p)
+	pump(t, "the winner's confirmation", func() bool { return signal.Peek(m.overlays.Confirmation).Title != "" }, p)
 	fd.setStatus("/repo-s1",
 		&protocol.GitFile{Path: "a.go", Status: protocol.GitModified, Added: 3, Removed: 1},
 		&protocol.GitFile{Path: "secret.env", Status: protocol.GitAdded})
@@ -319,13 +320,15 @@ func TestRaceWinnerChangedSinceAskedIsNotMerged(t *testing.T) {
 		t.Fatalf("no Merge winner button:\n%s", p.Semantics().String())
 	}
 	p.Click(merge.Rect.Center())
-	pump(t, "the check to end", func() bool { return ggui.Peek(m.overlays.Confirmation).Title == "" && ggui.Peek(m.Races.Busy) == "" }, p)
+	pump(t, "the check to end", func() bool {
+		return signal.Peek(m.overlays.Confirmation).Title == "" && signal.Peek(m.Races.Busy) == ""
+	}, p)
 	time.Sleep(50 * time.Millisecond)
 	p.Frame()
 	if ops := fd.ops(); len(ops) != 0 {
 		t.Fatalf("ran %v on a winner changed since the user was asked", ops)
 	}
-	if g, _ := raceGroupByID(ggui.Peek(m.Races.Groups), "race-1"); g.WinnerID != "" {
+	if g, _ := raceGroupByID(signal.Peek(m.Races.Groups), "race-1"); g.WinnerID != "" {
 		t.Fatal("a winner was recorded")
 	}
 }
@@ -335,7 +338,7 @@ func TestRaceWinnerChangedSinceAskedIsNotMerged(t *testing.T) {
 // there and not in the main window.
 func TestRaceDialogOpensInTheSpaceWindowItIsOpenedFrom(t *testing.T) {
 	m, _ := raceRig(t)
-	m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-oss", Name: "OSS", Color: "teal"}}})
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-oss", Name: "OSS", Color: "teal"}}})
 	sw := m.openSpaceWindow("sp-oss")
 	if sw == nil {
 		t.Fatal("openSpaceWindow returned nil")
@@ -360,7 +363,7 @@ func TestRaceDialogOpensInTheSpaceWindowItIsOpenedFrom(t *testing.T) {
 
 	m.askPickRaceWinner("race-1", "s1")
 	pump(t, "the confirmation in the Space window", func() bool { _, ok := sp.FindRole(ggui.RoleButton, "Merge winner"); return ok }, sp, mp)
-	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != "sp-oss" {
+	if c := signal.Peek(m.overlays.Confirmation); c.Owner != "sp-oss" {
 		t.Fatalf("confirmation owner = %q, want sp-oss", c.Owner)
 	}
 	if _, ok := mp.FindRole(ggui.RoleButton, "Merge winner"); ok {
@@ -369,7 +372,7 @@ func TestRaceDialogOpensInTheSpaceWindowItIsOpenedFrom(t *testing.T) {
 	cancel, _ := sp.FindRole(ggui.RoleButton, "Cancel")
 	sp.Click(cancel.Rect.Center())
 	sp.Frame()
-	if !ggui.Peek(m.Races.Open) {
+	if !signal.Peek(m.Races.Open) {
 		t.Fatal("cancelling the confirmation closed the race dialog")
 	}
 }

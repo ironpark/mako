@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/termview"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -50,7 +52,7 @@ func newTerminalView(conn *termConn, style func() termview.Style, autoFocus bool
 
 // termStyle is how the window's terminals draw, as the settings say.
 func (m *model) termStyle() termview.Style {
-	s := termStyleOf(ggui.Peek(m.Prefs), m.termFont)
+	s := termStyleOf(signal.Peek(m.Prefs), m.termFont)
 	s.YieldChord = m.yieldKeyToKeymap
 	s.InterceptKey = m.interceptKeymapTabFromWidget
 	s.KeyGrabbed = m.isKeymapGrabbingKeys

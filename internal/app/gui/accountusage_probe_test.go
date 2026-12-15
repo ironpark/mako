@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -30,7 +31,7 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 	useEnglish(t)
 	fd := startFakeRaceDaemon(t)
 	m := newModel(&config.Config{NodeID: "local"}, "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -40,14 +41,14 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 		sessions = append(sessions, &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: fmt.Sprintf("/work/proj-%d", i), State: protocol.StateRunning, Caps: protocol.CapChat})
 		fd.usage[id] = &protocol.Usage{Input: int64(10-i) * 1000, CostUsd: float64(10 - i)}
 	}
-	m.sessions.Sessions.Set(sessions)
-	m.AccountUsage.Data.Set(&protocol.AccountUsage{})
+	signal.Set(m.sessions.Sessions, sessions)
+	signal.Set(m.AccountUsage.Data, &protocol.AccountUsage{})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return accountUsageDialog(m) }, ggui.Sz(640, 480))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
-	m.AccountUsage.Open.Set(true)
+	signal.Set(m.AccountUsage.Open, true)
 	p.Frame()
 	p.Tap("Project & session usage")
 	waitTotal := func(what, want string) {
@@ -103,9 +104,9 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 func TestUsageRefreshEndsWithoutAWindow(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", Caps: protocol.CapChat}, {Id: "s2", Agent: "codex", Caps: protocol.CapChat}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", Agent: "claude", Caps: protocol.CapChat}, {Id: "s2", Agent: "codex", Caps: protocol.CapChat}})
 	m.refreshSessionUsages()
-	if r := ggui.Peek(m.AccountUsage.Sessions); r.running() || r.Total != 2 {
+	if r := signal.Peek(m.AccountUsage.Sessions); r.running() || r.Total != 2 {
 		t.Fatalf("refresh = %+v, want two sessions and done", r)
 	}
 	if m.sessions.usages["s1"].loading {
@@ -143,11 +144,11 @@ func TestAccountUsageAutoRefreshToggle(t *testing.T) {
 	}
 
 	m := newModel(&config.Config{NodeID: "local"}, "")
-	if ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
+	if signal.Peek(m.Prefs).AccountUsageAutoRefresh {
 		t.Fatal("default AccountUsageAutoRefresh should be false")
 	}
 	m.AccountUsage.refreshInterval = 35 * time.Millisecond
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -219,7 +220,7 @@ func TestAccountUsageAutoRefreshToggle(t *testing.T) {
 		t.Fatalf("no Auto-refresh switch:\n%s", p.Semantics().String())
 	}
 	p.Click(sw.Rect.Center())
-	if !ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
+	if !signal.Peek(m.Prefs).AccountUsageAutoRefresh {
 		t.Fatal("clicking Auto-refresh switch did not enable AccountUsageAutoRefresh")
 	}
 	if !p.WaitFor(func() bool { return readCount() >= cachedReads+3 }, 3*time.Second) {
@@ -232,7 +233,7 @@ func TestAccountUsageAutoRefreshToggle(t *testing.T) {
 		t.Fatal("Auto-refresh switch missing before disabling")
 	}
 	p.Click(sw.Rect.Center())
-	if ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
+	if signal.Peek(m.Prefs).AccountUsageAutoRefresh {
 		t.Fatal("clicking Auto-refresh switch did not disable AccountUsageAutoRefresh")
 	}
 	p.Frame()
@@ -279,7 +280,7 @@ func TestUsageAnalyticsTabRendersChartsAndBreakdown(t *testing.T) {
 	}
 
 	m := newModel(&config.Config{NodeID: "local"}, "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })

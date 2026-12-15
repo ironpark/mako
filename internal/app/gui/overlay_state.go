@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -96,33 +97,33 @@ func newOverlayState() *overlayState {
 
 func (o *overlayState) openRename(id, currentName string) {
 	o.renaming = id
-	o.RenameText.Set(currentName)
-	o.RenameErr.Set("")
-	o.RenameOpen.Set(true)
+	signal.Set(o.RenameText, currentName)
+	signal.Set(o.RenameErr, "")
+	signal.Set(o.RenameOpen, true)
 }
 
 func (o *overlayState) renameTarget() string { return o.renaming }
 
-func (o *overlayState) closeRename() { o.RenameOpen.Set(false) }
+func (o *overlayState) closeRename() { signal.Set(o.RenameOpen, false) }
 
 func (o *overlayState) openGoal(id, currentText string) {
 	o.goalSession = id
-	o.GoalText.Set(currentText)
-	o.GoalErr.Set("")
-	o.GoalOpen.Set(true)
+	signal.Set(o.GoalText, currentText)
+	signal.Set(o.GoalErr, "")
+	signal.Set(o.GoalOpen, true)
 }
 
 func (o *overlayState) goalTarget() string { return o.goalSession }
 
-func (o *overlayState) closeGoal() { o.GoalOpen.Set(false) }
+func (o *overlayState) closeGoal() { signal.Set(o.GoalOpen, false) }
 
 // In-tab find bar ------------------------------------------------------------
 
 func (o *overlayState) openFind(owner, tab string) {
-	o.FindOwner.Set(owner)
-	o.FindTab.Set(tab)
+	signal.Set(o.FindOwner, owner)
+	signal.Set(o.FindTab, tab)
 	o.findFocusFor(owner).Focus()
-	o.FindOpen.Set(true)
+	signal.Set(o.FindOpen, true)
 }
 
 func (o *overlayState) findFocusFor(owner string) *ggui.FocusRef {
@@ -141,10 +142,10 @@ func (o *overlayState) findFocusFor(owner string) *ggui.FocusRef {
 }
 
 func (o *overlayState) findActiveFor(owner, id, activeMainTab string) bool {
-	if !ggui.Peek(o.FindOpen) || ggui.Peek(o.FindOwner) != owner {
+	if !signal.Peek(o.FindOpen) || signal.Peek(o.FindOwner) != owner {
 		return false
 	}
-	target := ggui.Peek(o.FindTab)
+	target := signal.Peek(o.FindTab)
 	if target == "" && owner == "" {
 		target = activeMainTab
 	}
@@ -152,30 +153,30 @@ func (o *overlayState) findActiveFor(owner, id, activeMainTab string) bool {
 }
 
 func (o *overlayState) closeFindIn(owner string) bool {
-	if !ggui.Peek(o.FindOpen) || ggui.Peek(o.FindOwner) != owner {
+	if !signal.Peek(o.FindOpen) || signal.Peek(o.FindOwner) != owner {
 		return false
 	}
-	o.FindOpen.Set(false)
+	signal.Set(o.FindOpen, false)
 	return true
 }
 
 func (o *overlayState) clearFindForTab(id, activeMainTab string) {
-	if id == "" || !ggui.Peek(o.FindOpen) {
+	if id == "" || !signal.Peek(o.FindOpen) {
 		return
 	}
-	ft := ggui.Peek(o.FindTab)
-	fo := ggui.Peek(o.FindOwner)
+	ft := signal.Peek(o.FindTab)
+	fo := signal.Peek(o.FindOwner)
 	if ft == id || (ft == "" && fo == "" && activeMainTab == id) {
-		o.FindOpen.Set(false)
-		o.FindTab.Set("")
-		o.FindOwner.Set("")
+		signal.Set(o.FindOpen, false)
+		signal.Set(o.FindTab, "")
+		signal.Set(o.FindOwner, "")
 		o.findStepGen++
 		o.findStep = nil
 	}
 }
 
 func (o *overlayState) stepFindIn(owner string, dir int) bool {
-	if ggui.Peek(o.FindOpen) && ggui.Peek(o.FindOwner) == owner && o.findStep != nil {
+	if signal.Peek(o.FindOpen) && signal.Peek(o.FindOwner) == owner && o.findStep != nil {
 		o.findStep(dir)
 		return true
 	}
@@ -199,14 +200,14 @@ func (o *overlayState) bindFindStep(step func(int)) func() {
 
 func (o *overlayState) openSearch() {
 	o.searchFocus.Focus()
-	o.SearchOpen.Set(true)
+	signal.Set(o.SearchOpen, true)
 }
 
 func (o *overlayState) attachSearchField(w ggui.Widget) ggui.Widget {
 	return o.searchFocus.Attach(w)
 }
 
-func (o *overlayState) closeSearch() { o.SearchOpen.Set(false) }
+func (o *overlayState) closeSearch() { signal.Set(o.SearchOpen, false) }
 
 func (o *overlayState) nextDraftReviewID() string {
 	o.draftReviewSeq++
@@ -234,7 +235,7 @@ func (o *overlayState) clearInboxDeny(sessionID, approvalID string) {
 	}
 	k := inboxDenyKey(sessionID, approvalID)
 	if st, ok := o.inboxDeny[k]; ok {
-		st.Set("")
+		signal.Set(st, "")
 		delete(o.inboxDeny, k)
 	}
 }
@@ -256,7 +257,7 @@ func (o *overlayState) clearInboxReply(sessionID string) {
 		return
 	}
 	if st, ok := o.inboxReply[sessionID]; ok {
-		st.Set("")
+		signal.Set(st, "")
 		delete(o.inboxReply, sessionID)
 	}
 }
@@ -313,8 +314,8 @@ func (o *overlayState) secretDraftOf(id string, a *protocol.Approval) *secretDra
 func (o *overlayState) pruneSecretDrafts(id, keep string) {
 	for k, d := range o.secretDrafts {
 		if sid, aid, _ := strings.Cut(k, "\x00"); sid == id && aid != keep {
-			d.text.Set("")
-			d.err.Set("")
+			signal.Set(d.text, "")
+			signal.Set(d.err, "")
 			delete(o.secretDrafts, k)
 		}
 	}
@@ -332,8 +333,8 @@ func (o *overlayState) retainSecretDrafts(sessions []*protocol.SessionInfo) {
 	}
 	for k, d := range o.secretDrafts {
 		if !live[k] {
-			d.text.Set("")
-			d.err.Set("")
+			signal.Set(d.text, "")
+			signal.Set(d.err, "")
 			delete(o.secretDrafts, k)
 		}
 	}
@@ -341,8 +342,8 @@ func (o *overlayState) retainSecretDrafts(sessions []*protocol.SessionInfo) {
 
 func (o *overlayState) clearSecretDrafts() {
 	for k, d := range o.secretDrafts {
-		d.text.Set("")
-		d.err.Set("")
+		signal.Set(d.text, "")
+		signal.Set(d.err, "")
 		delete(o.secretDrafts, k)
 	}
 }
@@ -350,15 +351,15 @@ func (o *overlayState) clearSecretDrafts() {
 func (o *overlayState) dropSecretDraft(id, approvalID string) {
 	k := secretDraftKey(id, approvalID)
 	if d, ok := o.secretDrafts[k]; ok {
-		d.text.Set("")
-		d.err.Set("")
+		signal.Set(d.text, "")
+		signal.Set(d.err, "")
 		delete(o.secretDrafts, k)
 	}
 }
 
 func (o *overlayState) isSecretBusy(id, approvalID string) bool {
 	d, ok := o.secretDrafts[secretDraftKey(id, approvalID)]
-	return ok && (ggui.Peek(d.sending) || ggui.Peek(d.authenticating))
+	return ok && (signal.Peek(d.sending) || signal.Peek(d.authenticating))
 }
 
 func (o *overlayState) isCurrentSecretDraft(id, approvalID string, d *secretDraft) bool {

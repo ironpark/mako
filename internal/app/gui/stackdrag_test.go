@@ -3,8 +3,7 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
@@ -12,7 +11,7 @@ import (
 func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	dispose := ggui.Root(func() { followWindowLayout(m) })
+	dispose := testScope(func() { followWindowLayout(m) })
 	t.Cleanup(dispose)
 
 	// Start with default details stack: [mako.files, mako.git, mako.agents].
@@ -29,8 +28,8 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 	if det.Kind != layoutdoc.KindStack || det.Children[0].Block != agentsTab || det.Children[1].Block != filesTab {
 		t.Fatalf("reorder failed: got %+v", det.Children)
 	}
-	if ggui.Peek(m.chrome.DetailTab) != agentsTab {
-		t.Fatalf("expected active tab %q after reorder, got %q", agentsTab, ggui.Peek(m.chrome.DetailTab))
+	if signal.Peek(m.chrome.DetailTab) != agentsTab {
+		t.Fatalf("expected active tab %q after reorder, got %q", agentsTab, signal.Peek(m.chrome.DetailTab))
 	}
 
 	// 2. Vertical split: drag mako.git to the bottom of details.
@@ -54,10 +53,10 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 		t.Fatalf("unexpected split contents: top=%d bottom=%+v", len(top.Children), bottom.Children)
 	}
 	// Both the surviving active tab on top and git on bottom are shown at the same time.
-	if !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
+	if !signal.Untrack(func() bool { return m.blockShown(gitTab) }) {
 		t.Fatal("git tab in bottom split stack should be shown")
 	}
-	if !ggui.Untrack(func() bool { return m.blockShown(agentsTab) }) {
+	if !signal.Untrack(func() bool { return m.blockShown(agentsTab) }) {
 		t.Fatal("agents tab in top split stack should remain shown")
 	}
 
@@ -87,7 +86,7 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 func TestSplitTopAndPlacePluginBlockIntoSplitDetails(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	dispose := ggui.Root(func() { followWindowLayout(m) })
+	dispose := testScope(func() { followWindowLayout(m) })
 	t.Cleanup(dispose)
 
 	// Split mako.agents to the top of details.

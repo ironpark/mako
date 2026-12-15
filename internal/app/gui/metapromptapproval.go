@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -122,7 +123,7 @@ func readLocalUserMetaPrompt(name string) *string {
 func metaPromptApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 	r := readMetaPromptRequest(a)
 	why := ggui.State("")
-	deny := func() { denyWith(m, id, a, ggui.Peek(why)) }
+	deny := func() { denyWith(m, id, a, signal.Peek(why)) }
 
 	oldContent := ggui.State[*string](nil)
 	if r.err == nil && r.Replace {
@@ -144,14 +145,14 @@ func metaPromptApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widg
 				for _, it := range res.GetItems() {
 					if it.GetName() == r.Name && it.GetScope() == string(r.Scope) && len(it.GetContent()) > 0 {
 						prev := string(it.GetContent())
-						oldContent.Set(&prev)
+						signal.Set(oldContent, &prev)
 						return
 					}
 				}
 			})
 		} else if r.Scope == spec.ScopeUser && (m == nil || m.remoteID(s.GetNodeId()) == "") {
 			if prev := readLocalUserMetaPrompt(r.Name); prev != nil {
-				oldContent.Set(prev)
+				signal.Set(oldContent, prev)
 			}
 		}
 	}
@@ -219,7 +220,7 @@ func metaPromptApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widg
 		problem := Tf("It does not read: %s", r.err.Error())
 		rows = append(rows, widget.Text(problem).Size(12.5).Color(uitheme.Destructive))
 	} else {
-		save := ui.Button(T("Save meta prompt"), func() { m.saveMetaPromptApproval(id, a) })
+		save := ui.Button(T("Save meta prompt"), func(ggui.UI) { m.saveMetaPromptApproval(id, a) })
 		buttons = append(buttons, ui.Tooltip(save, chordLabel("cmd+enter")))
 		footer := T("It is saved in your user meta prompts folder (~/.mako/meta-prompts), and called in Chat as // and its name.")
 		if r.Scope == spec.ScopeProject {
@@ -234,7 +235,7 @@ func metaPromptApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widg
 				ui.TextField(why).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() }),
 				nil, nil,
 			)),
-			ui.Tooltip(ui.Button(T("Decline"), deny).Outline(), chordLabel("cmd+.")),
+			ui.Tooltip(ui.Button(T("Decline"), signal.Action(deny)).Outline(), chordLabel("cmd+.")),
 		).Gap(8).Align(widget.AlignCenter),
 	)
 	return approvalFrame(widget.Column(rows...).Gap(10).Stretch())

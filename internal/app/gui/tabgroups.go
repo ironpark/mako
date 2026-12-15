@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -180,9 +181,9 @@ func tabsByProject(tabs []string, key func(string) string) []string {
 // tabKeys are the keys of the projects tabs are of, as the window holds
 // them now.
 func (m *model) tabKeys(tabs []string) func(string) string {
-	l := ggui.Peek(m.Spaces)
-	groups := groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), ggui.Peek(m.Prefs).Projects, l.Projects, l.Names)
-	docs, diffs, ptabs := ggui.Peek(m.layout.Docs), ggui.Peek(m.layout.Diffs), ggui.Peek(m.layout.PluginTabs)
+	l := signal.Peek(m.Spaces)
+	groups := groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), signal.Peek(m.Prefs).Projects, l.Projects, l.Names)
+	docs, diffs, ptabs := signal.Peek(m.layout.Docs), signal.Peek(m.layout.Diffs), signal.Peek(m.layout.PluginTabs)
 	keys := make(map[string]string, len(tabs))
 	for idx, id := range tabs {
 		if idx > 0 && isLaunchTab(id) {
@@ -201,11 +202,11 @@ func (m *model) tabKeys(tabs []string) func(string) string {
 // paneProjects follows the sections of the tabs of a pane.
 func paneProjects(m *model, group ggui.Readable[tabGroup]) ggui.Readable[map[string]tabProject] {
 	kept := ggui.Distinct(ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }), slices.Equal)
-	return ggui.Distinct(ggui.Derived(func() map[string]tabProject {
-		l := m.Spaces.Get()
+	return ggui.Distinct(ggui.Derived(func(read ggui.Read) map[string]tabProject {
+		l := read.Get(m.Spaces)
 		nodes := m.sessions.nodes()
-		groups := groupProjects(m.sessions.list(), nodes, kept.Get(), l.Projects, l.Names)
-		return tabProjects(group.Get().Tabs, groups, nodes, l.Looks, m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get())
+		groups := groupProjects(m.sessions.list(), nodes, read.Get(kept), l.Projects, l.Names)
+		return tabProjects(read.Get(group).Tabs, groups, nodes, l.Looks, read.Get(m.layout.Docs), read.Get(m.layout.Diffs), read.Get(m.layout.PluginTabs))
 	}), maps.Equal)
 }
 

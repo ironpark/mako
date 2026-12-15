@@ -10,7 +10,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -53,9 +55,9 @@ func newFolderPick(m *model) *folderPick {
 		NewName: ggui.State(""),
 	}
 	p.navigator = newNavigator("", func(dir string) {
-		p.Sel.Set("")
-		p.Err.Set("")
-		p.Address.Set(dir)
+		signal.Set(p.Sel, "")
+		signal.Set(p.Err, "")
+		signal.Set(p.Address, dir)
 		m.loadDir(p.Node, dir, true)
 	})
 	return p
@@ -65,8 +67,8 @@ func newFolderPick(m *model) *folderPick {
 // daemons, for the node l names, at the folder it names, else the node's
 // home.
 func (m *model) pickFolder(l *launchState) {
-	f := ggui.Peek(l.Form)
-	m.pickFolderFor(ggui.State(false), f.NodeID, f.Project, l.Err.Set, l.setProject)
+	f := signal.Peek(l.Form)
+	m.pickFolderFor(ggui.State(false), f.NodeID, f.Project, signal.Setter(l.Err), l.setProject)
 }
 
 // pickFolderFor shows the picker for a folder on node, at start, else the
@@ -74,7 +76,7 @@ func (m *model) pickFolder(l *launchState) {
 // closes; done takes the folder chosen, "" for none. Why it cannot open
 // goes to fail.
 func (m *model) pickFolderFor(over *ggui.StateValue[bool], node, start string, fail func(string), done func(dir string)) {
-	m.pickFolderOver("", func() { over.Set(false) }, func() { over.Set(true) }, node, start, fail, done)
+	m.pickFolderOver("", func() { signal.Set(over, false) }, func() { signal.Set(over, true) }, node, start, fail, done)
 }
 
 func (m *model) pickFolderOver(owner string, hide, restore func(), node, start string, fail func(string), done func(dir string)) {
@@ -86,8 +88,8 @@ func (m *model) pickFolderOver(owner string, hide, restore func(), node, start s
 	p.pickGen++
 	gen := p.pickGen
 	p.done = nil
-	p.On.Set(false)
-	p.Owner.Set(owner)
+	signal.Set(p.On, false)
+	signal.Set(p.Owner, owner)
 	if hide != nil {
 		hide()
 	}
@@ -96,7 +98,7 @@ func (m *model) pickFolderOver(owner string, hide, restore func(), node, start s
 			return
 		}
 		p.done = nil
-		p.On.Set(false)
+		signal.Set(p.On, false)
 		fail(why)
 		if restore != nil {
 			restore()
@@ -107,7 +109,7 @@ func (m *model) pickFolderOver(owner string, hide, restore func(), node, start s
 			return
 		}
 		p.Node, p.Home = node, home
-		p.Naming.Set(false)
+		signal.Set(p.Naming, false)
 		m.loadDir(p.Node, home, false) // for the sidebar's places in it
 		start := strings.TrimSpace(start)
 		if start == "" {
@@ -122,7 +124,7 @@ func (m *model) pickFolderOver(owner string, hide, restore func(), node, start s
 				restore()
 			}
 		}
-		p.On.Set(true)
+		signal.Set(p.On, true)
 	}, abort)
 }
 
@@ -136,7 +138,7 @@ func isAbsPath(p string) bool {
 func (m *model) closePicker(dir string) {
 	done := m.Pick.done
 	m.Pick.done = nil
-	m.Pick.On.Set(false)
+	signal.Set(m.Pick.On, false)
 	if done != nil {
 		done(dir)
 	}
@@ -146,32 +148,32 @@ func (m *model) closePicker(dir string) {
 // picked is the folder the picker would choose: the one selected, else
 // the one shown.
 func (p *folderPick) picked() string {
-	if sel := p.Sel.Get(); sel != "" {
+	if sel := signal.Get(p.Sel); sel != "" {
 		_, dir := splitKey(sel)
 		return dir
 	}
-	return p.Path.Get()
+	return signal.Get(p.Path)
 }
 
 // makeFolder makes the folder named in the picker's field, in the folder
 // shown, and goes into it.
 func (m *model) makeFolder() {
 	p := m.Pick
-	name := strings.TrimSpace(ggui.Peek(p.NewName))
+	name := strings.TrimSpace(signal.Peek(p.NewName))
 	if why := validName(name); why != "" {
-		p.Err.Set(why)
+		signal.Set(p.Err, why)
 		return
 	}
-	dir := joinPath(ggui.Peek(p.Path), name)
+	dir := joinPath(signal.Peek(p.Path), name)
 	req := &protocol.FileOp{NodeId: m.remoteID(p.Node), Op: protocol.FileMkdir, Path: dir}
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.File, error) {
 		return c.FileOp(ctx, req)
 	}, func(_ *protocol.File, err error) {
 		if err != nil {
-			p.Err.Set(nodeErr(err))
+			signal.Set(p.Err, nodeErr(err))
 			return
 		}
-		p.Naming.Set(false)
+		signal.Set(p.Naming, false)
 		p.goTo(dir)
 	})
 }
@@ -186,7 +188,7 @@ type place struct {
 func (m *model) places(p *folderPick) (favorites, recent, locations []place) {
 	favorites = []place{{"house", baseName(p.Home), p.Home}}
 	have := map[string]bool{}
-	for _, e := range m.files.Dirs.Get()[dirKey(p.Node, p.Home)].Entries {
+	for _, e := range signal.Get(m.files.Dirs)[dirKey(p.Node, p.Home)].Entries {
 		have[e.GetName()] = e.GetDir()
 	}
 	for _, name := range []string{"Desktop", "Documents", "Downloads", "Projects"} {
@@ -214,25 +216,24 @@ func folderPickerDialog(m *model) ggui.Widget {
 // owner ("" for the main window, or sw.spaceID for a Space window).
 func folderPickerDialogFor(m *model, owner string) ggui.Widget {
 	p := m.Pick
-	open := ggui.Bind(func() bool {
-		return p.On.Get() && p.Owner.Get() == owner
-	}, func(v bool) {
-		if !v && ggui.Peek(p.Owner) == owner {
+	open := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(p.On) && read.Get(p.Owner) == owner
+	}, func(turn ggui.UI, v bool) {
+		if !v && turn.Peek(p.Owner) == owner {
 			m.closePicker("")
 		}
 	})
 	// Closed by Escape or a tap outside, it goes back to the dialog it was
 	// opened over, as its buttons do.
 	was := false
-	ggui.Watch(open, func(on bool) {
-		if was && !on && ggui.Peek(p.Owner) == owner && !ggui.Peek(p.On) && p.done != nil {
+	signal.Watch(open, func(on bool) {
+		if was && !on && signal.Peek(p.Owner) == owner && !signal.Peek(p.On) && p.done != nil {
 			m.closePicker("")
 		}
 		was = on
 	})
 	return ggui.If(open, func() ggui.Widget {
-		return keyedDialog(open, folderPicker(m)).
-			Title(Tf("Choose a folder on %s", nodeName(m.sessions.peekNodes(), p.Node))).Width(760)
+		return surface.Present(open, ui.Dialog(Tf("Choose a folder on %s", nodeName(m.sessions.peekNodes(), p.Node)), skin.ScrollControls(folderPicker(m))).Width(760))
 	})
 }
 
@@ -264,7 +265,7 @@ func pickerSidebar(m *model) ggui.Widget {
 	p := m.Pick
 	return ggui.Reactive(func() ggui.Widget {
 		favorites, recent, locations := m.places(p)
-		cur := p.Path.Get()
+		cur := signal.Get(p.Path)
 		var rows []ggui.Widget
 		section := func(title string, list []place) {
 			if len(list) == 0 {
@@ -274,7 +275,7 @@ func pickerSidebar(m *model) ggui.Widget {
 			for _, pl := range list {
 				lead := icon(pl.Icon).Size(14).Color(skin.Muted)
 				var row ggui.Widget = widget.Row(lead, widget.Expanded(widget.Text(pl.Name).Size(12.5).NoWrap().Ellipsis())).Gap(8)
-				btn := ui.ButtonWith(row, func() { p.goTo(pl.Path) }).Ghost().Pad(5, 10).Radius(6).Name(pl.Path)
+				btn := ui.ButtonWith(row, func(ggui.UI) { p.goTo(pl.Path) }).Ghost().Pad(5, 10).Radius(6).Name(pl.Path)
 				if pl.Path == cur {
 					rows = append(rows, widget.Box(btn).Fill(skin.Surface3).Radius(6))
 					continue
@@ -293,10 +294,10 @@ func pickerSidebar(m *model) ggui.Widget {
 // tap, and its files, dimmed, which cannot be chosen.
 func pickerList(m *model) ggui.Widget {
 	p := m.Pick
-	rows := ggui.Derived(func() []fileItem { return m.children(dirItem(p.Node, p.Path.Get())) })
+	rows := ggui.Derived(func(read ggui.Read) []fileItem { return m.children(dirItem(p.Node, read.Get(p.Path))) })
 	tree := ui.Tree(rows, func(it fileItem) string { return it.Key }, func(fileItem) []fileItem { return nil },
 		func(item ggui.Readable[fileItem]) ggui.Widget {
-			it := ggui.Untrack(item.Get)
+			it := signal.Peek(item)
 			if it.Stub {
 				return muted(widget.Text(it.Name).Size(13).NoWrap().Ellipsis())
 			}
@@ -323,7 +324,7 @@ func pickerList(m *model) ggui.Widget {
 			switch {
 			case it.Stub:
 			case !it.Dir: // a file is not a working directory
-				p.Sel.Set("")
+				signal.Set(p.Sel, "")
 			case p.taps.again(it.Key):
 				p.goTo(it.Path)
 			}
@@ -344,17 +345,17 @@ func pickerFooter(m *model) ggui.Widget {
 	var nameFocus ggui.FocusRef
 	left := ggui.View(p.Naming, func(naming bool) ggui.Widget {
 		if !naming {
-			return ui.Button(T("New folder"), func() {
-				p.NewName.Set("")
-				p.Err.Set("")
-				p.Naming.Set(true)
+			return ui.Button(T("New folder"), func(turn ggui.UI) {
+				turn.Set(p.NewName, "")
+				turn.Set(p.Err, "")
+				turn.Set(p.Naming, true)
 				nameFocus.Focus()
 			}).Outline()
 		}
 		field := ui.TextField(p.NewName).Placeholder(T("Folder name")).Name(T("Folder name")).
 			OnKey(func(ev ggui.KeyEvent) bool {
 				if ev.Key == ggui.KeyEscape && ev.Mods == (ggui.Mods{}) {
-					p.Naming.Set(false)
+					signal.Set(p.Naming, false)
 					return true
 				}
 				return false
@@ -362,17 +363,17 @@ func pickerFooter(m *model) ggui.Widget {
 			OnSubmit(func(string) { m.makeFolder() })
 		return widget.Row(
 			widget.Box(nameFocus.Attach(field)).Width(200),
-			ui.Button(T("Create"), m.makeFolder).Outline(),
-			iconButton("x", T("Cancel"), func() { p.Naming.Set(false) }),
+			ui.Button(T("Create"), signal.Action(m.makeFolder)).Outline(),
+			iconButton("x", T("Cancel"), func() { signal.Set(p.Naming, false) }),
 		).Gap(6)
 	})
-	chosen := ggui.Derived(func() string { return baseName(p.picked()) })
+	chosen := ggui.Derived(func(read ggui.Read) string { return baseName(p.picked()) })
 	return widget.Row(
 		left,
 		widget.Spacer(),
-		ui.Button(T("Cancel"), func() { m.closePicker("") }).Outline(),
+		ui.Button(T("Cancel"), func(ggui.UI) { m.closePicker("") }).Outline(),
 		ui.ButtonWith(widget.TextOf(ggui.Map(chosen, func(name string) string { return Tf("Choose %s", name) })).Size(13).NoWrap(),
-			func() { m.closePicker(ggui.Untrack(p.picked)) }).Name(T("Choose")),
+			func(ggui.UI) { m.closePicker(signal.Untrack(p.picked)) }).Name(T("Choose")),
 	).Gap(8)
 }
 
@@ -380,7 +381,7 @@ func pickerFooter(m *model) ggui.Widget {
 // recent first, at most max of them.
 func (m *model) recentFolders(node string, max int) []string {
 	var out []string
-	projects := m.Prefs.Get().Projects
+	projects := signal.Get(m.Prefs).Projects
 	for i := len(projects) - 1; i >= 0 && len(out) < max; i-- {
 		if r := projects[i]; r.Node == node && !slices.Contains(out, r.Path) {
 			out = append(out, r.Path)

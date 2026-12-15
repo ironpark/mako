@@ -3,6 +3,8 @@ package gui
 import (
 	"strings"
 	"testing"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 func TestMarkdownRendersItsBlocks(t *testing.T) {
@@ -11,7 +13,7 @@ func TestMarkdownRendersItsBlocks(t *testing.T) {
 		"```go\nfunc f() {}\n```\n\n| a | b |\n| - | -: |\n| 1 | 2 |\n\n" +
 		"<p align=\"center\"><img src=\"https://x/logo.svg\" alt=\"Logo\"> Hello &amp; welcome</p>\n"
 	m, p, id, _ := docAppNamed(t, "README.md", src)
-	m.layout.docs[id].preview.Set(true)
+	signal.Set(m.layout.docs[id].preview, true)
 	p.Frame()
 	page := p.Semantics().String()
 	for _, want := range []string{"Title", "Mind this.", "Hello & welcome", T("Note"), "link"} {

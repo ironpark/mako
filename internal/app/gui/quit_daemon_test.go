@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -131,16 +132,16 @@ func TestShutdownStopsLocalDaemonAccordingToPrefs(t *testing.T) {
 			t.Cleanup(func() { SetDetachedDaemonStopper(prev) })
 
 			m := newModel(config.Default(), addr)
-			m.Prefs.Update(func(p prefs) prefs {
+			signal.Update(m.Prefs, func(p prefs) prefs {
 				p.DaemonOnQuit = tc.mode
 				return p
 			})
-			m.settings.DaemonState.Set(daemonState{
+			signal.Set(m.settings.DaemonState, daemonState{
 				Mode:    "external",
 				Addr:    addr,
 				Stopped: tc.alreadyStopped,
 			})
-			m.sessions.Conn.Set(connState{OK: !tc.alreadyStopped})
+			signal.Set(m.sessions.Conn, connState{OK: !tc.alreadyStopped})
 			m.chrome.quitDaemon = tc.quitAction
 
 			m.shutdown()
@@ -179,13 +180,13 @@ func TestCloseToTrayNeverTriggersQuitDaemonPrompt(t *testing.T) {
 	m := newModel(config.Default(), sock)
 	defer m.shutdown()
 	m.traySupported = func() bool { return true }
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Tray = true
 		p.DaemonOnQuit = daemonOnQuitAsk
 		return p
 	})
-	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
-	m.sessions.Conn.Set(connState{OK: true})
+	signal.Set(m.settings.DaemonState, daemonState{Mode: "external", Addr: sock})
+	signal.Set(m.sessions.Conn, connState{OK: true})
 
 	// Closing the window in tray mode hides it without prompting or quitting.
 	if m.handleCloseRequest() {
@@ -194,7 +195,7 @@ func TestCloseToTrayNeverTriggersQuitDaemonPrompt(t *testing.T) {
 	if !m.chrome.windowHidden {
 		t.Fatal("window was not marked hidden")
 	}
-	if c := ggui.Peek(m.overlays.Confirmation); c.Title != "" {
+	if c := signal.Peek(m.overlays.Confirmation); c.Title != "" {
 		t.Fatalf("unexpected confirmation dialog on hide to tray: %+v", c)
 	}
 
@@ -206,7 +207,7 @@ func TestCloseToTrayNeverTriggersQuitDaemonPrompt(t *testing.T) {
 	if m.chrome.windowHidden {
 		t.Fatal("window stayed hidden when ask-on-quit dialog opened")
 	}
-	c := ggui.Peek(m.overlays.Confirmation)
+	c := signal.Peek(m.overlays.Confirmation)
 	if c.Title != T("Quit mako?") || c.SecondaryAction != T("Quit (keep daemon)") || c.Action != T("Quit and stop daemon") {
 		t.Fatalf("unexpected ask-on-quit dialog: %+v", c)
 	}
@@ -234,15 +235,15 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 	t.Cleanup(func() { SetDetachedDaemonStopper(prev) })
 
 	m := newModel(config.Default(), sock)
-	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node", Name: "local"}})
+	signal.Set(m.settings.DaemonState, daemonState{Mode: "external", Addr: sock})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local-node", Name: "local"}})
 
 	// With no active local sessions, quitAndStopDaemon proceeds directly with quitDaemonStopOnly.
 	m.quitAndStopDaemon()
 	if !m.chrome.quitting || m.chrome.quitDaemon != quitDaemonStopOnly {
 		t.Fatalf("with 0 sessions: quitting=%v quitDaemon=%v, want true/stopOnly", m.chrome.quitting, m.chrome.quitDaemon)
 	}
-	if c := ggui.Peek(m.overlays.Confirmation); c.Title != "" {
+	if c := signal.Peek(m.overlays.Confirmation); c.Title != "" {
 		t.Fatalf("unexpected confirmation with 0 sessions: %+v", c)
 	}
 
@@ -250,14 +251,14 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 	m.chrome.quitting = false
 	m.chrome.quitAsked = false
 	m.chrome.quitDaemon = quitDaemonAuto
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", NodeId: "local-node", Agent: "claude", State: protocol.StateRunning},
 	})
 	m.quitAndStopDaemon()
 	if m.chrome.quitting {
 		t.Fatal("quitAndStopDaemon quit without asking while a local session is running")
 	}
-	c := ggui.Peek(m.overlays.Confirmation)
+	c := signal.Peek(m.overlays.Confirmation)
 	if c.Title != T("Quit and stop the daemon?") {
 		t.Fatalf("confirmation title = %q, want %q", c.Title, T("Quit and stop the daemon?"))
 	}
@@ -287,8 +288,8 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 func TestDaemonSettingsRendersQuitBehaviorControl(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("daemon")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "daemon")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))
 	defer p.Close()
@@ -297,12 +298,12 @@ func TestDaemonSettingsRendersQuitBehaviorControl(t *testing.T) {
 	p.Frame()
 
 	// Changing DaemonOnQuit reacts cleanly without panicking.
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.DaemonOnQuit = daemonOnQuitStop
 		return pr
 	})
 	p.Frame()
-	if got := ggui.Peek(m.Prefs).DaemonOnQuit; got != daemonOnQuitStop {
+	if got := signal.Peek(m.Prefs).DaemonOnQuit; got != daemonOnQuitStop {
 		t.Fatalf("DaemonOnQuit = %q, want %q", got, daemonOnQuitStop)
 	}
 }

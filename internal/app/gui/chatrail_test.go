@@ -9,6 +9,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -49,7 +51,7 @@ func TestPlainPreviewTakesTheMarksOut(t *testing.T) {
 func TestTheRailFollowsTheReaderAndGoesToAPrompt(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.chatState("s")
 	var messages []*protocol.ChatMessage
 	for i := range 40 {
@@ -62,15 +64,15 @@ func TestTheRailFollowsTheReaderAndGoesToAPrompt(t *testing.T) {
 	find := &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
 	rail := newTurnRail(m, find, turns)
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		scrolling, feed := chatFeed(m, "s", state, turns, widget.Box(), find)
+		scrolling, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), find)
 		scrolling.Controller(scroll)
-		return widget.Stack(feed, rail, &afterPaint{fn: find.painted}).Expand()
+		return widget.Stack(feed, surface.Widget(rail), surface.Widget(&afterPaint{fn: find.painted})).Expand()
 	}, ggui.Sz(900, 700))
 	defer p.Close()
 	for range 10 {
 		p.Frame()
 	}
-	prompts := ggui.Peek(rail.prompts)
+	prompts := signal.Peek(rail.prompts)
 	if len(prompts) != 40 {
 		t.Fatalf("%d prompts on the rail", len(prompts))
 	}
@@ -142,7 +144,7 @@ func TestAMoveAwayFromTheRailPaintsNothing(t *testing.T) {
 	find := &chatFinder{turns: turns, scroll: &widget.ScrollController{}, marks: map[string]rowMark{}}
 	rail := newTurnRail(m, find, turns)
 	p := ggui.NewWindowProbe(func() ggui.Widget {
-		return widget.Stack(widget.Box(), rail).Expand()
+		return widget.Stack(widget.EmptyBox(), surface.Widget(rail)).Expand()
 	}, ggui.Sz(900, 700))
 	defer p.Close()
 	p.Step(0)

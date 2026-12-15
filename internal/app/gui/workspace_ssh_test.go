@@ -6,12 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestWorkspaceDocNowExcludesDirectSSHAndPreservesLocalTabs(t *testing.T) {
 	m, _ := windowOn(t, newFakeDaemon("node-a", true))
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "local-1", NodeId: "node-a", Agent: "shell", Project: "/work/app"},
 		{Id: "ssh-1", NodeId: "ssh:bastion", Agent: "shell", Project: "/srv/secret", Caps: protocol.CapDirectSSH},
 	})
@@ -24,7 +25,7 @@ func TestWorkspaceDocNowExcludesDirectSSHAndPreservesLocalTabs(t *testing.T) {
 		g.Active = "ssh-1"
 		return g.ID
 	})
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Projects: []project{{
 			ID:   "p1",
 			Name: "App",

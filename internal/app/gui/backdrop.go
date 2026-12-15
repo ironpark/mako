@@ -11,7 +11,9 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
@@ -96,13 +98,13 @@ const backdropMaxSize = 3840
 // While soft holds the image is the softened copy of it; see softImage.
 func backdropped(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Readable[bool]) ggui.Widget {
 	image := ggui.Map(m.Prefs, func(p prefs) string { return slot.of(&p).Image })
-	return &backdropView{
+	return surface.Widget(&backdropView{
 		image: image,
 		seen:  m.chrome.backdropSeenPtr(slot),
 		layer: backdropLayer(m, slot, 1, soft),
 		scrim: backdropScrim(m, slot),
 		child: child,
-	}
+	})
 }
 
 // backdropScrim is the theme over the slot's image: its colour, at what of
@@ -111,7 +113,7 @@ func backdropped(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Reada
 func backdropScrim(m *model, slot backdropSlot) ggui.Widget {
 	alpha := ggui.Map(m.Prefs, func(p prefs) float64 { return 1 - slot.of(&p).Opacity })
 	return ggui.Reactive(func() ggui.Widget {
-		return widget.Box().Fill(skin.SolidBg.Alpha(alpha.Get()))
+		return widget.EmptyBox().Fill(skin.SolidBg.Alpha(signal.Get(alpha)))
 	})
 }
 
@@ -126,17 +128,17 @@ func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readabl
 		return b
 	})
 	return ggui.Reactive(func() ggui.Widget {
-		b := placement.Get()
+		b := signal.Get(placement)
 		if b.Image == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		var img *widget.AsyncImageWidget
-		if path := fsutil.ExpandHome(b.Image); soft.Get() {
+		if path := fsutil.ExpandHome(b.Image); signal.Get(soft) {
 			img = softImage(path, b.Fit == "repeat")
 		} else {
 			img = widget.AsyncImage(path).MaxSize(backdropMaxSize)
 		}
-		return &backdropImage{img: img.Fit(ggui.FitFill), b: b.scaled(scale), scale: scale}
+		return surface.Widget(&backdropImage{img: img.Fit(ggui.FitFill), b: b.scaled(scale), scale: scale})
 	})
 }
 
@@ -150,14 +152,14 @@ type backdropView struct {
 }
 
 func (b *backdropView) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	b.shown = ggui.Peek(b.image) != ""
+	b.shown = signal.Peek(b.image) != ""
 	if !b.shown {
-		return b.child.Layout(c, env)
+		return ggui.MeasureWidget(b.child, c, env)
 	}
-	size := b.child.Layout(c, b.clearSurfaces(env))
+	size := ggui.MeasureWidget(b.child, c, b.clearSurfaces(env))
 	*b.seen = size
-	b.layer.Layout(ggui.Tight(size), env)
-	b.scrim.Layout(ggui.Tight(size), env)
+	ggui.MeasureWidget(b.layer, ggui.Tight(size), env)
+	ggui.MeasureWidget(b.scrim, ggui.Tight(size), env)
 	return size
 }
 
@@ -202,10 +204,8 @@ func (a *backdropImage) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(a.img, at)
 		return
 	}
-	// The copies are one image's: painted straight, not each a widget of
-	// the tree.
 	for tile := range tiles(at, room) {
-		a.img.Paint(dst, tile)
+		dst.Paint(a.img, tile)
 	}
 }
 
@@ -294,7 +294,7 @@ func tiles(at, room ggui.Rect) iter.Seq[ggui.Rect] {
 // each layout would be a new environment, and every cache under the image
 // would miss.
 func (b *backdropView) clearSurfaces(env ggui.Env) ggui.Env {
-	t := uitheme.Of(env)
+	t := uitheme.From(env)
 	if !t.Equal(b.from) {
 		b.from, b.cleared = t, t.SetColor(skin.Surface0, color.RGBA{}).SetColor(skin.Sidebar, color.RGBA{})
 	}

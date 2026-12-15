@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -75,7 +76,7 @@ func memberPrompt(mb teamMember, task string) string {
 
 // teamNamed is the team of the name, and whether there is one.
 func (m *model) teamNamed(name string) (agentTeam, bool) {
-	teams := ggui.Peek(m.Prefs).Teams
+	teams := signal.Peek(m.Prefs).Teams
 	if i := slices.IndexFunc(teams, func(t agentTeam) bool { return t.Name == name }); i >= 0 {
 		return teams[i], true
 	}
@@ -161,35 +162,35 @@ func startable(teams []agentTeam) []agentTeam {
 }
 
 // teamItems are the items of a session's menu that start a team under it.
-func teamItems(m *model, id string) []ggui.Widget {
+func teamItems(m *model, id string) []ui.MenuEntry {
 	s, ok := m.session(id)
 	if !ok || s.GetAgent() == "shell" || s.GetState() != protocol.StateRunning {
 		return nil
 	}
-	var items []ggui.Widget
-	for _, team := range startable(ggui.Peek(m.Prefs).Teams) {
-		items = append(items, ui.MenuItem(Tf("Add team %s", team.Name), func() { m.startTeam(id, team, "") }))
+	var items []ui.MenuEntry
+	for _, team := range startable(signal.Peek(m.Prefs).Teams) {
+		items = append(items, ui.MenuItem(Tf("Add team %s", team.Name), func(ggui.UI) { m.startTeam(id, team, "") }))
 	}
 	return items
 }
 
 // teamMenu is the button of a session's tab that starts a team under it,
 // of items; nothing without a team to start.
-func teamMenu(m *model, items []ggui.Widget) ggui.Widget {
+func teamMenu(m *model, items []ui.MenuEntry) ggui.Widget {
 	if len(items) == 0 {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return dropMenu("users", T("Team"), false, 240, T("Add a team"), append(items, editTeamsItems(m)...)...)
 }
 
 // editTeamsItems end a menu of teams with the way to the teams' settings.
-func editTeamsItems(m *model) []ggui.Widget {
-	return []ggui.Widget{ui.MenuSeparator(), ui.MenuItem(T("Edit teams…"), func() { m.openSettings("teams") })}
+func editTeamsItems(m *model) []ui.MenuEntry {
+	return []ui.MenuEntry{ui.MenuSeparator(), ui.MenuItem(T("Edit teams…"), func(ggui.UI) { m.openSettings("teams") })}
 }
 
 // dropMenu is a menu whose button is a glyph and a label, in the accent
 // when on, and a chevron: what a bar like a composer's picks with.
-func dropMenu(glyph, label string, on bool, width float64, name string, items ...ggui.Widget) ggui.Widget {
+func dropMenu(glyph, label string, on bool, width float64, name string, items ...ui.MenuEntry) ggui.Widget {
 	chip := widget.Row(icon(glyph).Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
 		widget.Text(label).Size(13).Color(pick(on, skin.Fg, skin.Muted)).NoWrap(),
 		icon("chevron-down").Size(12).Color(skin.ExtraMuted)).Gap(6).Align(widget.AlignCenter)
@@ -214,7 +215,7 @@ func teamShape(teams []agentTeam) []int {
 
 func teamSettings(m *model) ggui.Widget {
 	shape := ggui.Map(m.Prefs, func(p prefs) []int { return teamShape(p.Teams) }).WithEqual(slices.Equal)
-	targets := ggui.Derived(func() []string {
+	targets := ggui.Derived(func(read ggui.Read) []string {
 		return nodeTargets(m.sessions.nodes(), m.sessions.conn().Self.GetId(), m.sessions.agents())
 	}).WithEqual(slices.Equal)
 	list := ggui.View(shape, func(shape []int) ggui.Widget {
@@ -222,8 +223,8 @@ func teamSettings(m *model) ggui.Widget {
 		for i, n := range shape {
 			sections = append(sections, teamCard(m, i, n, targets))
 		}
-		add := ui.Button(T("New team"), func() {
-			m.Prefs.Update(func(p prefs) prefs {
+		add := ui.Button(T("New team"), func(turn ggui.UI) {
+			turn.Update(m.Prefs, func(p prefs) prefs {
 				p.Teams = append(slices.Clone(p.Teams), agentTeam{Name: Tf("Team %d", len(p.Teams)+1),
 					Members: []teamMember{{Name: T("Reviewer"), Agent: cmp.Or(p.DefaultAgent, "claude")}}})
 				return p
@@ -244,7 +245,7 @@ func teamCard(m *model, i, n int, targets ggui.Readable[[]string]) ggui.Widget {
 		return m.Prefs.Field(func(p *prefs) *string { return f(&p.Teams[i].Members[j]) })
 	}
 	edit := func(f func(t *agentTeam)) {
-		m.Prefs.Update(func(p prefs) prefs {
+		signal.Update(m.Prefs, func(p prefs) prefs {
 			p.Teams = slices.Clone(p.Teams)
 			t := p.Teams[i]
 			t.Members = slices.Clone(t.Members)
@@ -255,8 +256,8 @@ func teamCard(m *model, i, n int, targets ggui.Readable[[]string]) ggui.Widget {
 	}
 	name := ui.TextField(team(func(t *agentTeam) *string { return &t.Name })).Placeholder(T("Team name")).Name(T("Team name"))
 	isolate := m.Prefs.Field(func(p *prefs) *bool { return &p.Teams[i].IsolateWorktrees })
-	remove := ui.Button(T("Delete team"), func() {
-		m.Prefs.Update(func(p prefs) prefs { p.Teams = slices.Delete(slices.Clone(p.Teams), i, i+1); return p })
+	remove := ui.Button(T("Delete team"), func(turn ggui.UI) {
+		turn.Update(m.Prefs, func(p prefs) prefs { p.Teams = slices.Delete(slices.Clone(p.Teams), i, i+1); return p })
 	}).Outline()
 	isolateRow := widget.Column(
 		ui.Switch(isolate, T("Isolate each member in its own worktree")),
@@ -280,9 +281,9 @@ func teamCard(m *model, i, n int, targets ggui.Readable[[]string]) ggui.Widget {
 		).Gap(8).Stretch()).Pad(12, 16))
 	}
 	add := ui.ButtonWith(widget.Row(icon("plus").Size(14).Color(skin.Muted), widget.Text(T("Add agent")).Size(13).Color(skin.Muted)).Gap(6).Align(widget.AlignCenter),
-		func() {
+		func(ggui.UI) {
 			edit(func(t *agentTeam) {
-				t.Members = append(t.Members, teamMember{Name: Tf("Agent %d", len(t.Members)+1), Agent: cmp.Or(ggui.Peek(m.Prefs).DefaultAgent, "claude")})
+				t.Members = append(t.Members, teamMember{Name: Tf("Agent %d", len(t.Members)+1), Agent: cmp.Or(signal.Peek(m.Prefs).DefaultAgent, "claude")})
 			})
 		}).Ghost().Pad(6, 10).Radius(6).Name(T("Add agent"))
 	rows = append(rows, widget.Box(add).Pad(6, 10))

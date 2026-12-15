@@ -8,6 +8,8 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -52,7 +54,7 @@ func TestMarkedAgentMessageRendersMarkdownAndClampsWithExpandAndCollapse(t *test
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	info := &protocol.SessionInfo{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{info})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{info})
 
 	// Short message: renders Markdown with no "Show more" button.
 	shortMsg := &protocol.ChatMessage{

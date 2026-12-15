@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/termview"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -307,14 +308,14 @@ func (h pageHost) OpenExternal(dest string) {
 
 // filePathMenuItems assembles the shared context-menu entries for a resolved
 // file or directory path without touching the filesystem on the UI goroutine.
-func (h pageHost) filePathMenuItems(rawDest, resolvedPath string, line int, isDir bool) []ggui.Widget {
+func (h pageHost) filePathMenuItems(rawDest, resolvedPath string, line int, isDir bool) []ui.MenuEntry {
 	clean := trimTrailingDirSep(resolvedPath)
 	local := h.m.onThisMachine(h.doc.Node)
-	var items []ggui.Widget
+	var items []ui.MenuEntry
 	if !isDir {
-		items = append(items, ui.MenuItem(T("Open"), func() { h.openResolvedPath(resolvedPath, line) }))
+		items = append(items, ui.MenuItem(T("Open"), func(ggui.UI) { h.openResolvedPath(resolvedPath, line) }))
 	} else if !local {
-		items = append(items, ui.MenuItem(T("Open folder"), func() { h.openResolvedPath(resolvedPath, line) }))
+		items = append(items, ui.MenuItem(T("Open folder"), func(ggui.UI) { h.openResolvedPath(resolvedPath, line) }))
 	}
 	if ext := h.m.pathExternalMenuItems(h.doc.Node, clean, isDir, h.doc.Root.Path, func() int { return line }, h.m.toastEditorErr); len(ext) > 0 {
 		if len(items) > 0 {
@@ -329,14 +330,14 @@ func (h pageHost) filePathMenuItems(rawDest, resolvedPath string, line int, isDi
 		items = append(items, cp...)
 	}
 	if rawDest != "" && (isFileURL(rawDest) || line > 0 || rawDest != clean) {
-		items = append(items, ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(rawDest) }))
+		items = append(items, ui.MenuItem(T("Copy link"), func(ggui.UI) { ggui.CurrentClipboard().Write(rawDest) }))
 	}
 	return items
 }
 
 // literalPathMenu builds context-menu entries for a literal filesystem path
 // (such as tool-call file headers) without URL or Markdown link parsing.
-func (h pageHost) literalPathMenu(rawPath string, line int) []ggui.Widget {
+func (h pageHost) literalPathMenu(rawPath string, line int) []ui.MenuEntry {
 	if h.m == nil {
 		return nil
 	}
@@ -355,19 +356,19 @@ func (h pageHost) literalPathMenu(rawPath string, line int) []ggui.Widget {
 // LinkMenu implements mdview.LinkMenuHost, returning context-menu entries for
 // web, mailto, unknown-scheme (copy-only), and resolved file/directory links.
 // Anchor-only and unresolvable links return nil to suppress the menu.
-func (h pageHost) LinkMenu(dest string) []ggui.Widget {
+func (h pageHost) LinkMenu(dest string) []ui.MenuEntry {
 	if dest == "" || strings.HasPrefix(dest, "#") {
 		return nil
 	}
 	if isHTTPURL(dest) {
-		return []ggui.Widget{
-			ui.MenuItem(T("Open in browser"), func() { h.Open(dest) }),
-			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+		return []ui.MenuEntry{
+			ui.MenuItem(T("Open in browser"), func(ggui.UI) { h.Open(dest) }),
+			ui.MenuItem(T("Copy link"), func(ggui.UI) { ggui.CurrentClipboard().Write(dest) }),
 		}
 	}
 	if isMailtoURL(dest) {
-		items := []ggui.Widget{
-			ui.MenuItem(T("Open link"), func() { h.Open(dest) }),
+		items := []ui.MenuEntry{
+			ui.MenuItem(T("Open link"), func(ggui.UI) { h.Open(dest) }),
 		}
 		email := dest[len("mailto:"):]
 		if i := strings.IndexByte(email, '?'); i >= 0 {
@@ -378,14 +379,14 @@ func (h pageHost) LinkMenu(dest string) []ggui.Widget {
 		}
 		email = strings.TrimSpace(email)
 		if email != "" {
-			items = append(items, ui.MenuItem(T("Copy email address"), func() { ggui.CurrentClipboard().Write(email) }))
+			items = append(items, ui.MenuItem(T("Copy email address"), func(ggui.UI) { ggui.CurrentClipboard().Write(email) }))
 		}
-		items = append(items, ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }))
+		items = append(items, ui.MenuItem(T("Copy link"), func(ggui.UI) { ggui.CurrentClipboard().Write(dest) }))
 		return items
 	}
 	if hasOtherScheme(dest) {
-		return []ggui.Widget{
-			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+		return []ui.MenuEntry{
+			ui.MenuItem(T("Copy link"), func(ggui.UI) { ggui.CurrentClipboard().Write(dest) }),
 		}
 	}
 	if h.m == nil {
@@ -440,7 +441,7 @@ func (h pageHost) Image(dest string) *ggui.StateValue[mdview.Image] {
 	}
 	img := ggui.State(mdview.Image{Loading: true})
 	doc.images[where] = img
-	read(func(d decodedImage, err error) { img.Set(asMDImage(d, err)) })
+	read(func(d decodedImage, err error) { signal.Set(img, asMDImage(d, err)) })
 	return img
 }
 
@@ -451,7 +452,7 @@ func (h pageHost) Code(n int, src, lang string) ggui.Widget {
 	if lang != "" {
 		l, ok = h.m.hl.languageNamed(lang)
 	}
-	return h.code.text(n, h.m, src, l, ok, ggui.Peek(h.m.Prefs).FontSize)
+	return h.code.text(n, h.m, src, l, ok, signal.Peek(h.m.Prefs).FontSize)
 }
 
 // Fold keeps a details open or folded with the file, so it stays as the

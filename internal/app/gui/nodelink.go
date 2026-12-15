@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -39,17 +40,17 @@ func nodeDot(n *protocol.Node) ggui.Widget {
 // link that is up.
 func nodeLinkLine(m *model, n *protocol.Node) ggui.Widget {
 	if !linkDown(n) {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	at := protocol.TimeOf(n.GetRelinkAt())
 	now := ggui.State(time.Now())
 	if n.GetLink() == protocol.LinkDown && at.After(time.Now()) { // a countdown to show
-		ggui.Effect(func() ggui.Cleanup { return m.every(time.Second, func() { now.Set(time.Now()) }) })
+		signal.Effect(func(read ggui.Read) ggui.Cleanup { return m.every(time.Second, func() { signal.Set(now, time.Now()) }) })
 	}
 	line := ggui.Reactive(func() ggui.Widget {
 		text := T("Connecting…")
 		if n.GetLink() == protocol.LinkDown {
-			if wait := at.Sub(now.Get()).Round(time.Second); wait > 0 {
+			if wait := at.Sub(signal.Get(now)).Round(time.Second); wait > 0 {
 				text = Tf("Offline · trying again in %s", wait)
 			} else {
 				text = T("Offline · trying again")
@@ -71,5 +72,5 @@ func (m *model) relink(node *protocol.Node) {
 // relinkButton tries the link to n now, while it is down.
 func relinkButton(m *model, n *protocol.Node) ggui.Widget {
 	return ui.ButtonWith(widget.Row(icon("refresh-cw").Size(13), widget.Text(T("Reconnect")).Size(12.5)).Gap(6),
-		func() { m.relink(n) }).Outline().Disabled(n.GetLink() == protocol.LinkLinking).Name(Tf("Reconnect to %s", n.GetName()))
+		func(ggui.UI) { m.relink(n) }).Outline().Disabled(n.GetLink() == protocol.LinkLinking).Name(Tf("Reconnect to %s", n.GetName()))
 }

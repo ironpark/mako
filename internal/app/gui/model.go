@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -107,8 +107,9 @@ type model struct {
 	// chrome_state.go. UI goroutine only.
 	chrome *chromeState
 
-	pickers *pickerState      // the command palette and quick open; see pickers.go
-	toaster *ui.ToasterWidget // notices over the window, such as a dropped file sent
+	pickers    *pickerState // the command palette and quick open; see pickers.go
+	appearance *ggui.StateValue[windowAppearance]
+	toaster    *toaster // notices over the window, such as a dropped file sent
 
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
 	openTempDir     string                       // optional temp root for staged remote OpenTarget files in tests
@@ -221,7 +222,8 @@ func newModel(cfg *config.Config, addr string) *model {
 		prefsWriter:   &fileWriter{what: "settings"},
 		titleCache:    loadTitleCache(time.Now()),
 		hl:            newHighlighter(),
-		toaster:       ui.NewToaster(),
+		appearance:    ggui.State(windowAppearance{theme: skin.Theme(skin.Dark), scale: 1}),
+		toaster:       newToaster(),
 		Devices:       ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
 		AccountUsage:  newAccountUsageState(),
 		Races:         newRaceState(),
@@ -239,9 +241,9 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.link.setApproveInApp(p.ApproveInApp)
 	m.recorder = newStreamRecorder(recordDir())
 	m.recorder.on.Store(p.RecordStreams)
-	m.Roots = ggui.Derived(m.panelRoots).WithEqual(deepEqual)
-	m.diffChanges.FileGroups = ggui.Derived(m.fileGitGroups).WithEqual(slices.Equal)
-	m.dark = ggui.Derived(func() bool { return m.themePalette().Dark })
+	m.Roots = signal.Derived(m.panelRoots).WithEqual(deepEqual)
+	m.diffChanges.FileGroups = signal.Derived(m.fileGitGroups).WithEqual(slices.Equal)
+	m.dark = ggui.Derived(func(read ggui.Read) bool { return m.themePalette().Dark })
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
 		WithEqual(func(a, b spaceSet) bool { return reflect.DeepEqual(a, b) })
@@ -486,7 +488,7 @@ func (m *model) forgetClosedTabs() {
 	m.forgetTabs(func(id string) bool { return !open[id] })
 	if m.layout.PluginTabs != nil {
 		var dropped []pluginTab
-		m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+		signal.Update(m.layout.PluginTabs, func(v map[string]pluginTab) map[string]pluginTab {
 			var next map[string]pluginTab
 			for id, pt := range v {
 				if !open[id] {
@@ -511,7 +513,7 @@ func (m *model) forgetClosedTabs() {
 // forgetTabs forgets the tabs gone says are, setting the window's state
 // once for them all.
 func (m *model) forgetTabs(gone func(id string) bool) {
-	if ft := ggui.Peek(m.overlays.FindTab); ft != "" && gone(ft) {
+	if ft := signal.Peek(m.overlays.FindTab); ft != "" && gone(ft) {
 		m.clearFindForTab(ft)
 	}
 	m.sessions.forgetTabs(gone)
@@ -524,7 +526,7 @@ func (m *model) defaultSessionAgent(nodeID string) string {
 	if last := m.sessions.lastLaunchedAgent(); last != "" && !isShellTarget(last) {
 		return last
 	}
-	if def := ggui.Peek(m.Prefs).DefaultAgent; def != "" && !isShellTarget(def) {
+	if def := signal.Peek(m.Prefs).DefaultAgent; def != "" && !isShellTarget(def) {
 		return def
 	}
 	if targets := sessionAgentTargets(nodeTargets(m.sessions.peekNodes(), nodeID, m.sessions.peekAgents())); len(targets) > 0 {
@@ -575,18 +577,18 @@ func (m *model) openSubagentIn(sw *spaceWindowState, parentID string) *launchSta
 		ParentSessionID: parentID,
 	}
 	if sw != nil {
-		if sw.sidebarPage != nil && ggui.Peek(sw.sidebarPage) != "" {
-			sw.sidebarPage.Set("")
+		if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
+			signal.Set(sw.sidebarPage, "")
 		}
 		if sec := sectionID(m.projectsNow(), s); sec != "" {
 			ctx := projectContext(sec)
-			sw.context.Set(ctx)
+			signal.Set(sw.context, ctx)
 			m.ws.contexts[sw.spaceID] = ctx
 		}
 		id, l := m.sessions.nextLaunch(f)
-		focus := m.activateTabInKey(sw.peekLayoutKey(), ggui.Peek(sw.focusGroup), id)
+		focus := m.activateTabInKey(sw.peekLayoutKey(), signal.Peek(sw.focusGroup), id)
 		if sw.focusGroup != nil {
-			sw.focusGroup.Set(focus)
+			signal.Set(sw.focusGroup, focus)
 		}
 		return l
 	}
@@ -610,10 +612,10 @@ func (m *model) launch(agent, nodeID, project string) {
 // submitLaunch starts the session new session's tab id describes.
 func (m *model) submitLaunch(id string) {
 	l := m.launchOf(id)
-	if ggui.Peek(l.Starting) {
+	if signal.Peek(l.Starting) {
 		return
 	}
-	f := ggui.Peek(l.Form)
+	f := signal.Peek(l.Form)
 	if len(raceTargetSet(f.Agent, f.RaceTargets)) >= 2 {
 		m.startRace(id, f)
 		return
@@ -631,13 +633,13 @@ func (m *model) startSession(tab string, f newSession) {
 			tab, _ = m.newLaunch(f)
 		}
 		l := m.launchOf(tab)
-		l.Starting.Set(false)
-		l.Err.Set(why)
+		signal.Set(l.Starting, false)
+		signal.Set(l.Err, why)
 	}
 	if tab != "" {
 		l := m.launchOf(tab)
-		l.Err.Set("")
-		l.Starting.Set(true)
+		signal.Set(l.Err, "")
+		signal.Set(l.Starting, true)
 	}
 	// Without a working directory the node starts the session in its home.
 	nodeID := m.remoteID(f.NodeID)
@@ -655,7 +657,7 @@ func (m *model) startSession(tab string, f newSession) {
 		req.Worktree = &protocol.Worktree{Branch: strings.TrimSpace(f.Branch), Base: f.Base, Start: f.Start}
 	}
 	wait := openTimeout(req, 10*time.Second)
-	ggui.Async(func() (*protocol.SessionInfo, error) {
+	signal.Async(func() (*protocol.SessionInfo, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -719,8 +721,8 @@ func (m *model) syncTitles() { m.sessions.syncTitles(m.titleCache, time.Now()) }
 // themePalette is the palette the theme preference picks; it subscribes
 // the caller.
 func (m *model) themePalette() skin.Palette {
-	pal := skin.Pick(m.Prefs.Get().Theme, ggui.SystemDark().Get(), m.Themes.Get())
-	if ggui.SystemHighContrast().Get() {
+	pal := skin.Pick(signal.Get(m.Prefs).Theme, signal.Get(ggui.SystemDark()), signal.Get(m.Themes))
+	if signal.Get(ggui.SystemHighContrast()) {
 		pal = skin.HighContrast(pal)
 	}
 	return pal
@@ -730,11 +732,11 @@ func (m *model) themePalette() skin.Palette {
 // editor again on them if they changed.
 func (m *model) reloadThemes() {
 	themes := loadThemes()
-	if maps.Equal(themes, ggui.Peek(m.Themes)) {
+	if maps.Equal(themes, signal.Peek(m.Themes)) {
 		return
 	}
-	m.Themes.Set(themes)
-	m.ThemesRead.Update(func(n int) int { return n + 1 })
+	signal.Set(m.Themes, themes)
+	signal.Update(m.ThemesRead, func(n int) int { return n + 1 })
 }
 
 func scaledChromeHeight(base, scale float64) float64 {
@@ -797,9 +799,9 @@ func (m *model) loadSystemFonts(refresh bool) {
 		cat = cachedSystemFonts()
 	}
 	apply := func() {
-		m.Fonts.Set(cat)
+		signal.Set(m.Fonts, cat)
 		if m.FontsGen != nil {
-			m.FontsGen.Update(func(n uint64) uint64 { return n + 1 })
+			signal.Update(m.FontsGen, func(n uint64) uint64 { return n + 1 })
 		}
 	}
 	if m.post != nil {
@@ -821,14 +823,14 @@ func (m *model) zoomOut() {
 
 // zoomReset resets overall UI scale to 100%.
 func (m *model) zoomReset() {
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.UIScale = defaultUIScale
 		return p.normalized()
 	})
 }
 
 func (m *model) stepUIScale(delta int) {
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		cur := p.UIScale
 		if cur == 0 {
 			cur = defaultUIScale

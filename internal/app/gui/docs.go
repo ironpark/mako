@@ -15,7 +15,9 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/codeedit"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -149,7 +151,7 @@ func (m *model) updateDoc(id string, fn func(*docInfo)) {
 // openFile shows a file in a tab of its own, reading it the first time,
 // and keeps the tab if it was a preview.
 func (m *model) openFile(it fileItem) {
-	id := m.ensureDoc(it, ggui.Untrack(m.filesRoot))
+	id := m.ensureDoc(it, signal.Untrack(m.filesRoot))
 	m.keepDoc(id)
 	m.showTab(id)
 }
@@ -168,7 +170,7 @@ func (m *model) previewFile(it fileItem) {
 		return
 	}
 	old := m.previewTab()
-	id = m.ensureDoc(it, ggui.Untrack(m.filesRoot))
+	id = m.ensureDoc(it, signal.Untrack(m.filesRoot))
 	m.updateDoc(id, func(d *docInfo) { d.Preview = true })
 	if old != "" && old != id {
 		m.replaceTab(old, id)
@@ -183,7 +185,7 @@ func (m *model) previewTab() string {
 	if g == nil {
 		return ""
 	}
-	docs := ggui.Peek(m.layout.Docs)
+	docs := signal.Peek(m.layout.Docs)
 	for _, id := range g.Tabs {
 		if d, ok := docs[id]; ok && d.Preview && !d.Dirty {
 			return id
@@ -206,9 +208,9 @@ func (m *model) ensureDoc(it fileItem, root fileRoot) string {
 	if _, ok := m.doc(id); ok {
 		return id
 	}
-	next := maps.Clone(ggui.Peek(m.layout.Docs))
+	next := maps.Clone(signal.Peek(m.layout.Docs))
 	next[id] = docInfo{Node: it.Node, Path: it.Path, Root: root, Loading: true}
-	m.layout.Docs.Set(next)
+	signal.Set(m.layout.Docs, next)
 	m.layout.docs[id] = &document{text: ggui.State(""), preview: ggui.State(false)}
 	m.readDoc(id)
 	return id
@@ -221,8 +223,8 @@ func (m *model) openFileAt(it fileItem, line int) {
 	m.openFile(it)
 	id := docTabID(it.Node, it.Path)
 	if doc := m.layout.docModel(id); doc != nil {
-		if line > 0 && doc.preview != nil && ggui.Peek(doc.preview) {
-			doc.preview.Set(false)
+		if line > 0 && doc.preview != nil && signal.Peek(doc.preview) {
+			signal.Set(doc.preview, false)
 		}
 		doc.line = line
 		m.goToLine(id)
@@ -263,7 +265,7 @@ func (m *model) loadDoc(id string, keepEdits bool) {
 		if doc == nil {
 			return // closed meanwhile
 		}
-		if keepEdits && ggui.Peek(doc.text) != doc.saved {
+		if keepEdits && signal.Peek(doc.text) != doc.saved {
 			if err == nil {
 				doc.staleMod = protocol.TimeOf(f.GetModTime())
 				m.updateDoc(id, func(d *docInfo) { d.Stale = true })
@@ -273,7 +275,7 @@ func (m *model) loadDoc(id string, keepEdits bool) {
 		if err == nil && !f.GetBinary() {
 			doc.saved, doc.mod = string(f.GetData()), protocol.TimeOf(f.GetModTime())
 			doc.crlf = strings.Contains(doc.saved, "\r\n")
-			doc.text.Set(doc.saved)
+			signal.Set(doc.text, doc.saved)
 			if doc.editor != nil {
 				m.syncEditor(id)
 			}
@@ -315,7 +317,7 @@ func (m *model) saveDoc(id string, force bool) {
 	if !ok || doc == nil || d.Saving || d.Loading || d.ReadOnly() || d.Err != "" {
 		return
 	}
-	text := ggui.Peek(doc.text)
+	text := signal.Peek(doc.text)
 	req := &protocol.WriteFile{NodeId: m.remoteID(d.Node), Path: d.Path, Data: []byte(text), ModTime: protocol.Time(doc.mod)}
 	if force {
 		req.ModTime = nil
@@ -331,7 +333,7 @@ func (m *model) saveDoc(id string, force bool) {
 		if err == nil {
 			doc.saved, doc.mod = text, protocol.TimeOf(f.GetModTime())
 		}
-		dirty := ggui.Peek(doc.text) != doc.saved
+		dirty := signal.Peek(doc.text) != doc.saved
 		m.updateDoc(id, func(d *docInfo) {
 			d.Saving, d.Dirty, d.SaveErr, d.Changed = false, dirty, "", false
 			d.Size = f.GetSize()
@@ -372,9 +374,9 @@ func (m *model) closeDoc(id string) {
 func (m *model) forgetDoc(id string) {
 	m.clearFindForTab(id)
 	delete(m.layout.docs, id)
-	next := maps.Clone(ggui.Peek(m.layout.Docs))
+	next := maps.Clone(signal.Peek(m.layout.Docs))
 	delete(next, id)
-	m.layout.Docs.Set(next)
+	signal.Set(m.layout.Docs, next)
 }
 
 // saveSelected saves the file the current pane shows, as ⌘S does.
@@ -387,7 +389,7 @@ func (m *model) saveSelected() {
 // dirtyDocs are the open files with unsaved changes.
 func (m *model) dirtyDocs() []string {
 	var out []string
-	for id, d := range ggui.Peek(m.layout.Docs) {
+	for id, d := range signal.Peek(m.layout.Docs) {
 		if d.Dirty {
 			out = append(out, id)
 		}
@@ -426,9 +428,9 @@ func docView(m *model, id string, focus bool) ggui.Widget {
 
 func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
 	doc := m.layout.docModel(id)
-	info := ggui.Derived(func() docInfo { return m.layout.Docs.Get()[id] })
-	state := ggui.Derived(func() string {
-		d := info.Get()
+	info := ggui.Derived(func(read ggui.Read) docInfo { return read.Get(m.layout.Docs)[id] })
+	state := ggui.Derived(func(read ggui.Read) string {
+		d := read.Get(info)
 		switch {
 		case d.Loading:
 			return "loading"
@@ -436,12 +438,12 @@ func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
 			return "error"
 		case d.Binary:
 			return "binary"
-		case doc.preview.Get() && isMarkdown(d.Name()):
+		case read.Get(doc.preview) && isMarkdown(d.Name()):
 			return "preview"
 		}
 		return "text"
 	})
-	body := ggui.Keyed(state, func(s string) ggui.Widget {
+	body := ggui.Remount(state, func(_ ggui.Build, s string) ggui.Widget {
 		d, _ := m.doc(id)
 		switch s {
 		case "loading":
@@ -455,29 +457,29 @@ func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
 		}
 		e := m.docEditor(id)
 		e.ReadOnly(d.ReadOnly()).AutoFocus(focus && !m.findActiveFor(owner, id))
-		return panePrimaryFocus(m, e)
+		return panePrimaryFocus(m, e.Widget())
 	})
 	banner := ggui.Reactive(func() ggui.Widget {
-		d := info.Get()
+		d := signal.Get(info)
 		switch {
 		case d.Stale && !d.Changed:
 			return docBanner(T("The file changed on disk while you edited it."),
-				ui.Button(T("Keep mine"), func() { m.updateDoc(id, func(d *docInfo) { d.Stale = false }) }).Outline(),
-				ui.Button(T("Reload"), func() { m.readDoc(id) }).Outline())
+				ui.Button(T("Keep mine"), func(ggui.UI) { m.updateDoc(id, func(d *docInfo) { d.Stale = false }) }).Outline(),
+				ui.Button(T("Reload"), func(ggui.UI) { m.readDoc(id) }).Outline())
 		case d.Changed:
 			return docBanner(T("The file changed on disk since it was opened."),
-				ui.Button(T("Overwrite"), func() { m.saveDoc(id, true) }).Outline(),
-				ui.Button(T("Reload"), func() { m.readDoc(id) }).Outline())
+				ui.Button(T("Overwrite"), func(ggui.UI) { m.saveDoc(id, true) }).Outline(),
+				ui.Button(T("Reload"), func(ggui.UI) { m.readDoc(id) }).Outline())
 		case d.SaveErr != "":
-			return docBanner(Tf("Could not save: %s", d.SaveErr), ui.Button(T("Retry"), func() { m.saveDoc(id, false) }).Outline())
+			return docBanner(Tf("Could not save: %s", d.SaveErr), ui.Button(T("Retry"), func(ggui.UI) { m.saveDoc(id, false) }).Outline())
 		case d.Truncated:
 			return docBanner(Tf("Showing the first %s of %s, read-only.", byteSize(int64(len(doc.saved))), byteSize(d.Size)))
 		}
-		return widget.Box()
+		return widget.EmptyBox()
 	})
 	// While it shows, a change on disk is followed: told of by its node,
 	// or else looked for.
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		return m.every(docCheckEvery, func() {
 			if d, ok := m.doc(id); ok && !m.fileWatched(d.Node) {
 				m.checkDoc(id)
@@ -493,7 +495,7 @@ func (m *model) docEditor(id string) *codeEditor {
 	doc := m.layout.docModel(id)
 	if doc.editor == nil {
 		doc.editor = codeedit.New(doc.text, func() codeedit.Style {
-			p := ggui.Peek(m.Prefs)
+			p := signal.Peek(m.Prefs)
 			return codeedit.Style{
 				FontSize:     p.FontSize * p.uiScaleFactor(),
 				LineHeight:   p.LineHeight,
@@ -517,7 +519,7 @@ func (m *model) docEditor(id string) *codeEditor {
 func (m *model) syncEditor(id string) {
 	doc := m.layout.docModel(id)
 	d, _ := m.doc(id)
-	if l, ok := m.hl.languageFor(d.Path, ggui.Peek(doc.text)); ok {
+	if l, ok := m.hl.languageFor(d.Path, signal.Peek(doc.text)); ok {
 		doc.editor.Comment(l.Comment).TabSize(l.TabSize)
 	}
 	doc.editor.Publish()
@@ -533,36 +535,36 @@ func docStatus(m *model, id string, info ggui.Readable[docInfo], state ggui.Read
 	// shown is an item for the states it shows in.
 	shown := func(fn func() string, states ...string) ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			if !slices.Contains(states, state.Get()) {
-				return widget.Box()
+			if !slices.Contains(states, signal.Get(state)) {
+				return widget.EmptyBox()
 			}
 			return label(fn())
 		})
 	}
 	size := shown(func() string {
-		if d := info.Get(); d.Binary {
+		if d := signal.Get(info); d.Binary {
 			return byteSize(d.Size)
 		}
-		return byteSize(int64(len(doc.text.Get())))
+		return byteSize(int64(len(signal.Get(doc.text))))
 	}, "text", "preview", "binary")
 	editor := m.docEditor(id)
-	lines := shown(func() string { return Tf("%d lines", editor.Caret.Get().Lines) }, "text", "preview")
+	lines := shown(func() string { return Tf("%d lines", signal.Get(editor.Caret).Lines) }, "text", "preview")
 	lang := shown(func() string {
-		m.ext.Installed.Get() // the language may come from one installed later
-		if l, ok := m.hl.languageFor(info.Get().Path, ggui.Peek(doc.text)); ok {
+		signal.Get(m.ext.Installed) // the language may come from one installed later
+		if l, ok := m.hl.languageFor(signal.Get(info).Path, signal.Peek(doc.text)); ok {
 			return l.Name
 		}
 		return ""
 	}, "text")
 	ending := shown(func() string {
-		info.Get() // read again with the file
+		signal.Get(info) // read again with the file
 		if doc.crlf {
 			return "CRLF"
 		}
 		return "LF"
 	}, "text")
 	caret := shown(func() string {
-		c := editor.Caret.Get()
+		c := signal.Get(editor.Caret)
 		pos := Tf("Ln %d, Col %d", c.Line, c.Col)
 		if c.Selected > 0 {
 			pos += " " + Tf("(%d selected)", c.Selected)
@@ -573,7 +575,7 @@ func docStatus(m *model, id string, info ggui.Readable[docInfo], state ggui.Read
 	if d, _ := m.doc(id); isMarkdown(d.Name()) {
 		row.items = append(row.items, glyphSwitch(doc.preview, "pencil", "book-open", T("Preview"), T("Edit"), T("Toggle edit and preview")))
 	}
-	return widget.Box(row).Pad(0, 8, 0, 14).Height(statusHeight).Fill(skin.Surface0)
+	return widget.Box(surface.Widget(row)).Pad(0, 8, 0, 14).Height(statusHeight).Fill(skin.Surface0)
 }
 
 // statusRow lays out a status line: its items before split at the left,
@@ -595,7 +597,7 @@ func (r *statusRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	total := 0.0
 	count := 0
 	for i, it := range r.items {
-		r.sizes[i] = it.Layout(ggui.Loose(ggui.Sz(math.Inf(1), c.MaxH)), env)
+		r.sizes[i] = ggui.MeasureWidget(it, ggui.Loose(ggui.Sz(math.Inf(1), c.MaxH)), env)
 		if r.sizes[i].W > 0 {
 			r.shown[i] = true
 			total += r.sizes[i].W
@@ -645,10 +647,10 @@ const statusHeight = 30
 func (m *model) togglePreview(id string) {
 	d, _ := m.doc(id)
 	if doc := m.layout.docModel(id); doc != nil && isMarkdown(d.Name()) {
-		owner := ggui.Peek(m.overlays.FindOwner)
+		owner := signal.Peek(m.overlays.FindOwner)
 		keepFind := m.findActiveFor(owner, id)
 		if keepFind {
-			if ggui.Peek(doc.preview) {
+			if signal.Peek(doc.preview) {
 				if doc.mdFind != nil {
 					doc.mdFind.EndFind()
 				}
@@ -656,7 +658,7 @@ func (m *model) togglePreview(id string) {
 				doc.editor.EndFind()
 			}
 		}
-		ggui.Toggle(doc.preview)
+		signal.Toggle(doc.preview)
 		if keepFind {
 			m.findFocusFor(owner).Focus()
 		}
@@ -668,7 +670,7 @@ func (m *model) toggleSelectedPreview() { m.togglePreview(m.layout.peekActiveTab
 
 // previewLabel names what togglePreview does to a file now.
 func previewLabel(doc *document) string {
-	if ggui.Peek(doc.preview) {
+	if signal.Peek(doc.preview) {
 		return "Edit Markdown source"
 	}
 	return "Show Markdown preview"
@@ -695,7 +697,7 @@ func docHeader(m *model, id string, d docInfo) ggui.Widget {
 	}
 	return widget.Row(
 		widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
-		widget.Expanded(widget.Align(whereCrumb(host, path)).Left().ShrinkHeight()),
+		widget.Expanded(widget.HugY(widget.Align(whereCrumb(host, path)).Left())),
 		muted(widget.Text(state).Size(12.5).NoWrap()),
 		iconMenu(ui.MenuWith(icon("ellipsis"), docHeaderMenuItems(m, id, d)...).Name(T("File actions")), 6),
 	).Gap(10)
@@ -705,7 +707,7 @@ func docHeader(m *model, id string, d docInfo) ggui.Widget {
 // editor is made.
 func (m *model) docLine(id string) int {
 	if doc := m.layout.docModel(id); doc != nil && doc.editor != nil {
-		return ggui.Peek(doc.editor.Caret).Line
+		return signal.Peek(doc.editor.Caret).Line
 	}
 	return 0
 }

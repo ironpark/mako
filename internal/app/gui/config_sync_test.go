@@ -3,9 +3,8 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/ggui"
-
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -17,7 +16,7 @@ func TestSyncTogglesAndReloadSyncedConfig(t *testing.T) {
 	}
 	m := newModel(cfg, "")
 
-	if !ggui.Peek(m.settings.WorkspaceSync) || !ggui.Peek(m.settings.PluginSync) || !ggui.Peek(m.settings.AgentSync) {
+	if !signal.Peek(m.settings.WorkspaceSync) || !signal.Peek(m.settings.PluginSync) || !signal.Peek(m.settings.AgentSync) {
 		t.Fatalf("expected all sync toggles on by default")
 	}
 
@@ -48,13 +47,13 @@ func TestSyncTogglesAndReloadSyncedConfig(t *testing.T) {
 		t.Fatalf("expected reloadSyncedConfig to refresh m.cfg.Agents")
 	}
 	foundProfile := false
-	for _, d := range ggui.Peek(m.settings.AgentDraft) {
+	for _, d := range signal.Peek(m.settings.AgentDraft) {
 		if d.Agent == "claude" && d.IsProfile && d.Profile == "synced" && d.Model == "haiku" {
 			foundProfile = true
 		}
 	}
 	if !foundProfile {
-		t.Fatalf("expected reloadSyncedConfig to refresh AgentDraft, got %+v", ggui.Peek(m.settings.AgentDraft))
+		t.Fatalf("expected reloadSyncedConfig to refresh AgentDraft, got %+v", signal.Peek(m.settings.AgentDraft))
 	}
 
 	// Unsaved local edits in AgentDraft are preserved across reloadSyncedConfig.
@@ -63,7 +62,7 @@ func TestSyncTogglesAndReloadSyncedConfig(t *testing.T) {
 	}
 	m.reloadSyncedConfig()
 	foundUnsaved := false
-	for _, d := range ggui.Peek(m.settings.AgentDraft) {
+	for _, d := range signal.Peek(m.settings.AgentDraft) {
 		if !d.IsProfile && d.Agent == "unsaved-local" {
 			foundUnsaved = true
 		}

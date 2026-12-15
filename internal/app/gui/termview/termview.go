@@ -1349,7 +1349,10 @@ func (g grid) cellGlyph(dst *ggui.Canvas, c gostty.RenderCell, cluster string, r
 // cell: bold along its weight axis, italic in the font's italic face where
 // there is one.
 func (g grid) glyph(dst *ggui.Canvas, s string, at ggui.Point, fg color.RGBA, bold, italic bool) {
-	st := ggui.TextStyle{Font: g.font, Size: g.size, Color: g.memo.color(fg), Italic: italic}
+	st := ggui.TextStyle{Font: g.font, Size: g.size, Color: g.memo.color(fg)}
+	if italic {
+		st.Italic = ggui.ItalicOn
+	}
 	if bold {
 		st.Weight = ggui.WeightBold
 	}

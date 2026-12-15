@@ -9,6 +9,8 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 func TestChatImageDialogZoom(t *testing.T) {
@@ -24,7 +26,7 @@ func TestChatImageDialogZoom(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	m.files.Preview.Set(filePreview{fileItem: fileItem{Key: "other"}})
+	signal.Set(m.files.Preview, filePreview{fileItem: fileItem{Key: "other"}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Column(chatImage(m, "", path, false), imageViewer(m)) }, ggui.Sz(720, 560))
 	defer p.Close()
 	p.SetReducedMotion(true)
@@ -37,16 +39,16 @@ func TestChatImageDialogZoom(t *testing.T) {
 	}
 	p.Click(pic.Rect.Center())
 	p.Frame()
-	v := ggui.Peek(m.files.Viewer)
-	if v == nil || ggui.Peek(m.files.Preview).Key != "other" {
+	v := signal.Peek(m.files.Viewer)
+	if v == nil || signal.Peek(m.files.Preview).Key != "other" {
 		t.Fatal("thumbnail did not open independently of Files")
 	}
-	if thumb := ggui.Peek(v.image); thumb == nil || thumb.Bounds().Dx() >= 1000 {
+	if thumb := signal.Peek(v.image); thumb == nil || thumb.Bounds().Dx() >= 1000 {
 		t.Fatal("expected immediate thumbnail")
 	}
 	runPosted(t, posted)
 	p.Frame()
-	if full := ggui.Peek(v.image); full == nil || full.Bounds().Dx() != 1000 {
+	if full := signal.Peek(v.image); full == nil || full.Bounds().Dx() != 1000 {
 		t.Fatal("expected full resolution")
 	}
 	if v.rect.Size.W < 400 || v.rect.Size.H < 300 {
@@ -54,14 +56,14 @@ func TestChatImageDialogZoom(t *testing.T) {
 	}
 	p.Tap(T("Zoom in"))
 	p.Frame()
-	if ggui.Peek(v.zoom) != 1.25 {
+	if signal.Peek(v.zoom) != 1.25 {
 		t.Fatal("zoom button")
 	}
 	center := v.rect.Center()
 	p.Scroll(center.Add(ggui.Pt(30, 20)), ggui.Pt(0, 2))
 	p.Frame()
-	if ggui.Peek(v.zoom) <= 1.25 || v.pan.X >= 0 {
-		t.Fatalf("wheel zoom: %v %v", ggui.Peek(v.zoom), v.pan)
+	if signal.Peek(v.zoom) <= 1.25 || v.pan.X >= 0 {
+		t.Fatalf("wheel zoom: %v %v", signal.Peek(v.zoom), v.pan)
 	}
 	p.Press(center)
 	p.Move(center.Add(ggui.Pt(120, 80)))
@@ -81,12 +83,12 @@ func TestChatImageDialogZoom(t *testing.T) {
 	p.Release(center)
 	p.Click(center)
 	p.Frame()
-	if ggui.Peek(v.zoom) == 1 {
+	if signal.Peek(v.zoom) == 1 {
 		t.Fatal("drag followed by a single click reset zoom")
 	}
 	p.Click(center)
 	p.Frame()
-	if ggui.Peek(v.zoom) != 1 || v.pan != (ggui.Point{}) {
+	if signal.Peek(v.zoom) != 1 || v.pan != (ggui.Point{}) {
 		t.Fatal("double click should reset zoom and pan")
 	}
 	p.Tap(T("Zoom out"))
@@ -94,22 +96,22 @@ func TestChatImageDialogZoom(t *testing.T) {
 	tap()
 	p.Advance(doubleTap + 1)
 	tap()
-	if ggui.Peek(v.zoom) == 1 {
+	if signal.Peek(v.zoom) == 1 {
 		t.Fatal("two slow taps reset zoom")
 	}
 	tap()
-	if ggui.Peek(v.zoom) != 1 {
+	if signal.Peek(v.zoom) != 1 {
 		t.Fatal("double tap did not reset zoom")
 	}
 	p.Tap(T("Zoom in"))
 	p.Tap(T("Reset zoom"))
 	p.Frame()
-	if ggui.Peek(v.zoom) != 1 || v.pan != (ggui.Point{}) {
+	if signal.Peek(v.zoom) != 1 || v.pan != (ggui.Point{}) {
 		t.Fatal("reset")
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
 	p.Frame()
-	if ggui.Peek(m.files.Viewer) != nil {
+	if signal.Peek(m.files.Viewer) != nil {
 		t.Fatal("Escape did not close viewer")
 	}
 }

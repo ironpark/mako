@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // A file dropped for a session on another node goes there in pieces, and
@@ -15,7 +15,7 @@ import (
 func TestDroppedFilesReachTheSessionsNode(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	m, _, _, _ := docApp(t, "x")
-	self := ggui.Peek(m.sessions.Conn).Self.GetId()
+	self := signal.Peek(m.sessions.Conn).Self.GetId()
 	if !m.onThisMachine(self) || m.onThisMachine("another-node") {
 		t.Fatal("which node is this machine is wrong")
 	}

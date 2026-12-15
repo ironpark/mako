@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -88,7 +90,7 @@ func (v *treeView) appear(parent, id string, child ggui.Widget, grows bool, fres
 		m.MoveTo(0, time.Time{}, 0)
 		f.appearing[id] = m
 	}
-	return &appearing{child: child, motion: m, grows: grows}
+	return surface.Widget(&appearing{child: child, motion: m, grows: grows})
 }
 
 // appearing is a node coming in: see treeView.appear.
@@ -103,12 +105,12 @@ type appearing struct {
 func (a *appearing) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	a.at = a.motion.Easing(ggui.EaseOut).LayoutTo(env, 1, appearFor)
 	if a.grows {
-		a.size = a.child.Layout(c, env)
+		a.size = ggui.MeasureWidget(a.child, c, env)
 		return a.size
 	}
 	inner := c
 	inner.MinH = 0
-	a.size = a.child.Layout(inner, env)
+	a.size = ggui.MeasureWidget(a.child, inner, env)
 	return c.Constrain(ggui.Sz(a.size.W, a.size.H*min(max(a.at, 0), 1)))
 }
 
@@ -156,7 +158,7 @@ func (s *tabStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// Aim for two balanced rows when a single row would hide later tabs.
 	var total, height float64
 	for _, tab := range s.tabs {
-		size := tab.Layout(c.Loosen(), env)
+		size := ggui.MeasureWidget(tab, c.Loosen(), env)
 		s.rects = append(s.rects, ggui.Rct(ggui.Pt(0, 0), size))
 		total += size.W + s.gap
 		height = max(height, size.H)

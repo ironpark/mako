@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -136,10 +137,10 @@ func repoStamp(sessions []*protocol.SessionInfo, root fileRoot, top string) stri
 // to rest this time, and at once whenever one of moved does, which says
 // the project changed.
 func pollWhileShown(m *model, root ggui.Readable[fileRoot], tab string, every time.Duration, load func(fileRoot), rest func(fileRoot) bool, moved ...ggui.Readable[string]) {
-	ggui.Effect(func() ggui.Cleanup {
-		r := root.Get()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		r := read.Get(root)
 		for _, mv := range moved {
-			mv.Get()
+			read.Get(mv)
 		}
 		if !m.blockShown(tab) {
 			return nil // nothing shows it
@@ -156,6 +157,10 @@ func pollWhileShown(m *model, root ggui.Readable[fileRoot], tab string, every ti
 // every runs fn on the UI goroutine each period until the cleanup it
 // returns is called.
 func (m *model) every(period time.Duration, fn func()) ggui.Cleanup {
+	post := m.post
+	if post == nil {
+		post = ggui.CurrentHost().Post
+	}
 	stop := make(chan struct{})
 	go func() {
 		t := time.NewTicker(period)
@@ -165,7 +170,7 @@ func (m *model) every(period time.Duration, fn func()) ggui.Cleanup {
 			case <-stop:
 				return
 			case <-t.C:
-				m.post(fn)
+				post(fn)
 			}
 		}
 	}()

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -17,7 +19,7 @@ func motionRig(t *testing.T, first *protocol.UiNode) (*ggui.Probe, *ggui.StateVa
 	form := newBlockForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			tree := cur.Get()
+			tree := signal.Get(cur)
 			form.redraw()
 			form.turn()
 			v := newTreeView(nil, "plugin:p/b", "", form, tree)
@@ -32,7 +34,7 @@ func motionRig(t *testing.T, first *protocol.UiNode) (*ggui.Probe, *ggui.StateVa
 }
 
 func update(p *ggui.Probe, cur *ggui.StateValue[*protocol.UiNode], next *protocol.UiNode) {
-	p.Post(func() { cur.Set(next) })
+	p.Post(func() { signal.Set(cur, next) })
 	p.Frame()
 }
 

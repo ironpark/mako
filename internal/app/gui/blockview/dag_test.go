@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -558,7 +559,7 @@ func TestPluginPlaceholderNamesDangerContrastAndDagScrollPreserved(t *testing.T)
 	dagForm := newBlockForm()
 	renderCount := ggui.State(0)
 	p2 := ggui.ProbeBuilder(func() ggui.Widget {
-		_ = renderCount.Get()
+		_ = signal.Get(renderCount)
 		return newTreeView(nil, "plugin:mako-git/panel", "", dagForm, dagA).node(dagA, false)
 	}, ggui.Sz(360, 200))
 	defer p2.Close()
@@ -568,13 +569,13 @@ func TestPluginPlaceholderNamesDangerContrastAndDagScrollPreserved(t *testing.T)
 	if ds == nil {
 		t.Fatal("expected dagViewState stored in blockForm.dags")
 	}
-	ds.offset.Set(120)
+	signal.Set(ds.offset, 120)
 	p2.Frame()
 
 	// Trigger an unrelated re-render (e.g. toggling a file checkbox in Changes).
-	renderCount.Set(1)
+	signal.Set(renderCount, 1)
 	p2.Frame()
-	if got := ggui.Peek(ds.offset); got != 120 {
+	if got := signal.Peek(ds.offset); got != 120 {
 		t.Fatalf("DAG scroll offset after unrelated re-render = %v, want 120", got)
 	}
 	if dagForm.dags["/hist"] != ds {

@@ -16,7 +16,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/ggwd"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	actionspec "github.com/ironpark/mako/internal/customactions/spec"
 	"github.com/ironpark/mako/internal/wire/keymap"
 )
@@ -248,12 +250,12 @@ func (st *shortcutState) isGrabbingKeys(recording bool) bool {
 	if recording {
 		return false
 	}
-	ls := ggui.Peek(st.liveStatus)
+	ls := signal.Peek(st.liveStatus)
 	return ls.Pending != "" || (ls.Mode != "" && ls.Exclusive)
 }
 
 func (st *shortcutState) syncLiveStatus() {
-	prev := ggui.Peek(st.liveStatus)
+	prev := signal.Peek(st.liveStatus)
 	wasGrabbing := prev.Pending != "" || (prev.Mode != "" && prev.Exclusive)
 	wasSuppressing := st.suppressingIME
 	st.stopPendingTimer()
@@ -270,7 +272,7 @@ func (st *shortcutState) syncLiveStatus() {
 	recording := st.m != nil && st.m.isRecordingShortcut()
 	nowSuppressing := !recording && st.engine.SuppressesTextInput(st.now())
 	st.suppressingIME = nowSuppressing
-	st.liveStatus.Set(next)
+	signal.Set(st.liveStatus, next)
 	nowGrabbing := next.Pending != "" || (next.Mode != "" && next.Exclusive)
 	if wasGrabbing && !nowGrabbing && st.m != nil && st.m.layout.pendingPaneFocus != (paneRef{}) {
 		ggui.RepaintAll()
@@ -464,7 +466,7 @@ func (m *model) customActionDefaultChord(actionID string) string {
 	if m == nil || m.customActions == nil {
 		return ""
 	}
-	for _, info := range ggui.Peek(m.customActions.List) {
+	for _, info := range signal.Peek(m.customActions.List) {
 		if info.GetId() == actionID && info.GetShortcut() != "" {
 			if canon, ok := canonicalShortcutChord(info.GetShortcut()); ok {
 				return canon
@@ -476,7 +478,7 @@ func (m *model) customActionDefaultChord(actionID string) string {
 
 func (m *model) customActionShortcut(actionID string) string {
 	key := actionspec.ActionShortcutPrefix + actionID
-	if custom := ggui.Peek(m.Prefs).Shortcuts[key]; custom != "" {
+	if custom := signal.Peek(m.Prefs).Shortcuts[key]; custom != "" {
 		if canon, ok := canonicalShortcutChord(custom); ok {
 			return canon
 		}
@@ -520,7 +522,7 @@ func shortcutChordOf(p prefs, id string) string {
 
 // shortcutChord returns the model's current effective chord or sequence for action id.
 func (m *model) shortcutChord(id string) string {
-	return shortcutChordOf(ggui.Peek(m.Prefs), id)
+	return shortcutChordOf(signal.Peek(m.Prefs), id)
 }
 
 // setShortcut persists a custom chord or '>' key sequence for action id and
@@ -540,7 +542,7 @@ func (m *model) setShortcut(id, chord string) bool {
 	if isCustom {
 		defaultChord = m.customActionDefaultChord(actionID)
 	}
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		next := maps.Clone(p.Shortcuts)
 		targetID := id
 		if isBuiltin {
@@ -578,7 +580,7 @@ func (m *model) resetShortcut(id string) {
 	if !isBuiltin && !isCustom {
 		return
 	}
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		if len(p.Shortcuts) == 0 {
 			return p
 		}
@@ -607,7 +609,7 @@ func (m *model) resetShortcut(id string) {
 // while preserving any non-primary or custom action entries in Prefs.Shortcuts.
 func (m *model) resetAllShortcuts() {
 	m.stopRecordingShortcut()
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		if len(p.Shortcuts) == 0 {
 			return p
 		}
@@ -633,7 +635,7 @@ func (m *model) activeKeyMode() string {
 }
 
 func (m *model) activeKeyModeFor(owner string) string {
-	return ggui.Peek(shortcutStateFor(m, owner).liveStatus).Mode
+	return signal.Peek(shortcutStateFor(m, owner).liveStatus).Mode
 }
 
 // pendingKeySequence returns the canonical pending key sequence prefix (such as
@@ -647,7 +649,7 @@ func (m *model) pendingKeySequenceFor(owner string) string {
 	if st.engine.ExpireIfTimedOut(st.now()) {
 		st.syncLiveStatus()
 	}
-	return ggui.Peek(st.liveStatus).Pending
+	return signal.Peek(st.liveStatus).Pending
 }
 
 func (m *model) enterKeyModeFor(owner, name string) bool {
@@ -675,7 +677,7 @@ func (m *model) watchWindowKeymapFocus(owner string, focused ggui.Readable[bool]
 	if focused == nil {
 		return
 	}
-	ggui.Watch(focused, func(on bool) {
+	signal.Watch(focused, func(on bool) {
 		if !on {
 			m.exitKeyModeFor(owner)
 		}
@@ -687,7 +689,7 @@ func (m *model) isKeymapActiveFor(owner string) bool {
 	if st.engine.ExpireIfTimedOut(st.now()) {
 		st.syncLiveStatus()
 	}
-	ls := ggui.Peek(st.liveStatus)
+	ls := signal.Peek(st.liveStatus)
 	return ls.Mode != "" || ls.Pending != ""
 }
 
@@ -811,7 +813,7 @@ func (m *model) isRecordingShortcut() bool {
 	shortcutStatesMu.Lock()
 	st := shortcutStates[shortcutStateKey{m: m, owner: ""}]
 	shortcutStatesMu.Unlock()
-	return st != nil && ggui.Peek(st.recording) != ""
+	return st != nil && signal.Peek(st.recording) != ""
 }
 
 func (m *model) stopRecordingShortcut() {
@@ -821,21 +823,21 @@ func (m *model) stopRecordingShortcut() {
 	if st == nil {
 		return
 	}
-	st.recording.Set("")
-	st.recordingHint.Set("")
+	signal.Set(st.recording, "")
+	signal.Set(st.recordingHint, "")
 }
 
 func (st *shortcutState) startRecording(id string) {
 	st.engine.CancelPending()
 	st.syncLiveStatus()
-	st.recordingHint.Set("")
-	st.recording.Set(id)
+	signal.Set(st.recordingHint, "")
+	signal.Set(st.recording, id)
 }
 
 func (st *shortcutState) cancelRecording(id string) {
-	if ggui.Peek(st.recording) == id {
-		st.recording.Set("")
-		st.recordingHint.Set("")
+	if signal.Peek(st.recording) == id {
+		signal.Set(st.recording, "")
+		signal.Set(st.recordingHint, "")
 	}
 }
 
@@ -868,7 +870,7 @@ func (m *model) bindHostKeymap(host ggui.Host, owner string, primaryIDs []string
 			return m.handleKeymapKeyEventFor(host, owner, st.actionLookup, ev)
 		})
 	}
-	m.syncShortcutState(st, ggui.Peek(m.Prefs))
+	m.syncShortcutState(st, signal.Peek(m.Prefs))
 	return st
 }
 
@@ -978,7 +980,7 @@ func mayEmitPrintableText(ev ggui.KeyEvent) bool {
 // syncShortcuts updates host.Shortcut registrations and keymap engines across
 // the main window and any open secondary windows to match the current prefs.
 func (m *model) syncShortcuts() {
-	p := ggui.Peek(m.Prefs)
+	p := signal.Peek(m.Prefs)
 	_ = shortcutStateOf(m) // ensure main window state exists
 	var states []*shortcutState
 	shortcutStatesMu.Lock()
@@ -1082,7 +1084,7 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 		return false
 	}
 	if m.customActions != nil {
-		for _, info := range ggui.Peek(m.customActions.List) {
+		for _, info := range signal.Peek(m.customActions.List) {
 			if info.GetId() == "" || info.GetShortcut() == "" {
 				continue
 			}
@@ -1240,9 +1242,9 @@ func (m *model) shortcutAction(id string) func() {
 	case "deny_approval":
 		return func() { m.answerSelected("deny") }
 	case "toggle_sidebar":
-		return func() { ggui.Toggle(m.chrome.SidebarOpen) }
+		return func() { signal.Toggle(m.chrome.SidebarOpen) }
 	case "toggle_details":
-		return func() { ggui.Toggle(m.chrome.DetailsOpen) }
+		return func() { signal.Toggle(m.chrome.DetailsOpen) }
 	case "toggle_pane_zoom":
 		return m.toggleCurrentPaneZoom
 	case "open_settings":
@@ -1339,8 +1341,8 @@ func (m *model) closeOpenGraphCtxPopupIn(sw *spaceWindowState) bool {
 			if cs.popup != nil && cs.popup.IsOpen() {
 				cs.popup.Hide()
 				closed = true
-			} else if cs.open != nil && ggui.Peek(cs.open) {
-				cs.open.Set(false)
+			} else if cs.open != nil && signal.Peek(cs.open) {
+				signal.Set(cs.open, false)
 				closed = true
 			}
 		}
@@ -1381,14 +1383,14 @@ func (m *model) handleEscape(host ggui.Host) {
 	} else if m.settings.onWorkspace() && m.closeFindIn("") {
 		return
 	}
-	if ggui.Peek(m.settings.Page) == "settings" {
-		m.settings.Page.Set("workspace")
+	if signal.Peek(m.settings.Page) == "settings" {
+		signal.Set(m.settings.Page, "workspace")
 		return
 	}
 	if m.settings.onWorkspace() && m.handleSideQuestionEscape(m.chatTarget()) {
 		return
 	}
-	if m.settings.onWorkspace() && m.chrome.SidebarPage != nil && ggui.Peek(m.chrome.SidebarPage) != "" {
+	if m.settings.onWorkspace() && m.chrome.SidebarPage != nil && signal.Peek(m.chrome.SidebarPage) != "" {
 		m.clearSidebarPage()
 	}
 }
@@ -1434,20 +1436,20 @@ type windowKeyFocusTracker struct {
 }
 
 func trackWindowKeyFocus(m *model, owner string, child ggui.Widget) ggui.Widget {
-	return &windowKeyFocusTracker{
+	return surface.Widget(&windowKeyFocusTracker{
 		m:     m,
 		owner: owner,
 		child: child,
-	}
+	})
 }
 
 func (w *windowKeyFocusTracker) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return w.child.Layout(c, env)
+	return ggui.MeasureWidget(w.child, c, env)
 }
 
 func (w *windowKeyFocusTracker) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if dst == nil {
-		w.child.Paint(nil, r)
+
 		return
 	}
 	if dst.TakesInput() {
@@ -1486,15 +1488,15 @@ func keyCaptureOverlay(m *model) ggui.Widget {
 func keyCaptureOverlayFor(m *model, owner string) ggui.Widget {
 	st := shortcutStateFor(m, owner)
 	rec := shortcutStateOf(m).recording
-	grab := ggui.Derived(func() bool {
-		if rec.Get() != "" {
+	grab := ggui.Derived(func(read ggui.Read) bool {
+		if read.Get(rec) != "" {
 			return false
 		}
-		ls := st.liveStatus.Get()
+		ls := read.Get(st.liveStatus)
 		return ls.Pending != "" || (ls.Mode != "" && ls.Exclusive)
 	})
 	return ggui.If(grab, func() ggui.Widget {
-		return &keymapCaptureTrap{m: m, owner: owner, st: st}
+		return surface.Widget(&keymapCaptureTrap{m: m, owner: owner, st: st})
 	})
 }
 
@@ -1549,7 +1551,7 @@ func keymapStatusBadgeFor(m *model, owner string) ggui.Widget {
 	st := shortcutStateFor(m, owner)
 	return ggui.View(st.liveStatus, func(ls keymapLiveStatus) ggui.Widget {
 		if ls.Mode == "" && ls.Pending == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		var label, tip string
 		switch {
@@ -1567,7 +1569,7 @@ func keymapStatusBadgeFor(m *model, owner string) ggui.Widget {
 			iconColored("keyboard", skin.AccentBright).Size(13),
 			widget.Text(label).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.AccentBright).NoWrap(),
 		).Gap(5).Align(widget.AlignCenter)).Pad(2, 8).Radius(6).Fill(skin.Surface2).Border(1, skin.BorderAccent)
-		btn := ui.ButtonWith(pill, func() { m.exitKeyModeFor(owner) }).Ghost().Pad(0).Radius(6).Name(label)
+		btn := ui.ButtonWith(pill, func(ggui.UI) { m.exitKeyModeFor(owner) }).Ghost().Pad(0).Radius(6).Name(label)
 		return ui.Tooltip(btn, tip)
 	})
 }
@@ -1840,11 +1842,11 @@ func shortcutsSettings(m *model) ggui.Widget {
 		recording string
 		hint      string
 	}
-	state := ggui.Derived(func() viewState {
+	state := ggui.Derived(func(read ggui.Read) viewState {
 		return viewState{
-			prefs:     m.Prefs.Get(),
-			recording: st.recording.Get(),
-			hint:      st.recordingHint.Get(),
+			prefs:     read.Get(m.Prefs),
+			recording: read.Get(st.recording),
+			hint:      read.Get(st.recordingHint),
 		}
 	})
 
@@ -1865,7 +1867,7 @@ func shortcutsSettings(m *model) ggui.Widget {
 		}
 
 		var children []ggui.Widget
-		resetAll := ui.Button(T("Reset all to defaults"), m.resetAllShortcuts).Outline().Disabled(!anyCustomized)
+		resetAll := ui.Button(T("Reset all to defaults"), signal.Action(m.resetAllShortcuts)).Outline().Disabled(!anyCustomized)
 		children = append(children, widget.Row(widget.Spacer(), resetAll))
 		if len(conflicts) > 0 {
 			banner := widget.Box(widget.Row(
@@ -1893,11 +1895,11 @@ func shortcutsSettings(m *model) ggui.Widget {
 	})
 
 	seqTimeoutBinding := ggui.Bind(
-		func() float64 {
-			return float64(keymap.EffectiveTimeoutMs(m.Prefs.Get().SequenceTimeoutMs))
+		func(read ggui.Read) float64 {
+			return float64(keymap.EffectiveTimeoutMs(read.Get(m.Prefs).SequenceTimeoutMs))
 		},
-		func(v float64) {
-			m.Prefs.Update(func(p prefs) prefs {
+		func(turn ggui.UI, v float64) {
+			turn.Update(m.Prefs, func(p prefs) prefs {
 				p.SequenceTimeoutMs = int(v)
 				return p.normalized()
 			})
@@ -2029,10 +2031,10 @@ func shortcutRow(m *model, st *shortcutState, spec shortcutSpec, chord string, r
 	if customized {
 		id := spec.ID
 		controls = append(controls,
-			ui.Button(T("Reset"), func() { m.resetShortcut(id) }).Ghost().Pad(4, 8).Radius(6).Name(Tf("Reset %s", T(spec.Action))),
+			ui.Button(T("Reset"), func(ggui.UI) { m.resetShortcut(id) }).Ghost().Pad(4, 8).Radius(6).Name(Tf("Reset %s", T(spec.Action))),
 		)
 	}
-	controls = append(controls, newShortcutRecorder(m, st, spec, chord, recording, len(conflictIDs) > 0))
+	controls = append(controls, surface.Widget(newShortcutRecorder(m, st, spec, chord, recording, len(conflictIDs) > 0)))
 	return widget.Box(widget.Row(
 		widget.Expanded(widget.Column(text...).Gap(3).Stretch()),
 		widget.Row(controls...).Gap(8).Align(widget.AlignCenter),
@@ -2098,7 +2100,7 @@ func newShortcutRecorder(m *model, st *shortcutState, spec shortcutSpec, chord s
 }
 
 func (r *shortcutRecorder) isRecording() bool {
-	return ggui.Peek(r.st.recording) == r.spec.ID
+	return signal.Peek(r.st.recording) == r.spec.ID
 }
 
 func (r *shortcutRecorder) Adopt(prev any) {
@@ -2122,7 +2124,7 @@ func (r *shortcutRecorder) Describe() ggui.SemanticsNode {
 	}
 }
 
-func (r *shortcutRecorder) Act(a ggui.Action) bool {
+func (r *shortcutRecorder) Act(a ggui.SemanticsAction) bool {
 	if a.Kind == ggui.ActionPress {
 		r.toggleRecording()
 		return true
@@ -2216,7 +2218,7 @@ func (r *shortcutRecorder) HandleKey(ev ggui.KeyEvent) {
 		}
 		chord, ok := chordFromKeyEvent(ev)
 		if !ok {
-			r.st.recordingHint.Set(T("Use a modifier key (Cmd, Ctrl, Alt) or a function key."))
+			signal.Set(r.st.recordingHint, T("Use a modifier key (Cmd, Ctrl, Alt) or a function key."))
 			return
 		}
 		r.m.setShortcut(r.spec.ID, chord)

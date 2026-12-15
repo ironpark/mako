@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -79,14 +80,14 @@ func activeSidebarPageDef(m *model, active *ggui.StateValue[string]) (sidebarPag
 	if active == nil {
 		return sidebarPageDef{}, false
 	}
-	cur := active.Get()
+	cur := signal.Get(active)
 	if cur == "" {
 		return sidebarPageDef{}, false
 	}
 	if cur == sidebarPageInbox {
 		return sidebarPageDef{Block: sidebarPageInbox, Title: T("Needs you"), Icon: "shield-alert"}, true
 	}
-	return findSidebarPage(sidebarPluginBlocks(m.plugins.List.Get()), cur)
+	return findSidebarPage(sidebarPluginBlocks(signal.Get(m.plugins.List)), cur)
 }
 
 // A sidebar page's aside (revision 71) is a second block of its plugin that
@@ -125,7 +126,7 @@ func asideOf(list []*protocol.PluginInfo, pg sidebarPageDef) (sidebarPageDef, bo
 // activeAsideDerived derives the name of the block that stands in the
 // window's right panel: the active sidebar page's aside, or "".
 func activeAsideDerived(m *model, active *ggui.StateValue[string]) *ggui.DerivedValue[string] {
-	return ggui.Derived(func() string { return activeAside(m, active) })
+	return ggui.Derived(func(read ggui.Read) string { return activeAside(m, active) })
 }
 
 // activeAside is the name activeAsideDerived derives. Reactive: reads
@@ -135,7 +136,7 @@ func activeAside(m *model, active *ggui.StateValue[string]) string {
 	if !ok {
 		return ""
 	}
-	aside, _ := asideOf(m.plugins.List.Get(), pg)
+	aside, _ := asideOf(signal.Get(m.plugins.List), pg)
 	return aside.Block
 }
 
@@ -145,11 +146,11 @@ func activeAside(m *model, active *ggui.StateValue[string]) string {
 func asidePanelView(m *model, name string) ggui.Widget {
 	pg, ok := activeSidebarPageDef(m, m.chrome.SidebarPage)
 	if !ok {
-		return widget.Box().Fill(skin.Surface0)
+		return widget.EmptyBox().Fill(skin.Surface0)
 	}
-	aside, ok := asideOf(ggui.Peek(m.plugins.List), pg)
+	aside, ok := asideOf(signal.Peek(m.plugins.List), pg)
 	if !ok || aside.Block != name {
-		return widget.Box().Fill(skin.Surface0)
+		return widget.EmptyBox().Fill(skin.Surface0)
 	}
 	return asideView(m, aside, nil)
 }
@@ -182,7 +183,7 @@ const asideColumnWidth = 320
 // activeSidebarPageDerived derives the validated active block name ("", or
 // "plugin:<id>/<block>") so callers can key on page transitions cleanly.
 func activeSidebarPageDerived(m *model, active *ggui.StateValue[string]) *ggui.DerivedValue[string] {
-	return ggui.Derived(func() string {
+	return ggui.Derived(func(read ggui.Read) string {
 		if pg, ok := activeSidebarPageDef(m, active); ok {
 			return pg.Block
 		}
@@ -195,14 +196,14 @@ func activeSidebarPageDerived(m *model, active *ggui.StateValue[string]) *ggui.D
 func (m *model) openSidebarPage(blockName string) {
 	m.settings.leaveSettings()
 	if m.chrome.SidebarPage != nil {
-		m.chrome.SidebarPage.Set(blockName)
+		signal.Set(m.chrome.SidebarPage, blockName)
 	}
 }
 
 // clearSidebarPage returns the central content area to the workspace panes.
 func (m *model) clearSidebarPage() {
-	if m.chrome.SidebarPage != nil && ggui.Peek(m.chrome.SidebarPage) != "" {
-		m.chrome.SidebarPage.Set("")
+	if m.chrome.SidebarPage != nil && signal.Peek(m.chrome.SidebarPage) != "" {
+		signal.Set(m.chrome.SidebarPage, "")
 	}
 }
 
@@ -214,10 +215,10 @@ func sidebarPluginMenu(m *model, active *ggui.StateValue[string]) ggui.Widget {
 
 func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWindowState) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		pages := sidebarPluginBlocks(m.plugins.List.Get())
+		pages := sidebarPluginBlocks(signal.Get(m.plugins.List))
 		cur := ""
 		if active != nil {
-			cur = active.Get()
+			cur = signal.Get(active)
 		}
 		if cur != "" && cur != sidebarPageInbox {
 			if _, ok := findSidebarPage(pages, cur); !ok {
@@ -235,17 +236,17 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 			item := ui.ButtonWith(widget.Row(
 				pluginIcon(p.Icon).Size(14).Color(iconCol),
 				widget.Expanded(widget.Text(p.Title).Size(13).Weight(weight).Color(textCol).NoWrap().Ellipsis()),
-			).Gap(9).Align(widget.AlignCenter), func() {
+			).Gap(9).Align(widget.AlignCenter), func(turn ggui.UI) {
 				if active == nil {
 					return
 				}
-				if ggui.Peek(active) == p.Block {
-					active.Set("")
+				if turn.Peek(active) == p.Block {
+					turn.Set(active, "")
 				} else {
 					if sw == nil {
 						m.settings.leaveSettings()
 					}
-					active.Set(p.Block)
+					turn.Set(active, p.Block)
 				}
 			}).Ghost().Pad(6, 10).Radius(7).Name(p.Title)
 			var row ggui.Widget = item
@@ -258,10 +259,10 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 		if len(rows) > 5 {
 			list = widget.Box(skin.Scroll(list)).MaxHeight(180)
 		}
-		return looseHeight{widget.Column(
+		return widget.HugY(widget.Column(
 			widget.Box(list).Pad(6, 8),
 			hline(),
-		).Stretch()}
+		).Stretch())
 	})
 }
 
@@ -276,7 +277,7 @@ func workspaceCenterView(m *model) ggui.Widget {
 		if blockName == sidebarPageInbox {
 			return inboxView(m, nil)
 		}
-		pg, ok := findSidebarPage(sidebarPluginBlocks(ggui.Peek(m.plugins.List)), blockName)
+		pg, ok := findSidebarPage(sidebarPluginBlocks(signal.Peek(m.plugins.List)), blockName)
 		if !ok {
 			return layoutView(m)
 		}
@@ -290,11 +291,11 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 	if pg.Block == sidebarPageInbox {
 		return inboxHeaderBar(m, onClose)
 	}
-	var items []ggui.Widget
+	var items []ui.MenuEntry
 	if pg.PluginID != "" {
 		pid := pg.PluginID
 		if p := m.pluginOf(pid); p != nil && !p.GetInstalled() && !p.GetBundled() {
-			items = append(items, ui.MenuItem(T("Reload plugin"), func() {
+			items = append(items, ui.MenuItem(T("Reload plugin"), func(ggui.UI) {
 				m.actOnPlugin(&protocol.PluginAction{PluginId: pid, Op: protocol.PluginReload})
 			}))
 		}
@@ -302,7 +303,7 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 	if len(items) > 0 {
 		items = append(items, ui.MenuSeparator())
 	}
-	items = append(items, ui.MenuItem(T("Close view"), onClose))
+	items = append(items, ui.MenuItem(T("Close view"), signal.Action(onClose)))
 
 	row := []ggui.Widget{
 		iconButton("arrow-left", T("Back to workspace"), onClose),
@@ -326,7 +327,7 @@ func mainPluginPageView(m *model, pg sidebarPageDef) ggui.Widget {
 
 func mainPluginPageViewIn(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
 	page := pluginPageBody(m, pg, sw)
-	aside, ok := asideOf(ggui.Peek(m.plugins.List), pg)
+	aside, ok := asideOf(signal.Peek(m.plugins.List), pg)
 	if !ok || (sw == nil && hasDetailsPanel(m.layout.peekWinDoc())) {
 		return page
 	}
@@ -343,9 +344,9 @@ func pluginPageBody(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widg
 	bv := treeBlockView(m, pg.Block, blockOrigin{plugin: pg.PluginID}, pg.Title, pg.Scope, nil, blockPlace{Solo: true, SpaceWindow: sw})
 	showScope := isScoped(pg.Scope)
 	toolbar := ggui.Reactive(func() ggui.Widget {
-		hasBar := bv.hasToolbar != nil && bv.hasToolbar.Get()
+		hasBar := bv.hasToolbar != nil && signal.Get(bv.hasToolbar)
 		if !hasBar && !showScope {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		var row []ggui.Widget
 		if hasBar && bv.Tools != nil {

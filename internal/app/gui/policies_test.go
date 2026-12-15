@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -64,8 +65,8 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleText, T("Connect to this node's daemon to manage its policies.")); !ok {
 		t.Fatalf("the page does not wait for the daemon:\n%s", p.Semantics().String())
 	}
-	m.sessions.Conn.Set(connState{OK: true, Self: d.Self()})
-	probeUntil(t, p, "the daemon's policies", func() bool { return ggui.Peek(m.policies.Info) != nil })
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: d.Self()})
+	probeUntil(t, p, "the daemon's policies", func() bool { return signal.Peek(m.policies.Info) != nil })
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "claude · Bash ls -la"); !ok {
 		t.Fatalf("the daemon's audit log is not shown:\n%s", p.Semantics().String())
@@ -81,7 +82,7 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	typeInto(t, p, T("Pattern"), "*--force*")
 	typeInto(t, p, T("Deny message"), "Ask before forcing")
 	p.Tap(T("Add rule"))
-	probeUntil(t, p, "the rule saved", func() bool { return len(ggui.Peek(m.policies.Info).GetRules()) == 1 })
+	probeUntil(t, p, "the rule saved", func() bool { return len(signal.Peek(m.policies.Info).GetRules()) == 1 })
 
 	rules, err := policy.LoadRules(home)
 	if err != nil || len(rules) != 1 {
@@ -90,7 +91,7 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	if r := rules[0]; r.Action != policy.ActionDeny || r.Tool != "Bash" || r.Pattern != "*--force*" || r.Message != "Ask before forcing" {
 		t.Fatalf("saved %+v, want the deny rule with its message", r)
 	}
-	if got := ggui.Peek(m.policies.Info).GetRules()[0]; got.GetAction() != protocol.DecisionDeny {
+	if got := signal.Peek(m.policies.Info).GetRules()[0]; got.GetAction() != protocol.DecisionDeny {
 		t.Fatalf("shown %v", got)
 	}
 	p.Frame()
@@ -109,20 +110,20 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	p.Frame()
 	p.Tap(T("Add rule"))
 	p.Frame()
-	if got := ggui.Peek(m.policies.Note); got != T("Name the rule's tool, or * for any tool.") {
+	if got := signal.Peek(m.policies.Note); got != T("Name the rule's tool, or * for any tool.") {
 		t.Fatalf("note = %q", got)
 	}
 
 	// Told it talks to another node, the page drops this one's rules, and
 	// asks no daemon but that node's for them.
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "elsewhere", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "elsewhere", Revision: protocol.Revision}})
 	p.Frame()
-	if ggui.Peek(m.policies.Info) != nil {
+	if signal.Peek(m.policies.Info) != nil {
 		t.Fatal("another node's page shows this one's rules")
 	}
-	probeUntil(t, p, "the request refused", func() bool { return !ggui.Peek(m.policies.Loading) })
-	if ggui.Peek(m.policies.Info) != nil || ggui.Peek(m.policies.Note) == "" {
-		t.Fatalf("this daemon's rules were read for another node: info %v, note %q", ggui.Peek(m.policies.Info), ggui.Peek(m.policies.Note))
+	probeUntil(t, p, "the request refused", func() bool { return !signal.Peek(m.policies.Loading) })
+	if signal.Peek(m.policies.Info) != nil || signal.Peek(m.policies.Note) == "" {
+		t.Fatalf("this daemon's rules were read for another node: info %v, note %q", signal.Peek(m.policies.Info), signal.Peek(m.policies.Note))
 	}
 }
 
@@ -150,7 +151,7 @@ func TestPolicySettingsFollowTheNode(t *testing.T) {
 	requests := 0
 	asked := func() {
 		t.Helper()
-		if !ggui.Peek(st.Loading) && !ggui.Peek(st.Busy) {
+		if !signal.Peek(st.Loading) && !signal.Peek(st.Busy) {
 			t.Fatal("no request went out")
 		}
 		requests++
@@ -158,12 +159,12 @@ func TestPolicySettingsFollowTheNode(t *testing.T) {
 
 	m.followPolicies(node("a", protocol.Revision))
 	asked()
-	st.Info.Set(&protocol.Policies{Rules: []*protocol.PolicyRule{{Id: "of-a", Enabled: true, Action: "allow", Tool: "Bash"}}})
+	signal.Set(st.Info, &protocol.Policies{Rules: []*protocol.PolicyRule{{Id: "of-a", Enabled: true, Action: "allow", Tool: "Bash"}}})
 
 	m.followPolicies(node("b", protocol.Revision))
 	asked()
-	if ggui.Peek(st.Info) != nil || st.node != "b" {
-		t.Fatalf("after the switch to b: info %v, node %q", ggui.Peek(st.Info), st.node)
+	if signal.Peek(st.Info) != nil || st.node != "b" {
+		t.Fatalf("after the switch to b: info %v, node %q", signal.Peek(st.Info), st.node)
 	}
 	// Before b's rules are read, no change is saved: one made to a's
 	// rules would replace b's with them.
@@ -174,7 +175,7 @@ func TestPolicySettingsFollowTheNode(t *testing.T) {
 	}
 
 	// While one save is in flight, no other request is made.
-	st.Info.Set(&protocol.Policies{})
+	signal.Set(st.Info, &protocol.Policies{})
 	m.savePolicyRules(nil, nil)
 	asked()
 	inFlight := st.gen
@@ -189,7 +190,7 @@ func TestPolicySettingsFollowTheNode(t *testing.T) {
 	// With no daemon, the page shows no node's, and every reply to come
 	// is for a request made before: none changes the page.
 	m.followPolicies(connState{})
-	if st.node != "" || ggui.Peek(st.Info) != nil || ggui.Peek(st.Loading) || ggui.Peek(st.Busy) {
+	if st.node != "" || signal.Peek(st.Info) != nil || signal.Peek(st.Loading) || signal.Peek(st.Busy) {
 		t.Fatal("with no daemon, the page still shows a node's")
 	}
 	deadline := time.Now().Add(20 * time.Second)
@@ -208,14 +209,14 @@ func TestPolicySettingsFollowTheNode(t *testing.T) {
 	for _, f := range posted {
 		f()
 	}
-	if note := ggui.Peek(st.Note); note != "" || ggui.Peek(st.Info) != nil || ggui.Peek(st.Busy) {
+	if note := signal.Peek(st.Note); note != "" || signal.Peek(st.Info) != nil || signal.Peek(st.Busy) {
 		t.Fatalf("a reply to a request made before changed the page: note %q", note)
 	}
 
 	// A daemon too old to keep policies is not asked.
 	m.followPolicies(node("old", protocol.RevisionPolicies-1))
-	if !ggui.Peek(st.Old) || ggui.Peek(st.Loading) {
-		t.Fatalf("an old daemon: old %v, loading %v", ggui.Peek(st.Old), ggui.Peek(st.Loading))
+	if !signal.Peek(st.Old) || signal.Peek(st.Loading) {
+		t.Fatalf("an old daemon: old %v, loading %v", signal.Peek(st.Old), signal.Peek(st.Loading))
 	}
 }
 

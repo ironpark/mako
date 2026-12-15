@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -36,7 +37,7 @@ func sessionLiveTile(m *model, id string) ggui.Widget {
 func sessionRunsWith(m *model, s *protocol.SessionInfo) ggui.Widget {
 	state := m.chatState(s.GetId())
 	return ggui.Reactive(func() ggui.Widget {
-		u := state.result.Get().Chat.GetUsage()
+		u := signal.Get(state.result).Chat.GetUsage()
 		var parts []string
 		for _, p := range []string{s.GetAgent(), u.GetModel(), u.GetEffort()} {
 			if p != "" {
@@ -58,7 +59,7 @@ func teamAsks(m *model, id string) ggui.Widget {
 			}
 		}
 		if len(asking) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		label := Tf("Needs you %d", len(asking))
 		face := widget.Row(
@@ -66,7 +67,7 @@ func teamAsks(m *model, id string) ggui.Widget {
 			widget.Text(label).Size(12).Color(skin.DotWaiting).NoWrap(),
 		).Gap(7).Align(widget.AlignCenter)
 		first := asking[0]
-		return ui.ButtonWith(widget.Box(face).Pad(3, 10).Radius(7).Border(1, skin.DotWaiting.Alpha(.45)), func() { m.openThread(id, first) }).
+		return ui.ButtonWith(widget.Box(face).Pad(3, 10).Radius(7).Border(1, skin.DotWaiting.Alpha(.45)), func(ggui.UI) { m.openThread(id, first) }).
 			Ghost().Pad(0).Radius(7).Name(label)
 	})
 }
@@ -75,7 +76,7 @@ func teamAsks(m *model, id string) ggui.Widget {
 // outside a repository.
 func sessionBranch(s *protocol.SessionInfo) ggui.Widget {
 	if s.GetBranch() == "" {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return widget.Row(icon("git-branch").Size(13).Color(skin.Muted),
 		muted(widget.Text(s.GetBranch()).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis())).Gap(6).Align(widget.AlignCenter)
@@ -100,11 +101,11 @@ func (m *model) workTreeLines(s *protocol.SessionInfo) (added, removed int64) {
 		m.treeLines = &treeLines{counts: ggui.State(map[string]treeCount{})}
 	}
 	id, stamp := s.GetId(), s.GetNodeId()+"\x00"+s.GetProject()+"\x00"+s.GetGitStamp()
-	c, ok := m.treeLines.counts.Get()[id]
+	c, ok := signal.Get(m.treeLines.counts)[id]
 	if !ok || c.stamp != stamp {
 		// Asked once a stamp: what it reads lands under the same.
-		ggui.Untrack(func() struct{} {
-			m.treeLines.counts.Update(func(cur map[string]treeCount) map[string]treeCount {
+		signal.Untrack(func() struct{} {
+			signal.Update(m.treeLines.counts, func(cur map[string]treeCount) map[string]treeCount {
 				next := maps.Clone(cur)
 				next[id] = treeCount{stamp: stamp, added: c.added, removed: c.removed}
 				return next
@@ -120,7 +121,7 @@ func (m *model) workTreeLines(s *protocol.SessionInfo) (added, removed int64) {
 				read.added += f.GetAdded()
 				read.removed += f.GetRemoved()
 			}
-			m.treeLines.counts.Update(func(cur map[string]treeCount) map[string]treeCount {
+			signal.Update(m.treeLines.counts, func(cur map[string]treeCount) map[string]treeCount {
 				if cur[id].stamp != stamp {
 					return cur // a later stamp asked again
 				}
@@ -137,11 +138,11 @@ func (m *model) workTreeLines(s *protocol.SessionInfo) (added, removed int64) {
 // removed; nothing for a clean tree, or none.
 func workTreeChanges(m *model, s *protocol.SessionInfo) ggui.Widget {
 	if s.GetRepo() == "" && s.GetBranch() == "" {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	added, removed := m.workTreeLines(s)
 	if added+removed == 0 {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return widget.Row(
 		widget.Text("+"+strconv.FormatInt(added, 10)).Size(11.5).Font(ggui.DefaultMonoFont()).Color(skin.DiffAdded).NoWrap(),

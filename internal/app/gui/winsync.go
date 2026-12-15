@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -57,7 +58,7 @@ type winSource struct{ body string }
 // or the change of it staged, as either changes. It runs under the app's
 // owner.
 func followWindowLayout(m *model) {
-	src := ggui.Derived(func() winSource {
+	src := ggui.Derived(func(read ggui.Read) winSource {
 		p := m.spaces()
 		name := p.shownLayoutName()
 		if st := m.layout.stage(); st != nil && st.GetDocument() == name {
@@ -65,8 +66,8 @@ func followWindowLayout(m *model) {
 		}
 		return winSource{body: string(p.WindowLayouts[name])}
 	})
-	m.showWindowLayout(ggui.Peek(src))
-	ggui.Watch(src, m.showWindowLayout)
+	m.showWindowLayout(signal.Peek(src))
+	signal.Watch(src, m.showWindowLayout)
 }
 
 // showWindowLayout draws the document of src, the default for none and
@@ -94,7 +95,7 @@ func (m *model) tellWindowDoc(err error) {
 // setWindowLayout puts body in as the document of the name, nil to
 // remove it: an edit of the workspace, which goes to the daemon.
 func (m *model) setWindowLayout(name string, body []byte) {
-	m.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.WindowLayouts = maps.Clone(l.WindowLayouts)
 		if body == nil {
 			delete(l.WindowLayouts, name)
@@ -124,7 +125,7 @@ func (m *model) resetWindowDoc() {
 	p := m.spacesNow()
 	sp, ok := p.spaceOf(p.Space)
 	if ok && sp.Layout != "" {
-		m.Spaces.Update(func(l spaceList) spaceList {
+		signal.Update(m.Spaces, func(l spaceList) spaceList {
 			l.Spaces = slices.Clone(l.Spaces)
 			for i := range l.Spaces {
 				if l.Spaces[i].ID == sp.ID {

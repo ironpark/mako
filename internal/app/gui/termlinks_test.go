@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -14,8 +15,8 @@ import (
 // preview, another file in a tab at its line, one relative to where the
 // program is; one that is not there says so.
 func TestFollowedPathsOpenOnTheSessionsNode(t *testing.T) {
-	m, p, _, _ := docApp(t, "x")
-	self := ggui.Peek(m.sessions.Conn).Self.GetId()
+	m, p, _, _ := docProbe(t, "notes.txt", "x", false)
+	self := signal.Peek(m.sessions.Conn).Self.GetId()
 	dir := t.TempDir()
 	shot := filepath.Join(dir, "shot.png")
 	if err := os.WriteFile(shot, []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
@@ -24,12 +25,12 @@ func TestFollowedPathsOpenOnTheSessionsNode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: self, Agent: "claude", Project: "/elsewhere"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: self, Agent: "claude", Project: "/elsewhere"}})
 
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	m.followLink("s", "file://"+shot, "")
-	probeUntil(t, p, "the preview", func() bool { return ggui.Peek(m.files.Preview).Path == shot })
-	if !ggui.Peek(m.chrome.DetailsOpen) || ggui.Peek(m.chrome.DetailTab) != filesTab {
+	probeUntil(t, p, "the preview", func() bool { return signal.Peek(m.files.Preview).Path == shot })
+	if !signal.Peek(m.chrome.DetailsOpen) || signal.Peek(m.chrome.DetailTab) != filesTab {
 		t.Fatal("the preview opened out of sight")
 	}
 

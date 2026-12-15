@@ -15,6 +15,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -95,7 +96,7 @@ type hostShare struct {
 }
 
 func (h *hostShare) showNote() {
-	h.note.Set(cmp.Or(h.sendNote, h.draftNote))
+	signal.Set(h.note, cmp.Or(h.sendNote, h.draftNote))
 }
 
 func (h *hostShare) setSendNote(note string) {
@@ -154,7 +155,7 @@ func (m *model) followHost(id string, state *chatState) func() {
 			h.stop()
 			h.stop = nil
 		}
-		h.others.Set(nil)
+		signal.Set(h.others, nil)
 	}
 }
 
@@ -166,7 +167,7 @@ func (m *model) startHost(id string, state *chatState) func() {
 	// The watch runs at once too, with what the composer held before: not
 	// a word written, which would empty the host's draft.
 	primed := false
-	stopWatch := ggui.Watch(state.draft, func(text string) {
+	stopWatch := signal.Watch(state.draft, func(text string) {
 		if primed {
 			m.draftWritten(id, state, text)
 		}
@@ -278,7 +279,7 @@ func hostSeenOf(st *protocol.HostState, ev *protocol.HostEvent) hostSeen {
 // here is still on its way, which the host takes after it.
 func (m *model) tookHost(id string, state *chatState, seen hostSeen) {
 	h := &state.host
-	h.others.Set(slices.DeleteFunc(slices.Clone(seen.clients), func(c *protocol.HostClient) bool { return c.GetId() == hostClient.id }))
+	signal.Set(h.others, slices.DeleteFunc(slices.Clone(seen.clients), func(c *protocol.HostClient) bool { return c.GetId() == hostClient.id }))
 	h.host, h.seq = seen.draft, seen.seq
 	if h.flying && (h.ackSeq != 0 && seen.seq >= h.ackSeq ||
 		seen.origin.GetClientId() == hostClient.id && seen.origin.GetClientSeq() == h.wantSeq) {
@@ -336,7 +337,7 @@ func (m *model) mergeHost(id string, state *chatState) {
 	case mineChanged && !theirsChanged:
 		m.commitDraft(id, state, local)
 	case theirsChanged && !mineChanged:
-		if len(ggui.Peek(state.attached)) == 0 {
+		if len(signal.Peek(state.attached)) == 0 {
 			m.takeDraft(id, state, theirs)
 		}
 	case h.edited.IsZero():
@@ -344,7 +345,7 @@ func (m *model) mergeHost(id string, state *chatState) {
 		// which came later is not known.
 	case h.edited.After(h.host.GetAt().AsTime()):
 		m.commitDraft(id, state, local)
-	case len(ggui.Peek(state.attached)) == 0:
+	case len(signal.Peek(state.attached)) == 0:
 		m.takeDraft(id, state, theirs)
 	}
 }
@@ -352,7 +353,7 @@ func (m *model) mergeHost(id string, state *chatState) {
 // writingHere reports whether the composer is being written in, or holds
 // files that another front-end's text would not go with.
 func (m *model) writingHere(state *chatState) bool {
-	return time.Since(state.host.edited) < hostDraftTyping || len(ggui.Peek(state.attached)) > 0
+	return time.Since(state.host.edited) < hostDraftTyping || len(signal.Peek(state.attached)) > 0
 }
 
 // takeDraft puts the host's draft, text, in the composer.
@@ -529,7 +530,7 @@ func hostPresence(state *chatState) ggui.Widget {
 	return ggui.View(state.host.note, func(note string) ggui.Widget {
 		presence := ggui.View(state.host.others, func(others []*protocol.HostClient) ggui.Widget {
 			if len(others) == 0 {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			names := make([]string, 0, len(others))
 			for _, c := range others {

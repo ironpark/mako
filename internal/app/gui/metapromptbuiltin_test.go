@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // Settings ▸ Meta Prompts lists the v2 built-ins (meta, migrate, plugin),
@@ -19,7 +20,7 @@ func TestMetaPromptSettingsBuiltins(t *testing.T) {
 	pg := newMetaPromptPage(m)
 	shown := func() []string {
 		var out []string
-		for _, l := range ggui.Untrack(pg.shownBuiltins) {
+		for _, l := range signal.Untrack(pg.shownBuiltins) {
 			out = append(out, l.MP.Name)
 		}
 		return out
@@ -35,7 +36,7 @@ func TestMetaPromptSettingsBuiltins(t *testing.T) {
 	if got := shown(); strings.Join(got, ",") != spec.MigrateName+","+spec.PluginName {
 		t.Fatalf("a copy left the built-in listed: %v", got)
 	}
-	id := ggui.Peek(pg.open)
+	id := signal.Peek(pg.open)
 	if d := pg.draft(id); d.From != spec.MetaName || d.File != "" || !d.edited() || len(d.Args) != 1 || !d.Args[0].Rest {
 		t.Fatalf("the copy: %+v", d)
 	}
@@ -53,7 +54,7 @@ func TestMetaPromptSettingsBuiltins(t *testing.T) {
 	if got := shown(); strings.Join(got, ",") != spec.MigrateName+","+spec.PluginName {
 		t.Fatalf("after reload: %v", got)
 	}
-	id = ggui.Peek(pg.drafts)[0].ID
+	id = signal.Peek(pg.drafts)[0].ID
 	pg.remove(m, id)
 	if _, err := os.Stat(filepath.Join(dir, spec.MetaName+".md")); !os.IsNotExist(err) {
 		t.Fatal("the copy's file stayed")

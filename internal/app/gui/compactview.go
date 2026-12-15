@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
@@ -80,7 +81,7 @@ func (m *model) pageTitle(block string) string {
 func compactSection(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		p := m.spaces()
-		m.layout.blocks.rev.Get() // a plugin's block's title comes and goes
+		signal.Get(m.layout.blocks.rev) // a plugin's block's title comes and goes
 		name, d := m.shownDoc(p)
 		pages := layoutdoc.Pages(d)
 		set := func(next []layoutdoc.Page) { m.setCompactPages(name, d, next) }
@@ -93,9 +94,9 @@ func compactSection(m *model) ggui.Widget {
 					set(next)
 				}
 			}
-			up := ui.ButtonWith(icon("arrow-up").Size(14), move(-1)).Ghost().Name(T("Move up")).Disabled(i == 0)
-			down := ui.ButtonWith(icon("arrow-down").Size(14), move(1)).Ghost().Name(T("Move down")).Disabled(i == len(pages)-1)
-			hide := ui.Button(T("Hide"), func() { set(slices.Delete(slices.Clone(pages), i, i+1)) }).Outline().Disabled(len(pages) == 1)
+			up := ui.ButtonWith(icon("arrow-up").Size(14), signal.Action(move(-1))).Ghost().Name(T("Move up")).Disabled(i == 0)
+			down := ui.ButtonWith(icon("arrow-down").Size(14), signal.Action(move(1))).Ghost().Name(T("Move down")).Disabled(i == len(pages)-1)
+			hide := ui.Button(T("Hide"), func(ggui.UI) { set(slices.Delete(slices.Clone(pages), i, i+1)) }).Outline().Disabled(len(pages) == 1)
 			rows = append(rows, widget.Box(widget.Row(
 				muted(widget.Text(strconv.Itoa(i+1)).Size(12).Font(ggui.DefaultMonoFont())),
 				widget.Expanded(widget.Text(m.pageTitle(pg.Block)).Size(13).NoWrap().Ellipsis()),
@@ -112,16 +113,16 @@ func compactSection(m *model) ggui.Widget {
 			rows = append(rows, widget.Box(widget.Row(
 				icon("circle-slash").Size(14).Color(skin.ExtraMuted),
 				widget.Expanded(muted(widget.Text(m.pageTitle(pg.Block)).Size(13).NoWrap().Ellipsis())),
-				ui.Button(T("Show"), func() { set(append(slices.Clone(pages), pg)) }).Outline(),
+				ui.Button(T("Show"), func(ggui.UI) { set(append(slices.Clone(pages), pg)) }).Outline(),
 			).Gap(8).Align(widget.AlignCenter)).Pad(8, 14))
 		}
 		head := Tf("The pages a phone lists of the document %s, which the space shown uses, in order.", name)
 		if d.Compact != nil {
 			head += " " + T("The document keeps an order of its own for a phone.")
 		}
-		var foot ggui.Widget = widget.Box()
+		var foot ggui.Widget = widget.EmptyBox()
 		if d.Compact != nil {
-			foot = widget.Box(widget.Align(ui.Button(T("Use the window's order"), func() { set(foldedPages(d)) }).Outline()).Left().ShrinkHeight()).Pad(10, 14)
+			foot = widget.Box(widget.HugY(widget.Align(ui.Button(T("Use the window's order"), func(ggui.UI) { set(foldedPages(d)) }).Outline()).Left())).Pad(10, 14)
 		}
 		return card(append([]ggui.Widget{widget.Box(muted(widget.Text(head).Size(12.5))).Pad(12, 14)}, append(rows, foot)...)...)
 	})

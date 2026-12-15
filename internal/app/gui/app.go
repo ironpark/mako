@@ -12,7 +12,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"os/signal"
+	ossignal "os/signal"
 	"reflect"
 	"slices"
 	"strings"
@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/ggui/platform"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/texmath"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -90,17 +91,17 @@ func Run(cfg *config.Config, addr string) error {
 		trayMode(app, m)
 		m.start(ctx, app.Post)
 	})
-	shortcuts(app, m)
-	app.OnDrop(m.dropFolder)
+	shortcuts(app.MainWindow(), m)
+	app.MainWindow().OnDrop(m.dropFolder)
 	app.OnOpenURL(func(rawURL string) { m.openDeepLink(rawURL) })
 	app.OnOpenFiles(m.openOSFiles)
 	app.OnPowerEvent(m.handlePowerEvent)
 	// In tray mode the window hides; otherwise unsaved files or the
 	// daemon-on-quit prompt may ask before closing.
-	app.OnCloseRequest(m.handleCloseRequest)
+	app.MainWindow().OnCloseRequest(m.handleCloseRequest)
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigs)
+	ossignal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer ossignal.Stop(sigs)
 	// The typesetter of mathematics takes a while to be ready: before the
 	// first formula is, rather than when it is shown.
 	go texmath.Warm()
@@ -120,7 +121,7 @@ func setup(m *model) {
 	m.window = ggui.CurrentWindow()
 	m.host = ggui.CurrentHost()
 	if m.window != nil {
-		ggui.OnCleanup(m.bindTransferTracker())
+		signal.OnCleanup(m.bindTransferTracker())
 	}
 	// A click on a notification opens what it was about.
 	m.host.OnNotification(func(r ggui.NotificationResponse) {
@@ -135,30 +136,23 @@ func setup(m *model) {
 	followUpdater(m)
 	setupWorkspace(m)
 	m.syncClientActionsState()
-	ggui.Effect(func() ggui.Cleanup {
-		reduced := ggui.SystemReducedMotion().Get()
-		if cur := ggui.Untrack(ggui.UseEnv); cur.ReducedMotion() != reduced {
-			ggui.SetEnv(cur.With(ggui.ReducedMotionKey, reduced))
-		}
-		return nil
-	})
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.sessions.list()
-		m.Spaces.Get()
-		ggui.UntrackDo(func() { m.flushPendingDeepLink() })
+		read.Get(m.Spaces)
+		signal.UntrackDo(func() { m.flushPendingDeepLink() })
 		return nil
 	})
-	ggui.Effect(func() ggui.Cleanup {
-		p := m.Prefs.Get()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		p := read.Get(m.Prefs)
 		pal := m.themePalette()
 		scale := p.uiScaleFactor()
 		var cat fontCatalog
 		if m.Fonts != nil {
-			cat = m.Fonts.Get()
+			cat = read.Get(m.Fonts)
 		}
 		var gen uint64
 		if m.FontsGen != nil {
-			gen = m.FontsGen.Get()
+			gen = read.Get(m.FontsGen)
 		}
 		var uiFont, codeFont, termFont *ggui.Font
 		if m.fontLoader != nil {
@@ -173,16 +167,11 @@ func setup(m *model) {
 			ggui.SetDefaultMonoFont(codeFont)
 		}
 		m.termFont = termFont
-		uitheme.Set(skin.ThemeScaled(pal, scale))
-		cur := ggui.Untrack(ggui.UseEnv)
-		next := cur.With(skin.AlwaysShowScrollbars, p.AlwaysShowScrollbars).With(ggui.TextScaleKey, scale).With(fontEnvKey, fontEnvSig{ui: uiFont, code: codeFont, term: termFont})
-		if next != cur {
-			ggui.SetEnv(next)
-		}
+		signal.Set(m.appearance, windowAppearance{theme: skin.ThemeScaled(pal, scale), scale: scale, always: p.AlwaysShowScrollbars, fonts: fontEnvSig{ui: uiFont, code: codeFont, term: termFont}, reduced: read.Get(ggui.SystemReducedMotion())})
 		return nil
 	})
-	last := ggui.Peek(m.Prefs)
-	ggui.Watch(m.Prefs, func(p prefs) {
+	last := signal.Peek(m.Prefs)
+	signal.Watch(m.Prefs, func(p prefs) {
 		if path, body, err := prefsFile(p); err != nil {
 			log.Printf("mako: save settings: %v", err)
 		} else {
@@ -209,23 +198,21 @@ func setup(m *model) {
 		}
 		m.syncClientActionsState()
 	})
-	ggui.Watch(m.remoteControl, func(bool) { m.syncClientActionsState() })
-	ggui.Watch(m.layout.Selected, func(string) { m.syncClientActionsState() })
-	ggui.Watch(m.layout.Layout, func(*layoutNode) { m.syncClientActionsState() })
-	ggui.Watch(m.spaceSet, func(spaceSet) { m.syncClientActionsState() })
-	ggui.Watch(m.settings.Page, func(page string) {
+	signal.Watch(m.remoteControl, func(bool) { m.syncClientActionsState() })
+	signal.Watch(m.layout.Selected, func(string) { m.syncClientActionsState() })
+	signal.Watch(m.layout.Layout, func(*layoutNode) { m.syncClientActionsState() })
+	signal.Watch(m.spaceSet, func(spaceSet) { m.syncClientActionsState() })
+	signal.Watch(m.settings.Page, func(page string) {
 		if page != "settings" {
 			m.stopRecordingShortcut()
 		}
 	})
-	ggui.Watch(m.settings.Section, func(section string) {
+	signal.Watch(m.settings.Section, func(section string) {
 		if section != "shortcuts" {
 			m.stopRecordingShortcut()
 		}
 	})
-	ggui.Effect(func() ggui.Cleanup {
-		return func() { m.cleanupShortcuts() }
-	})
+	signal.OnCleanup(m.cleanupShortcuts)
 }
 
 func shortcuts(host ggui.Host, m *model) {
@@ -271,9 +258,9 @@ func (m *model) handlePowerEvent(ev ggui.PowerEvent) {
 	m.link.pollNow()
 	if m.sessions.Conn != nil && m.sessions.peekConn().OK {
 		m.attachVisible()
-		if ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
+		if signal.Peek(m.Prefs).AccountUsageAutoRefresh {
 			m.loadAccountUsage(false)
-		} else if ggui.Peek(m.AccountUsage.Data) == nil {
+		} else if signal.Peek(m.AccountUsage.Data) == nil {
 			m.loadAccountUsageCached()
 		}
 	}
@@ -403,7 +390,7 @@ func (m *model) applyDeepLink(dl deepLink) bool {
 		if _, ok := m.session(dl.id); !ok {
 			return false
 		}
-		m.settings.Page.Set("workspace")
+		signal.Set(m.settings.Page, "workspace")
 		m.clearSidebarPage()
 		m.selectSession(dl.id)
 		return true
@@ -412,7 +399,7 @@ func (m *model) applyDeepLink(dl deepLink) bool {
 		if !ok {
 			return false
 		}
-		m.settings.Page.Set("workspace")
+		signal.Set(m.settings.Page, "workspace")
 		m.setScope(scopeKey{Section: section})
 		return true
 	default:
@@ -460,4 +447,22 @@ func (m *model) openOSFiles(paths []string) {
 	}
 	m.showWindow()
 	m.dropFolder(ggui.DropEvent{Files: files})
+}
+
+type windowAppearance struct {
+	theme           *uitheme.Theme
+	scale           float64
+	always, reduced bool
+	fonts           fontEnvSig
+}
+
+func (m *model) themed(child ggui.Widget) ggui.Widget {
+	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
+		a := signal.Get(m.appearance)
+		return a.theme.Apply(env).
+			With(skin.AlwaysShowScrollbars, a.always).
+			With(ggui.TextScaleKey, a.scale).
+			With(fontEnvKey, a.fonts).
+			With(ggui.ReducedMotionKey, a.reduced)
+	}, child)
 }

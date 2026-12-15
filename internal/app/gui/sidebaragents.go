@@ -13,7 +13,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -174,7 +176,7 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 	if l.by == agentGroupFolder && l.section != nil && !multi {
 		l.by = agentGroupNone
 	}
-	pins := st.pinned.Get()
+	pins := signal.Get(st.pinned)
 	var pinned, rest []*protocol.SessionInfo
 	sectionOf := map[string]int{}
 	for gi, g := range groups {
@@ -298,13 +300,13 @@ func (m *model) sortAgents(sessions []*protocol.SessionInfo, by string) {
 // agentsPanel is the sidebar's agents in space i: the heading, the filter,
 // and the list, which fades out at its foot under the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
-	list := ggui.Derived(func() agentList {
+	list := ggui.Derived(func(read ggui.Read) agentList {
 		m.sessions.unread() // the statuses follow what is unread
-		return m.listAgents(st, i, st.view.Get())
+		return m.listAgents(st, i, read.Get(st.view))
 	}).WithEqual(func(a, b agentList) bool { return false })
-	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, st.view.Get(), list.Get()) })
-	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, st.view.Get().Filter, list.Get().counts) })
-	rows := ggui.Reactive(func() ggui.Widget { return agentRows(m, st.view.Get(), list.Get()) })
+	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, signal.Get(st.view), signal.Get(list)) })
+	filter := ggui.Reactive(func() ggui.Widget { return agentFilter(m, signal.Get(st.view).Filter, signal.Get(list).counts) })
+	rows := ggui.Reactive(func() ggui.Widget { return agentRows(m, signal.Get(st.view), signal.Get(list)) })
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
 	body := widget.FadeEdges(skin.Scroll(widget.Padding(rows, 0, 0, 44, 8)).Gutter(), 0, 0, 56, 0)
@@ -315,33 +317,33 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 // the view, and a button to start one in the scope.
 func agentsHeading(m *model, v agentView, l agentList) ggui.Widget {
 	count := widget.Box(widget.Text(fmt.Sprint(l.shown())).Size(11).Color(skin.Muted).NoWrap()).Pad(1, 6).Radius(9).Fill(skin.Surface2)
-	sorts := make([]ggui.Widget, len(agentSorts))
+	sorts := make([]ui.MenuEntry, len(agentSorts))
 	for i, by := range agentSorts {
-		sorts[i] = ui.MenuItem(T(agentSortLabels[by]), func() { m.setAgentView(func(p *prefs) { p.AgentSort = by }) }).Checked(v.Sort == by)
+		sorts[i] = ui.MenuItem(T(agentSortLabels[by]), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentSort = by }) }).Checked(v.Sort == by)
 	}
 	sort := iconMenu(ui.MenuWith(toolFace("arrow-down-wide-narrow", T(agentSortButtons[v.Sort])), sorts...).
 		Name(Tf("Sort: %s", T(agentSortLabels[v.Sort]))), 0)
-	views := []ggui.Widget{ui.MenuLabel(T("Group"))}
+	views := []ui.MenuEntry{ui.MenuLabel(T("Group"))}
 	for _, by := range agentGroups {
-		item := ui.MenuItem(T(agentGroupLabels[by]), func() { m.setAgentView(func(p *prefs) { p.AgentGroup = by }) }).Checked(v.Group == by)
+		item := ui.MenuItem(T(agentGroupLabels[by]), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentGroup = by }) }).Checked(v.Group == by)
 		if by == agentGroupFolder && l.section != nil && l.by != agentGroupFolder {
 			item = item.Shortcut(T("with several folders"))
 		}
 		views = append(views, item)
 	}
 	views = append(views, ui.MenuSeparator(), ui.MenuLabel(T("Show")),
-		ui.MenuItem(T("Detailed"), func() { m.setAgentView(func(p *prefs) { p.AgentCompact = false }) }).Checked(!v.Compact),
-		ui.MenuItem(T("Compact"), func() { m.setAgentView(func(p *prefs) { p.AgentCompact = true }) }).Checked(v.Compact))
+		ui.MenuItem(T("Detailed"), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentCompact = false }) }).Checked(!v.Compact),
+		ui.MenuItem(T("Compact"), func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentCompact = true }) }).Checked(v.Compact))
 	summary := pick(l.by == agentGroupNone, T("List"), T(agentGroupLabels[l.by]))
 	view := iconMenu(ui.MenuWith(toolFace("sliders-horizontal", ""), views...).Name(Tf("View: %s", summary)), 0)
-	add := ui.Tooltip(ui.ButtonWith(icon("plus").Size(15), func() { m.newInScope(l) }).Ghost().Pad(5).Radius(6).Name(T("New session")), T("New session"))
+	add := ui.Tooltip(ui.ButtonWith(icon("plus").Size(15), func(ggui.UI) { m.newInScope(l) }).Ghost().Pad(5).Radius(6).Name(T("New session")), T("New session"))
 	return widget.Box(widget.Row(
 		widget.Text(T("Agents")).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		count,
 		widget.Spacer(),
 		sort,
 		view,
-		widget.Box().Size(1, 14).Fill(skin.Border),
+		widget.EmptyBox().Size(1, 14).Fill(skin.Border),
 		add,
 	).Gap(2).Align(widget.AlignCenter)).Pad(10, 6, 8, 16)
 }
@@ -359,7 +361,7 @@ func toolFace(glyph, label string) ggui.Widget {
 
 // setAgentView changes how the sidebar lists agents.
 func (m *model) setAgentView(fn func(*prefs)) {
-	m.Prefs.Update(func(p prefs) prefs { fn(&p); return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { fn(&p); return p })
 }
 
 // newInScope starts a session where the scope is: in the folder picked,
@@ -391,7 +393,7 @@ func agentFilter(m *model, current string, counts map[string]int) ggui.Widget {
 			face = append(face, widget.Text(fmt.Sprint(counts[f])).Size(11).Color(pick[color.Color](on, skin.Muted, skin.ExtraMuted)).NoWrap())
 		}
 		btn := ui.ButtonWith(widget.Box(widget.Center(widget.Row(face...).Gap(4).Align(widget.AlignCenter))).Height(26),
-			func() { m.setAgentView(func(p *prefs) { p.AgentFilter = f }) }).Ghost().Pad(0).Radius(6).Name(T(agentFilterLabels[f]))
+			func(ggui.UI) { m.setAgentView(func(p *prefs) { p.AgentFilter = f }) }).Ghost().Pad(0).Radius(6).Name(T(agentFilterLabels[f]))
 		var cell ggui.Widget = btn
 		if on {
 			cell = widget.Box(btn).Fill(skin.Surface3).Radius(6)
@@ -454,13 +456,13 @@ func agentGroupHeading(m *model, l agentList, g agentGroup, nodes []*protocol.No
 		lead, name = agentGlyph(g.Key, skin.Muted).Size(12), cmp.Or(g.Key, "shell")
 	case l.by == agentGroupStatus:
 		st, _ := strconv.Atoi(g.Key)
-		lead, name = widget.Box().Size(7, 7).Radius(3.5).Fill(statusColor(agentStatus(st))), T(agentStatusLabels[agentStatus(st)])
+		lead, name = widget.EmptyBox().Size(7, 7).Radius(3.5).Fill(statusColor(agentStatus(st))), T(agentStatusLabels[agentStatus(st)])
 	}
 	row := []ggui.Widget{
 		lead,
 		widget.Text(name).Size(12).Color(skin.Muted).NoWrap().Ellipsis(),
 		widget.Text(fmt.Sprint(len(g.Sessions))).Size(12).Color(skin.ExtraMuted).NoWrap(),
-		widget.Expanded(widget.Box().Height(1).Fill(skin.Surface3)),
+		widget.Expanded(widget.EmptyBox().Height(1).Fill(skin.Surface3)),
 	}
 	if note != "" {
 		row = append(row, widget.Text(note).Size(11).Color(skin.ExtraMuted).NoWrap())
@@ -545,7 +547,7 @@ func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, ta
 		m.sessions.minute()
 		t := m.sessions.printed()[id]
 		if t.IsZero() || s.GetState() != protocol.StateRunning {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Text(ago(t)).Size(11).Color(skin.ExtraMuted).NoWrap()
 	}))
@@ -557,25 +559,25 @@ func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, ta
 	end := ggui.If(hover, func() ggui.Widget {
 		pin := pick(m.pinned(id), T("Unpin"), T("Pin to top"))
 		return widget.Row(
-			ui.Tooltip(ui.ButtonWith(icon("pin").Size(13).Color(pick[color.Color](m.pinned(id), skin.DotWaiting, skin.Muted)), func() { m.togglePin(id) }).
+			ui.Tooltip(ui.ButtonWith(icon("pin").Size(13).Color(pick[color.Color](m.pinned(id), skin.DotWaiting, skin.Muted)), func(ggui.UI) { m.togglePin(id) }).
 				Ghost().Pad(3).Radius(4).Name(pin), pin),
-			ui.ButtonWith(icon("x").Size(13), func() { m.askKill(id) }).Ghost().Pad(3).Radius(4).Name(Tf("Close %s", label)),
+			ui.ButtonWith(icon("x").Size(13), func(ggui.UI) { m.askKill(id) }).Ghost().Pad(3).Radius(4).Name(Tf("Close %s", label)),
 		).Gap(0).Align(widget.AlignCenter)
 	}).Else(func() ggui.Widget {
-		return widget.Box(widget.Center(&activityDot{state: m.dotFor(id)})).Size(19, 19)
+		return widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(id)}))).Size(19, 19)
 	})
 	content := widget.Row(
 		sessionProfileAvatar(m, s, compact),
 		widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
 		end,
 	).Gap(pick(compact, 8.0, 10.0)).Align(widget.AlignCenter)
-	btn := ui.ButtonWith(content, func() { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label)
+	btn := ui.ButtonWith(content, func(ggui.UI) { m.selectSession(id) }).Ghost().Pad(pick(compact, 5.0, 8.0), 10).Radius(8).Name(label)
 	var w ggui.Widget = sessionMenu(m, btn, id, label, false)
 	if selected {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(8)
 	}
 	// A row drags into a pane, or to a pane's edge, as a tab does.
-	return sessionDrag(m, widget.Pointer(w).OnHover(hover.Set), id)
+	return sessionDrag(m, widget.Pointer(w).OnHover(signal.Setter(hover)), id)
 }
 
 // agentMeta is a detailed row's second line, from its left edge: where
@@ -602,7 +604,7 @@ func agentMeta(s *protocol.SessionInfo, tag agentTag) ggui.Widget {
 		osGlyph := func() ggui.Widget { return icon(osIcon(tag.OS)).Size(11).Color(skin.ExtraMuted) }
 		fits = []ggui.Widget{after(osGlyph(), quiet(tag.Host+" ·"), quiet(id)), after(osGlyph(), quiet(tag.Host))}
 	}
-	where = append(where, &firstFit{options: fits})
+	where = append(where, surface.Widget(&firstFit{options: fits}))
 	line := []ggui.Widget{widget.Expanded(widget.Row(where...).Gap(4).Align(widget.AlignCenter))}
 	if s.GetBranch() != "" {
 		line = append(line, widget.Row(
@@ -630,9 +632,9 @@ type firstFit struct {
 func (f *firstFit) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.shown = nil
 	for _, o := range f.options {
-		if o.Layout(ggui.Constraints{MaxW: math.Inf(1), MaxH: c.MaxH}, env).W <= c.MaxW {
+		if ggui.MeasureWidget(o, ggui.Constraints{MaxW: math.Inf(1), MaxH: c.MaxH}, env).W <= c.MaxW {
 			f.shown = o
-			return o.Layout(c, env)
+			return ggui.MeasureWidget(o, c, env)
 		}
 	}
 	return c.Constrain(ggui.Size{})

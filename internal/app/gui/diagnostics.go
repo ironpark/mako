@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/diag"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -38,7 +39,7 @@ func runDiagnosticsAsync[T any](m *model, work func() (T, error), done func(T, e
 		return
 	}
 	if hasGGUIHost() {
-		ggui.Async(work, done)
+		signal.Async(work, done)
 		return
 	}
 	v, err := work()
@@ -76,14 +77,14 @@ func dialDiagnosticsClient(ctx context.Context, link *daemonLink, addr string) (
 // crash summary check off the poll loop after startup or a daemon link swap so
 // crashRecoveryBar discovers recent crashes without blocking UI polling.
 func (m *model) refreshDiagnosticsBackground() {
-	if ggui.Peek(m.settings.DoctorLoading) {
+	if signal.Peek(m.settings.DoctorLoading) {
 		return
 	}
 	m.startDiagnosticsFetch(false, true)
 }
 
 func (m *model) refreshDiagnostics() {
-	includeSSH := ggui.Peek(m.settings.DoctorIncludeSSH)
+	includeSSH := signal.Peek(m.settings.DoctorIncludeSSH)
 	m.startDiagnosticsFetch(includeSSH, false)
 }
 
@@ -101,8 +102,8 @@ func (m *model) startDiagnosticsFetch(includeSSH, quiet bool) {
 
 	reqSeq, baseCtx := m.settings.nextDoctorReq()
 	if !quiet {
-		m.settings.DoctorLoading.Set(true)
-		m.settings.DoctorErr.Set("")
+		signal.Set(m.settings.DoctorLoading, true)
+		signal.Set(m.settings.DoctorErr, "")
 	}
 
 	timeout := 12 * time.Second
@@ -154,26 +155,26 @@ func (m *model) startDiagnosticsFetch(includeSSH, quiet bool) {
 			return
 		}
 		if link != nil && link.generation() != linkGen {
-			m.settings.DoctorLoading.Set(false)
+			signal.Set(m.settings.DoctorLoading, false)
 			return
 		}
-		m.settings.DoctorLoading.Set(false)
+		signal.Set(m.settings.DoctorLoading, false)
 		if err != nil {
 			if !quiet {
-				m.settings.DoctorErr.Set(nodeErr(err))
+				signal.Set(m.settings.DoctorErr, nodeErr(err))
 			}
 			return
 		}
-		m.settings.Doctor.Set(rep)
+		signal.Set(m.settings.Doctor, rep)
 	})
 }
 
 func (m *model) exportDiagnosticBundle() {
-	if ggui.Peek(m.settings.BundleExporting) {
+	if signal.Peek(m.settings.BundleExporting) {
 		return
 	}
-	anonymize := ggui.Peek(m.settings.BundleAnonymize)
-	includeSSH := ggui.Peek(m.settings.DoctorIncludeSSH)
+	anonymize := signal.Peek(m.settings.BundleAnonymize)
+	includeSSH := signal.Peek(m.settings.DoctorIncludeSSH)
 	addr := m.externalAddr()
 	defaultSock := isDefaultDaemonSocket(addr)
 	link := m.link
@@ -183,8 +184,8 @@ func (m *model) exportDiagnosticBundle() {
 	}
 	bundleSeq := m.settings.nextBundleReq()
 
-	m.settings.BundleExporting.Set(true)
-	m.settings.BundleErr.Set("")
+	signal.Set(m.settings.BundleExporting, true)
+	signal.Set(m.settings.BundleErr, "")
 
 	timeout := 15 * time.Second
 	if includeSSH {
@@ -246,19 +247,19 @@ func (m *model) exportDiagnosticBundle() {
 		if m.settings.bundleReqNow() != bundleSeq {
 			return
 		}
-		m.settings.BundleExporting.Set(false)
+		signal.Set(m.settings.BundleExporting, false)
 		if link != nil && link.generation() != linkGen {
 			return
 		}
 		if err != nil {
-			m.settings.BundleErr.Set(nodeErr(err))
+			signal.Set(m.settings.BundleErr, nodeErr(err))
 			return
 		}
-		m.settings.BundlePath.Set(out.path)
+		signal.Set(m.settings.BundlePath, out.path)
 		// Use the captured `anonymize` value from export start (not current switch state!)
 		// and avoid clobbering an active Doctor refresh.
-		if out.report != nil && !anonymize && !ggui.Peek(m.settings.DoctorLoading) {
-			m.settings.Doctor.Set(out.report)
+		if out.report != nil && !anonymize && !signal.Peek(m.settings.DoctorLoading) {
+			signal.Set(m.settings.Doctor, out.report)
 		}
 	})
 }
@@ -267,7 +268,7 @@ func (m *model) dismissCrashBanner(timestampUnixMs int64) {
 	if timestampUnixMs <= 0 {
 		return
 	}
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		if timestampUnixMs > p.DismissedCrashAt {
 			p.DismissedCrashAt = timestampUnixMs
 		}
@@ -276,15 +277,15 @@ func (m *model) dismissCrashBanner(timestampUnixMs int64) {
 }
 
 func diagnosticsSettings(m *model) ggui.Widget {
-	ggui.Effect(func() ggui.Cleanup {
-		if ggui.Peek(m.settings.Doctor) == nil && !ggui.Peek(m.settings.DoctorLoading) {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if signal.Peek(m.settings.Doctor) == nil && !signal.Peek(m.settings.DoctorLoading) {
 			m.refreshDiagnostics()
 		}
 		return nil
 	})
 
 	exportBtn := ggui.Reactive(func() ggui.Widget {
-		exporting := m.settings.BundleExporting.Get()
+		exporting := signal.Get(m.settings.BundleExporting)
 		label := T("Export diagnostic bundle")
 		var lead ggui.Widget = icon("download").Size(14).Color(skin.Fg)
 		if exporting {
@@ -293,15 +294,15 @@ func diagnosticsSettings(m *model) ggui.Widget {
 		}
 		return ui.ButtonWith(
 			widget.Row(lead, widget.Text(label).Size(12.5)).Gap(6).Align(widget.AlignCenter),
-			m.exportDiagnosticBundle,
+			signal.Action(m.exportDiagnosticBundle),
 		).Outline().Disabled(exporting).Name(T("Export diagnostic bundle"))
 	})
 
 	bundleStatusTail := ggui.Reactive(func() ggui.Widget {
-		path := m.settings.BundlePath.Get()
-		errText := m.settings.BundleErr.Get()
+		path := signal.Get(m.settings.BundlePath)
+		errText := signal.Get(m.settings.BundleErr)
 		if path == "" && errText == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		var rows []ggui.Widget
 		if errText != "" {
@@ -309,7 +310,7 @@ func diagnosticsSettings(m *model) ggui.Widget {
 		}
 		if path != "" {
 			dir := filepath.Dir(path)
-			openFolder := ui.Button(T("Open folder"), func() {
+			openFolder := ui.Button(T("Open folder"), func(ggui.UI) {
 				go func() {
 					if os.MkdirAll(dir, 0o700) == nil {
 						_ = callOpenURL(dir)
@@ -328,10 +329,10 @@ func diagnosticsSettings(m *model) ggui.Widget {
 		).Stretch()
 	})
 
-	includeSSHBinding := ggui.Bind(
-		m.settings.DoctorIncludeSSH.Get,
+	includeSSHBinding := signal.Bind(
+		signal.Getter(m.settings.DoctorIncludeSSH),
 		func(v bool) {
-			m.settings.DoctorIncludeSSH.Set(v)
+			signal.Set(m.settings.DoctorIncludeSSH, v)
 			m.refreshDiagnostics()
 		},
 	)
@@ -377,9 +378,9 @@ func doctorStatusBadge(status string) ggui.Widget {
 
 func doctorChecksCard(m *model) ggui.Widget {
 	return card(ggui.Reactive(func() ggui.Widget {
-		rep := m.settings.Doctor.Get()
-		isLoading := m.settings.DoctorLoading.Get()
-		errText := m.settings.DoctorErr.Get()
+		rep := signal.Get(m.settings.Doctor)
+		isLoading := signal.Get(m.settings.DoctorLoading)
+		errText := signal.Get(m.settings.DoctorErr)
 
 		var refreshIcon ggui.Widget = icon("refresh-cw").Size(13).Color(skin.Muted)
 		if isLoading {
@@ -408,7 +409,7 @@ func doctorChecksCard(m *model) ggui.Widget {
 
 		header := widget.Box(widget.Row(
 			widget.Expanded(summaryWidget),
-			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), m.refreshDiagnostics).
+			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), signal.Action(m.refreshDiagnostics)).
 				Ghost().Pad(4, 8).Radius(6).Disabled(isLoading).Name(T("Refresh")),
 		).Gap(8).Align(widget.AlignCenter)).Pad(12, 16)
 
@@ -458,7 +459,7 @@ func doctorChecksCard(m *model) ggui.Widget {
 
 func crashReportsCard(m *model) ggui.Widget {
 	return card(ggui.Reactive(func() ggui.Widget {
-		rep := m.settings.Doctor.Get()
+		rep := signal.Get(m.settings.Doctor)
 		crashes := rep.GetCrashes()
 		if len(crashes) == 0 {
 			return widget.Box(muted(widget.Text(T("No recent crash reports.")).Size(12.5))).Pad(14, 16)
@@ -502,26 +503,26 @@ func crashReportsCard(m *model) ggui.Widget {
 // dump newer than Prefs.DismissedCrashAt is reported, yielding behind active
 // layout/plugin approval bars and hiding when Settings ▸ Diagnostics is open.
 func crashRecoveryBar(m *model) ggui.Widget {
-	unseen := ggui.Derived(func() *protocol.CrashReportSummary {
+	unseen := ggui.Derived(func(read ggui.Read) *protocol.CrashReportSummary {
 		if m.layout.stage() != nil {
 			return nil
 		}
-		if m.settings.Page.Get() == "settings" && canonicalSettingsSection(m.settings.Section.Get()) == "diagnostics" {
+		if read.Get(m.settings.Page) == "settings" && canonicalSettingsSection(read.Get(m.settings.Section)) == "diagnostics" {
 			return nil
 		}
-		later := m.plugins.Later.Get()
-		for _, p := range m.plugins.List.Get() {
+		later := read.Get(m.plugins.Later)
+		for _, p := range read.Get(m.plugins.List) {
 			if (p.GetState() == protocol.PluginWaiting && !later[p.GetId()]) || p.GetAgentAsk() != nil {
 				return nil
 			}
 		}
-		rep := m.settings.Doctor.Get()
+		rep := read.Get(m.settings.Doctor)
 		crashes := rep.GetCrashes()
 		if len(crashes) == 0 {
 			return nil
 		}
 		latest := crashes[0]
-		if latest.GetTimestampUnixMs() <= m.Prefs.Get().DismissedCrashAt {
+		if latest.GetTimestampUnixMs() <= read.Get(m.Prefs).DismissedCrashAt {
 			return nil
 		}
 		return latest
@@ -529,7 +530,7 @@ func crashRecoveryBar(m *model) ggui.Widget {
 
 	return ggui.View(unseen, func(cs *protocol.CrashReportSummary) ggui.Widget {
 		if cs == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		ts := cs.GetTimestampUnixMs()
 		comp := cmp.Or(cs.GetComponent(), "makod")
@@ -541,8 +542,8 @@ func crashRecoveryBar(m *model) ggui.Widget {
 		}
 		body := widget.Column(lines...).Gap(3).Stretch()
 		buttons := []ggui.Widget{
-			ui.Button(T("Dismiss"), func() { m.dismissCrashBanner(ts) }).Ghost().Name(T("Dismiss")),
-			ui.Button(T("Open Diagnostics"), func() { m.openSettings("diagnostics") }).Name(T("Open Diagnostics")),
+			ui.Button(T("Dismiss"), func(ggui.UI) { m.dismissCrashBanner(ts) }).Ghost().Name(T("Dismiss")),
+			ui.Button(T("Open Diagnostics"), func(ggui.UI) { m.openSettings("diagnostics") }).Name(T("Open Diagnostics")),
 		}
 		return askBarFrame("triangle-alert", body, buttons)
 	})

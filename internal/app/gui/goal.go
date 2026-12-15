@@ -9,7 +9,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -28,7 +30,7 @@ func sameGoalBannerState(a, b goalBannerState) bool {
 
 // goalBanner shows the running session's goal and the actions its provider supports.
 func goalBanner(m *model, id string) ggui.Widget {
-	banner := ggui.Derived(func() goalBannerState {
+	banner := ggui.Derived(func(read ggui.Read) goalBannerState {
 		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok || s.GetState() != protocol.StateRunning || !s.GetGoal().Active() {
 			return goalBannerState{}
@@ -48,7 +50,7 @@ func goalBanner(m *model, id string) ggui.Widget {
 	return ggui.View(banner, func(st goalBannerState) ggui.Widget {
 		g := st.goal
 		if g == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		items := []ggui.Widget{
 			icon("circle-dot").Size(13).Color(skin.AccentBright),
@@ -68,14 +70,14 @@ func goalBanner(m *model, id string) ggui.Widget {
 			}
 			if g.GetCanEdit() {
 				items = append(items, ui.Tooltip(
-					ui.ButtonWith(icon("pencil").Size(13).Color(skin.Muted), func() { m.askEditGoal(id) }).
+					ui.ButtonWith(icon("pencil").Size(13).Color(skin.Muted), func(ggui.UI) { m.askEditGoal(id) }).
 						Ghost().Pad(4).Radius(6).Name(T("Edit goal")),
 					T("Edit goal"),
 				))
 			}
 			if g.GetCanClear() {
 				items = append(items, ui.Tooltip(
-					ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { m.clearGoal(id) }).
+					ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(ggui.UI) { m.clearGoal(id) }).
 						Ghost().Pad(4).Radius(6).Name(T("Clear goal")),
 					T("Clear goal"),
 				))
@@ -93,21 +95,21 @@ func goalBanner(m *model, id string) ggui.Widget {
 		} else {
 			if g.GetCanEdit() {
 				items = append(items, ui.Tooltip(
-					ui.ButtonWith(icon("pencil").Size(13).Color(skin.Muted), func() { m.askEditGoal(id) }).
+					ui.ButtonWith(icon("pencil").Size(13).Color(skin.Muted), func(ggui.UI) { m.askEditGoal(id) }).
 						Ghost().Pad(4).Radius(6).Name(T("Edit goal")),
 					T("Edit goal"),
 				))
 			}
 			if g.GetCanClear() {
 				items = append(items, ui.Tooltip(
-					ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { m.clearGoal(id) }).
+					ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(ggui.UI) { m.clearGoal(id) }).
 						Ghost().Pad(4).Radius(6).Name(T("Clear goal")),
 					T("Clear goal"),
 				))
 			}
 		}
 		row := widget.Row(items...).Gap(8).Align(widget.AlignCenter)
-		return &lane{child: widget.Box(row).Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(6, 12)}
+		return surface.Widget(&lane{child: widget.Box(row).Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(6, 12)})
 	})
 }
 
@@ -143,9 +145,9 @@ func (m *model) submitGoal() {
 		m.overlays.closeGoal()
 		return
 	}
-	objective := strings.TrimSpace(ggui.Peek(m.overlays.GoalText))
+	objective := strings.TrimSpace(signal.Peek(m.overlays.GoalText))
 	if objective == "" {
-		m.overlays.GoalErr.Set(T("Goal objective cannot be empty"))
+		signal.Set(m.overlays.GoalErr, T("Goal objective cannot be empty"))
 		return
 	}
 	action := protocol.GoalActionSet
@@ -158,7 +160,7 @@ func (m *model) submitGoal() {
 		Action:    action,
 		Objective: objective,
 	}
-	ggui.Async(func() (*protocol.SessionInfo, error) {
+	signal.Async(func() (*protocol.SessionInfo, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -168,7 +170,7 @@ func (m *model) submitGoal() {
 		return c.GoalAction(ctx, req)
 	}, func(info *protocol.SessionInfo, err error) {
 		if err != nil {
-			m.overlays.GoalErr.Set(err.Error())
+			signal.Set(m.overlays.GoalErr, err.Error())
 			return
 		}
 		m.overlays.closeGoal()
@@ -213,7 +215,7 @@ func (m *model) runGoalAction(id, action, targetRevision string) {
 
 func goalActionButton(m *model, id, action, targetRevision, glyph, label string) ggui.Widget {
 	return ui.Tooltip(
-		ui.ButtonWith(icon(glyph).Size(13).Color(skin.Muted), func() {
+		ui.ButtonWith(icon(glyph).Size(13).Color(skin.Muted), func(ggui.UI) {
 			m.runGoalAction(id, action, targetRevision)
 		}).Ghost().Pad(4).Radius(6).Name(label),
 		label,

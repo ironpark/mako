@@ -240,17 +240,9 @@ func TestSeriesToneColorUsesThemeChartPalette(t *testing.T) {
 		{"dark", skin.Theme(skin.Dark)},
 		{"light", skin.Theme(skin.Light)},
 	} {
-		v := newTreeView(nil, "test:chart", "", newBlockForm(), node)
-		box, ok := v.chartNode(node).(*pluginChartBox)
-		if !ok {
-			t.Fatalf("%s: expected *pluginChartBox, got %T", tc.name, v.chartNode(node))
-		}
-		hm, ok := box.inner.(*pluginHeatmapCanvas)
-		if !ok {
-			t.Fatalf("%s: expected *pluginHeatmapCanvas, got %T", tc.name, box.inner)
-		}
+		hm := &pluginHeatmapCanvas{series: node.GetSeries(), labels: node.GetLabels()}
 		env := tc.th.Apply(ggui.Env{})
-		box.Layout(ggui.Constraints{MaxW: 360, MaxH: 180}, env)
+		hm.Layout(ggui.Constraints{MaxW: 360, MaxH: 180}, env)
 		if len(hm.rowTones) != 2 {
 			t.Fatalf("%s: expected 2 resolved heatmap row tones, got %d", tc.name, len(hm.rowTones))
 		}

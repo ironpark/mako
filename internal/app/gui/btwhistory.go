@@ -15,6 +15,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -59,14 +61,14 @@ func (sq *sideQuestionState) loadHistory(info *protocol.SessionInfo) {
 	for _, e := range history {
 		sq.nextID = max(sq.nextID, e.ID)
 	}
-	sq.entries.Set(history)
+	signal.Set(sq.entries, history)
 }
 
 func (sq *sideQuestionState) saveHistory() {
 	if sq.history == nil {
 		return
 	}
-	body, err := json.Marshal(completedBTWHistory(ggui.Peek(sq.entries)))
+	body, err := json.Marshal(completedBTWHistory(signal.Peek(sq.entries)))
 	if err != nil {
 		log.Printf("mako: encode BTW history: %v", err)
 		return
@@ -127,19 +129,19 @@ func (sq *sideQuestionState) nativeBTW(conversation string) *ompBTWPanelState {
 
 func (p *ompBTWPanelState) selectTopic(id string) {
 	p.choseTopic = true
-	p.selected.Set(id)
-	p.actionError.Set("")
+	signal.Set(p.selected, id)
+	signal.Set(p.actionError, "")
 }
 
 func (p *ompBTWPanelState) updateTurn(change ompview.BTWChange) {
-	topics := ggui.Peek(p.topics)
+	topics := signal.Peek(p.topics)
 	i := slices.IndexFunc(topics, func(t ompview.BTWTopic) bool { return t.ID == change.TopicID })
 	if i < 0 {
 		if change.Index != 0 {
 			p.needHistory = true
 			return
 		}
-		p.topics.Set(append([]ompview.BTWTopic{{ID: change.TopicID, Turns: []ompview.BTWTurn{change.Turn}}}, topics...))
+		signal.Set(p.topics, append([]ompview.BTWTopic{{ID: change.TopicID, Turns: []ompview.BTWTurn{change.Turn}}}, topics...))
 		return
 	}
 	prev := topics[i].Turns
@@ -165,7 +167,7 @@ func (p *ompBTWPanelState) updateTurn(change ompview.BTWChange) {
 	copy(turns, prev)
 	turns[change.Index] = change.Turn
 	next[i].Turns = turns
-	p.topics.Set(next)
+	signal.Set(p.topics, next)
 }
 
 func activeBTWTurn(topics []ompview.BTWTopic) (ompview.BTWCancel, bool) {
@@ -185,7 +187,7 @@ func (m *model) watchOMPBTW(id string, state *chatState) {
 		running      bool
 		connected    bool
 	}
-	from := ggui.Derived(func() source {
+	from := ggui.Derived(func(read ggui.Read) source {
 		info, _ := sessionIn(m.sessions.list(), id)
 		self := m.sessions.conn()
 		return source{
@@ -194,11 +196,11 @@ func (m *model) watchOMPBTW(id string, state *chatState) {
 			connected:    self.OK,
 		}
 	})
-	ggui.Effect(func() ggui.Cleanup {
-		if !sq.open.Get() || state.agent.Get() != "" {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if !read.Get(sq.open) || read.Get(state.agent) != "" {
 			return nil
 		}
-		src := from.Get()
+		src := read.Get(from)
 		if !src.running || !src.connected || src.conversation == "" {
 			return nil
 		}
@@ -206,13 +208,13 @@ func (m *model) watchOMPBTW(id string, state *chatState) {
 		p.needHistory = true
 		p.nextPoll = time.Time{}
 		mounted := true
-		visible := func() bool { return mounted && sq.btw == p && ggui.Peek(sq.open) }
+		visible := func() bool { return mounted && sq.btw == p && signal.Peek(sq.open) }
 		refresh := func() {
 			if visible() {
 				m.refreshOMPBTW(id, p, visible)
 			}
 		}
-		ggui.UntrackDo(refresh)
+		signal.UntrackDo(refresh)
 		stop := m.every(250*time.Millisecond, refresh)
 		return func() {
 			mounted = false
@@ -222,7 +224,7 @@ func (m *model) watchOMPBTW(id string, state *chatState) {
 }
 
 func (m *model) refreshOMPBTW(id string, p *ompBTWPanelState, visible func() bool) {
-	if p.refreshing || ggui.Peek(p.requesting) || time.Now().Before(p.nextPoll) {
+	if p.refreshing || signal.Peek(p.requesting) || time.Now().Before(p.nextPoll) {
 		return
 	}
 	p.refreshing = true
@@ -234,14 +236,14 @@ func (m *model) refreshOMPBTW(id string, p *ompBTWPanelState, visible func() boo
 		}
 		p.nextPoll = time.Now().Add(1500 * time.Millisecond)
 		if err != nil {
-			p.historyError.Set(nodeErr(err))
+			signal.Set(p.historyError, nodeErr(err))
 			return false
 		}
-		p.historyError.Set("")
+		signal.Set(p.historyError, "")
 		return true
 	}
 	fastWhileRunning := func() {
-		if _, active := activeBTWTurn(ggui.Peek(p.topics)); active {
+		if _, active := activeBTWTurn(signal.Peek(p.topics)); active {
 			p.nextPoll = time.Time{}
 		}
 	}
@@ -252,10 +254,10 @@ func (m *model) refreshOMPBTW(id string, p *ompBTWPanelState, visible func() boo
 			}
 			p.needHistory = false
 			p.cursor = history.Cursor
-			p.topics.Set(history.Topics)
+			signal.Set(p.topics, history.Topics)
 			if !p.choseTopic && len(history.Topics) != 0 {
 				p.selectTopic(history.Topics[0].ID)
-			} else if selected := ggui.Peek(p.selected); selected != "" &&
+			} else if selected := signal.Peek(p.selected); selected != "" &&
 				slices.IndexFunc(history.Topics, func(t ompview.BTWTopic) bool { return t.ID == selected }) < 0 {
 				p.selectTopic("")
 			}
@@ -285,62 +287,62 @@ func (m *model) refreshOMPBTW(id string, p *ompBTWPanelState, visible func() boo
 
 func (m *model) askOMPBTW(id string, info *protocol.SessionInfo, sq *sideQuestionState, question string) {
 	p := sq.nativeBTW(info.GetConversationId())
-	sq.open.Set(true)
-	sq.asking.Set(true)
+	signal.Set(sq.open, true)
+	signal.Set(sq.asking, true)
 	restore := func() {
-		if draft := ggui.Peek(sq.draft); draft != "" {
-			sq.draft.Set(question + "\n\n" + draft)
+		if draft := signal.Peek(sq.draft); draft != "" {
+			signal.Set(sq.draft, question+"\n\n"+draft)
 		} else {
-			sq.draft.Set(question)
+			signal.Set(sq.draft, question)
 		}
 	}
-	if _, active := activeBTWTurn(ggui.Peek(p.topics)); active || ggui.Peek(p.requesting) {
+	if _, active := activeBTWTurn(signal.Peek(p.topics)); active || signal.Peek(p.requesting) {
 		restore()
-		p.actionError.Set(T("A side question is already running."))
+		signal.Set(p.actionError, T("A side question is already running."))
 		return
 	}
 	p.mutation++
-	p.requesting.Set(true)
-	p.actionError.Set("")
+	signal.Set(p.requesting, true)
+	signal.Set(p.actionError, "")
 	req := ompview.BTWStart{
 		BTWSession: p.session,
 		Question:   question,
-		TopicID:    ggui.Peek(p.selected),
-		Suggest:    ggui.Peek(p.suggest),
+		TopicID:    signal.Peek(p.selected),
+		Suggest:    signal.Peek(p.suggest),
 	}
 	ompAction(m, id, "btw.start", req, func(change ompview.BTWChange, err error) {
 		if !m.currentBTWSession(id, sq, p) {
 			return
 		}
-		p.requesting.Set(false)
+		signal.Set(p.requesting, false)
 		p.nextPoll = time.Time{}
 		if err != nil {
-			p.actionError.Set(nodeErr(err))
+			signal.Set(p.actionError, nodeErr(err))
 			restore()
 			return
 		}
 		p.updateTurn(change)
-		if ggui.Peek(p.selected) == req.TopicID {
+		if signal.Peek(p.selected) == req.TopicID {
 			p.selectTopic(change.TopicID)
 		}
 	})
 }
 
 func (m *model) cancelOMPBTW(id string, sq *sideQuestionState, p *ompBTWPanelState, req ompview.BTWCancel) {
-	if ggui.Peek(p.requesting) {
+	if signal.Peek(p.requesting) {
 		return
 	}
-	p.requesting.Set(true)
-	p.actionError.Set("")
+	signal.Set(p.requesting, true)
+	signal.Set(p.actionError, "")
 	req.BTWSession = p.session
 	ompAction(m, id, "btw.cancel", req, func(_ bool, err error) {
 		if !m.currentBTWSession(id, sq, p) {
 			return
 		}
-		p.requesting.Set(false)
+		signal.Set(p.requesting, false)
 		p.nextPoll = time.Time{}
 		if err != nil {
-			p.actionError.Set(nodeErr(err))
+			signal.Set(p.actionError, nodeErr(err))
 		}
 	})
 }
@@ -359,7 +361,7 @@ func btwTopicPicker(sq *sideQuestionState, p *ompBTWPanelState, topics []ompview
 		line, _, _ := strings.Cut(strings.TrimSpace(topic.Turns[0].Question), "\n")
 		names[topic.ID] = line
 	}
-	bind := ggui.Bind(p.selected.Get, func(id string) {
+	bind := signal.Bind(signal.Getter(p.selected), func(id string) {
 		p.selectTopic(id)
 		sq.focus.Focus()
 	})
@@ -402,12 +404,12 @@ func btwTopicEntries(topics []ompview.BTWTopic, selected string) []sideChatEntry
 
 func btwPanelMessages(p *ompBTWPanelState) ggui.Widget {
 	var rows []ggui.Widget
-	if err := p.historyError.Get(); err != "" {
+	if err := signal.Get(p.historyError); err != "" {
 		rows = append(rows, widget.Text(err).Size(12).Selectable())
-	} else if p.topics.Get() == nil {
+	} else if signal.Get(p.topics) == nil {
 		rows = append(rows, muted(widget.Text(T("Loading side chat history…")).Size(12)))
 	}
-	if err := p.actionError.Get(); err != "" {
+	if err := signal.Get(p.actionError); err != "" {
 		rows = append(rows, widget.Text(err).Size(12).Selectable())
 	}
 	return widget.Column(rows...).Gap(4).Stretch()

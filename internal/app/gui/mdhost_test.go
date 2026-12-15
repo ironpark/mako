@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -251,15 +252,17 @@ func TestChatFileLinkLineJumpAndMarkdownPreviewSwitch(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))
 	p.Setup(func() {
 		setup(m)
-		m.start(ctx, p.Post)
+		m.post = p.Post
+		m.applyDaemonMode()
 	})
 	t.Cleanup(func() {
 		cancel()
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
-	self := ggui.Peek(m.sessions.Conn).Self.GetId()
+	pollTestDaemon(t, p, m, ctx)
+	probeUntil(t, p, "the app's daemon", func() bool { return signal.Peek(m.sessions.Conn).OK })
+	self := signal.Peek(m.sessions.Conn).Self.GetId()
 
 	host := pageHost{
 		m:   m,
@@ -273,7 +276,7 @@ func TestChatFileLinkLineJumpAndMarkdownPreviewSwitch(t *testing.T) {
 	probeUntil(t, p, "main.go loaded at line 42", func() bool {
 		d, ok := m.doc(goTab)
 		doc := m.layout.docs[goTab]
-		return ok && !d.Loading && doc != nil && doc.editor != nil && ggui.Peek(doc.editor.Caret).Line == 42
+		return ok && !d.Loading && doc != nil && doc.editor != nil && signal.Peek(doc.editor.Caret).Line == 42
 	})
 
 	// Open docs/notes.md, switch it into Markdown Preview mode, then jump to #L7.
@@ -283,16 +286,16 @@ func TestChatFileLinkLineJumpAndMarkdownPreviewSwitch(t *testing.T) {
 		d, ok := m.doc(mdTab)
 		return ok && !d.Loading && m.layout.docModel(mdTab) != nil && m.layout.docModel(mdTab).editor != nil
 	})
-	m.layout.docs[mdTab].preview.Set(true)
+	signal.Set(m.layout.docs[mdTab].preview, true)
 	p.Frame()
-	if !ggui.Peek(m.layout.docs[mdTab].preview) {
+	if !signal.Peek(m.layout.docs[mdTab].preview) {
 		t.Fatal("expected notes.md to be in preview mode before line jump")
 	}
 
 	host.Open("docs/notes.md#L7")
 	probeUntil(t, p, "notes.md switched to edit mode at line 7", func() bool {
 		doc := m.layout.docs[mdTab]
-		return doc != nil && !ggui.Peek(doc.preview) && doc.editor != nil && ggui.Peek(doc.editor.Caret).Line == 7
+		return doc != nil && !signal.Peek(doc.preview) && doc.editor != nil && signal.Peek(doc.editor.Caret).Line == 7
 	})
 }
 
@@ -333,20 +336,22 @@ func TestRemoteMarkdownHomeLinkEditSaveAndDirectoryBrowser(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))
 	p.Setup(func() {
 		setup(m)
-		m.start(ctx, p.Post)
+		m.post = p.Post
+		m.applyDaemonMode()
 	})
 	t.Cleanup(func() {
 		cancel()
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	pollTestDaemon(t, p, m, ctx)
+	probeUntil(t, p, "the app's daemon", func() bool { return signal.Peek(m.sessions.Conn).OK })
 
 	// Present a different local machine ID so GUI treats remoteNode as a remote peer,
 	// while the local test daemon still serves NodeId == remoteNode directly.
-	conn := ggui.Peek(m.sessions.Conn)
+	conn := signal.Peek(m.sessions.Conn)
 	conn.Self = &protocol.Node{Id: "local-gui", Name: "Local"}
-	m.sessions.Conn.Set(conn)
+	signal.Set(m.sessions.Conn, conn)
 	if m.onThisMachine(remoteNode) {
 		t.Fatal("expected remoteNode to be treated as remote")
 	}
@@ -367,7 +372,7 @@ func TestRemoteMarkdownHomeLinkEditSaveAndDirectoryBrowser(t *testing.T) {
 	if _, rawExists := m.doc(docTabID(remoteNode, "~/remote-notes.md")); rawExists {
 		t.Fatal("remote ~/ link created a tab with unexpanded ~ path")
 	}
-	m.layout.docs[canonicalTab].text.Set("# Saved remotely\n")
+	signal.Set(m.layout.docs[canonicalTab].text, "# Saved remotely\n")
 	m.docEdited(canonicalTab, "# Saved remotely\n")
 	m.saveDoc(canonicalTab, false)
 	probeUntil(t, p, "remote home note saved", func() bool {
@@ -450,19 +455,21 @@ func TestRemoteExitPlanModeAndContextlessMarkdownLinks(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))
 	p.Setup(func() {
 		setup(m)
-		m.start(ctx, p.Post)
+		m.post = p.Post
+		m.applyDaemonMode()
 	})
 	t.Cleanup(func() {
 		cancel()
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	pollTestDaemon(t, p, m, ctx)
+	probeUntil(t, p, "the app's daemon", func() bool { return signal.Peek(m.sessions.Conn).OK })
 
-	conn := ggui.Peek(m.sessions.Conn)
+	conn := signal.Peek(m.sessions.Conn)
 	conn.Self = &protocol.Node{Id: "local-gui", Name: "Local"}
-	m.sessions.Conn.Set(conn)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Conn, conn)
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:      remoteSessionID,
 		NodeId:  remoteNode,
 		Project: remoteProject,
@@ -524,4 +531,12 @@ func TestRemoteExitPlanModeAndContextlessMarkdownLinks(t *testing.T) {
 	if len(external) != 1 || external[0] != webLink {
 		t.Fatalf("context-less markdownText web link external=%v, want [%q]", external, webLink)
 	}
+}
+
+// Tests that inject a session or peer identity need one real daemon snapshot.
+// Continuous polling would replace their fixtures during subsequent frames.
+func pollTestDaemon(t *testing.T, p *ggui.Probe, m *model, ctx context.Context) {
+	t.Helper()
+	probeUntil(t, p, "daemon link", m.link.isLinked)
+	go m.poll(ctx)
 }

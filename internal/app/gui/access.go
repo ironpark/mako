@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -26,8 +27,8 @@ func (m *model) changeAccess(req *protocol.Access, done string) {
 // answerAccess is changeAccess, telling failed of an error as well, for
 // an answer given away from the Access page.
 func (m *model) answerAccess(req *protocol.Access, done string, failed func(error)) {
-	m.settings.AccessNote.Set("")
-	ggui.Async(func() (*protocol.AccessInfo, error) {
+	signal.Set(m.settings.AccessNote, "")
+	signal.Async(func() (*protocol.AccessInfo, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -37,14 +38,14 @@ func (m *model) answerAccess(req *protocol.Access, done string, failed func(erro
 		return c.Access(ctx, req)
 	}, func(info *protocol.AccessInfo, err error) {
 		if err != nil {
-			m.settings.AccessNote.Set(err.Error())
+			signal.Set(m.settings.AccessNote, err.Error())
 			if failed != nil {
 				failed(err)
 			}
 			return
 		}
-		m.settings.Access.Set(info)
-		m.settings.AccessNote.Set(done)
+		signal.Set(m.settings.Access, info)
+		signal.Set(m.settings.AccessNote, done)
 	})
 }
 
@@ -53,7 +54,7 @@ func (m *model) answerAccess(req *protocol.Access, done string, failed func(erro
 // the request is answered, and lets the node in from its button; one
 // answered elsewhere takes its toast with it. UI goroutine.
 func (m *model) noteRequests(info *protocol.AccessInfo) {
-	waiting := map[string]ui.ToastID{}
+	waiting := map[string]toastID{}
 	for _, r := range info.GetRequests() {
 		id := r.GetNode().GetId() + " " + r.GetKey().GetFingerprint()
 		if toast, ok := m.settings.askedToast(id); ok {
@@ -63,12 +64,12 @@ func (m *model) noteRequests(info *protocol.AccessInfo) {
 		node := r.GetNode()
 		body := Tf("%s asks to be let in. Settings ▸ Access answers it.", node.GetName())
 		ask := Tf("%s asks to be let in. Allow it here, or answer in Settings ▸ Access.", node.GetName())
-		waiting[id] = m.toaster.Push(ui.Toast(T("Access requested"), ask).Duration(0).Action(T("Allow"), func() {
+		waiting[id] = m.toaster.Push(ui.Toast(T("Access requested"), ask).Duration(0).Action(T("Allow"), func(ggui.UI) {
 			m.answerAccess(&protocol.Access{Op: "allow", NodeId: node.GetId()}, Tf("%s is let in.", node.GetName()), func(err error) {
 				m.toaster.Push(ui.Toast(T("Could not change access"), err.Error()).Destructive())
 			})
 		}))
-		if ggui.Peek(m.Prefs).Notify {
+		if signal.Peek(m.Prefs).Notify {
 			m.notify(T("Access requested"), body, settingsTarget("access"))
 		}
 	}
@@ -81,7 +82,7 @@ func accessSettings(m *model) ggui.Widget {
 	return page(T("Access"), T("Who this node lets in. A node it lets in can start programs and read and write files here; trust runs one way, so that node must let this one in for the reverse."),
 		ggui.View(m.settings.AccessNote, func(s string) ggui.Widget {
 			if s == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			return widget.Text(s).Size(12.5).Color(skin.AccentBright)
 		}),
@@ -118,7 +119,7 @@ func keyRow(m *model, title, hint string, key *protocol.AccessKey) ggui.Widget {
 
 func ownerRow(m *model, owner *protocol.AccessKey) ggui.Widget {
 	if owner == nil {
-		return row(T("Vouched for by"), T("No SSH key vouches for this node."), widget.Box())
+		return row(T("Vouched for by"), T("No SSH key vouches for this node."), widget.EmptyBox())
 	}
 	return keyRow(m, T("Vouched for by"), T("The SSH key that vouches for this node."), owner)
 }
@@ -143,16 +144,16 @@ func requestList(m *model, requests []*protocol.AccessRequest) ggui.Widget {
 			text = append(text, muted(widget.Text("“"+r.GetNote()+"”").Size(12.5)))
 		}
 		buttons := []ggui.Widget{
-			ui.Button(T("Allow"), func() {
+			ui.Button(T("Allow"), func(ggui.UI) {
 				m.changeAccess(&protocol.Access{Op: "allow", NodeId: node.GetId()}, Tf("%s is let in.", node.GetName()))
 			}),
 		}
 		if r.GetOwner() != nil {
-			buttons = append(buttons, ui.Button(T("Allow the SSH key"), func() {
+			buttons = append(buttons, ui.Button(T("Allow the SSH key"), func(ggui.UI) {
 				m.changeAccess(&protocol.Access{Op: "allow", NodeId: node.GetId(), Owner: true}, Tf("%s's SSH key is let in, with every node it vouches for.", node.GetName()))
 			}).Outline())
 		}
-		buttons = append(buttons, ui.Button(T("Deny"), func() {
+		buttons = append(buttons, ui.Button(T("Deny"), func(ggui.UI) {
 			m.changeAccess(&protocol.Access{Op: "deny", NodeId: node.GetId()}, "")
 		}).Outline())
 		rows = append(rows, widget.Box(widget.Row(
@@ -174,22 +175,22 @@ func keyList(m *model, keys []*protocol.AccessKey) ggui.Widget {
 		}
 		if k.GetSource() != "" {
 			// A key of the user's own SSH file is taken out there.
-			rows = append(rows, row(name, k.GetFingerprint()+" · "+Tf("from %s", k.GetSource()), widget.Box()))
+			rows = append(rows, row(name, k.GetFingerprint()+" · "+Tf("from %s", k.GetSource()), widget.EmptyBox()))
 			continue
 		}
-		rows = append(rows, row(name, k.GetFingerprint(), ui.Button(T("Revoke"), func() {
+		rows = append(rows, row(name, k.GetFingerprint(), ui.Button(T("Revoke"), func(ggui.UI) {
 			m.changeAccess(&protocol.Access{Op: "revoke", Key: k.GetFingerprint()}, Tf("%s is let out.", name))
 		}).Outline()))
 	}
 	if len(rows) == 0 {
-		rows = append(rows, row(T("No key is let in yet."), T("Allow a request above, or add a key below."), widget.Box()))
+		rows = append(rows, row(T("No key is let in yet."), T("Allow a request above, or add a key below."), widget.EmptyBox()))
 	}
 	add := stackedRow(T("Let a key in"), T("A public key as authorized_keys has it: another node's key, which it shows under Settings ▸ Access, or an SSH key."),
 		widget.Row(
 			widget.Expanded(ui.TextField(m.settings.AccessKey).Placeholder("ssh-ed25519 AAAA… name").Name(T("Let a key in"))),
-			ui.Button(T("Add"), func() {
-				line := ggui.Peek(m.settings.AccessKey)
-				m.settings.AccessKey.Set("")
+			ui.Button(T("Add"), func(turn ggui.UI) {
+				line := turn.Peek(m.settings.AccessKey)
+				turn.Set(m.settings.AccessKey, "")
 				m.changeAccess(&protocol.Access{Op: "add", Key: line}, T("The key is let in."))
 			}).BindDisabled(ggui.Map(m.settings.AccessKey, func(s string) bool { return s == "" })),
 		).Gap(8))

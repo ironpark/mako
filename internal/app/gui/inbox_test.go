@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -189,7 +190,7 @@ func TestInboxCardRenderingFilteringAndAuthCommand(t *testing.T) {
 	m := newModel(config.Default(), "")
 	now := time.Now()
 	longTitle := "Extremely long session title that should ellipsize cleanly without overflowing badges or open session buttons"
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{
 			Id: "s-app", Agent: "claude", Project: "/repo/app", State: protocol.StateRunning,
 			Approval: &protocol.Approval{Id: "ap-1", Tool: "Bash", Detail: "go test ./..."},
@@ -215,8 +216,8 @@ func TestInboxCardRenderingFilteringAndAuthCommand(t *testing.T) {
 			StatusAt: timestamppb.New(now.Add(-3 * time.Minute)),
 		},
 	})
-	m.sessions.Titles.Set(map[string]string{"s-app": longTitle, "s-auth": "Auth session", "s-wait": "Waiting session", "s-unread": "Unread session"})
-	m.sessions.Unread.Set(map[string]bool{"s-unread": true})
+	signal.Set(m.sessions.Titles, map[string]string{"s-app": longTitle, "s-auth": "Auth session", "s-wait": "Waiting session", "s-unread": "Unread session"})
+	signal.Set(m.sessions.Unread, map[string]bool{"s-unread": true})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(820, 760))
 	defer p.Close()
@@ -277,29 +278,29 @@ func TestInboxDraftsPersistAcrossSessionPolls(t *testing.T) {
 			},
 		}
 	}
-	m.sessions.Sessions.Set(baseSessions(0))
+	signal.Set(m.sessions.Sessions, baseSessions(0))
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(820, 700))
 	defer p.Close()
 	p.Frame()
 
 	// Type into Deny-reason and Quick-reply fields.
-	m.inboxDenyState("s-app", "ap-1").Set("use git clean instead")
-	m.inboxReplyState("s-wait").Set("yes, proceed with option B")
+	signal.Set(m.inboxDenyState("s-app", "ap-1"), "use git clean instead")
+	signal.Set(m.inboxReplyState("s-wait"), "yes, proceed with option B")
 	p.Frame()
 
 	// Simulate several background session poll updates.
 	for i := 1; i <= 3; i++ {
 		next := baseSessions(time.Duration(i) * time.Second)
 		m.noteStatus(next)
-		m.sessions.Sessions.Set(next)
+		signal.Set(m.sessions.Sessions, next)
 		p.Frame()
 	}
 
-	if got := ggui.Peek(m.inboxDenyState("s-app", "ap-1")); got != "use git clean instead" {
+	if got := signal.Peek(m.inboxDenyState("s-app", "ap-1")); got != "use git clean instead" {
 		t.Fatalf("deny draft wiped across polls: got %q", got)
 	}
-	if got := ggui.Peek(m.inboxReplyState("s-wait")); got != "yes, proceed with option B" {
+	if got := signal.Peek(m.inboxReplyState("s-wait")); got != "yes, proceed with option B" {
 		t.Fatalf("quick reply draft wiped across polls: got %q", got)
 	}
 	sem := p.Semantics()
@@ -317,19 +318,19 @@ func TestInboxQuickReplyPreservesComposerAndWorksUnattached(t *testing.T) {
 
 	fd := startFakeInboxDaemon(t)
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
 	// Unattached session (m.conns["s-wait"] is nil) with an unsaved composer draft & attachment!
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id: "s-wait", NodeId: "peer-9", Agent: "claude", Project: "/repo/wait",
 		State: protocol.StateRunning, Status: protocol.AgentWaiting,
 	}})
 	m.setComposerDraft("s-wait", "unsaved composer message")
 	m.attachTo("s-wait", []string{"/repo/wait/spec.md"})
-	m.inboxReplyState("s-wait").Set("quick answer from inbox")
+	signal.Set(m.inboxReplyState("s-wait"), "quick answer from inbox")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(820, 600))
 	defer p.Close()
@@ -357,11 +358,11 @@ func TestInboxQuickReplyPreservesComposerAndWorksUnattached(t *testing.T) {
 	if draft := m.composerDraft("s-wait"); draft != "unsaved composer message" {
 		t.Fatalf("composer draft corrupted: got %q", draft)
 	}
-	if attached := ggui.Peek(m.chatState("s-wait").attached); !slices.Equal(attached, []string{"/repo/wait/spec.md"}) {
+	if attached := signal.Peek(m.chatState("s-wait").attached); !slices.Equal(attached, []string{"/repo/wait/spec.md"}) {
 		t.Fatalf("composer attachments corrupted: got %v", attached)
 	}
 	// Quick reply input should be cleared after sending.
-	if r := ggui.Peek(m.inboxReplyState("s-wait")); r != "" {
+	if r := signal.Peek(m.inboxReplyState("s-wait")); r != "" {
 		t.Fatalf("quick reply draft not cleared: got %q", r)
 	}
 }
@@ -372,12 +373,12 @@ func TestInboxScreenDialogRendersAndAnswers(t *testing.T) {
 
 	fd := startFakeInboxDaemon(t)
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id: "s-dlg", NodeId: "local", Agent: "claude", Project: "/repo/trust",
 		State:  protocol.StateRunning,
 		Status: protocol.AgentWaiting,
@@ -425,7 +426,7 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 
 	fd := startFakeInboxDaemon(t)
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -433,15 +434,15 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 	s1 := &protocol.SessionInfo{Id: "s1", NodeId: "local", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a1", Tool: "Bash", Detail: "go test"}}
 	s2 := &protocol.SessionInfo{Id: "s2", NodeId: "local", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a2", Tool: "Edit", Detail: "main.go"}}
 	s3 := &protocol.SessionInfo{Id: "s3", NodeId: "local", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a3", Tool: "Write", Detail: "out.txt"}}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{s1, s2, s3})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s1, s2, s3})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(820, 600))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
 
-	m.askBatchApproveAll(collectInboxItems(ggui.Peek(m.sessions.Sessions), nil), nil)
-	c := ggui.Peek(m.overlays.Confirmation)
+	m.askBatchApproveAll(collectInboxItems(signal.Peek(m.sessions.Sessions), nil), nil)
+	c := signal.Peek(m.overlays.Confirmation)
 	if c.Title == "" {
 		t.Fatal("expected confirmation to be queued")
 	}
@@ -451,7 +452,7 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 
 	// Before the user confirms: s1 is already answered (nil), s2 changed to a new approval ID,
 	// and only s3 still matches its snapshot (a3).
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", NodeId: "local", State: protocol.StateRunning},
 		{Id: "s2", NodeId: "local", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a2-new", Tool: "Bash", Detail: "rm -rf /"}},
 		s3,
@@ -470,11 +471,11 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 func TestInViewFalseWhenCoveredByInbox(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs { p.Notify = false; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Notify = false; return p })
 
 	at := time.Now()
 	s := &protocol.SessionInfo{Id: "s1", State: protocol.StateRunning, Status: protocol.AgentWorking, StatusAt: timestamppb.New(at)}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})
 	m.editLayout(func(root *layoutNode) int {
 		g := root.groups()[0]
 		g.insert("s1", 0)
@@ -486,7 +487,7 @@ func TestInViewFalseWhenCoveredByInbox(t *testing.T) {
 		t.Fatal("s1 should be inView when workspace is uncovered")
 	}
 
-	m.chrome.SidebarPage.Set(sidebarPageInbox)
+	signal.Set(m.chrome.SidebarPage, sidebarPageInbox)
 	if m.inView("s1") {
 		t.Fatal("s1 must NOT be inView while covered by builtin:inbox")
 	}
@@ -495,13 +496,13 @@ func TestInViewFalseWhenCoveredByInbox(t *testing.T) {
 	done := proto.CloneOf(s)
 	done.Status, done.StatusAt = protocol.AgentDone, timestamppb.New(at.Add(time.Second))
 	m.noteStatus([]*protocol.SessionInfo{done})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{done})
-	if !ggui.Peek(m.sessions.Unread)["s1"] {
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{done})
+	if !signal.Peek(m.sessions.Unread)["s1"] {
 		t.Fatal("covered active session was auto-marked seen instead of unread while on builtin:inbox")
 	}
 
 	// Returning to workspace restores inView.
-	m.chrome.SidebarPage.Set("")
+	signal.Set(m.chrome.SidebarPage, "")
 	if !m.inView("s1") {
 		t.Fatal("s1 should be inView again after clearing SidebarPage")
 	}
@@ -512,13 +513,13 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{
 			Id: "s-work", NodeId: "n1", Agent: "claude", Project: "/work/app", Owner: "github.com/acme",
 			State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a-work", Tool: "Bash", Detail: "make build"},
@@ -528,12 +529,12 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 			State: protocol.StateRunning, Status: protocol.AgentDone,
 		},
 	})
-	m.sessions.Titles.Set(map[string]string{"s-work": "Work agent", "s-oss": "OSS agent"})
-	m.sessions.Unread.Set(map[string]bool{"s-oss": true})
-	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
+	signal.Set(m.sessions.Titles, map[string]string{"s-work": "Work agent", "s-oss": "OSS agent"})
+	signal.Set(m.sessions.Unread, map[string]bool{"s-oss": true})
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.showTab("s-work")
-	m.settings.Page.Set("settings") // main window is in Settings
+	signal.Set(m.settings.Page, "settings") // main window is in Settings
 
 	sw := m.openSpaceWindow("sp-oss")
 	if sw == nil {
@@ -554,10 +555,10 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	}
 	spaceProbe.Click(needsBtn.Rect.Center())
 	spaceProbe.Frame()
-	if got := ggui.Peek(sw.sidebarPage); got != sidebarPageInbox {
+	if got := signal.Peek(sw.sidebarPage); got != sidebarPageInbox {
 		t.Fatalf("sw.sidebarPage = %q, want %q", got, sidebarPageInbox)
 	}
-	if got := ggui.Peek(m.settings.Page); got != "settings" {
+	if got := signal.Peek(m.settings.Page); got != "settings" {
 		t.Fatalf("main window m.Page mutated to %q from Space window click, want settings", got)
 	}
 
@@ -570,7 +571,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != "sp-oss" || c.Safe {
+	if c := signal.Peek(m.overlays.Confirmation); c.Owner != "sp-oss" || c.Safe {
 		t.Fatalf("Confirmation = %+v, want Owner=sp-oss Safe=false", c)
 	}
 	if _, ok := spaceProbe.Semantics().Find(ggui.RoleButton, "Allow all"); !ok {
@@ -588,7 +589,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	// 3. Opening an in-space session from Space window inbox clears sw.sidebarPage and activates it in sw.
 	m.openInboxSession(sw, "s-oss", true)
 	spaceProbe.Frame()
-	if got := ggui.Peek(sw.sidebarPage); got != "" {
+	if got := signal.Peek(sw.sidebarPage); got != "" {
 		t.Fatalf("sw.sidebarPage = %q after opening in-space session, want empty", got)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
@@ -603,9 +604,9 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 
 	// 4. Opening a session from ANOTHER space clears sw.sidebarPage (never stuck on builtin:inbox)
 	// and selects that session in the main window.
-	sw.sidebarPage.Set(sidebarPageInbox)
+	signal.Set(sw.sidebarPage, sidebarPageInbox)
 	m.openInboxSession(sw, "s-work", false)
-	if got := ggui.Peek(sw.sidebarPage); got != "" {
+	if got := signal.Peek(sw.sidebarPage); got != "" {
 		t.Fatalf("sw.sidebarPage stuck at %q after opening out-of-space session", got)
 	}
 	if got := m.layout.peekActiveTab(); got != "s-work" {

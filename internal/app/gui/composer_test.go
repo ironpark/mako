@@ -14,7 +14,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/widget"
+
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -32,8 +34,8 @@ func TestComposerSendsSeveralLinesOnEnter(t *testing.T) {
 	}
 	defer func() { close(link.in); conn.Close() }()
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	link.output(t, "\x1b[?2004h") // the agent takes bracketed pastes
 	waitFor(t, conn.BracketedPasteEnabled)
 
@@ -49,7 +51,7 @@ func TestComposerSendsSeveralLinesOnEnter(t *testing.T) {
 	p.Text("one")
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyEnter)
 	p.Text("two")
-	if got := ggui.Peek(draft); got != "one\ntwo" {
+	if got := signal.Peek(draft); got != "one\ntwo" {
 		t.Fatalf("draft %q, want two lines", got)
 	}
 	if got := link.typed(); got != "" {
@@ -60,7 +62,7 @@ func TestComposerSendsSeveralLinesOnEnter(t *testing.T) {
 	if got, want := sentThrough(p, link), "\x1b[200~one\ntwo\x1b[201~\r"; got != want {
 		t.Fatalf("sent %q, want %q", got, want)
 	}
-	if ggui.Peek(draft) != "" {
+	if signal.Peek(draft) != "" {
 		t.Fatal("the draft stayed after sending")
 	}
 
@@ -83,16 +85,16 @@ func TestComposerSendsSeveralLinesOnEnter(t *testing.T) {
 		{ggui.KeyArrowUp, "three"},
 	} {
 		p.Type(ggui.Mods{}, step.key)
-		if got := ggui.Peek(draft); got != step.want {
+		if got := signal.Peek(draft); got != step.want {
 			t.Fatalf("after %v the draft is %q, want %q", step.key, got, step.want)
 		}
 	}
 	p.Text("!") // the caret came back at the end
-	if got := ggui.Peek(draft); got != "three!" {
+	if got := signal.Peek(draft); got != "three!" {
 		t.Fatalf("typed after a recall: %q", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowUp)
-	if got := ggui.Peek(draft); got != "three!" {
+	if got := signal.Peek(draft); got != "three!" {
 		t.Fatalf("↑ over an edited message recalled %q", got)
 	}
 	if got := link.typed(); got != "" {
@@ -104,7 +106,7 @@ func TestComposerSendsSeveralLinesOnEnter(t *testing.T) {
 	// arguments, Escape closes the list.
 	menu := m.chatState("s").menu
 	menu.read = time.Now() // as if read: the test has no daemon
-	menu.commands.Set([]*protocol.Command{
+	signal.Set(menu.commands, []*protocol.Command{
 		{Name: "compact", Args: "[instructions]"}, {Name: "context"}, {Name: "frontend:config"}, {Name: "clear"},
 	})
 	m.setComposerDraft("s", "")
@@ -123,7 +125,7 @@ func TestComposerSendsSeveralLinesOnEnter(t *testing.T) {
 	}
 	p.Text("/com")
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := ggui.Peek(draft); got != "/compact " {
+	if got := signal.Peek(draft); got != "/compact " {
 		t.Fatalf("taking /compact left %q, want its arguments to follow", got)
 	}
 	if got := link.typed(); got != "" {
@@ -151,7 +153,7 @@ func TestToolsAtWorkAreTold(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	session := func(state, status string) {
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: state, Status: status}})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", State: state, Status: status}})
 	}
 	open := &protocol.ChatMessage{Role: "tool", Id: "t", Tool: "Bash", Pending: true}
 	done := &protocol.ChatMessage{Role: "tool", Id: "d", Tool: "Agent"}
@@ -182,10 +184,10 @@ func TestToolsAtWorkAreTold(t *testing.T) {
 func TestRunningSubagentsShowInTheDock(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}})
 	state := m.chatState("s")
 	agent := &protocol.SubAgent{Id: "a", CallId: "c", Kind: "Explore", Description: "Find the tests", Running: true, ToolCalls: 3, Tool: "Bash", Detail: "go test ./..."}
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Agents: []*protocol.SubAgent{agent}}})
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Agents: []*protocol.SubAgent{agent}}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return dockLive(m, "s", state, ggui.Const(false)) }, ggui.Sz(700, 200))
 	defer p.Close()
 	p.Frame()
@@ -195,7 +197,7 @@ func TestRunningSubagentsShowInTheDock(t *testing.T) {
 		}
 	}
 	finished := &protocol.SubAgent{Id: "a", CallId: "c", Description: "Find the tests", ToolCalls: 4}
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Agents: []*protocol.SubAgent{finished}}})
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Agents: []*protocol.SubAgent{finished}}})
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Find the tests"); ok {
 		t.Error("a finished subagent still shows as running")
@@ -208,8 +210,8 @@ func TestComposerPastesAnImageAsAFile(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	draft, attached := m.chatState("s").draft, m.chatState("s").attached
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", m.chatState("s")) }, ggui.Sz(600, 300))
 	defer p.Close()
@@ -227,10 +229,10 @@ func TestComposerPastesAnImageAsAFile(t *testing.T) {
 
 	clip.WriteImage(png)
 	p.Type(paste, ggui.KeyV)
-	probeUntil(t, p, "the image attached", func() bool { return len(ggui.Peek(attached)) > 0 })
-	path := ggui.Peek(attached)[0]
-	if filepath.Dir(path) != clipboardDir() || filepath.Ext(path) != ".png" || ggui.Peek(draft) != "" {
-		t.Fatalf("attached %q, draft %q, want the pasted image attached", path, ggui.Peek(draft))
+	probeUntil(t, p, "the image attached", func() bool { return len(signal.Peek(attached)) > 0 })
+	path := signal.Peek(attached)[0]
+	if filepath.Dir(path) != clipboardDir() || filepath.Ext(path) != ".png" || signal.Peek(draft) != "" {
+		t.Fatalf("attached %q, draft %q, want the pasted image attached", path, signal.Peek(draft))
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != string(png) {
 		t.Fatalf("pasted file holds %q, %v", data, err)
@@ -238,7 +240,7 @@ func TestComposerPastesAnImageAsAFile(t *testing.T) {
 
 	clip.Write("words")
 	p.Type(paste, ggui.KeyV)
-	if got := ggui.Peek(draft); got != "words" {
+	if got := signal.Peek(draft); got != "words" {
 		t.Fatalf("draft %q after pasting text", got)
 	}
 }
@@ -282,8 +284,8 @@ func TestATerminalTakesPastesOfSeveralLines(t *testing.T) {
 func TestADraftImageIsAThumbnail(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
 	img := ggfx.NewImage(100, 50)
 	shot := m.sessions.chatImages.add("n\x00/tmp/shot.png")
 	m.sessions.chatImages.set("n\x00/tmp/shot.png", shot, mdview.Image{Img: img, Size: ggui.Sz(100, 50)})
@@ -368,7 +370,7 @@ func TestComposerScrollsPastMaxHeight(t *testing.T) {
 		topClick := field.Rect.Origin.Add(ggui.Pt(4, 12))
 		p.Click(topClick)
 		p.Text("!")
-		lines := strings.Split(ggui.Peek(binding), "\n")
+		lines := strings.Split(signal.Peek(binding), "\n")
 		if len(lines) != totalLines {
 			t.Fatalf("got %d lines, want %d", len(lines), totalLines)
 		}
@@ -383,9 +385,9 @@ func TestComposerScrollsPastMaxHeight(t *testing.T) {
 		p.Frame()
 		p.Click(topClick)
 		p.Text("*")
-		lines = strings.Split(ggui.Peek(binding), "\n")
+		lines = strings.Split(signal.Peek(binding), "\n")
 		if !strings.Contains(lines[0], "*") {
-			t.Fatalf("after scrolling up, click at top did not hit line 1: line 1 = %q, all = %q", lines[0], ggui.Peek(binding))
+			t.Fatalf("after scrolling up, click at top did not hit line 1: line 1 = %q, all = %q", lines[0], signal.Peek(binding))
 		}
 		p.Type(ggui.Mods{}, ggui.KeyBackspace) // remove "*"
 
@@ -397,7 +399,7 @@ func TestComposerScrollsPastMaxHeight(t *testing.T) {
 		p.Frame()
 		p.Click(topClick)
 		p.Text("#")
-		lines = strings.Split(ggui.Peek(binding), "\n")
+		lines = strings.Split(signal.Peek(binding), "\n")
 		if strings.Contains(lines[0], "#") {
 			t.Fatalf("after ArrowDown to bottom, line 1 was still at the top: line 1 = %q", lines[0])
 		}
@@ -411,7 +413,7 @@ func TestComposerScrollsPastMaxHeight(t *testing.T) {
 		p.Frame()
 		p.Click(topClick)
 		p.Text("@")
-		lines = strings.Split(ggui.Peek(binding), "\n")
+		lines = strings.Split(signal.Peek(binding), "\n")
 		if !strings.Contains(lines[0], "@") {
 			t.Fatalf("after ArrowUp to top, click at top did not hit line 1: line 1 = %q", lines[0])
 		}
@@ -419,8 +421,8 @@ func TestComposerScrollsPastMaxHeight(t *testing.T) {
 
 	t.Run("chat composer", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 		st := m.chatState("s")
 		verifyScroll(t, func() ggui.Widget { return composer(m, "s", st) }, T("Message"), st.draft)
 	})
@@ -445,8 +447,8 @@ func TestComposerCmdDeleteLine(t *testing.T) {
 
 	t.Run("chat composer", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 		st := m.chatState("s")
 		p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", st) }, ggui.Sz(600, 400))
 		focusField(t, p, T("Message"))
@@ -507,15 +509,15 @@ func TestComposerCmdDeleteLine(t *testing.T) {
 
 		p.Text("start a session message")
 		p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-		if got := ggui.Peek(prompt); got != "" {
+		if got := signal.Peek(prompt); got != "" {
 			t.Fatalf("after launch Cmd+Delete: got %q, want empty", got)
 		}
 	})
 
 	t.Run("soft-wrapped visual line", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 		st := m.chatState("s")
 		p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", st) }, ggui.Sz(280, 400))
 		defer p.Close()
@@ -569,8 +571,8 @@ func TestComposerRefusesSendOnClosedFallbackConn(t *testing.T) {
 	conn.Close()
 
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.chatState("s")
 	m.setComposerDraft("s", "do not lose me")
 
@@ -579,10 +581,10 @@ func TestComposerRefusesSendOnClosedFallbackConn(t *testing.T) {
 	if got := m.composerDraft("s"); got != "do not lose me" {
 		t.Fatalf("draft = %q, want preserved %q", got, "do not lose me")
 	}
-	if pending := ggui.Peek(state.pending); len(pending) != 0 {
+	if pending := signal.Peek(state.pending); len(pending) != 0 {
 		t.Fatalf("pending = %+v, want empty on failed fallback send", pending)
 	}
-	if note := ggui.Peek(state.host.note); note == "" {
+	if note := signal.Peek(state.host.note); note == "" {
 		t.Fatal("host note is empty, want visible error message")
 	}
 }
@@ -594,8 +596,8 @@ func TestComposerSubmitsViaHostWhenTermConnClosedOrNil(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.link.setLinked(true)
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp"}})
 
 	sentCh := make(chan *protocol.SessionAction, 2)
 	m.hostDial = func(context.Context) (hostActor, error) {
@@ -705,10 +707,10 @@ func TestSubmitDeliveryUncertainNeverFallsBackToPTYOrRestoresDraft(t *testing.T)
 	}()
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost - 1}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost - 1}})
 	m.link = newDaemonLink(sock, "")
 	m.link.setLinked(true)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-codex", NodeId: "local", Agent: "codex", Project: "/tmp"},
 		{Id: "s-acp", NodeId: "local", Agent: "omp", Headless: true, Caps: protocol.CapChat | protocol.CapACP, Project: "/tmp"},
 	})
@@ -731,12 +733,12 @@ func TestSubmitDeliveryUncertainNeverFallsBackToPTYOrRestoresDraft(t *testing.T)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pCodex.Frame()
-		if note := ggui.Peek(m.chatState("s-codex").host.note); note != "" {
+		if note := signal.Peek(m.chatState("s-codex").host.note); note != "" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if note := ggui.Peek(m.chatState("s-codex").host.note); !strings.Contains(note, "may not have been sent") {
+	if note := signal.Peek(m.chatState("s-codex").host.note); !strings.Contains(note, "may not have been sent") {
 		t.Fatalf("codex note = %q, want uncertain delivery note", note)
 	}
 	if draft := m.composerDraft("s-codex"); draft != "" {
@@ -757,12 +759,12 @@ func TestSubmitDeliveryUncertainNeverFallsBackToPTYOrRestoresDraft(t *testing.T)
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pACP.Frame()
-		if note := ggui.Peek(m.chatState("s-acp").host.note); note != "" {
+		if note := signal.Peek(m.chatState("s-acp").host.note); note != "" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if note := ggui.Peek(m.chatState("s-acp").host.note); !strings.Contains(note, "may not have been sent") {
+	if note := signal.Peek(m.chatState("s-acp").host.note); !strings.Contains(note, "may not have been sent") {
 		t.Fatalf("acp note = %q, want uncertain delivery note", note)
 	}
 	if draft := m.composerDraft("s-acp"); draft != "" {

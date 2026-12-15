@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -70,12 +71,12 @@ func TestSidebarPluginPagesLifecycle(t *testing.T) {
 	if btn, ok := p.Semantics().Find(ggui.RoleButton, "Explorer"); ok {
 		p.Click(ggui.Pt(btn.Rect.Origin.X+btn.Rect.Size.W/2, btn.Rect.Origin.Y+btn.Rect.Size.H/2))
 		p.Frame()
-		if got := ggui.Peek(m.chrome.SidebarPage); got != "plugin:acme-tools/explorer" {
+		if got := signal.Peek(m.chrome.SidebarPage); got != "plugin:acme-tools/explorer" {
 			t.Fatalf("clicking Explorer set SidebarPage = %q, want plugin:acme-tools/explorer", got)
 		}
 		p.Click(ggui.Pt(btn.Rect.Origin.X+btn.Rect.Size.W/2, btn.Rect.Origin.Y+btn.Rect.Size.H/2))
 		p.Frame()
-		if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
+		if got := signal.Peek(m.chrome.SidebarPage); got != "" {
 			t.Fatalf("toggling Explorer off left SidebarPage = %q, want empty", got)
 		}
 	} else {
@@ -83,14 +84,14 @@ func TestSidebarPluginPagesLifecycle(t *testing.T) {
 	}
 
 	// Opening the sidebar view from Settings exits Settings and sets SidebarPage.
-	m.settings.Page.Set("settings")
+	signal.Set(m.settings.Page, "settings")
 	m.openSidebarPage("plugin:acme-tools/explorer")
-	if ggui.Peek(m.settings.Page) != "workspace" || ggui.Peek(m.chrome.SidebarPage) != "plugin:acme-tools/explorer" {
-		t.Fatalf("openSidebarPage state: page=%q sidebarPage=%q", ggui.Peek(m.settings.Page), ggui.Peek(m.chrome.SidebarPage))
+	if signal.Peek(m.settings.Page) != "workspace" || signal.Peek(m.chrome.SidebarPage) != "plugin:acme-tools/explorer" {
+		t.Fatalf("openSidebarPage state: page=%q sidebarPage=%q", signal.Peek(m.settings.Page), signal.Peek(m.chrome.SidebarPage))
 	}
 
 	// Render the central header bar + mainPluginPageView and verify provenance & back button.
-	pages := sidebarPluginBlocks(ggui.Peek(m.plugins.List))
+	pages := sidebarPluginBlocks(signal.Peek(m.plugins.List))
 	if len(pages) != 1 || pages[0].Icon != "compass" {
 		t.Fatalf("sidebarPluginBlocks = %+v", pages)
 	}
@@ -116,20 +117,20 @@ func TestSidebarPluginPagesLifecycle(t *testing.T) {
 
 	// Navigating to a tab or project scope automatically returns central area to workspace.
 	m.showTab("s1")
-	if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
+	if got := signal.Peek(m.chrome.SidebarPage); got != "" {
 		t.Fatalf("showTab did not clear SidebarPage: %q", got)
 	}
 	m.openSidebarPage("plugin:acme-tools/explorer")
 	m.setScope(scopeKey{Section: "proj-a"})
-	if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
+	if got := signal.Peek(m.chrome.SidebarPage); got != "" {
 		t.Fatalf("setScope did not clear SidebarPage: %q", got)
 	}
 
 	// Session open intent from a plugin clears SidebarPage and activates the session.
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s-live", Agent: "claude", Project: "/repo/app", State: protocol.StateRunning}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s-live", Agent: "claude", Project: "/repo/app", State: protocol.StateRunning}})
 	m.openSidebarPage("plugin:acme-tools/explorer")
 	m.dispatchPluginOpen(&protocol.PluginOpen{Kind: "session", Key: "s-live"})
-	if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
+	if got := signal.Peek(m.chrome.SidebarPage); got != "" {
 		t.Fatalf("session intent did not clear SidebarPage: %q", got)
 	}
 	if got := m.layout.peekActiveTab(); got != "s-live" {
@@ -138,7 +139,7 @@ func TestSidebarPluginPagesLifecycle(t *testing.T) {
 
 	// Disabling the plugin removes it from sidebarPluginBlocks and hides the menu.
 	m.setPlugins([]*protocol.PluginInfo{sidebarAndTabPlugin(protocol.PluginDisabled)})
-	if got := sidebarPluginBlocks(ggui.Peek(m.plugins.List)); len(got) != 0 {
+	if got := sidebarPluginBlocks(signal.Peek(m.plugins.List)); len(got) != 0 {
 		t.Fatalf("disabled plugin still listed in sidebarPluginBlocks: %+v", got)
 	}
 	for range 3 {
@@ -249,7 +250,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 	id1 := pluginTabID("plugin:acme-tools/inspector", "item-1")
 	id2 := pluginTabID("plugin:acme-tools/inspector", "item-2")
 	tabs := m.layout.peekTabs()
-	ptabs := ggui.Peek(m.layout.PluginTabs)
+	ptabs := signal.Peek(m.layout.PluginTabs)
 	if len(tabs) != 2 || tabs[0] != id1 || tabs[1] != id2 {
 		t.Fatalf("tabs = %v, want [%s %s]", tabs, id1, id2)
 	}
@@ -289,7 +290,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		Preview: true,
 	})
 	idA := pluginTabID("plugin:acme-tools/inspector", "prev-a")
-	if !ggui.Peek(m.layout.PluginTabs)[idA].Preview {
+	if !signal.Peek(m.layout.PluginTabs)[idA].Preview {
 		t.Fatal("preview plugin tab should have Preview=true")
 	}
 	m.dispatchPluginOpen(&protocol.PluginOpen{
@@ -300,7 +301,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		Preview: true,
 	})
 	idB := pluginTabID("plugin:acme-tools/inspector", "prev-b")
-	ptabs = ggui.Peek(m.layout.PluginTabs)
+	ptabs = signal.Peek(m.layout.PluginTabs)
 	if _, stillA := ptabs[idA]; stillA {
 		t.Fatal("preview A was not replaced by preview B")
 	}
@@ -318,7 +319,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		Preview: true,
 	})
 	idC := pluginTabID("plugin:acme-tools/inspector", "prev-c")
-	ptabs = ggui.Peek(m.layout.PluginTabs)
+	ptabs = signal.Peek(m.layout.PluginTabs)
 	if _, hasB := ptabs[idB]; !hasB {
 		t.Fatal("kept tab B was replaced")
 	}
@@ -332,7 +333,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		Block: "plugin:acme-tools/inspector",
 		Key:   "item-1",
 	})
-	if _, still1 := ggui.Peek(m.layout.PluginTabs)[id1]; still1 {
+	if _, still1 := signal.Peek(m.layout.PluginTabs)[id1]; still1 {
 		t.Fatal("close_tab intent did not close item-1")
 	}
 }
@@ -454,12 +455,12 @@ func TestWorkspaceCenterViewAndSpaceWindowCrossfade(t *testing.T) {
 	// Mid-crossfade both views may still be mounted briefly, then after switchDuration Explorer settles.
 	p.Advance(switchDuration / 2)
 	p.Advance(switchDuration)
-	if got := ggui.Peek(m.chrome.SidebarPage); got != "plugin:acme-tools/explorer" {
+	if got := signal.Peek(m.chrome.SidebarPage); got != "plugin:acme-tools/explorer" {
 		t.Fatalf("SidebarPage = %q, want plugin:acme-tools/explorer", got)
 	}
 	m.clearSidebarPage()
 	p.Advance(switchDuration + 10*time.Millisecond)
-	if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
+	if got := signal.Peek(m.chrome.SidebarPage); got != "" {
 		t.Fatalf("SidebarPage after clear = %q, want empty", got)
 	}
 
@@ -472,9 +473,9 @@ func TestWorkspaceCenterViewAndSpaceWindowCrossfade(t *testing.T) {
 	}, ggui.Sz(900, 600))
 	defer pSpace.Close()
 	pSpace.Frame()
-	sw.sidebarPage.Set("plugin:acme-tools/explorer")
+	signal.Set(sw.sidebarPage, "plugin:acme-tools/explorer")
 	pSpace.Advance(switchDuration + 10*time.Millisecond)
-	sw.sidebarPage.Set("")
+	signal.Set(sw.sidebarPage, "")
 	pSpace.Advance(switchDuration + 10*time.Millisecond)
 }
 
@@ -500,7 +501,7 @@ func TestASidebarViewsAsideStandsInTheRightPanel(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m, p := windowProbe(t, windowView, func(m *model) {
 		m.setPlugins([]*protocol.PluginInfo{asidePlugin(), sidebarAndTabPlugin(protocol.PluginRunning)})
-		m.chrome.DetailTab.Set(gitTab)
+		signal.Set(m.chrome.DetailTab, gitTab)
 	})
 	settle := func() {
 		for range 3 {
@@ -511,7 +512,7 @@ func TestASidebarViewsAsideStandsInTheRightPanel(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Fleet Detail"); ok {
 		t.Fatalf("the aside is drawn with its view closed:\n%s", p.Semantics().String())
 	}
-	if !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
+	if !signal.Untrack(func() bool { return m.blockShown(gitTab) }) {
 		t.Fatal("the panel's own tab is not shown to begin with")
 	}
 
@@ -521,20 +522,20 @@ func TestASidebarViewsAsideStandsInTheRightPanel(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Files"); ok {
 		t.Fatalf("the panel's own tabs are drawn under the aside:\n%s", p.Semantics().String())
 	}
-	if aside.Origin.X < own.Origin.X-1 || aside.Origin.X > own.Origin.X+ggui.Peek(m.chrome.DetailsWidth) {
+	if aside.Origin.X < own.Origin.X-1 || aside.Origin.X > own.Origin.X+signal.Peek(m.chrome.DetailsWidth) {
 		t.Fatalf("the aside is at %v, the right panel's tabs having been at %v", aside, own)
 	}
-	if ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
+	if signal.Untrack(func() bool { return m.blockShown(gitTab) }) {
 		t.Fatal("a tab under the aside counts as shown")
 	}
 
 	// The panel is still the user's to close.
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	settle()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Fleet Detail"); ok {
 		t.Fatalf("the aside is drawn with the right panel closed:\n%s", p.Semantics().String())
 	}
-	m.chrome.DetailsOpen.Set(true)
+	signal.Set(m.chrome.DetailsOpen, true)
 	settle()
 	findNode(t, p, ggui.RoleText, "Fleet Detail")
 
@@ -549,8 +550,8 @@ func TestASidebarViewsAsideStandsInTheRightPanel(t *testing.T) {
 	if back := findNode(t, p, ggui.RoleButton, "Files"); back != own {
 		t.Fatalf("the panel's tabs came back at %v, having been at %v", back, own)
 	}
-	if ggui.Peek(m.chrome.DetailTab) != gitTab || !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
-		t.Fatalf("the panel came back on %q", ggui.Peek(m.chrome.DetailTab))
+	if signal.Peek(m.chrome.DetailTab) != gitTab || !signal.Untrack(func() bool { return m.blockShown(gitTab) }) {
+		t.Fatalf("the panel came back on %q", signal.Peek(m.chrome.DetailTab))
 	}
 }
 
@@ -574,7 +575,7 @@ func TestASidebarViewsAsideWithoutARightPanel(t *testing.T) {
 
 	m := newModel(config.Default(), "")
 	withAside(m)
-	pg, ok := findSidebarPage(sidebarPluginBlocks(ggui.Peek(m.plugins.List)), "plugin:fleet/map")
+	pg, ok := findSidebarPage(sidebarPluginBlocks(signal.Peek(m.plugins.List)), "plugin:fleet/map")
 	if !ok {
 		t.Fatal("the view is not a sidebar page")
 	}

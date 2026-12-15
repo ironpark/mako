@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/gostty/input"
-
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+	"github.com/ironpark/gostty/input"
 
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -99,7 +99,7 @@ func newTestTerminal(t *testing.T) (*fakeLink, *Conn, *ggui.Probe) {
 	}
 	p := ggui.NewProbe(widget.Column(
 		otherTarget(), // a second focus target, which Tab must not reach
-		widget.Expanded(NewView(conn, defaultStyle, false)),
+		widget.Expanded(surface.Widget(NewView(conn, defaultStyle, false))),
 	).Stretch(), ggui.Sz(800, 500))
 	t.Cleanup(func() {
 		p.Close()
@@ -112,7 +112,7 @@ func newTestTerminal(t *testing.T) (*fakeLink, *Conn, *ggui.Probe) {
 
 // otherTarget is a focusable widget above the terminal.
 func otherTarget() ggui.Widget {
-	return widget.Focus(widget.Box().Size(800, 40))
+	return widget.Focus(widget.EmptyBox().Size(800, 40))
 }
 
 func TestTypingReachesThePTY(t *testing.T) {
@@ -233,7 +233,7 @@ func TestDragSelectsAndCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewProbe(view, ggui.Sz(800, 400))
+	p := ggui.NewProbe(surface.Widget(view), ggui.Sz(800, 400))
 	defer func() { p.Close(); close(link.in); conn.Close() }()
 	link.output(t, "hello world\r\n")
 	waitFor(t, func() bool { p.Frame(); return strings.Contains(screenText(conn), "hello world") })
@@ -285,7 +285,7 @@ func TestMouseGoesToAProgramThatAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewProbe(view, ggui.Sz(800, 400))
+	p := ggui.NewProbe(surface.Widget(view), ggui.Sz(800, 400))
 	defer func() { p.Close(); close(link.in); conn.Close() }()
 	link.output(t, "\x1b[?1000h\x1b[?1006h") // button events, SGR encoding
 	waitFor(t, func() bool { return conn.mouseReported() })
@@ -393,7 +393,7 @@ func TestTheWheelGoesToATUIThatAsked(t *testing.T) {
 			t.Fatal(err)
 		}
 		view := NewView(conn, defaultStyle, false)
-		p := ggui.NewProbe(view, ggui.Sz(800, 400))
+		p := ggui.NewProbe(surface.Widget(view), ggui.Sz(800, 400))
 		if replay {
 			// A snapshot resets the terminal, then its text follows.
 			link.in <- &protocol.StreamEvent{Kind: protocol.EventSnapshot, Snapshot: &protocol.Snapshot{Cols: 80, Rows: 24}}
@@ -427,7 +427,7 @@ func TestTheWheelWaitsForTheProgram(t *testing.T) {
 	defer conn.Close()
 	defer close(link.in)
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewProbe(view, ggui.Sz(800, 400))
+	p := ggui.NewProbe(surface.Widget(view), ggui.Sz(800, 400))
 	defer p.Close()
 	link.output(t, "\x1b[?1049h\x1b[?1003h\x1b[?1006hthe agent's screen")
 	waitFor(t, func() bool { return conn.mouseReported() })
@@ -513,7 +513,7 @@ func TestATerminalNotShownKeepsTheScreenItCopied(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewProbe(widget.Column(otherTarget(), widget.Expanded(view)).Stretch(), ggui.Sz(800, 400))
+	p := ggui.NewProbe(widget.Column(otherTarget(), widget.Expanded(surface.Widget(view))).Stretch(), ggui.Sz(800, 400))
 	defer func() { p.Close(); close(link.in); conn.Close() }()
 	img := ggfx.NewImage(800, 400)
 	p.Draw(img)
@@ -589,7 +589,7 @@ func TestProbeScrollPixelsScrollsViewportAndMouseTUI(t *testing.T) {
 	defer close(link.in)
 
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewProbe(view, ggui.Sz(640, 260))
+	p := ggui.NewProbe(surface.Widget(view), ggui.Sz(640, 260))
 	defer p.Close()
 
 	var b strings.Builder
@@ -724,7 +724,7 @@ func newStepTerminal(t *testing.T, style func() Style) (*fakeLink, *View, *ggui.
 		t.Fatal(err)
 	}
 	view := NewView(conn, style, false)
-	p := ggui.NewWindowProbe(func() ggui.Widget { return view }, ggui.Sz(640, 320))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return surface.Widget(view) }, ggui.Sz(640, 320))
 	t.Cleanup(func() { view.Release(); p.Close(); close(link.in); conn.Close() })
 	p.Step(0)
 	p.Click(ggui.Pt(200, 150))
@@ -789,7 +789,7 @@ func TestSentSyllableIsNoLongerHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewProbe(view, ggui.Sz(640, 320))
+	p := ggui.NewProbe(surface.Widget(view), ggui.Sz(640, 320))
 	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
 	p.Click(ggui.Pt(200, 150))
 	p.Post(func() {

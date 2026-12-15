@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -46,7 +47,7 @@ func daemonApp(t *testing.T) (*model, *ggui.Probe) {
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	probeUntil(t, p, "the app's daemon", func() bool { return signal.Peek(m.sessions.Conn).OK })
 	return m, p
 }
 
@@ -121,7 +122,7 @@ func TestATunnelCarriesConnections(t *testing.T) {
 	if tun.Local == port {
 		t.Fatal("the tunnel took a port that was taken")
 	}
-	if got := ggui.Peek(m.Tunnels.List); len(got) != 1 || got[0] != tun {
+	if got := signal.Peek(m.Tunnels.List); len(got) != 1 || got[0] != tun {
 		t.Fatalf("tunnels listed: %v", got)
 	}
 	resp, err := http.Get("http://localhost:" + strconv.Itoa(tun.Local) + "/x")
@@ -178,8 +179,8 @@ func TestThePickerChoosesAFolderOnTheNode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	self := ggui.Peek(m.sessions.Conn).Self.GetId()
-	m.Prefs.Update(func(pr prefs) prefs {
+	self := signal.Peek(m.sessions.Conn).Self.GetId()
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Projects = append(pr.Projects, keptProject{Node: self, Path: dir})
 		return pr
 	})
@@ -187,26 +188,26 @@ func TestThePickerChoosesAFolderOnTheNode(t *testing.T) {
 	m.pickFolder(l)
 	listed := func() []string {
 		var names []string
-		for _, it := range m.children(dirItem(self, ggui.Peek(m.Pick.Path))) {
+		for _, it := range m.children(dirItem(self, signal.Peek(m.Pick.Path))) {
 			if it.Dir {
 				names = append(names, it.Name)
 			}
 		}
 		return names
 	}
-	probeUntil(t, p, "the picker", func() bool { return ggui.Peek(m.Pick.On) && len(listed()) == 2 })
+	probeUntil(t, p, "the picker", func() bool { return signal.Peek(m.Pick.On) && len(listed()) == 2 })
 	if got := listed(); got[0] != "app" || got[1] != "lib" {
 		t.Fatalf("folders = %v", got)
 	}
 	m.Pick.goTo(filepath.Join(dir, "app"))
 	m.Pick.goBack(false)
-	if ggui.Peek(m.Pick.Path) != dir || len(ggui.Peek(m.Pick.History).Ahead) != 1 {
-		t.Fatalf("back at %q", ggui.Peek(m.Pick.Path))
+	if signal.Peek(m.Pick.Path) != dir || len(signal.Peek(m.Pick.History).Ahead) != 1 {
+		t.Fatalf("back at %q", signal.Peek(m.Pick.Path))
 	}
-	m.Pick.Sel.Set(dirKey(self, filepath.Join(dir, "lib")))
-	m.closePicker(ggui.Untrack(m.Pick.picked))
+	signal.Set(m.Pick.Sel, dirKey(self, filepath.Join(dir, "lib")))
+	m.closePicker(signal.Untrack(m.Pick.picked))
 	p.Frame()
-	if f := ggui.Peek(l.Form); f.Project != filepath.Join(dir, "lib") || ggui.Peek(m.Pick.On) || !m.launching() {
+	if f := signal.Peek(l.Form); f.Project != filepath.Join(dir, "lib") || signal.Peek(m.Pick.On) || !m.launching() {
 		t.Fatalf("form = %+v", f)
 	}
 	if got := m.recentFolders(self, 6); len(got) == 0 || got[0] != dir {

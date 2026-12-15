@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -142,7 +143,7 @@ func (m *model) forward(node string, port int, done func(tunnelInfo)) {
 				m.toaster.Push(ui.Toast(Tf("Could not reach port %d on %s", port, where), err.Error()).Destructive())
 				return
 			}
-			ts.List.Set(m.tunnelList())
+			signal.Set(ts.List, m.tunnelList())
 			body := Tf("localhost:%d here reaches it.", t.Local)
 			if t.Local != port {
 				body = Tf("Port %d is taken here; localhost:%d reaches it.", port, t.Local)
@@ -236,7 +237,7 @@ func (m *model) stopTunnel(t tunnelInfo) {
 		delete(ts.open, key)
 	}
 	ts.mu.Unlock()
-	ts.List.Set(m.tunnelList())
+	signal.Set(ts.List, m.tunnelList())
 }
 
 // closeTunnels stops every tunnel, as the window closes.
@@ -254,20 +255,20 @@ func (m *model) closeTunnels() {
 func (m *model) askTunnel(node string) {
 	ts := m.Tunnels
 	ts.askNode = node
-	ts.Port.Set("")
-	ts.Err.Set("")
-	ts.AskOpen.Set(true)
+	signal.Set(ts.Port, "")
+	signal.Set(ts.Err, "")
+	signal.Set(ts.AskOpen, true)
 }
 
 // submitTunnel forwards the port asked for, and opens it in the browser.
 func (m *model) submitTunnel() {
 	ts := m.Tunnels
-	port, err := strconv.Atoi(strings.TrimSpace(ggui.Peek(ts.Port)))
+	port, err := strconv.Atoi(strings.TrimSpace(signal.Peek(ts.Port)))
 	if err != nil || port <= 0 || port > 65535 {
-		ts.Err.Set(T("Enter a port, from 1 to 65535."))
+		signal.Set(ts.Err, T("Enter a port, from 1 to 65535."))
 		return
 	}
-	ts.AskOpen.Set(false)
+	signal.Set(ts.AskOpen, false)
 	m.forward(ts.askNode, port, func(t tunnelInfo) { openLocal(t.Local) })
 }
 
@@ -276,19 +277,19 @@ func (m *model) submitTunnel() {
 func tunnelsMenu(m *model) ggui.Widget {
 	return ggui.View(m.Tunnels.List, func(list []tunnelInfo) ggui.Widget {
 		if len(list) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		nodes := m.sessions.peekNodes()
-		var items []ggui.Widget
+		var items []ui.MenuEntry
 		for i, t := range list {
 			if i > 0 {
 				items = append(items, ui.MenuSeparator())
 			}
 			name := fmt.Sprintf("%s:%d", nodeName(nodes, t.Node), t.Port)
 			items = append(items,
-				ui.MenuItem(Tf("Open %s (localhost:%d)", name, t.Local), func() { openLocal(t.Local) }),
-				ui.MenuItem(Tf("Copy localhost:%d", t.Local), func() { ggui.CurrentClipboard().Write(fmt.Sprintf("localhost:%d", t.Local)) }),
-				ui.MenuItem(Tf("Stop forwarding %s", name), func() { m.stopTunnel(t) }),
+				ui.MenuItem(Tf("Open %s (localhost:%d)", name, t.Local), func(ggui.UI) { openLocal(t.Local) }),
+				ui.MenuItem(Tf("Copy localhost:%d", t.Local), func(ggui.UI) { ggui.CurrentClipboard().Write(fmt.Sprintf("localhost:%d", t.Local)) }),
+				ui.MenuItem(Tf("Stop forwarding %s", name), func(ggui.UI) { m.stopTunnel(t) }),
 			)
 		}
 		return iconMenu(ui.MenuWith(icon("arrow-right-left"), items...).Name(Tf("%d ports forwarded", len(list))), 6)

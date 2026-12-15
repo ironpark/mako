@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -143,7 +144,7 @@ func heldSecretsCard(m *model) ggui.Widget {
 		}
 		seq++
 		n := seq
-		ggui.Async(func() (heldSecrets, error) {
+		signal.Async(func() (heldSecrets, error) {
 			defer wg.Done()
 			if dirErr != nil {
 				return heldSecrets{}, dirErr
@@ -155,16 +156,16 @@ func heldSecretsCard(m *model) ggui.Widget {
 			}
 			if err != nil {
 				h = heldSecrets{Err: err.Error()}
-				staleKeys.Set(nil)
-				held.Set(h)
+				signal.Set(staleKeys, nil)
+				signal.Set(held, h)
 				return
 			}
 			if !auto {
-				staleKeys.Set(nil)
-				held.Set(h)
+				signal.Set(staleKeys, nil)
+				signal.Set(held, h)
 				return
 			}
-			prev := ggui.Peek(held).List
+			prev := signal.Peek(held).List
 			prevByKey := make(map[string]config.HeldSecretConsumer, len(prev))
 			for _, c := range prev {
 				prevByKey[c.Key] = c
@@ -182,11 +183,11 @@ func heldSecretsCard(m *model) ggui.Widget {
 			if len(stale) == 0 {
 				stale = nil
 			}
-			staleKeys.Set(stale)
-			held.Set(heldSecrets{List: merged})
+			signal.Set(staleKeys, stale)
+			signal.Set(held, heldSecrets{List: merged})
 		})
 	}
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		mu.Lock()
 		closed = false
 		mu.Unlock()
@@ -203,10 +204,10 @@ func heldSecretsCard(m *model) ggui.Widget {
 		}
 	})
 	approve := func(h config.HeldSecretConsumer) {
-		if ggui.Peek(busy) != "" {
+		if signal.Peek(busy) != "" {
 			return
 		}
-		if ggui.Peek(staleKeys)[h.Key] {
+		if signal.Peek(staleKeys)[h.Key] {
 			load(false)
 			return
 		}
@@ -214,40 +215,40 @@ func heldSecretsCard(m *model) ggui.Widget {
 		if !admit() {
 			return
 		}
-		busy.Set(h.Key)
-		note.Set("")
+		signal.Set(busy, h.Key)
+		signal.Set(note, "")
 		label := secretConsumerLabel(h.Key)
-		ggui.Async(func() (struct{}, error) {
+		signal.Async(func() (struct{}, error) {
 			defer wg.Done()
 			if dirErr != nil {
 				return struct{}{}, dirErr
 			}
 			return struct{}{}, approveHeldSecret(dir, h)
 		}, func(_ struct{}, err error) {
-			busy.Set("")
+			signal.Set(busy, "")
 			switch {
 			case errors.Is(err, secretref.ErrChanged):
 				// Its row, as it was shown, goes until read again, so
 				// that it cannot be approved again unread.
-				shown := ggui.Peek(held)
+				shown := signal.Peek(held)
 				shown.List = slices.DeleteFunc(slices.Clone(shown.List), func(c config.HeldSecretConsumer) bool { return c.Key == h.Key })
-				held.Set(shown)
-				note.Set(Tf("%s changed since it was shown. Review it again.", label))
+				signal.Set(held, shown)
+				signal.Set(note, Tf("%s changed since it was shown. Review it again.", label))
 			case err != nil:
-				note.Set(Tf("Could not approve %s: %v", label, err))
+				signal.Set(note, Tf("Could not approve %s: %v", label, err))
 			default:
-				note.Set(Tf("%s may read its secret references.", label))
+				signal.Set(note, Tf("%s may read its secret references.", label))
 			}
 			load(false)
 		})
 	}
 
 	return ggui.Reactive(func() ggui.Widget {
-		h := held.Get()
-		msg := note.Get()
-		stale := staleKeys.Get()
+		h := signal.Get(held)
+		msg := signal.Get(note)
+		stale := signal.Get(staleKeys)
 		if len(h.List) == 0 && h.Err == "" && msg == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		var body []ggui.Widget
 		if msg != "" {
@@ -257,7 +258,7 @@ func heldSecretsCard(m *model) ggui.Widget {
 			body = append(body, muted(widget.Text(Tf("Could not read the commands waiting for approval: %s", h.Err)).Size(12.5)))
 		}
 		if len(h.List) > 0 {
-			waiting := busy.Get()
+			waiting := signal.Get(busy)
 			rows := make([]ggui.Widget, 0, len(h.List))
 			for _, c := range h.List {
 				rows = append(rows, heldSecretRow(c, waiting, stale[c.Key], approve, func() { load(false) }))
@@ -285,11 +286,11 @@ func heldSecretRow(c config.HeldSecretConsumer, busy string, stale bool, approve
 	var button ggui.Widget
 	switch {
 	case stale:
-		button = ui.Button(T("Review again"), reload).Outline().Name(Tf("Review %s again", label)).Disabled(busy != "")
+		button = ui.Button(T("Review again"), signal.Action(reload)).Outline().Name(Tf("Review %s again", label)).Disabled(busy != "")
 	case busy == c.Key:
-		button = ui.Button(T("Approving…"), func() {}).Name(Tf("Approve %s", label)).Disabled(true)
+		button = ui.Button(T("Approving…"), func(ggui.UI) {}).Name(Tf("Approve %s", label)).Disabled(true)
 	default:
-		button = ui.Button(T("Approve"), func() { approve(c) }).Name(Tf("Approve %s", label)).Disabled(busy != "")
+		button = ui.Button(T("Approve"), func(ggui.UI) { approve(c) }).Name(Tf("Approve %s", label)).Disabled(busy != "")
 	}
 	return widget.Box(widget.Row(
 		widget.Expanded(widget.Column(text...).Gap(3).Stretch()),

@@ -7,7 +7,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -145,9 +147,9 @@ func TestDraftAgentLaunchCapsHidesNativeTogglesForUnsavedWrapper(t *testing.T) {
 	}
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: selfNode})
-	m.sessions.Nodes.Set([]*protocol.Node{selfNode})
-	m.settings.AgentDraft.Set([]agentDraft{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: selfNode})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{selfNode})
+	signal.Set(m.settings.AgentDraft, []agentDraft{
 		{ID: 1, Agent: "claude", Command: ""},
 	})
 
@@ -167,7 +169,7 @@ func TestDraftAgentLaunchCapsHidesNativeTogglesForUnsavedWrapper(t *testing.T) {
 	}
 
 	// Typing an unsaved custom wrapper Command immediately hides both native sections.
-	m.settings.AgentDraft.Set([]agentDraft{
+	signal.Set(m.settings.AgentDraft, []agentDraft{
 		{ID: 1, Agent: "claude", Command: "/usr/local/bin/my-wrapper"},
 	})
 	probe.Frame()
@@ -177,7 +179,7 @@ func TestDraftAgentLaunchCapsHidesNativeTogglesForUnsavedWrapper(t *testing.T) {
 	}
 
 	// Switching to a native claude path restores the toggles reactively.
-	m.settings.AgentDraft.Set([]agentDraft{
+	signal.Set(m.settings.AgentDraft, []agentDraft{
 		{ID: 1, Agent: "claude", Command: "/opt/homebrew/bin/claude"},
 	})
 	probe.Frame()
@@ -187,7 +189,7 @@ func TestDraftAgentLaunchCapsHidesNativeTogglesForUnsavedWrapper(t *testing.T) {
 	}
 
 	// Switching Protocol to ACP hides them reactively.
-	m.settings.AgentDraft.Set([]agentDraft{
+	signal.Set(m.settings.AgentDraft, []agentDraft{
 		{ID: 1, Agent: "claude", Command: "", Protocol: agentspec.ProtocolACP},
 	})
 	probe.Frame()

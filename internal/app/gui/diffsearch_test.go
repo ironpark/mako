@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -58,24 +59,24 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 	// 1. On a session tab, Cmd+F (openFind) opens session find, NOT diff search.
 	m.showTab("sess-1")
 	m.openFind()
-	if !ggui.Peek(m.overlays.FindOpen) || ggui.Peek(m.diffSearch.Open) {
-		t.Fatalf("on session tab: FindOpen=%v diffSearch.Open=%v, want true/false", ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.diffSearch.Open))
+	if !signal.Peek(m.overlays.FindOpen) || signal.Peek(m.diffSearch.Open) {
+		t.Fatalf("on session tab: FindOpen=%v diffSearch.Open=%v, want true/false", signal.Peek(m.overlays.FindOpen), signal.Peek(m.diffSearch.Open))
 	}
-	m.overlays.FindOpen.Set(false)
+	signal.Set(m.overlays.FindOpen, false)
 
 	// 2. On a native diff tab, Cmd+F opens workspace-level diff search, NOT session find.
 	root := fileRoot{Node: "n1", Path: "/repo"}
 	f1 := &protocol.GitFile{Path: "a.go", Status: protocol.GitModified}
 	m.openDiffFrom(diffTab{Root: root, Repo: "/repo", Scope: protocol.DiffScopeUncommitted}, f1, true)
 	m.openFind()
-	if ggui.Peek(m.overlays.FindOpen) || !ggui.Peek(m.diffSearch.Open) {
-		t.Fatalf("on diff tab: FindOpen=%v diffSearch.Open=%v, want false/true", ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.diffSearch.Open))
+	if signal.Peek(m.overlays.FindOpen) || !signal.Peek(m.diffSearch.Open) {
+		t.Fatalf("on diff tab: FindOpen=%v diffSearch.Open=%v, want false/true", signal.Peek(m.overlays.FindOpen), signal.Peek(m.diffSearch.Open))
 	}
 
 	// 3. Stepping across files reuses the preview diff tab without closing or resetting search state.
-	m.diffSearch.Query.Set("needle")
-	m.diffSearch.Result.Set(diffSearchSnapshot{
-		Target:   ggui.Peek(m.diffSearch.Target),
+	signal.Set(m.diffSearch.Query, "needle")
+	signal.Set(m.diffSearch.Result, diffSearchSnapshot{
+		Target:   signal.Peek(m.diffSearch.Target),
 		Query:    "needle",
 		Complete: true,
 		Matches: []*protocol.GitDiffSearchMatch{
@@ -88,10 +89,10 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 	})
 
 	m.stepDiffSearch(1)
-	if got := ggui.Peek(m.diffSearch.Result).ActiveIdx; got != 1 {
+	if got := signal.Peek(m.diffSearch.Result).ActiveIdx; got != 1 {
 		t.Fatalf("ActiveIdx = %d, want 1", got)
 	}
-	if !ggui.Peek(m.diffSearch.Open) {
+	if !signal.Peek(m.diffSearch.Open) {
 		t.Fatal("diffSearch closed while stepping across files")
 	}
 	if sel := m.layout.peekActiveTab(); !strings.HasSuffix(sel, "b.go") {
@@ -103,7 +104,7 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 
 	// Stepping onto a drawer_only match advances ActiveIdx without replacing the open tab.
 	m.stepDiffSearch(1)
-	if got := ggui.Peek(m.diffSearch.Result).ActiveIdx; got != 2 {
+	if got := signal.Peek(m.diffSearch.Result).ActiveIdx; got != 2 {
 		t.Fatalf("ActiveIdx = %d, want 2", got)
 	}
 	if sel := m.layout.peekActiveTab(); !strings.HasSuffix(sel, "b.go") {
@@ -121,10 +122,10 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 		SessionId:  "s-99",
 		Checkpoint: "deadbeef1234",
 	})
-	if !ggui.Peek(m.diffSearch.Open) {
+	if !signal.Peek(m.diffSearch.Open) {
 		t.Fatal("search_diff intent did not open diffSearch")
 	}
-	tgt := ggui.Peek(m.diffSearch.Target)
+	tgt := signal.Peek(m.diffSearch.Target)
 	// Symbolic latest_turn targets keep SessionID and leave Checkpoint empty so
 	// a failed capture on the current turn never falls back to a prior SHA.
 	if tgt.Scope != protocol.DiffScopeLatestTurn || tgt.SessionID != "s-99" || tgt.Checkpoint != "" {
@@ -182,12 +183,12 @@ func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) 
 	if m.supportsDiffScopes("") {
 		t.Fatal("supportsDiffScopes should return false when Conn.Self is nil")
 	}
-	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes - 1}})
+	signal.Set(m.sessions.Conn, connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes - 1}})
 	if m.supportsDiffScopes("") {
 		t.Fatal("supportsDiffScopes should return false when local daemon predates RevisionDiffScopes")
 	}
-	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes}})
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Conn, connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		{Id: "peer-old", Revision: protocol.RevisionDiffScopes - 1},
 		{Id: "peer-new", Revision: protocol.RevisionDiffScopes},
 	})
@@ -223,8 +224,8 @@ func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) 
 	t1 := diffSearchTarget{Root: fileRoot{Node: "local", Path: "/repoA"}, Repo: "/repoA", Scope: protocol.DiffScopeUncommitted}
 	t2 := diffSearchTarget{Root: fileRoot{Node: "local", Path: "/repoB"}, Repo: "/repoB", Scope: protocol.DiffScopeBranch, Base: "main"}
 	m.openDiffSearchTarget(t1)
-	m.diffSearch.Query.Set("  indented  ")
-	m.diffSearch.Result.Set(diffSearchSnapshot{
+	signal.Set(m.diffSearch.Query, "  indented  ")
+	signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 		Target:    t1,
 		Query:     "  indented  ",
 		Complete:  true,
@@ -232,15 +233,15 @@ func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) 
 		ActiveIdx: 0,
 	})
 	m.openDiffSearchTarget(t2)
-	afterRetarget := ggui.Peek(m.diffSearch.Result)
+	afterRetarget := signal.Peek(m.diffSearch.Result)
 	if len(afterRetarget.Matches) != 0 || afterRetarget.Target != t2 {
 		t.Fatalf("retarget retained stale matches: %+v", afterRetarget)
 	}
 	// Closing while Loading marks Complete=false so reopen triggers restart.
-	m.diffSearch.Result.Set(diffSearchSnapshot{Target: t2, Query: "  indented  ", Loading: true, Complete: false, ActiveIdx: -1})
+	signal.Set(m.diffSearch.Result, diffSearchSnapshot{Target: t2, Query: "  indented  ", Loading: true, Complete: false, ActiveIdx: -1})
 	m.closeDiffSearch()
-	if ggui.Peek(m.diffSearch.Result).Loading || ggui.Peek(m.diffSearch.Result).Complete {
-		t.Fatalf("expected closed in-flight snapshot to have Loading=false Complete=false, got %+v", ggui.Peek(m.diffSearch.Result))
+	if signal.Peek(m.diffSearch.Result).Loading || signal.Peek(m.diffSearch.Result).Complete {
+		t.Fatalf("expected closed in-flight snapshot to have Loading=false Complete=false, got %+v", signal.Peek(m.diffSearch.Result))
 	}
 
 	// P1 #4: Disabled group reload clears symbolic checkpoint & search matches and surfaces error.
@@ -250,15 +251,15 @@ func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) 
 		Scope:     protocol.DiffScopeLatestTurn,
 		SessionID: "s1",
 	})
-	m.diffSearch.Result.Set(diffSearchSnapshot{
-		Target:    ggui.Peek(m.diffSearch.Target),
+	signal.Set(m.diffSearch.Result, diffSearchSnapshot{
+		Target:    signal.Peek(m.diffSearch.Target),
 		Query:     "foo",
 		Complete:  true,
 		Matches:   []*protocol.GitDiffSearchMatch{{Path: "a.go"}},
 		ActiveIdx: 0,
 	})
 	m.diffSearchGroupReloaded(symbolic.group(), "", "No checkpoint was captured for the current turn.")
-	if res := ggui.Peek(m.diffSearch.Result); len(res.Matches) != 0 || res.Err == "" {
+	if res := signal.Peek(m.diffSearch.Result); len(res.Matches) != 0 || res.Err == "" {
 		t.Fatalf("expected disabled reload to clear matches and set Err, got %+v", res)
 	}
 
@@ -275,12 +276,12 @@ func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) 
 	// opening session Find closes diff search.
 	sw := &spaceWindowState{spaceID: "space-42", context: ggui.State(""), scope: ggui.State(scopeKey{}), focusGroup: ggui.State(0)}
 	m.openDiffSearchTargetIn(sw, t1)
-	if ggui.Peek(m.diffSearch.Owner) != "space-42" || m.diffSearch.ownerSW != sw {
-		t.Fatalf("expected Space window ownership space-42, got %q", ggui.Peek(m.diffSearch.Owner))
+	if signal.Peek(m.diffSearch.Owner) != "space-42" || m.diffSearch.ownerSW != sw {
+		t.Fatalf("expected Space window ownership space-42, got %q", signal.Peek(m.diffSearch.Owner))
 	}
-	m.layout.Selected.Set("sess-1")
+	signal.Set(m.layout.Selected, "sess-1")
 	m.openFind()
-	if ggui.Peek(m.diffSearch.Open) {
+	if signal.Peek(m.diffSearch.Open) {
 		t.Fatal("opening session Find should close diff search overlay")
 	}
 

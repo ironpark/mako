@@ -16,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -116,7 +117,7 @@ func TestAddingAndRemovingProfiles(t *testing.T) {
 	m.addProfile("claude")
 	m.addProfile("claude")
 	var names []string
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" && r.IsProfile {
 			names = append(names, r.Profile)
 		}
@@ -130,9 +131,9 @@ func TestAddingAndRemovingProfiles(t *testing.T) {
 	if err := m.addAgent("lazygit"); err != nil {
 		t.Fatal(err)
 	}
-	rows := ggui.Peek(m.settings.AgentDraft)
+	rows := signal.Peek(m.settings.AgentDraft)
 	m.removeAgentRow(rows[slices.IndexFunc(rows, func(r agentDraft) bool { return r.Agent == "claude" && !r.IsProfile })].ID)
-	if slices.ContainsFunc(ggui.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return r.Agent == "claude" }) {
+	if slices.ContainsFunc(signal.Peek(m.settings.AgentDraft), func(r agentDraft) bool { return r.Agent == "claude" }) {
 		t.Fatal("removing an agent left its profiles")
 	}
 }
@@ -144,8 +145,8 @@ func TestSettingsDeveloperPinnedAtBottom(t *testing.T) {
 		t.Fatalf("expected Developer as the bottom-pinned last nav group, got %+v", last)
 	}
 	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("general")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "general")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
@@ -174,7 +175,7 @@ func TestSettingsDeveloperPinnedAtBottom(t *testing.T) {
 	for range 3 {
 		p.Frame()
 	}
-	if got := ggui.Peek(m.settings.Section); got != "developer" {
+	if got := signal.Peek(m.settings.Section); got != "developer" {
 		t.Fatalf("tapping Developer selected %q, want developer", got)
 	}
 }
@@ -182,8 +183,8 @@ func TestSettingsDeveloperPinnedAtBottom(t *testing.T) {
 func TestSettingsWideScreenLayout(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("general")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "general")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
@@ -235,7 +236,7 @@ func TestSettingsWideScreenLayout(t *testing.T) {
 	// Daemon (with merged Host + Discovery), and Shell use two columns.
 	p.Resize(ggui.Sz(1680, 960))
 
-	m.settings.Section.Set("appearance")
+	signal.Set(m.settings.Section, "appearance")
 	step()
 	paneGlow, ok := p.Semantics().Find(ggui.RoleSwitch, T("Glow round the current pane"))
 	if !ok {
@@ -262,7 +263,7 @@ func TestSettingsWideScreenLayout(t *testing.T) {
 			cursorStyle.Rect.Origin.X, lineHeight.Rect.Origin.X+lineHeight.Rect.Size.W)
 	}
 
-	m.settings.Section.Set("daemon")
+	signal.Set(m.settings.Section, "daemon")
 	step()
 	nodeName, ok := p.Semantics().Find(ggui.RoleTextField, T("Node name"))
 	if !ok {
@@ -319,7 +320,7 @@ func TestSettingsWideScreenLayout(t *testing.T) {
 		t.Fatalf("Agents & extensions sections = %v, want %v", agentIDs, wantAgentIDs)
 	}
 
-	m.settings.Section.Set("shell")
+	signal.Set(m.settings.Section, "shell")
 	step()
 	shellProg, ok := p.Semantics().Find(ggui.RoleTextField, T("Shell program"))
 	if !ok {
@@ -494,9 +495,9 @@ func TestSaveHostAsksForARestartWhenTheMeshChanges(t *testing.T) {
 	m := newModel(onDisk(t, cfg), "")
 	d := draftFrom(cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Restart makod for the daemon to use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Restart makod for the daemon to use it.") {
 		t.Fatalf("note = %q", note)
 	}
 }
@@ -523,16 +524,16 @@ func TestMeshRouterShownFollowsSaves(t *testing.T) {
 	}
 	d := draftFrom(m.cfg)
 	d.Listen = ":4243"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.MeshNetID = "43"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	p.Frame()
 	m.saveHost()
 	p.Frame()
 	if m.cfg.P2P.Mesh.NetID != 43 {
-		t.Fatalf("saved net_id %d: %s", m.cfg.P2P.Mesh.NetID, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved net_id %d: %s", m.cfg.P2P.Mesh.NetID, signal.Peek(m.settings.HostNote))
 	}
 	if page := p.Semantics().String(); strings.Contains(page, "h42") {
 		t.Fatalf("after moving to mesh 43:\n%s", page)
@@ -546,9 +547,9 @@ func TestSaveHostShellAloneAsksNoRestart(t *testing.T) {
 	m := newModel(config.Default(), "")
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 		t.Fatalf("note = %q", note)
 	}
 }
@@ -572,11 +573,11 @@ func TestSaveHostShellAloneOnAMesh(t *testing.T) {
 		m := newModel(onDisk(t, cfg), "")
 		d := draftFrom(m.cfg)
 		d.ShellArgs = "-l"
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
-		restart := ggui.Peek(m.settings.HostNote) == T("Saved. Restart makod for the daemon to use it.")
+		restart := signal.Peek(m.settings.HostNote) == T("Saved. Restart makod for the daemon to use it.")
 		if restart != tc.restart {
-			t.Errorf("admission %q: restart asked %v, want %v (%q)", tc.admission, restart, tc.restart, ggui.Peek(m.settings.HostNote))
+			t.Errorf("admission %q: restart asked %v, want %v (%q)", tc.admission, restart, tc.restart, signal.Peek(m.settings.HostNote))
 		}
 	}
 }
@@ -596,9 +597,9 @@ func TestSaveHostKeepsAWrappedFloodfill(t *testing.T) {
 	m := newModel(onDisk(t, cfg), "")
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 		t.Fatalf("note = %q", note)
 	}
 	saved, err := config.Load()
@@ -620,9 +621,9 @@ func TestSaveHostDroppingABlankFloodfillAsksARestart(t *testing.T) {
 	m := newModel(onDisk(t, cfg), "")
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Restart makod for the daemon to use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Restart makod for the daemon to use it.") {
 		t.Fatalf("note = %q", note)
 	}
 }
@@ -636,9 +637,9 @@ func TestSaveHostTrimmingListenAsksARestart(t *testing.T) {
 	m := newModel(onDisk(t, cfg), "")
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Restart makod for the daemon to use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Restart makod for the daemon to use it.") {
 		t.Fatalf("note = %q", note)
 	}
 }
@@ -652,9 +653,9 @@ func TestSaveHostSameNetIDWrittenOtherwise(t *testing.T) {
 	m := newModel(onDisk(t, cfg), "")
 	d := draftFrom(m.cfg)
 	d.MeshNetID = "042"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 		t.Fatalf("note = %q", note)
 	}
 }
@@ -676,7 +677,7 @@ func TestSaveHostKeepsAMeshThatDoesNotDecode(t *testing.T) {
 	m := newModel(cfg, "")
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	saved, _ := os.ReadFile(path)
 	if !strings.Contains(string(saved), `"floodfills": "/srv/ff.json"`) {
@@ -684,16 +685,16 @@ func TestSaveHostKeepsAMeshThatDoesNotDecode(t *testing.T) {
 	}
 	// The page shows the one path as the list it was meant to be; a change
 	// to the mesh fields writes them as shown.
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	if d.MeshFloodfills != "/srv/ff.json" {
 		t.Fatalf("floodfills shown as %q", d.MeshFloodfills)
 	}
 	d.MeshFloodfills = "/srv/ff.json\n/srv/ff2.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	again, err := config.Load()
 	if err != nil || again.P2P.Mesh.DecodeError() != nil || !slices.Equal(again.P2P.Mesh.Floodfills, []string{"/srv/ff.json", "/srv/ff2.json"}) {
-		t.Fatalf("after editing the mesh: %+v, %v (%s)", again.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("after editing the mesh: %+v, %v (%s)", again.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -707,9 +708,9 @@ func TestSaveHostKeepsARouterHashAcrossLines(t *testing.T) {
 	m := newModel(onDisk(t, cfg), "")
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 		t.Fatalf("note = %q", note)
 	}
 	if !slices.Equal(m.cfg.P2P.Mesh.AllowRouters, []string{hash}) {
@@ -727,9 +728,9 @@ func TestSaveHostReseedCertPathAndNetIDBound(t *testing.T) {
 	m := newModel(cfg, "")
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 		t.Fatalf("note = %q", note)
 	}
 	d = draftFrom(m.cfg)
@@ -757,7 +758,7 @@ func TestSaveHostFixingAMeshThatDoesNotDecode(t *testing.T) {
 	m := newModel(cfg, "")
 	d := draftFrom(m.cfg)
 	d.MeshFloodfills = "/srv/ff.json\n/srv/ff2.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	again, err := config.Load()
 	if err != nil {
@@ -765,7 +766,7 @@ func TestSaveHostFixingAMeshThatDoesNotDecode(t *testing.T) {
 	}
 	if mesh := again.P2P.Mesh; mesh.DecodeError() != nil || mesh.AdmissionPolicy() != config.MeshAdmissionAllowlist ||
 		!slices.Equal(mesh.AllowRouters, []string{hash}) || !mesh.Exclusive || !slices.Equal(mesh.Floodfills, []string{"/srv/ff.json", "/srv/ff2.json"}) {
-		t.Fatalf("after fixing the floodfills: %+v (%s)", mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("after fixing the floodfills: %+v (%s)", mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -790,7 +791,7 @@ func TestSaveHostWritesNoExclusiveTheFileDidNotSay(t *testing.T) {
 		t.Fatalf("draft = exclusive %v, reseed certs %q", d.MeshExclusive, d.MeshReseedCerts)
 	}
 	d.MeshFloodfills = "/srv/ff.json\n/srv/ff2.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	again, err := config.Load()
 	if err != nil || again.P2P.Mesh.Exclusive || !slices.Equal(again.P2P.Mesh.ReseedCerts, []string{"/etc/c.crt"}) {
@@ -818,7 +819,7 @@ func TestSaveHostKeepsExclusiveWrittenAsAString(t *testing.T) {
 		t.Fatal("exclusive written as \"true\" shows as off")
 	}
 	d.MeshFloodfills = "/srv/ff.json\n/srv/ff2.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	again, err := config.Load()
 	if err != nil || !again.P2P.Mesh.Exclusive || again.P2P.Mesh.DecodeError() != nil {
@@ -901,7 +902,7 @@ func TestSaveHostChecksFloodfillsAndKeepsExclusiveFalse(t *testing.T) {
 	d = draftFrom(m.cfg)
 	d.MeshAdvertise = ""
 	d.MeshFloodfills = "/srv/ff.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	saved, _ := os.ReadFile(path)
 	if !strings.Contains(string(saved), `"exclusive": false`) {
@@ -992,13 +993,13 @@ func TestSaveHostMeshOnlyOnThenShellAlone(t *testing.T) {
 	m := newModel(cfg, "")
 	d := draftFrom(m.cfg)
 	d.MeshExclusive = true
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	d = draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 		t.Fatalf("note = %q", note)
 	}
 }
@@ -1037,9 +1038,9 @@ func TestSaveHostShellAloneReadsNoMeshFiles(t *testing.T) {
 	m := newModel(cfg, "")
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+	if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 		t.Fatalf("note = %q", note)
 	}
 }
@@ -1165,7 +1166,7 @@ func TestASaveOfAnythingElseKeepsTheMeshOnDisk(t *testing.T) {
 	}
 	d := draftFrom(m.cfg)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, err = config.Load(); err != nil || !got.P2P.Mesh.ExclusiveEffective() {
 		t.Fatalf("after a save of the shell: %+v, %v", got.P2P.Mesh, err)
@@ -1190,13 +1191,13 @@ func TestASaveOfTheHomeThenTheShellKeepsTheMeshOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.persistIsolateHome(true)
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	got, err := config.Load()
 	if err != nil || !got.P2P.Mesh.ExclusiveEffective() || !got.IsolateHome {
-		t.Fatalf("after the home then the shell: %+v, %v (%s)", got.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("after the home then the shell: %+v, %v (%s)", got.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1217,13 +1218,13 @@ func TestSaveHostChecksTheListenAgainstTheMeshOnDisk(t *testing.T) {
 	if err := config.Save(&edited); err != nil {
 		t.Fatal(err)
 	}
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.Listen = ""
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	got, err := config.Load()
 	if err != nil || got.P2P.Listen != ":4243" {
-		t.Fatalf("listen cleared beside an advertised address: %q, %v (%s)", got.P2P.Listen, err, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("listen cleared beside an advertised address: %q, %v (%s)", got.P2P.Listen, err, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1245,9 +1246,9 @@ func TestASaveOverAConfigThatDoesNotReadIsRefused(t *testing.T) {
 	if err := os.WriteFile(path, corrupt, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	m.setHandoffBudget(8000)
 	m.persistIsolateHome(true)
@@ -1271,9 +1272,9 @@ func TestASaveOverAConfigThatDoesNotReadIsRefused(t *testing.T) {
 	if !bytes.Contains(afterUnrelated, []byte(`"name": 5`)) || !bytes.Contains(afterUnrelated, []byte(`"exclusive": true`)) || !bytes.Contains(afterUnrelated, []byte(`"-l"`)) {
 		t.Fatalf("broken name or exclusive mesh not preserved alongside unrelated saves:\n%s", afterUnrelated)
 	}
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.Name = "overwrite-broken"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if body, _ := os.ReadFile(path); !bytes.Equal(body, afterUnrelated) {
 		t.Fatalf("edit of broken name section overwrote file:\n%s", body)
@@ -1321,22 +1322,22 @@ func TestASyncWhileTheDraftIsEditedKeepsTheMeshOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(cfg, "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.Name = "renamed"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	edited := *cfg
 	edited.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true}
 	if err := config.Save(&edited); err != nil {
 		t.Fatal(err)
 	}
 	m.reloadSyncedConfig()
-	if ggui.Peek(m.settings.Host).Name != "renamed" {
+	if signal.Peek(m.settings.Host).Name != "renamed" {
 		t.Fatal("the draft's edit was lost")
 	}
 	m.saveHost()
 	got, err := config.Load()
 	if err != nil || !got.P2P.Mesh.ExclusiveEffective() || got.Name != "renamed" {
-		t.Fatalf("after a sync then a save: %+v, %q, %v (%s)", got.P2P.Mesh, got.Name, err, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("after a sync then a save: %+v, %q, %v (%s)", got.P2P.Mesh, got.Name, err, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1354,11 +1355,11 @@ func TestTwoSavesOfTheShellBesideAMeshThatDoesNotRead(t *testing.T) {
 	}
 	m := newModel(cfg, "")
 	for _, args := range []string{"-l", "-i"} {
-		d := ggui.Peek(m.settings.Host)
+		d := signal.Peek(m.settings.Host)
 		d.ShellArgs = args
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
-		if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+		if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 			t.Fatalf("save of %s: %q", args, note)
 		}
 	}
@@ -1387,9 +1388,9 @@ func TestSaveHostMergesWithTheFileAsItIsNow(t *testing.T) {
 		cfg.Name = "mbp"
 		cfg.P2P.Mesh = config.Mesh{NetID: 42}
 		m := newModel(onDisk(t, cfg), "")
-		d := ggui.Peek(m.settings.Host)
+		d := signal.Peek(m.settings.Host)
 		d.MeshFloodfills = "/srv/ff.json"
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		edited := *cfg
 		edited.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true}
 		if err := config.Save(&edited); err != nil {
@@ -1401,7 +1402,7 @@ func TestSaveHostMergesWithTheFileAsItIsNow(t *testing.T) {
 		m.saveHost()
 		got, err := config.Load()
 		if err != nil || !got.P2P.Mesh.Exclusive || len(got.P2P.Mesh.Floodfills) != 1 {
-			t.Fatalf("sync %v: %+v, %v (%s)", sync, got.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+			t.Fatalf("sync %v: %+v, %v (%s)", sync, got.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 		}
 	}
 }
@@ -1412,9 +1413,9 @@ func TestSaveHostMergesWithTheFileAsItIsNow(t *testing.T) {
 func TestSavesKeepTheListenTheMeshOnDiskNeeds(t *testing.T) {
 	for _, save := range []func(*model){
 		func(m *model) {
-			d := ggui.Peek(m.settings.Host)
+			d := signal.Peek(m.settings.Host)
 			d.ShellArgs = "-l"
-			m.settings.Host.Set(d)
+			signal.Set(m.settings.Host, d)
 			m.saveHost()
 		},
 		func(m *model) { m.setHandoffBudget(8000) },
@@ -1456,11 +1457,11 @@ func TestTwoSavesOfTheShellBesideAMeshWrittenTwice(t *testing.T) {
 	}
 	m := newModel(cfg, "")
 	for _, args := range []string{"-l", "-i"} {
-		d := ggui.Peek(m.settings.Host)
+		d := signal.Peek(m.settings.Host)
 		d.ShellArgs = args
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
-		if note := ggui.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
+		if note := signal.Peek(m.settings.HostNote); note != T("Saved. Sessions started from now on use it.") {
 			t.Fatalf("save of %s: %q", args, note)
 		}
 	}
@@ -1478,13 +1479,13 @@ func TestSaveHostWithTheFileRemovedSavesTheWindows(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.ShellArgs = "-l"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	got, err := config.Load()
 	if err != nil || got.NodeID != cfg.NodeID || !got.P2P.Mesh.Exclusive || got.P2P.Mesh.NetID != 42 {
-		t.Fatalf("%q %+v, %v (%s)", got.NodeID, got.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("%q %+v, %v (%s)", got.NodeID, got.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1497,9 +1498,9 @@ func TestSaveHostRefusesAnIDEditOverAnIDTheFileWroteAsAString(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 41, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = "42"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 41`), []byte(`"net_id": "42"`), 1)
@@ -1509,7 +1510,7 @@ func TestSaveHostRefusesAnIDEditOverAnIDTheFileWroteAsAString(t *testing.T) {
 	m.saveHost()
 	got, err := config.Load()
 	if err != nil || got.P2P.Mesh.DecodeError() == nil || !got.P2P.Mesh.ExclusiveEffective() {
-		t.Fatalf("mesh saved as %+v, %v (%s)", got.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("mesh saved as %+v, %v (%s)", got.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1521,9 +1522,9 @@ func TestSaveHostClearingTheNetIDTheFileLostSince(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = ""
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"exclusive": true, "floodfills": "./ff.json",`), 1)
@@ -1533,7 +1534,7 @@ func TestSaveHostClearingTheNetIDTheFileLostSince(t *testing.T) {
 	m.saveHost()
 	got, err := config.Load()
 	if err != nil || got.P2P.Mesh.Enabled() {
-		t.Fatalf("mesh saved as %+v, %v (%s)", got.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("mesh saved as %+v, %v (%s)", got.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1547,9 +1548,9 @@ func TestSaveHostRefusesTurningOffAMeshWhoseIDTheFileLost(t *testing.T) {
 	cfg.P2P.Listen = ":4243"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshAdvertise = "203.0.113.7:4243"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 42`), []byte(`"netid": 42`), 1)
@@ -1559,7 +1560,7 @@ func TestSaveHostRefusesTurningOffAMeshWhoseIDTheFileLost(t *testing.T) {
 	m.saveHost()
 	got, err := config.Load()
 	if err != nil || !got.P2P.Mesh.ExclusiveEffective() || got.P2P.Mesh.DecodeError() == nil {
-		t.Fatalf("mesh saved as %+v, %v (%s)", got.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("mesh saved as %+v, %v (%s)", got.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1582,29 +1583,29 @@ func TestSaveHostTurnsIVNPOffBesideAMeshWhoseIDTheFileLost(t *testing.T) {
 		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		d := ggui.Peek(m.settings.Host)
+		d := signal.Peek(m.settings.Host)
 		d.P2P = false
 		d.MeshAdvertise = "203.0.113.7:4243"
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
 		if got, _ := config.Load(); got.P2P.Disabled {
-			t.Fatalf("%s: turned off beside a mesh edit (%s)", broken, ggui.Peek(m.settings.HostNote))
+			t.Fatalf("%s: turned off beside a mesh edit (%s)", broken, signal.Peek(m.settings.HostNote))
 		}
 		m.revertHost()
-		d = ggui.Peek(m.settings.Host)
+		d = signal.Peek(m.settings.Host)
 		d.P2P = false
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
 		got, err := config.Load()
 		if err != nil || !got.P2P.Disabled || !got.P2P.Mesh.ExclusiveEffective() {
-			t.Fatalf("%s: off as %+v, %v (%s)", broken, got.P2P, err, ggui.Peek(m.settings.HostNote))
+			t.Fatalf("%s: off as %+v, %v (%s)", broken, got.P2P, err, signal.Peek(m.settings.HostNote))
 		}
-		d = ggui.Peek(m.settings.Host)
+		d = signal.Peek(m.settings.Host)
 		d.P2P = true
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
 		if got, err = config.Load(); err != nil || got.P2P.Disabled || !got.P2P.Mesh.ExclusiveEffective() || got.P2P.Mesh.DecodeError() == nil {
-			t.Fatalf("%s: on again as %+v, %v (%s)", broken, got.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+			t.Fatalf("%s: on again as %+v, %v (%s)", broken, got.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 		}
 	}
 }
@@ -1622,13 +1623,13 @@ func TestSaveHostSpacesInABlankNetIDEditNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(cfg, "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = "  "
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	got, _ := config.Load()
 	if !got.P2P.Mesh.ExclusiveEffective() || got.P2P.Mesh.DecodeError() == nil {
-		t.Fatalf("mesh saved as %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("mesh saved as %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1642,9 +1643,9 @@ func TestSaveHostSpacesInABlankNetIDTakeTheFilesMesh(t *testing.T) {
 			cfg := config.Default()
 			cfg.Name = "mbp"
 			m := newModel(onDisk(t, cfg), "")
-			d := ggui.Peek(m.settings.Host)
+			d := signal.Peek(m.settings.Host)
 			d.MeshNetID = " "
-			m.settings.Host.Set(d)
+			signal.Set(m.settings.Host, d)
 			path, _ := config.Path()
 			body, _ := os.ReadFile(path)
 			body = bytes.Replace(body, []byte(`"name": "mbp",`), []byte(`"name": "mbp", "p2p": {"mesh": `+mesh+`},`), 1)
@@ -1657,7 +1658,7 @@ func TestSaveHostSpacesInABlankNetIDTakeTheFilesMesh(t *testing.T) {
 			m.saveHost()
 			got, err := config.Load()
 			if err != nil || !got.P2P.Mesh.ExclusiveEffective() || !got.P2P.Mesh.Enabled() {
-				t.Fatalf("%s, sync %v: mesh saved as %+v, %v (%s)", mesh, sync, got.P2P.Mesh, err, ggui.Peek(m.settings.HostNote))
+				t.Fatalf("%s, sync %v: mesh saved as %+v, %v (%s)", mesh, sync, got.P2P.Mesh, err, signal.Peek(m.settings.HostNote))
 			}
 		}
 	}
@@ -1673,9 +1674,9 @@ func TestSaveHostRefusesAMeshEditOverOneThatNoLongerReads(t *testing.T) {
 		cfg.P2P.Listen = ":4243"
 		cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"/srv/ff-b.json"}}
 		m := newModel(onDisk(t, cfg), "")
-		d := ggui.Peek(m.settings.Host)
+		d := signal.Peek(m.settings.Host)
 		d.MeshAdvertise = "203.0.113.7:4243"
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		path, _ := config.Path()
 		body, _ := os.ReadFile(path)
 		body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"net_id": 42, `+broken), 1)
@@ -1688,9 +1689,9 @@ func TestSaveHostRefusesAMeshEditOverOneThatNoLongerReads(t *testing.T) {
 		m.saveHost()
 		got, _ := config.Load()
 		if got.P2P.Mesh.DecodeError() == nil || !got.P2P.Mesh.ExclusiveEffective() {
-			t.Fatalf("%s: mesh saved as %+v (%s)", broken, got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+			t.Fatalf("%s: mesh saved as %+v (%s)", broken, got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 		}
-		if note := ggui.Peek(m.settings.HostNote); note != T("p2p.mesh in config.json no longer reads since Settings read it: revert to see it, then edit it again") {
+		if note := signal.Peek(m.settings.HostNote); note != T("p2p.mesh in config.json no longer reads since Settings read it: revert to see it, then edit it again") {
 			t.Fatalf("%s: note %q", broken, note)
 		}
 		// The revert the note asks for shows the mesh that does not read.
@@ -1710,10 +1711,10 @@ func TestSaveHostSpacesInAP2PFieldTakeTheFiles(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{"/srv/a.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = "42 "
 	d.MeshFloodfills = "/srv/a.json\n\n "
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	edited, _ := config.Load()
 	edited.P2P.Mesh = config.Mesh{NetID: 43, Exclusive: true, Floodfills: []string{"/srv/a.json", "/srv/b.json"}}
 	if err := config.Save(edited); err != nil {
@@ -1722,7 +1723,7 @@ func TestSaveHostSpacesInAP2PFieldTakeTheFiles(t *testing.T) {
 	m.saveHost()
 	got, _ := config.Load()
 	if got.P2P.Mesh.NetID != 43 || len(got.P2P.Mesh.Floodfills) != 2 || !got.P2P.Mesh.Exclusive {
-		t.Fatalf("mesh saved as %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("mesh saved as %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1736,9 +1737,9 @@ func TestASyncReadingABrokenMeshHoldsTheEditsBack(t *testing.T) {
 	cfg.P2P.Listen = ":4243"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshAdvertise = "203.0.113.7:4243"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"net_id": 42, "reseed_urls": 5,`), 1)
@@ -1748,15 +1749,15 @@ func TestASyncReadingABrokenMeshHoldsTheEditsBack(t *testing.T) {
 	m.reloadSyncedConfig()
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.DecodeError() == nil || !got.P2P.Mesh.ExclusiveEffective() {
-		t.Fatalf("saved over the break: %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved over the break: %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 	m.revertHost()
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.MeshExclusive = true
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.DecodeError() != nil || !got.P2P.Mesh.Exclusive || got.P2P.Mesh.NetID != 42 {
-		t.Fatalf("after a revert: %+v, %v (%s)", got.P2P.Mesh, got.P2P.Mesh.DecodeError(), ggui.Peek(m.settings.HostNote))
+		t.Fatalf("after a revert: %+v, %v (%s)", got.P2P.Mesh, got.P2P.Mesh.DecodeError(), signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1774,7 +1775,7 @@ func TestRevertShowsTheFilesMeshNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.revertHost()
-	if got := ggui.Peek(m.settings.Host).MeshNetID; got != "43" {
+	if got := signal.Peek(m.settings.Host).MeshNetID; got != "43" {
 		t.Fatalf("network ID shown as %q", got)
 	}
 }
@@ -1785,9 +1786,9 @@ func TestSpacesInABlankNetIDAreNothingToSave(t *testing.T) {
 	cfg := config.Default()
 	cfg.Name = "mbp"
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = " "
-	if m.settings.dirty(d, ggui.Peek(m.settings.AgentDraft)) {
+	if m.settings.dirty(d, signal.Peek(m.settings.AgentDraft)) {
 		t.Fatal("spaces in a blank network ID are something to save")
 	}
 }
@@ -1805,16 +1806,16 @@ func TestSaveHostRefusesAMeshEditOverAnotherBrokenMesh(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(cfg, "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshAdvertise = "203.0.113.7:4243"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	if err := os.WriteFile(path, []byte(`{"node_id":"n","name":"mbp","p2p":{"listen":":4243","mesh":{"net_id":42,"floodfills":["/srv/ff-a.json"],"floodfills":["/srv/ff-b.json"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m.saveHost()
 	got, _ := config.Load()
 	if got.P2P.Mesh.DecodeError() == nil || !got.P2P.Mesh.ExclusiveEffective() {
-		t.Fatalf("mesh saved as %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("mesh saved as %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1826,9 +1827,9 @@ func TestASyncAgreeingWithTheMeshEditsHoldsNothingBack(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"/srv/a.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshFloodfills = "/srv/b.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	if err := os.WriteFile(path, []byte(`{"node_id":"`+cfg.NodeID+`","name":"mbp","p2p":{"mesh":{"net_id":42,"floodfills":["/srv/b.json"],"reseed_certs":"/x.crt"}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -1837,13 +1838,13 @@ func TestASyncAgreeingWithTheMeshEditsHoldsNothingBack(t *testing.T) {
 	if m.settings.meshEditsOverABreak {
 		t.Fatal("edits the file agrees with hold the page back")
 	}
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.MeshReseedCerts = "/y.crt"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	got, _ := config.Load()
 	if got.P2P.Mesh.DecodeError() != nil || !slices.Equal(got.P2P.Mesh.ReseedCerts, []string{"/y.crt"}) {
-		t.Fatalf("mesh saved as %+v, %v (%s)", got.P2P.Mesh, got.P2P.Mesh.DecodeError(), ggui.Peek(m.settings.HostNote))
+		t.Fatalf("mesh saved as %+v, %v (%s)", got.P2P.Mesh, got.P2P.Mesh.DecodeError(), signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1854,16 +1855,16 @@ func TestRevertPutsTheDraftsBackThoughTheFileDoesNotRead(t *testing.T) {
 	cfg := config.Default()
 	cfg.Name = "mbp"
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.Name = "renamed"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m.revertHost()
-	if ggui.Peek(m.settings.Host).Name != "mbp" || ggui.Peek(m.settings.HostNote) == "" {
-		t.Fatalf("after a revert: name %q, note %q", ggui.Peek(m.settings.Host).Name, ggui.Peek(m.settings.HostNote))
+	if signal.Peek(m.settings.Host).Name != "mbp" || signal.Peek(m.settings.HostNote) == "" {
+		t.Fatalf("after a revert: name %q, note %q", signal.Peek(m.settings.Host).Name, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1876,9 +1877,9 @@ func TestMeshEditsMadeOverTheBreakShownAreSaved(t *testing.T) {
 	cfg.P2P.Listen = ":4243"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshAdvertise = "203.0.113.7:4243"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"net_id": 42, "reseed_urls": 5,`), 1)
@@ -1891,10 +1892,10 @@ func TestMeshEditsMadeOverTheBreakShownAreSaved(t *testing.T) {
 	}
 	d = draftFrom(m.cfg) // put back by hand
 	d.MeshExclusive = true
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.DecodeError() != nil || !got.P2P.Mesh.Exclusive {
-		t.Fatalf("mesh saved as %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("mesh saved as %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1919,17 +1920,17 @@ func TestASyncOverSpacesInAP2PFieldShowsTheFile(t *testing.T) {
 	cfg := config.Default()
 	cfg.Name = "mbp"
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = " "
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	edited, _ := config.Load()
 	edited.Name = "renamed"
 	if err := config.Save(edited); err != nil {
 		t.Fatal(err)
 	}
 	m.reloadSyncedConfig()
-	if ggui.Peek(m.settings.Host).Name != "renamed" || m.settings.dirty(ggui.Peek(m.settings.Host), ggui.Peek(m.settings.AgentDraft)) {
-		t.Fatalf("after a sync: name %q, dirty %v", ggui.Peek(m.settings.Host).Name, m.settings.dirty(ggui.Peek(m.settings.Host), ggui.Peek(m.settings.AgentDraft)))
+	if signal.Peek(m.settings.Host).Name != "renamed" || m.settings.dirty(signal.Peek(m.settings.Host), signal.Peek(m.settings.AgentDraft)) {
+		t.Fatalf("after a sync: name %q, dirty %v", signal.Peek(m.settings.Host).Name, m.settings.dirty(signal.Peek(m.settings.Host), signal.Peek(m.settings.AgentDraft)))
 	}
 }
 
@@ -1941,9 +1942,9 @@ func TestSpacesOnHeldMeshEditsHoldThemStill(t *testing.T) {
 	cfg.P2P.Listen = ":4243"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshAdvertise = "203.0.113.7:4243"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"net_id": 42, "reseed_urls": 5,`), 1)
@@ -1951,13 +1952,13 @@ func TestSpacesOnHeldMeshEditsHoldThemStill(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.reloadSyncedConfig()
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.MeshAdvertise += " "
 	d.MeshFloodfills += "\n"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.DecodeError() == nil || !got.P2P.Mesh.ExclusiveEffective() {
-		t.Fatalf("saved over the break: %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved over the break: %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -1969,9 +1970,9 @@ func TestANetIDWrittenOtherwiseAgreesWithASync(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 41, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = "042"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	write := func(id int) {
 		c, _ := config.Load()
 		c.P2P.Mesh.NetID = id
@@ -1983,12 +1984,12 @@ func TestANetIDWrittenOtherwiseAgreesWithASync(t *testing.T) {
 	m.reloadSyncedConfig()
 	write(43)
 	m.reloadSyncedConfig()
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.Name = "renamed"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.NetID != 43 {
-		t.Fatalf("network ID saved as %d (%s)", got.P2P.Mesh.NetID, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("network ID saved as %d (%s)", got.P2P.Mesh.NetID, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -2000,9 +2001,9 @@ func TestAHeldMeshEditStaysHeldBesideAnotherEdit(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshExclusive = false
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"net_id": 42, "reseed_urls": 5,`), 1)
@@ -2011,12 +2012,12 @@ func TestAHeldMeshEditStaysHeldBesideAnotherEdit(t *testing.T) {
 	}
 	m.reloadSyncedConfig()
 	m.saveHost()
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.MeshFloodfills += "\n/srv/ff2.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); !got.P2P.Mesh.ExclusiveEffective() {
-		t.Fatalf("saved off over the break: %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved off over the break: %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -2030,9 +2031,9 @@ func TestAnAllowedRouterPastedOtherwiseAgreesWithASync(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshAllowed = b
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	write := func(h string) {
 		e, _ := config.Load()
 		e.P2P.Mesh.AllowRouters = []string{h}
@@ -2044,13 +2045,13 @@ func TestAnAllowedRouterPastedOtherwiseAgreesWithASync(t *testing.T) {
 	m.reloadSyncedConfig()
 	write(c)
 	m.reloadSyncedConfig()
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.Name = "renamed"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	got, _ := config.Load()
 	if len(got.P2P.Mesh.AllowRouters) != 1 || routerHash(got.P2P.Mesh.AllowRouters[0]) != c {
-		t.Fatalf("allowlist saved as %v (%s)", got.P2P.Mesh.AllowRouters, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("allowlist saved as %v (%s)", got.P2P.Mesh.AllowRouters, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -2080,9 +2081,9 @@ func TestAHeldFieldEditedFurtherStaysHeld(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{"/srv/a.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshFloodfills = "/srv/a.json\n/srv/b.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"net_id": 42, "reseed_urls": 5,`), 1)
@@ -2092,13 +2093,13 @@ func TestAHeldFieldEditedFurtherStaysHeld(t *testing.T) {
 	}
 	m.reloadSyncedConfig()
 	m.saveHost()
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.MeshFloodfills += "\n/srv/c.json"
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	got, _ := config.Load()
 	if got.P2P.Mesh.DecodeError() == nil {
-		t.Fatalf("saved over the break: %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved over the break: %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -2110,9 +2111,9 @@ func TestOpeningSettingsAgainHoldsNothingBack(t *testing.T) {
 	cfg.Name = "mbp"
 	cfg.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{"/srv/ff.json"}}
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshExclusive = false
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	path, _ := config.Path()
 	body, _ := os.ReadFile(path)
 	body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"net_id": 42, "reseed_urls": 5,`), 1)
@@ -2121,11 +2122,11 @@ func TestOpeningSettingsAgainHoldsNothingBack(t *testing.T) {
 	}
 	m.reloadSyncedConfig()
 	m.openSettings("daemon")
-	d = ggui.Peek(m.settings.Host)
+	d = signal.Peek(m.settings.Host)
 	d.MeshExclusive = false
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
-	if note := ggui.Peek(m.settings.HostNote); note == T("p2p.mesh in config.json no longer reads since Settings read it: revert to see it, then edit it again") {
+	if note := signal.Peek(m.settings.HostNote); note == T("p2p.mesh in config.json no longer reads since Settings read it: revert to see it, then edit it again") {
 		t.Fatalf("a fresh edit refused: %q", note)
 	}
 }
@@ -2137,13 +2138,13 @@ func TestSaveHostRefusesARouterInfoPastedWithQuotes(t *testing.T) {
 	cfg := config.Default()
 	cfg.Name = "mbp"
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = "42"
 	d.MeshFloodfills = `"` + base64.StdEncoding.EncodeToString(meshRouterInfo(t, 42)) + `"`
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.Enabled() {
-		t.Fatalf("saved %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -2157,9 +2158,9 @@ func TestAHeldFieldPutBackThenEditedIsHeldWhateverTheSync(t *testing.T) {
 		cfg.Name = "mbp"
 		cfg.P2P.Mesh = config.Mesh{NetID: 42, Floodfills: []string{"/srv/a.json"}}
 		m := newModel(onDisk(t, cfg), "")
-		d := ggui.Peek(m.settings.Host)
+		d := signal.Peek(m.settings.Host)
 		d.MeshFloodfills = "/srv/b.json"
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		path, _ := config.Path()
 		body, _ := os.ReadFile(path)
 		body = bytes.Replace(body, []byte(`"net_id": 42,`), []byte(`"net_id": 42, "reseed_urls": 5,`), 1)
@@ -2168,18 +2169,18 @@ func TestAHeldFieldPutBackThenEditedIsHeldWhateverTheSync(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.reloadSyncedConfig()
-		d = ggui.Peek(m.settings.Host)
+		d = signal.Peek(m.settings.Host)
 		d.MeshFloodfills = "/srv/c.json"
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		if between {
 			m.reloadSyncedConfig()
 		}
-		d = ggui.Peek(m.settings.Host)
+		d = signal.Peek(m.settings.Host)
 		d.MeshFloodfills = "/srv/d.json"
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
 		if got, _ := config.Load(); got.P2P.Mesh.DecodeError() == nil {
-			t.Fatalf("sync between %v: saved %+v (%s)", between, got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+			t.Fatalf("sync between %v: saved %+v (%s)", between, got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 		}
 	}
 }
@@ -2192,14 +2193,14 @@ func TestSaveHostRefusesARouterInfoCutShort(t *testing.T) {
 	cfg.Name = "mbp"
 	m := newModel(onDisk(t, cfg), "")
 	piece := strings.Repeat("ab/c", 100) // 400 letters of base64, slashes in them
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = "42"
 	d.MeshExclusive = true
 	d.MeshFloodfills = piece
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.Enabled() {
-		t.Fatalf("saved %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -2210,14 +2211,14 @@ func TestSaveHostRefusesAMeshRouterJSONPastedInline(t *testing.T) {
 	cfg := config.Default()
 	cfg.Name = "mbp"
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = "42"
 	d.MeshExclusive = true
 	d.MeshFloodfills = `{"network":"mesh_42","net_id":42,"router_info":"` + base64.StdEncoding.EncodeToString(meshRouterInfo(t, 42)) + `"}`
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.Enabled() {
-		t.Fatalf("saved %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -2233,18 +2234,18 @@ func TestSaveHostChecksARouterInfoPastedWithASpaceOrAQuote(t *testing.T) {
 		cfg := config.Default()
 		cfg.Name = "mbp"
 		m := newModel(onDisk(t, cfg), "")
-		d := ggui.Peek(m.settings.Host)
+		d := signal.Peek(m.settings.Host)
 		d.MeshNetID = "42"
 		d.MeshExclusive = true
 		d.MeshFloodfills = pasted
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
 		if got, _ := config.Load(); got.P2P.Mesh.Enabled() {
 			if settingsRefuses {
-				t.Fatalf("saved %q (%s)", pasted, ggui.Peek(m.settings.HostNote))
+				t.Fatalf("saved %q (%s)", pasted, signal.Peek(m.settings.HostNote))
 			}
 			if _, err := p2p.MeshConfigFrom(got.P2P); err == nil {
-				t.Fatalf("saved %+v (%s), and the daemon takes it", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+				t.Fatalf("saved %+v (%s), and the daemon takes it", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 			}
 		}
 	}
@@ -2259,14 +2260,14 @@ func TestSaveHostChecksARouterInfoPastedWithACommaOrALabel(t *testing.T) {
 		cfg := config.Default()
 		cfg.Name = "mbp"
 		m := newModel(onDisk(t, cfg), "")
-		d := ggui.Peek(m.settings.Host)
+		d := signal.Peek(m.settings.Host)
 		d.MeshNetID = "42"
 		d.MeshExclusive = true
 		d.MeshFloodfills = pasted
-		m.settings.Host.Set(d)
+		signal.Set(m.settings.Host, d)
 		m.saveHost()
 		if got, _ := config.Load(); got.P2P.Mesh.Enabled() {
-			t.Fatalf("%.20q: saved %+v (%s)", pasted, got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+			t.Fatalf("%.20q: saved %+v (%s)", pasted, got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 		}
 	}
 }
@@ -2277,14 +2278,14 @@ func TestSaveHostRefusesAPieceOfARouterInfoStartingWithASlash(t *testing.T) {
 	cfg := config.Default()
 	cfg.Name = "mbp"
 	m := newModel(onDisk(t, cfg), "")
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshNetID = "42"
 	d.MeshExclusive = true
 	d.MeshFloodfills = "/" + strings.Repeat("ab/C", 16) + `",`
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	if got, _ := config.Load(); got.P2P.Mesh.Enabled() {
-		t.Fatalf("saved %+v (%s)", got.P2P.Mesh, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("saved %+v (%s)", got.P2P.Mesh, signal.Peek(m.settings.HostNote))
 	}
 }
 
@@ -2317,7 +2318,7 @@ func TestSaveHostShellKeepsTwoPathsRunTogether(t *testing.T) {
 			} else {
 				d.MeshNetID = "43"
 			}
-			m.settings.Host.Set(d)
+			signal.Set(m.settings.Host, d)
 			m.saveHost()
 			got, err := config.Load()
 			if err != nil {
@@ -2325,11 +2326,11 @@ func TestSaveHostShellKeepsTwoPathsRunTogether(t *testing.T) {
 			}
 			want := []string{entry}
 			if edit == "shell" && !slices.Equal(got.Shell.Args, []string{"-l"}) {
-				t.Fatalf("%q: the shell not saved (%s)", entry, ggui.Peek(m.settings.HostNote))
+				t.Fatalf("%q: the shell not saved (%s)", entry, signal.Peek(m.settings.HostNote))
 			}
 			if edit == "net_id" {
 				if got.P2P.Mesh.NetID != 43 {
-					t.Fatalf("%q: the network ID not saved (%s)", entry, ggui.Peek(m.settings.HostNote))
+					t.Fatalf("%q: the network ID not saved (%s)", entry, signal.Peek(m.settings.HostNote))
 				}
 				want = strings.Split(config.OneLineFloodfill(entry), "\n") // as the page shows it
 			}
@@ -2353,23 +2354,23 @@ func TestSaveHostKeepsFloodfillsEditedOverAChangeOnDisk(t *testing.T) {
 	changed := config.Default()
 	changed.P2P.Mesh = config.Mesh{NetID: 42, Exclusive: true, Floodfills: []string{one + "\n" + two}}
 	onDisk(t, changed)
-	d := ggui.Peek(m.settings.Host)
+	d := signal.Peek(m.settings.Host)
 	d.MeshFloodfills = one + "\n" + two
-	m.settings.Host.Set(d)
+	signal.Set(m.settings.Host, d)
 	m.saveHost()
 	got, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(got.P2P.Mesh.Floodfills, []string{one, two}) {
-		t.Fatalf("floodfills written %q (%s)", got.P2P.Mesh.Floodfills, ggui.Peek(m.settings.HostNote))
+		t.Fatalf("floodfills written %q (%s)", got.P2P.Mesh.Floodfills, signal.Peek(m.settings.HostNote))
 	}
 }
 
 func TestDaemonSettingsShowsIVNPStartupFailure(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{
+	signal.Set(m.sessions.Conn, connState{
 		OK: true,
 		Self: &protocol.Node{
 			Id:       "local",
@@ -2377,7 +2378,7 @@ func TestDaemonSettingsShowsIVNPStartupFailure(t *testing.T) {
 			P2PError: "listen tcp :4243: bind: address already in use",
 		},
 	})
-	m.settings.Section.Set("daemon")
+	signal.Set(m.settings.Section, "daemon")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return daemonSettings(m) }, ggui.Sz(1100, 1200))
 	defer p.Close()
@@ -2445,8 +2446,8 @@ func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
 	})
 	p.Tap(T("Code font"))
 	p.Frame()
-	if got, target := ggui.Peek(m.settings.Section), ggui.Peek(m.settings.Target); got != "appearance" || target.Title != "Code font" || ggui.Peek(m.settings.Query) != "" {
-		t.Fatalf("the result led to %q, %+v, query %q", got, target, ggui.Peek(m.settings.Query))
+	if got, target := signal.Peek(m.settings.Section), signal.Peek(m.settings.Target); got != "appearance" || target.Title != "Code font" || signal.Peek(m.settings.Query) != "" {
+		t.Fatalf("the result led to %q, %+v, query %q", got, target, signal.Peek(m.settings.Query))
 	}
 	probeUntil(t, p, "its page", func() bool {
 		_, ok := p.Semantics().Find(ggui.RoleCombobox, T("Code font"))
@@ -2459,11 +2460,11 @@ func TestSearchingTheSettingsLeadsToASetting(t *testing.T) {
 	p.Text("theme")
 	p.Frame()
 	p.Key("escape")
-	if q, page := ggui.Peek(m.settings.Query), ggui.Peek(m.settings.Page); q != "" || page != "settings" {
+	if q, page := signal.Peek(m.settings.Query), signal.Peek(m.settings.Page); q != "" || page != "settings" {
 		t.Fatalf("Escape in the search: query %q, page %q", q, page)
 	}
 	p.Key("escape")
-	if page := ggui.Peek(m.settings.Page); page != "workspace" {
+	if page := signal.Peek(m.settings.Page); page != "workspace" {
 		t.Fatalf("Escape in an empty search left the page %q", page)
 	}
 }
@@ -2472,7 +2473,7 @@ func TestSettingsPreserveLabelsAndActionsAtMinimumWidth(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")
 	m := newModel(config.Default(), "")
-	m.ext.Results.Set(extSearch{Loading: true})
+	signal.Set(m.ext.Results, extSearch{Loading: true})
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(
 			keyRow(m, "Node key", "A fingerprint", &protocol.AccessKey{Fingerprint: strings.Repeat("a", 64)}),
@@ -2517,8 +2518,8 @@ func TestSettingsPreserveLabelsAndActionsAtMinimumWidth(t *testing.T) {
 func TestSettingsNavSelectedFillsRow(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("metaprompts")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "metaprompts")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))

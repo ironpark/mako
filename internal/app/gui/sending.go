@@ -8,8 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -54,13 +53,13 @@ func (m *model) notePending(id, text string) {
 	state := m.chatState(id)
 	settlePending(state)
 	after, occurrence := latestUser(loadedMessages(state))
-	pending := ggui.Peek(state.pending)
-	state.pending.Set(append(pending, pendingMessage{Text: text, After: after, Occurrence: occurrence, Ahead: len(pending), At: time.Now()}))
+	pending := signal.Peek(state.pending)
+	signal.Set(state.pending, append(pending, pendingMessage{Text: text, After: after, Occurrence: occurrence, Ahead: len(pending), At: time.Now()}))
 }
 
 // loadedMessages are the messages of the session's chat as read.
 func loadedMessages(state *chatState) []*protocol.ChatMessage {
-	return chatMessages(ggui.Peek(state.result), ggui.Peek(state.older))
+	return chatMessages(signal.Peek(state.result), signal.Peek(state.older))
 }
 
 // latestUser is the key of the latest user message of messages, and which
@@ -117,7 +116,7 @@ func usersAfter(messages []*protocol.ChatMessage, p pendingMessage) (int, bool) 
 // settlePending drops the messages sent that the log has now, and those
 // that waited too long.
 func settlePending(state *chatState) {
-	pending := ggui.Peek(state.pending)
+	pending := signal.Peek(state.pending)
 	if len(pending) == 0 {
 		return
 	}
@@ -135,7 +134,7 @@ func settlePending(state *chatState) {
 		kept = append(kept, p)
 	}
 	if len(kept) != len(pending) {
-		state.pending.Set(kept)
+		signal.Set(state.pending, kept)
 	}
 }
 
@@ -166,7 +165,7 @@ func pendingTurns(pending []pendingMessage) []chatTurnItem {
 func (m *model) submitWithMode(id string, conn *termConn, draft, text string, mode protocol.SubmitMode) error {
 	s, ok := m.session(id)
 	rpc := isOMPRPCSession(s)
-	if rpc && ggui.Peek(m.chatState(id).ompSteering) {
+	if rpc && signal.Peek(m.chatState(id).ompSteering) {
 		return errors.New(T("Wait for the OMP queue action to finish."))
 	}
 	var enter []byte
@@ -203,7 +202,7 @@ func (m *model) submitWithMode(id string, conn *termConn, draft, text string, mo
 	}
 	dial := m.hostDialer()
 	prev, done := submitAfter(id)
-	ggui.Async(func() (struct{}, error) {
+	signal.Async(func() (struct{}, error) {
 		// One message at a time, in the order sent.
 		defer submitDone(id, done)
 		<-prev
@@ -264,7 +263,7 @@ func (m *model) submitWithMode(id string, conn *termConn, draft, text string, mo
 func (m *model) promptRefused(id, text string, err error) {
 	state := m.chatState(id)
 	state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
-	state.pending.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == text }))
+	signal.Set(state.pending, slices.DeleteFunc(slices.Clone(signal.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == text }))
 	if !state.host.flying {
 		state.host.hostText = state.host.host.GetText()
 		if state.host.host != nil {

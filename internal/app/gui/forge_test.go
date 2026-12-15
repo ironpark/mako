@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -34,7 +35,7 @@ func TestRunsState(t *testing.T) {
 // many commits the branch moves through.
 func TestRunsSeenAreKeptForTheNewestCommit(t *testing.T) {
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs { p.Notify = false; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Notify = false; return p })
 	root := fileRoot{Node: "n", Path: "/p"}
 	for i := range 50 {
 		sha := strconv.Itoa(i)

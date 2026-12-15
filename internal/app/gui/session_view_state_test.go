@@ -6,8 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -17,7 +16,7 @@ func TestSessionViewStateConnAndNodes(t *testing.T) {
 	peer := &protocol.Node{Id: "remote", Name: "Linux", Revision: 25}
 
 	s.setConnected(self)
-	s.Nodes.Set([]*protocol.Node{self, peer})
+	signal.Set(s.Nodes, []*protocol.Node{self, peer})
 
 	if !s.onThisMachine("") || !s.onThisMachine("local") || s.onThisMachine("remote") {
 		t.Fatalf("unexpected onThisMachine results for local/remote")
@@ -61,7 +60,7 @@ func TestSessionViewStateSessionMutationsAndNodeHas(t *testing.T) {
 	self := &protocol.Node{Id: "n1", Revision: 30}
 	peer := &protocol.Node{Id: "n2", Revision: 10}
 	s.setConnected(self)
-	s.Nodes.Set([]*protocol.Node{self, peer})
+	signal.Set(s.Nodes, []*protocol.Node{self, peer})
 
 	orig := &protocol.SessionInfo{Id: "s1", NodeId: "n1", Title: "first", State: protocol.StateRunning}
 	s.appendIfMissing(orig)
@@ -126,7 +125,7 @@ func TestSessionViewStateRedialsAndAttachedOrder(t *testing.T) {
 		t.Fatal("heldUp did not clear backoff at redialMax")
 	}
 
-	s.Attached.Set([]string{"s0", "s1", "s2"})
+	signal.Set(s.Attached, []string{"s0", "s1", "s2"})
 	s.unmarkAttached("s1")
 	s.restoreAttachedAt("s1", 1)
 	if got := s.peekAttached(); !slices.Equal(got, []string{"s0", "s1", "s2"}) {
@@ -160,7 +159,7 @@ func TestSessionViewStateOpenedKilledAndSubagentChains(t *testing.T) {
 	}
 
 	// Killed session stays hidden across stale poll until killedLinger expires.
-	s.Sessions.Set([]*protocol.SessionInfo{{Id: "k1"}})
+	signal.Set(s.Sessions, []*protocol.SessionInfo{{Id: "k1"}})
 	s.markKilled("k1", t0)
 	if len(s.peekList()) != 0 {
 		t.Fatalf("markKilled did not remove k1 from Sessions")
@@ -240,7 +239,7 @@ func TestSessionViewStateNoticesSeeingHooksAndProjectAgents(t *testing.T) {
 	s.failProjectAgents(rootA, "too old")
 	// Stale RPC reply for gen1 must be ignored after failProjectAgents bumped gen.
 	s.finishProjectAgents(gen1, rootA, &protocol.ProjectAgents{}, nil, t0)
-	if v := ggui.Peek(s.ProjectAgents); v.Err != "too old" || !v.Loaded {
+	if v := signal.Peek(s.ProjectAgents); v.Err != "too old" || !v.Loaded {
 		t.Fatalf("stale finishProjectAgents overwrote error state: %+v", v)
 	}
 }
@@ -266,7 +265,7 @@ func TestSessionViewStateForgetTabs(t *testing.T) {
 	if _, ok := s.redials["s1"]; ok {
 		t.Fatal("forgetTabs did not drop redial state")
 	}
-	if _, ok := ggui.Peek(s.ChatModes)["s1"]; ok {
+	if _, ok := signal.Peek(s.ChatModes)["s1"]; ok {
 		t.Fatal("forgetTabs did not drop ChatModes entry")
 	}
 	if got := s.peekAttached(); !slices.Equal(got, []string{"s2"}) {

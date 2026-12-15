@@ -11,6 +11,8 @@ import (
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -124,7 +126,7 @@ func (m *model) loadUsageThen(id string, state *usageState, done func()) {
 		}
 		state.loading = false
 		if err == nil && chat.GetUsage() != nil {
-			state.usage.Set(chat.GetUsage())
+			signal.Set(state.usage, chat.GetUsage())
 		}
 	})
 }
@@ -137,8 +139,8 @@ func (m *model) loadUsageThen(id string, state *usageState, done func()) {
 // usage sits to its left when it is put there too.
 func usageOverlay(m *model, id string, src ggui.Readable[*protocol.Usage], topRight ggui.Widget) ggui.Widget {
 	// The session may not be listed yet when its view is built.
-	shown := ggui.Derived(func() bool {
-		if !m.Prefs.Get().UsageOverlay {
+	shown := ggui.Derived(func(read ggui.Read) bool {
+		if !read.Get(m.Prefs).UsageOverlay {
 			return false
 		}
 		s, ok := sessionIn(m.sessions.list(), id)
@@ -149,7 +151,7 @@ func usageOverlay(m *model, id string, src ggui.Readable[*protocol.Usage], topRi
 			usage := src
 			if usage == nil {
 				state := m.usageState(id)
-				ggui.Effect(func() ggui.Cleanup {
+				signal.Effect(func(read ggui.Read) ggui.Cleanup {
 					m.loadUsage(id, state)
 					return m.every(3*time.Second, func() { m.loadUsage(id, state) })
 				})
@@ -197,7 +199,7 @@ func limitName(minutes int64) string {
 // rest, open under the pointer.
 func usageCard(m *model, u *protocol.Usage) ggui.Widget {
 	if u.IsZero() {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	label := func(s string) ggui.Widget { return widget.Text(s).Size(11).Color(skin.ExtraMuted).NoWrap() }
 	pair := func(lead ggui.Widget, v string, share float64) ggui.Widget {

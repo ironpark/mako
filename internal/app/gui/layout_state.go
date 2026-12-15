@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -155,48 +156,48 @@ func newLayoutState(doc *layoutdoc.Doc, blocks *blockRegistry, prefsSig *ggui.St
 // Active tab, tabs, pane tree & focus ----------------------------------------
 
 // activeTab returns the active tab ID reactively.
-func (l *layoutState) activeTab() string { return l.Selected.Get() }
+func (l *layoutState) activeTab() string { return signal.Get(l.Selected) }
 
 // peekActiveTab returns the active tab ID without subscribing.
 func (l *layoutState) peekActiveTab() string {
 	if l == nil || l.Selected == nil {
 		return ""
 	}
-	return ggui.Peek(l.Selected)
+	return signal.Peek(l.Selected)
 }
 
 // peekTabs returns every tab in the active layout tree without subscribing.
-func (l *layoutState) peekTabs() []string { return ggui.Peek(l.Tabs) }
+func (l *layoutState) peekTabs() []string { return signal.Peek(l.Tabs) }
 
 // hasTab reports whether id is open in the active layout tree without subscribing.
-func (l *layoutState) hasTab(id string) bool { return slices.Contains(ggui.Peek(l.Tabs), id) }
+func (l *layoutState) hasTab(id string) bool { return slices.Contains(signal.Peek(l.Tabs), id) }
 
 // tree returns the active layout tree reactively.
-func (l *layoutState) tree() *layoutNode { return l.Layout.Get() }
+func (l *layoutState) tree() *layoutNode { return signal.Get(l.Layout) }
 
 // peekTree returns the active layout tree without subscribing.
-func (l *layoutState) peekTree() *layoutNode { return ggui.Peek(l.Layout) }
+func (l *layoutState) peekTree() *layoutNode { return signal.Peek(l.Layout) }
 
 // peekFocusGroup returns the focused pane ID without subscribing.
-func (l *layoutState) peekFocusGroup() int { return ggui.Peek(l.FocusGroup) }
+func (l *layoutState) peekFocusGroup() int { return signal.Peek(l.FocusGroup) }
 
 // isGroupFocused reports whether pane id is focused reactively.
-func (l *layoutState) isGroupFocused(id int) bool { return l.FocusGroup.Get() == id }
+func (l *layoutState) isGroupFocused(id int) bool { return signal.Get(l.FocusGroup) == id }
 
 // peekGroupFocused reports whether pane id is focused without subscribing.
-func (l *layoutState) peekGroupFocused(id int) bool { return ggui.Peek(l.FocusGroup) == id }
+func (l *layoutState) peekGroupFocused(id int) bool { return signal.Peek(l.FocusGroup) == id }
 
 // focusedPane returns the focused pane in the active layout tree without subscribing.
 func (l *layoutState) focusedPane() *tabGroup {
-	return ggui.Peek(l.Layout).group(ggui.Peek(l.FocusGroup))
+	return signal.Peek(l.Layout).group(signal.Peek(l.FocusGroup))
 }
 
 // activeTabOfFocusedPane returns the active tab ID of the focused pane,
 // falling back to Selected. Reactive: reads Selected, FocusGroup, and Layout.
 func (l *layoutState) activeTabOfFocusedPane() string {
-	selected := l.Selected.Get()
-	focusID := l.FocusGroup.Get()
-	if g := l.Layout.Get().group(focusID); g != nil && g.Active != "" {
+	selected := signal.Get(l.Selected)
+	focusID := signal.Get(l.FocusGroup)
+	if g := signal.Get(l.Layout).group(focusID); g != nil && g.Active != "" {
 		return g.Active
 	}
 	return selected
@@ -207,7 +208,7 @@ func (l *layoutState) activeTabOfFocusedPane() string {
 // FocusGroup, Tabs, Selected, prunes stale tab eases for layoutKey, bumps
 // wsRev, and returns the newly active tab ID.
 func (l *layoutState) commitTree(layoutKey string, fn func(root *layoutNode) int, tabKeys func(tabs []string) func(string) string) string {
-	prev := ggui.Peek(l.Layout)
+	prev := signal.Peek(l.Layout)
 	root := prev.clone()
 	prevZoomed := root.Zoomed
 	focus := fn(root)
@@ -224,7 +225,7 @@ func (l *layoutState) commitTree(layoutKey string, fn func(root *layoutNode) int
 		g.Tabs = tabsByProject(g.Tabs, key)
 	}
 	if focus == 0 || root.group(focus) == nil {
-		focus = ggui.Peek(l.FocusGroup)
+		focus = signal.Peek(l.FocusGroup)
 	}
 	if root.group(focus) == nil {
 		focus = root.groups()[0].ID
@@ -243,10 +244,10 @@ func (l *layoutState) commitTree(layoutKey string, fn func(root *layoutNode) int
 		tabs = append(tabs, g.Tabs...)
 	}
 	active := root.group(focus).Active
-	l.Layout.Set(root)
-	l.FocusGroup.Set(focus)
-	l.Tabs.Set(tabs)
-	l.Selected.Set(active)
+	signal.Set(l.Layout, root)
+	signal.Set(l.FocusGroup, focus)
+	signal.Set(l.Tabs, tabs)
+	signal.Set(l.Selected, active)
 	l.pruneTabEases(layoutKey, root)
 	l.bumpRev()
 	return active
@@ -284,10 +285,10 @@ func (l *layoutState) replaceTree(layoutKey string, next *layoutNode, focus int,
 		tabs = append(tabs, g.Tabs...)
 	}
 	active := root.group(focus).Active
-	l.Layout.Set(root)
-	l.FocusGroup.Set(focus)
-	l.Tabs.Set(tabs)
-	l.Selected.Set(active)
+	signal.Set(l.Layout, root)
+	signal.Set(l.FocusGroup, focus)
+	signal.Set(l.Tabs, tabs)
+	signal.Set(l.Selected, active)
 	l.pruneTabEases(layoutKey, root)
 	l.bumpRev()
 	return active
@@ -295,13 +296,13 @@ func (l *layoutState) replaceTree(layoutKey string, next *layoutNode, focus int,
 
 // setSplitRatio updates a split divider's ratio in the active layout tree.
 func (l *layoutState) setSplitRatio(node int, r float64) {
-	root := ggui.Peek(l.Layout)
+	root := signal.Peek(l.Layout)
 	if n := root.node(node); n == nil || n.Ratio == r {
 		return
 	}
 	next := root.clone()
 	next.node(node).Ratio = r
-	l.Layout.Set(next)
+	signal.Set(l.Layout, next)
 	l.bumpRev()
 }
 
@@ -309,52 +310,52 @@ func (l *layoutState) setSplitRatio(node int, r float64) {
 
 // startSessionDrag marks a sidebar session drag as active.
 func (l *layoutState) startSessionDrag() {
-	l.Dragging.Set(true)
+	signal.Set(l.Dragging, true)
 }
 
 // startTabDrag marks val as actively dragged from a tab bar and sets its ghost.
 func (l *layoutState) startTabDrag(val tabDrag, ghost *dragGhost) {
-	l.ChipHeld.Set("")
-	l.DragItem.Set(val)
-	l.DragGhost.Set(ghost)
-	l.Dragging.Set(true)
+	signal.Set(l.ChipHeld, "")
+	signal.Set(l.DragItem, val)
+	signal.Set(l.DragGhost, ghost)
+	signal.Set(l.Dragging, true)
 }
 
 // endDrag clears all active tab-drag state.
 func (l *layoutState) endDrag() {
-	l.Dragging.Set(false)
-	l.DragItem.Set(tabDrag{})
-	l.DragGhost.Set(nil)
-	l.ChipHeld.Set("")
-	l.TabHint.Set(tabHint{})
+	signal.Set(l.Dragging, false)
+	signal.Set(l.DragItem, tabDrag{})
+	signal.Set(l.DragGhost, nil)
+	signal.Set(l.ChipHeld, "")
+	signal.Set(l.TabHint, tabHint{})
 }
 
 // setStackDragging sets whether a right-panel / stack tab is being dragged.
 func (l *layoutState) setStackDragging(on bool) {
-	l.StackDragging.Set(on)
+	signal.Set(l.StackDragging, on)
 }
 
 // holdChip records key as the currently held project chip.
 func (l *layoutState) holdChip(key string) {
-	l.ChipHeld.Set(key)
+	signal.Set(l.ChipHeld, key)
 }
 
 // releaseChip releases key if it is the currently held project chip.
 func (l *layoutState) releaseChip(key string) {
-	if ggui.Peek(l.ChipHeld) == key {
-		l.ChipHeld.Set("")
+	if signal.Peek(l.ChipHeld) == key {
+		signal.Set(l.ChipHeld, "")
 	}
 }
 
 // setTabHint sets the drop gap indicator for group at index.
 func (l *layoutState) setTabHint(group, index int) {
-	l.TabHint.Set(tabHint{Group: group, Index: index})
+	signal.Set(l.TabHint, tabHint{Group: group, Index: index})
 }
 
 // clearTabHint clears the drop gap indicator when leaving group's tab bar.
 func (l *layoutState) clearTabHint(group int) {
-	if ggui.Peek(l.TabHint).Group == group {
-		l.TabHint.Set(tabHint{})
+	if signal.Peek(l.TabHint).Group == group {
+		signal.Set(l.TabHint, tabHint{})
 	}
 }
 
@@ -362,12 +363,12 @@ func (l *layoutState) clearTabHint(group int) {
 
 // toggleFold folds or unfolds the run of tabs identified by key.
 func (l *layoutState) toggleFold(key string) {
-	ggui.ToggleKey(l.FoldedTabs, key)
+	toggleKey(l.FoldedTabs, key)
 }
 
 // clearFold unfolds the run of tabs identified by key.
 func (l *layoutState) clearFold(key string) {
-	ggui.SetKeys(l.FoldedTabs, false, key)
+	setKeys(l.FoldedTabs, false, key)
 }
 
 // hiddenTabsOf returns the hidden-tab count signal for pane, creating it on demand.
@@ -458,25 +459,25 @@ func (l *layoutState) lastSessionID() string { return l.lastSession }
 // bumpRev increments the workspace layout revision signal for secondary windows.
 func (l *layoutState) bumpRev() {
 	if l.wsRev != nil {
-		ggui.Add(l.wsRev, 1)
+		signal.Add(l.wsRev, 1)
 	}
 }
 
 // watchRev subscribes the current reactive computation to layout revisions.
 func (l *layoutState) watchRev() {
 	if l.wsRev != nil {
-		l.wsRev.Get()
+		signal.Get(l.wsRev)
 	}
 }
 
 // isPaneDetached reports whether ref is currently popped out into its own window.
 func (l *layoutState) isPaneDetached(ref paneRef) bool {
-	return ggui.Peek(l.DetachedPanes)[ref]
+	return signal.Peek(l.DetachedPanes)[ref]
 }
 
 // hasDetachedPanes reports whether any split pane is currently detached.
 func (l *layoutState) hasDetachedPanes() bool {
-	return len(ggui.Peek(l.DetachedPanes)) > 0
+	return len(signal.Peek(l.DetachedPanes)) > 0
 }
 
 // paneWindow returns the detached pane window for ref, or nil.
@@ -495,7 +496,7 @@ func (l *layoutState) ownerOpen(owner string) bool {
 		return true
 	}
 	if ref, ok := paneOfOwner(owner); ok {
-		return ggui.Peek(l.DetachedPanes)[ref]
+		return signal.Peek(l.DetachedPanes)[ref]
 	}
 	return l.spaceWindows[owner] != nil
 }
@@ -504,7 +505,7 @@ func (l *layoutState) ownerOpen(owner string) bool {
 // pane OS window currently has focus, or "" if none does.
 func (l *layoutState) focusedPaneWindowOwner() string {
 	for ref, pw := range l.paneWindows {
-		if pw != nil && pw.win != nil && ggui.Peek(pw.win.Focused()) {
+		if pw != nil && pw.win != nil && signal.Peek(pw.win.Focused()) {
 			return paneWindowOwner(ref)
 		}
 	}
@@ -514,10 +515,10 @@ func (l *layoutState) focusedPaneWindowOwner() string {
 // Window layout document, node states & staging ------------------------------
 
 // peekWinDoc returns the current window layout document without subscribing.
-func (l *layoutState) peekWinDoc() *layoutdoc.Doc { return ggui.Peek(l.WinDoc) }
+func (l *layoutState) peekWinDoc() *layoutdoc.Doc { return signal.Peek(l.WinDoc) }
 
 // winDoc returns the current window layout document reactively.
-func (l *layoutState) winDoc() *layoutdoc.Doc { return l.WinDoc.Get() }
+func (l *layoutState) winDoc() *layoutdoc.Doc { return signal.Get(l.WinDoc) }
 
 // initNodeStates installs the built-in sidebar and details node states.
 func (l *layoutState) initNodeStates(states map[string]*nodeState) {
@@ -547,7 +548,7 @@ func (l *layoutState) nodeState(n *layoutdoc.Node, p prefs) *nodeState {
 // restingSize returns the size node id takes until dragged, or fallback when
 // the document does not size it.
 func (l *layoutState) restingSize(id string, p prefs, fallback float64) float64 {
-	n := ggui.Peek(l.WinDoc).Node(id)
+	n := signal.Peek(l.WinDoc).Node(id)
 	if n == nil || !n.Sized() {
 		return fallback
 	}
@@ -557,7 +558,7 @@ func (l *layoutState) restingSize(id string, p prefs, fallback float64) float64 
 // setWindowDoc installs d as the active window document while preserving
 // sidebar/details per-device state and resetting all other node states.
 func (l *layoutState) setWindowDoc(d *layoutdoc.Doc, p prefs) {
-	prev := ggui.Peek(l.WinDoc)
+	prev := signal.Peek(l.WinDoc)
 	for id := range l.winStates {
 		if id != layoutdoc.SidebarNode && id != layoutdoc.DetailsNode {
 			delete(l.winStates, id)
@@ -569,25 +570,25 @@ func (l *layoutState) setWindowDoc(d *layoutdoc.Doc, p prefs) {
 			continue
 		}
 		if n.Sized() {
-			st.size.Set(st.resting(n, p))
+			signal.Set(st.size, st.resting(n, p))
 		}
-		if n.Kind == layoutdoc.KindStack && (changedStack(prev.Node(id), n) || layoutdoc.StackIndex(n, ggui.Peek(st.active)) == n.Active) {
-			st.active.Set(n.ActiveBlock())
+		if n.Kind == layoutdoc.KindStack && (changedStack(prev.Node(id), n) || layoutdoc.StackIndex(n, signal.Peek(st.active)) == n.Active) {
+			signal.Set(st.active, n.ActiveBlock())
 		}
 	}
-	l.WinDoc.Set(d)
+	signal.Set(l.WinDoc, d)
 }
 
 // revealBlock opens every collapsible ancestor and selects every stack tab
 // along the path to block name in the current window document.
 func (l *layoutState) revealBlock(name string, p prefs) {
-	path := ggui.Peek(l.WinDoc).BlockPath(name)
+	path := signal.Peek(l.WinDoc).BlockPath(name)
 	for i, n := range path {
 		if n.Collapsible {
-			l.nodeState(n, p).open.Set(true)
+			signal.Set(l.nodeState(n, p).open, true)
 		}
 		if n.Kind == layoutdoc.KindStack {
-			l.nodeState(n, p).active.Set(path[i+1].Block)
+			signal.Set(l.nodeState(n, p).active, path[i+1].Block)
 		}
 	}
 }
@@ -616,7 +617,7 @@ func (l *layoutState) parseWindowDoc(body string) (doc *layoutdoc.Doc, changed b
 
 // overlayAgentBlocks overlays active agent blocks onto d without mutating d.
 func (l *layoutState) overlayAgentBlocks(d *layoutdoc.Doc, shownLayout func() string) *layoutdoc.Doc {
-	list := ggui.Peek(l.AgentBlocks)
+	list := signal.Peek(l.AgentBlocks)
 	if len(list) == 0 || d == nil {
 		return d
 	}
@@ -640,28 +641,28 @@ func (l *layoutState) drawWindowDoc(d *layoutdoc.Doc, shownLayout func() string,
 }
 
 // stage returns the staged layout change reactively.
-func (l *layoutState) stage() *protocol.LayoutStage { return l.LayoutStage.Get() }
+func (l *layoutState) stage() *protocol.LayoutStage { return signal.Get(l.LayoutStage) }
 
 // peekStage returns the staged layout change without subscribing.
-func (l *layoutState) peekStage() *protocol.LayoutStage { return ggui.Peek(l.LayoutStage) }
+func (l *layoutState) peekStage() *protocol.LayoutStage { return signal.Peek(l.LayoutStage) }
 
 // setStage updates the staged layout change.
-func (l *layoutState) setStage(st *protocol.LayoutStage) { l.LayoutStage.Set(st) }
+func (l *layoutState) setStage(st *protocol.LayoutStage) { signal.Set(l.LayoutStage, st) }
 
 // clearStage clears any staged layout change.
-func (l *layoutState) clearStage() { l.LayoutStage.Set(nil) }
+func (l *layoutState) clearStage() { signal.Set(l.LayoutStage, nil) }
 
 // Open non-session tab documents & metadata ----------------------------------
 
 // docInfo returns the open file tab metadata for id without subscribing.
 func (l *layoutState) docInfo(id string) (docInfo, bool) {
-	d, ok := ggui.Peek(l.Docs)[id]
+	d, ok := signal.Peek(l.Docs)[id]
 	return d, ok
 }
 
 // updateDocInfo mutates the open file tab metadata for id if present.
 func (l *layoutState) updateDocInfo(id string, fn func(*docInfo)) {
-	docs := ggui.Peek(l.Docs)
+	docs := signal.Peek(l.Docs)
 	d, ok := docs[id]
 	if !ok {
 		return
@@ -669,7 +670,7 @@ func (l *layoutState) updateDocInfo(id string, fn func(*docInfo)) {
 	fn(&d)
 	next := maps.Clone(docs)
 	next[id] = d
-	l.Docs.Set(next)
+	signal.Set(l.Docs, next)
 }
 
 // docModel returns the open document state for tab id, or nil.
@@ -677,13 +678,13 @@ func (l *layoutState) docModel(id string) *document { return l.docs[id] }
 
 // diffInfo returns the open diff tab metadata for id without subscribing.
 func (l *layoutState) diffInfo(id string) (diffTab, bool) {
-	d, ok := ggui.Peek(l.Diffs)[id]
+	d, ok := signal.Peek(l.Diffs)[id]
 	return d, ok
 }
 
 // pluginTabInfo returns the open plugin tab metadata for id without subscribing.
 func (l *layoutState) pluginTabInfo(id string) (pluginTab, bool) {
-	pt, ok := ggui.Peek(l.PluginTabs)[id]
+	pt, ok := signal.Peek(l.PluginTabs)[id]
 	return pt, ok
 }
 
@@ -730,4 +731,24 @@ func (l *layoutState) keptTabNodes(layouts map[string]*layoutNode) map[string]st
 		return nil
 	}
 	return kept
+}
+
+func setKeys[K comparable](dst *ggui.StateValue[map[K]bool], on bool, key K) {
+	old := signal.Peek(dst)
+	if old[key] == on {
+		return
+	}
+	next := maps.Clone(old)
+	if on {
+		if next == nil {
+			next = make(map[K]bool)
+		}
+		next[key] = true
+	} else {
+		delete(next, key)
+	}
+	signal.Set(dst, next)
+}
+func toggleKey[K comparable](dst *ggui.StateValue[map[K]bool], key K) {
+	setKeys(dst, !signal.Peek(dst)[key], key)
 }

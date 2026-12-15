@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -55,7 +56,7 @@ func TestProfileDescriptionEditor(t *testing.T) {
 		"claude": {Profiles: []agentspec.Profile{{Name: "reviewer", Description: "Reviews Go code."}}},
 	}}, "")
 	var profile agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" && r.IsProfile {
 			profile = r
 		}
@@ -73,7 +74,7 @@ func TestProfileDescriptionEditor(t *testing.T) {
 	p.Type(ggui.Mods{Meta: runtime.GOOS == "darwin", Ctrl: runtime.GOOS != "darwin"}, ggui.KeyA)
 	p.Text("취소 처리 검토\n경쟁 상태도 확인합니다.")
 	p.Frame()
-	got, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
+	got, err := applyAgents(signal.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,13 +216,13 @@ func TestProfileCardShowsDynamicModelsAndEfforts(t *testing.T) {
 			m := newModel(&config.Config{Agents: map[string]agentspec.Agent{
 				tc.agent: {Profiles: []agentspec.Profile{{Name: "p", Model: tc.model, Effort: tc.effort}}},
 			}}, "")
-			m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+			signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 				tc.agent: {
 					{Id: tc.model, Name: tc.model, Efforts: []string{"low", tc.effort}},
 				},
 			})
 			var profile agentDraft
-			for _, r := range ggui.Peek(m.settings.AgentDraft) {
+			for _, r := range signal.Peek(m.settings.AgentDraft) {
 				if r.Agent == tc.agent && r.IsProfile {
 					profile = r
 				}
@@ -267,15 +268,15 @@ func TestProfileCardShowsDynamicModelsAndEfforts(t *testing.T) {
 func TestHomeMigrateDialogRenders(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.settings.HomeMigrate.TargetIsolate.Set(true)
-	m.settings.HomeMigrate.Info.Set(&protocol.AgentHomeInfo{
+	signal.Set(m.settings.HomeMigrate.TargetIsolate, true)
+	signal.Set(m.settings.HomeMigrate.Info, &protocol.AgentHomeInfo{
 		Supported:     true,
 		FromDir:       "/Users/me",
 		ToDir:         "/Users/me/.mako/home",
 		SavedSessions: 2,
 		HasConfig:     true,
 	})
-	m.settings.HomeMigrate.Open.Set(true)
+	signal.Set(m.settings.HomeMigrate.Open, true)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return homeMigrateDialog(m) }, ggui.Sz(800, 600))
 	defer p.Close()
@@ -340,12 +341,12 @@ func TestAgentEditorShowsUnifiedPermissionAndSeparatedCards(t *testing.T) {
 			},
 		},
 	}}, "")
-	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+	signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 		"claude": {{Id: "claude-sonnet-4-6", Name: "Sonnet 4.6", Efforts: []string{"low", "medium", "high"}}},
 	})
 	var claudeDraft agentDraft
 	var profiles []agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" {
 			if r.IsProfile {
 				profiles = append(profiles, r)
@@ -411,7 +412,7 @@ func TestAdvancedOptionsCollapsedByDefaultAndFlagsOverwriteToggle(t *testing.T) 
 		},
 	}}, "")
 	var profile agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" && r.IsProfile {
 			profile = r
 		}
@@ -450,7 +451,7 @@ func TestAdvancedOptionsCollapsedByDefaultAndFlagsOverwriteToggle(t *testing.T) 
 	p.Click(overwriteBtn.Center())
 	p.Frame()
 
-	got, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
+	got, err := applyAgents(signal.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +537,7 @@ func TestBuiltinMCPToggleAndProfileServersIncludeMako(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing Built-in Mako MCP switch:\n%s", p.Semantics().String())
 	}
-	if !ggui.Peek(m.ext.MCPServers)["mako"].On() {
+	if !signal.Peek(m.ext.MCPServers)["mako"].On() {
 		t.Fatal("expected built-in mako MCP enabled by default")
 	}
 	p.Click(sw.Center())
@@ -589,7 +590,7 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 		"claude": {Profiles: []agentspec.Profile{{Name: "reviewer"}}},
 	}}, "")
 	var agentRow, profile agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" && !r.IsProfile {
 			agentRow = r
 		}
@@ -615,7 +616,7 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 		p.Frame()
 	}
 
-	after, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
+	after, err := applyAgents(signal.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +672,7 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 		"codex":  {Profiles: []agentspec.Profile{{Name: "fast"}}},
 	}}, "")
 	var claudeRow, claudeProfile, codexRow, codexProfile agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		switch {
 		case r.Agent == "claude" && !r.IsProfile:
 			claudeRow = r
@@ -720,7 +721,7 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 		}
 	}
 
-	after, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
+	after, err := applyAgents(signal.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -803,7 +804,7 @@ func TestFastModeAgentAndProfileSettings(t *testing.T) {
 		"agy":    {Profiles: []agentspec.Profile{{Name: "p"}}},
 	}}, "")
 	findRow := func(agentName string, isProfile bool) agentDraft {
-		for _, r := range ggui.Peek(m.settings.AgentDraft) {
+		for _, r := range signal.Peek(m.settings.AgentDraft) {
 			if r.Agent == agentName && r.IsProfile == isProfile {
 				return r
 			}
@@ -863,7 +864,7 @@ func TestAgentSandboxSettings(t *testing.T) {
 		"claude": {Fast: &on, Profiles: []agentspec.Profile{{Name: "work"}}},
 	}}, "")
 	var row, profile agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" {
 			if r.IsProfile {
 				profile = r
@@ -883,9 +884,9 @@ func TestAgentSandboxSettings(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing select %q:\n%s", label, p.Semantics().String())
 		}
-		p.PerformAction(sel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: choice})
+		p.PerformAction(sel.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect, Text: choice})
 	}
-	after, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
+	after, err := applyAgents(signal.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -946,7 +947,7 @@ func TestACPAgentSettingsRoundTripAndUI(t *testing.T) {
 		"my-acp": {Command: []string{"my-acp", "--stdio"}},
 	}}, "")
 	var row agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "my-acp" && !r.IsProfile {
 			row = r
 		}
@@ -963,7 +964,7 @@ func TestACPAgentSettingsRoundTripAndUI(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing protocol selector:\n%s", p.Semantics().String())
 	}
-	p.PerformAction(protoSel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: T("ACP (Agent Client Protocol)")})
+	p.PerformAction(protoSel.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect, Text: T("ACP (Agent Client Protocol)")})
 	p.Frame()
 
 	fsSw, ok := p.Find(Tf("%s acp allow fs", "my-acp"))
@@ -983,7 +984,7 @@ func TestACPAgentSettingsRoundTripAndUI(t *testing.T) {
 	p.Click(fsSw.Center())
 	p.Frame()
 
-	after, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
+	after, err := applyAgents(signal.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1051,7 +1052,7 @@ func TestEnsureAgentCatalogTriggersForACPAgents(t *testing.T) {
 		},
 	}, "")
 	var base agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "copilot" && !r.IsProfile {
 			base = r
 		}
@@ -1234,15 +1235,15 @@ func TestEndpointOnlyACPRoundTripSaveSandboxAndSecrets(t *testing.T) {
 
 	// Pre-existing untouched violations on remote-custom and secret-pre must NOT
 	// block editing and saving claude's model (and claude must stay Command: nil).
-	rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	rows := slices.Clone(signal.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if !rows[i].IsProfile && rows[i].Agent == "claude" {
 			rows[i].Model = "m2"
 		}
 	}
-	m.settings.AgentDraft.Set(rows)
+	signal.Set(m.settings.AgentDraft, rows)
 	m.saveHostMerged()
-	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, T("Saved.")) {
+	if note := signal.Peek(m.settings.HostNote); !strings.Contains(note, T("Saved.")) {
 		t.Fatalf("expected save to succeed with pre-existing untouched violations, got note=%q", note)
 	}
 	savedClaude := m.cfg.Agents["claude"]
@@ -1251,15 +1252,15 @@ func TestEndpointOnlyACPRoundTripSaveSandboxAndSecrets(t *testing.T) {
 	}
 
 	// Clearing sandbox on remote-custom (base + profile) must save cleanly.
-	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	rows = slices.Clone(signal.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if rows[i].Agent == "remote-custom" {
 			rows[i].Sandbox = ""
 		}
 	}
-	m.settings.AgentDraft.Set(rows)
+	signal.Set(m.settings.AgentDraft, rows)
 	m.saveHostMerged()
-	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, T("Saved.")) {
+	if note := signal.Peek(m.settings.HostNote); !strings.Contains(note, T("Saved.")) {
 		t.Fatalf("clearing sandbox on endpoint-only custom agent failed: %q", note)
 	}
 	rc := m.cfg.Agents["remote-custom"]
@@ -1268,20 +1269,20 @@ func TestEndpointOnlyACPRoundTripSaveSandboxAndSecrets(t *testing.T) {
 	}
 
 	// Newly adding sandbox on endpoint-only agent base must be hard-blocked.
-	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	rows = slices.Clone(signal.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if !rows[i].IsProfile && rows[i].Agent == "remote-custom" {
 			rows[i].Sandbox = agentspec.SandboxWorkspace
 		}
 	}
-	m.settings.AgentDraft.Set(rows)
+	signal.Set(m.settings.AgentDraft, rows)
 	m.saveHostMerged()
-	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, "sandbox") {
+	if note := signal.Peek(m.settings.HostNote); !strings.Contains(note, "sandbox") {
 		t.Fatalf("expected newly introduced base sandbox violation to be blocked, got %q", note)
 	}
 
 	// Newly adding sandbox on endpoint-only agent profile must be hard-blocked.
-	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	rows = slices.Clone(signal.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if rows[i].Agent == "remote-custom" {
 			if rows[i].IsProfile {
@@ -1291,14 +1292,14 @@ func TestEndpointOnlyACPRoundTripSaveSandboxAndSecrets(t *testing.T) {
 			}
 		}
 	}
-	m.settings.AgentDraft.Set(rows)
+	signal.Set(m.settings.AgentDraft, rows)
 	m.saveHostMerged()
-	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, "sandbox") {
+	if note := signal.Peek(m.settings.HostNote); !strings.Contains(note, "sandbox") {
 		t.Fatalf("expected newly introduced profile sandbox violation to be blocked, got %q", note)
 	}
 
 	// Newly adding a secret: env ref on endpoint-only agent (base or profile) must be hard-blocked.
-	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	rows = slices.Clone(signal.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if rows[i].Agent == "remote-custom" {
 			rows[i].Sandbox = ""
@@ -1307,14 +1308,14 @@ func TestEndpointOnlyACPRoundTripSaveSandboxAndSecrets(t *testing.T) {
 			}
 		}
 	}
-	m.settings.AgentDraft.Set(rows)
+	signal.Set(m.settings.AgentDraft, rows)
 	m.saveHostMerged()
-	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, "secret references") {
+	if note := signal.Peek(m.settings.HostNote); !strings.Contains(note, "secret references") {
 		t.Fatalf("expected newly introduced base secret ref on endpoint-only agent to be blocked, got %q", note)
 	}
 
 	// Profile-level secret ref on endpoint-only agent must also be hard-blocked.
-	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	rows = slices.Clone(signal.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if rows[i].Agent == "remote-custom" {
 			if rows[i].IsProfile {
@@ -1324,9 +1325,9 @@ func TestEndpointOnlyACPRoundTripSaveSandboxAndSecrets(t *testing.T) {
 			}
 		}
 	}
-	m.settings.AgentDraft.Set(rows)
+	signal.Set(m.settings.AgentDraft, rows)
 	m.saveHostMerged()
-	if note := ggui.Peek(m.settings.HostNote); !strings.Contains(note, "secret references") {
+	if note := signal.Peek(m.settings.HostNote); !strings.Contains(note, "secret references") {
 		t.Fatalf("expected newly introduced profile secret ref on endpoint-only agent to be blocked, got %q", note)
 	}
 
@@ -1379,7 +1380,7 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 	defer m.shutdown()
 
 	// Both endpoint-only agents must be treated as installed/ready even with PATH="".
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if !r.IsProfile && (r.Agent == "claude" || r.Agent == "remote") {
 			if !draftInstalled(r) || !agentReady(r) {
 				t.Fatalf("%s: draftInstalled=%v agentReady=%v, want true", r.Agent, draftInstalled(r), agentReady(r))
@@ -1441,7 +1442,7 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 	// switching to ACP -> HTTP exposes endpoint + clear command, and switching
 	// back to PTY restores Builtin["codex"].
 	var codexRow agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if !r.IsProfile && r.Agent == "codex" {
 			codexRow = r
 		}
@@ -1456,14 +1457,14 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 	if !ok {
 		t.Fatalf("built-in codex missing protocol selector:\n%s", pCodex.Semantics().String())
 	}
-	pCodex.PerformAction(protoSel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: T("ACP (Agent Client Protocol)")})
+	pCodex.PerformAction(protoSel.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect, Text: T("ACP (Agent Client Protocol)")})
 	pCodex.Frame()
 
 	trSel, ok := pCodex.Semantics().Find(ggui.RoleSelect, Tf("%s acp transport", "codex"))
 	if !ok {
 		t.Fatalf("built-in codex missing acp transport selector:\n%s", pCodex.Semantics().String())
 	}
-	pCodex.PerformAction(trSel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: "HTTP"})
+	pCodex.PerformAction(trSel.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect, Text: "HTTP"})
 	pCodex.Frame()
 
 	if _, ok := pCodex.Find(Tf("%s acp endpoint", "codex")); !ok {
@@ -1476,7 +1477,7 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 	pCodex.Click(clearBtn.Center())
 	pCodex.Frame()
 
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if !r.IsProfile && r.Agent == "codex" && r.Command != "" {
 			t.Fatalf("expected codex command cleared, got %q", r.Command)
 		}
@@ -1484,10 +1485,10 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 
 	// Switch back to PTY -> Builtin["codex"] restored automatically.
 	protoSel, _ = pCodex.Semantics().Find(ggui.RoleSelect, Tf("%s protocol", "codex"))
-	pCodex.PerformAction(protoSel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: T("Terminal (PTY)")})
+	pCodex.PerformAction(protoSel.ID, ggui.SemanticsAction{Kind: ggui.ActionSelect, Text: T("Terminal (PTY)")})
 	pCodex.Frame()
 
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if !r.IsProfile && r.Agent == "codex" && r.Command != "codex" {
 			t.Fatalf("expected codex command restored to %q on PTY switch, got %q", "codex", r.Command)
 		}
@@ -1495,7 +1496,7 @@ func TestEndpointOnlyACPReadyCardBannerAndBuiltinUI(t *testing.T) {
 
 	// Verify Remote endpoint badge and base + profile sandbox warning banner on "remote".
 	var remoteRow, remoteProf agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if r.Agent == "remote" {
 			if r.IsProfile {
 				remoteProf = r
@@ -1580,11 +1581,11 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 	// immediately and Refresh does not probe old endpoint A.
 	m := newModel(cfgA, "")
 	defer m.shutdown()
-	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+	signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 		"remote": {{Id: "model-A", Name: "Model A", Efforts: []string{"low", "high"}}},
 	})
 	var remoteRow agentDraft
-	for _, r := range ggui.Peek(m.settings.AgentDraft) {
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
 		if !r.IsProfile && r.Agent == "remote" {
 			remoteRow = r
 		}
@@ -1599,13 +1600,13 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 	}
 	// Repoint draft to endpoint B (unsaved) -> dropdown must disappear immediately
 	// (free-text TextField), hiding model-A!
-	rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	rows := slices.Clone(signal.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if !rows[i].IsProfile && rows[i].Agent == "remote" {
 			rows[i].ACPEndpoint = epB
 		}
 	}
-	m.settings.AgentDraft.Set(rows)
+	signal.Set(m.settings.AgentDraft, rows)
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleSelect, Tf("%s model", "remote")); ok {
 		t.Fatalf("unsaved repointing still showed old endpoint A model dropdown:\n%s", p.Semantics().String())
@@ -1633,7 +1634,7 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 	// 3) Save endpoint B via commitSaved (saveHostMerged): in-memory AgentCatalogs
 	// and disk loadLocalACPCatalog must NEVER return model-A!
 	m.saveHostMerged()
-	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+	if got := signal.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
 		t.Fatalf("after saving endpoint B, AgentCatalogs still held stale models: %v", got)
 	}
 	if got, err := localAgentCatalog(t.Context(), "remote", false, m.cfg.Agents, false); err != nil || len(got) != 0 {
@@ -1652,7 +1653,7 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 	}
 
 	// 4) External disk change -> rebaseFromDisk() (rebaseOnto) must invalidate AgentCatalogs.
-	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+	signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 		"remote": {{Id: "model-B", Name: "Model B"}},
 	})
 	cfgC := &config.Config{Name: "host", Agents: map[string]agentspec.Agent{"remote": agentAt(epC)}}
@@ -1664,39 +1665,39 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.rebaseFromDisk()
-	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+	if got := signal.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
 		t.Fatalf("after rebaseFromDisk to endpoint C, stale models remained: %v", got)
 	}
 
 	// 5) revertHostFromDisk (readBase) must also invalidate AgentCatalogs when disk changed.
-	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+	signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 		"remote": {{Id: "model-C", Name: "Model C"}},
 	})
 	if err := os.WriteFile(filepath.Join(home, "config.json"), rawA, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m.revertHostFromDisk()
-	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+	if got := signal.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
 		t.Fatalf("after revertHostFromDisk (readBase) back to endpoint A, stale models remained: %v", got)
 	}
 
 	// 6) persistIsolateHome double toggle (false -> true -> false): must invalidate
 	// BOTH times using dedicated snapshot while leaving formBase untouched!
-	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+	signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 		"remote": {{Id: "model-default-home", Name: "Default Home"}},
 	})
 	m.persistIsolateHome(true)
-	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+	if got := signal.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
 		t.Fatalf("persistIsolateHome(true) did not clear AgentCatalogs: %v", got)
 	}
 	if m.settings.base().IsolateHome {
 		t.Fatal("persistIsolateHome mutated formBase.Config.IsolateHome")
 	}
-	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+	signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 		"remote": {{Id: "model-isolated-home", Name: "Isolated Home"}},
 	})
 	m.persistIsolateHome(false)
-	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+	if got := signal.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
 		t.Fatalf("second toggle persistIsolateHome(false) did not clear AgentCatalogs: %v", got)
 	}
 
@@ -1714,7 +1715,7 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 	})
 	t.Cleanup(func() { setLocalAgentCatalogHook(prevAsync) })
 
-	pAsync := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 200))
+	pAsync := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(200, 200))
 	defer pAsync.Close()
 	pAsync.Setup(func() { setup(m) })
 	pAsync.Frame()
@@ -1727,13 +1728,13 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 	}
 
 	// Repoint and save to endpoint B while fetch A is in-flight!
-	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
+	rows = slices.Clone(signal.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if !rows[i].IsProfile && rows[i].Agent == "remote" {
 			rows[i].ACPEndpoint = epB
 		}
 	}
-	m.settings.AgentDraft.Set(rows)
+	signal.Set(m.settings.AgentDraft, rows)
 	m.saveHostMerged()
 
 	// Unblock stale fetch A and pump UI frames.
@@ -1741,7 +1742,7 @@ func TestGUIACPCatalogRepointNeverShowsStaleModels(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	pAsync.Frame()
 
-	if got := ggui.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
+	if got := signal.Peek(m.settings.AgentCatalogs)["remote"]; len(got) != 0 {
 		t.Fatalf("stale in-flight async response polluted AgentCatalogs after repoint save: %v", got)
 	}
 }
@@ -1771,7 +1772,7 @@ func TestAgentSyncConflictBannerShownForOfferedAndNotInstalledAgents(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var draft agentDraft
-			for _, r := range ggui.Peek(m.settings.AgentDraft) {
+			for _, r := range signal.Peek(m.settings.AgentDraft) {
 				if r.Agent == tc.name && !r.IsProfile {
 					draft = r
 				}
@@ -1782,7 +1783,7 @@ func TestAgentSyncConflictBannerShownForOfferedAndNotInstalledAgents(t *testing.
 			defer p.Close()
 			p.Setup(func() {
 				setup(m)
-				conn := ggui.Peek(m.sessions.Conn)
+				conn := signal.Peek(m.sessions.Conn)
 				conn.Self = &protocol.Node{
 					Id: "self",
 					Agents: []*protocol.AgentInfo{
@@ -1792,7 +1793,7 @@ func TestAgentSyncConflictBannerShownForOfferedAndNotInstalledAgents(t *testing.
 						"disabled-bot": "Peer configured this agent as endpoint-only ACP (http), which needs a local endpoint on this node; keeping local configuration.",
 					},
 				}
-				m.sessions.Conn.Set(conn)
+				signal.Set(m.sessions.Conn, conn)
 			})
 			p.Frame()
 			shown := p.Semantics().String()
@@ -1836,7 +1837,7 @@ func TestAddACPPresetsInSettings(t *testing.T) {
 		t.Fatal("duplicate addACPPreset(copilot) should fail")
 	}
 
-	got, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
+	got, err := applyAgents(signal.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatalf("applyAgents: %v", err)
 	}

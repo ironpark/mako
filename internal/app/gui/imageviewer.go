@@ -11,7 +11,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // Keep the thumbnail visible while reading the original from the owning
@@ -26,33 +28,33 @@ func (m *model) showChatImage(node, path string, thumb mdview.Image) {
 		}
 	}
 	fetchImage(m, node, path, ggui.Size{}, func(d decodedImage, err error) {
-		if ggui.Peek(m.files.Viewer) != v {
+		if signal.Peek(m.files.Viewer) != v {
 			return
 		}
 		if img := asMDImage(d, err); img.Img != nil {
-			v.image.Set(img.Img)
+			signal.Set(v.image, img.Img)
 		} else if thumb.Img == nil {
-			v.failed.Set(true)
+			signal.Set(v.failed, true)
 		}
 	})
 }
 
 func (m *model) showImage(name string, img *ggfx.Image) *imageCanvas {
 	v := &imageCanvas{name: name, image: ggui.State(img), zoom: ggui.State(1.0), failed: ggui.State(false)}
-	m.files.Viewer.Set(v)
+	signal.Set(m.files.Viewer, v)
 	return v
 }
 
 func imageViewer(m *model) ggui.Widget {
 	return ggui.View(m.files.Viewer, func(v *imageCanvas) ggui.Widget {
 		if v == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		if m.window != nil {
-			ggui.OnCleanup(watchImagePinch(m, v))
+			signal.OnCleanup(watchImagePinch(m, v))
 		}
-		closeView := func() { m.files.Viewer.Set(nil) }
-		open := ggui.Bind(func() bool { return m.files.Viewer.Get() == v }, func(b bool) {
+		closeView := func() { signal.Set(m.files.Viewer, nil) }
+		open := ggui.Bind(func(read ggui.Read) bool { return read.Get(m.files.Viewer) == v }, func(turn ggui.UI, b bool) {
 			if !b {
 				closeView()
 			}
@@ -75,7 +77,7 @@ func imageViewer(m *model) ggui.Widget {
 		).Gap(4)
 		body := ggui.View(v.image, func(img *ggfx.Image) ggui.Widget {
 			if img != nil {
-				return v
+				return surface.Widget(v)
 			}
 			return ggui.View(v.failed, func(failed bool) ggui.Widget {
 				if failed {
@@ -85,7 +87,7 @@ func imageViewer(m *model) ggui.Widget {
 			})
 		})
 		panel := widget.Column(widget.Padding(controls, 6, 8, 6, 14), widget.Expanded(widget.Box(body).Fill(skin.Surface0).Radius(8))).Stretch()
-		return ui.Dialog(open, widget.Box(panel).Height(840).Pad(0, 6, 6, 6)).Name(T("Image")).Compact().CloseButton(false).Width(1180)
+		return surface.Present(open, ui.Dialog("", widget.Box(panel).Height(840).Pad(0, 6, 6, 6)).Name(T("Image")).Compact().CloseButton(false).Width(1180))
 	})
 }
 
@@ -113,7 +115,7 @@ func (v *imageCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (v *imageCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	v.rect = r
-	img := ggui.Peek(v.image)
+	img := signal.Peek(v.image)
 	if img == nil {
 		return
 	}
@@ -121,7 +123,7 @@ func (v *imageCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	w, h := natural.W, natural.H
 	fit := min(1, r.Size.W/w, r.Size.H/h)
 	v.fit = ggui.Sz(w*fit, h*fit)
-	z := ggui.Peek(v.zoom)
+	z := signal.Peek(v.zoom)
 	v.clampPan(z)
 	size := ggui.Sz(v.fit.W*z, v.fit.H*z)
 	center := r.Center()
@@ -144,21 +146,21 @@ func (v *imageCanvas) clampPan(z float64) {
 
 func (v *imageCanvas) scale(factor float64, at ggui.Point) {
 	v.lastTapAt = time.Time{}
-	old := ggui.Peek(v.zoom)
+	old := signal.Peek(v.zoom)
 	z := min(32, max(.1, old*factor))
 	c := v.rect.Center()
 	// Hold the image point under the pointer still as the scale changes.
 	v.pan.X += (at.X - c.X - v.pan.X) * (1 - z/old)
 	v.pan.Y += (at.Y - c.Y - v.pan.Y) * (1 - z/old)
 	v.clampPan(z)
-	v.zoom.Set(z)
+	signal.Set(v.zoom, z)
 	ggui.Invalidate(v.env)
 }
 
 func (v *imageCanvas) reset() {
 	v.lastTapAt = time.Time{}
 	v.pan = ggui.Point{}
-	v.zoom.Set(1)
+	signal.Set(v.zoom, 1)
 	ggui.Invalidate(v.env)
 }
 
@@ -197,7 +199,7 @@ func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 		v.pan.X += ev.Pos.X - v.last.X
 		v.pan.Y += ev.Pos.Y - v.last.Y
 		v.last = ev.Pos
-		v.clampPan(ggui.Peek(v.zoom))
+		v.clampPan(signal.Peek(v.zoom))
 		ggui.Invalidate(v.env)
 		return true
 	case ggui.PointerScroll:
@@ -205,7 +207,7 @@ func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 		if ev.ScrollPixels && !ev.Mods.Ctrl && !ev.Mods.Meta {
 			v.pan.X += ev.Scroll.X
 			v.pan.Y += ev.Scroll.Y
-			v.clampPan(ggui.Peek(v.zoom))
+			v.clampPan(signal.Peek(v.zoom))
 			ggui.Invalidate(v.env)
 		} else {
 			speed := .16

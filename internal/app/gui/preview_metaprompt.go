@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -35,7 +36,7 @@ func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func
 			return false, nil
 		}
 	}
-	signal := func(name string) previewStep {
+	notifyStep := func(name string) previewStep {
 		return do(func() { _ = os.WriteFile(filepath.Join(sig, name), nil, 0o644) })
 	}
 	var id string
@@ -48,17 +49,17 @@ func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func
 		}
 		return false
 	}
-	asks := func() bool { return ggui.Peek(m.approvalOfSession(id)).GetKind() == protocol.ToolMetaPrompt }
+	asks := func() bool { return signal.Peek(m.approvalOfSession(id)).GetKind() == protocol.ToolMetaPrompt }
 	draft := func(text string) previewStep {
 		return do(func() { m.setComposerDraft(id, text); m.readMetaPrompts(id, m.chatState(id), true) })
 	}
 	saved := func() bool {
 		dir, _ := config.MetaPromptsDir()
 		entries, _ := os.ReadDir(dir)
-		return ggui.Peek(m.approvalOfSession(id)) == nil && len(entries) > 0
+		return signal.Peek(m.approvalOfSession(id)) == nil && len(entries) > 0
 	}
 	return []previewStep{
-		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
+		do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = "dark"; return p }) }),
 		waitFor("the daemon", func() bool { return m.sessions.peekConn().OK }),
 		waitFor("the agent's session", agent),
 		do(func() { m.selectSession(id); m.setChatMode(id, true) }),
@@ -67,16 +68,16 @@ func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func
 		draft("//" + spec.MetaName + " " + call), frames(20), shot("81-metaprompt-call"),
 		do(func() { m.sendComposer(id) }),
 		waitFor("the call sent", func() bool { return strings.TrimSpace(m.composerDraft(id)) == "" }),
-		signal("sent"),
+		notifyStep("sent"),
 		waitFor("the agent's meta prompt", asks), frames(60), shot("82-metaprompt-approval"),
 		do(func() { m.setChatMode(id, false) }), frames(20), shot("83-metaprompt-bar"),
 		do(func() { m.setChatMode(id, true) }), frames(20),
 		do(func() { p().Tap(T("Save meta prompt")) }),
-		waitFor("the meta prompt saved", saved), signal("saved"),
+		waitFor("the meta prompt saved", saved), notifyStep("saved"),
 		draft("//"), frames(30), shot("84-metaprompt-list-after"),
 		draft(""),
-		do(func() { m.settings.Page.Set("settings"); m.settings.Section.Set("metaprompts") }), frames(30), shot("85-metaprompt-settings"),
+		do(func() { signal.Set(m.settings.Page, "settings"); signal.Set(m.settings.Section, "metaprompts") }), frames(30), shot("85-metaprompt-settings"),
 		do(func() { p().Tap(Tf("%s meta prompt", spec.MetaName)) }), frames(30), shot("86-metaprompt-builtin"),
-		signal("done"),
+		notifyStep("done"),
 	}
 }

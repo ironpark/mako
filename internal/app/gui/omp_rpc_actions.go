@@ -11,6 +11,8 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -96,25 +98,25 @@ func (m *model) takeOMPRPCCommand(id string, state *chatState, draft string) boo
 			state.host.setSendNote(T("Open a live OMP RPC session on an updated Mako daemon to use this command."))
 			return true
 		}
-		state.draft.Set("")
-		state.ompPanel.Set(action.panel)
+		signal.Set(state.draft, "")
+		signal.Set(state.ompPanel, action.panel)
 		return true
 	}
 	return false
 }
 
 func (s *chatState) ompPanelOpen(panel string) ggui.Binding[bool] {
-	return ggui.Bind(func() bool { return s.ompPanel.Get() == panel }, func(open bool) {
+	return ggui.Bind(func(read ggui.Read) bool { return read.Get(s.ompPanel) == panel }, func(turn ggui.UI, open bool) {
 		if open {
-			s.ompPanel.Set(panel)
-		} else if ggui.Peek(s.ompPanel) == panel {
-			s.ompPanel.Set("")
+			turn.Set(s.ompPanel, panel)
+		} else if turn.Peek(s.ompPanel) == panel {
+			turn.Set(s.ompPanel, "")
 		}
 	})
 }
 
 func (m *model) ompDesktopPanels(id string, state *chatState) ggui.Widget {
-	return ggui.If(ggui.Derived(func() bool { return m.ompRPCControls(id) }), func() ggui.Widget {
+	return ggui.If(ggui.Derived(func(read ggui.Read) bool { return m.ompRPCControls(id) }), func() ggui.Widget {
 		open := state.ompPanelOpen
 		return widget.Column(
 			m.ompDesktopCommandPanel(id, state),
@@ -137,14 +139,13 @@ func (m *model) ompDesktopCommandPanel(id string, state *chatState) ggui.Widget 
 		case "rpc", "logout", "dictation":
 			continue
 		}
-		items = append(items, ui.CommandItem(action.label, func() { state.ompPanel.Set(action.panel) }).Keywords("/"+action.name))
+		items = append(items, ui.CommandItem(action.label, func(turn ggui.UI) { turn.Set(state.ompPanel, action.panel) }).Keywords("/"+action.name))
 	}
 	items = append(items,
-		ui.CommandItem(T("Choose a model"), func() { open.Set(false); state.openModelPicker() }).Keywords("/model"),
-		ui.CommandItem(T("Choose a skill"), func() { open.Set(false); state.openSkillPicker("") }).Keywords("/skill"),
-		ui.CommandItem(T("Side questions"), func() { open.Set(false); m.openSideQuestion(id) }).Keywords("/btw"),
+		ui.CommandItem(T("Choose a model"), func(turn ggui.UI) { turn.Set(open, false); state.openModelPicker() }).Keywords("/model"),
+		ui.CommandItem(T("Choose a skill"), func(turn ggui.UI) { turn.Set(open, false); state.openSkillPicker("") }).Keywords("/skill"),
+		ui.CommandItem(T("Side questions"), func(turn ggui.UI) { turn.Set(open, false); m.openSideQuestion(id) }).Keywords("/btw"),
 	)
 	name := T("OMP RPC controls")
-	return ui.Dialog(open, widget.AutoFocus(ui.Command(query, items...).Borderless().Placeholder(T("Search commands")).Name(name))).
-		Title(name).Width(540).OnClose(func() { query.Set("") })
+	return surface.Present(open, ui.Dialog(name, widget.AutoFocus(ui.Command(query, items...).Borderless().Placeholder(T("Search commands")).Name(name))).Width(540).OnDismiss(func() { signal.Set(query, "") }))
 }

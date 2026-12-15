@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -19,7 +20,7 @@ func (m *model) fileGitGroups() []diffGroup {
 	if !m.blockShown(filesTab) {
 		return nil
 	}
-	for _, plugin := range m.plugins.List.Get() {
+	for _, plugin := range signal.Get(m.plugins.List) {
 		if plugin.GetId() != sourceControlPlugin {
 			continue
 		}
@@ -27,7 +28,7 @@ func (m *model) fileGitGroups() []diffGroup {
 			return nil
 		}
 		var groups []diffGroup
-		for _, r := range m.Roots.Get().Roots {
+		for _, r := range signal.Get(m.Roots).Roots {
 			groups = append(groups, diffGroup{Root: r.fileRoot, Repo: r.Path})
 		}
 		return groups

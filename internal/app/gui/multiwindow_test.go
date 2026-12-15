@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -43,14 +44,14 @@ func TestDetachedPanePreservesPersistedLayout(t *testing.T) {
 	if got, _ := json.Marshal(m.layout.peekTree()); !bytes.Equal(got, wantLayout) {
 		t.Fatalf("m.Layout mutated on popoutPane:\ngot:  %s\nwant: %s", got, wantLayout)
 	}
-	vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
+	vis := visibleLayoutNode(m.layout.peekTree(), signal.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	if vis == nil || vis.Group == nil || vis.Group.ID != p1.GroupID {
 		t.Fatalf("visibleLayoutNode after detaching p2 = %+v, want single leaf p1 (%d)", vis, p1.GroupID)
 	}
 
 	// Pop out pane 1 as well: visible tree becomes nil, persisted data still untouched.
 	m.popoutPane(p1)
-	if visAll := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey); visAll != nil {
+	if visAll := visibleLayoutNode(m.layout.peekTree(), signal.Peek(m.layout.DetachedPanes), m.ws.layoutKey); visAll != nil {
 		t.Fatalf("visibleLayoutNode when all panes detached = %+v, want nil", visAll)
 	}
 	if got, _ := json.Marshal(m.workspaceDocNow()); !bytes.Equal(got, wantDoc) {
@@ -60,7 +61,7 @@ func TestDetachedPanePreservesPersistedLayout(t *testing.T) {
 	// Return both panes: exact original split & divider ratio come back.
 	m.returnPane(p2)
 	m.returnPane(p1)
-	visRestored := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
+	visRestored := visibleLayoutNode(m.layout.peekTree(), signal.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	if visRestored == nil || visRestored.Group != nil || visRestored.Ratio != 0.35 || len(visRestored.groups()) != 2 {
 		t.Fatalf("restored visibleLayoutNode = %+v, want original 2-pane split at ratio 0.35", visRestored)
 	}
@@ -75,9 +76,9 @@ func TestDetachedPanePreservesPersistedLayout(t *testing.T) {
 func TestDetachedPaneViewAndReturn(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
-	m.sessions.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta", "s3": "gamma"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "alpha", "s2": "beta", "s3": "gamma"})
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
 	m.moveTab("s3", m.layout.peekTree().groups()[1].ID, 1)
@@ -157,18 +158,18 @@ func TestDetachedPaneViewAndReturn(t *testing.T) {
 // altering the main window's active space or selection.
 func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-work", NodeId: "n1", Agent: "claude", Project: "/work/app", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-oss", NodeId: "n1", Agent: "codex", Project: "/oss/mako", Owner: "github.com/oss", State: protocol.StateRunning},
 	})
-	m.sessions.Titles.Set(map[string]string{"s-work": "Work agent", "s-oss": "OSS agent"})
-	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
+	signal.Set(m.sessions.Titles, map[string]string{"s-work": "Work agent", "s-oss": "OSS agent"})
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.showTab("s-work")
 
@@ -176,7 +177,7 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 	if sw == nil {
 		t.Fatal("openSpaceWindow returned nil")
 	}
-	if !ggui.Peek(m.layout.SpaceWindows)["sp-oss"] {
+	if !signal.Peek(m.layout.SpaceWindows)["sp-oss"] {
 		t.Fatal("sp-oss should be marked open in SpaceWindows")
 	}
 	// Main window must stay on sp-work.
@@ -214,7 +215,7 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 
 	// Closing the Space window removes it from SpaceWindows while preserving its layout.
 	m.closeSpaceWindow("sp-oss")
-	if ggui.Peek(m.layout.SpaceWindows)["sp-oss"] {
+	if signal.Peek(m.layout.SpaceWindows)["sp-oss"] {
 		t.Fatal("sp-oss should be cleared from SpaceWindows after close")
 	}
 	if root := m.workspaceDocNow().Layouts[ossKey]; root == nil || root.groupOf("s-oss") == nil {
@@ -228,9 +229,9 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
-	m.sessions.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta"})
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "alpha", "s2": "beta"})
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
 	pane := paneRef{Key: m.ws.layoutKey, GroupID: m.layout.peekTree().groups()[1].ID}
@@ -239,10 +240,10 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 
 	// Asked from the main window, it is the main window's.
 	m.askKillIn("", "s1")
-	if c := ggui.Peek(m.overlays.Confirmation); c.Title != killTitle || c.Owner != "" {
+	if c := signal.Peek(m.overlays.Confirmation); c.Title != killTitle || c.Owner != "" {
 		t.Fatalf("from the main window: %+v; want the kill asked there", c)
 	}
-	m.overlays.Confirmation.Set(confirmation{})
+	signal.Set(m.overlays.Confirmation, confirmation{})
 
 	// Asked from a Space window, it is that window's.
 	sw := m.openSpaceWindow(allSpaceID)
@@ -250,10 +251,10 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 		t.Fatal("no Space window")
 	}
 	m.askKillIn(sw.spaceID, "s1")
-	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != sw.spaceID {
+	if c := signal.Peek(m.overlays.Confirmation); c.Owner != sw.spaceID {
 		t.Fatalf("from a Space window: owner %q; want %q", c.Owner, sw.spaceID)
 	}
-	m.overlays.Confirmation.Set(confirmation{})
+	signal.Set(m.overlays.Confirmation, confirmation{})
 
 	// Asked from a detached pane's window, it opens there and not in the
 	// main window.
@@ -265,7 +266,7 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 	}, ggui.Sz(800, 500))
 	defer paneProbe.Close()
 	m.askKillIn(paneOwner, "s2")
-	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != paneOwner {
+	if c := signal.Peek(m.overlays.Confirmation); c.Owner != paneOwner {
 		t.Fatalf("from a pane window: owner %q; want %q", c.Owner, paneOwner)
 	}
 	paneProbe.Settle(time.Second)
@@ -278,20 +279,20 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 	}
 
 	// A paste asked of a pane window's terminal asks there too.
-	m.overlays.Confirmation.Set(confirmation{})
+	signal.Set(m.overlays.Confirmation, confirmation{})
 	m.confirmPasteIn(paneOwner, "a\nb", func() {})
-	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != paneOwner {
+	if c := signal.Peek(m.overlays.Confirmation); c.Owner != paneOwner {
 		t.Fatalf("a paste in a pane window: owner %q; want %q", c.Owner, paneOwner)
 	}
 
 	// The pane returned, its question goes with its window, and one asked
 	// for it later opens in the main window.
 	m.dockPane(pane)
-	if c := ggui.Peek(m.overlays.Confirmation); c.Title != "" {
+	if c := signal.Peek(m.overlays.Confirmation); c.Title != "" {
 		t.Fatalf("the pane window's question outlived it: %+v", c)
 	}
 	m.askKillIn(paneOwner, "s2")
-	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != "" {
+	if c := signal.Peek(m.overlays.Confirmation); c.Owner != "" {
 		t.Fatalf("for a closed pane window: owner %q; want the main window", c.Owner)
 	}
 }
@@ -315,7 +316,7 @@ func FuzzPaneWindowOwner(f *testing.F) {
 // main window's layout and selection are left alone.
 func TestMultiWindowCloseTabShortcutActsInItsWindow(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-work", Name: "Work"}, {ID: "sp-oss", Name: "OSS"}}})
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-work", Name: "Work"}, {ID: "sp-oss", Name: "OSS"}}})
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.showTab("s-main")
 	sw := m.openSpaceWindow("sp-oss")
@@ -342,7 +343,7 @@ func TestMultiWindowCloseTabShortcutActsInItsWindow(t *testing.T) {
 	}
 
 	m.closeTabByShortcut(sw.spaceID, sw, key, "s-oss")
-	if c := ggui.Peek(m.overlays.Confirmation); c.Title != T("Kill this session?") || c.Owner != sw.spaceID {
+	if c := signal.Peek(m.overlays.Confirmation); c.Title != T("Kill this session?") || c.Owner != sw.spaceID {
 		t.Fatalf("closing a session's tab asked %+v; want the kill asked in the Space window", c)
 	}
 }

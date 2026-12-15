@@ -12,7 +12,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -22,7 +24,7 @@ type ompWorkSubmit func(op string, input any, applied func())
 type ompWorkGoalSubmit func(action, goalID string)
 
 func ompWorkGoalButton(m *model, id, goalID, op, glyph, label string) ggui.Widget {
-	button := ui.ButtonWith(icon(glyph).Size(13).Color(skin.Muted), func() {
+	button := ui.ButtonWith(icon(glyph).Size(13).Color(skin.Muted), func(ggui.UI) {
 		ompAction(m, id, "work."+op, ompview.WorkGoalTarget{ID: goalID}, func(_ struct{}, err error) {
 			if err != nil {
 				m.connErr(err)
@@ -36,7 +38,7 @@ func (m *model) ompWorkPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 	body := ggui.If(open, func() ggui.Widget {
 		return m.ompWorkControls(id, open)
 	})
-	return keyedDialog(open, body).Title(T("OMP work controls")).Width(660)
+	return surface.Present(open, ui.Dialog(T("OMP work controls"), skin.ScrollControls(body)).Width(660))
 }
 
 func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget {
@@ -49,44 +51,44 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 	var reading, disposed bool
 
 	refresh := func(explicit bool) {
-		if reading || disposed || !ggui.Peek(open) || !m.ompRPCControls(id) {
+		if reading || disposed || !signal.Peek(open) || !m.ompRPCControls(id) {
 			return
 		}
 		reading = true
 		ompAction(m, id, "work.status", nil, func(s ompview.WorkStatus, err error) {
-			if disposed || !ggui.Peek(open) {
+			if disposed || !signal.Peek(open) {
 				reading = false
 				return
 			}
 			if err != nil {
 				reading = false
 				if explicit {
-					errText.Set(err.Error())
+					signal.Set(errText, err.Error())
 				}
 				return
 			}
-			if !reflect.DeepEqual(s, ggui.Peek(status)) {
-				status.Set(s)
+			if !reflect.DeepEqual(s, signal.Peek(status)) {
+				signal.Set(status, s)
 			}
-			if s.Compacting || ggui.Peek(pending) == "compact" || !explicit && s.Revision == ggui.Peek(snapshot).Revision {
+			if s.Compacting || signal.Peek(pending) == "compact" || !explicit && s.Revision == signal.Peek(snapshot).Revision {
 				reading = false
 				return
 			}
 			ompAction(m, id, "work.state", nil, func(data ompview.WorkSnapshot, err error) {
 				reading = false
-				if disposed || !ggui.Peek(open) {
+				if disposed || !signal.Peek(open) {
 					return
 				}
 				if err == nil {
-					snapshot.Set(data)
+					signal.Set(snapshot, data)
 				} else if explicit {
-					errText.Set(err.Error())
+					signal.Set(errText, err.Error())
 				}
 			})
 		})
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		ggui.UntrackDo(func() { refresh(true) })
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		signal.UntrackDo(func() { refresh(true) })
 		if m.post == nil {
 			return func() { disposed = true }
 		}
@@ -97,18 +99,18 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 		}
 	})
 	submit := func(op string, input any, applied func()) {
-		if ggui.Peek(pending) != "" {
+		if signal.Peek(pending) != "" {
 			return
 		}
-		errText.Set("")
-		pending.Set(op)
+		signal.Set(errText, "")
+		signal.Set(pending, op)
 		ompAction(m, id, "work."+op, input, func(_ struct{}, err error) {
-			if disposed || !ggui.Peek(open) {
+			if disposed || !signal.Peek(open) {
 				return
 			}
-			pending.Set("")
+			signal.Set(pending, "")
 			if err != nil {
-				errText.Set(err.Error())
+				signal.Set(errText, err.Error())
 			} else if applied != nil {
 				applied()
 			}
@@ -117,7 +119,7 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 	}
 
 	submitGoal := func(action, goalID string) {
-		if ggui.Peek(pending) != "" {
+		if signal.Peek(pending) != "" {
 			return
 		}
 		s, ok := m.session(id)
@@ -135,8 +137,8 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 			submit(legacyOp, ompview.WorkGoalTarget{ID: goalID}, nil)
 			return
 		}
-		errText.Set("")
-		pending.Set(action)
+		signal.Set(errText, "")
+		signal.Set(pending, action)
 		req := &protocol.GoalAction{
 			NodeId:         m.remoteID(s.GetNodeId()),
 			SessionId:      id,
@@ -146,12 +148,12 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 			return c.GoalAction(ctx, req)
 		}, func(updated *protocol.SessionInfo, err error) {
-			if disposed || !ggui.Peek(open) {
+			if disposed || !signal.Peek(open) {
 				return
 			}
-			pending.Set("")
+			signal.Set(pending, "")
 			if err != nil {
-				errText.Set(err.Error())
+				signal.Set(errText, err.Error())
 			} else {
 				m.editSession(id, func(cur *protocol.SessionInfo) { cur.Goal = updated.GetGoal() })
 				m.link.pollNow()
@@ -174,8 +176,8 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 	content := widget.Column(settings, hline(), lanes).Gap(18).Stretch()
 	footer := widget.Row(
 		widget.Expanded(widget.TextOf(errText).Size(12).Color(skin.DotDown)),
-		ui.Button(T("Refresh"), func() { errText.Set(""); refresh(true) }).Ghost(),
-		ui.Button(T("Close"), func() { open.Set(false) }).Outline(),
+		ui.Button(T("Refresh"), func(turn ggui.UI) { turn.Set(errText, ""); refresh(true) }).Ghost(),
+		ui.Button(T("Close"), func(turn ggui.UI) { turn.Set(open, false) }).Outline(),
 	).Gap(8).Align(widget.AlignCenter)
 	return widget.Box(widget.Column(
 		widget.Expanded(skin.Scroll(content).Gutter()),
@@ -185,14 +187,14 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 
 func ompWorkSettings(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], status ggui.Readable[ompview.WorkStatus], pending ggui.Readable[string], busy ggui.Readable[bool], compacted *ggui.StateValue[bool], submit ompWorkSubmit) ggui.Widget {
 	instructions := ggui.State("")
-	compacting := ggui.Derived(func() bool { return status.Get().Compacting || pending.Get() == "compact" })
-	compactDisabled := ggui.Derived(func() bool { return compacting.Get() || busy.Get() })
-	autoCompactDisabled := ggui.Derived(func() bool { return busy.Get() || snapshot.Get().Revision == 0 })
-	autoCompact := ggui.Bind(func() bool { return snapshot.Get().AutoCompaction }, func(on bool) {
+	compacting := ggui.Derived(func(read ggui.Read) bool { return read.Get(status).Compacting || read.Get(pending) == "compact" })
+	compactDisabled := ggui.Derived(func(read ggui.Read) bool { return read.Get(compacting) || read.Get(busy) })
+	autoCompactDisabled := ggui.Derived(func(read ggui.Read) bool { return read.Get(busy) || read.Get(snapshot).Revision == 0 })
+	autoCompact := ggui.Bind(func(read ggui.Read) bool { return read.Get(snapshot).AutoCompaction }, func(turn ggui.UI, on bool) {
 		submit("set_auto_compaction", ompview.WorkToggle{Enabled: &on}, nil)
 	})
-	autoRetry := ggui.Bind(func() string {
-		on := status.Get().AutoRetry
+	autoRetry := ggui.Bind(func(read ggui.Read) string {
+		on := read.Get(status).AutoRetry
 		if on == nil {
 			return ""
 		}
@@ -200,34 +202,34 @@ func ompWorkSettings(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], sta
 			return "on"
 		}
 		return "off"
-	}, func(v string) {
+	}, func(turn ggui.UI, v string) {
 		on := v == "on"
 		submit("set_auto_retry", ompview.WorkToggle{Enabled: &on}, nil)
 	})
-	cacheMode := ggui.Bind(func() omprpc.CacheWarmingMode { return status.Get().CacheMode }, func(mode omprpc.CacheWarmingMode) {
+	cacheMode := ggui.Bind(func(read ggui.Read) omprpc.CacheWarmingMode { return read.Get(status).CacheMode }, func(turn ggui.UI, mode omprpc.CacheWarmingMode) {
 		submit("set_cache_warming", ompview.WorkCacheMode{Mode: mode}, nil)
 	})
 	compact := func() {
-		if ggui.Peek(compactDisabled) {
+		if signal.Peek(compactDisabled) {
 			return
 		}
-		compacted.Set(false)
-		submit("compact", ompview.WorkCompact{Instructions: ggui.Peek(instructions)}, func() {
-			instructions.Set("")
-			compacted.Set(true)
+		signal.Set(compacted, false)
+		submit("compact", ompview.WorkCompact{Instructions: signal.Peek(instructions)}, func() {
+			signal.Set(instructions, "")
+			signal.Set(compacted, true)
 		})
 	}
 	progress := ggui.Reactive(func() ggui.Widget {
 		var rows []ggui.Widget
-		if compacting.Get() {
+		if signal.Get(compacting) {
 			rows = append(rows, widget.Row(ui.Spinner().Size(13), muted(widget.Text(T("Compacting conversation…")))).Gap(8).Align(widget.AlignCenter))
-		} else if compacted.Get() {
+		} else if signal.Get(compacted) {
 			rows = append(rows, muted(widget.Text(T("Conversation compacted"))))
 		}
-		if retry := status.Get().Retry; retry != nil {
+		if retry := signal.Get(status).Retry; retry != nil {
 			rows = append(rows, widget.Row(
 				widget.Expanded(muted(widget.Text(Tf("Retrying (%d of %d)", retry.Attempt, retry.MaxAttempts)))),
-				ui.Button(T("Cancel retry"), func() { submit("abort_retry", nil, nil) }).Outline().BindDisabled(busy),
+				ui.Button(T("Cancel retry"), func(ggui.UI) { submit("abort_retry", nil, nil) }).Outline().BindDisabled(busy),
 			).Gap(8).Align(widget.AlignCenter))
 		}
 		return widget.Column(rows...).Gap(8).Stretch()
@@ -236,7 +238,7 @@ func ompWorkSettings(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], sta
 		widget.Text(T("Compaction and recovery")).Weight(ggui.WeightMedium),
 		widget.Row(
 			widget.Expanded(m.bindKeymapTextField(ui.TextField(instructions).Name(T("Compaction instructions")).Placeholder(T("Optional compaction instructions")).BindDisabled(compactDisabled), nil, nil)),
-			ui.Button(T("Compact now"), compact).Outline().BindDisabled(compactDisabled),
+			ui.Button(T("Compact now"), signal.Action(compact)).Outline().BindDisabled(compactDisabled),
 		).Gap(8).Align(widget.AlignCenter),
 		muted(widget.Text(T("Manual compaction interrupts the current turn.")).Size(12)),
 		ui.Checkbox(autoCompact, T("Automatic compaction")).BindDisabled(autoCompactDisabled),
@@ -275,19 +277,19 @@ func ompWorkGoalCard(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], bus
 			goalID := g.ID
 			switch g.Status {
 			case omprpc.GoalStatusActive:
-				controls = append(controls, ui.Button(T("Pause goal"), func() { submitGoal(protocol.GoalActionPause, goalID) }).Outline().BindDisabled(busy))
+				controls = append(controls, ui.Button(T("Pause goal"), func(ggui.UI) { submitGoal(protocol.GoalActionPause, goalID) }).Outline().BindDisabled(busy))
 			case omprpc.GoalStatusBudgetLimited:
 				label = T("Budget limited")
 			case omprpc.GoalStatusPaused:
 				label = T("Paused")
-				controls = append(controls, ui.Button(T("Resume goal"), func() { submitGoal(protocol.GoalActionResume, goalID) }).Outline().BindDisabled(busy))
+				controls = append(controls, ui.Button(T("Resume goal"), func(ggui.UI) { submitGoal(protocol.GoalActionResume, goalID) }).Outline().BindDisabled(busy))
 			case omprpc.GoalStatusComplete:
 				label = T("Completed")
 			case omprpc.GoalStatusDropped:
 				label = T("Dropped")
 			}
 			if g.Status != omprpc.GoalStatusComplete && g.Status != omprpc.GoalStatusDropped {
-				controls = append(controls, ui.Button(T("Drop goal"), func() { submitGoal(protocol.GoalActionDrop, goalID) }).Ghost().BindDisabled(busy))
+				controls = append(controls, ui.Button(T("Drop goal"), func(ggui.UI) { submitGoal(protocol.GoalActionDrop, goalID) }).Ghost().BindDisabled(busy))
 			}
 			usage := Tf("%d tokens used", g.TokensUsed)
 			if g.TokenBudget != nil {
@@ -298,26 +300,26 @@ func ompWorkGoalCard(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], bus
 			).Gap(8).Stretch()
 		}
 		create := func() {
-			p := ompview.WorkGoalCreate{Objective: strings.TrimSpace(ggui.Peek(objective))}
+			p := ompview.WorkGoalCreate{Objective: strings.TrimSpace(signal.Peek(objective))}
 			if p.Objective == "" {
-				errText.Set(T("Goal objective cannot be empty"))
+				signal.Set(errText, T("Goal objective cannot be empty"))
 				return
 			}
-			if text := strings.TrimSpace(ggui.Peek(budget)); text != "" {
+			if text := strings.TrimSpace(signal.Peek(budget)); text != "" {
 				n, err := strconv.ParseInt(text, 10, 64)
 				if err != nil || n <= 0 || n > 1<<53-1 {
-					errText.Set(T("Enter a positive whole number for the token budget."))
+					signal.Set(errText, T("Enter a positive whole number for the token budget."))
 					return
 				}
 				p.TokenBudget = &n
 			}
-			submit("create_goal", p, func() { objective.Set(""); budget.Set("") })
+			submit("create_goal", p, func() { signal.Set(objective, ""); signal.Set(budget, "") })
 		}
 		return widget.Column(title,
 			m.bindKeymapTextField(ui.TextField(objective).Name(T("Goal objective")).Placeholder(T("Describe the objective to work toward")).BindDisabled(busy), nil, nil),
 			widget.Row(
 				widget.Expanded(m.bindKeymapTextField(ui.TextField(budget).Name(T("Token budget")).Placeholder(T("Optional token budget")).BindDisabled(busy), nil, nil)),
-				ui.Button(T("Create goal"), create).BindDisabled(busy),
+				ui.Button(T("Create goal"), signal.Action(create)).BindDisabled(busy),
 			).Gap(8).Align(widget.AlignCenter),
 		).Gap(8).Stretch()
 	})
@@ -325,16 +327,16 @@ func ompWorkGoalCard(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], bus
 
 func ompWorkTodoCard(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Readable[bool], submit ompWorkSubmit) ggui.Widget {
 	phase, content := ggui.State(""), ggui.State("")
-	addDisabled := ggui.Derived(func() bool { return busy.Get() || strings.TrimSpace(content.Get()) == "" })
+	addDisabled := ggui.Derived(func(read ggui.Read) bool { return read.Get(busy) || strings.TrimSpace(read.Get(content)) == "" })
 	add := func() {
-		if ggui.Peek(addDisabled) {
+		if signal.Peek(addDisabled) {
 			return
 		}
-		name := strings.TrimSpace(ggui.Peek(phase))
+		name := strings.TrimSpace(signal.Peek(phase))
 		if name == "" {
 			name = "Todos"
 		}
-		submit("add_todo", ompview.WorkTodoTarget{Phase: name, Content: ggui.Peek(content)}, func() { content.Set("") })
+		submit("add_todo", ompview.WorkTodoTarget{Phase: name, Content: signal.Peek(content)}, func() { signal.Set(content, "") })
 	}
 	rows := ggui.View(snapshot, func(state ompview.WorkSnapshot) ggui.Widget {
 		if len(state.Todos) == 0 {
@@ -354,14 +356,14 @@ func ompWorkTodoCard(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], bus
 		widget.Row(
 			widget.Box(m.bindKeymapTextField(ui.TextField(phase).Name(T("Todo phase")).Placeholder(T("Phase (optional)")).BindDisabled(busy), nil, nil)).Width(150),
 			widget.Expanded(m.bindKeymapTextField(ui.TextField(content).Name(T("Todo task")).Placeholder(T("Add a task")).OnSubmit(func(string) { add() }).BindDisabled(busy), nil, nil)),
-			ui.Button(T("Add"), add).Outline().BindDisabled(addDisabled),
+			ui.Button(T("Add"), signal.Action(add)).Outline().BindDisabled(addDisabled),
 		).Gap(8).Align(widget.AlignCenter),
 	).Gap(8).Stretch()
 }
 
 func ompWorkTodoRow(phase string, task omprpc.TodoItem, busy ggui.Readable[bool], submit ompWorkSubmit) ggui.Widget {
 	target := ompview.WorkTodoTarget{Phase: phase, Content: task.Content}
-	status := ggui.Bind(func() omprpc.TodoStatus { return task.Status }, func(v omprpc.TodoStatus) {
+	status := ggui.Bind(func(read ggui.Read) omprpc.TodoStatus { return task.Status }, func(turn ggui.UI, v omprpc.TodoStatus) {
 		submit("set_todo_status", ompview.WorkTodoStatus{WorkTodoTarget: target, Status: v}, nil)
 	})
 	text := []ggui.Widget{widget.Text(task.Content).Size(12.5)}
@@ -380,7 +382,7 @@ func ompWorkTodoRow(phase string, task omprpc.TodoItem, busy ggui.Readable[bool]
 	case omprpc.TodoStatusAbandoned:
 		glyph, color = "circle-x", skin.DiffRemoved
 	}
-	remove := ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { submit("remove_todo", target, nil) }).
+	remove := ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(ggui.UI) { submit("remove_todo", target, nil) }).
 		Ghost().Pad(4).Radius(6).Name(T("Remove todo")).BindDisabled(busy)
 	return widget.Row(
 		icon(glyph).Size(14).Color(color),

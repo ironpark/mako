@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -59,7 +60,7 @@ func launcherApp(t *testing.T, pr prefs) (*model, *ggui.Probe) {
 		p.Close()
 		cancel()
 	})
-	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return signal.Peek(m.sessions.Conn).OK })
 	return m, p
 }
 
@@ -185,7 +186,7 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 	var x ggui.Found
 	probeUntil(t, p, "a close button on the tab", func() bool {
 		s, _ := m.session(id)
-		label := sessionTitle(s, ggui.Peek(m.sessions.Titles)[id])
+		label := sessionTitle(s, signal.Peek(m.sessions.Titles)[id])
 		// The sidebar names the session too; the tab is one of those.
 		for _, f := range p.FindAll("") {
 			if f.Label != label {
@@ -200,10 +201,10 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 		return false
 	})
 	p.Click(x.Center())
-	probeUntil(t, p, "the question", func() bool { return ggui.Peek(m.overlays.Confirmation).Title != "" })
+	probeUntil(t, p, "the question", func() bool { return signal.Peek(m.overlays.Confirmation).Title != "" })
 	answerConfirm(m) // as the dialog's button does
 	probeUntil(t, p, "the session to end", func() bool {
-		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.sessions.Sessions)) == 0
+		return len(m.layout.peekTabs()) == 0 && len(signal.Peek(m.sessions.Sessions)) == 0
 	})
 
 	m.launch("shell", "", "")
@@ -211,9 +212,9 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 	probeUntil(t, p, "its prompt", prompt)
 	m.askKill(m.layout.peekActiveTab())
 	probeUntil(t, p, "the idle shell to end", func() bool {
-		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.sessions.Sessions)) == 0
+		return len(m.layout.peekTabs()) == 0 && len(signal.Peek(m.sessions.Sessions)) == 0
 	})
-	if ggui.Peek(m.overlays.Confirmation).Title != "" {
+	if signal.Peek(m.overlays.Confirmation).Title != "" {
 		t.Fatal("asked before closing a shell at its prompt")
 	}
 }
@@ -231,7 +232,7 @@ func TestUsageDetailOverTheTerminalOpensOnHoverAlone(t *testing.T) {
 	state := m.usageState(m.layout.peekActiveTab())
 	state.loading = true
 	u := &protocol.Usage{Input: 1000, Output: 500, Context: 50000, Window: 200000}
-	state.usage.Set(u)
+	signal.Set(state.usage, u)
 	p.Frame()
 	p.Advance(2 * time.Second)
 	p.Frame()
@@ -240,7 +241,7 @@ func TestUsageDetailOverTheTerminalOpensOnHoverAlone(t *testing.T) {
 		t.Fatal("no usage card over the terminal")
 	}
 	detail := func() bool {
-		_, ok := p.Semantics().Find(ggui.RoleText, usageDetail(u, ggui.Peek(m.sessions.Minute)))
+		_, ok := p.Semantics().Find(ggui.RoleText, usageDetail(u, signal.Peek(m.sessions.Minute)))
 		return ok
 	}
 	if detail() {

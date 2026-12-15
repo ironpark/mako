@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"rsc.io/qr"
 
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -22,27 +23,27 @@ import (
 func pairingSettings(m *model, pairing *protocol.Pairing) ggui.Widget {
 	if pairing == nil {
 		return card(row(T("Pair a phone"), T("Show a QR code for mako's Android app to scan. The phone that reads it is let in at once, without a request to allow."),
-			ui.Button(T("Show QR code"), func() {
+			ui.Button(T("Show QR code"), func(ggui.UI) {
 				m.changeAccess(&protocol.Access{Op: "pair"}, "")
 			})))
 	}
 	code, err := qr.Encode(pairing.GetLink(), qr.M)
 	if err != nil {
-		return card(row(T("Pair a phone"), err.Error(), widget.Box()))
+		return card(row(T("Pair a phone"), err.Error(), widget.EmptyBox()))
 	}
 	expires := protocol.TimeOf(pairing.GetExpires()).Local().Format("15:04")
 	return card(widget.Box(widget.Row(
-		&qrWidget{code: code, size: 196},
+		surface.Widget(&qrWidget{code: code, size: 196}),
 		widget.Expanded(widget.Column(
 			widget.Text(T("Scan with the phone")).Size(13.5),
 			muted(widget.Text(T("In mako's Android app, open Computers and tap Scan QR code. The phone that reads this code is let in, and the code is then used up.")).Size(12)),
 			muted(widget.Text(Tf("Valid until %s.", expires)).Size(12)),
-			widget.Box().Height(6),
+			widget.EmptyBox().Height(6),
 			widget.Row(
-				ui.Button(T("New code"), func() {
+				ui.Button(T("New code"), func(ggui.UI) {
 					m.changeAccess(&protocol.Access{Op: "pair"}, "")
 				}).Outline(),
-				ui.Button(T("Hide"), func() {
+				ui.Button(T("Hide"), func(ggui.UI) {
 					m.changeAccess(&protocol.Access{Op: "unpair"}, "")
 				}).Ghost(),
 			).Gap(8),

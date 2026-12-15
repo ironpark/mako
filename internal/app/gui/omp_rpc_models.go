@@ -12,7 +12,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -27,13 +29,13 @@ func (m *model) ompLiveModelBrowser(id string, state *modelPickerState, fallback
 	return ggui.If(state.open, func() ggui.Widget {
 		search := ggui.State[*ompModelSearch](nil)
 		commit := func(model, role, effort string) {
-			state.open.Set(false)
-			state.query.Set("")
+			signal.Set(state.open, false)
+			signal.Set(state.query, "")
 			choose(model, role, effort)
 		}
 		p := newPicker(state.open, state.query, func(raw string) []pickRow {
 			query := strings.TrimSpace(raw)
-			r := search.Get()
+			r := signal.Get(search)
 			if r != nil && r.query == query && r.ok {
 				return ompNativeModelRows(r.rows, query, commit)
 			}
@@ -43,16 +45,16 @@ func (m *model) ompLiveModelBrowser(id string, state *modelPickerState, fallback
 			return ompFallbackModelRows(fallback, current, query, commit)
 		})
 		p.Height = 234
-		ggui.Effect(func() ggui.Cleanup {
-			rows := p.rows.Get()
-			ggui.UntrackDo(func() {
-				p.sel.Set(p.step(rows, -1, 1))
-				p.offset.Set(0)
+		signal.Effect(func(read ggui.Read) ggui.Cleanup {
+			rows := read.Get(p.rows)
+			signal.UntrackDo(func() {
+				signal.Set(p.sel, p.step(rows, -1, 1))
+				signal.Set(p.offset, 0)
 			})
 			return nil
 		})
-		ggui.Effect(func() ggui.Cleanup {
-			query := strings.TrimSpace(state.query.Get())
+		signal.Effect(func(read ggui.Read) ggui.Cleanup {
+			query := strings.TrimSpace(read.Get(state.query))
 			if m.post == nil {
 				return nil
 			}
@@ -63,12 +65,12 @@ func (m *model) ompLiveModelBrowser(id string, state *modelPickerState, fallback
 			}
 			timer := time.AfterFunc(delay, func() {
 				m.post(func() {
-					if obsolete || !ggui.Peek(state.open) || strings.TrimSpace(ggui.Peek(state.query)) != query {
+					if obsolete || !signal.Peek(state.open) || strings.TrimSpace(signal.Peek(state.query)) != query {
 						return
 					}
 					ompAction(m, id, "models.picker", ompview.ModelPickerQuery{Query: query}, func(rows ompview.ModelPickerResult, err error) {
-						if !obsolete && ggui.Peek(state.open) && strings.TrimSpace(ggui.Peek(state.query)) == query {
-							search.Set(&ompModelSearch{query: query, rows: rows, ok: err == nil})
+						if !obsolete && signal.Peek(state.open) && strings.TrimSpace(signal.Peek(state.query)) == query {
+							signal.Set(search, &ompModelSearch{query: query, rows: rows, ok: err == nil})
 						}
 					})
 				})
@@ -92,7 +94,7 @@ func (m *model) ompLiveModelBrowser(id string, state *modelPickerState, fallback
 		height := ggui.Map(p.rows, func(rows []pickRow) float64 { return min(p.Height, float64(len(rows))*pickRowHeight) })
 		results := widget.Box(skin.Scroll(list).BindOffset(p.offset).Gutter()).BindHeight(height)
 		status := ggui.Reactive(func() ggui.Widget {
-			q, r := strings.TrimSpace(state.query.Get()), search.Get()
+			q, r := strings.TrimSpace(signal.Get(state.query)), signal.Get(search)
 			text := ""
 			switch {
 			case r == nil || r.query != q:
@@ -111,7 +113,7 @@ func (m *model) ompLiveModelBrowser(id string, state *modelPickerState, fallback
 		})
 		thinking := ggui.Reactive(func() ggui.Widget {
 			levels, from := efforts, effort
-			if r := search.Get(); r != nil && r.ok {
+			if r := signal.Get(search); r != nil && r.ok {
 				for _, row := range r.rows.Rows {
 					if row.Current && row.Role == "" && len(row.Thinking) > 0 {
 						levels, from = row.Thinking, cmp.Or(row.ThinkingLevel, from)
@@ -122,7 +124,7 @@ func (m *model) ompLiveModelBrowser(id string, state *modelPickerState, fallback
 			if len(levels) == 0 {
 				return nil
 			}
-			effortBind := ggui.Bind(func() string { return from }, func(to string) {
+			effortBind := ggui.Bind(func(read ggui.Read) string { return from }, func(turn ggui.UI, to string) {
 				if to != from {
 					commit("", "", to)
 				}
@@ -210,9 +212,9 @@ func (m *model) ompModelsPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			accountControls = m.ompModelAccounts(id)
 		}
 		content := widget.Column(m.ompSlowModeControl(id), hline(), accountControls).Gap(12).Stretch()
-		return widget.Box(skin.Scroll(content).Shrink()).MaxHeight(500)
+		return widget.Box(widget.HugY(skin.Scroll(content))).MaxHeight(500)
 	})
-	return keyedDialog(open, body).Title(T("OMP models and accounts")).Width(565)
+	return surface.Present(open, ui.Dialog(T("OMP models and accounts"), skin.ScrollControls(body)).Width(565))
 }
 
 func (m *model) ompSlowModeControl(id string) ggui.Widget {
@@ -222,52 +224,52 @@ func (m *model) ompSlowModeControl(id string) ggui.Widget {
 	confirm := ggui.State[*ompview.SlowModeChange](nil)
 	alive, reading := true, false
 	load := func() {
-		if !alive || reading || ggui.Peek(busy) {
+		if !alive || reading || signal.Peek(busy) {
 			return
 		}
 		reading = true
 		ompAction(m, id, "models.slow_state", nil, func(next ompview.SlowModeState, err error) {
 			reading = false
-			if !alive || ggui.Peek(busy) {
+			if !alive || signal.Peek(busy) {
 				return
 			}
 			if err == nil {
-				cur := ggui.Peek(state)
+				cur := signal.Peek(state)
 				if cur == nil || *cur != next {
 					if cur == nil {
-						failure.Set("")
+						signal.Set(failure, "")
 					}
-					state.Set(&next)
+					signal.Set(state, &next)
 				}
-			} else if ggui.Peek(state) == nil {
-				failure.Set(T("Could not read Slow Mode."))
+			} else if signal.Peek(state) == nil {
+				signal.Set(failure, T("Could not read Slow Mode."))
 			}
 		})
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		ggui.UntrackDo(load)
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		signal.UntrackDo(load)
 		stop := m.every(3*time.Second, load)
 		return func() { alive = false; stop() }
 	})
 	set := func(p ompview.SlowModeChange) {
-		confirm.Set(nil)
-		busy.Set(true)
-		failure.Set("")
+		signal.Set(confirm, nil)
+		signal.Set(busy, true)
+		signal.Set(failure, "")
 		ompAction(m, id, "models.slow_set", p, func(next ompview.SlowModeState, err error) {
 			if !alive {
 				return
 			}
-			busy.Set(false)
+			signal.Set(busy, false)
 			if err != nil {
-				failure.Set(T("Could not change Slow Mode. Check the active model and try again."))
+				signal.Set(failure, T("Could not change Slow Mode. Check the active model and try again."))
 				load()
 				return
 			}
-			state.Set(&next)
+			signal.Set(state, &next)
 		})
 	}
 	return ggui.Reactive(func() ggui.Widget {
-		st, errText, pending := state.Get(), failure.Get(), confirm.Get()
+		st, errText, pending := signal.Get(state), signal.Get(failure), signal.Get(confirm)
 		rows := []ggui.Widget{widget.Text(T("Slow Mode")).Size(14).Weight(ggui.WeightSemibold)}
 		switch {
 		case st == nil:
@@ -276,7 +278,7 @@ func (m *model) ompSlowModeControl(id string) ggui.Widget {
 			p := *pending
 			p.ConfirmedGlobal = true
 			rows = append(rows, ompModelsQuestion(T("This changes Slow Mode for the provider in all OMP sessions on this node."),
-				T("Change for all sessions"), func() { confirm.Set(nil) }, func() { set(p) }, false))
+				T("Change for all sessions"), func() { signal.Set(confirm, nil) }, func() { set(p) }, false))
 		case st.Scope == ompview.SlowModeUnavailable:
 			rows = append(rows, ompModelsNote(T("The active model does not support Slow Mode.")))
 		default:
@@ -290,14 +292,14 @@ func (m *model) ompSlowModeControl(id string) ggui.Widget {
 					label = T("Slow Mode is on for all sessions using this provider.")
 				}
 			}
-			rows = append(rows, widget.Row(widget.Expanded(ompModelsNote(label)), ui.Button(action, func() {
+			rows = append(rows, widget.Row(widget.Expanded(ompModelsNote(label)), ui.Button(action, func(turn ggui.UI) {
 				p := ompview.SlowModeChange{Model: st.Model, Scope: st.Scope, Enabled: new(!st.Enabled)}
 				if st.Scope == ompview.SlowModeGlobal {
-					confirm.Set(&p)
+					turn.Set(confirm, &p)
 				} else {
 					set(p)
 				}
-			}).Outline().Disabled(busy.Get()).Pad(4, 9)).Gap(8).Align(widget.AlignCenter))
+			}).Outline().Disabled(signal.Get(busy)).Pad(4, 9)).Gap(8).Align(widget.AlignCenter))
 			if errText != "" {
 				rows = append(rows, ompModelsNote(errText))
 			}
@@ -336,10 +338,10 @@ func (m *model) ompModelAccounts(id string) ggui.Widget {
 		accounts: ggui.State[*[]ompview.LogoutAccount](nil), busy: ggui.State(false), notice: ggui.State(""),
 		confirm: ggui.State[*ompAccountConfirmation](nil), callback: ggui.State(""),
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		ggui.UntrackDo(p.poll)
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		signal.UntrackDo(p.poll)
 		stop := m.every(850*time.Millisecond, func() {
-			if ggui.Peek(p.status).Phase.Active() {
+			if signal.Peek(p.status).Phase.Active() {
 				p.poll()
 			}
 		})
@@ -347,47 +349,47 @@ func (m *model) ompModelAccounts(id string) ggui.Widget {
 	})
 	return ggui.Reactive(func() ggui.Widget {
 		rows := []ggui.Widget{widget.Text(T("Provider accounts")).Size(14).Weight(ggui.WeightSemibold)}
-		status := p.status.Get()
-		if c := p.confirm.Get(); c != nil {
-			return ompModelsCard(append(rows, ompModelsQuestion(c.body, c.action, func() { p.confirm.Set(nil) }, func() {
-				p.confirm.Set(nil)
+		status := signal.Get(p.status)
+		if c := signal.Get(p.confirm); c != nil {
+			return ompModelsCard(append(rows, ompModelsQuestion(c.body, c.action, func() { signal.Set(p.confirm, nil) }, func() {
+				signal.Set(p.confirm, nil)
 				c.run()
 			}, c.destructive))...)
 		}
-		if notice := p.notice.Get(); notice != "" {
+		if notice := signal.Get(p.notice); notice != "" {
 			rows = append(rows, ompModelsNote(notice))
 		}
 		if status.Phase.Active() {
 			return ompModelsCard(append(rows, p.loginView(status))...)
 		}
-		providers := p.providers.Get()
+		providers := signal.Get(p.providers)
 		if len(providers) == 0 {
 			if providers != nil {
 				rows = append(rows, ompModelsNote(T("No OMP providers are available.")))
-			} else if p.notice.Get() == "" {
+			} else if signal.Get(p.notice) == "" {
 				rows = append(rows, ompModelsNote(T("Loading providers…")))
 			} else {
-				rows = append(rows, ui.Button(T("Retry"), p.poll).Outline())
+				rows = append(rows, ui.Button(T("Retry"), signal.Action(p.poll)).Outline())
 			}
 			return ompModelsCard(rows...)
 		}
 		ids := make([]string, 0, len(providers))
 		var provider ompview.LoginProvider
-		selected := p.selected.Get()
+		selected := signal.Get(p.selected)
 		for _, pro := range providers {
 			ids = append(ids, pro.ID)
 			if pro.ID == selected {
 				provider = pro
 			}
 		}
-		selectProvider := ui.Select(ggui.Bind(p.selected.Get, p.selectProvider)).Options(ids).Format(func(id string) string {
+		selectProvider := ui.Select(signal.Bind(signal.Getter(p.selected), p.selectProvider)).Options(ids).Format(func(id string) string {
 			for _, provider := range providers {
 				if provider.ID == id {
 					return cmp.Or(provider.Name, provider.ID)
 				}
 			}
 			return id
-		}).Name(T("Provider")).Disabled(p.busy.Get())
+		}).Name(T("Provider")).Disabled(signal.Get(p.busy))
 		name := cmp.Or(provider.Name, provider.ID)
 		var header []ggui.Widget
 		header = append(header, widget.Expanded(selectProvider))
@@ -395,15 +397,15 @@ func (m *model) ompModelAccounts(id string) ggui.Widget {
 			header = append(header, widget.Text(T("Authenticated")).Size(11.5).Color(skin.Muted))
 		}
 		if provider.Available {
-			header = append(header, ui.Button(T("Sign in"), func() {
-				p.confirm.Set(&ompAccountConfirmation{
+			header = append(header, ui.Button(T("Sign in"), func(turn ggui.UI) {
+				turn.Set(p.confirm, &ompAccountConfirmation{
 					body: Tf("Sign in to %s? The new credential is shared by OMP sessions on this node.", name), action: T("Sign in"),
 					run: func() { p.startLogin(provider.ID) },
 				})
-			}).Disabled(p.busy.Get()).Pad(4, 9))
+			}).Disabled(signal.Get(p.busy)).Pad(4, 9))
 		}
 		rows = append(rows, widget.Row(header...).Gap(8).Align(widget.AlignCenter))
-		if accounts := p.accounts.Get(); accounts != nil {
+		if accounts := signal.Get(p.accounts); accounts != nil {
 			if len(*accounts) == 0 {
 				rows = append(rows, ompModelsNote(T("No stored accounts for this provider.")))
 			}
@@ -413,12 +415,12 @@ func (m *model) ompModelAccounts(id string) ggui.Widget {
 				if account.Active {
 					items = append(items, widget.Text(T("Active")).Size(11.5).Color(skin.Muted))
 				}
-				items = append(items, ui.Button(T("Sign out"), func() {
-					p.confirm.Set(&ompAccountConfirmation{
+				items = append(items, ui.Button(T("Sign out"), func(turn ggui.UI) {
+					turn.Set(p.confirm, &ompAccountConfirmation{
 						body:   Tf("Sign out of %s? This removes the stored credential for all OMP sessions on this node.", label),
 						action: T("Sign out"), destructive: true, run: func() { p.logout(provider.ID, account.ID) },
 					})
-				}).Outline().Disabled(p.busy.Get()).Pad(4, 9))
+				}).Outline().Disabled(signal.Get(p.busy)).Pad(4, 9))
 				rows = append(rows, widget.Row(items...).Gap(8).Align(widget.AlignCenter))
 			}
 		}
@@ -427,14 +429,14 @@ func (m *model) ompModelAccounts(id string) ggui.Widget {
 }
 
 func (p *ompAccountsPanel) poll() {
-	if !p.alive || p.reading || ggui.Peek(p.busy) {
+	if !p.alive || p.reading || signal.Peek(p.busy) {
 		return
 	}
 	p.reading = true
 	epoch := p.statusEpoch
 	ompAction(p.m, p.id, "models.login_status", nil, func(next ompview.LoginStatus, err error) {
 		p.reading = false
-		if !p.alive || ggui.Peek(p.busy) {
+		if !p.alive || signal.Peek(p.busy) {
 			return
 		}
 		if epoch != p.statusEpoch {
@@ -442,36 +444,36 @@ func (p *ompAccountsPanel) poll() {
 			return
 		}
 		if err != nil {
-			p.notice.Set(T("Could not read OMP sign-in status."))
+			signal.Set(p.notice, T("Could not read OMP sign-in status."))
 			return
 		}
-		current := ggui.Peek(p.status)
+		current := signal.Peek(p.status)
 		challengeChanged := ompLoginPromptID(current.Challenge) != ompLoginPromptID(next.Challenge)
 		phaseChanged := current.FlowID != next.FlowID || current.Phase != next.Phase
 		if challengeChanged {
-			p.callback.Set("")
+			signal.Set(p.callback, "")
 		}
 		if phaseChanged || challengeChanged || current.BrowserURL != next.BrowserURL {
-			p.status.Set(next)
+			signal.Set(p.status, next)
 		}
 		if phaseChanged {
 			switch next.Phase {
 			case ompview.LoginSucceeded:
-				p.notice.Set(T("Signed in to OMP."))
+				signal.Set(p.notice, T("Signed in to OMP."))
 			case ompview.LoginCanceled:
-				p.notice.Set(T("OMP sign-in canceled."))
+				signal.Set(p.notice, T("OMP sign-in canceled."))
 			case ompview.LoginFailed:
 				if next.NeedsTerminal {
-					p.notice.Set(T("This provider cannot sign in through OMP RPC."))
+					signal.Set(p.notice, T("This provider cannot sign in through OMP RPC."))
 				} else {
-					p.notice.Set(T("OMP sign-in failed."))
+					signal.Set(p.notice, T("OMP sign-in failed."))
 				}
 			}
 		}
 		if next.Phase.Active() {
 			return
 		}
-		if ggui.Peek(p.providers) == nil || phaseChanged && next.Phase == ompview.LoginSucceeded {
+		if signal.Peek(p.providers) == nil || phaseChanged && next.Phase == ompview.LoginSucceeded {
 			p.loadProviders(next)
 		}
 	})
@@ -493,19 +495,19 @@ func (p *ompAccountsPanel) loadProviders(status ompview.LoginStatus) {
 			return
 		}
 		if err != nil {
-			p.notice.Set(T("Could not load OMP providers."))
+			signal.Set(p.notice, T("Could not load OMP providers."))
 			return
 		}
 		if providers == nil {
 			providers = []ompview.LoginProvider{}
 		}
-		p.providers.Set(providers)
+		signal.Set(p.providers, providers)
 		if len(providers) == 0 {
-			p.selected.Set("")
-			p.accounts.Set(nil)
+			signal.Set(p.selected, "")
+			signal.Set(p.accounts, nil)
 			return
 		}
-		provider := cmp.Or(status.Provider, ggui.Peek(p.selected))
+		provider := cmp.Or(status.Provider, signal.Peek(p.selected))
 		if !slices.ContainsFunc(providers, func(p ompview.LoginProvider) bool { return p.ID == provider }) {
 			provider = providers[0].ID
 		}
@@ -514,8 +516,8 @@ func (p *ompAccountsPanel) loadProviders(status ompview.LoginStatus) {
 }
 
 func (p *ompAccountsPanel) selectProvider(provider string) {
-	p.selected.Set(provider)
-	p.accounts.Set(nil)
+	signal.Set(p.selected, provider)
+	signal.Set(p.accounts, nil)
 	p.accountRead++
 	read := p.accountRead
 	ompAction(p.m, p.id, "models.logout_accounts", ompview.AccountProvider{Provider: provider}, func(accounts []ompview.LogoutAccount, err error) {
@@ -523,49 +525,49 @@ func (p *ompAccountsPanel) selectProvider(provider string) {
 			return
 		}
 		if err != nil {
-			p.notice.Set(T("Could not load stored OMP accounts."))
+			signal.Set(p.notice, T("Could not load stored OMP accounts."))
 			return
 		}
-		p.accounts.Set(&accounts)
+		signal.Set(p.accounts, &accounts)
 	})
 }
 
 func (p *ompAccountsPanel) startLogin(provider string) {
 	p.statusEpoch++
-	p.busy.Set(true)
-	p.notice.Set("")
+	signal.Set(p.busy, true)
+	signal.Set(p.notice, "")
 	ompAction(p.m, p.id, "models.login_start", ompview.LoginStart{Provider: provider, Confirmed: true}, func(status ompview.LoginStatus, err error) {
 		if !p.alive {
 			return
 		}
-		p.busy.Set(false)
+		signal.Set(p.busy, false)
 		if err != nil {
-			p.notice.Set(T("Could not start OMP sign-in."))
+			signal.Set(p.notice, T("Could not start OMP sign-in."))
 			return
 		}
-		p.status.Set(status)
+		signal.Set(p.status, status)
 		p.poll()
 	})
 }
 
 func (p *ompAccountsPanel) logout(provider string, id int64) {
-	p.busy.Set(true)
-	p.notice.Set("")
+	signal.Set(p.busy, true)
+	signal.Set(p.notice, "")
 	request := ompview.LogoutAccountRequest{Provider: provider, ID: id, Confirmed: true}
 	ompAction(p.m, p.id, "models.logout", request, func(result ompview.LogoutAccountResult, err error) {
 		if !p.alive {
 			return
 		}
-		p.busy.Set(false)
+		signal.Set(p.busy, false)
 		switch {
 		case err != nil:
-			p.notice.Set(T("Could not sign out of the selected OMP account."))
+			signal.Set(p.notice, T("Could not sign out of the selected OMP account."))
 		case result.RevocationFailed:
-			p.notice.Set(T("OMP removed the credential, but the provider did not revoke it."))
+			signal.Set(p.notice, T("OMP removed the credential, but the provider did not revoke it."))
 		case result.StillAuthenticated:
-			p.notice.Set(T("Signed out. Another credential still authenticates this provider."))
+			signal.Set(p.notice, T("Signed out. Another credential still authenticates this provider."))
 		default:
-			p.notice.Set(T("Signed out of the selected OMP account."))
+			signal.Set(p.notice, T("Signed out of the selected OMP account."))
 		}
 		p.loadProviders(ompview.LoginStatus{Provider: provider})
 	})
@@ -580,15 +582,15 @@ func (p *ompAccountsPanel) loginView(status ompview.LoginStatus) ggui.Widget {
 	if status.BrowserURL != "" {
 		u, _ := url.Parse(status.BrowserURL)
 		rows = append(rows, ompModelsNote(T("Complete sign-in in your browser, then return to Mako.")),
-			ui.Button(Tf("Open %s in browser", u.Hostname()), func() {
-				current := ggui.Peek(p.status)
+			ui.Button(Tf("Open %s in browser", u.Hostname()), func(turn ggui.UI) {
+				current := turn.Peek(p.status)
 				if current.FlowID == flow.FlowID && current.Phase == ompview.LoginWaiting && current.BrowserURL == status.BrowserURL {
 					open := p.m.openExternalURL
 					if open == nil {
 						open = platform.OpenURL
 					}
 					if err := open(status.BrowserURL); err != nil {
-						p.notice.Set(T("Could not open the browser."))
+						turn.Set(p.notice, T("Could not open the browser."))
 					}
 				}
 			}).Outline())
@@ -607,56 +609,56 @@ func (p *ompAccountsPanel) loginView(status ompview.LoginStatus) ggui.Widget {
 		}
 		input := p.callback
 		submit := func(text string) {
-			if strings.TrimSpace(text) == "" || ggui.Peek(p.busy) {
+			if strings.TrimSpace(text) == "" || signal.Peek(p.busy) {
 				return
 			}
-			input.Set("")
+			signal.Set(input, "")
 			p.sendLoginAction("models.login_reply", ompview.LoginReply{LoginFlow: flow, ChallengeID: challenge.ID, Callback: text})
 		}
 		label := T("Authorization code or redirect URL")
 		rows = append(rows, widget.Row(
 			widget.Expanded(p.m.bindKeymapTextInput(widget.TextInput(input).Placeholder(label).Name(label).OnSubmit(submit), nil, nil)),
-			ui.Button(T("Continue"), func() { submit(ggui.Peek(input)) }).BindDisabled(ggui.Map(input, func(s string) bool { return strings.TrimSpace(s) == "" })).Pad(4, 9),
+			ui.Button(T("Continue"), func(turn ggui.UI) { submit(turn.Peek(input)) }).BindDisabled(ggui.Map(input, func(s string) bool { return strings.TrimSpace(s) == "" })).Pad(4, 9),
 		).Gap(8).Align(widget.AlignCenter))
 	}
-	rows = append(rows, widget.Row(widget.Spacer(), ui.Button(T("Cancel sign-in"), cancel).Ghost().Pad(4, 9)))
+	rows = append(rows, widget.Row(widget.Spacer(), ui.Button(T("Cancel sign-in"), signal.Action(cancel)).Ghost().Pad(4, 9)))
 	return widget.Column(rows...).Gap(8).Stretch()
 }
 
 func (p *ompAccountsPanel) sendLoginAction(command string, request any) {
-	if ggui.Peek(p.busy) {
+	if signal.Peek(p.busy) {
 		return
 	}
 	p.statusEpoch++
-	p.busy.Set(true)
-	p.notice.Set("")
+	signal.Set(p.busy, true)
+	signal.Set(p.notice, "")
 	ompAction(p.m, p.id, command, request, func(_ struct{}, err error) {
 		if !p.alive {
 			return
 		}
-		p.busy.Set(false)
+		signal.Set(p.busy, false)
 		if err != nil {
-			p.notice.Set(T("Could not send the OMP sign-in reply."))
+			signal.Set(p.notice, T("Could not send the OMP sign-in reply."))
 		} else {
-			next := ggui.Peek(p.status)
+			next := signal.Peek(p.status)
 			next.Challenge = nil
 			if command == "models.login_cancel" {
 				next.Phase = ompview.LoginCanceling
 				next.BrowserURL = ""
 			}
-			p.status.Set(next)
-			p.callback.Set("")
+			signal.Set(p.status, next)
+			signal.Set(p.callback, "")
 		}
 		p.poll()
 	})
 }
 
 func ompModelsQuestion(body, action string, cancel, confirm func(), destructive bool) ggui.Widget {
-	button := ui.Button(action, confirm).Pad(4, 9)
+	button := ui.Button(action, signal.Action(confirm)).Pad(4, 9)
 	if destructive {
 		button.Destructive()
 	}
-	return widget.Column(ompModelsNote(body), widget.Row(widget.Spacer(), ui.Button(T("Cancel"), cancel).Ghost().Pad(4, 9), button).Gap(6)).Gap(8).Stretch()
+	return widget.Column(ompModelsNote(body), widget.Row(widget.Spacer(), ui.Button(T("Cancel"), signal.Action(cancel)).Ghost().Pad(4, 9), button).Gap(6)).Gap(8).Stretch()
 }
 
 func ompModelsNote(text string) ggui.Widget {

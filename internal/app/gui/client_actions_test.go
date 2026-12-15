@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	shared "github.com/ironpark/mako/internal/wire/workspace"
@@ -42,7 +43,7 @@ func TestRemoteControlDefaultFalseAndPerWindowIsolation(t *testing.T) {
 	if !winA.isRemoteControlEnabled() || !winA.clientActions.snapshot().GetRemoteControlEnabled() {
 		t.Fatal("expected Window A RemoteControlEnabled=true after opt-in")
 	}
-	if err := savePrefs(ggui.Peek(winA.Prefs)); err != nil {
+	if err := savePrefs(signal.Peek(winA.Prefs)); err != nil {
 		t.Fatal(err)
 	}
 	savedRaw, err := os.ReadFile(guiPath)
@@ -76,12 +77,12 @@ func TestClientActionsOptInAndExecution(t *testing.T) {
 		t.Fatal("expected initial snapshot Focused=false while m.window == nil")
 	}
 
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "sess-alpha", Name: "backend", Agent: "shell", State: protocol.StateRunning, Project: "/repo/a"},
 		{Id: "sess-beta", Name: "frontend", Agent: "shell", State: protocol.StateRunning, Project: "/repo/a"},
 		{Id: "sess-gamma", Name: "worker", Agent: "shell", State: protocol.StateRunning, Project: "/repo/a"},
 	})
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work"},
 			{ID: "sp-play", Name: "Personal"},
@@ -139,7 +140,7 @@ func TestClientActionsOptInAndExecution(t *testing.T) {
 	if len(m.layout.peekTree().groups()) != 2 {
 		t.Fatalf("underlying split tree mutated: groups=%d, want 2", len(m.layout.peekTree().groups()))
 	}
-	vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
+	vis := visibleLayoutNode(m.layout.peekTree(), signal.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	if vis == nil || vis.Group == nil || vis.Group.ID != secondGroup {
 		t.Fatalf("visibleLayoutNode did not collapse to zoomed leaf %d: %+v", secondGroup, vis)
 	}
@@ -203,8 +204,8 @@ func TestClientActionsOptInAndExecution(t *testing.T) {
 		Action:    protocol.ClientActionOpenSettings,
 		Args:      []string{"general"},
 	})
-	if !rep.GetOk() || ggui.Peek(m.settings.Page) != "settings" || ggui.Peek(m.settings.Section) != "general" {
-		t.Fatalf("open_settings(general) failed: %+v (page=%q section=%q)", rep, ggui.Peek(m.settings.Page), ggui.Peek(m.settings.Section))
+	if !rep.GetOk() || signal.Peek(m.settings.Page) != "settings" || signal.Peek(m.settings.Section) != "general" {
+		t.Fatalf("open_settings(general) failed: %+v (page=%q section=%q)", rep, signal.Peek(m.settings.Page), signal.Peek(m.settings.Section))
 	}
 
 	rep = m.dispatchRemoteClientAction(context.Background(), &protocol.ClientActionRequest{
@@ -212,7 +213,7 @@ func TestClientActionsOptInAndExecution(t *testing.T) {
 		Action:    protocol.ClientActionOpenPalette,
 		Args:      []string{"theme"},
 	})
-	if !rep.GetOk() || !ggui.Peek(m.pickers.PaletteOpen) || ggui.Peek(m.pickers.PaletteQuery) != "theme" {
+	if !rep.GetOk() || !signal.Peek(m.pickers.PaletteOpen) || signal.Peek(m.pickers.PaletteQuery) != "theme" {
 		t.Fatalf("open_palette(theme) failed: %+v", rep)
 	}
 
@@ -234,7 +235,7 @@ func TestExpiredClientActionsAreDroppedBeforeUIExecution(t *testing.T) {
 
 	m := newModel(config.Default(), filepath.Join(t.TempDir(), "daemon.sock"))
 	m.setRemoteControl(true)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", Agent: "shell", State: protocol.StateRunning},
 		{Id: "s2", Agent: "shell", State: protocol.StateRunning},
 	})
@@ -371,7 +372,7 @@ func TestPaneZoomWorkspaceRoundTripAndFocusRealignment(t *testing.T) {
 	cfg.NodeID = "node-1"
 	m := newModel(cfg, filepath.Join(t.TempDir(), "daemon.sock"))
 	m.setRemoteControl(true)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/app"},
 		{Id: "s2", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/app"},
 		{Id: "s3", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/app"},
@@ -466,7 +467,7 @@ func TestFocusSessionExitsSettingsAndSwitchesProjectContext(t *testing.T) {
 	cfg.NodeID = "node-1"
 	m := newModel(cfg, filepath.Join(t.TempDir(), "daemon.sock"))
 	m.setRemoteControl(true)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "sess-proj-a", Name: "alpha", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/proj-a"},
 		{Id: "sess-proj-b", Name: "beta", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/proj-b"},
 	})
@@ -475,7 +476,7 @@ func TestFocusSessionExitsSettingsAndSwitchesProjectContext(t *testing.T) {
 	m.selectSession("sess-proj-a")
 	keyA := m.ws.layoutKey
 	m.openSettings("general")
-	if got := ggui.Peek(m.settings.Page); got != "settings" {
+	if got := signal.Peek(m.settings.Page); got != "settings" {
 		t.Fatalf("expected Settings open, got page=%q", got)
 	}
 
@@ -490,7 +491,7 @@ func TestFocusSessionExitsSettingsAndSwitchesProjectContext(t *testing.T) {
 	}
 
 	// Must exit Settings back to workspace and switch layout context to project B without polluting project A.
-	if got := ggui.Peek(m.settings.Page); got != "workspace" {
+	if got := signal.Peek(m.settings.Page); got != "workspace" {
 		t.Fatalf("focus_session left Settings open: page=%q, want workspace", got)
 	}
 	if m.ws.layoutKey == keyA {

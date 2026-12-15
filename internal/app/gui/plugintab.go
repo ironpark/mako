@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -64,7 +65,7 @@ func pluginIDFromBlock(block string) string {
 }
 
 func (m *model) lookupPluginBlock(block string) (*protocol.PluginInfo, *protocol.PluginBlock) {
-	for _, p := range ggui.Peek(m.plugins.List) {
+	for _, p := range signal.Peek(m.plugins.List) {
 		for _, b := range p.GetBlocks() {
 			if b.GetName() == block {
 				return p, b
@@ -103,7 +104,7 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 			pt.Icon = b.GetIcon()
 		}
 		if pt.Scope == "" && isScoped(b.GetScope()) {
-			pt.Scope = ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, b.GetScope()) })
+			pt.Scope = signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, b.GetScope()) })
 		}
 	}
 	if pt.Icon == "" {
@@ -126,14 +127,14 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 	}
 	var replaced string
 	if !slices.Contains(targetTabs, id) && pt.Preview {
-		for other, cur := range ggui.Peek(m.layout.PluginTabs) {
+		for other, cur := range signal.Peek(m.layout.PluginTabs) {
 			if cur.Preview && slices.Contains(targetTabs, other) {
 				replaced = other
 				break
 			}
 		}
 	}
-	m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+	signal.Update(m.layout.PluginTabs, func(v map[string]pluginTab) map[string]pluginTab {
 		v = maps.Clone(v)
 		if existing, ok := v[id]; ok {
 			if !pt.Preview {
@@ -158,8 +159,8 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 		return v
 	})
 	if sw != nil {
-		if sw.sidebarPage != nil && ggui.Peek(sw.sidebarPage) != "" {
-			sw.sidebarPage.Set("")
+		if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
+			signal.Set(sw.sidebarPage, "")
 		}
 		key := sw.peekLayoutKey()
 		if replaced != "" {
@@ -176,13 +177,13 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 				return g.ID
 			})
 			if !replacedTab {
-				focus = m.activateTabInKey(key, ggui.Peek(sw.focusGroup), id)
+				focus = m.activateTabInKey(key, signal.Peek(sw.focusGroup), id)
 			}
 			if sw.focusGroup != nil {
-				sw.focusGroup.Set(focus)
+				signal.Set(sw.focusGroup, focus)
 			}
 			if !slices.Contains(m.allTabs(), replaced) {
-				m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+				signal.Update(m.layout.PluginTabs, func(v map[string]pluginTab) map[string]pluginTab {
 					if _, has := v[replaced]; !has {
 						return v
 					}
@@ -192,9 +193,9 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 				})
 			}
 		} else {
-			focus := m.activateTabInKey(key, ggui.Peek(sw.focusGroup), id)
+			focus := m.activateTabInKey(key, signal.Peek(sw.focusGroup), id)
 			if sw.focusGroup != nil {
-				sw.focusGroup.Set(focus)
+				signal.Set(sw.focusGroup, focus)
 			}
 		}
 		return
@@ -202,7 +203,7 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 	if replaced != "" {
 		m.replaceTab(replaced, id)
 		if !slices.Contains(m.allTabs(), replaced) {
-			m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+			signal.Update(m.layout.PluginTabs, func(v map[string]pluginTab) map[string]pluginTab {
 				if _, has := v[replaced]; !has {
 					return v
 				}
@@ -217,7 +218,7 @@ func (m *model) openPluginTabIn(sw *spaceWindowState, pt pluginTab) {
 
 // keepPluginTab pins a preview plugin tab so subsequent previews open beside it.
 func (m *model) keepPluginTab(id string) {
-	m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+	signal.Update(m.layout.PluginTabs, func(v map[string]pluginTab) map[string]pluginTab {
 		pt, ok := v[id]
 		if !ok || !pt.Preview {
 			return v
@@ -244,7 +245,7 @@ func (m *model) closePluginTabIn(sw *spaceWindowState, id string) {
 		m.closeTab(id)
 	}
 	if !slices.Contains(m.allTabs(), id) {
-		m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+		signal.Update(m.layout.PluginTabs, func(v map[string]pluginTab) map[string]pluginTab {
 			if _, has := v[id]; !has {
 				return v
 			}
@@ -287,11 +288,11 @@ func pluginTabView(m *model, id string) ggui.Widget {
 // pluginTabViewIn renders a custom workspace plugin tab's live UI tree stream,
 // routing session/tab intents to sw when hosted inside a Space window.
 func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
-	return ggui.Component(func() ggui.Widget {
+	return ggui.Component(func(build ggui.Build) ggui.Widget {
 		tabSig := ggui.Map(m.layout.PluginTabs, func(v map[string]pluginTab) pluginTab { return v[id] }).WithEqual(func(a, b pluginTab) bool {
 			return a == b
 		})
-		initTab := ggui.Untrack(tabSig.Get)
+		initTab := signal.Peek(tabSig)
 		var initEntry *cachedBlockState
 		if initTab.Block != "" {
 			initEntry = m.cachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key)
@@ -307,21 +308,21 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 			initFeed = blockFeed{Scope: initTab.Scope}
 		}
 		entry := ggui.State(initEntry)
-		formOf := func() *blockForm { return entry.Get().form }
+		formOf := func() *blockForm { return signal.Get(entry).form }
 		feed := ggui.State(initFeed)
 
-		ggui.Effect(func() ggui.Cleanup {
-			pt := tabSig.Get()
+		build.Effect(func(read ggui.Read) ggui.Cleanup {
+			pt := read.Get(tabSig)
 			if pt.Block == "" {
 				return nil
 			}
 			cached := m.acquireCachedBlockInstance(pt.Block, pt.Scope, pt.Key)
-			entry.Set(cached)
-			if ggui.Peek(feed).Scope != pt.Scope || cached.feed.Update != ggui.Peek(feed).Update {
+			signal.Set(entry, cached)
+			if signal.Peek(feed).Scope != pt.Scope || cached.feed.Update != signal.Peek(feed).Update {
 				if cached.feed.Scope == pt.Scope {
-					feed.Set(cached.feed)
+					signal.Set(feed, cached.feed)
 				} else {
-					feed.Set(blockFeed{Scope: pt.Scope})
+					signal.Set(feed, blockFeed{Scope: pt.Scope})
 				}
 			}
 			release := func() { m.releaseCachedBlock(cached) }
@@ -342,7 +343,7 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 					}
 					recordBlockTreeInstance(m, pt.Block, pt.Scope, pt.Key, u.GetTree(), gen)
 					var next blockFeed
-					feed.Update(func(f blockFeed) blockFeed {
+					signal.Update(feed, func(f blockFeed) blockFeed {
 						next = blockFeed{Update: u, Scope: pt.Scope, Seq: f.Seq + 1}
 						return next
 					})
@@ -361,11 +362,11 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 		})
 
 		return ggui.Reactive(func() ggui.Widget {
-			pt := tabSig.Get()
+			pt := signal.Get(tabSig)
 			if pt.Block == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
-			f := feed.Get()
+			f := signal.Get(feed)
 			form := formOf()
 			u := f.Update
 			origin := blockOrigin{plugin: pt.PluginID}
@@ -405,14 +406,14 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 
 // pluginTabHeaderBar renders the workspace header over an active plugin tab.
 func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
-	var items []ggui.Widget
+	var items []ui.MenuEntry
 	if pt.Preview {
-		items = append(items, ui.MenuItem(T("Keep open"), func() { m.keepPluginTab(id) }))
+		items = append(items, ui.MenuItem(T("Keep open"), func(ggui.UI) { m.keepPluginTab(id) }))
 	}
 	if pt.PluginID != "" {
 		pid := pt.PluginID
 		if p := m.pluginOf(pid); p != nil && !p.GetInstalled() && !p.GetBundled() {
-			items = append(items, ui.MenuItem(T("Reload plugin"), func() {
+			items = append(items, ui.MenuItem(T("Reload plugin"), func(ggui.UI) {
 				m.actOnPlugin(&protocol.PluginAction{PluginId: pid, Op: protocol.PluginReload})
 			}))
 		}
@@ -420,7 +421,7 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 	if len(items) > 0 {
 		items = append(items, ui.MenuSeparator())
 	}
-	items = append(items, ui.MenuItem(T("Close tab"), func() { m.closePluginTab(id) }))
+	items = append(items, ui.MenuItem(T("Close tab"), func(ggui.UI) { m.closePluginTab(id) }))
 
 	row := []ggui.Widget{
 		pluginIcon(cmp.Or(pt.Icon, "package")).Size(14).Color(skin.Muted),
@@ -428,7 +429,7 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 	}
 	if pt.Root.Path != "" {
 		host := nodeName(m.sessions.peekNodes(), pt.Root.Node)
-		row = append(row, widget.Expanded(widget.Align(whereCrumb(host, prettyPath(pt.Root.Path))).Left().ShrinkHeight()))
+		row = append(row, widget.Expanded(widget.HugY(widget.Align(whereCrumb(host, prettyPath(pt.Root.Path))).Left())))
 	} else {
 		row = append(row, widget.Spacer())
 	}

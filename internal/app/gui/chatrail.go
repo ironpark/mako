@@ -8,7 +8,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // The turn rail: a tick down the chat's left edge for each prompt the user
@@ -84,11 +86,11 @@ type turnRail struct {
 
 func newTurnRail(m *model, find *chatFinder, turns ggui.Readable[[]chatTurnItem]) *turnRail {
 	rail := &turnRail{find: find, turns: turns}
-	rail.prompts = ggui.Derived(func() []railTurn { return railTurns(turns.Get()) }).WithEqual(deepEqual)
+	rail.prompts = ggui.Derived(func(read ggui.Read) []railTurn { return railTurns(read.Get(turns)) }).WithEqual(deepEqual)
 	rail.child = ggui.Reactive(func() ggui.Widget {
-		prompts := rail.prompts.Get()
+		prompts := signal.Get(rail.prompts)
 		if len(prompts) < 2 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		ticks := make([]ggui.Widget, len(prompts))
 		rail.cards = make([]ggui.Widget, len(prompts))
@@ -106,11 +108,11 @@ func (r *turnRail) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if math.IsInf(h, 1) {
 		h = 0
 	}
-	if n := len(ggui.Peek(r.prompts)); n > 0 {
+	if n := len(signal.Peek(r.prompts)); n > 0 {
 		r.gap = max(min(railMaxGap, (h-2*railMaxGap)/float64(n)), railMinGap)
 	}
 	r.env = env
-	r.size = r.child.Layout(ggui.Constraints{MaxW: railWidth, MaxH: ggui.Unbounded}, env)
+	r.size = ggui.MeasureWidget(r.child, ggui.Constraints{MaxW: railWidth, MaxH: ggui.Unbounded}, env)
 	return c.Constrain(ggui.Sz(railWidth, h))
 }
 
@@ -120,7 +122,7 @@ func (r *turnRail) Paint(dst *ggui.Canvas, at ggui.Rect) {
 	r.hovered = -1
 	dst.Paint(r.child, ggui.Rct(ggui.Pt(at.Origin.X, y), r.size))
 	if r.hovered >= 0 && r.hovered < len(r.cards) {
-		r.paintCard(dst, r.cards[r.hovered], ggui.Peek(r.prompts)[r.hovered].Prompt)
+		r.paintCard(dst, r.cards[r.hovered], signal.Peek(r.prompts)[r.hovered].Prompt)
 	}
 }
 
@@ -150,11 +152,11 @@ func (n railCardNode) Semantics() (ggui.Role, string) { return ggui.RoleGroup, s
 // the turn at the top of the view, where going to a prompt puts it, or at
 // the latest, the last one in view.
 func (r *turnRail) reading(view ggui.Rect) string {
-	prompts := ggui.Peek(r.prompts)
+	prompts := signal.Peek(r.prompts)
 	if len(prompts) == 0 {
 		return ""
 	}
-	turns := ggui.Peek(r.turns)
+	turns := signal.Peek(r.turns)
 	line := view.Origin.Y + chatGap
 	atEnd := r.find.scroll.MaxOffset()-r.find.scroll.Offset() < 1
 	first := -1
@@ -185,7 +187,7 @@ func (r *turnRail) reading(view ggui.Rect) string {
 
 // railItem is the tick of prompt i, which a click goes to.
 func railItem(rail *turnRail, i int, p railTurn) ggui.Widget {
-	return widget.Tap(&railTick{rail: rail, index: i, key: p.Key}, func() { rail.find.jumpTo(p.Key) }).
+	return widget.Tap(surface.Widget(&railTick{rail: rail, index: i, key: p.Key}), func(ggui.UI) { rail.find.jumpTo(p.Key) }).
 		Cursor(ggui.CursorShapePointer)
 }
 

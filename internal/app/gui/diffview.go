@@ -11,7 +11,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -208,7 +210,7 @@ type diffRowSearchOpts struct {
 }
 
 // diffKeyedRow is one virtualized row in diffRowsWithSearch, keyed stably for
-// widget.EachKeyed + ScrollController.JumpToKey.
+// widget.VirtualList + ScrollController.JumpToKey.
 type diffKeyedRow struct {
 	Key   string
 	Build func() ggui.Widget
@@ -246,7 +248,7 @@ func (s *diffScrollState) mark(key string, row ggui.Widget) ggui.Widget {
 	if s == nil {
 		return row
 	}
-	return &markedRow{child: row, note: func(r ggui.Rect) { s.marks[key] = rowMark{at: r, serial: s.serial} }}
+	return surface.Widget(&markedRow{child: row, note: func(r ggui.Rect) { s.marks[key] = rowMark{at: r, serial: s.serial} }})
 }
 
 func (s *diffScrollState) painted(dst *ggui.Canvas) {
@@ -480,8 +482,8 @@ func diffRowsWithSearch(d *protocol.Diff, mode diffMode, sel lineSel, pick func(
 		}
 	}
 
-	col := widget.EachKeyed(ggui.State(rows), func(r diffKeyedRow) string { return r.Key }, func(item widget.EachItem[diffKeyedRow]) ggui.Widget {
-		r := item.Initial()
+	col := widget.VirtualList(ggui.State(rows), func(r diffKeyedRow) string { return r.Key }, func(_ ggui.Build, _ string, item ggui.Source[diffKeyedRow]) ggui.Widget {
+		r := signal.Peek(item)
 		w := r.Build()
 		if search.Scroll != nil {
 			return search.Scroll.mark(r.Key, w)
@@ -497,13 +499,13 @@ func diffRowsWithSearch(d *protocol.Diff, mode diffMode, sel lineSel, pick func(
 		// far as the longest, which is laid out for its width alone.
 		var wide ggui.Widget = col
 		if widest >= 0 {
-			wide = &asWideAs{like: rows[widest].Build(), child: col}
+			wide = surface.Widget(&asWideAs{like: rows[widest].Build(), child: col})
 		}
 		scrollWidget = skin.Scroll(skin.Scroll(wide).Horizontal())
 	}
 	if search.Scroll != nil {
 		scrollWidget = scrollWidget.Controller(search.Scroll.scroll)
-		return widget.Stack(scrollWidget, &afterPaint{fn: search.Scroll.painted}).Expand()
+		return widget.Stack(scrollWidget, surface.Widget(&afterPaint{fn: search.Scroll.painted})).Expand()
 	}
 	return scrollWidget
 }
@@ -526,8 +528,8 @@ func textCells(s string) int {
 type asWideAs struct{ like, child ggui.Widget }
 
 func (a *asWideAs) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w := max(a.like.Layout(ggui.Loose(c.Max()), env).W, c.MinW)
-	return a.child.Layout(ggui.Constraints{MinW: w, MaxW: w, MinH: c.MinH, MaxH: c.MaxH}, env)
+	w := max(ggui.MeasureWidget(a.like, ggui.Loose(c.Max()), env).W, c.MinW)
+	return ggui.MeasureWidget(a.child, ggui.Constraints{MinW: w, MaxW: w, MinH: c.MinH, MaxH: c.MaxH}, env)
 }
 
 func (a *asWideAs) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(a.child, r) }
@@ -539,7 +541,7 @@ func hunkRow(l *protocol.DiffLine, mono ggui.TextStyle, actions ggui.Widget) ggu
 		widget.Expanded(widget.Text(l.GetText()).Style(mono).Color(skin.Muted).NoWrap().Ellipsis()),
 		widget.Box(ggui.If(hover, func() ggui.Widget { return actions })).Height(22),
 	).Gap(8).Align(widget.AlignCenter)).Pad(2, 8, 2, 10).Fill(skin.Surface2)
-	return widget.Pointer(row).OnHover(hover.Set)
+	return widget.Pointer(row).OnHover(signal.Setter(hover))
 }
 
 // hunkAt is the hunk line i is in: its header's index and the lines after
@@ -650,32 +652,32 @@ func selectionBar(m *model, root fileRoot, path string, lines []*protocol.DiffLi
 	agents := m.agentsFor(root)
 	send := func(id string) func() {
 		return func() {
-			s := ggui.Peek(sel)
-			m.askAgent(id, agentNote(path, lines[s.From:s.To+1], ggui.Peek(note)))
-			sel.Set(noSel)
+			s := signal.Peek(sel)
+			m.askAgent(id, agentNote(path, lines[s.From:s.To+1], signal.Peek(note)))
+			signal.Set(sel, noSel)
 		}
 	}
 	var target ggui.Widget
 	switch len(agents) {
 	case 0:
-		target = ui.Button(T("Ask agent"), func() {}).Disabled(true).Name(T("No agent runs in this project"))
+		target = ui.Button(T("Ask agent"), func(ggui.UI) {}).Disabled(true).Name(T("No agent runs in this project"))
 	case 1:
-		target = ui.Button(Tf("Ask %s", sessionTitle(agents[0], m.sessions.peekTitles()[agents[0].GetId()])), send(agents[0].GetId()))
+		target = ui.Button(Tf("Ask %s", sessionTitle(agents[0], m.sessions.peekTitles()[agents[0].GetId()])), signal.Action(send(agents[0].GetId())))
 	default:
-		items := make([]ggui.Widget, len(agents))
+		items := make([]ui.MenuEntry, len(agents))
 		for i, s := range agents {
-			items[i] = ui.MenuItem(sessionTitle(s, m.sessions.peekTitles()[s.GetId()]), send(s.GetId()))
+			items[i] = ui.MenuItem(sessionTitle(s, m.sessions.peekTitles()[s.GetId()]), signal.Action(send(s.GetId())))
 		}
 		target = ui.MenuWith(widget.Text(T("Ask agent")), items...).Width(240).Name(T("Ask agent"))
 	}
 	addToReview := func() {
-		s := ggui.Peek(sel)
+		s := signal.Peek(sel)
 		if s.empty() || s.From < 0 || s.To >= len(lines) {
 			return // the diff was read again, shorter, meanwhile
 		}
-		m.addDraftReviewComment(root, path, lines[s.From:s.To+1], ggui.Peek(note))
-		note.Set("")
-		sel.Set(noSel)
+		m.addDraftReviewComment(root, path, lines[s.From:s.To+1], signal.Peek(note))
+		signal.Set(note, "")
+		signal.Set(sel, noSel)
 	}
 	count := ggui.Map(sel, func(s lineSel) string {
 		return lineRef(baseName(path), lines[s.From:s.To+1])
@@ -692,8 +694,8 @@ func selectionBar(m *model, root fileRoot, path string, lines []*protocol.DiffLi
 				}),
 			nil, nil,
 		)),
-		ui.Button(T("Add to review"), addToReview).Outline(),
+		ui.Button(T("Add to review"), signal.Action(addToReview)).Outline(),
 		target,
-		iconButton("x", T("Clear selection"), func() { sel.Set(noSel) }),
+		iconButton("x", T("Clear selection"), func() { signal.Set(sel, noSel) }),
 	).Gap(10).Align(widget.AlignCenter)).Pad(8, 12).Fill(skin.Surface1)).Stretch()
 }

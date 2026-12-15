@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/botavatar"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -38,10 +39,10 @@ func TestSessionAvatarStateMapping(t *testing.T) {
 func TestBotAvatarBlockAndSettingsRender(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "claude", Project: "/work/mako", State: protocol.StateRunning, Status: protocol.AgentWorking},
 	})
-	m.sessions.Titles.Set(map[string]string{"s1": "Build feature"})
+	signal.Set(m.sessions.Titles, map[string]string{"s1": "Build feature"})
 	m.showTab("s1")
 
 	// Render the built-in mako.avatar block.
@@ -61,7 +62,7 @@ func TestBotAvatarBlockAndSettingsRender(t *testing.T) {
 		t.Fatal("expected Neutral mood toggle button in mako.avatar block")
 	}
 	blockProbe.Tap(T("Neutral"))
-	if got := ggui.Peek(m.Prefs).BotAvatar.Mood; got != string(botavatar.MoodHappy) {
+	if got := signal.Peek(m.Prefs).BotAvatar.Mood; got != string(botavatar.MoodHappy) {
 		t.Fatalf("tapping mood toggle gave %q, want happy", got)
 	}
 

@@ -46,10 +46,10 @@ func meshSection(m *model) ggui.Widget {
 // the mesh configured now. The saved configuration is no signal: the count
 // of saves, and the link, which follows the daemon, stand for it.
 func meshRouterSignal(m *model) *ggui.DerivedValue[string] {
-	return ggui.Derived(func() string {
+	return ggui.Derived(func(read ggui.Read) string {
 		// Minute too, so a record the daemon writes again while the page
 		// is open shows within a minute.
-		_, _, _ = m.sessions.conn(), m.settings.HostSaves.Get(), m.sessions.minute()
+		_, _, _ = m.sessions.conn(), read.Get(m.settings.HostSaves), m.sessions.minute()
 		return meshRouterText(m.cfg.P2P)
 	})
 }

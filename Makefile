@@ -11,7 +11,7 @@ export CGO_ENABLED
 # EXE is the binaries' suffix: .exe on Windows.
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
-.PHONY: build app dev test mutation-gate fmt vet hooks proto ratex i18n-check gui-doctor clean
+.PHONY: build app dev test mutation-gate fmt vet gui-vet hooks proto ratex i18n-check gui-doctor clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
@@ -53,7 +53,10 @@ fmt:
 hooks:
 	git config core.hooksPath .githooks
 
-vet:
+gui-vet:
+	$(GGUI) vet --tests ./...
+
+vet: gui-vet
 	go vet ./...
 	go vet -tags e2e ./internal/e2e
 	go test -tags e2e -c -o $(if $(filter Windows_NT,$(OS)),NUL,/dev/null) ./internal/e2e

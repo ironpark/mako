@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
@@ -39,10 +40,10 @@ func (c *mentionRefs) display(draft string) string {
 }
 
 func (c *mentionRefs) binding(draft ggui.Binding[string], caret func() int) ggui.Binding[string] {
-	return ggui.Bind(func() string {
-		return c.display(draft.Get())
-	}, func(text string) {
-		c.sync(ggui.Peek(draft))
+	return ggui.Bind(func(read ggui.Read) string {
+		return c.display(read.Get(draft))
+	}, func(turn ggui.UI, text string) {
+		c.sync(turn.Peek(draft))
 		// Expose the edit to EditingState before reading its caret so the
 		// input does not interpret the previous label as a pending write.
 		old := c.text
@@ -54,7 +55,7 @@ func (c *mentionRefs) binding(draft ggui.Binding[string], caret func() int) ggui
 			c.add(*c.pending)
 		}
 		c.draft = c.expand()
-		draft.Set(c.draft)
+		turn.Set(draft, c.draft)
 	})
 }
 

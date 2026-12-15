@@ -222,13 +222,13 @@ func (e editor) open(path string, line int) error {
 // editorItems are the menu items opening path on node in each editor this
 // machine has, at the line line gives as one is picked (nil for none): none
 // for a path on another node. A failure goes to fail.
-func (m *model) editorItems(node, path string, line func() int, fail func(string)) []ggui.Widget {
+func (m *model) editorItems(node, path string, line func() int, fail func(string)) []ui.MenuEntry {
 	if !m.onThisMachine(node) {
 		return nil
 	}
-	var items []ggui.Widget
+	var items []ui.MenuEntry
 	for _, e := range editors() {
-		items = append(items, ui.MenuItem(Tf("Open in %s", e.Name), func() {
+		items = append(items, ui.MenuItem(Tf("Open in %s", e.Name), func(ggui.UI) {
 			at := 0
 			if line != nil {
 				at = line()

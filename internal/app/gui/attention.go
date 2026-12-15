@@ -16,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -69,7 +70,7 @@ func (m *model) dotFor(id string) func() dotState {
 // inView reports whether the user can see a session now: the tab a pane
 // shows, in the focused window, not covered by a sidebar page such as Needs You.
 func (m *model) inView(id string) bool {
-	if m.window != nil && !ggui.Peek(m.window.Focused()) {
+	if m.window != nil && !signal.Peek(m.window.Focused()) {
 		return false
 	}
 	if m.chrome.peekSidebarPage() != "" {
@@ -254,10 +255,10 @@ func (m *model) seen() {
 
 // announce tells the desktop what a session out of view did.
 func (m *model) announce(s *protocol.SessionInfo) {
-	if (s.GetAuthError() != nil || s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting || s.GetStatus() == protocol.AgentError) && m.window != nil && !ggui.Peek(m.window.Focused()) {
+	if (s.GetAuthError() != nil || s.GetApproval() != nil || s.GetStatus() == protocol.AgentWaiting || s.GetStatus() == protocol.AgentError) && m.window != nil && !signal.Peek(m.window.Focused()) {
 		m.window.RequestAttention()
 	}
-	if !ggui.Peek(m.Prefs).Notify {
+	if !signal.Peek(m.Prefs).Notify {
 		return
 	}
 	title := sessionTitle(s, m.sessions.titleOf(s.GetId()))
@@ -370,13 +371,13 @@ func (m *model) noteProgram(old, s *protocol.SessionInfo) bool {
 	if (!rang && !posted) || m.inView(s.GetId()) {
 		return false
 	}
-	if m.window != nil && !ggui.Peek(m.window.Focused()) {
+	if m.window != nil && !signal.Peek(m.window.Focused()) {
 		m.window.RequestAttention()
 	}
 	if !posted {
 		return false
 	}
-	if ggui.Peek(m.Prefs).Notify {
+	if signal.Peek(m.Prefs).Notify {
 		n := s.GetNotice()
 		title := cmp.Or(n.GetTitle(), sessionTitle(s, m.sessions.titleOf(s.GetId())))
 		m.notify(title, projectName(s.GetProject())+" · "+n.GetBody(), sessionTarget(s.GetId()))
@@ -398,7 +399,7 @@ func (m *model) reveal(target string) {
 	} else if run, ok := strings.CutPrefix(target, "forge:"); ok {
 		m.revealForge(run)
 	} else if id, ok := strings.CutPrefix(target, "session:"); ok {
-		m.settings.Page.Set("workspace")
+		signal.Set(m.settings.Page, "workspace")
 		m.selectSession(id)
 	}
 }
@@ -406,18 +407,18 @@ func (m *model) reveal(target string) {
 // followAttention keeps the Dock's count and the marks in step with what is
 // in view: it runs under the window's owner.
 func followAttention(m *model) {
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.layout.activeTab()
 		m.layout.tree()
-		m.settings.Page.Get()
+		read.Get(m.settings.Page)
 		m.chrome.sidebarPage()
 		if m.window != nil {
-			m.window.Focused().Get()
+			read.Get(m.window.Focused())
 		}
-		ggui.UntrackDo(func() { m.seen() })
+		signal.UntrackDo(func() { m.seen() })
 		return nil
 	})
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		n := 0
 		for _, s := range m.sessions.list() {
 			if m.sessions.isUnread(s.GetId()) || s.GetApproval() != nil || s.GetAuthError() != nil || (s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentError && (!numbered(s) || s.GetAttentionSeq() > s.GetSeenSeq())) {
@@ -484,13 +485,13 @@ func (m *model) nextWaiting() {
 // waitingPill counts the sessions that wait on the user, in the sidebar's
 // heading, and goes to the next of them; nothing while none waits.
 func waitingPill(m *model) ggui.Widget {
-	return ggui.View(ggui.Derived(m.waitingCount), func(n int) ggui.Widget {
+	return ggui.View(signal.Derived(m.waitingCount), func(n int) ggui.Widget {
 		if n == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		tip := Tf("%d waiting for you — go to the next (%s)", n, chordLabel("cmd+shift+a"))
 		face := widget.Row(dot(skin.DotWaiting), widget.Text(strconv.Itoa(n)).Size(12).Weight(ggui.WeightMedium).Color(skin.DotWaiting)).Gap(5).Align(widget.AlignCenter)
-		return arrive(ui.Tooltip(ui.ButtonWith(face, m.nextWaiting).Ghost().Pad(3, 7).Radius(9).Name(T("Next waiting session")), tip))
+		return arrive(ui.Tooltip(ui.ButtonWith(face, signal.Action(m.nextWaiting)).Ghost().Pad(3, 7).Radius(9).Name(T("Next waiting session")), tip))
 	})
 }
 

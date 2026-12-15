@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 func TestTerminalCursorBlinkStopsAfterTimeoutAndUnfocus(t *testing.T) {
@@ -19,7 +21,7 @@ func TestTerminalCursorBlinkStopsAfterTimeoutAndUnfocus(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewWindowProbe(func() ggui.Widget { return view }, ggui.Sz(640, 320))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return surface.Widget(view) }, ggui.Sz(640, 320))
 	t.Cleanup(func() {
 		view.Release()
 		p.Close()
@@ -140,7 +142,7 @@ func TestTerminalCursorBlinkDisabledSchedulesNoWakes(t *testing.T) {
 		return s
 	}
 	view := NewView(conn, noBlink, false)
-	p := ggui.NewWindowProbe(func() ggui.Widget { return view }, ggui.Sz(640, 320))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return surface.Widget(view) }, ggui.Sz(640, 320))
 	t.Cleanup(func() {
 		view.Release()
 		p.Close()
@@ -194,7 +196,7 @@ func TestTerminalCursorBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewWindowProbe(func() ggui.Widget { return view }, ggui.Sz(640, 320))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return surface.Widget(view) }, ggui.Sz(640, 320))
 	t.Cleanup(func() {
 		view.Release()
 		p.Close()
@@ -262,7 +264,7 @@ func TestTerminalCursorBlinksInTheCompositorWhereItOnlyFills(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := NewView(conn, defaultStyle, false)
-	p := ggui.NewWindowProbe(func() ggui.Widget { return view }, ggui.Sz(640, 320))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return surface.Widget(view) }, ggui.Sz(640, 320))
 	t.Cleanup(func() {
 		view.Release()
 		p.Close()

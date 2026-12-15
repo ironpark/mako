@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // drawer is a side panel that slides open and closed: it takes from none
@@ -39,23 +41,23 @@ func newDrawer(child ggui.Widget, open ggui.Readable[bool], width ggui.Readable[
 }
 
 func (d *drawer) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	f := d.shown.Get()
+	f := signal.Get(d.shown)
 	if env.ReducedMotion() {
 		f = 0
-		if d.open.Get() {
+		if signal.Get(d.open) {
 			f = 1
 		}
 	}
-	d.full = d.width.Get()
+	d.full = signal.Get(d.width)
 	d.w = d.full * f
 	if d.vertical {
 		if d.w >= 0.5 {
-			d.child.Layout(ggui.Tight(ggui.Sz(c.MaxW, d.full)), env)
+			ggui.MeasureWidget(d.child, ggui.Tight(ggui.Sz(c.MaxW, d.full)), env)
 		}
 		return c.Constrain(ggui.Sz(c.MaxW, d.w))
 	}
 	if d.w >= 0.5 { // closed, it is not painted, so needs no layout
-		d.child.Layout(ggui.Tight(ggui.Sz(d.full, c.MaxH)), env)
+		ggui.MeasureWidget(d.child, ggui.Tight(ggui.Sz(d.full, c.MaxH)), env)
 	}
 	return c.Constrain(ggui.Sz(d.w, c.MaxH))
 }

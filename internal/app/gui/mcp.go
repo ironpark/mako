@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -47,7 +48,7 @@ func (m *model) loadMCPInfo(exts []zed.Extension) {
 	}
 	if !hasServers {
 		if m.post != nil {
-			m.post(func() { m.ext.MCPInfo.Set(map[string]mcpInfo{}) })
+			m.post(func() { signal.Set(m.ext.MCPInfo, map[string]mcpInfo{}) })
 		}
 		return
 	}
@@ -84,7 +85,7 @@ func (m *model) loadMCPInfo(exts []zed.Extension) {
 			}
 		}
 		if post != nil {
-			post(func() { m.ext.MCPInfo.Set(info) })
+			post(func() { signal.Set(m.ext.MCPInfo, info) })
 		}
 	}()
 }
@@ -114,7 +115,7 @@ func (m *model) saveMCPServer(id string, s mcp.Server) {
 		return rep, nil
 	})
 	if err != nil {
-		m.ext.MCPNote.Set(Tf("Could not save: %v", err))
+		signal.Set(m.ext.MCPNote, Tf("Could not save: %v", err))
 		return
 	}
 	m.applyImmediateSave(res)
@@ -124,7 +125,7 @@ func (m *model) saveMCPServer(id string, s mcp.Server) {
 	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
-	m.ext.MCPNote.Set(formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
+	signal.Set(m.ext.MCPNote, formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
 }
 
 func (m *model) setMCPServerEnabled(id string, on bool) {
@@ -148,14 +149,14 @@ func (m *model) setMCPServerEnabled(id string, on bool) {
 		return config.MergeReport{}, nil
 	})
 	if err != nil {
-		m.ext.MCPNote.Set(Tf("Could not save: %v", err))
+		signal.Set(m.ext.MCPNote, Tf("Could not save: %v", err))
 		return
 	}
 	m.applyImmediateSave(res)
 	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
-	m.ext.MCPNote.Set(T("Saved. Sessions of agents that take MCP servers use it from now on."))
+	signal.Set(m.ext.MCPNote, T("Saved. Sessions of agents that take MCP servers use it from now on."))
 }
 
 func (m *model) saveMCPServerSettings(id string, settings json.RawMessage) {
@@ -184,19 +185,19 @@ func (m *model) saveMCPServerSettings(id string, settings json.RawMessage) {
 		return rep, nil
 	})
 	if err != nil {
-		m.ext.MCPNote.Set(Tf("Could not save: %v", err))
+		signal.Set(m.ext.MCPNote, Tf("Could not save: %v", err))
 		return
 	}
 	m.applyImmediateSave(res)
 	savedSettings := res.Saved.ContextServers[id].Settings
 	m.ext.mcpTextBase[id] = bytes.Clone(savedSettings)
 	if t, ok := m.ext.mcpTexts[id]; ok {
-		t.Set(settingsText(savedSettings))
+		signal.Set(t, settingsText(savedSettings))
 	}
 	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
-	m.ext.MCPNote.Set(formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
+	signal.Set(m.ext.MCPNote, formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
 }
 
 // mcpText is the settings field of a server, kept across the section's
@@ -229,14 +230,14 @@ func settingsText(settings json.RawMessage) string {
 func mcpServerCard(m *model, id, ext string) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
-		conf := m.ext.MCPServers.Get()[id]
-		i := m.ext.MCPInfo.Get()[id]
-		on := ggui.Bind(func() bool { return ggui.Peek(m.ext.MCPServers)[id].On() }, func(v bool) {
+		conf := signal.Get(m.ext.MCPServers)[id]
+		i := signal.Get(m.ext.MCPInfo)[id]
+		on := ggui.Bind(func(read ggui.Read) bool { return signal.Peek(m.ext.MCPServers)[id].On() }, func(turn ggui.UI, v bool) {
 			m.setMCPServerEnabled(id, v)
 		})
 		rows := []ggui.Widget{row(id, ext, ui.Switch(on, "").Name(Tf("%s enabled", id)))}
 		if conf.Command != nil {
-			rows = append(rows, row(T("Command"), strings.Join(append([]string{conf.Command.Path}, conf.Command.Args...), " "), widget.Box()))
+			rows = append(rows, row(T("Command"), strings.Join(append([]string{conf.Command.Path}, conf.Command.Args...), " "), widget.EmptyBox()))
 		}
 		text := m.mcpText(id)
 		defaults, placeholder, hint := "", "", ""
@@ -254,23 +255,23 @@ func mcpServerCard(m *model, id, ext string) ggui.Widget {
 		}
 		field := ui.TextField(text).Multiline().Lines(5).Style(mono).Placeholder(placeholder).Name(Tf("%s settings", id))
 		buttons := []ggui.Widget{
-			ui.Button(T("Save settings"), func() {
-				settings, err := mcp.ParseSettings(ggui.Peek(text))
+			ui.Button(T("Save settings"), func(turn ggui.UI) {
+				settings, err := mcp.ParseSettings(turn.Peek(text))
 				if err != nil {
-					m.ext.MCPNote.Set(Tf("%s: the settings are not JSON: %v", id, err))
+					turn.Set(m.ext.MCPNote, Tf("%s: the settings are not JSON: %v", id, err))
 					return
 				}
 				m.saveMCPServerSettings(id, settings)
 			}).Outline(),
 		}
 		if defaults != "" {
-			buttons = append(buttons, ui.Button(T("Fill in defaults"), func() { text.Set(defaults) }).Ghost())
+			buttons = append(buttons, ui.Button(T("Fill in defaults"), func(turn ggui.UI) { turn.Set(text, defaults) }).Ghost())
 		}
 		rows = append(rows, stackedRow(T("Settings"), hint,
 			widget.Column(field, widget.Row(buttons...).Gap(8)).Gap(8).Stretch()))
 		note := ggui.View(m.ext.MCPNote, func(s string) ggui.Widget {
 			if s == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			return muted(widget.Text(s).Size(12.5))
 		})

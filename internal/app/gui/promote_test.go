@@ -3,9 +3,9 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -19,12 +19,12 @@ func TestCanPromoteToWorktreeGating(t *testing.T) {
 	}
 	m := newModel(cfg, "")
 	self := &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionWorktreeLifecycle}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		self,
 		{Id: "n-old", Revision: protocol.RevisionDaemonTools},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-ok", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo", State: protocol.StateRunning},
 		{Id: "s-wt", NodeId: "n1", Agent: "codex", Project: "/repo.worktrees/b", Repo: "/repo", Worktree: &protocol.Worktree{Repo: "/repo", Path: "/repo.worktrees/b"}},
 		{Id: "s-nogit", NodeId: "n1", Agent: "codex", Project: "/tmp"},
@@ -58,8 +58,8 @@ func TestCanPromoteToWorktreeGating(t *testing.T) {
 
 	// Even when m.Nodes is empty, an outdated local Conn.Self must refuse promotion.
 	m2 := newModel(cfg, "")
-	m2.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionDaemonTools}})
-	m2.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m2.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionDaemonTools}})
+	signal.Set(m2.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-local-old", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo"},
 	})
 	if ok, reason := m2.canPromoteToWorktree("s-local-old"); ok || reason == "" {
@@ -72,20 +72,20 @@ func TestAskPromoteWorktreeLocksKeepMainWhenShared(t *testing.T) {
 	cfg.NodeID = "n1"
 	m := newModel(cfg, "")
 	self := &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionWorktreeLifecycle}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo", State: protocol.StateRunning},
 		{Id: "s2", NodeId: "n1", Agent: "shell", Project: "/repo/sub", Repo: "/repo", State: protocol.StateRunning},
 	})
 
 	m.askPromoteWorktree("s1")
-	if !ggui.Peek(m.overlays.PromoteWorktree.Open) {
+	if !signal.Peek(m.overlays.PromoteWorktree.Open) {
 		t.Fatal("expected PromoteWorktree modal to open")
 	}
-	if !ggui.Peek(m.overlays.PromoteWorktree.KeepMain) || !ggui.Peek(m.overlays.PromoteWorktree.KeepMainLocked) {
+	if !signal.Peek(m.overlays.PromoteWorktree.KeepMain) || !signal.Peek(m.overlays.PromoteWorktree.KeepMainLocked) {
 		t.Fatalf("expected KeepMain auto-checked & locked when another live session shares main: keep=%v locked=%v",
-			ggui.Peek(m.overlays.PromoteWorktree.KeepMain), ggui.Peek(m.overlays.PromoteWorktree.KeepMainLocked))
+			signal.Peek(m.overlays.PromoteWorktree.KeepMain), signal.Peek(m.overlays.PromoteWorktree.KeepMainLocked))
 	}
 
 	// Applying result updates session fields in place.
@@ -165,7 +165,7 @@ func TestWorktreeLeftoversBannerAndSummary(t *testing.T) {
 	}
 
 	m := newModel(config.Default(), "")
-	m.overlays.PromoteWorktree.Leftovers.Set([]*protocol.WorktreeLeftover{
+	signal.Set(m.overlays.PromoteWorktree.Leftovers, []*protocol.WorktreeLeftover{
 		{
 			Token:        "prm_0123456789abcdef",
 			Branch:       "feat/orphaned",

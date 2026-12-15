@@ -10,6 +10,8 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -19,8 +21,8 @@ import (
 func BenchmarkChatScroll(b *testing.B) {
 	b.Setenv("MAKO_HOME", b.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
 	var messages []*protocol.ChatMessage
@@ -35,7 +37,7 @@ func BenchmarkChatScroll(b *testing.B) {
 			&protocol.ChatMessage{Role: "assistant", Tool: "Edit", Kind: "Edit", Detail: "cache.go"},
 		)
 	}
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: messages}})
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: messages}})
 	var p *ggui.Probe
 	m.post = func(fn func()) { p.Post(fn) }
 	p = ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 1000))

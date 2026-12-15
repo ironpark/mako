@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -62,22 +63,22 @@ func TestTheStreamWaitsForTheLog(t *testing.T) {
 	var landed []func()
 	read := func(then func()) { landed = append(landed, then) }
 	tookLive(state, &protocol.ChatLive{Blocks: []*protocol.LiveBlock{{Kind: "text", Text: "a"}}}, read)
-	if got := ggui.Peek(state.live); len(got) != 1 || got[0].GetText() != "a" {
+	if got := signal.Peek(state.live); len(got) != 1 || got[0].GetText() != "a" {
 		t.Fatalf("the stream shows %v", got)
 	}
 	tookLive(state, &protocol.ChatLive{Logged: true}, read)
 	tookLive(state, &protocol.ChatLive{Logged: true, Blocks: []*protocol.LiveBlock{{Kind: "text", Text: "b"}}}, read)
 	// The log grew again while it was read: read again, as the read out
 	// may have gone before it grew.
-	if got := ggui.Peek(state.live); len(landed) != 2 || len(got) != 1 || got[0].GetText() != "a" {
+	if got := signal.Peek(state.live); len(landed) != 2 || len(got) != 1 || got[0].GetText() != "a" {
 		t.Fatalf("while the log is read: %v, %d reads", got, len(landed))
 	}
 	landed[0]()
-	if got := ggui.Peek(state.live); len(got) != 1 || got[0].GetText() != "a" {
+	if got := signal.Peek(state.live); len(got) != 1 || got[0].GetText() != "a" {
 		t.Fatalf("with a read still out: %v", got)
 	}
 	landed[1]()
-	if got := ggui.Peek(state.live); len(got) != 1 || got[0].GetText() != "b" {
+	if got := signal.Peek(state.live); len(got) != 1 || got[0].GetText() != "b" {
 		t.Fatalf("once the read landed: %v", got)
 	}
 }
@@ -154,9 +155,9 @@ func TestLiveActivitySplittingAndCard(t *testing.T) {
 	// The dock shows the swarm, the agents and the job as chips.
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentDone}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentDone}})
 	state := m.chatState("s")
-	state.live.Set([]*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: raw}})
+	signal.Set(state.live, []*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: raw}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return dockLive(m, "s", state, ggui.Const(false)) }, ggui.Sz(1200, 200))
 	defer p.Close()
 	p.Frame()

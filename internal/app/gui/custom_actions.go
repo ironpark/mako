@@ -17,7 +17,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/hangul"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -91,30 +93,30 @@ func (m *model) rememberLocalActionRun(runID string) {
 
 func (m *model) setCustomActions(ca *protocol.CustomActions) {
 	if ca == nil {
-		m.customActions.List.Set(nil)
-		m.customActions.LoadError.Set("")
+		signal.Set(m.customActions.List, nil)
+		signal.Set(m.customActions.LoadError, "")
 		m.syncShortcuts()
 		return
 	}
-	m.customActions.List.Set(ca.GetActions())
-	m.customActions.LoadError.Set(ca.GetLoadError())
+	signal.Set(m.customActions.List, ca.GetActions())
+	signal.Set(m.customActions.LoadError, ca.GetLoadError())
 	m.syncShortcuts()
 }
 
 func (m *model) revealActiveActionPrompt() {
-	if ggui.Peek(m.customActions.ActivePrompt) == nil {
+	if signal.Peek(m.customActions.ActivePrompt) == nil {
 		return
 	}
-	m.customActions.PromptHidden.Set(false)
-	m.pickers.PaletteOpen.Set(true)
+	signal.Set(m.customActions.PromptHidden, false)
+	signal.Set(m.pickers.PaletteOpen, true)
 }
 
 func (m *model) dismissActionPromptLocally() {
-	if ggui.Peek(m.customActions.ActivePrompt) == nil {
+	if signal.Peek(m.customActions.ActivePrompt) == nil {
 		return
 	}
-	m.customActions.PromptHidden.Set(true)
-	m.pickers.PaletteOpen.Set(false)
+	signal.Set(m.customActions.PromptHidden, true)
+	signal.Set(m.pickers.PaletteOpen, false)
 }
 
 func (m *model) actionPromptOriginLabel(ap *protocol.ActionPrompt) (label string, remote bool) {
@@ -139,7 +141,7 @@ func (m *model) actionPromptOriginLabel(ap *protocol.ActionPrompt) (label string
 
 func (m *model) customActionCommands() []command {
 	var out []command
-	if pending := ggui.Peek(m.customActions.ActivePrompt); pending != nil {
+	if pending := signal.Peek(m.customActions.ActivePrompt); pending != nil {
 		origin, _ := m.actionPromptOriginLabel(pending)
 		detail := cmp.Or(strings.TrimSpace(pending.GetTitle()), strings.TrimSpace(pending.GetPrompt()), origin)
 		if origin != "" && detail != origin {
@@ -154,7 +156,7 @@ func (m *model) customActionCommands() []command {
 		})
 	}
 
-	list := ggui.Peek(m.customActions.List)
+	list := signal.Peek(m.customActions.List)
 	for _, info := range list {
 		id := info.GetId()
 		if id == "" {
@@ -201,7 +203,7 @@ func (m *model) runCustomAction(actionID string) {
 		}
 	}
 	if project == "" && m.Roots != nil {
-		if pr := ggui.Peek(m.Roots); pr.Own >= 0 && pr.Own < len(pr.Roots) {
+		if pr := signal.Peek(m.Roots); pr.Own >= 0 && pr.Own < len(pr.Roots) {
 			project = pr.Roots[pr.Own].Path
 		}
 	}
@@ -296,12 +298,12 @@ func (m *model) markPromptAnswered(promptID string) {
 
 func (m *model) clearAllActionPrompts() {
 	m.customActions.queue = nil
-	if ggui.Peek(m.customActions.ActivePrompt) != nil {
-		wasVisible := !ggui.Peek(m.customActions.PromptHidden)
-		m.customActions.ActivePrompt.Set(nil)
-		m.customActions.PromptHidden.Set(false)
+	if signal.Peek(m.customActions.ActivePrompt) != nil {
+		wasVisible := !signal.Peek(m.customActions.PromptHidden)
+		signal.Set(m.customActions.ActivePrompt, nil)
+		signal.Set(m.customActions.PromptHidden, false)
 		if wasVisible {
-			m.pickers.PaletteOpen.Set(false)
+			signal.Set(m.pickers.PaletteOpen, false)
 		}
 	}
 }
@@ -347,7 +349,7 @@ func (m *model) handleActionPromptEvent(ev *protocol.ActionPromptEvent) {
 		m.customActions.queue = slices.DeleteFunc(m.customActions.queue, func(q *protocol.ActionPrompt) bool {
 			return q.GetPromptId() == pid
 		})
-		if cur := ggui.Peek(m.customActions.ActivePrompt); cur != nil && cur.GetPromptId() == pid {
+		if cur := signal.Peek(m.customActions.ActivePrompt); cur != nil && cur.GetPromptId() == pid {
 			m.advanceActionPromptQueue()
 		}
 		return
@@ -359,7 +361,7 @@ func (m *model) handleActionPromptEvent(ev *protocol.ActionPromptEvent) {
 	if m.customActions.answered[pid] {
 		return
 	}
-	if cur := ggui.Peek(m.customActions.ActivePrompt); cur != nil && cur.GetPromptId() == pid {
+	if cur := signal.Peek(m.customActions.ActivePrompt); cur != nil && cur.GetPromptId() == pid {
 		return
 	}
 	for _, q := range m.customActions.queue {
@@ -376,7 +378,7 @@ func (m *model) handleActionPromptEvent(ev *protocol.ActionPromptEvent) {
 		incoming.NodeId = ev.GetNodeId()
 	}
 
-	if ggui.Peek(m.customActions.ActivePrompt) == nil {
+	if signal.Peek(m.customActions.ActivePrompt) == nil {
 		m.activateActionPrompt(incoming)
 	} else if len(m.customActions.queue) < maxQueuedGUIPrompts {
 		m.customActions.queue = append(m.customActions.queue, incoming)
@@ -385,26 +387,26 @@ func (m *model) handleActionPromptEvent(ev *protocol.ActionPromptEvent) {
 
 func (m *model) activateActionPrompt(p *protocol.ActionPrompt) {
 	if p == nil {
-		wasVisible := !ggui.Peek(m.customActions.PromptHidden)
-		m.customActions.ActivePrompt.Set(nil)
-		m.customActions.PromptHidden.Set(false)
+		wasVisible := !signal.Peek(m.customActions.PromptHidden)
+		signal.Set(m.customActions.ActivePrompt, nil)
+		signal.Set(m.customActions.PromptHidden, false)
 		if wasVisible {
-			m.pickers.PaletteOpen.Set(false)
+			signal.Set(m.pickers.PaletteOpen, false)
 		}
 		return
 	}
 	if p.GetKind() == protocol.ActionPromptKindInput {
-		m.customActions.PromptQuery.Set(p.GetDefaultValue())
+		signal.Set(m.customActions.PromptQuery, p.GetDefaultValue())
 	} else {
-		m.customActions.PromptQuery.Set("")
+		signal.Set(m.customActions.PromptQuery, "")
 	}
-	m.customActions.PromptSel.Set(0)
-	m.customActions.PromptOffset.Set(0)
+	signal.Set(m.customActions.PromptSel, 0)
+	signal.Set(m.customActions.PromptOffset, 0)
 	autoOpen := m.shouldAutoOpenActionPrompt(p)
-	m.customActions.PromptHidden.Set(!autoOpen)
-	m.customActions.ActivePrompt.Set(p)
+	signal.Set(m.customActions.PromptHidden, !autoOpen)
+	signal.Set(m.customActions.ActivePrompt, p)
 	if autoOpen {
-		m.pickers.PaletteOpen.Set(true)
+		signal.Set(m.pickers.PaletteOpen, true)
 	}
 }
 
@@ -415,11 +417,11 @@ func (m *model) advanceActionPromptQueue() {
 		m.activateActionPrompt(next)
 		return
 	}
-	wasVisible := !ggui.Peek(m.customActions.PromptHidden)
-	m.customActions.ActivePrompt.Set(nil)
-	m.customActions.PromptHidden.Set(false)
+	wasVisible := !signal.Peek(m.customActions.PromptHidden)
+	signal.Set(m.customActions.ActivePrompt, nil)
+	signal.Set(m.customActions.PromptHidden, false)
 	if wasVisible {
-		m.pickers.PaletteOpen.Set(false)
+		signal.Set(m.pickers.PaletteOpen, false)
 	}
 }
 
@@ -440,7 +442,7 @@ func (m *model) sendActionPromptReply(p *protocol.ActionPrompt, value string, ca
 		return
 	}
 	m.markPromptAnswered(pid)
-	if cur := ggui.Peek(m.customActions.ActivePrompt); cur != nil && cur.GetPromptId() == pid {
+	if cur := signal.Peek(m.customActions.ActivePrompt); cur != nil && cur.GetPromptId() == pid {
 		m.advanceActionPromptQueue()
 	} else {
 		m.customActions.queue = slices.DeleteFunc(m.customActions.queue, func(q *protocol.ActionPrompt) bool {
@@ -577,17 +579,17 @@ func (m *model) actionInputPromptDialog(ap *protocol.ActionPrompt, heading strin
 			}
 			switch ev.Key {
 			case ggui.KeyEnter, ggui.KeyNumpadEnter:
-				m.submitActionPrompt(ap, ggui.Peek(m.customActions.PromptQuery))
+				m.submitActionPrompt(ap, signal.Peek(m.customActions.PromptQuery))
 				return true
 			}
 			return false
 		})
 
 	footer := widget.Row(
-		ui.Button(T("Hide"), m.dismissActionPromptLocally).Ghost().Pad(4, 10).Radius(6),
-		ui.Button(T("Cancel"), func() { m.cancelActionPrompt(ap) }).Ghost().Pad(4, 10).Radius(6),
+		ui.Button(T("Hide"), signal.Action(m.dismissActionPromptLocally)).Ghost().Pad(4, 10).Radius(6),
+		ui.Button(T("Cancel"), func(ggui.UI) { m.cancelActionPrompt(ap) }).Ghost().Pad(4, 10).Radius(6),
 		widget.Spacer(),
-		ui.Button(T("Submit"), func() { m.submitActionPrompt(ap, ggui.Peek(m.customActions.PromptQuery)) }).Pad(4, 12).Radius(6),
+		ui.Button(T("Submit"), func(turn ggui.UI) { m.submitActionPrompt(ap, turn.Peek(m.customActions.PromptQuery)) }).Pad(4, 12).Radius(6),
 	).Gap(8).Align(widget.AlignCenter)
 
 	body := widget.Column(
@@ -598,44 +600,44 @@ func (m *model) actionInputPromptDialog(ap *protocol.ActionPrompt, heading strin
 		widget.Box(footer).Pad(8, 16),
 	).Gap(0).Stretch()
 
-	return ui.Dialog(m.pickers.PaletteOpen, body).Compact().Top(pickerTop).Name(heading).Width(620)
+	return surface.Present(m.pickers.PaletteOpen, ui.Dialog("", body).Compact().Top(pickerTop).Name(heading).Width(620))
 }
 
 func (m *model) actionPickPromptDialog(ap *protocol.ActionPrompt, heading string, header ggui.Widget) ggui.Widget {
 	const maxHeight = 360.0
-	filtered := ggui.Derived(func() []filteredPromptItem {
-		return filterActionPromptItems(ap.GetItems(), m.customActions.PromptQuery.Get())
+	filtered := ggui.Derived(func(read ggui.Read) []filteredPromptItem {
+		return filterActionPromptItems(ap.GetItems(), read.Get(m.customActions.PromptQuery))
 	}).WithEqual(func(_, _ []filteredPromptItem) bool { return false })
 
-	ggui.Effect(func() ggui.Cleanup {
-		_ = filtered.Get()
-		ggui.UntrackDo(func() {
-			m.customActions.PromptSel.Set(0)
-			m.customActions.PromptOffset.Set(0)
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		_ = read.Get(filtered)
+		signal.UntrackDo(func() {
+			signal.Set(m.customActions.PromptSel, 0)
+			signal.Set(m.customActions.PromptOffset, 0)
 		})
 		return nil
 	})
 
 	move := func(delta int) {
-		rows := ggui.Peek(filtered)
+		rows := signal.Peek(filtered)
 		if len(rows) == 0 {
 			return
 		}
-		cur := ggui.Peek(m.customActions.PromptSel)
+		cur := signal.Peek(m.customActions.PromptSel)
 		next := (cur + delta + len(rows)) % len(rows)
-		m.customActions.PromptSel.Set(next)
+		signal.Set(m.customActions.PromptSel, next)
 		top, bottom := float64(next)*pickRowHeight, float64(next+1)*pickRowHeight
 		view := min(maxHeight, float64(len(rows))*pickRowHeight)
-		switch off := ggui.Peek(m.customActions.PromptOffset); {
+		switch off := signal.Peek(m.customActions.PromptOffset); {
 		case top < off:
-			m.customActions.PromptOffset.Set(top)
+			signal.Set(m.customActions.PromptOffset, top)
 		case bottom > off+view:
-			m.customActions.PromptOffset.Set(bottom - view)
+			signal.Set(m.customActions.PromptOffset, bottom-view)
 		}
 	}
 
 	chooseAt := func(idx int) {
-		rows := ggui.Peek(filtered)
+		rows := signal.Peek(filtered)
 		if idx < 0 || idx >= len(rows) {
 			return
 		}
@@ -667,7 +669,7 @@ func (m *model) actionPickPromptDialog(ap *protocol.ActionPrompt, heading string
 				move(-8)
 				return true
 			case ggui.KeyEnter, ggui.KeyNumpadEnter:
-				chooseAt(ggui.Peek(m.customActions.PromptSel))
+				chooseAt(signal.Peek(m.customActions.PromptSel))
 				return true
 			}
 			return false
@@ -689,7 +691,7 @@ func (m *model) actionPickPromptDialog(ap *protocol.ActionPrompt, heading string
 				text = append(text, widget.Spacer())
 			}
 			rowContent := widget.Box(widget.Row(text...).Gap(10).Align(widget.AlignCenter)).Height(pickRowHeight).Pad(0, 10)
-			btn := ui.ButtonWith(rowContent, func() { chooseAt(idx) }).Ghost().Pad(0).Radius(6).Name(label)
+			btn := ui.ButtonWith(rowContent, func(ggui.UI) { chooseAt(idx) }).Ghost().Pad(0).Radius(6).Name(label)
 			picked := ggui.Map(m.customActions.PromptSel, func(s int) bool { return s == idx })
 			out[i] = ggui.View(picked, func(on bool) ggui.Widget {
 				return widget.Box(btn).Fill(pick[color.Color](on, skin.Surface3, color.Transparent)).Radius(6)
@@ -700,8 +702,8 @@ func (m *model) actionPickPromptDialog(ap *protocol.ActionPrompt, heading string
 
 	scroll := skin.Scroll(widget.Padding(list, 6, 0, 6, 6)).BindOffset(m.customActions.PromptOffset).Gutter()
 	footer := widget.Row(
-		ui.Button(T("Hide"), m.dismissActionPromptLocally).Ghost().Pad(4, 10).Radius(6),
-		ui.Button(T("Cancel"), func() { m.cancelActionPrompt(ap) }).Ghost().Pad(4, 10).Radius(6),
+		ui.Button(T("Hide"), signal.Action(m.dismissActionPromptLocally)).Ghost().Pad(4, 10).Radius(6),
+		ui.Button(T("Cancel"), func(ggui.UI) { m.cancelActionPrompt(ap) }).Ghost().Pad(4, 10).Radius(6),
 		widget.Spacer(),
 		widget.Text(T("Choose")).Size(12.5).Color(skin.Fg).NoWrap(),
 		widget.Text("↵").Size(12.5).Color(skin.Muted).NoWrap(),
@@ -719,5 +721,5 @@ func (m *model) actionPickPromptDialog(ap *protocol.ActionPrompt, heading string
 		widget.Box(footer).Pad(8, 16),
 	).Gap(0).Stretch()
 
-	return ui.Dialog(m.pickers.PaletteOpen, body).Compact().Top(pickerTop).Name(heading).Width(620)
+	return surface.Present(m.pickers.PaletteOpen, ui.Dialog("", body).Compact().Top(pickerTop).Name(heading).Width(620))
 }

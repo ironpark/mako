@@ -6,7 +6,9 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 )
 
@@ -81,9 +83,9 @@ func PageWithFind(h Host, src string, f *Finder) ggui.Widget {
 			f.scrollRect = r
 		},
 	}
-	area := widget.SelectionArea(markedScroll)
+	area := widget.SelectionArea(surface.Widget(markedScroll))
 	gen := f.attach(area, indexed)
-	stackChildren := []ggui.Widget{area, &afterPaint{fn: f.painted}}
+	stackChildren := []ggui.Widget{area, surface.Widget(&afterPaint{fn: f.painted})}
 	if len(visDeps) > 0 {
 		stackChildren = append(stackChildren, f.visibilityWatcher(gen, visDeps))
 	}
@@ -217,7 +219,7 @@ func (f *Finder) bumpVersion() {
 		f.rev = ggui.State(1)
 		return
 	}
-	f.rev.Set(ggui.Peek(f.rev) + 1)
+	signal.Set(f.rev, signal.Peek(f.rev)+1)
 }
 
 func (f *Finder) onVisibilityChange(gen uint64) {
@@ -237,10 +239,10 @@ func (f *Finder) onVisibilityChange(gen uint64) {
 func (f *Finder) visibilityWatcher(gen uint64, deps []func() bool) ggui.Widget {
 	last := make([]bool, len(deps))
 	for i, dep := range deps {
-		last[i] = ggui.Untrack(dep)
+		last[i] = signal.Untrack(dep)
 	}
-	return ggui.Component(func() ggui.Widget {
-		ggui.Effect(func() ggui.Cleanup {
+	return ggui.Component(func(build ggui.Build) ggui.Widget {
+		build.Effect(func(read ggui.Read) ggui.Cleanup {
 			changed := false
 			for i, dep := range deps {
 				cur := dep()
@@ -254,7 +256,7 @@ func (f *Finder) visibilityWatcher(gen uint64, deps []func() bool) ggui.Widget {
 			}
 			return nil
 		})
-		return widget.Box()
+		return widget.EmptyBox()
 	})
 }
 
@@ -389,7 +391,7 @@ func renderFindBlocks(h Host, src string, f *Finder) ([]ggui.Widget, []findBlock
 		idx := len(indexed)
 		indexed = append(indexed, findBlock{idx: idx, chunks: chunks})
 		blockIdx := idx
-		widgets = append(widgets, &markedBlock{
+		widgets = append(widgets, surface.Widget(&markedBlock{
 			child: w,
 			note: func(rect ggui.Rect) {
 				if f.marks == nil {
@@ -397,7 +399,7 @@ func renderFindBlocks(h Host, src string, f *Finder) ([]ggui.Widget, []findBlock
 				}
 				f.marks[blockIdx] = blockMark{at: rect, serial: f.serial}
 			},
-		})
+		}))
 	}
 	r.onVisDep = nil
 	return widgets, indexed, visDeps
@@ -477,7 +479,7 @@ type markedBlock struct {
 }
 
 func (m *markedBlock) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return m.child.Layout(c, env)
+	return ggui.MeasureWidget(m.child, c, env)
 }
 
 func (m *markedBlock) Paint(dst *ggui.Canvas, at ggui.Rect) {

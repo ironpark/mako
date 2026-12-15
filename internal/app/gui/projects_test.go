@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -20,7 +21,7 @@ func TestProjectsOutliveTheirSessions(t *testing.T) {
 	sessions := []*protocol.SessionInfo{{Id: "a", NodeId: "n1", Project: "/src/mako", Repo: "/src/mako"}}
 	m.keepProjects(sessions)
 
-	projects := ggui.Peek(m.Prefs).Projects
+	projects := signal.Peek(m.Prefs).Projects
 	want := fileRoot{Node: "n1", Path: "/src/mako"}
 	if len(projects) != 1 || projects[0].fileRoot != want {
 		t.Fatalf("projects = %+v, want %+v", projects, want)
@@ -38,7 +39,7 @@ func TestProjectsOutliveTheirSessions(t *testing.T) {
 		t.Fatalf("groups with a subfolder session = %+v", groups)
 	}
 	m.forgetProject(want)
-	if got := ggui.Peek(m.Prefs).Projects; len(got) != 0 {
+	if got := signal.Peek(m.Prefs).Projects; len(got) != 0 {
 		t.Fatalf("projects after forget = %+v", got)
 	}
 }
@@ -78,7 +79,7 @@ func TestAHomeFolderDoesNotSwallowItsProjects(t *testing.T) {
 func TestSidebarShowsKeptFolders(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Projects = []keptProject{{Node: "n1", Path: "/src/mako"}}
 		return p
 	})
@@ -118,7 +119,7 @@ func TestKeptProjectsRememberOwners(t *testing.T) {
 	s.Owner = "git.ironpark.dev/ironpark"
 	m.keepProjects([]*protocol.SessionInfo{s, s})
 	want := []keptProject{{fileRoot{Node: "n1", Path: "/src/mako"}, "git.ironpark.dev/ironpark", ""}}
-	if got := ggui.Peek(m.Prefs).Projects; !slices.Equal(got, want) {
+	if got := signal.Peek(m.Prefs).Projects; !slices.Equal(got, want) {
 		t.Fatalf("projects %+v, want %+v", got, want)
 	}
 }

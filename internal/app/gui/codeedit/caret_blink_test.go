@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 func TestEditorCaretBlinkStopsAfterTimeoutAndUnfocus(t *testing.T) {
@@ -15,7 +17,7 @@ func TestEditorCaretBlinkStopsAfterTimeoutAndUnfocus(t *testing.T) {
 
 	val := ggui.State("hello world\nsecond line")
 	ed := New(val, defaultStyle)
-	p := ggui.NewWindowProbe(func() ggui.Widget { return ed }, ggui.Sz(600, 400))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return ed.Widget() }, ggui.Sz(600, 400))
 	t.Cleanup(p.Close)
 
 	// Unfocused editor schedules no caret blink wake.
@@ -123,7 +125,7 @@ func TestEditorCaretBlinkDisabledSchedulesNoWakes(t *testing.T) {
 	val := ggui.State("hello")
 	noBlink := func() Style { return Style{FontSize: 13, LineHeight: 1.4, CursorBlink: false} }
 	ed := New(val, noBlink)
-	p := ggui.NewWindowProbe(func() ggui.Widget { return ed }, ggui.Sz(600, 400))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return ed.Widget() }, ggui.Sz(600, 400))
 	t.Cleanup(p.Close)
 
 	p.Step(0)
@@ -222,7 +224,7 @@ func TestEditorCaretBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 				t.Fatal("SetIME factory was not invoked when constructing Editor")
 			}
 
-			p := ggui.NewWindowProbe(func() ggui.Widget { return ed }, ggui.Sz(600, 400))
+			p := ggui.NewWindowProbe(func() ggui.Widget { return ed.Widget() }, ggui.Sz(600, 400))
 			t.Cleanup(p.Close)
 
 			p.Step(0)
@@ -236,7 +238,7 @@ func TestEditorCaretBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 			}
 
 			// Deliver Korean IME preedit "한" (as on macOS 두벌식, stays composing until next key/click).
-			colBefore := ggui.Peek(ed.Caret).Col
+			colBefore := signal.Peek(ed.Caret).Col
 			ime.setComposition("한", len("한"))
 			fr = p.Step(16 * time.Millisecond)
 			if !ime.lastHandled {
@@ -246,7 +248,7 @@ func TestEditorCaretBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 			if !st.Composing || !strings.Contains(st.Text, "한") {
 				t.Fatalf("expected active IME composition %q, got state=%+v", "한", st)
 			}
-			if gotCol := ggui.Peek(ed.Caret).Col; gotCol != colBefore+1 {
+			if gotCol := signal.Peek(ed.Caret).Col; gotCol != colBefore+1 {
 				t.Fatalf("published caret col after composition = %d, want %d", gotCol, colBefore+1)
 			}
 			if fr.Next || fr.Wake.IsZero() {
@@ -320,7 +322,7 @@ func TestEditorCaretBlinkStopsDuringIdleIMEComposition(t *testing.T) {
 			if fr.Next || fr.Wake.IsZero() {
 				t.Fatalf("composition caret update did not resume blinking: Next=%v Wake=%v", fr.Next, fr.Wake)
 			}
-			if gotCol := ggui.Peek(ed.Caret).Col; gotCol != colBefore {
+			if gotCol := signal.Peek(ed.Caret).Col; gotCol != colBefore {
 				t.Fatalf("published caret col after composition caret move = %d, want %d", gotCol, colBefore)
 			}
 			frames = p.Idle(16*time.Millisecond, 12*time.Second)
@@ -342,7 +344,7 @@ func TestEditorCaretBlinksInTheCompositor(t *testing.T) {
 	defer ggui.SetClock(func() time.Time { return now })()
 
 	ed := New(ggui.State("hello world\nsecond line"), defaultStyle)
-	p := ggui.NewWindowProbe(func() ggui.Widget { return ed }, ggui.Sz(600, 400))
+	p := ggui.NewWindowProbe(func() ggui.Widget { return ed.Widget() }, ggui.Sz(600, 400))
 	t.Cleanup(p.Close)
 	var layers []ggui.MotionLayer
 	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })

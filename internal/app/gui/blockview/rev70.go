@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -53,9 +54,9 @@ func (v *treeView) logNode(n *protocol.UiNode) ggui.Widget {
 		glyph := pick(done, "check", "copy")
 		col := pick[color.Color](done, skin.DiffAdded, skin.Muted)
 		tip := pick(done, T("Copied"), T("Copy log"))
-		return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(12).Color(col), func() {
+		return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(12).Color(col), func(turn ggui.UI) {
 			ggui.CurrentClipboard().Write(allText())
-			copied.Set(true)
+			turn.Set(copied, true)
 		}).Ghost().Pad(4).Radius(5).Name(tip), tip)
 	})
 
@@ -194,9 +195,9 @@ func (v *treeView) kvNode(n *protocol.UiNode) ggui.Widget {
 				glyph := pick(done, "check", "copy")
 				col := pick[color.Color](done, skin.DiffAdded, skin.Muted)
 				tip := pick(done, T("Copied"), T("Copy"))
-				return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(11.5).Color(col), func() {
+				return ui.Tooltip(ui.ButtonWith(icon(glyph).Size(11.5).Color(col), func(turn ggui.UI) {
 					ggui.CurrentClipboard().Write(val)
-					copied.Set(true)
+					turn.Set(copied, true)
 				}).Ghost().Pad(3).Radius(4).Name(tip), tip)
 			}))
 		}
@@ -213,7 +214,7 @@ func (v *treeView) kvNode(n *protocol.UiNode) ggui.Widget {
 		rows = append(rows, box)
 	}
 	if len(rows) == 0 {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return widget.Box(widget.Column(rows...).Stretch()).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Clip()
@@ -231,24 +232,24 @@ func (v *treeView) comboboxNode(n *protocol.UiNode, fullWidth bool) ggui.Widget 
 	delayMs := int(n.GetDebounceMs())
 
 	commit := func(s string, immediate bool) {
-		field.Set(s)
+		signal.Set(field, s)
 		if !n.GetChange() {
 			return
 		}
 		if immediate || delayMs <= 0 {
 			v.form.cancelDebounce(id)
-			if s == lastSent.Get() {
+			if s == signal.Get(lastSent) {
 				return
 			}
-			lastSent.Set(s)
+			signal.Set(lastSent, s)
 			v.send(id, protocol.UiChange, s)
 			return
 		}
 		v.form.sendDebounced(id, delayMs, func() {
-			if s == lastSent.Get() {
+			if s == signal.Get(lastSent) {
 				return
 			}
-			lastSent.Set(s)
+			signal.Set(lastSent, s)
 			v.send(id, protocol.UiChange, s)
 		})
 	}
@@ -259,7 +260,7 @@ func (v *treeView) comboboxNode(n *protocol.UiNode, fullWidth bool) ggui.Widget 
 		Name(cmpTone(ph, T("Combobox"))).
 		Disabled(n.GetDisabled())).
 		OnChange(func(s string) {
-			openSt.Set("true")
+			signal.Set(openSt, "true")
 			if delayMs > 0 {
 				commit(s, false)
 			}
@@ -289,29 +290,29 @@ func (v *treeView) comboboxNode(n *protocol.UiNode, fullWidth bool) ggui.Widget 
 					}
 				}
 			}
-			field.Set(picked)
-			lastSent.Set(picked)
-			openSt.Set("false")
+			signal.Set(field, picked)
+			signal.Set(lastSent, picked)
+			signal.Set(openSt, "false")
 			if n.GetChange() {
 				v.send(id, protocol.UiSubmit, picked)
 			}
 		})
 
-	toggleBtn := ui.ButtonWith(icon("chevron-down").Size(13).Color(skin.Muted), func() {
-		if openSt.Get() == "true" {
-			openSt.Set("false")
+	toggleBtn := ui.ButtonWith(icon("chevron-down").Size(13).Color(skin.Muted), func(turn ggui.UI) {
+		if signal.Get(openSt) == "true" {
+			turn.Set(openSt, "false")
 		} else {
-			openSt.Set("true")
+			turn.Set(openSt, "true")
 		}
 	}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Toggle options"))
 
 	header := widget.Row(widget.Expanded(v.maybeAutoFocus(id, n.GetAutoFocus(), tf)), toggleBtn).Gap(4).Align(widget.AlignCenter)
 
 	dropdown := ggui.Reactive(func() ggui.Widget {
-		if openSt.Get() != "true" || n.GetDisabled() || len(opts) == 0 {
-			return widget.Box()
+		if signal.Get(openSt) != "true" || n.GetDisabled() || len(opts) == 0 {
+			return widget.EmptyBox()
 		}
-		cur := field.Get()
+		cur := signal.Get(field)
 		needle := strings.ToLower(strings.TrimSpace(cur))
 		matches := make([]string, 0, min(len(opts), 32))
 		for _, o := range opts {
@@ -331,8 +332,8 @@ func (v *treeView) comboboxNode(n *protocol.UiNode, fullWidth bool) ggui.Widget 
 				Weight(pick(selected, ggui.WeightSemibold, ggui.WeightRegular)).
 				Color(pick[color.Color](selected, skin.AccentBright, skin.Fg)).
 				NoWrap().Ellipsis()
-			btns = append(btns, ui.ButtonWith(lbl, func() {
-				openSt.Set("false")
+			btns = append(btns, ui.ButtonWith(lbl, func(turn ggui.UI) {
+				turn.Set(openSt, "false")
 				commit(o, true)
 			}).Start().Ghost().Pad(4, 8).Radius(4).Name(o))
 		}
@@ -413,10 +414,10 @@ func (v *treeView) dataTableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			}
 			if sortable && label != "" {
 				colName := label
-				hdr = ui.ButtonWith(hdr, func() { v.send(tableID, protocol.UiChange, colName) }).
+				hdr = ui.ButtonWith(hdr, func(ggui.UI) { v.send(tableID, protocol.UiChange, colName) }).
 					Ghost().Pad(2, 4).Radius(4).Name(Tf("Sort by %s", colName))
 			}
-			cols[i] = widget.Flex(widget.Align(hdr).At(0, 0.5).ShrinkHeight(), 1)
+			cols[i] = widget.Flex(widget.HugY(widget.Align(hdr).At(0, 0.5)), 1)
 		}
 		parts = append(parts, widget.Box(widget.Row(cols...).Gap(colGap).Align(widget.AlignCenter)).Pad(rowPadV, rowPadH).Fill(skin.Surface1), hline())
 	}
@@ -430,8 +431,8 @@ func (v *treeView) dataTableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 		entries[i] = indexedRow{idx: i, row: r}
 	}
 
-	list := widget.Each(ggui.Const(entries), func(item widget.EachItem[indexedRow]) ggui.Widget {
-		return ggui.View(item.Value, func(ir indexedRow) ggui.Widget {
+	list := widget.VirtualList(ggui.Const(entries), func(e indexedRow) int { return e.idx }, func(_ ggui.Build, _ int, item ggui.Source[indexedRow]) ggui.Widget {
+		return ggui.View(item, func(ir indexedRow) ggui.Widget {
 			r := ir.row
 			cells := r.GetCells()
 			cols := make([]ggui.Widget, numCols)
@@ -446,13 +447,13 @@ func (v *treeView) dataTableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 				if j == numCols-1 && len(r.GetBadges()) > 0 {
 					cell = widget.Row(widget.Shrinkable(cell), widget.Row(renderBadges(r.GetBadges())...).Gap(4)).Gap(6).Align(widget.AlignCenter)
 				}
-				cols[j] = widget.Flex(widget.Align(cell).At(0, 0.5).ShrinkHeight(), 1)
+				cols[j] = widget.Flex(widget.HugY(widget.Align(cell).At(0, 0.5)), 1)
 			}
 			rowW := widget.Row(cols...).Gap(colGap).Align(widget.AlignCenter)
 			rowID := r.GetId()
 			var wrapped ggui.Widget
 			if tappable {
-				btn := ui.ButtonWith(rowW, func() { v.send(tableID, protocol.UiTap, rowID) }).
+				btn := ui.ButtonWith(rowW, func(ggui.UI) { v.send(tableID, protocol.UiTap, rowID) }).
 					Ghost().Pad(rowPadV, rowPadH).Radius(0).Name(strings.Join(cells, " "))
 				if striped && ir.idx%2 == 1 {
 					wrapped = widget.Box(btn).Fill(skin.Surface1)

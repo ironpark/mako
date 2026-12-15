@@ -5,9 +5,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -37,7 +37,7 @@ type sleeps struct {
 // sleepIdle puts the agents to sleep that have rested out of view for as
 // long as the settings say, once each sleepCheck.
 func (m *model) sleepIdle(now time.Time) {
-	p := ggui.Peek(m.Prefs)
+	p := signal.Peek(m.Prefs)
 	if !p.SleepIdle || !m.sessions.readyForSleepCheck(now) {
 		return
 	}

@@ -54,13 +54,14 @@ the Objective-C runtime.
 | `make app` | `bin/mako.app`, the desktop app bundled for macOS by `ggui build` from `ggui.toml` and signed ad hoc |
 | `make dev` | Runs the desktop app with `ggui dev`, rebuilding and restarting it whenever its code changes |
 | `make test` | `go test ./...` |
-| `make vet` | `go vet ./...` |
+| `make vet` | Runs `make gui-vet`, vets Go packages including e2e, and compiles the e2e tests |
+| `make gui-vet` | Runs `ggui vet --tests ./...` |
 | `make fmt` | `gofmt` over the tree |
 | `make proto` | Lints the schema in `proto/` and generates `internal/wire/protocol` and Android Java bindings |
 | `make ratex` | Builds `internal/app/gui/texmath/ratex.wasm`, the typesetter of mathematics, from its Rust crate (cargo with the `wasm32-unknown-unknown` target and lld, as the flake's shell has) |
 | `make clean` | Removes `bin/` |
 
-`make app` and `make dev` run the [ggui command](https://github.com/ironpark/ggui/blob/main/docs/cli.md)
+`make app`, `make dev`, and `make gui-vet` run the [ggui command](https://github.com/ironpark/ggui/blob/main/docs/cli.md)
 with `go run`, at the version `release/toolchain.env` pins for releases, so
 nothing needs installing. To use an installed ggui instead, pass
 `make app GGUI=ggui`. The bundle's identifier, name and version

@@ -12,6 +12,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -22,19 +23,19 @@ const storeSearchDelay = 300 * time.Millisecond
 
 // storeSection is the search across the registries and what it found.
 func storeSection(m *model) ggui.Widget {
-	if r := ggui.Peek(m.store.Results); r.Query == "" && r.Listings == nil && !r.Loading && r.Err == "" {
+	if r := signal.Peek(m.store.Results); r.Query == "" && r.Listings == nil && !r.Loading && r.Err == "" {
 		m.searchStore("")
 		m.loadRegistries()
 	}
 	var pending *time.Timer
-	ggui.Effect(func() ggui.Cleanup {
-		q := strings.TrimSpace(m.store.Query.Get())
-		if q == ggui.Peek(m.store.Results).Query {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		q := strings.TrimSpace(read.Get(m.store.Query))
+		if q == signal.Peek(m.store.Results).Query {
 			return nil
 		}
 		pending = time.AfterFunc(storeSearchDelay, func() {
 			m.post(func() {
-				if strings.TrimSpace(ggui.Peek(m.store.Query)) == q {
+				if strings.TrimSpace(signal.Peek(m.store.Query)) == q {
 					m.searchStore(q)
 				}
 			})
@@ -48,7 +49,7 @@ func storeSection(m *model) ggui.Widget {
 	).Gap(8).Align(widget.AlignCenter)).Pad(8, 12).Border(1, skin.Border).Radius(8).Fill(skin.Surface0)
 	errNote := ggui.View(m.store.Err, func(e string) ggui.Widget {
 		if e == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Box(widget.Row(icon("shield-alert").Size(14).Color(uitheme.Destructive),
 			widget.Expanded(widget.Text(e).Size(12.5).Color(uitheme.Destructive))).Gap(8)).Pad(2, 2)
@@ -58,8 +59,8 @@ func storeSection(m *model) ggui.Widget {
 		Err      string
 		Loading  bool
 	}
-	list := ggui.Derived(func() shown {
-		r := m.store.Results.Get()
+	list := ggui.Derived(func(read ggui.Read) shown {
+		r := read.Get(m.store.Results)
 		return shown{Listings: r.Listings, Err: r.Err, Loading: r.Loading && r.Listings == nil}
 	}).WithEqual(func(a, b shown) bool { return deepEqual(a, b) })
 	results := ggui.View(list, func(v shown) ggui.Widget {
@@ -132,7 +133,7 @@ func originLine(publisher, fingerprint, registry, homepage string) ggui.Widget {
 	}
 	if homepage != "" {
 		parts = append(parts, ui.Tooltip(ui.ButtonWith(icon("external-link").Size(14).Color(skin.Muted),
-			func() { openURLAsync(homepage) }).Ghost().Pad(4).Radius(6).Name(T("Open its homepage")), T("Open its homepage")))
+			func(ggui.UI) { openURLAsync(homepage) }).Ghost().Pad(4).Radius(6).Name(T("Open its homepage")), T("Open its homepage")))
 	}
 	return widget.Row(parts...).Gap(6).Align(widget.AlignCenter)
 }
@@ -168,17 +169,17 @@ func listingAction(m *model, l *protocol.PluginListing) ggui.Widget {
 	id, registry := l.GetId(), l.GetRegistry()
 	return ggui.Reactive(func() ggui.Widget {
 		switch {
-		case m.store.Busy.Get()[id]:
+		case signal.Get(m.store.Busy)[id]:
 			return ui.Spinner()
 		case l.GetBlocked() != "" || l.GetOtherKey() || l.GetInstalled() == "dev":
-			return widget.Box()
+			return widget.EmptyBox()
 		case l.GetInstalled() == "":
 			return ui.ButtonWith(widget.Row(icon("download").Size(14), widget.Text(T("Install")).Size(13)).Gap(6).Align(widget.AlignCenter),
-				func() { m.installPlugin(protocol.InstallOp, id, registry) }).Secondary().Name(Tf("Install %s", id))
+				func(ggui.UI) { m.installPlugin(protocol.InstallOp, id, registry) }).Secondary().Name(Tf("Install %s", id))
 		case l.GetInstalledFrom() == registry && l.GetInstalled() != l.GetVersion():
-			return ui.Button(Tf("Update to %s", l.GetVersion()), func() { m.installPlugin(protocol.UpdateOp, id, "") }).Secondary().Name(Tf("Update %s", id))
+			return ui.Button(Tf("Update to %s", l.GetVersion()), func(ggui.UI) { m.installPlugin(protocol.UpdateOp, id, "") }).Secondary().Name(Tf("Update %s", id))
 		case l.GetInstalledFrom() == registry:
-			return ui.Button(T("Remove"), func() { m.installPlugin(protocol.RemoveOp, id, "") }).Outline().Name(Tf("Remove %s", id))
+			return ui.Button(T("Remove"), func(ggui.UI) { m.installPlugin(protocol.RemoveOp, id, "") }).Outline().Name(Tf("Remove %s", id))
 		}
 		return muted(widget.Text(Tf("Installed from %s", registryLabel(l.GetInstalledFrom()))).Size(12.5).NoWrap())
 	})
@@ -201,8 +202,8 @@ func registriesSection(m *model) ggui.Widget {
 		field := ui.TextField(m.store.RegistryURL).Placeholder("https://github.com/owner/repository").Name(T("A registry's URL")).OnSubmit(add)
 		rows = append(rows, widget.Box(widget.Row(
 			widget.Expanded(field),
-			ui.Button(T("Add"), func() { add(ggui.Peek(m.store.RegistryURL)) }).Secondary(),
-			ui.Button(T("Read again"), func() { m.changeRegistry(protocol.RegistryRefresh, "") }).Outline(),
+			ui.Button(T("Add"), func(turn ggui.UI) { add(turn.Peek(m.store.RegistryURL)) }).Secondary(),
+			ui.Button(T("Read again"), func(ggui.UI) { m.changeRegistry(protocol.RegistryRefresh, "") }).Outline(),
 		).Gap(8).Align(widget.AlignCenter)).Pad(12, 16))
 		return card(rows...)
 	})
@@ -232,7 +233,7 @@ func registryRow(m *model, r *protocol.RegistryInfo) ggui.Widget {
 	return widget.Box(widget.Row(
 		icon("globe").Size(15).Color(skin.Muted),
 		widget.Expanded(widget.Column(widget.Wrap(title...).Gap(8).RunGap(4).Align(widget.AlignCenter), status).Gap(3).Stretch()),
-		ui.Button(T("Remove"), func() { m.changeRegistry(protocol.RegistryRemove, url) }).Outline().Name(Tf("Remove %s", url)),
+		ui.Button(T("Remove"), func(ggui.UI) { m.changeRegistry(protocol.RegistryRemove, url) }).Outline().Name(Tf("Remove %s", url)),
 	).Gap(10).Align(widget.AlignCenter)).Pad(12, 16)
 }
 

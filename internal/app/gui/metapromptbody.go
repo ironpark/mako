@@ -12,7 +12,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/dev/syntax"
 )
 
@@ -227,9 +229,9 @@ func metaPromptBody(pg *metaPromptPage, id int, mono ggui.TextStyle) ggui.Widget
 	query := ggui.State(placeholderQuery{})
 	pick := ggui.State(0)
 	dismissed := ggui.State(false)
-	options := ggui.Derived(func() []placeholderOption {
-		q := query.Get()
-		if !q.Active || dismissed.Get() {
+	options := ggui.Derived(func(read ggui.Read) []placeholderOption {
+		q := read.Get(query)
+		if !q.Active || read.Get(dismissed) {
 			return nil
 		}
 		return placeholderOptions(pg.draft(id).Args, spec.Locals(pg.draft(id).Body), q)
@@ -245,13 +247,13 @@ func metaPromptBody(pg *metaPromptPage, id int, mono ggui.TextStyle) ggui.Widget
 	field := ui.TextField(pg.field(id, func(d *metaPromptDraft) *string { return &d.Body })).
 		Multiline().Lines(6).Style(mono).Placeholder("Review {{file}} as {{agent}}.").Name(T("Meta prompt body")).
 		Colors(memoMetaPromptColors(
-			func() []argDraft { return ggui.Untrack(func() []argDraft { return pg.draft(id).Args }) },
+			func() []argDraft { return signal.Untrack(func() []argDraft { return pg.draft(id).Args }) },
 			codeHL,
-			func() skin.Palette { return ggui.Untrack(palFn) },
+			func() skin.Palette { return signal.Untrack(palFn) },
 		))
 	input := field.Input()
 	take := func(o placeholderOption) {
-		q := ggui.Peek(query)
+		q := signal.Peek(query)
 		after := input.EditingState().Text[q.Caret:]
 		switch q.Kind {
 		case spec.CompleteName:
@@ -276,41 +278,41 @@ func metaPromptBody(pg *metaPromptPage, id int, mono ggui.TextStyle) ggui.Widget
 			input.Select(q.Start, q.Caret+spec.ClosingOne(after))
 			input.Replace(o.Name + "}")
 		}
-		query.Set(placeholderQuery{})
+		signal.Set(query, placeholderQuery{})
 	}
 	field = field.OnKey(func(ev ggui.KeyEvent) bool {
-		opts := ggui.Peek(options)
+		opts := signal.Peek(options)
 		if len(opts) == 0 || !plainKey(ev) {
 			return false
 		}
 		switch ev.Key {
 		case ggui.KeyEnter, ggui.KeyNumpadEnter, ggui.KeyTab:
-			take(opts[min(ggui.Peek(pick), len(opts)-1)])
+			take(opts[min(signal.Peek(pick), len(opts)-1)])
 		case ggui.KeyEscape:
-			dismissed.Set(true)
+			signal.Set(dismissed, true)
 		default:
 			return stepPick(pick, len(opts), ev.Key)
 		}
 		return true
 	}).ClaimKeys(func(ev ggui.KeyEvent) bool {
-		return (ev.Key == ggui.KeyTab || ev.Key == ggui.KeyEscape) && len(ggui.Peek(options)) > 0
+		return (ev.Key == ggui.KeyTab || ev.Key == ggui.KeyEscape) && len(signal.Peek(options)) > 0
 	})
 	follow := &afterPaint{fn: func(*ggui.Canvas) {
-		q, last := queryAt(input.EditingState()), ggui.Peek(query)
+		q, last := queryAt(input.EditingState()), signal.Peek(query)
 		if q == last {
 			return
 		}
 		if q.Start != last.Start || !q.Active {
-			dismissed.Set(false)
+			signal.Set(dismissed, false)
 		}
-		pick.Set(0)
-		query.Set(q)
+		signal.Set(pick, 0)
+		signal.Set(query, q)
 	}}
 	showing := ggui.Map(options, func(o []placeholderOption) bool { return len(o) > 0 })
 	list := ggui.If(showing, func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			opts := options.Get()
-			at := min(pick.Get(), len(opts)-1)
+			opts := signal.Get(options)
+			at := min(signal.Get(pick), len(opts)-1)
 			rows := make([]ggui.Widget, len(opts))
 			for i, o := range opts {
 				rows[i] = placeholderRow(o, i == at, func() { take(o) })
@@ -318,7 +320,7 @@ func metaPromptBody(pg *metaPromptPage, id int, mono ggui.TextStyle) ggui.Widget
 			return menuPanel(widget.Column(rows...).Gap(2).Stretch())
 		})
 	})
-	return widget.Stack(widget.Column(field, list).Gap(4).Stretch(), follow)
+	return widget.Stack(widget.Column(field, list).Gap(4).Stretch(), surface.Widget(follow))
 }
 
 // memoColors caches placeholder/tag colours across repaints while text and arg

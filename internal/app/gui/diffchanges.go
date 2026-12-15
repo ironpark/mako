@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -121,7 +122,7 @@ func openDiffGroups(diffs map[string]diffTab, files []diffGroup) (map[diffGroup]
 }
 
 func (m *model) peekDiffGroups() (map[diffGroup]bool, map[diffCommitKey]bool) {
-	return openDiffGroups(ggui.Peek(m.layout.Diffs), ggui.Peek(m.diffChanges.FileGroups))
+	return openDiffGroups(signal.Peek(m.layout.Diffs), signal.Peek(m.diffChanges.FileGroups))
 }
 
 // followDiffChanges watches the work trees and session stamps of open
@@ -129,9 +130,9 @@ func (m *model) peekDiffGroups() (map[diffGroup]bool, map[diffCommitKey]bool) {
 // It runs under the window's owner (setup).
 func followDiffChanges(m *model) {
 	// Prune cached state and scroll controllers when diff tabs close or replace previews.
-	ggui.Effect(func() ggui.Cleanup {
-		diffs := m.layout.Diffs.Get()
-		groups, commits := openDiffGroups(diffs, m.diffChanges.FileGroups.Get())
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		diffs := read.Get(m.layout.Diffs)
+		groups, commits := openDiffGroups(diffs, read.Get(m.diffChanges.FileGroups))
 		m.pruneDiffChanges(groups, commits)
 		if m.diffSearch != nil {
 			m.diffSearch.pruneScrolls(diffs)
@@ -139,16 +140,16 @@ func followDiffChanges(m *model) {
 		return nil
 	})
 
-	ggui.Effect(func() ggui.Cleanup {
-		for _, g := range m.diffChanges.FileGroups.Get() {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		for _, g := range read.Get(m.diffChanges.FileGroups) {
 			m.loadDiffChanges(g, false)
 		}
 		return nil
 	})
 
 	// Track open working-tree groups.
-	openGroups := ggui.Derived(func() []diffGroup {
-		groups, _ := openDiffGroups(m.layout.Diffs.Get(), m.diffChanges.FileGroups.Get())
+	openGroups := ggui.Derived(func(read ggui.Read) []diffGroup {
+		groups, _ := openDiffGroups(read.Get(m.layout.Diffs), read.Get(m.diffChanges.FileGroups))
 		out := make([]diffGroup, 0, len(groups))
 		for g := range groups {
 			out = append(out, g)
@@ -178,8 +179,8 @@ func followDiffChanges(m *model) {
 	}).WithEqual(slices.Equal)
 
 	// Watch work trees and run fallback poll only for visible trees and open diffs.
-	ggui.Effect(func() ggui.Cleanup {
-		groups := openGroups.Get()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		groups := read.Get(openGroups)
 		if len(groups) == 0 {
 			return nil
 		}
@@ -193,8 +194,8 @@ func followDiffChanges(m *model) {
 			}
 		}
 		stopPoll := m.every(gitRefresh, func() {
-			known := ggui.Peek(m.diffChanges.Groups)
-			for _, g := range ggui.Peek(openGroups) {
+			known := signal.Peek(m.diffChanges.Groups)
+			for _, g := range signal.Peek(openGroups) {
 				if !m.treeWatched(g.watchRoot()) && !known[g].GetNotRepo() {
 					m.loadDiffChanges(g, true)
 				}
@@ -209,8 +210,8 @@ func followDiffChanges(m *model) {
 	})
 
 	// Follow session gitStamps for every open working-tree diff group.
-	stamps := ggui.Derived(func() map[diffGroup]string {
-		groups := openGroups.Get()
+	stamps := ggui.Derived(func(read ggui.Read) map[diffGroup]string {
+		groups := read.Get(openGroups)
 		if len(groups) == 0 {
 			return nil
 		}
@@ -222,8 +223,8 @@ func followDiffChanges(m *model) {
 		return out
 	}).WithEqual(maps.Equal)
 
-	last := ggui.Peek(stamps)
-	ggui.Watch(stamps, func(now map[diffGroup]string) {
+	last := signal.Peek(stamps)
+	signal.Watch(stamps, func(now map[diffGroup]string) {
 		for g, st := range now {
 			if prev, ok := last[g]; ok && prev != "" && st != "" && st != prev {
 				m.loadDiffChanges(g, true)
@@ -234,10 +235,10 @@ func followDiffChanges(m *model) {
 }
 
 func (m *model) pruneDiffChanges(groups map[diffGroup]bool, commits map[diffCommitKey]bool) {
-	if cur := ggui.Peek(m.diffChanges.Groups); len(cur) > 0 {
+	if cur := signal.Peek(m.diffChanges.Groups); len(cur) > 0 {
 		for g := range cur {
 			if !groups[g] {
-				m.diffChanges.Groups.Update(func(v map[diffGroup]*protocol.GitChanges) map[diffGroup]*protocol.GitChanges {
+				signal.Update(m.diffChanges.Groups, func(v map[diffGroup]*protocol.GitChanges) map[diffGroup]*protocol.GitChanges {
 					next := maps.Clone(v)
 					for k := range next {
 						if !groups[k] {
@@ -250,10 +251,10 @@ func (m *model) pruneDiffChanges(groups map[diffGroup]bool, commits map[diffComm
 			}
 		}
 	}
-	if cur := ggui.Peek(m.diffChanges.Commits); len(cur) > 0 {
+	if cur := signal.Peek(m.diffChanges.Commits); len(cur) > 0 {
 		for k := range cur {
 			if !commits[k] {
-				m.diffChanges.Commits.Update(func(v map[diffCommitKey][]*protocol.GitFile) map[diffCommitKey][]*protocol.GitFile {
+				signal.Update(m.diffChanges.Commits, func(v map[diffCommitKey][]*protocol.GitFile) map[diffCommitKey][]*protocol.GitFile {
 					next := maps.Clone(v)
 					for ck := range next {
 						if !commits[ck] {
@@ -299,7 +300,7 @@ func (m *model) loadDiffChanges(g diffGroup, refreshOpen bool) {
 		}
 		groups, _ := m.peekDiffGroups()
 		if err == nil && groups[g] {
-			m.diffChanges.Groups.Update(func(v map[diffGroup]*protocol.GitChanges) map[diffGroup]*protocol.GitChanges {
+			signal.Update(m.diffChanges.Groups, func(v map[diffGroup]*protocol.GitChanges) map[diffGroup]*protocol.GitChanges {
 				next := maps.Clone(v)
 				next[g] = ch
 				return next
@@ -368,7 +369,7 @@ func (m *model) loadDiffCommit(k diffCommitKey) {
 	if path == "" || k.Commit == "" || m.post == nil {
 		return
 	}
-	if _, ok := ggui.Peek(m.diffChanges.Commits)[k]; ok || m.diffChanges.commitInFlight[k] {
+	if _, ok := signal.Peek(m.diffChanges.Commits)[k]; ok || m.diffChanges.commitInFlight[k] {
 		return
 	}
 	m.diffChanges.commitInFlight[k] = true
@@ -379,7 +380,7 @@ func (m *model) loadDiffCommit(k diffCommitKey) {
 		delete(m.diffChanges.commitInFlight, k)
 		_, commits := m.peekDiffGroups()
 		if err == nil && commits[k] {
-			m.diffChanges.Commits.Update(func(v map[diffCommitKey][]*protocol.GitFile) map[diffCommitKey][]*protocol.GitFile {
+			signal.Update(m.diffChanges.Commits, func(v map[diffCommitKey][]*protocol.GitFile) map[diffCommitKey][]*protocol.GitFile {
 				next := maps.Clone(v)
 				next[k] = info.GetFiles()
 				return next

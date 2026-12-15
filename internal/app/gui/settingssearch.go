@@ -126,7 +126,7 @@ func settingsResult(m *model, h settingsHit) ggui.Widget {
 	if h.Hint != "" {
 		lines = append(lines, muted(widget.Text(T(h.Hint)).Size(12).MaxLines(2)))
 	}
-	return ui.ButtonWith(widget.Column(lines...).Gap(3).Stretch(), func() { m.settings.show(h.Section, h.Title) }).
+	return ui.ButtonWith(widget.Column(lines...).Gap(3).Stretch(), func(ggui.UI) { m.settings.show(h.Section, h.Title) }).
 		Ghost().Start().Pad(10, 12).Radius(8).Name(title)
 }
 
@@ -157,7 +157,7 @@ func (r *settingsRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		c.A = 0x2e
 		r.mark = c
 	}
-	return r.child.Layout(c, env)
+	return ggui.MeasureWidget(r.child, c, env)
 }
 
 func (r *settingsRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {

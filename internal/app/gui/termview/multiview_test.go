@@ -8,6 +8,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // size is the terminal's size, cols by rows.
@@ -28,8 +31,8 @@ func TestTermSharedByTwoViewsKeepsOneSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	big, small := NewView(conn, defaultStyle, false), NewView(conn, defaultStyle, false)
-	pb := ggui.NewProbe(big, ggui.Sz(1000, 600))
-	ps := ggui.NewProbe(small, ggui.Sz(420, 220))
+	pb := ggui.NewProbe(surface.Widget(big), ggui.Sz(1000, 600))
+	ps := ggui.NewProbe(surface.Widget(small), ggui.Sz(420, 220))
 	t.Cleanup(func() { pb.Close(); ps.Close(); close(link.in); conn.Close() })
 
 	pb.Click(ggui.Pt(500, 300)) // the big view has its window's keyboard throughout
@@ -150,15 +153,15 @@ func TestTermViewSwappedOutHandsBackTheSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	terminal := ggui.State(true)
-	pb := ggui.NewProbe(NewView(conn, defaultStyle, false), ggui.Sz(1000, 600))
+	pb := ggui.NewProbe(surface.Widget(NewView(conn, defaultStyle, false)), ggui.Sz(1000, 600))
 	ps := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Keyed(terminal, func(on bool) ggui.Widget {
+		return ggui.Remount(terminal, func(build ggui.Build, on bool) ggui.Widget {
 			if !on {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			v := NewView(conn, defaultStyle, false)
-			ggui.OnCleanup(v.Release)
-			return v
+			build.OnCleanup(v.Release)
+			return surface.Widget(v)
 		})
 	}, ggui.Sz(420, 220))
 	t.Cleanup(func() { pb.Close(); ps.Close(); close(link.in); conn.Close() })
@@ -170,7 +173,7 @@ func TestTermViewSwappedOutHandsBackTheSize(t *testing.T) {
 	if conn.size() == bigSize {
 		t.Fatal("the small view did not take the size")
 	}
-	terminal.Set(false) // the pane shows the chat
+	signal.Set(terminal, false) // the pane shows the chat
 	ps.Frame()
 	pb.Frame()
 	if got := conn.size(); got != bigSize {

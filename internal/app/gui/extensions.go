@@ -14,7 +14,9 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/dev/zed"
 )
 
@@ -32,39 +34,39 @@ type extSearch struct {
 // searchExtensions asks the store for the extensions matching query.
 func (m *model) searchExtensions(query string) {
 	query = strings.TrimSpace(query)
-	m.ext.Results.Set(extSearch{Query: query, Listings: ggui.Peek(m.ext.Results).Listings, Loading: true})
+	signal.Set(m.ext.Results, extSearch{Query: query, Listings: signal.Peek(m.ext.Results).Listings, Loading: true})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		found, err := extensionStore().Search(ctx, query)
 		m.post(func() {
-			if ggui.Peek(m.ext.Results).Query != query {
+			if signal.Peek(m.ext.Results).Query != query {
 				return // another search went out meanwhile
 			}
 			r := extSearch{Query: query, Listings: found}
 			if err != nil {
 				r.Err = err.Error()
 			}
-			m.ext.Results.Set(r)
+			signal.Set(m.ext.Results, r)
 		})
 	}()
 }
 
 // setExtBusy marks an extension as being installed or removed, or done.
 func (m *model) setExtBusy(id string, busy bool) {
-	next := maps.Clone(ggui.Peek(m.ext.Busy))
+	next := maps.Clone(signal.Peek(m.ext.Busy))
 	if busy {
 		next[id] = true
 	} else {
 		delete(next, id)
 	}
-	m.ext.Busy.Set(next)
+	signal.Set(m.ext.Busy, next)
 }
 
 // installExtension downloads an extension and highlights with it.
 func (m *model) installExtension(id string) {
 	m.setExtBusy(id, true)
-	m.ext.Err.Set("")
+	signal.Set(m.ext.Err, "")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -72,7 +74,7 @@ func (m *model) installExtension(id string) {
 		m.post(func() {
 			m.setExtBusy(id, false)
 			if err != nil {
-				m.ext.Err.Set(err.Error())
+				signal.Set(m.ext.Err, err.Error())
 			}
 			m.loadExtensions()
 		})
@@ -82,7 +84,7 @@ func (m *model) installExtension(id string) {
 // uninstallExtension removes an extension.
 func (m *model) uninstallExtension(id string) {
 	if err := extensionStore().Uninstall(id); err != nil {
-		m.ext.Err.Set(err.Error())
+		signal.Set(m.ext.Err, err.Error())
 	}
 	m.loadExtensions()
 }
@@ -211,7 +213,7 @@ func extensionsDialog(m *model) ggui.Widget {
 		list := skin.Scroll(extensionsList(m)).Gutter()
 		return widget.Box(widget.Column(extensionsHeader(m), widget.Expanded(list)).Gap(16).Stretch()).Height(600)
 	})
-	return ui.Dialog(m.ext.Open, content).Title(T("Extensions")).Width(880)
+	return surface.Present(m.ext.Open, ui.Dialog(T("Extensions"), content).Width(880))
 }
 
 // extensionsHeader is the search over the list and its filters, as Zed's
@@ -219,19 +221,19 @@ func extensionsDialog(m *model) ggui.Widget {
 // and the kinds under it.
 func extensionsHeader(m *model) ggui.Widget {
 	// The most downloaded show before anything is searched for.
-	if r := ggui.Peek(m.ext.Results); r.Query == "" && r.Listings == nil && !r.Loading && r.Err == "" {
+	if r := signal.Peek(m.ext.Results); r.Query == "" && r.Listings == nil && !r.Loading && r.Err == "" {
 		m.searchExtensions("")
 	}
 	// What is typed is asked for once typing pauses.
 	var pending *time.Timer
-	ggui.Effect(func() ggui.Cleanup {
-		q := strings.TrimSpace(m.ext.Query.Get())
-		if q == ggui.Peek(m.ext.Results).Query {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		q := strings.TrimSpace(read.Get(m.ext.Query))
+		if q == signal.Peek(m.ext.Results).Query {
 			return nil
 		}
 		pending = time.AfterFunc(extSearchDelay, func() {
 			m.post(func() {
-				if strings.TrimSpace(ggui.Peek(m.ext.Query)) == q {
+				if strings.TrimSpace(signal.Peek(m.ext.Query)) == q {
 					m.searchExtensions(q)
 				}
 			})
@@ -248,21 +250,21 @@ func extensionsHeader(m *model) ggui.Widget {
 			return T(map[string]string{extShowAll: "All", extShowInstalled: "Installed", extShowAvailable: "Not Installed"}[v])
 		}).Name(T("Show extensions"))
 	kinds := ggui.Reactive(func() ggui.Widget {
-		cur := m.ext.Kind.Get()
+		cur := signal.Get(m.ext.Kind)
 		tabs := make([]ggui.Widget, 0, len(extKinds))
 		for _, k := range extKinds {
 			fg := skin.Muted
 			if k.Provides == cur {
 				fg = skin.AccentBright
 			}
-			tabs = append(tabs, ui.ButtonWith(widget.Text(T(k.Label)).Size(13.5).Color(fg).NoWrap(), func() { m.ext.Kind.Set(k.Provides) }).
+			tabs = append(tabs, ui.ButtonWith(widget.Text(T(k.Label)).Size(13.5).Color(fg).NoWrap(), func(turn ggui.UI) { turn.Set(m.ext.Kind, k.Provides) }).
 				Ghost().Pad(4, 8).Radius(6).Name(T(k.Label)))
 		}
 		return widget.Row(tabs...).Gap(4)
 	})
 	errNote := ggui.View(m.ext.Err, func(e string) ggui.Widget {
 		if e == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Text(e).Size(12.5).Color(uitheme.Destructive)
 	})
@@ -286,9 +288,9 @@ func extensionsList(m *model) ggui.Widget {
 		Err     string
 		Loading bool
 	}
-	list := ggui.Derived(func() shown {
-		r := m.ext.Results.Get()
-		cards := extCards(r, m.ext.Installed.Get(), m.ext.Show.Get(), m.ext.Kind.Get())
+	list := ggui.Derived(func(read ggui.Read) shown {
+		r := read.Get(m.ext.Results)
+		cards := extCards(r, read.Get(m.ext.Installed), read.Get(m.ext.Show), read.Get(m.ext.Kind))
 		if len(cards) > 0 {
 			return shown{Cards: cards}
 		}
@@ -339,18 +341,18 @@ func extensionCard(m *model, c extCard) ggui.Widget {
 	}
 	open := ggui.State(false)
 	if len(c.ContextServers) > 0 {
-		third = append(third, ui.Button(T("Configure"), func() { ggui.Toggle(open) }).Ghost())
+		third = append(third, ui.Button(T("Configure"), func(turn ggui.UI) { turn.Toggle(open) }).Ghost())
 	}
 	if c.Repository != "" {
 		repo := c.Repository
 		third = append(third, ui.Tooltip(ui.ButtonWith(icon(pick(strings.Contains(repo, "github.com"), "github", "external-link")).Size(15).Color(skin.Muted),
-			func() { openURLAsync(repo) }).Ghost().Pad(5).Radius(6).Name(T("Open the repository")), T("Open the repository")))
+			func(ggui.UI) { openURLAsync(repo) }).Ghost().Pad(5).Radius(6).Name(T("Open the repository")), T("Open the repository")))
 	}
 	// Uninstall is the action of one that is up to date; one with an
 	// update offers it here.
 	if c.Installed != "" && c.Version != "" && c.Installed != c.Version {
 		third = append(third, iconMenu(ui.MenuWith(icon("ellipsis").Size(15).Color(skin.Muted),
-			ui.MenuItem(T("Uninstall"), func() { m.uninstallExtension(id) }),
+			ui.MenuItem(T("Uninstall"), func(ggui.UI) { m.uninstallExtension(id) }),
 		).Name(Tf("%s actions", c.Name)), 5))
 	}
 
@@ -381,15 +383,15 @@ func extensionAction(m *model, c extCard) ggui.Widget {
 	id := c.ID
 	return ggui.Reactive(func() ggui.Widget {
 		switch {
-		case m.ext.Busy.Get()[id]:
+		case signal.Get(m.ext.Busy)[id]:
 			return ui.Spinner()
 		case c.Installed == "":
 			return ui.ButtonWith(widget.Row(icon("download").Size(14), widget.Text(T("Install")).Size(13)).Gap(6).Align(widget.AlignCenter),
-				func() { m.installExtension(id) }).Secondary().Name(Tf("Install %s", c.Name))
+				func(ggui.UI) { m.installExtension(id) }).Secondary().Name(Tf("Install %s", c.Name))
 		case c.Version != "" && c.Installed != c.Version:
-			return ui.Button(T("Update"), func() { m.installExtension(id) }).Secondary().Name(Tf("Update %s", c.Name))
+			return ui.Button(T("Update"), func(ggui.UI) { m.installExtension(id) }).Secondary().Name(Tf("Update %s", c.Name))
 		}
-		return ui.Button(T("Uninstall"), func() { m.uninstallExtension(id) }).Outline().Name(Tf("Uninstall %s", c.Name))
+		return ui.Button(T("Uninstall"), func(ggui.UI) { m.uninstallExtension(id) }).Outline().Name(Tf("Uninstall %s", c.Name))
 	})
 }
 

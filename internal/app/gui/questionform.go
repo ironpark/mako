@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -93,5 +94,5 @@ func (m *model) answerQuestion(id string, questions []*protocol.Question, answer
 
 // inTerminalButton hands a question to the agent's own terminal.
 func inTerminalButton(onTap func()) ggui.Widget {
-	return ui.Button(T("In terminal"), onTap).Ghost().Name(T("Answer in the terminal"))
+	return ui.Button(T("In terminal"), signal.Action(onTap)).Ghost().Name(T("Answer in the terminal"))
 }

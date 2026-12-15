@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -197,13 +198,13 @@ func developerSettings(m *model) ggui.Widget {
 	// What the recordings hold is read again each few seconds while the
 	// page shows.
 	measure := func() {
-		ggui.Async(func() (int64, error) { return m.recorder.size(), nil }, func(n int64, _ error) { used.Set(n) })
+		signal.Async(func() (int64, error) { return m.recorder.size(), nil }, func(n int64, _ error) { signal.Set(used, n) })
 	}
-	ggui.Effect(func() ggui.Cleanup { measure(); return m.every(3*time.Second, measure) })
+	signal.Effect(func(read ggui.Read) ggui.Cleanup { measure(); return m.every(3*time.Second, measure) })
 	usage := ggui.View(used, func(n int64) ggui.Widget {
 		return muted(widget.Text(Tf("%s used of %s", byteSize(n), byteSize(recordMax))).Size(12.5).NoWrap())
 	})
-	open := ui.Button(T("Open folder"), func() {
+	open := ui.Button(T("Open folder"), func(ggui.UI) {
 		go func() {
 			if os.MkdirAll(dir, 0o700) == nil {
 				_ = callOpenURL(dir)
@@ -234,20 +235,20 @@ func coreProcessesCard(m *model) ggui.Widget {
 	killing := ggui.State("")
 
 	refresh := func() {
-		if m.post == nil || ggui.Peek(loading) {
+		if m.post == nil || signal.Peek(loading) {
 			return
 		}
-		loading.Set(true)
-		errMsg.Set("")
+		signal.Set(loading, true)
+		signal.Set(errMsg, "")
 		fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.CoreProcesses, error) {
 			return c.ListCoreProcesses(ctx, &protocol.ListCoreProcesses{})
 		}, func(res *protocol.CoreProcesses, err error) {
-			loading.Set(false)
+			signal.Set(loading, false)
 			if err != nil {
-				errMsg.Set(nodeErr(err))
+				signal.Set(errMsg, nodeErr(err))
 				return
 			}
-			procs.Set(res.GetProcesses())
+			signal.Set(procs, res.GetProcesses())
 		})
 	}
 
@@ -256,8 +257,8 @@ func coreProcessesCard(m *model) ggui.Widget {
 			return
 		}
 		key := fmt.Sprintf("%d:%s", p.GetPid(), p.GetRunId())
-		killing.Set(key)
-		errMsg.Set("")
+		signal.Set(killing, key)
+		signal.Set(errMsg, "")
 		fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.KillCoreProcessResult, error) {
 			return c.KillCoreProcess(ctx, &protocol.KillCoreProcess{
 				Pid:       p.GetPid(),
@@ -265,25 +266,25 @@ func coreProcessesCard(m *model) ggui.Widget {
 				RunId:     p.GetRunId(),
 			})
 		}, func(_ *protocol.KillCoreProcessResult, err error) {
-			killing.Set("")
+			signal.Set(killing, "")
 			if err != nil {
-				errMsg.Set(nodeErr(err))
+				signal.Set(errMsg, nodeErr(err))
 				return
 			}
 			refresh()
 		})
 	}
 
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		refresh()
 		return nil
 	})
 
 	return card(ggui.Reactive(func() ggui.Widget {
-		list := procs.Get()
-		isLoading := loading.Get()
-		errText := errMsg.Get()
-		killingKey := killing.Get()
+		list := signal.Get(procs)
+		isLoading := signal.Get(loading)
+		errText := signal.Get(errMsg)
+		killingKey := signal.Get(killing)
 
 		var refreshIcon ggui.Widget = icon("refresh-cw").Size(13).Color(skin.Muted)
 		if isLoading {
@@ -291,7 +292,7 @@ func coreProcessesCard(m *model) ggui.Widget {
 		}
 		header := widget.Row(
 			widget.Expanded(muted(widget.Text(Tf("%d running", len(list))).Size(12.5))),
-			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), refresh).
+			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), signal.Action(refresh)).
 				Ghost().Pad(4, 8).Radius(6).Disabled(isLoading),
 		).Gap(8).Align(widget.AlignCenter)
 
@@ -332,7 +333,7 @@ func coreProcessesCard(m *model) ggui.Widget {
 				btnLabel = T("Terminating…")
 			}
 			procCopy := p
-			killBtn := ui.ButtonWith(widget.Text(btnLabel).Size(12).Color(skin.DotDown), func() { killProc(procCopy) }).
+			killBtn := ui.ButtonWith(widget.Text(btnLabel).Size(12).Color(skin.DotDown), func(ggui.UI) { killProc(procCopy) }).
 				Ghost().Pad(4, 10).Radius(6).Disabled(isKilling)
 
 			items = append(items, widget.Box(widget.Row(
@@ -358,52 +359,52 @@ func daemonPprofCard(m *model) ggui.Widget {
 	saveAddr := func(next string) {
 		norm, err := config.ValidatePprofAddr(next)
 		if err != nil {
-			errMsg.Set(err.Error())
+			signal.Set(errMsg, err.Error())
 			return
 		}
-		errMsg.Set("")
+		signal.Set(errMsg, "")
 		res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
 			doc.Config.PprofAddr = norm
 			doc.MarkSection("pprof_addr")
 			return config.MergeReport{}, nil
 		})
 		if err != nil {
-			errMsg.Set(err.Error())
+			signal.Set(errMsg, err.Error())
 			return
 		}
 		m.applyImmediateSave(res)
-		enabled.Set(norm != "")
+		signal.Set(enabled, norm != "")
 		if norm != "" {
-			addr.Set(norm)
+			signal.Set(addr, norm)
 		}
 	}
 
-	sw := ggui.Bind(
-		enabled.Get,
+	sw := signal.Bind(
+		signal.Getter(enabled),
 		func(on bool) {
 			if !on {
 				saveAddr("")
 				return
 			}
-			v := strings.TrimSpace(ggui.Peek(addr))
+			v := strings.TrimSpace(signal.Peek(addr))
 			if v == "" {
 				v = defaultDaemonPprofAddr
-				addr.Set(v)
+				signal.Set(addr, v)
 			}
 			saveAddr(v)
 		},
 	)
 
-	addrField := ggui.Bind(
-		addr.Get,
+	addrField := signal.Bind(
+		signal.Getter(addr),
 		func(v string) {
-			addr.Set(v)
-			errMsg.Set("")
+			signal.Set(addr, v)
+			signal.Set(errMsg, "")
 		},
 	)
 
-	applyBtn := ui.Button(T("Apply"), func() {
-		v := strings.TrimSpace(ggui.Peek(addr))
+	applyBtn := ui.Button(T("Apply"), func(turn ggui.UI) {
+		v := strings.TrimSpace(turn.Peek(addr))
 		if v == "" {
 			saveAddr("")
 			return
@@ -416,8 +417,8 @@ func daemonPprofCard(m *model) ggui.Widget {
 		addr string
 		err  string
 	}
-	status := ggui.Derived(func() pprofStatus {
-		return pprofStatus{on: enabled.Get(), addr: addr.Get(), err: errMsg.Get()}
+	status := ggui.Derived(func(read ggui.Read) pprofStatus {
+		return pprofStatus{on: read.Get(enabled), addr: read.Get(addr), err: read.Get(errMsg)}
 	})
 	statusRow := ggui.View(status, func(st pprofStatus) ggui.Widget {
 		if st.err != "" {
@@ -429,7 +430,7 @@ func daemonPprofCard(m *model) ggui.Widget {
 		url := fmt.Sprintf("http://%s/debug/pprof/", strings.TrimSpace(st.addr))
 		return widget.Row(
 			muted(widget.Text(url).Size(12).Font(ggui.DefaultMonoFont()).Selectable()),
-			ui.Button(T("Open"), func() {
+			ui.Button(T("Open"), func(ggui.UI) {
 				go func() { _ = callOpenURL(url) }()
 			}).Outline(),
 		).Gap(8).Align(widget.AlignCenter)

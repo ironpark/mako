@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -128,8 +128,8 @@ func TestComposerDaemonBackedMetaPromptsAndBadges(t *testing.T) {
 	}
 	defer func() { close(link.in); conn.Close() }()
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
 	state := m.chatState("s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
 	defer p.Close()
@@ -144,12 +144,12 @@ func TestComposerDaemonBackedMetaPromptsAndBadges(t *testing.T) {
 
 	p.Text("//")
 	probeUntil(t, p, "daemon ListMetaPrompts loaded", func() bool {
-		return ggui.Untrack(func() bool {
+		return signal.Untrack(func() bool {
 			return len(m.menuItems("s", state)) >= 4
 		})
 	})
 
-	items := ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	items := signal.Untrack(func() []menuItem { return m.menuItems("s", state) })
 	var names []string
 	var shipItem, reviewItem menuItem
 	for _, it := range items {
@@ -184,17 +184,17 @@ func TestComposerDaemonBackedMetaPromptsAndBadges(t *testing.T) {
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyTab)
 	p.Frame()
-	if d := ggui.Peek(state.draft); d != "//review " {
+	if d := signal.Peek(state.draft); d != "//review " {
 		t.Fatalf("Tab completed to %q", d)
 	}
 
 	p.Text("README.md depth=x")
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	p.Frame()
-	if d := ggui.Peek(state.draft); d != "//review README.md depth=x" {
+	if d := signal.Peek(state.draft); d != "//review README.md depth=x" {
 		t.Fatalf("wrong call modified draft to %q", d)
 	}
-	if f := ggui.Peek(state.metaPrompts.failed); !strings.Contains(f.why, "depth") {
+	if f := signal.Peek(state.metaPrompts.failed); !strings.Contains(f.why, "depth") {
 		t.Fatalf("wrong call failure = %q", f.why)
 	}
 	if typed := link.typed(); typed != "" {
@@ -269,9 +269,9 @@ args:
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
-	m.sessions.Nodes.Set([]*protocol.Node{d.Self()})
-	m.sessions.Agents.Set([]string{"claude", "claude:reviewer", "codex"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{d.Self()})
+	signal.Set(m.sessions.Agents, []string{"claude", "claude:reviewer", "codex"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
 	state := m.chatState("s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
 	defer p.Close()
@@ -281,7 +281,7 @@ args:
 	// Load meta prompts from daemon.
 	m.setComposerDraft("s", "//domain ")
 	probeUntil(t, p, "domain meta prompt loaded", func() bool {
-		return ggui.Untrack(func() bool {
+		return signal.Untrack(func() bool {
 			return len(m.menuItems("s", state)) > 0
 		})
 	})
@@ -289,7 +289,7 @@ args:
 	// 1. Select completion: "st" -> "staging ".
 	m.setComposerDraft("s", "//domain st")
 	p.Frame()
-	items := ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	items := signal.Untrack(func() []menuItem { return m.menuItems("s", state) })
 	if len(items) == 0 || items[0].name != "staging" || items[0].complete != "//domain staging " {
 		t.Fatalf("select completion = %+v", items)
 	}
@@ -297,7 +297,7 @@ args:
 	// 2. Agent completion: "claude:" -> "claude:reviewer ".
 	m.setComposerDraft("s", "//domain dev claude:")
 	p.Frame()
-	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	items = signal.Untrack(func() []menuItem { return m.menuItems("s", state) })
 	if len(items) == 0 || items[0].name != "claude:reviewer" || items[0].complete != "//domain dev claude:reviewer " {
 		t.Fatalf("agent completion = %+v", items)
 	}
@@ -305,7 +305,7 @@ args:
 	// 3. Branch completion from daemon GitStatus: "feat" -> "feature/login ".
 	m.setComposerDraft("s", "//domain dev claude feat")
 	probeUntil(t, p, "branch candidates loaded", func() bool {
-		return ggui.Untrack(func() bool {
+		return signal.Untrack(func() bool {
 			for _, it := range m.menuItems("s", state) {
 				if it.name == "feature/login" {
 					return true
@@ -314,7 +314,7 @@ args:
 			return false
 		})
 	})
-	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	items = signal.Untrack(func() []menuItem { return m.menuItems("s", state) })
 	if items[0].name != "feature/login" || items[0].complete != "//domain dev claude feature/login " {
 		t.Fatalf("branch completion = %+v", items)
 	}
@@ -322,7 +322,7 @@ args:
 	// 4. File completion: root directory -> "src/" (no trailing space so user descends).
 	m.setComposerDraft("s", "//domain dev claude main sr")
 	probeUntil(t, p, "root dir files loaded", func() bool {
-		return ggui.Untrack(func() bool {
+		return signal.Untrack(func() bool {
 			for _, it := range m.menuItems("s", state) {
 				if it.name == "src/" {
 					return true
@@ -331,7 +331,7 @@ args:
 			return false
 		})
 	})
-	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	items = signal.Untrack(func() []menuItem { return m.menuItems("s", state) })
 	if items[0].name != "src/" || items[0].complete != "//domain dev claude main src/" {
 		t.Fatalf("file dir completion = %+v", items)
 	}
@@ -339,7 +339,7 @@ args:
 	// Descend into src/ and complete src/au -> src/auth.go.
 	m.setComposerDraft("s", "//domain dev claude main src/au")
 	probeUntil(t, p, "src/ files loaded", func() bool {
-		return ggui.Untrack(func() bool {
+		return signal.Untrack(func() bool {
 			for _, it := range m.menuItems("s", state) {
 				if it.name == "src/auth.go" {
 					return true
@@ -352,7 +352,7 @@ args:
 	// 5. Files multi-value completion after last unquoted comma!
 	m.setComposerDraft("s", "//domain dev claude main README.md go.mod,src/ap")
 	p.Frame()
-	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	items = signal.Untrack(func() []menuItem { return m.menuItems("s", state) })
 	if len(items) == 0 || items[0].name != "src/app.go" || items[0].complete != "//domain dev claude main README.md go.mod,src/app.go" {
 		t.Fatalf("files multi-value completion = %+v", items)
 	}
@@ -360,7 +360,7 @@ args:
 	// Named files= multi-value completion with a quoted comma in the first item.
 	m.setComposerDraft("s", `//domain dev batch="a,b.txt",src/au`)
 	p.Frame()
-	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	items = signal.Untrack(func() []menuItem { return m.menuItems("s", state) })
 	if len(items) == 0 || items[0].name != "src/auth.go" || items[0].complete != `//domain dev batch="a,b.txt",src/auth.go` {
 		t.Fatalf("quoted comma files completion = %+v", items)
 	}
@@ -417,8 +417,8 @@ func TestUntrustedProjectMetaPromptTrustAndRun(t *testing.T) {
 	}
 	defer func() { close(link.in); conn.Close() }()
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
 	state := m.chatState("s")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
@@ -432,7 +432,7 @@ func TestUntrustedProjectMetaPromptTrustAndRun(t *testing.T) {
 	m.setComposerDraft("s", "//dyn")
 	m.sendComposer("s")
 	probeUntil(t, p, "untrusted project meta prompt modal shown", func() bool {
-		return ggui.Peek(m.overlays.RepoTrust).File != nil
+		return signal.Peek(m.overlays.RepoTrust).File != nil
 	})
 	sem := p.Semantics().String()
 	for _, want := range []string{T("Trust this project meta prompt?"), T("Trust & Run"), T("Cancel"), ".mako/meta-prompts/dyn.md"} {
@@ -449,7 +449,7 @@ func TestUntrustedProjectMetaPromptTrustAndRun(t *testing.T) {
 	probeUntil(t, p, "trusted meta prompt auto-ran and sent output", func() bool {
 		return strings.Contains(link.typed(), "branch:main")
 	})
-	if ggui.Peek(m.overlays.RepoTrust).File != nil {
+	if signal.Peek(m.overlays.RepoTrust).File != nil {
 		t.Fatal("trust modal stayed open after Trust & Run")
 	}
 }
@@ -471,7 +471,7 @@ func TestWorkflowModeClearsDraftAndToastsWithoutSendingChatTurn(t *testing.T) {
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
-	toaster := ui.NewToaster()
+	toaster := newToaster()
 	m.toaster = toaster
 
 	link := newFakeLink()
@@ -481,11 +481,11 @@ func TestWorkflowModeClearsDraftAndToastsWithoutSendingChatTurn(t *testing.T) {
 	}
 	defer func() { close(link.in); conn.Close() }()
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: t.TempDir()}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: t.TempDir()}})
 	state := m.chatState("s")
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widgetStack(composer(m, "s", state), toaster) }, ggui.Sz(700, 500))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widgetStack(composer(m, "s", state), toaster.Widget()) }, ggui.Sz(700, 500))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
@@ -494,7 +494,7 @@ func TestWorkflowModeClearsDraftAndToastsWithoutSendingChatTurn(t *testing.T) {
 	m.sendComposer("s")
 
 	probeUntil(t, p, "workflow cleared draft", func() bool {
-		return ggui.Peek(state.draft) == "" && !ggui.Peek(state.metaPrompts.running)
+		return signal.Peek(state.draft) == "" && !signal.Peek(state.metaPrompts.running)
 	})
 	if typed := link.typed(); typed != "" {
 		t.Fatalf("workflow mode sent a chat turn %q; expected none", typed)
@@ -585,8 +585,8 @@ func TestStreamingMetaPromptProgressAndEscapeCancel(t *testing.T) {
 	}
 	defer func() { close(link.in); conn.Close() }()
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
 	state := m.chatState("s")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
@@ -609,7 +609,7 @@ func TestStreamingMetaPromptProgressAndEscapeCancel(t *testing.T) {
 	// Press Escape to cancel the running meta prompt.
 	p.Type(ggui.Mods{}, ggui.KeyEscape)
 	p.Frame()
-	if ggui.Peek(state.metaPrompts.running) {
+	if signal.Peek(state.metaPrompts.running) {
 		t.Fatal("Escape did not cancel running meta prompt")
 	}
 	select {
@@ -617,7 +617,7 @@ func TestStreamingMetaPromptProgressAndEscapeCancel(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("daemon stream was not hung up on Escape cancel")
 	}
-	if f := ggui.Peek(state.metaPrompts.failed); f.why != "" {
+	if f := signal.Peek(state.metaPrompts.failed); f.why != "" {
 		t.Fatalf("cancel should not record failure error, got %q", f.why)
 	}
 }
@@ -625,7 +625,7 @@ func TestStreamingMetaPromptProgressAndEscapeCancel(t *testing.T) {
 func TestMetaPromptHintRespectsAgentAndProfile(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-claude-rev", Agent: "claude", Profile: "reviewer", Project: "/tmp/p"},
 		{Id: "s-claude-writer", Agent: "claude", Profile: "writer", Project: "/tmp/p"},
 		{Id: "s-codex", Agent: "codex", Project: "/tmp/p"},
@@ -661,9 +661,9 @@ func TestMetaPromptHintRespectsAgentAndProfile(t *testing.T) {
 
 	for _, tc := range cases {
 		st := m.chatState(tc.sessionID)
-		st.metaPrompts.entries.Set(loaded)
-		st.draft.Set(tc.draft)
-		got := ggui.Untrack(func() ggui.Widget {
+		signal.Set(st.metaPrompts.entries, loaded)
+		signal.Set(st.draft, tc.draft)
+		got := signal.Untrack(func() ggui.Widget {
 			return m.metaPromptHint(tc.sessionID, st)
 		})
 		if (got != nil) != tc.wantHint {
@@ -693,8 +693,8 @@ func TestMetaPromptHostDoesNotCloseSharedDaemonClient(t *testing.T) {
 		t.Fatalf("initial Nodes: %v", err)
 	}
 
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: home}})
-	m.sessions.Nodes.Set([]*protocol.Node{d.Self()})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: home}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{d.Self()})
 
 	// Explicit sessionless meta prompt succeeds without closing the shared client.
 	res, err := shared.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
@@ -738,44 +738,44 @@ func TestPickMigrationAgentRespectsMigrateAgentsFilter(t *testing.T) {
 	cfg := config.Default()
 	cfg.NodeID = "local"
 	m := newModel(cfg, "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "local"}})
 
 	// Only incompatible custom agent + shell -> must return "".
-	m.sessions.Agents.Set([]string{"shell", "custom-unsupported"})
+	signal.Set(m.sessions.Agents, []string{"shell", "custom-unsupported"})
 	if got := m.pickMigrationAgent(); got != "" {
 		t.Fatalf("pickMigrationAgent() with only incompatible agent = %q, want empty", got)
 	}
 
 	// Incompatible default agent should be skipped in favor of a compatible one.
-	m.sessions.Agents.Set([]string{"custom-unsupported", "codex", "claude:reviewer"})
-	p := ggui.Peek(m.Prefs)
+	signal.Set(m.sessions.Agents, []string{"custom-unsupported", "codex", "claude:reviewer"})
+	p := signal.Peek(m.Prefs)
 	p.DefaultAgent = "custom-unsupported"
-	m.Prefs.Set(p)
+	signal.Set(m.Prefs, p)
 	if got := m.pickMigrationAgent(); got != "codex" {
 		t.Fatalf("pickMigrationAgent() with incompatible default = %q, want codex", got)
 	}
 
 	// Compatible profile default agent is chosen.
 	p.DefaultAgent = "claude:reviewer"
-	m.Prefs.Set(p)
+	signal.Set(m.Prefs, p)
 	if got := m.pickMigrationAgent(); got != "claude:reviewer" {
 		t.Fatalf("pickMigrationAgent() with compatible profile default = %q, want claude:reviewer", got)
 	}
 
 	// startMigrationWithAgent surfaces an error toast when no compatible agent exists.
-	toaster := ui.NewToaster()
+	toaster := newToaster()
 	m.toaster = toaster
-	m.sessions.Agents.Set([]string{"custom-unsupported"})
-	m.settings.Page.Set("settings")
-	probe := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
+	signal.Set(m.sessions.Agents, []string{"custom-unsupported"})
+	signal.Set(m.settings.Page, "settings")
+	probe := ggui.ProbeBuilder(func() ggui.Widget { return toaster.Widget() }, ggui.Sz(600, 300))
 	defer probe.Close()
 	m.post = probe.Post
 	probe.Frame()
 
 	m.startMigrationWithAgent("plugin", "legacy-plug")
 	probe.Frame()
-	if got := ggui.Peek(m.settings.Page); got != "settings" {
+	if got := signal.Peek(m.settings.Page); got != "settings" {
 		t.Fatalf("Page switched to %q when no compatible agent exists", got)
 	}
 	if sem := probe.Semantics().String(); !strings.Contains(sem, T("No compatible agent available")) {
@@ -853,25 +853,25 @@ func TestStartMigrationWithAgentUsesBuiltinSourceAndNeverFallsBackToLiteral(t *t
 	cfg := config.Default()
 	cfg.NodeID = "local"
 	m := newModel(cfg, sock)
-	toaster := ui.NewToaster()
+	toaster := newToaster()
 	m.toaster = toaster
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local"}})
-	m.sessions.Agents.Set([]string{"claude"})
-	prefs := ggui.Peek(m.Prefs)
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Agents, []string{"claude"})
+	prefs := signal.Peek(m.Prefs)
 	prefs.DefaultProject = "/tmp/untrusted-repo"
-	m.Prefs.Set(prefs)
+	signal.Set(m.Prefs, prefs)
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster.Widget() }, ggui.Sz(600, 300))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
 
 	// 1. Offline/unlinked daemon: must toast error and NEVER launch literal "//migrate ...".
-	m.settings.Page.Set("settings")
+	signal.Set(m.settings.Page, "settings")
 	m.startMigrationWithAgent("plugin", "old-plug")
 	p.Frame()
-	if got := ggui.Peek(m.settings.Page); got != "settings" {
+	if got := signal.Peek(m.settings.Page); got != "settings" {
 		t.Fatalf("offline migration switched page to %q", got)
 	}
 	if sem := p.Semantics().String(); !strings.Contains(sem, T("Could not start migration")) {
@@ -938,7 +938,7 @@ func TestStartMigrationWithAgentUsesBuiltinSourceAndNeverFallsBackToLiteral(t *t
 			return false
 		}
 	})
-	if got := ggui.Peek(m.settings.Page); got != "workspace" {
+	if got := signal.Peek(m.settings.Page); got != "workspace" {
 		t.Fatalf("Page = %q, want workspace", got)
 	}
 
@@ -990,16 +990,16 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	cfg := config.Default()
 	cfg.NodeID = "local"
 	m := newModel(cfg, "")
-	toaster := ui.NewToaster()
+	toaster := newToaster()
 	m.toaster = toaster
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster.Widget() }, ggui.Sz(600, 300))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
 
 	activeFile := &protocol.TrustedFile{Path: "active.toml"}
-	m.overlays.RepoTrust.Set(repoTrustAsk{Busy: true, File: activeFile})
+	signal.Set(m.overlays.RepoTrust, repoTrustAsk{Busy: true, File: activeFile})
 
 	called := false
 	ok := m.askMetaPromptTrust("", "dyn", &protocol.TrustedFile{Path: ".mako/meta-prompts/dyn.md"}, func() { called = true })
@@ -1010,7 +1010,7 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	if called {
 		t.Fatal("onTrusted was called while dialog was Busy")
 	}
-	if ggui.Peek(m.overlays.RepoTrust).File != activeFile {
+	if signal.Peek(m.overlays.RepoTrust).File != activeFile {
 		t.Fatal("busy trust dialog was overwritten")
 	}
 	if sem := p.Semantics().String(); !strings.Contains(sem, T("Trust dialog busy")) {
@@ -1082,8 +1082,8 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	m.link.setEmbedded(sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
 	state := m.chatState("s")
 
 	// Start run #1 (blocks on server).
@@ -1117,8 +1117,8 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 			return false
 		}
 	})
-	if ggui.Peek(state.metaPrompts.running) || state.metaPrompts.runCancel != nil {
-		t.Fatalf("run state leaked after run #2: running=%v runCancel=%v", ggui.Peek(state.metaPrompts.running), state.metaPrompts.runCancel != nil)
+	if signal.Peek(state.metaPrompts.running) || state.metaPrompts.runCancel != nil {
+		t.Fatalf("run state leaked after run #2: running=%v runCancel=%v", signal.Peek(state.metaPrompts.running), state.metaPrompts.runCancel != nil)
 	}
 }
 
@@ -1218,12 +1218,12 @@ func TestCompleteMetaPromptRunSilentWorkflowAndEmptyPrompt(t *testing.T) {
 	cfg := config.Default()
 	cfg.NodeID = "local"
 	m := newModel(cfg, "")
-	toaster := ui.NewToaster()
+	toaster := newToaster()
 	m.toaster = toaster
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
 	state := m.chatState("s")
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster.Widget() }, ggui.Sz(600, 300))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
@@ -1238,7 +1238,7 @@ func TestCompleteMetaPromptRunSilentWorkflowAndEmptyPrompt(t *testing.T) {
 	if sent != "" {
 		t.Fatalf("silent workflow called send(%q)", sent)
 	}
-	if d := ggui.Peek(state.draft); d != "" {
+	if d := signal.Peek(state.draft); d != "" {
 		t.Fatalf("silent workflow did not clear draft: %q", d)
 	}
 	if sem := p.Semantics().String(); !strings.Contains(sem, T("Meta prompt workflow completed.")) {
@@ -1254,10 +1254,10 @@ func TestCompleteMetaPromptRunSilentWorkflowAndEmptyPrompt(t *testing.T) {
 	if sent != "" {
 		t.Fatalf("empty prompt output sent blank turn %q", sent)
 	}
-	if d := ggui.Peek(state.draft); d != "//empty" {
+	if d := signal.Peek(state.draft); d != "//empty" {
 		t.Fatalf("empty prompt output unexpectedly cleared draft: %q", d)
 	}
-	if f := ggui.Peek(state.metaPrompts.failed); f.why != T("Meta prompt produced empty output; nothing was sent.") {
+	if f := signal.Peek(state.metaPrompts.failed); f.why != T("Meta prompt produced empty output; nothing was sent.") {
 		t.Fatalf("empty prompt failure = %+v", f)
 	}
 	if sem := p.Semantics().String(); !strings.Contains(sem, Tf("//%s produced no output", "empty")) {
@@ -1269,7 +1269,7 @@ func widgetStack(children ...ggui.Widget) ggui.Widget {
 	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		var maxW, maxH float64
 		for _, ch := range children {
-			sz := ch.Layout(c, env)
+			sz := ggui.MeasureWidget(ch, c, env)
 			maxW = max(maxW, sz.W)
 			maxH = max(maxH, sz.H)
 		}

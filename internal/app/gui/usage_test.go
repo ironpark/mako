@@ -7,6 +7,8 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -16,10 +18,10 @@ import (
 func TestUsageOverlayFollowsItsSetting(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.usageState("s")
 	state.loading = true
-	state.usage.Set(&protocol.Usage{Input: 1000, CachedInput: 2000, Output: 500, Context: 50000, Window: 200000})
+	signal.Set(state.usage, &protocol.Usage{Input: 1000, CachedInput: 2000, Output: 500, Context: 50000, Window: 200000})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return usageOverlay(m, "s", nil, nil) }, ggui.Sz(800, 600))
 	defer p.Close()
 	p.Frame()
@@ -37,12 +39,12 @@ func TestUsageOverlayFollowsItsSetting(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleText, Tf("%s in · %s out", "3k", "500")); !ok {
 		t.Fatalf("no total shown:\n%s", p.Semantics().String())
 	}
-	m.Prefs.Update(func(v prefs) prefs { v.UsageCorner = "bottom-left"; return v })
+	signal.Update(m.Prefs, func(v prefs) prefs { v.UsageCorner = "bottom-left"; return v })
 	p.Frame()
 	if r, _ = find(); r.Origin.X > 100 || r.Origin.Y < 400 {
 		t.Fatalf("overlay at %v, want the bottom left", r)
 	}
-	m.Prefs.Update(func(v prefs) prefs { v.UsageOverlay = false; return v })
+	signal.Update(m.Prefs, func(v prefs) prefs { v.UsageOverlay = false; return v })
 	p.Frame()
 	if _, ok := find(); ok {
 		t.Fatal("overlay still shown when turned off")
@@ -54,10 +56,10 @@ func TestUsageOverlayFollowsItsSetting(t *testing.T) {
 func TestViewSwitchFloatsTopRightBesideTheUsage(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.usageState("s")
 	state.loading = true
-	state.usage.Set(&protocol.Usage{Context: 50000, Window: 200000})
+	signal.Set(state.usage, &protocol.Usage{Context: 50000, Window: 200000})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return usageOverlay(m, "s", nil, viewChip(m, "s", 0)) }, ggui.Sz(800, 600))
 	defer p.Close()
 	p.Frame()
@@ -73,7 +75,7 @@ func TestViewSwitchFloatsTopRightBesideTheUsage(t *testing.T) {
 	if sw.Origin.X < 700 || sw.Origin.Y > 60 || usage.Origin.X+usage.Size.W > sw.Origin.X || usage.Origin.Y > 60 {
 		t.Fatalf("switch at %v, usage at %v: want the switch top right, the usage left of it", sw, usage)
 	}
-	m.Prefs.Update(func(v prefs) prefs { v.UsageCorner = "bottom-left"; return v })
+	signal.Update(m.Prefs, func(v prefs) prefs { v.UsageCorner = "bottom-left"; return v })
 	p.Frame()
 	if sw, usage = find(ggui.RoleButton, T("Chat")), find(ggui.RoleText, Tf("%d%%", 25)); sw.Origin.X < 700 || usage.Origin.Y < 400 {
 		t.Fatalf("switch at %v, usage at %v: want the switch top right, the usage bottom left", sw, usage)
@@ -84,7 +86,7 @@ func TestViewSwitchFloatsTopRightBesideTheUsage(t *testing.T) {
 func TestShellHasNoUsageOverlay(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "shell", Project: "/tmp"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "shell", Project: "/tmp"}})
 	usageOverlay(m, "s", nil, nil)
 	if m.sessions.usages["s"] != nil {
 		t.Fatal("a shell polls for usage")
@@ -96,12 +98,12 @@ func TestShellHasNoUsageOverlay(t *testing.T) {
 func TestUsageOverlayShowsTheAccountsLimits(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	now := time.Unix(1_800_000_000, 0)
-	m.sessions.Minute.Set(now)
+	signal.Set(m.sessions.Minute, now)
 	state := m.usageState("s")
 	state.loading = true
-	state.usage.Set(&protocol.Usage{Input: 1000, Output: 500, Context: 50000, Window: 1000000,
+	signal.Set(state.usage, &protocol.Usage{Input: 1000, Output: 500, Context: 50000, Window: 1000000,
 		Limits: []*protocol.RateLimit{
 			{Minutes: protocol.FiveHours, Used: 23.5, Resets: now.Add(2*time.Hour + 10*time.Minute).Unix()},
 			{Minutes: protocol.Week, Used: 41.2, Resets: now.Add(3*24*time.Hour + 4*time.Hour).Unix()},
@@ -118,14 +120,14 @@ func TestUsageOverlayShowsTheAccountsLimits(t *testing.T) {
 		t.Error("tokens shown beside the limits")
 	}
 	// When they start over is told under the pointer.
-	detail := usageDetail(ggui.Peek(state.usage), now)
+	detail := usageDetail(signal.Peek(state.usage), now)
 	for _, want := range []string{Tf("%dh %dm", 2, 10), Tf("%dd %dh", 3, 4)} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("detail %q has no %q", detail, want)
 		}
 	}
 	// Past its reset, a window has started over.
-	m.sessions.Minute.Set(now.Add(3 * time.Hour))
+	signal.Set(m.sessions.Minute, now.Add(3*time.Hour))
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, Tf("%d%%", 0)); !ok {
 		t.Errorf("five hours past their reset:\n%s", p.Semantics().String())
@@ -137,12 +139,12 @@ func TestUsageOverlayShowsTheAccountsLimits(t *testing.T) {
 func TestUsageDetailOpensOnHoverAlone(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.usageState("s")
 	state.loading = true
 	u := &protocol.Usage{Input: 1000, Output: 500, Context: 50000, Window: 200000}
-	state.usage.Set(u)
-	terminal := widget.Focus(widget.Box().Size(800, 600))
+	signal.Set(state.usage, u)
+	terminal := widget.Focus(widget.EmptyBox().Size(800, 600))
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(terminal, usageOverlay(m, "s", nil, nil)).Expand() }, ggui.Sz(800, 600))
 	defer p.Close()
 	p.Advance(0)
@@ -150,7 +152,7 @@ func TestUsageDetailOpensOnHoverAlone(t *testing.T) {
 	p.Frame()
 	p.Advance(time.Second)
 	detail := func() bool {
-		_, ok := p.Semantics().Find(ggui.RoleText, usageDetail(u, ggui.Peek(m.sessions.Minute)))
+		_, ok := p.Semantics().Find(ggui.RoleText, usageDetail(u, signal.Peek(m.sessions.Minute)))
 		return ok
 	}
 	if detail() {
@@ -171,12 +173,12 @@ func TestUsageDetailOpensOnHoverAlone(t *testing.T) {
 func TestUsageOverlayAgyRemainingQuota(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "a", Agent: "agy", Project: "/tmp"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "a", Agent: "agy", Project: "/tmp"}})
 	now := time.Unix(1_800_000_000, 0)
-	m.sessions.Minute.Set(now)
+	signal.Set(m.sessions.Minute, now)
 	state := m.usageState("a")
 	state.loading = true
-	state.usage.Set(&protocol.Usage{
+	signal.Set(state.usage, &protocol.Usage{
 		Input: 4000, Output: 1200, Context: 150000, Window: 1000000, CostUsd: 0.42,
 		Limits: []*protocol.RateLimit{
 			{Minutes: protocol.FiveHours, Used: 28, Resets: now.Add(time.Hour).Unix()},
@@ -192,14 +194,14 @@ func TestUsageOverlayAgyRemainingQuota(t *testing.T) {
 		}
 	}
 	// Switching UsageDisplay to "remaining" renders "%d%% left" directly in the overlay card.
-	m.Prefs.Update(func(v prefs) prefs { v.UsageDisplay = "remaining"; return v })
+	signal.Update(m.Prefs, func(v prefs) prefs { v.UsageDisplay = "remaining"; return v })
 	p.Frame()
 	for _, want := range []string{Tf("%d%% left", 72), Tf("%d%% left", 94)} {
 		if _, ok := p.Semantics().Find(ggui.RoleText, want); !ok {
 			t.Errorf("agy remaining usage overlay missing %q:\n%s", want, p.Semantics().String())
 		}
 	}
-	detail := usageDetail(ggui.Peek(state.usage), now)
+	detail := usageDetail(signal.Peek(state.usage), now)
 	for _, want := range []string{Tf(" (%d%% left)", 72), Tf(" (%d%% left)", 94), Tf("Estimated cost $%.2f", 0.42)} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("agy usage detail %q missing %q", detail, want)

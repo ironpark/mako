@@ -11,7 +11,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/hangul"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/keymap"
 )
 
@@ -60,15 +62,15 @@ type picker struct {
 func newPicker(open *ggui.StateValue[bool], query *ggui.StateValue[string], source func(string) []pickRow) *picker {
 	p := &picker{open: open, query: query, gen: ggui.State(0), sel: ggui.State(0), offset: ggui.State(0.0), Width: 620, Height: 400}
 	// Rows hold functions, which do not compare: each asking is new.
-	p.rows = ggui.Derived(func() []pickRow {
-		p.gen.Get()
-		return source(p.query.Get())
+	p.rows = ggui.Derived(func(read ggui.Read) []pickRow {
+		read.Get(p.gen)
+		return source(read.Get(p.query))
 	}).WithEqual(func(a, b []pickRow) bool { return false })
 	return p
 }
 
 // refresh asks the source for the rows again.
-func (p *picker) refresh() { p.gen.Set(ggui.Peek(p.gen) + 1) }
+func (p *picker) refresh() { signal.Set(p.gen, signal.Peek(p.gen)+1) }
 
 // step is the enabled row d rows on from i, wrapping; -1 for none.
 func (p *picker) step(rows []pickRow, i, d int) int {
@@ -83,29 +85,29 @@ func (p *picker) step(rows []pickRow, i, d int) int {
 
 // move picks the row d rows on and brings it into view.
 func (p *picker) move(d int) {
-	rows := ggui.Peek(p.rows)
-	i := p.step(rows, ggui.Peek(p.sel), d)
+	rows := signal.Peek(p.rows)
+	i := p.step(rows, signal.Peek(p.sel), d)
 	if i < 0 {
 		return
 	}
-	p.sel.Set(i)
+	signal.Set(p.sel, i)
 	top, bottom := float64(i)*pickRowHeight, float64(i+1)*pickRowHeight
 	view := min(p.Height, float64(len(rows))*pickRowHeight)
-	switch off := ggui.Peek(p.offset); {
+	switch off := signal.Peek(p.offset); {
 	case top < off:
-		p.offset.Set(top)
+		signal.Set(p.offset, top)
 	case bottom > off+view:
-		p.offset.Set(bottom - view)
+		signal.Set(p.offset, bottom-view)
 	}
 }
 
 // run closes the picker and runs row i.
 func (p *picker) run(i int) {
-	rows := ggui.Peek(p.rows)
+	rows := signal.Peek(p.rows)
 	if i < 0 || i >= len(rows) || rows[i].Disabled {
 		return
 	}
-	p.open.Set(false)
+	signal.Set(p.open, false)
 	if rows[i].Run != nil {
 		rows[i].Run()
 	}
@@ -125,7 +127,7 @@ func (p *picker) key(ev ggui.KeyEvent) bool {
 	case ggui.KeyPageUp:
 		p.move(-8)
 	case ggui.KeyEnter, ggui.KeyNumpadEnter:
-		p.run(ggui.Peek(p.sel))
+		p.run(signal.Peek(p.sel))
 	default:
 		return false
 	}
@@ -135,11 +137,11 @@ func (p *picker) key(ev ggui.KeyEvent) bool {
 // dialog is the picker over the window.
 func (p *picker) dialog() ggui.Widget {
 	// New rows pick their first and show from the top.
-	ggui.Effect(func() ggui.Cleanup {
-		rows := p.rows.Get()
-		ggui.UntrackDo(func() {
-			p.sel.Set(p.step(rows, -1, 1))
-			p.offset.Set(0)
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		rows := read.Get(p.rows)
+		signal.UntrackDo(func() {
+			signal.Set(p.sel, p.step(rows, -1, 1))
+			signal.Set(p.offset, 0)
 		})
 		return nil
 	})
@@ -171,7 +173,7 @@ func (p *picker) dialog() ggui.Widget {
 		hline(),
 		widget.Box(footer).Pad(8, 16),
 	).Gap(0).Stretch()
-	return ui.Dialog(p.open, body).Compact().Top(pickerTop).Name(p.Name).Width(p.Width)
+	return surface.Present(p.open, ui.Dialog("", body).Compact().Top(pickerTop).Name(p.Name).Width(p.Width))
 }
 
 // row is row i, filled while it is the one picked.
@@ -198,7 +200,7 @@ func (p *picker) row(i int, r pickRow) ggui.Widget {
 		line = append(line, icon("history").Size(14).Color(skin.ExtraMuted))
 	}
 	content := widget.Box(widget.Row(line...).Gap(10).Align(widget.AlignCenter)).Height(pickRowHeight).Pad(0, 10)
-	btn := ui.ButtonWith(content, func() { p.run(i) }).Ghost().Pad(0).Radius(6).Disabled(r.Disabled).Name(r.Label)
+	btn := ui.ButtonWith(content, func(ggui.UI) { p.run(i) }).Ghost().Pad(0).Radius(6).Disabled(r.Disabled).Name(r.Label)
 	picked := ggui.Map(p.sel, func(s int) bool { return s == i })
 	return ggui.View(picked, func(on bool) ggui.Widget {
 		return widget.Box(btn).Fill(pick[color.Color](on, skin.Surface3, color.Transparent)).Radius(6)

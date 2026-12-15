@@ -3,20 +3,20 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 func TestChromeStateScopeAndReveal(t *testing.T) {
 	c := newChromeState(nil, 240)
 
 	// Nil-safe height defaults when prefsSig is nil.
-	if got := ggui.Peek(c.headerHeightVal()); got != float64(headerHeight) {
+	if got := signal.Peek(c.headerHeightVal()); got != float64(headerHeight) {
 		t.Fatalf("headerHeightVal = %v, want %v", got, float64(headerHeight))
 	}
-	if got := ggui.Peek(c.tabBarHeightVal()); got != float64(tabBarHeight) {
+	if got := signal.Peek(c.tabBarHeightVal()); got != float64(tabBarHeight) {
 		t.Fatalf("tabBarHeightVal = %v, want %v", got, float64(tabBarHeight))
 	}
-	if got := ggui.Peek(c.footerHeightVal()); got != 52.0 {
+	if got := signal.Peek(c.footerHeightVal()); got != 52.0 {
 		t.Fatalf("footerHeightVal = %v, want 52", got)
 	}
 
@@ -115,7 +115,7 @@ func TestChromeStateTrayQuitAndShortcut(t *testing.T) {
 	if err := c.setGlobalToggleShortcut("not-a-valid-chord!!!"); err == nil {
 		t.Fatal("invalid chord should return error")
 	}
-	if err := c.setGlobalToggleShortcut(""); err != nil || ggui.Peek(c.GlobalToggleShortcut) != "" {
-		t.Fatalf("clearing global shortcut failed: err=%v val=%q", err, ggui.Peek(c.GlobalToggleShortcut))
+	if err := c.setGlobalToggleShortcut(""); err != nil || signal.Peek(c.GlobalToggleShortcut) != "" {
+		t.Fatalf("clearing global shortcut failed: err=%v val=%q", err, signal.Peek(c.GlobalToggleShortcut))
 	}
 }

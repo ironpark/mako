@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -93,17 +94,20 @@ const (
 // watchForge follows the selected project's branch on its forge while the window
 // is open: at once when the repository moves, and then closely for a while.
 func watchForge(m *model) {
-	root := ggui.Derived(m.repoFolder)
+	root := signal.Derived(m.repoFolder)
 	type stamped struct {
 		Root  fileRoot
 		Stamp string
 	}
 	// The stamp of the repository, which moves with its history: a
 	// commit, a push, a fetch.
-	stamp := ggui.Derived(func() stamped { r := root.Get(); return stamped{r, repoStamp(m.sessions.list(), r, "")} })
+	stamp := ggui.Derived(func(read ggui.Read) stamped {
+		r := read.Get(root)
+		return stamped{r, repoStamp(m.sessions.list(), r, "")}
+	})
 	var moved time.Time
-	last := ggui.Peek(stamp)
-	ggui.Watch(stamp, func(now stamped) {
+	last := signal.Peek(stamp)
+	signal.Watch(stamp, func(now stamped) {
 		// Another project is read as it is picked, below; this one moved.
 		if now.Root == last.Root && now.Stamp != "" && last.Stamp != "" {
 			moved = time.Now()
@@ -111,14 +115,14 @@ func watchForge(m *model) {
 		}
 		last = now
 	})
-	ggui.Effect(func() ggui.Cleanup {
-		r := root.Get()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		r := read.Get(root)
 		if r.Path == "" {
 			return nil
 		}
 		m.loadForgeBranch(r)
 		return m.every(forgeTick, func() {
-			b := ggui.Peek(m.Forge.Branch)
+			b := signal.Peek(m.Forge.Branch)
 			wait := branchPollWait(b, r, moved, time.Now())
 			if time.Since(m.Forge.branchAt) >= wait {
 				m.loadForgeBranch(r)
@@ -180,7 +184,7 @@ func (m *model) loadForgeBranch(root fileRoot) {
 		// its read was asked for while this one's was under way.
 		next, again := m.Forge.branchRead.done()
 		if !again {
-			next = ggui.Untrack(m.repoFolder)
+			next = signal.Untrack(m.repoFolder)
 			again = next != root
 		}
 		if again {
@@ -190,7 +194,7 @@ func (m *model) loadForgeBranch(root fileRoot) {
 		b := forgeBranch{Root: root, Forge: cmp.Or(r.runs.GetForge(), r.pr.GetForge())}
 		if err != nil {
 			b.Err = nodeErr(err)
-			m.Forge.Branch.Set(b)
+			signal.Set(m.Forge.Branch, b)
 			return
 		}
 		if items := r.pr.GetItems(); len(items) > 0 {
@@ -211,7 +215,7 @@ func (m *model) loadForgeBranch(root fileRoot) {
 				}
 			}
 		}
-		m.Forge.Branch.Set(b)
+		signal.Set(m.Forge.Branch, b)
 		m.noteRuns(b)
 	})
 }
@@ -230,7 +234,7 @@ func (m *model) noteRuns(b forgeBranch) {
 	// Only the newest commit is kept: the runs of one before it are not
 	// read again.
 	m.Forge.seen[b.Root] = seenRuns{run.GetHeadOid(), state}
-	if was != "pending" || state == "pending" || !ggui.Peek(m.Prefs).Notify {
+	if was != "pending" || state == "pending" || !signal.Peek(m.Prefs).Notify {
 		return
 	}
 	title := Tf("Checks passed on %s", run.GetHead())
@@ -260,7 +264,7 @@ func (m *model) revealForge(target string) {
 	node, path, _ := strings.Cut(rest, "\x00")
 	var n int64
 	fmt.Sscan(num, &n)
-	m.settings.Page.Set("workspace")
+	signal.Set(m.settings.Page, "workspace")
 	m.openSourceControl(fileRoot{Node: node, Path: path}, fmt.Sprintf("run:%d", n))
 }
 

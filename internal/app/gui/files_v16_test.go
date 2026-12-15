@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -108,7 +109,7 @@ func TestFileDeleteLocalMovesToTrashAndRemoteUsesDaemonRPC(t *testing.T) {
 
 	fd := startFakeFileOpsDaemon(t)
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -138,7 +139,7 @@ func TestFileDeleteLocalMovesToTrashAndRemoteUsesDaemonRPC(t *testing.T) {
 		Path: "/work/proj/notes.txt",
 		Name: "notes.txt",
 	}
-	m.files.Preview.Set(filePreview{fileItem: localFile})
+	signal.Set(m.files.Preview, filePreview{fileItem: localFile})
 	m.askFile(protocol.FileDelete, localFile)
 	p.Frame()
 	sem := p.Semantics()
@@ -150,7 +151,7 @@ func TestFileDeleteLocalMovesToTrashAndRemoteUsesDaemonRPC(t *testing.T) {
 	}
 	p.Tap("Move to Trash")
 	frameUntil(t, p, func() bool {
-		return ggui.Peek(m.files.Preview).Key == "" && len(fd.gotLists()) >= 1
+		return signal.Peek(m.files.Preview).Key == "" && len(fd.gotLists()) >= 1
 	})
 	trashMu.Lock()
 	gotTrashed := slices.Clone(trashed)
@@ -180,8 +181,8 @@ func TestFileDeleteLocalMovesToTrashAndRemoteUsesDaemonRPC(t *testing.T) {
 		t.Fatalf("local dir dialog wording:\n%s", sem)
 	}
 	p.Tap("Move to Trash")
-	frameUntil(t, p, func() bool { return ggui.Peek(m.files.Note) != "" })
-	if got := ggui.Peek(m.files.Note); !strings.Contains(got, "trash unavailable on volume") {
+	frameUntil(t, p, func() bool { return signal.Peek(m.files.Note) != "" })
+	if got := signal.Peek(m.files.Note); !strings.Contains(got, "trash unavailable on volume") {
 		t.Fatalf("Note = %q, want trash error", got)
 	}
 	if ops := fd.gotFileOps(); len(ops) != 0 {
@@ -237,16 +238,16 @@ func TestFilesTreeContextMenuDeleteLabelLocalVsRemote(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newModel(config.Default(), "")
-			m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-			m.sessions.Nodes.Set([]*protocol.Node{
+			signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+			signal.Set(m.sessions.Nodes, []*protocol.Node{
 				{Id: "local", Name: "local", Revision: protocol.Revision},
 				{Id: "remote-1", Name: "remote-1", Revision: protocol.Revision},
 			})
-			m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 				Id: "s1", NodeId: tc.node, Agent: "claude", Project: project, State: protocol.StateRunning,
 			}})
-			m.layout.Selected.Set("s1")
-			m.files.Dirs.Set(map[string]dirListing{
+			signal.Set(m.layout.Selected, "s1")
+			signal.Set(m.files.Dirs, map[string]dirListing{
 				dirKey(tc.node, project): {
 					Entries: []*protocol.DirEntry{{Name: "hello.txt"}},
 				},
@@ -285,12 +286,12 @@ func TestFilesTreeOutboundFileDrag(t *testing.T) {
 
 	t.Run("local rows promote to outbound FileDrag past threshold", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id: "s1", NodeId: "local", Agent: "claude", Project: project, State: protocol.StateRunning,
 		}})
-		m.layout.Selected.Set("s1")
-		m.files.Dirs.Set(map[string]dirListing{
+		signal.Set(m.layout.Selected, "s1")
+		signal.Set(m.files.Dirs, map[string]dirListing{
 			dirKey("local", project): {
 				Entries: []*protocol.DirEntry{
 					{Name: "src", Dir: true},
@@ -342,12 +343,12 @@ func TestFilesTreeOutboundFileDrag(t *testing.T) {
 
 	t.Run("remote rows keep in-app drag and do not start local OS file drag", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id: "s1", NodeId: "remote-1", Agent: "claude", Project: "/srv/remote-proj", State: protocol.StateRunning,
 		}})
-		m.layout.Selected.Set("s1")
-		m.files.Dirs.Set(map[string]dirListing{
+		signal.Set(m.layout.Selected, "s1")
+		signal.Set(m.files.Dirs, map[string]dirListing{
 			dirKey("remote-1", "/srv/remote-proj"): {
 				Entries: []*protocol.DirEntry{{Name: "remote.txt"}},
 			},
@@ -439,13 +440,13 @@ func TestShowInFileManagerNonBlockingAndPostsErrors(t *testing.T) {
 	// File reveal must return immediately even while portal IPC blocks on gate.
 	m.showInFileManager(fileItem{Path: "/tmp/a.txt", Dir: false})
 	p.Frame()
-	if got := ggui.Peek(m.files.Note); got != "" {
+	if got := signal.Peek(m.files.Note); got != "" {
 		t.Fatalf("Note before gate release = %q, want empty", got)
 	}
 
 	close(gate)
-	if !p.WaitFor(func() bool { return ggui.Peek(m.files.Note) == "portal reveal denied" }, 2*time.Second) {
-		t.Fatalf("Note after failed reveal = %q, want %q", ggui.Peek(m.files.Note), "portal reveal denied")
+	if !p.WaitFor(func() bool { return signal.Peek(m.files.Note) == "portal reveal denied" }, 2*time.Second) {
+		t.Fatalf("Note after failed reveal = %q, want %q", signal.Peek(m.files.Note), "portal reveal denied")
 	}
 
 	// Directory item routes through OpenURL asynchronously.

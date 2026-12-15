@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -165,7 +166,7 @@ func codeOutput(m *model, f outForm, lines []string) ggui.Widget {
 // codeLineHeight is the line height codeText sets its lines at.
 func codeLineHeight(m *model) float64 {
 	if m != nil && m.Prefs != nil {
-		return max(ggui.Peek(m.Prefs).LineHeight, 1.2)
+		return max(signal.Peek(m.Prefs).LineHeight, 1.2)
 	}
 	return 1.2
 }
@@ -239,7 +240,7 @@ func pathsOutput(m *model, id string, lines []string, cwd string) ggui.Widget {
 		if cwd != "" && !path.IsAbs(open) {
 			open = path.Join(cwd, open)
 		}
-		rows = append(rows, widget.Tap(row, func() { host.openLiteralPath(open, 0) }).Cursor(ggui.CursorShapePointer))
+		rows = append(rows, widget.Tap(row, func(ggui.UI) { host.openLiteralPath(open, 0) }).Cursor(ggui.CursorShapePointer))
 	}
 	return scrolled(widget.Box(skin.Scroll(widget.Column(rows...).Stretch()).Horizontal()).Pad(4, 0, 8, 0))
 }

@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -17,9 +18,9 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.settings.Page.Set("workspace")
-	m.chrome.SidebarPage.Set("plugin:agent-map/map")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: "n1", Agent: "claude", State: protocol.StateRunning}})
+	signal.Set(m.settings.Page, "workspace")
+	signal.Set(m.chrome.SidebarPage, "plugin:agent-map/map")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", NodeId: "n1", Agent: "claude", State: protocol.StateRunning}})
 
 	form := newBlockForm()
 	ver := ggui.State(0)
@@ -44,7 +45,7 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			idx := ver.Get()
+			idx := signal.Get(ver)
 			form.redraw()
 			v := newTreeView(m, "plugin:agent-map/map", "", form, trees[idx])
 			return v.node(trees[idx], false)
@@ -68,8 +69,8 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	m.saveCachedBlock("plugin:agent-map/map", "", blockFeed{}, form)
 	m.handleEscape(pr)
 	pr.Draw(img)
-	if ggui.Peek(m.chrome.SidebarPage) != "plugin:agent-map/map" {
-		t.Fatalf("handleEscape cleared SidebarPage=%q while ctxPopup was open", ggui.Peek(m.chrome.SidebarPage))
+	if signal.Peek(m.chrome.SidebarPage) != "plugin:agent-map/map" {
+		t.Fatalf("handleEscape cleared SidebarPage=%q while ctxPopup was open", signal.Peek(m.chrome.SidebarPage))
 	}
 	if cs := st.peekCtxState(nil); cs != nil && cs.popup != nil && cs.popup.IsOpen() {
 		t.Fatal("handleEscape did not close open ctxPopup")
@@ -77,15 +78,15 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 
 	// Second Escape (now that popup is closed) returns from sidebar plugin page to workspace.
 	m.handleEscape(pr)
-	if ggui.Peek(m.chrome.SidebarPage) != "" {
-		t.Fatalf("second handleEscape did not clear SidebarPage, got %q", ggui.Peek(m.chrome.SidebarPage))
+	if signal.Peek(m.chrome.SidebarPage) != "" {
+		t.Fatalf("second handleEscape did not clear SidebarPage, got %q", signal.Peek(m.chrome.SidebarPage))
 	}
 
 	// Mid-drag protection across "" -> "force" + HasPos true->false + Value="b" focusNode.
 	st.draggingID = "sess:s1"
 	st.pinnedPos["sess:s1"] = ggui.Pt(180, 220)
 	origPanX, origPanY, origZoom := st.panX, st.panY, st.zoom
-	ver.Set(1)
+	signal.Set(ver, 1)
 	pr.Frame()
 	pr.Draw(img)
 
@@ -102,8 +103,8 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.settings.Page.Set("workspace")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.settings.Page, "workspace")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", State: protocol.StateRunning},
 	})
@@ -113,7 +114,7 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	if sw == nil {
 		t.Fatal("openSpaceWindow returned nil")
 	}
-	sw.sidebarPage.Set("plugin:agent-map/map")
+	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
 
 	form := newBlockForm()
 	tree := &protocol.UiNode{
@@ -146,12 +147,12 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
 		t.Fatalf("space window active tab = %q, want s-oss", got)
 	}
-	if got := ggui.Peek(sw.sidebarPage); got != "" {
+	if got := signal.Peek(sw.sidebarPage); got != "" {
 		t.Fatalf("space window sidebarPage = %q, want cleared after opening session", got)
 	}
 
 	// Also verify openNodeContextMenu "Open session" routes to Space window, not main window.
-	sw.sidebarPage.Set("plugin:agent-map/map")
+	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
 	m.selectSession("s-work")
 	if !c.openNodeContextMenu(tree.GraphNodes[0], ggui.Pt(120, 120)) {
 		t.Fatal("openNodeContextMenu returned false")
@@ -169,19 +170,19 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	if got := m.spaceWindowActiveTab(sw); got != "s-oss" {
 		t.Fatalf("openNodeContextMenu space window active tab = %q, want s-oss", got)
 	}
-	if got := ggui.Peek(sw.sidebarPage); got != "" {
+	if got := signal.Peek(sw.sidebarPage); got != "" {
 		t.Fatalf("openNodeContextMenu did not clear space window sidebarPage=%q", got)
 	}
 
 	// Also verify plugin open intent routing when invoked from a Space window.
-	sw.sidebarPage.Set("plugin:agent-map/map")
+	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
 	m.handlePluginDoneIn(sw, &protocol.PluginDone{
 		Open: []*protocol.PluginOpen{{Kind: "session", Key: "s-oss"}},
 	})
 	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("dispatchPluginOpenIn mutated main Selected=%q, want s-work", got)
 	}
-	if got := ggui.Peek(sw.sidebarPage); got != "" {
+	if got := signal.Peek(sw.sidebarPage); got != "" {
 		t.Fatalf("dispatchPluginOpenIn did not clear space window sidebarPage=%q", got)
 	}
 }
@@ -202,7 +203,7 @@ func TestTier5CanvasCJKHitboxMidPanAdoptAndMultiCanvasShortcutIsolation(t *testi
 	ver := ggui.State(0)
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = ver.Get()
+			_ = signal.Get(ver)
 			form.redraw()
 			v := newTreeView(nil, "e2e:probe", "", form, cvNode)
 			v.onEvent = func(_, _, kind, val string, _ map[string]string) {
@@ -235,7 +236,7 @@ func TestTier5CanvasCJKHitboxMidPanAdoptAndMultiCanvasShortcutIsolation(t *testi
 	st := form.canvases["/cv"]
 	pr.Press(ggui.Pt(200, 120))
 	pr.Frame()
-	ver.Set(1)
+	signal.Set(ver, 1)
 	pr.Frame()
 	pr.Draw(img)
 	pr.Move(ggui.Pt(280, 120))
@@ -313,7 +314,7 @@ func TestTier5TimelineEndMarkerClickableAndMidPanAdopt(t *testing.T) {
 	ver := ggui.State(0)
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = ver.Get()
+			_ = signal.Get(ver)
 			form.redraw()
 			v := newTreeView(nil, "e2e:probe", "", form, tlNode)
 			v.onEvent = func(_, _, kind, val string, _ map[string]string) {
@@ -346,7 +347,7 @@ func TestTier5TimelineEndMarkerClickableAndMidPanAdopt(t *testing.T) {
 	st.scrollX = 80
 	pr.Press(ggui.Pt(300, 70))
 	pr.Frame()
-	ver.Set(1)
+	signal.Set(ver, 1)
 	pr.Frame()
 	pr.Draw(img)
 	pr.Move(ggui.Pt(240, 70))
@@ -374,7 +375,7 @@ func TestTier5HeatmapDenseClipBoundsAndSelectionPersist(t *testing.T) {
 	var events []string
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			_ = ver.Get()
+			_ = signal.Get(ver)
 			form.redraw()
 			v := newTreeView(nil, "e2e:probe", "", form, denseNode)
 			v.onEvent = func(_, _, kind, val string, _ map[string]string) {
@@ -432,7 +433,7 @@ func TestTier5HeatmapDenseClipBoundsAndSelectionPersist(t *testing.T) {
 		t.Fatalf("expected 1 selected cell before rebuild, got %d", selBefore)
 	}
 
-	ver.Set(1)
+	signal.Set(ver, 1)
 	pr.Frame()
 	pr.Draw(img)
 	selAfter := 0
@@ -451,18 +452,18 @@ func TestTier5PluginTabInSpaceWindowRoutesSessionToSpaceWindow(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.settings.Page.Set("workspace")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.settings.Page, "workspace")
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", Owner: "github.com/oss", State: protocol.StateRunning},
 	})
-	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.selectSession("s-work")
 
@@ -471,12 +472,12 @@ func TestTier5PluginTabInSpaceWindowRoutesSessionToSpaceWindow(t *testing.T) {
 		t.Fatal("openSpaceWindow returned nil")
 	}
 	ptID := pluginTabID("plugin:demo/graph", "default")
-	m.layout.PluginTabs.Set(map[string]pluginTab{
+	signal.Set(m.layout.PluginTabs, map[string]pluginTab{
 		ptID: {Block: "plugin:demo/graph", PluginID: "demo", Key: "default", Title: "Demo Graph"},
 	})
 	key := sw.peekLayoutKey()
-	fg := m.activateTabInKey(key, ggui.Peek(sw.focusGroup), ptID)
-	sw.focusGroup.Set(fg)
+	fg := m.activateTabInKey(key, signal.Peek(sw.focusGroup), ptID)
+	signal.Set(sw.focusGroup, fg)
 
 	tree := &protocol.UiNode{
 		Id: "/g", Kind: "graph",
@@ -577,18 +578,18 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.settings.Page.Set("workspace")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.settings.Page, "workspace")
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", Owner: "github.com/oss", State: protocol.StateRunning},
 	})
-	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.selectSession("s-work")
 
@@ -596,7 +597,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	if sw == nil {
 		t.Fatal("openSpaceWindow returned nil")
 	}
-	sw.sidebarPage.Set("plugin:agent-map/map")
+	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
 
 	form := newBlockForm()
 	tree := &protocol.UiNode{
@@ -631,7 +632,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 		t.Fatalf("Send message sw active tab=%q, want s-oss", got)
 	}
 
-	sw.sidebarPage.Set("plugin:agent-map/map")
+	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
 	if !c.openNodeContextMenu(tree.GraphNodes[0], ggui.Pt(120, 120)) {
 		t.Fatal("openNodeContextMenu 2 failed")
 	}
@@ -649,7 +650,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 		t.Fatalf("Run subagent sw active tab=%q, want launch tab", got)
 	}
 
-	sw.sidebarPage.Set("plugin:ui-workbench/explorer")
+	signal.Set(sw.sidebarPage, "plugin:ui-workbench/explorer")
 	m.handlePluginDoneIn(sw, &protocol.PluginDone{
 		Open: []*protocol.PluginOpen{{
 			Kind: "tab", Block: "plugin:ui-workbench/viewer", Key: "diff-auth", Title: "Auth Diff",
@@ -671,7 +672,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	if m.peekLayoutForKey(sw.peekLayoutKey()).groupOf(ptID) != nil {
 		t.Fatalf("close_tab in sw left orphaned %q in sw layout", ptID)
 	}
-	if _, exists := ggui.Peek(m.layout.PluginTabs)[ptID]; exists {
+	if _, exists := signal.Peek(m.layout.PluginTabs)[ptID]; exists {
 		t.Fatalf("close_tab in sw left %q in m.PluginTabs", ptID)
 	}
 
@@ -694,7 +695,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	if m.peekLayoutForKey(sw.peekLayoutKey()).groupOf(swPrev1ID) != nil {
 		t.Fatalf("sw preview %q was not replaced by %q", swPrev1ID, swPrev2ID)
 	}
-	if _, exists := ggui.Peek(m.layout.PluginTabs)[swPrev1ID]; exists {
+	if _, exists := signal.Peek(m.layout.PluginTabs)[swPrev1ID]; exists {
 		t.Fatalf("replaced sw preview %q remained in m.PluginTabs", swPrev1ID)
 	}
 	if got := m.spaceWindowActiveTab(sw); got != swPrev2ID {
@@ -703,7 +704,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	if m.layout.peekTree().groupOf(mainPrevID) == nil {
 		t.Fatalf("sw preview replacement evicted main-window preview %q", mainPrevID)
 	}
-	if _, exists := ggui.Peek(m.layout.PluginTabs)[mainPrevID]; !exists {
+	if _, exists := signal.Peek(m.layout.PluginTabs)[mainPrevID]; !exists {
 		t.Fatalf("main-window preview %q missing from m.PluginTabs", mainPrevID)
 	}
 
@@ -720,7 +721,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	if m.peekLayoutForKey(sw.peekLayoutKey()).groupOf(mainPrevID) != nil {
 		t.Fatalf("close_tab in sw left %q in sw layout", mainPrevID)
 	}
-	if _, exists := ggui.Peek(m.layout.PluginTabs)[mainPrevID]; !exists {
+	if _, exists := signal.Peek(m.layout.PluginTabs)[mainPrevID]; !exists {
 		t.Fatalf("close_tab in sw deleted shared %q from m.PluginTabs while still open in main", mainPrevID)
 	}
 }
@@ -800,8 +801,8 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.settings.Page.Set("workspace")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.settings.Page, "workspace")
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
@@ -811,11 +812,11 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 			{ID: "p-oss", Name: "Proj OSS", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/b"}}}}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", Owner: "github.com/oss", State: protocol.StateRunning},
 	})
-	m.plugins.List.Set([]*protocol.PluginInfo{{
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{{
 		Id: "scoped", State: protocol.PluginReady,
 		Blocks: []*protocol.PluginBlock{
 			{Name: "plugin:scoped/spaceview", Title: "Space View", Scope: protocol.ScopeSpace, Slots: []string{"sidebar", "tab"}},
@@ -824,7 +825,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 			{Name: "plugin:scoped/folderview", Title: "Folder View", Scope: protocol.ScopeFolder, Slots: []string{"sidebar", "tab"}},
 		},
 	}})
-	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.selectSession("s-work")
 
@@ -838,7 +839,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 		Block: "plugin:demo/graph", PluginID: "demo", Key: "default", Title: "Demo Graph",
 	})
 	mainFolder := protocol.FolderScope("n1", "/work/a")
-	if got := ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != "" {
+	if got := signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != "" {
 		t.Fatalf("resolveActiveScopeIn(sw, ScopeFolder) on unscoped pluginTab with no sw.scope = %q (main=%q), want empty", got, mainFolder)
 	}
 	tree := &protocol.UiNode{
@@ -851,7 +852,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 		},
 	}, newBlockForm())
 
-	ref := paneRef{Key: sw.peekLayoutKey(), GroupID: ggui.Peek(sw.focusGroup)}
+	ref := paneRef{Key: sw.peekLayoutKey(), GroupID: signal.Peek(sw.focusGroup)}
 	m.popoutPane(ref)
 	prDet := ggui.ProbeBuilder(func() ggui.Widget {
 		return detachedPaneWindow(m, ref, func() { m.dockPane(ref) })
@@ -881,44 +882,44 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	m.dockPane(ref)
 
 	// 2. Scoped resolution, plugin tabs, and sidebar blocks in sw must resolve sw's space/project/session/folder, not main's.
-	if got := ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeSpace) }); got != "space:sp-oss" {
+	if got := signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeSpace) }); got != "space:sp-oss" {
 		t.Fatalf("resolveActiveScopeIn(sw, ScopeSpace)=%q, want space:sp-oss", got)
 	}
-	if got := ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeProject) }); got != "project:p-oss" {
+	if got := signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeProject) }); got != "project:p-oss" {
 		t.Fatalf("resolveActiveScopeIn(sw, ScopeProject)=%q, want project:p-oss", got)
 	}
-	if got := ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeSession) }); got != "session:s-oss" {
+	if got := signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeSession) }); got != "session:s-oss" {
 		t.Fatalf("resolveActiveScopeIn(sw, ScopeSession)=%q, want session:s-oss", got)
 	}
 	wantFolder := protocol.FolderScope("n1", "/work/b")
-	if got := ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != wantFolder {
+	if got := signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != wantFolder {
 		t.Fatalf("resolveActiveScopeIn(sw, ScopeFolder)=%q, want %q", got, wantFolder)
 	}
 
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/spaceview", Key: "sp"})
-	if got := ggui.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/spaceview", "sp")].Scope; got != "space:sp-oss" {
+	if got := signal.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/spaceview", "sp")].Scope; got != "space:sp-oss" {
 		t.Fatalf("space-scoped pluginTab in sw resolved Scope=%q, want space:sp-oss", got)
 	}
-	if got := ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != wantFolder {
+	if got := signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != wantFolder {
 		t.Fatalf("resolveActiveScopeIn(sw, ScopeFolder) on spaceview with sw project scope=%q, want %q (must not leak main %q)", got, wantFolder, mainFolder)
 	}
-	sw.scope.Set(scopeKey{})
-	if got := ggui.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != "" {
+	signal.Set(sw.scope, scopeKey{})
+	if got := signal.Untrack(func() string { return m.resolveActiveScopeIn(sw, protocol.ScopeFolder) }); got != "" {
 		t.Fatalf("resolveActiveScopeIn(sw, ScopeFolder) on spaceview with cleared sw.scope=%q, want empty (must not leak main %q)", got, mainFolder)
 	}
 	m.spaceWindowSelectSession(sw, "s-oss")
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/projview", Key: "pj"})
-	if got := ggui.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/projview", "pj")].Scope; got != "project:p-oss" {
+	if got := signal.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/projview", "pj")].Scope; got != "project:p-oss" {
 		t.Fatalf("project-scoped pluginTab in sw resolved Scope=%q, want project:p-oss", got)
 	}
 	m.spaceWindowSelectSession(sw, "s-oss")
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/sessview", Key: "ss"})
-	if got := ggui.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/sessview", "ss")].Scope; got != "session:s-oss" {
+	if got := signal.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/sessview", "ss")].Scope; got != "session:s-oss" {
 		t.Fatalf("session-scoped pluginTab in sw resolved Scope=%q, want session:s-oss", got)
 	}
 	m.spaceWindowSelectSession(sw, "s-oss")
 	m.openPluginTabIn(sw, pluginTab{Block: "plugin:scoped/folderview", Key: "fd"})
-	if got := ggui.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/folderview", "fd")].Scope; got != wantFolder {
+	if got := signal.Peek(m.layout.PluginTabs)[pluginTabID("plugin:scoped/folderview", "fd")].Scope; got != wantFolder {
 		t.Fatalf("folder-scoped pluginTab in sw resolved Scope=%q, want %q", got, wantFolder)
 	}
 
@@ -957,7 +958,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	}
 	prSW.Click(ggui.Pt(closeBtn.Rect.Origin.X+closeBtn.Rect.Size.W/2, closeBtn.Rect.Origin.Y+closeBtn.Rect.Size.H/2))
 	prSW.Frame()
-	if _, leaked := ggui.Peek(m.layout.PluginTabs)[ptID]; leaked {
+	if _, leaked := signal.Peek(m.layout.PluginTabs)[ptID]; leaked {
 		t.Fatalf("keyedPaneTabBar OnClose leaked %q in m.PluginTabs", ptID)
 	}
 	if cached := m.cachedBlockInstance("plugin:ui-workbench/viewer", "", "diff-auth"); cached != nil {
@@ -966,7 +967,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	m.openPluginTabIn(sw, pluginTab{
 		Block: "plugin:ui-workbench/viewer", PluginID: "ui-workbench", Key: "diff-auth", Title: "Auth Diff", Preview: true,
 	})
-	if pt := ggui.Peek(m.layout.PluginTabs)[ptID]; !pt.Preview || pt.Params != "" {
+	if pt := signal.Peek(m.layout.PluginTabs)[ptID]; !pt.Preview || pt.Params != "" {
 		t.Fatalf("reopened tab inherited stale state: Preview=%v Params=%q", pt.Preview, pt.Params)
 	}
 }
@@ -1037,8 +1038,8 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.settings.Page.Set("workspace")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.settings.Page, "workspace")
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
 		},
@@ -1048,12 +1049,12 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 			{ID: "p-c", Name: "Proj C", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/c"}}}}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-a", Name: "Session A", NodeId: "n1", Agent: "claude", Project: "/work/a", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-b", Name: "Session B", NodeId: "n1", Agent: "codex", Project: "/work/b", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-c", Name: "Session C", NodeId: "n1", Agent: "claude", Project: "/work/c", Owner: "github.com/acme", State: protocol.StateRunning},
 	})
-	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", projectContext("p-a"))
 	m.selectSession("s-a")
 
@@ -1123,7 +1124,7 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 	m.openPluginTabIn(cand, pluginTab{
 		Block: "plugin:demo/graph", PluginID: "demo", Key: "sw-graph", Title: "SW Graph",
 	})
-	refSW := paneRef{Key: cand.peekLayoutKey(), GroupID: ggui.Peek(cand.focusGroup)}
+	refSW := paneRef{Key: cand.peekLayoutKey(), GroupID: signal.Peek(cand.focusGroup)}
 	m.popoutPane(refSW)
 	prSW := ggui.ProbeBuilder(func() ggui.Widget {
 		return detachedPaneWindow(m, refSW, func() { m.dockPane(refSW) })
@@ -1157,8 +1158,8 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.settings.Page.Set("workspace")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.settings.Page, "workspace")
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue"},
 		},
@@ -1168,13 +1169,13 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 			{ID: "p-c", Name: "Proj C", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/c"}}}}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-a1", Name: "Sess A1", NodeId: "n1", Agent: "claude", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-a2", Name: "Sess A2", NodeId: "n1", Agent: "codex", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-b", Name: "Sess B", NodeId: "n1", Agent: "codex", Project: "/work/b", State: protocol.StateRunning},
 		{Id: "s-c", Name: "Sess C", NodeId: "n1", Agent: "codex", Project: "/work/c", State: protocol.StateRunning},
 	})
-	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; p.Language = "en"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; p.Language = "en"; return p })
 	m.showProjectTabs("p-a")
 	m.selectSession("s-a1")
 	m.activateTabInKey(m.ws.layoutKey, 1, "s-a2")
@@ -1214,7 +1215,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	}
 	pr.Click(ggui.Pt(tabBtn.Rect.Origin.X+tabBtn.Rect.Size.W/2, tabBtn.Rect.Origin.Y+tabBtn.Rect.Size.H/2))
 	pr.Frame()
-	if got := ggui.Peek(cand.scope); got.Section != "p-b" {
+	if got := signal.Peek(cand.scope); got.Section != "p-b" {
 		t.Fatalf("clicking tab in main detached pane mutated cand.scope=%+v, want Section=p-b", got)
 	}
 
@@ -1229,10 +1230,10 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	pr.Click(ggui.Pt(graphTab.Rect.Origin.X+graphTab.Rect.Size.W/2, graphTab.Rect.Origin.Y+graphTab.Rect.Size.H/2))
 	pr.Draw(img)
 
-	// 2. Main window navigates to p-c and language switches (triggering ggui.Keyed rebuild on detachedPaneRoot).
+	// 2. Main window navigates to p-c and language switches (triggering ggui.Remount rebuild on detachedPaneRoot).
 	// Graph context popup must still open, and Open session must route to main (NOT cand).
 	m.showProjectTabs("p-c")
-	m.Prefs.Update(func(p prefs) prefs { p.Language = "ko"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Language = "ko"; return p })
 	pr.Draw(img)
 
 	btn, ok := pr.Semantics().Find(ggui.RoleButton, "Target C")
@@ -1243,7 +1244,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	pr.Draw(img)
 	openItem, ok := pr.Semantics().Find(ggui.RoleMenuItem, "")
 	if !ok {
-		t.Fatalf("graph context popup failed to open after ggui.Keyed rebuild:\n%s", pr.Semantics().String())
+		t.Fatalf("graph context popup failed to open after ggui.Remount rebuild:\n%s", pr.Semantics().String())
 	}
 	pr.Click(ggui.Pt(openItem.Rect.Origin.X+openItem.Rect.Size.W/2, openItem.Rect.Origin.Y+openItem.Rect.Size.H/2))
 	pr.Frame()
@@ -1261,9 +1262,9 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Prefs.Update(func(p prefs) prefs { p.Language = "en"; return p })
-	m.settings.Page.Set("workspace")
-	m.Spaces.Set(spaceList{
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Language = "en"; return p })
+	signal.Set(m.settings.Page, "workspace")
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{{ID: "sp-work", Name: "Work", Color: "blue"}},
 		Projects: []project{
 			{ID: "p-a", Name: "Proj A", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/a"}}}}},
@@ -1271,12 +1272,12 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 			{ID: "p-c", Name: "Proj C", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/c"}}}}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-a", Name: "Sess A", NodeId: "n1", Agent: "claude", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-b", Name: "Sess B", NodeId: "n1", Agent: "codex", Project: "/work/b", State: protocol.StateRunning},
 		{Id: "s-c", Name: "Sess C", NodeId: "n1", Agent: "codex", Project: "/work/c", State: protocol.StateRunning},
 	})
-	m.plugins.List.Set([]*protocol.PluginInfo{
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{
 		{
 			Id:    "demo",
 			State: protocol.PluginReady,
@@ -1300,8 +1301,8 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 	}
 
 	// 1. Simultaneous main + Space window mount of the same cached graph block must isolate ctxPopup.
-	m.chrome.SidebarPage.Set("plugin:demo/topo")
-	sw1.sidebarPage.Set("plugin:demo/topo")
+	signal.Set(m.chrome.SidebarPage, "plugin:demo/topo")
+	signal.Set(sw1.sidebarPage, "plugin:demo/topo")
 	prMain := ggui.ProbeBuilder(func() ggui.Widget { return workspaceCenterView(m) }, ggui.Sz(800, 500))
 	defer prMain.Close()
 	prSpace := ggui.ProbeBuilder(func() ggui.Widget { return spaceWindowRoot(m, sw1) }, ggui.Sz(900, 560))
@@ -1355,7 +1356,7 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 	}
 
 	// 2. Closing sw1 must dock its detached panes and clear paneOwners so reopened sw2 is not bypassed.
-	sw1.sidebarPage.Set("")
+	signal.Set(sw1.sidebarPage, "")
 	m.spaceWindowSelectSession(sw1, "s-b")
 	m.openPluginTabIn(sw1, pluginTab{Block: "plugin:demo/graph", PluginID: "demo", Key: "sw-det", Title: "SW Graph"})
 	detTree := &protocol.UiNode{
@@ -1366,7 +1367,7 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 		Update: &protocol.BlockUpdate{Block: "plugin:demo/graph", Plugin: "demo", State: protocol.PluginReady, Tree: detTree, Instance: "sw-det"},
 	}, newBlockForm())
 
-	refSw := paneRef{Key: sw1.peekLayoutKey(), GroupID: ggui.Peek(sw1.focusGroup)}
+	refSw := paneRef{Key: sw1.peekLayoutKey(), GroupID: signal.Peek(sw1.focusGroup)}
 	m.popoutPaneIn(sw1, refSw)
 	m.closeSpaceWindow("sp-work")
 

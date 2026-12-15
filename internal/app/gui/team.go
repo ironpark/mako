@@ -9,7 +9,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -40,7 +42,7 @@ func waitsOnUser(s *protocol.SessionInfo) bool {
 
 // dockTeam is session id's team in its dock; nothing for none.
 func dockTeam(m *model, id string, state *chatState) ggui.Widget {
-	team := ggui.Derived(func() []string {
+	team := ggui.Derived(func(read ggui.Read) []string {
 		var ids []string
 		for _, s := range teamOf(m.sessions.list(), id) {
 			ids = append(ids, s.GetId())
@@ -49,7 +51,7 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 	}).WithEqual(slices.Equal[[]string])
 	return ggui.View(team, func(ids []string) ggui.Widget {
 		if len(ids) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		caps := make([]ggui.Widget, len(ids))
 		for i, kid := range ids {
@@ -60,26 +62,26 @@ func dockTeam(m *model, id string, state *chatState) ggui.Widget {
 			muted(widget.Text(Tf("%d agents through mako", len(ids))).Size(11).Font(ggui.DefaultMonoFont()).NoWrap()),
 			widget.Spacer(),
 			sonarButton(m, id, state),
-			teamMenu(m, ggui.Untrack(func() []ggui.Widget { return teamItems(m, id) })),
+			teamMenu(m, signal.Untrack(func() []ui.MenuEntry { return teamItems(m, id) })),
 		).Gap(8).Align(widget.AlignCenter)
-		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), newCapsuleRow(caps, 220, 5)).Gap(6).Stretch()
+		return widget.Column(widget.Box(head).Pad(4, 2, 0, 1), surface.Widget(newCapsuleRow(caps, 220, 5))).Gap(6).Stretch()
 	})
 }
 
 // teamCapsule is session kid of a team, as a capsule that opens it.
 func teamCapsule(m *model, parent, kid string) ggui.Widget {
 	usage := m.usageState(kid)
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.loadUsage(kid, usage)
 		return m.every(10*time.Second, func() { m.loadUsage(kid, usage) })
 	})
-	live := ggui.Derived(func() bool {
+	live := ggui.Derived(func(read ggui.Read) bool {
 		s, _ := m.session(kid)
 		return s.GetState() == protocol.StateRunning && (s.GetStatus() == protocol.AgentWorking || s.GetStatus() == protocol.AgentCompacting)
 	})
 	body := ggui.Reactive(func() ggui.Widget {
 		s, _ := m.session(kid)
-		u := usage.usage.Get()
+		u := signal.Get(usage.usage)
 		head := []ggui.Widget{
 			widget.Shrinkable(widget.Text(sessionTitle(s, m.sessions.titles()[kid])).Size(12.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
 			widget.Spacer(),
@@ -99,11 +101,11 @@ func teamCapsule(m *model, parent, kid string) ggui.Widget {
 			widget.Text(statusLabel(s)).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis(),
 		).Gap(4).Stretch()
 		row := widget.Row(agentBadged(m, s, 44, 20), widget.Expanded(text)).Gap(8).Align(widget.AlignCenter)
-		return &contextWash{child: widget.Box(row).Pad(4, 10, 4, 4), share: share}
+		return surface.Widget(&contextWash{child: widget.Box(row).Pad(4, 10, 4, 4), share: share})
 	})
 	face := widget.Box(body).Fill(skin.Surface2).Border(1, skin.BorderAccent).Radius(capsuleRadius).Clip()
-	label := ggui.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
-	button := ui.ButtonWith(&dockFrame{child: face, working: live, radius: capsuleRadius}, func() { m.openThread(parent, kid) }).
+	label := signal.Untrack(func() string { s, _ := m.session(kid); return sessionTitle(s, m.sessions.titles()[kid]) })
+	button := ui.ButtonWith(surface.Widget(&dockFrame{child: face, working: live, radius: capsuleRadius}), func(ggui.UI) { m.openThread(parent, kid) }).
 		Ghost().Pad(0).Radius(capsuleRadius).Name(label)
 	return ui.Tooltip(button, T("Open its thread"))
 }
@@ -134,7 +136,7 @@ type contextWash struct {
 
 func (w *contextWash) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.fill = ggui.ResolveColor(skin.AccentBright.Alpha(.12), env)
-	return w.child.Layout(c, env)
+	return ggui.MeasureWidget(w.child, c, env)
 }
 
 func (w *contextWash) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -154,13 +156,13 @@ type capsuleRow struct {
 
 func newCapsuleRow(children []ggui.Widget, min, gap float64) *capsuleRow {
 	strip := &capsuleStrip{children: children, gap: gap, min: min}
-	return &capsuleRow{strip: strip, scroll: widget.Scroll(strip).Horizontal().Shrink().Bar(nil).FadeEdges(16)}
+	return &capsuleRow{strip: strip, scroll: widget.HugX(widget.Scroll(surface.Widget(strip)).Horizontal().Bar(nil).FadeEdges(16))}
 }
 
 func (r *capsuleRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	n := float64(len(r.strip.children))
 	r.strip.w = max(r.strip.min, (c.MaxW-r.strip.gap*(n-1))/n)
-	return r.scroll.Layout(c, env)
+	return ggui.MeasureWidget(r.scroll, c, env)
 }
 
 func (r *capsuleRow) Paint(dst *ggui.Canvas, rect ggui.Rect) { dst.Paint(r.scroll, rect) }
@@ -177,10 +179,10 @@ type capsuleStrip struct {
 func (s *capsuleStrip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.h = 0
 	for _, child := range s.children {
-		s.h = max(s.h, child.Layout(ggui.Constraints{MaxW: s.w, MaxH: c.MaxH}, env).H)
+		s.h = max(s.h, ggui.MeasureWidget(child, ggui.Constraints{MaxW: s.w, MaxH: c.MaxH}, env).H)
 	}
 	for _, child := range s.children {
-		child.Layout(ggui.Tight(ggui.Sz(s.w, s.h)), env)
+		ggui.MeasureWidget(child, ggui.Tight(ggui.Sz(s.w, s.h)), env)
 	}
 	n := float64(len(s.children))
 	return ggui.Sz(n*s.w+(n-1)*s.gap, s.h)

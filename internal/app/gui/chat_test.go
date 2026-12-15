@@ -13,7 +13,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -44,18 +46,18 @@ func TestChatSwitchKeepsLiveSessionAndComposer(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1100, 760))
 	p.Setup(func() { setup(m); m.start(ctx, p.Post) })
 	t.Cleanup(func() { cancel(); m.shutdown(); p.Close() })
-	probeUntil(t, p, "daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	probeUntil(t, p, "daemon", func() bool { return signal.Peek(m.sessions.Conn).OK })
 	m.launch("claude", "", project)
-	probeUntil(t, p, "attachment", func() bool { return len(ggui.Peek(m.sessions.Attached)) == 1 })
+	probeUntil(t, p, "attachment", func() bool { return len(signal.Peek(m.sessions.Attached)) == 1 })
 	id := m.layout.peekActiveTab()
 	conn := m.sessions.conns[id]
 	m.setComposerDraft(id, "draft survives switching")
 	p.Frame()
 	p.Tap(T("Chat"))
 	probeUntil(t, p, "conversations", func() bool {
-		return m.sessions.chats[id] != nil && len(ggui.Peek(m.sessions.chats[id].result).Chat.GetMessages()) == 1
+		return m.sessions.chats[id] != nil && len(signal.Peek(m.sessions.chats[id].result).Chat.GetMessages()) == 1
 	})
-	result := ggui.Peek(m.sessions.chats[id].result)
+	result := signal.Peek(m.sessions.chats[id].result)
 	if result.Err != "" || result.Chat.GetConversation() != "conversation" {
 		t.Fatalf("discovery: %+v", result)
 	}
@@ -90,7 +92,7 @@ func TestChatSwitchKeepsLiveSessionAndComposer(t *testing.T) {
 	}
 	p.Tap(T("Terminal"))
 	p.Frame()
-	if m.sessions.conns[id] != conn || ggui.Peek(m.sessions.ChatModes)[id] {
+	if m.sessions.conns[id] != conn || signal.Peek(m.sessions.ChatModes)[id] {
 		t.Fatal("switch replaced the connection")
 	}
 	if _, ok := p.Find(T("Message")); ok {
@@ -98,13 +100,13 @@ func TestChatSwitchKeepsLiveSessionAndComposer(t *testing.T) {
 	}
 	m.setChatMode(id, true)
 	p.Frame()
-	if got := ggui.Peek(m.sessions.chats[id].result).Chat.GetConversation(); got != "conversation" {
+	if got := signal.Peek(m.sessions.chats[id].result).Chat.GetConversation(); got != "conversation" {
 		t.Fatalf("lost conversation: %q", got)
 	}
 	// A document cannot be changed into a session view by the shortcut.
-	m.layout.Selected.Set(docTabID("node", "/example.txt"))
+	signal.Set(m.layout.Selected, docTabID("node", "/example.txt"))
 	m.toggleChat()
-	if ggui.Peek(m.sessions.ChatModes)[docTabID("node", "/example.txt")] {
+	if signal.Peek(m.sessions.ChatModes)[docTabID("node", "/example.txt")] {
 		t.Fatal("toggled a document")
 	}
 }
@@ -115,11 +117,11 @@ func TestChatModesArePerSession(t *testing.T) {
 	m.showTab("b")
 	m.setChatMode("a", true)
 	m.splitTab("a", m.layout.peekFocusGroup(), dropRight)
-	if !ggui.Peek(m.sessions.ChatModes)["a"] || ggui.Peek(m.sessions.ChatModes)["b"] {
+	if !signal.Peek(m.sessions.ChatModes)["a"] || signal.Peek(m.sessions.ChatModes)["b"] {
 		t.Fatal("mode followed the pane rather than session")
 	}
 	m.closeTab("a")
-	if _, ok := ggui.Peek(m.sessions.ChatModes)["a"]; ok {
+	if _, ok := signal.Peek(m.sessions.ChatModes)["a"]; ok {
 		t.Fatal("closed tab retained view state")
 	}
 }
@@ -129,8 +131,8 @@ func TestChatModesArePerSession(t *testing.T) {
 func TestChatComposerLeavesRoomForTheFeed(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Column(widget.Expanded(widget.Text("FEEDMARKER")), composer(m, "s", m.chatState("s"))).Stretch()
 	}, ggui.Sz(900, 600))
@@ -150,11 +152,11 @@ func TestChatComposerLeavesRoomForTheFeed(t *testing.T) {
 func TestChatToolRowsFold(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c",
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c",
 		Messages: []*protocol.ChatMessage{
 			{Role: "assistant", Text: "Running the tool."},
 			{Role: "tool", Id: "t1", Tool: "Bash", Detail: "go test ./...", Text: `{"command":"go test ./..."}`, Result: "OUTPUT_MARKER"},
@@ -209,11 +211,11 @@ func TestAWorkLogHoldsTheCallsBetweenTwoThingsSaid(t *testing.T) {
 
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 1400))
 	defer p.Close()
 	p.Frame()
@@ -270,11 +272,11 @@ func TestChatTurnsCoalesceSwarmCoordinationRuns(t *testing.T) {
 	// the last run and waiting on swarm_wait, then expands cleanly on click.
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "agy", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentWorking}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "agy", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentWorking}})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 700))
 	defer p.Close()
 	p.Frame()
@@ -300,16 +302,16 @@ func TestChatTurnsCoalesceSwarmCoordinationRuns(t *testing.T) {
 func TestShellHasNoChat(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "shell"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "shell"}})
+	signal.Set(m.layout.Selected, "s")
 	if m.chatCapable("s") {
 		t.Fatal("a shell counts as chat-capable")
 	}
 	m.toggleChat()
-	if ggui.Peek(m.sessions.ChatModes)["s"] {
+	if signal.Peek(m.sessions.ChatModes)["s"] {
 		t.Fatal("the shortcut switched a shell to chat")
 	}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "c", Agent: "claude"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "c", Agent: "claude"}})
 	if !m.chatCapable("c") {
 		t.Fatal("a claude session does not count as chat-capable")
 	}
@@ -328,15 +330,15 @@ func TestShellHasNoChat(t *testing.T) {
 func TestDirectSSHSessionStaysInTerminalNotChat(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs { p.OpenView = openChat; return p })
-	m.sessions.Nodes.Set([]*protocol.Node{{
+	signal.Update(m.Prefs, func(p prefs) prefs { p.OpenView = openChat; return p })
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{
 		Id:       "ssh:mac",
 		Name:     "mac",
 		Source:   "ssh",
 		Revision: protocol.RevisionSideQuestion,
 		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect},
 	}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{
 			Id:     "s-direct-old",
 			NodeId: "ssh:mac",
@@ -350,7 +352,7 @@ func TestDirectSSHSessionStaysInTerminalNotChat(t *testing.T) {
 			Caps:   protocol.CapChat | protocol.CapHooks,
 		},
 	})
-	m.layout.Selected.Set("s-direct-old")
+	signal.Set(m.layout.Selected, "s-direct-old")
 	m.setChatMode("s-direct-old", true)
 	m.setChatMode("s-direct-legacy", true)
 
@@ -378,14 +380,14 @@ func TestDirectSSHSessionStaysInTerminalNotChat(t *testing.T) {
 	// After the SSH host upgrades to daemon-tunneled mode, the retained old
 	// direct-SSH session (CapDirectSSH) STILL stays Terminal-only, while a new
 	// daemon-tunneled session on the same host gets full Chat capability.
-	m.sessions.Nodes.Set([]*protocol.Node{{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{
 		Id:       "ssh:mac",
 		Name:     "mac",
 		Source:   "ssh",
 		Revision: protocol.RevisionSideQuestion,
 		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
 	}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{
 			Id:     "s-direct-old",
 			NodeId: "ssh:mac",
@@ -415,7 +417,7 @@ func TestDirectSSHSessionStaysInTerminalNotChat(t *testing.T) {
 func TestViewSwitchTogglesWhereverClicked(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Center(viewSwitch(m, "s", 0)) }, ggui.Sz(200, 60))
 	defer p.Close()
 	p.Frame()
@@ -430,10 +432,10 @@ func TestViewSwitchTogglesWhereverClicked(t *testing.T) {
 		{X: r.Origin.X + r.Size.W*3/4, Y: r.Origin.Y + r.Size.H/2}, // the chat's side, not in view
 		{X: r.Origin.X + r.Size.W/2, Y: r.Origin.Y + 1},            // the track's edge
 	} {
-		before := ggui.Peek(m.sessions.ChatModes)["s"]
+		before := signal.Peek(m.sessions.ChatModes)["s"]
 		p.Click(at)
 		p.Frame()
-		if ggui.Peek(m.sessions.ChatModes)["s"] == before {
+		if signal.Peek(m.sessions.ChatModes)["s"] == before {
 			t.Fatalf("click %d at %v did not switch the view", i, at)
 		}
 	}
@@ -493,8 +495,8 @@ func TestMessageActionsBelowHoveredTurn(t *testing.T) {
 func TestALongChatDrawsOnlyTheTurnsInView(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
 	var messages []*protocol.ChatMessage
@@ -503,7 +505,7 @@ func TestALongChatDrawsOnlyTheTurnsInView(t *testing.T) {
 	}
 	// The same words twice, with no ID to tell them apart, are two turns.
 	messages = append(messages, &protocol.ChatMessage{Role: "user", Text: "again"}, &protocol.ChatMessage{Role: "user", Text: "again"})
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: messages}})
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: messages}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 700))
 	defer p.Close()
 	for range 3 {
@@ -533,18 +535,18 @@ func TestImagesAreNamedByTheirPaths(t *testing.T) {
 func TestASubagentOpensItsConversation(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.Revision}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp", State: protocol.StateRunning}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp", State: protocol.StateRunning}})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c",
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c",
 		Messages: []*protocol.ChatMessage{{Role: "user", Text: "look around"}},
 		Agents:   []*protocol.SubAgent{{Id: "a1", Running: true, Description: "Find the tests", Log: "/logs/agent-a1.jsonl"}},
 	}})
 	sub := m.agentState("s", "a1")
 	sub.loading = true // the test has no daemon
-	sub.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Messages: []*protocol.ChatMessage{{Role: "user", Text: "Find the tests."}}}})
+	signal.Set(sub.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Messages: []*protocol.ChatMessage{{Role: "user", Text: "Find the tests."}}}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 700))
 	defer p.Close()
 	p.Frame()
@@ -554,7 +556,7 @@ func TestASubagentOpensItsConversation(t *testing.T) {
 	}
 	p.Click(chip.Rect.Center())
 	p.Frame()
-	if got := ggui.Peek(state.agent); got != "a1" {
+	if got := signal.Peek(state.agent); got != "a1" {
 		t.Fatalf("the pane shows agent %q, want a1", got)
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "Find the tests."); !ok {
@@ -566,7 +568,7 @@ func TestASubagentOpensItsConversation(t *testing.T) {
 	}
 	p.Click(back.Rect.Origin.Add(ggui.Pt(back.Rect.Size.W/2, back.Rect.Size.H/2)))
 	p.Frame()
-	if ggui.Peek(state.agent) != "" {
+	if signal.Peek(state.agent) != "" {
 		t.Fatal("Back left the subagent's conversation")
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleText, "look around"); !ok {
@@ -586,12 +588,12 @@ func TestASentMessageShowsUntilTheLogHasIt(t *testing.T) {
 		for _, text := range texts {
 			msgs = append(msgs, &protocol.ChatMessage{Role: "user", Text: text}, &protocol.ChatMessage{Role: "assistant", Text: "ok"})
 		}
-		state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Messages: msgs}})
+		signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Messages: msgs}})
 		settlePending(state)
 	}
 	shown := func() []string {
 		var out []string
-		for _, p := range ggui.Peek(state.pending) {
+		for _, p := range signal.Peek(state.pending) {
 			out = append(out, p.Text)
 		}
 		return out
@@ -602,7 +604,7 @@ func TestASentMessageShowsUntilTheLogHasIt(t *testing.T) {
 	if got := shown(); !slices.Equal(got, []string{"yes", "then this"}) {
 		t.Fatalf("pending %q", got)
 	}
-	if turns := pendingTurns(ggui.Peek(state.pending)); len(turns) != 2 || !turns[0].Sending {
+	if turns := pendingTurns(signal.Peek(state.pending)); len(turns) != 2 || !turns[0].Sending {
 		t.Fatalf("turns %+v", turns)
 	}
 	read("yes", "yes") // the same words again: the first is in
@@ -614,7 +616,7 @@ func TestASentMessageShowsUntilTheLogHasIt(t *testing.T) {
 		t.Fatalf("after both were logged, pending %q", got)
 	}
 	m.notePending("s", "/model")
-	p := ggui.Peek(state.pending)
+	p := signal.Peek(state.pending)
 	p[0].At = time.Now().Add(-time.Minute)
 	settlePending(state)
 	if got := shown(); len(got) != 0 {
@@ -625,11 +627,11 @@ func TestASentMessageShowsUntilTheLogHasIt(t *testing.T) {
 func TestADragCopiesAcrossTheTurnsOfAChat(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c",
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c",
 		Messages: []*protocol.ChatMessage{
 			{Role: "user", Text: "Why does it fail"},
 			{Role: "assistant", Text: "Because the path is wrong."},
@@ -665,7 +667,7 @@ func TestADragCopiesAcrossTheTurnsOfAChat(t *testing.T) {
 func TestAChatSelectsAsOne(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude"}})
 	state := m.chatState("s")
 	turns := ggui.State(chatTurns([]*protocol.ChatMessage{
 		{Role: "assistant", Text: "First reply here.", Id: "a"},
@@ -673,7 +675,7 @@ func TestAChatSelectsAsOne(t *testing.T) {
 		{Role: "assistant", Text: "Last reply.", Id: "c"},
 	}, nil))
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		_, feed := chatFeed(m, "s", state, turns, widget.Box(), nil)
+		_, feed := chatFeed(m, "s", state, turns, widget.EmptyBox(), nil)
 		return feed
 	}, ggui.Sz(800, 700))
 	defer p.Close()
@@ -717,9 +719,9 @@ func TestAChatSelectsAsOne(t *testing.T) {
 func TestChatStartsBelowItsFloatingControls(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "host", Name: "host"}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "host", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "host", Name: "host"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "host", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	m.setChatMode("s", true)
 	state := m.chatState("s")
 	state.loading = true
@@ -727,7 +729,7 @@ func TestChatStartsBelowItsFloatingControls(t *testing.T) {
 	for i := range messages {
 		messages[i] = &protocol.ChatMessage{Role: "user", Text: fmt.Sprintf("turn %d", i)}
 	}
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{
 		Supported:    true,
 		Conversation: "c",
 		Messages:     messages,
@@ -793,12 +795,12 @@ func TestChatStartsBelowItsFloatingControls(t *testing.T) {
 func TestChatMaxWidthRelayout(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning}})
-	m.sessions.Attached.Set([]string{"s"})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
-	state.draft.Set("keep this draft")
+	signal.Set(state.draft, "keep this draft")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(1400, 700))
 	defer p.Close()
 	field := func() ggui.Rect {
@@ -810,10 +812,10 @@ func TestChatMaxWidthRelayout(t *testing.T) {
 		return f.Rect
 	}
 	for _, compact := range []bool{false, true} {
-		m.Prefs.Update(func(v prefs) prefs { v.CompactChat = compact; v.ChatMaxWidth = defaultChatMaxWidth; return v })
+		signal.Update(m.Prefs, func(v prefs) prefs { v.CompactChat = compact; v.ChatMaxWidth = defaultChatMaxWidth; return v })
 		initial := field()
 		for _, limit := range []int{1200, 600, 1800, defaultChatMaxWidth} {
-			m.Prefs.Update(func(v prefs) prefs { v.ChatMaxWidth = limit; return v })
+			signal.Update(m.Prefs, func(v prefs) prefs { v.ChatMaxWidth = limit; return v })
 			got := field()
 			delta := float64(min(limit, 1400) - defaultChatMaxWidth)
 			if got.Size.W != initial.Size.W+delta || got.Origin.X != initial.Origin.X-delta/2 || m.composerDraft("s") != "keep this draft" {

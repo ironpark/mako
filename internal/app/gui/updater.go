@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -101,18 +102,18 @@ func (m *model) initUpdater() {
 		return
 	}
 	m.stopUpdaterBackground()
-	channel := ggui.Peek(m.Prefs).UpdateChannel
+	channel := signal.Peek(m.Prefs).UpdateChannel
 	cfg, ok := m.updaterConfig(channel)
 	if !ok {
-		m.updater.Ctrl.Set(nil)
-		m.updater.Status.Set("")
+		signal.Set(m.updater.Ctrl, nil)
+		signal.Set(m.updater.Status, "")
 		return
 	}
 	u, err := updater.New(cfg)
 	if err != nil {
 		log.Printf("mako: updater init: %v", err)
-		m.updater.Ctrl.Set(nil)
-		m.updater.Status.Set(err.Error())
+		signal.Set(m.updater.Ctrl, nil)
+		signal.Set(m.updater.Status, err.Error())
 		return
 	}
 	autoOpen := false
@@ -128,8 +129,8 @@ func (m *model) initUpdater() {
 	if m.app != nil {
 		ctrl.Attach(m.app)
 	}
-	m.updater.Status.Set("")
-	m.updater.Ctrl.Set(ctrl)
+	signal.Set(m.updater.Status, "")
+	signal.Set(m.updater.Ctrl, ctrl)
 
 	m.updater.mu.Lock()
 	bgCtx := m.updater.bgCtx
@@ -168,7 +169,7 @@ func (m *model) startUpdaterBackground(ctx context.Context) {
 	m.updater.mu.Lock()
 	m.updater.bgCtx = ctx
 	m.updater.mu.Unlock()
-	ctrl := ggui.Peek(m.updater.Ctrl)
+	ctrl := signal.Peek(m.updater.Ctrl)
 	if ctrl == nil {
 		return
 	}
@@ -204,15 +205,15 @@ func followUpdater(m *model) {
 	if m == nil || m.updater == nil {
 		return
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		ctrl := m.updater.Ctrl.Get()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		ctrl := read.Get(m.updater.Ctrl)
 		if ctrl == nil {
 			return nil
 		}
-		phase := ctrl.Phase.Get()
-		rel := ctrl.Release.Get()
-		open := ctrl.Open.Get()
-		manual := ctrl.ManualCheck.Get()
+		phase := read.Get(ctrl.Phase)
+		rel := read.Get(ctrl.Release)
+		open := read.Get(ctrl.Open)
+		manual := read.Get(ctrl.ManualCheck)
 		if phase != updater.PhaseAvailable || rel == nil || open || manual {
 			return nil
 		}
@@ -229,12 +230,12 @@ func followUpdater(m *model) {
 		if already || m.toaster == nil {
 			return nil
 		}
-		ggui.UntrackDo(func() {
+		signal.UntrackDo(func() {
 			m.toaster.Push(
 				ui.Toast(
 					Tf("mako %s is available", ver),
 					T("Open Software Update to review release notes and install."),
-				).Duration(12*time.Second).Action(T("View update"), m.openUpdaterDialog),
+				).Duration(12*time.Second).Action(T("View update"), signal.Action(m.openUpdaterDialog)),
 			)
 		})
 		return nil
@@ -260,9 +261,9 @@ func (m *model) checkForUpdates() {
 		}
 		return
 	}
-	switch ggui.Peek(ctrl.Phase) {
+	switch signal.Peek(ctrl.Phase) {
 	case updater.PhaseDownloading, updater.PhaseReadyToInstall, updater.PhaseInstalling:
-		ctrl.Open.Set(true)
+		signal.Set(ctrl.Open, true)
 	default:
 		ctrl.CheckNow()
 	}
@@ -274,7 +275,7 @@ func (m *model) openUpdaterDialog() {
 	}
 	m.showWindow()
 	if ctrl := m.updaterController(); ctrl != nil {
-		ctrl.Open.Set(true)
+		signal.Set(ctrl.Open, true)
 	}
 }
 
@@ -282,7 +283,7 @@ func (m *model) updaterController() *updater.Controller {
 	if m == nil || m.updater == nil || m.updater.Ctrl == nil {
 		return nil
 	}
-	return ggui.Peek(m.updater.Ctrl)
+	return signal.Peek(m.updater.Ctrl)
 }
 
 func (m *model) quitForUpdate() {
@@ -309,7 +310,7 @@ func (m *model) beforeUpdateInstall(_ *updater.Release, proceed func()) {
 			proceed()
 			return
 		}
-		s := ggui.Peek(m.settings.DaemonState)
+		s := signal.Peek(m.settings.DaemonState)
 		addr := s.Addr
 		m.link.hangUp()
 		m.settings.setDaemonState(func(ds *daemonState) {
@@ -428,11 +429,11 @@ func resolveExternalUpdateFor(goos, exe string, rel *updater.Release, openURL fu
 // controller is active.
 func updaterDialog(m *model) ggui.Widget {
 	if m == nil || m.updater == nil {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return ggui.View(m.updater.Ctrl, func(ctrl *updater.Controller) ggui.Widget {
 		if ctrl == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return updater.Dialog(ctrl)
 	})
@@ -444,8 +445,8 @@ func appMenu(app *ggui.App, m *model) {
 	if app == nil || !ggui.NativeMenuSupported() {
 		return
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		_ = m.Prefs.Get().Language
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		_ = read.Get(m.Prefs).Language
 		app.SetMenu(
 			ggui.Menu(T("Help"),
 				ggui.MenuAction(T("Check for updates…"), "", m.checkForUpdates),
@@ -463,27 +464,27 @@ func updatesSection(m *model) ggui.Widget {
 		Name(T("Update channel"))
 
 	statusRow := ggui.Reactive(func() ggui.Widget {
-		ctrl := m.updater.Ctrl.Get()
+		ctrl := signal.Get(m.updater.Ctrl)
 		if ctrl == nil {
 			hint := T("Official release builds include signed automatic updates.")
-			if errMsg := m.updater.Status.Get(); errMsg != "" {
+			if errMsg := signal.Get(m.updater.Status); errMsg != "" {
 				hint = errMsg
 			}
 			return row(
 				T("Automatic updates"),
 				hint,
-				ui.Button(T("Open release page"), func() { m.openURL(makoReleasesURL) }).Outline(),
+				ui.Button(T("Open release page"), func(ggui.UI) { m.openURL(makoReleasesURL) }).Outline(),
 			)
 		}
-		phase := ctrl.Phase.Get()
-		rel := ctrl.Release.Get()
-		errText := ctrl.ErrText.Get()
+		phase := signal.Get(ctrl.Phase)
+		rel := signal.Get(ctrl.Release)
+		errText := signal.Get(ctrl.ErrText)
 		var title, hint string
 		var btn ggui.Widget
 		switch phase {
 		case updater.PhaseChecking:
 			title = T("Checking for updates…")
-			btn = ui.Button(T("View progress"), m.openUpdaterDialog).Outline()
+			btn = ui.Button(T("View progress"), signal.Action(m.openUpdaterDialog)).Outline()
 		case updater.PhaseAvailable:
 			ver := ""
 			if rel != nil {
@@ -495,29 +496,29 @@ func updatesSection(m *model) ggui.Widget {
 				title = T("An update is available")
 			}
 			hint = T("Review release notes and install the update.")
-			btn = ui.Button(T("View update"), m.openUpdaterDialog)
+			btn = ui.Button(T("View update"), signal.Action(m.openUpdaterDialog))
 		case updater.PhaseDownloading:
 			title = T("Downloading update…")
-			hint = ctrl.ProgressText.Get()
-			btn = ui.Button(T("View progress"), m.openUpdaterDialog).Outline()
+			hint = signal.Get(ctrl.ProgressText)
+			btn = ui.Button(T("View progress"), signal.Action(m.openUpdaterDialog)).Outline()
 		case updater.PhaseReadyToInstall:
 			title = T("Ready to Install")
 			hint = T("The update is verified and ready to install.")
-			btn = ui.Button(T("Install and Relaunch"), func() {
-				ctrl.Open.Set(true)
+			btn = ui.Button(T("Install and Relaunch"), func(turn ggui.UI) {
+				turn.Set(ctrl.Open, true)
 				ctrl.Install()
 			})
 		case updater.PhaseInstalling:
 			title = T("Installing update…")
-			btn = widget.Box()
+			btn = widget.EmptyBox()
 		case updater.PhaseUpToDate:
 			title = T("You're up to date!")
 			hint = Tf("mako %s is the latest version.", config.Version)
-			btn = ui.Button(T("Check for updates"), m.checkForUpdates).Outline()
+			btn = ui.Button(T("Check for updates"), signal.Action(m.checkForUpdates)).Outline()
 		case updater.PhaseError:
 			title = T("Update Failed")
 			hint = errText
-			btn = ui.Button(T("Retry"), ctrl.Retry).Outline()
+			btn = ui.Button(T("Retry"), signal.Action(ctrl.Retry)).Outline()
 		default:
 			title = T("Check for updates")
 			if last := ctrl.Updater().LastCheckTime(); !last.IsZero() {
@@ -525,16 +526,16 @@ func updatesSection(m *model) ggui.Widget {
 			} else {
 				hint = T("Check whether a newer version of mako is available.")
 			}
-			btn = ui.Button(T("Check for updates"), m.checkForUpdates).Outline()
+			btn = ui.Button(T("Check for updates"), signal.Action(m.checkForUpdates)).Outline()
 		}
 		return row(title, hint, btn)
 	})
 
 	autoCheckRow := ggui.View(m.updater.Ctrl, func(ctrl *updater.Controller) ggui.Widget {
 		if ctrl == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		autoBinding := ggui.Bind(ctrl.AutoCheck.Get, ctrl.ToggleAutoCheck)
+		autoBinding := signal.Bind(signal.Getter(ctrl.AutoCheck), ctrl.ToggleAutoCheck)
 		return widget.Column(
 			hline(),
 			row(

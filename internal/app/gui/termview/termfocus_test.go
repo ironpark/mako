@@ -6,7 +6,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/gostty"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // A program that asked for focus events hears of the terminal and its
@@ -74,13 +76,13 @@ func TestKeyGrabbedDefersFocusOutUntilSequenceSwitchesAway(t *testing.T) {
 		return s
 	}
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Keyed(showTerm, func(on bool) ggui.Widget {
+		return ggui.Remount(showTerm, func(build ggui.Build, on bool) ggui.Widget {
 			if !on {
 				return otherTarget()
 			}
 			v := NewView(conn, styleFn, true)
-			ggui.OnCleanup(v.Release)
-			return newTrapTestStack(v, trapOn)
+			build.OnCleanup(v.Release)
+			return newTrapTestStack(surface.Widget(v), trapOn)
 		})
 	}, ggui.Sz(800, 500))
 	t.Cleanup(func() {
@@ -100,13 +102,13 @@ func TestKeyGrabbedDefersFocusOutUntilSequenceSwitchesAway(t *testing.T) {
 	// 1. Mount temporary capture trap while KeyGrabbed is true: no transient \x1b[O,
 	// and cancelling the trap back to the terminal emits no spurious \x1b[O/\x1b[I.
 	grabbed = true
-	trapOn.Set(true)
+	signal.Set(trapOn, true)
 	p.Frame()
 	if got := link.typed(); got != "" {
 		t.Fatalf("transient grab sent unexpected focus event %q, want empty", got)
 	}
 	grabbed = false
-	trapOn.Set(false)
+	signal.Set(trapOn, false)
 	p.Frame()
 	if got := link.typed(); got != "" {
 		t.Fatalf("returning from transient grab sent unexpected focus event %q, want empty", got)
@@ -115,14 +117,14 @@ func TestKeyGrabbedDefersFocusOutUntilSequenceSwitchesAway(t *testing.T) {
 	// 2. Mount temporary capture trap again, then switch away (unmount View)
 	// when the completed sequence changes tabs: Release() must flush \x1b[O!
 	grabbed = true
-	trapOn.Set(true)
+	signal.Set(trapOn, true)
 	p.Frame()
 	if got := link.typed(); got != "" {
 		t.Fatalf("second transient grab sent %q, want empty", got)
 	}
 	grabbed = false
-	trapOn.Set(false)
-	showTerm.Set(false)
+	signal.Set(trapOn, false)
+	signal.Set(showTerm, false)
 	p.Frame()
 	if got := link.typed(); got != "\x1b[O" {
 		t.Fatalf("switching away after key grab sent %q, want \\x1b[O", got)
@@ -141,17 +143,17 @@ type trapSinkKey struct{}
 func (trapSinkKey) HandleKey(ggui.KeyEvent) {}
 
 func newTrapTestStack(child ggui.Widget, trapOn *ggui.StateValue[bool]) ggui.Widget {
-	return &trapTestStack{child: child, trapOn: trapOn}
+	return surface.Widget(&trapTestStack{child: child, trapOn: trapOn})
 }
 
 func (s *trapTestStack) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	_ = s.trapOn.Get()
-	return s.child.Layout(c, env)
+	_ = signal.Get(s.trapOn)
+	return ggui.MeasureWidget(s.child, c, env)
 }
 
 func (s *trapTestStack) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(s.child, r)
-	if ggui.Untrack(s.trapOn.Get) {
+	if signal.Peek(s.trapOn) {
 		dst.FocusTrap(&s.owner, nil, func(dst *ggui.Canvas) {
 			dst.HitKey(ggui.Rct(r.Origin, ggui.Sz(1, 1)), &s.sink)
 		})

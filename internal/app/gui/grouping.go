@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -50,7 +50,7 @@ type keptProject struct {
 // and whose repositories they are. A folder with nothing in it says
 // nothing here, so the list only grows.
 func (m *model) keepProjects(sessions []*protocol.SessionInfo) {
-	projects := ggui.Peek(m.Prefs).Projects
+	projects := signal.Peek(m.Prefs).Projects
 	index := make(map[fileRoot]int, len(projects))
 	for i, r := range projects {
 		index[r.fileRoot] = i
@@ -76,7 +76,7 @@ func (m *model) keepProjects(sessions []*protocol.SessionInfo) {
 		}
 	}
 	if changed != nil {
-		m.Prefs.Update(func(p prefs) prefs { p.Projects = changed; return p })
+		signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = changed; return p })
 	}
 }
 
@@ -86,7 +86,7 @@ func (m *model) forgetProject(r fileRoot) { m.forgetProjects([]fileRoot{r}) }
 
 // forgetProjects drops folders from the sidebar.
 func (m *model) forgetProjects(roots []fileRoot) {
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Projects = slices.DeleteFunc(slices.Clone(p.Projects), func(o keptProject) bool { return slices.Contains(roots, o.fileRoot) })
 		return p
 	})

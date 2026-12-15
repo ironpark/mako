@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -153,7 +154,7 @@ func (m *model) openDiffFrom(from diffTab, f *protocol.GitFile, preview bool) {
 	id := diffTabID(from.Root.Node, from.Repo, from.against(), f.GetPath())
 	var replaced string
 	if _, open := m.layout.diffInfo(id); !open && preview {
-		for other, d := range ggui.Peek(m.layout.Diffs) {
+		for other, d := range signal.Peek(m.layout.Diffs) {
 			if d.Preview && m.layout.hasTab(other) {
 				replaced = other
 			}
@@ -165,7 +166,7 @@ func (m *model) openDiffFrom(from diffTab, f *protocol.GitFile, preview bool) {
 		if m.diffSearch != nil {
 			m.diffSearch.dropScroll(replaced)
 		}
-		m.layout.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
+		signal.Update(m.layout.Diffs, func(v map[string]diffTab) map[string]diffTab {
 			v = maps.Clone(v)
 			delete(v, replaced)
 			return v
@@ -183,11 +184,11 @@ func (m *model) openDiffIn(sw *spaceWindowState, from diffTab, f *protocol.GitFi
 		m.openDiffFrom(from, f, false)
 		return
 	}
-	if sw.sidebarPage != nil && ggui.Peek(sw.sidebarPage) != "" {
-		sw.sidebarPage.Set("")
+	if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
+		signal.Set(sw.sidebarPage, "")
 	}
 	id := m.putDiff(from, f, false)
-	sw.focusGroup.Set(m.activateTabInKey(sw.peekLayoutKey(), ggui.Peek(sw.focusGroup), id))
+	signal.Set(sw.focusGroup, m.activateTabInKey(sw.peekLayoutKey(), signal.Peek(sw.focusGroup), id))
 	m.readDiffFrom(id, from)
 }
 
@@ -195,7 +196,7 @@ func (m *model) openDiffIn(sw *spaceWindowState, from diffTab, f *protocol.GitFi
 // not, and gives its ID.
 func (m *model) putDiff(from diffTab, f *protocol.GitFile, preview bool) string {
 	id := diffTabID(from.Root.Node, from.Repo, from.against(), f.GetPath())
-	m.layout.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
+	signal.Update(m.layout.Diffs, func(v map[string]diffTab) map[string]diffTab {
 		v = maps.Clone(v)
 		d, ok := v[id]
 		if !ok {
@@ -339,7 +340,7 @@ func (m *model) readDiff(id string) {
 }
 
 func (m *model) updateDiff(id string, fn func(*diffTab)) {
-	m.layout.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
+	signal.Update(m.layout.Diffs, func(v map[string]diffTab) map[string]diffTab {
 		d, ok := v[id]
 		if !ok {
 			return v // closed meanwhile
@@ -359,7 +360,7 @@ func (m *model) followChanges(g diffGroup, ch *protocol.GitChanges) {
 }
 
 func (m *model) followChangesWithCheckpoint(g diffGroup, ch *protocol.GitChanges, newCheckpoint, disabledReason string) {
-	for id, d := range ggui.Peek(m.layout.Diffs) {
+	for id, d := range signal.Peek(m.layout.Diffs) {
 		if d.Pull > 0 || d.Commit != "" || d.group() != g {
 			continue
 		}
@@ -407,7 +408,7 @@ func (m *model) closeDiff(id string) {
 	if m.diffSearch != nil {
 		m.diffSearch.dropScroll(id)
 	}
-	m.layout.Diffs.Update(func(v map[string]diffTab) map[string]diffTab {
+	signal.Update(m.layout.Diffs, func(v map[string]diffTab) map[string]diffTab {
 		v = maps.Clone(v)
 		delete(v, id)
 		return v
@@ -421,9 +422,9 @@ func (m *model) siblings(d diffTab) []*protocol.GitFile {
 		return nil // the source control tab lists a pull request's files
 	}
 	if d.Commit != "" {
-		return ggui.Peek(m.diffChanges.Commits)[d.commitKey()]
+		return signal.Peek(m.diffChanges.Commits)[d.commitKey()]
 	}
-	return ggui.Peek(m.diffChanges.Groups)[d.group()].GetFiles()
+	return signal.Peek(m.diffChanges.Groups)[d.group()].GetFiles()
 }
 
 // stepDiff shows the next changed file's diff, or with -1 the one before,
@@ -519,15 +520,15 @@ func diffTabView(m *model, id string) ggui.Widget {
 	})
 	mode := ggui.Map(m.Prefs, func(p prefs) diffMode { return diffMode{Split: p.DiffSplit, Wrap: p.DiffWrap} })
 	sel := ggui.State(noSel)
-	sibs := ggui.Derived(func() int {
-		cur := d.Get()
+	sibs := ggui.Derived(func(read ggui.Read) int {
+		cur := read.Get(d)
 		if cur.Pull > 0 {
 			return 0
 		}
 		if cur.Commit != "" {
-			return len(m.diffChanges.Commits.Get()[cur.commitKey()])
+			return len(read.Get(m.diffChanges.Commits)[cur.commitKey()])
 		}
-		return len(m.diffChanges.Groups.Get()[cur.group()].GetFiles())
+		return len(read.Get(m.diffChanges.Groups)[cur.group()].GetFiles())
 	})
 	type shown struct {
 		D          diffTab
@@ -537,20 +538,20 @@ func diffTabView(m *model, id string) ggui.Widget {
 		SearchQ    string
 		ActiveJump diffSearchActiveForTab
 	}
-	state := ggui.Derived(func() shown {
-		cur := d.Get()
-		s := sel.Get()
+	state := ggui.Derived(func(read ggui.Read) shown {
+		cur := read.Get(d)
+		s := read.Get(sel)
 		if s.To >= len(cur.Diff.GetLines()) {
 			s = noSel // the diff was read again, shorter
 		}
 		sq, aj := "", diffSearchActiveForTab{}
-		if m.diffSearch != nil && m.diffSearch.Open.Get() {
-			target := m.diffSearch.Target.Get()
+		if m.diffSearch != nil && read.Get(m.diffSearch.Open) {
+			target := read.Get(m.diffSearch.Target)
 			if target.matchesTab(cur) {
-				res := m.diffSearch.Result.Get()
+				res := read.Get(m.diffSearch.Result)
 				sq = res.Query
 				if sq == "" {
-					sq = m.diffSearch.Query.Get()
+					sq = read.Get(m.diffSearch.Query)
 				}
 				if res.ActiveIdx >= 0 && res.ActiveIdx < len(res.Matches) {
 					mt := res.Matches[res.ActiveIdx]
@@ -560,7 +561,7 @@ func diffTabView(m *model, id string) ggui.Widget {
 				}
 			}
 		}
-		return shown{cur, mode.Get(), s, sibs.Get(), sq, aj}
+		return shown{cur, read.Get(mode), s, read.Get(sibs), sq, aj}
 	}).WithEqual(func(a, b shown) bool {
 		return a.Mode == b.Mode && a.Sel == b.Sel && a.Sibs == b.Sibs &&
 			a.SearchQ == b.SearchQ && a.ActiveJump.JumpSeq == b.ActiveJump.JumpSeq &&
@@ -571,20 +572,20 @@ func diffTabView(m *model, id string) ggui.Widget {
 	return ggui.View(state, func(v shown) ggui.Widget {
 		dt := v.D
 		pick := func(i int, extend bool) {
-			cur := ggui.Peek(sel)
+			cur := signal.Peek(sel)
 			switch {
 			case extend && !cur.empty():
-				sel.Set(lineSel{min(cur.From, i), max(cur.To, i)})
+				signal.Set(sel, lineSel{min(cur.From, i), max(cur.To, i)})
 			case cur.From == i && cur.To == i:
-				sel.Set(noSel)
+				signal.Set(sel, noSel)
 			default:
-				sel.Set(lineSel{i, i})
+				signal.Set(sel, lineSel{i, i})
 			}
 		}
 		hunk := func(i int) ggui.Widget {
 			start, lines := hunkAt(dt.Diff.GetLines(), i)
 			actions := []ggui.Widget{
-				iconButton("send-horizontal", T("Ask an agent about this hunk"), func() { sel.Set(lineSel{start + 1, start + len(lines)}) }),
+				iconButton("send-horizontal", T("Ask an agent about this hunk"), func() { signal.Set(sel, lineSel{start + 1, start + len(lines)}) }),
 			}
 			if dt.workTree() && (dt.File.GetStatus() == protocol.GitModified || dt.File.GetStatus() == protocol.GitRenamed) {
 				actions = append(actions, iconButton("undo-2", T("Discard this hunk"), func() { m.askDiscardHunk(id, lines) }))
@@ -640,8 +641,8 @@ func diffTools(m *model, id string, d diffTab, mode diffMode) ggui.Widget {
 		if on {
 			c = skin.Fg
 		}
-		return ui.Tooltip(ui.ButtonWith(icon(glyph).Color(c), func() {
-			m.Prefs.Update(func(p prefs) prefs { set(&p); return p })
+		return ui.Tooltip(ui.ButtonWith(icon(glyph).Color(c), func(turn ggui.UI) {
+			turn.Update(m.Prefs, func(p prefs) prefs { set(&p); return p })
 		}).Ghost().Pad(6).Radius(6).Name(label), label)
 	}
 	tools := []ggui.Widget{}
@@ -673,21 +674,21 @@ func diffHeaderBar(m *model, id string, d diffTab) ggui.Widget {
 		what = Tf("Since %s", d.Base)
 	}
 	path := joinPath(d.Repo, d.File.GetPath())
-	items := []ggui.Widget{
-		ui.MenuItem(T("Open file"), func() {
+	items := []ui.MenuEntry{
+		ui.MenuItem(T("Open file"), func(ggui.UI) {
 			m.openFile(fileItem{Key: dirKey(d.Root.Node, path), Node: d.Root.Node, Path: path, Name: d.Name()})
 		}),
-		ui.MenuItem(T("Copy path"), func() { ggui.CurrentClipboard().Write(path) }),
-		ui.MenuItem(T("Refresh"), func() { m.readDiff(id) }),
+		ui.MenuItem(T("Copy path"), func(ggui.UI) { ggui.CurrentClipboard().Write(path) }),
+		ui.MenuItem(T("Refresh"), func(ggui.UI) { m.readDiff(id) }),
 	}
 	items = append(items, m.editorItems(d.Root.Node, path, func() int { return firstChange(d.Diff) }, nil)...)
 	if d.Preview {
-		items = append(items, ui.MenuItem(T("Keep open"), func() { m.keepDiff(id) }))
+		items = append(items, ui.MenuItem(T("Keep open"), func(ggui.UI) { m.keepDiff(id) }))
 	}
-	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("Close diff"), func() { m.closeDiff(id) }))
+	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("Close diff"), func(ggui.UI) { m.closeDiff(id) }))
 	return widget.Row(
 		widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
-		widget.Expanded(widget.Align(whereCrumb(host, prettyPath(path))).Left().ShrinkHeight()),
+		widget.Expanded(widget.HugY(widget.Align(whereCrumb(host, prettyPath(path))).Left())),
 		muted(widget.Text(what).Size(12.5).NoWrap()),
 		iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("Diff actions")), 6),
 	).Gap(10)

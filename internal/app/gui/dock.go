@@ -15,7 +15,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -34,7 +36,7 @@ const (
 
 // sessionDock is session id's dock and the line under it.
 func sessionDock(m *model, id string, state *chatState) ggui.Widget {
-	working := ggui.Derived(func() bool { return dockWorking(m, id) })
+	working := ggui.Derived(func(read ggui.Read) bool { return dockWorking(m, id) })
 	body := widget.Column(
 		dockLive(m, id, state, working),
 		dockTeam(m, id, state),
@@ -47,9 +49,9 @@ func sessionDock(m *model, id string, state *chatState) ggui.Widget {
 		frame := &dockFrame{child: widget.Box(body).Fill(skin.Surface1).Border(1, skin.Border).Radius(dockRadius).Pad(7, 11, 11, 11), working: working, radius: dockRadius}
 		// The dock, and what it holds, round their corners on the squircle,
 		// as the design draws it; the rest of the window keeps its own.
-		return widget.Column(ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, frame), dockFooter(m, id, state)).Stretch()
+		return widget.Column(ggui.Provide(ggui.CornerShapeKey, ggui.CornerSquircle, surface.Widget(frame)), dockFooter(m, id, state)).Stretch()
 	})
-	return &lane{child: widget.Box(widget.Column(dock, sonarDialog(m, id, state)).Stretch()).Pad(10, 0, 0, 0)}
+	return surface.Widget(&lane{child: widget.Box(widget.Column(dock, sonarDialog(m, id, state)).Stretch()).Pad(10, 0, 0, 0)})
 }
 
 // dockWorking reports whether session id's agent is at a turn.
@@ -81,7 +83,7 @@ func dockChips(m *model, id string, state *chatState) []dockChip {
 	if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
 		return nil
 	}
-	agents := state.result.Get().Chat.GetAgents()
+	agents := signal.Get(state.result).Chat.GetAgents()
 	var out []dockChip
 	for _, a := range agents {
 		if a.GetRunning() {
@@ -92,7 +94,7 @@ func dockChips(m *model, id string, state *chatState) []dockChip {
 			out = append(out, c)
 		}
 	}
-	for _, item := range liveActivityItems(state.live.Get(), agents) {
+	for _, item := range liveActivityItems(signal.Get(state.live), agents) {
 		out = append(out, dockChip{Name: item.Title, Detail: item.Duration})
 	}
 	return out
@@ -104,7 +106,7 @@ func dockStatus(m *model, id string, state *chatState) string {
 	if s, _ := sessionIn(m.sessions.list(), id); s.GetStatus() == protocol.AgentCompacting {
 		return T("Compacting conversation…")
 	}
-	blocks := state.live.Get()
+	blocks := signal.Get(state.live)
 	if n := len(blocks); n > 0 && blocks[n-1].GetKind() == "thinking" {
 		fg, _ := splitLiveStatus(blocks[n-1].GetText())
 		return liveStatusLabel(fg)
@@ -116,11 +118,11 @@ func dockStatus(m *model, id string, state *chatState) string {
 // since when, its plan, and what it has running. Nothing while
 // it is at none of it.
 func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]) ggui.Widget {
-	steps := ggui.Derived(func() []any {
+	steps := ggui.Derived(func(read ggui.Read) []any {
 		if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
 			return nil
 		}
-		steps := planSteps(state.result.Get().Chat.GetMessages())
+		steps := planSteps(read.Get(state.result).Chat.GetMessages())
 		if done, _ := planStanding(steps); done == len(steps) {
 			return nil
 		}
@@ -130,15 +132,17 @@ func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]
 		y, _ := json.Marshal(b)
 		return string(x) == string(y)
 	})
-	chips := ggui.Derived(func() []dockChip { return dockChips(m, id, state) }).
+	chips := ggui.Derived(func(read ggui.Read) []dockChip { return dockChips(m, id, state) }).
 		WithEqual(func(a, b []dockChip) bool { return slices.EqualFunc(a, b, dockChip.equal) })
-	shown := ggui.Derived(func() bool { return working.Get() || len(steps.Get()) > 0 || len(chips.Get()) > 0 })
+	shown := ggui.Derived(func(read ggui.Read) bool {
+		return read.Get(working) || len(read.Get(steps)) > 0 || len(read.Get(chips)) > 0
+	})
 	planOpen := ggui.State(false)
 	return ggui.If(shown, func() ggui.Widget {
-		status := ggui.Derived(func() string { return dockStatus(m, id, state) })
+		status := ggui.Derived(func(read ggui.Read) string { return dockStatus(m, id, state) })
 		head := ggui.Reactive(func() ggui.Widget {
 			var parts []ggui.Widget
-			if working.Get() {
+			if signal.Get(working) {
 				parts = append(parts,
 					widget.Shrinkable(ggui.View(status, func(s string) ggui.Widget {
 						return widget.Text(s).Size(13).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap().Ellipsis()
@@ -153,7 +157,7 @@ func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]
 		})
 		chipRow := ggui.View(chips, func(list []dockChip) ggui.Widget {
 			if len(list) == 0 {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			views := make([]ggui.Widget, len(list))
 			for i, c := range list {
@@ -163,7 +167,7 @@ func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]
 		})
 		// No avatar: the chat is the session's own, and the header names it.
 		row := widget.Box(widget.Column(head, chipRow).Gap(6).Stretch()).Pad(0, 4)
-		plan := reveal(ggui.Derived(func() bool { return planOpen.Get() && len(steps.Get()) > 0 }), func() ggui.Widget {
+		plan := reveal(ggui.Derived(func(read ggui.Read) bool { return read.Get(planOpen) && len(read.Get(steps)) > 0 }), func() ggui.Widget {
 			return ggui.View(steps, func(steps []any) ggui.Widget {
 				return widget.Column(hline(), widget.Box(widget.Box(checklist(steps)).MaxHeight(240)).Pad(4, 14, 4, 14)).Gap(6).Stretch()
 			})
@@ -176,10 +180,10 @@ func dockLive(m *model, id string, state *chatState, working ggui.Readable[bool]
 // minute: a clock that ticks each second would draw the window as often.
 func dockElapsed(m *model, id string) ggui.Widget {
 	return ggui.View(m.sessions.Minute, func(now time.Time) ggui.Widget {
-		s, _ := sessionIn(ggui.Untrack(m.sessions.list), id)
+		s, _ := sessionIn(signal.Untrack(m.sessions.list), id)
 		at := s.GetStatusAt()
 		if at == nil || s.GetStatus() != protocol.AgentWorking {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return muted(widget.Text(untilText(now.Sub(at.AsTime()))).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())
 	})
@@ -189,7 +193,7 @@ func dockElapsed(m *model, id string) ggui.Widget {
 // done and the step in hand, which opens to the whole list; nil for no
 // plan.
 func planPill(steps ggui.Readable[[]any], open *ggui.StateValue[bool]) ggui.Widget {
-	list := steps.Get()
+	list := signal.Get(steps)
 	if len(list) == 0 {
 		return nil
 	}
@@ -200,11 +204,11 @@ func planPill(steps ggui.Readable[[]any], open *ggui.StateValue[bool]) ggui.Widg
 		for i := range list {
 			switch {
 			case i < done:
-				segs[i] = widget.Box().Size(14, 5).Radius(2.5).Fill(skin.AccentBright)
+				segs[i] = widget.EmptyBox().Size(14, 5).Radius(2.5).Fill(skin.AccentBright)
 			case i == done:
-				segs[i] = pulse(widget.Box().Size(14, 5).Radius(2.5).Fill(skin.HueBlue), 14, 5)
+				segs[i] = pulse(widget.EmptyBox().Size(14, 5).Radius(2.5).Fill(skin.HueBlue), 14, 5)
 			default:
-				segs[i] = widget.Box().Size(14, 5).Radius(2.5).Fill(skin.Surface3)
+				segs[i] = widget.EmptyBox().Size(14, 5).Radius(2.5).Fill(skin.Surface3)
 			}
 		}
 		bar = widget.Row(segs...).Gap(3)
@@ -217,7 +221,7 @@ func planPill(steps ggui.Readable[[]any], open *ggui.StateValue[bool]) ggui.Widg
 		widget.Shrinkable(widget.Text(current).Size(12.5).NoWrap().Ellipsis()),
 		chevron(open, 12, skin.Muted),
 	).Gap(9).Align(widget.AlignCenter)
-	return widget.Shrinkable(widget.Box(ui.ButtonWith(face, func() { open.Set(!ggui.Untrack(open.Get)) }).
+	return widget.Shrinkable(widget.Box(ui.ButtonWith(face, func(turn ggui.UI) { turn.Set(open, !turn.Peek(open)) }).
 		Ghost().Pad(6, 10).Radius(10).Name(T("Plan"))).MaxWidth(360))
 }
 
@@ -241,7 +245,7 @@ func dockChipView(m *model, id string, c dockChip) ggui.Widget {
 		return chip
 	}
 	agent := c.Agent.GetId()
-	return ui.Tooltip(ui.ButtonWith(chip, func() { m.openAgent(id, agent) }).Ghost().Pad(0).Radius(12).Name(c.Name), T("Open its conversation"))
+	return ui.Tooltip(ui.ButtonWith(chip, func(ggui.UI) { m.openAgent(id, agent) }).Ghost().Pad(0).Radius(12).Name(c.Name), T("Open its conversation"))
 }
 
 // dockFooter is the line under the dock: where session id runs, the tokens
@@ -275,7 +279,7 @@ func dockFooter(m *model, id string, state *chatState) ggui.Widget {
 					share := min(max(used/100, 0), 1)
 					item := []ggui.Widget{
 						mono(Tf("%s %d%%", limitName(l.GetMinutes()), int(used+0.5))),
-						widget.Box(widget.Align(widget.Box().Size(44*share, 5).Radius(2.5).Fill(shareColor(share, skin.AccentBright))).At(0, 0.5)).Size(44, 5).Radius(2.5).Fill(skin.Surface3),
+						widget.Box(widget.Align(widget.EmptyBox().Size(44*share, 5).Radius(2.5).Fill(shareColor(share, skin.AccentBright))).At(0, 0.5)).Size(44, 5).Radius(2.5).Fill(skin.Surface3),
 					}
 					if resets > 0 {
 						item = append(item, mono(Tf("resets in %s", untilText(resets))))
@@ -294,7 +298,7 @@ func dockFooter(m *model, id string, state *chatState) ggui.Widget {
 func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 	return ggui.View(usage, func(u *protocol.Usage) ggui.Widget {
 		if u.GetContext() <= 0 || u.GetWindow() <= 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		share := float64(u.GetContext()) / float64(u.GetWindow())
 		ring := ui.ProgressRing(ggui.Const(share)).Size(16).Color(shareColor(share, skin.AccentBright)).Track(skin.Surface3)
@@ -318,11 +322,11 @@ type dockFrame struct {
 }
 
 func (f *dockFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	f.size = f.child.Layout(c, env)
+	f.size = ggui.MeasureWidget(f.child, c, env)
 	if f.ring == nil {
 		f.ring = &svgSized{build: func(w, h float64, env ggui.Env) string { return breathingEdge(w, h, f.radius, env) }}
 	}
-	if ggui.Untrack(f.working.Get) {
+	if signal.Peek(f.working) {
 		f.ring.Layout(ggui.Tight(f.size), env)
 	}
 	return f.size
@@ -330,8 +334,8 @@ func (f *dockFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (f *dockFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(f.child, r)
-	if f.working.Get() {
-		dst.Paint(f.ring, r)
+	if signal.Get(f.working) {
+		dst.Paint(surface.Widget(f.ring), r)
 	}
 }
 
@@ -351,23 +355,23 @@ func breathingEdge(w, h, radius float64, env ggui.Env) string {
 // pulse lays w, of w by h, under a copy of itself that fades in and out in
 // the compositor: a dot or a step at work.
 func pulse(w ggui.Widget, width, height float64) ggui.Widget {
-	return widget.Stack(w, &svgSized{build: func(sw, sh float64, env ggui.Env) string {
+	return widget.Stack(w, surface.Widget(&svgSized{build: func(sw, sh float64, env ggui.Env) string {
 		return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[2]g" width="%[1]g" height="%[2]g">`+
 			`<path d="%[3]s" fill="%[4]s" opacity="0">`+
 			`<animate attributeName="opacity" values="0;.65;0" dur="1.6s" repeatCount="indefinite"/></path></svg>`,
 			sw, sh, dockOutline(env, 0, 0, sw, sh, min(sw, sh)/2), hexOf(ggui.ResolveColor(skin.Surface1, env)))
-	}, size: ggui.Sz(width, height)})
+	}, size: ggui.Sz(width, height)}))
 }
 
 // pulseDot is a dot d across in fill under a copy of itself that fades in
 // and out in the compositor.
 func pulseDot(d float64, fill color.Color) ggui.Widget {
-	return widget.Stack(sizedDot(d, fill), &svgSized{build: func(sw, sh float64, env ggui.Env) string {
+	return widget.Stack(sizedDot(d, fill), surface.Widget(&svgSized{build: func(sw, sh float64, env ggui.Env) string {
 		return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]g %[1]g" width="%[1]g" height="%[1]g">`+
 			`<circle cx="%[2]g" cy="%[2]g" r="%[2]g" fill="%[3]s" opacity="0">`+
 			`<animate attributeName="opacity" values="0;.65;0" dur="1.6s" repeatCount="indefinite"/></circle></svg>`,
 			sw, sw/2, hexOf(ggui.ResolveColor(skin.Surface1, env)))
-	}, size: ggui.Sz(d, d)})
+	}, size: ggui.Sz(d, d)}))
 }
 
 // svgSized is an SVG built for the size it is laid out at, and the theme:

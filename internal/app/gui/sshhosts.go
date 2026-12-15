@@ -16,7 +16,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -105,28 +107,28 @@ func (m *model) openAddSSHHostIn(owner string, onSaved func(nodeID string)) {
 	a.onSaved = onSaved
 	a.onClose = nil
 	a.baseHost = nil
-	a.Owner.Set(owner)
-	a.EditingID.Set("")
-	a.Name.Set("")
-	a.Host.Set("")
-	a.User.Set("")
-	a.Port.Set("")
-	a.IdentityFile.Set("")
-	a.ProxyJump.Set("")
-	a.DefaultDir.Set("")
-	a.Mode.Set(config.SSHModeAuto)
-	a.RemoteBinary.Set("")
-	a.ExtraArgs.Set("")
-	a.ShowAdvanced.Set(false)
-	a.Testing.Set(false)
-	a.TestOK.Set(false)
-	a.TestMsg.Set("")
-	a.Installing.Set(false)
-	a.InstallOK.Set(false)
-	a.InstallMsg.Set("")
-	a.HasMakod.Set(false)
-	a.Err.Set("")
-	a.Open.Set(true)
+	signal.Set(a.Owner, owner)
+	signal.Set(a.EditingID, "")
+	signal.Set(a.Name, "")
+	signal.Set(a.Host, "")
+	signal.Set(a.User, "")
+	signal.Set(a.Port, "")
+	signal.Set(a.IdentityFile, "")
+	signal.Set(a.ProxyJump, "")
+	signal.Set(a.DefaultDir, "")
+	signal.Set(a.Mode, config.SSHModeAuto)
+	signal.Set(a.RemoteBinary, "")
+	signal.Set(a.ExtraArgs, "")
+	signal.Set(a.ShowAdvanced, false)
+	signal.Set(a.Testing, false)
+	signal.Set(a.TestOK, false)
+	signal.Set(a.TestMsg, "")
+	signal.Set(a.Installing, false)
+	signal.Set(a.InstallOK, false)
+	signal.Set(a.InstallMsg, "")
+	signal.Set(a.HasMakod, false)
+	signal.Set(a.Err, "")
+	signal.Set(a.Open, true)
 	m.scanSSHConfig()
 }
 
@@ -139,9 +141,9 @@ func (m *model) scanSSHConfig() {
 	go func() {
 		found := sshremote.DiscoverConfigHosts()
 		if post != nil {
-			post(func() { a.ConfigHosts.Set(found) })
+			post(func() { signal.Set(a.ConfigHosts, found) })
 		} else {
-			a.ConfigHosts.Set(found)
+			signal.Set(a.ConfigHosts, found)
 		}
 	}()
 }
@@ -157,37 +159,37 @@ func (m *model) openEditSSHHostIn(owner string, h config.SSHHost) {
 	a.onClose = nil
 	baseCopy := h.Clone()
 	a.baseHost = &baseCopy
-	a.Owner.Set(owner)
-	a.EditingID.Set(h.ID)
-	a.Name.Set(h.Name)
-	a.Host.Set(h.Host)
-	a.User.Set(h.User)
+	signal.Set(a.Owner, owner)
+	signal.Set(a.EditingID, h.ID)
+	signal.Set(a.Name, h.Name)
+	signal.Set(a.Host, h.Host)
+	signal.Set(a.User, h.User)
 	if h.Port > 0 {
-		a.Port.Set(strconv.Itoa(h.Port))
+		signal.Set(a.Port, strconv.Itoa(h.Port))
 	} else {
-		a.Port.Set("")
+		signal.Set(a.Port, "")
 	}
-	a.IdentityFile.Set(h.IdentityFile)
-	a.ProxyJump.Set(h.ProxyJump)
-	a.DefaultDir.Set(h.DefaultDir)
-	a.Mode.Set(h.EffectiveMode())
-	a.RemoteBinary.Set(h.RemoteBinary)
-	a.ExtraArgs.Set(agentspec.JoinArgs(h.ExtraArgs))
+	signal.Set(a.IdentityFile, h.IdentityFile)
+	signal.Set(a.ProxyJump, h.ProxyJump)
+	signal.Set(a.DefaultDir, h.DefaultDir)
+	signal.Set(a.Mode, h.EffectiveMode())
+	signal.Set(a.RemoteBinary, h.RemoteBinary)
+	signal.Set(a.ExtraArgs, agentspec.JoinArgs(h.ExtraArgs))
 	hasAdv := h.ProxyJump != "" || h.RemoteBinary != "" || len(h.ExtraArgs) > 0 || h.EffectiveMode() != config.SSHModeAuto
-	a.ShowAdvanced.Set(hasAdv)
-	a.Testing.Set(false)
-	a.TestOK.Set(false)
-	a.TestMsg.Set("")
-	a.Installing.Set(false)
-	a.InstallOK.Set(false)
-	a.InstallMsg.Set("")
+	signal.Set(a.ShowAdvanced, hasAdv)
+	signal.Set(a.Testing, false)
+	signal.Set(a.TestOK, false)
+	signal.Set(a.TestMsg, "")
+	signal.Set(a.Installing, false)
+	signal.Set(a.InstallOK, false)
+	signal.Set(a.InstallMsg, "")
 	hasMakod := false
 	if live, ok := nodeIn(m.sessions.peekNodes(), h.NodeID()); ok && live.HasFeature(sshremote.FeatureSSHDaemon) {
 		hasMakod = true
 	}
-	a.HasMakod.Set(hasMakod)
-	a.Err.Set("")
-	a.Open.Set(true)
+	signal.Set(a.HasMakod, hasMakod)
+	signal.Set(a.Err, "")
+	signal.Set(a.Open, true)
 	m.scanSSHConfig()
 }
 
@@ -226,28 +228,28 @@ func sshTarget(name, host string, found []sshremote.ConfigHost) string {
 }
 
 func (a *sshHostAsk) fillFromConfig(ch sshremote.ConfigHost) {
-	a.Name.Set(ch.Alias)
-	a.Host.Set(ch.Alias)
-	a.User.Set(ch.User)
+	signal.Set(a.Name, ch.Alias)
+	signal.Set(a.Host, ch.Alias)
+	signal.Set(a.User, ch.User)
 	if ch.Port > 0 {
-		a.Port.Set(strconv.Itoa(ch.Port))
+		signal.Set(a.Port, strconv.Itoa(ch.Port))
 	} else {
-		a.Port.Set("")
+		signal.Set(a.Port, "")
 	}
-	a.IdentityFile.Set(ch.IdentityFile)
-	a.ProxyJump.Set(ch.ProxyJump)
+	signal.Set(a.IdentityFile, ch.IdentityFile)
+	signal.Set(a.ProxyJump, ch.ProxyJump)
 	if ch.ProxyJump != "" {
-		a.ShowAdvanced.Set(true)
+		signal.Set(a.ShowAdvanced, true)
 	}
-	a.Err.Set("")
-	a.TestMsg.Set("")
-	a.InstallMsg.Set("")
-	a.HasMakod.Set(false)
+	signal.Set(a.Err, "")
+	signal.Set(a.TestMsg, "")
+	signal.Set(a.InstallMsg, "")
+	signal.Set(a.HasMakod, false)
 }
 
 func (a *sshHostAsk) buildHost() (config.SSHHost, error) {
 	port := 0
-	if rawPort := strings.TrimSpace(ggui.Peek(a.Port)); rawPort != "" {
+	if rawPort := strings.TrimSpace(signal.Peek(a.Port)); rawPort != "" {
 		n, err := strconv.Atoi(rawPort)
 		if err != nil || n < 1 || n > 65535 {
 			return config.SSHHost{}, fmt.Errorf("%s", T("Port must be a number between 1 and 65535."))
@@ -255,19 +257,19 @@ func (a *sshHostAsk) buildHost() (config.SSHHost, error) {
 		port = n
 	}
 	var extra []string
-	if rawExtra := strings.TrimSpace(ggui.Peek(a.ExtraArgs)); rawExtra != "" {
+	if rawExtra := strings.TrimSpace(signal.Peek(a.ExtraArgs)); rawExtra != "" {
 		var err error
 		extra, err = agentspec.SplitArgs(rawExtra)
 		if err != nil {
 			return config.SSHHost{}, fmt.Errorf(T("Extra SSH flags: %v"), err)
 		}
 	}
-	id := ggui.Peek(a.EditingID)
+	id := signal.Peek(a.EditingID)
 	if id == "" {
 		id = config.NewSSHHostID()
 	}
-	name, host := ggui.Peek(a.Name), ggui.Peek(a.Host)
-	found := ggui.Peek(a.ConfigHosts)
+	name, host := signal.Peek(a.Name), signal.Peek(a.Host)
+	found := signal.Peek(a.ConfigHosts)
 	if strings.TrimSpace(host) == "" && found == nil {
 		// The scan has not landed yet: read the file now.
 		found = sshremote.DiscoverConfigHosts()
@@ -276,13 +278,13 @@ func (a *sshHostAsk) buildHost() (config.SSHHost, error) {
 		ID:           id,
 		Name:         strings.TrimSpace(name),
 		Host:         sshTarget(name, host, found),
-		User:         strings.TrimSpace(ggui.Peek(a.User)),
+		User:         strings.TrimSpace(signal.Peek(a.User)),
 		Port:         port,
-		IdentityFile: strings.TrimSpace(ggui.Peek(a.IdentityFile)),
-		ProxyJump:    strings.TrimSpace(ggui.Peek(a.ProxyJump)),
-		DefaultDir:   strings.TrimSpace(ggui.Peek(a.DefaultDir)),
-		Mode:         strings.TrimSpace(ggui.Peek(a.Mode)),
-		RemoteBinary: strings.TrimSpace(ggui.Peek(a.RemoteBinary)),
+		IdentityFile: strings.TrimSpace(signal.Peek(a.IdentityFile)),
+		ProxyJump:    strings.TrimSpace(signal.Peek(a.ProxyJump)),
+		DefaultDir:   strings.TrimSpace(signal.Peek(a.DefaultDir)),
+		Mode:         strings.TrimSpace(signal.Peek(a.Mode)),
+		RemoteBinary: strings.TrimSpace(signal.Peek(a.RemoteBinary)),
 		ExtraArgs:    extra,
 	}
 	if h.Name == "" {
@@ -311,18 +313,18 @@ func sshHostToProto(h config.SSHHost) *protocol.SSHHostSpec {
 
 func (m *model) testSSHHostDraft() {
 	a := m.settings.SSH
-	if ggui.Peek(a.Testing) {
+	if signal.Peek(a.Testing) {
 		return
 	}
 	h, err := a.buildHost()
 	if err != nil {
-		a.Err.Set(err.Error())
+		signal.Set(a.Err, err.Error())
 		return
 	}
-	a.Err.Set("")
-	a.Testing.Set(true)
-	a.TestOK.Set(false)
-	a.TestMsg.Set(T("Testing SSH connection…"))
+	signal.Set(a.Err, "")
+	signal.Set(a.Testing, true)
+	signal.Set(a.TestOK, false)
+	signal.Set(a.TestMsg, T("Testing SSH connection…"))
 
 	post := m.post
 	useDaemon := m.link != nil && m.link.isLinked()
@@ -354,14 +356,14 @@ func (m *model) testSSHHostDraft() {
 			res, err = sshremote.TestConnection(ctx, h)
 		}
 		finish := func() {
-			a.Testing.Set(false)
+			signal.Set(a.Testing, false)
 			if err != nil {
-				a.TestOK.Set(false)
-				a.TestMsg.Set(err.Error())
+				signal.Set(a.TestOK, false)
+				signal.Set(a.TestMsg, err.Error())
 				return
 			}
-			a.TestOK.Set(true)
-			a.HasMakod.Set(res.MakodPath != "")
+			signal.Set(a.TestOK, true)
+			signal.Set(a.HasMakod, res.MakodPath != "")
 			platform := (&protocol.Node{Os: res.OS, Arch: res.Arch}).Platform()
 			modeLabel := T("Direct SSH")
 			if res.MakodPath != "" && h.EffectiveMode() != config.SSHModeDirect {
@@ -375,7 +377,7 @@ func (m *model) testSSHHostDraft() {
 			if len(res.Agents) > 0 {
 				parts = append(parts, Tf("Agents: %s", strings.Join(res.Agents, ", ")))
 			}
-			a.TestMsg.Set(strings.Join(parts, " · "))
+			signal.Set(a.TestMsg, strings.Join(parts, " · "))
 		}
 		if post != nil {
 			post(finish)
@@ -389,27 +391,27 @@ func (m *model) testSSHHostDraft() {
 // SSH host dialog and verifies it remotely.
 func (m *model) installSSHHostMakod() {
 	a := m.settings.SSH
-	if ggui.Peek(a.Installing) || ggui.Peek(a.Testing) {
+	if signal.Peek(a.Installing) || signal.Peek(a.Testing) {
 		return
 	}
 	h, err := a.buildHost()
 	if err != nil {
-		a.Err.Set(err.Error())
+		signal.Set(a.Err, err.Error())
 		return
 	}
-	a.Err.Set("")
-	a.Installing.Set(true)
-	a.InstallOK.Set(false)
-	a.InstallMsg.Set(T("Probing remote host…"))
+	signal.Set(a.Err, "")
+	signal.Set(a.Installing, true)
+	signal.Set(a.InstallOK, false)
+	signal.Set(a.InstallMsg, T("Probing remote host…"))
 
 	post := m.post
-	editingID := ggui.Peek(a.EditingID)
+	editingID := signal.Peek(a.EditingID)
 	useDaemon := m.link != nil && m.link.isLinked()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		setStep := func(step string) {
-			update := func() { a.InstallMsg.Set(step) }
+			update := func() { signal.Set(a.InstallMsg, step) }
 			if post != nil {
 				post(update)
 			} else {
@@ -438,19 +440,19 @@ func (m *model) installSSHHostMakod() {
 			})
 		}
 		finish := func() {
-			a.Installing.Set(false)
+			signal.Set(a.Installing, false)
 			if err != nil {
-				a.InstallOK.Set(false)
-				a.InstallMsg.Set(err.Error())
+				signal.Set(a.InstallOK, false)
+				signal.Set(a.InstallMsg, err.Error())
 				return
 			}
-			a.InstallOK.Set(true)
-			a.HasMakod.Set(true)
+			signal.Set(a.InstallOK, true)
+			signal.Set(a.HasMakod, true)
 			ver := res.Version
 			if ver == "" {
 				ver = "makod"
 			}
-			a.InstallMsg.Set(Tf("Installed %s at %s", ver, res.RemotePath))
+			signal.Set(a.InstallMsg, Tf("Installed %s at %s", ver, res.RemotePath))
 			// If editing an already-saved host, immediately reconnect so it
 			// upgrades from direct SSH to remote makod daemon mode.
 			if editingID != "" {
@@ -471,16 +473,16 @@ func (m *model) submitSSHHost() {
 	a := m.settings.SSH
 	h, err := a.buildHost()
 	if err != nil {
-		a.Err.Set(err.Error())
+		signal.Set(a.Err, err.Error())
 		return
 	}
-	editing := ggui.Peek(a.EditingID)
+	editing := signal.Peek(a.EditingID)
 	cfgIDs := map[string]bool{}
 	for _, ch := range m.cfg.SSHHosts {
 		cfgIDs[ch.ID] = true
 	}
 	var inMemoryExtra []config.SSHHost
-	for _, mh := range ggui.Peek(m.settings.SSHHosts) {
+	for _, mh := range signal.Peek(m.settings.SSHHosts) {
 		if !cfgIDs[mh.ID] && mh.ID != editing {
 			inMemoryExtra = append(inMemoryExtra, mh.Clone())
 		}
@@ -536,7 +538,7 @@ func (m *model) submitSSHHost() {
 		return rep, nil
 	})
 	if err != nil {
-		a.Err.Set(err.Error())
+		signal.Set(a.Err, err.Error())
 		return
 	}
 	m.applyImmediateSave(res)
@@ -549,7 +551,7 @@ func (m *model) submitSSHHost() {
 	onClose := a.onClose
 	a.onClose = nil
 	a.baseHost = nil
-	a.Open.Set(false)
+	signal.Set(a.Open, false)
 	if onSaved != nil {
 		onSaved(savedNodeID)
 	}
@@ -561,7 +563,7 @@ func (m *model) submitSSHHost() {
 func (m *model) setSSHHostDisabled(id string, disabled bool) {
 	var baseHost config.SSHHost
 	hadBase := false
-	for _, h := range ggui.Peek(m.settings.SSHHosts) {
+	for _, h := range signal.Peek(m.settings.SSHHosts) {
 		if h.ID == id {
 			baseHost = h.Clone()
 			hadBase = true
@@ -650,7 +652,7 @@ func (m *model) sshHostFor(nodeID string) (config.SSHHost, bool) {
 	if !config.IsSSHNodeID(nodeID) {
 		return config.SSHHost{}, false
 	}
-	for _, h := range ggui.Peek(m.settings.SSHHosts) {
+	for _, h := range signal.Peek(m.settings.SSHHosts) {
 		if h.NodeID() == nodeID {
 			return h, true
 		}
@@ -667,16 +669,16 @@ func sshHostDialog(m *model) ggui.Widget {
 // matching owner ("" for the main window, or sw.spaceID for a Space window).
 func sshHostDialogFor(m *model, owner string) ggui.Widget {
 	a := m.settings.SSH
-	open := ggui.Bind(func() bool {
-		return a.Open.Get() && a.Owner.Get() == owner
-	}, func(v bool) {
-		if !v && ggui.Peek(a.Owner) == owner {
-			a.Open.Set(false)
+	open := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(a.Open) && read.Get(a.Owner) == owner
+	}, func(turn ggui.UI, v bool) {
+		if !v && turn.Peek(a.Owner) == owner {
+			turn.Set(a.Open, false)
 		}
 	})
 	was := false
-	ggui.Watch(open, func(on bool) {
-		if was && !on && ggui.Peek(a.Owner) == owner && !ggui.Peek(a.Open) {
+	signal.Watch(open, func(on bool) {
+		if was && !on && signal.Peek(a.Owner) == owner && !signal.Peek(a.Open) {
 			a.onSaved = nil
 			if fn := a.onClose; fn != nil {
 				a.onClose = nil
@@ -688,11 +690,11 @@ func sshHostDialogFor(m *model, owner string) ggui.Widget {
 	return ggui.If(open, func() ggui.Widget {
 		title := T("Add SSH host")
 		submitLabel := T("Add host")
-		if ggui.Peek(a.EditingID) != "" {
+		if signal.Peek(a.EditingID) != "" {
 			title = T("Edit SSH host")
 			submitLabel = T("Save")
 		}
-		return keyedDialog(open, sshHostForm(m, submitLabel)).Title(title).Width(560)
+		return surface.Present(open, ui.Dialog(title, skin.ScrollControls(sshHostForm(m, submitLabel))).Width(560))
 	})
 }
 
@@ -702,15 +704,15 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 
 	// Quick import chips from ~/.ssh/config when adding a new host.
 	importSection := ggui.Reactive(func() ggui.Widget {
-		if a.EditingID.Get() != "" {
-			return widget.Box()
+		if signal.Get(a.EditingID) != "" {
+			return widget.EmptyBox()
 		}
-		hosts := a.ConfigHosts.Get()
+		hosts := signal.Get(a.ConfigHosts)
 		if len(hosts) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		existing := map[string]bool{}
-		for _, h := range m.settings.SSHHosts.Get() {
+		for _, h := range signal.Get(m.settings.SSHHosts) {
 			existing[h.Host] = true
 		}
 		chips := make([]ggui.Widget, 0, min(len(hosts), 12))
@@ -722,7 +724,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 			}
 			var chip ggui.Widget = ui.ButtonWith(
 				widget.Row(icon("server").Size(12).Color(skin.Muted), widget.Text(label).Size(12).NoWrap()).Gap(5).Align(widget.AlignCenter),
-				func() { a.fillFromConfig(item) },
+				func(ggui.UI) { a.fillFromConfig(item) },
 			).Outline().Pad(4, 8).Radius(6).Name(item.Alias)
 			if sum := item.Summary(); sum != "" && sum != item.Alias {
 				chip = ui.Tooltip(chip, sum)
@@ -736,7 +738,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 	})
 
 	browseKey := browseButton(a.IdentityFile, func(d platform.Dialogs) (string, error) {
-		return d.OpenFile(platform.FileDialog{Title: T("Identity file"), Directory: identityFileBrowseDir(ggui.Peek(a.IdentityFile))})
+		return d.OpenFile(platform.FileDialog{Title: T("Identity file"), Directory: identityFileBrowseDir(signal.Peek(a.IdentityFile))})
 	})
 
 	fieldLabel := func(text string) ggui.Widget {
@@ -750,7 +752,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 
 	// A connection name that is a ~/.ssh/config Host alias is the target
 	// when Host is left empty, and Host's hint says so.
-	alias := ggui.Derived(func() string { return sshTarget(a.Name.Get(), "", a.ConfigHosts.Get()) })
+	alias := ggui.Derived(func(read ggui.Read) string { return sshTarget(read.Get(a.Name), "", read.Get(a.ConfigHosts)) })
 	hostField := ggui.View(alias, func(alias string) ggui.Widget {
 		hint := T("user@host or ~/.ssh/config alias")
 		if alias != "" {
@@ -759,7 +761,9 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 		return ui.TextField(a.Host).Style(mono).Placeholder(hint).Name(T("Host")).
 			OnSubmit(func(string) { m.submitSSHHost() })
 	})
-	noTarget := ggui.Derived(func() bool { return sshTarget(a.Name.Get(), a.Host.Get(), a.ConfigHosts.Get()) == "" })
+	noTarget := ggui.Derived(func(read ggui.Read) bool {
+		return sshTarget(read.Get(a.Name), read.Get(a.Host), read.Get(a.ConfigHosts)) == ""
+	})
 
 	hostPortRow := widget.Row(
 		widget.Expanded(widget.Column(
@@ -795,7 +799,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 	advToggle := ui.ButtonWith(ggui.View(a.ShowAdvanced, func(open bool) ggui.Widget {
 		chev := pick(open, "chevron-down", "chevron-right")
 		return widget.Row(icon(chev).Size(13).Color(skin.Muted), widget.Text(T("Advanced options")).Size(12.5).Color(skin.Muted)).Gap(5).Align(widget.AlignCenter)
-	}), func() { ggui.Toggle(a.ShowAdvanced) }).Ghost().Pad(4, 6).Radius(6).Name(T("Advanced options"))
+	}), func(turn ggui.UI) { turn.Toggle(a.ShowAdvanced) }).Ghost().Pad(4, 6).Radius(6).Name(T("Advanced options"))
 
 	advBody := ggui.If(a.ShowAdvanced, func() ggui.Widget {
 		modeGroup := ui.ToggleGroup(a.Mode).
@@ -823,13 +827,13 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 		).Gap(10).Stretch()).Pad(12).Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
 	})
 
-	canAction := ggui.Derived(func() bool {
-		return !a.Testing.Get() && !a.Installing.Get() && !noTarget.Get()
+	canAction := ggui.Derived(func(read ggui.Read) bool {
+		return !read.Get(a.Testing) && !read.Get(a.Installing) && !read.Get(noTarget)
 	})
 
 	installBtn := ui.ButtonWith(ggui.Reactive(func() ggui.Widget {
-		busy := a.Installing.Get()
-		installed := a.HasMakod.Get()
+		busy := signal.Get(a.Installing)
+		installed := signal.Get(a.HasMakod)
 		label := T("Install makod")
 		if busy {
 			label = T("Installing…")
@@ -837,7 +841,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 			label = T("Update makod")
 		}
 		return widget.Row(icon("cloud-download").Size(14), widget.Text(label).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter)
-	}), m.installSSHHostMakod).Outline().BindDisabled(ggui.Not(canAction)).Name(T("Install makod"))
+	}), signal.Action(m.installSSHHostMakod)).Outline().BindDisabled(ggui.Not(canAction)).Name(T("Install makod"))
 
 	makodBox := widget.Box(widget.Column(
 		widget.Row(
@@ -848,12 +852,12 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 			installBtn,
 		).Gap(12).Align(widget.AlignCenter),
 		ggui.Reactive(func() ggui.Widget {
-			msg := a.InstallMsg.Get()
+			msg := signal.Get(a.InstallMsg)
 			if msg == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
-			busy := a.Installing.Get()
-			ok := a.InstallOK.Get()
+			busy := signal.Get(a.Installing)
+			ok := signal.Get(a.InstallOK)
 			col := skin.DotDown
 			ic := "circle-x"
 			if busy {
@@ -871,12 +875,12 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 	).Gap(8).Stretch()).Pad(10, 12).Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
 
 	testBanner := ggui.Reactive(func() ggui.Widget {
-		msg := a.TestMsg.Get()
+		msg := signal.Get(a.TestMsg)
 		if msg == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		testing := a.Testing.Get()
-		ok := a.TestOK.Get()
+		testing := signal.Get(a.Testing)
+		ok := signal.Get(a.TestOK)
 		col := skin.DotDown
 		ic := "circle-x"
 		if testing {
@@ -894,20 +898,20 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 
 	errLine := ggui.View(a.Err, func(s string) ggui.Widget {
 		if s == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Text(s).Size(12).Color(skin.DotDown)
 	})
 
 	testBtn := ui.ButtonWith(ggui.View(a.Testing, func(busy bool) ggui.Widget {
 		return widget.Text(pick(busy, T("Testing…"), T("Test connection"))).Size(13).NoWrap()
-	}), m.testSSHHostDraft).Outline().BindDisabled(ggui.Not(canAction)).Name(T("Test connection"))
+	}), signal.Action(m.testSSHHostDraft)).Outline().BindDisabled(ggui.Not(canAction)).Name(T("Test connection"))
 
 	footer := widget.Row(
 		testBtn,
 		widget.Spacer(),
-		ui.Button(T("Cancel"), func() { a.Open.Set(false) }).Outline(),
-		ui.Button(submitLabel, m.submitSSHHost).BindDisabled(noTarget),
+		ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(a.Open, false) }).Outline(),
+		ui.Button(submitLabel, signal.Action(m.submitSSHHost)).BindDisabled(noTarget),
 	).Gap(8)
 
 	return widget.Column(
@@ -930,7 +934,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 func sshHostsSection(m *model) ggui.Widget {
 	addBtn := ui.ButtonWith(
 		widget.Row(icon("plus").Size(14), widget.Text(T("Add SSH host…")).Size(12.5)).Gap(6).Align(widget.AlignCenter),
-		func() { m.openAddSSHHost(nil) },
+		func(ggui.UI) { m.openAddSSHHost(nil) },
 	).Outline().Name(T("Add SSH host…"))
 
 	head := widget.Row(
@@ -939,13 +943,13 @@ func sshHostsSection(m *model) ggui.Widget {
 	).Align(widget.AlignCenter)
 
 	list := ggui.Reactive(func() ggui.Widget {
-		hosts := m.settings.SSHHosts.Get()
+		hosts := signal.Get(m.settings.SSHHosts)
 		nodes := m.sessions.nodes()
 		if len(hosts) == 0 {
 			return card(row(
 				T("No SSH hosts configured yet."),
 				T("Add a remote server over SSH to run agents, browse files, inspect git diffs, and forward ports without configuring IVNP."),
-				ui.Button(T("Add SSH host…"), func() { m.openAddSSHHost(nil) }).Outline(),
+				ui.Button(T("Add SSH host…"), func(ggui.UI) { m.openAddSSHHost(nil) }).Outline(),
 			))
 		}
 		rows := make([]ggui.Widget, 0, len(hosts))
@@ -1009,12 +1013,12 @@ func sshHostCardRow(m *model, h config.SSHHost, live *protocol.Node, hasLive boo
 		)
 	}
 	if h.Disabled {
-		actions = append(actions, ui.Button(T("Connect"), func() { m.setSSHHostDisabled(h.ID, false) }).Outline())
+		actions = append(actions, ui.Button(T("Connect"), func(ggui.UI) { m.setSSHHostDisabled(h.ID, false) }).Outline())
 	} else {
 		if hasLive && linkDown(live) {
 			actions = append(actions, relinkButton(m, live))
 		}
-		actions = append(actions, ui.Button(T("Disconnect"), func() { m.setSSHHostDisabled(h.ID, true) }).Outline())
+		actions = append(actions, ui.Button(T("Disconnect"), func(ggui.UI) { m.setSSHHostDisabled(h.ID, true) }).Outline())
 	}
 	actions = append(actions,
 		iconButton("pencil", T("Edit SSH host"), func() { m.openEditSSHHost(h) }),

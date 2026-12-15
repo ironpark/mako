@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -70,9 +71,9 @@ func (m *model) followChat(id, agent string, state *chatState, read func(then fu
 	return func() {
 		cancel()
 		state.follow = chatFollow{}
-		state.live.Set(nil)
-		state.suggestion.Set("")
-		state.dismissedSuggestion.Set("")
+		signal.Set(state.live, nil)
+		signal.Set(state.suggestion, "")
+		signal.Set(state.dismissedSuggestion, "")
 	}
 }
 
@@ -113,10 +114,10 @@ func splitLiveBlocks(blocks []*protocol.LiveBlock) (reply []*protocol.LiveBlock,
 func tookLive(state *chatState, l *protocol.ChatLive, read func(then func())) {
 	reply, suggestion := splitLiveBlocks(l.GetBlocks())
 	// A dismissal holds only while the agent offers the same suggestion.
-	if suggestion != ggui.Peek(state.dismissedSuggestion) {
-		state.dismissedSuggestion.Set("")
+	if suggestion != signal.Peek(state.dismissedSuggestion) {
+		signal.Set(state.dismissedSuggestion, "")
 	}
-	state.suggestion.Set(suggestion)
+	signal.Set(state.suggestion, suggestion)
 	f := &state.follow
 	// A log that grows again while it is read is read again: the read out
 	// may have gone before it grew, and its last message would wait for
@@ -127,7 +128,7 @@ func tookLive(state *chatState, l *protocol.ChatLive, read func(then func())) {
 			// A follow begun again since has nothing out.
 			if f.waiting > 0 {
 				if f.waiting--; f.waiting == 0 {
-					state.live.Set(f.held)
+					signal.Set(state.live, f.held)
 				}
 			}
 		})
@@ -136,26 +137,26 @@ func tookLive(state *chatState, l *protocol.ChatLive, read func(then func())) {
 		f.held = reply
 		return
 	}
-	state.live.Set(reply)
+	signal.Set(state.live, reply)
 }
 
 // withLive is the turns logged, then those of the reply streaming: built
 // apart, so a frame of the stream builds only its own. thinking keeps the
 // line of what the agent is doing, which a session's dock says instead.
 func withLive(logged ggui.Readable[[]chatTurnItem], state *chatState, thinking bool) ggui.Readable[[]chatTurnItem] {
-	live := ggui.Derived(func() []chatTurnItem {
-		turns := liveTurns(state.live.Get())
+	live := ggui.Derived(func(read ggui.Read) []chatTurnItem {
+		turns := liveTurns(read.Get(state.live))
 		if !thinking {
 			turns = slices.DeleteFunc(turns, func(t chatTurnItem) bool { return t.Thinking })
 		}
 		return turns
 	})
-	return ggui.Derived(func() []chatTurnItem {
-		tail := live.Get()
+	return ggui.Derived(func(read ggui.Read) []chatTurnItem {
+		tail := read.Get(live)
 		if len(tail) == 0 {
-			return logged.Get()
+			return read.Get(logged)
 		}
-		return append(append([]chatTurnItem(nil), logged.Get()...), tail...)
+		return append(append([]chatTurnItem(nil), read.Get(logged)...), tail...)
 	})
 }
 

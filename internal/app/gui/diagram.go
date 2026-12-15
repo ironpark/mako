@@ -15,6 +15,7 @@ import (
 	dotstyle "github.com/zkrebbekx/go-mermaid"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // Diagrams a page's code blocks draw: a mermaid block, or a Graphviz one
@@ -59,7 +60,7 @@ func (h pageHost) Diagram(src, lang string) *ggui.StateValue[mdview.Image] {
 	if render == nil {
 		return nil
 	}
-	dark := h.m.dark.Get()
+	dark := signal.Get(h.m.dark)
 	m := h.m
 	// Kept by a hash of its source, not the source: a page rebuilt builds
 	// the key again for each of its diagrams.

@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -422,15 +423,15 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 	case protocol.ScopeProject:
 		p := m.spaces()
 		tabID := m.activeTabID()
-		mainScope := m.chrome.Scope.Get()
+		mainScope := signal.Get(m.chrome.Scope)
 		curScope := mainScope.scopeKey
 		scopedHere := curScope.Section != "" && (mainScope.Space == "" || mainScope.Space == p.spaceID(p.Space))
 		if sw != nil {
 			tabID = m.spaceWindowActiveTab(sw)
-			curScope = sw.scope.Get()
+			curScope = signal.Get(sw.scope)
 			scopedHere = curScope.Section != ""
 		}
-		docs, diffs := m.layout.Docs.Get(), m.layout.Diffs.Get()
+		docs, diffs := signal.Get(m.layout.Docs), signal.Get(m.layout.Diffs)
 		sessions := m.sessions.list()
 
 		if d, ok := docs[tabID]; ok && d.Root.Path != "" {
@@ -443,7 +444,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 				return protocol.ScopeProject + ":" + p.Projects[pl.At].ID
 			}
 		}
-		if pt, ok := m.layout.PluginTabs.Get()[tabID]; ok {
+		if pt, ok := signal.Get(m.layout.PluginTabs)[tabID]; ok {
 			if pt.Root.Path != "" {
 				if pl := placeIn(p.Projects, pt.Root.Node, pt.Root.Path, "", ""); pl.At >= 0 {
 					return protocol.ScopeProject + ":" + p.Projects[pl.At].ID
@@ -490,15 +491,15 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 			tabID := m.spaceWindowActiveTab(sw)
 			switch {
 			case isDocTab(tabID):
-				if r := m.layout.Docs.Get()[tabID].Root; r.Path != "" {
+				if r := signal.Get(m.layout.Docs)[tabID].Root; r.Path != "" {
 					return protocol.FolderScope(m.remoteID(r.Node), r.Path)
 				}
 			case isDiffTab(tabID):
-				if r := m.layout.Diffs.Get()[tabID].Root; r.Path != "" {
+				if r := signal.Get(m.layout.Diffs)[tabID].Root; r.Path != "" {
 					return protocol.FolderScope(m.remoteID(r.Node), r.Path)
 				}
 			case isPluginTab(tabID):
-				if pt, ok := m.layout.PluginTabs.Get()[tabID]; ok {
+				if pt, ok := signal.Get(m.layout.PluginTabs)[tabID]; ok {
 					if pt.Root.Path != "" {
 						return protocol.FolderScope(m.remoteID(pt.Root.Node), pt.Root.Path)
 					}
@@ -512,7 +513,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 					return protocol.FolderScope(m.remoteID(cur.GetNodeId()), dir)
 				}
 			}
-			if node, dir, ok := m.scopeKeyLocation(sw.scope.Get(), m.spaces()); ok && dir != "" {
+			if node, dir, ok := m.scopeKeyLocation(signal.Get(sw.scope), m.spaces()); ok && dir != "" {
 				return protocol.FolderScope(m.remoteID(node), dir)
 			}
 			return ""
@@ -562,7 +563,7 @@ func (m *model) scopeOptions(kind string) []scopeOption {
 			}
 		}
 	case protocol.ScopeFolder:
-		if roots := m.Roots.Get().Roots; len(roots) > 0 {
+		if roots := signal.Get(m.Roots).Roots; len(roots) > 0 {
 			for _, r := range roots {
 				if r.Path == "" {
 					continue
@@ -635,7 +636,7 @@ func (m *model) scopeLabel(scopeKey string) string {
 		if !ok {
 			return id
 		}
-		for _, r := range m.Roots.Get().Roots {
+		for _, r := range signal.Get(m.Roots).Roots {
 			if r.Path == path && (m.remoteID(r.Node) == node || (node == protocol.LocalScopeNode && m.remoteID(r.Node) == "")) {
 				if r.Label != "" {
 					return r.Label
@@ -650,7 +651,7 @@ func (m *model) scopeLabel(scopeKey string) string {
 // activeLocale returns the active GUI locale (BCP-47 tag), reacting to m.Prefs
 // language changes while also honoring direct i18n.Set overrides in tests.
 func (m *model) activeLocale() string {
-	p := m.Prefs.Get()
+	p := signal.Get(m.Prefs)
 	if p.Language != "" && p.Language != "system" {
 		return i18n.Resolve(p.Language)
 	}
@@ -659,7 +660,7 @@ func (m *model) activeLocale() string {
 
 // currentLocale returns the active GUI locale without subscribing to m.Prefs.
 func (m *model) currentLocale() string {
-	p := ggui.Peek(m.Prefs)
+	p := signal.Peek(m.Prefs)
 	if p.Language != "" && p.Language != "system" {
 		return i18n.Resolve(p.Language)
 	}
@@ -722,7 +723,7 @@ func provenanceBadge(m *model, origin blockOrigin) ggui.Widget {
 // and at.Solo is propagated to WatchBlock.Standalone.
 func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope string, props map[string]any, at blockPlace) blockView {
 	pinned := pinnedBlockScope(blockScope, props)
-	resolved := ggui.Derived(func() string {
+	resolved := ggui.Derived(func(read ggui.Read) string {
 		if !isScoped(blockScope) {
 			return ""
 		}
@@ -734,7 +735,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 	// Each scope has a cache entry with a form of its own. The view draws
 	// the entry of the scope it shows and, switching scope, swaps to the
 	// other entry by reference: the scope left keeps its form untouched.
-	initScope := ggui.Untrack(resolved.Get)
+	initScope := signal.Peek(resolved)
 	initEntry := m.cachedBlock(name, initScope)
 	if initEntry == nil || initEntry.form == nil {
 		m.saveCachedBlock(name, initScope, blockFeed{Scope: initScope}, newBlockForm())
@@ -745,13 +746,13 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		initFeed = blockFeed{Scope: initScope}
 	}
 	entry := ggui.State(initEntry)
-	formOf := func() *blockForm { return entry.Get().form }
+	formOf := func() *blockForm { return signal.Get(entry).form }
 	feed := ggui.State(initFeed)
 	solo := ggui.State(at.Solo)
 
 	currentUpdate := func() *protocol.BlockUpdate {
-		f := feed.Get()
-		scopeKey := resolved.Get()
+		f := signal.Get(feed)
+		scopeKey := signal.Get(resolved)
 		if f.Scope == scopeKey {
 			return f.Update
 		}
@@ -766,27 +767,27 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 	if name == gitPluginBlock && at.SpaceWindow != nil {
 		viewerInst = gitViewerInstance(at.SpaceWindow)
 	}
-	viewerParams := ggui.Derived(func() string {
+	viewerParams := ggui.Derived(func(read ggui.Read) string {
 		if name != gitPluginBlock {
 			return ""
 		}
-		return m.gitViewerSessionParams(at.SpaceWindow, resolved.Get())
+		return m.gitViewerSessionParams(at.SpaceWindow, read.Get(resolved))
 	})
 
-	body := ggui.Component(func() ggui.Widget {
-		ggui.Effect(func() ggui.Cleanup {
-			scopeKey := resolved.Get()
+	body := ggui.Component(func(build ggui.Build) ggui.Widget {
+		build.Effect(func(read ggui.Read) ggui.Cleanup {
+			scopeKey := read.Get(resolved)
 			locale := m.activeLocale()
-			isSolo := solo.Get()
-			params := viewerParams.Get()
+			isSolo := read.Get(solo)
+			params := read.Get(viewerParams)
 			gen := blockTreeGen.Add(1)
 			cached := m.acquireCachedBlock(name, scopeKey)
-			entry.Set(cached)
-			if ggui.Peek(feed).Scope != scopeKey {
+			signal.Set(entry, cached)
+			if signal.Peek(feed).Scope != scopeKey {
 				if cached.feed.Scope == scopeKey {
-					feed.Set(cached.feed)
+					signal.Set(feed, cached.feed)
 				} else {
-					feed.Set(blockFeed{Scope: scopeKey})
+					signal.Set(feed, blockFeed{Scope: scopeKey})
 				}
 			}
 			release := func() { m.releaseCachedBlock(cached) }
@@ -794,7 +795,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 				clearBlockTree(m, name, scopeKey, 0)
 				return release // empty-scope: do not open a stream
 			}
-			if cur := ggui.Peek(feed); cur.Scope == scopeKey && cur.Update != nil && cur.Update.GetTree() != nil {
+			if cur := signal.Peek(feed); cur.Scope == scopeKey && cur.Update != nil && cur.Update.GetTree() != nil {
 				recordBlockTree(m, name, scopeKey, cur.Update.GetTree(), gen)
 			}
 			if m.post == nil && watchBlockFunc == nil && watchBlockRequestFunc == nil {
@@ -812,7 +813,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 					}
 					recordBlockTree(m, name, scopeKey, u.GetTree(), gen)
 					var next blockFeed
-					feed.Update(func(f blockFeed) blockFeed {
+					signal.Update(feed, func(f blockFeed) blockFeed {
 						next = blockFeed{Update: u, Scope: scopeKey, Seq: f.Seq + 1}
 						return next
 					})
@@ -830,7 +831,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 			}
 		})
 		return ggui.Reactive(func() ggui.Widget {
-			scopeKey := resolved.Get()
+			scopeKey := signal.Get(resolved)
 			u := currentUpdate()
 			st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: scopeKey}
 			return blockBodyContentIn(m, name, viewerInst, origin, st, u, formOf(), true, at.SpaceWindow)
@@ -840,14 +841,14 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 	tools := ggui.Reactive(func() ggui.Widget {
 		u := currentUpdate()
 		if !pluginUpdateShowsTree(u) {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		tree := u.GetTree()
 		tb, _ := liftToolbar(tree)
 		if tb == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		return renderTreeNodeInstanceIn(m, name, resolved.Get(), viewerInst, origin.plugin, formOf(), tree, tb, at.SpaceWindow)
+		return renderTreeNodeInstanceIn(m, name, signal.Get(resolved), viewerInst, origin.plugin, formOf(), tree, tb, at.SpaceWindow)
 	})
 
 	var accessory ggui.Widget
@@ -855,14 +856,14 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		accessory = ggui.Reactive(func() ggui.Widget {
 			var parts []ggui.Widget
 			if showScopeChip {
-				st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: resolved.Get()}
+				st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: signal.Get(resolved)}
 				parts = append(parts, blockScopeChip(m, name, st))
 			}
 			if badge := provenanceBadge(m, origin); badge != nil {
 				parts = append(parts, badge)
 			}
 			if len(parts) == 0 {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			if len(parts) == 1 {
 				return parts[0]
@@ -871,7 +872,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		})
 	}
 
-	hasToolbar := ggui.Derived(func() bool {
+	hasToolbar := ggui.Derived(func(read ggui.Read) bool {
 		u := currentUpdate()
 		if !pluginUpdateShowsTree(u) {
 			return false
@@ -880,14 +881,14 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		return tb != nil
 	})
 
-	hasTools := ggui.Derived(func() bool {
+	hasTools := ggui.Derived(func(read ggui.Read) bool {
 		if hasStaticAccessory {
 			return true
 		}
-		return hasToolbar.Get()
+		return read.Get(hasToolbar)
 	})
 
-	titleInToolsOf := ggui.Derived(func() bool {
+	titleInToolsOf := ggui.Derived(func(read ggui.Read) bool {
 		u := currentUpdate()
 		if !pluginUpdateShowsTree(u) {
 			return false
@@ -895,18 +896,18 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		return u.GetChrome() == "toolbar"
 	})
 
-	menu := func() []ggui.Widget {
-		var items []ggui.Widget
+	menu := func() []ui.MenuEntry {
+		var items []ui.MenuEntry
 		if origin.plugin != "" {
 			pid := origin.plugin
 			if p := m.pluginOf(pid); p != nil && !p.GetInstalled() && !p.GetBundled() {
-				items = append(items, ui.MenuItem(T("Reload block"), func() {
+				items = append(items, ui.MenuItem(T("Reload block"), func(ggui.UI) {
 					m.actOnPlugin(&protocol.PluginAction{PluginId: pid, Op: protocol.PluginReload})
 				}))
 			}
 			if showScopeChip {
-				st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: ggui.Untrack(resolved.Get)}
-				items = append(items, ui.MenuSub(T("Pin scope"), blockScopeMenuItems(m, name, st)...))
+				st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: signal.Peek(resolved)}
+				items = append(items, ui.Submenu(T("Pin scope"), blockScopeMenuItems(m, name, st)...))
 			}
 		}
 		return items
@@ -926,9 +927,9 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 // treeBlock follows a block of a tree while it is drawn inside the standalone
 // card frame (for contexts without layout chrome such as previews and tests).
 func treeBlock(m *model, name string, origin blockOrigin, title, blockScope string, props map[string]any) ggui.Widget {
-	return ggui.Component(func() ggui.Widget {
+	return ggui.Component(func(build ggui.Build) ggui.Widget {
 		pinned := pinnedBlockScope(blockScope, props)
-		resolved := ggui.Derived(func() string {
+		resolved := ggui.Derived(func(read ggui.Read) string {
 			if !isScoped(blockScope) {
 				return ""
 			}
@@ -940,14 +941,14 @@ func treeBlock(m *model, name string, origin blockOrigin, title, blockScope stri
 		feed := ggui.State(blockFeed{})
 		// A scope switch starts a fresh form; the old one is closed.
 		form := ggui.State(newBlockForm())
-		ggui.OnCleanup(func() { ggui.Peek(form).close() })
-		ggui.Effect(func() ggui.Cleanup {
-			scopeKey := resolved.Get()
+		build.OnCleanup(func() { signal.Peek(form).close() })
+		build.Effect(func(read ggui.Read) ggui.Cleanup {
+			scopeKey := read.Get(resolved)
 			locale := m.activeLocale()
-			if ggui.Peek(feed).Scope != scopeKey {
-				feed.Set(blockFeed{Scope: scopeKey})
-				old := ggui.Peek(form)
-				form.Set(newBlockForm())
+			if signal.Peek(feed).Scope != scopeKey {
+				signal.Set(feed, blockFeed{Scope: scopeKey})
+				old := signal.Peek(form)
+				signal.Set(form, newBlockForm())
 				old.close()
 			}
 			if isScoped(blockScope) && scopeKey == "" {
@@ -968,7 +969,7 @@ func treeBlock(m *model, name string, origin blockOrigin, title, blockScope stri
 						return
 					}
 					recordBlockTree(m, name, scopeKey, u.GetTree(), gen)
-					feed.Update(func(f blockFeed) blockFeed {
+					signal.Update(feed, func(f blockFeed) blockFeed {
 						return blockFeed{Update: u, Scope: scopeKey, Seq: f.Seq + 1}
 					})
 				})
@@ -979,14 +980,14 @@ func treeBlock(m *model, name string, origin blockOrigin, title, blockScope stri
 			}
 		})
 		return ggui.Reactive(func() ggui.Widget {
-			f := feed.Get()
-			scopeKey := resolved.Get()
+			f := signal.Get(feed)
+			scopeKey := signal.Get(resolved)
 			var u *protocol.BlockUpdate
 			if f.Scope == scopeKey {
 				u = f.Update
 			}
 			st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: scopeKey}
-			return blockFrame(m, name, origin, title, st, u, form.Get())
+			return blockFrame(m, name, origin, title, st, u, signal.Get(form))
 		})
 	})
 }
@@ -1188,14 +1189,14 @@ func blockFrame(m *model, name string, origin blockOrigin, title string, st bloc
 		pid := origin.plugin
 		if p := m.pluginOf(pid); p != nil && !p.GetInstalled() && !p.GetBundled() {
 			headItems = append(headItems, ui.Tooltip(
-				ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+				ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func(ggui.UI) {
 					m.actOnPlugin(&protocol.PluginAction{PluginId: pid, Op: protocol.PluginReload})
 				}).Ghost().Pad(3).Radius(5).Name(T("Reload block")),
 				T("Reload block"),
 			))
 		}
 		headItems = append(headItems, ui.Tooltip(
-			ui.ButtonWith(icon("x").Size(12).Color(skin.Muted), func() {
+			ui.ButtonWith(icon("x").Size(12).Color(skin.Muted), func(ggui.UI) {
 				m.removePluginBlock(name)
 			}).Ghost().Pad(3).Radius(5).Name(T("Close block")),
 			T("Close block"),
@@ -1257,10 +1258,10 @@ func scopeEmptyChipLabel(kind string) string {
 
 // blockScopeMenuItems returns the menu items for switching between Follow
 // active and Pin to a target (shared by blockScopeChip and Pin scope submenus).
-func blockScopeMenuItems(m *model, name string, st blockScopeState) []ggui.Widget {
+func blockScopeMenuItems(m *model, name string, st blockScopeState) []ui.MenuEntry {
 	opts := m.scopeOptions(st.BlockScope)
-	items := []ggui.Widget{
-		ui.MenuItem(scopeFollowLabel(st.BlockScope), func() {
+	items := []ui.MenuEntry{
+		ui.MenuItem(scopeFollowLabel(st.BlockScope), func(ggui.UI) {
 			m.setPluginBlockScope(name, st.Pinned, "")
 		}).Checked(st.Pinned == ""),
 		ui.MenuSeparator(),
@@ -1277,18 +1278,18 @@ func blockScopeMenuItems(m *model, name string, st blockScopeState) []ggui.Widge
 		default:
 			none = T("No sessions available")
 		}
-		items = append(items, ui.MenuItem(none, func() {}).Disabled(true))
+		items = append(items, ui.MenuItem(none, func(ggui.UI) {}).Disabled(true))
 	} else {
 		for _, opt := range opts {
 			key := opt.Key
-			items = append(items, ui.MenuItem(Tf("Pin to %s", opt.Label), func() {
+			items = append(items, ui.MenuItem(Tf("Pin to %s", opt.Label), func(ggui.UI) {
 				m.setPluginBlockScope(name, st.Pinned, key)
 			}).Checked(st.Pinned == key))
 		}
 	}
 	if st.Pinned != "" && !slices.ContainsFunc(opts, func(o scopeOption) bool { return o.Key == st.Pinned }) {
 		pinnedKey := st.Pinned
-		items = append(items, ui.MenuItem(Tf("Pin to %s", m.scopeLabel(pinnedKey)), func() {
+		items = append(items, ui.MenuItem(Tf("Pin to %s", m.scopeLabel(pinnedKey)), func(ggui.UI) {
 			m.setPluginBlockScope(name, st.Pinned, pinnedKey)
 		}).Checked(true))
 	}
@@ -1352,10 +1353,10 @@ func emptyScopeCard(m *model, name string, st blockScopeState) ggui.Widget {
 	}
 	if name != gitPluginBlock {
 		if opts := m.scopeOptions(st.BlockScope); len(opts) > 0 {
-			items := make([]ggui.Widget, 0, len(opts))
+			items := make([]ui.MenuEntry, 0, len(opts))
 			for _, opt := range opts {
 				key := opt.Key
-				items = append(items, ui.MenuItem(opt.Label, func() {
+				items = append(items, ui.MenuItem(opt.Label, func(ggui.UI) {
 					m.setPluginBlockScope(name, st.Pinned, key)
 				}))
 			}
@@ -1364,7 +1365,7 @@ func emptyScopeCard(m *model, name string, st blockScopeState) ggui.Widget {
 				widget.Text(pinLabel).Size(12.5).NoWrap(),
 				icon("chevron-down").Size(13).Color(skin.Muted),
 			).Gap(6).Align(widget.AlignCenter)
-			rows = append(rows, widget.Box().Height(4), ui.MenuWith(face, items...).Name(pinLabel))
+			rows = append(rows, widget.EmptyBox().Height(4), ui.MenuWith(face, items...).Name(pinLabel))
 		}
 	}
 	return widget.Center(widget.Box(widget.Column(rows...).Gap(6).Align(widget.AlignCenter)).
@@ -1402,13 +1403,13 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 		return pluginAsks(m, m.pluginOf(id))
 	case protocol.PluginDenied:
 		return pluginNote(T("You refused what this plugin asks for."),
-			ui.Button(T("Review in Settings"), func() { m.openSettings("plugins") }).Outline())
+			ui.Button(T("Review in Settings"), func(ggui.UI) { m.openSettings("plugins") }).Outline())
 	case protocol.PluginBlocked:
 		return pluginNote(Tf("This plugin is stopped: %s.", u.GetError()),
-			ui.Button(T("Review in Settings"), func() { m.openSettings("plugins") }).Outline())
+			ui.Button(T("Review in Settings"), func(ggui.UI) { m.openSettings("plugins") }).Outline())
 	case protocol.PluginDisabled:
 		return pluginNote(T("This plugin is disabled."),
-			ui.Button(T("Enable"), func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginEnable}) }).Outline())
+			ui.Button(T("Enable"), func(ggui.UI) { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginEnable}) }).Outline())
 	}
 	var rows []ggui.Widget
 	if u.GetError() != "" {
@@ -1442,7 +1443,7 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 	} else if u.GetError() == "" {
 		rows = append(rows, widget.Expanded(emptyNote("loader-circle", T("Starting…"))))
 	} else {
-		rows = append(rows, widget.Expanded(widget.Box()))
+		rows = append(rows, widget.Expanded(widget.EmptyBox()))
 	}
 	return widget.Column(rows...).Stretch()
 }
@@ -1464,7 +1465,7 @@ func pluginError(m *model, id string, u *protocol.BlockUpdate) ggui.Widget {
 	).Gap(3).Stretch()
 	row := []ggui.Widget{icon("shield-alert").Size(15).Color(tone), widget.Expanded(text)}
 	if u.GetState() == protocol.PluginFailed {
-		row = append(row, ui.Button(T("Restart"), func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginEnable}) }).Outline())
+		row = append(row, ui.Button(T("Restart"), func(ggui.UI) { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginEnable}) }).Outline())
 	}
 	return widget.Column(widget.Box(widget.Row(row...).Gap(8)).Pad(8, 10), hline()).Stretch()
 }
@@ -1493,10 +1494,10 @@ func pluginAsks(m *model, p *protocol.PluginInfo) ggui.Widget {
 			chip(perm)).Gap(8).Align(widget.AlignCenter))
 	}
 	id := p.GetId()
-	rows = append(rows, widget.Box().Height(4), widget.Row(
+	rows = append(rows, widget.EmptyBox().Height(4), widget.Row(
 		widget.Spacer(),
-		ui.Button(T("Deny"), func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginDeny}) }).Outline(),
-		ui.Button(T("Allow"), func() { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginGrant}) }),
+		ui.Button(T("Deny"), func(ggui.UI) { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginDeny}) }).Outline(),
+		ui.Button(T("Allow"), func(ggui.UI) { m.actOnPlugin(&protocol.PluginAction{PluginId: id, Op: protocol.PluginGrant}) }),
 	).Gap(8))
 	return widget.Padding(widget.Column(rows...).Gap(8).Stretch(), 12, 14)
 }
@@ -1572,7 +1573,7 @@ func (h guiBlockHost) CodeWidget(src, lang string) ggui.Widget {
 		}
 		fontSz := 12.0
 		if h.m.Prefs != nil {
-			if fs := ggui.Peek(h.m.Prefs).FontSize; fs > 0 {
+			if fs := signal.Peek(h.m.Prefs).FontSize; fs > 0 {
 				fontSz = max(fs-1, 11)
 			}
 		}
@@ -1586,11 +1587,11 @@ func (h guiBlockHost) DiffRows(diff *protocol.Diff, split, wrap bool, selIdx int
 	if selIdx >= 0 && diff != nil && selIdx < len(diff.GetLines()) {
 		sel = lineSel{From: selIdx, To: selIdx}
 	}
-	return diffRows(diff, diffMode{Split: split, Wrap: wrap}, sel, onPick, func(int) ggui.Widget { return widget.Box() })
+	return diffRows(diff, diffMode{Split: split, Wrap: wrap}, sel, onPick, func(int) ggui.Widget { return widget.EmptyBox() })
 }
 
-func (h guiBlockHost) Dialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget {
-	return keyedDialog(open, content)
+func (h guiBlockHost) Dialog(title string, content ggui.Widget) ui.DialogOverlay {
+	return ui.Dialog(title, skin.ScrollControls(content))
 }
 
 func (h guiBlockHost) HasSession(sessionID string) bool {
@@ -1603,8 +1604,8 @@ func (h guiBlockHost) HasSession(sessionID string) bool {
 
 func (h guiBlockHost) leavePluginSidebarPage() {
 	if h.sw != nil {
-		if h.sw.sidebarPage != nil && ggui.Peek(h.sw.sidebarPage) != "" {
-			h.sw.sidebarPage.Set("")
+		if h.sw.sidebarPage != nil && signal.Peek(h.sw.sidebarPage) != "" {
+			signal.Set(h.sw.sidebarPage, "")
 		}
 		return
 	}
@@ -1684,27 +1685,27 @@ func (p pluginPage) OpenExternal(dest string) { p.Open(dest) }
 // LinkMenu implements mdview.LinkMenuHost for plugin-rendered Markdown.
 // It never delegates to pageHost.LinkMenu so plugin Markdown cannot expose
 // host file actions or launch non-HTTP(S) OS protocol handlers.
-func (p pluginPage) LinkMenu(dest string) []ggui.Widget {
+func (p pluginPage) LinkMenu(dest string) []ui.MenuEntry {
 	if dest == "" || strings.HasPrefix(dest, "#") {
 		return nil
 	}
 	if isHTTPURL(dest) {
-		return []ggui.Widget{
-			ui.MenuItem(T("Open in browser"), func() { p.Open(dest) }),
-			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+		return []ui.MenuEntry{
+			ui.MenuItem(T("Open in browser"), func(ggui.UI) { p.Open(dest) }),
+			ui.MenuItem(T("Copy link"), func(ggui.UI) { ggui.CurrentClipboard().Write(dest) }),
 		}
 	}
 	if p.onLink != nil {
-		return []ggui.Widget{
-			ui.MenuItem(T("Open link"), func() { p.onLink(dest) }),
-			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+		return []ui.MenuEntry{
+			ui.MenuItem(T("Open link"), func(ggui.UI) { p.onLink(dest) }),
+			ui.MenuItem(T("Copy link"), func(ggui.UI) { ggui.CurrentClipboard().Write(dest) }),
 		}
 	}
 	if !hasOtherScheme(dest) {
 		return nil
 	}
-	return []ggui.Widget{
-		ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+	return []ui.MenuEntry{
+		ui.MenuItem(T("Copy link"), func(ggui.UI) { ggui.CurrentClipboard().Write(dest) }),
 	}
 }
 
@@ -1731,7 +1732,7 @@ func missingPluginBlock(m *model, name string) ggui.Widget {
 				Version:     l.GetVersion(),
 				Registry:    registryLabel(registry),
 				Fingerprint: shortFingerprint(l.GetFingerprint()),
-				Busy:        func() bool { return m.store.Busy.Get()[id] },
+				Busy:        func() bool { return signal.Get(m.store.Busy)[id] },
 				Install:     func() { m.installPlugin(protocol.InstallOp, id, registry) },
 			})
 		}
@@ -1744,16 +1745,6 @@ func missingPluginBlock(m *model, name string) ggui.Widget {
 
 // Thin wrappers delegating to internal/gui/blockview so existing callers
 // across internal/gui keep compiling unchanged.
-
-type looseHeight struct{ child ggui.Widget }
-
-func (w looseHeight) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return blockview.LooseHeight{Child: w.child}.Layout(c, env)
-}
-
-func (w looseHeight) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	blockview.LooseHeight{Child: w.child}.Paint(dst, r)
-}
 
 func errorText(err error) string                         { return blockview.ErrorText(err) }
 func pluginIcon(name string) *icons.Widget               { return blockview.PluginIcon(name) }

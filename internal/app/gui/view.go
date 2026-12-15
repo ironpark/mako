@@ -12,7 +12,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -38,10 +40,10 @@ const (
 // the top when it changes, so every label is drawn in the new one.
 func build(m *model) ggui.Widget {
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
-	return ggui.Keyed(lang, func(code string) ggui.Widget {
+	return m.themed(ggui.Remount(lang, func(_ ggui.Build, code string) ggui.Widget {
 		i18n.Set(code)
 		return window(m)
-	})
+	}))
 }
 
 func window(m *model) ggui.Widget {
@@ -85,7 +87,7 @@ func window(m *model) ggui.Widget {
 		shellDialog(m),
 		searchDialog(m),
 		paletteDialog(m),
-		m.toaster,
+		m.toaster.Widget(),
 		quickOpenDialog(m),
 		extensionsDialog(m),
 	).Expand())
@@ -99,7 +101,7 @@ func vline() ggui.Widget { return ui.Divider().Vertical() }
 
 // iconButton is a borderless square button around an icon, with a tooltip.
 func iconButton(name, label string, onTap func()) ggui.Widget {
-	return ui.Tooltip(ui.ButtonWith(icon(name), onTap).Ghost().Pad(6).Radius(6).Name(label), label)
+	return ui.Tooltip(ui.ButtonWith(icon(name), signal.Action(onTap)).Ghost().Pad(6).Radius(6).Name(label), label)
 }
 
 // hiddenFilesToggle shows or hides the files whose names start with a dot,
@@ -110,7 +112,7 @@ func hiddenFilesToggle(m *model) ggui.Widget {
 		label := pick(shown, T("Hide hidden files"), T("Show hidden files"))
 		glyph := widget.Text(".*").Font(ggui.DefaultMonoFont()).Size(13).Weight(ggui.WeightSemibold).
 			Color(pick[color.Color](shown, skin.AccentBright, skin.ExtraMuted)).NoWrap()
-		button := ui.ButtonWith(widget.Box(widget.Center(glyph)).Size(16, 16), m.toggleHidden).Ghost().Pad(6).Radius(6).Name(label)
+		button := ui.ButtonWith(widget.Box(widget.Center(glyph)).Size(16, 16), signal.Action(m.toggleHidden)).Ghost().Pad(6).Radius(6).Name(label)
 		return ui.Tooltip(button, label)
 	})
 }
@@ -175,10 +177,10 @@ func underTitlebar(m *model, child ggui.Widget) ggui.Widget {
 func underTitlebarRoom(m *model, room ggui.Readable[float64], child ggui.Widget) ggui.Widget {
 	bar := ggui.View(room, func(r float64) ggui.Widget {
 		if r <= 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Column(
-			titlebar(m, widget.Box().BindHeight(m.headerHeightVal()).Fill(skin.Surface0)),
+			titlebar(m, widget.EmptyBox().BindHeight(m.headerHeightVal()).Fill(skin.Surface0)),
 			hline(),
 		).Stretch()
 	})
@@ -190,7 +192,7 @@ func underTitlebarRoom(m *model, room ggui.Readable[float64], child ggui.Widget)
 // The sidebar: the space's projects over its agents, a divider between
 // them to drag; see sidebartree.go and sidebaragents.go.
 func sidebar(m *model) ggui.Widget {
-	return ggui.Component(func() ggui.Widget { return sidebarIn(m, spaceTint(m)) })
+	return ggui.Component(func(ggui.Build) ggui.Widget { return sidebarIn(m, spaceTint(m)) })
 }
 
 // sidebarIn is the sidebar washed in tint, the colour of its space, from
@@ -199,16 +201,16 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	// The traffic lights take the start of the header, where the window
 	// has no title bar of its own and the sidebar sits on its left edge.
 	titleRoom := m.titlebarRoom()
-	room := ggui.Derived(func() float64 {
-		if leadingNode(m.layout.ShownDoc.Get()) != layoutdoc.SidebarNode {
+	room := ggui.Derived(func(read ggui.Read) float64 {
+		if leadingNode(read.Get(m.layout.ShownDoc)) != layoutdoc.SidebarNode {
 			return 0
 		}
-		return titleRoom.Get()
+		return read.Get(titleRoom)
 	})
 	header := titlebar(m, widget.Box(widget.Row(
 		titlebarGap(room, 10),
 		icon("messages-square").Size(17),
-		widget.Expanded(widget.Align(spaceSwitcher(m)).Left().ShrinkHeight()),
+		widget.Expanded(widget.HugY(widget.Align(spaceSwitcher(m)).Left())),
 		waitingPill(m),
 		addProjectMenu(m),
 	).Gap(6).Align(widget.AlignCenter)).Pad(0, 8, 0, 0).BindHeight(m.headerHeightVal()))
@@ -221,18 +223,18 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	// those beside, there only while a swipe moves the sidebar. Each is
 	// made for a space, so its scrolls are that space's.
 	body := func(by int) ggui.Widget {
-		space := ggui.Derived(func() int {
+		space := ggui.Derived(func(read ggui.Read) int {
 			p := m.spaces()
-			if i := p.Space + by; p.hasSpace(i) && (by == 0 || swipe.moving.Get()) {
+			if i := p.Space + by; p.hasSpace(i) && (by == 0 || read.Get(swipe.moving)) {
 				return i
 			}
 			return -1
 		})
-		return ggui.Keyed(space, func(i int) ggui.Widget {
+		return ggui.Remount(space, func(_ ggui.Build, i int) ggui.Widget {
 			if i < 0 {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
-			return &sidebarBody{top: projectsPanel(m, st, i), grip: sidebarGrip(m), bottom: agentsPanel(m, st, i), split: m.chrome.SidebarSplit}
+			return surface.Widget(&sidebarBody{top: projectsPanel(m, st, i), grip: sidebarGrip(m), bottom: agentsPanel(m, st, i), split: m.chrome.SidebarSplit})
 		})
 	}
 	defaultBody := widget.Stack(
@@ -253,7 +255,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 		return widget.Box(column).Fill(skin.Sidebar).Gradient(spaceWash(c))
 	})
 	// The menus' faces sit on the sidebar's fill, not the page's.
-	return uitheme.Override(func(t *uitheme.Theme) { t.Bg = t.Sidebar }, swipe.area(washed))
+	return uitheme.Override(func(t *uitheme.Tokens) { t.Bg = t.Sidebar }, swipe.area(washed))
 }
 
 // The sidebar's projects are sidebarSplit tall until the divider under
@@ -279,11 +281,11 @@ type sidebarBody struct {
 
 func (b *sidebarBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w, h := c.MaxW, c.MaxH
-	b.gripH = b.grip.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
-	b.topH = max(min(b.split.Get(), h-b.gripH-minSidebarAgents), 0)
+	b.gripH = ggui.MeasureWidget(b.grip, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
+	b.topH = max(min(signal.Get(b.split), h-b.gripH-minSidebarAgents), 0)
 	b.bottomH = max(h-b.topH-b.gripH, 0)
-	b.top.Layout(ggui.Tight(ggui.Sz(w, b.topH)), env)
-	b.bottom.Layout(ggui.Tight(ggui.Sz(w, b.bottomH)), env)
+	ggui.MeasureWidget(b.top, ggui.Tight(ggui.Sz(w, b.topH)), env)
+	ggui.MeasureWidget(b.bottom, ggui.Tight(ggui.Sz(w, b.bottomH)), env)
 	return c.Constrain(ggui.Sz(w, h))
 }
 
@@ -304,17 +306,17 @@ func sidebarGrip(m *model) ggui.Widget {
 	hover := ggui.State(false)
 	handle := ggui.View(hover, func(h bool) ggui.Widget {
 		c := pick[color.Color](h, skin.Surface3, color.Transparent)
-		return widget.Box(widget.Center(widget.Box().Size(32, 3).Radius(1.5).Fill(c))).Height(8)
+		return widget.Box(widget.Center(widget.EmptyBox().Size(32, 3).Radius(1.5).Fill(c))).Height(8)
 	})
 	var from, start float64
-	return widget.Pointer(widget.Column(hline(), handle).Stretch()).Cursor(ggui.CursorShapeNSResize).OnHover(hover.Set).
-		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, ggui.Peek(m.chrome.SidebarSplit) }).
+	return widget.Pointer(widget.Column(hline(), handle).Stretch()).Cursor(ggui.CursorShapeNSResize).OnHover(signal.Setter(hover)).
+		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.Y, signal.Peek(m.chrome.SidebarSplit) }).
 		OnDrag(func(ev ggui.PointerEvent) {
-			m.chrome.SidebarSplit.Set(min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
+			signal.Set(m.chrome.SidebarSplit, min(max(start+ev.Pos.Y-from, minSidebarSplit), maxSidebarSplit))
 		}).
 		OnUp(func(ggui.PointerEvent) {
-			h := ggui.Peek(m.chrome.SidebarSplit)
-			m.Prefs.Update(func(p prefs) prefs { p.SidebarSplit = h; return p })
+			h := signal.Peek(m.chrome.SidebarSplit)
+			signal.Update(m.Prefs, func(p prefs) prefs { p.SidebarSplit = h; return p })
 		})
 }
 
@@ -354,7 +356,7 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 		return
 	}
 	r := keptProject{Node: node, Path: dir}
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		if !slices.ContainsFunc(p.Projects, func(o keptProject) bool { return o.fileRoot == r.fileRoot }) {
 			p.Projects = append(slices.Clone(p.Projects), r)
 		}
@@ -366,7 +368,7 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 		return
 	}
 	key := sectionKey(defs, implicitKey(node, dir, ""))
-	if _, ok := ggui.Peek(m.Spaces).Looks[key]; !ok {
+	if _, ok := signal.Peek(m.Spaces).Looks[key]; !ok {
 		m.setLook(key, randomLook())
 	}
 	// Added in a space, it goes in that one, unless it was moved before.
@@ -387,7 +389,7 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 
 func sidebarFooter(m *model) ggui.Widget {
 	host := ggui.Reactive(func() ggui.Widget {
-		c, d := m.sessions.conn(), m.settings.DaemonState.Get()
+		c, d := m.sessions.conn(), signal.Get(m.settings.DaemonState)
 		name := c.Self.GetName()
 		switch {
 		case d.Starting:
@@ -432,11 +434,11 @@ func workspaceHeader(m *model) ggui.Widget {
 		sel := m.layout.activeTab()
 		switch {
 		case isDocTab(sel):
-			return docHeader(m, sel, m.layout.Docs.Get()[sel])
+			return docHeader(m, sel, signal.Get(m.layout.Docs)[sel])
 		case isDiffTab(sel):
-			return diffHeaderBar(m, sel, m.layout.Diffs.Get()[sel])
+			return diffHeaderBar(m, sel, signal.Get(m.layout.Diffs)[sel])
 		case isPluginTab(sel):
-			return pluginTabHeaderBar(m, sel, m.layout.PluginTabs.Get()[sel])
+			return pluginTabHeaderBar(m, sel, signal.Get(m.layout.PluginTabs)[sel])
 		}
 		s, ok := sessionIn(m.sessions.list(), sel)
 		if !ok {
@@ -461,25 +463,25 @@ func workspaceHeader(m *model) ggui.Widget {
 		if tasks := tasksMenu(m, s); tasks != nil {
 			row = append(row, tasks)
 		}
-		var menuEntries []ggui.Widget
+		var menuEntries []ui.MenuEntry
 		if s.GetState() == protocol.StateExited && nodeSupportsRevision(m.sessions.conn(), m.sessions.nodes(), s.GetNodeId(), protocol.RevisionResumeSession) {
 			resuming := m.sessions.isResuming(id)
-			menuEntries = append(menuEntries, ui.MenuItem(resumeActionLabel(s, resuming), func() { m.resumeSession(id) }).Disabled(resuming))
+			menuEntries = append(menuEntries, ui.MenuItem(resumeActionLabel(s, resuming), func(ggui.UI) { m.resumeSession(id) }).Disabled(resuming))
 		}
 		menuEntries = append(menuEntries,
-			ui.MenuItem(T("Rename…"), func() { m.askRename(id) }),
+			ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askRename(id) }),
 		)
 		if ok, _ := m.canSwitchAgent(id); ok {
-			menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func() { m.askSwitchAgent(id, "") }))
+			menuEntries = append(menuEntries, ui.MenuItem(T("Switch agent…"), func(ggui.UI) { m.askSwitchAgent(id, "") }))
 		}
 		if ok, _ := m.canPromoteToWorktree(id); ok {
-			menuEntries = append(menuEntries, ui.MenuItem(T("Move to worktree…"), func() { m.askPromoteWorktree(id) }))
+			menuEntries = append(menuEntries, ui.MenuItem(T("Move to worktree…"), func(ggui.UI) { m.askPromoteWorktree(id) }))
 		}
 		menuEntries = append(menuEntries,
-			ui.MenuItem(T("Detach tab"), func() { m.closeTab(id) }),
-			ui.MenuItem(T("Show details"), m.chrome.showDetails),
+			ui.MenuItem(T("Detach tab"), func(ggui.UI) { m.closeTab(id) }),
+			ui.MenuItem(T("Show details"), signal.Action(m.chrome.showDetails)),
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Kill session"), func() { m.askKill(id) }),
+			ui.MenuItem(T("Kill session"), func(ggui.UI) { m.askKill(id) }),
 		)
 		return widget.Row(append(row,
 			iconMenu(ui.MenuWith(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))...,
@@ -489,11 +491,11 @@ func workspaceHeader(m *model) ggui.Widget {
 	// window's left edge and leaves the traffic lights their room.
 	swapped := ggui.Map(m.layout.ShownDoc, sidebarsSwapped)
 	titleRoom := m.titlebarRoom()
-	room := ggui.Derived(func() float64 {
-		if m.leadingPanelOpen(m.layout.ShownDoc.Get()) {
+	room := ggui.Derived(func(read ggui.Read) float64 {
+		if m.leadingPanelOpen(read.Get(m.layout.ShownDoc)) {
 			return 0
 		}
-		return titleRoom.Get()
+		return read.Get(titleRoom)
 	})
 	toggle := func(right bool) ggui.Widget {
 		glyph := pick(right, "panel-right", "panel-left")
@@ -557,7 +559,7 @@ func tab(m *model, s *protocol.SessionInfo, selected, focused bool, title string
 	}
 	// The dot has room only while it shows, at work, waiting or done.
 	t := ui.EditorTab(label, func() { m.selectSession(id) }).
-		Status(&activityDot{state: dot, quiet: true}).StatusWhile(func() bool { return dot() != dotRest }).
+		Status(surface.Widget(&activityDot{state: dot, quiet: true})).StatusWhile(func() bool { return dot() != dotRest }).
 		Icon(glyph).
 		MaxLabelWidth(168).Selected(selected).Current(focused).
 		OnClose(func() { m.closeTabButton(id) }).CloseName(Tf("Close %s", label))
@@ -574,7 +576,7 @@ type underlined struct {
 
 func (u *underlined) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	u.resolved = ggui.ResolveColor(u.color, env)
-	return u.child.Layout(c, env)
+	return ggui.MeasureWidget(u.child, c, env)
 }
 
 func (u *underlined) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -593,7 +595,7 @@ func iconMenu(menu *ui.MenuWidget, pad float64) ggui.Widget {
 }
 
 func borderless(w ggui.Widget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
+	return uitheme.Override(func(t *uitheme.Tokens) {
 		t.Border = color.Transparent
 		t.InputBorder = color.Transparent
 		t.CardShadow = ggui.ShadowStyle{}
@@ -611,8 +613,8 @@ func emptyState(m *model) ggui.Widget {
 		icon("square-terminal").Size(36).Color(skin.ExtraMuted),
 		widget.Text(T("No session open")).Size(16).Weight(ggui.WeightMedium),
 		muted(widget.Text(T("Pick a session in the sidebar, or start an agent on any node in the mesh.")).Size(13)),
-		widget.Box().Height(4),
-		ui.Button(T("New session"), func() { m.openNew("", "") }),
+		widget.EmptyBox().Height(4),
+		ui.Button(T("New session"), func(ggui.UI) { m.openNew("", "") }),
 	).Gap(10).Align(widget.AlignCenter))
 }
 
@@ -621,7 +623,7 @@ func emptyState(m *model) ggui.Widget {
 // the terminal itself takes the keys, as ovis does.
 func composer(m *model, id string, state *chatState) ggui.Widget {
 	// In the transcript's lane, as wide as its text.
-	return &lane{child: widget.Box(composerBody(m, id, state, false, false)).Pad(10, 0, 14, 0)}
+	return surface.Widget(&lane{child: widget.Box(composerBody(m, id, state, false, false)).Pad(10, 0, 14, 0)})
 }
 
 // composerBody is the composer itself, with the panels over it; docked,
@@ -653,7 +655,7 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		// than moving focus on (unless bound by the window keymap); Escape
 		// cancels a running meta prompt.
 		func(ev ggui.KeyEvent) bool {
-			if ev.Key == ggui.KeyEscape && plainKey(ev) && state.metaPrompts != nil && ggui.Peek(state.metaPrompts.running) {
+			if ev.Key == ggui.KeyEscape && plainKey(ev) && state.metaPrompts != nil && signal.Peek(state.metaPrompts.running) {
 				return true
 			}
 			return m.menuClaims(id, state, ev) || m.ghostClaims(id, state, field.Input(), ev)
@@ -715,8 +717,8 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		gap = 0
 		// Multiline fields reserve eight theme spaces. Keep that minimum
 		// below one line so the row centers the text at its natural height.
-		editor = uitheme.Override(func(t *uitheme.Theme) {
-			t.Space = 2
+		editor = uitheme.Override(func(t *uitheme.Tokens) {
+			t.Space = ggui.Px(2)
 			t.FieldPad.Left = 2
 		}, editor)
 		rows = append(rows, widget.Row(bar.attach, widget.Expanded(editor), bar.actions).Gap(6).Align(widget.AlignCenter))
@@ -740,18 +742,18 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		}
 		return widget.Box(content).Fill(skin.Surface1).Border(1, border).Radius(composerRadius).Pad(12, 12, 8, 12)
 	})
-	desktop := widget.Pointer(box).OnDropHover(over.Set).OnDrop(func(ev ggui.DropEvent) {
+	desktop := widget.Pointer(box).OnDropHover(signal.Setter(over)).OnDrop(func(ev ggui.DropEvent) {
 		m.handOver(id, ev.Paths(), insert)
 	})
 	var files ggui.Widget = widget.DropZone(desktop, func(d widget.Dropped[pathDrag]) {
-		over.Set(false)
+		signal.Set(over, false)
 		m.attachTo(id, []string{d.Value.Path})
-	}).OnHover(over.Set)
+	}).OnHover(signal.Setter(over))
 	if compact {
-		sonar := ggui.If(ggui.Derived(func() bool { return len(teamOf(m.sessions.list(), id)) == 0 }), func() ggui.Widget {
+		sonar := ggui.If(ggui.Derived(func(read ggui.Read) bool { return len(teamOf(m.sessions.list(), id)) == 0 }), func() ggui.Widget {
 			return sonarButton(m, id, state)
 		})
-		footer := widget.Row(sonar, widget.Expanded(widget.Align(bar.controls).Right().ShrinkHeight())).Align(widget.AlignCenter)
+		footer := widget.Row(sonar, widget.Expanded(widget.HugY(widget.Align(bar.controls).Right()))).Align(widget.AlignCenter)
 		files = widget.Column(files, widget.Padding(footer, 0, 6)).Gap(4).Stretch()
 	}
 	return widget.Column(
@@ -777,7 +779,7 @@ func composerField(field *ui.TextFieldWidget) ggui.Widget {
 // also paints the agent's inline ghost text suggestion.
 func ghostComposerField(m *model, id string, state *chatState, field *ui.TextFieldWidget, defaultPlaceholder string) ggui.Widget {
 	tracked := panePrimaryFocus(m, state.composerFocus.Attach(inlineField(field)))
-	return widget.Box(newGhostField(m, id, state, field, tracked, defaultPlaceholder)).MaxHeight(composerMaxHeight)
+	return widget.Box(surface.Widget(newGhostField(m, id, state, field, tracked, defaultPlaceholder))).MaxHeight(composerMaxHeight)
 }
 
 // inlineField drops a text field's own chrome inside the composer box, so
@@ -804,8 +806,8 @@ func panelTabs(chosen ggui.Readable[int], choose func(int), labels ...string) gg
 				content = append([]ggui.Widget{tabGlyph(gitTab, i == current)}, content...)
 			}
 			btn := ui.ButtonWith(widget.Box(widget.Row(content...).Gap(5).Align(widget.AlignCenter)).Height(headerHeight),
-				func() { choose(i) }).Ghost().Pad(0, 9).Radius(0).Name(label)
-			cells[i] = &underlined{child: btn, color: line}
+				func(ggui.UI) { choose(i) }).Ghost().Pad(0, 9).Radius(0).Name(label)
+			cells[i] = surface.Widget(&underlined{child: btn, color: line})
 		}
 		// Too narrow for them all, the tabs scroll sideways.
 		return widget.Box(widget.Scroll(widget.Row(cells...)).Horizontal().Bar(color.Transparent)).Height(headerHeight).Pad(0, 4)
@@ -831,7 +833,7 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 		} else if n.GetSource() != "self" {
 			kind = "monitor"
 		}
-		var ask ggui.Widget = widget.Box()
+		var ask ggui.Widget = widget.EmptyBox()
 		switch {
 		case reachable(n) && n.GetSource() != "self":
 			id := n.GetId()
@@ -848,7 +850,7 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 			// says which.
 			ask = relinkButton(m, n)
 		case !reachable(n) && n.GetPeerId() != "":
-			ask = ui.Button(T("Ask to be let in"), func() { m.requestAccess(n) }).Outline()
+			ask = ui.Button(T("Ask to be let in"), func(ggui.UI) { m.requestAccess(n) }).Outline()
 		}
 		rows = append(rows, widget.Box(widget.Row(
 			icon(kind).Size(16),
@@ -869,7 +871,7 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 func legacyDaemonBadge(n *protocol.Node) ggui.Widget {
 	home := sshremote.LegacyDaemonHome(n)
 	if home == "" {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	badge := widget.Box(widget.Text(T("old daemon left running")).Size(11).Color(skin.DotWaiting)).Pad(1, 6).Radius(4).Border(1, skin.DotWaiting)
 	return ui.Tooltip(badge, Tf("A makod that an older mako started in %s still runs on this host. It can keep the mesh port from the makod in use, and show as a node of its own that lets no one in. Stop it on the host with %s; its sessions stop with it.", home, sshremote.LegacyDaemonStopCommand(home)))
@@ -888,12 +890,12 @@ func trustBadge(n *protocol.Node, nodes []*protocol.Node) ggui.Widget {
 		return widget.Box(widget.Text(label).Size(11).Color(skin.Muted)).Pad(1, 6).Radius(4).Border(1, skin.Border)
 	}
 	if linkDown(n) && n.Standing() == protocol.StandingNone {
-		return widget.Box() // unknown until it is linked
+		return widget.EmptyBox() // unknown until it is linked
 	}
 	var label string
 	switch n.Standing() {
 	case protocol.StandingSelf:
-		return widget.Box()
+		return widget.EmptyBox()
 	case protocol.StandingBoth:
 		label = T("both ways")
 	case protocol.StandingUs:
@@ -912,7 +914,7 @@ func trustBadge(n *protocol.Node, nodes []*protocol.Node) ggui.Widget {
 // window's, which leaves newer parts of its replies out.
 func outdatedBadge(n *protocol.Node) ggui.Widget {
 	if !n.Outdated() {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return widget.Box(widget.Text(T("out of date")).Size(11).Color(skin.DotWaiting)).Pad(1, 6).Radius(4).Border(1, skin.DotWaiting)
 }

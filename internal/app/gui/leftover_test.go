@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -93,7 +94,7 @@ func TestTabsLeavingHiddenLayoutsLetGoOfTheirTerminals(t *testing.T) {
 	held := func(id string) bool {
 		_, chat := m.sessions.chats[id]
 		_, usage := m.sessions.usages[id]
-		return m.sessions.conns[id] != nil || chat || usage || ggui.Peek(m.sessions.ChatModes)[id]
+		return m.sessions.conns[id] != nil || chat || usage || signal.Peek(m.sessions.ChatModes)[id]
 	}
 	closed := func(id string) bool {
 		return conns[id].Closed()
@@ -139,8 +140,8 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 	other := &protocol.SessionInfo{Id: "other", NodeId: "n1", Agent: "claude", Name: "Other", State: protocol.StateRunning}
 
 	initial := []*protocol.SessionInfo{lead, kid, remoteKid, other}
-	m.sessions.Sessions.Set(initial)
-	m.sessions.Titles.Set(map[string]string{"rkid": "RemoteSub"})
+	signal.Set(m.sessions.Sessions, initial)
+	signal.Set(m.sessions.Titles, map[string]string{"rkid": "RemoteSub"})
 	m.showTab("lead")
 	m.showTab("other")
 	m.showTab("kid")
@@ -158,7 +159,7 @@ func TestExitingSubagentLeavesImmediatelyWithoutShellFlash(t *testing.T) {
 
 	// Now kid exits on live n1, while n2 goes temporarily offline (so rkid is missing too).
 	after := []*protocol.SessionInfo{lead, other}
-	m.sessions.Sessions.Set(after)
+	signal.Set(m.sessions.Sessions, after)
 	m.dropLeftoverTabs(after, map[string]bool{"n1": true}, at.Add(time.Second))
 
 	// Local subagent kid must be removed immediately (without waiting leftoverAfter)
@@ -232,7 +233,7 @@ func TestLeftoverSubagentMultiHopPruning(t *testing.T) {
 	leaf := &protocol.SessionInfo{Id: "leaf", NodeId: "n2", Agent: "codex", Name: "Leaf", ParentSessionId: "mid", ParentNodeId: "n2", State: protocol.StateRunning}
 
 	initial := []*protocol.SessionInfo{lead, mid, leaf}
-	m.sessions.Sessions.Set(initial)
+	signal.Set(m.sessions.Sessions, initial)
 	m.showTab("lead")
 	m.showTab("leaf") // mid is intentionally NOT open as a tab
 
@@ -244,7 +245,7 @@ func TestLeftoverSubagentMultiHopPruning(t *testing.T) {
 
 	// n2 goes offline: both mid and leaf disappear from ListSessions.
 	after := []*protocol.SessionInfo{lead}
-	m.sessions.Sessions.Set(after)
+	signal.Set(m.sessions.Sessions, after)
 	m.dropLeftoverTabs(after, map[string]bool{"n1": true}, at.Add(time.Second))
 
 	if m.subagentParentID("mid") != "lead" || m.subagentParentID("leaf") != "mid" {

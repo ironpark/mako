@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -14,7 +15,7 @@ import (
 func TestATeamStandsInItsSessionsDock(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning},
 		{Id: "k1", Agent: "claude", Name: "review", State: protocol.StateRunning, Status: protocol.AgentWorking, ParentSessionId: "s"},
 		{Id: "k2", Agent: "codex", Name: "probe", State: protocol.StateRunning, Status: protocol.AgentWaiting, ParentSessionId: "s"},
@@ -41,7 +42,7 @@ func TestATeamStandsInItsSessionsDock(t *testing.T) {
 	capsule, _ := p.Semantics().Find(ggui.RoleButton, "probe")
 	p.Click(capsule.Rect.Center())
 	p.Frame()
-	if got := ggui.Peek(m.chatState("s").thread.peer); got != "k2" {
+	if got := signal.Peek(m.chatState("s").thread.peer); got != "k2" {
 		t.Fatalf("the chat's thread is %q, want the capsule's agent k2", got)
 	}
 }
@@ -51,7 +52,7 @@ func TestATeamStandsInItsSessionsDock(t *testing.T) {
 func TestTheHeaderCountsTheTeamThatWaitsOnTheUser(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s", Agent: "claude", State: protocol.StateRunning},
 		{Id: "k1", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWorking, ParentSessionId: "s"},
 		{Id: "k2", Agent: "codex", State: protocol.StateRunning, Approval: &protocol.Approval{Tool: "Bash"}, ParentSessionId: "s"},
@@ -66,7 +67,7 @@ func TestTheHeaderCountsTheTeamThatWaitsOnTheUser(t *testing.T) {
 	}
 	p.Click(mark.Rect.Center())
 	p.Frame()
-	if got := ggui.Peek(m.chatState("s").thread.peer); got != "k2" {
+	if got := signal.Peek(m.chatState("s").thread.peer); got != "k2" {
 		t.Fatalf("the mark opened the thread of %q, want k2", got)
 	}
 }
@@ -76,7 +77,7 @@ func TestTheHeaderCountsTheTeamThatWaitsOnTheUser(t *testing.T) {
 func TestATeamIsOneRowThatScrolls(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Teams = []agentTeam{{Name: "crew", Members: []teamMember{{Name: "Builder", Agent: "claude"}}}}
 		return p
 	})
@@ -84,7 +85,7 @@ func TestATeamIsOneRowThatScrolls(t *testing.T) {
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		sessions = append(sessions, &protocol.SessionInfo{Id: name, Agent: "codex", Name: "agent " + name, State: protocol.StateRunning, ParentSessionId: "s"})
 	}
-	m.sessions.Sessions.Set(sessions)
+	signal.Set(m.sessions.Sessions, sessions)
 	p := ggui.ProbeBuilder(func() ggui.Widget { return dockTeam(m, "s", m.chatState("s")) }, ggui.Sz(600, 300))
 	defer p.Close()
 	p.Frame()

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/syntax"
 	"github.com/ironpark/mako/internal/dev/syntax/builtin"
@@ -645,7 +646,7 @@ func (m *model) loadExtensions() {
 		langs := zed.Languages(exts)
 		m.hl.setLanguages(langs)
 		m.post(func() {
-			m.ext.Installed.Set(exts)
+			signal.Set(m.ext.Installed, exts)
 			m.ext.langGen++
 		})
 		m.loadMCPInfo(exts)

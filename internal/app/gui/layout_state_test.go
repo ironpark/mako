@@ -6,13 +6,15 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
 func TestLayoutStateCommitTreeAndSplitRatio(t *testing.T) {
 	l := newLayoutState(layoutdoc.Default(), builtinBlocks(), ggui.State(defaultPrefs()))
 
-	rev0 := ggui.Peek(l.wsRev)
+	rev0 := signal.Peek(l.wsRev)
 	active := l.commitTree("space|proj", func(root *layoutNode) int {
 		g := root.groups()[0]
 		g.insert("t1", 0)
@@ -30,7 +32,7 @@ func TestLayoutStateCommitTreeAndSplitRatio(t *testing.T) {
 	if !l.hasTab("t1") || !l.hasTab("t2") || l.hasTab("missing") {
 		t.Fatalf("hasTab unexpected for tabs %v", l.peekTabs())
 	}
-	if ggui.Peek(l.wsRev) <= rev0 {
+	if signal.Peek(l.wsRev) <= rev0 {
 		t.Fatalf("wsRev did not increment after commitTree")
 	}
 
@@ -43,18 +45,18 @@ func TestLayoutStateCommitTreeAndSplitRatio(t *testing.T) {
 		return func(string) string { return "" }
 	})
 	splitID := l.peekTree().ID
-	revBefore := ggui.Peek(l.wsRev)
+	revBefore := signal.Peek(l.wsRev)
 	l.setSplitRatio(splitID, 0.35)
 	if got := l.peekTree().Ratio; got != 0.35 {
 		t.Fatalf("Ratio = %v, want 0.35", got)
 	}
-	if ggui.Peek(l.wsRev) != revBefore+1 {
-		t.Fatalf("wsRev = %d, want %d", ggui.Peek(l.wsRev), revBefore+1)
+	if signal.Peek(l.wsRev) != revBefore+1 {
+		t.Fatalf("wsRev = %d, want %d", signal.Peek(l.wsRev), revBefore+1)
 	}
 	// Idempotent ratio update does not bump wsRev.
 	l.setSplitRatio(splitID, 0.35)
-	if ggui.Peek(l.wsRev) != revBefore+1 {
-		t.Fatalf("idempotent setSplitRatio bumped wsRev to %d", ggui.Peek(l.wsRev))
+	if signal.Peek(l.wsRev) != revBefore+1 {
+		t.Fatalf("idempotent setSplitRatio bumped wsRev to %d", signal.Peek(l.wsRev))
 	}
 }
 
@@ -62,35 +64,35 @@ func TestLayoutStateDragChipHintAndDoubleTap(t *testing.T) {
 	l := newLayoutState(layoutdoc.Default(), builtinBlocks(), ggui.State(defaultPrefs()))
 
 	l.holdChip("1\x00proj")
-	if got := ggui.Peek(l.ChipHeld); got != "1\x00proj" {
+	if got := signal.Peek(l.ChipHeld); got != "1\x00proj" {
 		t.Fatalf("ChipHeld = %q, want 1\\x00proj", got)
 	}
 	l.releaseChip("1\x00other")
-	if got := ggui.Peek(l.ChipHeld); got != "1\x00proj" {
+	if got := signal.Peek(l.ChipHeld); got != "1\x00proj" {
 		t.Fatalf("releaseChip for non-matching key cleared ChipHeld: %q", got)
 	}
 
 	ghost := &dragGhost{size: ggui.Sz(80, 24)}
 	l.startTabDrag(tabDrag{ID: "s1"}, ghost)
-	if !ggui.Peek(l.Dragging) || ggui.Peek(l.ChipHeld) != "" || ggui.Peek(l.DragItem).ID != "s1" || ggui.Peek(l.DragGhost) != ghost {
+	if !signal.Peek(l.Dragging) || signal.Peek(l.ChipHeld) != "" || signal.Peek(l.DragItem).ID != "s1" || signal.Peek(l.DragGhost) != ghost {
 		t.Fatalf("startTabDrag left inconsistent state")
 	}
 
 	l.setTabHint(1, 2)
-	if got := ggui.Peek(l.TabHint); got != (tabHint{Group: 1, Index: 2}) {
+	if got := signal.Peek(l.TabHint); got != (tabHint{Group: 1, Index: 2}) {
 		t.Fatalf("TabHint = %+v, want {1 2}", got)
 	}
 	l.clearTabHint(2) // wrong group: must not clear
-	if got := ggui.Peek(l.TabHint); got != (tabHint{Group: 1, Index: 2}) {
+	if got := signal.Peek(l.TabHint); got != (tabHint{Group: 1, Index: 2}) {
 		t.Fatalf("clearTabHint(2) cleared group 1 hint: %+v", got)
 	}
 	l.clearTabHint(1)
-	if got := ggui.Peek(l.TabHint); got != (tabHint{}) {
+	if got := signal.Peek(l.TabHint); got != (tabHint{}) {
 		t.Fatalf("clearTabHint(1) did not clear hint: %+v", got)
 	}
 
 	l.endDrag()
-	if ggui.Peek(l.Dragging) || ggui.Peek(l.DragItem).ID != "" || ggui.Peek(l.DragGhost) != nil {
+	if signal.Peek(l.Dragging) || signal.Peek(l.DragItem).ID != "" || signal.Peek(l.DragGhost) != nil {
 		t.Fatalf("endDrag did not reset drag state")
 	}
 

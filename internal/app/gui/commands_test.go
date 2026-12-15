@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -16,11 +17,11 @@ import (
 func TestTheCommandMenuTakesKeys(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.chatState("s")
 	state.menu.read = time.Now()
-	state.menu.commands.Set([]*protocol.Command{
+	signal.Set(state.menu.commands, []*protocol.Command{
 		{Name: "clear", Args: "x"}, {Name: "compact", Args: "[instructions]"}, {Name: "config", Args: "x"},
 	})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(600, 400))
@@ -38,12 +39,12 @@ func TestTheCommandMenuTakesKeys(t *testing.T) {
 		p.Type(ggui.Mods{}, ggui.KeyArrowDown)
 		p.Type(ggui.Mods{}, ggui.KeyArrowUp)
 		p.Frame()
-		if got := ggui.Peek(state.menu.pick); got != 1 {
+		if got := signal.Peek(state.menu.pick); got != 1 {
 			t.Fatalf("picked %d after ↓↓↑", got)
 		}
 		p.Type(ggui.Mods{}, key)
 		p.Frame()
-		if got := ggui.Peek(state.draft); got != "/compact " {
+		if got := signal.Peek(state.draft); got != "/compact " {
 			t.Fatalf("draft %q after %v, want the command chosen", got, key)
 		}
 		m.setComposerDraft("s", "")

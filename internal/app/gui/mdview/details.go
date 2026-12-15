@@ -11,6 +11,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // <details> folds what it holds away under its <summary>, as on GitHub.
@@ -106,7 +107,7 @@ func (r *mdRenderer) details(head string, body []ast.Node, tail string) ggui.Wid
 	r.noteText(title, false)
 
 	open := r.fold(openAttr.MatchString(tag))
-	r.noteVisDep(func() bool { return open.Get() })
+	r.noteVisDep(func() bool { return signal.Get(open) })
 
 	before, after := tail, ""
 	if end := detailsClose.FindStringIndex(tail); end != nil {
@@ -114,7 +115,7 @@ func (r *mdRenderer) details(head string, body []ast.Node, tail string) ggui.Wid
 	}
 
 	var content []ggui.Widget
-	r.withVisible(func() bool { return ggui.Peek(open) }, func() {
+	r.withVisible(func() bool { return signal.Peek(open) }, func() {
 		if w := r.html(head); w != nil {
 			content = append(content, w)
 		}

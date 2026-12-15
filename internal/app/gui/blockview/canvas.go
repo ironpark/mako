@@ -12,7 +12,9 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -110,7 +112,7 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 	}
 
 	tick := ggui.State(0)
-	bump := func() { tick.Update(func(x int) int { return x + 1 }) }
+	bump := func() { signal.Update(tick, func(x int) int { return x + 1 }) }
 
 	interactive := n.GetChange() && !n.GetDisabled()
 	var onSelect func(string)
@@ -145,13 +147,13 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 	canvas.SetKey("canvas:" + v.block + ":" + v.scope + ":" + id)
 	canvas.SetInert(n.GetDisabled())
 
-	var out ggui.Widget = canvas
+	var out ggui.Widget = surface.Widget(canvas)
 	if panEnabled || zoomEnabled {
 		var btns []ggui.Widget
 		if zoomEnabled {
 			btns = append(btns,
 				ui.Tooltip(
-					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
 						st.syncIn()
 						st.zoom = clampFloat(st.zoom*1.25, canvasMinZoom, canvasMaxZoom)
 						st.syncOut()
@@ -160,7 +162,7 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 					T("Zoom in"),
 				),
 				ui.Tooltip(
-					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
 						st.syncIn()
 						st.zoom = clampFloat(st.zoom/1.25, canvasMinZoom, canvasMaxZoom)
 						st.syncOut()
@@ -172,7 +174,7 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 		}
 		btns = append(btns,
 			ui.Tooltip(
-				ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+				ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func(ggui.UI) {
 					st.syncIn()
 					st.panX = 0
 					st.panY = 0
@@ -190,7 +192,7 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 				8,
 			),
 		).At(1, 0)
-		out = widget.Stack(canvas, widget.Positioned(controls))
+		out = widget.Stack(surface.Widget(canvas)).Over(controls)
 	}
 
 	if n.GetText() == "" {
@@ -243,10 +245,10 @@ func (p *pluginCanvasWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	defer p.state.syncOut()
 	p.Sync()
 	if p.tick != nil {
-		_ = p.tick.Get()
+		_ = signal.Get(p.tick)
 	}
 	p.env = env
-	p.theme = uitheme.Of(env)
+	p.theme = uitheme.From(env)
 	p.font = env.ResolveText(ggui.TextStyle{Size: 12}).Font
 	p.colBg = resolveOr(skin.Surface0, env, p.theme.Card)
 	p.colBorder = resolveOr(skin.Border, env, p.theme.Border)

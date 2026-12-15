@@ -6,6 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/texmath"
 )
 
@@ -65,10 +66,10 @@ func (h pageHost) Math(src string, display bool) *ggui.StateValue[mdview.Formula
 			l, err := texmath.Layout(src, display)
 			m.post(func() {
 				if err != nil {
-					f.Set(mdview.Formula{Err: err.Error()})
+					signal.Set(f, mdview.Formula{Err: err.Error()})
 					return
 				}
-				f.Set(mdview.Formula{List: l})
+				signal.Set(f, mdview.Formula{List: l})
 			})
 		}()
 	}

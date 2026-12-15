@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/policy"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -75,11 +76,11 @@ func (m *model) followPolicies(conn connState) {
 	}
 	st.node, st.key = node, key
 	st.gen++
-	st.Info.Set(nil)
-	st.Loading.Set(false)
-	st.Busy.Set(false)
-	st.Note.Set("")
-	st.Old.Set(node != "" && conn.Self.GetRevision() < protocol.RevisionPolicies)
+	signal.Set(st.Info, nil)
+	signal.Set(st.Loading, false)
+	signal.Set(st.Busy, false)
+	signal.Set(st.Note, "")
+	signal.Set(st.Old, node != "" && conn.Self.GetRevision() < protocol.RevisionPolicies)
 	m.loadPolicies()
 }
 
@@ -87,12 +88,12 @@ func (m *model) followPolicies(conn connState) {
 // flight, whose reply holds them.
 func (m *model) loadPolicies() {
 	st := m.policies
-	if st == nil || m.post == nil || st.node == "" || ggui.Peek(st.Old) || ggui.Peek(st.Busy) {
+	if st == nil || m.post == nil || st.node == "" || signal.Peek(st.Old) || signal.Peek(st.Busy) {
 		return
 	}
 	st.gen++
 	gen, node := st.gen, st.node
-	st.Loading.Set(true)
+	signal.Set(st.Loading, true)
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Policies, error) {
 		if c.Node().GetId() != node {
 			return nil, errPolicyNode
@@ -102,13 +103,13 @@ func (m *model) loadPolicies() {
 		if gen != st.gen || node != st.node {
 			return
 		}
-		st.Loading.Set(false)
+		signal.Set(st.Loading, false)
 		if err != nil {
-			st.Note.Set(errorText(err))
+			signal.Set(st.Note, errorText(err))
 			return
 		}
-		st.Note.Set("")
-		st.Info.Set(res)
+		signal.Set(st.Note, "")
+		signal.Set(st.Info, res)
 	})
 }
 
@@ -118,7 +119,7 @@ func (m *model) loadPolicies() {
 // of.
 func (m *model) savePolicyRules(rules []policy.Rule, onOK func()) {
 	st := m.policies
-	if st == nil || m.post == nil || st.node == "" || ggui.Peek(st.Busy) || ggui.Peek(st.Info) == nil {
+	if st == nil || m.post == nil || st.node == "" || signal.Peek(st.Busy) || signal.Peek(st.Info) == nil {
 		return
 	}
 	req := &protocol.SetPolicies{}
@@ -127,9 +128,9 @@ func (m *model) savePolicyRules(rules []policy.Rule, onOK func()) {
 	}
 	st.gen++
 	gen, node := st.gen, st.node
-	st.Busy.Set(true)
-	st.Loading.Set(false)
-	st.Note.Set("")
+	signal.Set(st.Busy, true)
+	signal.Set(st.Loading, false)
+	signal.Set(st.Note, "")
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Policies, error) {
 		if c.Node().GetId() != node {
 			return nil, errPolicyNode
@@ -139,12 +140,12 @@ func (m *model) savePolicyRules(rules []policy.Rule, onOK func()) {
 		if gen != st.gen || node != st.node {
 			return
 		}
-		st.Busy.Set(false)
+		signal.Set(st.Busy, false)
 		if err != nil {
-			st.Note.Set(errorText(err))
+			signal.Set(st.Note, errorText(err))
 			return
 		}
-		st.Info.Set(res)
+		signal.Set(st.Info, res)
 		if onOK != nil {
 			onOK()
 		}
@@ -178,7 +179,7 @@ func policyRules(p *protocol.Policies) []policy.Rule {
 }
 
 func policySettings(m *model) ggui.Widget {
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.followPolicies(m.sessions.conn())
 		return nil
 	})
@@ -193,48 +194,48 @@ func policySettings(m *model) ggui.Widget {
 
 	addRule := func() {
 		var agents []string
-		for a := range strings.SplitSeq(ggui.Peek(rAgents), ",") {
+		for a := range strings.SplitSeq(signal.Peek(rAgents), ",") {
 			if a = strings.TrimSpace(a); a != "" {
 				agents = append(agents, a)
 			}
 		}
 		r := policy.Rule{
-			Name:    ggui.Peek(rName),
+			Name:    signal.Peek(rName),
 			Enabled: true,
-			Action:  policy.Action(ggui.Peek(rAction)),
+			Action:  policy.Action(signal.Peek(rAction)),
 			Agents:  agents,
-			Tool:    ggui.Peek(rTool),
-			Pattern: ggui.Peek(rPattern),
+			Tool:    signal.Peek(rTool),
+			Pattern: signal.Peek(rPattern),
 		}
 		if r.Action == policy.ActionDeny {
-			r.Message = ggui.Peek(rMessage)
+			r.Message = signal.Peek(rMessage)
 		}
 		r = r.Normalized()
 		if err := r.Validate(); err != nil {
-			m.policies.Note.Set(policyRuleError(err))
+			signal.Set(m.policies.Note, policyRuleError(err))
 			return
 		}
-		next := append(policyRules(ggui.Peek(m.policies.Info)), r)
+		next := append(policyRules(signal.Peek(m.policies.Info)), r)
 		if len(next) > policy.MaxRules {
-			m.policies.Note.Set(policyRuleError(policy.ErrTooMany))
+			signal.Set(m.policies.Note, policyRuleError(policy.ErrTooMany))
 			return
 		}
 		m.savePolicyRules(next, func() {
-			rName.Set("")
-			rPattern.Set("")
-			rMessage.Set("")
+			signal.Set(rName, "")
+			signal.Set(rPattern, "")
+			signal.Set(rMessage, "")
 		})
 	}
 
 	rulesSection := ggui.Reactive(func() ggui.Widget {
-		info := m.policies.Info.Get()
-		busy := m.policies.Busy.Get()
-		if m.policies.Old.Get() {
+		info := signal.Get(m.policies.Info)
+		busy := signal.Get(m.policies.Busy)
+		if signal.Get(m.policies.Old) {
 			return card(widget.Box(warnLine("circle-slash", skin.DiffRemoved, T("The mako on this node is older and cannot do this. Update it there."))).Pad(14, 16))
 		}
 		if info == nil {
 			connected := m.sessions.conn().OK
-			loading := m.policies.Loading.Get()
+			loading := signal.Get(m.policies.Loading)
 			msg := T("Loading policies…")
 			if !connected {
 				msg = T("Connect to this node's daemon to manage its policies.")
@@ -243,9 +244,9 @@ func policySettings(m *model) ggui.Widget {
 			}
 			rows := []ggui.Widget{widget.Box(widget.Row(
 				widget.Expanded(muted(widget.Text(msg).Size(12.5))),
-				ui.Button(T("Retry"), func() { m.loadPolicies() }).Outline().Disabled(!connected || loading),
+				ui.Button(T("Retry"), func(ggui.UI) { m.loadPolicies() }).Outline().Disabled(!connected || loading),
 			).Gap(12).Align(widget.AlignCenter)).Pad(14, 16)}
-			if note := m.policies.Note.Get(); note != "" {
+			if note := signal.Get(m.policies.Note); note != "" {
 				rows = append(rows, widget.Box(widget.Text(note).Size(12).Color(skin.DotDown)).Pad(0, 16, 12, 16))
 			}
 			return card(rows...)
@@ -288,15 +289,15 @@ func policySettings(m *model) ggui.Widget {
 				widget.Box(widget.Text(pick(r.Action == policy.ActionAllow, T("Allow"), T("Deny"))).Size(11).Weight(ggui.WeightMedium).Color(col).NoWrap()).
 					Fill(col.Alpha(0.14)).Radius(6).Pad(2, 7),
 				widget.Expanded(widget.Column(lines...).Gap(2).Stretch()),
-				ui.Button(pick(r.Enabled, T("Disable"), T("Enable")), func() {
-					cur := policyRules(ggui.Peek(m.policies.Info))
+				ui.Button(pick(r.Enabled, T("Disable"), T("Enable")), func(turn ggui.UI) {
+					cur := policyRules(turn.Peek(m.policies.Info))
 					if idx < len(cur) {
 						cur[idx].Enabled = !cur[idx].Enabled
 						m.savePolicyRules(cur, nil)
 					}
 				}).Ghost().Pad(4, 8).Radius(6).Disabled(busy),
-				ui.Tooltip(ui.ButtonWith(icon("x"), func() {
-					cur := policyRules(ggui.Peek(m.policies.Info))
+				ui.Tooltip(ui.ButtonWith(icon("x"), func(turn ggui.UI) {
+					cur := policyRules(turn.Peek(m.policies.Info))
 					if idx < len(cur) {
 						m.savePolicyRules(slices.Delete(cur, idx, idx+1), nil)
 					}
@@ -316,37 +317,37 @@ func policySettings(m *model) ggui.Widget {
 			).Gap(8).Align(widget.AlignCenter),
 			ggui.Reactive(func() ggui.Widget {
 				// What a deny tells the agent; an allow tells it nothing.
-				if rAction.Get() != string(policy.ActionDeny) {
-					return widget.Box()
+				if signal.Get(rAction) != string(policy.ActionDeny) {
+					return widget.EmptyBox()
 				}
 				return ui.TextField(rMessage).Placeholder(T("What the agent is told when this rule denies a call (optional)")).Name(T("Deny message"))
 			}),
 			widget.Row(
 				widget.Expanded(ui.TextField(rName).Placeholder(T("Rule name (optional)")).Name(T("Rule name"))),
 				widget.Box(ui.TextField(rAgents).Placeholder(T("Agents (empty = all)")).Name(T("Agents"))).Width(180),
-				ui.Button(pick(busy, T("Saving…"), T("Add rule")), addRule).Disabled(busy),
+				ui.Button(pick(busy, T("Saving…"), T("Add rule")), signal.Action(addRule)).Disabled(busy),
 			).Gap(8).Align(widget.AlignCenter),
 			ggui.Reactive(func() ggui.Widget {
-				if e := m.policies.Note.Get(); e != "" {
+				if e := signal.Get(m.policies.Note); e != "" {
 					return widget.Text(e).Size(12).Color(skin.DotDown)
 				}
-				return widget.Box()
+				return widget.EmptyBox()
 			}),
 		).Gap(8).Stretch()).Pad(12, 16))
 		return card(rows...)
 	})
 
 	auditSection := ggui.Reactive(func() ggui.Widget {
-		info := m.policies.Info.Get()
+		info := signal.Get(m.policies.Info)
 		list, auditErr := info.GetDecisions(), info.GetDecisionsError()
 		if len(list) == 0 && auditErr == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		shown := list[:min(len(list), 12)]
 		rows := make([]ggui.Widget, 0, len(shown)+2)
 		rows = append(rows, widget.Box(widget.Row(
 			widget.Expanded(widget.Text(T("Policy audit log")).Size(13).Weight(ggui.WeightSemibold)),
-			ui.Button(T("Refresh"), func() { m.loadPolicies() }).Ghost().Pad(4, 8).Radius(6).Disabled(m.policies.Busy.Get() || m.policies.Loading.Get()),
+			ui.Button(T("Refresh"), func(ggui.UI) { m.loadPolicies() }).Ghost().Pad(4, 8).Radius(6).Disabled(signal.Get(m.policies.Busy) || signal.Get(m.policies.Loading)),
 		).Align(widget.AlignCenter)).Pad(10, 16))
 		if auditErr != "" {
 			rows = append(rows, widget.Box(warnLine("circle-slash", skin.DiffRemoved, Tf("Could not read the audit log: %s", auditErr))).Pad(0, 16, 10, 16))

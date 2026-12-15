@@ -4,8 +4,9 @@ package gui
 
 import (
 	"github.com/ebitengine/purego/objc"
-	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggwd"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // ggui exposes scroll deltas but not AppKit's distinct magnify event.
@@ -24,7 +25,7 @@ func watchImagePinch(m *model, v *imageCanvas) func() {
 			}
 			delta := objc.Send[float64](event, objc.RegisterName("magnification"))
 			m.post(func() {
-				if ggui.Peek(m.files.Viewer) != v {
+				if signal.Peek(m.files.Viewer) != v {
 					return
 				}
 				at := v.rect.Center()

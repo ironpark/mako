@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -28,8 +29,8 @@ func TestAgentBlocksAreOverlaid(t *testing.T) {
 	if len(path) < 2 || path[len(path)-2].ID != layoutdoc.DetailsNode {
 		t.Fatalf("placed at %v", path)
 	}
-	if ggui.Peek(m.chrome.DetailTab) != "agent:s1/form" {
-		t.Fatalf("the right panel shows %q", ggui.Peek(m.chrome.DetailTab))
+	if signal.Peek(m.chrome.DetailTab) != "agent:s1/form" {
+		t.Fatalf("the right panel shows %q", signal.Peek(m.chrome.DetailTab))
 	}
 	if m.layout.winBase.BlockPath("agent:s1/form") != nil || base.BlockPath("agent:s1/form") != nil {
 		t.Fatal("the document itself holds the block")
@@ -93,10 +94,10 @@ func TestBlockFormKeepsFields(t *testing.T) {
 	f := newBlockForm()
 	f.redraw()
 	name := f.field("/name", "")
-	name.Set("Ada")
-	f.field("/gift", "false").Set("true")
+	signal.Set(name, "Ada")
+	signal.Set(f.field("/gift", "false"), "true")
 	f.redraw()
-	if f.field("/name", "").Get() != "Ada" {
+	if signal.Get(f.field("/name", "")) != "Ada" {
 		t.Fatal("an update lost what was typed")
 	}
 	f.field("/gift", "false")
@@ -104,7 +105,7 @@ func TestBlockFormKeepsFields(t *testing.T) {
 		t.Fatalf("%v", v)
 	}
 	f.redraw()
-	if f.field("/name", "Grace").Get() != "Grace" {
+	if signal.Get(f.field("/name", "Grace")) != "Grace" {
 		t.Fatal("a value the tree gave anew did not replace the field")
 	}
 	if v := f.values(); len(v) != 1 {

@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -72,7 +72,7 @@ func (m *model) canQueueSteer(id string) bool {
 	if !ok {
 		return false
 	}
-	return sessionSupportsQueueSteer(m.sessions.Conn.Get(), m.sessions.Nodes.Get(), s)
+	return sessionSupportsQueueSteer(signal.Get(m.sessions.Conn), signal.Get(m.sessions.Nodes), s)
 }
 
 // canQueueSteerPeek is the non-subscribing counterpart of canQueueSteer.
@@ -119,7 +119,7 @@ func (m *model) canRunTUIAction(id, action string) bool {
 	if !ok {
 		return false
 	}
-	return sessionSupportsTUIAction(m.sessions.Conn.Get(), m.sessions.Nodes.Get(), s, action)
+	return sessionSupportsTUIAction(signal.Get(m.sessions.Conn), signal.Get(m.sessions.Nodes), s, action)
 }
 
 func sessionHasOwnSlashCommand(s *protocol.SessionInfo, existing []*protocol.Command, name string) bool {
@@ -152,7 +152,7 @@ func (m *model) matchTUIActionCommand(id string, state *chatState, draft string)
 	s, _ := m.session(id)
 	var existing []*protocol.Command
 	if state != nil && state.menu != nil {
-		existing = ggui.Peek(state.menu.commands)
+		existing = signal.Peek(state.menu.commands)
 	}
 	if sessionHasOwnSlashCommand(s, existing, name) {
 		return "", false

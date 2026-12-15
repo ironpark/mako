@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/app/gui/texmath"
 )
 
@@ -36,8 +37,8 @@ func (p placed) Paint(_ *ggui.Canvas, r ggui.Rect)               { *p.at = r }
 // rest of it scrolls.
 func TestDisplayedFormulaIsCentredOrScrolls(t *testing.T) {
 	var at ggui.Rect
-	c := &centred{child: placed{ggui.Sz(100, 30), &at}}
-	p := ggui.NewProbe(widget.Column(c).Stretch(), ggui.Sz(400, 200))
+	c := &centred{child: surface.Widget(placed{ggui.Sz(100, 30), &at})}
+	p := ggui.NewProbe(widget.Column(surface.Widget(c)).Stretch(), ggui.Sz(400, 200))
 	defer p.Close()
 	p.Draw(ggfx.NewImage(400, 200))
 	if at.Origin.X != 150 || at.Size.W != 100 {

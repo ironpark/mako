@@ -5,6 +5,8 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 const defaultTab = 4
@@ -39,7 +41,7 @@ func (blocks codeBlocks) syntax(n int, m *model, l language) *codeSyntax {
 	hl := &codeSyntax{docSyntax: m.syntaxFor(l), ready: ggui.State(0), gen: m.ext.langGen}
 	hl.wake = func() {
 		if post := m.post; post != nil {
-			post(func() { hl.ready.Set(ggui.Peek(hl.ready) + 1) })
+			post(func() { signal.Set(hl.ready, signal.Peek(hl.ready)+1) })
 		}
 	}
 	if blocks != nil {
@@ -67,14 +69,14 @@ func (blocks codeBlocks) text(n int, m *model, src string, l language, has bool,
 	if hl == nil {
 		lines = ggui.Const(splitCodeLines(src, ranges, nil))
 	} else {
-		lines = ggui.Derived(func() []codeLine {
-			hl.ready.Get()
+		lines = ggui.Derived(func(read ggui.Read) []codeLine {
+			read.Get(hl.ready)
 			return splitCodeLines(src, ranges, hl.colors(src, m.themePalette()))
 		})
 	}
 	lineHeight := 1.2
 	if m != nil && m.Prefs != nil {
-		lineHeight = max(ggui.Peek(m.Prefs).LineHeight, 1.2)
+		lineHeight = max(signal.Peek(m.Prefs).LineHeight, 1.2)
 	}
 	return widget.Lines(lines, codeLineSpans).Style(ggui.TextStyle{
 		Font:       ggui.DefaultMonoFont(),

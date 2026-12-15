@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -122,14 +122,14 @@ func (g *guiClientActions) snapshot() *protocol.ConnectedClientInfo {
 }
 
 func (m *model) isRemoteControlEnabled() bool {
-	return m.remoteControl != nil && ggui.Peek(m.remoteControl)
+	return m.remoteControl != nil && signal.Peek(m.remoteControl)
 }
 
 func (m *model) setRemoteControl(on bool) {
 	if m.remoteControl == nil {
 		return
 	}
-	m.remoteControl.Set(on)
+	signal.Set(m.remoteControl, on)
 	m.syncClientActionsState()
 }
 
@@ -139,7 +139,7 @@ func (m *model) buildClientInfoSnapshot() *protocol.ConnectedClientInfo {
 	activeTab := m.layout.peekActiveTab()
 	activeSession := ""
 	if isSessionTab(activeTab) {
-		if _, isDoc := ggui.Peek(m.layout.Docs)[activeTab]; !isDoc {
+		if _, isDoc := signal.Peek(m.layout.Docs)[activeTab]; !isDoc {
 			activeSession = activeTab
 		}
 	}
@@ -148,7 +148,7 @@ func (m *model) buildClientInfoSnapshot() *protocol.ConnectedClientInfo {
 	if sp, ok := set.spaceOf(set.Space); ok {
 		activeSpace = cmp.Or(sp.Name, sp.ID)
 	}
-	focused := m.window != nil && !m.chrome.isWindowHidden() && ggui.Peek(m.window.Focused())
+	focused := m.window != nil && !m.chrome.isWindowHidden() && signal.Peek(m.window.Focused())
 	return &protocol.ConnectedClientInfo{
 		RemoteControlEnabled: m.isRemoteControlEnabled(),
 		ActiveSpace:          activeSpace,
@@ -393,7 +393,7 @@ func (m *model) executeClientAction(action string, args []string) (string, error
 			return "", err
 		}
 		m.showWindow()
-		m.settings.Page.Set("workspace")
+		signal.Set(m.settings.Page, "workspace")
 		m.selectSession(target.GetId())
 		return fmt.Sprintf("focused session %s", target.GetId()), nil
 
@@ -451,7 +451,7 @@ func (m *model) executeClientAction(action string, args []string) (string, error
 		m.openPalette()
 		if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
 			q := strings.TrimSpace(args[0])
-			m.pickers.PaletteQuery.Set(q)
+			signal.Set(m.pickers.PaletteQuery, q)
 			if m.pickers.palette != nil {
 				m.pickers.palette.refresh()
 			}

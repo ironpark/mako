@@ -553,7 +553,7 @@ type Labels struct {
 }
 
 // Layout sets each text at its place and size.
-func (l *Labels) Layout(env ggui.Env) {
+func (l *Labels) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	l.laid, l.at, l.measured = l.laid[:0], l.at[:0], l.measured[:0]
 	for _, t := range l.Texts {
 		w := widget.Text(t.text).Size(t.size * l.Scale).Color(t.color).NoWrap().LineHeight(1)
@@ -579,6 +579,7 @@ func (l *Labels) Layout(env ggui.Env) {
 		l.at = append(l.at, ggui.Pt(x, (t.y-l.Origin.Y)*l.Scale-base))
 		l.measured = append(l.measured, size)
 	}
+	return c.Constrain(ggui.Size{})
 }
 
 // Paint paints the texts Layout set over r, the drawing's rectangle.

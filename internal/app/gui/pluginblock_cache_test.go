@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -68,19 +69,19 @@ func TestPluginBlockScopeSwitchKeepsEachScopesForm(t *testing.T) {
 	var q postQueue
 	m := newModel(config.Default(), "")
 	m.post = q.post
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{{ID: "sp1", Name: "Work"}},
 		Projects: []project{
 			{ID: "alpha", Name: "Alpha", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/src/alpha"}}}}},
 			{ID: "beta", Name: "Beta", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/src/beta"}}}}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-alpha", Agent: "claude", NodeId: "n1", Project: "/src/alpha"},
 		{Id: "s-beta", Agent: "claude", NodeId: "n1", Project: "/src/beta"},
 	})
 	// Focusing a session follows its project: the block's scope.
-	show := func(project string) { m.layout.Selected.Set("s-" + project) }
+	show := func(project string) { signal.Set(m.layout.Selected, "s-"+project) }
 	show("alpha")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
@@ -116,7 +117,7 @@ func TestPluginBlockScopeSwitchKeepsEachScopesForm(t *testing.T) {
 	// Scope A: type a draft, open a section (a local) and move a graph's camera.
 	waitFor("alpha's tree", shows("Board ready"))
 	alpha := formOf("project:alpha")
-	alpha.field("/q", "").Set("alpha draft")
+	signal.Set(alpha.field("/q", ""), "alpha draft")
 	alphaGraph := alpha.ensureInner().GraphState("/g")
 	alphaGraph.SetPanX(42)
 	alphaWidget := alpha.graphs["/g"]
@@ -136,9 +137,9 @@ func TestPluginBlockScopeSwitchKeepsEachScopesForm(t *testing.T) {
 	if len(beta.graphs) != 0 {
 		t.Fatalf("scope B inherited A's graph states: %v", beta.graphs)
 	}
-	beta.field("/q", "").Set("beta draft")
+	signal.Set(beta.field("/q", ""), "beta draft")
 	waitFor("beta's draft", shows("beta draft"))
-	if got := ggui.Peek(alpha.field("/q", "")); got != "alpha draft" {
+	if got := signal.Peek(alpha.field("/q", "")); got != "alpha draft" {
 		t.Fatalf("switching to B changed A's draft to %q", got)
 	}
 
@@ -153,7 +154,7 @@ func TestPluginBlockScopeSwitchKeepsEachScopesForm(t *testing.T) {
 	if got := alpha.ensureInner().GraphState("/g"); got != alphaGraph || got.PanX() != 42 || alpha.graphs["/g"] != alphaWidget {
 		t.Fatalf("scope A's graph state was replaced or reset: same=%v panX=%v", got == alphaGraph, got.PanX())
 	}
-	if got := ggui.Peek(beta.field("/q", "")); got != "beta draft" {
+	if got := signal.Peek(beta.field("/q", "")); got != "beta draft" {
 		t.Fatalf("returning to A changed B's draft to %q", got)
 	}
 	if a, b := m.cachedBlock(name, "project:alpha"), m.cachedBlock(name, "project:beta"); a.pins != 1 || b.pins != 0 {
@@ -279,10 +280,10 @@ func TestPluginBlockEvictedWhileMountedGoesWithItsView(t *testing.T) {
 		t.Fatalf("mounted view did not pin its entry: %+v", c)
 	}
 	form := c.form
-	form.field("/q", "").Set("draft")
+	signal.Set(form.field("/q", ""), "draft")
 
 	m.evictCachedBlock(name)
-	if got := m.cachedBlock(name, ""); got != c || got.form != form || ggui.Peek(form.field("/q", "")) != "draft" {
+	if got := m.cachedBlock(name, ""); got != c || got.form != form || signal.Peek(form.field("/q", "")) != "draft" {
 		t.Fatal("evicting a block on screen took the form from under its view")
 	}
 
@@ -297,7 +298,7 @@ func TestPluginBlockEvictedWhileMountedGoesWithItsView(t *testing.T) {
 	defer p2.Close()
 	p2.Frame()
 	fresh := m.cachedBlock(name, "")
-	if fresh == nil || fresh.form == form || ggui.Peek(fresh.form.field("/q", "")) != "" {
+	if fresh == nil || fresh.form == form || signal.Peek(fresh.form.field("/q", "")) != "" {
 		t.Fatal("reopened block came back with the evicted form")
 	}
 }
@@ -308,7 +309,7 @@ func TestPluginTabPinsCachedBlockWhileMounted(t *testing.T) {
 	const block = "plugin:demo/tab"
 	m := newModel(config.Default(), "")
 	tabID := pluginTabID(block, "k1")
-	m.layout.PluginTabs.Set(map[string]pluginTab{
+	signal.Set(m.layout.PluginTabs, map[string]pluginTab{
 		tabID: {Block: block, PluginID: "demo", Key: "k1", Scope: "project:p1", Title: "Demo"},
 	})
 	p := ggui.ProbeBuilder(func() ggui.Widget {
@@ -322,13 +323,13 @@ func TestPluginTabPinsCachedBlockWhileMounted(t *testing.T) {
 		t.Fatalf("mounted plugin tab did not pin its cache entry: %+v", c)
 	}
 	form := c.form
-	form.field("/note", "").Set("keep-me")
+	signal.Set(form.field("/note", ""), "keep-me")
 
 	// Flooding the cache past blockCacheCap must never evict an open plugin tab.
 	for i := range blockCacheCap + 10 {
 		m.saveCachedBlock("plugin:other/idle", fmt.Sprintf("project:%d", i), blockFeed{}, newBlockForm())
 	}
-	if got := m.cachedBlockInstance(block, "project:p1", "k1"); got != c || got.form != form || ggui.Peek(form.field("/note", "")) != "keep-me" {
+	if got := m.cachedBlockInstance(block, "project:p1", "k1"); got != c || got.form != form || signal.Peek(form.field("/note", "")) != "keep-me" {
 		t.Fatal("open plugin tab cache entry was evicted under LRU pressure")
 	}
 

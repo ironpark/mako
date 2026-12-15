@@ -11,7 +11,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -71,28 +73,28 @@ func newProjectAsk() *projectAsk {
 }
 
 // projectMenu is a project section's menu entries.
-func projectMenu(m *model, g sessionGroup, name string) []ggui.Widget {
+func projectMenu(m *model, g sessionGroup, name string) []ui.MenuEntry {
 	own := g.Def != nil
-	items := []ggui.Widget{
-		ui.MenuItem(T("Project settings…"), func() { m.openProjectSettings(g) }),
-		ui.MenuItem(T("Rename project…"), func() { m.askProjectName(g) }),
-		ui.MenuItem(T("Add folder…"), func() { m.askAddFolder(g) }),
-		ui.MenuItem(T("Merge into another project…"), func() { m.askMerge(g) }),
+	items := []ui.MenuEntry{
+		ui.MenuItem(T("Project settings…"), func(ggui.UI) { m.openProjectSettings(g) }),
+		ui.MenuItem(T("Rename project…"), func(ggui.UI) { m.askProjectName(g) }),
+		ui.MenuItem(T("Add folder…"), func(ggui.UI) { m.askAddFolder(g) }),
+		ui.MenuItem(T("Merge into another project…"), func(ggui.UI) { m.askMerge(g) }),
 	}
 	if own && len(g.Def.Roots) > 1 {
 		items = append(items, ui.MenuSeparator())
 		for i, r := range g.Def.Roots {
-			items = append(items, ui.MenuItem(Tf("Take %s out of the project", r.label()), func() { m.removeRoot(g, i) }))
+			items = append(items, ui.MenuItem(Tf("Take %s out of the project", r.label()), func(ggui.UI) { m.removeRoot(g, i) }))
 		}
 	}
 	if own {
-		items = append(items, ui.MenuItem(T("Ungroup folders"), func() { m.ungroup(g) }))
+		items = append(items, ui.MenuItem(T("Ungroup folders"), func(ggui.UI) { m.ungroup(g) }))
 	}
 	// A section with no sessions has nothing to bring it back once it
 	// leaves, so its menu can drop it.
 	if len(g.Sessions) == 0 {
 		roots := g.Roots
-		items = append(items, ui.MenuItem(T("Remove from sidebar"), func() {
+		items = append(items, ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
 			if own {
 				m.ungroup(g)
 			}
@@ -106,13 +108,13 @@ func projectMenu(m *model, g sessionGroup, name string) []ggui.Widget {
 // its node, for its heading's chevron: a project's by root, a
 // repository's clones by node. A folder on a node that is not reachable
 // is offered still, and says so.
-func startItems(m *model, g sessionGroup, nodes []*protocol.Node) []ggui.Widget {
-	var items []ggui.Widget
+func startItems(m *model, g sessionGroup, nodes []*protocol.Node) []ui.MenuEntry {
+	var items []ui.MenuEntry
 	add := func(label string, at fileRoot) {
 		if n, up := nodeIn(nodes, at.Node); !up || !reachable(n) {
 			label = Tf("%s (not reachable)", label)
 		}
-		items = append(items, ui.MenuItem(label, func() { m.openNew(at.Node, at.Path) }).Checked(at.Node == g.NodeID && at.Path == g.Project))
+		items = append(items, ui.MenuItem(label, func(ggui.UI) { m.openNew(at.Node, at.Path) }).Checked(at.Node == g.NodeID && at.Path == g.Project))
 	}
 	if g.Def == nil {
 		for _, r := range g.Roots {
@@ -220,7 +222,7 @@ func (m *model) moveToSpace(to string, keys ...string) {
 // the first, from the sidebar, with a notice that names where they went
 // and offers to put them back.
 func (m *model) moveGroupsTo(i int, name string, groups ...sessionGroup) {
-	before := ggui.Peek(m.Spaces).Spaces
+	before := signal.Peek(m.Spaces).Spaces
 	if i < 0 || i >= len(before) {
 		return
 	}
@@ -250,7 +252,7 @@ func (m *model) moveGroupsTo(i int, name string, groups ...sessionGroup) {
 			return spaces
 		})
 	}
-	m.toaster.Push(ui.Toast(Tf("Moved %s to %s", name, spaceLabel(before[i], i+1)), "").Action(T("Undo"), undo))
+	m.toaster.Push(ui.Toast(Tf("Moved %s to %s", name, spaceLabel(before[i], i+1)), "").Action(T("Undo"), signal.Action(undo)))
 }
 
 // spaceLabel is how a space at index i is named: its name, else its place.
@@ -258,25 +260,25 @@ func spaceLabel(sp space, i int) string { return cmp.Or(sp.Name, Tf("Space %d", 
 
 // moveItems are a menu's entries moving groups to each space, the one they
 // are in checked: groups, from a project's menu, or an owner's.
-func moveItems(m *model, name string, groups ...sessionGroup) []ggui.Widget {
+func moveItems(m *model, name string, groups ...sessionGroup) []ui.MenuEntry {
 	set := m.spacesNow()
-	var items []ggui.Widget
+	var items []ui.MenuEntry
 	for i, sp := range set.Spaces {
 		in := len(groups) > 0 && !slices.ContainsFunc(groups, func(g sessionGroup) bool { return !set.showsGroup(i+1, g) })
-		items = append(items, ui.MenuItem(spaceLabel(sp, i+1), func() { m.moveGroupsTo(i, name, groups...) }).
-			Icon(spaceMark(sp)).Checked(in))
+		items = append(items, ui.MenuItem(spaceLabel(sp, i+1), func(ggui.UI) { m.moveGroupsTo(i, name, groups...) }).
+			Leading(spaceMark(sp)).Checked(in))
 	}
 	return items
 }
 
 // projectSpaceItems are a project section's menu entries for the spaces:
 // moving it to another, and a new space of it.
-func projectSpaceItems(m *model, g sessionGroup, name string) []ggui.Widget {
-	items := []ggui.Widget{ui.MenuSeparator()}
+func projectSpaceItems(m *model, g sessionGroup, name string) []ui.MenuEntry {
+	items := []ui.MenuEntry{ui.MenuSeparator()}
 	if to := moveItems(m, name, g); len(to) > 0 {
-		items = append(items, ui.MenuSub(T("Move to space"), to...))
+		items = append(items, ui.Submenu(T("Move to space"), to...))
 	}
-	return append(items, ui.MenuItem(T("New space with this project"), func() { m.newSpaceOf(name, nil, g) }))
+	return append(items, ui.MenuItem(T("New space with this project"), func(ggui.UI) { m.newSpaceOf(name, nil, g) }))
 }
 
 // projectLabel is how a space's settings name a section it holds by ID:
@@ -305,20 +307,20 @@ func projectLabel(defs []project, id string) string {
 func (m *model) askProjectName(g sessionGroup) {
 	a := m.Proj
 	a.section = g
-	a.Name.Set(groupName(g))
-	a.NameErr.Set("")
-	a.NameOpen.Set(true)
+	signal.Set(a.Name, groupName(g))
+	signal.Set(a.NameErr, "")
+	signal.Set(a.NameOpen, true)
 }
 
 func (m *model) submitProjectName() {
 	a := m.Proj
 	g := a.section
-	name := strings.TrimSpace(ggui.Peek(a.Name))
+	name := strings.TrimSpace(signal.Peek(a.Name))
 	if name == projectName(g.Project) && g.Name == "" {
 		name = "" // as it was
 	}
 	m.renameProject(g, name)
-	a.NameOpen.Set(false)
+	signal.Set(a.NameOpen, false)
 }
 
 // trimFolderPath strips surrounding whitespace and trailing path separators
@@ -347,15 +349,15 @@ func (m *model) askAddFolder(g sessionGroup) {
 	a := m.Proj
 	a.addGen++
 	a.addSession++
-	a.AddBusy.Set(false)
+	signal.Set(a.AddBusy, false)
 	a.section = g
 	a.addSpaceID = ""
-	a.AddOwner.Set("")
-	a.AddStandalone.Set(false)
-	a.AddNode.Set(cmp.Or(g.NodeID, m.sessions.selfID()))
-	a.AddPath.Set("")
-	a.AddErr.Set("")
-	a.AddOpen.Set(true)
+	signal.Set(a.AddOwner, "")
+	signal.Set(a.AddStandalone, false)
+	signal.Set(a.AddNode, cmp.Or(g.NodeID, m.sessions.selfID()))
+	signal.Set(a.AddPath, "")
+	signal.Set(a.AddErr, "")
+	signal.Set(a.AddOpen, true)
 }
 
 // openAddProjectFolder opens the Add folder dialog to add a standalone folder
@@ -364,27 +366,27 @@ func (m *model) openAddProjectFolder(spaceID string) {
 	a := m.Proj
 	a.addGen++
 	a.addSession++
-	a.AddBusy.Set(false)
+	signal.Set(a.AddBusy, false)
 	a.section = sessionGroup{}
 	a.addSpaceID = spaceID
-	a.AddOwner.Set(m.dialogOwnerForSpace(spaceID))
-	a.AddStandalone.Set(true)
+	signal.Set(a.AddOwner, m.dialogOwnerForSpace(spaceID))
+	signal.Set(a.AddStandalone, true)
 	node := m.sessions.selfID()
-	if filtered := ggui.Peek(m.Prefs).ProjectMachine; filtered != "" {
+	if filtered := signal.Peek(m.Prefs).ProjectMachine; filtered != "" {
 		if n, ok := nodeIn(m.sessions.peekNodes(), filtered); ok && reachable(n) {
 			node = filtered
 		} else if _, ok := m.sshHostFor(filtered); ok {
 			node = filtered
 		}
 	}
-	a.AddNode.Set(node)
+	signal.Set(a.AddNode, node)
 	if h, ok := m.sshHostFor(node); ok && h.DefaultDir != "" {
-		a.AddPath.Set(h.DefaultDir)
+		signal.Set(a.AddPath, h.DefaultDir)
 	} else {
-		a.AddPath.Set("")
+		signal.Set(a.AddPath, "")
 	}
-	a.AddErr.Set("")
-	a.AddOpen.Set(true)
+	signal.Set(a.AddErr, "")
+	signal.Set(a.AddOpen, true)
 }
 
 // cancelAddFolder closes the Add folder dialog and invalidates any in-flight
@@ -393,28 +395,28 @@ func (m *model) cancelAddFolder() {
 	a := m.Proj
 	a.addGen++
 	a.addSession++
-	a.AddBusy.Set(false)
-	a.AddOpen.Set(false)
+	signal.Set(a.AddBusy, false)
+	signal.Set(a.AddOpen, false)
 }
 
 func (m *model) submitAddFolder() {
 	a := m.Proj
-	if ggui.Peek(a.AddBusy) {
+	if signal.Peek(a.AddBusy) {
 		return
 	}
-	a.AddErr.Set("")
-	node := ggui.Peek(a.AddNode)
-	if addFolderDeletedSSHNode(m.sessions.peekNodes(), ggui.Peek(m.settings.SSHHosts), node) {
+	signal.Set(a.AddErr, "")
+	node := signal.Peek(a.AddNode)
+	if addFolderDeletedSSHNode(m.sessions.peekNodes(), signal.Peek(m.settings.SSHHosts), node) {
 		node = addFolderSelfNodeID(m.sessions.peekConn(), m.sessions.peekNodes())
-		a.AddNode.Set(node)
+		signal.Set(a.AddNode, node)
 	}
-	standalone := ggui.Peek(a.AddStandalone)
+	standalone := signal.Peek(a.AddStandalone)
 	spaceID := a.addSpaceID
 	section := a.section
 
-	dir := trimFolderPath(ggui.Peek(a.AddPath))
+	dir := trimFolderPath(signal.Peek(a.AddPath))
 	if dir == "" {
-		a.AddErr.Set(T("Choose a folder, by its whole path."))
+		signal.Set(a.AddErr, T("Choose a folder, by its whole path."))
 		return
 	}
 	if m.onThisMachine(node) {
@@ -427,49 +429,49 @@ func (m *model) submitAddFolder() {
 	finish := func(resolved string) {
 		resolved = trimFolderPath(resolved)
 		if resolved == "" {
-			a.AddErr.Set(T("Choose a folder, by its whole path."))
+			signal.Set(a.AddErr, T("Choose a folder, by its whole path."))
 			return
 		}
 		if standalone {
 			m.keepProjectFolder(node, resolved, spaceID)
 			a.addSession++
-			a.AddOpen.Set(false)
+			signal.Set(a.AddOpen, false)
 			return
 		}
 		for _, r := range section.Roots {
 			if r.Node == node && pathscope.Within(resolved, r.Path) {
-				a.AddErr.Set(Tf("%s is in the project already.", projectName(resolved)))
+				signal.Set(a.AddErr, Tf("%s is in the project already.", projectName(resolved)))
 				return
 			}
 		}
 		m.addFolder(section, node, resolved)
 		a.addSession++
-		a.AddOpen.Set(false)
+		signal.Set(a.AddOpen, false)
 	}
 	if !isAbsPath(dir) {
 		if !m.onThisMachine(node) && m.post != nil {
 			if err := m.canTransfer(node); err != nil {
-				a.AddErr.Set(nodeErr(err))
+				signal.Set(a.AddErr, nodeErr(err))
 				return
 			}
 			resolvePath := homeRelativePath(dir)
-			a.AddBusy.Set(true)
+			signal.Set(a.AddBusy, true)
 			m.resolveHome(node, resolvePath, func(resolved string) {
-				if a.addGen != gen || !ggui.Peek(a.AddOpen) {
+				if a.addGen != gen || !signal.Peek(a.AddOpen) {
 					return
 				}
-				a.AddBusy.Set(false)
+				signal.Set(a.AddBusy, false)
 				finish(resolved)
 			}, func(why string) {
-				if a.addGen != gen || !ggui.Peek(a.AddOpen) {
+				if a.addGen != gen || !signal.Peek(a.AddOpen) {
 					return
 				}
-				a.AddBusy.Set(false)
-				a.AddErr.Set(why)
+				signal.Set(a.AddBusy, false)
+				signal.Set(a.AddErr, why)
 			})
 			return
 		}
-		a.AddErr.Set(T("Choose a folder, by its whole path."))
+		signal.Set(a.AddErr, T("Choose a folder, by its whole path."))
 		return
 	}
 	finish(dir)
@@ -477,8 +479,8 @@ func (m *model) submitAddFolder() {
 
 // sections are every project section there is, whatever space shows it.
 func (m *model) sections() []sessionGroup {
-	l := ggui.Peek(m.Spaces)
-	return groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), ggui.Peek(m.Prefs).Projects, l.Projects, l.Names)
+	l := signal.Peek(m.Spaces)
+	return groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), signal.Peek(m.Prefs).Projects, l.Projects, l.Names)
 }
 
 // askMerge opens the picker of the section to merge section g into.
@@ -486,11 +488,11 @@ func (m *model) askMerge(g sessionGroup) {
 	a := m.Proj
 	a.section = g
 	a.targets = slices.DeleteFunc(m.sections(), func(o sessionGroup) bool { return o.Key == g.Key })
-	a.MergeQuery.Set("")
+	signal.Set(a.MergeQuery, "")
 	if a.merge != nil {
 		a.merge.refresh()
 	}
-	a.MergeOpen.Set(true)
+	signal.Set(a.MergeOpen, true)
 }
 
 // mergeRows are the sections the one asked about can merge into, every
@@ -652,18 +654,18 @@ func addFolderDialog(m *model) ggui.Widget {
 // owner ("" for the main window, or sw.spaceID for a Space window).
 func addFolderDialogFor(m *model, owner string) ggui.Widget {
 	a := m.Proj
-	open := ggui.Bind(func() bool {
-		return a.AddOpen.Get() && a.AddOwner.Get() == owner
-	}, func(v bool) {
-		if !v && ggui.Peek(a.AddOwner) == owner {
+	open := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(a.AddOpen) && read.Get(a.AddOwner) == owner
+	}, func(turn ggui.UI, v bool) {
+		if !v && turn.Peek(a.AddOwner) == owner {
 			m.cancelAddFolder()
 		}
 	})
 	was := false
-	ggui.Watch(open, func(on bool) {
-		if was && !on && ggui.Peek(a.AddOwner) == owner && !ggui.Peek(a.AddOpen) {
+	signal.Watch(open, func(on bool) {
+		if was && !on && signal.Peek(a.AddOwner) == owner && !signal.Peek(a.AddOpen) {
 			a.addGen++
-			a.AddBusy.Set(false)
+			signal.Set(a.AddBusy, false)
 		}
 		was = on
 	})
@@ -673,7 +675,7 @@ func addFolderDialogFor(m *model, owner string) ggui.Widget {
 			if standalone {
 				title = T("Add folder")
 			}
-			return keyedDialog(open, addFolderForm(m)).Title(title).Width(520)
+			return surface.Present(open, ui.Dialog(title, skin.ScrollControls(addFolderForm(m))).Width(520))
 		})
 	})
 }
@@ -683,44 +685,44 @@ func addFolderDialogFor(m *model, owner string) ggui.Widget {
 // path, browsed in this machine's folder dialog or, on another node, in mako's.
 func addFolderForm(m *model) ggui.Widget {
 	a := m.Proj
-	deletedCur := ggui.Derived(func() bool {
-		return addFolderDeletedSSHNode(m.sessions.nodes(), m.settings.SSHHosts.Get(), a.AddNode.Get())
+	deletedCur := ggui.Derived(func(read ggui.Read) bool {
+		return addFolderDeletedSSHNode(m.sessions.nodes(), read.Get(m.settings.SSHHosts), read.Get(a.AddNode))
 	})
-	ggui.Watch(deletedCur, func(deleted bool) {
+	signal.Watch(deletedCur, func(deleted bool) {
 		if !deleted {
 			return
 		}
 		self := addFolderSelfNodeID(m.sessions.peekConn(), m.sessions.peekNodes())
-		if ggui.Peek(a.AddNode) != self {
-			a.AddNode.Set(self)
-			a.AddPath.Set("")
-			a.AddErr.Set("")
+		if signal.Peek(a.AddNode) != self {
+			signal.Set(a.AddNode, self)
+			signal.Set(a.AddPath, "")
+			signal.Set(a.AddErr, "")
 		}
 	})
-	effectiveNode := ggui.Derived(func() string {
-		cur := a.AddNode.Get()
-		if addFolderDeletedSSHNode(m.sessions.nodes(), m.settings.SSHHosts.Get(), cur) {
+	effectiveNode := ggui.Derived(func(read ggui.Read) string {
+		cur := read.Get(a.AddNode)
+		if addFolderDeletedSSHNode(m.sessions.nodes(), read.Get(m.settings.SSHHosts), cur) {
 			return addFolderSelfNodeID(m.sessions.conn(), m.sessions.nodes())
 		}
 		return cur
 	})
-	nodeBind := ggui.Bind(effectiveNode.Get, func(id string) {
-		if id == ggui.Peek(a.AddNode) {
+	nodeBind := signal.Bind(signal.Getter(effectiveNode), func(id string) {
+		if id == signal.Peek(a.AddNode) {
 			return
 		}
-		a.AddNode.Set(id)
-		a.AddErr.Set("")
+		signal.Set(a.AddNode, id)
+		signal.Set(a.AddErr, "")
 		if h, ok := m.sshHostFor(id); ok && h.DefaultDir != "" {
-			a.AddPath.Set(h.DefaultDir)
+			signal.Set(a.AddPath, h.DefaultDir)
 		} else {
-			a.AddPath.Set("")
+			signal.Set(a.AddPath, "")
 		}
 	})
 	// Key the Select by the full (id, label) sequence so link transitions and
 	// SSH host renames rebuild the popup items immediately, while plain
 	// selection changes leave the widget and its focus untouched.
-	nodeSelectSig := ggui.Derived(func() string {
-		ids, labels := addFolderNodeOptions(m.sessions.nodes(), m.settings.SSHHosts.Get(), m.sessions.conn(), effectiveNode.Get())
+	nodeSelectSig := ggui.Derived(func(read ggui.Read) string {
+		ids, labels := addFolderNodeOptions(m.sessions.nodes(), read.Get(m.settings.SSHHosts), m.sessions.conn(), read.Get(effectiveNode))
 		var b strings.Builder
 		for i, id := range ids {
 			if i > 0 {
@@ -732,30 +734,30 @@ func addFolderForm(m *model) ggui.Widget {
 		}
 		return b.String()
 	})
-	nodeSelect := ggui.Keyed(nodeSelectSig, func(string) ggui.Widget {
+	nodeSelect := ggui.Remount(nodeSelectSig, func(ggui.Build, string) ggui.Widget {
 		ids, labels := addFolderNodeOptions(
 			m.sessions.peekNodes(),
-			ggui.Peek(m.settings.SSHHosts),
+			signal.Peek(m.settings.SSHHosts),
 			m.sessions.peekConn(),
-			ggui.Untrack(effectiveNode.Get),
+			signal.Peek(effectiveNode),
 		)
 		return ui.Select(nodeBind).Options(ids).Format(func(id string) string {
 			if l, ok := labels[id]; ok {
 				return l
 			}
-			return addFolderNodeLabel(m.sessions.peekNodes(), ggui.Peek(m.settings.SSHHosts), id)
+			return addFolderNodeLabel(m.sessions.peekNodes(), signal.Peek(m.settings.SSHHosts), id)
 		}).BindDisabled(a.AddBusy).Name(T("Node"))
 	})
 	browse := browseButton(a.AddPath, func(d platform.Dialogs) (string, error) {
-		return d.PickFolder(platform.FileDialog{Title: T("Add folder"), Directory: ggui.Peek(a.AddPath)})
+		return d.PickFolder(platform.FileDialog{Title: T("Add folder"), Directory: signal.Peek(a.AddPath)})
 	}).BindDisabled(a.AddBusy)
-	browseRemoteDisabled := ggui.Derived(func() bool {
-		if a.AddBusy.Get() {
+	browseRemoteDisabled := ggui.Derived(func(read ggui.Read) bool {
+		if read.Get(a.AddBusy) {
 			return true
 		}
-		node := effectiveNode.Get()
+		node := read.Get(effectiveNode)
 		nodes := m.sessions.nodes()
-		for _, h := range m.settings.SSHHosts.Get() {
+		for _, h := range read.Get(m.settings.SSHHosts) {
 			if h.NodeID() == node {
 				if h.Disabled {
 					return true
@@ -774,79 +776,79 @@ func addFolderForm(m *model) ggui.Widget {
 		return false
 	})
 	childModal := func() (owner string, hide, restore func(), sameSession func() bool) {
-		owner = ggui.Peek(a.AddOwner)
+		owner = signal.Peek(a.AddOwner)
 		session := a.addSession
 		sameSession = func() bool {
-			return a.addSession == session && ggui.Peek(a.AddOwner) == owner
+			return a.addSession == session && signal.Peek(a.AddOwner) == owner
 		}
-		hide = func() { a.AddOpen.Set(false) }
+		hide = func() { signal.Set(a.AddOpen, false) }
 		restore = func() {
 			if sameSession() {
-				a.AddOpen.Set(true)
+				signal.Set(a.AddOpen, true)
 			}
 		}
 		return owner, hide, restore, sameSession
 	}
-	browseRemote := ui.Button(T("Browse…"), func() {
-		if ggui.Peek(browseRemoteDisabled) {
+	browseRemote := ui.Button(T("Browse…"), func(turn ggui.UI) {
+		if turn.Peek(browseRemoteDisabled) {
 			return
 		}
 		owner, hide, restore, sameSession := childModal()
-		m.pickFolderOver(owner, hide, restore, ggui.Untrack(effectiveNode.Get), ggui.Peek(a.AddPath), func(why string) {
+		m.pickFolderOver(owner, hide, restore, turn.Peek(effectiveNode), turn.Peek(a.AddPath), func(why string) {
 			if sameSession() {
-				a.AddErr.Set(why)
+				signal.Set(a.AddErr, why)
 			}
 		}, func(dir string) {
 			if sameSession() && dir != "" {
-				a.AddPath.Set(dir)
+				signal.Set(a.AddPath, dir)
 			}
 		})
 	}).Outline().BindDisabled(browseRemoteDisabled)
 	addSSHBtn := ui.ButtonWith(
 		widget.Row(icon("server").Size(14), widget.Text(T("Add SSH host…")).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter),
-		func() {
+		func(ggui.UI) {
 			owner, hide, restore, sameSession := childModal()
 			m.openAddSSHHostOverIn(owner, hide, restore, func(nodeID string) {
 				if !sameSession() {
 					return
 				}
-				a.AddNode.Set(nodeID)
-				a.AddErr.Set("")
+				signal.Set(a.AddNode, nodeID)
+				signal.Set(a.AddErr, "")
 				if h, ok := m.sshHostFor(nodeID); ok && h.DefaultDir != "" {
-					a.AddPath.Set(h.DefaultDir)
+					signal.Set(a.AddPath, h.DefaultDir)
 				} else {
-					a.AddPath.Set("")
+					signal.Set(a.AddPath, "")
 				}
 			})
 		},
 	).Outline().BindDisabled(a.AddBusy).Name(T("Add SSH host…"))
 	editSSHBtn := ggui.Reactive(func() ggui.Widget {
-		node := effectiveNode.Get()
-		for _, h := range m.settings.SSHHosts.Get() {
+		node := signal.Get(effectiveNode)
+		for _, h := range signal.Get(m.settings.SSHHosts) {
 			if h.NodeID() == node {
 				host := h
-				btn := ui.ButtonWith(icon("pencil"), func() {
+				btn := ui.ButtonWith(icon("pencil"), func(ggui.UI) {
 					owner, hide, restore, sameSession := childModal()
 					m.openEditSSHHostOverIn(owner, hide, restore, host, func(nodeID string) {
 						if !sameSession() {
 							return
 						}
-						a.AddNode.Set(nodeID)
-						if updated, ok := m.sshHostFor(nodeID); ok && updated.DefaultDir != "" && strings.TrimSpace(ggui.Peek(a.AddPath)) == "" {
-							a.AddPath.Set(updated.DefaultDir)
+						signal.Set(a.AddNode, nodeID)
+						if updated, ok := m.sshHostFor(nodeID); ok && updated.DefaultDir != "" && strings.TrimSpace(signal.Peek(a.AddPath)) == "" {
+							signal.Set(a.AddPath, updated.DefaultDir)
 						}
 					})
 				}).Ghost().Pad(6).Radius(6).BindDisabled(a.AddBusy).Name(T("Edit SSH host"))
 				return ui.Tooltip(btn, T("Edit SSH host"))
 			}
 		}
-		return widget.Box()
+		return widget.EmptyBox()
 	})
 	sshStatusRow := ggui.Reactive(func() ggui.Widget {
-		node := effectiveNode.Get()
+		node := signal.Get(effectiveNode)
 		var host config.SSHHost
 		found := false
-		for _, h := range m.settings.SSHHosts.Get() {
+		for _, h := range signal.Get(m.settings.SSHHosts) {
 			if h.NodeID() == node {
 				host = h
 				found = true
@@ -854,25 +856,25 @@ func addFolderForm(m *model) ggui.Widget {
 			}
 		}
 		if !found {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		live, hasLive := nodeIn(m.sessions.nodes(), node)
 		if !host.Disabled && hasLive && reachable(live) {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		var msg string
 		var action ggui.Widget
 		switch {
 		case host.Disabled:
 			msg = T("This SSH host is disconnected.")
-			action = ui.Button(T("Connect"), func() { m.setSSHHostDisabled(host.ID, false) }).Outline().BindDisabled(a.AddBusy)
+			action = ui.Button(T("Connect"), func(ggui.UI) { m.setSSHHostDisabled(host.ID, false) }).Outline().BindDisabled(a.AddBusy)
 		case hasLive && live.GetLink() == protocol.LinkLinking:
 			msg = T("Connecting to this SSH host…")
 		default:
 			msg = T("This SSH host is offline.")
 			if hasLive {
 				n := live
-				action = ui.Button(T("Retry"), func() { m.relink(n) }).Outline().BindDisabled(a.AddBusy)
+				action = ui.Button(T("Retry"), func(ggui.UI) { m.relink(n) }).Outline().BindDisabled(a.AddBusy)
 			}
 		}
 		parts := []ggui.Widget{widget.Expanded(muted(widget.Text(msg).Size(12)))}
@@ -881,7 +883,9 @@ func addFolderForm(m *model) ggui.Widget {
 		}
 		return widget.Row(parts...).Gap(8).Align(widget.AlignCenter)
 	})
-	local := ggui.Derived(func() bool { return effectiveNode.Get() == addFolderSelfNodeID(m.sessions.conn(), m.sessions.nodes()) })
+	local := ggui.Derived(func(read ggui.Read) bool {
+		return read.Get(effectiveNode) == addFolderSelfNodeID(m.sessions.conn(), m.sessions.nodes())
+	})
 	hasErr := ggui.Map(a.AddErr, func(s string) bool { return s != "" })
 	intro := ggui.View(a.AddStandalone, func(standalone bool) ggui.Widget {
 		if standalone {
@@ -891,7 +895,7 @@ func addFolderForm(m *model) ggui.Widget {
 	})
 	submitBtn := ui.ButtonWith(ggui.View(a.AddBusy, func(busy bool) ggui.Widget {
 		return widget.Text(pick(busy, T("Adding…"), T("Add folder"))).Size(13).NoWrap()
-	}), m.submitAddFolder).BindDisabled(a.AddBusy).Name(T("Add folder"))
+	}), signal.Action(m.submitAddFolder)).BindDisabled(a.AddBusy).Name(T("Add folder"))
 	return widget.Column(
 		intro,
 		ui.Field(T("Node"), widget.Column(
@@ -908,7 +912,7 @@ func addFolderForm(m *model) ggui.Widget {
 		).Gap(8)),
 		ggui.If(hasErr, func() ggui.Widget { return widget.TextOf(a.AddErr).Size(12).Color(skin.DotDown) }),
 		widget.Row(
-			ui.Button(T("Cancel"), m.cancelAddFolder).Outline(),
+			ui.Button(T("Cancel"), signal.Action(m.cancelAddFolder)).Outline(),
 			submitBtn,
 		).Gap(8).Justify(widget.JustifyEnd),
 	).Gap(16).Stretch()
@@ -920,8 +924,8 @@ func addFolderForm(m *model) ggui.Widget {
 func (m *model) openProjectSettings(g sessionGroup) {
 	a := m.Proj
 	a.section = g
-	a.Draft.Set(asProject(g))
-	a.SettingsOpen.Set(true)
+	signal.Set(a.Draft, asProject(g))
+	signal.Set(a.SettingsOpen, true)
 }
 
 // saveProjectSettings keeps the draft: a section the sidebar grouped
@@ -929,8 +933,8 @@ func (m *model) openProjectSettings(g sessionGroup) {
 // grouping so, named as the draft says.
 func (m *model) saveProjectSettings() {
 	a := m.Proj
-	g, p := a.section, ggui.Peek(a.Draft)
-	a.SettingsOpen.Set(false)
+	g, p := a.section, signal.Peek(a.Draft)
+	signal.Set(a.SettingsOpen, false)
 	p.Name = strings.TrimSpace(p.Name)
 	if g.Def == nil {
 		was := asProject(g)
@@ -945,8 +949,8 @@ func (m *model) saveProjectSettings() {
 
 // draftField binds a field of the draft.
 func draftField[T any](a *projectAsk, field func(*project) *T) ggui.Binding[T] {
-	return ggui.Bind(func() T { p := a.Draft.Get(); return *field(&p) }, func(v T) {
-		a.Draft.Update(func(p project) project { p = p.clone(); *field(&p) = v; return p })
+	return ggui.Bind(func(read ggui.Read) T { p := read.Get(a.Draft); return *field(&p) }, func(turn ggui.UI, v T) {
+		turn.Update(a.Draft, func(p project) project { p = p.clone(); *field(&p) = v; return p })
 	})
 }
 
@@ -965,7 +969,7 @@ func projectSettingsDialog(m *model) ggui.Widget {
 		return strings.Join(ids, "\x01")
 	})
 	folders := ggui.View(shape, func(string) ggui.Widget {
-		p := ggui.Peek(a.Draft)
+		p := signal.Peek(a.Draft)
 		nodes := m.sessions.peekNodes()
 		var rows []ggui.Widget
 		for i, r := range p.Roots {
@@ -973,8 +977,8 @@ func projectSettingsDialog(m *model) ggui.Widget {
 		}
 		return card(rows...)
 	})
-	join := ggui.Bind(func() bool { return !a.Draft.Get().NoJoin }, func(on bool) {
-		a.Draft.Update(func(p project) project { p = p.clone(); p.NoJoin = !on; return p })
+	join := ggui.Bind(func(read ggui.Read) bool { return !read.Get(a.Draft).NoJoin }, func(turn ggui.UI, on bool) {
+		turn.Update(a.Draft, func(p project) project { p = p.clone(); p.NoJoin = !on; return p })
 	})
 	give := draftField(a, func(p *project) *bool { return &p.GiveDirs })
 	form := widget.Column(
@@ -989,24 +993,24 @@ func projectSettingsDialog(m *model) ggui.Widget {
 				ui.Switch(give, "").Name(T("Give agents its other folders"))),
 		),
 		widget.Row(
-			ui.Button(T("Cancel"), func() { a.SettingsOpen.Set(false) }).Outline(),
-			ui.Button(T("Save"), m.saveProjectSettings),
+			ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(a.SettingsOpen, false) }).Outline(),
+			ui.Button(T("Save"), signal.Action(m.saveProjectSettings)),
 		).Gap(8).Justify(widget.JustifyEnd),
 	).Gap(16).Stretch()
-	return keyedDialog(a.SettingsOpen, skin.Scroll(form)).Title(T("Project settings")).Width(520)
+	return surface.Present(a.SettingsOpen, ui.Dialog(T("Project settings"), skin.ScrollControls(skin.Scroll(form))).Width(520))
 }
 
 // rootSettingsRow is one of the draft's folders: its label, where it is on
 // each node, and buttons that make it the first and take it out.
 func rootSettingsRow(a *projectAsk, i int, r projectRoot, n int, nodes []*protocol.Node) ggui.Widget {
-	label := ggui.Bind(func() string {
-		p := a.Draft.Get()
+	label := ggui.Bind(func(read ggui.Read) string {
+		p := read.Get(a.Draft)
 		if i < len(p.Roots) {
 			return p.Roots[i].Label
 		}
 		return ""
-	}, func(v string) {
-		a.Draft.Update(func(p project) project {
+	}, func(turn ggui.UI, v string) {
+		turn.Update(a.Draft, func(p project) project {
 			p = p.clone()
 			if i < len(p.Roots) {
 				p.Roots[i].Label = strings.TrimSpace(v)
@@ -1024,7 +1028,7 @@ func rootSettingsRow(a *projectAsk, i int, r projectRoot, n int, nodes []*protoc
 	buttons := []ggui.Widget{}
 	if i > 0 {
 		buttons = append(buttons, iconButton("arrow-up", T("Start sessions here by default"), func() {
-			a.Draft.Update(func(p project) project {
+			signal.Update(a.Draft, func(p project) project {
 				p = p.clone()
 				root := p.Roots[i]
 				p.Roots = append([]projectRoot{root}, slices.Delete(p.Roots, i, i+1)...)
@@ -1034,7 +1038,7 @@ func rootSettingsRow(a *projectAsk, i int, r projectRoot, n int, nodes []*protoc
 	}
 	if n > 1 {
 		buttons = append(buttons, iconButton("x", Tf("Take %s out of the project", r.label()), func() {
-			a.Draft.Update(func(p project) project {
+			signal.Update(a.Draft, func(p project) project {
 				p = p.clone()
 				p.Roots = slices.Delete(p.Roots, i, i+1)
 				return p
@@ -1069,7 +1073,7 @@ func projectDragged(m *model, head ggui.Widget, g sessionGroup) ggui.Widget {
 		return widget.Box(widget.Column(head, hint).Stretch()).Border(1.5, skin.AccentBright).Radius(7)
 	})
 	zone := widget.DropZone(marked, func(d widget.Dropped[projectDrag]) {
-		over.Set("")
+		signal.Set(over, "")
 		if d.Value.Key == g.Key {
 			return
 		}
@@ -1079,12 +1083,12 @@ func projectDragged(m *model, head ggui.Widget, g sessionGroup) ggui.Widget {
 		}
 	}).OnHover(func(on bool) {
 		if !on {
-			over.Set("")
+			signal.Set(over, "")
 		}
 	})
 	zone = zone.OnOver(func(d widget.Dropped[projectDrag]) {
 		if d.Value.Key != g.Key {
-			over.Set(d.Value.Name)
+			signal.Set(over, d.Value.Name)
 		}
 	})
 	return widget.DragSource(zone, projectDrag{Key: g.Key, Name: into})

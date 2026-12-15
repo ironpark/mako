@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -75,7 +76,7 @@ func (m *model) openBrowser(node, path, sel string) {
 	}
 	b := newBrowser(m, node, path)
 	if sel != "" {
-		b.Sel.Set(dirKey(node, sel))
+		signal.Set(b.Sel, dirKey(node, sel))
 	}
 	// closed runs once, as the window closes or fails to open, whichever
 	// comes, and an open that fails after building may bring both.
@@ -97,9 +98,9 @@ func (m *model) openBrowser(node, path, sel string) {
 	}, func() ggui.Widget {
 		// Built under the window's own owner, which its closing disposes.
 		w := ggui.CurrentWindow()
-		ggui.Watch(b.Path, func(p string) { w.SetTitle(b.title(p)) })
-		ggui.OnCleanup(b.stop)
-		ggui.OnCleanup(closed)
+		signal.Watch(b.Path, func(p string) { w.SetTitle(b.title(p)) })
+		signal.OnCleanup(b.stop)
+		signal.OnCleanup(closed)
 		return skin.ScrollControls(browserWindow(b))
 	})
 	if err != nil {
@@ -180,12 +181,12 @@ func newBrowser(m *model, node, path string) *browser {
 		Ops:      newFileOps(),
 	}
 	b.navigator = newNavigator(path, func(p string) {
-		b.Sel.Set("")
-		b.Query.Set("") // a filter is the folder's it was typed in
+		signal.Set(b.Sel, "")
+		signal.Set(b.Query, "") // a filter is the folder's it was typed in
 		m.loadDir(node, p, true)
 	})
 	m.loadDir(node, path, true)
-	m.resolveHome(node, "~", b.Home.Set, func(string) {})
+	m.resolveHome(node, "~", signal.Setter(b.Home), func(string) {})
 	return b
 }
 
@@ -195,7 +196,7 @@ func (b *browser) title(path string) string {
 }
 
 func (b *browser) goHome() {
-	if home := ggui.Peek(b.Home); home != "" {
+	if home := signal.Peek(b.Home); home != "" {
 		b.goTo(home)
 		return
 	}
@@ -204,12 +205,12 @@ func (b *browser) goHome() {
 
 // children are the rows under a folder of the list, sorted as it is.
 func (b *browser) children(it fileItem) []fileItem {
-	return b.Sort.Get().sorted(b.m.children(it))
+	return signal.Get(b.Sort).sorted(b.m.children(it))
 }
 
 // refresh reads the folder shown again, and every folder open in it.
 func (b *browser) refresh() {
-	b.m.reloadOpen(b.node, ggui.Peek(b.Path), ggui.Peek(b.Open))
+	b.m.reloadOpen(b.node, signal.Peek(b.Path), signal.Peek(b.Open))
 }
 
 // activate opens a row: a folder in the window, a file in a tab of the
@@ -253,7 +254,7 @@ func (t *taps) again(key string) bool {
 }
 
 // say shows a note in the status bar, with a download to show by it.
-func (b *browser) say(text, reveal string) { b.Status.Set(browserNote{text, reveal}) }
+func (b *browser) say(text, reveal string) { signal.Set(b.Status, browserNote{text, reveal}) }
 
 // run copies files on a goroutine, showing how far it has got, then hands
 // done what it made of it. One copy runs at a time.
@@ -269,7 +270,7 @@ func (b *browser) run(verb string, t *transfer, work func(context.Context, *clie
 	ctx, cancel := context.WithCancel(context.Background())
 	b.cancel = cancel
 	b.say("", "")
-	b.Busy.Set(verb + "…")
+	signal.Set(b.Busy, verb+"…")
 	// Stopping the ticker does not close its channel, so the copy's end
 	// is told to the goroutine showing its progress by finished.
 	tick := time.NewTicker(250 * time.Millisecond)
@@ -288,7 +289,7 @@ func (b *browser) run(verb string, t *transfer, work func(context.Context, *clie
 			}
 			b.m.post(func() {
 				if b.cancel != nil {
-					b.Busy.Set(text)
+					signal.Set(b.Busy, text)
 				}
 			})
 		}
@@ -302,7 +303,7 @@ func (b *browser) run(verb string, t *transfer, work func(context.Context, *clie
 		b.m.post(func() {
 			cancel()
 			b.cancel = nil
-			b.Busy.Set("")
+			signal.Set(b.Busy, "")
 			if ctx.Err() != nil && err != nil {
 				b.say(T("Cancelled."), "")
 				return
@@ -322,8 +323,8 @@ func (b *browser) stop() {
 // dropHere uploads files dropped where no folder row takes them into the
 // folder shown.
 func (b *browser) dropHere(ev ggui.DropEvent) {
-	b.DropOver.Set(false)
-	b.upload(ggui.Peek(b.Path), ev.Paths())
+	signal.Set(b.DropOver, false)
+	b.upload(signal.Peek(b.Path), ev.Paths())
 }
 
 // upload copies the files at paths on this machine into the folder dir on
@@ -384,7 +385,7 @@ func (b *browser) download(it fileItem, dir string) {
 // downloadTo asks where a download goes, then makes it.
 func (b *browser) downloadTo(it fileItem) {
 	dialogs := ggui.CurrentHost().Dialogs()
-	ggui.Async(func() (string, error) {
+	signal.Async(func() (string, error) {
 		return dialogs.PickFolder(platform.FileDialog{Title: Tf("Download %s to", it.Name), Directory: downloadsDir()})
 	}, func(dir string, err error) {
 		if err == nil && dir != "" {
@@ -396,7 +397,7 @@ func (b *browser) downloadTo(it fileItem) {
 // uploadFrom asks for files on this machine, then sends them into dir.
 func (b *browser) uploadFrom(dir string) {
 	dialogs := ggui.CurrentHost().Dialogs()
-	ggui.Async(func() ([]string, error) {
+	signal.Async(func() ([]string, error) {
 		return dialogs.OpenFiles(platform.FileDialog{Title: Tf("Upload to %s", baseName(dir))})
 	}, func(paths []string, err error) {
 		if err == nil {
@@ -412,7 +413,7 @@ func (b *browser) askFile(op string, it fileItem) { b.Ops.ask(op, it) }
 func (b *browser) submitFile() {
 	b.Ops.submit(b.m, func(why string) { b.say(why, "") }, func(a fileAsk, f *protocol.File) {
 		if a.Op != protocol.FileDelete {
-			b.Sel.Set(dirKey(a.Item.Node, f.GetPath()))
+			signal.Set(b.Sel, dirKey(a.Item.Node, f.GetPath()))
 		}
 	})
 }
@@ -423,7 +424,7 @@ func (b *browser) submitFile() {
 // the main one is.
 func browserWindow(b *browser) ggui.Widget {
 	lang := ggui.Map(b.m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
-	return ggui.Keyed(lang, func(code string) ggui.Widget {
+	return ggui.Remount(lang, func(_ ggui.Build, code string) ggui.Widget {
 		i18n.Set(code)
 		return browserView(b)
 	})
@@ -431,13 +432,13 @@ func browserWindow(b *browser) ggui.Widget {
 
 func browserView(b *browser) ggui.Widget {
 	m := b.m
-	all := ggui.Derived(func() []fileItem {
-		return b.children(dirItem(b.node, b.Path.Get()))
+	all := ggui.Derived(func(read ggui.Read) []fileItem {
+		return b.children(dirItem(b.node, read.Get(b.Path)))
 	})
-	rows := ggui.Derived(func() []fileItem { return matching(all.Get(), b.Query.Get()) })
+	rows := ggui.Derived(func(read ggui.Read) []fileItem { return matching(read.Get(all), read.Get(b.Query)) })
 	tree := ui.Tree(rows, func(it fileItem) string { return it.Key }, b.children,
 		func(item ggui.Readable[fileItem]) ggui.Widget {
-			it := ggui.Untrack(item.Get)
+			it := signal.Peek(item)
 			if it.Stub {
 				return muted(widget.Text(it.Name).Size(13).NoWrap().Ellipsis())
 			}
@@ -463,7 +464,7 @@ func browserView(b *browser) ggui.Widget {
 	// A folder with nothing in it, or nothing the filter matches, says so.
 	empty := ggui.Map(rows, func(r []fileItem) bool { return len(r) == 0 })
 	content := ggui.If(empty, func() ggui.Widget {
-		return emptyFolder(ggui.Peek(b.Query) != "" && len(ggui.Peek(all)) > 0)
+		return emptyFolder(signal.Peek(b.Query) != "" && len(signal.Peek(all)) > 0)
 	}).Else(func() ggui.Widget {
 		return skin.Scroll(widget.Padding(tree, 4, 0, 4, 8)).Gutter()
 	})
@@ -476,12 +477,12 @@ func browserView(b *browser) ggui.Widget {
 		return list
 	})
 	// The empty part of the list has the folder's own menu.
-	here := func() fileItem { return dirItem(b.node, ggui.Peek(b.Path)) }
-	body := ui.ContextMenuFunc(widget.Pointer(list).OnDropHover(b.DropOver.Set).OnDrop(b.dropHere), func() []ggui.Widget {
+	here := func() fileItem { return dirItem(b.node, signal.Peek(b.Path)) }
+	body := ui.ContextMenuFunc(widget.Pointer(list).OnDropHover(signal.Setter(b.DropOver)).OnDrop(b.dropHere), func() []ui.MenuEntry {
 		return append(folderItems(b.m, here(), b.askFile),
-			ui.MenuItem(T("Upload files…"), func() { b.uploadFrom(ggui.Peek(b.Path)) }),
+			ui.MenuItem(T("Upload files…"), func(turn ggui.UI) { b.uploadFrom(turn.Peek(b.Path)) }),
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Refresh"), b.refresh),
+			ui.MenuItem(T("Refresh"), signal.Action(b.refresh)),
 		)
 	}).Name(T("File actions"))
 
@@ -529,7 +530,7 @@ func browserRow(b *browser, it fileItem) ggui.Widget {
 	).Gap(8)
 	if it.Dir {
 		row = litDrop(row, nil, func(paths []string) {
-			b.DropOver.Set(false)
+			signal.Set(b.DropOver, false)
 			b.upload(it.Path, paths)
 		})
 	}
@@ -538,32 +539,32 @@ func browserRow(b *browser, it fileItem) ggui.Widget {
 
 // browserMenu is a row's menu, made as it opens.
 func browserMenu(b *browser, w ggui.Widget, it fileItem) ggui.Widget {
-	return ui.ContextMenuFunc(w, func() []ggui.Widget {
+	return ui.ContextMenuFunc(w, func() []ui.MenuEntry {
 		m := b.m
 		folder := folderOf(it)
-		items := []ggui.Widget{
-			ui.MenuItem(T("Open"), func() { b.activate(it) }),
+		items := []ui.MenuEntry{
+			ui.MenuItem(T("Open"), func(ggui.UI) { b.activate(it) }),
 		}
 		if it.Dir {
-			items = append(items, ui.MenuItem(T("New session here…"), func() { m.openNew(b.node, it.Path); m.window.Focus() }))
+			items = append(items, ui.MenuItem(T("New session here…"), func(ggui.UI) { m.openNew(b.node, it.Path); m.window.Focus() }))
 		}
 		items = append(items,
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Download"), func() { b.download(it, downloadsDir()) }),
-			ui.MenuItem(T("Download to…"), func() { b.downloadTo(it) }),
-			ui.MenuItem(Tf("Upload files to %s…", folder.Name), func() { b.uploadFrom(folder.Path) }),
+			ui.MenuItem(T("Download"), func(ggui.UI) { b.download(it, downloadsDir()) }),
+			ui.MenuItem(T("Download to…"), func(ggui.UI) { b.downloadTo(it) }),
+			ui.MenuItem(Tf("Upload files to %s…", folder.Name), func(ggui.UI) { b.uploadFrom(folder.Path) }),
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Copy path"), func() { ggui.CurrentClipboard().Write(it.Path) }),
-			ui.MenuItem(T("Insert path in the message"), func() { m.insertPath("", it.Path) }),
+			ui.MenuItem(T("Copy path"), func(ggui.UI) { ggui.CurrentClipboard().Write(it.Path) }),
+			ui.MenuItem(T("Insert path in the message"), func(ggui.UI) { m.insertPath("", it.Path) }),
 			ui.MenuSeparator(),
 		)
 		items = append(items, clipItems(m, it)...)
 		items = append(items, ui.MenuSeparator())
 		items = append(items, folderItems(m, folder, b.askFile)...)
 		items = append(items,
-			ui.MenuItem(T("Rename…"), func() { b.askFile(protocol.FileRename, it) }),
+			ui.MenuItem(T("Rename…"), func(ggui.UI) { b.askFile(protocol.FileRename, it) }),
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Delete…"), func() { b.askFile(protocol.FileDelete, it) }),
+			ui.MenuItem(T("Delete…"), func(ggui.UI) { b.askFile(protocol.FileDelete, it) }),
 		)
 		return items
 	}).Name(Tf("%s actions", it.Name))
@@ -583,8 +584,8 @@ func browserToolbar(b *browser) ggui.Widget {
 		where,
 		filterField(b),
 		hidden,
-		iconButton("folder-plus", T("New folder…"), func() { b.askFile(protocol.FileMkdir, dirItem(b.node, ggui.Peek(b.Path))) }),
-		iconButton("upload", T("Upload files…"), func() { b.uploadFrom(ggui.Peek(b.Path)) }),
+		iconButton("folder-plus", T("New folder…"), func() { b.askFile(protocol.FileMkdir, dirItem(b.node, signal.Peek(b.Path))) }),
+		iconButton("upload", T("Upload files…"), func() { b.uploadFrom(signal.Peek(b.Path)) }),
 		iconButton("refresh-cw", T("Refresh"), b.refresh),
 	).Gap(4)).Pad(8, 12).Height(48)
 }
@@ -618,7 +619,7 @@ func pathCrumbs(p string, goTo func(string)) ggui.Widget {
 		} else {
 			text = text.Color(skin.Muted)
 		}
-		parts = append(parts, ui.ButtonWith(text, func() { goTo(target) }).Ghost().Pad(3, 5).Radius(5).Name(target))
+		parts = append(parts, ui.ButtonWith(text, func(ggui.UI) { goTo(target) }).Ghost().Pad(3, 5).Radius(5).Name(target))
 	}
 	return widget.Scroll(widget.Row(parts...).Gap(1)).Horizontal().Bar(color.Transparent).FollowEnd()
 }
@@ -628,12 +629,12 @@ func pathCrumbs(p string, goTo func(string)) ggui.Widget {
 func browserStatus(b *browser, rows ggui.Readable[[]fileItem]) ggui.Widget {
 	// How many folders and files there are, or of the row chosen, what
 	// it is.
-	count := ggui.Derived(func() string {
-		r := rows.Get()
+	count := ggui.Derived(func(read ggui.Read) string {
+		r := read.Get(rows)
 		if len(r) == 1 && r[0].Stub {
 			return r[0].Name
 		}
-		if sel := b.Sel.Get(); sel != "" {
+		if sel := read.Get(b.Sel); sel != "" {
 			if i := slices.IndexFunc(r, func(it fileItem) bool { return it.Key == sel }); i >= 0 {
 				it := r[i]
 				if it.Dir {
@@ -653,14 +654,14 @@ func browserStatus(b *browser, rows ggui.Readable[[]fileItem]) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		var left ggui.Widget = muted(widget.TextOf(count).Size(12).NoWrap())
 		var right []ggui.Widget
-		switch busy, note := b.Busy.Get(), b.Status.Get(); {
+		switch busy, note := signal.Get(b.Busy), signal.Get(b.Status); {
 		case busy != "":
 			left = widget.Row(icon("loader-circle").Size(13).Color(skin.Muted), muted(widget.Text(busy).Size(12).NoWrap().Ellipsis())).Gap(6)
-			right = append(right, ui.Button(T("Cancel"), b.stop).Ghost().Pad(3, 8))
+			right = append(right, ui.Button(T("Cancel"), signal.Action(b.stop)).Ghost().Pad(3, 8))
 		case note.Text != "":
 			left = widget.Text(note.Text).Size(12).NoWrap().Ellipsis()
 			if note.Reveal != "" {
-				right = append(right, ui.Button(fileManagerLabel(), func() { revealPathAsync(note.Reveal) }).Ghost().Pad(3, 8))
+				right = append(right, ui.Button(fileManagerLabel(), func(ggui.UI) { revealPathAsync(note.Reveal) }).Ghost().Pad(3, 8))
 			}
 			right = append(right, iconButton("x", T("Dismiss"), func() { b.say("", "") }))
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/iconset"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
@@ -48,7 +49,7 @@ func (w *washed) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	} else {
 		w.tint = color.Transparent
 	}
-	return w.child.Layout(c, env)
+	return ggui.MeasureWidget(w.child, c, env)
 }
 
 func (w *washed) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -63,5 +64,5 @@ func (w *washed) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // listRow is a row of a panel's list that does something when tapped: lit
 // rounded under the pointer, inset from the panel's edges.
 func listRow(content ggui.Widget, name string, onTap func()) ggui.Widget {
-	return widget.Box(ui.ButtonWith(content, onTap).Ghost().Pad(6, 8).Radius(8).Name(name)).Pad(1, 6)
+	return widget.Box(ui.ButtonWith(content, signal.Action(onTap)).Ghost().Pad(6, 8).Radius(8).Name(name)).Pad(1, 6)
 }

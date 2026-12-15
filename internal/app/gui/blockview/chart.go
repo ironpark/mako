@@ -13,6 +13,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -64,15 +65,15 @@ func (v *treeView) chartNode(n *protocol.UiNode) ggui.Widget {
 		hm.SetName(name)
 		hm.SetKey("heatmap:" + v.block + ":" + v.scope + ":" + id)
 		hm.SetInert(n.GetDisabled())
-		return &pluginChartBox{
-			inner:       hm,
+		return surface.Widget(&pluginChartBox{
+			inner:       surface.Widget(hm),
 			defaultH:    160,
 			maxHeight:   maxHeight,
 			fill:        fill,
 			caption:     caption,
 			captionTone: captionTone,
 			captionSize: textSize(n.GetSize()),
-		}
+		})
 	}
 
 	config := make(chart.Config, len(n.GetSeries()))
@@ -99,31 +100,32 @@ func (v *treeView) chartNode(n *protocol.UiNode) ggui.Widget {
 		}
 	}
 
-	var c *chart.Widget
+	var cart *chart.CartesianChartWidget
+	var radial *chart.RadialChartWidget
 	defaultH := 160.0
 	switch n.GetChart() {
 	case "bar":
-		c = chart.Bar(data, config).Height(defaultH).Legend(len(config) > 1)
+		cart = chart.Bar(data, config).Height(defaultH).Legend(len(config) > 1)
 	case "stacked-bar":
-		c = chart.Bar(data, config).Stack(chart.StackStacked).Height(defaultH).Legend(len(config) > 1)
+		cart = chart.Bar(data, config).Stack(chart.StackStacked).Height(defaultH).Legend(len(config) > 1)
 	case "area":
-		c = chart.Area(data, config).Height(defaultH).Legend(len(config) > 1).Curve(chart.CurveMonotone).FillOpacity(0.28)
+		cart = chart.Area(data, config).Height(defaultH).Legend(len(config) > 1).Curve(chart.CurveMonotone).FillOpacity(0.28)
 	case "sparkline":
 		defaultH = 36
-		c = chart.Line(data, config).Height(defaultH).Axes(false, false).Grid(false).Legend(false).Dots(false).
+		cart = chart.Line(data, config).Height(defaultH).Axes(false, false).Grid(false).Legend(false).Dots(false).
 			Curve(chart.CurveLinear).TooltipCursor(false).StrokeWidth(1.5)
 	case "donut":
 		defaultH = 190
-		c = chart.Pie(data, config).Height(defaultH).InnerRadius(0.55).OuterRadius(0.85).Legend(true).AnimationDelay(0)
+		radial = chart.Pie(data, config).Height(defaultH).InnerRadius(0.55).OuterRadius(0.85).Legend(true).AnimationDelay(0)
 	case "pie":
 		defaultH = 190
-		c = chart.Pie(data, config).Height(defaultH).InnerRadius(0).OuterRadius(0.85).Legend(true).AnimationDelay(0)
+		radial = chart.Pie(data, config).Height(defaultH).InnerRadius(0).OuterRadius(0.85).Legend(true).AnimationDelay(0)
 	default:
-		c = chart.Line(data, config).Height(defaultH).Legend(len(config) > 1).Dots(false).Curve(chart.CurveMonotone)
+		cart = chart.Line(data, config).Height(defaultH).Legend(len(config) > 1).Dots(false).Curve(chart.CurveMonotone)
 	}
-	c = c.Animation(chartAnimation).Name(name)
+	var selectDatum func(int, chart.Datum)
 	if interactive {
-		c = c.OnSelect(func(idx int, d chart.Datum) {
+		selectDatum = func(idx int, d chart.Datum) {
 			if idx < 0 {
 				return
 			}
@@ -138,26 +140,31 @@ func (v *treeView) chartNode(n *protocol.UiNode) ggui.Widget {
 				return
 			}
 			v.send(id, protocol.UiChange, string(payload))
-		})
+		}
 	}
-	return &pluginChartBox{
+	var c ggui.Widget
+	if radial != nil {
+		c = radial.Animation(chartAnimation).Name(name).OnSelect(selectDatum)
+	} else {
+		c = cart.Animation(chartAnimation).Name(name).OnSelect(selectDatum)
+	}
+	return surface.Widget(&pluginChartBox{
 		inner:       c,
-		chartWidget: c,
 		defaultH:    defaultH,
 		maxHeight:   maxHeight,
 		fill:        fill,
 		caption:     caption,
 		captionTone: captionTone,
 		captionSize: textSize(n.GetSize()),
-	}
+	})
 }
 
 // pluginChartBox sizes a chart or heatmap dynamically for maxHeight/fill/grow
 // and paints an optional visual caption without emitting a preceding RoleText
 // semantic node ahead of the interactive chart plot.
 type pluginChartBox struct {
-	inner       ggui.Widget
-	chartWidget *chart.Widget
+	inner ggui.Widget
+
 	defaultH    float64
 	maxHeight   float64
 	fill        bool
@@ -193,8 +200,11 @@ func (b *pluginChartBox) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 
 	plotH := max(targetH-b.capH, 40)
-	if b.chartWidget != nil {
-		b.chartWidget.Height(plotH)
+	switch plot := b.inner.(type) {
+	case *chart.CartesianChartWidget:
+		plot.Height(plotH)
+	case *chart.RadialChartWidget:
+		plot.Height(plotH)
 	}
 	innerC := ggui.Constraints{
 		MinW: c.MinW,
@@ -202,7 +212,7 @@ func (b *pluginChartBox) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		MinH: plotH,
 		MaxH: plotH,
 	}
-	sz := b.inner.Layout(innerC, env)
+	sz := ggui.MeasureWidget(b.inner, innerC, env)
 	return c.Constrain(ggui.Sz(sz.W, sz.H+b.capH))
 }
 
@@ -251,7 +261,7 @@ type pluginHeatmapCanvas struct {
 func (h *pluginHeatmapCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	h.Sync()
 	h.env = env
-	h.theme = uitheme.Of(env)
+	h.theme = uitheme.From(env)
 	h.font = env.ResolveText(ggui.TextStyle{Size: 11}).Font
 	h.colBg = resolveOr(skin.Surface0, env, h.theme.Card)
 	h.colSurface2 = resolveOr(skin.Surface2, env, h.theme.Muted)

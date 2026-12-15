@@ -10,7 +10,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 func TestUIScaleAndFontPrefsPersistenceAndNormalize(t *testing.T) {
@@ -65,7 +67,7 @@ type envSpyWidget struct {
 
 func (s *envSpyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	*s.env = env
-	return s.child.Layout(c, env)
+	return ggui.MeasureWidget(s.child, c, env)
 }
 
 func (s *envSpyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -76,7 +78,7 @@ func newSpyProbe(t *testing.T, m *model) (*ggui.Probe, *ggui.Env) {
 	t.Helper()
 	var env ggui.Env
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return &envSpyWidget{child: window(m), env: &env}
+		return m.themed(surface.Widget(&envSpyWidget{child: window(m), env: &env}))
 	}, ggui.Sz(1280, 800))
 	p.Setup(func() { setup(m) })
 	shortcuts(p, m)
@@ -92,7 +94,7 @@ func TestZoomShortcutsAndClamping(t *testing.T) {
 	assertScale := func(want int) {
 		t.Helper()
 		p.Frame()
-		got := ggui.Peek(m.Prefs).UIScale
+		got := signal.Peek(m.Prefs).UIScale
 		if got != want {
 			t.Fatalf("UIScale = %d, want %d", got, want)
 		}
@@ -102,7 +104,7 @@ func TestZoomShortcutsAndClamping(t *testing.T) {
 			t.Fatalf("Env.TextScale() = %v, want %v", ts, wantFactor)
 		}
 		termFont := m.termStyle().FontSize
-		wantTermFont := ggui.Peek(m.Prefs).FontSize * wantFactor
+		wantTermFont := signal.Peek(m.Prefs).FontSize * wantFactor
 		if math.Abs(termFont-wantTermFont) > 1e-9 {
 			t.Fatalf("termStyleOf.FontSize = %v, want %v", termFont, wantTermFont)
 		}
@@ -147,10 +149,10 @@ func TestZoomShortcutsAndClamping(t *testing.T) {
 	assertScale(100)
 
 	// Intermediate slider value snaps cleanly onto 10% steps.
-	m.Prefs.Update(func(pr prefs) prefs { pr.UIScale = 115; return pr.normalized() })
+	signal.Update(m.Prefs, func(pr prefs) prefs { pr.UIScale = 115; return pr.normalized() })
 	m.zoomIn()
 	assertScale(120)
-	m.Prefs.Update(func(pr prefs) prefs { pr.UIScale = 115; return pr.normalized() })
+	signal.Update(m.Prefs, func(pr prefs) prefs { pr.UIScale = 115; return pr.normalized() })
 	m.zoomOut()
 	assertScale(110)
 
@@ -183,25 +185,25 @@ func TestSecondaryWindowZoomShortcutsWorkWithoutActiveTab(t *testing.T) {
 	m := newShortcutsTestModel(t)
 	sec := ggui.ProbeBuilder(func() ggui.Widget {
 		m.bindWindowShortcuts(ggui.CurrentHost(), "space-1", nil, func() (string, string) { return "", "" })
-		return widget.Box()
+		return widget.EmptyBox()
 	}, ggui.Sz(640, 480))
 	t.Cleanup(sec.Close)
 	sec.Frame()
 
 	sec.Key("cmd+=")
-	if got := ggui.Peek(m.Prefs).UIScale; got != 110 {
+	if got := signal.Peek(m.Prefs).UIScale; got != 110 {
 		t.Fatalf("secondary window cmd+= gave UIScale %d, want 110", got)
 	}
 	sec.Key("cmd+shift+=")
-	if got := ggui.Peek(m.Prefs).UIScale; got != 120 {
+	if got := signal.Peek(m.Prefs).UIScale; got != 120 {
 		t.Fatalf("secondary window cmd+shift+= gave UIScale %d, want 120", got)
 	}
 	sec.Key("cmd+-")
-	if got := ggui.Peek(m.Prefs).UIScale; got != 110 {
+	if got := signal.Peek(m.Prefs).UIScale; got != 110 {
 		t.Fatalf("secondary window cmd+- gave UIScale %d, want 110", got)
 	}
 	sec.Key("cmd+0")
-	if got := ggui.Peek(m.Prefs).UIScale; got != 100 {
+	if got := signal.Peek(m.Prefs).UIScale; got != 100 {
 		t.Fatalf("secondary window cmd+0 gave UIScale %d, want 100", got)
 	}
 }
@@ -266,10 +268,10 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 	}
 
 	m := newShortcutsTestModel(t)
-	m.Fonts.Set(cat)
-	m.FontsGen.Set(1)
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("appearance")
+	signal.Set(m.Fonts, cat)
+	signal.Set(m.FontsGen, 1)
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "appearance")
 
 	p, env := newSpyProbe(t, m)
 
@@ -289,7 +291,7 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 
 	if uiFam != "" && monoFam != "" {
 		origDefault := *env
-		m.Prefs.Update(func(pr prefs) prefs {
+		signal.Update(m.Prefs, func(pr prefs) prefs {
 			pr.UIFont = uiFam
 			pr.CodeFont = monoFam
 			pr.TerminalFont = monoFam
@@ -306,7 +308,7 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 		}
 
 		// Clearing back to system default restores nil overrides.
-		m.Prefs.Update(func(pr prefs) prefs {
+		signal.Update(m.Prefs, func(pr prefs) prefs {
 			pr.UIFont = ""
 			pr.CodeFont = ""
 			pr.TerminalFont = ""
@@ -347,7 +349,7 @@ func FuzzStepUIScale(f *testing.F) {
 		p0.UIScale = initial
 		m := &model{Prefs: ggui.State(p0.normalized())}
 		check := func() {
-			p := ggui.Peek(m.Prefs)
+			p := signal.Peek(m.Prefs)
 			if p.UIScale < minUIScale || p.UIScale > maxUIScale {
 				t.Fatalf("UIScale out of range: %d", p.UIScale)
 			}
@@ -365,7 +367,7 @@ func FuzzStepUIScale(f *testing.F) {
 				m.zoomIn()
 			case 2:
 				m.zoomReset()
-				if got := ggui.Peek(m.Prefs).UIScale; got != defaultUIScale {
+				if got := signal.Peek(m.Prefs).UIScale; got != defaultUIScale {
 					t.Fatalf("zoomReset gave %d, want %d", got, defaultUIScale)
 				}
 			}

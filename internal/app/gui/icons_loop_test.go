@@ -7,6 +7,9 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // A working dot breathes in the compositor where the window can hand it
@@ -20,9 +23,9 @@ func TestAWorkingDotBreathesInTheCompositor(t *testing.T) {
 	rebuilds := ggui.State(0)
 	build := func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			rebuilds.Get()
-			st := state.Get()
-			return widget.Box(widget.Center(&activityDot{state: func() dotState { return st }})).Size(19, 19)
+			signal.Get(rebuilds)
+			st := signal.Get(state)
+			return widget.Box(widget.Center(surface.Widget(&activityDot{state: func() dotState { return st }}))).Size(19, 19)
 		})
 	}
 
@@ -45,13 +48,13 @@ func TestAWorkingDotBreathesInTheCompositor(t *testing.T) {
 	}
 	id := loops[0].ID
 
-	rebuilds.Set(1) // a rebuild with nothing changed
+	signal.Set(rebuilds, 1) // a rebuild with nothing changed
 	p.Step(16 * time.Millisecond)
 	if len(loops) != 1 || loops[0].ID != id {
 		t.Fatalf("a rebuild made loop %+v, want the one the compositor runs (%d)", loops, id)
 	}
 
-	state.Set(dotWaiting)
+	signal.Set(state, dotWaiting)
 	p.Step(16 * time.Millisecond)
 	if len(loops) != 0 {
 		t.Fatalf("a waiting dot left %d loops, want none", len(loops))
@@ -60,7 +63,7 @@ func TestAWorkingDotBreathesInTheCompositor(t *testing.T) {
 	// A window that cannot hand it over breathes it by frames.
 	q := ggui.NewWindowProbe(build, ggui.Sz(60, 40))
 	defer q.Close()
-	state.Set(dotWorking)
+	signal.Set(state, dotWorking)
 	q.SetFocused(true)
 	if fr := q.Step(0); !fr.Next && fr.Wake.IsZero() {
 		t.Fatal("without a compositor the dot asked for no next frame: it would not breathe")

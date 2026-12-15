@@ -6,11 +6,11 @@ import (
 	"slices"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -96,7 +96,7 @@ type settingsState struct {
 	Access     *ggui.StateValue[*protocol.AccessInfo]
 	AccessNote *ggui.StateValue[string]
 	AccessKey  *ggui.StateValue[string]
-	asked      map[string]ui.ToastID
+	asked      map[string]toastID
 
 	// Diagnostics holds the latest DoctorReport, check/SSH options, and the
 	// most recently exported redacted diagnostic bundle path.
@@ -145,7 +145,7 @@ func newSettingsState(cfg *config.Config) *settingsState {
 		Access:              ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
 		AccessNote:          ggui.State(""),
 		AccessKey:           ggui.State(""),
-		asked:               map[string]ui.ToastID{},
+		asked:               map[string]toastID{},
 		Doctor:              ggui.State((*protocol.DoctorReport)(nil)).WithEqual(func(a, b *protocol.DoctorReport) bool { return proto.Equal(a, b) }),
 		DoctorLoading:       ggui.State(false),
 		DoctorErr:           ggui.State(""),
@@ -163,37 +163,37 @@ func newSettingsState(cfg *config.Config) *settingsState {
 // put back to the configuration they were read from and its note cleared.
 func (s *settingsState) enter(section string) {
 	if section != "" {
-		s.Section.Set(canonicalSettingsSection(section))
+		signal.Set(s.Section, canonicalSettingsSection(section))
 	}
-	s.Query.Set("")
-	s.Target.Set(settingsMark{})
+	signal.Set(s.Query, "")
+	signal.Set(s.Target, settingsMark{})
 	s.resetDraftsToBase()
-	s.HostNote.Set("")
-	s.Page.Set("settings")
+	signal.Set(s.HostNote, "")
+	signal.Set(s.Page, "settings")
 }
 
 // show shows section, at the setting titled title when it is not "", which
 // is then marked and scrolled to.
 func (s *settingsState) show(section, title string) {
-	s.Query.Set("")
-	s.Target.Set(settingsMark{Section: section, Title: title, Seq: ggui.Peek(s.Target).Seq + 1})
-	s.Section.Set(section)
+	signal.Set(s.Query, "")
+	signal.Set(s.Target, settingsMark{Section: section, Title: title, Seq: signal.Peek(s.Target).Seq + 1})
+	signal.Set(s.Section, section)
 }
 
 // leaveSettings shows the workspace page when another page shows.
 func (s *settingsState) leaveSettings() {
-	if ggui.Peek(s.Page) != "workspace" {
-		s.Page.Set("workspace")
+	if signal.Peek(s.Page) != "workspace" {
+		signal.Set(s.Page, "workspace")
 	}
 }
 
 // onWorkspace reports, without subscribing, whether the workspace page shows.
-func (s *settingsState) onWorkspace() bool { return ggui.Peek(s.Page) == "workspace" }
+func (s *settingsState) onWorkspace() bool { return signal.Peek(s.Page) == "workspace" }
 
 // showingSection reports, without subscribing, whether the settings page
 // shows the section id.
 func (s *settingsState) showingSection(id string) bool {
-	return ggui.Peek(s.Page) == "settings" && canonicalSettingsSection(ggui.Peek(s.Section)) == id
+	return signal.Peek(s.Page) == "settings" && canonicalSettingsSection(signal.Peek(s.Section)) == id
 }
 
 // Configuration base and drafts ----------------------------------------------
@@ -212,8 +212,8 @@ func (s *settingsState) readBase(cfg *config.Config, doc *config.Document) {
 // read from: no mesh edits are held over a break any more, the page showing
 // the mesh as read.
 func (s *settingsState) resetDraftsToBase() {
-	s.Host.Set(draftFrom(&s.formBase.Config))
-	s.AgentDraft.Set(draftAgents(s.formBase.Config.Agents))
+	signal.Set(s.Host, draftFrom(&s.formBase.Config))
+	signal.Set(s.AgentDraft, draftAgents(s.formBase.Config.Agents))
 	s.releaseMeshHold()
 }
 
@@ -226,8 +226,8 @@ func (s *settingsState) commitSaved(cfg *config.Config, sectionErr map[string]er
 	clear(s.catalogAsked)
 	s.releaseMeshHold()
 	s.bumpSaves()
-	s.Host.Set(draftFrom(cfg))
-	s.AgentDraft.Set(draftAgents(cfg.Agents))
+	signal.Set(s.Host, draftFrom(cfg))
+	signal.Set(s.AgentDraft, draftAgents(cfg.Agents))
 }
 
 // rebaseOnto takes base, read again by a sync, as the drafts' base, with the
@@ -235,13 +235,13 @@ func (s *settingsState) commitSaved(cfg *config.Config, sectionErr map[string]er
 func (s *settingsState) rebaseOnto(base hostFormBase, host hostDraft, agents []agentDraft) {
 	s.formBase = base
 	s.reconcileCatalogs(&base.Config)
-	s.Host.Set(host)
-	s.AgentDraft.Set(agents)
+	signal.Set(s.Host, host)
+	signal.Set(s.AgentDraft, agents)
 	s.bumpSaves()
 }
 
 // bumpSaves counts a save of the configuration, or a read of it again.
-func (s *settingsState) bumpSaves() { s.HostSaves.Set(ggui.Peek(s.HostSaves) + 1) }
+func (s *settingsState) bumpSaves() { signal.Set(s.HostSaves, signal.Peek(s.HostSaves)+1) }
 
 // dirty reports whether the drafts hold anything to save, or revert.
 func (s *settingsState) dirty(host hostDraft, agents []agentDraft) bool {
@@ -251,13 +251,13 @@ func (s *settingsState) dirty(host hostDraft, agents []agentDraft) bool {
 
 // syncFromConfig sets the mirrors Settings edits outside the drafts to cfg.
 func (s *settingsState) syncFromConfig(cfg *config.Config) {
-	s.WorkspaceSync.Set(workspaceSyncs(cfg))
-	s.PluginSync.Set(cfg.Workspace.PluginsEnabled())
-	s.AgentSync.Set(cfg.Workspace.AgentsEnabled())
-	s.IsolateHome.Set(cfg.IsolateHome)
-	s.HandoffBudget.Set(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens))
-	s.ProjectDirs.Set(config.NormalizeProjectDirs(cfg.ProjectDirs))
-	s.SSHHosts.Set(config.NormalizeSSHHosts(cfg.SSHHosts))
+	signal.Set(s.WorkspaceSync, workspaceSyncs(cfg))
+	signal.Set(s.PluginSync, cfg.Workspace.PluginsEnabled())
+	signal.Set(s.AgentSync, cfg.Workspace.AgentsEnabled())
+	signal.Set(s.IsolateHome, cfg.IsolateHome)
+	signal.Set(s.HandoffBudget, transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens))
+	signal.Set(s.ProjectDirs, config.NormalizeProjectDirs(cfg.ProjectDirs))
+	signal.Set(s.SSHHosts, config.NormalizeSSHHosts(cfg.SSHHosts))
 }
 
 // Mesh edits held over a break ----------------------------------------------
@@ -323,11 +323,11 @@ func (s *settingsState) reconcileCatalogs(nextCfg *config.Config) {
 	if s.catalogIsolate != nextIsolate {
 		s.catalogAllGen++
 		clear(s.catalogAsked)
-		if len(ggui.Peek(s.AgentCatalogs)) > 0 {
-			s.AgentCatalogs.Set(map[string][]*protocol.AgentModel{})
+		if len(signal.Peek(s.AgentCatalogs)) > 0 {
+			signal.Set(s.AgentCatalogs, map[string][]*protocol.AgentModel{})
 		}
-		if len(ggui.Peek(s.AgentCatalogLoading)) > 0 {
-			s.AgentCatalogLoading.Set(map[string]bool{})
+		if len(signal.Peek(s.AgentCatalogLoading)) > 0 {
+			signal.Set(s.AgentCatalogLoading, map[string]bool{})
 		}
 		s.catalogIsolate = nextIsolate
 		s.catalogAgents = nextAgents
@@ -341,7 +341,7 @@ func (s *settingsState) reconcileCatalogs(nextCfg *config.Config) {
 	for name := range nextAgents {
 		names[name] = true
 	}
-	for name := range ggui.Peek(s.AgentCatalogs) {
+	for name := range signal.Peek(s.AgentCatalogs) {
 		names[name] = true
 	}
 	for name := range s.catalogAsked {
@@ -361,7 +361,7 @@ func (s *settingsState) reconcileCatalogs(nextCfg *config.Config) {
 			delete(s.catalogAsked, name)
 			s.catalogGen[name]++
 		}
-		s.AgentCatalogs.Update(func(prev map[string][]*protocol.AgentModel) map[string][]*protocol.AgentModel {
+		signal.Update(s.AgentCatalogs, func(prev map[string][]*protocol.AgentModel) map[string][]*protocol.AgentModel {
 			if len(prev) == 0 {
 				return prev
 			}
@@ -371,7 +371,7 @@ func (s *settingsState) reconcileCatalogs(nextCfg *config.Config) {
 			}
 			return next
 		})
-		s.AgentCatalogLoading.Update(func(prev map[string]bool) map[string]bool {
+		signal.Update(s.AgentCatalogLoading, func(prev map[string]bool) map[string]bool {
 			if len(prev) == 0 {
 				return prev
 			}
@@ -391,9 +391,9 @@ func (s *settingsState) reconcileCatalogs(nextCfg *config.Config) {
 
 // setDaemonState changes the daemon's control state through fn, on a copy.
 func (s *settingsState) setDaemonState(fn func(*daemonState)) {
-	st := ggui.Peek(s.DaemonState)
+	st := signal.Peek(s.DaemonState)
 	fn(&st)
-	s.DaemonState.Set(st)
+	signal.Set(s.DaemonState, st)
 }
 
 // nextDaemonGen starts a new daemon generation, which discards the answers
@@ -443,14 +443,14 @@ func (s *settingsState) bundleReqNow() uint64 { return s.bundleSeq }
 // Access requests ------------------------------------------------------------
 
 // askedToast is the toast that told of access request id, if one does.
-func (s *settingsState) askedToast(id string) (ui.ToastID, bool) {
+func (s *settingsState) askedToast(id string) (toastID, bool) {
 	toast, ok := s.asked[id]
 	return toast, ok
 }
 
 // replaceAskedToasts keeps waiting as the toasts of the requests told of,
 // returning those of the requests no longer waiting, for dismissal.
-func (s *settingsState) replaceAskedToasts(waiting map[string]ui.ToastID) (stale []ui.ToastID) {
+func (s *settingsState) replaceAskedToasts(waiting map[string]toastID) (stale []toastID) {
 	for id, toast := range s.asked {
 		if _, ok := waiting[id]; !ok {
 			stale = append(stale, toast)

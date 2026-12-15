@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -26,10 +27,10 @@ func layoutApprovalButtons(m *model, id, approval string) []ggui.Widget {
 		return func() { m.answerLayoutApproval(id, approval, decision, option) }
 	}
 	return []ggui.Widget{
-		ui.Button(T("Deny"), answer(protocol.DecisionDeny, "")).Outline(),
-		ui.Button(T("Always allow"), answer(protocol.DecisionAllow, protocol.LayoutAllowAlways)).Outline(),
-		ui.Button(T("Allow in this space"), answer(protocol.DecisionAllow, protocol.LayoutAllowSpace)).Outline(),
-		ui.Button(T("Allow"), answer(protocol.DecisionAllow, "")),
+		ui.Button(T("Deny"), signal.Action(answer(protocol.DecisionDeny, ""))).Outline(),
+		ui.Button(T("Always allow"), signal.Action(answer(protocol.DecisionAllow, protocol.LayoutAllowAlways))).Outline(),
+		ui.Button(T("Allow in this space"), signal.Action(answer(protocol.DecisionAllow, protocol.LayoutAllowSpace))).Outline(),
+		ui.Button(T("Allow"), signal.Action(answer(protocol.DecisionAllow, ""))),
 	}
 }
 
@@ -40,10 +41,10 @@ func pluginLayoutButtons(m *model, st *protocol.LayoutStage) []ggui.Widget {
 		return func() { m.decideLayout(st.GetId(), decision, option) }
 	}
 	return []ggui.Widget{
-		ui.Button(T("Deny"), answer(protocol.DecisionDeny, "")).Outline(),
-		ui.Button(T("Always allow"), answer(protocol.DecisionAllow, protocol.LayoutAllowAlways)).Outline(),
-		ui.Button(T("Allow in this space"), answer(protocol.DecisionAllow, protocol.LayoutAllowSpace)).Outline(),
-		ui.Button(T("Allow"), answer(protocol.DecisionAllow, "")),
+		ui.Button(T("Deny"), signal.Action(answer(protocol.DecisionDeny, ""))).Outline(),
+		ui.Button(T("Always allow"), signal.Action(answer(protocol.DecisionAllow, protocol.LayoutAllowAlways))).Outline(),
+		ui.Button(T("Allow in this space"), signal.Action(answer(protocol.DecisionAllow, protocol.LayoutAllowSpace))).Outline(),
+		ui.Button(T("Allow"), signal.Action(answer(protocol.DecisionAllow, ""))),
 	}
 }
 
@@ -52,22 +53,22 @@ func pluginLayoutButtons(m *model, st *protocol.LayoutStage) []ggui.Widget {
 func layoutBar(m *model) ggui.Widget {
 	return ggui.View(m.layout.LayoutStage, func(st *protocol.LayoutStage) ggui.Widget {
 		if st == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		var title, detail string
 		var buttons []ggui.Widget
 		if st.GetPhase() == protocol.LayoutKeep {
 			title = T("Keep this window layout?")
 			left := ggui.State(keepLeft(st))
-			ggui.Effect(func() ggui.Cleanup {
+			signal.Effect(func(read ggui.Read) ggui.Cleanup {
 				if m.post == nil {
 					return nil
 				}
-				return m.every(250*time.Millisecond, func() { left.Set(keepLeft(st)) })
+				return m.every(250*time.Millisecond, func() { signal.Set(left, keepLeft(st)) })
 			})
 			buttons = []ggui.Widget{
-				ui.Button(T("Revert"), func() { m.answerStage(st, false) }).Outline(),
-				ui.Button(T("Keep"), func() { m.answerStage(st, true) }),
+				ui.Button(T("Revert"), func(ggui.UI) { m.answerStage(st, false) }).Outline(),
+				ui.Button(T("Keep"), func(ggui.UI) { m.answerStage(st, true) }),
 			}
 			body := widget.Column(
 				widget.Text(title).Size(13.5).Weight(ggui.WeightMedium),

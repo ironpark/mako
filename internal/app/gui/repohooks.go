@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/agent/lifecycle"
@@ -47,6 +48,6 @@ func (m *model) noteRepoHooks(s *protocol.SessionInfo) {
 		}
 		note := T("Mako did not run the hooks this file gives, since you have not trusted the file as it reads. Once you trust it, they run from the next event on.")
 		m.toast(ui.Toast(T("Repository hooks not run"), Tf("%s is not trusted, so its hooks do not run.", protocol.Printable(file))).
-			Duration(0).Action(T("Review hooks…"), func() { m.askRepoTrust(node, file, note) }))
+			Duration(0).Action(T("Review hooks…"), func(ggui.UI) { m.askRepoTrust(node, file, note) }))
 	})
 }

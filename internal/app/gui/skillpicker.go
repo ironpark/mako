@@ -10,6 +10,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -42,36 +44,36 @@ func skillMenuItem(query string, open func(string)) (menuItem, bool) {
 }
 
 func (s *chatState) openSkillPicker(query string) {
-	s.draft.Set("")
-	s.skillPicker.query.Set(query)
-	s.skillPicker.open.Set(true)
+	signal.Set(s.draft, "")
+	signal.Set(s.skillPicker.query, query)
+	signal.Set(s.skillPicker.open, true)
 }
 
 func prefillSkillDraft(input *widget.TextInputWidget, draft ggui.Binding[string], name string) {
 	text := "/" + name + " "
 	if input.IsDisabled() {
-		draft.Set(text)
+		signal.Set(draft, text)
 		return
 	}
-	input.Select(0, len(ggui.Peek(draft)))
+	input.Select(0, len(signal.Peek(draft)))
 	input.Replace(text)
 	ggui.RequestFocus(input)
 }
 
 func liveSkillPicker(m *model, id string, state *chatState, input *widget.TextInputWidget, available, rpc ggui.Readable[bool]) ggui.Widget {
 	picker := state.skillPicker
-	ggui.Effect(func() ggui.Cleanup {
-		if !available.Get() {
-			picker.open.Set(false)
-			picker.query.Set("")
-		} else if picker.open.Get() {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if !read.Get(available) {
+			signal.Set(picker.open, false)
+			signal.Set(picker.query, "")
+		} else if read.Get(picker.open) {
 			m.readCommands(id, state, false)
 		}
 		return nil
 	})
 	return ggui.If(available, func() ggui.Widget {
 		return skillPicker(picker, rpc, func() ggui.Widget {
-			return skillPickerList(picker, state.menu.load.Get(), state.menu.commands.Get(), func() {
+			return skillPickerList(picker, signal.Get(state.menu.load), signal.Get(state.menu.commands), func() {
 				m.readCommands(id, state, true)
 			}, func(name string) {
 				prefillSkillDraft(input, state.draft, name)
@@ -103,38 +105,38 @@ func newLaunchSkillState() launchSkillState {
 func launchSkillPicker(m *model, id string, l *launchState, target ggui.Readable[launchSkillTarget], available ggui.Readable[bool], choose func(string)) ggui.Widget {
 	state := l.Skills
 	load := func() {
-		if !ggui.Peek(available) {
+		if !signal.Peek(available) {
 			return
 		}
-		key := ggui.Peek(target)
-		if current := ggui.Peek(state.catalog); current != nil && current.target == key && current.load.loading {
+		key := signal.Peek(target)
+		if current := signal.Peek(state.catalog); current != nil && current.target == key && current.load.loading {
 			return
 		}
 		pending := &launchSkillCatalog{target: key, load: commandLoad{loading: true}}
-		state.catalog.Set(pending)
+		signal.Set(state.catalog, pending)
 		_, profile := agentspec.SplitTarget(key.agent)
 		req := &protocol.ListCommands{NodeId: m.remoteID(key.nodeID), Agent: "omp", Profile: profile, Project: key.project}
 		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Commands, error) {
 			return c.Commands(ctx, req)
 		}, func(cmds *protocol.Commands, err error) {
-			if m.sessions.peekLaunch(id) != l || ggui.Peek(target) != key || ggui.Peek(state.catalog) != pending {
+			if m.sessions.peekLaunch(id) != l || signal.Peek(target) != key || signal.Peek(state.catalog) != pending {
 				return
 			}
-			state.catalog.Set(&launchSkillCatalog{target: key, commands: cmds.GetCommands(), load: commandLoad{err: err}})
+			signal.Set(state.catalog, &launchSkillCatalog{target: key, commands: cmds.GetCommands(), load: commandLoad{err: err}})
 		})
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		key := target.Get()
-		catalog := ggui.Peek(state.catalog)
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		key := read.Get(target)
+		catalog := signal.Peek(state.catalog)
 		switch {
 		case key == (launchSkillTarget{}) || (catalog != nil && catalog.target != key):
-			state.picker.open.Set(false)
-			state.picker.query.Set("")
-			state.catalog.Set(nil)
-		case !available.Get():
-			state.picker.open.Set(false)
-			state.picker.query.Set("")
-		case state.picker.open.Get() && catalog == nil:
+			signal.Set(state.picker.open, false)
+			signal.Set(state.picker.query, "")
+			signal.Set(state.catalog, nil)
+		case !read.Get(available):
+			signal.Set(state.picker.open, false)
+			signal.Set(state.picker.query, "")
+		case read.Get(state.picker.open) && catalog == nil:
 			load()
 		}
 		return nil
@@ -142,12 +144,12 @@ func launchSkillPicker(m *model, id string, l *launchState, target ggui.Readable
 	rpc := ggui.Map(target, func(t launchSkillTarget) bool { return t.mode == agentspec.ProtocolOMPRPC })
 	return ggui.If(available, func() ggui.Widget {
 		return skillPicker(state.picker, rpc, func() ggui.Widget {
-			catalog := state.catalog.Get()
-			if catalog == nil || catalog.target != target.Get() {
+			catalog := signal.Get(state.catalog)
+			if catalog == nil || catalog.target != signal.Get(target) {
 				return skillPickerList(state.picker, nil, nil, load, choose)
 			}
 			return skillPickerList(state.picker, &catalog.load, catalog.commands, load, func(name string) {
-				if ggui.Peek(available) && ggui.Peek(target) == catalog.target && ggui.Peek(state.catalog) == catalog {
+				if signal.Peek(available) && signal.Peek(target) == catalog.target && signal.Peek(state.catalog) == catalog {
 					choose(name)
 				}
 			})
@@ -160,7 +162,7 @@ func skillPicker(state *modelPickerState, rpc ggui.Readable[bool], build func() 
 	return ggui.View(rpc, func(asDialog bool) ggui.Widget {
 		body := ggui.If(state.open, func() ggui.Widget { return ggui.Reactive(build) })
 		if asDialog {
-			return ui.Dialog(state.open, body).Title(label).Width(500).OnClose(func() { state.query.Set("") })
+			return surface.Present(state.open, ui.Dialog(label, body).Width(500).OnDismiss(func() { signal.Set(state.query, "") }))
 		}
 		return pickerPopover(composerChip("sparkles", label, true), state, body, label)
 	})
@@ -177,15 +179,15 @@ func skillPickerList(state *modelPickerState, load *commandLoad, commands []*pro
 				continue
 			}
 			name := cmd.GetName()
-			entries = append(entries, ui.CommandItem(strings.TrimPrefix(name, skillPrefix), func() {
-				state.open.Set(false)
-				state.query.Set("")
+			entries = append(entries, ui.CommandItem(strings.TrimPrefix(name, skillPrefix), func(turn ggui.UI) {
+				turn.Set(state.open, false)
+				turn.Set(state.query, "")
 				choose(name)
 			}).Keywords(cmd.GetDescription()))
 		}
 		if len(entries) > 0 {
 			label := T("Search skills")
-			return widget.AutoFocus(ui.Command(ggui.Bind(state.query.Get, state.query.Set), entries...).
+			return widget.AutoFocus(ui.Command(signal.Bind(signal.Getter(state.query), signal.Setter(state.query)), entries...).
 				Borderless().Placeholder(label).Name(label).Empty(T("No matching skills")))
 		}
 	}
@@ -194,7 +196,7 @@ func skillPickerList(state *modelPickerState, load *commandLoad, commands []*pro
 		label = T("Could not load skills")
 	}
 	rows := []ggui.Widget{
-		widget.Row(widget.Expanded(widget.Text(label).Size(13)), ui.Button(T("Retry"), retry).Outline()).Gap(8).Align(widget.AlignCenter),
+		widget.Row(widget.Expanded(widget.Text(label).Size(13)), ui.Button(T("Retry"), signal.Action(retry)).Outline()).Gap(8).Align(widget.AlignCenter),
 	}
 	if load.err != nil {
 		rows = append(rows, muted(widget.Text(nodeErr(load.err)).Size(12)))

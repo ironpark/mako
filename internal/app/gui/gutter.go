@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
@@ -50,8 +51,8 @@ func pinnedRows(rows []pinnedRow, style ggui.TextStyle) ggui.Widget {
 		}
 		var n, b ggui.Widget = num, body
 		if r.tap != nil {
-			n = widget.Tap(num, r.tap).Cursor(ggui.CursorShapePointer)
-			b = widget.Tap(body, r.tap).Cursor(ggui.CursorShapePointer)
+			n = widget.Tap(num, signal.Action(r.tap)).Cursor(ggui.CursorShapePointer)
+			b = widget.Tap(body, signal.Action(r.tap)).Cursor(ggui.CursorShapePointer)
 		}
 		nums[i], bodies[i] = n, b
 	}

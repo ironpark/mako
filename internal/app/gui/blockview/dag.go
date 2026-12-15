@@ -12,7 +12,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -285,6 +287,7 @@ func strokeDagS(dst *ggui.Canvas, a, b ggui.Point, c color.Color) {
 // widget.Each can keep a stable slice signal backed by blockForm. detail
 // is what the dag shows beneath the row, when it is the selected one.
 type dagRowEntry struct {
+	idx    int
 	row    *protocol.UiRow
 	graph  dagGraphRow
 	lanes  int
@@ -319,13 +322,13 @@ func (f *blockForm) dagState(id string, rows []*protocol.UiRow, selected string,
 	lanes := dagGraphWidth(graph)
 	entries := make([]dagRowEntry, len(rows))
 	for i, r := range rows {
-		entries[i] = dagRowEntry{row: r, graph: graph[i], lanes: lanes}
+		entries[i] = dagRowEntry{idx: i, row: r, graph: graph[i], lanes: lanes}
 		if selected != "" && r.GetId() == selected {
 			entries[i].detail = detail
 		}
 	}
 	if st, ok := f.dags[id]; ok {
-		st.entries.Set(entries)
+		signal.Set(st.entries, entries)
 		return st
 	}
 	st := &dagViewState{
@@ -345,16 +348,16 @@ func (v *treeView) dagNode(n *protocol.UiNode, bare bool) ggui.Widget {
 		if note := n.GetText(); note != "" {
 			return widget.Box(muted(widget.Text(note).Size(12.5))).Pad(14, 16)
 		}
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	id := n.GetId()
 	ds := v.form.dagState(id, rows, n.GetValue(), n.GetChildren())
 	sel := v.form.local(id+"\x00sel", n.GetValue())
 
-	list := widget.Each(ds.entries, func(item widget.EachItem[dagRowEntry]) ggui.Widget {
+	list := widget.VirtualList(ds.entries, func(e dagRowEntry) int { return e.idx }, func(_ ggui.Build, _ int, item ggui.Source[dagRowEntry]) ggui.Widget {
 		// A row is drawn again when what it shows changes: its detail
 		// comes and goes with the selection.
-		return ggui.View(item.Value, func(e dagRowEntry) ggui.Widget {
+		return ggui.View(item, func(e dagRowEntry) ggui.Widget {
 			return v.dagRowWidget(n, e, sel, bare)
 		})
 	}).Stretch().ItemEqual(equalDagEntry).EstimatedExtent(dagRowHeight)
@@ -407,7 +410,7 @@ func (v *treeView) dagRowWidget(n *protocol.UiNode, e dagRowEntry, sel *ggui.Sta
 		if bare || n.GetDisabled() {
 			return
 		}
-		sel.Set(rowID)
+		signal.Set(sel, rowID)
 		if n.GetChange() {
 			v.send(nodeID, protocol.UiChange, rowID)
 		}
@@ -428,14 +431,14 @@ func (v *treeView) dagRowWidget(n *protocol.UiNode, e dagRowEntry, sel *ggui.Sta
 		var body ggui.Widget
 		if len(kids) == 0 {
 			body = ui.ButtonWith(
-				widget.Box(widget.Row(cell, widget.Expanded(textCol)).Gap(8).Align(widget.AlignStart)).Pad(0, 4, 0, 14),
-				choose).Ghost().Pad(0).Radius(0).Name(rowName)
+				widget.Box(widget.Row(surface.Widget(cell), widget.Expanded(textCol)).Gap(8).Align(widget.AlignStart)).Pad(0, 4, 0, 14),
+				signal.Action(choose)).Ghost().Pad(0).Radius(0).Name(rowName)
 		} else {
 			// The detail is the row's own, under its text: the graph's lines
 			// run on beside it, and its controls are theirs, not the row's.
-			head := ui.ButtonWith(textCol, choose).Ghost().Pad(0).Radius(0).Name(rowName)
+			head := ui.ButtonWith(textCol, signal.Action(choose)).Ghost().Pad(0).Radius(0).Name(rowName)
 			right := widget.Column(head, widget.Padding(widget.Column(kids...).Gap(6).Stretch(), 0, 0, 10, 0)).Stretch()
-			body = widget.Box(widget.Row(cell, widget.Expanded(right)).Gap(8).Stretch()).Pad(0, 4, 0, 14)
+			body = widget.Box(widget.Row(surface.Widget(cell), widget.Expanded(right)).Gap(8).Stretch()).Pad(0, 4, 0, 14)
 		}
 		box := widget.Box(body)
 		if on {

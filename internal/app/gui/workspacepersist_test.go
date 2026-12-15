@@ -6,8 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -61,7 +60,7 @@ func TestWorkspaceConfigWritesWaitOffTheUIGoroutine(t *testing.T) {
 		m.setAgentSync(false)
 		m.addProjectDir("~/Work")
 	})
-	if ggui.Peek(m.settings.PluginSync) || ggui.Peek(m.settings.AgentSync) {
+	if signal.Peek(m.settings.PluginSync) || signal.Peek(m.settings.AgentSync) {
 		t.Fatal("the switches did not show the change at once")
 	}
 	// A save of another section, the Settings form's, lands meanwhile.
@@ -76,8 +75,8 @@ func TestWorkspaceConfigWritesWaitOffTheUIGoroutine(t *testing.T) {
 	if loaded.Workspace.PluginsEnabled() || loaded.Workspace.AgentsEnabled() || !slices.Contains(loaded.ProjectDirs, "~/Work") {
 		t.Fatalf("config.json: workspace %+v, project dirs %v", loaded.Workspace, loaded.ProjectDirs)
 	}
-	if !slices.Contains(ggui.Peek(m.settings.ProjectDirs), "~/Work") || m.cfg.Workspace.PluginsEnabled() {
-		t.Fatalf("the window did not take in what was written: dirs %v, workspace %+v", ggui.Peek(m.settings.ProjectDirs), m.cfg.Workspace)
+	if !slices.Contains(signal.Peek(m.settings.ProjectDirs), "~/Work") || m.cfg.Workspace.PluginsEnabled() {
+		t.Fatalf("the window did not take in what was written: dirs %v, workspace %+v", signal.Peek(m.settings.ProjectDirs), m.cfg.Workspace)
 	}
 	if m.cfg.Name != "saved-meanwhile" {
 		t.Fatalf("taking in the write rolled the name back to %q", m.cfg.Name)

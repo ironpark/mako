@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/iconset"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -121,8 +122,8 @@ func TestComposerBarSeparateModelEffortAndModeMenus(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(config.Default(), "")
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:      "s",
 		Agent:   "claude",
 		Project: "/tmp",
@@ -135,7 +136,7 @@ func TestComposerBarSeparateModelEffortAndModeMenus(t *testing.T) {
 	}})
 	state := m.chatState("s")
 	state.inTerminal = func() {}
-	state.result.Set(chatResult{
+	signal.Set(state.result, chatResult{
 		Loaded: true,
 		Chat: &protocol.Chat{
 			Supported: true,
@@ -280,15 +281,15 @@ func TestComposerBarReadOnlyAndFallbackChips(t *testing.T) {
 
 	t.Run("read-only chips when controls are empty", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:      "s",
 			Agent:   "agy",
 			Project: "/tmp",
 			State:   protocol.StateRunning,
 		}})
 		state := m.chatState("s")
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -322,8 +323,8 @@ func TestComposerBarReadOnlyAndFallbackChips(t *testing.T) {
 
 	t.Run("fallback labels when selectable but unset", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:      "s",
 			Agent:   "claude",
 			Project: "/tmp",
@@ -368,8 +369,8 @@ func TestComposerBarReadOnlyAndFallbackChips(t *testing.T) {
 
 	t.Run("hides unset chips when controls are empty", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:      "s",
 			Agent:   "pi",
 			Project: "/tmp",
@@ -416,8 +417,8 @@ func TestComposerBarReadOnlyAndFallbackChips(t *testing.T) {
 		}
 		// Layout width of selectable chip includes the trailing chevron + gap.
 		env := ggui.Env{}
-		roSz := effortChip("medium", false).Layout(ggui.Loose(ggui.Sz(300, 60)), env)
-		selSz := effortChip("medium", true).Layout(ggui.Loose(ggui.Sz(300, 60)), env)
+		roSz := ggui.MeasureWidget(effortChip("medium", false), ggui.Loose(ggui.Sz(300, 60)), env)
+		selSz := ggui.MeasureWidget(effortChip("medium", true), ggui.Loose(ggui.Sz(300, 60)), env)
 		if selSz.W <= roSz.W+10 {
 			t.Fatalf("expected selectable chip width (%.1f) > read-only width (%.1f) by chevron + gap", selSz.W, roSz.W)
 		}
@@ -524,8 +525,8 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 	t.Run("hidden on non-Codex sessions without fast mode", func(t *testing.T) {
 		for _, agentName := range []string{"claude", "agy", "shell"} {
 			m := newModel(config.Default(), "")
-			m.sessions.Attached.Set([]string{"s"})
-			m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+			signal.Set(m.sessions.Attached, []string{"s"})
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 				Id:      "s",
 				Agent:   agentName,
 				Project: "/tmp",
@@ -567,11 +568,11 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 		m := newModel(config.Default(), "")
 		m.link.setDaemon(sock)
 		m.link.setLinked(true)
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{sess})
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sess})
 		state := m.chatState("s")
 		state.inTerminal = func() {}
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -608,33 +609,33 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 
 		// Click OFF -> sends ConfigureAgent{FastMode: true} and updates session immediately.
 		p.Click(fastBtn.Rect.Center())
-		if !p.WaitFor(func() bool { return len(gotReqs()) >= 1 && m.sessions.Sessions.Get()[0].GetFastMode() }, 3*time.Second) {
+		if !p.WaitFor(func() bool { return len(gotReqs()) >= 1 && signal.Get(m.sessions.Sessions)[0].GetFastMode() }, 3*time.Second) {
 			t.Fatalf("timed out waiting for FastMode=true; reqs=%v", gotReqs())
 		}
 		reqs := gotReqs()
 		if len(reqs) != 1 || reqs[0].FastMode == nil || !reqs[0].GetFastMode() || reqs[0].GetSessionId() != "s" {
 			t.Fatalf("first click ConfigureAgent reqs = %v, want FastMode=true", reqs)
 		}
-		if !m.sessions.Sessions.Get()[0].GetFastMode() {
+		if !signal.Get(m.sessions.Sessions)[0].GetFastMode() {
 			t.Fatal("session FastMode did not immediately flip to true after RPC reply")
 		}
 
 		// Click ON -> sends ConfigureAgent{FastMode: false} and updates session immediately.
 		fastBtn, _ = p.Semantics().Find(ggui.RoleButton, "Fast mode")
 		p.Click(fastBtn.Rect.Center())
-		if !p.WaitFor(func() bool { return len(gotReqs()) >= 2 && !m.sessions.Sessions.Get()[0].GetFastMode() }, 3*time.Second) {
+		if !p.WaitFor(func() bool { return len(gotReqs()) >= 2 && !signal.Get(m.sessions.Sessions)[0].GetFastMode() }, 3*time.Second) {
 			t.Fatalf("timed out waiting for FastMode=false; reqs=%v", gotReqs())
 		}
 		reqs = gotReqs()
 		if len(reqs) != 2 || reqs[1].FastMode == nil || reqs[1].GetFastMode() {
 			t.Fatalf("second click ConfigureAgent reqs = %v, want FastMode=false", reqs)
 		}
-		if m.sessions.Sessions.Get()[0].GetFastMode() {
+		if signal.Get(m.sessions.Sessions)[0].GetFastMode() {
 			t.Fatal("session FastMode did not immediately flip back to false after RPC reply")
 		}
 
 		// Detaching disables the Fast mode toggle button.
-		m.sessions.Attached.Set(nil)
+		signal.Set(m.sessions.Attached, nil)
 		p.Frame()
 		fastBtn, ok = p.Semantics().Find(ggui.RoleButton, "Fast mode")
 		if !ok || !fastBtn.Disabled {
@@ -644,15 +645,15 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 
 	t.Run("read-only fallback when Usage.FastMode is true without control", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:      "s",
 			Agent:   "codex",
 			Project: "/tmp",
 			State:   protocol.StateRunning,
 		}})
 		state := m.chatState("s")
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -677,7 +678,7 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 		if ro == nil {
 			t.Fatal("expected non-nil read-only fastModeButton when enabled && !selectable")
 		}
-		sz := ro.Layout(ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
+		sz := ggui.MeasureWidget(ro, ggui.Loose(ggui.Sz(100, 100)), ggui.Env{})
 		if sz.W < 20 || sz.H < 20 {
 			t.Fatalf("read-only fast mode indicator size = %v, want >= 20x20", sz)
 		}
@@ -692,11 +693,11 @@ func TestComposerBarVisualRendering(t *testing.T) {
 	renderCase := func(name string, pal skin.Palette, info *protocol.SessionInfo, usage *protocol.Usage, expectFast bool) {
 		t.Helper()
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{info})
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{info})
 		state := m.chatState("s")
 		state.inTerminal = func() {}
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat:   &protocol.Chat{Supported: true, Usage: usage},
 		})
@@ -750,7 +751,7 @@ func TestComposerBarVisualRendering(t *testing.T) {
 	// Verify active Fast Mode pill wash resolves a visible non-transparent tint in both Dark and Light palettes.
 	for _, pal := range []skin.Palette{skin.Dark, skin.Light} {
 		env := skin.Theme(pal).Apply(ggui.Env{})
-		w := &washed{child: widget.Box().Width(26).Height(26), color: skin.AccentBright, radius: 8}
+		w := &washed{child: widget.EmptyBox().Width(26).Height(26), color: skin.AccentBright, radius: 8}
 		_ = w.Layout(ggui.Loose(ggui.Sz(100, 100)), env)
 		_, _, _, a := w.tint.RGBA()
 		if a == 0 {
@@ -836,11 +837,11 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 		m := newModel(config.Default(), "")
 		m.link.setDaemon(sock)
 		m.link.setLinked(true)
-		m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{"agy": cat})
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{sess})
+		signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{"agy": cat})
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sess})
 		state := m.chatState("s")
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -910,7 +911,7 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 		p.Frame()
 
 		// Carbon has 3 tiers [0..2].
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -928,7 +929,7 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 		p.Frame()
 
 		// Fixed single-tier GPT-OSS 120B (Medium) with no efforts hides Effort button.
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -943,13 +944,13 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 
 	t.Run("codex with populated AgentCatalogs keeps effort chip read-only", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 			"codex": {
 				{Id: "gpt-5.4", Name: "gpt-5.4", Efforts: []string{"low", "medium", "high", "xhigh"}},
 			},
 		})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:       "s",
 			Agent:    "codex",
 			Project:  "/tmp",
@@ -957,7 +958,7 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 			Controls: &protocol.AgentControls{FastMode: true},
 		}})
 		state := m.chatState("s")
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -989,13 +990,13 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 
 	t.Run("catalog effort scoping intersects with session Controls.Efforts", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.sessions.Attached.Set([]string{"s"})
-		m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
 			"agy": {
 				{Id: "gemini-4-neon", Name: "Gemini 4 Neon", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
 			},
 		})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:      "s",
 			Agent:   "agy",
 			Project: "/tmp",
@@ -1006,7 +1007,7 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 			},
 		}})
 		state := m.chatState("s")
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -1091,10 +1092,10 @@ func TestComposerBarEffortSliderPopover(t *testing.T) {
 		m := newModel(config.Default(), "")
 		m.link.setDaemon(sock)
 		m.link.setLinked(true)
-		m.sessions.Attached.Set([]string{"s"})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{sess})
+		signal.Set(m.sessions.Attached, []string{"s"})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sess})
 		state := m.chatState("s")
-		state.result.Set(chatResult{
+		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
 				Supported: true,
@@ -1175,13 +1176,13 @@ func TestComposerBarEffortSliderPopover(t *testing.T) {
 		}
 		for _, tiers := range tierSets {
 			m := newModel(config.Default(), "")
-			m.sessions.Attached.Set([]string{"s"})
-			m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+			signal.Set(m.sessions.Attached, []string{"s"})
+			signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 				Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning,
 				Controls: &protocol.AgentControls{Efforts: tiers},
 			}})
 			state := m.chatState("s")
-			state.result.Set(chatResult{
+			signal.Set(state.result, chatResult{
 				Loaded: true,
 				Chat:   &protocol.Chat{Supported: true, Usage: &protocol.Usage{Effort: tiers[0]}},
 			})
@@ -1230,8 +1231,8 @@ func TestComposerBarNarrowAndWideLayout(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(config.Default(), "")
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:      "s",
 		Agent:   "claude",
 		Project: "/tmp",
@@ -1244,7 +1245,7 @@ func TestComposerBarNarrowAndWideLayout(t *testing.T) {
 	}})
 	state := m.chatState("s")
 	state.inTerminal = func() {}
-	state.result.Set(chatResult{
+	signal.Set(state.result, chatResult{
 		Loaded: true,
 		Chat: &protocol.Chat{
 			Supported: true,
@@ -1328,11 +1329,11 @@ func TestComposerBarCodexControls(t *testing.T) {
 	m := newModel(config.Default(), "")
 	m.link.setDaemon(sock)
 	m.link.setLinked(true)
-	m.sessions.Attached.Set([]string{"s-codex"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{sess})
+	signal.Set(m.sessions.Attached, []string{"s-codex"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{sess})
 	state := m.chatState("s-codex")
 	state.inTerminal = func() {}
-	state.result.Set(chatResult{
+	signal.Set(state.result, chatResult{
 		Loaded: true,
 		Chat: &protocol.Chat{
 			Supported: true,
@@ -1392,9 +1393,9 @@ func TestComposerBarCodexControls(t *testing.T) {
 	}
 	p.Click(ultraBtn.Rect.Center())
 	if !p.WaitFor(func() bool {
-		return len(gotReqs()) >= 1 && state.result.Get().Chat.GetUsage().GetEffort() == "ultra"
+		return len(gotReqs()) >= 1 && signal.Get(state.result).Chat.GetUsage().GetEffort() == "ultra"
 	}, 3*time.Second) {
-		t.Fatalf("timed out waiting for effort=ultra refresh; reqs=%v usage=%+v", gotReqs(), state.result.Get().Chat.GetUsage())
+		t.Fatalf("timed out waiting for effort=ultra refresh; reqs=%v usage=%+v", gotReqs(), signal.Get(state.result).Chat.GetUsage())
 	}
 	if got := gotReqs()[0].GetEffort(); got != "ultra" {
 		t.Fatalf("first ConfigureAgent effort = %q, want ultra", got)
@@ -1415,9 +1416,9 @@ func TestComposerBarCodexControls(t *testing.T) {
 	}
 	p.Click(planItem.Rect.Center())
 	if !p.WaitFor(func() bool {
-		return len(gotReqs()) >= 2 && state.result.Get().Chat.GetUsage().GetPermissionMode() == "plan"
+		return len(gotReqs()) >= 2 && signal.Get(state.result).Chat.GetUsage().GetPermissionMode() == "plan"
 	}, 3*time.Second) {
-		t.Fatalf("timed out waiting for mode=plan refresh; reqs=%v usage=%+v", gotReqs(), state.result.Get().Chat.GetUsage())
+		t.Fatalf("timed out waiting for mode=plan refresh; reqs=%v usage=%+v", gotReqs(), signal.Get(state.result).Chat.GetUsage())
 	}
 	if got := gotReqs()[1].GetMode(); got != "plan" {
 		t.Fatalf("second ConfigureAgent mode = %q, want plan", got)
@@ -1433,9 +1434,9 @@ func TestComposerBarCodexControls(t *testing.T) {
 	}
 	p.Click(gpt55Item.Rect.Center())
 	if !p.WaitFor(func() bool {
-		return len(gotReqs()) >= 3 && state.result.Get().Chat.GetUsage().GetModel() == "gpt-5.5"
+		return len(gotReqs()) >= 3 && signal.Get(state.result).Chat.GetUsage().GetModel() == "gpt-5.5"
 	}, 3*time.Second) {
-		t.Fatalf("timed out waiting for model=gpt-5.5 refresh; reqs=%v usage=%+v", gotReqs(), state.result.Get().Chat.GetUsage())
+		t.Fatalf("timed out waiting for model=gpt-5.5 refresh; reqs=%v usage=%+v", gotReqs(), signal.Get(state.result).Chat.GetUsage())
 	}
 	p.Frame()
 	effortBtn, _ = p.Semantics().Find(ggui.RoleButton, "Effort")
@@ -1469,13 +1470,13 @@ func TestCompactChatDock(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	useEnglish(t)
 	m := newModel(config.Default(), "")
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning,
 		Controls: &protocol.AgentControls{Models: []string{"opus", "sonnet"}, Efforts: []string{"low", "medium"}, Modes: []string{"default", "plan"}},
 	}})
 	state := m.chatState("s")
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Usage: &protocol.Usage{
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Usage: &protocol.Usage{
 		Model: "claude-opus-5-5", Effort: "medium", PermissionMode: "default",
 	}}})
 	for _, width := range []int{360, 900} {
@@ -1485,8 +1486,8 @@ func TestCompactChatDock(t *testing.T) {
 		}, ggui.Sz(float64(width), 240))
 		p.Frame()
 		before, _ := p.Semantics().Find(ggui.RoleText, "Feed")
-		state.draft.Set("draft")
-		m.Prefs.Update(func(v prefs) prefs { v.CompactChat = true; return v })
+		signal.Set(state.draft, "draft")
+		signal.Update(m.Prefs, func(v prefs) prefs { v.CompactChat = true; return v })
 		p.Frame()
 		sem := p.Semantics()
 		img := ggfx.NewImage(width, 240)
@@ -1503,18 +1504,18 @@ func TestCompactChatDock(t *testing.T) {
 			model.Rect.Origin.Y < send.Rect.Origin.Y+send.Rect.Size.H || m.composerDraft("s") != "draft" {
 			t.Fatalf("compact dock at %d, previous feed %v:\n%s", width, before.Rect, sem.String())
 		}
-		state.draft.Set("one\ntwo\nthree")
+		signal.Set(state.draft, "one\ntwo\nthree")
 		p.Frame()
 		grown, _ := p.Semantics().Find(ggui.RoleTextField, "Message")
 		if grown.Rect.Size.H <= field.Rect.Size.H {
 			t.Fatal("multiline draft did not grow")
 		}
-		m.Prefs.Update(func(v prefs) prefs { v.CompactChat = false; return v })
+		signal.Update(m.Prefs, func(v prefs) prefs { v.CompactChat = false; return v })
 		p.Frame()
 		if m.composerDraft("s") != "one\ntwo\nthree" {
 			t.Fatal("switching layout lost draft")
 		}
 		p.Close()
-		state.draft.Set("")
+		signal.Set(state.draft, "")
 	}
 }

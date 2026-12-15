@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/skills"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -21,8 +22,8 @@ func TestSkillSettingsViewEditSaveAndReset(t *testing.T) {
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.post = func(func()) {} // syntax highlighting wakes via m.post
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("skills")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "skills")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return skillSettings(m) }, ggui.Sz(1100, 760))
 	defer p.Close()

@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -143,11 +144,11 @@ func TestRelativePathForMenuFallback(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id: "s1", NodeId: "local", Agent: "claude", Project: "/work/proj", State: protocol.StateRunning,
 	}})
-	m.layout.Selected.Set("s1")
+	signal.Set(m.layout.Selected, "s1")
 
 	if got := m.relativePathForMenu("local", "/work/proj/src/a.go", "/work/proj"); got != "src/a.go" {
 		t.Fatalf("explicit rootPath: got %q, want src/a.go", got)
@@ -192,13 +193,13 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 	})
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	rootPath := "/work/proj"
 	filePath := "/work/proj/docs/README.md"
 	id := docTabID("local", filePath)
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		id: {
 			Node:    "local",
 			Path:    filePath,
@@ -220,13 +221,13 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Stack(
 			widget.Align(ggui.Reactive(func() ggui.Widget {
-				d, ok := m.layout.Docs.Get()[id]
+				d, ok := signal.Get(m.layout.Docs)[id]
 				if !ok {
-					return widget.Box()
+					return widget.EmptyBox()
 				}
 				return docTab(m, id, d, true, true)
 			})).At(0, 0),
-			m.toaster,
+			m.toaster.Widget(),
 		).Expand()
 	}, ggui.Sz(800, 600))
 	defer p.Close()
@@ -294,7 +295,7 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 
 	// Click "Show Markdown preview" -> toggles doc.preview to true.
 	clickMenuItem(t, p, "Show Markdown preview")
-	if !ggui.Peek(doc.preview) {
+	if !signal.Peek(doc.preview) {
 		t.Fatal("Show Markdown preview did not toggle preview on")
 	}
 
@@ -363,7 +364,7 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 	// Click "Find…" -> opens find.
 	openTabMenu()
 	clickMenuItem(t, p, "Find…")
-	if !ggui.Peek(m.overlays.FindOpen) {
+	if !signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("Find… did not set FindOpen")
 	}
 
@@ -384,15 +385,15 @@ func TestTabMenuDocTabRemote(t *testing.T) {
 	mockEditorsForTest(t)
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		{Id: "local", Name: "local", Revision: protocol.Revision},
 		{Id: "remote-1", Name: "buildbox", Revision: protocol.Revision},
 	})
 
 	filePath := "/srv/repo/cmd/main.go"
 	id := docTabID("remote-1", filePath)
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		id: {
 			Node: "remote-1",
 			Path: filePath,
@@ -404,7 +405,7 @@ func TestTabMenuDocTabRemote(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Align(ggui.Reactive(func() ggui.Widget {
-			d := m.layout.Docs.Get()[id]
+			d := signal.Get(m.layout.Docs)[id]
 			return docTab(m, id, d, true, true)
 		})).At(0, 0)
 	}, ggui.Sz(800, 600))
@@ -453,8 +454,8 @@ func TestTabMenuDiffTab(t *testing.T) {
 	t.Cleanup(func() { setRevealHook(prevReveal) })
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	repo := "/work/repo"
 	rel := "pkg/foo.go"
@@ -472,14 +473,14 @@ func TestTabMenuDiffTab(t *testing.T) {
 		},
 	}
 	id := diffTabID("local", repo, dt.against(), rel)
-	m.layout.Diffs.Set(map[string]diffTab{id: dt})
+	signal.Set(m.layout.Diffs, map[string]diffTab{id: dt})
 	m.showTab(id)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Align(ggui.Reactive(func() ggui.Widget {
-			d, ok := m.layout.Diffs.Get()[id]
+			d, ok := signal.Get(m.layout.Diffs)[id]
 			if !ok {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			return diffTabFace(m, id, d, true, true)
 		})).At(0, 0)
@@ -563,7 +564,7 @@ func TestTabMenuDiffTab(t *testing.T) {
 
 	// Click "Close" -> removes diff tab.
 	clickMenuItem(t, p, "Close")
-	if _, ok := ggui.Peek(m.layout.Diffs)[id]; ok {
+	if _, ok := signal.Peek(m.layout.Diffs)[id]; ok {
 		t.Fatal("Close did not remove diff tab")
 	}
 }
@@ -575,13 +576,13 @@ func TestTabMenuDocHeaderParity(t *testing.T) {
 	_, getEditorCalls, _ := mockEditorsForTest(t)
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	rootPath := "/work/proj"
 	filePath := "/work/proj/notes/guide.md"
 	id := docTabID("local", filePath)
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		id: {
 			Node:  "local",
 			Path:  filePath,
@@ -594,7 +595,7 @@ func TestTabMenuDocHeaderParity(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Align(ggui.Reactive(func() ggui.Widget {
-			return docHeader(m, id, m.layout.Docs.Get()[id])
+			return docHeader(m, id, signal.Get(m.layout.Docs)[id])
 		})).At(0, 0)
 	}, ggui.Sz(800, 600))
 	defer p.Close()
@@ -644,12 +645,12 @@ func TestTabMenuSecondaryWindowTabBar(t *testing.T) {
 	mockEditorsForTest(t)
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	docPath := "/work/proj/app.go"
 	docID := docTabID("local", docPath)
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		docID: {Node: "local", Path: docPath, Root: fileRoot{Node: "local", Path: "/work/proj"}, Preview: true, Dirty: true},
 	})
 	m.layout.docs[docID] = &document{text: ggui.State("package main\n"), saved: "", preview: ggui.State(false)}
@@ -661,7 +662,7 @@ func TestTabMenuSecondaryWindowTabBar(t *testing.T) {
 		File:    &protocol.GitFile{Path: "diff.go", Status: protocol.GitModified},
 	}
 	diffID := diffTabID("local", "/work/proj", dt.against(), "diff.go")
-	m.layout.Diffs.Set(map[string]diffTab{diffID: dt})
+	signal.Set(m.layout.Diffs, map[string]diffTab{diffID: dt})
 
 	m.showTab(docID)
 	m.showTab(diffID)
@@ -717,7 +718,7 @@ func TestTabMenuSecondaryWindowTabBar(t *testing.T) {
 	p.Frame()
 	p.Click(diffNode.Center())
 	p.Frame()
-	if d := ggui.Peek(m.layout.Diffs)[diffID]; d.Preview {
+	if d := signal.Peek(m.layout.Diffs)[diffID]; d.Preview {
 		t.Fatal("double-click in keyedPaneTabBar did not keep preview diff tab")
 	}
 }

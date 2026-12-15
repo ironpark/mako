@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // A formula's view is as large as the formula at its size, with its
@@ -15,7 +17,7 @@ func TestViewDrawsTheFormulaInKaTeXFonts(t *testing.T) {
 	const size = 20
 	l := laidOut(t, `x + \mathbb{R} \mathcal{L} \mathfrak{g} \mathsf{s} \mathtt{t} \mathscr{S} \mathbf{b} \boldsymbol{\alpha} \textit{i} \sum \int \Bigg( \sqrt{y} \text{가}`, true)
 	v := View(l, size, color.White)
-	p := ggui.NewProbe(v, ggui.Sz(800, 200)).Loose()
+	p := ggui.NewProbe(surface.Widget(v), ggui.Sz(800, 200)).Loose()
 	defer p.Close()
 	if got := p.Frame(); math.Abs(got.W-l.Width*size) > 0.01 || math.Abs(got.H-(l.Height+l.Depth)*size) > 0.01 {
 		t.Errorf("the view is %v, the formula %.2f by %.2f", got, l.Width*size, (l.Height+l.Depth)*size)
@@ -39,7 +41,7 @@ func TestViewDrawsTheFormulaInKaTeXFonts(t *testing.T) {
 
 	// The interface scaled, the formula grows with the text around it.
 	big := View(l, size, color.White)
-	zoomed := ggui.NewProbe(ggui.Provide(ggui.TextScaleKey, 1.5, big), ggui.Sz(1600, 400)).Loose()
+	zoomed := ggui.NewProbe(ggui.Provide(ggui.TextScaleKey, 1.5, surface.Widget(big)), ggui.Sz(1600, 400)).Loose()
 	defer zoomed.Close()
 	got := zoomed.Frame()
 	b, _ := big.Baseline()

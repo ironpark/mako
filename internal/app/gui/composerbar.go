@@ -18,7 +18,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -38,7 +40,7 @@ type composerParts struct {
 // Keep the same controls in both layouts. The compact editor puts the
 // attachment and send actions on either side of the text.
 func composerBar(m *model, id string, state *chatState, input *widget.TextInputWidget, disabled ggui.Readable[bool], compact bool) composerParts {
-	attach := ui.Tooltip(ui.ButtonWith(icon("plus").Size(17).Color(skin.Muted), func() { m.attachFiles(id) }).
+	attach := ui.Tooltip(ui.ButtonWith(icon("plus").Size(17).Color(skin.Muted), func(ggui.UI) { m.attachFiles(id) }).
 		Ghost().Pad(5).Radius(8).Name(T("Attach files")).BindDisabled(disabled), T("Attach files"))
 	usage := ggui.Distinct(ggui.Map(state.result, func(v chatResult) *protocol.Usage { return v.Chat.GetUsage() }), protocol.Same)
 	// What the agent says it runs with, what it may be set to, and whether
@@ -170,7 +172,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		return widget.Row(items...).Gap(4).Align(widget.AlignCenter)
 	})
-	leftScroll := widget.Scroll(leftControls).Horizontal().Shrink().Bar(nil).FadeEdges(12)
+	leftScroll := widget.Scroll(leftControls).Horizontal().Bar(nil).FadeEdges(12)
 	// The agent at work on a turn, with nothing to send, can be stopped; when
 	// working with a sendable draft on a Queue/Steer-capable session, primary
 	// submission queues for the next turn alongside a secondary Steer action.
@@ -180,7 +182,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		primaryStop
 		primaryQueue
 	)
-	primary := ggui.Derived(func() primaryMode {
+	primary := ggui.Derived(func(read ggui.Read) primaryMode {
 		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok || s.GetStatus() != protocol.AgentWorking {
 			return primarySend
@@ -193,12 +195,12 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		return primarySend
 	})
-	steerVisible := ggui.Derived(func() bool {
-		return primary.Get() == primaryQueue
+	steerVisible := ggui.Derived(func(read ggui.Read) bool {
+		return read.Get(primary) == primaryQueue
 	})
 	steerBtn := ggui.If(steerVisible, func() ggui.Widget {
 		label := T("Steer with draft")
-		return ui.Tooltip(ui.ButtonWith(icon("send-horizontal").Size(16).Color(skin.Muted), func() {
+		return ui.Tooltip(ui.ButtonWith(icon("send-horizontal").Size(16).Color(skin.Muted), func(ggui.UI) {
 			m.sendComposerWithMode(id, protocol.SubmitMode_SUBMIT_MODE_STEER)
 		}).Ghost().Pad(5).Radius(8).Name(label).BindDisabled(disabled), label)
 	})
@@ -223,17 +225,17 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		// The agent's terminal, here, for what only it takes: a dialog no
 		// card shows, a key the agent asks for.
 		row = append(row, ggui.If(ggui.Map(now, func(r running) bool { return !r.ompRPC }), func() ggui.Widget {
-			return ui.Tooltip(ui.ButtonWith(icon("square-terminal").Size(16).Color(skin.Muted), state.inTerminal).
+			return ui.Tooltip(ui.ButtonWith(icon("square-terminal").Size(16).Color(skin.Muted), signal.Action(state.inTerminal)).
 				Ghost().Pad(5).Radius(8).Name(T("Type in the terminal")).BindDisabled(disabled), T("Type in the terminal"))
 		}))
 	}
 	row = append(row, m.ompSteerButton(id, state, disabled), steerBtn, button)
-	return composerParts{attach: attach, controls: leftScroll, actions: widget.Row(row...).Gap(6).Align(widget.AlignCenter)}
+	return composerParts{attach: attach, controls: widget.HugX(leftScroll), actions: widget.Row(row...).Gap(6).Align(widget.AlignCenter)}
 }
 
 // roundButton is the composer's main button: a light disc with glyph.
 func roundButton(glyph, name string, fn func(), disabled ggui.Readable[bool]) ggui.Widget {
-	return ui.ButtonWith(iconColored(glyph, uitheme.PrimaryFg).Size(16), fn).
+	return ui.ButtonWith(iconColored(glyph, uitheme.PrimaryFg).Size(16), signal.Action(fn)).
 		Pad(7).Radius(16).Name(name).BindDisabled(disabled)
 }
 
@@ -262,7 +264,7 @@ func composerChip(glyph, label string, selectable bool) ggui.Widget {
 // id's draft, sending them over first to a session on another node.
 func (m *model) attachFiles(id string) {
 	dialogs := ggui.CurrentHost().Dialogs()
-	ggui.Async(func() ([]string, error) {
+	signal.Async(func() ([]string, error) {
 		return dialogs.OpenFiles(platform.FileDialog{Title: T("Attach files")})
 	}, func(paths []string, err error) {
 		if err == nil && len(paths) > 0 {
@@ -291,7 +293,7 @@ func (m *model) stopTurn(id string) {
 		return
 	}
 	nodeID := m.remoteID(s.GetNodeId())
-	ggui.Async(func() (struct{}, error) {
+	signal.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -334,7 +336,7 @@ func modeIcon(mode string) string {
 // Nothing for an agent that says none.
 func permissionChip(mode string, selectable bool) ggui.Widget {
 	if mode == "" {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return composerChip(modeIcon(mode), modeLabel(mode), selectable)
 }
@@ -352,11 +354,11 @@ func modeMenu(m *model, id, mode string, modes []string) ggui.Widget {
 	if mode == "" {
 		mode = "default"
 	}
-	items := make([]ggui.Widget, len(modes))
+	items := make([]ui.MenuEntry, len(modes))
 	for i, to := range modes {
-		items[i] = ui.MenuItem(modeLabel(to), func() {
+		items[i] = ui.MenuItem(modeLabel(to), func(ggui.UI) {
 			m.configureAgent(id, &protocol.ConfigureAgent{Mode: to})
-		}).Icon(icon(modeIcon(to)).Size(14)).Checked(to == mode)
+		}).Leading(icon(modeIcon(to)).Size(14)).Checked(to == mode)
 	}
 	menu := ui.MenuWith(permissionChip(mode, true), items...).Width(220).Name(T("Permission mode"))
 	return ui.Tooltip(composerMenuTrigger(menu), tip)
@@ -372,7 +374,7 @@ func modelChipFor(agentName, current, effort string, selectable bool, catalog []
 	label := modelChipLabel(current, effort, catalog)
 	if label == "" {
 		if !selectable {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		label = T("Model")
 	}
@@ -405,7 +407,7 @@ func newModelPickerState() *modelPickerState {
 func pickerPopover(trigger ggui.Widget, state *modelPickerState, content ggui.Widget, name string) *ui.PopoverWidget {
 	pop := ui.PopoverWith(trigger, content).
 		Key(state).Width(340).Pad(0).Side(widget.PopupTop).Align(widget.PopupStart).Name(name).
-		BindOpen(ggui.Bind(state.open.Get, state.open.Set)).OnClose(func() { state.query.Set("") })
+		BindOpen(signal.Bind(signal.Getter(state.open), signal.Setter(state.open))).OnClose(func() { signal.Set(state.query, "") })
 	pop.Popup().FocusOnOpen(true)
 	pop.Trigger().Ghost().Pad(0)
 	return pop
@@ -418,13 +420,13 @@ func modelPickerList(state *modelPickerState, models []*protocol.AgentModel, cur
 		if id == "" {
 			continue
 		}
-		entries = append(entries, ui.CommandItem(cmp.Or(model.GetName(), id), func() {
-			state.open.Set(false)
-			state.query.Set("")
+		entries = append(entries, ui.CommandItem(cmp.Or(model.GetName(), id), func(turn ggui.UI) {
+			turn.Set(state.open, false)
+			turn.Set(state.query, "")
 			choose(id)
 		}).Keywords(id).Checked(id == current))
 	}
-	return ui.Command(ggui.Bind(state.query.Get, state.query.Set), entries...).
+	return ui.Command(signal.Bind(signal.Getter(state.query), signal.Setter(state.query)), entries...).
 		Borderless().Placeholder(T("Search models")).Name(T("Search models"))
 }
 
@@ -432,8 +434,8 @@ func ompRPCModelPickerList(state *modelPickerState, models []*protocol.AgentMode
 	entries := make([]ui.CommandEntry, 0, len(models))
 	selectModel := func(id, role string) func() {
 		return func() {
-			state.open.Set(false)
-			state.query.Set("")
+			signal.Set(state.open, false)
+			signal.Set(state.query, "")
 			choose(id, role)
 		}
 	}
@@ -441,7 +443,7 @@ func ompRPCModelPickerList(state *modelPickerState, models []*protocol.AgentMode
 		for _, model := range models {
 			for _, role := range model.GetQuickRoles() {
 				id := model.GetId()
-				entries = append(entries, ui.CommandItem("@"+role+"  "+cmp.Or(model.GetName(), id)+"\n"+id, selectModel(id, role)).
+				entries = append(entries, ui.CommandItem("@"+role+"  "+cmp.Or(model.GetName(), id)+"\n"+id, signal.Action(selectModel(id, role))).
 					Group(T("Quick roles")).Keywords(role, id))
 			}
 		}
@@ -458,7 +460,7 @@ func ompRPCModelPickerList(state *modelPickerState, models []*protocol.AgentMode
 		if label != id {
 			label += "\n" + id
 		}
-		entries = append(entries, ui.CommandItem(label, selectModel(id, "")).
+		entries = append(entries, ui.CommandItem(label, signal.Action(selectModel(id, ""))).
 			Group(T("Available models")).Checked(id == current))
 	}
 	return ui.Command(state.query, entries...).Borderless().Placeholder(T("Search models")).Name(T("Search models"))
@@ -504,9 +506,9 @@ func modelMenu(m *model, id, agentName, current, effort string, models []string,
 		}
 		return ui.Tooltip(modelChipFor(agentName, current, effort, false, catalog), current)
 	}
-	items := make([]ggui.Widget, 0, len(models)+2)
+	items := make([]ui.MenuEntry, 0, len(models)+2)
 	for _, to := range models {
-		items = append(items, ui.MenuItem(modelOptionLabel(to, catalog), func() {
+		items = append(items, ui.MenuItem(modelOptionLabel(to, catalog), func(ggui.UI) {
 			m.configureAgent(id, &protocol.ConfigureAgent{Model: to})
 		}).Checked(modelMatches(current, to, catalog)))
 	}
@@ -525,7 +527,7 @@ func effortChip(effort string, selectable bool) ggui.Widget {
 	label := effortLabel(effort)
 	if label == "" {
 		if !selectable {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		label = T("Effort")
 	}
@@ -549,7 +551,7 @@ func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.
 	lastCommitted := current
 	commit := func(idx int) {
 		idx = clampEffortIndex(idx, len(efforts))
-		sliderVal.Set(float64(idx))
+		signal.Set(sliderVal, float64(idx))
 		target := efforts[idx]
 		if !strings.EqualFold(target, lastCommitted) {
 			lastCommitted = target
@@ -565,8 +567,8 @@ func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.
 		}),
 	).Align(widget.AlignCenter)
 
-	slider := uitheme.Override(func(t *uitheme.Theme) {
-		t.Muted = skin.Surface3.In(t)
+	slider := uitheme.Override(func(t *uitheme.Tokens) {
+		t.Muted = skin.Surface3.In(uitheme.New(*t))
 	}, ui.Slider(sliderVal, 0, float64(max(len(efforts)-1, 0))).
 		Step(1).LargeStep(1).
 		Name(T("Reasoning effort")).
@@ -589,7 +591,7 @@ func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.
 				txt = txt.Color(skin.Muted)
 			}
 			stop := i
-			cols = append(cols, ui.ButtonWith(txt, func() { commit(stop) }).
+			cols = append(cols, ui.ButtonWith(txt, func(ggui.UI) { commit(stop) }).
 				Ghost().Pad(2, 3).Radius(6).Name(label))
 		}
 		return widget.Row(cols...).Align(widget.AlignCenter)
@@ -598,7 +600,7 @@ func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.
 	body := widget.Column(
 		header,
 		widget.Column(slider, ticks).Gap(4).Stretch(),
-		widget.Box().Height(1).Fill(skin.Surface3),
+		widget.EmptyBox().Height(1).Fill(skin.Surface3),
 		ui.OverflowTooltip(widget.Text(modelSettingsScopeNote(agentName)).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
 	).Gap(10).Stretch()
 
@@ -613,7 +615,7 @@ func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.
 		Align(widget.PopupStart).
 		Name(T("Effort")).
 		OnClose(func() {
-			sliderVal.Set(float64(effortIndex(lastCommitted, efforts)))
+			signal.Set(sliderVal, float64(effortIndex(lastCommitted, efforts)))
 		})
 	pop.Trigger().Ghost().Pad(0).Radius(8)
 	return ui.Tooltip(pop, tip)
@@ -667,11 +669,11 @@ func fastModeButton(m *model, id string, enabled, selectable bool, disabled ggui
 		glyphColor = skin.AccentBright
 		tip = T("Fast mode: on")
 	}
-	var btn ggui.Widget = ui.ButtonWith(icon("zap").Size(16).Color(glyphColor), func() {
+	var btn ggui.Widget = ui.ButtonWith(icon("zap").Size(16).Color(glyphColor), func(ggui.UI) {
 		m.configureAgent(id, &protocol.ConfigureAgent{FastMode: new(!enabled)})
 	}).Ghost().Pad(5).Radius(8).Name(T("Fast mode")).BindDisabled(disabled)
 	if enabled {
-		btn = &washed{child: btn, color: skin.AccentBright, radius: 8}
+		btn = surface.Widget(&washed{child: btn, color: skin.AccentBright, radius: 8})
 	}
 	return ui.Tooltip(btn, tip)
 }

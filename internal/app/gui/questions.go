@@ -7,7 +7,10 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -50,12 +53,12 @@ func pendingQuestionCall(messages []*protocol.ChatMessage) *protocol.ChatMessage
 // selection, free text and multi-question submission semantics. Docked,
 // its composer is drawn for the dock it sits in.
 func chatInput(m *model, id string, state *chatState, docked bool) ggui.Widget {
-	prompt := ggui.Derived(func() string {
+	prompt := ggui.Derived(func(read ggui.Read) string {
 		if !slices.Contains(m.sessions.attached(), id) {
 			return ""
 		}
 		s, _ := sessionIn(m.sessions.list(), id)
-		messages := state.result.Get().Chat.GetMessages()
+		messages := read.Get(state.result).Chat.GetMessages()
 		request := questionPrompt(s, messages)
 		// Questions its terminal's dialog takes typed answers to are
 		// answered in a form, once the log has the call.
@@ -66,9 +69,9 @@ func chatInput(m *model, id string, state *chatState, docked bool) ggui.Widget {
 		}
 		return request
 	})
-	return ggui.Keyed(prompt, func(request string) ggui.Widget {
+	return ggui.Remount(prompt, func(_ ggui.Build, request string) ggui.Widget {
 		if strings.HasPrefix(request, keyedPrefix) {
-			if call := pendingQuestionCall(ggui.Peek(state.result).Chat.GetMessages()); call != nil {
+			if call := pendingQuestionCall(signal.Peek(state.result).Chat.GetMessages()); call != nil {
 				if qs := call.GetQuestions(); len(qs) > 0 {
 					return keyedQuestions(m, id, qs)
 				}
@@ -78,10 +81,10 @@ func chatInput(m *model, id string, state *chatState, docked bool) ggui.Widget {
 		// A dialog its card answers needs no terminal opened under it.
 		dialog, _ := m.session(id)
 		open := ggui.State(request != "" && dialog.GetDialog() == nil)
-		disabled := ggui.Derived(func() bool { return !slices.Contains(m.sessions.attached(), id) })
+		disabled := ggui.Derived(func(read ggui.Read) bool { return !slices.Contains(m.sessions.attached(), id) })
 		// The composer's bar opens the terminal; the terminal's own heading
 		// goes back.
-		state.inTerminal = func() { open.Set(true) }
+		state.inTerminal = func() { signal.Set(open, true) }
 		return ggui.View(open, func(show bool) ggui.Widget {
 			if !show || m.sessions.connOf(id) == nil {
 				if docked {
@@ -92,9 +95,9 @@ func chatInput(m *model, id string, state *chatState, docked bool) ggui.Widget {
 				return composer(m, id, state)
 			}
 			header := &lane{child: widget.Row(widget.Spacer(),
-				ui.Button(T("Back to message"), func() { open.Set(false) }).Ghost().BindDisabled(disabled),
+				ui.Button(T("Back to message"), func(turn ggui.UI) { turn.Set(open, false) }).Ghost().BindDisabled(disabled),
 			).Gap(8)}
-			return answerTerminal(m, id, header)
+			return answerTerminal(m, id, surface.Widget(header))
 		})
 	})
 }
@@ -110,11 +113,11 @@ func answerTerminal(m *model, id string, header ggui.Widget) ggui.Widget {
 		OnLink(func(target, cwd string) { m.followLink(id, target, cwd) })
 	// A second view of the session's terminal, smaller than its pane's:
 	// gone, it lets the pane's have the size back.
-	ggui.OnCleanup(term.Release)
-	return widget.Column(header, &lane{child: widget.Box(widget.Column(
+	signal.OnCleanup(term.Release)
+	return widget.Column(header, surface.Widget(&lane{child: widget.Box(widget.Column(
 		muted(widget.Text(T("Click below to select options or type your answer.")).Size(12)),
-		widget.Box(term).Height(320),
-	).Gap(6).Stretch()).Border(1, skin.DotWaiting).Radius(10).Pad(8)}).Stretch()
+		widget.Box(surface.Widget(term)).Height(320),
+	).Gap(6).Stretch()).Border(1, skin.DotWaiting).Radius(10).Pad(8)})).Stretch()
 }
 
 // keyedQuestions are the questions session id's agent asks in its
@@ -124,14 +127,14 @@ func keyedQuestions(m *model, id string, questions []*protocol.Question) ggui.Wi
 	inTerminal := ggui.State(false)
 	sent := ggui.State(false)
 	form := questionForm(questions, func(answers []*protocol.QuestionAnswer) {
-		sent.Set(true)
-		m.answerQuestion(id, questions, answers, func() { sent.Set(false) })
+		signal.Set(sent, true)
+		m.answerQuestion(id, questions, answers, func() { signal.Set(sent, false) })
 	})
 	return ggui.View(inTerminal, func(terminal bool) ggui.Widget {
 		if terminal && m.sessions.connOf(id) != nil {
-			return answerTerminal(m, id, &lane{child: widget.Row(widget.Spacer(),
-				ui.Button(T("Answer here"), func() { inTerminal.Set(false) }).Ghost(),
-			).Gap(8)})
+			return answerTerminal(m, id, surface.Widget(&lane{child: widget.Row(widget.Spacer(),
+				ui.Button(T("Answer here"), func(turn ggui.UI) { turn.Set(inTerminal, false) }).Ghost(),
+			).Gap(8)}))
 		}
 		body := ggui.View(sent, func(done bool) ggui.Widget {
 			if done {
@@ -139,6 +142,6 @@ func keyedQuestions(m *model, id string, questions []*protocol.Question) ggui.Wi
 			}
 			return form
 		})
-		return questionCard(body, inTerminalButton(func() { inTerminal.Set(true) }))
+		return questionCard(body, inTerminalButton(func() { signal.Set(inTerminal, true) }))
 	})
 }

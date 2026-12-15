@@ -5,8 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -14,9 +13,9 @@ import (
 
 // composerDraft is a session's message draft, kept with its chat state so
 // closing the tab drops it.
-func (m *model) composerDraft(id string) string { return ggui.Peek(m.chatState(id).draft) }
+func (m *model) composerDraft(id string) string { return signal.Peek(m.chatState(id).draft) }
 
-func (m *model) setComposerDraft(id, text string) { m.chatState(id).draft.Set(text) }
+func (m *model) setComposerDraft(id, text string) { signal.Set(m.chatState(id).draft, text) }
 
 // chatTarget is the session a message would go to: the focused one while it
 // shows Chat, else a pane that does.
@@ -35,7 +34,7 @@ func (m *model) chatTarget() string {
 // attachTo adds the files at paths, on session id's node, to what its draft
 // goes with, each once.
 func (m *model) attachTo(id string, paths []string) {
-	m.chatState(id).attached.Update(func(v []string) []string {
+	signal.Update(m.chatState(id).attached, func(v []string) []string {
 		v = slices.Clone(v)
 		for _, p := range paths {
 			if !slices.Contains(v, p) {
@@ -48,7 +47,7 @@ func (m *model) attachTo(id string, paths []string) {
 
 // detachFrom takes the file at path off what session id's draft goes with.
 func (m *model) detachFrom(id, path string) {
-	m.chatState(id).attached.Update(func(v []string) []string {
+	signal.Update(m.chatState(id).attached, func(v []string) []string {
 		return slices.DeleteFunc(slices.Clone(v), func(p string) bool { return p == path })
 	})
 }
@@ -56,12 +55,12 @@ func (m *model) detachFrom(id, path string) {
 // sendable reports whether the composer has a message to send: text, or
 // files. Reactive.
 func (s *chatState) sendable() bool {
-	return strings.TrimSpace(s.draft.Get()) != "" || len(s.attached.Get()) > 0
+	return strings.TrimSpace(signal.Get(s.draft)) != "" || len(signal.Get(s.attached)) > 0
 }
 
 // sendablePeek is the non-subscribing counterpart of sendable.
 func (s *chatState) sendablePeek() bool {
-	return strings.TrimSpace(ggui.Peek(s.draft)) != "" || len(ggui.Peek(s.attached)) > 0
+	return strings.TrimSpace(signal.Peek(s.draft)) != "" || len(signal.Peek(s.attached)) > 0
 }
 
 // composed is the message a draft and the files it goes with make: the
@@ -93,7 +92,7 @@ func (m *model) sendComposer(id string) {
 func (m *model) sendComposerWithMode(id string, mode protocol.SubmitMode) {
 	state := m.chatState(id)
 	draft := m.composerDraft(id)
-	if m.takeOMPRPCCommand(id, state, draft) || ggui.Peek(state.ompSteering) {
+	if m.takeOMPRPCCommand(id, state, draft) || signal.Peek(state.ompSteering) {
 		return
 	}
 	s, ok := m.session(id)
@@ -138,7 +137,7 @@ func (m *model) sendComposerWithMode(id string, mode protocol.SubmitMode) {
 			return
 		}
 	}
-	if action, matched := m.matchTUIActionCommand(id, state, draft); matched && len(ggui.Peek(state.attached)) == 0 {
+	if action, matched := m.matchTUIActionCommand(id, state, draft); matched && len(signal.Peek(state.attached)) == 0 {
 		if m.composerDraft(id) == draft {
 			m.setComposerDraft(id, "")
 		}
@@ -166,9 +165,9 @@ func (m *model) sendComposerWithMode(id string, mode protocol.SubmitMode) {
 }
 
 func (s *chatState) openModelPicker() {
-	s.draft.Set("")
-	s.modelPicker.query.Set("")
-	s.modelPicker.open.Set(true)
+	signal.Set(s.draft, "")
+	signal.Set(s.modelPicker.query, "")
+	signal.Set(s.modelPicker.open, true)
 }
 
 // sendPromptWithMode sends prompt, what draft makes, to session id, with the
@@ -180,7 +179,7 @@ func (m *model) sendPromptWithMode(id string, state *chatState, draft, prompt st
 	if conn == nil && (!ok || !m.link.isLinked()) {
 		return
 	}
-	attached := ggui.Peek(state.attached)
+	attached := signal.Peek(state.attached)
 	if m.ompMediaSendImages(id, state, draft, prompt, attached, s) {
 		return
 	}
@@ -204,17 +203,17 @@ func (m *model) finishComposerPrompt(id string, state *chatState, draft, text st
 	if m.composerDraft(id) == draft {
 		m.composerCleared(state)
 		m.setComposerDraft(id, "")
-		if current := ggui.Peek(state.attached); slices.Equal(current, attached) {
-			state.attached.Set(nil)
+		if current := signal.Peek(state.attached); slices.Equal(current, attached) {
+			signal.Set(state.attached, nil)
 		} else if len(attached) > 0 {
-			state.attached.Set(slices.DeleteFunc(slices.Clone(current), func(path string) bool {
+			signal.Set(state.attached, slices.DeleteFunc(slices.Clone(current), func(path string) bool {
 				return slices.Contains(attached, path)
 			}))
 		}
 	}
 	// What the agent suggested answers the turn just sent no longer.
-	state.suggestion.Set("")
-	state.dismissedSuggestion.Set("")
+	signal.Set(state.suggestion, "")
+	signal.Set(state.dismissedSuggestion, "")
 }
 
 // composerHistory is how many sent messages a session's composer keeps.

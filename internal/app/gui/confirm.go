@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // confirmation is an operation that loses work, asking to be sure.
@@ -28,7 +30,7 @@ func (m *model) askConfirm(c confirmation) {
 	if !m.ownerOpen(c.Owner) {
 		c.Owner = ""
 	}
-	m.overlays.Confirmation.Set(c)
+	signal.Set(m.overlays.Confirmation, c)
 }
 
 // confirmPaste asks before pasting text whose lines would run as typed,
@@ -58,12 +60,12 @@ func confirmDialog(m *model) ggui.Widget {
 // owner ("" for the main window, or sw.spaceID for a Space window), preventing
 // modals from duplicating across windows.
 func confirmDialogFor(m *model, owner string) ggui.Widget {
-	open := ggui.Bind(func() bool {
-		c := m.overlays.Confirmation.Get()
+	open := ggui.Bind(func(read ggui.Read) bool {
+		c := read.Get(m.overlays.Confirmation)
 		return c.Title != "" && c.Owner == owner
-	}, func(v bool) {
-		if !v && ggui.Peek(m.overlays.Confirmation).Owner == owner {
-			m.overlays.Confirmation.Set(confirmation{})
+	}, func(turn ggui.UI, v bool) {
+		if !v && turn.Peek(m.overlays.Confirmation).Owner == owner {
+			turn.Set(m.overlays.Confirmation, confirmation{})
 		}
 	})
 	return ggui.View(m.overlays.Confirmation, func(c confirmation) ggui.Widget {

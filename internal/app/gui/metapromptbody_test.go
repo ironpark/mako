@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
@@ -81,7 +82,7 @@ func TestPlaceholderCompletesInTheEditor(t *testing.T) {
 	if err := pg.add("review"); err != nil {
 		t.Fatal(err)
 	}
-	id := ggui.Peek(pg.open)
+	id := signal.Peek(pg.open)
 	pg.addArg(id)
 	pg.update(id, func(d *metaPromptDraft) { d.Args[0].Name = "file" })
 	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}

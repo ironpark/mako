@@ -20,7 +20,7 @@ import (
 // dialogOfSession follows the dialog a session's agent waits on in its
 // terminal.
 func (m *model) dialogOfSession(id string) ggui.Readable[*protocol.ScreenDialog] {
-	return ggui.Derived(func() *protocol.ScreenDialog {
+	return ggui.Derived(func(read ggui.Read) *protocol.ScreenDialog {
 		s, _ := sessionIn(m.sessions.list(), id)
 		if s.GetApproval() != nil {
 			return nil
@@ -33,14 +33,14 @@ func (m *model) dialogOfSession(id string) ggui.Readable[*protocol.ScreenDialog]
 func dialogCard(m *model, id string) ggui.Widget {
 	return ggui.View(m.dialogOfSession(id), func(d *protocol.ScreenDialog) ggui.Widget {
 		if d == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		head := []ggui.Widget{
 			icon("terminal").Size(16).Color(skin.DotWaiting),
 			widget.Text(T("The agent waits in its terminal")).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 		}
 		if m.canSwitchSessionView(id) {
-			head = append(head, widget.Spacer(), ui.Button(T("Show terminal"), func() { m.setChatMode(id, false) }).Ghost())
+			head = append(head, widget.Spacer(), ui.Button(T("Show terminal"), func(ggui.UI) { m.setChatMode(id, false) }).Ghost())
 		}
 		rows := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
 		if d.GetText() != "" {
@@ -53,7 +53,7 @@ func dialogCard(m *model, id string) ggui.Widget {
 			if i == int(d.GetSelected()) {
 				o = "❯ " + o
 			}
-			options = append(options, ui.Button(o, func() { m.answerDialog(id, d.GetId(), i) }).Outline())
+			options = append(options, ui.Button(o, func(ggui.UI) { m.answerDialog(id, d.GetId(), i) }).Outline())
 		}
 		rows = append(rows, widget.Wrap(options...).Gap(8).RunGap(8))
 		return approvalFrame(widget.Column(rows...).Gap(10).Stretch())

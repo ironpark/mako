@@ -8,7 +8,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/ompview"
 )
 
@@ -19,20 +21,20 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 	summary := ggui.State(false)
 	busy, problem := ggui.State(""), ggui.State("")
 	choose := func(entry ompview.TreeEntry) {
-		selected.Set(entry)
-		label.Set(entry.Label)
+		signal.Set(selected, entry)
+		signal.Set(label, entry.Label)
 	}
 	finish := func(err error) bool {
-		busy.Set("")
+		signal.Set(busy, "")
 		if err == nil {
 			return true
 		}
-		problem.Set(nodeErr(err))
+		signal.Set(problem, nodeErr(err))
 		return false
 	}
 	begin := func(op string) {
-		busy.Set(op)
-		problem.Set("")
+		signal.Set(busy, op)
+		signal.Set(problem, "")
 	}
 	load := func() {
 		begin("list")
@@ -40,8 +42,8 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			if !finish(err) {
 				return
 			}
-			tree.Set(result)
-			for _, candidate := range []string{ggui.Peek(selected).ID, result.LeafID} {
+			signal.Set(tree, result)
+			for _, candidate := range []string{signal.Peek(selected).ID, result.LeafID} {
 				if i := slices.IndexFunc(result.Entries, func(e ompview.TreeEntry) bool { return e.ID == candidate }); i >= 0 {
 					choose(result.Entries[i])
 					return
@@ -50,22 +52,22 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			choose(ompview.TreeEntry{})
 		})
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		if open.Get() && ggui.Peek(busy) == "" {
-			query.Set("")
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if read.Get(open) && signal.Peek(busy) == "" {
+			signal.Set(query, "")
 			load()
 		}
 		return nil
 	})
 
 	body := ggui.Reactive(func() ggui.Widget {
-		if !open.Get() {
-			return widget.Box()
+		if !signal.Get(open) {
+			return widget.EmptyBox()
 		}
-		running := busy.Get()
-		entry := selected.Get()
-		nodes, tip := tree.Get().Entries, tree.Get().LeafID
-		filter := strings.ToLower(strings.TrimSpace(query.Get()))
+		running := signal.Get(busy)
+		entry := signal.Get(selected)
+		nodes, tip := signal.Get(tree).Entries, signal.Get(tree).LeafID
+		filter := strings.ToLower(strings.TrimSpace(signal.Get(query)))
 		rows := make([]ggui.Widget, 0, len(nodes))
 		for _, node := range nodes {
 			kind := ompTreeKind(node.Kind)
@@ -87,7 +89,7 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 				mark, color = "circle", skin.AccentBright
 			}
 			content := widget.Row(icon(mark).Size(13).Color(color), widget.Expanded(widget.Text(name).Size(12.5).NoWrap().Ellipsis())).Gap(8).Align(widget.AlignCenter).Stretch()
-			button := ui.ButtonWith(content, func() { choose(node) }).Name(name).Disabled(running != "")
+			button := ui.ButtonWith(content, func(ggui.UI) { choose(node) }).Name(name).Disabled(running != "")
 			if node.ID == entry.ID {
 				button.Outline()
 			} else {
@@ -104,10 +106,10 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 		}
 		items := []ggui.Widget{
 			widget.Row(widget.Expanded(m.bindKeymapTextField(ui.TextField(query).Placeholder(T("Filter tree entries")).Name(T("Filter tree entries")), nil, nil)),
-				ui.Button(T("Refresh"), load).Ghost().Disabled(running != "")).Gap(8).Stretch(),
-			widget.Box(skin.Scroll(widget.Column(rows...).Gap(2).Stretch()).Shrink()).MaxHeight(290),
+				ui.Button(T("Refresh"), signal.Action(load)).Ghost().Disabled(running != "")).Gap(8).Stretch(),
+			widget.Box(widget.HugY(skin.Scroll(widget.Column(rows...).Gap(2).Stretch()))).MaxHeight(290),
 		}
-		if err := problem.Get(); err != "" {
+		if err := signal.Get(problem); err != "" {
 			items = append(items, widget.Text(err).Size(12).Color(skin.DotDown).Selectable())
 		}
 		if entry.ID != "" {
@@ -116,7 +118,7 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			setLabel := func(value string) {
 				begin("label")
 				ompAction(m, id, "tree.label", ompview.TreeLabel{TreeTarget: target, Label: value}, func(_ struct{}, err error) {
-					if finish(err) && ggui.Peek(open) {
+					if finish(err) && signal.Peek(open) {
 						load()
 					}
 				})
@@ -124,17 +126,17 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			items = append(items,
 				muted(widget.Text(Tf("Selected entry: %s", entry.ID)).Size(11.5).Selectable()),
 				widget.Row(widget.Expanded(m.bindKeymapTextField(ui.TextField(label).Placeholder(T("Entry label")).Name(T("Entry label")).Disabled(locked), nil, nil)),
-					ui.Button(T("Save label"), func() { setLabel(ggui.Peek(label)) }).Outline().Disabled(locked),
-					ui.Button(T("Clear label"), func() { setLabel("") }).Ghost().Disabled(locked || entry.Label == "")).Gap(8).Stretch(),
+					ui.Button(T("Save label"), func(turn ggui.UI) { setLabel(turn.Peek(label)) }).Outline().Disabled(locked),
+					ui.Button(T("Clear label"), func(ggui.UI) { setLabel("") }).Ghost().Disabled(locked || entry.Label == "")).Gap(8).Stretch(),
 				ui.Checkbox(summary, T("Summarize the branch I leave")).Disabled(locked),
 			)
-			if summary.Get() {
+			if signal.Get(summary) {
 				items = append(items, m.bindKeymapTextField(ui.TextField(instructions).Placeholder(T("Optional summary instructions")).Name(T("Summary instructions")).Disabled(locked), nil, nil))
 			}
-			navigate := ui.Button(T("Navigate here"), func() {
-				req := ompview.TreeNavigate{TreeTarget: target, Summarize: ggui.Peek(summary)}
+			navigate := ui.Button(T("Navigate here"), func(turn ggui.UI) {
+				req := ompview.TreeNavigate{TreeTarget: target, Summarize: turn.Peek(summary)}
 				if req.Summarize {
-					req.Instructions = strings.TrimSpace(ggui.Peek(instructions))
+					req.Instructions = strings.TrimSpace(turn.Peek(instructions))
 					begin("summarize")
 				} else {
 					begin("navigate")
@@ -144,7 +146,7 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 						return
 					}
 					if result.Cancelled {
-						problem.Set(pick(result.Aborted, T("Summary cancelled. The conversation did not move."), T("Navigation cancelled.")))
+						signal.Set(problem, pick(result.Aborted, T("Summary cancelled. The conversation did not move."), T("Navigation cancelled.")))
 						return
 					}
 					if result.EditorText != nil {
@@ -157,10 +159,10 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 					} else {
 						m.loadChat(id, state)
 					}
-					open.Set(false)
+					signal.Set(open, false)
 				})
 			}).Disabled(locked)
-			fork := ui.Button(T("Branch into new tab"), func() {
+			fork := ui.Button(T("Branch into new tab"), func(ggui.UI) {
 				begin("fork")
 				source, _ := m.session(id)
 				ompAction(m, id, "tree.fork", target, func(result ompview.TreeFork, err error) {
@@ -173,17 +175,17 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 					m.noteOpenedSession(newInfo)
 					newID := newInfo.GetId()
 					m.sessions.appendIfMissing(newInfo)
-					open.Set(false)
+					signal.Set(open, false)
 					m.setChatMode(newID, true)
 					m.selectSession(newID)
 				})
 			}).Outline().Disabled(locked || !entry.Forkable)
 			buttons := []ggui.Widget{navigate, fork}
 			if running == "summarize" {
-				buttons = append(buttons, ui.Button(T("Cancel summary"), func() {
+				buttons = append(buttons, ui.Button(T("Cancel summary"), func(ggui.UI) {
 					ompAction(m, id, "tree.cancel_summary", struct{}{}, func(_ struct{}, err error) {
 						if err != nil {
-							problem.Set(nodeErr(err))
+							signal.Set(problem, nodeErr(err))
 						}
 					})
 				}).Ghost())
@@ -204,7 +206,7 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 		}
 		return widget.Column(items...).Gap(10).Stretch()
 	})
-	return keyedDialog(open, body).Title(T("Conversation tree")).Width(660)
+	return surface.Present(open, ui.Dialog(T("Conversation tree"), skin.ScrollControls(body)).Width(660))
 }
 
 func ompTreeKind(kind string) string {

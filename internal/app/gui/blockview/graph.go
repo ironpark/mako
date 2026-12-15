@@ -23,7 +23,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/iconset"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -129,7 +131,8 @@ type GraphCtxState = graphCtxState
 
 type graphCtxState struct {
 	open  *ggui.StateValue[bool]
-	items *ggui.StateValue[[]ggui.Widget]
+	at    ggui.Point
+	items *ggui.StateValue[[]ui.MenuEntry]
 	popup *widget.PopupWidget
 }
 
@@ -196,7 +199,7 @@ func (s *graphViewState) mount() {
 		s.camPanTween = ggui.TweenOfWith(s.camPanTarget, 240*time.Millisecond, ggui.LerpPoint).Easing(ggui.EaseOut)
 		s.camBoundsTarget = ggui.State(bounds)
 		s.camBoundsTween = ggui.TweenOfWith(s.camBoundsTarget, 240*time.Millisecond, lerpGraphBounds).Easing(ggui.EaseOut)
-		ggui.OnCleanup(s.unmount)
+		signal.OnCleanup(s.unmount)
 	})
 }
 
@@ -228,32 +231,12 @@ func (s *graphViewState) ctxStateFor(windowKey any) *graphCtxState {
 	}
 	cs := &graphCtxState{
 		open: ggui.State(false),
-		items: ggui.State([]ggui.Widget(nil)).WithEqual(func(a, b []ggui.Widget) bool {
+		items: ggui.State([]ui.MenuEntry(nil)).WithEqual(func(a, b []ui.MenuEntry) bool {
 			return len(a) == 0 && len(b) == 0
 		}),
 	}
 	s.ctxStates[windowKey] = cs
 	return cs
-}
-
-func newGraphCtxPopup(st *graphViewState, windowKey any) *widget.PopupWidget {
-	if st == nil {
-		return nil
-	}
-	cs := st.ctxStateFor(windowKey)
-	ctxContent := ggui.Reactive(func() ggui.Widget {
-		items := cs.items.Get()
-		if len(items) == 0 {
-			return widget.Box()
-		}
-		box := widget.Box(widget.Column(items...).Stretch()).
-			Fill(skin.Surface2).Border(1, skin.Border).Radius(8).Pad(4)
-		return &graphCtxPopupSurface{child: box, open: cs.open}
-	})
-	return widget.Popup(widget.Box(), ctxContent).Gap(0).
-		Side(widget.PopupRight).Align(widget.PopupStart).AlignOffset(4).
-		Key(cs).
-		BindOpen(cs.open)
 }
 
 // close stops what the state runs: a background layout and the animations
@@ -278,13 +261,13 @@ func (s *graphViewState) setCamera(panX, panY, zoom float64, animate bool) {
 	zoom = clampFloat(zoom, 0.35, 3.0)
 	s.panX, s.panY, s.zoom = panX, panY, zoom
 	if s.camPanTarget != nil {
-		s.camPanTarget.Set(ggui.Pt(panX, panY))
+		signal.Set(s.camPanTarget, ggui.Pt(panX, panY))
 		if !animate && s.camPanTween != nil {
 			s.camPanTween.Jump(ggui.Pt(panX, panY))
 		}
 	}
 	if s.camZoomTarget != nil {
-		s.camZoomTarget.Set(zoom)
+		signal.Set(s.camZoomTarget, zoom)
 		if !animate && s.camZoomTween != nil {
 			s.camZoomTween.Jump(zoom)
 		}
@@ -296,7 +279,7 @@ func (s *graphViewState) setCamBounds(lay graphLayout, animate bool) {
 	s.hasCamBounds = true
 	b := graphBoundsFromLayout(lay)
 	if s.camBoundsTarget != nil {
-		s.camBoundsTarget.Set(b)
+		signal.Set(s.camBoundsTarget, b)
 		if !animate && s.camBoundsTween != nil {
 			s.camBoundsTween.Jump(b)
 		}
@@ -306,7 +289,7 @@ func (s *graphViewState) setCamBounds(lay graphLayout, animate bool) {
 func (s *graphViewState) cameraLayout() graphLayout {
 	if s.hasCamBounds {
 		if s.camBoundsTween != nil {
-			return s.camBoundsTween.Get().toLayout(s.camBounds.pos)
+			return signal.Get(s.camBoundsTween).toLayout(s.camBounds.pos)
 		}
 		return s.camBounds
 	}
@@ -321,11 +304,11 @@ func (s *graphViewState) reset() {
 func (s *graphViewState) renderedCamera() (panX, panY, zoom float64) {
 	panX, panY, zoom = s.panX, s.panY, s.zoom
 	if s.camPanTween != nil {
-		pt := s.camPanTween.Get()
+		pt := signal.Get(s.camPanTween)
 		panX, panY = pt.X, pt.Y
 	}
 	if s.camZoomTween != nil {
-		z := s.camZoomTween.Get()
+		z := signal.Get(s.camZoomTween)
 		if z > 0 {
 			zoom = z
 		}
@@ -339,7 +322,7 @@ func (s *graphViewState) renderedPos(id string) (ggui.Point, bool) {
 		return p, ok
 	}
 	if s.layoutTween != nil {
-		if m := s.layoutTween.Get(); m != nil {
+		if m := signal.Get(s.layoutTween); m != nil {
 			if p, ok := m[id]; ok {
 				return p, true
 			}
@@ -1106,7 +1089,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 	}
 
 	tick := ggui.State(0)
-	bump := func() { tick.Update(func(x int) int { return x + 1 }) }
+	bump := func() { signal.Update(tick, func(x int) int { return x + 1 }) }
 
 	var onSelect func(string)
 	if n.GetChange() && !n.GetDisabled() {
@@ -1162,7 +1145,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		onSelect:    onSelect,
 		onDoubleTap: onDoubleTap,
 		onDrop:      onDrop,
-		pluginMenu: func(nd *protocol.UiGraphNode) ([]ggui.MenuItem, []ggui.Widget) {
+		pluginMenu: func(nd *protocol.UiGraphNode) ([]ggui.MenuItem, []ui.MenuEntry) {
 			return v.graphNodePluginMenu(n, nd)
 		},
 		tick: tick,
@@ -1173,24 +1156,24 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 	canvas.SetKey("graph:" + v.block + ":" + v.scope + ":" + id)
 	canvas.SetInert(n.GetDisabled())
 	winKey := hostOrBase(v.host).WindowKey()
-	canvas.ctxPopupWidget = ggui.Component(func() ggui.Widget {
-		p := newGraphCtxPopup(st, winKey)
-		cs := st.ctxStateFor(winKey)
-		canvas.ctxPopup = p
-		if cs != nil {
-			cs.popup = p
+	cs := st.ctxStateFor(winKey)
+	canvas.ctxPopupWidget = ggui.View(cs.items, func(entries []ui.MenuEntry) ggui.Widget {
+		menu := ui.ContextMenu(widget.EmptyBox(), entries...)
+		popup := menu.Popup().Key(cs).BindOpen(cs.open)
+		canvas.ctxPopup, cs.popup = popup, popup
+		if signal.Peek(cs.open) {
+			popup.ShowAt(cs.at)
 		}
-		ggui.OnCleanup(func() {
-			if canvas.ctxPopup == p {
+		signal.OnCleanup(func() {
+			if canvas.ctxPopup == popup {
 				canvas.ctxPopup = nil
 			}
-			if cs != nil && cs.popup == p {
+			if cs.popup == popup {
 				cs.popup = nil
 			}
 		})
-		return p
+		return menu
 	})
-
 	recomputeLayout := func(mode string) {
 		st.syncIn()
 		st.layoutMode = mode
@@ -1208,7 +1191,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		if st.layoutMode == mode {
 			icColor = skin.AccentBright
 		}
-		btn := ui.ButtonWith(icon(iconName).Size(12).Color(icColor), func() {
+		btn := ui.ButtonWith(icon(iconName).Size(12).Color(icColor), func(ggui.UI) {
 			recomputeLayout(mode)
 		}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(label)
 		if st.layoutMode == mode {
@@ -1221,7 +1204,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 	// minimap is open, and a tap on one changes it: they are built again on
 	// the tick a tap bumps, as the canvas is laid out again on it.
 	controls := ggui.Reactive(func() ggui.Widget {
-		_ = tick.Get()
+		_ = signal.Get(tick)
 		minimapColor := skin.Muted
 		if st.minimapOpen {
 			minimapColor = skin.AccentBright
@@ -1234,7 +1217,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 					layoutBtn("git-fork", T("Hierarchy layout"), graphLayoutHierarchy),
 					layoutBtn("radar", T("Radial layout"), graphLayoutRadial),
 					ui.Tooltip(
-						ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+						ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
 							st.syncIn()
 							_, _, curZoom := st.renderedCamera()
 							st.setCamera(st.panX, st.panY, max(st.zoom, curZoom)*1.25, true)
@@ -1244,7 +1227,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 						T("Zoom in"),
 					),
 					ui.Tooltip(
-						ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+						ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
 							st.syncIn()
 							_, _, curZoom := st.renderedCamera()
 							st.setCamera(st.panX, st.panY, min(st.zoom, curZoom)/1.25, true)
@@ -1254,7 +1237,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 						T("Zoom out"),
 					),
 					ui.Tooltip(
-						ui.ButtonWith(icon("maximize-2").Size(12).Color(skin.Muted), func() {
+						ui.ButtonWith(icon("maximize-2").Size(12).Color(skin.Muted), func(ggui.UI) {
 							st.syncIn()
 							st.fitView(st.lastRect)
 							st.syncOut()
@@ -1263,7 +1246,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 						T("Fit view"),
 					),
 					ui.Tooltip(
-						ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+						ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func(ggui.UI) {
 							st.syncIn()
 							st.reset()
 							st.syncOut()
@@ -1272,7 +1255,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 						T("Reset"),
 					),
 					ui.Tooltip(
-						ui.ButtonWith(icon("layout-grid").Size(12).Color(minimapColor), func() {
+						ui.ButtonWith(icon("layout-grid").Size(12).Color(minimapColor), func(ggui.UI) {
 							st.syncIn()
 							st.minimapOpen = !st.minimapOpen
 							st.syncOut()
@@ -1286,7 +1269,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		).At(1, 0)
 	})
 
-	layered := ggui.Widget(widget.Stack(canvas, controls))
+	layered := ggui.Widget(widget.Stack(surface.Widget(canvas), controls))
 	if n.GetText() == "" {
 		return layered
 	}
@@ -1308,26 +1291,6 @@ const (
 	graphDragMinimap
 )
 
-type graphCtxPopupSurface struct {
-	child ggui.Widget
-	open  *ggui.StateValue[bool]
-}
-
-func (s *graphCtxPopupSurface) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return s.child.Layout(c, env)
-}
-
-func (s *graphCtxPopupSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	open := s.open != nil && ggui.Untrack(s.open.Get)
-	dst.Node(r, ggui.SemanticsNode{
-		Role:     ggui.RoleMenu,
-		Name:     T("Menu"),
-		Expanded: ggui.Expandable(open),
-	}, func(dst *ggui.Canvas) {
-		dst.Paint(s.child, r)
-	})
-}
-
 type pluginGraphCanvas struct {
 	ggui.Interactive
 	host           Host
@@ -1344,7 +1307,7 @@ type pluginGraphCanvas struct {
 	onSelect       func(string)
 	onDoubleTap    func(string)
 	onDrop         func(string, ggui.Point)
-	pluginMenu     func(*protocol.UiGraphNode) ([]ggui.MenuItem, []ggui.Widget)
+	pluginMenu     func(*protocol.UiGraphNode) ([]ggui.MenuItem, []ui.MenuEntry)
 	tick           *ggui.StateValue[int]
 	name           string
 	ctxPopup       *widget.PopupWidget
@@ -1388,15 +1351,15 @@ func (g *pluginGraphCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.state.syncOut()
 	g.Sync()
 	if g.tick != nil {
-		_ = g.tick.Get()
+		_ = signal.Get(g.tick)
 	}
 	if g.state.layoutTarget != nil {
 		// A background layout lands here: lay the canvas out again on it.
-		_ = g.state.layoutTarget.Get()
+		_ = signal.Get(g.state.layoutTarget)
 	}
 	g.env = env
 	g.reduced = env.ReducedMotion()
-	g.theme = uitheme.Of(env)
+	g.theme = uitheme.From(env)
 	g.font = env.ResolveText(ggui.TextStyle{Size: 11}).Font
 	g.colBg = resolveOr(skin.Surface1, env, g.theme.Card)
 	g.colSurface0 = resolveOr(skin.Surface0, env, g.theme.Bg)
@@ -1412,7 +1375,7 @@ func (g *pluginGraphCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.colDone = resolveOr(skin.DotDone, env, g.colAccent)
 
 	if g.ctxPopupWidget != nil {
-		g.ctxPopupWidget.Layout(ggui.Constraints{}, env)
+		ggui.MeasureWidget(g.ctxPopupWidget, ggui.Constraints{}, env)
 	} else if cs := g.state.peekCtxState(hostOrBase(g.host).WindowKey()); cs != nil && cs.popup != nil {
 		cs.popup.Layout(ggui.Constraints{}, env)
 	}
@@ -1669,7 +1632,7 @@ func (g *pluginGraphCanvas) live(dst *ggui.Canvas, at ggui.Rect, fn func(dst *gg
 		fn(dst, time.Time{})
 		return
 	}
-	dst.Paint(graphLive(fn), at)
+	dst.Paint(surface.Widget(graphLive(fn)), at)
 }
 
 // graphLive is a part of the graph that moves with time.
@@ -2541,7 +2504,7 @@ func (g *pluginGraphCanvas) openNodeContextMenu(nd *protocol.UiGraphNode, at ggu
 		return false
 	}
 	var nativeItems []ggui.MenuItem
-	var widgetItems []ggui.Widget
+	var widgetItems []ui.MenuEntry
 
 	if g.pluginMenu != nil {
 		nat, wid := g.pluginMenu(nd)
@@ -2578,11 +2541,11 @@ func (g *pluginGraphCanvas) openNodeContextMenu(nd *protocol.UiGraphNode, at ggu
 			ggui.MenuAction(T("Kill session"), "", killAct),
 		)
 		widgetItems = append(widgetItems,
-			ui.MenuItem(T("Open session"), openAct).Icon(icon("external-link").Size(13).Color(skin.Muted)),
-			ui.MenuItem(T("Send message"), sendAct).Icon(icon("message-square").Size(13).Color(skin.Muted)),
-			ui.MenuItem(T("Run subagent"), subAct).Icon(icon("bot").Size(13).Color(skin.Muted)),
+			ui.MenuItem(T("Open session"), signal.Action(openAct)).Leading(icon("external-link").Size(13).Color(skin.Muted)),
+			ui.MenuItem(T("Send message"), signal.Action(sendAct)).Leading(icon("message-square").Size(13).Color(skin.Muted)),
+			ui.MenuItem(T("Run subagent"), signal.Action(subAct)).Leading(icon("bot").Size(13).Color(skin.Muted)),
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Kill session"), killAct).Destructive().Icon(icon("trash-2").Size(13).Color(skin.DiffRemoved)),
+			ui.MenuItem(T("Kill session"), signal.Action(killAct)).Destructive().Leading(icon("trash-2").Size(13).Color(skin.DiffRemoved)),
 		)
 	}
 
@@ -2601,7 +2564,8 @@ func (g *pluginGraphCanvas) openNodeContextMenu(nd *protocol.UiGraphNode, at ggu
 		popup = cs.popup
 	}
 	if popup != nil && cs != nil && cs.items != nil {
-		cs.items.Set(widgetItems)
+		cs.at = at
+		signal.Set(cs.items, widgetItems)
 		popup.ShowAt(at)
 		ggui.Invalidate(g.env)
 		return true
@@ -2871,16 +2835,16 @@ func (g *pluginGraphCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 			if pos, ok := g.state.layout.pos[dragID]; ok {
 				if g.state.layoutTarget != nil {
 					posCopy := maps.Clone(g.state.layout.pos)
-					g.state.layoutTarget.Set(posCopy)
+					signal.Set(g.state.layoutTarget, posCopy)
 					if g.state.layoutTween != nil {
-						cur := maps.Clone(g.state.layoutTween.Get())
+						cur := maps.Clone(signal.Get(g.state.layoutTween))
 						if cur != nil {
 							cur[dragID] = pos
 							if maps.Equal(cur, posCopy) {
 								g.state.layoutTween.Jump(posCopy)
 							} else {
 								g.state.layoutTween.Jump(cur)
-								g.state.layoutTween.Set(posCopy)
+								signal.Set(g.state.layoutTween, posCopy)
 							}
 						} else {
 							g.state.layoutTween.Jump(posCopy)

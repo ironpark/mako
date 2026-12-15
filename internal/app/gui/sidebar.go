@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -68,7 +69,7 @@ func tail(path string, n int) string {
 // folders, or taking the folders off the sidebar, their sessions ended
 // too, as they would bring the folders back. Either names the sessions it
 // ends and asks first.
-func ownerMenu(m *model, o ownerSection, name string) []ggui.Widget {
+func ownerMenu(m *model, o ownerSection, name string) []ui.MenuEntry {
 	var ids []string
 	var roots []fileRoot
 	for _, g := range o.Groups {
@@ -82,7 +83,7 @@ func ownerMenu(m *model, o ownerSection, name string) []ggui.Widget {
 		// A poll before the sessions are gone keeps their folders again.
 		m.killAll(ids, func() { m.forgetProjects(roots) })
 	}
-	items := []ggui.Widget{ui.MenuItem(T("Remove from sidebar"), func() {
+	items := []ui.MenuEntry{ui.MenuItem(T("Remove from sidebar"), func(ggui.UI) {
 		if len(ids) == 0 {
 			remove()
 			return
@@ -94,7 +95,7 @@ func ownerMenu(m *model, o ownerSection, name string) []ggui.Widget {
 		})
 	})}
 	if len(ids) > 0 {
-		items = append(items, ui.MenuItem(T("End all sessions…"), func() {
+		items = append(items, ui.MenuItem(T("End all sessions…"), func(ggui.UI) {
 			m.askConfirm(confirmation{
 				Title:  Tf("End %d sessions of %s?", len(ids), name),
 				Body:   T("These sessions end, their output lost:") + "\n" + sessionList(m, ids),
@@ -125,11 +126,11 @@ func sessionList(m *model, ids []string) string {
 }
 
 // pinned reports whether the sidebar lists a session first.
-func (m *model) pinned(id string) bool { return slices.Contains(ggui.Peek(m.Spaces).Pinned, id) }
+func (m *model) pinned(id string) bool { return slices.Contains(signal.Peek(m.Spaces).Pinned, id) }
 
 // togglePin pins a session to the top of the sidebar, or unpins it.
 func (m *model) togglePin(id string) {
-	m.Spaces.Update(func(l spaceList) spaceList { l.Pinned = toggled(l.Pinned, id); return l })
+	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Pinned = toggled(l.Pinned, id); return l })
 }
 
 // toggled is list with v taken out, or put at its end when it is not in
@@ -152,7 +153,7 @@ func sectionDrop(m *model, w ggui.Widget, nodeID, project string) ggui.Widget {
 		return widget.Box(w).Border(1, color.Transparent).Radius(7)
 	})
 	return widget.DropZone(marked, func(d widget.Dropped[tabDrag]) {
-		over.Set(false)
+		signal.Set(over, false)
 		m.endDrag()
 		s, ok := m.session(d.Value.ID)
 		if !ok {
@@ -166,7 +167,7 @@ func sectionDrop(m *model, w ggui.Widget, nodeID, project string) ggui.Widget {
 			return // where it already is
 		}
 		m.launch(agentspec.Target(s.GetAgent(), s.GetProfile()), nodeID, dir)
-	}).Accept(func(d tabDrag) bool { return d.ID != "" }).OnHover(over.Set)
+	}).Accept(func(d tabDrag) bool { return d.ID != "" }).OnHover(signal.Setter(over))
 }
 
 // ownerName splits an owner as the daemon gives it, host/name, into the

@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -41,7 +43,7 @@ func TestSwitchAgentCommandGatingAndHandoffDivider(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		{
 			Id:       "n1",
 			Revision: protocol.RevisionAgentHandoff,
@@ -55,7 +57,7 @@ func TestSwitchAgentCommandGatingAndHandoffDivider(t *testing.T) {
 			Revision: protocol.RevisionAgentHandoff - 1,
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Caps: protocol.CapChat},
 		{Id: "s-old", NodeId: "n-old", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Caps: protocol.CapChat},
 		{Id: "s-shell", NodeId: "n1", Agent: "shell", Project: "/work/app", State: protocol.StateRunning},
@@ -74,13 +76,13 @@ func TestSwitchAgentCommandGatingAndHandoffDivider(t *testing.T) {
 	// Typing `/switch codex implement it` opens the switch dialog with codex and note prefilled.
 	m.setComposerDraft("s1", "/switch codex implement it")
 	m.sendComposer("s1")
-	if !ggui.Peek(m.overlays.SwitchAgent.Open) {
+	if !signal.Peek(m.overlays.SwitchAgent.Open) {
 		t.Fatal("expected /switch command to open switchAgentDialog")
 	}
-	if got := ggui.Peek(m.overlays.SwitchAgent.Target); got != "codex" {
+	if got := signal.Peek(m.overlays.SwitchAgent.Target); got != "codex" {
 		t.Fatalf("target = %q, want codex", got)
 	}
-	if got := ggui.Peek(m.overlays.SwitchAgent.Note); got != "implement it" {
+	if got := signal.Peek(m.overlays.SwitchAgent.Note); got != "implement it" {
 		t.Fatalf("note = %q, want 'implement it'", got)
 	}
 	if got := m.composerDraft("s1"); got != "" {
@@ -107,7 +109,7 @@ func TestSwitchAgentCommandGatingAndHandoffDivider(t *testing.T) {
 		t.Fatalf("post-handoff user turn got UserTurnIndex=%d, want 0", turns[3].UserTurnIndex)
 	}
 
-	state.result.Set(chatResult{
+	signal.Set(state.result, chatResult{
 		Loaded: true,
 		Chat: &protocol.Chat{
 			Supported:    true,
@@ -188,10 +190,10 @@ func TestRewindPostHandoffUsesPostHandoffTurnPrompt(t *testing.T) {
 
 	// Verify openRewindDialog wires post-handoff turn 0 to cp-post-0.
 	m, info := rewindModel(t)
-	m.chatState("s1").result.Set(chatResult{Chat: &protocol.Chat{Messages: msgs}, Loaded: true})
+	signal.Set(m.chatState("s1").result, chatResult{Chat: &protocol.Chat{Messages: msgs}, Loaded: true})
 	m.openRewindDialog("s1", info, msgs[5], 0, true)
 	m.rewindListed(m.overlays.Rewind.gen, listing(t, list...), nil)
-	if got := ggui.Peek(m.overlays.Rewind.Selected); got != "cp-post-0" {
+	if got := signal.Peek(m.overlays.Rewind.Selected); got != "cp-post-0" {
 		t.Fatalf("openRewindDialog selected checkpoint %q, want cp-post-0", got)
 	}
 }
@@ -201,8 +203,8 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Prefs.Update(func(p prefs) prefs { p.Language = "en"; return p })
-	m.sessions.Nodes.Set([]*protocol.Node{{
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Language = "en"; return p })
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{
 		Id:       "n1",
 		Revision: protocol.RevisionAgentHandoff,
 		Agents: []*protocol.AgentInfo{
@@ -210,12 +212,12 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 			{Name: "codex"},
 		},
 	}})
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:      "s-oss",
 		NodeId:  "n1",
 		Agent:   "claude",
@@ -224,7 +226,7 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 		State:   protocol.StateRunning,
 		Caps:    protocol.CapChat,
 	}})
-	m.sessions.Attached.Set([]string{"s-oss"})
+	signal.Set(m.sessions.Attached, []string{"s-oss"})
 	m.setChatMode("s-oss", true)
 
 	sw := m.openSpaceWindow("sp-oss")
@@ -252,10 +254,10 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 	mainProbe.Frame()
 	spaceProbe.Frame()
 
-	if !ggui.Peek(m.overlays.SwitchAgent.Open) {
+	if !signal.Peek(m.overlays.SwitchAgent.Open) {
 		t.Fatal("expected SwitchAgent dialog to open")
 	}
-	if got := ggui.Peek(m.overlays.SwitchAgent.WindowID); got != "sp-oss" {
+	if got := signal.Peek(m.overlays.SwitchAgent.WindowID); got != "sp-oss" {
 		t.Fatalf("SwitchAgent.WindowID = %q, want sp-oss", got)
 	}
 	if !strings.Contains(spaceProbe.Semantics().String(), T("Switch agent mid-session")) {
@@ -267,9 +269,9 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 
 	// Closing the Space window closes its scoped dialog.
 	m.closeSpaceWindow("sp-oss")
-	if ggui.Peek(m.overlays.SwitchAgent.Open) || ggui.Peek(m.overlays.SwitchAgent.WindowID) != "" {
+	if signal.Peek(m.overlays.SwitchAgent.Open) || signal.Peek(m.overlays.SwitchAgent.WindowID) != "" {
 		t.Fatalf("closing space window left SwitchAgent open=%v windowID=%q",
-			ggui.Peek(m.overlays.SwitchAgent.Open), ggui.Peek(m.overlays.SwitchAgent.WindowID))
+			signal.Peek(m.overlays.SwitchAgent.Open), signal.Peek(m.overlays.SwitchAgent.WindowID))
 	}
 }
 
@@ -278,7 +280,7 @@ func TestSwitchAgentApplyResultResetsUIState(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:             "s1",
 		NodeId:         "n1",
 		Agent:          "claude",
@@ -291,14 +293,14 @@ func TestSwitchAgentApplyResultResetsUIState(t *testing.T) {
 		AuthError:      &protocol.AuthError{Kind: "oauth_expired"},
 		Tasks:          []*protocol.BackgroundTask{{Id: "t1", Command: "go test"}},
 	}})
-	m.sessions.Attached.Set([]string{"s0", "s1", "s2"})
+	signal.Set(m.sessions.Attached, []string{"s0", "s1", "s2"})
 
 	state := m.chatState("s1")
-	state.agent.Set("subagent-1")
-	state.menu.commands.Set([]*protocol.Command{{Name: "claude-only"}})
+	signal.Set(state.agent, "subagent-1")
+	signal.Set(state.menu.commands, []*protocol.Command{{Name: "claude-only"}})
 	state.menu.read = time.Now()
-	state.pending.Set([]pendingMessage{{Text: "pending"}})
-	state.live.Set([]*protocol.LiveBlock{{Text: "streaming"}})
+	signal.Set(state.pending, []pendingMessage{{Text: "pending"}})
+	signal.Set(state.live, []*protocol.LiveBlock{{Text: "streaming"}})
 	state.loading = true
 	state.reread = false
 
@@ -325,10 +327,10 @@ func TestSwitchAgentApplyResultResetsUIState(t *testing.T) {
 		t.Fatalf("stale session overlays not cleared: approval=%v dialog=%v authErr=%v tasks=%d",
 			s.GetApproval(), s.GetDialog(), s.GetAuthError(), len(s.GetTasks()))
 	}
-	if got := ggui.Peek(state.agent); got != "" {
+	if got := signal.Peek(state.agent); got != "" {
 		t.Fatalf("state.agent = %q, want empty", got)
 	}
-	if got := len(ggui.Peek(state.menu.commands)); got != 0 {
+	if got := len(signal.Peek(state.menu.commands)); got != 0 {
 		t.Fatalf("state.menu.commands len = %d, want 0", got)
 	}
 	if !state.menu.read.IsZero() {
@@ -337,7 +339,7 @@ func TestSwitchAgentApplyResultResetsUIState(t *testing.T) {
 	if !state.whole || !state.reread {
 		t.Fatalf("expected whole=true reread=true when loading in flight, got whole=%v reread=%v", state.whole, state.reread)
 	}
-	if got := ggui.Peek(m.sessions.Attached); !slices.Equal(got, []string{"s0", "s1", "s2"}) {
+	if got := signal.Peek(m.sessions.Attached); !slices.Equal(got, []string{"s0", "s1", "s2"}) {
 		t.Fatalf("m.Attached reordered to %v, want [s0 s1 s2]", got)
 	}
 }

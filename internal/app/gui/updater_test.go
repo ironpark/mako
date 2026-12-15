@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ship/updater"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -152,8 +153,8 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 	}
 
 	m := newModel(config.Default(), sock)
-	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
-	m.sessions.Conn.Set(connState{OK: true})
+	signal.Set(m.settings.DaemonState, daemonState{Mode: "external", Addr: sock})
+	signal.Set(m.sessions.Conn, connState{OK: true})
 	m.updater.selfExeHook = func() string { return "/Applications/mako.app/Contents/MacOS/mako-gui" }
 	m.updater.configHook = func(channel string) (updater.Config, bool) {
 		stateDir := filepath.Join(home, "updater")
@@ -188,28 +189,28 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 	// 1. Manual check opens the dialog and finds stable 0.19.0.
 	m.checkForUpdates()
 	probeUntil(t, p, "stable update available", func() bool {
-		return ggui.Peek(ctrl.Phase) == updater.PhaseAvailable
+		return signal.Peek(ctrl.Phase) == updater.PhaseAvailable
 	})
-	if !ggui.Peek(ctrl.Open) {
+	if !signal.Peek(ctrl.Open) {
 		t.Fatal("manual checkForUpdates did not open updater dialog")
 	}
-	if rel := ggui.Peek(ctrl.Release); rel == nil || rel.DisplayVersion() != "0.19.0" {
+	if rel := signal.Peek(ctrl.Release); rel == nil || rel.DisplayVersion() != "0.19.0" {
 		t.Fatalf("release = %+v, want 0.19.0", rel)
 	}
 
 	// 2. Download and verify Ed25519 signature.
 	ctrl.Download()
 	probeUntil(t, p, "update downloaded and verified", func() bool {
-		return ggui.Peek(ctrl.Phase) == updater.PhaseReadyToInstall
+		return signal.Peek(ctrl.Phase) == updater.PhaseReadyToInstall
 	})
-	upd := ggui.Peek(ctrl.Downloaded)
+	upd := signal.Peek(ctrl.Downloaded)
 	if upd == nil || !upd.Verified {
 		t.Fatalf("downloaded update = %+v, want Verified=true", upd)
 	}
 
 	// 3. Install stops the local daemon (keeping sessions) BEFORE applying the update,
 	// and calls quitForUpdate so shutdown does not double-stop or kill sessions.
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.DaemonOnQuit = daemonOnQuitStopAll
 		return pr
 	})
@@ -235,7 +236,7 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 	}
 
 	// 4. Switching UpdateChannel to beta switches the live controller in place and discovers 0.20.0-beta.1.
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.UpdateChannel = updateChannelBeta
 		return pr
 	})
@@ -249,9 +250,9 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 	}
 	betaCtrl.CheckNow()
 	probeUntil(t, p, "beta update available", func() bool {
-		return ggui.Peek(betaCtrl.Phase) == updater.PhaseAvailable
+		return signal.Peek(betaCtrl.Phase) == updater.PhaseAvailable
 	})
-	if rel := ggui.Peek(betaCtrl.Release); rel == nil || rel.DisplayVersion() != "0.20.0-beta.1" {
+	if rel := signal.Peek(betaCtrl.Release); rel == nil || rel.DisplayVersion() != "0.20.0-beta.1" {
 		t.Fatalf("beta release = %+v, want 0.20.0-beta.1", rel)
 	}
 }
@@ -291,9 +292,9 @@ func TestUpdaterBackgroundCheckToastsWithoutOpeningModal(t *testing.T) {
 	ctrl := m.updaterController()
 	ctrl.CheckSilent()
 	probeUntil(t, p, "silent background check discovers update", func() bool {
-		return ggui.Peek(ctrl.Phase) == updater.PhaseAvailable && m.toaster.Len() == 1
+		return signal.Peek(ctrl.Phase) == updater.PhaseAvailable && m.toaster.Len() == 1
 	})
-	if ggui.Peek(ctrl.Open) {
+	if signal.Peek(ctrl.Open) {
 		t.Fatal("background check auto-opened modal dialog; want non-intrusive toast")
 	}
 }
@@ -303,7 +304,7 @@ func TestUpdaterBeforeInstallAsksWhenDocsAreDirty(t *testing.T) {
 	m := newModel(config.Default(), "")
 	defer m.shutdown()
 
-	m.layout.Docs.Set(map[string]docInfo{
+	signal.Set(m.layout.Docs, map[string]docInfo{
 		"doc:1": {Path: "/tmp/notes.md", Dirty: true},
 	})
 
@@ -312,7 +313,7 @@ func TestUpdaterBeforeInstallAsksWhenDocsAreDirty(t *testing.T) {
 	if proceeded {
 		t.Fatal("beforeUpdateInstall proceeded immediately despite dirty documents")
 	}
-	c := ggui.Peek(m.overlays.Confirmation)
+	c := signal.Peek(m.overlays.Confirmation)
 	if c.Title != T("Install update without saving?") || c.Run == nil {
 		t.Fatalf("unexpected confirmation dialog: %+v", c)
 	}
@@ -339,8 +340,8 @@ func TestUpdaterUnconfiguredBuildOpensAboutAndRenders(t *testing.T) {
 
 	m.checkForUpdates()
 	p.Frame()
-	if ggui.Peek(m.settings.Page) != "settings" || ggui.Peek(m.settings.Section) != "about" {
-		t.Fatalf("page=%q section=%q, want settings/about", ggui.Peek(m.settings.Page), ggui.Peek(m.settings.Section))
+	if signal.Peek(m.settings.Page) != "settings" || signal.Peek(m.settings.Section) != "about" {
+		t.Fatalf("page=%q section=%q, want settings/about", signal.Peek(m.settings.Page), signal.Peek(m.settings.Section))
 	}
 	if m.toaster.Len() == 0 {
 		t.Fatal("expected notice toast when updates are unconfigured in build")

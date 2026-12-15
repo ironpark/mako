@@ -11,7 +11,9 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/botavatar"
 	"github.com/ironpark/mako/internal/app/gui/codeedit"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -28,14 +30,14 @@ func newIdleTestModel(t *testing.T, sessions []*protocol.SessionInfo, unread map
 	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.BotAvatar.Enabled = true
 		p.CursorBlink = true
 		return p
 	})
-	m.sessions.Sessions.Set(sessions)
+	signal.Set(m.sessions.Sessions, sessions)
 	if len(unread) > 0 {
-		m.sessions.Unread.Set(unread)
+		signal.Set(m.sessions.Unread, unread)
 	}
 	return m
 }
@@ -51,7 +53,7 @@ func newIdleTestWidgets(t *testing.T, m *model) (*terminalView, *fakeLink, *code
 
 	docText := ggui.State("func main() {\n\tprintln(\"idle\")\n}\n")
 	editor := codeedit.New(docText, func() codeedit.Style {
-		p := ggui.Peek(m.Prefs)
+		p := signal.Peek(m.Prefs)
 		return codeedit.Style{
 			FontSize:    p.FontSize,
 			LineHeight:  p.LineHeight,
@@ -73,11 +75,11 @@ func idleSessionRow(m *model, sessions []*protocol.SessionInfo) ggui.Widget {
 		id := s.GetId()
 		cells = append(cells, widget.Row(
 			sessionProfileAvatar(m, s, false),
-			widget.Box(widget.Center(&activityDot{state: m.dotFor(id)})).Size(19, 19),
-			widget.Box(widget.Center(&busyGlyph{
+			widget.Box(widget.Center(surface.Widget(&activityDot{state: m.dotFor(id)}))).Size(19, 19),
+			widget.Box(widget.Center(surface.Widget(&busyGlyph{
 				icon: agentGlyph(s.GetAgent(), skin.Muted).Size(17),
 				busy: func() bool { return m.busy(id) },
-			})).Size(24, 24),
+			}))).Size(24, 24),
 		).Gap(6).Align(widget.AlignCenter))
 	}
 	return widget.Box(widget.Row(cells...).Gap(12).Align(widget.AlignCenter)).Height(60)
@@ -168,8 +170,8 @@ func TestIdleWindowReachesZeroFPSAndReclaimableGPUGap(t *testing.T) {
 		return widget.Column(
 			idleSessionRow(m, sessions),
 			widget.Row(
-				widget.Box(term).Size(400, 400),
-				widget.Box(editor).Size(400, 400),
+				widget.Box(surface.Widget(term)).Size(400, 400),
+				widget.Box(editor.Widget()).Size(400, 400),
 			),
 		).Stretch()
 	}, ggui.Sz(800, 460))
@@ -252,8 +254,8 @@ func TestIdleWindowReachesZeroFPSAndReclaimableGPUGap(t *testing.T) {
 	if fr.Next || fr.Wake.IsZero() {
 		t.Fatalf("key input in settled code editor did not resume caret blink: Next=%v Wake=%v", fr.Next, fr.Wake)
 	}
-	if !strings.Contains(ggui.Peek(docText), "!") {
-		t.Fatalf("code editor text = %q, want inserted '!' (confirming editor held focus)", ggui.Peek(docText))
+	if !strings.Contains(signal.Peek(docText), "!") {
+		t.Fatalf("code editor text = %q, want inserted '!' (confirming editor held focus)", signal.Peek(docText))
 	}
 	frames = p.Idle(16*time.Millisecond, 12*time.Second)
 	if len(frames) == 0 {
@@ -293,8 +295,8 @@ func TestIdleUnfocusedWindowStopsWorkingAnimationAndResumesOnFocus(t *testing.T)
 			idleSessionRow(m, sessions),
 			thinkingRow("Thinking…"),
 			widget.Row(
-				widget.Box(term).Size(400, 400),
-				widget.Box(editor).Size(400, 400),
+				widget.Box(surface.Widget(term)).Size(400, 400),
+				widget.Box(editor.Widget()).Size(400, 400),
 			),
 		).Stretch()
 	}, ggui.Sz(800, 460))

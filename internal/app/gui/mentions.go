@@ -10,6 +10,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -67,7 +68,7 @@ func (f *mentionMenu) followCaret(input *widget.TextInputWidget) {
 	}
 	for _, ref := range f.refs.ranges {
 		if st.Caret > ref.start && st.Caret <= ref.end {
-			f.query.Set(mentionQuery{})
+			signal.Set(f.query, mentionQuery{})
 			return
 		}
 	}
@@ -75,7 +76,7 @@ func (f *mentionMenu) followCaret(input *widget.TextInputWidget) {
 	if ok {
 		q.input = input
 	}
-	f.query.Set(q)
+	signal.Set(f.query, q)
 }
 
 func (m *model) followMentions(id string, state *chatState, input *widget.TextInputWidget) {
@@ -83,44 +84,44 @@ func (m *model) followMentions(id string, state *chatState, input *widget.TextIn
 	// The session outlives individual views. Own the ranking computation
 	// here so a remounted editor always observes the current file list.
 	// Ranking can scan the whole project. Moving the highlight must not repeat it.
-	f.matches = ggui.Derived(func() []rankedFile {
-		q := f.query.Get()
-		paths := f.paths.Get()
+	f.matches = ggui.Derived(func(read ggui.Read) []rankedFile {
+		q := read.Get(f.query)
+		paths := read.Get(f.paths)
 		if q.input == nil || paths == nil {
 			return nil
 		}
 		return rankFiles(paths.Files, strings.TrimPrefix(q.prefix, "./"), 6)
 	})
-	ggui.OnCleanup(func() {
-		if q := ggui.Peek(f.query); q.input == input || q.input == nil {
-			f.query.Set(mentionQuery{})
-			f.paths.Set(nil)
+	signal.OnCleanup(func() {
+		if q := signal.Peek(f.query); q.input == input || q.input == nil {
+			signal.Set(f.query, mentionQuery{})
+			signal.Set(f.paths, nil)
 		}
 	})
 	// A status update for the same session must not reset the selected row.
-	project := ggui.Derived(func() fileRoot {
+	project := ggui.Derived(func(read ggui.Read) fileRoot {
 		s, _ := sessionIn(m.sessions.list(), id)
 		return fileRoot{Node: s.GetNodeId(), Path: s.GetProject()}
 	})
-	ggui.Effect(func() ggui.Cleanup {
-		q := f.query.Get()
-		if q.input != input || state.draft.Get() == state.menu.closed.Get() {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		q := read.Get(f.query)
+		if q.input != input || read.Get(state.draft) == read.Get(state.menu.closed) {
 			return nil
 		}
-		state.menu.pick.Set(0)
-		root := project.Get()
+		signal.Set(state.menu.pick, 0)
+		root := read.Get(project)
 		if root.Path == "" || m.post == nil {
-			f.paths.Set(nil)
+			signal.Set(f.paths, nil)
 			return nil
 		}
-		cur := ggui.Peek(f.paths)
+		cur := signal.Peek(f.paths)
 		if cur != nil && cur.Root == root && (cur.Loading || time.Since(f.read) < metaFilesStale) {
 			return nil
 		}
 		pending := &quickFiles{Root: root, Loading: true}
-		f.paths.Set(pending)
+		signal.Set(f.paths, pending)
 		m.listProjectFiles(root, func(r *protocol.SearchResult, err error) {
-			if ggui.Peek(f.paths) != pending {
+			if signal.Peek(f.paths) != pending {
 				return
 			}
 			next := &quickFiles{Root: root}
@@ -130,7 +131,7 @@ func (m *model) followMentions(id string, state *chatState, input *widget.TextIn
 				next.Files = mentionPaths(r.GetFiles())
 			}
 			f.read = time.Now()
-			f.paths.Set(next)
+			signal.Set(f.paths, next)
 		})
 		return nil
 	})
@@ -153,12 +154,12 @@ func mentionPaths(files []string) []string {
 }
 
 func (f *mentionMenu) active(state *chatState) *quickFiles {
-	q := f.query.Get()
-	draft := state.draft.Get()
-	if q.input == nil || q.text != f.refs.display(draft) || draft == state.menu.closed.Get() {
+	q := signal.Get(f.query)
+	draft := signal.Get(state.draft)
+	if q.input == nil || q.text != f.refs.display(draft) || draft == signal.Get(state.menu.closed) {
 		return nil
 	}
-	return f.paths.Get()
+	return signal.Get(f.paths)
 }
 
 func (f *mentionMenu) note(state *chatState) string {
@@ -177,7 +178,7 @@ func (f *mentionMenu) note(state *chatState) string {
 
 func (f *mentionMenu) items(state *chatState, q mentionQuery) []menuItem {
 	var items []menuItem
-	for _, file := range f.matches.Get() {
+	for _, file := range signal.Get(f.matches) {
 		items = append(items, menuItem{name: file.Path, file: &file, take: func() {
 			if q.input.EditingState().Text != q.text {
 				return
@@ -194,7 +195,7 @@ func (f *mentionMenu) items(state *chatState, q mentionQuery) []menuItem {
 				// No text change means the editor won't call the binding setter.
 				f.refs.add(ref)
 				f.refs.draft = f.refs.expand()
-				state.draft.Set(f.refs.draft)
+				signal.Set(state.draft, f.refs.draft)
 				q.input.Select(end, end)
 			} else {
 				q.input.Select(q.start, end)
@@ -202,8 +203,8 @@ func (f *mentionMenu) items(state *chatState, q mentionQuery) []menuItem {
 				q.input.Replace(text)
 				f.refs.pending = nil
 			}
-			f.query.Set(mentionQuery{})
-			state.menu.closed.Set(ggui.Peek(state.draft))
+			signal.Set(f.query, mentionQuery{})
+			signal.Set(state.menu.closed, signal.Peek(state.draft))
 			state.composerFocus.Focus()
 		}})
 	}
@@ -220,24 +221,24 @@ func (m *model) mentionEditor(id string, state *chatState, input *widget.TextInp
 		if len(items) == 0 {
 			return widget.Padding(muted(widget.Text(f.note(state)).Size(12).NoWrap().Ellipsis()), 6, 10)
 		}
-		pick := min(state.menu.pick.Get(), len(items)-1)
+		pick := min(signal.Get(state.menu.pick), len(items)-1)
 		rows := make([]ggui.Widget, len(items))
 		for i, item := range items {
 			rows[i] = menuRow(item, i == pick)
 		}
 		return widget.Column(rows...).Gap(2).Stretch()
 	})
-	panel := widget.Box(menuPanel(skin.Scroll(content).Shrink())).Width(360).Shadow(uitheme.Use().PanelShadow).Radius(10)
-	open := ggui.Bind(func() bool { return f.query.Get().input == input && f.active(state) != nil }, func(show bool) {
+	panel := widget.Box(menuPanel(widget.HugY(skin.Scroll(content)))).Width(360).Shadow(uitheme.Default().PanelShadow).Radius(10)
+	open := ggui.Bind(func(read ggui.Read) bool { return read.Get(f.query).input == input && f.active(state) != nil }, func(turn ggui.UI, show bool) {
 		if !show {
-			state.menu.closed.Set(ggui.Peek(state.draft))
+			turn.Set(state.menu.closed, turn.Peek(state.draft))
 		}
 	})
-	popup := widget.Popup(widget.Box(), panel).BindOpen(open).Modal(false).FocusOnOpen(false).Animated(false).
+	popup := widget.Popup(widget.EmptyBox(), panel).BindOpen(open).Modal(false).FocusOnOpen(false).Animated(false).
 		Side(widget.PopupTop).Gap(6).CollisionPadding(8).Owner(input).Keys(input)
 	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		popup.Layout(ggui.Constraints{}, env)
-		return editor.Layout(c, env)
+		return ggui.MeasureWidget(editor, c, env)
 	}, func(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(editor, r)
 		f.followCaret(input)

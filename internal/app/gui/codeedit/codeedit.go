@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"golang.org/x/text/width"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/pkg/rope"
@@ -122,17 +123,23 @@ func New(text *ggui.StateValue[string], style func() Style) *Editor {
 	// A file opens at its start, where a text field would put the caret
 	// at the end.
 	e.input.Select(0, 0)
-	// Follow external text updates after TextInput's own observer syncs them,
-	// applying any deferred GoToLine jump once the new text is active.
-	ggui.Observe(func() {
-		v := text.Get()
-		if e.pendingLine > 0 && e.input.EditingState().Text == v {
-			e.applyLine(e.pendingLine)
-			return
-		}
-		e.Publish()
-	})
 	return e
+}
+
+func (e *Editor) Widget() ggui.Widget {
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		// Follow external text updates after TextInput's own observer syncs them,
+		// applying any deferred GoToLine jump once the new text is active.
+		b.Watch(e.text, func(_ ggui.UI, v string) ggui.Cleanup {
+			if e.pendingLine > 0 && e.input.EditingState().Text == v {
+				e.applyLine(e.pendingLine)
+				return nil
+			}
+			e.Publish()
+			return nil
+		})
+		return ggui.FromFuncs(e.Layout, e.Paint)
+	})
 }
 
 // GoToLine puts the caret at the start of a line, from 1; the view
@@ -142,7 +149,7 @@ func (e *Editor) GoToLine(line int) {
 	if line <= 0 {
 		return
 	}
-	if e.text != nil && e.input.EditingState().Text != ggui.Peek(e.text) {
+	if e.text != nil && e.input.EditingState().Text != signal.Peek(e.text) {
 		e.pendingLine = line
 		e.autoFocus = true
 		return
@@ -390,7 +397,7 @@ func (e *Editor) Publish() {
 	li := r.LineOf(caret)
 	lineStart := r.LineStart(li)
 	lo, hi := min(st.Anchor, caret), max(st.Anchor, caret)
-	e.Caret.Set(CaretPos{
+	signal.Set(e.Caret, CaretPos{
 		Line:     li + 1,
 		Col:      utf8.RuneCountInString(st.Text[lineStart:caret]) + 1,
 		Selected: utf8.RuneCountInString(st.Text[min(lo, len(st.Text)):min(hi, len(st.Text))]),
@@ -426,7 +433,7 @@ func (e *Editor) OnChange(fn func(string)) *Editor { e.input.OnChange(fn); retur
 func (e *Editor) AutoFocus(v bool) *Editor { e.autoFocus = v; return e }
 
 func (e *Editor) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	if e.pendingLine > 0 && (e.text == nil || e.input.EditingState().Text == ggui.Peek(e.text)) {
+	if e.pendingLine > 0 && (e.text == nil || e.input.EditingState().Text == signal.Peek(e.text)) {
 		e.applyLine(e.pendingLine)
 	}
 	if p, ok := uitheme.Of(env).Get(skin.Key); ok {

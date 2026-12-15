@@ -10,7 +10,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
@@ -33,7 +35,7 @@ func (g *gripDots) Layout(_ ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (g *gripDots) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if !g.visible.Get() {
+	if !signal.Get(g.visible) {
 		return
 	}
 	const dot = 2.0
@@ -128,7 +130,7 @@ func (m *model) collapseNearestCollapsible(blockID string) {
 	path := doc.PathTo(func(n *layoutdoc.Node) bool { return n.ID == blockID })
 	for _, p := range slices.Backward(path) {
 		if p.Collapsible {
-			m.nodeState(p).open.Update(func(open bool) bool { return !open })
+			signal.Update(m.nodeState(p).open, func(open bool) bool { return !open })
 			return
 		}
 	}
@@ -136,12 +138,12 @@ func (m *model) collapseNearestCollapsible(blockID string) {
 
 // tabContextMenuItems returns the right-click context menu entries for a tab
 // inside a multi-tab stack.
-func tabContextMenuItems(m *model, stackNode, child *layoutdoc.Node, blockMenu func() []ggui.Widget) []ggui.Widget {
-	items := []ggui.Widget{
-		ui.MenuItem(T("Move to split above"), func() {
+func tabContextMenuItems(m *model, stackNode, child *layoutdoc.Node, blockMenu func() []ui.MenuEntry) []ui.MenuEntry {
+	items := []ui.MenuEntry{
+		ui.MenuItem(T("Move to split above"), func(ggui.UI) {
 			m.splitStackBlock(stackNode.ID, child.ID, stackNode.ID, true)
 		}),
-		ui.MenuItem(T("Move to split below"), func() {
+		ui.MenuItem(T("Move to split below"), func(ggui.UI) {
 			m.splitStackBlock(stackNode.ID, child.ID, stackNode.ID, false)
 		}),
 	}
@@ -153,7 +155,7 @@ func tabContextMenuItems(m *model, stackNode, child *layoutdoc.Node, blockMenu f
 	}
 	items = append(items,
 		ui.MenuSeparator(),
-		ui.MenuItem(T("Close panel"), func() { closeBlockAction(m, child) }),
+		ui.MenuItem(T("Close panel"), func(ggui.UI) { closeBlockAction(m, child) }),
 	)
 	return items
 }
@@ -186,8 +188,8 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 
 	handle := ggui.Reactive(func() ggui.Widget {
 		label := blockLabel(m, def, child.Block)
-		hideTitle := titleInTools.Get()
-		parts := []ggui.Widget{&gripDots{visible: hovered}}
+		hideTitle := signal.Get(titleInTools)
+		parts := []ggui.Widget{surface.Widget(&gripDots{visible: hovered})}
 		if !hideTitle {
 			if def != nil && def.Icon != "" {
 				parts = append(parts, pluginIcon(def.Icon).Size(14).Color(skin.Muted))
@@ -197,8 +199,8 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 		face := widget.Box(widget.Row(parts...).Gap(5).Align(widget.AlignCenter)).Pad(4, 4, 4, 2)
 		interactive := widget.Pointer(face).
 			Cursor(ggui.CursorShapeMove).
-			OnHover(func(over bool) { hovered.Set(over) }).
-			OnTap(func() {
+			OnHover(func(over bool) { signal.Set(hovered, over) }).
+			OnTap(func(ggui.UI) {
 				now := time.Now()
 				if !lastTap.IsZero() && now.Sub(lastTap) < 400*time.Millisecond {
 					lastTap = time.Time{}
@@ -221,34 +223,34 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 
 	overflow := ggui.Reactive(func() ggui.Widget {
 		doc := m.layout.winDoc()
-		m.layout.blocks.rev.Get()
+		signal.Get(m.layout.blocks.rev)
 		others := otherStacksIn(doc, stackID)
 		hasSibling := len(others) > 0
 		var siblingID string
 		if hasSibling {
 			siblingID = others[0].ID
 		}
-		items := []ggui.Widget{
-			ui.MenuItem(T("Split above"), func() {
+		items := []ui.MenuEntry{
+			ui.MenuItem(T("Split above"), func(ggui.UI) {
 				if siblingID != "" {
 					m.splitStackBlock(stackID, child.ID, siblingID, true)
 				}
 			}).Disabled(!hasSibling),
-			ui.MenuItem(T("Split below"), func() {
+			ui.MenuItem(T("Split below"), func(ggui.UI) {
 				if siblingID != "" {
 					m.splitStackBlock(stackID, child.ID, siblingID, false)
 				}
 			}).Disabled(!hasSibling),
 		}
 		if hasSibling {
-			moveItems := make([]ggui.Widget, 0, len(others))
+			moveItems := make([]ui.MenuEntry, 0, len(others))
 			for _, st := range others {
 				targetID := st.ID
-				moveItems = append(moveItems, ui.MenuItem(stackMenuLabel(m, st), func() {
+				moveItems = append(moveItems, ui.MenuItem(stackMenuLabel(m, st), func(ggui.UI) {
 					m.moveStackBlock(stackID, child.ID, targetID, -1)
 				}))
 			}
-			items = append(items, ui.MenuSub(T("Move to"), moveItems...))
+			items = append(items, ui.Submenu(T("Move to"), moveItems...))
 		}
 		if bv.Menu != nil {
 			if extra := bv.Menu(); len(extra) > 0 {
@@ -258,7 +260,7 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 		}
 		items = append(items,
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Close panel"), func() { closeBlockAction(m, child) }),
+			ui.MenuItem(T("Close panel"), func(ggui.UI) { closeBlockAction(m, child) }),
 		)
 		return iconMenu(ui.MenuWith(icon("sliders-horizontal").Size(14).Color(skin.Muted), items...).Name(T("Menu")), 6)
 	})
@@ -269,7 +271,7 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 			middle = widget.Expanded(ggui.If(bv.hasTools, func() ggui.Widget {
 				return bv.Tools
 			}).Else(func() ggui.Widget {
-				return widget.Box()
+				return widget.EmptyBox()
 			}))
 		} else {
 			middle = widget.Expanded(bv.Tools)
@@ -292,13 +294,13 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 	})
 
 	return widget.DropZone(bar, func(d widget.Dropped[stackTabDrag]) {
-		dropOver.Set(false)
+		signal.Set(dropOver, false)
 		m.layout.setStackDragging(false)
 		m.moveStackBlock(d.Value.StackID, d.Value.BlockID, dropTargetID, -1)
 	}).Accept(func(d stackTabDrag) bool {
 		return d.BlockID != "" && !(d.StackID == stackID && d.BlockID == child.ID)
 	}).OnHover(func(over bool) {
-		dropOver.Set(over)
+		signal.Set(dropOver, over)
 	})
 }
 
@@ -311,7 +313,7 @@ func soloPanel(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv blo
 	}
 	body := widget.Stack(
 		bv.Body,
-		ggui.If(m.layout.StackDragging, func() ggui.Widget { return newStackDropZones(m, dropTarget) }),
+		ggui.If(m.layout.StackDragging, func() ggui.Widget { return surface.Widget(newStackDropZones(m, dropTarget)) }),
 	).Expand()
 	return widget.Box(widget.Column(
 		soloHeader(m, stackNode, child, def, bv),
@@ -341,7 +343,7 @@ func tabbedPage(bv blockView) ggui.Widget {
 		titleInTools = ggui.Const(bv.TitleInTools)
 	}
 	header := func() ggui.Widget {
-		if titleInTools.Get() {
+		if signal.Get(titleInTools) {
 			// The plugin's own toolbar heads its page: room above it
 			// under the tab strip, its sides those of the body's lines
 			// below, and no line between them, the two one header.

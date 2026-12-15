@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -127,14 +128,14 @@ type menuItem struct {
 // menuItems are what the composer's draft lists: the meta prompts it calls,
 // or the commands it begins; none while the menu is closed. Reactive.
 func (m *model) menuItems(id string, state *chatState) []menuItem {
-	draft := state.draft.Get()
-	if draft == state.menu.closed.Get() {
+	draft := signal.Get(state.draft)
+	if draft == signal.Get(state.menu.closed) {
 		return nil
 	}
 	if _, ok := spec.ParseDraft(draft); ok {
 		return m.metaPromptItems(id, state, draft)
 	}
-	if q := state.menu.files.query.Get(); q.input != nil && q.text == state.menu.files.refs.display(draft) {
+	if q := signal.Get(state.menu.files.query); q.input != nil && q.text == state.menu.files.refs.display(draft) {
 		return state.menu.files.items(state, q)
 	}
 	query, ok := commandQuery(draft)
@@ -148,7 +149,7 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 	if structuredOMP && (query == "side" || (query == "btw" && !side)) {
 		return nil
 	}
-	all := state.menu.commands.Get()
+	all := signal.Get(state.menu.commands)
 	var builtins []*protocol.Command
 	rpc := m.ompRPCControls(id)
 	rpcCommands := ompDesktopCommands()
@@ -280,7 +281,7 @@ func isRunningOMPStructuredSession(s *protocol.SessionInfo) bool {
 // they were asked for lately.
 func (m *model) readCommands(id string, state *chatState, refresh bool) {
 	menu := state.menu
-	if load := ggui.Peek(menu.load); load != nil && load.loading {
+	if load := signal.Peek(menu.load); load != nil && load.loading {
 		return
 	}
 	info, ok := m.session(id)
@@ -295,15 +296,15 @@ func (m *model) readCommands(id string, state *chatState, refresh bool) {
 		return
 	}
 	menu.read = time.Now()
-	menu.load.Set(&commandLoad{loading: true})
+	signal.Set(menu.load, &commandLoad{loading: true})
 	req := &protocol.ListCommands{NodeId: m.remoteID(info.GetNodeId()), SessionId: id}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Commands, error) {
 		return c.Commands(ctx, req)
 	}, func(cmds *protocol.Commands, err error) {
 		if err == nil {
-			menu.commands.Set(cmds.GetCommands())
+			signal.Set(menu.commands, cmds.GetCommands())
 		}
-		menu.load.Set(&commandLoad{err: err})
+		signal.Set(menu.load, &commandLoad{err: err})
 	})
 }
 
@@ -315,9 +316,9 @@ func (m *model) menuKey(id string, state *chatState, ev ggui.KeyEvent) bool {
 	items := m.menuKeys(id, state, ev)
 	if len(items) == 0 {
 		if plainKey(ev) {
-			if files := ggui.Untrack(func() *quickFiles { return state.menu.files.active(state) }); files != nil {
+			if files := signal.Untrack(func() *quickFiles { return state.menu.files.active(state) }); files != nil {
 				if ev.Key == ggui.KeyEscape {
-					state.menu.closed.Set(ggui.Peek(state.draft))
+					signal.Set(state.menu.closed, signal.Peek(state.draft))
 					return true
 				}
 				// Do not send a partially typed path while the node is still listing files.
@@ -330,7 +331,7 @@ func (m *model) menuKey(id string, state *chatState, ev ggui.KeyEvent) bool {
 		state.menu.navigated = true
 		return true
 	}
-	pick := min(ggui.Peek(state.menu.pick), len(items)-1)
+	pick := min(signal.Peek(state.menu.pick), len(items)-1)
 	switch ev.Key {
 	case ggui.KeyEnter, ggui.KeyNumpadEnter:
 		if items[pick].passEnter && !state.menu.navigated {
@@ -344,7 +345,7 @@ func (m *model) menuKey(id string, state *chatState, ev ggui.KeyEvent) bool {
 			items[pick].take()
 		}
 	case ggui.KeyEscape:
-		state.menu.closed.Set(ggui.Peek(state.draft))
+		signal.Set(state.menu.closed, signal.Peek(state.draft))
 	default:
 		return false
 	}
@@ -354,12 +355,12 @@ func (m *model) menuKey(id string, state *chatState, ev ggui.KeyEvent) bool {
 // stepPick moves pick, the row chosen among n, up for ↑ and down for ↓,
 // round from either end; it reports whether key was either.
 func stepPick(pick *ggui.StateValue[int], n int, key ggui.KeyboardKey) bool {
-	at := min(ggui.Peek(pick), n-1)
+	at := min(signal.Peek(pick), n-1)
 	switch key {
 	case ggui.KeyArrowUp:
-		pick.Set((at + n - 1) % n)
+		signal.Set(pick, (at+n-1)%n)
 	case ggui.KeyArrowDown:
-		pick.Set((at + 1) % n)
+		signal.Set(pick, (at+1)%n)
 	default:
 		return false
 	}
@@ -378,7 +379,7 @@ func (m *model) menuKeys(id string, state *chatState, ev ggui.KeyEvent) []menuIt
 	if !plainKey(ev) {
 		return nil
 	}
-	return ggui.Untrack(func() []menuItem { return m.menuItems(id, state) })
+	return signal.Untrack(func() []menuItem { return m.menuItems(id, state) })
 }
 
 // menuClaims reports whether the composer keeps ev from the window while
@@ -387,7 +388,7 @@ func (m *model) menuClaims(id string, state *chatState, ev ggui.KeyEvent) bool {
 	if !plainKey(ev) || (ev.Key != ggui.KeyTab && ev.Key != ggui.KeyEscape) {
 		return false
 	}
-	if files := ggui.Untrack(func() *quickFiles { return state.menu.files.active(state) }); files != nil && (files.Loading || ev.Key == ggui.KeyEscape) {
+	if files := signal.Untrack(func() *quickFiles { return state.menu.files.active(state) }); files != nil && (files.Loading || ev.Key == ggui.KeyEscape) {
 		return true
 	}
 	return ev.Key == ggui.KeyTab && len(m.menuKeys(id, state, ev)) > 0
@@ -410,44 +411,44 @@ func (m *model) takeCommand(id string, c *protocol.Command) {
 func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 	// A draft that begins with two slashes reads the meta prompts, one with a
 	// slash the commands, and a new query chooses its first match again.
-	ggui.Watch(state.draft, func(draft string) {
+	signal.Watch(state.draft, func(draft string) {
 		if _, ok := spec.ParseDraft(draft); ok {
 			m.readMetaPrompts(id, state, false)
 			m.primeMetaPromptCompletions(id, state, draft)
 		} else if _, ok := commandQuery(draft); ok {
 			m.readCommands(id, state, false)
 		}
-		if ggui.Peek(state.menu.closed) != draft {
-			state.menu.closed.Set("")
+		if signal.Peek(state.menu.closed) != draft {
+			signal.Set(state.menu.closed, "")
 		}
-		state.menu.pick.Set(0)
+		signal.Set(state.menu.pick, 0)
 		state.menu.navigated = false
 	})
-	ggui.Watch(state.metaPrompts.entries, func(_ []metaPromptEntry) {
-		if draft := ggui.Peek(state.draft); strings.HasPrefix(draft, "//") {
+	signal.Watch(state.metaPrompts.entries, func(_ []metaPromptEntry) {
+		if draft := signal.Peek(state.draft); strings.HasPrefix(draft, "//") {
 			m.primeMetaPromptCompletions(id, state, draft)
 		}
 	})
-	refresh := ggui.Derived(func() bool {
+	refresh := ggui.Derived(func(read ggui.Read) bool {
 		s, _ := sessionIn(m.sessions.list(), id)
-		draft := state.draft.Get()
+		draft := read.Get(state.draft)
 		_, querying := commandQuery(draft)
-		return isOMPStructuredSession(s) && querying && !state.skillPicker.open.Get() && draft != state.menu.closed.Get()
+		return isOMPStructuredSession(s) && querying && !read.Get(state.skillPicker.open) && draft != read.Get(state.menu.closed)
 	})
-	ggui.Effect(func() ggui.Cleanup {
-		if !refresh.Get() || m.post == nil {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if !read.Get(refresh) || m.post == nil {
 			return nil
 		}
 		return m.every(ompCommandsStale, func() { m.readCommands(id, state, false) })
 	})
 	return ggui.Reactive(func() ggui.Widget {
 		// File suggestions float at the caret and never resize the composer.
-		if state.menu.files.query.Get().input != nil {
+		if signal.Get(state.menu.files.query).input != nil {
 			return ggui.Empty()
 		}
 		var content ggui.Widget
 		if items := m.menuItems(id, state); len(items) > 0 {
-			pick := min(state.menu.pick.Get(), len(items)-1)
+			pick := min(signal.Get(state.menu.pick), len(items)-1)
 			rows := make([]ggui.Widget, len(items))
 			for i, it := range items {
 				rows[i] = menuRow(it, i == pick)
@@ -459,7 +460,7 @@ func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 				content = rowsCol
 			}
 		} else if content = m.metaPromptHint(id, state); content == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Box(menuPanel(content)).Pad(0, 0, 6, 0)
 	})
@@ -512,7 +513,7 @@ func menuRowBox(content ggui.Widget, chosen bool, take func()) ggui.Widget {
 		// As plain as a selected row in the sidebar, and as plain to see.
 		row = row.Fill(skin.SidebarSel).Border(1, skin.BorderAccent)
 	}
-	return widget.Tap(row, take)
+	return widget.Tap(row, signal.Action(take))
 }
 
 // commandSource names where a command comes from, for the menu.

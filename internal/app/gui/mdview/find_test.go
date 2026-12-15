@@ -9,6 +9,8 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 func selectedSemanticsText(p *ggui.Probe) string {
@@ -359,7 +361,7 @@ func TestFinderDetailsVisibilityAndNestedFolds(t *testing.T) {
 	// Expand outer <details>: Version bumps and both outer + open inner bodies become searchable & selectable.
 	f.Query("needle")
 	p.Frame()
-	v0 := ggui.Peek(f.Version())
+	v0 := signal.Peek(f.Version())
 	outerSummary, ok := p.Semantics().Find(ggui.RoleDisclosure, "Outer summary")
 	if !ok {
 		t.Fatalf("Outer summary disclosure not found:\n%s", p.Semantics())
@@ -367,7 +369,7 @@ func TestFinderDetailsVisibilityAndNestedFolds(t *testing.T) {
 	p.Click(outerSummary.Rect.Center())
 	p.Settle(time.Second)
 
-	if v1 := ggui.Peek(f.Version()); v1 <= v0 {
+	if v1 := signal.Peek(f.Version()); v1 <= v0 {
 		t.Fatalf("expanding <details> did not bump Finder.Version(): before=%d after=%d", v0, v1)
 	}
 	// Refresh keeps the existing anchor on "Trailing needle after details." (now 3/4).
@@ -408,7 +410,7 @@ func TestFinderDetailsVisibilityAndNestedFolds(t *testing.T) {
 	}
 
 	// Collapse inner <details>: Version bumps and nested body is hidden while outer stays visible.
-	v1 := ggui.Peek(f.Version())
+	v1 := signal.Peek(f.Version())
 	innerSummary, ok := p.Semantics().Find(ggui.RoleDisclosure, "Inner summary")
 	if !ok {
 		t.Fatalf("Inner summary disclosure not found:\n%s", p.Semantics())
@@ -416,7 +418,7 @@ func TestFinderDetailsVisibilityAndNestedFolds(t *testing.T) {
 	p.Click(innerSummary.Rect.Center())
 	p.Settle(time.Second)
 
-	if v2 := ggui.Peek(f.Version()); v2 <= v1 {
+	if v2 := signal.Peek(f.Version()); v2 <= v1 {
 		t.Fatalf("collapsing inner <details> did not bump Finder.Version(): before=%d after=%d", v1, v2)
 	}
 	if _, count := f.Refresh(); count != 3 {
@@ -461,7 +463,7 @@ func TestFinderDiagramCodeToggleAndErrorFallback(t *testing.T) {
 		}
 
 		// Toggle to "Code": Version bumps and diagram source match becomes countable & selectable.
-		v0 := ggui.Peek(f.Version())
+		v0 := signal.Peek(f.Version())
 		codeBtn, ok := p.Semantics().Find(ggui.RoleButton, "Code")
 		if !ok {
 			t.Fatalf("Code toggle button not found:\n%s", p.Semantics())
@@ -470,7 +472,7 @@ func TestFinderDiagramCodeToggleAndErrorFallback(t *testing.T) {
 		p.Frame()
 		p.Frame()
 
-		if v1 := ggui.Peek(f.Version()); v1 <= v0 {
+		if v1 := signal.Peek(f.Version()); v1 <= v0 {
 			t.Fatalf("toggling diagram to Code did not bump Finder.Version(): before=%d after=%d", v0, v1)
 		}
 		// Refresh preserves anchor on the paragraph below (now 2/2).
@@ -490,7 +492,7 @@ func TestFinderDiagramCodeToggleAndErrorFallback(t *testing.T) {
 		}
 
 		// Toggle back to "Diagram": Version bumps and source match disappears.
-		v1 := ggui.Peek(f.Version())
+		v1 := signal.Peek(f.Version())
 		diagBtn, ok := p.Semantics().Find(ggui.RoleButton, "Diagram")
 		if !ok {
 			t.Fatalf("Diagram toggle button not found:\n%s", p.Semantics())
@@ -499,7 +501,7 @@ func TestFinderDiagramCodeToggleAndErrorFallback(t *testing.T) {
 		p.Frame()
 		p.Frame()
 
-		if v2 := ggui.Peek(f.Version()); v2 <= v1 {
+		if v2 := signal.Peek(f.Version()); v2 <= v1 {
 			t.Fatalf("toggling diagram back to Diagram did not bump Finder.Version(): before=%d after=%d", v1, v2)
 		}
 		if _, count := f.Refresh(); count != 1 {
@@ -522,12 +524,12 @@ func TestFinderDiagramCodeToggleAndErrorFallback(t *testing.T) {
 		}
 
 		// Diagram fails and falls back to code block: Version bumps and match becomes visible.
-		v0 := ggui.Peek(f.Version())
-		img.Set(Image{Err: "syntax error"})
+		v0 := signal.Peek(f.Version())
+		signal.Set(img, Image{Err: "syntax error"})
 		p.Frame()
 		p.Frame()
 
-		if v1 := ggui.Peek(f.Version()); v1 <= v0 {
+		if v1 := signal.Peek(f.Version()); v1 <= v0 {
 			t.Fatalf("diagram error fallback did not bump Finder.Version(): before=%d after=%d", v0, v1)
 		}
 		if at, count := f.Refresh(); at != 1 || count != 1 {

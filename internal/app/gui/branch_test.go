@@ -3,7 +3,7 @@ package gui
 import (
 	"testing"
 
-	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -218,14 +218,14 @@ func TestChatTurnsWithSegmentsAndArchivedBranchRequest(t *testing.T) {
 	// Verify askBranchSession + buildBranchSessionRequest proto3 optional fields for archived vs current vs non-contiguous.
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "self", Revision: protocol.RevisionBranchSession}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
 	info := &protocol.SessionInfo{Id: "s1", NodeId: "self", Agent: "claude", ConversationId: "conv-cur", Caps: protocol.CapChat}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{info})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{info})
 
 	// 1. Archived contiguous turn -> both SegmentIndex and SegmentUserTurn set; ExpectedConversationId is conv-0.
 	m.askBranchSession("s1", info, s0u1.Messages[0], turnRewind{UserTurnIndex: s0u1.UserTurnIndex, FullHistory: s0u1.FullHistory, Branch: s0u1.Branch})
-	if !ggui.Peek(m.overlays.Branch.Open) {
+	if !signal.Peek(m.overlays.Branch.Open) {
 		t.Fatal("expected branch dialog to open for archived pre-handoff turn")
 	}
 	reqArchived := buildBranchSessionRequest("", "s1", m.overlays.Branch, "codex", "")
@@ -293,15 +293,15 @@ func TestOpenBranchedSessionDraftSyncRaceFree(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "self", Revision: protocol.RevisionBranchSession}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
 
 	// 1. Seeded draft recorded as host base so a subsequent remote edit or clear
 	// from another front-end wins during mergeHost instead of being clobbered.
 	branched := &protocol.SessionInfo{Id: "s-branch-1", NodeId: "self", Agent: "claude", Caps: protocol.CapChat}
 	m.openBranchedSession(branched, "seeded prompt", "fallback prompt")
 	st := m.chatState("s-branch-1")
-	if got := ggui.Peek(st.draft); got != "seeded prompt" {
+	if got := signal.Peek(st.draft); got != "seeded prompt" {
 		t.Fatalf("initial branched draft = %q, want %q", got, "seeded prompt")
 	}
 	if !st.host.known || st.host.base != "seeded prompt" {
@@ -313,25 +313,25 @@ func TestOpenBranchedSessionDraftSyncRaceFree(t *testing.T) {
 		seq:   2,
 		whole: true,
 	})
-	if got := ggui.Peek(st.draft); got != "" {
+	if got := signal.Peek(st.draft); got != "" {
 		t.Fatalf("after remote clear mergeHost draft = %q, want empty", got)
 	}
 
 	// 2. Existing host snapshot or user edit on an already-open tab is never clobbered by openBranchedSession.
 	branched2 := &protocol.SessionInfo{Id: "s-branch-2", NodeId: "self", Agent: "claude", Caps: protocol.CapChat}
-	m.sessions.Sessions.Set(append(ggui.Peek(m.sessions.Sessions), branched2))
+	signal.Set(m.sessions.Sessions, append(signal.Peek(m.sessions.Sessions), branched2))
 	m.selectSession("s-branch-2")
 	st2 := m.chatState("s-branch-2")
-	st2.draft.Set("user already edited")
+	signal.Set(st2.draft, "user already edited")
 	m.openBranchedSession(branched2, "seeded prompt", "fallback prompt")
-	if got := ggui.Peek(st2.draft); got != "user already edited" {
+	if got := signal.Peek(st2.draft); got != "user already edited" {
 		t.Fatalf("openBranchedSession clobbered existing draft: got %q", got)
 	}
 
 	// 3. When hostable and seededDraft is empty, rely on host subscription snapshot rather than fallbackDraft.
 	branched3 := &protocol.SessionInfo{Id: "s-branch-3", NodeId: "self", Agent: "claude", Caps: protocol.CapChat}
 	m.openBranchedSession(branched3, "", "fallback prompt")
-	if got := ggui.Peek(m.chatState("s-branch-3").draft); got != "" {
+	if got := signal.Peek(m.chatState("s-branch-3").draft); got != "" {
 		t.Fatalf("hostable session without seededDraft should wait for host snapshot, got %q", got)
 	}
 }

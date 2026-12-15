@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -28,9 +29,9 @@ const sourceControlOpen = "open"
 // tab follows when it is "", and has it open what names.
 func (m *model) openSourceControl(root fileRoot, what string) {
 	if root.Path == "" {
-		root = ggui.Untrack(m.repoFolder)
-	} else if ggui.Untrack(m.repoFolder) != root {
-		m.overlays.RepoPick.Set(repoPick{For: ggui.Peek(m.Roots).own(), At: root})
+		root = signal.Untrack(m.repoFolder)
+	} else if signal.Untrack(m.repoFolder) != root {
+		signal.Set(m.overlays.RepoPick, repoPick{For: signal.Peek(m.Roots).own(), At: root})
 	}
 	m.revealBlock(gitTab)
 	if root.Path == "" {

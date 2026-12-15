@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -125,10 +126,10 @@ func rootOf(p string) string {
 func browserPlaces(b *browser) ggui.Widget {
 	m := b.m
 	kept := ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }).WithEqual(slices.Equal)
-	projects := ggui.Derived(func() []browserPlace {
-		l := m.Spaces.Get()
+	projects := ggui.Derived(func(read ggui.Read) []browserPlace {
+		l := read.Get(m.Spaces)
 		nodes := m.sessions.nodes()
-		groups := groupProjects(m.sessions.list(), nodes, kept.Get(), l.Projects, l.Names)
+		groups := groupProjects(m.sessions.list(), nodes, read.Get(kept), l.Projects, l.Names)
 		// The node is "" for the one the window talks through, as a
 		// request names it.
 		self := m.sessions.conn().Self.GetId()
@@ -136,8 +137,8 @@ func browserPlaces(b *browser) ggui.Widget {
 		return projectPlaces(groups, nodes, l.Looks, func(n string) bool { return cmp.Or(n, self) == node })
 	}).WithEqual(slices.Equal)
 	return ggui.Reactive(func() ggui.Widget {
-		cur := b.Path.Get()
-		home := b.Home.Get()
+		cur := signal.Get(b.Path)
+		home := signal.Get(b.Home)
 		var places []browserPlace
 		if home != "" {
 			places = append(places, browserPlace{Name: T("Home"), Path: home, Icon: "house"})
@@ -148,8 +149,8 @@ func browserPlaces(b *browser) ggui.Widget {
 		for _, p := range places {
 			rows = append(rows, placeRow(b, p, cur))
 		}
-		if ps := projects.Get(); len(ps) > 0 {
-			rows = append(rows, widget.Box().Height(10), placesHeading(T("Projects")))
+		if ps := signal.Get(projects); len(ps) > 0 {
+			rows = append(rows, widget.EmptyBox().Height(10), placesHeading(T("Projects")))
 			for _, p := range ps {
 				rows = append(rows, placeRow(b, p, cur))
 			}
@@ -181,7 +182,7 @@ func placeRow(b *browser, p browserPlace, cur string) ggui.Widget {
 		label = label.Color(skin.Muted)
 	}
 	row := ui.ButtonWith(widget.Row(glyph, widget.Shrinkable(label)).Gap(8).Align(widget.AlignCenter),
-		func() { b.goTo(p.Path) }).Ghost().Start().Pad(5, 8).Radius(6).Name(p.Name)
+		func(ggui.UI) { b.goTo(p.Path) }).Ghost().Start().Pad(5, 8).Radius(6).Name(p.Name)
 	var w ggui.Widget = ui.Tooltip(row, prettyPath(p.Path))
 	if here {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(6)
@@ -202,13 +203,13 @@ func columnButton(b *browser, label string, by sortColumn, align float64) ggui.W
 				parts = append(parts, arrow)
 			}
 		}
-		btn := ui.ButtonWith(widget.Row(parts...).Gap(3).Align(widget.AlignCenter), func() {
-			b.Sort.Set(browserSort{By: by, Desc: s.By == by && !s.Desc})
+		btn := ui.ButtonWith(widget.Row(parts...).Gap(3).Align(widget.AlignCenter), func(turn ggui.UI) {
+			turn.Set(b.Sort, browserSort{By: by, Desc: s.By == by && !s.Desc})
 		}).Ghost().Pad(2, 0).Radius(4).Name(Tf("Sort by %s", label))
 		if align == 1 {
-			return widget.Row(widget.Expanded(widget.Box()), btn)
+			return widget.Row(widget.Expanded(widget.EmptyBox()), btn)
 		}
-		return widget.Row(btn, widget.Expanded(widget.Box()))
+		return widget.Row(btn, widget.Expanded(widget.EmptyBox()))
 	})
 }
 
@@ -219,15 +220,15 @@ func filterField(b *browser) ggui.Widget {
 			Style(ggui.TextStyle{Size: 12.5}),
 		nil,
 		func(ev ggui.KeyEvent) bool {
-			if ev.Key == ggui.KeyEscape && ggui.Peek(b.Query) != "" {
-				b.Query.Set("")
+			if ev.Key == ggui.KeyEscape && signal.Peek(b.Query) != "" {
+				signal.Set(b.Query, "")
 				return true
 			}
 			return false
 		},
 	)
 	clear := ggui.If(ggui.Map(b.Query, func(q string) bool { return q != "" }), func() ggui.Widget {
-		return ui.ButtonWith(icon("x").Size(12), func() { b.Query.Set("") }).Ghost().Pad(2).Radius(4).Name(T("Clear filter"))
+		return ui.ButtonWith(icon("x").Size(12), func(turn ggui.UI) { turn.Set(b.Query, "") }).Ghost().Pad(2).Radius(4).Name(T("Clear filter"))
 	})
 	return widget.Box(widget.Row(
 		icon("search").Size(13).Color(skin.Muted),

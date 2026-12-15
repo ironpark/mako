@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/pkg/rope"
 )
 
@@ -18,7 +19,7 @@ func editorProbe(t *testing.T, text string) (*Editor, *ggui.StateValue[string], 
 	t.Helper()
 	v := ggui.State(text)
 	e := New(v, defaultStyle)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return e }, ggui.Sz(600, 400))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return e.Widget() }, ggui.Sz(600, 400))
 	t.Cleanup(p.Close)
 	p.Frame()
 	p.Click(ggui.Pt(300, 380))
@@ -31,10 +32,10 @@ func editorProbe(t *testing.T, text string) (*Editor, *ggui.StateValue[string], 
 
 func TestEnterKeepsTheIndent(t *testing.T) {
 	e, v, p := editorProbe(t, "func f() {\n\tif x {")
-	e.input.Select(len(ggui.Peek(v)), len(ggui.Peek(v)))
+	e.input.Select(len(signal.Peek(v)), len(signal.Peek(v)))
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	p.Text("y")
-	if got := ggui.Peek(v); got != "func f() {\n\tif x {\n\ty" {
+	if got := signal.Peek(v); got != "func f() {\n\tif x {\n\ty" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -43,11 +44,11 @@ func TestTabIndentsTheSelectedLines(t *testing.T) {
 	e, v, p := editorProbe(t, "a\n  b\nc")
 	e.input.Select(0, 4) // into the second line
 	p.Type(ggui.Mods{}, ggui.KeyTab)
-	if got := ggui.Peek(v); got != "    a\n      b\nc" {
+	if got := signal.Peek(v); got != "    a\n      b\nc" {
 		t.Fatalf("indented %q", got)
 	}
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyTab)
-	if got := ggui.Peek(v); got != "a\n  b\nc" {
+	if got := signal.Peek(v); got != "a\n  b\nc" {
 		t.Fatalf("outdented %q", got)
 	}
 	// Without a selection Tab inserts an indent, as tabs where the text
@@ -55,7 +56,7 @@ func TestTabIndentsTheSelectedLines(t *testing.T) {
 	e2, v2, p2 := editorProbe(t, "\tx\ny")
 	e2.input.Select(len("\tx\ny"), len("\tx\ny"))
 	p2.Type(ggui.Mods{}, ggui.KeyTab)
-	if got := ggui.Peek(v2); got != "\tx\ny\t" {
+	if got := signal.Peek(v2); got != "\tx\ny\t" {
 		t.Fatalf("tab inserted %q", got)
 	}
 }
@@ -100,7 +101,7 @@ func TestReadOnlyEditorTakesNoEdits(t *testing.T) {
 	e.ReadOnly(true)
 	p.Text("x")
 	p.Type(ggui.Mods{}, ggui.KeyBackspace, ggui.KeyEnter)
-	if got := ggui.Peek(v); got != "keep" {
+	if got := signal.Peek(v); got != "keep" {
 		t.Fatalf("read-only text became %q", got)
 	}
 }
@@ -118,14 +119,14 @@ func TestWordAt(t *testing.T) {
 func TestCommentToggle(t *testing.T) {
 	e, v, p := editorProbe(t, "\tif x {\n\t\ty()\n\t}")
 	e.Comment("// ")
-	e.input.Select(0, len(ggui.Peek(v)))
+	e.input.Select(0, len(signal.Peek(v)))
 	cmd := ggui.Mods{Meta: runtime.GOOS == "darwin", Ctrl: runtime.GOOS != "darwin"}
 	p.Type(cmd, ggui.KeySlash)
-	if got := ggui.Peek(v); got != "\t// if x {\n\t// \ty()\n\t// }" {
+	if got := signal.Peek(v); got != "\t// if x {\n\t// \ty()\n\t// }" {
 		t.Fatalf("commented %q", got)
 	}
 	p.Type(cmd, ggui.KeySlash)
-	if got := ggui.Peek(v); got != "\tif x {\n\t\ty()\n\t}" {
+	if got := signal.Peek(v); got != "\tif x {\n\t\ty()\n\t}" {
 		t.Fatalf("uncommented %q", got)
 	}
 }
@@ -141,14 +142,14 @@ func TestLargeFileNavigationAndEditing(t *testing.T) {
 	// goToLine to line 500
 	e.GoToLine(500)
 	p.Frame()
-	if c := e.Caret.Get(); c.Line != 500 || c.Lines != 1000 {
+	if c := signal.Get(e.Caret); c.Line != 500 || c.Lines != 1000 {
 		t.Fatalf("expected caret at line 500 (total 1000), got %+v", c)
 	}
 
 	// Press Enter to split line
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	p.Frame()
-	if c := e.Caret.Get(); c.Line != 501 || c.Lines != 1001 {
+	if c := signal.Get(e.Caret); c.Line != 501 || c.Lines != 1001 {
 		t.Fatalf("after Enter, expected line 501 / total 1001, got %+v", c)
 	}
 
@@ -256,22 +257,22 @@ func TestEditorPublishesTheCaret(t *testing.T) {
 	e, _, p := editorProbe(t, "ab\n한글x")
 	e.input.Select(0, 0)
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyArrowRight, ggui.KeyArrowRight)
-	if c := ggui.Peek(e.Caret); c != (CaretPos{Line: 2, Col: 3, Lines: 2}) {
+	if c := signal.Peek(e.Caret); c != (CaretPos{Line: 2, Col: 3, Lines: 2}) {
 		t.Fatalf("caret %+v", c)
 	}
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowLeft)
-	if c := ggui.Peek(e.Caret); c.Selected != 1 {
+	if c := signal.Peek(e.Caret); c.Selected != 1 {
 		t.Fatalf("selected %+v", c)
 	}
 }
 
 func TestGoToLineAfterAsyncTextLoad(t *testing.T) {
 	e, v, p := editorProbe(t, "")
-	v.Set("l1\nl2\nl3\nl4\nl5\n")
+	signal.Set(v, "l1\nl2\nl3\nl4\nl5\n")
 	// Call GoToLine before the next frame flushes TextInput's observer.
 	e.GoToLine(4)
 	p.Frame()
-	if c := ggui.Peek(e.Caret); c.Line != 4 || c.Col != 1 {
+	if c := signal.Peek(e.Caret); c.Line != 4 || c.Col != 1 {
 		t.Fatalf("caret after deferred GoToLine = %+v, want line 4 col 1", c)
 	}
 }

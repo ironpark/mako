@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -42,7 +43,7 @@ type ExternalOpener interface {
 // entries when the user right-clicks a link (text span or linked image).
 // Returning nil or an empty slice suppresses the context menu.
 type LinkMenuHost interface {
-	LinkMenu(dest string) []ggui.Widget
+	LinkMenu(dest string) []ui.MenuEntry
 }
 
 // Base is a host for a page with nowhere to go: links lead nowhere, no

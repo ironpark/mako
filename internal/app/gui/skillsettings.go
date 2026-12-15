@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/skills"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 )
@@ -137,15 +138,15 @@ func newSkillPage() *skillPage {
 		open:   ggui.State(""),
 	}
 	pg.reload()
-	if list := ggui.Peek(pg.drafts); len(list) > 0 {
-		pg.open.Set(list[0].Name)
+	if list := signal.Peek(pg.drafts); len(list) > 0 {
+		signal.Set(pg.open, list[0].Name)
 	}
 	return pg
 }
 
 func (pg *skillPage) reload() {
 	prev := map[string]skillDraft{}
-	for _, d := range ggui.Peek(pg.drafts) {
+	for _, d := range signal.Peek(pg.drafts) {
 		prev[d.Name] = d
 	}
 	eff := skills.Effective()
@@ -180,11 +181,11 @@ func (pg *skillPage) reload() {
 		draft.syncMirrorFromFiles()
 		out = append(out, draft)
 	}
-	pg.drafts.Set(out)
+	signal.Set(pg.drafts, out)
 }
 
 func (pg *skillPage) draft(name string) (skillDraft, bool) {
-	for _, d := range ggui.Peek(pg.drafts) {
+	for _, d := range signal.Peek(pg.drafts) {
 		if d.Name == name {
 			return d, true
 		}
@@ -193,7 +194,7 @@ func (pg *skillPage) draft(name string) (skillDraft, bool) {
 }
 
 func (pg *skillPage) update(name string, fn func(*skillDraft)) {
-	list := slices.Clone(ggui.Peek(pg.drafts))
+	list := slices.Clone(signal.Peek(pg.drafts))
 	for i := range list {
 		if list[i].Name == name {
 			list[i].Files = slices.Clone(list[i].Files)
@@ -203,7 +204,7 @@ func (pg *skillPage) update(name string, fn func(*skillDraft)) {
 				list[i].setActiveContent(list[i].Content)
 			}
 			list[i].syncMirrorFromFiles()
-			pg.drafts.Set(list)
+			signal.Set(pg.drafts, list)
 			return
 		}
 	}
@@ -217,14 +218,14 @@ func (pg *skillPage) selectFile(name, relPath string) {
 }
 
 func (pg *skillPage) field(name string, get func(skillDraft) string, set func(*skillDraft, string)) ggui.Binding[string] {
-	return ggui.Bind(func() string {
-		for _, d := range pg.drafts.Get() {
+	return ggui.Bind(func(read ggui.Read) string {
+		for _, d := range read.Get(pg.drafts) {
 			if d.Name == name {
 				return get(d)
 			}
 		}
 		return ""
-	}, func(v string) {
+	}, func(turn ggui.UI, v string) {
 		pg.update(name, func(d *skillDraft) {
 			set(d, v)
 			d.Err = ""
@@ -398,8 +399,8 @@ func (m *model) syncSkillsToAgents() (int, error) {
 func skillSettings(m *model) ggui.Widget {
 	pg := newSkillPage()
 
-	shown := ggui.Derived(func() string {
-		drafts, o := pg.drafts.Get(), pg.open.Get()
+	shown := ggui.Derived(func(read ggui.Read) string {
+		drafts, o := read.Get(pg.drafts), read.Get(pg.open)
 		if slices.ContainsFunc(drafts, func(d skillDraft) bool { return d.Name == o }) {
 			return o
 		}
@@ -427,9 +428,9 @@ func skillSettings(m *model) ggui.Widget {
 
 	toolsCard := func(compact bool) ggui.Widget {
 		buttons := widget.Row(
-			ui.Button(T("Open folder"), openFolder(config.SkillsDir)).Ghost(),
-			ui.Button(T("Reload"), pg.reload).Ghost(),
-			ui.Button(T("Sync to agents"), syncNow).Ghost(),
+			ui.Button(T("Open folder"), signal.Action(openFolder(config.SkillsDir))).Ghost(),
+			ui.Button(T("Reload"), signal.Action(pg.reload)).Ghost(),
+			ui.Button(T("Sync to agents"), signal.Action(syncNow)).Ghost(),
 		).Gap(6)
 		hint := T("Customized skills are saved in the skills folder and synced to your agents' skill directories.")
 		if compact {
@@ -438,17 +439,17 @@ func skillSettings(m *model) ggui.Widget {
 		return card(stackedRow(T("Skill files"), hint, buttons))
 	}
 
-	namesKey := ggui.Derived(func() string {
+	namesKey := ggui.Derived(func(read ggui.Read) string {
 		var b strings.Builder
-		for _, d := range pg.drafts.Get() {
+		for _, d := range read.Get(pg.drafts) {
 			b.WriteString(d.Name)
 			b.WriteByte(',')
 		}
 		return b.String()
 	})
 
-	body := ggui.Keyed(namesKey, func(string) ggui.Widget {
-		drafts := ggui.Peek(pg.drafts)
+	body := ggui.Remount(namesKey, func(ggui.Build, string) ggui.Widget {
+		drafts := signal.Peek(pg.drafts)
 		items := func(inline bool) ggui.Widget {
 			rows := make([]ggui.Widget, 0, len(drafts))
 			for _, d := range drafts {
@@ -456,9 +457,9 @@ func skillSettings(m *model) ggui.Widget {
 			}
 			return card(rows...)
 		}
-		detail := ggui.Keyed(shown, func(name string) ggui.Widget {
+		detail := ggui.Remount(shown, func(_ ggui.Build, name string) ggui.Widget {
 			if name == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			return skillDetail(m, pg, name)
 		})
@@ -496,7 +497,7 @@ func skillTag(customized, dirty bool) ggui.Widget {
 func skillItem(m *model, pg *skillPage, shown ggui.Readable[string], name string, inline bool) ggui.Widget {
 	meta := ggui.Reactive(func() ggui.Widget {
 		var d skillDraft
-		for _, it := range pg.drafts.Get() {
+		for _, it := range signal.Get(pg.drafts) {
 			if it.Name == name {
 				d = it
 				break
@@ -515,11 +516,11 @@ func skillItem(m *model, pg *skillPage, shown ggui.Readable[string], name string
 	if !inline {
 		chosen := ggui.Map(shown, func(s string) bool { return s == name })
 		return widget.Box(listItem(widget.Row(label...).Gap(8).Align(widget.AlignCenter), chosen,
-			func() { pg.open.Set(name) }, Tf("%s skill", name))).Pad(4, 8)
+			func() { signal.Set(pg.open, name) }, Tf("%s skill", name))).Pad(4, 8)
 	}
 	isOpen := ggui.Map(pg.open, func(o string) bool { return o == name })
 	head := ui.ButtonWith(widget.Row(append(label, chevron(isOpen, 13, skin.ExtraMuted))...).Gap(8).Align(widget.AlignCenter),
-		func() { pg.open.Set(pick(ggui.Peek(pg.open) == name, "", name)) }).
+		func(turn ggui.UI) { turn.Set(pg.open, pick(turn.Peek(pg.open) == name, "", name)) }).
 		Ghost().Pad(8, 10).Radius(7).Name(Tf("%s skill", name))
 	return widget.Box(widget.Column(
 		head,
@@ -530,13 +531,13 @@ func skillItem(m *model, pg *skillPage, shown ggui.Readable[string], name string
 func skillDetail(m *model, pg *skillPage, name string) ggui.Widget {
 	header := ggui.Reactive(func() ggui.Widget {
 		var d skillDraft
-		for _, it := range pg.drafts.Get() {
+		for _, it := range signal.Get(pg.drafts) {
 			if it.Name == name {
 				d = it
 				break
 			}
 		}
-		modeBtn := ui.Button(pick(d.Editing, T("Preview"), T("Edit")), func() {
+		modeBtn := ui.Button(pick(d.Editing, T("Preview"), T("Edit")), func(ggui.UI) {
 			pg.update(name, func(x *skillDraft) { x.Editing = !x.Editing })
 		}).Outline()
 		return widget.Row(
@@ -553,8 +554,8 @@ func skillDetail(m *model, pg *skillPage, name string) ggui.Widget {
 func skillBody(m *model, pg *skillPage, name string) ggui.Widget {
 	// Rebuild when switching files or view/edit/builtin-diff modes, NOT while
 	// typing into the editor, so the text field keeps focus and caret position.
-	mode := ggui.Derived(func() string {
-		for _, d := range pg.drafts.Get() {
+	mode := ggui.Derived(func(read ggui.Read) string {
+		for _, d := range read.Get(pg.drafts) {
 			if d.Name == name {
 				return fmt.Sprintf("%s:%v:%v:%v:%v", d.selectedPath(), d.Editing, d.ShowBuiltin, d.activeCustomized(), d.Customized)
 			}
@@ -564,10 +565,10 @@ func skillBody(m *model, pg *skillPage, name string) ggui.Widget {
 
 	contentBind := pg.field(name, func(d skillDraft) string { return d.Content }, func(d *skillDraft, v string) { d.Content = v })
 
-	return ggui.Keyed(mode, func(string) ggui.Widget {
+	return ggui.Remount(mode, func(ggui.Build, string) ggui.Widget {
 		d, ok := pg.draft(name)
 		if !ok {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		relPath := d.selectedPath()
 		var rows []ggui.Widget
@@ -594,7 +595,7 @@ func skillBody(m *model, pg *skillPage, name string) ggui.Widget {
 						icon(glyph).Size(12).Color(fgCol),
 						widget.Text(labelText).Size(11.5).Font(ggui.DefaultMonoFont()).Color(fgCol).NoWrap(),
 					).Gap(5).Align(widget.AlignCenter),
-					func() { pg.selectFile(name, filePath) },
+					func(ggui.UI) { pg.selectFile(name, filePath) },
 				).Ghost().Pad(4, 8).Radius(6).Name(filePath)
 				chips = append(chips, widget.Box(chip).Border(1, borderCol).Radius(6))
 			}
@@ -609,14 +610,14 @@ func skillBody(m *model, pg *skillPage, name string) ggui.Widget {
 				codeView(m, relPath, d.Content),
 				widget.Row(append(
 					[]ggui.Widget{
-						ui.Button(T("Edit"), func() { pg.update(name, func(x *skillDraft) { x.Editing = true }) }),
+						ui.Button(T("Edit"), func(ggui.UI) { pg.update(name, func(x *skillDraft) { x.Editing = true }) }),
 					},
 					func() []ggui.Widget {
 						if !d.activeCustomized() {
 							return nil
 						}
 						return []ggui.Widget{
-							ui.Button(T("Reset to built-in"), func() { pg.askReset(m, name) }).Outline(),
+							ui.Button(T("Reset to built-in"), func(ggui.UI) { pg.askReset(m, name) }).Outline(),
 						}
 					}()...,
 				)...).Gap(8),
@@ -626,15 +627,15 @@ func skillBody(m *model, pg *skillPage, name string) ggui.Widget {
 
 		editor := ui.TextField(contentBind).Lines(22).Name(T("Skill content"))
 		errLine := ggui.Reactive(func() ggui.Widget {
-			for _, it := range pg.drafts.Get() {
+			for _, it := range signal.Get(pg.drafts) {
 				if it.Name == name && it.Err != "" {
 					return widget.Text(it.Err).Size(12).Color(skin.DotDown)
 				}
 			}
-			return widget.Box()
+			return widget.EmptyBox()
 		})
-		dirtySig := ggui.Derived(func() bool {
-			for _, it := range pg.drafts.Get() {
+		dirtySig := ggui.Derived(func(read ggui.Read) bool {
+			for _, it := range read.Get(pg.drafts) {
 				if it.Name == name {
 					return it.activeDirty()
 				}
@@ -642,14 +643,14 @@ func skillBody(m *model, pg *skillPage, name string) ggui.Widget {
 			return false
 		})
 		actions := []ggui.Widget{
-			ui.Button(T("Save"), func() { pg.save(m, name) }).BindDisabled(ggui.Map(dirtySig, func(dirty bool) bool { return !dirty })),
-			ui.Button(T("Revert"), func() { pg.revert(name) }).Outline().BindDisabled(ggui.Map(dirtySig, func(dirty bool) bool { return !dirty })),
-			ui.Button(pick(d.ShowBuiltin, T("Hide built-in"), T("View built-in")), func() {
+			ui.Button(T("Save"), func(ggui.UI) { pg.save(m, name) }).BindDisabled(ggui.Map(dirtySig, func(dirty bool) bool { return !dirty })),
+			ui.Button(T("Revert"), func(ggui.UI) { pg.revert(name) }).Outline().BindDisabled(ggui.Map(dirtySig, func(dirty bool) bool { return !dirty })),
+			ui.Button(pick(d.ShowBuiltin, T("Hide built-in"), T("View built-in")), func(ggui.UI) {
 				pg.update(name, func(x *skillDraft) { x.ShowBuiltin = !x.ShowBuiltin })
 			}).Ghost(),
 		}
 		if d.activeCustomized() {
-			actions = append(actions, widget.Spacer(), ui.Button(T("Reset to built-in"), func() { pg.askReset(m, name) }).Outline())
+			actions = append(actions, widget.Spacer(), ui.Button(T("Reset to built-in"), func(ggui.UI) { pg.askReset(m, name) }).Outline())
 		}
 		rows = append(rows,
 			editor,

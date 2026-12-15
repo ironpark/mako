@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -44,10 +46,10 @@ func TestChatQuestionInputReachesSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWaiting}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWaiting}})
 	state := m.chatState("s")
-	state.draft.Set("keep this draft")
+	signal.Set(state.draft, "keep this draft")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state, false) }, ggui.Sz(800, 450))
 	t.Cleanup(func() { p.Close(); close(link.in); conn.Close() })
 	p.Frame()
@@ -61,12 +63,12 @@ func TestChatQuestionInputReachesSession(t *testing.T) {
 	if got := link.typed(); got != "\x1b[Banswer\r" {
 		t.Fatalf("input %q", got)
 	}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentDone}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentDone}})
 	p.Frame()
 	if _, ok := p.Find(T("Message")); !ok {
 		t.Fatal("composer did not return")
 	}
-	if state.draft.Get() != "keep this draft" {
+	if signal.Get(state.draft) != "keep this draft" {
 		t.Fatal("draft lost")
 	}
 	p.Tap(T("Type in the terminal"))
@@ -135,10 +137,10 @@ func TestKeyedQuestionsShowAForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "codex", State: protocol.StateRunning, Status: protocol.AgentWaiting, Caps: protocol.CapAnswerKeys}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "codex", State: protocol.StateRunning, Status: protocol.AgentWaiting, Caps: protocol.CapAnswerKeys}})
 	state := m.chatState("s")
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: []*protocol.ChatMessage{
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: []*protocol.ChatMessage{
 		{Role: "tool", Kind: protocol.ToolQuestion, Pending: true, Questions: []*protocol.Question{
 			{Question: "Which color?", Options: []*protocol.QuestionOption{{Label: "Red"}, {Label: "Blue"}}},
 		}},
@@ -165,10 +167,10 @@ func TestAgyMultiQuestionShowsAllSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.sessions.conns["s"] = conn
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentWaiting, Caps: protocol.CapAnswerKeys}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentWaiting, Caps: protocol.CapAnswerKeys}})
 	state := m.chatState("s")
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: []*protocol.ChatMessage{
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: []*protocol.ChatMessage{
 		{Role: "tool", Id: "1.0", Tool: "ask_question", Kind: protocol.ToolQuestion, Pending: true, Questions: []*protocol.Question{
 			{Question: "Pick color", Options: []*protocol.QuestionOption{{Label: "Red"}, {Label: "Blue"}}},
 			{Question: "Pick fruits", MultiSelect: true, Options: []*protocol.QuestionOption{{Label: "Apple"}, {Label: "Banana"}}},

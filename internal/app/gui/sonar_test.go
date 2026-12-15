@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -36,7 +37,7 @@ func TestProcessesStandUnderWhatStartedThem(t *testing.T) {
 func TestSonarListsATeamAndWhatItRuns(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s", Agent: "claude", Name: "main", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentWorking},
 		{Id: "k", Agent: "codex", Name: "probe", State: protocol.StateRunning, Status: protocol.AgentWaiting, ParentSessionId: "s"},
 	})
@@ -109,8 +110,8 @@ func TestSonarProcessActions(t *testing.T) {
 			p.Frame()
 			p.Click(ggui.Pt(32, 17))
 			p.Frame()
-			if sv.selected.Get() != r.Key || stops != 0 {
-				t.Fatalf("row click selected %q, stopped %d", sv.selected.Get(), stops)
+			if signal.Get(sv.selected) != r.Key || stops != 0 {
+				t.Fatalf("row click selected %q, stopped %d", signal.Get(sv.selected), stops)
 			}
 			button, ok := p.Semantics().Find(ggui.RoleButton, Tf("Stop %s", r.Name))
 			if !ok {
@@ -118,8 +119,8 @@ func TestSonarProcessActions(t *testing.T) {
 			}
 			p.Click(button.Rect.Center())
 			p.Frame()
-			if sv.selected.Get() != r.Key || stops != 1 {
-				t.Fatalf("button click selected %q, stopped %d", sv.selected.Get(), stops)
+			if signal.Get(sv.selected) != r.Key || stops != 1 {
+				t.Fatalf("button click selected %q, stopped %d", signal.Get(sv.selected), stops)
 			}
 		})
 	}

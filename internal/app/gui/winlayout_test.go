@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -33,7 +34,7 @@ func TestALayoutFileIsTakenInOnce(t *testing.T) {
 	}
 	m, path := setup(src)
 	m.importLayoutFile(&protocol.WorkspaceState{})
-	got := ggui.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
+	got := signal.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
 	if d, err := layoutdoc.Parse(got, m.layout.blocks); err != nil || d.Node("mako.git") == nil {
 		t.Fatalf("taken in: %s, %v", got, err)
 	}
@@ -48,7 +49,7 @@ func TestALayoutFileIsTakenInOnce(t *testing.T) {
 	held := &protocol.WorkspaceState{WindowLayouts: map[string]*protocol.LayoutEntry{layoutdoc.DefaultName: {Doc: []byte(`{}`), Clock: &protocol.HLC{WallTime: 1}}}}
 	m.importLayoutFile(held)
 	m.importLayoutFile(&protocol.WorkspaceState{}) // once, at the first workspace
-	if ggui.Peek(m.Spaces).WindowLayouts != nil {
+	if signal.Peek(m.Spaces).WindowLayouts != nil {
 		t.Fatal("taken in over the workspace's")
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -57,7 +58,7 @@ func TestALayoutFileIsTakenInOnce(t *testing.T) {
 
 	m, path = setup(`{"version":1,"root":`)
 	m.importLayoutFile(&protocol.WorkspaceState{})
-	if ggui.Peek(m.Spaces).WindowLayouts != nil {
+	if signal.Peek(m.Spaces).WindowLayouts != nil {
 		t.Fatal("a file that does not read was taken in")
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -83,17 +84,17 @@ func TestTheWindowDrawsTheStagedDocument(t *testing.T) {
 		t.Fatal("the document is not drawn")
 	}
 	staged, _ := json.Marshal(layoutdoc.Default())
-	m.layout.LayoutStage.Set(&protocol.LayoutStage{Id: "s", Document: layoutdoc.DefaultName, Doc: staged, Phase: protocol.LayoutApprove})
+	signal.Set(m.layout.LayoutStage, &protocol.LayoutStage{Id: "s", Document: layoutdoc.DefaultName, Doc: staged, Phase: protocol.LayoutApprove})
 	frames()
 	if !has(layoutdoc.SidebarNode) || has("mine") {
 		t.Fatal("the staged document is not drawn")
 	}
-	m.layout.LayoutStage.Set(&protocol.LayoutStage{Id: "s", Document: "other", Doc: staged, Phase: protocol.LayoutApprove})
+	signal.Set(m.layout.LayoutStage, &protocol.LayoutStage{Id: "s", Document: "other", Doc: staged, Phase: protocol.LayoutApprove})
 	frames()
 	if !has("mine") {
 		t.Fatal("a change of another document is drawn")
 	}
-	m.layout.LayoutStage.Set(nil)
+	signal.Set(m.layout.LayoutStage, nil)
 	frames()
 	if !has("mine") {
 		t.Fatal("the document is not drawn again")

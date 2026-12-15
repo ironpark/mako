@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -16,8 +17,8 @@ import (
 func TestTheDevicesMenuListsWhatToBorrow(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "me", Name: "laptop"}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "me", Name: "laptop"}, {Id: "desk", Name: "desktop"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "me", Name: "laptop"}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "me", Name: "laptop"}, {Id: "desk", Name: "desktop"}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return devicesMenu(m) }, ggui.Sz(600, 400))
 	defer p.Close()
 	p.Frame()
@@ -28,7 +29,7 @@ func TestTheDevicesMenuListsWhatToBorrow(t *testing.T) {
 	pixel := &protocol.Device{NodeId: "desk", Kind: "adb", Serial: "P1", Name: "Pixel 8", State: "device", Shared: true}
 	tab := &protocol.Device{NodeId: "desk", Kind: "adb", Serial: "T1", Name: "Tab", State: "device", Shared: true}
 	own := &protocol.Device{NodeId: "me", Kind: "adb", Serial: "O1", State: "device", Shared: true}
-	m.Devices.Set(deviceList{
+	signal.Set(m.Devices, deviceList{
 		Devices: []*protocol.Device{pixel, tab, own},
 		Leases: []*protocol.Lease{{Id: "l", Device: pixel, Addr: "127.0.0.1:5555", State: protocol.LeaseDetached, Borrowed: true,
 			Env: map[string]string{"ANDROID_SERIAL": "P1"}}},

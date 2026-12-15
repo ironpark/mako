@@ -11,7 +11,7 @@ import (
 // the press, as a chat's feed and composer do, and they still get it.
 func TestAPressAnywhereInAPaneIsSeen(t *testing.T) {
 	var watched, tapped int
-	child := widget.Tap(widget.Box().Size(200, 100), func() { tapped++ })
+	child := widget.Tap(widget.EmptyBox().Size(200, 100), func(ggui.UI) { tapped++ })
 	p := ggui.NewProbe(paneWatch(child, func() { watched++ }), ggui.Sz(200, 100))
 	defer p.Close()
 	p.Click(ggui.Pt(50, 50))

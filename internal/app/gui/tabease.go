@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // tabEaseDuration is how long a tab takes to grow into its bar or shrink
@@ -206,12 +208,12 @@ func (e *tabEase) cell(id string, face, w ggui.Widget) ggui.Widget {
 	t := e.tabs[id]
 	if w == nil {
 		if t.face == nil {
-			return ggui.Widget(widgetNone{})
+			return ggui.Empty()
 		}
-		return &easedCell{t: t, child: t.face}
+		return surface.Widget(&easedCell{t: t, child: t.face})
 	}
 	t.face = face
-	return &easedCell{t: t, child: w}
+	return surface.Widget(&easedCell{t: t, child: w})
 }
 
 // settled reports whether a tab has grown to its width, so that revealing
@@ -236,7 +238,7 @@ type easedCell struct {
 }
 
 func (c *easedCell) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	c.size = c.child.Layout(cs.Loosen(), env)
+	c.size = ggui.MeasureWidget(c.child, cs.Loosen(), env)
 	c.share = c.t.share.LayoutTo(env, pick(c.t.leaving, 0.0, 1.0), tabEaseDuration)
 	return ggui.Sz(c.size.W*c.share, c.size.H)
 }
@@ -255,10 +257,3 @@ func (c *easedCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	dst.Clip(r).Layer(ggui.LayerOptions{Fade: 1 - c.share}, func(dst *ggui.Canvas) { dst.Paint(c.child, at) })
 }
-
-// widgetNone takes no room and paints nothing: a tab folded away before it
-// was ever shown.
-type widgetNone struct{}
-
-func (widgetNone) Layout(ggui.Constraints, ggui.Env) ggui.Size { return ggui.Size{} }
-func (widgetNone) Paint(*ggui.Canvas, ggui.Rect)               {}

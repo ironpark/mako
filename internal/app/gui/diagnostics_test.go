@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -42,7 +43,7 @@ func TestDiagnosticsSettingsRendersReportCrashesAndExportsBundle(t *testing.T) {
 
 	cfg := &config.Config{NodeID: "gui-diag-node", Name: "gui-diag-box", Agents: agentspec.Defaults()}
 	m := newModel(cfg, "")
-	m.settings.Doctor.Set(&protocol.DoctorReport{
+	signal.Set(m.settings.Doctor, &protocol.DoctorReport{
 		GeneratedAtUnixMs: 1700000000000,
 		DaemonOnline:      true,
 		NodeId:            "gui-diag-node",
@@ -94,8 +95,8 @@ func TestDiagnosticsSettingsRendersReportCrashesAndExportsBundle(t *testing.T) {
 		},
 	})
 
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("general")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "general")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Provide(ggui.ReducedMotionKey, true, settingsDialog(m))
@@ -114,7 +115,7 @@ func TestDiagnosticsSettingsRendersReportCrashesAndExportsBundle(t *testing.T) {
 	}
 	p.Tap(T("Diagnostics"))
 	step()
-	if got := ggui.Peek(m.settings.Section); got != "diagnostics" {
+	if got := signal.Peek(m.settings.Section); got != "diagnostics" {
 		t.Fatalf("Section = %q, want diagnostics", got)
 	}
 
@@ -134,22 +135,22 @@ func TestDiagnosticsSettingsRendersReportCrashesAndExportsBundle(t *testing.T) {
 	}
 
 	// Enable anonymize and click 1-click "Export diagnostic bundle".
-	m.settings.BundleAnonymize.Set(true)
+	signal.Set(m.settings.BundleAnonymize, true)
 	step()
 	p.Tap(T("Export diagnostic bundle"))
 
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		p.Frame()
-		if ggui.Peek(m.settings.BundlePath) != "" || ggui.Peek(m.settings.BundleErr) != "" {
+		if signal.Peek(m.settings.BundlePath) != "" || signal.Peek(m.settings.BundleErr) != "" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if errMsg := ggui.Peek(m.settings.BundleErr); errMsg != "" {
+	if errMsg := signal.Peek(m.settings.BundleErr); errMsg != "" {
 		t.Fatalf("bundle export failed: %s", errMsg)
 	}
-	exportedPath := ggui.Peek(m.settings.BundlePath)
+	exportedPath := signal.Peek(m.settings.BundlePath)
 	if exportedPath == "" {
 		t.Fatal("expected non-empty exported bundle path")
 	}
@@ -196,11 +197,11 @@ func TestCrashRecoveryBannerOpenAndDismiss(t *testing.T) {
 	t.Setenv("MAKO_KEYCHAIN", "file")
 
 	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, "")
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.DismissedCrashAt = 1700000000000
 		return pr
 	})
-	m.settings.Doctor.Set(&protocol.DoctorReport{
+	signal.Set(m.settings.Doctor, &protocol.DoctorReport{
 		Crashes: []*protocol.CrashReportSummary{
 			{
 				Id:              "crash-1",
@@ -231,8 +232,8 @@ func TestCrashRecoveryBannerOpenAndDismiss(t *testing.T) {
 	// Quick action 1: Open Diagnostics opens Settings ▸ Diagnostics (and hides banner there).
 	p.Tap(T("Open Diagnostics"))
 	step()
-	if ggui.Peek(m.settings.Page) != "settings" || ggui.Peek(m.settings.Section) != "diagnostics" {
-		t.Fatalf("Open Diagnostics navigated to page=%q section=%q", ggui.Peek(m.settings.Page), ggui.Peek(m.settings.Section))
+	if signal.Peek(m.settings.Page) != "settings" || signal.Peek(m.settings.Section) != "diagnostics" {
+		t.Fatalf("Open Diagnostics navigated to page=%q section=%q", signal.Peek(m.settings.Page), signal.Peek(m.settings.Section))
 	}
 	if strings.Contains(p.Semantics().String(), "makod recovered from an unexpected crash") {
 		t.Fatalf("banner should hide while Settings ▸ Diagnostics is open:\n%s", p.Semantics().String())
@@ -248,7 +249,7 @@ func TestCrashRecoveryBannerOpenAndDismiss(t *testing.T) {
 	// Quick action 2: Dismiss records crash timestamp and hides banner.
 	p.Tap(T("Dismiss"))
 	step()
-	if got := m.Prefs.Get().DismissedCrashAt; got != 1700000005000 {
+	if got := signal.Get(m.Prefs).DismissedCrashAt; got != 1700000005000 {
 		t.Fatalf("DismissedCrashAt = %d, want 1700000005000", got)
 	}
 	if strings.Contains(p.Semantics().String(), "makod recovered from an unexpected crash") {
@@ -256,7 +257,7 @@ func TestCrashRecoveryBannerOpenAndDismiss(t *testing.T) {
 	}
 
 	// Newer crash surfaces banner again.
-	m.settings.Doctor.Set(&protocol.DoctorReport{
+	signal.Set(m.settings.Doctor, &protocol.DoctorReport{
 		Crashes: []*protocol.CrashReportSummary{
 			{
 				Id:              "crash-2",
@@ -283,11 +284,11 @@ func TestDiagnosticsCustomDaemonDoesNotFallbackToLocalMakoHome(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, customSock)
 
 	m.refreshDiagnostics()
-	if gotErr := ggui.Peek(m.settings.DoctorErr); gotErr == "" {
-		t.Fatalf("expected DoctorErr for unreachable custom external daemon socket %s, got Doctor=%+v", customSock, ggui.Peek(m.settings.Doctor))
+	if gotErr := signal.Peek(m.settings.DoctorErr); gotErr == "" {
+		t.Fatalf("expected DoctorErr for unreachable custom external daemon socket %s, got Doctor=%+v", customSock, signal.Peek(m.settings.Doctor))
 	}
-	if ggui.Peek(m.settings.Doctor) != nil {
-		t.Fatalf("expected nil DoctorReport on custom socket failure, got %+v", ggui.Peek(m.settings.Doctor))
+	if signal.Peek(m.settings.Doctor) != nil {
+		t.Fatalf("expected nil DoctorReport on custom socket failure, got %+v", signal.Peek(m.settings.Doctor))
 	}
 }
 
@@ -308,8 +309,8 @@ func TestExportBundleAnonymizeRaceDoesNotOverwritePlainDoctorReport(t *testing.T
 		NodeId:   "plain-live-node",
 		NodeName: "plain-box",
 	}
-	m.settings.Doctor.Set(plainReport)
-	m.settings.BundleAnonymize.Set(true)
+	signal.Set(m.settings.Doctor, plainReport)
+	signal.Set(m.settings.BundleAnonymize, true)
 
 	posted := make(chan func(), 4)
 	m.post = func(fn func()) { posted <- fn }
@@ -317,7 +318,7 @@ func TestExportBundleAnonymizeRaceDoesNotOverwritePlainDoctorReport(t *testing.T
 	// Start anonymized export, then immediately flip BundleAnonymize to false
 	// BEFORE the async callback runs on the UI goroutine!
 	m.exportDiagnosticBundle()
-	m.settings.BundleAnonymize.Set(false)
+	signal.Set(m.settings.BundleAnonymize, false)
 
 	select {
 	case cb := <-posted:
@@ -326,10 +327,10 @@ func TestExportBundleAnonymizeRaceDoesNotOverwritePlainDoctorReport(t *testing.T
 		t.Fatal("timed out waiting for async bundle export callback")
 	}
 
-	if ggui.Peek(m.settings.BundlePath) == "" {
-		t.Fatalf("expected exported bundle path, err=%q", ggui.Peek(m.settings.BundleErr))
+	if signal.Peek(m.settings.BundlePath) == "" {
+		t.Fatalf("expected exported bundle path, err=%q", signal.Peek(m.settings.BundleErr))
 	}
-	if got := ggui.Peek(m.settings.Doctor).GetNodeId(); got != "plain-live-node" {
+	if got := signal.Peek(m.settings.Doctor).GetNodeId(); got != "plain-live-node" {
 		t.Fatalf("anonymized export overwrote Doctor.NodeId = %q, want plain-live-node", got)
 	}
 }

@@ -11,7 +11,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -64,7 +66,7 @@ func canBranchTurnAt(conn connState, nodes []*protocol.Node, info *protocol.Sess
 
 func branchButton(m *model, id string, msg *protocol.ChatMessage, at turnRewind) ggui.Widget {
 	glyph := icon("git-branch").Size(13).Color(skin.Muted)
-	return ui.Tooltip(ui.ButtonWith(glyph, func() {
+	return ui.Tooltip(ui.ButtonWith(glyph, func(ggui.UI) {
 		info, ok := m.session(id)
 		if !ok {
 			return
@@ -108,12 +110,12 @@ func (m *model) askBranchSession(id string, info *protocol.SessionInfo, msg *pro
 		st.SegmentContiguous = at.FullHistory
 		st.ConvID = info.GetConversationId()
 	}
-	st.WindowID.Set(windowID)
-	st.SessionID.Set(id)
-	st.Target.Set(chosen)
-	st.Err.Set("")
-	st.Branching.Set(false)
-	st.Open.Set(true)
+	signal.Set(st.WindowID, windowID)
+	signal.Set(st.SessionID, id)
+	signal.Set(st.Target, chosen)
+	signal.Set(st.Err, "")
+	signal.Set(st.Branching, false)
+	signal.Set(st.Open, true)
 }
 
 func buildBranchSessionRequest(nodeID, sourceSessionID string, st *branchDialogState, targetAgent, targetProfile string) *protocol.BranchSessionFromTurn {
@@ -155,39 +157,39 @@ func (m *model) openBranchedSession(newInfo *protocol.SessionInfo, seededDraft, 
 	m.setChatMode(newID, true)
 	state := m.chatState(newID)
 	h := &state.host
-	if !h.known && h.host == nil && h.edited.IsZero() && ggui.Peek(state.draft) == "" {
+	if !h.known && h.host == nil && h.edited.IsZero() && signal.Peek(state.draft) == "" {
 		switch {
 		case strings.TrimSpace(seededDraft) != "":
 			h.base, h.known, h.hostText = seededDraft, true, seededDraft
 			if h.views > 0 {
 				h.applied, h.applying = seededDraft, true
 			}
-			state.draft.Set(seededDraft)
+			signal.Set(state.draft, seededDraft)
 		case !m.hostable(newID) && strings.TrimSpace(fallbackDraft) != "":
-			state.draft.Set(fallbackDraft)
+			signal.Set(state.draft, fallbackDraft)
 		}
 	}
 }
 
 func (m *model) submitBranchSession() {
 	st := m.overlays.Branch
-	if ggui.Peek(st.Branching) {
+	if signal.Peek(st.Branching) {
 		return
 	}
-	id := ggui.Peek(st.SessionID)
+	id := signal.Peek(st.SessionID)
 	info, ok := m.session(id)
 	if !ok {
-		st.Open.Set(false)
+		signal.Set(st.Open, false)
 		return
 	}
-	target := strings.TrimSpace(ggui.Peek(st.Target))
+	target := strings.TrimSpace(signal.Peek(st.Target))
 	targetAgent, targetProfile := agentspec.SplitTarget(target)
 	req := buildBranchSessionRequest(m.remoteID(info.GetNodeId()), id, st, targetAgent, targetProfile)
 	promptFallback := st.PromptText
-	st.Err.Set("")
-	st.Branching.Set(true)
+	signal.Set(st.Err, "")
+	signal.Set(st.Branching, true)
 
-	ggui.Async(func() (*protocol.BranchSessionResult, error) {
+	signal.Async(func() (*protocol.BranchSessionResult, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -196,12 +198,12 @@ func (m *model) submitBranchSession() {
 		}
 		return c.BranchSessionFromTurn(ctx, req)
 	}, func(res *protocol.BranchSessionResult, err error) {
-		st.Branching.Set(false)
+		signal.Set(st.Branching, false)
 		if err != nil {
-			st.Err.Set(nodeErr(err))
+			signal.Set(st.Err, nodeErr(err))
 			return
 		}
-		st.Open.Set(false)
+		signal.Set(st.Open, false)
 		if res.GetSession() != nil {
 			m.openBranchedSession(res.GetSession(), res.GetDraftPrompt(), promptFallback)
 		}
@@ -212,31 +214,31 @@ func branchDialog(m *model) ggui.Widget { return branchDialogIn(m, "") }
 
 func branchDialogIn(m *model, windowID string) ggui.Widget {
 	st := m.overlays.Branch
-	open := ggui.Bind(func() bool { return st.Open.Get() && st.WindowID.Get() == windowID }, func(v bool) {
+	open := ggui.Bind(func(read ggui.Read) bool { return read.Get(st.Open) && read.Get(st.WindowID) == windowID }, func(turn ggui.UI, v bool) {
 		switch {
 		case v:
-			st.WindowID.Set(windowID)
-			st.Open.Set(true)
-		case ggui.Peek(st.WindowID) == windowID:
-			st.Open.Set(false)
+			turn.Set(st.WindowID, windowID)
+			turn.Set(st.Open, true)
+		case turn.Peek(st.WindowID) == windowID:
+			turn.Set(st.Open, false)
 		}
 	})
 	body := ggui.Reactive(func() ggui.Widget {
-		if !open.Get() {
-			return widget.Box()
+		if !signal.Get(open) {
+			return widget.EmptyBox()
 		}
-		id := st.SessionID.Get()
+		id := signal.Get(st.SessionID)
 		s, ok := m.session(id)
 		if !ok {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		targets := m.switchTargets(id)
 		curTarget := agentspec.Target(s.GetAgent(), s.GetProfile())
 		if curTarget != "" && !slices.Contains(targets, curTarget) {
 			targets = append([]string{curTarget}, targets...)
 		}
-		branching := st.Branching.Get()
-		errText := st.Err.Get()
+		branching := signal.Get(st.Branching)
+		errText := signal.Get(st.Err)
 
 		rows := []ggui.Widget{
 			muted(widget.Text(T("Start a new session from right before this turn. Earlier turns are handed off, this prompt is placed in the new composer draft so you can edit it before sending, and the current session stays untouched.")).Size(12.5)),
@@ -261,21 +263,21 @@ func branchDialogIn(m *model, windowID string) ggui.Widget {
 		if branching {
 			submitBtn = ui.ButtonWith(
 				widget.Row(ui.Spinner().Size(13), widget.Text(T("Branching…")).NoWrap()).Gap(6).Align(widget.AlignCenter),
-				func() {},
+				func(ggui.UI) {},
 			).Disabled(true)
 		} else {
-			submitBtn = ui.Button(T("Branch session"), m.submitBranchSession)
+			submitBtn = ui.Button(T("Branch session"), signal.Action(m.submitBranchSession))
 		}
 		rows = append(rows, widget.Row(
 			widget.Spacer(),
-			ui.Button(T("Cancel"), func() { st.Open.Set(false) }).Ghost(),
+			ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(st.Open, false) }).Ghost(),
 			submitBtn,
 		).Gap(8).Align(widget.AlignCenter))
 		return widget.Column(rows...).Gap(12).Stretch()
 	})
 
-	return ui.Dialog(open, widget.Column(
+	return surface.Present(open, ui.Dialog("", widget.Column(
 		widget.Text(T("Branch from here")).Size(16).Weight(ggui.WeightSemibold),
 		body,
-	).Gap(12).Stretch()).Width(460).Name(T("Branch from here"))
+	).Gap(12).Stretch()).Width(460).Name(T("Branch from here")))
 }

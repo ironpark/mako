@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -61,7 +62,7 @@ func TestAProjectHoldsItsFolders(t *testing.T) {
 func TestClonesJoinTheirRoot(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Spaces.Set(spaceList{Projects: []project{product()}})
+	signal.Set(m.Spaces, spaceList{Projects: []project{product()}})
 	clone := &protocol.SessionInfo{Id: "c", NodeId: "box", Project: "/srv/server/cmd", Repo: "/srv/server", Remote: "github.com/acme/server"}
 	if pl := placeSession(m.projectsNow(), clone); pl.At != 0 || pl.Root != 0 || !pl.Join {
 		t.Fatalf("placed %+v", pl)
@@ -91,7 +92,7 @@ func TestClonesJoinTheirRoot(t *testing.T) {
 func TestARootLearnsItsRepository(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Spaces.Set(spaceList{Projects: []project{product()}})
+	signal.Set(m.Spaces, spaceList{Projects: []project{product()}})
 	m.joinClones([]*protocol.SessionInfo{{Id: "w", NodeId: "mac", Project: "/w/web", Repo: "/w/web", Remote: "github.com/acme/web", Owner: "github.com/acme"}})
 	if r := m.projectsNow()[0].Roots[1]; r.Remote != "github.com/acme/web" || r.Owner != "github.com/acme" {
 		t.Fatalf("root %+v", r)
@@ -106,12 +107,12 @@ func TestNamingASectionKeepsItsGrouping(t *testing.T) {
 	sessions := []*protocol.SessionInfo{{Id: "1", NodeId: "mac", Project: "/w/notes"}}
 	g := groupProjects(sessions, nil, nil, nil, nil)[0]
 	m.renameProject(g, "Notes")
-	groups := groupProjects(append(sessions, &protocol.SessionInfo{Id: "2", NodeId: "mac", Project: "/w/notes/sub"}), nil, nil, m.projectsNow(), ggui.Peek(m.Spaces).Names)
+	groups := groupProjects(append(sessions, &protocol.SessionInfo{Id: "2", NodeId: "mac", Project: "/w/notes/sub"}), nil, nil, m.projectsNow(), signal.Peek(m.Spaces).Names)
 	if len(groups) != 2 || groupName(groups[0]) != "Notes" || groups[0].Def != nil || len(groups[0].Sessions) != 1 {
 		t.Fatalf("sections %+v", groups)
 	}
 	m.renameProject(groups[0], "")
-	if l := ggui.Peek(m.Spaces); len(l.Projects)+len(l.Names) != 0 {
+	if l := signal.Peek(m.Spaces); len(l.Projects)+len(l.Names) != 0 {
 		t.Fatalf("a name given back left %+v", m.projectsNow())
 	}
 }
@@ -127,7 +128,7 @@ func TestMergingProjects(t *testing.T) {
 		{Id: "w", NodeId: "mac", Project: "/w/web"},
 	}
 	webKey := dirKey("mac", "/w/web")
-	m.Spaces.Set(spaceList{Spaces: []space{{ID: "x", Projects: []string{webKey}}}})
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "x", Projects: []string{webKey}}}})
 	find := func(groups []sessionGroup, key string) sessionGroup {
 		i := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == key })
 		if i < 0 {
@@ -143,7 +144,7 @@ func TestMergingProjects(t *testing.T) {
 	if len(groups) != 1 || groups[0].Key != server.Key || groupName(groups[0]) != "server" || len(groups[0].Sessions) != 2 || !groups[0].multiRoot() {
 		t.Fatalf("after merging: %+v", groups)
 	}
-	if sp := ggui.Peek(m.Spaces).Spaces[0]; !slices.Equal(sp.Projects, []string{server.Key}) {
+	if sp := signal.Peek(m.Spaces).Spaces[0]; !slices.Equal(sp.Projects, []string{server.Key}) {
 		t.Fatalf("the space holds %v", sp.Projects)
 	}
 
@@ -173,11 +174,11 @@ func TestOldProjectKeysMove(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	old := "project:" + dirKey("mac", "/w/server")
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Projects = []keptProject{{fileRoot{Node: "mac", Path: "/w/server"}, "github.com/acme", "github.com/acme/server"}}
 		return p
 	})
-	m.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.PinnedProjects = []scopeKey{{Section: dirKey("mac", "/w/server")}, {Section: "other"}}
 		return l
 	})
@@ -185,7 +186,7 @@ func TestOldProjectKeysMove(t *testing.T) {
 	m.ws.contexts = map[string]string{"all": old}
 	m.migrateProjectKeys()
 	now := "project:repo:github.com/acme/server"
-	if got := ggui.Peek(m.Spaces).PinnedProjects; !slices.Equal(got, []scopeKey{{Section: "repo:github.com/acme/server"}, {Section: "other"}}) {
+	if got := signal.Peek(m.Spaces).PinnedProjects; !slices.Equal(got, []scopeKey{{Section: "repo:github.com/acme/server"}, {Section: "other"}}) {
 		t.Fatalf("pinned %v", got)
 	}
 	if _, ok := m.ws.layouts[layoutKey("all", now)]; !ok || m.ws.contexts["all"] != now {
@@ -199,8 +200,8 @@ func TestOldProjectKeysMove(t *testing.T) {
 func TestSidebarShowsAProject(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Spaces.Set(spaceList{Projects: []project{product()}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.Spaces, spaceList{Projects: []project{product()}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "api00000", NodeId: "mac", Project: "/w/server", Repo: "/w/server", State: protocol.StateRunning},
 		{Id: "ui000000", NodeId: "mac", Project: "/w/web", State: protocol.StateRunning},
 		{Id: "else0000", NodeId: "mac", Project: "/w/else", State: protocol.StateRunning},
@@ -252,7 +253,7 @@ func TestSidebarShowsAProject(t *testing.T) {
 	p.Frame()
 	p.Tap(T("Rocket"))
 	p.Frame()
-	if got := ggui.Peek(m.Spaces).Looks[product().ID]; got.Icon != "rocket" {
+	if got := signal.Peek(m.Spaces).Looks[product().ID]; got.Icon != "rocket" {
 		t.Fatalf("the look picked is %+v", got)
 	}
 }
@@ -285,16 +286,16 @@ func TestProjectSettings(t *testing.T) {
 	sessions := []*protocol.SessionInfo{{Id: "1", NodeId: "mac", Project: "/w/notes"}}
 	g := groupProjects(sessions, nil, nil, nil, nil)[0]
 	m.openProjectSettings(g)
-	m.Proj.Draft.Update(func(p project) project { p.Name = "Notes"; return p })
+	signal.Update(m.Proj.Draft, func(p project) project { p.Name = "Notes"; return p })
 	m.saveProjectSettings()
-	if l := ggui.Peek(m.Spaces); len(l.Projects) != 0 || l.Names[g.Key] != "Notes" {
+	if l := signal.Peek(m.Spaces); len(l.Projects) != 0 || l.Names[g.Key] != "Notes" {
 		t.Fatalf("named: %+v", l)
 	}
 
-	m.Spaces.Set(spaceList{Projects: []project{product()}})
+	signal.Set(m.Spaces, spaceList{Projects: []project{product()}})
 	g = groupProjects(nil, nil, nil, m.projectsNow(), nil)[0]
 	m.openProjectSettings(g)
-	m.Proj.Draft.Update(func(p project) project {
+	signal.Update(m.Proj.Draft, func(p project) project {
 		p = p.clone()
 		p.Roots = []projectRoot{p.Roots[1], p.Roots[0]}
 		p.GiveDirs = true

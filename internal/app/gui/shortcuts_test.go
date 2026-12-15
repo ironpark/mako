@@ -17,6 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/keymap"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -95,9 +96,9 @@ func TestShortcutsRebindAndImmediateDispatch(t *testing.T) {
 	p := newShortcutsProbe(t, m)
 
 	// Default binding cmd+b toggles the sidebar.
-	wasOpen := ggui.Peek(m.chrome.SidebarOpen)
+	wasOpen := signal.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+b")
-	if ggui.Peek(m.chrome.SidebarOpen) == wasOpen {
+	if signal.Peek(m.chrome.SidebarOpen) == wasOpen {
 		t.Fatal("default cmd+b did not toggle SidebarOpen")
 	}
 
@@ -107,13 +108,13 @@ func TestShortcutsRebindAndImmediateDispatch(t *testing.T) {
 	}
 	p.Frame()
 
-	before := ggui.Peek(m.chrome.SidebarOpen)
+	before := signal.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+b")
-	if ggui.Peek(m.chrome.SidebarOpen) != before {
+	if signal.Peek(m.chrome.SidebarOpen) != before {
 		t.Fatal("old chord cmd+b still triggered toggle_sidebar after rebinding")
 	}
 	p.Key("cmd+shift+b")
-	if ggui.Peek(m.chrome.SidebarOpen) == before {
+	if signal.Peek(m.chrome.SidebarOpen) == before {
 		t.Fatal("rebound chord cmd+shift+b did not trigger toggle_sidebar")
 	}
 
@@ -126,37 +127,37 @@ func TestShortcutsRebindAndImmediateDispatch(t *testing.T) {
 	// Secondary palette chord cmd+shift+p works while palette is default, and
 	// yields if another action binds cmd+shift+p.
 	p.Key("cmd+shift+p")
-	if !ggui.Peek(m.pickers.PaletteOpen) {
+	if !signal.Peek(m.pickers.PaletteOpen) {
 		t.Fatal("secondary cmd+shift+p did not open command palette")
 	}
-	m.pickers.PaletteOpen.Set(false)
+	signal.Set(m.pickers.PaletteOpen, false)
 	p.Frame()
 
 	m.setShortcut("toggle_sidebar", "cmd+shift+p")
 	p.Frame()
-	before = ggui.Peek(m.chrome.SidebarOpen)
+	before = signal.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+shift+p")
-	if ggui.Peek(m.pickers.PaletteOpen) {
+	if signal.Peek(m.pickers.PaletteOpen) {
 		t.Fatal("cmd+shift+p still opened palette after another action claimed it")
 	}
-	if ggui.Peek(m.chrome.SidebarOpen) == before {
+	if signal.Peek(m.chrome.SidebarOpen) == before {
 		t.Fatal("cmd+shift+p did not trigger rebound toggle_sidebar")
 	}
 
 	// Resetting restores cmd+b immediately.
 	m.resetShortcut("toggle_sidebar")
 	p.Frame()
-	before = ggui.Peek(m.chrome.SidebarOpen)
+	before = signal.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+b")
-	if ggui.Peek(m.chrome.SidebarOpen) == before {
+	if signal.Peek(m.chrome.SidebarOpen) == before {
 		t.Fatal("resetShortcut did not restore default cmd+b")
 	}
 }
 
 func TestShortcutsRecorderUI(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("shortcuts")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "shortcuts")
 	p := newShortcutsProbe(t, m)
 
 	// Start recording Toggle sidebar shortcut.
@@ -179,8 +180,8 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	if m.isRecordingShortcut() {
 		t.Fatal("Escape did not cancel recording")
 	}
-	if ggui.Peek(m.settings.Page) != "settings" {
-		t.Fatalf("Escape while recording left settings: page = %q", ggui.Peek(m.settings.Page))
+	if signal.Peek(m.settings.Page) != "settings" {
+		t.Fatalf("Escape while recording left settings: page = %q", signal.Peek(m.settings.Page))
 	}
 
 	// Record a new chord that collides with Save file (cmd+s): should capture
@@ -193,7 +194,7 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	if !sameShortcutChord(m.shortcutChord("toggle_sidebar"), "cmd+s") {
 		t.Fatalf("toggle_sidebar = %q, want cmd+s", m.shortcutChord("toggle_sidebar"))
 	}
-	conflicts := shortcutConflicts(ggui.Peek(m.Prefs))
+	conflicts := shortcutConflicts(signal.Peek(m.Prefs))
 	if !slices.Contains(conflicts["toggle_sidebar"], "save_file") || !slices.Contains(conflicts["save_file"], "toggle_sidebar") {
 		t.Fatalf("expected conflict between toggle_sidebar and save_file, got %#v", conflicts)
 	}
@@ -209,8 +210,8 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	if !sameShortcutChord(m.shortcutChord("toggle_sidebar"), "cmd+b") {
 		t.Fatalf("per-row Reset did not restore default cmd+b, got %q", m.shortcutChord("toggle_sidebar"))
 	}
-	if len(shortcutConflicts(ggui.Peek(m.Prefs))) != 0 {
-		t.Fatalf("expected no conflicts after per-row reset, got %#v", shortcutConflicts(ggui.Peek(m.Prefs)))
+	if len(shortcutConflicts(signal.Peek(m.Prefs))) != 0 {
+		t.Fatalf("expected no conflicts after per-row reset, got %#v", shortcutConflicts(signal.Peek(m.Prefs)))
 	}
 
 	// Recording again and pressing Backspace restores the default chord.
@@ -230,65 +231,65 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	m.setShortcut("toggle_details", "cmd+shift+e")
 	p.Frame()
 	p.Tap(T("Reset all to defaults"))
-	if len(ggui.Peek(m.Prefs).Shortcuts) != 0 {
-		t.Fatalf("Reset all to defaults left overrides: %#v", ggui.Peek(m.Prefs).Shortcuts)
+	if len(signal.Peek(m.Prefs).Shortcuts) != 0 {
+		t.Fatalf("Reset all to defaults left overrides: %#v", signal.Peek(m.Prefs).Shortcuts)
 	}
 }
 
 func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 	t.Run("returns to workspace on settings page", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.settings.Page.Set("settings")
-		m.settings.Section.Set("general")
+		signal.Set(m.settings.Page, "settings")
+		signal.Set(m.settings.Section, "general")
 		p := newShortcutsProbe(t, m)
 
 		p.Key("escape")
-		if got := ggui.Peek(m.settings.Page); got != "workspace" {
+		if got := signal.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("page = %q, want workspace", got)
 		}
 	})
 
 	t.Run("does nothing on workspace page", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.settings.Page.Set("workspace")
+		signal.Set(m.settings.Page, "workspace")
 		p := newShortcutsProbe(t, m)
 
 		p.Key("escape")
-		if got := ggui.Peek(m.settings.Page); got != "workspace" {
+		if got := signal.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("page = %q, want workspace", got)
 		}
 	})
 
 	t.Run("modal dialog captures Escape first", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.settings.Page.Set("settings")
-		m.settings.Section.Set("general")
+		signal.Set(m.settings.Page, "settings")
+		signal.Set(m.settings.Section, "general")
 		p := newShortcutsProbe(t, m)
 
 		m.openPalette()
 		p.Frame()
-		if !ggui.Peek(m.pickers.PaletteOpen) {
+		if !signal.Peek(m.pickers.PaletteOpen) {
 			t.Fatal("palette did not open")
 		}
 
 		p.Key("escape")
-		if ggui.Peek(m.pickers.PaletteOpen) {
+		if signal.Peek(m.pickers.PaletteOpen) {
 			t.Fatal("first Escape did not close palette dialog")
 		}
-		if got := ggui.Peek(m.settings.Page); got != "settings" {
+		if got := signal.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("first Escape left settings while dialog was open: page = %q", got)
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.settings.Page); got != "workspace" {
+		if got := signal.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("second Escape did not return to workspace: page = %q", got)
 		}
 	})
 
 	t.Run("focused text input keeps Escape from leaving settings", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.settings.Page.Set("settings")
-		m.settings.Section.Set("general")
+		signal.Set(m.settings.Page, "settings")
+		signal.Set(m.settings.Section, "general")
 		p := newShortcutsProbe(t, m)
 
 		field, ok := p.FindRole(ggui.RoleTextField, T("Default working directory"))
@@ -298,15 +299,15 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		p.Click(field.Center())
 
 		p.Key("escape")
-		if got := ggui.Peek(m.settings.Page); got != "settings" {
+		if got := signal.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("Escape while text field focused left settings: page = %q", got)
 		}
 	})
 
 	t.Run("open dropdown captures first Escape then second returns to workspace", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.settings.Page.Set("settings")
-		m.settings.Section.Set("general")
+		signal.Set(m.settings.Page, "settings")
+		signal.Set(m.settings.Section, "general")
 		p := newShortcutsProbe(t, m)
 
 		sel, ok := p.FindRole(ggui.RoleSelect, T("Language"))
@@ -321,7 +322,7 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.settings.Page); got != "settings" {
+		if got := signal.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("first Escape left settings while dropdown was open: page = %q", got)
 		}
 		if node, ok := p.Semantics().Find(ggui.RoleSelect, T("Language")); ok && node.Expanded.Open() {
@@ -329,15 +330,15 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.settings.Page); got != "workspace" {
+		if got := signal.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("second Escape did not return to workspace: page = %q", got)
 		}
 	})
 
 	t.Run("shortcut recorder captures first Escape then second returns to workspace", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.settings.Page.Set("settings")
-		m.settings.Section.Set("shortcuts")
+		signal.Set(m.settings.Page, "settings")
+		signal.Set(m.settings.Section, "shortcuts")
 		p := newShortcutsProbe(t, m)
 
 		p.Tap(Tf("Shortcut for %s", T("Toggle sidebar")))
@@ -349,12 +350,12 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		if m.isRecordingShortcut() {
 			t.Fatal("first Escape did not stop recording")
 		}
-		if got := ggui.Peek(m.settings.Page); got != "settings" {
+		if got := signal.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("first Escape left settings while recording: page = %q", got)
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.settings.Page); got != "workspace" {
+		if got := signal.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("second Escape did not return to workspace: page = %q", got)
 		}
 	})
@@ -364,15 +365,15 @@ func TestSidebarPageEscapeReturnsToWorkspace(t *testing.T) {
 	t.Run("escape clears active sidebar plugin page on workspace", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
 		m.setPlugins([]*protocol.PluginInfo{sidebarAndTabPlugin(protocol.PluginRunning)})
-		m.settings.Page.Set("workspace")
+		signal.Set(m.settings.Page, "workspace")
 		m.openSidebarPage("plugin:acme-tools/explorer")
 		p := newShortcutsProbe(t, m)
 
 		p.Key("escape")
-		if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
+		if got := signal.Peek(m.chrome.SidebarPage); got != "" {
 			t.Fatalf("SidebarPage = %q, want empty after Escape", got)
 		}
-		if got := ggui.Peek(m.settings.Page); got != "workspace" {
+		if got := signal.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("Page = %q, want workspace", got)
 		}
 	})
@@ -380,26 +381,26 @@ func TestSidebarPageEscapeReturnsToWorkspace(t *testing.T) {
 	t.Run("modal dialog captures Escape before clearing sidebar plugin page", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
 		m.setPlugins([]*protocol.PluginInfo{sidebarAndTabPlugin(protocol.PluginRunning)})
-		m.settings.Page.Set("workspace")
+		signal.Set(m.settings.Page, "workspace")
 		m.openSidebarPage("plugin:acme-tools/explorer")
 		p := newShortcutsProbe(t, m)
 
 		m.openPalette()
 		p.Frame()
-		if !ggui.Peek(m.pickers.PaletteOpen) {
+		if !signal.Peek(m.pickers.PaletteOpen) {
 			t.Fatal("palette did not open")
 		}
 
 		p.Key("escape")
-		if ggui.Peek(m.pickers.PaletteOpen) {
+		if signal.Peek(m.pickers.PaletteOpen) {
 			t.Fatal("first Escape did not close palette")
 		}
-		if got := ggui.Peek(m.chrome.SidebarPage); got != "plugin:acme-tools/explorer" {
+		if got := signal.Peek(m.chrome.SidebarPage); got != "plugin:acme-tools/explorer" {
 			t.Fatalf("first Escape cleared SidebarPage while dialog was open: %q", got)
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.chrome.SidebarPage); got != "" {
+		if got := signal.Peek(m.chrome.SidebarPage); got != "" {
 			t.Fatalf("second Escape did not clear SidebarPage: %q", got)
 		}
 	})
@@ -407,7 +408,7 @@ func TestSidebarPageEscapeReturnsToWorkspace(t *testing.T) {
 
 func TestKeymapMultiStepSequencesCancelAndTimeout(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.SequenceTimeoutMs = 400
 		pr.Shortcuts = map[string]string{
 			"new_session":    "ctrl+b>c",
@@ -449,7 +450,7 @@ func TestKeymapMultiStepSequencesCancelAndTimeout(t *testing.T) {
 
 	// 2. Escape cancels an in-progress sequence cleanly without triggering the
 	// action.
-	sidebarBefore := ggui.Peek(m.chrome.SidebarOpen)
+	sidebarBefore := signal.Peek(m.chrome.SidebarOpen)
 	p.Key("ctrl+b")
 	if m.pendingKeySequence() != "ctrl+b" {
 		t.Fatal("expected pending ctrl+b")
@@ -459,12 +460,12 @@ func TestKeymapMultiStepSequencesCancelAndTimeout(t *testing.T) {
 		t.Fatalf("Escape did not clear pending sequence: %q", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyB)
-	if ggui.Peek(m.chrome.SidebarOpen) != sidebarBefore {
+	if signal.Peek(m.chrome.SidebarOpen) != sidebarBefore {
 		t.Fatal("cancelled sequence still fired toggle_sidebar on subsequent 'b'")
 	}
 
 	// 3. Timeout expires a pending sequence deterministically via Probe.Advance.
-	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore := signal.Peek(m.chrome.DetailsOpen)
 	p.Key("ctrl+b")
 	if m.pendingKeySequence() != "ctrl+b" {
 		t.Fatal("expected pending ctrl+b before timeout")
@@ -474,7 +475,7 @@ func TestKeymapMultiStepSequencesCancelAndTimeout(t *testing.T) {
 		t.Fatalf("pending sequence did not expire after timeout: %q", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyD)
-	if ggui.Peek(m.chrome.DetailsOpen) != detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) != detailsBefore {
 		t.Fatal("expired sequence still fired toggle_details on subsequent 'd'")
 	}
 
@@ -485,14 +486,14 @@ func TestKeymapMultiStepSequencesCancelAndTimeout(t *testing.T) {
 		t.Fatalf("pending after 2nd step = %q, want ctrl+b>w", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyS)
-	if got := ggui.Peek(m.settings.Page); got != "settings" {
+	if got := signal.Peek(m.settings.Page); got != "settings" {
 		t.Fatalf("3-step ctrl+b>w>s did not open settings: page = %q", got)
 	}
 }
 
 func TestModalKeyModesStickyOneShotExclusiveAndEscape(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		// Rebind toggle_sidebar off cmd+b so ctrl+b sequences have zero conflict
 		// on Linux/Windows as well as macOS.
 		pr.Shortcuts = map[string]string{
@@ -617,18 +618,18 @@ func TestModalKeyModesStickyOneShotExclusiveAndEscape(t *testing.T) {
 	}
 	p.TypeText(ggui.Mods{}, ggui.KeyZ, "z")
 	p.Frame()
-	if got := ggui.Peek(m.overlays.FindText); got != "" {
+	if got := signal.Peek(m.overlays.FindText); got != "" {
 		t.Fatalf("exclusive modal mode leaked 'z' into focused Find text field: got %q, want empty", got)
 	}
 	p.Key("escape")
 	if m.activeKeyMode() != "" {
 		t.Fatalf("first Escape did not exit modal mode: %q", m.activeKeyMode())
 	}
-	if !ggui.Peek(m.overlays.FindOpen) {
+	if !signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("first Escape exiting modal mode also closed Find bar prematurely")
 	}
 	p.Key("escape")
-	if ggui.Peek(m.overlays.FindOpen) {
+	if signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("second Escape did not close Find bar")
 	}
 	m.closeTab(docID)
@@ -636,14 +637,14 @@ func TestModalKeyModesStickyOneShotExclusiveAndEscape(t *testing.T) {
 
 	// 3. One-shot mode (`oneshot`): exits automatically after a single 1-step or
 	// multi-step action executes.
-	sidebarBefore := ggui.Peek(m.chrome.SidebarOpen)
+	sidebarBefore := signal.Peek(m.chrome.SidebarOpen)
 	p.Key("ctrl+b")
 	p.Type(ggui.Mods{}, ggui.KeyO)
 	if m.activeKeyMode() != "oneshot" {
 		t.Fatalf("activeKeyMode = %q, want oneshot", m.activeKeyMode())
 	}
 	p.Type(ggui.Mods{}, ggui.KeyB)
-	if ggui.Peek(m.chrome.SidebarOpen) == sidebarBefore {
+	if signal.Peek(m.chrome.SidebarOpen) == sidebarBefore {
 		t.Fatal("oneshot 'b' did not toggle sidebar")
 	}
 	if got := m.activeKeyMode(); got != "" {
@@ -652,7 +653,7 @@ func TestModalKeyModesStickyOneShotExclusiveAndEscape(t *testing.T) {
 
 	// Multi-step sequence `g>d` inside one-shot mode shows combined badge then
 	// auto-exits after step 2.
-	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore := signal.Peek(m.chrome.DetailsOpen)
 	p.Key("ctrl+b")
 	p.Type(ggui.Mods{}, ggui.KeyO)
 	p.Type(ggui.Mods{}, ggui.KeyG)
@@ -661,7 +662,7 @@ func TestModalKeyModesStickyOneShotExclusiveAndEscape(t *testing.T) {
 		t.Fatalf("combined mode+pending badge %q not rendered", wantModeSeqBadge)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyD)
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("oneshot g>d did not toggle details")
 	}
 	if got := m.activeKeyMode(); got != "" {
@@ -693,7 +694,7 @@ func TestModalKeyModesStickyOneShotExclusiveAndEscape(t *testing.T) {
 
 func TestShortcutsSettingsRendersSequencesModesAndKorean(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.SequenceTimeoutMs = 1200
 		pr.KeySequences = map[string]string{
 			"ctrl+g":   "focus_pane_right",
@@ -711,8 +712,8 @@ func TestShortcutsSettingsRendersSequencesModesAndKorean(t *testing.T) {
 		}
 		return pr.normalized()
 	})
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("shortcuts")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "shortcuts")
 	p := newShortcutsProbe(t, m)
 
 	for _, wantText := range []string{
@@ -730,7 +731,7 @@ func TestShortcutsSettingsRendersSequencesModesAndKorean(t *testing.T) {
 	}
 
 	// Switching UI language to Korean rebuilds cleanly with translated headings.
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Language = "ko"
 		return pr.normalized()
 	})
@@ -756,18 +757,18 @@ func attachFakeShellSession(t *testing.T, m *model, id, project string) *fakeLin
 		Project: project,
 		State:   protocol.StateRunning,
 	})
-	m.sessions.Sessions.Set(list)
-	att := slices.Clone(ggui.Peek(m.sessions.Attached))
+	signal.Set(m.sessions.Sessions, list)
+	att := slices.Clone(signal.Peek(m.sessions.Attached))
 	if !slices.Contains(att, id) {
 		att = append(att, id)
 	}
-	m.sessions.Attached.Set(att)
+	signal.Set(m.sessions.Attached, att)
 	return link
 }
 
 func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Shortcuts = map[string]string{
 			"toggle_sidebar": "cmd+shift+b",
 		}
@@ -819,14 +820,14 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 	}
 
 	p.Key("cmd+k")
-	if !ggui.Peek(m.pickers.PaletteOpen) {
+	if !signal.Peek(m.pickers.PaletteOpen) {
 		t.Fatal("cmd+k (command_palette) did not open inside non-exclusive mode")
 	}
 	// While Command Palette dialog is open, first Escape closes Command Palette
 	// without exiting passthrough mode!
 	p.Key("escape")
 	p.Frame()
-	if ggui.Peek(m.pickers.PaletteOpen) {
+	if signal.Peek(m.pickers.PaletteOpen) {
 		t.Fatal("Escape did not close Command Palette")
 	}
 	if m.activeKeyMode() != "passthrough" {
@@ -835,21 +836,21 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 
 	// Secondary shortcut cmd+shift+p also opens Command Palette in non-exclusive mode.
 	p.Key("cmd+shift+p")
-	if !ggui.Peek(m.pickers.PaletteOpen) {
+	if !signal.Peek(m.pickers.PaletteOpen) {
 		t.Fatal("secondary cmd+shift+p did not open Command Palette in non-exclusive mode")
 	}
-	m.pickers.PaletteOpen.Set(false)
+	signal.Set(m.pickers.PaletteOpen, false)
 	p.Frame()
 
 	// 2. Normal-mode multi-step sequence (`ctrl+b>d` -> `toggle_details`) completes
 	// step 1 AND step 2 inside non-exclusive mode!
-	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore := signal.Peek(m.chrome.DetailsOpen)
 	p.Key("ctrl+b")
 	if got := m.pendingKeySequence(); got != "ctrl+b" {
 		t.Fatalf("pending sequence = %q, want ctrl+b", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyD)
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("normal-mode sequence ctrl+b>d failed to fire inside non-exclusive mode")
 	}
 	if m.activeKeyMode() != "passthrough" {
@@ -894,18 +895,18 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 	if m.activeKeyMode() != "oneshot_pass" {
 		t.Fatalf("activeKeyMode = %q, want oneshot_pass", m.activeKeyMode())
 	}
-	sidebarBefore := ggui.Peek(m.chrome.SidebarOpen)
+	sidebarBefore := signal.Peek(m.chrome.SidebarOpen)
 	p.Key("cmd+shift+b")
-	if ggui.Peek(m.chrome.SidebarOpen) == sidebarBefore {
+	if signal.Peek(m.chrome.SidebarOpen) == sidebarBefore {
 		t.Fatal("cmd+shift+b did not fire inside oneshot_pass")
 	}
 	if m.activeKeyMode() != "oneshot_pass" {
 		t.Fatal("oneshot_pass exited prematurely on 1-step normal fallback")
 	}
-	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore = signal.Peek(m.chrome.DetailsOpen)
 	p.Key("ctrl+b")
 	p.Type(ggui.Mods{}, ggui.KeyD)
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("ctrl+b>d did not fire inside oneshot_pass")
 	}
 	if m.activeKeyMode() != "oneshot_pass" {
@@ -934,7 +935,7 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 	}))
 
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Shortcuts = map[string]string{
 			"toggle_sidebar": "cmd+shift+b",
 		}
@@ -979,9 +980,9 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 		t.Fatalf("expected SuppressIME to skip terminal IME.Update during bare-key mode, got %d updates", got)
 	}
 
-	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore := signal.Peek(m.chrome.DetailsOpen)
 	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("bare key 'd' did not toggle details while terminal was focused")
 	}
 	if got := link1.typed(); got != "" {
@@ -999,20 +1000,20 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 	m.showTab(docID)
 	p.Frame()
 	docModel := m.layout.docModel(docID)
-	textBefore := ggui.Peek(docModel.text)
-	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	textBefore := signal.Peek(docModel.text)
+	detailsBefore = signal.Peek(m.chrome.DetailsOpen)
 	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
 	p.Frame()
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("bare key 'd' did not toggle details while code editor was focused")
 	}
-	if got := ggui.Peek(docModel.text); got != textBefore {
+	if got := signal.Peek(docModel.text); got != textBefore {
 		t.Fatalf("consumed bare key 'd' leaked into code editor: got %q, want %q", got, textBefore)
 	}
 	p.TypeText(ggui.Mods{}, ggui.KeyY, "y")
 	p.Frame()
-	if !strings.Contains(ggui.Peek(docModel.text), "y") {
-		t.Fatalf("unbound key 'y' did not insert into code editor (appRunning=true): got %q", ggui.Peek(docModel.text))
+	if !strings.Contains(signal.Peek(docModel.text), "y") {
+		t.Fatalf("unbound key 'y' did not insert into code editor (appRunning=true): got %q", signal.Peek(docModel.text))
 	}
 
 	// 3. Focused TextInput (Find bar): TextInput stays focused (no KeyBlur or
@@ -1037,16 +1038,16 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 		t.Fatalf("expected Find TextInput to retain focus without KeyBlur, got hasFocus=%v focused=%+v", hasFoc, foc)
 	}
 
-	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore = signal.Peek(m.chrome.DetailsOpen)
 	p.Type(ggui.Mods{}, ggui.KeyD)
 	if owner := lastOwner.Load(); owner != nil && owner.h.Commit != nil {
 		owner.h.Commit("d")
 	}
 	p.Frame()
-	if ggui.Peek(m.chrome.DetailsOpen) != detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) != detailsBefore {
 		t.Fatal("bare key 'd' in non-exclusive mode hijacked focused Find TextInput instead of typing")
 	}
-	if got := ggui.Peek(m.overlays.FindText); got != "d" {
+	if got := signal.Peek(m.overlays.FindText); got != "d" {
 		t.Fatalf("bare key 'd' in Find TextInput gave FindText=%q, want \"d\"", got)
 	}
 
@@ -1054,7 +1055,7 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 		owner.h.Commit("z")
 	}
 	p.Frame()
-	if got := ggui.Peek(m.overlays.FindText); got != "dz" {
+	if got := signal.Peek(m.overlays.FindText); got != "dz" {
 		t.Fatalf("unbound key 'z' in passthrough mode gave FindText=%q, want \"dz\"", got)
 	}
 
@@ -1065,14 +1066,14 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 	if m.activeKeyMode() != "" {
 		t.Fatalf("Escape did not exit passthrough mode: %q", m.activeKeyMode())
 	}
-	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore = signal.Peek(m.chrome.DetailsOpen)
 	p.Key("ctrl+b")
 	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
 	p.Frame()
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("ctrl+b>d did not fire while Find TextInput was focused")
 	}
-	if got := ggui.Peek(m.overlays.FindText); got != "dz" {
+	if got := signal.Peek(m.overlays.FindText); got != "dz" {
 		t.Fatalf("sequence step 2 leaked 'd' into Find TextInput: got %q, want \"dz\"", got)
 	}
 }
@@ -1105,7 +1106,7 @@ func (c *countingIMEProxy) Typed(s string) {
 
 func TestPaneFocusAndSplitActionsTransferRealKeyboardFocusAcrossTerminals(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Shortcuts = map[string]string{
 			"toggle_sidebar": "cmd+shift+b",
 		}
@@ -1217,10 +1218,10 @@ func TestPaneFocusAndSplitActionsTransferRealKeyboardFocusAcrossTerminals(t *tes
 	p.TypeText(ggui.Mods{}, ggui.KeyI, "i")
 	p.Frame()
 	launch := m.launchShown()
-	if launch == nil || ggui.Peek(launch.Form).Prompt != "hi" {
+	if launch == nil || signal.Peek(launch.Form).Prompt != "hi" {
 		var gotPrompt string
 		if launch != nil {
-			gotPrompt = ggui.Peek(launch.Form).Prompt
+			gotPrompt = signal.Peek(launch.Form).Prompt
 		}
 		t.Fatalf("typing after split_pane_right did not reach new pane launch prompt: launch=%v prompt=%q", launch, gotPrompt)
 	}
@@ -1301,8 +1302,8 @@ func TestPrefsNormalizePreservesInvalidKeySequencesAndKeyModesVerbatim(t *testin
 	// Settings ▸ Shortcuts sees all validation issues and renders the warning banner!
 	m := newModel(&config.Config{NodeID: "n1", Name: "test", Agents: agentspec.Defaults()}, "")
 	t.Cleanup(func() { m.prefsWriter.wait() })
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("shortcuts")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "shortcuts")
 	p := newShortcutsProbe(t, m)
 	if _, ok := p.Semantics().Find(ggui.RoleText, T("Keymap conflicts or invalid bindings were detected. Run `mako keymap conflicts` for details.")); !ok {
 		t.Fatal("Settings -> Shortcuts failed to render warning banner for hand-edited invalid entries")
@@ -1311,7 +1312,7 @@ func TestPrefsNormalizePreservesInvalidKeySequencesAndKeyModesVerbatim(t *testin
 
 func TestTabChordsWorkInFocusedTerminalEditorAndLaunchView(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.KeySequences = map[string]string{
 			"ctrl+tab":       "next_tab",
 			"ctrl+shift+tab": "prev_tab",
@@ -1354,16 +1355,16 @@ func TestTabChordsWorkInFocusedTerminalEditorAndLaunchView(t *testing.T) {
 	if got := m.layout.peekActiveTab(); got != launchID {
 		t.Fatalf("ctrl+tab from focused code editor gave active tab %q, want %q", got, launchID)
 	}
-	if got := ggui.Peek(m.layout.docModel(docID).text); got != "line1" {
+	if got := signal.Peek(m.layout.docModel(docID).text); got != "line1" {
 		t.Fatalf("ctrl+tab modified code editor text: %q", got)
 	}
 
 	// 3. Active LaunchView (`launchID`, which paints inline RoleOption items):
 	// sequences (`ctrl+b>d`) AND `ctrl+shift+tab` work without being blocked by RoleOption!
-	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore := signal.Peek(m.chrome.DetailsOpen)
 	p.Key("ctrl+b")
 	p.Type(ggui.Mods{}, ggui.KeyD)
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("ctrl+b>d blocked while LaunchView (RoleOption) was visible")
 	}
 	p.Key("ctrl+shift+tab")
@@ -1375,7 +1376,7 @@ func TestTabChordsWorkInFocusedTerminalEditorAndLaunchView(t *testing.T) {
 
 func TestWindowBlurExitsModalModeAndPendingTimerExpiresViaDeadline(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.SequenceTimeoutMs = 100
 		pr.Shortcuts = map[string]string{
 			"toggle_sidebar": "cmd+shift+b",
@@ -1414,7 +1415,7 @@ func TestWindowBlurExitsModalModeAndPendingTimerExpiresViaDeadline(t *testing.T)
 	if m.activeKeyMode() != "resize" || m.pendingKeySequence() != "g" || !m.isKeymapGrabbingKeys() {
 		t.Fatalf("pre-blur state: mode=%q pending=%q grabbing=%v", m.activeKeyMode(), m.pendingKeySequence(), m.isKeymapGrabbingKeys())
 	}
-	winFocused.Set(false)
+	signal.Set(winFocused, false)
 	p.Frame()
 	if m.activeKeyMode() != "" || m.pendingKeySequence() != "" || m.isKeymapGrabbingKeys() {
 		t.Fatalf("after window blur: mode=%q pending=%q grabbing=%v, want all cleared", m.activeKeyMode(), m.pendingKeySequence(), m.isKeymapGrabbingKeys())
@@ -1422,11 +1423,11 @@ func TestWindowBlurExitsModalModeAndPendingTimerExpiresViaDeadline(t *testing.T)
 
 	// 2. Real wall-clock pending timer uses PendingDeadline() and re-arms on an
 	// early timer wakeup instead of stalling in pending state!
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.SequenceTimeoutMs = 150
 		return pr.normalized()
 	})
-	winFocused.Set(true)
+	signal.Set(winFocused, true)
 	p.Frame()
 	p.Key("ctrl+b")
 	if m.pendingKeySequence() != "ctrl+b" {
@@ -1454,7 +1455,7 @@ func TestWindowBlurExitsModalModeAndPendingTimerExpiresViaDeadline(t *testing.T)
 
 func TestSecondaryWindowsSupportSequencesAndModalModes(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Shortcuts = map[string]string{
 			"toggle_sidebar": "cmd+shift+b",
 			"save_file":      "ctrl+b>s",
@@ -1508,7 +1509,7 @@ func TestSecondaryWindowsSupportSequencesAndModalModes(t *testing.T) {
 
 	// 2. Space window executes modal `resize` mode (`ctrl+b>r`, `l`, `Escape`)
 	// on its own split layout without mutating the main window!
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{{ID: "sp-sec", Name: "Secondary"}},
 	})
 	sw := m.openSpaceWindow("sp-sec")
@@ -1599,14 +1600,14 @@ func TestKeymapCatalogParityGGWDChordParityDuplicateSelfBannerResetAllAndKoreanC
 
 	// 3. Settings UI duplicate-self conflict banner (`shortcuts`/default + `key_sequences`
 	// binding the same primary action `new_session` to `cmd+t`) renders the warning banner!
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.KeySequences = map[string]string{
 			"cmd+t": "new_session",
 		}
 		return pr.normalized()
 	})
-	m.settings.Page.Set("settings")
-	m.settings.Section.Set("shortcuts")
+	signal.Set(m.settings.Page, "settings")
+	signal.Set(m.settings.Section, "shortcuts")
 	p := newShortcutsProbe(t, m)
 	if _, ok := p.Semantics().Find(ggui.RoleText, T("Keymap conflicts or invalid bindings were detected. Run `mako keymap conflicts` for details.")); !ok {
 		t.Fatal("duplicate-self primary binding (cmd+t -> new_session in default + key_sequences) did not render conflict warning banner")
@@ -1614,7 +1615,7 @@ func TestKeymapCatalogParityGGWDChordParityDuplicateSelfBannerResetAllAndKoreanC
 
 	// 4. `resetAllShortcuts()` resets primary overrides while preserving
 	// non-primary and `action:<id>` entries in `Prefs.Shortcuts`.
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Shortcuts = map[string]string{
 			"toggle_sidebar": "cmd+shift+b",
 			"next_tab":       "ctrl+tab",
@@ -1625,7 +1626,7 @@ func TestKeymapCatalogParityGGWDChordParityDuplicateSelfBannerResetAllAndKoreanC
 	})
 	m.syncShortcuts()
 	m.resetAllShortcuts()
-	gotShortcuts := ggui.Peek(m.Prefs).Shortcuts
+	gotShortcuts := signal.Peek(m.Prefs).Shortcuts
 	if _, hasPrimary := gotShortcuts["toggle_sidebar"]; hasPrimary {
 		t.Fatalf("resetAllShortcuts left primary override toggle_sidebar: %#v", gotShortcuts)
 	}
@@ -1637,7 +1638,7 @@ func TestKeymapCatalogParityGGWDChordParityDuplicateSelfBannerResetAllAndKoreanC
 	// verify Korean strings render instead of raw English "shadows ..." / "duplicate of ...".
 	i18n.Set("ko")
 	t.Cleanup(func() { i18n.Set("en") })
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Language = "ko"
 		pr.KeySequences = map[string]string{
 			"ctrl+g":   "focus_pane_right",
@@ -1657,7 +1658,7 @@ func TestKeymapCatalogParityGGWDChordParityDuplicateSelfBannerResetAllAndKoreanC
 
 func TestDetachTabRestrictedToSessionTabs(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.KeySequences = map[string]string{
 			"ctrl+b>d": "detach_tab",
 		}
@@ -1668,7 +1669,7 @@ func TestDetachTabRestrictedToSessionTabs(t *testing.T) {
 	// 1. Dirty file editor tab must NOT be closed or orphaned by detach_tab.
 	docID := seedDocTab(m, "/tmp/dirty.go", "package main\n", false)
 	m.showTab(docID)
-	m.layout.docs[docID].text.Set("package main\n// unsaved edit\n")
+	signal.Set(m.layout.docs[docID].text, "package main\n// unsaved edit\n")
 	m.docEdited(docID, "package main\n// unsaved edit\n")
 	p.Frame()
 	if d, ok := m.doc(docID); !ok || !d.Dirty {
@@ -1720,7 +1721,7 @@ func TestDetachTabRestrictedToSessionTabs(t *testing.T) {
 	if got := m.layout.peekActiveTab(); got != plugID {
 		t.Fatalf("detach_tab closed plugin tab: active=%q, want %q", got, plugID)
 	}
-	if _, ok := m.layout.PluginTabs.Get()[plugID]; !ok {
+	if _, ok := signal.Get(m.layout.PluginTabs)[plugID]; !ok {
 		t.Fatalf("plugin tab entry %q missing from layout.PluginTabs", plugID)
 	}
 
@@ -1744,7 +1745,7 @@ func TestDetachTabRestrictedToSessionTabs(t *testing.T) {
 
 func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.KeySequences = map[string]string{
 			"alt+left": "focus_pane_left",
 			"cmd+a>d":  "toggle_details",
@@ -1766,10 +1767,10 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 		conn2.Close()
 	})
 	m.sessions.conns["s2"] = conn2
-	m.sessions.Attached.Update(func(prev []string) []string {
+	signal.Update(m.sessions.Attached, func(prev []string) []string {
 		return append(slices.Clone(prev), "s2")
 	})
-	m.sessions.Sessions.Update(func(prev []*protocol.SessionInfo) []*protocol.SessionInfo {
+	signal.Update(m.sessions.Sessions, func(prev []*protocol.SessionInfo) []*protocol.SessionInfo {
 		return append(slices.Clone(prev), &protocol.SessionInfo{
 			Id:      "s2",
 			Agent:   "claude",
@@ -1798,7 +1799,7 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 	p.Text("hello world")
 	p.Frame()
 	draft := m.chatState("s2").draft
-	if got := ggui.Peek(draft); got != "hello world" {
+	if got := signal.Peek(draft); got != "hello world" {
 		t.Fatalf("composer draft = %q, want \"hello world\"", got)
 	}
 	link1.typed()
@@ -1816,7 +1817,7 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 	if got := link1.typed(); !strings.Contains(got, "x") {
 		t.Fatalf("typing after Alt+Left from composer did not reach left terminal: s1=%q", got)
 	}
-	if got := ggui.Peek(draft); got != "hello world" {
+	if got := signal.Peek(draft); got != "hello world" {
 		t.Fatalf("typing after Alt+Left stayed in right pane composer: draft=%q", got)
 	}
 
@@ -1830,23 +1831,23 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 	}
 	p.Click(composerNode.Center())
 	p.Frame()
-	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore := signal.Peek(m.chrome.DetailsOpen)
 	p.Key("cmd+a")
 	if got := m.pendingKeySequence(); !sameShortcutChord(got, "cmd+a") {
 		t.Fatalf("pending sequence after cmd+a in composer = %q, want cmd+a", got)
 	}
 	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
 	p.Frame()
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("cmd+a>d did not toggle details while composer was focused")
 	}
-	if got := ggui.Peek(draft); got != "hello world" {
+	if got := signal.Peek(draft); got != "hello world" {
 		t.Fatalf("cmd+a>d selected/replaced composer draft: got %q, want \"hello world\"", got)
 	}
 
 	// 3. Focus the Find TextInput and trigger `ctrl+a > c` (`new_session`): opens
 	// a new launch tab without leaking 'c' into FindText.
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	m.showTab("s1")
 	m.openFind()
 	p.Frame()
@@ -1855,7 +1856,7 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 	}
 	p.Text("abc")
 	p.Frame()
-	if got := ggui.Peek(m.overlays.FindText); got != "abc" {
+	if got := signal.Peek(m.overlays.FindText); got != "abc" {
 		foc, hasFoc := p.Semantics().Focused()
 		t.Fatalf("initial FindText = %q, want \"abc\" (hasFocus=%v focused=%+v)", got, hasFoc, foc)
 	}
@@ -1865,7 +1866,7 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 	if !isLaunchTab(m.layout.peekActiveTab()) {
 		t.Fatalf("ctrl+a>c while Find TextInput focused did not open launch tab: active=%q", m.layout.peekActiveTab())
 	}
-	if got := ggui.Peek(m.overlays.FindText); got != "abc" {
+	if got := signal.Peek(m.overlays.FindText); got != "abc" {
 		t.Fatalf("ctrl+a>c mutated FindText: got %q, want \"abc\"", got)
 	}
 }
@@ -1883,7 +1884,7 @@ func newShortcutsWindowProbe(t *testing.T, m *model) *ggui.WindowProbe {
 
 func TestKeymapWindowsComeToRestWithoutInfiniteOnFrameLoop(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.CursorBlink = false
 		pr.SequenceTimeoutMs = 300
 		pr.KeySequences = map[string]string{
@@ -1983,7 +1984,7 @@ func TestOrderedIMETextBeforeKeyPressInNonExclusiveBareKeyMode(t *testing.T) {
 	}))
 
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.CursorBlink = false
 		pr.KeySequences = map[string]string{
 			"ctrl+m": "mode:passthrough",
@@ -2032,18 +2033,18 @@ func TestOrderedIMETextBeforeKeyPressInNonExclusiveBareKeyMode(t *testing.T) {
 	//   and leaks ZERO bytes to PTY!
 	// - Unbound burst `["a", "d", "b"]` in ordered `[Text, Key]` sequence sends
 	//   "ab" directly to PTY (even though IME.Typed is a no-op!) and toggles details!
-	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore := signal.Peek(m.chrome.DetailsOpen)
 	wp.Text("d")
 	wp.Key("d")
 	wp.Step(16 * time.Millisecond)
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("ordered [Text, Key] bare 'd' did not toggle details on terminal")
 	}
 	if got := link1.typed(); got != "" {
 		t.Fatalf("ordered [Text, Key] consumed bare 'd' leaked %q into terminal PTY!", got)
 	}
 
-	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore = signal.Peek(m.chrome.DetailsOpen)
 	wp.Text("a")
 	wp.Key("a")
 	wp.Text("d")
@@ -2051,7 +2052,7 @@ func TestOrderedIMETextBeforeKeyPressInNonExclusiveBareKeyMode(t *testing.T) {
 	wp.Text("b")
 	wp.Key("b")
 	wp.Step(16 * time.Millisecond)
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("ordered burst 'd' did not toggle details on terminal")
 	}
 	if got := link1.typed(); got != "ab" {
@@ -2067,16 +2068,16 @@ func TestOrderedIMETextBeforeKeyPressInNonExclusiveBareKeyMode(t *testing.T) {
 	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
 	wp.Run(16*time.Millisecond, 10)
 	docModel := m.layout.docModel(docID)
-	textBefore := ggui.Peek(docModel.text)
+	textBefore := signal.Peek(docModel.text)
 
-	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	detailsBefore = signal.Peek(m.chrome.DetailsOpen)
 	wp.Text("d")
 	wp.Key("d")
 	wp.Step(16 * time.Millisecond)
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+	if signal.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("ordered [Text, Key] bare 'd' did not toggle details on code editor")
 	}
-	if got := ggui.Peek(docModel.text); got != textBefore {
+	if got := signal.Peek(docModel.text); got != textBefore {
 		t.Fatalf("ordered [Text, Key] consumed bare 'd' leaked into code editor: got %q, want %q", got, textBefore)
 	}
 	if info, ok := m.doc(docID); !ok || info.Dirty {
@@ -2086,14 +2087,14 @@ func TestOrderedIMETextBeforeKeyPressInNonExclusiveBareKeyMode(t *testing.T) {
 	wp.Text("y")
 	wp.Key("y")
 	wp.Step(16 * time.Millisecond)
-	if got := ggui.Peek(docModel.text); !strings.Contains(got, "y") {
+	if got := signal.Peek(docModel.text); !strings.Contains(got, "y") {
 		t.Fatalf("ordered [Text, Key] unbound 'y' (appRunning=true) did not insert into code editor: got %q", got)
 	}
 }
 
 func TestSamePaneFocusActionsDoNotLeakFocusingPane(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Prefs.Update(func(pr prefs) prefs {
+	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.Shortcuts = map[string]string{
 			"toggle_sidebar": "cmd+shift+b",
 		}
@@ -2173,8 +2174,8 @@ func TestSamePaneFocusActionsDoNotLeakFocusingPane(t *testing.T) {
 	// TextInput does not claim bare Tab), and press Tab until focus reaches the
 	// right pane: paneWatchFor(rightPaneID).OnFocus MUST update FocusGroup to
 	// rightPaneID (which would be blocked if m.layout.focusingPane leaked!).
-	m.chrome.SidebarOpen.Set(false)
-	m.chrome.DetailsOpen.Set(false)
+	signal.Set(m.chrome.SidebarOpen, false)
+	signal.Set(m.chrome.DetailsOpen, false)
 	m.focusGroup(rightPaneID)
 	m.openNew("", "")
 	m.focusGroup(leftPaneID)

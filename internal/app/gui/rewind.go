@@ -10,7 +10,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
@@ -178,9 +180,9 @@ func (m *model) openRewindDialogAt(id string, info *protocol.SessionInfo, msg *p
 	st.Code, st.CodeNote = code, note
 	st.Turn, st.Texts = turnPrompt{}, map[string]string{}
 	state := m.chatState(id)
-	messages := chatMessages(ggui.Peek(state.result), ggui.Peek(state.older))
+	messages := chatMessages(signal.Peek(state.result), signal.Peek(state.older))
 	var sent []string
-	for _, p := range ggui.Peek(state.pending) {
+	for _, p := range signal.Peek(state.pending) {
 		sent = append(sent, p.Text)
 	}
 	st.Turn, _ = userTurnPrompt(messages, sent, at.UserTurnIndex)
@@ -189,12 +191,12 @@ func (m *model) openRewindDialogAt(id string, info *protocol.SessionInfo, msg *p
 			st.Texts[gitops.PromptKey(msg.GetText())] = msg.GetText()
 		}
 	}
-	st.Checkpoints.Set(nil)
-	st.Selected.Set("")
-	st.Own.Set("")
-	st.Err.Set("")
-	st.Loading.Set(code)
-	st.Open.Set(true)
+	signal.Set(st.Checkpoints, nil)
+	signal.Set(st.Selected, "")
+	signal.Set(st.Own, "")
+	signal.Set(st.Err, "")
+	signal.Set(st.Loading, code)
+	signal.Set(st.Open, true)
 	if !code {
 		return
 	}
@@ -213,10 +215,10 @@ func (m *model) openRewindDialogAt(id string, info *protocol.SessionInfo, msg *p
 // gen asked for, choosing the message's own if there is one.
 func (m *model) rewindListed(gen int, res *protocol.GitResult, err error) {
 	st := m.overlays.Rewind
-	if st.gen != gen || !ggui.Peek(st.Open) {
+	if st.gen != gen || !signal.Peek(st.Open) {
 		return // the dialog was closed, or opened for another message
 	}
-	st.Loading.Set(false)
+	signal.Set(st.Loading, false)
 	var list []gitops.CheckpointEntry
 	if err == nil {
 		if raw := strings.TrimSpace(res.GetOutput()); raw != "" {
@@ -224,30 +226,30 @@ func (m *model) rewindListed(gen int, res *protocol.GitResult, err error) {
 		}
 	}
 	if err != nil {
-		st.Err.Set(nodeErr(err))
+		signal.Set(st.Err, nodeErr(err))
 		return
 	}
 	own := turnCheckpoint(list, st.Turn)
-	st.Own.Set(own)
-	st.Selected.Set(own)
-	st.Checkpoints.Set(list)
+	signal.Set(st.Own, own)
+	signal.Set(st.Selected, own)
+	signal.Set(st.Checkpoints, list)
 }
 
 // closeRewindDialog closes the dialog, and leaves a listing still on its
 // way unheard.
 func (m *model) closeRewindDialog() {
 	m.overlays.Rewind.gen++
-	m.overlays.Rewind.Open.Set(false)
+	signal.Set(m.overlays.Rewind.Open, false)
 }
 
 // restoreCodeCheckpoint puts the session's files back as checkpoint cp has
 // them, reads the open diffs again, and runs after once it has.
 func (m *model) restoreCodeCheckpoint(info *protocol.SessionInfo, cp gitops.CheckpointEntry, after func()) {
-	if ggui.Peek(m.overlays.Rewind.Restoring) {
+	if signal.Peek(m.overlays.Rewind.Restoring) {
 		m.toaster.Push(ui.Toast(T("Could not restore code checkpoint"), T("Another code restore is already in progress.")).Destructive())
 		return
 	}
-	m.overlays.Rewind.Restoring.Set(true)
+	signal.Set(m.overlays.Rewind.Restoring, true)
 	m.restoreCodeCheckpointReserved(info, cp, after)
 }
 
@@ -261,7 +263,7 @@ func (m *model) restoreCodeCheckpointReserved(info *protocol.SessionInfo, cp git
 	fetch(m, 30*time.Second, func(ctx context.Context, c *client.Client) (*protocol.GitResult, error) {
 		return c.GitRun(ctx, req)
 	}, func(res *protocol.GitResult, err error) {
-		m.overlays.Rewind.Restoring.Set(false)
+		signal.Set(m.overlays.Rewind.Restoring, false)
 		// A restore that fails part way has changed files too.
 		m.rereadDiffChanges(info.GetNodeId())
 		if err != nil {
@@ -284,15 +286,15 @@ func (m *model) restoreCodeCheckpointReserved(info *protocol.SessionInfo, cp git
 // so a concurrent code restore cannot cause the post-fork restore to be silently
 // skipped. If RewindSession fails, the reservation is released and no files change.
 func (m *model) startCombinedRewind(sid string, info *protocol.SessionInfo, msgID string, convTurnIdx int, prompt string, cp gitops.CheckpointEntry) {
-	if ggui.Peek(m.overlays.Rewind.Restoring) {
+	if signal.Peek(m.overlays.Rewind.Restoring) {
 		m.toaster.Push(ui.Toast(T("Could not restore code checkpoint"), T("Another code restore is already in progress.")).Destructive())
 		return
 	}
-	m.overlays.Rewind.Restoring.Set(true)
+	signal.Set(m.overlays.Rewind.Restoring, true)
 	m.rewindSessionThen(sid, info, msgID, convTurnIdx, prompt, func() {
 		m.restoreCodeCheckpointReserved(info, cp, nil)
 	}, func() {
-		m.overlays.Rewind.Restoring.Set(false)
+		signal.Set(m.overlays.Rewind.Restoring, false)
 	})
 }
 
@@ -339,15 +341,15 @@ func rewindConversationTurnIndex(turnIdx int, fullHistory bool, messageID string
 func rewindDialog(m *model) ggui.Widget {
 	st := m.overlays.Rewind
 	body := ggui.Reactive(func() ggui.Widget {
-		if !st.Open.Get() || st.Info == nil {
-			return widget.Box()
+		if !signal.Get(st.Open) || st.Info == nil {
+			return widget.EmptyBox()
 		}
-		loading := st.Loading.Get()
-		restoring := st.Restoring.Get()
-		checkpoints := st.Checkpoints.Get()
-		selectedKey := st.Selected.Get()
-		own := st.Own.Get()
-		errText := st.Err.Get()
+		loading := signal.Get(st.Loading)
+		restoring := signal.Get(st.Restoring)
+		checkpoints := signal.Get(st.Checkpoints)
+		selectedKey := signal.Get(st.Selected)
+		own := signal.Get(st.Own)
+		errText := signal.Get(st.Err)
 
 		intro := T("Choose what to rewind from right before this message. A safety snapshot is always saved before restoring files.")
 		if !st.Code {
@@ -412,7 +414,7 @@ func rewindDialog(m *model) ggui.Widget {
 		convTurnIdx := rewindConversationTurnIndex(turnIdx, fullHistory, msgID, supportsParity)
 		var buttons []ggui.Widget
 		if st.CanConv && hasCP {
-			buttons = append(buttons, ui.Button(T("Rewind conversation & code"), func() {
+			buttons = append(buttons, ui.Button(T("Rewind conversation & code"), func(ggui.UI) {
 				m.closeRewindDialog()
 				// Reserve Restoring and rewind the conversation FIRST so a
 				// rejected conversation RPC never changes files and a successful
@@ -421,7 +423,7 @@ func rewindDialog(m *model) ggui.Widget {
 			}))
 		}
 		if st.CanConv {
-			btn := ui.Button(T("Conversation only"), func() {
+			btn := ui.Button(T("Conversation only"), func(ggui.UI) {
 				m.closeRewindDialog()
 				m.rewindSession(sid, info, msgID, convTurnIdx, prompt)
 			})
@@ -431,7 +433,7 @@ func rewindDialog(m *model) ggui.Widget {
 			buttons = append(buttons, btn)
 		}
 		if hasCP {
-			btn := ui.Button(T("Code only"), func() {
+			btn := ui.Button(T("Code only"), func(ggui.UI) {
 				m.closeRewindDialog()
 				m.restoreCodeCheckpoint(info, selected, nil)
 			})
@@ -440,10 +442,10 @@ func rewindDialog(m *model) ggui.Widget {
 			}
 			buttons = append(buttons, btn)
 		}
-		buttons = append(buttons, ui.Button(T("Cancel"), m.closeRewindDialog).Ghost())
+		buttons = append(buttons, ui.Button(T("Cancel"), signal.Action(m.closeRewindDialog)).Ghost())
 
 		rows = append(rows, widget.Wrap(buttons...).Gap(8).RunGap(8).Align(widget.AlignCenter))
 		return widget.Column(rows...).Gap(12).Stretch()
 	})
-	return keyedDialog(st.Open, body).Title(T("Rewind from here")).Width(480)
+	return surface.Present(st.Open, ui.Dialog(T("Rewind from here"), skin.ScrollControls(body)).Width(480))
 }

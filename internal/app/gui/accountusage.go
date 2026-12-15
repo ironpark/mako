@@ -16,7 +16,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -181,7 +183,7 @@ func newAccountUsageState() *accountUsageState {
 // at a time, as Sessions counts.
 func (m *model) refreshSessionUsages() {
 	st := m.AccountUsage
-	if ggui.Peek(st.Sessions).running() {
+	if signal.Peek(st.Sessions).running() {
 		return
 	}
 	nodes := m.sessions.peekNodes()
@@ -191,7 +193,7 @@ func (m *model) refreshSessionUsages() {
 			ids = append(ids, s.GetId())
 		}
 	}
-	st.Sessions.Set(usageRefresh{Total: len(ids)})
+	signal.Set(st.Sessions, usageRefresh{Total: len(ids)})
 	next := 0
 	var ask func()
 	ask = func() {
@@ -201,7 +203,7 @@ func (m *model) refreshSessionUsages() {
 		id := ids[next]
 		next++
 		m.loadUsageThen(id, m.usageState(id), func() {
-			st.Sessions.Update(func(r usageRefresh) usageRefresh { r.Done++; return r })
+			signal.Update(st.Sessions, func(r usageRefresh) usageRefresh { r.Done++; return r })
 			ask()
 		})
 	}
@@ -213,14 +215,14 @@ func (m *model) refreshSessionUsages() {
 // setDefaultAgent makes target the agent new sessions start with, ahead
 // of the one the last session started with.
 func (m *model) setDefaultAgent(target string) {
-	m.Prefs.Update(func(p prefs) prefs { p.DefaultAgent = target; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.DefaultAgent = target; return p })
 	m.sessions.clearLastAgent()
 	m.toaster.Push(ui.Toast(T("Default agent updated"), targetLabel(target)))
 }
 
 func (m *model) openAccountUsage() {
-	m.AccountUsage.Open.Set(true)
-	if ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
+	signal.Set(m.AccountUsage.Open, true)
+	if signal.Peek(m.Prefs).AccountUsageAutoRefresh {
 		m.loadAccountUsage(false)
 	}
 }
@@ -239,9 +241,9 @@ func (m *model) loadAccountUsageMode(refresh, cachedOnly bool) {
 	if st == nil || st.inFlight || m.post == nil {
 		return
 	}
-	if !refresh && !cachedOnly && !st.dataCachedOnly && ggui.Peek(st.Data) != nil {
+	if !refresh && !cachedOnly && !st.dataCachedOnly && signal.Peek(st.Data) != nil {
 		// Re-use fresh snapshot if fetched recently.
-		data := ggui.Peek(st.Data)
+		data := signal.Peek(st.Data)
 		var newest int64
 		for _, a := range data.GetAccounts() {
 			if a.GetFetchedAt() > newest {
@@ -254,27 +256,27 @@ func (m *model) loadAccountUsageMode(refresh, cachedOnly bool) {
 	}
 	st.inFlight = true
 	if !cachedOnly {
-		st.Loading.Set(true)
+		signal.Set(st.Loading, true)
 	}
 	if refresh {
-		st.Err.Set("")
+		signal.Set(st.Err, "")
 	}
 	fetch(m, 25*time.Second, func(ctx context.Context, c *client.Client) (*protocol.AccountUsage, error) {
 		return c.ReadAccountUsage(ctx, &protocol.ReadAccountUsage{Refresh: refresh, CachedOnly: cachedOnly})
 	}, func(res *protocol.AccountUsage, err error) {
 		st.inFlight = false
-		st.Loading.Set(false)
+		signal.Set(st.Loading, false)
 		if err != nil {
 			if !cachedOnly {
-				st.Err.Set(nodeErr(err))
+				signal.Set(st.Err, nodeErr(err))
 			}
 			return
 		}
-		st.Err.Set("")
-		if !cachedOnly || ggui.Peek(st.Data) == nil {
+		signal.Set(st.Err, "")
+		if !cachedOnly || signal.Peek(st.Data) == nil {
 			st.dataCachedOnly = cachedOnly
 		}
-		st.Data.Set(res)
+		signal.Set(st.Data, res)
 	})
 }
 
@@ -282,7 +284,7 @@ func (m *model) loadAccountUsageMode(refresh, cachedOnly bool) {
 // global account quota overview across Claude, Codex, and Antigravity.
 func accountUsageButton(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		data := m.AccountUsage.Data.Get()
+		data := signal.Get(m.AccountUsage.Data)
 		now := m.sessions.minute()
 		peak := peakAccountUsageShare(data, now)
 		c := shareColor(peak, skin.Muted)
@@ -290,7 +292,7 @@ func accountUsageButton(m *model) ggui.Widget {
 		if summary := compactAccountUsageSummary(data, now); summary != "" {
 			tip += "\n" + summary
 		}
-		btn := ui.ButtonWith(icon("radar").Color(c), m.openAccountUsage).Ghost().Pad(6).Radius(6).Name(T("Account usage & quotas"))
+		btn := ui.ButtonWith(icon("radar").Color(c), signal.Action(m.openAccountUsage)).Ghost().Pad(6).Radius(6).Name(T("Account usage & quotas"))
 		return ui.Tooltip(btn, tip)
 	})
 }
@@ -350,14 +352,14 @@ func accountUsageDialog(m *model) ggui.Widget {
 	st := m.AccountUsage
 	tab := ggui.State("quotas")
 	autoRefresh := prefField(m, func(p *prefs) *bool { return &p.AccountUsageAutoRefresh })
-	ggui.Effect(func() ggui.Cleanup {
-		if !st.Open.Get() {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if !read.Get(st.Open) {
 			return nil
 		}
-		if tab.Get() == "analytics" {
-			m.loadUsageAnalytics(st.AnalyticsPeriod.Get())
+		if read.Get(tab) == "analytics" {
+			m.loadUsageAnalytics(read.Get(st.AnalyticsPeriod))
 		}
-		if !autoRefresh.Get() {
+		if !read.Get(autoRefresh) {
 			m.sessions.usagesRev()
 			m.loadAccountUsageCached()
 			return nil
@@ -370,20 +372,20 @@ func accountUsageDialog(m *model) ggui.Widget {
 
 	body := ggui.Reactive(func() ggui.Widget {
 		// Built as it opens, so what it reads is as it is then.
-		if !st.Open.Get() {
-			return widget.Box()
+		if !signal.Get(st.Open) {
+			return widget.EmptyBox()
 		}
-		data := st.Data.Get()
-		loading := st.Loading.Get()
-		errText := st.Err.Get()
+		data := signal.Get(st.Data)
+		loading := signal.Get(st.Loading)
+		errText := signal.Get(st.Err)
 		now := m.sessions.minute()
-		prefsVal := m.Prefs.Get()
+		prefsVal := signal.Get(m.Prefs)
 		mode := prefsVal.UsageDisplay
-		curTab := tab.Get()
+		curTab := signal.Get(tab)
 		defaultAgent := cmp.Or(prefsVal.DefaultAgent, "claude")
 
 		tabBtn := func(id, label string) ggui.Widget {
-			b := ui.Button(label, func() { tab.Set(id) }).Pad(4, 10).Radius(7)
+			b := ui.Button(label, func(turn ggui.UI) { turn.Set(tab, id) }).Pad(4, 10).Radius(7)
 			if curTab != id {
 				b = b.Ghost()
 			}
@@ -406,7 +408,7 @@ func accountUsageDialog(m *model) ggui.Widget {
 		topBar := widget.Row(
 			widget.Expanded(muted(widget.Text(T("Session-independent quota across installed agents.")).Size(12.5))),
 			ui.Switch(autoRefresh, T("Auto-refresh")).Name(T("Auto-refresh")),
-			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12.5)).Gap(6).Align(widget.AlignCenter), func() {
+			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12.5)).Gap(6).Align(widget.AlignCenter), func(ggui.UI) {
 				m.loadAccountUsage(true)
 			}).Ghost().Pad(4, 8).Radius(6).Disabled(loading).Name(T("Refresh")),
 		).Gap(10).Align(widget.AlignCenter)
@@ -421,7 +423,7 @@ func accountUsageDialog(m *model) ggui.Widget {
 			}
 			if fallback != "" {
 				fb := fallback
-				warnItems = append(warnItems, ui.Button(Tf("Switch default to %s", targetLabel(fb)), func() {
+				warnItems = append(warnItems, ui.Button(Tf("Switch default to %s", targetLabel(fb)), func(ggui.UI) {
 					m.setDefaultAgent(fb)
 				}).Pad(4, 10).Radius(6))
 			}
@@ -445,7 +447,7 @@ func accountUsageDialog(m *model) ggui.Widget {
 				).Gap(8).Align(widget.AlignCenter)).Pad(20, 0))
 			} else if errText == "" {
 				emptyMsg := T("No account quota data available yet.")
-				if data == nil || !autoRefresh.Get() {
+				if data == nil || !signal.Get(autoRefresh) {
 					emptyMsg = T("Click Refresh or turn on Auto-refresh to check account quotas.")
 				}
 				rows = append(rows, muted(widget.Text(emptyMsg).Size(13)))
@@ -458,8 +460,8 @@ func accountUsageDialog(m *model) ggui.Widget {
 		return widget.Column(rows...).Gap(10).Stretch()
 	})
 	// Many accounts or projects scroll, in a window of any height.
-	content := widget.Box(skin.Scroll(body).Shrink()).MaxHeight(accountUsageMaxHeight)
-	return keyedDialog(st.Open, content).Title(T("Account usage & quotas")).Width(660)
+	content := widget.Box(widget.HugY(skin.Scroll(body))).MaxHeight(accountUsageMaxHeight)
+	return surface.Present(st.Open, ui.Dialog(T("Account usage & quotas"), skin.ScrollControls(content)).Width(660))
 }
 
 // accountUsageMaxHeight is the most of the window the Account usage
@@ -479,7 +481,7 @@ func projectSessionUsageSection(m *model) ggui.Widget {
 		usageBySession := map[string]*protocol.Usage{}
 		for _, s := range sessions {
 			if us := m.sessions.usageOf(s.GetId()); us != nil {
-				if u := us.usage.Get(); u != nil {
+				if u := signal.Get(us.usage); u != nil {
 					usageBySession[s.GetId()] = u
 				}
 			}
@@ -544,7 +546,7 @@ func accountUsageCard(m *model, acc *protocol.AgentAccountUsage, now time.Time, 
 	}
 	headItems = append(headItems, widget.Spacer())
 	if acc.GetStatus() == "available" && !isDefault {
-		headItems = append(headItems, ui.Button(T("Set as default"), func() {
+		headItems = append(headItems, ui.Button(T("Set as default"), func(ggui.UI) {
 			m.setDefaultAgent(name)
 		}).Ghost().Pad(3, 8).Radius(6))
 	}
@@ -622,7 +624,7 @@ func accountLimitRow(lim *protocol.AccountLimit, now time.Time, displayMode stri
 	bar := &quotaBar{share: share, fill: barColor}
 	return widget.Column(
 		widget.Row(meta...).Gap(8).Align(widget.AlignCenter),
-		bar,
+		surface.Widget(bar),
 	).Gap(4).Stretch()
 }
 

@@ -18,12 +18,12 @@ const (
 // Scroll leaves layout, clipping, hit testing and dragging to ggui. Its thumb
 // reads the fade of this viewport, independently of any nested scrolls.
 func Scroll(child ggui.Widget) *widget.ScrollWidget {
-	content := &scrollContent{Widget: child}
-	return widget.Scroll(content).Bar(&content.ink)
+	content := &scrollContent{child: child}
+	return widget.Scroll(ggui.FromFuncs(content.Layout, content.Paint)).Bar(&content.ink)
 }
 
 type scrollContent struct {
-	ggui.Widget
+	child    ggui.Widget
 	ink      scrollbarInk
 	env      ggui.Env
 	viewport widget.ScrollViewport
@@ -35,7 +35,7 @@ func (s *scrollContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.ink.show()
 	}
 	s.env, s.viewport = env, v
-	return s.Widget.Layout(c, env)
+	return ggui.MeasureWidget(s.child, c, env)
 }
 
 func (s *scrollContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -56,27 +56,30 @@ func (s *scrollContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if overflow && !always {
 		s.ink.hover(dst.PointerIn(track) || s.ink.hovered && dst.PointerPressed())
 	}
-	dst.Paint(s.Widget, r)
+	dst.Paint(s.child, r)
 }
 
 // ScrollControls supplies the same policy to controls whose scrolling is
 // internal to ggui, such as multiline inputs and popup lists.
-func ScrollControls(child ggui.Widget) ggui.Widget { return &scrollControls{Widget: child} }
+func ScrollControls(child ggui.Widget) ggui.Widget {
+	s := &scrollControls{child: child}
+	return ggui.FromFuncs(s.Layout, s.Paint)
+}
 
 type scrollControls struct {
-	ggui.Widget
-	ink scrollbarInk
+	child ggui.Widget
+	ink   scrollbarInk
 }
 
 func (s *scrollControls) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	style := env.ScrollStyle()
 	style.Color = &s.ink
-	return s.Widget.Layout(c, env.With(ggui.ScrollStyleKey, style))
+	return ggui.MeasureWidget(s.child, c, env.With(ggui.ScrollStyleKey, style))
 }
 
 func (s *scrollControls) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.ObserveInput(r, s.ink.show)
-	dst.Paint(s.Widget, r)
+	dst.Paint(s.child, r)
 }
 
 type scrollbarInk struct {
@@ -93,7 +96,7 @@ func (s *scrollbarInk) hover(active bool) {
 	s.hovered = active
 }
 
-func (s *scrollbarInk) RGBA() (r, g, b, a uint32) { return s.Resolve(ggui.Untrack(ggui.UseEnv)).RGBA() }
+func (s *scrollbarInk) RGBA() (r, g, b, a uint32) { return s.Resolve(ggui.Env{}).RGBA() }
 
 func (s *scrollbarInk) Resolve(env ggui.Env) color.Color {
 	always, _ := env.Get(AlwaysShowScrollbars)

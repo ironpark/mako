@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
@@ -68,7 +70,7 @@ type blockView struct {
 	Accessory ggui.Widget
 	// Menu adds items to the header ⋯ menu and to the tab's context menu
 	// (Reload, Pin scope ▸ …).
-	Menu func() []ggui.Widget
+	Menu func() []ui.MenuEntry
 	// TitleInTools: Tools replace the title in the dock header (a plugin's
 	// chrome = "toolbar", e.g. Git's branch dropdown).
 	TitleInTools bool
@@ -131,7 +133,7 @@ func (r *blockRegistry) replaceOf(prefix string, defs []blockDef) bool {
 		}
 	}
 	if changed {
-		r.rev.Update(func(n int) int { return n + 1 })
+		signal.Update(r.rev, func(n int) int { return n + 1 })
 	}
 	return changed
 }

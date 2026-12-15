@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -40,7 +41,7 @@ func ompFormApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget 
 	submit := func() {
 		data := make(map[string]json.RawMessage, len(drafts))
 		ok := true
-		issue.Set("")
+		signal.Set(issue, "")
 		for _, draft := range drafts {
 			value, err := draft.read()
 			var raw json.RawMessage
@@ -51,17 +52,17 @@ func ompFormApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget 
 				err = ompview.ValidateFormValue(draft.field, raw)
 			}
 			if err != nil {
-				draft.issue.Set(T(err.Error()))
+				signal.Set(draft.issue, T(err.Error()))
 				ok = false
 				continue
 			}
-			draft.issue.Set("")
+			signal.Set(draft.issue, "")
 			if raw != nil {
 				data[draft.field.GetName()] = raw
 			}
 		}
 		if !ok {
-			issue.Set(T("Check the highlighted answers."))
+			signal.Set(issue, T("Check the highlighted answers."))
 			return
 		}
 		payload, err := json.Marshal(data)
@@ -69,7 +70,7 @@ func ompFormApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget 
 			_, err = ompview.DecodeFormAnswer(form, payload)
 		}
 		if err != nil {
-			issue.Set(T(err.Error()))
+			signal.Set(issue, T(err.Error()))
 			return
 		}
 		m.answerApproval(id, &protocol.AnswerApproval{
@@ -79,16 +80,16 @@ func ompFormApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget 
 	return approvalFrame(widget.Column(
 		widget.Row(icon("message-square").Size(16).Color(skin.DotWaiting),
 			widget.Text(T("The agent asks")).Size(13.5).Weight(ggui.WeightMedium)).Gap(8).Align(widget.AlignCenter),
-		widget.Box(skin.Scroll(widget.Column(rows...).Gap(12).Stretch()).Shrink()).MaxHeight(360),
+		widget.Box(widget.HugY(skin.Scroll(widget.Column(rows...).Gap(12).Stretch()))).MaxHeight(360),
 		ompFormIssue(issue),
-		widget.Wrap(ui.Button(T("Submit answers"), submit), ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline()).Gap(8).RunGap(8),
+		widget.Wrap(ui.Button(T("Submit answers"), signal.Action(submit)), ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline()).Gap(8).RunGap(8),
 	).Gap(10).Stretch())
 }
 
 func ompFormIssue(issue ggui.Readable[string]) ggui.Widget {
 	return ggui.View(issue, func(text string) ggui.Widget {
 		if text == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Text(text).Size(12).Color(skin.DotDown)
 	})
@@ -112,7 +113,7 @@ func ompFormInput(m *model, field *protocol.OMPFormField, key string) (ggui.Widg
 			text.Lines(int(field.GetRows()))
 		}
 		ctrl = text
-		read = func() (any, error) { return ompview.FormTextValue(field, ggui.Peek(input)) }
+		read = func() (any, error) { return ompview.FormTextValue(field, signal.Peek(input)) }
 	}
 	return ui.Field(label, ctrl).BindError(issue),
 		ompFormDraft{field: field, read: read, issue: issue}
@@ -175,11 +176,11 @@ func ompFormChoice(m *model, field *protocol.OMPFormField, label, key string) (g
 		})).Gap(5).Stretch()
 	}
 	return control, func() (any, error) {
-		switch i := ggui.Peek(pick); i {
+		switch i := signal.Peek(pick); i {
 		case noChoice:
 			return nil, nil
 		case otherChoice:
-			return ompFormOtherValue(options, ggui.Peek(other))
+			return ompFormOtherValue(options, signal.Peek(other))
 		default:
 			return options[i].GetValue(), nil
 		}
@@ -203,12 +204,12 @@ func ompFormChecks(m *model, field *protocol.OMPFormField, label, key string) (g
 	return widget.Column(rows...).Gap(5).Stretch(), func() (any, error) {
 		var values []string
 		for i, option := range options {
-			if !option.GetDisabled() && ggui.Peek(checks[i]) {
+			if !option.GetDisabled() && signal.Peek(checks[i]) {
 				values = append(values, option.GetValue())
 			}
 		}
-		if field.GetOther() && ggui.Peek(otherOn) {
-			value, err := ompFormOtherValue(options, ggui.Peek(other))
+		if field.GetOther() && signal.Peek(otherOn) {
+			value, err := ompFormOtherValue(options, signal.Peek(other))
 			if err != nil {
 				return nil, err
 			}

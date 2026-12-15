@@ -5,9 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -17,35 +15,35 @@ func TestSettingsStateEnterResetsDrafts(t *testing.T) {
 	cfg := config.Default()
 	cfg.Name = "studio"
 	s := newSettingsState(cfg)
-	s.Host.Update(func(d hostDraft) hostDraft { d.Name = "edited"; return d })
-	s.HostNote.Set("Could not save")
+	signal.Update(s.Host, func(d hostDraft) hostDraft { d.Name = "edited"; return d })
+	signal.Set(s.HostNote, "Could not save")
 	s.holdMeshEdits(hostDraft{MeshNetID: "7"}, hostDraft{})
 
 	s.enter("host")
 
-	if got := ggui.Peek(s.Section); got != "daemon" {
+	if got := signal.Peek(s.Section); got != "daemon" {
 		t.Fatalf("section = %q, want daemon (canonical for host)", got)
 	}
-	if got := ggui.Peek(s.Page); got != "settings" || s.onWorkspace() {
+	if got := signal.Peek(s.Page); got != "settings" || s.onWorkspace() {
 		t.Fatalf("page = %q, want settings", got)
 	}
-	if got := ggui.Peek(s.Host).Name; got != "studio" {
+	if got := signal.Peek(s.Host).Name; got != "studio" {
 		t.Fatalf("host draft name = %q, want studio", got)
 	}
-	if ggui.Peek(s.HostNote) != "" || s.meshEditsOverABreak {
-		t.Fatalf("note %q, held %v after enter", ggui.Peek(s.HostNote), s.meshEditsOverABreak)
+	if signal.Peek(s.HostNote) != "" || s.meshEditsOverABreak {
+		t.Fatalf("note %q, held %v after enter", signal.Peek(s.HostNote), s.meshEditsOverABreak)
 	}
 	if !s.showingSection("daemon") || s.showingSection("general") {
 		t.Fatal("showingSection disagrees with the section shown")
 	}
 
 	s.enter("")
-	if got := ggui.Peek(s.Section); got != "daemon" {
+	if got := signal.Peek(s.Section); got != "daemon" {
 		t.Fatalf("enter without a section moved it to %q", got)
 	}
 	s.leaveSettings()
 	if !s.onWorkspace() || s.showingSection("daemon") {
-		t.Fatalf("page = %q after leaveSettings", ggui.Peek(s.Page))
+		t.Fatalf("page = %q after leaveSettings", signal.Peek(s.Page))
 	}
 }
 
@@ -53,7 +51,7 @@ func TestSettingsStateEnterResetsDrafts(t *testing.T) {
 // the configuration saved leave it be, and the drafts are clean against it.
 func TestSettingsStateCommitSavedTakesItsOwnCopy(t *testing.T) {
 	s := newSettingsState(config.Default())
-	saves := ggui.Peek(s.HostSaves)
+	saves := signal.Peek(s.HostSaves)
 	s.markCatalogAsked("claude")
 	s.holdMeshEdits(hostDraft{MeshNetID: "7"}, hostDraft{})
 
@@ -73,13 +71,13 @@ func TestSettingsStateCommitSavedTakesItsOwnCopy(t *testing.T) {
 	if s.catalogAskedFor("claude") || s.meshEditsOverABreak {
 		t.Fatal("catalogs or mesh hold survived a save")
 	}
-	if got := ggui.Peek(s.HostSaves); got != saves+1 {
+	if got := signal.Peek(s.HostSaves); got != saves+1 {
 		t.Fatalf("HostSaves = %d, want %d", got, saves+1)
 	}
-	if got := ggui.Peek(s.Host).Name; got != "saved" {
+	if got := signal.Peek(s.Host).Name; got != "saved" {
 		t.Fatalf("host draft name = %q, want saved", got)
 	}
-	if s.dirty(ggui.Peek(s.Host), ggui.Peek(s.AgentDraft)) {
+	if s.dirty(signal.Peek(s.Host), signal.Peek(s.AgentDraft)) {
 		t.Fatal("drafts dirty right after a save")
 	}
 }
@@ -123,7 +121,7 @@ func TestSettingsStateDaemonControl(t *testing.T) {
 	}
 	s.setDaemonState(func(d *daemonState) { d.Mode, d.Addr = "external", "/sock" })
 	s.setDaemonState(func(d *daemonState) { d.Starting = true })
-	if got := ggui.Peek(s.DaemonState); got.Mode != "external" || got.Addr != "/sock" || !got.Starting {
+	if got := signal.Peek(s.DaemonState); got.Mode != "external" || got.Addr != "/sock" || !got.Starting {
 		t.Fatalf("daemon state = %+v", got)
 	}
 }
@@ -132,12 +130,12 @@ func TestSettingsStateDaemonControl(t *testing.T) {
 // still waiting keep theirs.
 func TestSettingsStateAccessToasts(t *testing.T) {
 	s := newSettingsState(config.Default())
-	s.replaceAskedToasts(map[string]ui.ToastID{"a": 1, "b": 2})
+	s.replaceAskedToasts(map[string]toastID{"a": 1, "b": 2})
 	if toast, ok := s.askedToast("a"); !ok || toast != 1 {
 		t.Fatalf("askedToast(a) = %v, %v", toast, ok)
 	}
-	stale := s.replaceAskedToasts(map[string]ui.ToastID{"b": 2, "c": 3})
-	if !slices.Equal(stale, []ui.ToastID{1}) {
+	stale := s.replaceAskedToasts(map[string]toastID{"b": 2, "c": 3})
+	if !slices.Equal(stale, []toastID{1}) {
 		t.Fatalf("stale = %v, want [1]", stale)
 	}
 	if _, ok := s.askedToast("a"); ok {

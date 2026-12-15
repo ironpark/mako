@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
@@ -105,7 +106,7 @@ func TestFindForwardBackwardWrapAndScroll(t *testing.T) {
 	}
 	v := ggui.State(b.String())
 	e := New(v, defaultStyle)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return e }, ggui.Sz(500, 200))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return e.Widget() }, ggui.Sz(500, 200))
 	defer p.Close()
 	p.Frame()
 
@@ -175,7 +176,7 @@ func TestFindHighlightsUnfocusedAndEndFindClearsThem(t *testing.T) {
 
 	v := ggui.State("foo bar foo baz foo")
 	e := New(v, defaultStyle)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return e }, ggui.Sz(500, 160))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return e.Widget() }, ggui.Sz(500, 160))
 	defer p.Close()
 	p.Frame()
 	if e.focused {
@@ -211,7 +212,7 @@ func TestFindHighlightsUnfocusedAndEndFindClearsThem(t *testing.T) {
 func TestFindLiveEditRefreshesWithoutStaleOffsets(t *testing.T) {
 	v := ggui.State("cat dog cat bird cat")
 	e := New(v, defaultStyle)
-	p := ggui.ProbeBuilder(func() ggui.Widget { return e }, ggui.Sz(500, 160))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return e.Widget() }, ggui.Sz(500, 160))
 	defer p.Close()
 	p.Frame()
 
@@ -222,7 +223,7 @@ func TestFindLiveEditRefreshesWithoutStaleOffsets(t *testing.T) {
 
 	// Shrink text dramatically while find is active; Paint and FindRefresh must
 	// recompute cleanly without out-of-bounds panics.
-	v.Set("cat")
+	signal.Set(v, "cat")
 	p.Frame()
 	at, count = e.FindRefresh()
 	if at != 1 || count != 1 {
@@ -230,7 +231,7 @@ func TestFindLiveEditRefreshesWithoutStaleOffsets(t *testing.T) {
 	}
 
 	// Remove all matches.
-	v.Set("none")
+	signal.Set(v, "none")
 	p.Frame()
 	at, count = e.FindRefresh()
 	if at != 0 || count != 0 {

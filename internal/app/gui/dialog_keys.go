@@ -6,12 +6,9 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
-	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
-
-func keyedDialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidget {
-	return ui.Dialog(open, skin.ScrollControls(content))
-}
 
 // alertAsk configures a confirmation dialog with an optional secondary action.
 type alertAsk struct {
@@ -30,16 +27,16 @@ type alertAsk struct {
 // alertDialog builds a modal confirmation dialog with an optional secondary
 // action button.
 func alertDialog(a alertAsk) ggui.Widget {
-	dlg := ui.AlertDialog(a.Open, a.Title, a.Body).
-		Confirm(cmp.Or(a.Action, T("Continue")), a.Confirm).
+	dlg := ui.AlertDialog(a.Title, a.Body).
+		Confirm(cmp.Or(a.Action, T("Continue")), signal.Action(a.Confirm)).
 		Cancel(cmp.Or(a.Cancel, T("Cancel"))).
-		OnCancel(a.OnCancel)
+		OnCancel(signal.Action(a.OnCancel))
 	if a.Destructive {
-		dlg.Destructive()
+		dlg = dlg.Destructive()
 	}
 	if a.SecondaryAction != "" {
-		dlg.Secondary(a.SecondaryAction, a.SecondaryRun)
-		dlg.Dialog().Width(640)
+		dlg = dlg.Secondary(a.SecondaryAction, signal.Action(a.SecondaryRun))
+		dlg = dlg.Width(640)
 	}
-	return dlg
+	return surface.Present(a.Open, dlg)
 }

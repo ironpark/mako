@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -25,22 +26,22 @@ func (m *model) loadUsageAnalytics(period string) {
 		return
 	}
 	if period == "" {
-		period = cmp.Or(ggui.Peek(st.AnalyticsPeriod), "daily")
+		period = cmp.Or(signal.Peek(st.AnalyticsPeriod), "daily")
 	}
 	st.analyticsInFlight = true
-	st.AnalyticsLoading.Set(true)
-	st.AnalyticsErr.Set("")
+	signal.Set(st.AnalyticsLoading, true)
+	signal.Set(st.AnalyticsErr, "")
 	fetch(m, 25*time.Second, func(ctx context.Context, c *client.Client) (*protocol.UsageAnalytics, error) {
 		return c.ReadUsageAnalytics(ctx, &protocol.ReadUsageAnalytics{Period: period})
 	}, func(res *protocol.UsageAnalytics, err error) {
 		st.analyticsInFlight = false
-		st.AnalyticsLoading.Set(false)
+		signal.Set(st.AnalyticsLoading, false)
 		if err != nil {
-			st.AnalyticsErr.Set(nodeErr(err))
+			signal.Set(st.AnalyticsErr, nodeErr(err))
 			return
 		}
-		st.AnalyticsErr.Set("")
-		st.Analytics.Set(res)
+		signal.Set(st.AnalyticsErr, "")
+		signal.Set(st.Analytics, res)
 	})
 }
 
@@ -66,23 +67,23 @@ func analyticsUsageBody(m *model) ggui.Widget {
 	st := m.AccountUsage
 
 	refreshBtn := ggui.Reactive(func() ggui.Widget {
-		busy := st.AnalyticsLoading.Get() || st.Sessions.Get().running()
+		busy := signal.Get(st.AnalyticsLoading) || signal.Get(st.Sessions).running()
 		var refreshIcon ggui.Widget = icon("refresh-cw").Size(13).Color(skin.Muted)
 		if busy {
 			refreshIcon = ui.Spinner().Size(13)
 		}
-		return ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), func() {
-			m.loadUsageAnalytics(ggui.Peek(st.AnalyticsPeriod))
+		return ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12)).Gap(5).Align(widget.AlignCenter), func(turn ggui.UI) {
+			m.loadUsageAnalytics(turn.Peek(st.AnalyticsPeriod))
 			m.refreshSessionUsages()
 		}).Name(T("Refresh")).Ghost().Pad(4, 8).Radius(6).Disabled(busy)
 	})
 
 	periodControls := ggui.Reactive(func() ggui.Widget {
-		period := st.AnalyticsPeriod.Get()
+		period := signal.Get(st.AnalyticsPeriod)
 		periodBtn := func(id, label string) ggui.Widget {
-			b := ui.Button(label, func() {
-				if ggui.Peek(st.AnalyticsPeriod) != id {
-					st.AnalyticsPeriod.Set(id)
+			b := ui.Button(label, func(turn ggui.UI) {
+				if turn.Peek(st.AnalyticsPeriod) != id {
+					turn.Set(st.AnalyticsPeriod, id)
 					m.loadUsageAnalytics(id)
 				}
 			}).Pad(3, 8).Radius(6)
@@ -99,9 +100,9 @@ func analyticsUsageBody(m *model) ggui.Widget {
 	})
 
 	metricControls := ggui.Reactive(func() ggui.Widget {
-		metric := st.AnalyticsMetric.Get()
+		metric := signal.Get(st.AnalyticsMetric)
 		metricBtn := func(id, label string) ggui.Widget {
-			b := ui.Button(label, func() { st.AnalyticsMetric.Set(id) }).Pad(3, 8).Radius(6)
+			b := ui.Button(label, func(turn ggui.UI) { turn.Set(st.AnalyticsMetric, id) }).Pad(3, 8).Radius(6)
 			if metric != id {
 				b = b.Ghost()
 			}
@@ -121,9 +122,9 @@ func analyticsUsageBody(m *model) ggui.Widget {
 	).Gap(4).Align(widget.AlignCenter)
 
 	charts := ggui.Reactive(func() ggui.Widget {
-		metric := st.AnalyticsMetric.Get()
-		errText := st.AnalyticsErr.Get()
-		analytics := st.Analytics.Get()
+		metric := signal.Get(st.AnalyticsMetric)
+		errText := signal.Get(st.AnalyticsErr)
+		analytics := signal.Get(st.Analytics)
 
 		var rows []ggui.Widget
 		if errText != "" {
@@ -141,7 +142,7 @@ func analyticsUsageBody(m *model) ggui.Widget {
 			if modelSection := analyticsModelBreakdown(analytics, metric); modelSection != nil {
 				rows = append(rows, modelSection)
 			}
-		} else if st.AnalyticsLoading.Get() {
+		} else if signal.Get(st.AnalyticsLoading) {
 			rows = append(rows, widget.Box(widget.Row(
 				ui.Spinner().Size(14),
 				muted(widget.Text(T("Scanning agent usage logs…")).Size(12.5)),
@@ -306,7 +307,7 @@ func analyticsModelBreakdown(a *protocol.UsageAnalytics, metric string) ggui.Wid
 		}
 		tokStr := Tf("%s in · %s cached · %s out", tokens(ms.GetInput()), tokens(ms.GetCachedInput()), tokens(ms.GetOutput()))
 		listRows = append(listRows, widget.Row(
-			widget.Box().Size(8, 8).Fill(dotColor).Radius(4),
+			widget.EmptyBox().Size(8, 8).Fill(dotColor).Radius(4),
 			widget.Expanded(widget.Column(
 				widget.Row(
 					widget.Text(targetLabel(ms.GetProvider())).Size(11.5).Color(skin.Muted).NoWrap(),

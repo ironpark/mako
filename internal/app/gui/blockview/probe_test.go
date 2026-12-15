@@ -2,9 +2,9 @@ package blockview
 
 import (
 	"github.com/ironpark/ggui"
-	uitheme "github.com/ironpark/ggui/ui/theme"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -26,14 +26,12 @@ func NewUiTreeProbe(tree *protocol.UiNode, onEvent func(id, kind, value string),
 		if tree == nil {
 			return ggui.Widget(v.node(&protocol.UiNode{Kind: "column"}, false))
 		}
-		return probeTreeRoot{
+		return surface.Widget(probeTreeRoot{
 			child: v.Node(tree, false),
 			fill:  tree.GetFill(),
-		}
+		})
 	}, size)
-	p.Setup(func() {
-		uitheme.Set(skin.Theme(skin.Light))
-	})
+	p.SetEnv(skin.Theme(skin.Light).Apply(ggui.Env{}))
 	p.Frame()
 	return p
 }
@@ -45,10 +43,10 @@ type probeTreeRoot struct {
 
 func (p probeTreeRoot) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p.fill {
-		return p.child.Layout(c, env)
+		return ggui.MeasureWidget(p.child, c, env)
 	}
 	c.MinH = 0
-	return p.child.Layout(c, env)
+	return ggui.MeasureWidget(p.child, c, env)
 }
 
 func (p probeTreeRoot) Paint(dst *ggui.Canvas, r ggui.Rect) {

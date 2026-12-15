@@ -11,7 +11,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -51,9 +53,9 @@ func newPeerThread() peerThread {
 // the side of id's chat, in place of its side chat.
 func (m *model) openThread(id, peer string) {
 	state := m.chatState(id)
-	state.side.open.Set(false)
-	state.thread.err.Set("")
-	state.thread.peer.Set(peer)
+	signal.Set(state.side.open, false)
+	signal.Set(state.thread.err, "")
+	signal.Set(state.thread.peer, peer)
 }
 
 // mergeMessages is have with got taken in: each by its ID, as it stands
@@ -96,7 +98,7 @@ func queuedFor(messages []*protocol.AgentMessage, peer string) []*protocol.Agent
 // followMessages follows peer's messages into into, on the UI goroutine,
 // until the function it returns is called; nothing on a node too old.
 func (m *model) followMessages(peer string, into *ggui.StateValue[[]*protocol.AgentMessage]) func() {
-	into.Set(nil)
+	signal.Set(into, nil)
 	info, ok := m.session(peer)
 	post := m.post
 	if !ok || post == nil || !m.nodeHas(peer, protocol.RevisionSessionMessages) {
@@ -110,7 +112,7 @@ func (m *model) followMessages(peer string, into *ggui.StateValue[[]*protocol.Ag
 				_ = c.WatchMessages(ctx, req, func(got *protocol.SessionMessages) {
 					post(func() {
 						if ctx.Err() == nil {
-							into.Update(func(have []*protocol.AgentMessage) []*protocol.AgentMessage {
+							signal.Update(into, func(have []*protocol.AgentMessage) []*protocol.AgentMessage {
 								return mergeMessages(have, got.GetMessages())
 							})
 						}
@@ -130,21 +132,21 @@ func (m *model) followMessages(peer string, into *ggui.StateValue[[]*protocol.Ag
 // and, where the user asks, tells id it too.
 func (m *model) sendToPeer(id string) {
 	t := m.chatState(id).thread
-	peer, text := ggui.Peek(t.peer), strings.TrimSpace(ggui.Peek(t.draft))
-	if peer == "" || text == "" || ggui.Peek(t.sending) {
+	peer, text := signal.Peek(t.peer), strings.TrimSpace(signal.Peek(t.draft))
+	if peer == "" || text == "" || signal.Peek(t.sending) {
 		return
 	}
-	share := ggui.Peek(t.share)
-	t.sending.Set(true)
-	t.err.Set("")
+	share := signal.Peek(t.share)
+	signal.Set(t.sending, true)
+	signal.Set(t.err, "")
 	m.leaveMessage(peer, text, func(err error) {
-		t.sending.Set(false)
+		signal.Set(t.sending, false)
 		if err != nil {
-			t.err.Set(err.Error())
+			signal.Set(t.err, err.Error())
 			return
 		}
-		if ggui.Peek(t.draft) != "" && strings.TrimSpace(ggui.Peek(t.draft)) == text {
-			t.draft.Set("")
+		if signal.Peek(t.draft) != "" && strings.TrimSpace(signal.Peek(t.draft)) == text {
+			signal.Set(t.draft, "")
 		}
 		if !share {
 			return
@@ -153,11 +155,11 @@ func (m *model) sendToPeer(id string) {
 		// headers are: what the user wrote is the user's language.
 		name := peer
 		if s, ok := m.session(peer); ok {
-			name = fmt.Sprintf("%s (%s)", peer, sessionTitle(s, ggui.Peek(m.sessions.Titles)[peer]))
+			name = fmt.Sprintf("%s (%s)", peer, sessionTitle(s, signal.Peek(m.sessions.Titles)[peer]))
 		}
 		m.leaveMessage(id, fmt.Sprintf("I wrote to %s, an agent you spawned:\n%s", name, text), func(err error) {
 			if err != nil {
-				t.err.Set(err.Error())
+				signal.Set(t.err, err.Error())
 			}
 		})
 	})
@@ -181,7 +183,7 @@ func (m *model) leaveMessage(to, text string, done func(error)) {
 func peerThreadPanel(m *model, id string, state *chatState) ggui.Widget {
 	return ggui.View(state.thread.peer, func(peer string) ggui.Widget {
 		if peer == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return threadOf(m, id, state, peer)
 	})
@@ -192,11 +194,11 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 	sq := state.side
 	peerState := m.chatState(peer)
 	followConversation(m, peer, peerState)
-	ggui.Effect(func() ggui.Cleanup { return m.followMessages(peer, t.messages) })
+	signal.Effect(func(read ggui.Read) ggui.Cleanup { return m.followMessages(peer, t.messages) })
 	_, turns := conversationTurns(peerState, false)
-	_, feed := chatFeed(m, peer, peerState, turns, widget.Box(), nil)
+	_, feed := chatFeed(m, peer, peerState, turns, widget.EmptyBox(), nil)
 
-	closeBtn := ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { t.peer.Set("") }).
+	closeBtn := ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(turn ggui.UI) { turn.Set(t.peer, "") }).
 		Ghost().Pad(4).Radius(6).Name(T("Close the thread")), T("Close"))
 	header := ggui.Reactive(func() ggui.Widget {
 		s, ok := sessionIn(m.sessions.list(), peer)
@@ -216,8 +218,8 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 			muted(widget.Text(s.GetAgent()).Size(12).NoWrap()),
 			widget.Expanded(widget.Text(statusLabel(s)).Size(12).Color(skin.Muted).NoWrap().Ellipsis()),
 			ui.ButtonWith(widget.Row(widget.Text(T("Open session")).Size(12).Color(skin.Fg).NoWrap(), icon("external-link").Size(12).Color(skin.Muted)).Gap(5).Align(widget.AlignCenter),
-				func() { m.showTab(peer) }).Ghost().Pad(3, 7).Radius(7).Name(T("Open session")),
-			ui.ButtonWith(widget.Text(T("Stop")).Size(12).Color(skin.DotDown).NoWrap(), func() { m.askKill(peer) }).
+				func(ggui.UI) { m.showTab(peer) }).Ghost().Pad(3, 7).Radius(7).Name(T("Open session")),
+			ui.ButtonWith(widget.Text(T("Stop")).Size(12).Color(skin.DotDown).NoWrap(), func(ggui.UI) { m.askKill(peer) }).
 				Ghost().Pad(3, 7).Radius(7).Name(T("Stop the agent")),
 		).Gap(6).Align(widget.AlignCenter)
 		return widget.Box(widget.Column(top, fact).Gap(5).Stretch()).Pad(10, 10, 10, 12)
@@ -226,9 +228,9 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 	// What was left for the peer that it is yet to be given, under its
 	// conversation, where the next it is given goes.
 	queued := ggui.Reactive(func() ggui.Widget {
-		waiting := queuedFor(t.messages.Get(), peer)
+		waiting := queuedFor(signal.Get(t.messages), peer)
 		if len(waiting) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		titles := m.sessions.titles()
 		rows := make([]ggui.Widget, len(waiting))
@@ -254,9 +256,9 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 	composer := ggui.Reactive(func() ggui.Widget {
 		s, ok := sessionIn(m.sessions.list(), peer)
 		if !ok {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		m.sessions.Conn.Get() // the node's revision, once the daemon says it
+		signal.Get(m.sessions.Conn) // the node's revision, once the daemon says it
 		if !m.nodeHas(peer, protocol.RevisionSessionMessages) {
 			return widget.Box(muted(widget.Text(T("Update mako on this agent's node to write to it here.")).Size(12))).Pad(10, 12)
 		}
@@ -274,7 +276,7 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 				return false
 			},
 		)
-		disabled := ggui.Derived(func() bool { return t.sending.Get() || strings.TrimSpace(t.draft.Get()) == "" })
+		disabled := ggui.Derived(func(read ggui.Read) bool { return read.Get(t.sending) || strings.TrimSpace(read.Get(t.draft)) == "" })
 		mainTitle := id
 		if main, ok := sessionIn(m.sessions.list(), id); ok {
 			mainTitle = sessionTitle(main, m.sessions.titles()[id])
@@ -288,7 +290,7 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 			).Gap(8).Align(widget.AlignCenter),
 		).Gap(6).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(8, 10)
 		rows := []ggui.Widget{box}
-		if e := t.err.Get(); e != "" {
+		if e := signal.Get(t.err); e != "" {
 			rows = append(rows, widget.Text(e).Size(11.5).Color(skin.DotDown).Selectable())
 		}
 		return widget.Box(widget.Column(rows...).Gap(6).Stretch()).Pad(8, 10, 10, 10)
@@ -308,15 +310,15 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 	var from, start float64
 	edge := widget.Pointer(widget.Box(vline()).Width(panelEdgeWidth)).
 		Cursor(ggui.CursorShapeEWResize).
-		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.X, ggui.Peek(sq.panelWidth) }).
+		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.X, signal.Peek(sq.panelWidth) }).
 		OnDrag(func(ev ggui.PointerEvent) {
-			sq.panelWidth.Set(min(max(start-(ev.Pos.X-from), minSidePanelWidth), maxSidePanelWidth))
+			signal.Set(sq.panelWidth, min(max(start-(ev.Pos.X-from), minSidePanelWidth), maxSidePanelWidth))
 		})
 	return ggui.View(sq.panelWidth, func(w float64) ggui.Widget {
 		if w < minSidePanelWidth {
 			w = defaultSidePanelWidth
 		}
-		return &sidePanelFrame{desired: max(w, threadPanelWidth), child: widget.Row(edge, widget.Expanded(body)).Stretch()}
+		return surface.Widget(&sidePanelFrame{desired: max(w, threadPanelWidth), child: widget.Row(edge, widget.Expanded(body)).Stretch()})
 	})
 }
 
@@ -330,9 +332,9 @@ const threadPanelWidth = 380
 // which asks in it.
 func teamQuestions(m *model, id string) ggui.Widget {
 	thread := m.chatState(id).thread.peer
-	asking := ggui.Derived(func() []string {
+	asking := ggui.Derived(func(read ggui.Read) []string {
 		var ids []string
-		shown := thread.Get()
+		shown := read.Get(thread)
 		for _, s := range teamOf(m.sessions.list(), id) {
 			if s.GetId() != shown && (s.GetApproval() != nil || s.GetDialog() != nil) {
 				ids = append(ids, s.GetId())
@@ -342,14 +344,14 @@ func teamQuestions(m *model, id string) ggui.Widget {
 	}).WithEqual(slices.Equal[[]string])
 	return ggui.View(asking, func(ids []string) ggui.Widget {
 		if len(ids) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		rows := make([]ggui.Widget, len(ids))
 		for i, kid := range ids {
 			who := ggui.Reactive(func() ggui.Widget {
 				s, ok := sessionIn(m.sessions.list(), kid)
 				if !ok {
-					return widget.Box()
+					return widget.EmptyBox()
 				}
 				head := widget.Row(
 					sessionAvatarTile(m, s, 20, 6),
@@ -357,9 +359,9 @@ func teamQuestions(m *model, id string) ggui.Widget {
 					icon("arrow-right").Size(12).Color(skin.ExtraMuted),
 					muted(widget.Text(T("you")).Size(12.5).NoWrap()),
 					widget.Spacer(),
-					ui.Button(T("Open its thread"), func() { m.openThread(id, kid) }).Ghost(),
+					ui.Button(T("Open its thread"), func(ggui.UI) { m.openThread(id, kid) }).Ghost(),
 				).Gap(6).Align(widget.AlignCenter)
-				return &lane{child: widget.Box(head).Pad(0, 4)}
+				return surface.Widget(&lane{child: widget.Box(head).Pad(0, 4)})
 			})
 			rows[i] = widget.Column(who, approvalCard(m, kid), dialogCard(m, kid)).Gap(4).Stretch()
 		}

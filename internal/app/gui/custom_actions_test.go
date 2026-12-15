@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	actionspec "github.com/ironpark/mako/internal/customactions/spec"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -256,13 +257,13 @@ mako.action("interactive-deploy", {
 	defer m.shutdown()
 
 	probeUntil(t, p, "daemon connected and custom actions loaded", func() bool {
-		return ggui.Peek(m.sessions.Conn).OK && len(ggui.Peek(m.customActions.List)) == 2
+		return signal.Peek(m.sessions.Conn).OK && len(signal.Peek(m.customActions.List)) == 2
 	})
 
 	// 1. Command Palette lists both custom actions with their effective shortcuts.
 	m.openPalette()
 	p.Frame()
-	rows := ggui.Peek(m.pickers.palette.rows)
+	rows := signal.Peek(m.pickers.palette.rows)
 	pingIdx := slices.IndexFunc(rows, func(r pickRow) bool {
 		return r.Label == T("Action")+": Quick Ping"
 	})
@@ -278,7 +279,7 @@ mako.action("interactive-deploy", {
 	if deployIdx < 0 || !sameShortcutChord(rows[deployIdx].Shortcut, "cmd+shift+u") {
 		t.Fatalf("Interactive Deploy row = %+v", rows)
 	}
-	m.pickers.PaletteOpen.Set(false)
+	signal.Set(m.pickers.PaletteOpen, false)
 	p.Frame()
 
 	// 2. Triggering gui.json shortcut action:quick-ping (cmd+shift+y) executes the QuickJS action!
@@ -298,14 +299,14 @@ mako.action("interactive-deploy", {
 
 	// 3. Interactive pick + input prompt flow inside the Command Palette!
 	m.openPalette()
-	m.pickers.PaletteQuery.Set("Interactive Deploy")
+	signal.Set(m.pickers.PaletteQuery, "Interactive Deploy")
 	p.Frame()
 	p.Tap(T("Action") + ": Interactive Deploy")
 	p.Frame()
 
 	probeUntil(t, p, "pick prompt opens in command palette", func() bool {
-		ap := ggui.Peek(m.customActions.ActivePrompt)
-		return ggui.Peek(m.pickers.PaletteOpen) && ap != nil && ap.GetKind() == protocol.ActionPromptKindPick
+		ap := signal.Peek(m.customActions.ActivePrompt)
+		return signal.Peek(m.pickers.PaletteOpen) && ap != nil && ap.GetKind() == protocol.ActionPromptKindPick
 	})
 	if _, ok := p.Find("Production Env"); !ok {
 		t.Fatal("pick prompt did not render Production Env option")
@@ -314,13 +315,13 @@ mako.action("interactive-deploy", {
 	p.Frame()
 
 	probeUntil(t, p, "input prompt opens in command palette", func() bool {
-		ap := ggui.Peek(m.customActions.ActivePrompt)
-		return ggui.Peek(m.pickers.PaletteOpen) && ap != nil && ap.GetKind() == protocol.ActionPromptKindInput
+		ap := signal.Peek(m.customActions.ActivePrompt)
+		return signal.Peek(m.pickers.PaletteOpen) && ap != nil && ap.GetKind() == protocol.ActionPromptKindInput
 	})
-	if got := ggui.Peek(m.customActions.PromptQuery); got != "main" {
+	if got := signal.Peek(m.customActions.PromptQuery); got != "main" {
 		t.Fatalf("input prompt default query = %q, want main", got)
 	}
-	m.customActions.PromptQuery.Set("feat/101")
+	signal.Set(m.customActions.PromptQuery, "feat/101")
 	p.Frame()
 	p.Tap(T("Submit"))
 	p.Frame()
@@ -342,7 +343,7 @@ mako.action("interactive-deploy", {
 		t.Fatalf("deploy result = %+v, want prod & feat/101", parsed)
 	}
 	probeUntil(t, p, "palette closed after submit", func() bool {
-		return !ggui.Peek(m.pickers.PaletteOpen) && ggui.Peek(m.customActions.ActivePrompt) == nil
+		return !signal.Peek(m.pickers.PaletteOpen) && signal.Peek(m.customActions.ActivePrompt) == nil
 	})
 
 	// 4. Local dismiss (Esc / PaletteOpen=false) vs cross-device answer:
@@ -369,8 +370,8 @@ mako.action("interactive-deploy", {
 
 	var firstPromptID string
 	probeUntil(t, p, "external run opens pick prompt in GUI", func() bool {
-		ap := ggui.Peek(m.customActions.ActivePrompt)
-		if ggui.Peek(m.pickers.PaletteOpen) && ap != nil {
+		ap := signal.Peek(m.customActions.ActivePrompt)
+		if signal.Peek(m.pickers.PaletteOpen) && ap != nil {
 			firstPromptID = ap.GetPromptId()
 			return true
 		}
@@ -378,9 +379,9 @@ mako.action("interactive-deploy", {
 	})
 
 	// Dismiss locally (simulating Esc / clicking outside): prompt must remain active on daemon!
-	m.pickers.PaletteOpen.Set(false)
+	signal.Set(m.pickers.PaletteOpen, false)
 	p.Frame()
-	if !ggui.Peek(m.customActions.PromptHidden) {
+	if !signal.Peek(m.customActions.PromptHidden) {
 		t.Fatal("expected PromptHidden=true after local palette dismiss")
 	}
 	select {
@@ -398,7 +399,7 @@ mako.action("interactive-deploy", {
 	}
 
 	probeUntil(t, p, "GUI clears prompt answered by another device", func() bool {
-		return !ggui.Peek(m.pickers.PaletteOpen) && ggui.Peek(m.customActions.ActivePrompt) == nil
+		return !signal.Peek(m.pickers.PaletteOpen) && signal.Peek(m.customActions.ActivePrompt) == nil
 	})
 
 	extRes := <-extDone
@@ -422,13 +423,13 @@ mako.action("interactive-deploy", {
 		},
 	})
 	p.Frame()
-	if ggui.Peek(m.pickers.PaletteOpen) {
+	if signal.Peek(m.pickers.PaletteOpen) {
 		t.Fatal("unsolicited remote/timer prompt forced PaletteOpen and stole focus")
 	}
-	if !ggui.Peek(m.customActions.PromptHidden) || ggui.Peek(m.customActions.ActivePrompt) == nil {
+	if !signal.Peek(m.customActions.PromptHidden) || signal.Peek(m.customActions.ActivePrompt) == nil {
 		t.Fatal("expected unsolicited remote prompt queued behind ⌘K")
 	}
-	originLabel, isRemote := m.actionPromptOriginLabel(ggui.Peek(m.customActions.ActivePrompt))
+	originLabel, isRemote := m.actionPromptOriginLabel(signal.Peek(m.customActions.ActivePrompt))
 	if !isRemote || originLabel != "peer-wor · nightly-check" {
 		t.Fatalf("expected remote origin label %q, got (%q, remote=%v)", "peer-wor · nightly-check", originLabel, isRemote)
 	}

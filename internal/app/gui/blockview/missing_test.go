@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 func TestMissingPluginCardRendersOffersAndInvokesInstall(t *testing.T) {
@@ -17,7 +19,7 @@ func TestMissingPluginCardRendersOffersAndInvokesInstall(t *testing.T) {
 			Version:     "1.0.0",
 			Registry:    "official",
 			Fingerprint: "abcdef01",
-			Busy:        func() bool { return busy.Get() },
+			Busy:        func() bool { return signal.Get(busy) },
 			Install:     func() { installed = true },
 		}})
 	}, ggui.Sz(480, 260))

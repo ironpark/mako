@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -64,7 +66,7 @@ func (m *model) askKillIn(owner, id string) {
 		return
 	}
 	s, ok := m.session(id)
-	if !ggui.Peek(m.Prefs).ConfirmKill || (ok && (s.GetState() == protocol.StateExited || s.GetState() == protocol.StateStopped)) {
+	if !signal.Peek(m.Prefs).ConfirmKill || (ok && (s.GetState() == protocol.StateExited || s.GetState() == protocol.StateStopped)) {
 		m.kill(id)
 		return
 	}
@@ -130,7 +132,7 @@ func (m *model) killThen(id string, then func()) {
 	}
 	m.sessions.clearOpened(id)
 	m.closeTab(id)
-	ggui.Async(func() (struct{}, error) {
+	signal.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -215,7 +217,7 @@ func tidyable(id string, sessions []*protocol.SessionInfo, docs map[string]docIn
 
 // anyTidyable tells whether any open tab is tidyable.
 func (m *model) anyTidyable() bool {
-	sessions, docs := m.sessions.peekList(), ggui.Peek(m.layout.Docs)
+	sessions, docs := m.sessions.peekList(), signal.Peek(m.layout.Docs)
 	return slices.ContainsFunc(m.layout.peekTabs(), func(id string) bool { return tidyable(id, sessions, docs) })
 }
 
@@ -223,7 +225,7 @@ func (m *model) anyTidyable() bool {
 // the shells among them. Whether a shell is at its prompt is asked now
 // rather than taken from the last poll, as askKill does.
 func (m *model) tidyTabs(ids []string) {
-	docs := ggui.Peek(m.layout.Docs)
+	docs := signal.Peek(m.layout.Docs)
 	var shells []string
 	for _, id := range ids {
 		switch {

@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 func TestPaletteOpensExtensions(t *testing.T) {
@@ -19,8 +20,8 @@ func TestPaletteOpensExtensions(t *testing.T) {
 	}
 	p.Tap(label)
 	p.Frame()
-	if ggui.Peek(m.pickers.PaletteOpen) || !ggui.Peek(m.ext.Open) {
-		t.Fatalf("palette open %v, extensions open %v", ggui.Peek(m.pickers.PaletteOpen), ggui.Peek(m.ext.Open))
+	if signal.Peek(m.pickers.PaletteOpen) || !signal.Peek(m.ext.Open) {
+		t.Fatalf("palette open %v, extensions open %v", signal.Peek(m.pickers.PaletteOpen), signal.Peek(m.ext.Open))
 	}
 }
 
@@ -28,22 +29,22 @@ func TestPaletteListsRecentCommandsFirstAndMatchesLetters(t *testing.T) {
 	m, p, _, _ := docApp(t, "x")
 	m.openPalette()
 	p.Frame()
-	m.pickers.palette.run(slices.IndexFunc(ggui.Peek(m.pickers.palette.rows), func(r pickRow) bool { return r.Label == T("View")+": "+T("Toggle sidebar") }))
+	m.pickers.palette.run(slices.IndexFunc(signal.Peek(m.pickers.palette.rows), func(r pickRow) bool { return r.Label == T("View")+": "+T("Toggle sidebar") }))
 	m.openPalette()
 	p.Frame()
-	if first := ggui.Peek(m.pickers.palette.rows)[0]; first.Label != T("View")+": "+T("Toggle sidebar") || !first.Recent {
+	if first := signal.Peek(m.pickers.palette.rows)[0]; first.Label != T("View")+": "+T("Toggle sidebar") || !first.Recent {
 		t.Fatalf("first %+v", first)
 	}
 	// Letters in order find a command, by its English name too.
-	m.pickers.PaletteQuery.Set("extns")
+	signal.Set(m.pickers.PaletteQuery, "extns")
 	p.Frame()
-	rows := ggui.Peek(m.pickers.palette.rows)
+	rows := signal.Peek(m.pickers.palette.rows)
 	if len(rows) == 0 || rows[0].Label != T("App")+": "+T("Extensions…") {
 		t.Fatalf("rows %+v", rows)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
 	p.Frame()
-	if !ggui.Peek(m.ext.Open) {
+	if !signal.Peek(m.ext.Open) {
 		t.Fatal("Enter did not run the command")
 	}
 }
@@ -99,9 +100,9 @@ func TestPaletteFindsEnglishInKorean(t *testing.T) {
 	m.openPalette()
 	p.Frame()
 	for _, q := range []string{"settings", "ㄴㄷㅅ샤ㅜㅎㄴ", "view sidebar", "퍋ㅈ 냥"} {
-		m.pickers.PaletteQuery.Set(q)
+		signal.Set(m.pickers.PaletteQuery, q)
 		p.Frame()
-		rows := ggui.Peek(m.pickers.palette.rows)
+		rows := signal.Peek(m.pickers.palette.rows)
 		want := map[string]string{"settings": T("App") + ": " + T("Settings"), "ㄴㄷㅅ샤ㅜㅎㄴ": T("App") + ": " + T("Settings")}[q]
 		if want == "" {
 			want = T("View") + ": " + T("Toggle sidebar")

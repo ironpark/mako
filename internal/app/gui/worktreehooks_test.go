@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -34,7 +35,7 @@ func TestSkippedHooksToastOpensTheTrustDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(m.toaster, repoTrustDialog(m)).Expand() }, ggui.Sz(900, 700))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(m.toaster.Widget(), repoTrustDialog(m)).Expand() }, ggui.Sz(900, 700))
 	defer p.Close()
 	m.noteSkippedHooks(&protocol.SessionInfo{Id: "plain"})
 	info := &protocol.SessionInfo{Id: "s1", Worktree: &protocol.Worktree{Repo: repo, Path: repo + "-wt", SkippedHooks: file}}
@@ -51,7 +52,7 @@ func TestSkippedHooksToastOpensTheTrustDialog(t *testing.T) {
 	}
 	p.Tap("Review…")
 	runPosted(t, posted)
-	a := ggui.Peek(m.overlays.RepoTrust)
+	a := signal.Peek(m.overlays.RepoTrust)
 	if a.File == nil || string(a.File.GetContent()) != "setup_cmd = \"npm ci\"\n" || !strings.Contains(a.Note, "did not run the setup_cmd") || a.Path != file {
 		t.Fatalf("asked = %+v", a)
 	}

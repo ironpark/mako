@@ -3,9 +3,9 @@ package gui
 import (
 	"slices"
 
-	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -22,11 +22,11 @@ import (
 // the document drawn again with them, and a block new to the window
 // shown.
 func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
-	prev := ggui.Peek(m.layout.AgentBlocks)
+	prev := signal.Peek(m.layout.AgentBlocks)
 	if slices.EqualFunc(prev, list, func(a, b *protocol.AgentBlock) bool { return proto.Equal(a, b) }) {
 		return
 	}
-	m.layout.AgentBlocks.Set(list)
+	signal.Set(m.layout.AgentBlocks, list)
 	defs := make([]blockDef, 0, len(list))
 	for _, b := range list {
 		name, origin, title := b.GetName(), blockOrigin{session: b.GetSessionId(), agent: b.GetAgent()}, b.GetTitle()
@@ -51,7 +51,7 @@ func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
 
 // drawWindowDoc draws d, with the agents' blocks over it.
 func (m *model) drawWindowDoc(d *layoutdoc.Doc) {
-	m.layout.drawWindowDoc(d, func() string { return m.spacesNow().shownLayoutName() }, ggui.Peek(m.Prefs))
+	m.layout.drawWindowDoc(d, func() string { return m.spacesNow().shownLayoutName() }, signal.Peek(m.Prefs))
 }
 
 // overlaid is d with the agents' blocks placed over it; d itself, with

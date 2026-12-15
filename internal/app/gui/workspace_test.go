@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -22,7 +23,7 @@ func workspaceModel(t *testing.T) (*model, *ggui.Probe) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.post = func(func()) {} // no daemon: what it would answer is dropped
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(100, 100))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
 	p.Setup(func() { setupWorkspace(m) })
 	t.Cleanup(func() { p.Close(); m.shutdown() })
 	p.Frame()
@@ -92,7 +93,7 @@ func TestTheDaemonsWorkspaceIsTakenUp(t *testing.T) {
 	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"theirs"}) {
 		t.Fatalf("tabs after the daemon's workspace %v", tabs)
 	}
-	if got := ggui.Peek(m.Spaces).Spaces; !slicesEqual(got, []space{sp}) {
+	if got := signal.Peek(m.Spaces).Spaces; !slicesEqual(got, []space{sp}) {
 		t.Fatalf("spaces %v", got)
 	}
 	p.Frame()
@@ -121,7 +122,7 @@ func TestTheWorkspaceLeavesOutDiffs(t *testing.T) {
 // session picked, or the project picked in the sidebar.
 func TestTabsKeptByProject(t *testing.T) {
 	m, p := workspaceModel(t)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "a1", NodeId: "n", Project: "/w/a"},
 		{Id: "a2", NodeId: "n", Project: "/w/a/sub", Repo: "/w/a"},
 		{Id: "b1", NodeId: "n", Project: "/w/b"},
@@ -143,7 +144,7 @@ func TestTabsKeptByProject(t *testing.T) {
 	}
 	// A session of another project picked moves the scope to its project.
 	m.selectSession("a2")
-	if got := ggui.Peek(m.chrome.Scope).Section; got != dirKey("n", "/w/a") {
+	if got := signal.Peek(m.chrome.Scope).Section; got != dirKey("n", "/w/a") {
 		t.Fatalf("the scope stayed at %q", got)
 	}
 	if got := len(m.workspaceDocNow().Layouts); got != 2 {
@@ -166,7 +167,7 @@ func TestOldLayoutsAreTheWholeSpaces(t *testing.T) {
 // and spaces the settings kept before are moved into the workspace.
 func TestContextsAndOldSpacesCarryOver(t *testing.T) {
 	m, p := workspaceModel(t)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "b1", NodeId: "n", Project: "/w/b"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "b1", NodeId: "n", Project: "/w/b"}})
 	p.Frame()
 	m.selectSession("b1")
 	m.writeWorkspace()
@@ -176,7 +177,7 @@ func TestContextsAndOldSpacesCarryOver(t *testing.T) {
 		again := newModel(config.Default(), "")
 		again.post = m.post
 		prep(again)
-		q := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(100, 100))
+		q := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
 		q.Setup(func() { setupWorkspace(again) })
 		t.Cleanup(q.Close)
 		q.Frame()
@@ -189,15 +190,15 @@ func TestContextsAndOldSpacesCarryOver(t *testing.T) {
 	// The workspace had no spaces, so the settings' old ones come over,
 	// the one shown with them.
 	again = restart(func(a *model) {
-		a.Prefs.Update(func(p prefs) prefs {
+		signal.Update(a.Prefs, func(p prefs) prefs {
 			p.OldSpaces, p.OldSpace = []space{{Name: "old", Owners: []string{"x"}}}, 1
 			return p
 		})
 	})
-	if got := ggui.Peek(again.Spaces).Spaces; len(got) != 1 || got[0].ID == "" || again.spacesNow().Space != 1 {
+	if got := signal.Peek(again.Spaces).Spaces; len(got) != 1 || got[0].ID == "" || again.spacesNow().Space != 1 {
 		t.Fatalf("old spaces %+v, shown %d", got, again.spacesNow().Space)
 	}
-	if ggui.Peek(again.Prefs).OldSpaces != nil {
+	if signal.Peek(again.Prefs).OldSpaces != nil {
 		t.Fatal("the old spaces stay in the settings")
 	}
 }
@@ -206,12 +207,12 @@ func TestContextsAndOldSpacesCarryOver(t *testing.T) {
 func TestPinsMoveToTheWorkspace(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.OldPinned, p.OldPinnedProjects = []string{"s1"}, []scopeKey{{Section: "x"}}
 		return p
 	})
 	moveOldSpaces(m)
-	l, p := ggui.Peek(m.Spaces), ggui.Peek(m.Prefs)
+	l, p := signal.Peek(m.Spaces), signal.Peek(m.Prefs)
 	if !slices.Equal(l.Pinned, []string{"s1"}) || !slices.Equal(l.PinnedProjects, []scopeKey{{Section: "x"}}) || p.OldPinned != nil || p.OldPinnedProjects != nil {
 		t.Fatalf("spaces %+v, prefs pins %v %v", l, p.OldPinned, p.OldPinnedProjects)
 	}
@@ -265,7 +266,7 @@ func TestContextsFollowTheirSections(t *testing.T) {
 	m, p := workspaceModel(t)
 	p.Frame()
 	dir := keptProject{Node: "n1", Path: "/src/api"}
-	m.Prefs.Update(func(p prefs) prefs { p.Projects = []keptProject{dir}; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Projects = []keptProject{dir}; return p })
 	m.ws.contexts[allSpaceID] = projectContext(dirKey("n1", "/src/api"))
 	m.ws.contexts["w1"] = projectContext(dirKey("n1", "/gone"))
 	merged := project{ID: "pj", Name: "both", Roots: []projectRoot{

@@ -8,6 +8,8 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -30,10 +32,10 @@ func TestComposerFileMentions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m.sessions.Attached.Set([]string{"s"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: project}})
+	signal.Set(m.sessions.Attached, []string{"s"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: project}})
 	// Session state can outlive the view that first created it.
-	dispose := ggui.Root(func() { m.chatState("s") })
+	dispose := testScope(func() { m.chatState("s") })
 	dispose()
 	state := m.chatState("s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(600, 450))
@@ -47,12 +49,12 @@ func TestComposerFileMentions(t *testing.T) {
 	p.Frame()
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := ggui.Peek(state.draft); got != "@" {
+	if got := signal.Peek(state.draft); got != "@" {
 		t.Fatalf("Enter while loading: %q", got)
 	}
 	runPosted(t, posted)
 	p.Frame()
-	names := func() string { return ggui.Untrack(func() string { return matchNames(m.menuItems("s", state)) }) }
+	names := func() string { return signal.Untrack(func() string { return matchNames(m.menuItems("s", state)) }) }
 	if got := names(); got != "README.md src/ src/hello world.md src/main.go src/main_test.go" {
 		t.Fatalf("bare @: %q", got)
 	}
@@ -67,20 +69,20 @@ func TestComposerFileMentions(t *testing.T) {
 	if before.Rect != after.Rect {
 		t.Fatalf("menu moved the editor: %v -> %v", before.Rect, after.Rect)
 	}
-	caret, ok := ggui.Peek(state.menu.files.query).input.CaretRect()
+	caret, ok := signal.Peek(state.menu.files.query).input.CaretRect()
 	row, shown := p.Semantics().Find(ggui.RoleText, "src/main.go")
 	if !ok || !shown || row.Rect.Origin.X < caret.Origin.X || row.Rect.Origin.X > caret.Origin.X+60 || row.Rect.Origin.Y < caret.Origin.Y+caret.Size.H {
 		t.Fatalf("menu should open beside the caret with room below: %v row %v", caret, row.Rect)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown)
 	p.Type(ggui.Mods{}, ggui.KeyEnter)
-	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go " {
+	if got := signal.Peek(state.draft); got != "리뷰 @src/main_test.go " {
 		t.Fatalf("enter: %q", got)
 	}
 	p.Text("@hello")
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyTab)
-	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' " {
+	if got := signal.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' " {
 		t.Fatalf("tab: %q", got)
 	}
 	refs := &state.menu.files.refs
@@ -102,18 +104,18 @@ func TestComposerFileMentions(t *testing.T) {
 	p.Click(row.Rect.Center())
 	p.Frame()
 	p.Text("확인")
-	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' @README.md 확인" {
+	if got := signal.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' @README.md 확인" {
 		t.Fatalf("click: %q", got)
 	}
 
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' 확인" {
+	if got := signal.Peek(state.draft); got != "리뷰 @src/main_test.go @'src/hello world.md' 확인" {
 		t.Fatalf("delete ref: %q", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if got := ggui.Peek(state.draft); got != "리뷰 @src/main_test.go 확인" {
+	if got := signal.Peek(state.draft); got != "리뷰 @src/main_test.go 확인" {
 		t.Fatalf("delete previous ref: %q", got)
 	}
 	m.setComposerDraft("s", "")
@@ -121,18 +123,18 @@ func TestComposerFileMentions(t *testing.T) {
 	p.Text("@src/")
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyTab)
-	if got := ggui.Peek(state.draft); got != "@src/ " {
+	if got := signal.Peek(state.draft); got != "@src/ " {
 		t.Fatalf("select folder: %q", got)
 	}
 	p.Type(ggui.Mods{}, ggui.KeyBackspace)
-	if got := ggui.Peek(state.draft); got != "" {
+	if got := signal.Peek(state.draft); got != "" {
 		t.Fatalf("one backspace after completion: %q", got)
 	}
 	p.Text("@main.go ")
 	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
 	p.Frame()
 	p.Type(ggui.Mods{}, ggui.KeyTab)
-	if got := ggui.Peek(state.draft); got != "@src/main.go " {
+	if got := signal.Peek(state.draft); got != "@src/main.go " {
 		t.Fatalf("unchanged label: %q", got)
 	}
 	m.setComposerDraft("s", "앞 @mai 뒤")
@@ -143,7 +145,7 @@ func TestComposerFileMentions(t *testing.T) {
 	p.Type(ggui.Mods{}, ggui.KeyTab)
 	p.Frame()
 	p.Text("수정 ")
-	if got := ggui.Peek(state.draft); got != "앞 @src/main.go 수정 뒤" {
+	if got := signal.Peek(state.draft); got != "앞 @src/main.go 수정 뒤" {
 		t.Fatalf("middle: %q", got)
 	}
 	// A narrow window shifts the menu left rather than clipping the paths.
@@ -185,7 +187,7 @@ func TestMentionReferenceEdits(t *testing.T) {
 		start := len(refs.text)
 		label := mentionLabel(path)
 		refs.pending = &mentionRef{start, start + len(label), path}
-		editor.Set(refs.text + label + " ")
+		signal.Set(editor, refs.text+label+" ")
 		refs.pending = nil
 	}
 	add("src/a b.go")
@@ -196,22 +198,22 @@ func TestMentionReferenceEdits(t *testing.T) {
 	if got := mentionTokens(&refs, "한"+refs.text); len(got) != 2 {
 		t.Fatalf("preedit: %q", got)
 	}
-	editor.Set("한글 @manual " + refs.text)
-	if got := ggui.Peek(draft); got != "한글 @manual @'src/a b.go' @pkg/sub/ " {
+	signal.Set(editor, "한글 @manual "+refs.text)
+	if got := signal.Peek(draft); got != "한글 @manual @'src/a b.go' @pkg/sub/ " {
 		t.Fatalf("draft: %q", got)
 	}
-	draft.Set("")
-	editor.Set("")
+	signal.Set(draft, "")
+	signal.Set(editor, "")
 	add("one/main.go")
 	add("two/main.go")
 	atStart = true
-	editor.Set(mentionLabel("two/main.go") + " ")
-	if got := ggui.Peek(draft); got != "@two/main.go " {
+	signal.Set(editor, mentionLabel("two/main.go")+" ")
+	if got := signal.Peek(draft); got != "@two/main.go " {
 		t.Fatalf("deleted the wrong main.go: %q", got)
 	}
-	draft.Set("")
-	editor.Set("plain @sub/")
-	if got := ggui.Peek(draft); got != "plain @sub/" {
+	signal.Set(draft, "")
+	signal.Set(editor, "plain @sub/")
+	if got := signal.Peek(draft); got != "plain @sub/" {
 		t.Fatalf("stale refs: %q", got)
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -19,7 +19,7 @@ func TestTitlesUpdateWithoutPollingOrPainting(t *testing.T) {
 	defer conn.Close()
 	defer close(link.in)
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "shell", Title: "stale"}, {Id: "unattached", Title: "daemon title"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "shell", Title: "stale"}, {Id: "unattached", Title: "daemon title"}})
 	m.sessions.conns["s"] = conn
 	update := func(want string) {
 		t.Helper()
@@ -29,10 +29,10 @@ func TestTitlesUpdateWithoutPollingOrPainting(t *testing.T) {
 			t.Fatal("title notification missing")
 		}
 		m.syncTitles()
-		if got := ggui.Peek(m.sessions.Titles)["s"]; got != want {
+		if got := signal.Peek(m.sessions.Titles)["s"]; got != want {
 			t.Fatalf("title=%q, want %q", got, want)
 		}
-		if got := ggui.Peek(m.sessions.Titles)["unattached"]; got != "daemon title" {
+		if got := signal.Peek(m.sessions.Titles)["unattached"]; got != "daemon title" {
 			t.Fatalf("unattached title=%q", got)
 		}
 	}

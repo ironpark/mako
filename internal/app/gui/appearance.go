@@ -14,7 +14,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // Settings ▸ Appearance: the theme, the user's own themes and their
@@ -32,36 +34,38 @@ func appearanceSettings(m *model) ggui.Widget {
 	size := prefField(m, func(p *prefs) *float64 { return &p.FontSize })
 	lineHeight := prefField(m, func(p *prefs) *float64 { return &p.LineHeight })
 	scrollback := ggui.Bind(
-		func() float64 { return float64(m.Prefs.Get().Scrollback) },
-		func(v float64) { m.Prefs.Update(func(p prefs) prefs { p.Scrollback = int(v); return p.normalized() }) },
+		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).Scrollback) },
+		func(turn ggui.UI, v float64) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.Scrollback = int(v); return p.normalized() })
+		},
 	)
 	chatWidth := ggui.Bind(
-		func() float64 { return float64(m.Prefs.Get().ChatMaxWidth) },
-		func(v float64) {
-			m.Prefs.Update(func(p prefs) prefs { p.ChatMaxWidth = int(math.Round(v)); return p.normalized() })
+		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).ChatMaxWidth) },
+		func(turn ggui.UI, v float64) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.ChatMaxWidth = int(math.Round(v)); return p.normalized() })
 		},
 	)
 	uiScale := ggui.Bind(
-		func() float64 { return float64(m.Prefs.Get().UIScale) },
-		func(v float64) {
-			m.Prefs.Update(func(p prefs) prefs { p.UIScale = int(math.Round(v)); return p.normalized() })
+		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).UIScale) },
+		func(turn ggui.UI, v float64) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.UIScale = int(math.Round(v)); return p.normalized() })
 		},
 	)
 	isDefaultScale := ggui.Map(m.Prefs, func(p prefs) bool { return p.UIScale == defaultUIScale })
-	uiFontOpts := ggui.Derived(func() []string {
+	uiFontOpts := ggui.Derived(func(read ggui.Read) []string {
 		var cat fontCatalog
 		if m.Fonts != nil {
-			cat = m.Fonts.Get()
+			cat = read.Get(m.Fonts)
 		}
-		return uiFontOptions(cat, m.Prefs.Get().UIFont)
+		return uiFontOptions(cat, read.Get(m.Prefs).UIFont)
 	}).WithEqual(slices.Equal)
 	monoOpts := func(current func(prefs) string) ggui.Readable[[]string] {
-		return ggui.Derived(func() []string {
+		return ggui.Derived(func(read ggui.Read) []string {
 			var cat fontCatalog
 			if m.Fonts != nil {
-				cat = m.Fonts.Get()
+				cat = read.Get(m.Fonts)
 			}
-			return monoFontOptions(cat, current(m.Prefs.Get()))
+			return monoFontOptions(cat, current(read.Get(m.Prefs)))
 		}).WithEqual(slices.Equal)
 	}
 	uiFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.UIFont })).
@@ -80,10 +84,10 @@ func appearanceSettings(m *model) ggui.Widget {
 		Options([]string{"block", "bar", "underline"}).
 		Format(func(s string) string { return T(cursorLabels[s]) }).Name(T("Cursor style"))
 	actions := widget.Row(
-		ui.Button(T("Duplicate"), m.duplicateTheme).Outline(),
-		ui.Button(T("Delete"), m.deleteTheme).Outline().BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return skin.IsBuiltin(p.Theme) })),
-		ui.Button(T("Open folder"), openFolder(themesDir)).Ghost(),
-		ui.Button(T("Reload"), m.reloadThemes).Ghost(),
+		ui.Button(T("Duplicate"), signal.Action(m.duplicateTheme)).Outline(),
+		ui.Button(T("Delete"), signal.Action(m.deleteTheme)).Outline().BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return skin.IsBuiltin(p.Theme) })),
+		ui.Button(T("Open folder"), signal.Action(openFolder(themesDir))).Ghost(),
+		ui.Button(T("Reload"), signal.Action(m.reloadThemes)).Ghost(),
 	).Gap(6)
 	return widePage(T("Appearance"), T("The window's theme, terminal, panes and background images."),
 		section(T("Theme"),
@@ -101,14 +105,14 @@ func appearanceSettings(m *model) ggui.Widget {
 						widget.Box(ggui.View(uiScale, func(v float64) ggui.Widget {
 							return muted(widget.Text(Tf("%d%%", int(math.Round(v)))).Size(12.5))
 						})).Width(44),
-						ui.Button(T("Reset"), m.zoomReset).Ghost().BindDisabled(isDefaultScale),
+						ui.Button(T("Reset"), signal.Action(m.zoomReset)).Ghost().BindDisabled(isDefaultScale),
 					).Gap(8).Align(widget.AlignCenter)),
 				row(T("Compact chat"), T("Start with a single-line message box and show model controls below it."),
 					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CompactChat }), "").Name(T("Compact chat"))),
 				row(T("Maximum chat width"), T("Limit the width of the conversation and message box in pixels, including side margins."),
 					widget.Row(
 						widget.Box(ui.NumberInput(chatWidth).Range(minChatMaxWidth, maxChatMaxWidth).Step(50).Name(T("Maximum chat width"))).Width(140),
-						ui.Button(T("Reset"), func() { chatWidth.Set(defaultChatMaxWidth) }).Ghost().
+						ui.Button(T("Reset"), func(turn ggui.UI) { turn.Set(chatWidth, defaultChatMaxWidth) }).Ghost().
 							BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return p.ChatMaxWidth == defaultChatMaxWidth })),
 					).Gap(8).Align(widget.AlignCenter)),
 				row(T("Always show scrollbars"), T("Keep scrollbars visible after scrolling stops."),
@@ -116,7 +120,7 @@ func appearanceSettings(m *model) ggui.Widget {
 				row(T("UI font"), T("Font family for the interface. System default uses the platform's interface font."),
 					widget.Row(
 						widget.Box(uiFont).Width(220),
-						ui.Button(T("Reload"), m.reloadFonts).Ghost(),
+						ui.Button(T("Reload"), signal.Action(m.reloadFonts)).Ghost(),
 					).Gap(6).Align(widget.AlignCenter)),
 				row(T("Code font"), T("Monospaced font for code editors, diffs, code blocks and what tools print. System default uses the platform's monospaced font."),
 					widget.Box(codeFont).Width(220)),
@@ -193,9 +197,9 @@ func themeLabel(name string) string {
 func themeEditor(m *model) ggui.Widget {
 	name := ggui.Map(m.Prefs, func(p prefs) string { return p.Theme })
 	return ggui.Reactive(func() ggui.Widget {
-		theme := name.Get()
-		m.ThemesRead.Get()
-		p, ok := ggui.Peek(m.Themes)[theme]
+		theme := signal.Get(name)
+		signal.Get(m.ThemesRead)
+		p, ok := signal.Peek(m.Themes)[theme]
 		if !ok {
 			return themeSwatch(m.themePalette())
 		}
@@ -231,13 +235,13 @@ func colorCard(rows ...ggui.Widget) ggui.Widget {
 // theme as soon as the hex is whole.
 func colorRow(m *model, theme string, c skin.Color, p skin.Palette) ggui.Widget {
 	value := ggui.State(skin.HexString(c.Get(p)))
-	ggui.Watch(value, func(s string) {
+	signal.Watch(value, func(s string) {
 		if v, ok := skin.ParseHex(s); ok {
 			m.setThemeColor(theme, c, v)
 		}
 	})
 	swatch := ggui.View(value, func(s string) ggui.Widget {
-		box := widget.Box().Size(22, 22).Radius(5).Border(1, skin.Border)
+		box := widget.EmptyBox().Size(22, 22).Radius(5).Border(1, skin.Border)
 		if v, ok := skin.ParseHex(s); ok {
 			box = box.Fill(v)
 		}
@@ -265,11 +269,11 @@ func colorLabel(c skin.Color) string {
 func themeSwatch(p skin.Palette) ggui.Widget {
 	var surfaces []ggui.Widget
 	for _, c := range []color.RGBA{p.Sidebar, p.Surface0, p.Surface1, p.Surface2, p.Surface3} {
-		surfaces = append(surfaces, widget.Box().Size(40, 26).Radius(6).Fill(c).Border(1, skin.Border))
+		surfaces = append(surfaces, widget.EmptyBox().Size(40, 26).Radius(6).Fill(c).Border(1, skin.Border))
 	}
 	var ansi []ggui.Widget
 	for _, c := range p.ANSI {
-		ansi = append(ansi, widget.Box().Size(20, 20).Radius(4).Fill(skin.Hex(c)))
+		ansi = append(ansi, widget.EmptyBox().Size(20, 20).Radius(4).Fill(skin.Hex(c)))
 	}
 	return card(
 		row(T("Surfaces"), T("Duplicate the theme to change its colours."), widget.Row(surfaces...).Gap(6)),
@@ -282,7 +286,7 @@ func themeSwatch(p skin.Palette) ggui.Widget {
 
 // setThemeColor changes one colour of a theme of the user's, and saves it.
 func (m *model) setThemeColor(theme string, c skin.Color, v color.RGBA) {
-	themes := ggui.Peek(m.Themes)
+	themes := signal.Peek(m.Themes)
 	p, ok := themes[theme]
 	if !ok || c.Get(p) == v {
 		return
@@ -290,33 +294,33 @@ func (m *model) setThemeColor(theme string, c skin.Color, v color.RGBA) {
 	c.Set(&p, v)
 	themes = maps.Clone(themes)
 	themes[theme] = p
-	m.Themes.Set(themes)
+	signal.Set(m.Themes, themes)
 	m.writeTheme(theme, p)
 }
 
 // duplicateTheme makes a theme of the user's from the one in use, and
 // chooses it.
 func (m *model) duplicateTheme() {
-	themes := ggui.Peek(m.Themes)
-	p := skin.Pick(ggui.Peek(m.Prefs).Theme, ggui.Peek(ggui.SystemDark()), themes)
+	themes := signal.Peek(m.Themes)
+	p := skin.Pick(signal.Peek(m.Prefs).Theme, signal.Peek(ggui.SystemDark()), themes)
 	name := skin.NewName(themes)
 	p.Name = name
 	m.writeTheme(name, p)
 	themes = maps.Clone(themes)
 	themes[name] = p
-	m.Themes.Set(themes)
-	m.Prefs.Update(func(pr prefs) prefs { pr.Theme = name; return pr })
+	signal.Set(m.Themes, themes)
+	signal.Update(m.Prefs, func(pr prefs) prefs { pr.Theme = name; return pr })
 }
 
 // deleteTheme removes the theme of the user's in use, and goes back to the
 // system's.
 func (m *model) deleteTheme() {
-	name := ggui.Peek(m.Prefs).Theme
+	name := signal.Peek(m.Prefs).Theme
 	if skin.IsBuiltin(name) {
 		return
 	}
 	m.deleteThemeFile(name, func() {
-		m.Prefs.Update(func(pr prefs) prefs { pr.Theme = "system"; return pr })
+		signal.Update(m.Prefs, func(pr prefs) prefs { pr.Theme = "system"; return pr })
 		m.reloadThemes()
 	})
 }
@@ -344,15 +348,15 @@ func backdropRows(m *model, title, hint string, slot backdropSlot) []ggui.Widget
 		}})
 	})
 	none := ggui.Map(path, func(s string) bool { return s == "" })
-	clear := ui.Button(T("Remove"), func() { path.Set("") }).Ghost().BindDisabled(none)
+	clear := ui.Button(T("Remove"), func(turn ggui.UI) { turn.Set(path, "") }).Ghost().BindDisabled(none)
 	return []ggui.Widget{
 		stackedRow(title, hint, widget.Row(
 			widget.Expanded(ui.TextField(path).Placeholder("~/Pictures/background.jpg").Name(title)),
 			browse, clear,
 		).Gap(8)),
 		ggui.Reactive(func() ggui.Widget {
-			if none.Get() {
-				return widget.Box()
+			if signal.Get(none) {
+				return widget.EmptyBox()
 			}
 			return backdropPlacement(m, slot)
 		}),
@@ -393,8 +397,8 @@ func backdropPlacement(m *model, slot backdropSlot) ggui.Widget {
 	fit := ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &slot.of(p).Fit })).
 		Options(backdropFits).Format(func(s string) string { return T(backdropFitLabels[s]) }).Name(T("Fit"))
 	// Reset puts all but the image back as a new one starts.
-	reset := ui.Button(T("Reset"), func() {
-		m.Prefs.Update(func(p prefs) prefs {
+	reset := ui.Button(T("Reset"), func(turn ggui.UI) {
+		turn.Update(m.Prefs, func(p prefs) prefs {
 			b := slot.of(&p)
 			image := b.Image
 			*b = defaultBackdrop()
@@ -425,17 +429,17 @@ func backdropPlacement(m *model, slot backdropSlot) ggui.Widget {
 // margin. What is not a number is not taken.
 func lengthField(b ggui.Binding[float64], placeholder, name string) ggui.Widget {
 	text := ggui.Bind(
-		func() string {
-			if v := b.Get(); v > 0 {
+		func(read ggui.Read) string {
+			if v := read.Get(b); v > 0 {
 				return strconv.Itoa(int(v))
 			}
 			return ""
 		},
-		func(s string) {
+		func(turn ggui.UI, s string) {
 			if s = strings.TrimSpace(s); s == "" {
-				b.Set(0)
+				turn.Set(b, 0)
 			} else if v, err := strconv.Atoi(s); err == nil {
-				b.Set(float64(min(max(v, 0), maxBackdropLength)))
+				turn.Set(b, float64(min(max(v, 0), maxBackdropLength)))
 			}
 		},
 	)
@@ -453,7 +457,7 @@ func backdropPreview(m *model, slot backdropSlot) ggui.Widget {
 	scale := backdropPreviewWidth / seen.W
 	height := min(max(seen.H*scale, backdropPreviewMinHeight), backdropPreviewMaxHeight)
 	position := prefField(m, func(p *prefs) *string { return &slot.of(p).Position })
-	view := widget.Stack(widget.Box().Fill(skin.SolidBg), backdropLayer(m, slot, scale, ggui.Const(false)), backdropScrim(m, slot), positionZones(position))
+	view := widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), backdropLayer(m, slot, scale, ggui.Const(false)), backdropScrim(m, slot), positionZones(position))
 	return widget.Box(view).Size(backdropPreviewWidth, height).Border(1, skin.Border).Radius(6)
 }
 
@@ -464,16 +468,16 @@ func positionZones(value ggui.Binding[string]) ggui.Widget {
 	for i, pos := range backdropPositions {
 		chosen := ggui.Map(value, func(s string) bool { return s == pos })
 		dot := ggui.Reactive(func() ggui.Widget {
-			on := chosen.Get()
+			on := signal.Get(chosen)
 			d := pick(on, 9.0, 5.0)
-			return widget.Box().Size(d, d).Radius(d/2).Border(1, color.RGBA{A: 0x70}).
+			return widget.EmptyBox().Size(d, d).Radius(d/2).Border(1, color.RGBA{A: 0x70}).
 				Fill(pick[color.Color](on, skin.AccentBright, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xb0}))
 		})
-		b := ui.ButtonWith(widget.Center(dot), func() { value.Set(pos) }).Ghost().Pad(0).Radius(4).
+		b := ui.ButtonWith(widget.Center(dot), func(turn ggui.UI) { turn.Set(value, pos) }).Ghost().Pad(0).Radius(4).
 			Name(T(backdropPositionLabels[pos]))
 		z[i] = ui.Tooltip(b, T(backdropPositionLabels[pos]))
 	}
-	return &z
+	return surface.Widget(&z)
 }
 
 // thirds lays nine widgets out in a three-by-three grid filling its room.
@@ -482,7 +486,7 @@ type thirds [9]ggui.Widget
 func (t *thirds) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	size := c.Max()
 	for _, w := range t {
-		w.Layout(ggui.Tight(ggui.Sz(size.W/3, size.H/3)), env)
+		ggui.MeasureWidget(w, ggui.Tight(ggui.Sz(size.W/3, size.H/3)), env)
 	}
 	return size
 }

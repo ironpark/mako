@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -38,8 +39,8 @@ func TestShouldDropConnOnTransition(t *testing.T) {
 func TestExitedCardAndBarRenderAndRespectRevision(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:             "s1",
 		NodeId:         "n1",
 		Agent:          "agy",
@@ -69,7 +70,7 @@ func TestExitedCardAndBarRenderAndRespectRevision(t *testing.T) {
 
 	// Without a conversation ID, the button offers Restart session.
 	p.Post(func() {
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:     "s1",
 			NodeId: "n1",
 			Agent:  "shell",
@@ -83,7 +84,7 @@ func TestExitedCardAndBarRenderAndRespectRevision(t *testing.T) {
 
 	// An older daemon hides the Resume button while still showing the exited note.
 	p.Post(func() {
-		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession - 1}})
+		signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession - 1}})
 	})
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Restart session")); ok {
@@ -92,8 +93,8 @@ func TestExitedCardAndBarRenderAndRespectRevision(t *testing.T) {
 
 	// Returning to StateRunning collapses the card cleanly.
 	p.Post(func() {
-		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:     "s1",
 			NodeId: "n1",
 			Agent:  "agy",
@@ -123,12 +124,12 @@ func TestApplyResumedSessionDropsExitedConnAndRedials(t *testing.T) {
 	}
 	defer conn.Close()
 
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", State: protocol.StateExited}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", State: protocol.StateExited}})
 	m.sessions.dialing["s1"] = true
 	m.showTab("s1")
 	delete(m.sessions.dialing, "s1")
 	m.sessions.conns["s1"] = conn
-	m.sessions.Attached.Set([]string{"s1"})
+	signal.Set(m.sessions.Attached, []string{"s1"})
 	m.sessions.redials["s1"] = redial{next: time.Now().Add(time.Minute), delay: time.Minute}
 
 	m.applyResumedSession(&protocol.SessionInfo{Id: "s1", State: protocol.StateRunning})
@@ -215,14 +216,14 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:     "s-remote",
 		NodeId: "peer",
 		Agent:  "agy",
 		State:  protocol.StateExited,
 	}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "peer", Revision: rev}})
-	m.layout.Selected.Set("s-remote")
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "peer", Revision: rev}})
+	signal.Set(m.layout.Selected, "s-remote")
 
 	findResumeCmd := func() command {
 		for _, c := range m.commands() {
@@ -235,7 +236,7 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 	}
 
 	// Local daemon too old to forward ResumeSession even though remote peer supports it.
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: rev - 1}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Revision: rev - 1}})
 	if m.canResume("s-remote") {
 		t.Fatal("canResume = true when local daemon revision < RevisionResumeSession")
 	}
@@ -244,7 +245,7 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 	}
 
 	// Both local daemon and remote peer support ResumeSession.
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: rev}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local", Revision: rev}})
 	if !m.canResume("s-remote") {
 		t.Fatal("canResume = false when both local and peer support RevisionResumeSession")
 	}
@@ -262,8 +263,8 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 func TestExitedCardTransientStoppedWhileResuming(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:             "s1",
 		NodeId:         "n1",
 		Agent:          "agy",
@@ -278,7 +279,7 @@ func TestExitedCardTransientStoppedWhileResuming(t *testing.T) {
 	// While resuming, a transient StateStopped poll must keep showing "Resuming…".
 	p.Post(func() {
 		m.setResuming("s1", true)
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:             "s1",
 			NodeId:         "n1",
 			Agent:          "agy",
@@ -307,7 +308,7 @@ func TestApplyResumedAttachVisibleSkipsWhileResuming(t *testing.T) {
 	m.post = func(func()) {}
 	m.link.setDaemon(filepath.Join(t.TempDir(), "none"))
 
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", State: protocol.StateStopped},
 		{Id: "s2", NodeId: "n1", State: protocol.StateStopped},
 	})
@@ -320,7 +321,7 @@ func TestApplyResumedAttachVisibleSkipsWhileResuming(t *testing.T) {
 		ID:    1,
 		Group: &tabGroup{ID: 7, Tabs: []string{"s2"}, Active: "s2"},
 	}
-	m.layout.DetachedPanes.Set(map[paneRef]bool{{Key: otherKey, GroupID: 7}: true})
+	signal.Set(m.layout.DetachedPanes, map[paneRef]bool{{Key: otherKey, GroupID: 7}: true})
 
 	m.setResuming("s1", true)
 	m.setResuming("s2", true)

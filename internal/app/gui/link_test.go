@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -78,7 +79,7 @@ func TestAttachVisibleRedialsAFailedTerminal(t *testing.T) {
 		for !conn.Failed() {
 			time.Sleep(time.Millisecond)
 		}
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", State: state}})
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", State: state}})
 		m.sessions.dialing["s"] = true // showTab's own attach
 		m.showTab("s")
 		delete(m.sessions.dialing, "s")

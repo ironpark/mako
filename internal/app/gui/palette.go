@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/hangul"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -33,16 +34,16 @@ const maxRecent = 12
 // openPalette shows the palette with an empty search and the commands as
 // things stand now.
 func (m *model) openPalette() {
-	if m.customActions != nil && ggui.Peek(m.customActions.ActivePrompt) != nil && !ggui.Peek(m.customActions.PromptHidden) {
-		m.pickers.PaletteOpen.Set(true)
+	if m.customActions != nil && signal.Peek(m.customActions.ActivePrompt) != nil && !signal.Peek(m.customActions.PromptHidden) {
+		signal.Set(m.pickers.PaletteOpen, true)
 		return
 	}
-	m.pickers.PaletteQuery.Set("")
+	signal.Set(m.pickers.PaletteQuery, "")
 	m.pickers.commands, m.pickers.tabs = nil, nil
 	if m.pickers.palette != nil {
 		m.pickers.palette.refresh()
 	}
-	m.pickers.PaletteOpen.Set(true)
+	signal.Set(m.pickers.PaletteOpen, true)
 }
 
 // paletteDialog is the palette over the window, which closes as it runs
@@ -56,12 +57,12 @@ func paletteDialog(m *model) ggui.Widget {
 	m.pickers.palette.Empty = T("No results")
 	m.pickers.palette.Action = T("Run")
 	cmdDialog := m.pickers.palette.dialog()
-	ggui.Effect(func() ggui.Cleanup {
-		open := m.pickers.PaletteOpen.Get()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		open := read.Get(m.pickers.PaletteOpen)
 		if !open && m.customActions != nil {
-			ggui.UntrackDo(func() {
-				if ggui.Peek(m.customActions.ActivePrompt) != nil && !ggui.Peek(m.customActions.PromptHidden) {
-					m.customActions.PromptHidden.Set(true)
+			signal.UntrackDo(func() {
+				if signal.Peek(m.customActions.ActivePrompt) != nil && !signal.Peek(m.customActions.PromptHidden) {
+					signal.Set(m.customActions.PromptHidden, true)
 				}
 			})
 		}
@@ -71,10 +72,10 @@ func paletteDialog(m *model) ggui.Widget {
 		prompt *protocol.ActionPrompt
 		hidden bool
 	}
-	shownPrompt := ggui.Derived(func() promptView {
+	shownPrompt := ggui.Derived(func(read ggui.Read) promptView {
 		return promptView{
-			prompt: m.customActions.ActivePrompt.Get(),
-			hidden: m.customActions.PromptHidden.Get(),
+			prompt: read.Get(m.customActions.ActivePrompt),
+			hidden: read.Get(m.customActions.PromptHidden),
 		}
 	}).WithEqual(func(a, b promptView) bool {
 		return a.hidden == b.hidden && proto.Equal(a.prompt, b.prompt)
@@ -89,7 +90,7 @@ func paletteDialog(m *model) ggui.Widget {
 
 // ran puts a command first in the recent list.
 func (m *model) ran(id string) {
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		recent := append([]string{id}, slices.DeleteFunc(slices.Clone(p.RecentCommands), func(o string) bool { return o == id })...)
 		p.RecentCommands = recent[:min(len(recent), maxRecent)]
 		return p
@@ -105,7 +106,7 @@ func (m *model) paletteRows(q string) []pickRow {
 	if m.pickers.commands == nil {
 		m.pickers.commands, m.pickers.tabs = m.commands(), m.tabRows()
 	}
-	recent := ggui.Peek(m.Prefs).RecentCommands
+	recent := signal.Peek(m.Prefs).RecentCommands
 	type ranked struct {
 		row   pickRow
 		score int
@@ -185,7 +186,7 @@ func (m *model) paletteRows(q string) []pickRow {
 // commands are the palette's commands as things stand now.
 func (m *model) commands() []command {
 	selected := m.layout.peekActiveTab()
-	docs := ggui.Peek(m.layout.Docs)
+	docs := signal.Peek(m.layout.Docs)
 	d, onDoc := docs[selected]
 	cmds := []command{
 		{ID: "New session…", Category: "Session", Keys: []string{"terminal", "agent"}, Shortcut: m.shortcutChord("new_session"), Run: func() { m.openNew("", "") }},
@@ -224,7 +225,7 @@ func (m *model) commands() []command {
 		command{ID: "Open current space in new window", Category: "View", Keys: []string{"space", "window", "popout", "multi"},
 			Run: m.openCurrentSpaceWindow},
 		command{ID: "Extensions…", Category: "App", Keys: []string{"zed", "language", "grammar", "highlight", "mcp"},
-			Run: func() { m.ext.Open.Set(true) }},
+			Run: func() { signal.Set(m.ext.Open, true) }},
 		command{ID: "Meta Prompts", Category: "App", Keys: []string{"meta", "prompt", "metaprompt", "template", "workflow", "settings"},
 			Run: func() { m.openSettings("metaprompts") }},
 		command{ID: "Built-in skills", Category: "App", Keys: []string{"skill", "mako", "plugin", "meta", "edit", "settings"},
@@ -252,7 +253,7 @@ func (m *model) commands() []command {
 	}
 	for _, t := range []string{"system", "dark", "light"} {
 		cmds = append(cmds, command{ID: themeLabels[t], Category: "Theme", Keys: []string{"appearance"}, Run: func() {
-			m.Prefs.Update(func(p prefs) prefs { p.Theme = t; return p })
+			signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = t; return p })
 		}})
 	}
 	cmds = append(cmds, m.tuiActionPaletteCommands(selected)...)
@@ -276,7 +277,7 @@ func (m *model) commands() []command {
 // where it is.
 func (m *model) tabRows() []pickRow {
 	titles := m.sessions.peekTitles()
-	docs := ggui.Peek(m.layout.Docs)
+	docs := signal.Peek(m.layout.Docs)
 	nodes := m.sessions.peekNodes()
 	open := map[string]bool{}
 	var rows []pickRow

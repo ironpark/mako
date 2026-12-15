@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -122,7 +123,7 @@ func TestNumberedLinesGiveUpTheirNumbers(t *testing.T) {
 func TestAReadOfCodeShowsAsCodeNotATable(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}})
 	msg := &protocol.ChatMessage{Role: "tool", Tool: "Bash", Kind: protocol.ToolShell,
 		Text:   `{"command":"sed -n 120,123p internal/app/x.go"}`,
 		Result: "\tPID   int    `json:\"pid\"`\n\tName  string `json:\"name\"`\n\tCPU   float  `json:\"cpu\"`\n\tRSS   int    `json:\"rss\"`"}

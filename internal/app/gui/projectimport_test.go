@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -99,9 +100,9 @@ func TestImportGitReposRespectsExistingSpacesAndOwnerRules(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "studio", Name: "studio", Os: "darwin", Source: "self"}
-	m.sessions.Nodes.Set([]*protocol.Node{self, {Id: "box", Name: "box", Os: "linux", Source: "mesh"}})
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.Spaces.Set(spaceList{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self, {Id: "box", Name: "box", Os: "linux", Source: "mesh"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.Spaces, spaceList{
 		Default: "side",
 		Spaces: []space{
 			{ID: "work", Name: "Work", Owners: []string{"github.com/acme"}},
@@ -111,7 +112,7 @@ func TestImportGitReposRespectsExistingSpacesAndOwnerRules(t *testing.T) {
 	// Currently viewing "side" space.
 	m.setSpace(2)
 	// Existing repo on studio, plus a repo only on box.
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Projects = []keptProject{
 			{Node: "studio", Path: "/w/already", Owner: "github.com/me", Remote: "github.com/me/already"},
 			{Node: "box", Path: "/w/shared", Owner: "github.com/me", Remote: "github.com/me/shared"},
@@ -137,7 +138,7 @@ func TestImportGitReposRespectsExistingSpacesAndOwnerRules(t *testing.T) {
 	if added != 3 {
 		t.Fatalf("importGitRepos added %d, want 3", added)
 	}
-	kept := ggui.Peek(m.Prefs).Projects
+	kept := signal.Peek(m.Prefs).Projects
 	if len(kept) != 5 {
 		t.Fatalf("expected 5 kept projects, got %d: %+v", len(kept), kept)
 	}
@@ -166,9 +167,9 @@ func TestImportProjectsDialogFlow(t *testing.T) {
 
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "studio", Name: "studio", Os: "darwin", Source: "self"}
-	m.sessions.Nodes.Set([]*protocol.Node{self})
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Projects = []keptProject{{Node: "studio", Path: existingPath}}
 		return p
 	})
@@ -177,18 +178,18 @@ func TestImportProjectsDialogFlow(t *testing.T) {
 	defer p.Close()
 
 	m.openImportProjects()
-	m.Proj.Import.Folder.Set(root)
+	signal.Set(m.Proj.Import.Folder, root)
 	m.startImportScan()
 
 	deadline := time.Now().Add(3 * time.Second)
-	for ggui.Peek(m.Proj.Import.Scanning) && time.Now().Before(deadline) {
+	for signal.Peek(m.Proj.Import.Scanning) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	for range 3 {
 		p.Frame()
 	}
 
-	repos := ggui.Peek(m.Proj.Import.Repos)
+	repos := signal.Peek(m.Proj.Import.Repos)
 	if len(repos) != 2 {
 		t.Fatalf("expected 2 discovered repos, got %+v", repos)
 	}
@@ -201,17 +202,17 @@ func TestImportProjectsDialogFlow(t *testing.T) {
 		p.Frame()
 	}
 
-	if ggui.Peek(m.Proj.Import.Open) {
+	if signal.Peek(m.Proj.Import.Open) {
 		t.Fatal("expected import dialog closed after clicking Import")
 	}
 	foundNew := false
-	for _, k := range ggui.Peek(m.Prefs).Projects {
+	for _, k := range signal.Peek(m.Prefs).Projects {
 		if k.Node == "studio" && k.Path == newPath && k.Owner == "github.com/me" && k.Remote == "github.com/me/fresh" {
 			foundNew = true
 		}
 	}
 	if !foundNew {
-		t.Fatalf("expected %q imported with owner/remote, got %+v", newPath, ggui.Peek(m.Prefs).Projects)
+		t.Fatalf("expected %q imported with owner/remote, got %+v", newPath, signal.Peek(m.Prefs).Projects)
 	}
 }
 
@@ -219,8 +220,8 @@ func TestImportGitReposKeepsProjectsInOtherSpaces(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "studio", Name: "studio", Os: "darwin", Source: "self"}
-	m.sessions.Nodes.Set([]*protocol.Node{self, {Id: "box", Name: "box", Os: "linux", Source: "mesh"}})
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self, {Id: "box", Name: "box", Os: "linux", Source: "mesh"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
 
 	// Space 1 ("work", Default) holds:
 	// - owner rule "github.com/acme" (lowercase)
@@ -228,7 +229,7 @@ func TestImportGitReposKeepsProjectsInOtherSpaces(t *testing.T) {
 	// - an explicit multi-folder project "p-suite" whose root had empty Remote (inferred from box's keptProject)
 	// - a legacy dirKey entry for /w/legacy-dir on studio
 	// Space 2 ("side", currently active) is where the user triggers import.
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Default: "work",
 		Spaces: []space{
 			{ID: "work", Name: "Work", Owners: []string{"github.com/acme"}, Projects: []string{"p-suite", dirKey("studio", "/w/legacy-dir")}},
@@ -245,7 +246,7 @@ func TestImportGitReposKeepsProjectsInOtherSpaces(t *testing.T) {
 		},
 	})
 	m.setSpace(2) // viewing "side"
-	m.Prefs.Update(func(p prefs) prefs {
+	signal.Update(m.Prefs, func(p prefs) prefs {
 		p.Projects = []keptProject{
 			{Node: "box", Path: "/srv/default-in-work", Owner: "github.com/me", Remote: "github.com/me/default-in-work"},
 			{Node: "box", Path: "/srv/suite-api", Owner: "github.com/other", Remote: "github.com/other/suite-api"},

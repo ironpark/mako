@@ -5,9 +5,12 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
@@ -15,10 +18,10 @@ import (
 // it changes. The default document draws the window as it was before
 // there was one: see internal/layoutdoc.
 func windowView(m *model) ggui.Widget {
-	return ggui.Keyed(m.layout.ShownDoc, func(d *layoutdoc.Doc) ggui.Widget {
+	return ggui.Remount(m.layout.ShownDoc, func(_ ggui.Build, d *layoutdoc.Doc) ggui.Widget {
 		v := &layoutDraw{m: m}
 		body := v.node(d.Root, true)
-		return &workspaceFrame{Widget: body, chrome: m.chrome, adaptive: standardPanels(d.Root)}
+		return surface.Widget(&workspaceFrame{child: body, chrome: m.chrome, adaptive: standardPanels(d.Root)})
 	})
 }
 
@@ -33,7 +36,7 @@ func standardPanels(root *layoutdoc.Node) bool {
 }
 
 type workspaceFrame struct {
-	ggui.Widget
+	child    ggui.Widget
 	chrome   *chromeState
 	adaptive bool
 }
@@ -44,9 +47,11 @@ func (w *workspaceFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if w.adaptive {
 		budget = max(c.MaxW-minWorkspace, 0)
 	}
-	w.chrome.panelBudget.Set(budget)
-	return w.Widget.Layout(c, env)
+	signal.Set(w.chrome.panelBudget, budget)
+	return ggui.MeasureWidget(w.child, c, env)
 }
+
+func (w *workspaceFrame) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(w.child, r) }
 
 // leadingNode is the ID of the first child in d's root row, or "" when
 // d's root is not a non-empty row.
@@ -88,7 +93,7 @@ func (m *model) leadingPanelOpen(d *layoutdoc.Doc) bool {
 		if standardPanels(d.Root) {
 			return m.chrome.panelVisible(c.ID == layoutdoc.DetailsNode)
 		}
-		if !c.Sized() || !c.Collapsible || m.nodeState(c).open.Get() {
+		if !c.Sized() || !c.Collapsible || signal.Get(m.nodeState(c).open) {
 			return true
 		}
 	}
@@ -121,7 +126,7 @@ func isDynamicBlock(name string) bool {
 // chromePanel, bare Body for chromeBare). For plugin/agent blocks it reacts to
 // v.m.blocks.rev so missing blocks seamlessly appear once registered.
 // If onMenu is non-nil, it receives the built blockView's Menu callback.
-func (v *layoutDraw) renderBlockNode(stackNode, child *layoutdoc.Node, at blockPlace, onMenu func(func() []ggui.Widget)) ggui.Widget {
+func (v *layoutDraw) renderBlockNode(stackNode, child *layoutdoc.Node, at blockPlace, onMenu func(func() []ui.MenuEntry)) ggui.Widget {
 	build := func() ggui.Widget {
 		def, ok := v.m.layout.blocks.lookup(child.Block)
 		if !ok {
@@ -225,7 +230,7 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 	}
 	var child ggui.Widget
 	if n.Kind == layoutdoc.KindBlock {
-		child = ggui.Component(func() ggui.Widget {
+		child = ggui.Component(func(ggui.Build) ggui.Widget {
 			if !isDynamicBlock(n.Block) {
 				if def, ok := v.m.layout.blocks.lookup(n.Block); ok {
 					bv := def.Build(v.m, n.Props, blockPlace{Solo: true})
@@ -246,7 +251,7 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 		// is open (see asideOf). What the panel holds is built once and
 		// kept, so it comes back as it was left.
 		own := child
-		child = ggui.Keyed(activeAsideDerived(v.m, v.m.chrome.SidebarPage), func(name string) ggui.Widget {
+		child = ggui.Remount(activeAsideDerived(v.m, v.m.chrome.SidebarPage), func(_ ggui.Build, name string) ggui.Widget {
 			if name == "" {
 				return own
 			}
@@ -255,13 +260,13 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 	}
 	var limit ggui.Readable[float64] = ggui.Const(float64(ggui.Unbounded))
 	if !vertical && n.Collapsible && (n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode) {
-		open = ggui.Derived(func() bool { return v.m.chrome.panelVisible(n.ID == layoutdoc.DetailsNode) })
+		open = ggui.Derived(func(read ggui.Read) bool { return v.m.chrome.panelVisible(n.ID == layoutdoc.DetailsNode) })
 		limit = v.m.chrome.panelBudget
 	}
 	width := ggui.Combine(st.size, limit, func(s, maxWidth float64) float64 { return min(s+panelEdgeWidth, maxWidth) })
 	d := newDrawer(child, open, width, trailing)
 	d.vertical = vertical
-	return d
+	return surface.Widget(d)
 }
 
 // edge is a panel's edge: a line along the side toward the growing child
@@ -296,15 +301,17 @@ func resizeEdge(m *model, edge ggui.Widget, st *nodeState, dir float64, vertical
 			limit = st.hi
 			// Start from the visible edge even if a wider size was saved.
 			if !vertical && (st.size == m.chrome.SidebarWidth || st.size == m.chrome.DetailsWidth) {
-				limit = min(limit, ggui.Peek(m.chrome.panelBudget)-panelEdgeWidth)
-				m.chrome.preferDetails.Set(st.size == m.chrome.DetailsWidth)
+				limit = min(limit, signal.Peek(m.chrome.panelBudget)-panelEdgeWidth)
+				signal.Set(m.chrome.preferDetails, st.size == m.chrome.DetailsWidth)
 			}
-			from, start = along(ev.Pos), min(ggui.Peek(st.size), limit)
+			from, start = along(ev.Pos), min(signal.Peek(st.size), limit)
 		}).
-		OnDrag(func(ev ggui.PointerEvent) { st.size.Set(max(st.lo, min(start+dir*(along(ev.Pos)-from), limit))) }).
+		OnDrag(func(ev ggui.PointerEvent) {
+			signal.Set(st.size, max(st.lo, min(start+dir*(along(ev.Pos)-from), limit)))
+		}).
 		OnUp(func(ggui.PointerEvent) {
-			s := ggui.Peek(st.size)
-			m.Prefs.Update(func(p prefs) prefs { st.keep(&p, s); return p })
+			s := signal.Peek(st.size)
+			signal.Update(m.Prefs, func(p prefs) prefs { st.keep(&p, s); return p })
 		})
 }
 
@@ -318,14 +325,14 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 	}
 	st := v.m.nodeState(n)
 	pages := make([]ggui.Widget, len(n.Children))
-	pageMenus := make([]func() []ggui.Widget, len(n.Children))
-	menuRefs := make([]func() []ggui.Widget, len(n.Children))
+	pageMenus := make([]func() []ui.MenuEntry, len(n.Children))
+	menuRefs := make([]func() []ui.MenuEntry, len(n.Children))
 	for i, c := range n.Children {
 		idx := i
-		pages[i] = v.renderBlockNode(n, c, blockPlace{Solo: false}, func(fn func() []ggui.Widget) {
+		pages[i] = v.renderBlockNode(n, c, blockPlace{Solo: false}, func(fn func() []ui.MenuEntry) {
 			pageMenus[idx] = fn
 		})
-		menuRefs[i] = func() []ggui.Widget {
+		menuRefs[i] = func() []ui.MenuEntry {
 			if fn := pageMenus[idx]; fn != nil {
 				return fn()
 			}
@@ -333,8 +340,8 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 		}
 	}
 	shown := ggui.Map(st.active, func(name string) int { return layoutdoc.StackIndex(n, name) })
-	labels := ggui.Derived(func() []string {
-		v.m.layout.blocks.rev.Get() // a plugin's block's title comes with it
+	labels := ggui.Derived(func(read ggui.Read) []string {
+		read.Get(v.m.layout.blocks.rev) // a plugin's block's title comes with it
 		out := make([]string, len(n.Children))
 		for i, c := range n.Children {
 			def, _ := v.m.layout.blocks.lookup(c.Block)
@@ -342,10 +349,10 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 		}
 		return out
 	}).WithEqual(slices.Equal)
-	choose := func(i int) { st.active.Set(n.Children[i].Block) }
+	choose := func(i int) { signal.Set(st.active, n.Children[i].Block) }
 	body := widget.Stack(
-		ggui.Keyed(shown, func(i int) ggui.Widget { return pages[i] }),
-		ggui.If(v.m.layout.StackDragging, func() ggui.Widget { return newStackDropZones(v.m, n) }),
+		ggui.Remount(shown, func(_ ggui.Build, i int) ggui.Widget { return pages[i] }),
+		ggui.If(v.m.layout.StackDragging, func() ggui.Widget { return surface.Widget(newStackDropZones(v.m, n)) }),
 	).Expand()
 	return widget.Box(widget.Column(
 		ggui.View(labels, func(l []string) ggui.Widget { return stackTabs(v.m, n, shown, choose, l, menuRefs) }),

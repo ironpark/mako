@@ -11,7 +11,9 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -125,7 +127,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 	}
 
 	tick := ggui.State(0)
-	bump := func() { tick.Update(func(x int) int { return x + 1 }) }
+	bump := func() { signal.Update(tick, func(x int) int { return x + 1 }) }
 
 	interactive := n.GetChange() && !n.GetDisabled()
 	var onSelect func(string)
@@ -156,7 +158,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 		widget.Padding(
 			widget.Box(widget.Row(
 				ui.Tooltip(
-					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
 						st.syncIn()
 						st.zoom = clampFloat(st.zoom*1.5, timelineMinZoom, timelineMaxZoom)
 						st.syncOut()
@@ -165,7 +167,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 					T("Zoom in"),
 				),
 				ui.Tooltip(
-					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
 						st.syncIn()
 						st.zoom = clampFloat(st.zoom/1.5, timelineMinZoom, timelineMaxZoom)
 						st.syncOut()
@@ -174,7 +176,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 					T("Zoom out"),
 				),
 				ui.Tooltip(
-					ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+					ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func(ggui.UI) {
 						st.syncIn()
 						st.zoom = timelineMinZoom
 						st.scrollX = 0
@@ -189,7 +191,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 		),
 	).At(1, 0)
 
-	var layered ggui.Widget = widget.Stack(tl, widget.Positioned(controls))
+	var layered ggui.Widget = widget.Stack(surface.Widget(tl)).Over(controls)
 	if n.GetText() == "" {
 		return layered
 	}
@@ -243,10 +245,10 @@ func (t *pluginTimelineWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 	defer t.state.syncOut()
 	t.Sync()
 	if t.tick != nil {
-		_ = t.tick.Get()
+		_ = signal.Get(t.tick)
 	}
 	t.env = env
-	t.theme = uitheme.Of(env)
+	t.theme = uitheme.From(env)
 	t.font = env.ResolveText(ggui.TextStyle{Size: 11}).Font
 	t.colBg = resolveOr(skin.Surface0, env, t.theme.Card)
 	t.colSurface1 = resolveOr(skin.Surface1, env, t.theme.Card)

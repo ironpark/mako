@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -35,19 +36,19 @@ func metaPromptOfflineModel(t *testing.T) (*model, *chatState, string) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	dir, _ := config.MetaPromptsDir()
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp/p"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp/p"}})
 	return m, m.chatState("s"), dir
 }
 
 func TestWindowApprovesMetaPromptWithoutLocalWrite(t *testing.T) {
 	m, _, dir := metaPromptOfflineModel(t)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: metaPromptApproval("lint", agentMetaPrompt, false)}})
-	a := ggui.Peek(m.approvalOfSession("s"))
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: metaPromptApproval("lint", agentMetaPrompt, false)}})
+	a := signal.Peek(m.approvalOfSession("s"))
 	if ans := m.answerMetaPrompt(a); ans.GetDecision() != protocol.DecisionAllow || ans.GetOption() != "" {
 		t.Fatalf("a valid approval is answered %v", ans)
 	}
 	m.saveMetaPromptApproval("s", a)
-	if ggui.Peek(m.approvalOfSession("s")) != nil {
+	if signal.Peek(m.approvalOfSession("s")) != nil {
 		t.Fatal("approval was not cleared after saveMetaPromptApproval")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "lint.md")); !os.IsNotExist(err) {
@@ -76,7 +77,7 @@ func TestV2WorkflowMetaPromptApproval(t *testing.T) {
 		t.Fatalf("answerMetaPrompt = %v, want allow", ans)
 	}
 
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 900))
 	t.Cleanup(p.Close)
 	p.Frame()
@@ -120,7 +121,7 @@ func TestMetaPromptApprovalRemoteAwareDiffFromDaemon(t *testing.T) {
 	t.Cleanup(func() { m.link.hangUp() })
 
 	a := metaPromptApprovalScoped("lint", string(spec.ScopeProject), newBody, true)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Approval: a}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Approval: a}})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 900))
 	t.Cleanup(p.Close)
@@ -159,10 +160,10 @@ func TestProjectScopeApprovalAndCmdEnter(t *testing.T) {
 		t.Fatalf("project scope answerMetaPrompt = %v, want allow even when user file exists", ans)
 	}
 
-	m.layout.Selected.Set("s")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
+	signal.Set(m.layout.Selected, "s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
 	m.answerSelected(protocol.DecisionAllow)
-	if ggui.Peek(m.approvalOfSession("s")) != nil {
+	if signal.Peek(m.approvalOfSession("s")) != nil {
 		t.Fatal("answerSelected(DecisionAllow) did not approve project-scope meta prompt")
 	}
 }

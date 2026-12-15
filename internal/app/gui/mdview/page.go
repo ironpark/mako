@@ -29,6 +29,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote, emoji.Emoji, mathSyntax{}))
@@ -186,9 +187,9 @@ func (r *mdRenderer) pictures(pics []mdPicture, center bool) ggui.Widget {
 		items[i] = r.image(p)
 		if p.link != "" {
 			dest := p.link
-			var w ggui.Widget = ui.Tooltip(widget.Tap(items[i], func() { r.open(dest) }).Cursor(ggui.CursorShapePointer), dest)
+			var w ggui.Widget = ui.Tooltip(widget.Tap(items[i], func(ggui.UI) { r.open(dest) }).Cursor(ggui.CursorShapePointer), dest)
 			if mh != nil {
-				w = ui.ContextMenuFunc(w, func() []ggui.Widget { return mh.LinkMenu(dest) })
+				w = ui.ContextMenuFunc(w, func() []ui.MenuEntry { return mh.LinkMenu(dest) })
 			}
 			items[i] = w
 		}
@@ -350,7 +351,7 @@ func (r *mdRenderer) quote(n *ast.Blockquote) ggui.Widget {
 	if body == nil {
 		body = r.blocks(n)
 	}
-	return &quoteBar{child: widget.Column(body...).Gap(10).Stretch(), color: bar}
+	return surface.Widget(&quoteBar{child: widget.Column(body...).Gap(10).Stretch(), color: bar})
 }
 
 // quoteBar draws a bar down the left of its child, as tall as it is.
@@ -364,7 +365,7 @@ const quoteIndent = 17 // the bar and the gap after it
 
 func (q *quoteBar) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	q.resolved = ggui.ResolveColor(q.color, env)
-	q.size = q.child.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-quoteIndent, 0), c.MaxH)), env)
+	q.size = ggui.MeasureWidget(q.child, ggui.Loose(ggui.Sz(max(c.MaxW-quoteIndent, 0), c.MaxH)), env)
 	return c.Constrain(ggui.Sz(q.size.W+quoteIndent, q.size.H))
 }
 
@@ -754,7 +755,7 @@ func (r *mdRenderer) list(n *ast.List) ggui.Widget {
 		}
 		var mark ggui.Widget = widget.Box(muted(widget.Text(marker).Size(mdBodySize))).Width(22)
 		if isTask(item) {
-			mark = widget.Box().Width(4) // the box is the item's first span
+			mark = widget.EmptyBox().Width(4) // the box is the item's first span
 		}
 		rows = append(rows, widget.Row(
 			mark,

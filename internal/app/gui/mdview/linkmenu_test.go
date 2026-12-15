@@ -25,10 +25,10 @@ func (h *linkMenuSpyHost) Image(dest string) *ggui.StateValue[Image] {
 	return nil
 }
 
-func (h *linkMenuSpyHost) LinkMenu(dest string) []ggui.Widget {
+func (h *linkMenuSpyHost) LinkMenu(dest string) []ui.MenuEntry {
 	h.menuDests = append(h.menuDests, dest)
-	return []ggui.Widget{
-		ui.MenuItem("Action for "+dest, func() {
+	return []ui.MenuEntry{
+		ui.MenuItem("Action for "+dest, func(ggui.UI) {
 			h.clicked = append(h.clicked, dest)
 		}),
 	}

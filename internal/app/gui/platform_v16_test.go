@@ -17,6 +17,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -30,7 +31,7 @@ func TestPlatformV16BadgeFollowsAttention(t *testing.T) {
 		badges = append(badges, label)
 	}
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 100))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(200, 100))
 	defer m.shutdown()
 	defer p.Close()
 	p.Setup(func() { setup(m) })
@@ -38,8 +39,8 @@ func TestPlatformV16BadgeFollowsAttention(t *testing.T) {
 
 	s1 := &protocol.SessionInfo{Id: "s1", State: protocol.StateRunning, Status: protocol.AgentDone}
 	s2 := &protocol.SessionInfo{Id: "s2", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a1", Tool: "Bash"}}
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{s1, s2})
-	m.sessions.Unread.Set(map[string]bool{"s1": true})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s1, s2})
+	signal.Set(m.sessions.Unread, map[string]bool{"s1": true})
 	p.Frame()
 
 	if len(badges) == 0 || badges[len(badges)-1] != "2" {
@@ -50,14 +51,14 @@ func TestPlatformV16BadgeFollowsAttention(t *testing.T) {
 	}
 
 	// Clearing unread leaves only the approval.
-	m.sessions.Unread.Set(map[string]bool{})
+	signal.Set(m.sessions.Unread, map[string]bool{})
 	p.Frame()
 	if badges[len(badges)-1] != "1" {
 		t.Fatalf("badges after 1 attending session = %v, want last \"1\"", badges)
 	}
 
 	// Clearing all attention clears the badge to "".
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", State: protocol.StateRunning, Status: protocol.AgentIdle}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", State: protocol.StateRunning, Status: protocol.AgentIdle}})
 	p.Frame()
 	if badges[len(badges)-1] != "" {
 		t.Fatalf("badges after clearing attention = %v, want last \"\"", badges)
@@ -209,15 +210,17 @@ func TestPlatformV16PowerResumeRecovery(t *testing.T) {
 func TestPlatformV16SystemReducedMotionAndHighContrast(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = "dark"; return p })
 
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 100))
+	var env ggui.Env
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return m.themed(ggui.WithEnv(func(e ggui.Env) ggui.Env { env = e; return e }, widget.EmptyBox()))
+	}, ggui.Sz(200, 100))
 	defer m.shutdown()
 	defer p.Close()
 	p.Setup(func() { setup(m) })
 	p.Frame()
 
-	env := ggui.Untrack(ggui.UseEnv)
 	if env.ReducedMotion() {
 		t.Fatal("ReducedMotion = true initially, want false")
 	}
@@ -230,7 +233,6 @@ func TestPlatformV16SystemReducedMotionAndHighContrast(t *testing.T) {
 	p.SetHighContrast(true)
 	p.Frame()
 
-	env = ggui.Untrack(ggui.UseEnv)
 	if !env.ReducedMotion() {
 		t.Fatal("ReducedMotion = false after SystemReducedMotion became true")
 	}
@@ -249,7 +251,6 @@ func TestPlatformV16SystemReducedMotionAndHighContrast(t *testing.T) {
 	p.SetHighContrast(false)
 	p.Frame()
 
-	env = ggui.Untrack(ggui.UseEnv)
 	if env.ReducedMotion() {
 		t.Fatal("ReducedMotion stayed true after returning to false")
 	}
@@ -343,7 +344,7 @@ func FuzzParseDeepLink(f *testing.F) {
 func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 100))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(200, 100))
 	defer m.shutdown()
 	defer p.Close()
 	p.Setup(func() { setup(m) })
@@ -351,7 +352,7 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 
 	// Cold-start session link before first poll is deferred and applied once
 	// the session appears in Sessions.
-	m.settings.Page.Set("settings")
+	signal.Set(m.settings.Page, "settings")
 	if !m.openDeepLink("mako://session/s-cold") {
 		t.Fatal("cold-start deep link was not accepted")
 	}
@@ -359,13 +360,13 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 		t.Fatalf("pendingDeepLink = %+v, want s-cold", m.pendingDeepLink)
 	}
 
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Projects: []project{
 			{ID: "proj-a", Name: "Alpha", Roots: []projectRoot{{Locations: []fileRoot{{Path: "/tmp/alpha"}}}}},
 			{ID: "proj-b", Name: "Beta", Roots: []projectRoot{{Locations: []fileRoot{{Path: "/tmp/beta"}}}}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-cold", State: protocol.StateRunning, Project: "/tmp/alpha"},
 	})
 	m.layout.sessionsPolled = true
@@ -374,17 +375,17 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 	if m.pendingDeepLink != nil {
 		t.Fatalf("pendingDeepLink not cleared after resolution: %+v", m.pendingDeepLink)
 	}
-	if ggui.Peek(m.settings.Page) != "workspace" || m.layout.peekActiveTab() != "s-cold" {
-		t.Fatalf("after cold-start resolve: Page=%q Selected=%q, want workspace/s-cold", ggui.Peek(m.settings.Page), m.layout.peekActiveTab())
+	if signal.Peek(m.settings.Page) != "workspace" || m.layout.peekActiveTab() != "s-cold" {
+		t.Fatalf("after cold-start resolve: Page=%q Selected=%q, want workspace/s-cold", signal.Peek(m.settings.Page), m.layout.peekActiveTab())
 	}
 
 	// Project deep link switches scope & workspace layout to proj-b.
-	m.settings.Page.Set("settings")
+	signal.Set(m.settings.Page, "settings")
 	if !m.openDeepLink("mako://project/proj-b") {
 		t.Fatal("project deep link failed")
 	}
-	if ggui.Peek(m.settings.Page) != "workspace" || ggui.Peek(m.chrome.Scope).Section != "proj-b" {
-		t.Fatalf("after project link: Page=%q Scope=%+v", ggui.Peek(m.settings.Page), ggui.Peek(m.chrome.Scope))
+	if signal.Peek(m.settings.Page) != "workspace" || signal.Peek(m.chrome.Scope).Section != "proj-b" {
+		t.Fatalf("after project link: Page=%q Scope=%+v", signal.Peek(m.settings.Page), signal.Peek(m.chrome.Scope))
 	}
 
 	// Unknown session after initial poll must not create a ghost tab.
@@ -420,7 +421,7 @@ func TestPlatformV16OpenOSFilesAndInstanceID(t *testing.T) {
 		}
 		defer ln.Close()
 		m.openOSFiles([]string{sockPath, filepath.Join(dir, "missing"), "bad\x00path"})
-		if m.launching() || len(ggui.Peek(m.layout.Docs)) != 0 {
+		if m.launching() || len(signal.Peek(m.layout.Docs)) != 0 {
 			t.Fatal("non-regular/missing paths unexpectedly opened a launch tab or doc")
 		}
 	}
@@ -432,7 +433,7 @@ func TestPlatformV16OpenOSFilesAndInstanceID(t *testing.T) {
 	}
 	foundDir := false
 	for _, l := range m.sessions.launches {
-		if ggui.Peek(l.Form).Project == dir {
+		if signal.Peek(l.Form).Project == dir {
 			foundDir = true
 		}
 	}

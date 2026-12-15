@@ -10,7 +10,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -21,7 +23,7 @@ import (
 
 // approvalOfSession follows the approval a session's agent waits for.
 func (m *model) approvalOfSession(id string) ggui.Readable[*protocol.Approval] {
-	return ggui.Derived(func() *protocol.Approval {
+	return ggui.Derived(func(read ggui.Read) *protocol.Approval {
 		s, _ := sessionIn(m.sessions.list(), id)
 		return s.GetApproval()
 	}).WithEqual(func(a, b *protocol.Approval) bool { return a.GetId() == b.GetId() })
@@ -65,7 +67,7 @@ func (m *model) decide(id string, a *protocol.Approval, decision string) func() 
 // connErr shows err, as the connection's last error.
 func (m *model) connErr(err error) {
 	m.recoverLocalDaemon(err, func() {
-		s := ggui.Peek(m.settings.DaemonState)
+		s := signal.Peek(m.settings.DaemonState)
 		if s.Starting || s.Mode == "" {
 			return
 		}
@@ -77,8 +79,8 @@ func (m *model) connErr(err error) {
 func approvalButtons(m *model, id string, a *protocol.Approval) []ggui.Widget {
 	return []ggui.Widget{
 		inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
-		ui.Button(T("Deny"), m.decide(id, a, protocol.DecisionDeny)).Outline(),
-		ui.Button(T("Allow"), m.decide(id, a, protocol.DecisionAllow)),
+		ui.Button(T("Deny"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
+		ui.Button(T("Allow"), signal.Action(m.decide(id, a, protocol.DecisionAllow))),
 	}
 }
 
@@ -91,7 +93,7 @@ func approvalCard(m *model, id string) ggui.Widget {
 		}
 		switch {
 		case a == nil:
-			return widget.Box()
+			return widget.EmptyBox()
 		case a.GetKind() == protocol.ToolSecret:
 			return secretApprovalCard(m, id, a)
 		case a.GetOmpForm() != nil:
@@ -101,7 +103,7 @@ func approvalCard(m *model, id string) ggui.Widget {
 				m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionAllow, Answers: answers})
 			}),
 				inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
-				ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline().Name(T("Decline to answer")),
+				ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline().Name(T("Decline to answer")),
 			)
 		case a.GetKind() == protocol.ToolExitPlan:
 			return planCard(m, id, a)
@@ -125,7 +127,7 @@ func approvalCard(m *model, id string) ggui.Widget {
 			widget.Text(Tf("Allow %s?", a.GetTool())).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 			widget.Spacer(),
 			ggui.If(ggui.Const(body == nil && a.GetInput() != ""), func() ggui.Widget {
-				return ui.Button(T("Arguments"), func() { open.Set(!ggui.Peek(open)) }).Ghost()
+				return ui.Button(T("Arguments"), func(turn ggui.UI) { turn.Set(open, !turn.Peek(open)) }).Ghost()
 			}),
 		).Gap(8).Align(widget.AlignCenter)
 		rows := []ggui.Widget{head}
@@ -140,12 +142,12 @@ func approvalCard(m *model, id string) ggui.Widget {
 			}
 		}
 		// They wrap in a narrow pane, the answer most give first.
-		buttons := []ggui.Widget{ui.Tooltip(ui.Button(T("Allow"), allow("")), chordLabel("cmd+enter"))}
+		buttons := []ggui.Widget{ui.Tooltip(ui.Button(T("Allow"), signal.Action(allow(""))), chordLabel("cmd+enter"))}
 		for _, o := range a.GetOptions() {
-			buttons = append(buttons, ui.Button(optionLabel(o), allow(o.GetId())).Outline())
+			buttons = append(buttons, ui.Button(optionLabel(o), signal.Action(allow(o.GetId()))).Outline())
 		}
 		buttons = append(buttons, inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)))
-		deny := func() { denyWith(m, id, a, ggui.Peek(why)) }
+		deny := func() { denyWith(m, id, a, signal.Peek(why)) }
 		rows = append(rows,
 			reveal(open, func() ggui.Widget { return widget.Box(toolBlock(a.GetInput(), false)).MaxHeight(260) }),
 			widget.Wrap(buttons...).Gap(8).RunGap(8).Align(widget.AlignCenter),
@@ -154,7 +156,7 @@ func approvalCard(m *model, id string) ggui.Widget {
 					ui.TextField(why).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() }),
 					nil, nil,
 				)),
-				ui.Tooltip(ui.Button(T("Deny"), deny).Outline(), chordLabel("cmd+.")),
+				ui.Tooltip(ui.Button(T("Deny"), signal.Action(deny)).Outline(), chordLabel("cmd+.")),
 			).Gap(8).Align(widget.AlignCenter),
 		)
 		return approvalFrame(widget.Column(rows...).Gap(10).Stretch())
@@ -164,7 +166,7 @@ func approvalCard(m *model, id string) ggui.Widget {
 // approvalFrame frames an approval's card at the foot of Chat.
 func approvalFrame(content ggui.Widget) ggui.Widget {
 	card := widget.Box(content).Fill(skin.Surface1).Border(1, skin.DotWaiting).Radius(12).Pad(12, 14)
-	return &lane{child: arrive(widget.Box(card).Pad(0, 0, 8, 0))}
+	return surface.Widget(&lane{child: arrive(widget.Box(card).Pad(0, 0, 8, 0))})
 }
 
 // approvalBody is what an approval's call would do as its kind shows it,
@@ -205,7 +207,7 @@ func optionLabel(o *protocol.ApprovalOption) string {
 // on in once it is approved, and what to change, to keep planning.
 func planCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 	why := ggui.State("")
-	keep := func() { denyWith(m, id, a, ggui.Peek(why)) }
+	keep := func() { denyWith(m, id, a, signal.Peek(why)) }
 	head := widget.Row(
 		icon("list").Size(16).Color(skin.DotWaiting),
 		widget.Text(T("Ready to carry out the plan?")).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
@@ -218,7 +220,7 @@ func planCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 	}
 	var approve []ggui.Widget
 	for i, o := range a.GetOptions() {
-		b := ui.Button(planOptionLabel(o.GetMode()), func() {
+		b := ui.Button(planOptionLabel(o.GetMode()), func(ggui.UI) {
 			m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionAllow, Option: o.GetId()})
 		})
 		if i > 0 {
@@ -236,7 +238,7 @@ func planCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 					OnSubmit(func(string) { keep() }),
 				nil, nil,
 			)),
-			ui.Button(T("Keep planning"), keep).Outline(),
+			ui.Button(T("Keep planning"), signal.Action(keep)).Outline(),
 		).Gap(8).Align(widget.AlignCenter),
 	).Gap(10).Stretch())
 }
@@ -258,7 +260,7 @@ func planOptionLabel(mode string) string {
 func approvalBar(m *model, id string) ggui.Widget {
 	return ggui.View(m.approvalOfSession(id), func(a *protocol.Approval) ggui.Widget {
 		if a == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		what := a.GetTool()
 		if a.GetDetail() != "" {
@@ -268,8 +270,8 @@ func approvalBar(m *model, id string) ggui.Widget {
 		if a.GetOmpForm() != nil {
 			glyph, ask = "message-square", T("The agent asks")
 			buttons = []ggui.Widget{
-				ui.Button(T("Answer in Chat"), func() { m.setChatMode(id, true) }).Outline(),
-				ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),
+				ui.Button(T("Answer in Chat"), func(ggui.UI) { m.setChatMode(id, true) }).Outline(),
+				ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
 			}
 		}
 		if a.GetKind() == protocol.ToolLayout {
@@ -279,14 +281,14 @@ func approvalBar(m *model, id string) ggui.Widget {
 			// The meta prompt is read in Chat before it is saved.
 			glyph, ask = "file-text", T("Save a meta prompt?")
 			buttons = []ggui.Widget{
-				ui.Button(T("Review in Chat"), func() { m.setChatMode(id, true) }).Outline(),
-				ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),
+				ui.Button(T("Review in Chat"), func(ggui.UI) { m.setChatMode(id, true) }).Outline(),
+				ui.Button(T("Decline"), signal.Action(m.decide(id, a, protocol.DecisionDeny))).Outline(),
 			}
 		}
 		if a.GetKind() == protocol.ToolExitPlan {
 			glyph, ask = "list", T("Approve the plan?")
 			buttons = []ggui.Widget{
-				ui.Button(T("Review in Chat"), func() { m.setChatMode(id, true) }).Outline(),
+				ui.Button(T("Review in Chat"), func(ggui.UI) { m.setChatMode(id, true) }).Outline(),
 				inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
 			}
 		}
@@ -295,8 +297,8 @@ func approvalBar(m *model, id string) ggui.Widget {
 			// terminal, and is not allowed without one.
 			glyph, ask, what = "key-round", T("The agent asks for a secret"), readSecretRequest(a).Name
 			buttons = []ggui.Widget{
-				ui.Button(T("Answer in Chat"), func() { m.setChatMode(id, true) }).Outline(),
-				ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline(),
+				ui.Button(T("Answer in Chat"), func(ggui.UI) { m.setChatMode(id, true) }).Outline(),
+				ui.Button(T("Decline"), func(ggui.UI) { m.declineSecret(id, a) }).Outline(),
 			}
 		}
 		if qs := a.GetQuestions(); len(qs) > 0 && a.GetKind() != protocol.ToolSecret {
@@ -304,7 +306,7 @@ func approvalBar(m *model, id string) ggui.Widget {
 			// it is handed back.
 			glyph, ask, what = "message-square", T("The agent asks"), qs[0].GetQuestion()
 			buttons = []ggui.Widget{
-				ui.Button(T("Answer in Chat"), func() { m.setChatMode(id, true) }).Outline(),
+				ui.Button(T("Answer in Chat"), func(ggui.UI) { m.setChatMode(id, true) }).Outline(),
 				inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
 			}
 		}

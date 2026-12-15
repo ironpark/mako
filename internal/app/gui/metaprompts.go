@@ -18,6 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -242,7 +243,7 @@ func (m *model) readMetaPrompts(id string, state *chatState, force bool) {
 		if err == nil {
 			menu.loaded = true
 			menu.loads++
-			menu.entries.Set(items)
+			signal.Set(menu.entries, items)
 		}
 	}
 	if post == nil {
@@ -274,7 +275,7 @@ func (m *model) readMetaPromptBranches(id string, state *chatState) {
 		menu.branchKey = key
 		menu.branchRead = time.Time{}
 		menu.branchLoading = false
-		menu.branches.Set(nil)
+		signal.Set(menu.branches, nil)
 	}
 	if menu.branchLoading || time.Since(menu.branchRead) < metaBranchesStale {
 		return
@@ -303,7 +304,7 @@ func (m *model) readMetaPromptBranches(id string, state *chatState) {
 		}
 		menu.branchRead = time.Now()
 		if err == nil {
-			menu.branches.Set(list)
+			signal.Set(menu.branches, list)
 		}
 	}
 	if post == nil {
@@ -359,7 +360,7 @@ func (m *model) readMetaPromptFiles(id string, state *chatState, relDir string) 
 		menu.filesKey = rootKey
 		menu.filesRead = map[string]time.Time{}
 		menu.filesLoading = map[string]bool{}
-		menu.files.Set(nil)
+		signal.Set(menu.files, nil)
 	}
 	relDir = cleanRelDir(relDir)
 	if relDir == ".." || strings.HasPrefix(relDir, "../") {
@@ -419,10 +420,10 @@ func (m *model) readMetaPromptFiles(id string, state *chatState, relDir string) 
 		if err != nil {
 			return
 		}
-		next := make(map[string][]fileCandidate, len(ggui.Peek(menu.files))+1)
-		maps.Copy(next, ggui.Peek(menu.files))
+		next := make(map[string][]fileCandidate, len(signal.Peek(menu.files))+1)
+		maps.Copy(next, signal.Peek(menu.files))
 		next[relDir] = list
-		menu.files.Set(next)
+		signal.Set(menu.files, next)
 	}
 	if post == nil {
 		list, err := work()
@@ -446,7 +447,7 @@ func (m *model) primeMetaPromptCompletions(id string, state *chatState, draft st
 		return
 	}
 	s, _ := m.session(id)
-	entries := ggui.Peek(state.metaPrompts.entries)
+	entries := signal.Peek(state.metaPrompts.entries)
 	idx := slices.IndexFunc(entries, func(e metaPromptEntry) bool {
 		return e.mp != nil && e.mp.Name == call.Name && e.mp.For(s.GetAgent(), s.GetProfile())
 	})
@@ -513,7 +514,7 @@ func (m *model) metaPromptItems(id string, state *chatState, draft string) []men
 	call, _ := spec.ParseDraft(draft)
 	s, _ := sessionIn(m.sessions.list(), id)
 	var ours []metaPromptEntry
-	for _, e := range state.metaPrompts.entries.Get() {
+	for _, e := range signal.Get(state.metaPrompts.entries) {
 		if e.mp != nil && e.mp.For(s.GetAgent(), s.GetProfile()) {
 			ours = append(ours, e)
 		}
@@ -920,7 +921,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 			}
 
 		case spec.Branch:
-			branches := state.metaPrompts.branches.Get()
+			branches := signal.Get(state.metaPrompts.branches)
 			if len(branches) == 0 && s.GetBranch() != "" {
 				branches = []string{s.GetBranch()}
 			}
@@ -954,7 +955,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 				multiPrefix, typedPath = splitMultiArgToken(an.typedVal)
 			}
 			relDir, basePrefix := splitRelPathQuery(typedPath)
-			filesByDir := state.metaPrompts.files.Get()
+			filesByDir := signal.Get(state.metaPrompts.files)
 			entries := filesByDir[relDir]
 			matched := matchByName(entries, strings.ToLower(basePrefix), func(c fileCandidate) string { return c.name })
 			for _, entry := range matched {
@@ -1052,8 +1053,8 @@ func (menu *metaPromptMenu) beginRun() (context.Context, uint64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	menu.runGen++
 	menu.runCancel = cancel
-	menu.running.Set(true)
-	menu.statusText.Set("")
+	signal.Set(menu.running, true)
+	signal.Set(menu.statusText, "")
 	return ctx, menu.runGen
 }
 
@@ -1068,8 +1069,8 @@ func (menu *metaPromptMenu) finishRun(gen uint64) bool {
 		menu.runCancel = nil
 		cancel()
 	}
-	menu.running.Set(false)
-	menu.statusText.Set("")
+	signal.Set(menu.running, false)
+	signal.Set(menu.statusText, "")
 	return true
 }
 
@@ -1080,7 +1081,7 @@ func (m *model) cancelMetaPrompt(state *chatState) bool {
 		return false
 	}
 	menu := state.metaPrompts
-	if !ggui.Peek(menu.running) && menu.runCancel == nil {
+	if !signal.Peek(menu.running) && menu.runCancel == nil {
 		return false
 	}
 	menu.runGen++
@@ -1089,8 +1090,8 @@ func (m *model) cancelMetaPrompt(state *chatState) bool {
 		menu.runCancel = nil
 		cancel()
 	}
-	menu.running.Set(false)
-	menu.statusText.Set("")
+	signal.Set(menu.running, false)
+	signal.Set(menu.statusText, "")
 	return true
 }
 
@@ -1105,13 +1106,13 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 		return
 	}
 	menu := state.metaPrompts
-	if ggui.Peek(menu.running) {
+	if signal.Peek(menu.running) {
 		return // already running
 	}
-	fail := func(why string) { menu.failed.Set(metaPromptFailure{draft, why}) }
+	fail := func(why string) { signal.Set(menu.failed, metaPromptFailure{draft, why}) }
 	s, _ := m.session(id)
 
-	entries := ggui.Peek(menu.entries)
+	entries := signal.Peek(menu.entries)
 	idx := slices.IndexFunc(entries, func(e metaPromptEntry) bool {
 		return e.mp != nil && e.mp.Name == call.Name
 	})
@@ -1213,7 +1214,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 			menu.loaded = true
 			menu.read = time.Now()
 			menu.loads++
-			menu.entries.Set(loaded)
+			signal.Set(menu.entries, loaded)
 
 			found := slices.IndexFunc(loaded, func(e metaPromptEntry) bool {
 				return e.mp != nil && e.mp.Name == call.Name
@@ -1246,7 +1247,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 // repotrust verification), streaming status updates until completion or cancel.
 func (m *model) runMetaPromptOnDaemon(id string, state *chatState, draft string, call spec.Call, send func(string)) {
 	menu := state.metaPrompts
-	fail := func(why string) { menu.failed.Set(metaPromptFailure{draft, why}) }
+	fail := func(why string) { signal.Set(menu.failed, metaPromptFailure{draft, why}) }
 	s, _ := m.session(id)
 	conn := m.sessions.peekConn()
 	nodeID := cmp.Or(m.remoteID(s.GetNodeId()), conn.Self.GetId())
@@ -1276,8 +1277,8 @@ func (m *model) runMetaPromptOnDaemon(id string, state *chatState, draft string,
 			return
 		}
 		dispatch(func() {
-			if menu.runGen == myGen && ggui.Peek(menu.running) {
-				menu.statusText.Set(msg)
+			if menu.runGen == myGen && signal.Peek(menu.running) {
+				signal.Set(menu.statusText, msg)
 			}
 		})
 	}
@@ -1363,7 +1364,7 @@ func (m *model) completeMetaPromptRun(id string, state *chatState, draft, name, 
 		}
 		msg := T("Meta prompt produced empty output; nothing was sent.")
 		if state != nil && state.metaPrompts != nil {
-			state.metaPrompts.failed.Set(metaPromptFailure{draft, msg})
+			signal.Set(state.metaPrompts.failed, metaPromptFailure{draft, msg})
 		}
 		m.toast(ui.Toast(Tf("//%s produced no output", name), msg))
 		return
@@ -1384,11 +1385,11 @@ func (m *model) askMetaPromptTrust(node, name string, tf *protocol.TrustedFile, 
 	if tf == nil {
 		return false
 	}
-	if ggui.Peek(m.overlays.RepoTrust).Busy {
+	if signal.Peek(m.overlays.RepoTrust).Busy {
 		m.toast(ui.Toast(T("Trust dialog busy"), T("Finish the active repository trust request before running this meta prompt.")).Destructive())
 		return false
 	}
-	m.overlays.RepoTrust.Set(repoTrustAsk{
+	signal.Set(m.overlays.RepoTrust, repoTrustAsk{
 		Owner:       m.focusedOwner(),
 		Node:        node,
 		Path:        repoFilePath(tf),
@@ -1408,7 +1409,7 @@ func (m *model) metaPromptBuiltins(id string, state *chatState) map[string]strin
 	return map[string]string{
 		"agent":   s.GetAgent(),
 		"profile": s.GetProfile(),
-		"model":   ggui.Peek(state.result).Chat.GetUsage().GetModel(),
+		"model":   signal.Peek(state.result).Chat.GetUsage().GetModel(),
 		"project": s.GetProject(),
 		"branch":  s.GetBranch(),
 		"repo":    s.GetRemote(),
@@ -1469,10 +1470,10 @@ func typeWant(t spec.Type, options []string) string {
 // Cancel button (Esc). Reactive.
 func (m *model) metaPromptRunningBar(state *chatState) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		if !state.metaPrompts.running.Get() {
-			return widget.Box()
+		if !signal.Get(state.metaPrompts.running) {
+			return widget.EmptyBox()
 		}
-		status := state.metaPrompts.statusText.Get()
+		status := signal.Get(state.metaPrompts.statusText)
 		if status == "" {
 			status = T("Running meta prompt…")
 		}
@@ -1480,7 +1481,7 @@ func (m *model) metaPromptRunningBar(state *chatState) ggui.Widget {
 			ui.Spinner().Size(13),
 			widget.Expanded(widget.Text(status).Size(12.5).Color(skin.Fg).NoWrap().Ellipsis()),
 			muted(widget.Text("Esc").Size(11).Font(ggui.DefaultMonoFont()).NoWrap()),
-			ui.Button(T("Cancel"), func() { m.cancelMetaPrompt(state) }).Ghost().Pad(3, 8).Radius(6).Name(T("Cancel meta prompt")),
+			ui.Button(T("Cancel"), func(ggui.UI) { m.cancelMetaPrompt(state) }).Ghost().Pad(3, 8).Radius(6).Name(T("Cancel meta prompt")),
 		).Gap(8).Align(widget.AlignCenter)
 		return widget.Box(widget.Box(row).Fill(skin.Surface1).Border(1, skin.BorderAccent).Radius(10).Pad(6, 10)).Pad(0, 0, 6, 0)
 	})
@@ -1490,13 +1491,13 @@ func (m *model) metaPromptRunningBar(state *chatState) ggui.Widget {
 // description, and validation errors when editing a //name call with arguments.
 // Reactive.
 func (m *model) metaPromptHint(id string, state *chatState) ggui.Widget {
-	draft := state.draft.Get()
+	draft := signal.Get(state.draft)
 	call, ok := spec.ParseCall(draft)
 	if !ok || !strings.ContainsAny(draft, " \t\n") {
 		return nil
 	}
 	s, _ := sessionIn(m.sessions.list(), id)
-	entries := state.metaPrompts.entries.Get()
+	entries := signal.Get(state.metaPrompts.entries)
 	i := slices.IndexFunc(entries, func(e metaPromptEntry) bool {
 		return e.mp != nil && e.mp.Name == call.Name && e.mp.For(s.GetAgent(), s.GetProfile())
 	})
@@ -1529,7 +1530,7 @@ func (m *model) metaPromptHint(id string, state *chatState) ggui.Widget {
 	lines := []ggui.Widget{widget.Row(headerParts...).Gap(8).Align(widget.AlignCenter)}
 
 	why := ""
-	if f := state.metaPrompts.failed.Get(); f.draft == draft {
+	if f := signal.Get(state.metaPrompts.failed); f.draft == draft {
 		why = f.why
 	} else if entry.parseError != "" {
 		why = entry.parseError
@@ -1537,7 +1538,7 @@ func (m *model) metaPromptHint(id string, state *chatState) ggui.Widget {
 		why = metaPromptError(err)
 	}
 	switch {
-	case state.metaPrompts.running.Get():
+	case signal.Get(state.metaPrompts.running):
 		// Live progress + Cancel button are shown in metaPromptRunningBar.
 	case why != "":
 		lines = append(lines, widget.Text(why).Size(12).Color(uitheme.Destructive))
@@ -1598,7 +1599,7 @@ func (m *model) pickMigrationAgent() string {
 		ag, prof := agentspec.SplitTarget(target)
 		return migrateMP.For(ag, prof)
 	}
-	for _, pref := range []string{ggui.Peek(m.Prefs).DefaultAgent, m.sessions.lastLaunchedAgent()} {
+	for _, pref := range []string{signal.Peek(m.Prefs).DefaultAgent, m.sessions.lastLaunchedAgent()} {
 		if pref != "" && slices.Contains(targets, pref) && allowed(pref) {
 			return pref
 		}
@@ -1638,9 +1639,9 @@ func (m *model) startMigrationWithAgent(kind, target string) {
 		m.toast(ui.Toast(T("Could not start migration"), T("Built-in migration meta prompt is unavailable.")).Destructive())
 		return
 	}
-	project := strings.TrimSpace(ggui.Peek(m.Prefs).DefaultProject)
+	project := strings.TrimSpace(signal.Peek(m.Prefs).DefaultProject)
 	if project == "" {
-		if dirs := ggui.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
+		if dirs := signal.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
 			project = dirs[0]
 		}
 	}
@@ -1672,7 +1673,7 @@ func (m *model) startMigrationWithAgent(kind, target string) {
 		if !strings.HasPrefix(prompt, "/") {
 			prompt = metaPromptMark(spec.MigrateName) + "\n" + prompt
 		}
-		m.settings.Page.Set("workspace")
+		signal.Set(m.settings.Page, "workspace")
 		m.startSession("", newSession{
 			NodeID:  m.sessions.selfID(),
 			Agent:   agentTarget,

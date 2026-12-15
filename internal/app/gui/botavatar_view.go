@@ -14,7 +14,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/botavatar"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -140,7 +142,7 @@ type liveBotAvatar struct {
 func newLiveBotAvatar(def botavatar.Definition, opts botavatar.Options, size float64, fps int, followPointer bool, key any) ggui.Widget {
 	doc, err := botavatar.Document(def, opts)
 	if err != nil {
-		return widget.Box().Size(size, size)
+		return widget.EmptyBox().Size(size, size)
 	}
 	// Active agent states (Working/Thinking) are progress indicators that keep
 	// animating while the user watches a focused window past IdleMotion.After.
@@ -156,13 +158,13 @@ func newLiveBotAvatar(def botavatar.Definition, opts botavatar.Options, size flo
 	if followPointer {
 		ctrl := &widget.SVGController{}
 		svgW = svgW.Controller(ctrl)
-		child = &liveBotAvatar{
+		child = surface.Widget(&liveBotAvatar{
 			svg:           svgW,
 			ctrl:          ctrl,
 			def:           def,
 			size:          size,
 			followPointer: true,
-		}
+		})
 	}
 	// Pause all avatar motion (including Working/Thinking) while the OS window
 	// is unfocused so background windows reach 0 FPS, and resume seamlessly on
@@ -173,7 +175,7 @@ func newLiveBotAvatar(def botavatar.Definition, opts botavatar.Options, size flo
 	if h, ok := ggui.LookupHost(); ok {
 		if w, ok := h.(*ggui.Window); ok && w != nil {
 			return ggui.Reactive(func() ggui.Widget {
-				svgW.Decorative(decorative || !w.Focused().Get())
+				svgW.Decorative(decorative || !signal.Get(w.Focused()))
 				return child
 			})
 		}
@@ -232,16 +234,16 @@ func easeGaze(at, target float64) float64 {
 func sessionAvatarTile(m *model, s *protocol.SessionInfo, size, radius float64) ggui.Widget {
 	id, agent := s.GetId(), s.GetAgent()
 	fallback := func() ggui.Widget {
-		return widget.Box(widget.Center(&busyGlyph{
+		return widget.Box(widget.Center(surface.Widget(&busyGlyph{
 			icon: agentGlyph(agent, skin.Muted).Size(size * .47),
 			busy: func() bool { return m.busy(id) },
-		})).Size(size, size).Radius(radius).Fill(skin.Surface1).Border(1, skin.Border)
+		}))).Size(size, size).Radius(radius).Fill(skin.Surface1).Border(1, skin.Border)
 	}
 	if agent == "" || agent == "shell" {
 		return fallback()
 	}
 	return ggui.Reactive(func() ggui.Widget {
-		cfg := m.Prefs.Get().BotAvatar
+		cfg := signal.Get(m.Prefs).BotAvatar
 		if !cfg.Enabled {
 			return fallback()
 		}
@@ -264,7 +266,7 @@ func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.
 // launchAvatar draws a large interactive pointer-following bot avatar on the
 // New Session greeting screen (or the classic sparkles icon when disabled).
 func launchAvatar(m *model, agent string) ggui.Widget {
-	cfg := m.Prefs.Get().BotAvatar
+	cfg := signal.Get(m.Prefs).BotAvatar
 	if !cfg.Enabled {
 		return icon("sparkles").Size(34).Color(skin.ExtraMuted)
 	}
@@ -282,7 +284,7 @@ func launchAvatar(m *model, agent string) ggui.Widget {
 // mood and avatar controls.
 func avatarBlockPanel(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		cfg := m.Prefs.Get().BotAvatar
+		cfg := signal.Get(m.Prefs).BotAvatar
 		m.sessions.unread()
 		sel := m.layout.activeTab()
 		sessions := m.sessions.list()
@@ -308,24 +310,24 @@ func avatarBlockPanel(m *model) ggui.Widget {
 		}
 		avatar := newLiveBotAvatar(def, opts, 128, 30, true, fmt.Sprintf("block-avatar:%s:%s:%s:%s", sel, def.ID, state, mood))
 
-		moodToggle := ui.Button(pick(mood == botavatar.MoodHappy, T("Happy"), T("Neutral")), func() {
+		moodToggle := ui.Button(pick(mood == botavatar.MoodHappy, T("Happy"), T("Neutral")), func(turn ggui.UI) {
 			next := string(botavatar.MoodHappy)
 			if mood == botavatar.MoodHappy {
 				next = string(botavatar.MoodNeutral)
 			}
-			m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Mood = next; return p })
+			turn.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Mood = next; return p })
 		}).Outline()
 
-		items := []ggui.Widget{
-			ui.MenuItem(T("Auto per agent"), func() {
-				m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Avatar = ""; return p })
+		items := []ui.MenuEntry{
+			ui.MenuItem(T("Auto per agent"), func(turn ggui.UI) {
+				turn.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Avatar = ""; return p })
 			}).Checked(cfg.Avatar == ""),
 			ui.MenuSeparator(),
 		}
 		for _, d := range botavatar.Builtin {
 			id := d.ID
-			items = append(items, ui.MenuItem(d.Name, func() {
-				m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Avatar = id; return p })
+			items = append(items, ui.MenuItem(d.Name, func(turn ggui.UI) {
+				turn.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Avatar = id; return p })
 			}).Checked(cfg.Avatar == id))
 		}
 		picker := ui.MenuWith(widget.Row(
@@ -347,33 +349,37 @@ func botAvatarSettings(m *model) ggui.Widget {
 	previewState := ggui.State(botavatar.StateIdle)
 
 	enabled := ggui.Bind(
-		func() bool { return m.Prefs.Get().BotAvatar.Enabled },
-		func(v bool) { m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Enabled = v; return p }) },
+		func(read ggui.Read) bool { return read.Get(m.Prefs).BotAvatar.Enabled },
+		func(turn ggui.UI, v bool) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Enabled = v; return p })
+		},
 	)
 	mood := ggui.Bind(
-		func() string { return m.Prefs.Get().BotAvatar.Mood },
-		func(v string) { m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Mood = v; return p.normalized() }) },
+		func(read ggui.Read) string { return read.Get(m.Prefs).BotAvatar.Mood },
+		func(turn ggui.UI, v string) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Mood = v; return p.normalized() })
+		},
 	)
-	colorText := ggui.State(ggui.Peek(m.Prefs).BotAvatar.Color)
-	ggui.Watch(colorText, func(s string) {
+	colorText := ggui.State(signal.Peek(m.Prefs).BotAvatar.Color)
+	signal.Watch(colorText, func(s string) {
 		trimmed := strings.TrimSpace(s)
 		if trimmed == "" {
-			if ggui.Peek(m.Prefs).BotAvatar.Color != "" {
-				m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Color = ""; return p })
+			if signal.Peek(m.Prefs).BotAvatar.Color != "" {
+				signal.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Color = ""; return p })
 			}
 			return
 		}
 		if rgb, ok := botavatar.ParseHex(trimmed); ok {
 			hex := botavatar.ToHex(rgb)
-			if ggui.Peek(m.Prefs).BotAvatar.Color != hex {
-				m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Color = hex; return p })
+			if signal.Peek(m.Prefs).BotAvatar.Color != hex {
+				signal.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Color = hex; return p })
 			}
 		}
 	})
 	customText := ggui.Bind(
-		func() string { return m.Prefs.Get().BotAvatar.CustomJSON },
-		func(v string) {
-			m.Prefs.Update(func(p prefs) prefs {
+		func(read ggui.Read) string { return read.Get(m.Prefs).BotAvatar.CustomJSON },
+		func(turn ggui.UI, v string) {
+			turn.Update(m.Prefs, func(p prefs) prefs {
 				p.BotAvatar.CustomJSON = v
 				if _, err := botavatar.ParseJSON([]byte(v)); err == nil {
 					p.BotAvatar.Avatar = "custom"
@@ -384,8 +390,8 @@ func botAvatarSettings(m *model) ggui.Widget {
 	)
 
 	preview := ggui.Reactive(func() ggui.Widget {
-		cfg := m.Prefs.Get().BotAvatar
-		st := previewState.Get()
+		cfg := signal.Get(m.Prefs).BotAvatar
+		st := signal.Get(previewState)
 		def, col, md := resolveBotAvatar(cfg, "claude")
 		opts := botavatar.Options{
 			Color: col,
@@ -397,7 +403,7 @@ func botAvatarSettings(m *model) ggui.Widget {
 		stateBtns := make([]ggui.Widget, 0, len(botavatar.AllStates))
 		for _, s := range botavatar.AllStates {
 			cur := s
-			btn := ui.Button(T(botAvatarStateLabels[cur]), func() { previewState.Set(cur) })
+			btn := ui.Button(T(botAvatarStateLabels[cur]), func(turn ggui.UI) { turn.Set(previewState, cur) })
 			if cur != st {
 				btn = btn.Outline()
 			}
@@ -415,11 +421,11 @@ func botAvatarSettings(m *model) ggui.Widget {
 	})
 
 	gallery := ggui.Reactive(func() ggui.Widget {
-		cfg := m.Prefs.Get().BotAvatar
+		cfg := signal.Get(m.Prefs).BotAvatar
 		chips := make([]ggui.Widget, 0, len(botavatar.Builtin)+2)
 
-		autoBtn := ui.Button(T("Auto per agent"), func() {
-			m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Avatar = ""; return p })
+		autoBtn := ui.Button(T("Auto per agent"), func(turn ggui.UI) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Avatar = ""; return p })
 		})
 		if cfg.Avatar != "" {
 			autoBtn = autoBtn.Outline()
@@ -437,11 +443,11 @@ func botAvatarSettings(m *model) ggui.Widget {
 			if doc, err := botavatar.Document(def, botavatar.Options{Color: col, ReducedMotion: true}); err == nil {
 				thumb = widget.SVG(doc).Size(20, 20).Key("thumb:" + def.ID + ":" + col)
 			} else {
-				thumb = widget.Box().Size(20, 20)
+				thumb = widget.EmptyBox().Size(20, 20)
 			}
 			face := widget.Row(thumb, widget.Text(def.Name).Size(12.5).NoWrap()).Gap(6).Align(widget.AlignCenter)
-			btn := ui.ButtonWith(face, func() {
-				m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Avatar = def.ID; return p })
+			btn := ui.ButtonWith(face, func(turn ggui.UI) {
+				turn.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Avatar = def.ID; return p })
 			}).Pad(5, 9).Radius(7).Name(def.Name)
 			if !selected {
 				btn = btn.Outline()
@@ -449,8 +455,8 @@ func botAvatarSettings(m *model) ggui.Widget {
 			chips = append(chips, btn)
 		}
 
-		customBtn := ui.Button(T("Custom JSON"), func() {
-			m.Prefs.Update(func(p prefs) prefs { p.BotAvatar.Avatar = "custom"; return p })
+		customBtn := ui.Button(T("Custom JSON"), func(turn ggui.UI) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.BotAvatar.Avatar = "custom"; return p })
 		})
 		if cfg.Avatar != "custom" {
 			customBtn = customBtn.Outline()
@@ -469,9 +475,9 @@ func botAvatarSettings(m *model) ggui.Widget {
 		}).Name(T("Mood"))
 
 	customStatus := ggui.Reactive(func() ggui.Widget {
-		raw := strings.TrimSpace(m.Prefs.Get().BotAvatar.CustomJSON)
+		raw := strings.TrimSpace(signal.Get(m.Prefs).BotAvatar.CustomJSON)
 		if raw == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		if def, err := botavatar.ParseJSON([]byte(raw)); err == nil {
 			return widget.Text(Tf("Valid avatar: %s", def.Name)).Size(12).Color(skin.DotRunning)

@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -33,8 +34,8 @@ func newHostTest(t *testing.T) *hostTest {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	ht := &hostTest{t: t, m: newModel(config.Default(), ""), ui: make(chan func(), 64), seq: 100}
 	m := ht.m
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.Revision}})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.Revision}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
 	m.post = func(fn func()) { ht.ui <- fn }
 	m.hostDial = func(context.Context) (hostActor, error) { return ht, nil }
 	ht.state = m.chatState("s")
@@ -110,7 +111,7 @@ func TestComposerTakesTheHostsDraft(t *testing.T) {
 
 	ht.took("from the phone", "phone", true)
 	ht.composer("from the phone")
-	if others := ggui.Peek(state.host.others); len(others) != 1 || others[0].GetId() != "phone" {
+	if others := signal.Peek(state.host.others); len(others) != 1 || others[0].GetId() != "phone" {
 		t.Fatalf("others: %v", others)
 	}
 
@@ -132,7 +133,7 @@ func TestComposerTakesTheHostsDraft(t *testing.T) {
 	m.attachTo("s", []string{"/tmp/a.png"})
 	ht.took("text without the file", "phone", false)
 	ht.composer("")
-	state.attached.Set(nil)
+	signal.Set(state.attached, nil)
 
 	// This window's own draft, as the host says it back, changes nothing.
 	m.setComposerDraft("s", "typed on")
@@ -220,34 +221,34 @@ func TestRefusedPromptNoteSurvivesDraftSyncs(t *testing.T) {
 	// Simulating the draft watcher seeing the restored draft.
 	ht.m.draftWritten("s", ht.state, "bad prompt")
 	ht.composer("bad prompt")
-	if got := ggui.Peek(ht.state.host.note); got != want {
+	if got := signal.Peek(ht.state.host.note); got != want {
 		t.Fatalf("after promptRefused: note %q, want %q", got, want)
 	}
 
 	// A draft sync completing (succeeding or failing) must not wipe or overwrite the send error.
 	ht.m.draftSent("s", ht.state, 0, &protocol.SessionActionResult{}, nil)
-	if got := ggui.Peek(ht.state.host.note); got != want {
+	if got := signal.Peek(ht.state.host.note); got != want {
 		t.Fatalf("after successful draftSent: note %q, want %q", got, want)
 	}
 	ht.m.draftSent("s", ht.state, 0, nil, errors.New("too long"))
-	if got := ggui.Peek(ht.state.host.note); got != want {
+	if got := signal.Peek(ht.state.host.note); got != want {
 		t.Fatalf("after failed draftSent: note %q, want %q", got, want)
 	}
 
 	// Editing the composer clears the refusal note (revealing any draft note).
 	ht.typed("fixed prompt")
 	ht.drain()
-	if got := ggui.Peek(ht.state.host.note); got != "" {
+	if got := signal.Peek(ht.state.host.note); got != "" {
 		t.Fatalf("after user edit and successful draft sync: note %q, want empty", got)
 	}
 
 	// Sending again also clears a refusal note.
 	ht.m.promptRefused("s", "fixed prompt", refused)
-	if got := ggui.Peek(ht.state.host.note); got != want {
+	if got := signal.Peek(ht.state.host.note); got != want {
 		t.Fatalf("before resend: note %q, want %q", got, want)
 	}
 	ht.m.sendingPrompt(ht.state, "fixed prompt")
-	if got := ggui.Peek(ht.state.host.note); got != "" {
+	if got := signal.Peek(ht.state.host.note); got != "" {
 		t.Fatalf("after resend start: note %q, want empty", got)
 	}
 }
@@ -280,20 +281,20 @@ func TestViewsOfAChatShareItsHost(t *testing.T) {
 	ht := newHostTest(t)
 	ht.state.host.views = 0
 	var first, second func()
-	dispose := ggui.Root(func() {
+	dispose := testScope(func() {
 		first = ht.m.followHost("s", ht.state)
 		second = ht.m.followHost("s", ht.state)
 	})
 	defer dispose()
-	ht.state.host.others.Set([]*protocol.HostClient{{Id: "phone"}})
+	signal.Set(ht.state.host.others, []*protocol.HostClient{{Id: "phone"}})
 	ht.m.sendDraftSoon("s", ht.state, "half written")
 	first()
 	first()
-	if ht.state.host.stop == nil || len(ggui.Peek(ht.state.host.others)) != 1 {
+	if ht.state.host.stop == nil || len(signal.Peek(ht.state.host.others)) != 1 {
 		t.Fatal("a view let go stopped the follow of the one still showing")
 	}
 	second()
-	if ht.state.host.stop != nil || ggui.Peek(ht.state.host.others) != nil {
+	if ht.state.host.stop != nil || signal.Peek(ht.state.host.others) != nil {
 		t.Fatal("the last view let go left the host followed")
 	}
 	ht.drain()
@@ -310,7 +311,7 @@ func TestARefusedDraftSaysWhy(t *testing.T) {
 	}
 	ht.m.commitDraft("s", ht.state, "too long")
 	ht.drain()
-	if got := ggui.Peek(ht.state.host.note); got != Tf("The draft was not shared: %s", "remote: a draft is at most 65536 bytes") {
+	if got := signal.Peek(ht.state.host.note); got != Tf("The draft was not shared: %s", "remote: a draft is at most 65536 bytes") {
 		t.Fatalf("note %q", got)
 	}
 	if ht.state.host.flying {

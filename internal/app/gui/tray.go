@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/ship/updater"
 
 	"github.com/ironpark/mako/internal/app/gui/iconset"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 )
 
 // quitDaemonAction records what shutdown should do with the local standalone
@@ -48,13 +49,13 @@ func trayMode(app *ggui.App, m *model) {
 	app.OnQuitRequest(func() { m.chrome.markQuitAsked() })
 	app.OnReopen(m.showWindow)
 	bindGlobalToggleShortcut(app, m)
-	ggui.Effect(func() ggui.Cleanup {
-		app.SetHideDockInTray(m.Prefs.Get().HideDock)
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		app.SetHideDockInTray(read.Get(m.Prefs).HideDock)
 		return nil
 	})
 	on := ggui.Map(m.Prefs, func(p prefs) bool { return p.Tray })
-	ggui.Effect(func() ggui.Cleanup {
-		if !on.Get() || !m.traySupportedNow() {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if !read.Get(on) || !m.traySupportedNow() {
 			return nil
 		}
 		badge := m.chrome.currentBadge()
@@ -67,13 +68,13 @@ func trayMode(app *ggui.App, m *model) {
 			OnClick:  m.toggleWindow,
 		}))
 		first := true
-		ggui.Effect(func() ggui.Cleanup {
+		signal.Effect(func(read ggui.Read) ggui.Cleanup {
 			// Rebuild tray labels when language or update availability changes.
-			_ = m.Prefs.Get().Language
+			_ = read.Get(m.Prefs).Language
 			if m.updater != nil {
-				if ctrl := m.updater.Ctrl.Get(); ctrl != nil {
-					_ = ctrl.Phase.Get()
-					_ = ctrl.Release.Get()
+				if ctrl := read.Get(m.updater.Ctrl); ctrl != nil {
+					_ = read.Get(ctrl.Phase)
+					_ = read.Get(ctrl.Release)
 				}
 			}
 			if first {
@@ -90,7 +91,7 @@ func trayMode(app *ggui.App, m *model) {
 			m.chrome.setTray(nil)
 			// Out of tray mode, a hidden window would have no way back;
 			// as the app closes, the window goes with it.
-			if !ggui.Peek(m.Prefs).Tray {
+			if !signal.Peek(m.Prefs).Tray {
 				m.showWindow()
 			}
 		}
@@ -100,7 +101,7 @@ func trayMode(app *ggui.App, m *model) {
 // closeToTray decides a press of the window's close button in tray mode:
 // it hides the window and reports true, unless a quit asked for the close.
 func (m *model) closeToTray() bool {
-	if !m.chrome.consumeCloseToTray(ggui.Peek(m.Prefs).Tray, m.traySupportedNow()) {
+	if !m.chrome.consumeCloseToTray(signal.Peek(m.Prefs).Tray, m.traySupportedNow()) {
 		return false
 	}
 	m.hideWindow()
@@ -120,7 +121,7 @@ func (m *model) hideWindow() {
 		return
 	}
 	m.window.Hide()
-	if ggui.Peek(m.Prefs).HideDock {
+	if signal.Peek(m.Prefs).HideDock {
 		ggui.SetDockIcon(false)
 	}
 }
@@ -139,7 +140,7 @@ func (m *model) showWindow() {
 		return
 	}
 	ggui.SetDockIcon(true)
-	if ggui.Peek(m.window.State()) == ggui.WindowMinimized {
+	if signal.Peek(m.window.State()) == ggui.WindowMinimized {
 		m.window.Restore()
 	}
 	m.window.Show()
@@ -152,11 +153,11 @@ func (m *model) toggleWindow() {
 	if m == nil {
 		return
 	}
-	if m.chrome.isWindowHidden() || (m.window != nil && !ggui.Peek(m.window.Focused())) {
+	if m.chrome.isWindowHidden() || (m.window != nil && !signal.Peek(m.window.Focused())) {
 		m.showWindow()
 		return
 	}
-	if ggui.Peek(m.Prefs).Tray {
+	if signal.Peek(m.Prefs).Tray {
 		m.hideWindow()
 		return
 	}
@@ -187,8 +188,8 @@ func bindGlobalToggleShortcut(app *ggui.App, m *model) {
 	if m == nil || m.chrome == nil || m.chrome.GlobalToggleShortcut == nil {
 		return
 	}
-	ggui.Effect(func() ggui.Cleanup {
-		chord := strings.TrimSpace(m.chrome.GlobalToggleShortcut.Get())
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		chord := strings.TrimSpace(read.Get(m.chrome.GlobalToggleShortcut))
 		if chord == "" || !m.globalShortcutSupportedNow() {
 			return nil
 		}
@@ -215,16 +216,16 @@ func bindGlobalToggleShortcut(app *ggui.App, m *model) {
 
 // trayMenuItems builds the tray icon's menu entries.
 func (m *model) trayMenuItems() []ggui.MenuItem {
-	canStop := ggui.Derived(func() bool {
-		s := m.settings.DaemonState.Get()
+	canStop := ggui.Derived(func(read ggui.Read) bool {
+		s := read.Get(m.settings.DaemonState)
 		return canControlExternal(s) && !s.Stopped && m.sessions.conn().OK
 	})
 	updateLabel := T("Check for updates…")
 	updateAction := m.checkForUpdates
 	if ctrl := m.updaterController(); ctrl != nil {
-		switch ggui.Peek(ctrl.Phase) {
+		switch signal.Peek(ctrl.Phase) {
 		case updater.PhaseAvailable:
-			if rel := ggui.Peek(ctrl.Release); rel != nil && rel.DisplayVersion() != "" {
+			if rel := signal.Peek(ctrl.Release); rel != nil && rel.DisplayVersion() != "" {
 				updateLabel = Tf("Update available (%s)…", rel.DisplayVersion())
 				updateAction = m.openUpdaterDialog
 			}
@@ -250,7 +251,7 @@ func (m *model) canStopLocalDaemon() bool {
 	if m == nil || m.settings.DaemonState == nil || m.sessions.Conn == nil {
 		return false
 	}
-	s := ggui.Peek(m.settings.DaemonState)
+	s := signal.Peek(m.settings.DaemonState)
 	return canControlExternal(s) && !s.Stopped && m.sessions.peekConn().OK
 }
 
@@ -279,7 +280,7 @@ func (m *model) quitFromTray() {
 // exit immediately, or false after opening a confirmation dialog.
 func (m *model) confirmOrQuit(fromTray bool) bool {
 	dirty := len(m.dirtyDocs()) > 0
-	askDaemon := ggui.Peek(m.Prefs).DaemonOnQuit == daemonOnQuitAsk && m.canStopLocalDaemon()
+	askDaemon := signal.Peek(m.Prefs).DaemonOnQuit == daemonOnQuitAsk && m.canStopLocalDaemon()
 	if !dirty && !askDaemon {
 		m.chrome.setQuitDaemon(quitDaemonAuto)
 		return true
@@ -384,7 +385,7 @@ func (m *model) quit() {
 // daemonStopPlan returns whether shutdown should stop the local standalone
 // daemon and whether it should also close local sessions.
 func (m *model) daemonStopPlan() (stop bool, killSessions bool) {
-	return m.chrome.daemonStopPlan(ggui.Peek(m.Prefs).DaemonOnQuit)
+	return m.chrome.daemonStopPlan(signal.Peek(m.Prefs).DaemonOnQuit)
 }
 
 // stopDaemonOnShutdown stops the local default-socket daemon during shutdown
@@ -394,7 +395,7 @@ func (m *model) stopDaemonOnShutdown() {
 	if !shouldStop {
 		return
 	}
-	s := ggui.Peek(m.settings.DaemonState)
+	s := signal.Peek(m.settings.DaemonState)
 	if !canControlExternal(s) || s.Stopped {
 		return
 	}

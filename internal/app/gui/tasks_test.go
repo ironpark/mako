@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -18,7 +19,7 @@ func TestShellsOpenToTheirDetails(t *testing.T) {
 	m := newModel(config.Default(), "")
 	started := time.Now().Add(-5 * time.Minute).Unix()
 	exit := int32(1)
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "a", State: protocol.StateRunning, Tasks: []*protocol.BackgroundTask{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "a", State: protocol.StateRunning, Tasks: []*protocol.BackgroundTask{
 		{Id: "b1", Command: "make check\n  && echo done", Running: false, Status: protocol.TaskFailed, ExitCode: &exit, Started: started, Ended: started + 60},
 		{Id: "b2", Command: "zig build check", Description: "Run the check suite", Running: true, Started: started},
 		{Id: "b3", Command: "sleep 100", Running: true, Started: started + 30},
@@ -45,7 +46,7 @@ func TestShellsOpenToTheirDetails(t *testing.T) {
 	}
 	clickText(t, p, "Run the check suite")
 	p.Frame()
-	if !ggui.Peek(m.Shell.Open) {
+	if !signal.Peek(m.Shell.Open) {
 		t.Fatal("the command's details did not open")
 	}
 	sem = p.Semantics()

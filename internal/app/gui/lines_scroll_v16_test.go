@@ -9,14 +9,16 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func TestSettingsDaemonLogLinesVirtualizesAndFollowsEnd(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
-	m.settings.Section.Set("daemon")
+	signal.Set(m.settings.DaemonState, daemonState{Mode: "external", Addr: m.externalAddr()})
+	signal.Set(m.settings.Section, "daemon")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Scroll(daemonSettings(m))
@@ -38,7 +40,7 @@ func TestSettingsDaemonLogLinesVirtualizesAndFollowsEnd(t *testing.T) {
 		}
 		lines[i] = fmt.Sprintf("daemon log entry %03d", i)
 	}
-	m.settings.DaemonLog.Set(lines)
+	signal.Set(m.settings.DaemonLog, lines)
 	p.Settle(time.Second)
 
 	sem := p.Semantics().String()
@@ -60,7 +62,7 @@ func TestSettingsDaemonLogLinesVirtualizesAndFollowsEnd(t *testing.T) {
 		"daemon log entry 403",
 		"daemon log entry 404",
 	)
-	m.settings.DaemonLog.Set(slid)
+	signal.Set(m.settings.DaemonLog, slid)
 	p.Settle(time.Second)
 
 	sem = p.Semantics().String()
@@ -128,7 +130,7 @@ func TestLinesKeyedDaemonLogSelectionSurvivesSlidingWindowAndCopies(t *testing.T
 		"entry-53 alpha beta",
 		"entry-54 alpha beta",
 	)
-	src.Set(next)
+	signal.Set(src, next)
 	p.Settle(time.Second)
 
 	if got := lw.SelectedText(); got != selected {
@@ -380,8 +382,8 @@ func FuzzKeyedDaemonLog(f *testing.F) {
 			case 4: // rotate to fresh batch
 				cur = []string{fmt.Sprintf("rot-%d-a", step), fmt.Sprintf("rot-%d-b", step)}
 			}
-			src.Set(append([]string(nil), cur...))
-			got := ggui.Peek(keyed)
+			signal.Set(src, append([]string(nil), cur...))
+			got := signal.Peek(keyed)
 			if len(got) != len(cur) {
 				t.Fatalf("step %d: len=%d, want %d", step, len(got), len(cur))
 			}

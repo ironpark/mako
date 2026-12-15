@@ -15,7 +15,9 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -386,7 +388,7 @@ func (v *treeView) nodeWith(n *protocol.UiNode, inLine, bare bool) ggui.Widget {
 // or a row child with grow > 0), allowing ghost buttons to left-align cleanly.
 func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) ggui.Widget {
 	if n == nil {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	if v.animate {
 		v.form.mark(n.GetId())
@@ -426,11 +428,11 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 		return v.dagNode(n, bare)
 	case "menu":
 		if n.GetVariant() == "context" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		out = v.menuNode(n, bare)
 	case "menu_item":
-		return v.menuItemWidget(n, "")
+		return ui.Button(n.GetText(), func(ggui.UI) { v.send(n.GetId(), protocol.UiTap, "") }).Ghost().Disabled(n.GetDisabled() || !n.GetTap())
 	case "checkbox":
 		out = v.checkboxNode(n, bare)
 	case "dialog":
@@ -492,8 +494,8 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 	case "toggle":
 		id := n.GetId()
 		field := v.form.field(id, strconv.FormatBool(n.GetChecked()))
-		sw := ui.Switch(ggui.Bind(func() bool { return field.Get() == "true" }, func(on bool) {
-			field.Set(strconv.FormatBool(on))
+		sw := ui.Switch(ggui.Bind(func(read ggui.Read) bool { return read.Get(field) == "true" }, func(turn ggui.UI, on bool) {
+			turn.Set(field, strconv.FormatBool(on))
 			if n.GetChange() {
 				v.send(id, protocol.UiChange, strconv.FormatBool(on))
 			}
@@ -502,8 +504,8 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 	case "select":
 		id := n.GetId()
 		field := v.form.field(id, n.GetValue())
-		sel := ui.Select(ggui.Bind(field.Get, func(x string) {
-			field.Set(x)
+		sel := ui.Select(signal.Bind(signal.Getter(field), func(x string) {
+			signal.Set(field, x)
 			if n.GetChange() {
 				v.send(id, protocol.UiChange, x)
 			}
@@ -533,7 +535,7 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 	case "chart":
 		out = v.chartNode(n)
 	default:
-		return widget.Box() // the daemon sends no other kind
+		return widget.EmptyBox() // the daemon sends no other kind
 	}
 	if bare {
 		return out
@@ -549,28 +551,12 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 	return v.withContextMenu(out, n, "", "")
 }
 
-// LooseHeight passes MaxH=Unbounded to its child so horizontal ScrollWidgets
-// shrink vertically to their content's natural height instead of expanding to a
-// bounded parent's full height (such as inside a fill:true root column).
-type LooseHeight struct{ Child ggui.Widget }
-
-func (w LooseHeight) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	inner := c
-	inner.MinH = 0
-	inner.MaxH = ggui.Unbounded
-	return c.Constrain(w.Child.Layout(inner, env))
-}
-
-func (w LooseHeight) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(w.Child, r)
-}
-
 // tappableWhen makes a node that sends a tap answer one when active is true.
 func tappableWhen(w ggui.Widget, n *protocol.UiNode, active bool, tap func()) ggui.Widget {
 	if !active {
 		return w
 	}
-	return ui.ButtonWith(w, tap).Ghost().Pad(2, 4).Radius(6).Name(cmpTone(n.GetText(), n.GetPlaceholder()))
+	return ui.ButtonWith(w, signal.Action(tap)).Ghost().Pad(2, 4).Radius(6).Name(cmpTone(n.GetText(), n.GetPlaceholder()))
 }
 
 // CmpTone returns a if non-empty, otherwise b.
@@ -681,7 +667,7 @@ func (v *treeView) pillNode(n *protocol.UiNode) ggui.Widget {
 	case "outline":
 		return widget.Box(content(c)).Pad(2, 8).Radius(999).Border(1, c).Clip().MaxWidth(200)
 	default: // "" or "soft"
-		return widget.Box(&washed{child: widget.Box(content(c)).Pad(2, 8).Clip(), color: c}).MaxWidth(200)
+		return widget.Box(surface.Widget(&washed{child: widget.Box(content(c)).Pad(2, 8).Clip(), color: c})).MaxWidth(200)
 	}
 }
 
@@ -706,7 +692,7 @@ func (v *treeView) chipNode(n *protocol.UiNode) ggui.Widget {
 	case "soft":
 		c := toneColor(cmpTone(n.GetTone(), "muted"))
 		lbl := wrapLabel(widget.Text(n.GetText()).Size(11.5).Color(c).NoWrap().Ellipsis())
-		return widget.Box(&washed{child: widget.Box(withIcon(c, lbl)).Pad(2, 8).Clip(), color: c}).MaxWidth(200)
+		return widget.Box(surface.Widget(&washed{child: widget.Box(withIcon(c, lbl)).Pad(2, 8).Clip(), color: c})).MaxWidth(200)
 	case "solid":
 		fill, fg := solidToneColors(n.GetTone())
 		lbl := wrapLabel(widget.Text(n.GetText()).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis())
@@ -748,7 +734,7 @@ func renderBadge(b *protocol.UiBadge) ggui.Widget { return renderBadgeIn(b, fals
 // set: a name of the machine's kind, as a commit's refs are.
 func renderBadgeIn(b *protocol.UiBadge, mono bool) ggui.Widget {
 	if b == nil {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	iconName := b.GetIcon()
 	content := func(fg color.Color, w ggui.FontWeight) ggui.Widget {
@@ -791,7 +777,7 @@ func renderBadgeIn(b *protocol.UiBadge, mono bool) ggui.Widget {
 		fg := toneColor(cmpTone(b.GetTone(), "muted"))
 		if _, ok := coloredTone(b.GetTone()); ok {
 			// A colour's badge washes in it, as a pill does.
-			return &washed{child: widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Clip(), color: fg, radius: 5}
+			return surface.Widget(&washed{child: widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Clip(), color: fg, radius: 5})
 		}
 		return widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Radius(5).Fill(skin.Surface2).Clip()
 	}
@@ -916,9 +902,9 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 				iconSz, pad, rad = 16.0, 8.0, 8.0
 			}
 			iconCol := toneColor(cmpTone(tone, "muted"))
-			b = ui.ButtonWith(pluginIcon(iconName).Size(iconSz).Color(iconCol), tap).Pad(pad).Radius(rad)
+			b = ui.ButtonWith(pluginIcon(iconName).Size(iconSz).Color(iconCol), signal.Action(tap)).Pad(pad).Radius(rad)
 		} else {
-			b = ui.ButtonWith(widget.Box(), tap).Icon(pluginIcon(iconName))
+			b = ui.ButtonWith(widget.EmptyBox(), signal.Action(tap)).Leading(pluginIcon(iconName))
 			switch size {
 			case "small":
 				b = b.Size(ui.ButtonIconSmall)
@@ -995,7 +981,7 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 			parts = append(parts, renderBadges(badges)...)
 		}
 		content := widget.Row(parts...).Gap(gap).Align(widget.AlignCenter)
-		b = ui.ButtonWith(content, tap)
+		b = ui.ButtonWith(content, signal.Action(tap))
 		if leftAlign {
 			b = b.Start()
 		}
@@ -1016,9 +1002,9 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 			}
 		}
 	default:
-		b = ui.Button(text, tap)
+		b = ui.Button(text, signal.Action(tap))
 		if iconName != "" {
-			b = b.Icon(pluginIcon(iconName))
+			b = b.Leading(pluginIcon(iconName))
 		}
 		switch size {
 		case "small":
@@ -1079,7 +1065,7 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 // Menus with variant "context" are declarations only and are not drawn.
 func (v *treeView) menuNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	if n.GetVariant() == "context" {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	items := v.buildMenuItems(n.GetChildren(), "", 0)
 	text := n.GetText()
@@ -1133,8 +1119,8 @@ func (v *treeView) menuNode(n *protocol.UiNode, bare bool) ggui.Widget {
 
 // buildMenuItems converts a menu's children (menu_item, divider, nested menu
 // up to depth 2) into ggui menu entries, forwarding contextArg on item taps.
-func (v *treeView) buildMenuItems(children []*protocol.UiNode, contextArg string, depth int) []ggui.Widget {
-	out := make([]ggui.Widget, 0, len(children))
+func (v *treeView) buildMenuItems(children []*protocol.UiNode, contextArg string, depth int) []ui.MenuEntry {
+	out := make([]ui.MenuEntry, 0, len(children))
 	for _, c := range children {
 		if c == nil {
 			continue
@@ -1146,9 +1132,9 @@ func (v *treeView) buildMenuItems(children []*protocol.UiNode, contextArg string
 			if depth >= 2 {
 				continue
 			}
-			sub := ui.MenuSub(c.GetText(), v.buildMenuItems(c.GetChildren(), contextArg, depth+1)...).Disabled(c.GetDisabled())
+			sub := ui.Submenu(c.GetText(), v.buildMenuItems(c.GetChildren(), contextArg, depth+1)...).Disabled(c.GetDisabled())
 			if c.GetIcon() != "" {
-				sub = sub.Icon(pluginIcon(c.GetIcon()).Size(13).Color(toneColor(cmpTone(c.GetTone(), "muted"))))
+				sub = sub.Leading(pluginIcon(c.GetIcon()).Size(13).Color(toneColor(cmpTone(c.GetTone(), "muted"))))
 			}
 			out = append(out, sub)
 		case "menu_item":
@@ -1159,13 +1145,13 @@ func (v *treeView) buildMenuItems(children []*protocol.UiNode, contextArg string
 }
 
 // menuItemWidget renders a single menu_item entry.
-func (v *treeView) menuItemWidget(c *protocol.UiNode, contextArg string) ggui.Widget {
+func (v *treeView) menuItemWidget(c *protocol.UiNode, contextArg string) ui.MenuEntry {
 	id := c.GetId()
 	onTap := func() {}
 	if c.GetTap() && !c.GetDisabled() {
 		onTap = func() { v.send(id, protocol.UiTap, contextArg) }
 	}
-	it := ui.MenuItem(c.GetText(), onTap).Checked(c.GetChecked()).Disabled(c.GetDisabled())
+	it := ui.MenuItem(c.GetText(), signal.Action(onTap)).Checked(c.GetChecked()).Disabled(c.GetDisabled())
 	if sc := c.GetShortcut(); sc != "" {
 		it = it.Shortcut(formatShortcutHint(sc))
 	}
@@ -1177,7 +1163,7 @@ func (v *treeView) menuItemWidget(c *protocol.UiNode, contextArg string) ggui.Wi
 		if c.GetTone() == "danger" {
 			col = skin.DiffRemoved
 		}
-		it = it.Icon(pluginIcon(c.GetIcon()).Size(13).Color(col))
+		it = it.Leading(pluginIcon(c.GetIcon()).Size(13).Color(col))
 	}
 	return it
 }
@@ -1223,7 +1209,7 @@ func (v *treeView) buildNativeMenuItems(children []*protocol.UiNode, contextArg 
 
 // graphNodePluginMenu resolves per-node (or graph-level fallback) plugin context
 // menu entries for nd, returning both native ggui.MenuItems and PopupWidget items.
-func (v *treeView) graphNodePluginMenu(n *protocol.UiNode, nd *protocol.UiGraphNode) ([]ggui.MenuItem, []ggui.Widget) {
+func (v *treeView) graphNodePluginMenu(n *protocol.UiNode, nd *protocol.UiGraphNode) ([]ggui.MenuItem, []ui.MenuEntry) {
 	if nd == nil || v.menus == nil {
 		return nil, nil
 	}
@@ -1260,7 +1246,7 @@ func (v *treeView) withContextMenu(w ggui.Widget, n *protocol.UiNode, argOverrid
 	if arg == "" {
 		arg = n.GetContextArg()
 	}
-	cm := ui.ContextMenuFunc(w, func() []ggui.Widget {
+	cm := ui.ContextMenuFunc(w, func() []ui.MenuEntry {
 		return v.buildMenuItems(menuNode.GetChildren(), arg, 0)
 	})
 	label := labelOverride
@@ -1286,8 +1272,8 @@ func (v *treeView) checkboxNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	}
 	field := v.form.field(id, initial)
 	on := ggui.Bind(
-		func() bool { return field.Get() == "on" },
-		func(next bool) {
+		func(read ggui.Read) bool { return read.Get(field) == "on" },
+		func(turn ggui.UI, next bool) {
 			if n.GetDisabled() {
 				return
 			}
@@ -1295,7 +1281,7 @@ func (v *treeView) checkboxNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			if next {
 				val = "on"
 			}
-			field.Set(val)
+			turn.Set(field, val)
 			if n.GetChange() {
 				v.send(id, protocol.UiChange, val)
 			} else if n.GetChecks() {
@@ -1322,14 +1308,14 @@ func pluginTonedBox(box ggui.Widget, tone, size string) ggui.Widget {
 	if !hasTone && size != "small" {
 		return box
 	}
-	return uitheme.Override(func(t *uitheme.Theme) {
+	return uitheme.Override(func(t *uitheme.Tokens) {
 		if hasTone {
-			if c := tok.In(t); c != nil {
+			if c := tok.In(uitheme.New(*t)); c != nil {
 				t.Primary, t.PrimaryFg = c, pickContrastInk(c)
 			}
 		}
 		if size == "small" {
-			t.ControlSize = min(t.ControlSize, 15)
+			t.ControlSize = ggui.Px(min(t.ControlSize.Value(), 15))
 		}
 	}, box)
 }
@@ -1337,15 +1323,15 @@ func pluginTonedBox(box ggui.Widget, tone, size string) ggui.Widget {
 // pluginQuietBox styles list/tree-row checkboxes compactly with a raised
 // surface fill instead of a high-contrast primary block on every row.
 func pluginQuietBox(box ggui.Widget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
-		if raised := skin.Surface3.In(t); raised != nil {
+	return uitheme.Override(func(t *uitheme.Tokens) {
+		if raised := skin.Surface3.In(uitheme.New(*t)); raised != nil {
 			t.Primary, t.PrimaryFg = raised, t.Fg
 		}
-		t.ControlSize = min(t.ControlSize, 14)
+		t.ControlSize = ggui.Px(min(t.ControlSize.Value(), 14))
 	}, box)
 }
 
-// dialogNode renders a declarative modal dialog via keyedDialog. Closing via
+// dialogNode renders a declarative modal dialog with a bound overlay. Closing via
 // Escape, close button, or scrim sends a UiChange event with value "dismiss".
 // Third-party plugins always display a provenance footer ("<plugin id> asks").
 func (v *treeView) dialogNode(n *protocol.UiNode) ggui.Widget {
@@ -1387,17 +1373,18 @@ func (v *treeView) dialogNode(n *protocol.UiNode) ggui.Widget {
 			v.send(id, protocol.UiChange, "dismiss")
 		}
 	}
-	dlg := hostOrBase(v.host).Dialog(open, body).Width(420).Name(cmpTone(n.GetText(), T("Dialog"))).OnClose(sendDismiss)
-	if n.GetVariant() != "danger" && n.GetText() != "" {
-		dlg = dlg.Title(n.GetText())
+	title := ""
+	if n.GetVariant() != "danger" {
+		title = n.GetText()
 	}
+	dlg := hostOrBase(v.host).Dialog(title, body).Width(420).Name(cmpTone(n.GetText(), T("Dialog"))).OnDismiss(sendDismiss)
 	if pid := v.thirdPartyPluginID(); pid != "" {
 		dlg = dlg.Footer(widget.Row(
 			icon("package").Size(12).Color(skin.ExtraMuted),
 			widget.Text(Tf("%s asks", pid)).Size(11).Color(skin.ExtraMuted).NoWrap(),
 		).Gap(5).Align(widget.AlignCenter))
 	}
-	return dlg
+	return surface.Present(open, dlg)
 }
 
 // collapsibleNode renders a native disclosure section whose open state is
@@ -1406,10 +1393,10 @@ func (v *treeView) collapsibleNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	id := n.GetId()
 	st := v.form.local(id, strconv.FormatBool(n.GetChecked()))
 	open := ggui.Bind(
-		func() bool { return st.Get() == "true" },
-		func(next bool) {
+		func(read ggui.Read) bool { return read.Get(st) == "true" },
+		func(turn ggui.UI, next bool) {
 			val := strconv.FormatBool(next)
-			st.Set(val)
+			turn.Set(st, val)
 			if n.GetChange() {
 				v.send(id, protocol.UiChange, val)
 			}
@@ -1508,9 +1495,9 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 		if n.GetDisabled() || !expandable {
 			return
 		}
-		next := ggui.Peek(st) != "true"
+		next := signal.Peek(st) != "true"
 		val := strconv.FormatBool(next)
-		st.Set(val)
+		signal.Set(st, val)
 		if n.GetChange() {
 			v.send(id, protocol.UiChange, val)
 		}
@@ -1524,9 +1511,9 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 		// Subtle 1px vertical indent guides for ancestor depth levels.
 		for range depth {
 			guide := widget.Row(
-				widget.Box().Width(7),
-				widget.Box().Width(1).Height(22).Fill(skin.Border),
-				widget.Box().Width(8),
+				widget.EmptyBox().Width(7),
+				widget.EmptyBox().Width(1).Height(22).Fill(skin.Border),
+				widget.EmptyBox().Width(8),
 			)
 			cells = append(cells, guide)
 		}
@@ -1539,18 +1526,18 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 				chev = "chevron-down"
 				chevName = Tf("Collapse %s", n.GetText())
 			}
-			cells = append(cells, ui.ButtonWith(icon(chev).Size(12).Color(skin.Muted), toggle).
+			cells = append(cells, ui.ButtonWith(icon(chev).Size(12).Color(skin.Muted), signal.Action(toggle)).
 				Ghost().Pad(2).Radius(4).Disabled(n.GetDisabled()).Name(chevName))
 		} else {
-			cells = append(cells, widget.Box().Width(16))
+			cells = append(cells, widget.EmptyBox().Width(16))
 		}
 
 		// Optional leading tri-state checkbox (check: "on"|"off"|"mixed").
 		if chk := n.GetCheck(); chk != "" {
 			chkState := v.form.local(id+"\x00check", chk)
 			on := ggui.Bind(
-				func() bool { return chkState.Get() != "off" },
-				func(next bool) {
+				func(read ggui.Read) bool { return read.Get(chkState) != "off" },
+				func(turn ggui.UI, next bool) {
 					if n.GetDisabled() || bare {
 						return
 					}
@@ -1558,7 +1545,7 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 					if next {
 						val = "on"
 					}
-					chkState.Set(val)
+					turn.Set(chkState, val)
 					if n.GetChecks() {
 						v.send(id, uiCheckEvent, val)
 					}
@@ -1609,10 +1596,10 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 		var rowContent ggui.Widget = widget.Expanded(widget.Padding(body, 4, 6))
 		switch {
 		case !bare && n.GetTap() && !n.GetDisabled():
-			rowContent = widget.Expanded(ui.ButtonWith(body, func() { v.send(id, protocol.UiTap, "") }).
+			rowContent = widget.Expanded(ui.ButtonWith(body, func(ggui.UI) { v.send(id, protocol.UiTap, "") }).
 				Ghost().Pad(4, 6).Radius(6).Name(n.GetText()))
 		case expandable && !n.GetDisabled():
-			rowContent = widget.Expanded(ui.ButtonWith(body, toggle).
+			rowContent = widget.Expanded(ui.ButtonWith(body, signal.Action(toggle)).
 				Ghost().Pad(4, 6).Radius(6).Name(n.GetText()))
 		}
 		cells = append(cells, rowContent)
@@ -1669,12 +1656,12 @@ func (v *treeView) treeItemDragDrop(w ggui.Widget, n *protocol.UiNode) ggui.Widg
 			return inner
 		})
 		w = widget.DropZone(framed, func(d widget.Dropped[blockDrag]) {
-			over.Set(false)
+			signal.Set(over, false)
 			if !accepts(d.Value) {
 				return
 			}
 			v.send(id, protocol.UiDrop, d.Value.Value)
-		}).Accept(accepts).OnHover(over.Set)
+		}).Accept(accepts).OnHover(signal.Setter(over))
 	}
 	if drag != "" && !n.GetDisabled() {
 		w = widget.DragSource(w, blockDrag{Block: v.block, Node: id, Value: drag, Group: n.GetDragGroup()})
@@ -1715,7 +1702,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 				if i+j < len(children) {
 					rowKids = append(rowKids, widget.Expanded(v.nodeLayout(children[i+j], false, false, true)))
 				} else {
-					rowKids = append(rowKids, widget.Expanded(widget.Box()))
+					rowKids = append(rowKids, widget.Expanded(widget.EmptyBox()))
 				}
 			}
 			rows = append(rows, widget.Row(rowKids...).Gap(gap).Align(widget.AlignStart))
@@ -1725,7 +1712,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 	case "split":
 		children := n.GetChildren()
 		if len(children) < 2 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		id := n.GetId()
 		initial := n.GetRatio()
@@ -1734,15 +1721,15 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		}
 		st := v.form.local(id, strconv.FormatFloat(initial, 'f', 4, 64))
 		ratio := ggui.Bind(
-			func() float64 {
-				f, err := strconv.ParseFloat(st.Get(), 64)
+			func(read ggui.Read) float64 {
+				f, err := strconv.ParseFloat(read.Get(st), 64)
 				if err != nil || f < 0.1 || f > 0.9 {
 					return initial
 				}
 				return f
 			},
-			func(f float64) {
-				st.Set(strconv.FormatFloat(clampFloat(f, 0.1, 0.9), 'f', 4, 64))
+			func(turn ggui.UI, f float64) {
+				turn.Set(st, strconv.FormatFloat(clampFloat(f, 0.1, 0.9), 'f', 4, 64))
 			},
 		)
 		first := v.node(children[0], false)
@@ -1830,7 +1817,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 			parts := make([]ggui.Widget, 0, 2*len(kids))
 			for i, k := range kids {
 				if i > 0 {
-					parts = append(parts, widget.Box().Size(1, 16).Fill(skin.Border))
+					parts = append(parts, widget.EmptyBox().Size(1, 16).Fill(skin.Border))
 				}
 				parts = append(parts, k)
 			}
@@ -1913,13 +1900,13 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		case "danger":
 			out = widget.Box(inner).Fill(skin.DiffRemovedBg).Border(1, skin.DiffRemoved).Radius(8).Pad(8, 10)
 		case "warning":
-			out = &washed{child: widget.Box(inner).Border(1, skin.DotWaiting).Radius(8).Pad(8, 10), color: skin.DotWaiting, radius: 8}
+			out = surface.Widget(&washed{child: widget.Box(inner).Border(1, skin.DotWaiting).Radius(8).Pad(8, 10), color: skin.DotWaiting, radius: 8})
 		case "primary":
 			out = widget.Box(inner).Fill(skin.Surface2).Border(1, skin.AccentBright).Radius(8).Pad(8, 10)
 		case "soft":
 			switch {
 			case n.GetTone() != "":
-				out = &washed{child: widget.Box(inner).Pad(8, 10), color: toneColor(n.GetTone()), radius: 10}
+				out = surface.Widget(&washed{child: widget.Box(inner).Pad(8, 10), color: toneColor(n.GetTone()), radius: 10})
 			case n.GetSize() == "small":
 				// A quiet strip: a line of a panel set apart, no more.
 				out = widget.Box(inner).Fill(skin.Surface1).Radius(8).Pad(2, 4, 2, 10)
@@ -1944,14 +1931,17 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 			}
 			body = widget.Column(kids...).Gap(gap).Stretch()
 		}
-		sc := skin.Scroll(body).Shrink()
+		sc := skin.Scroll(body)
 		if n.GetVariant() == "follow" {
 			sc = sc.FollowEnd()
 		}
 		if horiz {
 			sc = sc.Horizontal()
 		}
-		var out ggui.Widget = sc
+		out := ggui.Widget(widget.HugY(sc))
+		if horiz {
+			out = widget.HugX(sc)
+		}
 		if h := n.GetMaxHeight(); h > 0 {
 			out = widget.Box(out).MaxHeight(h)
 		}
@@ -1968,7 +1958,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 // segment is a control as one of a segmented row's: without a frame or a
 // surface of its own, the row's standing for both.
 func segment(w ggui.Widget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
+	return uitheme.Override(func(t *uitheme.Tokens) {
 		t.Border = color.Transparent
 		t.InputBorder = color.Transparent
 		t.CardShadow = ggui.ShadowStyle{}
@@ -2040,10 +2030,10 @@ func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			}
 			if sortable && label != "" {
 				colName := label
-				hdr = ui.ButtonWith(hdr, func() { v.send(tableID, protocol.UiChange, colName) }).
+				hdr = ui.ButtonWith(hdr, func(ggui.UI) { v.send(tableID, protocol.UiChange, colName) }).
 					Ghost().Pad(2, 4).Radius(4).Name(Tf("Sort by %s", colName))
 			}
-			cols[i] = widget.Flex(widget.Align(hdr).At(0, 0.5).ShrinkHeight(), weights[i])
+			cols[i] = widget.Flex(widget.HugY(widget.Align(hdr).At(0, 0.5)), weights[i])
 		}
 		trows = append(trows, widget.Box(widget.Row(cols...).Gap(colGap).Align(widget.AlignCenter)).Pad(rowPadV, rowPadH).Fill(skin.Surface1), hline())
 	}
@@ -2055,17 +2045,17 @@ func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 			cols := make([]ggui.Widget, numCols)
 			rowKids := c.GetChildren()
 			for j := range numCols {
-				var cell ggui.Widget = widget.Box()
+				var cell ggui.Widget = widget.EmptyBox()
 				if j < len(rowKids) {
 					cell = v.node(rowKids[j], true)
 				}
-				cols[j] = widget.Flex(widget.Semantics(widget.Align(cell).At(0, 0.5).ShrinkHeight(), ggui.RoleCell, ""), weights[j])
+				cols[j] = widget.Flex(widget.Semantics(widget.HugY(widget.Align(cell).At(0, 0.5)), ggui.RoleCell, ""), weights[j])
 			}
 			rowW := widget.Row(cols...).Gap(colGap).Align(widget.AlignCenter)
 			var wrapped ggui.Widget
 			if c.GetTap() {
 				id := c.GetId()
-				btn := ui.ButtonWith(rowW, func() { v.send(id, protocol.UiTap, "") }).Start().Ghost().Pad(rowPadV, rowPadH).Radius(0).Name(strings.Join(texts(c), " "))
+				btn := ui.ButtonWith(rowW, func(ggui.UI) { v.send(id, protocol.UiTap, "") }).Start().Ghost().Pad(rowPadV, rowPadH).Radius(0).Name(strings.Join(texts(c), " "))
 				if striped && i%2 == 1 {
 					wrapped = widget.Box(btn).Fill(skin.Surface1)
 				} else {
@@ -2167,7 +2157,7 @@ func (v *treeView) dragDrop(w ggui.Widget, n *protocol.UiNode) ggui.Widget {
 			switch {
 			case hot && isCard:
 				// Show a crisp top insertion bar when reordering onto another card.
-				bar := widget.Box().Height(2).Fill(skin.AccentBright).Radius(1)
+				bar := widget.EmptyBox().Height(2).Fill(skin.AccentBright).Radius(1)
 				card := widget.Box(inner).Fill(skin.Surface2).Border(1.5, skin.AccentBright).Radius(8).Pad(8, 10)
 				return widget.Column(bar, card).Gap(4).Stretch()
 			case isCard:
@@ -2183,12 +2173,12 @@ func (v *treeView) dragDrop(w ggui.Widget, n *protocol.UiNode) ggui.Widget {
 			}
 		})
 		w = widget.DropZone(framed, func(d widget.Dropped[blockDrag]) {
-			over.Set(false)
+			signal.Set(over, false)
 			if !accepts(d.Value) {
 				return
 			}
 			v.send(id, protocol.UiDrop, d.Value.Value)
-		}).Accept(accepts).OnHover(over.Set)
+		}).Accept(accepts).OnHover(signal.Setter(over))
 	} else if isCard {
 		w = widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 10)
 	}
@@ -2221,10 +2211,10 @@ func tapRow(n *protocol.UiNode, w ggui.Widget, name string, tap func()) ggui.Wid
 	switch {
 	case n.GetKind() == "card" && (n.GetVariant() == "dashed" || n.GetVariant() == "outline"):
 		// The frame is the card's: the whole of it answers, without an inset of its own.
-		return ui.ButtonWith(w, tap).Ghost().Pad(0).Radius(6).Name(name)
+		return ui.ButtonWith(w, signal.Action(tap)).Ghost().Pad(0).Radius(6).Name(name)
 	case n.GetSize() == "small":
 		// A row of a close-set list, as a list of files is.
-		return widget.Box(ui.ButtonWith(w, tap).Ghost().Pad(3, 8).Radius(6).Name(name)).Pad(1, 6)
+		return widget.Box(ui.ButtonWith(w, signal.Action(tap)).Ghost().Pad(3, 8).Radius(6).Name(name)).Pad(1, 6)
 	}
 	return listRow(w, name, tap)
 }
@@ -2327,7 +2317,7 @@ func (f *blockForm) field(id, given string) *ggui.StateValue[string] {
 		st = ggui.State(given)
 		f.fields[id] = st
 	} else if f.given[id] != given {
-		st.Set(given)
+		signal.Set(st, given)
 	}
 	f.given[id] = given
 	return st
@@ -2346,7 +2336,7 @@ func (f *blockForm) local(id, given string) *ggui.StateValue[string] {
 		st = ggui.State(given)
 		f.locals[id] = st
 	} else if f.localGiven[id] != given {
-		st.Set(given)
+		signal.Set(st, given)
 	}
 	f.localGiven[id] = given
 	return st
@@ -2438,7 +2428,7 @@ func (f *blockForm) values() map[string]string {
 	}
 	out := make(map[string]string, len(f.drawn))
 	for id := range f.drawn {
-		out[id] = ggui.Peek(f.fields[id])
+		out[id] = signal.Peek(f.fields[id])
 	}
 	return out
 }
@@ -2457,8 +2447,8 @@ func (f *blockForm) CloseOpenGraphCtxPopups(windowKey any) bool {
 		if cs.popup != nil && cs.popup.IsOpen() {
 			cs.popup.Hide()
 			closed = true
-		} else if cs.open != nil && ggui.Peek(cs.open) {
-			cs.open.Set(false)
+		} else if cs.open != nil && signal.Peek(cs.open) {
+			signal.Set(cs.open, false)
 			closed = true
 		}
 	}

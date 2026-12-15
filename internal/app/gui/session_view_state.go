@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -128,13 +129,13 @@ func newSessionViewState(cfg *config.Config) *sessionViewState {
 // Connection & mesh nodes ----------------------------------------------------
 
 // conn returns the daemon connection state reactively.
-func (s *sessionViewState) conn() connState { return s.Conn.Get() }
+func (s *sessionViewState) conn() connState { return signal.Get(s.Conn) }
 
 // peekConn returns the daemon connection state without subscribing.
-func (s *sessionViewState) peekConn() connState { return ggui.Peek(s.Conn) }
+func (s *sessionViewState) peekConn() connState { return signal.Peek(s.Conn) }
 
 // selfID returns the connected daemon's node ID without subscribing.
-func (s *sessionViewState) selfID() string { return ggui.Peek(s.Conn).Self.GetId() }
+func (s *sessionViewState) selfID() string { return signal.Peek(s.Conn).Self.GetId() }
 
 // onThisMachine reports whether node runs on the local daemon's machine.
 func (s *sessionViewState) onThisMachine(node string) bool {
@@ -151,54 +152,54 @@ func (s *sessionViewState) remoteID(node string) string {
 
 // setConnError records a disconnected state with reason.
 func (s *sessionViewState) setConnError(reason string) {
-	s.Conn.Set(connState{Err: reason})
+	signal.Set(s.Conn, connState{Err: reason})
 }
 
 // noteConnError records an error while preserving existing OK/Self state.
 func (s *sessionViewState) noteConnError(reason string) {
-	c := ggui.Peek(s.Conn)
-	s.Conn.Set(connState{OK: c.OK, Self: c.Self, Err: reason})
+	c := signal.Peek(s.Conn)
+	signal.Set(s.Conn, connState{OK: c.OK, Self: c.Self, Err: reason})
 }
 
 // resetConn clears Conn back to its zero state.
-func (s *sessionViewState) resetConn() { s.Conn.Set(connState{}) }
+func (s *sessionViewState) resetConn() { signal.Set(s.Conn, connState{}) }
 
 // clearConnError clears any transient connection error while keeping OK/Self.
 func (s *sessionViewState) clearConnError() {
-	c := ggui.Peek(s.Conn)
+	c := signal.Peek(s.Conn)
 	if c.Err != "" {
-		s.Conn.Set(connState{OK: c.OK, Self: c.Self})
+		signal.Set(s.Conn, connState{OK: c.OK, Self: c.Self})
 	}
 }
 
 // setConnected records a healthy daemon connection for self.
 func (s *sessionViewState) setConnected(self *protocol.Node) {
-	s.Conn.Set(connState{OK: true, Self: self})
+	signal.Set(s.Conn, connState{OK: true, Self: self})
 }
 
 // nodes returns the known mesh nodes reactively.
-func (s *sessionViewState) nodes() []*protocol.Node { return s.Nodes.Get() }
+func (s *sessionViewState) nodes() []*protocol.Node { return signal.Get(s.Nodes) }
 
 // peekNodes returns the known mesh nodes without subscribing.
-func (s *sessionViewState) peekNodes() []*protocol.Node { return ggui.Peek(s.Nodes) }
+func (s *sessionViewState) peekNodes() []*protocol.Node { return signal.Peek(s.Nodes) }
 
 // nodeInfo returns node's record: this daemon's own for this machine, else as
 // the mesh lists it; ok is false for one not listed.
 func (s *sessionViewState) nodeInfo(node string) (*protocol.Node, bool) {
 	if s.onThisMachine(node) {
-		return ggui.Peek(s.Conn).Self, true
+		return signal.Peek(s.Conn).Self, true
 	}
-	return nodeIn(ggui.Peek(s.Nodes), node)
+	return nodeIn(signal.Peek(s.Nodes), node)
 }
 
 // nodeAtOrSelf returns the local node when nodeID is empty or matches self,
 // otherwise the matching mesh peer node (or nil if unknown).
 func (s *sessionViewState) nodeAtOrSelf(nodeID string) *protocol.Node {
-	self := ggui.Peek(s.Conn).Self
+	self := signal.Peek(s.Conn).Self
 	if nodeID == "" || nodeID == self.GetId() {
 		return self
 	}
-	for _, n := range ggui.Peek(s.Nodes) {
+	for _, n := range signal.Peek(s.Nodes) {
 		if n.GetId() == nodeID {
 			return n
 		}
@@ -213,10 +214,10 @@ func (s *sessionViewState) nodeHas(id string, revision int64) bool {
 	if !ok {
 		return false
 	}
-	if self := ggui.Peek(s.Conn).Self; self.GetId() == info.GetNodeId() {
+	if self := signal.Peek(s.Conn).Self; self.GetId() == info.GetNodeId() {
 		return self.GetRevision() >= revision
 	}
-	for _, n := range ggui.Peek(s.Nodes) {
+	for _, n := range signal.Peek(s.Nodes) {
 		if n.GetId() == info.GetNodeId() {
 			return n.GetRevision() >= revision
 		}
@@ -227,14 +228,14 @@ func (s *sessionViewState) nodeHas(id string, revision int64) bool {
 // Sessions & launchable agents -----------------------------------------------
 
 // list returns the known sessions reactively.
-func (s *sessionViewState) list() []*protocol.SessionInfo { return s.Sessions.Get() }
+func (s *sessionViewState) list() []*protocol.SessionInfo { return signal.Get(s.Sessions) }
 
 // peekList returns the known sessions without subscribing.
-func (s *sessionViewState) peekList() []*protocol.SessionInfo { return ggui.Peek(s.Sessions) }
+func (s *sessionViewState) peekList() []*protocol.SessionInfo { return signal.Peek(s.Sessions) }
 
 // find returns the session with id without subscribing.
 func (s *sessionViewState) find(id string) (*protocol.SessionInfo, bool) {
-	for _, info := range ggui.Peek(s.Sessions) {
+	for _, info := range signal.Peek(s.Sessions) {
 		if info.GetId() == id {
 			return info, true
 		}
@@ -256,8 +257,8 @@ func (s *sessionViewState) appendIfMissing(info *protocol.SessionInfo) {
 	if _, exists := s.find(info.GetId()); exists {
 		return
 	}
-	next := slices.Clone(ggui.Peek(s.Sessions))
-	s.Sessions.Set(append(next, info))
+	next := slices.Clone(signal.Peek(s.Sessions))
+	signal.Set(s.Sessions, append(next, info))
 }
 
 // upsert replaces the existing session matching info's ID, or appends it.
@@ -266,44 +267,44 @@ func (s *sessionViewState) upsert(info *protocol.SessionInfo) {
 	if id == "" {
 		return
 	}
-	sessions := slices.Clone(ggui.Peek(s.Sessions))
+	sessions := slices.Clone(signal.Peek(s.Sessions))
 	for i, cur := range sessions {
 		if cur.GetId() == id {
 			sessions[i] = info
-			s.Sessions.Set(sessions)
+			signal.Set(s.Sessions, sessions)
 			return
 		}
 	}
-	s.Sessions.Set(append(sessions, info))
+	signal.Set(s.Sessions, append(sessions, info))
 }
 
 // removeSession deletes session id from Sessions.
 func (s *sessionViewState) removeSession(id string) {
-	s.Sessions.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(s.Sessions)), func(info *protocol.SessionInfo) bool {
+	signal.Set(s.Sessions, slices.DeleteFunc(slices.Clone(signal.Peek(s.Sessions)), func(info *protocol.SessionInfo) bool {
 		return info.GetId() == id
 	}))
 }
 
 // editSession updates the listed session id on a cloned SessionInfo copy.
 func (s *sessionViewState) editSession(id string, edit func(*protocol.SessionInfo)) {
-	sessions := slices.Clone(ggui.Peek(s.Sessions))
+	sessions := slices.Clone(signal.Peek(s.Sessions))
 	for i, info := range sessions {
 		if info.GetId() == id {
 			sessions[i] = proto.CloneOf(info)
 			edit(sessions[i])
 		}
 	}
-	s.Sessions.Set(sessions)
+	signal.Set(s.Sessions, sessions)
 }
 
 // agents returns the launchable agent targets reactively.
-func (s *sessionViewState) agents() []string { return s.Agents.Get() }
+func (s *sessionViewState) agents() []string { return signal.Get(s.Agents) }
 
 // peekAgents returns the launchable agent targets without subscribing.
-func (s *sessionViewState) peekAgents() []string { return ggui.Peek(s.Agents) }
+func (s *sessionViewState) peekAgents() []string { return signal.Peek(s.Agents) }
 
 // setAgents updates the launchable agent targets.
-func (s *sessionViewState) setAgents(targets []string) { s.Agents.Set(targets) }
+func (s *sessionViewState) setAgents(targets []string) { signal.Set(s.Agents, targets) }
 
 // Terminal connections, attachment, dialing, redials & resume ----------------
 
@@ -360,35 +361,35 @@ func (s *sessionViewState) busy(id string) bool {
 }
 
 // attached returns the attached session tab IDs reactively.
-func (s *sessionViewState) attached() []string { return s.Attached.Get() }
+func (s *sessionViewState) attached() []string { return signal.Get(s.Attached) }
 
 // peekAttached returns the attached session tab IDs without subscribing.
-func (s *sessionViewState) peekAttached() []string { return ggui.Peek(s.Attached) }
+func (s *sessionViewState) peekAttached() []string { return signal.Peek(s.Attached) }
 
 // markAttached adds id to Attached.
 func (s *sessionViewState) markAttached(id string) {
-	s.Attached.Set(append(slices.Clone(ggui.Peek(s.Attached)), id))
+	signal.Set(s.Attached, append(slices.Clone(signal.Peek(s.Attached)), id))
 }
 
 // unmarkAttached removes id from Attached.
 func (s *sessionViewState) unmarkAttached(id string) {
-	s.Attached.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(s.Attached)), func(tab string) bool { return tab == id }))
+	signal.Set(s.Attached, slices.DeleteFunc(slices.Clone(signal.Peek(s.Attached)), func(tab string) bool { return tab == id }))
 }
 
 // restoreAttachedAt places id back into Attached at prevIdx when valid, or
 // appends it, without duplicating id.
 func (s *sessionViewState) restoreAttachedAt(id string, prevIdx int) {
-	cur := slices.DeleteFunc(slices.Clone(ggui.Peek(s.Attached)), func(tab string) bool { return tab == id })
+	cur := slices.DeleteFunc(slices.Clone(signal.Peek(s.Attached)), func(tab string) bool { return tab == id })
 	if prevIdx >= 0 && prevIdx <= len(cur) {
 		cur = slices.Insert(cur, prevIdx, id)
 	} else {
 		cur = append(cur, id)
 	}
-	s.Attached.Set(cur)
+	signal.Set(s.Attached, cur)
 }
 
 // clearAttached resets Attached to nil.
-func (s *sessionViewState) clearAttached() { s.Attached.Set(nil) }
+func (s *sessionViewState) clearAttached() { signal.Set(s.Attached, nil) }
 
 // isDialing reports whether a terminal dial for id is in flight.
 func (s *sessionViewState) isDialing(id string) bool { return s.dialing[id] }
@@ -439,18 +440,18 @@ func (s *sessionViewState) clearRedials() { clear(s.redials) }
 // info's host daemon advertise RevisionResumeSession.
 func (s *sessionViewState) canResumeSession(info *protocol.SessionInfo) bool {
 	return info != nil && info.GetState() == protocol.StateExited &&
-		nodeSupportsRevision(ggui.Peek(s.Conn), ggui.Peek(s.Nodes), info.GetNodeId(), protocol.RevisionResumeSession)
+		nodeSupportsRevision(signal.Peek(s.Conn), signal.Peek(s.Nodes), info.GetNodeId(), protocol.RevisionResumeSession)
 }
 
 // isResuming reports whether session id has a ResumeSession RPC in flight (reactive).
-func (s *sessionViewState) isResuming(id string) bool { return s.Resuming.Get()[id] }
+func (s *sessionViewState) isResuming(id string) bool { return signal.Get(s.Resuming)[id] }
 
 // peekResuming reports whether session id has a ResumeSession RPC in flight (non-reactive).
-func (s *sessionViewState) peekResuming(id string) bool { return ggui.Peek(s.Resuming)[id] }
+func (s *sessionViewState) peekResuming(id string) bool { return signal.Peek(s.Resuming)[id] }
 
 // setResuming marks or clears an in-flight ResumeSession RPC for id.
 func (s *sessionViewState) setResuming(id string, active bool) {
-	s.Resuming.Update(func(v map[string]bool) map[string]bool {
+	signal.Update(s.Resuming, func(v map[string]bool) map[string]bool {
 		v = maps.Clone(v)
 		if v == nil {
 			v = map[string]bool{}
@@ -467,19 +468,19 @@ func (s *sessionViewState) setResuming(id string, active bool) {
 // Titles, unread attention, notices, printed & minute ------------------------
 
 // titles returns the published session title map reactively.
-func (s *sessionViewState) titles() map[string]string { return s.Titles.Get() }
+func (s *sessionViewState) titles() map[string]string { return signal.Get(s.Titles) }
 
 // peekTitles returns the published session title map without subscribing.
-func (s *sessionViewState) peekTitles() map[string]string { return ggui.Peek(s.Titles) }
+func (s *sessionViewState) peekTitles() map[string]string { return signal.Peek(s.Titles) }
 
 // titleOf returns id's cached/live title without subscribing.
-func (s *sessionViewState) titleOf(id string) string { return ggui.Peek(s.Titles)[id] }
+func (s *sessionViewState) titleOf(id string) string { return signal.Peek(s.Titles)[id] }
 
 // syncTitles merges polled session titles and live attached terminal titles
 // through cache and publishes the result to Titles.
 func (s *sessionViewState) syncTitles(cache *titleCache, now time.Time) {
 	titles := map[string]string{}
-	sessions := ggui.Peek(s.Sessions)
+	sessions := signal.Peek(s.Sessions)
 	ids := make([]string, len(sessions))
 	for i, info := range sessions {
 		ids[i] = info.GetId()
@@ -500,30 +501,30 @@ func (s *sessionViewState) syncTitles(cache *titleCache, now time.Time) {
 			}
 		}
 	}
-	s.Titles.Set(cache.merge(titles, live, ids, now))
+	signal.Set(s.Titles, cache.merge(titles, live, ids, now))
 }
 
 // unread returns the unread session map reactively.
-func (s *sessionViewState) unread() map[string]bool { return s.Unread.Get() }
+func (s *sessionViewState) unread() map[string]bool { return signal.Get(s.Unread) }
 
 // isUnread reports whether session id is marked unread (reactive).
-func (s *sessionViewState) isUnread(id string) bool { return s.Unread.Get()[id] }
+func (s *sessionViewState) isUnread(id string) bool { return signal.Get(s.Unread)[id] }
 
 // peekUnread returns the unread session map without subscribing.
-func (s *sessionViewState) peekUnread() map[string]bool { return ggui.Peek(s.Unread) }
+func (s *sessionViewState) peekUnread() map[string]bool { return signal.Peek(s.Unread) }
 
 // setUnread publishes a replacement unread session map.
-func (s *sessionViewState) setUnread(v map[string]bool) { s.Unread.Set(v) }
+func (s *sessionViewState) setUnread(v map[string]bool) { signal.Set(s.Unread, v) }
 
 // clearUnread removes id from Unread if present.
 func (s *sessionViewState) clearUnread(id string) {
-	unread := ggui.Peek(s.Unread)
+	unread := signal.Peek(s.Unread)
 	if !unread[id] {
 		return
 	}
 	next := maps.Clone(unread)
 	delete(next, id)
-	s.Unread.Set(next)
+	signal.Set(s.Unread, next)
 }
 
 // shouldToastNotice records (startedAt, seq) for session id and reports whether
@@ -571,19 +572,19 @@ func (s *sessionViewState) cancelSeeing(id string, seq uint64) {
 }
 
 // printed returns the last-message/print minute map reactively.
-func (s *sessionViewState) printed() map[string]time.Time { return s.Printed.Get() }
+func (s *sessionViewState) printed() map[string]time.Time { return signal.Get(s.Printed) }
 
 // minute returns the current minute clock reactively.
-func (s *sessionViewState) minute() time.Time { return s.Minute.Get() }
+func (s *sessionViewState) minute() time.Time { return signal.Get(s.Minute) }
 
 // peekMinute returns the current minute clock without subscribing.
-func (s *sessionViewState) peekMinute() time.Time { return ggui.Peek(s.Minute) }
+func (s *sessionViewState) peekMinute() time.Time { return signal.Peek(s.Minute) }
 
 // advanceMinute updates Minute when now truncated to the minute has moved.
 func (s *sessionViewState) advanceMinute(now time.Time) {
 	t := now.Truncate(time.Minute)
-	if !t.Equal(ggui.Peek(s.Minute)) {
-		s.Minute.Set(t)
+	if !t.Equal(signal.Peek(s.Minute)) {
+		signal.Set(s.Minute, t)
 	}
 }
 
@@ -833,7 +834,7 @@ func (s *sessionViewState) nextLaunch(f newSession) (string, *launchState) {
 	s.launchSeq++
 	id := launchPrefix + strconv.Itoa(s.launchSeq)
 	l := s.launchOf(id)
-	l.Form.Set(f)
+	signal.Set(l.Form, f)
 	return id, l
 }
 
@@ -898,13 +899,13 @@ func (s *sessionViewState) waitChatSideHistories() {
 
 // chatMode reports session id's explicit chat-mode override reactively.
 func (s *sessionViewState) chatMode(id string) (bool, bool) {
-	chat, ok := s.ChatModes.Get()[id]
+	chat, ok := signal.Get(s.ChatModes)[id]
 	return chat, ok
 }
 
 // setChatMode records an explicit chat-vs-terminal preference for session id.
 func (s *sessionViewState) setChatMode(id string, chat bool) {
-	s.ChatModes.Update(func(v map[string]bool) map[string]bool {
+	signal.Update(s.ChatModes, func(v map[string]bool) map[string]bool {
 		v = maps.Clone(v)
 		if v == nil {
 			v = map[string]bool{}
@@ -938,7 +939,7 @@ func (s *sessionViewState) ensureUsage(id string) *usageState {
 	}
 	state := &usageState{usage: ggui.State(&protocol.Usage{}).WithEqual(protocol.Same)}
 	s.usages[id] = state
-	s.UsagesRev.Update(func(n int) int { return n + 1 })
+	signal.Update(s.UsagesRev, func(n int) int { return n + 1 })
 	return state
 }
 
@@ -949,7 +950,7 @@ func (s *sessionViewState) isCurrentUsage(id string, state *usageState) bool {
 
 // usagesRev reads UsagesRev reactively so aggregate views track newly created
 // usageState entries.
-func (s *sessionViewState) usagesRev() int { return s.UsagesRev.Get() }
+func (s *sessionViewState) usagesRev() int { return signal.Get(s.UsagesRev) }
 
 // Hooks, project agents & node project scope pushes --------------------------
 
@@ -1008,19 +1009,19 @@ func (s *sessionViewState) finishRepoHookCheck(key string, err error, now time.T
 }
 
 // projectAgents returns the project-agents panel view reactively.
-func (s *sessionViewState) projectAgents() projectAgentsView { return s.ProjectAgents.Get() }
+func (s *sessionViewState) projectAgents() projectAgentsView { return signal.Get(s.ProjectAgents) }
 
 // isProjectAgentsBusy reports whether a ProjectAgents load for root is already
 // active or showing its loading state.
 func (s *sessionViewState) isProjectAgentsBusy(root fileRoot) bool {
-	v := ggui.Peek(s.ProjectAgents)
+	v := signal.Peek(s.ProjectAgents)
 	return (s.projectAgentsBusy && s.projectAgentsBusyRoot == root) || (v.Root == root && v.Loading)
 }
 
 // failProjectAgents cancels any in-flight ProjectAgents fetch and publishes an
 // immediate loaded error state for root when it differs from the current view.
 func (s *sessionViewState) failProjectAgents(root fileRoot, wantErr string) {
-	v := ggui.Peek(s.ProjectAgents)
+	v := signal.Peek(s.ProjectAgents)
 	needsUpdate := !v.Loaded || v.Root != root || v.Loading || v.Err != wantErr
 	if s.projectAgentsBusy || needsUpdate {
 		s.projectAgentsGen++
@@ -1028,20 +1029,20 @@ func (s *sessionViewState) failProjectAgents(root fileRoot, wantErr string) {
 		s.projectAgentsBusyRoot = fileRoot{}
 	}
 	if needsUpdate {
-		s.ProjectAgents.Set(projectAgentsView{Root: root, Err: wantErr, Loaded: true})
+		signal.Set(s.ProjectAgents, projectAgentsView{Root: root, Err: wantErr, Loaded: true})
 	}
 }
 
 // beginProjectAgents advances the request generation, marks root as busy, sets
 // the loading state when appropriate, and returns the generation token.
 func (s *sessionViewState) beginProjectAgents(root fileRoot) uint64 {
-	v := ggui.Peek(s.ProjectAgents)
+	v := signal.Peek(s.ProjectAgents)
 	s.projectAgentsGen++
 	gen := s.projectAgentsGen
 	s.projectAgentsBusy = true
 	s.projectAgentsBusyRoot = root
 	if v.Root != root || !v.Loaded {
-		s.ProjectAgents.Set(projectAgentsView{Root: root, Loading: true})
+		signal.Set(s.ProjectAgents, projectAgentsView{Root: root, Loading: true})
 	}
 	return gen
 }
@@ -1054,7 +1055,7 @@ func (s *sessionViewState) finishProjectAgents(gen uint64, root fileRoot, data *
 	}
 	s.projectAgentsBusy = false
 	s.projectAgentsBusyRoot = fileRoot{}
-	cur := ggui.Peek(s.ProjectAgents)
+	cur := signal.Peek(s.ProjectAgents)
 	if cur.Root != root && cur.Root != (fileRoot{}) {
 		return
 	}
@@ -1068,14 +1069,14 @@ func (s *sessionViewState) finishProjectAgents(gen uint64, root fileRoot, data *
 			Err:     err.Error(),
 		}
 		if !cur.Loaded || cur.Loading || cur.Root != root || cur.Err != next.Err {
-			s.ProjectAgents.Set(next)
+			signal.Set(s.ProjectAgents, next)
 		}
 		return
 	}
 	if cur.Root == root && cur.Loaded && !cur.Loading && cur.Err == "" && protocol.Same(cur.Data, data) {
 		return
 	}
-	s.ProjectAgents.Set(projectAgentsView{
+	signal.Set(s.ProjectAgents, projectAgentsView{
 		Root:    root,
 		Data:    data,
 		Loaded:  true,
@@ -1124,15 +1125,15 @@ func (s *sessionViewState) forgetTabs(gone func(id string) bool) {
 	maps.DeleteFunc(s.launches, func(id string, _ *launchState) bool { return gone(id) })
 	maps.DeleteFunc(s.usages, func(id string, _ *usageState) bool { return gone(id) })
 	maps.DeleteFunc(s.redials, func(id string, _ redial) bool { return gone(id) })
-	for id := range ggui.Peek(s.ChatModes) {
+	for id := range signal.Peek(s.ChatModes) {
 		if gone(id) {
-			modes := maps.Clone(ggui.Peek(s.ChatModes))
+			modes := maps.Clone(signal.Peek(s.ChatModes))
 			maps.DeleteFunc(modes, func(id string, _ bool) bool { return gone(id) })
-			s.ChatModes.Set(modes)
+			signal.Set(s.ChatModes, modes)
 			break
 		}
 	}
-	if attached := ggui.Peek(s.Attached); slices.ContainsFunc(attached, gone) {
-		s.Attached.Set(slices.DeleteFunc(slices.Clone(attached), gone))
+	if attached := signal.Peek(s.Attached); slices.ContainsFunc(attached, gone) {
+		signal.Set(s.Attached, slices.DeleteFunc(slices.Clone(attached), gone))
 	}
 }

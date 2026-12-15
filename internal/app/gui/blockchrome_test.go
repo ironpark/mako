@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -76,7 +77,7 @@ func TestSoloDockHeaderForOneChildStackAndBareBlock(t *testing.T) {
 			} else {
 				panelNode = doc.Node("solo-files")
 			}
-			if ggui.Peek(m.nodeState(panelNode).open) {
+			if signal.Peek(m.nodeState(panelNode).open) {
 				t.Fatalf("expected double-clicking solo dock header to collapse %s", panelNode.ID)
 			}
 		})
@@ -97,7 +98,7 @@ func TestWrapInStackDragToTabbedAndCloseLayoutBlock(t *testing.T) {
 	m, p := windowProbe(t, windowView, func(m *model) {
 		withLayout(t, layoutJSON)(m)
 	})
-	dispose := ggui.Root(func() { followWindowLayout(m) })
+	dispose := testScope(func() { followWindowLayout(m) })
 	t.Cleanup(dispose)
 
 	// Verify wrapInStack transfers Size, Grow, and Collapsible onto the materialized stack.
@@ -219,7 +220,9 @@ func TestThirdPartyProvenanceBadgeSoloAndTabbed(t *testing.T) {
 	doc2 := m2.layout.peekWinDoc()
 	det2 := doc2.Node(layoutdoc.DetailsNode)
 	items := tabContextMenuItems(m2, det2, det2.Children[1], bv.Menu)
-	menuProbe := ggui.NewProbe(widget.Column(items...), ggui.Sz(260, 400))
+	menu := ui.Menu("Actions", items...)
+	menuProbe := ggui.NewProbe(menu, ggui.Sz(300, 600))
+	menu.Popup().Show()
 	defer menuProbe.Close()
 	menuProbe.Frame()
 	menuSem := menuProbe.Semantics().String()
@@ -345,8 +348,8 @@ func TestLiftToolbarInSoloVsTabbedChromeAndWatchBlockStandalone(t *testing.T) {
 		{"id":"details","stack":["mako.git"],"size":400}]}}`
 	m, p := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
-		m.layout.Selected.Set("s1")
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
+		signal.Set(m.layout.Selected, "s1")
 		withLayout(t, soloLayout)(m)
 	})
 	waitForUpdate(t, m, p, 1)
@@ -395,8 +398,8 @@ func TestLiftToolbarInSoloVsTabbedChromeAndWatchBlockStandalone(t *testing.T) {
 		{"id":"details","stack":["mako.files","mako.git"],"active":1,"size":400}]}}`
 	m2, p2 := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
-		m.layout.Selected.Set("s1")
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
+		signal.Set(m.layout.Selected, "s1")
 		withLayout(t, tabbedLayout)(m)
 	})
 	waitForUpdate(t, m2, p2, 2)
@@ -429,9 +432,9 @@ func TestFolderScopeGUIResolutionOptionsAndLabels(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node"}})
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local-node", Name: "Mac", Source: "self"}, {Id: "peer-1", Name: "Linux", Trusted: true, TrustsUs: true}})
-	m.Spaces.Set(spaceList{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "local-node"}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "local-node", Name: "Mac", Source: "self"}, {Id: "peer-1", Name: "Linux", Trusted: true, TrustsUs: true}})
+	signal.Set(m.Spaces, spaceList{
 		Projects: []project{{
 			ID: "mono", Name: "Mono",
 			Roots: []projectRoot{
@@ -440,7 +443,7 @@ func TestFolderScopeGUIResolutionOptionsAndLabels(t *testing.T) {
 			},
 		}},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "local-node", Project: "/src/web"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "local-node", Project: "/src/web"}})
 
 	// No session selected -> empty active folder scope.
 	if got := m.resolveActiveScope(protocol.ScopeFolder); got != "" {
@@ -448,7 +451,7 @@ func TestFolderScopeGUIResolutionOptionsAndLabels(t *testing.T) {
 	}
 
 	// Select local session -> resolves to local folder scope key.
-	m.layout.Selected.Set("s1")
+	signal.Set(m.layout.Selected, "s1")
 	localKey := protocol.FolderScope("", "/src/web")
 	peerKey := protocol.FolderScope("peer-1", "/srv/api")
 	if got := m.resolveActiveScope(protocol.ScopeFolder); got != localKey {
@@ -456,7 +459,7 @@ func TestFolderScopeGUIResolutionOptionsAndLabels(t *testing.T) {
 	}
 
 	// Switching RepoPick to the peer root updates resolveActiveScope(folder).
-	m.overlays.RepoPick.Set(repoPick{For: fileRoot{Node: "local-node", Path: "/src/web"}, At: fileRoot{Node: "peer-1", Path: "/srv/api"}})
+	signal.Set(m.overlays.RepoPick, repoPick{For: fileRoot{Node: "local-node", Path: "/src/web"}, At: fileRoot{Node: "peer-1", Path: "/srv/api"}})
 	if got := m.resolveActiveScope(protocol.ScopeFolder); got != peerKey {
 		t.Fatalf("resolveActiveScope(folder) after RepoPick = %q, want %q", got, peerKey)
 	}
@@ -492,7 +495,7 @@ func TestStaticTitleInToolsHidesHeaderTitle(t *testing.T) {
 	child := &layoutdoc.Node{Kind: layoutdoc.KindBlock, ID: "c1", Block: "mako.custom"}
 	bv := blockView{
 		Body:         widget.Text("Panel body"),
-		Tools:        ui.Button("BranchPicker", func() {}).Ghost(),
+		Tools:        ui.Button("BranchPicker", func(ggui.UI) {}).Ghost(),
 		TitleInTools: true,
 	}
 	p := ggui.ProbeBuilder(func() ggui.Widget {
@@ -533,7 +536,7 @@ func TestBundledPluginSettingsCard(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := newModel(config.Default(), "")
 			if storeOpen {
-				m.store.Registries.Set([]*protocol.RegistryInfo{{Url: "https://example.test/reg.git"}})
+				signal.Set(m.store.Registries, []*protocol.RegistryInfo{{Url: "https://example.test/reg.git"}})
 			}
 			p := ggui.ProbeBuilder(func() ggui.Widget {
 				return pluginCardBody(m, bundled)
@@ -640,8 +643,8 @@ func TestTreeBlockViewPreservesFeedAndDraftAcrossSoloTabbedTransition(t *testing
 		{"id":"details","stack":["mako.git"],"size":400}]}}`
 	m, p := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
-		m.layout.Selected.Set("s1")
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
+		signal.Set(m.layout.Selected, "s1")
 		withLayout(t, soloLayout)(m)
 	})
 	deadline := time.Now().Add(2 * time.Second)
@@ -663,7 +666,7 @@ func TestTreeBlockViewPreservesFeedAndDraftAcrossSoloTabbedTransition(t *testing
 	if cached == nil || cached.form == nil {
 		t.Fatalf("expected cached block state for (%q, %q)", gitPluginBlock, scopeKey)
 	}
-	cached.form.field("/commit-msg", "").Set("feat: keep my draft")
+	signal.Set(cached.form.field("/commit-msg", ""), "feat: keep my draft")
 	p.Frame()
 	if !strings.Contains(p.Semantics().String(), "feat: keep my draft") {
 		t.Fatalf("typed draft not visible before transition:\n%s", p.Semantics().String())
@@ -676,7 +679,7 @@ func TestTreeBlockViewPreservesFeedAndDraftAcrossSoloTabbedTransition(t *testing
 	if err != nil {
 		t.Fatalf("parse tabbed layout: %v", err)
 	}
-	m.layout.WinDoc.Set(tabbedDoc)
+	signal.Set(m.layout.WinDoc, tabbedDoc)
 	for range 3 {
 		drainPosts()
 		p.Frame()

@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
@@ -134,7 +135,7 @@ func TestPluginAskIsTheWindows(t *testing.T) {
 			t.Errorf("no %q in:\n%s", want, sem)
 		}
 	}
-	m.plugins.Later.Set(map[string]bool{"ci-status": true})
+	signal.Set(m.plugins.Later, map[string]bool{"ci-status": true})
 	for range 3 {
 		p.Frame()
 	}
@@ -405,13 +406,13 @@ func TestScopedBlockEmptyPlaceholder(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")
 	m := newModel(config.Default(), "")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{{ID: "sp1", Name: "Work"}},
 		Projects: []project{
 			{ID: "alpha", Name: "Alpha", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/src/alpha"}}}}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", Project: "/src/alpha", NodeId: "n1"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", Agent: "claude", Project: "/src/alpha", NodeId: "n1"}})
 
 	cases := []struct {
 		scope    string
@@ -457,7 +458,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	m, p := windowProbe(t, windowView, withLayout(t, layoutJSON))
 
 	// Register a project-scoped plugin block and two projects.
-	m.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.Spaces = []space{{ID: "sp1", Name: "Work"}}
 		l.Projects = []project{
 			{ID: "alpha", Name: "Alpha", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/src/alpha"}}}}},
@@ -480,11 +481,11 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	}
 
 	// Focus a session belonging to project Alpha -> Follow mode resolves to project:alpha.
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-alpha", Agent: "claude", NodeId: "n1", Project: "/src/alpha"},
 		{Id: "s-beta", Agent: "claude", NodeId: "n1", Project: "/src/beta"},
 	})
-	m.layout.Selected.Set("s-alpha")
+	signal.Set(m.layout.Selected, "s-alpha")
 	for range 3 {
 		p.Frame()
 	}
@@ -506,7 +507,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	}
 
 	// Selecting project Beta in the sidebar updates Follow mode to project:beta.
-	m.chrome.Scope.Set(sidebarScope{Space: "sp1", Section: "beta"})
+	signal.Set(m.chrome.Scope, sidebarScope{Space: "sp1", Section: "beta"})
 	if got := m.resolveActiveScope(protocol.ScopeProject); got != "project:beta" {
 		t.Fatalf("resolveActiveScope(project) with sidebar scope = %q, want project:beta", got)
 	}
@@ -519,7 +520,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 
 	// Pinning the block to project:alpha persists props["scope"] via layoutdoc.Apply + setWindowLayout.
 	m.setPluginBlockScope("plugin:kanban/board", "", "project:alpha")
-	raw := ggui.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
+	raw := signal.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
 	doc, err := layoutdoc.Parse(raw, m.layout.blocks)
 	if err != nil {
 		t.Fatalf("pinned layout failed to parse: %v\n%s", err, string(raw))
@@ -540,7 +541,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 
 	// Unpinning clears props["scope"] so the block follows Beta again.
 	m.setPluginBlockScope("plugin:kanban/board", "project:alpha", "")
-	raw = ggui.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
+	raw = signal.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
 	doc, err = layoutdoc.Parse(raw, m.layout.blocks)
 	if err != nil {
 		t.Fatalf("unpinned layout failed to parse: %v", err)
@@ -557,7 +558,7 @@ func TestPluginScopedSettingsUI(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")
 	m := newModel(config.Default(), "")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Projects: []project{
 			{ID: "alpha", Name: "Alpha"},
 			{ID: "beta", Name: "Beta"},
@@ -1210,7 +1211,7 @@ func TestGitPluginLayoutAlignment(t *testing.T) {
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			form.redraw()
 			v := &treeView{block: gitPluginBlock, form: form}
-			return uitheme.Provide(skin.Theme(skin.Dark), widget.Box(v.node(tree, false)).Fill(skin.Surface0))
+			return uitheme.ProvideStatic(skin.Theme(skin.Dark), widget.Box(v.node(tree, false)).Fill(skin.Surface0))
 		}, ggui.Sz(width, 500))
 		p.OnInspect(func(f *inspect.Frame) {
 			f.DescribeAll()
@@ -1379,11 +1380,11 @@ func TestPluginLocaleResolution(t *testing.T) {
 
 	m := newModel(config.Default(), "")
 	i18n.Set("en")
-	m.Prefs.Update(func(p prefs) prefs { p.Language = "system"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Language = "system"; return p })
 	if got := m.currentLocale(); got != "en" {
 		t.Fatalf("system/en currentLocale = %q, want en", got)
 	}
-	m.Prefs.Update(func(p prefs) prefs { p.Language = "ko"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Language = "ko"; return p })
 	if got := m.currentLocale(); got != "ko" {
 		t.Fatalf("ko currentLocale = %q, want ko", got)
 	}
@@ -1395,7 +1396,7 @@ func TestPluginLocaleResolution(t *testing.T) {
 func TestPluginIntentsAndPermissions(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "node-self"}})
+	signal.Set(m.sessions.Conn, connState{Self: &protocol.Node{Id: "node-self"}})
 
 	clipProbe := ggui.ProbeBuilder(func() ggui.Widget { return widget.Text("") }, ggui.Sz(100, 100))
 	defer clipProbe.Close()
@@ -1422,7 +1423,7 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 			Preview: true,
 		}},
 	})
-	diffs := ggui.Peek(m.layout.Diffs)
+	diffs := signal.Peek(m.layout.Diffs)
 	if len(diffs) != 1 {
 		t.Fatalf("len(Diffs) = %d, want 1", len(diffs))
 	}
@@ -1442,15 +1443,15 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 		}},
 	})
 	id := docTabID("node-self", "/repo/main.go")
-	if _, ok := ggui.Peek(m.layout.Docs)[id]; !ok {
-		t.Fatalf("expected doc %q in m.Docs: %+v", id, ggui.Peek(m.layout.Docs))
+	if _, ok := signal.Peek(m.layout.Docs)[id]; !ok {
+		t.Fatalf("expected doc %q in m.Docs: %+v", id, signal.Peek(m.layout.Docs))
 	}
 	if doc := m.layout.docs[id]; doc == nil || doc.line != 42 {
 		t.Fatalf("doc line = %+v, want 42", doc)
 	}
 
 	for _, kind := range []string{"pr", "runs", "create_pr"} {
-		m.chrome.DetailTab.Set(filesTab)
+		signal.Set(m.chrome.DetailTab, filesTab)
 		m.handlePluginDone(&protocol.PluginDone{
 			Open: []*protocol.PluginOpen{{
 				Kind:   kind,
@@ -1459,20 +1460,20 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 				Number: 17,
 			}},
 		})
-		if tab := ggui.Peek(m.chrome.DetailTab); tab != gitTab {
+		if tab := signal.Peek(m.chrome.DetailTab); tab != gitTab {
 			t.Fatalf("%s: the details show %q, want the source control tab", kind, tab)
 		}
-		if rp := ggui.Peek(m.overlays.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-b"}) {
+		if rp := signal.Peek(m.overlays.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-b"}) {
 			t.Fatalf("%s: RepoPick = %+v, want /repo-b", kind, rp)
 		}
 	}
 
 	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local", Folder: "/repo-c"}}})
-	if rp := ggui.Peek(m.overlays.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-c"}) {
+	if rp := signal.Peek(m.overlays.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-c"}) {
 		t.Fatalf("repo: RepoPick = %+v, want /repo-c", rp)
 	}
 	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local"}}})
-	if rp := ggui.Peek(m.overlays.RepoPick); rp != (repoPick{}) {
+	if rp := signal.Peek(m.overlays.RepoPick); rp != (repoPick{}) {
 		t.Fatalf("repo of no folder: RepoPick = %+v, want none", rp)
 	}
 
@@ -1488,7 +1489,7 @@ func TestMissingPluginBlockValidatesPrefixAndParts(t *testing.T) {
 	for _, name := range []string{"foo/bar", "agent:s1/b", "plugin:/b", "plugin:a/", "plugin:a"} {
 		m := newModel(config.Default(), "")
 		m.post = func(func()) {}
-		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
+		signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
 
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			return missingPluginBlock(m, name)
@@ -1507,8 +1508,8 @@ func TestMissingPluginBlockValidatesPrefixAndParts(t *testing.T) {
 
 	m := newModel(config.Default(), "")
 	m.post = func(func()) {}
-	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
-	m.store.Known.Set(map[string][]*protocol.PluginListing{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
+	signal.Set(m.store.Known, map[string][]*protocol.PluginListing{
 		"ci-status": {{
 			Id:          "ci-status",
 			Version:     "1.0.0",

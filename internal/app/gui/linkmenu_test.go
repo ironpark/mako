@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -297,10 +298,10 @@ func TestLinkMenuRemoteNodeLinks(t *testing.T) {
 
 	m := newModel(config.Default(), "")
 	m.post = func(fn func()) { fn() }
-	conn := ggui.Peek(m.sessions.Conn)
+	conn := signal.Peek(m.sessions.Conn)
 	conn.Self = &protocol.Node{Id: "local-node", Name: "Local"}
-	m.sessions.Conn.Set(conn)
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Conn, conn)
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		{Id: "local-node", Name: "Local"},
 		{Id: "remote-node", Name: "BuildBox"},
 	})

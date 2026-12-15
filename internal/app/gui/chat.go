@@ -17,15 +17,18 @@ import (
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"google.golang.org/protobuf/proto"
 )
 
 // Only lanes inside a chat follow the preference. Read it during layout
@@ -171,13 +174,13 @@ func newChatState() *chatState {
 // toolOpen follows one tool row's fold, defaulting to open for a failed
 // tool so the error is in sight.
 func (s *chatState) toolOpen(key string, openByDefault bool) ggui.Binding[bool] {
-	return ggui.Bind(func() bool {
-		if open, ok := s.tools.Get()[key]; ok {
+	return ggui.Bind(func(read ggui.Read) bool {
+		if open, ok := read.Get(s.tools)[key]; ok {
 			return open
 		}
 		return openByDefault
-	}, func(open bool) {
-		s.tools.Update(func(v map[string]bool) map[string]bool {
+	}, func(turn ggui.UI, open bool) {
+		turn.Update(s.tools, func(v map[string]bool) map[string]bool {
 			v = maps.Clone(v)
 			v[key] = open
 			return v
@@ -199,7 +202,7 @@ func (m *model) toggleChatOf(id string) {
 	if !m.canSwitchSessionView(id) {
 		return
 	}
-	m.setChatMode(id, !ggui.Untrack(func() bool { return m.chatOn(id) }))
+	m.setChatMode(id, !signal.Untrack(func() bool { return m.chatOn(id) }))
 }
 
 // sessionChatOnly reports whether s runs on a structured headless backend
@@ -229,7 +232,7 @@ func (m *model) chatOn(id string) bool {
 	if chat, ok := m.sessions.chatMode(id); ok {
 		return chat
 	}
-	return isSessionTab(id) && m.openChat.Get()
+	return isSessionTab(id) && signal.Get(m.openChat)
 }
 
 func (m *model) loadChat(id string, state *chatState) {
@@ -263,7 +266,7 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 	state.loading = true
 	// What is on show is asked after by its digest, so a quiet
 	// conversation is not sent again.
-	shown := ggui.Peek(state.result)
+	shown := signal.Peek(state.result)
 	req := &protocol.ReadChat{NodeId: m.remoteID(info.GetNodeId()), SessionId: id, Agent: agent, Seen: shown.Chat.GetDigest(), Patch: true}
 	if state.whole {
 		req.Seen, state.whole = 0, false
@@ -289,7 +292,7 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 		}()
 		if err == nil && chat.GetUnchanged() {
 			if shown.Err != "" {
-				state.result.Set(chatResult{Chat: shown.Chat, Loaded: true})
+				signal.Set(state.result, chatResult{Chat: shown.Chat, Loaded: true})
 			}
 			settlePending(state) // one that waited too long goes
 			return
@@ -306,19 +309,19 @@ func (m *model) readChat(id, agent string, state *chatState, current func() bool
 		}
 		next := chatResult{Chat: chat, Loaded: true}
 		if err != nil {
-			next.Chat = ggui.Peek(state.result).Chat
+			next.Chat = signal.Peek(state.result).Chat
 			next.Err = err.Error()
 		}
-		state.result.Set(next)
+		signal.Set(state.result, next)
 		if err == nil && agent == "" && chat.GetUsage() != nil {
 			// The session's usage, as Account usage adds it up, is as
 			// fresh as its chat: one place, which its Refresh reads too.
-			m.usageState(id).usage.Set(chat.GetUsage())
+			signal.Set(m.usageState(id).usage, chat.GetUsage())
 		}
 		settlePending(state)
 		// The latest moved on past the older pages: what came between
 		// joins them.
-		if older := ggui.Peek(state.older); older.End > 0 && chat.GetStart() > older.End {
+		if older := signal.Peek(state.older); older.End > 0 && chat.GetStart() > older.End {
 			m.readOlder(id, state, transcript.Span{After: older.End, Before: chat.GetStart()})
 		}
 	})
@@ -344,8 +347,8 @@ func patched(shown, chat *protocol.Chat) (*protocol.Chat, bool) {
 // loadOlder reads the page before what is loaded, for a reader near the
 // top, keeping what is in view in place.
 func (m *model) loadOlder(id string, state *chatState) {
-	before := ggui.Peek(state.result).Chat.GetStart()
-	if older := ggui.Peek(state.older); older.End > 0 {
+	before := signal.Peek(state.result).Chat.GetStart()
+	if older := signal.Peek(state.older); older.End > 0 {
 		before = older.Start
 	}
 	if before <= 0 || state.paging {
@@ -370,7 +373,7 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 			return
 		}
 		state.paging = false
-		older := ggui.Peek(state.older)
+		older := signal.Peek(state.older)
 		switch {
 		case err != nil:
 		case span.After == 0: // a page before the rest
@@ -379,13 +382,13 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 			}
 			older.Messages, older.Start = joinChat(chat.GetMessages(), older.Messages), chat.GetStart()
 			older.Truncated = older.Truncated || chat.GetTruncated()
-			state.older.Set(older)
+			signal.Set(state.older, older)
 		case chat.GetStart() == span.After: // the gap, whole
 			older.Messages, older.End = joinChat(older.Messages, chat.GetMessages()), span.Before
 			older.Truncated = older.Truncated || chat.GetTruncated()
-			state.older.Set(older)
+			signal.Set(state.older, older)
 		default: // more came between than one read holds: start over
-			state.older.Set(chatPages{})
+			signal.Set(state.older, chatPages{})
 		}
 	})
 }
@@ -393,7 +396,7 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 // toLatest goes back to the latest messages alone, at the bottom.
 func (m *model) toLatest(state *chatState, scroll *widget.ScrollController) {
 	scroll.ScrollTo(scroll.MaxOffset())
-	state.older.Set(chatPages{})
+	signal.Set(state.older, chatPages{})
 }
 
 // joinChat is older then newer, a result newer begins with put on the call
@@ -478,8 +481,8 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 // stay alive when chat is shown, so switching back has the current screen.
 // The switch between them is in the pane's tab bar; see viewSwitch.
 func sessionView(m *model, id string, group int) ggui.Widget {
-	isChat := ggui.Derived(func() bool { return m.chatOn(id) })
-	content := ggui.Keyed(isChat, func(chat bool) ggui.Widget {
+	isChat := ggui.Derived(func(read ggui.Read) bool { return m.chatOn(id) })
+	content := ggui.Remount(isChat, func(build ggui.Build, chat bool) ggui.Widget {
 		if chat {
 			return chatView(m, id, group)
 		}
@@ -491,13 +494,13 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 			OnLink(func(target, cwd string) { m.followLink(id, target, cwd) })
 		// The session may be shown elsewhere too, in another pane or window:
 		// once this view goes, that one takes the terminal's size.
-		ggui.OnCleanup(term.Release)
-		body := widget.DropZone(panePrimaryFocus(m, term), func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
+		build.OnCleanup(term.Release)
+		body := widget.DropZone(panePrimaryFocus(m, surface.Widget(term)), func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
 		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.sessions.connOf(id)))).Expand())).Stretch()
 	})
 	// The image is softened under the terminal alone: chat keeps it sharp.
 	blur := ggui.Map(m.Prefs, func(p prefs) bool { return p.TerminalBackgroundBlur })
-	soft := ggui.Derived(func() bool { return blur.Get() && !isChat.Get() })
+	soft := ggui.Derived(func(read ggui.Read) bool { return read.Get(blur) && !read.Get(isChat) })
 	return backdropped(m, sessionBackdrop, content, soft)
 }
 
@@ -507,8 +510,8 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 // it is named for. A plain shell has no conversation, so it has none.
 func viewSwitch(m *model, id string, group int) ggui.Widget {
 	// Read once, so the switch follows the one bool, not what decides it.
-	on := ggui.Derived(func() bool { return m.chatOn(id) })
-	mode := ggui.Bind(on.Get, func(chat bool) { m.focusGroup(group); m.setChatMode(id, chat) })
+	on := ggui.Derived(func(read ggui.Read) bool { return m.chatOn(id) })
+	mode := signal.Bind(signal.Getter(on), func(chat bool) { m.focusGroup(group); m.setChatMode(id, chat) })
 	return glyphSwitch(mode, "square-terminal", "messages-square", T("Chat"), T("Terminal"), T("Toggle chat and terminal"))
 }
 
@@ -522,7 +525,7 @@ func glyphSwitch(mode ggui.Binding[bool], left, right, toRight, toLeft, tip stri
 		g := ggui.Reactive(func() ggui.Widget {
 			// Black on the light thumb in view; the other quiet on the track.
 			var c color.Color = skin.ExtraMuted
-			if mode.Get() == on {
+			if signal.Get(mode) == on {
 				c = viewThumbInk()
 			}
 			return icon(glyph).Size(14).Color(c)
@@ -530,7 +533,7 @@ func glyphSwitch(mode ggui.Binding[bool], left, right, toRight, toLeft, tip stri
 		return widget.Box(widget.Center(g)).Size(viewSideWidth+viewToggleInset, viewTrackHeight)
 	}
 	toggle := &viewToggle{right: mode, child: widget.Row(side(left, false), side(right, true))}
-	button := ui.ButtonWith(toggle, func() { mode.Set(!ggui.Untrack(mode.Get)) }).Variant(viewSideButton).Pad(0).
+	button := ui.ButtonWith(surface.Widget(toggle), func(turn ggui.UI) { turn.Set(mode, !turn.Peek(mode)) }).Variant(viewSideButton).Pad(0).
 		Radius(viewTrackHeight / 2).
 		BindName(ggui.Map(mode, func(on bool) string { return pick(on, toLeft, toRight) }))
 	return ui.Tooltip(button, tip)
@@ -547,7 +550,7 @@ func viewChip(m *model, id string, group int) ggui.Widget {
 // forkTipChip floats a session-level "Fork conversation" button when the
 // session advertises CapForkTip (revision 77).
 func forkTipChip(m *model, id string) ggui.Widget {
-	shown := ggui.Derived(func() bool {
+	shown := ggui.Derived(func(read ggui.Read) bool {
 		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok {
 			return false
@@ -555,7 +558,7 @@ func forkTipChip(m *model, id string) ggui.Widget {
 		return canForkConversationTipAt(m.sessions.conn(), m.sessions.nodes(), s)
 	})
 	return ggui.If(shown, func() ggui.Widget {
-		btn := ui.ButtonWith(icon("git-branch").Size(14).Color(skin.Muted), func() {
+		btn := ui.ButtonWith(icon("git-branch").Size(14).Color(skin.Muted), func(ggui.UI) {
 			m.forkConversationTip(id)
 		}).Ghost().Pad(4).Radius(viewChipHeight / 2).Name(T("Fork conversation"))
 		return raisedChip(ui.Tooltip(btn, T("Fork conversation"))).Radius(viewChipHeight / 2).Pad(viewChipPad)
@@ -594,15 +597,20 @@ var viewSideButton = ui.NewVariant("view-switch", func(t *uitheme.Theme) ui.Butt
 
 // viewThumb is the colour of the view switch's thumb, near white in either
 // theme, and viewThumbInk the glyph's on it.
-func viewThumb() color.Color {
-	if pal, ok := uitheme.Use().Get(skin.Key); ok && pal.Dark {
+func viewThumb(env ggui.Env) color.Color {
+	if pal, ok := env.Get(skin.Key); ok && pal.Dark {
 		return pal.Fg
 	}
 	return skin.SolidBg
 }
 
-func viewThumbInk() color.Color {
-	if pal, ok := uitheme.Use().Get(skin.Key); ok && pal.Dark {
+func viewThumbInk() color.Color { return thumbInk{} }
+
+type thumbInk struct{}
+
+func (thumbInk) RGBA() (uint32, uint32, uint32, uint32) { return skin.Fg.RGBA() }
+func (thumbInk) Resolve(env ggui.Env) color.Color {
+	if pal, ok := env.Get(skin.Key); ok && pal.Dark {
 		return pal.Surface0
 	}
 	return skin.Fg
@@ -623,13 +631,13 @@ var viewThumbSlot = ggui.NewSlot[*ggui.Motion]("view switch thumb")
 func (v *viewToggle) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	theme := uitheme.Of(env)
 	v.track, v.border = theme.Muted, theme.Border
-	v.thumb = ggui.ResolveColor(viewThumb(), env)
+	v.thumb = ggui.ResolveColor(viewThumb(env), env)
 	v.motion = env.Motion(theme.MotionFast)
-	return v.child.Layout(c, env)
+	return ggui.MeasureWidget(v.child, c, env)
 }
 
 func (v *viewToggle) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	right := ggui.Untrack(v.right.Get)
+	right := signal.Peek(v.right)
 	k := dst.Ease(ggui.Anchor{Rect: r}, viewThumbSlot, pick(right, 1.0, 0.0), v.motion)
 	dst.FillRoundRect(r, r.Size.H/2, v.track)
 	thumb := ggui.Rct(r.Origin.Add(ggui.Pt(viewToggleInset+k*viewSideWidth, viewToggleInset)), ggui.Sz(viewSideWidth, viewSideHeight))
@@ -641,14 +649,14 @@ func (v *viewToggle) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // followConversation reads session id's conversation into state, and
 // follows it, for as long as the view being built shows.
 func followConversation(m *model, id string, state *chatState) {
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.loadChat(id, state)
 		unfollow := m.followChat(id, "", state, func(then func()) { readThen(state, then, func() { m.loadChat(id, state) }) })
 		unhost := m.followHost(id, state)
 		// Read every few seconds too, for a node that cannot be followed,
 		// and now and then in case a word of it is lost.
 		stop := m.every(2*time.Second, func() {
-			if ggui.Untrack(func() bool { return m.chatOn(id) }) && pollChat(state) {
+			if signal.Untrack(func() bool { return m.chatOn(id) }) && pollChat(state) {
 				m.loadChat(id, state)
 			}
 		})
@@ -660,14 +668,14 @@ func followConversation(m *model, id string, state *chatState) {
 // its turns: what is logged, what was sent and is not yet, and the reply
 // on its way; with what the agent thinks as it does when thinking.
 func conversationTurns(state *chatState, thinking bool) (loaded ggui.Readable[[]*protocol.ChatMessage], turns ggui.Readable[[]chatTurnItem]) {
-	loaded = ggui.Derived(func() []*protocol.ChatMessage {
-		return chatMessages(state.result.Get(), state.older.Get())
+	loaded = ggui.Derived(func(read ggui.Read) []*protocol.ChatMessage {
+		return chatMessages(read.Get(state.result), read.Get(state.older))
 	})
-	logged := ggui.Derived(func() []chatTurnItem {
-		v, older := state.result.Get(), state.older.Get()
+	logged := ggui.Derived(func(read ggui.Read) []chatTurnItem {
+		v, older := read.Get(state.result), read.Get(state.older)
 		fullHistory, outerTruncated := chatHistoryContiguous(v.Chat, older)
-		turns := chatTurnsWithSegments(loaded.Get(), agentsByCall(v.Chat.GetAgents()), fullHistory, outerTruncated, v.Chat.GetConversation())
-		return append(turns, pendingTurns(state.pending.Get())...)
+		turns := chatTurnsWithSegments(read.Get(loaded), agentsByCall(v.Chat.GetAgents()), fullHistory, outerTruncated, v.Chat.GetConversation())
+		return append(turns, pendingTurns(read.Get(state.pending))...)
 	}).WithEqual(deepEqual)
 	return loaded, withLive(logged, state, thinking)
 }
@@ -681,7 +689,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	// What stands over the conversation: why it cannot be read, that it is
 	// on its way, or that more of it is further back.
 	head := ggui.Reactive(func() ggui.Widget {
-		v, older := state.result.Get(), state.older.Get()
+		v, older := signal.Get(state.result), signal.Get(state.older)
 		start := v.Chat.GetStart()
 		if older.End > 0 {
 			start = older.Start
@@ -698,20 +706,20 @@ func chatView(m *model, id string, group int) ggui.Widget {
 			rows = append(rows, muted(widget.Text(T("This agent keeps no conversation mako can read. Use Terminal for it."))))
 		case v.Chat.GetConversation() == "":
 			rows = append(rows, muted(widget.Text(T("Waiting for this agent to save its conversation. It will connect automatically."))))
-		case len(loaded.Get()) == 0:
+		case len(signal.Get(loaded)) == 0:
 			rows = append(rows, muted(widget.Text(T("No messages yet. The conversation updates as the agent saves it."))))
 		}
 		if start > 0 {
 			// More is further back. A feed too short to scroll reads it at
 			// once, once it is laid out and its extent known.
-			rows = append(rows, &onPaint{child: widget.Center(ui.Spinner().Size(14)), fn: func(*ggui.Canvas, ggui.Rect) {
+			rows = append(rows, surface.Widget(&onPaint{child: widget.Center(ui.Spinner().Size(14)), fn: func(*ggui.Canvas, ggui.Rect) {
 				if scroll.MaxOffset() == 0 {
 					m.loadOlder(id, state)
 				}
-			}})
+			}}))
 		}
 		if len(rows) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Padding(widget.Column(rows...).Gap(chatGap).Stretch(), 0, 0, chatGap, 0)
 	})
@@ -726,7 +734,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	// further back. Only up: the feed opens at the top before it shows the
 	// latest at the bottom.
 	last := 0.0
-	ggui.Watch(offset, func(off float64) {
+	signal.Watch(offset, func(off float64) {
 		if off < last && off < olderNear {
 			m.loadOlder(id, state)
 		}
@@ -735,7 +743,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	// The composer belongs to Chat alone, as in ovis: Terminal mode's grid
 	// is its own input surface, and a file view has no session to type into.
 	session := widget.Column(
-		widget.Expanded(widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}, hostBadge(m, id), toLatestButton(m, state, scroll, offset),
+		widget.Expanded(widget.Stack(feed, surface.Widget(newTurnRail(m, find, turns)), surface.Widget(&afterPaint{fn: find.painted}), hostBadge(m, id), toLatestButton(m, state, scroll, offset),
 			widget.Padding(widget.Align(chatTopRightChips(m, id, group)).At(1, 0), sessionOverlayInsetY, 18), findBar(m, id, find.finder())).Expand()),
 		exitedCard(m, id), authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), runningTasks(m, id), goalBanner(m, id), teamQuestions(m, id), sessionDock(m, id, state),
 	).Stretch()
@@ -767,10 +775,10 @@ func chatView(m *model, id string, group int) ggui.Widget {
 // It is the feed's scroll, to set up, and the feed to show: the scroll in
 // its selection.
 func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatTurnItem], head ggui.Widget, find *chatFinder) (scroll *widget.ScrollWidget, feed ggui.Widget) {
-	list := widget.EachKeyed(turns, func(t chatTurnItem) string { return t.Key }, func(row widget.EachItem[chatTurnItem]) ggui.Widget {
+	list := widget.VirtualList(turns, func(t chatTurnItem) string { return t.Key }, func(_ ggui.Build, key string, row ggui.Source[chatTurnItem]) ggui.Widget {
 		// A read of the conversation brings every message anew: a turn is
 		// drawn again only when what it holds changed.
-		turn := ggui.Map(row.Value, func(t chatTurnItem) chatTurnItem { return t }).WithEqual(deepEqual)
+		turn := ggui.Map(row, func(t chatTurnItem) chatTurnItem { return t }).WithEqual(deepEqual)
 		// Keep syntax results through updates to this keyed turn.
 		blocks := make(codeBlocks)
 		w := ggui.View(turn, func(t chatTurnItem) ggui.Widget {
@@ -780,10 +788,10 @@ func chatFeed(m *model, id string, state *chatState, turns ggui.Readable[[]chatT
 		if find == nil {
 			return w
 		}
-		return find.mark(row.Initial().Key, w)
+		return find.mark(key, w)
 	}).Gap(chatGap).Stretch().EstimatedExtent(chatTurnEstimate).Retain(chatRetain)
 	content := &lane{child: widget.Box(widget.Column(head, list).Stretch()).Pad(18, 0)}
-	scroll = skin.Scroll(content).FollowEnd()
+	scroll = skin.Scroll(surface.Widget(content)).FollowEnd()
 	// A drag selects through the turns in view, from one message into the
 	// next, and copies them as they read; a click anywhere in the feed, on
 	// a message or the room around and below them, drops the selection.
@@ -805,7 +813,7 @@ const (
 // hostBadge names the node the session runs on, over the feed's top-left
 // corner.
 func hostBadge(m *model, id string) ggui.Widget {
-	name := ggui.Derived(func() string {
+	name := ggui.Derived(func(read ggui.Read) string {
 		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok {
 			return ""
@@ -814,7 +822,7 @@ func hostBadge(m *model, id string) ggui.Widget {
 	})
 	return ggui.View(name, func(n string) ggui.Widget {
 		if n == "" {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		return widget.Padding(overlayChip(icon("server").Size(13), muted(widget.Text(n).Size(12).NoWrap())), sessionOverlayInsetY, 0, 0, 14)
 	})
@@ -825,14 +833,14 @@ func hostBadge(m *model, id string) ggui.Widget {
 func toLatestButton(m *model, state *chatState, scroll *widget.ScrollController, offset ggui.Readable[float64]) ggui.Widget {
 	// A Map, so the button is built as the reader crosses the line, not on
 	// every step of the scroll.
-	far := ggui.Map(offset, func(o float64) bool { return ggui.Untrack(scroll.MaxOffset)-o >= toLatestFar })
+	far := ggui.Map(offset, func(o float64) bool { return signal.Untrack(scroll.MaxOffset)-o >= toLatestFar })
 	return ggui.View(far, func(far bool) ggui.Widget {
 		if !far {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		btn := ui.ButtonWith(icon("arrow-down").Size(16).Color(skin.Fg), func() { m.toLatest(state, scroll) }).
+		btn := ui.ButtonWith(icon("arrow-down").Size(16).Color(skin.Fg), func(ggui.UI) { m.toLatest(state, scroll) }).
 			Outline().Pad(8).Radius(18).Name(T("Latest"))
-		return widget.Padding(widget.Align(widget.Box(btn).Radius(18).Shadow(uitheme.Use().PanelShadow)).At(0.5, 1), 0, 0, 14, 0)
+		return widget.Padding(widget.Align(widget.Box(btn).Radius(18).Shadow(uitheme.Default().PanelShadow)).At(0.5, 1), 0, 0, 14, 0)
 	})
 }
 
@@ -843,7 +851,9 @@ type onPaint struct {
 	fn    func(dst *ggui.Canvas, r ggui.Rect)
 }
 
-func (o *onPaint) Layout(c ggui.Constraints, env ggui.Env) ggui.Size { return o.child.Layout(c, env) }
+func (o *onPaint) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(o.child, c, env)
+}
 
 func (o *onPaint) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(o.child, r)
@@ -868,10 +878,10 @@ const laneGutter = 24
 func (l *lane) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	limit := defaultChatMaxWidth
 	if width, ok := env.Get(chatWidthKey); ok {
-		limit = width.Get()
+		limit = signal.Get(width)
 	}
 	w := max(min(c.MaxW, float64(limit))-2*laneGutter, 0)
-	l.size = l.child.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: c.MaxH}, env)
+	l.size = ggui.MeasureWidget(l.child, ggui.Constraints{MinW: w, MaxW: w, MaxH: c.MaxH}, env)
 	return c.Constrain(ggui.Sz(c.MaxW, l.size.H))
 }
 
@@ -1051,7 +1061,7 @@ const (
 // a page, a run of calls as a work log.
 func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatState, t chatTurnItem, blocks codeBlocks) ggui.Widget {
 	if len(t.Messages) == 0 {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	if t.Thinking {
 		return thinkingRow(t.Status)
@@ -1062,7 +1072,7 @@ func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatSta
 	}
 	if t.Messages[0].GetRole() != "tool" {
 		var rewind *turnRewind
-		if ggui.Peek(state.agent) == "" && t.Messages[0].GetRole() == "user" && (t.UserTurnIndex >= 0 || t.Branch != nil) {
+		if signal.Peek(state.agent) == "" && t.Messages[0].GetRole() == "user" && (t.UserTurnIndex >= 0 || t.Branch != nil) {
 			rewind = &turnRewind{
 				UserTurnIndex: t.UserTurnIndex,
 				FullHistory:   t.FullHistory,
@@ -1082,7 +1092,7 @@ func foldHeader(open ggui.Binding[bool], glyph, title ggui.Widget, detail, name 
 		title,
 		widget.Expanded(muted(widget.Text(detail).Size(12).NoWrap().Ellipsis())),
 		chevron(open, 13, skin.ExtraMuted),
-	).Gap(8).Stretch(), func() { open.Set(!ggui.Untrack(open.Get)) }).Ghost().Pad(4, 6).Radius(6).Name(name)
+	).Gap(8).Stretch(), func(turn ggui.UI) { turn.Set(open, !turn.Peek(open)) }).Ghost().Pad(4, 6).Radius(6).Name(name)
 }
 
 func canRewindConversationByCaps(info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, fullHistory bool) bool {
@@ -1185,7 +1195,7 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 		actions := copyButton(m, msg.GetText())
 		if rewind != nil {
 			at := *rewind
-			canRewind := ggui.Derived(func() bool {
+			canRewind := ggui.Derived(func(read ggui.Read) bool {
 				liveInfo, ok := sessionIn(m.sessions.list(), id)
 				if !ok {
 					return false
@@ -1194,7 +1204,7 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 				code, _ := m.codeRewindIn(nodes, liveInfo)
 				return canRewindTurnAt(m.sessions.conn(), nodes, liveInfo, msg, at.UserTurnIndex, at.FullHistory, code)
 			})
-			canBranch := ggui.Derived(func() bool {
+			canBranch := ggui.Derived(func(read ggui.Read) bool {
 				liveInfo, ok := sessionIn(m.sessions.list(), id)
 				if !ok {
 					return false
@@ -1344,7 +1354,7 @@ func userPromptText(host pageHost, text string) ggui.Widget {
 
 func rewindButton(m *model, id string, msg *protocol.ChatMessage, at turnRewind) ggui.Widget {
 	glyph := icon("undo-2").Size(13).Color(skin.Muted)
-	return ui.Tooltip(ui.ButtonWith(glyph, func() {
+	return ui.Tooltip(ui.ButtonWith(glyph, func(ggui.UI) {
 		info, ok := m.session(id)
 		if !ok {
 			return
@@ -1425,7 +1435,7 @@ func (m *model) openRewoundSession(newInfo *protocol.SessionInfo, promptText str
 	}
 	m.setChatMode(newID, true)
 	if strings.TrimSpace(promptText) != "" {
-		m.chatState(newID).draft.Set(promptText)
+		signal.Set(m.chatState(newID).draft, promptText)
 	}
 	m.selectSession(newID)
 }
@@ -1434,7 +1444,7 @@ func (m *model) openRewoundSession(newInfo *protocol.SessionInfo, promptText str
 // PointerIn covers the selectable text, the gap and the buttons themselves.
 func messageActions(content, actions ggui.Widget, align widget.CrossAlign) ggui.Widget {
 	var hovered bool
-	footer := ggui.FromFuncs(actions.Layout, func(dst *ggui.Canvas, r ggui.Rect) {
+	footer := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size { return ggui.MeasureWidget(actions, c, env) }, func(dst *ggui.Canvas, r ggui.Rect) {
 		if hovered {
 			dst.Paint(actions, r)
 		}
@@ -1452,10 +1462,10 @@ func copyButton(m *model, text string) ggui.Widget {
 	copied := ggui.State(false)
 	return ggui.View(copied, func(done bool) ggui.Widget {
 		glyph := icon(pick(done, "check", "copy")).Size(13).Color(skin.Muted)
-		return ui.Tooltip(ui.ButtonWith(glyph, func() {
+		return ui.Tooltip(ui.ButtonWith(glyph, func(turn ggui.UI) {
 			ggui.CurrentClipboard().Write(text)
-			copied.Set(true)
-			time.AfterFunc(1500*time.Millisecond, func() { m.post(func() { copied.Set(false) }) })
+			turn.Set(copied, true)
+			time.AfterFunc(1500*time.Millisecond, func() { m.post(func() { signal.Set(copied, false) }) })
 		}).Ghost().Pad(3).Radius(5).Name(T("Copy")), T("Copy"))
 	})
 }

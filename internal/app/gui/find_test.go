@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -29,8 +30,8 @@ func TestChatMatchesAreTheWordsOfItsTurns(t *testing.T) {
 func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
 	state.loading = true
 	var messages []*protocol.ChatMessage
@@ -41,7 +42,7 @@ func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 		}
 		messages = append(messages, &protocol.ChatMessage{Role: "user", Text: text})
 	}
-	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: messages}})
+	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: messages}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 700))
 	defer p.Close()
 	p.Frame()
@@ -53,7 +54,7 @@ func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 		}
 		return ""
 	}
-	m.overlays.FindText.Set("haystack")
+	signal.Set(m.overlays.FindText, "haystack")
 	m.openFind()
 	for range 8 {
 		p.Frame()
@@ -74,7 +75,7 @@ func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 	}
 	p.Key("escape")
 	p.Frame()
-	if ggui.Peek(m.overlays.FindOpen) {
+	if signal.Peek(m.overlays.FindOpen) {
 		t.Fatal("Escape left the find bar open")
 	}
 }
@@ -82,8 +83,8 @@ func TestFindInAChatSelectsTheMatchInItsTurn(t *testing.T) {
 func TestFindFieldDeletesALineWithCmd(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
-	m.layout.Selected.Set("s")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
 	var found []string
 	f := finder{run: func(needle string, _ bool) findPlace {
 		found = append(found, needle)
@@ -100,7 +101,7 @@ func TestFindFieldDeletesALineWithCmd(t *testing.T) {
 		p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
 	}
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyBackspace)
-	if got := ggui.Peek(m.overlays.FindText); got != "beta" {
+	if got := signal.Peek(m.overlays.FindText); got != "beta" {
 		t.Fatalf("after Cmd+Backspace: got %q, want %q", got, "beta")
 	}
 	if len(found) == 0 || found[len(found)-1] != "beta" {
@@ -109,14 +110,14 @@ func TestFindFieldDeletesALineWithCmd(t *testing.T) {
 
 	// Cmd+Fn+Backspace deletes forward to the end.
 	p.Type(ggui.Mods{Meta: true}, ggui.KeyDelete)
-	if got := ggui.Peek(m.overlays.FindText); got != "" {
+	if got := signal.Peek(m.overlays.FindText); got != "" {
 		t.Fatalf("after Cmd+Fn+Backspace: got %q, want empty", got)
 	}
 
 	// Option+Backspace still deletes one word.
 	p.Text("alpha beta")
 	p.Type(ggui.Mods{Alt: true}, ggui.KeyBackspace)
-	if got := ggui.Peek(m.overlays.FindText); got != "alpha " {
+	if got := signal.Peek(m.overlays.FindText); got != "alpha " {
 		t.Fatalf("after Option+Backspace: got %q, want %q", got, "alpha ")
 	}
 }

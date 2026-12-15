@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -135,18 +136,18 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	t.Cleanup(func() { m.link.hangUp() })
 
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self", Revision: protocol.Revision}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self})
-	m.Spaces.Set(spaceList{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work"},
 			{ID: "sp-lab", Name: "Lab"},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-work", NodeId: "local-mac", Agent: "claude", Project: "/work/app", State: protocol.StateRunning},
 	})
-	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
+	signal.Update(m.Prefs, func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.showTab("s-work")
 	workScope := scopeKey{Section: dirKey("local-mac", "/work/app")}
@@ -181,9 +182,9 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddOwner) != "sp-lab" {
+	if !signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddOwner) != "sp-lab" {
 		t.Fatalf("Add folder state = (open=%v, owner=%q), want (true, sp-lab)",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddOwner))
+			signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddOwner))
 	}
 	if _, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Add SSH host…")); !ok {
 		t.Fatalf("space window did not display Add folder dialog:\n%s", spaceProbe.Semantics().String())
@@ -198,9 +199,9 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if !ggui.Peek(m.settings.SSH.Open) || ggui.Peek(m.settings.SSH.Owner) != "sp-lab" {
+	if !signal.Peek(m.settings.SSH.Open) || signal.Peek(m.settings.SSH.Owner) != "sp-lab" {
 		t.Fatalf("SSH dialog state = (open=%v, owner=%q), want (true, sp-lab)",
-			ggui.Peek(m.settings.SSH.Open), ggui.Peek(m.settings.SSH.Owner))
+			signal.Peek(m.settings.SSH.Open), signal.Peek(m.settings.SSH.Owner))
 	}
 	if _, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Add host")); !ok {
 		t.Fatalf("space window did not display SSH host dialog:\n%s", spaceProbe.Semantics().String())
@@ -210,21 +211,21 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	}
 
 	// Save the SSH host; Add folder dialog returns inside the space window.
-	m.settings.SSH.Name.Set("GPU Box")
-	m.settings.SSH.Host.Set("gpu.local")
-	m.settings.SSH.DefaultDir.Set("/srv/ml")
+	signal.Set(m.settings.SSH.Name, "GPU Box")
+	signal.Set(m.settings.SSH.Host, "gpu.local")
+	signal.Set(m.settings.SSH.DefaultDir, "/srv/ml")
 	m.submitSSHHost()
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddOwner) != "sp-lab" {
+	if !signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddOwner) != "sp-lab" {
 		t.Fatalf("after saving SSH host: addOpen=%v addOwner=%q, want (true, sp-lab)",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddOwner))
+			signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddOwner))
 	}
-	wantNode := ggui.Peek(m.settings.SSHHosts)[0].NodeID()
+	wantNode := signal.Peek(m.settings.SSHHosts)[0].NodeID()
 
 	// Bring the SSH host online so Browse… opens the remote folder picker in the space window.
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		self,
 		{
 			Id: wantNode, Name: "GPU Box", Source: "ssh",
@@ -238,14 +239,14 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 		t.Fatalf("expected enabled Browse… in space window, ok=%v disabled=%v", ok, browseBtn.Disabled)
 	}
 	spaceProbe.Click(browseBtn.Rect.Origin.Add(ggui.Pt(browseBtn.Rect.Size.W/2, browseBtn.Rect.Size.H/2)))
-	if !spaceProbe.WaitFor(func() bool { return ggui.Peek(m.Pick.On) }, 5*time.Second) {
+	if !spaceProbe.WaitFor(func() bool { return signal.Peek(m.Pick.On) }, 5*time.Second) {
 		t.Fatal("timed out waiting for remote folder picker in space window")
 	}
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if ggui.Peek(m.Pick.Owner) != "sp-lab" {
-		t.Fatalf("Pick.Owner = %q, want sp-lab", ggui.Peek(m.Pick.Owner))
+	if signal.Peek(m.Pick.Owner) != "sp-lab" {
+		t.Fatalf("Pick.Owner = %q, want sp-lab", signal.Peek(m.Pick.Owner))
 	}
 	if _, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Choose")); !ok {
 		t.Fatalf("space window did not display folder picker dialog:\n%s", spaceProbe.Semantics().String())
@@ -257,9 +258,9 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	// Cancel folder picker -> returns to Add folder inside the space window.
 	m.closePicker("")
 	spaceProbe.Frame()
-	if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddOwner) != "sp-lab" {
+	if !signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddOwner) != "sp-lab" {
 		t.Fatalf("after closing picker: addOpen=%v addOwner=%q, want (true, sp-lab)",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddOwner))
+			signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddOwner))
 	}
 
 	// Submit Add folder: places project in sp-lab, scopes sw.scope, and leaves main window untouched.
@@ -268,10 +269,10 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	mainProbe.Frame()
 
 	wantSection := dirKey(wantNode, "/srv/ml")
-	if got := ggui.Peek(sw.scope); got != (scopeKey{Section: wantSection}) {
+	if got := signal.Peek(sw.scope); got != (scopeKey{Section: wantSection}) {
 		t.Fatalf("space window scope = %+v, want Section=%q", got, wantSection)
 	}
-	if got := ggui.Peek(m.chrome.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
+	if got := signal.Peek(m.chrome.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
 		t.Fatalf("main window scope mutated to %+v, want (sp-work, %+v)", got, workScope)
 	}
 	if got := m.layout.peekActiveTab(); got != "s-work" {
@@ -279,7 +280,7 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	}
 
 	// Adding a folder already owned by a defined project also updates sw.scope without touching main window.
-	m.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.Projects = append(l.Projects, project{
 			ID: "proj-gpu", Name: "GPU Proj",
 			Roots: []projectRoot{{Locations: []fileRoot{{Node: wantNode, Path: "/srv/ml"}}}},
@@ -287,22 +288,22 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 		return l
 	})
 	m.keepProjectFolder(wantNode, "/srv/ml", "sp-lab")
-	if got := ggui.Peek(sw.scope); got != (scopeKey{Section: "proj-gpu"}) {
+	if got := signal.Peek(sw.scope); got != (scopeKey{Section: "proj-gpu"}) {
 		t.Fatalf("space window scope for existing project def = %+v, want proj-gpu", got)
 	}
-	if got := ggui.Peek(m.chrome.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
+	if got := signal.Peek(m.chrome.Scope); got.Space != "sp-work" || got.scopeKey != workScope {
 		t.Fatalf("main window scope mutated on existing project def to %+v", got)
 	}
 
 	// Closing the space window while Add folder is open closes the dialog cleanly.
 	m.openAddProjectFolder("sp-lab")
-	if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddOwner) != "sp-lab" {
+	if !signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddOwner) != "sp-lab" {
 		t.Fatal("expected Add folder open in sp-lab")
 	}
 	m.closeSpaceWindow("sp-lab")
-	if ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddOwner) != "" {
+	if signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddOwner) != "" {
 		t.Fatalf("closing space window left dialog state open=%v owner=%q",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddOwner))
+			signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddOwner))
 	}
 }
 
@@ -327,10 +328,10 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 			TrustsUs: true, Link: protocol.LinkUp, Revision: remoteRev,
 			Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
 		}
-		m.sessions.Conn.Set(connState{OK: true, Self: self})
-		m.sessions.Nodes.Set([]*protocol.Node{self, remote})
-		m.settings.SSHHosts.Set([]config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local"}})
-		m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-1", Name: "Work"}, {ID: "sp-2", Name: "Lab"}}})
+		signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+		signal.Set(m.sessions.Nodes, []*protocol.Node{self, remote})
+		signal.Set(m.settings.SSHHosts, []config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local"}})
+		signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-1", Name: "Work"}, {ID: "sp-2", Name: "Lab"}}})
 		p := ggui.ProbeBuilder(func() ggui.Widget { return addFolderDialog(m) }, ggui.Sz(800, 600))
 		t.Cleanup(p.Close)
 		m.post = p.Post
@@ -360,16 +361,16 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 		}
 
 		m.openAddProjectFolder("sp-2")
-		m.Proj.AddNode.Set("ssh:gpu1")
-		m.Proj.AddPath.Set("~/work")
-		m.Proj.AddErr.Set("stale error")
+		signal.Set(m.Proj.AddNode, "ssh:gpu1")
+		signal.Set(m.Proj.AddPath, "~/work")
+		signal.Set(m.Proj.AddErr, "stale error")
 		p.Frame()
 
 		m.submitAddFolder()
-		if got := ggui.Peek(m.Proj.AddErr); got != "" {
+		if got := signal.Peek(m.Proj.AddErr); got != "" {
 			t.Fatalf("submitAddFolder did not clear stale AddErr: %q", got)
 		}
-		if !ggui.Peek(m.Proj.AddBusy) {
+		if !signal.Peek(m.Proj.AddBusy) {
 			t.Fatal("expected AddBusy=true while resolveHome is in flight")
 		}
 		p.Frame()
@@ -388,9 +389,9 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 
 		// Cancel while resolveHome is in flight.
 		m.cancelAddFolder()
-		if ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddBusy) {
+		if signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddBusy) {
 			t.Fatalf("after cancel: open=%v busy=%v, want false, false",
-				ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddBusy))
+				signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddBusy))
 		}
 
 		close(release)
@@ -405,10 +406,10 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 			t.Fatal("timed out waiting for cancelled resolveHome callback delivery")
 		}
 
-		if got := ggui.Peek(m.Prefs).Projects; len(got) != 0 {
+		if got := signal.Peek(m.Prefs).Projects; len(got) != 0 {
 			t.Fatalf("cancelled resolveHome still added folder: %+v", got)
 		}
-		if got := ggui.Peek(m.Proj.AddErr); got != "" {
+		if got := signal.Peek(m.Proj.AddErr); got != "" {
 			t.Fatalf("cancelled resolveHome set AddErr=%q", got)
 		}
 	})
@@ -436,8 +437,8 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 
 		// Submit standalone folder on ssh:gpu1 in sp-2.
 		m.openAddProjectFolder("sp-2")
-		m.Proj.AddNode.Set("ssh:gpu1")
-		m.Proj.AddPath.Set("stale")
+		signal.Set(m.Proj.AddNode, "ssh:gpu1")
+		signal.Set(m.Proj.AddPath, "stale")
 		m.submitAddFolder()
 		select {
 		case <-started:
@@ -464,15 +465,15 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 			t.Fatal("timed out waiting for stale resolveHome callback delivery")
 		}
 
-		if got := ggui.Peek(m.Prefs).Projects; len(got) != 0 {
+		if got := signal.Peek(m.Prefs).Projects; len(got) != 0 {
 			t.Fatalf("stale resolveHome mutated Prefs.Projects: %+v", got)
 		}
-		if got := ggui.Peek(m.Spaces).Projects; len(got) != 0 {
+		if got := signal.Peek(m.Spaces).Projects; len(got) != 0 {
 			t.Fatalf("stale resolveHome attached folder to reopened project: %+v", got)
 		}
-		if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddStandalone) {
+		if !signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddStandalone) {
 			t.Fatalf("reopened dialog state corrupted: open=%v standalone=%v",
-				ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddStandalone))
+				signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddStandalone))
 		}
 	})
 
@@ -483,20 +484,20 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 		m, p := newTestModel(t, protocol.Revision, fd)
 
 		m.openAddProjectFolder("sp-2")
-		m.Proj.AddNode.Set("ssh:gpu1")
-		m.Proj.AddPath.Set("sub/dir/")
+		signal.Set(m.Proj.AddNode, "ssh:gpu1")
+		signal.Set(m.Proj.AddPath, "sub/dir/")
 		m.submitAddFolder()
 
-		if !p.WaitFor(func() bool { return !ggui.Peek(m.Proj.AddOpen) }, 5*time.Second) {
+		if !p.WaitFor(func() bool { return !signal.Peek(m.Proj.AddOpen) }, 5*time.Second) {
 			t.Fatal("timed out waiting for resolved folder added")
 		}
 		if req := fd.lastRequest(); req == nil || req.GetPath() != "~/sub/dir" {
 			t.Fatalf("ListDir request = %+v, want path ~/sub/dir", req)
 		}
-		if ggui.Peek(m.Proj.AddBusy) {
+		if signal.Peek(m.Proj.AddBusy) {
 			t.Fatal("AddBusy remained true after resolveHome succeeded")
 		}
-		projects := ggui.Peek(m.Prefs).Projects
+		projects := signal.Peek(m.Prefs).Projects
 		if len(projects) != 1 || projects[0].Node != "ssh:gpu1" || projects[0].Path != "/home/ubuntu/sub/dir" {
 			t.Fatalf("Prefs.Projects = %+v, want [{ssh:gpu1 /home/ubuntu/sub/dir}]", projects)
 		}
@@ -509,17 +510,17 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 		m, _ := newTestModel(t, protocol.RevisionTransfers-1, fd)
 
 		m.openAddProjectFolder("sp-2")
-		m.Proj.AddNode.Set("ssh:gpu1")
-		m.Proj.AddPath.Set("~/work")
+		signal.Set(m.Proj.AddNode, "ssh:gpu1")
+		signal.Set(m.Proj.AddPath, "~/work")
 		m.submitAddFolder()
 
-		if ggui.Peek(m.Proj.AddBusy) {
+		if signal.Peek(m.Proj.AddBusy) {
 			t.Fatal("AddBusy should remain false when canTransfer fails")
 		}
-		if !ggui.Peek(m.Proj.AddOpen) {
+		if !signal.Peek(m.Proj.AddOpen) {
 			t.Fatal("Add folder dialog should remain open when canTransfer fails")
 		}
-		if got := ggui.Peek(m.Proj.AddErr); got != nodeErr(errOlder) {
+		if got := signal.Peek(m.Proj.AddErr); got != nodeErr(errOlder) {
 			t.Fatalf("AddErr = %q, want %q", got, nodeErr(errOlder))
 		}
 		if fd.requestCount() != 0 {
@@ -567,20 +568,20 @@ func TestTrimFolderPathAndWindowsDriveRoots(t *testing.T) {
 	m.post = func(func()) { t.Fatal("Windows drive root should not trigger remote resolveHome") }
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self"}
 	winNode := &protocol.Node{Id: "ssh:win1", Name: "WinBox", Source: "ssh", TrustsUs: true, Link: protocol.LinkUp}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self, winNode})
-	m.settings.SSHHosts.Set([]config.SSHHost{{ID: "win1", Name: "WinBox", Host: "win.local"}})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self, winNode})
+	signal.Set(m.settings.SSHHosts, []config.SSHHost{{ID: "win1", Name: "WinBox", Host: "win.local"}})
 
 	for _, driveRoot := range []string{`C:\`, "C:/"} {
 		m.openAddProjectFolder("")
-		m.Proj.AddNode.Set("ssh:win1")
-		m.Proj.AddPath.Set(driveRoot)
+		signal.Set(m.Proj.AddNode, "ssh:win1")
+		signal.Set(m.Proj.AddPath, driveRoot)
 		m.submitAddFolder()
-		if ggui.Peek(m.Proj.AddOpen) {
-			t.Fatalf("submitAddFolder(%q) stayed open with err=%q", driveRoot, ggui.Peek(m.Proj.AddErr))
+		if signal.Peek(m.Proj.AddOpen) {
+			t.Fatalf("submitAddFolder(%q) stayed open with err=%q", driveRoot, signal.Peek(m.Proj.AddErr))
 		}
 	}
-	got := ggui.Peek(m.Prefs).Projects
+	got := signal.Peek(m.Prefs).Projects
 	if len(got) != 2 || got[0].Path != `C:\` || got[1].Path != "C:/" {
 		t.Fatalf("Prefs.Projects = %+v, want C:\\ and C:/", got)
 	}
@@ -588,12 +589,12 @@ func TestTrimFolderPathAndWindowsDriveRoots(t *testing.T) {
 	// Drive-relative "C:" and bare "\" are rejected on local node.
 	for _, bad := range []string{"C:", `\`} {
 		m.openAddProjectFolder("")
-		m.Proj.AddNode.Set("local-mac")
-		m.Proj.AddPath.Set(bad)
+		signal.Set(m.Proj.AddNode, "local-mac")
+		signal.Set(m.Proj.AddPath, bad)
 		m.submitAddFolder()
-		if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddErr) == "" {
+		if !signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddErr) == "" {
 			t.Fatalf("expected %q to be rejected, open=%v err=%q",
-				bad, ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddErr))
+				bad, signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddErr))
 		}
 	}
 }
@@ -614,9 +615,9 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	m := newModel(cfg, "")
 	m.post = func(func()) {}
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self"}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self})
-	m.settings.SSHHosts.Set([]config.SSHHost{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
+	signal.Set(m.settings.SSHHosts, []config.SSHHost{
 		{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "/srv/ml", Disabled: true},
 	})
 
@@ -624,7 +625,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	defer p.Close()
 
 	m.openAddProjectFolder("")
-	m.Proj.AddNode.Set("ssh:gpu1")
+	signal.Set(m.Proj.AddNode, "ssh:gpu1")
 	p.Frame()
 
 	assertSelectAndBrowse := func(step, wantLabel string, wantBrowseDisabled bool) {
@@ -659,38 +660,38 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 
 	// 2. Inline Connect -> host re-enabled and linking: label refreshes, Browse… still disabled.
 	m.setSSHHostDisabled("gpu1", false)
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		self,
 		{Id: "ssh:gpu1", Name: "GPU Box", Source: "ssh", Link: protocol.LinkLinking},
 	})
 	assertSelectAndBrowse("connecting", "GPU Box (SSH · connecting…)", true)
 
 	// 3. Connected -> label drops status suffix, Browse… becomes enabled.
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		self,
 		{Id: "ssh:gpu1", Name: "GPU Box", Source: "ssh", TrustsUs: true, Link: protocol.LinkUp},
 	})
 	assertSelectAndBrowse("connected", "GPU Box (SSH)", false)
 
 	// 4. Edit SSH host rename (even before m.Nodes polls the new name) -> dropdown updates immediately.
-	m.settings.SSHHosts.Set([]config.SSHHost{
+	signal.Set(m.settings.SSHHosts, []config.SSHHost{
 		{ID: "gpu1", Name: "H100 Cluster", Host: "gpu.local", DefaultDir: "/srv/ml"},
 	})
 	assertSelectAndBrowse("renamed", "H100 Cluster (SSH)", false)
 
 	// 5. Offline -> label shows offline, Browse… disabled again.
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		self,
 		{Id: "ssh:gpu1", Name: "H100 Cluster", Source: "ssh", Link: protocol.LinkDown},
 	})
 	assertSelectAndBrowse("offline", "H100 Cluster (SSH · offline)", true)
 
 	// 6. Delete SSH host -> falls back to self and removes deleted host from options.
-	m.settings.SSHHosts.Set(nil)
-	m.sessions.Nodes.Set([]*protocol.Node{self})
+	signal.Set(m.settings.SSHHosts, nil)
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
 	p.Settle(time.Second)
 
-	if got := ggui.Peek(m.Proj.AddNode); got != "local-mac" {
+	if got := signal.Peek(m.Proj.AddNode); got != "local-mac" {
 		t.Fatalf("after deleting SSH host: AddNode = %q, want local-mac", got)
 	}
 	sel, ok := p.Semantics().Find(ggui.RoleSelect, T("Node"))
@@ -755,8 +756,8 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 		Id: "ssh:old", Name: "Old Box", Source: "ssh",
 		TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.RevisionTransfers - 1,
 	}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self, nodeA, nodeOld})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self, nodeA, nodeOld})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return folderPickerDialogFor(m, "sp-lab") }, ggui.Sz(800, 600))
 	defer p.Close()
@@ -773,7 +774,7 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 		pickedA = dir
 	})
 	if !p.WaitFor(func() bool {
-		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
+		return signal.Peek(m.Pick.On) && signal.Peek(m.Pick.Owner) == "sp-lab"
 	}, 5*time.Second) {
 		t.Fatal("timed out waiting for window A picker opens")
 	}
@@ -797,9 +798,9 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 	if hidB {
 		t.Fatal("window B hide must not run when canTransfer fails")
 	}
-	if !ggui.Peek(m.Pick.On) || ggui.Peek(m.Pick.Owner) != "sp-lab" {
+	if !signal.Peek(m.Pick.On) || signal.Peek(m.Pick.Owner) != "sp-lab" {
 		t.Fatalf("window A picker disturbed: On=%v Owner=%q, want (true, sp-lab)",
-			ggui.Peek(m.Pick.On), ggui.Peek(m.Pick.Owner))
+			signal.Peek(m.Pick.On), signal.Peek(m.Pick.Owner))
 	}
 
 	// Closing Window A's picker still fires Window A's done and restore callbacks.
@@ -813,7 +814,7 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 		t.Errorf("unexpected window A fail on reopen: %s", why)
 	}, func(string) {})
 	if !p.WaitFor(func() bool {
-		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
+		return signal.Peek(m.Pick.On) && signal.Peek(m.Pick.Owner) == "sp-lab"
 	}, 5*time.Second) {
 		t.Fatal("timed out waiting for window A picker reopens")
 	}
@@ -837,18 +838,18 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 		t.Error("window B done should not run on resolveHome error")
 	})
 
-	if ggui.Peek(m.Pick.On) {
+	if signal.Peek(m.Pick.On) {
 		t.Fatal("Pick.On must be cleared before switching Owner for a new pick")
 	}
-	if ggui.Peek(m.Pick.Owner) != "" {
-		t.Fatalf("Pick.Owner = %q, want main window \"\"", ggui.Peek(m.Pick.Owner))
+	if signal.Peek(m.Pick.Owner) != "" {
+		t.Fatalf("Pick.Owner = %q, want main window \"\"", signal.Peek(m.Pick.Owner))
 	}
 	close(ch)
 
 	if !p.WaitFor(func() bool { return failedB2 != "" }, 5*time.Second) {
 		t.Fatal("timed out waiting for window B resolveHome failure")
 	}
-	if ggui.Peek(m.Pick.On) {
+	if signal.Peek(m.Pick.On) {
 		t.Fatal("Pick.On must stay false after resolveHome abort")
 	}
 	if restoredB != 1 {
@@ -891,12 +892,12 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 		TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.Revision,
 		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
 	}
-	m.sessions.Conn.Set(connState{OK: true, Self: self})
-	m.sessions.Nodes.Set([]*protocol.Node{self, gpuNode})
-	m.settings.SSHHosts.Set([]config.SSHHost{
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self, gpuNode})
+	signal.Set(m.settings.SSHHosts, []config.SSHHost{
 		{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "/srv/ml"},
 	})
-	m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-lab", Name: "Lab"}}})
+	signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-lab", Name: "Lab"}}})
 	sw := m.openSpaceWindow("sp-lab")
 	if sw == nil {
 		t.Fatal("openSpaceWindow returned nil")
@@ -920,38 +921,38 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	}
 	spaceProbe.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
 	spaceProbe.Frame()
-	if !ggui.Peek(m.settings.SSH.Open) || ggui.Peek(m.settings.SSH.Owner) != "sp-lab" {
-		t.Fatalf("expected Add SSH host in sp-lab, open=%v owner=%q", ggui.Peek(m.settings.SSH.Open), ggui.Peek(m.settings.SSH.Owner))
+	if !signal.Peek(m.settings.SSH.Open) || signal.Peek(m.settings.SSH.Owner) != "sp-lab" {
+		t.Fatalf("expected Add SSH host in sp-lab, open=%v owner=%q", signal.Peek(m.settings.SSH.Open), signal.Peek(m.settings.SSH.Owner))
 	}
 
 	// Main window preempts Add folder.
 	m.openAddProjectFolder("")
-	m.Proj.AddNode.Set("local-mac")
-	m.Proj.AddPath.Set("/local/work")
+	signal.Set(m.Proj.AddNode, "local-mac")
+	signal.Set(m.Proj.AddPath, "/local/work")
 	mainProbe.Frame()
 
 	// Space window saves a new SSH host; main window's Add folder must stay untouched.
-	m.settings.SSH.Name.Set("New Box")
-	m.settings.SSH.Host.Set("new.local")
-	m.settings.SSH.DefaultDir.Set("/srv/new")
+	signal.Set(m.settings.SSH.Name, "New Box")
+	signal.Set(m.settings.SSH.Host, "new.local")
+	signal.Set(m.settings.SSH.DefaultDir, "/srv/new")
 	m.submitSSHHost()
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if len(ggui.Peek(m.settings.SSHHosts)) != 2 {
-		t.Fatalf("expected new SSH host to be saved, got %d hosts", len(ggui.Peek(m.settings.SSHHosts)))
+	if len(signal.Peek(m.settings.SSHHosts)) != 2 {
+		t.Fatalf("expected new SSH host to be saved, got %d hosts", len(signal.Peek(m.settings.SSHHosts)))
 	}
-	if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddOwner) != "" ||
-		ggui.Peek(m.Proj.AddNode) != "local-mac" || ggui.Peek(m.Proj.AddPath) != "/local/work" {
+	if !signal.Peek(m.Proj.AddOpen) || signal.Peek(m.Proj.AddOwner) != "" ||
+		signal.Peek(m.Proj.AddNode) != "local-mac" || signal.Peek(m.Proj.AddPath) != "/local/work" {
 		t.Fatalf("main window Add folder mutated by stale space SSH save: open=%v owner=%q node=%q path=%q",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddOwner), ggui.Peek(m.Proj.AddNode), ggui.Peek(m.Proj.AddPath))
+			signal.Peek(m.Proj.AddOpen), signal.Peek(m.Proj.AddOwner), signal.Peek(m.Proj.AddNode), signal.Peek(m.Proj.AddPath))
 	}
 
 	// Case 2: Space window opens Add folder -> Edit SSH host; main window opens
 	// and then cancels Add folder; closing Space window's Edit SSH host must NOT
 	// pop Add folder back open in the main window.
 	m.openAddProjectFolder("sp-lab")
-	m.Proj.AddNode.Set("ssh:gpu1")
+	signal.Set(m.Proj.AddNode, "ssh:gpu1")
 	spaceProbe.Frame()
 	editSSHBtn, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Edit SSH host"))
 	if !ok {
@@ -965,10 +966,10 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	mainProbe.Frame()
 	spaceProbe.Frame()
 
-	m.settings.SSH.Open.Set(false)
+	signal.Set(m.settings.SSH.Open, false)
 	spaceProbe.Frame()
 	mainProbe.Frame()
-	if ggui.Peek(m.Proj.AddOpen) {
+	if signal.Peek(m.Proj.AddOpen) {
 		t.Fatal("closing stale space Edit SSH host reopened main window's cancelled Add folder dialog")
 	}
 
@@ -976,7 +977,7 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	// cancels Add folder; choosing a folder in Space window's picker must neither
 	// mutate AddPath nor reopen Add folder.
 	m.openAddProjectFolder("sp-lab")
-	m.Proj.AddNode.Set("ssh:gpu1")
+	signal.Set(m.Proj.AddNode, "ssh:gpu1")
 	spaceProbe.Frame()
 	browseBtn, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Browse…"))
 	if !ok || browseBtn.Disabled {
@@ -984,13 +985,13 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	}
 	spaceProbe.Click(browseBtn.Rect.Origin.Add(ggui.Pt(browseBtn.Rect.Size.W/2, browseBtn.Rect.Size.H/2)))
 	if !spaceProbe.WaitFor(func() bool {
-		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
+		return signal.Peek(m.Pick.On) && signal.Peek(m.Pick.Owner) == "sp-lab"
 	}, 5*time.Second) {
 		t.Fatal("timed out waiting for space window remote picker opens")
 	}
 
 	m.openAddProjectFolder("")
-	m.Proj.AddPath.Set("/local/keep")
+	signal.Set(m.Proj.AddPath, "/local/keep")
 	m.cancelAddFolder()
 	mainProbe.Frame()
 
@@ -998,10 +999,10 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if ggui.Peek(m.Proj.AddOpen) {
+	if signal.Peek(m.Proj.AddOpen) {
 		t.Fatal("closing stale space folder picker reopened main window's cancelled Add folder dialog")
 	}
-	if ggui.Peek(m.Proj.AddPath) != "/local/keep" {
-		t.Fatalf("AddPath = %q, want /local/keep (stale space picker must not overwrite)", ggui.Peek(m.Proj.AddPath))
+	if signal.Peek(m.Proj.AddPath) != "/local/keep" {
+		t.Fatalf("AddPath = %q, want /local/keep (stale space picker must not overwrite)", signal.Peek(m.Proj.AddPath))
 	}
 }

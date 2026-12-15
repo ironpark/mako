@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -42,7 +44,7 @@ func TestStreamingMarkdownKeepsCodeColors(t *testing.T) {
 	if first == nil || second == nil || first == second || len(first.painted.out) == 0 || len(second.painted.out) == 0 {
 		t.Fatal("expected independent highlighted blocks")
 	}
-	text.Set(src + "\nvar m = 2")
+	signal.Set(text, src+"\nvar m = 2")
 	p.Frame()
 	if host.code[0] != first || host.code[1] != second || len(second.painted.out) == 0 || !strings.HasSuffix(second.painted.text, "var m = 2") {
 		t.Fatal("lost syntax colors on the first frame of a streaming edit")
@@ -143,7 +145,7 @@ func TestRepeatedShellCallsFoldIndependently(t *testing.T) {
 	if _, ok := p.Find("shell  one"); ok {
 		t.Fatal("clicking the top icon did not fold the group")
 	}
-	messages.Set(slices.Concat(calls, []*protocol.ChatMessage{shell("four")}, tail))
+	signal.Set(messages, slices.Concat(calls, []*protocol.ChatMessage{shell("four")}, tail))
 	p.Settle(time.Second)
 	for _, cmd := range []string{"one", "two", "three", "four"} {
 		if _, ok := p.Find("shell  " + cmd); ok {

@@ -18,7 +18,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -200,14 +202,14 @@ func (m *model) startRace(tab string, f newSession) {
 			tab, _ = m.newLaunch(f)
 		}
 		l := m.launchOf(tab)
-		l.Starting.Set(false)
-		l.Err.Set(T("Comparing agents needs makod on this SSH host. Install it there, or start one agent."))
+		signal.Set(l.Starting, false)
+		signal.Set(l.Err, T("Comparing agents needs makod on this SSH host. Install it there, or start one agent."))
 		return
 	}
 	if tab != "" {
 		l := m.launchOf(tab)
-		l.Err.Set("")
-		l.Starting.Set(true)
+		signal.Set(l.Err, "")
+		signal.Set(l.Starting, true)
 	}
 
 	m.Races.seq++
@@ -223,10 +225,10 @@ func (m *model) startRace(tab string, f newSession) {
 		CreatedAt: now,
 		Starting:  len(targets),
 	}
-	m.Races.Groups.Update(func(list []raceGroup) []raceGroup {
+	signal.Update(m.Races.Groups, func(list []raceGroup) []raceGroup {
 		return append([]raceGroup{group}, list...)
 	})
-	m.Races.Active.Set(raceID)
+	signal.Set(m.Races.Active, raceID)
 
 	stamp, suffix := now.Format("20060102-150405"), raceSuffix()
 	remaining := len(targets)
@@ -265,7 +267,7 @@ func (m *model) startRace(tab string, f newSession) {
 					Worktree:  info.GetWorktree(),
 				}
 			}
-			m.Races.Groups.Update(func(list []raceGroup) []raceGroup {
+			signal.Update(m.Races.Groups, func(list []raceGroup) []raceGroup {
 				next := slices.Clone(list)
 				for i := range next {
 					if next[i].ID == raceID {
@@ -297,8 +299,8 @@ func (m *model) startRace(tab string, f newSession) {
 				tab, _ = m.newLaunch(f)
 			}
 			l := m.launchOf(tab)
-			l.Starting.Set(false)
-			l.Err.Set(T("Could not start any race session"))
+			signal.Set(l.Starting, false)
+			signal.Set(l.Err, T("Could not start any race session"))
 		})
 	}
 }
@@ -309,13 +311,13 @@ func (m *model) openRaceDialog() { m.openRaceDialogIn("") }
 // openRaceDialogIn opens the race dialog in the window owner names: ""
 // for the main window, or a Space window's spaceID.
 func (m *model) openRaceDialogIn(owner string) {
-	groups := ggui.Peek(m.Races.Groups)
-	if len(groups) > 0 && ggui.Peek(m.Races.Active) == "" {
-		m.Races.Active.Set(groups[0].ID)
+	groups := signal.Peek(m.Races.Groups)
+	if len(groups) > 0 && signal.Peek(m.Races.Active) == "" {
+		signal.Set(m.Races.Active, groups[0].ID)
 	}
-	m.Races.Owner.Set(owner)
+	signal.Set(m.Races.Owner, owner)
 	// raceDialog reads the diffs as it opens.
-	m.Races.Open.Set(true)
+	signal.Set(m.Races.Open, true)
 }
 
 // activeRace is the race the dialog shows: the one picked, or the newest.
@@ -354,28 +356,28 @@ func raceEntryIDs(entries []raceEntry) []string {
 // contestants' changes; the dialog then shows the newest race left.
 func (m *model) forgetRace(id string) {
 	st := m.Races
-	group, ok := raceGroupByID(ggui.Peek(st.Groups), id)
+	group, ok := raceGroupByID(signal.Peek(st.Groups), id)
 	if !ok {
 		return
 	}
 	ids := raceEntryIDs(group.Entries)
-	st.Groups.Update(func(list []raceGroup) []raceGroup { return removeRaceGroup(list, id) })
-	st.Changes.Update(func(cur map[string]*protocol.GitChanges) map[string]*protocol.GitChanges {
+	signal.Update(st.Groups, func(list []raceGroup) []raceGroup { return removeRaceGroup(list, id) })
+	signal.Update(st.Changes, func(cur map[string]*protocol.GitChanges) map[string]*protocol.GitChanges {
 		next := maps.Clone(cur)
 		maps.DeleteFunc(next, func(k string, _ *protocol.GitChanges) bool { return slices.Contains(ids, k) })
 		return next
 	})
-	st.Errs.Update(func(cur map[string]string) map[string]string {
+	signal.Update(st.Errs, func(cur map[string]string) map[string]string {
 		next := maps.Clone(cur)
 		maps.DeleteFunc(next, func(k, _ string) bool { return slices.Contains(ids, k) })
 		return next
 	})
-	if ggui.Peek(st.Active) == id {
+	if signal.Peek(st.Active) == id {
 		next := ""
-		if left := ggui.Peek(st.Groups); len(left) > 0 {
+		if left := signal.Peek(st.Groups); len(left) > 0 {
 			next = left[0].ID
 		}
-		st.Active.Set(next)
+		signal.Set(st.Active, next)
 	}
 }
 
@@ -383,15 +385,15 @@ func (m *model) forgetRace(id string) {
 // sessions, worktrees and branches stay as they are, and only the
 // comparison goes.
 func (m *model) dismissRace(id string) {
-	group, ok := raceGroupByID(ggui.Peek(m.Races.Groups), id)
-	if !ok || ggui.Peek(m.Races.Busy) == id || group.Starting > 0 {
+	group, ok := raceGroupByID(signal.Peek(m.Races.Groups), id)
+	if !ok || signal.Peek(m.Races.Busy) == id || group.Starting > 0 {
 		return
 	}
 	m.forgetRace(id)
 }
 
 func (m *model) refreshActiveRaceDiffs() {
-	group, ok := activeRace(ggui.Peek(m.Races.Groups), ggui.Peek(m.Races.Active))
+	group, ok := activeRace(signal.Peek(m.Races.Groups), signal.Peek(m.Races.Active))
 	if !ok {
 		return
 	}
@@ -409,7 +411,7 @@ func (m *model) refreshActiveRaceDiffs() {
 		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.GitChanges, error) {
 			return c.GitStatus(ctx, req)
 		}, func(ch *protocol.GitChanges, err error) {
-			m.Races.Errs.Update(func(cur map[string]string) map[string]string {
+			signal.Update(m.Races.Errs, func(cur map[string]string) map[string]string {
 				next := maps.Clone(cur)
 				if err != nil {
 					next[e.SessionID] = nodeErr(err)
@@ -421,7 +423,7 @@ func (m *model) refreshActiveRaceDiffs() {
 			if err != nil || ch == nil {
 				return
 			}
-			m.Races.Changes.Update(func(cur map[string]*protocol.GitChanges) map[string]*protocol.GitChanges {
+			signal.Update(m.Races.Changes, func(cur map[string]*protocol.GitChanges) map[string]*protocol.GitChanges {
 				next := maps.Clone(cur)
 				next[e.SessionID] = ch
 				return next
@@ -521,7 +523,7 @@ func (m *model) raceWinnerReady(winner raceEntry) (wt *protocol.Worktree, title,
 	if wt = m.raceWorktree(winner); wt == nil {
 		return nil, T("Could not merge winner"), T("Winning session has no worktree")
 	}
-	if s, ok := m.session(winner.SessionID); ok && ggui.Untrack(func() dotState { return m.dotOf(s) }) == dotWorking {
+	if s, ok := m.session(winner.SessionID); ok && signal.Untrack(func() dotState { return m.dotOf(s) }) == dotWorking {
 		return nil, Tf("%s is still working", targetLabel(winner.Target)),
 			T("Wait for it to finish, or stop it, before you pick it as the winner.")
 	}
@@ -535,10 +537,10 @@ func (m *model) raceWinnerReady(winner raceEntry) (wt *protocol.Worktree, title,
 // The question is asked in the window the race dialog is in, above it.
 func (m *model) askPickRaceWinner(groupID, winnerSessionID string) {
 	st := m.Races
-	if ggui.Peek(st.Busy) != "" {
+	if signal.Peek(st.Busy) != "" {
 		return
 	}
-	group, ok := raceGroupByID(ggui.Peek(st.Groups), groupID)
+	group, ok := raceGroupByID(signal.Peek(st.Groups), groupID)
 	if !ok {
 		return
 	}
@@ -546,7 +548,7 @@ func (m *model) askPickRaceWinner(groupID, winnerSessionID string) {
 	refuse := func(title, why string) {
 		m.toaster.Push(ui.Toast(title, why).Destructive())
 	}
-	if why := raceChanged(ggui.Peek(st.Groups), ask); why != "" {
+	if why := raceChanged(signal.Peek(st.Groups), ask); why != "" {
 		refuse(T("Could not merge winner"), why)
 		return
 	}
@@ -556,9 +558,9 @@ func (m *model) askPickRaceWinner(groupID, winnerSessionID string) {
 		refuse(title, why)
 		return
 	}
-	st.Busy.Set(groupID)
+	signal.Set(st.Busy, groupID)
 	m.readUncommitted(winner.NodeID, wt.GetPath(), func(ch *protocol.GitChanges, err error) {
-		st.Busy.Set("")
+		signal.Set(st.Busy, "")
 		if err != nil {
 			refuse(T("Could not read the winner's changes"), nodeErr(err))
 			return
@@ -569,7 +571,7 @@ func (m *model) askPickRaceWinner(groupID, winnerSessionID string) {
 			return
 		}
 		// The race may have changed while the files were read.
-		if why := raceChanged(ggui.Peek(st.Groups), ask); why != "" {
+		if why := raceChanged(signal.Peek(st.Groups), ask); why != "" {
 			refuse(T("Could not merge winner"), why)
 			return
 		}
@@ -578,7 +580,7 @@ func (m *model) askPickRaceWinner(groupID, winnerSessionID string) {
 			Title:  Tf("Merge %s and clean up %d other worktree(s)?", targetLabel(winner.Target), len(losers)),
 			Body:   raceWinnerBody(winner, wt, group.Prompt, dirty),
 			Action: T("Merge winner"),
-			Owner:  ggui.Peek(st.Owner),
+			Owner:  signal.Peek(st.Owner),
 			Run:    func() { m.applyRaceWinner(ask) },
 		})
 	})
@@ -598,18 +600,18 @@ type raceLoser struct {
 // changed since stops it before anything is committed.
 func (m *model) applyRaceWinner(ask raceAsk) {
 	st := m.Races
-	if ggui.Peek(st.Busy) != "" {
+	if signal.Peek(st.Busy) != "" {
 		return
 	}
 	stop := func(why string) {
-		st.Busy.Set("")
+		signal.Set(st.Busy, "")
 		m.toaster.Push(ui.Toast(T("Nothing was merged"), why+" "+T("Pick the winner again.")).Destructive())
 	}
-	if why := raceChanged(ggui.Peek(st.Groups), ask); why != "" {
+	if why := raceChanged(signal.Peek(st.Groups), ask); why != "" {
 		stop(why)
 		return
 	}
-	group, _ := raceGroupByID(ggui.Peek(st.Groups), ask.Group)
+	group, _ := raceGroupByID(signal.Peek(st.Groups), ask.Group)
 	winner, losers, _ := partitionRaceEntries(group.Entries, ask.Winner)
 	wt, title, why := m.raceWinnerReady(winner)
 	if why != "" {
@@ -621,9 +623,9 @@ func (m *model) applyRaceWinner(ask raceAsk) {
 		cleanup[i] = raceLoser{l, m.raceWorktree(l)}
 	}
 	node := m.remoteID(winner.NodeID)
-	st.Busy.Set(group.ID)
+	signal.Set(st.Busy, group.ID)
 	fail := func(title string, err error) {
-		st.Busy.Set("")
+		signal.Set(st.Busy, "")
 		m.toaster.Push(ui.Toast(title, nodeErr(err)).Destructive())
 	}
 	merge := func() {
@@ -635,7 +637,7 @@ func (m *model) applyRaceWinner(ask raceAsk) {
 				fail(T("Could not merge winner"), err)
 				return
 			}
-			st.Groups.Update(func(list []raceGroup) []raceGroup {
+			signal.Update(st.Groups, func(list []raceGroup) []raceGroup {
 				next := slices.Clone(list)
 				for i := range next {
 					if next[i].ID == group.ID {
@@ -660,18 +662,18 @@ func (m *model) applyRaceWinner(ask raceAsk) {
 			return
 		}
 		if key != ask.Files {
-			st.Busy.Set("")
+			signal.Set(st.Busy, "")
 			m.toaster.Push(ui.Toast(T("The winner's worktree changed"),
 				Tf("It had %d uncommitted file(s) when you were asked, and has %d now, or they changed. Nothing was committed or merged: pick the winner again.", ask.Count, dirty)).Destructive())
 			return
 		}
 		// What may have changed while the files were read.
-		if why := raceChanged(ggui.Peek(st.Groups), ask); why != "" {
+		if why := raceChanged(signal.Peek(st.Groups), ask); why != "" {
 			stop(why)
 			return
 		}
 		if _, title, why := m.raceWinnerReady(winner); why != "" {
-			st.Busy.Set("")
+			signal.Set(st.Busy, "")
 			m.toaster.Push(ui.Toast(title, why).Destructive())
 			return
 		}
@@ -695,7 +697,7 @@ func (m *model) applyRaceWinner(ask raceAsk) {
 // markRaceRemoved notes in race groupID that the loser session id ran in
 // was deleted.
 func (m *model) markRaceRemoved(groupID, id string) {
-	m.Races.Groups.Update(func(list []raceGroup) []raceGroup {
+	signal.Update(m.Races.Groups, func(list []raceGroup) []raceGroup {
 		next := slices.Clone(list)
 		for i := range next {
 			if next[i].ID != groupID {
@@ -721,7 +723,7 @@ func (m *model) markRaceRemoved(groupID, id string) {
 func (m *model) cleanUpRaceLosers(groupID string, losers []raceLoser) {
 	st := m.Races
 	if len(losers) == 0 {
-		st.Busy.Set("")
+		signal.Set(st.Busy, "")
 		return
 	}
 	ids := make([]string, len(losers))
@@ -732,7 +734,7 @@ func (m *model) cleanUpRaceLosers(groupID string, losers []raceLoser) {
 		var failed []string
 		removed := 0
 		report := func() {
-			st.Busy.Set("")
+			signal.Set(st.Busy, "")
 			if len(failed) > 0 {
 				m.toaster.Push(ui.Toast(Tf("Could not clean up %d race worktree(s)", len(failed)), strings.Join(failed, "\n")).Destructive())
 			}
@@ -782,13 +784,13 @@ func (m *model) cleanUpRaceLosers(groupID string, losers []raceLoser) {
 // On an SSH host without makod it says why no race runs there.
 func launchCompareMenu(m *model, l *launchState, where ggui.Readable[launchWhere], targets, picked ggui.Readable[[]string]) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		w, all, chosen := where.Get(), targets.Get(), picked.Get()
+		w, all, chosen := signal.Get(where), signal.Get(targets), signal.Get(picked)
 		if isShellTarget(w.Agent) {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		candidates := slices.DeleteFunc(slices.Clone(all), func(t string) bool { return t == w.Agent })
 		if len(candidates) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		m.sessions.nodes() // a host's makod, coming or going, changes what it can do
 		if m.directSSH(w.NodeID) {
@@ -796,18 +798,18 @@ func launchCompareMenu(m *model, l *launchState, where ggui.Readable[launchWhere
 				widget.Text(T("Compare")).Size(13).Color(skin.ExtraMuted).NoWrap()).Gap(6).Align(widget.AlignCenter)
 			return ui.Tooltip(widget.Box(chip).Pad(2, 4), T("Comparing agents needs makod on this SSH host: without it, a race's winner could not be merged, nor the other worktrees deleted."))
 		}
-		items := make([]ggui.Widget, 0, len(candidates)+2)
+		items := make([]ui.MenuEntry, 0, len(candidates)+2)
 		if len(chosen) > 0 {
 			items = append(items,
-				ui.MenuItem(T("Clear comparison"), func() {
-					l.Form.Update(func(cur newSession) newSession { cur.RaceTargets = nil; return cur })
+				ui.MenuItem(T("Clear comparison"), func(turn ggui.UI) {
+					turn.Update(l.Form, func(cur newSession) newSession { cur.RaceTargets = nil; return cur })
 				}),
 				ui.MenuSeparator(),
 			)
 		}
 		for _, c := range candidates {
-			items = append(items, ui.MenuItem(checked(targetLabel(c), slices.Contains(chosen, c)), func() {
-				l.Form.Update(func(cur newSession) newSession {
+			items = append(items, ui.MenuItem(checked(targetLabel(c), slices.Contains(chosen, c)), func(turn ggui.UI) {
+				turn.Update(l.Form, func(cur newSession) newSession {
 					cur.RaceTargets = toggled(cur.RaceTargets, c)
 					if len(cur.RaceTargets) > 0 {
 						// A race runs each agent in a worktree of its own,
@@ -836,12 +838,12 @@ func raceFooterButton(m *model) ggui.Widget { return raceButtonFor(m, "") }
 // Space window's header.
 func raceButtonFor(m *model, owner string) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		groups := m.Races.Groups.Get()
+		groups := signal.Get(m.Races.Groups)
 		if len(groups) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		tip := Tf("Compare agent races (%d)", len(groups))
-		btn := ui.ButtonWith(icon("columns-2").Color(skin.AccentBright), func() { m.openRaceDialogIn(owner) }).Ghost().Pad(6).Radius(6).Name(T("Compare agent races"))
+		btn := ui.ButtonWith(icon("columns-2").Color(skin.AccentBright), func(ggui.UI) { m.openRaceDialogIn(owner) }).Ghost().Pad(6).Radius(6).Name(T("Compare agent races"))
 		return ui.Tooltip(btn, tip)
 	})
 }
@@ -868,19 +870,19 @@ func raceDialog(m *model) ggui.Widget { return raceDialogFor(m, "") }
 // time, the one it was opened in.
 func raceDialogFor(m *model, owner string) ggui.Widget {
 	st := m.Races
-	open := ggui.Bind(func() bool { return st.Open.Get() && st.Owner.Get() == owner }, func(v bool) {
+	open := ggui.Bind(func(read ggui.Read) bool { return read.Get(st.Open) && read.Get(st.Owner) == owner }, func(turn ggui.UI, v bool) {
 		switch {
 		case v:
-			st.Owner.Set(owner)
-			st.Open.Set(true)
-		case ggui.Peek(st.Owner) == owner:
-			st.Open.Set(false)
+			turn.Set(st.Owner, owner)
+			turn.Set(st.Open, true)
+		case turn.Peek(st.Owner) == owner:
+			turn.Set(st.Open, false)
 		}
 	})
 	// What the dialog shows: the race picked, who in it has started, and
 	// who is at work, so a contestant that stops has its diff read again.
-	shown := ggui.Derived(func() string {
-		g, ok := activeRace(st.Groups.Get(), st.Active.Get())
+	shown := ggui.Derived(func(read ggui.Read) string {
+		g, ok := activeRace(read.Get(st.Groups), read.Get(st.Active))
 		if !ok {
 			return ""
 		}
@@ -897,25 +899,25 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 	})
 	// Its diffs are read again as it opens, when another race is picked,
 	// when a contestant joins the race shown, and when one stops working.
-	ggui.Effect(func() ggui.Cleanup {
-		if open.Get() && shown.Get() != "" {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if read.Get(open) && read.Get(shown) != "" {
 			m.refreshActiveRaceDiffs()
 		}
 		return nil
 	})
 	body := ggui.Reactive(func() ggui.Widget {
-		if !open.Get() {
-			return widget.Box()
+		if !signal.Get(open) {
+			return widget.EmptyBox()
 		}
-		groups := st.Groups.Get()
-		cur, ok := activeRace(groups, st.Active.Get())
+		groups := signal.Get(st.Groups)
+		cur, ok := activeRace(groups, signal.Get(st.Active))
 		if !ok {
 			return muted(widget.Text(T("No comparison races started yet. Pick Compare in a New session tab to run two or more agents side by side.")).Size(13))
 		}
-		changes := st.Changes.Get()
-		errs := st.Errs.Get()
+		changes := signal.Get(st.Changes)
+		errs := signal.Get(st.Errs)
 		sessions := m.sessions.list()
-		busy := st.Busy.Get()
+		busy := signal.Get(st.Busy)
 
 		raceID := cur.ID
 		topRow := []ggui.Widget{
@@ -925,8 +927,8 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 			topRow = append(topRow, ui.Spinner().Size(13).PauseWhenUnfocused(true), muted(widget.Text(Tf("Starting %d more agent(s)…", cur.Starting)).Size(12).NoWrap()))
 		}
 		topRow = append(topRow,
-			ui.Button(T("Refresh"), m.refreshActiveRaceDiffs).Ghost().Pad(4, 10).Radius(6),
-			ui.Tooltip(ui.Button(T("Dismiss race"), func() { m.dismissRace(raceID) }).Ghost().Pad(4, 10).Radius(6).
+			ui.Button(T("Refresh"), signal.Action(m.refreshActiveRaceDiffs)).Ghost().Pad(4, 10).Radius(6),
+			ui.Tooltip(ui.Button(T("Dismiss race"), func(ggui.UI) { m.dismissRace(raceID) }).Ghost().Pad(4, 10).Radius(6).
 				Disabled(busy == raceID || cur.Starting > 0),
 				T("Forget this race. Its sessions, worktrees and branches stay as they are.")),
 		)
@@ -1003,8 +1005,8 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 						cardRows = append(cardRows, widget.Box(row).Pad(2, 4))
 						continue
 					}
-					cardRows = append(cardRows, ui.ButtonWith(row, func() {
-						open.Set(false)
+					cardRows = append(cardRows, ui.ButtonWith(row, func(turn ggui.UI) {
+						turn.Set(open, false)
 						wt := cmp.Or(s.GetWorktree(), e.Worktree)
 						from := diffTab{Root: fileRoot{Node: s.GetNodeId(), Path: s.GetProject()}, Repo: s.GetProject(), Base: wt.GetBase()}
 						m.openDiffIn(m.layout.spaceWindow(owner), from, file)
@@ -1023,8 +1025,8 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 			var footer []ggui.Widget
 			if hasSess {
 				id := e.SessionID
-				footer = append(footer, ui.Button(T("Open session"), func() {
-					open.Set(false)
+				footer = append(footer, ui.Button(T("Open session"), func(turn ggui.UI) {
+					turn.Set(open, false)
 					m.openRaceSession(owner, id)
 				}).Outline().Pad(4, 10).Radius(6))
 			}
@@ -1033,7 +1035,7 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 					Fill(skin.DotRunning.Alpha(0.15)).Radius(6).Pad(4, 8))
 			} else if cur.WinnerID == "" && !e.Removed {
 				id := e.SessionID
-				footer = append(footer, ui.Button(T("Pick winner & merge"), func() {
+				footer = append(footer, ui.Button(T("Pick winner & merge"), func(ggui.UI) {
 					m.askPickRaceWinner(raceID, id)
 				}).Pad(4, 10).Radius(6).Disabled(busy != "" || cur.Starting > 0))
 			}
@@ -1065,6 +1067,6 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 			cardRow,
 		).Gap(12).Stretch()
 	})
-	content := widget.Box(skin.Scroll(body).Shrink()).MaxHeight(raceDialogMaxHeight)
-	return keyedDialog(open, content).Title(T("Compare agent races")).Width(760)
+	content := widget.Box(widget.HugY(skin.Scroll(body))).MaxHeight(raceDialogMaxHeight)
+	return surface.Present(open, ui.Dialog(T("Compare agent races"), skin.ScrollControls(content)).Width(760))
 }

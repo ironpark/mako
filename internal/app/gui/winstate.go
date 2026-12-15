@@ -3,6 +3,7 @@ package gui
 import (
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
@@ -44,7 +45,7 @@ func (m *model) builtinNodeStates() map[string]*nodeState {
 
 // nodeState is n's state, made the first time it is asked for.
 func (m *model) nodeState(n *layoutdoc.Node) *nodeState {
-	return m.layout.nodeState(n, ggui.Peek(m.Prefs))
+	return m.layout.nodeState(n, signal.Peek(m.Prefs))
 }
 
 // resting is the size n takes until its edge is dragged: the one kept, or
@@ -60,7 +61,7 @@ func (st *nodeState) resting(n *layoutdoc.Node, p prefs) float64 {
 // restingSize is the size the node of the ID takes until its edge is
 // dragged, or fallback when the document does not size it.
 func (m *model) restingSize(id string, fallback float64) float64 {
-	return m.layout.restingSize(id, ggui.Peek(m.Prefs), fallback)
+	return m.layout.restingSize(id, signal.Peek(m.Prefs), fallback)
 }
 
 // setWindowDoc shows d: the sizes not dragged on this device follow it,
@@ -68,7 +69,7 @@ func (m *model) restingSize(id string, fallback float64) float64 {
 // showed is gone, and every node but the sidebar and the right panel
 // starts afresh.
 func (m *model) setWindowDoc(d *layoutdoc.Doc) {
-	m.layout.setWindowDoc(d, ggui.Peek(m.Prefs))
+	m.layout.setWindowDoc(d, signal.Peek(m.Prefs))
 }
 
 // changedStack says whether stack n differs from what it was, p: its
@@ -97,14 +98,14 @@ func (m *model) blockShown(name string) bool {
 		if n.Collapsible && (n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode) && !m.chrome.panelVisible(n.ID == layoutdoc.DetailsNode) {
 			return false
 		}
-		if n.Collapsible && !m.nodeState(n).open.Get() {
+		if n.Collapsible && !signal.Get(m.nodeState(n).open) {
 			return false
 		}
 		// A sidebar page's aside stands in the right panel, over what it holds.
 		if n.ID == layoutdoc.DetailsNode && n.Sized() && activeAside(m, m.chrome.SidebarPage) != "" {
 			return false
 		}
-		if n.Kind == layoutdoc.KindStack && n.Children[layoutdoc.StackIndex(n, m.nodeState(n).active.Get())] != path[i+1] {
+		if n.Kind == layoutdoc.KindStack && n.Children[layoutdoc.StackIndex(n, signal.Get(m.nodeState(n).active))] != path[i+1] {
 			return false
 		}
 	}
@@ -114,10 +115,10 @@ func (m *model) blockShown(name string) bool {
 // revealBlock shows the block wherever the document placed it: the nodes
 // it is in opened, and its stack showing it.
 func (m *model) revealBlock(name string) {
-	for _, n := range ggui.Peek(m.layout.WinDoc).BlockPath(name) {
+	for _, n := range signal.Peek(m.layout.WinDoc).BlockPath(name) {
 		if n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode {
-			m.chrome.preferDetails.Set(n.ID == layoutdoc.DetailsNode)
+			signal.Set(m.chrome.preferDetails, n.ID == layoutdoc.DetailsNode)
 		}
 	}
-	m.layout.revealBlock(name, ggui.Peek(m.Prefs))
+	m.layout.revealBlock(name, signal.Peek(m.Prefs))
 }

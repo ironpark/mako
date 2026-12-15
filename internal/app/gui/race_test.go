@@ -6,8 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -138,13 +137,13 @@ func TestActiveRace(t *testing.T) {
 func TestSetAgentDropsTheComparison(t *testing.T) {
 	m := model{sessions: &sessionViewState{launches: map[string]*launchState{}}}
 	l := m.launchOf(launchPrefix + "1")
-	l.Form.Set(newSession{Agent: "claude", RaceTargets: []string{"codex", "agy"}})
+	signal.Set(l.Form, newSession{Agent: "claude", RaceTargets: []string{"codex", "agy"}})
 	l.setAgent("claude")
-	if got := ggui.Peek(l.Form).RaceTargets; len(got) != 2 {
+	if got := signal.Peek(l.Form).RaceTargets; len(got) != 2 {
 		t.Fatalf("the same agent dropped the comparison: %v", got)
 	}
 	l.setAgent("shell")
-	if f := ggui.Peek(l.Form); f.Agent != "shell" || f.RaceTargets != nil {
+	if f := signal.Peek(l.Form); f.Agent != "shell" || f.RaceTargets != nil {
 		t.Fatalf("form %+v after picking a shell", f)
 	}
 }
@@ -202,39 +201,39 @@ func TestRaceFilesKeyFollowsEveryFile(t *testing.T) {
 func TestDismissRaceForgetsOnlyTheComparison(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1"}, {Id: "s2"}, {Id: "s3"}})
-	m.Races.Groups.Set([]raceGroup{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1"}, {Id: "s2"}, {Id: "s3"}})
+	signal.Set(m.Races.Groups, []raceGroup{
 		{ID: "race-2", Entries: []raceEntry{{SessionID: "s3"}}, Starting: 1},
 		{ID: "race-1", Entries: []raceEntry{{SessionID: "s1"}, {SessionID: "s2"}}},
 	})
-	m.Races.Active.Set("race-1")
-	m.Races.Changes.Set(map[string]*protocol.GitChanges{"s1": {}, "s3": {}})
-	m.Races.Errs.Set(map[string]string{"s2": "offline"})
+	signal.Set(m.Races.Active, "race-1")
+	signal.Set(m.Races.Changes, map[string]*protocol.GitChanges{"s1": {}, "s3": {}})
+	signal.Set(m.Races.Errs, map[string]string{"s2": "offline"})
 
-	m.Races.Busy.Set("race-1")
+	signal.Set(m.Races.Busy, "race-1")
 	m.dismissRace("race-1")
-	if len(ggui.Peek(m.Races.Groups)) != 2 {
+	if len(signal.Peek(m.Races.Groups)) != 2 {
 		t.Fatal("a race was dismissed while its winner was merged")
 	}
-	m.Races.Busy.Set("")
+	signal.Set(m.Races.Busy, "")
 	m.dismissRace("race-2")
-	if len(ggui.Peek(m.Races.Groups)) != 2 {
+	if len(signal.Peek(m.Races.Groups)) != 2 {
 		t.Fatal("a race was dismissed while its agents were starting")
 	}
 	m.dismissRace("race-1")
-	if groups := ggui.Peek(m.Races.Groups); len(groups) != 1 || groups[0].ID != "race-2" {
+	if groups := signal.Peek(m.Races.Groups); len(groups) != 1 || groups[0].ID != "race-2" {
 		t.Fatalf("groups after dismissing race-1 = %+v", groups)
 	}
-	if got := ggui.Peek(m.Races.Active); got != "race-2" {
+	if got := signal.Peek(m.Races.Active); got != "race-2" {
 		t.Fatalf("active race = %q, want race-2", got)
 	}
-	if ch := ggui.Peek(m.Races.Changes); len(ch) != 1 || ch["s3"] == nil {
+	if ch := signal.Peek(m.Races.Changes); len(ch) != 1 || ch["s3"] == nil {
 		t.Fatalf("changes left = %v", ch)
 	}
-	if len(ggui.Peek(m.Races.Errs)) != 0 {
-		t.Fatalf("errors left = %v", ggui.Peek(m.Races.Errs))
+	if len(signal.Peek(m.Races.Errs)) != 0 {
+		t.Fatalf("errors left = %v", signal.Peek(m.Races.Errs))
 	}
-	if len(ggui.Peek(m.sessions.Sessions)) != 3 {
+	if len(signal.Peek(m.sessions.Sessions)) != 3 {
 		t.Fatal("dismissing a race stopped its sessions")
 	}
 }
@@ -243,19 +242,19 @@ func TestNoRaceStartsOnAnSSHHostWithoutMakod(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	useEnglish(t)
 	m := newModel(config.Default(), "")
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
 	f := newSession{NodeID: "ssh:box", Project: "~/repo", Agent: "claude", RaceTargets: []string{"codex"}, Prompt: "Fix it", Worktree: true}
 	tab, l := m.newLaunch(f)
 	m.startRace(tab, f)
-	if len(ggui.Peek(m.Races.Groups)) != 0 {
+	if len(signal.Peek(m.Races.Groups)) != 0 {
 		t.Fatal("a race was started on an SSH host without makod")
 	}
-	if err := ggui.Peek(l.Err); !strings.Contains(err, "makod") || ggui.Peek(l.Starting) {
-		t.Fatalf("launch tab err=%q starting=%v", err, ggui.Peek(l.Starting))
+	if err := signal.Peek(l.Err); !strings.Contains(err, "makod") || signal.Peek(l.Starting) {
+		t.Fatalf("launch tab err=%q starting=%v", err, signal.Peek(l.Starting))
 	}
 
 	// With makod on the host, the same race is let start.
-	m.sessions.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
 	if m.directSSH("ssh:box") {
 		t.Fatal("a host with makod taken for one without")
 	}
@@ -268,18 +267,18 @@ func TestSpaceWindowCloseClearsRaceDialogAndOpenDiffClearsSidebarPage(t *testing
 	if sw == nil {
 		t.Fatal("expected space window state")
 	}
-	sw.sidebarPage.Set(sidebarPageInbox)
+	signal.Set(sw.sidebarPage, sidebarPageInbox)
 	m.openDiffIn(sw, diffTab{Root: fileRoot{Node: "n", Path: "/repo"}, Repo: "/repo"}, &protocol.GitFile{Path: "a.go", Status: protocol.GitModified})
-	if got := ggui.Peek(sw.sidebarPage); got != "" {
+	if got := signal.Peek(sw.sidebarPage); got != "" {
 		t.Fatalf("openDiffIn left sidebarPage = %q, want empty", got)
 	}
 
 	m.openRaceDialogIn(allSpaceID)
-	if !ggui.Peek(m.Races.Open) || ggui.Peek(m.Races.Owner) != allSpaceID {
-		t.Fatalf("race dialog open=%v owner=%q", ggui.Peek(m.Races.Open), ggui.Peek(m.Races.Owner))
+	if !signal.Peek(m.Races.Open) || signal.Peek(m.Races.Owner) != allSpaceID {
+		t.Fatalf("race dialog open=%v owner=%q", signal.Peek(m.Races.Open), signal.Peek(m.Races.Owner))
 	}
 	m.closeSpaceWindow(allSpaceID)
-	if ggui.Peek(m.Races.Open) || ggui.Peek(m.Races.Owner) != "" {
-		t.Fatalf("after closing space window: race dialog open=%v owner=%q", ggui.Peek(m.Races.Open), ggui.Peek(m.Races.Owner))
+	if signal.Peek(m.Races.Open) || signal.Peek(m.Races.Owner) != "" {
+		t.Fatalf("after closing space window: race dialog open=%v owner=%q", signal.Peek(m.Races.Open), signal.Peek(m.Races.Owner))
 	}
 }

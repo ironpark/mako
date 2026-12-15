@@ -12,7 +12,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -46,9 +48,9 @@ func newHomeMigrateState() *homeMigrateState {
 // agents.
 func isolateHomeCard(m *model) ggui.Widget {
 	base, _ := agentspec.IsolatedHomeBase()
-	on := ggui.Bind(func() bool {
-		return m.settings.IsolateHome.Get()
-	}, func(v bool) {
+	on := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(m.settings.IsolateHome)
+	}, func(turn ggui.UI, v bool) {
 		m.requestIsolateHome(v)
 	})
 	return card(row(
@@ -64,7 +66,7 @@ func isolateHomeCard(m *model) ggui.Widget {
 // nothing exists yet.
 func (m *model) requestIsolateHome(isolate bool) {
 	linked := m.link != nil && m.link.isLinked()
-	ggui.Async(func() (*protocol.AgentHomeInfo, error) {
+	signal.Async(func() (*protocol.AgentHomeInfo, error) {
 		if linked {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -101,13 +103,13 @@ func (m *model) requestIsolateHome(isolate bool) {
 		}
 		if info.GetSavedSessions() > 0 || info.GetHasConfig() {
 			h := m.settings.HomeMigrate
-			h.TargetIsolate.Set(isolate)
-			h.Info.Set(info)
-			h.CopyConfig.Set(info.GetHasConfig())
-			h.MoveSessions.Set(info.GetSavedSessions() > 0)
-			h.Busy.Set(false)
-			h.Err.Set("")
-			h.Open.Set(true)
+			signal.Set(h.TargetIsolate, isolate)
+			signal.Set(h.Info, info)
+			signal.Set(h.CopyConfig, info.GetHasConfig())
+			signal.Set(h.MoveSessions, info.GetSavedSessions() > 0)
+			signal.Set(h.Busy, false)
+			signal.Set(h.Err, "")
+			signal.Set(h.Open, true)
 			return
 		}
 		m.persistIsolateHome(isolate)
@@ -116,29 +118,29 @@ func (m *model) requestIsolateHome(isolate bool) {
 
 func (m *model) applyHomeMigration(migrate bool) {
 	h := m.settings.HomeMigrate
-	if ggui.Peek(h.Busy) {
+	if signal.Peek(h.Busy) {
 		return
 	}
-	isolate := ggui.Peek(h.TargetIsolate)
+	isolate := signal.Peek(h.TargetIsolate)
 	if !migrate {
-		h.Open.Set(false)
+		signal.Set(h.Open, false)
 		m.persistIsolateHome(isolate)
 		return
 	}
-	copyCfg := ggui.Peek(h.CopyConfig)
-	moveSess := ggui.Peek(h.MoveSessions)
+	copyCfg := signal.Peek(h.CopyConfig)
+	moveSess := signal.Peek(h.MoveSessions)
 	if !copyCfg && !moveSess {
-		h.Open.Set(false)
+		signal.Set(h.Open, false)
 		m.persistIsolateHome(isolate)
 		return
 	}
 	if m.link == nil || !m.link.isLinked() {
-		h.Err.Set(T("Connect to the daemon before migrating data."))
+		signal.Set(h.Err, T("Connect to the daemon before migrating data."))
 		return
 	}
-	h.Busy.Set(true)
-	h.Err.Set("")
-	ggui.Async(func() (*protocol.AgentHomeMigrated, error) {
+	signal.Set(h.Busy, true)
+	signal.Set(h.Err, "")
+	signal.Async(func() (*protocol.AgentHomeMigrated, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		c, err := m.link.client(ctx)
@@ -151,12 +153,12 @@ func (m *model) applyHomeMigration(migrate bool) {
 			MoveSessions: moveSess,
 		})
 	}, func(res *protocol.AgentHomeMigrated, err error) {
-		h.Busy.Set(false)
+		signal.Set(h.Busy, false)
 		if err != nil {
-			h.Err.Set(err.Error())
+			signal.Set(h.Err, err.Error())
 			return
 		}
-		h.Open.Set(false)
+		signal.Set(h.Open, false)
 		m.persistIsolateHome(isolate)
 		if res.GetMovedSessions() > 0 {
 			m.toaster.Push(ui.Toast(
@@ -174,14 +176,14 @@ func (m *model) persistIsolateHome(isolate bool) {
 		return config.MergeReport{}, nil
 	})
 	if err != nil {
-		m.settings.HostNote.Set(Tf("Could not save: %v", err))
+		signal.Set(m.settings.HostNote, Tf("Could not save: %v", err))
 		return
 	}
 	m.applyImmediateSave(res)
 	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
-	existing := slices.Collect(maps.Keys(ggui.Peek(m.settings.AgentCatalogs)))
+	existing := slices.Collect(maps.Keys(signal.Peek(m.settings.AgentCatalogs)))
 	slices.Sort(existing)
 	m.settings.reconcileCatalogs(m.cfg)
 	if m.link != nil && m.link.isLinked() {
@@ -189,17 +191,17 @@ func (m *model) persistIsolateHome(isolate bool) {
 			m.loadAgentCatalog(agentName, true)
 		}
 	}
-	m.settings.HostNote.Set(T("Saved. Sessions started from now on use it."))
+	signal.Set(m.settings.HostNote, T("Saved. Sessions started from now on use it."))
 }
 
 func homeMigrateDialog(m *model) ggui.Widget {
 	h := m.settings.HomeMigrate
 	hasErr := ggui.Map(h.Err, func(s string) bool { return s != "" })
 	body := ggui.Reactive(func() ggui.Widget {
-		info := h.Info.Get()
-		isolate := h.TargetIsolate.Get()
+		info := signal.Get(h.Info)
+		isolate := signal.Get(h.TargetIsolate)
 		if info == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		desc := T("Mako will move its tracked sessions and copy configuration to its isolated home directory. Sessions outside Mako are left untouched.")
 		if !isolate {
@@ -230,20 +232,20 @@ func homeMigrateDialog(m *model) ggui.Widget {
 				return widget.TextOf(h.Err).Size(12).Color(skin.DotDown)
 			}),
 			widget.Row(
-				ui.Button(T("Cancel"), func() { h.Open.Set(false) }).Outline().BindDisabled(h.Busy),
+				ui.Button(T("Cancel"), func(turn ggui.UI) { turn.Set(h.Open, false) }).Outline().BindDisabled(h.Busy),
 				widget.Spacer(),
-				ui.Button(T("Switch without migrating"), func() { m.applyHomeMigration(false) }).Outline().BindDisabled(h.Busy),
-				ui.Button(T("Migrate & apply"), func() { m.applyHomeMigration(true) }).BindDisabled(h.Busy),
+				ui.Button(T("Switch without migrating"), func(ggui.UI) { m.applyHomeMigration(false) }).Outline().BindDisabled(h.Busy),
+				ui.Button(T("Migrate & apply"), func(ggui.UI) { m.applyHomeMigration(true) }).BindDisabled(h.Busy),
 			).Gap(8).Align(widget.AlignCenter),
 		)
 		return widget.Column(rows...).Gap(14).Stretch()
 	})
 	title := ggui.Reactive(func() ggui.Widget {
 		txt := T("Use isolated Mako home?")
-		if !h.TargetIsolate.Get() {
+		if !signal.Get(h.TargetIsolate) {
 			txt = T("Use default home directory?")
 		}
 		return widget.Text(txt).Size(15).Weight(ggui.WeightSemibold)
 	})
-	return keyedDialog(h.Open, widget.Column(title, body).Gap(12).Stretch()).CloseButton(false).Width(500)
+	return surface.Present(h.Open, ui.Dialog("", skin.ScrollControls(widget.Column(title, body).Gap(12).Stretch())).CloseButton(false).Width(500))
 }

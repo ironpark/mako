@@ -211,14 +211,14 @@ func pathLineFor(host pageHost, display, target, note string) ggui.Widget {
 	if host.m != nil && target != "" {
 		dest := target
 		t := widget.Text(display).Size(12.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()
-		tap := widget.Tap(t, func() {
+		tap := widget.Tap(t, func(ggui.UI) {
 			if ggui.CurrentMods().Cmd() {
 				host.openLiteralPathExternal(dest, 0)
 				return
 			}
 			host.openLiteralPath(dest, 0)
 		}).Cursor(ggui.CursorShapePointer)
-		label = ui.ContextMenuFunc(tap, func() []ggui.Widget { return host.literalPathMenu(dest, 0) }).Name(display)
+		label = ui.ContextMenuFunc(tap, func() []ui.MenuEntry { return host.literalPathMenu(dest, 0) }).Name(display)
 	} else {
 		label = widget.Text(display).Size(12.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis().Selectable()
 	}
@@ -237,15 +237,15 @@ func pathLineFor(host pageHost, display, target, note string) ggui.Widget {
 func fetchURLChip(host pageHost, in map[string]any) ggui.Widget {
 	u := scalar(in["url"])
 	if u == "" {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	var val ggui.Widget = widget.Text(u).Size(12).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis().Selectable()
 	if host.m != nil {
 		tap := widget.Tap(
 			widget.Text(u).Size(12).Font(ggui.DefaultMonoFont()).Color(skin.AccentBright).NoWrap().Ellipsis(),
-			func() { host.Open(u) },
+			func(ggui.UI) { host.Open(u) },
 		).Cursor(ggui.CursorShapePointer)
-		val = ui.ContextMenuFunc(tap, func() []ggui.Widget { return host.LinkMenu(u) }).Name(u)
+		val = ui.ContextMenuFunc(tap, func() []ui.MenuEntry { return host.LinkMenu(u) }).Name(u)
 	}
 	return widget.Row(
 		widget.Text("url").Size(11).Color(skin.ExtraMuted).NoWrap(),
@@ -405,7 +405,7 @@ func codeView(m *model, path, src string) ggui.Widget {
 // scrolled caps w at maxToolHeight, scrolling what is over; shorter, it
 // is as tall as it is.
 func scrolled(w ggui.Widget) ggui.Widget {
-	return widget.Box(skin.Scroll(w).Shrink()).MaxHeight(maxToolHeight)
+	return widget.Box(widget.HugY(skin.Scroll(w))).MaxHeight(maxToolHeight)
 }
 
 // editDiff is an edit's change as diff lines, the words that differ marked.
@@ -567,7 +567,7 @@ func fieldChips(in map[string]any, keys ...string) ggui.Widget {
 		).Gap(6).Align(widget.AlignCenter))
 	}
 	if len(chips) == 0 {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return widget.Column(chips...).Gap(4).Stretch()
 }
@@ -599,7 +599,7 @@ func scalar(v any) string {
 // proseBlock is text the agent wrote for another, as a muted paragraph.
 func proseBlock(s string) ggui.Widget {
 	if strings.TrimSpace(s) == "" {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return scrolled(toolFrame(widget.Text(strings.TrimSpace(s)).Size(12.5).LineHeight(1.45).Selectable()).Pad(8, 10))
 }
@@ -1077,7 +1077,7 @@ func labeledChips(pairs [][2]string) ggui.Widget {
 		).Gap(6).Align(widget.AlignCenter))
 	}
 	if len(rows) == 0 {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	return widget.Column(rows...).Gap(4).Stretch()
 }

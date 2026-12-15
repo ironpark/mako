@@ -23,7 +23,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/sys/secretseal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
@@ -137,7 +139,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 		}
 	}
 	setTheme := func(theme string) func() {
-		return func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = theme; return p }) }
+		return func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = theme; return p }) }
 	}
 
 	return wdfx.Run(ggwd.HandlerFunc(func(ev ggwd.Event) error {
@@ -152,12 +154,12 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			// platform's monospaced font so the grid lines up as it will.
 			ggui.SetDefaultMonoFont(gofont.Mono())
 			m = newModel(cfg, addr)
-			saved := ggui.Peek(m.Prefs)
+			saved := signal.Peek(m.Prefs)
 			agentsRoot := fileRoot{Node: "preview", Path: "/workspace/mako"}
 			if agentsOnly {
 				i18n.Set(i18n.Resolve(saved.Language))
-				m.chrome.DetailTab.Set(agentsTab)
-				m.sessions.ProjectAgents.Set(projectAgentsView{Root: agentsRoot, Data: projectAgentsPreviewData(agentsRoot), Loaded: true, Updated: time.Now()})
+				signal.Set(m.chrome.DetailTab, agentsTab)
+				signal.Set(m.sessions.ProjectAgents, projectAgentsView{Root: agentsRoot, Data: projectAgentsPreviewData(agentsRoot), Loaded: true, Updated: time.Now()})
 			}
 			window, session := filepath.Join(dir, "backdrop-window.png"), filepath.Join(dir, "backdrop-session.png")
 			// MAKO_PREVIEW_BROWSER names a folder of this machine, which a
@@ -181,8 +183,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}
 				if settingsOnly {
 					sidebarPreview(m) // projects and spaces for the pages to list
-					m.settings.Page.Set("settings")
-					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Stack(widget.Box().Fill(skin.SolidBg), settingsDialog(m)).Expand())
+					signal.Set(m.settings.Page, "settings")
+					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), settingsDialog(m)).Expand())
 				}
 				if chatOnly {
 					return ggui.Provide(ggui.ReducedMotionKey, true, widget.Box(chatPreview(m)).Fill(skin.Surface0))
@@ -242,7 +244,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					id := m.layout.peekActiveTab()
 					chat := m.chatState(id)
 					chat.loading = true
-					chat.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{
+					signal.Set(chat.result, chatResult{Loaded: true, Chat: &protocol.Chat{
 						Supported: true, Conversation: "preview",
 						Messages: []*protocol.ChatMessage{
 							{Role: "user", Text: "Add a chat view while keeping the terminal session running."},
@@ -260,7 +262,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() {
 					id := m.layout.peekActiveTab()
 					chat := m.chatState(id)
-					v := ggui.Peek(chat.result)
+					v := signal.Peek(chat.result)
 					v.Chat = proto.CloneOf(v.Chat) // the result held is shared
 					for _, cmd := range []string{"ls internal", "go vet ./...", "go test ./internal/gui", "git status --short"} {
 						v.Chat.Messages = append(v.Chat.Messages, &protocol.ChatMessage{Role: "tool", Tool: "Bash", Kind: protocol.ToolShell, Detail: cmd, Text: `{"command": ` + strconv.Quote(cmd) + `}`})
@@ -277,11 +279,11 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 							{Minutes: protocol.FiveHours, Used: 23, Resets: time.Now().Add(2*time.Hour + 10*time.Minute).Unix()},
 							{Minutes: protocol.Week, Used: 84, Resets: time.Now().Add(76 * time.Hour).Unix()},
 						}}
-					chat.result.Set(v)
+					signal.Set(chat.result, v)
 					usage := m.usageState(id)
 					usage.loading = true
-					usage.usage.Set(v.Chat.GetUsage())
-					m.sessions.Sessions.Set(previewStatus(m.sessions.peekList(), id))
+					signal.Set(usage.usage, v.Chat.GetUsage())
+					signal.Set(m.sessions.Sessions, previewStatus(m.sessions.peekList(), id))
 					unread := map[string]bool{}
 					for _, s := range m.sessions.peekList() {
 						unread[s.GetId()] = s.GetStatus() == protocol.AgentDone
@@ -296,7 +298,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() {
 					a := previewSecretApproval()
 					setPreviewApproval(m, a)
-					m.secretDraftOf(m.layout.peekActiveTab(), a).text.Set("ghp_preview")
+					signal.Set(m.secretDraftOf(m.layout.peekActiveTab(), a).text, "ghp_preview")
 				}), frames(5), shot("02-chat-approval-secret"),
 				// A dialog in the terminal no hook holds, as a folder's trust.
 				do(func() {
@@ -312,21 +314,21 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() {
 					id := m.layout.peekActiveTab()
 					chat := m.chatState(id)
-					v := ggui.Peek(chat.result)
+					v := signal.Peek(chat.result)
 					v.Chat = proto.CloneOf(v.Chat)
 					v.Chat.Messages = append(v.Chat.Messages[:4], previewTools()...)
-					chat.result.Set(v)
+					signal.Set(chat.result, v)
 					open := map[string]bool{}
 					for _, msg := range v.Chat.Messages {
 						open[chatMessageKey(msg)] = msg.GetRole() == "tool"
 					}
-					chat.tools.Set(open)
+					signal.Set(chat.tools, open)
 				}),
 				frames(30), shot("02-chat-tools"),
 				do(func() {
 					id := m.layout.peekActiveTab()
 					m.setChatMode(id, false)
-					m.sessions.Sessions.Set(previewStatus(m.sessions.peekList(), id))
+					signal.Set(m.sessions.Sessions, previewStatus(m.sessions.peekList(), id))
 				}),
 				frames(5), shot("02-terminal-approval"),
 				do(func() {
@@ -343,31 +345,31 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				until("its terminal", func() bool { return slices.Contains(m.sessions.peekAttached(), m.layout.peekActiveTab()) }),
 				frames(30), shot("03-split"),
 				// The pane in hand marked, as the settings may ask.
-				do(func() { m.Prefs.Update(func(p prefs) prefs { p.PaneGlow = true; return p }) }), frames(4), shot("03-split-outline"),
-				do(func() { m.Prefs.Update(func(p prefs) prefs { p.PaneGlow = false; return p }) }),
+				do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.PaneGlow = true; return p }) }), frames(4), shot("03-split-outline"),
+				do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.PaneGlow = false; return p }) }),
 				// The project's files, a folder open and a file previewed.
 				do(func() {
-					r := ggui.Untrack(m.filesRoot)
+					r := signal.Untrack(m.filesRoot)
 					dir := joinPath(r.Path, "internal")
 					m.toggleDir(fileItem{Key: dirKey(r.Node, dir), Node: r.Node, Path: dir, Dir: true})
 					readme := joinPath(r.Path, "README.md")
 					m.openPreview(fileItem{Key: dirKey(r.Node, readme), Node: r.Node, Path: readme, Name: "README.md"})
 				}),
-				until("the preview", func() bool { return !ggui.Peek(m.files.Preview).Loading }),
+				until("the preview", func() bool { return !signal.Peek(m.files.Preview).Loading }),
 				frames(5), shot("03-files"),
 				// Files of a few kinds, each with its type's icon.
 				do(func() {
-					r := ggui.Untrack(m.filesRoot)
+					r := signal.Untrack(m.filesRoot)
 					for _, sub := range []string{"internal", "internal/gitops"} {
 						dir := joinPath(r.Path, sub)
 						m.toggleDir(fileItem{Key: dirKey(r.Node, dir), Node: r.Node, Path: dir, Dir: true})
 					}
-					m.files.Preview.Set(filePreview{})
+					signal.Set(m.files.Preview, filePreview{})
 				}),
 				frames(30), shot("03-file-icons"),
 				// README.md opened in a tab of its own.
 				do(func() {
-					r := ggui.Untrack(m.filesRoot)
+					r := signal.Untrack(m.filesRoot)
 					readme := joinPath(r.Path, "README.md")
 					m.openFile(fileItem{Key: dirKey(r.Node, readme), Node: r.Node, Path: readme, Name: "README.md"})
 				}),
@@ -375,11 +377,14 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				frames(60), shot("03-file-tab"),
 				do(m.toggleSelectedPreview), frames(30), shot("03-markdown-preview"),
 				do(m.toggleSelectedPreview), do(m.openPalette), frames(10), shot("03-palette"),
-				do(func() { m.pickers.PaletteQuery.Set("side") }), frames(4), shot("03-palette-search"),
-				do(func() { m.pickers.PaletteOpen.Set(false); m.ext.Open.Set(true) }),
-				until("the extension store", func() bool { r := ggui.Peek(m.ext.Results); return r.Listings != nil || r.Err != "" }),
+				do(func() { signal.Set(m.pickers.PaletteQuery, "side") }), frames(4), shot("03-palette-search"),
+				do(func() { signal.Set(m.pickers.PaletteOpen, false); signal.Set(m.ext.Open, true) }),
+				until("the extension store", func() bool { r := signal.Peek(m.ext.Results); return r.Listings != nil || r.Err != "" }),
 				frames(10), shot("03-extensions"),
-				do(func() { m.ext.Open.Set(false); m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupMachine }) }), frames(10), shot("03-sidebar-machine"),
+				do(func() {
+					signal.Set(m.ext.Open, false)
+					m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupMachine })
+				}), frames(10), shot("03-sidebar-machine"),
 				do(func() { m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentCompact = agentGroupNone, true }) }), frames(4), shot("03-sidebar-compact"),
 				do(func() { m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentCompact = agentGroupFolder, false }) }), frames(2),
 				do(func() { m.togglePin(m.sessions.peekList()[0].GetId()) }), frames(4), shot("03-sidebar-pinned"),
@@ -402,13 +407,13 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}),
 				frames(2), shot("03-drag"),
 				do(func() { p.Release(ggui.Pt(float64(width)/2, headerHeight/2)) }),
-				do(func() { m.chrome.DetailTab.Set(gitTab) }), frames(30), shot("03-changes"),
+				do(func() { signal.Set(m.chrome.DetailTab, gitTab) }), frames(30), shot("03-changes"),
 				// The history of a project on this node's own daemon, which
 				// another on the mesh may predate.
 				do(func() {
 					wd, _ := os.Getwd()
 					m.launch("shell", m.sessions.selfID(), wd)
-					m.chrome.DetailTab.Set(gitTab)
+					signal.Set(m.chrome.DetailTab, gitTab)
 				}),
 				until("its session", func() bool {
 					s, ok := m.session(m.layout.peekActiveTab())
@@ -421,7 +426,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				frames(5), shot("03-history"),
 				// The changes folded, the stashes and branches open.
 				do(func() {
-					scope := ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+					scope := signal.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 					tree := m.blockTreeFor(gitPluginBlock, scope)
 					for _, key := range []string{"sec-changes-toggle", "sec-stashes-toggle", "sec-branches-toggle"} {
 						if n := findUiNodeSuffix(tree, key); n != nil {
@@ -431,7 +436,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}),
 				frames(5), shot("03-git-sections"),
 				do(func() {
-					scope := ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+					scope := signal.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 					tree := m.blockTreeFor(gitPluginBlock, scope)
 					for _, key := range []string{"sec-changes-toggle", "sec-stashes-toggle", "sec-branches-toggle"} {
 						if n := findUiNodeSuffix(tree, key); n != nil {
@@ -440,7 +445,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					}
 				}),
 				do(func() {
-					scope := ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+					scope := signal.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 					if dag := findUiNodeSuffix(m.blockTreeFor(gitPluginBlock, scope), "history-dag"); dag != nil && len(dag.GetRows()) > 0 {
 						m.blockEvent(gitPluginBlock, scope, dag.GetId(), protocol.UiChange, dag.GetRows()[0].GetId(), nil)
 					}
@@ -451,47 +456,47 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				frames(5), shot("03-commit"),
 				// A file of it, its diff in a tab, beside a wider panel.
 				do(func() {
-					scope := ggui.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
+					scope := signal.Untrack(func() string { return m.resolveActiveScope(protocol.ScopeFolder) })
 					if files := findUiNodeSuffix(m.blockTreeFor(gitPluginBlock, scope), "cd-files"); files != nil && len(files.GetChildren()) > 0 {
 						if btn := files.GetChildren()[0]; btn.GetKind() == "button" {
 							m.blockEvent(gitPluginBlock, scope, btn.GetId(), protocol.UiTap, "", nil)
 						}
 					}
-					m.chrome.DetailsWidth.Set(440)
+					signal.Set(m.chrome.DetailsWidth, 440)
 				}),
-				until("the diff", func() bool { d, ok := ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]; return !ok || !d.Loading }),
+				until("the diff", func() bool { d, ok := signal.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]; return !ok || !d.Loading }),
 				frames(30), shot("03-diff-tab"),
-				do(func() { m.Prefs.Update(func(p prefs) prefs { p.DiffSplit = true; return p }) }),
+				do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.DiffSplit = true; return p }) }),
 				frames(10), shot("03-diff-split"),
-				do(func() { m.Prefs.Update(func(p prefs) prefs { p.DiffSplit = false; return p }) }),
+				do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.DiffSplit = false; return p }) }),
 				do(func() {
-					m.overlays.SearchQuery.Set("func")
+					signal.Set(m.overlays.SearchQuery, "func")
 					m.openSearch()
 					m.runSearch()
 				}),
-				until("the search", func() bool { return !ggui.Peek(m.overlays.Search).Loading }),
+				until("the search", func() bool { return !signal.Peek(m.overlays.Search).Loading }),
 				frames(5), shot("03-search"),
-				do(func() { m.overlays.SearchOpen.Set(false) }),
-				do(m.openQuickOpen), do(func() { m.pickers.QuickQuery.Set("view") }), frames(30), shot("03-quick-open"),
-				do(func() { m.pickers.QuickOpen.Set(false); m.chrome.DetailTab.Set(gitTab) }),
-				do(func() { m.chrome.DetailsWidth.Set(m.restingSize(layoutdoc.DetailsNode, detailsWidth)) }),
-				do(func() { m.chrome.DetailTab.Set(agentsTab) }), frames(2), shot("03-details"),
-				do(func() { m.chrome.DetailTab.Set(filesTab); m.openNew("", "") }), frames(2), shot("04-new-session"),
+				do(func() { signal.Set(m.overlays.SearchOpen, false) }),
+				do(m.openQuickOpen), do(func() { signal.Set(m.pickers.QuickQuery, "view") }), frames(30), shot("03-quick-open"),
+				do(func() { signal.Set(m.pickers.QuickOpen, false); signal.Set(m.chrome.DetailTab, gitTab) }),
+				do(func() { signal.Set(m.chrome.DetailsWidth, m.restingSize(layoutdoc.DetailsNode, detailsWidth)) }),
+				do(func() { signal.Set(m.chrome.DetailTab, agentsTab) }), frames(2), shot("03-details"),
+				do(func() { signal.Set(m.chrome.DetailTab, filesTab); m.openNew("", "") }), frames(2), shot("04-new-session"),
 				do(func() { m.closeLaunch(m.layout.peekActiveTab()); m.openSettings("general") }), frames(2), shot("05-settings-general"),
-				do(func() { m.settings.Section.Set("appearance") }), frames(2), shot("06-settings-appearance"),
-				do(func() { m.settings.Section.Set("daemon") }), frames(2), shot("08-settings-daemon"),
-				do(func() { m.settings.Section.Set("agents") }), frames(2), shot("08-settings-agents"),
-				do(func() { m.settings.Section.Set("shortcuts") }), frames(2), shot("09-settings-shortcuts"),
-				do(func() { m.settings.Section.Set("extensions") }), frames(5), shot("09-settings-extensions"),
+				do(func() { signal.Set(m.settings.Section, "appearance") }), frames(2), shot("06-settings-appearance"),
+				do(func() { signal.Set(m.settings.Section, "daemon") }), frames(2), shot("08-settings-daemon"),
+				do(func() { signal.Set(m.settings.Section, "agents") }), frames(2), shot("08-settings-agents"),
+				do(func() { signal.Set(m.settings.Section, "shortcuts") }), frames(2), shot("09-settings-shortcuts"),
+				do(func() { signal.Set(m.settings.Section, "extensions") }), frames(5), shot("09-settings-extensions"),
 				do(setTheme("light")), frames(2), shot("10-light-settings"),
-				do(func() { m.settings.Page.Set("workspace") }), frames(10), shot("11-light-session"),
+				do(func() { signal.Set(m.settings.Page, "workspace") }), frames(10), shot("11-light-session"),
 				// Background images under the window and the sessions,
 				// then a theme of the user's in its editor, both kept in
 				// memory: the themes folder is not touched.
 				do(func() {
 					_ = writeGradient(window, skin.Hex(0x2563EB), skin.Hex(0xE07070))
 					_ = writeGradient(session, skin.Hex(0x35C264), skin.Hex(0xE2B04A))
-					m.Prefs.Update(func(p prefs) prefs {
+					signal.Update(m.Prefs, func(p prefs) prefs {
 						p.Theme = "dark"
 						p.WindowBackdrop = backdrop{Image: window, Opacity: 0.35}
 						p.SessionBackdrop = backdrop{Image: session, Opacity: 0.2}
@@ -501,22 +506,22 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() {
 					pal := skin.Dark
 					pal.Name, pal.AccentBright, pal.Sidebar = "Preview", skin.Hex(0xE2B04A), skin.Hex(0x101826)
-					m.Themes.Set(map[string]skin.Palette{"Preview": pal})
-					m.Prefs.Update(func(p prefs) prefs {
+					signal.Set(m.Themes, map[string]skin.Palette{"Preview": pal})
+					signal.Update(m.Prefs, func(p prefs) prefs {
 						p.Theme, p.WindowBackdrop, p.SessionBackdrop = "Preview", backdrop{}, backdrop{}
 						return p
 					})
-					m.settings.Page.Set("settings")
-					m.settings.Section.Set("appearance")
+					signal.Set(m.settings.Page, "settings")
+					signal.Set(m.settings.Section, "appearance")
 				}), frames(10), shot("13-theme-editor"),
 				do(func() {
-					m.Prefs.Update(func(p prefs) prefs {
+					signal.Update(m.Prefs, func(p prefs) prefs {
 						p.Theme = "dark"
 						p.WindowBackdrop = backdrop{Image: window, Opacity: 0.6, Fit: "contain", Position: "bottom-right", Width: 420, MarginX: 24, MarginY: 24}
 						return p
 					})
 				}), frames(40), shot("14-appearance-backdrop"),
-				do(func() { m.Prefs.Set(saved); m.reloadThemes() }), frames(2),
+				do(func() { signal.Set(m.Prefs, saved); m.reloadThemes() }), frames(2),
 			}
 			// MAKO_PREVIEW_LAYOUT renders a change of the window layout an
 			// agent asks for, as something else drives it: before, while it
@@ -582,7 +587,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(setTheme("dark")),
 					until("the daemon", func() bool { return m.sessions.peekConn().OK }),
 					do(func() { m.openNew("", dir) }), frames(20), shot("40-new-session"),
-					do(func() { m.pickFolder(m.launchShown()) }), until("the picker", func() bool { return ggui.Peek(m.Pick.On) }), frames(20), shot("41-pick-folder"),
+					do(func() { m.pickFolder(m.launchShown()) }), until("the picker", func() bool { return signal.Peek(m.Pick.On) }), frames(20), shot("41-pick-folder"),
 				}
 			}
 			if chatOnly {
@@ -603,21 +608,24 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					do(setTheme("light")), frames(5), shot("chat-worklog-light"),
 					do(setTheme("dark")), do(func() { m.openThread("preview", "peer-codex") }), frames(8),
 					do(func() {
-						m.chatState("preview").thread.messages.Set([]*protocol.AgentMessage{
+						signal.Set(m.chatState("preview").thread.messages, []*protocol.AgentMessage{
 							{Id: 9, FromSessionId: "user", ToSessionId: "peer-codex", Text: "Read the port from the env first.", State: "pending"},
 						})
 					}), frames(5), shot("chat-thread"),
-					do(func() { m.chatState("preview").thread.peer.Set(""); m.chatState("preview").sonarOpen.Set(true) }), frames(8), shot("chat-sonar"),
-					do(func() { m.chatState("preview").sonar.selected.Set("agent:peer-codex") }), do(func() { m.chatState("preview").sonar.view.Set(sonarAll) }), frames(5), shot("chat-sonar-pick"),
+					do(func() {
+						signal.Set(m.chatState("preview").thread.peer, "")
+						signal.Set(m.chatState("preview").sonarOpen, true)
+					}), frames(8), shot("chat-sonar"),
+					do(func() { signal.Set(m.chatState("preview").sonar.selected, "agent:peer-codex") }), do(func() { signal.Set(m.chatState("preview").sonar.view, sonarAll) }), frames(5), shot("chat-sonar-pick"),
 				}
 			}
 			if railOnly && !sidebarOnly && !settingsOnly && !chatOnly {
 				tick := func(i int) ggui.Point {
-					return ggui.Pt(10, (float64(height)-rail.gap*float64(len(ggui.Peek(rail.prompts))))/2+rail.gap*(float64(i)+0.5))
+					return ggui.Pt(10, (float64(height)-rail.gap*float64(len(signal.Peek(rail.prompts))))/2+rail.gap*(float64(i)+0.5))
 				}
 				steps = []previewStep{
 					do(setTheme("dark")), frames(5),
-					do(func() { rail.find.jumpTo(ggui.Peek(rail.prompts)[12].Key) }), frames(10), shot("rail"),
+					do(func() { rail.find.jumpTo(signal.Peek(rail.prompts)[12].Key) }), frames(10), shot("rail"),
 					do(func() { p.Move(tick(15)) }), frames(5), do(func() { p.Move(tick(16)) }), frames(5),
 					do(func() { p.Move(tick(17)) }), frames(10), shot("rail-hover"),
 				}
@@ -642,14 +650,14 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					steps = append(steps, do(func() { p.Resize(ggui.Sz(float64(w), float64(height))); img = ggfx.NewImage(w, height) }))
 					for _, g := range settingsNav {
 						for _, s := range g.sections {
-							steps = append(steps, do(func() { m.settings.Section.Set(s.id) }), frames(3), shot(fmt.Sprintf("settings-%d-%s", w, s.id)))
+							steps = append(steps, do(func() { signal.Set(m.settings.Section, s.id) }), frames(3), shot(fmt.Sprintf("settings-%d-%s", w, s.id)))
 						}
 					}
 				}
 				// A search, and the setting it leads to, marked.
 				steps = append(steps,
 					do(func() { p.Resize(ggui.Sz(float64(width), 1000)); img = ggfx.NewImage(width, 1000) }),
-					do(func() { m.settings.Query.Set("font") }), frames(3), shot("settings-search"),
+					do(func() { signal.Set(m.settings.Query, "font") }), frames(3), shot("settings-search"),
 					do(func() { m.settings.show("appearance", "Terminal font") }), frames(6), shot("settings-search-found"),
 				)
 			}
@@ -703,13 +711,13 @@ func layoutPreview(m *model, shown bool, do func(func()) previewStep, frames fun
 	phase := func(p string) func() bool { return func() bool { return m.layout.peekStage().GetPhase() == p } }
 	if shown {
 		return []previewStep{
-			do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
+			do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = "dark"; return p }) }),
 			waitFor("the workspace", func() bool { return m.ws.state != nil }),
 			frames(30), shot("74-layout-shown"),
 		}
 	}
 	return []previewStep{
-		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
+		do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = "dark"; return p }) }),
 		waitFor("the daemon", func() bool { return m.sessions.peekConn().OK }),
 		frames(20), shot("70-layout-before"),
 		waitFor("a change to allow", phase(protocol.LayoutApprove)), frames(20), shot("71-layout-approve"),
@@ -729,7 +737,7 @@ func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()
 		return []previewStep{do(func() { m.openSourceControl(root(), what) }), frames(240), shot(name)}
 	}
 	steps := []previewStep{
-		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
+		do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = "dark"; return p }) }),
 		until("the daemon", func() bool { return m.sessions.peekConn().OK || m.sessions.peekConn().Err != "" }),
 		do(func() {
 			m.launch("shell", m.sessions.selfID(), dir)
@@ -738,8 +746,8 @@ func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()
 			if w, err := strconv.ParseFloat(os.Getenv("MAKO_PREVIEW_FORGE_WIDTH"), 64); err == nil && w >= 280 && w <= 1200 {
 				width = w
 			}
-			m.chrome.DetailsWidth.Set(width)
-			m.chrome.DetailTab.Set(gitTab)
+			signal.Set(m.chrome.DetailsWidth, width)
+			signal.Set(m.chrome.DetailTab, gitTab)
 		}),
 		until("its session", func() bool { s, ok := m.session(m.layout.peekActiveTab()); return ok && s.GetProject() == dir }),
 	}
@@ -752,7 +760,7 @@ func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()
 			for _, d := range append([]string{dir}, more...) {
 				p.Roots = append(p.Roots, projectRoot{Locations: []fileRoot{{Node: self, Path: d}}})
 			}
-			m.Spaces.Update(func(l spaceList) spaceList { l.Projects = setProject(l.Projects, p); return l })
+			signal.Update(m.Spaces, func(l spaceList) spaceList { l.Projects = setProject(l.Projects, p); return l })
 		}), frames(30)}, steps[2:]...)...)
 	}
 	steps = append(steps, view("view:changes", "20-source-changes")...)
@@ -805,7 +813,7 @@ func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()
 func tabsPreview(m *model, p func() *ggui.Probe, dirs []string, do func(func()) previewStep, until func(string, func() bool) previewStep,
 	frames func(int) previewStep, shot func(string) previewStep) []previewStep {
 	steps := []previewStep{
-		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
+		do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = "dark"; return p }) }),
 		until("the daemon", func() bool { return m.sessions.peekConn().OK || m.sessions.peekConn().Err != "" }),
 		do(func() {
 			self := m.sessions.selfID()
@@ -813,7 +821,7 @@ func tabsPreview(m *model, p func() *ggui.Probe, dirs []string, do func(func()) 
 			for _, dir := range dirs {
 				p.Roots = append(p.Roots, projectRoot{Locations: []fileRoot{{Node: self, Path: dir}}})
 			}
-			m.Spaces.Update(func(l spaceList) spaceList { l.Projects = setProject(l.Projects, p); return l })
+			signal.Update(m.Spaces, func(l spaceList) spaceList { l.Projects = setProject(l.Projects, p); return l })
 		}),
 	}
 	launch := func(dir string, n int) []previewStep {
@@ -852,7 +860,7 @@ func tabsPreview(m *model, p func() *ggui.Probe, dirs []string, do func(func()) 
 		// The palette, its commands' English names after them, and found
 		// as typed with the input method left on Korean.
 		do(m.openPalette), frames(10), shot("63-palette"),
-		do(func() { m.pickers.PaletteQuery.Set("ㄴㄷㅅ샤") }), frames(5), shot("64-palette-as-typed"),
+		do(func() { signal.Set(m.pickers.PaletteQuery, "ㄴㄷㅅ샤") }), frames(5), shot("64-palette-as-typed"),
 	)
 }
 
@@ -860,7 +868,7 @@ func tabsPreview(m *model, p func() *ggui.Probe, dirs []string, do func(func()) 
 // a copy under way and done, and the rename prompt.
 func browserPreview(m *model, b func() *browser, do func(func()) previewStep, until func(string, func() bool) previewStep,
 	frames func(int) previewStep, shot func(string) previewStep) []previewStep {
-	rows := func() []fileItem { return m.children(dirItem("", ggui.Peek(b().Path))) }
+	rows := func() []fileItem { return m.children(dirItem("", signal.Peek(b().Path))) }
 	read := func() bool { r := rows(); return len(r) > 0 && !r[0].Stub }
 	firstDir := func() (fileItem, bool) {
 		for _, it := range rows() {
@@ -871,21 +879,21 @@ func browserPreview(m *model, b func() *browser, do func(func()) previewStep, un
 		return fileItem{}, false
 	}
 	return []previewStep{
-		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
+		do(func() { signal.Update(m.Prefs, func(p prefs) prefs { p.Theme = "dark"; return p }) }),
 		until("the folder", read), frames(5), shot("30-browser"),
 		do(func() {
 			if it, ok := firstDir(); ok {
-				b().Open.Set(map[string]bool{it.Key: true})
+				signal.Set(b().Open, map[string]bool{it.Key: true})
 				m.loadDir(it.Node, it.Path, false)
-				b().Sel.Set(it.Key)
+				signal.Set(b().Sel, it.Key)
 			}
 		}),
 		frames(30), shot("31-browser-open"),
-		do(func() { b().Sort.Set(browserSort{By: sortSize, Desc: true}); b().Query.Set("go") }), frames(5), shot("31-browser-sorted"),
-		do(func() { b().Query.Set("no such file") }), frames(5), shot("31-browser-filtered-out"),
-		do(func() { b().Sort.Set(browserSort{}); b().Query.Set("") }),
-		do(func() { b().Busy.Set(Tf("Uploading %s", "build.zip") + " · 12.4 MB / 48.0 MB") }), frames(3), shot("32-browser-busy"),
-		do(func() { b().Busy.Set(""); b().say(Tf("Downloaded to %s.", "~/Downloads/build.zip"), "/tmp") }), frames(3), shot("33-browser-done"),
+		do(func() { signal.Set(b().Sort, browserSort{By: sortSize, Desc: true}); signal.Set(b().Query, "go") }), frames(5), shot("31-browser-sorted"),
+		do(func() { signal.Set(b().Query, "no such file") }), frames(5), shot("31-browser-filtered-out"),
+		do(func() { signal.Set(b().Sort, browserSort{}); signal.Set(b().Query, "") }),
+		do(func() { signal.Set(b().Busy, Tf("Uploading %s", "build.zip")+" · 12.4 MB / 48.0 MB") }), frames(3), shot("32-browser-busy"),
+		do(func() { signal.Set(b().Busy, ""); b().say(Tf("Downloaded to %s.", "~/Downloads/build.zip"), "/tmp") }), frames(3), shot("33-browser-done"),
 		do(func() {
 			if r := rows(); len(r) > 0 {
 				b().askFile(protocol.FileRename, r[len(r)-1])
@@ -985,7 +993,7 @@ func projectAgentsPreviewData(root fileRoot) *protocol.ProjectAgents {
 // railPreview is a long conversation's feed with its turn rail, for
 // MAKO_PREVIEW_RAIL.
 func railPreview(m *model) (ggui.Widget, *turnRail) {
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako"}})
 	state := m.chatState("preview")
 	var messages []*protocol.ChatMessage
 	for i := range 30 {
@@ -998,9 +1006,9 @@ func railPreview(m *model) (ggui.Widget, *turnRail) {
 	scroll := &widget.ScrollController{}
 	find := &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
 	rail := newTurnRail(m, find, turns)
-	scrolling, feed := chatFeed(m, "preview", state, turns, widget.Box(), find)
+	scrolling, feed := chatFeed(m, "preview", state, turns, widget.EmptyBox(), find)
 	scrolling.Controller(scroll)
-	return widget.Box(widget.Stack(feed, rail, &afterPaint{fn: find.painted}).Expand()).Fill(skin.Surface0), rail
+	return widget.Box(widget.Stack(feed, surface.Widget(rail), surface.Widget(&afterPaint{fn: find.painted})).Expand()).Fill(skin.Surface0), rail
 }
 
 // sidebarPreview gives the sidebar a mesh of four machines, a project of
@@ -1013,12 +1021,12 @@ func sidebarPreview(m *model) {
 		{Id: "box", Name: "build-box", Os: "linux", Source: "mesh"},
 		{Id: "desk", Name: "desktop", Os: "windows", Source: "mesh"},
 	}
-	m.sessions.Nodes.Set(nodes)
+	signal.Set(m.sessions.Nodes, nodes)
 	m.sessions.setConnected(self)
 	root := func(name string) projectRoot {
 		return projectRoot{Remote: "github.com/xxgg/" + name, Owner: "github.com/xxgg", Locations: []fileRoot{{Node: "studio", Path: "/w/" + name}}}
 	}
-	m.Spaces.Set(spaceList{Default: "side", Spaces: []space{
+	signal.Set(m.Spaces, spaceList{Default: "side", Spaces: []space{
 		{ID: "work", Name: "Work", Color: "blue", Owners: []string{"github.com/xxgg"}},
 		{ID: "side", Name: "Side projects", Color: "green"},
 	}, Projects: []project{{ID: "xxgg", Name: "XXGG/MAKO", Roots: []projectRoot{root("mako"), root("ggui"), root("ggfx"), root("ggwd")}}}})
@@ -1052,10 +1060,10 @@ func sidebarPreview(m *model) {
 		titles[r.id+"00000000"] = r.title
 		printed[r.id+"00000000"] = now.Add(-time.Duration(i*i*17) * time.Minute)
 	}
-	m.sessions.Sessions.Set(sessions)
-	m.sessions.Titles.Set(titles)
-	m.sessions.Printed.Set(printed)
-	m.Spaces.Update(func(l spaceList) spaceList {
+	signal.Set(m.sessions.Sessions, sessions)
+	signal.Set(m.sessions.Titles, titles)
+	signal.Set(m.sessions.Printed, printed)
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.Pinned = []string{"9593a6cb00000000"}
 		l.PinnedProjects = []scopeKey{{Section: "xxgg", Root: "github.com/xxgg/ggui"}}
 		return l

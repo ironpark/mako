@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -265,7 +266,7 @@ func (m *model) openDiffSearchTargetIn(sw *spaceWindowState, target diffSearchTa
 	if target.Scope == protocol.DiffScopeLatestTurn && target.SessionID != "" {
 		target.Checkpoint = ""
 	}
-	prev := ggui.Peek(m.diffSearch.Target)
+	prev := signal.Peek(m.diffSearch.Target)
 	retargeted := prev != target
 	if retargeted {
 		m.diffSearch.reqSeq++
@@ -279,23 +280,23 @@ func (m *model) openDiffSearchTargetIn(sw *spaceWindowState, target diffSearchTa
 		activeTab = m.peekSpaceWindowActiveTab(sw)
 	}
 	m.diffSearch.ownerSW = sw
-	m.diffSearch.Owner.Set(ownerID)
+	signal.Set(m.diffSearch.Owner, ownerID)
 	if activeTab != "" && !isDiffTab(activeTab) {
 		m.diffSearch.openedOverTab = activeTab
 	} else {
 		m.diffSearch.openedOverTab = ""
 	}
 
-	m.diffSearch.Target.Set(target)
+	signal.Set(m.diffSearch.Target, target)
 	m.diffSearch.focusField.Focus()
-	m.diffSearch.Open.Set(true)
+	signal.Set(m.diffSearch.Open, true)
 
-	q := ggui.Peek(m.diffSearch.Query)
-	curRes := ggui.Peek(m.diffSearch.Result)
+	q := signal.Peek(m.diffSearch.Query)
+	curRes := signal.Peek(m.diffSearch.Result)
 	if retargeted {
 		// Immediately clear stale matches from the previous scope/repo so
 		// clicking an old match cannot open the wrong path under the new scope.
-		m.diffSearch.Result.Set(diffSearchSnapshot{
+		signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 			Target:    target,
 			Query:     q,
 			Gen:       m.diffSearch.reqSeq,
@@ -318,13 +319,13 @@ func (m *model) closeDiffSearch() {
 	}
 	m.diffSearch.reqSeq++
 	m.diffSearch.cancelPending()
-	cur := ggui.Peek(m.diffSearch.Result)
+	cur := signal.Peek(m.diffSearch.Result)
 	if cur.Loading {
 		cur.Loading = false
 		cur.Complete = false
-		m.diffSearch.Result.Set(cur)
+		signal.Set(m.diffSearch.Result, cur)
 	}
-	m.diffSearch.Open.Set(false)
+	signal.Set(m.diffSearch.Open, false)
 }
 
 // setDiffSearchQuery updates the search query (preserving literal whitespace)
@@ -333,12 +334,12 @@ func (m *model) setDiffSearchQuery(q string) {
 	if m.diffSearch == nil {
 		return
 	}
-	m.diffSearch.Query.Set(q)
+	signal.Set(m.diffSearch.Query, q)
 	m.diffSearch.reqSeq++
 	m.diffSearch.cancelPending()
 	if q == "" {
-		m.diffSearch.Result.Set(diffSearchSnapshot{
-			Target:    ggui.Peek(m.diffSearch.Target),
+		signal.Set(m.diffSearch.Result, diffSearchSnapshot{
+			Target:    signal.Peek(m.diffSearch.Target),
 			Gen:       m.diffSearch.reqSeq,
 			Complete:  true,
 			ActiveIdx: -1,
@@ -353,7 +354,7 @@ func (m *model) setDiffSearchQuery(q string) {
 	m.diffSearch.debounceTimer = time.AfterFunc(delay, func() {
 		if m.post != nil {
 			m.post(func() {
-				if ggui.Peek(m.diffSearch.Open) {
+				if signal.Peek(m.diffSearch.Open) {
 					m.runDiffSearchNow(true)
 				}
 			})
@@ -367,12 +368,12 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 	if m.diffSearch == nil {
 		return
 	}
-	q := ggui.Peek(m.diffSearch.Query)
-	target := ggui.Peek(m.diffSearch.Target)
+	q := signal.Peek(m.diffSearch.Query)
+	target := signal.Peek(m.diffSearch.Target)
 	if q == "" {
 		m.diffSearch.reqSeq++
 		m.diffSearch.cancelPending()
-		m.diffSearch.Result.Set(diffSearchSnapshot{
+		signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 			Target:    target,
 			Gen:       m.diffSearch.reqSeq,
 			Complete:  true,
@@ -387,7 +388,7 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 	if !m.supportsDiffScopes(target.Root.Node) {
 		m.diffSearch.reqSeq++
 		m.diffSearch.cancelPending()
-		m.diffSearch.Result.Set(diffSearchSnapshot{
+		signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 			Target:    target,
 			Query:     q,
 			Gen:       m.diffSearch.reqSeq,
@@ -401,7 +402,7 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 	m.diffSearch.reqSeq++
 	seq := m.diffSearch.reqSeq
 
-	prev := ggui.Peek(m.diffSearch.Result)
+	prev := signal.Peek(m.diffSearch.Result)
 	sameTarget := prev.Target == target
 	var prevMatches []*protocol.GitDiffSearchMatch
 	prevFiles := int32(0)
@@ -413,7 +414,7 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 		prevTrunc = prev.Truncated
 		prevActive = prev.ActiveIdx
 	}
-	m.diffSearch.Result.Set(diffSearchSnapshot{
+	signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 		Target:     target,
 		Query:      q,
 		Gen:        seq,
@@ -462,12 +463,12 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 			}
 		}
 		m.post(func() {
-			if m.diffSearch == nil || m.diffSearch.reqSeq != seq || !ggui.Peek(m.diffSearch.Open) {
+			if m.diffSearch == nil || m.diffSearch.reqSeq != seq || !signal.Peek(m.diffSearch.Open) {
 				return
 			}
 			m.diffSearch.inFlightCancel = nil
 			if err != nil {
-				m.diffSearch.Result.Set(diffSearchSnapshot{
+				signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 					Target:    target,
 					Query:     q,
 					Gen:       seq,
@@ -478,7 +479,7 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 				return
 			}
 			if dis := res.GetDisabledReason(); dis != "" {
-				m.diffSearch.Result.Set(diffSearchSnapshot{
+				signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 					Target:    target,
 					Query:     q,
 					Gen:       seq,
@@ -490,7 +491,7 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 			}
 			// Verify echoed diff scope to guard against stale/older daemons.
 			if res.GetDiffScope() != "" && res.GetDiffScope() != target.effectiveScope() {
-				m.diffSearch.Result.Set(diffSearchSnapshot{
+				signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 					Target:    target,
 					Query:     q,
 					Gen:       seq,
@@ -503,10 +504,10 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 			matches := res.GetMatches()
 			// Update target with resolved base from daemon (keep symbolic
 			// latest_turn targets symbolic without pinning Checkpoint).
-			curT := ggui.Peek(m.diffSearch.Target)
+			curT := signal.Peek(m.diffSearch.Target)
 			if res.GetResolvedBase() != "" && (curT.Base == "" || curT.Base == "auto") {
 				curT.Base = res.GetResolvedBase()
-				m.diffSearch.Target.Set(curT)
+				signal.Set(m.diffSearch.Target, curT)
 			}
 			activeIdx := -1
 			if len(matches) > 0 {
@@ -516,7 +517,7 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 					activeIdx = 0
 				}
 			}
-			m.diffSearch.Result.Set(diffSearchSnapshot{
+			signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 				Target:     curT,
 				Query:      q,
 				Gen:        seq,
@@ -538,10 +539,10 @@ func (m *model) runDiffSearchNow(jumpFirst bool) {
 // followDiffChanges reloads the matching scope group, clearing matches and
 // resolved checkpoints on disabled/failed turn responses.
 func (m *model) diffSearchGroupReloaded(g diffGroup, newCheckpoint, disabledReason string) {
-	if m.diffSearch == nil || !ggui.Peek(m.diffSearch.Open) {
+	if m.diffSearch == nil || !signal.Peek(m.diffSearch.Open) {
 		return
 	}
-	target := ggui.Peek(m.diffSearch.Target)
+	target := signal.Peek(m.diffSearch.Target)
 	if !target.matchesGroup(g) {
 		return
 	}
@@ -550,11 +551,11 @@ func (m *model) diffSearchGroupReloaded(g diffGroup, newCheckpoint, disabledReas
 		m.diffSearch.cancelPending()
 		if target.SessionID != "" {
 			target.Checkpoint = ""
-			m.diffSearch.Target.Set(target)
+			signal.Set(m.diffSearch.Target, target)
 		}
-		m.diffSearch.Result.Set(diffSearchSnapshot{
+		signal.Set(m.diffSearch.Result, diffSearchSnapshot{
 			Target:    target,
-			Query:     ggui.Peek(m.diffSearch.Query),
+			Query:     signal.Peek(m.diffSearch.Query),
 			Gen:       m.diffSearch.reqSeq,
 			Complete:  true,
 			Err:       disabledReason,
@@ -564,9 +565,9 @@ func (m *model) diffSearchGroupReloaded(g diffGroup, newCheckpoint, disabledReas
 	}
 	if target.SessionID == "" && newCheckpoint != "" && target.Checkpoint != newCheckpoint {
 		target.Checkpoint = newCheckpoint
-		m.diffSearch.Target.Set(target)
+		signal.Set(m.diffSearch.Target, target)
 	}
-	if ggui.Peek(m.diffSearch.Query) != "" {
+	if signal.Peek(m.diffSearch.Query) != "" {
 		m.runDiffSearchNow(false)
 	}
 }
@@ -575,10 +576,10 @@ func (m *model) diffSearchGroupReloaded(g diffGroup, newCheckpoint, disabledReas
 // wrapping around and opening/reusing the preview diff tab without dropping
 // search focus.
 func (m *model) stepDiffSearch(dir int) {
-	if m.diffSearch == nil || !ggui.Peek(m.diffSearch.Open) {
+	if m.diffSearch == nil || !signal.Peek(m.diffSearch.Open) {
 		return
 	}
-	res := ggui.Peek(m.diffSearch.Result)
+	res := signal.Peek(m.diffSearch.Result)
 	if len(res.Matches) == 0 {
 		return
 	}
@@ -601,7 +602,7 @@ func (m *model) navigateDiffSearchMatch(idx int) {
 	if m.diffSearch == nil {
 		return
 	}
-	res := ggui.Peek(m.diffSearch.Result)
+	res := signal.Peek(m.diffSearch.Result)
 	if idx < 0 || idx >= len(res.Matches) {
 		return
 	}
@@ -609,12 +610,12 @@ func (m *model) navigateDiffSearchMatch(idx int) {
 	m.diffSearch.jumpSeq++
 	res.ActiveIdx = idx
 	res.JumpSeq = m.diffSearch.jumpSeq
-	m.diffSearch.Result.Set(res)
+	signal.Set(m.diffSearch.Result, res)
 
 	if match.GetDrawerOnly() {
 		return
 	}
-	target := ggui.Peek(m.diffSearch.Target)
+	target := signal.Peek(m.diffSearch.Target)
 	if res.Target != target {
 		return
 	}
@@ -664,19 +665,19 @@ func diffSearchOverlay(m *model) ggui.Widget {
 // non-diff surfaces such as Settings, session Find, or another switched tab.
 func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 	if m.diffSearch == nil {
-		return widget.Box()
+		return widget.EmptyBox()
 	}
 	wantOwner := ""
 	if sw != nil {
 		wantOwner = sw.spaceID
 	}
-	visible := ggui.Derived(func() bool {
+	visible := ggui.Derived(func(read ggui.Read) bool {
 		ds := m.diffSearch
-		if !ds.Open.Get() || ds.Owner.Get() != wantOwner {
+		if !read.Get(ds.Open) || read.Get(ds.Owner) != wantOwner {
 			return false
 		}
 		if sw == nil {
-			if m.settings.Page.Get() == "settings" || m.overlays.FindOpen.Get() {
+			if read.Get(m.settings.Page) == "settings" || read.Get(m.overlays.FindOpen) {
 				return false
 			}
 			sel := m.layout.activeTab()
@@ -685,7 +686,7 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 			}
 			return true
 		}
-		if sw.sidebarPage != nil && sw.sidebarPage.Get() != "" {
+		if sw.sidebarPage != nil && read.Get(sw.sidebarPage) != "" {
 			return false
 		}
 		tab := m.spaceWindowActiveTab(sw)
@@ -700,7 +701,7 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 			ui.TextField(ds.Query).Placeholder(T("Search across changed files…")).Name(T("Search diff")).
 				OnChange(func(q string) { m.setDiffSearchQuery(q) }).
 				OnSubmit(func(string) {
-					if len(ggui.Peek(ds.Result).Matches) > 0 {
+					if len(signal.Peek(ds.Result).Matches) > 0 {
 						m.stepDiffSearch(1)
 					} else {
 						m.runDiffSearchNow(true)
@@ -744,8 +745,8 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 			if r.Err != "" {
 				return widget.Text(T("Error")).Size(11.5).Color(skin.DotDown).NoWrap()
 			}
-			if ggui.Peek(ds.Query) == "" {
-				return widget.Box()
+			if signal.Peek(ds.Query) == "" {
+				return widget.EmptyBox()
 			}
 			if len(r.Matches) == 0 {
 				return muted(widget.Text(T("No matches")).Size(11.5).NoWrap())
@@ -767,7 +768,7 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 				glyph = "panel-top-close"
 				label = T("Hide results")
 			}
-			return iconButton(glyph, label, func() { ggui.Toggle(ds.DrawerOpen) })
+			return iconButton(glyph, label, func() { signal.Toggle(ds.DrawerOpen) })
 		})
 
 		bar := widget.Row(
@@ -782,10 +783,10 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 		).Gap(6).Align(widget.AlignCenter)
 
 		drawer := ggui.Reactive(func() ggui.Widget {
-			if !ds.DrawerOpen.Get() {
-				return widget.Box()
+			if !signal.Get(ds.DrawerOpen) {
+				return widget.EmptyBox()
 			}
-			r := ds.Result.Get()
+			r := signal.Get(ds.Result)
 			if r.Err != "" {
 				return widget.Column(
 					hline(),
@@ -793,7 +794,7 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 				).Stretch()
 			}
 			if len(r.Matches) == 0 {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			return diffSearchDrawer(m, r)
 		})

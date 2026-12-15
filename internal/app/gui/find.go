@@ -10,7 +10,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 )
 
@@ -83,7 +85,7 @@ func (m *model) openFindForTab(owner, id string) {
 		if key := sw.peekLayoutKey(); m.spaceWindowActiveTab(sw) != id {
 			if g := m.peekLayoutForKey(key).groupOf(id); g != nil {
 				focus := m.activateTabInKey(key, g.ID, id)
-				sw.focusGroup.Set(focus)
+				signal.Set(sw.focusGroup, focus)
 			}
 		}
 	}
@@ -127,10 +129,10 @@ func (m *model) stepFindIn(owner string, dir int) {
 // via windowOwnerKey (defaulting to the main window "").
 func findBar(m *model, id string, f finder) ggui.Widget {
 	owner := ggui.State("")
-	return &captureOwner{
+	return surface.Widget(&captureOwner{
 		child: findBarOwned(m, owner, id, f),
 		owner: owner,
-	}
+	})
 }
 
 // findBarIn is the find bar over tab id's view inside window owner.
@@ -139,39 +141,39 @@ func findBarIn(m *model, owner, id string, f finder) ggui.Widget {
 }
 
 func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) ggui.Widget {
-	shown := ggui.Derived(func() bool {
-		if !m.overlays.FindOpen.Get() {
+	shown := ggui.Derived(func(read ggui.Read) bool {
+		if !read.Get(m.overlays.FindOpen) {
 			return false
 		}
-		o := owner.Get()
-		if m.overlays.FindOwner.Get() != o {
+		o := read.Get(owner)
+		if read.Get(m.overlays.FindOwner) != o {
 			return false
 		}
-		target := m.overlays.FindTab.Get()
+		target := read.Get(m.overlays.FindTab)
 		if target == "" && o == "" {
 			target = m.layout.activeTab()
 		}
 		return target == id
 	})
 	return ggui.If(shown, func() ggui.Widget {
-		curOwner := ggui.Peek(owner)
+		curOwner := signal.Peek(owner)
 		place := ggui.State(findPlace{})
 		runStep := func(forward bool) {
 			if f.run != nil {
-				place.Set(f.run(ggui.Peek(m.overlays.FindText), forward))
+				signal.Set(place, f.run(signal.Peek(m.overlays.FindText), forward))
 			}
 		}
 		runQuery := func() {
-			needle := ggui.Peek(m.overlays.FindText)
+			needle := signal.Peek(m.overlays.FindText)
 			if f.query != nil {
-				place.Set(f.query(needle))
+				signal.Set(place, f.query(needle))
 				return
 			}
 			runStep(false)
 		}
 		runRefresh := func() {
 			if f.refresh != nil {
-				place.Set(f.refresh())
+				signal.Set(place, f.refresh())
 				return
 			}
 			runQuery()
@@ -182,12 +184,12 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 		}
 		closeBar := func() {
 			endFn()
-			m.overlays.FindOpen.Set(false)
+			signal.Set(m.overlays.FindOpen, false)
 		}
 		unbindStep := m.overlays.bindFindStep(func(dir int) {
 			runStep(dir > 0)
 		})
-		ggui.OnCleanup(func() {
+		signal.OnCleanup(func() {
 			endFn()
 			unbindStep()
 		})
@@ -227,7 +229,7 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 		focus := m.findFocusFor(curOwner).Attach(widget.Box(field).Width(220))
 		count := ggui.Map(place, func(p findPlace) string {
 			switch {
-			case ggui.Peek(m.overlays.FindText) == "":
+			case signal.Peek(m.overlays.FindText) == "":
 				return ""
 			case p.Count == 0:
 				return T("No matches")
@@ -266,10 +268,10 @@ type captureOwner struct {
 }
 
 func (c *captureOwner) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	if o, ok := env.Get(windowOwnerKey); ok && ggui.Peek(c.owner) != o {
-		c.owner.Set(o)
+	if o, ok := env.Get(windowOwnerKey); ok && signal.Peek(c.owner) != o {
+		signal.Set(c.owner, o)
 	}
-	return c.child.Layout(cs, env)
+	return ggui.MeasureWidget(c.child, cs, env)
 }
 
 func (c *captureOwner) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -280,14 +282,14 @@ func (c *captureOwner) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // between the source editor finder and the Markdown preview finder when state
 // flips between "text" and "preview".
 func docFindBar(m *model, owner, id string, state ggui.Readable[string]) ggui.Widget {
-	return ggui.Keyed(state, func(s string) ggui.Widget {
+	return ggui.Remount(state, func(_ ggui.Build, s string) ggui.Widget {
 		switch s {
 		case "text":
 			return findBarIn(m, owner, id, m.docEditorFinder(id))
 		case "preview":
 			return findBarIn(m, owner, id, m.docMarkdownFinder(id))
 		default:
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 	})
 }
@@ -314,7 +316,7 @@ func (m *model) docEditorFinder(id string) finder {
 			return findPlace{At: at, Count: count}
 		},
 		watch: func(onChange func()) {
-			ggui.Watch(doc.text, func(string) { onChange() })
+			signal.Watch(doc.text, func(string) { onChange() })
 		},
 		end: ed.EndFind,
 	}
@@ -353,8 +355,8 @@ func (m *model) docMarkdownFinder(id string) finder {
 			return findPlace{At: at, Count: count}
 		},
 		watch: func(onChange func()) {
-			ggui.Watch(doc.text, func(string) { onChange() })
-			ggui.Watch(mdFind.Version(), func(int) { onChange() })
+			signal.Watch(doc.text, func(string) { onChange() })
+			signal.Watch(mdFind.Version(), func(int) { onChange() })
 		},
 		end: mdFind.EndFind,
 	}
@@ -440,7 +442,7 @@ func (c *chatFinder) finder() finder {
 }
 
 func (c *chatFinder) run(needle string, forward bool) findPlace {
-	turns := ggui.Peek(c.turns)
+	turns := signal.Peek(c.turns)
 	matches := chatMatches(turns, needle)
 	switch {
 	case len(matches) == 0:
@@ -471,7 +473,7 @@ func (c *chatFinder) jumpTo(key string) {
 
 // mark wraps a turn's row so that its place is noted as it is painted.
 func (c *chatFinder) mark(key string, row ggui.Widget) ggui.Widget {
-	return &markedRow{child: row, note: func(r ggui.Rect) { c.marks[key] = rowMark{at: r, serial: c.serial} }}
+	return surface.Widget(&markedRow{child: row, note: func(r ggui.Rect) { c.marks[key] = rowMark{at: r, serial: c.serial} }})
 }
 
 // painted runs after each paint of the feed: once the turn a match is in
@@ -513,7 +515,9 @@ type markedRow struct {
 	note  func(ggui.Rect)
 }
 
-func (r *markedRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size { return r.child.Layout(c, env) }
+func (r *markedRow) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(r.child, c, env)
+}
 
 func (r *markedRow) Paint(dst *ggui.Canvas, at ggui.Rect) {
 	r.note(at)

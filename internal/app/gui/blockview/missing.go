@@ -35,7 +35,7 @@ func MissingPluginCard(blockName string, offers []MissingOffer) ggui.Widget {
 				}
 				return ui.ButtonWith(
 					widget.Row(icon("download").Size(14), widget.Text(T("Install on this node")).Size(13)).Gap(6).Align(widget.AlignCenter),
-					func() {
+					func(ggui.UI) {
 						if offer.Install != nil {
 							offer.Install()
 						}

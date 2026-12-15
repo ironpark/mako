@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -49,8 +51,8 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	defer func() { close(link.in); conn.Close() }()
 
 	m.sessions.conns["s1"] = conn
-	m.sessions.Attached.Set([]string{"s1"})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Attached, []string{"s1"})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:      "s1",
 		NodeId:  "n1",
 		Agent:   "claude",
@@ -61,8 +63,8 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	}})
 
 	state := m.chatState("s1")
-	state.draft.Set("my unfinished main draft")
-	state.result.Set(chatResult{
+	signal.Set(state.draft, "my unfinished main draft")
+	signal.Set(state.result, chatResult{
 		Loaded: true,
 		Chat: &protocol.Chat{
 			Supported:    true,
@@ -85,7 +87,7 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	p.Click(btn.Rect.Center())
 	p.Frame()
 
-	if !ggui.Peek(state.side.open) {
+	if !signal.Peek(state.side.open) {
 		t.Fatal("expected side chat panel to be open")
 	}
 	if got := m.composerDraft("s1"); got != "my unfinished main draft" {
@@ -94,7 +96,7 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 
 	// 2. Populating a multi-turn thread displays answers with Copy and Send to composer,
 	// without adding anything to chat messages, pending turns, or composer history.
-	state.side.entries.Set([]sideChatEntry{
+	signal.Set(state.side.entries, []sideChatEntry{
 		{
 			ID:       1,
 			Question: "which file owns the retry logic?",
@@ -122,10 +124,10 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	}
 
 	// Main chat history and pending turns remain completely untouched.
-	if got := len(ggui.Peek(state.result).Chat.GetMessages()); got != 1 {
+	if got := len(signal.Peek(state.result).Chat.GetMessages()); got != 1 {
 		t.Fatalf("chat history length changed to %d, want 1", got)
 	}
-	if got := len(ggui.Peek(state.pending)); got != 0 {
+	if got := len(signal.Peek(state.pending)); got != 0 {
 		t.Fatalf("pending messages = %d, want 0", got)
 	}
 	if got := len(state.sent); got != 0 {
@@ -147,14 +149,14 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	}
 	p.Click(closeBtn.Rect.Center())
 	p.Frame()
-	if ggui.Peek(state.side.open) {
+	if signal.Peek(state.side.open) {
 		t.Fatal("side chat panel stayed open after close")
 	}
-	if got := len(ggui.Peek(state.side.entries)); got != 2 {
+	if got := len(signal.Peek(state.side.entries)); got != 2 {
 		t.Fatalf("closing side chat dropped %d entries", 2-got)
 	}
 	m.clearSideChat("s1")
-	if got := len(ggui.Peek(state.side.entries)); got != 0 {
+	if got := len(signal.Peek(state.side.entries)); got != 0 {
 		t.Fatalf("clearSideChat left %d entries", got)
 	}
 
@@ -169,10 +171,10 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	if got := m.composerDraft("s1"); got != "" {
 		t.Fatalf("expected /side command cleared from composer draft, got %q", got)
 	}
-	if got := len(ggui.Peek(state.pending)); got != 0 {
+	if got := len(signal.Peek(state.pending)); got != 0 {
 		t.Fatalf("/side added %d pending turns, want 0", got)
 	}
-	if got := ggui.Peek(state.side.question); got != "what port does makod use?" {
+	if got := signal.Peek(state.side.question); got != "what port does makod use?" {
 		t.Fatalf("side question = %q", got)
 	}
 }
@@ -182,12 +184,12 @@ func TestSideQuestionWorksInSpaceWindowAndHidesForUnsupported(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Spaces.Set(spaceList{
+	signal.Set(m.Spaces, spaceList{
 		Spaces: []space{
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{
 			Id: "s-oss", NodeId: "n1", Agent: "claude", Project: "/oss/mako", Owner: "github.com/oss",
 			State: protocol.StateRunning, Status: protocol.AgentWorking,
@@ -198,11 +200,11 @@ func TestSideQuestionWorksInSpaceWindowAndHidesForUnsupported(t *testing.T) {
 			State: protocol.StateRunning, Caps: 0,
 		},
 	})
-	m.sessions.Attached.Set([]string{"s-oss", "s-shell"})
+	signal.Set(m.sessions.Attached, []string{"s-oss", "s-shell"})
 	m.setChatMode("s-oss", true)
-	m.chatState("s-oss").side.open.Set(true)
-	m.chatState("s-oss").side.question.Set("why is it slow?")
-	m.chatState("s-oss").side.answer.Set("It is indexing large files.")
+	signal.Set(m.chatState("s-oss").side.open, true)
+	signal.Set(m.chatState("s-oss").side.question, "why is it slow?")
+	signal.Set(m.chatState("s-oss").side.answer, "It is indexing large files.")
 
 	sw := m.openSpaceWindow("sp-oss")
 	if sw == nil {
@@ -230,11 +232,11 @@ func TestSideQuestionGatingEscapeAndTabCloseCancel(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Nodes.Set([]*protocol.Node{
+	signal.Set(m.sessions.Nodes, []*protocol.Node{
 		{Id: "n-old", Revision: protocol.RevisionSideQuestion - 1},
 		{Id: "n-new", Revision: protocol.RevisionSideQuestion},
 	})
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s-old", NodeId: "n-old", Agent: "claude", Project: "/work", State: protocol.StateRunning, Caps: protocol.CapChat | protocol.CapSideQuestion},
 		{Id: "s-new", NodeId: "n-new", Agent: "claude", Project: "/work", State: protocol.StateRunning, Caps: protocol.CapChat | protocol.CapSideQuestion},
 	})
@@ -245,27 +247,27 @@ func TestSideQuestionGatingEscapeAndTabCloseCancel(t *testing.T) {
 	if got := m.composerDraft("s-old"); got != "/side hello?" {
 		t.Fatalf("outdated daemon cleared /side draft to %q", got)
 	}
-	if ggui.Peek(m.chatState("s-old").side.open) {
+	if signal.Peek(m.chatState("s-old").side.open) {
 		t.Fatal("outdated daemon opened side chat panel")
 	}
 
 	// 2. Escape closes an open side chat panel via handleEscape.
 	m.setChatMode("s-new", true)
-	m.layout.Selected.Set("s-new")
-	m.settings.Page.Set("workspace")
+	signal.Set(m.layout.Selected, "s-new")
+	signal.Set(m.settings.Page, "workspace")
 	sq := m.chatState("s-new").side
-	sq.open.Set(true)
-	sq.question.Set("q")
-	sq.answer.Set("a")
+	signal.Set(sq.open, true)
+	signal.Set(sq.question, "q")
+	signal.Set(sq.answer, "a")
 	m.handleEscape(nil)
-	if ggui.Peek(sq.open) {
+	if signal.Peek(sq.open) {
 		t.Fatal("handleEscape did not close open side chat panel")
 	}
 
 	// 3. Closing/forgetting a session tab cancels an in-flight side-chat request.
 	cancelled := false
-	sq.open.Set(true)
-	sq.loading.Set(true)
+	signal.Set(sq.open, true)
+	signal.Set(sq.loading, true)
 	sq.cancel = func() { cancelled = true }
 	m.forgetTab("s-new")
 	if !cancelled {
@@ -300,7 +302,7 @@ func TestSideQuestionPanelClampsWidthInNarrowPane(t *testing.T) {
 	// verify the side chat panel clamps cleanly without overflowing or crushing
 	// the main chat pane.
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:      "s1",
 		NodeId:  "n1",
 		Agent:   "claude",
@@ -308,11 +310,11 @@ func TestSideQuestionPanelClampsWidthInNarrowPane(t *testing.T) {
 		State:   protocol.StateRunning,
 		Caps:    protocol.CapChat | protocol.CapSideQuestion,
 	}})
-	m.sessions.Attached.Set([]string{"s1"})
+	signal.Set(m.sessions.Attached, []string{"s1"})
 	state := m.chatState("s1")
-	state.side.open.Set(true)
-	state.side.panelWidth.Set(420)
-	state.side.entries.Set([]sideChatEntry{{
+	signal.Set(state.side.open, true)
+	signal.Set(state.side.panelWidth, 420)
+	signal.Set(state.side.entries, []sideChatEntry{{
 		ID:       1,
 		Question: "where is the parser?",
 		Answer:   "It is in parser.go.",

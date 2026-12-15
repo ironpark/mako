@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -47,19 +48,19 @@ func (m *model) addDraftReviewComment(root fileRoot, path string, lines []*proto
 		Note:      strings.TrimSpace(note),
 		CreatedAt: time.Now(),
 	}
-	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	signal.Update(m.overlays.DraftReview, func(list []draftReviewComment) []draftReviewComment {
 		return append(slices.Clone(list), item)
 	})
 }
 
 func (m *model) removeDraftReviewComment(id string) {
-	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	signal.Update(m.overlays.DraftReview, func(list []draftReviewComment) []draftReviewComment {
 		return slices.DeleteFunc(slices.Clone(list), func(c draftReviewComment) bool { return c.ID == id })
 	})
 }
 
 func (m *model) toggleDraftReviewResolved(id string) {
-	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	signal.Update(m.overlays.DraftReview, func(list []draftReviewComment) []draftReviewComment {
 		next := slices.Clone(list)
 		for i := range next {
 			if next[i].ID == id {
@@ -72,7 +73,7 @@ func (m *model) toggleDraftReviewResolved(id string) {
 }
 
 func (m *model) clearDraftReview(root fileRoot, resolvedOnly bool) {
-	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	signal.Update(m.overlays.DraftReview, func(list []draftReviewComment) []draftReviewComment {
 		return slices.DeleteFunc(slices.Clone(list), func(c draftReviewComment) bool {
 			if c.Root != root {
 				return false
@@ -160,14 +161,14 @@ func codeFence(body string) string {
 // headings the message it sends, text, still has as lines of their own,
 // once it sends it; the others are open again.
 func (m *model) draftReviewSent(id, text string) {
-	if !slices.ContainsFunc(ggui.Peek(m.overlays.DraftReview), func(c draftReviewComment) bool { return c.SentTo == id }) {
+	if !slices.ContainsFunc(signal.Peek(m.overlays.DraftReview), func(c draftReviewComment) bool { return c.SentTo == id }) {
 		return
 	}
 	lines := map[string]bool{}
 	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		lines[strings.TrimRight(line, " \t")] = true
 	}
-	m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+	signal.Update(m.overlays.DraftReview, func(list []draftReviewComment) []draftReviewComment {
 		next := slices.Clone(list)
 		for i := range next {
 			if next[i].SentTo != id {
@@ -189,9 +190,9 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 	// whenever its lines change or are picked.
 	expanded := m.overlays.DraftReviewOpen
 	return ggui.Reactive(func() ggui.Widget {
-		comments := draftReviewForRoot(m.overlays.DraftReview.Get(), root)
+		comments := draftReviewForRoot(signal.Get(m.overlays.DraftReview), root)
 		if len(comments) == 0 {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		files := map[string]bool{}
 		unresolved := 0
@@ -201,7 +202,7 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 				unresolved++
 			}
 		}
-		open := expanded.Get()
+		open := signal.Get(expanded)
 		// The agents to send to come and go with the sessions, named by
 		// their titles.
 		m.sessions.list()
@@ -216,7 +217,7 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 				m.askAgent(sessionID, text)
 				// Only the composer's sending resolves them: the draft may
 				// be edited, or cleared, first.
-				m.overlays.DraftReview.Update(func(list []draftReviewComment) []draftReviewComment {
+				signal.Update(m.overlays.DraftReview, func(list []draftReviewComment) []draftReviewComment {
 					next := slices.Clone(list)
 					for i := range next {
 						if h, ok := headings[next[i].ID]; ok {
@@ -231,15 +232,15 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 		var sendBtn ggui.Widget
 		switch {
 		case unresolved == 0:
-			sendBtn = ui.Button(T("Send review"), func() {}).Outline().Disabled(true)
+			sendBtn = ui.Button(T("Send review"), func(ggui.UI) {}).Outline().Disabled(true)
 		case len(agents) == 0:
-			sendBtn = ui.Button(T("Send review"), func() {}).Disabled(true).Name(T("No agent runs in this project"))
+			sendBtn = ui.Button(T("Send review"), func(ggui.UI) {}).Disabled(true).Name(T("No agent runs in this project"))
 		case len(agents) == 1:
-			sendBtn = ui.Button(Tf("Send review (%d) to %s", unresolved, sessionTitle(agents[0], titles[agents[0].GetId()])), sendBatch(agents[0].GetId()))
+			sendBtn = ui.Button(Tf("Send review (%d) to %s", unresolved, sessionTitle(agents[0], titles[agents[0].GetId()])), signal.Action(sendBatch(agents[0].GetId())))
 		default:
-			items := make([]ggui.Widget, len(agents))
+			items := make([]ui.MenuEntry, len(agents))
 			for i, s := range agents {
-				items[i] = ui.MenuItem(sessionTitle(s, titles[s.GetId()]), sendBatch(s.GetId()))
+				items[i] = ui.MenuItem(sessionTitle(s, titles[s.GetId()]), signal.Action(sendBatch(s.GetId())))
 			}
 			sendBtn = ui.MenuWith(widget.Text(Tf("Send review (%d)", unresolved)), items...).Width(240).Name(T("Send review"))
 		}
@@ -252,12 +253,12 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 			icon(pick(open, "chevron-down", "chevron-up")).Size(13).Color(skin.Muted),
 			icon("message-square").Size(13).Color(skin.AccentBright),
 			widget.Text(summary).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
-		).Gap(6).Align(widget.AlignCenter), func() { expanded.Set(!ggui.Peek(expanded)) }).Ghost().Pad(4, 8).Radius(6).Name(summary)
+		).Gap(6).Align(widget.AlignCenter), func(turn ggui.UI) { turn.Set(expanded, !turn.Peek(expanded)) }).Ghost().Pad(4, 8).Radius(6).Name(summary)
 
 		head := widget.Box(widget.Row(
 			toggleBtn,
 			widget.Spacer(),
-			ui.Button(T("Clear"), func() { m.clearDraftReview(root, false) }).Ghost().Pad(4, 8).Radius(6),
+			ui.Button(T("Clear"), func(ggui.UI) { m.clearDraftReview(root, false) }).Ghost().Pad(4, 8).Radius(6),
 			sendBtn,
 		).Gap(8).Align(widget.AlignCenter)).Pad(6, 12).Fill(skin.Surface2)
 
@@ -273,7 +274,7 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 					noteText = T("(No note)")
 				}
 				listRows = append(listRows, widget.Box(widget.Row(
-					ui.Tooltip(ui.ButtonWith(icon(checkIcon).Size(14).Color(checkCol), func() {
+					ui.Tooltip(ui.ButtonWith(icon(checkIcon).Size(14).Color(checkCol), func(ggui.UI) {
 						m.toggleDraftReviewResolved(c.ID)
 					}).Ghost().Pad(4).Radius(6).Name(pick(c.Resolved, T("Mark unresolved"), T("Mark resolved"))),
 						pick(c.Resolved, T("Mark unresolved"), T("Mark resolved"))),

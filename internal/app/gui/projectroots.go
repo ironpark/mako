@@ -3,8 +3,7 @@ package gui
 import (
 	"slices"
 
-	"github.com/ironpark/ggui"
-
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -110,7 +109,7 @@ func projectRootsAt(defs []project, nodes []*protocol.Node, own fileRoot, pl pla
 // model keeps them as m.Roots.
 func (m *model) panelRoots() panelRoots {
 	own := m.filesRoot()
-	defs := m.Spaces.Get().Projects
+	defs := signal.Get(m.Spaces).Projects
 	local := m.remoteID(own.Node) == ""
 	var pl placement
 	keepOwn := false
@@ -143,8 +142,8 @@ func (p panelRoots) own() fileRoot {
 // them, when it was picked for the folder the panels follow now, else that
 // folder.
 func (m *model) repoFolder() fileRoot {
-	roots := m.Roots.Get()
-	pick := m.overlays.RepoPick.Get()
+	roots := signal.Get(m.Roots)
+	pick := signal.Get(m.overlays.RepoPick)
 	if pick.For == roots.own() && slices.ContainsFunc(roots.Roots, func(r panelRoot) bool { return r.fileRoot == pick.At }) {
 		return pick.At
 	}
@@ -159,10 +158,10 @@ type repoPick struct{ For, At fileRoot }
 // folders, while they follow the folder they do now; the one they follow
 // for at "" or that folder.
 func (m *model) showRepoFolder(at fileRoot) {
-	own := ggui.Peek(m.Roots).own()
+	own := signal.Peek(m.Roots).own()
 	if at.Path == "" || at == own {
-		m.overlays.RepoPick.Set(repoPick{})
+		signal.Set(m.overlays.RepoPick, repoPick{})
 		return
 	}
-	m.overlays.RepoPick.Set(repoPick{For: own, At: at})
+	signal.Set(m.overlays.RepoPick, repoPick{For: own, At: at})
 }

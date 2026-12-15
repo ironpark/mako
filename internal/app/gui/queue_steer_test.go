@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -95,7 +96,7 @@ func TestQueueSteerComposerButtonsAndSubmissionModes(t *testing.T) {
 
 	// Set session s to running + CapQueueSteer + Idle initially.
 	setSession := func(status protocol.AgentStatus, caps uint32) {
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:      "s",
 			NodeId:  "n",
 			Agent:   "codex",
@@ -106,7 +107,7 @@ func TestQueueSteerComposerButtonsAndSubmissionModes(t *testing.T) {
 		}})
 	}
 	setSession(protocol.AgentIdle, protocol.CapQueueSteer)
-	m.sessions.Attached.Set([]string{"s"})
+	signal.Set(m.sessions.Attached, []string{"s"})
 	m.link.statusMu.Lock()
 	m.link.linked = true
 	m.link.statusMu.Unlock()
@@ -166,7 +167,7 @@ func TestQueueSteerComposerButtonsAndSubmissionModes(t *testing.T) {
 	if sentAfterEmptyCtrlEnter != 0 {
 		t.Fatalf("Ctrl+Enter on empty draft sent %d actions, want 0", sentAfterEmptyCtrlEnter)
 	}
-	if note := ggui.Peek(state.host.note); note != "" {
+	if note := signal.Peek(state.host.note); note != "" {
 		t.Fatalf("Ctrl+Enter on empty draft set sendNote = %q, want empty", note)
 	}
 
@@ -242,7 +243,7 @@ func TestQueueSteerComposerButtonsAndSubmissionModes(t *testing.T) {
 	}
 	p.Click(stopBtn.Rect.Center())
 	probeUntil(t, p, "stopTurn error note", func() bool {
-		return strings.Contains(ggui.Peek(state.host.note), "interrupt shortcut is unbound")
+		return strings.Contains(signal.Peek(state.host.note), "interrupt shortcut is unbound")
 	})
 
 	// 8. Without CapQueueSteer (e.g. single-submit TUI), working + draft shows regular Send (SUBMIT_MODE_UNSPECIFIED).
@@ -263,11 +264,11 @@ func TestTUIActionsInPaletteSlashMenuIdleGateAndCollisionCheck(t *testing.T) {
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	selfNode := &protocol.Node{Id: "n1", Revision: protocol.RevisionQueueSteer}
-	m.sessions.Conn.Set(connState{OK: true, Self: selfNode})
-	m.sessions.Nodes.Set([]*protocol.Node{selfNode})
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: selfNode})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{selfNode})
 
 	setClaudeSession := func(status protocol.AgentStatus) {
-		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+		signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 			Id:      "s1",
 			NodeId:  "n1",
 			Agent:   "claude",
@@ -346,7 +347,7 @@ func TestTUIActionsInPaletteSlashMenuIdleGateAndCollisionCheck(t *testing.T) {
 	byID["Toggle terminal transcript"].Run()
 	state := m.chatState("s1")
 	waitFor(t, func() bool {
-		return strings.Contains(ggui.Peek(state.host.note), "action failed on daemon")
+		return strings.Contains(signal.Peek(state.host.note), "action failed on daemon")
 	})
 	if !m.chatOn("s1") {
 		t.Fatal("expected runTUIAction failure to keep session tab in Chat view so setSendNote is visible")
@@ -393,19 +394,19 @@ func TestTUIActionsInPaletteSlashMenuIdleGateAndCollisionCheck(t *testing.T) {
 	// (a) When Claude's session commands contain "tasks", "/tasks" MUST NOT be hijacked by matchTUIActionCommand
 	// and pressing Enter in the composer sends "/tasks" as a regular prompt instead of TUIActionBackgroundTasks.
 	m.setChatMode("s1", true)
-	m.sessions.Attached.Set([]string{"s1", "s-agy"})
+	signal.Set(m.sessions.Attached, []string{"s1", "s-agy"})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s1", state) }, ggui.Sz(700, 320))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
 
-	state.menu.commands.Set([]*protocol.Command{{Name: "tasks", Description: "Claude tasks"}})
+	signal.Set(state.menu.commands, []*protocol.Command{{Name: "tasks", Description: "Claude tasks"}})
 	if act, ok := m.matchTUIActionCommand("s1", state, "/tasks"); ok {
 		t.Fatalf("expected Claude's own /tasks command not to be hijacked as TUI action %q", act)
 	}
 	m.setComposerDraft("s1", "/tasks")
 	// Close menu so plain Enter hits sendComposer directly (just as pasting + Enter or closed menu does).
-	state.menu.closed.Set("/tasks")
+	signal.Set(state.menu.closed, "/tasks")
 	p.Frame()
 	if field, ok := p.Semantics().Find(ggui.RoleTextField, "Message"); ok {
 		p.Click(field.Rect.Center())
@@ -425,7 +426,7 @@ func TestTUIActionsInPaletteSlashMenuIdleGateAndCollisionCheck(t *testing.T) {
 
 	// (b) On agy, where "artifact" is a static builtin in agy/commands.go, "/artifact" MUST NOT be hijacked
 	// even before ListCommands populates state.menu.commands, while "/transcript" still triggers toggle_transcript!
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{
 		Id:      "s-agy",
 		NodeId:  "n1",
 		Agent:   "agy",

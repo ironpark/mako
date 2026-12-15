@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
@@ -113,7 +114,7 @@ func (l projectLook) glyph(size float64) ggui.Widget {
 
 // setLook keeps look for section key, in the workspace.
 func (m *model) setLook(key string, look projectLook) {
-	m.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.Looks = maps.Clone(l.Looks)
 		if l.Looks == nil {
 			l.Looks = map[string]projectLook{}
@@ -127,7 +128,7 @@ func (m *model) setLook(key string, look projectLook) {
 // picker, some forty buttons, is built when it first opens: every section
 // of the sidebar has one, and few are opened.
 func lookButton(m *model, key, name string, look projectLook) ggui.Widget {
-	content := ggui.Component(func() ggui.Widget { return lookPicker(m, key, look) })
+	content := ggui.Component(func(ggui.Build) ggui.Widget { return lookPicker(m, key, look) })
 	picker := ui.PopoverWith(look.glyph(16), content).
 		Name(Tf("Icon of %s", name)).Width(248).Pad(10).Align(widget.PopupStart).Key("look:" + key)
 	picker.Trigger().Ghost().Pad(5).Radius(6)
@@ -147,7 +148,7 @@ func lookPicker(m *model, key string, look projectLook) ggui.Widget {
 		}
 		next := look
 		next.Icon = ic.Icon
-		row = append(row, ui.ButtonWith(face, func() { m.setLook(key, next) }).Ghost().Pad(0).Radius(6).Name(T(ic.Label)))
+		row = append(row, ui.ButtonWith(face, func(ggui.UI) { m.setLook(key, next) }).Ghost().Pad(0).Radius(6).Name(T(ic.Label)))
 		if len(row) == perRow {
 			rows = append(rows, widget.Row(row...).Gap(4))
 			row = nil
@@ -158,13 +159,13 @@ func lookPicker(m *model, key string, look projectLook) ggui.Widget {
 	}
 	swatches := make([]ggui.Widget, len(lookColors))
 	for i, c := range lookColors {
-		face := widget.Box(widget.Center(widget.Box().Size(14, 14).Radius(7).Fill(c.Color))).Size(24, 24).Radius(12)
+		face := widget.Box(widget.Center(widget.EmptyBox().Size(14, 14).Radius(7).Fill(c.Color))).Size(24, 24).Radius(12)
 		if c.Name == look.Color {
 			face = face.Border(1.5, skin.Fg)
 		}
 		next := look
 		next.Color = c.Name
-		swatches[i] = ui.ButtonWith(face, func() { m.setLook(key, next) }).Ghost().Pad(0).Radius(12).Name(T(c.Label))
+		swatches[i] = ui.ButtonWith(face, func(ggui.UI) { m.setLook(key, next) }).Ghost().Pad(0).Radius(12).Name(T(c.Label))
 	}
 	heading := func(s string) ggui.Widget { return muted(widget.Text(s).Size(11.5)) }
 	return widget.Column(

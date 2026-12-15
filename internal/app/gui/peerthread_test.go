@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -34,7 +35,7 @@ func threadModel(t *testing.T) *model {
 	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "s", Agent: "claude", Name: "lead", State: protocol.StateRunning},
 		{Id: "k", Agent: "codex", Name: "probe", State: protocol.StateRunning, ParentSessionId: "s",
 			Approval: &protocol.Approval{Id: "a1", Tool: "AskUserQuestion", Questions: []*protocol.Question{{
@@ -60,12 +61,12 @@ func TestAThreadShowsWhatThePeerAsksAndWhatWaitsForIt(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleRadio, "Pin 3000"); !ok {
 		t.Fatalf("no answer to give it at once:\n%s", p.Semantics().String())
 	}
-	state.thread.messages.Set([]*protocol.AgentMessage{{Id: 4, FromSessionId: "user", ToSessionId: "k", Text: "Use any free port", State: "pending"}})
+	signal.Set(state.thread.messages, []*protocol.AgentMessage{{Id: 4, FromSessionId: "user", ToSessionId: "k", Text: "Use any free port", State: "pending"}})
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, T("Given once its turn is over")); !ok {
 		t.Fatalf("what waits for the peer is not shown:\n%s", p.Semantics().String())
 	}
-	state.thread.messages.Set([]*protocol.AgentMessage{{Id: 4, FromSessionId: "user", ToSessionId: "k", Text: "Use any free port", State: "delivered"}})
+	signal.Set(state.thread.messages, []*protocol.AgentMessage{{Id: 4, FromSessionId: "user", ToSessionId: "k", Text: "Use any free port", State: "delivered"}})
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, T("Given once its turn is over")); ok {
 		t.Fatal("a message the peer was given still shows as waiting")
@@ -76,7 +77,7 @@ func TestAThreadShowsWhatThePeerAsksAndWhatWaitsForIt(t *testing.T) {
 	}
 	p.Click(closer.Rect.Center())
 	p.Frame()
-	if got := ggui.Peek(state.thread.peer); got != "" {
+	if got := signal.Peek(state.thread.peer); got != "" {
 		t.Fatalf("closed, the thread still shows %q", got)
 	}
 }
@@ -97,7 +98,7 @@ func TestWhatAPeerAsksStandsOverTheDock(t *testing.T) {
 	}
 	p.Click(open.Rect.Center())
 	p.Frame()
-	if got := ggui.Peek(m.chatState("s").thread.peer); got != "k" {
+	if got := signal.Peek(m.chatState("s").thread.peer); got != "k" {
 		t.Fatalf("the thread opened is %q, want k", got)
 	}
 	// Its thread open, the peer asks there, not over the dock as well.

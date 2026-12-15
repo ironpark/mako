@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	shared "github.com/ironpark/mako/internal/wire/workspace"
@@ -144,7 +145,7 @@ func windowOn(t *testing.T, d *fakeDaemon, prep ...func(*model)) (*model, *ggui.
 	for _, f := range prep {
 		f(m)
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(100, 100))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.EmptyBox() }, ggui.Sz(100, 100))
 	p.Setup(func() { setupWorkspace(m) })
 	t.Cleanup(func() { p.Close(); m.shutdown() })
 	p.Frame()
@@ -167,7 +168,7 @@ func stateOf(t *testing.T, doc workspaceDoc) *protocol.WorkspaceState {
 // spaceNames are the names of the spaces a window shows, in order.
 func spaceNames(m *model) []string {
 	var out []string
-	for _, sp := range ggui.Peek(m.Spaces).Spaces {
+	for _, sp := range signal.Peek(m.Spaces).Spaces {
 		out = append(out, sp.Name)
 	}
 	return out
@@ -179,14 +180,14 @@ func TestWindowsApartComeTogether(t *testing.T) {
 	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
 	wa, pa := windowOn(t, da)
 	wb, pb := windowOn(t, db)
-	wa.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(wa.Spaces, func(l spaceList) spaceList {
 		l.Spaces = append(l.Spaces, space{ID: "sa", Name: "A's"})
 		l.Names = map[string]string{"free:x": "X"}
 		return l
 	})
 	pa.Frame()
 	wa.saveWorkspace()
-	wb.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(wb.Spaces, func(l spaceList) spaceList {
 		l.Projects = append(l.Projects, project{ID: "pb", Name: "B's", Roots: []projectRoot{{Locations: []fileRoot{{Node: "b", Path: "/src/pb"}}}}})
 		l.Pinned = []string{"t1"}
 		return l
@@ -198,7 +199,7 @@ func TestWindowsApartComeTogether(t *testing.T) {
 	db.pull(da)
 	wa.takeWorkspace(da.get())
 	wb.takeWorkspace(db.get())
-	la, lb := ggui.Peek(wa.Spaces), ggui.Peek(wb.Spaces)
+	la, lb := signal.Peek(wa.Spaces), signal.Peek(wb.Spaces)
 	if !reflect.DeepEqual(la, lb) {
 		t.Fatalf("the windows differ:\n%+v\n%+v", la, lb)
 	}
@@ -261,7 +262,7 @@ func TestAnEditNotYetGivenSurvivesTheDaemons(t *testing.T) {
 	wa.saveWorkspace()
 	db.pull(da)
 	wb, pb := windowOn(t, db)
-	id := ggui.Peek(wb.Spaces).Spaces[0].ID
+	id := signal.Peek(wb.Spaces).Spaces[0].ID
 	wb.updateSpace(id, func(sp *space) { sp.Name = "B's" })
 	pb.Frame()
 	wb.saveWorkspace()
@@ -307,8 +308,8 @@ func TestAMoveGivesOneRank(t *testing.T) {
 	}
 	p.Frame()
 	m.saveWorkspace()
-	moved := ggui.Peek(m.Spaces).Spaces[2].ID
-	m.Spaces.Update(func(l spaceList) spaceList {
+	moved := signal.Peek(m.Spaces).Spaces[2].ID
+	signal.Update(m.Spaces, func(l spaceList) spaceList {
 		l.Spaces = append([]space{l.Spaces[2]}, l.Spaces[:2]...)
 		return l
 	})
@@ -332,7 +333,7 @@ func TestAMoveGivesOneRank(t *testing.T) {
 func TestAJoinedCloneGivesOneLocation(t *testing.T) {
 	d := newFakeDaemon("a", true)
 	m, p := windowOn(t, d)
-	m.Spaces.Update(func(l spaceList) spaceList { l.Projects = []project{product()}; return l })
+	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Projects = []project{product()}; return l })
 	p.Frame()
 	m.saveWorkspace()
 	m.joinClones([]*protocol.SessionInfo{{Id: "c", NodeId: "box", Project: "/srv/server/cmd", Repo: "/srv/server", Remote: "github.com/acme/server"}})
@@ -388,7 +389,7 @@ func TestAnOldWorkspaceIsTakenIn(t *testing.T) {
 	if len(d.given) == 0 || len(d.given[0].GetDoc()) == 0 {
 		t.Fatalf("the old workspace was not given: %v", d.given)
 	}
-	l := ggui.Peek(m.Spaces)
+	l := signal.Peek(m.Spaces)
 	want := old.Doc.spaceList
 	// Roots now carry their IDs in the daemon's workspace.
 	for i := range l.Projects {
@@ -454,7 +455,7 @@ func TestAWindowNotFollowingStillHasItsDaemon(t *testing.T) {
 	m.setWorkspaceSync(false)
 	m.persist.sync() // written off the UI goroutine
 	cfg, err := config.Load()
-	if err != nil || cfg.Workspace.Sync == nil || *cfg.Workspace.Sync || ggui.Peek(m.settings.WorkspaceSync) {
+	if err != nil || cfg.Workspace.Sync == nil || *cfg.Workspace.Sync || signal.Peek(m.settings.WorkspaceSync) {
 		t.Fatalf("config %+v, %v", cfg.Workspace, err)
 	}
 	m.newSpace("mine")
@@ -463,7 +464,7 @@ func TestAWindowNotFollowingStillHasItsDaemon(t *testing.T) {
 	if len(d.st.GetSpaces()) != 1 {
 		t.Fatal("the edit did not reach the daemon")
 	}
-	d.edit(t, workspaceDoc{Spaces: append(ggui.Peek(m.Spaces).Spaces, space{ID: "other", Name: "other"})})
+	d.edit(t, workspaceDoc{Spaces: append(signal.Peek(m.Spaces).Spaces, space{ID: "other", Name: "other"})})
 	m.takeWorkspace(d.get())
 	if got := spaceNames(m); !slices.Equal(got, []string{"mine", "other"}) {
 		t.Fatalf("the window shows %v", got)
@@ -583,7 +584,7 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	// send a spurious active-tab flip or drop the launch tab on saveWorkspace.
 	givenBefore := len(da.given)
 	l := m.openNew("n", "/work/a")
-	l.Form.Update(func(f newSession) newSession { f.Prompt = "keep me"; return f })
+	signal.Update(l.Form, func(f newSession) newSession { f.Prompt = "keep me"; return f })
 	launchID := m.layout.peekActiveTab()
 	if !isLaunchTab(launchID) {
 		t.Fatalf("expected launch tab selected, got %q", launchID)
@@ -603,14 +604,14 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	m.closeLaunch(launchID)
 	m.showTab("s3")
 	l2 := m.openNew("n", "/work/b")
-	l2.Form.Update(func(f newSession) newSession { f.Prompt = "draft"; return f })
+	signal.Update(l2.Form, func(f newSession) newSession { f.Prompt = "draft"; return f })
 	launchID2 := m.layout.peekActiveTab()
 	p.Frame()
 	m.saveWorkspace()
 	if got := m.layout.peekActiveTab(); got != launchID2 || !slices.Contains(m.layout.peekTabs(), launchID2) {
 		t.Fatalf("launch tab lost when prior edit flushed: selected=%q tabs=%v", got, m.layout.peekTabs())
 	}
-	if m.sessions.launches[launchID2] != l2 || ggui.Peek(l2.Form).Prompt != "draft" {
+	if m.sessions.launches[launchID2] != l2 || signal.Peek(l2.Form).Prompt != "draft" {
 		t.Fatalf("launch state lost after saveWorkspace: %+v", m.sessions.launches[launchID2])
 	}
 
@@ -641,7 +642,7 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	if tabs := m.layout.peekTabs(); !slices.Contains(tabs, "s4") || !slices.Contains(tabs, launchID2) {
 		t.Fatalf("tabs after remote sync = %v, want both s4 and %q", tabs, launchID2)
 	}
-	if m.sessions.launches[launchID2] != l2 || ggui.Peek(l2.Form).Prompt != "draft" {
+	if m.sessions.launches[launchID2] != l2 || signal.Peek(l2.Form).Prompt != "draft" {
 		t.Fatal("launch state lost on remote sync")
 	}
 	if got := m.ws.layouts[otherKey]; got == nil || !slices.Contains(got.groups()[0].Tabs, bgID) || m.sessions.launches[bgID] != bgLaunch {
@@ -910,7 +911,7 @@ func TestRemoteSyncTabAddSubagentRemovalReturnsToParent(t *testing.T) {
 func TestRemoteSyncTabAddSecondarySpaceWindowPreservesFocus(t *testing.T) {
 	da, db := newFakeDaemon("a", true), newFakeDaemon("b", true)
 	wa, pa := windowOn(t, da)
-	wa.Spaces.Update(func(l spaceList) spaceList {
+	signal.Update(wa.Spaces, func(l spaceList) spaceList {
 		l.Spaces = []space{{ID: "work", Name: "Work"}}
 		return l
 	})
@@ -931,14 +932,14 @@ func TestRemoteSyncTabAddSecondarySpaceWindowPreservesFocus(t *testing.T) {
 	if sw == nil {
 		t.Fatal("openSpaceWindow(work) returned nil")
 	}
-	sw.focusGroup.Set(2)
+	signal.Set(sw.focusGroup, 2)
 	pa.Frame()
 	wa.saveWorkspace()
 
 	db.pull(da)
 	// 1. Remote merges panes 1 and 2 into a single pane 1 and adds w4 as active.
 	db.edit(t, workspaceDoc{
-		spaceList: ggui.Peek(wa.Spaces),
+		spaceList: signal.Peek(wa.Spaces),
 		Layouts: map[string]*layoutNode{
 			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"main1"}, Active: "main1"}},
 			workKey:                   {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"w1", "w2", "w3", "w4"}, Active: "w4"}},
@@ -948,7 +949,7 @@ func TestRemoteSyncTabAddSecondarySpaceWindowPreservesFocus(t *testing.T) {
 	wa.takeWorkspace(da.get())
 	pa.Frame()
 
-	if got := ggui.Peek(sw.focusGroup); got != 1 {
+	if got := signal.Peek(sw.focusGroup); got != 1 {
 		t.Fatalf("sw.focusGroup = %d after pane merge, want 1", got)
 	}
 	workLayout := wa.ws.layouts[workKey]
@@ -962,7 +963,7 @@ func TestRemoteSyncTabAddSecondarySpaceWindowPreservesFocus(t *testing.T) {
 	// 2. Remote restructures the layout into new panes 4 and 5, moving w2 into
 	// pane 5 while activating w5 there.
 	db.edit(t, workspaceDoc{
-		spaceList: ggui.Peek(wa.Spaces),
+		spaceList: signal.Peek(wa.Spaces),
 		Layouts: map[string]*layoutNode{
 			layoutKey(allSpaceID, ""): {ID: 1, Group: &tabGroup{ID: 1, Tabs: []string{"main1"}, Active: "main1"}},
 			workKey: {
@@ -977,7 +978,7 @@ func TestRemoteSyncTabAddSecondarySpaceWindowPreservesFocus(t *testing.T) {
 	wa.takeWorkspace(da.get())
 	pa.Frame()
 
-	if got := ggui.Peek(sw.focusGroup); got != 5 {
+	if got := signal.Peek(sw.focusGroup); got != 5 {
 		t.Fatalf("sw.focusGroup = %d after pane restructure, want 5", got)
 	}
 	if got := wa.ws.layouts[workKey].group(5).Active; got != "w2" {

@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -105,8 +106,8 @@ func TestMovingBetweenSpaces(t *testing.T) {
 	if got := m.spacesNow().Space; got != 2 {
 		t.Fatalf("past the last: %d", got)
 	}
-	m.toggleOwner(ggui.Peek(m.Spaces).Spaces[1].ID, "github.com/me")
-	if got := ggui.Peek(m.Spaces).Spaces[1].Owners; !slices.Equal(got, []string{"github.com/me"}) {
+	m.toggleOwner(signal.Peek(m.Spaces).Spaces[1].ID, "github.com/me")
+	if got := signal.Peek(m.Spaces).Spaces[1].Owners; !slices.Equal(got, []string{"github.com/me"}) {
 		t.Fatalf("owners %v", got)
 	}
 	m.updateSpaces(func(s []space) []space { return s[:1] })
@@ -202,7 +203,7 @@ func TestSwipeMovesWhenTheFingersLift(t *testing.T) {
 func TestSidebarAndSettingsWithSpaces(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "1", NodeId: "a", Project: "/w/x", Owner: "github.com/acme"}})
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "1", NodeId: "a", Project: "/w/x", Owner: "github.com/acme"}})
 	m.newSpace("work", "github.com/acme")
 	for _, w := range []ggui.Widget{sidebar(m), spacesSettings(m)} {
 		p := ggui.NewProbe(w, ggui.Size{W: 700, H: 700})
@@ -229,13 +230,13 @@ func TestDeletingAndReorderingSpaces(t *testing.T) {
 	m.newSpace("a")
 	m.newSpace("b")
 	names := func() (out []string) {
-		for _, sp := range ggui.Peek(m.Spaces).Spaces {
+		for _, sp := range signal.Peek(m.Spaces).Spaces {
 			out = append(out, sp.Name)
 		}
 		return out
 	}
 	order := spaceOrder(m)
-	order.Set(widget.MoveItem(ggui.Peek(order), 1, 0))
+	signal.Set(order, widget.MoveItem(signal.Peek(order), 1, 0))
 	if got := names(); !slices.Equal(got, []string{"b", "a"}) {
 		t.Fatalf("reordered %v", got)
 	}
@@ -255,14 +256,14 @@ func TestDeletingAndReorderingSpaces(t *testing.T) {
 func TestSpaceSettingsDragProjectsAndSpaces(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
 		{Id: "1", NodeId: "a", Project: "/w/api", Owner: "github.com/acme", Remote: "github.com/acme/api"},
 		{Id: "2", NodeId: "a", Project: "/w/toy"},
 	})
 	m.newSpace("work", "github.com/acme")
 	m.newSpace("home")
 	// toy, of no owner, is in home, the default.
-	m.Spaces.Update(func(l spaceList) spaceList { l.Default = l.Spaces[1].ID; return l })
+	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Default = l.Spaces[1].ID; return l })
 	p := ggui.NewProbe(spacesSettings(m), ggui.Size{W: 900, H: 1400})
 	defer p.Close()
 	p.Frame()

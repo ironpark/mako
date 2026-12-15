@@ -14,7 +14,9 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -113,29 +115,29 @@ const (
 // the one shown, or what a search of them found.
 func settingsDialog(m *model) ggui.Widget {
 	open := ggui.Bind(
-		func() bool { return m.settings.Page.Get() == "settings" },
-		func(v bool) {
+		func(read ggui.Read) bool { return read.Get(m.settings.Page) == "settings" },
+		func(turn ggui.UI, v bool) {
 			if !v {
 				m.settings.leaveSettings()
 			}
 		},
 	)
 	body := ggui.If(open, func() ggui.Widget { return settingsBody(m) })
-	return ui.Dialog(open, body).Compact().Width(settingsDialogWidth).Name(T("Settings"))
+	return surface.Present(open, ui.Dialog("", body).Compact().Width(settingsDialogWidth).Name(T("Settings")))
 }
 
 // settingsBody is the dialog's inside, rounded as the dialog is so that
 // its two sides' fills keep to its corners.
 func settingsBody(m *model) ggui.Widget {
-	target := ggui.Derived(func() settingsView {
-		v := settingsView{Section: canonicalSettingsSection(m.settings.Section.Get())}
-		if t := m.settings.Target.Get(); t.Section == v.Section {
+	target := ggui.Derived(func(read ggui.Read) settingsView {
+		v := settingsView{Section: canonicalSettingsSection(read.Get(m.settings.Section))}
+		if t := read.Get(m.settings.Target); t.Section == v.Section {
 			v.Target = t
 		}
 		return v
 	})
 	searching := ggui.Map(m.settings.Query, func(q string) bool { return strings.TrimSpace(q) != "" })
-	page := ggui.Keyed(target, func(v settingsView) ggui.Widget {
+	page := ggui.Remount(target, func(_ ggui.Build, v settingsView) ggui.Widget {
 		content := settingsContent(m, v.Section)
 		if v.Target.Title != "" {
 			content = ggui.Provide(settingsTargetKey, T(v.Target.Title), content)
@@ -149,7 +151,7 @@ func settingsBody(m *model) ggui.Widget {
 		return page
 	})
 	return ggui.Reactive(func() ggui.Widget {
-		radius := uitheme.Of(ggui.UseEnv()).RadiusLg
+		radius := signal.Get(m.appearance).theme.RadiusLg
 		body := widget.Box(widget.Row(
 			settingsSidebar(m),
 			vline(),
@@ -174,8 +176,8 @@ func (m *model) settingsEscape() {
 					if f.Name != T("Search settings") {
 						return
 					}
-					if ggui.Peek(m.settings.Query) != "" {
-						m.settings.Query.Set("")
+					if signal.Peek(m.settings.Query) != "" {
+						signal.Set(m.settings.Query, "")
 						return
 					}
 				}
@@ -211,7 +213,7 @@ func settingsSidebar(m *model) ggui.Widget {
 			}))),
 	).Gap(8).Align(widget.AlignCenter)).Pad(7, 10).Fill(skin.Surface1).Border(1, skin.Border).Radius(7)
 
-	nav := ggui.View(ggui.Derived(func() bool { return settingsHasPlugins(m) }), func(plugins bool) ggui.Widget {
+	nav := ggui.View(ggui.Derived(func(read ggui.Read) bool { return settingsHasPlugins(m) }), func(plugins bool) ggui.Widget {
 		var main []settingsGroup
 		for _, g := range settingsGroups(plugins) {
 			if !g.bottom {
@@ -239,13 +241,13 @@ func settingsSidebar(m *model) ggui.Widget {
 // settingsHasPlugins is whether Plugins is listed: while the daemon has
 // one, or registries to install one from.
 func settingsHasPlugins(m *model) bool {
-	return len(m.plugins.List.Get()) > 0 || m.sessions.conn().Self.GetRevision() >= protocol.RevisionPluginStore
+	return len(signal.Get(m.plugins.List)) > 0 || m.sessions.conn().Self.GetRevision() >= protocol.RevisionPluginStore
 }
 
 // settingsShown is the sections the sidebar lists, by id.
 func settingsShown(m *model) map[string]bool {
 	shown := map[string]bool{}
-	for _, g := range settingsGroups(ggui.Untrack(func() bool { return settingsHasPlugins(m) })) {
+	for _, g := range settingsGroups(signal.Untrack(func() bool { return settingsHasPlugins(m) })) {
 		for _, s := range g.sections {
 			shown[s.id] = true
 		}
@@ -292,7 +294,7 @@ func settingsNavItem(m *model, s settingsSection, current string) ggui.Widget {
 	item := ui.ButtonWith(widget.Row(
 		iconColored(s.icon, fg).Size(15),
 		widget.Text(T(s.label)).Size(13).Color(fg),
-	).Gap(10), func() { m.settings.show(id, "") }).Ghost().Start().Pad(7, 10).Radius(7).Name(T(s.label))
+	).Gap(10), func(ggui.UI) { m.settings.show(id, "") }).Ghost().Start().Pad(7, 10).Radius(7).Name(T(s.label))
 	if id == current {
 		// The column stretches the button to the row, as the list does the
 		// others: a box alone leaves it at its label's width, where a label
@@ -373,9 +375,9 @@ func row(title, hint string, control ggui.Widget) ggui.Widget {
 	if hint != "" {
 		text = append(text, muted(widget.Text(hint).Size(12)))
 	}
-	return &settingsRow{title: title, child: widget.Box(&settingPair{
+	return surface.Widget(&settingsRow{title: title, child: widget.Box(surface.Widget(&settingPair{
 		label: widget.Column(text...).Gap(3).Stretch(), control: control,
-	}).Pad(14, 16)}
+	})).Pad(14, 16)})
 }
 
 // stackedRow puts a wide control under its title, for text areas.
@@ -384,20 +386,20 @@ func stackedRow(title, hint string, control ggui.Widget) ggui.Widget {
 	if hint != "" {
 		text = append(text, muted(widget.Text(hint).Size(12)))
 	}
-	return &settingsRow{title: title, child: widget.Box(widget.Column(append(text, widget.Box().Height(4), control)...).Gap(3).Stretch()).Pad(14, 16)}
+	return surface.Widget(&settingsRow{title: title, child: widget.Box(widget.Column(append(text, widget.EmptyBox().Height(4), control)...).Gap(3).Stretch()).Pad(14, 16)})
 }
 
 // browseButton is a Browse… button that sets b to what pick chooses in the
 // platform's dialog, unless the dialog is cancelled.
 func browseButton(b ggui.Binding[string], pick func(platform.Dialogs) (string, error)) *ui.ButtonWidget {
-	return ui.Button(T("Browse…"), func() { browseInto(b.Set, pick) }).Outline()
+	return ui.Button(T("Browse…"), func(ggui.UI) { browseInto(signal.Setter(b), pick) }).Outline()
 }
 
 // browseInto gives set what pick chooses in the host's dialogs, unless it
 // is nothing.
 func browseInto(set func(string), pick func(platform.Dialogs) (string, error)) {
 	dialogs := ggui.CurrentHost().Dialogs()
-	ggui.Async(func() (string, error) { return pick(dialogs) }, func(v string, err error) {
+	signal.Async(func() (string, error) { return pick(dialogs) }, func(v string, err error) {
 		if err == nil && v != "" {
 			set(v)
 		}
@@ -414,7 +416,7 @@ func generalSettings(m *model) ggui.Widget {
 	agent := prefField(m, func(p *prefs) *string { return &p.DefaultAgent })
 	project := prefField(m, func(p *prefs) *string { return &p.DefaultProject })
 	browse := browseButton(project, func(d platform.Dialogs) (string, error) {
-		return d.PickFolder(platform.FileDialog{Title: T("Default working directory"), Directory: ggui.Peek(project)})
+		return d.PickFolder(platform.FileDialog{Title: T("Default working directory"), Directory: signal.Peek(project)})
 	})
 	daemon := prefField(m, func(p *prefs) *string { return &p.Daemon })
 	status := ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
@@ -439,8 +441,10 @@ func generalSettings(m *model) ggui.Widget {
 		Options(codes).Format(func(code string) string { return names[code] }).Name(T("Language"))
 
 	sleepAfter := ggui.Bind(
-		func() float64 { return float64(m.Prefs.Get().SleepAfter) },
-		func(v float64) { m.Prefs.Update(func(p prefs) prefs { p.SleepAfter = int(v); return p.normalized() }) },
+		func(read ggui.Read) float64 { return float64(read.Get(m.Prefs).SleepAfter) },
+		func(turn ggui.UI, v float64) {
+			turn.Update(m.Prefs, func(p prefs) prefs { p.SleepAfter = int(v); return p.normalized() })
+		},
 	)
 
 	languageSection := section(T("Language"),
@@ -460,12 +464,12 @@ func generalSettings(m *model) ggui.Widget {
 		stackedRow(T("Default working directory"), T("Where a new session starts unless you pick another."),
 			widget.Row(widget.Expanded(ui.TextField(project).Name(T("Default working directory"))), browse).Gap(8)),
 		row(T("Follow other nodes"), T("Share the spaces, projects, pins, tabs and panes with the nodes this one trusts both ways. Off, this node keeps its own."),
-			ui.Switch(ggui.Bind(m.settings.WorkspaceSync.Get, m.setWorkspaceSync), "").Name(T("Follow other nodes"))),
+			ui.Switch(signal.Bind(signal.Getter(m.settings.WorkspaceSync), m.setWorkspaceSync), "").Name(T("Follow other nodes"))),
 		row(T("Sync plugins"), T("Share plugin registries, store-installed plugins, non-secret settings and enabled states with mutually trusted nodes. Permissions and secrets stay on each node."),
-			ui.Switch(ggui.Bind(m.settings.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins")).
+			ui.Switch(signal.Bind(signal.Getter(m.settings.PluginSync), m.setPluginSync), "").Name(T("Sync plugins")).
 				BindDisabled(ggui.Not(m.settings.WorkspaceSync))),
 		row(T("Sync agents"), T("Share agent profiles, MCP servers, customized skills and meta prompts with mutually trusted nodes. Environment variables stay on each node."),
-			ui.Switch(ggui.Bind(m.settings.AgentSync.Get, m.setAgentSync), "").Name(T("Sync agents")).
+			ui.Switch(signal.Bind(signal.Getter(m.settings.AgentSync), m.setAgentSync), "").Name(T("Sync agents")).
 				BindDisabled(ggui.Not(m.settings.WorkspaceSync))),
 		row(T("Confirm before killing"), T("Ask before a session is stopped from the window."),
 			ui.Switch(prefField(m, func(p *prefs) *bool { return &p.ConfirmKill }), "").Name(T("Confirm before killing"))),
@@ -530,12 +534,12 @@ func projectDirsSection(m *model) ggui.Widget {
 			return
 		}
 		if m.addProjectDir(p) {
-			draft.Set("")
+			signal.Set(draft, "")
 		}
 	}
-	browseAdd := ui.Button(T("Browse…"), func() {
+	browseAdd := ui.Button(T("Browse…"), func(turn ggui.UI) {
 		start := ""
-		if cur := ggui.Peek(m.settings.ProjectDirs); len(cur) > 0 {
+		if cur := turn.Peek(m.settings.ProjectDirs); len(cur) > 0 {
 			start = cur[0]
 		}
 		browseInto(addPath, func(d platform.Dialogs) (string, error) {
@@ -558,7 +562,7 @@ func projectDirsSection(m *model) ggui.Widget {
 				cells = append(cells, widget.Box(widget.Text(T("Default")).Size(10.5).Color(skin.AccentBright).NoWrap()).
 					Pad(1, 6).Border(1, skin.BorderAccent).Radius(4))
 			} else {
-				cells = append(cells, ui.Button(T("Set default"), func() {
+				cells = append(cells, ui.Button(T("Set default"), func(ggui.UI) {
 					m.setDefaultProjectDir(d)
 				}).Ghost().Pad(2, 6).Radius(5))
 			}
@@ -574,7 +578,7 @@ func projectDirsSection(m *model) ggui.Widget {
 	addRow := widget.Row(
 		widget.Expanded(ui.TextField(draft).Placeholder("~/Projects").Name(T("Add project location")).
 			OnSubmit(func(v string) { addPath(v) })),
-		ui.Button(T("Add"), func() { addPath(ggui.Peek(draft)) }).Outline().
+		ui.Button(T("Add"), func(turn ggui.UI) { addPath(turn.Peek(draft)) }).Outline().
 			BindDisabled(ggui.Map(draft, func(s string) bool { return strings.TrimSpace(s) == "" })),
 		browseAdd,
 	).Gap(8).Align(widget.AlignCenter)
@@ -598,10 +602,10 @@ func hostField(m *model, f func(*hostDraft) *string) ggui.Binding[string] {
 func saveBar(m *model) ggui.Widget {
 	// The saved configuration is no signal; reading the note, which every
 	// save and revert writes, keeps the comparison current.
-	dirty := ggui.Derived(func() bool {
-		_ = m.settings.HostNote.Get()
-		_ = m.settings.HostSaves.Get()
-		return m.settings.dirty(m.settings.Host.Get(), m.settings.AgentDraft.Get())
+	dirty := ggui.Derived(func(read ggui.Read) bool {
+		_ = read.Get(m.settings.HostNote)
+		_ = read.Get(m.settings.HostSaves)
+		return m.settings.dirty(read.Get(m.settings.Host), read.Get(m.settings.AgentDraft))
 	})
 	note := ggui.View(m.settings.HostNote, func(s string) ggui.Widget {
 		if s == "" {
@@ -609,17 +613,17 @@ func saveBar(m *model) ggui.Widget {
 		}
 		return widget.Text(s).Size(12).Color(skin.AccentBright)
 	})
-	canRestart := ggui.Derived(func() bool {
-		s := m.settings.DaemonState.Get()
+	canRestart := ggui.Derived(func(read ggui.Read) bool {
+		s := read.Get(m.settings.DaemonState)
 		return canControlExternal(s) && m.sessions.conn().OK
 	})
 	return widget.Row(
 		widget.Expanded(note),
 		ggui.If(canRestart, func() ggui.Widget {
-			return ui.Button(T("Restart daemon"), m.restartLocalDaemon).Outline()
+			return ui.Button(T("Restart daemon"), signal.Action(m.restartLocalDaemon)).Outline()
 		}),
-		ui.Button(T("Revert"), m.revertHost).Outline().BindDisabled(ggui.Not(dirty)),
-		ui.Button(T("Save"), m.saveHost).BindDisabled(ggui.Not(dirty)),
+		ui.Button(T("Revert"), signal.Action(m.revertHost)).Outline().BindDisabled(ggui.Not(dirty)),
+		ui.Button(T("Save"), signal.Action(m.saveHost)).BindDisabled(ggui.Not(dirty)),
 	).Gap(8)
 }
 
@@ -627,8 +631,8 @@ func saveBar(m *model) ggui.Widget {
 // itself on the mesh (identity, listen address, IVNP), and how it discovers
 // peers, plus the local daemon log.
 func daemonSettings(m *model) ggui.Widget {
-	mode := ui.ToggleGroup(ggui.Bind(
-		func() string { return m.Prefs.Get().DaemonMode },
+	mode := ui.ToggleGroup(signal.Bind(
+		func() string { return signal.Get(m.Prefs).DaemonMode },
 		m.setDaemonMode,
 	)).Options([]string{"auto", "external"}).
 		Format(func(s string) string { return T(daemonModeLabels[s]) }).Name(T("Daemon mode"))
@@ -639,7 +643,7 @@ func daemonSettings(m *model) ggui.Widget {
 		Name(T("When quitting the app"))
 
 	status := ggui.Reactive(func() ggui.Widget {
-		s := m.settings.DaemonState.Get()
+		s := signal.Get(m.settings.DaemonState)
 		conn := m.sessions.conn()
 		localExt := canControlExternal(s)
 		var title, hint string
@@ -664,15 +668,15 @@ func daemonSettings(m *model) ggui.Widget {
 		if hint != "" {
 			text = append(text, widget.Box(muted(widget.Text(hint).Size(12))).Pad(0, 0, 0, 15))
 		}
-		var actions ggui.Widget = widget.Box()
+		var actions ggui.Widget = widget.EmptyBox()
 		if localExt && !s.Starting {
 			if conn.OK && !s.Stopped {
 				actions = widget.Row(
-					ui.Button(T("Restart"), m.restartExternal).Outline(),
-					ui.Button(T("Stop"), m.guardStop).Outline(),
+					ui.Button(T("Restart"), signal.Action(m.restartExternal)).Outline(),
+					ui.Button(T("Stop"), signal.Action(m.guardStop)).Outline(),
 				).Gap(8)
 			} else {
-				actions = ui.Button(T("Start"), m.startExternal)
+				actions = ui.Button(T("Start"), signal.Action(m.startExternal))
 			}
 		}
 		return widget.Box(widget.Row(widget.Expanded(widget.Column(text...).Gap(4).Stretch()), actions).Gap(16)).Pad(14, 16)
@@ -693,13 +697,13 @@ func daemonSettings(m *model) ggui.Widget {
 		),
 	)
 	participationBinding := ggui.Bind(
-		func() float64 { return float64(m.settings.Host.Get().Participation) },
-		func(v float64) {
+		func(read ggui.Read) float64 { return float64(read.Get(m.settings.Host).Participation) },
+		func(turn ggui.UI, v float64) {
 			idx := int(math.Round(v))
 			idx = max(0, min(len(participationLevels)-1, idx))
-			d := ggui.Peek(m.settings.Host)
+			d := turn.Peek(m.settings.Host)
 			d.Participation = idx
-			m.settings.Host.Set(d)
+			turn.Set(m.settings.Host, d)
 		},
 	)
 	participationLabel := func(idx int) string {
@@ -786,7 +790,7 @@ func daemonSettings(m *model) ggui.Widget {
 		discovery,
 		saveBar(m),
 		ggui.If(showLog, func() ggui.Widget {
-			ggui.Effect(func() ggui.Cleanup {
+			signal.Effect(func(read ggui.Read) ggui.Cleanup {
 				if m.daemonLog.watch() {
 					m.tailDaemonLogAsync()
 				}
@@ -825,8 +829,8 @@ type daemonLogLine struct {
 func keyedDaemonLog(src ggui.Readable[[]string]) ggui.Readable[[]daemonLogLine] {
 	var prev []daemonLogLine
 	nextSeq := 0
-	return ggui.Derived(func() []daemonLogLine {
-		lines := src.Get()
+	return ggui.Derived(func(read ggui.Read) []daemonLogLine {
+		lines := read.Get(src)
 		if len(lines) == 0 {
 			prev = nil
 			return nil

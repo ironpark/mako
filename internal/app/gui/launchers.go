@@ -11,7 +11,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
 // launchable is an agent a node can start and its profiles.
@@ -81,13 +83,13 @@ func quickLaunchers(m *model, nodeID, project string, targets []string, before f
 		}
 		glyph := agentGlyph(l.Agent, skin.Muted)
 		if len(l.Profiles) == 0 {
-			buttons = append(buttons, ui.Tooltip(ui.ButtonWith(glyph, start(l.Agent)).Ghost().Pad(6).Radius(6).Name(label), label))
+			buttons = append(buttons, ui.Tooltip(ui.ButtonWith(glyph, signal.Action(start(l.Agent))).Ghost().Pad(6).Radius(6).Name(label), label))
 			continue
 		}
-		items := []ggui.Widget{ui.MenuItem(l.Agent, start(l.Agent)), ui.MenuSeparator()}
+		items := []ui.MenuEntry{ui.MenuItem(l.Agent, signal.Action(start(l.Agent))), ui.MenuSeparator()}
 		for _, p := range l.Profiles {
 			target := agentspec.Target(l.Agent, p)
-			items = append(items, ui.MenuItem(targetLabel(target), start(target)))
+			items = append(items, ui.MenuItem(targetLabel(target), signal.Action(start(target))))
 		}
 		face := widget.Row(glyph, icon("chevron-down").Size(10)).Gap(1)
 		menu := ui.MenuWith(widget.Box(face).Pad(6, 3, 6, 6), items...).Width(180).Name(label)
@@ -123,10 +125,10 @@ func launchButton(m *model, nodeID, project string, targets []string, before, mo
 	}
 	pill := ggui.Reactive(func() ggui.Widget {
 		return widget.Box(widget.Column(lines...).Gap(2)).Pad(2).
-			Fill(skin.SolidBg).Border(1, skin.Border).Radius(8).Shadow(uitheme.Use().PanelShadow)
+			Fill(skin.SolidBg).Border(1, skin.Border).Radius(8).Shadow(uitheme.Default().PanelShadow)
 	})
 	f.pill = widget.Transition(pill).Fade().Easing(ggui.EaseLinear)
-	return f
+	return surface.Widget(f)
 }
 
 // launchGrid is how the quick launchers are set out: a row of up to four,
@@ -174,7 +176,7 @@ var (
 func (f *launchFan) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.motion = env.Motion(uitheme.Of(env).MotionSlow)
 	f.pillSize = f.pill.Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, ggui.Unbounded)), env)
-	f.plusSize = f.plus.Layout(c, env)
+	f.plusSize = ggui.MeasureWidget(f.plus, c, env)
 	return f.plusSize
 }
 
@@ -247,7 +249,7 @@ func (m *model) launchLocation(nodeID, project string) (string, string) {
 // directory lets the daemon use its own home.
 func (m *model) launchProject(nodeID string) string {
 	if nodeID == "" || nodeID == m.launchSelf() {
-		return ggui.Peek(m.Prefs).DefaultProject
+		return signal.Peek(m.Prefs).DefaultProject
 	}
 	if h, ok := m.sshHostFor(nodeID); ok && h.DefaultDir != "" {
 		return h.DefaultDir

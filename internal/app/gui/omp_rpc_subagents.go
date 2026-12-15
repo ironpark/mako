@@ -12,7 +12,9 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -21,7 +23,7 @@ func (m *model) ompSubagentsPanel(id string, open ggui.Binding[bool]) ggui.Widge
 	body := ggui.If(open, func() ggui.Widget {
 		return widget.Box(m.ompSubagentRoster(id, open)).Height(520)
 	})
-	return ui.Dialog(open, body).Title(T("Subagents")).Width(880)
+	return surface.Present(open, ui.Dialog(T("Subagents"), body).Width(880))
 }
 
 func (m *model) ompSubagentRoster(id string, open ggui.Readable[bool]) ggui.Widget {
@@ -29,7 +31,7 @@ func (m *model) ompSubagentRoster(id string, open ggui.Readable[bool]) ggui.Widg
 	selected := ggui.State(ompview.SubagentRef{})
 	loaded, problem := ggui.State(false), ggui.State("")
 	mounted, loading := false, false
-	shown := func() bool { return mounted && ggui.Peek(open) }
+	shown := func() bool { return mounted && signal.Peek(open) }
 	refresh := func() {
 		if !shown() || loading {
 			return
@@ -40,54 +42,54 @@ func (m *model) ompSubagentRoster(id string, open ggui.Readable[bool]) ggui.Widg
 			if !shown() {
 				return
 			}
-			loaded.Set(true)
+			signal.Set(loaded, true)
 			if err != nil {
-				problem.Set(nodeErr(err))
+				signal.Set(problem, nodeErr(err))
 				return
 			}
-			problem.Set("")
-			rows.Set(next)
-			cur := ggui.Peek(selected)
+			signal.Set(problem, "")
+			signal.Set(rows, next)
+			cur := signal.Peek(selected)
 			if !slices.ContainsFunc(next, func(a ompview.Subagent) bool { return a.SubagentRef == cur }) {
 				if len(next) == 0 {
-					selected.Set(ompview.SubagentRef{})
+					signal.Set(selected, ompview.SubagentRef{})
 				} else {
-					selected.Set(next[0].SubagentRef)
+					signal.Set(selected, next[0].SubagentRef)
 				}
 			}
 		})
 	}
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		mounted = true
-		ggui.UntrackDo(refresh)
+		signal.UntrackDo(refresh)
 		stop := m.every(2*time.Second, refresh)
 		return func() { mounted = false; stop() }
 	})
 
-	list := widget.EachKeyed(rows, func(a ompview.Subagent) string { return a.Run }, func(item widget.EachItem[ompview.Subagent]) ggui.Widget {
+	list := widget.EachKeyed(rows, func(a ompview.Subagent) string { return a.Run }, func(_ ggui.Build, _ string, item ggui.Source[ompview.Subagent]) ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			a := item.Value.Get()
+			a := signal.Get(item)
 			status := muted(widget.Text(ompSubagentStatus(a.Status)).Size(11.5).NoWrap())
 			content := widget.Column(
 				widget.Row(widget.Expanded(widget.Text(a.ID).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()), status).Gap(6),
 				muted(widget.Text(a.Description).Size(11.5).NoWrap().Ellipsis()),
 			).Gap(3).Stretch()
-			btn := ui.ButtonWith(content, func() { selected.Set(a.SubagentRef) }).Ghost().Pad(7, 8).Name(a.ID)
-			return widget.Box(btn).Fill(pick(selected.Get() == a.SubagentRef, skin.Surface2, skin.Surface1)).Radius(6)
+			btn := ui.ButtonWith(content, func(turn ggui.UI) { turn.Set(selected, a.SubagentRef) }).Ghost().Pad(7, 8).Name(a.ID)
+			return widget.Box(btn).Fill(pick(signal.Get(selected) == a.SubagentRef, skin.Surface2, skin.Surface1)).Radius(6)
 		})
 	}).Gap(4).Stretch()
 	side := widget.Column(
 		ggui.Reactive(func() ggui.Widget {
-			if err := problem.Get(); err != "" {
+			if err := signal.Get(problem); err != "" {
 				return widget.Text(err).Size(12).Color(skin.DotDown).Selectable()
 			}
-			if !loaded.Get() {
+			if !signal.Get(loaded) {
 				return widget.Box(ui.Spinner().Size(14)).Pad(8)
 			}
-			if len(rows.Get()) == 0 {
+			if len(signal.Get(rows)) == 0 {
 				return muted(widget.Text(T("No subagents yet.")).Size(12))
 			}
-			return widget.Box()
+			return widget.EmptyBox()
 		}),
 		widget.Expanded(skin.Scroll(list)),
 	).Gap(6).Stretch()
@@ -96,10 +98,10 @@ func (m *model) ompSubagentRoster(id string, open ggui.Readable[bool]) ggui.Widg
 		widget.Box(side).Width(250), vline(),
 		widget.Expanded(ggui.View(selected, func(ref ompview.SubagentRef) ggui.Widget {
 			if ref.Run == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
-			row := ggui.Derived(func() ompview.Subagent {
-				for _, a := range rows.Get() {
+			row := ggui.Derived(func(read ggui.Read) ompview.Subagent {
+				for _, a := range read.Get(rows) {
 					if a.SubagentRef == ref {
 						return a
 					}
@@ -113,7 +115,7 @@ func (m *model) ompSubagentRoster(id string, open ggui.Readable[bool]) ggui.Widg
 
 func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row ggui.Readable[ompview.Subagent], shown func() bool, refresh func()) ggui.Widget {
 	sub := newChatState()
-	sub.agent.Set(ref.ID) // Subagent turns must not offer to rewind the parent conversation.
+	signal.Set(sub.agent, ref.ID) // Subagent turns must not offer to rewind the parent conversation.
 	var from int64
 	calls := make(map[string]int)
 	mounted, loading, settled := false, false, false
@@ -122,7 +124,7 @@ func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row 
 		if !visible() || loading {
 			return
 		}
-		a := ggui.Peek(row)
+		a := signal.Peek(row)
 		if !a.Transcript {
 			return
 		}
@@ -139,9 +141,9 @@ func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row 
 				return
 			}
 			settled = !active
-			old := ggui.Peek(sub.result)
+			old := signal.Peek(sub.result)
 			if err != nil {
-				sub.result.Set(chatResult{Chat: old.Chat, Err: nodeErr(err), Loaded: true})
+				signal.Set(sub.result, chatResult{Chat: old.Chat, Err: nodeErr(err), Loaded: true})
 				return
 			}
 			from = page.NextByte
@@ -154,24 +156,24 @@ func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row 
 				clear(calls)
 			}
 			messages = appendOMPSubagentMessages(messages, page.Messages, calls)
-			sub.result.Set(chatResult{Chat: &protocol.Chat{Messages: messages}, Loaded: true})
+			signal.Set(sub.result, chatResult{Chat: &protocol.Chat{Messages: messages}, Loaded: true})
 		})
 	}
-	ggui.Effect(func() ggui.Cleanup {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		mounted = true
-		ggui.UntrackDo(load)
+		signal.UntrackDo(load)
 		stop := m.every(2*time.Second, load)
 		return func() { mounted = false; stop() }
 	})
 
 	header := ggui.Reactive(func() ggui.Widget {
-		a := row.Get()
+		a := signal.Get(row)
 		var kind string
 		if tools, ok := registry.As[agent.Tools]("omp"); ok {
 			kind, _ = tools.Tool(a.Tool, nil)
 		}
 		progress := &protocol.SubAgent{Kind: a.Kind, ToolCalls: a.ToolCalls, Tool: a.Tool, Detail: a.Detail, ToolKind: kind}
-		var stage ggui.Widget = widget.Box()
+		var stage ggui.Widget = widget.EmptyBox()
 		if a.Tool == "" && a.Detail != "" {
 			stage = muted(widget.Text(a.Detail).Size(11.5).NoWrap().Ellipsis())
 		}
@@ -183,8 +185,8 @@ func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row 
 		).Gap(3).Stretch()).Fill(skin.Surface1).Pad(8, 12)
 	})
 	head := ggui.Reactive(func() ggui.Widget {
-		v := sub.result.Get()
-		a := row.Get()
+		v := signal.Get(sub.result)
+		a := signal.Get(row)
 		switch {
 		case v.Err != "":
 			return widget.Text(v.Err).Size(13).Color(skin.DotDown).Selectable()
@@ -197,7 +199,7 @@ func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row 
 		case len(v.Chat.GetMessages()) == 0:
 			return muted(widget.Text(T("No messages yet. The conversation updates as the agent saves it.")))
 		default:
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 	})
 	return widget.Column(header, hline(), widget.Expanded(agentConversation(m, id, sub, head)),
@@ -208,37 +210,37 @@ func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row 
 func (m *model) ompSubagentControls(id string, ref ompview.SubagentRef, row ggui.Readable[ompview.Subagent], visible func() bool, refresh, load func()) ggui.Widget {
 	draft, problem := ggui.State(""), ggui.State("")
 	busy, confirm := ggui.State(false), ggui.State(false)
-	canAct := ggui.Derived(func() bool {
-		a := row.Get()
+	canAct := ggui.Derived(func(read ggui.Read) bool {
+		a := read.Get(row)
 		return a.Transcript && a.Status.Active()
 	})
 	start := func() bool {
-		if !visible() || ggui.Peek(busy) || !ggui.Peek(canAct) {
+		if !visible() || signal.Peek(busy) || !signal.Peek(canAct) {
 			return false
 		}
-		problem.Set("")
-		busy.Set(true)
+		signal.Set(problem, "")
+		signal.Set(busy, true)
 		return true
 	}
 	finish := func(err error) {
-		busy.Set(false)
+		signal.Set(busy, false)
 		if !visible() {
 			return
 		}
 		if err != nil {
-			problem.Set(nodeErr(err))
+			signal.Set(problem, nodeErr(err))
 		}
 		refresh()
 		load()
 	}
 	steer := func() {
-		text := ggui.Peek(draft)
+		text := signal.Peek(draft)
 		if strings.TrimSpace(text) == "" || !start() {
 			return
 		}
 		ompAction(m, id, "subagents.steer", ompview.SubagentSteerRequest{SubagentRef: ref, Message: text}, func(_ struct{}, err error) {
-			if err == nil && visible() && ggui.Peek(draft) == text {
-				draft.Set("")
+			if err == nil && visible() && signal.Peek(draft) == text {
+				signal.Set(draft, "")
 			}
 			finish(err)
 		})
@@ -249,7 +251,7 @@ func (m *model) ompSubagentControls(id string, ref ompview.SubagentRef, row ggui
 		}
 		ompAction(m, id, "subagents.cancel", ref, func(result ompview.SubagentCancelResult, err error) {
 			if err == nil && visible() && !result.Cancelled {
-				problem.Set(T("The subagent is no longer running."))
+				signal.Set(problem, T("The subagent is no longer running."))
 			}
 			finish(err)
 		})
@@ -257,7 +259,7 @@ func (m *model) ompSubagentControls(id string, ref ompview.SubagentRef, row ggui
 	return widget.Column(
 		ggui.View(problem, func(text string) ggui.Widget {
 			if text == "" {
-				return widget.Box()
+				return widget.EmptyBox()
 			}
 			return widget.Box(widget.Text(text).Color(skin.DotDown).Size(12).Selectable()).Pad(4, 8)
 		}),
@@ -267,10 +269,10 @@ func (m *model) ompSubagentControls(id string, ref ompview.SubagentRef, row ggui
 				nil, nil,
 			)
 			buttons := ggui.Reactive(func() ggui.Widget {
-				inFlight := busy.Get()
+				inFlight := signal.Get(busy)
 				return widget.Row(
-					ui.Button(T("Steer"), steer).Disabled(inFlight || strings.TrimSpace(draft.Get()) == ""),
-					ui.Button(T("Cancel subagent"), func() { confirm.Set(true) }).Outline().Disabled(inFlight),
+					ui.Button(T("Steer"), signal.Action(steer)).Disabled(inFlight || strings.TrimSpace(signal.Get(draft)) == ""),
+					ui.Button(T("Cancel subagent"), func(turn ggui.UI) { turn.Set(confirm, true) }).Outline().Disabled(inFlight),
 				).Gap(6)
 			})
 			return widget.Box(widget.Row(widget.Expanded(input), buttons).Gap(8).Align(widget.AlignCenter)).Pad(8)

@@ -17,7 +17,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -99,7 +101,7 @@ func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt st
 	if !isOMPRPCSession(info) || !slices.ContainsFunc(attached, ompMediaImagePath) {
 		return false
 	}
-	if ggui.Peek(state.ompSteering) {
+	if signal.Peek(state.ompSteering) {
 		return true
 	}
 	if !m.ompRPCControls(id) {
@@ -116,10 +118,10 @@ func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt st
 	}
 	text := composed(prompt, files, info.GetProject())
 	local, node := m.onThisMachine(info.GetNodeId()), m.remoteID(info.GetNodeId())
-	state.ompSteering.Set(true)
+	signal.Set(state.ompSteering, true)
 	state.host.setSendNote("")
 	prev, done := submitAfter(id)
-	ggui.Async(func() (struct{}, error) {
+	signal.Async(func() (struct{}, error) {
 		defer submitDone(id, done)
 		<-prev
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -134,7 +136,7 @@ func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt st
 		}
 		return callOMPAction[struct{}](ctx, c, node, id, "media.prompt", ompview.MediaPrompt{Text: text, Images: data})
 	}, func(_ struct{}, err error) {
-		state.ompSteering.Set(false)
+		signal.Set(state.ompSteering, false)
 		if !m.sessions.isCurrentChat(id, state) {
 			return
 		}
@@ -142,7 +144,7 @@ func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt st
 			state.host.setSendNote(Tf("Could not send the images: %s", nodeErr(err)))
 			return
 		}
-		if ggui.Peek(state.draft) == draft && m.hostable(id) &&
+		if signal.Peek(state.draft) == draft && m.hostable(id) &&
 			(state.host.host.GetClientId() == hostClient.id || state.host.host.GetText() == draft) {
 			m.commitDraft(id, state, "")
 		}
@@ -174,7 +176,7 @@ func ompPredictionCaret(input *widget.TextInputWidget) (widget.TextInputState, b
 }
 
 func (m *model) ompMediaPredict(id string, state *chatState, input *widget.TextInputWidget) {
-	if m.post == nil || !ggui.Untrack(func() bool { return m.ompRPCControls(id) }) {
+	if m.post == nil || !signal.Untrack(func() bool { return m.ompRPCControls(id) }) {
 		if p := state.media.prediction; p != nil && p.key.Text != "" {
 			if p.timer != nil {
 				p.timer.Stop()
@@ -182,7 +184,7 @@ func (m *model) ompMediaPredict(id string, state *chatState, input *widget.TextI
 			}
 			p.serial++
 			p.key, p.shown = ompview.MediaPredictionQuery{}, false
-			p.suffix.Set("")
+			signal.Set(p.suffix, "")
 		}
 		return
 	}
@@ -202,7 +204,7 @@ func (m *model) ompMediaPredict(id string, state *chatState, input *widget.TextI
 	if p.key == key {
 		return
 	}
-	if suffix := ggui.Peek(p.suffix); p.shown && suffix != "" && s.Text != p.key.Text && s.Caret > p.at &&
+	if suffix := signal.Peek(p.suffix); p.shown && suffix != "" && s.Text != p.key.Text && s.Caret > p.at &&
 		strings.HasPrefix(s.Text, p.key.Text[:p.at]) && s.Text[s.Caret:] == p.key.Text[p.at:] {
 		m.ompMediaPredictionFeedback(id, p.key, suffix, false)
 	}
@@ -212,7 +214,7 @@ func (m *model) ompMediaPredict(id string, state *chatState, input *widget.TextI
 	}
 	p.key, p.at, p.shown = key, s.Caret, false
 	p.serial++
-	p.suffix.Set("")
+	signal.Set(p.suffix, "")
 	if key.Text == "" {
 		return
 	}
@@ -229,9 +231,9 @@ func (m *model) ompMediaPredict(id string, state *chatState, input *widget.TextI
 			}, func(result ompview.MediaPrediction, err error) {
 				s, ok := ompPredictionCaret(input)
 				if err == nil && p.serial == serial && m.sessions.isCurrentChat(id, state) && ok &&
-					s.Text == key.Text && s.Caret == p.at && ggui.Peek(state.draft) == key.Text &&
+					s.Text == key.Text && s.Caret == p.at && signal.Peek(state.draft) == key.Text &&
 					len(result.Suffix) <= 4096 && !strings.ContainsAny(result.Suffix, "\r\n") {
-					p.suffix.Set(result.Suffix)
+					signal.Set(p.suffix, result.Suffix)
 				}
 			})
 		})
@@ -240,14 +242,14 @@ func (m *model) ompMediaPredict(id string, state *chatState, input *widget.TextI
 
 func ompMediaPredictionSuffix(state *chatState, input *widget.TextInputWidget) string {
 	p := state.media.prediction
-	if p == nil || input == nil || ggui.Peek(state.draft) != p.key.Text {
+	if p == nil || input == nil || signal.Peek(state.draft) != p.key.Text {
 		return ""
 	}
 	s, ok := ompPredictionCaret(input)
 	if !ok || s.Text != p.key.Text || s.Caret != p.at {
 		return ""
 	}
-	return ggui.Peek(p.suffix)
+	return signal.Peek(p.suffix)
 }
 
 func (m *model) ompMediaPredictionFeedback(id string, key ompview.MediaPredictionQuery, suffix string, accepted bool) {
@@ -261,7 +263,7 @@ func (m *model) ompMediaTakePrediction(id string, state *chatState, input *widge
 		return false
 	}
 	p := state.media.prediction
-	p.suffix.Set("")
+	signal.Set(p.suffix, "")
 	m.ompMediaPredictionFeedback(id, p.key, suffix, insert != "")
 	if insert != "" {
 		input.Replace(insert)
@@ -289,7 +291,7 @@ func (m *model) ompMediaStartAudio(id string, state *chatState, kind string) {
 	}
 	c := &ompComposerCapture{id: uuid.NewString(), node: m.remoteID(info.GetNodeId()), kind: kind}
 	state.media.capture = c
-	state.media.audioStatus().Set(ompview.MediaAudioStatus{Phase: "starting"})
+	signal.Set(state.media.audioStatus(), ompview.MediaAudioStatus{Phase: "starting"})
 	fetch(m, 55*time.Second, func(ctx context.Context, cli *client.Client) (ompview.MediaAudioStatus, error) {
 		return callOMPAction[ompview.MediaAudioStatus](ctx, cli, c.node, id, "media."+kind+"_start", ompview.MediaCapture{ID: c.id})
 	}, func(status ompview.MediaAudioStatus, err error) {
@@ -336,9 +338,9 @@ func (m *model) ompMediaWatchAudio(id string, state *chatState, c *ompComposerCa
 					if c.startDone && !c.known && c.startErr != nil {
 						m.ompMediaApplyAudio(id, state, c, ompview.MediaAudioStatus{Phase: "ended", Error: nodeErr(c.startErr)})
 					} else {
-						s := ggui.Peek(state.media.audioStatus())
+						s := signal.Peek(state.media.audioStatus())
 						s.Error = Tf("Could not check the microphone: %s", nodeErr(err))
-						state.media.audioStatus().Set(s)
+						signal.Set(state.media.audioStatus(), s)
 					}
 				}
 				if state.media.capture == c {
@@ -358,7 +360,7 @@ func (m *model) ompMediaApplyAudio(id string, state *chatState, c *ompComposerCa
 		state.media.capture = nil
 		if c.kind == "dictation" && m.sessions.isCurrentChat(id, state) {
 			if text := strings.TrimSpace(s.Text); text != "" {
-				draft := ggui.Peek(state.draft)
+				draft := signal.Peek(state.draft)
 				last, _ := utf8.DecodeLastRuneInString(draft)
 				if draft != "" && !unicode.IsSpace(last) {
 					draft += " "
@@ -372,7 +374,7 @@ func (m *model) ompMediaApplyAudio(id string, state *chatState, c *ompComposerCa
 			s.Phase = "stopping"
 		}
 	}
-	state.media.audioStatus().Set(s)
+	signal.Set(state.media.audioStatus(), s)
 }
 
 func (m *model) ompMediaStopAudio(id string, state *chatState) {
@@ -393,9 +395,9 @@ func (m *model) ompMediaStopAudio(id string, state *chatState) {
 		}
 		c.stopping, c.stopWanted = false, false
 		if err != nil {
-			s := ggui.Peek(state.media.audioStatus())
+			s := signal.Peek(state.media.audioStatus())
 			s.Error = Tf("Could not stop the microphone: %s", nodeErr(err))
-			state.media.audioStatus().Set(s)
+			signal.Set(state.media.audioStatus(), s)
 			return
 		}
 		m.ompMediaApplyAudio(id, state, c, status)
@@ -435,15 +437,15 @@ func (m *model) ompMediaPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			if !m.onThisMachine(s.GetNodeId()) {
 				return muted(widget.Text(T("Voice and dictation require a session on this machine.")))
 			}
-			audio := state.media.audioStatus().Get()
+			audio := signal.Get(state.media.audioStatus())
 			var items []ggui.Widget
 			if c := state.media.capture; c != nil {
 				items = append(items, widget.Text(ompMediaAudioLabel(audio.Phase)).Weight(ggui.WeightMedium))
-				buttons := []ggui.Widget{ui.Button(T("Stop"), func() { m.ompMediaStopAudio(id, state) })}
+				buttons := []ggui.Widget{ui.Button(T("Stop"), func(ggui.UI) { m.ompMediaStopAudio(id, state) })}
 				if c.kind == "live" && audio.Phase != "starting" && audio.Phase != "connecting" && audio.Phase != "stopping" {
 					muted := audio.Phase == "muted"
 					label := pick(muted, T("Unmute"), T("Mute"))
-					buttons = append(buttons, ui.Button(label, func() {
+					buttons = append(buttons, ui.Button(label, func(ggui.UI) {
 						ompAction[struct{}](m, id, "media.live_mute", ompview.MediaMute{ID: c.id, Muted: !muted}, func(_ struct{}, err error) {
 							if err != nil && state.media.capture == c {
 								state.host.setSendNote(nodeErr(err))
@@ -454,8 +456,8 @@ func (m *model) ompMediaPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 				items = append(items, widget.Row(buttons...).Gap(8))
 			} else {
 				items = append(items, muted(widget.Text(T("Dictation adds text to your draft without sending it. Live voice can talk with you and delegate work to this session."))),
-					widget.Row(ui.Button(T("Start dictation"), func() { m.ompMediaStartAudio(id, state, "dictation") }),
-						ui.Button(T("Start live voice"), func() { m.ompMediaStartAudio(id, state, "live") })).Gap(8))
+					widget.Row(ui.Button(T("Start dictation"), func(ggui.UI) { m.ompMediaStartAudio(id, state, "dictation") }),
+						ui.Button(T("Start live voice"), func(ggui.UI) { m.ompMediaStartAudio(id, state, "live") })).Gap(8))
 			}
 			if audio.Error != "" {
 				items = append(items, widget.Text(audio.Error).Color(skin.DiffRemoved))
@@ -468,11 +470,11 @@ func (m *model) ompMediaPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 				case "assistant":
 					text = Tf("Assistant: %s", text)
 				}
-				items = append(items, widget.Box(skin.Scroll(widget.Text(text)).Shrink()).MaxHeight(180))
+				items = append(items, widget.Box(widget.HugY(skin.Scroll(widget.Text(text)))).MaxHeight(180))
 			}
 			return widget.Column(items...).Gap(10).Stretch()
 		})
-		return keyedDialog(open, body).Title(T("Voice and dictation")).Width(520)
+		return surface.Present(open, ui.Dialog(T("Voice and dictation"), skin.ScrollControls(body)).Width(520))
 	})
 }
 
@@ -480,17 +482,17 @@ func (m *model) ompMediaComposerStatus(id string) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		state := m.chatState(id)
 		if state.media.audio == nil && !m.ompRPCControls(id) {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
-		s := state.media.audioStatus().Get()
+		s := signal.Get(state.media.audioStatus())
 		if state.media.capture == nil {
-			return widget.Box()
+			return widget.EmptyBox()
 		}
 		label := ompMediaAudioLabel(s.Phase)
 		if s.Error != "" {
 			label = s.Error
 		}
 		return widget.Row(widget.Flexible(muted(widget.Text(label).Size(12))),
-			ui.Button(T("Stop"), func() { m.ompMediaStopAudio(id, state) }).Ghost()).Gap(8).Align(widget.AlignCenter)
+			ui.Button(T("Stop"), func(ggui.UI) { m.ompMediaStopAudio(id, state) }).Ghost()).Gap(8).Align(widget.AlignCenter)
 	})
 }

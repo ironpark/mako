@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -73,11 +74,11 @@ func drivePreview(m *model, p func() *ggui.Probe, sig string, do func(func()) pr
 		verb, arg, _ := strings.Cut(cmd, " ")
 		switch verb {
 		case "theme":
-			pending = []previewStep{do(func() { m.Prefs.Update(func(pr prefs) prefs { pr.Theme = arg; return pr }) }), frames(10), ack(cmd)}
+			pending = []previewStep{do(func() { signal.Update(m.Prefs, func(pr prefs) prefs { pr.Theme = arg; return pr }) }), frames(10), ack(cmd)}
 		case "settings":
 			pending = []previewStep{do(func() { m.openSettings(arg) }), frames(20), ack(cmd)}
 		case "workspace":
-			pending = []previewStep{do(func() { m.settings.Page.Set("workspace") }), frames(10), ack(cmd)}
+			pending = []previewStep{do(func() { signal.Set(m.settings.Page, "workspace") }), frames(10), ack(cmd)}
 		case "wait":
 			waiting, since = arg, time.Now()
 		case "install":
@@ -96,7 +97,7 @@ func drivePreview(m *model, p func() *ggui.Probe, sig string, do func(func()) pr
 		return false, nil
 	}
 	return []previewStep{
-		do(func() { m.Prefs.Update(func(pr prefs) prefs { pr.Theme = "dark"; return pr }) }),
+		do(func() { signal.Update(m.Prefs, func(pr prefs) prefs { pr.Theme = "dark"; return pr }) }),
 		func() (bool, error) { return m.sessions.peekConn().OK, nil },
 		ack("ready"),
 		step,
