@@ -61,6 +61,12 @@ type Style struct {
 	// SuppressText reports whether a paired KeyText / IME commit from a key
 	// press just consumed by the window keymap should be dropped.
 	SuppressText func() bool
+	// RouteText coordinates KeyText / IME commits with window-level keymap
+	// handling while SuppressIME is active (including ordered streams where
+	// KeyText arrives ahead of KeyPress). Returning true means RouteText owned
+	// the text (either dropping it, committing it immediately via commit, or
+	// deferring commit until the paired KeyPress).
+	RouteText func(text string, commit func(string)) bool
 }
 
 func defaultStyle() Style {
@@ -232,6 +238,24 @@ func (t *View) shouldSuppressText() bool {
 		}
 	}
 	return false
+}
+
+func (t *View) routeText(text string, commit func(string)) bool {
+	if t.Style != nil {
+		if st := t.Style(); st.RouteText != nil {
+			return st.RouteText(text, commit)
+		}
+	}
+	return false
+}
+
+func (t *View) commitDirectText(text string) {
+	if text == "" {
+		return
+	}
+	t.setIMEText(t.ime.text + text)
+	t.pairTyped()
+	t.flushText(false)
 }
 
 // OnPasteImage takes a paste of a clipboard holding an image and no text:
@@ -509,6 +533,16 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 		t.conn.requestPaint()
 	case ggui.KeyText:
 		if t.shouldSuppressText() {
+			return
+		}
+		if t.routeText(ev.Text, t.commitDirectText) {
+			return
+		}
+		// While native IME is suppressed (for example during a bare-key
+		// non-exclusive modal mode), nativeIME.Typed is a no-op in running
+		// desktop apps (appRunning == true), so commit directly.
+		if t.shouldSuppressIME() {
+			t.commitDirectText(ev.Text)
 			return
 		}
 		// The IME session commits typed text itself where there is no

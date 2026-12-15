@@ -700,7 +700,6 @@ func (m *model) requestPaneKeyboardFocus(owner, key string, groupID int) {
 	if key == "" {
 		key = m.ws.layoutKey
 	}
-	shortcutStateFor(m, owner).restoreFocus = nil
 	m.layout.pendingPaneFocus = paneRef{Key: key, GroupID: groupID}
 	m.layout.pendingPaneOwner = owner
 	ggui.RepaintAll()
@@ -715,7 +714,13 @@ func (m *model) consumePaneKeyboardFocus(owner string, ref paneRef) bool {
 	}
 	m.layout.pendingPaneFocus = paneRef{}
 	m.layout.pendingPaneOwner = ""
-	m.layout.focusingPane = ref
+	st := shortcutStateFor(m, owner)
+	if st.releasingTrap {
+		m.layout.focusingPane = ref
+		st.scheduleFocusingPaneClear(ref)
+	} else {
+		m.layout.focusingPane = paneRef{}
+	}
 	return true
 }
 

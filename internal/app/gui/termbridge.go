@@ -55,6 +55,6 @@ func (m *model) termStyle() termview.Style {
 	s.InterceptKey = m.interceptKeymapTabFromWidget
 	s.KeyGrabbed = m.isKeymapGrabbingKeys
 	s.SuppressIME = m.shouldSuppressKeymapIME
-	s.SuppressText = m.shouldSuppressKeymapText
+	s.RouteText = m.routeKeymapText
 	return s
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -89,6 +90,11 @@ type shortcutStateKey struct {
 	owner string
 }
 
+type deferredKeymapText struct {
+	text   string
+	commit func(string)
+}
+
 type shortcutState struct {
 	m            *model
 	owner        string
@@ -107,11 +113,18 @@ type shortcutState struct {
 	trapOwner    struct{}
 	liveStatus   *ggui.StateValue[keymapLiveStatus]
 
-	suppressText      bool
-	focusedHandler    ggui.KeyHandler
-	restoreFocus      ggui.KeyHandler
-	passthroughTarget ggui.KeyHandler
-	textSink          keymapTextSink
+	suppressNextText     bool
+	lastPressAllowedText bool
+	deferredTexts        []deferredKeymapText
+	frameCleanupPosted   bool
+	expirePosted         bool
+	imeSyncPosted        bool
+	suppressingIME       bool
+
+	paintedKeys    []ggui.KeyHandler
+	focusedHandler ggui.KeyHandler
+	trapPainted    bool
+	releasingTrap  bool
 
 	recording     *ggui.StateValue[string] // action ID being recorded, or ""
 	recordingHint *ggui.StateValue[string] // validation note while recording
@@ -139,7 +152,6 @@ func shortcutStateFor(m *model, owner string) *shortcutState {
 			recording:     ggui.State(""),
 			recordingHint: ggui.State(""),
 		}
-		st.textSink = keymapTextSink{m: m, owner: owner, st: st}
 		shortcutStates[k] = st
 	}
 	return st
@@ -243,6 +255,7 @@ func (st *shortcutState) isGrabbingKeys(recording bool) bool {
 func (st *shortcutState) syncLiveStatus() {
 	prev := ggui.Peek(st.liveStatus)
 	wasGrabbing := prev.Pending != "" || (prev.Mode != "" && prev.Exclusive)
+	wasSuppressing := st.suppressingIME
 	st.stopPendingTimer()
 	var next keymapLiveStatus
 	if mode, ok := st.engine.ActiveModeInfo(); ok {
@@ -254,20 +267,149 @@ func (st *shortcutState) syncLiveStatus() {
 		next.Pending = st.engine.Pending().String()
 		st.armPendingTimer()
 	}
+	recording := st.m != nil && st.m.isRecordingShortcut()
+	nowSuppressing := !recording && st.engine.SuppressesTextInput(st.now())
+	st.suppressingIME = nowSuppressing
 	st.liveStatus.Set(next)
 	nowGrabbing := next.Pending != "" || (next.Mode != "" && next.Exclusive)
 	if wasGrabbing && !nowGrabbing && st.m != nil && st.m.layout.pendingPaneFocus != (paneRef{}) {
 		ggui.RepaintAll()
 	}
+	if wasSuppressing != nowSuppressing {
+		st.scheduleIMESyncPost()
+	}
+}
+
+func (st *shortcutState) flushDeferredTexts() {
+	if len(st.deferredTexts) == 0 {
+		return
+	}
+	batch := slices.Clone(st.deferredTexts)
+	st.deferredTexts = st.deferredTexts[:0]
+	for _, d := range batch {
+		if d.commit != nil {
+			d.commit(d.text)
+		}
+	}
+}
+
+func (st *shortcutState) resetFrameInputState() {
+	st.suppressNextText = false
+	st.lastPressAllowedText = false
+	st.flushDeferredTexts()
+}
+
+func (st *shortcutState) scheduleFrameCleanup() {
+	if st.frameCleanupPosted || st.host == nil {
+		return
+	}
+	st.frameCleanupPosted = true
+	host := st.host
+	host.Post(func() {
+		st.frameCleanupPosted = false
+		if st.host != host {
+			return
+		}
+		st.resetFrameInputState()
+	})
+}
+
+func (st *shortcutState) scheduleExpirePost() {
+	if st.expirePosted || st.host == nil {
+		return
+	}
+	st.expirePosted = true
+	host := st.host
+	host.Post(func() {
+		st.expirePosted = false
+		if st.host != host {
+			return
+		}
+		if st.engine.ExpireIfTimedOut(st.now()) {
+			st.syncLiveStatus()
+		}
+	})
+}
+
+// scheduleIMESyncPost requests a single follow-up window frame whenever
+// SuppressesTextInput toggles so Window.syncTextInput immediately enables or
+// disables native OS IME without keeping an OnFrame callback active.
+func (st *shortcutState) scheduleIMESyncPost() {
+	if st.imeSyncPosted || st.host == nil {
+		return
+	}
+	st.imeSyncPosted = true
+	host := st.host
+	host.Post(func() {
+		st.imeSyncPosted = false
+	})
+}
+
+func (st *shortcutState) scheduleFocusingPaneClear(ref paneRef) {
+	if st.host == nil || st.m == nil {
+		return
+	}
+	host := st.host
+	m := st.m
+	host.Post(func() {
+		if st.host != host {
+			return
+		}
+		if m.layout.pendingPaneFocus == (paneRef{}) && m.layout.focusingPane == ref {
+			m.layout.focusingPane = paneRef{}
+		}
+	})
+}
+
+func (st *shortcutState) focusedTextInput() *widget.TextInputWidget {
+	for _, h := range st.paintedKeys {
+		if ti, ok := h.(*widget.TextInputWidget); ok && ti.Focused() {
+			return ti
+		}
+	}
+	if ti, ok := st.focusedHandler.(*widget.TextInputWidget); ok && ti.Focused() {
+		return ti
+	}
+	return nil
+}
+
+// suppressBareModeKeyForTextInput keeps bare (unmodified non-function) bindings
+// in non-exclusive modal modes from intercepting normal typing and editing
+// keys while a workspace TextInputWidget has focus, and preserves Escape for
+// cancelling active IME preedit before exiting a modal mode.
+func (st *shortcutState) suppressBareModeKeyForTextInput(ch keymap.Chord) bool {
+	ti := st.focusedTextInput()
+	if ti == nil {
+		return false
+	}
+	if ch.IsPlainEscape() && ti.EditingState().Composing {
+		return true
+	}
+	if st.engine.HasPending() {
+		return false
+	}
+	if mode, ok := st.engine.ActiveModeInfo(); ok && !mode.Exclusive {
+		if !ch.Modified() && !ch.Key.IsFunction() && !ch.IsPlainEscape() {
+			return true
+		}
+	}
+	return false
 }
 
 func (st *shortcutState) detachHost() {
 	st.stopPendingTimer()
 	st.host = nil
-	st.suppressText = false
+	st.suppressNextText = false
+	st.lastPressAllowedText = false
+	st.deferredTexts = nil
+	st.frameCleanupPosted = false
+	st.expirePosted = false
+	st.imeSyncPosted = false
+	st.suppressingIME = false
+	st.paintedKeys = nil
 	st.focusedHandler = nil
-	st.restoreFocus = nil
-	st.passthroughTarget = nil
+	st.trapPainted = false
+	st.releasingTrap = false
 	for _, h := range st.handles {
 		h.Remove()
 	}
@@ -501,7 +643,11 @@ func (m *model) pendingKeySequence() string {
 }
 
 func (m *model) pendingKeySequenceFor(owner string) string {
-	return ggui.Peek(shortcutStateFor(m, owner).liveStatus).Pending
+	st := shortcutStateFor(m, owner)
+	if st.engine.ExpireIfTimedOut(st.now()) {
+		st.syncLiveStatus()
+	}
+	return ggui.Peek(st.liveStatus).Pending
 }
 
 func (m *model) enterKeyModeFor(owner, name string) bool {
@@ -537,7 +683,11 @@ func (m *model) watchWindowKeymapFocus(owner string, focused ggui.Readable[bool]
 }
 
 func (m *model) isKeymapActiveFor(owner string) bool {
-	ls := ggui.Peek(shortcutStateFor(m, owner).liveStatus)
+	st := shortcutStateFor(m, owner)
+	if st.engine.ExpireIfTimedOut(st.now()) {
+		st.syncLiveStatus()
+	}
+	ls := ggui.Peek(st.liveStatus)
 	return ls.Mode != "" || ls.Pending != ""
 }
 
@@ -557,8 +707,38 @@ func (m *model) shouldSuppressKeymapIME() bool {
 	return st.engine.SuppressesTextInput(st.now())
 }
 
-func (m *model) shouldSuppressKeymapText() bool {
-	return currentShortcutState(m).suppressText
+// routeKeymapText coordinates KeyText / IME commits on terminal and code
+// editor views with keymap bare-key consumption in both [KeyPress, KeyText]
+// and SetTextInputOrdered(true) [KeyText, KeyPress] event streams.
+func (m *model) routeKeymapText(text string, commit func(string)) bool {
+	if text == "" {
+		return false
+	}
+	st := currentShortcutState(m)
+	if st.suppressNextText {
+		st.suppressNextText = false
+		return true
+	}
+	if m.isRecordingShortcut() {
+		return false
+	}
+	if !st.engine.SuppressesTextInput(st.now()) && len(st.deferredTexts) == 0 {
+		return false
+	}
+	if st.lastPressAllowedText || utf8.RuneCountInString(text) > 1 {
+		st.lastPressAllowedText = false
+		st.flushDeferredTexts()
+		if commit != nil {
+			commit(text)
+		}
+		return true
+	}
+	st.deferredTexts = append(st.deferredTexts, deferredKeymapText{
+		text:   text,
+		commit: commit,
+	})
+	st.scheduleFrameCleanup()
+	return true
 }
 
 func (m *model) yieldKeyToKeymap(ev ggui.KeyEvent) bool {
@@ -574,6 +754,9 @@ func (m *model) yieldKeyToKeymapFor(owner string, ev ggui.KeyEvent) bool {
 		return false
 	}
 	st := shortcutStateFor(m, owner)
+	if st.suppressBareModeKeyForTextInput(ch) {
+		return false
+	}
 	return st.engine.ShouldInterceptBeforeWidget(ch, st.now())
 }
 
@@ -617,7 +800,7 @@ func (m *model) bindKeymapTextInput(input *widget.TextInputWidget, claim, onKey 
 			return claim != nil && claim(ev)
 		}).
 		OnKey(func(ev ggui.KeyEvent) bool {
-			if m != nil && m.interceptKeymapFromWidget(ev) {
+			if m != nil && input.ClaimsChord(ev) && m.interceptKeymapFromWidget(ev) {
 				return true
 			}
 			return onKey != nil && onKey(ev)
@@ -678,22 +861,6 @@ func (m *model) bindHostKeymap(host ggui.Host, owner string, primaryIDs []string
 	noteProbeOwner(m, owner)
 	if st.boundHost != host {
 		st.boundHost = host
-		host.OnFrame(func() {
-			if st.host != host {
-				return
-			}
-			noteProbeOwner(m, owner)
-			st.suppressText = false
-			if target := st.restoreFocus; target != nil {
-				st.restoreFocus = nil
-				if !st.shouldParkOnTextSink() && !st.isGrabbingKeys(m.isRecordingShortcut()) && m.layout.pendingPaneFocus == (paneRef{}) {
-					ggui.RequestFocus(target)
-				}
-			}
-			if st.engine.ExpireIfTimedOut(st.now()) {
-				st.syncLiveStatus()
-			}
-		})
 		host.OnKey(func(ev ggui.KeyEvent) bool {
 			if st.host != host {
 				return false
@@ -721,44 +888,81 @@ func (m *model) handleKeymapKeyEventFor(host ggui.Host, owner string, actionLook
 		if isModifierKey(ev.Key) {
 			return st.engine.HasPending() || st.engine.InExclusiveMode()
 		}
+		// Any earlier single-press text marker in this frame had no trailing
+		// KeyText once the next physical KeyPress arrives.
+		st.suppressNextText = false
+		st.lastPressAllowedText = false
+
+		consumePress := func() bool {
+			if mayEmitPrintableText(ev) {
+				if len(st.deferredTexts) > 0 {
+					st.deferredTexts = st.deferredTexts[1:]
+				} else {
+					st.suppressNextText = true
+					st.scheduleFrameCleanup()
+				}
+			} else {
+				st.flushDeferredTexts()
+			}
+			return true
+		}
+		allowPress := func() bool {
+			if mayEmitPrintableText(ev) {
+				if len(st.deferredTexts) > 0 {
+					d := st.deferredTexts[0]
+					st.deferredTexts = st.deferredTexts[1:]
+					if d.commit != nil {
+						d.commit(d.text)
+					}
+				} else if st.engine.SuppressesTextInput(now) {
+					st.lastPressAllowedText = true
+					st.scheduleFrameCleanup()
+				}
+			} else {
+				st.flushDeferredTexts()
+			}
+			return false
+		}
+
 		ch, ok := keymapChordFromKeyEvent(ev)
 		if !ok {
-			st.suppressText = false
-			return st.engine.HasPending() || st.engine.InExclusiveMode()
+			if st.engine.HasPending() || st.engine.InExclusiveMode() {
+				return consumePress()
+			}
+			return allowPress()
+		}
+		if st.suppressBareModeKeyForTextInput(ch) {
+			return allowPress()
 		}
 		if !st.engine.ShouldInterceptBeforeWidget(ch, now) {
-			st.suppressText = false
-			return false
+			return allowPress()
 		}
 		// Only walk the painted semantics tree when ShouldInterceptBeforeWidget
 		// matched and no sequence is mid-flight, so normal typing never scans
 		// semantics while open dialogs and menus still own their keys.
 		if !st.engine.HasPending() && host != nil {
 			if sem := host.Semantics(); sem != nil && escapeCapturedByPopup(sem) {
-				st.suppressText = false
-				return false
+				return allowPress()
 			}
 		}
 		res := st.engine.Step(ch, now)
 		st.syncLiveStatus()
-		if res.Consumed {
-			st.suppressText = true
-		} else {
-			st.suppressText = false
+		if !res.Consumed {
+			return allowPress()
 		}
+		consumePress()
 		if res.Action != "" {
 			m.executeKeymapActionFor(owner, actionLookup, res.Action)
 		}
-		if res.Consumed && m.layout.pendingPaneFocus == (paneRef{}) && mayEmitPrintableText(ev) && st.focusedHandler != nil && !isSelfManagedTextWidget(st.focusedHandler) {
-			st.restoreFocus = st.focusedHandler
-			ggui.RequestFocus(&st.textSink)
-		}
-		return res.Consumed
+		return true
 	})
 }
 
 func mayEmitPrintableText(ev ggui.KeyEvent) bool {
 	if ev.Mods.Ctrl || ev.Mods.Meta || isModifierKey(ev.Key) || isFunctionKey(ev.Key) {
+		return false
+	}
+	if ev.Mods.Alt && goruntime.GOOS != "darwin" {
 		return false
 	}
 	switch ev.Key {
@@ -769,14 +973,6 @@ func mayEmitPrintableText(ev ggui.KeyEvent) bool {
 		return false
 	}
 	return true
-}
-
-func isSelfManagedTextWidget(h ggui.KeyHandler) bool {
-	switch h.(type) {
-	case *terminalView, *codeEditor, *keymapCaptureTrap, *keymapTextSink:
-		return true
-	}
-	return false
 }
 
 // syncShortcuts updates host.Shortcut registrations and keymap engines across
@@ -1228,75 +1424,7 @@ func escapeCapturedInSemantics(sem *ggui.SemTree) bool {
 	return false
 }
 
-// Key focus tracker, IME/text sink, capture overlay & status badge -----------
-
-func (st *shortcutState) shouldParkOnTextSink() bool {
-	if st.m == nil || st.m.isRecordingShortcut() || st.isGrabbingKeys(false) {
-		return false
-	}
-	return st.engine.SuppressesTextInput(st.now())
-}
-
-type keymapTextSink struct {
-	m     *model
-	owner string
-	st    *shortcutState
-}
-
-func (*keymapTextSink) TabStop() bool { return false }
-
-func (s *keymapTextSink) ClaimsChord(ev ggui.KeyEvent) bool {
-	if ev.Kind != ggui.KeyPress {
-		return false
-	}
-	if s.m.yieldKeyToKeymapFor(s.owner, ev) {
-		return ev.Key == ggui.KeyTab
-	}
-	if target := s.st.passthroughTarget; target != nil {
-		if cc, ok := target.(ggui.ChordClaimer); ok {
-			return cc.ClaimsChord(ev)
-		}
-	}
-	return false
-}
-
-func (s *keymapTextSink) ConsumesKey(ev ggui.KeyEvent) bool {
-	if ev.Kind != ggui.KeyPress {
-		return false
-	}
-	if target := s.st.passthroughTarget; target != nil {
-		if kc, ok := target.(ggui.KeyConsumer); ok {
-			return kc.ConsumesKey(ev)
-		}
-	}
-	return false
-}
-
-func (s *keymapTextSink) HandleKey(ev ggui.KeyEvent) {
-	switch ev.Kind {
-	case ggui.KeyText:
-		if s.st.suppressText {
-			s.st.suppressText = false
-			if target := s.st.restoreFocus; target != nil {
-				s.st.restoreFocus = nil
-				if !s.st.shouldParkOnTextSink() && !s.st.isGrabbingKeys(s.m.isRecordingShortcut()) && s.m.layout.pendingPaneFocus == (paneRef{}) {
-					ggui.RequestFocus(target)
-				}
-			}
-			return
-		}
-		if target := s.st.passthroughTarget; target != nil {
-			target.HandleKey(ev)
-		}
-	case ggui.KeyPress:
-		if ev.Key == ggui.KeyTab && s.m.handleKeymapKeyEventFor(s.st.host, s.owner, s.st.actionLookup, ev) {
-			return
-		}
-		if target := s.st.passthroughTarget; target != nil {
-			target.HandleKey(ev)
-		}
-	}
-}
+// Key focus tracker, capture overlay & status badge --------------------------
 
 type windowKeyFocusTracker struct {
 	m     *model
@@ -1306,14 +1434,10 @@ type windowKeyFocusTracker struct {
 }
 
 func trackWindowKeyFocus(m *model, owner string, child ggui.Widget) ggui.Widget {
-	st := shortcutStateFor(m, owner)
-	wrapped := widget.Within(child).OnDown(func(ggui.PointerEvent) {
-		st.passthroughTarget = nil
-	})
 	return &windowKeyFocusTracker{
 		m:     m,
 		owner: owner,
-		child: wrapped,
+		child: child,
 	}
 }
 
@@ -1330,9 +1454,18 @@ func (w *windowKeyFocusTracker) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		noteProbeOwner(w.m, w.owner)
 	}
 	st := shortcutStateFor(w.m, w.owner)
+	if w.m.layout.pendingPaneFocus == (paneRef{}) {
+		w.m.layout.focusingPane = paneRef{}
+	}
+	wasTrap := st.trapPainted
+	st.trapPainted = false
+	st.releasingTrap = wasTrap && !st.isGrabbingKeys(w.m.isRecordingShortcut())
+
 	mark := dst.HitMark()
 	dst.Paint(w.child, r)
 	w.keys = dst.KeysSince(mark, w.keys[:0])
+	st.paintedKeys = append(st.paintedKeys[:0], w.keys...)
+	st.releasingTrap = false
 
 	var focused ggui.KeyHandler
 	for _, h := range w.keys {
@@ -1340,53 +1473,7 @@ func (w *windowKeyFocusTracker) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			focused = h
 		}
 	}
-	dst.HitKey(ggui.Rct(r.Origin, ggui.Sz(0, 0)), &st.textSink)
-	if focused == nil && dst.HasFocus(&st.textSink) {
-		focused = &st.textSink
-	}
 	st.focusedHandler = focused
-
-	if st.passthroughTarget != nil && !containsKeyHandler(w.keys, st.passthroughTarget) {
-		st.passthroughTarget = nil
-	}
-
-	if st.shouldParkOnTextSink() {
-		if _, isTextInput := focused.(*widget.TextInputWidget); isTextInput {
-			st.passthroughTarget = focused
-			dst.RequestFocus(&st.textSink)
-		}
-		return
-	}
-
-	if target := st.passthroughTarget; target != nil && !st.isGrabbingKeys(w.m.isRecordingShortcut()) {
-		st.passthroughTarget = nil
-		if focused == &st.textSink && w.m.layout.pendingPaneFocus == (paneRef{}) && w.m.layout.focusingPane == (paneRef{}) && containsKeyHandler(w.keys, target) {
-			dst.RequestFocus(target)
-		}
-	}
-}
-
-func containsKeyHandler(list []ggui.KeyHandler, target ggui.KeyHandler) bool {
-	for _, h := range list {
-		if sameKeyHandler(h, target) {
-			return true
-		}
-	}
-	return false
-}
-
-func sameKeyHandler(a, b ggui.KeyHandler) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
-	if ta != tb {
-		return false
-	}
-	if ta.Comparable() {
-		return a == b
-	}
-	return reflect.DeepEqual(a, b)
 }
 
 // keyCaptureOverlay installs an invisible keyboard focus scope while a
@@ -1422,6 +1509,16 @@ func (t *keymapCaptureTrap) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 }
 
 func (t *keymapCaptureTrap) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if dst != nil {
+		t.st.trapPainted = true
+		if deadline, ok := t.st.engine.PendingDeadline(); ok {
+			if !t.st.now().Before(deadline) {
+				t.st.scheduleExpirePost()
+			} else {
+				ggui.WakeAt(deadline)
+			}
+		}
+	}
 	dst.FocusTrap(&t.st.trapOwner, nil, func(dst *ggui.Canvas) {
 		dst.HitKey(ggui.Rct(r.Origin, ggui.Sz(1, 1)), t)
 	})

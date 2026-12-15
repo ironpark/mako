@@ -501,7 +501,7 @@ func (m *model) docEditor(id string) *codeEditor {
 				YieldChord:   m.yieldKeyToKeymap,
 				InterceptKey: m.interceptKeymapTabFromWidget,
 				SuppressIME:  m.shouldSuppressKeymapIME,
-				SuppressText: m.shouldSuppressKeymapText,
+				RouteText:    m.routeKeymapText,
 			}
 		}).
 			Colors(m.docColors(id)).

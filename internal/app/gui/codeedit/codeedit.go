@@ -39,6 +39,7 @@ type Style struct {
 	InterceptKey func(ev ggui.KeyEvent) bool
 	SuppressIME  func() bool
 	SuppressText func() bool
+	RouteText    func(text string, commit func(string)) bool
 }
 
 // Editor edits a file's text in a grid of monospaced cells.
@@ -805,10 +806,21 @@ func (e *Editor) HandleKey(ev ggui.KeyEvent) {
 		e.blinkFrom = time.Time{}
 		e.input.HandleKey(ev)
 	case ggui.KeyText:
-		if !e.readOnly && !e.shouldSuppressText() {
-			e.blinkFrom = time.Time{}
-			e.input.HandleKey(ev)
+		if e.readOnly || e.shouldSuppressText() {
+			return
 		}
+		if e.routeText(ev.Text, e.commitDirectText) {
+			return
+		}
+		// While native IME is suppressed, TextInputWidget.HandleKey(KeyText)
+		// delegates to nativeIME.Typed which is a no-op when appRunning == true;
+		// insert directly via Replace instead.
+		if e.shouldSuppressIME() {
+			e.commitDirectText(ev.Text)
+			return
+		}
+		e.blinkFrom = time.Time{}
+		e.input.HandleKey(ev)
 	case ggui.KeyPress:
 		e.blinkFrom = time.Time{}
 		if e.style != nil {
@@ -1091,6 +1103,24 @@ func (e *Editor) shouldSuppressText() bool {
 		}
 	}
 	return false
+}
+
+func (e *Editor) routeText(text string, commit func(string)) bool {
+	if e.style != nil {
+		if st := e.style(); st.RouteText != nil {
+			return st.RouteText(text, commit)
+		}
+	}
+	return false
+}
+
+func (e *Editor) commitDirectText(text string) {
+	if e.readOnly || text == "" {
+		return
+	}
+	e.blinkFrom = time.Time{}
+	e.input.Replace(text)
+	e.Publish()
 }
 
 // HandleTick implements ggui.TickHandler: it runs the platform IME while

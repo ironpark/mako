@@ -797,6 +797,12 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 		return pr.normalized()
 	})
 	p := newShortcutsProbe(t, m)
+	_ = attachFakeShellSession(t, m, "s1", "")
+	_ = attachFakeShellSession(t, m, "s2", "")
+	m.showTab("s2")
+	m.showTab("s1")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	p.Frame()
 
 	// Enter non-exclusive `passthrough` mode.
 	p.Key("ctrl+b")
@@ -815,6 +821,11 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 	if m.activeKeyMode() != "passthrough" {
 		t.Fatalf("cmd+t exited sticky passthrough mode: %q", m.activeKeyMode())
 	}
+	// Return focus to terminal session s1 so bare-key non-exclusive modal
+	// bindings run against a terminal rather than the launch prompt TextInput.
+	m.showTab("s1")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	p.Frame()
 
 	p.Key("cmd+k")
 	if !ggui.Peek(m.pickers.PaletteOpen) {
@@ -875,7 +886,8 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 	// 4. `one_shot: true` non-exclusive mode (`oneshot_pass`) stays active on
 	// normal-mode 1-step (`cmd+shift+b`) and multi-step (`ctrl+b>d`) fallbacks,
 	// and exits only when a mode binding (`n`) fires!
-	m.openNew("", "")
+	m.showTab("s1")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
 	p.Frame()
 	p.Key("ctrl+b")
 	p.Type(ggui.Mods{}, ggui.KeyO)
@@ -910,9 +922,15 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 }
 
 func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInput(t *testing.T) {
-	var imeUpdates atomic.Int32
+	var (
+		imeUpdates atomic.Int32
+		lastOwner  atomic.Pointer[countingIMEProxy]
+	)
 	t.Cleanup(ggui.SetIME(func(h ggui.IMEHandler) ggui.IME {
-		return &countingIMEProxy{h: h, updates: &imeUpdates}
+		// desktopRunning: true makes Typed(s) a silent no-op, mirroring ggui's
+		// nativeIME.Typed when appRunning == true in real desktop runs.
+		px := &countingIMEProxy{h: h, updates: &imeUpdates, lastOwner: &lastOwner, desktopRunning: true}
+		return px
 	}))
 
 	m := newShortcutsTestModel(t)
@@ -947,7 +965,8 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 
 	// 1. Focused Terminal (`s1`): enter `passthrough` mode (`"d": "toggle_details"`).
 	// IME updates stop while bare-key mode is active, `TypeText("d")` toggles
-	// details and sends ZERO bytes to PTY, while unbound `TypeText("x")` sends "x"!
+	// details and sends ZERO bytes to PTY, while unbound `TypeText("x")` commits
+	// "x" directly even when IME.Typed is a no-op (appRunning == true)!
 	p.Key("ctrl+b")
 	p.Type(ggui.Mods{}, ggui.KeyP)
 	p.Frame()
@@ -955,7 +974,7 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 		t.Fatalf("activeKeyMode = %q, want passthrough", m.activeKeyMode())
 	}
 	imeUpdates.Store(0)
-	p.Frame()
+	p.Move(ggui.Pt(10, 10))
 	if got := imeUpdates.Load(); got != 0 {
 		t.Fatalf("expected SuppressIME to skip terminal IME.Update during bare-key mode, got %d updates", got)
 	}
@@ -971,11 +990,12 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 
 	p.TypeText(ggui.Mods{}, ggui.KeyX, "x")
 	if got := link1.typed(); got != "x" {
-		t.Fatalf("unbound key 'x' in passthrough mode typed %q, want \"x\"", got)
+		t.Fatalf("unbound key 'x' in passthrough mode (appRunning=true) typed %q, want \"x\"", got)
 	}
 
 	// 2. Focused Code Editor (`docID`): `TypeText("d")` fires `toggle_details`
-	// without inserting "d" into the document, while `TypeText("y")` inserts "y"!
+	// without inserting "d" into the document, while `TypeText("y")` inserts "y"
+	// directly even when IME.Typed is a no-op (appRunning == true)!
 	m.showTab(docID)
 	p.Frame()
 	docModel := m.layout.docModel(docID)
@@ -992,12 +1012,13 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 	p.TypeText(ggui.Mods{}, ggui.KeyY, "y")
 	p.Frame()
 	if !strings.Contains(ggui.Peek(docModel.text), "y") {
-		t.Fatalf("unbound key 'y' did not insert into code editor: got %q", ggui.Peek(docModel.text))
+		t.Fatalf("unbound key 'y' did not insert into code editor (appRunning=true): got %q", ggui.Peek(docModel.text))
 	}
 
-	// 3. Focused TextInput (Find bar): `TypeText("d")` fires `toggle_details`
-	// without inserting "d" into FindText, IME updates are suppressed via
-	// textSink parking, and unbound `TypeText("z")` types "z" into FindText!
+	// 3. Focused TextInput (Find bar): TextInput stays focused (no KeyBlur or
+	// focus-parking on a dummy sink), keeps native IME active (`IME.Update` runs),
+	// lets bare keys pass through for uninterrupted typing, while modified
+	// sequences (`ctrl+b>d`) and `Escape` still work!
 	m.openFind()
 	p.Frame()
 	findField, ok := p.FindRole(ggui.RoleTextField, T("Find in file"))
@@ -1008,29 +1029,38 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 	p.Frame()
 
 	imeUpdates.Store(0)
-	p.Frame()
-	if got := imeUpdates.Load(); got != 0 {
-		t.Fatalf("expected TextInput IME disabled via textSink during bare-key mode, got %d updates", got)
+	p.Move(findField.Center())
+	if got := imeUpdates.Load(); got == 0 {
+		t.Fatal("expected focused TextInput to keep native IME active without KeyBlur parking")
+	}
+	if foc, hasFoc := p.Semantics().Focused(); !hasFoc || foc.Role != ggui.RoleTextField {
+		t.Fatalf("expected Find TextInput to retain focus without KeyBlur, got hasFocus=%v focused=%+v", hasFoc, foc)
 	}
 
 	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
-	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
-	p.Frame()
-	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
-		t.Fatal("bare key 'd' did not toggle details while Find TextInput was focused")
+	p.Type(ggui.Mods{}, ggui.KeyD)
+	if owner := lastOwner.Load(); owner != nil && owner.h.Commit != nil {
+		owner.h.Commit("d")
 	}
-	if got := ggui.Peek(m.overlays.FindText); got != "" {
-		t.Fatalf("consumed bare key 'd' leaked %q into Find TextInput!", got)
+	p.Frame()
+	if ggui.Peek(m.chrome.DetailsOpen) != detailsBefore {
+		t.Fatal("bare key 'd' in non-exclusive mode hijacked focused Find TextInput instead of typing")
+	}
+	if got := ggui.Peek(m.overlays.FindText); got != "d" {
+		t.Fatalf("bare key 'd' in Find TextInput gave FindText=%q, want \"d\"", got)
 	}
 
-	p.TypeText(ggui.Mods{}, ggui.KeyZ, "z")
+	if owner := lastOwner.Load(); owner != nil && owner.h.Commit != nil {
+		owner.h.Commit("z")
+	}
 	p.Frame()
-	if got := ggui.Peek(m.overlays.FindText); got != "z" {
-		t.Fatalf("unbound key 'z' in passthrough mode gave FindText=%q, want \"z\"", got)
+	if got := ggui.Peek(m.overlays.FindText); got != "dz" {
+		t.Fatalf("unbound key 'z' in passthrough mode gave FindText=%q, want \"dz\"", got)
 	}
 
-	// Exit passthrough mode and verify normal sequence second-step TypeText("d")
-	// also suppresses paired text!
+	// Exit passthrough mode with Escape (Find bar stays focused; first Escape
+	// exits passthrough mode!) and verify normal sequence second-step
+	// TypeText("d") still suppresses paired text!
 	p.Key("escape")
 	if m.activeKeyMode() != "" {
 		t.Fatalf("Escape did not exit passthrough mode: %q", m.activeKeyMode())
@@ -1042,24 +1072,32 @@ func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInpu
 	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
 		t.Fatal("ctrl+b>d did not fire while Find TextInput was focused")
 	}
-	if got := ggui.Peek(m.overlays.FindText); got != "z" {
-		t.Fatalf("sequence step 2 leaked 'd' into Find TextInput: got %q, want \"z\"", got)
+	if got := ggui.Peek(m.overlays.FindText); got != "dz" {
+		t.Fatalf("sequence step 2 leaked 'd' into Find TextInput: got %q, want \"dz\"", got)
 	}
 }
 
 type countingIMEProxy struct {
-	h       ggui.IMEHandler
-	updates *atomic.Int32
+	h              ggui.IMEHandler
+	updates        *atomic.Int32
+	lastOwner      *atomic.Pointer[countingIMEProxy]
+	desktopRunning bool
 }
 
 func (c *countingIMEProxy) Update(image.Rectangle) (bool, error) {
 	c.updates.Add(1)
+	if c.lastOwner != nil {
+		c.lastOwner.Store(c)
+	}
 	return false, nil
 }
 func (*countingIMEProxy) Confirm()              {}
 func (*countingIMEProxy) Cancel()               {}
 func (*countingIMEProxy) Rebase(string, string) {}
 func (c *countingIMEProxy) Typed(s string) {
+	if c.desktopRunning {
+		return
+	}
 	if c.h.Commit != nil && s != "" {
 		c.h.Commit(s)
 	}
@@ -1829,5 +1867,330 @@ func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
 	}
 	if got := ggui.Peek(m.overlays.FindText); got != "abc" {
 		t.Fatalf("ctrl+a>c mutated FindText: got %q, want \"abc\"", got)
+	}
+}
+
+func newShortcutsWindowProbe(t *testing.T, m *model) *ggui.WindowProbe {
+	t.Helper()
+	wp := ggui.NewWindowProbe(func() ggui.Widget { return window(m) }, ggui.Sz(1280, 800))
+	wp.Window().Setup(func() { setup(m) })
+	shortcuts(wp.Window(), m)
+	wp.SetFocused(true)
+	wp.Run(16*time.Millisecond, 15)
+	t.Cleanup(wp.Close)
+	return wp
+}
+
+func TestKeymapWindowsComeToRestWithoutInfiniteOnFrameLoop(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.CursorBlink = false
+		pr.SequenceTimeoutMs = 300
+		pr.KeySequences = map[string]string{
+			"ctrl+m":   "mode:passthrough",
+			"ctrl+b>d": "toggle_details",
+		}
+		pr.KeyModes = map[string]keymap.ModeConfig{
+			"passthrough": {
+				Exclusive: false,
+				Bindings: map[string]string{
+					"d": "toggle_details",
+				},
+			},
+		}
+		return pr.normalized()
+	})
+
+	wp := newShortcutsWindowProbe(t, m)
+	doc1 := seedDocTab(m, "/tmp/idle1.go", "package main\n", false)
+	doc2 := seedDocTab(m, "/tmp/idle2.go", "package sub\n", false)
+	m.showTab(doc1)
+
+	// 1. Main window comes to rest (`Next == false`) instead of running an
+	// infinite 60-120 FPS OnFrame redraw loop.
+	frames := wp.Run(16*time.Millisecond, 30)
+	if len(frames) == 0 || frames[len(frames)-1].Next {
+		t.Fatalf("main window never came to rest while idle (ran %d frames, last.Next=%v)", len(frames), frames[len(frames)-1].Next)
+	}
+
+	// 2. Entering a bare-key non-exclusive mode via a 1-step chord (`ctrl+m`)
+	// runs a single IME sync frame and immediately comes back to rest.
+	wp.Key("ctrl+m")
+	frames = wp.Run(16*time.Millisecond, 10)
+	if m.activeKeyMode() != "passthrough" {
+		t.Fatalf("activeKeyMode = %q, want passthrough", m.activeKeyMode())
+	}
+	if frames[len(frames)-1].Next {
+		t.Fatalf("main window failed to come to rest in passthrough mode (ran %d frames)", len(frames))
+	}
+	wp.Key("escape")
+	frames = wp.Run(16*time.Millisecond, 10)
+	if m.activeKeyMode() != "" || frames[len(frames)-1].Next {
+		t.Fatalf("main window failed to come to rest after exiting mode (mode=%q, next=%v)", m.activeKeyMode(), frames[len(frames)-1].Next)
+	}
+
+	// 3. Pending sequence runs its one-shot IME sync frame, then sleeps until
+	// its timeout deadline rather than spinning every frame, expires, and rests.
+	wp.Key("ctrl+b")
+	first := wp.Step(16 * time.Millisecond)
+	if m.pendingKeySequence() != "ctrl+b" {
+		t.Fatalf("pendingKeySequence = %q, want ctrl+b", m.pendingKeySequence())
+	}
+	if first.Next {
+		first = wp.Step(16 * time.Millisecond)
+	}
+	if first.Next {
+		t.Fatal("pending sequence kept requesting immediate vsync frames instead of sleeping until deadline")
+	}
+	idleFrames := wp.Idle(16*time.Millisecond, time.Second)
+	if len(idleFrames) > 4 {
+		t.Fatalf("expected at most a couple of wake frames to expire pending sequence, got %d frames", len(idleFrames))
+	}
+	if m.pendingKeySequence() != "" {
+		t.Fatalf("pendingKeySequence after idle timeout = %q, want empty", m.pendingKeySequence())
+	}
+
+	// 4. Secondary detached-pane window (`bindWindowShortcuts`) also comes to rest.
+	m.window = nil // headless WindowProbe has no *ggui.App for OpenWindow
+	m.showTab(doc2)
+	m.splitTab(doc2, m.layout.peekFocusGroup(), dropRight)
+	groups := m.layout.peekTree().groups()
+	ref := paneRef{Key: m.ws.layoutKey, GroupID: groups[1].ID}
+	owner := paneWindowOwner(ref)
+	m.popoutPane(ref)
+
+	wpPane := ggui.NewWindowProbe(func() ggui.Widget {
+		m.bindWindowShortcuts(ggui.CurrentHost(), owner, nil, func() (string, string) {
+			if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil {
+				return ref.Key, g.Active
+			}
+			return ref.Key, ""
+		})
+		return detachedPaneRoot(m, ref, func() { m.dockPane(ref) })
+	}, ggui.Sz(800, 500))
+	t.Cleanup(wpPane.Close)
+	wpPane.SetFocused(true)
+	paneFrames := wpPane.Run(16*time.Millisecond, 30)
+	if len(paneFrames) == 0 || paneFrames[len(paneFrames)-1].Next {
+		t.Fatalf("detached pane window never came to rest while idle (ran %d frames, last.Next=%v)", len(paneFrames), paneFrames[len(paneFrames)-1].Next)
+	}
+}
+
+func TestOrderedIMETextBeforeKeyPressInNonExclusiveBareKeyMode(t *testing.T) {
+	var imeUpdates atomic.Int32
+	t.Cleanup(ggui.SetIME(func(h ggui.IMEHandler) ggui.IME {
+		return &countingIMEProxy{h: h, updates: &imeUpdates, desktopRunning: true}
+	}))
+
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.CursorBlink = false
+		pr.KeySequences = map[string]string{
+			"ctrl+m": "mode:passthrough",
+		}
+		pr.KeyModes = map[string]keymap.ModeConfig{
+			"passthrough": {
+				Exclusive: false,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"d": "toggle_details",
+				},
+			},
+		}
+		return pr.normalized()
+	})
+
+	wp := newShortcutsWindowProbe(t, m)
+	link1 := attachFakeShellSession(t, m, "s1", "")
+	docID := seedDocTab(m, "/tmp/ordered.go", "abc", false)
+	m.showTab(docID)
+	m.showTab("s1")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	wp.Run(16*time.Millisecond, 15)
+	link1.typed()
+
+	// Enter bare-key non-exclusive mode via a 1-step chord (`ctrl+m`): the
+	// one-shot IME sync post disables IME updates on the follow-up frame without
+	// leaving native IME enabled, then comes back to rest.
+	wp.Key("ctrl+m")
+	wp.Step(16 * time.Millisecond)
+	if m.activeKeyMode() != "passthrough" {
+		t.Fatalf("activeKeyMode = %q, want passthrough", m.activeKeyMode())
+	}
+	imeUpdates.Store(0)
+	syncFrames := wp.Run(16*time.Millisecond, 10)
+	if got := imeUpdates.Load(); got != 0 {
+		t.Fatalf("expected 1-step mode entry follow-up frame to disable terminal IME.Update, got %d updates", got)
+	}
+	if syncFrames[len(syncFrames)-1].Next {
+		t.Fatal("expected window to come to rest after 1-step mode entry IME sync")
+	}
+
+	// 1. Focused Terminal (`s1`) with SetTextInputOrdered(true) event order
+	// ([frameEventText, frameEventKeyPress]):
+	// - Bound bare key 'd' (`Text("d")` BEFORE `Key("d")`) fires `toggle_details`
+	//   and leaks ZERO bytes to PTY!
+	// - Unbound burst `["a", "d", "b"]` in ordered `[Text, Key]` sequence sends
+	//   "ab" directly to PTY (even though IME.Typed is a no-op!) and toggles details!
+	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	wp.Text("d")
+	wp.Key("d")
+	wp.Step(16 * time.Millisecond)
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("ordered [Text, Key] bare 'd' did not toggle details on terminal")
+	}
+	if got := link1.typed(); got != "" {
+		t.Fatalf("ordered [Text, Key] consumed bare 'd' leaked %q into terminal PTY!", got)
+	}
+
+	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	wp.Text("a")
+	wp.Key("a")
+	wp.Text("d")
+	wp.Key("d")
+	wp.Text("b")
+	wp.Key("b")
+	wp.Step(16 * time.Millisecond)
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("ordered burst 'd' did not toggle details on terminal")
+	}
+	if got := link1.typed(); got != "ab" {
+		t.Fatalf("ordered burst [a, d, b] on terminal (appRunning=true) typed %q, want \"ab\"", got)
+	}
+
+	// 2. Focused Code Editor (`docID`) with SetTextInputOrdered(true) event order
+	// ([frameEventText, frameEventKeyPress]):
+	// - Bound bare key 'd' (`Text("d")` BEFORE `Key("d")`) toggles details
+	//   without mutating the buffer or marking the document dirty!
+	// - Unbound 'y' (`Text("y")` BEFORE `Key("y")`) inserts "y" directly!
+	m.showTab(docID)
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	wp.Run(16*time.Millisecond, 10)
+	docModel := m.layout.docModel(docID)
+	textBefore := ggui.Peek(docModel.text)
+
+	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	wp.Text("d")
+	wp.Key("d")
+	wp.Step(16 * time.Millisecond)
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("ordered [Text, Key] bare 'd' did not toggle details on code editor")
+	}
+	if got := ggui.Peek(docModel.text); got != textBefore {
+		t.Fatalf("ordered [Text, Key] consumed bare 'd' leaked into code editor: got %q, want %q", got, textBefore)
+	}
+	if info, ok := m.doc(docID); !ok || info.Dirty {
+		t.Fatalf("ordered [Text, Key] consumed bare 'd' marked clean doc dirty: ok=%v dirty=%v", ok, info.Dirty)
+	}
+
+	wp.Text("y")
+	wp.Key("y")
+	wp.Step(16 * time.Millisecond)
+	if got := ggui.Peek(docModel.text); !strings.Contains(got, "y") {
+		t.Fatalf("ordered [Text, Key] unbound 'y' (appRunning=true) did not insert into code editor: got %q", got)
+	}
+}
+
+func TestSamePaneFocusActionsDoNotLeakFocusingPane(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.Shortcuts = map[string]string{
+			"toggle_sidebar": "cmd+shift+b",
+		}
+		pr.KeySequences = map[string]string{
+			"ctrl+t":   "next_tab",
+			"ctrl+b>n": "next_tab",
+			"ctrl+b>x": "detach_tab",
+		}
+		return pr.normalized()
+	})
+
+	p := newShortcutsProbe(t, m)
+	_ = attachFakeShellSession(t, m, "s1", "")
+	_ = attachFakeShellSession(t, m, "s2", "")
+	_ = attachFakeShellSession(t, m, "s3", "")
+	m.showTab("s1")
+	m.showTab("s2")
+	m.showTab("s3")
+	// Split s3 into the right pane so left pane has [s1, s2] and right pane has [s3].
+	m.splitTab("s3", m.layout.peekFocusGroup(), dropRight)
+	groups := m.layout.peekTree().groups()
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 split panes, got %d", len(groups))
+	}
+	leftPaneID, rightPaneID := groups[0].ID, groups[1].ID
+	// Switch right pane to chat view so its composer TextInput is a standard Tab
+	// stop we can focus without mouse-clicking.
+	m.toggleChatOf("s3")
+	m.focusGroup(leftPaneID)
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, leftPaneID)
+	p.Frame()
+
+	assertNoFocusingPaneLeak := func(step string) {
+		t.Helper()
+		if got := m.layout.focusingPane; got != (paneRef{}) {
+			t.Fatalf("%s leaked m.layout.focusingPane = %+v, want zero", step, got)
+		}
+	}
+
+	// 1. 1-step same-pane actions: toggle_chat, next_tab, new_session, detach_tab.
+	p.Key("cmd+shift+j") // toggle_chat on left pane
+	p.Frame()
+	assertNoFocusingPaneLeak("toggle_chat (1)")
+
+	p.Key("cmd+shift+j") // toggle_chat back on left pane
+	p.Frame()
+	assertNoFocusingPaneLeak("toggle_chat (2)")
+
+	p.Key("ctrl+t") // next_tab on left pane
+	p.Frame()
+	assertNoFocusingPaneLeak("1-step next_tab")
+
+	// 2. 2-step sequence same-pane action (`ctrl+b > n` -> `next_tab`, where
+	// keymapCaptureTrap unmounts onto the SAME already-focused pane!).
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyN)
+	p.Frame()
+	p.Frame() // allow one-shot post cleanup after trap release
+	assertNoFocusingPaneLeak("2-step sequence next_tab")
+
+	// 3. Same-pane detach_tab on session tab s2 (leaving s1 in left pane).
+	m.editLayout(func(root *layoutNode) int {
+		if g := root.group(leftPaneID); g != nil && slices.Contains(g.Tabs, "s2") {
+			g.Active = "s2"
+		}
+		return leftPaneID
+	})
+	p.Frame()
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyX)
+	p.Frame()
+	p.Frame()
+	assertNoFocusingPaneLeak("detach_tab")
+
+	// 4. Collapse side panels, open a launch tab in each pane (whose prompt
+	// TextInput does not claim bare Tab), and press Tab until focus reaches the
+	// right pane: paneWatchFor(rightPaneID).OnFocus MUST update FocusGroup to
+	// rightPaneID (which would be blocked if m.layout.focusingPane leaked!).
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
+	m.focusGroup(rightPaneID)
+	m.openNew("", "")
+	m.focusGroup(leftPaneID)
+	m.openNew("", "")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, leftPaneID)
+	p.Frame()
+	assertNoFocusingPaneLeak("before Tab traversal")
+
+	reachedRight := false
+	for range 40 {
+		p.Key("tab")
+		if m.layout.peekFocusGroup() == rightPaneID {
+			reachedRight = true
+			break
+		}
+	}
+	if !reachedRight {
+		t.Fatalf("Tab focus traversal never updated FocusGroup from %d to right pane %d (focusingPane=%+v)", leftPaneID, rightPaneID, m.layout.focusingPane)
 	}
 }

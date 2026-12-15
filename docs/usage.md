@@ -715,22 +715,28 @@ to start the sequence and is dropped if the sequence times out, is cancelled, or
 fails to match a follow-up step rather than replaying into the terminal. To bind
 a literal `>` chord inside a sequence, use `"gt"` (or `"\\>"`, e.g.
 `"ctrl+b>gt"`). Modified `Tab` chords such as `"ctrl+tab"` and
-`"ctrl+shift+tab"` can be bound to actions like `"next_tab"` and `"prev_tab"`,
-and custom user action targets may be referenced as `"action:<id>"`. User-defined
-`shortcuts`, `key_sequences`, and modal `key_modes` bindings take precedence
-over built-in 1-step defaults sharing the same chord or prefix (for example,
-`"ctrl+b>c"` overrides the default `Ctrl+B` sidebar toggle on Linux and
-Windows) and are yielded by focused terminals, code editors, and workspace text
-inputs (such as the chat composer and find/filter bars), while open modal
-dialogs and popups retain their standard editing keys until closed. `key_modes`
-defines named modal key modes (such as a tmux/Vim-style `resize` or `goto` mode)
-entered via `"mode:<name>"` (or `"mode:enter:<name>"`) with `exclusive` (swallow
-unmatched keys vs pass them through while keeping built-in shortcuts and
-normal-mode sequences active) and `one_shot` (exit automatically after one mode
-binding vs stay sticky) options; pressing `Escape` while a multi-step sequence
-is pending inside a mode cancels only the pending sequence, and pressing
-`Escape` with no pending sequence (or `"mode:exit"`, or switching away from the
-window) exits the active mode:
+`"ctrl+shift+tab"` can be bound to actions like `"next_tab"` and `"prev_tab"`
+(active when a terminal, code editor, or workspace text input has focus, while
+other controls keep standard `Tab` focus traversal unless a sequence is pending
+or an exclusive mode is active), and custom user action targets may be
+referenced as `"action:<id>"`. User-defined `shortcuts`, `key_sequences`, and
+modal `key_modes` bindings take precedence over built-in 1-step defaults sharing
+the same chord or prefix (for example, `"ctrl+b>c"` overrides the default
+`Ctrl+B` sidebar toggle on Linux and Windows) and are yielded by focused
+terminals, code editors, and workspace text inputs (such as the chat composer,
+launch prompt, and find/filter bars), while open modal dialogs, popups, and
+Settings inputs retain their standard editing chords (`Alt+Left/Right`,
+`Cmd/Ctrl+A/C/X/V/Z`, `Home/End`) until closed. `key_modes` defines named modal
+key modes (such as a tmux/Vim-style `resize` or `goto` mode) entered via
+`"mode:<name>"` (or `"mode:enter:<name>"`) with `exclusive` (swallow unmatched
+keys everywhere vs pass them through while keeping built-in shortcuts and
+normal-mode sequences active; in non-exclusive modes, bare unmodified keys stay
+with a focused text input so typing and platform IME remain uninterrupted, while
+terminals and code editors trigger bare-key bindings directly) and `one_shot`
+(exit automatically after one mode binding vs stay sticky) options; pressing
+`Escape` while a multi-step sequence is pending inside a mode cancels only the
+pending sequence, and pressing `Escape` with no pending sequence (or
+`"mode:exit"`, or switching away from the window) exits the active mode:
 
 ```json
 {
