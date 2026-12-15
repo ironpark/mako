@@ -97,19 +97,21 @@ internal fun MarkdownMessage(
     val scope = rememberCoroutineScope()
     // The message's headings by where they start in it, to go to by their slugs.
     val headings = remember { mutableStateMapOf<Int, Pair<String, BringIntoViewRequester>>() }
+    val currentMath = rememberUpdatedState(math)
     val links = remember(uriHandler, context) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                if (uri.startsWith("#")) {
+                val target = currentMath.value.restore(uri)
+                if (target.startsWith("#")) {
                     val ordered = headings.entries.sortedBy { it.key }.map { it.value }
-                    val i = anchorIndex(ordered.map { it.first }, uri.drop(1))
+                    val i = anchorIndex(ordered.map { it.first }, target.drop(1))
                     if (i >= 0) {
                         anchored.value()
                         scope.launch { ordered[i].second.bringIntoView() }
                         return
                     }
                 }
-                runCatching { follow.value?.invoke(uri) ?: uriHandler.openUri(uri) }.onFailure {
+                runCatching { follow.value?.invoke(target) ?: uriHandler.openUri(target) }.onFailure {
                     Toast.makeText(context, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
                 }
             }
@@ -146,17 +148,18 @@ internal fun MarkdownMessage(
             },
             inlineContent = markdownInlineContent(mathInlineContent(math, ink)),
             components = markdownComponents(
-                heading1 = { Heading(it, it.typography.h1, MarkdownTokenTypes.ATX_CONTENT, headings) },
-                heading2 = { Heading(it, it.typography.h2, MarkdownTokenTypes.ATX_CONTENT, headings) },
-                heading3 = { Heading(it, it.typography.h3, MarkdownTokenTypes.ATX_CONTENT, headings) },
-                heading4 = { Heading(it, it.typography.h4, MarkdownTokenTypes.ATX_CONTENT, headings) },
-                heading5 = { Heading(it, it.typography.h5, MarkdownTokenTypes.ATX_CONTENT, headings) },
-                heading6 = { Heading(it, it.typography.h6, MarkdownTokenTypes.ATX_CONTENT, headings) },
-                setextHeading1 = { Heading(it, it.typography.h1, MarkdownTokenTypes.SETEXT_CONTENT, headings) },
-                setextHeading2 = { Heading(it, it.typography.h2, MarkdownTokenTypes.SETEXT_CONTENT, headings) },
+                heading1 = { Heading(it, it.typography.h1, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
+                heading2 = { Heading(it, it.typography.h2, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
+                heading3 = { Heading(it, it.typography.h3, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
+                heading4 = { Heading(it, it.typography.h4, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
+                heading5 = { Heading(it, it.typography.h5, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
+                heading6 = { Heading(it, it.typography.h6, MarkdownTokenTypes.ATX_CONTENT, headings, math) },
+                setextHeading1 = { Heading(it, it.typography.h1, MarkdownTokenTypes.SETEXT_CONTENT, headings, math) },
+                setextHeading2 = { Heading(it, it.typography.h2, MarkdownTokenTypes.SETEXT_CONTENT, headings, math) },
                 codeFence = {
+                    val closed = it.node.children.any { c -> c.type == MarkdownTokenTypes.CODE_FENCE_END }
                     MarkdownCodeFence(it.content, it.node, it.typography.code, block = { code, language, style ->
-                        if (language == "math") MathBlock(code, type.bodyMedium, ink) { CodeBlock(code, language, style) }
+                        if (language == "math" && closed) MathBlock(code, type.bodyMedium, ink) { CodeBlock(code, language, style) }
                         else CodeBlock(code, language, style)
                     })
                 },
@@ -183,11 +186,13 @@ internal fun MarkdownMessage(
 private fun Heading(
     model: MarkdownComponentModel, style: TextStyle, content: IElementType,
     headings: MutableMap<Int, Pair<String, BringIntoViewRequester>>,
+    math: MathText,
 ) {
     val requester = remember { BringIntoViewRequester() }
     val start = model.node.startOffset
-    val title = model.node.childOfType(content)?.getUnescapedTextInNode(model.content)
+    val rawTitle = model.node.childOfType(content)?.getUnescapedTextInNode(model.content)
         ?: model.node.getUnescapedTextInNode(model.content)
+    val title = math.restore(rawTitle)
     DisposableEffect(start, title) {
         headings[start] = title to requester
         onDispose { if (headings[start]?.second === requester) headings.remove(start) }

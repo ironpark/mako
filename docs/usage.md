@@ -89,14 +89,18 @@ mako terminfo host remove [--ssh-config <path>] [--json] <host> [host...]
 ```
 
 - **`mako terminfo setup`** compiles the embedded `xterm-ghostty` terminfo
-  entry locally via `tic -x -o <dir> -` (defaulting to `$TERMINFO` or
-  `~/.terminfo`, or skipping compilation gracefully when `xterm-ghostty` is
-  already available and `tic` is absent) and writes a managed OpenSSH guard
-  snippet (`~/.ssh/mako_terminfo_config`, mode `0600`) included near the top
-  of `~/.ssh/config` inside a `# BEGIN MAKO TERMINFO` / `# END MAKO TERMINFO`
+  entry locally via `tic -x -o <dir> -` (defaulting to `~/.terminfo` so it
+  never modifies app bundles or system directories pointed to by `$TERMINFO`,
+  or skipping compilation gracefully when `xterm-ghostty` is already available
+  and `tic` is absent) and writes a managed OpenSSH guard snippet
+  (`~/.ssh/mako_terminfo_config`, mode `0600`) included near the top of
+  `~/.ssh/config` inside a `# BEGIN MAKO TERMINFO` / `# END MAKO TERMINFO`
   block. When `TERM=xterm-ghostty`, any SSH host not registered in the guard
-  receives `SetEnv TERM=xterm-256color` during OpenSSH's `Match final` pass
-  (preserving any explicit `SetEnv` already configured on a `Host` block).
+  receives `SetEnv TERM=xterm-256color` during OpenSSH's `Match final` pass.
+  Because OpenSSH's `SetEnv` uses first-obtained-value semantics, if a user
+  `Host` block already sets `SetEnv` without `TERM=`, OpenSSH ignores the
+  `Match final` fallback for that host; `mako terminfo status` and `setup`
+  surface a warning when such directives are detected.
 - **`mako terminfo host install <host>...`** connects to each host over `ssh`,
   pipes the canonical `xterm-ghostty` terminfo source into `tic -x -`,
   verifies remote compilation succeeded, and atomically registers the host

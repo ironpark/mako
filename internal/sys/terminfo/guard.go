@@ -20,7 +20,8 @@ const (
 	// GuardFileName is the managed OpenSSH snippet file included by ~/.ssh/config.
 	GuardFileName = "mako_terminfo_config"
 
-	guardHostsPrefix = "# mako-terminfo-hosts:"
+	guardHeaderMarker = "# Managed by `mako terminfo`."
+	guardHostsPrefix  = "# mako-terminfo-hosts:"
 )
 
 // GuardStatus reports the state of the managed OpenSSH fallback guard.
@@ -35,6 +36,7 @@ type GuardStatus struct {
 	FallbackTerm  string   `json:"fallback_term"`
 	Hosts         []string `json:"hosts"`
 	Detail        string   `json:"detail,omitempty"`
+	Warnings      []string `json:"warnings,omitempty"`
 }
 
 // GuardMutationResult describes a write or dry-run mutation on the SSH guard.
@@ -45,6 +47,7 @@ type GuardMutationResult struct {
 	GuardPath     string   `json:"guard_path"`
 	IncludeTarget string   `json:"include_target,omitempty"`
 	Hosts         []string `json:"hosts"`
+	Warnings      []string `json:"warnings,omitempty"`
 }
 
 // Status combines local terminfo availability and SSH fallback guard status.
@@ -137,7 +140,7 @@ func NormalizeHostPattern(raw string) (string, error) {
 	pattern := s
 	if strings.HasPrefix(strings.ToLower(s), "ssh://") {
 		u, err := url.Parse(s)
-		if err != nil || u.Hostname() == "" {
+		if err != nil || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 			return "", fmt.Errorf("invalid SSH URI %q", raw)
 		}
 		if u.User != nil && strings.HasPrefix(u.User.Username(), "-") {
@@ -159,6 +162,7 @@ func NormalizeHostPattern(raw string) (string, error) {
 	if strings.HasPrefix(pattern, "[") && strings.HasSuffix(pattern, "]") && len(pattern) > 2 {
 		pattern = pattern[1 : len(pattern)-1]
 	}
+	pattern = strings.ToLower(pattern)
 	if err := validateGuardPattern(pattern); err != nil {
 		return "", err
 	}
@@ -185,9 +189,10 @@ func validateGuardPattern(pattern string) error {
 }
 
 // ValidateSSHTarget checks that raw is safe to pass as the target argument to
-// OpenSSH (`ssh ... -- <target>`) and returns the trimmed target alongside its
-// normalized guard pattern. Notice concrete SSH connection targets must not
-// contain wildcard glob characters (`*` or `?`).
+// OpenSSH (`ssh ... -- <target>`) and returns the normalized target alongside its
+// guard pattern. Concrete SSH connection targets must not contain wildcard glob
+// characters (`*` or `?`). Bracketed IPv6 shorthand outside `ssh://` URIs
+// (e.g. `root@[::1]`) is normalized to `root@::1` so OpenSSH resolves it.
 func ValidateSSHTarget(raw string) (target, pattern string, err error) {
 	target = strings.TrimSpace(raw)
 	pattern, err = NormalizeHostPattern(target)
@@ -196,6 +201,16 @@ func ValidateSSHTarget(raw string) (target, pattern string, err error) {
 	}
 	if strings.ContainsAny(target, "*?") || strings.ContainsAny(pattern, "*?") {
 		return "", "", fmt.Errorf("SSH host target %q must be a concrete host, not a wildcard pattern", raw)
+	}
+	if !strings.HasPrefix(strings.ToLower(target), "ssh://") {
+		if at := strings.LastIndexByte(target, '@'); at >= 0 {
+			host := target[at+1:]
+			if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && len(host) > 2 {
+				target = target[:at+1] + host[1:len(host)-1]
+			}
+		} else if strings.HasPrefix(target, "[") && strings.HasSuffix(target, "]") && len(target) > 2 {
+			target = target[1 : len(target)-1]
+		}
 	}
 	return target, pattern, nil
 }
@@ -384,8 +399,7 @@ func upsertManagedBlock(existing, includeTarget string) (string, error) {
 	if strings.TrimSpace(existing) == "" {
 		return block + nl, nil
 	}
-	trimmedLeft := strings.TrimLeft(existing, "\r\n")
-	return block + nl + nl + trimmedLeft, nil
+	return block + nl + nl + existing, nil
 }
 
 func stripManagedBlock(existing string) (updated string, hadBlock bool, err error) {
@@ -418,12 +432,100 @@ func stripManagedBlock(existing string) (updated string, hadBlock bool, err erro
 	return before + after, true, nil
 }
 
+func isManagedGuardFile(content string) bool {
+	return strings.Contains(content, guardHeaderMarker) || strings.Contains(content, guardHostsPrefix)
+}
+
+// detectSetEnvConflicts scans user SSH config text (outside Mako's managed block)
+// for SetEnv directives that do not already specify TERM=. Because OpenSSH's SetEnv
+// follows first-obtained-value semantics across the entire config, any matching
+// user SetEnv (even for an unrelated variable like EDITOR=vi) shadows Match final's
+// `SetEnv TERM=xterm-256color`.
+func detectSetEnvConflicts(cfgText string) []string {
+	stripped, _, err := stripManagedBlock(cfgText)
+	if err != nil {
+		stripped = cfgText
+	}
+	var conflicts []string
+	currentScope := "global"
+	for rawLine := range strings.SplitSeq(stripped, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		kw := strings.ToLower(fields[0])
+		if kw == "host" || kw == "match" {
+			currentScope = line
+			continue
+		}
+		if kw != "setenv" {
+			continue
+		}
+		hasTerm := false
+		for _, tok := range fields[1:] {
+			cleaned := strings.Trim(tok, `"'`)
+			if strings.HasPrefix(cleaned, "TERM=") {
+				hasTerm = true
+				break
+			}
+		}
+		if !hasTerm {
+			conflicts = append(conflicts, fmt.Sprintf(
+				"%q sets SetEnv without TERM= (%s); OpenSSH first-SetEnv-wins semantics will prevent the Match final TERM=%s fallback from applying to matching hosts unless TERM= is also set there",
+				currentScope, line, FallbackTerm,
+			))
+		}
+	}
+	return conflicts
+}
+
+// writeModePreservingSymlink atomically writes data to path with mode. When path
+// is a symlink (e.g. managed by stow/chezmoi/home-manager), it writes atomically
+// to the resolved target so the symlink itself is preserved.
+func writeModePreservingSymlink(path string, data []byte, mode os.FileMode) error {
+	target := path
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		resolved, rerr := filepath.EvalSymlinks(path)
+		if rerr != nil {
+			return fmt.Errorf("resolve symlink %s: %w", path, rerr)
+		}
+		target = resolved
+	}
+	return fsutil.WriteMode(target, data, mode)
+}
+
+func withGuardLock(sshConfigPath string, fn func() error) error {
+	sshDir := filepath.Dir(sshConfigPath)
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", sshDir, err)
+	}
+	lockPath := filepath.Join(sshDir, "."+GuardFileName+".lock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open guard lock %s: %w", lockPath, err)
+	}
+	defer f.Close()
+	if err := lockFile(f); err != nil {
+		return fmt.Errorf("lock %s: %w", lockPath, err)
+	}
+	defer unlockFile(f)
+	return fn()
+}
+
 // InspectGuard inspects the managed OpenSSH fallback guard and registered hosts.
 func InspectGuard(sshConfigOverride string) (GuardStatus, error) {
 	sshConfigPath, err := ResolveSSHConfigPath(sshConfigOverride)
 	if err != nil {
 		return GuardStatus{}, err
 	}
+	return inspectGuardPath(sshConfigPath)
+}
+
+func inspectGuardPath(sshConfigPath string) (GuardStatus, error) {
 	guardPath := GuardFilePath(sshConfigPath)
 	incTarget := includeTargetFor(sshConfigPath, guardPath)
 
@@ -436,15 +538,17 @@ func InspectGuard(sshConfigOverride string) (GuardStatus, error) {
 		Hosts:         []string{},
 	}
 
+	malformed := false
 	if cfgBytes, err := os.ReadFile(sshConfigPath); err == nil {
-		span, spanErr := locateManagedBlock(string(cfgBytes))
+		cfgText := string(cfgBytes)
+		st.Warnings = detectSetEnvConflicts(cfgText)
+		span, spanErr := locateManagedBlock(cfgText)
 		if spanErr != nil {
 			st.State = "incomplete"
 			st.Detail = spanErr.Error()
-			return st, nil
-		}
-		if span.found {
-			blockText := string(cfgBytes)[span.startByte:span.endByte]
+			malformed = true
+		} else if span.found {
+			blockText := cfgText[span.startByte:span.endByte]
 			if strings.Contains(strings.ToLower(blockText), "include ") {
 				st.BlockPresent = true
 			} else {
@@ -459,13 +563,22 @@ func InspectGuard(sshConfigOverride string) (GuardStatus, error) {
 	if guardBytes, err := os.ReadFile(guardPath); err == nil {
 		text := string(guardBytes)
 		st.FilePresent = true
-		st.Hosts = ParseGuardHosts(text)
+		if isManagedGuardFile(text) {
+			st.Hosts = ParseGuardHosts(text)
+		} else if st.Detail == "" {
+			st.State = "incomplete"
+			st.Detail = fmt.Sprintf("%s exists but does not appear to be managed by `mako terminfo`", guardPath)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return GuardStatus{}, fmt.Errorf("read %s: %w", guardPath, err)
 	}
 
+	if malformed {
+		return st, nil
+	}
+
 	switch {
-	case st.BlockPresent && st.FilePresent:
+	case st.BlockPresent && st.FilePresent && st.Detail == "":
 		st.State = "active"
 		st.Active = true
 	case !st.BlockPresent && !st.FilePresent:
@@ -493,6 +606,19 @@ func EnsureGuard(sshConfigOverride string, extraHosts []string, keepExistingHost
 	if err != nil {
 		return GuardMutationResult{}, err
 	}
+	if dryRun {
+		return ensureGuardLocked(sshConfigPath, extraHosts, keepExistingHosts, true)
+	}
+	var res GuardMutationResult
+	err = withGuardLock(sshConfigPath, func() error {
+		var lerr error
+		res, lerr = ensureGuardLocked(sshConfigPath, extraHosts, keepExistingHosts, false)
+		return lerr
+	})
+	return res, err
+}
+
+func ensureGuardLocked(sshConfigPath string, extraHosts []string, keepExistingHosts bool, dryRun bool) (GuardMutationResult, error) {
 	guardPath := GuardFilePath(sshConfigPath)
 	incTarget := includeTargetFor(sshConfigPath, guardPath)
 
@@ -501,6 +627,9 @@ func EnsureGuard(sshConfigOverride string, extraHosts []string, keepExistingHost
 	if b, err := os.ReadFile(guardPath); err == nil {
 		existingGuard = string(b)
 		guardExisted = true
+		if !isManagedGuardFile(existingGuard) {
+			return GuardMutationResult{}, fmt.Errorf("refusing to overwrite %s: file exists without Mako managed header", guardPath)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return GuardMutationResult{}, fmt.Errorf("read %s: %w", guardPath, err)
 	}
@@ -571,6 +700,7 @@ func EnsureGuard(sshConfigOverride string, extraHosts []string, keepExistingHost
 		GuardPath:     guardPath,
 		IncludeTarget: incTarget,
 		Hosts:         hosts,
+		Warnings:      detectSetEnvConflicts(existingCfg),
 	}
 	if dryRun || !changed {
 		return res, nil
@@ -583,12 +713,12 @@ func EnsureGuard(sshConfigOverride string, extraHosts []string, keepExistingHost
 	// Write the included snippet first so OpenSSH never observes an Include
 	// pointing to a half-written file.
 	if guardChanged {
-		if err := fsutil.WriteMode(guardPath, []byte(newGuard), 0o600); err != nil {
+		if err := writeModePreservingSymlink(guardPath, []byte(newGuard), 0o600); err != nil {
 			return GuardMutationResult{}, fmt.Errorf("write %s: %w", guardPath, err)
 		}
 	}
 	if cfgChanged {
-		if err := fsutil.WriteMode(sshConfigPath, []byte(newCfg), 0o600); err != nil {
+		if err := writeModePreservingSymlink(sshConfigPath, []byte(newCfg), 0o600); err != nil {
 			return GuardMutationResult{}, fmt.Errorf("write %s: %w", sshConfigPath, err)
 		}
 	}
@@ -602,7 +732,42 @@ func RemoveGuard(sshConfigOverride string) (GuardMutationResult, error) {
 	if err != nil {
 		return GuardMutationResult{}, err
 	}
+	// Avoid creating ~/.ssh when nothing exists at all.
 	guardPath := GuardFilePath(sshConfigPath)
+	_, cfgErr := os.Lstat(sshConfigPath)
+	_, guardErr := os.Lstat(guardPath)
+	if errors.Is(cfgErr, os.ErrNotExist) && errors.Is(guardErr, os.ErrNotExist) {
+		return GuardMutationResult{
+			Action:        "unchanged",
+			Changed:       false,
+			SSHConfigPath: sshConfigPath,
+			GuardPath:     guardPath,
+			Hosts:         []string{},
+		}, nil
+	}
+
+	var res GuardMutationResult
+	err = withGuardLock(sshConfigPath, func() error {
+		var lerr error
+		res, lerr = removeGuardLocked(sshConfigPath)
+		return lerr
+	})
+	return res, err
+}
+
+func removeGuardLocked(sshConfigPath string) (GuardMutationResult, error) {
+	guardPath := GuardFilePath(sshConfigPath)
+
+	// Validate guard file ownership before mutating either file.
+	guardExists := false
+	if gb, err := os.ReadFile(guardPath); err == nil {
+		guardExists = true
+		if !isManagedGuardFile(string(gb)) {
+			return GuardMutationResult{}, fmt.Errorf("refusing to remove %s: file does not have Mako managed header", guardPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return GuardMutationResult{}, fmt.Errorf("read %s: %w", guardPath, err)
+	}
 
 	var changed bool
 	if b, err := os.ReadFile(sshConfigPath); err == nil {
@@ -611,7 +776,7 @@ func RemoveGuard(sshConfigOverride string) (GuardMutationResult, error) {
 			return GuardMutationResult{}, fmt.Errorf("%s: %w", sshConfigPath, stripErr)
 		}
 		if hadBlock {
-			if err := fsutil.WriteMode(sshConfigPath, []byte(updated), 0o600); err != nil {
+			if err := writeModePreservingSymlink(sshConfigPath, []byte(updated), 0o600); err != nil {
 				return GuardMutationResult{}, fmt.Errorf("write %s: %w", sshConfigPath, err)
 			}
 			changed = true
@@ -620,10 +785,12 @@ func RemoveGuard(sshConfigOverride string) (GuardMutationResult, error) {
 		return GuardMutationResult{}, fmt.Errorf("read %s: %w", sshConfigPath, err)
 	}
 
-	if err := os.Remove(guardPath); err == nil {
-		changed = true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return GuardMutationResult{}, fmt.Errorf("remove %s: %w", guardPath, err)
+	if guardExists {
+		if err := os.Remove(guardPath); err == nil {
+			changed = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return GuardMutationResult{}, fmt.Errorf("remove %s: %w", guardPath, err)
+		}
 	}
 
 	action := "unchanged"
@@ -663,43 +830,117 @@ func RemoveHosts(sshConfigOverride string, targets []string) (removed []string, 
 		toRemove[p] = true
 	}
 
-	st, err := InspectGuard(sshConfigOverride)
+	sshConfigPath, err := ResolveSSHConfigPath(sshConfigOverride)
 	if err != nil {
 		return nil, nil, GuardMutationResult{}, err
 	}
-	if !st.FilePresent && !st.BlockPresent {
+	guardPath := GuardFilePath(sshConfigPath)
+	_, cfgErr := os.Lstat(sshConfigPath)
+	_, guardErr := os.Lstat(guardPath)
+	if errors.Is(cfgErr, os.ErrNotExist) && errors.Is(guardErr, os.ErrNotExist) {
 		return []string{}, []string{}, GuardMutationResult{
 			Action:        "unchanged",
 			Changed:       false,
-			SSHConfigPath: st.SSHConfigPath,
-			GuardPath:     st.GuardPath,
+			SSHConfigPath: sshConfigPath,
+			GuardPath:     guardPath,
 			Hosts:         []string{},
 		}, nil
 	}
 
-	kept := make([]string, 0, len(st.Hosts))
-	removedList := make([]string, 0, len(toRemove))
-	for _, h := range st.Hosts {
-		if toRemove[h] {
-			removedList = append(removedList, h)
-			continue
+	err = withGuardLock(sshConfigPath, func() error {
+		// Fail loudly on malformed managed blocks in sshConfigPath rather than
+		// silently reporting "unchanged".
+		if cfgBytes, rerr := os.ReadFile(sshConfigPath); rerr == nil {
+			if _, spanErr := locateManagedBlock(string(cfgBytes)); spanErr != nil {
+				return fmt.Errorf("%s: %w", sshConfigPath, spanErr)
+			}
+		} else if !errors.Is(rerr, os.ErrNotExist) {
+			return fmt.Errorf("read %s: %w", sshConfigPath, rerr)
 		}
-		kept = append(kept, h)
-	}
-	if len(removedList) == 0 {
-		return []string{}, slices.Clone(st.Hosts), GuardMutationResult{
-			Action:        "unchanged",
-			Changed:       false,
-			SSHConfigPath: st.SSHConfigPath,
-			GuardPath:     st.GuardPath,
-			IncludeTarget: st.IncludeTarget,
-			Hosts:         slices.Clone(st.Hosts),
-		}, nil
-	}
 
-	res, err = EnsureGuard(sshConfigOverride, kept, false, false)
+		st, ierr := inspectGuardPath(sshConfigPath)
+		if ierr != nil {
+			return ierr
+		}
+		if !st.FilePresent && !st.BlockPresent {
+			removed = []string{}
+			remaining = []string{}
+			res = GuardMutationResult{
+				Action:        "unchanged",
+				Changed:       false,
+				SSHConfigPath: st.SSHConfigPath,
+				GuardPath:     st.GuardPath,
+				Hosts:         []string{},
+			}
+			return nil
+		}
+
+		kept := make([]string, 0, len(st.Hosts))
+		removedList := make([]string, 0, len(toRemove))
+		for _, h := range st.Hosts {
+			if toRemove[strings.ToLower(h)] {
+				removedList = append(removedList, h)
+				continue
+			}
+			kept = append(kept, h)
+		}
+		if len(removedList) == 0 {
+			removed = []string{}
+			remaining = slices.Clone(st.Hosts)
+			res = GuardMutationResult{
+				Action:        "unchanged",
+				Changed:       false,
+				SSHConfigPath: st.SSHConfigPath,
+				GuardPath:     st.GuardPath,
+				IncludeTarget: st.IncludeTarget,
+				Hosts:         slices.Clone(st.Hosts),
+			}
+			return nil
+		}
+
+		// If the user manually disabled the Include block in ~/.ssh/config while
+		// leaving mako_terminfo_config on disk, update only the guard file so we
+		// never silently re-enable the guard in ~/.ssh/config.
+		if st.FilePresent && !st.BlockPresent {
+			gb, rerr := os.ReadFile(guardPath)
+			if rerr != nil {
+				return fmt.Errorf("read %s: %w", guardPath, rerr)
+			}
+			if !isManagedGuardFile(string(gb)) {
+				return fmt.Errorf("refusing to overwrite %s: file exists without Mako managed header", guardPath)
+			}
+			rendered, rerr := RenderGuardFile(kept)
+			if rerr != nil {
+				return rerr
+			}
+			if werr := writeModePreservingSymlink(guardPath, []byte(rendered), 0o600); werr != nil {
+				return fmt.Errorf("write %s: %w", guardPath, werr)
+			}
+			removed = removedList
+			remaining = kept
+			res = GuardMutationResult{
+				Action:        "updated",
+				Changed:       true,
+				SSHConfigPath: st.SSHConfigPath,
+				GuardPath:     st.GuardPath,
+				IncludeTarget: st.IncludeTarget,
+				Hosts:         slices.Clone(kept),
+				Warnings:      st.Warnings,
+			}
+			return nil
+		}
+
+		mres, merr := ensureGuardLocked(sshConfigPath, kept, false, false)
+		if merr != nil {
+			return merr
+		}
+		removed = removedList
+		remaining = slices.Clone(mres.Hosts)
+		res = mres
+		return nil
+	})
 	if err != nil {
 		return nil, nil, GuardMutationResult{}, err
 	}
-	return removedList, slices.Clone(res.Hosts), res, nil
+	return removed, remaining, res, nil
 }
