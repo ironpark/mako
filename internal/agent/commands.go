@@ -28,6 +28,12 @@ type Commands interface {
 	Commands(project string, env map[string]string) []Command
 }
 
+// BuiltinCommands is an optional capability for drivers that expose their static
+// built-in slash commands in memory without touching the filesystem.
+type BuiltinCommands interface {
+	BuiltinCommands() []Command
+}
+
 // LoggedCommands is an agent whose log says, as it goes, commands it takes
 // that no file of the user's tells of: those it brings along, which change
 // with its version.

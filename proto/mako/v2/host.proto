@@ -191,6 +191,9 @@ message HostSendPrompt {
   // keys submit it, as the front-end's terminal sends Enter; "\r" when
   // empty.
   bytes keys = 4;
+  // submit_mode selects native agent Queue vs Steer submission while a turn
+  // is active (revision 88).
+  SubmitMode submit_mode = 5;
 }
 
 message HostCancelQueued {

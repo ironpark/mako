@@ -1,7 +1,6 @@
 package agy
 
 import (
-	"os"
 	"path/filepath"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -22,6 +21,7 @@ var builtins = []agent.Command{
 	{Name: "goal", Description: "Run a thorough long-running task until achieved"},
 	{Name: "grill-me", Description: "Align on a plan through an interactive design interview"},
 	{Name: "help", Description: "Show help and available commands"},
+	{Name: "keybindings", Description: "Configure keyboard shortcuts"},
 	{Name: "learn", Description: "Persist learned behavior for future tasks"},
 	{Name: "mcp", Description: "Manage MCP servers"},
 	{Name: "model", Description: "Switch the active AI model", Args: "[model]"},
@@ -35,15 +35,16 @@ var builtins = []agent.Command{
 	{Name: "teamwork", Description: "Coordinate a team of autonomous agents"},
 }
 
+// BuiltinCommands returns agy's static built-in slash commands without disk I/O.
+func (*Agent) BuiltinCommands() []agent.Command {
+	return append([]agent.Command(nil), builtins...)
+}
+
 // Commands returns agy's built-in slash commands along with discovered user
 // and project skills.
 func (*Agent) Commands(project string, env map[string]string) []agent.Command {
 	out := append([]agent.Command(nil), builtins...)
-	home := env["HOME"]
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	if home != "" {
+	if home, err := agent.LaunchHome(env); err == nil && home != "" {
 		out = append(out, agent.SkillDir(filepath.Join(home, ".gemini", "config", "skills"), "", "user")...)
 	}
 	if project != "" {

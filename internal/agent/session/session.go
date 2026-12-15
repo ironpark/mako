@@ -46,13 +46,15 @@ const (
 )
 
 // DynamicSessionCapMask is the bitmask of per-session dynamic capability bits
-// owned exclusively by Session.SetDynamicCaps (bits 8..11 rev 77, bit 17 rev 78).
+// owned exclusively by Session.SetDynamicCaps (bits 8..11 rev 77, bit 17 rev 78,
+// bit 18 rev 88).
 // Static driver caps (registry.Caps) and Spec.Caps must never set these bits.
 const DynamicSessionCapMask = protocol.CapRewind |
 	protocol.CapRewindByMessageID |
 	protocol.CapRewindFresh |
 	protocol.CapForkTip |
-	protocol.CapGoal
+	protocol.CapGoal |
+	protocol.CapQueueSteer
 
 // LifecycleEvent describes an accepted report with the session as it stood
 // at that transition. Turn and approval IDs are scoped to the session.
@@ -283,11 +285,13 @@ type Session struct {
 	dynCaps uint32
 	// Runtime-discovered controls for agents whose static lists are empty,
 	// guarded by mu.
-	dynamicModels        []string
-	dynamicModelCatalog  []*protocol.AgentModel
-	dynamicModelVariants map[string]bool
-	dynamicModes         []string
-	dynamicEfforts       []string
+	dynamicModels         []string
+	dynamicModelCatalog   []*protocol.AgentModel
+	dynamicModelVariants  map[string]bool
+	dynamicModes          []string
+	dynamicEfforts        []string
+	tuiActions            []string
+	lastTUIActionsRefresh atomic.Int64
 }
 
 // staleWork is how long an agent said to be working may print nothing
@@ -384,6 +388,7 @@ func Start(spec Spec) (*Session, error) {
 		s.resumeHint = spec.InitialResumeHint.Clone()
 		s.resumeParser.Seed(spec.InitialResumeHint)
 	}
+	s.refreshTUIActions(false)
 	if d, ok := registry.As[agent.Screen](spec.Agent); ok {
 		s.screen = &screenWatch{rules: d.ScreenRules()}
 		go s.watchScreen()
@@ -487,6 +492,7 @@ func (s *Session) ExitHeadless(code int64) {
 		s.dynamicModelVariants = nil
 		s.dynamicModes = nil
 		s.dynamicEfforts = nil
+		s.tuiActions = nil
 		exitCode := code
 		s.exitCode = &exitCode
 		s.progress = activity.Progress{}
@@ -1430,6 +1436,116 @@ func (s *Session) Send(text string, keys []byte) error {
 	return s.send(text, keys)
 }
 
+// isTurnActiveForSubmitMode reports whether the session's main agent is
+// actively mid-turn (protocol.AtWork or terminal busy indicator) right now.
+// When idle, SubmitWithMode falls back to normal Enter submission instead of
+// mid-turn Queue/Steer keys (such as Tab on Codex or Ctrl+X Enter on Claude).
+func (s *Session) isTurnActiveForSubmitMode() bool {
+	s.mu.Lock()
+	defer s.unlockLifecycle(nil)
+	if s.state != protocol.StateRunning {
+		return false
+	}
+	now := time.Now()
+	s.recomputeLocked(now)
+	mainStatus, _ := s.deriveLocked(now, false)
+	if protocol.AtWork(mainStatus) {
+		return true
+	}
+	if s.progress.Busy(now) {
+		return true
+	}
+	if mainStatus == "" && s.screen != nil && s.term != nil {
+		if text, err := s.plainTextLocked(); err == nil {
+			if r := s.screen.rules.Detect(detect.Input{Screen: text, Title: s.title}); r.State == detect.Working {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SubmitWithMode submits text using the driver's resolved keymap sequence for
+// mode (SubmitDefault, SubmitSteer, or SubmitQueue). If the PTY agent is idle
+// at submission time, it falls back cleanly to normal Enter submission so
+// mid-turn queue keys (e.g. Tab on Codex) never strand text in an idle prompt.
+func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) error {
+	if mode == agent.SubmitDefault {
+		return s.Send(text, s.EncodeEnter())
+	}
+	if s.headless {
+		return errors.New("session: headless session does not accept PTY key submission")
+	}
+	qs, ok := registry.As[agent.QueueSteer](s.spec.Agent)
+	if !ok {
+		return fmt.Errorf("agent %q does not support mid-turn queue/steer submission", s.spec.Agent)
+	}
+	if text != "" {
+		s.recall()
+	}
+	if !s.isTurnActiveForSubmitMode() {
+		return s.send(text, s.EncodeEnter())
+	}
+	kc := s.KeymapContext()
+	var steps [][]byte
+	if qss, hasSteps := qs.(agent.QueueSteerSteps); hasSteps {
+		var err error
+		steps, err = qss.SubmitSteps(mode, kc)
+		if err != nil {
+			return err
+		}
+	} else {
+		keys, err := qs.SubmitKeys(mode, kc)
+		if err != nil {
+			return err
+		}
+		if len(keys) > 0 {
+			steps = [][]byte{keys}
+		}
+	}
+	if text != "" {
+		if _, _, err := s.paste(text, true); err != nil {
+			return err
+		}
+		if len(steps) > 0 {
+			time.Sleep(pasteGap(len(text)))
+		}
+	}
+	return s.writeChordSteps(steps, true)
+}
+
+// InterruptSteps returns per-step encoded chord slices that interrupt an active
+// turn on this session, honoring the user's configured TUI keybindings and live
+// terminal keyboard protocol flags.
+func (s *Session) InterruptSteps() [][]byte {
+	km := s.KeymapContext()
+	if e, ok := registry.Lookup(s.spec.Agent); ok {
+		return agent.InterruptStepsFor(e.Driver, km)
+	}
+	if keys, err := s.EncodeNamedKeys([]string{"Escape"}); err == nil && len(keys) > 0 {
+		return [][]byte{keys}
+	}
+	return [][]byte{{0x1b}}
+}
+
+// InterruptBytes returns the key sequence that interrupts an active turn on
+// this session, honoring the user's configured TUI keybindings and live
+// terminal keyboard protocol flags.
+func (s *Session) InterruptBytes() []byte {
+	return agent.JoinChordSteps(s.InterruptSteps())
+}
+
+// SendInterrupt writes the session's resolved turn-interrupt chord steps to the
+// PTY (honoring chordEscapeGap for multi-step Escape-prefixed bindings), or
+// returns an error when the interrupt shortcut is explicitly unbound.
+func (s *Session) SendInterrupt() error {
+	steps := s.InterruptSteps()
+	if len(steps) == 0 {
+		return errors.New("interrupt shortcut is unbound in the agent's keybindings")
+	}
+	return s.writeChordSteps(steps, true)
+}
+
 // PasteGap is how long a paste of n bytes should settle before trailing keys
 // (such as Enter) are written to the terminal.
 func (*Session) PasteGap(n int) time.Duration { return pasteGap(n) }
@@ -1994,6 +2110,7 @@ func (s *Session) pump() {
 			s.fastMode = false
 			s.dynamicModels = nil
 			s.dynamicModelVariants = nil
+			s.tuiActions = nil
 			s.exitCode = &exitCode
 			s.progress = activity.Progress{}
 			s.resetProgramStatusLocked()
@@ -2025,6 +2142,7 @@ func (s *Session) pump() {
 			s.fastMode = false
 			s.dynamicModels = nil
 			s.dynamicModelVariants = nil
+			s.tuiActions = nil
 			s.exitCode = &exitCode
 			s.progress = activity.Progress{}
 			s.resetProgramStatusLocked()
@@ -2195,6 +2313,7 @@ func (s *Session) runRestart(req *restartRequest) error {
 	// Reset terminal modes on both daemon terminal and attached subscribers
 	// before the restarted PTY process draws its initial screen.
 	s.feed(terminalResetSeq)
+	s.refreshTUIActions(true)
 	return nil
 }
 

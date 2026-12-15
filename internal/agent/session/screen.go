@@ -65,7 +65,9 @@ func (s *Session) watchScreen() {
 			return
 		case <-t.C:
 		}
-		t.Reset(s.scanScreen(time.Now()))
+		now := time.Now()
+		s.maybeRefreshTUIActions(now)
+		t.Reset(s.scanScreen(now))
 	}
 }
 
