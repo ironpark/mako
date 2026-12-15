@@ -218,6 +218,17 @@ const (
 	TypeSessionProcesses              Type = "session_processes"
 	TypeKillSessionProcess            Type = "kill_session_process"
 	TypeKillSessionProcessResult      Type = "kill_session_process_result"
+	TypeRunDoctor                     Type = "run_doctor"
+	TypeDoctorReport                  Type = "doctor_report"
+	TypeExportDiagnosticBundle        Type = "export_diagnostic_bundle"
+	TypeDiagnosticBundleResult        Type = "diagnostic_bundle_result"
+)
+
+// Doctor check and report status values.
+const (
+	DoctorStatusOK   = "OK"
+	DoctorStatusWarn = "WARN"
+	DoctorStatusFail = "FAIL"
 )
 
 // CaptureSession output formats.

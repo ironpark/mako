@@ -262,6 +262,7 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		{file: "terminal.go", fn: "captureCmd", cmdPath: []string{"capture"}},
 		{file: "terminal.go", fn: "waitCmd", cmdPath: []string{"wait"}},
 		{file: "whoami.go", fn: "whoamiCmd", cmdPath: []string{"whoami"}},
+		{file: "doctor.go", fn: "doctorCmd", cmdPath: []string{"doctor"}},
 		{file: "routines.go", fn: "routineSpec", cmdPath: []string{"routines", "add"}},
 		{file: "ssh.go", fn: "sshAdd", cmdPath: []string{"ssh", "add"}},
 		{file: "ssh.go", fn: "sshInstall", cmdPath: []string{"ssh", "install"}},

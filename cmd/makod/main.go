@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/app/ahp"
 	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/sys/crashdump"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/memlimit"
 	"github.com/ironpark/mako/internal/sys/shellenv"
@@ -27,8 +28,14 @@ import (
 const memoryLimit = 192 << 20
 
 func main() {
+	if code := runMain(); code != 0 {
+		os.Exit(code)
+	}
+}
+
+func runMain() int {
 	if daemon.HookMain() {
-		return
+		return 0
 	}
 	var (
 		listen              = flag.String("listen", "", "IVNP listen address, host:port (default from config)")
@@ -47,44 +54,44 @@ func main() {
 	if *makoHome != "" {
 		if err := os.Setenv("MAKO_HOME", *makoHome); err != nil {
 			fmt.Fprintf(os.Stderr, "set MAKO_HOME: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 	}
 	if *maxSessions < 0 {
 		fmt.Fprintf(os.Stderr, "makod: -max-sessions must be >= 0 (got %d)\n", *maxSessions)
-		os.Exit(2)
+		return 2
 	}
 	if *maxDetachedLogBytes < 0 {
 		fmt.Fprintf(os.Stderr, "makod: -max-detached-log-bytes must be >= 0 (got %d)\n", *maxDetachedLogBytes)
-		os.Exit(2)
+		return 2
 	}
 
 	if *version {
 		fmt.Println("makod", config.Version)
-		return
+		return 0
 	}
 	if *printPaths {
 		dir, err := makoenv.Dir()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "resolve home dir: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 		sock, err := makoenv.SocketPath(dir)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "resolve socket path: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 		fmt.Printf("HOME=%s\nSOCK=%s\n", dir, sock)
 		if legacyRun := makoenv.LegacyRunDir(dir); legacyRun != "" {
 			fmt.Printf("LEGACY_SOCK=%s\n", filepath.Join(legacyRun, "daemon.sock"))
 		}
-		return
+		return 0
 	}
 
 	inWinSvc, svcCheckErr := shouldRunAsWindowsService(*windowsSvc)
 	if svcCheckErr != nil {
 		fmt.Fprintf(os.Stderr, "makod: %v\n", svcCheckErr)
-		os.Exit(1)
+		return 1
 	}
 
 	level := slog.LevelInfo
@@ -112,6 +119,14 @@ func main() {
 			return err
 		}
 		defer dirLock.Release()
+
+		crashGuard, _ := crashdump.Install(crashdump.Options{
+			Component: "makod",
+			Version:   config.Version,
+		})
+		crashGuard.OnCrash(dirLock.Release)
+		defer crashGuard.Close()
+		defer crashGuard.Recover()
 
 		// Started by launchd or systemd rather than a terminal, it takes the
 		// login shell's PATH, to find the agents it runs.
@@ -182,17 +197,17 @@ func main() {
 		}
 		return nil
 	}
-
 	// Enter the Windows Service Control Manager dispatcher immediately before
 	// LockDir, shellenv.Load, or config.Load so SCM never times out with Error 1053.
 	if inWinSvc {
 		if err := runWindowsService("makod", bootAndRun); err != nil {
 			log.Error("daemon service stopped", "err", err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 	if err := bootAndRun(context.Background(), nil); err != nil {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

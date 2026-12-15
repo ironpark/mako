@@ -58,6 +58,8 @@ Usage:
   mako skill [status|setup|remove] [-agent <name>] [--all] [--force] [--json]
                                      manage Mako skills and startup hooks for external agents
   mako whoami [--json]              show active node, connection mode, session, and project context
+  mako doctor [--json] [--ssh] [--bundle <out.zip>] [--anonymize]
+                                     run health checks, list crash dumps, or export a redacted diagnostic bundle
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
 Daemon (local background daemon lifecycle):
@@ -268,6 +270,11 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 			daemonAddr: daemonAddr,
 			nodeRef:    nodeID,
 			project:    project,
+		}, args[1:], os.Stdout, os.Stderr)
+	}
+	if args[0] == "doctor" {
+		return doctorCmd(context.Background(), doctorOptions{
+			daemonAddr: daemonAddr,
 		}, args[1:], os.Stdout, os.Stderr)
 	}
 	if args[0] == "daemon" {

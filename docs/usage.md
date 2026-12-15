@@ -30,6 +30,8 @@ mako access                   # this machine's key, requests, and the keys let i
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 mako whoami [--json]          # current node, connection mode, session, and project
+mako doctor [--json] [--ssh] [--bundle diag.zip] [--anonymize]
+                              # health checks, recent crash reports, and secret-redacted diagnostic bundle
 mako skill [status|setup|remove] # manage Mako skills and hooks for external agents
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 mako terminfo setup           # install xterm-ghostty terminfo locally and add SSH fallback guard
@@ -163,6 +165,25 @@ mako terminfo host remove [--ssh-config <path>] [--json] <host> [host...]
 - **`mako terminfo status`**, **`host list`**, **`host remove`**, and
   **`remove`** inspect or cleanly undo the managed guard without altering
   existing user SSH rules.
+
+### Diagnostics, crash dumps, and support bundles
+
+Run `mako doctor` (or open **Settings ▸ Diagnostics** in `mako-gui`) to inspect
+the health of your installation across daemon/socket state, IVNP networking and
+discovery, installed coding agent binaries, keychain and OS sandbox backends,
+plugins, meta prompts, and recent crash dumps under `$MAKO_HOME/crashes/`.
+`mako doctor` works both while `makod` is running and while `makod` is stopped
+or crashed (without auto-starting the daemon).
+
+- `mako doctor --json` prints the structured diagnostic report as JSON.
+- `mako doctor --ssh` also probes configured SSH hosts for connectivity and
+  remote `makod` version parity.
+- `mako doctor --bundle <out.zip> [--anonymize]` writes a mode-`0600` `.zip`
+  archive scrubbed through Mako's secret redaction pipeline (`doctor.json`,
+  `metadata.json`, sanitized `config.json`, redacted tails of `makod.log` and
+  `crash.log`, redacted `$MAKO_HOME/crashes/*`, plugin manifest summaries
+  without plugin storage or secrets, and sanitized mesh topology). Pass
+  `--anonymize` to hash peer/node IDs, node names, hostnames, and `$HOME` paths.
 
 ## The desktop app
 

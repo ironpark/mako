@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/crashdump"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -492,6 +493,18 @@ func TestMakodDuplicateInstanceExitsImmediatelyEvenWithoutSocket(t *testing.T) {
 	case <-done1:
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for first makod shutdown")
+	}
+
+	// Clean exit must prune the active session stub so no false crash report remains.
+	crashes, err := crashdump.List(env.makoHome, nil)
+	if err != nil {
+		t.Fatalf("crashdump.List: %v", err)
+	}
+	if len(crashes) != 0 {
+		t.Fatalf("expected 0 crash dumps after clean makod exit, got %+v", crashes)
+	}
+	if entries, err := os.ReadDir(filepath.Join(env.makoHome, crashdump.DirName)); err == nil && len(entries) != 0 {
+		t.Fatalf("expected crashes dir to be empty after clean exit, got %d files", len(entries))
 	}
 }
 

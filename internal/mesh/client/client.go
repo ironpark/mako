@@ -453,6 +453,16 @@ func (c *Client) KillCoreProcess(ctx context.Context, req *protocol.KillCoreProc
 	return request[*protocol.KillCoreProcessResult](ctx, c, protocol.TypeKillCoreProcess, req)
 }
 
+// RunDoctor asks the local daemon to execute health checks and list recent crash dumps.
+func (c *Client) RunDoctor(ctx context.Context, req *protocol.RunDoctor) (*protocol.DoctorReport, error) {
+	return request[*protocol.DoctorReport](ctx, c, protocol.TypeRunDoctor, req)
+}
+
+// ExportDiagnosticBundle asks the local daemon to build a secret-redacted diagnostic .zip bundle.
+func (c *Client) ExportDiagnosticBundle(ctx context.Context, req *protocol.ExportDiagnosticBundle) (*protocol.DiagnosticBundleResult, error) {
+	return request[*protocol.DiagnosticBundleResult](ctx, c, protocol.TypeExportDiagnosticBundle, req)
+}
+
 // RewindSession non-destructively forks an agent's conversation just before a
 // chosen user turn and starts a new session resumed at that fork point.
 func (c *Client) RewindSession(ctx context.Context, req *protocol.RewindSession) (*protocol.SessionInfo, error) {
