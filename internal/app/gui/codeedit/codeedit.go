@@ -32,9 +32,14 @@ import (
 // wide characters, Page Up and Down, Enter keeping the line's indent, and
 // Tab indenting the lines of a selection.
 type Style struct {
-	FontSize    float64
-	LineHeight  float64
-	CursorBlink bool
+	FontSize     float64
+	LineHeight   float64
+	CursorBlink  bool
+	YieldChord   func(ev ggui.KeyEvent) bool
+	InterceptKey func(ev ggui.KeyEvent) bool
+	SuppressIME  func() bool
+	SuppressText func() bool
+	RouteText    func(text string, commit func(string)) bool
 }
 
 // Editor edits a file's text in a grid of monospaced cells.
@@ -801,12 +806,28 @@ func (e *Editor) HandleKey(ev ggui.KeyEvent) {
 		e.blinkFrom = time.Time{}
 		e.input.HandleKey(ev)
 	case ggui.KeyText:
-		if !e.readOnly {
-			e.blinkFrom = time.Time{}
-			e.input.HandleKey(ev)
+		if e.readOnly || e.shouldSuppressText() {
+			return
 		}
+		if e.routeText(ev.Text, e.commitDirectText) {
+			return
+		}
+		// While native IME is suppressed, TextInputWidget.HandleKey(KeyText)
+		// delegates to nativeIME.Typed which is a no-op when appRunning == true;
+		// insert directly via Replace instead.
+		if e.shouldSuppressIME() {
+			e.commitDirectText(ev.Text)
+			return
+		}
+		e.blinkFrom = time.Time{}
+		e.input.HandleKey(ev)
 	case ggui.KeyPress:
 		e.blinkFrom = time.Time{}
+		if e.style != nil {
+			if st := e.style(); st.InterceptKey != nil && st.InterceptKey(ev) {
+				return
+			}
+		}
 		if e.input.EditingState().Composing {
 			e.input.HandleKey(ev)
 			return
@@ -1045,6 +1066,11 @@ func (e *Editor) ClaimsChord(ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress {
 		return false
 	}
+	if e.style != nil {
+		if st := e.style(); st.YieldChord != nil && st.YieldChord(ev) {
+			return ev.Key == ggui.KeyTab
+		}
+	}
 	switch ev.Key {
 	case ggui.KeyArrowUp, ggui.KeyArrowDown, ggui.KeyPageUp, ggui.KeyPageDown:
 		return true
@@ -1061,10 +1087,52 @@ func (e *Editor) ClaimsChord(ev ggui.KeyEvent) bool {
 	return e.input.ClaimsChord(ev)
 }
 
+func (e *Editor) shouldSuppressIME() bool {
+	if e.style != nil {
+		if st := e.style(); st.SuppressIME != nil && st.SuppressIME() {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Editor) shouldSuppressText() bool {
+	if e.style != nil {
+		if st := e.style(); st.SuppressText != nil && st.SuppressText() {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Editor) routeText(text string, commit func(string)) bool {
+	if e.style != nil {
+		if st := e.style(); st.RouteText != nil {
+			return st.RouteText(text, commit)
+		}
+	}
+	return false
+}
+
+func (e *Editor) commitDirectText(text string) {
+	if e.readOnly || text == "" {
+		return
+	}
+	e.blinkFrom = time.Time{}
+	e.input.Replace(text)
+	e.Publish()
+}
+
 // HandleTick implements ggui.TickHandler: it runs the platform IME while
 // focused.
 func (e *Editor) HandleTick() bool {
 	if e.readOnly {
+		return false
+	}
+	if e.shouldSuppressIME() {
+		if e.input.EditingState().Composing {
+			e.input.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEscape})
+		}
 		return false
 	}
 	before := e.input.EditingState()

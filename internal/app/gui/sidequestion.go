@@ -650,10 +650,12 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 			)
 		}
 
-		field := ui.TextField(sq.draft).Lines(2).
-			Placeholder(T("Ask a side question…")).
-			Name(T("Side chat input")).
-			OnKey(func(ev ggui.KeyEvent) bool {
+		field := m.bindKeymapTextField(
+			ui.TextField(sq.draft).Lines(2).
+				Placeholder(T("Ask a side question…")).
+				Name(T("Side chat input")),
+			nil,
+			func(ev ggui.KeyEvent) bool {
 				if ev.Kind != ggui.KeyPress {
 					return false
 				}
@@ -665,7 +667,8 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 					return true
 				}
 				return false
-			})
+			},
+		)
 		sendDisabled := ggui.Derived(func() bool {
 			return loading || unavailable || strings.TrimSpace(sq.draft.Get()) == ""
 		})

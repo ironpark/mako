@@ -103,7 +103,7 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			rows = append(rows, muted(widget.Text(message).Size(12.5)))
 		}
 		items := []ggui.Widget{
-			widget.Row(widget.Expanded(ui.TextField(query).Placeholder(T("Filter tree entries")).Name(T("Filter tree entries"))),
+			widget.Row(widget.Expanded(m.bindKeymapTextField(ui.TextField(query).Placeholder(T("Filter tree entries")).Name(T("Filter tree entries")), nil, nil)),
 				ui.Button(T("Refresh"), load).Ghost().Disabled(running != "")).Gap(8).Stretch(),
 			widget.Box(skin.Scroll(widget.Column(rows...).Gap(2).Stretch()).Shrink()).MaxHeight(290),
 		}
@@ -123,13 +123,13 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 			}
 			items = append(items,
 				muted(widget.Text(Tf("Selected entry: %s", entry.ID)).Size(11.5).Selectable()),
-				widget.Row(widget.Expanded(ui.TextField(label).Placeholder(T("Entry label")).Name(T("Entry label")).Disabled(locked)),
+				widget.Row(widget.Expanded(m.bindKeymapTextField(ui.TextField(label).Placeholder(T("Entry label")).Name(T("Entry label")).Disabled(locked), nil, nil)),
 					ui.Button(T("Save label"), func() { setLabel(ggui.Peek(label)) }).Outline().Disabled(locked),
 					ui.Button(T("Clear label"), func() { setLabel("") }).Ghost().Disabled(locked || entry.Label == "")).Gap(8).Stretch(),
 				ui.Checkbox(summary, T("Summarize the branch I leave")).Disabled(locked),
 			)
 			if summary.Get() {
-				items = append(items, ui.TextField(instructions).Placeholder(T("Optional summary instructions")).Name(T("Summary instructions")).Disabled(locked))
+				items = append(items, m.bindKeymapTextField(ui.TextField(instructions).Placeholder(T("Optional summary instructions")).Name(T("Summary instructions")).Disabled(locked), nil, nil))
 			}
 			navigate := ui.Button(T("Navigate here"), func() {
 				req := ompview.TreeNavigate{TreeTarget: target, Summarize: ggui.Peek(summary)}

@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
+	"github.com/ironpark/mako/internal/wire/keymap"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 )
 
@@ -61,6 +62,9 @@ func TestEveryStringIsTranslated(t *testing.T) {
 	}
 	for _, s := range shortcutList {
 		want[s.Action] = "shortcutList"
+	}
+	for _, a := range keymap.Actions() {
+		want[a.Label] = "keymap.Actions"
 	}
 	for _, b := range layoutdoc.Builtin() {
 		want[b.Title] = "layoutdoc.Builtin"

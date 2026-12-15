@@ -492,7 +492,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 		// The session may be shown elsewhere too, in another pane or window:
 		// once this view goes, that one takes the terminal's size.
 		ggui.OnCleanup(term.Release)
-		body := widget.DropZone(term, func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
+		body := widget.DropZone(panePrimaryFocus(m, term), func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
 		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.sessions.connOf(id)))).Expand())).Stretch()
 	})
 	// The image is softened under the terminal alone: chat keeps it sharp.

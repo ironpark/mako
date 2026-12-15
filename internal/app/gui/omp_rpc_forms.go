@@ -31,7 +31,7 @@ func ompFormApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget 
 		case *protocol.OMPFormBlock_Text:
 			rows = append(rows, muted(widget.Text(content.Text).Size(12.5).Selectable()))
 		case *protocol.OMPFormBlock_Field:
-			row, draft := ompFormInput(content.Field, a.GetId()+":"+content.Field.GetName())
+			row, draft := ompFormInput(m, content.Field, a.GetId()+":"+content.Field.GetName())
 			rows = append(rows, row)
 			drafts = append(drafts, draft)
 		}
@@ -94,7 +94,7 @@ func ompFormIssue(issue ggui.Readable[string]) ggui.Widget {
 	})
 }
 
-func ompFormInput(field *protocol.OMPFormField, key string) (ggui.Widget, ompFormDraft) {
+func ompFormInput(m *model, field *protocol.OMPFormField, key string) (ggui.Widget, ompFormDraft) {
 	label := field.GetLabel()
 	if field.GetRequired() {
 		label = Tf("%s (required)", label)
@@ -104,10 +104,10 @@ func ompFormInput(field *protocol.OMPFormField, key string) (ggui.Widget, ompFor
 	var read func() (any, error)
 	switch field.GetKind() {
 	case protocol.OMPFormField_KIND_RADIO, protocol.OMPFormField_KIND_CHECKBOX, protocol.OMPFormField_KIND_SELECT:
-		ctrl, read = ompFormChoice(field, label, key)
+		ctrl, read = ompFormChoice(m, field, label, key)
 	default:
 		input := ggui.State(field.GetInitial())
-		text := ui.TextField(input).Key(key).Name(label).Placeholder(field.GetPlaceholder())
+		text := m.bindKeymapTextField(ui.TextField(input).Key(key).Name(label).Placeholder(field.GetPlaceholder()), nil, nil)
 		if field.GetKind() == protocol.OMPFormField_KIND_TEXTAREA {
 			text.Lines(int(field.GetRows()))
 		}
@@ -118,10 +118,10 @@ func ompFormInput(field *protocol.OMPFormField, key string) (ggui.Widget, ompFor
 		ompFormDraft{field: field, read: read, issue: issue}
 }
 
-func ompFormChoice(field *protocol.OMPFormField, label, key string) (ggui.Widget, func() (any, error)) {
+func ompFormChoice(m *model, field *protocol.OMPFormField, label, key string) (ggui.Widget, func() (any, error)) {
 	options := field.GetOptions()
 	if field.GetMultiple() || field.GetKind() == protocol.OMPFormField_KIND_CHECKBOX {
-		return ompFormChecks(field, label, key)
+		return ompFormChecks(m, field, label, key)
 	}
 	const noChoice, otherChoice = -1, -2
 	initial := noChoice
@@ -171,7 +171,7 @@ func ompFormChoice(field *protocol.OMPFormField, label, key string) (ggui.Widget
 	other := ggui.State("")
 	if field.GetOther() {
 		control = widget.Column(control, ggui.If(ggui.Map(pick, func(i int) bool { return i == otherChoice }), func() ggui.Widget {
-			return ompFormOtherInput(other, label, key)
+			return ompFormOtherInput(m, other, label, key)
 		})).Gap(5).Stretch()
 	}
 	return control, func() (any, error) {
@@ -186,7 +186,7 @@ func ompFormChoice(field *protocol.OMPFormField, label, key string) (ggui.Widget
 	}
 }
 
-func ompFormChecks(field *protocol.OMPFormField, label, key string) (ggui.Widget, func() (any, error)) {
+func ompFormChecks(m *model, field *protocol.OMPFormField, label, key string) (ggui.Widget, func() (any, error)) {
 	options := field.GetOptions()
 	checks := make([]ggui.Binding[bool], len(options))
 	rows := make([]ggui.Widget, 0, len(options)+2)
@@ -198,7 +198,7 @@ func ompFormChecks(field *protocol.OMPFormField, label, key string) (ggui.Widget
 	otherOn, other := ggui.State(false), ggui.State("")
 	if field.GetOther() {
 		rows = append(rows, ui.Checkbox(otherOn, T("Other")).Name(label+": "+T("Other")).Key(key+":other"),
-			ggui.If(otherOn, func() ggui.Widget { return ompFormOtherInput(other, label, key) }))
+			ggui.If(otherOn, func() ggui.Widget { return ompFormOtherInput(m, other, label, key) }))
 	}
 	return widget.Column(rows...).Gap(5).Stretch(), func() (any, error) {
 		var values []string
@@ -224,8 +224,8 @@ func ompFormChecks(field *protocol.OMPFormField, label, key string) (ggui.Widget
 	}
 }
 
-func ompFormOtherInput(other ggui.Binding[string], label, key string) ggui.Widget {
-	return ui.TextField(other).Name(label + ": " + T("Other")).Placeholder(T("Answer in your own words")).Key(key + ":other-text")
+func ompFormOtherInput(m *model, other ggui.Binding[string], label, key string) ggui.Widget {
+	return m.bindKeymapTextField(ui.TextField(other).Name(label+": "+T("Other")).Placeholder(T("Answer in your own words")).Key(key+":other-text"), nil, nil)
 }
 
 func ompFormOtherValue(options []*protocol.OMPFormOption, text string) (string, error) {

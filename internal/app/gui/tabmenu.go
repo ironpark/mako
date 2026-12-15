@@ -16,7 +16,7 @@ func docActionMenuItems(m *model, owner, id string, d docInfo, includeKeep bool,
 	}
 	if !d.ReadOnly() {
 		items = append(items, ui.MenuItem(T("Save"), func() { m.saveDoc(id, false) }).
-			Shortcut(m.shortcutChord("save_file")).Disabled(!d.Dirty))
+			Shortcut(chordLabel(m.shortcutChord("save_file"))).Disabled(!d.Dirty))
 	}
 	if doc := m.layout.docModel(id); doc != nil && isMarkdown(d.Name()) {
 		label := T("Show Markdown preview")
@@ -24,11 +24,11 @@ func docActionMenuItems(m *model, owner, id string, d docInfo, includeKeep bool,
 			label = T("Edit Markdown source")
 		}
 		items = append(items, ui.MenuItem(label, func() { m.togglePreview(id) }).
-			Shortcut(m.shortcutChord("toggle_preview")))
+			Shortcut(chordLabel(m.shortcutChord("toggle_preview"))))
 	}
 	if !d.Binary && !d.Loading && d.Err == "" {
 		items = append(items, ui.MenuItem(T("Find…"), func() { m.openFindForTab(owner, id) }).
-			Shortcut(m.shortcutChord("find_in_session")))
+			Shortcut(chordLabel(m.shortcutChord("find_in_session"))))
 	}
 	items = append(items,
 		ui.MenuItem(T("Reload from disk"), func() { m.readDoc(id) }),

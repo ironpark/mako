@@ -78,6 +78,7 @@ Usage:
   mako whoami [--json]              show active node, connection mode, session, and project context
   mako doctor [--json] [--ssh] [--bundle <out.zip>] [--anonymize]
                                      run health checks, list crash dumps, or export a redacted diagnostic bundle
+  mako keymap [--check] [--json]    inspect GUI keyboard shortcuts, sequences, modal modes, and conflicts
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
 Daemon API & connected clients:
@@ -102,6 +103,14 @@ Daemon (local background daemon lifecycle):
                                      install and enable makod as a systemd, launchd, or Windows service
   mako daemon uninstall [--ssh <host>] [--dry-run] [--json]
                                      disable and remove the makod OS service
+
+Keymap (GUI keyboard shortcuts, multi-step '>' sequences, and modal key modes):
+  mako keymap [list|inspect] [--config <gui.json>] [--platform <os>] [--mode <name>] [--conflicts] [--check] [--json]
+                                     show resolved normal and modal bindings and flag conflicts
+  mako keymap conflicts [--config <gui.json>] [--platform <os>] [--mode <name>] [--json]
+                                     list keymap conflicts and invalid bindings (exits 1 if any)
+  mako keymap modes [--config <gui.json>] [--platform <os>] [--json]
+                                     list configured named modal key modes
 
 Projects:
   mako projects [list] [--json]     list workspace projects
@@ -365,6 +374,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
+	}
+	if args[0] == "keymap" {
+		return keymapCmd(args[1:], os.Stdout, os.Stderr)
 	}
 	if args[0] == "config" {
 		return configCmd(context.Background(), daemonAddr, args[1:], os.Stdout)

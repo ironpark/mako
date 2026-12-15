@@ -150,7 +150,10 @@ func approvalCard(m *model, id string) ggui.Widget {
 			reveal(open, func() ggui.Widget { return widget.Box(toolBlock(a.GetInput(), false)).MaxHeight(260) }),
 			widget.Wrap(buttons...).Gap(8).RunGap(8).Align(widget.AlignCenter),
 			widget.Row(
-				widget.Expanded(ui.TextField(why).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() })),
+				widget.Expanded(m.bindKeymapTextField(
+					ui.TextField(why).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() }),
+					nil, nil,
+				)),
 				ui.Tooltip(ui.Button(T("Deny"), deny).Outline(), chordLabel("cmd+.")),
 			).Gap(8).Align(widget.AlignCenter),
 		)
@@ -228,8 +231,11 @@ func planCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 		plan,
 		widget.Wrap(approve...).Gap(8).RunGap(8),
 		widget.Row(
-			widget.Expanded(ui.TextField(why).Placeholder(T("Tell the agent what to change")).Name(T("What to change")).
-				OnSubmit(func(string) { keep() })),
+			widget.Expanded(m.bindKeymapTextField(
+				ui.TextField(why).Placeholder(T("Tell the agent what to change")).Name(T("What to change")).
+					OnSubmit(func(string) { keep() }),
+				nil, nil,
+			)),
 			ui.Button(T("Keep planning"), keep).Outline(),
 		).Gap(8).Align(widget.AlignCenter),
 	).Gap(10).Stretch())

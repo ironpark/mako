@@ -455,7 +455,7 @@ func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
 		}
 		e := m.docEditor(id)
 		e.ReadOnly(d.ReadOnly()).AutoFocus(focus && !m.findActiveFor(owner, id))
-		return e
+		return panePrimaryFocus(m, e)
 	})
 	banner := ggui.Reactive(func() ggui.Widget {
 		d := info.Get()
@@ -494,7 +494,15 @@ func (m *model) docEditor(id string) *codeEditor {
 	if doc.editor == nil {
 		doc.editor = codeedit.New(doc.text, func() codeedit.Style {
 			p := ggui.Peek(m.Prefs)
-			return codeedit.Style{FontSize: p.FontSize * p.uiScaleFactor(), LineHeight: p.LineHeight, CursorBlink: p.CursorBlink}
+			return codeedit.Style{
+				FontSize:     p.FontSize * p.uiScaleFactor(),
+				LineHeight:   p.LineHeight,
+				CursorBlink:  p.CursorBlink,
+				YieldChord:   m.yieldKeyToKeymap,
+				InterceptKey: m.interceptKeymapTabFromWidget,
+				SuppressIME:  m.shouldSuppressKeymapIME,
+				RouteText:    m.routeKeymapText,
+			}
 		}).
 			Colors(m.docColors(id)).
 			OnChange(func(text string) { m.docEdited(id, text) })

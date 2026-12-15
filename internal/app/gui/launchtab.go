@@ -228,9 +228,9 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	suggestion, claim, key := launchCommandMenu(prompt, modelAvailable, skillAvailable, openModel, openSkill)
 	var promptInput *widget.TextInputWidget
 	field := ggui.View(shell, func(sh bool) ggui.Widget {
-		editor := launchField(prompt, sh, start, claim, key)
+		editor := launchField(m, prompt, sh, start, claim, key)
 		promptInput = editor.Input()
-		return composerField(editor)
+		return panePrimaryFocus(m, composerField(editor))
 	})
 	// The accounts' quotas are read as the tab opens, and again once the
 	// window connects, so the warning below needs no visit to Account usage.
@@ -263,8 +263,11 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	branchRow := ggui.If(comparing, func() ggui.Widget {
 		return widget.Box(muted(widget.Text(T("Each compared agent works in a new worktree, on a branch of its own named after it.")).Size(12))).Pad(0, 6)
 	}).ElseIf(worktree, func() ggui.Widget {
-		return widget.Box(ui.TextField(branch).Placeholder(T("Branch, such as agent/fix-login. Empty names one after the repository")).Name(T("Branch")).
-			OnSubmit(func(string) { start() })).Pad(0, 4)
+		return widget.Box(m.bindKeymapTextField(
+			ui.TextField(branch).Placeholder(T("Branch, such as agent/fix-login. Empty names one after the repository")).Name(T("Branch")).
+				OnSubmit(func(string) { start() }),
+			nil, nil,
+		)).Pad(0, 4)
 	})
 	hasErr := ggui.Map(l.Err, func(s string) bool { return s != "" })
 	errLine := reveal(hasErr, func() ggui.Widget {
@@ -500,15 +503,16 @@ func launchCommandMenu(prompt ggui.Readable[string], models, skills ggui.Readabl
 
 // launchField is the new session's first prompt, which Enter starts it
 // with: an agent's, or a command a shell gets typed at its prompt.
-func launchField(prompt ggui.Binding[string], shell bool, start func(), claim, key func(ggui.KeyEvent) bool) *ui.TextFieldWidget {
+func launchField(m *model, prompt ggui.Binding[string], shell bool, start func(), claim, key func(ggui.KeyEvent) bool) *ui.TextFieldWidget {
 	hint := T("Ask the agent anything. Enter to start")
 	if shell {
 		hint = T("Shell command. Enter to start")
 	}
-	return ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")).
-		ClaimKeys(claim).
-		OnKey(func(ev ggui.KeyEvent) bool {
-			if key(ev) {
+	return m.bindKeymapTextField(
+		ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")),
+		claim,
+		func(ev ggui.KeyEvent) bool {
+			if key != nil && key(ev) {
 				return true
 			}
 			if (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt {
@@ -516,7 +520,8 @@ func launchField(prompt ggui.Binding[string], shell bool, start func(), claim, k
 				return true
 			}
 			return false
-		})
+		},
+	)
 }
 
 // launchTeamMenu picks a team for the new session's agent to lead, started
