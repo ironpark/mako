@@ -329,8 +329,10 @@ func (tx *Tx) CommitRun(lease *Lease, r *Run, opts CommitRunOpts) (*Record, erro
 	// Meta: preserve existing user Name/AutoTitle/Title; apply initial meta for
 	// fresh records and any agent titles staged before CommitRun.
 	if prev == nil {
-		if rec.Meta.Name == "" {
+		if rec.Meta.Name == "" && !rec.Meta.UserNamed {
 			rec.Meta.Name = opts.InitialMeta.Name
+			rec.Meta.AutoNamed = opts.InitialMeta.AutoNamed
+			rec.Meta.UserNamed = opts.InitialMeta.UserNamed
 		}
 		if rec.Meta.AutoTitle == "" {
 			rec.Meta.AutoTitle = opts.InitialMeta.AutoTitle
@@ -816,11 +818,34 @@ func (tx *Tx) SetName(id, name string) (*Record, error) {
 		return nil, fmt.Errorf("unknown session %q", id)
 	}
 	rec.Meta.Name = name
+	rec.Meta.AutoNamed = false
+	rec.Meta.UserNamed = true
 	rec.Meta.Rev++
 	rec.Rev++
 	tx.metaTouched[id] = true
 	tx.dirty = true
 	return rec.Clone(), nil
+}
+
+// UpdateMeta conditionally mutates Record.Meta inside a serialized Store.Commit
+// transaction (independent of any Lease). If fn returns false, the transaction
+// leaves Record untouched without performing disk I/O.
+func (tx *Tx) UpdateMeta(id string, fn func(*Meta) bool) (*Record, bool, error) {
+	cur, ok := tx.nextRecords[id]
+	if !ok || cur == nil {
+		return nil, false, fmt.Errorf("unknown session %q", id)
+	}
+	meta := cur.Meta
+	if !fn(&meta) {
+		return cur.Clone(), false, nil
+	}
+	rec := tx.mutRecord(id)
+	meta.Rev = rec.Meta.Rev + 1
+	rec.Meta = meta
+	rec.Rev++
+	tx.metaTouched[id] = true
+	tx.dirty = true
+	return rec.Clone(), true, nil
 }
 
 // RelocateHome durably updates Conv.TranscriptPath for sessions owned by agents

@@ -83,6 +83,13 @@ var completionShellChoices = []completionItem{
 	{Value: "nushell", Description: "Nushell completion script"},
 }
 
+var skillExternalAgentChoices = []completionItem{
+	{Value: "claude", Description: "Claude Code"},
+	{Value: "codex", Description: "Codex"},
+	{Value: "opencode", Description: "OpenCode"},
+	{Value: "pi", Description: "Pi"},
+}
+
 var (
 	fileValue = valueSpec{Directive: directiveFiles}
 	dirValue  = valueSpec{Directive: directiveDirs}
@@ -111,6 +118,7 @@ var cliCommandCatalog = []cliCommandSpec{
 			{Name: "worktree", Summary: "Start the session in a new git worktree"},
 			{Name: "branch", ValueName: "name", Summary: "Branch name for the new worktree"},
 			{Name: "setup-sync", Summary: "Wait for worktree setup_cmd completion"},
+			{Name: "auto-name", Summary: "Automatically name the session from its task prompt"},
 			{Name: "wait", Summary: "Wait for the session to exit and return its exit status"},
 			{Name: "timeout", ValueName: "dur", Summary: "Maximum time to wait before timing out"},
 		},
@@ -235,6 +243,43 @@ var cliCommandCatalog = []cliCommandSpec{
 		},
 	},
 	{Name: "agents", Summary: "List agents and profiles this node can launch"},
+	{
+		Name:    "skill",
+		Summary: "Manage Mako skills and startup hooks for external agents",
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "status",
+				Summary:     "Show external agent skill and hook status",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "setup",
+				Summary:     "Install or update Mako skills and startup hooks for external agents",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "all", Summary: "Install for all supported agents even when not detected", DoubleDash: true},
+					{Name: "force", Summary: "Overwrite locally modified Mako skill or hook files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "remove",
+				Aliases:     []string{"rm"},
+				Summary:     "Remove Mako-managed external skills and startup hooks",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "force", Summary: "Also remove locally modified Mako skill or hook files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+		},
+	},
 	{
 		Name:    "whoami",
 		Summary: "Show the active node, connection mode, session, and project context",
@@ -487,6 +532,87 @@ var cliCommandCatalog = []cliCommandSpec{
 				Args: []cliArgSpec{{Name: "id-or-name|host"}},
 			},
 			{Name: "discover", Summary: "List concrete Host aliases from SSH config"},
+		},
+	},
+	{
+		Name:    "terminfo",
+		Summary: "Manage Ghostty xterm-ghostty terminfo and OpenSSH fallback guard",
+		Flags: []cliFlagSpec{
+			{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+			{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "status",
+				Summary:     "Report local terminfo availability, SSH guard status, and registered hosts",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "setup",
+				Summary:     "Install xterm-ghostty locally and configure the OpenSSH fallback guard",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "terminfo-dir", ValueName: "dir", Summary: "Local terminfo directory", DoubleDash: true, Value: dirValue},
+					{Name: "dry-run", Summary: "Preview changes without compiling or writing files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "remove",
+				Aliases:     []string{"rm"},
+				Summary:     "Remove the managed OpenSSH terminfo fallback guard",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:    "host",
+				Summary: "Install terminfo on remote SSH hosts and manage registered guard hosts",
+				Subcommands: []cliCommandSpec{
+					{
+						Name:        "install",
+						Summary:     "Compile xterm-ghostty on remote host(s) over SSH and register in local guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "port", ValueName: "port", Summary: "SSH port", DoubleDash: true},
+							{Name: "identity", ValueName: "key", Summary: "SSH identity file", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+						Args: []cliArgSpec{{Name: "host", Variadic: true}},
+					},
+					{
+						Name:        "list",
+						Aliases:     []string{"ls"},
+						Summary:     "List remote hosts registered in the SSH fallback guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+					},
+					{
+						Name:        "remove",
+						Aliases:     []string{"rm"},
+						Summary:     "Unregister remote host(s) from the SSH fallback guard",
+						Interleaved: true,
+						Flags: []cliFlagSpec{
+							{Name: "ssh-config", ValueName: "path", Summary: "OpenSSH client config path", DoubleDash: true, Value: fileValue},
+							{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+						},
+						Args: []cliArgSpec{{Name: "host", Variadic: true}},
+					},
+				},
+			},
 		},
 	},
 	{Name: "devices", Summary: "List devices attached to every node"},

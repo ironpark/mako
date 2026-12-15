@@ -68,14 +68,20 @@ func RunAgentMsg(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fs := flag.NewFlagSet("mako-msg read", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		after := fs.Uint64("after", 0, "return messages with id > after")
-		ack := fs.Uint64("ack", 0, "acknowledge messages through this ID")
-		limit := fs.Int("limit", 50, "maximum messages to return")
+		ack := fs.Uint64("ack", 0, "acknowledge pending inbox messages through this ID (pending inbox only)")
+		limit := fs.Int("limit", 50, "maximum messages to return (1..100)")
+		includeHistory := fs.Bool("include-history", false, "read session-scoped message history (including delivered and uncertain messages) instead of only pending inbox")
+		state := fs.String("state", "", "filter history by comma-separated delivery state (pending, delivered, uncertain, acknowledged, relayed, removed, all; implies --include-history)")
+		includeSent := fs.Bool("include-sent", false, "include messages sent by this session when reading history (implies --include-history)")
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
 		req.AfterID = *after
 		req.AckThrough = *ack
 		req.Limit = *limit
+		req.IncludeHistory = *includeHistory
+		req.State = strings.TrimSpace(*state)
+		req.IncludeSent = *includeSent
 
 	case "send":
 		if len(rest) < 1 {

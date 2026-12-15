@@ -140,6 +140,20 @@ func TestParseRunCmdArgs(t *testing.T) {
 	if !got5.wait || got5.timeout.String() != "5s" || got5.agent != "shell" {
 		t.Fatalf("parsed5 = %+v", got5)
 	}
+	got6, err := parseRunCmdArgs([]string{"-auto-name", "claude"}, false, "", false, false)
+	if err != nil {
+		t.Fatalf("parseRunCmdArgs -auto-name: %v", err)
+	}
+	if !got6.autoName || got6.agent != "claude" {
+		t.Fatalf("parsed6 = %+v", got6)
+	}
+	got7, err := parseRunCmdArgs([]string{"--auto-name", "codex"}, false, "", false, false)
+	if err != nil {
+		t.Fatalf("parseRunCmdArgs --auto-name: %v", err)
+	}
+	if !got7.autoName || got7.agent != "codex" {
+		t.Fatalf("parsed7 = %+v", got7)
+	}
 }
 
 func TestCheckWorktreeLifecycleSupport(t *testing.T) {

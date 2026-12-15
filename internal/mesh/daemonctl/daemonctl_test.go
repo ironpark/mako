@@ -301,12 +301,12 @@ func TestStopIfIdleRefusesPreRevision85DaemonWithoutSendingShutdown(t *testing.T
 				_ = s.Close()
 				continue
 			}
-			// Simulate a pre-PR (rev 84) daemon that predates RevisionIdleShutdown (85).
+			// Simulate a pre-PR daemon that predates RevisionIdleShutdown (86).
 			_ = s.Send(protocol.TypeWelcome, "", &protocol.Welcome{
 				Node: &protocol.Node{
-					Id:       "rev84-node",
-					Name:     "rev84",
-					Revision: protocol.RevisionSessionProcesses,
+					Id:       "rev85-node",
+					Name:     "rev85",
+					Revision: protocol.RevisionAutoName,
 				},
 			})
 			if req, rerr := s.Recv(); rerr == nil && req.Type() == protocol.TypeShutdownDaemon {

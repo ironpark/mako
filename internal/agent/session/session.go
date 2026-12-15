@@ -201,6 +201,8 @@ type Session struct {
 	ompQueueCount         uint32                   // guarded by mu
 	ompQueueRevision      uint64                   // guarded by mu
 	name                  string                   // guarded by mu
+	nameRev               uint64                   // highest persisted Meta.Rev applied to name; guarded by mu
+	userNamed             bool                     // true once an explicit user rename/clear applied; guarded by mu
 	autoTitle             string                   // guarded by mu
 	title                 string                   // latest terminal title, guarded by mu
 	notice                *protocol.Notice         // the program's last notification, guarded by mu
@@ -1221,8 +1223,62 @@ func (s *Session) LastOutput() time.Time {
 // SetName names the session, "" for none.
 func (s *Session) SetName(name string) {
 	s.mu.Lock()
+	changed := s.name != name
 	s.name = name
+	if changed {
+		s.changedLocked()
+	}
 	s.mu.Unlock()
+}
+
+// SetNameRev updates the session's live name ordered by persisted Meta.Rev.
+// Once userNamed is set, subsequent non-user (auto/MCP) updates are rejected,
+// and lower-Rev updates never overwrite higher-Rev updates in memory.
+func (s *Session) SetNameRev(name string, rev uint64, userNamed bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !userNamed && s.userNamed {
+		return false
+	}
+	if rev > 0 {
+		if rev < s.nameRev {
+			return false
+		}
+		s.nameRev = rev
+	}
+	if userNamed {
+		s.userNamed = true
+	}
+	if s.name != name {
+		s.name = name
+		s.changedLocked()
+	}
+	return true
+}
+
+// TrySetAutoNameNoRecord atomically applies an auto/agent-assigned name on a
+// live session that has no persisted sessionstore Record.
+func (s *Session) TrySetAutoNameNoRecord(name, expectedPrevAuto string, allowOverwriteAnyAuto bool) (curName string, applied bool, blockedByUser bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.userNamed {
+		return s.name, false, true
+	}
+	if !allowOverwriteAnyAuto {
+		if expectedPrevAuto == "" {
+			if s.name != "" {
+				return s.name, false, false
+			}
+		} else if s.name != "" && s.name != expectedPrevAuto {
+			return s.name, false, false
+		}
+	}
+	if s.name == name {
+		return s.name, false, false
+	}
+	s.name = name
+	s.changedLocked()
+	return s.name, true, false
 }
 
 // SetTitle gives the session the title its program set before it started

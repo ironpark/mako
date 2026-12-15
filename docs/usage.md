@@ -8,6 +8,7 @@
 mako nodes                    # the machines on the mesh
 mako agents                   # the agents and profiles this machine can start
 mako run claude               # start Claude in the current folder, and attach
+mako run -auto-name claude    # ...and name the session from its first task prompt
 mako -worktree run claude     # ...in a new isolated git worktree
 mako -branch feat/x run claude # ...in a new git worktree on branch feat/x
 mako run claude:opus          # ...with its "opus" profile
@@ -29,7 +30,10 @@ mako access                   # this machine's key, requests, and the keys let i
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 mako whoami [--json]          # current node, connection mode, session, and project
+mako skill [status|setup|remove] # manage Mako skills and hooks for external agents
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
+mako terminfo setup           # install xterm-ghostty terminfo locally and add SSH fallback guard
+mako terminfo host install <host> # compile xterm-ghostty on a remote SSH host and exempt it from fallback
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
 mako daemon install [--ssh <host>] # install makod as a boot/logon OS service
 mako daemon stop --if-idle    # stop makod only when no sessions or clients are active
@@ -119,6 +123,46 @@ values `> 0` override `config.json`):
   - Exec and stdio ACP cores: caps the `mako-core` stderr diagnostic ring
     (up to its `64 KiB` default) and the detached stdio ACP RPC queue
     (`0` = default `8 MiB`, minimum `64 KiB`).
+
+### Ghostty terminfo and OpenSSH fallback guard
+
+When connecting over OpenSSH from a Ghostty terminal (`TERM=xterm-ghostty`)
+to remote hosts that lack the `xterm-ghostty` terminfo entry, remote shells
+and TUI tools can report `unknown terminal type` or mis-handle keys and
+colors. `mako terminfo` automates local compilation, safe fallback for
+unprovisioned hosts, and one-step remote installation:
+
+```sh
+mako terminfo setup [--ssh-config <path>] [--terminfo-dir <dir>] [--dry-run] [--json]
+mako terminfo [status] [--ssh-config <path>] [--terminfo-dir <dir>] [--json]
+mako terminfo remove [--ssh-config <path>] [--json]
+
+mako terminfo host install [--ssh-config <path>] [--port <p>] [--identity <key>] [--json] <host> [host...]
+mako terminfo host list [--ssh-config <path>] [--json]
+mako terminfo host remove [--ssh-config <path>] [--json] <host> [host...]
+```
+
+- **`mako terminfo setup`** compiles the embedded `xterm-ghostty` terminfo
+  entry locally via `tic -x -o <dir> -` (defaulting to `~/.terminfo` so it
+  never modifies app bundles or system directories pointed to by `$TERMINFO`,
+  or skipping compilation gracefully when `xterm-ghostty` is already available
+  and `tic` is absent) and writes a managed OpenSSH guard snippet
+  (`~/.ssh/mako_terminfo_config`, mode `0600`) included near the top of
+  `~/.ssh/config` inside a `# BEGIN MAKO TERMINFO` / `# END MAKO TERMINFO`
+  block. When `TERM=xterm-ghostty`, any SSH host not registered in the guard
+  receives `SetEnv TERM=xterm-256color` during OpenSSH's `Match final` pass.
+  Because OpenSSH's `SetEnv` uses first-obtained-value semantics, if a user
+  `Host` block already sets `SetEnv` without `TERM=`, OpenSSH ignores the
+  `Match final` fallback for that host; `mako terminfo status` and `setup`
+  surface a warning when such directives are detected.
+- **`mako terminfo host install <host>...`** connects to each host over `ssh`,
+  pipes the canonical `xterm-ghostty` terminfo source into `tic -x -`,
+  verifies remote compilation succeeded, and atomically registers the host
+  pattern in the local guard so connections to that host keep
+  `TERM=xterm-ghostty`.
+- **`mako terminfo status`**, **`host list`**, **`host remove`**, and
+  **`remove`** inspect or cleanly undo the managed guard without altering
+  existing user SSH rules.
 
 ## The desktop app
 
@@ -318,6 +362,30 @@ sessions also support the **Program Status Protocol (OSC 7501)**, allowing tools
   omo and OpenCode are new and have been tried against their published
   formats rather than long use.
 
+### External launches and `mako skill`
+
+Mako automatically wires up its built-in `mako` skill and lifecycle hooks for
+sessions it launches directly, while agents started outside Mako or inside a
+plain shell session can be integrated with `mako skill`:
+
+```sh
+mako skill status [--json]                  # inspect detected agents and skill/hook status
+mako skill setup [-agent <name>] [--all]    # install Mako skill tree and external hooks
+mako skill remove [-agent <name>] [--force] # remove only Mako-managed skill and hook entries
+```
+
+`mako skill` manages **Claude Code** (`claude`, `~/.claude` or
+`$CLAUDE_CONFIG_DIR`), **Codex** (`codex`, `~/.codex` or `$CODEX_HOME`),
+**OpenCode** (`opencode`, `~/.config/opencode` or `$XDG_CONFIG_HOME/opencode`),
+and **Pi** (`pi`, `~/.pi/agent` or `$PI_CODING_AGENT_DIR`). Each installed
+`skills/mako/.mako-managed.json` manifest tracks file digests so `status`
+distinguishes `installed`, `outdated`, `modified`, and `missing`, and `remove`
+deletes only Mako-managed files and hook entries while leaving your own
+settings, hooks, and locally edited files untouched (pass `--force` to
+overwrite or remove locally modified Mako files). External hooks exit
+immediately when `MAKO_SESSION` is unset or `makod` is not running, so
+standalone CLI runs are never slowed down or broken.
+
 ## Devices
 
 An Android device or emulator attached to one machine can be used from
@@ -441,6 +509,15 @@ Code. It is off by default. See [AHP endpoint](ahp.md) and
 `config.json`, in OpenSSH's format: other machines' own keys, which
 `mako access` prints, and SSH keys. Edit it by hand or with `mako access`,
 `allow`, `deny`, `trust` and `revoke`; a change holds at once.
+
+**Automatic session naming (`auto_name_sessions`).** Set
+`"auto_name_sessions": true` in `config.json` (or pass `mako run -auto-name`
+for a single session) to opt in to automatic session naming. When enabled and a
+session has no explicit user-chosen name, Mako derives a concise initial
+session name from the first task prompt (refining it asynchronously via
+`text_model` when configured) and exposes `rename_session` on the built-in
+`mako` MCP server so the agent can name or refine its session after the task it
+is working on without ever overwriting a user-assigned name.
 
 **Automatic session and trusted program restore (`restore`).** Across a host
 reboot or crash (where `mako-core` processes no longer exist), `makod` can

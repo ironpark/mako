@@ -558,6 +558,9 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 	if ok("restore") {
 		dst.Restore = cp.Restore
 	}
+	if ok("auto_name_sessions") {
+		dst.AutoNameSessions = cp.AutoNameSessions
+	}
 	if ok("pprof_addr") {
 		dst.PprofAddr = cp.PprofAddr
 	}

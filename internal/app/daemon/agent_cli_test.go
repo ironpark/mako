@@ -15,12 +15,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/helper"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -911,5 +914,364 @@ func TestAgentProjectCLIAddLocalAndGitURL(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(defaultStore, "cli-repo", "README.md")); err != nil {
 			t.Fatalf("expected clone inside defaultStore: %v", err)
 		}
+	}
+}
+
+// TestAgySidecarRuntimeMismatchFallsBackToPTYWithoutDroppingMessages verifies
+// that an Antigravity Desktop App sidecar (~/.gemini/antigravity) connected to
+// agent-cli.sock NEVER silently swallows messages addressed to a Mako agy CLI
+// session (~/.gemini/antigravity-cli or an isolated HOME): messages stay
+// pending while the session is working and are delivered via PTY once at prompt.
+func TestAgySidecarRuntimeMismatchFallsBackToPTYWithoutDroppingMessages(t *testing.T) {
+	dir := t.TempDir()
+	hostHome := t.TempDir()
+	isolatedHome := t.TempDir()
+	ptyOut := filepath.Join(dir, "pty.out")
+
+	cfg := config.Default()
+	cfg.NodeID = "test-node"
+	d := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.ctx = t.Context()
+	if err := d.projectAgents.messages.load(dir); err != nil {
+		t.Fatal(err)
+	}
+	run, err := config.RunDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.listenAgentCLI(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	tokenBytes, err := os.ReadFile(filepath.Join(run, sidecarTokenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Connect an Antigravity Desktop App sidecar (AppDataDir = <hostHome>/.gemini/antigravity).
+	var sidecarHits atomic.Int32
+	sidecarConn, err := net.DialTimeout("unix", d.projectAgents.cliSocket, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sidecarConn.Close()
+	if err := json.NewEncoder(sidecarConn).Encode(agentCLIRequest{
+		Op:                "sidecar_subscribe",
+		Token:             strings.TrimSpace(string(tokenBytes)),
+		SidecarHome:       hostHome,
+		SidecarAppDataDir: filepath.Join(hostHome, ".gemini", "antigravity"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		dec := json.NewDecoder(bufio.NewReader(sidecarConn))
+		enc := json.NewEncoder(sidecarConn)
+		for {
+			var push sidecarPush
+			if err := dec.Decode(&push); err != nil {
+				return
+			}
+			sidecarHits.Add(1)
+			_ = enc.Encode(sidecarAck{ID: push.ID, OK: true})
+		}
+	}()
+	waitForWithin(t, 3*time.Second, "sidecar registered", func() bool {
+		d.projectAgents.mu.Lock()
+		defer d.projectAgents.mu.Unlock()
+		return d.projectAgents.agySidecar != nil
+	})
+
+	// Start an agy CLI session (even under the same hostHome OR isolatedHome, its
+	// runtime is .gemini/antigravity-cli, NOT .gemini/antigravity).
+	s, err := session.Start(session.Spec{
+		ID: "agy-coord", NodeID: "test-node", Agent: "agy", Project: dir,
+		Command: []string{"sh", "-c", `stty -echo; printf '\033[?2004h'; while IFS= read -r line; do printf '%s\n' "$line" >> pty.out; done`},
+		Env:     map[string]string{"HOME": isolatedHome},
+		Cols:    80, Rows: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	waitForWithin(t, 5*time.Second, "bracketed paste enabled", func() bool {
+		snap, err := s.Snapshot(true)
+		return err == nil && strings.Contains(snap.GetText(), "\x1b[?2004h")
+	})
+	s.SetConversation("conv-agy-cli-1", filepath.Join(isolatedHome, ".gemini", "antigravity-cli", "brain", "conv-agy-cli-1", ".system_generated", "logs", "transcript_full.jsonl"))
+	s.SetStatus(protocol.AgentWorking)
+	d.sessions.add(s)
+	info := s.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{NodeID: info.GetNodeId(), Agent: info.GetAgent()},
+		Place: sessionstore.Place{Project: info.GetProject()},
+		Conv:  sessionstore.Conversation{ConversationID: info.GetConversationId()},
+	})
+
+	_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
+	defer release()
+	peer := d.projectAgents.activate(s)
+	go d.deliverAgentMessages(peer)
+
+	msg, err := d.projectAgents.messages.send("worker-1", s.ID(), "review findings ready", d.projectScope(info))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// While agy is busy working, message must NOT be sent to Antigravity.app's
+	// sidecar and must NOT be falsely marked delivered!
+	time.Sleep(deliveryPoll + 200*time.Millisecond)
+	if hits := sidecarHits.Load(); hits != 0 {
+		t.Fatalf("Antigravity.app sidecar received %d pushes for agy CLI session, want 0", hits)
+	}
+	if pending, _ := d.projectAgents.messages.pending(s.ID()); len(pending) != 1 || pending[0].ID != msg.ID {
+		t.Fatalf("expected message to stay pending while working, got %+v", pending)
+	}
+	d.projectAgents.mu.Lock()
+	sidecarStillConnected := d.projectAgents.agySidecar != nil
+	d.projectAgents.mu.Unlock()
+	if !sidecarStillConnected {
+		t.Fatal("mismatched sidecar connection should stay registered rather than thrashing")
+	}
+
+	// Once agy finishes its turn and waits at its prompt, PTY fallback wakes it.
+	s.SetStatus(protocol.AgentDone)
+	waitForWithin(t, 10*time.Second, "message typed into agy PTY", func() bool {
+		raw, err := os.ReadFile(ptyOut)
+		return err == nil && strings.Contains(string(raw), "review findings ready")
+	})
+	waitForWithin(t, 5*time.Second, "message marked delivered after PTY delivery", func() bool {
+		pending, history := d.projectAgents.messages.monitor(d.projectScope(info), map[string]bool{s.ID(): true}, 10)
+		return pending[s.ID()] == 0 && len(history) == 1 && history[0].GetId() == msg.ID && history[0].GetState() == "delivered"
+	})
+	if hits := sidecarHits.Load(); hits != 0 {
+		t.Fatalf("Antigravity.app sidecar was hit %d times, want 0", hits)
+	}
+}
+
+// TestAgySidecarUnsupportedAckPreservesConnectionAndFallsBackToPTY verifies
+// that a sidecar returning SidecarAck{OK: false, Unsupported: true} keeps the
+// sidecar connection alive and lets the daemon fall back safely to PTY delivery.
+func TestAgySidecarUnsupportedAckPreservesConnectionAndFallsBackToPTY(t *testing.T) {
+	dir := t.TempDir()
+	ptyOut := filepath.Join(dir, "pty.out")
+
+	cfg := config.Default()
+	cfg.NodeID = "test-node"
+	d := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.ctx = t.Context()
+	if err := d.projectAgents.messages.load(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	var unsupportedReplies atomic.Int32
+	srvConn, cliConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = srvConn.Close()
+		_ = cliConn.Close()
+	})
+	go func() {
+		dec := json.NewDecoder(srvConn)
+		enc := json.NewEncoder(srvConn)
+		for {
+			var p sidecarPush
+			if err := dec.Decode(&p); err != nil {
+				return
+			}
+			unsupportedReplies.Add(1)
+			_ = enc.Encode(sidecarAck{ID: p.ID, OK: false, Unsupported: true, Error: "conversation not found in this LS"})
+		}
+	}()
+	go d.serveAgySidecar(t.Context(), cliConn)
+	waitForWithin(t, 3*time.Second, "sidecar registered", func() bool {
+		d.projectAgents.mu.Lock()
+		defer d.projectAgents.mu.Unlock()
+		return d.projectAgents.agySidecar != nil
+	})
+
+	s, err := session.Start(session.Spec{
+		ID: "agy-unsupported", NodeID: "test-node", Agent: "agy", Project: dir,
+		Command: []string{"sh", "-c", `stty -echo; printf '\033[?2004h'; while IFS= read -r line; do printf '%s\n' "$line" >> pty.out; done`},
+		Cols:    80, Rows: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	waitForWithin(t, 5*time.Second, "bracketed paste enabled", func() bool {
+		snap, err := s.Snapshot(true)
+		return err == nil && strings.Contains(snap.GetText(), "\x1b[?2004h")
+	})
+	s.SetConversation("conv-not-owned", "")
+	s.SetStatus(protocol.AgentDone)
+	d.sessions.add(s)
+	info := s.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{NodeID: info.GetNodeId(), Agent: info.GetAgent()},
+		Place: sessionstore.Place{Project: info.GetProject()},
+		Conv:  sessionstore.Conversation{ConversationID: info.GetConversationId()},
+	})
+
+	_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
+	defer release()
+	peer := d.projectAgents.activate(s)
+	go d.deliverAgentMessages(peer)
+
+	if _, err := d.projectAgents.messages.send("worker-1", s.ID(), "fallback after unsupported ack", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitForWithin(t, 10*time.Second, "message typed into PTY after unsupported ack", func() bool {
+		raw, err := os.ReadFile(ptyOut)
+		return err == nil && strings.Contains(string(raw), "fallback after unsupported ack")
+	})
+	if unsupportedReplies.Load() == 0 {
+		t.Fatal("expected mock sidecar to receive at least one push before returning unsupported")
+	}
+	d.projectAgents.mu.Lock()
+	stillUp := d.projectAgents.agySidecar != nil
+	d.projectAgents.mu.Unlock()
+	if !stillUp {
+		t.Fatal("Unsupported ack should not tear down the sidecar connection")
+	}
+}
+
+// TestReadMessagesHistoryRecoveryMCPAndCLI verifies end-to-end session-scoped
+// read-only history recovery through both MCP `read_messages` and CLI
+// `mako-msg read`, including project isolation and read-only enforcement.
+func TestReadMessagesHistoryRecoveryMCPAndCLI(t *testing.T) {
+	projA := t.TempDir()
+	projB := t.TempDir()
+	cfgDir := t.TempDir()
+
+	cfg := config.Default()
+	cfg.NodeID = "test-node"
+	d := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.ctx = t.Context()
+	if err := d.projectAgents.messages.load(cfgDir); err != nil {
+		t.Fatal(err)
+	}
+	run, err := config.RunDir(cfgDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.listenAgentMCP(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.listenAgentCLI(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+
+	startDummy := func(id, project string) (*session.Session, *agentPeer) {
+		s, err := session.Start(session.Spec{
+			ID: id, NodeID: "test-node", Agent: "agy", Project: project,
+			Command: []string{"sh", "-c", "sleep 30"},
+			Cols:    80, Rows: 10,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		d.sessions.add(s)
+		_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
+		t.Cleanup(release)
+		peer := d.projectAgents.activate(s)
+		return s, peer
+	}
+
+	coordSess, coordPeer := startDummy("coord-1", projA)
+	_, _ = startDummy("worker-1", projA)
+	_, _ = startDummy("worker-2", projA)
+	scopeA := d.projectScope(coordSess.Info())
+	scopeB := d.projectScope(&protocol.SessionInfo{Project: projB})
+
+	// Seed delivered, uncertain, acknowledged, pending, outbound, peer-to-peer, and cross-project messages.
+	mDelivered, err := d.projectAgents.messages.send("worker-1", coordPeer.id, "full worker-1 report (>500B recoverable)", scopeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.projectAgents.messages.delivered(coordPeer.id, mDelivered.ID); err != nil {
+		t.Fatal(err)
+	}
+	mUncertain, err := d.projectAgents.messages.note("worker-2", coordPeer.id, "Watch w-1 triggered: its turn ended.", scopeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.projectAgents.messages.deliveredUncertain(coordPeer.id, mUncertain.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Private message between two other sessions in the same project.
+	if _, err := d.projectAgents.messages.send("worker-1", "worker-2", "not for coord", scopeA); err != nil {
+		t.Fatal(err)
+	}
+	// Outbound message sent by coord.
+	mSent, err := d.projectAgents.messages.send(coordPeer.id, "worker-1", "start review", scopeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cross-project record addressed to coord's ID must be hidden from history.
+	mForeign, err := d.projectAgents.messages.send("foreign-peer", coordPeer.id, "cross-project leak", scopeB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.projectAgents.messages.delivered(coordPeer.id, mForeign.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Pending inbox message.
+	mPending, err := d.projectAgents.messages.send("worker-2", coordPeer.id, "fresh pending message", scopeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Default MCP read_messages returns only pending inbox messages.
+	cs := projectMCPClient(t, d, coordSess)
+	defRes := callProjectTool[readMessagesResult](t, cs, "read_messages", readMessagesArgs{})
+	if len(defRes.Messages) != 1 || defRes.Messages[0].ID != mPending.ID {
+		t.Fatalf("default read_messages = %+v, want only pending #%d", defRes.Messages, mPending.ID)
+	}
+
+	// 2. MCP read_messages with state="delivered,uncertain" recovers both popped messages.
+	recRes := callProjectTool[readMessagesResult](t, cs, "read_messages", readMessagesArgs{State: "delivered,uncertain"})
+	if len(recRes.Messages) != 2 || recRes.Messages[0].ID != mDelivered.ID || recRes.Messages[0].State != "delivered" ||
+		recRes.Messages[1].ID != mUncertain.ID || recRes.Messages[1].State != "uncertain" {
+		t.Fatalf("state=delivered,uncertain result = %+v", recRes)
+	}
+
+	// 3. MCP read_messages with include_history=true, include_sent=true includes outbound
+	// while still isolating worker-1 -> worker-2 and cross-project messages.
+	allRes := callProjectTool[readMessagesResult](t, cs, "read_messages", readMessagesArgs{IncludeHistory: true, IncludeSent: true})
+	if len(allRes.Messages) != 4 {
+		t.Fatalf("include_history+include_sent len = %d, want 4: %+v", len(allRes.Messages), allRes.Messages)
+	}
+	for _, m := range allRes.Messages {
+		if m.Text == "not for coord" || m.Text == "cross-project leak" {
+			t.Fatalf("leaked unauthorized message: %+v", m)
+		}
+	}
+	if allRes.Messages[2].ID != mSent.ID {
+		t.Fatalf("expected outbound message #%d at index 2, got %+v", mSent.ID, allRes.Messages)
+	}
+
+	// 4. Combining ack_through with history queries must be rejected (read-only).
+	if _, err := d.readAgentMessages(t.Context(), coordPeer, readMessagesArgs{IncludeHistory: true, AckThrough: mPending.ID}); err == nil {
+		t.Fatal("expected error when combining ack_through with include_history")
+	}
+	if _, err := d.readAgentMessages(t.Context(), coordPeer, readMessagesArgs{State: "bogus"}); err == nil {
+		t.Fatal("expected error for invalid state filter")
+	}
+
+	// 5. CLI `mako-msg read --include-history --state delivered,uncertain` works end-to-end.
+	t.Setenv("AGENT_MAKO_SESSION", coordPeer.id)
+	t.Setenv("MAKO_AGENT_MCP_TOKEN", coordPeer.token)
+	var stdout, stderr bytes.Buffer
+	code := helper.RunAgentMsg([]string{d.projectAgents.cliSocket, "read", "--include-history", "--state", "delivered,uncertain"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("mako-msg read --include-history failed: code=%d stderr=%s", code, stderr.String())
+	}
+	var cliResp agentcli.Response
+	if err := json.Unmarshal(stdout.Bytes(), &cliResp); err != nil {
+		t.Fatalf("unmarshal mako-msg read output %q: %v", stdout.String(), err)
+	}
+	if !cliResp.OK || len(cliResp.Messages) != 2 || cliResp.Messages[0].ID != mDelivered.ID || cliResp.Messages[1].ID != mUncertain.ID {
+		t.Fatalf("unexpected CLI history response: %+v", cliResp)
 	}
 }
