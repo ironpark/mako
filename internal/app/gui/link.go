@@ -60,9 +60,10 @@ type daemonLink struct {
 	devicesStale atomic.Bool
 	// pluginsStale, agentBlocksStale, and configStale say the next poll reloads
 	// plugins, agent blocks, or synced config.json/skills/templates.
-	pluginsStale     atomic.Bool
-	agentBlocksStale atomic.Bool
-	configStale      atomic.Bool
+	pluginsStale       atomic.Bool
+	customActionsStale atomic.Bool
+	agentBlocksStale   atomic.Bool
+	configStale        atomic.Bool
 }
 
 func newDaemonLink(addr, daemon string) *daemonLink {
@@ -259,6 +260,7 @@ func (l *daemonLink) stale() {
 	l.accessStale.Store(true)
 	l.wsStale.Store(true)
 	l.pluginsStale.Store(true)
+	l.customActionsStale.Store(true)
 	l.agentBlocksStale.Store(true)
 }
 
@@ -304,6 +306,7 @@ func (m *model) start(ctx context.Context, post func(func())) {
 		}
 	}()
 	go m.watch(ctx)
+	go m.watchActionPrompts(ctx)
 }
 
 // watchedPollInterval is how often the GUI polls while its daemon tells
@@ -528,6 +531,13 @@ func (m *model) poll(ctx context.Context) {
 		}
 	}
 	configStale := m.link.configStale.Swap(false)
+	var customActions *protocol.CustomActions
+	if caStale := m.link.customActionsStale.Swap(false); caStale || configStale || !m.link.watching.Load() {
+		if customActions, err = c.ListCustomActions(reqCtx, nil); err != nil {
+			customActions = nil
+			askAgain(&m.link.customActionsStale, caStale, err)
+		}
+	}
 	self := c.Node()
 	now := time.Now()
 	live := liveNodes(self, nodes, now)
@@ -609,6 +619,9 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if agentBlocks != nil && m.link.generation() == gen {
 			m.setAgentBlocks(agentBlocks.GetBlocks())
+		}
+		if customActions != nil && m.link.generation() == gen {
+			m.setCustomActions(customActions)
 		}
 		if configStale && m.link.generation() == gen {
 			m.reloadSyncedConfig()

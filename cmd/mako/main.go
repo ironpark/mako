@@ -55,6 +55,8 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents                       list agents and profiles this node can launch
+  mako action [list|run <id>]       list or run lightweight custom actions from actions.js
+  mako config check [--json]        validate config.json, gui.json, and actions.js
   mako whoami [--json]              show active node, connection mode, session, and project context
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
@@ -253,6 +255,13 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
 	}
+	if args[0] == "config" {
+		return configCmd(context.Background(), daemonAddr, args[1:], os.Stdout)
+	}
+	if args[0] == "action" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
+		_, err := io.WriteString(os.Stdout, actionCmdUsage)
+		return err
+	}
 	if args[0] == "meta" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
 		_, err := io.WriteString(os.Stdout, metaCmdUsage)
 		return err
@@ -417,6 +426,8 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		return err
 	case "goal":
 		return goalCmd(ctx, c, nodeID, args[1:])
+	case "action":
+		return actionCmd(ctx, c, nodeID, project, args[1:], os.Stdout, os.Stderr)
 	case "meta":
 		return metaCmd(ctx, c, nodeID, project, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "plugins":

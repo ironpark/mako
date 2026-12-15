@@ -218,6 +218,20 @@ const (
 	TypeSessionProcesses              Type = "session_processes"
 	TypeKillSessionProcess            Type = "kill_session_process"
 	TypeKillSessionProcessResult      Type = "kill_session_process_result"
+	TypeListCustomActions             Type = "list_custom_actions"
+	TypeCustomActions                 Type = "custom_actions"
+	TypeRunCustomAction               Type = "run_custom_action"
+	TypeCustomActionResult            Type = "custom_action_result"
+	TypeWatchActionPrompts            Type = "watch_action_prompts"
+	TypeActionPromptEvent             Type = "action_prompt_event"
+	TypeAnswerActionPrompt            Type = "answer_action_prompt"
+	TypeAnswerActionPromptResult      Type = "answer_action_prompt_result"
+)
+
+// Kinds of an ActionPrompt.
+const (
+	ActionPromptKindInput = "input"
+	ActionPromptKindPick  = "pick"
 )
 
 // CaptureSession output formats.

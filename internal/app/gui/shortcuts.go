@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"maps"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/ironpark/ggwd"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	actionspec "github.com/ironpark/mako/internal/customactions/spec"
 )
 
 // shortcutSpec defines one customizable window shortcut: its stable ID for
@@ -122,6 +124,38 @@ func (m *model) cleanupShortcuts() {
 	}
 }
 
+func isCustomActionShortcutID(id string) (string, bool) {
+	customID, ok := strings.CutPrefix(id, actionspec.ActionShortcutPrefix)
+	if !ok || actionspec.ValidateActionID(customID) != nil {
+		return "", false
+	}
+	return customID, true
+}
+
+func (m *model) customActionDefaultChord(actionID string) string {
+	if m == nil || m.customActions == nil {
+		return ""
+	}
+	for _, info := range ggui.Peek(m.customActions.List) {
+		if info.GetId() == actionID && info.GetShortcut() != "" {
+			if canon, ok := canonicalShortcutChord(info.GetShortcut()); ok {
+				return canon
+			}
+		}
+	}
+	return ""
+}
+
+func (m *model) customActionShortcut(actionID string) string {
+	key := actionspec.ActionShortcutPrefix + actionID
+	if custom := ggui.Peek(m.Prefs).Shortcuts[key]; custom != "" {
+		if canon, ok := canonicalShortcutChord(custom); ok {
+			return canon
+		}
+	}
+	return m.customActionDefaultChord(actionID)
+}
+
 func shortcutByID(id string) (shortcutSpec, bool) {
 	for _, s := range shortcutList {
 		if s.ID == id {
@@ -152,17 +186,22 @@ func (m *model) shortcutChord(id string) string {
 // setShortcut persists a custom chord for action id and updates live bindings
 // immediately. Setting an action back to its default clears the override.
 func (m *model) setShortcut(id, chord string) bool {
-	spec, ok := shortcutByID(id)
-	if !ok {
+	spec, isBuiltin := shortcutByID(id)
+	actionID, isCustom := isCustomActionShortcutID(id)
+	if !isBuiltin && !isCustom {
 		return false
 	}
 	canon, ok := canonicalShortcutChord(chord)
 	if !ok {
 		return false
 	}
+	defaultChord := spec.Chord
+	if isCustom {
+		defaultChord = m.customActionDefaultChord(actionID)
+	}
 	m.Prefs.Update(func(p prefs) prefs {
 		next := maps.Clone(p.Shortcuts)
-		if sameShortcutChord(canon, spec.Chord) {
+		if defaultChord != "" && sameShortcutChord(canon, defaultChord) {
 			delete(next, id)
 		} else {
 			if next == nil {
@@ -182,7 +221,9 @@ func (m *model) setShortcut(id, chord string) bool {
 
 // resetShortcut restores action id to its built-in default chord.
 func (m *model) resetShortcut(id string) {
-	if _, ok := shortcutByID(id); !ok {
+	_, isBuiltin := shortcutByID(id)
+	_, isCustom := isCustomActionShortcutID(id)
+	if !isBuiltin && !isCustom {
 		return
 	}
 	m.Prefs.Update(func(p prefs) prefs {
@@ -262,9 +303,21 @@ func (m *model) syncShortcuts() {
 		return
 	}
 	p := ggui.Peek(m.Prefs)
-	target := make(map[string]string, len(shortcutList)+len(secondaryShortcuts))
+	target := make(map[string]string, len(shortcutList)+len(secondaryShortcuts)+len(p.Shortcuts))
 	for _, spec := range shortcutList {
 		target[spec.ID] = shortcutChordOf(p, spec.ID)
+	}
+	var customKeys []string
+	seenCustom := map[string]bool{}
+	for id, raw := range p.Shortcuts {
+		if _, ok := isCustomActionShortcutID(id); !ok {
+			continue
+		}
+		if canon, ok := canonicalShortcutChord(raw); ok {
+			target[id] = canon
+			customKeys = append(customKeys, id)
+			seenCustom[id] = true
+		}
 	}
 	chordClaimed := func(chord string) bool {
 		for _, spec := range shortcutList {
@@ -272,8 +325,30 @@ func (m *model) syncShortcuts() {
 				return true
 			}
 		}
+		for _, key := range customKeys {
+			if sameShortcutChord(target[key], chord) {
+				return true
+			}
+		}
 		return false
 	}
+	if m.customActions != nil {
+		for _, info := range ggui.Peek(m.customActions.List) {
+			if info.GetId() == "" || info.GetShortcut() == "" {
+				continue
+			}
+			key := actionspec.ActionShortcutPrefix + info.GetId()
+			if seenCustom[key] {
+				continue
+			}
+			if canon, ok := canonicalShortcutChord(info.GetShortcut()); ok && !chordClaimed(canon) {
+				target[key] = canon
+				customKeys = append(customKeys, key)
+				seenCustom[key] = true
+			}
+		}
+	}
+	slices.Sort(customKeys)
 	for _, sec := range secondaryShortcuts {
 		if !chordClaimed(sec.chord) && sameShortcutChord(target[sec.forID], sec.defaultRef) {
 			target[sec.key] = sec.chord
@@ -292,6 +367,23 @@ func (m *model) syncShortcuts() {
 			continue
 		}
 		chord := target[spec.ID]
+		if _, err := ggui.ParseChord(chord); err != nil {
+			continue
+		}
+		fn := action
+		st.handles = append(st.handles, st.host.Shortcut(chord, func() {
+			if m.isRecordingShortcut() {
+				return
+			}
+			fn()
+		}))
+	}
+	for _, key := range customKeys {
+		action := m.shortcutAction(key)
+		if action == nil {
+			continue
+		}
+		chord := target[key]
 		if _, err := ggui.ParseChord(chord); err != nil {
 			continue
 		}
@@ -385,6 +477,9 @@ func (m *model) shortcutAction(id string) func() {
 	case "zoom_reset":
 		return m.zoomReset
 	default:
+		if actionID, ok := isCustomActionShortcutID(id); ok {
+			return func() { m.runCustomAction(actionID) }
+		}
 		return nil
 	}
 }
@@ -497,6 +592,17 @@ func normalizeShortcuts(in map[string]string) map[string]string {
 	}
 	var out map[string]string
 	for id, raw := range in {
+		if _, isCustom := isCustomActionShortcutID(id); isCustom {
+			canon, ok := canonicalShortcutChord(raw)
+			if !ok {
+				continue
+			}
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[id] = canon
+			continue
+		}
 		spec, ok := shortcutByID(id)
 		if !ok {
 			continue

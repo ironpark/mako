@@ -709,6 +709,55 @@ var cliCommandCatalog = []cliCommandSpec{
 			},
 		},
 	},
+	{
+		Name:    "action",
+		Summary: "List or run lightweight QuickJS custom actions from actions.js",
+		Flags: []cliFlagSpec{
+			{Name: "reload", Summary: "Re-read actions.js from disk before listing", DoubleDash: true},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "list",
+				Aliases:     []string{"ls"},
+				Summary:     "List registered custom actions",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "reload", Summary: "Re-read actions.js from disk before listing", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "run",
+				Summary:     "Run a custom action",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "input", ValueName: "val", Summary: "Pre-supplied answer for interactive prompts", DoubleDash: true, Repeatable: true},
+					{Name: "project", ValueName: "dir", Summary: "Project directory", DoubleDash: true, Value: dirValue},
+					{Name: "session", ValueName: "id", Summary: "Session ID context", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "id"},
+					{Name: "args", Variadic: true},
+				},
+			},
+		},
+	},
+	{
+		Name:    "config",
+		Summary: "Validate Mako configuration files",
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "check",
+				Summary:     "Validate config.json, gui.json, and actions.js before reloading",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+		},
+	},
 }
 
 func completionCmd(args []string, stdout io.Writer) error {

@@ -2973,5 +2973,11 @@ var catalogKo = gguii18n.Catalog{
 		"Message to the agent": "에이전트에게 보낼 메시지",
 		"Share with %s":        "%s에 공유",
 		"%d%% · %s":            "%d%% · %s",
+
+		// Custom actions & cross-device palette prompts (custom_actions.go).
+		"Custom action prompt": "사용자 지정 작업 입력",
+		"Type a value…":        "값을 입력하세요…",
+		"Filter options…":      "항목 검색…",
+		"Submit":               "제출",
 	},
 }

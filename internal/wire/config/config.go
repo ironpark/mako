@@ -557,6 +557,13 @@ func Dir() (string, error) { return makoenv.Dir() }
 // Path returns the path of the config file.
 func Path() (string, error) { return makoenv.Path() }
 
+// ActionsPath returns the path of the single-file QuickJS custom actions script
+// ($MAKO_HOME/actions.js).
+func ActionsPath() (string, error) { return subdir("actions.js") }
+
+// GuiPath returns the path of the desktop preferences file ($MAKO_HOME/gui.json).
+func GuiPath() (string, error) { return subdir("gui.json") }
+
 // ExtensionsDir is where the Zed extensions are installed, and
 // ExtensionsWorkDir where each keeps what it downloads and installs.
 func ExtensionsDir() (string, error)     { return subdir("extensions") }

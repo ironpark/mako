@@ -2584,5 +2584,101 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.KillSessionProcessResult getKillSessionProcessResult();
 
+  /**
+   * <pre>
+   * Lightweight QuickJS custom actions and cross-device command palette prompts.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+   * @return Whether the listCustomActions field is set.
+   */
+  boolean hasListCustomActions();
+  /**
+   * <pre>
+   * Lightweight QuickJS custom actions and cross-device command palette prompts.
+   * </pre>
+   *
+   * <code>.mako.v2.ListCustomActions list_custom_actions = 284 [json_name = "listCustomActions"];</code>
+   * @return The listCustomActions.
+   */
+  dev.ironpark.mako.v2.ListCustomActions getListCustomActions();
+
+  /**
+   * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+   * @return Whether the customActions field is set.
+   */
+  boolean hasCustomActions();
+  /**
+   * <code>.mako.v2.CustomActions custom_actions = 285 [json_name = "customActions"];</code>
+   * @return The customActions.
+   */
+  dev.ironpark.mako.v2.CustomActions getCustomActions();
+
+  /**
+   * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+   * @return Whether the runCustomAction field is set.
+   */
+  boolean hasRunCustomAction();
+  /**
+   * <code>.mako.v2.RunCustomAction run_custom_action = 286 [json_name = "runCustomAction"];</code>
+   * @return The runCustomAction.
+   */
+  dev.ironpark.mako.v2.RunCustomAction getRunCustomAction();
+
+  /**
+   * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+   * @return Whether the customActionResult field is set.
+   */
+  boolean hasCustomActionResult();
+  /**
+   * <code>.mako.v2.CustomActionResult custom_action_result = 287 [json_name = "customActionResult"];</code>
+   * @return The customActionResult.
+   */
+  dev.ironpark.mako.v2.CustomActionResult getCustomActionResult();
+
+  /**
+   * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+   * @return Whether the watchActionPrompts field is set.
+   */
+  boolean hasWatchActionPrompts();
+  /**
+   * <code>.mako.v2.WatchActionPrompts watch_action_prompts = 288 [json_name = "watchActionPrompts"];</code>
+   * @return The watchActionPrompts.
+   */
+  dev.ironpark.mako.v2.WatchActionPrompts getWatchActionPrompts();
+
+  /**
+   * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+   * @return Whether the actionPromptEvent field is set.
+   */
+  boolean hasActionPromptEvent();
+  /**
+   * <code>.mako.v2.ActionPromptEvent action_prompt_event = 289 [json_name = "actionPromptEvent"];</code>
+   * @return The actionPromptEvent.
+   */
+  dev.ironpark.mako.v2.ActionPromptEvent getActionPromptEvent();
+
+  /**
+   * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+   * @return Whether the answerActionPrompt field is set.
+   */
+  boolean hasAnswerActionPrompt();
+  /**
+   * <code>.mako.v2.AnswerActionPrompt answer_action_prompt = 290 [json_name = "answerActionPrompt"];</code>
+   * @return The answerActionPrompt.
+   */
+  dev.ironpark.mako.v2.AnswerActionPrompt getAnswerActionPrompt();
+
+  /**
+   * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+   * @return Whether the answerActionPromptResult field is set.
+   */
+  boolean hasAnswerActionPromptResult();
+  /**
+   * <code>.mako.v2.AnswerActionPromptResult answer_action_prompt_result = 291 [json_name = "answerActionPromptResult"];</code>
+   * @return The answerActionPromptResult.
+   */
+  dev.ironpark.mako.v2.AnswerActionPromptResult getAnswerActionPromptResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

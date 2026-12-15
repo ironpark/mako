@@ -1,0 +1,261 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+)
+
+func TestActionListAndRunWithInputs(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		promptSubs []*transport.Stream
+		answers    []*protocol.AnswerActionPrompt
+		answerCh   = make(chan string, 4)
+	)
+
+	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
+		switch env.Type() {
+		case protocol.TypeListCustomActions:
+			_ = s.Send(protocol.TypeCustomActions, env.GetId(), &protocol.CustomActions{
+				Present: true,
+				Actions: []*protocol.CustomActionInfo{
+					{
+						Id:          "deploy",
+						Title:       "Deploy Branch",
+						Description: "Deploy selected branch",
+						Shortcut:    "shift+cmd+y",
+					},
+				},
+				Events:     []string{"session.done"},
+				TimerCount: 1,
+			})
+
+		case protocol.TypeWatchActionPrompts:
+			mu.Lock()
+			promptSubs = append(promptSubs, s)
+			mu.Unlock()
+			// Block until client hangs up.
+			_, _ = s.Recv()
+
+		case protocol.TypeAnswerActionPrompt:
+			req, _ := protocol.Body[*protocol.AnswerActionPrompt](env)
+			mu.Lock()
+			answers = append(answers, req)
+			mu.Unlock()
+			answerCh <- req.GetValue()
+			_ = s.Send(protocol.TypeAnswerActionPromptResult, env.GetId(), &protocol.AnswerActionPromptResult{
+				PromptId: req.GetPromptId(),
+				Accepted: true,
+			})
+
+		case protocol.TypeRunCustomAction:
+			req, _ := protocol.Body[*protocol.RunCustomAction](env)
+			// Emit a pick prompt and an input prompt to any subscribed WatchActionPrompts stream.
+			sendPrompt := func(p *protocol.ActionPrompt) string {
+				ev := &protocol.ActionPromptEvent{
+					PromptId: p.GetPromptId(),
+					NodeId:   "local-node",
+					Opened:   true,
+					Prompt:   p,
+				}
+				// Wait briefly if WatchActionPrompts goroutine is still opening its stream.
+				for range 50 {
+					mu.Lock()
+					subs := append([]*transport.Stream(nil), promptSubs...)
+					mu.Unlock()
+					if len(subs) > 0 {
+						for _, sub := range subs {
+							_ = sub.Send(protocol.TypeActionPromptEvent, "", ev)
+						}
+						break
+					}
+				}
+				return <-answerCh
+			}
+
+			picked := sendPrompt(&protocol.ActionPrompt{
+				PromptId: "p-1",
+				NodeId:   "local-node",
+				ActionId: req.GetActionId(),
+				RunId:    req.GetRunId(),
+				Kind:     protocol.ActionPromptKindPick,
+				Prompt:   "Environment?",
+				Items: []*protocol.ActionPromptItem{
+					{Id: "staging", Label: "Staging"},
+					{Id: "prod", Label: "Production"},
+				},
+			})
+			typed := sendPrompt(&protocol.ActionPrompt{
+				PromptId: "p-2",
+				NodeId:   "local-node",
+				ActionId: req.GetActionId(),
+				RunId:    req.GetRunId(),
+				Kind:     protocol.ActionPromptKindInput,
+				Prompt:   "Branch?",
+			})
+			valBytes, _ := json.Marshal(map[string]any{
+				"env":    picked,
+				"branch": typed,
+				"extra":  req.GetArgs()["region"],
+			})
+			_ = s.Send(protocol.TypeCustomActionResult, env.GetId(), &protocol.CustomActionResult{
+				ActionId:  req.GetActionId(),
+				RunId:     req.GetRunId(),
+				ValueJson: string(valBytes),
+				Logs:      []string{"deploy completed"},
+			})
+
+		default:
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
+		}
+	})
+
+	// 1. mako action list (table + --json)
+	var out, errBuf bytes.Buffer
+	if err := actionCmd(t.Context(), c, "", "", []string{"list"}, &out, &errBuf); err != nil {
+		t.Fatalf("action list: %v", err)
+	}
+	if !strings.Contains(out.String(), "deploy") || !strings.Contains(out.String(), "Deploy Branch") {
+		t.Fatalf("unexpected action list output:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := actionCmd(t.Context(), c, "", "", []string{"list", "--json"}, &out, &errBuf); err != nil {
+		t.Fatalf("action list --json: %v", err)
+	}
+	var listPayload customActionListJSON
+	if err := json.Unmarshal(out.Bytes(), &listPayload); err != nil {
+		t.Fatalf("unmarshal list --json: %v\n%s", err, out.String())
+	}
+	if !listPayload.Present || len(listPayload.Actions) != 1 || listPayload.Actions[0].ID != "deploy" {
+		t.Fatalf("unexpected list --json payload: %+v", listPayload)
+	}
+
+	// 2. mako action run deploy --input Production --input feat/101 --json region=us-east
+	out.Reset()
+	errBuf.Reset()
+	if err := actionCmd(t.Context(), c, "", "", []string{
+		"run", "deploy",
+		"--input", "Production", // matches Label -> resolves to Id "prod"
+		"--input", "feat/101",
+		"--json",
+		"region=us-east",
+	}, &out, &errBuf); err != nil {
+		t.Fatalf("action run --json: %v", err)
+	}
+	var runPayload struct {
+		ActionID string `json:"action_id"`
+		Value    struct {
+			Env    string `json:"env"`
+			Branch string `json:"branch"`
+			Extra  string `json:"extra"`
+		} `json:"value"`
+		Logs []string `json:"logs"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &runPayload); err != nil {
+		t.Fatalf("unmarshal run --json: %v\n%s", err, out.String())
+	}
+	if runPayload.ActionID != "deploy" || runPayload.Value.Env != "prod" || runPayload.Value.Branch != "feat/101" || runPayload.Value.Extra != "us-east" {
+		t.Fatalf("unexpected run --json payload: %+v", runPayload)
+	}
+	mu.Lock()
+	gotAnswers := len(answers)
+	mu.Unlock()
+	if gotAnswers != 2 {
+		t.Fatalf("answers count = %d, want 2", gotAnswers)
+	}
+}
+
+func TestConfigCheckValidAndBrokenFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MAKO_HOME", home)
+
+	// Valid config.json, gui.json, and actions.js -> exit 0.
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{
+  "node_id": "n-1",
+  "name": "laptop",
+  "p2p": { "disabled": true }
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "gui.json"), []byte(`{
+  "theme": "dark",
+  "shortcuts": {
+    "action:ship": "cmd+shift+y"
+  }
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "actions.js"), []byte(`
+mako.action("ship", { title: "Ship" }, async () => {
+  const b = await mako.input("Branch?");
+  return b;
+});
+mako.on("session.done", () => {});
+mako.every("10s", () => {});
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := configCmd(t.Context(), filepath.Join(home, "nonexistent.sock"), []string{"check", "--json"}, &out); err != nil {
+		t.Fatalf("expected valid config check to succeed, got %v\n%s", err, out.String())
+	}
+	var rep configCheckReportJSON
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal config check --json: %v", err)
+	}
+	if !rep.OK || len(rep.Files) != 3 {
+		t.Fatalf("unexpected valid report: %+v", rep)
+	}
+
+	// Introduce errors in all three files and verify non-zero exit code + diagnostics!
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"unknown_config_key": 1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "gui.json"), []byte(`{"shortcuts": {"bad_key": "cmd+y"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "actions.js"), []byte(`mako.every("100ms", () => {});`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	err := configCmd(t.Context(), filepath.Join(home, "nonexistent.sock"), []string{"check", "--json"}, &out)
+	var exitErr *exitCodeError
+	if !errors.As(err, &exitErr) || exitErr.code == 0 {
+		t.Fatalf("expected non-zero exitCodeError on broken configs, got %v", err)
+	}
+	if uerr := json.Unmarshal(out.Bytes(), &rep); uerr != nil {
+		t.Fatalf("unmarshal failing config check --json: %v", uerr)
+	}
+	if rep.OK {
+		t.Fatalf("expected rep.OK=false, got %+v", rep)
+	}
+	for _, f := range rep.Files {
+		if f.OK || len(f.Errors) == 0 {
+			t.Fatalf("expected file %s to fail validation, got %+v", f.File, f)
+		}
+	}
+
+	// Human-readable output also exits non-zero and prints diagnostics.
+	out.Reset()
+	err = configCmd(t.Context(), filepath.Join(home, "nonexistent.sock"), []string{"check"}, &out)
+	if !errors.As(err, &exitErr) || exitErr.code == 0 {
+		t.Fatalf("expected non-zero exitCodeError in text mode, got %v", err)
+	}
+	for _, needle := range []string{"FAIL", "unknown_config_key", "bad_key", "must be at least 1s"} {
+		if !strings.Contains(out.String(), needle) {
+			t.Fatalf("text output missing %q:\n%s", needle, out.String())
+		}
+	}
+}

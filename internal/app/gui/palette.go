@@ -18,6 +18,7 @@ import (
 // is what the recent list keeps.
 type command struct {
 	ID, Category string
+	Detail       string
 	Keys         []string
 	Shortcut     string
 	Disabled     bool
@@ -30,6 +31,10 @@ const maxRecent = 12
 // openPalette shows the palette with an empty search and the commands as
 // things stand now.
 func (m *model) openPalette() {
+	if m.customActions != nil && ggui.Peek(m.customActions.ActivePrompt) != nil {
+		m.pickers.PaletteOpen.Set(true)
+		return
+	}
 	m.pickers.PaletteQuery.Set("")
 	m.pickers.commands, m.pickers.tabs = nil, nil
 	if m.pickers.palette != nil {
@@ -39,14 +44,31 @@ func (m *model) openPalette() {
 }
 
 // paletteDialog is the palette over the window, which closes as it runs
-// what was chosen.
+// what was chosen, or surfaces an active cross-device custom action prompt.
 func paletteDialog(m *model) ggui.Widget {
 	m.pickers.palette = newPicker(m.pickers.PaletteOpen, m.pickers.PaletteQuery, m.paletteRows)
 	m.pickers.palette.Placeholder = T("Execute a command…")
 	m.pickers.palette.Name = T("Search commands")
 	m.pickers.palette.Empty = T("No results")
 	m.pickers.palette.Action = T("Run")
-	return m.pickers.palette.dialog()
+	cmdDialog := m.pickers.palette.dialog()
+	ggui.Effect(func() ggui.Cleanup {
+		open := m.pickers.PaletteOpen.Get()
+		if !open && m.customActions != nil {
+			ggui.UntrackDo(func() {
+				if cur := ggui.Peek(m.customActions.ActivePrompt); cur != nil {
+					m.cancelActionPrompt(cur)
+				}
+			})
+		}
+		return nil
+	})
+	return ggui.View(m.customActions.ActivePrompt, func(ap *protocol.ActionPrompt) ggui.Widget {
+		if ap == nil {
+			return cmdDialog
+		}
+		return m.actionPromptDialog(ap)
+	})
 }
 
 // ran puts a command first in the recent list.
@@ -84,7 +106,7 @@ func (m *model) paletteRows(q string) []pickRow {
 		// In another language, the English name shows after it, muted.
 		detail := c.Category + ": " + c.ID
 		if detail == label {
-			detail = ""
+			detail = c.Detail
 		}
 		var detailHits []int
 		at := slices.Index(recent, c.ID)
@@ -216,6 +238,7 @@ func (m *model) commands() []command {
 		}})
 	}
 	cmds = append(cmds, m.pluginCommands()...)
+	cmds = append(cmds, m.customActionCommands()...)
 	// The window's layout is put right from here, outside it, whatever it
 	// has become.
 	return append(cmds,
