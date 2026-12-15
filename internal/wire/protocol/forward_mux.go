@@ -122,6 +122,16 @@ func WriteSSHAgentMuxFrame(w io.Writer, id uint32, payload []byte, maxSize uint3
 	return err
 }
 
+// IsSSHSessionBindExtensionFrame reports whether payload is a well-formed
+// OpenSSH "session-bind@openssh.com" SSH_AGENTC_EXTENSION (27) request frame.
+func IsSSHSessionBindExtensionFrame(payload []byte) bool {
+	const extName = "session-bind@openssh.com"
+	return len(payload) >= 1+4+len(extName) &&
+		payload[0] == SSHAgentMsgExtension &&
+		binary.BigEndian.Uint32(payload[1:5]) == uint32(len(extName)) &&
+		string(payload[5:5+len(extName)]) == extName
+}
+
 // IsAllowedSSHAgentRequest reports whether a raw SSH-agent request payload is
 // permitted through Mako's dynamic and forwarded SSH-agent proxies:
 //   - SSH_AGENTC_REQUEST_IDENTITIES (11): read-only public key listing

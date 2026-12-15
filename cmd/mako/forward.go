@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -364,27 +364,7 @@ func parseForwardSpec(raw string, localListen bool) (forwardSpec, error) {
 }
 
 func canonCLIPath(p string) string {
-	clean := filepath.Clean(strings.TrimSpace(p))
-	if clean == "" || clean == "." {
-		return ""
-	}
-	cur := clean
-	var tail []string
-	for {
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil && resolved != "" {
-			out := filepath.Clean(resolved)
-			for i := len(tail) - 1; i >= 0; i-- {
-				out = filepath.Join(out, tail[i])
-			}
-			return filepath.Clean(out)
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return clean
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-	}
+	return makoenv.CanonicalizePathWithMissingTail(p)
 }
 
 func isLocalDaemonTarget(c *client.Client, nodeID string) bool {
@@ -417,18 +397,20 @@ func wouldSelfLoopOnLocalNode(spec forwardSpec) bool {
 	}
 	lh := cmp.Or(strings.TrimSpace(spec.listen.host), "127.0.0.1")
 	dh := strings.TrimSpace(spec.dial.host)
-	if dh == "" || isCLILocalhostName(dh) {
-		if isCLILocalhostName(lh) {
-			return true
-		}
-		lip := net.ParseIP(lh)
-		return lip != nil && (lip.Equal(net.IPv4(127, 0, 0, 1)) || lip.Equal(net.IPv6loopback))
-	}
 	lip := net.IPv4(127, 0, 0, 1)
 	if !isCLILocalhostName(lh) {
 		lip = net.ParseIP(lh)
 	}
+	if lip != nil && lip.IsUnspecified() {
+		return true
+	}
+	if dh == "" || isCLILocalhostName(dh) {
+		return isCLILocalhostName(lh) || (lip != nil && lip.IsLoopback())
+	}
 	dip := net.ParseIP(dh)
+	if dip != nil && dip.IsUnspecified() {
+		return true
+	}
 	return lip != nil && dip != nil && lip.Equal(dip)
 }
 
@@ -1601,12 +1583,6 @@ func (s *localSSHAgentSession) closeConn() {
 	}
 }
 
-func isCLISessionBindFrame(payload []byte) bool {
-	return len(payload) > 5 && payload[0] == protocol.SSHAgentMsgExtension &&
-		bytes.HasPrefix(payload[1:], []byte{0, 0, 0, 24}) &&
-		string(payload[5:29]) == "session-bind@openssh.com"
-}
-
 func (s *localSSHAgentSession) query(ctx context.Context, reqPayload []byte) []byte {
 	if !protocol.IsAllowedSSHAgentRequest(reqPayload) {
 		return []byte{protocol.SSHAgentMsgFailure}
@@ -1639,7 +1615,7 @@ func (s *localSSHAgentSession) query(ctx context.Context, reqPayload []byte) []b
 
 		rep, err := querySSHAgentConnWithContext(ctx, c, reqPayload)
 		if err == nil && len(rep) > 0 {
-			if isCLISessionBindFrame(reqPayload) && rep[0] != protocol.SSHAgentMsgFailure {
+			if protocol.IsSSHSessionBindExtensionFrame(reqPayload) && rep[0] != protocol.SSHAgentMsgFailure {
 				s.connMu.Lock()
 				if s.conn == c {
 					s.hadSessionBind = true

@@ -883,8 +883,30 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix SSH_AUTH_SOCK CLI test")
 	}
-	t.Setenv("SSH_AUTH_SOCK", "")
-	_ = os.Unsetenv("SSH_AUTH_SOCK")
+	sockDir := shortCLISockDir(t)
+	hostEmptySock := filepath.Join(sockDir, "host-empty.sock")
+	hostEmptyLn, err := net.Listen("unix", hostEmptySock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = hostEmptyLn.Close()
+		_ = os.Remove(hostEmptySock)
+	})
+	emptyHostKr := agent.NewKeyring()
+	go func() {
+		for {
+			nc, aerr := hostEmptyLn.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = agent.ServeAgent(emptyHostKr, c)
+			}(nc)
+		}
+	}()
+	t.Setenv("SSH_AUTH_SOCK", hostEmptySock)
 
 	c, daemonSock := startTerminalTestDaemon(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -934,7 +956,6 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 	// Track upstream Unix socket accept count so we also verify multi-request
 	// connection continuity (e.g. session-bind@openssh.com -> List -> Sign on 1 upstream conn) in CLI!
 	var upstreamAccepts, upstreamActive atomic.Int32
-	sockDir := shortCLISockDir(t)
 	localAgentSock := filepath.Join(sockDir, "local-agent.sock")
 	agLn, err := net.Listen("unix", localAgentSock)
 	if err != nil {
@@ -1095,6 +1116,246 @@ func TestCLIForwardSSHAgentLiveAttachReconnectAndRevert(t *testing.T) {
 		keys, lerr := agent.NewClient(conn).List()
 		return lerr == nil && len(keys) == 0
 	})
+
+	// Also verify that when host SSH_AUTH_SOCK is empty, a newly launched shell keeps
+	// SSH_AUTH_SOCK unset while `mako forward ssh-agent` still attaches on demand!
+	t.Setenv("SSH_AUTH_SOCK", "")
+	_ = os.Unsetenv("SSH_AUTH_SOCK")
+	c2, err := client.Dial(ctx, daemonSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+
+	unsetOutFile := filepath.Join(t.TempDir(), "unset-sock.txt")
+	info2, err := c2.Open(ctx, &protocol.OpenSession{
+		Agent:   agentspec.ShellName,
+		Project: t.TempDir(),
+		Args:    []string{"-c", fmt.Sprintf("printf '%%s' \"${SSH_AUTH_SOCK-__UNSET__}\" > %q; sleep 30", unsetOutFile)},
+		Cols:    80,
+		Rows:    20,
+	})
+	if err != nil {
+		t.Fatalf("Open unset-SSH_AUTH_SOCK session: %v", err)
+	}
+	t.Cleanup(func() {
+		kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer kcancel()
+		_ = c2.Kill(kctx, &protocol.CloseSession{SessionId: info2.GetId()})
+	})
+	waitCondition(t, 5*time.Second, "unset session recorded __UNSET__", func() bool {
+		b, rerr := os.ReadFile(unsetOutFile)
+		return rerr == nil && strings.TrimSpace(string(b)) == "__UNSET__"
+	})
+
+	onDemandCtx, cancelOnDemand := context.WithCancel(ctx)
+	defer cancelOnDemand()
+	var onDemandMu sync.Mutex
+	var onDemandRemoteUnix string
+	onDemandDone := make(chan error, 1)
+	var onDemandOut, onDemandErr syncBuf
+	go func() {
+		onDemandDone <- runForwardCmdWithDeps(onDemandCtx, c2, "", []string{
+			"ssh-agent", "--json", info2.GetId(),
+		}, forwardDeps{
+			dialClient:  func(dctx context.Context) (*client.Client, error) { return client.Dial(dctx, daemonSock) },
+			sshAuthSock: localAgentSock,
+			onEvent: func(ev forwardEvent) {
+				onDemandMu.Lock()
+				if ev.Status == "attached" {
+					onDemandRemoteUnix = ev.RemoteUnix
+				}
+				onDemandMu.Unlock()
+			},
+		}, &onDemandOut, &onDemandErr)
+	}()
+	waitCondition(t, 5*time.Second, "on-demand mako forward ssh-agent attached", func() bool {
+		onDemandMu.Lock()
+		defer onDemandMu.Unlock()
+		return onDemandRemoteUnix != ""
+	})
+	onDemandMu.Lock()
+	sockPath2 := onDemandRemoteUnix
+	onDemandMu.Unlock()
+
+	conn2, derr := net.DialTimeout("unix", sockPath2, 3*time.Second)
+	if derr != nil {
+		t.Fatalf("dial on-demand remoteUnix %q: %v", sockPath2, derr)
+	}
+	ks2, lerr := agent.NewClient(conn2).List()
+	_ = conn2.Close()
+	if lerr != nil || len(ks2) != 1 || ks2[0].Comment != "cli-forwarded-ed25519" {
+		t.Fatalf("on-demand List() = (%v, %v)", ks2, lerr)
+	}
+	cancelOnDemand()
+	if err := <-onDemandDone; err != nil {
+		t.Fatalf("on-demand forward ssh-agent exit: %v", err)
+	}
+}
+
+func TestCLIRound2WildcardSelfLoopBoundsAndDirectSSHHostForward(t *testing.T) {
+	// 1. wouldSelfLoopOnLocalNode treats 0.0.0.0 and :: wildcard bind addresses as overlapping loopback.
+	for _, raw := range []string{
+		"0.0.0.0:8080:localhost:8080",
+		"0.0.0.0:8080:127.0.0.1:8080",
+		"0.0.0.0:8080:[::1]:8080",
+		"[::]:8080:localhost:8080",
+		"[::]:8080:[::1]:8080",
+		"[::]:8080:127.0.0.1:8080",
+	} {
+		spec, err := parseForwardSpec(raw, true)
+		if err != nil {
+			t.Fatalf("parseForwardSpec(%q): %v", raw, err)
+		}
+		if !wouldSelfLoopOnLocalNode(spec) {
+			t.Fatalf("wouldSelfLoopOnLocalNode(%q) = false, want true", raw)
+		}
+	}
+	for _, bindHost := range []string{"0.0.0.0", "::"} {
+		if !wouldSelfLoopOnLocalNode(forwardSpec{
+			listen: forwardEndpoint{host: bindHost, port: 8080},
+			dial:   forwardEndpoint{host: "", port: 8080},
+		}) {
+			t.Fatalf("wouldSelfLoopOnLocalNode(bind=%q, dial=\"\":8080) = false, want true", bindHost)
+		}
+	}
+	for _, raw := range []string{
+		"0.0.0.0:8080:127.0.0.1:3000",
+		"[::]:8080:[::1]:3000",
+		"127.0.0.1:8080:[::1]:8080",
+	} {
+		spec, err := parseForwardSpec(raw, true)
+		if err != nil {
+			t.Fatalf("parseForwardSpec(%q): %v", raw, err)
+		}
+		if wouldSelfLoopOnLocalNode(spec) {
+			t.Fatalf("wouldSelfLoopOnLocalNode(%q) = true, want false", raw)
+		}
+	}
+
+	// 2. CLI -L 0:[::1]:3000 and -L 0:127.0.0.1:3000 preserve Host in ForwardDial against ssh:<id> nodes.
+	var dialHostsMu sync.Mutex
+	var dialedTargets []string
+	sshPeer := &protocol.Node{Id: "ssh:devbox", Name: "devbox", Revision: protocol.Revision}
+	cSSH, err := client.DialFunc(context.Background(), func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			s := transport.NewStream(b)
+			defer s.Close()
+			for {
+				env, rerr := s.Recv()
+				if rerr != nil {
+					return
+				}
+				switch env.Type() {
+				case protocol.TypeHello:
+					_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+						Node: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision},
+					})
+				case protocol.TypeListNodes:
+					_ = s.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{Nodes: []*protocol.Node{sshPeer}})
+				case protocol.TypeForwardDial:
+					req, berr := protocol.Body[*protocol.ForwardDial](env)
+					if berr != nil {
+						return
+					}
+					target := net.JoinHostPort(req.GetHost(), strconv.Itoa(int(req.GetPort())))
+					dialHostsMu.Lock()
+					dialedTargets = append(dialedTargets, target)
+					dialHostsMu.Unlock()
+					_ = s.Send(protocol.TypeForwardConnected, env.GetId(), &protocol.ForwardConnected{Addr: target})
+					_, _ = http.ReadRequest(bufio.NewReader(s))
+					_, _ = fmt.Fprintf(s, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s", len(target), target)
+					return
+				}
+			}
+		}()
+		return a, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cSSH.Close()
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	var evMu sync.Mutex
+	portByTarget := map[string]int{}
+	var out, errBuf syncBuf
+	done := make(chan error, 1)
+	go func() {
+		done <- runForwardCmdWithDeps(runCtx, cSSH, "ssh:devbox", []string{
+			"-L", "0:[::1]:3000",
+			"-L", "0:127.0.0.1:3000",
+		}, forwardDeps{
+			onEvent: func(ev forwardEvent) {
+				if ev.Status == "listening" {
+					evMu.Lock()
+					portByTarget[ev.RemoteAddr] = ev.LocalPort
+					evMu.Unlock()
+				}
+			},
+		}, &out, &errBuf)
+	}()
+	waitCondition(t, 5*time.Second, "both direct-SSH -L listeners ready", func() bool {
+		evMu.Lock()
+		defer evMu.Unlock()
+		return portByTarget["[::1]:3000"] > 0 && portByTarget["127.0.0.1:3000"] > 0
+	})
+	evMu.Lock()
+	v6LocalPort := portByTarget["[::1]:3000"]
+	v4LocalPort := portByTarget["127.0.0.1:3000"]
+	evMu.Unlock()
+
+	if got := mustHTTPGetAddr(t, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(v6LocalPort)), "/"); got != "[::1]:3000" {
+		t.Fatalf("forward -L 0:[::1]:3000 dialed %q, want [::1]:3000", got)
+	}
+	if got := mustHTTPGetAddr(t, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(v4LocalPort)), "/"); got != "127.0.0.1:3000" {
+		t.Fatalf("forward -L 0:127.0.0.1:3000 dialed %q, want 127.0.0.1:3000", got)
+	}
+	cancelRun()
+	if err := <-done; err != nil {
+		t.Fatalf("direct-SSH forward exit: %v", err)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	// 3. Truncated 6..28-byte {27, 0, 0, 0, 24, ...} payloads through CLI localSSHAgentSession.query never panic.
+	sockDir := shortCLISockDir(t)
+	kr := agent.NewKeyring()
+	agSock := filepath.Join(sockDir, "bounds-cli.sock")
+	agLn, err := net.Listen("unix", agSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = agLn.Close()
+		_ = os.Remove(agSock)
+	}()
+	go func() {
+		for {
+			nc, aerr := agLn.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = agent.ServeAgent(kr, c)
+			}(nc)
+		}
+	}()
+
+	sess := &localSSHAgentSession{localSock: agSock}
+	defer sess.closeConn()
+	full := append([]byte{protocol.SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.com")...)
+	for n := 6; n <= 28; n++ {
+		rep := sess.query(context.Background(), full[:n])
+		if !bytes.Equal(rep, []byte{protocol.SSHAgentMsgFailure}) {
+			t.Fatalf("len=%d query() = %x, want SSHAgentMsgFailure", n, rep)
+		}
+	}
 }
 
 func TestCLIForwardContextCancelAbortsHungSSHAgentAndRevisionGate(t *testing.T) {

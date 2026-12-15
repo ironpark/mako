@@ -322,7 +322,17 @@ func (d *Daemon) updateConfig(fn func(*config.Config)) {
 func (d *Daemon) Ready() <-chan struct{} { return d.ready }
 
 // Socket is the socket the daemon listens on. Valid after Ready.
-func (d *Daemon) Socket() string { return d.socket }
+func (d *Daemon) Socket() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.socket
+}
+
+func (d *Daemon) setSocketPath(s string) {
+	d.mu.Lock()
+	d.socket = s
+	d.mu.Unlock()
+}
 
 // Self describes this daemon as a node record for local callers.
 func (d *Daemon) Self() *protocol.Node {
@@ -566,6 +576,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.configSyncWG.Wait()
 		d.conversations.stopAndWait()
 	}()
+	socket := filepath.Join(run, "daemon.sock")
+	d.setSocketPath(socket)
 	d.p2pErr.Store(nil)
 	if !cfg.P2P.Disabled {
 		if err := d.startP2P(ctx, dir); err != nil {
@@ -589,12 +601,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.ssh.close()
 	d.syncPprof()
 	defer d.pprof.close()
-	socket := filepath.Join(run, "daemon.sock")
 	d.ln, err = transport.Listen(socket)
 	if err != nil {
+		d.setSocketPath("")
 		return err
 	}
-	d.socket = socket
 	defer d.ln.Close()
 	d.log.Info("daemon listening", "socket", socket, "node", cfg.NodeID, "name", cfg.Name)
 	close(d.ready)

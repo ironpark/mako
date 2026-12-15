@@ -856,6 +856,41 @@ func TestForwardMessagesAndSSHAgentMuxRoundTrip(t *testing.T) {
 	if IsAllowedSSHAgentRequest(buildSignReq([]byte("arbitrary-raw-oracle-data"))) {
 		t.Fatal("expected arbitrary raw sign request to be denied")
 	}
+
+	// Verify IsSSHSessionBindExtensionFrame bounds safety across 0..28-byte truncated frames.
+	for l := 0; l <= 28; l++ {
+		short := make([]byte, l)
+		for i := range short {
+			switch i {
+			case 0:
+				short[i] = SSHAgentMsgExtension
+			case 1, 2, 3:
+				short[i] = 0
+			case 4:
+				short[i] = 24
+			default:
+				short[i] = "session-bind@openssh.com"[i-5]
+			}
+		}
+		if IsSSHSessionBindExtensionFrame(short) {
+			t.Fatalf("expected %d-byte truncated extension frame to return false", l)
+		}
+	}
+	exactBind := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.com")...)
+	if !IsSSHSessionBindExtensionFrame(exactBind) {
+		t.Fatal("expected 29-byte session-bind@openssh.com frame to return true")
+	}
+	if !IsSSHSessionBindExtensionFrame(extBind) {
+		t.Fatal("expected >29-byte session-bind@openssh.com frame to return true")
+	}
+	wrongLenBind := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 25}, []byte("session-bind@openssh.com!")...)
+	if IsSSHSessionBindExtensionFrame(wrongLenBind) {
+		t.Fatal("expected mismatched length extension frame to return false")
+	}
+	wrongNameBind := append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("not-session-bind@openssh")...)
+	if IsSSHSessionBindExtensionFrame(wrongNameBind) {
+		t.Fatal("expected wrong 24-byte extension name to return false")
+	}
 }
 
 func FuzzReadSSHAgentMuxFrame(f *testing.F) {
@@ -881,6 +916,7 @@ func FuzzReadSSHAgentMuxFrame(f *testing.F) {
 				t.Fatalf("unexpected non-empty payload for id=0: %d bytes", len(payload))
 			}
 			_ = IsAllowedSSHAgentRequest(payload)
+			_ = IsSSHSessionBindExtensionFrame(payload)
 			var out bytes.Buffer
 			if err := WriteSSHAgentMuxFrame(&out, id, payload, maxSize); err != nil {
 				t.Fatalf("WriteSSHAgentMuxFrame roundtrip failed: %v", err)
@@ -888,6 +924,27 @@ func FuzzReadSSHAgentMuxFrame(f *testing.F) {
 			id2, payload2, err := ReadSSHAgentMuxFrame(&out, maxSize)
 			if err != nil || id2 != id || !bytes.Equal(payload2, payload) {
 				t.Fatalf("roundtrip mismatch: got (%d, %x, %v), want (%d, %x)", id2, payload2, err, id, payload)
+			}
+		}
+	})
+}
+
+func FuzzIsSSHSessionBindExtensionFrame(f *testing.F) {
+	f.Add([]byte(nil))
+	f.Add([]byte{SSHAgentMsgExtension})
+	f.Add([]byte{SSHAgentMsgExtension, 0, 0, 0, 24})
+	f.Add([]byte{SSHAgentMsgExtension, 0, 0, 0, 24, 's'})
+	f.Add(append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.co")...))
+	f.Add(append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.com")...))
+	f.Add(append([]byte{SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.com\x00\x00\x00\x04host")...))
+	f.Fuzz(func(t *testing.T, payload []byte) {
+		got := IsSSHSessionBindExtensionFrame(payload)
+		if got {
+			if len(payload) < 29 || payload[0] != SSHAgentMsgExtension {
+				t.Fatalf("unexpected true for %x (len=%d)", payload, len(payload))
+			}
+			if !IsAllowedSSHAgentRequest(payload) {
+				t.Fatalf("valid session-bind header %x was rejected by IsAllowedSSHAgentRequest", payload)
 			}
 		}
 	})

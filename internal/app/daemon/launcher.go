@@ -785,14 +785,15 @@ func prepareLocalLaunchCommon(
 	}
 	d.setSessionEnv(id, st.parent, st.parentNode, req, &launch)
 	if st.checked.Sandbox() == "" && !isExternalRemoteCodexLaunch(st.checked) && len(launch.Command) > 0 && runtime.GOOS != "windows" {
-		origSock := strings.TrimSpace(cmp.Or(launch.Env["SSH_AUTH_SOCK"], os.Getenv("SSH_AUTH_SOCK")))
-		if proxySock, fallbackSock, stopProxy, perr := d.startSessionSSHAgentProxy(id, origSock, ""); perr == nil && proxySock != "" {
-			st.addExitCleanup(stopProxy)
-			launch.SetEnv("SSH_AUTH_SOCK", proxySock)
-			launch.SSHAgentSock = proxySock
-			launch.SSHAgentFallback = fallbackSock
-		} else if perr != nil {
-			d.log.Warn("session ssh-agent proxy: not listening", "id", id, "err", perr)
+		if origSock := d.resolveLaunchSSHAuthSock(launch.Env); origSock != "" {
+			if proxySock, fallbackSock, stopProxy, perr := d.startSessionSSHAgentProxy(id, origSock, ""); perr == nil && proxySock != "" {
+				st.addExitCleanup(stopProxy)
+				launch.SetEnv("SSH_AUTH_SOCK", proxySock)
+				launch.SSHAgentSock = proxySock
+				launch.SSHAgentFallback = fallbackSock
+			} else if perr != nil {
+				d.log.Warn("session ssh-agent proxy: not listening", "id", id, "err", perr)
+			}
 		}
 	}
 	if d.hookCommand != "" {

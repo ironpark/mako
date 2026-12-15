@@ -1026,6 +1026,24 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 			return false, errors.New("missing saved OMP ACP session ID")
 		}
 	}
+	var stopSSHAgentProxy func()
+	success := false
+	defer func() {
+		if !success && stopSSHAgentProxy != nil {
+			stopSSHAgentProxy()
+		}
+	}()
+	if baseDef.Sandbox == "" && runtime.GOOS != "windows" && peer != nil && peer.meta.SSHAgentSock != "" {
+		peerRun := cmp.Or(peer.runDir, run)
+		if proxySock, fallbackSock, stopFn, perr := d.startSessionSSHAgentProxyWithRun(peerRun, id, peer.meta.SSHAgentFallback, peer.meta.SSHAgentSock); perr == nil && proxySock != "" {
+			stopSSHAgentProxy = stopFn
+			launch.SetEnv("SSH_AUTH_SOCK", proxySock)
+			launch.SSHAgentSock = proxySock
+			launch.SSHAgentFallback = fallbackSock
+		} else if perr != nil {
+			d.log.Warn("restore ACP session ssh-agent proxy: not listening", "id", id, "err", perr)
+		}
+	}
 	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
 		Run:            activeRun,
 		RunID:          rp.Exec.RunID,
@@ -1070,7 +1088,6 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		b.Cancel()
 		return false, err
 	}
-	success := false
 	defer func() {
 		if !success {
 			b.AbortReattach()
@@ -1164,15 +1181,6 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 	}
 
 	release := d.restoreSessionTokens(run, baseDef, launch, m)
-	var stopSSHAgentProxy func()
-	if baseDef.Sandbox == "" && runtime.GOOS != "windows" && peer != nil && peer.meta.SSHAgentSock != "" {
-		peerRun := cmp.Or(peer.runDir, run)
-		if _, _, stopFn, perr := d.startSessionSSHAgentProxyWithRun(peerRun, id, peer.meta.SSHAgentFallback, peer.meta.SSHAgentSock); perr == nil {
-			stopSSHAgentProxy = stopFn
-		} else {
-			d.log.Warn("restore ACP session ssh-agent proxy: not listening", "id", id, "err", perr)
-		}
-	}
 	d.bindSessionTokensToExec(id, reattachedExec.Ref())
 	d.setACPBridge(id, b)
 	done := d.wireLiveSession(s, committedRec)

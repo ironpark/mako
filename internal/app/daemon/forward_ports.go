@@ -213,7 +213,7 @@ func parseLsofFieldOutput(out string, allowedPIDs map[int]bool) []rawListeningPo
 	return res
 }
 
-// parseWindowsNetstatOutput parses `netstat -ano -p tcp` output on Windows.
+// parseWindowsNetstatOutput parses `netstat -ano` TCP listener lines on Windows.
 func parseWindowsNetstatOutput(out string, allowedPIDs map[int]bool) []rawListeningPort {
 	var res []rawListeningPort
 	for line := range strings.SplitSeq(out, "\n") {

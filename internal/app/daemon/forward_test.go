@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -879,6 +881,15 @@ func TestReattachRestoresDynamicSSHAgentSocketPTYAndACP(t *testing.T) {
 	// 5. Both surviving PTY and ACP sessions immediately have their exact SSH_AUTH_SOCK rebound!
 	verifySockKey(ptySock, hostSigner, "pty-after-reattach")
 	verifySockKey(acpSock, hostSigner, "acp-after-reattach")
+	acpBr := d2.acpBridge(acpID)
+	if acpBr == nil {
+		t.Fatalf("missing restored ACP bridge for %q", acpID)
+	}
+	acpLaunch := acpBr.Launch()
+	if acpLaunch.SSHAgentSock != acpSock || acpLaunch.SSHAgentFallback != hostSock || acpLaunch.Env["SSH_AUTH_SOCK"] != acpSock {
+		t.Fatalf("restored ACP launch SSH-agent metadata = (sock=%q fallback=%q env=%q), want (sock=%q fallback=%q)",
+			acpLaunch.SSHAgentSock, acpLaunch.SSHAgentFallback, acpLaunch.Env["SSH_AUTH_SOCK"], acpSock, hostSock)
+	}
 
 	// 6. Attach ForwardSSHAgent over a local client stream to BOTH reattached sessions!
 	listenSock := filepath.Join(sockDir, "d2-daemon.sock")
@@ -887,7 +898,7 @@ func TestReattachRestoresDynamicSSHAgentSocketPTYAndACP(t *testing.T) {
 		t.Fatal(err)
 	}
 	d2.ln = d2Ln
-	d2.socket = listenSock
+	d2.setSocketPath(listenSock)
 	defer d2Ln.Close()
 	serveCtx, cancelServe := context.WithCancel(t.Context())
 	defer cancelServe()
@@ -978,8 +989,7 @@ func TestSSHAgentSessionBindConnectionContinuity(t *testing.T) {
 					}
 					switch frame[0] {
 					case protocol.SSHAgentMsgExtension:
-						extName, _, ok := readSSHWireString(frame[1:])
-						if ok && string(extName) == "session-bind@openssh.com" {
+						if protocol.IsSSHSessionBindExtensionFrame(frame) {
 							sessionBound = true
 							_ = protocol.WriteSSHAgentFrame(conn, []byte{protocol.SSHAgentMsgSuccess}, protocol.MaxSSHAgentFrameSize)
 						} else {
@@ -1415,8 +1425,12 @@ func TestDynamicSSHAgentForwardLiveAttachAndCleanRevert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rogueSigner, err := ssh.NewSignerFromKey(roguePriv)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	assertActiveKey := func(wantSigner ssh.Signer, phase string) {
+	assertActiveKey := func(wantSigner ssh.Signer, muxAttached bool, phase string) {
 		t.Helper()
 		ag, closeAg := dialUnixAgentClient(t, sessionSock)
 		defer closeAg()
@@ -1435,23 +1449,38 @@ func TestDynamicSSHAgentForwardLiveAttachAndCleanRevert(t *testing.T) {
 			t.Fatalf("%s: Verify(SSHSIG) failed: %v", phase, verr)
 		}
 
-		// Verify filteredSSHAgent policy: Mako node-cert forgery and mutating ops MUST be denied!
-		if _, err := ag.Sign(wantSigner.PublicKey(), []byte("mako-node-cert/1\x00peer-attacker\x009999999999")); err == nil {
-			t.Fatalf("%s: dynamic proxy signed mako-node-cert payload!", phase)
-		}
-		if err := ag.Add(agent.AddedKey{PrivateKey: roguePriv}); err == nil {
-			t.Fatalf("%s: dynamic proxy allowed ssh-add mutation!", phase)
-		}
-		if err := ag.RemoveAll(); err == nil {
-			t.Fatalf("%s: dynamic proxy allowed ssh-add -D RemoveAll!", phase)
-		}
-		if err := ag.Lock([]byte("pw")); err == nil {
-			t.Fatalf("%s: dynamic proxy allowed ssh-add -x Lock!", phase)
+		if muxAttached {
+			// When a remote ForwardSSHAgent mux is attached, Mako node-cert forgery and mutating ops MUST be denied!
+			if _, err := ag.Sign(wantSigner.PublicKey(), []byte("mako-node-cert/1\x00peer-attacker\x009999999999")); err == nil {
+				t.Fatalf("%s: dynamic proxy signed mako-node-cert payload over forwarded mux!", phase)
+			}
+			if err := ag.Add(agent.AddedKey{PrivateKey: roguePriv}); err == nil {
+				t.Fatalf("%s: dynamic proxy allowed ssh-add mutation over forwarded mux!", phase)
+			}
+			if err := ag.RemoveAll(); err == nil {
+				t.Fatalf("%s: dynamic proxy allowed ssh-add -D RemoveAll over forwarded mux!", phase)
+			}
+			if err := ag.Lock([]byte("pw")); err == nil {
+				t.Fatalf("%s: dynamic proxy allowed ssh-add -x Lock over forwarded mux!", phase)
+			}
+		} else {
+			// When mux == nil on an unsandboxed local session, frames pass through raw to fallbackSock
+			// so ssh-add / ssh-add -d work natively!
+			if err := ag.Add(agent.AddedKey{PrivateKey: roguePriv, Comment: "local-added"}); err != nil {
+				t.Fatalf("%s: raw fallbackSock rejected local ssh-add: %v", phase, err)
+			}
+			afterAdd, aerr := ag.List()
+			if aerr != nil || len(afterAdd) != 2 {
+				t.Fatalf("%s: expected 2 keys after local ssh-add, got (%v, %v)", phase, afterAdd, aerr)
+			}
+			if err := ag.Remove(rogueSigner.PublicKey()); err != nil {
+				t.Fatalf("%s: raw fallbackSock rejected local ssh-add -d: %v", phase, err)
+			}
 		}
 	}
 
-	// Phase 1: Before attaching ForwardSSHAgent, the live session uses its original host SSH_AUTH_SOCK.
-	assertActiveKey(hostSigner, "before-attach")
+	// Phase 1: Before attaching ForwardSSHAgent, the live session uses its original host SSH_AUTH_SOCK with raw passthrough.
+	assertActiveKey(hostSigner, false, "before-attach")
 
 	// Phase 2: Attach ForwardSSHAgent over the mesh (a -> b) to the already-running session!
 	fwdCtx, stopFwd := context.WithCancel(ctx)
@@ -1473,9 +1502,9 @@ func TestDynamicSSHAgentForwardLiveAttachAndCleanRevert(t *testing.T) {
 		muxDone <- serveTestSSHAgentMuxClient(fwdCtx, stream, forwardedSock)
 	}()
 
-	assertActiveKey(forwardedSigner, "during-attach")
+	assertActiveKey(forwardedSigner, true, "during-attach")
 
-	// Phase 3: Stop ForwardSSHAgent and verify atomic clean revert back to hostSigner!
+	// Phase 3: Stop ForwardSSHAgent and verify atomic clean revert back to hostSigner with raw passthrough!
 	stopFwd()
 	<-muxDone
 	waitFor(t, "dynamic SSH-agent proxy reverted after detach", func() bool {
@@ -1484,9 +1513,11 @@ func TestDynamicSSHAgentForwardLiveAttachAndCleanRevert(t *testing.T) {
 		keys, lerr := ag.List()
 		return lerr == nil && len(keys) == 1 && bytes.Equal(keys[0].Blob, hostSigner.PublicKey().Marshal())
 	})
-	assertActiveKey(hostSigner, "after-revert")
+	assertActiveKey(hostSigner, false, "after-revert")
 
-	// Phase 4: Session started with NO host SSH_AUTH_SOCK returns 0 keys cleanly before/after attach!
+	// Phase 4: Session started with NO host SSH_AUTH_SOCK leaves $SSH_AUTH_SOCK unset at launch
+	// (so shell rc `[ -z "$SSH_AUTH_SOCK" ]` checks still run), while ForwardSSHAgent binds the
+	// dynamic proxy socket on demand and reverts to 0 keys on detach!
 	t.Setenv("SSH_AUTH_SOCK", "")
 	_ = os.Unsetenv("SSH_AUTH_SOCK")
 	envFile2 := filepath.Join(t.TempDir(), "ssh-sock-empty.txt")
@@ -1494,7 +1525,7 @@ func TestDynamicSSHAgentForwardLiveAttachAndCleanRevert(t *testing.T) {
 		NodeId:  b.config().NodeID,
 		Agent:   agentspec.ShellName,
 		Project: t.TempDir(),
-		Args:    []string{"-c", fmt.Sprintf("printf '%%s' \"$SSH_AUTH_SOCK\" > %q; sleep 30", envFile2)},
+		Args:    []string{"-c", fmt.Sprintf("printf '%%s' \"${SSH_AUTH_SOCK-__UNSET__}\" > %q; sleep 30", envFile2)},
 		Cols:    80,
 		Rows:    24,
 	})
@@ -1506,31 +1537,28 @@ func TestDynamicSSHAgentForwardLiveAttachAndCleanRevert(t *testing.T) {
 		defer kcancel()
 		_ = c.Kill(kctx, &protocol.CloseSession{NodeId: b.config().NodeID, SessionId: info2.GetId()})
 	})
-	var sessionSock2 string
-	waitFor(t, "second session exported dynamic SSH_AUTH_SOCK", func() bool {
+	waitFor(t, "second session recorded unset SSH_AUTH_SOCK", func() bool {
 		raw, rerr := os.ReadFile(envFile2)
-		if rerr != nil || len(raw) == 0 {
-			return false
-		}
-		sessionSock2 = strings.TrimSpace(string(raw))
-		return sessionSock2 != ""
+		return rerr == nil && strings.TrimSpace(string(raw)) == "__UNSET__"
 	})
-
-	agEmpty, closeEmpty := dialUnixAgentClient(t, sessionSock2)
-	emptyKeys, err := agEmpty.List()
-	closeEmpty()
-	if err != nil || len(emptyKeys) != 0 {
-		t.Fatalf("empty fallback List() = (%v, %v), want 0 keys without error", emptyKeys, err)
+	if _, ok := b.sessionSSHAgents.get(info2.GetId()); ok {
+		t.Fatalf("session %q should not pre-start an empty SSH-agent proxy when host SSH_AUTH_SOCK is empty", info2.GetId())
 	}
 
 	fwdCtx2, stopFwd2 := context.WithCancel(ctx)
-	_, stream2, err := c.ForwardSSHAgent(fwdCtx2, &protocol.ForwardSSHAgent{
+	connected2, stream2, err := c.ForwardSSHAgent(fwdCtx2, &protocol.ForwardSSHAgent{
 		NodeId:    b.config().NodeID,
 		SessionId: info2.GetId(),
 	})
 	if err != nil {
 		stopFwd2()
 		t.Fatalf("ForwardSSHAgent session 2: %v", err)
+	}
+	sessionSock2 := connected2.GetUnixPath()
+	if sessionSock2 == "" {
+		stopFwd2()
+		_ = stream2.Close()
+		t.Fatal("ForwardSSHAgent on-demand UnixPath is empty")
 	}
 	muxDone2 := make(chan error, 1)
 	go func() {
@@ -1552,6 +1580,349 @@ func TestDynamicSSHAgentForwardLiveAttachAndCleanRevert(t *testing.T) {
 		defer cl()
 		ks, lerr := ag.List()
 		return lerr == nil && len(ks) == 0
+	})
+}
+
+func TestRound2SSHAgentPassthroughBoundsInheritedSockAndDirectSSHHost(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix SSH-agent & fake ssh script regression test")
+	}
+
+	t.Run("fallback_raw_passthrough_vs_mux_filter", func(t *testing.T) {
+		sockDir := shortForwardSockDir(t)
+		hostKr := agent.NewKeyring()
+		hostSock := startKeyringUnixSocket(t, sockDir, "host-rw.sock", hostKr)
+		fwdKr, fwdSigner := generateTestEd25519Keyring(t, "forwarded-key")
+		fwdSock := startKeyringUnixSocket(t, sockDir, "fwd-ro.sock", fwdKr)
+
+		t.Setenv("SSH_AUTH_SOCK", hostSock)
+		d := meshDaemon(t, "passthrough")
+		c := dialDaemon(t, d)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		info, err := c.Open(ctx, &protocol.OpenSession{
+			Agent:   agentspec.ShellName,
+			Project: t.TempDir(),
+			Args:    []string{"-c", "sleep 30"},
+			Cols:    80,
+			Rows:    24,
+		})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		sid := info.GetId()
+		t.Cleanup(func() {
+			kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer kcancel()
+			_ = c.Kill(kctx, &protocol.CloseSession{SessionId: sid})
+		})
+
+		proxy, ok := d.sessionSSHAgents.get(sid)
+		if !ok || proxy == nil || proxy.sockPath == "" {
+			t.Fatalf("missing sessionSSHAgentProxy for %q", sid)
+		}
+
+		_, addPriv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		addSigner, err := ssh.NewSignerFromKey(addPriv)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. mux == nil: SSH_AGENTC_ADD_IDENTITY and SSH_AGENTC_REMOVE_ALL_IDENTITIES succeed against fallbackSock!
+		ag, cl := dialUnixAgentClient(t, proxy.sockPath)
+		if err := ag.Add(agent.AddedKey{PrivateKey: addPriv, Comment: "added-via-fallback"}); err != nil {
+			cl()
+			t.Fatalf("Add() with mux==nil failed: %v", err)
+		}
+		ks, err := ag.List()
+		if err != nil || len(ks) != 1 || !bytes.Equal(ks[0].Blob, addSigner.PublicKey().Marshal()) {
+			cl()
+			t.Fatalf("List() after Add() = (%v, %v)", ks, err)
+		}
+		if err := ag.RemoveAll(); err != nil {
+			cl()
+			t.Fatalf("RemoveAll() with mux==nil failed: %v", err)
+		}
+		ks, err = ag.List()
+		cl()
+		if err != nil || len(ks) != 0 {
+			t.Fatalf("List() after RemoveAll() = (%v, %v), want 0 keys", ks, err)
+		}
+
+		// 2. mux != nil: SSH_AGENTC_ADD_IDENTITY and SSH_AGENTC_REMOVE_ALL_IDENTITIES are rejected!
+		fwdCtx, stopFwd := context.WithCancel(ctx)
+		defer stopFwd()
+		_, stream, err := c.ForwardSSHAgent(fwdCtx, &protocol.ForwardSSHAgent{SessionId: sid})
+		if err != nil {
+			t.Fatalf("ForwardSSHAgent: %v", err)
+		}
+		muxDone := make(chan error, 1)
+		go func() { muxDone <- serveTestSSHAgentMuxClient(fwdCtx, stream, fwdSock) }()
+
+		ag2, cl2 := dialUnixAgentClient(t, proxy.sockPath)
+		if err := ag2.Add(agent.AddedKey{PrivateKey: addPriv, Comment: "blocked"}); err == nil {
+			cl2()
+			t.Fatal("Add() with mux!=nil unexpectedly succeeded")
+		}
+		if err := ag2.RemoveAll(); err == nil {
+			cl2()
+			t.Fatal("RemoveAll() with mux!=nil unexpectedly succeeded")
+		}
+		ks2, err := ag2.List()
+		cl2()
+		if err != nil || len(ks2) != 1 || !bytes.Equal(ks2[0].Blob, fwdSigner.PublicKey().Marshal()) {
+			t.Fatalf("forwarded keyring altered or unreadable after rejected mutations: (%v, %v)", ks2, err)
+		}
+		stopFwd()
+		<-muxDone
+	})
+
+	t.Run("truncated_session_bind_6_to_28_bytes_no_panic", func(t *testing.T) {
+		sockDir := shortForwardSockDir(t)
+		hostKr, _ := generateTestEd25519Keyring(t, "host")
+		hostSock := startKeyringUnixSocket(t, sockDir, "host-bounds.sock", hostKr)
+		fwdKr, _ := generateTestEd25519Keyring(t, "fwd")
+		fwdSock := startKeyringUnixSocket(t, sockDir, "fwd-bounds.sock", fwdKr)
+
+		t.Setenv("SSH_AUTH_SOCK", hostSock)
+		d := meshDaemon(t, "bounds")
+		c := dialDaemon(t, d)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		info, err := c.Open(ctx, &protocol.OpenSession{
+			Agent:   agentspec.ShellName,
+			Project: t.TempDir(),
+			Args:    []string{"-c", "sleep 30"},
+			Cols:    80,
+			Rows:    24,
+		})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		sid := info.GetId()
+		t.Cleanup(func() {
+			kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer kcancel()
+			_ = c.Kill(kctx, &protocol.CloseSession{SessionId: sid})
+		})
+
+		proxy, ok := d.sessionSSHAgents.get(sid)
+		if !ok || proxy == nil {
+			t.Fatalf("missing proxy for %q", sid)
+		}
+
+		sendTruncatedFrames := func(label string) {
+			t.Helper()
+			full := append([]byte{protocol.SSHAgentMsgExtension, 0, 0, 0, 24}, []byte("session-bind@openssh.com")...)
+			for n := 6; n <= 28; n++ {
+				conn, derr := net.DialTimeout("unix", proxy.sockPath, 3*time.Second)
+				if derr != nil {
+					t.Fatalf("%s len=%d dial: %v", label, n, derr)
+				}
+				_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+				if werr := protocol.WriteSSHAgentFrame(conn, full[:n], protocol.MaxSSHAgentFrameSize); werr != nil {
+					_ = conn.Close()
+					t.Fatalf("%s len=%d write: %v", label, n, werr)
+				}
+				rep, rerr := protocol.ReadSSHAgentFrame(conn, protocol.MaxSSHAgentFrameSize)
+				_ = conn.Close()
+				if rerr != nil || len(rep) == 0 {
+					t.Fatalf("%s len=%d read = (%x, %v)", label, n, rep, rerr)
+				}
+			}
+		}
+
+		// Test on fallbackSock (mux == nil) where raw frames bypass IsAllowedSSHAgentRequest!
+		sendTruncatedFrames("fallback-mux-nil")
+
+		// Test on attached ForwardSSHAgent mux (mux != nil).
+		fwdCtx, stopFwd := context.WithCancel(ctx)
+		defer stopFwd()
+		_, stream, err := c.ForwardSSHAgent(fwdCtx, &protocol.ForwardSSHAgent{SessionId: sid})
+		if err != nil {
+			t.Fatalf("ForwardSSHAgent: %v", err)
+		}
+		muxDone := make(chan error, 1)
+		go func() { muxDone <- serveTestSSHAgentMuxClient(fwdCtx, stream, fwdSock) }()
+
+		sendTruncatedFrames("forwarded-mux-attached")
+		stopFwd()
+		<-muxDone
+	})
+
+	t.Run("daemon_never_adopts_inherited_mako_sa_sock", func(t *testing.T) {
+		sockDir := shortForwardSockDir(t)
+		staleKr, _ := generateTestEd25519Keyring(t, "session-a-key")
+		var inheritedSock string
+		var symlinkSock string
+
+		d := meshDaemonPrepared(t, "inherited-sa", nil, func(d *Daemon) {
+			runDir, err := makoenv.RunDirPath(d.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saDir := sessionSSHAgentDir(runDir)
+			if err := os.MkdirAll(saDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			inheritedSock = startKeyringUnixSocket(t, saDir, "sa-sessionA.sock", staleKr)
+			symlinkSock = filepath.Join(sockDir, "alias-to-sa.sock")
+			if err := os.Symlink(inheritedSock, symlinkSock); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("SSH_AUTH_SOCK", inheritedSock)
+		})
+
+		if got := d.hostSSHAuthSock(); got != "" {
+			t.Fatalf("d.hostSSHAuthSock() with inherited sa-sessionA.sock = %q, want empty", got)
+		}
+		t.Setenv("SSH_AUTH_SOCK", symlinkSock)
+		if got := d.hostSSHAuthSock(); got != "" {
+			t.Fatalf("d.hostSSHAuthSock() with symlink to sa-sessionA.sock = %q, want empty", got)
+		}
+		t.Setenv("SSH_AUTH_SOCK", inheritedSock)
+
+		// Sandbox filtered SSH-agent proxy must also refuse to adopt sa-sessionA.sock!
+		if d.sshAgentProxy != "" {
+			agSandbox, clSandbox := dialUnixAgentClient(t, d.sshAgentProxy)
+			_, lerr := agSandbox.List()
+			clSandbox()
+			if lerr == nil {
+				t.Fatal("sandbox sshAgentProxy dialed inherited sa-sessionA.sock instead of reporting no upstream")
+			}
+		}
+
+		// Opening a new session must NOT adopt sa-sessionA.sock as fallbackSock or set SSH_AUTH_SOCK!
+		c := dialDaemon(t, d)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		outFile := filepath.Join(t.TempDir(), "child-sock.txt")
+		info, err := c.Open(ctx, &protocol.OpenSession{
+			Agent:   agentspec.ShellName,
+			Project: t.TempDir(),
+			Args:    []string{"-c", fmt.Sprintf("printf '%%s' \"${SSH_AUTH_SOCK-__UNSET__}\" > %q; sleep 30", outFile)},
+			Cols:    80,
+			Rows:    24,
+		})
+		if err != nil {
+			t.Fatalf("Open session: %v", err)
+		}
+		t.Cleanup(func() {
+			kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer kcancel()
+			_ = c.Kill(kctx, &protocol.CloseSession{SessionId: info.GetId()})
+		})
+		waitFor(t, "child recorded unset SSH_AUTH_SOCK", func() bool {
+			raw, rerr := os.ReadFile(outFile)
+			return rerr == nil && strings.TrimSpace(string(raw)) == "__UNSET__"
+		})
+		if proxy, ok := d.sessionSSHAgents.get(info.GetId()); ok && proxy != nil {
+			t.Fatalf("unexpected sessionSSHAgentProxy %+v (fallback=%q) created from inherited sa-sessionA.sock", proxy.sockPath, proxy.fallbackSock)
+		}
+
+		// When a core metadata file records the real host fallback for sa-sessionA.sock, hostSSHAuthSock resolves back to it!
+		realKr, _ := generateTestEd25519Keyring(t, "real-host")
+		realHostSock := startKeyringUnixSocket(t, sockDir, "real-host.sock", realKr)
+		runDir, err := d.runDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		metaPath, err := corewire.MetadataPath(runDir, "sessionA", "0123456789abcdef")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := corewire.WriteMetadataAtomic(metaPath, corewire.Metadata{
+			ProtoVersion:     corewire.ProtoVersion,
+			SessionID:        "sessionA",
+			RunID:            "0123456789abcdef",
+			SSHAgentSock:     inheritedSock,
+			SSHAgentFallback: realHostSock,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.hostSSHAuthSock(); got != realHostSock {
+			t.Fatalf("d.hostSSHAuthSock() with recorded core fallback = %q, want %q", got, realHostSock)
+		}
+	})
+
+	t.Run("direct_ssh_forward_dial_preserves_loopback_target_host", func(t *testing.T) {
+		fakeSSH := filepath.Join(t.TempDir(), "fake-ssh")
+		script := "#!/bin/sh\n" +
+			"wtarget=\"\"\n" +
+			"while [ $# -gt 0 ]; do\n" +
+			"  if [ \"$1\" = \"-W\" ]; then\n" +
+			"    wtarget=\"$2\"\n" +
+			"    shift 2\n" +
+			"    continue\n" +
+			"  fi\n" +
+			"  shift\n" +
+			"done\n" +
+			"printf 'W=%s\\n' \"$wtarget\"\n"
+		if err := os.WriteFile(fakeSSH, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		oldBin := sshremote.SSHBinary
+		sshremote.SSHBinary = fakeSSH
+		t.Cleanup(func() { sshremote.SSHBinary = oldBin })
+
+		d := meshDaemon(t, "direct-ssh-fwd")
+		sshNodeID := "ssh:box"
+		d.ssh.entries[sshNodeID] = &sshEntry{
+			host: config.SSHHost{
+				ID:   "box",
+				Name: "Box",
+				Host: "box.example.internal",
+				User: "dev",
+				Mode: config.SSHModeDirect,
+			},
+			nodeID:     sshNodeID,
+			activeMode: sshremote.FeatureSSHDirect,
+			link:       protocol.LinkUp,
+		}
+		d.ssh.order = []string{sshNodeID}
+
+		c := dialDaemon(t, d)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		for _, tc := range []struct {
+			reqHost  string
+			reqPort  int32
+			wantAddr string
+		}{
+			{"::1", 3000, "[::1]:3000"},
+			{"[::1]", 3000, "[::1]:3000"},
+			{"127.0.0.1", 3000, "127.0.0.1:3000"},
+			{"", 3000, "localhost:3000"},
+			{"localhost", 5173, "localhost:5173"},
+		} {
+			connected, stream, err := c.ForwardDial(ctx, &protocol.ForwardDial{
+				NodeId: sshNodeID,
+				Host:   tc.reqHost,
+				Port:   tc.reqPort,
+			})
+			if err != nil {
+				t.Fatalf("ForwardDial(host=%q, port=%d): %v", tc.reqHost, tc.reqPort, err)
+			}
+			if connected.GetAddr() != tc.wantAddr {
+				_ = stream.Close()
+				t.Fatalf("ForwardConnected.Addr for host=%q = %q, want %q", tc.reqHost, connected.GetAddr(), tc.wantAddr)
+			}
+			line, rerr := bufio.NewReader(stream).ReadString('\n')
+			_ = stream.Close()
+			if rerr != nil && !errors.Is(rerr, io.EOF) {
+				t.Fatalf("read fake ssh output for host=%q: %v", tc.reqHost, rerr)
+			}
+			if got := strings.TrimSpace(line); got != "W="+tc.wantAddr {
+				t.Fatalf("fake ssh -W arg for host=%q = %q, want %q", tc.reqHost, got, "W="+tc.wantAddr)
+			}
+		}
 	})
 }
 

@@ -44,8 +44,16 @@ func isLocalhostName(host string) bool {
 	return h == "localhost" || strings.HasSuffix(h, ".localhost")
 }
 
-func isForwardLoopbackHost(host string) bool {
+func unbracketForwardHost(host string) string {
 	h := strings.TrimSpace(host)
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		return strings.TrimSpace(h[1 : len(h)-1])
+	}
+	return h
+}
+
+func isForwardLoopbackHost(host string) bool {
+	h := unbracketForwardHost(host)
 	if h == "" || isLocalhostName(h) {
 		return true
 	}
@@ -79,27 +87,7 @@ func validateUnixForwardPath(raw string) (string, error) {
 }
 
 func canonicalizePathWithMissingTail(p string) string {
-	clean := filepath.Clean(strings.TrimSpace(p))
-	if clean == "" || clean == "." {
-		return ""
-	}
-	cur := clean
-	var tail []string
-	for {
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil && resolved != "" {
-			out := filepath.Clean(resolved)
-			for i := len(tail) - 1; i >= 0; i-- {
-				out = filepath.Join(out, tail[i])
-			}
-			return filepath.Clean(out)
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return clean
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-	}
+	return makoenv.CanonicalizePathWithMissingTail(p)
 }
 
 func withinProtectedDir(cand, dir string) bool {
@@ -183,9 +171,10 @@ func (d *Daemon) protectedUnixPaths() (dirs, files []string) {
 		}
 	}
 
-	addFile(d.socket)
-	if d.socket != "" {
-		sockDir := filepath.Clean(filepath.Dir(d.socket))
+	sockPath := d.Socket()
+	addFile(sockPath)
+	if sockPath != "" {
+		sockDir := filepath.Clean(filepath.Dir(sockPath))
 		if strings.HasPrefix(filepath.Base(sockDir), "mako-") || filepath.Base(sockDir) == "run" {
 			addRun(sockDir)
 		}
@@ -347,7 +336,7 @@ func (d *Daemon) handleForwardDial(ctx context.Context, stream *transport.Stream
 		if unixRaw != "" {
 			return errors.New("unix socket forwarding requires makod on the target SSH host")
 		}
-		return d.handleDirectSSHForwardDial(ctx, stream, env, req.GetNodeId(), port)
+		return d.handleDirectSSHForwardDial(ctx, stream, env, req.GetNodeId(), host, port)
 	}
 	if !d.local(req.GetNodeId()) {
 		return d.relayToPeer(ctx, protocol.TypeForwardDial, req, stream)
@@ -418,7 +407,7 @@ func (d *Daemon) handleForwardDial(ctx context.Context, stream *transport.Stream
 }
 
 func dialForwardLoopbackHost(ctx context.Context, host string, port int) (net.Conn, error) {
-	h := strings.TrimSpace(host)
+	h := unbracketForwardHost(host)
 	if h == "" || isLocalhostName(h) {
 		return dialLoopback(ctx, port)
 	}
@@ -435,24 +424,23 @@ func dialForwardLoopbackHost(ctx context.Context, host string, port int) (net.Co
 	return conn, nil
 }
 
-func (d *Daemon) handleDirectSSHForwardDial(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, nodeID string, port int) error {
+func (d *Daemon) handleDirectSSHForwardDial(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, nodeID, targetHost string, port int) error {
 	host, ctrl, _, _, err := d.ssh.directConnInfo(ctx, nodeID)
 	if err != nil {
 		return err
 	}
-	conn, err := sshremote.OpenPortTunnel(ctx, host, ctrl, port)
+	conn, addr, err := sshremote.OpenLoopbackTunnel(ctx, host, ctrl, targetHost, port)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	if err := stream.Send(protocol.TypeForwardConnected, env.GetId(), &protocol.ForwardConnected{
 		Addr: addr,
 	}); err != nil {
 		return err
 	}
 	if err := transport.Splice(ctx, stream, conn); err != nil && !isClosed(err) {
-		d.log.Debug("ssh forward dial ended", "host", host.DisplayName(), "port", port, "err", err)
+		d.log.Debug("ssh forward dial ended", "host", host.DisplayName(), "target", addr, "err", err)
 	}
 	return io.EOF
 }
@@ -914,9 +902,9 @@ func (d *Daemon) handleForwardSSHAgent(ctx context.Context, stream *transport.St
 		return fmt.Errorf("session %q is not running", s.ID())
 	}
 
-	proxy, ok := d.sessionSSHAgents.get(s.ID())
-	if !ok || proxy == nil {
-		return fmt.Errorf("session %q has no dynamic SSH-agent socket", s.ID())
+	proxy, err := d.ensureSessionSSHAgentProxy(s)
+	if err != nil {
+		return err
 	}
 
 	mux := newSSHAgentStreamMux(stream)

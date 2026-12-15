@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,21 +15,24 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/sys/makoenv"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 const (
-	maxSessionSSHAgentSocketBytes = 96
-	sshAgentMuxRequestTimeout     = 60 * time.Second
+	sshAgentMuxRequestTimeout = 60 * time.Second
 )
 
 var errSSHAgentMuxClosed = errors.New("ssh-agent stream mux closed")
 
 // dynamicSSHAgents tracks live per-session dynamic SSH-agent proxies by session ID.
 type dynamicSSHAgents struct {
-	mu sync.Mutex
-	by map[string]*sessionSSHAgentProxy
+	ensureMu sync.Mutex
+	mu       sync.Mutex
+	by       map[string]*sessionSSHAgentProxy
 }
 
 func (m *dynamicSSHAgents) get(sessionID string) (*sessionSSHAgentProxy, bool) {
@@ -82,6 +84,27 @@ func (m *dynamicSSHAgents) closeAll() {
 	}
 }
 
+func (m *dynamicSSHAgents) fallbackForProxySock(sock string) (string, bool) {
+	clean := filepath.Clean(strings.TrimSpace(sock))
+	if clean == "" || clean == "." {
+		return "", false
+	}
+	canon := canonicalizePathWithMissingTail(clean)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.by {
+		if p == nil || p.sockPath == "" {
+			continue
+		}
+		pClean := filepath.Clean(p.sockPath)
+		pCanon := canonicalizePathWithMissingTail(pClean)
+		if sameProtectedPath(clean, pClean) || sameProtectedPath(canon, pCanon) {
+			return p.fallbackSock, true
+		}
+	}
+	return "", false
+}
+
 func sessionSSHAgentFileName(sessionID string) (string, string) {
 	safe := len(sessionID) > 0 && len(sessionID) <= 20
 	for i := 0; safe && i < len(sessionID); i++ {
@@ -100,17 +123,121 @@ func sessionSSHAgentFileName(sessionID string) (string, string) {
 // SSH-agent Unix sockets for runDir, falling back to a short user-owned /tmp
 // path whenever runDir would push socket paths near the 104-byte sun_path limit.
 func sessionSSHAgentDir(runDir string) string {
-	cleanRun := filepath.Clean(runDir)
-	inRun := filepath.Join(cleanRun, "sa")
-	if runtime.GOOS == "windows" {
-		return inRun
+	return makoenv.SessionSSHAgentDir(runDir)
+}
+
+func (d *Daemon) isOwnSSHAgentProxySocket(sock string) bool {
+	s := strings.TrimSpace(sock)
+	if s == "" {
+		return false
 	}
-	sample := filepath.Join(inRun, "sa-0123456789abcdef0123.sock")
-	if len(sample) <= maxSessionSSHAgentSocketBytes {
-		return inRun
+	if makoenv.IsMakoSSHAgentSocket(s, d.dir) {
+		return true
 	}
-	sum := sha256.Sum256([]byte(cleanRun))
-	return filepath.Join("/tmp", fmt.Sprintf("mako-sa-%d-%s", os.Getuid(), hex.EncodeToString(sum[:3])))
+	clean := filepath.Clean(s)
+	canon := canonicalizePathWithMissingTail(clean)
+	if d.sshAgentProxy != "" {
+		pClean := filepath.Clean(d.sshAgentProxy)
+		pCanon := canonicalizePathWithMissingTail(pClean)
+		if sameProtectedPath(clean, pClean) || sameProtectedPath(canon, pCanon) {
+			return true
+		}
+	}
+	if _, ok := d.sessionSSHAgents.fallbackForProxySock(s); ok {
+		return true
+	}
+	return false
+}
+
+// sanitizeHostSSHAuthSock resolves or strips any Mako per-session or sandbox
+// SSH-agent proxy socket path so makod and its sessions never adopt a Mako
+// proxy socket as an upstream fallback.
+func (d *Daemon) sanitizeHostSSHAuthSock(sock string) string {
+	s := strings.TrimSpace(sock)
+	if s == "" || !filepath.IsAbs(s) {
+		return ""
+	}
+	if !d.isOwnSSHAgentProxySocket(s) {
+		return s
+	}
+	if fb, ok := d.sessionSSHAgents.fallbackForProxySock(s); ok {
+		fb = strings.TrimSpace(fb)
+		if fb != "" && filepath.IsAbs(fb) && !d.isOwnSSHAgentProxySocket(fb) {
+			return fb
+		}
+	}
+	resolved := strings.TrimSpace(corewire.ResolveHostSSHAuthSock(s, d.dir))
+	if resolved != "" && filepath.IsAbs(resolved) && !d.isOwnSSHAgentProxySocket(resolved) {
+		return resolved
+	}
+	return ""
+}
+
+// hostSSHAuthSock returns the real host SSH_AUTH_SOCK available to this daemon,
+// or "" when none is configured or when SSH_AUTH_SOCK points to a Mako proxy
+// socket without a recorded real upstream.
+func (d *Daemon) hostSSHAuthSock() string {
+	return d.sanitizeHostSSHAuthSock(os.Getenv("SSH_AUTH_SOCK"))
+}
+
+// resolveLaunchSSHAuthSock resolves the effective upstream SSH_AUTH_SOCK for a
+// new session launch, honoring an explicit launchEnv["SSH_AUTH_SOCK"] entry
+// (including an explicit empty value) before falling back to d.hostSSHAuthSock().
+func (d *Daemon) resolveLaunchSSHAuthSock(launchEnv map[string]string) string {
+	if v, ok := launchEnv["SSH_AUTH_SOCK"]; ok {
+		return d.sanitizeHostSSHAuthSock(v)
+	}
+	return d.hostSSHAuthSock()
+}
+
+// ensureSessionSSHAgentProxy returns the active per-session dynamic SSH-agent
+// proxy for s, starting it on demand (and binding its cleanup to s.Done()) when
+// s was originally launched without a host SSH_AUTH_SOCK.
+func (d *Daemon) ensureSessionSSHAgentProxy(s *session.Session) (*sessionSSHAgentProxy, error) {
+	if s == nil {
+		return nil, errors.New("nil session")
+	}
+	d.sessionSSHAgents.ensureMu.Lock()
+	defer d.sessionSSHAgents.ensureMu.Unlock()
+
+	if proxy, ok := d.sessionSSHAgents.get(s.ID()); ok && proxy != nil && !proxy.isClosed() {
+		return proxy, nil
+	}
+	select {
+	case <-s.Done():
+		return nil, fmt.Errorf("session %q is not running", s.ID())
+	default:
+	}
+	switch s.Info().GetState() {
+	case protocol.StateExited, protocol.StateStopped:
+		return nil, fmt.Errorf("session %q is not running", s.ID())
+	}
+
+	_, _, stopProxy, err := d.startSessionSSHAgentProxy(s.ID(), d.hostSSHAuthSock(), "")
+	if err != nil {
+		return nil, err
+	}
+	proxy, ok := d.sessionSSHAgents.get(s.ID())
+	if !ok || proxy == nil {
+		if stopProxy != nil {
+			stopProxy()
+		}
+		return nil, fmt.Errorf("session %q has no dynamic SSH-agent socket", s.ID())
+	}
+	select {
+	case <-s.Done():
+		stopProxy()
+		return nil, fmt.Errorf("session %q is not running", s.ID())
+	default:
+	}
+	go func() {
+		select {
+		case <-s.Done():
+			stopProxy()
+		case <-proxy.ctx.Done():
+		}
+	}()
+	return proxy, nil
 }
 
 func sessionSSHAgentSocketPath(runDir, sessionID string) (dir, sockPath string) {
@@ -191,15 +318,13 @@ func (d *Daemon) startSessionSSHAgentProxyWithRun(altRunDir, sessionID, fallback
 		return "", "", nil, err
 	}
 
-	fallbackSock = strings.TrimSpace(fallbackSock)
-	if fallbackSock != "" {
-		if !filepath.IsAbs(fallbackSock) || filepath.Clean(fallbackSock) == filepath.Clean(sockPath) {
-			envSock := strings.TrimSpace(os.Getenv("SSH_AUTH_SOCK"))
-			if filepath.IsAbs(envSock) && filepath.Clean(envSock) != filepath.Clean(sockPath) {
-				fallbackSock = envSock
-			} else {
-				fallbackSock = ""
-			}
+	fallbackSock = d.sanitizeHostSSHAuthSock(fallbackSock)
+	if fallbackSock != "" && sameProtectedPath(filepath.Clean(fallbackSock), filepath.Clean(sockPath)) {
+		envSock := d.hostSSHAuthSock()
+		if envSock != "" && !sameProtectedPath(filepath.Clean(envSock), filepath.Clean(sockPath)) {
+			fallbackSock = envSock
+		} else {
+			fallbackSock = ""
 		}
 	}
 
@@ -304,6 +429,12 @@ func (p *sessionSSHAgentProxy) detachMux(mux *sshAgentStreamMux) {
 	}
 }
 
+func (p *sessionSSHAgentProxy) isClosed() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.closed
+}
+
 func (p *sessionSSHAgentProxy) currentMux() *sshAgentStreamMux {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -327,12 +458,6 @@ func (p *sessionSSHAgentProxy) serve() {
 		}
 		go p.serveConn(conn)
 	}
-}
-
-func isSessionBindExtensionFrame(payload []byte) bool {
-	return len(payload) > 5 && payload[0] == protocol.SSHAgentMsgExtension &&
-		bytes.HasPrefix(payload[1:], []byte{0, 0, 0, 24}) &&
-		string(payload[5:29]) == "session-bind@openssh.com"
 }
 
 func (p *sessionSSHAgentProxy) serveConn(conn net.Conn) {
@@ -389,11 +514,11 @@ func (p *sessionSSHAgentProxy) dispatchConnFrame(
 	closeFallback func(),
 	closeMuxSession func(),
 ) []byte {
-	if !protocol.IsAllowedSSHAgentRequest(reqPayload) {
-		return []byte{protocol.SSHAgentMsgFailure}
-	}
 	if mux := p.currentMux(); mux != nil {
 		closeFallback()
+		if !protocol.IsAllowedSSHAgentRequest(reqPayload) {
+			return []byte{protocol.SSHAgentMsgFailure}
+		}
 		if *boundMux != mux {
 			closeMuxSession()
 			*boundMux = mux
@@ -453,7 +578,7 @@ func roundTripPersistentUnixSSHAgent(
 		c := *connPtr
 		rep, err := exchangeSSHAgentFrameOnConn(ctx, c, reqPayload)
 		if err == nil {
-			if isSessionBindExtensionFrame(reqPayload) && len(rep) > 0 && rep[0] != protocol.SSHAgentMsgFailure {
+			if protocol.IsSSHSessionBindExtensionFrame(reqPayload) && len(rep) > 0 && rep[0] != protocol.SSHAgentMsgFailure {
 				*hadSessionBind = true
 			}
 			return rep, nil

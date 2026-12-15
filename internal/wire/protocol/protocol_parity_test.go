@@ -182,3 +182,13 @@ func TestAutoNameRevisionAndOpenSessionRoundTrip(t *testing.T) {
 		t.Fatalf("OpenSession.auto_name round-trip mismatch: %v, err=%v", &got, err)
 	}
 }
+
+func TestForwardRevisionOrdering(t *testing.T) {
+	if protocol.RevisionAutoName != 85 || protocol.RevisionIdleShutdown != 86 || protocol.RevisionDoctor != 87 || protocol.RevisionForward != 88 {
+		t.Fatalf("unexpected sequential revisions: auto=%d idle=%d doctor=%d forward=%d",
+			protocol.RevisionAutoName, protocol.RevisionIdleShutdown, protocol.RevisionDoctor, protocol.RevisionForward)
+	}
+	if protocol.Revision != protocol.RevisionForward {
+		t.Fatalf("protocol.Revision = %d, want RevisionForward (%d)", protocol.Revision, protocol.RevisionForward)
+	}
+}

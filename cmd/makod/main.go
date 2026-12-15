@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/sys/memlimit"
 	"github.com/ironpark/mako/internal/sys/shellenv"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
 // memoryLimit is the least soft limit of the Go runtime's memory: the
@@ -131,6 +132,16 @@ func runMain() int {
 		// Started by launchd or systemd rather than a terminal, it takes the
 		// login shell's PATH, to find the agents it runs.
 		shellenv.Load()
+		// If makod was started or restarted from inside a Mako session terminal,
+		// resolve any inherited sa-<id>.sock back to the recorded real host
+		// SSH_AUTH_SOCK (or unset it) before sanitizing the process environment.
+		if inheritedSock := os.Getenv("SSH_AUTH_SOCK"); makoenv.IsMakoSSHAgentSocket(inheritedSock, dirLock.Dir()) {
+			if resolved := corewire.ResolveHostSSHAuthSock(inheritedSock, dirLock.Dir()); resolved != "" {
+				_ = os.Setenv("SSH_AUTH_SOCK", resolved)
+			} else {
+				_ = os.Unsetenv("SSH_AUTH_SOCK")
+			}
+		}
 		// Strip session-scoped variables inherited from a parent agent terminal so
 		// they cannot leak into unrelated sessions launched by this daemon.
 		agent.SanitizeProcessEnv()

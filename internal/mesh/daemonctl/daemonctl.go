@@ -19,6 +19,7 @@ import (
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonlock"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
@@ -220,14 +221,30 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 	return "", nil, errors.New("could not find makod executable beside this app, in ~/.mako/bin, or on PATH")
 }
 
-// CleanEnv strips GUI viewer/session-only variables that must not leak into a
-// long-lived background daemon.
+// CleanEnv strips GUI viewer/session-only variables (and any Mako per-session
+// or sandbox SSH_AUTH_SOCK proxy socket) that must not leak into a long-lived
+// background daemon.
 func CleanEnv(environ []string) []string {
+	return CleanEnvForDir(environ, "")
+}
+
+// CleanEnvForDir sanitizes environ for a background daemon rooted at dir.
+// If SSH_AUTH_SOCK points to a Mako SSH-agent proxy socket, it resolves it back
+// to any real non-Mako upstream recorded in dir's core metadata or strips it.
+func CleanEnvForDir(environ []string, dir string) []string {
 	out := make([]string, 0, len(environ))
 	for _, entry := range environ {
-		k, _, ok := strings.Cut(entry, "=")
+		k, v, ok := strings.Cut(entry, "=")
 		if ok && strings.HasPrefix(k, "GGUI_") {
 			continue
+		}
+		if ok && (k == "SSH_AUTH_SOCK" || (runtime.GOOS == "windows" && strings.EqualFold(k, "SSH_AUTH_SOCK"))) {
+			if makoenv.IsMakoSSHAgentSocket(v, dir) {
+				if resolved := corewire.ResolveHostSSHAuthSock(v, dir); resolved != "" {
+					out = append(out, k+"="+resolved)
+				}
+				continue
+			}
 		}
 		out = append(out, entry)
 	}
@@ -301,7 +318,7 @@ func Start(ctx context.Context, opts StartOptions) (StartResult, error) {
 	cmd := exec.Command(prog, args...)
 	env := opts.Environ
 	if env == nil {
-		env = CleanEnv(os.Environ())
+		env = CleanEnvForDir(os.Environ(), dir)
 	}
 	cmd.Env = env
 	cmd.Stdout = logFile
