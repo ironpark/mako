@@ -204,9 +204,15 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 		field := ui.TextField(m.overlays.FindText).Placeholder(T("Find")).Name(fieldName).
 			OnChange(func(string) { runQuery() }).
 			OnSubmit(func(string) { runStep(enterForward) }).
+			ClaimKeys(func(ev ggui.KeyEvent) bool {
+				return ev.Key == ggui.KeyTab && m.yieldKeyToKeymap(ev)
+			}).
 			OnKey(func(ev ggui.KeyEvent) bool {
 				if ev.Kind != ggui.KeyPress {
 					return false
+				}
+				if ev.Key == ggui.KeyTab && m.interceptKeymapTabFromWidget(ev) {
+					return true
 				}
 				switch {
 				case ev.Key == ggui.KeyEscape:

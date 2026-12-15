@@ -51,7 +51,7 @@ func window(m *model) ggui.Widget {
 	// The side panels slide open and closed beside the workspace, as the
 	// window's layout document places them (winview.go).
 	main := windowView(m)
-	return widget.Stack(
+	return trackWindowKeyFocus(m, "", widget.Stack(
 		backdropped(m, windowBackdrop, main, ggui.Const(false)),
 		// Outside the document, so that no layout hides it.
 		diffSearchOverlay(m),
@@ -87,7 +87,7 @@ func window(m *model) ggui.Widget {
 		m.toaster,
 		quickOpenDialog(m),
 		extensionsDialog(m),
-	).Expand()
+	).Expand())
 }
 
 // muted is secondary text.
@@ -611,7 +611,7 @@ func emptyState(m *model) ggui.Widget {
 		widget.Text(T("No session open")).Size(16).Weight(ggui.WeightMedium),
 		muted(widget.Text(T("Pick a session in the sidebar, or start an agent on any node in the mesh.")).Size(13)),
 		widget.Box().Height(4),
-		ui.Button(T("New session"), func() { m.openNew("", "") }).Shortcut("cmd+t"),
+		ui.Button(T("New session"), func() { m.openNew("", "") }),
 	).Gap(10).Align(widget.AlignCenter))
 }
 
@@ -647,14 +647,21 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		Name(T("Message")).
 		BindDisabled(disabled).
 		// Tab completes a command, meta prompt, or ghost text suggestion rather
-		// than moving focus on; Escape cancels a running meta prompt.
+		// than moving focus on (unless bound by the window keymap); Escape
+		// cancels a running meta prompt.
 		ClaimKeys(func(ev ggui.KeyEvent) bool {
+			if ev.Key == ggui.KeyTab && m.yieldKeyToKeymap(ev) {
+				return true
+			}
 			if ev.Key == ggui.KeyEscape && plainKey(ev) && state.metaPrompts != nil && ggui.Peek(state.metaPrompts.running) {
 				return true
 			}
 			return m.menuClaims(id, state, ev) || m.ghostClaims(id, state, field.Input(), ev)
 		}).
 		OnKey(func(ev ggui.KeyEvent) bool {
+			if ev.Key == ggui.KeyTab && m.interceptKeymapTabFromWidget(ev) {
+				return true
+			}
 			plain := !ev.Mods.Shift && !ev.Mods.Alt && !ev.Mods.Ctrl && !ev.Mods.Meta
 			if ev.Key == ggui.KeyEscape && plain && m.cancelMetaPrompt(state) {
 				return true
@@ -756,7 +763,7 @@ func composerField(field *ui.TextFieldWidget) ggui.Widget {
 // ghostComposerField is composerField for a session's chat composer: it
 // also paints the agent's inline ghost text suggestion.
 func ghostComposerField(m *model, id string, state *chatState, field *ui.TextFieldWidget, defaultPlaceholder string) ggui.Widget {
-	tracked := state.composerFocus.Attach(inlineField(field))
+	tracked := panePrimaryFocus(m, state.composerFocus.Attach(inlineField(field)))
 	return widget.Box(newGhostField(m, id, state, field, tracked, defaultPlaceholder)).MaxHeight(composerMaxHeight)
 }
 

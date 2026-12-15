@@ -39,6 +39,9 @@ func (t *View) newIME() ggui.IME {
 			}
 		},
 		Commit: func(text string) {
+			if t.shouldSuppressText() {
+				return
+			}
 			t.setIMEText(t.ime.text + text)
 		},
 		Replace: func(before, text, after string) {

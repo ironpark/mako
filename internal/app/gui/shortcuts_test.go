@@ -2,16 +2,21 @@ package gui
 
 import (
 	"encoding/json"
+	"image"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggwd"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/keymap"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -730,4 +735,884 @@ func TestShortcutsSettingsRendersSequencesModesAndKorean(t *testing.T) {
 		return pr.normalized()
 	})
 	p.Frame()
+}
+
+func attachFakeShellSession(t *testing.T, m *model, id, project string) *fakeLink {
+	t.Helper()
+	link := newFakeLink()
+	conn, err := newTermConn(id, link, 80, 24, func() {})
+	if err != nil {
+		t.Fatalf("newTermConn(%s): %v", id, err)
+	}
+	t.Cleanup(func() {
+		close(link.in)
+		conn.Close()
+	})
+	m.sessions.setConn(id, conn)
+	list := append(slices.Clone(m.sessions.peekList()), &protocol.SessionInfo{
+		Id:      id,
+		NodeId:  "n1",
+		Agent:   "shell",
+		Project: project,
+		State:   protocol.StateRunning,
+	})
+	m.sessions.Sessions.Set(list)
+	att := slices.Clone(ggui.Peek(m.sessions.Attached))
+	if !slices.Contains(att, id) {
+		att = append(att, id)
+	}
+	m.sessions.Attached.Set(att)
+	return link
+}
+
+func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.Shortcuts = map[string]string{
+			"toggle_sidebar": "cmd+shift+b",
+		}
+		pr.KeySequences = map[string]string{
+			"ctrl+b>d": "toggle_details",
+			"ctrl+b>p": "mode:passthrough",
+			"ctrl+b>o": "mode:oneshot_pass",
+		}
+		pr.KeyModes = map[string]keymap.ModeConfig{
+			"passthrough": {
+				Exclusive: false,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"n":   "next_tab",
+					"g>z": "zoom_in",
+				},
+			},
+			"oneshot_pass": {
+				Exclusive: false,
+				OneShot:   true,
+				Bindings: map[string]string{
+					"n":   "next_tab",
+					"g>z": "zoom_in",
+				},
+			},
+		}
+		return pr.normalized()
+	})
+	p := newShortcutsProbe(t, m)
+
+	// Enter non-exclusive `passthrough` mode.
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyP)
+	if m.activeKeyMode() != "passthrough" {
+		t.Fatalf("activeKeyMode = %q, want passthrough", m.activeKeyMode())
+	}
+
+	// 1. Built-in 1-step primary shortcuts (cmd+t, cmd+k, cmd+shift+b) and
+	// secondary shortcuts (cmd+shift+p) MUST all fire inside non-exclusive mode!
+	tabsBefore := len(m.layout.peekTabs())
+	p.Key("cmd+t")
+	if len(m.layout.peekTabs()) != tabsBefore+1 {
+		t.Fatalf("cmd+t inside non-exclusive mode failed: tabs = %d, want %d", len(m.layout.peekTabs()), tabsBefore+1)
+	}
+	if m.activeKeyMode() != "passthrough" {
+		t.Fatalf("cmd+t exited sticky passthrough mode: %q", m.activeKeyMode())
+	}
+
+	p.Key("cmd+k")
+	if !ggui.Peek(m.pickers.PaletteOpen) {
+		t.Fatal("cmd+k (command_palette) did not open inside non-exclusive mode")
+	}
+	// While Command Palette dialog is open, first Escape closes Command Palette
+	// without exiting passthrough mode!
+	p.Key("escape")
+	p.Frame()
+	if ggui.Peek(m.pickers.PaletteOpen) {
+		t.Fatal("Escape did not close Command Palette")
+	}
+	if m.activeKeyMode() != "passthrough" {
+		t.Fatalf("closing Command Palette exited passthrough mode: %q", m.activeKeyMode())
+	}
+
+	// Secondary shortcut cmd+shift+p also opens Command Palette in non-exclusive mode.
+	p.Key("cmd+shift+p")
+	if !ggui.Peek(m.pickers.PaletteOpen) {
+		t.Fatal("secondary cmd+shift+p did not open Command Palette in non-exclusive mode")
+	}
+	m.pickers.PaletteOpen.Set(false)
+	p.Frame()
+
+	// 2. Normal-mode multi-step sequence (`ctrl+b>d` -> `toggle_details`) completes
+	// step 1 AND step 2 inside non-exclusive mode!
+	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	p.Key("ctrl+b")
+	if got := m.pendingKeySequence(); got != "ctrl+b" {
+		t.Fatalf("pending sequence = %q, want ctrl+b", got)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyD)
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("normal-mode sequence ctrl+b>d failed to fire inside non-exclusive mode")
+	}
+	if m.activeKeyMode() != "passthrough" {
+		t.Fatalf("normal sequence exited sticky passthrough mode: %q", m.activeKeyMode())
+	}
+
+	// 3. Two-step Escape inside a mode: first Escape cancels pending `g` without
+	// exiting `passthrough`, second Escape exits `passthrough`.
+	p.Type(ggui.Mods{}, ggui.KeyG)
+	if m.pendingKeySequence() != "g" {
+		t.Fatalf("pending = %q, want g", m.pendingKeySequence())
+	}
+	p.Key("escape")
+	if m.pendingKeySequence() != "" {
+		t.Fatalf("first Escape did not cancel pending sequence: %q", m.pendingKeySequence())
+	}
+	if m.activeKeyMode() != "passthrough" {
+		t.Fatalf("first Escape during pending sequence also exited mode: %q", m.activeKeyMode())
+	}
+	p.Key("escape")
+	if m.activeKeyMode() != "" {
+		t.Fatalf("second Escape did not exit mode: %q", m.activeKeyMode())
+	}
+
+	// 4. `one_shot: true` non-exclusive mode (`oneshot_pass`) stays active on
+	// normal-mode 1-step (`cmd+shift+b`) and multi-step (`ctrl+b>d`) fallbacks,
+	// and exits only when a mode binding (`n`) fires!
+	m.openNew("", "")
+	p.Frame()
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyO)
+	if m.activeKeyMode() != "oneshot_pass" {
+		t.Fatalf("activeKeyMode = %q, want oneshot_pass", m.activeKeyMode())
+	}
+	sidebarBefore := ggui.Peek(m.chrome.SidebarOpen)
+	p.Key("cmd+shift+b")
+	if ggui.Peek(m.chrome.SidebarOpen) == sidebarBefore {
+		t.Fatal("cmd+shift+b did not fire inside oneshot_pass")
+	}
+	if m.activeKeyMode() != "oneshot_pass" {
+		t.Fatal("oneshot_pass exited prematurely on 1-step normal fallback")
+	}
+	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyD)
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("ctrl+b>d did not fire inside oneshot_pass")
+	}
+	if m.activeKeyMode() != "oneshot_pass" {
+		t.Fatal("oneshot_pass exited prematurely on multi-step normal fallback")
+	}
+	activeBefore := m.layout.focusedPane().Active
+	p.Type(ggui.Mods{}, ggui.KeyN)
+	if m.layout.focusedPane().Active == activeBefore {
+		t.Fatal("oneshot_pass 'n' did not switch tab")
+	}
+	if m.activeKeyMode() != "" {
+		t.Fatalf("oneshot_pass did not exit after its own mode binding fired: %q", m.activeKeyMode())
+	}
+}
+
+func TestNonExclusiveModeBareKeySuppressesTextLeakageInTerminalEditorAndTextInput(t *testing.T) {
+	var imeUpdates atomic.Int32
+	t.Cleanup(ggui.SetIME(func(h ggui.IMEHandler) ggui.IME {
+		return &countingIMEProxy{h: h, updates: &imeUpdates}
+	}))
+
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.Shortcuts = map[string]string{
+			"toggle_sidebar": "cmd+shift+b",
+		}
+		pr.KeySequences = map[string]string{
+			"ctrl+b>p": "mode:passthrough",
+			"ctrl+b>d": "toggle_details",
+		}
+		pr.KeyModes = map[string]keymap.ModeConfig{
+			"passthrough": {
+				Exclusive: false,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"d": "toggle_details",
+				},
+			},
+		}
+		return pr.normalized()
+	})
+
+	p := newShortcutsProbe(t, m)
+	link1 := attachFakeShellSession(t, m, "s1", "")
+	docID := seedDocTab(m, "/tmp/edit.go", "abc", false)
+	m.showTab(docID)
+	m.showTab("s1")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	p.Frame()
+	link1.typed()
+
+	// 1. Focused Terminal (`s1`): enter `passthrough` mode (`"d": "toggle_details"`).
+	// IME updates stop while bare-key mode is active, `TypeText("d")` toggles
+	// details and sends ZERO bytes to PTY, while unbound `TypeText("x")` sends "x"!
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyP)
+	p.Frame()
+	if m.activeKeyMode() != "passthrough" {
+		t.Fatalf("activeKeyMode = %q, want passthrough", m.activeKeyMode())
+	}
+	imeUpdates.Store(0)
+	p.Frame()
+	if got := imeUpdates.Load(); got != 0 {
+		t.Fatalf("expected SuppressIME to skip terminal IME.Update during bare-key mode, got %d updates", got)
+	}
+
+	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("bare key 'd' did not toggle details while terminal was focused")
+	}
+	if got := link1.typed(); got != "" {
+		t.Fatalf("consumed bare key 'd' leaked %q into focused terminal PTY!", got)
+	}
+
+	p.TypeText(ggui.Mods{}, ggui.KeyX, "x")
+	if got := link1.typed(); got != "x" {
+		t.Fatalf("unbound key 'x' in passthrough mode typed %q, want \"x\"", got)
+	}
+
+	// 2. Focused Code Editor (`docID`): `TypeText("d")` fires `toggle_details`
+	// without inserting "d" into the document, while `TypeText("y")` inserts "y"!
+	m.showTab(docID)
+	p.Frame()
+	docModel := m.layout.docModel(docID)
+	textBefore := ggui.Peek(docModel.text)
+	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
+	p.Frame()
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("bare key 'd' did not toggle details while code editor was focused")
+	}
+	if got := ggui.Peek(docModel.text); got != textBefore {
+		t.Fatalf("consumed bare key 'd' leaked into code editor: got %q, want %q", got, textBefore)
+	}
+	p.TypeText(ggui.Mods{}, ggui.KeyY, "y")
+	p.Frame()
+	if !strings.Contains(ggui.Peek(docModel.text), "y") {
+		t.Fatalf("unbound key 'y' did not insert into code editor: got %q", ggui.Peek(docModel.text))
+	}
+
+	// 3. Focused TextInput (Find bar): `TypeText("d")` fires `toggle_details`
+	// without inserting "d" into FindText, IME updates are suppressed via
+	// textSink parking, and unbound `TypeText("z")` types "z" into FindText!
+	m.openFind()
+	p.Frame()
+	findField, ok := p.FindRole(ggui.RoleTextField, T("Find in file"))
+	if !ok {
+		t.Fatal("could not find Find in file text field")
+	}
+	p.Click(findField.Center())
+	p.Frame()
+
+	imeUpdates.Store(0)
+	p.Frame()
+	if got := imeUpdates.Load(); got != 0 {
+		t.Fatalf("expected TextInput IME disabled via textSink during bare-key mode, got %d updates", got)
+	}
+
+	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
+	p.Frame()
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("bare key 'd' did not toggle details while Find TextInput was focused")
+	}
+	if got := ggui.Peek(m.overlays.FindText); got != "" {
+		t.Fatalf("consumed bare key 'd' leaked %q into Find TextInput!", got)
+	}
+
+	p.TypeText(ggui.Mods{}, ggui.KeyZ, "z")
+	p.Frame()
+	if got := ggui.Peek(m.overlays.FindText); got != "z" {
+		t.Fatalf("unbound key 'z' in passthrough mode gave FindText=%q, want \"z\"", got)
+	}
+
+	// Exit passthrough mode and verify normal sequence second-step TypeText("d")
+	// also suppresses paired text!
+	p.Key("escape")
+	if m.activeKeyMode() != "" {
+		t.Fatalf("Escape did not exit passthrough mode: %q", m.activeKeyMode())
+	}
+	detailsBefore = ggui.Peek(m.chrome.DetailsOpen)
+	p.Key("ctrl+b")
+	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
+	p.Frame()
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("ctrl+b>d did not fire while Find TextInput was focused")
+	}
+	if got := ggui.Peek(m.overlays.FindText); got != "z" {
+		t.Fatalf("sequence step 2 leaked 'd' into Find TextInput: got %q, want \"z\"", got)
+	}
+}
+
+type countingIMEProxy struct {
+	h       ggui.IMEHandler
+	updates *atomic.Int32
+}
+
+func (c *countingIMEProxy) Update(image.Rectangle) (bool, error) {
+	c.updates.Add(1)
+	return false, nil
+}
+func (*countingIMEProxy) Confirm()              {}
+func (*countingIMEProxy) Cancel()               {}
+func (*countingIMEProxy) Rebase(string, string) {}
+func (c *countingIMEProxy) Typed(s string) {
+	if c.h.Commit != nil && s != "" {
+		c.h.Commit(s)
+	}
+}
+
+func TestPaneFocusAndSplitActionsTransferRealKeyboardFocusAcrossTerminals(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.Shortcuts = map[string]string{
+			"toggle_sidebar": "cmd+shift+b",
+		}
+		pr.KeySequences = map[string]string{
+			"ctrl+b>o": "focus_next_pane",
+			"ctrl+b>r": "mode:resize",
+		}
+		pr.KeyModes = map[string]keymap.ModeConfig{
+			"resize": {
+				Exclusive: true,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"h": "focus_pane_left",
+					"l": "focus_pane_right",
+					"v": "split_pane_right",
+				},
+			},
+		}
+		return pr.normalized()
+	})
+
+	p := newShortcutsProbe(t, m)
+	link1 := attachFakeShellSession(t, m, "s1", "")
+	link2 := attachFakeShellSession(t, m, "s2", "")
+	m.showTab("s1")
+	m.showTab("s2")
+	m.splitTab("s2", m.layout.peekFocusGroup(), dropRight)
+	groups := m.layout.peekTree().groups()
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 split panes, got %d", len(groups))
+	}
+	leftPaneID, rightPaneID := groups[0].ID, groups[1].ID
+	m.focusGroup(leftPaneID)
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, leftPaneID)
+	p.Frame()
+	link1.typed()
+	link2.typed()
+
+	// Enable mode-1004 focus reporting on s1 so we also verify focus-out (\x1b[O)
+	// when ctrl+b>o transfers focus to s2!
+	link1.output(t, "\x1b[?1004h")
+	conn1 := m.sessions.connOf("s1")
+	waitFor(t, func() bool {
+		return conn1 != nil
+	})
+	time.Sleep(25 * time.Millisecond)
+	p.Frame()
+	link1.typed()
+
+	// 1. Typing "a" initially goes to left pane terminal s1.
+	p.TypeText(ggui.Mods{}, ggui.KeyA, "a")
+	if got1, got2 := link1.typed(), link2.typed(); got1 != "a" || got2 != "" {
+		t.Fatalf("initial typing: s1=%q s2=%q, want s1=\"a\" s2=\"\"", got1, got2)
+	}
+
+	// 2. Sequence `ctrl+b > o` (`focus_next_pane`): FocusTrap unmounts and MUST
+	// transfer real ggui keyboard focus to right pane terminal s2 instead of
+	// snapping focus (or FocusGroup) back to s1!
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyO)
+	p.Frame()
+	if got := m.layout.peekFocusGroup(); got != rightPaneID {
+		t.Fatalf("FocusGroup after ctrl+b>o = %d, want right pane %d (FocusTrap snapped back!)", got, rightPaneID)
+	}
+	if s1Out := link1.typed(); !strings.Contains(s1Out, "\x1b[O") {
+		t.Fatalf("expected mode-1004 focus-out \\x1b[O on s1 after ctrl+b>o switched panes, got %q", s1Out)
+	}
+	p.TypeText(ggui.Mods{}, ggui.KeyB, "b")
+	if got1, got2 := link1.typed(), link2.typed(); got1 != "" || got2 != "b" {
+		t.Fatalf("typing after ctrl+b>o: s1=%q s2=%q, want s1=\"\" s2=\"b\"", got1, got2)
+	}
+
+	// 3. Sticky exclusive `resize` mode: press `h` (`focus_pane_left`) while
+	// FocusTrap stays mounted, then press `Escape` to exit mode, then type "c":
+	// keyboard focus must land on left pane terminal s1!
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyR)
+	p.Type(ggui.Mods{}, ggui.KeyH)
+	if got := m.layout.peekFocusGroup(); got != leftPaneID {
+		t.Fatalf("FocusGroup after resize 'h' = %d, want %d", got, leftPaneID)
+	}
+	p.Key("escape")
+	p.Frame()
+	if got := m.layout.peekFocusGroup(); got != leftPaneID {
+		t.Fatalf("FocusGroup after Escape from resize mode snapped back to %d, want %d", got, leftPaneID)
+	}
+	link1.typed() // drain focus-in \x1b[I
+	link2.typed()
+	p.TypeText(ggui.Mods{}, ggui.KeyC, "c")
+	if got1, got2 := link1.typed(), link2.typed(); got1 != "c" || got2 != "" {
+		t.Fatalf("typing after sticky mode focus_pane_left + Escape: s1=%q s2=%q, want s1=\"c\" s2=\"\"", got1, got2)
+	}
+
+	// 4. `split_pane_right` inside sticky exclusive mode + `Escape` transfers
+	// keyboard focus to the newly split pane's launch prompt!
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyR)
+	p.Type(ggui.Mods{}, ggui.KeyV) // split_pane_right opens a new launch tab in 3rd pane
+	splitFocusID := m.layout.peekFocusGroup()
+	if splitFocusID == leftPaneID || splitFocusID == rightPaneID {
+		t.Fatalf("split_pane_right did not focus new 3rd pane: got %d", splitFocusID)
+	}
+	p.Key("escape")
+	p.Frame()
+	if got := m.layout.peekFocusGroup(); got != splitFocusID {
+		t.Fatalf("Escape after split_pane_right snapped FocusGroup to %d, want %d", got, splitFocusID)
+	}
+	p.TypeText(ggui.Mods{}, ggui.KeyH, "h")
+	p.TypeText(ggui.Mods{}, ggui.KeyI, "i")
+	p.Frame()
+	launch := m.launchShown()
+	if launch == nil || ggui.Peek(launch.Form).Prompt != "hi" {
+		var gotPrompt string
+		if launch != nil {
+			gotPrompt = ggui.Peek(launch.Form).Prompt
+		}
+		t.Fatalf("typing after split_pane_right did not reach new pane launch prompt: launch=%v prompt=%q", launch, gotPrompt)
+	}
+}
+
+func TestPrefsNormalizePreservesInvalidKeySequencesAndKeyModesVerbatim(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	path, err := prefsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	handEdited := `{
+  "theme": "light",
+  "sequence_timeout_ms": -50,
+  "key_sequences": {
+    "ctrl+b>": "new_session",
+    "ctrl+g": "bogus_unknown_action",
+    "Ctrl+X>a": "next_tab",
+    "ctrl+x>a": "prev_tab"
+  },
+  "key_modes": {
+    "bad mode": {
+      "exclusive": true,
+      "bindings": {
+        "h": "resize_pane_left"
+      }
+    },
+    "resize": {
+      "exclusive": true,
+      "bindings": {
+        "not+a+chord": "resize_pane_left",
+        "l": "unknown_resize_action"
+      }
+    }
+  }
+}`
+	if err := os.WriteFile(path, []byte(handEdited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded := loadPrefs()
+	if loaded.SequenceTimeoutMs != -50 {
+		t.Fatalf("SequenceTimeoutMs = %d, want -50 preserved", loaded.SequenceTimeoutMs)
+	}
+	if len(loaded.KeySequences) != 4 || loaded.KeySequences["ctrl+b>"] != "new_session" || loaded.KeySequences["Ctrl+X>a"] != "next_tab" || loaded.KeySequences["ctrl+x>a"] != "prev_tab" {
+		t.Fatalf("loadPrefs mutated KeySequences: %#v", loaded.KeySequences)
+	}
+	if len(loaded.KeyModes) != 2 || loaded.KeyModes["resize"].Bindings["not+a+chord"] != "resize_pane_left" {
+		t.Fatalf("loadPrefs mutated KeyModes: %#v", loaded.KeyModes)
+	}
+
+	// Saving an unrelated setting (Theme = "dark") MUST NOT erase hand-edited entries!
+	loaded.Theme = "dark"
+	if err := savePrefs(loaded.normalized()); err != nil {
+		t.Fatal(err)
+	}
+	rawBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var savedMap struct {
+		Theme             string                       `json:"theme"`
+		SequenceTimeoutMs int                          `json:"sequence_timeout_ms"`
+		KeySequences      map[string]string            `json:"key_sequences"`
+		KeyModes          map[string]keymap.ModeConfig `json:"key_modes"`
+	}
+	if err := json.Unmarshal(rawBytes, &savedMap); err != nil {
+		t.Fatal(err)
+	}
+	if savedMap.Theme != "dark" || savedMap.SequenceTimeoutMs != -50 || len(savedMap.KeySequences) != 4 || len(savedMap.KeyModes) != 2 {
+		t.Fatalf("savePrefs erased hand-edited keymap entries:\n%s", string(rawBytes))
+	}
+
+	// Settings ▸ Shortcuts sees all validation issues and renders the warning banner!
+	m := newModel(&config.Config{NodeID: "n1", Name: "test", Agents: agentspec.Defaults()}, "")
+	t.Cleanup(func() { m.prefsWriter.wait() })
+	m.settings.Page.Set("settings")
+	m.settings.Section.Set("shortcuts")
+	p := newShortcutsProbe(t, m)
+	if _, ok := p.Semantics().Find(ggui.RoleText, T("Keymap conflicts or invalid bindings were detected. Run `mako keymap conflicts` for details.")); !ok {
+		t.Fatal("Settings -> Shortcuts failed to render warning banner for hand-edited invalid entries")
+	}
+}
+
+func TestTabChordsWorkInFocusedTerminalEditorAndLaunchView(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.KeySequences = map[string]string{
+			"ctrl+tab":       "next_tab",
+			"ctrl+shift+tab": "prev_tab",
+			"ctrl+b>d":       "toggle_details",
+		}
+		return pr.normalized()
+	})
+
+	p := newShortcutsProbe(t, m)
+	link1 := attachFakeShellSession(t, m, "s1", "")
+	docID := seedDocTab(m, "/tmp/tabtest.go", "line1", false)
+	m.showTab("s1")
+	m.showTab(docID)
+	m.openNew("", "") // 3rd tab is a LaunchView (which paints inline RoleOption nodes!)
+	launchID := m.layout.peekActiveTab()
+	m.showTab("s1")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	p.Frame()
+	link1.typed()
+
+	// 1. Focused Terminal (`s1`): `ctrl+tab` switches to `docID` instead of moving
+	// UI focus or sending '\t' to PTY, while plain `tab` still sends '\t' to PTY!
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	if got := link1.typed(); got != "\t" {
+		t.Fatalf("plain Tab on terminal sent %q, want \"\\t\"", got)
+	}
+	p.Key("ctrl+tab")
+	p.Frame()
+	if got := m.layout.peekActiveTab(); got != docID {
+		t.Fatalf("ctrl+tab from focused terminal gave active tab %q, want %q", got, docID)
+	}
+	if got := link1.typed(); got != "" {
+		t.Fatalf("ctrl+tab leaked %q to terminal PTY", got)
+	}
+
+	// 2. Focused Code Editor (`docID`): `ctrl+tab` switches to `launchID` without
+	// indenting the document!
+	p.Key("ctrl+tab")
+	p.Frame()
+	if got := m.layout.peekActiveTab(); got != launchID {
+		t.Fatalf("ctrl+tab from focused code editor gave active tab %q, want %q", got, launchID)
+	}
+	if got := ggui.Peek(m.layout.docModel(docID).text); got != "line1" {
+		t.Fatalf("ctrl+tab modified code editor text: %q", got)
+	}
+
+	// 3. Active LaunchView (`launchID`, which paints inline RoleOption items):
+	// sequences (`ctrl+b>d`) AND `ctrl+shift+tab` work without being blocked by RoleOption!
+	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyD)
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("ctrl+b>d blocked while LaunchView (RoleOption) was visible")
+	}
+	p.Key("ctrl+shift+tab")
+	p.Frame()
+	if got := m.layout.peekActiveTab(); got != docID {
+		t.Fatalf("ctrl+shift+tab from LaunchView gave active tab %q, want %q", got, docID)
+	}
+}
+
+func TestWindowBlurExitsModalModeAndPendingTimerExpiresViaDeadline(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.SequenceTimeoutMs = 100
+		pr.Shortcuts = map[string]string{
+			"toggle_sidebar": "cmd+shift+b",
+		}
+		pr.KeySequences = map[string]string{
+			"ctrl+b>r": "mode:resize",
+		}
+		pr.KeyModes = map[string]keymap.ModeConfig{
+			"resize": {
+				Exclusive: true,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"h":   "resize_pane_left",
+					"g>l": "resize_pane_right",
+				},
+			},
+		}
+		return pr.normalized()
+	})
+	winFocused := ggui.State(true)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return window(m) }, ggui.Sz(1280, 800))
+	p.Setup(func() {
+		setup(m)
+		m.watchWindowKeymapFocus("", winFocused)
+	})
+	shortcuts(p, m)
+	p.Frame()
+	t.Cleanup(p.Close)
+
+	// 1. Enter sticky exclusive mode and begin a pending sequence `g`, then blur
+	// the window: both active mode and pending sequence must exit immediately so
+	// keymapCaptureTrap is never stuck when returning!
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyR)
+	p.Type(ggui.Mods{}, ggui.KeyG)
+	if m.activeKeyMode() != "resize" || m.pendingKeySequence() != "g" || !m.isKeymapGrabbingKeys() {
+		t.Fatalf("pre-blur state: mode=%q pending=%q grabbing=%v", m.activeKeyMode(), m.pendingKeySequence(), m.isKeymapGrabbingKeys())
+	}
+	winFocused.Set(false)
+	p.Frame()
+	if m.activeKeyMode() != "" || m.pendingKeySequence() != "" || m.isKeymapGrabbingKeys() {
+		t.Fatalf("after window blur: mode=%q pending=%q grabbing=%v, want all cleared", m.activeKeyMode(), m.pendingKeySequence(), m.isKeymapGrabbingKeys())
+	}
+
+	// 2. Real wall-clock pending timer uses PendingDeadline() and re-arms on an
+	// early timer wakeup instead of stalling in pending state!
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.SequenceTimeoutMs = 150
+		return pr.normalized()
+	})
+	winFocused.Set(true)
+	p.Frame()
+	p.Key("ctrl+b")
+	if m.pendingKeySequence() != "ctrl+b" {
+		t.Fatalf("expected pending ctrl+b, got %q", m.pendingKeySequence())
+	}
+	st := shortcutStateOf(m)
+	if st.pendingTimer == nil {
+		t.Fatal("expected pendingTimer to be armed")
+	}
+	// Force an early wakeup at 1ms (well before the 150ms PendingDeadline).
+	st.pendingTimer.Reset(time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
+	p.Frame()
+	if got := m.pendingKeySequence(); got != "ctrl+b" {
+		t.Fatalf("early timer wakeup expired sequence prematurely: got %q, want ctrl+b", got)
+	}
+	if st.pendingTimer == nil {
+		t.Fatal("early timer wakeup failed to re-arm pendingTimer for remaining deadline")
+	}
+	waitFor(t, func() bool {
+		p.Frame()
+		return m.pendingKeySequence() == ""
+	})
+}
+
+func TestSecondaryWindowsSupportSequencesAndModalModes(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.Shortcuts = map[string]string{
+			"toggle_sidebar": "cmd+shift+b",
+			"save_file":      "ctrl+b>s",
+		}
+		pr.KeySequences = map[string]string{
+			"ctrl+b>n": "next_tab",
+			"ctrl+b>r": "mode:resize",
+		}
+		pr.KeyModes = map[string]keymap.ModeConfig{
+			"resize": {
+				Exclusive: true,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"l": "resize_pane_right",
+				},
+			},
+		}
+		return pr.normalized()
+	})
+
+	// 1. Detached split-pane window executes multi-step `next_tab` (`ctrl+b>n`)!
+	doc1 := seedDocTab(m, "/tmp/sec1.md", "# One\n", false)
+	doc2 := seedDocTab(m, "/tmp/sec2.md", "# Two\n", false)
+	m.showTab(doc1)
+	m.showTab(doc2)
+	groupID := m.layout.peekFocusGroup()
+	ref := paneRef{Key: m.ws.layoutKey, GroupID: groupID}
+	owner := paneWindowOwner(ref)
+	m.popoutPane(ref)
+
+	pPane := ggui.ProbeBuilder(func() ggui.Widget {
+		m.bindWindowShortcuts(ggui.CurrentHost(), owner, nil, func() (string, string) {
+			if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil {
+				return ref.Key, g.Active
+			}
+			return ref.Key, ""
+		})
+		return detachedPaneRoot(m, ref, func() { m.dockPane(ref) })
+	}, ggui.Sz(800, 500))
+	t.Cleanup(pPane.Close)
+	pPane.Frame()
+
+	activeBefore := m.peekLayoutForKey(ref.Key).group(ref.GroupID).Active
+	pPane.Key("ctrl+b")
+	pPane.Type(ggui.Mods{}, ggui.KeyN)
+	pPane.Frame()
+	if got := m.peekLayoutForKey(ref.Key).group(ref.GroupID).Active; got == activeBefore {
+		t.Fatalf("detached pane window ctrl+b>n did not switch tabs (still %q)", got)
+	}
+	m.dockPane(ref)
+
+	// 2. Space window executes modal `resize` mode (`ctrl+b>r`, `l`, `Escape`)
+	// on its own split layout without mutating the main window!
+	m.Spaces.Set(spaceList{
+		Spaces: []space{{ID: "sp-sec", Name: "Secondary"}},
+	})
+	sw := m.openSpaceWindow("sp-sec")
+	if sw == nil {
+		t.Fatal("openSpaceWindow returned nil")
+	}
+	spKey := sw.peekLayoutKey()
+	m.openNewInKey(spKey, 1, "", "")
+	m.openNewInKey(spKey, 1, "", "")
+	spGroup := m.peekLayoutForKey(spKey).group(1)
+	m.splitTabInKey(spKey, spGroup.Active, 1, dropRight)
+
+	pSpace := ggui.ProbeBuilder(func() ggui.Widget {
+		m.bindWindowShortcuts(ggui.CurrentHost(), sw.spaceID, sw, func() (string, string) {
+			return sw.peekLayoutKey(), m.peekSpaceWindowActiveTab(sw)
+		})
+		return spaceWindowRoot(m, sw)
+	}, ggui.Sz(960, 640))
+	t.Cleanup(pSpace.Close)
+	pSpace.Frame()
+
+	pSpace.Key("ctrl+b")
+	pSpace.Type(ggui.Mods{}, ggui.KeyR)
+	if got := m.activeKeyModeFor(sw.spaceID); got != "resize" {
+		t.Fatalf("space window activeKeyMode = %q, want resize", got)
+	}
+	pSpace.Type(ggui.Mods{}, ggui.KeyL)
+	if got := m.peekLayoutForKey(spKey).Ratio; math.Abs(got-0.55) > 1e-6 {
+		t.Fatalf("space window resize ratio = %.3f, want 0.550", got)
+	}
+	pSpace.Key("escape")
+	if got := m.activeKeyModeFor(sw.spaceID); got != "" {
+		t.Fatalf("Escape did not exit space window modal mode: %q", got)
+	}
+}
+
+func TestKeymapCatalogParityGGWDChordParityDuplicateSelfBannerResetAllAndKoreanConflicts(t *testing.T) {
+	// 1. Single-source-of-truth action catalog parity: every built-in action in
+	// keymap.Actions() has a non-nil GUI handler in m.shortcutAction and label.
+	m := newShortcutsTestModel(t)
+	for _, a := range keymap.Actions() {
+		if m.shortcutAction(a.ID) == nil {
+			t.Errorf("keymap action %q has nil m.shortcutAction handler", a.ID)
+		}
+		if translatedActionLabel(a.ID) == "" {
+			t.Errorf("keymap action %q has empty translatedActionLabel", a.ID)
+		}
+	}
+
+	// 2. ggwd <-> keymap key table & chord parser parity (`abiriadev` Inline #7):
+	// every non-modifier ggwd.Key in 0..ggwd.KeyMax must resolve in keymap with
+	// identical String() and canonical ParseChord output, and vice versa.
+	for wk := ggwd.Key(0); wk <= ggwd.KeyMax; wk++ {
+		if isModifierKey(wk) {
+			continue
+		}
+		name := wk.String()
+		if strings.HasPrefix(name, "Key(") {
+			continue
+		}
+		kk, ok := keymap.KeyFromName(name)
+		if !ok {
+			t.Errorf("ggwd.Key(%d) %q missing from keymap.KeyFromName", wk, name)
+			continue
+		}
+		if kk.String() != name {
+			t.Errorf("key String() drift for %q: keymap=%q vs ggwd=%q", name, kk.String(), name)
+		}
+		wChord, wErr := ggwd.ParseChord("ctrl+" + name)
+		kChord, kErr := keymap.ParseChord("ctrl+" + name)
+		if (wErr == nil) != (kErr == nil) {
+			t.Errorf("ParseChord(\"ctrl+%s\") error drift: ggwd=%v vs keymap=%v", name, wErr, kErr)
+			continue
+		}
+		if wErr == nil && kChord.String() != wChord.String() {
+			t.Errorf("ParseChord(\"ctrl+%s\") canonical drift: keymap=%q vs ggwd=%q", name, kChord.String(), wChord.String())
+		}
+	}
+	for kk := keymap.Key(1); kk.String() != ""; kk++ {
+		name := kk.String()
+		wChord, wErr := ggwd.ParseChord("ctrl+" + name)
+		kChord, kErr := keymap.ParseChord("ctrl+" + name)
+		if wErr != nil || kErr != nil || wChord.String() != kChord.String() {
+			t.Errorf("keymap.Key %q reverse parity with ggwd failed: ggwd=(%q,%v) keymap=(%q,%v)",
+				name, wChord.String(), wErr, kChord.String(), kErr)
+		}
+	}
+
+	// 3. Settings UI duplicate-self conflict banner (`shortcuts`/default + `key_sequences`
+	// binding the same primary action `new_session` to `cmd+t`) renders the warning banner!
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.KeySequences = map[string]string{
+			"cmd+t": "new_session",
+		}
+		return pr.normalized()
+	})
+	m.settings.Page.Set("settings")
+	m.settings.Section.Set("shortcuts")
+	p := newShortcutsProbe(t, m)
+	if _, ok := p.Semantics().Find(ggui.RoleText, T("Keymap conflicts or invalid bindings were detected. Run `mako keymap conflicts` for details.")); !ok {
+		t.Fatal("duplicate-self primary binding (cmd+t -> new_session in default + key_sequences) did not render conflict warning banner")
+	}
+
+	// 4. `resetAllShortcuts()` resets primary overrides while preserving
+	// non-primary and `action:<id>` entries in `Prefs.Shortcuts`.
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.Shortcuts = map[string]string{
+			"toggle_sidebar": "cmd+shift+b",
+			"next_tab":       "ctrl+tab",
+			"action:deploy":  "cmd+shift+y",
+		}
+		pr.KeySequences = nil
+		return pr.normalized()
+	})
+	m.syncShortcuts()
+	m.resetAllShortcuts()
+	gotShortcuts := ggui.Peek(m.Prefs).Shortcuts
+	if _, hasPrimary := gotShortcuts["toggle_sidebar"]; hasPrimary {
+		t.Fatalf("resetAllShortcuts left primary override toggle_sidebar: %#v", gotShortcuts)
+	}
+	if gotShortcuts["next_tab"] != "ctrl+tab" || gotShortcuts["action:deploy"] != "cmd+shift+y" {
+		t.Fatalf("resetAllShortcuts wiped non-primary Shortcuts entries: %#v", gotShortcuts)
+	}
+
+	// 5. Korean localization of conflict descriptions in `keymapBindingRow`:
+	// verify Korean strings render instead of raw English "shadows ..." / "duplicate of ...".
+	i18n.Set("ko")
+	t.Cleanup(func() { i18n.Set("en") })
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.Language = "ko"
+		pr.KeySequences = map[string]string{
+			"ctrl+g":   "focus_pane_right",
+			"ctrl+g>h": "focus_pane_left",
+		}
+		return pr.normalized()
+	})
+	p.Frame()
+	semStr := p.Semantics().String()
+	if strings.Contains(semStr, "shadows ") || strings.Contains(semStr, "shadowed by ") || strings.Contains(semStr, "duplicate of ") {
+		t.Fatalf("untranslated English conflict string rendered in Korean UI:\n%s", semStr)
+	}
+	if !strings.Contains(semStr, "바인딩을 가림") || !strings.Contains(semStr, "바인딩에 가려짐") {
+		t.Fatalf("expected Korean conflict labels in semantics tree:\n%s", semStr)
+	}
 }

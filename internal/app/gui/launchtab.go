@@ -228,9 +228,9 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	suggestion, claim, key := launchCommandMenu(prompt, modelAvailable, skillAvailable, openModel, openSkill)
 	var promptInput *widget.TextInputWidget
 	field := ggui.View(shell, func(sh bool) ggui.Widget {
-		editor := launchField(prompt, sh, start, claim, key)
+		editor := launchField(m, prompt, sh, start, claim, key)
 		promptInput = editor.Input()
-		return composerField(editor)
+		return panePrimaryFocus(m, composerField(editor))
 	})
 	// The accounts' quotas are read as the tab opens, and again once the
 	// window connects, so the warning below needs no visit to Account usage.
@@ -500,14 +500,22 @@ func launchCommandMenu(prompt ggui.Readable[string], models, skills ggui.Readabl
 
 // launchField is the new session's first prompt, which Enter starts it
 // with: an agent's, or a command a shell gets typed at its prompt.
-func launchField(prompt ggui.Binding[string], shell bool, start func(), claim, key func(ggui.KeyEvent) bool) *ui.TextFieldWidget {
+func launchField(m *model, prompt ggui.Binding[string], shell bool, start func(), claim, key func(ggui.KeyEvent) bool) *ui.TextFieldWidget {
 	hint := T("Ask the agent anything. Enter to start")
 	if shell {
 		hint = T("Shell command. Enter to start")
 	}
 	return ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")).
-		ClaimKeys(claim).
+		ClaimKeys(func(ev ggui.KeyEvent) bool {
+			if ev.Key == ggui.KeyTab && m.yieldKeyToKeymap(ev) {
+				return true
+			}
+			return claim != nil && claim(ev)
+		}).
 		OnKey(func(ev ggui.KeyEvent) bool {
+			if ev.Key == ggui.KeyTab && m.interceptKeymapTabFromWidget(ev) {
+				return true
+			}
 			if key(ev) {
 				return true
 			}

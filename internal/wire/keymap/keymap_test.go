@@ -455,3 +455,209 @@ func TestAUserBindingWinsOverADefaultOnItsChord(t *testing.T) {
 		t.Fatalf("cmd+t ran %q, want the user's toggle_details (default: %q)", got, was)
 	}
 }
+
+func TestParsePlusAndGreaterThanEdgeCases(t *testing.T) {
+	// 1. "+", "plus", "=", "equal", "ctrl++", "ctrl+plus" normalize consistently
+	// without implicitly adding Shift on "+", while "shift++" preserves Shift.
+	for _, raw := range []string{"+", "plus", "=", "equal"} {
+		ch, err := keymap.ParseChord(raw)
+		if err != nil {
+			t.Fatalf("ParseChord(%q): %v", raw, err)
+		}
+		if got := ch.String(); got != "equal" {
+			t.Errorf("ParseChord(%q) = %q, want %q", raw, got, "equal")
+		}
+	}
+	for _, raw := range []string{"ctrl++", "ctrl+plus", "ctrl+=", "ctrl+equal"} {
+		ch, err := keymap.ParseChord(raw)
+		if err != nil {
+			t.Fatalf("ParseChord(%q): %v", raw, err)
+		}
+		if got := ch.String(); got != "ctrl+equal" {
+			t.Errorf("ParseChord(%q) = %q, want %q", raw, got, "ctrl+equal")
+		}
+	}
+	shiftPlus, err := keymap.ParseChord("shift++")
+	if err != nil || shiftPlus.String() != "shift+equal" {
+		t.Fatalf("ParseChord(\"shift++\") = (%q, %v), want shift+equal", shiftPlus.String(), err)
+	}
+
+	// 2. Binding literal '>' inside ParseSequence via 'gt', 'greater', or '\>',
+	// while keeping 'ctrl+\>c' parsed as 'ctrl+backslash>c'.
+	seqCases := map[string]string{
+		"ctrl+b>gt":        "ctrl+b>shift+period",
+		"ctrl+b>greater":   "ctrl+b>shift+period",
+		`ctrl+b>\>`:        "ctrl+b>shift+period",
+		`ctrl+b > \> > c`:  "ctrl+b>shift+period>c",
+		`\>`:               "shift+period",
+		"ctrl+b>lt":        "ctrl+b>shift+comma",
+		`ctrl+\>c`:         "ctrl+backslash>c",
+		`ctrl+\ > \>`:      "ctrl+backslash>shift+period",
+		"ctrl+tab":         "ctrl+tab",
+		"ctrl+shift+tab":   "ctrl+shift+tab",
+		"ctrl+b>tab":       "ctrl+b>tab",
+		"ctrl+b>shift+tab": "ctrl+b>shift+tab",
+	}
+	for raw, want := range seqCases {
+		seq, err := keymap.ParseSequence(raw)
+		if err != nil {
+			t.Fatalf("ParseSequence(%q): %v", raw, err)
+		}
+		if got := seq.String(); got != want {
+			t.Errorf("ParseSequence(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestNonExclusiveModeNormalSequencesOneShotAndTwoStepEscape(t *testing.T) {
+	cfg := keymap.FileConfig{
+		SequenceTimeoutMs: 500,
+		Shortcuts: map[string]string{
+			"new_session":   "ctrl+b>c",
+			"action:deploy": "ctrl+b>d",
+		},
+		KeySequences: map[string]string{
+			"ctrl+b>x":  "split_pane_right",
+			"ctrl+x>1":  "focus_pane_left",
+			"ctrl+b>m":  "action:custom_run",
+			"ctrl+tab":  "next_tab",
+			"ctrl+b>gt": "focus_pane_right",
+		},
+		KeyModes: map[string]keymap.ModeConfig{
+			"passthrough": {
+				Exclusive: false,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"n":        "next_tab",
+					"ctrl+b>n": "prev_tab", // shares 'ctrl+b' prefix with normal-mode ctrl+b>c!
+				},
+			},
+			"oneshot_pass": {
+				Exclusive: false,
+				OneShot:   true,
+				Bindings: map[string]string{
+					"n":   "next_tab",
+					"g>g": "focus_pane_up",
+				},
+			},
+			"modonly_pass": {
+				Exclusive: false,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"ctrl+n": "next_tab",
+				},
+			},
+		},
+	}
+	km, err := keymap.Resolve(cfg, "darwin")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if km.HasIssues() {
+		t.Fatalf("unexpected issues: %#v", km.Issues)
+	}
+
+	eng := keymap.NewEngine(km)
+	t0 := time.Date(2026, 5, 2, 10, 0, 0, 0, time.UTC)
+
+	// SuppressesTextInput is false in normal mode and modified-only passthrough mode,
+	// and true when pending or in a bare-key passthrough mode.
+	if eng.SuppressesTextInput(t0) {
+		t.Fatal("SuppressesTextInput should be false in idle normal mode")
+	}
+	eng.EnterMode("modonly_pass")
+	if eng.SuppressesTextInput(t0) {
+		t.Fatal("SuppressesTextInput should be false in modified-only non-exclusive mode")
+	}
+	eng.EnterMode("passthrough")
+	if !eng.SuppressesTextInput(t0) {
+		t.Fatal("SuppressesTextInput should be true in bare-key non-exclusive mode")
+	}
+
+	// 1. Inside non-exclusive `passthrough` mode, normal-mode sequence `ctrl+x>1`
+	// (distinct prefix) completes cleanly without leaving `passthrough` mode.
+	r1 := eng.Step(mustChord(t, "ctrl+x"), t0)
+	if !r1.Consumed || !r1.Pending || eng.ActiveMode() != "passthrough" {
+		t.Fatalf("passthrough ctrl+x step 1 = %#v, mode=%q", r1, eng.ActiveMode())
+	}
+	r2 := eng.Step(mustChord(t, "1"), t0.Add(50*time.Millisecond))
+	if !r2.Consumed || r2.Action != "focus_pane_left" || eng.ActiveMode() != "passthrough" {
+		t.Fatalf("passthrough ctrl+x>1 step 2 = %#v, mode=%q", r2, eng.ActiveMode())
+	}
+
+	// 2. Shared prefix `ctrl+b`: `ctrl+b>n` matches mode's `prev_tab`, while
+	// `ctrl+b>c` falls back to normal mode's `new_session`, and `ctrl+b>gt` (`>`)
+	// falls back to normal mode's `focus_pane_right`!
+	eng.Step(mustChord(t, "ctrl+b"), t0)
+	if res := eng.Step(mustChord(t, "n"), t0.Add(40*time.Millisecond)); !res.Consumed || res.Action != "prev_tab" || eng.ActiveMode() != "passthrough" {
+		t.Fatalf("shared prefix mode match ctrl+b>n = %#v, mode=%q", res, eng.ActiveMode())
+	}
+	eng.Step(mustChord(t, "ctrl+b"), t0)
+	if res := eng.Step(mustChord(t, "c"), t0.Add(40*time.Millisecond)); !res.Consumed || res.Action != "new_session" || eng.ActiveMode() != "passthrough" {
+		t.Fatalf("shared prefix normal fallback ctrl+b>c = %#v, mode=%q", res, eng.ActiveMode())
+	}
+	eng.Step(mustChord(t, "ctrl+b"), t0)
+	if res := eng.Step(mustChord(t, ">"), t0.Add(40*time.Millisecond)); !res.Consumed || res.Action != "focus_pane_right" || eng.ActiveMode() != "passthrough" {
+		t.Fatalf("ctrl+b>gt fallback = %#v, mode=%q", res, eng.ActiveMode())
+	}
+
+	// 3. `one_shot: true` non-exclusive mode (`oneshot_pass`) MUST NOT exit when a
+	// normal-mode fallback (1-step `cmd+k` or multi-step `ctrl+b>c`) fires, and
+	// MUST exit when its own mode binding (`n`) fires!
+	eng.EnterMode("oneshot_pass")
+	if res := eng.Step(mustChord(t, "cmd+k"), t0); !res.Consumed || res.Action != "command_palette" || res.ExitedMode != "" || eng.ActiveMode() != "oneshot_pass" {
+		t.Fatalf("oneshot_pass normal 1-step fallback exited mode: %#v, mode=%q", res, eng.ActiveMode())
+	}
+	eng.Step(mustChord(t, "ctrl+b"), t0)
+	if res := eng.Step(mustChord(t, "d"), t0.Add(30*time.Millisecond)); !res.Consumed || res.Action != "action:deploy" || res.ExitedMode != "" || eng.ActiveMode() != "oneshot_pass" {
+		t.Fatalf("oneshot_pass normal multi-step fallback exited mode: %#v, mode=%q", res, eng.ActiveMode())
+	}
+
+	// 4. Two-step Escape: pressing Escape during a pending sequence `g` inside
+	// `oneshot_pass` cancels ONLY the pending sequence while keeping `oneshot_pass`
+	// active; pressing Escape a second time exits `oneshot_pass`!
+	if res := eng.Step(mustChord(t, "g"), t0); !res.Pending || eng.ActiveMode() != "oneshot_pass" {
+		t.Fatalf("oneshot_pass step 1 'g' = %#v", res)
+	}
+	rCancelSeq := eng.Step(mustChord(t, "escape"), t0.Add(20*time.Millisecond))
+	if !rCancelSeq.Consumed || !rCancelSeq.CancelledSequence || rCancelSeq.ExitedMode != "" || eng.HasPending() || eng.ActiveMode() != "oneshot_pass" {
+		t.Fatalf("first Escape during pending sequence in mode = %#v, pending=%v, mode=%q",
+			rCancelSeq, eng.HasPending(), eng.ActiveMode())
+	}
+	// Now firing mode binding 'n' executes next_tab AND exits oneshot_pass.
+	if res := eng.Step(mustChord(t, "n"), t0.Add(30*time.Millisecond)); !res.Consumed || res.Action != "next_tab" || res.ExitedMode != "oneshot_pass" || eng.ActiveMode() != "" {
+		t.Fatalf("oneshot_pass mode binding 'n' = %#v, mode=%q", res, eng.ActiveMode())
+	}
+}
+
+func TestNormalizeConfigDeterministicKeyModesAndCustomActions(t *testing.T) {
+	// Whitespace-variant duplicate mode keys must normalize deterministically
+	// across repeated runs instead of depending on Go map iteration order.
+	cfg := keymap.FileConfig{
+		Shortcuts: map[string]string{
+			"Action:Run_Tests": " Cmd+Shift+Y ",
+		},
+		KeySequences: map[string]string{
+			"ctrl+b>t": "action:triage",
+		},
+		KeyModes: map[string]keymap.ModeConfig{
+			"resize":  {Description: "canonical", Exclusive: false, Bindings: map[string]string{"h": "resize_pane_left"}},
+			" resize": {Description: "leading-space", Exclusive: true, Bindings: map[string]string{"h": "resize_pane_right"}},
+		},
+	}
+	first := keymap.NormalizeConfig(cfg)
+	for range 30 {
+		got := keymap.NormalizeConfig(cfg)
+		if got.KeyModes["resize"].Description != first.KeyModes["resize"].Description ||
+			got.KeyModes["resize"].Exclusive != first.KeyModes["resize"].Exclusive ||
+			got.KeyModes["resize"].Bindings["h"] != first.KeyModes["resize"].Bindings["h"] {
+			t.Fatalf("NormalizeConfig KeyModes non-deterministic: %#v vs %#v", got.KeyModes, first.KeyModes)
+		}
+	}
+	if got := first.Shortcuts["action:Run_Tests"]; got != "cmd+shift+y" {
+		t.Fatalf("Shortcuts[action:Run_Tests] = %q, want cmd+shift+y", got)
+	}
+	if got := first.KeySequences["ctrl+b>t"]; got != "action:triage" {
+		t.Fatalf("KeySequences[ctrl+b>t] = %q, want action:triage", got)
+	}
+}

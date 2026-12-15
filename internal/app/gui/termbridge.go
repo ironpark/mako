@@ -52,6 +52,9 @@ func newTerminalView(conn *termConn, style func() termview.Style, autoFocus bool
 func (m *model) termStyle() termview.Style {
 	s := termStyleOf(ggui.Peek(m.Prefs), m.termFont)
 	s.YieldChord = m.yieldKeyToKeymap
+	s.InterceptKey = m.interceptKeymapTabFromWidget
 	s.KeyGrabbed = m.isKeymapGrabbingKeys
+	s.SuppressIME = m.shouldSuppressKeymapIME
+	s.SuppressText = m.shouldSuppressKeymapText
 	return s
 }

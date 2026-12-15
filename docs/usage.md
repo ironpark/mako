@@ -396,12 +396,22 @@ The desktop app stores its keyboard bindings in `gui.json` inside `MAKO_HOME`
 `shortcuts` overrides and custom `key_sequences` support multi-step `>` chord
 sequences (such as `"ctrl+b>c"` or `"ctrl+b>%"`) with a configurable pending
 timeout (`sequence_timeout_ms`, default `1500` ms) and live header indicator;
-pressing `Escape` cancels any pending prefix cleanly. `key_modes` defines named
-modal key modes (such as a tmux/Vim-style `resize` or `goto` mode) entered via
-`"mode:<name>"` (or `"mode:enter:<name>"`) with `exclusive` (swallow unmatched
-keys vs pass them through) and `one_shot` (exit automatically after one action
-vs stay sticky) options; every modal mode always exits cleanly on `Escape` (or
-`"mode:exit"`):
+pressing `Escape` cancels any pending prefix cleanly. Note that while a sequence
+prefix (such as `ctrl+b`) is bound, that prefix chord is captured by the window
+to start the sequence and is dropped if the sequence times out, is cancelled, or
+fails to match a follow-up step rather than replaying into the terminal. To bind
+a literal `>` chord inside a sequence, use `"gt"` (or `"\\>"`, e.g.
+`"ctrl+b>gt"`). Modified `Tab` chords such as `"ctrl+tab"` and
+`"ctrl+shift+tab"` can be bound to actions like `"next_tab"` and `"prev_tab"`,
+and custom user action targets may be referenced as `"action:<id>"`. `key_modes`
+defines named modal key modes (such as a tmux/Vim-style `resize` or `goto` mode)
+entered via `"mode:<name>"` (or `"mode:enter:<name>"`) with `exclusive` (swallow
+unmatched keys vs pass them through while keeping built-in shortcuts and
+normal-mode sequences active) and `one_shot` (exit automatically after one mode
+binding vs stay sticky) options; pressing `Escape` while a multi-step sequence
+is pending inside a mode cancels only the pending sequence, and pressing
+`Escape` with no pending sequence (or `"mode:exit"`, or switching away from the
+window) exits the active mode:
 
 ```json
 {

@@ -32,10 +32,13 @@ import (
 // wide characters, Page Up and Down, Enter keeping the line's indent, and
 // Tab indenting the lines of a selection.
 type Style struct {
-	FontSize    float64
-	LineHeight  float64
-	CursorBlink bool
-	YieldChord  func(ev ggui.KeyEvent) bool
+	FontSize     float64
+	LineHeight   float64
+	CursorBlink  bool
+	YieldChord   func(ev ggui.KeyEvent) bool
+	InterceptKey func(ev ggui.KeyEvent) bool
+	SuppressIME  func() bool
+	SuppressText func() bool
 }
 
 // Editor edits a file's text in a grid of monospaced cells.
@@ -802,12 +805,17 @@ func (e *Editor) HandleKey(ev ggui.KeyEvent) {
 		e.blinkFrom = time.Time{}
 		e.input.HandleKey(ev)
 	case ggui.KeyText:
-		if !e.readOnly {
+		if !e.readOnly && !e.shouldSuppressText() {
 			e.blinkFrom = time.Time{}
 			e.input.HandleKey(ev)
 		}
 	case ggui.KeyPress:
 		e.blinkFrom = time.Time{}
+		if e.style != nil {
+			if st := e.style(); st.InterceptKey != nil && st.InterceptKey(ev) {
+				return
+			}
+		}
 		if e.input.EditingState().Composing {
 			e.input.HandleKey(ev)
 			return
@@ -1048,7 +1056,7 @@ func (e *Editor) ClaimsChord(ev ggui.KeyEvent) bool {
 	}
 	if e.style != nil {
 		if st := e.style(); st.YieldChord != nil && st.YieldChord(ev) {
-			return false
+			return ev.Key == ggui.KeyTab
 		}
 	}
 	switch ev.Key {
@@ -1067,10 +1075,34 @@ func (e *Editor) ClaimsChord(ev ggui.KeyEvent) bool {
 	return e.input.ClaimsChord(ev)
 }
 
+func (e *Editor) shouldSuppressIME() bool {
+	if e.style != nil {
+		if st := e.style(); st.SuppressIME != nil && st.SuppressIME() {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Editor) shouldSuppressText() bool {
+	if e.style != nil {
+		if st := e.style(); st.SuppressText != nil && st.SuppressText() {
+			return true
+		}
+	}
+	return false
+}
+
 // HandleTick implements ggui.TickHandler: it runs the platform IME while
 // focused.
 func (e *Editor) HandleTick() bool {
 	if e.readOnly {
+		return false
+	}
+	if e.shouldSuppressIME() {
+		if e.input.EditingState().Composing {
+			e.input.HandleKey(ggui.KeyEvent{Kind: ggui.KeyPress, Key: ggui.KeyEscape})
+		}
 		return false
 	}
 	before := e.input.EditingState()

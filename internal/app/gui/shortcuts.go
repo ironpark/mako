@@ -28,38 +28,28 @@ type shortcutSpec struct {
 	Action string
 }
 
-// shortcutList is what the settings page shows under Shortcuts and what
-// bindShortcuts registers.
-var shortcutList = []shortcutSpec{
-	{ID: "new_session", Chord: "cmd+t", Action: "New session"},
-	{ID: "close_tab", Chord: "cmd+w", Action: "Close tab and session"},
-	{ID: "save_file", Chord: "cmd+s", Action: "Save file"},
-	{ID: "command_palette", Chord: "cmd+k", Action: "Command palette"},
-	{ID: "toggle_preview", Chord: "cmd+shift+v", Action: "Toggle Markdown preview"},
-	{ID: "toggle_chat", Chord: "cmd+shift+j", Action: "Toggle chat and terminal"},
-	{ID: "next_waiting", Chord: "cmd+shift+a", Action: "Next waiting session"},
-	{ID: "allow_approval", Chord: "cmd+enter", Action: "Allow the approval asked for"},
-	{ID: "deny_approval", Chord: "cmd+.", Action: "Deny the approval asked for"},
-	{ID: "toggle_sidebar", Chord: "cmd+b", Action: "Toggle sidebar"},
-	{ID: "toggle_details", Chord: "cmd+shift+d", Action: "Toggle details panel"},
-	{ID: "open_settings", Chord: "cmd+,", Action: "Open settings"},
-	{ID: "quick_open", Chord: "cmd+p", Action: "Go to file"},
-	{ID: "search_project", Chord: "cmd+shift+f", Action: "Search the project"},
-	{ID: "find_in_session", Chord: "cmd+f", Action: "Find in the session"},
-	{ID: "find_next", Chord: "cmd+g", Action: "Next search match"},
-	{ID: "find_prev", Chord: "cmd+shift+g", Action: "Previous search match"},
-	{ID: "next_diff", Chord: "alt+cmd+down", Action: "Next changed file"},
-	{ID: "prev_diff", Chord: "alt+cmd+up", Action: "Previous changed file"},
-	{ID: "open_inbox", Chord: "cmd+shift+i", Action: "Open Needs You inbox"},
-	{ID: "side_question", Chord: "cmd+/", Action: "Ask a side question"},
-	{ID: "zoom_in", Chord: "cmd+=", Action: "Zoom in"},
-	{ID: "zoom_out", Chord: "cmd+-", Action: "Zoom out"},
-	{ID: "zoom_reset", Chord: "cmd+0", Action: "Reset zoom"},
-}
+// shortcutList is derived from keymap.PrimaryActions() as the single source of
+// truth for customizable primary window shortcuts.
+var shortcutList = func() []shortcutSpec {
+	primaries := keymap.PrimaryActions()
+	out := make([]shortcutSpec, len(primaries))
+	for i, a := range primaries {
+		out[i] = shortcutSpec{
+			ID:     a.ID,
+			Chord:  a.Default,
+			Action: a.Label,
+		}
+	}
+	return out
+}()
 
-// secondaryPaletteChord keeps Cmd+Shift+P opening the command palette unless
-// the user customized the palette shortcut or bound Cmd+Shift+P elsewhere.
-const secondaryPaletteChord = "cmd+shift+p"
+var primaryShortcutIDs = func() []string {
+	out := make([]string, len(shortcutList))
+	for i, s := range shortcutList {
+		out[i] = s.ID
+	}
+	return out
+}()
 
 type secondaryShortcut struct {
 	key        string
@@ -68,16 +58,21 @@ type secondaryShortcut struct {
 	defaultRef string
 }
 
-// secondaryShortcuts are extra chords bound alongside an uncustomized primary
-// shortcut unless another action claims the chord (e.g. Cmd+Shift+= and numpad
-// +/-/0 for zoom, and Cmd+Shift+P for the command palette).
-var secondaryShortcuts = []secondaryShortcut{
-	{key: "command_palette_alt", forID: "command_palette", chord: secondaryPaletteChord, defaultRef: "cmd+k"},
-	{key: "zoom_in_shift", forID: "zoom_in", chord: "cmd+shift+=", defaultRef: "cmd+="},
-	{key: "zoom_in_numpad", forID: "zoom_in", chord: "cmd+numpadadd", defaultRef: "cmd+="},
-	{key: "zoom_out_numpad", forID: "zoom_out", chord: "cmd+numpadsubtract", defaultRef: "cmd+-"},
-	{key: "zoom_reset_numpad", forID: "zoom_reset", chord: "cmd+numpad0", defaultRef: "cmd+0"},
-}
+// secondaryShortcuts are derived from keymap.SecondaryShortcuts() as the single
+// source of truth for extra chords bound alongside uncustomized primaries.
+var secondaryShortcuts = func() []secondaryShortcut {
+	secs := keymap.SecondaryShortcuts()
+	out := make([]secondaryShortcut, len(secs))
+	for i, s := range secs {
+		out[i] = secondaryShortcut{
+			key:        s.Key,
+			forID:      s.ForID,
+			chord:      s.Chord,
+			defaultRef: s.DefaultRef,
+		}
+	}
+	return out
+}()
 
 // keymapLiveStatus exposes the live pending-sequence prefix and active modal
 // key mode to the GUI chrome badge and key capture overlay.
@@ -88,9 +83,18 @@ type keymapLiveStatus struct {
 	Pending   string
 }
 
+type shortcutStateKey struct {
+	m     *model
+	owner string
+}
+
 type shortcutState struct {
+	m            *model
+	owner        string
 	host         ggui.Host
 	boundHost    ggui.Host
+	primaryIDs   []string
+	actionLookup func(string) func()
 	handles      []*ggui.ShortcutHandle
 	registered   map[string]string
 	escapeHandle *ggui.ShortcutHandle
@@ -102,30 +106,88 @@ type shortcutState struct {
 	trapOwner    struct{}
 	liveStatus   *ggui.StateValue[keymapLiveStatus]
 
+	suppressText      bool
+	focusedHandler    ggui.KeyHandler
+	restoreFocus      ggui.KeyHandler
+	passthroughTarget ggui.KeyHandler
+	textSink          keymapTextSink
+
 	recording     *ggui.StateValue[string] // action ID being recorded, or ""
 	recordingHint *ggui.StateValue[string] // validation note while recording
 }
 
 var (
-	shortcutStatesMu sync.Mutex
-	shortcutStates   = map[*model]*shortcutState{}
+	shortcutStatesMu   sync.Mutex
+	shortcutStates     = map[shortcutStateKey]*shortcutState{}
+	probeOwnerByModel  = map[*model]string{}
+	activeOwnerByModel = map[*model]string{}
 )
 
-func shortcutStateOf(m *model) *shortcutState {
+func shortcutStateFor(m *model, owner string) *shortcutState {
 	shortcutStatesMu.Lock()
 	defer shortcutStatesMu.Unlock()
-	st := shortcutStates[m]
+	k := shortcutStateKey{m: m, owner: owner}
+	st := shortcutStates[k]
 	if st == nil {
 		km, _ := keymap.Resolve(keymap.FileConfig{}, goruntime.GOOS)
 		st = &shortcutState{
+			m:             m,
+			owner:         owner,
 			engine:        keymap.NewEngine(km),
 			liveStatus:    ggui.State(keymapLiveStatus{}),
 			recording:     ggui.State(""),
 			recordingHint: ggui.State(""),
 		}
-		shortcutStates[m] = st
+		st.textSink = keymapTextSink{m: m, owner: owner, st: st}
+		shortcutStates[k] = st
 	}
 	return st
+}
+
+func shortcutStateOf(m *model) *shortcutState {
+	return shortcutStateFor(m, "")
+}
+
+func noteProbeOwner(m *model, owner string) {
+	shortcutStatesMu.Lock()
+	probeOwnerByModel[m] = owner
+	shortcutStatesMu.Unlock()
+}
+
+func withActiveKeymapOwner[T any](m *model, owner string, fn func() T) T {
+	shortcutStatesMu.Lock()
+	prev, hadPrev := activeOwnerByModel[m]
+	activeOwnerByModel[m] = owner
+	probeOwnerByModel[m] = owner
+	shortcutStatesMu.Unlock()
+	defer func() {
+		shortcutStatesMu.Lock()
+		if hadPrev {
+			activeOwnerByModel[m] = prev
+		} else {
+			delete(activeOwnerByModel, m)
+		}
+		shortcutStatesMu.Unlock()
+	}()
+	return fn()
+}
+
+func currentKeymapOwner(m *model) string {
+	shortcutStatesMu.Lock()
+	active, hasActive := activeOwnerByModel[m]
+	probeOwner := probeOwnerByModel[m]
+	shortcutStatesMu.Unlock()
+	if hasActive {
+		return active
+	}
+	if m.window != nil {
+		return m.focusedWindow()
+	}
+	return probeOwner
+}
+
+func currentShortcutState(m *model) *shortcutState {
+	return shortcutStateFor(m, currentKeymapOwner(m))
 }
 
 func (st *shortcutState) now() time.Time {
@@ -142,7 +204,44 @@ func (st *shortcutState) stopPendingTimer() {
 	}
 }
 
+func (st *shortcutState) armPendingTimer() {
+	st.stopPendingTimer()
+	deadline, ok := st.engine.PendingDeadline()
+	if !ok {
+		return
+	}
+	host := st.host
+	if host == nil {
+		return
+	}
+	wait := max(deadline.Sub(st.now()), time.Millisecond)
+	st.pendingTimer = time.AfterFunc(wait, func() {
+		host.Post(func() {
+			if st.host != host {
+				return
+			}
+			if st.engine.ExpireIfTimedOut(st.now()) {
+				st.syncLiveStatus()
+				return
+			}
+			if st.engine.HasPending() {
+				st.armPendingTimer()
+			}
+		})
+	})
+}
+
+func (st *shortcutState) isGrabbingKeys(recording bool) bool {
+	if recording {
+		return false
+	}
+	ls := ggui.Peek(st.liveStatus)
+	return ls.Pending != "" || (ls.Mode != "" && ls.Exclusive)
+}
+
 func (st *shortcutState) syncLiveStatus() {
+	prev := ggui.Peek(st.liveStatus)
+	wasGrabbing := prev.Pending != "" || (prev.Mode != "" && prev.Exclusive)
 	st.stopPendingTimer()
 	var next keymapLiveStatus
 	if mode, ok := st.engine.ActiveModeInfo(); ok {
@@ -152,40 +251,61 @@ func (st *shortcutState) syncLiveStatus() {
 	}
 	if st.engine.HasPending() {
 		next.Pending = st.engine.Pending().String()
-		if host := st.host; host != nil {
-			timeout := st.engine.Timeout()
-			st.pendingTimer = time.AfterFunc(timeout, func() {
-				host.Post(func() {
-					if st.host != host {
-						return
-					}
-					if st.engine.ExpireIfTimedOut(st.now()) {
-						st.syncLiveStatus()
-					}
-				})
-			})
-		}
+		st.armPendingTimer()
 	}
 	st.liveStatus.Set(next)
+	nowGrabbing := next.Pending != "" || (next.Mode != "" && next.Exclusive)
+	if wasGrabbing && !nowGrabbing && st.m != nil && st.m.layout.pendingPaneFocus != (paneRef{}) {
+		ggui.RepaintAll()
+	}
 }
 
-func (m *model) cleanupShortcuts() {
-	shortcutStatesMu.Lock()
-	st := shortcutStates[m]
-	delete(shortcutStates, m)
-	shortcutStatesMu.Unlock()
-	if st == nil {
-		return
-	}
+func (st *shortcutState) detachHost() {
 	st.stopPendingTimer()
 	st.host = nil
+	st.suppressText = false
+	st.focusedHandler = nil
+	st.restoreFocus = nil
+	st.passthroughTarget = nil
 	for _, h := range st.handles {
 		h.Remove()
 	}
 	st.handles = nil
+	st.registered = nil
 	if st.escapeHandle != nil {
 		st.escapeHandle.Remove()
 		st.escapeHandle = nil
+	}
+}
+
+func (m *model) cleanupShortcutsFor(owner string) {
+	shortcutStatesMu.Lock()
+	k := shortcutStateKey{m: m, owner: owner}
+	st := shortcutStates[k]
+	delete(shortcutStates, k)
+	if probeOwnerByModel[m] == owner {
+		delete(probeOwnerByModel, m)
+	}
+	shortcutStatesMu.Unlock()
+	if st != nil {
+		st.detachHost()
+	}
+}
+
+func (m *model) cleanupShortcuts() {
+	var states []*shortcutState
+	shortcutStatesMu.Lock()
+	for k, st := range shortcutStates {
+		if k.m == m {
+			states = append(states, st)
+			delete(shortcutStates, k)
+		}
+	}
+	delete(probeOwnerByModel, m)
+	delete(activeOwnerByModel, m)
+	shortcutStatesMu.Unlock()
+	for _, st := range states {
+		st.detachHost()
 	}
 }
 
@@ -242,9 +362,12 @@ func (m *model) setShortcut(id, chord string) bool {
 	}
 	m.Prefs.Update(func(p prefs) prefs {
 		next := maps.Clone(p.Shortcuts)
-		if sameShortcutChord(canon, spec.Chord) {
-			delete(next, spec.ID)
-		} else {
+		for k := range next {
+			if s, ok := keymap.LookupAction(k); ok && s.ID == spec.ID {
+				delete(next, k)
+			}
+		}
+		if !sameShortcutChord(canon, spec.Chord) {
 			if next == nil {
 				next = map[string]string{}
 			}
@@ -271,7 +394,11 @@ func (m *model) resetShortcut(id string) {
 			return p
 		}
 		next := maps.Clone(p.Shortcuts)
-		delete(next, spec.ID)
+		for k := range next {
+			if s, ok := keymap.LookupAction(k); ok && s.ID == spec.ID {
+				delete(next, k)
+			}
+		}
 		if len(next) == 0 {
 			next = nil
 		}
@@ -281,94 +408,141 @@ func (m *model) resetShortcut(id string) {
 	m.syncShortcuts()
 }
 
-// resetAllShortcuts restores every primary shortcut to its built-in default.
+// resetAllShortcuts restores every primary shortcut to its built-in default
+// while preserving any non-primary or custom action entries in Prefs.Shortcuts.
 func (m *model) resetAllShortcuts() {
 	m.stopRecordingShortcut()
 	m.Prefs.Update(func(p prefs) prefs {
-		p.Shortcuts = nil
+		if len(p.Shortcuts) == 0 {
+			return p
+		}
+		next := maps.Clone(p.Shortcuts)
+		for k := range next {
+			if spec, ok := keymap.LookupAction(k); ok && spec.WindowPrimary {
+				delete(next, k)
+			}
+		}
+		if len(next) == 0 {
+			next = nil
+		}
+		p.Shortcuts = next
 		return p.normalized()
 	})
 	m.syncShortcuts()
 }
 
-// activeKeyMode returns the name of the currently active modal key mode, or ""
-// in normal mode.
+// activeKeyMode returns the name of the currently active modal key mode on the
+// main window (or active window), or "" in normal mode.
 func (m *model) activeKeyMode() string {
-	if m == nil {
-		return ""
-	}
-	return ggui.Peek(shortcutStateOf(m).liveStatus).Mode
+	return m.activeKeyModeFor(currentKeymapOwner(m))
+}
+
+func (m *model) activeKeyModeFor(owner string) string {
+	return ggui.Peek(shortcutStateFor(m, owner).liveStatus).Mode
 }
 
 // pendingKeySequence returns the canonical pending key sequence prefix (such as
 // "ctrl+b"), or "" when no sequence is in progress.
 func (m *model) pendingKeySequence() string {
-	if m == nil {
-		return ""
-	}
-	return ggui.Peek(shortcutStateOf(m).liveStatus).Pending
+	return m.pendingKeySequenceFor(currentKeymapOwner(m))
 }
 
-// enterKeyMode enters a named modal key mode defined in Prefs.KeyModes.
-func (m *model) enterKeyMode(name string) bool {
-	if m == nil {
-		return false
-	}
-	st := shortcutStateOf(m)
+func (m *model) pendingKeySequenceFor(owner string) string {
+	return ggui.Peek(shortcutStateFor(m, owner).liveStatus).Pending
+}
+
+func (m *model) enterKeyModeFor(owner, name string) bool {
+	st := shortcutStateFor(m, owner)
 	ok := st.engine.EnterMode(name)
 	st.syncLiveStatus()
 	return ok
 }
 
-// exitKeyMode exits any active modal key mode and clears any pending sequence.
-func (m *model) exitKeyMode() bool {
-	if m == nil {
-		return false
-	}
-	st := shortcutStateOf(m)
+func (m *model) exitKeyModeFor(owner string) bool {
+	st := shortcutStateFor(m, owner)
 	ok := st.engine.ExitMode()
 	st.syncLiveStatus()
 	return ok
 }
 
-func (m *model) isKeymapActive() bool {
-	if m == nil {
-		return false
+func (m *model) cancelPendingKeySequenceFor(owner string) bool {
+	st := shortcutStateFor(m, owner)
+	ok := st.engine.CancelPending()
+	st.syncLiveStatus()
+	return ok
+}
+
+func (m *model) watchWindowKeymapFocus(owner string, focused ggui.Readable[bool]) {
+	if focused == nil {
+		return
 	}
-	ls := ggui.Peek(shortcutStateOf(m).liveStatus)
+	ggui.Watch(focused, func(on bool) {
+		if !on {
+			m.exitKeyModeFor(owner)
+		}
+	})
+}
+
+func (m *model) isKeymapActiveFor(owner string) bool {
+	ls := ggui.Peek(shortcutStateFor(m, owner).liveStatus)
 	return ls.Mode != "" || ls.Pending != ""
 }
 
 func (m *model) isKeymapGrabbingKeys() bool {
-	if m == nil || m.isRecordingShortcut() {
+	return m.isKeymapGrabbingKeysFor(currentKeymapOwner(m))
+}
+
+func (m *model) isKeymapGrabbingKeysFor(owner string) bool {
+	return shortcutStateFor(m, owner).isGrabbingKeys(m.isRecordingShortcut())
+}
+
+func (m *model) shouldSuppressKeymapIME() bool {
+	if m.isRecordingShortcut() {
 		return false
 	}
-	ls := ggui.Peek(shortcutStateOf(m).liveStatus)
-	return ls.Pending != "" || (ls.Mode != "" && ls.Exclusive)
+	st := currentShortcutState(m)
+	return st.engine.SuppressesTextInput(st.now())
+}
+
+func (m *model) shouldSuppressKeymapText() bool {
+	return currentShortcutState(m).suppressText
 }
 
 func (m *model) yieldKeyToKeymap(ev ggui.KeyEvent) bool {
-	if m == nil || m.isRecordingShortcut() {
+	return m.yieldKeyToKeymapFor(currentKeymapOwner(m), ev)
+}
+
+func (m *model) yieldKeyToKeymapFor(owner string, ev ggui.KeyEvent) bool {
+	if m.isRecordingShortcut() {
 		return false
 	}
 	ch, ok := keymapChordFromKeyEvent(ev)
 	if !ok {
 		return false
 	}
-	st := shortcutStateOf(m)
+	st := shortcutStateFor(m, owner)
 	return st.engine.ShouldInterceptBeforeWidget(ch, st.now())
+}
+
+func (m *model) interceptKeymapTabFromWidget(ev ggui.KeyEvent) bool {
+	if ev.Kind != ggui.KeyPress || ev.Key != ggui.KeyTab {
+		return false
+	}
+	owner := currentKeymapOwner(m)
+	st := shortcutStateFor(m, owner)
+	return m.handleKeymapKeyEventFor(st.host, owner, st.actionLookup, ev)
 }
 
 func (m *model) isRecordingShortcut() bool {
 	shortcutStatesMu.Lock()
-	st := shortcutStates[m]
+	st := shortcutStates[shortcutStateKey{m: m, owner: ""}]
 	shortcutStatesMu.Unlock()
 	return st != nil && ggui.Peek(st.recording) != ""
 }
 
 func (m *model) stopRecordingShortcut() {
 	shortcutStatesMu.Lock()
-	st := shortcutStates[m]
+	st := shortcutStates[shortcutStateKey{m: m, owner: ""}]
 	shortcutStatesMu.Unlock()
 	if st == nil {
 		return
@@ -394,21 +568,36 @@ func (st *shortcutState) cancelRecording(id string) {
 // bindShortcuts installs the customizable window shortcuts, multi-step sequence
 // and modal key mode interceptor, and Escape-from-Settings handler on host.
 func bindShortcuts(host ggui.Host, m *model) {
-	st := shortcutStateOf(m)
-	st.host = host
-	st.registered = nil
-	st.appliedOnce = false
+	st := m.bindHostKeymap(host, "", primaryShortcutIDs, m.shortcutAction)
 	if st.escapeHandle != nil {
 		st.escapeHandle.Remove()
 	}
 	st.escapeHandle = host.Shortcut("escape", func() {
 		m.handleEscape(host)
 	})
+}
+
+func (m *model) bindHostKeymap(host ggui.Host, owner string, primaryIDs []string, actionLookup func(string) func()) *shortcutState {
+	st := shortcutStateFor(m, owner)
+	st.host = host
+	st.primaryIDs = primaryIDs
+	st.actionLookup = actionLookup
+	st.registered = nil
+	st.appliedOnce = false
+	noteProbeOwner(m, owner)
 	if st.boundHost != host {
 		st.boundHost = host
 		host.OnFrame(func() {
 			if st.host != host {
 				return
+			}
+			noteProbeOwner(m, owner)
+			st.suppressText = false
+			if target := st.restoreFocus; target != nil {
+				st.restoreFocus = nil
+				if !st.shouldParkOnTextSink() && !st.isGrabbingKeys(m.isRecordingShortcut()) && m.layout.pendingPaneFocus == (paneRef{}) {
+					ggui.RequestFocus(target)
+				}
 			}
 			if st.engine.ExpireIfTimedOut(st.now()) {
 				st.syncLiveStatus()
@@ -418,51 +607,92 @@ func bindShortcuts(host ggui.Host, m *model) {
 			if st.host != host {
 				return false
 			}
-			return m.handleKeymapKeyEvent(host, ev)
+			return m.handleKeymapKeyEventFor(host, owner, st.actionLookup, ev)
 		})
 	}
-	m.syncShortcuts()
+	m.syncShortcutState(st, ggui.Peek(m.Prefs))
+	return st
 }
 
-func (m *model) handleKeymapKeyEvent(host ggui.Host, ev ggui.KeyEvent) bool {
-	if m == nil || ev.Kind != ggui.KeyPress || m.isRecordingShortcut() {
+func (m *model) handleKeymapKeyEventFor(host ggui.Host, owner string, actionLookup func(string) func(), ev ggui.KeyEvent) bool {
+	if ev.Kind != ggui.KeyPress || m.isRecordingShortcut() {
 		return false
 	}
-	st := shortcutStateOf(m)
-	now := st.now()
-	if st.engine.ExpireIfTimedOut(now) {
-		st.syncLiveStatus()
+	if actionLookup == nil {
+		actionLookup = m.shortcutAction
 	}
-	if isModifierKey(ev.Key) {
-		return st.engine.HasPending() || st.engine.InExclusiveMode()
-	}
-	ch, ok := keymapChordFromKeyEvent(ev)
-	if !ok {
-		return st.engine.HasPending() || st.engine.InExclusiveMode()
-	}
-	// If a modal popup/dialog (such as Command Palette) is open while no
-	// sequence is mid-flight, let the open dialog own its keys and Escape.
-	if !st.engine.HasPending() && host != nil {
-		if sem := host.Semantics(); sem != nil && escapeCapturedByPopup(sem) {
+	return withActiveKeymapOwner(m, owner, func() bool {
+		st := shortcutStateFor(m, owner)
+		now := st.now()
+		if st.engine.ExpireIfTimedOut(now) {
+			st.syncLiveStatus()
+		}
+		if isModifierKey(ev.Key) {
+			return st.engine.HasPending() || st.engine.InExclusiveMode()
+		}
+		ch, ok := keymapChordFromKeyEvent(ev)
+		if !ok {
+			st.suppressText = false
+			return st.engine.HasPending() || st.engine.InExclusiveMode()
+		}
+		if !st.engine.ShouldInterceptBeforeWidget(ch, now) {
+			st.suppressText = false
 			return false
 		}
-	}
-	if !st.engine.ShouldInterceptBeforeWidget(ch, now) {
-		return false
-	}
-	res := st.engine.Step(ch, now)
-	st.syncLiveStatus()
-	if res.Action != "" {
-		m.executeKeymapAction(res.Action)
-	}
-	return res.Consumed
+		// Only walk the painted semantics tree when ShouldInterceptBeforeWidget
+		// matched and no sequence is mid-flight, so normal typing never scans
+		// semantics while open dialogs and menus still own their keys.
+		if !st.engine.HasPending() && host != nil {
+			if sem := host.Semantics(); sem != nil && escapeCapturedByPopup(sem) {
+				st.suppressText = false
+				return false
+			}
+		}
+		res := st.engine.Step(ch, now)
+		st.syncLiveStatus()
+		if res.Consumed {
+			st.suppressText = true
+			if !ev.Mods.Ctrl && !ev.Mods.Meta && st.focusedHandler != nil && !isSelfManagedTextWidget(st.focusedHandler) {
+				st.restoreFocus = st.focusedHandler
+				ggui.RequestFocus(&st.textSink)
+			}
+		} else {
+			st.suppressText = false
+		}
+		if res.Action != "" {
+			m.executeKeymapActionFor(owner, actionLookup, res.Action)
+		}
+		return res.Consumed
+	})
 }
 
-// syncShortcuts updates host.Shortcut registrations and the keymap engine to
-// match the current prefs.
+func isSelfManagedTextWidget(h ggui.KeyHandler) bool {
+	switch h.(type) {
+	case *terminalView, *codeEditor, *keymapCaptureTrap, *keymapTextSink:
+		return true
+	}
+	return false
+}
+
+// syncShortcuts updates host.Shortcut registrations and keymap engines across
+// the main window and any open secondary windows to match the current prefs.
 func (m *model) syncShortcuts() {
-	st := shortcutStateOf(m)
 	p := ggui.Peek(m.Prefs)
+	_ = shortcutStateOf(m) // ensure main window state exists
+	var states []*shortcutState
+	shortcutStatesMu.Lock()
+	for k, st := range shortcutStates {
+		if k.m == m {
+			states = append(states, st)
+		}
+	}
+	shortcutStatesMu.Unlock()
+	for _, st := range states {
+		m.syncShortcutState(st, p)
+	}
+}
+
+func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 	kmCfg := p.keymapConfig()
 	if !st.appliedOnce || !reflect.DeepEqual(st.appliedCfg, kmCfg) {
 		if resolved, err := keymap.Resolve(kmCfg, goruntime.GOOS); err == nil {
@@ -474,6 +704,14 @@ func (m *model) syncShortcuts() {
 	}
 	if st.host == nil {
 		return
+	}
+	primaryIDs := st.primaryIDs
+	if len(primaryIDs) == 0 {
+		primaryIDs = primaryShortcutIDs
+	}
+	actionLookup := st.actionLookup
+	if actionLookup == nil {
+		actionLookup = m.shortcutAction
 	}
 
 	resolved := st.engine.Keymap()
@@ -487,14 +725,14 @@ func (m *model) syncShortcuts() {
 		return false
 	}
 
-	target := make(map[string]string, len(shortcutList)+len(secondaryShortcuts))
-	for _, spec := range shortcutList {
-		val := shortcutChordOf(p, spec.ID)
+	target := make(map[string]string, len(primaryIDs)+len(secondaryShortcuts))
+	for _, id := range primaryIDs {
+		val := shortcutChordOf(p, id)
 		seq, err := keymap.ParseSequence(val)
-		if err != nil || len(seq.Steps) != 1 || hasSequencePrefix(seq.Steps[0]) {
+		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || hasSequencePrefix(seq.Steps[0]) {
 			continue
 		}
-		target[spec.ID] = seq.Steps[0].String()
+		target[id] = seq.Steps[0].String()
 	}
 	chordClaimed := func(chord string) bool {
 		ch, err := keymap.ParseChord(chord)
@@ -514,6 +752,9 @@ func (m *model) syncShortcuts() {
 		return false
 	}
 	for _, sec := range secondaryShortcuts {
+		if !slices.Contains(primaryIDs, sec.forID) {
+			continue
+		}
 		if !chordClaimed(sec.chord) && sameShortcutChord(shortcutChordOf(p, sec.forID), sec.defaultRef) {
 			target[sec.key] = sec.chord
 		}
@@ -525,12 +766,13 @@ func (m *model) syncShortcuts() {
 		h.Remove()
 	}
 	st.handles = nil
-	for _, spec := range shortcutList {
-		chord, ok := target[spec.ID]
+	owner := st.owner
+	for _, id := range primaryIDs {
+		chord, ok := target[id]
 		if !ok {
 			continue
 		}
-		action := m.shortcutAction(spec.ID)
+		action := actionLookup(id)
 		if action == nil {
 			continue
 		}
@@ -539,10 +781,13 @@ func (m *model) syncShortcuts() {
 		}
 		fn := action
 		st.handles = append(st.handles, st.host.Shortcut(chord, func() {
-			if m.isRecordingShortcut() || m.isKeymapActive() {
+			if m.isRecordingShortcut() || st.isGrabbingKeys(false) {
 				return
 			}
-			fn()
+			withActiveKeymapOwner(m, owner, func() struct{} {
+				fn()
+				return struct{}{}
+			})
 		}))
 	}
 	for _, sec := range secondaryShortcuts {
@@ -550,7 +795,7 @@ func (m *model) syncShortcuts() {
 		if !ok {
 			continue
 		}
-		action := m.shortcutAction(sec.forID)
+		action := actionLookup(sec.forID)
 		if action == nil {
 			continue
 		}
@@ -559,29 +804,35 @@ func (m *model) syncShortcuts() {
 		}
 		fn := action
 		st.handles = append(st.handles, st.host.Shortcut(alt, func() {
-			if m.isRecordingShortcut() || m.isKeymapActive() {
+			if m.isRecordingShortcut() || st.isGrabbingKeys(false) {
 				return
 			}
-			fn()
+			withActiveKeymapOwner(m, owner, func() struct{} {
+				fn()
+				return struct{}{}
+			})
 		}))
 	}
 	st.registered = target
 }
 
-func (m *model) executeKeymapAction(action string) bool {
+func (m *model) executeKeymapActionFor(owner string, actionLookup func(string) func(), action string) bool {
 	if ma, handled, err := keymap.ParseModeAction(action); handled && err == nil {
 		switch ma.Kind {
 		case keymap.ModeActionExit:
-			return m.exitKeyMode()
+			return m.exitKeyModeFor(owner)
 		case keymap.ModeActionEnter:
-			return m.enterKeyMode(ma.Target)
+			return m.enterKeyModeFor(owner, ma.Target)
 		}
 	}
 	id := action
 	if spec, ok := keymap.LookupAction(action); ok {
 		id = spec.ID
 	}
-	fn := m.shortcutAction(id)
+	if actionLookup == nil {
+		actionLookup = m.shortcutAction
+	}
+	fn := actionLookup(id)
 	if fn == nil {
 		return false
 	}
@@ -592,7 +843,10 @@ func (m *model) executeKeymapAction(action string) bool {
 func (m *model) shortcutAction(id string) func() {
 	switch id {
 	case "new_session":
-		return func() { m.openNew("", "") }
+		return func() {
+			m.openNew("", "")
+			m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+		}
 	case "close_tab":
 		return func() {
 			if id := m.layout.peekActiveTab(); id != "" {
@@ -606,7 +860,10 @@ func (m *model) shortcutAction(id string) func() {
 	case "toggle_preview":
 		return m.toggleSelectedPreview
 	case "toggle_chat":
-		return m.toggleChat
+		return func() {
+			m.toggleChat()
+			m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+		}
 	case "open_inbox":
 		return m.toggleInbox
 	case "next_waiting":
@@ -681,6 +938,7 @@ func (m *model) shortcutAction(id string) func() {
 		return func() {
 			if id := m.layout.peekActiveTab(); id != "" {
 				m.closeTab(id)
+				m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
 			}
 		}
 	default:
@@ -693,7 +951,7 @@ func (m *model) closeOpenGraphCtxPopup() bool {
 }
 
 func (m *model) closeOpenGraphCtxPopupIn(sw *spaceWindowState) bool {
-	if m == nil || m.plugins == nil {
+	if m.plugins == nil {
 		return false
 	}
 	closed := false
@@ -725,8 +983,12 @@ func (m *model) handleEscape(host ggui.Host) {
 	if m.isRecordingShortcut() {
 		return
 	}
-	if m.isKeymapActive() {
-		m.exitKeyMode()
+	if m.pendingKeySequenceFor("") != "" {
+		m.cancelPendingKeySequenceFor("")
+		return
+	}
+	if m.isKeymapActiveFor("") {
+		m.exitKeyModeFor("")
 		return
 	}
 	if m.closeOpenGraphCtxPopup() {
@@ -769,8 +1031,6 @@ func escapeCapturedByPopup(sem *ggui.SemTree) bool {
 			if n.Expanded.Open() {
 				return true
 			}
-		case ggui.RoleOption:
-			return true
 		}
 	}
 	return false
@@ -792,28 +1052,193 @@ func escapeCapturedInSemantics(sem *ggui.SemTree) bool {
 	return false
 }
 
-// Key capture overlay & status badge -----------------------------------------
+// Key focus tracker, IME/text sink, capture overlay & status badge -----------
+
+func (st *shortcutState) shouldParkOnTextSink() bool {
+	if st.m == nil || st.m.isRecordingShortcut() || st.isGrabbingKeys(false) {
+		return false
+	}
+	return st.engine.SuppressesTextInput(st.now())
+}
+
+type keymapTextSink struct {
+	m     *model
+	owner string
+	st    *shortcutState
+}
+
+func (*keymapTextSink) TabStop() bool { return false }
+
+func (s *keymapTextSink) ClaimsChord(ev ggui.KeyEvent) bool {
+	if ev.Kind != ggui.KeyPress {
+		return false
+	}
+	if ev.Key == ggui.KeyTab && s.m.yieldKeyToKeymapFor(s.owner, ev) {
+		return true
+	}
+	if target := s.st.passthroughTarget; target != nil {
+		if cc, ok := target.(ggui.ChordClaimer); ok {
+			return cc.ClaimsChord(ev)
+		}
+	}
+	return false
+}
+
+func (s *keymapTextSink) ConsumesKey(ev ggui.KeyEvent) bool {
+	if ev.Kind != ggui.KeyPress {
+		return false
+	}
+	if target := s.st.passthroughTarget; target != nil {
+		if kc, ok := target.(ggui.KeyConsumer); ok {
+			return kc.ConsumesKey(ev)
+		}
+	}
+	return false
+}
+
+func (s *keymapTextSink) HandleKey(ev ggui.KeyEvent) {
+	switch ev.Kind {
+	case ggui.KeyText:
+		if s.st.suppressText {
+			s.st.suppressText = false
+			if target := s.st.restoreFocus; target != nil {
+				s.st.restoreFocus = nil
+				if !s.st.shouldParkOnTextSink() && !s.st.isGrabbingKeys(s.m.isRecordingShortcut()) && s.m.layout.pendingPaneFocus == (paneRef{}) {
+					ggui.RequestFocus(target)
+				}
+			}
+			return
+		}
+		if target := s.st.passthroughTarget; target != nil {
+			target.HandleKey(ev)
+		}
+	case ggui.KeyPress:
+		if ev.Key == ggui.KeyTab && s.m.handleKeymapKeyEventFor(s.st.host, s.owner, s.st.actionLookup, ev) {
+			return
+		}
+		if target := s.st.passthroughTarget; target != nil {
+			target.HandleKey(ev)
+		}
+	}
+}
+
+type windowKeyFocusTracker struct {
+	m     *model
+	owner string
+	child ggui.Widget
+	keys  []ggui.KeyHandler
+}
+
+func trackWindowKeyFocus(m *model, owner string, child ggui.Widget) ggui.Widget {
+	st := shortcutStateFor(m, owner)
+	wrapped := widget.Within(child).OnDown(func(ggui.PointerEvent) {
+		st.passthroughTarget = nil
+	})
+	return &windowKeyFocusTracker{
+		m:     m,
+		owner: owner,
+		child: wrapped,
+	}
+}
+
+func (w *windowKeyFocusTracker) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return w.child.Layout(c, env)
+}
+
+func (w *windowKeyFocusTracker) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if dst == nil {
+		w.child.Paint(nil, r)
+		return
+	}
+	if dst.TakesInput() {
+		noteProbeOwner(w.m, w.owner)
+	}
+	st := shortcutStateFor(w.m, w.owner)
+	mark := dst.HitMark()
+	dst.Paint(w.child, r)
+	w.keys = dst.KeysSince(mark, w.keys[:0])
+
+	var focused ggui.KeyHandler
+	for _, h := range w.keys {
+		if dst.HasFocus(h) {
+			focused = h
+		}
+	}
+	dst.HitKey(ggui.Rct(r.Origin, ggui.Sz(0, 0)), &st.textSink)
+	if focused == nil && dst.HasFocus(&st.textSink) {
+		focused = &st.textSink
+	}
+	st.focusedHandler = focused
+
+	if st.passthroughTarget != nil && !containsKeyHandler(w.keys, st.passthroughTarget) {
+		st.passthroughTarget = nil
+	}
+
+	if st.shouldParkOnTextSink() {
+		if _, isTextInput := focused.(*widget.TextInputWidget); isTextInput {
+			st.passthroughTarget = focused
+			dst.RequestFocus(&st.textSink)
+		}
+		return
+	}
+
+	if target := st.passthroughTarget; target != nil && !st.isGrabbingKeys(w.m.isRecordingShortcut()) {
+		st.passthroughTarget = nil
+		if focused == &st.textSink && w.m.layout.pendingPaneFocus == (paneRef{}) && w.m.layout.focusingPane == (paneRef{}) && containsKeyHandler(w.keys, target) {
+			dst.RequestFocus(target)
+		}
+	}
+}
+
+func containsKeyHandler(list []ggui.KeyHandler, target ggui.KeyHandler) bool {
+	for _, h := range list {
+		if sameKeyHandler(h, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameKeyHandler(a, b ggui.KeyHandler) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb {
+		return false
+	}
+	if ta.Comparable() {
+		return a == b
+	}
+	return reflect.DeepEqual(a, b)
+}
 
 // keyCaptureOverlay installs an invisible keyboard focus scope while a
 // multi-step key sequence is pending or an exclusive modal key mode is active,
 // keeping native IME and focused terminals/editors from swallowing bare keys.
 func keyCaptureOverlay(m *model) ggui.Widget {
-	st := shortcutStateOf(m)
+	return keyCaptureOverlayFor(m, "")
+}
+
+func keyCaptureOverlayFor(m *model, owner string) ggui.Widget {
+	st := shortcutStateFor(m, owner)
+	rec := shortcutStateOf(m).recording
 	grab := ggui.Derived(func() bool {
-		if st.recording.Get() != "" {
+		if rec.Get() != "" {
 			return false
 		}
 		ls := st.liveStatus.Get()
 		return ls.Pending != "" || (ls.Mode != "" && ls.Exclusive)
 	})
 	return ggui.If(grab, func() ggui.Widget {
-		return &keymapCaptureTrap{m: m, st: st}
+		return &keymapCaptureTrap{m: m, owner: owner, st: st}
 	})
 }
 
 type keymapCaptureTrap struct {
-	m  *model
-	st *shortcutState
+	m     *model
+	owner string
+	st    *shortcutState
 }
 
 func (t *keymapCaptureTrap) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
@@ -821,9 +1246,7 @@ func (t *keymapCaptureTrap) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 }
 
 func (t *keymapCaptureTrap) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.FocusTrap(&t.st.trapOwner, func() {
-		t.m.exitKeyMode()
-	}, func(dst *ggui.Canvas) {
+	dst.FocusTrap(&t.st.trapOwner, nil, func(dst *ggui.Canvas) {
 		dst.HitKey(ggui.Rct(r.Origin, ggui.Sz(1, 1)), t)
 	})
 }
@@ -840,13 +1263,17 @@ func (t *keymapCaptureTrap) HandleKey(ev ggui.KeyEvent) {
 	if ev.Kind != ggui.KeyPress {
 		return
 	}
-	t.m.handleKeymapKeyEvent(t.st.host, ev)
+	t.m.handleKeymapKeyEventFor(t.st.host, t.owner, t.st.actionLookup, ev)
 }
 
 // keymapStatusBadge renders a compact chrome pill in the workspace header
 // whenever a multi-step key sequence is pending or a modal key mode is active.
 func keymapStatusBadge(m *model) ggui.Widget {
-	st := shortcutStateOf(m)
+	return keymapStatusBadgeFor(m, "")
+}
+
+func keymapStatusBadgeFor(m *model, owner string) ggui.Widget {
+	st := shortcutStateFor(m, owner)
 	return ggui.View(st.liveStatus, func(ls keymapLiveStatus) ggui.Widget {
 		if ls.Mode == "" && ls.Pending == "" {
 			return widget.Box()
@@ -867,35 +1294,80 @@ func keymapStatusBadge(m *model) ggui.Widget {
 			iconColored("keyboard", skin.AccentBright).Size(13),
 			widget.Text(label).Size(11.5).Weight(ggui.WeightSemibold).Color(skin.AccentBright).NoWrap(),
 		).Gap(5).Align(widget.AlignCenter)).Pad(2, 8).Radius(6).Fill(skin.Surface2).Border(1, skin.BorderAccent)
-		btn := ui.ButtonWith(pill, func() { m.exitKeyMode() }).Ghost().Pad(0).Radius(6).Name(label)
+		btn := ui.ButtonWith(pill, func() { m.exitKeyModeFor(owner) }).Ghost().Pad(0).Radius(6).Name(label)
 		return ui.Tooltip(btn, tip)
 	})
 }
 
 // Chord & sequence normalization & validation --------------------------------
 
+// normalizePrefsKeymap normalizes customizable primary shortcut overrides in
+// cfg.Shortcuts while preserving hand-edited cfg.KeySequences, cfg.KeyModes,
+// and non-default cfg.SequenceTimeoutMs verbatim so user typos and duplicate
+// entries are never silently deleted on load/save and remain visible to
+// Settings UI warning banners and `mako keymap`.
 func normalizePrefsKeymap(cfg keymap.FileConfig) keymap.FileConfig {
-	norm := keymap.NormalizeConfig(cfg)
-	// Ensure platform-aware default equivalence (such as cmd+comma vs cmd+,)
-	// drops redundant overrides identically to legacy normalizeShortcuts.
-	if len(norm.Shortcuts) > 0 {
-		var clean map[string]string
-		for id, seq := range norm.Shortcuts {
-			spec, ok := keymap.LookupAction(id)
+	var out keymap.FileConfig
+	if cfg.SequenceTimeoutMs != 0 && cfg.SequenceTimeoutMs != keymap.DefaultSequenceTimeoutMs {
+		out.SequenceTimeoutMs = cfg.SequenceTimeoutMs
+	}
+	if len(cfg.Shortcuts) > 0 {
+		keys := slices.Collect(maps.Keys(cfg.Shortcuts))
+		slices.Sort(keys)
+		for _, rawID := range keys {
+			rawSeq := cfg.Shortcuts[rawID]
+			seq, err := keymap.ParseNormalSequence(rawSeq)
+			if err != nil {
+				continue
+			}
+			canonSeq := seq.String()
+			if len(seq.Steps) == 1 {
+				if c, ok := canonicalShortcutChord(canonSeq); ok {
+					canonSeq = c
+				}
+			}
+			if _, canonicalAct, handled, err := keymap.ParseCustomAction(rawID); handled {
+				if err != nil {
+					continue
+				}
+				if out.Shortcuts == nil {
+					out.Shortcuts = map[string]string{}
+				}
+				out.Shortcuts[canonicalAct] = canonSeq
+				continue
+			}
+			spec, ok := keymap.LookupAction(rawID)
 			if !ok {
 				continue
 			}
-			if spec.WindowPrimary && sameShortcutChord(seq, spec.Default) {
+			if spec.WindowPrimary && sameShortcutChord(canonSeq, spec.Default) {
 				continue
 			}
-			if clean == nil {
-				clean = map[string]string{}
+			if out.Shortcuts == nil {
+				out.Shortcuts = map[string]string{}
 			}
-			clean[spec.ID] = seq
+			out.Shortcuts[spec.ID] = canonSeq
 		}
-		norm.Shortcuts = clean
 	}
-	return norm
+	if len(cfg.KeySequences) > 0 {
+		out.KeySequences = maps.Clone(cfg.KeySequences)
+	}
+	if len(cfg.KeyModes) > 0 {
+		out.KeyModes = make(map[string]keymap.ModeConfig, len(cfg.KeyModes))
+		for k, mc := range cfg.KeyModes {
+			var bindings map[string]string
+			if len(mc.Bindings) > 0 {
+				bindings = maps.Clone(mc.Bindings)
+			}
+			out.KeyModes[k] = keymap.ModeConfig{
+				Description: mc.Description,
+				Exclusive:   mc.Exclusive,
+				OneShot:     mc.OneShot,
+				Bindings:    bindings,
+			}
+		}
+	}
+	return out
 }
 
 func canonicalShortcutChord(raw string) (string, bool) {
@@ -1030,6 +1502,21 @@ func shortcutConflicts(p prefs) map[string][]string {
 	return out
 }
 
+func coveredByPrimaryConflictBanner(iss keymap.Issue) bool {
+	if iss.Mode != "normal" || iss.Kind != keymap.IssueDuplicateConflict || len(iss.Actions) < 2 {
+		return false
+	}
+	seen := make(map[string]bool, len(iss.Actions))
+	for _, act := range iss.Actions {
+		spec, ok := shortcutByID(act)
+		if !ok || seen[spec.ID] {
+			return false
+		}
+		seen[spec.ID] = true
+	}
+	return true
+}
+
 func translatedActionLabel(action string) string {
 	if ma, handled, err := keymap.ParseModeAction(action); handled && err == nil {
 		switch ma.Kind {
@@ -1039,45 +1526,36 @@ func translatedActionLabel(action string) string {
 			return Tf("Enter %s mode", ma.Target)
 		}
 	}
+	if id, _, handled, err := keymap.ParseCustomAction(action); handled && err == nil {
+		return Tf("Run action %s", id)
+	}
 	if spec, ok := keymap.LookupAction(action); ok {
-		switch spec.ID {
-		case "resize_pane_left":
-			return T("Resize pane left")
-		case "resize_pane_right":
-			return T("Resize pane right")
-		case "resize_pane_up":
-			return T("Resize pane up")
-		case "resize_pane_down":
-			return T("Resize pane down")
-		case "reset_pane_sizes":
-			return T("Equalize pane sizes")
-		case "focus_pane_left":
-			return T("Focus pane left")
-		case "focus_pane_right":
-			return T("Focus pane right")
-		case "focus_pane_up":
-			return T("Focus pane up")
-		case "focus_pane_down":
-			return T("Focus pane down")
-		case "focus_next_pane":
-			return T("Focus next pane")
-		case "focus_prev_pane":
-			return T("Focus previous pane")
-		case "split_pane_right":
-			return T("Split pane right")
-		case "split_pane_down":
-			return T("Split pane down")
-		case "next_tab":
-			return T("Next tab")
-		case "prev_tab":
-			return T("Previous tab")
-		case "detach_tab":
-			return T("Detach tab")
-		default:
-			return T(spec.Label)
-		}
+		return T(spec.Label)
 	}
 	return action
+}
+
+func localizedBindingConflicts(b keymap.ResolvedBinding) []string {
+	if len(b.ConflictDetails) == 0 {
+		return b.Conflicts
+	}
+	out := make([]string, 0, len(b.ConflictDetails))
+	for _, cd := range b.ConflictDetails {
+		names := make([]string, 0, len(cd.Actions))
+		for _, act := range cd.Actions {
+			names = append(names, translatedActionLabel(act))
+		}
+		joined := strings.Join(names, ", ")
+		switch cd.Kind {
+		case keymap.ConflictDuplicate:
+			out = append(out, Tf("Conflicts with %s", joined))
+		case keymap.ConflictShadows:
+			out = append(out, Tf("Shadows %s (%s)", chordLabel(cd.Sequence), joined))
+		case keymap.ConflictShadowedBy:
+			out = append(out, Tf("Shadowed by %s (%s)", chordLabel(cd.Sequence), joined))
+		}
+	}
+	return out
 }
 
 // Settings UI ----------------------------------------------------------------
@@ -1101,16 +1579,20 @@ func shortcutsSettings(m *model) ggui.Widget {
 		conflicts := shortcutConflicts(vs.prefs)
 		resolved, _ := keymap.Resolve(vs.prefs.keymapConfig(), goruntime.GOOS)
 		rows := make([]ggui.Widget, 0, len(shortcutList))
+		anyCustomized := false
 		for _, spec := range shortcutList {
 			effective := shortcutChordOf(vs.prefs, spec.ID)
 			recording := vs.recording == spec.ID
 			customized := !sameShortcutChord(effective, spec.Chord)
+			if customized {
+				anyCustomized = true
+			}
 			otherIDs := conflicts[spec.ID]
 			rows = append(rows, shortcutRow(m, st, spec, effective, recording, customized, otherIDs, vs.hint))
 		}
 
 		var children []ggui.Widget
-		resetAll := ui.Button(T("Reset all to defaults"), m.resetAllShortcuts).Outline().Disabled(len(vs.prefs.Shortcuts) == 0)
+		resetAll := ui.Button(T("Reset all to defaults"), m.resetAllShortcuts).Outline().Disabled(!anyCustomized)
 		children = append(children, widget.Row(widget.Spacer(), resetAll))
 		if len(conflicts) > 0 {
 			banner := widget.Box(widget.Row(
@@ -1121,17 +1603,8 @@ func shortcutsSettings(m *model) ggui.Widget {
 		}
 		hasExtraIssue := false
 		for _, iss := range resolved.Issues {
-			if iss.Mode != "normal" || iss.Kind != keymap.IssueDuplicateConflict {
+			if !coveredByPrimaryConflictBanner(iss) {
 				hasExtraIssue = true
-				break
-			}
-			for _, act := range iss.Actions {
-				if _, ok := shortcutByID(act); !ok {
-					hasExtraIssue = true
-					break
-				}
-			}
-			if hasExtraIssue {
 				break
 			}
 		}
@@ -1217,11 +1690,12 @@ func shortcutsSettings(m *model) ggui.Widget {
 
 func keymapBindingRow(b keymap.ResolvedBinding) ggui.Widget {
 	lines := []ggui.Widget{widget.Text(translatedActionLabel(b.Action)).Size(13.5)}
-	if len(b.Conflicts) > 0 {
-		lines = append(lines, widget.Text(strings.Join(b.Conflicts, " · ")).Size(12).Color(skin.DotWaiting))
+	conflicts := localizedBindingConflicts(b)
+	if len(conflicts) > 0 {
+		lines = append(lines, widget.Text(strings.Join(conflicts, " · ")).Size(12).Color(skin.DotWaiting))
 	}
 	badgeBorder := skin.Border
-	if len(b.Conflicts) > 0 {
+	if len(conflicts) > 0 {
 		badgeBorder = skin.DotWaiting
 	}
 	badge := widget.Box(ui.Kbd(chordLabel(b.Sequence))).Pad(4, 8).Radius(6).Border(1, badgeBorder)

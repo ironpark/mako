@@ -22,10 +22,13 @@ import (
 // with UI-only signals.
 type layoutState struct {
 	// Active workspace panes, tabs, and selection (see layout.go).
-	Selected   *ggui.StateValue[string]      // the tab the current pane shows
-	Tabs       *ggui.StateValue[[]string]    // every pane's tabs, in order
-	Layout     *ggui.StateValue[*layoutNode] // the panes; see layout.go
-	FocusGroup *ggui.StateValue[int]         // the current pane
+	Selected         *ggui.StateValue[string]      // the tab the current pane shows
+	Tabs             *ggui.StateValue[[]string]    // every pane's tabs, in order
+	Layout           *ggui.StateValue[*layoutNode] // the panes; see layout.go
+	FocusGroup       *ggui.StateValue[int]         // the current pane
+	pendingPaneFocus paneRef                       // pane awaiting ggui keyboard focus transfer
+	pendingPaneOwner string                        // window owner ("", spaceID, "pane:...") for pendingPaneFocus
+	focusingPane     paneRef                       // pane whose RequestFocus is in flight this frame
 
 	// Tab and stack drag-and-drop state (see layoutview.go, stackdrag.go).
 	Dragging      *ggui.StateValue[bool]       // a tab is being dragged

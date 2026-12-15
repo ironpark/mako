@@ -76,7 +76,8 @@ func NormalizeConfig(cfg FileConfig) FileConfig {
 
 	// Build normalized mode set first so mode transition actions can be normalized.
 	if len(cfg.KeyModes) > 0 {
-		for rawName, mc := range cfg.KeyModes {
+		for _, rawName := range sortedKeys(cfg.KeyModes) {
+			mc := cfg.KeyModes[rawName]
 			name := strings.TrimSpace(rawName)
 			if ValidateModeName(name) != nil {
 				continue
@@ -113,12 +114,22 @@ func NormalizeConfig(cfg FileConfig) FileConfig {
 	if len(cfg.Shortcuts) > 0 {
 		for _, rawID := range sortedKeys(cfg.Shortcuts) {
 			rawSeq := cfg.Shortcuts[rawID]
-			spec, ok := LookupAction(rawID)
-			if !ok {
-				continue
-			}
 			seq, err := ParseNormalSequence(rawSeq)
 			if err != nil {
+				continue
+			}
+			if _, canonicalAct, handled, err := ParseCustomAction(rawID); handled {
+				if err != nil {
+					continue
+				}
+				if out.Shortcuts == nil {
+					out.Shortcuts = map[string]string{}
+				}
+				out.Shortcuts[canonicalAct] = seq.String()
+				continue
+			}
+			spec, ok := LookupAction(rawID)
+			if !ok {
 				continue
 			}
 			if spec.WindowPrimary {
@@ -163,6 +174,12 @@ func canonicalizeActionSyntax(raw string) (string, bool) {
 		}
 		return ma.Canonical, true
 	}
+	if _, canonical, handled, err := ParseCustomAction(raw); handled {
+		if err != nil {
+			return "", false
+		}
+		return canonical, true
+	}
 	if spec, ok := LookupAction(raw); ok {
 		return spec.ID, true
 	}
@@ -192,6 +209,22 @@ type Issue struct {
 	Message  string    `json:"message"`
 }
 
+// ConflictKind classifies a per-binding conflict entry for UI localization.
+type ConflictKind string
+
+const (
+	ConflictDuplicate  ConflictKind = "duplicate"
+	ConflictShadows    ConflictKind = "shadows"
+	ConflictShadowedBy ConflictKind = "shadowed_by"
+)
+
+// ConflictDetail carries structured conflict metadata for one ResolvedBinding.
+type ConflictDetail struct {
+	Kind     ConflictKind `json:"-"`
+	Sequence string       `json:"-"`
+	Actions  []string     `json:"-"`
+}
+
 // ResolvedBinding is one effective key binding in normal mode or a modal mode.
 type ResolvedBinding struct {
 	Mode       string   `json:"mode"`
@@ -204,16 +237,13 @@ type ResolvedBinding struct {
 	Customized bool     `json:"customized,omitempty"`
 	Conflicts  []string `json:"conflicts,omitempty"`
 
-	parsed Sequence
+	ConflictDetails []ConflictDetail `json:"-"`
+	parsed          Sequence
 }
 
 // ParsedSequence returns the parsed Sequence of b.
 func (b ResolvedBinding) ParsedSequence() Sequence {
-	if len(b.parsed.Steps) > 0 {
-		return b.parsed
-	}
-	seq, _ := ParseSequence(b.Sequence)
-	return seq
+	return b.parsed
 }
 
 // ResolvedMode is one resolved named modal key mode.
@@ -333,6 +363,21 @@ func Resolve(cfg FileConfig, platform string) (ResolvedKeymap, error) {
 				}
 			}
 			return ma.Canonical, true
+		}
+		if _, canonical, handled, err := ParseCustomAction(rawAct); handled {
+			if err != nil {
+				out.Issues = append(out.Issues, Issue{
+					Kind:     IssueUnknownAction,
+					Mode:     modeName,
+					Sequence: seqStr,
+					Display:  FormatLabel(seqStr, plat),
+					Actions:  []string{rawAct},
+					Source:   source,
+					Message:  err.Error(),
+				})
+				return "", false
+			}
+			return canonical, true
 		}
 		spec, ok := LookupAction(rawAct)
 		if !ok {
@@ -626,6 +671,11 @@ func detectModeConflicts(modeName, plat string, bindings []ResolvedBinding, issu
 			}
 			bindings[idx].Conflicts = append(bindings[idx].Conflicts,
 				fmt.Sprintf("duplicate of %s", strings.Join(others, ", ")))
+			bindings[idx].ConflictDetails = append(bindings[idx].ConflictDetails, ConflictDetail{
+				Kind:     ConflictDuplicate,
+				Sequence: bindings[idx].Sequence,
+				Actions:  others,
+			})
 		}
 	}
 
@@ -655,8 +705,18 @@ func detectModeConflicts(modeName, plat string, bindings []ResolvedBinding, issu
 			})
 			bindings[i].Conflicts = append(bindings[i].Conflicts,
 				fmt.Sprintf("shadows %s (%s)", bindings[j].Sequence, bindings[j].Action))
+			bindings[i].ConflictDetails = append(bindings[i].ConflictDetails, ConflictDetail{
+				Kind:     ConflictShadows,
+				Sequence: bindings[j].Sequence,
+				Actions:  []string{bindings[j].Action},
+			})
 			bindings[j].Conflicts = append(bindings[j].Conflicts,
 				fmt.Sprintf("shadowed by %s (%s)", bindings[i].Sequence, bindings[i].Action))
+			bindings[j].ConflictDetails = append(bindings[j].ConflictDetails, ConflictDetail{
+				Kind:     ConflictShadowedBy,
+				Sequence: bindings[i].Sequence,
+				Actions:  []string{bindings[i].Action},
+			})
 		}
 	}
 }

@@ -30,14 +30,25 @@ type StepResult struct {
 	CancelledSequence bool
 }
 
+type pendingScope uint8
+
+const (
+	scopeNone   pendingScope = 0
+	scopeMode   pendingScope = 1 << iota // matches active modal mode's bindings
+	scopeNormal                          // matches normal-mode bindings
+)
+
 // Engine is a deterministic, stateful multi-step key sequence and modal key
-// mode matcher.
+// mode matcher. Prefix chords that enter a pending sequence are claimed by the
+// engine and dropped (not replayed to underlying widgets) if cancelled by
+// Escape, an unmatched follow-up chord, or sequence timeout.
 type Engine struct {
-	km         ResolvedKeymap
-	modes      map[string]ResolvedMode
-	activeMode string
-	pending    []Chord
-	pendingAt  time.Time
+	km           ResolvedKeymap
+	modes        map[string]ResolvedMode
+	activeMode   string
+	pending      []Chord
+	pendingScope pendingScope
+	pendingAt    time.Time
 }
 
 // NewEngine constructs a stateful keymap matcher for km.
@@ -56,13 +67,18 @@ func (e *Engine) ResetKeymap(km ResolvedKeymap) {
 	for _, m := range km.Modes {
 		e.modes[m.Name] = m
 	}
-	e.pending = nil
-	e.pendingAt = time.Time{}
+	e.clearPending()
 	if e.activeMode != "" {
 		if _, ok := e.modes[e.activeMode]; !ok {
 			e.activeMode = ""
 		}
 	}
+}
+
+func (e *Engine) clearPending() {
+	e.pending = nil
+	e.pendingScope = scopeNone
+	e.pendingAt = time.Time{}
 }
 
 // Keymap returns the engine's current ResolvedKeymap.
@@ -104,8 +120,7 @@ func (e *Engine) EnterMode(name string) bool {
 		return false
 	}
 	e.activeMode = name
-	e.pending = nil
-	e.pendingAt = time.Time{}
+	e.clearPending()
 	return true
 }
 
@@ -113,8 +128,7 @@ func (e *Engine) EnterMode(name string) bool {
 func (e *Engine) ExitMode() bool {
 	had := e.activeMode != "" || len(e.pending) > 0
 	e.activeMode = ""
-	e.pending = nil
-	e.pendingAt = time.Time{}
+	e.clearPending()
 	return had
 }
 
@@ -124,8 +138,7 @@ func (e *Engine) CancelPending() bool {
 	if len(e.pending) == 0 {
 		return false
 	}
-	e.pending = nil
-	e.pendingAt = time.Time{}
+	e.clearPending()
 	return true
 }
 
@@ -158,9 +171,41 @@ func (e *Engine) ExpireIfTimedOut(now time.Time) bool {
 		return false
 	}
 	if d := e.Timeout(); d > 0 && !e.pendingAt.IsZero() && !now.IsZero() && now.Sub(e.pendingAt) >= d {
-		e.pending = nil
-		e.pendingAt = time.Time{}
+		e.clearPending()
 		return true
+	}
+	return false
+}
+
+// SuppressesTextInput reports whether native platform IME composition should be
+// disabled at timestamp now so bare/printable keys are delivered as raw key
+// presses rather than swallowed by IME preedit/commit:
+//   - while a multi-step sequence is pending;
+//   - while an exclusive modal key mode is active;
+//   - while a non-exclusive modal key mode that binds any bare/printable
+//     leading key (unmodified non-function key) is active.
+func (e *Engine) SuppressesTextInput(now time.Time) bool {
+	e.ExpireIfTimedOut(now)
+	if len(e.pending) > 0 {
+		return true
+	}
+	if e.activeMode == "" {
+		return false
+	}
+	mode, ok := e.modes[e.activeMode]
+	if !ok {
+		return false
+	}
+	if mode.Exclusive {
+		return true
+	}
+	for _, b := range mode.Bindings {
+		if len(b.parsed.Steps) > 0 {
+			first := b.parsed.Steps[0]
+			if !first.Modified() && !first.Key.IsFunction() {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -218,6 +263,9 @@ func (e *Engine) matchesNormalSequenceOrCustom(press Chord) bool {
 				return true
 			}
 			if b.Source == "shortcuts" {
+				if press.Key == KeyTab {
+					return true
+				}
 				if spec, ok := LookupAction(b.Action); !ok || !spec.WindowPrimary {
 					return true
 				}
@@ -229,32 +277,61 @@ func (e *Engine) matchesNormalSequenceOrCustom(press Chord) bool {
 
 // Step advances the engine by one physical key press at timestamp now.
 func (e *Engine) Step(press Chord, now time.Time) StepResult {
-	if press.Key == KeyNone {
-		return StepResult{ActiveMode: e.activeMode}
-	}
 	e.ExpireIfTimedOut(now)
+	if press.Key == KeyNone {
+		return StepResult{
+			Pending:         e.HasPending(),
+			PendingSequence: e.Pending(),
+			ActiveMode:      e.activeMode,
+		}
+	}
 
 	// 1. Active pending sequence.
 	if len(e.pending) > 0 {
 		if press.IsPlainEscape() {
-			e.pending = nil
-			e.pendingAt = time.Time{}
-			prevMode := e.activeMode
-			if e.activeMode != "" {
-				e.activeMode = ""
-			}
+			e.clearPending()
 			return StepResult{
 				Consumed:          true,
 				ActiveMode:        e.activeMode,
-				ExitedMode:        prevMode,
 				CancelledSequence: true,
 			}
 		}
 		cand := Sequence{Steps: append(slices.Clone(e.pending), press)}
-		bindings := e.activeBindings()
-		hasPrefix, exact, hasExact := matchBindings(bindings, cand, e.km.Platform)
-		if hasPrefix && !hasExact {
+		scope := e.pendingScope
+		if scope == scopeNone {
+			if e.activeMode != "" {
+				scope = scopeMode
+			} else {
+				scope = scopeNormal
+			}
+		}
+
+		var (
+			mPrefix, mHasExact bool
+			mExact             ResolvedBinding
+			nPrefix, nHasExact bool
+			nExact             ResolvedBinding
+		)
+		if scope&scopeMode != 0 && e.activeMode != "" {
+			if mode, ok := e.modes[e.activeMode]; ok {
+				mPrefix, mExact, mHasExact = matchBindings(mode.Bindings, cand, e.km.Platform)
+			}
+		}
+		if scope&scopeNormal != 0 {
+			nPrefix, nExact, nHasExact = matchBindings(e.km.Bindings, cand, e.km.Platform)
+		}
+
+		if mHasExact {
+			e.clearPending()
+			return e.applyAction(mExact.Action, true)
+		}
+		if mPrefix {
+			nextScope := scopeMode
+			if nPrefix && !nHasExact {
+				nextScope |= scopeNormal
+			}
 			e.pending = cand.Steps
+			e.pendingScope = nextScope
 			e.pendingAt = now
 			return StepResult{
 				Consumed:        true,
@@ -263,10 +340,20 @@ func (e *Engine) Step(press Chord, now time.Time) StepResult {
 				ActiveMode:      e.activeMode,
 			}
 		}
-		e.pending = nil
-		e.pendingAt = time.Time{}
-		if hasExact {
-			return e.applyAction(exact.Action, e.activeMode != "")
+		if nPrefix && !nHasExact {
+			e.pending = cand.Steps
+			e.pendingScope = scopeNormal
+			e.pendingAt = now
+			return StepResult{
+				Consumed:        true,
+				Pending:         true,
+				PendingSequence: e.Pending(),
+				ActiveMode:      e.activeMode,
+			}
+		}
+		e.clearPending()
+		if nHasExact {
+			return e.applyAction(nExact.Action, false)
 		}
 		return StepResult{
 			Consumed:          true,
@@ -290,7 +377,14 @@ func (e *Engine) Step(press Chord, now time.Time) StepResult {
 		cand := Sequence{Steps: []Chord{press}}
 		hasPrefix, exact, hasExact := matchBindings(mode.Bindings, cand, e.km.Platform)
 		if hasPrefix && !hasExact {
+			nextScope := scopeMode
+			if !mode.Exclusive {
+				if nPrefix, _, nHasExact := matchBindings(e.km.Bindings, cand, e.km.Platform); nPrefix && !nHasExact {
+					nextScope |= scopeNormal
+				}
+			}
 			e.pending = cand.Steps
+			e.pendingScope = nextScope
 			e.pendingAt = now
 			return StepResult{
 				Consumed:        true,
@@ -313,6 +407,7 @@ func (e *Engine) Step(press Chord, now time.Time) StepResult {
 		nPrefix, nExact, nHasExact := matchBindings(e.km.Bindings, cand, e.km.Platform)
 		if nPrefix && !nHasExact {
 			e.pending = cand.Steps
+			e.pendingScope = scopeNormal
 			e.pendingAt = now
 			return StepResult{
 				Consumed:        true,
@@ -338,6 +433,7 @@ func (e *Engine) Step(press Chord, now time.Time) StepResult {
 	hasPrefix, exact, hasExact := matchBindings(e.km.Bindings, cand, e.km.Platform)
 	if hasPrefix && !hasExact {
 		e.pending = cand.Steps
+		e.pendingScope = scopeNormal
 		e.pendingAt = now
 		return StepResult{
 			Consumed:        true,
@@ -349,15 +445,6 @@ func (e *Engine) Step(press Chord, now time.Time) StepResult {
 		return e.applyAction(exact.Action, false)
 	}
 	return StepResult{Consumed: false}
-}
-
-func (e *Engine) activeBindings() []ResolvedBinding {
-	if e.activeMode != "" {
-		if m, ok := e.modes[e.activeMode]; ok {
-			return m.Bindings
-		}
-	}
-	return e.km.Bindings
 }
 
 func (e *Engine) applyAction(action string, fromActiveMode bool) StepResult {

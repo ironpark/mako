@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -85,14 +86,9 @@ func keymapCmd(args []string, stdout, stderr io.Writer) error {
 }
 
 func keymapInspectCmd(args []string, stdout, stderr io.Writer) error {
-	for _, a := range args {
-		if a == "-h" || a == "--help" {
-			_, err := io.WriteString(stdout, keymapCmdUsage)
-			return err
-		}
-	}
 	fs := flag.NewFlagSet("keymap", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {}
 	cfgPathFlag := fs.String("config", "", "path to gui.json")
 	platformFlag := fs.String("platform", "", "target platform (darwin, linux, windows)")
 	modeFlag := fs.String("mode", "", "filter to normal or a named modal mode")
@@ -101,6 +97,10 @@ func keymapInspectCmd(args []string, stdout, stderr io.Writer) error {
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, err := io.WriteString(stdout, keymapCmdUsage)
+			return err
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -145,20 +145,19 @@ func keymapInspectCmd(args []string, stdout, stderr io.Writer) error {
 }
 
 func keymapConflictsCmd(args []string, stdout, stderr io.Writer) error {
-	for _, a := range args {
-		if a == "-h" || a == "--help" {
-			_, err := io.WriteString(stdout, keymapCmdUsage)
-			return err
-		}
-	}
 	fs := flag.NewFlagSet("keymap conflicts", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {}
 	cfgPathFlag := fs.String("config", "", "path to gui.json")
 	platformFlag := fs.String("platform", "", "target platform (darwin, linux, windows)")
 	modeFlag := fs.String("mode", "", "filter to normal or a named modal mode")
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, err := io.WriteString(stdout, keymapCmdUsage)
+			return err
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -200,19 +199,18 @@ func keymapConflictsCmd(args []string, stdout, stderr io.Writer) error {
 }
 
 func keymapModesCmd(args []string, stdout, stderr io.Writer) error {
-	for _, a := range args {
-		if a == "-h" || a == "--help" {
-			_, err := io.WriteString(stdout, keymapCmdUsage)
-			return err
-		}
-	}
 	fs := flag.NewFlagSet("keymap modes", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {}
 	cfgPathFlag := fs.String("config", "", "path to gui.json")
 	platformFlag := fs.String("platform", "", "target platform (darwin, linux, windows)")
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, err := io.WriteString(stdout, keymapCmdUsage)
+			return err
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -303,7 +301,7 @@ func loadAndResolveKeymap(explicitConfig, platform string) (keymap.ResolvedKeyma
 func filterResolvedKeymap(resolved keymap.ResolvedKeymap, modeFilter string, conflictsOnly bool) ([]keymap.ResolvedBinding, []keymap.ResolvedMode, []keymap.Issue, error) {
 	modeName := strings.TrimSpace(modeFilter)
 	allBindings := make([]keymap.ResolvedBinding, 0, len(resolved.Bindings))
-	var modes []keymap.ResolvedMode
+	modes := []keymap.ResolvedMode{}
 
 	if modeName == "" {
 		allBindings = append(allBindings, resolved.Bindings...)

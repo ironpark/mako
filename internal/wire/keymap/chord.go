@@ -261,6 +261,7 @@ var keyAliases = map[string]Key{
 	"bksp":   KeyBackspace,
 	"-":      KeyMinus,
 	"=":      KeyEqual,
+	"+":      KeyEqual,
 	",":      KeyComma,
 	".":      KeyPeriod,
 	"/":      KeySlash,
@@ -285,25 +286,31 @@ var keyAliases = map[string]Key{
 // shiftedKeyAliases maps US-layout shifted punctuation characters (such as `%`
 // or `"` used in tmux bindings) to their underlying physical key + Shift.
 var shiftedKeyAliases = map[string]Key{
-	"!":  KeyDigit1,
-	"@":  KeyDigit2,
-	"#":  KeyDigit3,
-	"$":  KeyDigit4,
-	"%":  KeyDigit5,
-	"^":  KeyDigit6,
-	"&":  KeyDigit7,
-	"*":  KeyDigit8,
-	"(":  KeyDigit9,
-	")":  KeyDigit0,
-	"_":  KeyMinus,
-	"{":  KeyBracketLeft,
-	"}":  KeyBracketRight,
-	"|":  KeyBackslash,
-	":":  KeySemicolon,
-	"\"": KeyQuote,
-	"<":  KeyComma,
-	"?":  KeySlash,
-	"~":  KeyBackquote,
+	"!":       KeyDigit1,
+	"@":       KeyDigit2,
+	"#":       KeyDigit3,
+	"$":       KeyDigit4,
+	"%":       KeyDigit5,
+	"^":       KeyDigit6,
+	"&":       KeyDigit7,
+	"*":       KeyDigit8,
+	"(":       KeyDigit9,
+	")":       KeyDigit0,
+	"_":       KeyMinus,
+	"{":       KeyBracketLeft,
+	"}":       KeyBracketRight,
+	"|":       KeyBackslash,
+	":":       KeySemicolon,
+	"\"":      KeyQuote,
+	"<":       KeyComma,
+	"lt":      KeyComma,
+	"less":    KeyComma,
+	">":       KeyPeriod,
+	"\\>":     KeyPeriod,
+	"gt":      KeyPeriod,
+	"greater": KeyPeriod,
+	"?":       KeySlash,
+	"~":       KeyBackquote,
 }
 
 // modifierOnlyKeyNames are physical modifier/lock keys that cannot stand as the
@@ -529,7 +536,6 @@ func ParseChord(raw string) (Chord, error) {
 	}
 	if s == "+" {
 		c.Key = KeyEqual
-		c.Mods.Shift = true
 		return c, nil
 	}
 	rawParts := strings.Split(s, "+")
@@ -595,12 +601,14 @@ type Sequence struct {
 
 // ParseSequence parses a single chord or multi-step '>' key sequence,
 // normalizing whitespace and modifier order across every step.
+// To bind '>' (Shift+Period) inside a sequence, use "gt", "greater",
+// "shift+.", "shift+period", or escape it as `\>`.
 func ParseSequence(raw string) (Sequence, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return Sequence{}, errors.New("empty key sequence")
 	}
-	rawSteps := strings.Split(raw, ">")
+	rawSteps := splitSequenceSteps(raw)
 	steps := make([]Chord, 0, len(rawSteps))
 	for i, rs := range rawSteps {
 		stepText := strings.TrimSpace(rs)
@@ -614,6 +622,33 @@ func ParseSequence(raw string) (Sequence, error) {
 		steps = append(steps, ch)
 	}
 	return Sequence{Steps: steps}, nil
+}
+
+// splitSequenceSteps splits raw on unescaped '>' step separators while
+// preserving `\>` when used as the terminal key of a step (such as `\>` or
+// `ctrl+b>\>` or `ctrl+b > \> > c`), without breaking `ctrl+\>c` where `\` is
+// the Backslash key of step 1.
+func splitSequenceSteps(raw string) []string {
+	var steps []string
+	start := 0
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '>' {
+			continue
+		}
+		if i > start && raw[i-1] == '\\' {
+			j := i + 1
+			for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t') {
+				j++
+			}
+			if j == len(raw) || raw[j] == '>' {
+				continue
+			}
+		}
+		steps = append(steps, raw[start:i])
+		start = i + 1
+	}
+	steps = append(steps, raw[start:])
+	return steps
 }
 
 // ParseNormalSequence parses and validates a binding for normal mode:

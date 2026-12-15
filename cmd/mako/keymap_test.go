@@ -37,6 +37,12 @@ func TestKeymapCmdDefaultsWithoutConfigFile(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("decode JSON: %v\n%s", err, out.String())
 	}
+	if strings.Contains(out.String(), `"modes": null`) {
+		t.Fatalf("expected empty JSON array for modes, got null:\n%s", out.String())
+	}
+	if rep.Modes == nil || len(rep.Modes) != 0 {
+		t.Fatalf("expected non-nil empty rep.Modes, got %#v", rep.Modes)
+	}
 	if rep.Platform != "darwin" || rep.ConfigLoaded || !rep.Clean || len(rep.Issues) != 0 {
 		t.Fatalf("unexpected default JSON report: %+v", rep)
 	}
@@ -244,14 +250,32 @@ func TestKeymapCmdDetectsAllConflictKindsAndErrors(t *testing.T) {
 		}
 	}
 
-	// Help flags return nil and print usage.
-	for _, helpArgs := range [][]string{{"--help"}, {"conflicts", "-h"}, {"modes", "--help"}} {
+	// Help flags return nil and print usage without writing to stderr.
+	for _, helpArgs := range [][]string{{"--help"}, {"list", "-h"}, {"conflicts", "-h"}, {"modes", "--help"}} {
 		out.Reset()
+		errBuf.Reset()
 		if err := keymapCmd(helpArgs, &out, &errBuf); err != nil {
 			t.Fatalf("keymapCmd(%v): %v", helpArgs, err)
 		}
 		if !strings.Contains(out.String(), "mako keymap") {
 			t.Errorf("help output for %v missing header: %q", helpArgs, out.String())
+		}
+		if errBuf.Len() != 0 {
+			t.Errorf("unexpected stderr for %v: %q", helpArgs, errBuf.String())
+		}
+	}
+
+	// `--config -h` treats "-h" as the --config file argument rather than printing help.
+	for _, dashHArgs := range [][]string{
+		{"--config", "-h"},
+		{"conflicts", "--config", "-h"},
+		{"modes", "--config", "-h"},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		err := keymapCmd(dashHArgs, &out, &errBuf)
+		if err == nil || strings.Contains(out.String(), "Usage:") {
+			t.Fatalf("keymapCmd(%v) printed help instead of treating -h as config path: err=%v out=%q", dashHArgs, err, out.String())
 		}
 	}
 

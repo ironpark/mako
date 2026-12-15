@@ -192,8 +192,26 @@ func ValidateModeName(name string) error {
 	return nil
 }
 
+// ParseCustomAction parses a custom user action target of the form
+// "action:<id>". If raw starts with "action:" (case-insensitive) it returns
+// handled=true, with err != nil if <id> is empty or contains whitespace.
+func ParseCustomAction(raw string) (id, canonical string, handled bool, err error) {
+	s := strings.TrimSpace(raw)
+	if len(s) < len("action:") || !strings.EqualFold(s[:len("action:")], "action:") {
+		return "", "", false, nil
+	}
+	target := strings.TrimSpace(s[len("action:"):])
+	if target == "" {
+		return "", "", true, fmt.Errorf("custom action %q is missing action ID", raw)
+	}
+	if strings.ContainsAny(target, " \t\r\n") {
+		return "", "", true, fmt.Errorf("custom action %q cannot contain whitespace", raw)
+	}
+	return target, "action:" + target, true, nil
+}
+
 // ActionLabel returns a human-readable English description for a canonical
-// action ID or mode control action.
+// action ID, custom action target, or mode control action.
 func ActionLabel(action string) string {
 	if ma, ok, err := ParseModeAction(action); ok && err == nil {
 		switch ma.Kind {
@@ -202,6 +220,9 @@ func ActionLabel(action string) string {
 		case ModeActionEnter:
 			return fmt.Sprintf("Enter %s mode", ma.Target)
 		}
+	}
+	if id, _, ok, err := ParseCustomAction(action); ok && err == nil {
+		return fmt.Sprintf("Run action %s", id)
 	}
 	if spec, ok := LookupAction(action); ok {
 		return spec.Label
