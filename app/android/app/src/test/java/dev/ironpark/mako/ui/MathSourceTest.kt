@@ -98,4 +98,76 @@ class MathSourceTest {
         }
         assertEquals(5, seen.size)
     }
+
+    @Test fun nestedFencesIndentedCodeAndInlineTripleTicksStayUntouched() {
+        val nested = "````md\n```bash\necho \"\$HOME/\$USER\"\n```\n````\nThen \$x^2\$."
+        assertEquals(listOf("inline: x^2"), formulas(nested))
+        assertTrue(readMath(nested).text.contains("echo \"\$HOME/\$USER\""))
+
+        val indented = "Run:\n\n    price = \$x\$\n    other = \$y\$\n\nAfter \$z\$."
+        assertEquals(listOf("inline: z"), formulas(indented))
+        assertTrue(readMath(indented).text.contains("    price = \$x\$"))
+
+        val leadingIndented = "    price = \$x\$"
+        assertEquals(emptyList<String>(), formulas(leadingIndented))
+        assertEquals(leadingIndented, readMath(leadingIndented).text)
+
+        val inlineTriple = "```foo``` and \$x^2\$"
+        assertEquals(listOf("inline: x^2"), formulas(inlineTriple))
+        assertEquals("```foo``` and {0}", text(inlineTriple))
+    }
+
+    @Test fun linkDestinationsAndAutolinksAreNeverRewritten() {
+        val link = "[a \$c\$ircle](https://example.org/\$tag\$/file) and <https://example.org/\$a\$/\$b\$>"
+        val math = readMath(link)
+        assertEquals(listOf("inline: c"), formulas(link))
+        assertTrue(math.text.contains("(https://example.org/\$tag\$/file)"))
+        assertTrue(math.text.contains("<https://example.org/\$a\$/\$b\$>"))
+
+        // Heading slug restores formula source so #the-x-value matches.
+        val headingMath = readMath("# The \$x\$ value")
+        assertEquals("the-x-value", headingSlug(headingMath.restore(headingMath.text.removePrefix("# "))))
+    }
+
+    @Test fun unclosedDisplayMathStopsAtBlankLineOrCodeFenceAndPreservesGreaterThan() {
+        val unclosed = "\$\$\na = b\n\nSome prose here.\n\n\$\$\nc\n\$\$"
+        assertEquals("\$\$\na = b\n\nSome prose here.\n\n```math\nc\n```", text(unclosed))
+
+        val beforeCode = "\$\$ holds PID\n```bash\necho \$\$\n```"
+        assertEquals(beforeCode, readMath(beforeCode).text)
+
+        val escapedDollar = "\$\$\\text{price: }\\\$\$\$"
+        assertEquals("```math\n\\text{price: }\\\$\n```", text(escapedDollar))
+
+        val gtOperator = "\$\$\na + b\n>\nc + d\n\$\$"
+        assertEquals("```math\na + b\n>\nc + d\n```", text(gtOperator))
+    }
+
+    @Test fun propertyNoMarkEverLeaksIntoCodeOrLinkDestinations() {
+        val atoms = listOf(
+            "\$x\$", "\$\$", "\\(", "\\)", "`", "```", "````", "~~~",
+            "    ", "> ", "- ", "\n", "\n\n", "[lbl](https://e.co/\$a\$/b)", "<https://e.co/\$a\$>",
+            "\\\$", "text ", "a + b",
+        )
+        val rng = java.util.Random(42)
+        val parser = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
+        repeat(200) {
+            val src = buildString {
+                repeat(1 + rng.nextInt(18)) { append(atoms[rng.nextInt(atoms.size)]) }
+            }
+            val math = readMath(src)
+            val tree = parser.buildMarkdownTreeFromString(math.text as CharSequence)
+            for (leaf in tree.leaves()) {
+                val written = leaf.getTextInNode(math.text).toString()
+                val hasMark = written.codePoints().anyMatch { math.formula(it) != null }
+                if (hasMark) {
+                    assertEquals(
+                        "mark leaked into ${leaf.type} for src=${src.replace("\n", "\\n")}",
+                        MarkdownTokenTypes.TEXT,
+                        leaf.type,
+                    )
+                }
+            }
+        }
+    }
 }
