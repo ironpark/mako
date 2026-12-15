@@ -183,7 +183,16 @@ func (m *model) zoomPane() bool {
 	}
 	key := m.ws.layoutKey
 	tree := m.layout.peekTree()
-	if tree == nil {
+	if tree == nil || len(tree.groups()) <= 1 {
+		return false
+	}
+	visible := 0
+	for _, g := range tree.groups() {
+		if !m.isPaneDetached(paneRef{Key: key, GroupID: g.ID}) {
+			visible++
+		}
+	}
+	if visible <= 1 {
 		return false
 	}
 	target := 0
@@ -202,12 +211,17 @@ func (m *model) zoomPane() bool {
 		return false
 	}
 	m.editLayout(func(root *layoutNode) int {
-		root.Zoomed = target
+		if len(root.groups()) > 1 {
+			root.Zoomed = target
+			if root.Focused != 0 && root.Focused != root.Zoomed {
+				root.Focused = root.Zoomed
+			}
+		}
 		return target
 	})
 	m.workspaceChanged()
 	m.syncClientActionsState()
-	return true
+	return m.isPaneZoomed()
 }
 
 func (m *model) unzoomPane() {
@@ -226,14 +240,6 @@ func (m *model) unzoomPane() {
 	})
 	m.workspaceChanged()
 	m.syncClientActionsState()
-}
-
-func (m *model) toggleZoomPane() bool {
-	if m.isPaneZoomed() {
-		m.unzoomPane()
-		return false
-	}
-	return m.zoomPane()
 }
 
 // Background daemon stream & UI-goroutine action dispatcher ------------------
@@ -387,7 +393,8 @@ func (m *model) executeClientAction(action string, args []string) (string, error
 			return "", err
 		}
 		m.showWindow()
-		m.showTab(target.GetId())
+		m.settings.Page.Set("workspace")
+		m.selectSession(target.GetId())
 		return fmt.Sprintf("focused session %s", target.GetId()), nil
 
 	case protocol.ClientActionZoomPane:
@@ -401,10 +408,14 @@ func (m *model) executeClientAction(action string, args []string) (string, error
 		return "unzoomed pane", nil
 
 	case protocol.ClientActionToggleZoom:
-		if m.toggleZoomPane() {
-			return "zoomed current pane", nil
+		if m.isPaneZoomed() {
+			m.unzoomPane()
+			return "unzoomed pane", nil
 		}
-		return "unzoomed pane", nil
+		if !m.zoomPane() {
+			return "", errors.New("no visible pane to zoom")
+		}
+		return "zoomed current pane", nil
 
 	case protocol.ClientActionSwitchSpace:
 		label, err := m.switchSpaceByQuery(args[0])

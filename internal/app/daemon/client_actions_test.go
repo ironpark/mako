@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -417,7 +418,20 @@ func TestClientActionsRejectDirectSSHAndIsolateTunneledSSHSessionsFromPeers(t *t
 		},
 	}
 
-	// Also add one peer-visible local session.
+	// Also add one direct-SSH local session and one peer-visible local session.
+	directSess, err := session.StartHeadless(session.Spec{
+		ID:      "dssh-5555-hidden",
+		NodeID:  "ssh:directbox",
+		Agent:   "shell",
+		Project: t.TempDir(),
+		Caps:    protocol.CapDirectSSH,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	directSess.SetName("secret-direct-work")
+	d.sessions.add(directSess)
+
 	localSess, err := session.StartHeadless(session.Spec{
 		ID:      "visb-1234-public",
 		NodeID:  "node-local",
@@ -431,19 +445,91 @@ func TestClientActionsRejectDirectSSHAndIsolateTunneledSSHSessionsFromPeers(t *t
 	d.sessions.add(localSess)
 	t.Cleanup(d.sessions.closeAll)
 
-	// Register an opted-in local GUI client currently viewing the tunneled-SSH session.
+	peerCLI := openTestDaemonStream(t, d, true)
+	hiddenQueries := []string{
+		tunneledSessID, tunneledSessName, "tunn",
+		directSess.ID(), "secret-direct-work", "dssh",
+	}
+
+	// 0a. With NO client connected, peer focus_session MUST fail with CodeNoConnectedClient
+	// identically for hidden SSH sessions (ID, name, 4-char prefix) and nonexistent sessions.
+	_, errNonexistentNoClient := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+		Action: protocol.ClientActionFocusSession,
+		Args:   []string{"nonexistent-9999"},
+	})
+	if !protocol.HasCode(errNonexistentNoClient, protocol.CodeNoConnectedClient) {
+		t.Fatalf("expected CodeNoConnectedClient with no GUI connected, got %v", errNonexistentNoClient)
+	}
+	for _, q := range hiddenQueries {
+		_, qErr := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+			Action: protocol.ClientActionFocusSession,
+			Args:   []string{q},
+		})
+		if qErr == nil || qErr.Error() != errNonexistentNoClient.Error() {
+			t.Fatalf("no-client oracle leak on %q: got %v, want %v", q, qErr, errNonexistentNoClient)
+		}
+	}
+
+	// Register a local GUI client initially with RemoteControlEnabled=false and host metadata set.
 	uiStream := openTestDaemonStream(t, d, false)
 	_, err = transport.Call[*protocol.ClientActionRegistered](uiStream, protocol.TypeWatchClientActions, &protocol.WatchClientActions{
 		Client: &protocol.ConnectedClientInfo{
 			ClientId:             "gui-local",
 			ClientName:           "mako-gui",
 			Kind:                 protocol.ClientKindDesktop,
-			RemoteControlEnabled: true,
-			ActiveSessionId:      tunneledSessID,
+			Hostname:             "secret-macbook.local",
+			Pid:                  42424,
+			RemoteControlEnabled: false,
+			ActiveSpace:          "SecretSpace",
+			ActiveSessionId:      localSess.ID(),
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	// 0b. With RemoteControlEnabled=false, peer focus_session MUST fail with CodeRemoteControlDisabled
+	// identically for hidden SSH sessions and nonexistent sessions without probing sessions.
+	_, errNonexistentDisabled := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+		Action: protocol.ClientActionFocusSession,
+		Args:   []string{"nonexistent-9999"},
+	})
+	if !protocol.HasCode(errNonexistentDisabled, protocol.CodeRemoteControlDisabled) {
+		t.Fatalf("expected CodeRemoteControlDisabled when opted out, got %v", errNonexistentDisabled)
+	}
+	for _, q := range hiddenQueries {
+		_, qErr := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+			Action: protocol.ClientActionFocusSession,
+			Args:   []string{q},
+		})
+		if qErr == nil || qErr.Error() != errNonexistentDisabled.Error() {
+			t.Fatalf("disabled-client oracle leak on %q: got %v, want %v", q, qErr, errNonexistentDisabled)
+		}
+	}
+
+	// Opt the local GUI client into remote control.
+	if err := uiStream.Send(protocol.TypeWatchClientActions, "", &protocol.WatchClientActions{
+		Client: &protocol.ConnectedClientInfo{
+			ClientId:             "gui-local",
+			ClientName:           "mako-gui",
+			Kind:                 protocol.ClientKindDesktop,
+			Hostname:             "secret-macbook.local",
+			Pid:                  42424,
+			RemoteControlEnabled: true,
+			ActiveSpace:          "SecretSpace",
+			ActiveSessionId:      localSess.ID(),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	localCLI := openTestDaemonStream(t, d, false)
+	optDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(optDeadline) {
+		l, _ := transport.Call[*protocol.ConnectedClients](localCLI, protocol.TypeListConnectedClients, &protocol.ListConnectedClients{})
+		if len(l.GetClients()) == 1 && l.GetClients()[0].GetRemoteControlEnabled() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	var forwarded []*protocol.ClientActionRequest
 	go func() {
@@ -465,7 +551,10 @@ func TestClientActionsRejectDirectSSHAndIsolateTunneledSSHSessionsFromPeers(t *t
 					ClientId:             "gui-local",
 					ClientName:           "mako-gui",
 					Kind:                 protocol.ClientKindDesktop,
+					Hostname:             "secret-macbook.local",
+					Pid:                  42424,
 					RemoteControlEnabled: true,
+					ActiveSpace:          "SecretSpace",
 					ActiveSessionId:      tunneledSessID,
 				},
 			})
@@ -473,7 +562,6 @@ func TestClientActionsRejectDirectSSHAndIsolateTunneledSSHSessionsFromPeers(t *t
 	}()
 
 	// 1. Direct-SSH targets must be rejected on both ListConnectedClients and TriggerClientAction without touching local GUI.
-	localCLI := openTestDaemonStream(t, d, false)
 	if _, err := transport.Call[*protocol.ConnectedClients](localCLI, protocol.TypeListConnectedClients, &protocol.ListConnectedClients{
 		NodeId: "ssh:directbox",
 	}); err == nil || !strings.Contains(err.Error(), "direct SSH") {
@@ -489,35 +577,58 @@ func TestClientActionsRejectDirectSSHAndIsolateTunneledSSHSessionsFromPeers(t *t
 		t.Fatalf("direct-SSH TriggerClientAction misrouted %d requests to local GUI", len(forwarded))
 	}
 
-	// 2. Mesh peer ListConnectedClients masks tunneled-SSH ActiveSessionId.
-	peerCLI := openTestDaemonStream(t, d, true)
+	// Local ListConnectedClients retains full host/window metadata.
+	localClients, err := transport.Call[*protocol.ConnectedClients](localCLI, protocol.TypeListConnectedClients, &protocol.ListConnectedClients{})
+	if err != nil || len(localClients.GetClients()) != 1 {
+		t.Fatalf("local ListConnectedClients: %v (%+v)", err, localClients)
+	}
+	if lc := localClients.GetClients()[0]; lc.GetHostname() != "secret-macbook.local" || lc.GetPid() != 42424 || lc.GetActiveSpace() != "SecretSpace" || lc.GetActiveSessionId() != localSess.ID() {
+		t.Fatalf("local ListConnectedClients unexpectedly scrubbed fields: %+v", lc)
+	}
+
+	// 2. Mesh peer ListConnectedClients scrubs Hostname, Pid, ActiveSpace, and ActiveSessionId.
 	peerClients, err := transport.Call[*protocol.ConnectedClients](peerCLI, protocol.TypeListConnectedClients, &protocol.ListConnectedClients{})
 	if err != nil {
 		t.Fatalf("peer ListConnectedClients: %v", err)
 	}
-	if len(peerClients.GetClients()) != 1 || peerClients.GetClients()[0].GetActiveSessionId() != "" {
-		t.Fatalf("peer ListConnectedClients leaked tunneled-SSH session ID: %+v", peerClients.GetClients())
+	if len(peerClients.GetClients()) != 1 {
+		t.Fatalf("peer ListConnectedClients count = %d, want 1", len(peerClients.GetClients()))
+	}
+	pc := peerClients.GetClients()[0]
+	if pc.GetHostname() != "" || pc.GetPid() != 0 || pc.GetActiveSpace() != "" || pc.GetActiveSessionId() != "" {
+		t.Fatalf("peer ListConnectedClients leaked host/window metadata: %+v", pc)
+	}
+	if pc.GetClientId() != "gui-local" || pc.GetKind() != protocol.ClientKindDesktop || !pc.GetRemoteControlEnabled() {
+		t.Fatalf("peer ListConnectedClients dropped targeting metadata: %+v", pc)
 	}
 
-	// 3. Mesh peer TriggerClientAction(focus_session) cannot target tunneled-SSH session by ID, name, or 4-char prefix.
-	for _, secretQuery := range []string{tunneledSessID, tunneledSessName, "tunn"} {
+	// 3. With an opted-in client connected, peer focus_session on ANY hidden SSH session
+	// (direct-SSH or tunneled-SSH, by full ID, name, or 4-char prefix) MUST return the
+	// exact same "unknown session %q" error format as a nonexistent session (never errPeerSSHHostDenied).
+	_, errNonexistentOptedIn := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+		Action: protocol.ClientActionFocusSession,
+		Args:   []string{"nonexistent-9999"},
+	})
+	wantNonexistent := fmt.Sprintf("remote: unknown session %q", "nonexistent-9999")
+	if errNonexistentOptedIn == nil || errNonexistentOptedIn.Error() != wantNonexistent {
+		t.Fatalf("peer focus_session(nonexistent) = %v, want %q", errNonexistentOptedIn, wantNonexistent)
+	}
+	for _, secretQuery := range hiddenQueries {
 		_, err := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
 			Action: protocol.ClientActionFocusSession,
 			Args:   []string{secretQuery},
 		})
-		if err == nil {
-			t.Fatalf("peer focus_session(%q) unexpectedly succeeded", secretQuery)
-		}
-		if strings.Contains(err.Error(), tunneledSessID) || strings.Contains(err.Error(), tunneledSessName) {
-			t.Fatalf("peer focus_session(%q) error leaked tunneled-SSH identifier: %v", secretQuery, err)
+		wantErr := fmt.Sprintf("remote: unknown session %q", secretQuery)
+		if err == nil || err.Error() != wantErr {
+			t.Fatalf("peer focus_session(%q) = %v, want uniform %q", secretQuery, err, wantErr)
 		}
 	}
 	if len(forwarded) != 0 {
-		t.Fatalf("tunneled-SSH peer focus_session forwarded %d requests to GUI", len(forwarded))
+		t.Fatalf("hidden SSH peer focus_session forwarded %d requests to GUI", len(forwarded))
 	}
 
 	// 4. Mesh peer focus_session on a peer-visible session resolves by name in daemon,
-	// forwards exact canonical ID to GUI, and sanitizes reply Client & Message.
+	// forwards exact canonical ID to GUI, and scrubs Hostname, Pid, ActiveSpace, ActiveSessionId on reply Client.
 	peerFocusRes, err := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
 		Action: protocol.ClientActionFocusSession,
 		Args:   []string{"public-work"},
@@ -531,8 +642,8 @@ func TestClientActionsRejectDirectSSHAndIsolateTunneledSSHSessionsFromPeers(t *t
 	if peerFocusRes.GetMessage() != "focused session "+localSess.ID() {
 		t.Fatalf("unexpected peer focus_session message: %q", peerFocusRes.GetMessage())
 	}
-	if peerFocusRes.GetClient().GetActiveSessionId() != "" {
-		t.Fatalf("peer focus_session reply leaked tunneled-SSH ActiveSessionId: %+v", peerFocusRes.GetClient())
+	if rc := peerFocusRes.GetClient(); rc.GetHostname() != "" || rc.GetPid() != 0 || rc.GetActiveSpace() != "" || rc.GetActiveSessionId() != "" {
+		t.Fatalf("peer focus_session reply leaked host/window metadata: %+v", rc)
 	}
 }
 

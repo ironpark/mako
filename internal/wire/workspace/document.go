@@ -86,6 +86,8 @@ type docPane struct {
 	Vertical      bool
 	Ratio         float64
 	First, Second *docPane
+	Focused       int `json:",omitempty"`
+	Zoomed        int `json:",omitempty"`
 }
 
 type docGroup struct {

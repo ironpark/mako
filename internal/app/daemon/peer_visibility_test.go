@@ -1037,7 +1037,10 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		ClientId:             "audit-gui",
 		ClientName:           "mako-gui",
 		Kind:                 protocol.ClientKindDesktop,
+		Hostname:             secretMarker,
+		Pid:                  42424,
 		RemoteControlEnabled: true,
+		ActiveSpace:          secretMarker,
 		ActiveSessionId:      sshID,
 	})
 	t.Cleanup(func() { d.clientActions.unregister(clientEntry) })
@@ -1142,7 +1145,7 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeMigrateMetaPrompts:      {body: &protocol.MigrateMetaPrompts{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeWatchBlock:              {body: &protocol.WatchBlock{Block: agentstore.Name(sshID, "panel")}, expectDeny: true},
 		protocol.TypeBlockEvent:              {body: &protocol.BlockEvent{Block: agentstore.Name(sshID, "panel"), Kind: "tap"}, expectDeny: true},
-		protocol.TypeTriggerClientAction:     {body: &protocol.TriggerClientAction{Action: protocol.ClientActionFocusSession, Args: []string{sshID}}, expectDeny: true},
+		protocol.TypeTriggerClientAction:     {body: &protocol.TriggerClientAction{NodeId: sshNode, Action: protocol.ClientActionFocusWindow}, expectDeny: true},
 		protocol.TypeResize:                  {body: &protocol.Resize{SessionId: sshID, Cols: 80, Rows: 24}, expectDeny: true},
 		protocol.TypeInput:                   {body: &protocol.Input{SessionId: sshID, Data: []byte("ls\n")}, expectDeny: true},
 	}

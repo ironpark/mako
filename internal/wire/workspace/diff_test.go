@@ -192,3 +192,70 @@ func TestAJoinedCloneIsOneElement(t *testing.T) {
 		t.Fatalf("delta %v\nwant %v", delta, want)
 	}
 }
+
+func TestDiffAndViewPreservePaneFocusAndZoom(t *testing.T) {
+	n := newNode("n", realTime, true)
+	makeDoc := func(focused, zoomed int) []byte {
+		body, err := json.Marshal(document{
+			Layouts: map[string]*docPane{
+				"all|": {
+					ID:      1,
+					Ratio:   0.5,
+					Focused: focused,
+					Zoomed:  zoomed,
+					First:   &docPane{ID: 3, Group: &docGroup{ID: 1, Tabs: []string{"s1"}, Active: "s1"}},
+					Second:  &docPane{ID: 2, Group: &docGroup{ID: 2, Tabs: []string{"s2"}, Active: "s2"}},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+
+	base := makeDoc(0, 0)
+	d0, err := Diff(n.st, nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.edit(t, d0)
+
+	// Zooming pane 2 (with Focused=2) must produce a non-empty layout delta and survive View().
+	zoomedDoc := makeDoc(2, 2)
+	dZoom, err := Diff(n.st, View(n.st), zoomedDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Empty(dZoom) || dZoom.GetLayouts()["all|"] == nil {
+		t.Fatalf("zooming pane produced empty layout delta: %v", dZoom)
+	}
+	n.edit(t, dZoom)
+
+	var viewed document
+	if err := json.Unmarshal(View(n.st), &viewed); err != nil {
+		t.Fatal(err)
+	}
+	gotTree := viewed.Layouts["all|"]
+	if gotTree == nil || gotTree.Focused != 2 || gotTree.Zoomed != 2 {
+		t.Fatalf("View() dropped Focused/Zoomed: got %+v, want Focused=2 Zoomed=2", gotTree)
+	}
+
+	// Unzooming back to Zoomed=0 must also emit a layout delta and clear Zoomed in View().
+	unzoomedDoc := makeDoc(2, 0)
+	dUnzoom, err := Diff(n.st, View(n.st), unzoomedDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Empty(dUnzoom) || dUnzoom.GetLayouts()["all|"] == nil {
+		t.Fatalf("unzooming pane produced empty layout delta: %v", dUnzoom)
+	}
+	n.edit(t, dUnzoom)
+	viewed = document{}
+	if err := json.Unmarshal(View(n.st), &viewed); err != nil {
+		t.Fatal(err)
+	}
+	if gotTree = viewed.Layouts["all|"]; gotTree == nil || gotTree.Focused != 2 || gotTree.Zoomed != 0 {
+		t.Fatalf("View() after unzoom = %+v, want Focused=2 Zoomed=0", gotTree)
+	}
+}

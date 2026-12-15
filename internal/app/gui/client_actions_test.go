@@ -2,8 +2,10 @@ package gui
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	shared "github.com/ironpark/mako/internal/wire/workspace"
+	"github.com/ironpark/mako/pkg/crdt"
 )
 
 func TestRemoteControlDefaultFalseAndPerWindowIsolation(t *testing.T) {
@@ -74,8 +78,8 @@ func TestClientActionsOptInAndExecution(t *testing.T) {
 
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "sess-alpha", Name: "backend", Agent: "shell", State: protocol.StateRunning, Project: "/repo/a"},
-		{Id: "sess-beta", Name: "frontend", Agent: "shell", State: protocol.StateRunning, Project: "/repo/b"},
-		{Id: "sess-gamma", Name: "worker", Agent: "shell", State: protocol.StateRunning, Project: "/repo/c"},
+		{Id: "sess-beta", Name: "frontend", Agent: "shell", State: protocol.StateRunning, Project: "/repo/a"},
+		{Id: "sess-gamma", Name: "worker", Agent: "shell", State: protocol.StateRunning, Project: "/repo/a"},
 	})
 	m.Spaces.Set(spaceList{
 		Spaces: []space{
@@ -83,8 +87,22 @@ func TestClientActionsOptInAndExecution(t *testing.T) {
 			{ID: "sp-play", Name: "Personal"},
 		},
 	})
-	m.showTab("sess-alpha")
+	m.selectSession("sess-alpha")
 	firstGroup := m.layout.peekFocusGroup()
+
+	// Single-pane zoom_pane and toggle_zoom must refuse without setting root.Zoomed.
+	m.setRemoteControl(true)
+	for _, singleAct := range []string{protocol.ClientActionZoomPane, protocol.ClientActionToggleZoom} {
+		repSingle := m.dispatchRemoteClientAction(context.Background(), &protocol.ClientActionRequest{
+			RequestId: "single-" + singleAct,
+			Action:    singleAct,
+		})
+		if repSingle.GetOk() || m.layout.peekTree().Zoomed != 0 || m.canZoomCurrentPane() {
+			t.Fatalf("1-pane %s should fail without setting Zoomed or enabling Restore button: rep=%+v Zoomed=%d", singleAct, repSingle, m.layout.peekTree().Zoomed)
+		}
+	}
+	m.setRemoteControl(false)
+
 	m.showTab("sess-beta")
 	m.splitTab("sess-beta", firstGroup, dropRight)
 	secondGroup := m.layout.peekFocusGroup()
@@ -227,10 +245,18 @@ func TestExpiredClientActionsAreDroppedBeforeUIExecution(t *testing.T) {
 
 	// Queue UI callbacks manually to simulate a stalled UI goroutine that unblocks
 	// AFTER the first toggle_zoom times out and a retry toggle_zoom arrives.
+	var mu sync.Mutex
 	var queued []func()
 	m.post = func(fn func()) {
+		mu.Lock()
 		queued = append(queued, fn)
+		mu.Unlock()
 	}
+	t.Cleanup(func() {
+		if m.ws.timer != nil {
+			m.ws.timer.Stop()
+		}
+	})
 
 	staleCtx, staleCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer staleCancel()
@@ -253,13 +279,22 @@ func TestExpiredClientActionsAreDroppedBeforeUIExecution(t *testing.T) {
 		})
 	}()
 	deadline := time.Now().Add(time.Second)
-	for len(queued) < 2 && time.Now().Before(deadline) {
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(queued)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if len(queued) != 2 {
-		t.Fatalf("queued UI callbacks = %d, want 2", len(queued))
+	mu.Lock()
+	toRun := slices.Clone(queued)
+	mu.Unlock()
+	if len(toRun) != 2 {
+		t.Fatalf("queued UI callbacks = %d, want 2", len(toRun))
 	}
-	for _, fn := range queued {
+	for _, fn := range toRun {
 		fn()
 	}
 	retryRep := <-retryDone
@@ -326,5 +361,146 @@ func TestWindowFocusProbeAndPowerResumeCancelsClientActionsWatch(t *testing.T) {
 	case <-m.clientActions.wakeCh:
 	default:
 		t.Fatal("expected handlePowerEvent(PowerResume) to signal clientActions.wakeCh")
+	}
+}
+
+func TestPaneZoomWorkspaceRoundTripAndFocusRealignment(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	cfg := config.Default()
+	cfg.NodeID = "node-1"
+	m := newModel(cfg, filepath.Join(t.TempDir(), "daemon.sock"))
+	m.setRemoteControl(true)
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "s1", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/app"},
+		{Id: "s2", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/app"},
+		{Id: "s3", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/app"},
+	})
+	m.selectSession("s1")
+	pane1 := m.layout.peekFocusGroup()
+	m.showTab("s2")
+	m.splitTab("s2", pane1, dropRight)
+	pane2 := m.layout.peekFocusGroup()
+
+	// Seed a persisted Focused=pane2, move local focus to pane1, and verify both
+	// togglePaneZoomInKey and zoomPane realign root.Focused = root.Zoomed.
+	seeded := m.layout.peekTree().clone()
+	seeded.Focused = pane2
+	m.setLayoutFocus(seeded, pane2)
+	m.focusGroup(pane1)
+	m.togglePaneZoomInKey(m.ws.layoutKey, pane1)
+	if tree := m.layout.peekTree(); tree.Zoomed != pane1 || tree.Focused != pane1 {
+		t.Fatalf("togglePaneZoomInKey did not realign Focused to Zoomed: Focused=%d Zoomed=%d, want (%d, %d)", tree.Focused, tree.Zoomed, pane1, pane1)
+	}
+	m.togglePaneZoomInKey(m.ws.layoutKey, pane1) // unzoom
+
+	seeded = m.layout.peekTree().clone()
+	seeded.Focused = pane2
+	m.setLayoutFocus(seeded, pane2)
+	m.focusGroup(pane1)
+
+	clock := crdt.NewClock("node-1", true)
+	nowMs := time.Now().UnixMilli()
+	st := &protocol.WorkspaceState{}
+	baseBeforeZoom := m.docNow()
+	dInit, err := shared.Diff(st, nil, baseBeforeZoom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared.Stamp(dInit, clock, nowMs)
+	shared.Merge(st, dInit, clock, nowMs)
+	m.ws.state = st
+	m.ws.base = baseBeforeZoom
+
+	// Zoom pane1 via remote client action (zoom_pane) and verify Focused realigns and Diff emits Zoomed.
+	rep := m.dispatchRemoteClientAction(context.Background(), &protocol.ClientActionRequest{
+		RequestId: "zoom-rt",
+		Action:    protocol.ClientActionZoomPane,
+	})
+	if !rep.GetOk() || !m.isPaneZoomed() {
+		t.Fatalf("zoom_pane failed: %+v", rep)
+	}
+	if tree := m.layout.peekTree(); tree.Zoomed != pane1 || tree.Focused != pane1 {
+		t.Fatalf("zoomPane did not realign Focused to Zoomed: Focused=%d Zoomed=%d, want (%d, %d)", tree.Focused, tree.Zoomed, pane1, pane1)
+	}
+
+	zoomedDocBytes := m.docNow()
+	dZoom, err := shared.Diff(st, baseBeforeZoom, zoomedDocBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shared.Empty(dZoom) {
+		t.Fatal("shared.Diff dropped Zoomed change and returned an empty delta")
+	}
+	nowMs++
+	shared.Stamp(dZoom, clock, nowMs)
+	shared.Merge(st, dZoom, clock, nowMs)
+	m.ws.base = zoomedDocBytes
+
+	// Simulate an incoming workspace sync from makod (e.g. another node pinned s3).
+	remoteClock := crdt.NewClock("node-2", true)
+	nowMs++
+	remoteDelta := &protocol.WorkspaceState{
+		PinnedSessions: map[string]*protocol.ElementMeta{
+			"s3": {AddedAt: &protocol.HLC{Logical: 1}},
+		},
+	}
+	shared.Stamp(remoteDelta, remoteClock, nowMs)
+	shared.Merge(st, remoteDelta, clock, nowMs)
+
+	var syncedDoc workspaceDoc
+	if err := json.Unmarshal(shared.View(st), &syncedDoc); err != nil {
+		t.Fatal(err)
+	}
+	m.showDoc(syncedDoc)
+
+	if !m.isPaneZoomed() || m.layout.peekTree().Zoomed != pane1 {
+		t.Fatalf("incoming workspace sync silently unzoomed pane %d: Zoomed=%d", pane1, m.layout.peekTree().Zoomed)
+	}
+}
+
+func TestFocusSessionExitsSettingsAndSwitchesProjectContext(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	cfg := config.Default()
+	cfg.NodeID = "node-1"
+	m := newModel(cfg, filepath.Join(t.TempDir(), "daemon.sock"))
+	m.setRemoteControl(true)
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "sess-proj-a", Name: "alpha", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/proj-a"},
+		{Id: "sess-proj-b", Name: "beta", NodeId: "node-1", Agent: "shell", State: protocol.StateRunning, Project: "/repo/proj-b"},
+	})
+
+	// Open project A's session in project A's context layout, then open Settings.
+	m.selectSession("sess-proj-a")
+	keyA := m.ws.layoutKey
+	m.openSettings("general")
+	if got := ggui.Peek(m.settings.Page); got != "settings" {
+		t.Fatalf("expected Settings open, got page=%q", got)
+	}
+
+	// Focus project B's session via remote focus_session.
+	rep := m.dispatchRemoteClientAction(context.Background(), &protocol.ClientActionRequest{
+		RequestId: "focus-b",
+		Action:    protocol.ClientActionFocusSession,
+		Args:      []string{"sess-proj-b"},
+	})
+	if !rep.GetOk() {
+		t.Fatalf("focus_session(sess-proj-b) failed: %+v", rep)
+	}
+
+	// Must exit Settings back to workspace and switch layout context to project B without polluting project A.
+	if got := ggui.Peek(m.settings.Page); got != "workspace" {
+		t.Fatalf("focus_session left Settings open: page=%q, want workspace", got)
+	}
+	if m.ws.layoutKey == keyA {
+		t.Fatalf("focus_session did not switch project context: layoutKey stayed %q", m.ws.layoutKey)
+	}
+	if got := m.layout.peekActiveTab(); got != "sess-proj-b" {
+		t.Fatalf("active tab = %q, want sess-proj-b", got)
+	}
+	layoutA := m.ws.layouts[keyA]
+	if layoutA == nil || layoutA.groupOf("sess-proj-b") != nil || layoutA.groupOf("sess-proj-a") == nil {
+		t.Fatalf("project A layout was polluted by project B's tab: %+v", layoutA)
 	}
 }

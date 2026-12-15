@@ -234,72 +234,13 @@ func (d *Daemon) denyPeerRequest(ctx context.Context, req any) error {
 			}
 		}
 	}
-	if tca, ok := req.(*protocol.TriggerClientAction); ok {
-		if protocol.NormalizeClientAction(tca.GetAction()) == protocol.ClientActionFocusSession && len(tca.GetArgs()) > 0 {
-			targetSess := strings.TrimSpace(tca.GetArgs()[0])
-			if err := d.denyPeerSSHTarget(ctx, nodeID, targetSess); err != nil {
-				return err
-			}
-			if (nodeID == "" || d.local(nodeID)) && targetSess != "" && d.peerMatchesLocalSSHSession(targetSess) {
-				return errPeerSSHHostDenied
-			}
-		}
-	}
 	return nil
-}
-
-func sessionMatchesActionQuery(id, name, q string) bool {
-	return strings.EqualFold(id, q) ||
-		(name != "" && strings.EqualFold(name, q)) ||
-		(len(q) >= 4 && strings.HasPrefix(strings.ToLower(id), strings.ToLower(q)))
-}
-
-// peerMatchesLocalSSHSession reports whether query (exact ID, case-insensitive
-// session name, or >=4-char ID prefix as matched by focus_session) could target
-// a local direct-SSH or tunneled SSH-daemon session.
-func (d *Daemon) peerMatchesLocalSSHSession(query string) bool {
-	q := strings.TrimSpace(query)
-	if d == nil || q == "" {
-		return false
-	}
-	if d.isLocalSSHSession(q) {
-		return true
-	}
-	if d.sessions != nil {
-		for _, info := range d.sessions.list() {
-			if !d.isLocalSSHSession(info.GetId()) && !isSSHNodeID(info.GetNodeId()) && info.GetCaps()&protocol.CapDirectSSH == 0 {
-				continue
-			}
-			if sessionMatchesActionQuery(info.GetId(), info.GetName(), q) {
-				return true
-			}
-		}
-	}
-	for _, rec := range d.storeSessions().AllRecords() {
-		if !isSSHNodeID(rec.Def.NodeID) && !isSSHNodeID(rec.Def.Request.GetNodeId()) {
-			continue
-		}
-		if sessionMatchesActionQuery(rec.ID, rec.Meta.Name, q) {
-			return true
-		}
-	}
-	if d.ssh != nil {
-		for _, info := range d.ssh.daemonSessions() {
-			if d.peerVisibleClientActiveSession(info.GetId()) {
-				continue
-			}
-			if sessionMatchesActionQuery(info.GetId(), info.GetName(), q) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // resolvePeerFocusSession resolves a peer caller's focus_session query strictly
 // against the daemon's peer-visible session set, returning the exact canonical
-// session ID or an error without ever matching or leaking direct-SSH or
-// tunneled-SSH sessions.
+// session ID or an identical "unknown session" error whether query misses or
+// matches a hidden direct-SSH or tunneled-SSH session.
 func (d *Daemon) resolvePeerFocusSession(query string) (string, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -319,9 +260,6 @@ func (d *Daemon) resolvePeerFocusSession(query string) (string, error) {
 		if info.GetId() == q {
 			return info.GetId(), nil
 		}
-	}
-	if d.peerMatchesLocalSSHSession(q) {
-		return "", errPeerSSHHostDenied
 	}
 	var matches []*protocol.SessionInfo
 	for _, info := range peerSet {
@@ -348,33 +286,18 @@ func (d *Daemon) resolvePeerFocusSession(query string) (string, error) {
 	}
 }
 
-// sanitizeClientInfoForCaller strips non-peer-visible ActiveSessionId (such as
-// direct-SSH, tunneled-SSH, or unknown/dangling session IDs) when answering a
-// mesh peer, leaving local front-end responses untouched.
+// sanitizeClientInfoForCaller scrubs host and window activity metadata
+// (Hostname, Pid, ActiveSpace, and ActiveSessionId) when answering a mesh peer,
+// keeping only the non-sensitive targeting metadata needed to address an
+// opted-in client while leaving local front-end responses untouched.
 func (d *Daemon) sanitizeClientInfoForCaller(ctx context.Context, info *protocol.ConnectedClientInfo) *protocol.ConnectedClientInfo {
 	if info == nil || !isFromPeer(ctx) {
 		return info
 	}
-	sid := strings.TrimSpace(info.GetActiveSessionId())
-	if sid == "" || d.peerVisibleClientActiveSession(sid) {
-		return info
-	}
 	cp := proto.CloneOf(info)
+	cp.Hostname = ""
+	cp.Pid = 0
+	cp.ActiveSpace = ""
 	cp.ActiveSessionId = ""
 	return cp
-}
-
-func (d *Daemon) peerVisibleClientActiveSession(sessionID string) bool {
-	if d.peerVisibleLocalSession(sessionID) {
-		return true
-	}
-	if d.isLocalSSHSession(sessionID) {
-		return false
-	}
-	for _, info := range d.meshSessions(d.routing()) {
-		if info.GetId() == sessionID && d.peerVisibleSessionInfo(info) {
-			return true
-		}
-	}
-	return false
 }

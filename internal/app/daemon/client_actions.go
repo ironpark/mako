@@ -444,21 +444,14 @@ func (d *Daemon) triggerClientActionLocal(ctx context.Context, req *protocol.Tri
 		return nil, err
 	}
 
-	forwardArgs := slices.Clone(req.GetArgs())
-	if isFromPeer(ctx) && canonAction == protocol.ClientActionFocusSession {
-		resolvedID, err := d.resolvePeerFocusSession(forwardArgs[0])
-		if err != nil {
-			return nil, err
-		}
-		forwardArgs = []string{resolvedID}
-	}
-
 	target, snap, err := d.clientActions.match(req.GetClient())
 	if err != nil {
 		return nil, err
 	}
 
-	// Enforce strict opt-in security BEFORE forwarding anything to the client.
+	// Enforce strict opt-in security BEFORE resolving session queries or
+	// forwarding anything to the client so unopted-in windows cannot be used
+	// as a session table oracle.
 	if !snap.GetRemoteControlEnabled() {
 		label := snap.GetClientName()
 		if snap.GetClientId() != "" {
@@ -469,6 +462,15 @@ func (d *Daemon) triggerClientActionLocal(ctx context.Context, req *protocol.Tri
 			Message: fmt.Sprintf("remote control is disabled on client %s (enable Allow remote control in Settings ▸ General)", label),
 			Args:    []string{snap.GetClientId()},
 		}
+	}
+
+	forwardArgs := slices.Clone(req.GetArgs())
+	if isFromPeer(ctx) && canonAction == protocol.ClientActionFocusSession {
+		resolvedID, err := d.resolvePeerFocusSession(forwardArgs[0])
+		if err != nil {
+			return nil, err
+		}
+		forwardArgs = []string{resolvedID}
 	}
 
 	reqID := d.clientActions.nextRequestID()
@@ -626,9 +628,6 @@ func (d *Daemon) resolveMCPTargetNode(sessionID, nodeRef string) (string, error)
 	ref := strings.TrimSpace(nodeRef)
 	if ref == "" || d.local(ref) || strings.EqualFold(ref, d.config().Name) {
 		return "", nil
-	}
-	if err := d.refuseRemoteFromSandbox(sessionID); err != nil {
-		return "", err
 	}
 	for _, n := range d.nodes() {
 		if n.GetId() == ref || strings.EqualFold(n.GetName(), ref) {
