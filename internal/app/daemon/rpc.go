@@ -448,7 +448,7 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 		if isLocalOnlyAHP(ctx) {
 			return nil, errors.New("ahp scope is local; remote nodes are not allowed")
 		}
-		if node.GetRevision() < protocol.RevisionCustomActions {
+		if rev := node.GetRevision(); rev > 0 && rev < protocol.RevisionCustomActions {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
 				Message: "custom actions require an updated daemon on the target node",

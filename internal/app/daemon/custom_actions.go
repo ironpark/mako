@@ -440,7 +440,7 @@ func (d *Daemon) handleWatchActionPrompts(ctx context.Context, stream *transport
 		if nerr != nil {
 			return nerr
 		}
-		if node.GetRevision() < protocol.RevisionCustomActions {
+		if rev := node.GetRevision(); rev > 0 && rev < protocol.RevisionCustomActions {
 			return &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
 				Message: "custom actions require an updated daemon on the target node",

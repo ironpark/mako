@@ -510,10 +510,14 @@ mako.action("ask-c", async () => await mako.input("Prompt from C"));
 		})
 	}()
 	// Also open a direct targeted multi-hop WatchActionPrompts{NodeId: nodeCID} from nodeA!
+	targetedErrCh := make(chan error, 1)
 	go func() {
-		_ = cA.WatchActionPrompts(wctx, &protocol.WatchActionPrompts{NodeId: nodeCID}, func(ev *protocol.ActionPromptEvent) {
+		werr := cA.WatchActionPrompts(wctx, &protocol.WatchActionPrompts{NodeId: nodeCID}, func(ev *protocol.ActionPromptEvent) {
 			cTargetedEvents <- ev
 		})
+		if wctx.Err() == nil && werr != nil {
+			targetedErrCh <- werr
+		}
 	}()
 	time.Sleep(150 * time.Millisecond)
 
@@ -572,6 +576,8 @@ mako.action("ask-c", async () => await mako.input("Prompt from C"));
 			if ev.GetPrompt().GetActionId() == "ask-c" {
 				gotTargetedC = ev
 			}
+		case werr := <-targetedErrCh:
+			t.Fatalf("targeted multi-hop WatchActionPrompts failed: %v", werr)
 		case <-ctx.Done():
 			t.Fatal("timed out waiting for targeted multi-hop prompt from nodeC")
 		}
