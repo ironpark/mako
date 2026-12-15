@@ -797,14 +797,10 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 		return pr.normalized()
 	})
 	p := newShortcutsProbe(t, m)
-	_ = attachFakeShellSession(t, m, "s1", "")
-	_ = attachFakeShellSession(t, m, "s2", "")
-	m.showTab("s2")
-	m.showTab("s1")
-	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
-	p.Frame()
 
-	// Enter non-exclusive `passthrough` mode.
+	// Enter non-exclusive `passthrough` mode on the workspace launch surface so
+	// uncustomized built-in `cmd+*` (`Ctrl+*` on Linux/Windows) window shortcuts
+	// are not claimed by a focused terminal's shell control-key handler.
 	p.Key("ctrl+b")
 	p.Type(ggui.Mods{}, ggui.KeyP)
 	if m.activeKeyMode() != "passthrough" {
@@ -821,11 +817,6 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 	if m.activeKeyMode() != "passthrough" {
 		t.Fatalf("cmd+t exited sticky passthrough mode: %q", m.activeKeyMode())
 	}
-	// Return focus to terminal session s1 so bare-key non-exclusive modal
-	// bindings run against a terminal rather than the launch prompt TextInput.
-	m.showTab("s1")
-	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
-	p.Frame()
 
 	p.Key("cmd+k")
 	if !ggui.Peek(m.pickers.PaletteOpen) {
@@ -864,6 +855,15 @@ func TestNonExclusiveModePreservesBuiltinShortcutsNormalSequencesAndOneShot(t *t
 	if m.activeKeyMode() != "passthrough" {
 		t.Fatalf("normal sequence exited sticky passthrough mode: %q", m.activeKeyMode())
 	}
+
+	// Focus terminal session s1 so bare-key non-exclusive modal bindings (`g`,
+	// `n`) run against a terminal rather than a launch prompt TextInputWidget.
+	_ = attachFakeShellSession(t, m, "s1", "")
+	_ = attachFakeShellSession(t, m, "s2", "")
+	m.showTab("s2")
+	m.showTab("s1")
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+	p.Frame()
 
 	// 3. Two-step Escape inside a mode: first Escape cancels pending `g` without
 	// exiting `passthrough`, second Escape exits `passthrough`.
@@ -2098,6 +2098,7 @@ func TestSamePaneFocusActionsDoNotLeakFocusingPane(t *testing.T) {
 			"toggle_sidebar": "cmd+shift+b",
 		}
 		pr.KeySequences = map[string]string{
+			"ctrl+j":   "toggle_chat",
 			"ctrl+t":   "next_tab",
 			"ctrl+b>n": "next_tab",
 			"ctrl+b>x": "detach_tab",
@@ -2134,11 +2135,11 @@ func TestSamePaneFocusActionsDoNotLeakFocusingPane(t *testing.T) {
 	}
 
 	// 1. 1-step same-pane actions: toggle_chat, next_tab, new_session, detach_tab.
-	p.Key("cmd+shift+j") // toggle_chat on left pane
+	p.Key("ctrl+j") // toggle_chat on left pane
 	p.Frame()
 	assertNoFocusingPaneLeak("toggle_chat (1)")
 
-	p.Key("cmd+shift+j") // toggle_chat back on left pane
+	p.Key("ctrl+j") // toggle_chat back on left pane
 	p.Frame()
 	assertNoFocusingPaneLeak("toggle_chat (2)")
 
