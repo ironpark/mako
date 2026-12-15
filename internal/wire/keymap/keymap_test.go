@@ -436,3 +436,22 @@ func TestLoadFileMissingAndNormalize(t *testing.T) {
 		t.Errorf("Step(next_tab) = %#v", res)
 	}
 }
+
+// A chord the user binds runs their action, also where a default has the chord.
+func TestAUserBindingWinsOverADefaultOnItsChord(t *testing.T) {
+	plain, err := keymap.Resolve(keymap.FileConfig{}, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := keymap.NewEngine(plain).Step(mustChord(t, "cmd+t"), time.Now()).Action
+	if was == "" || was == "toggle_details" {
+		t.Fatalf("cmd+t is %q by default; the test needs a chord a default binds to something else", was)
+	}
+	km, err := keymap.Resolve(keymap.FileConfig{KeySequences: map[string]string{"cmd+t": "toggle_details"}}, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keymap.NewEngine(km).Step(mustChord(t, "cmd+t"), time.Now()).Action; got != "toggle_details" {
+		t.Fatalf("cmd+t ran %q, want the user's toggle_details (default: %q)", got, was)
+	}
+}

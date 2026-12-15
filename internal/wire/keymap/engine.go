@@ -409,7 +409,8 @@ func matchBindings(bindings []ResolvedBinding, cand Sequence, platform string) (
 		if b.parsed.HasPrefixOn(cand, platform) {
 			hasPrefix = true
 		}
-		if !hasExact && b.parsed.SameOn(cand, platform) {
+		// Where the user has bound a chord a default also has, theirs is meant.
+		if b.parsed.SameOn(cand, platform) && (!hasExact || exact.Source == "default" && b.Source != "default") {
 			exact = b
 			hasExact = true
 		}
