@@ -218,10 +218,21 @@ const (
 	TypeSessionProcesses              Type = "session_processes"
 	TypeKillSessionProcess            Type = "kill_session_process"
 	TypeKillSessionProcessResult      Type = "kill_session_process_result"
+	TypeRunDoctor                     Type = "run_doctor"
+	TypeDoctorReport                  Type = "doctor_report"
+	TypeExportDiagnosticBundle        Type = "export_diagnostic_bundle"
+	TypeDiagnosticBundleResult        Type = "diagnostic_bundle_result"
 	TypeListExternalACPSessions       Type = "list_external_acp_sessions"
 	TypeExternalACPSessions           Type = "external_acp_sessions"
 	TypeImportExternalACPSession      Type = "import_external_acp_session"
 	TypeImportedExternalACPSession    Type = "imported_external_acp_session"
+)
+
+// Doctor check and report status values.
+const (
+	DoctorStatusOK   = "OK"
+	DoctorStatusWarn = "WARN"
+	DoctorStatusFail = "FAIL"
 )
 
 // CaptureSession output formats.

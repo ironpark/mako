@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package mako.v2;
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// RunDoctor asks the local daemon to run its structured health checks and
+// return recent secret-redacted crash dump summaries. Local front-ends only.
+message RunDoctor {
+  bool include_ssh = 1;
+  string client_version = 2;
+  uint32 client_revision = 3;
+  bool anonymize = 4;
+}
+
+// DoctorCheck is one deterministic health check item in a DoctorReport.
+// status is "OK", "WARN", or "FAIL".
+message DoctorCheck {
+  string id = 1;
+  string group = 2;
+  string title = 3;
+  string status = 4;
+  string summary = 5;
+  string detail = 6;
+  string fix = 7;
+}
+
+// CrashReportSummary summarizes one persisted crash dump under
+// $MAKO_HOME/crashes/ after passing through secret redaction.
+message CrashReportSummary {
+  string id = 1;
+  string component = 2;
+  string version = 3;
+  int32 pid = 4;
+  int64 timestamp_unix_ms = 5;
+  string summary = 6;
+  string preview = 7;
+}
+
+// DoctorReport answers RunDoctor with grouped health checks and recent crashes.
+message DoctorReport {
+  int64 generated_at_unix_ms = 1;
+  bool daemon_online = 2;
+  string node_id = 3;
+  string node_name = 4;
+  string daemon_version = 5;
+  uint32 daemon_revision = 6;
+  string os = 7;
+  string arch = 8;
+  string mako_home = 9;
+  string overall_status = 10;
+  uint32 ok_count = 11;
+  uint32 warn_count = 12;
+  uint32 fail_count = 13;
+  repeated DoctorCheck checks = 14;
+  repeated CrashReportSummary crashes = 15;
+}
+
+// ExportDiagnosticBundle asks the local daemon to assemble a secret-redacted
+// diagnostic .zip bundle, saving it in $MAKO_HOME/diagnostics/ (or returning
+// raw zip bytes when return_bytes is true). Local front-ends only.
+message ExportDiagnosticBundle {
+  bool anonymize = 1;
+  bool include_ssh = 2;
+  bool return_bytes = 3;
+  string client_version = 4;
+  uint32 client_revision = 5;
+}
+
+// DiagnosticBundleResult answers ExportDiagnosticBundle.
+message DiagnosticBundleResult {
+  string path = 1;
+  int64 size_bytes = 2;
+  bytes archive = 3;
+  DoctorReport report = 4;
+}

@@ -398,7 +398,9 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 	spec := session.Spec{
 		ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(),
 		Project: info.GetProject(), WorkDir: workDir, Worktree: info.GetWorktree(),
-		Env: pty.meta.TranscriptEnv, RunID: rp.Exec.RunID, OnChange: d.pokeStatus,
+		Env: pty.meta.TranscriptEnv, RunID: rp.Exec.RunID,
+		MaxDetachedLogBytes:  d.maxDetachedLogBytes(),
+		OnChange:             d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
 		OnResumeHint:         func(h *resume.Hint) { d.persistResumeHint(activeRun, h) },
@@ -487,15 +489,18 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 		serverEnv := maps.Clone(usageEnv)
 		cfg := codexbridge.ServerLaunchConfig{
 			RunDir: run, SessionID: id, Project: spec.Project,
-			Split:       split,
-			ServerEnv:   serverEnv,
-			StateDirKey: codexbridge.StateDirKey(serverEnv),
-			CoreBinary:  d.coreBinary, BuildHash: d.coreBuildHash,
-			CodexRunID: rp.Exec.CodexRunID, WriteAheadRunID: d.codexWriteAhead(activeRun),
-			Sandboxed:      baseDef.Sandbox != "",
-			SavedOverrides: rp.Exec.CodexOverrides,
-			Run:            activeRun,
-			UsageReporter:  codexUsageRep,
+			Split:               split,
+			ServerEnv:           serverEnv,
+			StateDirKey:         codexbridge.StateDirKey(serverEnv),
+			CoreBinary:          d.coreBinary,
+			BuildHash:           d.coreBuildHash,
+			CodexRunID:          rp.Exec.CodexRunID,
+			MaxDetachedLogBytes: d.maxDetachedLogBytes(),
+			WriteAheadRunID:     d.codexWriteAhead(activeRun),
+			Sandboxed:           baseDef.Sandbox != "",
+			SavedOverrides:      rp.Exec.CodexOverrides,
+			Run:                 activeRun,
+			UsageReporter:       codexUsageRep,
 		}
 		bridge, err = d.reattachCodexBridge(ctx, s, info, server.meta, server.client, &cfg)
 		if err != nil {
@@ -882,6 +887,9 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 	cfg.ServerEnv = cl.Env()
 	cfg.Split = appserver.SplitRemoteLaunch(cl.Command())
 	cfg.StateDirKey = codexbridge.StateDirKey(cfg.ServerEnv)
+	if cfg.MaxDetachedLogBytes <= 0 {
+		cfg.MaxDetachedLogBytes = d.maxDetachedLogBytes()
+	}
 	out, err := d.restartManagedCodexServer(ctx, cfg, threadID, overrides)
 	if err == nil {
 		env := maps.Clone(cfg.ServerEnv)
@@ -1017,7 +1025,9 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 	})
 	s, err := session.StartHeadless(session.Spec{
 		ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(),
-		Project: info.GetProject(), Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
+		Project: info.GetProject(), Worktree: info.GetWorktree(), Caps: acp.Caps,
+		MaxDetachedLogBytes:  d.maxDetachedLogBytes(),
+		OnChange:             d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach,
 		OnProcessDown: func() { d.storeSessions().EndRunExec(activeRun, sessionstore.ErrExecEnded) },

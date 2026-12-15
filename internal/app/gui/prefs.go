@@ -151,6 +151,10 @@ type prefs struct {
 	// Shortcuts overrides default window keyboard shortcuts, keyed by
 	// shortcut action ID; see shortcuts.go.
 	Shortcuts map[string]string `json:"shortcuts,omitempty"`
+
+	// DismissedCrashAt records the Unix-millisecond timestamp of the most
+	// recent crash report whose recovery banner was dismissed.
+	DismissedCrashAt int64 `json:"dismissed_crash_at,omitempty"`
 }
 
 // Equal compares settings by value, projects included, so the prefs signal

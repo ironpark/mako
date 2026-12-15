@@ -327,6 +327,20 @@ func (s *Store) SetName(id, name string) (*Record, error) {
 	return out, err
 }
 
+// CommitMeta conditionally and durably updates Record.Meta via COW Commit,
+// serializing under commitMu with SetName so auto/agent naming and manual user
+// renames never race.
+func (s *Store) CommitMeta(id string, fn func(*Meta) bool) (*Record, bool, error) {
+	var out *Record
+	var changed bool
+	err := s.Commit(func(tx *Tx) error {
+		var err error
+		out, changed, err = tx.UpdateMeta(id, fn)
+		return err
+	})
+	return out, changed, err
+}
+
 // SetTitles updates Record.Meta via coalesced Update (independent of Lease).
 // fn receives a mutable copy of Meta and returns true if it changed Meta.
 func (s *Store) SetTitles(id string, fn func(*Meta) bool) bool {

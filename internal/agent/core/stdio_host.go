@@ -251,15 +251,30 @@ func (h *stdioHost) Read(p []byte) (int, error) {
 	return h.pipes.stdout.Read(p)
 }
 
+func (h *stdioHost) queueLimit() int {
+	if h.coreHost == nil || h.cfg.MaxDetachedLogBytes <= 0 {
+		return acpQueueLimit
+	}
+	return max(ClampRingSize(h.cfg.MaxDetachedLogBytes, acpQueueLimit), 64<<10)
+}
+
+func (h *stdioHost) coalesceThreshold() int {
+	if h.coreHost == nil || h.cfg.MaxDetachedLogBytes <= 0 {
+		return acpCoalesceThreshold
+	}
+	return max(h.queueLimit()/2, 32<<10)
+}
+
 func (h *stdioHost) pumpRPC() {
 	defer close(h.pumpDone)
 	r := bufio.NewReaderSize(h, 64<<10)
+	limit := h.queueLimit()
 	for {
 		h.mu.Lock()
-		for h.used() >= acpQueueLimit && !h.closing {
+		for h.used() >= limit && !h.closing {
 			if h.offline() {
 				h.recv.compact()
-				if h.used() < acpQueueLimit {
+				if h.used() < limit {
 					break
 				}
 			}
@@ -383,10 +398,11 @@ func (h *stdioHost) receive(line []byte) error {
 		if size > corewire.MaxFramePayload {
 			return errors.New("core: translated response exceeds frame limit")
 		}
-		if h.used()+size > acpQueueLimit && h.offline() {
+		limit := h.queueLimit()
+		if h.used()+size > limit && h.offline() {
 			h.recv.compact()
 		}
-		if h.used()+size <= acpQueueLimit {
+		if h.used() == 0 || h.used()+size <= limit {
 			if stale {
 				h.orphans = append(h.orphans, queuedOrphan{after: h.head, payload: orphan})
 				h.orphanBytes += size
@@ -400,7 +416,7 @@ func (h *stdioHost) receive(line []byte) error {
 					h.agentReq[id] = &agentRequest{seq: h.head, rawID: env.ID, method: env.Method, line: line}
 				}
 				h.recv.append(r)
-				if h.offline() && h.used() >= acpCoalesceThreshold && h.recv.bytes >= h.recv.nextScan {
+				if h.offline() && h.used() >= h.coalesceThreshold() && h.recv.bytes >= h.recv.nextScan {
 					h.recv.compact()
 				}
 			}
@@ -643,10 +659,11 @@ func (h *stdioHost) handle(c *stdioController, f corewire.Frame) error {
 			return err
 		}
 		if c.attached && p.Seq <= c.cursor {
+			thresh := h.coalesceThreshold()
 			if h.checkpoint == nil {
-				h.recv.ack(p.Seq)
+				h.recv.ack(p.Seq, thresh)
 			} else if prune := min(p.Seq, h.checkpointSeq); prune > 0 {
-				h.recv.ack(prune)
+				h.recv.ack(prune, thresh)
 			}
 			h.cond.Broadcast()
 		}
@@ -658,7 +675,7 @@ func (h *stdioHost) handle(c *stdioController, f corewire.Frame) error {
 		if c.attached && p.Seq >= h.checkpointSeq && p.Seq <= c.cursor {
 			h.checkpointSeq = p.Seq
 			h.checkpoint = f.Payload
-			h.recv.ack(h.checkpointSeq)
+			h.recv.ack(h.checkpointSeq, h.coalesceThreshold())
 			h.cond.Broadcast()
 		}
 	}
@@ -673,7 +690,7 @@ func (h *stdioHost) attach(c *stdioController, p corewire.AttachPayload) {
 		c.checkpoint = h.checkpoint
 		c.cursor = max(c.cursor, h.checkpointSeq)
 	}
-	h.recv.ack(c.cursor)
+	h.recv.ack(c.cursor, h.coalesceThreshold())
 	h.retries = nil
 	for key, r := range h.agentReq {
 		if r.deliveredGen != 0 && r.deliveredGen != c.gen && r.method != "session/request_permission" && r.method != "fs/read_text_file" {
@@ -718,9 +735,10 @@ func (h *stdioHost) attach(c *stdioController, p corewire.AttachPayload) {
 }
 
 func (h *stdioHost) fillRetries() {
+	limit := h.queueLimit()
 	for len(h.retries) > 0 {
 		r := h.retries[0]
-		if h.used()+8+len(r.line) > acpQueueLimit {
+		if h.used()+8+len(r.line) > limit {
 			return
 		}
 		h.retries[0] = nil

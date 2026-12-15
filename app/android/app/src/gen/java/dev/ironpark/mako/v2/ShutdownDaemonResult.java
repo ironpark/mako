@@ -42,6 +42,96 @@ public  final class ShutdownDaemonResult extends
     closedSessions_ = 0;
   }
 
+  public static final int BUSY_FIELD_NUMBER = 10;
+  private boolean busy_;
+  /**
+   * <pre>
+   * true when if_idle refused shutdown because sessions or clients are active
+   * </pre>
+   *
+   * <code>bool busy = 10 [json_name = "busy"];</code>
+   * @return The busy.
+   */
+  @java.lang.Override
+  public boolean getBusy() {
+    return busy_;
+  }
+  /**
+   * <pre>
+   * true when if_idle refused shutdown because sessions or clients are active
+   * </pre>
+   *
+   * <code>bool busy = 10 [json_name = "busy"];</code>
+   * @param value The busy to set.
+   */
+  private void setBusy(boolean value) {
+    
+    busy_ = value;
+  }
+  /**
+   * <pre>
+   * true when if_idle refused shutdown because sessions or clients are active
+   * </pre>
+   *
+   * <code>bool busy = 10 [json_name = "busy"];</code>
+   */
+  private void clearBusy() {
+
+    busy_ = false;
+  }
+
+  public static final int ACTIVE_SESSIONS_FIELD_NUMBER = 11;
+  private int activeSessions_;
+  /**
+   * <code>int32 active_sessions = 11 [json_name = "activeSessions"];</code>
+   * @return The activeSessions.
+   */
+  @java.lang.Override
+  public int getActiveSessions() {
+    return activeSessions_;
+  }
+  /**
+   * <code>int32 active_sessions = 11 [json_name = "activeSessions"];</code>
+   * @param value The activeSessions to set.
+   */
+  private void setActiveSessions(int value) {
+    
+    activeSessions_ = value;
+  }
+  /**
+   * <code>int32 active_sessions = 11 [json_name = "activeSessions"];</code>
+   */
+  private void clearActiveSessions() {
+
+    activeSessions_ = 0;
+  }
+
+  public static final int ACTIVE_CLIENTS_FIELD_NUMBER = 12;
+  private int activeClients_;
+  /**
+   * <code>int32 active_clients = 12 [json_name = "activeClients"];</code>
+   * @return The activeClients.
+   */
+  @java.lang.Override
+  public int getActiveClients() {
+    return activeClients_;
+  }
+  /**
+   * <code>int32 active_clients = 12 [json_name = "activeClients"];</code>
+   * @param value The activeClients to set.
+   */
+  private void setActiveClients(int value) {
+    
+    activeClients_ = value;
+  }
+  /**
+   * <code>int32 active_clients = 12 [json_name = "activeClients"];</code>
+   */
+  private void clearActiveClients() {
+
+    activeClients_ = 0;
+  }
+
   public static dev.ironpark.mako.v2.ShutdownDaemonResult parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -167,6 +257,102 @@ public  final class ShutdownDaemonResult extends
       return this;
     }
 
+    /**
+     * <pre>
+     * true when if_idle refused shutdown because sessions or clients are active
+     * </pre>
+     *
+     * <code>bool busy = 10 [json_name = "busy"];</code>
+     * @return The busy.
+     */
+    @java.lang.Override
+    public boolean getBusy() {
+      return instance.getBusy();
+    }
+    /**
+     * <pre>
+     * true when if_idle refused shutdown because sessions or clients are active
+     * </pre>
+     *
+     * <code>bool busy = 10 [json_name = "busy"];</code>
+     * @param value The busy to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBusy(boolean value) {
+      copyOnWrite();
+      instance.setBusy(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * true when if_idle refused shutdown because sessions or clients are active
+     * </pre>
+     *
+     * <code>bool busy = 10 [json_name = "busy"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearBusy() {
+      copyOnWrite();
+      instance.clearBusy();
+      return this;
+    }
+
+    /**
+     * <code>int32 active_sessions = 11 [json_name = "activeSessions"];</code>
+     * @return The activeSessions.
+     */
+    @java.lang.Override
+    public int getActiveSessions() {
+      return instance.getActiveSessions();
+    }
+    /**
+     * <code>int32 active_sessions = 11 [json_name = "activeSessions"];</code>
+     * @param value The activeSessions to set.
+     * @return This builder for chaining.
+     */
+    public Builder setActiveSessions(int value) {
+      copyOnWrite();
+      instance.setActiveSessions(value);
+      return this;
+    }
+    /**
+     * <code>int32 active_sessions = 11 [json_name = "activeSessions"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearActiveSessions() {
+      copyOnWrite();
+      instance.clearActiveSessions();
+      return this;
+    }
+
+    /**
+     * <code>int32 active_clients = 12 [json_name = "activeClients"];</code>
+     * @return The activeClients.
+     */
+    @java.lang.Override
+    public int getActiveClients() {
+      return instance.getActiveClients();
+    }
+    /**
+     * <code>int32 active_clients = 12 [json_name = "activeClients"];</code>
+     * @param value The activeClients to set.
+     * @return This builder for chaining.
+     */
+    public Builder setActiveClients(int value) {
+      copyOnWrite();
+      instance.setActiveClients(value);
+      return this;
+    }
+    /**
+     * <code>int32 active_clients = 12 [json_name = "activeClients"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearActiveClients() {
+      copyOnWrite();
+      instance.clearActiveClients();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ShutdownDaemonResult)
   }
   @java.lang.Override
@@ -184,9 +370,13 @@ public  final class ShutdownDaemonResult extends
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
             "closedSessions_",
+            "busy_",
+            "activeSessions_",
+            "activeClients_",
           };
           java.lang.String info =
-              "\u0000\u0001\u0000\u0000\u0001\u0001\u0001\u0000\u0000\u0000\u0001\u000b";
+              "\u0000\u0004\u0000\u0000\u0001\f\u0004\u0000\u0000\u0000\u0001\u000b\n\u0007\u000b" +
+              "\u0004\f\u0004";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

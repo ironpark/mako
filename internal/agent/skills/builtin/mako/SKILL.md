@@ -18,7 +18,7 @@ Load only the reference file(s) relevant to the current task:
 
 | Area | Reference File | When to read |
 |---|---|---|
-| **Projects, Agent CLIs & MCP** | `cli/projects-and-agents.md` | Adding local folders or Git URLs as Mako projects (`mako-project`, `mako projects`), messaging/watching agents (`mako-msg`), calling plugin tools (`mako-plugin`), managing meta prompts (`mako meta`), or using Mako MCP tools (`spawn_agent`, `patch_layout`, `show_ui`, `save_meta_prompt`, `list_meta_prompts`). |
+| **Projects, Agent CLIs & MCP** | `cli/projects-and-agents.md` | Adding local folders or Git URLs as Mako projects (`mako-project`, `mako projects`), installing/checking external agent skills & hooks (`mako skill setup|status|remove`), messaging/watching agents (`mako-msg`), calling plugin tools (`mako-plugin`), managing meta prompts (`mako meta`), or using Mako MCP tools (`spawn_agent`, `rename_session`, `patch_layout`, `show_ui`, `save_meta_prompt`, `list_meta_prompts`). |
 | **Plugin Authoring** | `plugins/authoring.md` | Writing or migrating an `api = 2` manifest, implementing blocks and jobs, using gesture-bound Host APIs, or building a `mako:plugin@2.0.0` component. |
 | **Plugin UI Components** | `plugins/ui-components.md` | Building plugin UI trees (`toolbar`, `menu`/`contextMenu`, `checkbox`, `dialog`, `tree`, `dag`, `graph`, `charts`, `split`, `wrap`/`grid`, validation rules & pitfalls). |
 | **Meta Prompt Syntax** | `meta-prompts/syntax.md` | Creating or refining `//name` Meta Prompts v2 (frontmatter schema, domain arg types, 3-tier scope resolution, Svelte markup, `{#if}`, `{#each}`, exhaustive `{#match}`, `{@use}`, `{#raw}`, `save_meta_prompt` / `list_meta_prompts`). |
