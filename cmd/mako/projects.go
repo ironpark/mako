@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,9 +38,63 @@ func cleanLocalPath(p string) string {
 	return filepath.Clean(p)
 }
 
+const projectsCmdUsage = `Usage:
+  mako projects [list] [--json]      list workspace projects
+  mako projects add <path|git-url> [-name <name>] [-dir <base-dir>] [-folder <name>] [-space <space>] [--json]
+                                     add a local folder or clone a Git URL as a project
+  mako projects dirs [add <path>|remove <path>|default <path>]
+                                     list or configure default project storage directories
+`
+
+func projectsHelpIfRequested(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
+	}
+	switch args[0] {
+	case "-h", "-help", "--help", "help":
+		_, err := io.WriteString(stdout, projectsCmdUsage)
+		return true, err
+	case "list", "ls":
+		fs := newSilentFlagSet("projects list")
+		_ = fs.Bool("json", false, "output JSON")
+		_, err := parseCLIFlags(fs, args[1:])
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, projectsCmdUsage)
+			return true, werr
+		}
+	case "add":
+		fs := newSilentFlagSet("projects add")
+		_ = fs.String("name", "", "")
+		_ = fs.String("dir", "", "")
+		_ = fs.String("folder", "", "")
+		_ = fs.String("space", "", "")
+		_ = fs.Bool("json", false, "")
+		_, err := parseCLIFlags(fs, args[1:])
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, projectsCmdUsage)
+			return true, werr
+		}
+	default:
+		if strings.HasPrefix(args[0], "-") {
+			fs := newSilentFlagSet("projects list")
+			_ = fs.Bool("json", false, "output JSON")
+			_, err := parseCLIFlags(fs, args)
+			if errors.Is(err, flag.ErrHelp) {
+				_, werr := io.WriteString(stdout, projectsCmdUsage)
+				return true, werr
+			}
+		}
+	}
+	return false, nil
+}
+
 // projectsDirs handles `mako projects dirs [add <path>|remove <path>|default <path>]`
 // directly on config.json (no daemon required).
 func projectsDirs(args []string) error {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help" || args[0] == "help") {
+		_, err := io.WriteString(os.Stdout, projectsCmdUsage)
+		return err
+	}
 	if len(args) == 0 || (len(args) == 1 && (args[0] == "--json" || args[0] == "-json")) {
 		path, err := config.Path()
 		if err != nil {
@@ -155,6 +210,9 @@ func projectsCmd(ctx context.Context, c *client.Client, cfg *config.Config, node
 		return listProjectsCmd(ctx, c, nil)
 	}
 	switch args[0] {
+	case "-h", "-help", "--help", "help":
+		_, err := io.WriteString(os.Stdout, projectsCmdUsage)
+		return err
 	case "list", "ls":
 		return listProjectsCmd(ctx, c, args[1:])
 	case "add":
@@ -174,6 +232,10 @@ func listProjectsCmd(ctx context.Context, c *client.Client, args []string) error
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(os.Stdout, projectsCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -253,6 +315,7 @@ func listProjectsCmd(ctx context.Context, c *client.Client, args []string) error
 
 func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, nodeID string, args []string) error {
 	fs := flag.NewFlagSet("projects add", flag.ContinueOnError)
+	configureSubcommandFlagSet(fs, args, os.Stderr)
 	name := fs.String("name", "", "optional project display name")
 	baseDir := fs.String("dir", "", "base directory to clone into (for git URLs; defaults to first configured project_dirs)")
 	folder := fs.String("folder", "", "optional subfolder name when cloning a git URL")
@@ -260,6 +323,10 @@ func addProjectCmd(ctx context.Context, c *client.Client, cfg *config.Config, no
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(os.Stdout, projectsCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) != 1 {

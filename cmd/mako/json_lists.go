@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"io"
 	"text/tabwriter"
 	"time"
@@ -75,11 +77,24 @@ type cliAgentTargetJSON struct {
 	Profile string `json:"profile,omitempty"`
 }
 
+func agentsHelpIfRequested(args []string, stdout io.Writer) (bool, error) {
+	fs := newSilentFlagSet("agents")
+	_ = fs.Bool("json", false, "output JSON")
+	_, err := parseCLIFlags(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return true, writeFlagUsage(stdout, "Usage: mako agents [--json]", fs)
+	}
+	return false, nil
+}
+
 func listAgentsCmd(cfg *config.Config, args []string, stdout io.Writer) error {
 	fs := newSilentFlagSet("agents")
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako agents [--json]", fs)
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -110,11 +125,24 @@ func listAgentsCmd(cfg *config.Config, args []string, stdout io.Writer) error {
 	return nil
 }
 
+func nodesHelpIfRequested(args []string, stdout io.Writer) (bool, error) {
+	fs := newSilentFlagSet("nodes")
+	_ = fs.Bool("json", false, "output JSON")
+	_, err := parseCLIFlags(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return true, writeFlagUsage(stdout, "Usage: mako nodes [--json]", fs)
+	}
+	return false, nil
+}
+
 func listNodesCmd(ctx context.Context, c *client.Client, args []string, stdout, stderr io.Writer) error {
 	fs := newSilentFlagSet("nodes")
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako nodes [--json]", fs)
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -181,11 +209,24 @@ func listNodesCmd(ctx context.Context, c *client.Client, args []string, stdout, 
 	return nil
 }
 
+func lsHelpIfRequested(args []string, stdout io.Writer) (bool, error) {
+	fs := newSilentFlagSet("ls")
+	_ = fs.Bool("json", false, "output JSON")
+	_, err := parseCLIFlags(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return true, writeFlagUsage(stdout, "Usage: mako ls [--json]", fs)
+	}
+	return false, nil
+}
+
 func listSessionsCmd(ctx context.Context, c *client.Client, args []string, stdout io.Writer) error {
 	fs := newSilentFlagSet("ls")
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako ls [--json]", fs)
+		}
 		return err
 	}
 	if len(pos) > 0 {

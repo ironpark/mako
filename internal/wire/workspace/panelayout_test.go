@@ -310,3 +310,276 @@ func TestResizePaneAndSplit(t *testing.T) {
 		t.Fatalf("ResizeSplit: ratio=%v node.Ratio=%v err=%v", gotRatio, resizedSplit.Ratio, err)
 	}
 }
+
+func TestFocusMovePruneClearZoomAndEffectiveFocusPrefersHint(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	root := &PaneNode{
+		ID:    1,
+		Group: &PaneGroup{ID: 1, Tabs: []string{"s1a", "s1b"}, Active: "s1a"},
+	}
+	root, pane2, err := SplitPane(root, 1, []string{"s2"}, "s2", PaneEdgeRight, 0.5)
+	if err != nil {
+		t.Fatalf("SplitPane: %v", err)
+	}
+	root, pane3, err := SplitPane(root, pane2, []string{"s3"}, "s3", PaneEdgeBottom, 0.5)
+	if err != nil {
+		t.Fatalf("SplitPane bottom: %v", err)
+	}
+
+	// EffectiveFocus prefers in-session hintTab over persisted root.Focused,
+	// falling back to root.Focused when hintTab is absent or empty.
+	root.Focused = pane3
+	if got := root.EffectiveFocus("s1b"); got != 1 {
+		t.Fatalf("EffectiveFocus(s1b) with Focused=%d: got %d, want 1", pane3, got)
+	}
+	if got := root.EffectiveFocus("not-in-tree"); got != pane3 {
+		t.Fatalf("EffectiveFocus(not-in-tree) with Focused=%d: got %d, want %d", pane3, got, pane3)
+	}
+	if got := root.EffectiveFocus(""); got != pane3 {
+		t.Fatalf("EffectiveFocus(\"\") with Focused=%d: got %d, want %d", pane3, got, pane3)
+	}
+
+	// Zoom pane 1. Focusing another tab inside pane 1 keeps Zoomed=1, while
+	// focusing pane 2 clears Zoomed=0 so pane 2 is not hidden.
+	zoomed1, _, err := ZoomPane(root, 1, ZoomOn)
+	if err != nil || zoomed1.Zoomed != 1 {
+		t.Fatalf("ZoomPane(1): zoomed=%d err=%v", zoomed1.Zoomed, err)
+	}
+	samePaneFocus, err := FocusPane(zoomed1, 1, "s1b")
+	if err != nil || samePaneFocus.Zoomed != 1 || samePaneFocus.FindGroup(1).Active != "s1b" {
+		t.Fatalf("FocusPane same zoomed pane: zoomed=%d active=%q err=%v", samePaneFocus.Zoomed, samePaneFocus.FindGroup(1).Active, err)
+	}
+	otherPaneFocus, err := FocusPane(samePaneFocus, pane2, "s2")
+	if err != nil || otherPaneFocus.Focused != pane2 || otherPaneFocus.Zoomed != 0 {
+		t.Fatalf("FocusPane other pane while zoomed: focused=%d zoomed=%d err=%v, want (%d, 0)", otherPaneFocus.Focused, otherPaneFocus.Zoomed, err, pane2)
+	}
+
+	// Moving a tab into a non-zoomed pane clears Zoomed=0.
+	reZoomed1, _, _ := ZoomPane(otherPaneFocus, 1, ZoomOn)
+	movedToOther, _, err := MoveToPane(reZoomed1, []string{"s1b"}, "s1b", pane2, PaneEdgeTab, 0.5)
+	if err != nil || movedToOther.Focused != pane2 || movedToOther.Zoomed != 0 {
+		t.Fatalf("MoveToPane other pane while zoomed: focused=%d zoomed=%d err=%v", movedToOther.Focused, movedToOther.Zoomed, err)
+	}
+
+	// Pruning a closed background pane while pane 1 is zoomed changes topology and exits zoom.
+	reZoomedAgain, _, _ := ZoomPane(movedToOther, 1, ZoomOn)
+	reZoomedAgain.RemoveTab("s3")
+	pruned := reZoomedAgain.Prune()
+	if pruned.Zoomed != 0 {
+		t.Fatalf("expected Prune after pane collapse to clear Zoomed, got %d", pruned.Zoomed)
+	}
+}
+
+func TestParsePaneTreeMalformedNestedFallback(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	cases := []string{
+		`{}`,
+		`{"ID":1,"First":{"ID":2},"Second":{"ID":3}}`,
+		`{"ID":1,"First":{"ID":2,"First":{},"Second":{}},"Second":{"ID":3,"First":{}}}`,
+	}
+	for _, raw := range cases {
+		tree, err := ParsePaneTree([]byte(raw))
+		if err != nil {
+			t.Fatalf("ParsePaneTree(%s) error: %v", raw, err)
+		}
+		if len(tree.Groups()) != 1 || tree.Groups()[0].ID != 1 {
+			t.Fatalf("ParsePaneTree(%s) groups=%+v, want single default group 1", raw, tree.Groups())
+		}
+	}
+
+	// Half-malformed split promotes the valid leaf and ensures positive unique IDs.
+	half, err := ParsePaneTree([]byte(`{"ID":1,"Focused":99,"Zoomed":99,"First":{"ID":0,"Group":{"ID":0,"Tabs":["a"],"Active":"a"}},"Second":{"ID":3}}`))
+	if err != nil {
+		t.Fatalf("ParsePaneTree half-malformed: %v", err)
+	}
+	if len(half.Groups()) != 1 || half.Groups()[0].ID <= 0 || half.Focused != 0 || half.Zoomed != 0 {
+		t.Fatalf("unexpected half-malformed result: %+v group=%+v", half, half.Groups()[0])
+	}
+}
+
+func assertPaneTreeInvariants(t *testing.T, root *PaneNode) {
+	t.Helper()
+	if root == nil {
+		t.Fatal("nil PaneNode root")
+	}
+	groups := root.Groups()
+	if len(groups) == 0 {
+		t.Fatal("PaneNode has 0 groups")
+	}
+	seenNodes := map[int]bool{}
+	seenGroups := map[int]bool{}
+	var walk func(n *PaneNode, isRoot bool)
+	walk = func(n *PaneNode, isRoot bool) {
+		if n == nil {
+			t.Fatal("unexpected nil child in PaneNode")
+		}
+		if n.ID <= 0 || seenNodes[n.ID] {
+			t.Fatalf("invalid or duplicate node ID %d", n.ID)
+		}
+		seenNodes[n.ID] = true
+		if !isRoot && (n.Focused != 0 || n.Zoomed != 0) {
+			t.Fatalf("non-root node %d carries Focused=%d Zoomed=%d", n.ID, n.Focused, n.Zoomed)
+		}
+		if n.Group != nil {
+			if n.First != nil || n.Second != nil {
+				t.Fatalf("leaf node %d also has split children", n.ID)
+			}
+			if n.Group.ID <= 0 || seenGroups[n.Group.ID] {
+				t.Fatalf("invalid or duplicate group ID %d", n.Group.ID)
+			}
+			seenGroups[n.Group.ID] = true
+			return
+		}
+		if n.First == nil || n.Second == nil {
+			t.Fatalf("split node %d missing child (first=%v second=%v)", n.ID, n.First, n.Second)
+		}
+		walk(n.First, false)
+		walk(n.Second, false)
+	}
+	walk(root, true)
+
+	if root.Focused != 0 && root.FindGroup(root.Focused) == nil {
+		t.Fatalf("root.Focused=%d does not exist in tree", root.Focused)
+	}
+	if root.Zoomed != 0 {
+		if root.FindGroup(root.Zoomed) == nil {
+			t.Fatalf("root.Zoomed=%d does not exist in tree", root.Zoomed)
+		}
+		if root.Focused != 0 && root.Focused != root.Zoomed {
+			t.Fatalf("root.Focused=%d disagrees with root.Zoomed=%d", root.Focused, root.Zoomed)
+		}
+	}
+	rects := root.Rects()
+	if len(rects) != len(groups) {
+		t.Fatalf("len(Rects)=%d != len(Groups)=%d", len(rects), len(groups))
+	}
+	for _, r := range rects {
+		if math.IsNaN(r.X) || math.IsNaN(r.Y) || math.IsNaN(r.W) || math.IsNaN(r.H) || r.X < -1e-6 || r.Y < -1e-6 || r.W < 0 || r.H < 0 || r.X+r.W > 1.001 || r.Y+r.H > 1.001 {
+			t.Fatalf("out-of-range PaneRect: %+v", r)
+		}
+	}
+	if ef := root.EffectiveFocus(""); ef <= 0 || root.FindGroup(ef) == nil {
+		t.Fatalf("EffectiveFocus(\"\") returned invalid group %d", ef)
+	}
+}
+
+func FuzzParsePaneTree(f *testing.F) {
+	f.Add([]byte(``))
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"ID":1,"First":{"ID":2},"Second":{"ID":3}}`))
+	f.Add([]byte(`{"ID":1,"Group":{"ID":1,"Tabs":["s1"],"Active":"s1"}}`))
+	f.Add([]byte(`{"ID":1,"Vertical":true,"Ratio":0.4,"Focused":2,"Zoomed":2,"First":{"ID":2,"Group":{"ID":1,"Tabs":["a"],"Active":"a"}},"Second":{"ID":3,"Group":{"ID":2,"Tabs":["b"],"Active":"b"}}}`))
+
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		tree, err := ParsePaneTree(raw)
+		if err != nil {
+			return
+		}
+		assertPaneTreeInvariants(t, tree)
+		pruned := tree.Clone().Prune()
+		assertPaneTreeInvariants(t, pruned)
+		encoded, err := MarshalPaneTree(pruned)
+		if err != nil {
+			t.Fatalf("MarshalPaneTree: %v", err)
+		}
+		roundTrip, err := ParsePaneTree(encoded)
+		if err != nil {
+			t.Fatalf("ParsePaneTree round-trip: %v", err)
+		}
+		assertPaneTreeInvariants(t, roundTrip)
+	})
+}
+
+func FuzzPaneTreeMutations(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+	f.Add([]byte{1, 5, 2, 6, 3, 4, 0, 7, 8, 1, 2})
+
+	edges := []PaneEdge{PaneEdgeLeft, PaneEdgeRight, PaneEdgeTop, PaneEdgeBottom}
+	moveEdges := []PaneEdge{PaneEdgeTab, PaneEdgeLeft, PaneEdgeRight, PaneEdgeTop, PaneEdgeBottom}
+	dirs := []string{"left", "right", "up", "down", "next", "prev"}
+	zoomModes := []ZoomMode{ZoomToggle, ZoomOn, ZoomOff}
+	tabPool := []string{"t0", "t1", "t2", "t3", "t4", "t5"}
+
+	f.Fuzz(func(t *testing.T, ops []byte) {
+		root := &PaneNode{
+			ID:    1,
+			Group: &PaneGroup{ID: 1, Tabs: []string{"t0", "t1"}, Active: "t0"},
+		}
+		assertPaneTreeInvariants(t, root)
+
+		for i := 0; i+2 < len(ops); i += 3 {
+			op := ops[i] % 9
+			a := int(ops[i+1])
+			b := int(ops[i+2])
+			groups := root.Groups()
+			targetGroup := groups[a%len(groups)].ID
+			otherGroup := groups[b%len(groups)].ID
+			tab := tabPool[a%len(tabPool)]
+			otherTab := tabPool[b%len(tabPool)]
+			ratio := 0.1 + float64(b%81)/100.0
+
+			switch op {
+			case 0: // SplitPane
+				if next, _, err := SplitPane(root, targetGroup, []string{tab}, tab, edges[b%len(edges)], ratio); err == nil {
+					root = next
+				}
+			case 1: // MoveToPane
+				if next, _, err := MoveToPane(root, []string{tab}, tab, otherGroup, moveEdges[b%len(moveEdges)], ratio); err == nil {
+					root = next
+				}
+			case 2: // FocusPane
+				if next, err := FocusPane(root, targetGroup, tab); err == nil {
+					root = next
+				}
+			case 3: // ZoomPane
+				if next, _, err := ZoomPane(root, targetGroup, zoomModes[b%len(zoomModes)]); err == nil {
+					root = next
+				}
+			case 4: // SwapPanes / SwapTabs
+				if b%2 == 0 {
+					if next, err := SwapPanes(root, targetGroup, otherGroup); err == nil {
+						root = next
+					}
+				} else {
+					if next, err := SwapTabs(root, tab, otherTab); err == nil {
+						root = next
+					}
+				}
+			case 5: // ResizePane
+				if b%2 == 0 {
+					if next, _, _, err := ResizePane(root, targetGroup, &ratio, nil); err == nil {
+						root = next
+					}
+				} else {
+					delta := (float64(b%41) - 20.0) / 100.0
+					if next, _, _, err := ResizePane(root, targetGroup, nil, &delta); err == nil {
+						root = next
+					}
+				}
+			case 6: // NavigateDirection + FocusPane
+				if toID, err := root.NavigateDirection(targetGroup, dirs[b%len(dirs)]); err == nil {
+					if next, ferr := FocusPane(root, toID, ""); ferr == nil {
+						root = next
+					}
+				}
+			case 7: // RemoveTab + Prune
+				clone := root.Clone()
+				clone.RemoveTab(tab)
+				root = clone.Prune()
+			case 8: // JSON round-trip
+				raw, err := MarshalPaneTree(root)
+				if err != nil {
+					t.Fatalf("MarshalPaneTree: %v", err)
+				}
+				parsed, err := ParsePaneTree(raw)
+				if err != nil {
+					t.Fatalf("ParsePaneTree: %v", err)
+				}
+				root = parsed
+			}
+			assertPaneTreeInvariants(t, root)
+		}
+	})
+}

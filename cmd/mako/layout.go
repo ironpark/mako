@@ -15,9 +15,11 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -97,7 +99,7 @@ func layoutCmd(ctx context.Context, c *client.Client, nodeID, defaultProject str
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
-	case "-h", "--help", "help":
+	case "-h", "-help", "--help", "help":
 		_, err := io.WriteString(stdout, layoutCmdUsage)
 		return err
 	case "show", "ls", "list":
@@ -122,23 +124,41 @@ func layoutCmd(ctx context.Context, c *client.Client, nodeID, defaultProject str
 	}
 }
 
-func hasHelpArg(args []string, includeShortH bool) bool {
-	for _, a := range args {
-		if a == "--" {
-			return false
-		}
-		if a == "--help" || a == "-help" || a == "help" || (includeShortH && a == "-h") {
-			return true
-		}
+// layoutHelpIfRequested checks whether args requests --help/-h for `mako layout`
+// or any layout subcommand (respecting subcommand flag definitions, such as `-h`
+// being horizontal split on `layout split`, and skipping flag values and `--`).
+// This allows `--help` to succeed offline before dialing the daemon.
+func layoutHelpIfRequested(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
 	}
-	return false
+	sub, rest := args[0], args[1:]
+	checkSub := func(canonical string, subArgs []string) (bool, error) {
+		fs := newCatalogSilentFlagSet("layout "+canonical, "layout", canonical)
+		_, err := parseCLIFlags(fs, subArgs)
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, layoutCmdUsage)
+			return true, werr
+		}
+		return false, nil
+	}
+	switch sub {
+	case "-h", "-help", "--help", "help":
+		_, err := io.WriteString(stdout, layoutCmdUsage)
+		return true, err
+	case "show", "ls", "list":
+		return checkSub("show", rest)
+	case "split", "focus", "zoom", "move", "swap", "resize":
+		return checkSub(sub, rest)
+	default:
+		if strings.HasPrefix(sub, "-") {
+			return checkSub("show", args)
+		}
+		return false, nil
+	}
 }
 
 func layoutShowCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout io.Writer) error {
-	if hasHelpArg(args, true) {
-		_, err := io.WriteString(stdout, layoutCmdUsage)
-		return err
-	}
 	fs := newSilentFlagSet("layout show")
 	spaceFlag := fs.String("space", "", "target space ID or name")
 	ctxFlag := fs.String("context", "", "target layout context")
@@ -149,6 +169,10 @@ func layoutShowCmd(ctx context.Context, c *client.Client, nodeID string, args []
 	var winVisited, ctxVisited bool
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, layoutCmdUsage)
+			return werr
+		}
 		return err
 	}
 	fs.Visit(func(f *flag.Flag) {
@@ -179,7 +203,7 @@ func layoutShowCmd(ctx context.Context, c *client.Client, nodeID string, args []
 	envSession, _ := envSessionContext(os.Getenv)
 
 	if *allFlag {
-		views, err := collectAllLayoutViews(st, sessions, *spaceFlag, envSession, c, nodeID)
+		views, err := collectAllLayoutViews(st, sessions, *spaceFlag, envSession, nodeID)
 		if err != nil {
 			return err
 		}
@@ -201,7 +225,7 @@ func layoutShowCmd(ctx context.Context, c *client.Client, nodeID string, args []
 	if err != nil {
 		return err
 	}
-	root, _, persisted := loadOrSeedPaneLayout(st, key, sessions, c, nodeID)
+	root, _, persisted := loadOrSeedPaneLayout(st, key, sessions, nodeID)
 	view := buildLayoutViewJSON("", key, root, persisted, envSession, "")
 	if *asJSON {
 		return writeIndentedJSON(stdout, view)
@@ -210,10 +234,6 @@ func layoutShowCmd(ctx context.Context, c *client.Client, nodeID string, args []
 }
 
 func layoutSplitCmd(ctx context.Context, c *client.Client, nodeID, defaultProject string, args []string, stdout io.Writer) error {
-	if hasHelpArg(args, false) {
-		_, err := io.WriteString(stdout, layoutCmdUsage)
-		return err
-	}
 	fs := newSilentFlagSet("layout split")
 	horiz := fs.Bool("h", false, "split horizontally (side by side)")
 	vert := fs.Bool("v", false, "split vertically (top and bottom)")
@@ -227,6 +247,10 @@ func layoutSplitCmd(ctx context.Context, c *client.Client, nodeID, defaultProjec
 
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, layoutCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -247,68 +271,66 @@ func layoutSplitCmd(ctx context.Context, c *client.Client, nodeID, defaultProjec
 		return usageError(err)
 	}
 
-	st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
-	if err != nil {
-		return err
-	}
 	envSession, _ := envSessionContext(os.Getenv)
+	targetRef := strings.TrimSpace(*targetFlag)
+	sessionRef := strings.TrimSpace(*sessionFlag)
 
-	hintSession := envSession
-	if t := strings.TrimSpace(*targetFlag); t != "" {
-		if s := matchLayoutSession(sessions, t); s != nil {
-			hintSession = s.GetId()
-		} else {
-			hintSession = t
-		}
-	} else if s := strings.TrimSpace(*sessionFlag); s != "" {
-		if matched := matchLayoutSession(sessions, s); matched != nil {
-			hintSession = matched.GetId()
-		}
-	}
-
-	key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hintSession)
-	if err != nil {
-		return err
-	}
-	root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, c, nodeID)
-
-	// Resolve target pane to split.
-	var targetGroupID int
-	if t := strings.TrimSpace(*targetFlag); t != "" {
-		gid, _, ok := resolvePaneOrTabInTree(root, sessions, t)
-		if !ok {
-			if s := matchLayoutSession(sessions, t); s != nil && len(root.Groups()) == 1 && len(root.Groups()[0].Tabs) == 0 {
-				g := root.Groups()[0]
-				g.Tabs = []string{s.GetId()}
-				g.Active = s.GetId()
-				tabNodes[s.GetId()] = s.GetNodeId()
-				gid = g.ID
+	resolveSplitTarget := func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, int, *workspace.PaneGroup, error) {
+		hintSession := envSession
+		if targetRef != "" {
+			if s := matchLayoutSession(sessions, targetRef); s != nil {
+				hintSession = s.GetId()
 			} else {
-				return notFoundErrorf("unknown target pane or session %q", t)
+				hintSession = targetRef
+			}
+		} else if sessionRef != "" {
+			if matched := matchLayoutSession(sessions, sessionRef); matched != nil {
+				hintSession = matched.GetId()
 			}
 		}
-		targetGroupID = gid
-	} else {
-		targetGroupID = root.EffectiveFocus(envSession)
-	}
 
-	targetGroup := root.FindGroup(targetGroupID)
-	if targetGroup == nil {
-		return notFoundErrorf("unknown target pane %d", targetGroupID)
-	}
-
-	// Resolve or spawn session for the new split pane.
-	var splitSessionID, openedSessionID string
-	if sRef := strings.TrimSpace(*sessionFlag); sRef != "" {
-		if g := root.GroupOf(sRef); g != nil {
-			splitSessionID = sRef
-		} else if s := matchLayoutSession(sessions, sRef); s != nil {
-			splitSessionID = s.GetId()
-			tabNodes[splitSessionID] = s.GetNodeId()
-		} else {
-			return notFoundErrorf("unknown session %q", sRef)
+		key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hintSession)
+		if err != nil {
+			return "", nil, nil, 0, nil, err
 		}
-	} else {
+		root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, nodeID)
+
+		var targetGroupID int
+		if targetRef != "" {
+			gid, _, ok := resolvePaneOrTabInTree(root, sessions, targetRef)
+			if !ok {
+				if s := matchLayoutSession(sessions, targetRef); s != nil && len(root.Groups()) == 1 && len(root.Groups()[0].Tabs) == 0 {
+					g := root.Groups()[0]
+					g.Tabs = []string{s.GetId()}
+					g.Active = s.GetId()
+					tabNodes[s.GetId()] = s.GetNodeId()
+					gid = g.ID
+				} else {
+					return "", nil, nil, 0, nil, notFoundErrorf("unknown target pane or session %q", targetRef)
+				}
+			}
+			targetGroupID = gid
+		} else {
+			targetGroupID = root.EffectiveFocus(envSession)
+		}
+
+		targetGroup := root.FindGroup(targetGroupID)
+		if targetGroup == nil {
+			return "", nil, nil, 0, nil, notFoundErrorf("unknown target pane %d", targetGroupID)
+		}
+		return key, root, tabNodes, targetGroupID, targetGroup, nil
+	}
+
+	var openedSessionID, openedNodeID string
+	if sessionRef == "" {
+		st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
+		if err != nil {
+			return err
+		}
+		_, _, _, _, targetGroup, err := resolveSplitTarget(st, sessions)
+		if err != nil {
+			return err
+		}
 		if len(targetGroup.Tabs) == 0 {
 			return errors.New("cannot split an empty pane; start a session first or pass --session")
 		}
@@ -327,16 +349,46 @@ func layoutSplitCmd(ctx context.Context, c *client.Client, nodeID, defaultProjec
 		if err != nil {
 			return err
 		}
-		splitSessionID = opened.GetId()
-		openedSessionID = splitSessionID
-		tabNodes[splitSessionID] = opened.GetNodeId()
+		openedSessionID = opened.GetId()
+		openedNodeID = cmp.Or(opened.GetNodeId(), openNodeID)
 	}
 
-	nextRoot, _, err := workspace.SplitPane(root, targetGroupID, []string{splitSessionID}, splitSessionID, edge, *ratio)
+	key, nextRoot, err := mutatePaneLayoutWithCAS(ctx, c, nodeID, func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, error) {
+		key, root, tabNodes, targetGroupID, _, err := resolveSplitTarget(st, sessions)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		var splitSessionID string
+		if openedSessionID != "" {
+			splitSessionID = openedSessionID
+			if openedNodeID != "" && !config.IsSSHNodeID(openedNodeID) {
+				tabNodes[splitSessionID] = openedNodeID
+			}
+		} else {
+			if g := root.GroupOf(sessionRef); g != nil {
+				splitSessionID = sessionRef
+			} else if s := matchLayoutSession(sessions, sessionRef); s != nil {
+				splitSessionID = s.GetId()
+				tabNodes[splitSessionID] = s.GetNodeId()
+			} else {
+				return "", nil, nil, notFoundErrorf("unknown session %q", sessionRef)
+			}
+		}
+		nextRoot, _, err := workspace.SplitPane(root, targetGroupID, []string{splitSessionID}, splitSessionID, edge, *ratio)
+		if err != nil {
+			return "", nil, nil, mapPaneMutationError(err)
+		}
+		return key, nextRoot, tabNodes, nil
+	})
 	if err != nil {
-		return mapPaneMutationError(err)
-	}
-	if err := savePaneLayout(ctx, c, nodeID, key, nextRoot, tabNodes); err != nil {
+		if openedSessionID != "" {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = c.Kill(cleanupCtx, &protocol.CloseSession{
+				SessionId: openedSessionID,
+				NodeId:    openedNodeID,
+			})
+			cancel()
+		}
 		return err
 	}
 
@@ -348,10 +400,6 @@ func layoutSplitCmd(ctx context.Context, c *client.Client, nodeID, defaultProjec
 }
 
 func layoutFocusCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout io.Writer) error {
-	if hasHelpArg(args, true) {
-		_, err := io.WriteString(stdout, layoutCmdUsage)
-		return err
-	}
 	fs := newSilentFlagSet("layout focus")
 	spaceFlag := fs.String("space", "", "target space ID or name")
 	ctxFlag := fs.String("context", "", "target layout context")
@@ -359,6 +407,10 @@ func layoutFocusCmd(ctx context.Context, c *client.Client, nodeID string, args [
 
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, layoutCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) != 1 {
@@ -376,63 +428,60 @@ func layoutFocusCmd(ctx context.Context, c *client.Client, nodeID string, args [
 		return usageErrorf("layout focus needs a non-empty target")
 	}
 
-	st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
-	if err != nil {
-		return err
-	}
 	envSession, _ := envSessionContext(os.Getenv)
 
-	hint := envSession
-	if !isFocusDirection(target) {
-		if s := matchLayoutSession(sessions, target); s != nil {
-			hint = s.GetId()
-		} else {
-			hint = target
-		}
-	}
-	key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
-	if err != nil {
-		return err
-	}
-	root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, c, nodeID)
-	nextRoot := root.Clone()
-
-	if isFocusDirection(target) {
-		fromID := nextRoot.EffectiveFocus(envSession)
-		toID, err := nextRoot.NavigateDirection(fromID, target)
-		if err != nil {
-			return mapPaneMutationError(err)
-		}
-		nextRoot.Focused = toID
-		if g := nextRoot.FindGroup(toID); g != nil && g.Active == "" && len(g.Tabs) > 0 {
-			g.Active = g.Tabs[0]
-		}
-	} else if gid, tabID, ok := resolvePaneOrTabInTree(nextRoot, sessions, target); ok {
-		nextRoot.Focused = gid
-		if g := nextRoot.FindGroup(gid); g != nil {
-			if tabID != "" && slices.Contains(g.Tabs, tabID) {
-				g.Active = tabID
-			} else if g.Active == "" && len(g.Tabs) > 0 {
-				g.Active = g.Tabs[0]
+	key, nextRoot, err := mutatePaneLayoutWithCAS(ctx, c, nodeID, func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, error) {
+		hint := envSession
+		if !isFocusDirection(target) {
+			if s := matchLayoutSession(sessions, target); s != nil {
+				hint = s.GetId()
+			} else {
+				hint = target
 			}
 		}
-	} else if s := matchLayoutSession(sessions, target); s != nil {
-		focusID := nextRoot.EffectiveFocus(envSession)
-		g := nextRoot.FindGroup(focusID)
-		if g == nil {
-			g = nextRoot.Groups()[0]
+		key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
+		if err != nil {
+			return "", nil, nil, err
 		}
-		if !slices.Contains(g.Tabs, s.GetId()) {
-			g.Tabs = append(g.Tabs, s.GetId())
-		}
-		g.Active = s.GetId()
-		nextRoot.Focused = g.ID
-		tabNodes[s.GetId()] = s.GetNodeId()
-	} else {
-		return notFoundErrorf("unknown pane or session %q", target)
-	}
+		root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, nodeID)
+		base := root.Clone()
 
-	if err := savePaneLayout(ctx, c, nodeID, key, nextRoot, tabNodes); err != nil {
+		var nextRoot *workspace.PaneNode
+		if isFocusDirection(target) {
+			fromID := base.EffectiveFocus(envSession)
+			toID, err := base.NavigateDirection(fromID, target)
+			if err != nil {
+				return "", nil, nil, mapPaneMutationError(err)
+			}
+			nextRoot, err = workspace.FocusPane(base, toID, "")
+			if err != nil {
+				return "", nil, nil, mapPaneMutationError(err)
+			}
+		} else if gid, tabID, ok := resolvePaneOrTabInTree(base, sessions, target); ok {
+			nextRoot, err = workspace.FocusPane(base, gid, tabID)
+			if err != nil {
+				return "", nil, nil, mapPaneMutationError(err)
+			}
+		} else if s := matchLayoutSession(sessions, target); s != nil {
+			focusID := base.EffectiveFocus(envSession)
+			g := base.FindGroup(focusID)
+			if g == nil {
+				g = base.Groups()[0]
+			}
+			if !slices.Contains(g.Tabs, s.GetId()) {
+				g.Tabs = append(g.Tabs, s.GetId())
+			}
+			tabNodes[s.GetId()] = s.GetNodeId()
+			nextRoot, err = workspace.FocusPane(base, g.ID, s.GetId())
+			if err != nil {
+				return "", nil, nil, mapPaneMutationError(err)
+			}
+		} else {
+			return "", nil, nil, notFoundErrorf("unknown pane or session %q", target)
+		}
+		return key, nextRoot, tabNodes, nil
+	})
+	if err != nil {
 		return err
 	}
 	view := buildLayoutViewJSON("focus", key, nextRoot, true, envSession, "")
@@ -443,10 +492,6 @@ func layoutFocusCmd(ctx context.Context, c *client.Client, nodeID string, args [
 }
 
 func layoutZoomCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout io.Writer) error {
-	if hasHelpArg(args, true) {
-		_, err := io.WriteString(stdout, layoutCmdUsage)
-		return err
-	}
 	fs := newSilentFlagSet("layout zoom")
 	onFlag := fs.Bool("on", false, "enable pane zoom")
 	offFlag := fs.Bool("off", false, "disable pane zoom")
@@ -457,6 +502,10 @@ func layoutZoomCmd(ctx context.Context, c *client.Client, nodeID string, args []
 
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, layoutCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) > 1 {
@@ -486,48 +535,47 @@ func layoutZoomCmd(ctx context.Context, c *client.Client, nodeID string, args []
 		}
 	})
 
-	st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
-	if err != nil {
-		return err
-	}
 	envSession, _ := envSessionContext(os.Getenv)
 
-	hint := envSession
-	if len(pos) == 1 {
-		if s := matchLayoutSession(sessions, pos[0]); s != nil {
-			hint = s.GetId()
-		} else {
-			hint = pos[0]
-		}
-	}
-	key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
-	if err != nil {
-		return err
-	}
-	root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, c, nodeID)
-	base := root.Clone()
-
-	var targetGroupID int
-	if len(pos) == 1 {
-		gid, tabID, ok := resolvePaneOrTabInTree(base, sessions, pos[0])
-		if !ok {
-			return notFoundErrorf("unknown pane or session %q", pos[0])
-		}
-		targetGroupID = gid
-		if tabID != "" {
-			if g := base.FindGroup(gid); g != nil && slices.Contains(g.Tabs, tabID) {
-				g.Active = tabID
+	key, nextRoot, err := mutatePaneLayoutWithCAS(ctx, c, nodeID, func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, error) {
+		hint := envSession
+		if len(pos) == 1 {
+			if s := matchLayoutSession(sessions, pos[0]); s != nil {
+				hint = s.GetId()
+			} else {
+				hint = pos[0]
 			}
 		}
-	} else if mode != workspace.ZoomOff {
-		targetGroupID = base.EffectiveFocus(envSession)
-	}
+		key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, nodeID)
+		base := root.Clone()
 
-	nextRoot, _, err := workspace.ZoomPane(base, targetGroupID, mode)
+		var targetGroupID int
+		if len(pos) == 1 {
+			gid, tabID, ok := resolvePaneOrTabInTree(base, sessions, pos[0])
+			if !ok {
+				return "", nil, nil, notFoundErrorf("unknown pane or session %q", pos[0])
+			}
+			targetGroupID = gid
+			if tabID != "" {
+				if g := base.FindGroup(gid); g != nil && slices.Contains(g.Tabs, tabID) {
+					g.Active = tabID
+				}
+			}
+		} else if mode != workspace.ZoomOff {
+			targetGroupID = base.EffectiveFocus(envSession)
+		}
+
+		nextRoot, _, err := workspace.ZoomPane(base, targetGroupID, mode)
+		if err != nil {
+			return "", nil, nil, mapPaneMutationError(err)
+		}
+		return key, nextRoot, tabNodes, nil
+	})
 	if err != nil {
-		return mapPaneMutationError(err)
-	}
-	if err := savePaneLayout(ctx, c, nodeID, key, nextRoot, tabNodes); err != nil {
 		return err
 	}
 	view := buildLayoutViewJSON("zoom", key, nextRoot, true, envSession, "")
@@ -538,10 +586,6 @@ func layoutZoomCmd(ctx context.Context, c *client.Client, nodeID string, args []
 }
 
 func layoutMoveCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout io.Writer) error {
-	if hasHelpArg(args, true) {
-		_, err := io.WriteString(stdout, layoutCmdUsage)
-		return err
-	}
 	fs := newSilentFlagSet("layout move")
 	posFlag := fs.String("position", "tab", "destination position: left, right, top, bottom, or tab")
 	spaceFlag := fs.String("space", "", "target space ID or name")
@@ -550,6 +594,10 @@ func layoutMoveCmd(ctx context.Context, c *client.Client, nodeID string, args []
 
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, layoutCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) != 2 {
@@ -566,56 +614,53 @@ func layoutMoveCmd(ctx context.Context, c *client.Client, nodeID string, args []
 		}
 	})
 
-	st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
-	if err != nil {
-		return err
-	}
 	envSession, _ := envSessionContext(os.Getenv)
 
-	hint := envSession
-	if s := matchLayoutSession(sessions, pos[1]); s != nil {
-		hint = s.GetId()
-	} else if s := matchLayoutSession(sessions, pos[0]); s != nil {
-		hint = s.GetId()
-	}
-	key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
-	if err != nil {
-		return err
-	}
-	root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, c, nodeID)
-
-	// Resolve source tabs.
-	var moveTabs []string
-	var moveActive string
-	if srcPaneID, ok := parseExplicitPaneID(root, pos[0]); ok {
-		g := root.FindGroup(srcPaneID)
-		if len(g.Tabs) == 0 {
-			return fmt.Errorf("source pane %d has no session tabs to move", srcPaneID)
+	key, nextRoot, err := mutatePaneLayoutWithCAS(ctx, c, nodeID, func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, error) {
+		hint := envSession
+		if s := matchLayoutSession(sessions, pos[1]); s != nil {
+			hint = s.GetId()
+		} else if s := matchLayoutSession(sessions, pos[0]); s != nil {
+			hint = s.GetId()
 		}
-		moveTabs = slices.Clone(g.Tabs)
-		moveActive = g.Active
-	} else if _, tabID, ok := resolvePaneOrTabInTree(root, sessions, pos[0]); ok && tabID != "" {
-		moveTabs = []string{tabID}
-		moveActive = tabID
-	} else if s := matchLayoutSession(sessions, pos[0]); s != nil {
-		moveTabs = []string{s.GetId()}
-		moveActive = s.GetId()
-		tabNodes[s.GetId()] = s.GetNodeId()
-	} else {
-		return notFoundErrorf("unknown source pane or session %q", pos[0])
-	}
+		key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, nodeID)
 
-	// Resolve destination pane.
-	dstGroupID, _, ok := resolvePaneOrTabInTree(root, sessions, pos[1])
-	if !ok {
-		return notFoundErrorf("unknown destination pane or session %q", pos[1])
-	}
+		var moveTabs []string
+		var moveActive string
+		if srcPaneID, ok := parseExplicitPaneID(root, pos[0]); ok {
+			g := root.FindGroup(srcPaneID)
+			if len(g.Tabs) == 0 {
+				return "", nil, nil, fmt.Errorf("source pane %d has no session tabs to move", srcPaneID)
+			}
+			moveTabs = slices.Clone(g.Tabs)
+			moveActive = g.Active
+		} else if _, tabID, ok := resolvePaneOrTabInTree(root, sessions, pos[0]); ok && tabID != "" {
+			moveTabs = []string{tabID}
+			moveActive = tabID
+		} else if s := matchLayoutSession(sessions, pos[0]); s != nil {
+			moveTabs = []string{s.GetId()}
+			moveActive = s.GetId()
+			tabNodes[s.GetId()] = s.GetNodeId()
+		} else {
+			return "", nil, nil, notFoundErrorf("unknown source pane or session %q", pos[0])
+		}
 
-	nextRoot, _, err := workspace.MoveToPane(root, moveTabs, moveActive, dstGroupID, edge, 0.5)
+		dstGroupID, _, ok := resolvePaneOrTabInTree(root, sessions, pos[1])
+		if !ok {
+			return "", nil, nil, notFoundErrorf("unknown destination pane or session %q", pos[1])
+		}
+
+		nextRoot, _, err := workspace.MoveToPane(root, moveTabs, moveActive, dstGroupID, edge, 0.5)
+		if err != nil {
+			return "", nil, nil, mapPaneMutationError(err)
+		}
+		return key, nextRoot, tabNodes, nil
+	})
 	if err != nil {
-		return mapPaneMutationError(err)
-	}
-	if err := savePaneLayout(ctx, c, nodeID, key, nextRoot, tabNodes); err != nil {
 		return err
 	}
 	view := buildLayoutViewJSON("move", key, nextRoot, true, envSession, "")
@@ -626,10 +671,6 @@ func layoutMoveCmd(ctx context.Context, c *client.Client, nodeID string, args []
 }
 
 func layoutSwapCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout io.Writer) error {
-	if hasHelpArg(args, true) {
-		_, err := io.WriteString(stdout, layoutCmdUsage)
-		return err
-	}
 	fs := newSilentFlagSet("layout swap")
 	spaceFlag := fs.String("space", "", "target space ID or name")
 	ctxFlag := fs.String("context", "", "target layout context")
@@ -637,6 +678,10 @@ func layoutSwapCmd(ctx context.Context, c *client.Client, nodeID string, args []
 
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, layoutCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) != 2 {
@@ -649,61 +694,60 @@ func layoutSwapCmd(ctx context.Context, c *client.Client, nodeID string, args []
 		}
 	})
 
-	st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
-	if err != nil {
-		return err
-	}
 	envSession, _ := envSessionContext(os.Getenv)
 
-	hint := envSession
-	if s := matchLayoutSession(sessions, pos[0]); s != nil {
-		hint = s.GetId()
-	}
-	key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
-	if err != nil {
-		return err
-	}
-	root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, c, nodeID)
-
-	paneAID, isExplicitPaneA := parseExplicitPaneID(root, pos[0])
-	paneBID, isExplicitPaneB := parseExplicitPaneID(root, pos[1])
-
-	var nextRoot *workspace.PaneNode
-	if !isExplicitPaneA && !isExplicitPaneB {
-		gidA, tabA, okA := resolvePaneOrTabInTree(root, sessions, pos[0])
-		if !okA {
-			return notFoundErrorf("unknown pane or session %q", pos[0])
+	key, nextRoot, err := mutatePaneLayoutWithCAS(ctx, c, nodeID, func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, error) {
+		hint := envSession
+		if s := matchLayoutSession(sessions, pos[0]); s != nil {
+			hint = s.GetId()
 		}
-		gidB, tabB, okB := resolvePaneOrTabInTree(root, sessions, pos[1])
-		if !okB {
-			return notFoundErrorf("unknown pane or session %q", pos[1])
+		key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
+		if err != nil {
+			return "", nil, nil, err
 		}
-		if tabA != "" && tabB != "" {
-			nextRoot, err = workspace.SwapTabs(root, tabA, tabB)
+		root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, nodeID)
+
+		paneAID, isExplicitPaneA := parseExplicitPaneID(root, pos[0])
+		paneBID, isExplicitPaneB := parseExplicitPaneID(root, pos[1])
+
+		var nextRoot *workspace.PaneNode
+		if !isExplicitPaneA && !isExplicitPaneB {
+			gidA, tabA, okA := resolvePaneOrTabInTree(root, sessions, pos[0])
+			if !okA {
+				return "", nil, nil, notFoundErrorf("unknown pane or session %q", pos[0])
+			}
+			gidB, tabB, okB := resolvePaneOrTabInTree(root, sessions, pos[1])
+			if !okB {
+				return "", nil, nil, notFoundErrorf("unknown pane or session %q", pos[1])
+			}
+			if tabA != "" && tabB != "" {
+				nextRoot, err = workspace.SwapTabs(root, tabA, tabB)
+			} else {
+				nextRoot, err = workspace.SwapPanes(root, gidA, gidB)
+			}
 		} else {
-			nextRoot, err = workspace.SwapPanes(root, gidA, gidB)
-		}
-	} else {
-		if !isExplicitPaneA {
-			gid, _, ok := resolvePaneOrTabInTree(root, sessions, pos[0])
-			if !ok {
-				return notFoundErrorf("unknown pane or session %q", pos[0])
+			if !isExplicitPaneA {
+				gid, _, ok := resolvePaneOrTabInTree(root, sessions, pos[0])
+				if !ok {
+					return "", nil, nil, notFoundErrorf("unknown pane or session %q", pos[0])
+				}
+				paneAID = gid
 			}
-			paneAID = gid
-		}
-		if !isExplicitPaneB {
-			gid, _, ok := resolvePaneOrTabInTree(root, sessions, pos[1])
-			if !ok {
-				return notFoundErrorf("unknown pane or session %q", pos[1])
+			if !isExplicitPaneB {
+				gid, _, ok := resolvePaneOrTabInTree(root, sessions, pos[1])
+				if !ok {
+					return "", nil, nil, notFoundErrorf("unknown pane or session %q", pos[1])
+				}
+				paneBID = gid
 			}
-			paneBID = gid
+			nextRoot, err = workspace.SwapPanes(root, paneAID, paneBID)
 		}
-		nextRoot, err = workspace.SwapPanes(root, paneAID, paneBID)
-	}
+		if err != nil {
+			return "", nil, nil, mapPaneMutationError(err)
+		}
+		return key, nextRoot, tabNodes, nil
+	})
 	if err != nil {
-		return mapPaneMutationError(err)
-	}
-	if err := savePaneLayout(ctx, c, nodeID, key, nextRoot, tabNodes); err != nil {
 		return err
 	}
 	view := buildLayoutViewJSON("swap", key, nextRoot, true, envSession, "")
@@ -714,10 +758,6 @@ func layoutSwapCmd(ctx context.Context, c *client.Client, nodeID string, args []
 }
 
 func layoutResizeCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout io.Writer) error {
-	if hasHelpArg(args, true) {
-		_, err := io.WriteString(stdout, layoutCmdUsage)
-		return err
-	}
 	fs := newSilentFlagSet("layout resize")
 	ratioFlag := fs.Float64("ratio", 0, "target split ratio (0.1..0.9)")
 	deltaFlag := fs.Float64("delta", 0, "relative split ratio adjustment (+/-float)")
@@ -727,6 +767,10 @@ func layoutResizeCmd(ctx context.Context, c *client.Client, nodeID string, args 
 
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, layoutCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) > 1 {
@@ -760,48 +804,47 @@ func layoutResizeCmd(ctx context.Context, c *client.Client, nodeID string, args 
 		deltaPtr = deltaFlag
 	}
 
-	st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
-	if err != nil {
-		return err
-	}
 	envSession, _ := envSessionContext(os.Getenv)
 
-	hint := envSession
-	if len(pos) == 1 {
-		if s := matchLayoutSession(sessions, pos[0]); s != nil {
-			hint = s.GetId()
-		}
-	}
-	key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
-	if err != nil {
-		return err
-	}
-	root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, c, nodeID)
-
-	var nextRoot *workspace.PaneNode
-	if len(pos) == 0 {
-		targetGroupID := root.EffectiveFocus(envSession)
-		nextRoot, _, _, err = workspace.ResizePane(root, targetGroupID, ratioPtr, deltaPtr)
-	} else {
-		ref := strings.TrimSpace(pos[0])
-		if rest, ok := strings.CutPrefix(strings.ToLower(ref), "split:"); ok {
-			sid, perr := strconv.Atoi(rest)
-			if perr != nil || sid <= 0 {
-				return usageErrorf("invalid split ID %q", ref)
+	key, nextRoot, err := mutatePaneLayoutWithCAS(ctx, c, nodeID, func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (string, *workspace.PaneNode, map[string]string, error) {
+		hint := envSession
+		if len(pos) == 1 {
+			if s := matchLayoutSession(sessions, pos[0]); s != nil {
+				hint = s.GetId()
 			}
-			nextRoot, _, err = workspace.ResizeSplit(root, sid, ratioPtr, deltaPtr)
-		} else if gid, _, ok := resolvePaneOrTabInTree(root, sessions, ref); ok {
-			nextRoot, _, _, err = workspace.ResizePane(root, gid, ratioPtr, deltaPtr)
-		} else if sid, perr := strconv.Atoi(strings.TrimPrefix(ref, "#")); perr == nil && root.SplitNode(sid) != nil {
-			nextRoot, _, err = workspace.ResizeSplit(root, sid, ratioPtr, deltaPtr)
-		} else {
-			return notFoundErrorf("unknown pane or split %q", ref)
 		}
-	}
+		key, err := resolveTargetLayoutKey(st, *spaceFlag, *ctxFlag, ctxVisited, hint)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		root, tabNodes, _ := loadOrSeedPaneLayout(st, key, sessions, nodeID)
+
+		var nextRoot *workspace.PaneNode
+		if len(pos) == 0 {
+			targetGroupID := root.EffectiveFocus(envSession)
+			nextRoot, _, _, err = workspace.ResizePane(root, targetGroupID, ratioPtr, deltaPtr)
+		} else {
+			ref := strings.TrimSpace(pos[0])
+			if rest, ok := strings.CutPrefix(strings.ToLower(ref), "split:"); ok {
+				sid, perr := strconv.Atoi(rest)
+				if perr != nil || sid <= 0 {
+					return "", nil, nil, usageErrorf("invalid split ID %q", ref)
+				}
+				nextRoot, _, err = workspace.ResizeSplit(root, sid, ratioPtr, deltaPtr)
+			} else if gid, _, ok := resolvePaneOrTabInTree(root, sessions, ref); ok {
+				nextRoot, _, _, err = workspace.ResizePane(root, gid, ratioPtr, deltaPtr)
+			} else if sid, perr := strconv.Atoi(strings.TrimPrefix(ref, "#")); perr == nil && root.SplitNode(sid) != nil {
+				nextRoot, _, err = workspace.ResizeSplit(root, sid, ratioPtr, deltaPtr)
+			} else {
+				return "", nil, nil, notFoundErrorf("unknown pane or split %q", ref)
+			}
+		}
+		if err != nil {
+			return "", nil, nil, mapPaneMutationError(err)
+		}
+		return key, nextRoot, tabNodes, nil
+	})
 	if err != nil {
-		return mapPaneMutationError(err)
-	}
-	if err := savePaneLayout(ctx, c, nodeID, key, nextRoot, tabNodes); err != nil {
 		return err
 	}
 	view := buildLayoutViewJSON("resize", key, nextRoot, true, envSession, "")
@@ -813,11 +856,57 @@ func layoutResizeCmd(ctx context.Context, c *client.Client, nodeID string, args 
 
 // --- Helpers ---
 
+const maxLayoutCASAttempts = 16
+
 func isRemoteWorkspaceNode(c *client.Client, nodeID string) bool {
 	if nodeID == "" || config.IsSSHNodeID(nodeID) {
 		return false
 	}
 	return c != nil && c.Node() != nil && nodeID != c.Node().GetId()
+}
+
+func isRemoteSessionNode(c *client.Client, targetNode string) bool {
+	if targetNode == "" {
+		return false
+	}
+	if config.IsSSHNodeID(targetNode) {
+		return true
+	}
+	return c != nil && c.Node() != nil && targetNode != c.Node().GetId()
+}
+
+func isLayoutCASConflict(err error) bool {
+	if coded, ok := errors.AsType[*protocol.CodedError](err); ok {
+		return coded.Code == protocol.CodeChanged
+	}
+	return false
+}
+
+func mutatePaneLayoutWithCAS(
+	ctx context.Context,
+	c *client.Client,
+	nodeID string,
+	apply func(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo) (key string, nextRoot *workspace.PaneNode, tabNodes map[string]string, err error),
+) (string, *workspace.PaneNode, error) {
+	for attempt := range maxLayoutCASAttempts {
+		st, sessions, err := fetchLayoutWorkspaceAndSessions(ctx, c, nodeID)
+		if err != nil {
+			return "", nil, err
+		}
+		key, nextRoot, tabNodes, err := apply(st, sessions)
+		if err != nil {
+			return "", nil, err
+		}
+		expectedClock := workspace.ExpectedLayoutClock(st, key)
+		err = savePaneLayout(ctx, c, nodeID, key, nextRoot, tabNodes, expectedClock)
+		if err == nil {
+			return key, nextRoot, nil
+		}
+		if !isLayoutCASConflict(err) || attempt == maxLayoutCASAttempts-1 {
+			return "", nil, err
+		}
+	}
+	return "", nil, errors.New("layout changed concurrently; please retry")
 }
 
 func fetchLayoutWorkspaceAndSessions(ctx context.Context, c *client.Client, nodeID string) (*protocol.WorkspaceState, []*protocol.SessionInfo, error) {
@@ -844,7 +933,14 @@ func fetchLayoutWorkspaceAndSessions(ctx context.Context, c *client.Client, node
 	return st, sessions, nil
 }
 
-func savePaneLayout(ctx context.Context, c *client.Client, nodeID, key string, root *workspace.PaneNode, tabNodes map[string]string) error {
+var testSavePaneLayoutHook func(key string) error
+
+func savePaneLayout(ctx context.Context, c *client.Client, nodeID, key string, root *workspace.PaneNode, tabNodes map[string]string, expectedClock *protocol.HLC) error {
+	if testSavePaneLayoutHook != nil {
+		if err := testSavePaneLayoutHook(key); err != nil {
+			return err
+		}
+	}
 	docBytes, err := workspace.MarshalPaneTree(root)
 	if err != nil {
 		return err
@@ -863,6 +959,7 @@ func savePaneLayout(ctx context.Context, c *client.Client, nodeID, key string, r
 			key: {
 				Doc:      docBytes,
 				TabNodes: keptNodes,
+				Clock:    expectedClock,
 			},
 		},
 	}
@@ -897,7 +994,20 @@ func resolveSpaceID(st *protocol.WorkspaceState, spaceRef string) (string, error
 
 func resolveContextRef(st *protocol.WorkspaceState, ctxRef string) string {
 	ref := strings.TrimSpace(ctxRef)
-	if ref == "" || strings.HasPrefix(ref, "project:") {
+	if ref == "" {
+		return ""
+	}
+	if projRef, ok := strings.CutPrefix(ref, "project:"); ok {
+		for _, p := range workspace.Projects(st) {
+			if p.GetId() == projRef {
+				return "project:" + p.GetId()
+			}
+		}
+		for _, p := range workspace.Projects(st) {
+			if strings.EqualFold(p.GetName().GetValue(), projRef) {
+				return "project:" + p.GetId()
+			}
+		}
 		return ref
 	}
 	for _, p := range workspace.Projects(st) {
@@ -998,7 +1108,7 @@ func normalizeStoredLayoutKey(k string) string {
 	return k
 }
 
-func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*protocol.SessionInfo, c *client.Client, nodeID string) (*workspace.PaneNode, map[string]string, bool) {
+func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*protocol.SessionInfo, nodeID string) (*workspace.PaneNode, map[string]string, bool) {
 	tabNodes := map[string]string{}
 	for _, s := range sessions {
 		if s.GetId() != "" && s.GetNodeId() != "" && !config.IsSSHNodeID(s.GetNodeId()) {
@@ -1019,13 +1129,31 @@ func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*p
 		}
 	}
 
-	// Seed an unpersisted layout with running/starting non-SSH top-level sessions.
+	// Precompute GUI-equivalent section IDs and repository owners so unpersisted
+	// layouts only seed sessions belonging to the target space and project context.
+	projs := workspace.Projects(st)
+	sectionByID := make(map[string]string, len(sessions))
+	ownersBySec := map[string][]string{}
+	for _, p := range projs {
+		for _, r := range workspace.Roots(p) {
+			if o := r.GetOwner().GetValue(); o != "" && !slices.Contains(ownersBySec[p.GetId()], o) {
+				ownersBySec[p.GetId()] = append(ownersBySec[p.GetId()], o)
+			}
+		}
+	}
+	for _, s := range sessions {
+		if s.GetId() == "" {
+			continue
+		}
+		sec := sessionSectionID(projs, s)
+		sectionByID[s.GetId()] = sec
+		if o := s.GetOwner(); o != "" && sec != "" && !slices.Contains(ownersBySec[sec], o) {
+			ownersBySec[sec] = append(ownersBySec[sec], o)
+		}
+	}
+
 	tree := workspace.NewPaneTree()
 	g := tree.Groups()[0]
-	filterNode := nodeID
-	if filterNode == "" && c != nil && c.Node() != nil {
-		filterNode = ""
-	}
 	for _, s := range sessions {
 		if s.GetId() == "" || s.GetParentSessionId() != "" {
 			continue
@@ -1033,11 +1161,15 @@ func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*p
 		if config.IsSSHNodeID(s.GetNodeId()) || s.GetCaps()&protocol.CapDirectSSH != 0 {
 			continue
 		}
-		if filterNode != "" && s.GetNodeId() != filterNode {
+		if nodeID != "" && s.GetNodeId() != nodeID {
 			continue
 		}
 		state := s.GetState()
 		if state != protocol.StateRunning && state != protocol.StateStarting {
+			continue
+		}
+		sec := sectionByID[s.GetId()]
+		if !sessionMatchesLayoutKey(st, projs, key, s, sec, ownersBySec[sec]) {
 			continue
 		}
 		g.Tabs = append(g.Tabs, s.GetId())
@@ -1048,7 +1180,126 @@ func loadOrSeedPaneLayout(st *protocol.WorkspaceState, key string, sessions []*p
 	return tree, tabNodes, false
 }
 
-func collectAllLayoutViews(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo, spaceFlag, envSession string, c *client.Client, nodeID string) ([]layoutViewJSON, error) {
+// sessionSectionID mirrors internal/app/gui.sectionID so CLI layout seeding
+// classifies every session into the exact same project/sidebar section as the GUI.
+func sessionSectionID(projs []*protocol.ProjectEntry, s *protocol.SessionInfo) string {
+	node := s.GetNodeId()
+	dir := s.GetProject()
+	repo := s.GetRepo()
+	remote := s.GetRemote()
+
+	bestProj := ""
+	bestDepth := -1
+	for _, p := range projs {
+		for _, r := range workspace.Roots(p) {
+			for _, locKey := range workspace.Members(r.GetLocations()) {
+				locNode, locPath, ok := workspace.SplitLocation(locKey)
+				if ok && locNode == node && pathscope.Covers(locPath, dir, repo) && len(locPath) > bestDepth {
+					bestProj = p.GetId()
+					bestDepth = len(locPath)
+				}
+			}
+		}
+	}
+	if bestDepth >= 0 {
+		return bestProj
+	}
+	if remote != "" {
+		atKey := workspace.LocationKey(node, cmp.Or(repo, dir))
+		claims := 0
+		remoteProj := ""
+		for _, p := range projs {
+			for _, r := range workspace.Roots(p) {
+				if !strings.EqualFold(r.GetRemote().GetValue(), remote) {
+					continue
+				}
+				claims++
+				if !p.GetNoJoin().GetValue() && !slices.Contains(workspace.Members(r.GetDeclined()), atKey) {
+					remoteProj = p.GetId()
+				}
+			}
+		}
+		if claims == 1 && remoteProj != "" {
+			return remoteProj
+		}
+	}
+
+	projFolder := cmp.Or(repo, dir)
+	var impKey string
+	if remote != "" {
+		impKey = "repo:" + remote
+	} else {
+		impKey = workspace.LocationKey(node, projFolder)
+	}
+	for _, p := range projs {
+		if p.GetId() == impKey {
+			return "free:" + impKey
+		}
+	}
+	return impKey
+}
+
+// sectionSpaceID mirrors internal/app/gui.spaceSet.placeOf to determine which
+// custom space owns section sec. When no custom spaces exist, it returns AllSpaceID.
+func sectionSpaceID(st *protocol.WorkspaceState, sec string, owners []string) string {
+	spaces := workspace.Spaces(st)
+	if len(spaces) == 0 {
+		return workspace.AllSpaceID
+	}
+	for _, sp := range spaces {
+		if slices.Contains(workspace.SpaceProjects(st, sp), sec) {
+			return sp.GetId()
+		}
+	}
+	for _, sp := range spaces {
+		if slices.Contains(workspace.SpaceHidden(st, sp), sec) {
+			continue
+		}
+		spOwners := workspace.Members(sp.GetOwners())
+		hasMatch := slices.ContainsFunc(owners, func(o string) bool {
+			return slices.ContainsFunc(spOwners, func(so string) bool {
+				return strings.EqualFold(o, so)
+			})
+		})
+		if hasMatch {
+			return sp.GetId()
+		}
+	}
+	def := st.GetDefaultSpace().GetValue()
+	for _, sp := range spaces {
+		if sp.GetId() == def {
+			return sp.GetId()
+		}
+	}
+	return spaces[0].GetId()
+}
+
+func sessionMatchesLayoutKey(st *protocol.WorkspaceState, projs []*protocol.ProjectEntry, key string, s *protocol.SessionInfo, sec string, owners []string) bool {
+	spaceID, ctxStr := workspace.SplitLayoutKey(key)
+	if spaceID != "" && spaceID != workspace.AllSpaceID {
+		if sectionSpaceID(st, sec, owners) != spaceID {
+			return false
+		}
+	}
+	if ctxStr == "" {
+		return true
+	}
+	targetSec, ok := strings.CutPrefix(ctxStr, "project:")
+	if !ok {
+		return sec == ctxStr
+	}
+	if sec == targetSec {
+		return true
+	}
+	// If targetSec names no registered project ID, also accept an exact folder path match.
+	isRegisteredID := slices.ContainsFunc(projs, func(p *protocol.ProjectEntry) bool { return p.GetId() == targetSec })
+	if !isRegisteredID && targetSec != "" && cmp.Or(s.GetRepo(), s.GetProject()) == targetSec {
+		return true
+	}
+	return false
+}
+
+func collectAllLayoutViews(st *protocol.WorkspaceState, sessions []*protocol.SessionInfo, spaceFlag, envSession, nodeID string) ([]layoutViewJSON, error) {
 	var filterSpace string
 	if strings.TrimSpace(spaceFlag) != "" {
 		var err error
@@ -1061,7 +1312,7 @@ func collectAllLayoutViews(st *protocol.WorkspaceState, sessions []*protocol.Ses
 	if len(keys) == 0 {
 		defSpace := cmp.Or(filterSpace, workspace.AllSpaceID)
 		defKey := workspace.LayoutKey(defSpace, "")
-		root, _, persisted := loadOrSeedPaneLayout(st, defKey, sessions, c, nodeID)
+		root, _, persisted := loadOrSeedPaneLayout(st, defKey, sessions, nodeID)
 		return []layoutViewJSON{buildLayoutViewJSON("", defKey, root, persisted, envSession, "")}, nil
 	}
 	seen := map[string]bool{}
@@ -1072,7 +1323,7 @@ func collectAllLayoutViews(st *protocol.WorkspaceState, sessions []*protocol.Ses
 			continue
 		}
 		seen[norm] = true
-		root, _, persisted := loadOrSeedPaneLayout(st, norm, sessions, c, nodeID)
+		root, _, persisted := loadOrSeedPaneLayout(st, norm, sessions, nodeID)
 		out = append(out, buildLayoutViewJSON("", norm, root, persisted, envSession, ""))
 	}
 	return out, nil
@@ -1241,7 +1492,7 @@ func resolveSplitSpawnLocation(c *client.Client, nodeID, defaultProject string, 
 				targetNode := cmp.Or(nodeID, s.GetNodeId())
 				proj := s.GetProject()
 				if strings.TrimSpace(defaultProject) != "" {
-					remote := isRemoteWorkspaceNode(c, targetNode)
+					remote := isRemoteSessionNode(c, targetNode)
 					p, _, err := resolveProjectPath(defaultProject, "", remote)
 					if err != nil {
 						return "", "", err
@@ -1252,7 +1503,10 @@ func resolveSplitSpawnLocation(c *client.Client, nodeID, defaultProject string, 
 			}
 		}
 	}
-	remote := isRemoteWorkspaceNode(c, nodeID)
+	remote := isRemoteSessionNode(c, nodeID)
+	if remote && strings.TrimSpace(defaultProject) == "" {
+		return nodeID, "", nil
+	}
 	proj, _, err := resolveProjectPath(defaultProject, "", remote)
 	if err != nil {
 		return "", "", err
@@ -1273,12 +1527,22 @@ func mapPaneMutationError(err error) error {
 	}
 }
 
+func viewFocusedPane(root *workspace.PaneNode, envSession string) int {
+	if root == nil {
+		return 0
+	}
+	if root.Focused > 0 && root.FindGroup(root.Focused) != nil {
+		return root.Focused
+	}
+	return root.EffectiveFocus(envSession)
+}
+
 func buildLayoutViewJSON(action, key string, root *workspace.PaneNode, persisted bool, envSession, openedSession string) layoutViewJSON {
 	if root == nil {
 		root = workspace.NewPaneTree()
 	}
 	spaceID, context := workspace.SplitLayoutKey(key)
-	focusID := root.EffectiveFocus(envSession)
+	focusID := viewFocusedPane(root, envSession)
 	zoomID := root.Zoomed
 	if zoomID != 0 && root.FindGroup(zoomID) == nil {
 		zoomID = 0

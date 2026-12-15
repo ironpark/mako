@@ -66,6 +66,7 @@ func sshList() error {
 
 func sshAdd(args []string) error {
 	fs := flag.NewFlagSet("mako ssh add", flag.ContinueOnError)
+	configureSubcommandFlagSet(fs, args, os.Stderr)
 	name := fs.String("name", "", "display name (defaults to host)")
 	user := fs.String("user", "", "SSH username")
 	port := fs.Int("port", 0, "SSH port (0 uses ~/.ssh/config or 22)")
@@ -216,6 +217,7 @@ func sshTest(args []string) error {
 
 func sshInstall(args []string) error {
 	fs := flag.NewFlagSet("mako ssh install", flag.ContinueOnError)
+	configureSubcommandFlagSet(fs, args, os.Stderr)
 	localBin := fs.String("binary", "", "local makod binary to upload instead of auto-detecting/cross-compiling")
 	dest := fs.String("dest", "", "remote install path (default: host remote_binary or ~/.mako/bin/makod)")
 	if err := fs.Parse(args); err != nil {

@@ -164,9 +164,20 @@ Emitted event `type` values:
 
 Filter flags: `--type` accepts comma-separated exact names or trailing `*`
 prefixes (for example `session.*,layout.updated`); `--session` and `--node`
-accept IDs, names, or unique ID prefixes; `--limit` (alias `--count`) stops and
-exits `0` after emitting `N` matching events. `SIGINT` and `SIGTERM` also stop
-streaming cleanly with exit code `0`.
+accept IDs, names, or unique ID prefixes (ambiguous prefixes fail with exit
+code `2`, and once resolved, filtering matches the resolved exact ID rather than
+later sessions/nodes sharing the raw prefix); `--limit` (alias `--count`) stops
+and exits `0` after emitting `N` matching events. `SIGINT` and `SIGTERM` also
+stop streaming cleanly with exit code `0`.
+
+Snapshot coalescing: `mako events` subscribes to coalesced daemon `Watch`
+notifications and diffs `ListNodes`, `ListSessions`, and `GetWorkspace`
+snapshots on each notification. Causal transitions observed within a snapshot
+diff (such as `session.created` before `session.exited`, or an old approval
+`cleared` before a replacement approval `requested`) are emitted in deterministic
+order, while sub-poll transient states that appear and revert completely between
+two snapshots (for example a tool approval requested and cleared before the next
+snapshot is read) may be coalesced.
 
 ### JSON output and exit codes
 

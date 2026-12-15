@@ -5,6 +5,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -222,6 +223,10 @@ Flags:
 `
 
 func main() {
+	rawArgs := os.Args[1:]
+	wantJSON := argsWantJSON(rawArgs)
+
+	flag.CommandLine.Init("mako", flag.ContinueOnError)
 	daemonAddr := flag.String("daemon", "", "the daemon's socket")
 	noAutostart := flag.Bool("no-autostart", false, "do not start the local daemon automatically when unreachable")
 	nodeID := flag.String("node", "", "target node ID")
@@ -232,17 +237,64 @@ func main() {
 	waitExit := flag.Bool("wait", false, "with run, wait for the session to exit and return its exit status")
 	var devices deviceFlag
 	flag.Var(&devices, "device", "a device to borrow for the session")
-	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
-	flag.Parse()
+	if wantJSON {
+		flag.CommandLine.SetOutput(io.Discard)
+		flag.Usage = func() {}
+	} else {
+		flag.CommandLine.SetOutput(os.Stderr)
+		flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	}
+	if err := flag.CommandLine.Parse(rawArgs); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			if wantJSON {
+				fmt.Fprint(os.Stdout, usage)
+			}
+			os.Exit(0)
+		}
+		if wantJSON {
+			os.Exit(renderCLIError(os.Stderr, usageError(err), true))
+		}
+		os.Exit(exitUsage)
+	}
 
 	args := flag.Args()
 	if len(args) == 0 {
-		flag.Usage()
-		os.Exit(2)
+		if wantJSON {
+			os.Exit(renderCLIError(os.Stderr, usageErrorf("missing command"), true))
+		}
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(exitUsage)
 	}
 
 	if err := run(args, *daemonAddr, !*noAutostart, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), *setupSync, *waitExit, devices); err != nil {
-		os.Exit(renderCLIError(os.Stderr, err, argsWantJSON(os.Args[1:])))
+		os.Exit(renderCLIError(os.Stderr, err, wantJSON))
+	}
+}
+
+func maybeHandleOfflineHelp(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
+	}
+	switch args[0] {
+	case "-h", "-help", "--help", "help":
+		_, err := io.WriteString(stdout, usage)
+		return true, err
+	case "layout":
+		return layoutHelpIfRequested(args[1:], stdout)
+	case "events":
+		return eventsHelpIfRequested(args[1:], stdout)
+	case "ls":
+		return lsHelpIfRequested(args[1:], stdout)
+	case "nodes":
+		return nodesHelpIfRequested(args[1:], stdout)
+	case "projects":
+		return projectsHelpIfRequested(args[1:], stdout)
+	case "routines":
+		return routinesHelpIfRequested(args[1:], stdout)
+	case "agents":
+		return agentsHelpIfRequested(args[1:], stdout)
+	default:
+		return false, nil
 	}
 }
 
@@ -272,6 +324,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "projects" && len(args) > 1 && args[1] == "dirs" {
 		return projectsDirs(args[2:])
+	}
+	if handled, err := maybeHandleOfflineHelp(args, os.Stdout); handled {
+		return err
 	}
 	if args[0] == "ssh" {
 		return sshCmd(args[1:])
@@ -457,6 +512,9 @@ func parseAllowArgs(args []string) (node string, owner bool, note string, err er
 	}
 	pos, err := parseInterleaved(fs, flagArgs)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_ = writeFlagUsage(os.Stdout, "Usage: mako allow [--owner] <node> [note...]", fs)
+		}
 		return "", false, "", err
 	}
 	pos = append(pos, tail...)

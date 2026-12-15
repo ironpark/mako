@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -105,6 +106,38 @@ func newSilentFlagSet(name string) *flag.FlagSet {
 	return fs
 }
 
+func newCatalogSilentFlagSet(name string, cmdPath ...string) *flag.FlagSet {
+	fs := newSilentFlagSet(name)
+	cmds := cliCommandCatalog
+	var spec *cliCommandSpec
+	for _, seg := range cmdPath {
+		spec = findCommand(cmds, seg)
+		if spec == nil {
+			return fs
+		}
+		cmds = spec.Subcommands
+	}
+	if spec == nil {
+		return fs
+	}
+	for _, f := range spec.Flags {
+		if f.ValueName == "" {
+			_ = fs.Bool(f.Name, false, f.Summary)
+		} else {
+			_ = fs.String(f.Name, "", f.Summary)
+		}
+	}
+	return fs
+}
+
+func configureSubcommandFlagSet(fs *flag.FlagSet, args []string, stderr io.Writer) {
+	if stderr == nil || argsWantJSON(args) || argsWantJSON(os.Args[1:]) {
+		fs.SetOutput(io.Discard)
+		return
+	}
+	fs.SetOutput(stderr)
+}
+
 func parseCLIFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 	fs.SetOutput(io.Discard)
 	pos, err := parseFlagsBeforeDashDash(fs, args)
@@ -154,7 +187,7 @@ func classifyCLIError(err error) (exitCode int, errCode string, msg string, quie
 	}
 	if coded, ok := errors.AsType[*protocol.CodedError](err); ok {
 		switch coded.Code {
-		case "not_listed", "not_installed":
+		case errCodeNotFound, protocol.CodeNotListed, protocol.CodeNotInstalled, protocol.CodeNoPlugin:
 			return exitNotFound, errCodeNotFound, err.Error(), false
 		default:
 			if coded.Code != "" {
@@ -166,7 +199,7 @@ func classifyCLIError(err error) (exitCode int, errCode string, msg string, quie
 	raw := err.Error()
 	lower := strings.ToLower(raw)
 	switch {
-	case isUsageErrorMessage(raw, lower):
+	case isUsageErrorMessage(lower):
 		return exitUsage, errCodeUsage, raw, false
 	case isNotFoundErrorMessage(lower):
 		return exitNotFound, errCodeNotFound, raw, false
@@ -175,7 +208,7 @@ func classifyCLIError(err error) (exitCode int, errCode string, msg string, quie
 	}
 }
 
-func isUsageErrorMessage(raw, lower string) bool {
+func isUsageErrorMessage(lower string) bool {
 	for _, prefix := range []string{
 		"flag provided but not defined:",
 		"flag needs an argument:",
@@ -212,7 +245,6 @@ func isUsageErrorMessage(raw, lower string) bool {
 			return true
 		}
 	}
-	_ = raw
 	return false
 }
 
@@ -223,7 +255,6 @@ func isNotFoundErrorMessage(lower string) bool {
 		"unknown node ",
 		"no such node",
 		"no node ",
-		"no single node ",
 		"unknown pane ",
 		"unknown split ",
 		"unknown space ",
@@ -235,9 +266,25 @@ func isNotFoundErrorMessage(lower string) bool {
 		"no routine ",
 		"unknown meta prompt ",
 		"meta prompt not found",
-		" not found",
+		"unknown plugin ",
+		"no plugin ",
+		"unknown ssh host ",
+		"no ssh host ",
 	} {
 		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	if strings.HasPrefix(lower, "pane not found") || strings.HasPrefix(lower, "split not found") {
+		return true
+	}
+	for _, prefix := range []string{
+		"meta prompt ",
+		"project storage directory ",
+		"legacy api = 1 plugin ",
+		"promotion token ",
+	} {
+		if strings.HasPrefix(lower, prefix) && strings.HasSuffix(lower, " not found") {
 			return true
 		}
 	}

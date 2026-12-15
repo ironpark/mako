@@ -68,7 +68,7 @@ func parseFlagsBeforeDashDash(fs *flag.FlagSet, args []string) ([]string, error)
 
 func buildSendRequest(args []string, stdin io.Reader, stderr io.Writer) (*protocol.Send, error) {
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	enter := fs.Bool("enter", false, "press Enter after sending text")
 	raw := fs.Bool("raw", false, "write text directly to the PTY without bracketed paste or agent hooks")
 	fromStdin := fs.Bool("stdin", false, "read text to send from standard input")
@@ -138,7 +138,7 @@ func sendCmd(ctx context.Context, c *client.Client, nodeID string, args []string
 
 func sendKeyCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("send-key", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	delay := fs.Duration("delay", 0, "delay between consecutive key presses")
 
 	pos, err := parseFlagsBeforeDashDash(fs, args)
@@ -204,7 +204,7 @@ func normalizeCLICaptureFormat(format string) (string, error) {
 
 func captureCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("capture", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	formatFlag := fs.String("format", protocol.CaptureFormatText, "output format: text, html, or vt")
 	screenOnly := fs.Bool("screen", false, "capture only the visible screen without scrollback")
 	unwrap := fs.Bool("unwrap", false, "join soft-wrapped terminal rows into logical lines")
@@ -250,7 +250,7 @@ func captureCmd(ctx context.Context, c *client.Client, nodeID string, args []str
 
 func waitCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	timeout := fs.Duration("timeout", 0, "maximum time to wait before timing out")
 
 	pos, err := parseFlagsBeforeDashDash(fs, args)

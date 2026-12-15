@@ -86,7 +86,7 @@ func terminfoStatusCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 		return err
 	}
 	fs := flag.NewFlagSet("terminfo status", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	sshConfig := fs.String("ssh-config", "", "OpenSSH client config path (default: ~/.ssh/config)")
 	terminfoDir := fs.String("terminfo-dir", "", "local terminfo directory (default: $TERMINFO or ~/.terminfo)")
 	asJSON := fs.Bool("json", false, "output JSON")
@@ -144,7 +144,7 @@ func terminfoSetupCmd(ctx context.Context, args []string, stdout, stderr io.Writ
 		return err
 	}
 	fs := flag.NewFlagSet("terminfo setup", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	sshConfig := fs.String("ssh-config", "", "OpenSSH client config path (default: ~/.ssh/config)")
 	terminfoDir := fs.String("terminfo-dir", "", "local terminfo directory (default: $TERMINFO or ~/.terminfo)")
 	dryRun := fs.Bool("dry-run", false, "preview changes without compiling or writing files")
@@ -212,7 +212,7 @@ func terminfoRemoveCmd(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fs := flag.NewFlagSet("terminfo remove", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	sshConfig := fs.String("ssh-config", "", "OpenSSH client config path (default: ~/.ssh/config)")
 	asJSON := fs.Bool("json", false, "output JSON")
 
@@ -265,7 +265,7 @@ func terminfoHostInstallCmd(ctx context.Context, args []string, stdout, stderr i
 		return err
 	}
 	fs := flag.NewFlagSet("terminfo host install", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	sshConfig := fs.String("ssh-config", "", "OpenSSH client config path (default: ~/.ssh/config)")
 	port := fs.Int("port", 0, "SSH port")
 	identity := fs.String("identity", "", "SSH identity file path")
@@ -318,7 +318,7 @@ func terminfoHostListCmd(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fs := flag.NewFlagSet("terminfo host list", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	sshConfig := fs.String("ssh-config", "", "OpenSSH client config path (default: ~/.ssh/config)")
 	asJSON := fs.Bool("json", false, "output JSON")
 
@@ -368,7 +368,7 @@ func terminfoHostRemoveCmd(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fs := flag.NewFlagSet("terminfo host remove", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	configureSubcommandFlagSet(fs, args, stderr)
 	sshConfig := fs.String("ssh-config", "", "OpenSSH client config path (default: ~/.ssh/config)")
 	asJSON := fs.Bool("json", false, "output JSON")
 

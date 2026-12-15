@@ -8,6 +8,10 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (
@@ -104,7 +108,7 @@ func NewPaneTree() *PaneNode {
 }
 
 // ParsePaneTree decodes a serialized pane tree document, returning a normalized
-// non-nil tree when raw is valid JSON or empty.
+// non-nil tree with at least one leaf pane when raw is valid JSON or empty.
 func ParsePaneTree(raw []byte) (*PaneNode, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return NewPaneTree(), nil
@@ -113,10 +117,77 @@ func ParsePaneTree(raw []byte) (*PaneNode, error) {
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return nil, err
 	}
-	if root.Group == nil && (root.First == nil || root.Second == nil) {
+	focused, zoomed := root.Focused, root.Zoomed
+	cleaned := sanitizeParsedSubtree(&root)
+	if cleaned == nil || len(cleaned.Groups()) == 0 {
 		return NewPaneTree(), nil
 	}
-	return &root, nil
+	clearInnerRootState(cleaned.First)
+	clearInnerRootState(cleaned.Second)
+	cleaned.Focused = 0
+	cleaned.Zoomed = 0
+	ensureUniquePositiveIDs(cleaned)
+	if focused > 0 && cleaned.FindGroup(focused) != nil {
+		cleaned.Focused = focused
+	}
+	if zoomed > 0 && cleaned.FindGroup(zoomed) != nil && (cleaned.Focused == 0 || cleaned.Focused == zoomed) {
+		cleaned.Zoomed = zoomed
+	}
+	return cleaned, nil
+}
+
+func sanitizeParsedSubtree(n *PaneNode) *PaneNode {
+	if n == nil {
+		return nil
+	}
+	if n.Group != nil {
+		n.First, n.Second = nil, nil
+		return n
+	}
+	first := sanitizeParsedSubtree(n.First)
+	second := sanitizeParsedSubtree(n.Second)
+	switch {
+	case first == nil && second == nil:
+		return nil
+	case first == nil:
+		return second
+	case second == nil:
+		return first
+	default:
+		n.First, n.Second = first, second
+		return n
+	}
+}
+
+func ensureUniquePositiveIDs(root *PaneNode) {
+	if root == nil {
+		return
+	}
+	nextID := max(root.MaxID(), 0)
+	seenNodes := map[int]bool{}
+	seenGroups := map[int]bool{}
+	var walk func(n *PaneNode)
+	walk = func(n *PaneNode) {
+		if n == nil {
+			return
+		}
+		if n.ID <= 0 || seenNodes[n.ID] {
+			nextID++
+			n.ID = nextID
+		}
+		seenNodes[n.ID] = true
+		if n.Group != nil {
+			if n.Group.ID <= 0 || seenGroups[n.Group.ID] {
+				nextID++
+				n.Group.ID = nextID
+			}
+			seenGroups[n.Group.ID] = true
+			return
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(root)
 }
 
 // MarshalPaneTree encodes root into the canonical workspace pane tree JSON.
@@ -293,22 +364,24 @@ func (n *PaneNode) pruneSubtree() *PaneNode {
 }
 
 // Prune collapses splits whose child panes became empty while preserving the
-// last remaining pane and valid root Focused / Zoomed group IDs.
+// last remaining pane and valid root Focused / Zoomed group IDs. If pruning
+// collapses any pane or leaves focus outside the zoomed pane, Zoomed is cleared.
 func (n *PaneNode) Prune() *PaneNode {
 	if n == nil {
 		return NewPaneTree()
 	}
+	origGroups := len(n.Groups())
 	focused, zoomed := n.Focused, n.Zoomed
 	out := n.pruneSubtree()
-	if out == nil {
+	if out == nil || len(out.Groups()) == 0 {
 		return NewPaneTree()
 	}
 	// Clear any Focused/Zoomed fields on non-root descendants promoted or left behind.
 	clearInnerRootState(out)
-	if focused != 0 && out.FindGroup(focused) != nil {
+	if focused > 0 && out.FindGroup(focused) != nil {
 		out.Focused = focused
 	}
-	if zoomed != 0 && out.FindGroup(zoomed) != nil {
+	if zoomed > 0 && out.FindGroup(zoomed) != nil && len(out.Groups()) == origGroups && (out.Focused == 0 || out.Focused == zoomed) {
 		out.Zoomed = zoomed
 	}
 	return out
@@ -324,25 +397,49 @@ func clearInnerRootState(n *PaneNode) {
 	clearInnerRootState(n.Second)
 }
 
-// EffectiveFocus returns the focused pane's Group.ID, preferring root.Focused,
-// then hintTab's pane, then the first pane.
+// EffectiveFocus returns the target pane's Group.ID, preferring hintTab's pane
+// when hintTab is non-empty and present in the tree, then root.Focused, then
+// the first pane.
 func (n *PaneNode) EffectiveFocus(hintTab string) int {
 	if n == nil {
 		return 0
-	}
-	if n.Focused > 0 && n.FindGroup(n.Focused) != nil {
-		return n.Focused
 	}
 	if hintTab != "" {
 		if g := n.GroupOf(hintTab); g != nil {
 			return g.ID
 		}
 	}
+	if n.Focused > 0 && n.FindGroup(n.Focused) != nil {
+		return n.Focused
+	}
 	groups := n.Groups()
 	if len(groups) == 0 {
 		return 0
 	}
 	return groups[0].ID
+}
+
+// FocusPane focuses targetGroupID (optionally activating activeTab when present
+// in that pane) and clears root.Zoomed whenever focus moves outside the zoomed pane.
+func FocusPane(root *PaneNode, targetGroupID int, activeTab string) (*PaneNode, error) {
+	if root == nil {
+		return nil, ErrPaneNotFound
+	}
+	next := root.Clone()
+	g := next.FindGroup(targetGroupID)
+	if g == nil {
+		return nil, fmt.Errorf("%w: %d", ErrPaneNotFound, targetGroupID)
+	}
+	if activeTab != "" && slices.Contains(g.Tabs, activeTab) {
+		g.Active = activeTab
+	} else if g.Active == "" && len(g.Tabs) > 0 {
+		g.Active = g.Tabs[0]
+	}
+	next.Focused = targetGroupID
+	if next.Zoomed != 0 && next.Zoomed != targetGroupID {
+		next.Zoomed = 0
+	}
+	return next, nil
 }
 
 // RemoveTab removes tab from whichever pane holds it, updating that pane's
@@ -606,7 +703,6 @@ func SplitPane(root *PaneNode, targetGroupID int, tabs []string, active string, 
 		return nil, 0, fmt.Errorf("%w: %d", ErrPaneNotFound, targetGroupID)
 	}
 	leaf := leaves[idx]
-	savedFocused, savedZoomed := next.Focused, next.Zoomed
 
 	id := next.MaxID() + 1
 	newGroupID := id + 1
@@ -633,12 +729,9 @@ func SplitPane(root *PaneNode, targetGroupID int, tabs []string, active string, 
 	} else {
 		leaf.First, leaf.Second = old, fresh
 	}
-	_ = savedFocused
 	next.Focused = newGroupID
-	if savedZoomed != 0 && next.FindGroup(savedZoomed) != nil {
-		// Splitting exits zoom so both panes are visible.
-		next.Zoomed = 0
-	}
+	// Splitting changes the pane topology and focuses the new pane, so exit zoom.
+	next.Zoomed = 0
 	return next, newGroupID, nil
 }
 
@@ -656,6 +749,7 @@ func MoveToPane(root *PaneNode, tabs []string, active string, dstGroupID int, ed
 		return SplitPane(root, dstGroupID, cleanTabs, active, edge, ratio)
 	}
 
+	origGroups := len(root.Groups())
 	next := root.Clone()
 	dst := next.FindGroup(dstGroupID)
 	if dst == nil {
@@ -676,6 +770,9 @@ func MoveToPane(root *PaneNode, tabs []string, active string, dstGroupID int, ed
 		next.Focused = dstGroupID
 	} else if g := next.GroupOf(active); g != nil {
 		next.Focused = g.ID
+	}
+	if next.Zoomed != 0 && (len(next.Groups()) != origGroups || next.Zoomed != next.Focused) {
+		next.Zoomed = 0
 	}
 	return next, next.Focused, nil
 }
@@ -889,4 +986,65 @@ func dedupeNonEmpty(in []string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+func sameLayoutHLC(a, b *protocol.HLC) bool {
+	return a.GetWallTime() == b.GetWallTime() &&
+		a.GetLogical() == b.GetLogical() &&
+		a.GetNodeId() == b.GetNodeId()
+}
+
+// ExpectedLayoutClock returns a non-nil HLC token representing the current
+// revision of key in st.Layouts (an empty &protocol.HLC{} when key is absent),
+// suitable for setting on a delta LayoutEntry.Clock to request optimistic CAS.
+func ExpectedLayoutClock(st *protocol.WorkspaceState, key string) *protocol.HLC {
+	if raw := st.GetLayouts()[key]; raw != nil && raw.GetClock() != nil {
+		return proto.CloneOf(raw.GetClock())
+	}
+	return &protocol.HLC{}
+}
+
+// CheckLayoutCAS returns a state check enforcing optimistic concurrency for any
+// LayoutEntry or WindowLayouts entry in delta that carries a non-nil Clock
+// (ifRev). Entries with Clock == nil remain unconditional LWW writes.
+func CheckLayoutCAS(delta *protocol.WorkspaceState) func(*protocol.WorkspaceState) error {
+	if delta == nil {
+		return nil
+	}
+	type expected struct {
+		window bool
+		key    string
+		clock  *protocol.HLC
+	}
+	var checks []expected
+	for key, entry := range delta.GetLayouts() {
+		if entry != nil && entry.Clock != nil {
+			checks = append(checks, expected{key: key, clock: proto.CloneOf(entry.Clock)})
+		}
+	}
+	for name, entry := range delta.GetWindowLayouts() {
+		if entry != nil && entry.Clock != nil {
+			checks = append(checks, expected{window: true, key: name, clock: proto.CloneOf(entry.Clock)})
+		}
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+	return func(cur *protocol.WorkspaceState) error {
+		for _, chk := range checks {
+			var curClock *protocol.HLC
+			if chk.window {
+				curClock = cur.GetWindowLayouts()[chk.key].GetClock()
+			} else {
+				curClock = cur.GetLayouts()[chk.key].GetClock()
+			}
+			if !sameLayoutHLC(curClock, chk.clock) {
+				return &protocol.CodedError{
+					Code:    protocol.CodeChanged,
+					Message: fmt.Sprintf("layout %q changed concurrently", chk.key),
+				}
+			}
+		}
+		return nil
+	}
 }

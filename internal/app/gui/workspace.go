@@ -272,13 +272,8 @@ func (m *model) setLayout(root *layoutNode) {
 func (m *model) setLayoutFocus(root *layoutNode, focus int) {
 	root = root.clone()
 	root.removeTabs(func(id string) bool { return !m.bringBack(id) })
-	m.editLayout(func(r *layoutNode) int {
-		*r = *root
-		if focus != 0 && root.group(focus) != nil {
-			return focus
-		}
-		return root.groups()[0].ID
-	})
+	active := m.layout.replaceTree(m.ws.layoutKey, root, focus, m.tabKeys)
+	m.syncScopeToTab(active, false)
 	m.forgetClosedTabs()
 	m.attachVisible()
 }
@@ -829,6 +824,9 @@ func (m *model) showDoc(doc workspaceDoc) {
 					root.group(incomingFocus).Active = incomingActive
 				}
 			}
+		}
+		if root.Zoomed != 0 && root.Zoomed != shown.Zoomed && root.group(root.Zoomed) != nil {
+			focus = root.Zoomed
 		}
 		if m.hasOpenTransient(shown) {
 			root = m.restoreTransientTabs(root, shown, prevFocus)

@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/workspace"
 )
@@ -31,6 +32,11 @@ const eventsCmdUsage = `Usage:
 Stream live daemon, node, session, and layout lifecycle events. With --json,
 events are emitted as newline-delimited JSON (NDJSON), one object per line,
 flushed immediately for shell pipelines.
+
+Note: mako events diffs live daemon snapshots triggered by coalesced Watch
+notifications. Causal ordering within a snapshot is preserved, while sub-poll
+transient states that occur and revert between two snapshots (for example an
+approval requested and cleared before a snapshot is read) may be coalesced.
 
 Event types:
   daemon.connected
@@ -157,37 +163,83 @@ func (f *eventFilter) matchesType(evType string) bool {
 	return false
 }
 
-func (f *eventFilter) refreshResolutions(nodes []*protocol.Node, sessions []*protocol.SessionInfo) {
-	if f.nodeRef != "" && f.nodeID == "" {
-		if id, count := matchNode(nodes, f.nodeRef); count == 1 {
+func matchSessionWithCount(sessions []*protocol.SessionInfo, ref string) (*protocol.SessionInfo, int) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, 0
+	}
+	for _, s := range sessions {
+		if id := s.GetId(); id != "" && id == ref {
+			return s, 1
+		}
+	}
+	var byName []*protocol.SessionInfo
+	seenName := map[string]bool{}
+	for _, s := range sessions {
+		if id := s.GetId(); id != "" && s.GetName() != "" && s.GetName() == ref && !seenName[id] {
+			seenName[id] = true
+			byName = append(byName, s)
+		}
+	}
+	if len(byName) == 1 {
+		return byName[0], 1
+	}
+	if len(byName) > 1 {
+		return nil, len(byName)
+	}
+	var byPrefix []*protocol.SessionInfo
+	seenPrefix := map[string]bool{}
+	for _, s := range sessions {
+		if id := s.GetId(); id != "" && strings.HasPrefix(id, ref) && !seenPrefix[id] {
+			seenPrefix[id] = true
+			byPrefix = append(byPrefix, s)
+		}
+	}
+	if len(byPrefix) == 1 {
+		return byPrefix[0], 1
+	}
+	return nil, len(byPrefix)
+}
+
+func (f *eventFilter) refreshResolutions(nodes []*protocol.Node, sessions []*protocol.SessionInfo) error {
+	if f == nil {
+		return nil
+	}
+	if f.nodeRef != "" && f.nodeID == "" && len(nodes) > 0 {
+		id, count := matchNode(nodes, f.nodeRef)
+		if count > 1 {
+			return usageErrorf("--node %q matches %d nodes; give more of its ID", f.nodeRef, count)
+		}
+		if count == 1 {
 			f.nodeID = id
 		}
 	}
-	if f.sessionRef != "" && f.sessionID == "" {
-		if s := matchLayoutSession(sessions, f.sessionRef); s != nil {
+	if f.sessionRef != "" && f.sessionID == "" && len(sessions) > 0 {
+		s, count := matchSessionWithCount(sessions, f.sessionRef)
+		if count > 1 {
+			return usageErrorf("--session %q matches %d sessions; give more of its ID", f.sessionRef, count)
+		}
+		if count == 1 {
 			f.sessionID = s.GetId()
 		}
 	}
+	return nil
 }
 
 func (f *eventFilter) matches(ev cliLifecycleEvent) bool {
 	if !f.matchesType(ev.Type) {
 		return false
 	}
-	if f.nodeRef != "" || f.nodeID != "" {
-		matchedNode := false
-		if f.nodeID != "" && ev.NodeID == f.nodeID {
-			matchedNode = true
-		} else if f.nodeRef != "" {
-			if ev.NodeID == f.nodeRef || strings.EqualFold(ev.NodeName, f.nodeRef) || (ev.NodeID != "" && strings.HasPrefix(ev.NodeID, f.nodeRef)) {
-				matchedNode = true
-			}
+	if f.nodeID != "" {
+		if ev.NodeID != f.nodeID {
+			return false
 		}
-		if !matchedNode {
+	} else if f.nodeRef != "" {
+		if ev.NodeID != f.nodeRef && !strings.EqualFold(ev.NodeName, f.nodeRef) && (ev.NodeID == "" || !strings.HasPrefix(ev.NodeID, f.nodeRef)) {
 			return false
 		}
 	}
-	if f.sessionRef != "" || f.sessionID != "" {
+	if f.sessionID != "" || f.sessionRef != "" {
 		sid := ev.SessionID
 		if sid == "" && ev.Layout != nil {
 			sid = ev.Layout.ActiveSession
@@ -195,24 +247,28 @@ func (f *eventFilter) matches(ev cliLifecycleEvent) bool {
 		if sid == "" {
 			return false
 		}
-		matchedSess := false
-		if f.sessionID != "" && sid == f.sessionID {
-			matchedSess = true
-		} else if f.sessionRef != "" && (sid == f.sessionRef || strings.HasPrefix(sid, f.sessionRef)) {
-			matchedSess = true
-		}
-		if !matchedSess {
+		if f.sessionID != "" {
+			if sid != f.sessionID {
+				return false
+			}
+		} else if sid != f.sessionRef && !strings.HasPrefix(sid, f.sessionRef) {
 			return false
 		}
 	}
 	return true
 }
 
-func eventsCmd(ctx context.Context, c *client.Client, globalNodeID string, args []string, stdout io.Writer) error {
-	if hasHelpArg(args, true) {
-		_, err := io.WriteString(stdout, eventsCmdUsage)
-		return err
+func eventsHelpIfRequested(args []string, stdout io.Writer) (bool, error) {
+	fs := newCatalogSilentFlagSet("events", "events")
+	_, err := parseCLIFlags(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		_, werr := io.WriteString(stdout, eventsCmdUsage)
+		return true, werr
 	}
+	return false, nil
+}
+
+func eventsCmd(ctx context.Context, c *client.Client, globalNodeID string, args []string, stdout io.Writer) error {
 	fs := newSilentFlagSet("events")
 	asJSON := fs.Bool("json", false, "emit newline-delimited JSON events")
 	typeFlag := fs.String("type", "", "comma-separated event type or prefix filter (e.g. session.*)")
@@ -223,6 +279,10 @@ func eventsCmd(ctx context.Context, c *client.Client, globalNodeID string, args 
 
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, eventsCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -260,17 +320,14 @@ func eventsCmd(ctx context.Context, c *client.Client, globalNodeID string, args 
 	}
 
 	nodeRef := strings.TrimSpace(*nodeFlag)
-	nodeID := strings.TrimSpace(globalNodeID)
-	if nodeRef != "" && nodeID != "" && nodeRef != nodeID {
-		// Subcommand --node refines or overrides target node filter.
-		nodeID = ""
+	if nodeRef == "" {
+		nodeRef = strings.TrimSpace(globalNodeID)
 	}
 
 	filter := &eventFilter{
 		typePatterns: patterns,
 		sessionRef:   strings.TrimSpace(*sessionFlag),
 		nodeRef:      nodeRef,
-		nodeID:       nodeID,
 	}
 
 	sigCtx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -426,10 +483,12 @@ type eventSnapshotSource interface {
 	Nodes(ctx context.Context) ([]*protocol.Node, error)
 	Sessions(ctx context.Context) ([]*protocol.SessionInfo, error)
 	Workspace(ctx context.Context) (*protocol.Workspace, error)
+	WorkspaceOf(ctx context.Context, node string) (*protocol.Workspace, error)
 }
 
 type eventStateTracker struct {
 	localNode     *protocol.Node
+	wsNodeID      string
 	nodes         map[string]*protocol.Node
 	nodeNames     map[string]string
 	sessions      map[string]*protocol.SessionInfo
@@ -440,6 +499,7 @@ type eventStateTracker struct {
 func newEventStateTracker(local *protocol.Node) *eventStateTracker {
 	t := &eventStateTracker{
 		localNode:     proto.CloneOf(local),
+		wsNodeID:      local.GetId(),
 		nodes:         map[string]*protocol.Node{},
 		nodeNames:     map[string]string{},
 		sessions:      map[string]*protocol.SessionInfo{},
@@ -450,6 +510,22 @@ func newEventStateTracker(local *protocol.Node) *eventStateTracker {
 		t.nodeNames[local.GetId()] = local.GetName()
 	}
 	return t
+}
+
+func (t *eventStateTracker) targetWorkspaceNodeID(filter *eventFilter) string {
+	localID := t.localNode.GetId()
+	if filter != nil && filter.nodeID != "" && !config.IsSSHNodeID(filter.nodeID) {
+		return filter.nodeID
+	}
+	return localID
+}
+
+func (t *eventStateTracker) fetchWorkspace(ctx context.Context, c eventSnapshotSource, wsNodeID string) (*protocol.Workspace, error) {
+	localID := t.localNode.GetId()
+	if wsNodeID != "" && wsNodeID != localID && !config.IsSSHNodeID(wsNodeID) {
+		return c.WorkspaceOf(ctx, wsNodeID)
+	}
+	return c.Workspace(ctx)
 }
 
 func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch *protocol.Changed, initial bool, filter *eventFilter) ([]cliLifecycleEvent, error) {
@@ -466,7 +542,11 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 		if err != nil {
 			return nil, err
 		}
-		ws, err := c.Workspace(qctx)
+		if err := filter.refreshResolutions(nodes, sessions); err != nil {
+			return nil, err
+		}
+		t.wsNodeID = t.targetWorkspaceNodeID(filter)
+		ws, err := t.fetchWorkspace(qctx, c, t.wsNodeID)
 		if err != nil {
 			return nil, err
 		}
@@ -482,7 +562,6 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 			}
 		}
 		t.paneLayouts, t.windowLayouts = snapshotWorkspaceLayouts(ws.GetState())
-		filter.refreshResolutions(nodes, sessions)
 
 		localID := t.localNode.GetId()
 		localName := t.localNode.GetName()
@@ -527,7 +606,15 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 			t.nodeNames[n.GetId()] = n.GetName()
 			nodeSlice = append(nodeSlice, n)
 		}
-		filter.refreshResolutions(nodeSlice, nil)
+		if err := filter.refreshResolutions(nodeSlice, nil); err != nil {
+			return nil, err
+		}
+		if nextWSNode := t.targetWorkspaceNodeID(filter); nextWSNode != t.wsNodeID {
+			t.wsNodeID = nextWSNode
+			if ws, werr := t.fetchWorkspace(qctx, c, t.wsNodeID); werr == nil {
+				t.paneLayouts, t.windowLayouts = snapshotWorkspaceLayouts(ws.GetState())
+			}
+		}
 
 		for _, n := range nodes {
 			id := n.GetId()
@@ -554,7 +641,9 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 		if err != nil {
 			return nil, err
 		}
-		filter.refreshResolutions(nil, sessions)
+		if err := filter.refreshResolutions(nil, sessions); err != nil {
+			return nil, err
+		}
 		curSessions := make(map[string]*protocol.SessionInfo, len(sessions))
 		for _, s := range sessions {
 			if s.GetId() != "" {
@@ -676,14 +765,18 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 		t.sessions = curSessions
 	}
 
-	if ch.GetWorkspace() {
-		ws, err := c.Workspace(qctx)
+	if ch.GetWorkspace() || (ch.GetNodes() && t.wsNodeID != "" && t.wsNodeID != t.localNode.GetId()) {
+		ws, err := t.fetchWorkspace(qctx, c, t.wsNodeID)
 		if err != nil {
 			return nil, err
 		}
 		curPanes, curWindows := snapshotWorkspaceLayouts(ws.GetState())
 		localID := t.localNode.GetId()
-		localName := cmp.Or(t.nodeNames[localID], t.localNode.GetName())
+		stampID := cmp.Or(t.wsNodeID, localID)
+		stampName := t.nodeNames[stampID]
+		if stampName == "" && stampID == localID {
+			stampName = t.localNode.GetName()
+		}
 
 		for _, key := range slices.Sorted(maps.Keys(curPanes)) {
 			doc := curPanes[key]
@@ -713,8 +806,8 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 			out = append(out, cliLifecycleEvent{
 				Timestamp: now,
 				Type:      "layout.updated",
-				NodeID:    localID,
-				NodeName:  localName,
+				NodeID:    stampID,
+				NodeName:  stampName,
 				SessionID: info.ActiveSession,
 				Layout:    info,
 			})
@@ -728,8 +821,8 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 			out = append(out, cliLifecycleEvent{
 				Timestamp: now,
 				Type:      "layout.updated",
-				NodeID:    localID,
-				NodeName:  localName,
+				NodeID:    stampID,
+				NodeName:  stampName,
 				Layout: &cliLayoutEventInfo{
 					Kind:    "panes",
 					Action:  "deleted",
@@ -747,8 +840,8 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 			out = append(out, cliLifecycleEvent{
 				Timestamp: now,
 				Type:      "layout.updated",
-				NodeID:    localID,
-				NodeName:  localName,
+				NodeID:    stampID,
+				NodeName:  stampName,
 				Layout: &cliLayoutEventInfo{
 					Kind:     "window",
 					Action:   "updated",
@@ -763,8 +856,8 @@ func (t *eventStateTracker) step(ctx context.Context, c eventSnapshotSource, ch 
 			out = append(out, cliLifecycleEvent{
 				Timestamp: now,
 				Type:      "layout.updated",
-				NodeID:    localID,
-				NodeName:  localName,
+				NodeID:    stampID,
+				NodeName:  stampName,
 				Layout: &cliLayoutEventInfo{
 					Kind:     "window",
 					Action:   "deleted",

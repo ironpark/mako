@@ -482,6 +482,7 @@ type fakeEventSnapshotSource struct {
 	nodes    []*protocol.Node
 	sessions []*protocol.SessionInfo
 	ws       *protocol.WorkspaceState
+	remoteWS map[string]*protocol.WorkspaceState
 }
 
 func (f *fakeEventSnapshotSource) Nodes(context.Context) ([]*protocol.Node, error) {
@@ -493,6 +494,15 @@ func (f *fakeEventSnapshotSource) Sessions(context.Context) ([]*protocol.Session
 }
 
 func (f *fakeEventSnapshotSource) Workspace(context.Context) (*protocol.Workspace, error) {
+	return &protocol.Workspace{State: f.ws}, nil
+}
+
+func (f *fakeEventSnapshotSource) WorkspaceOf(_ context.Context, node string) (*protocol.Workspace, error) {
+	if f.remoteWS != nil {
+		if st, ok := f.remoteWS[node]; ok {
+			return &protocol.Workspace{State: st}, nil
+		}
+	}
 	return &protocol.Workspace{State: f.ws}, nil
 }
 
@@ -793,6 +803,782 @@ func TestCompletionLayoutAndEvents(t *testing.T) {
 	for _, want := range []string{"--json", "--type", "--session", "--node", "--limit", "--count"} {
 		if !slices.Contains(evFlags, want) {
 			t.Fatalf("events flags %v missing %q", evFlags, want)
+		}
+	}
+}
+
+func TestLayoutZoomClearsOnFocusMoveAndInSessionDefaultFocus(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh test")
+	}
+	c, _ := startTerminalTestDaemon(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	workDir := t.TempDir()
+	openShell := func(label string) string {
+		t.Helper()
+		info, err := c.Open(ctx, &protocol.OpenSession{
+			Agent:   agentspec.ShellName,
+			Name:    label,
+			Project: workDir,
+			Args:    []string{"-c", "sleep 30"},
+			Cols:    80,
+			Rows:    24,
+		})
+		if err != nil {
+			t.Fatalf("Open(%s): %v", label, err)
+		}
+		sid := info.GetId()
+		t.Cleanup(func() {
+			kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer kcancel()
+			_ = c.Kill(kctx, &protocol.CloseSession{SessionId: sid})
+		})
+		return sid
+	}
+
+	s1 := openShell("one")
+	s2 := openShell("two")
+	s3 := openShell("three")
+
+	var out bytes.Buffer
+	if err := layoutCmd(ctx, c, "", workDir, []string{"split", "-h", "--target", s1, "--session", s2, "--json"}, &out); err != nil {
+		t.Fatalf("split s1/s2: %v", err)
+	}
+	var view layoutViewJSON
+	if err := json.Unmarshal(out.Bytes(), &view); err != nil {
+		t.Fatalf("unmarshal split: %v", err)
+	}
+	pane1 := view.Panes[0].ID
+	pane2 := view.Panes[1].ID
+
+	// Finding 1: Zooming pane 1 then focusing pane 2 clears Zoomed so pane 2 is not hidden.
+	out.Reset()
+	if err := layoutCmd(ctx, c, "", workDir, []string{"zoom", "--on", strconv.Itoa(pane1), "--json"}, &out); err != nil {
+		t.Fatalf("zoom --on pane1: %v", err)
+	}
+	_ = json.Unmarshal(out.Bytes(), &view)
+	if !view.Zoomed || view.ZoomedPane != pane1 {
+		t.Fatalf("expected pane %d zoomed, got zoomed=%v pane=%d", pane1, view.Zoomed, view.ZoomedPane)
+	}
+
+	out.Reset()
+	if err := layoutCmd(ctx, c, "", workDir, []string{"focus", strconv.Itoa(pane2), "--json"}, &out); err != nil {
+		t.Fatalf("focus pane2: %v", err)
+	}
+	_ = json.Unmarshal(out.Bytes(), &view)
+	if view.Zoomed || view.ZoomedPane != 0 || view.FocusedPane != pane2 {
+		t.Fatalf("focusing pane %d should clear zoom: got zoomed=%v zoomed_pane=%d focused=%d", pane2, view.Zoomed, view.ZoomedPane, view.FocusedPane)
+	}
+
+	// Zoom pane 1 again, then `layout move` s3 into pane 2 -> clears Zoomed.
+	out.Reset()
+	if err := layoutCmd(ctx, c, "", workDir, []string{"zoom", "--on", strconv.Itoa(pane1), "--json"}, &out); err != nil {
+		t.Fatalf("re-zoom pane1: %v", err)
+	}
+	out.Reset()
+	if err := layoutCmd(ctx, c, "", workDir, []string{"move", s3, strconv.Itoa(pane2), "--position", "bottom", "--json"}, &out); err != nil {
+		t.Fatalf("move s3 to pane2 bottom: %v", err)
+	}
+	_ = json.Unmarshal(out.Bytes(), &view)
+	if view.Zoomed || view.ZoomedPane != 0 {
+		t.Fatalf("layout move should clear zoom: got zoomed=%v zoomed_pane=%d", view.Zoomed, view.ZoomedPane)
+	}
+
+	// Finding 7: When MAKO_SESSION_ID is set to s1 (in pane 1), while persisted root.Focused is pane 2,
+	// in-session default pane selection targets pane 1, whereas explicit `layout focus <pane2>` still reports focused_pane == pane2.
+	out.Reset()
+	if err := layoutCmd(ctx, c, "", workDir, []string{"focus", strconv.Itoa(pane2), "--json"}, &out); err != nil {
+		t.Fatalf("focus pane2 before env check: %v", err)
+	}
+
+	t.Setenv("AGENT_MAKO_SESSION", "")
+	t.Setenv("MAKO_SESSION", "")
+	t.Setenv("MAKO_SESSION_ID", s1)
+	out.Reset()
+	if err := layoutCmd(ctx, c, "", workDir, []string{"zoom", "--on", "--json"}, &out); err != nil {
+		t.Fatalf("in-session zoom --on: %v", err)
+	}
+	_ = json.Unmarshal(out.Bytes(), &view)
+	if !view.Zoomed || view.ZoomedPane != pane1 {
+		t.Fatalf("expected MAKO_SESSION_ID=%s (pane %d) to win default target over persisted focus (pane %d), got zoomed_pane=%d", s1, pane1, pane2, view.ZoomedPane)
+	}
+
+	out.Reset()
+	if err := layoutCmd(ctx, c, "", workDir, []string{"focus", strconv.Itoa(pane2), "--json"}, &out); err != nil {
+		t.Fatalf("explicit focus pane2 with MAKO_SESSION_ID set: %v", err)
+	}
+	_ = json.Unmarshal(out.Bytes(), &view)
+	if view.FocusedPane != pane2 || view.Zoomed {
+		t.Fatalf("expected explicit focus to report focused_pane=%d and unzoomed, got focused=%d zoomed=%v", pane2, view.FocusedPane, view.Zoomed)
+	}
+}
+
+func TestLayoutConcurrentMutationsPreserveUpdatesViaCAS(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh test")
+	}
+	c, _ := startTerminalTestDaemon(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	workDir := t.TempDir()
+	openShell := func(label string) string {
+		t.Helper()
+		info, err := c.Open(ctx, &protocol.OpenSession{
+			Agent:   agentspec.ShellName,
+			Name:    label,
+			Project: workDir,
+			Args:    []string{"-c", "sleep 30"},
+			Cols:    80,
+			Rows:    24,
+		})
+		if err != nil {
+			t.Fatalf("Open(%s): %v", label, err)
+		}
+		sid := info.GetId()
+		t.Cleanup(func() {
+			kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer kcancel()
+			_ = c.Kill(kctx, &protocol.CloseSession{SessionId: sid})
+		})
+		return sid
+	}
+
+	s1 := openShell("cas-1")
+	s2 := openShell("cas-2")
+	extra := []string{
+		openShell("cas-3"),
+		openShell("cas-4"),
+		openShell("cas-5"),
+		openShell("cas-6"),
+	}
+
+	var initOut bytes.Buffer
+	if err := layoutCmd(ctx, c, "", workDir, []string{"split", "-h", "--ratio", "0.5", "--target", s1, "--session", s2, "--json"}, &initOut); err != nil {
+		t.Fatalf("initial split: %v", err)
+	}
+	var view layoutViewJSON
+	if err := json.Unmarshal(initOut.Bytes(), &view); err != nil {
+		t.Fatalf("unmarshal initial split: %v", err)
+	}
+	pane1 := view.Panes[0].ID
+	pane2 := view.Panes[1].ID
+
+	// Verify daemon rejects a stale CAS clock with protocol.CodeChanged.
+	staleErr := savePaneLayout(ctx, c, "", "all|", workspace.NewPaneTree(), nil, &protocol.HLC{})
+	var coded *protocol.CodedError
+	if !errors.As(staleErr, &coded) || coded.Code != protocol.CodeChanged {
+		t.Fatalf("expected stale layout CAS write to fail with code %q, got %v", protocol.CodeChanged, staleErr)
+	}
+
+	// 1. Concurrent resize (0.7) + focus (pane1) must preserve BOTH ratio=0.7 and focused_pane=pane1.
+	start := make(chan struct{})
+	errCh := make(chan error, 2)
+	go func() {
+		<-start
+		var b bytes.Buffer
+		errCh <- layoutCmd(ctx, c, "", workDir, []string{"resize", "pane:" + strconv.Itoa(pane1), "--ratio", "0.7", "--json"}, &b)
+	}()
+	go func() {
+		<-start
+		var b bytes.Buffer
+		errCh <- layoutCmd(ctx, c, "", workDir, []string{"focus", strconv.Itoa(pane1), "--json"}, &b)
+	}()
+	close(start)
+	for range 2 {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent resize/focus error: %v", err)
+		}
+	}
+
+	var checkBuf bytes.Buffer
+	if err := layoutCmd(ctx, c, "", workDir, []string{"show", "--json"}, &checkBuf); err != nil {
+		t.Fatalf("show after concurrent resize+focus: %v", err)
+	}
+	if err := json.Unmarshal(checkBuf.Bytes(), &view); err != nil {
+		t.Fatalf("unmarshal show: %v", err)
+	}
+	if view.Tree == nil || view.Tree.Ratio != 0.7 || view.FocusedPane != pane1 {
+		t.Fatalf("lost concurrent update: ratio=%v (want 0.7), focused=%d (want %d; pane2=%d)", view.Tree.Ratio, view.FocusedPane, pane1, pane2)
+	}
+
+	// 2. Four concurrent `layout split --session` mutations must all land without losing any pane.
+	splitStart := make(chan struct{})
+	splitErrs := make(chan error, len(extra))
+	for _, sid := range extra {
+		go func(sessionID string) {
+			<-splitStart
+			var b bytes.Buffer
+			splitErrs <- layoutCmd(ctx, c, "", workDir, []string{"split", "-v", "--target", s1, "--session", sessionID, "--json"}, &b)
+		}(sid)
+	}
+	close(splitStart)
+	for range extra {
+		if err := <-splitErrs; err != nil {
+			t.Fatalf("concurrent split error: %v", err)
+		}
+	}
+
+	checkBuf.Reset()
+	if err := layoutCmd(ctx, c, "", workDir, []string{"show", "--json"}, &checkBuf); err != nil {
+		t.Fatalf("show after concurrent splits: %v", err)
+	}
+	if err := json.Unmarshal(checkBuf.Bytes(), &view); err != nil {
+		t.Fatalf("unmarshal show after splits: %v", err)
+	}
+	if len(view.Panes) != 2+len(extra) {
+		t.Fatalf("expected %d panes after concurrent splits, got %d", 2+len(extra), len(view.Panes))
+	}
+	var allTabs []string
+	for _, p := range view.Panes {
+		allTabs = append(allTabs, p.Tabs...)
+	}
+	for _, want := range append([]string{s1, s2}, extra...) {
+		if !slices.Contains(allTabs, want) {
+			t.Fatalf("missing session %s after concurrent splits; tabs=%v", want, allTabs)
+		}
+	}
+}
+
+func TestLayoutSeedingFiltersByProjectAndSpaceAndSplitRollsBackOnSaveFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh test")
+	}
+	c, _ := startTerminalTestDaemon(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	alphaDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("EvalSymlinks alphaDir: %v", err)
+	}
+	betaDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("EvalSymlinks betaDir: %v", err)
+	}
+
+	// Register custom spaces space-a and space-b, then projects alpha (in SpaceA) and beta (in SpaceB).
+	spacesDelta := &protocol.WorkspaceState{
+		DefaultSpace: &protocol.StringReg{Value: "space-a"},
+		Spaces: map[string]*protocol.SpaceEntry{
+			"space-a": {
+				Id:        "space-a",
+				CreatedAt: &protocol.HLC{WallTime: 1},
+				Name:      &protocol.StringReg{Value: "SpaceA"},
+				Rank:      &protocol.StringReg{Value: "a"},
+			},
+			"space-b": {
+				Id:        "space-b",
+				CreatedAt: &protocol.HLC{WallTime: 1},
+				Name:      &protocol.StringReg{Value: "SpaceB"},
+				Rank:      &protocol.StringReg{Value: "b"},
+			},
+		},
+	}
+	if _, err := c.SetWorkspace(ctx, &protocol.Workspace{State: spacesDelta}); err != nil {
+		t.Fatalf("SetWorkspace spaces: %v", err)
+	}
+
+	ws, err := c.Workspace(ctx)
+	if err != nil {
+		t.Fatalf("Workspace: %v", err)
+	}
+	planAlpha, err := workspace.PlanProjectAdd(ws.GetState(), workspace.ProjectAddOptions{
+		NodeID:     c.Node().GetId(),
+		Path:       alphaDir,
+		CustomName: "alpha",
+		SpaceRef:   "SpaceA",
+	})
+	if err != nil {
+		t.Fatalf("PlanProjectAdd alpha: %v", err)
+	}
+	if _, err := c.SetWorkspace(ctx, &protocol.Workspace{State: planAlpha.Delta}); err != nil {
+		t.Fatalf("SetWorkspace alpha: %v", err)
+	}
+	ws, err = c.Workspace(ctx)
+	if err != nil {
+		t.Fatalf("Workspace after alpha: %v", err)
+	}
+	planBeta, err := workspace.PlanProjectAdd(ws.GetState(), workspace.ProjectAddOptions{
+		NodeID:     c.Node().GetId(),
+		Path:       betaDir,
+		CustomName: "beta",
+		SpaceRef:   "SpaceB",
+	})
+	if err != nil {
+		t.Fatalf("PlanProjectAdd beta: %v", err)
+	}
+	if _, err := c.SetWorkspace(ctx, &protocol.Workspace{State: planBeta.Delta}); err != nil {
+		t.Fatalf("SetWorkspace beta: %v", err)
+	}
+
+	openIn := func(dir, name string) string {
+		t.Helper()
+		info, err := c.Open(ctx, &protocol.OpenSession{
+			Agent:   agentspec.ShellName,
+			Name:    name,
+			Project: dir,
+			Args:    []string{"-c", "sleep 30"},
+			Cols:    80,
+			Rows:    24,
+		})
+		if err != nil {
+			t.Fatalf("Open(%s): %v", name, err)
+		}
+		sid := info.GetId()
+		t.Cleanup(func() {
+			kctx, kcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer kcancel()
+			_ = c.Kill(kctx, &protocol.CloseSession{SessionId: sid})
+		})
+		return sid
+	}
+	sAlpha := openIn(alphaDir, "alpha-sess")
+	sBeta := openIn(betaDir, "beta-sess")
+
+	// Finding 6: Unpersisted project:alpha layout seeds ONLY sAlpha (never sBeta).
+	var out bytes.Buffer
+	if err := layoutCmd(ctx, c, "", alphaDir, []string{"show", "--context", "project:alpha", "--json"}, &out); err != nil {
+		t.Fatalf("show project:alpha: %v", err)
+	}
+	var view layoutViewJSON
+	if err := json.Unmarshal(out.Bytes(), &view); err != nil {
+		t.Fatalf("unmarshal project:alpha: %v", err)
+	}
+	if len(view.Panes) != 1 || !slices.Equal(view.Panes[0].Tabs, []string{sAlpha}) {
+		t.Fatalf("expected project:alpha to seed only [%s], got %v (sBeta=%s)", sAlpha, view.Panes[0].Tabs, sBeta)
+	}
+
+	// Unpersisted SpaceB layout seeds ONLY sBeta (never sAlpha).
+	out.Reset()
+	if err := layoutCmd(ctx, c, "", betaDir, []string{"show", "--space", "SpaceB", "--json"}, &out); err != nil {
+		t.Fatalf("show SpaceB: %v", err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &view); err != nil {
+		t.Fatalf("unmarshal SpaceB: %v", err)
+	}
+	if len(view.Panes) != 1 || !slices.Equal(view.Panes[0].Tabs, []string{sBeta}) {
+		t.Fatalf("expected SpaceB to seed only [%s], got %v", sBeta, view.Panes[0].Tabs)
+	}
+
+	// Finding 11 (P2.2): If saving the layout fails during `layout split` auto-spawn,
+	// the newly spawned shell session is closed/rolled back rather than leaked.
+	testSavePaneLayoutHook = func(string) error {
+		return errors.New("injected layout save failure")
+	}
+	t.Cleanup(func() {
+		testSavePaneLayoutHook = nil
+	})
+
+	out.Reset()
+	err = layoutCmd(ctx, c, "", alphaDir, []string{"split", "-h", "--space", "SpaceA", "--target", sAlpha, "--json"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "injected layout save failure") {
+		t.Fatalf("expected injected layout save failure, got %v", err)
+	}
+	testSavePaneLayoutHook = nil
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		sessions, sErr := c.Sessions(ctx)
+		if sErr != nil {
+			t.Fatalf("Sessions: %v", sErr)
+		}
+		var running []string
+		for _, s := range sessions {
+			if s.GetState() == protocol.StateRunning || s.GetState() == protocol.StateStarting {
+				running = append(running, s.GetId())
+			}
+		}
+		slices.Sort(running)
+		want := []string{sAlpha, sBeta}
+		slices.Sort(want)
+		if slices.Equal(running, want) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("auto-spawned session was leaked after failed layout split: running=%v, want=%v", running, want)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// Finding 8: resolveSplitSpawnLocation preserves unexpanded `~/repo` on SSH nodes.
+	sshSessions := []*protocol.SessionInfo{
+		{Id: "ssh-1", NodeId: "ssh:deadbeef1234", Project: "/remote/work"},
+	}
+	gotNode, gotProj, err := resolveSplitSpawnLocation(c, "", "~/remote-repo", &workspace.PaneGroup{Active: "ssh-1"}, sshSessions)
+	if err != nil {
+		t.Fatalf("resolveSplitSpawnLocation ssh active tab: %v", err)
+	}
+	if gotNode != "ssh:deadbeef1234" || gotProj != "~/remote-repo" {
+		t.Fatalf("expected SSH project ~/remote-repo unexpanded, got node=%q proj=%q", gotNode, gotProj)
+	}
+	gotNode, gotProj, err = resolveSplitSpawnLocation(c, "ssh:deadbeef1234", "~/remote-repo", nil, nil)
+	if err != nil || gotNode != "ssh:deadbeef1234" || gotProj != "~/remote-repo" {
+		t.Fatalf("expected explicit SSH node project ~/remote-repo unexpanded, got node=%q proj=%q err=%v", gotNode, gotProj, err)
+	}
+}
+
+func TestEventsAmbiguousPrefixExactResolutionAndRemoteNodeWorkspace(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	ctx := context.Background()
+
+	local := &protocol.Node{Id: "node-local-1111", Name: "alpha"}
+	remote1 := &protocol.Node{Id: "node-peer-2222", Name: "prod-east"}
+	remote2 := &protocol.Node{Id: "node-peer-2299", Name: "prod-west"}
+
+	// Finding 3a: Ambiguous --node ID prefix (or duplicate node name) fails upfront with exit code 2 (usage_error).
+	ambigNodeSrc := &fakeEventSnapshotSource{
+		nodes: []*protocol.Node{local, remote1, remote2},
+		ws:    &protocol.WorkspaceState{},
+	}
+	tracker := newEventStateTracker(local)
+	_, err := tracker.step(ctx, ambigNodeSrc, &protocol.Changed{Nodes: true}, true, &eventFilter{nodeRef: "node-peer-22"})
+	if code, errCode, _, _ := classifyCLIError(err); code != exitUsage || errCode != errCodeUsage {
+		t.Fatalf("ambiguous --node prefix: got (%d, %q, %v), want (%d, %q)", code, errCode, err, exitUsage, errCodeUsage)
+	}
+
+	// Finding 3b: Ambiguous --session prefix fails upfront with exit code 2 (usage_error).
+	ambigSessSrc := &fakeEventSnapshotSource{
+		nodes: []*protocol.Node{local},
+		sessions: []*protocol.SessionInfo{
+			{Id: "abc-1111", NodeId: local.Id, State: protocol.StateRunning},
+			{Id: "abc-2222", NodeId: local.Id, State: protocol.StateRunning},
+		},
+		ws: &protocol.WorkspaceState{},
+	}
+	tracker = newEventStateTracker(local)
+	_, err = tracker.step(ctx, ambigSessSrc, &protocol.Changed{Nodes: true, Sessions: true}, true, &eventFilter{sessionRef: "abc"})
+	if code, errCode, _, _ := classifyCLIError(err); code != exitUsage || errCode != errCodeUsage {
+		t.Fatalf("ambiguous --session prefix: got (%d, %q, %v), want (%d, %q)", code, errCode, err, exitUsage, errCodeUsage)
+	}
+
+	// Finding 3c: Once --session "abc" uniquely resolves to "abc-1111", a later session "abc-2222"
+	// must NOT leak through raw prefix fallback.
+	uniqueSrc := &fakeEventSnapshotSource{
+		nodes: []*protocol.Node{local},
+		sessions: []*protocol.SessionInfo{
+			{Id: "abc-1111", NodeId: local.Id, Agent: "claude", State: protocol.StateRunning, Status: "idle"},
+		},
+		ws: &protocol.WorkspaceState{},
+	}
+	tracker = newEventStateTracker(local)
+	sessFilter := &eventFilter{sessionRef: "abc"}
+	if _, err := tracker.step(ctx, uniqueSrc, &protocol.Changed{Nodes: true, Sessions: true, Workspace: true}, true, sessFilter); err != nil {
+		t.Fatalf("initial unique session step: %v", err)
+	}
+	if sessFilter.sessionID != "abc-1111" {
+		t.Fatalf("expected sessionID resolved to abc-1111, got %q", sessFilter.sessionID)
+	}
+
+	uniqueSrc.sessions = []*protocol.SessionInfo{
+		{Id: "abc-1111", NodeId: local.Id, Agent: "claude", State: protocol.StateRunning, Status: "working"},
+		{Id: "abc-2222", NodeId: local.Id, Agent: "claude", State: protocol.StateRunning, Status: "working"},
+	}
+	evs, err := tracker.step(ctx, uniqueSrc, &protocol.Changed{Sessions: true}, false, sessFilter)
+	if err != nil {
+		t.Fatalf("second step with sibling prefix session: %v", err)
+	}
+	var matched []cliLifecycleEvent
+	for _, ev := range evs {
+		if sessFilter.matches(ev) {
+			matched = append(matched, ev)
+		}
+	}
+	if len(matched) != 1 || matched[0].SessionID != "abc-1111" || matched[0].Type != "session.status" {
+		t.Fatalf("expected only event for abc-1111 (no prefix leak from abc-2222), got %+v", matched)
+	}
+
+	// Finding 11 (P2.3): `--node <remote>` watches/fetches the target remote node's workspace
+	// and stamps `layout.updated` with the remote node's ID and name.
+	remoteSrc := &fakeEventSnapshotSource{
+		nodes: []*protocol.Node{local, remote1},
+		ws:    &protocol.WorkspaceState{},
+		remoteWS: map[string]*protocol.WorkspaceState{
+			remote1.Id: {},
+		},
+	}
+	remoteTracker := newEventStateTracker(local)
+	remoteFilter := &eventFilter{nodeRef: "prod-east"}
+	if _, err := remoteTracker.step(ctx, remoteSrc, &protocol.Changed{Nodes: true, Sessions: true, Workspace: true}, true, remoteFilter); err != nil {
+		t.Fatalf("initial remote step: %v", err)
+	}
+	baseTree := workspace.NewPaneTree()
+	baseTree.Groups()[0].Tabs = []string{"r-sess-1"}
+	baseTree.Groups()[0].Active = "r-sess-1"
+	splitTree, _, err := workspace.SplitPane(baseTree, 1, []string{"r-sess-2"}, "r-sess-2", workspace.PaneEdgeRight, 0.5)
+	if err != nil {
+		t.Fatalf("SplitPane: %v", err)
+	}
+	docBytes, err := workspace.MarshalPaneTree(splitTree)
+	if err != nil {
+		t.Fatalf("MarshalPaneTree: %v", err)
+	}
+	remoteSrc.remoteWS[remote1.Id] = &protocol.WorkspaceState{
+		Layouts: map[string]*protocol.LayoutEntry{
+			"all|": {Doc: docBytes},
+		},
+	}
+	evs, err = remoteTracker.step(ctx, remoteSrc, &protocol.Changed{Workspace: true}, false, remoteFilter)
+	if err != nil {
+		t.Fatalf("remote layout update step: %v", err)
+	}
+	if len(evs) != 1 || !remoteFilter.matches(evs[0]) || evs[0].Type != "layout.updated" || evs[0].NodeID != remote1.Id || evs[0].NodeName != remote1.Name || evs[0].Layout == nil || evs[0].Layout.Panes != 2 {
+		t.Fatalf("expected layout.updated stamped with remote node %s (%s) and matching remoteFilter, got %+v", remote1.Id, remote1.Name, evs)
+	}
+}
+
+func TestHelpOutputOfflineHelpExitCodeClassificationAndCleanJSONErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh test")
+	}
+	c, sock := startTerminalTestDaemon(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+
+	captureStdout := func(fn func() error) (string, error) {
+		t.Helper()
+		orig := os.Stdout
+		r, w, perr := os.Pipe()
+		if perr != nil {
+			t.Fatalf("os.Pipe: %v", perr)
+		}
+		os.Stdout = w
+		ferr := fn()
+		_ = w.Close()
+		os.Stdout = orig
+		raw, _ := io.ReadAll(r)
+		_ = r.Close()
+		return string(raw), ferr
+	}
+
+	// Finding 4a: Every silent-flagset subcommand prints non-empty Usage text on --help and returns nil.
+	helpCases := []struct {
+		name string
+		run  func(out *bytes.Buffer) error
+	}{
+		{
+			name: "ls --help",
+			run:  func(out *bytes.Buffer) error { return listSessionsCmd(ctx, c, []string{"--help"}, out) },
+		},
+		{
+			name: "nodes --help",
+			run: func(out *bytes.Buffer) error {
+				var e bytes.Buffer
+				return listNodesCmd(ctx, c, []string{"--help"}, out, &e)
+			},
+		},
+		{
+			name: "agents --help",
+			run:  func(out *bytes.Buffer) error { return listAgentsCmd(cfg, []string{"--help"}, out) },
+		},
+		{
+			name: "daemon status --help",
+			run: func(out *bytes.Buffer) error {
+				var e bytes.Buffer
+				return daemonCmd([]string{"status", "--help"}, sock, out, &e)
+			},
+		},
+		{
+			name: "whoami --help",
+			run: func(out *bytes.Buffer) error {
+				var e bytes.Buffer
+				return whoamiCmd(ctx, whoamiOptions{daemonAddr: sock}, []string{"--help"}, out, &e)
+			},
+		},
+		{
+			name: "routines --help",
+			run:  func(out *bytes.Buffer) error { return routinesCmd(ctx, c, "", []string{"--help"}, out) },
+		},
+		{
+			name: "routines add --help",
+			run:  func(out *bytes.Buffer) error { return routinesCmd(ctx, c, "", []string{"add", "--help"}, out) },
+		},
+		{
+			name: "routines history --help",
+			run:  func(out *bytes.Buffer) error { return routinesCmd(ctx, c, "", []string{"history", "--help"}, out) },
+		},
+	}
+	for _, tc := range helpCases {
+		var out bytes.Buffer
+		if err := tc.run(&out); err != nil {
+			t.Fatalf("%s returned error: %v", tc.name, err)
+		}
+		if !strings.Contains(out.String(), "Usage:") {
+			t.Fatalf("%s printed empty/non-usage output: %q", tc.name, out.String())
+		}
+	}
+
+	projHelpOut, err := captureStdout(func() error {
+		return projectsCmd(ctx, c, cfg, "", []string{"list", "--help"})
+	})
+	if err != nil || !strings.Contains(projHelpOut, "Usage:") {
+		t.Fatalf("projects list --help: out=%q err=%v", projHelpOut, err)
+	}
+
+	// Finding 4b: Bare "help" as a positional target or flag value is NOT hijacked as --help.
+	var discard bytes.Buffer
+	err = layoutCmd(ctx, c, "", t.TempDir(), []string{"focus", "help"}, &discard)
+	if code, _, _, _ := classifyCLIError(err); code != exitNotFound {
+		t.Fatalf("`layout focus help` should look up target \"help\" and return not_found (3), got code=%d err=%v", code, err)
+	}
+	err = layoutCmd(ctx, c, "", t.TempDir(), []string{"show", "--space", "help"}, &discard)
+	if code, _, _, _ := classifyCLIError(err); code != exitNotFound {
+		t.Fatalf("`layout show --space help` should look up space \"help\" and return not_found (3), got code=%d err=%v", code, err)
+	}
+	if handled, herr := eventsHelpIfRequested([]string{"--session", "help"}, &discard); handled || herr != nil {
+		t.Fatalf("`events --session help` must not trigger help: handled=%v err=%v", handled, herr)
+	}
+
+	// Finding 4c: Offline `--help` succeeds before dialing a missing daemon,
+	// whereas `layout split -h` still treats `-h` as horizontal split and fails with exitUnreachable (4).
+	missingSock := filepath.Join(t.TempDir(), "offline.sock")
+	for _, args := range [][]string{
+		{"layout", "--help"},
+		{"layout", "split", "--help"},
+		{"layout", "focus", "-h"},
+		{"events", "--help"},
+		{"ls", "--help"},
+		{"nodes", "--help"},
+		{"projects", "list", "--help"},
+		{"routines", "add", "--help"},
+	} {
+		outStr, rerr := captureStdout(func() error {
+			return run(args, missingSock, false, "", "", false, "", false, false, nil)
+		})
+		if rerr != nil {
+			t.Fatalf("offline %v failed: %v", args, rerr)
+		}
+		if !strings.Contains(outStr, "Usage:") {
+			t.Fatalf("offline %v missing Usage output: %q", args, outStr)
+		}
+	}
+	splitShortHErr := run([]string{"layout", "split", "-h"}, missingSock, false, "", "", false, "", false, false, nil)
+	if code, _, _, _ := classifyCLIError(splitShortHErr); code != exitUnreachable {
+		t.Fatalf("offline `layout split -h` must treat -h as horizontal split (unreachable=4), got code=%d err=%v", code, splitShortHErr)
+	}
+
+	// Finding 5: CodedError("not_found") -> exit 3, while ambiguity ("no single node") and
+	// shell/exec "command not found" / "executable file not found" -> exit 1 (operational_error).
+	for _, tc := range []struct {
+		name     string
+		err      error
+		wantExit int
+		wantCode string
+	}{
+		{
+			name:     "CodedError not_found",
+			err:      &protocol.CodedError{Code: "not_found", Message: "session missing"},
+			wantExit: exitNotFound,
+			wantCode: errCodeNotFound,
+		},
+		{
+			name:     "CodedError not_installed",
+			err:      &protocol.CodedError{Code: protocol.CodeNotInstalled, Message: "plugin foo is not installed"},
+			wantExit: exitNotFound,
+			wantCode: errCodeNotFound,
+		},
+		{
+			name:     "CodedError no_plugin",
+			err:      &protocol.CodedError{Code: protocol.CodeNoPlugin, Message: "no such plugin"},
+			wantExit: exitNotFound,
+			wantCode: errCodeNotFound,
+		},
+		{
+			name:     "ambiguous node error",
+			err:      errors.New(`no single node "prod" (2 match)`),
+			wantExit: exitOperational,
+			wantCode: errCodeOperational,
+		},
+		{
+			name:     "shell command not found",
+			err:      errors.New("git: command not found"),
+			wantExit: exitOperational,
+			wantCode: errCodeOperational,
+		},
+		{
+			name:     "exec file not found",
+			err:      errors.New(`exec: "claude": executable file not found in $PATH`),
+			wantExit: exitOperational,
+			wantCode: errCodeOperational,
+		},
+	} {
+		var stderr bytes.Buffer
+		gotExit := renderCLIError(&stderr, tc.err, true)
+		if gotExit != tc.wantExit {
+			t.Fatalf("%s: got exit %d, want %d (stderr=%s)", tc.name, gotExit, tc.wantExit, stderr.String())
+		}
+		var payload cliJSONError
+		if uerr := json.Unmarshal(bytes.TrimSpace(stderr.Bytes()), &payload); uerr != nil {
+			t.Fatalf("%s: invalid JSON stderr %q: %v", tc.name, stderr.String(), uerr)
+		}
+		if payload.Code != tc.wantCode || payload.ExitCode != tc.wantExit {
+			t.Fatalf("%s: got payload %+v, want code=%q exit=%d", tc.name, payload, tc.wantCode, tc.wantExit)
+		}
+	}
+
+	// Finding 9: `whoami --json --bad` (and other subcommands with --json + invalid flag)
+	// never leak plain FlagSet diagnostic/usage text to stderr before renderCLIError's JSON object.
+	jsonBadFlagCases := []struct {
+		name string
+		call func(stdout, stderr *bytes.Buffer) error
+	}{
+		{
+			name: "whoami --json --bad",
+			call: func(stdout, stderr *bytes.Buffer) error {
+				return whoamiCmd(ctx, whoamiOptions{daemonAddr: sock}, []string{"--json", "--bad"}, stdout, stderr)
+			},
+		},
+		{
+			name: "daemon stop --json --bad",
+			call: func(stdout, stderr *bytes.Buffer) error {
+				return daemonCmd([]string{"stop", "--json", "--bad"}, sock, stdout, stderr)
+			},
+		},
+		{
+			name: "terminfo status --json --bad",
+			call: func(stdout, stderr *bytes.Buffer) error {
+				return terminfoCmd(ctx, []string{"status", "--json", "--bad"}, stdout, stderr)
+			},
+		},
+		{
+			name: "capture --json --bad",
+			call: func(stdout, stderr *bytes.Buffer) error {
+				return captureCmd(ctx, c, "", []string{"--json", "--bad"}, stdout, stderr)
+			},
+		},
+		{
+			name: "wait --json --bad",
+			call: func(_, stderr *bytes.Buffer) error {
+				return waitCmd(ctx, c, "", []string{"--json", "--bad"}, stderr)
+			},
+		},
+	}
+	for _, tc := range jsonBadFlagCases {
+		var outBuf, errBuf bytes.Buffer
+		cmdErr := tc.call(&outBuf, &errBuf)
+		if cmdErr == nil {
+			t.Fatalf("%s unexpectedly succeeded", tc.name)
+		}
+		if errBuf.Len() != 0 {
+			t.Fatalf("%s wrote plain text to stderr before JSON renderer: %q", tc.name, errBuf.String())
+		}
+		exitCode := renderCLIError(&errBuf, cmdErr, true)
+		if exitCode != exitUsage {
+			t.Fatalf("%s: got exit %d, want %d (err=%v)", tc.name, exitCode, exitUsage, cmdErr)
+		}
+		var payload cliJSONError
+		if uerr := json.Unmarshal(bytes.TrimSpace(errBuf.Bytes()), &payload); uerr != nil {
+			t.Fatalf("%s: stderr is not a single valid JSON object %q: %v", tc.name, errBuf.String(), uerr)
+		}
+		if payload.Code != errCodeUsage || payload.ExitCode != exitUsage {
+			t.Fatalf("%s: unexpected JSON error payload %+v", tc.name, payload)
 		}
 	}
 }

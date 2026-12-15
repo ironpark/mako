@@ -88,10 +88,14 @@ func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error
 
 	case "stop":
 		fs := flag.NewFlagSet("daemon stop", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		configureSubcommandFlagSet(fs, rest, stderr)
 		force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
 		killSessions := fs.Bool("kill-sessions", false, "close all running local sessions instead of keeping them alive")
 		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				_, werr := io.WriteString(stdout, daemonCmdUsage)
+				return werr
+			}
 			return err
 		}
 		if fs.NArg() > 0 {
@@ -119,9 +123,13 @@ func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error
 
 	case "restart":
 		fs := flag.NewFlagSet("daemon restart", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		configureSubcommandFlagSet(fs, rest, stderr)
 		force := fs.Bool("force", false, "force-kill if graceful shutdown does not finish")
 		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				_, werr := io.WriteString(stdout, daemonCmdUsage)
+				return werr
+			}
 			return err
 		}
 		if fs.NArg() > 0 {
@@ -145,10 +153,14 @@ func daemonCmd(args []string, daemonAddr string, stdout, stderr io.Writer) error
 
 	case "logs":
 		fs := flag.NewFlagSet("daemon logs", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		configureSubcommandFlagSet(fs, rest, stderr)
 		lines := fs.Int("n", 100, "number of trailing lines to show")
 		follow := fs.Bool("f", false, "follow new log lines until interrupted")
 		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				_, werr := io.WriteString(stdout, daemonCmdUsage)
+				return werr
+			}
 			return err
 		}
 		if fs.NArg() > 0 {
@@ -185,6 +197,10 @@ func daemonStatusCmd(args []string, daemonAddr string, stdout io.Writer) error {
 	asJSON := fs.Bool("json", false, "output JSON")
 	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, daemonCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) > 0 {
