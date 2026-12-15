@@ -240,7 +240,7 @@ var cliCommandCatalog = []cliCommandSpec{
 		Summary:     "Open a URL or file on the local client (auto-tunnels remote localhost)",
 		Interleaved: true,
 		Flags: []cliFlagSpec{
-			{Name: "env", Summary: "Print shell export setting BROWSER=\"mako open\"", DoubleDash: true},
+			{Name: "env", Summary: "Print shell export setting BROWSER=mako-open", DoubleDash: true},
 			{
 				Name:       "shell",
 				ValueName:  "shell",
@@ -258,6 +258,7 @@ var cliCommandCatalog = []cliCommandSpec{
 			{Name: "session", ValueName: "id", Summary: "Restrict --listen to a specific session ID", DoubleDash: true},
 			{Name: "node", ValueName: "node", Summary: "Open target originating from a remote node", DoubleDash: true},
 			{Name: "no-tunnel", Summary: "Disable automatic localhost port forwarding", DoubleDash: true},
+			{Name: "allow-unsafe", Summary: "Open non-passive remote file types directly with OS handler", DoubleDash: true},
 			{Name: "wait", Summary: "Keep running while forwarded localhost tunnels remain active", DoubleDash: true},
 			{Name: "tunnel-timeout", ValueName: "dur", Summary: "Idle timeout for auto-forwarded localhost tunnels", DoubleDash: true},
 			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
@@ -273,6 +274,7 @@ var cliCommandCatalog = []cliCommandSpec{
 		Flags: []cliFlagSpec{
 			{Name: "r", Summary: "Copy directories recursively"},
 			{Name: "R", Summary: "Copy directories recursively"},
+			{Name: "p", Summary: "Preserve file permissions and modification times"},
 			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 		},
 		Args: []cliArgSpec{

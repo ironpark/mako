@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,15 +24,20 @@ import (
 )
 
 const openCmdUsage = `Usage:
-  mako open [--node <node>] [--no-tunnel] [--wait] [--tunnel-timeout <dur>] [--json] <url|path|node:path>
-  mako open --listen [--session <id>] [--no-tunnel] [--tunnel-timeout <dur>] [--json]
+  mako open [--node <node>] [--no-tunnel] [--allow-unsafe] [--wait] [--tunnel-timeout <dur>] [--json] <url|path|node:path>
+  mako open --listen [--session <id>] [--no-tunnel] [--allow-unsafe] [--tunnel-timeout <dur>] [--json]
   mako open --env [--shell sh|fish|pwsh]
 
 Open a URL or file in your local desktop browser or default application.
-Inside a Mako session (or via $BROWSER="mako open"), mako open forwards the
-target to any connected Mako client (mako attach, mako-gui, or mako open --listen),
-automatically port-forwarding remote localhost OAuth URLs.
+Inside a Mako session (or via $BROWSER=mako-open), mako open forwards the
+target to the connected Mako client (mako attach, mako-gui, or mako open --listen),
+automatically port-forwarding remote localhost and OAuth redirect_uri URLs.
 `
+
+const (
+	openWatchQueueSize = 32
+	openWatchWorkers   = 4
+)
 
 type openParsedArgs struct {
 	help          bool
@@ -41,6 +47,7 @@ type openParsedArgs struct {
 	session       string
 	node          string
 	noTunnel      bool
+	allowUnsafe   bool
 	wait          bool
 	tunnelTimeout time.Duration
 	tunnelSet     bool
@@ -53,15 +60,17 @@ type openOptions struct {
 	cwd           string
 	tempRoot      string
 	chunkSize     int64
+	maxDownload   int64
 	checkPeriod   time.Duration
 	getenv        func(string) string
 	opener        func(ctx context.Context, target string) error
+	revealer      func(ctx context.Context, filePath string) error
 	hasDesktop    *bool // optional override for headless/desktop tests
 	onListenReady func()
 }
 
 type openActionReport struct {
-	Action     string `json:"action"` // "forwarded_to_client", "opened_locally", "tunneled_and_opened", "downloaded_and_opened"
+	Action     string `json:"action"` // "forwarded_to_client", "opened_locally", "tunneled_and_opened", "downloaded_and_opened", "downloaded_and_revealed"
 	Kind       string `json:"kind"`
 	Input      string `json:"input"`
 	Opened     string `json:"opened,omitempty"`
@@ -74,29 +83,25 @@ type openActionReport struct {
 }
 
 func parseOpenArgs(args []string, stderr io.Writer) (openParsedArgs, error) {
-	for _, a := range args {
-		if a == "--" {
-			break
-		}
-		if a == "-h" || a == "--help" || a == "help" {
-			return openParsedArgs{help: true}, nil
-		}
-	}
-
 	fs := flag.NewFlagSet("open", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	envFlag := fs.Bool("env", false, "print shell configuration setting BROWSER=\"mako open\"")
+	fs.Usage = func() {}
+	envFlag := fs.Bool("env", false, "print shell configuration setting BROWSER=mako-open")
 	shellFlag := fs.String("shell", "sh", "shell syntax for --env (sh, fish, pwsh)")
 	listenFlag := fs.Bool("listen", false, "listen for remote open targets and open them locally")
 	sessionFlag := fs.String("session", "", "restrict --listen to a specific session ID")
 	nodeFlag := fs.String("node", "", "open target originating from a remote node")
 	noTunnelFlag := fs.Bool("no-tunnel", false, "disable automatic localhost TCP port forwarding")
+	allowUnsafeFlag := fs.Bool("allow-unsafe", false, "open non-passive remote file types directly with OS handler instead of revealing in file manager")
 	waitFlag := fs.Bool("wait", false, "keep running while forwarded localhost tunnels remain active")
 	tunnelTimeoutFlag := fs.Duration("tunnel-timeout", openforward.DefaultIdleTimeout, "idle timeout for auto-forwarded localhost tunnels (0 keeps tunnels until exit)")
 	jsonFlag := fs.Bool("json", false, "output JSON")
 
 	pos, err := parseFlagsBeforeDashDash(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return openParsedArgs{help: true}, nil
+		}
 		return openParsedArgs{}, err
 	}
 	var tunnelSet bool
@@ -116,6 +121,7 @@ func parseOpenArgs(args []string, stderr io.Writer) (openParsedArgs, error) {
 		session:       strings.TrimSpace(*sessionFlag),
 		node:          strings.TrimSpace(*nodeFlag),
 		noTunnel:      *noTunnelFlag,
+		allowUnsafe:   *allowUnsafeFlag,
 		wait:          *waitFlag,
 		tunnelTimeout: *tunnelTimeoutFlag,
 		tunnelSet:     tunnelSet,
@@ -138,21 +144,10 @@ func parseOpenArgs(args []string, stderr io.Writer) (openParsedArgs, error) {
 }
 
 // openIsOfflineArgs reports whether `mako open <args>` can be served without
-// connecting to or autostarting a daemon (`--help` or `--env`).
+// connecting to or autostarting a daemon (`-h`/`--help` or `--env`).
 func openIsOfflineArgs(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
-			break
-		}
-		switch a {
-		case "-h", "--help", "help", "-env", "--env":
-			return true
-		}
-		if strings.HasPrefix(a, "-env=") || strings.HasPrefix(a, "--env=") {
-			return true
-		}
-	}
-	return false
+	parsed, err := parseOpenArgs(args, io.Discard)
+	return err == nil && (parsed.help || parsed.env)
 }
 
 func openOfflineCmd(args []string, stdout, stderr io.Writer) error {
@@ -178,11 +173,11 @@ func openOfflineCmd(args []string, stdout, stderr io.Writer) error {
 func openEnvSnippet(shell string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(shell)) {
 	case "", "sh", "bash", "zsh", "posix", "ksh", "ash", "dash":
-		return `export BROWSER="mako open"`, nil
+		return `export BROWSER=mako-open`, nil
 	case "fish":
-		return `set -gx BROWSER "mako open"`, nil
+		return `set -gx BROWSER mako-open`, nil
 	case "pwsh", "powershell", "ps":
-		return `$env:BROWSER = "mako open"`, nil
+		return `$env:BROWSER = "mako-open"`, nil
 	default:
 		return "", fmt.Errorf("unsupported shell %q (supported: sh, fish, pwsh)", shell)
 	}
@@ -216,9 +211,16 @@ func runOpen(ctx context.Context, c *client.Client, opts openOptions, args []str
 	if getenv == nil {
 		getenv = os.Getenv
 	}
+	if getenv(openforward.OpenActiveEnv) == "1" {
+		return errors.New("open: refusing recursive $BROWSER invocation")
+	}
 	opener := opts.opener
 	if opener == nil {
 		opener = openforward.OpenWithOS
+	}
+	revealer := opts.revealer
+	if revealer == nil {
+		revealer = openforward.RevealWithOS
 	}
 	cwd := opts.cwd
 	if cwd == "" {
@@ -257,25 +259,39 @@ func runOpen(ctx context.Context, c *client.Client, opts openOptions, args []str
 		if c == nil {
 			return errors.New("open --listen requires a daemon connection")
 		}
+		if resolvedNodeID != "" && resolvedNodeID != localNodeID {
+			if err := ensureRevisionSupport(ctx, c, resolvedNodeID, protocol.RevisionOpenAndAtomicCopy, "open --listen"); err != nil {
+				return err
+			}
+		} else if err := ensureRevisionSupport(ctx, c, "", protocol.RevisionOpenAndAtomicCopy, "open --listen"); err != nil {
+			return err
+		}
 		fwd := newFwd()
 		defer fwd.Close()
+		defer openforward.CleanupAllStagedDirs()
 
+		var ioMu sync.Mutex
 		enc := json.NewEncoder(stdout)
-		err := c.WatchOpenTargets(ctx, &protocol.WatchOpenTargets{
+		err := watchOpenEventsAsync(ctx, c, &protocol.WatchOpenTargets{
 			NodeId:    resolvedNodeID,
 			SessionId: parsed.session,
-		}, func() {
-			if opts.onListenReady != nil {
-				opts.onListenReady()
-			}
-		}, func(ev *protocol.OpenTargetEvent) {
-			rep, execErr := executeOpenEvent(ctx, c, fwd, opener, localNodeID, opts.tempRoot, opts.chunkSize, parsed.noTunnel, ev)
+		}, opts.onListenReady, func(ev *protocol.OpenTargetEvent) {
+			rep, execErr := executeOpenEvent(ctx, c, fwd, opener, revealer, localNodeID, opts.tempRoot, opts.chunkSize, opts.maxDownload, parsed.noTunnel, parsed.allowUnsafe, ev)
+			ioMu.Lock()
+			defer ioMu.Unlock()
 			if execErr != nil {
 				fmt.Fprintf(stderr, "mako open: %s\n", protocol.PrintableLine(execErr.Error()))
 				return
 			}
 			if parsed.asJSON {
 				_ = enc.Encode(rep)
+				return
+			}
+			if rep.Tunneled {
+				fmt.Fprintf(stderr, "[mako] forwarding localhost:%d -> %s:%d\n", rep.LocalPort, short(rep.OriginNode), rep.RemotePort)
+			}
+			if rep.Action == "downloaded_and_revealed" {
+				fmt.Fprintf(stderr, "[mako] staged %s (revealed in file manager instead of executing; pass --allow-unsafe to open directly)\n", rep.Opened)
 			}
 		})
 		if errors.Is(err, context.Canceled) {
@@ -309,10 +325,12 @@ func runOpen(ctx context.Context, c *client.Client, opts openOptions, args []str
 		reports     []openActionReport
 		anyTunneled bool
 		cpHelper    = &cpEngine{
-			c:          c,
-			chunkSize:  cmp.Or(opts.chunkSize, int64(openforward.DefaultChunkSize)),
-			cwd:        cwd,
-			remoteHome: map[string]string{},
+			c:           c,
+			localNodeID: localNodeID,
+			chunkSize:   cmp.Or(opts.chunkSize, int64(openforward.DefaultChunkSize)),
+			cwd:         cwd,
+			remoteHome:  map[string]string{},
+			nodeOS:      map[string]string{},
 		}
 	)
 
@@ -340,6 +358,9 @@ func runOpen(ctx context.Context, c *client.Client, opts openOptions, args []str
 			}
 			switch spec.kind {
 			case protocol.OpenKindURL:
+				if !openforward.IsSafeRemoteURL(spec.value) {
+					return fmt.Errorf("refusing to open non-web URL scheme in %q", spec.value)
+				}
 				res, err := fwd.ForwardURL(ctx, localNodeID, targetNodeID, spec.value, parsed.noTunnel)
 				if err != nil {
 					return err
@@ -371,15 +392,26 @@ func runOpen(ctx context.Context, c *client.Client, opts openOptions, args []str
 				if err != nil {
 					return fmt.Errorf("resolve %s: %w", rawTarget, err)
 				}
-				stagedPath, err := openforward.DownloadRemoteFile(ctx, c, targetNodeID, remotePath, opts.tempRoot, opts.chunkSize)
+				stagedPath, err := openforward.DownloadRemoteFileWithLimit(ctx, c, targetNodeID, remotePath, opts.tempRoot, opts.chunkSize, opts.maxDownload)
 				if err != nil {
 					return err
 				}
-				if err := opener(ctx, stagedPath); err != nil {
-					return err
+				action := "downloaded_and_opened"
+				if parsed.allowUnsafe || openforward.IsSafeRemoteFile(stagedPath) {
+					if err := opener(ctx, stagedPath); err != nil {
+						return err
+					}
+				} else {
+					action = "downloaded_and_revealed"
+					if err := revealer(ctx, stagedPath); err != nil {
+						return err
+					}
+					if !parsed.asJSON {
+						fmt.Fprintf(stderr, "[mako] staged %s (revealed in file manager instead of executing; pass --allow-unsafe to open directly)\n", stagedPath)
+					}
 				}
 				reports = append(reports, openActionReport{
-					Action:     "downloaded_and_opened",
+					Action:     action,
 					Kind:       protocol.OpenKindFile,
 					Input:      rawTarget,
 					Opened:     stagedPath,
@@ -472,6 +504,39 @@ func runOpen(ctx context.Context, c *client.Client, opts openOptions, args []str
 	return nil
 }
 
+// watchOpenEventsAsync decouples WatchOpenTargets stream reads from event
+// execution (such as chunked remote file downloads) using a bounded worker pool
+// so large downloads never head-of-line block incoming OAuth URL events.
+func watchOpenEventsAsync(
+	ctx context.Context,
+	c *client.Client,
+	req *protocol.WatchOpenTargets,
+	onReady func(),
+	handle func(*protocol.OpenTargetEvent),
+) error {
+	queue := make(chan *protocol.OpenTargetEvent, openWatchQueueSize)
+	var wg sync.WaitGroup
+	for range openWatchWorkers {
+		wg.Go(func() {
+			for ev := range queue {
+				if ctx.Err() != nil {
+					continue
+				}
+				handle(ev)
+			}
+		})
+	}
+	err := c.WatchOpenTargets(ctx, req, onReady, func(ev *protocol.OpenTargetEvent) {
+		select {
+		case queue <- ev:
+		case <-ctx.Done():
+		}
+	})
+	close(queue)
+	wg.Wait()
+	return err
+}
+
 type classifiedOpenTarget struct {
 	kind    string
 	value   string
@@ -509,8 +574,8 @@ func isNonSlashURLScheme(scheme string) bool {
 
 func classifyOpenTarget(raw string, localNodeID string, loadNodes func() ([]*protocol.Node, error)) (classifiedOpenTarget, error) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return classifiedOpenTarget{}, errors.New("empty target")
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return classifiedOpenTarget{}, errors.New("empty or invalid target")
 	}
 	if isWindowsDrivePath(trimmed) || isWindowsUNCPath(trimmed) {
 		return classifiedOpenTarget{kind: protocol.OpenKindFile, value: trimmed}, nil
@@ -534,18 +599,15 @@ func classifyOpenTarget(raw string, localNodeID string, loadNodes func() ([]*pro
 		}
 	}
 
-	// Local paths starting with /, ./, ../, ~, or containing a slash before ':'.
-	colon := strings.IndexByte(trimmed, ':')
-	if colon <= 0 || strings.ContainsAny(trimmed[:colon], `/\`) || trimmed[0] == '~' {
-		if colon == 0 {
-			return classifiedOpenTarget{}, fmt.Errorf("missing node name before ':' in %q", raw)
-		}
+	prefix, rest, leadingColon, isRemoteCandidate := splitRemoteNodePrefix(trimmed)
+	if leadingColon {
+		return classifiedOpenTarget{}, fmt.Errorf("missing node name before ':' in %q", raw)
+	}
+	if !isRemoteCandidate {
 		return classifiedOpenTarget{kind: protocol.OpenKindFile, value: trimmed}, nil
 	}
 
-	// <prefix>:<rest> without "://" — check for <node>:<path>.
-	prefix := trimmed[:colon]
-	rest := trimmed[colon+1:]
+	// <prefix>:<rest> (including ssh:<id>:<rest>) without "://" — check for <node>:<path>.
 	nodes, err := loadNodes()
 	if err != nil {
 		return classifiedOpenTarget{}, err
@@ -567,7 +629,7 @@ func classifyOpenTarget(raw string, localNodeID string, loadNodes func() ([]*pro
 			}, nil
 		}
 	}
-	if strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "~/") || strings.HasPrefix(rest, `~\`) || strings.HasPrefix(rest, `\`) {
+	if strings.HasPrefix(prefix, "ssh:") || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "~/") || strings.HasPrefix(rest, `~\`) || strings.HasPrefix(rest, `\`) {
 		return classifiedOpenTarget{}, fmt.Errorf("unknown node %q in %q", prefix, raw)
 	}
 	return classifiedOpenTarget{kind: protocol.OpenKindFile, value: trimmed}, nil
@@ -578,17 +640,26 @@ func executeOpenEvent(
 	c *client.Client,
 	fwd *openforward.Forwarder,
 	opener func(context.Context, string) error,
+	revealer func(context.Context, string) error,
 	localNodeID string,
 	tempRoot string,
 	chunkSize int64,
+	maxDownload int64,
 	forceNoTunnel bool,
+	allowUnsafe bool,
 	ev *protocol.OpenTargetEvent,
 ) (openActionReport, error) {
 	if ev == nil {
 		return openActionReport{}, errors.New("nil open event")
 	}
-	origin := ev.GetOriginNodeId()
+	if revealer == nil {
+		revealer = openforward.RevealWithOS
+	}
+	origin := strings.TrimSpace(ev.GetOriginNodeId())
 	target := strings.TrimSpace(ev.GetTarget())
+	if target == "" || strings.HasPrefix(target, "-") {
+		return openActionReport{}, fmt.Errorf("refusing empty or flag-like open target %q", target)
+	}
 	switch ev.GetKind() {
 	case protocol.OpenKindURL:
 		if !openforward.IsSafeRemoteURL(target) {
@@ -634,15 +705,23 @@ func executeOpenEvent(
 				Delivered:  true,
 			}, nil
 		}
-		stagedPath, err := openforward.DownloadRemoteFile(ctx, c, origin, target, tempRoot, chunkSize)
+		stagedPath, err := openforward.DownloadRemoteFileWithLimit(ctx, c, origin, target, tempRoot, chunkSize, maxDownload)
 		if err != nil {
 			return openActionReport{}, err
 		}
-		if err := opener(ctx, stagedPath); err != nil {
-			return openActionReport{}, err
+		action := "downloaded_and_opened"
+		if allowUnsafe || openforward.IsSafeRemoteFile(stagedPath) {
+			if err := opener(ctx, stagedPath); err != nil {
+				return openActionReport{}, err
+			}
+		} else {
+			action = "downloaded_and_revealed"
+			if err := revealer(ctx, stagedPath); err != nil {
+				return openActionReport{}, err
+			}
 		}
 		return openActionReport{
-			Action:     "downloaded_and_opened",
+			Action:     action,
 			Kind:       protocol.OpenKindFile,
 			Input:      target,
 			Opened:     stagedPath,
@@ -658,7 +737,7 @@ func executeOpenEvent(
 
 // attachWithOpenWatch attaches to req while concurrently subscribing to
 // WatchOpenTargets for req.SessionId whenever a local desktop opener (or
-// injected test opener) is available, so remote $BROWSER / mako open calls
+// injected test opener) is available, so remote $BROWSER / mako-open calls
 // inside the attached session automatically open (and port-forward localhost
 // OAuth URLs) on the user's client machine.
 func attachWithOpenWatch(ctx context.Context, c *client.Client, req *protocol.Attach) error {
@@ -694,10 +773,19 @@ func attachWithOpenWatchCustom(
 	go func() {
 		defer close(done)
 		defer fwd.Close()
-		_ = c.WatchOpenTargets(watchCtx, &protocol.WatchOpenTargets{
+		defer openforward.CleanupAllStagedDirs()
+		_ = watchOpenEventsAsync(watchCtx, c, &protocol.WatchOpenTargets{
 			SessionId: req.GetSessionId(),
 		}, onReady, func(ev *protocol.OpenTargetEvent) {
-			_, _ = executeOpenEvent(watchCtx, c, fwd, opener, localNodeID, tempRoot, 0, false, ev)
+			rep, err := executeOpenEvent(watchCtx, c, fwd, opener, nil, localNodeID, tempRoot, 0, 0, false, false, ev)
+			if err != nil {
+				return
+			}
+			if rep.Tunneled {
+				fmt.Fprintf(os.Stderr, "\r\n[mako] forwarding localhost:%d -> %s:%d\r\n", rep.LocalPort, short(rep.OriginNode), rep.RemotePort)
+			} else if rep.Action == "downloaded_and_revealed" {
+				fmt.Fprintf(os.Stderr, "\r\n[mako] staged %s (revealed in file manager instead of executing)\r\n", rep.Opened)
+			}
 		})
 	}()
 

@@ -46,6 +46,8 @@ func Dispatch(args []string) bool {
 		os.Exit(RunAgentPlugin(rest, os.Stdin, os.Stdout, os.Stderr))
 	case agentcli.ArgAgentProject:
 		os.Exit(RunAgentProject(rest, os.Stdin, os.Stdout, os.Stderr))
+	case agentcli.ArgAgentOpen:
+		os.Exit(RunAgentOpen(rest, os.Stdin, os.Stdout, os.Stderr))
 	case agentcli.ArgAgySidecar:
 		if err := RunAgySidecar(rest, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "mako agy-sidecar:", err)

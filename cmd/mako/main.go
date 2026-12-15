@@ -55,13 +55,13 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents                       list agents and profiles this node can launch
-  mako open [--node <node>] [--no-tunnel] [--wait] [--tunnel-timeout <dur>] [--json] <url|path|node:path>
+  mako open [--node <node>] [--no-tunnel] [--allow-unsafe] [--wait] [--tunnel-timeout <dur>] [--json] <url|path|node:path>
                                      open a URL or file on your local desktop (auto-tunnels remote localhost)
-  mako open --listen [--session <id>] [--no-tunnel] [--tunnel-timeout <dur>] [--json]
+  mako open --listen [--session <id>] [--no-tunnel] [--allow-unsafe] [--tunnel-timeout <dur>] [--json]
                                      listen for remote session open events and launch them locally
   mako open --env [--shell sh|fish|pwsh]
-                                     print shell export setting BROWSER="mako open"
-  mako cp [-r|-R] [--json] <src>... <dst>
+                                     print shell export setting BROWSER=mako-open
+  mako cp [-r|-R] [-p] [--json] <src>... <dst>
                                      atomically copy files and directories across local and <node>:<path> endpoints
   mako whoami [--json]              show active node, connection mode, session, and project context
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
@@ -213,6 +213,13 @@ Flags:
 `
 
 func main() {
+	if strings.EqualFold(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), "mako-open") {
+		if err := run(append([]string{"open"}, os.Args[1:]...), "", true, "", "", false, "", false, false, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "mako-open:", protocol.Printable(err.Error()))
+			os.Exit(1)
+		}
+		return
+	}
 	daemonAddr := flag.String("daemon", "", "the daemon's socket")
 	noAutostart := flag.Bool("no-autostart", false, "do not start the local daemon automatically when unreachable")
 	nodeID := flag.String("node", "", "target node ID")
@@ -260,6 +267,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "open" && openIsOfflineArgs(args[1:]) {
 		return openOfflineCmd(args[1:], os.Stdout, os.Stderr)
+	}
+	if args[0] == "cp" && cpIsOfflineArgs(args[1:]) {
+		return cpOfflineCmd(os.Stdout)
 	}
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)

@@ -33,7 +33,13 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionSessionProcesses
+const Revision = RevisionOpenAndAtomicCopy
+
+// RevisionOpenAndAtomicCopy adds OpenTarget, OpenTargetResult,
+// WatchOpenTargets and OpenTargetEvent (Envelope 250-253), FileOp.replace
+// for atomic file replacement, and permission mode bits on DirEntry, File
+// and WriteFile.
+const RevisionOpenAndAtomicCopy = 85
 
 // RevisionSessionProcesses adds ListSessionProcesses, what a session's
 // agent runs with what it spends, and KillSessionProcess, which ends one

@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -87,7 +86,7 @@ func (d *Daemon) handleWriteFile(ctx context.Context, stream *transport.Stream, 
 			if r.GetOffset() > 0 {
 				return writePiece(r.GetPath(), r.GetOffset(), r.GetData())
 			}
-			return writeFile(r.GetPath(), r.GetData(), protocol.TimeOf(r.GetModTime()))
+			return writeFileWithMode(r.GetPath(), r.GetData(), protocol.TimeOf(r.GetModTime()), r.GetMode())
 		})
 }
 
@@ -786,12 +785,14 @@ func listDir(path string) (*protocol.Dir, error) {
 		de := &protocol.DirEntry{Name: e.Name(), Dir: e.IsDir(), Link: e.Type()&os.ModeSymlink != 0}
 		if info, err := e.Info(); err == nil {
 			de.Size, de.ModTime = info.Size(), protocol.Time(info.ModTime())
+			de.Mode = uint32(info.Mode().Perm())
 		}
 		if de.GetLink() {
 			// A link is shown as what it points to, so one to a
 			// directory opens like one.
 			if target, err := os.Stat(filepath.Join(path, e.Name())); err == nil {
 				de.Dir = target.IsDir()
+				de.Mode = uint32(target.Mode().Perm())
 			}
 		}
 		out.Entries = append(out.Entries, de)
@@ -872,7 +873,7 @@ func readFile(path string, limit int) (*protocol.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Truncated: info.Size() > int64(len(data))}
+	out := &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm()), Truncated: info.Size() > int64(len(data))}
 	if isBinary(data, out.GetTruncated()) {
 		out.Binary = true
 		return out, nil
@@ -898,7 +899,7 @@ func readPiece(path string, offset int64, limit int) (*protocol.File, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	return &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Data: data[:n],
+	return &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm()), Data: data[:n],
 		Truncated: offset+int64(n) < info.Size()}, nil
 }
 
@@ -927,7 +928,7 @@ func writePiece(path string, offset int64, data []byte) (*protocol.File, error) 
 	if info, err = f.Stat(); err != nil {
 		return nil, err
 	}
-	return &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime())}, f.Close()
+	return &protocol.File{Path: path, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm())}, f.Close()
 }
 
 // writeFile replaces a file's contents, or creates it. The data goes to a
@@ -936,6 +937,10 @@ func writePiece(path string, offset int64, data []byte) (*protocol.File, error) 
 // through to its target. Unless was is zero, a file changed since then is
 // left alone.
 func writeFile(path string, data []byte, was time.Time) (*protocol.File, error) {
+	return writeFileWithMode(path, data, was, 0)
+}
+
+func writeFileWithMode(path string, data []byte, was time.Time, reqMode uint32) (*protocol.File, error) {
 	if err := absolute(path); err != nil {
 		return nil, err
 	}
@@ -955,6 +960,9 @@ func writeFile(path string, data []byte, was time.Time) (*protocol.File, error) 
 	case !errors.Is(err, os.ErrNotExist):
 		return nil, err
 	}
+	if reqMode&0o777 != 0 {
+		mode = os.FileMode(reqMode) & 0o777
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".mako-*")
 	if err != nil {
 		return nil, err
@@ -971,14 +979,14 @@ func writeFile(path string, data []byte, was time.Time) (*protocol.File, error) 
 	if err := tmp.Close(); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := fsutil.ReplaceFile(tmp.Name(), path); err != nil {
 		return nil, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	return &protocol.File{Path: asked, Size: info.Size(), ModTime: protocol.Time(info.ModTime())}, nil
+	return &protocol.File{Path: asked, Size: info.Size(), ModTime: protocol.Time(info.ModTime()), Mode: uint32(info.Mode().Perm())}, nil
 }
 
 // readImage reads an image file whole, or only its size when it is larger
@@ -994,7 +1002,7 @@ func readImage(path string) (*protocol.File, error) {
 	if info.IsDir() {
 		return nil, errors.New("a directory is not a file")
 	}
-	out := &protocol.File{Path: path, Size: info.Size(), Binary: true}
+	out := &protocol.File{Path: path, Size: info.Size(), Binary: true, Mode: uint32(info.Mode().Perm())}
 	if info.Size() > maxImage {
 		out.Truncated = true
 		return out, nil
@@ -1135,12 +1143,16 @@ func copyFile(from, to string, mode fs.FileMode) error {
 }
 
 func renamePath(from, to string, replace bool) error {
-	err := os.Rename(from, to)
-	if err != nil && replace && runtime.GOOS == "windows" {
-		if info, serr := os.Lstat(to); serr == nil && !info.IsDir() {
-			_ = os.Chmod(to, 0o600)
-			err = os.Rename(from, to)
+	if replace {
+		if f, err := os.OpenFile(from, os.O_RDWR, 0); err == nil {
+			_ = f.Sync()
+			_ = f.Close()
 		}
+		if err := fsutil.ReplaceFile(from, to); err != nil {
+			return err
+		}
+		fsutil.SyncDir(filepath.Dir(to))
+		return nil
 	}
-	return err
+	return os.Rename(from, to)
 }

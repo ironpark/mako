@@ -1,7 +1,7 @@
 // Package openforward handles client-side execution of Mako open targets:
-// automatic loopback TCP port forwarding for remote localhost OAuth URLs,
-// chunked remote file staging into 0700 temporary folders, and recursion-safe
-// OS opener invocation.
+// automatic loopback TCP port forwarding for remote localhost and OAuth
+// redirect_uri URLs, bounded remote file staging into 0700 temporary folders,
+// passive-file allowlisting, and recursion-safe OS opener invocation.
 package openforward
 
 import (
@@ -39,6 +39,26 @@ const (
 
 	// DefaultChunkSize is the raw ReadFile chunk size used when staging remote files.
 	DefaultChunkSize = 2 << 20
+
+	// DefaultMaxDownloadBytes caps remote OpenKindFile downloads (64 MiB).
+	// Larger artifacts should be copied explicitly with `mako cp`.
+	DefaultMaxDownloadBytes = 64 << 20
+
+	// DefaultStageTTL is how long staged `mako-open-*` directories are retained
+	// before opportunistic background sweeps remove them.
+	DefaultStageTTL = 1 * time.Hour
+
+	// DefaultMaxTunnels bounds the number of simultaneously forwarded ports on a
+	// single Forwarder so a remote session cannot exhaust local loopback ports.
+	DefaultMaxTunnels = 32
+
+	// DefaultMaxConnsPerTunnel bounds concurrent in-flight TCP connections on one
+	// forwarded port.
+	DefaultMaxConnsPerTunnel = 64
+
+	// OpenActiveEnv marks child desktop opener processes so recursive invocation
+	// back into `mako open` / `mako-open` can be detected and refused.
+	OpenActiveEnv = "MAKO_OPEN_ACTIVE"
 )
 
 // TunnelDialer opens a raw bidirectional stream to 127.0.0.1:port on nodeID.
@@ -72,7 +92,11 @@ func IsLoopbackHost(host string) bool {
 // (http, https, or mailto) safe to pass to a desktop browser/opener when
 // received from a session or remote node.
 func IsSafeRemoteURL(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return false
+	}
+	u, err := url.Parse(trimmed)
 	if err != nil {
 		return false
 	}
@@ -81,6 +105,25 @@ func IsSafeRemoteURL(rawURL string) bool {
 		return u.Host != ""
 	case "mailto":
 		return strings.TrimSpace(u.Opaque) != "" || u.Path != ""
+	default:
+		return false
+	}
+}
+
+// IsSafeRemoteFile reports whether filename carries a passive media, document,
+// or plain-text extension safe to open automatically without executing code or
+// scripts on macOS, Windows, or Linux. Non-allowlisted files (such as
+// .terminal, .command, .bat, .cmd, .exe, .vbs, .js, .py, .hta, .lnk, .desktop,
+// .sh, .html, .svg, or extensionless binaries) must be revealed in the OS file
+// manager instead of handed directly to the OS file handler.
+func IsSafeRemoteFile(filename string) bool {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename)))
+	switch ext {
+	case ".pdf",
+		".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+		".txt", ".md", ".log", ".csv", ".tsv", ".json",
+		".mp3", ".wav", ".mp4", ".mov":
+		return true
 	default:
 		return false
 	}
@@ -132,6 +175,48 @@ func LoopbackWebPort(rawURL string) (*url.URL, int, bool) {
 	return u, port, true
 }
 
+func isCallbackQueryParam(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "redirect_uri",
+		"redirect_url",
+		"callback",
+		"callback_url",
+		"return_to",
+		"return_url",
+		"next",
+		"login_redirect_uri",
+		"post_logout_redirect_uri",
+		"reply_url",
+		"wreply":
+		return true
+	default:
+		return false
+	}
+}
+
+func rewriteLoopbackTarget(u *url.URL, rawURL string, remotePort, localPort int, hasIPv6 bool) string {
+	host := u.Hostname()
+	lowerHost := strings.ToLower(host)
+	preserveExact := localPort == remotePort && u.Port() != "" &&
+		(lowerHost == "localhost" || lowerHost == "127.0.0.1" || strings.HasSuffix(lowerHost, ".localhost") || (lowerHost == "::1" && hasIPv6))
+	if preserveExact {
+		return rawURL
+	}
+	outHost := host
+	if ip := net.ParseIP(lowerHost); ip != nil {
+		if ip.Equal(net.IPv6loopback) && hasIPv6 {
+			outHost = "::1"
+		} else {
+			// Listeners bind 127.0.0.1 (and optionally ::1), so rewrite 127.0.0.2,
+			// 0.0.0.0, ::, or ::1-without-IPv6 to 127.0.0.1.
+			outHost = "127.0.0.1"
+		}
+	}
+	cp := *u
+	cp.Host = net.JoinHostPort(outHost, strconv.Itoa(localPort))
+	return cp.String()
+}
+
 type tunnelKey struct {
 	node string
 	port int
@@ -144,6 +229,8 @@ type activeTunnel struct {
 	listeners    []net.Listener
 	activeConns  atomic.Int64
 	lastActivity atomic.Int64 // UnixNano
+	ctx          context.Context
+	cancel       context.CancelFunc
 	closeOnce    sync.Once
 	closedCh     chan struct{}
 }
@@ -154,6 +241,7 @@ func (t *activeTunnel) touch() {
 
 func (t *activeTunnel) close() {
 	t.closeOnce.Do(func() {
+		t.cancel()
 		for _, ln := range t.listeners {
 			_ = ln.Close()
 		}
@@ -163,19 +251,23 @@ func (t *activeTunnel) close() {
 
 // Options configures a Forwarder.
 type Options struct {
-	Dial        TunnelDialer
-	IdleTimeout time.Duration // <= 0 disables automatic idle closing; 0 defaults to DefaultIdleTimeout unless DisableIdleTimeout is true
-	DisableIdle bool
-	DialTimeout time.Duration
-	CheckPeriod time.Duration // optional override for tests
+	Dial              TunnelDialer
+	IdleTimeout       time.Duration // <= 0 disables automatic idle closing; 0 defaults to DefaultIdleTimeout unless DisableIdle is true
+	DisableIdle       bool
+	DialTimeout       time.Duration
+	CheckPeriod       time.Duration // optional override for tests
+	MaxTunnels        int           // 0 defaults to DefaultMaxTunnels
+	MaxConnsPerTunnel int           // 0 defaults to DefaultMaxConnsPerTunnel
 }
 
 // Forwarder manages local loopback TCP forwarders for remote localhost URLs.
 type Forwarder struct {
-	dial        TunnelDialer
-	idleTimeout time.Duration
-	dialTimeout time.Duration
-	checkPeriod time.Duration
+	dial              TunnelDialer
+	idleTimeout       time.Duration
+	dialTimeout       time.Duration
+	checkPeriod       time.Duration
+	maxTunnels        int
+	maxConnsPerTunnel int
 
 	mu       sync.Mutex
 	closed   bool
@@ -198,15 +290,25 @@ func New(opts Options) *Forwarder {
 			checkPeriod = max(idle/4, 10*time.Millisecond)
 		}
 	}
+	maxTunnels := opts.MaxTunnels
+	if maxTunnels <= 0 {
+		maxTunnels = DefaultMaxTunnels
+	}
+	maxConns := opts.MaxConnsPerTunnel
+	if maxConns <= 0 {
+		maxConns = DefaultMaxConnsPerTunnel
+	}
 	empty := make(chan struct{})
 	close(empty)
 	return &Forwarder{
-		dial:        opts.Dial,
-		idleTimeout: idle,
-		dialTimeout: dialTimeout,
-		checkPeriod: checkPeriod,
-		tunnels:     map[tunnelKey]*activeTunnel{},
-		allEmpty:    empty,
+		dial:              opts.Dial,
+		idleTimeout:       idle,
+		dialTimeout:       dialTimeout,
+		checkPeriod:       checkPeriod,
+		maxTunnels:        maxTunnels,
+		maxConnsPerTunnel: maxConns,
+		tunnels:           map[tunnelKey]*activeTunnel{},
+		allEmpty:          empty,
 	}
 }
 
@@ -219,10 +321,14 @@ type TunnelResult struct {
 	LocalPort  int
 }
 
-// ForwardURL inspects rawURL from originNodeID. When originNodeID is remote,
-// noTunnel is false, and rawURL targets a loopback web port, it ensures a local
-// loopback listener forwarding to originNodeID:port (preferring the exact same
-// port on 127.0.0.1 whenever free) and returns the URL to open locally.
+// ForwardURL inspects rawURL from originNodeID. When originNodeID is remote and
+// noTunnel is false, it forwards either:
+//  1. a direct loopback web URL (http://localhost:<port>/...), or
+//  2. an external OAuth/login URL carrying a loopback callback URL in query
+//     parameters such as redirect_uri=http%3A%2F%2Flocalhost%3A<port>%2F...
+//
+// In both cases it binds the exact same port locally whenever free (keeping
+// OAuth redirect_uri byte-for-byte unchanged) and rewrites only on fallback.
 func (f *Forwarder) ForwardURL(ctx context.Context, localNodeID, originNodeID, rawURL string, noTunnel bool) (TunnelResult, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -232,39 +338,84 @@ func (f *Forwarder) ForwardURL(ctx context.Context, localNodeID, originNodeID, r
 	if noTunnel || !isRemote {
 		return TunnelResult{URL: rawURL}, nil
 	}
-	u, remotePort, ok := LoopbackWebPort(rawURL)
-	if !ok {
-		return TunnelResult{URL: rawURL}, nil
-	}
-	localPort, hasIPv6, err := f.EnsureTunnel(ctx, originNodeID, remotePort)
-	if err != nil {
-		return TunnelResult{}, err
+	if u, remotePort, ok := LoopbackWebPort(rawURL); ok {
+		localPort, hasIPv6, err := f.EnsureTunnel(ctx, originNodeID, remotePort)
+		if err != nil {
+			return TunnelResult{}, err
+		}
+		return TunnelResult{
+			URL:        rewriteLoopbackTarget(u, rawURL, remotePort, localPort, hasIPv6),
+			Tunneled:   true,
+			RemoteNode: originNodeID,
+			RemotePort: remotePort,
+			LocalPort:  localPort,
+		}, nil
 	}
 
-	host := u.Hostname()
-	lowerHost := strings.ToLower(host)
-	preserveExact := localPort == remotePort && u.Port() != "" &&
-		(lowerHost == "localhost" || lowerHost == "127.0.0.1" || strings.HasSuffix(lowerHost, ".localhost") || (lowerHost == "::1" && hasIPv6))
-	outURL := rawURL
-	if !preserveExact {
-		outHost := host
-		switch lowerHost {
-		case "::1":
-			if !hasIPv6 {
-				outHost = "127.0.0.1"
-			}
-		case "0.0.0.0", "::":
-			outHost = "127.0.0.1"
+	outer, err := url.Parse(rawURL)
+	if err != nil || outer.Host == "" || outer.RawQuery == "" {
+		return TunnelResult{URL: rawURL}, nil
+	}
+	switch strings.ToLower(outer.Scheme) {
+	case "http", "https":
+	default:
+		return TunnelResult{URL: rawURL}, nil
+	}
+
+	tokens := strings.Split(outer.RawQuery, "&")
+	var (
+		anyTunneled     bool
+		anyRewritten    bool
+		firstRemotePort int
+		firstLocalPort  int
+	)
+	for i, tok := range tokens {
+		rawKey, rawVal, hasEq := strings.Cut(tok, "=")
+		if !hasEq || rawVal == "" {
+			continue
 		}
-		u.Host = net.JoinHostPort(outHost, strconv.Itoa(localPort))
-		outURL = u.String()
+		key, kerr := url.QueryUnescape(rawKey)
+		if kerr != nil || !isCallbackQueryParam(key) {
+			continue
+		}
+		val, verr := url.QueryUnescape(rawVal)
+		if verr != nil {
+			continue
+		}
+		cbURL, remotePort, ok := LoopbackWebPort(val)
+		if !ok {
+			continue
+		}
+		localPort, hasIPv6, terr := f.EnsureTunnel(ctx, originNodeID, remotePort)
+		if terr != nil {
+			return TunnelResult{}, terr
+		}
+		if !anyTunneled {
+			anyTunneled = true
+			firstRemotePort = remotePort
+			firstLocalPort = localPort
+		}
+		rewrittenCB := rewriteLoopbackTarget(cbURL, val, remotePort, localPort, hasIPv6)
+		if rewrittenCB != val {
+			tokens[i] = rawKey + "=" + url.QueryEscape(rewrittenCB)
+			anyRewritten = true
+		}
+	}
+	if !anyTunneled {
+		return TunnelResult{URL: rawURL}, nil
+	}
+	outURL := rawURL
+	if anyRewritten {
+		cp := *outer
+		cp.RawQuery = strings.Join(tokens, "&")
+		outURL = cp.String()
 	}
 	return TunnelResult{
 		URL:        outURL,
 		Tunneled:   true,
 		RemoteNode: originNodeID,
-		RemotePort: remotePort,
-		LocalPort:  localPort,
+		RemotePort: firstRemotePort,
+		LocalPort:  firstLocalPort,
 	}, nil
 }
 
@@ -282,6 +433,13 @@ func (f *Forwarder) EnsureTunnel(ctx context.Context, nodeID string, remotePort 
 		return 0, false, err
 	}
 
+	var expired []*activeTunnel
+	defer func() {
+		for _, old := range expired {
+			old.close()
+		}
+	}()
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
@@ -293,19 +451,41 @@ func (f *Forwarder) EnsureTunnel(ctx context.Context, nodeID string, remotePort 
 		return existing.localPort, existing.hasIPv6, nil
 	}
 
+	if f.idleTimeout > 0 && len(f.tunnels) >= f.maxTunnels {
+		now := time.Now()
+		for k, cand := range f.tunnels {
+			if cand.activeConns.Load() == 0 && now.Sub(time.Unix(0, cand.lastActivity.Load())) >= f.idleTimeout {
+				delete(f.tunnels, k)
+				expired = append(expired, cand)
+			}
+		}
+	}
+	if len(f.tunnels) >= f.maxTunnels {
+		if len(f.tunnels) == 0 {
+			f.signalAllEmptyLocked()
+		}
+		return 0, false, fmt.Errorf("openforward: maximum active forwarded ports (%d) reached", f.maxTunnels)
+	}
+
 	listeners, localPort, hasIPv6, err := listenLoopbackPreferPort(remotePort)
 	if err != nil {
+		if len(f.tunnels) == 0 {
+			f.signalAllEmptyLocked()
+		}
 		return 0, false, err
 	}
 
 	if len(f.tunnels) == 0 {
 		f.allEmpty = make(chan struct{})
 	}
+	tunCtx, tunCancel := context.WithCancel(context.Background())
 	tun := &activeTunnel{
 		key:       key,
 		localPort: localPort,
 		hasIPv6:   hasIPv6,
 		listeners: listeners,
+		ctx:       tunCtx,
+		cancel:    tunCancel,
 		closedCh:  make(chan struct{}),
 	}
 	tun.touch()
@@ -320,6 +500,14 @@ func (f *Forwarder) EnsureTunnel(ctx context.Context, nodeID string, remotePort 
 		go f.reapIdle(tun)
 	}
 	return localPort, hasIPv6, nil
+}
+
+func (f *Forwarder) signalAllEmptyLocked() {
+	select {
+	case <-f.allEmpty:
+	default:
+		close(f.allEmpty)
+	}
 }
 
 func isAddrInUse(err error) bool {
@@ -365,7 +553,11 @@ func (f *Forwarder) serveListener(ln net.Listener, tun *activeTunnel) {
 		if err != nil {
 			return
 		}
-		tun.activeConns.Add(1)
+		if tun.activeConns.Add(1) > int64(f.maxConnsPerTunnel) {
+			tun.activeConns.Add(-1)
+			_ = conn.Close()
+			continue
+		}
 		tun.touch()
 		f.wg.Add(1)
 		go func() {
@@ -375,23 +567,18 @@ func (f *Forwarder) serveListener(ln net.Listener, tun *activeTunnel) {
 				tun.activeConns.Add(-1)
 				_ = conn.Close()
 			}()
-			dialCtx, cancel := context.WithTimeout(context.Background(), f.dialTimeout)
+			dialCtx, cancel := context.WithTimeout(tun.ctx, f.dialTimeout)
 			far, derr := f.dial(dialCtx, tun.key.node, tun.key.port)
 			cancel()
 			if derr != nil {
 				return
 			}
-			stopOnClose := make(chan struct{})
-			go func() {
-				select {
-				case <-tun.closedCh:
-					_ = conn.Close()
-					_ = far.Close()
-				case <-stopOnClose:
-				}
-			}()
-			_ = transport.Splice(context.Background(), conn, far)
-			close(stopOnClose)
+			stopClose := context.AfterFunc(tun.ctx, func() {
+				_ = conn.Close()
+				_ = far.Close()
+			})
+			defer stopClose()
+			_ = transport.Splice(tun.ctx, conn, far)
 		}()
 	}
 }
@@ -409,29 +596,42 @@ func (f *Forwarder) reapIdle(tun *activeTunnel) {
 				tun.touch()
 				continue
 			}
-			last := time.Unix(0, tun.lastActivity.Load())
-			if time.Since(last) >= f.idleTimeout {
-				f.removeTunnel(tun)
+			if f.tryReapIdleTunnel(tun) {
 				return
 			}
 		}
 	}
 }
 
-func (f *Forwarder) removeTunnel(tun *activeTunnel) {
-	tun.close()
+// tryReapIdleTunnel atomically verifies under f.mu that tun is still registered,
+// has zero active connections, and has exceeded f.idleTimeout, removing it from
+// f.tunnels before releasing f.mu and closing its listeners. This prevents any
+// concurrent EnsureTunnel call from observing an already-closing tunnel.
+func (f *Forwarder) tryReapIdleTunnel(tun *activeTunnel) bool {
 	f.mu.Lock()
-	if cur, ok := f.tunnels[tun.key]; ok && cur == tun {
-		delete(f.tunnels, tun.key)
-		if len(f.tunnels) == 0 {
-			select {
-			case <-f.allEmpty:
-			default:
-				close(f.allEmpty)
-			}
-		}
+	cur, ok := f.tunnels[tun.key]
+	if !ok || cur != tun {
+		f.mu.Unlock()
+		return true
+	}
+	if tun.activeConns.Load() > 0 {
+		tun.touch()
+		f.mu.Unlock()
+		return false
+	}
+	last := time.Unix(0, tun.lastActivity.Load())
+	if time.Since(last) < f.idleTimeout {
+		f.mu.Unlock()
+		return false
+	}
+	delete(f.tunnels, tun.key)
+	if len(f.tunnels) == 0 {
+		f.signalAllEmptyLocked()
 	}
 	f.mu.Unlock()
+
+	tun.close()
+	return true
 }
 
 // ActiveCount returns the number of currently active forwarded ports.
@@ -467,11 +667,7 @@ func (f *Forwarder) Close() error {
 		list = append(list, tun)
 		delete(f.tunnels, k)
 	}
-	select {
-	case <-f.allEmpty:
-	default:
-		close(f.allEmpty)
-	}
+	f.signalAllEmptyLocked()
 	f.mu.Unlock()
 	for _, tun := range list {
 		tun.close()
@@ -481,11 +677,11 @@ func (f *Forwarder) Close() error {
 }
 
 // RemoteBaseName extracts the clean base filename of a Unix or Windows remote
-// path, rejecting root or directory-traversal names.
+// path, rejecting root, colon/drive, NUL, or directory-traversal names.
 func RemoteBaseName(remotePath string) (string, error) {
 	trimmed := strings.TrimSpace(remotePath)
-	if trimmed == "" {
-		return "", errors.New("remote file path is empty")
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return "", errors.New("remote file path is empty or invalid")
 	}
 	norm := strings.ReplaceAll(trimmed, `\`, `/`)
 	norm = strings.TrimRight(norm, "/")
@@ -493,16 +689,93 @@ func RemoteBaseName(remotePath string) (string, error) {
 		return "", fmt.Errorf("remote path %q does not name a file", remotePath)
 	}
 	base := path.Base(norm)
-	if base == "" || base == "." || base == ".." || base == "/" || strings.ContainsAny(base, `/\`) {
+	if base == "" || base == "." || base == ".." || base == "/" || strings.ContainsAny(base, "/\\:\x00") {
 		return "", fmt.Errorf("invalid remote filename in %q", remotePath)
 	}
 	return base, nil
 }
 
+var (
+	stagedMu   sync.Mutex
+	stagedDirs = map[string]time.Time{}
+)
+
+func trackStagedDir(dir string, now time.Time) {
+	stagedMu.Lock()
+	stagedDirs[dir] = now
+	stagedMu.Unlock()
+}
+
+// SweepExpiredStagedDirs deletes tracked `mako-open-*` staging directories older
+// than ttl (and any stale `mako-open-*` siblings in tempRoot older than ttl).
+func SweepExpiredStagedDirs(tempRoot string, ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	now := time.Now()
+	var toRemove []string
+
+	stagedMu.Lock()
+	for dir, created := range stagedDirs {
+		if now.Sub(created) >= ttl {
+			toRemove = append(toRemove, dir)
+			delete(stagedDirs, dir)
+		}
+	}
+	stagedMu.Unlock()
+
+	for _, dir := range toRemove {
+		_ = os.RemoveAll(dir)
+	}
+
+	root := tempRoot
+	if root == "" {
+		root = os.TempDir()
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "mako-open-") {
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil || now.Sub(info.ModTime()) < ttl {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(root, e.Name()))
+	}
+}
+
+// CleanupAllStagedDirs removes all staged temporary directories tracked by this
+// process (called when long-running listeners such as mako-gui or mako open
+// --listen exit).
+func CleanupAllStagedDirs() {
+	stagedMu.Lock()
+	dirs := make([]string, 0, len(stagedDirs))
+	for dir := range stagedDirs {
+		dirs = append(dirs, dir)
+		delete(stagedDirs, dir)
+	}
+	stagedMu.Unlock()
+
+	for _, dir := range dirs {
+		_ = os.RemoveAll(dir)
+	}
+}
+
 // DownloadRemoteFile downloads remotePath from nodeID using chunked
 // ReadFile(raw=true) into a fresh 0700 temporary directory under tempRoot
-// (os.TempDir() when empty), preserving its base filename.
+// (os.TempDir() when empty), preserving its base filename and enforcing
+// DefaultMaxDownloadBytes.
 func DownloadRemoteFile(ctx context.Context, c *client.Client, nodeID, remotePath, tempRoot string, chunkSize int64) (localPath string, err error) {
+	return DownloadRemoteFileWithLimit(ctx, c, nodeID, remotePath, tempRoot, chunkSize, DefaultMaxDownloadBytes)
+}
+
+// DownloadRemoteFileWithLimit is DownloadRemoteFile with an explicit maximum
+// file size ceiling in bytes (<= 0 defaults to DefaultMaxDownloadBytes).
+func DownloadRemoteFileWithLimit(ctx context.Context, c *client.Client, nodeID, remotePath, tempRoot string, chunkSize, maxBytes int64) (localPath string, err error) {
 	if c == nil {
 		return "", errors.New("nil daemon client")
 	}
@@ -513,6 +786,14 @@ func DownloadRemoteFile(ctx context.Context, c *client.Client, nodeID, remotePat
 	if chunkSize <= 0 {
 		chunkSize = DefaultChunkSize
 	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxDownloadBytes
+	}
+
+	SweepExpiredStagedDirs(tempRoot, DefaultStageTTL)
+
+	// Probe the first chunk before creating files on disk when possible, or clean
+	// up the staging directory immediately on size-cap overflow.
 	dir, err := os.MkdirTemp(tempRoot, "mako-open-*")
 	if err != nil {
 		return "", err
@@ -542,15 +823,22 @@ func DownloadRemoteFile(ctx context.Context, c *client.Client, nodeID, remotePat
 		expectedSize int64 = -1
 	)
 	for {
+		reqMax := min(chunkSize, maxBytes-off+1)
+		if reqMax <= 0 {
+			reqMax = 1
+		}
 		piece, rerr := c.ReadFile(ctx, &protocol.ReadFile{
 			NodeId: nodeID,
 			Path:   remotePath,
 			Offset: off,
 			Raw:    true,
-			Max:    chunkSize,
+			Max:    reqMax,
 		})
 		if rerr != nil {
 			return "", rerr
+		}
+		if piece.GetSize() > maxBytes {
+			return "", fmt.Errorf("remote file %s (%d bytes) exceeds %d bytes open limit; use `mako cp` instead", base, piece.GetSize(), maxBytes)
 		}
 		if expectedSize < 0 {
 			expectedSize = piece.GetSize()
@@ -558,6 +846,9 @@ func DownloadRemoteFile(ctx context.Context, c *client.Client, nodeID, remotePat
 			return "", fmt.Errorf("remote file %s changed size during download (%d -> %d)", base, expectedSize, piece.GetSize())
 		}
 		data := piece.GetData()
+		if off+int64(len(data)) > maxBytes {
+			return "", fmt.Errorf("remote file %s exceeds %d bytes open limit; use `mako cp` instead", base, maxBytes)
+		}
 		if len(data) > 0 {
 			if _, werr := f.Write(data); werr != nil {
 				return "", werr
@@ -582,6 +873,7 @@ func DownloadRemoteFile(ctx context.Context, c *client.Client, nodeID, remotePat
 	if cerr := closeFile.Close(); cerr != nil {
 		return "", cerr
 	}
+	trackStagedDir(dir, time.Now())
 	return dstPath, nil
 }
 
@@ -600,13 +892,14 @@ func HasDesktopOpener(goos string, getenv func(string) string) bool {
 	}
 }
 
-// SanitizeOpenerEnv strips BROWSER entries that invoke mako so desktop openers
-// such as xdg-open can never recursively re-enter `mako open`.
+// SanitizeOpenerEnv strips BROWSER entries (and any inherited OpenActiveEnv)
+// so desktop openers such as xdg-open can never recursively re-enter `mako open`
+// or `mako-open`.
 func SanitizeOpenerEnv(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
 		k, _, ok := strings.Cut(kv, "=")
-		if ok && strings.EqualFold(k, "BROWSER") {
+		if ok && (strings.EqualFold(k, "BROWSER") || strings.EqualFold(k, OpenActiveEnv)) {
 			continue
 		}
 		out = append(out, kv)
@@ -614,22 +907,79 @@ func SanitizeOpenerEnv(environ []string) []string {
 	return out
 }
 
+func startAndReapLauncher(cmd *exec.Cmd) error {
+	cmd.Env = append(SanitizeOpenerEnv(os.Environ()), OpenActiveEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Wait()
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(250 * time.Millisecond):
+		// Detached launcher is still running; the background Wait goroutine
+		// reaps it on exit without SIGKILLing it when a short-lived CLI exits.
+		return nil
+	}
+}
+
 // OpenWithOS launches target in the local OS default browser or file handler.
 // Tests MUST inject a custom opener function instead of calling OpenWithOS.
 func OpenWithOS(ctx context.Context, target string) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return errors.New("empty target to open")
 	}
+	if strings.HasPrefix(target, "-") {
+		return fmt.Errorf("refusing target with leading '-': %q", target)
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.CommandContext(ctx, "open", target)
+		cmd = exec.Command("open", "--", target)
 	case "windows":
-		cmd = exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", target)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
 	default:
-		cmd = exec.CommandContext(ctx, "xdg-open", target)
+		cmd = exec.Command("xdg-open", target)
 	}
-	cmd.Env = SanitizeOpenerEnv(os.Environ())
-	return cmd.Start()
+	return startAndReapLauncher(cmd)
+}
+
+// RevealWithOS reveals filePath in the local OS file manager without executing
+// or opening the file itself.
+func RevealWithOS(ctx context.Context, filePath string) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	filePath = strings.TrimSpace(filePath)
+	if filePath == "" {
+		return errors.New("empty file path to reveal")
+	}
+	if strings.HasPrefix(filePath, "-") {
+		return fmt.Errorf("refusing path with leading '-': %q", filePath)
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", "-R", "--", filePath)
+	case "windows":
+		cmd = exec.Command("explorer.exe", "/select,"+filepath.Clean(filePath))
+	default:
+		dir := filepath.Dir(filePath)
+		if strings.HasPrefix(dir, "-") {
+			dir = "." + string(filepath.Separator) + dir
+		}
+		cmd = exec.Command("xdg-open", dir)
+	}
+	return startAndReapLauncher(cmd)
 }

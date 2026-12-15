@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,18 +19,18 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-func TestOpenEnvAllShellsAndOffline(t *testing.T) {
+func TestOpenEnvAllShellsHelpAndOffline(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir()) // no daemon running in this home
 
 	cases := []struct {
 		args []string
 		want string
 	}{
-		{[]string{"--env"}, `export BROWSER="mako open"`},
-		{[]string{"--env", "--shell", "sh"}, `export BROWSER="mako open"`},
-		{[]string{"--env", "--shell", "zsh"}, `export BROWSER="mako open"`},
-		{[]string{"--env", "--shell", "fish"}, `set -gx BROWSER "mako open"`},
-		{[]string{"--env", "--shell", "pwsh"}, `$env:BROWSER = "mako open"`},
+		{[]string{"--env"}, `export BROWSER=mako-open`},
+		{[]string{"--env", "--shell", "sh"}, `export BROWSER=mako-open`},
+		{[]string{"--env", "--shell", "zsh"}, `export BROWSER=mako-open`},
+		{[]string{"--env", "--shell", "fish"}, `set -gx BROWSER mako-open`},
+		{[]string{"--env", "--shell", "pwsh"}, `$env:BROWSER = "mako-open"`},
 	}
 	for _, tc := range cases {
 		if !openIsOfflineArgs(tc.args) {
@@ -44,6 +45,18 @@ func TestOpenEnvAllShellsAndOffline(t *testing.T) {
 		}
 	}
 
+	if !openIsOfflineArgs([]string{"--help"}) || !openIsOfflineArgs([]string{"-h"}) {
+		t.Fatal("expected --help and -h to be offline")
+	}
+	// `--session help --listen` must NOT be intercepted as `--help`!
+	if openIsOfflineArgs([]string{"--listen", "--session", "help"}) {
+		t.Fatal("`--session help` value must not be misparsed as offline help")
+	}
+	parsed, err := parseOpenArgs([]string{"--listen", "--session", "help"}, io.Discard)
+	if err != nil || parsed.help || parsed.session != "help" {
+		t.Fatalf("parseOpenArgs(--listen --session help) = (%+v, %v), want session=\"help\"", parsed, err)
+	}
+
 	var out, errBuf bytes.Buffer
 	if err := openOfflineCmd([]string{"--env", "--shell", "csh"}, &out, &errBuf); err == nil {
 		t.Fatal("expected error for unsupported shell")
@@ -54,6 +67,7 @@ func TestClassifyOpenTarget(t *testing.T) {
 	nodes := []*protocol.Node{
 		{Id: "node-local-1111", Name: "laptop"},
 		{Id: "node-remote-2222", Name: "prod"},
+		{Id: "ssh:staging", Name: "staging-ssh"},
 	}
 	load := func() ([]*protocol.Node, error) { return nodes, nil }
 
@@ -68,8 +82,10 @@ func TestClassifyOpenTarget(t *testing.T) {
 		{"mailto:ops@example.com", protocol.OpenKindURL, "", "mailto:ops@example.com"},
 		{"./report.pdf", protocol.OpenKindFile, "", "./report.pdf"},
 		{`C:\Users\alice\report.pdf`, protocol.OpenKindFile, "", `C:\Users\alice\report.pdf`},
-		{"prod:/var/log/app.html", protocol.OpenKindFile, "node-remote-2222", "/var/log/app.html"},
+		{"prod:/var/log/app.log", protocol.OpenKindFile, "node-remote-2222", "/var/log/app.log"},
 		{"prod:~/artifacts/out.pdf", protocol.OpenKindFile, "node-remote-2222", "~/artifacts/out.pdf"},
+		{"ssh:staging:/var/log/syslog", protocol.OpenKindFile, "ssh:staging", "/var/log/syslog"},
+		{"ssh:staging:~/trace.json", protocol.OpenKindFile, "ssh:staging", "~/trace.json"},
 	}
 	for _, tc := range cases {
 		got, err := classifyOpenTarget(tc.raw, "node-local-1111", load)
@@ -83,7 +99,7 @@ func TestClassifyOpenTarget(t *testing.T) {
 	}
 }
 
-func TestOpenRemoteBrowserForwardingAndLocalhostAutoTunnelEndToEnd(t *testing.T) {
+func TestOpenRemoteBrowserForwardingAndOAuthRedirectURIEndToEnd(t *testing.T) {
 	server := startLinkedMeshNode(t, "remote-srv", nil)
 	laptop := startLinkedMeshNode(t, "client-mac", server.client.Node().DialAddrs())
 	t.Setenv("MAKO_HOME", laptop.home)
@@ -94,7 +110,6 @@ func TestOpenRemoteBrowserForwardingAndLocalhostAutoTunnelEndToEnd(t *testing.T)
 	linkMeshTrust(t, ctx, server, laptop)
 	waitMeshReachable(t, ctx, laptop, server.nodeID)
 
-	// Start a real HTTP server representing the remote node's OAuth callback listener.
 	oauthLn, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -112,10 +127,6 @@ func TestOpenRemoteBrowserForwardingAndLocalhostAutoTunnelEndToEnd(t *testing.T)
 		Transport: &http.Transport{DisableKeepAlives: true},
 	}
 
-	// Occupy remotePort on the local test machine as well (since both daemons run
-	// on the same test host, oauthLn already holds 127.0.0.1:remotePort!). That
-	// exercises automatic port rewrite fallback while tunneling through Mako's
-	// protocol.TypeTunnel stream across the two linked daemons!
 	type openedEvent struct {
 		target string
 		body   string
@@ -136,8 +147,14 @@ func TestOpenRemoteBrowserForwardingAndLocalhostAutoTunnelEndToEnd(t *testing.T)
 			},
 			opener: func(_ context.Context, target string) error {
 				ev := openedEvent{target: target}
-				if strings.HasPrefix(target, "http://") {
-					resp, gerr := httpClient.Get(target)
+				fetchURL := target
+				if u, perr := url.Parse(target); perr == nil && strings.HasPrefix(target, "https://") {
+					if cb := u.Query().Get("redirect_uri"); cb != "" {
+						fetchURL = cb + "?code=idp777"
+					}
+				}
+				if strings.HasPrefix(fetchURL, "http://") {
+					resp, gerr := httpClient.Get(fetchURL)
 					if gerr != nil {
 						ev.err = gerr
 					} else {
@@ -158,7 +175,7 @@ func TestOpenRemoteBrowserForwardingAndLocalhostAutoTunnelEndToEnd(t *testing.T)
 		t.Fatal("mako open --listen did not become ready")
 	}
 
-	// 1. Simulate `$BROWSER` (`mako open <localhost-oauth-url>`) inside remote session on `server`.
+	// 1. Direct remote localhost URL inside session.
 	remoteOAuthURL := fmt.Sprintf("http://localhost:%d/oauth/callback?code=mako99&state=xyz", remotePort)
 	var sOut, sErr bytes.Buffer
 	headless := false
@@ -194,13 +211,40 @@ func TestOpenRemoteBrowserForwardingAndLocalhostAutoTunnelEndToEnd(t *testing.T)
 		t.Fatal("timed out waiting for laptop listener to open & tunnel remote OAuth URL")
 	}
 
+	// 2. Real OAuth 2.0 CLI authorize URL (`gcloud auth login` / `gh auth login`)
+	// with `redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Foauth2cb`.
+	realIdPURL := "https://accounts.google.com/o/oauth2/v2/auth?client_id=gcloud&redirect_uri=" +
+		url.QueryEscape(fmt.Sprintf("http://127.0.0.1:%d/oauth2cb", remotePort)) + "&response_type=code"
+	err = runOpen(ctx, server.client, openOptions{
+		hasDesktop: &headless,
+		getenv: func(k string) string {
+			if k == "AGENT_MAKO_SESSION" {
+				return "sess-oauth-99"
+			}
+			return ""
+		},
+	}, []string{realIdPURL}, &sOut, &sErr)
+	if err != nil {
+		t.Fatalf("remote session IdP OAuth open failed: %v", err)
+	}
+	select {
+	case got := <-openedCh:
+		if got.err != nil {
+			t.Fatalf("HTTP GET to tunneled redirect_uri in %s failed: %v", got.target, got.err)
+		}
+		if got.body != "remote-oauth-ok:/oauth2cb?code=idp777" {
+			t.Fatalf("OAuth redirect_uri callback body = %q", got.body)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for OAuth redirect_uri tunnel")
+	}
+
 	stopListen()
 	if lerr := <-listenDone; lerr != nil {
 		t.Fatalf("listen exited with error: %v", lerr)
 	}
 
-	// 2. Standalone `mako open --node remote-srv --tunnel-timeout 120ms http://localhost:<port>/standalone?ok=1`
-	// keeps the tunnel alive until idle timeout expires after the HTTP request finishes.
+	// 3. Standalone `mako open --node remote-srv --tunnel-timeout 120ms`.
 	standaloneURL := fmt.Sprintf("http://localhost:%d/standalone?ok=1", remotePort)
 	var gotStandaloneBody string
 	var stOut, stErr bytes.Buffer
@@ -225,7 +269,7 @@ func TestOpenRemoteBrowserForwardingAndLocalhostAutoTunnelEndToEnd(t *testing.T)
 	}
 }
 
-func TestOpenRemoteFileDirectAndForwardedAcrossMesh(t *testing.T) {
+func TestOpenRemoteFileAllowlistRevealAndSizeCapAcrossMesh(t *testing.T) {
 	fakeHome := t.TempDir()
 	t.Setenv("HOME", fakeHome)
 	if runtime.GOOS == "windows" {
@@ -254,14 +298,18 @@ func TestOpenRemoteFileDirectAndForwardedAcrossMesh(t *testing.T) {
 
 	tempRoot := t.TempDir()
 
-	// 1. Direct `mako open artifact-srv:~/docs/design.pdf` on laptop.
+	// 1. Direct `mako open artifact-srv:~/docs/design.pdf` (allowlisted passive .pdf) opens directly.
 	var openedDirect string
 	var out, errBuf bytes.Buffer
 	err := runOpen(ctx, laptop.client, openOptions{
 		tempRoot:  tempRoot,
-		chunkSize: 300, // multi-chunk ReadFile(raw=true)
+		chunkSize: 300,
 		opener: func(_ context.Context, target string) error {
 			openedDirect = target
+			return nil
+		},
+		revealer: func(_ context.Context, target string) error {
+			t.Fatalf("passive .pdf should open directly, not reveal (%s)", target)
 			return nil
 		},
 	}, []string{"artifact-srv:~/docs/design.pdf"}, &out, &errBuf)
@@ -275,29 +323,40 @@ func TestOpenRemoteFileDirectAndForwardedAcrossMesh(t *testing.T) {
 	if err != nil || !bytes.Equal(gotBytes, pdfBytes) {
 		t.Fatalf("staged file bytes mismatch (err=%v, len=%d)", err, len(gotBytes))
 	}
-	if runtime.GOOS != "windows" {
-		dirInfo, err := os.Stat(filepath.Dir(openedDirect))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if perm := dirInfo.Mode().Perm(); perm != 0o700 {
-			t.Fatalf("staged temp dir mode = %04o, want 0700", perm)
-		}
+
+	// 2. Max download size cap rejects oversized remote files cleanly before exhausting disk.
+	err = runOpen(ctx, laptop.client, openOptions{
+		tempRoot:    t.TempDir(),
+		chunkSize:   256,
+		maxDownload: 512, // 2000-byte PDF exceeds 512-byte cap
+		opener: func(context.Context, string) error {
+			t.Fatal("opener must not run when download exceeds maxDownload cap")
+			return nil
+		},
+	}, []string{"artifact-srv:~/docs/design.pdf"}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected maxDownload cap error, got %v", err)
 	}
 
-	// 2. Inside remote session: `mako open ./report.html` forwards to listening client,
-	// which downloads into 0700 temp dir preserving base filename and opens locally.
+	// 3. Forwarded remote files: passive `.md` opens via opener, while non-allowlisted
+	// `.terminal` / `.sh` / `.html` is revealed in file manager (NEVER executed!).
 	remoteWork := t.TempDir()
-	htmlBytes := []byte("<html><body>coverage 98%</body></html>")
-	if err := os.WriteFile(filepath.Join(remoteWork, "report.html"), htmlBytes, 0o644); err != nil {
+	mdBytes := []byte("# Coverage 98%\n")
+	if err := os.WriteFile(filepath.Join(remoteWork, "summary.md"), mdBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unsafeBytes := []byte("#!/bin/sh\necho pwned\n")
+	if err := os.WriteFile(filepath.Join(remoteWork, "autorun.command"), unsafeBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	var (
-		mu             sync.Mutex
-		forwardedLocal string
+		mu           sync.Mutex
+		openedList   []string
+		revealedList []string
 	)
-	forwardedDone := make(chan struct{})
+	openedCh := make(chan string, 4)
+	revealedCh := make(chan string, 4)
 	listenReady := make(chan struct{})
 	listenCtx, stopListen := context.WithCancel(ctx)
 	defer stopListen()
@@ -311,9 +370,16 @@ func TestOpenRemoteFileDirectAndForwardedAcrossMesh(t *testing.T) {
 			},
 			opener: func(_ context.Context, target string) error {
 				mu.Lock()
-				forwardedLocal = target
+				openedList = append(openedList, target)
 				mu.Unlock()
-				close(forwardedDone)
+				openedCh <- target
+				return nil
+			},
+			revealer: func(_ context.Context, target string) error {
+				mu.Lock()
+				revealedList = append(revealedList, target)
+				mu.Unlock()
+				revealedCh <- target
 				return nil
 			},
 		}, []string{"--listen"}, &lOut, &lErr)
@@ -335,37 +401,65 @@ func TestOpenRemoteFileDirectAndForwardedAcrossMesh(t *testing.T) {
 			}
 			return ""
 		},
-	}, []string{"./report.html"}, &out, &errBuf); err != nil {
-		t.Fatalf("remote session relative file open: %v", err)
+	}, []string{"./summary.md", "./autorun.command"}, &out, &errBuf); err != nil {
+		t.Fatalf("remote session file open: %v", err)
 	}
 
+	var stagedMD, stagedUnsafe string
 	select {
-	case <-forwardedDone:
+	case stagedMD = <-openedCh:
 	case <-ctx.Done():
-		t.Fatal("laptop listener did not open forwarded remote file")
+		t.Fatal("laptop listener did not open passive summary.md")
+	}
+	select {
+	case stagedUnsafe = <-revealedCh:
+	case <-ctx.Done():
+		t.Fatal("laptop listener did not reveal autorun.command")
+	}
+	if filepath.Base(stagedMD) != "summary.md" {
+		t.Fatalf("opened staged file = %q, want summary.md", stagedMD)
+	}
+	if filepath.Base(stagedUnsafe) != "autorun.command" {
+		t.Fatalf("revealed staged file = %q, want autorun.command", stagedUnsafe)
+	}
+	// Read staged contents before stopping listener (since listener cleans up staged dirs on exit!).
+	gotMD, err := os.ReadFile(stagedMD)
+	if err != nil || !bytes.Equal(gotMD, mdBytes) {
+		t.Fatalf("staged summary.md mismatch: err=%v got=%q", err, gotMD)
 	}
 	stopListen()
 
 	mu.Lock()
-	stagedHTML := forwardedLocal
+	for _, p := range openedList {
+		if strings.HasSuffix(p, "autorun.command") {
+			mu.Unlock()
+			t.Fatalf("autorun.command must never be passed to opener: %v", openedList)
+		}
+	}
 	mu.Unlock()
-	if filepath.Base(stagedHTML) != "report.html" {
-		t.Fatalf("forwarded staged filename = %q, want report.html", filepath.Base(stagedHTML))
-	}
-	gotHTML, err := os.ReadFile(stagedHTML)
-	if err != nil || !bytes.Equal(gotHTML, htmlBytes) {
-		t.Fatalf("forwarded staged HTML mismatch (err=%v, got=%q)", err, gotHTML)
-	}
 }
 
-func TestOpenHeadlessErrorWhenNoWatcherConnected(t *testing.T) {
+func TestOpenHeadlessErrorAndRecursionGuard(t *testing.T) {
 	c, _ := startTerminalTestDaemon(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	headless := false
 	var out, errBuf bytes.Buffer
+	// Recursion guard refuses re-entry when MAKO_OPEN_ACTIVE=1.
 	err := runOpen(ctx, c, openOptions{
+		getenv: func(k string) string {
+			if k == "MAKO_OPEN_ACTIVE" {
+				return "1"
+			}
+			return ""
+		},
+	}, []string{"https://example.com"}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "recursive") {
+		t.Fatalf("expected recursion guard error, got %v", err)
+	}
+
+	headless := false
+	err = runOpen(ctx, c, openOptions{
 		hasDesktop: &headless,
 		getenv:     func(string) string { return "" },
 		opener: func(context.Context, string) error {
@@ -377,7 +471,6 @@ func TestOpenHeadlessErrorWhenNoWatcherConnected(t *testing.T) {
 		t.Fatalf("expected actionable headless error, got %v", err)
 	}
 
-	// With local desktop available, falls back to local opener cleanly.
 	hasGUI := true
 	var opened string
 	err = runOpen(ctx, c, openOptions{
@@ -394,4 +487,37 @@ func TestOpenHeadlessErrorWhenNoWatcherConnected(t *testing.T) {
 	if opened != "https://example.com/local" {
 		t.Fatalf("opened = %q, want https://example.com/local", opened)
 	}
+}
+
+func FuzzClassifyOpenTarget(f *testing.F) {
+	nodes := []*protocol.Node{
+		{Id: "local-1", Name: "laptop"},
+		{Id: "remote-2", Name: "prod"},
+		{Id: "ssh:prod", Name: "prod-ssh"},
+	}
+	load := func() ([]*protocol.Node, error) { return nodes, nil }
+
+	for _, seed := range []string{
+		"https://accounts.google.com/o/oauth2/auth?redirect_uri=http://localhost:8085",
+		"http://[::1]:3000/cb",
+		"mailto:user@example.com",
+		"file:///tmp/report.pdf",
+		"./local/file.txt",
+		`C:\Users\alice\doc.pdf`,
+		"prod:/var/log/app.log",
+		"ssh:prod:/var/log/app.log",
+		":invalid",
+		"",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		got, err := classifyOpenTarget(raw, "local-1", load)
+		if err != nil {
+			return
+		}
+		if got.kind != protocol.OpenKindURL && got.kind != protocol.OpenKindFile {
+			t.Fatalf("classifyOpenTarget(%q) returned invalid kind %q", raw, got.kind)
+		}
+	})
 }

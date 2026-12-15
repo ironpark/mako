@@ -51,6 +51,7 @@ message DirEntry {
   int64 size = 4;
   google.protobuf.Timestamp mod_time = 5;
   bool ignored = 6; // left out of the repository by .gitignore
+  uint32 mode = 7; // Unix permission bits (0777) when known; 0 when unknown
 }
 
 // Dir answers ListDir: directories first, then by name.
@@ -80,6 +81,7 @@ message File {
   bool truncated = 4; // data is only the start
   bool binary = 5; // not text; data is left out
   google.protobuf.Timestamp mod_time = 6;
+  uint32 mode = 7; // Unix permission bits (0777) when known; 0 when unknown
 }
 
 // WriteFile replaces a file's contents. A set mod_time fails the write,
@@ -93,6 +95,7 @@ message WriteFile {
   bytes data = 3;
   google.protobuf.Timestamp mod_time = 4;
   int64 offset = 5;
+  uint32 mode = 6; // optional Unix permission bits (0777) applied at offset 0
 }
 
 // Tunnel connects to a TCP port on the node's loopback, where a program

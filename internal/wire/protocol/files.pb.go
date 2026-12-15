@@ -223,6 +223,7 @@ type DirEntry struct {
 	Size          int64                  `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
 	ModTime       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=mod_time,json=modTime,proto3" json:"mod_time,omitempty"`
 	Ignored       bool                   `protobuf:"varint,6,opt,name=ignored,proto3" json:"ignored,omitempty"` // left out of the repository by .gitignore
+	Mode          uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"`       // Unix permission bits (0777) when known; 0 when unknown
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -297,6 +298,13 @@ func (x *DirEntry) GetIgnored() bool {
 		return x.Ignored
 	}
 	return false
+}
+
+func (x *DirEntry) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
 }
 
 // Dir answers ListDir: directories first, then by name.
@@ -449,6 +457,7 @@ type File struct {
 	Truncated     bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"` // data is only the start
 	Binary        bool                   `protobuf:"varint,5,opt,name=binary,proto3" json:"binary,omitempty"`       // not text; data is left out
 	ModTime       *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=mod_time,json=modTime,proto3" json:"mod_time,omitempty"`
+	Mode          uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"` // Unix permission bits (0777) when known; 0 when unknown
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -525,6 +534,13 @@ func (x *File) GetModTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *File) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
 // WriteFile replaces a file's contents. A set mod_time fails the write,
 // with code "changed", if the file changed since. A file sent in pieces,
 // as an upload sends one, is written whole by its first piece and grown by
@@ -537,6 +553,7 @@ type WriteFile struct {
 	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	ModTime       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=mod_time,json=modTime,proto3" json:"mod_time,omitempty"`
 	Offset        int64                  `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`
+	Mode          uint32                 `protobuf:"varint,6,opt,name=mode,proto3" json:"mode,omitempty"` // optional Unix permission bits (0777) applied at offset 0
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -602,6 +619,13 @@ func (x *WriteFile) GetModTime() *timestamppb.Timestamp {
 func (x *WriteFile) GetOffset() int64 {
 	if x != nil {
 		return x.Offset
+	}
+	return 0
+}
+
+func (x *WriteFile) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
 	}
 	return 0
 }
@@ -1132,14 +1156,15 @@ const file_mako_v2_files_proto_rawDesc = "" +
 	"\fFilesChanged\x12\x14\n" +
 	"\x05paths\x18\x01 \x03(\tR\x05paths\x12\x14\n" +
 	"\x05trees\x18\x02 \x03(\tR\x05trees\x12\x1c\n" +
-	"\tunwatched\x18\x03 \x03(\tR\tunwatched\"\xa9\x01\n" +
+	"\tunwatched\x18\x03 \x03(\tR\tunwatched\"\xbd\x01\n" +
 	"\bDirEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03dir\x18\x02 \x01(\bR\x03dir\x12\x12\n" +
 	"\x04link\x18\x03 \x01(\bR\x04link\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x03R\x04size\x125\n" +
 	"\bmod_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\amodTime\x12\x18\n" +
-	"\aignored\x18\x06 \x01(\bR\aignored\"F\n" +
+	"\aignored\x18\x06 \x01(\bR\aignored\x12\x12\n" +
+	"\x04mode\x18\a \x01(\rR\x04mode\"F\n" +
 	"\x03Dir\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12+\n" +
 	"\aentries\x18\x02 \x03(\v2\x11.mako.v2.DirEntryR\aentries\"\x89\x01\n" +
@@ -1149,20 +1174,22 @@ const file_mako_v2_files_proto_rawDesc = "" +
 	"\x03max\x18\x03 \x01(\x03R\x03max\x12\x14\n" +
 	"\x05image\x18\x04 \x01(\bR\x05image\x12\x16\n" +
 	"\x06offset\x18\x05 \x01(\x03R\x06offset\x12\x10\n" +
-	"\x03raw\x18\x06 \x01(\bR\x03raw\"\xaf\x01\n" +
+	"\x03raw\x18\x06 \x01(\bR\x03raw\"\xc3\x01\n" +
 	"\x04File\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x1c\n" +
 	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12\x16\n" +
 	"\x06binary\x18\x05 \x01(\bR\x06binary\x125\n" +
-	"\bmod_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\amodTime\"\x9b\x01\n" +
+	"\bmod_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\amodTime\x12\x12\n" +
+	"\x04mode\x18\a \x01(\rR\x04mode\"\xaf\x01\n" +
 	"\tWriteFile\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x125\n" +
 	"\bmod_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\amodTime\x12\x16\n" +
-	"\x06offset\x18\x05 \x01(\x03R\x06offset\"5\n" +
+	"\x06offset\x18\x05 \x01(\x03R\x06offset\x12\x12\n" +
+	"\x04mode\x18\x06 \x01(\rR\x04mode\"5\n" +
 	"\x06Tunnel\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\"\x1e\n" +

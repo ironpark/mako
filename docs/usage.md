@@ -29,8 +29,8 @@ mako access                   # this machine's key, requests, and the keys let i
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 mako open <url|path|node:path> # open URL or file locally (auto-tunnels remote localhost)
-eval "$(mako open --env)"     # set BROWSER="mako open" for CLI OAuth flows
-mako cp [-r] <src>... <dst>   # atomic scp-style file & directory copy across nodes
+eval "$(mako open --env)"     # set BROWSER=mako-open for CLI OAuth flows
+mako cp [-rp] <src>... <dst>  # atomic scp-style file & directory copy across nodes
 mako whoami [--json]          # current node, connection mode, session, and project
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
@@ -1143,10 +1143,11 @@ repository, in `repo-trust.json` in its configuration folder.
 desktop application, even when invoked inside a remote session over the Mako
 mesh or an SSH host.
 
-Sessions started by `makod` automatically export `BROWSER="mako open"` whenever
-`BROWSER` is unset and `mako` is on `PATH`, so CLI tools that launch browser
-OAuth flows (`gh auth login`, `gcloud auth login`, `npm login`, `xdg-open`
-fallbacks, etc.) open directly on your connected laptop (`mako-gui`,
+Sessions started by `makod` automatically export `BROWSER=mako-open` whenever
+`BROWSER` is unset (via a single-word `mako-open` helper shim placed on session
+`PATH`), so CLI tools that launch browser OAuth flows directly or via shell
+(`gh auth login`, `gcloud auth login`, `npm login`, Python `webbrowser`,
+`xdg-open` fallbacks, etc.) open directly on your connected laptop (`mako-gui`,
 `mako attach`, or `mako open --listen`). You can also configure standalone
 shells with:
 
@@ -1157,22 +1158,28 @@ mako open --env --shell pwsh | Invoke-Expression # PowerShell
 ```
 
 When a remote session (or `mako open --node <remote-node> <url>`) opens a
-loopback URL (`http://localhost:<port>/...`, `127.0.0.1`, or `[::1]`):
+loopback URL (`http://localhost:<port>/...`, `127.0.0.1`, or `[::1]`) or an
+external OAuth authorize URL carrying a loopback `redirect_uri`:
 
 - Mako automatically opens a local loopback TCP forwarder tunneling through the
   mesh to `<remote-node>:<port>`.
-- It binds `127.0.0.1:<port>` whenever that port is free locally so OAuth
-  `redirect_uri=http://localhost:<port>/callback` parameters work unchanged,
-  falling back to a free local port and rewriting the URL only when `<port>` is
-  already occupied on your client machine.
+- It binds `127.0.0.1:<port>` (and `[::1]:<port>` when IPv6 is enabled) whenever
+  that port is free locally so OAuth `redirect_uri=http://localhost:<port>/callback`
+  parameters work byte-for-byte unchanged, falling back to a free local port and
+  rewriting the callback port only when `<port>` is already occupied on your
+  client machine.
 - Forwarded listeners close automatically after 5 minutes of inactivity
   (configurable via `--tunnel-timeout <dur>` or kept open with `--wait`; pass
   `--no-tunnel` to disable loopback forwarding).
 
-When `mako open` targets a remote file (`mako open build-box:~/docs/spec.pdf`
-or `mako open ./report.html` inside a remote session), the client downloads the
-file into a `0700` local temporary folder preserving its base filename and
-opens it with your OS default application.
+When `mako open` targets a remote file (`mako open build-box:~/docs/spec.pdf`,
+`mako open ssh:prod:/var/log/app.log`, or `mako open ./notes.md` inside a remote
+session), the client downloads the file (up to 64 MiB) into a `0700` local
+temporary folder preserving its base filename. Passive media, document, and
+plain-text extensions (`.pdf`, `.png`, `.jpg`, `.gif`, `.webp`, `.txt`, `.md`,
+`.log`, `.csv`, `.json`, etc.) open directly, while executable, script, or
+handler extensions are safely revealed in the OS file manager instead of
+executed unless `--allow-unsafe` is passed.
 
 ### Atomic cross-node file and directory copy (`mako cp`)
 

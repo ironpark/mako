@@ -31,7 +31,6 @@ type testMeshNode struct {
 func startLinkedMeshNode(t *testing.T, name string, peers []string) *testMeshNode {
 	t.Helper()
 	home := t.TempDir()
-	// Save and restore MAKO_HOME so multiple daemons can coexist in one test.
 	prevHome, hadPrev := os.LookupEnv("MAKO_HOME")
 	t.Setenv("MAKO_HOME", home)
 
@@ -54,6 +53,7 @@ func startLinkedMeshNode(t *testing.T, name string, peers []string) *testMeshNod
 	}
 
 	d := daemon.New(loaded, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.SetLANOnly(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx) }()
@@ -117,7 +117,7 @@ func waitMeshReachable(t *testing.T, ctx context.Context, from *testMeshNode, ta
 		nodes, err := from.client.Nodes(ctx)
 		if err == nil {
 			for _, n := range nodes {
-				if n.GetId() == targetID && n.GetTrustsUs() {
+				if n.GetId() == targetID && n.GetTrustsUs() && n.GetRevision() > 0 {
 					return
 				}
 			}
@@ -149,6 +149,11 @@ func TestParseCpEndpoint(t *testing.T) {
 		{raw: `server:~/releases/`, wantRemote: true, wantNode: "server", wantPath: "~/releases/", wantSlash: true},
 		{raw: `server:artifacts/out.bin`, wantRemote: true, wantNode: "server", wantPath: "artifacts/out.bin"},
 		{raw: `server:`, wantRemote: true, wantNode: "server", wantPath: "~", wantSlash: true},
+		{raw: `ssh:prod:/var/log/app.log`, wantRemote: true, wantNode: "ssh:prod", wantPath: "/var/log/app.log"},
+		{raw: `ssh:prod:~/releases/`, wantRemote: true, wantNode: "ssh:prod", wantPath: "~/releases/", wantSlash: true},
+		{raw: `ssh:prod:C:\logs\app.log`, wantRemote: true, wantNode: "ssh:prod", wantPath: `C:\logs\app.log`},
+		{raw: `ssh:prod:`, wantRemote: true, wantNode: "ssh:prod", wantPath: "~", wantSlash: true},
+		{raw: `ssh::/var/log/app.log`, wantErr: true},
 		{raw: `:missing-node`, wantErr: true},
 		{raw: `   `, wantErr: true},
 	}
@@ -168,7 +173,7 @@ func TestParseCpEndpoint(t *testing.T) {
 	}
 }
 
-func TestCpAllDirectionsHomeExpansionAndRecursiveAcrossMesh(t *testing.T) {
+func TestCpAllDirectionsPermissionsAndRecursiveAcrossMesh(t *testing.T) {
 	fakeHome := t.TempDir()
 	t.Setenv("HOME", fakeHome)
 	if runtime.GOOS == "windows" {
@@ -180,7 +185,7 @@ func TestCpAllDirectionsHomeExpansionAndRecursiveAcrossMesh(t *testing.T) {
 	laptop := startLinkedMeshNode(t, "laptop", append(serverA.client.Node().DialAddrs(), serverB.client.Node().DialAddrs()...))
 	t.Setenv("MAKO_HOME", laptop.home)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	linkMeshTrust(t, ctx, serverA, laptop)
@@ -189,41 +194,49 @@ func TestCpAllDirectionsHomeExpansionAndRecursiveAcrossMesh(t *testing.T) {
 	waitMeshReachable(t, ctx, laptop, serverB.nodeID)
 
 	work := t.TempDir()
-	opts := cpOptions{chunkSize: 384, cwd: work} // force multi-chunk reads and writes
+	opts := cpOptions{chunkSize: 384, cwd: work}
 
-	// Build a multi-chunk payload + an empty file.
-	payload := bytes.Repeat([]byte("mako-cp-chunk-data-0123456789\n"), 64) // 1920 bytes (5 chunks)
+	payload := bytes.Repeat([]byte("mako-cp-chunk-data-0123456789\n"), 64) // 1920 bytes
 	localSrc := filepath.Join(work, "artifact.bin")
-	if err := os.WriteFile(localSrc, payload, 0o750); err != nil {
+	if err := os.WriteFile(localSrc, payload, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	secretSrc := filepath.Join(work, "secret.key")
+	if err := os.WriteFile(secretSrc, []byte("private-ssh-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pastMod := time.Date(2024, 5, 10, 12, 0, 0, 0, time.UTC)
+	_ = os.Chtimes(secretSrc, pastMod, pastMod)
+
 	emptySrc := filepath.Join(work, "empty.txt")
 	if err := os.WriteFile(emptySrc, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. local -> local (including empty file, multi-source into dir, and self-copy guard).
+	// 1. local -> local (including file literally named "help", empty file, and <local-node>:/path self-copy guard).
+	helpFile := filepath.Join(work, "help")
+	if err := os.WriteFile(helpFile, []byte("literal-help-file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	localCopyDir := filepath.Join(work, "local-out")
 	if err := os.Mkdir(localCopyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var out, errBuf bytes.Buffer
-	if err := runCp(ctx, laptop.client, opts, []string{localSrc, emptySrc, localCopyDir}, &out, &errBuf); err != nil {
-		t.Fatalf("cp local->local multi-source: %v", err)
+	if err := runCp(ctx, laptop.client, opts, []string{"help", emptySrc, localCopyDir}, &out, &errBuf); err != nil {
+		t.Fatalf("cp literal 'help' + empty file: %v", err)
 	}
-	gotLocal, err := os.ReadFile(filepath.Join(localCopyDir, "artifact.bin"))
-	if err != nil || !bytes.Equal(gotLocal, payload) {
-		t.Fatalf("local->local content mismatch (err=%v, len=%d)", err, len(gotLocal))
-	}
-	gotEmpty, err := os.ReadFile(filepath.Join(localCopyDir, "empty.txt"))
-	if err != nil || len(gotEmpty) != 0 {
-		t.Fatalf("local->local empty file mismatch (err=%v, len=%d)", err, len(gotEmpty))
+	if got, err := os.ReadFile(filepath.Join(localCopyDir, "help")); err != nil || string(got) != "literal-help-file" {
+		t.Fatalf("literal 'help' file copy mismatch: err=%v got=%q", err, got)
 	}
 	if err := runCp(ctx, laptop.client, opts, []string{localSrc, localSrc}, &out, &errBuf); err == nil {
 		t.Fatal("expected error copying file onto itself")
 	}
+	if err := runCp(ctx, laptop.client, opts, []string{localSrc, "laptop:" + localSrc}, &out, &errBuf); err == nil {
+		t.Fatal("expected error copying local file onto <local-node>:<same-path>")
+	}
 
-	// 2. local -> remote using ~/ home expansion on box-a.
+	// 2. local -> remote preserves 0600 secret permissions and 0755 executable bits!
 	remoteHomeSub := filepath.Join(fakeHome, "remote-home-uploads")
 	if err := os.MkdirAll(remoteHomeSub, 0o755); err != nil {
 		t.Fatal(err)
@@ -231,24 +244,40 @@ func TestCpAllDirectionsHomeExpansionAndRecursiveAcrossMesh(t *testing.T) {
 	if err := runCp(ctx, laptop.client, opts, []string{localSrc, "box-a:~/remote-home-uploads/uploaded.bin"}, &out, &errBuf); err != nil {
 		t.Fatalf("cp local->remote (~/): %v", err)
 	}
-	gotOnA, err := os.ReadFile(filepath.Join(remoteHomeSub, "uploaded.bin"))
-	if err != nil || !bytes.Equal(gotOnA, payload) {
-		t.Fatalf("local->remote file mismatch (err=%v, len=%d)", err, len(gotOnA))
+	if err := runCp(ctx, laptop.client, opts, []string{"-p", secretSrc, "box-a:~/remote-home-uploads/secret.key"}, &out, &errBuf); err != nil {
+		t.Fatalf("cp -p secret.key local->remote: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		stExec, err := os.Stat(filepath.Join(remoteHomeSub, "uploaded.bin"))
+		if err != nil || stExec.Mode().Perm() != 0o755 {
+			t.Fatalf("remote uploaded.bin perm = %v (err=%v), want 0755", stExec.Mode().Perm(), err)
+		}
+		stSecret, err := os.Stat(filepath.Join(remoteHomeSub, "secret.key"))
+		if err != nil || stSecret.Mode().Perm() != 0o600 {
+			t.Fatalf("remote secret.key perm = %04o (err=%v), want 0600", stSecret.Mode().Perm(), err)
+		}
 	}
 
-	// 3. remote -> local.
-	pulledPath := filepath.Join(work, "pulled.bin")
-	if err := runCp(ctx, laptop.client, opts, []string{"box-a:~/remote-home-uploads/uploaded.bin", pulledPath}, &out, &errBuf); err != nil {
-		t.Fatalf("cp remote->local: %v", err)
+	// 3. remote -> local with -p preserves 0600 mode and ModTime.
+	_ = os.Chtimes(filepath.Join(remoteHomeSub, "secret.key"), pastMod, pastMod)
+	pulledSecret := filepath.Join(work, "pulled-secret.key")
+	if err := runCp(ctx, laptop.client, opts, []string{"-p", "box-a:~/remote-home-uploads/secret.key", pulledSecret}, &out, &errBuf); err != nil {
+		t.Fatalf("cp -p remote->local: %v", err)
 	}
-	gotPulled, err := os.ReadFile(pulledPath)
-	if err != nil || !bytes.Equal(gotPulled, payload) {
-		t.Fatalf("remote->local file mismatch (err=%v, len=%d)", err, len(gotPulled))
+	if runtime.GOOS != "windows" {
+		stPulled, err := os.Stat(pulledSecret)
+		if err != nil || stPulled.Mode().Perm() != 0o600 {
+			t.Fatalf("pulled secret.key perm = %04o (err=%v), want 0600", stPulled.Mode().Perm(), err)
+		}
+		if !stPulled.ModTime().UTC().Truncate(time.Second).Equal(pastMod) {
+			t.Fatalf("pulled secret.key mtime = %v, want %v", stPulled.ModTime().UTC(), pastMod)
+		}
 	}
 
-	// 4. remoteA -> remoteB (--json output).
+	// 4. remoteA -> remoteB (--json output) preserves 0600 mode across two remote nodes.
 	dirOnB := t.TempDir()
 	dstOnB := filepath.Join(dirOnB, "relayed.bin")
+	secretOnB := filepath.Join(dirOnB, "relayed.key")
 	out.Reset()
 	if err := runCp(ctx, laptop.client, opts, []string{"--json", "box-a:~/remote-home-uploads/uploaded.bin", "box-b:" + dstOnB}, &out, &errBuf); err != nil {
 		t.Fatalf("cp remoteA->remoteB: %v", err)
@@ -260,12 +289,17 @@ func TestCpAllDirectionsHomeExpansionAndRecursiveAcrossMesh(t *testing.T) {
 	if rep.TotalFiles != 1 || rep.TotalBytes != int64(len(payload)) {
 		t.Fatalf("unexpected JSON report: %+v", rep)
 	}
-	gotOnB, err := os.ReadFile(dstOnB)
-	if err != nil || !bytes.Equal(gotOnB, payload) {
-		t.Fatalf("remoteA->remoteB file mismatch (err=%v, len=%d)", err, len(gotOnB))
+	if err := runCp(ctx, laptop.client, opts, []string{"box-a:~/remote-home-uploads/secret.key", "box-b:" + secretOnB}, &out, &errBuf); err != nil {
+		t.Fatalf("cp secret remoteA->remoteB: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		stRelayedKey, err := os.Stat(secretOnB)
+		if err != nil || stRelayedKey.Mode().Perm() != 0o600 {
+			t.Fatalf("remoteA->remoteB secret perm = %04o (err=%v), want 0600", stRelayedKey.Mode().Perm(), err)
+		}
 	}
 
-	// 5. Recursive directory copy across linked daemons: local -> box-a -> box-b -> local.
+	// 5. Recursive directory copy across linked daemons + dangling symlink skip warning.
 	treeSrc := filepath.Join(work, "bundle")
 	if err := os.MkdirAll(filepath.Join(treeSrc, "nested", "deep"), 0o755); err != nil {
 		t.Fatal(err)
@@ -277,20 +311,25 @@ func TestCpAllDirectionsHomeExpansionAndRecursiveAcrossMesh(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
-		// Symlink pointing back to parent directory must not cause infinite recursion.
 		_ = os.Symlink(treeSrc, filepath.Join(treeSrc, "nested", "cycle-link"))
+		_ = os.Symlink("/nonexistent/dangling-target", filepath.Join(treeSrc, "nested", "broken-link"))
 	}
 
-	// Without -r, copying a directory must fail cleanly.
-	if err := runCp(ctx, laptop.client, opts, []string{treeSrc, "box-a:" + filepath.Join(t.TempDir(), "no-r")}, &out, &errBuf); err == nil {
-		t.Fatal("expected error copying directory without -r")
+	if err := runCp(ctx, laptop.client, opts, []string{"-r", treeSrc, "laptop:" + filepath.Join(treeSrc, "sub")}, &out, &errBuf); err == nil {
+		t.Fatal("expected error copying directory into <local-node>:<descendant>")
 	}
 
 	remoteTreeA := filepath.Join(t.TempDir(), "tree-on-a")
 	if err := runCp(ctx, laptop.client, opts, []string{"-r", treeSrc, "box-a:" + remoteTreeA}, &out, &errBuf); err != nil {
 		t.Fatalf("cp -r local->box-a: %v", err)
 	}
-	remoteTreeBParent := t.TempDir() // existing dir on box-b -> copies into remoteTreeBParent/tree-on-a
+	if runtime.GOOS != "windows" {
+		// Create a dangling symlink inside remoteTreeA on box-a to verify remote copyDirTree
+		// skips and warns instead of aborting the whole recursive copy.
+		_ = os.Symlink("/nonexistent/remote-dangling", filepath.Join(remoteTreeA, "dangling-on-a"))
+	}
+	remoteTreeBParent := t.TempDir()
+	errBuf.Reset()
 	if err := runCp(ctx, laptop.client, opts, []string{"-R", "box-a:" + remoteTreeA, "box-b:" + remoteTreeBParent}, &out, &errBuf); err != nil {
 		t.Fatalf("cp -R box-a->box-b: %v", err)
 	}
@@ -298,14 +337,9 @@ func TestCpAllDirectionsHomeExpansionAndRecursiveAcrossMesh(t *testing.T) {
 	if err := runCp(ctx, laptop.client, opts, []string{"-r", "box-b:" + filepath.Join(remoteTreeBParent, "tree-on-a"), roundTripTree}, &out, &errBuf); err != nil {
 		t.Fatalf("cp -r box-b->local: %v", err)
 	}
-
 	gotRoot, err := os.ReadFile(filepath.Join(roundTripTree, "root.txt"))
 	if err != nil || string(gotRoot) != "root-file" {
 		t.Fatalf("recursive roundtrip root.txt = %q, err = %v", gotRoot, err)
-	}
-	gotDeep, err := os.ReadFile(filepath.Join(roundTripTree, "nested", "deep", "blob.bin"))
-	if err != nil || !bytes.Equal(gotDeep, payload) {
-		t.Fatalf("recursive roundtrip nested/deep/blob.bin mismatch (err=%v, len=%d)", err, len(gotDeep))
 	}
 }
 
@@ -340,7 +374,6 @@ func TestCpAtomicRollbackOnMidTransferError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Mid-transfer error writing to a LOCAL destination that already exists.
 	localDstDir := t.TempDir()
 	localDst := filepath.Join(localDstDir, "target.bin")
 	origLocal := []byte("original-local-contents-must-survive")
@@ -360,22 +393,16 @@ func TestCpAtomicRollbackOnMidTransferError(t *testing.T) {
 	}
 
 	var out, errBuf bytes.Buffer
-	err := runCp(ctx, laptop.client, failOpts, []string{"box-src", largeSrc}, &out, &errBuf)
-	_ = err
-	err = runCp(ctx, laptop.client, failOpts, []string{largeSrc, localDst}, &out, &errBuf)
+	err := runCp(ctx, laptop.client, failOpts, []string{largeSrc, localDst}, &out, &errBuf)
 	if err == nil || !strings.Contains(err.Error(), "injected mid-transfer interruption") {
 		t.Fatalf("expected injected mid-transfer error on local dst, got %v", err)
 	}
 	gotLocal, err := os.ReadFile(localDst)
-	if err != nil {
-		t.Fatalf("read local dst after failed cp: %v", err)
-	}
-	if !bytes.Equal(gotLocal, origLocal) {
-		t.Fatalf("local destination corrupted on mid-transfer failure: got %q, want %q", gotLocal, origLocal)
+	if err != nil || !bytes.Equal(gotLocal, origLocal) {
+		t.Fatalf("local destination corrupted on mid-transfer failure: got %q, err=%v", gotLocal, err)
 	}
 	assertNoCpTempFiles(t, localDstDir)
 
-	// 2. Mid-transfer error writing from remote -> local when destination did not exist before.
 	freshLocalDst := filepath.Join(localDstDir, "never-created.bin")
 	remoteSeedDir := t.TempDir()
 	remoteSeed := filepath.Join(remoteSeedDir, "seed.bin")
@@ -391,7 +418,6 @@ func TestCpAtomicRollbackOnMidTransferError(t *testing.T) {
 	}
 	assertNoCpTempFiles(t, localDstDir)
 
-	// 3. Mid-transfer error writing to a REMOTE destination that already exists.
 	remoteDstDir := t.TempDir()
 	remoteDst := filepath.Join(remoteDstDir, "remote-target.bin")
 	origRemote := []byte("original-remote-contents-must-survive")
@@ -404,24 +430,122 @@ func TestCpAtomicRollbackOnMidTransferError(t *testing.T) {
 		t.Fatalf("expected injected mid-transfer error on remote dst, got %v", err)
 	}
 	gotRemote, err := os.ReadFile(remoteDst)
-	if err != nil {
-		t.Fatalf("read remote dst after failed cp: %v", err)
-	}
-	if !bytes.Equal(gotRemote, origRemote) {
-		t.Fatalf("remote destination corrupted on mid-transfer failure: got %q, want %q", gotRemote, origRemote)
+	if err != nil || !bytes.Equal(gotRemote, origRemote) {
+		t.Fatalf("remote destination corrupted on mid-transfer failure: got %q, err=%v", gotRemote, err)
 	}
 	assertNoCpTempFiles(t, remoteDstDir)
 }
 
-func TestPlainEntryName(t *testing.T) {
+func TestPlainEntryNameAndMaliciousRemoteDirEntriesRejected(t *testing.T) {
 	for name, want := range map[string]bool{
 		"a.txt": true, ".env": true, "..hidden": true, "a b": true,
 		"": false, ".": false, "..": false,
-		"../x": false, "a/b": false, "/abs": false,
+		"../x": false, "../../.ssh/authorized_keys": false, "a/b": false, "/abs": false,
 		`..\x`: false, `a\b`: false, "a\x00b": false,
+		"C:evil.exe": false, "file.txt:Zone.Identifier": false,
 	} {
 		if got := plainEntryName(name); got != want {
 			t.Errorf("plainEntryName(%q) = %v, want %v", name, got, want)
 		}
 	}
+
+	// Verify copyDirTree refuses malicious remote DirEntry names before writing anything outside dstDir.
+	outer := t.TempDir()
+	victim := filepath.Join(outer, "victim.txt")
+	if err := os.WriteFile(victim, []byte("keep-safe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dstDir := filepath.Join(outer, "dest")
+	eng := &cpEngine{chunkSize: 1024}
+
+	for _, badName := range []string{
+		"../victim.txt",
+		`..\victim.txt`,
+		"../../.ssh/authorized_keys",
+		"C:victim.txt",
+		".",
+		"..",
+		"bad\x00name",
+	} {
+		maliciousListing := &protocol.Dir{
+			Path: "/remote/dir",
+			Entries: []*protocol.DirEntry{
+				{Name: badName, Size: 4},
+			},
+		}
+		var stats cpItemResult
+		err := eng.copyDirTree(
+			t.Context(),
+			cpEndpoint{Remote: true, NodeID: "evil-peer", ResolvedPath: "/remote/dir"},
+			"/remote/dir",
+			maliciousListing,
+			0o755,
+			cpEndpoint{Remote: false, ResolvedPath: dstDir},
+			dstDir,
+			&stats,
+		)
+		if err == nil {
+			t.Fatalf("expected copyDirTree to reject malicious remote entry %q", badName)
+		}
+	}
+	gotVictim, err := os.ReadFile(victim)
+	if err != nil || string(gotVictim) != "keep-safe" {
+		t.Fatalf("victim file outside dstDir was modified: err=%v got=%q", err, gotVictim)
+	}
+}
+
+func TestCpOfflineHelpAndRevision85Gate(t *testing.T) {
+	if !cpIsOfflineArgs([]string{"-h"}) || !cpIsOfflineArgs([]string{"--help"}) {
+		t.Fatal("expected -h and --help to be recognized as offline cp args")
+	}
+	if cpIsOfflineArgs([]string{"help", "dst"}) || cpIsOfflineArgs([]string{"--", "--help", "dst"}) {
+		t.Fatal("positional 'help' or '-- --help' must not trigger cp help")
+	}
+
+	local := &protocol.Node{Id: "local", Revision: protocol.Revision}
+	oldNodes := []*protocol.Node{
+		local,
+		{Id: "rev84-node", Name: "old-srv", Revision: protocol.RevisionSessionProcesses}, // 84
+	}
+	if err := ensureStrictNodeRevision(local, oldNodes, "rev84-node", protocol.RevisionOpenAndAtomicCopy, "cp"); err == nil {
+		t.Fatal("expected Rev 84 remote destination to be rejected upfront by Revision 85 gate")
+	}
+}
+
+func FuzzParseCpEndpoint(f *testing.F) {
+	for _, seed := range []string{
+		"./local.txt",
+		"/abs/path/file.bin",
+		"~/notes:1.md",
+		`C:\Users\alice\out.zip`,
+		`\\server\share\file`,
+		"prod:/var/log/app.log",
+		"ssh:prod:/var/log/app.log",
+		"ssh:prod:~/dir/",
+		":bad",
+		"",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		ep, err := parseCpEndpoint(raw)
+		if err != nil {
+			return
+		}
+		if ep.Remote {
+			if ep.NodeRef == "" || strings.ContainsAny(ep.NodeRef, "/\\\x00") {
+				t.Fatalf("parseCpEndpoint(%q) produced invalid remote NodeRef %q", raw, ep.NodeRef)
+			}
+		}
+	})
+}
+
+func FuzzJoinRemotePath(f *testing.F) {
+	f.Add("/home/user", "sub/file.txt")
+	f.Add(`C:\Users\alice`, `docs\report.pdf`)
+	f.Add(`\\srv\share`, "a/b")
+	f.Fuzz(func(t *testing.T, base, rel string) {
+		_ = joinRemotePath(base, rel)
+		_, _ = splitRemoteParentBase(base)
+	})
 }

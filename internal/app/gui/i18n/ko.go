@@ -2973,5 +2973,6 @@ var catalogKo = gguii18n.Catalog{
 		"Message to the agent": "에이전트에게 보낼 메시지",
 		"Share with %s":        "%s에 공유",
 		"%d%% · %s":            "%d%% · %s",
+		"Shown in the file manager rather than run directly.": "바로 실행하지 않고 파일 관리자에서 보여줍니다.",
 	},
 }

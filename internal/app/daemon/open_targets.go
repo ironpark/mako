@@ -5,14 +5,21 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/sys/pathscope"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -21,13 +28,15 @@ const (
 	openEventSeenTTL    = 2 * time.Minute
 	maxSeenOpenEvents   = 512
 	openPeerReadyWait   = 3 * time.Second
-	openPushForwardWait = 3 * time.Second
+	openPushForwardWait = 2 * time.Second
 )
 
 type openTargetSub struct {
 	id        uint64
 	sessionID string
-	fromPeer  bool
+	fromPeer  bool // stream came from a remote IVNP peer
+	localOnly bool // watch only this daemon's own events (do not open peer pull bridges or deliver remote origins)
+	ahpLocal  bool // local-only AHP subscriber (never receives remote or SSH host origins)
 	ch        chan *protocol.OpenTargetEvent
 	seen      map[string]time.Time
 }
@@ -76,7 +85,7 @@ func pruneSeenMap(m map[string]time.Time, now time.Time) {
 	}
 }
 
-func (h *openTargetHub) subscribe(sessionID string, fromPeer bool) *openTargetSub {
+func (h *openTargetHub) subscribe(sessionID string, fromPeer, localOnly, ahpLocal bool) *openTargetSub {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.subs == nil {
@@ -87,6 +96,8 @@ func (h *openTargetHub) subscribe(sessionID string, fromPeer bool) *openTargetSu
 		id:        h.nextID,
 		sessionID: sessionID,
 		fromPeer:  fromPeer,
+		localOnly: localOnly,
+		ahpLocal:  ahpLocal,
 		ch:        make(chan *protocol.OpenTargetEvent, 32),
 		seen:      map[string]time.Time{},
 	}
@@ -103,8 +114,8 @@ func (h *openTargetHub) unsubscribe(id uint64) {
 }
 
 // wantedLocalFilters returns the set of session filters needed by active local
-// (!fromPeer) subscribers. A single "" entry indicates at least one wildcard
-// local subscriber is active.
+// (!fromPeer && !localOnly) subscribers. A single "" entry indicates at least
+// one wildcard local subscriber wants cross-node open events.
 func (h *openTargetHub) wantedLocalFilters() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -114,7 +125,7 @@ func (h *openTargetHub) wantedLocalFilters() []string {
 	var filters []string
 	seen := map[string]bool{}
 	for _, sub := range h.subs {
-		if sub.fromPeer {
+		if sub.fromPeer || sub.localOnly {
 			continue
 		}
 		if sub.sessionID == "" {
@@ -125,6 +136,7 @@ func (h *openTargetHub) wantedLocalFilters() []string {
 			filters = append(filters, sub.sessionID)
 		}
 	}
+	slices.Sort(filters)
 	return filters
 }
 
@@ -148,10 +160,28 @@ func (h *openTargetHub) markRelayed(eventID string) bool {
 	return true
 }
 
-// publish delivers ev to matching subscribers (restricting to local !fromPeer
-// subscribers when localOnly is true) and returns how many subscribers
-// accepted or had already accepted this event.
-func (h *openTargetHub) publish(ev *protocol.OpenTargetEvent, localOnly bool) int {
+func openSubPriority(sub *openTargetSub, sid string) int {
+	sessionMatch := sid != "" && sub.sessionID == sid
+	switch {
+	case !sub.fromPeer && sessionMatch:
+		return 4
+	case sub.fromPeer && sessionMatch:
+		return 3
+	case !sub.fromPeer && sub.sessionID == "":
+		return 2
+	case sub.fromPeer && sub.sessionID == "":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// publish routes ev to a single highest-priority matching subscriber (preferring
+// session-specific watchers over wildcard watchers, local front-ends over remote
+// pull-watchers, and the most recently subscribed active consumer within a tier)
+// so running mako-gui alongside mako attach / mako open --listen never opens
+// duplicate tabs or collides on OAuth loopback ports.
+func (h *openTargetHub) publish(ev *protocol.OpenTargetEvent, isLocalOrigin, peerVisibleOrigin, excludePeers bool) int {
 	if ev == nil {
 		return 0
 	}
@@ -161,9 +191,19 @@ func (h *openTargetHub) publish(ev *protocol.OpenTargetEvent, localOnly bool) in
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	matched := 0
+
+	var (
+		best     *openTargetSub
+		bestPrio int
+	)
 	for _, sub := range h.subs {
-		if localOnly && sub.fromPeer {
+		if excludePeers && sub.fromPeer {
+			continue
+		}
+		if sub.localOnly && !isLocalOrigin {
+			continue
+		}
+		if sub.ahpLocal && (!isLocalOrigin || !peerVisibleOrigin) {
 			continue
 		}
 		if sub.sessionID != "" && sub.sessionID != sid {
@@ -172,28 +212,38 @@ func (h *openTargetHub) publish(ev *protocol.OpenTargetEvent, localOnly bool) in
 		pruneSeenMap(sub.seen, now)
 		if eventID != "" {
 			if _, dup := sub.seen[eventID]; dup {
-				matched++
-				continue
+				return 1
 			}
-			sub.seen[eventID] = now
 		}
-		select {
-		case sub.ch <- proto.CloneOf(ev):
-			matched++
-		default:
-			// Drop oldest queued event on a slow subscriber to make room.
-			select {
-			case <-sub.ch:
-			default:
-			}
-			select {
-			case sub.ch <- proto.CloneOf(ev):
-				matched++
-			default:
-			}
+		prio := openSubPriority(sub, sid)
+		if best == nil || prio > bestPrio || (prio == bestPrio && sub.id > best.id) {
+			best = sub
+			bestPrio = prio
 		}
 	}
-	return matched
+	if best == nil {
+		return 0
+	}
+	if eventID != "" {
+		best.seen[eventID] = now
+	}
+	clone := proto.CloneOf(ev)
+	select {
+	case best.ch <- clone:
+		return 1
+	default:
+		// Drop oldest queued event on a slow subscriber to make room.
+		select {
+		case <-best.ch:
+		default:
+		}
+		select {
+		case best.ch <- clone:
+			return 1
+		default:
+			return 0
+		}
+	}
 }
 
 func (h *openTargetHub) closeAndWait() {
@@ -217,11 +267,30 @@ func (h *openTargetHub) closeAndWait() {
 	h.wg.Wait()
 }
 
+func (d *Daemon) publishOpenEvent(ev *protocol.OpenTargetEvent, excludePeers bool) int {
+	if ev == nil {
+		return 0
+	}
+	origin := strings.TrimSpace(ev.GetOriginNodeId())
+	isLocalOrigin := origin == "" || d.local(origin) || (d.ssh != nil && d.ssh.isDirect(origin))
+	peerVisible := d.peerVisibleNode(origin) && (ev.GetSessionId() == "" || !d.isLocalSSHSession(ev.GetSessionId()))
+	return d.openTargets.publish(ev, isLocalOrigin, peerVisible, excludePeers || !peerVisible)
+}
+
 func (d *Daemon) reachableOpenWatchTargets() []string {
 	seen := map[string]bool{}
 	var out []string
+	canWatchNode := func(id string) bool {
+		n, err := d.node(id)
+		if err != nil {
+			return false
+		}
+		// Allow rev == 0 before initial NodeState arrives; watchSinglePeerOpenTargets
+		// verifies Welcome.Node.Revision before sending WatchOpenTargets.
+		return n.GetRevision() == 0 || n.GetRevision() >= protocol.RevisionOpenAndAtomicCopy
+	}
 	for id := range d.routing() {
-		if id != "" && !d.local(id) && !seen[id] {
+		if id != "" && !d.local(id) && !seen[id] && canWatchNode(id) {
 			seen[id] = true
 			out = append(out, id)
 		}
@@ -229,12 +298,13 @@ func (d *Daemon) reachableOpenWatchTargets() []string {
 	if d.ssh != nil {
 		for _, n := range d.ssh.nodes() {
 			id := n.GetId()
-			if id != "" && d.ssh.isDaemonTunnel(id) && !seen[id] {
+			if id != "" && d.ssh.isDaemonTunnel(id) && !seen[id] && (n.GetRevision() == 0 || n.GetRevision() >= protocol.RevisionOpenAndAtomicCopy) {
 				seen[id] = true
 				out = append(out, id)
 			}
 		}
 	}
+	slices.Sort(out)
 	return out
 }
 
@@ -336,6 +406,18 @@ func (d *Daemon) runPeerOpenWatchReconciler(ctx context.Context) {
 	}
 }
 
+func isOpenWatchUnsupportedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if protocol.HasCode(err, protocol.CodeUnsupported) {
+		return true
+	}
+	// Pre-Revision 85 daemons reject unknown peer message types at the allowlist
+	// gate before dispatch's default CodeUnsupported branch.
+	return strings.Contains(err.Error(), "only allowed on the local daemon socket")
+}
+
 func (d *Daemon) runPeerOpenWatchWorker(ctx context.Context, key peerOpenWatchKey, ready chan struct{}) {
 	defer d.openTargets.wg.Done()
 	var readyOnce sync.Once
@@ -348,7 +430,7 @@ func (d *Daemon) runPeerOpenWatchWorker(ctx context.Context, key peerOpenWatchKe
 		if ctx.Err() != nil {
 			return
 		}
-		if protocol.HasCode(err, protocol.CodeUnsupported) {
+		if isOpenWatchUnsupportedErr(err) {
 			wait = 30 * time.Second
 		}
 		markReady()
@@ -365,6 +447,12 @@ func (d *Daemon) watchSinglePeerOpenTargets(ctx context.Context, key peerOpenWat
 	if err != nil {
 		return err
 	}
+	if node.GetRevision() > 0 && node.GetRevision() < protocol.RevisionOpenAndAtomicCopy {
+		return &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "remote open targets require an updated daemon on the target node",
+		}
+	}
 	openCtx, openCancel := context.WithTimeout(ctx, 10*time.Second)
 	peer, err := d.peerStream(openCtx, node)
 	openCancel()
@@ -376,6 +464,18 @@ func (d *Daemon) watchSinglePeerOpenTargets(ctx context.Context, key peerOpenWat
 	defer stop()
 
 	isTunnel := d.ssh != nil && d.ssh.isDaemonTunnel(key.nodeID)
+	if isTunnel || d.routing()[key.nodeID].via == "" {
+		wNode, werr := peer.Welcomed()
+		if werr != nil {
+			return werr
+		}
+		if wNode != nil && wNode.GetRevision() < protocol.RevisionOpenAndAtomicCopy {
+			return &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "remote open targets require an updated daemon on the target node",
+			}
+		}
+	}
 	wireNodeID := key.nodeID
 	if isTunnel {
 		wireNodeID = ""
@@ -401,16 +501,125 @@ func (d *Daemon) watchSinglePeerOpenTargets(ctx context.Context, key peerOpenWat
 			markReady()
 			continue
 		}
-		// The watch asked for that daemon's own events only, so it is
-		// their origin whatever they say.
+		// The watch asked for that daemon's own events only, so key.nodeID is
+		// unconditionally their origin whatever the remote frame claims.
 		cp := proto.CloneOf(ev)
 		cp.OriginNodeId = key.nodeID
-		if isTunnel && cp.GetOriginNodeName() == "" {
+		if cp.GetOriginNodeName() == "" {
 			cp.OriginNodeName = node.GetName()
 		}
 		d.openTargets.markRelayed(cp.GetEventId())
-		d.openTargets.publish(cp, true)
+		d.publishOpenEvent(cp, true)
 	}
+}
+
+// validatePeerOpenOrigin verifies that a peer-originated OpenTarget carries an
+// authentic, non-local, peer-visible OriginNodeId bound to the authenticated
+// IVNP peer stream (or a verified multi-hop route through that peer).
+func (d *Daemon) validatePeerOpenOrigin(ctx context.Context, rawOrigin string, hops uint32) (string, error) {
+	origin := strings.TrimSpace(rawOrigin)
+	if origin == "" {
+		return "", errors.New("open target: peer request missing origin node")
+	}
+	if d.local(origin) {
+		return "", errors.New("open target: a peer cannot name this node as the origin")
+	}
+	if !d.peerVisibleNode(origin) {
+		return "", errPeerSSHHostDenied
+	}
+	senderNodeID := d.nodeOfPeer(peerOf(ctx))
+	if senderNodeID == "" {
+		return "", errors.New("open target: unauthenticated peer origin")
+	}
+	if origin == senderNodeID {
+		return origin, nil
+	}
+	// Direct (0-hop) peer pushes must always originate from the authenticated sender itself.
+	if hops == 0 {
+		return "", fmt.Errorf("open target: peer %s cannot claim origin %s", senderNodeID, origin)
+	}
+	// Never allow a peer to spoof a node that this daemon reaches directly or via another peer.
+	if r, ok := d.routing()[origin]; ok {
+		if r.via != senderNodeID {
+			return "", fmt.Errorf("open target: peer %s is not the route for origin %s", senderNodeID, origin)
+		}
+		return origin, nil
+	}
+	if _, directKnown := d.peers.get(origin); directKnown {
+		return "", fmt.Errorf("open target: peer %s cannot claim known peer %s", senderNodeID, origin)
+	}
+	return origin, nil
+}
+
+func (d *Daemon) resolveOriginNodeName(originNodeID, fallback string) string {
+	if trimmed := strings.TrimSpace(fallback); trimmed != "" {
+		return trimmed
+	}
+	if originNodeID == "" || d.local(originNodeID) {
+		return d.config().Name
+	}
+	if n, err := d.node(originNodeID); err == nil && n.GetName() != "" {
+		return n.GetName()
+	}
+	return ""
+}
+
+func (d *Daemon) deliverOpenTarget(ctx context.Context, ev *protocol.OpenTargetEvent, fromPeer bool, hops uint32, allowPeerPush bool) int {
+	originNodeID := ev.GetOriginNodeId()
+	localOnlySSH := !d.peerVisibleNode(originNodeID) || (ev.GetSessionId() != "" && d.isLocalSSHSession(ev.GetSessionId()))
+	excludePeers := fromPeer || hops > 0 || localOnlySSH || !allowPeerPush
+	total := d.publishOpenEvent(ev, excludePeers)
+
+	// Push fallback when no local or pull-stream subscriber matched yet (for
+	// example, reverse one-way trust where a watching peer lets this node in).
+	// Route to at most ONE accepting peer (preferring fewest hops) within a
+	// single shared timeout budget so $BROWSER callers never block N*timeout
+	// or pop up targets on every device simultaneously.
+	if total == 0 && allowPeerPush && !localOnlySSH && hops < maxHops {
+		type pushCandidate struct {
+			nodeID string
+			hops   uint32
+		}
+		var cands []pushCandidate
+		for peerNodeID, r := range d.routing() {
+			if peerNodeID == "" || d.local(peerNodeID) || peerNodeID == originNodeID {
+				continue
+			}
+			if n, err := d.node(peerNodeID); err != nil || (n.GetRevision() > 0 && n.GetRevision() < protocol.RevisionOpenAndAtomicCopy) {
+				continue
+			}
+			cands = append(cands, pushCandidate{nodeID: peerNodeID, hops: r.hops})
+		}
+		slices.SortFunc(cands, func(a, b pushCandidate) int {
+			return cmp.Or(cmp.Compare(a.hops, b.hops), strings.Compare(a.nodeID, b.nodeID))
+		})
+		if len(cands) > 0 {
+			pushCtx, cancel := context.WithTimeout(ctx, openPushForwardWait)
+			defer cancel()
+			nextHops := hops + 1
+			for _, cand := range cands {
+				if pushCtx.Err() != nil {
+					break
+				}
+				res, ferr := forward[*protocol.OpenTargetResult](pushCtx, d, protocol.TypeOpenTarget, &protocol.OpenTarget{
+					NodeId:         cand.nodeID,
+					SessionId:      ev.GetSessionId(),
+					OriginNodeId:   originNodeID,
+					OriginNodeName: ev.GetOriginNodeName(),
+					Kind:           ev.GetKind(),
+					Target:         ev.GetTarget(),
+					NoTunnel:       ev.GetNoTunnel(),
+					EventId:        ev.GetEventId(),
+					Hops:           nextHops,
+				})
+				if ferr == nil && res != nil && res.GetDelivered() {
+					total = max(int(res.GetSubscribers()), 1)
+					break
+				}
+			}
+		}
+	}
+	return total
 }
 
 func (d *Daemon) handleOpenTarget(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
@@ -421,10 +630,40 @@ func (d *Daemon) handleOpenTarget(ctx context.Context, stream *transport.Stream,
 	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
-	if !d.local(req.GetNodeId()) && req.GetHops() == 0 {
+	ahpLocal := isLocalOnlyAHP(ctx)
+	if ahpLocal {
+		if !d.local(req.GetNodeId()) {
+			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
+		}
+		if orig := strings.TrimSpace(req.GetOriginNodeId()); orig != "" && (!d.local(orig) || !d.peerVisibleNode(orig)) {
+			return fmt.Errorf("ahp scope is local; remote origin %q is not allowed", orig)
+		}
+	}
+
+	peerCall := fromPeer || isFromPeer(ctx)
+	if !d.local(req.GetNodeId()) {
+		if hopsOf(ctx) >= maxHops || req.GetHops() >= maxHops {
+			return fmt.Errorf("request exceeded maximum mesh hops (%d)", maxHops)
+		}
+		fwdReq := proto.CloneOf(req)
+		if peerCall {
+			origin, oerr := d.validatePeerOpenOrigin(ctx, req.GetOriginNodeId(), req.GetHops())
+			if oerr != nil {
+				return oerr
+			}
+			fwdReq.OriginNodeId = origin
+			if fwdReq.Hops == 0 && hopsOf(ctx) > 0 {
+				fwdReq.Hops = hopsOf(ctx)
+			}
+		} else if strings.TrimSpace(fwdReq.GetOriginNodeId()) == "" {
+			fwdReq.OriginNodeId = d.config().NodeID
+			if strings.TrimSpace(fwdReq.GetOriginNodeName()) == "" {
+				fwdReq.OriginNodeName = d.config().Name
+			}
+		}
 		reqCtx, stop := requestContext(ctx, stream, env)
 		defer stop()
-		reply, err := forward[*protocol.OpenTargetResult](reqCtx, d, protocol.TypeOpenTarget, req)
+		reply, err := forward[*protocol.OpenTargetResult](reqCtx, d, protocol.TypeOpenTarget, fwdReq)
 		stop()
 		if err != nil {
 			return err
@@ -443,16 +682,21 @@ func (d *Daemon) handleOpenTarget(ctx context.Context, stream *transport.Stream,
 		return errors.New("open target is empty")
 	}
 
+	var originNodeID string
+	if peerCall {
+		originNodeID, err = d.validatePeerOpenOrigin(ctx, req.GetOriginNodeId(), req.GetHops())
+		if err != nil {
+			return err
+		}
+	} else {
+		originNodeID = cmp.Or(strings.TrimSpace(req.GetOriginNodeId()), d.config().NodeID)
+	}
+	originNodeName := d.resolveOriginNodeName(originNodeID, req.GetOriginNodeName())
+
 	eventID := strings.TrimSpace(req.GetEventId())
 	if eventID == "" {
 		eventID = newOpenEventID()
 	}
-	originNodeID := cmp.Or(strings.TrimSpace(req.GetOriginNodeId()), d.config().NodeID)
-	if isFromPeer(ctx) && originNodeID == d.config().NodeID {
-		return errors.New("open target: a peer cannot name this node as the origin")
-	}
-	originNodeName := cmp.Or(strings.TrimSpace(req.GetOriginNodeName()), d.config().Name)
-
 	if !d.openTargets.markRelayed(eventID) {
 		return stream.Send(protocol.TypeOpenTargetResult, env.GetId(), &protocol.OpenTargetResult{
 			Delivered:   false,
@@ -471,38 +715,7 @@ func (d *Daemon) handleOpenTarget(ctx context.Context, stream *transport.Stream,
 		NoTunnel:       req.GetNoTunnel(),
 	}
 
-	localOnlySSH := !d.peerVisibleNode(originNodeID) || (ev.GetSessionId() != "" && d.isLocalSSHSession(ev.GetSessionId()))
-	peerPush := fromPeer || req.GetHops() > 0 || localOnlySSH
-	total := d.openTargets.publish(ev, peerPush)
-
-	// Push fallback when no local or pull-stream subscriber matched yet (for
-	// example, reverse one-way trust where a watching peer lets this node in).
-	// Never push local-only SSH events to mesh peers.
-	if total == 0 && !localOnlySSH && req.GetHops() < maxHops {
-		nextHops := req.GetHops() + 1
-		for peerNodeID := range d.routing() {
-			if peerNodeID == "" || d.local(peerNodeID) || peerNodeID == originNodeID {
-				continue
-			}
-			fctx, cancel := context.WithTimeout(ctx, openPushForwardWait)
-			res, ferr := forward[*protocol.OpenTargetResult](fctx, d, protocol.TypeOpenTarget, &protocol.OpenTarget{
-				NodeId:         peerNodeID,
-				SessionId:      ev.GetSessionId(),
-				OriginNodeId:   originNodeID,
-				OriginNodeName: originNodeName,
-				Kind:           kind,
-				Target:         target,
-				NoTunnel:       ev.GetNoTunnel(),
-				EventId:        eventID,
-				Hops:           nextHops,
-			})
-			cancel()
-			if ferr == nil && res != nil && res.GetDelivered() {
-				total += max(int(res.GetSubscribers()), 1)
-			}
-		}
-	}
-
+	total := d.deliverOpenTarget(ctx, ev, peerCall, req.GetHops(), !ahpLocal)
 	return stream.Send(protocol.TypeOpenTargetResult, env.GetId(), &protocol.OpenTargetResult{
 		Delivered:   total > 0,
 		Subscribers: int32(total),
@@ -518,23 +731,25 @@ func (d *Daemon) handleWatchOpenTargets(ctx context.Context, stream *transport.S
 	if err := d.denyPeerRequest(ctx, req); err != nil {
 		return err
 	}
+	ahpLocal := isLocalOnlyAHP(ctx)
+	if ahpLocal && !d.local(req.GetNodeId()) {
+		return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
+	}
 	if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) {
-		if isLocalOnlyAHP(ctx) {
-			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
-		}
 		return d.relayWatchOpenTargets(ctx, req, stream, env.GetId())
 	}
 
-	isPeerSub := fromPeer || req.GetLocalOnly()
-	sub := d.openTargets.subscribe(strings.TrimSpace(req.GetSessionId()), isPeerSub)
+	peerCall := fromPeer || isFromPeer(ctx)
+	localOnly := peerCall || req.GetLocalOnly() || ahpLocal
+	sub := d.openTargets.subscribe(strings.TrimSpace(req.GetSessionId()), peerCall, localOnly, ahpLocal)
 	defer func() {
 		d.openTargets.unsubscribe(sub.id)
-		if !isPeerSub {
+		if !peerCall && !localOnly {
 			d.reconcilePeerOpenWatches(d.ctx, false)
 		}
 	}()
 
-	if !isPeerSub {
+	if !peerCall && !localOnly {
 		d.reconcilePeerOpenWatches(ctx, true)
 	}
 
@@ -562,10 +777,10 @@ func (d *Daemon) handleWatchOpenTargets(ctx context.Context, stream *transport.S
 // remoteOpenOrigin is the origin of an open event that came from the node
 // from. A front-end opens what originates on its own machine as it is, without
 // fetching or checking it, so another node is never believed when it names
-// this one.
+// this one or a local-only SSH host.
 func (d *Daemon) remoteOpenOrigin(claimed, from string) string {
 	claimed = strings.TrimSpace(claimed)
-	if claimed == "" || claimed == d.config().NodeID {
+	if claimed == "" || d.local(claimed) || !d.peerVisibleNode(claimed) {
 		return from
 	}
 	return claimed
@@ -578,6 +793,12 @@ func (d *Daemon) relayWatchOpenTargets(ctx context.Context, req *protocol.WatchO
 	node, err := d.node(req.GetNodeId())
 	if err != nil {
 		return err
+	}
+	if node.GetRevision() < protocol.RevisionOpenAndAtomicCopy {
+		return &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "remote open targets require an updated daemon on the target node",
+		}
 	}
 	openCtx, openCancel := context.WithTimeout(ctx, 15*time.Second)
 	peer, err := d.peerStream(openCtx, node)
@@ -618,19 +839,105 @@ func (d *Daemon) relayWatchOpenTargets(ctx context.Context, req *protocol.WatchO
 			return rerr
 		}
 		if !ev.GetReady() {
-			if isTunnel {
+			if isTunnel || req.GetLocalOnly() {
 				ev = proto.CloneOf(ev)
 				ev.OriginNodeId = node.GetId()
 				if ev.GetOriginNodeName() == "" {
 					ev.OriginNodeName = node.GetName()
 				}
-			} else if origin := d.remoteOpenOrigin(ev.GetOriginNodeId(), node.GetId()); origin != ev.GetOriginNodeId() {
-				ev = proto.CloneOf(ev)
-				ev.OriginNodeId = origin
+			} else {
+				origin := d.remoteOpenOrigin(ev.GetOriginNodeId(), node.GetId())
+				if origin != node.GetId() {
+					if r, ok := d.routing()[origin]; ok && r.via != node.GetId() {
+						origin = node.GetId()
+					} else if _, direct := d.peers.get(origin); direct {
+						origin = node.GetId()
+					}
+				}
+				if origin != ev.GetOriginNodeId() {
+					ev = proto.CloneOf(ev)
+					ev.OriginNodeId = origin
+				}
 			}
 		}
 		if serr := clientStream.Send(protocol.TypeOpenTargetEvent, reqID, ev); serr != nil {
 			return serr
 		}
 	}
+}
+
+func (d *Daemon) serveHookOpen(ctx context.Context, conn net.Conn, s *session.Session, raw json.RawMessage) {
+	writeReply := func(reply hookReply) {
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		_ = json.NewEncoder(conn).Encode(reply)
+	}
+	var in agentcli.AgentOpenInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		writeReply(hookReply{Decision: protocol.DecisionDeny, Message: "invalid open request"})
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(in.Kind))
+	switch kind {
+	case protocol.OpenKindURL, protocol.OpenKindFile:
+	default:
+		writeReply(hookReply{Decision: protocol.DecisionDeny, Message: fmt.Sprintf("unsupported open kind %q", in.Kind)})
+		return
+	}
+	target := strings.TrimSpace(in.Target)
+	if target == "" {
+		writeReply(hookReply{Decision: protocol.DecisionDeny, Message: "empty open target"})
+		return
+	}
+	boxed := d.sandboxed(s.ID())
+	if boxed && kind == protocol.OpenKindFile {
+		cleanTarget := filepath.Clean(target)
+		if real, err := filepath.EvalSymlinks(cleanTarget); err == nil {
+			cleanTarget = real
+		}
+		proj := strings.TrimSpace(s.Info().GetProject())
+		var roots []string
+		if proj != "" {
+			roots = append(roots, proj)
+			roots = append(roots, d.projectDirs(proj)...)
+		}
+		if wt := strings.TrimSpace(s.Info().GetWorktree().GetPath()); wt != "" {
+			roots = append(roots, wt)
+		}
+		allowed := false
+		for _, root := range roots {
+			r := filepath.Clean(root)
+			if realRoot, err := filepath.EvalSymlinks(r); err == nil {
+				r = realRoot
+			}
+			if pathscope.Within(cleanTarget, r) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			writeReply(hookReply{Decision: protocol.DecisionDeny, Message: "a sandboxed session cannot open files outside its workspace"})
+			return
+		}
+	}
+
+	ev := &protocol.OpenTargetEvent{
+		EventId:        newOpenEventID(),
+		SessionId:      s.ID(),
+		OriginNodeId:   d.config().NodeID,
+		OriginNodeName: d.config().Name,
+		Kind:           kind,
+		Target:         target,
+		NoTunnel:       in.NoTunnel,
+	}
+	d.openTargets.markRelayed(ev.GetEventId())
+	total := d.deliverOpenTarget(ctx, ev, false, 0, true)
+	if total > 0 {
+		writeReply(hookReply{Decision: protocol.DecisionAllow})
+		return
+	}
+	if boxed {
+		writeReply(hookReply{Decision: protocol.DecisionDeny, Message: "no connected Mako client is watching this sandboxed session"})
+		return
+	}
+	writeReply(hookReply{})
 }

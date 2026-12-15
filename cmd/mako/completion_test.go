@@ -403,7 +403,7 @@ func TestCompleteEngine(t *testing.T) {
 			prev:          []string{"open"},
 			cur:           "--",
 			wantDirective: directiveNone,
-			wantExact:     []string{"--env", "--json", "--listen", "--no-tunnel", "--node", "--session", "--shell", "--tunnel-timeout", "--wait"},
+			wantExact:     []string{"--allow-unsafe", "--env", "--json", "--listen", "--no-tunnel", "--node", "--session", "--shell", "--tunnel-timeout", "--wait"},
 		},
 		{
 			name:          "open shell choices",
@@ -417,7 +417,7 @@ func TestCompleteEngine(t *testing.T) {
 			prev:          []string{"cp"},
 			cur:           "-",
 			wantDirective: directiveNone,
-			wantExact:     []string{"--json", "-R", "-r"},
+			wantExact:     []string{"--json", "-R", "-p", "-r"},
 		},
 		{
 			name:          "meta subcommands",

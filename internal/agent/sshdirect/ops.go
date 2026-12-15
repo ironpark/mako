@@ -62,10 +62,11 @@ for e in it:
         is_dir = e.is_dir(follow_symlinks=True)
         size = 0 if is_dir else st.st_size
         mtime = int(st.st_mtime)
+        mode = st.st_mode & 0o777
     except OSError:
-        is_dir, is_link, size, mtime = False, e.is_symlink(), 0, 0
+        is_dir, is_link, size, mtime, mode = False, e.is_symlink(), 0, 0, 0
     name = e.name.replace("\n", "")
-    print(f"E\t{1 if is_dir else 0}\t{1 if is_link else 0}\t{size}\t{mtime}\t{name}")
+    print(f"E\t{1 if is_dir else 0}\t{1 if is_link else 0}\t{size}\t{mtime}\t{mode}\t{name}")
 PY
 else
   for _f in "$_abs"/* "$_abs"/.[!.]* "$_abs"/..?*; do
@@ -74,7 +75,7 @@ else
     _d=0; [ -d "$_f" ] && _d=1
     _l=0; [ -L "$_f" ] && _l=1
     _s=0; [ "$_d" = "0" ] && _s="$(wc -c < "$_f" 2>/dev/null | tr -d ' ' || echo 0)"
-    printf 'E\t%%s\t%%s\t%%s\t0\t%%s\n' "$_d" "$_l" "$_s" "$_n"
+    printf 'E\t%%s\t%%s\t%%s\t0\t0\t%%s\n' "$_d" "$_l" "$_s" "$_n"
   done
 fi`, sshremote.RemotePathPrelude, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
 
@@ -96,17 +97,26 @@ func parseListDirOutput(raw, fallbackPath string) *protocol.Dir {
 		if !strings.HasPrefix(line, "E\t") {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 6)
-		if len(parts) < 6 || parts[5] == "" {
+		parts := strings.SplitN(line, "\t", 7)
+		var namePart string
+		var mode uint64
+		if len(parts) == 7 {
+			mode, _ = strconv.ParseUint(parts[5], 10, 32)
+			namePart = parts[6]
+		} else if len(parts) == 6 {
+			namePart = parts[5]
+		}
+		if namePart == "" {
 			continue
 		}
 		size, _ := strconv.ParseInt(parts[3], 10, 64)
 		mtime, _ := strconv.ParseInt(parts[4], 10, 64)
 		entry := &protocol.DirEntry{
-			Name: parts[5],
+			Name: namePart,
 			Dir:  parts[1] == "1",
 			Link: parts[2] == "1",
 			Size: size,
+			Mode: uint32(mode) & 0o777,
 		}
 		if mtime > 0 {
 			entry.ModTime = timestamppb.New(time.Unix(mtime, 0))
@@ -141,25 +151,31 @@ if command -v python3 >/dev/null 2>&1; then
   python3 - "$_p" <<'PY'
 import os, sys
 st = os.stat(sys.argv[1])
-print(f"{st.st_size}\t{int(st.st_mtime)}\t{os.path.realpath(sys.argv[1])}")
+print(f"{st.st_size}\t{int(st.st_mtime)}\t{st.st_mode & 0o777}\t{os.path.realpath(sys.argv[1])}")
 PY
 else
   _sz="$(wc -c < "$_p" | tr -d ' ')"
-  printf '%%s\t0\t%%s\n' "$_sz" "$_p"
+  printf '%%s\t0\t0\t%%s\n' "$_sz" "$_p"
 fi`, sshremote.ShellQuote(target), sshremote.ShellExpandRemotePath("_p", `"$HOME"`))
 
 	statOut, err := sshremote.RunSSH(ctx, h, controlPath, statScript)
 	if err != nil {
 		return nil, err
 	}
-	parts := strings.SplitN(strings.TrimSpace(string(statOut)), "\t", 3)
+	parts := strings.SplitN(strings.TrimSpace(string(statOut)), "\t", 4)
 	if len(parts) < 2 {
 		return nil, fmt.Errorf("failed to stat remote file %q", target)
 	}
 	size, _ := strconv.ParseInt(parts[0], 10, 64)
 	mtime, _ := strconv.ParseInt(parts[1], 10, 64)
+	var fileMode uint64
 	resolvedPath := target
-	if len(parts) == 3 && parts[2] != "" {
+	if len(parts) == 4 {
+		fileMode, _ = strconv.ParseUint(parts[2], 10, 32)
+		if parts[3] != "" {
+			resolvedPath = parts[3]
+		}
+	} else if len(parts) == 3 && parts[2] != "" {
 		resolvedPath = parts[2]
 	}
 
@@ -195,6 +211,7 @@ fi`, sshremote.ShellQuote(resolvedPath), sshremote.ShellExpandRemotePath("_p", `
 	res := &protocol.File{
 		Path: resolvedPath,
 		Size: size,
+		Mode: uint32(fileMode) & 0o777,
 	}
 	if mtime > 0 {
 		res.ModTime = timestamppb.New(time.Unix(mtime, 0))
@@ -241,12 +258,16 @@ cat >> "$_p"
 _sz="$(wc -c < "$_p" | tr -d ' ')"
 printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
 	} else {
+		chmodCmd := ""
+		if perm := req.GetMode() & 0o777; perm != 0 {
+			chmodCmd = fmt.Sprintf(" && chmod %o \"$_tmp\"", perm)
+		}
 		script = fmt.Sprintf(`_p=%s
 mkdir -p -- "$(dirname -- "$_p")"
 _tmp="$_p.mako.tmp.$$"
-cat > "$_tmp" && mv -f -- "$_tmp" "$_p"
+(umask 077 && cat > "$_tmp")%s && mv -f -- "$_tmp" "$_p"
 _sz="$(wc -c < "$_p" | tr -d ' ')"
-printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target))
+printf '%%s\n' "$_sz"`, sshremote.ShellQuote(target), chmodCmd)
 	}
 	out, err := sshremote.RunSSHStdin(ctx, h, controlPath, script, bytes.NewReader(req.GetData()))
 	if err != nil {

@@ -12,26 +12,31 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
+	"github.com/ironpark/mako/internal/sys/pathscope"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 const cpCmdUsage = `Usage:
-  mako cp [-r|-R] [--json] <src>... <dst>
+  mako cp [-r|-R] [-p] [--json] <src>... <dst>
 
 Copy files and directories atomically between local paths and remote Mako nodes
-using scp-style <node>:<path> endpoints.
+using scp-style <node>:<path> (or ssh:<id>:<path>) endpoints.
 
 Examples:
   mako cp ./artifact.tar.gz build-box:~/releases/
-  mako cp build-box:/var/log/app.log ./app.log
-  mako cp -r laptop:~/project/dist prod:/srv/www/dist
+  mako cp ssh:prod:/var/log/app.log ./app.log
+  mako cp -rp laptop:~/project/dist prod:/srv/www/dist
 `
 
 const defaultCpChunkSize = 2 << 20 // 2 MiB per ReadFile/WriteFile RPC
@@ -69,36 +74,75 @@ type cpOptions struct {
 	afterChunk func(dst string, offset int64) error // test hook for mid-transfer failure injection
 }
 
+func cpIsOfflineArgs(args []string) bool {
+	fs := flag.NewFlagSet("cp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	_ = fs.Bool("r", false, "")
+	_ = fs.Bool("R", false, "")
+	_ = fs.Bool("p", false, "")
+	_ = fs.Bool("json", false, "")
+	_, err := parseFlagsBeforeDashDash(fs, args)
+	return errors.Is(err, flag.ErrHelp)
+}
+
+func cpOfflineCmd(stdout io.Writer) error {
+	_, err := io.WriteString(stdout, cpCmdUsage)
+	return err
+}
+
 func cpCmd(ctx context.Context, c *client.Client, args []string, stdout, stderr io.Writer) error {
-	return runCp(ctx, c, cpOptions{}, args, stdout, stderr)
+	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runCp(sigCtx, c, cpOptions{}, args, stdout, stderr)
+}
+
+func ensureStrictNodeRevision(local *protocol.Node, nodes []*protocol.Node, targetNodeID string, minRev uint32, feature string) error {
+	min := int64(minRev)
+	if local != nil && local.GetRevision() < min {
+		return fmt.Errorf("local daemon runs protocol revision %d (need >= %d for %s); upgrade and restart makod",
+			local.GetRevision(), minRev, feature)
+	}
+	if targetNodeID == "" || (local != nil && local.GetId() == targetNodeID) {
+		return nil
+	}
+	for _, n := range nodes {
+		if n.GetId() != targetNodeID {
+			continue
+		}
+		if rev := n.GetRevision(); rev < min {
+			name := cmp.Or(n.GetName(), targetNodeID)
+			return fmt.Errorf("node %s runs protocol revision %d (need >= %d for %s); upgrade and restart makod on that node",
+				name, rev, minRev, feature)
+		}
+		return nil
+	}
+	return nil
 }
 
 func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string, stdout, stderr io.Writer) error {
-	for _, a := range args {
-		if a == "--" {
-			break
-		}
-		if a == "-h" || a == "--help" || a == "help" {
-			_, err := io.WriteString(stdout, cpCmdUsage)
-			return err
-		}
-	}
-
 	fs := flag.NewFlagSet("cp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {}
 	recLower := fs.Bool("r", false, "copy directories recursively")
 	recUpper := fs.Bool("R", false, "copy directories recursively")
+	preserveFlag := fs.Bool("p", false, "preserve file permissions and modification times")
 	asJSON := fs.Bool("json", false, "output JSON")
 
 	pos, err := parseFlagsBeforeDashDash(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, cpCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) < 2 {
-		return errors.New("cp requires at least one source and a destination (usage: mako cp [-r] <src>... <dst>)")
+		return errors.New("cp requires at least one source and a destination (usage: mako cp [-r] [-p] <src>... <dst>)")
 	}
 
 	recursive := *recLower || *recUpper
+	preserve := *preserveFlag
 	chunkSize := opts.chunkSize
 	if chunkSize <= 0 {
 		chunkSize = defaultCpChunkSize
@@ -134,28 +178,42 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 		hasRemote = true
 	}
 
+	localID := ""
+	if c != nil && c.Node() != nil {
+		localID = c.Node().GetId()
+	}
+
 	eng := &cpEngine{
-		c:          c,
-		chunkSize:  chunkSize,
-		cwd:        cwd,
-		afterChunk: opts.afterChunk,
-		remoteHome: map[string]string{},
+		c:           c,
+		localNodeID: localID,
+		chunkSize:   chunkSize,
+		cwd:         cwd,
+		preserve:    preserve,
+		stderr:      stderr,
+		afterChunk:  opts.afterChunk,
+		remoteHome:  map[string]string{},
+		nodeOS:      map[string]string{},
 	}
 
 	if hasRemote {
 		if c == nil {
 			return errors.New("cp: remote endpoint requires a daemon connection")
 		}
-		localID := ""
-		if c.Node() != nil {
-			localID = c.Node().GetId()
-		}
 		nodes, err := c.Nodes(ctx)
 		if err != nil {
 			return err
 		}
-		checkedRev := map[string]bool{}
-		resolveRemote := func(ep *cpEndpoint) error {
+		for _, n := range nodes {
+			if id := n.GetId(); id != "" {
+				eng.nodeOS[id] = strings.ToLower(strings.TrimSpace(n.GetOs()))
+			}
+		}
+		if c.Node() != nil && localID != "" {
+			eng.nodeOS[localID] = strings.ToLower(strings.TrimSpace(c.Node().GetOs()))
+		}
+		checkedSrcRev := map[string]bool{}
+		checkedDstRev := map[string]bool{}
+		resolveRemote := func(ep *cpEndpoint, isDst bool) error {
 			if !ep.Remote {
 				return nil
 			}
@@ -167,11 +225,21 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 				return fmt.Errorf("node %q in %q matches %d nodes; give more of its ID", ep.NodeRef, ep.Raw, count)
 			}
 			ep.NodeID = id
-			if id != localID && !checkedRev[id] {
+			if isDst {
+				// Remote atomic temp-and-replace requires RevisionOpenAndAtomicCopy
+				// (FileOp.Replace + WriteFile.Mode). Gate upfront before uploading
+				// any .mako-cp-*.tmp chunks.
+				if !checkedDstRev[id] {
+					if err := ensureStrictNodeRevision(c.Node(), nodes, id, protocol.RevisionOpenAndAtomicCopy, "cp"); err != nil {
+						return err
+					}
+					checkedDstRev[id] = true
+				}
+			} else if id != localID && !checkedSrcRev[id] {
 				if err := ensureRevisionSupport(ctx, c, id, protocol.RevisionTransfers, "cp"); err != nil {
 					return err
 				}
-				checkedRev[id] = true
+				checkedSrcRev[id] = true
 			}
 			resolved, err := eng.resolveRemotePath(ctx, id, ep.Path)
 			if err != nil {
@@ -181,11 +249,11 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 			return nil
 		}
 		for i := range srcs {
-			if err := resolveRemote(&srcs[i]); err != nil {
+			if err := resolveRemote(&srcs[i], false); err != nil {
 				return err
 			}
 		}
-		if err := resolveRemote(&dst); err != nil {
+		if err := resolveRemote(&dst, true); err != nil {
 			return err
 		}
 	}
@@ -235,34 +303,54 @@ func runCp(ctx context.Context, c *client.Client, opts cpOptions, args []string,
 	return nil
 }
 
-// parseCpEndpoint splits raw into either a local path endpoint or a remote
-// <node>:<path> endpoint. Windows drive paths (C:\..., C:/..., D:rel), UNC
-// paths (\\server\share), and paths containing '/' or '\' before the first ':'
-// (such as ./foo:bar or /tmp/a:b) are always parsed as local paths.
-func parseCpEndpoint(raw string) (cpEndpoint, error) {
-	if strings.TrimSpace(raw) == "" {
-		return cpEndpoint{}, errors.New("empty path argument")
-	}
-	if isWindowsDrivePath(raw) || isWindowsUNCPath(raw) {
-		return cpEndpoint{
-			Raw:           raw,
-			Path:          raw,
-			TrailingSlash: hasTrailingPathSep(raw),
-		}, nil
+// splitRemoteNodePrefix splits `<node>:<path>` and `ssh:<id>:<path>` endpoints,
+// returning ok=false when raw is a local path (including Windows drive letters,
+// UNC paths, `~` paths, or paths with `/` or `\` before the node prefix).
+func splitRemoteNodePrefix(raw string) (nodeRef, remotePath string, hasLeadingColon, ok bool) {
+	if isWindowsDrivePath(raw) || isWindowsUNCPath(raw) || strings.HasPrefix(raw, "~") {
+		return "", "", false, false
 	}
 	colon := strings.IndexByte(raw, ':')
-	if colon <= 0 || strings.ContainsAny(raw[:colon], `/\`) || raw[0] == '~' {
-		if colon == 0 {
-			return cpEndpoint{}, fmt.Errorf("missing node name before ':' in %q (use ./%s for a local file)", raw, raw)
+	if colon < 0 {
+		return "", "", false, false
+	}
+	if colon == 0 {
+		return "", "", true, false
+	}
+	firstPrefix := raw[:colon]
+	if strings.ContainsAny(firstPrefix, `/\`) {
+		return "", "", false, false
+	}
+	rest := raw[colon+1:]
+	if firstPrefix == strings.TrimSuffix(config.SSHNodePrefix, ":") && !strings.HasPrefix(rest, "//") {
+		if colon2 := strings.IndexByte(rest, ':'); colon2 == 0 {
+			return "", "", true, false
+		} else if colon2 > 0 && !strings.ContainsAny(rest[:colon2], `/\`) {
+			return raw[:colon+1+colon2], rest[colon2+1:], false, true
 		}
+	}
+	return firstPrefix, rest, false, true
+}
+
+// parseCpEndpoint splits raw into either a local path endpoint or a remote
+// <node>:<path> / ssh:<id>:<path> endpoint. Windows drive paths (C:\..., C:/...,
+// D:rel), UNC paths (\\server\share), and paths containing '/' or '\' before the
+// first ':' (such as ./foo:bar or /tmp/a:b) are always parsed as local paths.
+func parseCpEndpoint(raw string) (cpEndpoint, error) {
+	if strings.TrimSpace(raw) == "" || strings.ContainsRune(raw, 0) {
+		return cpEndpoint{}, errors.New("empty or invalid path argument")
+	}
+	nodeRef, remotePath, leadingColon, isRemote := splitRemoteNodePrefix(raw)
+	if leadingColon {
+		return cpEndpoint{}, fmt.Errorf("missing node name before ':' in %q (use ./%s for a local file)", raw, raw)
+	}
+	if !isRemote {
 		return cpEndpoint{
 			Raw:           raw,
 			Path:          raw,
 			TrailingSlash: hasTrailingPathSep(raw),
 		}, nil
 	}
-	nodeRef := raw[:colon]
-	remotePath := raw[colon+1:]
 	trailing := hasTrailingPathSep(remotePath)
 	if remotePath == "" {
 		remotePath = "~"
@@ -286,6 +374,9 @@ func hasTrailingPathSep(p string) bool {
 }
 
 func resolveLocalCpPath(raw, cwd string) (string, error) {
+	if strings.ContainsRune(raw, 0) {
+		return "", fmt.Errorf("invalid NUL byte in path %q", raw)
+	}
 	expanded := expandHome(raw)
 	if !filepath.IsAbs(expanded) {
 		expanded = filepath.Join(cwd, expanded)
@@ -294,19 +385,42 @@ func resolveLocalCpPath(raw, cwd string) (string, error) {
 }
 
 type endpointStat struct {
-	exists bool
-	isDir  bool
-	size   int64
-	perm   fs.FileMode
-	dir    *protocol.Dir // cached listing when stat came from ListDir on a remote directory
+	exists  bool
+	isDir   bool
+	size    int64
+	perm    fs.FileMode
+	modTime time.Time
+	dir     *protocol.Dir // cached listing when stat came from ListDir on a remote directory
 }
 
 type cpEngine struct {
-	c          *client.Client
-	chunkSize  int64
-	cwd        string
-	afterChunk func(dst string, offset int64) error
-	remoteHome map[string]string
+	c           *client.Client
+	localNodeID string
+	chunkSize   int64
+	cwd         string
+	preserve    bool
+	stderr      io.Writer
+	afterChunk  func(dst string, offset int64) error
+	remoteHome  map[string]string
+	nodeOS      map[string]string
+}
+
+func (e *cpEngine) warnSkip(format string, args ...any) {
+	if e != nil && e.stderr != nil {
+		fmt.Fprintf(e.stderr, "mako cp: "+format+"\n", args...)
+	}
+}
+
+func (e *cpEngine) isWindowsRemote(nodeID string, paths ...string) bool {
+	if e != nil && e.nodeOS[nodeID] == "windows" {
+		return true
+	}
+	for _, p := range paths {
+		if isWindowsStylePath(p) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *cpEngine) nodeHome(ctx context.Context, nodeID string) (string, error) {
@@ -326,6 +440,9 @@ func (e *cpEngine) nodeHome(ctx context.Context, nodeID string) (string, error) 
 }
 
 func (e *cpEngine) resolveRemotePath(ctx context.Context, nodeID, raw string) (string, error) {
+	if strings.ContainsRune(raw, 0) {
+		return "", fmt.Errorf("invalid NUL byte in remote path %q", raw)
+	}
 	p := strings.TrimSpace(raw)
 	if p == "" || p == "~" {
 		return e.nodeHome(ctx, nodeID)
@@ -423,8 +540,25 @@ func isRemoteNotExistErr(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "no such file or directory") ||
 		strings.Contains(msg, "file does not exist") ||
+		strings.Contains(msg, "file not found:") ||
+		strings.Contains(msg, "not a directory:") ||
 		strings.Contains(msg, "the system cannot find the file specified") ||
 		strings.Contains(msg, "the system cannot find the path specified")
+}
+
+func isRemoteSkippableEntryErr(err error, isLink bool) bool {
+	if err == nil {
+		return false
+	}
+	if isLink && isRemoteNotExistErr(err) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "file not found:") ||
+		strings.Contains(msg, "no such device or address") ||
+		strings.Contains(msg, "is a socket") ||
+		strings.Contains(msg, "operation not supported") ||
+		strings.Contains(msg, "invalid argument")
 }
 
 func (e *cpEngine) statEndpoint(ctx context.Context, ep cpEndpoint) (endpointStat, error) {
@@ -437,10 +571,11 @@ func (e *cpEngine) statEndpoint(ctx context.Context, ep cpEndpoint) (endpointSta
 			return endpointStat{}, err
 		}
 		return endpointStat{
-			exists: true,
-			isDir:  info.IsDir(),
-			size:   info.Size(),
-			perm:   info.Mode().Perm(),
+			exists:  true,
+			isDir:   info.IsDir(),
+			size:    info.Size(),
+			perm:    info.Mode().Perm(),
+			modTime: info.ModTime(),
 		}, nil
 	}
 	return e.statRemote(ctx, ep.NodeID, ep.ResolvedPath)
@@ -448,48 +583,156 @@ func (e *cpEngine) statEndpoint(ctx context.Context, ep cpEndpoint) (endpointSta
 
 func (e *cpEngine) statRemote(ctx context.Context, nodeID, remotePath string) (endpointStat, error) {
 	// 1. Probe as directory via ListDir (also caches children when it is a directory).
-	if dir, err := e.c.ListDir(ctx, &protocol.ListDir{NodeId: nodeID, Path: remotePath}); err == nil {
+	dir, err := e.c.ListDir(ctx, &protocol.ListDir{NodeId: nodeID, Path: remotePath})
+	if err == nil {
 		return endpointStat{exists: true, isDir: true, dir: dir}, nil
-	} else {
-		// 2. Check parent directory listing when readable.
-		parent, base := splitRemoteParentBase(remotePath)
-		if base != "" && parent != "" && parent != remotePath {
-			if pdir, perr := e.c.ListDir(ctx, &protocol.ListDir{NodeId: nodeID, Path: parent}); perr == nil {
+	}
+
+	// 2. Check parent directory listing when readable.
+	parent, base := splitRemoteParentBase(remotePath)
+	if base != "" && parent != "" && parent != remotePath {
+		if pdir, perr := e.c.ListDir(ctx, &protocol.ListDir{NodeId: nodeID, Path: parent}); perr == nil {
+			var matched *protocol.DirEntry
+			for _, entry := range pdir.GetEntries() {
+				if entry.GetName() == base {
+					matched = entry
+					break
+				}
+			}
+			if matched == nil && e.isWindowsRemote(nodeID, remotePath, pdir.GetPath()) {
 				for _, entry := range pdir.GetEntries() {
-					if entry.GetName() == base {
-						if entry.GetDir() {
-							return endpointStat{}, err
-						}
-						return endpointStat{
-							exists: true,
-							isDir:  false,
-							size:   entry.GetSize(),
-						}, nil
+					if strings.EqualFold(entry.GetName(), base) {
+						matched = entry
+						break
 					}
 				}
-				return endpointStat{exists: false}, nil
 			}
-		}
-		// 3. Fallback when parent directory is not listable (e.g. 0711 /home): probe ReadFile.
-		piece, rerr := e.c.ReadFile(ctx, &protocol.ReadFile{
-			NodeId: nodeID,
-			Path:   remotePath,
-			Offset: 0,
-			Raw:    true,
-			Max:    1,
-		})
-		if rerr == nil {
-			return endpointStat{
-				exists: true,
-				isDir:  false,
-				size:   piece.GetSize(),
-			}, nil
-		}
-		if isRemoteNotExistErr(rerr) && isRemoteNotExistErr(err) {
+			if matched != nil {
+				if matched.GetDir() {
+					return endpointStat{}, err
+				}
+				return endpointStat{
+					exists:  true,
+					isDir:   false,
+					size:    matched.GetSize(),
+					perm:    fs.FileMode(matched.GetMode() & 0o777),
+					modTime: protocol.TimeOf(matched.GetModTime()),
+				}, nil
+			}
 			return endpointStat{exists: false}, nil
 		}
-		return endpointStat{}, rerr
 	}
+
+	// 3. Fallback when parent directory is not listable (e.g. 0711 /home): probe ReadFile.
+	piece, rerr := e.c.ReadFile(ctx, &protocol.ReadFile{
+		NodeId: nodeID,
+		Path:   remotePath,
+		Offset: 0,
+		Raw:    true,
+		Max:    1,
+	})
+	if rerr == nil {
+		return endpointStat{
+			exists:  true,
+			isDir:   false,
+			size:    piece.GetSize(),
+			perm:    fs.FileMode(piece.GetMode() & 0o777),
+			modTime: protocol.TimeOf(piece.GetModTime()),
+		}, nil
+	}
+	if isRemoteNotExistErr(rerr) && isRemoteNotExistErr(err) {
+		return endpointStat{exists: false}, nil
+	}
+	return endpointStat{}, rerr
+}
+
+func (e *cpEngine) effectiveNodeID(ep cpEndpoint) string {
+	if ep.Remote {
+		return ep.NodeID
+	}
+	return e.localNodeID
+}
+
+func evalLocalPathExistingPrefix(p string) string {
+	clean := filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(real)
+	}
+	var suffix []string
+	cur := clean
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			out := filepath.Clean(real)
+			for i := len(suffix) - 1; i >= 0; i-- {
+				out = filepath.Join(out, suffix[i])
+			}
+			return out
+		}
+	}
+}
+
+func (e *cpEngine) sameEndpointFile(src, dst cpEndpoint, dstPath string) bool {
+	srcNode := e.effectiveNodeID(src)
+	dstNode := e.effectiveNodeID(dst)
+	onSameNode := (!src.Remote && !dst.Remote) || (srcNode != "" && srcNode == dstNode)
+	if !onSameNode {
+		return false
+	}
+	onLocalMachine := (!src.Remote && !dst.Remote) || (e.localNodeID != "" && srcNode == e.localNodeID)
+	if onLocalMachine {
+		p1 := filepath.Clean(src.ResolvedPath)
+		p2 := filepath.Clean(dstPath)
+		if p1 == p2 || (runtime.GOOS == "windows" && strings.EqualFold(p1, p2)) {
+			return true
+		}
+		r1 := evalLocalPathExistingPrefix(p1)
+		r2 := evalLocalPathExistingPrefix(p2)
+		if r1 == r2 || (runtime.GOOS == "windows" && strings.EqualFold(r1, r2)) {
+			return true
+		}
+		info1, err1 := os.Stat(p1)
+		info2, err2 := os.Stat(p2)
+		return err1 == nil && err2 == nil && os.SameFile(info1, info2)
+	}
+	c1, _ := canonicalRemotePath(src.ResolvedPath)
+	c2, _ := canonicalRemotePath(dstPath)
+	if c1 == "" || c2 == "" {
+		return false
+	}
+	if e.isWindowsRemote(srcNode, src.ResolvedPath, dstPath) {
+		return strings.EqualFold(c1, c2)
+	}
+	return c1 == c2
+}
+
+func (e *cpEngine) sameOrDescendantEndpointDir(src, dst cpEndpoint, dstDir string) bool {
+	srcNode := e.effectiveNodeID(src)
+	dstNode := e.effectiveNodeID(dst)
+	onSameNode := (!src.Remote && !dst.Remote) || (srcNode != "" && srcNode == dstNode)
+	if !onSameNode {
+		return false
+	}
+	onLocalMachine := (!src.Remote && !dst.Remote) || (e.localNodeID != "" && srcNode == e.localNodeID)
+	if onLocalMachine {
+		cleanSrc := filepath.Clean(src.ResolvedPath)
+		cleanDst := filepath.Clean(dstDir)
+		if pathscope.Within(cleanDst, cleanSrc) || localPathWithinRoot(cleanDst, cleanSrc) {
+			return true
+		}
+		pSrc := evalLocalPathExistingPrefix(cleanSrc)
+		pDst := evalLocalPathExistingPrefix(cleanDst)
+		return pathscope.Within(pDst, pSrc) || localPathWithinRoot(pDst, pSrc)
+	}
+	if e.isWindowsRemote(srcNode, src.ResolvedPath, dstDir) {
+		return remotePathWithinRoot(strings.ToLower(dstDir), strings.ToLower(src.ResolvedPath))
+	}
+	return remotePathWithinRoot(dstDir, src.ResolvedPath)
 }
 
 func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat endpointStat, multiSrc, recursive bool) (cpItemResult, error) {
@@ -518,10 +761,10 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 		} else if dst.TrailingSlash || multiSrc {
 			return cpItemResult{}, fmt.Errorf("destination directory %q does not exist", dst.Raw)
 		}
-		if sameEndpointFile(src, dst, targetPath) {
+		if e.sameEndpointFile(src, dst, targetPath) {
 			return cpItemResult{}, fmt.Errorf("%q and %q refer to the same file", src.Raw, dst.Raw)
 		}
-		n, err := e.copySingleFile(ctx, src, src.ResolvedPath, srcStat.perm, dst, targetPath)
+		n, err := e.copySingleFile(ctx, src, src.ResolvedPath, srcStat.perm, srcStat.modTime, dst, targetPath)
 		if err != nil {
 			return cpItemResult{}, err
 		}
@@ -544,7 +787,7 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 			targetDir = joinTargetPath(dst.Remote, dst.ResolvedPath, base)
 		}
 	}
-	if sameOrDescendantEndpointDir(src, dst, targetDir) {
+	if e.sameOrDescendantEndpointDir(src, dst, targetDir) {
 		return cpItemResult{}, fmt.Errorf("cannot copy directory %q into itself (%q)", src.Raw, targetDir)
 	}
 
@@ -555,10 +798,30 @@ func (e *cpEngine) copySource(ctx context.Context, src, dst cpEndpoint, dstStat 
 	return res, nil
 }
 
-// plainEntryName reports whether name is one path element on every platform a
-// copy may write to.
+// plainEntryName reports whether name is strictly one clean path segment across
+// Unix and Windows (rejecting empty, ".", "..", slashes, colons/drive/ADS forms,
+// and NUL bytes).
 func plainEntryName(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\:\x00")
+}
+
+// verifyChildWithinTarget ensures childDst is a strict descendant of dstDir
+// (never equal to dstDir and never escaping outside dstDir).
+func verifyChildWithinTarget(remote bool, dstDir, childDst string) error {
+	if remote {
+		cDir, _ := canonicalRemotePath(dstDir)
+		cChild, _ := canonicalRemotePath(childDst)
+		if cDir == "" || cChild == "" || cChild == cDir || !remotePathWithinRoot(childDst, dstDir) {
+			return fmt.Errorf("refusing destination path %q escaping target directory %q", childDst, dstDir)
+		}
+		return nil
+	}
+	cleanDir := filepath.Clean(dstDir)
+	cleanChild := filepath.Clean(childDst)
+	if cleanChild == cleanDir || !pathscope.Within(cleanChild, cleanDir) || !localPathWithinRoot(cleanChild, cleanDir) {
+		return fmt.Errorf("refusing destination path %q escaping target directory %q", childDst, dstDir)
+	}
+	return nil
 }
 
 func joinTargetPath(remote bool, dir, name string) string {
@@ -566,34 +829,6 @@ func joinTargetPath(remote bool, dir, name string) string {
 		return joinRemotePath(dir, name)
 	}
 	return filepath.Join(dir, name)
-}
-
-func sameEndpointFile(src, dst cpEndpoint, dstPath string) bool {
-	if src.Remote != dst.Remote {
-		return false
-	}
-	if src.Remote {
-		if src.NodeID != dst.NodeID {
-			return false
-		}
-		c1, _ := canonicalRemotePath(src.ResolvedPath)
-		c2, _ := canonicalRemotePath(dstPath)
-		return c1 != "" && c1 == c2
-	}
-	return filepath.Clean(src.ResolvedPath) == filepath.Clean(dstPath)
-}
-
-func sameOrDescendantEndpointDir(src, dst cpEndpoint, dstDir string) bool {
-	if src.Remote != dst.Remote {
-		return false
-	}
-	if src.Remote {
-		if src.NodeID != dst.NodeID {
-			return false
-		}
-		return remotePathWithinRoot(dstDir, src.ResolvedPath)
-	}
-	return localPathWithinRoot(filepath.Clean(dstDir), filepath.Clean(src.ResolvedPath))
 }
 
 func (e *cpEngine) ensureTargetDir(ctx context.Context, dst cpEndpoint, dirPath string, perm fs.FileMode) (created bool, err error) {
@@ -655,19 +890,27 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			childSrc := filepath.Join(srcDir, entry.Name())
-			childDst := joinTargetPath(dst.Remote, dstDir, entry.Name())
+			name := entry.Name()
+			if !plainEntryName(name) {
+				return fmt.Errorf("%s lists an entry named %q, which is not a plain file name", srcDir, name)
+			}
+			childSrc := filepath.Join(srcDir, name)
+			childDst := joinTargetPath(dst.Remote, dstDir, name)
+			if err := verifyChildWithinTarget(dst.Remote, dstDir, childDst); err != nil {
+				return err
+			}
 			isLink := entry.Type()&os.ModeSymlink != 0
 			info, err := os.Stat(childSrc)
 			if err != nil {
 				if isLink && errors.Is(err, fs.ErrNotExist) {
-					continue // skip dangling symlink inside tree
+					e.warnSkip("skipping dangling symlink %s", childSrc)
+					continue
 				}
 				return err
 			}
 			if info.IsDir() {
 				if isLink {
-					// Do not recurse into symlinked directories inside a tree to prevent cycles.
+					e.warnSkip("skipping directory symlink %s", childSrc)
 					continue
 				}
 				if err := e.copyDirTree(ctx, src, childSrc, nil, info.Mode().Perm(), dst, childDst, stats); err != nil {
@@ -676,9 +919,10 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 				continue
 			}
 			if !info.Mode().IsRegular() {
+				e.warnSkip("skipping non-regular file %s", childSrc)
 				continue
 			}
-			n, err := e.copySingleFile(ctx, src, childSrc, info.Mode().Perm(), dst, childDst)
+			n, err := e.copySingleFile(ctx, src, childSrc, info.Mode().Perm(), info.ModTime(), dst, childDst)
 			if err != nil {
 				return err
 			}
@@ -699,25 +943,34 @@ func (e *cpEngine) copyDirTree(ctx context.Context, src cpEndpoint, srcDir strin
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// The listing is the other node's word: a name that is more than one
-		// path element would be written outside the destination.
-		if !plainEntryName(entry.GetName()) {
-			return fmt.Errorf("%s lists an entry named %q, which is not a file name", srcDir, entry.GetName())
+		// The listing is the other node's word: a name that is not strictly one
+		// path element (or escapes dstDir) must be refused before recursing or writing.
+		name := entry.GetName()
+		if !plainEntryName(name) {
+			return fmt.Errorf("%s lists an entry named %q, which is not a file name", srcDir, name)
 		}
-		childSrc := joinRemotePath(srcDir, entry.GetName())
-		childDst := joinTargetPath(dst.Remote, dstDir, entry.GetName())
+		childSrc := joinRemotePath(srcDir, name)
+		childDst := joinTargetPath(dst.Remote, dstDir, name)
+		if err := verifyChildWithinTarget(dst.Remote, dstDir, childDst); err != nil {
+			return err
+		}
+		entryPerm := fs.FileMode(entry.GetMode() & 0o777)
 		if entry.GetDir() {
 			if entry.GetLink() {
-				// Avoid cyclic traversal through symlinked directories.
+				e.warnSkip("skipping remote directory symlink %s", childSrc)
 				continue
 			}
-			if err := e.copyDirTree(ctx, src, childSrc, nil, 0o755, dst, childDst, stats); err != nil {
+			if err := e.copyDirTree(ctx, src, childSrc, nil, cmp.Or(entryPerm, fs.FileMode(0o755)), dst, childDst, stats); err != nil {
 				return err
 			}
 			continue
 		}
-		n, err := e.copySingleFile(ctx, src, childSrc, 0, dst, childDst)
+		n, err := e.copySingleFile(ctx, src, childSrc, entryPerm, protocol.TimeOf(entry.GetModTime()), dst, childDst)
 		if err != nil {
+			if ctx.Err() == nil && isRemoteSkippableEntryErr(err, entry.GetLink()) {
+				e.warnSkip("skipping remote non-regular or dangling entry %s: %v", childSrc, err)
+				continue
+			}
 			return err
 		}
 		stats.Bytes += n
@@ -732,47 +985,55 @@ func newCpTempFileName() string {
 	return ".mako-cp-" + hex.EncodeToString(b[:]) + ".tmp"
 }
 
-func (e *cpEngine) copySingleFile(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, dst cpEndpoint, dstPath string) (int64, error) {
+func (e *cpEngine) copySingleFile(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, srcMod time.Time, dst cpEndpoint, dstPath string) (int64, error) {
 	if !dst.Remote {
-		return e.copyToLocalAtomic(ctx, src, srcPath, srcPerm, dstPath)
+		return e.copyToLocalAtomic(ctx, src, srcPath, srcPerm, srcMod, dstPath)
 	}
-	return e.copyToRemoteAtomic(ctx, src, srcPath, dst.NodeID, dstPath)
+	return e.copyToRemoteAtomic(ctx, src, srcPath, srcPerm, dst.NodeID, dstPath)
 }
 
 // streamSourceFile streams chunks of srcPath (either local or remote) to
-// onChunk(offset, chunk, totalSize). For an empty 0-byte file, onChunk is
-// invoked once with (0, nil, 0) so destinations create the empty temp file.
-func (e *cpEngine) streamSourceFile(ctx context.Context, src cpEndpoint, srcPath string, onChunk func(offset int64, data []byte, expectedSize int64) error) (int64, error) {
+// onChunk(offset, chunk, totalSize, perm, modTime). For an empty 0-byte file,
+// onChunk is invoked once with (0, nil, 0, ...) so destinations create the
+// empty temp file.
+func (e *cpEngine) streamSourceFile(
+	ctx context.Context,
+	src cpEndpoint,
+	srcPath string,
+	onChunk func(offset int64, data []byte, expectedSize int64, perm fs.FileMode, modTime time.Time) error,
+) (int64, fs.FileMode, time.Time, error) {
 	if !src.Remote {
 		f, err := os.Open(srcPath)
 		if err != nil {
-			return 0, err
+			return 0, 0, time.Time{}, err
 		}
 		defer f.Close()
 		info, err := f.Stat()
 		if err != nil {
-			return 0, err
+			return 0, 0, time.Time{}, err
 		}
 		if info.IsDir() {
-			return 0, fmt.Errorf("%s is a directory", srcPath)
+			return 0, 0, time.Time{}, fmt.Errorf("%s is a directory", srcPath)
 		}
+		perm := info.Mode().Perm()
+		modTime := info.ModTime()
 		expected := info.Size()
 		if expected == 0 {
-			if err := onChunk(0, nil, 0); err != nil {
-				return 0, err
+			if err := onChunk(0, nil, 0, perm, modTime); err != nil {
+				return 0, perm, modTime, err
 			}
-			return 0, nil
+			return 0, perm, modTime, nil
 		}
 		buf := make([]byte, e.chunkSize)
 		var off int64
 		for {
 			if err := ctx.Err(); err != nil {
-				return off, err
+				return off, perm, modTime, err
 			}
 			n, rerr := f.Read(buf)
 			if n > 0 {
-				if werr := onChunk(off, buf[:n], expected); werr != nil {
-					return off, werr
+				if werr := onChunk(off, buf[:n], expected, perm, modTime); werr != nil {
+					return off, perm, modTime, werr
 				}
 				off += int64(n)
 			}
@@ -780,22 +1041,24 @@ func (e *cpEngine) streamSourceFile(ctx context.Context, src cpEndpoint, srcPath
 				break
 			}
 			if rerr != nil {
-				return off, rerr
+				return off, perm, modTime, rerr
 			}
 		}
 		if off != expected {
-			return off, fmt.Errorf("source file %s changed size during copy (%d -> %d)", srcPath, expected, off)
+			return off, perm, modTime, fmt.Errorf("source file %s changed size during copy (%d -> %d)", srcPath, expected, off)
 		}
-		return off, nil
+		return off, perm, modTime, nil
 	}
 
 	var (
 		off      int64
 		expected int64 = -1
+		perm     fs.FileMode
+		modTime  time.Time
 	)
 	for {
 		if err := ctx.Err(); err != nil {
-			return off, err
+			return off, perm, modTime, err
 		}
 		piece, err := e.c.ReadFile(ctx, &protocol.ReadFile{
 			NodeId: src.NodeID,
@@ -805,23 +1068,25 @@ func (e *cpEngine) streamSourceFile(ctx context.Context, src cpEndpoint, srcPath
 			Max:    e.chunkSize,
 		})
 		if err != nil {
-			return off, err
+			return off, perm, modTime, err
 		}
 		if expected < 0 {
 			expected = piece.GetSize()
+			perm = fs.FileMode(piece.GetMode() & 0o777)
+			modTime = protocol.TimeOf(piece.GetModTime())
 			if expected == 0 && len(piece.GetData()) == 0 {
-				if err := onChunk(0, nil, 0); err != nil {
-					return 0, err
+				if err := onChunk(0, nil, 0, perm, modTime); err != nil {
+					return 0, perm, modTime, err
 				}
-				return 0, nil
+				return 0, perm, modTime, nil
 			}
 		} else if piece.GetSize() != expected {
-			return off, fmt.Errorf("remote file %s changed size during copy (%d -> %d)", srcPath, expected, piece.GetSize())
+			return off, perm, modTime, fmt.Errorf("remote file %s changed size during copy (%d -> %d)", srcPath, expected, piece.GetSize())
 		}
 		data := piece.GetData()
 		if len(data) > 0 {
-			if err := onChunk(off, data, expected); err != nil {
-				return off, err
+			if err := onChunk(off, data, expected, perm, modTime); err != nil {
+				return off, perm, modTime, err
 			}
 			off += int64(len(data))
 		}
@@ -829,47 +1094,53 @@ func (e *cpEngine) streamSourceFile(ctx context.Context, src cpEndpoint, srcPath
 			break
 		}
 		if len(data) == 0 {
-			return off, fmt.Errorf("unexpected empty chunk reading %s at offset %d", srcPath, off)
+			return off, perm, modTime, fmt.Errorf("unexpected empty chunk reading %s at offset %d", srcPath, off)
 		}
 	}
 	if expected >= 0 && off != expected {
-		return off, fmt.Errorf("incomplete read of %s: got %d bytes, expected %d", srcPath, off, expected)
+		return off, perm, modTime, fmt.Errorf("incomplete read of %s: got %d bytes, expected %d", srcPath, off, expected)
 	}
-	return off, nil
+	return off, perm, modTime, nil
 }
 
-func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, dstPath string) (written int64, err error) {
+func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, srcMod time.Time, dstPath string) (written int64, err error) {
 	if dstInfo, statErr := os.Lstat(dstPath); statErr == nil && dstInfo.IsDir() {
 		return 0, fmt.Errorf("%s is a directory", dstPath)
 	}
-	finalPerm := srcPerm
-	if finalPerm == 0 {
-		if existing, statErr := os.Stat(dstPath); statErr == nil && !existing.IsDir() {
-			finalPerm = existing.Mode().Perm()
-		} else {
-			finalPerm = 0o644
-		}
+	var existingDstPerm fs.FileMode
+	if existing, statErr := os.Stat(dstPath); statErr == nil && !existing.IsDir() {
+		existingDstPerm = existing.Mode().Perm()
 	}
 
 	parentDir := filepath.Dir(dstPath)
-	tmpPath := filepath.Join(parentDir, newCpTempFileName())
-	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return 0, err
-	}
-	committed := false
+	var (
+		tmpPath   string
+		f         *os.File
+		committed bool
+	)
 	defer func() {
 		if f != nil {
 			_ = f.Close()
 		}
-		if !committed {
+		if tmpPath != "" && !committed {
 			_ = os.Remove(tmpPath)
 		}
 	}()
 
 	var expectedSize int64 = -1
-	total, err := e.streamSourceFile(ctx, src, srcPath, func(off int64, data []byte, expected int64) error {
+	total, discoveredPerm, discoveredMod, err := e.streamSourceFile(ctx, src, srcPath, func(off int64, data []byte, expected int64, _ fs.FileMode, _ time.Time) error {
 		expectedSize = expected
+		if f == nil {
+			// Delay creating the local temp file until the first source chunk
+			// succeeds so skipped dangling/non-regular entries never touch disk.
+			tmpPath = filepath.Join(parentDir, newCpTempFileName())
+			var oerr error
+			f, oerr = os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if oerr != nil {
+				tmpPath = ""
+				return oerr
+			}
+		}
 		if len(data) > 0 {
 			if _, werr := f.Write(data); werr != nil {
 				return werr
@@ -885,9 +1156,13 @@ func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPat
 	if err != nil {
 		return 0, err
 	}
+	if f == nil {
+		return 0, fmt.Errorf("failed to stage %s", dstPath)
+	}
 	if expectedSize >= 0 && total != expectedSize {
 		return 0, fmt.Errorf("size mismatch writing %s: wrote %d bytes, expected %d", dstPath, total, expectedSize)
 	}
+	finalPerm := cmp.Or(srcPerm, discoveredPerm, existingDstPerm, fs.FileMode(0o644))
 	if err := f.Chmod(finalPerm); err != nil {
 		return 0, err
 	}
@@ -899,29 +1174,36 @@ func (e *cpEngine) copyToLocalAtomic(ctx context.Context, src cpEndpoint, srcPat
 	if err := closeFile.Close(); err != nil {
 		return 0, err
 	}
-	if err := renameLocalAtomic(tmpPath, dstPath); err != nil {
+	if err := fsutil.ReplaceFile(tmpPath, dstPath); err != nil {
 		return 0, err
 	}
 	committed = true
+	if e.preserve {
+		mod := srcMod
+		if mod.IsZero() {
+			mod = discoveredMod
+		}
+		if !mod.IsZero() {
+			_ = os.Chtimes(dstPath, mod, mod)
+		}
+	}
+	fsutil.SyncDir(parentDir)
 	return total, nil
 }
 
-func renameLocalAtomic(from, to string) error {
-	err := os.Rename(from, to)
-	if err != nil && runtime.GOOS == "windows" {
-		if info, serr := os.Lstat(to); serr == nil && !info.IsDir() {
-			_ = os.Chmod(to, 0o600)
-			err = os.Rename(from, to)
-		}
-	}
-	return err
-}
-
-func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPath string, dstNodeID, dstPath string) (written int64, err error) {
+func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPath string, srcPerm fs.FileMode, dstNodeID, dstPath string) (written int64, err error) {
 	parentDir, base := splitRemoteParentBase(dstPath)
 	if base == "" {
 		return 0, fmt.Errorf("invalid remote file destination %q", dstPath)
 	}
+	var existingDstPerm fs.FileMode
+	if st, serr := e.statRemote(ctx, dstNodeID, dstPath); serr == nil && st.exists {
+		if st.isDir {
+			return 0, fmt.Errorf("%s is a directory on %s", dstPath, short(dstNodeID))
+		}
+		existingDstPerm = st.perm
+	}
+
 	tmpPath := joinRemotePath(cmp.Or(parentDir, "/"), newCpTempFileName())
 	tempCreated := false
 	committed := false
@@ -941,14 +1223,20 @@ func (e *cpEngine) copyToRemoteAtomic(ctx context.Context, src cpEndpoint, srcPa
 		expectedSize int64 = -1
 		lastRemoteSz int64 = -1
 	)
-	total, err := e.streamSourceFile(ctx, src, srcPath, func(off int64, data []byte, expected int64) error {
+	total, _, _, err := e.streamSourceFile(ctx, src, srcPath, func(off int64, data []byte, expected int64, chunkPerm fs.FileMode, _ time.Time) error {
 		expectedSize = expected
+		var mode uint32
+		if off == 0 {
+			finalPerm := cmp.Or(srcPerm, chunkPerm, existingDstPerm, fs.FileMode(0o644))
+			mode = uint32(finalPerm & 0o777)
+		}
 		tempCreated = true
 		reply, werr := e.c.WriteFile(ctx, &protocol.WriteFile{
 			NodeId: dstNodeID,
 			Path:   tmpPath,
 			Data:   data,
 			Offset: off,
+			Mode:   mode,
 		})
 		if werr != nil {
 			return werr

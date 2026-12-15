@@ -443,6 +443,19 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 				Message: "meta prompts require an updated daemon on the target node",
 			}
 		}
+	case *protocol.OpenTarget, *protocol.WatchOpenTargets:
+		if node.GetRevision() < protocol.RevisionOpenAndAtomicCopy {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "remote open targets require an updated daemon on the target node",
+			}
+		}
+	}
+	if fo, ok := req.(*protocol.FileOp); ok && fo.GetReplace() && node.GetRevision() < protocol.RevisionOpenAndAtomicCopy {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "atomic file replace requires an updated daemon on the target node",
+		}
 	}
 	return d.peerStream(ctx, node)
 }

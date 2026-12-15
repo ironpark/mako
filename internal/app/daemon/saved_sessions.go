@@ -867,8 +867,8 @@ func (d *Daemon) setSessionEnv(id, parent, parentNode string, req *protocol.Open
 	}
 	if !hasLaunchEnvKey(launch.Env, "BROWSER") && strings.TrimSpace(os.Getenv("BROWSER")) == "" {
 		effectivePath := cmp.Or(agent.LookupChildEnv(launch.Env, "PATH"), os.Getenv("PATH"))
-		if hasExecutableInPath("mako", effectivePath) {
-			launch.SetEnv("BROWSER", "mako open")
+		if hasExecutableInPath("mako-open", effectivePath) {
+			launch.SetEnv("BROWSER", "mako-open")
 		}
 	}
 }
