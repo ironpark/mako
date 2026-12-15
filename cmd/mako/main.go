@@ -111,6 +111,20 @@ Remote SSH hosts:
                                      install or update makod on a remote SSH host
   mako ssh discover                 list concrete Host aliases from ~/.ssh/config
 
+Terminfo (Ghostty xterm-ghostty terminfo & OpenSSH fallback guard):
+  mako terminfo [status] [--ssh-config <path>] [--terminfo-dir <dir>] [--json]
+                                     show local terminfo availability, SSH fallback guard, and registered hosts
+  mako terminfo setup [--ssh-config <path>] [--terminfo-dir <dir>] [--dry-run] [--json]
+                                     install xterm-ghostty locally and configure OpenSSH TERM=xterm-256color fallback
+  mako terminfo remove [--ssh-config <path>] [--json]
+                                     remove the managed OpenSSH fallback guard block
+  mako terminfo host install [--ssh-config <path>] [--port <p>] [--identity <key>] [--json] <host> [host...]
+                                     compile xterm-ghostty on remote host(s) over SSH and register in local guard
+  mako terminfo host list [--ssh-config <path>] [--json]
+                                     list remote hosts registered in the SSH fallback guard
+  mako terminfo host remove [--ssh-config <path>] [--json] <host> [host...]
+                                     unregister remote host(s) from the SSH fallback guard
+
 Devices (docs/devices.md: one node's devices, used from another):
   mako devices                      list the devices attached to every node
   mako borrow <device>              borrow a device for this node (or -node's),
@@ -287,6 +301,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "ssh" {
 		return sshCmd(args[1:])
+	}
+	if args[0] == "terminfo" {
+		return terminfoCmd(context.Background(), args[1:], os.Stdout, os.Stderr)
 	}
 	if args[0] == "secrets" {
 		env, err := systemSecretsEnv()
