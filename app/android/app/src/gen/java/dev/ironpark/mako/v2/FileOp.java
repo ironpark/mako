@@ -252,6 +252,44 @@ public  final class FileOp extends
 
   }
 
+  public static final int REPLACE_FIELD_NUMBER = 5;
+  private boolean replace_;
+  /**
+   * <pre>
+   * when true on rename, atomically replaces an existing non-directory file
+   * </pre>
+   *
+   * <code>bool replace = 5 [json_name = "replace"];</code>
+   * @return The replace.
+   */
+  @java.lang.Override
+  public boolean getReplace() {
+    return replace_;
+  }
+  /**
+   * <pre>
+   * when true on rename, atomically replaces an existing non-directory file
+   * </pre>
+   *
+   * <code>bool replace = 5 [json_name = "replace"];</code>
+   * @param value The replace to set.
+   */
+  private void setReplace(boolean value) {
+    
+    replace_ = value;
+  }
+  /**
+   * <pre>
+   * when true on rename, atomically replaces an existing non-directory file
+   * </pre>
+   *
+   * <code>bool replace = 5 [json_name = "replace"];</code>
+   */
+  private void clearReplace() {
+
+    replace_ = false;
+  }
+
   public static dev.ironpark.mako.v2.FileOp parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -589,6 +627,46 @@ public  final class FileOp extends
       return this;
     }
 
+    /**
+     * <pre>
+     * when true on rename, atomically replaces an existing non-directory file
+     * </pre>
+     *
+     * <code>bool replace = 5 [json_name = "replace"];</code>
+     * @return The replace.
+     */
+    @java.lang.Override
+    public boolean getReplace() {
+      return instance.getReplace();
+    }
+    /**
+     * <pre>
+     * when true on rename, atomically replaces an existing non-directory file
+     * </pre>
+     *
+     * <code>bool replace = 5 [json_name = "replace"];</code>
+     * @param value The replace to set.
+     * @return This builder for chaining.
+     */
+    public Builder setReplace(boolean value) {
+      copyOnWrite();
+      instance.setReplace(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * when true on rename, atomically replaces an existing non-directory file
+     * </pre>
+     *
+     * <code>bool replace = 5 [json_name = "replace"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearReplace() {
+      copyOnWrite();
+      instance.clearReplace();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.FileOp)
   }
   @java.lang.Override
@@ -609,10 +687,11 @@ public  final class FileOp extends
             "op_",
             "path_",
             "to_",
+            "replace_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208";
+              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

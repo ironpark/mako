@@ -713,7 +713,8 @@ type FileOp struct {
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	Op            string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"` // create, mkdir, rename, delete
 	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	To            string                 `protobuf:"bytes,4,opt,name=to,proto3" json:"to,omitempty"` // where a rename moves path
+	To            string                 `protobuf:"bytes,4,opt,name=to,proto3" json:"to,omitempty"`            // where a rename moves path
+	Replace       bool                   `protobuf:"varint,5,opt,name=replace,proto3" json:"replace,omitempty"` // when true on rename, atomically replaces an existing non-directory file
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -774,6 +775,13 @@ func (x *FileOp) GetTo() string {
 		return x.To
 	}
 	return ""
+}
+
+func (x *FileOp) GetReplace() bool {
+	if x != nil {
+		return x.Replace
+	}
+	return false
 }
 
 // Search lists a project's files, or the lines holding query.
@@ -1159,12 +1167,13 @@ const file_mako_v2_files_proto_rawDesc = "" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\"\x1e\n" +
 	"\bTunneled\x12\x12\n" +
-	"\x04addr\x18\x01 \x01(\tR\x04addr\"U\n" +
+	"\x04addr\x18\x01 \x01(\tR\x04addr\"o\n" +
 	"\x06FileOp\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\x0e\n" +
-	"\x02to\x18\x04 \x01(\tR\x02to\"a\n" +
+	"\x02to\x18\x04 \x01(\tR\x02to\x12\x18\n" +
+	"\areplace\x18\x05 \x01(\bR\areplace\"a\n" +
 	"\x06Search\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x14\n" +

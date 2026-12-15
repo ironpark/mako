@@ -278,7 +278,20 @@ func FileOp(ctx context.Context, h config.SSHHost, controlPath, remoteHome strin
 		if err != nil {
 			return nil, err
 		}
-		script = fmt.Sprintf(`_p=%s; _to=%s; [ ! -e "$_to" ] || { echo "destination exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$_to")" && mv -- "$_p" "$_to"`, sshremote.ShellQuote(p), sshremote.ShellQuote(to))
+		if req.GetReplace() {
+			script = fmt.Sprintf(`_p=%s; _to=%s
+if [ -d "$_to" ] && [ ! -L "$_to" ]; then echo "destination is a directory" >&2; exit 1; fi
+if [ -e "$_to" ] && [ -d "$_p" ] && [ ! -L "$_p" ]; then echo "cannot replace file with directory" >&2; exit 1; fi
+mkdir -p -- "$(dirname -- "$_to")"
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$_p" "$_to"
+else
+  if [ -L "$_to" ] && [ -d "$_to" ]; then rm -f -- "$_to"; fi
+  mv -f -- "$_p" "$_to"
+fi`, sshremote.ShellQuote(p), sshremote.ShellQuote(to))
+		} else {
+			script = fmt.Sprintf(`_p=%s; _to=%s; [ ! -e "$_to" ] || { echo "destination exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$_to")" && mv -- "$_p" "$_to"`, sshremote.ShellQuote(p), sshremote.ShellQuote(to))
+		}
 	case protocol.FileDelete:
 		if home := strings.TrimSpace(remoteHome); home != "" && sshremote.IsRemoteAbsPath(home) && sshremote.SameRemotePath(p, home) {
 			return nil, errors.New("not the home directory")

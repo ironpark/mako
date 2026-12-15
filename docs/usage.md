@@ -28,6 +28,9 @@ mako -device pixel run claude # ...or give it to an agent
 mako access                   # this machine's key, requests, and the keys let in
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
+mako open <url|path|node:path> # open URL or file locally (auto-tunnels remote localhost)
+eval "$(mako open --env)"     # set BROWSER="mako open" for CLI OAuth flows
+mako cp [-r] <src>... <dst>   # atomic scp-style file & directory copy across nodes
 mako whoami [--json]          # current node, connection mode, session, and project
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 mako routines                 # this daemon's scheduled and Forge-triggered agent runs
@@ -1131,3 +1134,62 @@ mako skips its commands, in the window you are in. If the file changes
 before you trust it, mako refuses the trust, and the dialog offers Reload
 to show the file as it reads now. The trust is kept on the machine of the
 repository, in `repo-trust.json` in its configuration folder.
+
+## Remote browser (`mako open`) and file copy (`mako cp`)
+
+### Opening URLs, OAuth flows, and files (`mako open`)
+
+`mako open` launches URLs and files in your local client's default browser or
+desktop application, even when invoked inside a remote session over the Mako
+mesh or an SSH host.
+
+Sessions started by `makod` automatically export `BROWSER="mako open"` whenever
+`BROWSER` is unset and `mako` is on `PATH`, so CLI tools that launch browser
+OAuth flows (`gh auth login`, `gcloud auth login`, `npm login`, `xdg-open`
+fallbacks, etc.) open directly on your connected laptop (`mako-gui`,
+`mako attach`, or `mako open --listen`). You can also configure standalone
+shells with:
+
+```sh
+eval "$(mako open --env)"               # POSIX sh / bash / zsh
+mako open --env --shell fish | source   # Fish
+mako open --env --shell pwsh | Invoke-Expression # PowerShell
+```
+
+When a remote session (or `mako open --node <remote-node> <url>`) opens a
+loopback URL (`http://localhost:<port>/...`, `127.0.0.1`, or `[::1]`):
+
+- Mako automatically opens a local loopback TCP forwarder tunneling through the
+  mesh to `<remote-node>:<port>`.
+- It binds `127.0.0.1:<port>` whenever that port is free locally so OAuth
+  `redirect_uri=http://localhost:<port>/callback` parameters work unchanged,
+  falling back to a free local port and rewriting the URL only when `<port>` is
+  already occupied on your client machine.
+- Forwarded listeners close automatically after 5 minutes of inactivity
+  (configurable via `--tunnel-timeout <dur>` or kept open with `--wait`; pass
+  `--no-tunnel` to disable loopback forwarding).
+
+When `mako open` targets a remote file (`mako open build-box:~/docs/spec.pdf`
+or `mako open ./report.html` inside a remote session), the client downloads the
+file into a `0700` local temporary folder preserving its base filename and
+opens it with your OS default application.
+
+### Atomic cross-node file and directory copy (`mako cp`)
+
+`mako cp` copies files and directories across local paths and `<node>:<path>`
+endpoints (`local -> remote`, `remote -> local`, `remoteA -> remoteB`, and
+`local -> local`), expanding `~/` against each remote node's home directory and
+treating Windows drive paths (`C:\...`, `C:/...`) as local paths:
+
+```sh
+mako cp ./artifact.tar.gz build-box:~/releases/
+mako cp build-box:/var/log/app.log ./app.log
+mako cp -r laptop:~/project/dist prod:/srv/www/dist
+mako cp --json box-a:~/out.bin box-b:/tmp/out.bin
+```
+
+Every file destination (local or remote) is written in chunks to a sibling
+`.mako-cp-*.tmp` file in the destination directory and atomically renamed into
+place only after the full byte count is verified; on any mid-transfer failure,
+the temporary file is removed and any pre-existing destination file remains
+untouched.

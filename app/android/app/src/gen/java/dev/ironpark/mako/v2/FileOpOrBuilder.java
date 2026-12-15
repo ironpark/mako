@@ -73,4 +73,14 @@ public interface FileOpOrBuilder extends
    */
   com.google.protobuf.ByteString
       getToBytes();
+
+  /**
+   * <pre>
+   * when true on rename, atomically replaces an existing non-directory file
+   * </pre>
+   *
+   * <code>bool replace = 5 [json_name = "replace"];</code>
+   * @return The replace.
+   */
+  boolean getReplace();
 }

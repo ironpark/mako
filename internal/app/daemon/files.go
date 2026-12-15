@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -1040,10 +1041,25 @@ func fileOp(r *protocol.FileOp) (*protocol.File, error) {
 			return nil, err
 		}
 		to := filepath.Clean(r.GetTo())
-		if _, err := os.Lstat(to); err == nil {
-			return nil, fmt.Errorf("%s already exists", filepath.Base(to))
+		if filepath.Dir(to) == to {
+			return nil, errors.New("not the root of the file system")
 		}
-		return &protocol.File{Path: to}, os.Rename(p, to)
+		if dstInfo, err := os.Lstat(to); err == nil {
+			if !r.GetReplace() {
+				return nil, fmt.Errorf("%s already exists", filepath.Base(to))
+			}
+			if dstInfo.IsDir() {
+				return nil, fmt.Errorf("%s is a directory", filepath.Base(to))
+			}
+			srcInfo, serr := os.Lstat(p)
+			if serr != nil {
+				return nil, serr
+			}
+			if srcInfo.IsDir() {
+				return nil, fmt.Errorf("cannot replace %s with a directory", filepath.Base(to))
+			}
+		}
+		return &protocol.File{Path: to}, renamePath(p, to, r.GetReplace())
 	case protocol.FileDelete:
 		if _, err := os.Lstat(p); err != nil {
 			return nil, err
@@ -1116,4 +1132,15 @@ func copyFile(from, to string, mode fs.FileMode) error {
 		return err
 	}
 	return dst.Close()
+}
+
+func renamePath(from, to string, replace bool) error {
+	err := os.Rename(from, to)
+	if err != nil && replace && runtime.GOOS == "windows" {
+		if info, serr := os.Lstat(to); serr == nil && !info.IsDir() {
+			_ = os.Chmod(to, 0o600)
+			err = os.Rename(from, to)
+		}
+	}
+	return err
 }

@@ -115,6 +115,7 @@ message FileOp {
   string op = 2; // create, mkdir, rename, delete
   string path = 3;
   string to = 4; // where a rename moves path
+  bool replace = 5; // when true on rename, atomically replaces an existing non-directory file
 }
 
 // Search lists a project's files, or the lines holding query.

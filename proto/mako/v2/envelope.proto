@@ -18,6 +18,7 @@ import "mako/v2/host.proto";
 import "mako/v2/mesh.proto";
 import "mako/v2/metaprompts.proto";
 import "mako/v2/omp_rpc.proto";
+import "mako/v2/open.proto";
 import "mako/v2/plugins.proto";
 import "mako/v2/policy.proto";
 import "mako/v2/pluginstore.proto";
@@ -332,6 +333,12 @@ message Envelope {
     SessionProcesses session_processes = 243;
     KillSessionProcess kill_session_process = 244;
     KillSessionProcessResult kill_session_process_result = 245;
+
+    // Remote URL and file open forwarding (mako open / $BROWSER).
+    OpenTarget open_target = 250;
+    OpenTargetResult open_target_result = 251;
+    WatchOpenTargets watch_open_targets = 252;
+    OpenTargetEvent open_target_event = 253;
   }
 }
 

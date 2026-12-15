@@ -2584,5 +2584,57 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.KillSessionProcessResult getKillSessionProcessResult();
 
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   * @return Whether the openTarget field is set.
+   */
+  boolean hasOpenTarget();
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   * @return The openTarget.
+   */
+  dev.ironpark.mako.v2.OpenTarget getOpenTarget();
+
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   * @return Whether the openTargetResult field is set.
+   */
+  boolean hasOpenTargetResult();
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   * @return The openTargetResult.
+   */
+  dev.ironpark.mako.v2.OpenTargetResult getOpenTargetResult();
+
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   * @return Whether the watchOpenTargets field is set.
+   */
+  boolean hasWatchOpenTargets();
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   * @return The watchOpenTargets.
+   */
+  dev.ironpark.mako.v2.WatchOpenTargets getWatchOpenTargets();
+
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   * @return Whether the openTargetEvent field is set.
+   */
+  boolean hasOpenTargetEvent();
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   * @return The openTargetEvent.
+   */
+  dev.ironpark.mako.v2.OpenTargetEvent getOpenTargetEvent();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

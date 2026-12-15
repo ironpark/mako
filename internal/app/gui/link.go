@@ -304,6 +304,7 @@ func (m *model) start(ctx context.Context, post func(func())) {
 		}
 	}()
 	go m.watch(ctx)
+	go m.watchOpenTargets(ctx)
 }
 
 // watchedPollInterval is how often the GUI polls while its daemon tells

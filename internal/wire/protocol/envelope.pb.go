@@ -242,6 +242,10 @@ type Envelope struct {
 	//	*Envelope_SessionProcesses
 	//	*Envelope_KillSessionProcess
 	//	*Envelope_KillSessionProcessResult
+	//	*Envelope_OpenTarget
+	//	*Envelope_OpenTargetResult
+	//	*Envelope_WatchOpenTargets
+	//	*Envelope_OpenTargetEvent
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2098,6 +2102,42 @@ func (x *Envelope) GetKillSessionProcessResult() *KillSessionProcessResult {
 	return nil
 }
 
+func (x *Envelope) GetOpenTarget() *OpenTarget {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_OpenTarget); ok {
+			return x.OpenTarget
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetOpenTargetResult() *OpenTargetResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_OpenTargetResult); ok {
+			return x.OpenTargetResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetWatchOpenTargets() *WatchOpenTargets {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_WatchOpenTargets); ok {
+			return x.WatchOpenTargets
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetOpenTargetEvent() *OpenTargetEvent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_OpenTargetEvent); ok {
+			return x.OpenTargetEvent
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2946,6 +2986,23 @@ type Envelope_KillSessionProcessResult struct {
 	KillSessionProcessResult *KillSessionProcessResult `protobuf:"bytes,245,opt,name=kill_session_process_result,json=killSessionProcessResult,proto3,oneof"`
 }
 
+type Envelope_OpenTarget struct {
+	// Remote URL and file open forwarding (mako open / $BROWSER).
+	OpenTarget *OpenTarget `protobuf:"bytes,250,opt,name=open_target,json=openTarget,proto3,oneof"`
+}
+
+type Envelope_OpenTargetResult struct {
+	OpenTargetResult *OpenTargetResult `protobuf:"bytes,251,opt,name=open_target_result,json=openTargetResult,proto3,oneof"`
+}
+
+type Envelope_WatchOpenTargets struct {
+	WatchOpenTargets *WatchOpenTargets `protobuf:"bytes,252,opt,name=watch_open_targets,json=watchOpenTargets,proto3,oneof"`
+}
+
+type Envelope_OpenTargetEvent struct {
+	OpenTargetEvent *OpenTargetEvent `protobuf:"bytes,253,opt,name=open_target_event,json=openTargetEvent,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -3346,6 +3403,14 @@ func (*Envelope_KillSessionProcess) isEnvelope_Body() {}
 
 func (*Envelope_KillSessionProcessResult) isEnvelope_Body() {}
 
+func (*Envelope_OpenTarget) isEnvelope_Body() {}
+
+func (*Envelope_OpenTargetResult) isEnvelope_Body() {}
+
+func (*Envelope_WatchOpenTargets) isEnvelope_Body() {}
+
+func (*Envelope_OpenTargetEvent) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3415,7 +3480,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xc7d\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xe1f\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3645,7 +3710,12 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x16list_session_processes\x18\xf2\x01 \x01(\v2\x1d.mako.v2.ListSessionProcessesH\x00R\x14listSessionProcesses\x12I\n" +
 	"\x11session_processes\x18\xf3\x01 \x01(\v2\x19.mako.v2.SessionProcessesH\x00R\x10sessionProcesses\x12P\n" +
 	"\x14kill_session_process\x18\xf4\x01 \x01(\v2\x1b.mako.v2.KillSessionProcessH\x00R\x12killSessionProcess\x12c\n" +
-	"\x1bkill_session_process_result\x18\xf5\x01 \x01(\v2!.mako.v2.KillSessionProcessResultH\x00R\x18killSessionProcessResultB\x06\n" +
+	"\x1bkill_session_process_result\x18\xf5\x01 \x01(\v2!.mako.v2.KillSessionProcessResultH\x00R\x18killSessionProcessResult\x127\n" +
+	"\vopen_target\x18\xfa\x01 \x01(\v2\x13.mako.v2.OpenTargetH\x00R\n" +
+	"openTarget\x12J\n" +
+	"\x12open_target_result\x18\xfb\x01 \x01(\v2\x19.mako.v2.OpenTargetResultH\x00R\x10openTargetResult\x12J\n" +
+	"\x12watch_open_targets\x18\xfc\x01 \x01(\v2\x19.mako.v2.WatchOpenTargetsH\x00R\x10watchOpenTargets\x12G\n" +
+	"\x11open_target_event\x18\xfd\x01 \x01(\v2\x18.mako.v2.OpenTargetEventH\x00R\x0fopenTargetEventB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3867,6 +3937,10 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*SessionProcesses)(nil),              // 198: mako.v2.SessionProcesses
 	(*KillSessionProcess)(nil),            // 199: mako.v2.KillSessionProcess
 	(*KillSessionProcessResult)(nil),      // 200: mako.v2.KillSessionProcessResult
+	(*OpenTarget)(nil),                    // 201: mako.v2.OpenTarget
+	(*OpenTargetResult)(nil),              // 202: mako.v2.OpenTargetResult
+	(*WatchOpenTargets)(nil),              // 203: mako.v2.WatchOpenTargets
+	(*OpenTargetEvent)(nil),               // 204: mako.v2.OpenTargetEvent
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4069,11 +4143,15 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	198, // 197: mako.v2.Envelope.session_processes:type_name -> mako.v2.SessionProcesses
 	199, // 198: mako.v2.Envelope.kill_session_process:type_name -> mako.v2.KillSessionProcess
 	200, // 199: mako.v2.Envelope.kill_session_process_result:type_name -> mako.v2.KillSessionProcessResult
-	200, // [200:200] is the sub-list for method output_type
-	200, // [200:200] is the sub-list for method input_type
-	200, // [200:200] is the sub-list for extension type_name
-	200, // [200:200] is the sub-list for extension extendee
-	0,   // [0:200] is the sub-list for field type_name
+	201, // 200: mako.v2.Envelope.open_target:type_name -> mako.v2.OpenTarget
+	202, // 201: mako.v2.Envelope.open_target_result:type_name -> mako.v2.OpenTargetResult
+	203, // 202: mako.v2.Envelope.watch_open_targets:type_name -> mako.v2.WatchOpenTargets
+	204, // 203: mako.v2.Envelope.open_target_event:type_name -> mako.v2.OpenTargetEvent
+	204, // [204:204] is the sub-list for method output_type
+	204, // [204:204] is the sub-list for method input_type
+	204, // [204:204] is the sub-list for extension type_name
+	204, // [204:204] is the sub-list for extension extendee
+	0,   // [0:204] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4091,6 +4169,7 @@ func file_mako_v2_envelope_proto_init() {
 	file_mako_v2_mesh_proto_init()
 	file_mako_v2_metaprompts_proto_init()
 	file_mako_v2_omp_rpc_proto_init()
+	file_mako_v2_open_proto_init()
 	file_mako_v2_plugins_proto_init()
 	file_mako_v2_policy_proto_init()
 	file_mako_v2_pluginstore_proto_init()
@@ -4301,6 +4380,10 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SessionProcesses)(nil),
 		(*Envelope_KillSessionProcess)(nil),
 		(*Envelope_KillSessionProcessResult)(nil),
+		(*Envelope_OpenTarget)(nil),
+		(*Envelope_OpenTargetResult)(nil),
+		(*Envelope_WatchOpenTargets)(nil),
+		(*Envelope_OpenTargetEvent)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

@@ -64,6 +64,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeListCoreProcesses, TypeCoreProcesses, TypeKillCoreProcess, TypeKillCoreProcessResult,
 		TypeWatchMessages, TypeSessionMessages, TypeSendAgentMessage,
 		TypeListSessionProcesses, TypeSessionProcesses, TypeKillSessionProcess, TypeKillSessionProcessResult,
+		TypeOpenTarget, TypeOpenTargetResult, TypeWatchOpenTargets, TypeOpenTargetEvent,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {
@@ -128,6 +129,84 @@ func TestWaitSessionRoundTrip(t *testing.T) {
 	decoded, err := Body[*WaitSession](got)
 	if err != nil || !proto.Equal(decoded, req) {
 		t.Fatalf("got %v, %v; want %v", decoded, err, req)
+	}
+}
+
+func TestOpenTargetMessagesRoundTrip(t *testing.T) {
+	cases := []struct {
+		typ Type
+		id  string
+		msg proto.Message
+	}{
+		{
+			typ: TypeOpenTarget,
+			id:  "open-1",
+			msg: &OpenTarget{
+				NodeId:         "node-a",
+				SessionId:      "sess-1",
+				OriginNodeId:   "node-b",
+				OriginNodeName: "devbox",
+				Kind:           OpenKindURL,
+				Target:         "http://localhost:3000/oauth/callback?code=abc",
+				NoTunnel:       false,
+				EventId:        "ev-1",
+				Hops:           1,
+			},
+		},
+		{
+			typ: TypeOpenTargetResult,
+			id:  "open-1",
+			msg: &OpenTargetResult{
+				Delivered:   true,
+				Subscribers: 2,
+				EventId:     "ev-1",
+			},
+		},
+		{
+			typ: TypeWatchOpenTargets,
+			id:  "watch-open-1",
+			msg: &WatchOpenTargets{
+				NodeId:    "node-b",
+				SessionId: "sess-1",
+				LocalOnly: true,
+			},
+		},
+		{
+			typ: TypeOpenTargetEvent,
+			id:  "watch-open-1",
+			msg: &OpenTargetEvent{
+				EventId:        "ev-1",
+				SessionId:      "sess-1",
+				OriginNodeId:   "node-b",
+				OriginNodeName: "devbox",
+				Kind:           OpenKindFile,
+				Target:         "/tmp/report.pdf",
+				NoTunnel:       true,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.typ), func(t *testing.T) {
+			env, err := Encode(tc.typ, tc.id, tc.msg)
+			if err != nil {
+				t.Fatalf("Encode(%s): %v", tc.typ, err)
+			}
+			var wire bytes.Buffer
+			if err := WriteFrame(&wire, env, false); err != nil {
+				t.Fatalf("WriteFrame: %v", err)
+			}
+			got, err := ReadFrame(&wire)
+			if err != nil {
+				t.Fatalf("ReadFrame: %v", err)
+			}
+			if got.Type() != tc.typ || got.GetId() != tc.id {
+				t.Fatalf("got type=%q id=%q, want %q %q", got.Type(), got.GetId(), tc.typ, tc.id)
+			}
+			decoded, err := Body[proto.Message](got)
+			if err != nil || !proto.Equal(decoded, tc.msg) {
+				t.Fatalf("decoded = %v (%v), want %v", decoded, err, tc.msg)
+			}
+		})
 	}
 }
 

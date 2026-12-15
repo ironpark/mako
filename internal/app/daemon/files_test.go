@@ -204,3 +204,47 @@ func TestCopyAFolder(t *testing.T) {
 		t.Fatal("a folder was copied into itself")
 	}
 }
+
+func TestFileOpRenameReplaceOverwritesFileAtomically(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "dst.txt")
+	tmp := filepath.Join(dir, ".mako-cp-test.tmp")
+	subDir := filepath.Join(dir, "subdir")
+
+	if err := os.WriteFile(dst, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmp, []byte("updated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without Replace, overwriting fails and leaves dst untouched.
+	if _, err := fileOp(&protocol.FileOp{Op: protocol.FileRename, Path: tmp, To: dst}); err == nil {
+		t.Fatal("expected rename without Replace to fail when destination exists")
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "original" {
+		t.Fatalf("dst mutated on refused rename: %q", got)
+	}
+
+	// Replacing a directory with a file (or a file with a directory) is always refused.
+	if _, err := fileOp(&protocol.FileOp{Op: protocol.FileRename, Path: tmp, To: subDir, Replace: true}); err == nil {
+		t.Fatal("expected rename replace onto directory to fail")
+	}
+	if _, err := fileOp(&protocol.FileOp{Op: protocol.FileRename, Path: subDir, To: dst, Replace: true}); err == nil {
+		t.Fatal("expected rename replace of directory onto file to fail")
+	}
+
+	// With Replace, tmp atomically replaces dst.
+	if _, err := fileOp(&protocol.FileOp{Op: protocol.FileRename, Path: tmp, To: dst, Replace: true}); err != nil {
+		t.Fatalf("rename with Replace failed: %v", err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "updated" {
+		t.Fatalf("dst = %q, %v; want %q", got, err, "updated")
+	}
+	if _, err := os.Lstat(tmp); !os.IsNotExist(err) {
+		t.Fatalf("tmp still exists: %v", err)
+	}
+}

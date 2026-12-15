@@ -1085,6 +1085,8 @@ func TestPeerAllowedRPCsNeverLeakDirectSSH(t *testing.T) {
 		protocol.TypeWriteFile:               {body: &protocol.WriteFile{NodeId: sshNode, Path: proj}, expectDeny: true},
 		protocol.TypeStageFile:               {body: &protocol.StageFile{NodeId: sshNode, Path: proj}, expectDeny: true},
 		protocol.TypeTunnel:                  {body: &protocol.Tunnel{NodeId: sshNode, Port: 80}, expectDeny: true},
+		protocol.TypeOpenTarget:              {body: &protocol.OpenTarget{SessionId: sshID, Kind: protocol.OpenKindURL, Target: "https://example.com"}, expectDeny: true},
+		protocol.TypeWatchOpenTargets:        {body: &protocol.WatchOpenTargets{SessionId: sshID}, expectDeny: true},
 		protocol.TypeBorrow:                  {body: &protocol.Borrow{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeGiveBack:                {body: &protocol.GiveBack{NodeId: sshNode}, expectDeny: true},
 		protocol.TypeClaim:                   {body: &protocol.Claim{NodeId: sshNode}, expectDeny: true},

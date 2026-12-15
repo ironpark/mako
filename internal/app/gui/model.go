@@ -110,6 +110,7 @@ type model struct {
 	toaster *ui.ToasterWidget // notices over the window, such as a dropped file sent
 
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
+	openTempDir     string                       // optional temp root for staged remote OpenTarget files in tests
 	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
 	ws              *wsState                     // how the workspace is kept and written down; see wsstate.go
 	layout          *layoutState                 // UI-goroutine-only tab, pane, drag, multi-window, and doc state; see layout_state.go

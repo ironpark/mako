@@ -218,6 +218,16 @@ const (
 	TypeSessionProcesses              Type = "session_processes"
 	TypeKillSessionProcess            Type = "kill_session_process"
 	TypeKillSessionProcessResult      Type = "kill_session_process_result"
+	TypeOpenTarget                    Type = "open_target"
+	TypeOpenTargetResult              Type = "open_target_result"
+	TypeWatchOpenTargets              Type = "watch_open_targets"
+	TypeOpenTargetEvent               Type = "open_target_event"
+)
+
+// OpenTarget kinds.
+const (
+	OpenKindURL  = "url"
+	OpenKindFile = "file"
 )
 
 // CaptureSession output formats.
