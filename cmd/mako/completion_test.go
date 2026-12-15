@@ -280,6 +280,9 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		{file: "meta.go", fn: "metaMigrateCmd", cmdPath: []string{"meta", "migrate"}},
 		{file: "plugins.go", fn: "migratePluginsCmd", cmdPath: []string{"plugins", "migrate"}},
 		{file: "publish.go", fn: "indexPackage", cmdPath: []string{"plugins", "index"}},
+		{file: "skill.go", fn: "skillStatusCmd", cmdPath: []string{"skill", "status"}},
+		{file: "skill.go", fn: "skillSetupCmd", cmdPath: []string{"skill", "setup"}},
+		{file: "skill.go", fn: "skillRemoveCmd", cmdPath: []string{"skill", "remove"}},
 	}
 	for _, chk := range flagSetChecks {
 		parsed, err := parser.ParseFile(fset, chk.file, nil, 0)
@@ -798,7 +801,28 @@ func TestCompleteEngine(t *testing.T) {
 			prev:          []string{"run"},
 			cur:           "-",
 			wantDirective: directiveNone,
-			wantExact:     []string{"-branch", "-setup-sync", "-timeout", "-wait", "-worktree"},
+			wantExact:     []string{"-auto-name", "-branch", "-setup-sync", "-timeout", "-wait", "-worktree"},
+		},
+		{
+			name:          "skill subcommands",
+			prev:          []string{"skill"},
+			cur:           "",
+			wantDirective: directiveNone,
+			wantExact:     []string{"remove", "setup", "status"},
+		},
+		{
+			name:          "skill setup flags",
+			prev:          []string{"skill", "setup"},
+			cur:           "-",
+			wantDirective: directiveNone,
+			wantExact:     []string{"--all", "--force", "--json", "-agent"},
+		},
+		{
+			name:          "skill setup -agent choices",
+			prev:          []string{"skill", "setup", "-agent"},
+			cur:           "",
+			wantDirective: directiveNone,
+			wantExact:     []string{"claude", "codex", "opencode", "pi"},
 		},
 		{
 			name:          "send interleaved flags after session id",

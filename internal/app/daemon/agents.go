@@ -168,13 +168,14 @@ type agentFile struct {
 	shell       agentspec.Shell
 	servers     map[string]mcp.Server
 	// workspace is how the node shares its workspace.
-	workspace   config.Workspace
-	decision    config.Decision
-	textModel   config.TextModel
-	handoff     config.Handoff
-	projectDirs []string
-	sshHosts    []config.SSHHost
-	restore     config.Restore
+	workspace        config.Workspace
+	decision         config.Decision
+	textModel        config.TextModel
+	handoff          config.Handoff
+	projectDirs      []string
+	sshHosts         []config.SSHHost
+	restore          config.Restore
+	autoNameSessions bool
 }
 
 func (f *agentFile) setFromConfigLocked(c *config.Config) {
@@ -189,6 +190,7 @@ func (f *agentFile) setFromConfigLocked(c *config.Config) {
 	f.projectDirs = config.NormalizeProjectDirs(c.ProjectDirs)
 	f.sshHosts = config.NormalizeSSHHosts(c.SSHHosts)
 	f.restore = c.Restore.Clone()
+	f.autoNameSessions = c.AutoNameSessions
 	f.read = true
 }
 
@@ -205,6 +207,7 @@ func (d *Daemon) syncConfigFromAgentFileLocked(f *agentFile) {
 		c.ProjectDirs = slices.Clone(f.projectDirs)
 		c.SSHHosts = config.CloneSSHHosts(f.sshHosts)
 		c.Restore = f.restore.Clone()
+		c.AutoNameSessions = f.autoNameSessions
 	})
 }
 
@@ -250,6 +253,11 @@ func (d *Daemon) isolateHome() bool {
 	return d.followed().isolateHome
 }
 
+// autoNameSessions reports whether node-wide opt-in automatic session naming is enabled.
+func (d *Daemon) autoNameSessions() bool {
+	return d.followed().autoNameSessions
+}
+
 // contextServers are the MCP servers configured now.
 func (d *Daemon) contextServers() map[string]mcp.Server {
 	return d.followed().servers
@@ -273,81 +281,94 @@ func (d *Daemon) projectStorageDirs() []string {
 // updateConfigFile atomically mutates daemon-owned fields on the config file
 // when FollowAgents is watching a path (or updates in-memory state when not).
 func (d *Daemon) updateConfigFile(mutate func(*config.Config)) error {
-	f := &d.agentFile
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.path == "" {
+	var autoNameChanged bool
+	err := func() error {
+		f := &d.agentFile
+		f.mu.Lock()
+		defer f.mu.Unlock()
 		if !f.read {
 			f.setFromConfigLocked(d.config())
 		}
-		d.updateConfig(func(c *config.Config) {
-			mutate(c)
-		})
-		f.setFromConfigLocked(d.config())
-		return nil
-	}
-	unlock, err := config.LockFile(f.path)
-	if err != nil {
-		return err
-	}
-	defer unlock()
+		prevAutoName := f.autoNameSessions
+		if f.path == "" {
+			d.updateConfig(func(c *config.Config) {
+				mutate(c)
+			})
+			f.setFromConfigLocked(d.config())
+			autoNameChanged = f.autoNameSessions != prevAutoName
+			return nil
+		}
+		unlock, err := config.LockFile(f.path)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 
-	// Unmarshal disk JSON into a fresh config.Default() so sections or nested
-	// fields removed on disk are never resurrected from in-memory state.
-	var cfg *config.Config
-	if body, err := os.ReadFile(f.path); err == nil {
-		var raw map[string]json.RawMessage
-		if err := json.Unmarshal(body, &raw); err != nil {
+		// Unmarshal disk JSON into a fresh config.Default() so sections or nested
+		// fields removed on disk are never resurrected from in-memory state.
+		var cfg *config.Config
+		if body, err := os.ReadFile(f.path); err == nil {
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal(body, &raw); err != nil {
+				return err
+			}
+			cur := d.config()
+			cfg = config.Default()
+			if cur.NodeID != "" {
+				cfg.NodeID = cur.NodeID
+			}
+			if cur.Name != "" {
+				cfg.Name = cur.Name
+			}
+			cfg.SSHKey = config.DefaultSSHKey()
+			if _, ok := raw["agents"]; ok {
+				cfg.Agents = nil
+			}
+			if err := json.Unmarshal(body, cfg); err != nil {
+				return err
+			}
+			cfg.TakeShell()
+		} else if os.IsNotExist(err) {
+			cfg = cloneConfig(d.config())
+		} else {
 			return err
 		}
-		cur := d.config()
-		cfg = config.Default()
-		if cur.NodeID != "" {
-			cfg.NodeID = cur.NodeID
-		}
-		if cur.Name != "" {
-			cfg.Name = cur.Name
-		}
-		cfg.SSHKey = config.DefaultSSHKey()
-		if _, ok := raw["agents"]; ok {
-			cfg.Agents = nil
-		}
-		if err := json.Unmarshal(body, cfg); err != nil {
+		mutate(cfg)
+		if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
 			return err
 		}
-		cfg.TakeShell()
-	} else if os.IsNotExist(err) {
-		cfg = cloneConfig(d.config())
-	} else {
-		return err
-	}
-	mutate(cfg)
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
-		return err
-	}
-	body, err := json.MarshalIndent(cfg, "", "  ")
+		body, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return err
+		}
+		payload := append(body, '\n')
+		if err := fsutil.Write(f.path, payload); err != nil {
+			return err
+		}
+		var written config.Config
+		if err := json.Unmarshal(payload, &written); err != nil {
+			return err
+		}
+		written.TakeShell()
+		f.setFromConfigLocked(&written)
+		f.sum = sha256.Sum256(payload)
+		f.hasSum = true
+		f.hasBadSum = false
+		if fi, err := os.Stat(f.path); err == nil {
+			f.statMod, f.statSize, f.hasStat = fi.ModTime(), fi.Size(), true
+		} else {
+			f.hasStat = false
+		}
+		d.syncConfigFromAgentFileLocked(f)
+		autoNameChanged = f.autoNameSessions != prevAutoName
+		return nil
+	}()
 	if err != nil {
 		return err
 	}
-	payload := append(body, '\n')
-	if err := fsutil.Write(f.path, payload); err != nil {
-		return err
+	if autoNameChanged {
+		d.syncProjectAgents()
 	}
-	var written config.Config
-	if err := json.Unmarshal(payload, &written); err != nil {
-		return err
-	}
-	written.TakeShell()
-	f.setFromConfigLocked(&written)
-	f.sum = sha256.Sum256(payload)
-	f.hasSum = true
-	f.hasBadSum = false
-	if fi, err := os.Stat(f.path); err == nil {
-		f.statMod, f.statSize, f.hasStat = fi.ModTime(), fi.Size(), true
-	} else {
-		f.hasStat = false
-	}
-	d.syncConfigFromAgentFileLocked(f)
 	return nil
 }
 
@@ -375,17 +396,18 @@ func (d *Daemon) setTextModelConfig(next config.TextModel) error {
 
 // followedConfig is what the daemon follows of its config file.
 type followedConfig struct {
-	agents      map[string]agentspec.Agent
-	isolateHome bool
-	shell       agentspec.Shell
-	servers     map[string]mcp.Server
-	workspace   config.Workspace
-	decision    config.Decision
-	textModel   config.TextModel
-	handoff     config.Handoff
-	projectDirs []string
-	sshHosts    []config.SSHHost
-	restore     config.Restore
+	agents           map[string]agentspec.Agent
+	isolateHome      bool
+	shell            agentspec.Shell
+	servers          map[string]mcp.Server
+	workspace        config.Workspace
+	decision         config.Decision
+	textModel        config.TextModel
+	handoff          config.Handoff
+	projectDirs      []string
+	sshHosts         []config.SSHHost
+	restore          config.Restore
+	autoNameSessions bool
 }
 
 func (d *Daemon) followed() followedConfig {
@@ -394,7 +416,7 @@ func (d *Daemon) followed() followedConfig {
 	if !f.read {
 		f.setFromConfigLocked(d.config())
 	}
-	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore}
+	now := followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, autoNameSessions: f.autoNameSessions}
 	reloaded := false
 	if f.path != "" {
 		fi, err := os.Stat(f.path)
@@ -421,7 +443,7 @@ func (d *Daemon) followed() followedConfig {
 							f.setFromConfigLocked(&file)
 							f.sum, f.hasSum, f.hasBadSum = sum, true, false
 							d.syncConfigFromAgentFileLocked(f)
-							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore}
+							now = followedConfig{agents: f.agents, isolateHome: f.isolateHome, shell: f.shell, servers: f.servers, workspace: f.workspace, decision: f.decision, textModel: f.textModel, handoff: f.handoff, projectDirs: f.projectDirs, sshHosts: f.sshHosts, restore: f.restore, autoNameSessions: f.autoNameSessions}
 							reloaded = true
 							d.log.Info("configuration reloaded", "path", f.path)
 						}

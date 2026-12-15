@@ -83,6 +83,13 @@ var completionShellChoices = []completionItem{
 	{Value: "nushell", Description: "Nushell completion script"},
 }
 
+var skillExternalAgentChoices = []completionItem{
+	{Value: "claude", Description: "Claude Code"},
+	{Value: "codex", Description: "Codex"},
+	{Value: "opencode", Description: "OpenCode"},
+	{Value: "pi", Description: "Pi"},
+}
+
 var (
 	fileValue = valueSpec{Directive: directiveFiles}
 	dirValue  = valueSpec{Directive: directiveDirs}
@@ -111,6 +118,7 @@ var cliCommandCatalog = []cliCommandSpec{
 			{Name: "worktree", Summary: "Start the session in a new git worktree"},
 			{Name: "branch", ValueName: "name", Summary: "Branch name for the new worktree"},
 			{Name: "setup-sync", Summary: "Wait for worktree setup_cmd completion"},
+			{Name: "auto-name", Summary: "Automatically name the session from its task prompt"},
 			{Name: "wait", Summary: "Wait for the session to exit and return its exit status"},
 			{Name: "timeout", ValueName: "dur", Summary: "Maximum time to wait before timing out"},
 		},
@@ -235,6 +243,43 @@ var cliCommandCatalog = []cliCommandSpec{
 		},
 	},
 	{Name: "agents", Summary: "List agents and profiles this node can launch"},
+	{
+		Name:    "skill",
+		Summary: "Manage Mako skills and startup hooks for external agents",
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "status",
+				Summary:     "Show external agent skill and hook status",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "setup",
+				Summary:     "Install or update Mako skills and startup hooks for external agents",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "all", Summary: "Install for all supported agents even when not detected", DoubleDash: true},
+					{Name: "force", Summary: "Overwrite locally modified Mako skill or hook files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "remove",
+				Aliases:     []string{"rm"},
+				Summary:     "Remove Mako-managed external skills and startup hooks",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "agent", ValueName: "name", Summary: "Target external agent", Repeatable: true, Value: valueSpec{Choices: skillExternalAgentChoices}},
+					{Name: "force", Summary: "Also remove locally modified Mako skill or hook files", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+		},
+	},
 	{
 		Name:    "whoami",
 		Summary: "Show the active node, connection mode, session, and project context",

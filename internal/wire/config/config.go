@@ -100,6 +100,9 @@ type Config struct {
 	// Restore configures automatic session and trusted program restoration
 	// across daemon restarts (OSC 7577 and opt-in foreground detection).
 	Restore Restore `json:"restore,omitzero"`
+	// AutoNameSessions enables opt-in automatic session naming for unnamed
+	// agent sessions from their initial task prompt or rename_session tool.
+	AutoNameSessions bool `json:"auto_name_sessions,omitempty"`
 	// PprofAddr serves makod's Go net/http/pprof endpoints on a loopback
 	// host:port (for example "127.0.0.1:6061"). Node-local; never synced over P2P.
 	PprofAddr string `json:"pprof_addr,omitempty"`

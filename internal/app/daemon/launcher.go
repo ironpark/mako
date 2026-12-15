@@ -474,8 +474,8 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 
 	// Re-apply latest independent Meta (e.g. a concurrent rename during start).
 	if latestRec, ok := d.storeSessions().Get(id); ok {
-		if latestRec.Meta.Name != "" {
-			s.SetName(latestRec.Meta.Name)
+		if latestRec.Meta.Name != "" || latestRec.Meta.UserNamed || latestRec.Meta.Rev > 0 {
+			s.SetNameRev(latestRec.Meta.Name, latestRec.Meta.Rev, latestRec.Meta.UserNamed)
 		}
 		if (!spawnRes.preserveTitles || s.AutoTitle() == "") && latestRec.Meta.AutoTitle != "" {
 			s.SetAutoTitle(latestRec.Meta.AutoTitle)
@@ -535,8 +535,8 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 	}
 
 	// Re-sync any concurrent rename that landed between liveInfo read and CommitRun.
-	if committedRec != nil && committedRec.Meta.Name != "" && committedRec.Meta.Name != s.Info().GetName() {
-		s.SetName(committedRec.Meta.Name)
+	if committedRec != nil && (committedRec.Meta.Name != s.Info().GetName() || committedRec.Meta.UserNamed || committedRec.Meta.Rev > 0) {
+		s.SetNameRev(committedRec.Meta.Name, committedRec.Meta.Rev, committedRec.Meta.UserNamed)
 	}
 
 	if spawnRes.postCommit != nil {
@@ -1237,7 +1237,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	}
 	s.SetConversation(l.conversationID, l.transcriptPath)
 	if st.existed && st.prior != nil {
-		s.SetName(st.prior.Meta.Name)
+		s.SetNameRev(st.prior.Meta.Name, st.prior.Meta.Rev, st.prior.Meta.UserNamed)
 		s.SetAutoTitle(st.prior.Meta.AutoTitle)
 		s.SetTitle(st.prior.Meta.Title)
 	}

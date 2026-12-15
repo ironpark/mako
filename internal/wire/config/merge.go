@@ -671,6 +671,11 @@ func MergeDiscovery(base, ours, theirs Discovery, rep *MergeReport) Discovery {
 	}
 }
 
+// MergeAutoNameSessions merges AutoNameSessions three ways.
+func MergeAutoNameSessions(base, ours, theirs bool, rep *MergeReport) bool {
+	return MergeScalar("auto_name_sessions", base, ours, theirs, eqBool, rep)
+}
+
 // MergeShell merges Shell command, flags, and environment variables.
 func MergeShell(base, ours, theirs agentspec.Shell, rep *MergeReport) agentspec.Shell {
 	return agentspec.Shell{

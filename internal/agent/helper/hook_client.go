@@ -68,6 +68,7 @@ type hookOptions struct {
 	socket   string
 	event    string
 	agent    string
+	external bool
 	reply    bool
 	timeout  time.Duration
 	fallback []byte
@@ -174,6 +175,16 @@ func parseHookArgs(args []string) (hookOptions, bool) {
 				return hookOptions{}, false
 			}
 			opts.agent = strings.TrimSpace(raw)
+		case "--external":
+			if hasEq {
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return hookOptions{}, false
+				}
+				opts.external = b
+			} else {
+				opts.external = true
+			}
 		case "--reply":
 			if hasEq {
 				b, err := strconv.ParseBool(val)
@@ -335,13 +346,17 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 	socket := opts.socket
 	backoff := policy.minBackoff
 	retrying := false
-	tok, _ := readHookTokenBounded(socket, session, readDeadline)
+	tok, tokErr := readHookTokenBounded(socket, session, readDeadline)
+	if opts.external && (tokErr != nil || tok == "") {
+		return
+	}
 	msg := agentcli.HookMessage{
-		Session: session,
-		Token:   tok,
-		Agent:   opts.agent,
-		Seq:     seq,
-		Input:   input,
+		Session:  session,
+		Token:    tok,
+		Agent:    opts.agent,
+		External: opts.external,
+		Seq:      seq,
+		Input:    input,
 	}
 
 	resetRetryWindow := func() {
@@ -446,7 +461,7 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 		}
 		conn, err := sendHook(socket, msg)
 		if err != nil {
-			if !isTransientDialErr(err) && !isBrokenConnErr(err) {
+			if opts.external || (!isTransientDialErr(err) && !isBrokenConnErr(err)) {
 				return
 			}
 			retrying = true
