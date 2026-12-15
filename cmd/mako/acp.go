@@ -24,8 +24,8 @@ import (
 
 const acpCmdUsage = `Usage:
   mako acp presets [--add <preset>] [--name <agent>] [--force] [--json]
-  mako acp sessions <agent> [--cwd <dir>] [--unimported] [--json]
-  mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]
+  mako acp sessions <agent[:profile]> [--profile <name>] [--cwd <dir>] [--unimported] [--json]
+  mako acp import <agent[:profile]> <acp-session-id> [--profile <name>] [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]
   mako acp install <name-or-preset> --url <https-url> --sha256 <hex> [--dir <dir>] [--format raw|tar.gz|zip] [--configure] [--force] [--allow-insecure-http] [--json]
 `
 
@@ -226,9 +226,25 @@ type acpExternalSessionJSON struct {
 	MakoSessionID         string   `json:"mako_session_id,omitempty"`
 }
 
+func splitACPTargetArg(rawTarget, flagProfile string) (agentName, profile string, err error) {
+	trimmed := strings.TrimSpace(rawTarget)
+	agentName, inlineProfile := agentspec.SplitTarget(trimmed)
+	agentName = strings.TrimSpace(agentName)
+	inlineProfile = strings.TrimSpace(inlineProfile)
+	profile = strings.TrimSpace(flagProfile)
+	if inlineProfile != "" && profile != "" && inlineProfile != profile {
+		return "", "", fmt.Errorf("conflicting profile %q in %q and --profile %q", inlineProfile, trimmed, profile)
+	}
+	if profile == "" {
+		profile = inlineProfile
+	}
+	return agentName, profile, nil
+}
+
 func acpSessionsCmd(ctx context.Context, dial acpDaemonDialer, defaultProject string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("acp sessions", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	profileFlag := fs.String("profile", "", "agent profile name")
 	cwdFlag := fs.String("cwd", "", "filter external sessions by workspace directory")
 	unimported := fs.Bool("unimported", false, "omit sessions already imported into Mako")
 	asJSON := fs.Bool("json", false, "output JSON")
@@ -236,14 +252,17 @@ func acpSessionsCmd(ctx context.Context, dial acpDaemonDialer, defaultProject st
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return writeFlagUsage(stdout, "Usage: mako acp sessions <agent> [--cwd <dir>] [--unimported] [--json]", fs)
+			return writeFlagUsage(stdout, "Usage: mako acp sessions <agent[:profile]> [--profile <name>] [--cwd <dir>] [--unimported] [--json]", fs)
 		}
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: mako acp sessions <agent> [--cwd <dir>] [--unimported] [--json]")
+		return errors.New("usage: mako acp sessions <agent[:profile]> [--profile <name>] [--cwd <dir>] [--unimported] [--json]")
 	}
-	agentName := strings.TrimSpace(pos[0])
+	agentName, profile, err := splitACPTargetArg(pos[0], *profileFlag)
+	if err != nil {
+		return fmt.Errorf("acp sessions: %w", err)
+	}
 	if agentName == "" {
 		return errors.New("acp sessions: agent name is required")
 	}
@@ -271,6 +290,7 @@ func acpSessionsCmd(ctx context.Context, dial acpDaemonDialer, defaultProject st
 	res, err := conn.client.ListExternalACPSessions(ctx, &protocol.ListExternalACPSessions{
 		NodeId:          conn.nodeID,
 		Agent:           agentName,
+		Profile:         profile,
 		Cwd:             cwd,
 		ExcludeImported: *unimported,
 	})
@@ -299,15 +319,19 @@ func acpSessionsCmd(ctx context.Context, dial acpDaemonDialer, defaultProject st
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{
+		payload := map[string]any{
 			"agent":            res.GetAgent(),
 			"protocol_version": res.GetProtocolVersion(),
 			"sessions":         items,
-		})
+		}
+		if effProfile := cmp.Or(res.GetProfile(), profile); effProfile != "" {
+			payload["profile"] = effProfile
+		}
+		return enc.Encode(payload)
 	}
 
 	if len(items) == 0 {
-		fmt.Fprintf(stdout, "No external ACP sessions reported by %s.\n", agentName)
+		fmt.Fprintf(stdout, "No external ACP sessions reported by %s.\n", agentspec.Target(agentName, profile))
 		return nil
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
@@ -332,6 +356,7 @@ func acpSessionsCmd(ctx context.Context, dial acpDaemonDialer, defaultProject st
 func acpImportCmd(ctx context.Context, dial acpDaemonDialer, defaultProject string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("acp import", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	profileFlag := fs.String("profile", "", "agent profile name")
 	cwdFlag := fs.String("cwd", "", "workspace directory (auto-resolved via session/list when omitted)")
 	var addDirs acpMultiStringFlag
 	fs.Var(&addDirs, "add-dir", "additional workspace directory (repeatable)")
@@ -342,18 +367,21 @@ func acpImportCmd(ctx context.Context, dial acpDaemonDialer, defaultProject stri
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return writeFlagUsage(stdout, "Usage: mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]", fs)
+			return writeFlagUsage(stdout, "Usage: mako acp import <agent[:profile]> <acp-session-id> [--profile <name>] [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]", fs)
 		}
 		return err
 	}
 	if len(pos) != 2 {
-		return errors.New("usage: mako acp import <agent[:profile]> <acp-session-id> [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]")
+		return errors.New("usage: mako acp import <agent[:profile]> <acp-session-id> [--profile <name>] [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach] [--json]")
 	}
 	if *attach && *asJSON {
 		return errors.New("acp import: --attach and --json cannot be combined")
 	}
 
-	agentName, profile := agentspec.SplitTarget(strings.TrimSpace(pos[0]))
+	agentName, profile, err := splitACPTargetArg(pos[0], *profileFlag)
+	if err != nil {
+		return fmt.Errorf("acp import: %w", err)
+	}
 	acpSessionID := strings.TrimSpace(pos[1])
 	if agentName == "" || acpSessionID == "" {
 		return errors.New("acp import: both <agent[:profile]> and <acp-session-id> are required")

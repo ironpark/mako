@@ -269,17 +269,19 @@ var cliCommandCatalog = []cliCommandSpec{
 				Summary:     "Discover external ACP sessions via session/list",
 				Interleaved: true,
 				Flags: []cliFlagSpec{
+					{Name: "profile", ValueName: "name", Summary: "Agent profile name", DoubleDash: true},
 					{Name: "cwd", ValueName: "dir", Summary: "Filter external sessions by workspace directory", DoubleDash: true, Value: dirValue},
 					{Name: "unimported", Summary: "Omit sessions already imported into Mako", DoubleDash: true},
 					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
-				Args: []cliArgSpec{{Name: "agent"}},
+				Args: []cliArgSpec{{Name: "agent[:profile]"}},
 			},
 			{
 				Name:        "import",
 				Summary:     "Import an external ACP session into Mako's session store",
 				Interleaved: true,
 				Flags: []cliFlagSpec{
+					{Name: "profile", ValueName: "name", Summary: "Agent profile name", DoubleDash: true},
 					{Name: "cwd", ValueName: "dir", Summary: "Workspace directory (auto-resolved via session/list when omitted)", DoubleDash: true, Value: dirValue},
 					{Name: "add-dir", ValueName: "dir", Summary: "Additional workspace directory (repeatable)", DoubleDash: true, Value: dirValue},
 					{Name: "title", ValueName: "title", Summary: "Custom session title override", DoubleDash: true},
@@ -287,7 +289,7 @@ var cliCommandCatalog = []cliCommandSpec{
 					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
 				Args: []cliArgSpec{
-					{Name: "agent"},
+					{Name: "agent[:profile]"},
 					{Name: "acp-session-id"},
 				},
 			},

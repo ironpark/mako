@@ -510,8 +510,8 @@ and it can't be sandboxed (see [ACP agents](acp.md#security-model)). mako drives
 ACP instead of a terminal and keeps its conversation itself. Quick-add
 well-known ACP CLIs from **Settings ▸ Agents ▸ ACP presets** or
 `mako acp presets --add <preset>`, discover and import external sessions
-when the agent advertises `session/list` via `mako acp sessions <agent>` and
-`mako acp import <agent> <acp-session-id>`, and optionally install SHA-256
+when the agent advertises `session/list` via `mako acp sessions <agent[:profile]>` and
+`mako acp import <agent[:profile]> <acp-session-id>`, and optionally install SHA-256
 verified binaries with `mako acp install`. See [ACP agents](acp.md).
 
 **Permission policies.** Rules in `policies.json`, edited in Settings ▸

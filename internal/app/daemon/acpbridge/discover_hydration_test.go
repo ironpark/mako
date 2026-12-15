@@ -73,7 +73,16 @@ func TestACPProbeAndHydrationHelper(t *testing.T) {
 		id := string(req.ID)
 		switch req.Method {
 		case "initialize":
-			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}`+"\n", id)
+			switch mode {
+			case "dual-resume-load":
+				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"resume":{}}}}}`+"\n", id)
+			case "no-load-or-resume":
+				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"sessionCapabilities":{"list":{}}}}}`+"\n", id)
+			case "fail-load":
+				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}`+"\n", id)
+			default:
+				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}`+"\n", id)
+			}
 		case "session/list":
 			switch mode {
 			case "hang":
@@ -91,7 +100,24 @@ func TestACPProbeAndHydrationHelper(t *testing.T) {
 				}},
 			})
 			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":%s}`+"\n", id, string(payload))
+		case "session/resume":
+			if methodFile := os.Getenv("MAKO_ACP_TEST_METHOD_FILE"); methodFile != "" {
+				_ = os.WriteFile(methodFile, []byte("session/resume"), 0o600)
+			}
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", id)
+		case "session/new":
+			if methodFile := os.Getenv("MAKO_ACP_TEST_METHOD_FILE"); methodFile != "" {
+				_ = os.WriteFile(methodFile, []byte("session/new"), 0o600)
+			}
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"unexpected-fresh-session"}}`+"\n", id)
 		case "session/load":
+			if methodFile := os.Getenv("MAKO_ACP_TEST_METHOD_FILE"); methodFile != "" {
+				_ = os.WriteFile(methodFile, []byte("session/load"), 0o600)
+			}
+			if mode == "fail-load" {
+				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"session not found in cwd"}}`+"\n", id)
+				continue
+			}
 			sid := req.Params.SessionID
 			imgB64 := base64.StdEncoding.EncodeToString(tinyPNGBytes)
 			// Replay user text, assistant text + image, plan, subagent, and trailing assistant text.
@@ -165,7 +191,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 			},
 		}
 
-		sessions, ver, err := mgr.ListExternalSessions(t.Context(), "probe-agent", sensitiveCallerDir, configured)
+		sessions, ver, err := mgr.ListExternalSessions(t.Context(), "probe-agent", "", sensitiveCallerDir, configured)
 		if err != nil {
 			t.Fatalf("ListExternalSessions: %v", err)
 		}
@@ -217,7 +243,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 		defer cancel()
 
 		start := time.Now()
-		_, _, err := mgr.ListExternalSessions(longCtx, "hang-agent", "", configured)
+		_, _, err := mgr.ListExternalSessions(longCtx, "hang-agent", "", "", configured)
 		elapsed := time.Since(start)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
@@ -262,7 +288,7 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 					cctx, cancel = context.WithTimeout(cctx, 20*time.Millisecond)
 					defer cancel()
 				}
-				res, _, err := mgr.ListExternalSessions(cctx, "coalesce-agent", "/tmp/filter", configured)
+				res, _, err := mgr.ListExternalSessions(cctx, "coalesce-agent", "", "/tmp/filter", configured)
 				errs[idx] = err
 				counts[idx] = len(res)
 			}(i)
@@ -283,6 +309,40 @@ func TestListExternalSessionsConfinesProbeToTempDirAndEnforcesTimeoutAndCoalesci
 		}
 		if len(entries) != 1 {
 			t.Fatalf("expected 1 coalesced probe process spawn, got %d", len(entries))
+		}
+	})
+
+	t.Run("cancels_in_flight_probe_on_daemon_lifetime_shutdown", func(t *testing.T) {
+		lifeCtx, lifeCancel := context.WithCancel(t.Context())
+		defer lifeCancel()
+		mgr := NewManager(ManagerConfig{
+			StaticRuntime: bridgehost.RuntimeConfig{
+				Lifetime:  lifeCtx,
+				ConfigDir: makoHome,
+				RunDir:    filepath.Join(makoHome, "run"),
+			},
+		})
+		cmd := []string{os.Args[0], "-test.run=^TestACPProbeAndHydrationHelper$", "--", "probe-shutdown-cancel"}
+		configured := map[string]agentspec.Agent{
+			"shutdown-agent": {
+				Command:  cmd,
+				Env:      map[string]string{acpProbeHydrateHelperEnv: "hang"},
+				Protocol: agentspec.ProtocolACP,
+				ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1},
+			},
+		}
+
+		go func() {
+			time.Sleep(80 * time.Millisecond)
+			lifeCancel()
+		}()
+		start := time.Now()
+		_, _, err := mgr.ListExternalSessions(t.Context(), "shutdown-agent", "", "", configured)
+		if err == nil {
+			t.Fatal("expected error when daemon lifetime context is cancelled")
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("in-flight probe not cancelled promptly by daemon shutdown: took %v", elapsed)
 		}
 	})
 }
@@ -318,11 +378,12 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 			},
 		})
 		b := mgr.NewBridge(BridgeOptions{
-			SessionID:      "sess-hydrate-order",
-			AgentName:      "hydrate-agent",
-			Project:        proj,
-			ConversationID: convID,
-			TranscriptPath: logPath,
+			SessionID:       "sess-hydrate-order",
+			AgentName:       "hydrate-agent",
+			Project:         proj,
+			ConversationID:  convID,
+			TranscriptPath:  logPath,
+			HydrateExternal: true,
 			Launch: agentspec.Launch{
 				Launch: agent.Launch{
 					Command: cmd,
@@ -455,6 +516,98 @@ func TestSessionLoadHydrationOrderingUpdateTypesAndMemoryCap(t *testing.T) {
 		wantLast := fmt.Sprintf("u-%d", acpMaxHydratedRecords+149)
 		if lastID != wantLast {
 			t.Fatalf("last retained ID = %q, want %q", lastID, wantLast)
+		}
+	})
+
+	t.Run("non_imported_empty_transcript_uses_session_resume_while_hydrateExternal_enforces_requireResume", func(t *testing.T) {
+		mgr := NewManager(ManagerConfig{
+			StaticRuntime: bridgehost.RuntimeConfig{
+				ConfigDir: makoHome,
+				RunDir:    filepath.Join(makoHome, "run"),
+			},
+		})
+		cmd := []string{os.Args[0], "-test.run=^TestACPProbeAndHydrationHelper$", "--", "hydrate-flag-gate"}
+		acpVersionCache.Store(acpproto.BinaryCacheKey(cmd), "v1")
+
+		// (a) Non-imported session with missing/empty transcript file uses session/resume
+		// rather than forcing session/load hydration.
+		methodFile := filepath.Join(t.TempDir(), "method.txt")
+		missingTranscript := filepath.Join(t.TempDir(), "empty-or-missing.jsonl")
+		bNormal := mgr.NewBridge(BridgeOptions{
+			SessionID:       "sess-normal-empty",
+			AgentName:       "dual-agent",
+			Project:         proj,
+			ConversationID:  bridgehost.NewUUID(),
+			TranscriptPath:  missingTranscript,
+			HydrateExternal: false,
+			Launch: agentspec.Launch{
+				Launch: agent.Launch{
+					Command: cmd,
+					Env: map[string]string{
+						acpProbeHydrateHelperEnv:    "dual-resume-load",
+						"MAKO_ACP_TEST_METHOD_FILE": methodFile,
+					},
+				},
+				Protocol: agentspec.ProtocolACP,
+				ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1},
+			},
+		})
+		t.Cleanup(func() { _ = bNormal.Close() })
+		ra, ver, err := bNormal.SpawnAndInitialize(bNormal.ctx, agentspec.ACPVersion1, false, false)
+		if err != nil {
+			t.Fatalf("SpawnAndInitialize(normal): %v", err)
+		}
+		bNormal.agent, bNormal.protoVersion = ra, ver
+		if err := bNormal.openOrResumeSession(t.Context(), nil, "normal-acp-1", false); err != nil {
+			t.Fatalf("openOrResumeSession(normal): %v", err)
+		}
+		gotMethod, err := os.ReadFile(methodFile)
+		if err != nil || string(gotMethod) != "session/resume" {
+			t.Fatalf("normal session with empty transcript called %q (err=%v), want session/resume", string(gotMethod), err)
+		}
+		if bNormal.ExternalHydrated() {
+			t.Fatal("normal session must not mark ExternalHydrated")
+		}
+
+		// (b) HydrateExternal=true enforces RequireResume=true even when caller passed
+		// requireResume=false, failing cleanly instead of falling back to session/new.
+		for _, failMode := range []string{"fail-load", "no-load-or-resume"} {
+			failMethodFile := filepath.Join(t.TempDir(), "fail-"+failMode+".txt")
+			bImp := mgr.NewBridge(BridgeOptions{
+				SessionID:       "sess-imp-" + failMode,
+				AgentName:       "imp-agent",
+				Project:         proj,
+				ConversationID:  bridgehost.NewUUID(),
+				TranscriptPath:  filepath.Join(t.TempDir(), failMode+".jsonl"),
+				HydrateExternal: true,
+				ACPSessionID:    "ext-keep-id",
+				Launch: agentspec.Launch{
+					Launch: agent.Launch{
+						Command: cmd,
+						Env: map[string]string{
+							acpProbeHydrateHelperEnv:    failMode,
+							"MAKO_ACP_TEST_METHOD_FILE": failMethodFile,
+						},
+					},
+					Protocol: agentspec.ProtocolACP,
+					ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1},
+				},
+			})
+			t.Cleanup(func() { _ = bImp.Close() })
+			raImp, verImp, err := bImp.SpawnAndInitialize(bImp.ctx, agentspec.ACPVersion1, false, false)
+			if err != nil {
+				t.Fatalf("SpawnAndInitialize(%s): %v", failMode, err)
+			}
+			bImp.agent, bImp.protoVersion = raImp, verImp
+			if err := bImp.openOrResumeSession(t.Context(), nil, "ext-keep-id", false); err == nil {
+				t.Fatalf("openOrResumeSession(%s) succeeded unexpectedly; want error without session/new fallback", failMode)
+			}
+			if rawM, _ := os.ReadFile(failMethodFile); string(rawM) == "session/new" {
+				t.Fatalf("openOrResumeSession(%s) fell back to session/new", failMode)
+			}
+			if bImp.ACPSessionID() != "ext-keep-id" {
+				t.Fatalf("ACPSessionID overwritten to %q on failed hydration, want ext-keep-id", bImp.ACPSessionID())
+			}
 		}
 	})
 }

@@ -139,6 +139,12 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 		if upd.OMPTranscriptExpected != nil {
 			r.stagedConv.OMPTranscriptExpected = *upd.OMPTranscriptExpected
 		}
+		if upd.ImportedExternal != nil {
+			r.stagedConv.ImportedExternal = *upd.ImportedExternal
+		}
+		if upd.ExternalHydrated != nil {
+			r.stagedConv.ExternalHydrated = *upd.ExternalHydrated
+		}
 		r.stagedGen++
 		s.mu.Unlock()
 		return true, nil
@@ -179,6 +185,14 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 		}
 		if upd.OMPTranscriptExpected != nil && rec.Conv.OMPTranscriptExpected != *upd.OMPTranscriptExpected {
 			rec.Conv.OMPTranscriptExpected = *upd.OMPTranscriptExpected
+			changed = true
+		}
+		if upd.ImportedExternal != nil && rec.Conv.ImportedExternal != *upd.ImportedExternal {
+			rec.Conv.ImportedExternal = *upd.ImportedExternal
+			changed = true
+		}
+		if upd.ExternalHydrated != nil && rec.Conv.ExternalHydrated != *upd.ExternalHydrated {
+			rec.Conv.ExternalHydrated = *upd.ExternalHydrated
 			changed = true
 		}
 		if changed {

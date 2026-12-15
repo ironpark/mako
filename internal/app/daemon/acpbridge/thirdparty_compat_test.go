@@ -402,7 +402,7 @@ func TestThirdPartyACPSessionListDiscovery(t *testing.T) {
 					Protocol: agentspec.ProtocolACP,
 				},
 			}
-			sessions, ver, err := mgr.ListExternalSessions(t.Context(), flavor, proj, configured)
+			sessions, ver, err := mgr.ListExternalSessions(t.Context(), flavor, "", proj, configured)
 			if err != nil {
 				t.Fatalf("ListExternalSessions(%s): %v", flavor, err)
 			}

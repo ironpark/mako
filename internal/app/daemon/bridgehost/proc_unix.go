@@ -55,3 +55,14 @@ func KillProcessGroup(pid int, exited <-chan struct{}, grace time.Duration) {
 	}
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
+
+func signalProcessGroup(pid int, force bool) {
+	if pid <= 0 {
+		return
+	}
+	sig := syscall.SIGTERM
+	if force {
+		sig = syscall.SIGKILL
+	}
+	_ = syscall.Kill(-pid, sig)
+}

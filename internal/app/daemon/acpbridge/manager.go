@@ -36,8 +36,8 @@ type ManagerConfig struct {
 	Sandboxer     launchgate.Sandboxer
 
 	// ResolveLaunchSecrets resolves secret references in launch during read-only
-	// catalog probes.
-	ResolveLaunchSecrets func(ctx context.Context, agentName string, configured map[string]agentspec.Agent, launch *agentspec.Launch) error
+	// catalog and session/list probes.
+	ResolveLaunchSecrets func(ctx context.Context, agentName, profile string, configured map[string]agentspec.Agent, launch *agentspec.Launch) error
 
 	// ResolveExternalServers resolves external context servers during endpoint
 	// reattach.
@@ -71,7 +71,7 @@ type Manager struct {
 	runtimeFn                 func() bridgehost.RuntimeConfig
 	staticRuntime             bridgehost.RuntimeConfig
 	sandboxer                 launchgate.Sandboxer
-	resolveLaunchSecretsFn    func(ctx context.Context, agentName string, configured map[string]agentspec.Agent, launch *agentspec.Launch) error
+	resolveLaunchSecretsFn    func(ctx context.Context, agentName, profile string, configured map[string]agentspec.Agent, launch *agentspec.Launch) error
 	resolveExternalServersFn  func(ctx context.Context, names []string) []agent.Server
 	shouldRecordCatalogFn     func(agentName string) bool
 	shouldPublishModelCatalog func(agentName string) bool
@@ -257,17 +257,18 @@ func (m *Manager) ClearCatalogCache() {
 // BridgeOptions configures a standalone or reattaching Bridge constructed via
 // Manager.NewBridge.
 type BridgeOptions struct {
-	Session        *session.Session
-	Run            *sessionstore.Run
-	SessionID      string
-	AgentName      string
-	Profile        string
-	Project        string
-	ExtraDirs      []string
-	Launch         agentspec.Launch
-	Box            *sandbox.Spec
-	ConversationID string
-	TranscriptPath string
+	Session         *session.Session
+	Run             *sessionstore.Run
+	SessionID       string
+	AgentName       string
+	Profile         string
+	Project         string
+	ExtraDirs       []string
+	Launch          agentspec.Launch
+	Box             *sandbox.Spec
+	ConversationID  string
+	TranscriptPath  string
+	HydrateExternal bool
 
 	// Optional overrides used by reattach and unit tests.
 	RunID        string
@@ -308,34 +309,35 @@ func (m *Manager) NewBridge(opts BridgeOptions) *Bridge {
 	}
 
 	b := &Bridge{
-		mgr:            m,
-		run:            opts.Run,
-		checkpointWake: make(chan struct{}, 1),
-		sessionID:      opts.SessionID,
-		agentName:      opts.AgentName,
-		profile:        opts.Profile,
-		project:        opts.Project,
-		extraDirs:      slices.Clone(opts.ExtraDirs),
-		roots:          roots,
-		hooksPaths:     hooksPaths,
-		launch:         opts.Launch,
-		box:            opts.Box,
-		conversationID: opts.ConversationID,
-		transcriptPath: opts.TranscriptPath,
-		protoVersion:   opts.ProtoVersion,
-		coreMeta:       opts.CoreMeta,
-		runID:          opts.RunID,
-		agentPID:       opts.AgentPID,
-		stderr:         newACPStderrTail(acpMaxStderrTailSize, nil),
-		ctx:            bridgeCtx,
-		cancel:         bridgeCancel,
-		procExited:     make(chan struct{}),
-		sess:           opts.Session,
-		userMode:       strings.TrimSpace(opts.Launch.Permission),
-		tools:          map[string]*acpToolState{},
-		v2Terms:        map[string]*strings.Builder{},
-		v2TermCodes:    map[string]*int32{},
-		v1Queue:        make(chan acpQueuedPrompt, qSize),
+		mgr:             m,
+		run:             opts.Run,
+		checkpointWake:  make(chan struct{}, 1),
+		sessionID:       opts.SessionID,
+		agentName:       opts.AgentName,
+		profile:         opts.Profile,
+		project:         opts.Project,
+		extraDirs:       slices.Clone(opts.ExtraDirs),
+		roots:           roots,
+		hooksPaths:      hooksPaths,
+		launch:          opts.Launch,
+		box:             opts.Box,
+		conversationID:  opts.ConversationID,
+		transcriptPath:  opts.TranscriptPath,
+		hydrateExternal: opts.HydrateExternal,
+		protoVersion:    opts.ProtoVersion,
+		coreMeta:        opts.CoreMeta,
+		runID:           opts.RunID,
+		agentPID:        opts.AgentPID,
+		stderr:          newACPStderrTail(acpMaxStderrTailSize, nil),
+		ctx:             bridgeCtx,
+		cancel:          bridgeCancel,
+		procExited:      make(chan struct{}),
+		sess:            opts.Session,
+		userMode:        strings.TrimSpace(opts.Launch.Permission),
+		tools:           map[string]*acpToolState{},
+		v2Terms:         map[string]*strings.Builder{},
+		v2TermCodes:     map[string]*int32{},
+		v1Queue:         make(chan acpQueuedPrompt, qSize),
 	}
 	if opts.ACPSessionID != "" {
 		b.acpSessionID.Store(opts.ACPSessionID)

@@ -19,6 +19,8 @@ message ListExternalACPSessions {
   string cwd = 3;
   // exclude_imported omits sessions already tracked in Mako's session store.
   bool exclude_imported = 4;
+  // profile selects an optional agent profile for probing session/list.
+  string profile = 5;
 }
 
 // ExternalACPSession is one session returned by an ACP agent's session/list.
@@ -42,6 +44,7 @@ message ExternalACPSessions {
   string agent = 1;
   string protocol_version = 2;
   repeated ExternalACPSession sessions = 3;
+  string profile = 4;
 }
 
 // ImportExternalACPSession imports a discovered external ACP session into

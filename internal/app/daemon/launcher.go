@@ -1111,14 +1111,17 @@ func (l *codexLauncher) name() string { return "codex" }
 // -----------------------------------------------------------------------------
 
 type acpLauncher struct {
-	conversationID string
-	transcriptPath string
-	resumeACPID    string
-	requireResume  bool
-	mcpServers     []agent.Server
-	bridge         *acpbridge.Bridge
-	startupModel   string
-	peer           *agentPeer
+	conversationID   string
+	transcriptPath   string
+	resumeACPID      string
+	requireResume    bool
+	importedExternal bool
+	externalHydrated bool
+	hydrateExternal  bool
+	mcpServers       []agent.Server
+	bridge           *acpbridge.Bridge
+	startupModel     string
+	peer             *agentPeer
 }
 
 func (l *acpLauncher) name() string        { return "acp" }
@@ -1184,11 +1187,17 @@ func (l *acpLauncher) prepare(ctx context.Context, st *startState) (*launcherPre
 	prevTranscript := ""
 	prevACPID := ""
 	prevForceFresh := false
+	prevImportedExternal := false
+	prevExternalHydrated := false
 	if st.existed && st.prior != nil {
 		conversationID = st.prior.Conv.ConversationID
 		prevTranscript = st.prior.Conv.TranscriptPath
 		prevACPID = st.prior.Conv.ACPSessionID
 		prevForceFresh = st.prior.Outbox.ForceFresh
+		if !prevForceFresh {
+			prevImportedExternal = st.prior.Conv.ImportedExternal
+			prevExternalHydrated = st.prior.Conv.ExternalHydrated
+		}
 	}
 	if conversationID == "" {
 		conversationID = conversationUUID()
@@ -1203,8 +1212,9 @@ func (l *acpLauncher) prepare(ctx context.Context, st *startState) (*launcherPre
 	if st.existed && !prevForceFresh {
 		resumeACPID = prevACPID
 	}
+	hydrateExternal := resumeACPID != "" && prevImportedExternal && !prevExternalHydrated
 	rewound, _ := ctx.Value(rewindStart{}).(bool)
-	requireResume, err := validateACPLaunchResume(req.GetAgent(), st.existed, prevForceFresh, resumeACPID, rewound)
+	requireResume, err := validateACPLaunchResume(req.GetAgent(), st.existed, prevForceFresh, resumeACPID, rewound, prevImportedExternal)
 	if err != nil {
 		return nil, err
 	}
@@ -1213,6 +1223,9 @@ func (l *acpLauncher) prepare(ctx context.Context, st *startState) (*launcherPre
 	l.transcriptPath = transcriptPath
 	l.resumeACPID = resumeACPID
 	l.requireResume = requireResume
+	l.importedExternal = prevImportedExternal
+	l.externalHydrated = prevExternalHydrated
+	l.hydrateExternal = hydrateExternal
 
 	var initialExec sessionstore.ExecState
 	if st.checked.Sandbox() != "" {
@@ -1289,7 +1302,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 
 	bridge, err := d.startACPBridge(
 		ctx, s, run, id, st.checked,
-		l.mcpServers, l.conversationID, l.transcriptPath, l.resumeACPID, l.requireResume,
+		l.mcpServers, l.conversationID, l.transcriptPath, l.resumeACPID, l.requireResume, l.hydrateExternal,
 	)
 	if err != nil {
 		d.sessions.remove(id)
@@ -1328,9 +1341,11 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		sessionPreAdded: true,
 		preserveTitles:  true,
 		conv: sessionstore.Conversation{
-			ConversationID: bridge.ConversationID(),
-			TranscriptPath: bridge.TranscriptPath(),
-			ACPSessionID:   bridge.ACPSessionID(),
+			ConversationID:   bridge.ConversationID(),
+			TranscriptPath:   bridge.TranscriptPath(),
+			ACPSessionID:     bridge.ACPSessionID(),
+			ImportedExternal: l.importedExternal && !bridge.ResumedFallback(),
+			ExternalHydrated: (l.externalHydrated || bridge.ExternalHydrated()) && !bridge.ResumedFallback(),
 		},
 		finalExec: finalExec,
 		postCommit: func(_ *sessionstore.Record) {
@@ -1399,7 +1414,7 @@ func (l *ompRPCLauncher) resolveLaunch(ctx context.Context, st *startState) (lau
 		AgentName: st.req.GetAgent(),
 		Profile:   st.req.GetProfile(),
 		Dir:       dir,
-		ExtraDirs: st.d.projectDirs(dir),
+		ExtraDirs: st.d.sessionExtraDirs(dir, refRec),
 		Origin:    st.origin,
 	})
 }

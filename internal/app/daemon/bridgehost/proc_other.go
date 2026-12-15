@@ -22,3 +22,7 @@ func KillProcessGroup(pid int, _ <-chan struct{}, _ time.Duration) {
 		_ = p.Kill()
 	}
 }
+
+func signalProcessGroup(pid int, _ bool) {
+	KillProcessGroup(pid, nil, 0)
+}

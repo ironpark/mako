@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -23,9 +25,13 @@ import (
 //
 // A nil *Tree is valid and does nothing.
 type Tree struct {
-	pid  int
-	proc *os.Process
-	job  *procscope.Job // nil when the system would not nest the command in one
+	pid        int
+	proc       *os.Process
+	job        *procscope.Job // nil when the system would not nest the command in one
+	mu         sync.Mutex
+	waitHandle windows.Handle
+	reaped     bool
+	pidSignals atomic.Int64
 }
 
 // startTree creates cmd suspended, puts it in a fresh kill-on-close job and
@@ -50,6 +56,9 @@ func startTree(cmd *exec.Cmd) (*Tree, error) {
 		return nil, err
 	}
 	t := &Tree{pid: cmd.Process.Pid, proc: cmd.Process}
+	if h, herr := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(t.pid)); herr == nil {
+		t.waitHandle = h
+	}
 	if job == nil {
 		return t, nil
 	}
@@ -116,10 +125,48 @@ func (t *Tree) kill(exited <-chan struct{}, _ time.Duration) {
 		default:
 		}
 	}
+	t.mu.Lock()
+	if t.reaped {
+		t.mu.Unlock()
+		return
+	}
+	t.pidSignals.Add(1)
 	_ = t.proc.Kill()
+	t.mu.Unlock()
+}
+
+func (t *Tree) waitLeaderExit() {
+	t.mu.Lock()
+	h := t.waitHandle
+	t.mu.Unlock()
+	if h != 0 {
+		_, _ = windows.WaitForSingleObject(h, windows.INFINITE)
+	}
+}
+
+func (t *Tree) reap(cmd *exec.Cmd) error {
+	t.mu.Lock()
+	t.reaped = true
+	h := t.waitHandle
+	t.waitHandle = 0
+	t.mu.Unlock()
+	if h != 0 {
+		_ = windows.CloseHandle(h)
+	}
+	if cmd == nil {
+		return nil
+	}
+	return cmd.Wait()
 }
 
 func (t *Tree) close() {
+	t.mu.Lock()
+	h := t.waitHandle
+	t.waitHandle = 0
+	t.mu.Unlock()
+	if h != 0 {
+		_ = windows.CloseHandle(h)
+	}
 	if t.job != nil {
 		_ = t.job.Close()
 	}

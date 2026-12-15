@@ -170,12 +170,16 @@ func TestACPPresetsInstallSessionsAndImportCLI(t *testing.T) {
 		t.Fatalf("installed goose binary missing at %s: %v", gooseCfg.Command[0], err)
 	}
 
-	// 4. mako acp sessions & mako acp import communicate with daemon RPCs cleanly.
+	// 4. mako acp sessions & mako acp import communicate with daemon RPCs cleanly
+	// (including agent:profile and --profile propagation).
 	projDir := t.TempDir()
+	var lastListProfile, lastImportProfile string
 	sock := startMockACPDaemon(t,
 		func(req *protocol.ListExternalACPSessions) *protocol.ExternalACPSessions {
+			lastListProfile = req.GetProfile()
 			return &protocol.ExternalACPSessions{
 				Agent:           req.GetAgent(),
+				Profile:         req.GetProfile(),
 				ProtocolVersion: "v1",
 				Sessions: []*protocol.ExternalACPSession{
 					{
@@ -188,6 +192,7 @@ func TestACPPresetsInstallSessionsAndImportCLI(t *testing.T) {
 			}
 		},
 		func(req *protocol.ImportExternalACPSession) *protocol.ImportedExternalACPSession {
+			lastImportProfile = req.GetProfile()
 			return &protocol.ImportedExternalACPSession{
 				Session: &protocol.SessionInfo{
 					Id:        "mako-imp-77",
@@ -207,16 +212,36 @@ func TestACPPresetsInstallSessionsAndImportCLI(t *testing.T) {
 	if err := acpCmd(t.Context(), sock, false, "", "", []string{"sessions", "copilot"}, &out, &out); err != nil {
 		t.Fatalf("acp sessions: %v", err)
 	}
-	if !strings.Contains(out.String(), "ext-sess-77") || !strings.Contains(out.String(), "External Copilot Turn") {
-		t.Fatalf("acp sessions table output = %q", out.String())
+	if lastListProfile != "" || !strings.Contains(out.String(), "ext-sess-77") || !strings.Contains(out.String(), "External Copilot Turn") {
+		t.Fatalf("acp sessions table output = %q (profile=%q)", out.String(), lastListProfile)
 	}
 
 	out.Reset()
-	if err := acpCmd(t.Context(), sock, false, "", "", []string{"import", "copilot", "ext-sess-77", "--add-dir", projDir, "--json"}, &out, &out); err != nil {
-		t.Fatalf("acp import --json: %v", err)
+	if err := acpCmd(t.Context(), sock, false, "", "", []string{"sessions", "copilot:work", "--json"}, &out, &out); err != nil {
+		t.Fatalf("acp sessions copilot:work --json: %v", err)
 	}
-	if !strings.Contains(out.String(), `"session_id": "mako-imp-77"`) {
-		t.Fatalf("acp import --json output = %q", out.String())
+	if lastListProfile != "work" || !strings.Contains(out.String(), `"profile": "work"`) {
+		t.Fatalf("acp sessions copilot:work output = %q (lastListProfile=%q)", out.String(), lastListProfile)
+	}
+
+	out.Reset()
+	if err := acpCmd(t.Context(), sock, false, "", "", []string{"sessions", "copilot", "--profile", "staging", "--json"}, &out, &out); err != nil {
+		t.Fatalf("acp sessions --profile staging: %v", err)
+	}
+	if lastListProfile != "staging" || !strings.Contains(out.String(), `"profile": "staging"`) {
+		t.Fatalf("acp sessions --profile staging output = %q (lastListProfile=%q)", out.String(), lastListProfile)
+	}
+
+	if err := acpCmd(t.Context(), sock, false, "", "", []string{"sessions", "copilot:work", "--profile", "other"}, &out, &out); err == nil {
+		t.Fatal("expected error on conflicting agent:profile and --profile")
+	}
+
+	out.Reset()
+	if err := acpCmd(t.Context(), sock, false, "", "", []string{"import", "copilot:work", "ext-sess-77", "--add-dir", projDir, "--json"}, &out, &out); err != nil {
+		t.Fatalf("acp import copilot:work --json: %v", err)
+	}
+	if lastImportProfile != "work" || !strings.Contains(out.String(), `"session_id": "mako-imp-77"`) || !strings.Contains(out.String(), `"profile": "work"`) {
+		t.Fatalf("acp import --json output = %q (lastImportProfile=%q)", out.String(), lastImportProfile)
 	}
 }
 

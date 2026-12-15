@@ -47,4 +47,16 @@ public interface ExternalACPSessionsOrBuilder extends
    * <code>repeated .mako.v2.ExternalACPSession sessions = 3 [json_name = "sessions"];</code>
    */
   int getSessionsCount();
+
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @return The profile.
+   */
+  java.lang.String getProfile();
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @return The bytes for profile.
+   */
+  com.google.protobuf.ByteString
+      getProfileBytes();
 }

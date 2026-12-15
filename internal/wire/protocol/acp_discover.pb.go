@@ -36,8 +36,10 @@ type ListExternalACPSessions struct {
 	Cwd string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	// exclude_imported omits sessions already tracked in Mako's session store.
 	ExcludeImported bool `protobuf:"varint,4,opt,name=exclude_imported,json=excludeImported,proto3" json:"exclude_imported,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// profile selects an optional agent profile for probing session/list.
+	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListExternalACPSessions) Reset() {
@@ -96,6 +98,13 @@ func (x *ListExternalACPSessions) GetExcludeImported() bool {
 		return x.ExcludeImported
 	}
 	return false
+}
+
+func (x *ListExternalACPSessions) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
 }
 
 // ExternalACPSession is one session returned by an ACP agent's session/list.
@@ -216,6 +225,7 @@ type ExternalACPSessions struct {
 	Agent           string                 `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
 	ProtocolVersion string                 `protobuf:"bytes,2,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
 	Sessions        []*ExternalACPSession  `protobuf:"bytes,3,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	Profile         string                 `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -269,6 +279,13 @@ func (x *ExternalACPSessions) GetSessions() []*ExternalACPSession {
 		return x.Sessions
 	}
 	return nil
+}
+
+func (x *ExternalACPSessions) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
 }
 
 // ImportExternalACPSession imports a discovered external ACP session into
@@ -426,12 +443,13 @@ var File_mako_v2_acp_discover_proto protoreflect.FileDescriptor
 
 const file_mako_v2_acp_discover_proto_rawDesc = "" +
 	"\n" +
-	"\x1amako/v2/acp_discover.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15mako/v2/session.proto\"\x85\x01\n" +
+	"\x1amako/v2/acp_discover.proto\x12\amako.v2\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15mako/v2/session.proto\"\x9f\x01\n" +
 	"\x17ListExternalACPSessions\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x10\n" +
 	"\x03cwd\x18\x03 \x01(\tR\x03cwd\x12)\n" +
-	"\x10exclude_imported\x18\x04 \x01(\bR\x0fexcludeImported\"\xe9\x02\n" +
+	"\x10exclude_imported\x18\x04 \x01(\bR\x0fexcludeImported\x12\x18\n" +
+	"\aprofile\x18\x05 \x01(\tR\aprofile\"\xe9\x02\n" +
 	"\x12ExternalACPSession\x12$\n" +
 	"\x0eacp_session_id\x18\x01 \x01(\tR\facpSessionId\x12\x10\n" +
 	"\x03cwd\x18\x02 \x01(\tR\x03cwd\x125\n" +
@@ -442,11 +460,12 @@ const file_mako_v2_acp_discover_proto_rawDesc = "" +
 	"\x0eraw_updated_at\x18\x06 \x01(\tR\frawUpdatedAt\x12\x1a\n" +
 	"\barchived\x18\a \x01(\bR\barchived\x12)\n" +
 	"\x10already_imported\x18\b \x01(\bR\x0falreadyImported\x12&\n" +
-	"\x0fmako_session_id\x18\t \x01(\tR\rmakoSessionId\"\x8f\x01\n" +
+	"\x0fmako_session_id\x18\t \x01(\tR\rmakoSessionId\"\xa9\x01\n" +
 	"\x13ExternalACPSessions\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\tR\x0fprotocolVersion\x127\n" +
-	"\bsessions\x18\x03 \x03(\v2\x1b.mako.v2.ExternalACPSessionR\bsessions\"\xe8\x01\n" +
+	"\bsessions\x18\x03 \x03(\v2\x1b.mako.v2.ExternalACPSessionR\bsessions\x12\x18\n" +
+	"\aprofile\x18\x04 \x01(\tR\aprofile\"\xe8\x01\n" +
 	"\x18ImportExternalACPSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x18\n" +

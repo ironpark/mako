@@ -180,19 +180,20 @@ func (b *Bridge) ownsUpdate(id string) bool {
 //     cancelGen, single-use v1 permission grants, opt-in v1 client-hosted
 //     terminal registry & closed flag, and transcriptPath overrides.
 type Bridge struct {
-	mgr            *Manager
-	run            *sessionstore.Run
-	sessionID      string
-	agentName      string
-	profile        string
-	project        string
-	extraDirs      []string
-	roots          []string
-	hooksPaths     []string
-	launch         agentspec.Launch
-	box            *sandbox.Spec
-	conversationID string
-	transcriptPath string
+	mgr             *Manager
+	run             *sessionstore.Run
+	sessionID       string
+	agentName       string
+	profile         string
+	project         string
+	extraDirs       []string
+	roots           []string
+	hooksPaths      []string
+	launch          agentspec.Launch
+	box             *sandbox.Spec
+	conversationID  string
+	transcriptPath  string
+	hydrateExternal bool
 
 	protoVersion string // "v1" or "v2"
 	agent        *router.Agent
@@ -221,6 +222,7 @@ type Bridge struct {
 	exitStatus        atomic.Pointer[int64]
 	replaying         atomic.Bool
 	hydrating         atomic.Bool
+	externalHydrated  atomic.Bool
 	pendingTranscript atomic.Bool
 
 	// Domain 1a: Blocking v2 session/prompt serialization.
@@ -300,9 +302,10 @@ type Bridge struct {
 	restoredTurnDone sync.Once
 
 	// Opt-in v1 client-hosted terminals (guarded by mu).
-	terms         map[acp1.TerminalID]*acpManagedTerminal
-	releasedTerms map[acp1.TerminalID]acpTerminalSnapshot
-	releasedOrder []acp1.TerminalID
+	terms             map[acp1.TerminalID]*acpManagedTerminal
+	releasedTerms     map[acp1.TerminalID]acpTerminalSnapshot
+	releasedOrder     []acp1.TerminalID
+	terminalWaitDelay time.Duration
 }
 
 func (b *Bridge) runtime() bridgehost.RuntimeConfig {
@@ -338,6 +341,8 @@ func (b *Bridge) resolveExternalServers(ctx context.Context, names *[]string) []
 func (b *Bridge) SessionID() string          { return b.sessionID }
 func (b *Bridge) AgentName() string          { return b.agentName }
 func (b *Bridge) Launch() agentspec.Launch   { return b.launch }
+func (b *Bridge) ExtraDirs() []string        { return slices.Clone(b.extraDirs) }
+func (b *Bridge) Roots() []string            { return slices.Clone(b.roots) }
 func (b *Bridge) ProtoVersion() string       { return b.protoVersion }
 func (b *Bridge) ACPSessionID() string       { return b.acpSessionID.Load() }
 func (b *Bridge) ConversationID() string     { return b.conversationID }
@@ -347,6 +352,12 @@ func (b *Bridge) AgentPID() int              { return b.agentPID }
 func (b *Bridge) Session() *session.Session  { return b.session() }
 func (b *Bridge) CheckpointReady() bool      { return b.checkpointReady.Load() }
 func (b *Bridge) HasV1Session() bool         { return b.v1Sess != nil }
+func (b *Bridge) ExternalHydrated() bool     { return b.externalHydrated.Load() }
+func (b *Bridge) ResumedFallback() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.resumedFallback
+}
 
 // TranscriptPath returns the active JSONL transcript path.
 func (b *Bridge) TranscriptPath() string {
@@ -418,7 +429,7 @@ func (m *Manager) Start(
 	cl launchgate.CheckedLaunch,
 	mcpServers []agent.Server,
 	conversationID, transcriptPath, resumeACPSessionID string,
-	requireResume bool,
+	requireResume, hydrateExternal bool,
 ) (*Bridge, error) {
 	if !cl.Valid() {
 		return nil, errors.New("acp: unchecked launch")
@@ -440,17 +451,18 @@ func (m *Manager) Start(
 	}
 
 	b := m.NewBridge(BridgeOptions{
-		Session:        sess,
-		Run:            run,
-		SessionID:      sessionID,
-		AgentName:      agentName,
-		Profile:        profile,
-		Project:        project,
-		ExtraDirs:      extraDirs,
-		Launch:         launch,
-		Box:            box,
-		ConversationID: conversationID,
-		TranscriptPath: transcriptPath,
+		Session:         sess,
+		Run:             run,
+		SessionID:       sessionID,
+		AgentName:       agentName,
+		Profile:         profile,
+		Project:         project,
+		ExtraDirs:       extraDirs,
+		Launch:          launch,
+		Box:             box,
+		ConversationID:  conversationID,
+		TranscriptPath:  transcriptPath,
+		HydrateExternal: hydrateExternal,
 	})
 	if transcriptPath != "" {
 		b.pendingTranscript.Store(true)
@@ -542,6 +554,14 @@ func (m *Manager) Start(
 		return nil, fmt.Errorf("acp transcript: %w", err)
 	}
 	b.publishTranscriptWriter(writer)
+	if b.externalHydrated.Load() {
+		if store := m.storeVal(); b.run != nil && store != nil {
+			hydrated := true
+			_, _ = store.RunBindConversation(b.run, sessionstore.ConversationUpdate{
+				ExternalHydrated: &hydrated,
+			})
+		}
+	}
 
 	if b.transport != nil {
 		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID.Load(), protoVer
@@ -675,14 +695,6 @@ func (b *Bridge) publishTranscriptWriter(w *acp.Writer) {
 	b.hydratedTruncated = false
 	b.logWriter.Store(w)
 	b.pendingTranscript.Store(false)
-}
-
-func transcriptFileHasContent(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
-	}
-	fi, err := os.Stat(path)
-	return err == nil && fi.Size() > 0
 }
 
 // spawnAndInitialize starts the agent's command, or dials its endpoint when
@@ -850,11 +862,17 @@ func (b *Bridge) authenticate(ctx context.Context, methodID string) error {
 // update queue that would grow indefinitely when updates arrive on acpV2Client.
 func (b *Bridge) openOrResumeSession(ctx context.Context, servers []agent.Server, resumeID string, requireResume bool) error {
 	var prevSessionID string
-	// Mako-created ACP sessions always write a non-empty JSONL header record in
-	// acp.OpenWriter during initial Start, so an empty/missing transcript file
-	// on resume uniquely identifies an imported external session awaiting its
-	// first session/load transcript hydration.
-	hydrateExternal := resumeID != "" && b.TranscriptPath() != "" && !transcriptFileHasContent(b.TranscriptPath())
+	// Trigger session/load replay hydration ONLY when this session was
+	// explicitly imported from an external ACP session and has not yet been
+	// hydrated—never merely because a regular Mako session's transcript is
+	// empty or missing on resume. Imported external sessions also strictly
+	// require resume so a failed or unsupported session/load returns an error
+	// instead of silently falling back to session/new and overwriting the
+	// imported ACPSessionID.
+	hydrateExternal := resumeID != "" && b.hydrateExternal
+	if hydrateExternal {
+		requireResume = true
+	}
 	res, err := acpproto.OpenOrResume(ctx, b.agent, acpproto.OpenRequest{
 		AgentName:       b.agentName,
 		Cwd:             b.project,
@@ -885,6 +903,9 @@ func (b *Bridge) openOrResumeSession(ctx context.Context, servers []agent.Server
 			if hydrateExternal {
 				b.finishHydration(resumeErr == nil)
 				b.hydrating.Store(false)
+				if resumeErr == nil {
+					b.externalHydrated.Store(true)
+				}
 			}
 			b.replaying.Store(false)
 			if resumeErr != nil {
@@ -1052,8 +1073,8 @@ func (b *Bridge) watchProcess() {
 		}
 		_ = dp.Close()
 	}
-	close(b.procExited)
 	if b.detached.Load() {
+		close(b.procExited)
 		return
 	}
 	// D3: Retire *Exec immediately on process exit observation before output
@@ -1077,6 +1098,7 @@ func (b *Bridge) watchProcess() {
 	b.exitedCode = code
 	s := b.sess
 	b.mu.Unlock()
+	close(b.procExited)
 	if s != nil {
 		b.hooks().RefreshDynamicCaps(s)
 		s.ExitHeadless(code)
@@ -1162,6 +1184,9 @@ func (b *Bridge) Close() error {
 			_ = b.execCore.Close(acpCloseGrace)
 		}
 		b.killTrackedProcess()
+		if b.watchStarted.Load() {
+			<-b.procExited
+		}
 		if b.stdio != nil && b.runID != "" {
 			b.applyMu.Lock()
 			b.checkpointReady.Store(false)
@@ -1174,9 +1199,12 @@ func (b *Bridge) Close() error {
 		b.flushOpenMessage()
 		b.pendingTranscript.Store(false)
 		b.discardHydratedRecords()
-		if w := b.logWriter.Swap(nil); w != nil {
+		b.transcriptMu.Lock()
+		w := b.logWriter.Swap(nil)
+		if w != nil {
 			_ = w.Close()
 		}
+		b.transcriptMu.Unlock()
 	})
 	return nil
 }

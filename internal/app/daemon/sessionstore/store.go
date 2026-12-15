@@ -382,6 +382,12 @@ func (tx *Tx) CommitRun(lease *Lease, r *Run, opts CommitRunOpts) (*Record, erro
 		if baseSnap.stagedConv.OMPTranscriptExpected {
 			nextConv.OMPTranscriptExpected = true
 		}
+		if baseSnap.stagedConv.ImportedExternal {
+			nextConv.ImportedExternal = true
+		}
+		if baseSnap.stagedConv.ExternalHydrated {
+			nextConv.ExternalHydrated = true
+		}
 	}
 	rec.Conv = nextConv
 
@@ -1084,6 +1090,12 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 				}
 				if r.stagedConv.OMPTranscriptExpected {
 					nextRec.Conv.OMPTranscriptExpected = true
+				}
+				if r.stagedConv.ImportedExternal {
+					nextRec.Conv.ImportedExternal = true
+				}
+				if r.stagedConv.ExternalHydrated {
+					nextRec.Conv.ExternalHydrated = true
 				}
 			}
 			if r.stagedNames.AutoTitleSet && r.stagedNames.AutoTitle != "" {

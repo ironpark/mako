@@ -542,7 +542,7 @@ func (m *Manager) RunOneShot(
 	// rejected immediately so the call never blocks indefinitely.
 	bridge, err := m.Start(
 		runCtx, nil, nil, runID, cl,
-		nil, convID, logPath, "", false,
+		nil, convID, logPath, "", false, false,
 	)
 	if err != nil {
 		return nil, err

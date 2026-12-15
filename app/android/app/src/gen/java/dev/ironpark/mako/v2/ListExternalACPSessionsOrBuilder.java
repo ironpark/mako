@@ -63,4 +63,24 @@ public interface ListExternalACPSessionsOrBuilder extends
    * @return The excludeImported.
    */
   boolean getExcludeImported();
+
+  /**
+   * <pre>
+   * profile selects an optional agent profile for probing session/list.
+   * </pre>
+   *
+   * <code>string profile = 5 [json_name = "profile"];</code>
+   * @return The profile.
+   */
+  java.lang.String getProfile();
+  /**
+   * <pre>
+   * profile selects an optional agent profile for probing session/list.
+   * </pre>
+   *
+   * <code>string profile = 5 [json_name = "profile"];</code>
+   * @return The bytes for profile.
+   */
+  com.google.protobuf.ByteString
+      getProfileBytes();
 }

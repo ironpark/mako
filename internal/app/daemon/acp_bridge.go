@@ -36,8 +36,8 @@ func (d *Daemon) acpMgr() *acpbridge.Manager {
 			Hooks:     d.bridgeHooks(),
 			Runtime:   d.bridgeRuntime,
 			Sandboxer: d,
-			ResolveLaunchSecrets: func(ctx context.Context, agentName string, configured map[string]agentspec.Agent, launch *agentspec.Launch) error {
-				return d.resolveLaunchSecretsWith(ctx, agentName, "", nil, configured, launch)
+			ResolveLaunchSecrets: func(ctx context.Context, agentName, profile string, configured map[string]agentspec.Agent, launch *agentspec.Launch) error {
+				return d.resolveLaunchSecretsWith(ctx, agentName, profile, nil, configured, launch)
 			},
 			ResolveExternalServers: func(ctx context.Context, names []string) []agent.Server {
 				return d.resolveExternalServers(ctx, &names)
@@ -85,11 +85,11 @@ func (d *Daemon) startACPBridge(
 	cl launchgate.CheckedLaunch,
 	mcpServers []agent.Server,
 	conversationID, transcriptPath, resumeACPSessionID string,
-	requireResume bool,
+	requireResume, hydrateExternal bool,
 ) (*acpbridge.Bridge, error) {
 	return d.acpMgr().Start(
 		ctx, sess, run, sessionID, cl,
-		mcpServers, conversationID, transcriptPath, resumeACPSessionID, requireResume,
+		mcpServers, conversationID, transcriptPath, resumeACPSessionID, requireResume, hydrateExternal,
 	)
 }
 
@@ -158,12 +158,15 @@ func (d *Daemon) resolveACPMCPServers(ctx context.Context, launch *agentspec.Lau
 
 // validateACPLaunchResume enforces provider-specific ACP resume requirements
 // (kept in allowlisted acp_bridge.go for TestRuntimeProviderSwitchAllowlist).
-func validateACPLaunchResume(agentName string, existed, prevForceFresh bool, resumeACPID string, rewound bool) (bool, error) {
+func validateACPLaunchResume(agentName string, existed, prevForceFresh bool, resumeACPID string, rewound, importedExternal bool) (bool, error) {
 	omp := agentName == "omp"
 	if omp && existed && !prevForceFresh && resumeACPID == "" {
 		return false, errors.New("cannot resume OMP ACP: missing saved ACP session ID")
 	}
-	return resumeACPID != "" && (omp || rewound), nil
+	if importedExternal && existed && !prevForceFresh && resumeACPID == "" {
+		return false, errors.New("cannot resume imported external ACP session: missing saved ACP session ID")
+	}
+	return resumeACPID != "" && (omp || rewound || importedExternal), nil
 }
 
 // validateACPStartupModel resolves and validates the startup model to apply
@@ -195,11 +198,29 @@ func (d *Daemon) handleImportExternalACPSession(ctx context.Context, stream *tra
 	})
 }
 
+func splitACPTarget(rawAgent, rawProfile string) (string, string, error) {
+	trimmedAgent := strings.TrimSpace(rawAgent)
+	agentName, inlineProfile := agentspec.SplitTarget(trimmedAgent)
+	agentName = strings.TrimSpace(agentName)
+	inlineProfile = strings.TrimSpace(inlineProfile)
+	profile := strings.TrimSpace(rawProfile)
+	if inlineProfile != "" && profile != "" && inlineProfile != profile {
+		return "", "", fmt.Errorf("conflicting profile %q in %q and %q", inlineProfile, trimmedAgent, profile)
+	}
+	if profile == "" {
+		profile = inlineProfile
+	}
+	return agentName, profile, nil
+}
+
 func (d *Daemon) listExternalACPSessionsLocal(ctx context.Context, req *protocol.ListExternalACPSessions) (*protocol.ExternalACPSessions, error) {
 	if config.IsSSHNodeID(strings.TrimSpace(req.GetNodeId())) {
 		return nil, errors.New("external ACP session discovery is not supported on direct SSH hosts")
 	}
-	agentName := strings.TrimSpace(req.GetAgent())
+	agentName, profile, err := splitACPTarget(req.GetAgent(), req.GetProfile())
+	if err != nil {
+		return nil, fmt.Errorf("acp session/list: %w", err)
+	}
 	if agentName == "" {
 		return nil, errors.New("acp session/list: agent name is required")
 	}
@@ -211,7 +232,7 @@ func (d *Daemon) listExternalACPSessionsLocal(ctx context.Context, req *protocol
 	defer homeGate.Release()
 
 	configured := d.agents()
-	extSessions, protoVer, err := d.acpMgr().ListExternalSessions(ctx, agentName, req.GetCwd(), configured)
+	extSessions, protoVer, err := d.acpMgr().ListExternalSessions(ctx, agentName, profile, req.GetCwd(), configured)
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +263,7 @@ func (d *Daemon) listExternalACPSessionsLocal(ctx context.Context, req *protocol
 	}
 	return &protocol.ExternalACPSessions{
 		Agent:           agentName,
+		Profile:         profile,
 		ProtocolVersion: protoVer,
 		Sessions:        out,
 	}, nil
@@ -401,11 +423,13 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 	if config.IsSSHNodeID(strings.TrimSpace(req.GetNodeId())) {
 		return nil, errors.New("external ACP session import is not supported on direct SSH hosts")
 	}
-	agentName := strings.TrimSpace(req.GetAgent())
+	agentName, profile, err := splitACPTarget(req.GetAgent(), req.GetProfile())
+	if err != nil {
+		return nil, fmt.Errorf("import external ACP session: %w", err)
+	}
 	if agentName == "" {
 		return nil, errors.New("import external ACP session: agent name is required")
 	}
-	profile := strings.TrimSpace(req.GetProfile())
 	acpSessionID := strings.TrimSpace(req.GetAcpSessionId())
 	if acpSessionID == "" {
 		return nil, errors.New("import external ACP session: acp_session_id is required")
@@ -438,7 +462,7 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 		if gerr != nil {
 			return nil, gerr
 		}
-		extSessions, _, lerr := d.acpMgr().ListExternalSessions(ctx, agentName, "", configured)
+		extSessions, _, lerr := d.acpMgr().ListExternalSessions(ctx, agentName, profile, "", configured)
 		probeGate.Release()
 		if lerr != nil {
 			return nil, fmt.Errorf("resolve external ACP session %q via session/list: %w", acpSessionID, lerr)
@@ -450,7 +474,7 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 			}
 		}
 		if discovered == nil {
-			return nil, fmt.Errorf("external ACP session %q was not returned by %s session/list; specify --cwd explicitly", acpSessionID, agentName)
+			return nil, fmt.Errorf("external ACP session %q was not returned by %s session/list; specify --cwd explicitly", acpSessionID, agentspec.Target(agentName, profile))
 		}
 		rawCwd = strings.TrimSpace(discovered.Cwd)
 	}
@@ -581,10 +605,11 @@ func (d *Daemon) importExternalACPSessionLocal(ctx context.Context, req *protoco
 			Worktree:  wt,
 		},
 		Conv: sessionstore.Conversation{
-			ConversationID: convID,
-			TranscriptPath: transcriptPath,
-			ACPSessionID:   acpSessionID,
-			LastMessage:    lastMsg,
+			ConversationID:   convID,
+			TranscriptPath:   transcriptPath,
+			ACPSessionID:     acpSessionID,
+			ImportedExternal: true,
+			LastMessage:      lastMsg,
 		},
 		Last: sessionstore.LastRun{
 			StartedAt: &startedAt,

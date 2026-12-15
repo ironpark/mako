@@ -148,8 +148,8 @@ Configure ACP agents in `~/.mako/config.json` under `"agents"`, or through **Set
   ```
 - **External session discovery & import**: When a configured ACP agent advertises `session/list`, discover its persisted sessions and import any session into Mako's session store (preserving `additionalDirectories` and hydrating prior conversation turns via `session/load` when resumed):
   ```sh
-  mako acp sessions copilot [--cwd <dir>] [--unimported]
-  mako acp import copilot <acp-session-id> [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach]
+  mako acp sessions copilot[:profile] [--profile <name>] [--cwd <dir>] [--unimported]
+  mako acp import copilot[:profile] <acp-session-id> [--profile <name>] [--cwd <dir>] [--add-dir <dir>] [--title <title>] [--attach]
   ```
 - **SHA-256 verified binary installer**: Download raw binaries or `.tar.gz`/`.zip` archives over HTTPS and atomically install them into `<mako-config-dir>/bin` (which Mako searches automatically alongside `PATH`) only after SHA-256 verification succeeds. Pass `--configure` to register the agent in `config.json` (and `--force` to overwrite an existing or built-in entry):
   ```sh

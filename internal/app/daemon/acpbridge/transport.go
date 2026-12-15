@@ -446,23 +446,43 @@ func startACPDirectProcess(ctx context.Context, argv []string, dir string, env [
 		_ = stdinW.Close()
 		return nil, err
 	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		return nil, err
+	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = stdinR
 	cmd.Stdout = stdoutW
-	cmd.Stderr = stderr
-	cmd.WaitDelay = acpDirectWaitDelay
+	cmd.Stderr = stderrW
 
 	tree, err := bridgehost.StartTree(cmd)
 	_ = stdinR.Close()
 	_ = stdoutW.Close()
+	_ = stderrW.Close()
 	if err != nil {
 		_ = stdinW.Close()
 		_ = stdoutR.Close()
+		_ = stderrR.Close()
 		return nil, err
 	}
+
+	stderrDst := stderr
+	if stderrDst == nil {
+		stderrDst = io.Discard
+	}
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		_, _ = io.Copy(stderrDst, stderrR)
+		_ = stderrR.Close()
+	}()
 
 	p := &acpDirectProcessTransport{
 		stdio:   acpgo.NewStdioTransport(stdoutR, stdinW),
@@ -476,19 +496,29 @@ func startACPDirectProcess(ctx context.Context, argv []string, dir string, env [
 		p.Kill(0)
 	})
 	go func() {
-		werr := cmd.Wait()
-		if errors.Is(werr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 0 {
-			werr = nil
+		// Wait for the direct ACP subprocess to exit without reaping its PID.
+		p.tree.WaitLeaderExit()
+		// Give stderr up to acpDirectWaitDelay to close naturally on clean exit.
+		// Only if a background descendant holds inherited pipes open past the
+		// drain delay do we kill the process group—and we do so BEFORE Reap calls
+		// cmd.Wait() (while the leader PID is still un-reaped and cannot be reused).
+		select {
+		case <-stderrDone:
+		case <-time.After(acpDirectWaitDelay):
+			p.tree.Kill(nil, 0)
+			select {
+			case <-stderrDone:
+			case <-time.After(100 * time.Millisecond):
+				_ = stderrR.Close()
+				<-stderrDone
+			}
 		}
+		werr := p.tree.Reap(cmd)
+		p.tree.Close()
+
 		p.mu.Lock()
 		p.waitErr = werr
 		p.mu.Unlock()
-		// Terminate and release the process tree before signaling exited so
-		// surviving grandchildren in the Unix process group or Win32 Job Object
-		// close inherited stdout/stderr handles immediately, letting buffered
-		// final stdout JSON-RPC frames drain cleanly to EOF.
-		p.tree.Kill(nil, 0)
-		p.tree.Close()
 		close(p.exited)
 		// Safety net: if a descendant escaped the process group (e.g. setsid on
 		// Unix or nested job unavailable on Windows) and still holds stdout open

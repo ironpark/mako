@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -731,6 +732,11 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	}
 	d.seedSessionDraft(newID, draftPrompt)
 
+	var branchExtraDirs []string
+	if curHasSaved && len(curSaved.Place.ExtraDirs) > 0 &&
+		(curSaved.Place.Project == "" || nextReq.GetProject() == "" || filepath.Clean(curSaved.Place.Project) == filepath.Clean(nextReq.GetProject())) {
+		branchExtraDirs = slices.Clone(curSaved.Place.ExtraDirs)
+	}
 	seedDef, seedOutbox := buildTransitionLaunchDef(nextReq, resolved, d.config().NodeID, savedSandbox, slice.Prompt)
 	seedRec := sessionstore.Record{
 		ID:  newID,
@@ -739,7 +745,8 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 			Name: branchName,
 		},
 		Place: sessionstore.Place{
-			Project: nextReq.GetProject(),
+			Project:   nextReq.GetProject(),
+			ExtraDirs: branchExtraDirs,
 		},
 		Outbox: seedOutbox,
 	}

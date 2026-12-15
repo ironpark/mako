@@ -319,12 +319,21 @@ func TestV1ClientTerminalKillAndReleaseCleanGrandchildren(t *testing.T) {
 	waitTestPIDGone(t, gpid2)
 
 	// 3. Early-exiting parent (MAKO_ACP_TEST_EXIT_EARLY / TEST_EXIT_EARLY) whose
-	// grandchild holds inherited stdout+stderr open reports exit code 0 after
-	// WaitDelay and reaps the grandchild on ReleaseTerminal.
+	// grandchild holds inherited stdout+stderr open: orphan pipe-holding
+	// subprocesses are terminated promptly before reaping (NOT deferred until
+	// ReleaseTerminal), exit code 0 is preserved, and subsequent killTerminal /
+	// ReleaseTerminal calls send ZERO post-reap -pid signals.
+	b.terminalWaitDelay = 100 * time.Millisecond
 	tidEarly, gpidEarly := spawnTerm("early-exit",
 		acp1.EnvVariable{Name: "TEST_INHERIT_STDIO", Value: "1"},
 		acp1.EnvVariable{Name: "TEST_EXIT_EARLY", Value: "1"},
 	)
+	b.mu.RLock()
+	mtEarly := b.terms[tidEarly]
+	b.mu.RUnlock()
+	if mtEarly == nil {
+		t.Fatal("missing managed terminal entry for tidEarly")
+	}
 	waitResp, err := b.WaitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{
 		SessionID:  "acp-s1",
 		TerminalID: tidEarly,
@@ -335,13 +344,26 @@ func TestV1ClientTerminalKillAndReleaseCleanGrandchildren(t *testing.T) {
 	if waitResp.ExitCode == nil || *waitResp.ExitCode != 0 {
 		t.Fatalf("WaitForTerminalExit(early-exit) code = %v, want 0", waitResp.ExitCode)
 	}
+	// Orphan grandchild holding stdio MUST already be gone before kill/release!
+	waitTestPIDGone(t, gpidEarly)
+	signalsAfterReap := mtEarly.tree.PIDSignalsSent()
+
+	if _, err := b.killTerminal(t.Context(), &acp1.KillTerminalRequest{
+		SessionID:  "acp-s1",
+		TerminalID: tidEarly,
+	}); err != nil {
+		t.Fatalf("killTerminal(tidEarly): %v", err)
+	}
 	if _, err := b.ReleaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{
 		SessionID:  "acp-s1",
 		TerminalID: tidEarly,
 	}); err != nil {
 		t.Fatalf("ReleaseTerminal(tidEarly): %v", err)
 	}
-	waitTestPIDGone(t, gpidEarly)
+	mtEarly.tree.Kill(nil, 0)
+	if got := mtEarly.tree.PIDSignalsSent(); got != signalsAfterReap {
+		t.Fatalf("post-reap terminal PIDSignalsSent = %d, want %d (must never signal -pid after Wait)", got, signalsAfterReap)
+	}
 
 	// 4. Bridge.Close tears down any remaining client-hosted terminals + grandchildren.
 	_, gpid3 := spawnTerm("close")
@@ -451,9 +473,15 @@ func TestDirectACPSubprocessEarlyExitWithInheritedStderrDoesNotDeadlock(t *testi
 
 			b.mu.RLock()
 			exitCode := b.exitedCode
+			dp := b.directProc
 			b.mu.RUnlock()
 			if exitCode != 0 {
-				t.Fatalf("exitedCode = %d, want 0 (exec.ErrWaitDelay must normalize to clean exit 0)", exitCode)
+				t.Fatalf("exitedCode = %d, want 0", exitCode)
+			}
+			var directSignalsAfterReap int64
+			if dp != nil {
+				<-dp.Exited()
+				directSignalsAfterReap = dp.tree.PIDSignalsSent()
 			}
 
 			closeDone := make(chan error, 1)
@@ -465,6 +493,13 @@ func TestDirectACPSubprocessEarlyExitWithInheritedStderrDoesNotDeadlock(t *testi
 				}
 			case <-time.After(3 * time.Second):
 				t.Fatal("Bridge.Close deadlocked")
+			}
+			if dp != nil {
+				dp.Kill(0)
+				dp.tree.Kill(nil, 0)
+				if got := dp.tree.PIDSignalsSent(); got != directSignalsAfterReap {
+					t.Fatalf("post-reap directProc PIDSignalsSent = %d, want %d", got, directSignalsAfterReap)
+				}
 			}
 
 			rawLog, err := os.ReadFile(logPath)

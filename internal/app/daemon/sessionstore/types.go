@@ -302,12 +302,14 @@ type TranscriptSegment struct {
 }
 
 // Conversation holds the session's committed conversation identity, transcript
-// location, and archived prior segments.
+// location, external import hydration state, and archived prior segments.
 type Conversation struct {
 	ConversationID        string              `json:"conversation_id,omitempty"`
 	TranscriptPath        string              `json:"transcript_path,omitempty"`
 	ACPSessionID          string              `json:"acp_session_id,omitempty"`
 	OMPTranscriptExpected bool                `json:"omp_transcript_expected,omitempty"`
+	ImportedExternal      bool                `json:"imported_external,omitempty"`
+	ExternalHydrated      bool                `json:"external_hydrated,omitempty"`
 	Segments              []TranscriptSegment `json:"segments,omitempty"`
 	LastMessage           *time.Time          `json:"last_message,omitempty"`
 }
@@ -324,6 +326,8 @@ type ConversationUpdate struct {
 	TranscriptPath        *string
 	ACPSessionID          *string
 	OMPTranscriptExpected *bool
+	ImportedExternal      *bool
+	ExternalHydrated      *bool
 }
 
 // ProviderState holds durable provider-reported state (ACP models/modes,

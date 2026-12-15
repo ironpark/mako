@@ -24,6 +24,7 @@ public  final class ListExternalACPSessions extends
     nodeId_ = "";
     agent_ = "";
     cwd_ = "";
+    profile_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -222,6 +223,73 @@ public  final class ListExternalACPSessions extends
   private void clearExcludeImported() {
 
     excludeImported_ = false;
+  }
+
+  public static final int PROFILE_FIELD_NUMBER = 5;
+  private java.lang.String profile_;
+  /**
+   * <pre>
+   * profile selects an optional agent profile for probing session/list.
+   * </pre>
+   *
+   * <code>string profile = 5 [json_name = "profile"];</code>
+   * @return The profile.
+   */
+  @java.lang.Override
+  public java.lang.String getProfile() {
+    return profile_;
+  }
+  /**
+   * <pre>
+   * profile selects an optional agent profile for probing session/list.
+   * </pre>
+   *
+   * <code>string profile = 5 [json_name = "profile"];</code>
+   * @return The bytes for profile.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProfileBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(profile_);
+  }
+  /**
+   * <pre>
+   * profile selects an optional agent profile for probing session/list.
+   * </pre>
+   *
+   * <code>string profile = 5 [json_name = "profile"];</code>
+   * @param value The profile to set.
+   */
+  private void setProfile(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    profile_ = value;
+  }
+  /**
+   * <pre>
+   * profile selects an optional agent profile for probing session/list.
+   * </pre>
+   *
+   * <code>string profile = 5 [json_name = "profile"];</code>
+   */
+  private void clearProfile() {
+
+    profile_ = getDefaultInstance().getProfile();
+  }
+  /**
+   * <pre>
+   * profile selects an optional agent profile for probing session/list.
+   * </pre>
+   *
+   * <code>string profile = 5 [json_name = "profile"];</code>
+   * @param value The bytes for profile to set.
+   */
+  private void setProfileBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    profile_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.ListExternalACPSessions parseFrom(
@@ -534,6 +602,75 @@ public  final class ListExternalACPSessions extends
       return this;
     }
 
+    /**
+     * <pre>
+     * profile selects an optional agent profile for probing session/list.
+     * </pre>
+     *
+     * <code>string profile = 5 [json_name = "profile"];</code>
+     * @return The profile.
+     */
+    @java.lang.Override
+    public java.lang.String getProfile() {
+      return instance.getProfile();
+    }
+    /**
+     * <pre>
+     * profile selects an optional agent profile for probing session/list.
+     * </pre>
+     *
+     * <code>string profile = 5 [json_name = "profile"];</code>
+     * @return The bytes for profile.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProfileBytes() {
+      return instance.getProfileBytes();
+    }
+    /**
+     * <pre>
+     * profile selects an optional agent profile for probing session/list.
+     * </pre>
+     *
+     * <code>string profile = 5 [json_name = "profile"];</code>
+     * @param value The profile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfile(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setProfile(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * profile selects an optional agent profile for probing session/list.
+     * </pre>
+     *
+     * <code>string profile = 5 [json_name = "profile"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProfile() {
+      copyOnWrite();
+      instance.clearProfile();
+      return this;
+    }
+    /**
+     * <pre>
+     * profile selects an optional agent profile for probing session/list.
+     * </pre>
+     *
+     * <code>string profile = 5 [json_name = "profile"];</code>
+     * @param value The bytes for profile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setProfileBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ListExternalACPSessions)
   }
   @java.lang.Override
@@ -554,10 +691,11 @@ public  final class ListExternalACPSessions extends
             "agent_",
             "cwd_",
             "excludeImported_",
+            "profile_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0007";
+              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0007\u0005\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

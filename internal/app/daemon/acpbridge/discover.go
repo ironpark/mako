@@ -2,6 +2,8 @@ package acpbridge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -60,6 +62,26 @@ func (m *Manager) listProbeSemaphore() chan struct{} {
 	return m.discoverSem
 }
 
+func hashProbeEnv(env map[string]string) string {
+	if len(env) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		_, _ = h.Write([]byte(k))
+		_, _ = h.Write([]byte{'='})
+		_, _ = h.Write([]byte(env[k]))
+		_, _ = h.Write([]byte{0})
+	}
+	sum := h.Sum(nil)
+	return hex.EncodeToString(sum[:8])
+}
+
 // ListExternalSessions runs a short-lived, read-only, coalesced ACP probe
 // against a configured ACP agent (stdio subprocess or endpoint) and queries its
 // persisted sessions via ACP session/list.
@@ -72,19 +94,30 @@ func (m *Manager) listProbeSemaphore() chan struct{} {
 func (m *Manager) ListExternalSessions(
 	ctx context.Context,
 	agentName string,
+	profile string,
 	cwd string,
 	configured map[string]agentspec.Agent,
 ) ([]acpproto.ExternalSession, string, error) {
+	rawAgent := strings.TrimSpace(agentName)
+	agentName, inlineProfile := agentspec.SplitTarget(rawAgent)
 	agentName = strings.TrimSpace(agentName)
+	inlineProfile = strings.TrimSpace(inlineProfile)
+	profile = strings.TrimSpace(profile)
+	if inlineProfile != "" && profile != "" && inlineProfile != profile {
+		return nil, "", fmt.Errorf("acp session/list: conflicting profile %q in %q and %q", inlineProfile, rawAgent, profile)
+	}
+	if profile == "" {
+		profile = inlineProfile
+	}
 	if agentName == "" {
 		return nil, "", errors.New("acp session/list: agent name is required")
 	}
-	launch, err := agentspec.ResolveWith(agentName, "", nil, nil, agentspec.ResolveOptions{}, configured)
+	launch, err := agentspec.ResolveWith(agentName, profile, nil, nil, agentspec.ResolveOptions{}, configured)
 	if err != nil {
 		return nil, "", err
 	}
 	if !launch.IsACP() {
-		return nil, "", fmt.Errorf("agent %q is not configured as an ACP agent", agentName)
+		return nil, "", fmt.Errorf("agent %q is not configured as an ACP agent", agentspec.Target(agentName, profile))
 	}
 	verPref, err := launch.ACP.EffectiveVersion()
 	if err != nil {
@@ -107,7 +140,7 @@ func (m *Manager) ListExternalSessions(
 	defer callerCancel()
 
 	cacheKey := CatalogCacheKey(launch, m.runtime().IsolateHome)
-	flightKey := agentName + "\x00" + cleanCwd + "\x00" + cacheKey
+	flightKey := agentName + "\x00" + profile + "\x00" + cleanCwd + "\x00" + cacheKey + "\x00" + hashProbeEnv(launch.Env)
 
 	m.discoverMu.Lock()
 	if m.discoverFlights == nil {
@@ -119,7 +152,7 @@ func (m *Manager) ListExternalSessions(
 		return m.awaitListSessionsFlight(callerCtx, flightKey, existing)
 	}
 	baseCtx := m.runtime().LifetimeOr(context.Background())
-	sharedCtx, sharedCancel := context.WithTimeout(context.WithoutCancel(baseCtx), probeTimeout)
+	sharedCtx, sharedCancel := context.WithTimeout(baseCtx, probeTimeout)
 	flight := &acpListSessionsFlight{
 		done:    make(chan struct{}),
 		cancel:  sharedCancel,
@@ -130,7 +163,7 @@ func (m *Manager) ListExternalSessions(
 
 	go func() {
 		defer sharedCancel()
-		sessions, protoVer, perr := m.probeExternalSessions(sharedCtx, agentName, verPref, cleanCwd, launch, configured)
+		sessions, protoVer, perr := m.probeExternalSessions(sharedCtx, agentName, profile, verPref, cleanCwd, launch, configured)
 		m.discoverMu.Lock()
 		flight.sessions = cloneExternalSessions(sessions)
 		flight.protoVer = protoVer
@@ -171,7 +204,7 @@ func (m *Manager) awaitListSessionsFlight(
 
 func (m *Manager) probeExternalSessions(
 	probeCtx context.Context,
-	agentName, verPref, cleanCwd string,
+	agentName, profile, verPref, cleanCwd string,
 	launch agentspec.Launch,
 	configured map[string]agentspec.Agent,
 ) ([]acpproto.ExternalSession, string, error) {
@@ -184,7 +217,7 @@ func (m *Manager) probeExternalSessions(
 	}
 
 	if m.resolveLaunchSecretsFn != nil {
-		if err := m.resolveLaunchSecretsFn(probeCtx, agentName, configured, &launch); err != nil {
+		if err := m.resolveLaunchSecretsFn(probeCtx, agentName, profile, configured, &launch); err != nil {
 			return nil, "", err
 		}
 	}
@@ -233,6 +266,7 @@ func (m *Manager) probeExternalSessions(
 		mgr:           m,
 		sessionID:     probeID,
 		agentName:     agentName,
+		profile:       profile,
 		project:       workDir,
 		roots:         roots,
 		launch:        launch,

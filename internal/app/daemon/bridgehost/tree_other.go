@@ -4,6 +4,8 @@ package bridgehost
 
 import (
 	"os/exec"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
@@ -16,7 +18,10 @@ import (
 //
 // A nil *Tree is valid and does nothing.
 type Tree struct {
-	pid int
+	pid        int
+	mu         sync.Mutex
+	reaped     bool
+	pidSignals atomic.Int64
 }
 
 func startTree(cmd *exec.Cmd) (*Tree, error) {
@@ -28,7 +33,63 @@ func startTree(cmd *exec.Cmd) (*Tree, error) {
 }
 
 func (t *Tree) kill(exited <-chan struct{}, grace time.Duration) {
-	KillProcessGroup(t.pid, exited, grace)
+	if t.pid <= 0 {
+		return
+	}
+	if exited != nil {
+		select {
+		case <-exited:
+			return
+		default:
+		}
+	}
+
+	t.mu.Lock()
+	if t.reaped {
+		t.mu.Unlock()
+		return
+	}
+	if grace > 0 && exited != nil {
+		t.pidSignals.Add(1)
+		signalProcessGroup(t.pid, false)
+		t.mu.Unlock()
+
+		timer := time.NewTimer(grace)
+		select {
+		case <-exited:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		select {
+		case <-exited:
+			return
+		default:
+		}
+
+		t.mu.Lock()
+		if t.reaped {
+			t.mu.Unlock()
+			return
+		}
+	}
+	t.pidSignals.Add(1)
+	signalProcessGroup(t.pid, true)
+	t.mu.Unlock()
+}
+
+func (t *Tree) waitLeaderExit() {
+	waitLeaderUnreaped(t.pid)
+}
+
+func (t *Tree) reap(cmd *exec.Cmd) error {
+	t.mu.Lock()
+	t.reaped = true
+	t.mu.Unlock()
+	if cmd == nil {
+		return nil
+	}
+	return cmd.Wait()
 }
 
 func (t *Tree) close() {}
