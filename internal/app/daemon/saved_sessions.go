@@ -479,6 +479,9 @@ func sandboxFloorOf(ctx context.Context) string {
 }
 
 func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*session.Session, error) {
+	if d.storeSessions().IsShuttingDown() {
+		return nil, sessionstore.ErrShuttingDown
+	}
 	parent, name, rawPrompt := req.GetParentSessionId(), req.GetName(), req.GetPrompt()
 	prompt := rawPrompt
 	req = proto.CloneOf(req)
@@ -505,6 +508,9 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 	if err := d.preflightLaunchOrigin(ctx, req, origin); err != nil {
 		return nil, err
 	}
+	if err := d.checkSessionLimit(""); err != nil {
+		return nil, err
+	}
 	d.maybeGenerateBranchSlug(ctx, req, rawPrompt)
 	id := newSessionID()
 	if len(req.GetEnv()) > 0 {
@@ -520,6 +526,7 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 			return nil, fmt.Errorf("session %s started but could not be named: %w", s.ID(), err)
 		}
 	}
+	d.maybeAutoNameSession(ctx, s, name, rawPrompt)
 	d.maybeGenerateSessionTitle(ctx, s, name, rawPrompt)
 	if prompt != "" {
 		if err := d.sendInitialPrompt(s, parent, prompt); err != nil {
@@ -980,7 +987,11 @@ func (d *Daemon) renameSession(id, name string) (*protocol.SessionInfo, error) {
 		}
 	}
 	if live {
-		s.SetName(name)
+		var rev uint64
+		if updated != nil {
+			rev = updated.Meta.Rev
+		}
+		s.SetNameRev(name, rev, true)
 		return s.Info(), nil
 	}
 	return d.synthesizeStoppedInfo(updated, d.agents()), nil
@@ -1428,7 +1439,13 @@ func (d *Daemon) execOriginForRun(run *sessionstore.Run) sessionstore.ExecOrigin
 // spec so *Exec generations track the exact OS process lifetime across start,
 // in-place Session.Restart (D1), and exit (D3).
 func (d *Daemon) bindProcessHooks(spec *session.Spec, run *sessionstore.Run) {
-	if spec == nil || run == nil {
+	if spec == nil {
+		return
+	}
+	if spec.MaxDetachedLogBytes <= 0 {
+		spec.MaxDetachedLogBytes = d.maxDetachedLogBytes()
+	}
+	if run == nil {
 		return
 	}
 	spec.OnProcessDown = func() {

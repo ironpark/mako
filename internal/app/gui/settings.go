@@ -60,6 +60,7 @@ var settingsNav = []settingsGroup{
 		{"shell", "Shell", "square-terminal"},
 		{"nodes", "Nodes", "network"},
 		{"access", "Access", "lock"},
+		{"diagnostics", "Diagnostics", "server-cog"},
 	}},
 	{title: "Developer", bottom: true, sections: []settingsSection{
 		{"about", "About", "info"},
@@ -333,6 +334,8 @@ func settingsContent(m *model, id string) ggui.Widget {
 		return nodeSettings(m)
 	case "access":
 		return accessSettings(m)
+	case "diagnostics":
+		return diagnosticsSettings(m)
 	case "about":
 		return aboutSettings(m)
 	case "developer":

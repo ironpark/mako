@@ -12,6 +12,7 @@ import "mako/v2/chat.proto";
 import "mako/v2/client_actions.proto";
 import "mako/v2/decision.proto";
 import "mako/v2/devices.proto";
+import "mako/v2/doctor.proto";
 import "mako/v2/files.proto";
 import "mako/v2/git.proto";
 import "mako/v2/forge.proto";
@@ -334,7 +335,13 @@ message Envelope {
     KillSessionProcess kill_session_process = 244;
     KillSessionProcessResult kill_session_process_result = 245;
 
-    // Connected UI client listing and opt-in remote client actions (revision 85).
+    // Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+    RunDoctor run_doctor = 260;
+    DoctorReport doctor_report = 261;
+    ExportDiagnosticBundle export_diagnostic_bundle = 262;
+    DiagnosticBundleResult diagnostic_bundle_result = 263;
+
+    // Connected UI client listing and opt-in remote client actions (revision 88).
     WatchClientActions watch_client_actions = 292;
     ClientActionRequest client_action_request = 293;
     ClientActionReply client_action_reply = 294;

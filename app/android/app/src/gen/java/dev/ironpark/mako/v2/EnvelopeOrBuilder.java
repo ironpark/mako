@@ -2586,7 +2586,59 @@ public interface EnvelopeOrBuilder extends
 
   /**
    * <pre>
-   * Connected UI client listing and opt-in remote client actions (revision 85).
+   * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+   * </pre>
+   *
+   * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+   * @return Whether the runDoctor field is set.
+   */
+  boolean hasRunDoctor();
+  /**
+   * <pre>
+   * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
+   * </pre>
+   *
+   * <code>.mako.v2.RunDoctor run_doctor = 260 [json_name = "runDoctor"];</code>
+   * @return The runDoctor.
+   */
+  dev.ironpark.mako.v2.RunDoctor getRunDoctor();
+
+  /**
+   * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+   * @return Whether the doctorReport field is set.
+   */
+  boolean hasDoctorReport();
+  /**
+   * <code>.mako.v2.DoctorReport doctor_report = 261 [json_name = "doctorReport"];</code>
+   * @return The doctorReport.
+   */
+  dev.ironpark.mako.v2.DoctorReport getDoctorReport();
+
+  /**
+   * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+   * @return Whether the exportDiagnosticBundle field is set.
+   */
+  boolean hasExportDiagnosticBundle();
+  /**
+   * <code>.mako.v2.ExportDiagnosticBundle export_diagnostic_bundle = 262 [json_name = "exportDiagnosticBundle"];</code>
+   * @return The exportDiagnosticBundle.
+   */
+  dev.ironpark.mako.v2.ExportDiagnosticBundle getExportDiagnosticBundle();
+
+  /**
+   * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+   * @return Whether the diagnosticBundleResult field is set.
+   */
+  boolean hasDiagnosticBundleResult();
+  /**
+   * <code>.mako.v2.DiagnosticBundleResult diagnostic_bundle_result = 263 [json_name = "diagnosticBundleResult"];</code>
+   * @return The diagnosticBundleResult.
+   */
+  dev.ironpark.mako.v2.DiagnosticBundleResult getDiagnosticBundleResult();
+
+  /**
+   * <pre>
+   * Connected UI client listing and opt-in remote client actions (revision 88).
    * </pre>
    *
    * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>
@@ -2595,7 +2647,7 @@ public interface EnvelopeOrBuilder extends
   boolean hasWatchClientActions();
   /**
    * <pre>
-   * Connected UI client listing and opt-in remote client actions (revision 85).
+   * Connected UI client listing and opt-in remote client actions (revision 88).
    * </pre>
    *
    * <code>.mako.v2.WatchClientActions watch_client_actions = 292 [json_name = "watchClientActions"];</code>

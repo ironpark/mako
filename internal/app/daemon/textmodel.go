@@ -303,8 +303,8 @@ func (d *Daemon) handleTestTextModel(ctx context.Context, stream *transport.Stre
 }
 
 func isRawUserPrompt(prompt string) bool {
-	p := strings.TrimSpace(prompt)
-	return p != "" && !strings.HasPrefix(p, projectTaskPromptSentinel)
+	p := strings.TrimSpace(strings.TrimPrefix(prompt, "\ufeff"))
+	return p != "" && !strings.HasPrefix(p, projectTaskPromptSentinel) && !strings.HasPrefix(p, "[Mako ")
 }
 
 // maybeGenerateBranchSlug synchronously generates a worktree branch slug hint

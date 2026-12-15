@@ -315,6 +315,13 @@ func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionE
 	}
 
 	wasRunning := hasLive && info.GetState() != protocol.StateExited
+	if wasRunning {
+		releaseSlot, serr := d.reserveSessionSlot(entry.SessionID)
+		if serr != nil {
+			return nil, serr
+		}
+		defer releaseSlot()
+	}
 	if hasLive {
 		endSwitchClose, err := d.stopLiveSessionForTransition(lease, live)
 		if err != nil {

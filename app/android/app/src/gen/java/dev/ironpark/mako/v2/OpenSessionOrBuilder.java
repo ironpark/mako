@@ -344,4 +344,15 @@ java.lang.String defaultValue);
    * @return The ompAcp.
    */
   boolean getOmpAcp();
+
+  /**
+   * <pre>
+   * auto_name enables opt-in automatic session naming for this session when it
+   * starts without an explicit user-assigned name.
+   * </pre>
+   *
+   * <code>bool auto_name = 18 [json_name = "autoName"];</code>
+   * @return The autoName.
+   */
+  boolean getAutoName();
 }

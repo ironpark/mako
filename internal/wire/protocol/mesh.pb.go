@@ -2181,6 +2181,7 @@ func (x *SSHHostInstallEvent) GetMethod() string {
 type ShutdownDaemon struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	KillSessions  bool                   `protobuf:"varint,1,opt,name=kill_sessions,json=killSessions,proto3" json:"kill_sessions,omitempty"` // false: Detach live sessions; true: Close all local sessions before exit
+	IfIdle        bool                   `protobuf:"varint,10,opt,name=if_idle,json=ifIdle,proto3" json:"if_idle,omitempty"`                  // true: stop only when no local sessions or client streams are active
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2222,9 +2223,19 @@ func (x *ShutdownDaemon) GetKillSessions() bool {
 	return false
 }
 
+func (x *ShutdownDaemon) GetIfIdle() bool {
+	if x != nil {
+		return x.IfIdle
+	}
+	return false
+}
+
 type ShutdownDaemonResult struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ClosedSessions uint32                 `protobuf:"varint,1,opt,name=closed_sessions,json=closedSessions,proto3" json:"closed_sessions,omitempty"`
+	Busy           bool                   `protobuf:"varint,10,opt,name=busy,proto3" json:"busy,omitempty"` // true when if_idle refused shutdown because sessions or clients are active
+	ActiveSessions int32                  `protobuf:"varint,11,opt,name=active_sessions,json=activeSessions,proto3" json:"active_sessions,omitempty"`
+	ActiveClients  int32                  `protobuf:"varint,12,opt,name=active_clients,json=activeClients,proto3" json:"active_clients,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -2262,6 +2273,27 @@ func (*ShutdownDaemonResult) Descriptor() ([]byte, []int) {
 func (x *ShutdownDaemonResult) GetClosedSessions() uint32 {
 	if x != nil {
 		return x.ClosedSessions
+	}
+	return 0
+}
+
+func (x *ShutdownDaemonResult) GetBusy() bool {
+	if x != nil {
+		return x.Busy
+	}
+	return false
+}
+
+func (x *ShutdownDaemonResult) GetActiveSessions() int32 {
+	if x != nil {
+		return x.ActiveSessions
+	}
+	return 0
+}
+
+func (x *ShutdownDaemonResult) GetActiveClients() int32 {
+	if x != nil {
+		return x.ActiveClients
 	}
 	return 0
 }
@@ -3184,11 +3216,17 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\vremote_path\x18\x03 \x01(\tR\n" +
 	"remotePath\x12\x18\n" +
 	"\aversion\x18\x04 \x01(\tR\aversion\x12\x16\n" +
-	"\x06method\x18\x05 \x01(\tR\x06method\"5\n" +
+	"\x06method\x18\x05 \x01(\tR\x06method\"N\n" +
 	"\x0eShutdownDaemon\x12#\n" +
-	"\rkill_sessions\x18\x01 \x01(\bR\fkillSessions\"?\n" +
+	"\rkill_sessions\x18\x01 \x01(\bR\fkillSessions\x12\x17\n" +
+	"\aif_idle\x18\n" +
+	" \x01(\bR\x06ifIdle\"\xa3\x01\n" +
 	"\x14ShutdownDaemonResult\x12'\n" +
-	"\x0fclosed_sessions\x18\x01 \x01(\rR\x0eclosedSessions\",\n" +
+	"\x0fclosed_sessions\x18\x01 \x01(\rR\x0eclosedSessions\x12\x12\n" +
+	"\x04busy\x18\n" +
+	" \x01(\bR\x04busy\x12'\n" +
+	"\x0factive_sessions\x18\v \x01(\x05R\x0eactiveSessions\x12%\n" +
+	"\x0eactive_clients\x18\f \x01(\x05R\ractiveClients\",\n" +
 	"\x11ListCoreProcesses\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\"\xd8\x02\n" +
 	"\x0fCoreProcessInfo\x12\x10\n" +

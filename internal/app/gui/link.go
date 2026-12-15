@@ -61,11 +61,12 @@ type daemonLink struct {
 	accessStale  atomic.Bool
 	wsStale      atomic.Bool
 	devicesStale atomic.Bool
-	// pluginsStale, agentBlocksStale, and configStale say the next poll reloads
-	// plugins, agent blocks, or synced config.json/skills/templates.
+	// pluginsStale, agentBlocksStale, configStale, and doctorStale say the next
+	// poll reloads plugins, agent blocks, synced config, or node diagnostics.
 	pluginsStale     atomic.Bool
 	agentBlocksStale atomic.Bool
 	configStale      atomic.Bool
+	doctorStale      atomic.Bool
 }
 
 func newDaemonLink(addr, daemon string) *daemonLink {
@@ -263,6 +264,7 @@ func (l *daemonLink) stale() {
 	l.wsStale.Store(true)
 	l.pluginsStale.Store(true)
 	l.agentBlocksStale.Store(true)
+	l.doctorStale.Store(true)
 }
 
 // setApproveInApp mirrors the setting, and has the watch stream asked
@@ -468,9 +470,13 @@ func (m *model) poll(ctx context.Context) {
 	gen := m.link.generation()
 	c, err := m.link.client(ctx)
 	if err != nil {
+		docStale := m.link.doctorStale.Swap(false)
 		m.post(func() {
 			if m.link.generation() != gen {
 				return
+			}
+			if docStale {
+				m.refreshDiagnosticsBackground()
 			}
 			m.recoverLocalDaemon(err, func() { m.sessions.setConnError(err.Error()) })
 		})
@@ -532,6 +538,7 @@ func (m *model) poll(ctx context.Context) {
 		}
 	}
 	configStale := m.link.configStale.Swap(false)
+	docStale := m.link.doctorStale.Swap(false)
 	self := c.Node()
 	now := time.Now()
 	live := liveNodes(self, nodes, now)
@@ -616,6 +623,9 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if configStale && m.link.generation() == gen {
 			m.reloadSyncedConfig()
+		}
+		if docStale && m.link.generation() == gen {
+			m.refreshDiagnosticsBackground()
 		}
 	})
 }

@@ -93,7 +93,7 @@ func InstallHosts(ctx context.Context, targets []string, opts HostInstallOptions
 		return HostInstallResult{}, errors.New("at least one host is required")
 	}
 	if opts.Port < 0 || opts.Port > 65535 {
-		return HostInstallResult{}, fmt.Errorf("SSH port %d must be between 1 and 65535", opts.Port)
+		return HostInstallResult{}, fmt.Errorf("SSH port %d must be 0 (default) or between 1 and 65535", opts.Port)
 	}
 	identity := strings.TrimSpace(opts.IdentityFile)
 	if strings.ContainsRune(identity, 0) || strings.ContainsAny(identity, "\r\n") {
@@ -106,6 +106,35 @@ func InstallHosts(ctx context.Context, targets []string, opts HostInstallOptions
 	sshConfigPath, err := ResolveSSHConfigPath(opts.SSHConfigPath)
 	if err != nil {
 		return HostInstallResult{}, err
+	}
+	// Pre-validate local SSH config and guard file ownership before touching
+	// any remote hosts so malformed local state fails fast.
+	if existing, rerr := os.ReadFile(sshConfigPath); rerr == nil {
+		if _, blockErr := locateManagedBlock(string(existing)); blockErr != nil {
+			return HostInstallResult{}, fmt.Errorf("%s: %w", sshConfigPath, blockErr)
+		}
+	} else if !errors.Is(rerr, os.ErrNotExist) {
+		return HostInstallResult{}, fmt.Errorf("read %s: %w", sshConfigPath, rerr)
+	}
+	guardPath := GuardFilePath(sshConfigPath)
+	if gb, rerr := os.ReadFile(guardPath); rerr == nil && !isManagedGuardFile(string(gb)) {
+		return HostInstallResult{}, fmt.Errorf("refusing to overwrite %s: file exists without Mako managed header", guardPath)
+	} else if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return HostInstallResult{}, fmt.Errorf("read %s: %w", guardPath, rerr)
+	}
+
+	// Only pass -F when the caller explicitly requested --ssh-config; otherwise
+	// let OpenSSH load /etc/ssh/ssh_config, ssh_config.d/*, and ~/.ssh/config
+	// normally. Resolve the -F argument once before the loop so creating the
+	// file for host 1 never changes how host 2 is resolved.
+	explicitSSHConfig := strings.TrimSpace(opts.SSHConfigPath) != ""
+	sshConfigFlag := ""
+	if explicitSSHConfig {
+		if _, statErr := os.Stat(sshConfigPath); statErr == nil {
+			sshConfigFlag = sshConfigPath
+		} else {
+			sshConfigFlag = os.DevNull
+		}
 	}
 
 	entries := make([]HostInstallEntry, 0, len(targets))
@@ -135,7 +164,7 @@ func InstallHosts(ctx context.Context, targets []string, opts HostInstallOptions
 		lastGuard GuardMutationResult
 	)
 	for _, entry := range entries {
-		sshArgs := buildRemoteSSHArgs(entry.Target, sshConfigPath, opts.Port, identity, timeout)
+		sshArgs := buildRemoteSSHArgs(entry.Target, sshConfigFlag, opts.Port, identity, timeout)
 		cmd := exec.CommandContext(ctx, sshBin, sshArgs...)
 		cmd.Stdin = strings.NewReader(Source())
 		var stderr bytes.Buffer
@@ -163,11 +192,11 @@ func InstallHosts(ctx context.Context, targets []string, opts HostInstallOptions
 	}, nil
 }
 
-func buildRemoteSSHArgs(target, sshConfigPath string, port int, identity string, timeoutSec int) []string {
-	args := make([]string, 0, 14)
-	args = append(args, "-T", "-o", fmt.Sprintf("ConnectTimeout=%d", timeoutSec))
-	if _, err := os.Stat(sshConfigPath); err == nil {
-		args = append(args, "-F", sshConfigPath)
+func buildRemoteSSHArgs(target, sshConfigFlag string, port int, identity string, timeoutSec int) []string {
+	args := make([]string, 0, 16)
+	args = append(args, "-T", "-o", "BatchMode=yes", "-o", fmt.Sprintf("ConnectTimeout=%d", timeoutSec))
+	if sshConfigFlag != "" {
+		args = append(args, "-F", sshConfigFlag)
 	}
 	if port > 0 {
 		args = append(args, "-p", strconv.Itoa(port))

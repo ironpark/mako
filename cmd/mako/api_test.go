@@ -94,7 +94,7 @@ func TestAPIListAndDescribeOfflineAndLiveCompatibility(t *testing.T) {
 	}
 
 	// 3. Live compatibility against an older daemon (revision 80): list_dir is supported,
-	// while trigger_client_action (min_revision 85) reports supported=false.
+	// while trigger_client_action (min_revision 88) reports supported=false.
 	olderNode := &protocol.Node{
 		Id:       "node-old",
 		Name:     "older-box",

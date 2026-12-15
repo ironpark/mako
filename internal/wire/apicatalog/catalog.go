@@ -190,6 +190,8 @@ var rawDefs = []methodDef{
 	{req: protocol.TypeKillSessionProcess, resps: []protocol.Type{protocol.TypeKillSessionProcessResult}, mode: ModeUnary, minRev: protocol.RevisionSessionProcesses, category: "sessions", summary: "Terminate a process tree running inside a session"},
 	{req: protocol.TypeListCoreProcesses, resps: []protocol.Type{protocol.TypeCoreProcesses}, mode: ModeUnary, minRev: 82, category: "daemon", summary: "List mako-core session helper processes on a node"},
 	{req: protocol.TypeKillCoreProcess, resps: []protocol.Type{protocol.TypeKillCoreProcessResult}, mode: ModeUnary, minRev: 82, category: "daemon", summary: "Terminate a mako-core helper process on a node"},
+	{req: protocol.TypeRunDoctor, resps: []protocol.Type{protocol.TypeDoctorReport}, mode: ModeUnary, minRev: protocol.RevisionDoctor, category: "daemon", localOnly: true, summary: "Run node health checks and list secret-redacted crash dump summaries"},
+	{req: protocol.TypeExportDiagnosticBundle, resps: []protocol.Type{protocol.TypeDiagnosticBundleResult}, mode: ModeUnary, minRev: protocol.RevisionDoctor, category: "daemon", localOnly: true, summary: "Export a secret-redacted diagnostic .zip bundle for the local node"},
 
 	// Chat & project agents
 	{req: protocol.TypeReadChat, resps: []protocol.Type{protocol.TypeChat}, mode: ModeUnary, minRev: 1, category: "chat", summary: "Read a session's parsed conversation transcript"},

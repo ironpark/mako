@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -806,17 +808,52 @@ func TestEnsureSidecarAndDeliverMessage(t *testing.T) {
 		t.Fatalf("EnsureSidecar overwrote explicit disable: %s", cfgBody)
 	}
 
-	// DeliverMessage prefers $HOME/.gemini/antigravity-cli/bin/agentapi.
+	// DeliverMessage refuses delivery without explicit LS credentials and never
+	// leaks ambient ANTIGRAVITY_* variables from the daemon's own environment.
+	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:1")
+	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "ambient-csrf")
+	if err := New().DeliverMessage(t.Context(), "conv-123", "Mako message from worker", "Build passed", env); !errors.Is(err, agent.ErrDeliveryUnsupported) {
+		t.Fatalf("DeliverMessage without explicit LS creds = %v, want agent.ErrDeliveryUnsupported", err)
+	}
+
+	// DeliverMessage prefers $HOME/.gemini/antigravity-cli/bin/agentapi when
+	// given explicit LS credentials and a verified target conversation.
+	lsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/product.v1.ConversationService/GetConversation" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("x-antigravity-csrf-token") != "test-csrf" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"code":"unauthenticated","message":"missing csrf"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"conv-123","state":{"runState":"RUN_STATE_RUNNING","updateTime":"2026-12-15T00:00:00Z"}}`))
+	}))
+	defer lsSrv.Close()
+
 	outFile := filepath.Join(home, "delivered.txt")
 	binPath := filepath.Join(home, ".gemini", "antigravity-cli", "bin", "agentapi")
 	if err := os.MkdirAll(filepath.Dir(binPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + outFile + "\"\n"
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"get-conversation-metadata\" ]; then\n" +
+		"  printf '{\"response\":{\"conversationMetadata\":{\"metadata\":{}}}}\\n'\n" +
+		"  exit 0\n" +
+		"fi\n" +
+		"printf '%s\\n' \"$@\" > \"" + outFile + "\"\n" +
+		"printf '{\"response\":{\"sendMessage\":{\"recipientId\":\"conv-123\",\"content\":\"ok\"}}}\\n'\n"
 	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := New().DeliverMessage(t.Context(), "conv-123", "Mako message from worker", "Build passed", env); err != nil {
+	explicitEnv := map[string]string{
+		"HOME":                   home,
+		"ANTIGRAVITY_LS_ADDRESS": strings.TrimPrefix(lsSrv.URL, "http://"),
+		"ANTIGRAVITY_CSRF_TOKEN": "test-csrf",
+	}
+	if err := New().DeliverMessage(t.Context(), "conv-123", "Mako message from worker", "Build passed", explicitEnv); err != nil {
 		t.Fatalf("DeliverMessage: %v", err)
 	}
 	got, err := os.ReadFile(outFile)
