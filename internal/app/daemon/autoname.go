@@ -91,9 +91,7 @@ func (d *Daemon) autoNameSessionWithPrompt(ctx context.Context, s *session.Sessi
 	if fallback == "" {
 		return
 	}
-	if len(fallback) > maxSessionName {
-		fallback = strings.TrimSpace(fallback[:maxSessionName])
-	}
+	fallback = textgen.ClipUTF8(fallback, maxSessionName)
 	if !d.setAutoSessionNameIfAllowed(sessionID, fallback, "") {
 		return
 	}
@@ -220,6 +218,9 @@ func (d *Daemon) setAutoSessionNameIfAllowed(id, name, expectedPrevAuto string) 
 func (d *Daemon) renameOwnSessionFromAgent(peer *agentPeer, rawName string) (renameSessionResult, error) {
 	if _, err := d.projectCaller(peer); err != nil {
 		return renameSessionResult{}, err
+	}
+	if !d.sessionAutoNameEnabled(peer.id) {
+		return renameSessionResult{}, errors.New("automatic session naming is off for this session")
 	}
 	clean := strings.Join(strings.Fields(protocol.PrintableLine(rawName)), " ")
 	clean = strings.Trim(clean, "\"'`")

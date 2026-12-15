@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/wire/agentcli"
@@ -248,5 +250,20 @@ func TestProjectMCPRenameSessionToolRespectsUserNames(t *testing.T) {
 	})
 	if res3.Renamed || res3.Name != "Pinned By User" || sess.Info().GetName() != "Pinned By User" {
 		t.Fatalf("user-assigned name was not preserved: res=%+v info.Name=%q", res3, sess.Info().GetName())
+	}
+}
+
+// The tool is part of automatic naming, which is opt-in: with it off an agent
+// does not name its session.
+func TestRenameSessionToolNeedsAutoNaming(t *testing.T) {
+	isolateAutoNameTestEnv(t)
+	d, sess := projectMCPDaemon(t)
+	client := projectMCPClient(t, d, sess)
+	result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: toolRenameSession, Arguments: renameSessionArgs{Name: "Named by the agent"}})
+	if err == nil && !result.IsError {
+		t.Fatalf("rename_session named the session with automatic naming off: %+v", result)
+	}
+	if got := sess.Info().GetName(); got == "Named by the agent" {
+		t.Fatalf("session was renamed to %q", got)
 	}
 }
