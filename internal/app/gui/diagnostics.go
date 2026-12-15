@@ -15,9 +15,19 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/diag"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
+
+func hasGGUIHost() (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	return ggui.CurrentHost() != nil
+}
 
 func runDiagnosticsAsync[T any](m *model, work func() (T, error), done func(T, error)) {
 	if post := m.post; post != nil {
@@ -27,7 +37,7 @@ func runDiagnosticsAsync[T any](m *model, work func() (T, error), done func(T, e
 		}()
 		return
 	}
-	if ggui.CurrentHost() != nil {
+	if hasGGUIHost() {
 		ggui.Async(work, done)
 		return
 	}
@@ -35,15 +45,65 @@ func runDiagnosticsAsync[T any](m *model, work func() (T, error), done func(T, e
 	done(v, err)
 }
 
-func (m *model) refreshDiagnostics() {
+func canGUIDoctorFallbackOffline(err error, defaultSock bool) bool {
+	if !defaultSock {
+		return false
+	}
+	return client.Unreachable(err) || protocol.HasCode(err, protocol.CodeUnsupported)
+}
+
+func dialDiagnosticsClient(ctx context.Context, link *daemonLink, addr string) (cli *client.Client, closeAfter bool, err error) {
+	if link != nil && link.isLinked() {
+		c, derr := link.client(ctx)
+		if derr == nil {
+			return c, false, nil
+		}
+		return nil, false, derr
+	}
+	if addr == "" {
+		return nil, false, &client.UnreachableError{Err: os.ErrNotExist}
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	c, derr := client.Dial(dialCtx, addr)
+	if derr != nil {
+		return nil, false, derr
+	}
+	return c, true, nil
+}
+
+// refreshDiagnosticsBackground runs a non-intrusive one-shot diagnostics and
+// crash summary check off the poll loop after startup or a daemon link swap so
+// crashRecoveryBar discovers recent crashes without blocking UI polling.
+func (m *model) refreshDiagnosticsBackground() {
 	if ggui.Peek(m.settings.DoctorLoading) {
 		return
 	}
+	m.startDiagnosticsFetch(false, true)
+}
+
+func (m *model) refreshDiagnostics() {
 	includeSSH := ggui.Peek(m.settings.DoctorIncludeSSH)
+	m.startDiagnosticsFetch(includeSSH, false)
+}
+
+func (m *model) startDiagnosticsFetch(includeSSH, quiet bool) {
 	addr := m.externalAddr()
-	cfgClone := m.cfg.Clone()
-	m.settings.DoctorLoading.Set(true)
-	m.settings.DoctorErr.Set("")
+	defaultSock := isDefaultDaemonSocket(addr)
+	link := m.link
+	var linkGen int
+	if link != nil {
+		linkGen = link.generation()
+	}
+	if quiet && !defaultSock && (link == nil || !link.isLinked()) {
+		return
+	}
+
+	reqSeq, baseCtx := m.settings.nextDoctorReq()
+	if !quiet {
+		m.settings.DoctorLoading.Set(true)
+		m.settings.DoctorErr.Set("")
+	}
 
 	timeout := 12 * time.Second
 	if includeSSH {
@@ -51,32 +111,57 @@ func (m *model) refreshDiagnostics() {
 	}
 
 	runDiagnosticsAsync(m, func() (*protocol.DoctorReport, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-
-		if m.link != nil && m.link.isLinked() {
-			if c, err := m.link.client(ctx); err == nil {
-				rep, rerr := c.RunDoctor(ctx, &protocol.RunDoctor{
-					IncludeSsh:     includeSSH,
-					ClientVersion:  config.Version,
-					ClientRevision: uint32(protocol.Revision),
-				})
-				if rerr == nil && rep != nil {
-					return diag.MergeClientChecks(rep, config.Version, uint32(protocol.Revision), nil), nil
-				}
+		rpcCtx, cancelRPC := context.WithTimeout(baseCtx, timeout)
+		cli, closeAfter, derr := dialDiagnosticsClient(rpcCtx, link, addr)
+		if derr == nil && cli != nil {
+			rep, rerr := cli.RunDoctor(rpcCtx, &protocol.RunDoctor{
+				IncludeSsh:     includeSSH,
+				ClientVersion:  config.Version,
+				ClientRevision: uint32(protocol.Revision),
+			})
+			if closeAfter {
+				_ = cli.Close()
+			}
+			cancelRPC()
+			if rerr == nil && rep != nil {
+				return diag.MergeClientChecks(rep, config.Version, uint32(protocol.Revision), nil), nil
+			}
+			if !canGUIDoctorFallbackOffline(rerr, defaultSock) {
+				return nil, rerr
+			}
+		} else {
+			cancelRPC()
+			if !canGUIDoctorFallbackOffline(derr, defaultSock) {
+				return nil, derr
 			}
 		}
-		return diag.Run(ctx, diag.Options{
+
+		// Offline local fallback uses a fresh bounded context and strictly
+		// read-only config loading from MAKO_HOME.
+		offlineCtx, cancelOffline := context.WithTimeout(baseCtx, timeout)
+		defer cancelOffline()
+		cfg, cfgErr := diag.LoadConfigReadOnly("")
+		return diag.Run(offlineCtx, diag.Options{
 			SocketAddr:     addr,
-			Config:         cfgClone,
+			Config:         cfg,
+			ConfigErr:      cfgErr,
 			ClientVersion:  config.Version,
 			ClientRevision: uint32(protocol.Revision),
 			IncludeSSH:     includeSSH,
 		})
 	}, func(rep *protocol.DoctorReport, err error) {
+		if m.settings.doctorReqNow() != reqSeq {
+			return
+		}
+		if link != nil && link.generation() != linkGen {
+			m.settings.DoctorLoading.Set(false)
+			return
+		}
 		m.settings.DoctorLoading.Set(false)
 		if err != nil {
-			m.settings.DoctorErr.Set(nodeErr(err))
+			if !quiet {
+				m.settings.DoctorErr.Set(nodeErr(err))
+			}
 			return
 		}
 		m.settings.Doctor.Set(rep)
@@ -90,7 +175,13 @@ func (m *model) exportDiagnosticBundle() {
 	anonymize := ggui.Peek(m.settings.BundleAnonymize)
 	includeSSH := ggui.Peek(m.settings.DoctorIncludeSSH)
 	addr := m.externalAddr()
-	cfgClone := m.cfg.Clone()
+	defaultSock := isDefaultDaemonSocket(addr)
+	link := m.link
+	var linkGen int
+	if link != nil {
+		linkGen = link.generation()
+	}
+	bundleSeq := m.settings.nextBundleReq()
 
 	m.settings.BundleExporting.Set(true)
 	m.settings.BundleErr.Set("")
@@ -106,28 +197,42 @@ func (m *model) exportDiagnosticBundle() {
 	}
 
 	runDiagnosticsAsync(m, func() (exportOutcome, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-
-		if m.link != nil && m.link.isLinked() {
-			if c, err := m.link.client(ctx); err == nil {
-				res, rerr := c.ExportDiagnosticBundle(ctx, &protocol.ExportDiagnosticBundle{
-					Anonymize:      anonymize,
-					IncludeSsh:     includeSSH,
-					ReturnBytes:    false,
-					ClientVersion:  config.Version,
-					ClientRevision: uint32(protocol.Revision),
-				})
-				if rerr == nil && res.GetPath() != "" {
-					rep := diag.MergeClientChecks(res.GetReport(), config.Version, uint32(protocol.Revision), nil)
-					return exportOutcome{path: res.GetPath(), report: rep}, nil
-				}
+		rpcCtx, cancelRPC := context.WithTimeout(context.Background(), timeout)
+		cli, closeAfter, derr := dialDiagnosticsClient(rpcCtx, link, addr)
+		if derr == nil && cli != nil {
+			res, rerr := cli.ExportDiagnosticBundle(rpcCtx, &protocol.ExportDiagnosticBundle{
+				Anonymize:      anonymize,
+				IncludeSsh:     includeSSH,
+				ReturnBytes:    false,
+				ClientVersion:  config.Version,
+				ClientRevision: uint32(protocol.Revision),
+			})
+			if closeAfter {
+				_ = cli.Close()
+			}
+			cancelRPC()
+			if rerr == nil && res.GetPath() != "" {
+				rep := diag.MergeClientChecks(res.GetReport(), config.Version, uint32(protocol.Revision), nil)
+				return exportOutcome{path: res.GetPath(), report: rep}, nil
+			}
+			if rerr != nil && !canGUIDoctorFallbackOffline(rerr, defaultSock) {
+				return exportOutcome{}, rerr
+			}
+		} else {
+			cancelRPC()
+			if !canGUIDoctorFallbackOffline(derr, defaultSock) {
+				return exportOutcome{}, derr
 			}
 		}
 
-		savedPath, res, err := diag.ExportToDefaultDir(ctx, diag.Options{
+		// Fresh bounded context + strictly read-only config loading for offline fallback.
+		offlineCtx, cancelOffline := context.WithTimeout(context.Background(), timeout)
+		defer cancelOffline()
+		cfg, cfgErr := diag.LoadConfigReadOnly("")
+		savedPath, res, err := diag.ExportToDefaultDir(offlineCtx, diag.Options{
 			SocketAddr:     addr,
-			Config:         cfgClone,
+			Config:         cfg,
+			ConfigErr:      cfgErr,
 			ClientVersion:  config.Version,
 			ClientRevision: uint32(protocol.Revision),
 			IncludeSSH:     includeSSH,
@@ -138,13 +243,21 @@ func (m *model) exportDiagnosticBundle() {
 		}
 		return exportOutcome{path: savedPath, report: res.Report}, nil
 	}, func(out exportOutcome, err error) {
+		if m.settings.bundleReqNow() != bundleSeq {
+			return
+		}
 		m.settings.BundleExporting.Set(false)
+		if link != nil && link.generation() != linkGen {
+			return
+		}
 		if err != nil {
 			m.settings.BundleErr.Set(nodeErr(err))
 			return
 		}
 		m.settings.BundlePath.Set(out.path)
-		if out.report != nil && !ggui.Peek(m.settings.BundleAnonymize) {
+		// Use the captured `anonymize` value from export start (not current switch state!)
+		// and avoid clobbering an active Doctor refresh.
+		if out.report != nil && !anonymize && !ggui.Peek(m.settings.DoctorLoading) {
 			m.settings.Doctor.Set(out.report)
 		}
 	})

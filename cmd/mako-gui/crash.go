@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/sys/crashdump"
+	"github.com/ironpark/mako/internal/sys/redact"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -72,6 +73,27 @@ func keepCrashes() *crashdump.Guard {
 	return nil
 }
 
+// recordGUIPanic writes a secret-redacted panic dump to both $MAKO_HOME/crashes/
+// and crash.log before main re-panics, so Go's GOTRACEBACK=crash abort path and
+// macOS CrashReporter still receive the native crash.
+func recordGUIPanic(guard *crashdump.Guard, rec any, stack []byte) {
+	if guard != nil {
+		_ = guard.RecordPanic(rec, stack)
+	}
+	if dir, derr := config.Dir(); derr == nil {
+		if f, ferr := os.OpenFile(filepath.Join(dir, "crash.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); ferr == nil {
+			red := redact.New()
+			fmt.Fprintf(f, "panic, pid %d, at %s: %s\n%s\n",
+				os.Getpid(),
+				time.Now().Format(time.RFC3339),
+				red.RedactString(fmt.Sprint(rec)),
+				red.RedactString(string(stack)),
+			)
+			_ = f.Close()
+		}
+	}
+}
+
 // exitWith reports err, why the app is stopping, on standard error, in
 // crash.log, and in the active crashdump Guard: opened from the Finder, the
 // app's standard error goes nowhere, and an error the window's run ends
@@ -84,7 +106,8 @@ func exitWith(guard *crashdump.Guard, err error) {
 	}
 	if dir, derr := config.Dir(); derr == nil {
 		if f, ferr := os.OpenFile(filepath.Join(dir, "crash.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); ferr == nil {
-			fmt.Fprintf(f, "exit, pid %d, at %s: %v\n", os.Getpid(), time.Now().Format(time.RFC3339), err)
+			red := redact.New()
+			fmt.Fprintf(f, "exit, pid %d, at %s: %s\n", os.Getpid(), time.Now().Format(time.RFC3339), red.RedactString(err.Error()))
 			f.Close()
 		}
 	}

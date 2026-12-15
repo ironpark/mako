@@ -9,7 +9,8 @@ const (
 	stillActive                    = 259
 )
 
-func pidAlive(pid int) bool {
+// PIDAlive reports whether a process with pid is currently running.
+func PIDAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

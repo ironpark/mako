@@ -8,6 +8,7 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"os"
+	"runtime/debug"
 	"sync"
 
 	"github.com/ironpark/ggui/platform"
@@ -30,8 +31,13 @@ func main() {
 	// shell's PATH so it can locate makod and user tools.
 	_ = platform.LoadShellEnv()
 	crashGuard := keepCrashes()
-	defer crashGuard.Close()
-	defer crashGuard.Recover()
+	defer func() {
+		if r := recover(); r != nil {
+			recordGUIPanic(crashGuard, r, debug.Stack())
+			panic(r)
+		}
+		_ = crashGuard.Close()
+	}()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup

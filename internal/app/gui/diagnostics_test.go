@@ -273,3 +273,63 @@ func TestCrashRecoveryBannerOpenAndDismiss(t *testing.T) {
 		t.Fatalf("expected newer crash to surface recovery banner:\n%s", p.Semantics().String())
 	}
 }
+
+func TestDiagnosticsCustomDaemonDoesNotFallbackToLocalMakoHome(t *testing.T) {
+	makoDir := t.TempDir()
+	t.Setenv("MAKO_HOME", makoDir)
+	t.Setenv("MAKO_KEYCHAIN", "file")
+
+	customSock := filepath.Join(t.TempDir(), "external-unreachable.sock")
+	m := newModel(&config.Config{NodeID: "n1", Agents: agentspec.Defaults()}, customSock)
+
+	m.refreshDiagnostics()
+	if gotErr := ggui.Peek(m.settings.DoctorErr); gotErr == "" {
+		t.Fatalf("expected DoctorErr for unreachable custom external daemon socket %s, got Doctor=%+v", customSock, ggui.Peek(m.settings.Doctor))
+	}
+	if ggui.Peek(m.settings.Doctor) != nil {
+		t.Fatalf("expected nil DoctorReport on custom socket failure, got %+v", ggui.Peek(m.settings.Doctor))
+	}
+}
+
+func TestExportBundleAnonymizeRaceDoesNotOverwritePlainDoctorReport(t *testing.T) {
+	makoDir := t.TempDir()
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(makoDir, 0o700)
+	}
+	t.Setenv("MAKO_HOME", makoDir)
+	t.Setenv("MAKO_KEYCHAIN", "file")
+
+	if err := os.WriteFile(filepath.Join(makoDir, "config.json"), []byte(`{"node_id":"plain-live-node","name":"plain-box","p2p":{"disabled":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newModel(&config.Config{NodeID: "plain-live-node", Name: "plain-box", Agents: agentspec.Defaults()}, "")
+	plainReport := &protocol.DoctorReport{
+		NodeId:   "plain-live-node",
+		NodeName: "plain-box",
+	}
+	m.settings.Doctor.Set(plainReport)
+	m.settings.BundleAnonymize.Set(true)
+
+	posted := make(chan func(), 4)
+	m.post = func(fn func()) { posted <- fn }
+
+	// Start anonymized export, then immediately flip BundleAnonymize to false
+	// BEFORE the async callback runs on the UI goroutine!
+	m.exportDiagnosticBundle()
+	m.settings.BundleAnonymize.Set(false)
+
+	select {
+	case cb := <-posted:
+		cb()
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for async bundle export callback")
+	}
+
+	if ggui.Peek(m.settings.BundlePath) == "" {
+		t.Fatalf("expected exported bundle path, err=%q", ggui.Peek(m.settings.BundleErr))
+	}
+	if got := ggui.Peek(m.settings.Doctor).GetNodeId(); got != "plain-live-node" {
+		t.Fatalf("anonymized export overwrote Doctor.NodeId = %q, want plain-live-node", got)
+	}
+}

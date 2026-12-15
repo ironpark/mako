@@ -31,6 +31,7 @@ func (d *Daemon) collectDoctorOptions(reqClientVer string, reqClientRev uint32, 
 		}
 	}
 
+	// d.nodes() already includes d.selfForCaller(false) as its leading entry.
 	nodes := d.nodes()
 	connectedPeers := 0
 	for _, n := range nodes {
@@ -77,7 +78,7 @@ func (d *Daemon) collectDoctorOptions(reqClientVer string, reqClientRev uint32, 
 		P2PListenAddrs: p2pAddrs,
 		P2PError:       d.p2pError(),
 		ConnectedPeers: connectedPeers,
-		Nodes:          append([]*protocol.Node{d.selfForCaller(false)}, nodes...),
+		Nodes:          nodes,
 		CoreBinary:     d.coreBinary,
 		CoreBuildHash:  d.coreBuildHash,
 		SecretStore:    secretStore,
@@ -94,14 +95,14 @@ func (d *Daemon) collectDoctorOptions(reqClientVer string, reqClientRev uint32, 
 		IncludeSSH:     includeSSH,
 		Anonymize:      anonymize,
 		Live:           live,
-		ExtraSecrets:   d.collectKnownSecrets(cfg, existingVault),
+		ExtraSecrets:   d.collectKnownSecrets(existingVault),
 	}
 }
 
 // collectKnownSecrets gathers in-memory session secrets, cached secretref
-// values, and already-initialized vault secrets without opening a cold OS
-// keychain prompt.
-func (d *Daemon) collectKnownSecrets(cfg *config.Config, vault *providervault.Vault) []string {
+// values, and already-unlocked in-memory vault values without ever touching a
+// cold OS keychain or triggering macOS Keychain unlock prompts.
+func (d *Daemon) collectKnownSecrets(vault *providervault.Vault) []string {
 	var out []string
 
 	// 1. Active out-of-band session secrets in memory.
@@ -116,22 +117,9 @@ func (d *Daemon) collectKnownSecrets(cfg *config.Config, vault *providervault.Va
 	// 2. Cached resolved secretref values in memory.
 	out = append(out, d.secretRefs.CachedValues()...)
 
-	// 3. Named and custom provider vault keys when vault is already initialized.
+	// 3. In-memory cached provider vault keys (zero OS keychain reads).
 	if vault != nil {
-		for _, slot := range providervault.NamedProviders {
-			if vault.Has(slot) {
-				if val, ok, err := vault.Get(slot); err == nil && ok && val != "" {
-					out = append(out, val)
-				}
-			}
-		}
-		if cfg != nil && cfg.TextModel.BaseURL != "" {
-			if slot, err := providervault.CustomSlot(cfg.TextModel.BaseURL); err == nil && vault.Has(slot) {
-				if val, ok, err := vault.Get(slot); err == nil && ok && val != "" {
-					out = append(out, val)
-				}
-			}
-		}
+		out = append(out, vault.CachedValues()...)
 	}
 	return out
 }
@@ -144,7 +132,7 @@ func (d *Daemon) handleRunDoctor(ctx context.Context, stream *transport.Stream, 
 	if err != nil {
 		req = &protocol.RunDoctor{}
 	}
-	opts := d.collectDoctorOptions(req.GetClientVersion(), req.GetClientRevision(), req.GetIncludeSsh(), false)
+	opts := d.collectDoctorOptions(req.GetClientVersion(), req.GetClientRevision(), req.GetIncludeSsh(), req.GetAnonymize())
 	rep, err := diag.Run(ctx, opts)
 	if err != nil {
 		return err

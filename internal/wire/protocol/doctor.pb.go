@@ -28,6 +28,7 @@ type RunDoctor struct {
 	IncludeSsh     bool                   `protobuf:"varint,1,opt,name=include_ssh,json=includeSsh,proto3" json:"include_ssh,omitempty"`
 	ClientVersion  string                 `protobuf:"bytes,2,opt,name=client_version,json=clientVersion,proto3" json:"client_version,omitempty"`
 	ClientRevision uint32                 `protobuf:"varint,3,opt,name=client_revision,json=clientRevision,proto3" json:"client_revision,omitempty"`
+	Anonymize      bool                   `protobuf:"varint,4,opt,name=anonymize,proto3" json:"anonymize,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -81,6 +82,13 @@ func (x *RunDoctor) GetClientRevision() uint32 {
 		return x.ClientRevision
 	}
 	return 0
+}
+
+func (x *RunDoctor) GetAnonymize() bool {
+	if x != nil {
+		return x.Anonymize
+	}
+	return false
 }
 
 // DoctorCheck is one deterministic health check item in a DoctorReport.
@@ -580,12 +588,13 @@ var File_mako_v2_doctor_proto protoreflect.FileDescriptor
 
 const file_mako_v2_doctor_proto_rawDesc = "" +
 	"\n" +
-	"\x14mako/v2/doctor.proto\x12\amako.v2\"|\n" +
+	"\x14mako/v2/doctor.proto\x12\amako.v2\"\x9a\x01\n" +
 	"\tRunDoctor\x12\x1f\n" +
 	"\vinclude_ssh\x18\x01 \x01(\bR\n" +
 	"includeSsh\x12%\n" +
 	"\x0eclient_version\x18\x02 \x01(\tR\rclientVersion\x12'\n" +
-	"\x0fclient_revision\x18\x03 \x01(\rR\x0eclientRevision\"\xa5\x01\n" +
+	"\x0fclient_revision\x18\x03 \x01(\rR\x0eclientRevision\x12\x1c\n" +
+	"\tanonymize\x18\x04 \x01(\bR\tanonymize\"\xa5\x01\n" +
 	"\vDoctorCheck\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05group\x18\x02 \x01(\tR\x05group\x12\x14\n" +

@@ -5,7 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,7 +26,7 @@ Flags:
   --json               output structured JSON report
   --ssh                probe configured SSH hosts for reachability and makod parity
   --bundle <out.zip>   export a secret-redacted diagnostic .zip archive (mode 0600)
-  --anonymize          hash peer IDs, node names, hostnames, and $HOME paths
+  --anonymize          hash peer IDs, node names, hostnames, IPs, and $HOME paths
 `
 
 type doctorOptions struct {
@@ -34,6 +34,24 @@ type doctorOptions struct {
 	makoDir       string
 	sshProber     diag.SSHProbeFunc
 	keychainProbe diag.KeychainProbeFunc
+}
+
+func isDefaultDoctorSocket(explicitAddr, makoDir string) bool {
+	if explicitAddr == "" {
+		return true
+	}
+	defSock, err := config.SocketPathFor(makoDir)
+	if err != nil || defSock == "" {
+		return false
+	}
+	return filepath.Clean(explicitAddr) == filepath.Clean(defSock)
+}
+
+func canDoctorFallbackOffline(err error, defaultSocket bool) bool {
+	if !defaultSocket {
+		return false
+	}
+	return client.Unreachable(err) || protocol.HasCode(err, protocol.CodeUnsupported)
 }
 
 func doctorCmd(ctx context.Context, opts doctorOptions, args []string, stdout, stderr io.Writer) error {
@@ -48,7 +66,7 @@ func doctorCmd(ctx context.Context, opts doctorOptions, args []string, stdout, s
 	asJSON := fs.Bool("json", false, "output structured JSON report")
 	includeSSH := fs.Bool("ssh", false, "probe configured SSH hosts for reachability and remote makod parity")
 	bundlePath := fs.String("bundle", "", "write secret-redacted diagnostic bundle .zip to this path")
-	anonymize := fs.Bool("anonymize", false, "hash peer IDs, node names, hostnames, and $HOME paths")
+	anonymize := fs.Bool("anonymize", false, "hash peer IDs, node names, hostnames, IPs, and $HOME paths")
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
@@ -62,87 +80,106 @@ func doctorCmd(ctx context.Context, opts doctorOptions, args []string, stdout, s
 	if makoDir == "" {
 		makoDir, _ = config.Dir()
 	}
+	defaultSocket := isDefaultDoctorSocket(opts.daemonAddr, makoDir)
 	sockAddr := opts.daemonAddr
 	if sockAddr == "" && makoDir != "" {
 		sockAddr, _ = config.SocketPathFor(makoDir)
 	}
 
-	cfg, cfgErr := loadDoctorLocalConfig(makoDir)
-	diagOpts := diag.Options{
-		MakoDir:        makoDir,
-		SocketAddr:     sockAddr,
-		Config:         cfg,
-		ConfigErr:      cfgErr,
-		ClientVersion:  config.Version,
-		ClientRevision: uint32(protocol.Revision),
-		IncludeSSH:     *includeSSH,
-		Anonymize:      *anonymize,
-		SSHProber:      opts.sshProber,
-		KeychainProbe:  opts.keychainProbe,
-	}
-	red := diag.NewRedactor(diagOpts, cfg, makoDir)
-	diagOpts.Redactor = red
-
 	timeout := 15 * time.Second
 	if *includeSSH {
 		timeout = 30 * time.Second
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
 	var (
 		report      *protocol.DoctorReport
 		savedBundle string
 		bundleBytes int
+		red         = diag.NewRedactor(diag.Options{MakoDir: makoDir, Anonymize: *anonymize}, nil, makoDir)
 	)
-
-	// Try dialing makod without autostart; fall back cleanly to offline checks
-	// if stopped, crashed, or running an older protocol without doctor RPCs.
-	var cli *client.Client
-	if sockAddr != "" && opts.sshProber == nil {
-		dialCtx, dialCancel := context.WithTimeout(runCtx, 1500*time.Millisecond)
-		c, derr := client.Dial(dialCtx, sockAddr)
-		dialCancel()
-		if derr == nil {
-			cli = c
-			defer cli.Close()
-		}
-	}
-
 	wantBundle := strings.TrimSpace(*bundlePath)
-	if cli != nil {
-		if wantBundle != "" {
-			res, rerr := cli.ExportDiagnosticBundle(runCtx, &protocol.ExportDiagnosticBundle{
-				Anonymize:      *anonymize,
-				IncludeSsh:     *includeSSH,
-				ReturnBytes:    true,
-				ClientVersion:  config.Version,
-				ClientRevision: uint32(protocol.Revision),
-			})
-			if rerr == nil && len(res.GetArchive()) > 0 {
-				savedBundle, err = diag.WriteBundleFile(wantBundle, res.GetArchive())
-				if err != nil {
-					return fmt.Errorf("write diagnostic bundle: %w", err)
-				}
-				bundleBytes = len(res.GetArchive())
-				report = diag.MergeClientChecks(res.GetReport(), config.Version, uint32(protocol.Revision), red)
+
+	// Try dialing makod without autostart. Only fall back to offline local
+	// diagnostics when targeting the default local socket AND the daemon is
+	// unreachable or older than RevisionDoctor (CodeUnsupported).
+	if sockAddr != "" {
+		rpcCtx, rpcCancel := context.WithTimeout(ctx, timeout)
+		dialCtx, dialCancel := context.WithTimeout(rpcCtx, 1500*time.Millisecond)
+		cli, derr := client.Dial(dialCtx, sockAddr)
+		dialCancel()
+		if derr != nil {
+			rpcCancel()
+			if !canDoctorFallbackOffline(derr, defaultSocket) {
+				return fmt.Errorf("connect daemon %s: %w", sockAddr, derr)
 			}
 		} else {
-			rep, rerr := cli.RunDoctor(runCtx, &protocol.RunDoctor{
-				IncludeSsh:     *includeSSH,
-				ClientVersion:  config.Version,
-				ClientRevision: uint32(protocol.Revision),
-			})
-			if rerr == nil && rep != nil {
-				report = diag.MergeClientChecks(rep, config.Version, uint32(protocol.Revision), red)
+			if wantBundle != "" {
+				res, rerr := cli.ExportDiagnosticBundle(rpcCtx, &protocol.ExportDiagnosticBundle{
+					Anonymize:      *anonymize,
+					IncludeSsh:     *includeSSH,
+					ReturnBytes:    true,
+					ClientVersion:  config.Version,
+					ClientRevision: uint32(protocol.Revision),
+				})
+				_ = cli.Close()
+				rpcCancel()
+				if rerr != nil {
+					if !canDoctorFallbackOffline(rerr, defaultSocket) {
+						return rerr
+					}
+				} else if len(res.GetArchive()) > 0 {
+					savedBundle, err = diag.WriteBundleFile(wantBundle, res.GetArchive())
+					if err != nil {
+						return fmt.Errorf("write diagnostic bundle: %w", err)
+					}
+					bundleBytes = len(res.GetArchive())
+					report = diag.MergeClientChecks(res.GetReport(), config.Version, uint32(protocol.Revision), red)
+				}
+			} else {
+				rep, rerr := cli.RunDoctor(rpcCtx, &protocol.RunDoctor{
+					IncludeSsh:     *includeSSH,
+					ClientVersion:  config.Version,
+					ClientRevision: uint32(protocol.Revision),
+					Anonymize:      *anonymize,
+				})
+				_ = cli.Close()
+				rpcCancel()
+				if rerr != nil {
+					if !canDoctorFallbackOffline(rerr, defaultSocket) {
+						return rerr
+					}
+				} else if rep != nil {
+					report = diag.MergeClientChecks(rep, config.Version, uint32(protocol.Revision), red)
+				}
 			}
 		}
+	} else if !defaultSocket {
+		return fmt.Errorf("invalid daemon socket address %q", opts.daemonAddr)
 	}
 
-	// Offline fallback (or custom test prober / older daemon).
+	// Offline fallback on a fresh bounded context derived from parent ctx.
 	if report == nil {
+		cfg, cfgErr := loadDoctorLocalConfig(makoDir)
+		diagOpts := diag.Options{
+			MakoDir:        makoDir,
+			SocketAddr:     sockAddr,
+			Config:         cfg,
+			ConfigErr:      cfgErr,
+			ClientVersion:  config.Version,
+			ClientRevision: uint32(protocol.Revision),
+			IncludeSSH:     *includeSSH,
+			Anonymize:      *anonymize,
+			SSHProber:      opts.sshProber,
+			KeychainProbe:  opts.keychainProbe,
+		}
+		red = diag.NewRedactor(diagOpts, cfg, makoDir)
+		diagOpts.Redactor = red
+
+		offlineCtx, offlineCancel := context.WithTimeout(ctx, timeout)
+		defer offlineCancel()
+
 		if wantBundle != "" {
-			res, berr := diag.BuildBundle(runCtx, diagOpts)
+			res, berr := diag.BuildBundle(offlineCtx, diagOpts)
 			if berr != nil {
 				return berr
 			}
@@ -153,7 +190,7 @@ func doctorCmd(ctx context.Context, opts doctorOptions, args []string, stdout, s
 			bundleBytes = len(res.Archive)
 			report = res.Report
 		} else {
-			report, err = diag.Run(runCtx, diagOpts)
+			report, err = diag.Run(offlineCtx, diagOpts)
 			if err != nil {
 				return err
 			}
@@ -184,20 +221,20 @@ func doctorCmd(ctx context.Context, opts doctorOptions, args []string, stdout, s
 }
 
 func loadDoctorLocalConfig(makoDir string) (*config.Config, error) {
-	if makoDir == "" {
-		return config.Load()
-	}
-	cfgPath := makoDir + string(os.PathSeparator) + "config.json"
-	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
-		return config.Default(), nil
-	}
-	return config.Load()
+	return diag.LoadConfigReadOnly(makoDir)
 }
 
 func renderDoctorText(w io.Writer, rep *protocol.DoctorReport, bundlePath string, bundleBytes int) error {
 	mode := "offline (makod stopped)"
 	if rep.GetDaemonOnline() {
 		mode = fmt.Sprintf("online (makod %s, rev %d)", rep.GetDaemonVersion(), rep.GetDaemonRevision())
+	} else {
+		for _, chk := range rep.GetChecks() {
+			if chk.GetId() == "daemon.reachability" && chk.GetStatus() == protocol.DoctorStatusOK {
+				mode = "local fallback (makod running older protocol)"
+				break
+			}
+		}
 	}
 	if _, err := fmt.Fprintf(w, "Mako Doctor — %s/%s — %s\n", rep.GetOs(), rep.GetArch(), mode); err != nil {
 		return err

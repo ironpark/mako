@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
@@ -113,8 +112,10 @@ type Options struct {
 	ClientRevision uint32
 	// IncludeSSH probes configured SSH hosts for reachability and remote makod parity.
 	IncludeSSH bool
-	// Anonymize hashes node/peer IDs, hostnames, and home paths in reports/bundles.
+	// Anonymize hashes node/peer IDs, hostnames, IPs, and home paths in reports/bundles.
 	Anonymize bool
+	// MaxArchiveBytes overrides MaxBundleArchiveBytes when > 0 (clamped to <= MaxBundleArchiveBytes).
+	MaxArchiveBytes int
 	// Live supplies live makod state when running inside makod.
 	Live *LiveDaemonSnapshot
 	// ExtraSecrets are additional runtime secret values registered into Redactor.
@@ -149,15 +150,19 @@ func NewRedactor(opts Options, cfg *config.Config, makoDir string) *redact.Redac
 		}
 	}
 
-	// Register file-fallback provider keys if provider-keys.json exists on disk.
+	// Register file-fallback provider keys if provider-keys.json exists as a
+	// confined regular file inside makoDir.
 	if makoDir != "" {
-		if raw, err := os.ReadFile(filepath.Join(makoDir, "provider-keys.json")); err == nil {
-			var kv map[string]string
-			if json.Unmarshal(raw, &kv) == nil {
-				for _, val := range kv {
-					r.RegisterSecret(val)
+		if root, rerr := openConfinedDirRoot(makoDir); rerr == nil {
+			if raw, ferr := readConfinedRegularFile(root, "provider-keys.json", maxProviderKeysBytes); ferr == nil {
+				var kv map[string]string
+				if json.Unmarshal(raw, &kv) == nil {
+					for _, val := range kv {
+						r.RegisterSecret(val)
+					}
 				}
 			}
+			_ = root.Close()
 		}
 	}
 
@@ -193,33 +198,74 @@ func NewRedactor(opts Options, cfg *config.Config, makoDir string) *redact.Redac
 			r.RegisterHomeDir(home)
 		}
 		if makoDir != "" {
-			// Register parent user home if makoDir sits under one.
 			r.RegisterHomeDir(makoDir)
 		}
 		if host, err := os.Hostname(); err == nil && host != "" {
 			r.RegisterHostname(host)
 		}
 		if cfg != nil {
-			r.RegisterPeerID(cfg.NodeID)
+			r.RegisterNodeID(cfg.NodeID)
 			r.RegisterNodeName(cfg.Name)
 			r.RegisterPeerID(cfg.Peers...)
 			r.RegisterHostname(cfg.Discovery.TailnetHosts...)
 			for _, h := range cfg.SSHHosts {
-				r.RegisterHostname(h.Host, h.ProxyJump)
-				r.RegisterNodeName(h.Name)
+				r.RegisterHostname(h.Host, h.ProxyJump, h.DisplayName())
+				r.RegisterNodeName(h.Name, h.ID)
 			}
 		}
 		if opts.Live != nil {
-			r.RegisterPeerID(opts.Live.NodeID)
+			r.RegisterNodeID(opts.Live.NodeID)
 			r.RegisterNodeName(opts.Live.NodeName)
+			r.RegisterPeerID(opts.Live.P2PListenAddrs...)
 			for _, n := range opts.Live.Nodes {
-				r.RegisterPeerID(n.GetId(), n.GetPeerId(), n.GetAddr())
+				r.RegisterNodeID(n.GetId())
+				r.RegisterPeerID(n.GetPeerId(), n.GetAddr())
 				r.RegisterNodeName(n.GetName())
 				r.RegisterPeerID(n.GetMultiaddrs()...)
 			}
 		}
 	}
 	return r
+}
+
+func sanitizeCheck(c *protocol.DoctorCheck, red *redact.Redactor) {
+	if c == nil {
+		return
+	}
+	if red == nil {
+		red = redact.New()
+	}
+	c.Id = red.RedactString(c.Id)
+	c.Title = red.RedactString(c.Title)
+	c.Summary = red.RedactString(c.Summary)
+	c.Detail = red.RedactString(c.Detail)
+	c.Fix = red.RedactString(c.Fix)
+}
+
+func sanitizeReport(rep *protocol.DoctorReport, red *redact.Redactor) {
+	if rep == nil {
+		return
+	}
+	if red == nil {
+		red = redact.New()
+	}
+	rep.MakoHome = red.RedactString(rep.GetMakoHome())
+	rep.NodeId = red.RedactString(rep.GetNodeId())
+	rep.NodeName = red.RedactString(rep.GetNodeName())
+	rep.DaemonVersion = red.RedactString(rep.GetDaemonVersion())
+	for _, chk := range rep.GetChecks() {
+		sanitizeCheck(chk, red)
+	}
+	for _, cs := range rep.GetCrashes() {
+		if cs == nil {
+			continue
+		}
+		cs.Id = red.RedactString(cs.GetId())
+		cs.Component = red.RedactString(cs.GetComponent())
+		cs.Version = red.RedactString(cs.GetVersion())
+		cs.Summary = red.RedactString(cs.GetSummary())
+		cs.Preview = red.RedactString(cs.GetPreview())
+	}
 }
 
 // Run executes all deterministic health checks and collects recent redacted
@@ -250,7 +296,7 @@ func Run(ctx context.Context, opts Options) (*protocol.DoctorReport, error) {
 	cfg := opts.Config
 	cfgErr := opts.ConfigErr
 	if cfg == nil && cfgErr == nil {
-		cfg, cfgErr = loadConfigFromDir(makoDir)
+		cfg, cfgErr = LoadConfigReadOnly(makoDir)
 	}
 
 	red := opts.Redactor
@@ -266,11 +312,7 @@ func Run(ctx context.Context, opts Options) (*protocol.DoctorReport, error) {
 
 	var checks []*protocol.DoctorCheck
 	addCheck := func(c *protocol.DoctorCheck) {
-		if red.AnonymizeEnabled() {
-			c.Summary = red.RedactString(c.Summary)
-			c.Detail = red.RedactString(c.Detail)
-			c.Fix = red.RedactString(c.Fix)
-		}
+		sanitizeCheck(c, red)
 		checks = append(checks, c)
 	}
 
@@ -290,7 +332,7 @@ func Run(ctx context.Context, opts Options) (*protocol.DoctorReport, error) {
 	}
 
 	// 4. Security & Sandbox
-	for _, c := range checkSecurityAndSandbox(ctx, makoDir, opts) {
+	for _, c := range checkSecurityAndSandbox(ctx, makoDir, cfg, opts) {
 		addCheck(c)
 	}
 
@@ -339,23 +381,6 @@ func Run(ctx context.Context, opts Options) (*protocol.DoctorReport, error) {
 		})
 	}
 
-	var okCount, warnCount, failCount uint32
-	overall := protocol.DoctorStatusOK
-	for _, c := range checks {
-		switch c.GetStatus() {
-		case protocol.DoctorStatusFail:
-			failCount++
-			overall = protocol.DoctorStatusFail
-		case protocol.DoctorStatusWarn:
-			warnCount++
-			if overall != protocol.DoctorStatusFail {
-				overall = protocol.DoctorStatusWarn
-			}
-		default:
-			okCount++
-		}
-	}
-
 	var (
 		daemonOnline bool
 		nodeID       string
@@ -374,14 +399,7 @@ func Run(ctx context.Context, opts Options) (*protocol.DoctorReport, error) {
 		nodeName = cfg.Name
 	}
 
-	displayHome := makoDir
-	if red.AnonymizeEnabled() {
-		displayHome = red.RedactString(displayHome)
-		nodeID = red.RedactString(nodeID)
-		nodeName = red.RedactString(nodeName)
-	}
-
-	return &protocol.DoctorReport{
+	rep := &protocol.DoctorReport{
 		GeneratedAtUnixMs: now.UnixMilli(),
 		DaemonOnline:      daemonOnline,
 		NodeId:            nodeID,
@@ -390,18 +408,18 @@ func Run(ctx context.Context, opts Options) (*protocol.DoctorReport, error) {
 		DaemonRevision:    daemonRev,
 		Os:                runtime.GOOS,
 		Arch:              runtime.GOARCH,
-		MakoHome:          displayHome,
-		OverallStatus:     overall,
-		OkCount:           okCount,
-		WarnCount:         warnCount,
-		FailCount:         failCount,
+		MakoHome:          makoDir,
 		Checks:            checks,
 		Crashes:           protoCrashes,
-	}, nil
+	}
+	sanitizeReport(rep, red)
+	recomputeCounts(rep)
+	return rep, nil
 }
 
 // MergeClientChecks updates a daemon-produced DoctorReport with the asking
-// client's own binary version/revision comparison and optional anonymization.
+// client's own binary version/revision comparison and unconditionally scrubs
+// all report/check/crash fields through red (falling back to redact.New()).
 func MergeClientChecks(rep *protocol.DoctorReport, clientVer string, clientRev uint32, red *redact.Redactor) *protocol.DoctorReport {
 	if rep == nil {
 		return nil
@@ -425,21 +443,8 @@ func MergeClientChecks(rep *protocol.DoctorReport, clientVer string, clientRev u
 				chk.Fix = ""
 			}
 		}
-		if red != nil && red.AnonymizeEnabled() {
-			chk.Summary = red.RedactString(chk.Summary)
-			chk.Detail = red.RedactString(chk.Detail)
-			chk.Fix = red.RedactString(chk.Fix)
-		}
 	}
-	if red != nil && red.AnonymizeEnabled() {
-		rep.MakoHome = red.RedactString(rep.GetMakoHome())
-		rep.NodeId = red.RedactString(rep.GetNodeId())
-		rep.NodeName = red.RedactString(rep.GetNodeName())
-		for _, cs := range rep.GetCrashes() {
-			cs.Summary = red.RedactString(cs.GetSummary())
-			cs.Preview = red.RedactString(cs.GetPreview())
-		}
-	}
+	sanitizeReport(rep, red)
 	recomputeCounts(rep)
 	return rep
 }
@@ -467,21 +472,51 @@ func recomputeCounts(rep *protocol.DoctorReport) {
 	rep.OverallStatus = overall
 }
 
-func loadConfigFromDir(makoDir string) (*config.Config, error) {
-	cfgPath := filepath.Join(makoDir, "config.json")
-	raw, err := os.ReadFile(cfgPath)
-	if errors.Is(err, os.ErrNotExist) {
-		def := config.Default()
-		return def, nil
+func defaultSeededConfig() *config.Config {
+	cfg := config.Default()
+	cfg.SSHKey = config.DefaultSSHKey()
+	return cfg
+}
+
+// LoadConfigReadOnly loads config.json strictly read-only from makoDir (or
+// makoenv.Dir() when makoDir is empty) via os.OpenRoot, seeding unset fields
+// from config.Default() without ever creating directories, lock files, or
+// config.json on disk, and rejecting symlinks or non-regular files.
+func LoadConfigReadOnly(makoDir string) (*config.Config, error) {
+	if makoDir == "" {
+		var err error
+		makoDir, err = makoenv.Dir()
+		if err != nil {
+			return nil, err
+		}
 	}
+	makoDir = filepath.Clean(makoDir)
+	if _, err := os.Lstat(makoDir); errors.Is(err, os.ErrNotExist) {
+		return defaultSeededConfig(), nil
+	}
+
+	root, err := openConfinedDirRoot(makoDir)
 	if err != nil {
 		return nil, err
 	}
-	var cfg config.Config
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	defer root.Close()
+
+	if _, err := root.Lstat("config.json"); errors.Is(err, os.ErrNotExist) {
+		return defaultSeededConfig(), nil
+	}
+	raw, err := readConfinedRegularFile(root, "config.json", maxConfigFileBytes)
+	if err != nil {
 		return nil, fmt.Errorf("config.json: %w", err)
 	}
-	return &cfg, nil
+
+	cfg := defaultSeededConfig()
+	if err := json.Unmarshal(raw, cfg); err != nil {
+		return nil, fmt.Errorf("config.json: %w", err)
+	}
+	cfg.TakeShell()
+	cfg.ProjectDirs = config.NormalizeProjectDirs(cfg.ProjectDirs)
+	cfg.SSHHosts = config.NormalizeSSHHosts(cfg.SSHHosts)
+	return cfg, nil
 }
 
 func inspectDaemonSocketAndLock(ctx context.Context, makoDir, sockAddr string) (reachable, lockHeld bool, pid int) {
@@ -510,8 +545,8 @@ func checkDaemonAndLock(ctx context.Context, makoDir, sockAddr, clientVer string
 			Group:   GroupDaemonAndLock,
 			Title:   "Configuration file",
 			Status:  protocol.DoctorStatusFail,
-			Summary: fmt.Sprintf("Failed to parse config.json: %v", cfgErr),
-			Fix:     fmt.Sprintf("Fix syntax errors in %s", filepath.Join(makoDir, "config.json")),
+			Summary: fmt.Sprintf("Failed to read or parse config.json: %v", cfgErr),
+			Fix:     fmt.Sprintf("Verify %s is a valid regular JSON file", filepath.Join(makoDir, "config.json")),
 		})
 	} else {
 		out = append(out, &protocol.DoctorCheck{
@@ -524,6 +559,7 @@ func checkDaemonAndLock(ctx context.Context, makoDir, sockAddr, clientVer string
 	}
 
 	// Reachability & Lock
+	var offlineReachable bool
 	if live != nil {
 		addr := cmp.Or(live.SocketPath, sockAddr)
 		out = append(out, &protocol.DoctorCheck{
@@ -536,6 +572,7 @@ func checkDaemonAndLock(ctx context.Context, makoDir, sockAddr, clientVer string
 		})
 	} else {
 		reachable, lockHeld, lockPID := inspectDaemonSocketAndLock(ctx, makoDir, sockAddr)
+		offlineReachable = reachable
 		switch {
 		case reachable:
 			out = append(out, &protocol.DoctorCheck{
@@ -575,7 +612,7 @@ func checkDaemonAndLock(ctx context.Context, makoDir, sockAddr, clientVer string
 	runDir, _ := makoenv.RunDirPath(makoDir)
 	if runDir != "" {
 		dirPerm, dirBadOwner, dirInsecure, dirSymlink, dirExists, dirErr := checkDirPerms0700(runDir)
-		sockPerm, sockBadOwner, sockInsecure, sockExists, sockErr := checkSocketPerms(sockAddr)
+		sockPerm, sockBadOwner, sockInsecure, sockSymlink, sockExists, sockErr := checkSocketPerms(sockAddr)
 		switch {
 		case dirErr != nil || sockErr != nil:
 			out = append(out, &protocol.DoctorCheck{
@@ -587,11 +624,14 @@ func checkDaemonAndLock(ctx context.Context, makoDir, sockAddr, clientVer string
 				Fix:     fmt.Sprintf("Verify ownership and permissions on %s", runDir),
 			})
 		case dirExists && (dirSymlink || dirBadOwner || dirInsecure):
-			reason := fmt.Sprintf("run directory %s has mode %04o", runDir, dirPerm)
+			reason := fmt.Sprintf("run directory %s has overly permissive mode %04o", runDir, dirPerm)
+			fix := fmt.Sprintf("Tighten permissions with 'chmod 700 %s'", runDir)
 			if dirSymlink {
 				reason = fmt.Sprintf("run directory %s is a symbolic link", runDir)
+				fix = fmt.Sprintf("Remove symbolic link %s and restart makod", runDir)
 			} else if dirBadOwner {
 				reason = fmt.Sprintf("run directory %s is not owned by the current user", runDir)
+				fix = fmt.Sprintf("Fix ownership on %s and run 'chmod 700 %s'", runDir, runDir)
 			}
 			out = append(out, &protocol.DoctorCheck{
 				Id:      "daemon.socket_perms",
@@ -599,16 +639,25 @@ func checkDaemonAndLock(ctx context.Context, makoDir, sockAddr, clientVer string
 				Title:   "Runtime socket permissions",
 				Status:  protocol.DoctorStatusFail,
 				Summary: reason,
-				Fix:     fmt.Sprintf("Remove or tighten permissions with 'chmod 700 %s'", runDir),
+				Fix:     fix,
 			})
-		case sockExists && (sockBadOwner || sockInsecure):
+		case sockExists && (sockSymlink || sockBadOwner || sockInsecure):
+			reason := fmt.Sprintf("daemon socket %s has overly permissive mode %04o", sockAddr, sockPerm)
+			fix := fmt.Sprintf("Tighten socket permissions with 'chmod 600 %s' or restart makod", sockAddr)
+			if sockSymlink {
+				reason = fmt.Sprintf("daemon socket %s is a symbolic link", sockAddr)
+				fix = fmt.Sprintf("Remove symbolic link %s and restart makod", sockAddr)
+			} else if sockBadOwner {
+				reason = fmt.Sprintf("daemon socket %s is not owned by the current user", sockAddr)
+				fix = fmt.Sprintf("Remove %s or fix its ownership and restart makod", sockAddr)
+			}
 			out = append(out, &protocol.DoctorCheck{
 				Id:      "daemon.socket_perms",
 				Group:   GroupDaemonAndLock,
 				Title:   "Runtime socket permissions",
 				Status:  protocol.DoctorStatusFail,
-				Summary: fmt.Sprintf("daemon socket %s has overly permissive mode %04o", sockAddr, sockPerm),
-				Fix:     fmt.Sprintf("Tighten socket permissions with 'chmod 600 %s' or restart makod", sockAddr),
+				Summary: reason,
+				Fix:     fix,
 			})
 		default:
 			summary := "Runtime socket directory permissions are confined"
@@ -650,6 +699,15 @@ func checkDaemonAndLock(ctx context.Context, makoDir, sockAddr, clientVer string
 				Summary: fmt.Sprintf("Client and makod match (%s, protocol rev %d)", dVer, dRev),
 			})
 		}
+	} else if offlineReachable {
+		out = append(out, &protocol.DoctorCheck{
+			Id:      "daemon.version",
+			Group:   GroupDaemonAndLock,
+			Title:   "Version parity",
+			Status:  protocol.DoctorStatusWarn,
+			Summary: fmt.Sprintf("Running makod predates protocol rev %d (client %s, rev %d)", protocol.RevisionDoctor, clientVer, clientRev),
+			Fix:     "Run 'mako daemon restart' so makod runs the updated binary",
+		})
 	} else {
 		out = append(out, &protocol.DoctorCheck{
 			Id:      "daemon.version",
@@ -685,16 +743,25 @@ func countActiveCoreShims(makoDir string) int {
 	seen := map[string]bool{}
 	active := 0
 	for _, rd := range dirs {
-		coresDir := filepath.Join(rd, "cores")
-		entries, err := os.ReadDir(coresDir)
+		rdRoot, err := openConfinedDirRoot(rd)
 		if err != nil {
 			continue
 		}
+		coresRoot, err := openConfinedSubdir(rdRoot, "cores")
+		_ = rdRoot.Close()
+		if err != nil {
+			continue
+		}
+		entries, err := readConfinedDirEntries(coresRoot)
+		if err != nil {
+			_ = coresRoot.Close()
+			continue
+		}
 		for _, entry := range entries {
-			if !entry.Type().IsRegular() || filepath.Ext(entry.Name()) != ".json" {
+			if filepath.Ext(entry.Name()) != ".json" {
 				continue
 			}
-			raw, err := os.ReadFile(filepath.Join(coresDir, entry.Name()))
+			raw, err := readConfinedRegularFile(coresRoot, entry.Name(), maxCoreShimMetaBytes)
 			if err != nil {
 				continue
 			}
@@ -711,27 +778,13 @@ func countActiveCoreShims(makoDir string) int {
 				continue
 			}
 			seen[mk] = true
-			if !meta.Exited && processAlive(meta.CorePID) {
+			if !meta.Exited && crashdump.PIDAlive(meta.CorePID) {
 				active++
 			}
 		}
+		_ = coresRoot.Close()
 	}
 	return active
-}
-
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		return true
-	}
-	err = proc.Signal(syscall.Signal(0))
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 func checkNetworking(cfg *config.Config, cfgErr error, live *LiveDaemonSnapshot) []*protocol.DoctorCheck {
@@ -1063,7 +1116,7 @@ func defaultKeychainProbe(ctx context.Context) (string, bool, error) {
 	return kc.Name(), false, nil
 }
 
-func checkSecurityAndSandbox(ctx context.Context, makoDir string, opts Options) []*protocol.DoctorCheck {
+func checkSecurityAndSandbox(ctx context.Context, makoDir string, cfg *config.Config, opts Options) []*protocol.DoctorCheck {
 	var out []*protocol.DoctorCheck
 
 	// Keychain vs file fallback
@@ -1127,7 +1180,7 @@ func checkSecurityAndSandbox(ctx context.Context, makoDir string, opts Options) 
 	}
 
 	// OS sandbox backend
-	out = append(out, checkOSSandbox())
+	out = append(out, checkOSSandbox(cfg))
 
 	// MAKO_HOME permissions (0700 on Unix)
 	perm, badOwner, insecure, isSymlink, exists, err := checkDirPerms0700(makoDir)
@@ -1193,7 +1246,43 @@ func checkSecurityAndSandbox(ctx context.Context, makoDir string, opts Options) 
 	return out
 }
 
-func checkOSSandbox() *protocol.DoctorCheck {
+func configuredSandboxedAgents(cfg *config.Config) (enabled []string, invalid []string) {
+	if cfg == nil {
+		return nil, nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Agents)) {
+		a := cfg.Agents[name]
+		sb, err := a.EffectiveSandbox()
+		if err != nil {
+			invalid = append(invalid, fmt.Sprintf("%s (%v)", name, err))
+		} else if sb != "" {
+			enabled = append(enabled, name)
+		}
+		for _, p := range a.Profiles {
+			psb, perr := p.EffectiveSandbox(a)
+			if perr != nil {
+				invalid = append(invalid, fmt.Sprintf("%s/%s (%v)", name, p.Name, perr))
+			} else if psb != "" && sb == "" {
+				enabled = append(enabled, name+"/"+p.Name)
+			}
+		}
+	}
+	return enabled, invalid
+}
+
+func checkOSSandbox(cfg *config.Config) *protocol.DoctorCheck {
+	enabledAgents, invalidAgents := configuredSandboxedAgents(cfg)
+	if len(invalidAgents) > 0 {
+		return &protocol.DoctorCheck{
+			Id:      "security.sandbox",
+			Group:   GroupSecuritySandbox,
+			Title:   "OS workspace sandbox",
+			Status:  protocol.DoctorStatusFail,
+			Summary: fmt.Sprintf("Invalid agent sandbox configuration: %s", strings.Join(invalidAgents, "; ")),
+			Fix:     "Correct agents.<name>.sandbox settings in config.json or Settings ▸ Agents",
+		}
+	}
+
 	switch runtime.GOOS {
 	case "darwin":
 		if err := sandbox.Supported(); err != nil {
@@ -1225,78 +1314,165 @@ func checkOSSandbox() *protocol.DoctorCheck {
 		if len(primitives) > 0 {
 			primNote = strings.Join(primitives, ", ")
 		}
+		if len(enabledAgents) > 0 {
+			return &protocol.DoctorCheck{
+				Id:      "security.sandbox",
+				Group:   GroupSecuritySandbox,
+				Title:   "OS workspace sandbox",
+				Status:  protocol.DoctorStatusFail,
+				Summary: fmt.Sprintf("Workspace sandboxing configured for %s, but Linux lacks macOS Seatbelt support (primitives: %s)", strings.Join(enabledAgents, ", "), primNote),
+				Fix:     "Disable agent workspace sandboxing on this Linux node or run agents inside a container/VM boundary",
+			}
+		}
 		return &protocol.DoctorCheck{
 			Id:      "security.sandbox",
 			Group:   GroupSecuritySandbox,
 			Title:   "OS workspace sandbox",
-			Status:  protocol.DoctorStatusWarn,
-			Summary: fmt.Sprintf("Linux primitives (%s); full Mako control-file workspace sandbox requires macOS Seatbelt", primNote),
-			Fix:     "Leave agent workspace sandboxing off on Linux nodes or run agents inside a container/VM boundary",
+			Status:  protocol.DoctorStatusOK,
+			Summary: fmt.Sprintf("Workspace sandboxing off (macOS Seatbelt only; Linux primitives: %s)", primNote),
 		}
 	default:
+		if len(enabledAgents) > 0 {
+			return &protocol.DoctorCheck{
+				Id:      "security.sandbox",
+				Group:   GroupSecuritySandbox,
+				Title:   "OS workspace sandbox",
+				Status:  protocol.DoctorStatusFail,
+				Summary: fmt.Sprintf("Workspace sandboxing configured for %s, which is unsupported on %s", strings.Join(enabledAgents, ", "), runtime.GOOS),
+				Fix:     "Disable agent workspace sandboxing on this platform",
+			}
+		}
 		return &protocol.DoctorCheck{
 			Id:      "security.sandbox",
 			Group:   GroupSecuritySandbox,
 			Title:   "OS workspace sandbox",
-			Status:  protocol.DoctorStatusWarn,
-			Summary: fmt.Sprintf("%s has no supported Mako workspace sandbox backend", runtime.GOOS),
-			Fix:     "Leave agent workspace sandboxing off on this platform",
+			Status:  protocol.DoctorStatusOK,
+			Summary: fmt.Sprintf("Workspace sandboxing off (not supported on %s)", runtime.GOOS),
 		}
 	}
+}
+
+type pluginHealthRank int
+
+const (
+	pluginRankValid pluginHealthRank = iota + 1
+	pluginRankLegacy
+	pluginRankBroken
+)
+
+type pluginHealthRecord struct {
+	rank   pluginHealthRank
+	detail string
 }
 
 func checkPluginsAndMetaPrompts(makoDir string, live *LiveDaemonSnapshot) []*protocol.DoctorCheck {
 	var out []*protocol.DoctorCheck
 
-	pluginsDir := filepath.Join(makoDir, "plugins")
-	var validPlugins, legacyPlugins, brokenPlugins []string
+	pluginRecords := map[string]pluginHealthRecord{}
+	recordPlugin := func(id string, rank pluginHealthRank, detail string) {
+		if id == "" {
+			return
+		}
+		cur, exists := pluginRecords[id]
+		if !exists || rank > cur.rank || (rank == cur.rank && cur.detail == "" && detail != "") {
+			pluginRecords[id] = pluginHealthRecord{rank: rank, detail: detail}
+		}
+	}
 
-	if live != nil && len(live.Plugins) > 0 {
+	if live != nil {
 		for _, p := range live.Plugins {
 			if p.State == protocol.PluginFailed || p.Error != "" {
 				if strings.Contains(strings.ToLower(p.Error), "legacy plugin api 1") {
-					legacyPlugins = append(legacyPlugins, p.ID)
+					recordPlugin(p.ID, pluginRankLegacy, "")
 				} else {
-					brokenPlugins = append(brokenPlugins, fmt.Sprintf("%s (%s)", p.ID, cmp.Or(p.Error, p.State)))
+					recordPlugin(p.ID, pluginRankBroken, cmp.Or(p.Error, p.State))
 				}
 			} else {
-				validPlugins = append(validPlugins, p.ID)
+				recordPlugin(p.ID, pluginRankValid, "")
 			}
 		}
 	}
 
-	// Also inspect on-disk plugin directories so unmounted/offline broken or
-	// legacy api = 1 plugins are always caught deterministically.
-	if entries, err := os.ReadDir(pluginsDir); err == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			manifestPath := filepath.Join(pluginsDir, entry.Name(), manifest.ManifestName)
-			raw, rerr := os.ReadFile(manifestPath)
-			if rerr != nil {
-				if errors.Is(rerr, os.ErrNotExist) {
-					brokenPlugins = appendUnique(brokenPlugins, fmt.Sprintf("%s (missing %s)", entry.Name(), manifest.ManifestName))
-				} else {
-					brokenPlugins = appendUnique(brokenPlugins, fmt.Sprintf("%s (%v)", entry.Name(), rerr))
+	makoRoot, makoRootErr := openConfinedDirRoot(makoDir)
+	if makoRootErr == nil {
+		defer makoRoot.Close()
+	}
+
+	// Inspect on-disk plugin directories exclusively through confined os.Root
+	// handles so symlinks or FIFOs inside $MAKO_HOME/plugins are caught safely.
+	if makoRoot != nil {
+		if lfi, lerr := makoRoot.Lstat("plugins"); lerr == nil {
+			if lfi.Mode()&os.ModeSymlink != 0 {
+				recordPlugin("plugins", pluginRankBroken, "plugins directory is a symbolic link")
+			} else if lfi.IsDir() {
+				if pluginsRoot, perr := openConfinedSubdir(makoRoot, "plugins"); perr == nil {
+					if entries, derr := readConfinedDirEntries(pluginsRoot); derr == nil {
+						for _, entry := range entries {
+							name := entry.Name()
+							if strings.HasPrefix(name, ".") {
+								continue
+							}
+							efi, eerr := pluginsRoot.Lstat(name)
+							if eerr != nil {
+								continue
+							}
+							if efi.Mode()&os.ModeSymlink != 0 {
+								recordPlugin(name, pluginRankBroken, "plugin directory is a symbolic link")
+								continue
+							}
+							if !efi.IsDir() {
+								continue
+							}
+							plugRoot, subErr := openConfinedSubdir(pluginsRoot, name)
+							if subErr != nil {
+								recordPlugin(name, pluginRankBroken, subErr.Error())
+								continue
+							}
+							raw, rerr := readConfinedRegularFile(plugRoot, manifest.ManifestName, maxPluginManifestBytes)
+							if rerr != nil {
+								_ = plugRoot.Close()
+								if errors.Is(rerr, os.ErrNotExist) {
+									recordPlugin(name, pluginRankBroken, fmt.Sprintf("missing %s", manifest.ManifestName))
+								} else {
+									recordPlugin(name, pluginRankBroken, rerr.Error())
+								}
+								continue
+							}
+							m, merr := manifest.ParseManifest(raw)
+							if merr != nil {
+								_ = plugRoot.Close()
+								if _, isLegacy := errors.AsType[*manifest.LegacyAPIError](merr); isLegacy {
+									recordPlugin(name, pluginRankLegacy, "")
+								} else {
+									recordPlugin(name, pluginRankBroken, merr.Error())
+								}
+								continue
+							}
+							if serr := statConfinedRegularRel(plugRoot, m.Entry); serr != nil {
+								_ = plugRoot.Close()
+								recordPlugin(m.ID, pluginRankBroken, fmt.Sprintf("invalid or missing entry %s: %v", m.Entry, serr))
+								continue
+							}
+							_ = plugRoot.Close()
+							recordPlugin(m.ID, pluginRankValid, "")
+						}
+					}
+					_ = pluginsRoot.Close()
 				}
-				continue
 			}
-			m, perr := manifest.ParseManifest(raw)
-			if perr != nil {
-				if _, isLegacy := errors.AsType[*manifest.LegacyAPIError](perr); isLegacy {
-					legacyPlugins = appendUnique(legacyPlugins, entry.Name())
-				} else {
-					brokenPlugins = appendUnique(brokenPlugins, fmt.Sprintf("%s (%v)", entry.Name(), perr))
-				}
-				continue
-			}
-			entryFile := filepath.Join(pluginsDir, entry.Name(), filepath.FromSlash(m.Entry))
-			if _, serr := os.Stat(entryFile); serr != nil {
-				brokenPlugins = appendUnique(brokenPlugins, fmt.Sprintf("%s (missing entry %s)", m.ID, m.Entry))
-				continue
-			}
-			validPlugins = appendUnique(validPlugins, m.ID)
+		}
+	}
+
+	var validPlugins, legacyPlugins, brokenPlugins []string
+	for _, id := range slices.Sorted(maps.Keys(pluginRecords)) {
+		rec := pluginRecords[id]
+		switch rec.rank {
+		case pluginRankBroken:
+			brokenPlugins = append(brokenPlugins, fmt.Sprintf("%s (%s)", id, cmp.Or(rec.detail, "broken")))
+		case pluginRankLegacy:
+			legacyPlugins = append(legacyPlugins, id)
+		default:
+			validPlugins = append(validPlugins, id)
 		}
 	}
 
@@ -1329,35 +1505,69 @@ func checkPluginsAndMetaPrompts(makoDir string, live *LiveDaemonSnapshot) []*pro
 		})
 	}
 
-	// Meta prompts & legacy v1 templates check
-	legacyTemplatesDir := filepath.Join(makoDir, "templates")
-	metaPromptsDir := filepath.Join(makoDir, "meta-prompts")
+	// Meta prompts & legacy v1 templates check (strictly through confined makoRoot).
 	var brokenMeta, legacyMeta []string
 	validMetaCount := 0
+	metaDirSafe := true
+	templatesDirSafe := false
 
-	if entries, err := os.ReadDir(metaPromptsDir); err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-				continue
+	if makoRoot != nil {
+		if lfi, lerr := makoRoot.Lstat("meta-prompts"); lerr == nil {
+			if lfi.Mode()&os.ModeSymlink != 0 {
+				metaDirSafe = false
+				brokenMeta = append(brokenMeta, "meta-prompts (symbolic link rejected)")
+			} else if lfi.IsDir() {
+				if metaRoot, merr := openConfinedSubdir(makoRoot, "meta-prompts"); merr == nil {
+					if entries, derr := readConfinedDirEntries(metaRoot); derr == nil {
+						for _, entry := range entries {
+							if !strings.HasSuffix(entry.Name(), ".md") {
+								continue
+							}
+							name := strings.TrimSuffix(entry.Name(), ".md")
+							efi, eerr := metaRoot.Lstat(entry.Name())
+							if eerr != nil {
+								brokenMeta = append(brokenMeta, fmt.Sprintf("%s (%v)", name, eerr))
+								continue
+							}
+							if efi.IsDir() {
+								continue
+							}
+							raw, rerr := readConfinedRegularFile(metaRoot, entry.Name(), maxMetaPromptFileBytes)
+							if rerr != nil {
+								brokenMeta = append(brokenMeta, fmt.Sprintf("%s (%v)", name, rerr))
+								continue
+							}
+							if _, perr := metaspec.ParseStatic(name, raw); perr != nil {
+								brokenMeta = append(brokenMeta, fmt.Sprintf("%s (%v)", name, perr))
+								continue
+							}
+							validMetaCount++
+						}
+					}
+					_ = metaRoot.Close()
+				}
 			}
-			name := strings.TrimSuffix(entry.Name(), ".md")
-			raw, rerr := os.ReadFile(filepath.Join(metaPromptsDir, entry.Name()))
-			if rerr != nil {
-				brokenMeta = append(brokenMeta, fmt.Sprintf("%s (%v)", name, rerr))
-				continue
+		}
+		if lfi, lerr := makoRoot.Lstat("templates"); lerr == nil {
+			if lfi.Mode()&os.ModeSymlink != 0 {
+				brokenMeta = append(brokenMeta, "templates (symbolic link rejected)")
+			} else if lfi.IsDir() {
+				if tmplRoot, terr := openConfinedSubdir(makoRoot, "templates"); terr == nil {
+					templatesDirSafe = dirTreeHasNoSymlinks(tmplRoot, 3)
+					_ = tmplRoot.Close()
+				}
 			}
-			if _, perr := metaspec.ParseStatic(name, raw); perr != nil {
-				brokenMeta = append(brokenMeta, fmt.Sprintf("%s (%v)", name, perr))
-				continue
-			}
-			validMetaCount++
 		}
 	}
 
-	if rep, merr := migrate.MigrateUserDir(legacyTemplatesDir, metaPromptsDir, "", migrate.Options{DryRun: true}); merr == nil {
-		for _, item := range rep.Items {
-			if item.Kind == migrate.KindMetaPrompt && (item.Status == migrate.StatusMigrated || item.Status == migrate.StatusNeedsAgent) {
-				legacyMeta = appendUnique(legacyMeta, item.Name)
+	if makoRoot != nil && metaDirSafe && templatesDirSafe {
+		legacyTemplatesDir := filepath.Join(makoDir, "templates")
+		metaPromptsDir := filepath.Join(makoDir, "meta-prompts")
+		if rep, merr := migrate.MigrateUserDir(legacyTemplatesDir, metaPromptsDir, "", migrate.Options{DryRun: true}); merr == nil {
+			for _, item := range rep.Items {
+				if item.Kind == migrate.KindMetaPrompt && (item.Status == migrate.StatusMigrated || item.Status == migrate.StatusNeedsAgent) {
+					legacyMeta = appendUnique(legacyMeta, item.Name)
+				}
 			}
 		}
 	}
@@ -1513,6 +1723,17 @@ func checkSSHHosts(ctx context.Context, cfg *config.Config, clientVer string, op
 					Fix:     fmt.Sprintf("Run 'mako ssh install %s' to install makod on the remote host", cmp.Or(h.Name, h.Host)),
 				})
 			}
+			continue
+		}
+		if res.RemoteVerError != nil {
+			out = append(out, &protocol.DoctorCheck{
+				Id:      checkID,
+				Group:   GroupSSHHosts,
+				Title:   fmt.Sprintf("SSH host %s", label),
+				Status:  protocol.DoctorStatusWarn,
+				Summary: fmt.Sprintf("Reachable (%s/%s), but failed to query remote makod version (%s): %v", res.Probe.OS, res.Probe.Arch, res.Probe.MakodPath, res.RemoteVerError),
+				Fix:     fmt.Sprintf("Verify %s is executable or reinstall with 'mako ssh install %s'", res.Probe.MakodPath, cmp.Or(h.Name, h.Host)),
+			})
 			continue
 		}
 		if res.RemoteVersion != "" && clientVer != "" && res.RemoteVersion != clientVer {

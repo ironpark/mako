@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/sys/crashdump"
@@ -28,15 +28,26 @@ const (
 	// DiagnosticsDirName is the folder under MAKO_HOME where GUI 1-click
 	// diagnostic bundles are saved by default.
 	DiagnosticsDirName = "diagnostics"
+	// MaxBundleArchiveBytes is the hard ceiling on exported .zip archive size
+	// (6 MiB), strictly below protocol.MaxFrameSize (8 MiB) so RPC transport
+	// framing never fails on oversized logs or crash dumps.
+	MaxBundleArchiveBytes = 6 << 20
 	// maxBundleLogTailBytes bounds how much of makod.log and crash.log is packed.
 	maxBundleLogTailBytes = 256 << 10
+	// minBundleArchiveBudget is the minimum configurable test archive ceiling.
+	minBundleArchiveBudget = 32 << 10
+	// zipMetadataReserveBytes reserves room for metadata.json and the zip
+	// central directory trailer when enforcing MaxBundleArchiveBytes.
+	zipMetadataReserveBytes = 12 << 10
 )
 
 // BundleResult holds an in-memory secret-redacted .zip archive and the
 // DoctorReport included inside it.
 type BundleResult struct {
-	Archive []byte
-	Report  *protocol.DoctorReport
+	Archive   []byte
+	Report    *protocol.DoctorReport
+	Truncated bool
+	Notes     []string
 }
 
 // DoctorReportJSON is the deterministic JSON serialization shape of
@@ -87,6 +98,9 @@ type CrashSummaryJSON struct {
 func MarshalReportJSON(rep *protocol.DoctorReport, red *redact.Redactor) ([]byte, error) {
 	if rep == nil {
 		return []byte("{}\n"), nil
+	}
+	if red == nil {
+		red = redact.New()
 	}
 	checks := make([]DoctorCheckJSON, 0, len(rep.GetChecks()))
 	for _, c := range rep.GetChecks() {
@@ -143,15 +157,23 @@ func MarshalReportJSON(rep *protocol.DoctorReport, red *redact.Redactor) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	if red == nil {
-		red = redact.New()
-	}
 	return red.RedactJSON(raw), nil
 }
 
+func effectiveArchiveCeiling(limit int) int {
+	if limit <= 0 || limit > MaxBundleArchiveBytes {
+		return MaxBundleArchiveBytes
+	}
+	if limit < minBundleArchiveBudget {
+		return minBundleArchiveBudget
+	}
+	return limit
+}
+
 // BuildBundle runs health checks and builds an in-memory secret-redacted .zip
-// diagnostic archive. Every entry added to the zip passes strictly through
-// internal/sys/redact.
+// diagnostic archive strictly bounded by MaxBundleArchiveBytes (6 MiB). Every
+// file under MAKO_HOME is read through os.OpenRoot (rejecting symlinks and
+// non-regular files) and passed through a single shared redact.Redactor.
 func BuildBundle(ctx context.Context, opts Options) (*BundleResult, error) {
 	nowFn := opts.Now
 	if nowFn == nil {
@@ -172,12 +194,14 @@ func BuildBundle(ctx context.Context, opts Options) (*BundleResult, error) {
 	cfg := opts.Config
 	cfgErr := opts.ConfigErr
 	if cfg == nil && cfgErr == nil {
-		cfg, cfgErr = loadConfigFromDir(makoDir)
+		cfg, cfgErr = LoadConfigReadOnly(makoDir)
 	}
 	opts.MakoDir = makoDir
 	opts.Config = cfg
 	opts.ConfigErr = cfgErr
 
+	// Share a single Redactor instance across Run, doctor.json, config.json,
+	// topology.json, plugins.json, crashes, and log tails so pseudonyms match.
 	red := opts.Redactor
 	if red == nil {
 		red = NewRedactor(opts, cfg, makoDir)
@@ -189,22 +213,19 @@ func BuildBundle(ctx context.Context, opts Options) (*BundleResult, error) {
 		return nil, err
 	}
 
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	makoRoot, makoRootErr := openConfinedDirRoot(makoDir)
+	if makoRootErr == nil {
+		defer makoRoot.Close()
+	}
 
-	writeZipEntry := func(name string, payload []byte) error {
-		hdr := &zip.FileHeader{
-			Name:     name,
-			Method:   zip.Deflate,
-			Modified: now,
-		}
-		hdr.SetMode(0o600)
-		w, err := zw.CreateHeader(hdr)
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(payload)
-		return err
+	maxArchive := effectiveArchiveCeiling(opts.MaxArchiveBytes)
+	payloadCeiling := max(maxArchive-zipMetadataReserveBytes, 8<<10)
+
+	type pendingEntry struct {
+		name      string
+		data      []byte
+		skippable bool
+		keepTail  bool
 	}
 
 	// 1. doctor.json
@@ -212,42 +233,42 @@ func BuildBundle(ctx context.Context, opts Options) (*BundleResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal doctor.json: %w", err)
 	}
-	if err := writeZipEntry("doctor.json", doctorJSON); err != nil {
-		return nil, err
-	}
 
-	// 2. metadata.json
-	metaDoc := map[string]any{
-		"generated_at":    now.Format(time.RFC3339),
-		"os":              runtime.GOOS,
-		"arch":            runtime.GOARCH,
-		"go_version":      runtime.Version(),
-		"client_version":  cmp.Or(strings.TrimSpace(opts.ClientVersion), config.Version),
-		"client_revision": cmp.Or(opts.ClientRevision, uint32(protocol.Revision)),
-		"daemon_online":   report.GetDaemonOnline(),
-		"daemon_version":  report.GetDaemonVersion(),
-		"daemon_revision": report.GetDaemonRevision(),
-		"mako_home":       report.GetMakoHome(),
-		"anonymized":      opts.Anonymize,
-		"overall_status":  report.GetOverallStatus(),
-	}
-	metaRaw, err := json.Marshal(metaDoc)
+	// 2. plugins.json (STRICTLY manifest metadata only — NO plugin storage, SQLite DBs, or secrets!).
+	pluginsJSON, err := buildSanitizedPluginSummaries(makoRoot, opts.Live, red)
 	if err != nil {
 		return nil, err
 	}
-	if err := writeZipEntry("metadata.json", red.RedactJSON(metaRaw)); err != nil {
+
+	// 3. topology.json (deduplicating self node).
+	topoJSON, err := buildSanitizedTopology(cfg, opts.Live, red)
+	if err != nil {
 		return nil, err
 	}
 
-	// 3. Sanitized config.json
-	configBytes := readRawOrMarshaledConfig(makoDir, cfg)
+	// 4. Sanitized config.json
+	configBytes, configNote := readRawOrMarshaledConfigConfined(makoRoot, cfg)
+	var sanitizedConfig []byte
 	if len(configBytes) > 0 {
-		if err := writeZipEntry("config.json", red.RedactJSON(configBytes)); err != nil {
-			return nil, err
-		}
+		sanitizedConfig = red.RedactJSON(configBytes)
 	}
 
-	// 4. Redacted tails of makod.log and crash.log
+	var notes []string
+	if configNote != "" {
+		notes = append(notes, configNote)
+	}
+
+	var entries []pendingEntry
+	entries = append(entries,
+		pendingEntry{name: "doctor.json", data: doctorJSON},
+		pendingEntry{name: "plugins.json", data: pluginsJSON},
+		pendingEntry{name: "topology.json", data: topoJSON},
+	)
+	if len(sanitizedConfig) > 0 {
+		entries = append(entries, pendingEntry{name: "config.json", data: sanitizedConfig, skippable: true})
+	}
+
+	// 5. Redacted tails of makod.log and crash.log (prioritize recent log tails).
 	for _, logFile := range []struct {
 		diskName string
 		zipName  string
@@ -255,52 +276,168 @@ func BuildBundle(ctx context.Context, opts Options) (*BundleResult, error) {
 		{diskName: "makod.log", zipName: "logs/makod.log"},
 		{diskName: "crash.log", zipName: "logs/crash.log"},
 	} {
-		tail, ok := readFileTail(filepath.Join(makoDir, logFile.diskName), maxBundleLogTailBytes)
+		if makoRoot == nil {
+			continue
+		}
+		tail, wasTrunc, ok := readConfinedFileTail(makoRoot, logFile.diskName, maxBundleLogTailBytes)
 		if ok {
-			if err := writeZipEntry(logFile.zipName, red.RedactBytes(tail)); err != nil {
-				return nil, err
+			if wasTrunc {
+				notes = append(notes, fmt.Sprintf("%s capped to newest %d bytes", logFile.zipName, maxBundleLogTailBytes))
 			}
+			entries = append(entries, pendingEntry{
+				name:      logFile.zipName,
+				data:      red.RedactBytes(tail),
+				skippable: true,
+				keepTail:  true,
+			})
 		}
 	}
 
-	// 5. Redacted $MAKO_HOME/crashes/*
+	// 6. Redacted $MAKO_HOME/crashes/* (already sorted newest-first by crashdump.List,
+	// so if archive budget fills up, the oldest crash dumps are truncated/omitted first!).
 	crashes, _ := crashdump.List(makoDir, red)
 	for _, cs := range crashes {
 		data, _, rerr := crashdump.ReadRedacted(makoDir, cs.ID, red, crashdump.DefaultReadMaxBytes)
 		if rerr != nil || len(data) == 0 {
 			continue
 		}
-		if err := writeZipEntry("crashes/"+cs.ID+crashdump.FileExt, data); err != nil {
+		entries = append(entries, pendingEntry{
+			name:      "crashes/" + cs.ID + crashdump.FileExt,
+			data:      data,
+			skippable: true,
+			keepTail:  false,
+		})
+	}
+
+	packArchive := func(curCeiling int) ([]byte, []string, error) {
+		var buf bytes.Buffer
+		// Use uncompressed Store or Deflate? Deflate compresses text well, and
+		// flushing zw after each entry lets us measure exact compressed size
+		// (even for incompressible high-entropy data!).
+		zw := zip.NewWriter(&buf)
+		localNotes := slices.Clone(notes)
+
+		writeEntry := func(name string, payload []byte) error {
+			hdr := &zip.FileHeader{
+				Name:     name,
+				Method:   zip.Deflate,
+				Modified: now,
+			}
+			hdr.SetMode(0o600)
+			w, err := zw.CreateHeader(hdr)
+			if err != nil {
+				return err
+			}
+			if _, err := w.Write(payload); err != nil {
+				return err
+			}
+			return zw.Flush()
+		}
+
+		for _, ent := range entries {
+			const perEntryOverhead = 256
+			remaining := curCeiling - buf.Len() - perEntryOverhead
+			if ent.skippable && remaining <= 256 {
+				localNotes = append(localNotes, fmt.Sprintf("omitted %s (%d bytes) to stay under %d-byte bundle limit", ent.name, len(ent.data), maxArchive))
+				continue
+			}
+			payload := ent.data
+			if ent.skippable && len(payload) > remaining && remaining > 256 {
+				payload = trimBundlePayload(payload, remaining, ent.keepTail)
+				localNotes = append(localNotes, fmt.Sprintf("truncated %s from %d to %d bytes to stay under %d-byte bundle limit", ent.name, len(ent.data), len(payload), maxArchive))
+			}
+			if err := writeEntry(ent.name, payload); err != nil {
+				return nil, nil, err
+			}
+		}
+
+		metaDoc := map[string]any{
+			"generated_at":         now.Format(time.RFC3339),
+			"os":                   runtime.GOOS,
+			"arch":                 runtime.GOARCH,
+			"go_version":           runtime.Version(),
+			"client_version":       cmp.Or(strings.TrimSpace(opts.ClientVersion), config.Version),
+			"client_revision":      cmp.Or(opts.ClientRevision, uint32(protocol.Revision)),
+			"daemon_online":        report.GetDaemonOnline(),
+			"daemon_version":       report.GetDaemonVersion(),
+			"daemon_revision":      report.GetDaemonRevision(),
+			"mako_home":            report.GetMakoHome(),
+			"anonymized":           opts.Anonymize,
+			"overall_status":       report.GetOverallStatus(),
+			"archive_budget_bytes": maxArchive,
+			"truncated":            len(localNotes) > 0,
+		}
+		if len(localNotes) > 0 {
+			metaDoc["truncation_notes"] = localNotes
+		}
+		metaRaw, err := json.Marshal(metaDoc)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := writeEntry("metadata.json", red.RedactJSON(metaRaw)); err != nil {
+			return nil, nil, err
+		}
+		if err := zw.Close(); err != nil {
+			return nil, nil, err
+		}
+		return buf.Bytes(), localNotes, nil
+	}
+
+	archive, finalNotes, err := packArchive(payloadCeiling)
+	if err != nil {
+		return nil, err
+	}
+	// If incompressible Deflate framing pushed the archive slightly over maxArchive,
+	// tighten payloadCeiling once by the exact overshoot + margin.
+	if len(archive) > maxArchive {
+		overshoot := len(archive) - maxArchive + (4 << 10)
+		tighter := max(payloadCeiling-overshoot, 2<<10)
+		archive, finalNotes, err = packArchive(tighter)
+		if err != nil {
 			return nil, err
 		}
 	}
 
-	// 6. Active plugin manifest summaries (STRICTLY manifest metadata only — NO
-	// plugin storage, SQLite databases, settings values, or secrets!).
-	pluginsJSON, err := buildSanitizedPluginSummaries(makoDir, opts.Live, red)
-	if err != nil {
-		return nil, err
-	}
-	if err := writeZipEntry("plugins.json", pluginsJSON); err != nil {
-		return nil, err
-	}
-
-	// 7. Sanitized mesh node topology.
-	topoJSON, err := buildSanitizedTopology(cfg, opts.Live, red)
-	if err != nil {
-		return nil, err
-	}
-	if err := writeZipEntry("topology.json", topoJSON); err != nil {
-		return nil, err
-	}
-
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
 	return &BundleResult{
-		Archive: buf.Bytes(),
-		Report:  report,
+		Archive:   archive,
+		Report:    report,
+		Truncated: len(finalNotes) > 0,
+		Notes:     finalNotes,
 	}, nil
+}
+
+func trimBundlePayload(payload []byte, budget int, keepTail bool) []byte {
+	const marker = "\n...[truncated for diagnostic bundle size limit]...\n"
+	if budget <= len(marker)+16 {
+		return nil
+	}
+	room := budget - len(marker)
+	if keepTail {
+		tail := payload[max(0, len(payload)-room):]
+		if nl := bytes.IndexByte(tail, '\n'); nl >= 0 && nl+1 < len(tail) {
+			tail = tail[nl+1:]
+		} else {
+			for len(tail) > 0 && !utf8.Valid(tail) {
+				tail = tail[1:]
+			}
+		}
+		out := make([]byte, 0, len(marker)+len(tail))
+		out = append(out, marker...)
+		out = append(out, tail...)
+		return out
+	}
+	head := payload[:min(len(payload), room)]
+	if nl := bytes.LastIndexByte(head, '\n'); nl >= room/2 {
+		head = head[:nl]
+	} else {
+		for len(head) > 0 && !utf8.Valid(head) {
+			head = head[:len(head)-1]
+		}
+	}
+	out := make([]byte, 0, len(head)+len(marker))
+	out = append(out, head...)
+	out = append(out, marker...)
+	return out
 }
 
 // WriteBundleFile writes archive bytes to outPath with mode 0600, creating any
@@ -388,55 +525,22 @@ func ExportToDefaultDir(ctx context.Context, opts Options) (path string, res *Bu
 	return savedPath, res, nil
 }
 
-func readRawOrMarshaledConfig(makoDir string, cfg *config.Config) []byte {
-	if makoDir != "" {
-		if raw, err := os.ReadFile(filepath.Join(makoDir, "config.json")); err == nil && len(bytes.TrimSpace(raw)) > 0 {
-			return raw
+func readRawOrMarshaledConfigConfined(makoRoot *os.Root, cfg *config.Config) ([]byte, string) {
+	if makoRoot != nil {
+		raw, err := readConfinedRegularFile(makoRoot, "config.json", maxConfigFileBytes)
+		if err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			return raw, ""
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Sprintf("omitted raw config.json (%v)", err)
 		}
 	}
 	if cfg != nil {
 		if raw, err := json.Marshal(cfg); err == nil {
-			return raw
+			return raw, ""
 		}
 	}
-	return []byte("{}\n")
-}
-
-func readFileTail(path string, maxBytes int64) ([]byte, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, false
-	}
-	size := info.Size()
-	if size == 0 {
-		return []byte{}, true
-	}
-	offset := int64(0)
-	truncated := false
-	if size > maxBytes {
-		offset = size - maxBytes
-		truncated = true
-	}
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return nil, false
-		}
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes))
-	if err != nil {
-		return nil, false
-	}
-	if truncated {
-		if nl := bytes.IndexByte(data, '\n'); nl >= 0 && nl+1 < len(data) {
-			data = data[nl+1:]
-		}
-	}
-	return data, true
+	return []byte("{}\n"), ""
 }
 
 type pluginBundleSummary struct {
@@ -450,48 +554,79 @@ type pluginBundleSummary struct {
 	Error       string   `json:"error,omitempty"`
 }
 
-func buildSanitizedPluginSummaries(makoDir string, live *LiveDaemonSnapshot, red *redact.Redactor) ([]byte, error) {
+func buildSanitizedPluginSummaries(makoRoot *os.Root, live *LiveDaemonSnapshot, red *redact.Redactor) ([]byte, error) {
 	byID := map[string]pluginBundleSummary{}
 
-	// Read strictly plugin.toml manifests (never plugin storage, sqlite dbs, or secret files).
-	pluginsDir := filepath.Join(makoDir, "plugins")
-	if entries, err := os.ReadDir(pluginsDir); err == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			raw, rerr := os.ReadFile(filepath.Join(pluginsDir, entry.Name(), manifest.ManifestName))
-			if rerr != nil {
-				byID[entry.Name()] = pluginBundleSummary{
-					ID:    entry.Name(),
-					State: "invalid_manifest",
-					Error: rerr.Error(),
+	// Read strictly confined regular plugin.toml manifests (never plugin storage,
+	// sqlite dbs, symlinks, or secret files).
+	if makoRoot != nil {
+		if pluginsRoot, perr := openConfinedSubdir(makoRoot, "plugins"); perr == nil {
+			if entries, derr := readConfinedDirEntries(pluginsRoot); derr == nil {
+				for _, entry := range entries {
+					name := entry.Name()
+					if strings.HasPrefix(name, ".") {
+						continue
+					}
+					efi, eerr := pluginsRoot.Lstat(name)
+					if eerr != nil {
+						continue
+					}
+					if efi.Mode()&os.ModeSymlink != 0 {
+						byID[name] = pluginBundleSummary{
+							ID:    name,
+							State: "invalid_manifest",
+							Error: "plugin directory is a symbolic link",
+						}
+						continue
+					}
+					if !efi.IsDir() {
+						continue
+					}
+					plugRoot, subErr := openConfinedSubdir(pluginsRoot, name)
+					if subErr != nil {
+						byID[name] = pluginBundleSummary{
+							ID:    name,
+							State: "invalid_manifest",
+							Error: subErr.Error(),
+						}
+						continue
+					}
+					raw, rerr := readConfinedRegularFile(plugRoot, manifest.ManifestName, maxPluginManifestBytes)
+					_ = plugRoot.Close()
+					if rerr != nil {
+						byID[name] = pluginBundleSummary{
+							ID:    name,
+							State: "invalid_manifest",
+							Error: rerr.Error(),
+						}
+						continue
+					}
+					m, merr := manifest.ParseManifest(raw)
+					if merr != nil {
+						apiVer := 0
+						if leg, ok := errors.AsType[*manifest.LegacyAPIError](merr); ok {
+							apiVer = leg.Got
+						}
+						byID[name] = pluginBundleSummary{
+							ID:    name,
+							API:   apiVer,
+							State: "invalid_manifest",
+							Error: merr.Error(),
+						}
+						continue
+					}
+					byID[m.ID] = pluginBundleSummary{
+						ID:          m.ID,
+						Version:     m.Version,
+						Publisher:   m.Publisher,
+						API:         m.API,
+						Entry:       m.Entry,
+						Permissions: slices.Clone(m.Permissions),
+						State:       "installed",
+					}
 				}
-				continue
 			}
-			m, perr := manifest.ParseManifest(raw)
-			if perr != nil {
-				apiVer := 0
-				if leg, ok := errors.AsType[*manifest.LegacyAPIError](perr); ok {
-					apiVer = leg.Got
-				}
-				byID[entry.Name()] = pluginBundleSummary{
-					ID:    entry.Name(),
-					API:   apiVer,
-					State: "invalid_manifest",
-					Error: perr.Error(),
-				}
-				continue
-			}
-			byID[m.ID] = pluginBundleSummary{
-				ID:          m.ID,
-				Version:     m.Version,
-				Publisher:   m.Publisher,
-				API:         m.API,
-				Entry:       m.Entry,
-				Permissions: slices.Clone(m.Permissions),
-				State:       "installed",
-			}
+			_ = pluginsRoot.Close()
 		}
 	}
 
@@ -551,7 +686,25 @@ type topologyNodeSummary struct {
 func buildSanitizedTopology(cfg *config.Config, live *LiveDaemonSnapshot, red *redact.Redactor) ([]byte, error) {
 	var nodes []topologyNodeSummary
 	if live != nil && len(live.Nodes) > 0 {
+		seenSelf := false
+		seenNodeIDs := map[string]bool{}
 		for _, n := range live.Nodes {
+			if n == nil {
+				continue
+			}
+			if n.GetSource() == "self" {
+				if seenSelf {
+					continue
+				}
+				seenSelf = true
+			}
+			if id := n.GetId(); id != "" {
+				key := n.GetSource() + "\x00" + id
+				if seenNodeIDs[key] {
+					continue
+				}
+				seenNodeIDs[key] = true
+			}
 			nodes = append(nodes, topologyNodeSummary{
 				NodeID:     n.GetId(),
 				PeerID:     n.GetPeerId(),

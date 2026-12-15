@@ -122,6 +122,18 @@ func TestDeferRecoverWrites0600AndRedactsSecrets(t *testing.T) {
 		}
 	}
 
+	// Verify pattern secrets are redacted BEFORE writing .crash files to disk at rest!
+	onDiskRaw, err := os.ReadFile(g.Path())
+	if err != nil {
+		t.Fatalf("ReadFile at rest: %v", err)
+	}
+	if strings.Contains(string(onDiskRaw), "ghp_fakeTestTokenValueForRedaction01") {
+		t.Fatalf("on-disk .crash file leaked pattern secret at rest:\n%s", onDiskRaw)
+	}
+	if strings.Contains(stderr.String(), "ghp_fakeTestTokenValueForRedaction01") {
+		t.Fatalf("Recover stderr leaked pattern secret:\n%s", stderr.String())
+	}
+
 	red := redact.New()
 	red.RegisterSecret("vault-secret-xyz987")
 
@@ -256,5 +268,79 @@ func TestSubprocessRuntimeSetCrashOutput(t *testing.T) {
 	}
 	if !strings.Contains(got.Preview, "[REDACTED]") {
 		t.Fatalf("expected redacted token in preview:\n%s", got.Preview)
+	}
+}
+
+func TestReadRedactedScrubsBoundaryStraddlingSecretAndRejectsSymlinks(t *testing.T) {
+	makoDir := t.TempDir()
+	t.Setenv("MAKO_HOME", makoDir)
+
+	g, err := crashdump.Install(crashdump.Options{
+		MakoDir:                   makoDir,
+		Component:                 "makod",
+		Version:                   "1.0.0",
+		PID:                       5150,
+		DisableRuntimeCrashOutput: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundarySecret := "registered-boundary-secret-value-999888777"
+	prefixPad := strings.Repeat("A", 180)
+	if err := g.RecordPanic("boundary crash", []byte(prefixPad+"\nkey="+boundarySecret+"\ntail-line")); err != nil {
+		t.Fatal(err)
+	}
+	_ = g.Close()
+
+	rawOnDisk, err := os.ReadFile(g.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Choose maxBytes so it slices right through boundarySecret if unredacted first.
+	idx := bytes.Index(rawOnDisk, []byte("[REDACTED]"))
+	// Also plant a raw unredacted registered secret directly in a crash file to test
+	// runtime SetCrashOutput dumps where a dynamic secret straddles maxBytes.
+	crashesDir, _ := crashdump.Dir(makoDir)
+	rawID := "20261215T000000.000000000Z-makod-pid6000"
+	rawCrashPath := filepath.Join(crashesDir, rawID+crashdump.FileExt)
+	rawBody := "=== mako-crash v1\ncomponent: makod\nversion: 1.0.0\npid: 6000\n===\n" + strings.Repeat("x", 120) + "\n" + boundarySecret + "\nafter\n"
+	if err := os.WriteFile(rawCrashPath, []byte(rawBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = idx
+
+	red := redact.New()
+	red.RegisterSecret(boundarySecret)
+
+	cutOffset := strings.Index(rawBody, boundarySecret) + len(boundarySecret)/2
+	doc, _, err := crashdump.ReadRedacted(makoDir, rawID, red, cutOffset)
+	if err != nil {
+		t.Fatalf("ReadRedacted: %v", err)
+	}
+	if strings.Contains(string(doc), "registered-boundary") || strings.Contains(string(doc), boundarySecret[:10]) {
+		t.Fatalf("boundary-straddling secret prefix survived truncation:\n%s", doc)
+	}
+
+	if runtime.GOOS != "windows" {
+		outside := filepath.Join(t.TempDir(), "outside.txt")
+		if err := os.WriteFile(outside, []byte("OUTSIDE_FILE_SECRET"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		symID := "20261215T010000.000000000Z-makod-pid7000"
+		if err := os.Symlink(outside, filepath.Join(crashesDir, symID+crashdump.FileExt)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := crashdump.ReadRedacted(makoDir, symID, red, 0); err == nil {
+			t.Fatal("expected symlink crash file to be rejected by ReadRedacted")
+		}
+		list, err := crashdump.List(makoDir, red)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range list {
+			if item.ID == symID || strings.Contains(item.Preview, "OUTSIDE_FILE_SECRET") {
+				t.Fatalf("List followed symlink crash file: %+v", item)
+			}
+		}
 	}
 }

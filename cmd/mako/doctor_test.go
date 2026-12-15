@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -227,5 +228,104 @@ func TestDoctorCLIExitCodeOnFailure(t *testing.T) {
 	var parsed diag.DoctorReportJSON
 	if jerr := json.Unmarshal(stdout.Bytes(), &parsed); jerr != nil || parsed.OverallStatus != protocol.DoctorStatusFail {
 		t.Fatalf("expected pure FAIL JSON on stdout, err=%v status=%q", jerr, parsed.OverallStatus)
+	}
+}
+
+func TestDoctorCLICustomSocketAndLiveRPCErrorAndReadOnlyMakoDir(t *testing.T) {
+	// 1. loadDoctorLocalConfig / doctorCmd must honor opts.makoDir (not $MAKO_HOME)
+	// and never create config.json or lock files when missing.
+	envHome := t.TempDir()
+	targetHome := filepath.Join(t.TempDir(), "uninitialized-mako-home")
+	t.Setenv("MAKO_HOME", envHome)
+	t.Setenv("MAKO_KEYCHAIN", "file")
+	if err := os.WriteFile(filepath.Join(envHome, "config.json"), []byte(`{"node_id":"wrong-env-home","name":"wrong-box"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := doctorCmd(context.Background(), doctorOptions{
+		makoDir: targetHome,
+		keychainProbe: func(context.Context) (string, bool, error) {
+			return "file", true, nil
+		},
+	}, []string{"--json"}, &stdout, &stderr)
+	if err != nil {
+		if _, ok := errors.AsType[*exitCodeError](err); !ok {
+			t.Fatalf("doctorCmd(uninitialized targetHome): %v", err)
+		}
+	}
+	if strings.Contains(stdout.String(), "wrong-env-home") {
+		t.Fatalf("doctorCmd read $MAKO_HOME instead of explicit makoDir:\n%s", stdout.String())
+	}
+	if _, statErr := os.Stat(targetHome); !os.IsNotExist(statErr) {
+		t.Fatalf("doctorCmd created files/dirs on disk for read-only check: %v", statErr)
+	}
+
+	// 2. Pointing -daemon at a non-default socket that is unreachable MUST fail
+	// rather than silently falling back to local $MAKO_HOME!
+	stdout.Reset()
+	stderr.Reset()
+	customSock := filepath.Join(t.TempDir(), "custom-other.sock")
+	if err := doctorCmd(context.Background(), doctorOptions{
+		daemonAddr: customSock,
+		makoDir:    envHome,
+	}, []string{"--json"}, &stdout, &stderr); err == nil {
+		t.Fatalf("expected error for unreachable custom -daemon socket %s, got nil", customSock)
+	}
+
+	// 3. A live daemon on the default socket returning a real RPC error (not
+	// CodeUnsupported) MUST surface that error instead of swallowing it!
+	sockDir := t.TempDir()
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(sockDir, 0o700)
+	}
+	t.Setenv("MAKO_HOME", sockDir)
+	defSock, sErr := config.SocketPath(sockDir)
+	if sErr != nil {
+		t.Fatal(sErr)
+	}
+	ln, lErr := net.Listen("unix", defSock)
+	if lErr != nil {
+		t.Skipf("unix socket listen unavailable: %v", lErr)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				// Greet normally, then answer RunDoctor with a real error (not CodeUnsupported).
+				helloEnv, rerr := protocol.ReadFrame(c)
+				if rerr != nil || helloEnv.Type() != protocol.TypeHello {
+					return
+				}
+				welcomeEnv, _ := protocol.Encode(protocol.TypeWelcome, helloEnv.GetId(), &protocol.Welcome{
+					Node: &protocol.Node{Id: "mock-live", Name: "mock", Revision: protocol.Revision},
+				})
+				_ = protocol.WriteFrame(c, welcomeEnv, false)
+
+				reqEnv, rerr := protocol.ReadFrame(c)
+				if rerr != nil {
+					return
+				}
+				errEnv, _ := protocol.Encode(protocol.TypeError, reqEnv.GetId(), &protocol.Error{
+					Message: "simulated internal diagnostics failure",
+				})
+				_ = protocol.WriteFrame(c, errEnv, false)
+			}(conn)
+		}
+	}()
+
+	stdout.Reset()
+	stderr.Reset()
+	rpcErr := doctorCmd(context.Background(), doctorOptions{
+		makoDir: sockDir,
+	}, []string{"--json"}, &stdout, &stderr)
+	if rpcErr == nil || !strings.Contains(rpcErr.Error(), "simulated internal diagnostics failure") {
+		t.Fatalf("expected real live RPC error to be surfaced, got: %v (stdout=%s)", rpcErr, stdout.String())
 	}
 }

@@ -1,9 +1,11 @@
 package redact_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -15,10 +17,11 @@ func TestRegisteredSecretsAllEncodings(t *testing.T) {
 	t.Parallel()
 
 	r := redact.New()
+	secretShort := "sec678" // 6 bytes (< 12) must still scrub base64!
 	secretPrefix := "vault-super-secret"
-	secretLonger := "vault-super-secret-extended/with+special\"chars&slash"
+	secretLonger := "vault-super-secret-extended/with+special\"chars&slash\t<tag>"
 	tooShort := "auto"
-	r.RegisterSecret(secretPrefix, secretLonger, tooShort)
+	r.RegisterSecret(secretShort, secretPrefix, secretLonger, tooShort)
 
 	jsonEscapedBuf, err := json.Marshal(secretLonger)
 	if err != nil {
@@ -26,13 +29,32 @@ func TestRegisteredSecretsAllEncodings(t *testing.T) {
 	}
 	jsonEscaped := string(jsonEscapedBuf[1 : len(jsonEscapedBuf)-1])
 	slashEscaped := strings.ReplaceAll(jsonEscaped, "/", `\/`)
+
+	var noHTMLBuf bytes.Buffer
+	enc := json.NewEncoder(&noHTMLBuf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(secretLonger); err != nil {
+		t.Fatal(err)
+	}
+	noHTMLTrimmed := bytes.TrimSuffix(noHTMLBuf.Bytes(), []byte("\n"))
+	noHTMLEscaped := string(noHTMLTrimmed[1 : len(noHTMLTrimmed)-1])
+
+	strconvQuoted := strconv.Quote(secretLonger)
+	strconvInner := strconvQuoted[1 : len(strconvQuoted)-1]
+
 	queryEscaped := url.QueryEscape(secretLonger)
 	pathEscaped := url.PathEscape(secretLonger)
 	b64Encoded := base64.StdEncoding.EncodeToString([]byte(secretLonger))
+	b64Short := base64.StdEncoding.EncodeToString([]byte(secretShort))
 
 	corpus := strings.Join([]string{
 		"raw: " + secretLonger,
 		"prefix: " + secretPrefix,
+		"short: " + secretShort,
+		"short-b64: " + b64Short,
+		"strconv-quote: " + strconvQuoted,
+		"strconv-inner: " + strconvInner,
+		"json-nohtml: " + noHTMLEscaped,
 		"json-escaped: " + jsonEscaped,
 		"slash-escaped: " + slashEscaped,
 		"query-escaped: " + queryEscaped,
@@ -44,9 +66,13 @@ func TestRegisteredSecretsAllEncodings(t *testing.T) {
 	got := r.RedactString(corpus)
 
 	for _, leak := range []string{
+		secretShort,
+		b64Short,
 		secretPrefix,
 		secretLonger,
 		"extended",
+		strconvInner,
+		noHTMLEscaped,
 		jsonEscaped,
 		slashEscaped,
 		queryEscaped,
@@ -62,12 +88,64 @@ func TestRegisteredSecretsAllEncodings(t *testing.T) {
 	}
 }
 
-func TestSensitiveJSONConfigAndSessions(t *testing.T) {
+func TestIsSensitiveKeyExpandedCoverage(t *testing.T) {
+	t.Parallel()
+
+	sensitive := []string{
+		"AWS_SECRET_ACCESS_KEY",
+		"aws_secret_access_key",
+		"SECRET_ACCESS_KEY",
+		"ENCRYPTION_KEY",
+		"SIGNING_KEY",
+		"MASTER_KEY",
+		"JWT_KEY",
+		"JWT_SECRET",
+		"HMAC_KEY",
+		"AUTH_KEY",
+		"WEBHOOK_KEY",
+		"psk",
+		"PSK",
+		"PRE_SHARED_KEY",
+		"PRIVATE_KEY",
+		"privkey",
+		"--api-key",
+		"--auth-token",
+		"--client-secret",
+	}
+	for _, k := range sensitive {
+		if !redact.IsSensitiveKey(k) {
+			t.Errorf("IsSensitiveKey(%q) = false, want true", k)
+		}
+	}
+
+	nonSensitive := []string{
+		"api_key_env",
+		"has_api_key",
+		"is_secret",
+		"secret_store",
+		"secrets_note",
+		"secret_pub",
+		"ssh_key",
+		"public_key",
+		"budget_tokens",
+		"max_tokens",
+		"input_tokens",
+		"token_count",
+	}
+	for _, k := range nonSensitive {
+		if redact.IsSensitiveKey(k) {
+			t.Errorf("IsSensitiveKey(%q) = true, want false", k)
+		}
+	}
+}
+
+func TestSensitiveJSONConfigAndCLIArgArrays(t *testing.T) {
 	t.Parallel()
 
 	rawConfig := `{
   "node_id": "node-11112222",
   "name": "workstation-pro",
+  "ssh_key": "~/.ssh/id_ed25519.pub",
   "handoff": {
     "budget_tokens": 16000
   },
@@ -83,6 +161,10 @@ func TestSensitiveJSONConfigAndSessions(t *testing.T) {
     "refresh_token": "ref-tok-999",
     "secret": "sec-val-999",
     "client_secret": "cli-sec-999",
+    "aws_secret_access_key": "aws-sec-acc-999",
+    "encryption_key": "enc-key-999",
+    "signing_key": "sig-key-999",
+    "psk": "psk-val-999",
     "password": "pw-super-secret",
     "passwd": "passwd-super-secret",
     "authorization": "Basic dXNlcjpwYXNz",
@@ -94,7 +176,19 @@ func TestSensitiveJSONConfigAndSessions(t *testing.T) {
   },
   "agents": {
     "claude": {
-      "command": ["claude"],
+      "command": ["claude", "--api-key", "ARG_API_KEY_SECRET", "--model", "claude-sonnet-4-5"],
+      "args": [
+        "--token", "ARG_TOKEN_SECRET",
+        "--password", "ARG_PASSWORD_SECRET",
+        "-p", "ARG_SHORT_P_SECRET",
+        "--secret", "ARG_SECRET_FLAG_VAL",
+        "--auth-token", "ARG_AUTH_TOKEN_VAL",
+        "--bearer", "ARG_BEARER_VAL",
+        "-H", "Authorization: Bearer ARG_HEADER_BEARER_SECRET",
+        "--header", "X-API-Key: ARG_HEADER_XAPI_SECRET",
+        "-H", "Content-Type: application/json",
+        "--api-key=ARG_INLINE_EQ_SECRET"
+      ],
       "env": {
         "PLAIN_PATH": "/opt/custom/bin",
         "CUSTOM_FLAG": "arbitrary-env-value-1",
@@ -120,6 +214,7 @@ func TestSensitiveJSONConfigAndSessions(t *testing.T) {
     "github": {
       "command": {
         "path": "npx",
+        "args": ["-y", "mcp-remote", "--header", "Authorization: Bearer MCP_REMOTE_HEADER_SECRET"],
         "env": {
           "MCP_CUSTOM_ENV": "arbitrary-mcp-value"
         }
@@ -148,6 +243,10 @@ func TestSensitiveJSONConfigAndSessions(t *testing.T) {
 		"ref-tok-999",
 		"sec-val-999",
 		"cli-sec-999",
+		"aws-sec-acc-999",
+		"enc-key-999",
+		"sig-key-999",
+		"psk-val-999",
 		"pw-super-secret",
 		"passwd-super-secret",
 		"dXNlcjpwYXNz",
@@ -156,6 +255,17 @@ func TestSensitiveJSONConfigAndSessions(t *testing.T) {
 		"witch collapse practice",
 		"xyz987654321",
 		"hidden",
+		"ARG_API_KEY_SECRET",
+		"ARG_TOKEN_SECRET",
+		"ARG_PASSWORD_SECRET",
+		"ARG_SHORT_P_SECRET",
+		"ARG_SECRET_FLAG_VAL",
+		"ARG_AUTH_TOKEN_VAL",
+		"ARG_BEARER_VAL",
+		"ARG_HEADER_BEARER_SECRET",
+		"ARG_HEADER_XAPI_SECRET",
+		"ARG_INLINE_EQ_SECRET",
+		"MCP_REMOTE_HEADER_SECRET",
 		"/opt/custom/bin",
 		"arbitrary-env-value-1",
 		"op://Private/Anthropic/credential",
@@ -173,10 +283,16 @@ func TestSensitiveJSONConfigAndSessions(t *testing.T) {
 		}
 	}
 
-	// Verify non-secret structural metadata survived intact.
+	// Verify non-secret structural metadata and safe CLI args survived intact.
 	var parsed map[string]any
 	if err := json.Unmarshal(sanitized, &parsed); err != nil {
 		t.Fatalf("sanitized output must be valid JSON: %v\n%s", err, outStr)
+	}
+	if parsed["ssh_key"] != "~/.ssh/id_ed25519.pub" {
+		t.Errorf("ssh_key = %v, want ~/.ssh/id_ed25519.pub", parsed["ssh_key"])
+	}
+	if !strings.Contains(outStr, "claude-sonnet-4-5") || !strings.Contains(outStr, "Content-Type: application/json") {
+		t.Errorf("safe CLI args were unexpectedly clobbered:\n%s", outStr)
 	}
 	handoff, _ := parsed["handoff"].(map[string]any)
 	if got := handoff["budget_tokens"]; got != float64(16000) {
@@ -188,6 +304,113 @@ func TestSensitiveJSONConfigAndSessions(t *testing.T) {
 	}
 	if tm["has_api_key"] != true {
 		t.Errorf("has_api_key = %v, want true", tm["has_api_key"])
+	}
+}
+
+func TestAllReproducedRedactionBypasses(t *testing.T) {
+	t.Parallel()
+
+	r := redact.New()
+
+	cases := []struct {
+		name     string
+		input    string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "url_query_params_and_slog_url",
+			input:    `time=2026-12-15T00:00:00Z level=ERROR url=https://api.example.com/v1/chat?a=1&api_key=URL_API_KEY_SECRET&token=URL_TOK_SECRET&sig=URL_SIG_SECRET&key=URL_RAW_KEY_SECRET&b=2`,
+			leaks:    []string{"URL_API_KEY_SECRET", "URL_TOK_SECRET", "URL_SIG_SECRET", "URL_RAW_KEY_SECRET"},
+			preserve: []string{"https://api.example.com/v1/chat?a=1", "&b=2"},
+		},
+		{
+			name:     "nested_slog_quoted_kv",
+			input:    `level=ERROR msg="provider error" err="upstream failed: api_key=NESTED_SLOG_SECRET status=401"`,
+			leaks:    []string{"NESTED_SLOG_SECRET"},
+			preserve: []string{`msg="provider error"`, "status=401"},
+		},
+		{
+			name:     "escaped_json_in_slog",
+			input:    `level=ERROR err="{\"api_key\":\"ESCAPED_JSON_SECRET\",\"args\":[\"--token\",\"ESCAPED_ARG_SECRET\"],\"code\":403}"`,
+			leaks:    []string{"ESCAPED_JSON_SECRET", "ESCAPED_ARG_SECRET"},
+			preserve: []string{"403"},
+		},
+		{
+			name:     "raw_truncated_escaped_json",
+			input:    `raw_fragment: {\"api_key\":\"TRUNC_ESCAPED_SECRET\", \"broken`,
+			leaks:    []string{"TRUNC_ESCAPED_SECRET"},
+			preserve: []string{"raw_fragment:"},
+		},
+		{
+			name:     "bracketed_http_header_maps",
+			input:    `headers=map[Accept:[application/json] Authorization:[Bearer BRACKET_BEARER_SECRET] Proxy-Authorization:[Basic BRACKET_BASIC_SECRET] X-Api-Key:[BRACKET_XAPI_SECRET] Cookie:[sid=BRACKET_COOKIE_SECRET] User-Agent:[mako/1.0]]`,
+			leaks:    []string{"BRACKET_BEARER_SECRET", "BRACKET_BASIC_SECRET", "BRACKET_XAPI_SECRET", "BRACKET_COOKIE_SECRET"},
+			preserve: []string{"Accept:[application/json]", "User-Agent:[mako/1.0]", "]]"},
+		},
+		{
+			name: "mixed_quotes_and_unquoted_hash_and_inline_toml",
+			input: strings.Join([]string{
+				`password: "it's-my-double-quoted-secret"`,
+				`client_secret: 'he said "single-quoted-secret"'`,
+				`api_key: 'yaml''s-doubled-quote-secret'`,
+				`password=unquoted#hash_part`,
+				`passwd=unquoted"quote_part`,
+				`[password=bracket_line_secret]`,
+				`env = { DB_PASSWORD = "inline_toml_env_secret", CUSTOM_PLAIN = "inline_toml_plain_secret" }`,
+			}, "\n"),
+			leaks: []string{
+				"it's-my-double-quoted-secret",
+				"single-quoted-secret",
+				"yaml''s-doubled-quote-secret",
+				"doubled-quote-secret",
+				"unquoted#hash_part",
+				"#hash_part",
+				`unquoted"quote_part`,
+				`"quote_part`,
+				"bracket_line_secret",
+				"inline_toml_env_secret",
+				"inline_toml_plain_secret",
+			},
+			preserve: []string{"DB_PASSWORD", "CUSTOM_PLAIN"},
+		},
+		{
+			name: "headless_truncated_pem_at_start_of_log_tail",
+			input: strings.Join([]string{
+				"QyNTUxOQAAACB8headlessTruncatedPrivateKeyLineOneDoNotLeak00000==",
+				"b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEheadlessLineTwoDoNotLeak99==",
+				"-----END OPENSSH PRIVATE KEY-----",
+				"2026-12-15T10:00:00Z level=INFO msg=\"daemon ready\"",
+			}, "\n"),
+			leaks: []string{
+				"headlessTruncatedPrivateKeyLineOneDoNotLeak00000",
+				"headlessLineTwoDoNotLeak99",
+				"-----END OPENSSH PRIVATE KEY-----",
+			},
+			preserve: []string{`2026-12-15T10:00:00Z level=INFO msg="daemon ready"`},
+		},
+		{
+			name:     "hyphenated_command_names_preserved",
+			input:    "running mako-secret exec and my-token-tool run --verbose --api-key REAL_CLI_SECRET -H 'X-API-Key: CLI_HDR_SECRET'",
+			leaks:    []string{"REAL_CLI_SECRET", "CLI_HDR_SECRET"},
+			preserve: []string{"mako-secret exec", "my-token-tool run", "--verbose"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := r.RedactString(tc.input)
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactString leaked %q:\n%s", leak, got)
+				}
+			}
+			for _, want := range tc.preserve {
+				if !strings.Contains(got, want) {
+					t.Errorf("RedactString clobbered safe substring %q:\n%s", want, got)
+				}
+			}
+		})
 	}
 }
 
@@ -347,29 +570,42 @@ func TestTokenPrefixesAndPEMPrivateKeysAndCrashStacks(t *testing.T) {
 	}
 }
 
-func TestAnonymizeMode(t *testing.T) {
+func TestAnonymizeModeShortHostnamesPreserveSchemaKeysAndConsistentPseudonyms(t *testing.T) {
 	t.Parallel()
 
-	r := redact.NewWithOptions(redact.Options{
-		Anonymize: true,
-		Salt:      "bundle-salt-1",
-	})
-	r.RegisterPeerID("12D3KooWPeerIdentifierAlpha999", "node-uuid-secret-777")
-	r.RegisterNodeName("alices-macbook-pro")
-	r.RegisterHostname("prod-gpu-box.tail1234.ts.net")
+	// Default Salt="" must generate a non-empty cryptographic random salt automatically.
+	r1 := redact.NewWithOptions(redact.Options{Anonymize: true})
+	r2 := redact.NewWithOptions(redact.Options{Anonymize: true})
+	if r1.Salt() == "" || r2.Salt() == "" {
+		t.Fatalf("expected automatic random salt when Anonymize=true, got %q / %q", r1.Salt(), r2.Salt())
+	}
+	if r1.Salt() == r2.Salt() {
+		t.Fatalf("expected distinct per-instance random salts, got identical %q", r1.Salt())
+	}
+
+	// Register 2-char hostnames "pi" and "id" plus a node_id and LAN IP.
+	r := redact.NewWithOptions(redact.Options{Anonymize: true})
+	r.RegisterNodeID("node-uuid-secret-777")
+	r.RegisterHostname("pi", "id", "prod-gpu-box.tail1234.ts.net")
+	r.RegisterNodeName("pi", "alices-macbook-pro")
+	r.RegisterPeerID("12D3KooWPeerIdentifierAlpha999", "10.0.0.42:4243")
 	r.RegisterHomeDir("/Users/alice")
 
-	logText := `connected to peer 12D3KooWPeerIdentifierAlpha999 (alices-macbook-pro) at abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst.b32.i2p from /Users/alice/.config/mako and /home/bobwork/repo and C:\Users\charlie\AppData\Roaming\mako on prod-gpu-box.tail1234.ts.net`
+	logText := `connected node=node-uuid-secret-777 host=pi second=id peer=12D3KooWPeerIdentifierAlpha999 addr=10.0.0.42:4243 (alices-macbook-pro) at abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst.b32.i2p from /Users/alice/.config/mako and /home/bobwork/repo and C:\Users\charlie\AppData\Roaming\mako on prod-gpu-box.tail1234.ts.net (pid 101, api v2)`
 	gotText := r.RedactString(logText)
 
 	for _, ident := range []string{
+		"node-uuid-secret-777",
 		"12D3KooWPeerIdentifierAlpha999",
 		"alices-macbook-pro",
 		"prod-gpu-box.tail1234.ts.net",
 		"abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst",
+		"10.0.0.42",
 		"/Users/alice",
 		"/home/bobwork",
 		`C:\Users\charlie`,
+		"host=pi ",
+		"second=id ",
 	} {
 		if strings.Contains(gotText, ident) {
 			t.Errorf("Anonymize mode leaked identifier %q:\n%s", ident, gotText)
@@ -378,14 +614,204 @@ func TestAnonymizeMode(t *testing.T) {
 	if !strings.Contains(gotText, "$HOME/.config/mako") {
 		t.Errorf("expected registered home dir to rewrite to $HOME:\n%s", gotText)
 	}
+	// Word boundaries must protect "pid 101" and "api v2" from 2-char hostname "pi"!
+	if !strings.Contains(gotText, "(pid 101, api v2)") {
+		t.Errorf("short hostname 'pi' corrupted pid/api in free text:\n%s", gotText)
+	}
 
-	rawJSON := `{"node_id":"node-uuid-secret-777","name":"alices-macbook-pro","hostname":"prod-gpu-box.tail1234.ts.net","peers":["10.0.0.42:4243"]}`
-	gotJSON := string(r.RedactJSON([]byte(rawJSON)))
-	for _, ident := range []string{"node-uuid-secret-777", "alices-macbook-pro", "prod-gpu-box.tail1234.ts.net", "10.0.0.42:4243"} {
-		if strings.Contains(gotJSON, ident) {
-			t.Errorf("Anonymize JSON leaked %q:\n%s", ident, gotJSON)
+	// Idempotency: re-running RedactString on already-pseudonymized output must not re-hash!
+	if secondPass := r.RedactString(gotText); secondPass != gotText {
+		t.Fatalf("Anonymize RedactString is not idempotent:\npass1=%s\npass2=%s", gotText, secondPass)
+	}
+
+	// JSON schema keys ("pid", "api", "id", "node_id") MUST survive untouched!
+	doctorJSON := r.RedactJSON([]byte(`{
+  "node_id": "node-uuid-secret-777",
+  "node_name": "pi",
+  "checks": [{"id": "ssh.host.pi", "summary": "makod is running (pid 101)"}],
+  "crashes": [{"id": "c1", "pid": 101}],
+  "plugins": [{"id": "p1", "api": 2}]
+}`))
+	topoJSON := r.RedactJSON([]byte(`{
+  "nodes": [{"node_id": "node-uuid-secret-777", "name": "pi", "addr": "10.0.0.42:4243"}],
+  "peers": ["10.0.0.42:4243"]
+}`))
+
+	var docMap, topoMap map[string]any
+	if err := json.Unmarshal(doctorJSON, &docMap); err != nil {
+		t.Fatalf("unmarshal doctorJSON: %v\n%s", err, doctorJSON)
+	}
+	if err := json.Unmarshal(topoJSON, &topoMap); err != nil {
+		t.Fatalf("unmarshal topoJSON: %v\n%s", err, topoJSON)
+	}
+
+	// Verify schema keys were not mutated by "pi" or "id".
+	if _, ok := docMap["node_id"]; !ok {
+		t.Fatalf("node_id schema key missing: %v", docMap)
+	}
+	crashes, _ := docMap["crashes"].([]any)
+	crash0, _ := crashes[0].(map[string]any)
+	if _, ok := crash0["pid"]; !ok {
+		t.Fatalf("pid schema key corrupted: %v", crash0)
+	}
+	if _, ok := crash0["id"]; !ok {
+		t.Fatalf("id schema key corrupted: %v", crash0)
+	}
+	plugins, _ := docMap["plugins"].([]any)
+	plug0, _ := plugins[0].(map[string]any)
+	if _, ok := plug0["api"]; !ok {
+		t.Fatalf("api schema key corrupted: %v", plug0)
+	}
+
+	// Verify single consistent pseudonym for node_id and name across doctor.json, topology.json, and makod.log!
+	docNodeID, _ := docMap["node_id"].(string)
+	docNodeName, _ := docMap["node_name"].(string)
+	nodesArr, _ := topoMap["nodes"].([]any)
+	topoNode0, _ := nodesArr[0].(map[string]any)
+	topoNodeID, _ := topoNode0["node_id"].(string)
+	topoNodeName, _ := topoNode0["name"].(string)
+
+	if docNodeID == "" || docNodeID == "node-uuid-secret-777" || docNodeID != topoNodeID {
+		t.Fatalf("node_id mismatch: doctor=%q topology=%q", docNodeID, topoNodeID)
+	}
+	if !strings.Contains(gotText, "node="+docNodeID) {
+		t.Fatalf("makod.log pseudonym mismatch for node_id %q:\n%s", docNodeID, gotText)
+	}
+	if docNodeName == "" || docNodeName == "pi" || docNodeName != topoNodeName {
+		t.Fatalf("node_name mismatch: doctor=%q topology=%q", docNodeName, topoNodeName)
+	}
+	if !strings.Contains(gotText, "host="+docNodeName) {
+		t.Fatalf("makod.log pseudonym mismatch for hostname %q:\n%s", docNodeName, gotText)
+	}
+
+	// Re-running RedactJSON on already-redacted JSON must not double-hash node_id!
+	reRedacted := r.RedactJSON(doctorJSON)
+	var docMap2 map[string]any
+	if err := json.Unmarshal(reRedacted, &docMap2); err != nil {
+		t.Fatal(err)
+	}
+	if docMap2["node_id"] != docNodeID {
+		t.Fatalf("RedactJSON double-hashed node_id: %q -> %q", docNodeID, docMap2["node_id"])
+	}
+}
+
+func sanitizeFuzzSecretToken(raw string) (string, bool) {
+	if !utf8.ValidString(raw) {
+		return "", false
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
 		}
 	}
+	tok := strings.Trim(b.String(), "-")
+	if len(tok) < 12 {
+		return "", false
+	}
+	if strings.Contains(redact.Placeholder, tok) || strings.Contains(redact.PrivateKeyPlaceholder, tok) || strings.Contains(tok, "REDACTED") {
+		return "", false
+	}
+	return tok, true
+}
+
+func FuzzRedactText(f *testing.F) {
+	f.Add("url=https://api.host/v1?a=1&api_key=SecTok123456789", "SecTok123456789", false)
+	f.Add(`err="{\"api_key\":\"SecTok123456789\"}"`, "SecTok123456789", true)
+	f.Add("map[Authorization:[Bearer SecTok123456789]]", "SecTok123456789", false)
+	f.Add(`password: "it's-SecTok123456789"`, "SecTok123456789", false)
+	f.Add("mako-secret exec --api-key SecTok123456789", "SecTok123456789", true)
+	f.Add("Q2FrZUtleUJhZ0xldHRlcnM=\n-----END OPENSSH PRIVATE KEY-----\nok", "SecTok123456789", false)
+
+	f.Fuzz(func(t *testing.T, freeText, rawTok string, anon bool) {
+		r := redact.NewWithOptions(redact.Options{Anonymize: anon, Salt: "fuzz-salt-fixed"})
+		if anon {
+			r.RegisterHostname("pi", "id")
+			r.RegisterNodeID("node-fuzz-1234")
+		}
+
+		// 1. Arbitrary text must never panic and must preserve valid UTF-8.
+		outFree := r.RedactString(freeText)
+		if utf8.ValidString(freeText) && !utf8.ValidString(outFree) {
+			t.Fatalf("RedactString produced invalid UTF-8 from valid input")
+		}
+
+		// 2. Pattern-only secret scrubbing (WITHOUT RegisterSecret!).
+		tok, ok := sanitizeFuzzSecretToken(rawTok)
+		if !ok {
+			return
+		}
+		corpus := strings.Join([]string{
+			"url=https://user:" + tok + "@example.com/v1?x=1&api_key=" + tok,
+			`err="api_key=` + tok + `"`,
+			`body="{\"client_secret\":\"` + tok + `\"}"`,
+			"hdr=map[Authorization:[Bearer " + tok + "]]",
+			`password: "it's-` + tok + `"`,
+			"password=" + tok + "#hash",
+			"[token=" + tok + "]",
+			`env = { CUSTOM_VAR = "` + tok + `" }`,
+			"mako-secret exec --token " + tok + " -H 'X-API-Key: " + tok + "'",
+			"sk-" + tok,
+		}, "\n")
+
+		got := r.RedactString(corpus)
+		if strings.Contains(got, tok) {
+			t.Fatalf("pattern redaction leaked %q in:\n%s", tok, got)
+		}
+		if !strings.Contains(got, "mako-secret exec") {
+			t.Fatalf("hyphenated command name corrupted:\n%s", got)
+		}
+	})
+}
+
+func FuzzRedactJSON(f *testing.F) {
+	f.Add([]byte(`{"args":["--api-key","SecTok123456789","-p","SecTok123456789"],"pid":42}`), "SecTok123456789", true)
+	f.Add([]byte(`{"AWS_SECRET_ACCESS_KEY":"SecTok123456789","encryption_key":"SecTok123456789"}`), "SecTok123456789", false)
+	f.Add([]byte(`{"api_key":"broken`), "SecTok123456789", false)
+
+	f.Fuzz(func(t *testing.T, rawJSON []byte, rawTok string, anon bool) {
+		r := redact.NewWithOptions(redact.Options{Anonymize: anon, Salt: "fuzz-json-salt"})
+		if anon {
+			r.RegisterHostname("pi", "id")
+			r.RegisterNodeID("node-fuzz-999")
+		}
+
+		// 1. Arbitrary JSON or malformed bytes must never panic.
+		_ = r.RedactJSON(rawJSON)
+
+		// 2. Structured JSON pattern & CLI-array redaction (WITHOUT RegisterSecret!) + schema key integrity.
+		tok, ok := sanitizeFuzzSecretToken(rawTok)
+		if !ok {
+			return
+		}
+		doc := map[string]any{
+			"pid":                   101,
+			"api":                   2,
+			"id":                    "check-1",
+			"node_id":               "node-fuzz-999",
+			"aws_secret_access_key": tok,
+			"psk":                   tok,
+			"args":                  []string{"--api-key", tok, "-p", tok, "-H", "Authorization: Bearer " + tok, "--model", "gpt-5"},
+			"env":                   map[string]string{"PLAIN_VAR": tok},
+		}
+		encoded, err := json.Marshal(doc)
+		if err != nil {
+			return
+		}
+		sanitized := r.RedactJSON(encoded)
+		if strings.Contains(string(sanitized), tok) {
+			t.Fatalf("RedactJSON leaked %q:\n%s", tok, sanitized)
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(sanitized, &parsed); err != nil {
+			t.Fatalf("RedactJSON output invalid JSON: %v\n%s", err, sanitized)
+		}
+		for _, schemaKey := range []string{"pid", "api", "id", "node_id", "args", "env"} {
+			if _, exists := parsed[schemaKey]; !exists {
+				t.Fatalf("schema key %q missing/corrupted in:\n%s", schemaKey, sanitized)
+			}
+		}
+	})
 }
 
 func FuzzRedactNoRegisteredSecretLeak(f *testing.F) {
@@ -399,9 +825,13 @@ func FuzzRedactNoRegisteredSecretLeak(f *testing.F) {
 		if len(trimmed) < redact.DefaultMinSecretLen {
 			return
 		}
-		// Avoid fuzz secrets that overlap with redaction placeholder tokens or
-		// single-line KV delimiters where line redaction splits around = / :.
-		if strings.Contains(secret, "REDACTED") || strings.Contains(secret, "\n") || strings.Contains(secret, "\r") {
+		// Avoid fuzz secrets that are substrings of redaction placeholder tokens
+		// (e.g. "REDACT" inside "[REDACTED]") or span multiple lines.
+		if strings.Contains(redact.Placeholder, trimmed) ||
+			strings.Contains(redact.PrivateKeyPlaceholder, trimmed) ||
+			strings.Contains(secret, "REDACTED") ||
+			strings.Contains(secret, "\n") ||
+			strings.Contains(secret, "\r") {
 			return
 		}
 		r := redact.New()

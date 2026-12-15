@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/redact"
@@ -36,6 +37,8 @@ const (
 	DefaultPreviewMaxBytes = 4 << 10
 	// DefaultReadMaxBytes caps ReadRedacted payload size for diagnostic bundles.
 	DefaultReadMaxBytes = 256 << 10
+
+	redactBoundaryOverlap = 4 << 10
 
 	headerMagic = "=== mako-crash v1"
 	headerEnd   = "==="
@@ -55,6 +58,9 @@ type Options struct {
 	Now func() time.Time
 	// MaxFiles overrides MaxRecentCrashes when > 0.
 	MaxFiles int
+	// Redactor overrides the default write-time secret redactor for RecordPanic
+	// and RecordFatal when non-nil.
+	Redactor *redact.Redactor
 	// SetTraceback calls debug.SetTraceback("crash") when GOTRACEBACK is unset.
 	SetTraceback bool
 	// DisableRuntimeCrashOutput skips process-global debug.SetCrashOutput (used
@@ -83,7 +89,9 @@ type Summary struct {
 // clean exit if no crash occurred.
 type Guard struct {
 	mu           sync.Mutex
+	makoDir      string
 	crashesDir   string
+	fileName     string
 	path         string
 	id           string
 	headerLen    int64
@@ -91,14 +99,14 @@ type Guard struct {
 	runtimeOwned bool
 	crashed      bool
 	closed       bool
+	redactor     *redact.Redactor
 	now          func() time.Time
 	onPanicExit  func(int)
 	stderr       io.Writer
 	cleanups     []func()
 }
 
-// Dir resolves $MAKO_HOME/crashes without creating it.
-func Dir(makoDir string) (string, error) {
+func resolveMakoDir(makoDir string) (string, error) {
 	if makoDir == "" {
 		var err error
 		makoDir, err = makoenv.Dir()
@@ -106,7 +114,30 @@ func Dir(makoDir string) (string, error) {
 			return "", err
 		}
 	}
-	return filepath.Join(filepath.Clean(makoDir), DirName), nil
+	return filepath.Clean(makoDir), nil
+}
+
+// Dir resolves $MAKO_HOME/crashes without creating it.
+func Dir(makoDir string) (string, error) {
+	base, err := resolveMakoDir(makoDir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, DirName), nil
+}
+
+func newDefaultWriteRedactor() *redact.Redactor {
+	r := redact.New()
+	for _, entry := range os.Environ() {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(v) == "" {
+			continue
+		}
+		if redact.IsSensitiveKey(k) {
+			r.RegisterSecret(v)
+		}
+	}
+	return r
 }
 
 func sanitizeComponent(s string) string {
@@ -130,18 +161,107 @@ func sanitizeComponent(s string) string {
 	return out
 }
 
+func openConfinedCrashesRoot(makoDir string) (*os.Root, string, error) {
+	base, err := resolveMakoDir(makoDir)
+	if err != nil {
+		return nil, "", err
+	}
+	mfi, err := os.Lstat(base)
+	if err != nil {
+		return nil, "", err
+	}
+	if mfi.Mode()&os.ModeSymlink != 0 {
+		return nil, "", fmt.Errorf("crashdump: MAKO_HOME %s is a symbolic link", base)
+	}
+	if !mfi.IsDir() {
+		return nil, "", fmt.Errorf("crashdump: MAKO_HOME %s is not a directory", base)
+	}
+
+	makoRoot, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, "", err
+	}
+	defer makoRoot.Close()
+
+	cfi, err := makoRoot.Lstat(DirName)
+	if err != nil {
+		return nil, "", err
+	}
+	if cfi.Mode()&os.ModeSymlink != 0 {
+		return nil, "", fmt.Errorf("crashdump: %s/%s is a symbolic link", base, DirName)
+	}
+	if !cfi.IsDir() {
+		return nil, "", fmt.Errorf("crashdump: %s/%s is not a directory", base, DirName)
+	}
+
+	crashRoot, err := makoRoot.OpenRoot(DirName)
+	if err != nil {
+		return nil, "", err
+	}
+	ofi, err := crashRoot.Stat(".")
+	if err != nil || !ofi.IsDir() || !os.SameFile(cfi, ofi) {
+		_ = crashRoot.Close()
+		return nil, "", fmt.Errorf("crashdump: %s/%s changed during open", base, DirName)
+	}
+	return crashRoot, filepath.Join(base, DirName), nil
+}
+
+func readConfinedRegular(root *os.Root, fileName string, maxBytes int) ([]byte, os.FileInfo, error) {
+	lfi, err := root.Lstat(fileName)
+	if err != nil {
+		return nil, nil, err
+	}
+	if lfi.Mode()&os.ModeSymlink != 0 || !lfi.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("crashdump: %s is not a regular file", fileName)
+	}
+	f, err := root.Open(fileName)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+
+	ffi, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ffi.Mode().IsRegular() || !os.SameFile(lfi, ffi) {
+		return nil, nil, fmt.Errorf("crashdump: %s changed during open", fileName)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)))
+	if err != nil {
+		return nil, nil, err
+	}
+	return raw, ffi, nil
+}
+
+func readDirConfined(root *os.Root) ([]os.DirEntry, error) {
+	f, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.ReadDir(-1)
+}
+
 // Install prepares a 0600 crash dump file under $MAKO_HOME/crashes/, prunes
 // dead empty session stubs, enforces bounded rotation, and installs
 // runtime/debug.SetCrashOutput unless DisableRuntimeCrashOutput is true.
 func Install(opts Options) (*Guard, error) {
-	crashesDir, err := Dir(opts.MakoDir)
+	makoDir, err := resolveMakoDir(opts.MakoDir)
 	if err != nil {
 		return nil, err
 	}
+	crashesDir := filepath.Join(makoDir, DirName)
 	if err := os.MkdirAll(crashesDir, 0o700); err != nil {
 		return nil, err
 	}
 	_ = os.Chmod(crashesDir, 0o700)
+
+	crashRoot, _, err := openConfinedCrashesRoot(makoDir)
+	if err != nil {
+		return nil, err
+	}
+	defer crashRoot.Close()
 
 	nowFn := opts.Now
 	if nowFn == nil {
@@ -160,18 +280,23 @@ func Install(opts Options) (*Guard, error) {
 	if ver == "" {
 		ver = "unknown"
 	}
+	writeRed := opts.Redactor
+	if writeRed == nil {
+		writeRed = newDefaultWriteRedactor()
+	}
 
 	// Prune stale header-only stubs from dead PIDs and rotate old crashes.
-	pruneAndRotate(crashesDir, maxFiles, pid)
+	pruneAndRotate(makoDir, maxFiles, pid)
 
 	started := nowFn().UTC()
 	tsToken := started.Format("20060102T150405.000000000Z")
 	baseID := fmt.Sprintf("%s-%s-pid%d", tsToken, comp, pid)
 
 	var (
-		f    *os.File
-		id   string
-		path string
+		f        *os.File
+		id       string
+		fileName string
+		path     string
 	)
 	for seq := 0; seq < 100; seq++ {
 		if seq == 0 {
@@ -179,8 +304,9 @@ func Install(opts Options) (*Guard, error) {
 		} else {
 			id = fmt.Sprintf("%s-%d", baseID, seq)
 		}
-		path = filepath.Join(crashesDir, id+FileExt)
-		f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		fileName = id + FileExt
+		path = filepath.Join(crashesDir, fileName)
+		f, err = crashRoot.OpenFile(fileName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			break
 		}
@@ -206,7 +332,7 @@ func Install(opts Options) (*Guard, error) {
 	n, writeErr := io.WriteString(f, header)
 	if writeErr != nil {
 		_ = f.Close()
-		_ = os.Remove(path)
+		_ = crashRoot.Remove(fileName)
 		return nil, writeErr
 	}
 
@@ -232,12 +358,15 @@ func Install(opts Options) (*Guard, error) {
 	}
 
 	return &Guard{
+		makoDir:      makoDir,
 		crashesDir:   crashesDir,
+		fileName:     fileName,
 		path:         path,
 		id:           id,
 		headerLen:    int64(n),
 		maxFiles:     maxFiles,
 		runtimeOwned: runtimeOwned,
+		redactor:     writeRed,
 		now:          nowFn,
 		onPanicExit:  exitFn,
 		stderr:       stderr,
@@ -271,35 +400,48 @@ func (g *Guard) OnCrash(fn func()) {
 	g.mu.Unlock()
 }
 
-// RecordPanic appends a panic trace to the crash dump file and rotates the
-// crash directory.
+// RecordPanic scrubs secrets from rec and stack, appends the redacted panic
+// trace to the crash dump file, and rotates the crash directory.
 func (g *Guard) RecordPanic(rec any, stack []byte) error {
 	if g == nil {
 		return nil
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.appendPayloadLocked(fmt.Sprintf(
-		"crashed: %s\npanic: %v\n\n%s\n",
+	red := g.redactor
+	if red == nil {
+		red = redact.New()
+	}
+	panicLine := red.RedactString(fmt.Sprintf("panic: %v", rec))
+	cleanStack := red.RedactString(string(bytes.TrimRight(stack, "\r\n")))
+	payload := fmt.Sprintf(
+		"crashed: %s\n%s\n\n%s\n",
 		g.now().UTC().Format(time.RFC3339Nano),
-		rec,
-		bytes.TrimRight(stack, "\r\n"),
-	))
+		panicLine,
+		cleanStack,
+	)
+	return g.appendPayloadLocked(payload)
 }
 
-// RecordFatal appends a fatal error termination entry to the crash dump file
-// and rotates the crash directory.
+// RecordFatal scrubs secrets from err, appends a fatal error termination entry
+// to the crash dump file, and rotates the crash directory.
 func (g *Guard) RecordFatal(err error) error {
 	if g == nil || err == nil {
 		return nil
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.appendPayloadLocked(fmt.Sprintf(
-		"crashed: %s\nfatal: %v\n",
+	red := g.redactor
+	if red == nil {
+		red = redact.New()
+	}
+	fatalLine := red.RedactString(fmt.Sprintf("fatal: %v", err))
+	payload := fmt.Sprintf(
+		"crashed: %s\n%s\n",
 		g.now().UTC().Format(time.RFC3339Nano),
-		err,
-	))
+		fatalLine,
+	)
+	return g.appendPayloadLocked(payload)
 }
 
 func (g *Guard) appendPayloadLocked(payload string) error {
@@ -307,15 +449,24 @@ func (g *Guard) appendPayloadLocked(payload string) error {
 		_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
 		g.runtimeOwned = false
 	}
-	f, err := os.OpenFile(g.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	crashRoot, _, err := openConfinedCrashesRoot(g.makoDir)
+	if err != nil {
+		return err
+	}
+	defer crashRoot.Close()
+
+	if lfi, lerr := crashRoot.Lstat(g.fileName); lerr == nil && (lfi.Mode()&os.ModeSymlink != 0 || !lfi.Mode().IsRegular()) {
+		return fmt.Errorf("crashdump: refusing to append to non-regular file %s", g.fileName)
+	}
+	f, err := crashRoot.OpenFile(g.fileName, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
 	_, writeErr := io.WriteString(f, payload)
+	_ = f.Chmod(0o600)
 	closeErr := f.Close()
-	_ = os.Chmod(g.path, 0o600)
 	g.crashed = true
-	pruneAndRotate(g.crashesDir, g.maxFiles, 0)
+	pruneAndRotate(g.makoDir, g.maxFiles, 0)
 	return cmp.Or(writeErr, closeErr)
 }
 
@@ -337,10 +488,17 @@ func (g *Guard) Recover() {
 	cleanups := slices.Clone(g.cleanups)
 	stderr := g.stderr
 	exitFn := g.onPanicExit
+	red := g.redactor
 	g.mu.Unlock()
 
 	if stderr != nil {
-		fmt.Fprintf(stderr, "panic: %v\n\n%s\n", rec, stack)
+		if red == nil {
+			red = redact.New()
+		}
+		fmt.Fprintf(stderr, "%s\n\n%s\n",
+			red.RedactString(fmt.Sprintf("panic: %v", rec)),
+			red.RedactString(string(stack)),
+		)
 	}
 	for i := len(cleanups) - 1; i >= 0; i-- {
 		func() {
@@ -370,25 +528,24 @@ func (g *Guard) Close() error {
 		g.runtimeOwned = false
 	}
 	if !g.crashed {
-		if empty, err := isStubWithoutCrashPayload(g.path, g.headerLen); err == nil && empty {
-			_ = os.Remove(g.path)
+		if crashRoot, _, err := openConfinedCrashesRoot(g.makoDir); err == nil {
+			if empty, serr := isStubWithoutCrashPayload(crashRoot, g.fileName, g.headerLen); serr == nil && empty {
+				_ = crashRoot.Remove(g.fileName)
+			}
+			_ = crashRoot.Close()
 		}
 	}
-	pruneAndRotate(g.crashesDir, g.maxFiles, 0)
+	pruneAndRotate(g.makoDir, g.maxFiles, 0)
 	return nil
 }
 
-func isStubWithoutCrashPayload(path string, headerLen int64) (bool, error) {
-	info, err := os.Stat(path)
+func isStubWithoutCrashPayload(crashRoot *os.Root, fileName string, headerLen int64) (bool, error) {
+	raw, info, err := readConfinedRegular(crashRoot, fileName, 8<<10)
 	if err != nil {
 		return false, err
 	}
 	if headerLen > 0 && info.Size() <= headerLen {
 		return true, nil
-	}
-	raw, err := readBoundedFile(path, 8<<10)
-	if err != nil {
-		return false, err
 	}
 	meta, body := parseCrashDocument(raw)
 	if !meta.hasHeader {
@@ -466,40 +623,41 @@ func parseCrashDocument(raw []byte) (parsedHeader, []byte) {
 	return meta, body
 }
 
-func pruneAndRotate(crashesDir string, maxFiles int, activePID int) {
+func pruneAndRotate(makoDir string, maxFiles int, activePID int) {
 	if maxFiles <= 0 {
 		maxFiles = MaxRecentCrashes
 	}
-	entries, err := os.ReadDir(crashesDir)
+	crashRoot, _, err := openConfinedCrashesRoot(makoDir)
+	if err != nil {
+		return
+	}
+	defer crashRoot.Close()
+
+	entries, err := readDirConfined(crashRoot)
 	if err != nil {
 		return
 	}
 	type crashFile struct {
-		path    string
 		name    string
 		modTime time.Time
 	}
 	var valid []crashFile
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), FileExt) {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, FileExt) {
 			continue
 		}
-		fullPath := filepath.Join(crashesDir, entry.Name())
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		raw, err := readBoundedFile(fullPath, 8<<10)
+		raw, info, err := readConfinedRegular(crashRoot, name, 8<<10)
 		if err != nil {
 			continue
 		}
 		meta, body := parseCrashDocument(raw)
 		if len(bytes.TrimSpace(body)) == 0 {
 			// Empty session stub: keep if owned by activePID or another still-live process.
-			if meta.pid > 0 && (meta.pid == activePID || pidAlive(meta.pid)) {
+			if meta.pid > 0 && (meta.pid == activePID || PIDAlive(meta.pid)) {
 				continue
 			}
-			_ = os.Remove(fullPath)
+			_ = crashRoot.Remove(name)
 			continue
 		}
 		ts := info.ModTime()
@@ -509,8 +667,7 @@ func pruneAndRotate(crashesDir string, maxFiles int, activePID int) {
 			ts = meta.started
 		}
 		valid = append(valid, crashFile{
-			path:    fullPath,
-			name:    entry.Name(),
+			name:    name,
 			modTime: ts,
 		})
 	}
@@ -528,21 +685,24 @@ func pruneAndRotate(crashesDir string, maxFiles int, activePID int) {
 		return strings.Compare(b.name, a.name)
 	})
 	for _, old := range valid[maxFiles:] {
-		_ = os.Remove(old.path)
+		_ = crashRoot.Remove(old.name)
 	}
 }
 
 // List reads recent non-empty crash dump summaries from $MAKO_HOME/crashes/,
 // sorted newest-first, passing every summary and preview through redactor.
+// Symlinks, FIFOs, and non-regular files are rejected via os.OpenRoot.
 func List(makoDir string, redactor *redact.Redactor) ([]Summary, error) {
-	crashesDir, err := Dir(makoDir)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(crashesDir)
+	crashRoot, crashesDir, err := openConfinedCrashesRoot(makoDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	defer crashRoot.Close()
+
+	entries, err := readDirConfined(crashRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -552,15 +712,11 @@ func List(makoDir string, redactor *redact.Redactor) ([]Summary, error) {
 
 	var out []Summary
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), FileExt) {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, FileExt) {
 			continue
 		}
-		fullPath := filepath.Join(crashesDir, entry.Name())
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		sum, ok, err := readSummaryFromFile(fullPath, entry.Name(), info, redactor)
+		sum, ok, err := readSummaryFromConfinedRoot(crashRoot, crashesDir, name, redactor)
 		if err != nil || !ok {
 			continue
 		}
@@ -583,47 +739,87 @@ func List(makoDir string, redactor *redact.Redactor) ([]Summary, error) {
 }
 
 // ReadRedacted reads a single crash dump by ID (without extension or with
-// .crash), scrubs its full contents up to maxBytes via redactor, and returns
-// the redacted document and parsed Summary.
+// .crash) through os.OpenRoot(makoDir), scrubs its contents before applying the
+// maxBytes output cap (preventing secrets sliced at the boundary from leaking),
+// and returns the redacted document and parsed Summary.
 func ReadRedacted(makoDir, id string, redactor *redact.Redactor, maxBytes int) ([]byte, Summary, error) {
 	cleanID := strings.TrimSuffix(strings.TrimSpace(id), FileExt)
-	if cleanID == "" || strings.ContainsAny(cleanID, `/\`) || strings.Contains(cleanID, "..") {
+	if cleanID == "" || cleanID == "." || cleanID == ".." || strings.ContainsAny(cleanID, "/\\\x00") || strings.Contains(cleanID, "..") {
 		return nil, Summary{}, fmt.Errorf("crashdump: invalid crash ID %q", id)
 	}
-	crashesDir, err := Dir(makoDir)
+	crashRoot, crashesDir, err := openConfinedCrashesRoot(makoDir)
 	if err != nil {
 		return nil, Summary{}, err
 	}
+	defer crashRoot.Close()
+
 	if redactor == nil {
 		redactor = redact.New()
 	}
 	if maxBytes <= 0 {
 		maxBytes = DefaultReadMaxBytes
 	}
-	fullPath := filepath.Join(crashesDir, cleanID+FileExt)
-	info, err := os.Lstat(fullPath)
-	if err != nil {
-		return nil, Summary{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, Summary{}, fmt.Errorf("crashdump: %s is not a regular file", cleanID)
-	}
-	sum, ok, err := readSummaryFromFile(fullPath, cleanID+FileExt, info, redactor)
+	fileName := cleanID + FileExt
+	sum, ok, err := readSummaryFromConfinedRoot(crashRoot, crashesDir, fileName, redactor)
 	if err != nil {
 		return nil, Summary{}, err
 	}
 	if !ok {
 		return nil, Summary{}, os.ErrNotExist
 	}
-	raw, err := readBoundedFile(fullPath, maxBytes)
+	// Read with overlap beyond maxBytes so any secret straddling the maxBytes
+	// boundary is matched and scrubbed in full before truncation!
+	raw, _, err := readConfinedRegular(crashRoot, fileName, maxBytes+redactBoundaryOverlap)
 	if err != nil {
 		return nil, Summary{}, err
 	}
-	return redactor.RedactBytes(raw), sum, nil
+	redacted := redactor.RedactBytes(raw)
+	if len(redacted) > maxBytes {
+		redacted = truncateRedactedCleanly(redacted, maxBytes)
+	}
+	return redacted, sum, nil
 }
 
-func readSummaryFromFile(fullPath, fileName string, info os.FileInfo, redactor *redact.Redactor) (Summary, bool, error) {
-	raw, err := readBoundedFile(fullPath, max(DefaultPreviewMaxBytes*2, 16<<10))
+func truncateRedactedCleanly(b []byte, maxBytes int) []byte {
+	const suffix = "\n...[truncated]\n"
+	if maxBytes <= len(suffix) {
+		return safeUTF8Prefix(b, maxBytes)
+	}
+	budget := maxBytes - len(suffix)
+	cut := b[:min(len(b), budget)]
+	// Prefer truncating at the last complete line boundary when reasonable so
+	// partial tokens or placeholders at the cut point are never split.
+	if nl := bytes.LastIndexByte(cut, '\n'); nl >= budget/2 {
+		cut = cut[:nl]
+	} else {
+		cut = safeUTF8Prefix(cut, len(cut))
+		// Avoid slicing mid-placeholder ("[REDACTED...]") or mid-pseudonym ("<...>").
+		if open := bytes.LastIndexByte(cut, '['); open >= 0 && bytes.IndexByte(cut[open:], ']') < 0 && len(cut)-open < 32 {
+			cut = cut[:open]
+		}
+		if open := bytes.LastIndexByte(cut, '<'); open >= 0 && bytes.IndexByte(cut[open:], '>') < 0 && len(cut)-open < 32 {
+			cut = cut[:open]
+		}
+	}
+	out := make([]byte, 0, len(cut)+len(suffix))
+	out = append(out, cut...)
+	out = append(out, suffix...)
+	return out
+}
+
+func safeUTF8Prefix(b []byte, limit int) []byte {
+	if len(b) <= limit {
+		return b
+	}
+	b = b[:limit]
+	for len(b) > 0 && !utf8.Valid(b) {
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
+func readSummaryFromConfinedRoot(crashRoot *os.Root, crashesDir, fileName string, redactor *redact.Redactor) (Summary, bool, error) {
+	raw, info, err := readConfinedRegular(crashRoot, fileName, max(DefaultPreviewMaxBytes*2, 16<<10)+redactBoundaryOverlap)
 	if err != nil {
 		return Summary{}, false, err
 	}
@@ -650,7 +846,8 @@ func readSummaryFromFile(fullPath, fileName string, info os.FileInfo, redactor *
 	summaryLine := extractSummaryLine(redactedBody)
 	preview := redactedBody
 	if len(preview) > DefaultPreviewMaxBytes {
-		preview = strings.ToValidUTF8(preview[:DefaultPreviewMaxBytes], "") + "\n...[truncated]"
+		preview = string(truncateRedactedCleanly([]byte(preview), DefaultPreviewMaxBytes))
+		preview = strings.TrimRight(preview, "\n")
 	}
 
 	return Summary{
@@ -661,7 +858,7 @@ func readSummaryFromFile(fullPath, fileName string, info os.FileInfo, redactor *
 		Timestamp: ts,
 		Summary:   summaryLine,
 		Preview:   preview,
-		Path:      fullPath,
+		Path:      filepath.Join(crashesDir, fileName),
 		Size:      info.Size(),
 	}, true, nil
 }
@@ -705,13 +902,4 @@ func truncateRunes(s string, maxRunes int) string {
 		return s
 	}
 	return string(runes[:maxRunes]) + "…"
-}
-
-func readBoundedFile(path string, maxBytes int) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, int64(maxBytes)))
 }

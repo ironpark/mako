@@ -121,6 +121,32 @@ public  final class RunDoctor extends
     clientRevision_ = 0;
   }
 
+  public static final int ANONYMIZE_FIELD_NUMBER = 4;
+  private boolean anonymize_;
+  /**
+   * <code>bool anonymize = 4 [json_name = "anonymize"];</code>
+   * @return The anonymize.
+   */
+  @java.lang.Override
+  public boolean getAnonymize() {
+    return anonymize_;
+  }
+  /**
+   * <code>bool anonymize = 4 [json_name = "anonymize"];</code>
+   * @param value The anonymize to set.
+   */
+  private void setAnonymize(boolean value) {
+    
+    anonymize_ = value;
+  }
+  /**
+   * <code>bool anonymize = 4 [json_name = "anonymize"];</code>
+   */
+  private void clearAnonymize() {
+
+    anonymize_ = false;
+  }
+
   public static dev.ironpark.mako.v2.RunDoctor parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -328,6 +354,34 @@ public  final class RunDoctor extends
       return this;
     }
 
+    /**
+     * <code>bool anonymize = 4 [json_name = "anonymize"];</code>
+     * @return The anonymize.
+     */
+    @java.lang.Override
+    public boolean getAnonymize() {
+      return instance.getAnonymize();
+    }
+    /**
+     * <code>bool anonymize = 4 [json_name = "anonymize"];</code>
+     * @param value The anonymize to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAnonymize(boolean value) {
+      copyOnWrite();
+      instance.setAnonymize(value);
+      return this;
+    }
+    /**
+     * <code>bool anonymize = 4 [json_name = "anonymize"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAnonymize() {
+      copyOnWrite();
+      instance.clearAnonymize();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.RunDoctor)
   }
   @java.lang.Override
@@ -347,10 +401,11 @@ public  final class RunDoctor extends
             "includeSsh_",
             "clientVersion_",
             "clientRevision_",
+            "anonymize_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0007\u0002\u0208" +
-              "\u0003\u000b";
+              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0007\u0002\u0208" +
+              "\u0003\u000b\u0004\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"maps"
 	"slices"
 
@@ -107,6 +108,9 @@ type settingsState struct {
 	BundleExporting  *ggui.StateValue[bool]
 	BundlePath       *ggui.StateValue[string]
 	BundleErr        *ggui.StateValue[string]
+	doctorSeq        uint64
+	doctorCancel     context.CancelFunc
+	bundleSeq        uint64
 }
 
 func newSettingsState(cfg *config.Config) *settingsState {
@@ -414,6 +418,27 @@ func (s *settingsState) beginDaemonProbe() bool {
 
 // endDaemonProbe notes that the probe under way is done.
 func (s *settingsState) endDaemonProbe() { s.daemonProbing = false }
+
+// nextDoctorReq cancels any superseded in-flight doctor check request and
+// returns a new request sequence token. UI goroutine only.
+func (s *settingsState) nextDoctorReq() (uint64, context.Context) {
+	if s.doctorCancel != nil {
+		s.doctorCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.doctorCancel = cancel
+	s.doctorSeq++
+	return s.doctorSeq, ctx
+}
+
+func (s *settingsState) doctorReqNow() uint64 { return s.doctorSeq }
+
+func (s *settingsState) nextBundleReq() uint64 {
+	s.bundleSeq++
+	return s.bundleSeq
+}
+
+func (s *settingsState) bundleReqNow() uint64 { return s.bundleSeq }
 
 // Access requests ------------------------------------------------------------
 

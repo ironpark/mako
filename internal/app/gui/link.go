@@ -7,10 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ironpark/mako/internal/diag"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
-	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -468,24 +466,13 @@ func (m *model) poll(ctx context.Context) {
 	gen := m.link.generation()
 	c, err := m.link.client(ctx)
 	if err != nil {
-		if m.link.doctorStale.Swap(false) && isDefaultDaemonSocket(m.link.externalAddr()) {
-			offlineCtx, cancelOffline := context.WithTimeout(ctx, 4*time.Second)
-			rep, derr := diag.Run(offlineCtx, diag.Options{
-				ClientVersion:  config.Version,
-				ClientRevision: uint32(protocol.Revision),
-			})
-			cancelOffline()
-			if derr == nil && rep != nil {
-				m.post(func() {
-					if m.link.generation() == gen {
-						m.settings.Doctor.Set(rep)
-					}
-				})
-			}
-		}
+		docStale := m.link.doctorStale.Swap(false)
 		m.post(func() {
 			if m.link.generation() != gen {
 				return
+			}
+			if docStale {
+				m.refreshDiagnosticsBackground()
 			}
 			m.recoverLocalDaemon(err, func() { m.sessions.setConnError(err.Error()) })
 		})
@@ -547,23 +534,7 @@ func (m *model) poll(ctx context.Context) {
 		}
 	}
 	configStale := m.link.configStale.Swap(false)
-	var doctorRep *protocol.DoctorReport
-	if docStale := m.link.doctorStale.Swap(false); docStale {
-		if rep, derr := c.RunDoctor(reqCtx, &protocol.RunDoctor{
-			ClientVersion:  config.Version,
-			ClientRevision: uint32(protocol.Revision),
-		}); derr == nil && rep != nil {
-			doctorRep = diag.MergeClientChecks(rep, config.Version, uint32(protocol.Revision), nil)
-		} else if askAgain(&m.link.doctorStale, docStale, derr) {
-			doctorRep = nil
-		} else if isDefaultDaemonSocket(m.link.externalAddr()) {
-			// Older daemon without RunDoctor: inspect local diagnostics & crashes.
-			doctorRep, _ = diag.Run(reqCtx, diag.Options{
-				ClientVersion:  config.Version,
-				ClientRevision: uint32(protocol.Revision),
-			})
-		}
-	}
+	docStale := m.link.doctorStale.Swap(false)
 	self := c.Node()
 	now := time.Now()
 	live := liveNodes(self, nodes, now)
@@ -649,8 +620,8 @@ func (m *model) poll(ctx context.Context) {
 		if configStale && m.link.generation() == gen {
 			m.reloadSyncedConfig()
 		}
-		if doctorRep != nil && m.link.generation() == gen {
-			m.settings.Doctor.Set(doctorRep)
+		if docStale && m.link.generation() == gen {
+			m.refreshDiagnosticsBackground()
 		}
 	})
 }

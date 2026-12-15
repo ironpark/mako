@@ -10,6 +10,7 @@ message RunDoctor {
   bool include_ssh = 1;
   string client_version = 2;
   uint32 client_revision = 3;
+  bool anonymize = 4;
 }
 
 // DoctorCheck is one deterministic health check item in a DoctorReport.

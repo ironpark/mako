@@ -33,4 +33,10 @@ public interface RunDoctorOrBuilder extends
    * @return The clientRevision.
    */
   int getClientRevision();
+
+  /**
+   * <code>bool anonymize = 4 [json_name = "anonymize"];</code>
+   * @return The anonymize.
+   */
+  boolean getAnonymize();
 }

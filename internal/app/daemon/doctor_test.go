@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -162,7 +164,54 @@ func TestDaemonDoctorRPCAndRedactedBundleExport(t *testing.T) {
 					t.Errorf("%s bundle entry %s leaked %q:\n%s", label, f.Name, secret, s)
 				}
 			}
+			if f.Name == "topology.json" {
+				var topo struct {
+					Nodes []struct {
+						Source string `json:"source"`
+					} `json:"nodes"`
+				}
+				if err := json.Unmarshal(body, &topo); err != nil {
+					t.Fatalf("%s: parse topology.json: %v", label, err)
+				}
+				selfCount := 0
+				for _, n := range topo.Nodes {
+					if n.Source == "self" {
+						selfCount++
+					}
+				}
+				if selfCount != 1 {
+					t.Errorf("%s: topology.json self node count = %d, want 1", label, selfCount)
+				}
+			}
 		}
+	}
+
+	// Verify RunDoctor with Anonymize: true anonymizes NodeId, NodeName, and MakoHome on the daemon.
+	anonRep, err := cli.RunDoctor(ctx, &protocol.RunDoctor{
+		ClientVersion:  config.Version,
+		ClientRevision: uint32(protocol.Revision),
+		Anonymize:      true,
+	})
+	if err != nil {
+		t.Fatalf("RunDoctor(anonymize): %v", err)
+	}
+	if anonRep.GetNodeId() == cfg.NodeID || anonRep.GetNodeName() == cfg.Name {
+		t.Fatalf("RunDoctor(anonymize) leaked raw NodeId=%q or NodeName=%q", anonRep.GetNodeId(), anonRep.GetNodeName())
+	}
+
+	// Simulate a cold OS keychain (keys indexed on disk, empty in-memory cache):
+	// RunDoctor and ExportDiagnosticBundle MUST make zero OS keychain calls!
+	coldKC := &keychain.Fake{Fail: errors.New("cold keychain popup triggered")}
+	d.initDecisionStore(makoDir, coldKC, "")
+	coldKC.Calls = 0
+	if _, err := cli.RunDoctor(ctx, &protocol.RunDoctor{}); err != nil {
+		t.Fatalf("RunDoctor with cold keychain: %v", err)
+	}
+	if _, err := cli.ExportDiagnosticBundle(ctx, &protocol.ExportDiagnosticBundle{ReturnBytes: true}); err != nil {
+		t.Fatalf("ExportDiagnosticBundle with cold keychain: %v", err)
+	}
+	if coldKC.Calls != 0 {
+		t.Fatalf("doctor RPCs made %d cold OS keychain calls, want 0", coldKC.Calls)
 	}
 
 	// Verify peer and external AHP callers are rejected.
