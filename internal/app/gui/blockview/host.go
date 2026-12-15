@@ -46,6 +46,12 @@ type Host interface {
 	RunSubagent(sessionID string)
 	// KillSession opens the kill confirmation for sessionID.
 	KillSession(sessionID string)
+	// YieldKey reports whether a block text input should yield ev (such as a
+	// bound Tab chord) to the hosting window's keymap.
+	YieldKey(ev ggui.KeyEvent) bool
+	// InterceptKey offers a key press inside a block text input to the hosting
+	// window's keymap ahead of the input's own editing chords.
+	InterceptKey(ev ggui.KeyEvent) bool
 }
 
 // Base is a standalone Host with safe no-op and plain-widget defaults,
@@ -96,11 +102,13 @@ func (Base) Dialog(open ggui.Binding[bool], content ggui.Widget) *ui.DialogWidge
 	return ui.Dialog(open, content)
 }
 
-func (Base) HasSession(string) bool    { return false }
-func (Base) OpenSession(string)        {}
-func (Base) SendSessionMessage(string) {}
-func (Base) RunSubagent(string)        {}
-func (Base) KillSession(string)        {}
+func (Base) HasSession(string) bool          { return false }
+func (Base) OpenSession(string)              {}
+func (Base) SendSessionMessage(string)       {}
+func (Base) RunSubagent(string)              {}
+func (Base) KillSession(string)              {}
+func (Base) YieldKey(ggui.KeyEvent) bool     { return false }
+func (Base) InterceptKey(ggui.KeyEvent) bool { return false }
 
 type plainMarkdownHost struct {
 	mdview.Base

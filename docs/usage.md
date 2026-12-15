@@ -57,6 +57,7 @@ mako config check [--json]    # validate config.json, gui.json, and actions.js
 mako doctor [--json] [--ssh] [--bundle diag.zip] [--anonymize]
                               # health checks, recent crash reports, and secret-redacted diagnostic bundle
 mako skill [status|setup|remove] # manage Mako skills and hooks for external agents
+mako keymap [--check] [--json] # inspect GUI shortcuts, sequences, modal modes, and conflicts
 mako api list                 # inspect live makod RPC methods, min revisions, and support
 mako api describe list_dir    # show request/response schema, enums, and call example
 mako api call list_dir '{"path":"."}' # invoke any daemon RPC directly with JSON
@@ -426,7 +427,8 @@ and `trigger_client_action` tools, governed by the same opt-in check.
 - **Editors.** Open a file or folder of this machine in VS Code, Cursor,
   Windsurf, Zed, Sublime Text or a JetBrains IDE, from the Files tab, or
   from a file's or a diff's tab at its line.
-- **Command palette** (⌘K), **go to file** (⌘P), and English and Korean
+- **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
+  and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.
 - **Remote SSH hosts.** Connect to any Linux or macOS server over OpenSSH
   directly from the New Session **Environment** picker (**Add SSH host…**) or
@@ -709,6 +711,81 @@ session name from the first task prompt (refining it asynchronously via
 `text_model` when configured) and exposes `rename_session` on the built-in
 `mako` MCP server so the agent can name or refine its session after the task it
 is working on without ever overwriting a user-assigned name.
+
+**Keyboard shortcuts, multi-step sequences, and modal key modes (`gui.json`).**
+The desktop app stores its keyboard bindings in `gui.json` inside `MAKO_HOME`
+(edited in **Settings ▸ Shortcuts** or directly in `gui.json`). Both primary
+`shortcuts` overrides and custom `key_sequences` support multi-step `>` chord
+sequences (such as `"ctrl+b>c"` or `"ctrl+b>%"`) with a configurable pending
+timeout (`sequence_timeout_ms`, default `1500` ms) and live header indicator;
+pressing `Escape` cancels any pending prefix cleanly. Note that while a sequence
+prefix (such as `ctrl+b`) is bound, that prefix chord is captured by the window
+to start the sequence and is dropped if the sequence times out, is cancelled, or
+fails to match a follow-up step rather than replaying into the terminal. To bind
+a literal `>` chord inside a sequence, use `"gt"` (or `"\\>"`, e.g.
+`"ctrl+b>gt"`). Modified `Tab` chords such as `"ctrl+tab"` and
+`"ctrl+shift+tab"` can be bound to actions like `"next_tab"` and `"prev_tab"`
+(active when a terminal, code editor, or workspace text input has focus, while
+other controls keep standard `Tab` focus traversal unless a sequence is pending
+or an exclusive mode is active), and custom user action targets may be
+referenced as `"action:<id>"`. User-defined `shortcuts`, `key_sequences`, and
+modal `key_modes` bindings take precedence over built-in 1-step defaults sharing
+the same chord or prefix (for example, `"ctrl+b>c"` overrides the default
+`Ctrl+B` sidebar toggle on Linux and Windows) and are yielded by focused
+terminals, code editors, and workspace text inputs (such as the chat composer,
+launch prompt, and find/filter bars), while open modal dialogs, popups, and
+Settings inputs retain their standard editing chords (`Alt+Left/Right`,
+`Cmd/Ctrl+A/C/X/V/Z`, `Home/End`) until closed. `key_modes` defines named modal
+key modes (such as a tmux/Vim-style `resize` or `goto` mode) entered via
+`"mode:<name>"` (or `"mode:enter:<name>"`) with `exclusive` (swallow unmatched
+keys everywhere vs pass them through while keeping built-in shortcuts and
+normal-mode sequences active; in non-exclusive modes, bare unmodified keys stay
+with a focused text input so typing and platform IME remain uninterrupted, while
+terminals and code editors trigger bare-key bindings directly) and `one_shot`
+(exit automatically after one mode binding vs stay sticky) options; pressing
+`Escape` while a multi-step sequence is pending inside a mode cancels only the
+pending sequence, and pressing `Escape` with no pending sequence (or
+`"mode:exit"`, or switching away from the window) exits the active mode:
+
+```json
+{
+  "sequence_timeout_ms": 1500,
+  "shortcuts": {
+    "new_session": "ctrl+b>c"
+  },
+  "key_sequences": {
+    "ctrl+b>%": "split_pane_right",
+    "ctrl+b>\"": "split_pane_down",
+    "ctrl+b>r": "mode:resize"
+  },
+  "key_modes": {
+    "resize": {
+      "description": "Resize and equalize split panes",
+      "exclusive": true,
+      "one_shot": false,
+      "bindings": {
+        "h": "resize_pane_left",
+        "j": "resize_pane_down",
+        "k": "resize_pane_up",
+        "l": "resize_pane_right",
+        "=": "reset_pane_sizes",
+        "q": "mode:exit"
+      }
+    }
+  }
+}
+```
+
+Inspect resolved bindings and check for exact-duplicate conflicts,
+prefix-shadowing conflicts (such as `ctrl+b` vs `ctrl+b>c`), malformed chords,
+unknown actions, or undefined target modes without starting a daemon:
+
+```sh
+mako keymap                         # list resolved normal and modal bindings
+mako keymap --platform linux --check # exit 1 if any conflicts or invalid bindings exist
+mako keymap conflicts [--json]      # show only conflicts and validation issues
+mako keymap modes [--json]          # list configured modal key modes
+```
 
 **Automatic session and trusted program restore (`restore`).** Across a host
 reboot or crash (where `mako-core` processes no longer exist), `makod` can

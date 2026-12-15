@@ -50,5 +50,11 @@ func newTerminalView(conn *termConn, style func() termview.Style, autoFocus bool
 
 // termStyle is how the window's terminals draw, as the settings say.
 func (m *model) termStyle() termview.Style {
-	return termStyleOf(ggui.Peek(m.Prefs), m.termFont)
+	s := termStyleOf(ggui.Peek(m.Prefs), m.termFont)
+	s.YieldChord = m.yieldKeyToKeymap
+	s.InterceptKey = m.interceptKeymapTabFromWidget
+	s.KeyGrabbed = m.isKeymapGrabbingKeys
+	s.SuppressIME = m.shouldSuppressKeymapIME
+	s.RouteText = m.routeKeymapText
+	return s
 }

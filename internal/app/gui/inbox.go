@@ -698,7 +698,10 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			rows = append(rows,
 				widget.Wrap(btns...).Gap(8).RunGap(8),
 				widget.Row(
-					widget.Expanded(ui.TextField(why).Key("inbox-deny:"+id+":"+a.GetId()).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() })),
+					widget.Expanded(m.bindKeymapTextField(
+						ui.TextField(why).Key("inbox-deny:"+id+":"+a.GetId()).Placeholder(T("Tell the agent what to do instead")).Name(T("Why not")).OnSubmit(func(string) { deny() }),
+						nil, nil,
+					)),
 					ui.Button(T("Deny"), deny).Outline(),
 				).Gap(8).Align(widget.AlignCenter),
 			)
@@ -778,7 +781,10 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				m.markSessionSeen(id)
 			}
 			rows = append(rows, widget.Row(
-				widget.Expanded(ui.TextField(reply).Key("inbox-reply:"+id).Placeholder(T("Send a quick reply…")).Name(T("Quick reply")).OnSubmit(func(string) { send() })),
+				widget.Expanded(m.bindKeymapTextField(
+					ui.TextField(reply).Key("inbox-reply:"+id).Placeholder(T("Send a quick reply…")).Name(T("Quick reply")).OnSubmit(func(string) { send() }),
+					nil, nil,
+				)),
 				ui.Button(T("Send"), send),
 			).Gap(8).Align(widget.AlignCenter))
 		}

@@ -1,6 +1,11 @@
 package gui
 
-import "slices"
+import (
+	"math"
+	"slices"
+
+	"github.com/ironpark/ggui"
+)
 
 // The workspace is a tree of panes. Each pane is a group of tabs showing
 // one of them; a split puts two subtrees beside or above each other. A tab
@@ -621,4 +626,358 @@ func (m *model) splitTabs(ids []string, group int, edge dropEdge) {
 // setRatio is a split's divider moving.
 func (m *model) setRatio(node int, r float64) {
 	m.layout.setSplitRatio(node, r)
+}
+
+const (
+	paneResizeStep    = 0.05
+	minPaneSplitRatio = 0.10
+	maxPaneSplitRatio = 0.90
+)
+
+type paneDir int
+
+const (
+	paneDirLeft paneDir = iota
+	paneDirRight
+	paneDirUp
+	paneDirDown
+)
+
+type paneBox struct {
+	groupID        int
+	x0, y0, x1, y1 float64
+}
+
+func collectPaneBoxes(n *layoutNode, x0, y0, x1, y1 float64, out *[]paneBox) {
+	if n == nil {
+		return
+	}
+	if n.Group != nil {
+		*out = append(*out, paneBox{groupID: n.Group.ID, x0: x0, y0: y0, x1: x1, y1: y1})
+		return
+	}
+	r := n.Ratio
+	if !(r > 0 && r < 1) {
+		r = 0.5
+	}
+	if n.Vertical {
+		mid := y0 + (y1-y0)*r
+		collectPaneBoxes(n.First, x0, y0, x1, mid, out)
+		collectPaneBoxes(n.Second, x0, mid, x1, y1, out)
+		return
+	}
+	mid := x0 + (x1-x0)*r
+	collectPaneBoxes(n.First, x0, y0, mid, y1, out)
+	collectPaneBoxes(n.Second, mid, y0, x1, y1, out)
+}
+
+func findPanePath(n *layoutNode, groupID int, path []*layoutNode) []*layoutNode {
+	if n == nil {
+		return nil
+	}
+	next := append(path, n)
+	if n.Group != nil {
+		if n.Group.ID == groupID {
+			return next
+		}
+		return nil
+	}
+	if p := findPanePath(n.First, groupID, next); p != nil {
+		return p
+	}
+	return findPanePath(n.Second, groupID, next)
+}
+
+// requestPaneKeyboardFocus queues an explicit ggui keyboard focus transfer to
+// the primary interactive widget (terminal, code editor, chat composer, or
+// launch prompt) inside (key, groupID). If a keymap FocusTrap is currently
+// mounted (such as during a pending sequence or sticky exclusive modal mode),
+// the transfer stays armed and fires on the frame the trap unmounts.
+func (m *model) requestPaneKeyboardFocus(owner, key string, groupID int) {
+	if groupID <= 0 {
+		return
+	}
+	if key == "" {
+		key = m.ws.layoutKey
+	}
+	m.layout.pendingPaneFocus = paneRef{Key: key, GroupID: groupID}
+	m.layout.pendingPaneOwner = owner
+	ggui.RepaintAll()
+}
+
+func (m *model) consumePaneKeyboardFocus(owner string, ref paneRef) bool {
+	if ref.GroupID <= 0 || m.layout.pendingPaneFocus != ref || m.layout.pendingPaneOwner != owner {
+		return false
+	}
+	if m.isKeymapGrabbingKeysFor(owner) {
+		return false
+	}
+	m.layout.pendingPaneFocus = paneRef{}
+	m.layout.pendingPaneOwner = ""
+	st := shortcutStateFor(m, owner)
+	if st.releasingTrap {
+		m.layout.focusingPane = ref
+		st.scheduleFocusingPaneClear(ref)
+	} else {
+		m.layout.focusingPane = paneRef{}
+	}
+	return true
+}
+
+func nearestSplitAncestor(root *layoutNode, focusID int, vertical bool) *layoutNode {
+	path := findPanePath(root, focusID, nil)
+	for i := len(path) - 2; i >= 0; i-- {
+		anc := path[i]
+		if anc.Group == nil && anc.Vertical == vertical {
+			return anc
+		}
+	}
+	return nil
+}
+
+// resizeActivePane adjusts the split ratio of the nearest ancestor split of
+// the focused pane matching vertical (false for left/right, true for up/down).
+func (m *model) resizeActivePane(vertical bool, delta float64) bool {
+	return m.resizePaneInKey(m.ws.layoutKey, m.layout.peekFocusGroup(), vertical, delta)
+}
+
+func (m *model) resizePaneInKey(key string, focusID int, vertical bool, delta float64) bool {
+	anc := nearestSplitAncestor(m.peekLayoutForKey(key), focusID, vertical)
+	if anc == nil {
+		return false
+	}
+	cur := anc.Ratio
+	if !(cur > 0 && cur < 1) {
+		cur = 0.5
+	}
+	next := math.Round(min(max(cur+delta, minPaneSplitRatio), maxPaneSplitRatio)*1000) / 1000
+	m.setRatioForKey(key, anc.ID, next)
+	return true
+}
+
+// equalizePanes resets every split ratio in the active workspace layout to 0.5.
+func (m *model) equalizePanes() {
+	m.equalizePanesInKey(m.ws.layoutKey)
+}
+
+func (m *model) equalizePanesInKey(key string) {
+	root := m.peekLayoutForKey(key)
+	if root == nil || root.Group != nil {
+		return
+	}
+	next := root.clone()
+	changed := false
+	var walk func(*layoutNode)
+	walk = func(n *layoutNode) {
+		if n == nil || n.Group != nil {
+			return
+		}
+		if n.Ratio != 0.5 {
+			n.Ratio = 0.5
+			changed = true
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(next)
+	if !changed {
+		return
+	}
+	if key == m.ws.layoutKey {
+		m.layout.Layout.Set(next)
+		m.layout.bumpRev()
+		return
+	}
+	m.ws.layouts[key] = next
+	m.bumpWorkspaceRev()
+	m.workspaceChanged()
+}
+
+func neighborPaneGroupID(root *layoutNode, focusID int, dir paneDir) int {
+	if root == nil {
+		return 0
+	}
+	var boxes []paneBox
+	collectPaneBoxes(root, 0, 0, 1, 1, &boxes)
+	if len(boxes) < 2 {
+		return 0
+	}
+	var cur paneBox
+	found := false
+	for _, b := range boxes {
+		if b.groupID == focusID {
+			cur = b
+			found = true
+			break
+		}
+	}
+	if !found {
+		return 0
+	}
+	path := findPanePath(root, focusID, nil)
+	if len(path) < 2 {
+		return 0
+	}
+	boxByID := make(map[int]paneBox, len(boxes))
+	for _, b := range boxes {
+		boxByID[b.groupID] = b
+	}
+	cx, cy := (cur.x0+cur.x1)/2, (cur.y0+cur.y1)/2
+
+	for i := len(path) - 2; i >= 0; i-- {
+		anc := path[i]
+		child := path[i+1]
+		var targetSubtree *layoutNode
+		switch dir {
+		case paneDirLeft:
+			if !anc.Vertical && child == anc.Second {
+				targetSubtree = anc.First
+			}
+		case paneDirRight:
+			if !anc.Vertical && child == anc.First {
+				targetSubtree = anc.Second
+			}
+		case paneDirUp:
+			if anc.Vertical && child == anc.Second {
+				targetSubtree = anc.First
+			}
+		case paneDirDown:
+			if anc.Vertical && child == anc.First {
+				targetSubtree = anc.Second
+			}
+		}
+		if targetSubtree == nil {
+			continue
+		}
+		bestID := 0
+		bestEdge := math.Inf(1)
+		bestCross := math.Inf(1)
+		for _, leaf := range targetSubtree.leaves() {
+			b, ok := boxByID[leaf.Group.ID]
+			if !ok {
+				continue
+			}
+			var edgeDist, crossDist float64
+			switch dir {
+			case paneDirLeft:
+				edgeDist = math.Abs(cur.x0 - b.x1)
+				crossDist = intervalPointDist(b.y0, b.y1, cy)
+			case paneDirRight:
+				edgeDist = math.Abs(b.x0 - cur.x1)
+				crossDist = intervalPointDist(b.y0, b.y1, cy)
+			case paneDirUp:
+				edgeDist = math.Abs(cur.y0 - b.y1)
+				crossDist = intervalPointDist(b.x0, b.x1, cx)
+			case paneDirDown:
+				edgeDist = math.Abs(b.y0 - cur.y1)
+				crossDist = intervalPointDist(b.x0, b.x1, cx)
+			}
+			if edgeDist < bestEdge-1e-6 || (math.Abs(edgeDist-bestEdge) <= 1e-6 && crossDist < bestCross) {
+				bestID = leaf.Group.ID
+				bestEdge = edgeDist
+				bestCross = crossDist
+			}
+		}
+		if bestID != 0 {
+			return bestID
+		}
+	}
+	return 0
+}
+
+// focusNeighborPane moves pane focus and keyboard focus to the adjacent split
+// pane in dir.
+func (m *model) focusNeighborPane(dir paneDir) bool {
+	bestID := neighborPaneGroupID(m.layout.peekTree(), m.layout.peekFocusGroup(), dir)
+	if bestID == 0 {
+		return false
+	}
+	m.focusGroup(bestID)
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, bestID)
+	return true
+}
+
+func intervalPointDist(lo, hi, p float64) float64 {
+	if p < lo {
+		return lo - p
+	}
+	if p > hi {
+		return p - hi
+	}
+	return 0
+}
+
+func cyclePaneGroupID(root *layoutNode, focusID, delta int) int {
+	if root == nil {
+		return 0
+	}
+	groups := root.groups()
+	if len(groups) < 2 {
+		return 0
+	}
+	idx := slices.IndexFunc(groups, func(g *tabGroup) bool { return g.ID == focusID })
+	if idx < 0 {
+		idx = 0
+	}
+	next := (idx + delta%len(groups) + len(groups)) % len(groups)
+	return groups[next].ID
+}
+
+// cyclePaneFocus cycles focus forward (delta=1) or backward (delta=-1) across
+// open split panes and moves keyboard focus into the newly active pane.
+func (m *model) cyclePaneFocus(delta int) bool {
+	nextID := cyclePaneGroupID(m.layout.peekTree(), m.layout.peekFocusGroup(), delta)
+	if nextID == 0 {
+		return false
+	}
+	m.focusGroup(nextID)
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, nextID)
+	return true
+}
+
+// splitActivePane splits the focused pane to the right or downward, opening a
+// new launch tab in the split when the focused pane holds fewer than 2 tabs.
+func (m *model) splitActivePane(edge dropEdge) {
+	g := m.layout.focusedPane()
+	if g == nil {
+		return
+	}
+	groupID := g.ID
+	if len(g.Tabs) >= 2 && g.Active != "" {
+		m.splitTab(g.Active, groupID, edge)
+		m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+		return
+	}
+	m.openNew("", "")
+	if gAfter := m.layout.peekTree().group(groupID); gAfter != nil && len(gAfter.Tabs) >= 2 && gAfter.Active != "" {
+		m.splitTab(gAfter.Active, groupID, edge)
+	}
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
+}
+
+// stepPaneTab switches to the next (delta=1) or previous (delta=-1) tab inside
+// the currently focused pane.
+func (m *model) stepPaneTab(delta int) bool {
+	g := m.layout.focusedPane()
+	if g == nil || len(g.Tabs) < 2 {
+		return false
+	}
+	idx := slices.Index(g.Tabs, g.Active)
+	if idx < 0 {
+		idx = 0
+	}
+	next := (idx + delta%len(g.Tabs) + len(g.Tabs)) % len(g.Tabs)
+	tabID := g.Tabs[next]
+	m.editLayout(func(root *layoutNode) int {
+		if target := root.group(g.ID); target != nil && slices.Contains(target.Tabs, tabID) {
+			target.Active = tabID
+			return target.ID
+		}
+		return 0
+	})
+	m.layout.noteSessionTab(tabID)
+	m.syncScopeToTab(tabID, true)
+	m.attach(tabID)
+	m.requestPaneKeyboardFocus("", m.ws.layoutKey, g.ID)
+	return true
 }

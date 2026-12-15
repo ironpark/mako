@@ -58,3 +58,102 @@ func TestTheDaemonIsToldTheTerminalsColours(t *testing.T) {
 		t.Fatalf("told %v", c)
 	}
 }
+
+func TestKeyGrabbedDefersFocusOutUntilSequenceSwitchesAway(t *testing.T) {
+	link := newFakeLink()
+	conn, err := New("s1", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grabbed := false
+	showTerm := ggui.State(true)
+	trapOn := ggui.State(false)
+	styleFn := func() Style {
+		s := defaultStyle()
+		s.KeyGrabbed = func() bool { return grabbed }
+		return s
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Keyed(showTerm, func(on bool) ggui.Widget {
+			if !on {
+				return otherTarget()
+			}
+			v := NewView(conn, styleFn, true)
+			ggui.OnCleanup(v.Release)
+			return newTrapTestStack(v, trapOn)
+		})
+	}, ggui.Sz(800, 500))
+	t.Cleanup(func() {
+		p.Close()
+		close(link.in)
+		conn.Close()
+	})
+	p.Frame()
+	link.output(t, "\x1b[?1004h")
+	waitFor(t, func() bool {
+		conn.mu.Lock()
+		defer conn.mu.Unlock()
+		return conn.vt.Terminal().ModeEnabled(gostty.ModeFocusEvent)
+	})
+	link.typed()
+
+	// 1. Mount temporary capture trap while KeyGrabbed is true: no transient \x1b[O,
+	// and cancelling the trap back to the terminal emits no spurious \x1b[O/\x1b[I.
+	grabbed = true
+	trapOn.Set(true)
+	p.Frame()
+	if got := link.typed(); got != "" {
+		t.Fatalf("transient grab sent unexpected focus event %q, want empty", got)
+	}
+	grabbed = false
+	trapOn.Set(false)
+	p.Frame()
+	if got := link.typed(); got != "" {
+		t.Fatalf("returning from transient grab sent unexpected focus event %q, want empty", got)
+	}
+
+	// 2. Mount temporary capture trap again, then switch away (unmount View)
+	// when the completed sequence changes tabs: Release() must flush \x1b[O!
+	grabbed = true
+	trapOn.Set(true)
+	p.Frame()
+	if got := link.typed(); got != "" {
+		t.Fatalf("second transient grab sent %q, want empty", got)
+	}
+	grabbed = false
+	trapOn.Set(false)
+	showTerm.Set(false)
+	p.Frame()
+	if got := link.typed(); got != "\x1b[O" {
+		t.Fatalf("switching away after key grab sent %q, want \\x1b[O", got)
+	}
+}
+
+type trapTestStack struct {
+	child  ggui.Widget
+	trapOn *ggui.StateValue[bool]
+	owner  struct{}
+	sink   trapSinkKey
+}
+
+type trapSinkKey struct{}
+
+func (trapSinkKey) HandleKey(ggui.KeyEvent) {}
+
+func newTrapTestStack(child ggui.Widget, trapOn *ggui.StateValue[bool]) ggui.Widget {
+	return &trapTestStack{child: child, trapOn: trapOn}
+}
+
+func (s *trapTestStack) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	_ = s.trapOn.Get()
+	return s.child.Layout(c, env)
+}
+
+func (s *trapTestStack) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(s.child, r)
+	if ggui.Untrack(s.trapOn.Get) {
+		dst.FocusTrap(&s.owner, nil, func(dst *ggui.Canvas) {
+			dst.HitKey(ggui.Rct(r.Origin, ggui.Sz(1, 1)), &s.sink)
+		})
+	}
+}

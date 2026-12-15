@@ -113,10 +113,10 @@ func (v *treeView) logNode(n *protocol.UiNode) ggui.Widget {
 		body = widget.Box(sc).Height(estH)
 	}
 
-	filterField := ui.TextField(filterSt).
+	filterField := v.bindHostKeys(ui.TextField(filterSt).
 		Key(v.block + "\x00" + v.scope + "\x00logfilter\x00" + id).
 		Placeholder(T("Filter log…")).
-		Name(T("Filter log"))
+		Name(T("Filter log")))
 
 	var headParts []ggui.Widget
 	headParts = append(headParts, icon("terminal").Size(13).Color(skin.Muted))
@@ -253,11 +253,11 @@ func (v *treeView) comboboxNode(n *protocol.UiNode, fullWidth bool) ggui.Widget 
 		})
 	}
 
-	tf := ui.TextField(field).
+	tf := v.bindHostKeys(ui.TextField(field).
 		Key(v.block + "\x00" + v.scope + "\x00" + v.instance + id).
 		Placeholder(ph).
 		Name(cmpTone(ph, T("Combobox"))).
-		Disabled(n.GetDisabled()).
+		Disabled(n.GetDisabled())).
 		OnChange(func(s string) {
 			openSt.Set("true")
 			if delayMs > 0 {

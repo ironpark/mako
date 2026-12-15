@@ -75,8 +75,11 @@ func (m *model) ompLiveModelBrowser(id string, state *modelPickerState, fallback
 			})
 			return func() { obsolete = true; timer.Stop() }
 		})
-		field := widget.TextInput(state.query).Placeholder(T("Search models")).Name(T("Search models")).
-			Style(ggui.TextStyle{Size: 13.5}).OnKey(p.key)
+		field := m.bindKeymapTextInput(
+			widget.TextInput(state.query).Placeholder(T("Search models")).Name(T("Search models")).
+				Style(ggui.TextStyle{Size: 13.5}),
+			nil, p.key,
+		)
 		input := widget.Box(widget.Row(icon("search").Size(14).Color(skin.Muted), widget.Expanded(field)).Gap(8).Align(widget.AlignCenter)).
 			Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(7, 10)
 		list := ggui.View(p.rows, func(rows []pickRow) ggui.Widget {
@@ -612,7 +615,7 @@ func (p *ompAccountsPanel) loginView(status ompview.LoginStatus) ggui.Widget {
 		}
 		label := T("Authorization code or redirect URL")
 		rows = append(rows, widget.Row(
-			widget.Expanded(widget.TextInput(input).Placeholder(label).Name(label).OnSubmit(submit)),
+			widget.Expanded(p.m.bindKeymapTextInput(widget.TextInput(input).Placeholder(label).Name(label).OnSubmit(submit), nil, nil)),
 			ui.Button(T("Continue"), func() { submit(ggui.Peek(input)) }).BindDisabled(ggui.Map(input, func(s string) bool { return strings.TrimSpace(s) == "" })).Pad(4, 9),
 		).Gap(8).Align(widget.AlignCenter))
 	}

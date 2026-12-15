@@ -160,114 +160,252 @@ func (m *model) closeTabByShortcut(owner string, sw *spaceWindowState, key, id s
 	m.closeTabOfWindow(sw, key, id)
 }
 
-// bindWindowShortcuts binds on w, a secondary window, the windowShortcuts
-// for the tab tab names, of layout key, asking what they ask in the window
-// owner; sw is the Space window the tabs belong to, nil for the main one.
-// Closing a session's tab asks to kill it, as in the main window; another
-// tab closes as the window's tab bar closes it, in its own layout. They
-// follow the settings while the window is open, and go with it. Call it as
-// the window builds its root.
+// bindWindowShortcuts binds on w, a secondary window, the customizable
+// shortcuts, multi-step key sequences, and modal key modes for the tab tab
+// names, of layout key, asking what they ask in the window owner; sw is the
+// Space window the tabs belong to, nil for the main one. Closing a session's
+// tab asks to kill it, as in the main window; another tab closes as the
+// window's tab bar closes it, in its own layout. They follow the settings
+// while the window is open, and go with it. Call it as the window builds its
+// root.
 func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowState, tab func() (key, id string)) {
-	actions := [len(windowShortcuts)]func(key, id string){
-		func(key, id string) { m.closeTabByShortcut(owner, sw, key, id) },
-		func(_, id string) { m.toggleChatOf(id) },
-		func(_, id string) {
-			if isSessionTab(id) && m.chatOn(id) {
-				m.openSideQuestion(id)
-			}
-		},
-		func(_, id string) { m.openFindForTab(owner, id) },
-		func(_, id string) {
-			if isDocTab(id) {
-				m.saveDoc(id, false)
-			}
-		},
-		func(_, id string) { m.togglePreview(id) },
-		func(_, _ string) { m.stepFindIn(owner, 1) },
-		func(_, _ string) { m.stepFindIn(owner, -1) },
-		func(_, _ string) { m.zoomIn() },
-		func(_, _ string) { m.zoomOut() },
-		func(_, _ string) { m.zoomReset() },
+	paneRefTarget, isDetachedPane := paneOfOwner(owner)
+	isSpaceWindow := sw != nil && !isDetachedPane
+
+	primaryIDs := slices.Clone(windowShortcuts[:])
+	if isSpaceWindow {
+		primaryIDs = append(primaryIDs, "new_session", "toggle_sidebar", "open_inbox")
 	}
-	needsTab := [len(windowShortcuts)]bool{
-		true, true, true, true, true, true, true, true,
-		false, false, false,
+
+	activeLayoutAndGroup := func() (string, int) {
+		if isDetachedPane {
+			return paneRefTarget.Key, paneRefTarget.GroupID
+		}
+		if isSpaceWindow {
+			return sw.peekLayoutKey(), ggui.Peek(sw.focusGroup)
+		}
+		key, _ := tab()
+		return key, 1
 	}
-	var handles []*ggui.ShortcutHandle
-	bind := func(chords [len(windowShortcuts)]string) {
-		for _, h := range handles {
-			h.Remove()
-		}
-		handles = handles[:0]
-		claimed := func(chord string) bool {
-			for _, c := range chords {
-				if c != "" && sameShortcutChord(c, chord) {
-					return true
-				}
-			}
-			return false
-		}
-		for i, chord := range chords {
-			if _, err := ggui.ParseChord(chord); err != nil {
-				continue
-			}
-			act := actions[i]
-			reqTab := needsTab[i]
-			handles = append(handles, w.Shortcut(chord, func() {
-				if m.isRecordingShortcut() {
-					return
-				}
-				if !reqTab {
-					act("", "")
-					return
-				}
+
+	actionLookup := func(actionID string) func() {
+		switch actionID {
+		case "close_tab":
+			return func() {
 				if key, id := tab(); id != "" {
-					act(key, id)
-				}
-			}))
-		}
-		for _, sec := range secondaryShortcuts {
-			idx := -1
-			for i, id := range windowShortcuts {
-				if id == sec.forID {
-					idx = i
-					break
+					m.closeTabByShortcut(owner, sw, key, id)
 				}
 			}
-			if idx < 0 || claimed(sec.chord) || !sameShortcutChord(chords[idx], sec.defaultRef) {
-				continue
-			}
-			if _, err := ggui.ParseChord(sec.chord); err != nil {
-				continue
-			}
-			act := actions[idx]
-			reqTab := needsTab[idx]
-			handles = append(handles, w.Shortcut(sec.chord, func() {
-				if m.isRecordingShortcut() {
-					return
-				}
-				if !reqTab {
-					act("", "")
-					return
-				}
+		case "toggle_chat":
+			return func() {
 				if key, id := tab(); id != "" {
-					act(key, id)
+					m.toggleChatOf(id)
+					_, gid := activeLayoutAndGroup()
+					m.requestPaneKeyboardFocus(owner, key, gid)
 				}
-			}))
+			}
+		case "side_question":
+			return func() {
+				if _, id := tab(); id != "" && isSessionTab(id) && m.chatOn(id) {
+					m.openSideQuestion(id)
+				}
+			}
+		case "find_in_session":
+			return func() {
+				if _, id := tab(); id != "" {
+					m.openFindForTab(owner, id)
+				}
+			}
+		case "save_file":
+			return func() {
+				if _, id := tab(); id != "" && isDocTab(id) {
+					m.saveDoc(id, false)
+				}
+			}
+		case "toggle_preview":
+			return func() {
+				if _, id := tab(); id != "" {
+					m.togglePreview(id)
+				}
+			}
+		case "find_next":
+			return func() { m.stepFindIn(owner, 1) }
+		case "find_prev":
+			return func() { m.stepFindIn(owner, -1) }
+		case "zoom_in":
+			return m.zoomIn
+		case "zoom_out":
+			return m.zoomOut
+		case "zoom_reset":
+			return m.zoomReset
+		case "new_session":
+			return func() {
+				key, gid := activeLayoutAndGroup()
+				if gid <= 0 {
+					return
+				}
+				m.openNewInKey(key, gid, "", "")
+				m.requestPaneKeyboardFocus(owner, key, gid)
+			}
+		case "next_tab":
+			return func() {
+				key, gid := activeLayoutAndGroup()
+				m.stepPaneTabInKey(owner, sw, key, gid, 1)
+			}
+		case "prev_tab":
+			return func() {
+				key, gid := activeLayoutAndGroup()
+				m.stepPaneTabInKey(owner, sw, key, gid, -1)
+			}
+		case "detach_tab":
+			return func() {
+				if key, id := tab(); isSessionTab(id) {
+					m.closeTabOfWindow(sw, key, id)
+					_, gid := activeLayoutAndGroup()
+					m.requestPaneKeyboardFocus(owner, key, gid)
+				}
+			}
+		}
+		if !isSpaceWindow {
+			return nil
+		}
+		switch actionID {
+		case "toggle_sidebar":
+			return func() { ggui.Toggle(sw.sidebarOpen) }
+		case "open_inbox":
+			return func() {
+				if ggui.Peek(sw.sidebarPage) == sidebarPageInbox {
+					sw.sidebarPage.Set("")
+				} else {
+					sw.sidebarPage.Set(sidebarPageInbox)
+				}
+			}
+		case "resize_pane_left":
+			return func() { m.resizePaneInKey(sw.peekLayoutKey(), ggui.Peek(sw.focusGroup), false, -paneResizeStep) }
+		case "resize_pane_right":
+			return func() { m.resizePaneInKey(sw.peekLayoutKey(), ggui.Peek(sw.focusGroup), false, paneResizeStep) }
+		case "resize_pane_up":
+			return func() { m.resizePaneInKey(sw.peekLayoutKey(), ggui.Peek(sw.focusGroup), true, -paneResizeStep) }
+		case "resize_pane_down":
+			return func() { m.resizePaneInKey(sw.peekLayoutKey(), ggui.Peek(sw.focusGroup), true, paneResizeStep) }
+		case "reset_pane_sizes":
+			return func() { m.equalizePanesInKey(sw.peekLayoutKey()) }
+		case "focus_pane_left":
+			return func() { m.focusNeighborPaneInSpaceWindow(owner, sw, paneDirLeft) }
+		case "focus_pane_right":
+			return func() { m.focusNeighborPaneInSpaceWindow(owner, sw, paneDirRight) }
+		case "focus_pane_up":
+			return func() { m.focusNeighborPaneInSpaceWindow(owner, sw, paneDirUp) }
+		case "focus_pane_down":
+			return func() { m.focusNeighborPaneInSpaceWindow(owner, sw, paneDirDown) }
+		case "focus_next_pane":
+			return func() { m.cyclePaneFocusInSpaceWindow(owner, sw, 1) }
+		case "focus_prev_pane":
+			return func() { m.cyclePaneFocusInSpaceWindow(owner, sw, -1) }
+		case "split_pane_right":
+			return func() { m.splitPaneInSpaceWindow(owner, sw, dropRight) }
+		case "split_pane_down":
+			return func() { m.splitPaneInSpaceWindow(owner, sw, dropBottom) }
+		default:
+			return nil
 		}
 	}
-	chords := ggui.Map(m.Prefs, func(p prefs) (c [len(windowShortcuts)]string) {
-		for i, id := range windowShortcuts {
-			c[i] = shortcutChordOf(p, id)
-		}
-		return c
+
+	st := m.bindHostKeymap(w, owner, primaryIDs, actionLookup)
+	if win := ggui.CurrentWindow(); win != nil {
+		m.watchWindowKeymapFocus(owner, win.Focused())
+	}
+	ggui.Watch(m.Prefs, func(p prefs) {
+		m.syncShortcutState(st, p)
 	})
-	bind(ggui.Peek(chords))
-	ggui.Watch(chords, bind)
 	ggui.OnCleanup(func() {
-		bind([len(windowShortcuts)]string{})
+		m.cleanupShortcutsFor(owner)
 		m.closeFindIn(owner)
 	})
+}
+
+func (m *model) stepPaneTabInKey(owner string, sw *spaceWindowState, key string, groupID, delta int) bool {
+	if groupID <= 0 {
+		return false
+	}
+	if key == m.ws.layoutKey && owner == "" {
+		return m.stepPaneTab(delta)
+	}
+	g := m.peekLayoutForKey(key).group(groupID)
+	if g == nil || len(g.Tabs) < 2 {
+		return false
+	}
+	idx := slices.Index(g.Tabs, g.Active)
+	if idx < 0 {
+		idx = 0
+	}
+	next := (idx + delta%len(g.Tabs) + len(g.Tabs)) % len(g.Tabs)
+	tabID := g.Tabs[next]
+	focus := m.activateTabInKey(key, groupID, tabID)
+	if sw != nil && sw.peekLayoutKey() == key {
+		sw.focusGroup.Set(focus)
+		m.syncSpaceWindowScope(sw, tabID)
+	}
+	m.requestPaneKeyboardFocus(owner, key, focus)
+	return true
+}
+
+func (m *model) focusNeighborPaneInSpaceWindow(owner string, sw *spaceWindowState, dir paneDir) bool {
+	key := sw.peekLayoutKey()
+	vis := visibleLayoutNode(m.peekLayoutForKey(key), ggui.Peek(m.layout.DetachedPanes), key)
+	bestID := neighborPaneGroupID(vis, ggui.Peek(sw.focusGroup), dir)
+	if bestID == 0 {
+		return false
+	}
+	sw.focusGroup.Set(bestID)
+	if g := m.peekLayoutForKey(key).group(bestID); g != nil && g.Active != "" {
+		m.syncSpaceWindowScope(sw, g.Active)
+	}
+	m.requestPaneKeyboardFocus(owner, key, bestID)
+	return true
+}
+
+func (m *model) cyclePaneFocusInSpaceWindow(owner string, sw *spaceWindowState, delta int) bool {
+	key := sw.peekLayoutKey()
+	vis := visibleLayoutNode(m.peekLayoutForKey(key), ggui.Peek(m.layout.DetachedPanes), key)
+	nextID := cyclePaneGroupID(vis, ggui.Peek(sw.focusGroup), delta)
+	if nextID == 0 {
+		return false
+	}
+	sw.focusGroup.Set(nextID)
+	if g := m.peekLayoutForKey(key).group(nextID); g != nil && g.Active != "" {
+		m.syncSpaceWindowScope(sw, g.Active)
+	}
+	m.requestPaneKeyboardFocus(owner, key, nextID)
+	return true
+}
+
+func (m *model) splitPaneInSpaceWindow(owner string, sw *spaceWindowState, edge dropEdge) {
+	key := sw.peekLayoutKey()
+	groupID := ggui.Peek(sw.focusGroup)
+	g := m.peekLayoutForKey(key).group(groupID)
+	if g == nil {
+		return
+	}
+	if len(g.Tabs) >= 2 && g.Active != "" {
+		m.splitTabInKey(key, g.Active, groupID, edge)
+		if gNew := m.peekLayoutForKey(key).groupOf(g.Active); gNew != nil {
+			sw.focusGroup.Set(gNew.ID)
+			m.requestPaneKeyboardFocus(owner, key, gNew.ID)
+		}
+		return
+	}
+	m.openNewInKey(key, groupID, "", "")
+	if gAfter := m.peekLayoutForKey(key).group(groupID); gAfter != nil && len(gAfter.Tabs) >= 2 && gAfter.Active != "" {
+		active := gAfter.Active
+		m.splitTabInKey(key, active, groupID, edge)
+		if gNew := m.peekLayoutForKey(key).groupOf(active); gNew != nil {
+			sw.focusGroup.Set(gNew.ID)
+			m.requestPaneKeyboardFocus(owner, key, gNew.ID)
+			return
+		}
+	}
+	m.requestPaneKeyboardFocus(owner, key, ggui.Peek(sw.focusGroup))
 }
 
 // closeAllSecondaryWindows closes every open detached pane and space window.
@@ -773,6 +911,14 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 		})
 		owner := paneWindowOwner(ref)
 		hEsc := w.Shortcut("escape", func() {
+			if m.pendingKeySequenceFor(owner) != "" {
+				m.cancelPendingKeySequenceFor(owner)
+				return
+			}
+			if m.isKeymapActiveFor(owner) {
+				m.exitKeyModeFor(owner)
+				return
+			}
 			if sem := w.Semantics(); sem != nil {
 				if escapeCapturedByPopup(sem) {
 					return
@@ -920,19 +1066,21 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 			}
 		}
 	}
+	owner := paneWindowOwner(ref)
 	layers := []ggui.Widget{
 		widget.Column(
 			keyedPaneTabBar(m, ref.Key, ref.GroupID, group, true, dock, nil, sw),
 			hline(),
 			widget.Expanded(keyedPaneBodyIn(m, ref.Key, ref.GroupID, group, nil, sw)),
 		).Stretch(),
+		keyCaptureOverlayFor(m, owner),
 		// What is asked in this window, as killing its session, opens here.
-		confirmDialogFor(m, paneWindowOwner(ref)),
+		confirmDialogFor(m, owner),
 	}
 	if pw := m.layout.paneWindow(ref); pw != nil && pw.toaster != nil {
 		layers = append(layers, pw.toaster)
 	}
-	return ggui.Provide(windowOwnerKey, paneWindowOwner(ref), widget.Stack(layers...).Expand())
+	return trackWindowKeyFocus(m, owner, ggui.Provide(windowOwnerKey, owner, widget.Stack(layers...).Expand()))
 }
 
 // detachedPanesPlaceholder is shown when every split pane in key is currently
@@ -1099,6 +1247,14 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		sw.win = w
 		m.windows.register(w)
 		hEsc := w.Shortcut("escape", func() {
+			if m.pendingKeySequenceFor(spaceID) != "" {
+				m.cancelPendingKeySequenceFor(spaceID)
+				return
+			}
+			if m.isKeymapActiveFor(spaceID) {
+				m.exitKeyModeFor(spaceID)
+				return
+			}
 			if m.closeOpenGraphCtxPopupIn(sw) {
 				return
 			}
@@ -1457,6 +1613,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 	layers := []ggui.Widget{
 		widget.Row(left, widget.Expanded(right)).Stretch(),
 		diffSearchOverlayIn(m, sw),
+		keyCaptureOverlayFor(m, sw.spaceID),
 		folderPickerDialogFor(m, sw.spaceID),
 		addFolderDialogFor(m, sw.spaceID),
 		sshHostDialogFor(m, sw.spaceID),
@@ -1471,7 +1628,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 	if sw.toaster != nil {
 		layers = append(layers, sw.toaster)
 	}
-	return ggui.Provide(windowOwnerKey, sw.spaceID, widget.Stack(layers...).Expand())
+	return trackWindowKeyFocus(m, sw.spaceID, ggui.Provide(windowOwnerKey, sw.spaceID, widget.Stack(layers...).Expand()))
 }
 
 func spaceWindowSidebarEdge(sw *spaceWindowState) ggui.Widget {
@@ -1811,6 +1968,7 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 	return widget.Box(widget.Row(
 		iconButton("panel-left", T("Toggle sidebar"), func() { ggui.Toggle(sw.sidebarOpen) }),
 		widget.Expanded(title),
+		keymapStatusBadgeFor(m, sw.spaceID),
 		raceButtonFor(m, sw.spaceID),
 	).Gap(8).Align(widget.AlignCenter)).Pad(0, 10, 0, 8).BindHeight(m.headerHeightVal())
 }
@@ -1877,7 +2035,7 @@ func keyedLayoutNodeViewIn(m *model, key string, n *layoutNode, focusGroup *ggui
 
 func keyedPaneViewIn(m *model, key string, id int, focusGroup *ggui.StateValue[int], sw *spaceWindowState) ggui.Widget {
 	group := paneGroupForKey(m, key, id)
-	return paneWatch(widget.Column(
+	return paneWatchFor(m, paneRef{Key: key, GroupID: id}, widget.Column(
 		keyedPaneTabBar(m, key, id, group, false, nil, focusGroup, sw),
 		hline(),
 		widget.Expanded(widget.Stack(keyedPaneBodyIn(m, key, id, group, focusGroup, sw), &paneGlow{on: func() bool {
@@ -2026,13 +2184,14 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 2, 0, 0)
 		}
 		if detached {
-			endBtn = widget.Box(widget.Column(
+			endBtn = widget.Box(widget.Row(
+				keymapStatusBadgeFor(m, owner),
 				ui.Tooltip(ui.ButtonWith(widget.Row(
 					icon("arrow-up-to-line").Size(14),
 					widget.Text(T("Return")).Size(12).NoWrap(),
 				).Gap(5).Align(widget.AlignCenter), onDock).Ghost().Pad(4, 8).Radius(6).Name(T("Return to main window")),
 					T("Return to main window")),
-			).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 6, 0, 2)
+			).Gap(4).Align(widget.AlignCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 6, 0, 2)
 		} else if len(g.Tabs) > 0 {
 			ref := paneRef{Key: key, GroupID: id}
 			endBtn = widget.Box(widget.Column(
@@ -2106,11 +2265,17 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 			return sessionView(m, p.ID, id)
 		}
 	})
+	provided := ggui.Provide(paneRefKey, paneRef{Key: key, GroupID: id}, ggui.View(current, func(p pane) ggui.Widget {
+		if !p.Ready {
+			return content
+		}
+		return panePrimaryFocus(m, content)
+	}))
 	if focusGroup == nil {
-		return content
+		return provided
 	}
 	return widget.Stack(
-		content,
+		provided,
 		ggui.If(m.layout.Dragging, func() ggui.Widget { return newKeyedDropZones(m, key, id) }),
 	).Expand()
 }

@@ -45,6 +45,28 @@ type Style struct {
 	Scrollback   int
 	FormatExit   func(code int) string
 	FormatErr    func(err error) string
+	// YieldChord reports whether ev belongs to a window-level key sequence or
+	// active modal key mode rather than the terminal.
+	YieldChord func(ev ggui.KeyEvent) bool
+	// InterceptKey offers a claimed key press (such as a bound Tab chord that
+	// ClaimsChord kept away from ggui's Tab focus traversal) to the window
+	// keymap before terminal input handling; returning true consumes it.
+	InterceptKey func(ev ggui.KeyEvent) bool
+	// KeyGrabbed reports whether a temporary window-level sequence or modal
+	// capture holds focus so transient focus transitions are not reported to PTY.
+	KeyGrabbed func() bool
+	// SuppressIME reports whether native platform IME composition should be
+	// disabled while a sequence is pending or a bare-key modal mode is active.
+	SuppressIME func() bool
+	// SuppressText reports whether a paired KeyText / IME commit from a key
+	// press just consumed by the window keymap should be dropped.
+	SuppressText func() bool
+	// RouteText coordinates KeyText / IME commits with window-level keymap
+	// handling while SuppressIME is active (including ordered streams where
+	// KeyText arrives ahead of KeyPress). Returning true means RouteText owned
+	// the text (either dropping it, committing it immediately via commit, or
+	// deferring commit until the paired KeyPress).
+	RouteText func(text string, commit func(string)) bool
 }
 
 func defaultStyle() Style {
@@ -105,6 +127,7 @@ type View struct {
 	probed [2]int
 
 	focused     bool
+	heldByGrab  bool      // focus-out was deferred while KeyGrabbed held temporary focus
 	winBlurred  bool      // tracks OS window blur to restart cursor blink on focus return
 	wheelAcc    float64   // lines turned, not yet scrolled; see turnLines
 	wheelAt     time.Time // the last scroll
@@ -182,7 +205,58 @@ func NewView(conn *Conn, Style func() Style, autoFocus bool) *View {
 // to paint again, and another view showing the terminal takes its size.
 // Call it when the view is let go of, as from ggui.OnCleanup where it is
 // built.
-func (t *View) Release() { t.conn.forgetView(t) }
+func (t *View) Release() {
+	if t.heldByGrab {
+		t.heldByGrab = false
+		t.conn.focusView(false)
+	}
+	t.conn.forgetView(t)
+}
+
+func (t *View) isKeyGrabbed() bool {
+	if t.Style != nil {
+		if st := t.Style(); st.KeyGrabbed != nil && st.KeyGrabbed() {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *View) shouldSuppressIME() bool {
+	if t.Style != nil {
+		if st := t.Style(); st.SuppressIME != nil && st.SuppressIME() {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *View) shouldSuppressText() bool {
+	if t.Style != nil {
+		if st := t.Style(); st.SuppressText != nil && st.SuppressText() {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *View) routeText(text string, commit func(string)) bool {
+	if t.Style != nil {
+		if st := t.Style(); st.RouteText != nil {
+			return st.RouteText(text, commit)
+		}
+	}
+	return false
+}
+
+func (t *View) commitDirectText(text string) {
+	if text == "" {
+		return
+	}
+	t.setIMEText(t.ime.text + text)
+	t.pairTyped()
+	t.flushText(false)
+}
 
 // OnPasteImage takes a paste of a clipboard holding an image and no text:
 // fn hands the image over and calls typed with the path to type.
@@ -438,7 +512,18 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		t.focused = ev.Kind == ggui.KeyFocus
-		t.conn.focusView(t.focused)
+		grabbed := t.isKeyGrabbed()
+		if t.focused {
+			t.heldByGrab = false
+			if !grabbed {
+				t.conn.focusView(true)
+			}
+		} else if grabbed {
+			t.heldByGrab = true
+		} else {
+			t.heldByGrab = false
+			t.conn.focusView(false)
+		}
 		t.blink = time.Time{}
 		if !t.focused {
 			t.imeSession.Confirm()
@@ -447,6 +532,19 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 		t.releaseAll()
 		t.conn.requestPaint()
 	case ggui.KeyText:
+		if t.shouldSuppressText() {
+			return
+		}
+		if t.routeText(ev.Text, t.commitDirectText) {
+			return
+		}
+		// While native IME is suppressed (for example during a bare-key
+		// non-exclusive modal mode), nativeIME.Typed is a no-op in running
+		// desktop apps (appRunning == true), so commit directly.
+		if t.shouldSuppressIME() {
+			t.commitDirectText(ev.Text)
+			return
+		}
 		// The IME session commits typed text itself where there is no
 		// platform IME, and leaves it to the IME where there is, so text is
 		// sent from one place either way.
@@ -455,6 +553,11 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 		t.flushText(false)
 	case ggui.KeyPress:
 		t.settleWindow()
+		if t.Style != nil {
+			if st := t.Style(); st.InterceptKey != nil && st.InterceptKey(ev) {
+				return
+			}
+		}
 		if t.chord(ev) {
 			return
 		}
@@ -667,7 +770,12 @@ func (t *View) HandleTick() bool {
 	}
 	t.tickText = t.ime.text
 	handled := false
-	if t.focused {
+	suppressIME := t.shouldSuppressIME()
+	if suppressIME && t.composing() {
+		t.imeSession.Confirm()
+		t.flushText(true)
+	}
+	if t.focused && !suppressIME {
 		// The IME's own edits show as they are made; see newIME.
 		handled, _ = t.imeSession.Update(t.caretBounds)
 	}
@@ -831,6 +939,11 @@ func (t *View) ConsumesKey(ev ggui.KeyEvent) bool { return ev.Kind == ggui.KeyPr
 // shortcut, so the terminal can decide whether Ctrl+C copies or interrupts.
 // Dedicated copy is claimed only with selected text, leaving ⌘C to the app otherwise.
 func (t *View) ClaimsChord(ev ggui.KeyEvent) bool {
+	if t.Style != nil {
+		if st := t.Style(); st.YieldChord != nil && st.YieldChord(ev) {
+			return ev.Key == ggui.KeyTab
+		}
+	}
 	switch {
 	case ev.Key == ggui.KeyTab, isPaste(ev), isSelectAll(ev):
 		return true

@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	metaspec "github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/wire/keymap"
 )
 
 // MinInterval is the minimum periodic timer interval accepted by mako.every.
@@ -149,6 +150,9 @@ func ValidateEvent(ev string) error {
 // "shortcuts" object (either a built-in window shortcut ID or "action:<id>").
 func ValidShortcutActionID(id string) bool {
 	if slices.Contains(BuiltinShortcutIDs, id) {
+		return true
+	}
+	if _, ok := keymap.LookupAction(id); ok {
 		return true
 	}
 	if customID, ok := strings.CutPrefix(id, ActionShortcutPrefix); ok {

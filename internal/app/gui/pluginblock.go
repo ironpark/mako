@@ -1519,6 +1519,29 @@ func (h guiBlockHost) WindowKey() any {
 	return h.sw
 }
 
+func (h guiBlockHost) YieldKey(ev ggui.KeyEvent) bool {
+	if h.m == nil {
+		return false
+	}
+	owner := ""
+	if h.sw != nil {
+		owner = h.sw.spaceID
+	}
+	return h.m.yieldKeyToKeymapFor(owner, ev)
+}
+
+func (h guiBlockHost) InterceptKey(ev ggui.KeyEvent) bool {
+	if h.m == nil || ev.Kind != ggui.KeyPress {
+		return false
+	}
+	owner := ""
+	if h.sw != nil {
+		owner = h.sw.spaceID
+	}
+	st := shortcutStateFor(h.m, owner)
+	return h.m.handleKeymapKeyEventFor(st.host, owner, st.actionLookup, ev)
+}
+
 func (h guiBlockHost) IsBundledPlugin(pluginID string) bool {
 	if h.m != nil {
 		return h.m.isBundledPlugin(pluginID)

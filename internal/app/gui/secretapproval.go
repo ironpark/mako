@@ -416,9 +416,12 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 
 	send := func() { m.answerSecretApproval(id, a) }
 	field := ggui.View(d.multiline, func(lines bool) ggui.Widget {
-		f := ui.TextField(d.text).Key("secret:" + a.GetId()).Password().
-			Placeholder(T("Type or paste the secret")).Name(T("Secret")).
-			BindDisabled(busy).OnSubmit(func(string) { send() })
+		f := m.bindKeymapTextField(
+			ui.TextField(d.text).Key("secret:"+a.GetId()).Password().
+				Placeholder(T("Type or paste the secret")).Name(T("Secret")).
+				BindDisabled(busy).OnSubmit(func(string) { send() }),
+			nil, nil,
+		)
 		if lines {
 			f = f.Lines(3)
 		}

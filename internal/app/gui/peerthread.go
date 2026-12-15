@@ -261,16 +261,19 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 			return widget.Box(muted(widget.Text(T("Update mako on this agent's node to write to it here.")).Size(12))).Pad(10, 12)
 		}
 		title := sessionTitle(s, m.sessions.titles()[peer])
-		field := ui.TextField(t.draft).Lines(2).
-			Placeholder(Tf("Message %s…", title)).
-			Name(T("Message to the agent")).
-			OnKey(func(ev ggui.KeyEvent) bool {
+		field := m.bindKeymapTextField(
+			ui.TextField(t.draft).Lines(2).
+				Placeholder(Tf("Message %s…", title)).
+				Name(T("Message to the agent")),
+			nil,
+			func(ev ggui.KeyEvent) bool {
 				if ev.Kind == ggui.KeyPress && (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt {
 					m.sendToPeer(id)
 					return true
 				}
 				return false
-			})
+			},
+		)
 		disabled := ggui.Derived(func() bool { return t.sending.Get() || strings.TrimSpace(t.draft.Get()) == "" })
 		mainTitle := id
 		if main, ok := sessionIn(m.sessions.list(), id); ok {

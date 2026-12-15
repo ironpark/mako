@@ -555,7 +555,7 @@ func (d *Daemon) serveAgentMCP(ctx context.Context, conn net.Conn) {
 	if d.projectAgents.resyncNeeded.Load() {
 		d.syncProjectAgentsLocked()
 	}
-	d.projectAgents.syncMu.Unlock()
+	d.unlockAndDrainProjectAgents()
 	defer d.projectAgents.untrackServer(peer, server)
 
 	ss, err := server.Connect(peer.ctx, &sdk.IOTransport{Reader: io.NopCloser(reader), Writer: conn, MaxLineLength: 1 << 20}, nil)

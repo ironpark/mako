@@ -683,12 +683,15 @@ func selectionBar(m *model, root fileRoot, path string, lines []*protocol.DiffLi
 	return widget.Column(hline(), widget.Box(widget.Row(
 		icon("send-horizontal").Size(14).Color(skin.Muted),
 		widget.TextOf(count).Size(12.5).Font(ggui.DefaultMonoFont()).NoWrap(),
-		widget.Expanded(ui.TextField(note).Placeholder(T("Note for the agent (optional)")).Name(T("Note for the agent")).
-			OnSubmit(func(string) {
-				if len(agents) > 0 {
-					send(agents[0].GetId())()
-				}
-			})),
+		widget.Expanded(m.bindKeymapTextField(
+			ui.TextField(note).Placeholder(T("Note for the agent (optional)")).Name(T("Note for the agent")).
+				OnSubmit(func(string) {
+					if len(agents) > 0 {
+						send(agents[0].GetId())()
+					}
+				}),
+			nil, nil,
+		)),
 		ui.Button(T("Add to review"), addToReview).Outline(),
 		target,
 		iconButton("x", T("Clear selection"), func() { sel.Set(noSel) }),

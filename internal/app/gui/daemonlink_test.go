@@ -523,14 +523,17 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	p.Setup(func() {
 		setup(m)
-		m.post = func(fn func()) {
-			posts.Add(1)
-			p.Post(fn)
-		}
 	})
 	defer p.Close()
 	defer m.shutdown()
 	p.Frame()
+	if m.ws.timer != nil {
+		m.ws.timer.Stop()
+	}
+	m.post = func(fn func()) {
+		posts.Add(1)
+		p.Post(fn)
+	}
 
 	pollBG := func() {
 		done := make(chan struct{})

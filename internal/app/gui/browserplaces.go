@@ -214,14 +214,18 @@ func columnButton(b *browser, label string, by sortColumn, align float64) ggui.W
 
 // filterField narrows the list to the names typed in it; Escape clears it.
 func filterField(b *browser) ggui.Widget {
-	input := widget.TextInput(b.Query).Placeholder(T("Filter")).Name(T("Filter files")).
-		Style(ggui.TextStyle{Size: 12.5}).OnKey(func(ev ggui.KeyEvent) bool {
-		if ev.Key == ggui.KeyEscape && ggui.Peek(b.Query) != "" {
-			b.Query.Set("")
-			return true
-		}
-		return false
-	})
+	input := b.m.bindKeymapTextInput(
+		widget.TextInput(b.Query).Placeholder(T("Filter")).Name(T("Filter files")).
+			Style(ggui.TextStyle{Size: 12.5}),
+		nil,
+		func(ev ggui.KeyEvent) bool {
+			if ev.Key == ggui.KeyEscape && ggui.Peek(b.Query) != "" {
+				b.Query.Set("")
+				return true
+			}
+			return false
+		},
+	)
 	clear := ggui.If(ggui.Map(b.Query, func(q string) bool { return q != "" }), func() ggui.Widget {
 		return ui.ButtonWith(icon("x").Size(12), func() { b.Query.Set("") }).Ghost().Pad(2).Radius(4).Name(T("Clear filter"))
 	})

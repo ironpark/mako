@@ -262,7 +262,10 @@ func (m *model) ompSubagentControls(id string, ref ompview.SubagentRef, row ggui
 			return widget.Box(widget.Text(text).Color(skin.DotDown).Size(12).Selectable()).Pad(4, 8)
 		}),
 		ggui.If(canAct, func() ggui.Widget {
-			input := ui.TextField(draft).Placeholder(T("Message for the subagent")).Name(T("Message for the subagent")).OnSubmit(func(string) { steer() })
+			input := m.bindKeymapTextField(
+				ui.TextField(draft).Placeholder(T("Message for the subagent")).Name(T("Message for the subagent")).OnSubmit(func(string) { steer() }),
+				nil, nil,
+			)
 			buttons := ggui.Reactive(func() ggui.Widget {
 				inFlight := busy.Get()
 				return widget.Row(

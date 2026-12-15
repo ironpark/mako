@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image/color"
+	goruntime "runtime"
 	"strings"
 	"unicode"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/hangul"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/keymap"
 )
 
 // A picker is a search over a list, as Zed's command palette and file
@@ -233,9 +235,17 @@ func hitText(s string, hits []int, fg color.Color) ggui.Widget {
 	return widget.RichText(spans...).NoWrap().Ellipsis()
 }
 
-// chordLabel is a chord such as "cmd+shift+p" as the platform writes it,
-// or the text as it is when it is not one.
+// chordLabel is a chord or '>' key sequence such as "cmd+shift+p" or
+// "ctrl+b>c" as the platform writes it, or the text as it is when it is not one.
 func chordLabel(chord string) string {
+	if seq, err := keymap.ParseSequence(chord); err == nil {
+		if len(seq.Steps) == 1 {
+			if ch, err := ggui.ParseChord(seq.Steps[0].String()); err == nil {
+				return ch.Label()
+			}
+		}
+		return seq.Label(goruntime.GOOS)
+	}
 	if ch, err := ggui.ParseChord(chord); err == nil {
 		return ch.Label()
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/keymap"
 )
 
 // prefs are the desktop app's own settings, kept apart from the daemon's
@@ -149,12 +150,30 @@ type prefs struct {
 	Teams []agentTeam `json:"teams,omitempty"`
 
 	// Shortcuts overrides default window keyboard shortcuts, keyed by
-	// shortcut action ID; see shortcuts.go.
+	// shortcut action ID; values may be single chords or '>' key sequences.
 	Shortcuts map[string]string `json:"shortcuts,omitempty"`
+	// KeySequences maps custom chords or multi-step '>' key sequences to
+	// actions or mode transitions (such as "mode:resize"); see shortcuts.go.
+	KeySequences map[string]string `json:"key_sequences,omitempty"`
+	// KeyModes defines named modal key modes (with exclusive and one_shot
+	// options) that exit cleanly on Escape; see shortcuts.go.
+	KeyModes map[string]keymap.ModeConfig `json:"key_modes,omitempty"`
+	// SequenceTimeoutMs configures how long a pending multi-step key sequence
+	// waits for the next chord before expiring (default 1500ms when 0).
+	SequenceTimeoutMs int `json:"sequence_timeout_ms,omitempty"`
 
 	// DismissedCrashAt records the Unix-millisecond timestamp of the most
 	// recent crash report whose recovery banner was dismissed.
 	DismissedCrashAt int64 `json:"dismissed_crash_at,omitempty"`
+}
+
+func (p prefs) keymapConfig() keymap.FileConfig {
+	return keymap.FileConfig{
+		Shortcuts:         p.Shortcuts,
+		KeySequences:      p.KeySequences,
+		KeyModes:          p.KeyModes,
+		SequenceTimeoutMs: p.SequenceTimeoutMs,
+	}
 }
 
 // Equal compares settings by value, projects included, so the prefs signal
@@ -336,7 +355,11 @@ func (p prefs) normalized() prefs {
 		}
 		p.Projects = projects
 	}
-	p.Shortcuts = normalizeShortcuts(p.Shortcuts)
+	normKM := normalizePrefsKeymap(p.keymapConfig())
+	p.Shortcuts = normKM.Shortcuts
+	p.KeySequences = normKM.KeySequences
+	p.KeyModes = normKM.KeyModes
+	p.SequenceTimeoutMs = normKM.SequenceTimeoutMs
 	return p
 }
 

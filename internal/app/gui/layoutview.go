@@ -98,7 +98,7 @@ func paneView(m *model, id int) ggui.Widget {
 	group := paneGroup(m, id)
 	// A press anywhere in it makes the pane current, whatever takes it, as
 	// focus coming into it does.
-	return paneWatch(widget.Column(
+	return paneWatchFor(m, paneRef{Key: m.ws.layoutKey, GroupID: id}, widget.Column(
 		paneTabBar(m, id, group),
 		hline(),
 		widget.Expanded(widget.Stack(paneBody(m, id, group), &paneGlow{on: func() bool {
@@ -155,6 +155,61 @@ func paneWatch(child ggui.Widget, current func()) ggui.Widget {
 				current()
 			}
 		})
+}
+
+func paneWatchFor(m *model, ref paneRef, child ggui.Widget, current func()) ggui.Widget {
+	return widget.Within(child).
+		OnDown(func(ggui.PointerEvent) {
+			m.layout.pendingPaneFocus = paneRef{}
+			m.layout.pendingPaneOwner = ""
+			m.layout.focusingPane = paneRef{}
+			current()
+		}).
+		OnFocus(func(in bool) {
+			if !in {
+				return
+			}
+			if fp := m.layout.focusingPane; fp != (paneRef{}) {
+				if fp != ref {
+					return
+				}
+				m.layout.focusingPane = paneRef{}
+			}
+			current()
+		})
+}
+
+var paneRefKey = ggui.NewEnvKey[paneRef]("pane ref")
+
+type paneFocusClaimer struct {
+	m     *model
+	child ggui.Widget
+	owner string
+	ref   paneRef
+	keys  []ggui.KeyHandler
+}
+
+func panePrimaryFocus(m *model, child ggui.Widget) ggui.Widget {
+	return &paneFocusClaimer{m: m, child: child}
+}
+
+func (w *paneFocusClaimer) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	w.owner, _ = env.Get(windowOwnerKey)
+	w.ref, _ = env.Get(paneRefKey)
+	return w.child.Layout(c, env)
+}
+
+func (w *paneFocusClaimer) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if dst == nil {
+		w.child.Paint(nil, r)
+		return
+	}
+	mark := dst.HitMark()
+	dst.Paint(w.child, r)
+	w.keys = dst.KeysSince(mark, w.keys[:0])
+	if len(w.keys) > 0 && w.m.consumePaneKeyboardFocus(w.owner, w.ref) {
+		dst.RequestFocus(w.keys[0])
+	}
 }
 
 // paneTabBar is a pane's tabs, which drag to reorder, to another pane or to
@@ -653,8 +708,14 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			return sessionView(m, p.ID, id)
 		}
 	})
+	provided := ggui.Provide(paneRefKey, paneRef{Key: m.ws.layoutKey, GroupID: id}, ggui.View(current, func(p pane) ggui.Widget {
+		if !p.Ready {
+			return content
+		}
+		return panePrimaryFocus(m, content)
+	}))
 	return widget.Stack(
-		content,
+		provided,
 		ggui.If(m.layout.Dragging, func() ggui.Widget { return newDropZones(m, id) }),
 	).Expand()
 }
