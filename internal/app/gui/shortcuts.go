@@ -38,6 +38,7 @@ var shortcutList = []shortcutSpec{
 	{ID: "deny_approval", Chord: "cmd+.", Action: "Deny the approval asked for"},
 	{ID: "toggle_sidebar", Chord: "cmd+b", Action: "Toggle sidebar"},
 	{ID: "toggle_details", Chord: "cmd+shift+d", Action: "Toggle details panel"},
+	{ID: "toggle_pane_zoom", Chord: "cmd+shift+m", Action: "Toggle pane zoom"},
 	{ID: "open_settings", Chord: "cmd+,", Action: "Open settings"},
 	{ID: "quick_open", Chord: "cmd+p", Action: "Go to file"},
 	{ID: "search_project", Chord: "cmd+shift+f", Action: "Search the project"},
@@ -356,6 +357,8 @@ func (m *model) shortcutAction(id string) func() {
 		return func() { ggui.Toggle(m.chrome.SidebarOpen) }
 	case "toggle_details":
 		return func() { ggui.Toggle(m.chrome.DetailsOpen) }
+	case "toggle_pane_zoom":
+		return m.toggleCurrentPaneZoom
 	case "open_settings":
 		return func() { m.openSettings("") }
 	case "quick_open":

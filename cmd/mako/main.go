@@ -29,10 +29,10 @@ import (
 const usage = `mako - manage terminal agents across your computers
 
 Usage:
-  mako nodes                        list daemons on the mesh
+  mako nodes [--json]               list daemons on the mesh
   mako addrs                        print this daemon's IVNP addresses (.b32.i2p and
                                      local hints), to list as another's peer
-  mako ls                           list agent sessions
+  mako ls [--json]                  list agent sessions
   mako run [-worktree] [-branch <name>] [-setup-sync] [-auto-name] [-wait] [-timeout <dur>] <agent>[:<profile>] [-- args...]
                                      start an agent or shell and attach (or wait for exit with -wait)
   mako attach <session-id>          attach to a running session
@@ -54,7 +54,11 @@ Usage:
   mako rename <session-id> [name]   name a session (no name clears it)
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
-  mako agents                       list agents and profiles this node can launch
+  mako agents [--json]              list agents and profiles this node can launch
+  mako layout [show|split|focus|zoom|move|swap|resize] [options]
+                                     inspect or arrange workspace panes and splits
+  mako events [--json] [--type <types>] [--session <id>] [--node <node>] [--limit <n>]
+                                     stream live daemon, session, and layout lifecycle events
   mako skill [status|setup|remove] [-agent <name>] [--all] [--force] [--json]
                                      manage Mako skills and startup hooks for external agents
   mako whoami [--json]              show active node, connection mode, session, and project context
@@ -63,7 +67,7 @@ Usage:
   mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
 Daemon (local background daemon lifecycle):
-  mako daemon [status]              show local daemon status, PID, socket, and log path
+  mako daemon [status] [--json]     show local daemon status, PID, socket, and log path
   mako daemon start                 start the local daemon in the background
   mako daemon stop [--if-idle] [-kill-sessions] [-force] [--json]
                                      stop the local daemon gracefully (or only when idle with --if-idle)
@@ -75,7 +79,7 @@ Daemon (local background daemon lifecycle):
                                      disable and remove the makod OS service
 
 Projects:
-  mako projects [list]              list workspace projects
+  mako projects [list] [--json]     list workspace projects
   mako projects add <path|git-url> [-name <name>] [-dir <base-dir>] [-folder <name>] [-space <space>]
                                      add a local folder or clone a Git URL as a project
   mako projects dirs [add <path>|remove <path>|default <path>]
@@ -227,6 +231,10 @@ Flags:
 `
 
 func main() {
+	rawArgs := os.Args[1:]
+	wantJSON := argsWantJSON(rawArgs)
+
+	flag.CommandLine.Init("mako", flag.ContinueOnError)
 	daemonAddr := flag.String("daemon", "", "the daemon's socket")
 	noAutostart := flag.Bool("no-autostart", false, "do not start the local daemon automatically when unreachable")
 	nodeID := flag.String("node", "", "target node ID")
@@ -237,24 +245,64 @@ func main() {
 	waitExit := flag.Bool("wait", false, "with run, wait for the session to exit and return its exit status")
 	var devices deviceFlag
 	flag.Var(&devices, "device", "a device to borrow for the session")
-	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
-	flag.Parse()
+	if wantJSON {
+		flag.CommandLine.SetOutput(io.Discard)
+		flag.Usage = func() {}
+	} else {
+		flag.CommandLine.SetOutput(os.Stderr)
+		flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	}
+	if err := flag.CommandLine.Parse(rawArgs); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			if wantJSON {
+				fmt.Fprint(os.Stdout, usage)
+			}
+			os.Exit(0)
+		}
+		if wantJSON {
+			os.Exit(renderCLIError(os.Stderr, usageError(err), true))
+		}
+		os.Exit(exitUsage)
+	}
 
 	args := flag.Args()
 	if len(args) == 0 {
-		flag.Usage()
-		os.Exit(2)
+		if wantJSON {
+			os.Exit(renderCLIError(os.Stderr, usageErrorf("missing command"), true))
+		}
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(exitUsage)
 	}
 
 	if err := run(args, *daemonAddr, !*noAutostart, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), *setupSync, *waitExit, devices); err != nil {
-		if exitErr, ok := errors.AsType[*exitCodeError](err); ok {
-			if exitErr.msg != "" {
-				fmt.Fprintln(os.Stderr, "mako:", protocol.Printable(exitErr.msg))
-			}
-			os.Exit(exitErr.code)
-		}
-		fmt.Fprintln(os.Stderr, "mako:", protocol.Printable(err.Error()))
-		os.Exit(1)
+		os.Exit(renderCLIError(os.Stderr, err, wantJSON))
+	}
+}
+
+func maybeHandleOfflineHelp(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
+	}
+	switch args[0] {
+	case "-h", "-help", "--help", "help":
+		_, err := io.WriteString(stdout, usage)
+		return true, err
+	case "layout":
+		return layoutHelpIfRequested(args[1:], stdout)
+	case "events":
+		return eventsHelpIfRequested(args[1:], stdout)
+	case "ls":
+		return lsHelpIfRequested(args[1:], stdout)
+	case "nodes":
+		return nodesHelpIfRequested(args[1:], stdout)
+	case "projects":
+		return projectsHelpIfRequested(args[1:], stdout)
+	case "routines":
+		return routinesHelpIfRequested(args[1:], stdout)
+	case "agents":
+		return agentsHelpIfRequested(args[1:], stdout)
+	default:
+		return false, nil
 	}
 }
 
@@ -293,6 +341,9 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	if args[0] == "projects" && len(args) > 1 && args[1] == "dirs" {
 		return projectsDirs(args[2:])
 	}
+	if handled, err := maybeHandleOfflineHelp(args, os.Stdout); handled {
+		return err
+	}
 	if args[0] == "ssh" {
 		return sshCmd(args[1:])
 	}
@@ -312,10 +363,7 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 
 	if args[0] == "agents" {
-		for _, target := range agentspec.Targets(cfg.Agents) {
-			fmt.Println(target)
-		}
-		return nil
+		return listAgentsCmd(cfg, args[1:], os.Stdout)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -335,11 +383,15 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	case "routines":
 		return routinesCmd(ctx, c, nodeID, args[1:], os.Stdout)
 	case "nodes":
-		return listNodes(ctx, c)
+		return listNodesCmd(ctx, c, args[1:], os.Stdout, os.Stderr)
 	case "addrs":
 		return printAddrs(c.Node())
 	case "ls":
-		return listSessions(ctx, c)
+		return listSessionsCmd(ctx, c, args[1:], os.Stdout)
+	case "layout":
+		return layoutCmd(ctx, c, nodeID, project, args[1:], os.Stdout)
+	case "events":
+		return eventsCmd(ctx, c, nodeID, args[1:], os.Stdout)
 	case "run":
 		runOpts, err := parseRunCmdArgs(args[1:], useWorktree, branch, setupSync, waitExit)
 		if err != nil {
@@ -457,7 +509,7 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	case "projects":
 		return projectsCmd(ctx, c, cfg, nodeID, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q", args[0])
+		return usageErrorf("unknown command %q", args[0])
 	}
 }
 
@@ -476,6 +528,9 @@ func parseAllowArgs(args []string) (node string, owner bool, note string, err er
 	}
 	pos, err := parseInterleaved(fs, flagArgs)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_ = writeFlagUsage(os.Stdout, "Usage: mako allow [--owner] <node> [note...]", fs)
+		}
 		return "", false, "", err
 	}
 	pos = append(pos, tail...)
@@ -493,20 +548,20 @@ func dialOrStartDaemon(ctx context.Context, daemonAddr string, autoStart bool, s
 		return c, nil
 	}
 	if !autoStart || daemonAddr != "" || os.Getenv("MAKO_NO_AUTOSTART") == "1" {
-		return nil, fmt.Errorf("cannot reach daemon (start it with `mako daemon start` or `makod`): %w", err)
+		return nil, unreachableErrorf("cannot reach daemon (start it with `mako daemon start` or `makod`): %w", err)
 	}
 	fmt.Fprintln(stderr, "mako: starting local daemon...")
 	startCtx, startCancel := context.WithTimeout(ctx, 15*time.Second)
 	_, startErr := daemonctl.Start(startCtx, localDaemonStartOptions(""))
 	startCancel()
 	if startErr != nil {
-		return nil, fmt.Errorf("cannot reach daemon (%v) and failed to start local daemon: %w", err, startErr)
+		return nil, unreachableErrorf("cannot reach daemon (%v) and failed to start local daemon: %w", err, startErr)
 	}
 	retryCtx, retryCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer retryCancel()
 	c, retryErr := client.Dial(retryCtx, daemonAddr)
 	if retryErr != nil {
-		return nil, fmt.Errorf("daemon started, but could not connect: %w", retryErr)
+		return nil, unreachableErrorf("daemon started, but could not connect: %w", retryErr)
 	}
 	return c, nil
 }
@@ -526,31 +581,7 @@ func sessionNode(ctx context.Context, c *client.Client, nodeID, sessionID string
 			return s.GetNodeId(), nil
 		}
 	}
-	return "", fmt.Errorf("unknown session %q", sessionID)
-}
-
-func listNodes(ctx context.Context, c *client.Client) error {
-	nodes, err := c.Nodes(ctx)
-	if err != nil {
-		return err
-	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tPLATFORM\tADDRESS\tVIA\tACCESS\tLAST SEEN")
-	for _, n := range nodes {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", short(n.GetId()), n.GetName(), n.Platform(), n.GetAddr(), n.GetSource(), trustLabel(n, nodes), ago(protocol.TimeOf(n.GetLastSeen())))
-	}
-	if err := w.Flush(); err != nil {
-		return err
-	}
-	for _, n := range nodes {
-		if note := outdatedNote(n); note != "" {
-			fmt.Fprintln(os.Stderr, note)
-		}
-		if note := legacyDaemonNote(n); note != "" {
-			fmt.Fprintln(os.Stderr, note)
-		}
-	}
-	return nil
+	return "", notFoundErrorf("unknown session %q", sessionID)
 }
 
 // outdatedNote warns of an SSH host whose running makod is older than the
@@ -615,6 +646,9 @@ func findNode(ctx context.Context, c *client.Client, ref string) (string, error)
 		return "", err
 	}
 	id, n := matchNode(nodes, ref)
+	if n == 0 {
+		return "", notFoundErrorf("unknown node %q", ref)
+	}
 	if n != 1 {
 		return "", fmt.Errorf("no single node %q", ref)
 	}
@@ -782,47 +816,6 @@ func printAddrs(node *protocol.Node) error {
 	}
 	for _, a := range node.DialAddrs() {
 		fmt.Println(a)
-	}
-	return nil
-}
-
-func listSessions(ctx context.Context, c *client.Client) error {
-	sessions, err := c.Sessions(ctx)
-	if err != nil {
-		return err
-	}
-	if len(sessions) == 0 {
-		fmt.Println("no sessions")
-		return nil
-	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "SESSION\tNODE\tAGENT\tNAME\tPROJECT\tSTATE\tUPTIME")
-	var authSessions []*protocol.SessionInfo
-	for _, s := range sessions {
-		name := s.GetName()
-		if name == "" {
-			name = "-"
-		}
-		state := string(s.GetState())
-		if s.GetAuthError() != nil {
-			state += " (auth required)"
-			authSessions = append(authSessions, s)
-		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			s.GetId(), short(s.GetNodeId()), agentspec.Target(s.GetAgent(), s.GetProfile()), name, s.GetProject(), state, ago(protocol.TimeOf(s.GetStartedAt())))
-	}
-	if err := w.Flush(); err != nil {
-		return err
-	}
-	if len(authSessions) > 0 {
-		fmt.Println()
-		for _, s := range authSessions {
-			ae := s.GetAuthError()
-			fmt.Printf("auth required [%s %s]: %s\n", s.GetId(), s.GetAgent(), ae.GetSummary())
-			if ae.GetGuidance() != "" {
-				fmt.Printf("  %s\n", ae.GetGuidance())
-			}
-		}
 	}
 	return nil
 }
@@ -1019,7 +1012,7 @@ func goalCmd(ctx context.Context, c *client.Client, nodeID string, args []string
 			printGoalStatus(s.GetGoal())
 			return nil
 		}
-		return fmt.Errorf("unknown session %q", sessionID)
+		return notFoundErrorf("unknown session %q", sessionID)
 	}
 	var err error
 	if nodeID, err = sessionNode(ctx, c, nodeID, sessionID); err != nil {
