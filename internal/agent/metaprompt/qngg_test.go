@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/ironpark/qngg/aot"
 )
 
 type barrierHost struct {
@@ -257,6 +259,12 @@ func TestMetaPromptAOTHotLoopAndRegex(t *testing.T) {
 	prevDir := getCacheDir()
 	SetCacheDir(dir)
 	t.Cleanup(func() { SetCacheDir(prevDir) })
+	// RegExp compilation can write to the cache after the runtime closes.
+	defer func() {
+		if err := aot.FlushRegExpJIT(t.Context()); err != nil {
+			t.Errorf("flush RegExp JIT cache: %v", err)
+		}
+	}()
 
 	src := "```js\n" +
 		"function calc(x) { let s = 0; for (let i = 0; i < 8; i++) s += x + i; return s; }\n" +
