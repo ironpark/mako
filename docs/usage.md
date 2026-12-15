@@ -42,6 +42,9 @@ mako -device pixel run claude # ...or give it to an agent
 mako access                   # this machine's key, requests, and the keys let in
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
+mako open <url|path|node:path> # open URL or file locally (auto-tunnels remote localhost)
+eval "$(mako open --env)"     # set BROWSER=mako-open for CLI OAuth flows
+mako cp [-rp] <src>... <dst>  # atomic scp-style file & directory copy across nodes
 mako whoami [--json]          # current node, connection mode, session, and project
 mako doctor [--json] [--ssh] [--bundle diag.zip] [--anonymize]
                               # health checks, recent crash reports, and secret-redacted diagnostic bundle
@@ -1388,3 +1391,69 @@ mako skips its commands, in the window you are in. If the file changes
 before you trust it, mako refuses the trust, and the dialog offers Reload
 to show the file as it reads now. The trust is kept on the machine of the
 repository, in `repo-trust.json` in its configuration folder.
+
+## Remote browser (`mako open`) and file copy (`mako cp`)
+
+### Opening URLs, OAuth flows, and files (`mako open`)
+
+`mako open` launches URLs and files in your local client's default browser or
+desktop application, even when invoked inside a remote session over the Mako
+mesh or an SSH host.
+
+Sessions started by `makod` automatically export `BROWSER=mako-open` whenever
+`BROWSER` is unset (via a single-word `mako-open` helper shim placed on session
+`PATH`), so CLI tools that launch browser OAuth flows directly or via shell
+(`gh auth login`, `gcloud auth login`, `npm login`, Python `webbrowser`,
+`xdg-open` fallbacks, etc.) open directly on your connected laptop (`mako-gui`,
+`mako attach`, or `mako open --listen`). You can also configure standalone
+shells with:
+
+```sh
+eval "$(mako open --env)"               # POSIX sh / bash / zsh
+mako open --env --shell fish | source   # Fish
+mako open --env --shell pwsh | Invoke-Expression # PowerShell
+```
+
+When a remote session (or `mako open --node <remote-node> <url>`) opens a
+loopback URL (`http://localhost:<port>/...`, `127.0.0.1`, or `[::1]`) or an
+external OAuth authorize URL carrying a loopback `redirect_uri`:
+
+- Mako automatically opens a local loopback TCP forwarder tunneling through the
+  mesh to `<remote-node>:<port>`.
+- It binds `127.0.0.1:<port>` (and `[::1]:<port>` when IPv6 is enabled) whenever
+  that port is free locally so OAuth `redirect_uri=http://localhost:<port>/callback`
+  parameters work byte-for-byte unchanged, falling back to a free local port and
+  rewriting the callback port only when `<port>` is already occupied on your
+  client machine.
+- Forwarded listeners close automatically after 5 minutes of inactivity
+  (configurable via `--tunnel-timeout <dur>` or kept open with `--wait`; pass
+  `--no-tunnel` to disable loopback forwarding).
+
+When `mako open` targets a remote file (`mako open build-box:~/docs/spec.pdf`,
+`mako open ssh:prod:/var/log/app.log`, or `mako open ./notes.md` inside a remote
+session), the client downloads the file (up to 64 MiB) into a `0700` local
+temporary folder preserving its base filename. Passive media, document, and
+plain-text extensions (`.pdf`, `.png`, `.jpg`, `.gif`, `.webp`, `.txt`, `.md`,
+`.log`, `.csv`, `.json`, etc.) open directly, while executable, script, or
+handler extensions are safely revealed in the OS file manager instead of
+executed unless `--allow-unsafe` is passed.
+
+### Atomic cross-node file and directory copy (`mako cp`)
+
+`mako cp` copies files and directories across local paths and `<node>:<path>`
+endpoints (`local -> remote`, `remote -> local`, `remoteA -> remoteB`, and
+`local -> local`), expanding `~/` against each remote node's home directory and
+treating Windows drive paths (`C:\...`, `C:/...`) as local paths:
+
+```sh
+mako cp ./artifact.tar.gz build-box:~/releases/
+mako cp build-box:/var/log/app.log ./app.log
+mako cp -r laptop:~/project/dist prod:/srv/www/dist
+mako cp --json box-a:~/out.bin box-b:/tmp/out.bin
+```
+
+Every file destination (local or remote) is written in chunks to a sibling
+`.mako-cp-*.tmp` file in the destination directory and atomically renamed into
+place only after the full byte count is verified; on any mid-transfer failure,
+the temporary file is removed and any pre-existing destination file remains
+untouched.

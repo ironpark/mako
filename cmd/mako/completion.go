@@ -476,6 +476,52 @@ var cliCommandCatalog = []cliCommandSpec{
 		},
 	},
 	{
+		Name:        "open",
+		Summary:     "Open a URL or file on the local client (auto-tunnels remote localhost)",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "env", Summary: "Print shell export setting BROWSER=mako-open", DoubleDash: true},
+			{
+				Name:       "shell",
+				ValueName:  "shell",
+				Summary:    "Shell syntax for --env: sh, fish, or pwsh",
+				DoubleDash: true,
+				Value: valueSpec{
+					Choices: []completionItem{
+						{Value: "sh", Description: "POSIX sh / bash / zsh syntax"},
+						{Value: "fish", Description: "Fish shell syntax"},
+						{Value: "pwsh", Description: "PowerShell syntax"},
+					},
+				},
+			},
+			{Name: "listen", Summary: "Listen for remote session open events and launch them locally", DoubleDash: true},
+			{Name: "session", ValueName: "id", Summary: "Restrict --listen to a specific session ID", DoubleDash: true},
+			{Name: "node", ValueName: "node", Summary: "Open target originating from a remote node", DoubleDash: true},
+			{Name: "no-tunnel", Summary: "Disable automatic localhost port forwarding", DoubleDash: true},
+			{Name: "allow-unsafe", Summary: "Open non-passive remote file types directly with OS handler", DoubleDash: true},
+			{Name: "wait", Summary: "Keep running while forwarded localhost tunnels remain active", DoubleDash: true},
+			{Name: "tunnel-timeout", ValueName: "dur", Summary: "Idle timeout for auto-forwarded localhost tunnels", DoubleDash: true},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Args: []cliArgSpec{
+			{Name: "target", Value: fileValue, Variadic: true},
+		},
+	},
+	{
+		Name:        "cp",
+		Summary:     "Copy files and directories atomically across local and <node>:<path> endpoints",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "r", Summary: "Copy directories recursively"},
+			{Name: "R", Summary: "Copy directories recursively"},
+			{Name: "p", Summary: "Preserve file permissions and modification times"},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Args: []cliArgSpec{
+			{Name: "path", Value: fileValue, Variadic: true},
+		},
+	},
+	{
 		Name:    "skill",
 		Summary: "Manage Mako skills and startup hooks for external agents",
 		Subcommands: []cliCommandSpec{

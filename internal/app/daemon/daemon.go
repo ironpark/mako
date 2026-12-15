@@ -111,6 +111,7 @@ type Daemon struct {
 	secretAsks      secretAsks         // the secrets agents ask the user for, waiting; see agent_secrets.go
 	secrets         sessionSecrets     // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
 	reqEnv          sessionRequestEnvs // ephemeral OpenSession.Env held in memory alone; see req_env.go
+	openTargets     openTargetHub      // remote URL/file open subscribers and peer watches; see open_targets.go
 	routines        routineRunner      // the routines' files and the runs they start; see routines.go
 	peers           *peerTable
 	ssh             *sshManager
@@ -599,6 +600,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.ssh.start(ctx, run, cfg.SSHHosts)
 	defer d.ssh.close()
+	defer d.openTargets.closeAndWait()
 	d.syncPprof()
 	defer d.pprof.close()
 	d.ln, err = transport.Listen(socket)
@@ -835,7 +837,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeOpenSession, protocol.TypeCloseSess, protocol.TypeRenameSess,
 		protocol.TypeListCommands, protocol.TypeAttach,
 		protocol.TypeWatchFiles, protocol.TypeListDir, protocol.TypeReadFile, protocol.TypeWriteFile, protocol.TypeStageFile,
-		protocol.TypeTunnel,
+		protocol.TypeTunnel, protocol.TypeOpenTarget, protocol.TypeWatchOpenTargets,
 		protocol.TypeForwardDial, protocol.TypeRemoteForwardListen, protocol.TypeRemoteForwardAccept,
 		protocol.TypeDetectSessionPorts, protocol.TypeForwardSSHAgent,
 		protocol.TypeListDevices, protocol.TypeBorrow, protocol.TypeGiveBack, protocol.TypeListLeases,
@@ -970,6 +972,12 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleDetectSessionPorts(ctx, stream, env)
 	case protocol.TypeForwardSSHAgent:
 		return d.handleForwardSSHAgent(ctx, stream, env)
+
+	case protocol.TypeOpenTarget:
+		return d.handleOpenTarget(ctx, stream, env, fromPeer)
+
+	case protocol.TypeWatchOpenTargets:
+		return d.handleWatchOpenTargets(ctx, stream, env, fromPeer)
 
 	case protocol.TypeListDevices:
 		return d.handleListDevices(ctx, stream, env, fromPeer)

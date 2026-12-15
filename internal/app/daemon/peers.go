@@ -183,7 +183,7 @@ func isFramedRelay(typ protocol.Type) bool {
 	switch typ {
 	case protocol.TypeAttach, protocol.TypeWatchBlock, protocol.TypeWatchChat, protocol.TypeWatchMessages,
 		protocol.TypeSubscribeSession, protocol.TypeWatchFiles, protocol.TypeWaitSession,
-		protocol.TypeRemoteForwardListen:
+		protocol.TypeWatchOpenTargets, protocol.TypeRemoteForwardListen:
 		return true
 	default:
 		return false

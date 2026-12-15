@@ -226,6 +226,10 @@ public  final class Envelope extends
     SESSION_PROCESSES(243),
     KILL_SESSION_PROCESS(244),
     KILL_SESSION_PROCESS_RESULT(245),
+    OPEN_TARGET(250),
+    OPEN_TARGET_RESULT(251),
+    WATCH_OPEN_TARGETS(252),
+    OPEN_TARGET_EVENT(253),
     RUN_DOCTOR(260),
     DOCTOR_REPORT(261),
     EXPORT_DIAGNOSTIC_BUNDLE(262),
@@ -453,6 +457,10 @@ public  final class Envelope extends
         case 243: return SESSION_PROCESSES;
         case 244: return KILL_SESSION_PROCESS;
         case 245: return KILL_SESSION_PROCESS_RESULT;
+        case 250: return OPEN_TARGET;
+        case 251: return OPEN_TARGET_RESULT;
+        case 252: return WATCH_OPEN_TARGETS;
+        case 253: return OPEN_TARGET_EVENT;
         case 260: return RUN_DOCTOR;
         case 261: return DOCTOR_REPORT;
         case 262: return EXPORT_DIAGNOSTIC_BUNDLE;
@@ -11448,6 +11456,226 @@ public  final class Envelope extends
    */
   private void clearKillSessionProcessResult() {
     if (bodyCase_ == 245) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int OPEN_TARGET_FIELD_NUMBER = 250;
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOpenTarget() {
+    return bodyCase_ == 250;
+  }
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OpenTarget getOpenTarget() {
+    if (bodyCase_ == 250) {
+       return (dev.ironpark.mako.v2.OpenTarget) body_;
+    }
+    return dev.ironpark.mako.v2.OpenTarget.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  private void setOpenTarget(dev.ironpark.mako.v2.OpenTarget value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 250;
+  }
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  private void mergeOpenTarget(dev.ironpark.mako.v2.OpenTarget value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 250 &&
+        body_ != dev.ironpark.mako.v2.OpenTarget.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OpenTarget.newBuilder((dev.ironpark.mako.v2.OpenTarget) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 250;
+  }
+  /**
+   * <pre>
+   * Remote URL and file open forwarding (mako open / $BROWSER).
+   * </pre>
+   *
+   * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+   */
+  private void clearOpenTarget() {
+    if (bodyCase_ == 250) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int OPEN_TARGET_RESULT_FIELD_NUMBER = 251;
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOpenTargetResult() {
+    return bodyCase_ == 251;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OpenTargetResult getOpenTargetResult() {
+    if (bodyCase_ == 251) {
+       return (dev.ironpark.mako.v2.OpenTargetResult) body_;
+    }
+    return dev.ironpark.mako.v2.OpenTargetResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  private void setOpenTargetResult(dev.ironpark.mako.v2.OpenTargetResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 251;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  private void mergeOpenTargetResult(dev.ironpark.mako.v2.OpenTargetResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 251 &&
+        body_ != dev.ironpark.mako.v2.OpenTargetResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OpenTargetResult.newBuilder((dev.ironpark.mako.v2.OpenTargetResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 251;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+   */
+  private void clearOpenTargetResult() {
+    if (bodyCase_ == 251) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int WATCH_OPEN_TARGETS_FIELD_NUMBER = 252;
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  @java.lang.Override
+  public boolean hasWatchOpenTargets() {
+    return bodyCase_ == 252;
+  }
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.WatchOpenTargets getWatchOpenTargets() {
+    if (bodyCase_ == 252) {
+       return (dev.ironpark.mako.v2.WatchOpenTargets) body_;
+    }
+    return dev.ironpark.mako.v2.WatchOpenTargets.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  private void setWatchOpenTargets(dev.ironpark.mako.v2.WatchOpenTargets value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 252;
+  }
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  private void mergeWatchOpenTargets(dev.ironpark.mako.v2.WatchOpenTargets value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 252 &&
+        body_ != dev.ironpark.mako.v2.WatchOpenTargets.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.WatchOpenTargets.newBuilder((dev.ironpark.mako.v2.WatchOpenTargets) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 252;
+  }
+  /**
+   * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+   */
+  private void clearWatchOpenTargets() {
+    if (bodyCase_ == 252) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int OPEN_TARGET_EVENT_FIELD_NUMBER = 253;
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOpenTargetEvent() {
+    return bodyCase_ == 253;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OpenTargetEvent getOpenTargetEvent() {
+    if (bodyCase_ == 253) {
+       return (dev.ironpark.mako.v2.OpenTargetEvent) body_;
+    }
+    return dev.ironpark.mako.v2.OpenTargetEvent.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  private void setOpenTargetEvent(dev.ironpark.mako.v2.OpenTargetEvent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 253;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  private void mergeOpenTargetEvent(dev.ironpark.mako.v2.OpenTargetEvent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 253 &&
+        body_ != dev.ironpark.mako.v2.OpenTargetEvent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OpenTargetEvent.newBuilder((dev.ironpark.mako.v2.OpenTargetEvent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 253;
+  }
+  /**
+   * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+   */
+  private void clearOpenTargetEvent() {
+    if (bodyCase_ == 253) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -22955,6 +23183,222 @@ public  final class Envelope extends
 
     /**
      * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOpenTarget() {
+      return instance.hasOpenTarget();
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OpenTarget getOpenTarget() {
+      return instance.getOpenTarget();
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    public Builder setOpenTarget(dev.ironpark.mako.v2.OpenTarget value) {
+      copyOnWrite();
+      instance.setOpenTarget(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    public Builder setOpenTarget(
+        dev.ironpark.mako.v2.OpenTarget.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOpenTarget(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    public Builder mergeOpenTarget(dev.ironpark.mako.v2.OpenTarget value) {
+      copyOnWrite();
+      instance.mergeOpenTarget(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Remote URL and file open forwarding (mako open / $BROWSER).
+     * </pre>
+     *
+     * <code>.mako.v2.OpenTarget open_target = 250 [json_name = "openTarget"];</code>
+     */
+    public Builder clearOpenTarget() {
+      copyOnWrite();
+      instance.clearOpenTarget();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOpenTargetResult() {
+      return instance.hasOpenTargetResult();
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OpenTargetResult getOpenTargetResult() {
+      return instance.getOpenTargetResult();
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    public Builder setOpenTargetResult(dev.ironpark.mako.v2.OpenTargetResult value) {
+      copyOnWrite();
+      instance.setOpenTargetResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    public Builder setOpenTargetResult(
+        dev.ironpark.mako.v2.OpenTargetResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOpenTargetResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    public Builder mergeOpenTargetResult(dev.ironpark.mako.v2.OpenTargetResult value) {
+      copyOnWrite();
+      instance.mergeOpenTargetResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetResult open_target_result = 251 [json_name = "openTargetResult"];</code>
+     */
+    public Builder clearOpenTargetResult() {
+      copyOnWrite();
+      instance.clearOpenTargetResult();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    @java.lang.Override
+    public boolean hasWatchOpenTargets() {
+      return instance.hasWatchOpenTargets();
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.WatchOpenTargets getWatchOpenTargets() {
+      return instance.getWatchOpenTargets();
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    public Builder setWatchOpenTargets(dev.ironpark.mako.v2.WatchOpenTargets value) {
+      copyOnWrite();
+      instance.setWatchOpenTargets(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    public Builder setWatchOpenTargets(
+        dev.ironpark.mako.v2.WatchOpenTargets.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWatchOpenTargets(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    public Builder mergeWatchOpenTargets(dev.ironpark.mako.v2.WatchOpenTargets value) {
+      copyOnWrite();
+      instance.mergeWatchOpenTargets(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WatchOpenTargets watch_open_targets = 252 [json_name = "watchOpenTargets"];</code>
+     */
+    public Builder clearWatchOpenTargets() {
+      copyOnWrite();
+      instance.clearWatchOpenTargets();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOpenTargetEvent() {
+      return instance.hasOpenTargetEvent();
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OpenTargetEvent getOpenTargetEvent() {
+      return instance.getOpenTargetEvent();
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    public Builder setOpenTargetEvent(dev.ironpark.mako.v2.OpenTargetEvent value) {
+      copyOnWrite();
+      instance.setOpenTargetEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    public Builder setOpenTargetEvent(
+        dev.ironpark.mako.v2.OpenTargetEvent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOpenTargetEvent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    public Builder mergeOpenTargetEvent(dev.ironpark.mako.v2.OpenTargetEvent value) {
+      copyOnWrite();
+      instance.mergeOpenTargetEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OpenTargetEvent open_target_event = 253 [json_name = "openTargetEvent"];</code>
+     */
+    public Builder clearOpenTargetEvent() {
+      copyOnWrite();
+      instance.clearOpenTargetEvent();
+      return this;
+    }
+
+    /**
+     * <pre>
      * Node health diagnostics, crash summaries, and redacted diagnostic bundle export.
      * </pre>
      *
@@ -23803,6 +24247,10 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SessionProcesses.class,
             dev.ironpark.mako.v2.KillSessionProcess.class,
             dev.ironpark.mako.v2.KillSessionProcessResult.class,
+            dev.ironpark.mako.v2.OpenTarget.class,
+            dev.ironpark.mako.v2.OpenTargetResult.class,
+            dev.ironpark.mako.v2.WatchOpenTargets.class,
+            dev.ironpark.mako.v2.OpenTargetEvent.class,
             dev.ironpark.mako.v2.RunDoctor.class,
             dev.ironpark.mako.v2.DoctorReport.class,
             dev.ironpark.mako.v2.ExportDiagnosticBundle.class,
@@ -23817,7 +24265,7 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.ForwardSSHAgent.class,
           };
           java.lang.String info =
-              "\u0000\u00d6\u0001\u0000\u0001\u011b\u00d6\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00da\u0001\u0000\u0001\u011b\u00da\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -23844,9 +24292,10 @@ public  final class Envelope extends
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
               "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000\u00e9<\u0000\u00ea<\u0000" +
               "\u00eb<\u0000\u00ec<\u0000\u00ed<\u0000\u00ee<\u0000\u00ef<\u0000\u00f0<\u0000\u00f1" +
-              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u0104<\u0000\u0105<\u0000" +
-              "\u0106<\u0000\u0107<\u0000\u0114<\u0000\u0115<\u0000\u0116<\u0000\u0117<\u0000\u0118" +
-              "<\u0000\u0119<\u0000\u011a<\u0000\u011b<\u0000";
+              "<\u0000\u00f2<\u0000\u00f3<\u0000\u00f4<\u0000\u00f5<\u0000\u00fa<\u0000\u00fb<\u0000" +
+              "\u00fc<\u0000\u00fd<\u0000\u0104<\u0000\u0105<\u0000\u0106<\u0000\u0107<\u0000\u0114" +
+              "<\u0000\u0115<\u0000\u0116<\u0000\u0117<\u0000\u0118<\u0000\u0119<\u0000\u011a<\u0000" +
+              "\u011b<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

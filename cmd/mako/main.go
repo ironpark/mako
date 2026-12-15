@@ -59,6 +59,14 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents [--json]              list agents and profiles this node can launch
+  mako open [--node <node>] [--no-tunnel] [--allow-unsafe] [--wait] [--tunnel-timeout <dur>] [--json] <url|path|node:path>
+                                     open a URL or file on your local desktop (auto-tunnels remote localhost)
+  mako open --listen [--session <id>] [--no-tunnel] [--allow-unsafe] [--tunnel-timeout <dur>] [--json]
+                                     listen for remote session open events and launch them locally
+  mako open --env [--shell sh|fish|pwsh]
+                                     print shell export setting BROWSER=mako-open
+  mako cp [-r|-R] [-p] [--json] <src>... <dst>
+                                     atomically copy files and directories across local and <node>:<path> endpoints
   mako layout [show|split|focus|zoom|move|swap|resize] [options]
                                      inspect or arrange workspace panes and splits
   mako events [--json] [--type <types>] [--session <id>] [--node <node>] [--limit <n>]
@@ -235,6 +243,13 @@ Flags:
 `
 
 func main() {
+	if strings.EqualFold(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), "mako-open") {
+		if err := run(append([]string{"open"}, os.Args[1:]...), "", true, "", "", false, "", false, false, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "mako-open:", protocol.Printable(err.Error()))
+			os.Exit(1)
+		}
+		return
+	}
 	rawArgs := os.Args[1:]
 	wantJSON := argsWantJSON(rawArgs)
 
@@ -323,6 +338,12 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 			nodeRef:    nodeID,
 			project:    project,
 		}, args[1:], os.Stdout, os.Stderr)
+	}
+	if args[0] == "open" && openIsOfflineArgs(args[1:]) {
+		return openOfflineCmd(args[1:], os.Stdout, os.Stderr)
+	}
+	if args[0] == "cp" && cpIsOfflineArgs(args[1:]) {
+		return cpOfflineCmd(os.Stdout)
 	}
 	if args[0] == "doctor" {
 		return doctorCmd(context.Background(), doctorOptions{
@@ -425,7 +446,11 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		if nodeID, err = sessionNode(ctx, c, nodeID, args[1]); err != nil {
 			return err
 		}
-		return c.Attach(ctx, &protocol.Attach{SessionId: args[1], NodeId: nodeID, Replay: true})
+		return attachWithOpenWatch(ctx, c, &protocol.Attach{SessionId: args[1], NodeId: nodeID, Replay: true})
+	case "open":
+		return openCmd(ctx, c, nodeID, args[1:], os.Stdout, os.Stderr)
+	case "cp":
+		return cpCmd(ctx, c, args[1:], os.Stdout, os.Stderr)
 	case "resume":
 		return resumeCmd(ctx, c, nodeID, args[1:])
 	case "kill":
@@ -940,7 +965,7 @@ func runAgentWithOptions(ctx context.Context, c *client.Client, nodeID, project 
 		}
 		return waitExit(ctx, c, info.GetNodeId(), info.GetId(), opts.timeout)
 	}
-	return c.Attach(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: false})
+	return attachWithOpenWatch(ctx, c, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: false})
 }
 
 // worktreeOpenWait is how long mako run waits for a session that starts
@@ -999,7 +1024,7 @@ func resumeCmd(ctx context.Context, c *client.Client, nodeID string, args []stri
 	}
 	if attach {
 		fmt.Fprintf(os.Stderr, "[mako] resumed %s on %s\r\n", info.GetId(), short(info.GetNodeId()))
-		return c.Attach(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: true})
+		return attachWithOpenWatch(ctx, c, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: true})
 	}
 	fmt.Printf("resumed %s (%s)\n", info.GetId(), info.GetState())
 	return nil

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // Write replaces the file at path with data, through a file of its own
@@ -38,5 +39,31 @@ func WriteMode(path string, data []byte, perm fs.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	return ReplaceFile(tmp.Name(), path)
+}
+
+// ReplaceFile renames from over to, clearing a read-only destination attribute
+// on Windows before retrying when replacing an existing non-directory file.
+func ReplaceFile(from, to string) error {
+	err := os.Rename(from, to)
+	if err != nil && runtime.GOOS == "windows" {
+		if info, serr := os.Lstat(to); serr == nil && !info.IsDir() {
+			_ = os.Chmod(to, 0o600)
+			err = os.Rename(from, to)
+		}
+	}
+	return err
+}
+
+// SyncDir performs a best-effort fsync on dir where supported by the OS.
+func SyncDir(dir string) {
+	if runtime.GOOS == "windows" || dir == "" {
+		return
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	_ = f.Sync()
+	_ = f.Close()
 }
