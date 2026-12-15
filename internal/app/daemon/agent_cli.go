@@ -174,16 +174,23 @@ type agentCLIRequest struct {
 	Op      string `json:"op"` // wait, read, send, list, profiles, inspect, plugin_list, plugin_call, sidecar_subscribe, mcp_exec, secret_request, secret_get, secret_drop
 
 	// wait / read options:
-	AfterID       uint64   `json:"after_id,omitempty"`
-	AckThrough    uint64   `json:"ack_through,omitempty"`
-	From          string   `json:"from,omitempty"`
-	WatchID       string   `json:"watch_session_id,omitempty"`
-	WatchIDs      []string `json:"watch_session_ids,omitempty"`
-	WatchChildren bool     `json:"watch_children,omitempty"`
-	Limit         int      `json:"limit,omitempty"`
-	TimeoutSec    int      `json:"timeout_seconds,omitempty"`
-	NoTimeout     bool     `json:"no_timeout,omitempty"`
-	Ack           bool     `json:"ack,omitempty"`
+	AfterID        uint64   `json:"after_id,omitempty"`
+	AckThrough     uint64   `json:"ack_through,omitempty"`
+	From           string   `json:"from,omitempty"`
+	WatchID        string   `json:"watch_session_id,omitempty"`
+	WatchIDs       []string `json:"watch_session_ids,omitempty"`
+	WatchChildren  bool     `json:"watch_children,omitempty"`
+	Limit          int      `json:"limit,omitempty"`
+	TimeoutSec     int      `json:"timeout_seconds,omitempty"`
+	NoTimeout      bool     `json:"no_timeout,omitempty"`
+	Ack            bool     `json:"ack,omitempty"`
+	IncludeHistory bool     `json:"include_history,omitempty"`
+	State          string   `json:"state,omitempty"`
+	IncludeSent    bool     `json:"include_sent,omitempty"`
+
+	// sidecar_subscribe options:
+	SidecarHome       string `json:"sidecar_home,omitempty"`
+	SidecarAppDataDir string `json:"sidecar_app_data_dir,omitempty"`
 
 	// send options:
 	To   string `json:"to,omitempty"`
@@ -223,6 +230,7 @@ type agentCLIResponse struct {
 	SessionID   string                   `json:"session_id,omitempty"`
 	Messages    []agentMessage           `json:"messages,omitempty"`
 	NextAfterID uint64                   `json:"next_after_id,omitempty"`
+	HasMore     bool                     `json:"has_more,omitempty"`
 	Sent        *agentMessage            `json:"sent,omitempty"`
 	Agents      *listAgentsResult        `json:"agents,omitempty"`
 	Profiles    *listAgentProfilesResult `json:"profiles,omitempty"`
@@ -340,7 +348,7 @@ func (d *Daemon) serveAgentCLI(ctx context.Context, conn net.Conn) {
 			writeResp(agentCLIResponse{Error: "unauthorized sidecar subscription"})
 			return
 		}
-		d.serveAgySidecar(ctx, conn)
+		d.serveAgySidecarWithMeta(ctx, conn, req.SidecarHome, req.SidecarAppDataDir)
 		return
 	}
 
@@ -365,27 +373,19 @@ func (d *Daemon) serveAgentCLI(ctx context.Context, conn net.Conn) {
 
 	switch req.Op {
 	case "read":
-		if _, err := d.projectCaller(peer); err != nil {
-			writeResp(agentCLIResponse{Error: err.Error()})
-			return
-		}
-		limit := req.Limit
-		if limit <= 0 {
-			limit = 50
-		}
-		if limit > 100 {
-			limit = 100
-		}
-		msgs, err := d.projectAgents.messages.read(reqCtx, peer.id, req.AfterID, req.AckThrough, limit, 0)
+		out, err := d.readAgentMessages(reqCtx, peer, readMessagesArgs{
+			AfterID:        req.AfterID,
+			AckThrough:     req.AckThrough,
+			Limit:          req.Limit,
+			IncludeHistory: req.IncludeHistory,
+			State:          req.State,
+			IncludeSent:    req.IncludeSent,
+		})
 		if err != nil {
 			writeResp(agentCLIResponse{Error: err.Error()})
 			return
 		}
-		next := max(req.AfterID, req.AckThrough)
-		if len(msgs) > 0 {
-			next = msgs[len(msgs)-1].ID
-		}
-		writeResp(agentCLIResponse{OK: true, Messages: msgs, NextAfterID: next})
+		writeResp(agentCLIResponse{OK: true, Messages: out.Messages, NextAfterID: out.NextAfterID, HasMore: out.HasMore})
 
 	case "send":
 		if _, err := d.projectCaller(peer); err != nil {

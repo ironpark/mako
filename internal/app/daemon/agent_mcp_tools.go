@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -124,13 +123,17 @@ type sendMessageArgs struct {
 	Text string `json:"text"`
 }
 type readMessagesArgs struct {
-	AfterID    uint64 `json:"after_id,omitempty" jsonschema:"Return messages newer than this cursor. Reading does not consume messages."`
-	AckThrough uint64 `json:"ack_through,omitempty" jsonschema:"Acknowledge messages through this ID from a previous successful read."`
-	Limit      int    `json:"limit,omitempty" jsonschema:"Maximum messages, 1 to 100; defaults to 50."`
+	AfterID        uint64 `json:"after_id,omitempty" jsonschema:"Return messages newer than this cursor. Reading does not consume messages."`
+	AckThrough     uint64 `json:"ack_through,omitempty" jsonschema:"Acknowledge pending inbox messages through this ID from a previous successful read. Cannot be combined with include_history, state, or include_sent."`
+	Limit          int    `json:"limit,omitempty" jsonschema:"Maximum messages, 1 to 100; defaults to 50."`
+	IncludeHistory bool   `json:"include_history,omitempty" jsonschema:"When true, read from your session-scoped message history (including delivered, uncertain, acknowledged, and pending messages) instead of only pending inbox entries. Strictly read-only and scoped to your own session within this project."`
+	State          string `json:"state,omitempty" jsonschema:"Optional comma-separated delivery state filter for history queries: pending, delivered, uncertain, acknowledged, relayed, removed, or all. Setting state implies include_history=true."`
+	IncludeSent    bool   `json:"include_sent,omitempty" jsonschema:"When true, also include messages sent by your session (from == self) alongside incoming messages (to == self) in read-only history queries. Implies include_history=true."`
 }
 type readMessagesResult struct {
 	Messages    []agentMessage `json:"messages"`
 	NextAfterID uint64         `json:"next_after_id"`
+	HasMore     bool           `json:"has_more,omitempty"`
 }
 type stopAgentArgs struct {
 	SessionID string `json:"session_id"`
@@ -275,7 +278,7 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	var waitGuidance string
 	switch info.GetAgent() {
 	case "agy":
-		waitGuidance = "Incoming Mako messages, child status notes, and watch_agent notifications are pushed directly into your Antigravity conversation via agentapi/sidecar and wake you automatically. NEVER poll read_messages in a loop: after spawning or messaging a teammate, continue other work or end your turn and you will be woken up when replies arrive. Use watch_agent (non-blocking) if you want a push notification when an agent's turn ends or prints specific terminal text."
+		waitGuidance = "Incoming Mako messages, child status notes, and watch_agent notifications are delivered into your Antigravity session automatically once your turn ends (via verified native push when available, otherwise typed into your prompt). NEVER poll read_messages in a loop: after spawning or messaging a teammate, continue other work or end your turn and you will be woken up when replies arrive. Use watch_agent (non-blocking) for a notification when an agent's turn ends or prints specific terminal text, or read_messages(include_history=true) to inspect your own delivered/uncertain message history read-only."
 	case "claude":
 		waitGuidance = "Incoming Mako messages, child status notes, and watch_agent notifications are pushed natively into your Claude Code session by the Mako mod as soon as your turn is idle (no PTY typing or polling needed). NEVER poll read_messages in a loop: once you have delegated work, simply report what you spawned and END YOUR TURN—Mako will automatically start a new turn with the child's reply or notification. Use watch_agent (non-blocking) to register a push notification for a turn ending or terminal output matching text, or `mako-msg wait --all-children` via Bash(run_in_background=true) if you must wait while staying in-turn."
 	default:
@@ -357,22 +360,9 @@ func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, 
 		msg, err := d.sendAgentMessage(ctx, peer, in.To, in.Text)
 		return nil, msg, err
 	})
-	sdk.AddTool(server, &sdk.Tool{Name: "read_messages", Description: "Read pending messages currently in your inbox (instant, non-blocking snapshot). Incoming messages and watch_agent notifications are pushed into your session automatically once your turn ends; do not poll read_messages in a loop. Use after_id for pagination and ack_through to acknowledge processed messages.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in readMessagesArgs) (*sdk.CallToolResult, readMessagesResult, error) {
-		if _, err := d.projectCaller(peer); err != nil {
-			return nil, readMessagesResult{}, err
-		}
-		if in.Limit == 0 {
-			in.Limit = 50
-		}
-		if in.Limit < 1 || in.Limit > 100 {
-			return nil, readMessagesResult{}, errors.New("limit must be 1..100")
-		}
-		messages, err := d.projectAgents.messages.read(ctx, peer.id, in.AfterID, in.AckThrough, in.Limit, 0)
-		next := max(in.AfterID, in.AckThrough)
-		if len(messages) > 0 {
-			next = messages[len(messages)-1].ID
-		}
-		return nil, readMessagesResult{Messages: messages, NextAfterID: next}, err
+	sdk.AddTool(server, &sdk.Tool{Name: "read_messages", Description: "Read pending messages currently in your inbox (instant, non-blocking snapshot), or inspect your own session-scoped message history with include_history=true / state=... (e.g. state='delivered,uncertain') to recover already-delivered or uncertain messages read-only. Incoming messages and watch_agent notifications are delivered into your session automatically once your turn ends; do not poll read_messages in a loop. Use after_id for pagination and ack_through (pending inbox only) to acknowledge processed messages.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in readMessagesArgs) (*sdk.CallToolResult, readMessagesResult, error) {
+		out, err := d.readAgentMessages(ctx, peer, in)
+		return nil, out, err
 	})
 	sdk.AddTool(server, &sdk.Tool{Name: "watch_agent", Description: "Register a non-blocking one-shot notification for another agent in this project: Mako pushes a note into your session when its current turn ends (until=turn, default) or when its terminal prints matching text (until=output, this node only), or early if it waits on the user or exits. Returns immediately—continue other work or end your turn to receive the notification."}, func(ctx context.Context, _ *sdk.CallToolRequest, in watchAgentArgs) (*sdk.CallToolResult, watchAgentResult, error) {
 		out, err := d.watchProjectAgent(peer, in)
