@@ -41,6 +41,9 @@ type agentMessage struct {
 	// Event is the user's action on a block the agent shows, from the
 	// window (From is windowSender): one line of JSON (agentstore.Event).
 	Event bool `json:"event,omitempty"`
+	// State is the delivery state ("pending", "delivered", "uncertain",
+	// "acknowledged", "relayed", "removed") populated on history queries.
+	State string `json:"state,omitempty"`
 }
 
 // windowSender is who an event on an agent's block is from.
@@ -487,6 +490,144 @@ func (m *agentMessages) read(ctx context.Context, id string, after, ack uint64, 
 			return messages, nil
 		}
 	}
+}
+
+var validMessageStates = map[string]bool{
+	"pending":      true,
+	"delivered":    true,
+	"uncertain":    true,
+	"acknowledged": true,
+	"relayed":      true,
+	"removed":      true,
+}
+
+// parseMessageStateFilter parses a comma-separated state filter for
+// read_messages / mako-msg read history queries. Empty or "all" returns nil
+// (match every state).
+func parseMessageStateFilter(raw string) (map[string]bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var out map[string]bool
+	matchAll := false
+	for part := range strings.SplitSeq(trimmed, ",") {
+		tok := strings.ToLower(strings.TrimSpace(part))
+		if tok == "all" {
+			matchAll = true
+			continue
+		}
+		if !validMessageStates[tok] {
+			return nil, fmt.Errorf("invalid state %q (expected pending, delivered, uncertain, acknowledged, relayed, removed, or all)", tok)
+		}
+		if out == nil {
+			out = make(map[string]bool)
+		}
+		out[tok] = true
+	}
+	if matchAll {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// readHistory returns a read-only, oldest-first slice of id's own history
+// records (strictly to == id, or to == id || from == id when includeSent is
+// true) with ID > after, filtered by states (empty matches all states) and
+// allow (when non-nil, invoked outside m.mu), up to limit items. It never
+// acknowledges or mutates inbox state.
+func (m *agentMessages) readHistory(id string, after uint64, limit int, includeSent bool, states map[string]bool, allow func(agentMessageRecord) bool) ([]agentMessage, bool) {
+	m.mu.Lock()
+	candidates := make([]agentMessageRecord, 0)
+	for _, rec := range m.data.History {
+		msg := rec.Message
+		if includeSent {
+			if msg.To != id && msg.From != id {
+				continue
+			}
+		} else if msg.To != id {
+			continue
+		}
+		if msg.ID <= after {
+			continue
+		}
+		if len(states) > 0 && !states[rec.State] {
+			continue
+		}
+		candidates = append(candidates, rec)
+	}
+	m.mu.Unlock()
+
+	messages := make([]agentMessage, 0, min(len(candidates), limit))
+	hasMore := false
+	for _, rec := range candidates {
+		if allow != nil && !allow(rec) {
+			continue
+		}
+		if len(messages) == limit {
+			hasMore = true
+			break
+		}
+		msg := rec.Message
+		msg.State = rec.State
+		messages = append(messages, msg)
+	}
+	return messages, hasMore
+}
+
+// readAgentMessages serves both the MCP read_messages tool and the
+// agent-cli.sock `read` op (`mako-msg read`) with identical validation,
+// authorization, and project-scoped read-only history filtering.
+func (d *Daemon) readAgentMessages(ctx context.Context, peer *agentPeer, in readMessagesArgs) (readMessagesResult, error) {
+	caller, err := d.projectCaller(peer)
+	if err != nil {
+		return readMessagesResult{}, err
+	}
+	if in.Limit == 0 {
+		in.Limit = 50
+	}
+	if in.Limit < 1 || in.Limit > 100 {
+		return readMessagesResult{}, errors.New("limit must be 1..100")
+	}
+
+	historyMode := in.IncludeHistory || strings.TrimSpace(in.State) != "" || in.IncludeSent
+	if historyMode {
+		if in.AckThrough > 0 {
+			return readMessagesResult{}, errors.New("ack_through cannot be combined with history queries (include_history, state, or include_sent)")
+		}
+		states, err := parseMessageStateFilter(in.State)
+		if err != nil {
+			return readMessagesResult{}, err
+		}
+		callerInfo := caller.Info()
+		callerScope := d.projectScope(callerInfo)
+		callerProject := cleanPath(callerInfo.GetProject())
+		checked := make(map[string]bool)
+		allow := func(rec agentMessageRecord) bool {
+			if rec.Project == "" || rec.Project == callerScope || (callerProject != "" && cleanPath(rec.Project) == callerProject) {
+				return true
+			}
+			if ok, seen := checked[rec.Project]; seen {
+				return ok
+			}
+			ok := d.projectScope(&protocol.SessionInfo{Project: rec.Project}) == callerScope
+			checked[rec.Project] = ok
+			return ok
+		}
+		messages, hasMore := d.projectAgents.messages.readHistory(peer.id, in.AfterID, in.Limit, in.IncludeSent, states, allow)
+		next := in.AfterID
+		if len(messages) > 0 {
+			next = messages[len(messages)-1].ID
+		}
+		return readMessagesResult{Messages: messages, NextAfterID: next, HasMore: hasMore}, nil
+	}
+
+	messages, err := d.projectAgents.messages.read(ctx, peer.id, in.AfterID, in.AckThrough, in.Limit, 0)
+	next := max(in.AfterID, in.AckThrough)
+	if len(messages) > 0 {
+		next = messages[len(messages)-1].ID
+	}
+	return readMessagesResult{Messages: messages, NextAfterID: next}, err
 }
 
 // monitor reads a snapshot without acknowledging messages or waking inboxes.

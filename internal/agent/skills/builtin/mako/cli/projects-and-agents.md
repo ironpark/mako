@@ -63,7 +63,8 @@ mako-plugin call <plugin-id> <tool-id> --json '{"key":"value"}'
 mako-msg list                                            # list active and saved agents in this project
 mako-msg profiles [--node <node-id>]                     # list spawnable agent profiles
 mako-msg send <to-session-id> <message...>               # send a message (or '-' for stdin)
-mako-msg read [--after <id>] [--ack <id>] [--limit <n>]  # read inbox messages
+mako-msg read [--after <id>] [--ack <id>] [--limit <n>]  # read pending inbox messages
+mako-msg read --include-history [--state <states>] [--include-sent] [--after <id>] [--limit <n>]  # read-only session message history (e.g. --state delivered,uncertain)
 mako-msg wait [--all-children | --session <id1,id2>] [--from <id>] [--timeout <sec>]
 mako-msg inspect [--turns <n>] <session-id>             # read another agent: status, waits, latest turns
 ```

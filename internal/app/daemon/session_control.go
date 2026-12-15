@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
@@ -13,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -220,6 +222,11 @@ func (d *Daemon) deliverNativeAgentMessages(peer *agentPeer, batch []agentMessag
 	}
 	body := d.agentPrompt(batch)
 	env := s.TranscriptEnv()
+	logPath := s.TranscriptPath()
+	if logPath == "" {
+		logPath = transcript.ExpectedLogPath(info.GetAgent(), env, convID)
+	}
+	appDataDir := appDataDirFromTranscriptPath(logPath)
 	if _, hasSidecar := agentreg.As[agent.SidecarInstaller](info.GetAgent()); hasSidecar {
 		st, err := d.deliverViaAgySidecarStatus(peer.ctx, sidecarPush{
 			ID:             batch[len(batch)-1].ID,
@@ -228,6 +235,7 @@ func (d *Daemon) deliverNativeAgentMessages(peer *agentPeer, batch []agentMessag
 			Title:          title,
 			Text:           body,
 			Home:           env["HOME"],
+			AppDataDir:     appDataDir,
 		})
 		switch st {
 		case DeliveryAccepted, DeliveryUncertain:
@@ -240,12 +248,40 @@ func (d *Daemon) deliverNativeAgentMessages(peer *agentPeer, batch []agentMessag
 		return DeliveryUnsentError, peer.ctx.Err()
 	}
 	if err := deliverer.DeliverMessage(peer.ctx, convID, title, body, env); err != nil {
+		if errors.Is(err, agent.ErrDeliveryUnsupported) {
+			return DeliveryUnsupported, nil
+		}
 		if errors.Is(err, agent.ErrDeliveryUncertain) {
 			return DeliveryUncertain, err
 		}
 		return DeliveryUnsentError, err
 	}
 	return DeliveryAccepted, nil
+}
+
+// appDataDirFromTranscriptPath derives the runtime app data directory (e.g.
+// ~/.gemini/antigravity-cli) from a brain-rooted transcript path
+// (<appDataDir>/brain/<convID>/...).
+func appDataDirFromTranscriptPath(logPath string) string {
+	logPath = strings.TrimSpace(logPath)
+	if logPath == "" {
+		return ""
+	}
+	cur := filepath.Clean(logPath)
+	for {
+		if filepath.Base(cur) == "brain" {
+			parent := filepath.Dir(cur)
+			if parent == cur || parent == "." {
+				return ""
+			}
+			return parent
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		cur = parent
+	}
 }
 
 type rewindBackend int
