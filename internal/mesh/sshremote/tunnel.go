@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -715,33 +716,60 @@ func (c *stdioConn) Close() error {
 // OpenPortTunnel opens a TCP forwarding stream to 127.0.0.1:<port> on the SSH
 // host using OpenSSH's `-W` stdio forwarding.
 func OpenPortTunnel(ctx context.Context, h config.SSHHost, controlPath string, port int) (io.ReadWriteCloser, error) {
+	conn, _, err := OpenLoopbackTunnel(ctx, h, controlPath, "127.0.0.1", port)
+	return conn, err
+}
+
+// OpenLoopbackTunnel opens a TCP forwarding stream to a validated loopback
+// target (<targetHost>:<port>) on the SSH host using OpenSSH's `-W` stdio
+// forwarding and returns both the stream and the normalized host:port target.
+// An empty or *.localhost targetHost normalizes to "localhost:<port>" so remote
+// sshd resolves both IPv4 (127.0.0.1) and IPv6 (::1) loopback listeners.
+func OpenLoopbackTunnel(ctx context.Context, h config.SSHHost, controlPath, targetHost string, port int) (io.ReadWriteCloser, string, error) {
 	if port <= 0 || port > 65535 {
-		return nil, fmt.Errorf("%d is not a TCP port", port)
+		return nil, "", fmt.Errorf("%d is not a TCP port", port)
 	}
+	th := strings.TrimSpace(targetHost)
+	if strings.HasPrefix(th, "[") && strings.HasSuffix(th, "]") {
+		th = strings.TrimSpace(th[1 : len(th)-1])
+	}
+	lower := strings.ToLower(strings.TrimSuffix(th, "."))
+	switch {
+	case th == "" || lower == "localhost" || strings.HasSuffix(lower, ".localhost"):
+		th = "localhost"
+	default:
+		ip := net.ParseIP(th)
+		if ip == nil || !ip.IsLoopback() {
+			return nil, "", fmt.Errorf("forward target host %q must be a loopback address", targetHost)
+		}
+		th = ip.String()
+	}
+	target := net.JoinHostPort(th, strconv.Itoa(port))
+
 	base, err := BaseArgs(h, Options{ControlPath: controlPath})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	args := append([]string{"-W", fmt.Sprintf("127.0.0.1:%d", port)}, base...)
+	args := append([]string{"-W", target}, base...)
 	cmd := exec.CommandContext(ctx, SSHBinary, args...)
 	if err := safeexec.Preflight(cmd); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	safeexec.HideConsole(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
-		return nil, err
+		return nil, "", err
 	}
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
-		return nil, err
+		return nil, "", err
 	}
 	job, _ := attachKillOnCloseJob(cmd)
-	return &stdioConn{cmd: cmd, stdin: stdin, stdout: stdout, job: job}, nil
+	return &stdioConn{cmd: cmd, stdin: stdin, stdout: stdout, job: job}, target, nil
 }

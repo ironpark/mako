@@ -5,14 +5,16 @@ package p2p
 import (
 	"errors"
 	"net"
-	"os"
+	"strings"
 	"time"
+
+	"github.com/ironpark/mako/internal/sys/makoenv"
 )
 
-// dialSSHAgent connects to the SSH agent SSH_AUTH_SOCK names.
-func dialSSHAgent() (net.Conn, error) {
-	sock := os.Getenv("SSH_AUTH_SOCK")
-	if sock == "" {
+// dialSSHAgentAt connects to the SSH agent sock names, refusing Mako proxy sockets.
+func dialSSHAgentAt(sock string) (net.Conn, error) {
+	sock = strings.TrimSpace(sock)
+	if sock == "" || makoenv.IsMakoSSHAgentSocket(sock, "") {
 		return nil, errors.New("no SSH agent")
 	}
 	return net.DialTimeout("unix", sock, 2*time.Second)

@@ -116,7 +116,9 @@ type Spec struct {
 	// holds no secret (usage.Account.Encode). It is kept with the session's
 	// core, so a daemon that reattaches the session after a restart reports
 	// to the account it was launched with, not one its own environment says.
-	UsageAccount string
+	UsageAccount     string
+	SSHAgentSock     string
+	SSHAgentFallback string
 	// OnLifecycleEvent runs outside the session lock. LifecycleEventWanted is
 	// an optional filter checked after acceptance, before taking a snapshot.
 	// The filter runs under the session lock and must not call back into it.
@@ -359,6 +361,8 @@ func Start(spec Spec) (*Session, error) {
 			CellWidth:           spec.CellWidth,
 			CellHeight:          spec.CellHeight,
 			UsageAccount:        spec.UsageAccount,
+			SSHAgentSock:        spec.SSHAgentSock,
+			SSHAgentFallback:    spec.SSHAgentFallback,
 			MaxDetachedLogBytes: spec.MaxDetachedLogBytes,
 		})
 	} else {
@@ -2199,6 +2203,8 @@ func (s *Session) runRestart(req *restartRequest) error {
 	sessionID := s.spec.ID
 	spawner := s.spec.Spawner
 	usageAccount := s.spec.UsageAccount
+	sshAgentSock := s.spec.SSHAgentSock
+	sshAgentFallback := s.spec.SSHAgentFallback
 	maxDetachedLogBytes := s.spec.MaxDetachedLogBytes
 	workDir := s.spec.Project
 	if s.spec.Remote {
@@ -2233,6 +2239,8 @@ func (s *Session) runRestart(req *restartRequest) error {
 			CellWidth:           cellW,
 			CellHeight:          cellH,
 			UsageAccount:        usageAccount,
+			SSHAgentSock:        sshAgentSock,
+			SSHAgentFallback:    sshAgentFallback,
 			MaxDetachedLogBytes: maxDetachedLogBytes,
 		})
 		close(stopSpawnWatch)

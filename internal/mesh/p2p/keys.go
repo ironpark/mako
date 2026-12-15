@@ -470,6 +470,13 @@ func (a *agentSigner) Close() error {
 // the SSH agent, or else in the file beside it without the .pub, which
 // must not have a passphrase.
 func LoadSigner(pubPath string) (ssh.Signer, error) {
+	return LoadSignerWithAgentSock(pubPath, os.Getenv("SSH_AUTH_SOCK"))
+}
+
+// LoadSignerWithAgentSock finds the private half of the SSH public key at
+// pubPath using authSock (when non-empty and not a Mako proxy socket), falling
+// back to the private key file beside pubPath.
+func LoadSignerWithAgentSock(pubPath, authSock string) (ssh.Signer, error) {
 	data, err := os.ReadFile(pubPath)
 	if err != nil {
 		return nil, err
@@ -478,7 +485,7 @@ func LoadSigner(pubPath string) (ssh.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if conn, err := dialSSHAgent(); err == nil {
+	if conn, err := dialSSHAgentAt(authSock); err == nil {
 		signers, _ := agent.NewClient(conn).Signers()
 		for _, s := range signers {
 			if sameKey(s.PublicKey(), pub) {

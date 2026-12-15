@@ -67,9 +67,10 @@ func (d *Daemon) collectDoctorOptions(reqClientVer string, reqClientRev uint32, 
 		secretStore, secretNote = existingVault.SecretStore()
 	}
 
+	sockAddr := d.Socket()
 	live := &diag.LiveDaemonSnapshot{
 		PID:            os.Getpid(),
-		SocketPath:     d.socket,
+		SocketPath:     sockAddr,
 		NodeID:         cfg.NodeID,
 		NodeName:       cfg.Name,
 		DaemonVersion:  config.Version,
@@ -88,7 +89,7 @@ func (d *Daemon) collectDoctorOptions(reqClientVer string, reqClientRev uint32, 
 
 	return diag.Options{
 		MakoDir:        dir,
-		SocketAddr:     d.socket,
+		SocketAddr:     sockAddr,
 		Config:         cfg.Clone(),
 		ClientVersion:  cmp.Or(reqClientVer, config.Version),
 		ClientRevision: cmp.Or(reqClientRev, uint32(protocol.Revision)),

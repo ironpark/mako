@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -13,6 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 const (
@@ -185,7 +186,7 @@ func (d *Daemon) listenSSHAgentProxy(ctx context.Context, runDir string) {
 	d.sshAgentProxy = path
 	context.AfterFunc(ctx, func() { _ = ln.Close() })
 
-	filtered := newFilteredSSHAgent(path, func() string { return os.Getenv("SSH_AUTH_SOCK") })
+	filtered := newFilteredSSHAgent(path, d.hostSSHAuthSock)
 	srv := newSSHAgentProxy(filtered, maxSSHAgentConns, sshAgentIdleTimeout, maxSSHAgentFrameSize)
 	go srv.serve(ctx, ln)
 }
@@ -269,123 +270,8 @@ func (f *filteredSSHAgent) Extension(string, []byte) ([]byte, error) {
 	return nil, errSSHAgentOpDenied
 }
 
-// isAllowedSSHSignData enforces an explicit denylist for Mako domain-separated
-// payloads (such as "mako-node-cert/1\x00...") and a positive structural
-// allowlist accepting ONLY:
-//  1. RFC 4252 §7 SSH_MSG_USERAUTH_REQUEST publickey signing payloads (including
-//     OpenSSH publickey-hostbound-v00@openssh.com), or
-//  2. OpenSSH SSHSIG payloads (used by git commit -S / ssh-keygen -Y sign).
+// isAllowedSSHSignData delegates signing payload validation to
+// protocol.IsAllowedSSHSignData.
 func isAllowedSSHSignData(data []byte) bool {
-	if len(data) == 0 {
-		return false
-	}
-	if bytes.HasPrefix(data, []byte("mako-")) {
-		return false
-	}
-	if isOpenSSHSSHSIGSignData(data) {
-		return true
-	}
-	return isRFC4252UserauthSignData(data)
-}
-
-// isOpenSSHSSHSIGSignData validates the OpenSSH PROTOCOL.sshsig signing blob:
-// "SSHSIG" || string(namespace) || string(reserved) || string(hash_algorithm) || string(H(message)).
-func isOpenSSHSSHSIGSignData(data []byte) bool {
-	rest, ok := bytes.CutPrefix(data, []byte("SSHSIG"))
-	if !ok {
-		return false
-	}
-	namespace, rest, ok := readSSHWireString(rest)
-	if !ok || len(namespace) == 0 {
-		return false
-	}
-	reserved, rest, ok := readSSHWireString(rest)
-	if !ok || len(reserved) != 0 {
-		return false
-	}
-	hashAlgo, rest, ok := readSSHWireString(rest)
-	if !ok {
-		return false
-	}
-	switch string(hashAlgo) {
-	case "sha256", "sha512":
-	default:
-		return false
-	}
-	hash, rest, ok := readSSHWireString(rest)
-	if !ok || len(hash) == 0 {
-		return false
-	}
-	return len(rest) == 0
-}
-
-func isRFC4252UserauthSignData(data []byte) bool {
-	sessionID, rest, ok := readSSHWireString(data)
-	if !ok || len(sessionID) < 1 || len(sessionID) > 256 || len(rest) == 0 {
-		return false
-	}
-	// RFC 4252 §7: SSH_MSG_USERAUTH_REQUEST == 50.
-	if rest[0] != 50 {
-		return false
-	}
-	rest = rest[1:]
-
-	username, rest, ok := readSSHWireString(rest)
-	if !ok || len(username) == 0 {
-		return false
-	}
-	service, rest, ok := readSSHWireString(rest)
-	if !ok {
-		return false
-	}
-	switch string(service) {
-	case "ssh-connection", "ssh-userauth":
-	default:
-		return false
-	}
-	method, rest, ok := readSSHWireString(rest)
-	if !ok {
-		return false
-	}
-	hostBound := false
-	switch string(method) {
-	case "publickey":
-	case "publickey-hostbound-v00@openssh.com":
-		hostBound = true
-	default:
-		return false
-	}
-	// boolean TRUE (1)
-	if len(rest) == 0 || rest[0] != 1 {
-		return false
-	}
-	rest = rest[1:]
-
-	algo, rest, ok := readSSHWireString(rest)
-	if !ok || len(algo) == 0 {
-		return false
-	}
-	pubKeyBlob, rest, ok := readSSHWireString(rest)
-	if !ok || len(pubKeyBlob) == 0 {
-		return false
-	}
-	if hostBound {
-		hostKeyBlob, rest2, ok := readSSHWireString(rest)
-		if !ok || len(hostKeyBlob) == 0 {
-			return false
-		}
-		rest = rest2
-	}
-	return len(rest) == 0
-}
-
-func readSSHWireString(b []byte) (val, rest []byte, ok bool) {
-	if len(b) < 4 {
-		return nil, nil, false
-	}
-	n := binary.BigEndian.Uint32(b[:4])
-	if uint64(n) > uint64(len(b)-4) {
-		return nil, nil, false
-	}
-	return b[4 : 4+n], b[4+n:], true
+	return protocol.IsAllowedSSHSignData(data)
 }

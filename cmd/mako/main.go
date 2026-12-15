@@ -44,6 +44,10 @@ Usage:
                                      dump a session's terminal screen and scrollback
   mako wait [-timeout <dur>] <session-id>
                                      wait for a session to exit and return its exit status
+  mako forward [-node <node>] [-session <id>] [-L <spec>...] [-R <spec>...] [-port <p>] [--auto] [--open] [--no-reconnect] [--json] [<node-or-session>]
+                                     forward TCP ports or Unix sockets, or auto-detect and open a session port
+  mako forward ssh-agent [-node <node>] [--no-reconnect] [--json] <session-id>
+                                     attach local SSH_AUTH_SOCK to a live session without restarting shells
   mako resume <session-id> [-attach]
                                      restart an exited or stopped session in place
   mako worktree promote <session-id> [-branch <name>] [-base <branch>] [-keep-main] [-setup-sync]
@@ -335,6 +339,10 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		_, err := io.WriteString(os.Stdout, metaCmdUsage)
 		return err
 	}
+	if args[0] == "forward" && isForwardHelpArgs(args[1:]) {
+		_, err := io.WriteString(os.Stdout, forwardCmdUsage)
+		return err
+	}
 	if args[0] == "plugins" && len(args) > 1 && publishOps[args[1]] {
 		return publish(args[1], args[2:])
 	}
@@ -406,6 +414,8 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		return captureCmd(ctx, c, nodeID, args[1:], os.Stdout, os.Stderr)
 	case "wait":
 		return waitCmd(ctx, c, nodeID, args[1:], os.Stderr)
+	case "forward":
+		return forwardCmd(ctx, daemonAddr, autoStart, c, nodeID, args[1:], os.Stdout, os.Stderr)
 	case "worktree":
 		return runWorktreeCmd(ctx, c, nodeID, args[1:])
 	case "attach":

@@ -9,7 +9,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -391,4 +393,124 @@ func TestMobiledPeersAndRelaysToFullDaemon(t *testing.T) {
 	if _, err := mobClient.ReadFile(ctx, &protocol.ReadFile{NodeId: deskCfg.NodeID, Path: helloPath}); err != nil {
 		t.Fatalf("relayed ReadFile after live Rename failed: %v", err)
 	}
+
+	// 12. Forward RPCs (ForwardDial, RemoteForwardListen, RemoteForwardAccept,
+	// DetectSessionPorts, ForwardSSHAgent) relay end-to-end through mobiled.
+	t.Run("forward RPCs through phone", func(t *testing.T) {
+		if _, s, err := mobClient.ForwardDial(ctx, &protocol.ForwardDial{NodeId: mobCfg.NodeID, Port: 80}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+			if s != nil {
+				_ = s.Close()
+			}
+			t.Fatalf("expected CodeUnsupported for local mobile ForwardDial, got %v", err)
+		}
+
+		fwdEchoLn, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer fwdEchoLn.Close()
+		go func() {
+			for {
+				c, aerr := fwdEchoLn.Accept()
+				if aerr != nil {
+					return
+				}
+				go func(nc net.Conn) {
+					defer nc.Close()
+					_, _ = io.Copy(nc, nc)
+				}(c)
+			}
+		}()
+		fwdPort := fwdEchoLn.Addr().(*net.TCPAddr).Port
+
+		_, dialStream, err := mobClient.ForwardDial(ctx, &protocol.ForwardDial{
+			NodeId: deskCfg.NodeID,
+			Port:   int32(fwdPort),
+		})
+		if err != nil {
+			t.Fatalf("relayed ForwardDial: %v", err)
+		}
+		if _, err := dialStream.Write([]byte("mob-fwd")); err != nil {
+			_ = dialStream.Close()
+			t.Fatalf("ForwardDial write: %v", err)
+		}
+		gotBuf := make([]byte, 7)
+		if _, err := io.ReadFull(dialStream, gotBuf); err != nil || string(gotBuf) != "mob-fwd" {
+			_ = dialStream.Close()
+			t.Fatalf("ForwardDial echo = %q (%v), want mob-fwd", gotBuf, err)
+		}
+		_ = dialStream.Close()
+
+		rf, err := mobClient.OpenRemoteForwardListen(ctx, &protocol.RemoteForwardListen{
+			NodeId:   deskCfg.NodeID,
+			BindHost: "127.0.0.1",
+			BindPort: 0,
+		})
+		if err != nil {
+			t.Fatalf("relayed OpenRemoteForwardListen: %v", err)
+		}
+		defer rf.Close()
+
+		accErrCh := make(chan error, 1)
+		go func() {
+			ev, rerr := rf.Recv()
+			if rerr != nil {
+				accErrCh <- rerr
+				return
+			}
+			_, accStream, aerr := mobClient.RemoteForwardAccept(ctx, &protocol.RemoteForwardAccept{
+				NodeId:     deskCfg.NodeID,
+				ListenerId: ev.GetListenerId(),
+				AcceptId:   ev.GetAcceptId(),
+			})
+			if aerr != nil {
+				accErrCh <- aerr
+				return
+			}
+			defer accStream.Close()
+			in := make([]byte, 4)
+			if _, rerr := io.ReadFull(accStream, in); rerr != nil {
+				accErrCh <- rerr
+				return
+			}
+			_, werr := accStream.Write(append([]byte("ok:"), in...))
+			accErrCh <- werr
+		}()
+
+		deskConn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(rf.Ready().GetBoundPort()))), 3*time.Second)
+		if err != nil {
+			t.Fatalf("dial remote bound port: %v", err)
+		}
+		_, _ = deskConn.Write([]byte("cell"))
+		deskOut, err := io.ReadAll(deskConn)
+		_ = deskConn.Close()
+		if err != nil || string(deskOut) != "ok:cell" {
+			t.Fatalf("remote forward reply = %q (%v), want ok:cell", deskOut, err)
+		}
+		if aerr := <-accErrCh; aerr != nil {
+			t.Fatalf("RemoteForwardAccept relay: %v", aerr)
+		}
+
+		if _, err := mobClient.DetectSessionPorts(ctx, &protocol.DetectSessionPorts{
+			NodeId:    deskCfg.NodeID,
+			SessionId: opened.GetId(),
+		}); err != nil {
+			t.Fatalf("relayed DetectSessionPorts: %v", err)
+		}
+
+		if runtime.GOOS != "windows" {
+			saConn, saStream, err := mobClient.ForwardSSHAgent(ctx, &protocol.ForwardSSHAgent{
+				NodeId:    deskCfg.NodeID,
+				SessionId: opened.GetId(),
+			})
+			if err != nil {
+				t.Fatalf("relayed ForwardSSHAgent: %v", err)
+			}
+			if saConn.GetUnixPath() == "" {
+				_ = saStream.Close()
+				t.Fatal("expected non-empty ForwardConnected.UnixPath for ForwardSSHAgent")
+			}
+			_ = saStream.Close()
+		}
+	})
 }

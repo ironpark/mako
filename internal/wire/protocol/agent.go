@@ -33,7 +33,14 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionQueueSteer
+const Revision = RevisionForward
+
+// RevisionForward adds bidirectional TCP and Unix domain socket forwarding
+// (ForwardDial, ForwardConnected, RemoteForwardListen, RemoteForwardEvent,
+// RemoteForwardAccept), session listening-port discovery (DetectSessionPorts,
+// SessionListeningPort, DetectedSessionPorts), and live dynamic SSH-agent
+// forwarding (ForwardSSHAgent, Envelope 276-283).
+const RevisionForward = 89
 
 // RevisionQueueSteer adds unified mid-turn Queue vs Steer submission
 // (CapQueueSteer, SubmitMode on Send and HostSendPrompt) and agent-agnostic

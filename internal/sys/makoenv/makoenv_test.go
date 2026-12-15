@@ -427,3 +427,78 @@ func TestRunDirPathAndSocketPathForNoSideEffects(t *testing.T) {
 		})
 	}
 }
+
+func TestIsMakoSSHAgentSocket(t *testing.T) {
+	shortHome, err := os.MkdirTemp("/tmp", "mh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortHome) })
+	t.Setenv(EnvHome, shortHome)
+
+	shortRun, err := RunDirPath(shortHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortSASock := filepath.Join(SessionSSHAgentDir(shortRun), "sa-sess123.sock")
+	shortFiltered := filepath.Join(shortRun, "ssh-agent.sock")
+
+	longHome := filepath.Join(t.TempDir(), strings.Repeat("m", 55), strings.Repeat("n", 55))
+	longRun, err := RunDirPath(longHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longSASock := filepath.Join(SessionSSHAgentDir(longRun), "sa-abcdef0123456789.sock")
+
+	for _, pos := range []struct {
+		name string
+		sock string
+		dir  string
+	}{
+		{"short_sa_sock", shortSASock, shortHome},
+		{"short_sa_sock_env_default", shortSASock, ""},
+		{"short_filtered_proxy", shortFiltered, shortHome},
+		{"long_tmp_sa_sock", longSASock, longHome},
+		{"structural_other_home_sa", "/var/lib/other-mako/run/sa/sa-999.sock", shortHome},
+		{"structural_tmp_mako_sa", "/tmp/mako-sa-501-a1b2c3/sa-xyz.sock", shortHome},
+	} {
+		if !IsMakoSSHAgentSocket(pos.sock, pos.dir) {
+			t.Errorf("%s: IsMakoSSHAgentSocket(%q, %q) = false, want true", pos.name, pos.sock, pos.dir)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		if err := os.MkdirAll(filepath.Dir(shortSASock), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(shortSASock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		symPath := filepath.Join(t.TempDir(), "forwarded-alias.sock")
+		if err := os.Symlink(shortSASock, symPath); err != nil {
+			t.Fatal(err)
+		}
+		if !IsMakoSSHAgentSocket(symPath, shortHome) {
+			t.Errorf("symlink %q -> %q was not detected as Mako SSH agent socket", symPath, shortSASock)
+		}
+		if err := os.Remove(shortSASock); err != nil {
+			t.Fatal(err)
+		}
+		if !IsMakoSSHAgentSocket(symPath, shortHome) {
+			t.Errorf("dangling symlink %q -> %q was not detected as Mako SSH agent socket", symPath, shortSASock)
+		}
+	}
+
+	for _, neg := range []string{
+		"",
+		"/private/tmp/com.apple.launchd.XYZ/Listeners",
+		"/tmp/ssh-XXXX123456/agent.4321",
+		"/Users/alice/.gnupg/S.gpg-agent.ssh",
+		"/tmp/host-agent.sock",
+		"/tmp/sa-standalone.sock",
+	} {
+		if IsMakoSSHAgentSocket(neg, shortHome) {
+			t.Errorf("IsMakoSSHAgentSocket(%q) = true, want false", neg)
+		}
+	}
+}

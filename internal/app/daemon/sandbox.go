@@ -187,6 +187,15 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 	}) {
 		hidden = append(hidden, coreSockDir)
 	}
+	saInRun := filepath.Join(run, "sa")
+	if !slices.Contains(hidden, saInRun) {
+		hidden = append(hidden, saInRun)
+	}
+	if saDir := sessionSSHAgentDir(run); saDir != "" && !slices.ContainsFunc(hidden, func(h string) bool {
+		return pathscope.Within(saDir, h)
+	}) {
+		hidden = append(hidden, saDir)
+	}
 	for _, base := range []func() (string, error){agentspec.IsolatedHomeBase, agentspec.SandboxHomeBase} {
 		if dir, err := base(); err == nil && !pathscope.Within(dir, makoDir) {
 			hidden = append(hidden, dir)
@@ -249,7 +258,7 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 	// routed through Mako's filtered SSH-agent proxy (never the raw host
 	// SSH_AUTH_SOCK), with what ssh reads of the user's to know the hosts.
 	if mode == agentspec.SandboxWorkspaceSSH {
-		if sock := os.Getenv("SSH_AUTH_SOCK"); filepath.IsAbs(sock) {
+		if sock := d.hostSSHAuthSock(); filepath.IsAbs(sock) {
 			sockets = append(sockets, cmp.Or(d.sshAgentProxy, sshAgentProxyPath(run)))
 		}
 		if userHome != "" {
@@ -533,7 +542,7 @@ func (d *Daemon) newSandbox(id, agentName, mode string, roots []string, home str
 	if mode != agentspec.SandboxWorkspaceSSH {
 		// Out of reach either way; empty, ssh and git say so at once.
 		l.SetEnv("SSH_AUTH_SOCK", "")
-	} else if sock := os.Getenv("SSH_AUTH_SOCK"); filepath.IsAbs(sock) {
+	} else if sock := d.hostSSHAuthSock(); filepath.IsAbs(sock) {
 		proxySock := d.sshAgentProxy
 		if proxySock == "" {
 			if run, rerr := d.runDir(); rerr == nil && run != "" {

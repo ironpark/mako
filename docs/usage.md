@@ -19,6 +19,9 @@ mako send <session-id> "ls" --enter # send text to a session terminal
 mako send-key <session-id> Ctrl+C   # send named key presses to a session terminal
 mako capture <session-id> --format text # dump screen and scrollback (text, html, vt)
 mako wait <session-id>        # block until a session exits and return its exit code
+mako forward -L 8080:3000 <node> # forward local TCP port or Unix socket (-L) or reverse (-R)
+mako forward --auto --open <session-id> # detect listening port in session and open locally
+mako forward ssh-agent <session-id> # attach local SSH_AUTH_SOCK to a live session without restarting shells
 mako run --wait shell -- -c 'go test ./...' # run a command and return its exit code
 mako rename <session-id> api  # name it
 mako kill <session-id>        # end it
