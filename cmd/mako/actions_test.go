@@ -17,7 +17,8 @@ import (
 func TestActionListAndRunWithInputs(t *testing.T) {
 	var (
 		mu         sync.Mutex
-		promptSubs []*transport.Stream
+		promptSubs []chan *protocol.ActionPromptEvent
+		openPrompt *protocol.ActionPromptEvent
 		answers    []*protocol.AnswerActionPrompt
 		answerCh   = make(chan string, 4)
 	)
@@ -40,11 +41,31 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 			})
 
 		case protocol.TypeWatchActionPrompts:
+			subCh := make(chan *protocol.ActionPromptEvent, 8)
 			mu.Lock()
-			promptSubs = append(promptSubs, s)
+			if openPrompt != nil {
+				subCh <- openPrompt
+			}
+			promptSubs = append(promptSubs, subCh)
 			mu.Unlock()
-			// Block until client hangs up.
-			_, _ = s.Recv()
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = s.Recv()
+			}()
+			for {
+				select {
+				case ev := <-subCh:
+					if err := s.Send(protocol.TypeActionPromptEvent, "", ev); err != nil {
+						return
+					}
+				case <-done:
+					return
+				case <-t.Context().Done():
+					return
+				}
+			}
 
 		case protocol.TypeAnswerActionPrompt:
 			req, _ := protocol.Body[*protocol.AnswerActionPrompt](env)
@@ -67,19 +88,24 @@ func TestActionListAndRunWithInputs(t *testing.T) {
 					Opened:   true,
 					Prompt:   p,
 				}
-				// Wait briefly if WatchActionPrompts goroutine is still opening its stream.
-				for range 50 {
-					mu.Lock()
-					subs := append([]*transport.Stream(nil), promptSubs...)
-					mu.Unlock()
-					if len(subs) > 0 {
-						for _, sub := range subs {
-							_ = sub.Send(protocol.TypeActionPromptEvent, "", ev)
-						}
-						break
-					}
+				mu.Lock()
+				openPrompt = ev
+				for _, subCh := range promptSubs {
+					subCh <- ev
 				}
-				return <-answerCh
+				mu.Unlock()
+
+				select {
+				case ans := <-answerCh:
+					mu.Lock()
+					if openPrompt == ev {
+						openPrompt = nil
+					}
+					mu.Unlock()
+					return ans
+				case <-t.Context().Done():
+					return ""
+				}
 			}
 
 			picked := sendPrompt(&protocol.ActionPrompt{
