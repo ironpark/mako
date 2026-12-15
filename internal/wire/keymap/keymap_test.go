@@ -456,6 +456,109 @@ func TestAUserBindingWinsOverADefaultOnItsChord(t *testing.T) {
 	}
 }
 
+// On Linux and Windows, default toggle_sidebar ("cmd+b") resolves to Ctrl+B.
+// User-defined multi-step sequences starting with Ctrl+B (ctrl+b>c, ctrl+b>%,
+// ctrl+b>r) must enter pending-prefix state and fire the user's action rather
+// than immediately triggering toggle_sidebar.
+func TestUserMultiStepSequencePrefixWinsOverDefaultOnLinuxAndWindows(t *testing.T) {
+	cfg := keymap.FileConfig{
+		Shortcuts: map[string]string{
+			"new_session": "ctrl+b>c",
+		},
+		KeySequences: map[string]string{
+			"ctrl+b>%": "split_pane_right",
+			"ctrl+b>r": "mode:resize",
+			"ctrl+b>p": "mode:passthrough",
+		},
+		KeyModes: map[string]keymap.ModeConfig{
+			"resize": {
+				Exclusive: true,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"h": "resize_pane_left",
+				},
+			},
+			"passthrough": {
+				Exclusive: false,
+				OneShot:   false,
+				Bindings: map[string]string{
+					"n": "next_tab",
+				},
+			},
+		},
+	}
+
+	for _, platform := range []string{"linux", "windows"} {
+		t.Run(platform, func(t *testing.T) {
+			// Verify default alone runs toggle_sidebar on Ctrl+B.
+			plain, err := keymap.Resolve(keymap.FileConfig{}, platform)
+			if err != nil {
+				t.Fatalf("Resolve(plain, %q): %v", platform, err)
+			}
+			if got := keymap.NewEngine(plain).Step(mustChord(t, "ctrl+b"), time.Now()).Action; got != "toggle_sidebar" {
+				t.Fatalf("plain ctrl+b on %s ran %q, want toggle_sidebar", platform, got)
+			}
+
+			km, err := keymap.Resolve(cfg, platform)
+			if err != nil {
+				t.Fatalf("Resolve(cfg, %q): %v", platform, err)
+			}
+			// Prefix conflict is reported with the user sequence shadowing the default.
+			if !slices.ContainsFunc(km.Issues, func(iss keymap.Issue) bool {
+				return iss.Kind == keymap.IssuePrefixConflict &&
+					iss.Mode == "normal" &&
+					iss.Sequence == "ctrl+b>c" &&
+					iss.OtherSeq == "cmd+b"
+			}) {
+				t.Fatalf("expected prefix_conflict where ctrl+b>c shadows default cmd+b on %s, got %#v", platform, km.Issues)
+			}
+
+			eng := keymap.NewEngine(km)
+			t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+			if !eng.ShouldInterceptBeforeWidget(mustChord(t, "ctrl+b"), t0) {
+				t.Fatalf("ShouldInterceptBeforeWidget(ctrl+b) = false on %s, want true", platform)
+			}
+
+			// 1. ctrl+b > c enters pending state on ctrl+b and fires new_session on c.
+			s1 := eng.Step(mustChord(t, "ctrl+b"), t0)
+			if !s1.Consumed || !s1.Pending || s1.Action != "" || s1.PendingSequence.String() != "ctrl+b" {
+				t.Fatalf("step 1 ctrl+b on %s = %#v, want pending without toggle_sidebar", platform, s1)
+			}
+			s2 := eng.Step(mustChord(t, "c"), t0.Add(40*time.Millisecond))
+			if !s2.Consumed || s2.Pending || s2.Action != "new_session" {
+				t.Fatalf("step 2 c on %s = %#v, want new_session", platform, s2)
+			}
+
+			// 2. ctrl+b > % fires split_pane_right without triggering toggle_sidebar.
+			s1 = eng.Step(mustChord(t, "ctrl+b"), t0)
+			if !s1.Consumed || !s1.Pending || s1.Action != "" {
+				t.Fatalf("step 1 ctrl+b (for %%) on %s = %#v", platform, s1)
+			}
+			sPct := eng.Step(mustChord(t, "%"), t0.Add(40*time.Millisecond))
+			if !sPct.Consumed || sPct.Pending || sPct.Action != "split_pane_right" {
+				t.Fatalf("step 2 %% on %s = %#v, want split_pane_right", platform, sPct)
+			}
+
+			// 3. ctrl+b > p enters non-exclusive passthrough mode, and ctrl+b > c
+			// still enters pending state and runs new_session inside passthrough mode.
+			eng.Step(mustChord(t, "ctrl+b"), t0)
+			sEnter := eng.Step(mustChord(t, "p"), t0.Add(40*time.Millisecond))
+			if !sEnter.Consumed || sEnter.EnteredMode != "passthrough" || eng.ActiveMode() != "passthrough" {
+				t.Fatalf("enter passthrough on %s = %#v", platform, sEnter)
+			}
+			sp1 := eng.Step(mustChord(t, "ctrl+b"), t0)
+			if !sp1.Consumed || !sp1.Pending || sp1.Action != "" {
+				t.Fatalf("passthrough step 1 ctrl+b on %s = %#v", platform, sp1)
+			}
+			sp2 := eng.Step(mustChord(t, "c"), t0.Add(40*time.Millisecond))
+			if !sp2.Consumed || sp2.Pending || sp2.Action != "new_session" || eng.ActiveMode() != "passthrough" {
+				t.Fatalf("passthrough step 2 c on %s = %#v, mode=%q", platform, sp2, eng.ActiveMode())
+			}
+		})
+	}
+}
+
 func TestParsePlusAndGreaterThanEdgeCases(t *testing.T) {
 	// 1. "+", "plus", "=", "equal", "ctrl++", "ctrl+plus" normalize consistently
 	// without implicitly adding Shift on "+", while "shift++" preserves Shift.

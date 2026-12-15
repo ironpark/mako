@@ -643,26 +643,22 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 	}
 	var field *ui.TextFieldWidget
 	draft := refs.binding(state.draft, func() int { return field.Input().EditingState().Caret })
-	field = ui.TextField(draft).Lines(lines).
-		Placeholder(defaultPlaceholder).
-		Name(T("Message")).
-		BindDisabled(disabled).
+	field = m.bindKeymapTextField(
+		ui.TextField(draft).Lines(lines).
+			Placeholder(defaultPlaceholder).
+			Name(T("Message")).
+			BindDisabled(disabled).
+			OnPasteImage(func(png []byte) bool { m.pasteImage(id, png, insert); return true }),
 		// Tab completes a command, meta prompt, or ghost text suggestion rather
 		// than moving focus on (unless bound by the window keymap); Escape
 		// cancels a running meta prompt.
-		ClaimKeys(func(ev ggui.KeyEvent) bool {
-			if ev.Key == ggui.KeyTab && m.yieldKeyToKeymap(ev) {
-				return true
-			}
+		func(ev ggui.KeyEvent) bool {
 			if ev.Key == ggui.KeyEscape && plainKey(ev) && state.metaPrompts != nil && ggui.Peek(state.metaPrompts.running) {
 				return true
 			}
 			return m.menuClaims(id, state, ev) || m.ghostClaims(id, state, field.Input(), ev)
-		}).
-		OnKey(func(ev ggui.KeyEvent) bool {
-			if ev.Key == ggui.KeyTab && m.interceptKeymapTabFromWidget(ev) {
-				return true
-			}
+		},
+		func(ev ggui.KeyEvent) bool {
 			plain := !ev.Mods.Shift && !ev.Mods.Alt && !ev.Mods.Ctrl && !ev.Mods.Meta
 			if ev.Key == ggui.KeyEscape && plain && m.cancelMetaPrompt(state) {
 				return true
@@ -685,8 +681,8 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 				return m.recallComposer(id, 1)
 			}
 			return false
-		}).
-		OnPasteImage(func(png []byte) bool { m.pasteImage(id, png, insert); return true })
+		},
+	)
 	// Files dropped on the box, from the desktop or the Files tab, go
 	// with the message.
 	over := ggui.State(false)

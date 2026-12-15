@@ -160,15 +160,15 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 		})
 	}
 
-	settings := ompWorkSettings(snapshot, status, pending, busy, compacted, submit)
+	settings := ompWorkSettings(m, snapshot, status, pending, busy, compacted, submit)
 	gotState := ggui.Map(snapshot, func(v ompview.WorkSnapshot) bool { return v.Revision != 0 })
 	lanes := ggui.View(gotState, func(loaded bool) ggui.Widget {
 		if !loaded {
 			return widget.Row(ui.Spinner().Size(14), muted(widget.Text(T("Loading work controls…")))).Gap(8).Align(widget.AlignCenter)
 		}
 		return widget.Column(
-			ompWorkGoalCard(snapshot, busy, errText, submit, submitGoal),
-			ompWorkTodoCard(snapshot, busy, submit),
+			ompWorkGoalCard(m, snapshot, busy, errText, submit, submitGoal),
+			ompWorkTodoCard(m, snapshot, busy, submit),
 		).Gap(18).Stretch()
 	})
 	content := widget.Column(settings, hline(), lanes).Gap(18).Stretch()
@@ -183,7 +183,7 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 	).Gap(12).Stretch()).Height(590)
 }
 
-func ompWorkSettings(snapshot ggui.Readable[ompview.WorkSnapshot], status ggui.Readable[ompview.WorkStatus], pending ggui.Readable[string], busy ggui.Readable[bool], compacted *ggui.StateValue[bool], submit ompWorkSubmit) ggui.Widget {
+func ompWorkSettings(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], status ggui.Readable[ompview.WorkStatus], pending ggui.Readable[string], busy ggui.Readable[bool], compacted *ggui.StateValue[bool], submit ompWorkSubmit) ggui.Widget {
 	instructions := ggui.State("")
 	compacting := ggui.Derived(func() bool { return status.Get().Compacting || pending.Get() == "compact" })
 	compactDisabled := ggui.Derived(func() bool { return compacting.Get() || busy.Get() })
@@ -235,7 +235,7 @@ func ompWorkSettings(snapshot ggui.Readable[ompview.WorkSnapshot], status ggui.R
 	return widget.Column(
 		widget.Text(T("Compaction and recovery")).Weight(ggui.WeightMedium),
 		widget.Row(
-			widget.Expanded(ui.TextField(instructions).Name(T("Compaction instructions")).Placeholder(T("Optional compaction instructions")).BindDisabled(compactDisabled)),
+			widget.Expanded(m.bindKeymapTextField(ui.TextField(instructions).Name(T("Compaction instructions")).Placeholder(T("Optional compaction instructions")).BindDisabled(compactDisabled), nil, nil)),
 			ui.Button(T("Compact now"), compact).Outline().BindDisabled(compactDisabled),
 		).Gap(8).Align(widget.AlignCenter),
 		muted(widget.Text(T("Manual compaction interrupts the current turn.")).Size(12)),
@@ -265,7 +265,7 @@ func ompWorkCacheLabel(mode omprpc.CacheWarmingMode) string {
 	}
 }
 
-func ompWorkGoalCard(snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Readable[bool], errText *ggui.StateValue[string], submit ompWorkSubmit, submitGoal ompWorkGoalSubmit) ggui.Widget {
+func ompWorkGoalCard(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Readable[bool], errText *ggui.StateValue[string], submit ompWorkSubmit, submitGoal ompWorkGoalSubmit) ggui.Widget {
 	objective, budget := ggui.State(""), ggui.State("")
 	return ggui.View(snapshot, func(state ompview.WorkSnapshot) ggui.Widget {
 		title := widget.Text(T("Goal")).Weight(ggui.WeightMedium)
@@ -314,16 +314,16 @@ func ompWorkGoalCard(snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Rea
 			submit("create_goal", p, func() { objective.Set(""); budget.Set("") })
 		}
 		return widget.Column(title,
-			ui.TextField(objective).Name(T("Goal objective")).Placeholder(T("Describe the objective to work toward")).BindDisabled(busy),
+			m.bindKeymapTextField(ui.TextField(objective).Name(T("Goal objective")).Placeholder(T("Describe the objective to work toward")).BindDisabled(busy), nil, nil),
 			widget.Row(
-				widget.Expanded(ui.TextField(budget).Name(T("Token budget")).Placeholder(T("Optional token budget")).BindDisabled(busy)),
+				widget.Expanded(m.bindKeymapTextField(ui.TextField(budget).Name(T("Token budget")).Placeholder(T("Optional token budget")).BindDisabled(busy), nil, nil)),
 				ui.Button(T("Create goal"), create).BindDisabled(busy),
 			).Gap(8).Align(widget.AlignCenter),
 		).Gap(8).Stretch()
 	})
 }
 
-func ompWorkTodoCard(snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Readable[bool], submit ompWorkSubmit) ggui.Widget {
+func ompWorkTodoCard(m *model, snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Readable[bool], submit ompWorkSubmit) ggui.Widget {
 	phase, content := ggui.State(""), ggui.State("")
 	addDisabled := ggui.Derived(func() bool { return busy.Get() || strings.TrimSpace(content.Get()) == "" })
 	add := func() {
@@ -352,8 +352,8 @@ func ompWorkTodoCard(snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Rea
 	return widget.Column(
 		widget.Text(T("Todos")).Weight(ggui.WeightMedium), rows,
 		widget.Row(
-			widget.Box(ui.TextField(phase).Name(T("Todo phase")).Placeholder(T("Phase (optional)")).BindDisabled(busy)).Width(150),
-			widget.Expanded(ui.TextField(content).Name(T("Todo task")).Placeholder(T("Add a task")).OnSubmit(func(string) { add() }).BindDisabled(busy)),
+			widget.Box(m.bindKeymapTextField(ui.TextField(phase).Name(T("Todo phase")).Placeholder(T("Phase (optional)")).BindDisabled(busy), nil, nil)).Width(150),
+			widget.Expanded(m.bindKeymapTextField(ui.TextField(content).Name(T("Todo task")).Placeholder(T("Add a task")).OnSubmit(func(string) { add() }).BindDisabled(busy), nil, nil)),
 			ui.Button(T("Add"), add).Outline().BindDisabled(addDisabled),
 		).Gap(8).Align(widget.AlignCenter),
 	).Gap(8).Stretch()

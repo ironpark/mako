@@ -201,18 +201,14 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 			fieldName = T("Find in session")
 		}
 		enterForward := f.topDown
-		field := ui.TextField(m.overlays.FindText).Placeholder(T("Find")).Name(fieldName).
-			OnChange(func(string) { runQuery() }).
-			OnSubmit(func(string) { runStep(enterForward) }).
-			ClaimKeys(func(ev ggui.KeyEvent) bool {
-				return ev.Key == ggui.KeyTab && m.yieldKeyToKeymap(ev)
-			}).
-			OnKey(func(ev ggui.KeyEvent) bool {
+		field := m.bindKeymapTextField(
+			ui.TextField(m.overlays.FindText).Placeholder(T("Find")).Name(fieldName).
+				OnChange(func(string) { runQuery() }).
+				OnSubmit(func(string) { runStep(enterForward) }),
+			nil,
+			func(ev ggui.KeyEvent) bool {
 				if ev.Kind != ggui.KeyPress {
 					return false
-				}
-				if ev.Key == ggui.KeyTab && m.interceptKeymapTabFromWidget(ev) {
-					return true
 				}
 				switch {
 				case ev.Key == ggui.KeyEscape:
@@ -226,7 +222,8 @@ func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) gg
 					return true
 				}
 				return false
-			})
+			},
+		)
 		focus := m.findFocusFor(curOwner).Attach(widget.Box(field).Width(220))
 		count := ggui.Map(place, func(p findPlace) string {
 			switch {

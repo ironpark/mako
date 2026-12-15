@@ -555,7 +555,13 @@ fails to match a follow-up step rather than replaying into the terminal. To bind
 a literal `>` chord inside a sequence, use `"gt"` (or `"\\>"`, e.g.
 `"ctrl+b>gt"`). Modified `Tab` chords such as `"ctrl+tab"` and
 `"ctrl+shift+tab"` can be bound to actions like `"next_tab"` and `"prev_tab"`,
-and custom user action targets may be referenced as `"action:<id>"`. `key_modes`
+and custom user action targets may be referenced as `"action:<id>"`. User-defined
+`shortcuts`, `key_sequences`, and modal `key_modes` bindings take precedence
+over built-in 1-step defaults sharing the same chord or prefix (for example,
+`"ctrl+b>c"` overrides the default `Ctrl+B` sidebar toggle on Linux and
+Windows) and are yielded by focused terminals, code editors, and workspace text
+inputs (such as the chat composer and find/filter bars), while open modal
+dialogs and popups retain their standard editing keys until closed. `key_modes`
 defines named modal key modes (such as a tmux/Vim-style `resize` or `goto` mode)
 entered via `"mode:<name>"` (or `"mode:enter:<name>"`) with `exclusive` (swallow
 unmatched keys vs pass them through while keeping built-in shortcuts and

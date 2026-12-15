@@ -696,16 +696,18 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 	})
 	return ggui.If(visible, func() ggui.Widget {
 		ds := m.diffSearch
-		field := ui.TextField(ds.Query).Placeholder(T("Search across changed files…")).Name(T("Search diff")).
-			OnChange(func(q string) { m.setDiffSearchQuery(q) }).
-			OnSubmit(func(string) {
-				if len(ggui.Peek(ds.Result).Matches) > 0 {
-					m.stepDiffSearch(1)
-				} else {
-					m.runDiffSearchNow(true)
-				}
-			}).
-			OnKey(func(ev ggui.KeyEvent) bool {
+		field := m.bindKeymapTextField(
+			ui.TextField(ds.Query).Placeholder(T("Search across changed files…")).Name(T("Search diff")).
+				OnChange(func(q string) { m.setDiffSearchQuery(q) }).
+				OnSubmit(func(string) {
+					if len(ggui.Peek(ds.Result).Matches) > 0 {
+						m.stepDiffSearch(1)
+					} else {
+						m.runDiffSearchNow(true)
+					}
+				}),
+			nil,
+			func(ev ggui.KeyEvent) bool {
 				if ev.Kind != ggui.KeyPress {
 					return false
 				}
@@ -725,7 +727,8 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 					return true
 				}
 				return false
-			})
+			},
+		)
 
 		focus := ds.focusField.Attach(widget.Box(field).Width(240))
 

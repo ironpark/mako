@@ -528,9 +528,47 @@ func (m *model) interceptKeymapTabFromWidget(ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress || ev.Key != ggui.KeyTab {
 		return false
 	}
+	return m.interceptKeymapFromWidget(ev)
+}
+
+func (m *model) interceptKeymapFromWidget(ev ggui.KeyEvent) bool {
+	if ev.Kind != ggui.KeyPress {
+		return false
+	}
 	owner := currentKeymapOwner(m)
 	st := shortcutStateFor(m, owner)
 	return m.handleKeymapKeyEventFor(st.host, owner, st.actionLookup, ev)
+}
+
+// bindKeymapTextField wires a workspace TextFieldWidget so custom shortcuts,
+// multi-step key sequence prefixes, modified Tab bindings, and modal key modes
+// take precedence ahead of TextInputWidget's built-in editing chords while
+// preserving all default text-editing keys when unbound.
+func (m *model) bindKeymapTextField(field *ui.TextFieldWidget, claim, onKey func(ggui.KeyEvent) bool) *ui.TextFieldWidget {
+	if field == nil {
+		return nil
+	}
+	m.bindKeymapTextInput(field.Input(), claim, onKey)
+	return field
+}
+
+func (m *model) bindKeymapTextInput(input *widget.TextInputWidget, claim, onKey func(ggui.KeyEvent) bool) *widget.TextInputWidget {
+	if input == nil {
+		return nil
+	}
+	return input.
+		ClaimKeys(func(ev ggui.KeyEvent) bool {
+			if ev.Key == ggui.KeyTab && m != nil && m.yieldKeyToKeymap(ev) {
+				return true
+			}
+			return claim != nil && claim(ev)
+		}).
+		OnKey(func(ev ggui.KeyEvent) bool {
+			if m != nil && m.interceptKeymapFromWidget(ev) {
+				return true
+			}
+			return onKey != nil && onKey(ev)
+		})
 }
 
 func (m *model) isRecordingShortcut() bool {
@@ -652,18 +690,32 @@ func (m *model) handleKeymapKeyEventFor(host ggui.Host, owner string, actionLook
 		st.syncLiveStatus()
 		if res.Consumed {
 			st.suppressText = true
-			if !ev.Mods.Ctrl && !ev.Mods.Meta && st.focusedHandler != nil && !isSelfManagedTextWidget(st.focusedHandler) {
-				st.restoreFocus = st.focusedHandler
-				ggui.RequestFocus(&st.textSink)
-			}
 		} else {
 			st.suppressText = false
 		}
 		if res.Action != "" {
 			m.executeKeymapActionFor(owner, actionLookup, res.Action)
 		}
+		if res.Consumed && m.layout.pendingPaneFocus == (paneRef{}) && mayEmitPrintableText(ev) && st.focusedHandler != nil && !isSelfManagedTextWidget(st.focusedHandler) {
+			st.restoreFocus = st.focusedHandler
+			ggui.RequestFocus(&st.textSink)
+		}
 		return res.Consumed
 	})
+}
+
+func mayEmitPrintableText(ev ggui.KeyEvent) bool {
+	if ev.Mods.Ctrl || ev.Mods.Meta || isModifierKey(ev.Key) || isFunctionKey(ev.Key) {
+		return false
+	}
+	switch ev.Key {
+	case ggui.KeyEscape, ggui.KeyTab, ggui.KeyEnter, ggui.KeyNumpadEnter,
+		ggui.KeyBackspace, ggui.KeyDelete, ggui.KeyInsert,
+		ggui.KeyArrowLeft, ggui.KeyArrowRight, ggui.KeyArrowUp, ggui.KeyArrowDown,
+		ggui.KeyHome, ggui.KeyEnd, ggui.KeyPageUp, ggui.KeyPageDown:
+		return false
+	}
+	return true
 }
 
 func isSelfManagedTextWidget(h ggui.KeyHandler) bool {
@@ -715,10 +767,18 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 	}
 
 	resolved := st.engine.Keymap()
-	hasSequencePrefix := func(ch keymap.Chord) bool {
+	skipPrimaryRegistration := func(id string, ch keymap.Chord) bool {
 		single := keymap.Sequence{Steps: []keymap.Chord{ch}}
+		spec, hasSpec := shortcutByID(id)
+		isDefault := hasSpec && sameShortcutChord(shortcutChordOf(p, id), spec.Chord)
 		for _, b := range resolved.Bindings {
 			if b.ParsedSequence().HasPrefixOn(single, resolved.Platform) {
+				if !isDefault && (b.Source == "default" || b.Source == "secondary") {
+					continue
+				}
+				return true
+			}
+			if isDefault && b.Source != "default" && b.Source != "secondary" && b.ParsedSequence().SameOn(single, resolved.Platform) {
 				return true
 			}
 		}
@@ -729,7 +789,7 @@ func (m *model) syncShortcutState(st *shortcutState, p prefs) {
 	for _, id := range primaryIDs {
 		val := shortcutChordOf(p, id)
 		seq, err := keymap.ParseSequence(val)
-		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || hasSequencePrefix(seq.Steps[0]) {
+		if err != nil || len(seq.Steps) != 1 || seq.Steps[0].Key == keymap.KeyTab || skipPrimaryRegistration(id, seq.Steps[0]) {
 			continue
 		}
 		target[id] = seq.Steps[0].String()
@@ -936,7 +996,7 @@ func (m *model) shortcutAction(id string) func() {
 		return func() { m.stepPaneTab(-1) }
 	case "detach_tab":
 		return func() {
-			if id := m.layout.peekActiveTab(); id != "" {
+			if id := m.layout.peekActiveTab(); isSessionTab(id) {
 				m.closeTab(id)
 				m.requestPaneKeyboardFocus("", m.ws.layoutKey, m.layout.peekFocusGroup())
 			}
@@ -1073,8 +1133,8 @@ func (s *keymapTextSink) ClaimsChord(ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress {
 		return false
 	}
-	if ev.Key == ggui.KeyTab && s.m.yieldKeyToKeymapFor(s.owner, ev) {
-		return true
+	if s.m.yieldKeyToKeymapFor(s.owner, ev) {
+		return ev.Key == ggui.KeyTab
 	}
 	if target := s.st.passthroughTarget; target != nil {
 		if cc, ok := target.(ggui.ChordClaimer); ok {

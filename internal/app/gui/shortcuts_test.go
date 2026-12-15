@@ -1616,3 +1616,218 @@ func TestKeymapCatalogParityGGWDChordParityDuplicateSelfBannerResetAllAndKoreanC
 		t.Fatalf("expected Korean conflict labels in semantics tree:\n%s", semStr)
 	}
 }
+
+func TestDetachTabRestrictedToSessionTabs(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.KeySequences = map[string]string{
+			"ctrl+b>d": "detach_tab",
+		}
+		return pr.normalized()
+	})
+	p := newShortcutsProbe(t, m)
+
+	// 1. Dirty file editor tab must NOT be closed or orphaned by detach_tab.
+	docID := seedDocTab(m, "/tmp/dirty.go", "package main\n", false)
+	m.showTab(docID)
+	m.layout.docs[docID].text.Set("package main\n// unsaved edit\n")
+	m.docEdited(docID, "package main\n// unsaved edit\n")
+	p.Frame()
+	if d, ok := m.doc(docID); !ok || !d.Dirty {
+		t.Fatalf("expected doc tab to be dirty: ok=%v doc=%+v", ok, d)
+	}
+
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyD)
+	p.Frame()
+	if got := m.layout.peekActiveTab(); got != docID {
+		t.Fatalf("detach_tab closed or switched away from dirty doc tab: active=%q, want %q", got, docID)
+	}
+	if !slices.Contains(m.allTabs(), docID) {
+		t.Fatalf("dirty doc tab %q removed from open tabs: %v", docID, m.allTabs())
+	}
+	if d, ok := m.doc(docID); !ok || !d.Dirty || m.layout.docs[docID] == nil {
+		t.Fatalf("dirty doc state altered after detach_tab: ok=%v doc=%+v", ok, d)
+	}
+
+	// 2. Launch tab must NOT be closed without launch cleanup by detach_tab.
+	m.openNew("", "")
+	p.Frame()
+	launchID := m.layout.peekActiveTab()
+	if !isLaunchTab(launchID) {
+		t.Fatalf("expected active launch tab, got %q", launchID)
+	}
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyD)
+	p.Frame()
+	if got := m.layout.peekActiveTab(); got != launchID || m.launchShown() == nil {
+		t.Fatalf("detach_tab closed launch tab: active=%q launchShown=%v", got, m.launchShown())
+	}
+
+	// 3. Plugin tab must NOT be closed without plugin tab cleanup by detach_tab.
+	m.openPluginTab(pluginTab{
+		Block:    "plugin:demo/graph",
+		PluginID: "demo",
+		Key:      "det-test",
+		Title:    "Demo Graph",
+	})
+	p.Frame()
+	plugID := m.layout.peekActiveTab()
+	if !isPluginTab(plugID) {
+		t.Fatalf("expected active plugin tab, got %q", plugID)
+	}
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyD)
+	p.Frame()
+	if got := m.layout.peekActiveTab(); got != plugID {
+		t.Fatalf("detach_tab closed plugin tab: active=%q, want %q", got, plugID)
+	}
+	if _, ok := m.layout.PluginTabs.Get()[plugID]; !ok {
+		t.Fatalf("plugin tab entry %q missing from layout.PluginTabs", plugID)
+	}
+
+	// 4. Session tab IS detached from the tab bar while leaving the session alive.
+	_ = attachFakeShellSession(t, m, "s-det", "")
+	m.showTab("s-det")
+	p.Frame()
+	if got := m.layout.peekActiveTab(); got != "s-det" {
+		t.Fatalf("expected active session tab s-det, got %q", got)
+	}
+	p.Key("ctrl+b")
+	p.Type(ggui.Mods{}, ggui.KeyD)
+	p.Frame()
+	if slices.Contains(m.allTabs(), "s-det") {
+		t.Fatalf("detach_tab did not detach session tab s-det: tabs=%v", m.allTabs())
+	}
+	if _, ok := m.session("s-det"); !ok {
+		t.Fatal("detach_tab killed session s-det instead of detaching its tab")
+	}
+}
+
+func TestTextInputYieldsKeymapChordsAndSequencePrefixes(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.Prefs.Update(func(pr prefs) prefs {
+		pr.KeySequences = map[string]string{
+			"alt+left": "focus_pane_left",
+			"cmd+a>d":  "toggle_details",
+			"ctrl+a>c": "new_session",
+		}
+		return pr.normalized()
+	})
+	p := newShortcutsProbe(t, m)
+
+	// Left pane: shell terminal session s1. Right pane: Claude session s2 in Chat view.
+	link1 := attachFakeShellSession(t, m, "s1", "")
+	link2 := newFakeLink()
+	conn2, err := newTermConn("s2", link2, 80, 24, func() { p.Post(func() {}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		close(link2.in)
+		conn2.Close()
+	})
+	m.sessions.conns["s2"] = conn2
+	m.sessions.Attached.Update(func(prev []string) []string {
+		return append(slices.Clone(prev), "s2")
+	})
+	m.sessions.Sessions.Update(func(prev []*protocol.SessionInfo) []*protocol.SessionInfo {
+		return append(slices.Clone(prev), &protocol.SessionInfo{
+			Id:      "s2",
+			Agent:   "claude",
+			Project: "/tmp",
+			State:   protocol.StateRunning,
+		})
+	})
+
+	m.showTab("s1")
+	m.showTab("s2")
+	m.toggleChatOf("s2")
+	m.splitTab("s2", m.layout.peekFocusGroup(), dropRight)
+	groups := m.layout.peekTree().groups()
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 split panes, got %d", len(groups))
+	}
+	leftPaneID, rightPaneID := groups[0].ID, groups[1].ID
+	m.focusGroup(rightPaneID)
+	p.Frame()
+
+	composerNode, ok := p.FindRole(ggui.RoleTextField, T("Message"))
+	if !ok {
+		t.Fatalf("could not find chat composer TextField:\n%s", p.Semantics().String())
+	}
+	p.Click(composerNode.Center())
+	p.Text("hello world")
+	p.Frame()
+	draft := m.chatState("s2").draft
+	if got := ggui.Peek(draft); got != "hello world" {
+		t.Fatalf("composer draft = %q, want \"hello world\"", got)
+	}
+	link1.typed()
+
+	// 1. Pressing Alt+Left while the Chat composer has focus yields to
+	// `focus_pane_left` instead of being swallowed by TextInput word-left,
+	// transferring real keyboard focus to the left pane terminal!
+	p.Type(ggui.Mods{Alt: true}, ggui.KeyArrowLeft)
+	p.Frame()
+	if got := m.layout.peekFocusGroup(); got != leftPaneID {
+		t.Fatalf("FocusGroup after Alt+Left in composer = %d, want left pane %d", got, leftPaneID)
+	}
+	p.TypeText(ggui.Mods{}, ggui.KeyX, "x")
+	p.Frame()
+	if got := link1.typed(); !strings.Contains(got, "x") {
+		t.Fatalf("typing after Alt+Left from composer did not reach left terminal: s1=%q", got)
+	}
+	if got := ggui.Peek(draft); got != "hello world" {
+		t.Fatalf("typing after Alt+Left stayed in right pane composer: draft=%q", got)
+	}
+
+	// 2. Click back into the Chat composer and trigger `cmd+a > d` (where `cmd+a`
+	// is normally claimed by TextInputWidget.ClaimsChord for Select All): `cmd+a`
+	// enters pending sequence state and `d` toggles details without replacing or
+	// leaking into the composer text!
+	composerNode, ok = p.FindRole(ggui.RoleTextField, T("Message"))
+	if !ok {
+		t.Fatal("chat composer TextField missing")
+	}
+	p.Click(composerNode.Center())
+	p.Frame()
+	detailsBefore := ggui.Peek(m.chrome.DetailsOpen)
+	p.Key("cmd+a")
+	if got := m.pendingKeySequence(); !sameShortcutChord(got, "cmd+a") {
+		t.Fatalf("pending sequence after cmd+a in composer = %q, want cmd+a", got)
+	}
+	p.TypeText(ggui.Mods{}, ggui.KeyD, "d")
+	p.Frame()
+	if ggui.Peek(m.chrome.DetailsOpen) == detailsBefore {
+		t.Fatal("cmd+a>d did not toggle details while composer was focused")
+	}
+	if got := ggui.Peek(draft); got != "hello world" {
+		t.Fatalf("cmd+a>d selected/replaced composer draft: got %q, want \"hello world\"", got)
+	}
+
+	// 3. Focus the Find TextInput and trigger `ctrl+a > c` (`new_session`): opens
+	// a new launch tab without leaking 'c' into FindText.
+	m.chrome.DetailsOpen.Set(false)
+	m.showTab("s1")
+	m.openFind()
+	p.Frame()
+	if _, ok := p.FindRole(ggui.RoleTextField, T("Find in session")); !ok {
+		t.Fatalf("could not find Find in session TextField:\n%s", p.Semantics().String())
+	}
+	p.Text("abc")
+	p.Frame()
+	if got := ggui.Peek(m.overlays.FindText); got != "abc" {
+		foc, hasFoc := p.Semantics().Focused()
+		t.Fatalf("initial FindText = %q, want \"abc\" (hasFocus=%v focused=%+v)", got, hasFoc, foc)
+	}
+	p.Key("ctrl+a")
+	p.TypeText(ggui.Mods{}, ggui.KeyC, "c")
+	p.Frame()
+	if !isLaunchTab(m.layout.peekActiveTab()) {
+		t.Fatalf("ctrl+a>c while Find TextInput focused did not open launch tab: active=%q", m.layout.peekActiveTab())
+	}
+	if got := ggui.Peek(m.overlays.FindText); got != "abc" {
+		t.Fatalf("ctrl+a>c mutated FindText: got %q, want \"abc\"", got)
+	}
+}

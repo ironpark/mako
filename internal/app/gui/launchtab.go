@@ -263,8 +263,11 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	branchRow := ggui.If(comparing, func() ggui.Widget {
 		return widget.Box(muted(widget.Text(T("Each compared agent works in a new worktree, on a branch of its own named after it.")).Size(12))).Pad(0, 6)
 	}).ElseIf(worktree, func() ggui.Widget {
-		return widget.Box(ui.TextField(branch).Placeholder(T("Branch, such as agent/fix-login. Empty names one after the repository")).Name(T("Branch")).
-			OnSubmit(func(string) { start() })).Pad(0, 4)
+		return widget.Box(m.bindKeymapTextField(
+			ui.TextField(branch).Placeholder(T("Branch, such as agent/fix-login. Empty names one after the repository")).Name(T("Branch")).
+				OnSubmit(func(string) { start() }),
+			nil, nil,
+		)).Pad(0, 4)
 	})
 	hasErr := ggui.Map(l.Err, func(s string) bool { return s != "" })
 	errLine := reveal(hasErr, func() ggui.Widget {
@@ -505,18 +508,11 @@ func launchField(m *model, prompt ggui.Binding[string], shell bool, start func()
 	if shell {
 		hint = T("Shell command. Enter to start")
 	}
-	return ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")).
-		ClaimKeys(func(ev ggui.KeyEvent) bool {
-			if ev.Key == ggui.KeyTab && m.yieldKeyToKeymap(ev) {
-				return true
-			}
-			return claim != nil && claim(ev)
-		}).
-		OnKey(func(ev ggui.KeyEvent) bool {
-			if ev.Key == ggui.KeyTab && m.interceptKeymapTabFromWidget(ev) {
-				return true
-			}
-			if key(ev) {
+	return m.bindKeymapTextField(
+		ui.TextField(prompt).Lines(2).Placeholder(hint).Name(T("First prompt")),
+		claim,
+		func(ev ggui.KeyEvent) bool {
+			if key != nil && key(ev) {
 				return true
 			}
 			if (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt {
@@ -524,7 +520,8 @@ func launchField(m *model, prompt ggui.Binding[string], shell bool, start func()
 				return true
 			}
 			return false
-		})
+		},
+	)
 }
 
 // launchTeamMenu picks a team for the new session's agent to lead, started

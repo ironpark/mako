@@ -259,7 +259,7 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 			}
 		case "detach_tab":
 			return func() {
-				if key, id := tab(); id != "" {
+				if key, id := tab(); isSessionTab(id) {
 					m.closeTabOfWindow(sw, key, id)
 					_, gid := activeLayoutAndGroup()
 					m.requestPaneKeyboardFocus(owner, key, gid)

@@ -61,12 +61,26 @@ func (v *treeView) textNode(n *protocol.UiNode, inLine bool) ggui.Widget {
 	return t
 }
 
+func (v *treeView) bindHostKeys(f *ui.TextFieldWidget) *ui.TextFieldWidget {
+	if f == nil || v == nil || v.host == nil {
+		return f
+	}
+	h := v.host
+	return f.
+		ClaimKeys(func(ev ggui.KeyEvent) bool {
+			return ev.Key == ggui.KeyTab && h.YieldKey(ev)
+		}).
+		OnKey(func(ev ggui.KeyEvent) bool {
+			return h.InterceptKey(ev)
+		})
+}
+
 func (v *treeView) inputNode(n *protocol.UiNode) ggui.Widget {
 	id := n.GetId()
 	ph := cmpTone(n.GetPlaceholder(), n.GetText())
 	field := v.form.field(id, n.GetValue())
-	f := ui.TextField(field).Key(v.block + "\x00" + v.scope + "\x00" + v.instance + id).
-		Placeholder(ph).Name(cmpTone(ph, T("Input"))).Disabled(n.GetDisabled())
+	f := v.bindHostKeys(ui.TextField(field).Key(v.block + "\x00" + v.scope + "\x00" + v.instance + id).
+		Placeholder(ph).Name(cmpTone(ph, T("Input"))).Disabled(n.GetDisabled()))
 	if n.GetVariant() == "password" {
 		f = f.Password()
 	}
@@ -128,8 +142,8 @@ func (v *treeView) textareaNode(n *protocol.UiNode) ggui.Widget {
 		lines = 3
 	}
 	ph := cmpTone(n.GetPlaceholder(), n.GetText())
-	f := ui.TextField(v.form.input(id, n.GetValue())).Key(v.block + "\x00" + v.scope + "\x00" + v.instance + id).
-		Lines(lines).Placeholder(ph).Name(cmpTone(ph, T("Input")))
+	f := v.bindHostKeys(ui.TextField(v.form.input(id, n.GetValue())).Key(v.block + "\x00" + v.scope + "\x00" + v.instance + id).
+		Lines(lines).Placeholder(ph).Name(cmpTone(ph, T("Input"))))
 	if n.GetVariant() == "mono" {
 		f = f.Style(ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 12})
 	}

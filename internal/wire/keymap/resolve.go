@@ -688,34 +688,47 @@ func detectModeConflicts(modeName, plat string, bindings []ResolvedBinding, issu
 			if !bindings[j].parsed.HasPrefixOn(bindings[i].parsed, plat) {
 				continue
 			}
-			msg := fmt.Sprintf("mode %q: %s (%s -> %s) shadows sequence %s (%s -> %s)",
-				modeName,
-				bindings[i].Sequence, bindings[i].Display, bindings[i].Action,
-				bindings[j].Sequence, bindings[j].Display, bindings[j].Action,
-			)
+			winner, loser := i, j
+			var msg string
+			if isBuiltinBindingSource(bindings[i].Source) && !isBuiltinBindingSource(bindings[j].Source) {
+				// User-defined multi-step sequences take precedence over built-in
+				// 1-step defaults sharing the prefix chord.
+				winner, loser = j, i
+				msg = fmt.Sprintf("mode %q: sequence %s (%s -> %s) shadows %s (%s -> %s)",
+					modeName,
+					bindings[winner].Sequence, bindings[winner].Display, bindings[winner].Action,
+					bindings[loser].Sequence, bindings[loser].Display, bindings[loser].Action,
+				)
+			} else {
+				msg = fmt.Sprintf("mode %q: %s (%s -> %s) shadows sequence %s (%s -> %s)",
+					modeName,
+					bindings[winner].Sequence, bindings[winner].Display, bindings[winner].Action,
+					bindings[loser].Sequence, bindings[loser].Display, bindings[loser].Action,
+				)
+			}
 			*issues = append(*issues, Issue{
 				Kind:     IssuePrefixConflict,
 				Mode:     modeName,
-				Sequence: bindings[i].Sequence,
-				Display:  bindings[i].Display,
-				OtherSeq: bindings[j].Sequence,
-				Actions:  []string{bindings[i].Action, bindings[j].Action},
-				Source:   bindings[i].Source,
+				Sequence: bindings[winner].Sequence,
+				Display:  bindings[winner].Display,
+				OtherSeq: bindings[loser].Sequence,
+				Actions:  []string{bindings[winner].Action, bindings[loser].Action},
+				Source:   bindings[winner].Source,
 				Message:  msg,
 			})
-			bindings[i].Conflicts = append(bindings[i].Conflicts,
-				fmt.Sprintf("shadows %s (%s)", bindings[j].Sequence, bindings[j].Action))
-			bindings[i].ConflictDetails = append(bindings[i].ConflictDetails, ConflictDetail{
+			bindings[winner].Conflicts = append(bindings[winner].Conflicts,
+				fmt.Sprintf("shadows %s (%s)", bindings[loser].Sequence, bindings[loser].Action))
+			bindings[winner].ConflictDetails = append(bindings[winner].ConflictDetails, ConflictDetail{
 				Kind:     ConflictShadows,
-				Sequence: bindings[j].Sequence,
-				Actions:  []string{bindings[j].Action},
+				Sequence: bindings[loser].Sequence,
+				Actions:  []string{bindings[loser].Action},
 			})
-			bindings[j].Conflicts = append(bindings[j].Conflicts,
-				fmt.Sprintf("shadowed by %s (%s)", bindings[i].Sequence, bindings[i].Action))
-			bindings[j].ConflictDetails = append(bindings[j].ConflictDetails, ConflictDetail{
+			bindings[loser].Conflicts = append(bindings[loser].Conflicts,
+				fmt.Sprintf("shadowed by %s (%s)", bindings[winner].Sequence, bindings[winner].Action))
+			bindings[loser].ConflictDetails = append(bindings[loser].ConflictDetails, ConflictDetail{
 				Kind:     ConflictShadowedBy,
-				Sequence: bindings[i].Sequence,
-				Actions:  []string{bindings[i].Action},
+				Sequence: bindings[winner].Sequence,
+				Actions:  []string{bindings[winner].Action},
 			})
 		}
 	}

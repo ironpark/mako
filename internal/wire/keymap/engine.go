@@ -259,16 +259,8 @@ func (e *Engine) matchesNormalSequenceOrCustom(press Chord) bool {
 			return true
 		}
 		if b.parsed.SameOn(cand, e.km.Platform) {
-			if b.Source == "key_sequences" {
+			if b.Source == "key_sequences" || b.Source == "shortcuts" {
 				return true
-			}
-			if b.Source == "shortcuts" {
-				if press.Key == KeyTab {
-					return true
-				}
-				if spec, ok := LookupAction(b.Action); !ok || !spec.WindowPrimary {
-					return true
-				}
 			}
 		}
 	}
@@ -491,16 +483,32 @@ func (e *Engine) applyAction(action string, fromActiveMode bool) StepResult {
 	}
 }
 
+func isBuiltinBindingSource(source string) bool {
+	return source == "default" || source == "secondary"
+}
+
 func matchBindings(bindings []ResolvedBinding, cand Sequence, platform string) (hasPrefix bool, exact ResolvedBinding, hasExact bool) {
+	hasUserPrefix := false
 	for _, b := range bindings {
 		if b.parsed.HasPrefixOn(cand, platform) {
 			hasPrefix = true
+			if !isBuiltinBindingSource(b.Source) {
+				hasUserPrefix = true
+			}
 		}
 		// Where the user has bound a chord a default also has, theirs is meant.
-		if b.parsed.SameOn(cand, platform) && (!hasExact || exact.Source == "default" && b.Source != "default") {
+		if b.parsed.SameOn(cand, platform) && (!hasExact || isBuiltinBindingSource(exact.Source) && !isBuiltinBindingSource(b.Source)) {
 			exact = b
 			hasExact = true
 		}
+	}
+	// Where the user has bound a multi-step sequence starting on a chord a
+	// built-in default also has (e.g. ctrl+b>c vs default cmd+b -> Ctrl+B on
+	// Linux/Windows), let the user's sequence start instead of firing the
+	// default 1-step binding.
+	if hasExact && isBuiltinBindingSource(exact.Source) && hasUserPrefix {
+		exact = ResolvedBinding{}
+		hasExact = false
 	}
 	return hasPrefix, exact, hasExact
 }
