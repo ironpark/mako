@@ -226,6 +226,14 @@ const (
 	TypeDoctorReport                  Type = "doctor_report"
 	TypeExportDiagnosticBundle        Type = "export_diagnostic_bundle"
 	TypeDiagnosticBundleResult        Type = "diagnostic_bundle_result"
+	TypeForwardDial                   Type = "forward_dial"
+	TypeForwardConnected              Type = "forward_connected"
+	TypeRemoteForwardListen           Type = "remote_forward_listen"
+	TypeRemoteForwardEvent            Type = "remote_forward_event"
+	TypeRemoteForwardAccept           Type = "remote_forward_accept"
+	TypeDetectSessionPorts            Type = "detect_session_ports"
+	TypeDetectedSessionPorts          Type = "detected_session_ports"
+	TypeForwardSSHAgent               Type = "forward_ssh_agent"
 )
 
 // OpenTarget kinds.
@@ -581,6 +589,10 @@ const (
 	// lost or timed out. Callers must treat it as settled (do not auto-retry
 	// and do not restore the draft as unsent).
 	CodeDeliveryUncertain = "delivery_uncertain"
+	// CodeConflict is a request refused because another exclusive attachment
+	// or operation is already active (such as a concurrent ForwardSSHAgent
+	// stream on the same session).
+	CodeConflict = "conflict"
 )
 
 // HasFeature reports whether a node speaks a protocol extension.

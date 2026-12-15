@@ -365,6 +365,19 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		}
 		return d.relayToPeer(ctx, protocol.TypeTunnel, req, stream)
 
+	case protocol.TypeForwardDial, protocol.TypeRemoteForwardListen, protocol.TypeRemoteForwardAccept, protocol.TypeForwardSSHAgent:
+		req, err := protocol.Body[routed](env)
+		if err != nil {
+			return err
+		}
+		if d.local(req.GetNodeId()) {
+			return d.unsupportedLocal(env.Type())
+		}
+		if err := d.checkForwardRevision(req.GetNodeId()); err != nil {
+			return err
+		}
+		return d.relayToPeer(ctx, env.Type(), req, stream)
+
 	case protocol.TypeWatchBlock, protocol.TypeWatchChat, protocol.TypeWatchMessages, protocol.TypeSubscribeSession, protocol.TypeWatchFiles:
 		req, err := protocol.Body[routed](env)
 		if err != nil {
@@ -383,8 +396,31 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		if d.local(req.GetNodeId()) {
 			return d.unsupportedLocal(env.Type())
 		}
+		if env.Type() == protocol.TypeDetectSessionPorts {
+			if err := d.checkForwardRevision(req.GetNodeId()); err != nil {
+				return err
+			}
+		}
 		return d.forwardUnary(ctx, stream, env, req)
 	}
+}
+
+func (d *Daemon) checkForwardRevision(nodeID string) error {
+	node, err := d.node(nodeID)
+	if err != nil || node == nil {
+		return nil
+	}
+	if rev := node.GetRevision(); rev > 0 && rev < protocol.RevisionForward {
+		name := node.GetName()
+		if name == "" {
+			name = nodeID
+		}
+		return &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: fmt.Sprintf("node %s runs protocol revision %d (need >= %d for forwarding); upgrade and restart makod on that node", name, rev, protocol.RevisionForward),
+		}
+	}
+	return nil
 }
 
 func (d *Daemon) unsupportedLocal(typ protocol.Type) error {
@@ -551,7 +587,8 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 func isFramedRelay(typ protocol.Type) bool {
 	switch typ {
 	case protocol.TypeAttach, protocol.TypeWatchBlock, protocol.TypeWatchChat, protocol.TypeWatchMessages,
-		protocol.TypeSubscribeSession, protocol.TypeWatchFiles:
+		protocol.TypeSubscribeSession, protocol.TypeWatchFiles,
+		protocol.TypeRemoteForwardListen:
 		return true
 	default:
 		return false

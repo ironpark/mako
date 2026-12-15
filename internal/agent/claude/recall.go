@@ -35,20 +35,84 @@ var recallRules = detect.MustCompile([]detect.Rule{transcriptViewer, btwOverlay,
 // screen shown: out of its transcript, /btw overlay, or model picker, or toward
 // main in the agents' list, which is under the prompt box's lower rule.
 func (a *Agent) Recall(screen string) []byte {
+	return a.RecallFor(screen, agent.KeymapContext{})
+}
+
+// RecallFor resolves the key sequence that steps Claude Code back toward its
+// main prompt using kc's user keybindings and live terminal keyboard mode.
+func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
+	return agent.JoinChordSteps(a.RecallStepsFor(screen, kc))
+}
+
+// RecallStepsFor resolves per-step encoded chord slices that step Claude Code
+// back toward its main prompt.
+func (a *Agent) RecallStepsFor(screen string, kc agent.KeymapContext) [][]byte {
 	trimmed := strings.TrimRight(screen, " \t\r\n")
 	in := detect.Input{Screen: trimmed}
 	switch recallRules.Detect(in).ID {
 	case "transcript_viewer":
-		return []byte(ctrlO)
+		km := loadClaudeKeymap(kc)
+		for _, act := range []string{"app:toggleTranscript", "transcript:exit"} {
+			cands := km.candidates([]string{"transcript", "global"}, act)
+			if steps, _, err := encodeStepsFirstDistinct(kc, cands, true); err == nil {
+				return steps
+			}
+		}
+		return nil
 	case "btw_overlay", "model_picker":
-		return []byte(keyEscape)
+		km := loadClaudeKeymap(kc)
+		cands := km.candidates(
+			[]string{"confirmation", "select", "help", "chat", "global"},
+			"confirm:no", "confirmation:cancel", "select:cancel", "help:dismiss", "chat:cancel",
+		)
+		if steps, _, err := encodeStepsFirstDistinct(kc, cands, true); err == nil {
+			return steps
+		}
+		return nil
 	}
 	if _, st := a.SideQuestionParse(trimmed); st != agent.SideQuestionNone {
-		return []byte(keyEscape)
+		km := loadClaudeKeymap(kc)
+		cands := km.candidates(
+			[]string{"confirmation", "select", "help", "chat", "global"},
+			"confirm:no", "confirmation:cancel", "select:cancel", "help:dismiss", "chat:cancel",
+		)
+		if steps, _, err := encodeStepsFirstDistinct(kc, cands, true); err == nil {
+			return steps
+		}
+		return nil
 	}
+	step := recallSubagentStep(in)
+	if step == "" {
+		return nil
+	}
+	if steps, err := kc.EncodeSteps([]string{step}); err == nil {
+		return steps
+	}
+	return nil
+}
+
+// HasOverlayView reports whether an overlay, transcript viewer, picker, or
+// sub-agent view currently covers Claude Code's main prompt, independent of
+// user keymap unbinds.
+func (a *Agent) HasOverlayView(screen string) bool {
+	return a.hasOverlayOrSubagentView(strings.TrimRight(screen, " \t\r\n"))
+}
+
+func (a *Agent) hasOverlayOrSubagentView(trimmed string) bool {
+	in := detect.Input{Screen: trimmed}
+	if recallRules.Detect(in).ID != "" {
+		return true
+	}
+	if _, st := a.SideQuestionParse(trimmed); st != agent.SideQuestionNone {
+		return true
+	}
+	return recallSubagentStep(in) != ""
+}
+
+func recallSubagentStep(in detect.Input) string {
 	below := detect.AfterRule(in)
 	if below == in.Screen {
-		return nil // no rule, no prompt box
+		return "" // no rule, no prompt box
 	}
 	keys, mainAt, mainShown, pickedAt := false, -1, false, -1
 	for i, l := range strings.Split(below, "\n") {
@@ -68,12 +132,12 @@ func (a *Agent) Recall(screen string) []byte {
 	}
 	switch {
 	case mainAt < 0 || mainShown:
-		return nil // no agents' list, or main shown: text typed reaches it
+		return "" // no agents' list, or main shown: text typed reaches it
 	case !keys:
-		return []byte(keyDown) // from the prompt into the list
+		return "Down" // from the prompt into the list
 	case pickedAt == mainAt:
-		return []byte(keyEnter) // view main
+		return "Enter" // view main
 	default:
-		return []byte(keyUp)
+		return "Up"
 	}
 }

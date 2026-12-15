@@ -501,6 +501,8 @@ func (s *coreSpawner) Spawn(ctx context.Context, req SpawnRequest) (proc, error)
 		Rows:                rows,
 		TranscriptEnv:       transcript.Env(req.Env, nil),
 		UsageAccount:        req.UsageAccount,
+		SSHAgentSock:        req.SSHAgentSock,
+		SSHAgentFallback:    req.SSHAgentFallback,
 		MaxDetachedLogBytes: req.MaxDetachedLogBytes,
 	}
 	client, meta, err := core.Spawn(ctx, s.binPath, s.runDir, cfg)

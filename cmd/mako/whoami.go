@@ -116,21 +116,18 @@ type whoamiReport struct {
 }
 
 func whoamiCmd(ctx context.Context, opts whoamiOptions, args []string, stdout, stderr io.Writer) error {
-	for _, a := range args {
-		if a == "-h" || a == "--help" || a == "help" {
-			_, err := io.WriteString(stdout, whoamiCmdUsage)
-			return err
-		}
-	}
-	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newSilentFlagSet("whoami")
 	asJSON := fs.Bool("json", false, "output JSON")
-	pos, err := parseInterleaved(fs, args)
+	pos, err := parseCLIFlags(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, werr := io.WriteString(stdout, whoamiCmdUsage)
+			return werr
+		}
 		return err
 	}
 	if len(pos) > 0 {
-		return fmt.Errorf("whoami takes no positional arguments (got %q)", pos[0])
+		return usageErrorf("whoami takes no positional arguments (got %q)", pos[0])
 	}
 
 	report, err := inspectWhoami(ctx, opts)

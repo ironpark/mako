@@ -502,17 +502,17 @@ func TestCpOfflineHelpAndRevisionGate(t *testing.T) {
 	if cpIsOfflineArgs([]string{"help", "dst"}) || cpIsOfflineArgs([]string{"--", "--help", "dst"}) {
 		t.Fatal("positional 'help' or '-- --help' must not trigger cp help")
 	}
-	if protocol.Revision != 88 || protocol.RevisionOpenAndAtomicCopy != 88 {
-		t.Fatalf("protocol.Revision = %d, RevisionOpenAndAtomicCopy = %d, want 88", protocol.Revision, protocol.RevisionOpenAndAtomicCopy)
+	if protocol.Revision < protocol.RevisionOpenAndAtomicCopy || protocol.RevisionOpenAndAtomicCopy != 90 {
+		t.Fatalf("protocol.Revision = %d, RevisionOpenAndAtomicCopy = %d, want 90", protocol.Revision, protocol.RevisionOpenAndAtomicCopy)
 	}
 
 	local := &protocol.Node{Id: "local", Revision: protocol.Revision}
 	oldNodes := []*protocol.Node{
 		local,
-		{Id: "rev87-node", Name: "old-srv", Revision: protocol.RevisionDoctor}, // 87
+		{Id: "rev89-node", Name: "old-srv", Revision: protocol.RevisionForward}, // 89
 	}
-	if err := ensureStrictNodeRevision(local, oldNodes, "rev87-node", protocol.RevisionOpenAndAtomicCopy, "cp"); err == nil {
-		t.Fatal("expected Rev 87 remote destination to be rejected upfront by Revision 88 gate")
+	if err := ensureStrictNodeRevision(local, oldNodes, "rev89-node", protocol.RevisionOpenAndAtomicCopy, "cp"); err == nil {
+		t.Fatal("expected Rev 89 remote destination to be rejected upfront by Revision 90 gate")
 	}
 }
 

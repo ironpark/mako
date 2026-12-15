@@ -108,9 +108,21 @@ var cliGlobalFlags = []cliFlagSpec{
 }
 
 var cliCommandCatalog = []cliCommandSpec{
-	{Name: "nodes", Summary: "List daemons on the mesh"},
+	{
+		Name:    "nodes",
+		Summary: "List daemons on the mesh",
+		Flags: []cliFlagSpec{
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+	},
 	{Name: "addrs", Summary: "Print this daemon's IVNP addresses"},
-	{Name: "ls", Summary: "List agent sessions"},
+	{
+		Name:    "ls",
+		Summary: "List agent sessions",
+		Flags: []cliFlagSpec{
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+	},
 	{
 		Name:    "run",
 		Summary: "Start an agent or shell and attach (or wait for exit with -wait)",
@@ -189,6 +201,36 @@ var cliCommandCatalog = []cliCommandSpec{
 		Args: []cliArgSpec{{Name: "session-id"}},
 	},
 	{
+		Name:        "forward",
+		Summary:     "Forward TCP ports, Unix sockets, or local SSH agent to a node or session",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "node", ValueName: "id", Summary: "Target node ID or name"},
+			{Name: "session", ValueName: "id", Summary: "Target session ID"},
+			{Name: "L", ValueName: "spec", Summary: "Forward local port or Unix socket to remote target", Repeatable: true},
+			{Name: "R", ValueName: "spec", Summary: "Forward remote port or Unix socket to local target", Repeatable: true},
+			{Name: "port", ValueName: "port", Summary: "Remote session TCP port to forward"},
+			{Name: "auto", Summary: "Auto-detect a listening TCP port in the session", DoubleDash: true},
+			{Name: "open", Summary: "Open the forwarded local URL in a browser", DoubleDash: true},
+			{Name: "no-reconnect", Summary: "Exit instead of reconnecting when disconnected", DoubleDash: true},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "ssh-agent",
+				Summary:     "Attach local SSH_AUTH_SOCK to a live session without restarting shells",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "node", ValueName: "id", Summary: "Target node ID or name"},
+					{Name: "no-reconnect", Summary: "Exit instead of reconnecting when disconnected", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{{Name: "session-id"}},
+			},
+		},
+		Args: []cliArgSpec{{Name: "node-or-session"}},
+	},
+	{
 		Name:        "resume",
 		Summary:     "Restart an exited or stopped session in place",
 		Interleaved: true,
@@ -242,7 +284,197 @@ var cliCommandCatalog = []cliCommandSpec{
 			},
 		},
 	},
-	{Name: "agents", Summary: "List agents and profiles this node can launch"},
+	{
+		Name:    "agents",
+		Summary: "List agents and profiles this node can launch",
+		Flags: []cliFlagSpec{
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+	},
+	{
+		Name:    "layout",
+		Summary: "Inspect and control workspace panes and split layouts",
+		Flags: []cliFlagSpec{
+			{Name: "space", ValueName: "space", Summary: "Target space ID or name", DoubleDash: true},
+			{Name: "context", ValueName: "ctx", Summary: "Target layout context", DoubleDash: true},
+			{Name: "window", ValueName: "doc", Summary: "Inspect named window layout document", DoubleDash: true},
+			{Name: "all", Summary: "List all persisted pane layouts", DoubleDash: true},
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
+		Subcommands: []cliCommandSpec{
+			{
+				Name:        "show",
+				Aliases:     []string{"ls", "list"},
+				Summary:     "Inspect current pane tree or window layout document",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "space", ValueName: "space", Summary: "Target space ID or name", DoubleDash: true},
+					{Name: "context", ValueName: "ctx", Summary: "Target layout context", DoubleDash: true},
+					{Name: "window", ValueName: "doc", Summary: "Inspect named window layout document", DoubleDash: true},
+					{Name: "all", Summary: "List all persisted pane layouts", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "split",
+				Summary:     "Split a pane horizontally or vertically",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "h", Summary: "Split horizontally (side by side)"},
+					{Name: "v", Summary: "Split vertically (top and bottom)"},
+					{
+						Name:       "direction",
+						ValueName:  "dir",
+						Summary:    "Split direction",
+						DoubleDash: true,
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "horizontal", Description: "Side-by-side split"},
+								{Value: "vertical", Description: "Top-and-bottom split"},
+								{Value: "left", Description: "Place new pane on the left"},
+								{Value: "right", Description: "Place new pane on the right"},
+								{Value: "top", Description: "Place new pane on the top"},
+								{Value: "bottom", Description: "Place new pane on the bottom"},
+							},
+						},
+					},
+					{Name: "ratio", ValueName: "ratio", Summary: "Split ratio (0.1..0.9)", DoubleDash: true},
+					{Name: "target", ValueName: "pane-or-session", Summary: "Target pane or session to split", DoubleDash: true},
+					{Name: "session", ValueName: "session-id", Summary: "Session ID to place in the new pane", DoubleDash: true},
+					{Name: "space", ValueName: "space", Summary: "Target space ID or name", DoubleDash: true},
+					{Name: "context", ValueName: "ctx", Summary: "Target layout context", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "focus",
+				Summary:     "Focus a pane, session, or directional neighbor",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "space", ValueName: "space", Summary: "Target space ID or name", DoubleDash: true},
+					{Name: "context", ValueName: "ctx", Summary: "Target layout context", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{
+						Name: "target",
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "left", Description: "Focus pane to the left"},
+								{Value: "right", Description: "Focus pane to the right"},
+								{Value: "up", Description: "Focus pane above"},
+								{Value: "down", Description: "Focus pane below"},
+								{Value: "next", Description: "Focus next pane"},
+								{Value: "prev", Description: "Focus previous pane"},
+							},
+						},
+					},
+				},
+			},
+			{
+				Name:        "zoom",
+				Summary:     "Maximize or restore a pane within its layout",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "on", Summary: "Maximize target pane", DoubleDash: true},
+					{Name: "off", Summary: "Restore split view", DoubleDash: true},
+					{Name: "toggle", Summary: "Toggle pane zoom", DoubleDash: true},
+					{Name: "space", ValueName: "space", Summary: "Target space ID or name", DoubleDash: true},
+					{Name: "context", ValueName: "ctx", Summary: "Target layout context", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{{Name: "pane-or-session"}},
+			},
+			{
+				Name:        "move",
+				Summary:     "Move a session or pane into or beside another pane",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{
+						Name:       "position",
+						ValueName:  "pos",
+						Summary:    "Placement relative to target pane",
+						DoubleDash: true,
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "tab", Description: "Move into target pane's tab bar"},
+								{Value: "left", Description: "Split to the left of target pane"},
+								{Value: "right", Description: "Split to the right of target pane"},
+								{Value: "top", Description: "Split above target pane"},
+								{Value: "bottom", Description: "Split below target pane"},
+							},
+						},
+					},
+					{Name: "space", ValueName: "space", Summary: "Target space ID or name", DoubleDash: true},
+					{Name: "context", ValueName: "ctx", Summary: "Target layout context", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "src-pane-or-session"},
+					{Name: "dst-pane-or-target"},
+				},
+			},
+			{
+				Name:        "swap",
+				Summary:     "Swap two panes or session tabs in place",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "space", ValueName: "space", Summary: "Target space ID or name", DoubleDash: true},
+					{Name: "context", ValueName: "ctx", Summary: "Target layout context", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "pane-or-session-a"},
+					{Name: "pane-or-session-b"},
+				},
+			},
+			{
+				Name:        "resize",
+				Summary:     "Adjust a pane split ratio absolutely or relatively",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "ratio", ValueName: "ratio", Summary: "Target split ratio (0.1..0.9)", DoubleDash: true},
+					{Name: "delta", ValueName: "delta", Summary: "Relative ratio change (+/-float)", DoubleDash: true},
+					{Name: "space", ValueName: "space", Summary: "Target space ID or name", DoubleDash: true},
+					{Name: "context", ValueName: "ctx", Summary: "Target layout context", DoubleDash: true},
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{{Name: "pane-or-split-id"}},
+			},
+		},
+	},
+	{
+		Name:        "events",
+		Summary:     "Stream live daemon, session, and layout lifecycle events",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "json", Summary: "Stream newline-delimited JSON (NDJSON)", DoubleDash: true},
+			{
+				Name:       "type",
+				ValueName:  "types",
+				Summary:    "Comma-separated event type or prefix filter",
+				DoubleDash: true,
+				Value: valueSpec{
+					Choices: []completionItem{
+						{Value: "daemon.connected", Description: "Initial daemon connection event"},
+						{Value: "node.*", Description: "All node lifecycle events"},
+						{Value: "session.*", Description: "All session lifecycle events"},
+						{Value: "session.created", Description: "Session created"},
+						{Value: "session.status", Description: "Session status changed"},
+						{Value: "session.renamed", Description: "Session renamed"},
+						{Value: "session.approval", Description: "Session approval requested or cleared"},
+						{Value: "session.exited", Description: "Session exited"},
+						{Value: "session.removed", Description: "Session removed"},
+						{Value: "layout.updated", Description: "Pane or window layout updated"},
+					},
+				},
+			},
+			{Name: "session", ValueName: "id", Summary: "Filter events by session ID", DoubleDash: true},
+			{Name: "node", ValueName: "node", Summary: "Filter events by node ID or name", DoubleDash: true},
+			{Name: "limit", ValueName: "count", Summary: "Stop after emitting N matching events", DoubleDash: true},
+			{Name: "count", ValueName: "count", Summary: "Stop after emitting N matching events", DoubleDash: true},
+		},
+	},
 	{
 		Name:        "open",
 		Summary:     "Open a URL or file on the local client (auto-tunnels remote localhost)",
@@ -357,8 +589,17 @@ var cliCommandCatalog = []cliCommandSpec{
 	{
 		Name:    "daemon",
 		Summary: "Manage the local background daemon",
+		Flags: []cliFlagSpec{
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
 		Subcommands: []cliCommandSpec{
-			{Name: "status", Summary: "Show local daemon status, PID, socket, and log path"},
+			{
+				Name:    "status",
+				Summary: "Show local daemon status, PID, socket, and log path",
+				Flags: []cliFlagSpec{
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
 			{Name: "start", Summary: "Start the local daemon in the background"},
 			{
 				Name:    "stop",
@@ -437,6 +678,9 @@ var cliCommandCatalog = []cliCommandSpec{
 	{
 		Name:    "projects",
 		Summary: "List and configure workspace projects",
+		Flags: []cliFlagSpec{
+			{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+		},
 		Subcommands: []cliCommandSpec{
 			{
 				Name:        "list",
@@ -1147,9 +1391,11 @@ func complete(prev []string, cur string) completionResult {
 				i++
 				continue
 			}
-			// Unknown subcommand under a command group: do not fall through.
+			// Unknown subcommand under a pure command group: do not fall through.
 			posCount++
-			flagParsingStopped = true
+			if len(spec.Args) == 0 || !spec.Interleaved {
+				flagParsingStopped = true
+			}
 			i++
 			continue
 		}

@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package mako.v2;
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// ForwardDial connects a stream to a loopback TCP endpoint or Unix domain
+// socket on node_id. Once ForwardConnected answers, the stream carries raw
+// connection bytes in both directions.
+message ForwardDial {
+  string node_id = 1;
+  string host = 2;      // TCP host on target node (empty defaults to loopback)
+  int32 port = 3;       // TCP port (1..65535) when unix_path is empty
+  string unix_path = 4; // Unix domain socket path on target node
+}
+
+// ForwardConnected acknowledges ForwardDial, RemoteForwardAccept, or
+// ForwardSSHAgent before the stream switches to raw or multiplexed payload
+// bytes.
+message ForwardConnected {
+  string addr = 1;      // connected or bound endpoint address
+  string unix_path = 2; // resolved Unix socket path on target node
+}
+
+// RemoteForwardListen opens a loopback TCP listener or 0600 Unix domain socket
+// on node_id for as long as the control stream remains open. Closing the
+// stream immediately closes the listener, drops unclaimed pending connections,
+// and unlinks any created Unix socket.
+message RemoteForwardListen {
+  string node_id = 1;
+  string bind_host = 2; // loopback bind address (empty defaults to 127.0.0.1)
+  int32 bind_port = 3;  // TCP port (0 for ephemeral) when unix_path is empty
+  string unix_path = 4; // Unix domain socket path on target node
+}
+
+// RemoteForwardEvent reports initial bind details (accept_id empty) and each
+// accepted client connection token (accept_id non-empty) on a
+// RemoteForwardListen control stream.
+message RemoteForwardEvent {
+  string listener_id = 1;
+  string bound_addr = 2;
+  int32 bound_port = 3;
+  string unix_path = 4;
+  string accept_id = 5;
+  string peer_addr = 6;
+}
+
+// RemoteForwardAccept claims a pending connection announced by
+// RemoteForwardEvent.accept_id on node_id. Once ForwardConnected answers, the
+// stream carries raw connection bytes in both directions.
+message RemoteForwardAccept {
+  string node_id = 1;
+  string listener_id = 2;
+  string accept_id = 3;
+}
+
+// DetectSessionPorts inspects a session's process tree and terminal screen on
+// node_id to discover listening TCP ports.
+message DetectSessionPorts {
+  string node_id = 1;
+  string session_id = 2;
+}
+
+// SessionListeningPort describes one listening TCP port discovered for a
+// session.
+message SessionListeningPort {
+  int32 port = 1;
+  string host = 2;
+  int32 pid = 3;
+  string process = 4;
+  string source = 5; // "process" or "screen"
+  string url = 6;    // detected URL when matched on terminal screen
+}
+
+// DetectedSessionPorts answers DetectSessionPorts.
+message DetectedSessionPorts {
+  string session_id = 1;
+  repeated SessionListeningPort ports = 2;
+}
+
+// ForwardSSHAgent attaches a bidirectional multiplexed SSH-agent stream to
+// session_id's dynamic SSH_AUTH_SOCK proxy on node_id. Once ForwardConnected
+// answers, both sides exchange [req_id uint32][len uint32][payload] frames
+// until the stream closes, at which point the session proxy atomically reverts
+// to its original upstream.
+message ForwardSSHAgent {
+  string node_id = 1;
+  string session_id = 2;
+}

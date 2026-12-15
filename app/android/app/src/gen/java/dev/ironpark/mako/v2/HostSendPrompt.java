@@ -168,6 +168,74 @@ public  final class HostSendPrompt extends
     keys_ = getDefaultInstance().getKeys();
   }
 
+  public static final int SUBMIT_MODE_FIELD_NUMBER = 5;
+  private int submitMode_;
+  /**
+   * <pre>
+   * submit_mode selects native agent Queue vs Steer submission while a turn
+   * is active (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+   * @return The enum numeric value on the wire for submitMode.
+   */
+  @java.lang.Override
+  public int getSubmitModeValue() {
+    return submitMode_;
+  }
+  /**
+   * <pre>
+   * submit_mode selects native agent Queue vs Steer submission while a turn
+   * is active (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+   * @return The submitMode.
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SubmitMode getSubmitMode() {
+    dev.ironpark.mako.v2.SubmitMode result = dev.ironpark.mako.v2.SubmitMode.forNumber(submitMode_);
+    return result == null ? dev.ironpark.mako.v2.SubmitMode.UNRECOGNIZED : result;
+  }
+  /**
+   * <pre>
+   * submit_mode selects native agent Queue vs Steer submission while a turn
+   * is active (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+   * @param value The enum numeric value on the wire for submitMode to set.
+   */
+  private void setSubmitModeValue(int value) {
+      submitMode_ = value;
+  }
+  /**
+   * <pre>
+   * submit_mode selects native agent Queue vs Steer submission while a turn
+   * is active (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+   * @param value The submitMode to set.
+   * @throws IllegalArgumentException if UNRECOGNIZED is provided.
+   */
+  private void setSubmitMode(dev.ironpark.mako.v2.SubmitMode value) {
+    submitMode_ = value.getNumber();
+
+  }
+  /**
+   * <pre>
+   * submit_mode selects native agent Queue vs Steer submission while a turn
+   * is active (revision 88).
+   * </pre>
+   *
+   * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+   */
+  private void clearSubmitMode() {
+
+    submitMode_ = 0;
+  }
+
   public static dev.ironpark.mako.v2.HostSendPrompt parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -422,6 +490,78 @@ public  final class HostSendPrompt extends
       return this;
     }
 
+    /**
+     * <pre>
+     * submit_mode selects native agent Queue vs Steer submission while a turn
+     * is active (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+     * @return The enum numeric value on the wire for submitMode.
+     */
+    @java.lang.Override
+    public int getSubmitModeValue() {
+      return instance.getSubmitModeValue();
+    }
+    /**
+     * <pre>
+     * submit_mode selects native agent Queue vs Steer submission while a turn
+     * is active (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+     * @param value The submitMode to set.
+     * @throws IllegalArgumentException if UNRECOGNIZED is provided.
+     * @return This builder for chaining.
+     */
+    public Builder setSubmitModeValue(int value) {
+      copyOnWrite();
+      instance.setSubmitModeValue(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * submit_mode selects native agent Queue vs Steer submission while a turn
+     * is active (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+     * @return The submitMode.
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SubmitMode getSubmitMode() {
+      return instance.getSubmitMode();
+    }
+    /**
+     * <pre>
+     * submit_mode selects native agent Queue vs Steer submission while a turn
+     * is active (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+     * @param value The enum numeric value on the wire for submitMode to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSubmitMode(dev.ironpark.mako.v2.SubmitMode value) {
+      copyOnWrite();
+      instance.setSubmitMode(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * submit_mode selects native agent Queue vs Steer submission while a turn
+     * is active (revision 88).
+     * </pre>
+     *
+     * <code>.mako.v2.SubmitMode submit_mode = 5 [json_name = "submitMode"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSubmitMode() {
+      copyOnWrite();
+      instance.clearSubmitMode();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.HostSendPrompt)
   }
   @java.lang.Override
@@ -442,10 +582,11 @@ public  final class HostSendPrompt extends
             "queue_",
             "clearDraft_",
             "keys_",
+            "submitMode_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0007" +
-              "\u0003\u0007\u0004\n";
+              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0007" +
+              "\u0003\u0007\u0004\n\u0005\f";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

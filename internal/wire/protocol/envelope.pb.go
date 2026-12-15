@@ -250,6 +250,14 @@ type Envelope struct {
 	//	*Envelope_DoctorReport
 	//	*Envelope_ExportDiagnosticBundle
 	//	*Envelope_DiagnosticBundleResult
+	//	*Envelope_ForwardDial
+	//	*Envelope_ForwardConnected
+	//	*Envelope_RemoteForwardListen
+	//	*Envelope_RemoteForwardEvent
+	//	*Envelope_RemoteForwardAccept
+	//	*Envelope_DetectSessionPorts
+	//	*Envelope_DetectedSessionPorts
+	//	*Envelope_ForwardSshAgent
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2178,6 +2186,78 @@ func (x *Envelope) GetDiagnosticBundleResult() *DiagnosticBundleResult {
 	return nil
 }
 
+func (x *Envelope) GetForwardDial() *ForwardDial {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ForwardDial); ok {
+			return x.ForwardDial
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetForwardConnected() *ForwardConnected {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ForwardConnected); ok {
+			return x.ForwardConnected
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRemoteForwardListen() *RemoteForwardListen {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RemoteForwardListen); ok {
+			return x.RemoteForwardListen
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRemoteForwardEvent() *RemoteForwardEvent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RemoteForwardEvent); ok {
+			return x.RemoteForwardEvent
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRemoteForwardAccept() *RemoteForwardAccept {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RemoteForwardAccept); ok {
+			return x.RemoteForwardAccept
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDetectSessionPorts() *DetectSessionPorts {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_DetectSessionPorts); ok {
+			return x.DetectSessionPorts
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDetectedSessionPorts() *DetectedSessionPorts {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_DetectedSessionPorts); ok {
+			return x.DetectedSessionPorts
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetForwardSshAgent() *ForwardSSHAgent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ForwardSshAgent); ok {
+			return x.ForwardSshAgent
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -3060,6 +3140,40 @@ type Envelope_DiagnosticBundleResult struct {
 	DiagnosticBundleResult *DiagnosticBundleResult `protobuf:"bytes,263,opt,name=diagnostic_bundle_result,json=diagnosticBundleResult,proto3,oneof"`
 }
 
+type Envelope_ForwardDial struct {
+	// CLI TCP/Unix socket forwarding, session port auto-detection, and dynamic
+	// SSH agent forwarding.
+	ForwardDial *ForwardDial `protobuf:"bytes,276,opt,name=forward_dial,json=forwardDial,proto3,oneof"`
+}
+
+type Envelope_ForwardConnected struct {
+	ForwardConnected *ForwardConnected `protobuf:"bytes,277,opt,name=forward_connected,json=forwardConnected,proto3,oneof"`
+}
+
+type Envelope_RemoteForwardListen struct {
+	RemoteForwardListen *RemoteForwardListen `protobuf:"bytes,278,opt,name=remote_forward_listen,json=remoteForwardListen,proto3,oneof"`
+}
+
+type Envelope_RemoteForwardEvent struct {
+	RemoteForwardEvent *RemoteForwardEvent `protobuf:"bytes,279,opt,name=remote_forward_event,json=remoteForwardEvent,proto3,oneof"`
+}
+
+type Envelope_RemoteForwardAccept struct {
+	RemoteForwardAccept *RemoteForwardAccept `protobuf:"bytes,280,opt,name=remote_forward_accept,json=remoteForwardAccept,proto3,oneof"`
+}
+
+type Envelope_DetectSessionPorts struct {
+	DetectSessionPorts *DetectSessionPorts `protobuf:"bytes,281,opt,name=detect_session_ports,json=detectSessionPorts,proto3,oneof"`
+}
+
+type Envelope_DetectedSessionPorts struct {
+	DetectedSessionPorts *DetectedSessionPorts `protobuf:"bytes,282,opt,name=detected_session_ports,json=detectedSessionPorts,proto3,oneof"`
+}
+
+type Envelope_ForwardSshAgent struct {
+	ForwardSshAgent *ForwardSSHAgent `protobuf:"bytes,283,opt,name=forward_ssh_agent,json=forwardSshAgent,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -3476,6 +3590,22 @@ func (*Envelope_ExportDiagnosticBundle) isEnvelope_Body() {}
 
 func (*Envelope_DiagnosticBundleResult) isEnvelope_Body() {}
 
+func (*Envelope_ForwardDial) isEnvelope_Body() {}
+
+func (*Envelope_ForwardConnected) isEnvelope_Body() {}
+
+func (*Envelope_RemoteForwardListen) isEnvelope_Body() {}
+
+func (*Envelope_RemoteForwardEvent) isEnvelope_Body() {}
+
+func (*Envelope_RemoteForwardAccept) isEnvelope_Body() {}
+
+func (*Envelope_DetectSessionPorts) isEnvelope_Body() {}
+
+func (*Envelope_DetectedSessionPorts) isEnvelope_Body() {}
+
+func (*Envelope_ForwardSshAgent) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3545,7 +3675,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x92i\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x88n\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3785,7 +3915,15 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"run_doctor\x18\x84\x02 \x01(\v2\x12.mako.v2.RunDoctorH\x00R\trunDoctor\x12=\n" +
 	"\rdoctor_report\x18\x85\x02 \x01(\v2\x15.mako.v2.DoctorReportH\x00R\fdoctorReport\x12\\\n" +
 	"\x18export_diagnostic_bundle\x18\x86\x02 \x01(\v2\x1f.mako.v2.ExportDiagnosticBundleH\x00R\x16exportDiagnosticBundle\x12\\\n" +
-	"\x18diagnostic_bundle_result\x18\x87\x02 \x01(\v2\x1f.mako.v2.DiagnosticBundleResultH\x00R\x16diagnosticBundleResultB\x06\n" +
+	"\x18diagnostic_bundle_result\x18\x87\x02 \x01(\v2\x1f.mako.v2.DiagnosticBundleResultH\x00R\x16diagnosticBundleResult\x12:\n" +
+	"\fforward_dial\x18\x94\x02 \x01(\v2\x14.mako.v2.ForwardDialH\x00R\vforwardDial\x12I\n" +
+	"\x11forward_connected\x18\x95\x02 \x01(\v2\x19.mako.v2.ForwardConnectedH\x00R\x10forwardConnected\x12S\n" +
+	"\x15remote_forward_listen\x18\x96\x02 \x01(\v2\x1c.mako.v2.RemoteForwardListenH\x00R\x13remoteForwardListen\x12P\n" +
+	"\x14remote_forward_event\x18\x97\x02 \x01(\v2\x1b.mako.v2.RemoteForwardEventH\x00R\x12remoteForwardEvent\x12S\n" +
+	"\x15remote_forward_accept\x18\x98\x02 \x01(\v2\x1c.mako.v2.RemoteForwardAcceptH\x00R\x13remoteForwardAccept\x12P\n" +
+	"\x14detect_session_ports\x18\x99\x02 \x01(\v2\x1b.mako.v2.DetectSessionPortsH\x00R\x12detectSessionPorts\x12V\n" +
+	"\x16detected_session_ports\x18\x9a\x02 \x01(\v2\x1d.mako.v2.DetectedSessionPortsH\x00R\x14detectedSessionPorts\x12G\n" +
+	"\x11forward_ssh_agent\x18\x9b\x02 \x01(\v2\x18.mako.v2.ForwardSSHAgentH\x00R\x0fforwardSshAgentB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -4015,6 +4153,14 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*DoctorReport)(nil),                  // 206: mako.v2.DoctorReport
 	(*ExportDiagnosticBundle)(nil),        // 207: mako.v2.ExportDiagnosticBundle
 	(*DiagnosticBundleResult)(nil),        // 208: mako.v2.DiagnosticBundleResult
+	(*ForwardDial)(nil),                   // 209: mako.v2.ForwardDial
+	(*ForwardConnected)(nil),              // 210: mako.v2.ForwardConnected
+	(*RemoteForwardListen)(nil),           // 211: mako.v2.RemoteForwardListen
+	(*RemoteForwardEvent)(nil),            // 212: mako.v2.RemoteForwardEvent
+	(*RemoteForwardAccept)(nil),           // 213: mako.v2.RemoteForwardAccept
+	(*DetectSessionPorts)(nil),            // 214: mako.v2.DetectSessionPorts
+	(*DetectedSessionPorts)(nil),          // 215: mako.v2.DetectedSessionPorts
+	(*ForwardSSHAgent)(nil),               // 216: mako.v2.ForwardSSHAgent
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4225,11 +4371,19 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	206, // 205: mako.v2.Envelope.doctor_report:type_name -> mako.v2.DoctorReport
 	207, // 206: mako.v2.Envelope.export_diagnostic_bundle:type_name -> mako.v2.ExportDiagnosticBundle
 	208, // 207: mako.v2.Envelope.diagnostic_bundle_result:type_name -> mako.v2.DiagnosticBundleResult
-	208, // [208:208] is the sub-list for method output_type
-	208, // [208:208] is the sub-list for method input_type
-	208, // [208:208] is the sub-list for extension type_name
-	208, // [208:208] is the sub-list for extension extendee
-	0,   // [0:208] is the sub-list for field type_name
+	209, // 208: mako.v2.Envelope.forward_dial:type_name -> mako.v2.ForwardDial
+	210, // 209: mako.v2.Envelope.forward_connected:type_name -> mako.v2.ForwardConnected
+	211, // 210: mako.v2.Envelope.remote_forward_listen:type_name -> mako.v2.RemoteForwardListen
+	212, // 211: mako.v2.Envelope.remote_forward_event:type_name -> mako.v2.RemoteForwardEvent
+	213, // 212: mako.v2.Envelope.remote_forward_accept:type_name -> mako.v2.RemoteForwardAccept
+	214, // 213: mako.v2.Envelope.detect_session_ports:type_name -> mako.v2.DetectSessionPorts
+	215, // 214: mako.v2.Envelope.detected_session_ports:type_name -> mako.v2.DetectedSessionPorts
+	216, // 215: mako.v2.Envelope.forward_ssh_agent:type_name -> mako.v2.ForwardSSHAgent
+	216, // [216:216] is the sub-list for method output_type
+	216, // [216:216] is the sub-list for method input_type
+	216, // [216:216] is the sub-list for extension type_name
+	216, // [216:216] is the sub-list for extension extendee
+	0,   // [0:216] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4242,6 +4396,7 @@ func file_mako_v2_envelope_proto_init() {
 	file_mako_v2_devices_proto_init()
 	file_mako_v2_doctor_proto_init()
 	file_mako_v2_files_proto_init()
+	file_mako_v2_forward_proto_init()
 	file_mako_v2_git_proto_init()
 	file_mako_v2_forge_proto_init()
 	file_mako_v2_host_proto_init()
@@ -4467,6 +4622,14 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_DoctorReport)(nil),
 		(*Envelope_ExportDiagnosticBundle)(nil),
 		(*Envelope_DiagnosticBundleResult)(nil),
+		(*Envelope_ForwardDial)(nil),
+		(*Envelope_ForwardConnected)(nil),
+		(*Envelope_RemoteForwardListen)(nil),
+		(*Envelope_RemoteForwardEvent)(nil),
+		(*Envelope_RemoteForwardAccept)(nil),
+		(*Envelope_DetectSessionPorts)(nil),
+		(*Envelope_DetectedSessionPorts)(nil),
+		(*Envelope_ForwardSshAgent)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

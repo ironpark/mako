@@ -44,9 +44,13 @@ func pluginStore(ctx context.Context, c *client.Client, op string, args []string
 		return w.Flush()
 	case "install", "update", "remove":
 		fs := flag.NewFlagSet("plugins "+op, flag.ContinueOnError)
+		configureSubcommandFlagSet(fs, args, os.Stderr)
 		reg := fs.String("registry", "", "the registry to install from")
 		in, err := parseInterleaved(fs, args)
 		if err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return writeFlagUsage(os.Stdout, fmt.Sprintf("Usage: mako plugins %s <id> [--registry <url>]", op), fs)
+			}
 			return err
 		}
 		if len(in) != 1 {
