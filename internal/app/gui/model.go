@@ -167,6 +167,10 @@ type model struct {
 	// updater drives in-app Sparkle 2 updates via ggui/ship/updater.
 	updater *updaterState
 
+	// remoteControl holds this window's in-memory opt-in for incoming remote
+	// UI actions; it always starts false per window and is never written to
+	// shared gui.json.
+	remoteControl *ggui.StateValue[bool]
 	// clientActions registers this desktop window with makod and executes
 	// opt-in remote client actions; see client_actions.go.
 	clientActions *guiClientActions
@@ -185,42 +189,43 @@ func newModel(cfg *config.Config, addr string) *model {
 	blocks := builtinBlocks()
 	doc := layoutdoc.Default()
 	m := &model{
-		cfg:          cfg,
-		link:         newDaemonLink(addr, p.Daemon),
-		Prefs:        prefsSig,
-		Spaces:       ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
-		Themes:       ggui.State(loadThemes()).WithEqual(maps.Equal),
-		ThemesRead:   ggui.State(0),
-		Fonts:        ggui.State(fontCatalog{}),
-		FontsGen:     ggui.State(uint64(0)),
-		fontLoader:   newFontLoader(),
-		settings:     newSettingsState(cfg),
-		overlays:     newOverlayState(),
-		chrome:       newChromeState(prefsSig, p.SidebarSplit),
-		pickers:      newPickerState(),
-		ext:          newExtState(cfg),
-		plugins:      newPluginsState(),
-		providers:    newProvidersState(),
-		policies:     newPoliciesState(),
-		store:        newStoreState(),
-		files:        newFilesState(),
-		ws:           newWsState(),
-		layout:       newLayoutState(doc, blocks, prefsSig),
-		windows:      newWindowRegistry(),
-		sessions:     newSessionViewState(cfg),
-		prefsWriter:  &fileWriter{what: "settings"},
-		titleCache:   loadTitleCache(time.Now()),
-		hl:           newHighlighter(),
-		toaster:      ui.NewToaster(),
-		Devices:      ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
-		AccountUsage: newAccountUsageState(),
-		Races:        newRaceState(),
-		diffChanges:  newDiffChangesState(),
-		diffSearch:   newDiffSearchState(),
-		Forge:        newForgeState(),
-		Tunnels:      newTunnelState(),
-		Shell:        newShellView(),
-		updater:      newUpdaterState(),
+		cfg:           cfg,
+		link:          newDaemonLink(addr, p.Daemon),
+		Prefs:         prefsSig,
+		Spaces:        ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
+		Themes:        ggui.State(loadThemes()).WithEqual(maps.Equal),
+		ThemesRead:    ggui.State(0),
+		Fonts:         ggui.State(fontCatalog{}),
+		FontsGen:      ggui.State(uint64(0)),
+		fontLoader:    newFontLoader(),
+		settings:      newSettingsState(cfg),
+		overlays:      newOverlayState(),
+		chrome:        newChromeState(prefsSig, p.SidebarSplit),
+		pickers:       newPickerState(),
+		ext:           newExtState(cfg),
+		plugins:       newPluginsState(),
+		providers:     newProvidersState(),
+		policies:      newPoliciesState(),
+		store:         newStoreState(),
+		files:         newFilesState(),
+		ws:            newWsState(),
+		layout:        newLayoutState(doc, blocks, prefsSig),
+		windows:       newWindowRegistry(),
+		sessions:      newSessionViewState(cfg),
+		prefsWriter:   &fileWriter{what: "settings"},
+		titleCache:    loadTitleCache(time.Now()),
+		hl:            newHighlighter(),
+		toaster:       ui.NewToaster(),
+		Devices:       ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
+		AccountUsage:  newAccountUsageState(),
+		Races:         newRaceState(),
+		diffChanges:   newDiffChangesState(),
+		diffSearch:    newDiffSearchState(),
+		Forge:         newForgeState(),
+		Tunnels:       newTunnelState(),
+		Shell:         newShellView(),
+		updater:       newUpdaterState(),
+		remoteControl: ggui.State(false),
 	}
 	m.transfers = newTransferTracker(m)
 	m.layout.initNodeStates(m.builtinNodeStates())

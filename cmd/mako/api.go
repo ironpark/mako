@@ -49,7 +49,20 @@ func apiCmd(ctx context.Context, opts apiCmdOptions, args []string, stdin io.Rea
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
-	case "-h", "--help", "help":
+	case "-h", "--help":
+		_, err := io.WriteString(stdout, apiCmdUsage)
+		return err
+	case "help":
+		if len(rest) > 0 {
+			switch rest[0] {
+			case "list", "ls":
+				return apiListCmd(ctx, opts, []string{"--help"}, stdout, stderr)
+			case "describe", "desc", "show":
+				return apiDescribeCmd(ctx, opts, []string{"--help"}, stdout, stderr)
+			case "call", "invoke":
+				return apiCallCmd(ctx, opts, []string{"--help"}, stdin, stdout, stderr)
+			}
+		}
 		_, err := io.WriteString(stdout, apiCmdUsage)
 		return err
 	case "list", "ls":
@@ -67,19 +80,20 @@ func apiCmd(ctx context.Context, opts apiCmdOptions, args []string, stdin io.Rea
 }
 
 type apiListEntryJSON struct {
-	Name            string                    `json:"name"`
-	MessageName     string                    `json:"message_name"`
-	RequestFullName string                    `json:"request_full_name"`
-	RequestTag      int                       `json:"request_tag"`
-	ResponseMessage string                    `json:"response_message,omitempty"`
-	Responses       []apicatalog.ResponseSpec `json:"responses,omitempty"`
-	Mode            apicatalog.Mode           `json:"mode"`
-	MinRevision     int64                     `json:"min_revision"`
-	Category        string                    `json:"category"`
-	Summary         string                    `json:"summary"`
-	Routed          bool                      `json:"routed"`
-	LocalOnly       bool                      `json:"local_only,omitempty"`
-	Supported       *bool                     `json:"supported,omitempty"`
+	Name              string                    `json:"name"`
+	MessageName       string                    `json:"message_name"`
+	RequestFullName   string                    `json:"request_full_name"`
+	RequestTag        int                       `json:"request_tag"`
+	ResponseMessage   string                    `json:"response_message,omitempty"`
+	Responses         []apicatalog.ResponseSpec `json:"responses,omitempty"`
+	Mode              apicatalog.Mode           `json:"mode"`
+	MinRevision       int64                     `json:"min_revision"`
+	RoutedMinRevision int64                     `json:"routed_min_revision,omitempty"`
+	Category          string                    `json:"category"`
+	Summary           string                    `json:"summary"`
+	Routed            bool                      `json:"routed"`
+	LocalOnly         bool                      `json:"local_only,omitempty"`
+	Supported         *bool                     `json:"supported,omitempty"`
 }
 
 type apiListOutputJSON struct {
@@ -87,26 +101,29 @@ type apiListOutputJSON struct {
 	Methods []apiListEntryJSON             `json:"methods"`
 }
 
-func inspectAPIDaemonCompat(ctx context.Context, opts apiCmdOptions, offline bool, stderr io.Writer) (apicatalog.DaemonCompatibility, error) {
+func inspectAPIDaemonCompat(ctx context.Context, opts apiCmdOptions, offline bool, stderr io.Writer) (apicatalog.DaemonCompatibility, bool, error) {
 	compat := apicatalog.DaemonCompatibility{
 		Offline:        offline,
 		ClientRevision: protocol.Revision,
 	}
 	if offline {
-		return compat, nil
+		return compat, false, nil
 	}
 	c, err := opts.connect(ctx, stderr)
 	if err != nil {
-		return compat, err
+		return compat, false, err
 	}
 	defer c.Close()
 
-	node := c.Node()
+	localNode := c.Node()
+	node := localNode
+	routed := false
 	if strings.TrimSpace(opts.nodeRef) != "" {
 		targetID, rerr := resolveNode(ctx, c, opts.nodeRef)
 		if rerr != nil {
-			return compat, rerr
+			return compat, false, rerr
 		}
+		routed = localNode == nil || localNode.GetId() == "" || targetID != localNode.GetId()
 		if nodes, nerr := c.Nodes(ctx); nerr == nil {
 			for _, n := range nodes {
 				if n.GetId() == targetID {
@@ -123,7 +140,14 @@ func inspectAPIDaemonCompat(ctx context.Context, opts apiCmdOptions, offline boo
 		compat.Version = node.GetVersion()
 		compat.DaemonRevision = node.GetRevision()
 	}
-	return compat, nil
+	return compat, routed, nil
+}
+
+func apiMethodSupported(m *apicatalog.Method, rev int64, routed bool) bool {
+	if routed && (!m.Routed || m.LocalOnly) {
+		return false
+	}
+	return m.SupportedForCall(rev, routed)
 }
 
 func apiListCmd(ctx context.Context, opts apiCmdOptions, args []string, stdout, stderr io.Writer) error {
@@ -135,13 +159,16 @@ func apiListCmd(ctx context.Context, opts apiCmdOptions, args []string, stdout, 
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako api list [--json] [--offline] [--filter <substr>]", fs)
+		}
 		return err
 	}
 	if len(pos) > 0 {
 		return fmt.Errorf("api list takes no positional arguments (got %q; use --filter <substr>)", pos[0])
 	}
 
-	compat, err := inspectAPIDaemonCompat(ctx, opts, *offline, stderr)
+	compat, routed, err := inspectAPIDaemonCompat(ctx, opts, *offline, stderr)
 	if err != nil {
 		return err
 	}
@@ -152,23 +179,24 @@ func apiListCmd(ctx context.Context, opts apiCmdOptions, args []string, stdout, 
 		for i, m := range methods {
 			var sup *bool
 			if compat.Connected {
-				v := m.SupportedBy(compat.DaemonRevision)
+				v := apiMethodSupported(m, compat.DaemonRevision, routed)
 				sup = &v
 			}
 			entries[i] = apiListEntryJSON{
-				Name:            m.Name,
-				MessageName:     m.MessageName,
-				RequestFullName: m.RequestFullName,
-				RequestTag:      m.RequestTag,
-				ResponseMessage: m.ResponseMessage,
-				Responses:       m.Responses,
-				Mode:            m.Mode,
-				MinRevision:     m.MinRevision,
-				Category:        m.Category,
-				Summary:         m.Summary,
-				Routed:          m.Routed,
-				LocalOnly:       m.LocalOnly,
-				Supported:       sup,
+				Name:              m.Name,
+				MessageName:       m.MessageName,
+				RequestFullName:   m.RequestFullName,
+				RequestTag:        m.RequestTag,
+				ResponseMessage:   m.ResponseMessage,
+				Responses:         m.Responses,
+				Mode:              m.Mode,
+				MinRevision:       m.MinRevision,
+				RoutedMinRevision: m.RoutedMinRevision,
+				Category:          m.Category,
+				Summary:           m.Summary,
+				Routed:            m.Routed,
+				LocalOnly:         m.LocalOnly,
+				Supported:         sup,
 			}
 		}
 		enc := json.NewEncoder(stdout)
@@ -192,14 +220,18 @@ func apiListCmd(ctx context.Context, opts apiCmdOptions, args []string, stdout, 
 		resp := cmp.Or(m.ResponseMessage, "-")
 		sup := "-"
 		if compat.Connected {
-			if m.SupportedBy(compat.DaemonRevision) {
+			if apiMethodSupported(m, compat.DaemonRevision, routed) {
 				sup = "yes"
 			} else {
 				sup = "no"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s -> %s\t%s\tr%d\t%s\t%s\n",
-			m.Name, m.MessageName, resp, m.Mode, m.MinRevision, sup, m.Summary)
+		revLabel := fmt.Sprintf("r%d", m.MinRevision)
+		if m.RoutedMinRevision > m.MinRevision {
+			revLabel = fmt.Sprintf("r%d (routed r%d)", m.MinRevision, m.RoutedMinRevision)
+		}
+		fmt.Fprintf(tw, "%s\t%s -> %s\t%s\t%s\t%s\t%s\n",
+			m.Name, m.MessageName, resp, m.Mode, revLabel, sup, m.Summary)
 	}
 	return tw.Flush()
 }
@@ -212,6 +244,9 @@ func apiDescribeCmd(ctx context.Context, opts apiCmdOptions, args []string, stdo
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako api describe <method> [--json] [--offline]", fs)
+		}
 		return err
 	}
 	if len(pos) != 1 {
@@ -223,12 +258,12 @@ func apiDescribeCmd(ctx context.Context, opts apiCmdOptions, args []string, stdo
 		return err
 	}
 
-	compat, err := inspectAPIDaemonCompat(ctx, opts, *offline, stderr)
+	compat, routed, err := inspectAPIDaemonCompat(ctx, opts, *offline, stderr)
 	if err != nil {
 		return err
 	}
 	if compat.Connected {
-		v := m.SupportedBy(compat.DaemonRevision)
+		v := apiMethodSupported(m, compat.DaemonRevision, routed)
 		compat.Supported = &v
 	}
 
@@ -257,12 +292,16 @@ func printMethodDescriptionText(w io.Writer, d apicatalog.MethodDescription) {
 	fmt.Fprintf(w, "Response:    %s\n", respLabel)
 	fmt.Fprintf(w, "Mode:        %s\n", d.Mode)
 	fmt.Fprintf(w, "Category:    %s\n", d.Category)
-	fmt.Fprintf(w, "Min Rev:     r%d\n", d.MinRevision)
+	if d.RoutedMinRevision > d.MinRevision {
+		fmt.Fprintf(w, "Min Rev:     r%d (routed: r%d)\n", d.MinRevision, d.RoutedMinRevision)
+	} else {
+		fmt.Fprintf(w, "Min Rev:     r%d\n", d.MinRevision)
+	}
 	scope := "local daemon"
-	if d.Routed {
-		scope = "mesh-routed (supports --node / node_id)"
-	} else if d.LocalOnly {
+	if d.LocalOnly {
 		scope = "local socket only"
+	} else if d.Routed {
+		scope = "mesh-routed (supports --node / node_id)"
 	}
 	fmt.Fprintf(w, "Routing:     %s\n", scope)
 	if d.Daemon.Connected && d.Daemon.Supported != nil {
@@ -342,18 +381,36 @@ func apiCallCmd(ctx context.Context, opts apiCmdOptions, args []string, stdin io
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako api call [--node <node>] [--stream] [--limit <n>] [--timeout <dur>] <method> [json-body | @path | -]", fs)
+		}
 		return err
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		return errors.New("usage: mako api call [--node <node>] [--stream] [--limit <n>] [--timeout <dur>] <method> [json-body | @path | -]")
+		return &exitCodeError{
+			code: 2,
+			msg:  "usage: mako api call [--node <node>] [--stream] [--limit <n>] [--timeout <dur>] <method> [json-body | @path | -]",
+		}
 	}
 	if *limitFlag < 0 {
-		return errors.New("--limit must be >= 0")
+		return &exitCodeError{code: 2, msg: "--limit must be >= 0"}
 	}
 
 	m, err := apicatalog.Resolve(pos[0])
 	if err != nil {
 		return err
+	}
+	if *streamFlag && m.Mode == apicatalog.ModeUnary {
+		return &exitCodeError{
+			code: 2,
+			msg:  fmt.Sprintf("method %q (%s) is unary and does not support --stream", m.Name, m.MessageName),
+		}
+	}
+	if *limitFlag > 0 && m.Mode == apicatalog.ModeUnary {
+		return &exitCodeError{
+			code: 2,
+			msg:  fmt.Sprintf("method %q (%s) is unary and does not support --limit", m.Name, m.MessageName),
+		}
 	}
 
 	var rawBody []byte
@@ -362,6 +419,13 @@ func apiCallCmd(ctx context.Context, opts apiCmdOptions, args []string, stdin io
 		if err != nil {
 			return err
 		}
+	}
+
+	// Validate JSON payload before opening a connection when no --node resolution is needed.
+	targetNodeRef := cmp.Or(strings.TrimSpace(*nodeFlag), strings.TrimSpace(opts.nodeRef))
+	if targetNodeRef != "" && !m.Routed {
+		_, err := apicatalog.PrepareRequest(m, rawBody, targetNodeRef)
+		return err
 	}
 
 	callCtx, stopSig := signal.NotifyContext(ctx, os.Interrupt)
@@ -379,34 +443,40 @@ func apiCallCmd(ctx context.Context, opts apiCmdOptions, args []string, stdin io
 	defer c.Close()
 
 	daemonNode := c.Node()
-	targetNodeRef := cmp.Or(strings.TrimSpace(*nodeFlag), strings.TrimSpace(opts.nodeRef))
 	resolvedNodeID := ""
 	if targetNodeRef != "" {
 		resolvedNodeID, err = resolveNode(callCtx, c, targetNodeRef)
 		if err != nil {
 			return err
 		}
+	}
+
+	reqMsg, err := apicatalog.PrepareRequest(m, rawBody, resolvedNodeID)
+	if err != nil {
+		return err
+	}
+
+	effectiveTarget := m.RoutingTarget(reqMsg)
+	isRouted := effectiveTarget != "" && (daemonNode == nil || daemonNode.GetId() == "" || effectiveTarget != daemonNode.GetId())
+	if isRouted {
+		reqRev := m.RequiredRevision(true)
 		if nodes, nerr := c.Nodes(callCtx); nerr == nil {
 			for _, n := range nodes {
-				if n.GetId() == resolvedNodeID {
-					if n.GetRevision() > 0 && n.GetRevision() < m.MinRevision {
+				if n.GetId() == effectiveTarget || strings.EqualFold(n.GetName(), effectiveTarget) {
+					if n.GetRevision() > 0 && n.GetRevision() < reqRev {
 						return &apicatalog.IncompatibleRevisionError{
 							Method:         m.Name,
-							MinRevision:    m.MinRevision,
+							MinRevision:    reqRev,
 							DaemonRevision: n.GetRevision(),
 							NodeName:       n.GetName(),
 							NodeID:         n.GetId(),
+							Routed:         true,
 						}
 					}
 					break
 				}
 			}
 		}
-	}
-
-	reqMsg, err := apicatalog.PrepareRequest(m, rawBody, resolvedNodeID)
-	if err != nil {
-		return err
 	}
 
 	s, err := c.OpenStream(callCtx)

@@ -63,29 +63,30 @@ type DaemonCompatibility struct {
 
 // MethodDescription is the full self-documenting description of an RPC method.
 type MethodDescription struct {
-	Name            string              `json:"name"`
-	MessageName     string              `json:"message_name"`
-	RequestFullName string              `json:"request_full_name"`
-	RequestTag      int                 `json:"request_tag"`
-	ResponseMessage string              `json:"response_message,omitempty"`
-	Responses       []ResponseSpec      `json:"responses,omitempty"`
-	Mode            Mode                `json:"mode"`
-	MinRevision     int64               `json:"min_revision"`
-	Category        string              `json:"category"`
-	Summary         string              `json:"summary"`
-	Routed          bool                `json:"routed"`
-	LocalOnly       bool                `json:"local_only,omitempty"`
-	RawStream       bool                `json:"raw_stream,omitempty"`
-	NoReply         bool                `json:"no_reply,omitempty"`
-	Daemon          DaemonCompatibility `json:"daemon"`
-	Request         MessageDoc          `json:"request"`
-	ResponseSchemas []MessageDoc        `json:"response_schemas,omitempty"`
-	NestedMessages  []MessageDoc        `json:"nested_messages,omitempty"`
-	Enums           []EnumDoc           `json:"enums,omitempty"`
-	RequestSchema   map[string]any      `json:"request_json_schema"`
-	ResponseSchema  map[string]any      `json:"response_json_schema,omitempty"`
-	ExamplePayload  json.RawMessage     `json:"example_payload"`
-	ExampleCommand  string              `json:"example_command"`
+	Name              string              `json:"name"`
+	MessageName       string              `json:"message_name"`
+	RequestFullName   string              `json:"request_full_name"`
+	RequestTag        int                 `json:"request_tag"`
+	ResponseMessage   string              `json:"response_message,omitempty"`
+	Responses         []ResponseSpec      `json:"responses,omitempty"`
+	Mode              Mode                `json:"mode"`
+	MinRevision       int64               `json:"min_revision"`
+	RoutedMinRevision int64               `json:"routed_min_revision,omitempty"`
+	Category          string              `json:"category"`
+	Summary           string              `json:"summary"`
+	Routed            bool                `json:"routed"`
+	LocalOnly         bool                `json:"local_only,omitempty"`
+	RawStream         bool                `json:"raw_stream,omitempty"`
+	NoReply           bool                `json:"no_reply,omitempty"`
+	Daemon            DaemonCompatibility `json:"daemon"`
+	Request           MessageDoc          `json:"request"`
+	ResponseSchemas   []MessageDoc        `json:"response_schemas,omitempty"`
+	NestedMessages    []MessageDoc        `json:"nested_messages,omitempty"`
+	Enums             []EnumDoc           `json:"enums,omitempty"`
+	RequestSchema     map[string]any      `json:"request_json_schema"`
+	ResponseSchema    map[string]any      `json:"response_json_schema,omitempty"`
+	ExamplePayload    json.RawMessage     `json:"example_payload"`
+	ExampleCommand    string              `json:"example_command"`
 }
 
 // DescribeMethod builds the complete recursive schema, enum catalog, JSON
@@ -109,29 +110,30 @@ func DescribeMethod(m *Method, compat DaemonCompatibility) MethodDescription {
 	cmd := buildExampleCommand(m, exampleCompact)
 
 	return MethodDescription{
-		Name:            m.Name,
-		MessageName:     m.MessageName,
-		RequestFullName: m.RequestFullName,
-		RequestTag:      m.RequestTag,
-		ResponseMessage: m.ResponseMessage,
-		Responses:       m.Responses,
-		Mode:            m.Mode,
-		MinRevision:     m.MinRevision,
-		Category:        m.Category,
-		Summary:         m.Summary,
-		Routed:          m.Routed,
-		LocalOnly:       m.LocalOnly,
-		RawStream:       m.RawStream,
-		NoReply:         m.NoReply,
-		Daemon:          compat,
-		Request:         reqDoc,
-		ResponseSchemas: respDocs,
-		NestedMessages:  c.nested,
-		Enums:           c.enums,
-		RequestSchema:   reqJSONSchema,
-		ResponseSchema:  respJSONSchema,
-		ExamplePayload:  json.RawMessage(examplePretty),
-		ExampleCommand:  cmd,
+		Name:              m.Name,
+		MessageName:       m.MessageName,
+		RequestFullName:   m.RequestFullName,
+		RequestTag:        m.RequestTag,
+		ResponseMessage:   m.ResponseMessage,
+		Responses:         m.Responses,
+		Mode:              m.Mode,
+		MinRevision:       m.MinRevision,
+		RoutedMinRevision: m.RoutedMinRevision,
+		Category:          m.Category,
+		Summary:           m.Summary,
+		Routed:            m.Routed,
+		LocalOnly:         m.LocalOnly,
+		RawStream:         m.RawStream,
+		NoReply:           m.NoReply,
+		Daemon:            compat,
+		Request:           reqDoc,
+		ResponseSchemas:   respDocs,
+		NestedMessages:    c.nested,
+		Enums:             c.enums,
+		RequestSchema:     reqJSONSchema,
+		ResponseSchema:    respJSONSchema,
+		ExamplePayload:    json.RawMessage(examplePretty),
+		ExampleCommand:    cmd,
 	}
 }
 

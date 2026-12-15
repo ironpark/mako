@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -20,14 +20,15 @@ import (
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
-// IncompatibleRevisionError indicates the connected daemon runs an older
-// protocol revision than the requested method requires.
+// IncompatibleRevisionError indicates the connected or target daemon runs an
+// older protocol revision than the requested method (or routed call) requires.
 type IncompatibleRevisionError struct {
 	Method         string
 	MinRevision    int64
 	DaemonRevision int64
 	NodeName       string
 	NodeID         string
+	Routed         bool
 }
 
 func (e *IncompatibleRevisionError) Error() string {
@@ -37,6 +38,10 @@ func (e *IncompatibleRevisionError) Error() string {
 	}
 	if target == "" {
 		target = "makod"
+	}
+	if e.Routed {
+		return fmt.Sprintf("routed method %q (--node / node_id) requires daemon protocol revision >= %d (daemon %q runs revision %d)",
+			e.Method, e.MinRevision, target, e.DaemonRevision)
 	}
 	return fmt.Sprintf("method %q requires daemon protocol revision >= %d (connected daemon %q runs revision %d)",
 		e.Method, e.MinRevision, target, e.DaemonRevision)
@@ -59,7 +64,7 @@ func (e *RemoteError) Error() string {
 
 // PrepareRequest unmarshals rawJSON (empty means `{}`) via protojson into a
 // concrete request message for m, and applies nodeOverride via protoreflect when
-// non-empty and the request message has an unset string node_id (or to_node) field.
+// non-empty and the request message has an unset string routing field (to_node or node_id).
 func PrepareRequest(m *Method, rawJSON []byte, nodeOverride string) (proto.Message, error) {
 	if m == nil {
 		return nil, errors.New("apicatalog: nil method")
@@ -80,19 +85,20 @@ func PrepareRequest(m *Method, rawJSON []byte, nodeOverride string) (proto.Messa
 }
 
 func applyNodeOverride(m *Method, req proto.Message, node string) error {
-	rm := req.ProtoReflect()
-	md := rm.Descriptor()
-	for _, fieldName := range []protoreflect.Name{"node_id", "to_node"} {
-		fd := md.Fields().ByName(fieldName)
-		if fd == nil || fd.Kind() != protoreflect.StringKind || fd.IsList() {
-			continue
-		}
-		if strings.TrimSpace(rm.Get(fd).String()) == "" {
-			rm.Set(fd, protoreflect.ValueOfString(node))
-		}
-		return nil
+	if !utf8.ValidString(node) {
+		return errors.New("node override must be valid UTF-8")
 	}
-	return fmt.Errorf("method %q (%s) does not have a node_id routing field", m.Name, m.MessageName)
+	if !m.Routed || m.routingField == nil {
+		if m.LocalOnly {
+			return fmt.Errorf("method %q (%s) is local-only and cannot be routed with --node", m.Name, m.MessageName)
+		}
+		return fmt.Errorf("method %q (%s) does not have a node_id routing field", m.Name, m.MessageName)
+	}
+	rm := req.ProtoReflect()
+	if strings.TrimSpace(rm.Get(m.routingField).String()) == "" {
+		rm.Set(m.routingField, protoreflect.ValueOfString(node))
+	}
+	return nil
 }
 
 // FormatMessageJSON formats msg as canonical snake_case JSON via protojson.
@@ -134,8 +140,9 @@ type CallOptions struct {
 }
 
 // Invoke sends req wrapped in protocol.Envelope for m over a greeted stream,
-// validates daemon protocol revision compatibility, and delivers each decoded
-// response proto.Message to onFrame.
+// validates daemon protocol revision compatibility (including routed min-revision
+// when targeting another node), and delivers each decoded response proto.Message
+// to onFrame.
 func Invoke(
 	ctx context.Context,
 	stream *transport.Stream,
@@ -151,13 +158,24 @@ func Invoke(
 	if stream == nil {
 		return errors.New("apicatalog: nil stream")
 	}
-	if daemonNode != nil && daemonNode.GetRevision() > 0 && daemonNode.GetRevision() < m.MinRevision {
+	if opts.Stream && m.Mode == ModeUnary {
+		return fmt.Errorf("method %q (%s) is unary and does not support --stream", m.Name, m.MessageName)
+	}
+	if opts.Limit > 0 && m.Mode == ModeUnary {
+		return fmt.Errorf("method %q (%s) is unary and does not support --limit", m.Name, m.MessageName)
+	}
+
+	targetNode := m.RoutingTarget(req)
+	isRouted := targetNode != "" && (daemonNode == nil || daemonNode.GetId() == "" || targetNode != daemonNode.GetId())
+	requiredRev := m.RequiredRevision(isRouted)
+	if daemonNode != nil && daemonNode.GetRevision() > 0 && daemonNode.GetRevision() < requiredRev {
 		return &IncompatibleRevisionError{
 			Method:         m.Name,
-			MinRevision:    m.MinRevision,
+			MinRevision:    requiredRev,
 			DaemonRevision: daemonNode.GetRevision(),
 			NodeName:       daemonNode.GetName(),
 			NodeID:         daemonNode.GetId(),
+			Routed:         isRouted,
 		}
 	}
 
@@ -165,27 +183,19 @@ func Invoke(
 	if reqID == "" {
 		reqID = "api-1"
 	}
-	streaming := opts.Stream || m.Mode == ModeStream
-	if m.RawStream {
-		// Raw byte upgrade methods emit a single protobuf reply frame before
-		// switching the socket to raw tunnel bytes.
-		streaming = false
-	}
+	streaming := (opts.Stream || m.Mode == ModeStream) && !m.RawStream
 
-	env, err := protocol.Encode(m.Type, reqID, req)
-	if err != nil {
-		return err
-	}
+	var within time.Duration
 	if !streaming {
 		if deadline, ok := ctx.Deadline(); ok {
-			env.WithinMs = uint32(min(max(time.Until(deadline).Milliseconds(), 1), math.MaxUint32))
+			within = max(time.Until(deadline), time.Millisecond)
 		}
 	}
 
-	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = stream.Hangup() })
 	defer stop()
 
-	if err := protocol.WriteFrame(stream, env, stream.Packs()); err != nil {
+	if err := stream.SendWithin(m.Type, reqID, within, req); err != nil {
 		if !stop() && ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -211,7 +221,7 @@ func Invoke(
 			return err
 		}
 		if e := replyEnv.GetError(); e != nil {
-			return toRemoteError(m, daemonNode, e)
+			return toRemoteError(m, daemonNode, isRouted, e)
 		}
 		if onFrame != nil {
 			return onFrame(m.Type, nil)
@@ -228,7 +238,7 @@ func Invoke(
 			return err
 		}
 		if e := replyEnv.GetError(); e != nil {
-			return toRemoteError(m, daemonNode, e)
+			return toRemoteError(m, daemonNode, isRouted, e)
 		}
 		msg, typ, err := extractEnvelopeBody(replyEnv)
 		if err != nil {
@@ -256,7 +266,7 @@ func Invoke(
 			return err
 		}
 		if e := replyEnv.GetError(); e != nil {
-			return toRemoteError(m, daemonNode, e)
+			return toRemoteError(m, daemonNode, isRouted, e)
 		}
 		msg, typ, err := extractEnvelopeBody(replyEnv)
 		if err != nil {
@@ -277,14 +287,16 @@ func Invoke(
 	}
 }
 
-func toRemoteError(m *Method, daemonNode *protocol.Node, e *protocol.Error) error {
-	if e.GetCode() == protocol.CodeUnsupported && daemonNode != nil && daemonNode.GetRevision() > 0 && daemonNode.GetRevision() < m.MinRevision {
+func toRemoteError(m *Method, daemonNode *protocol.Node, isRouted bool, e *protocol.Error) error {
+	reqRev := m.RequiredRevision(isRouted)
+	if e.GetCode() == protocol.CodeUnsupported && daemonNode != nil && daemonNode.GetRevision() > 0 && daemonNode.GetRevision() < reqRev {
 		return &IncompatibleRevisionError{
 			Method:         m.Name,
-			MinRevision:    m.MinRevision,
+			MinRevision:    reqRev,
 			DaemonRevision: daemonNode.GetRevision(),
 			NodeName:       daemonNode.GetName(),
 			NodeID:         daemonNode.GetId(),
+			Routed:         isRouted,
 		}
 	}
 	return &RemoteError{

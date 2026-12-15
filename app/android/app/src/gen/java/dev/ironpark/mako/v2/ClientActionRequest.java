@@ -25,6 +25,7 @@ public  final class ClientActionRequest extends
     action_ = "";
     args_ = emptyProtobufList();
   }
+  private int bitField0_;
   public static final int REQUEST_ID_FIELD_NUMBER = 1;
   private java.lang.String requestId_;
   /**
@@ -257,6 +258,53 @@ public  final class ClientActionRequest extends
     checkByteStringIsUtf8(value);
     ensureArgsIsMutable();
     args_.add(value.toStringUtf8());
+  }
+
+  public static final int EXPIRES_AT_FIELD_NUMBER = 5;
+  private com.google.protobuf.Timestamp expiresAt_;
+  /**
+   * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+   */
+  @java.lang.Override
+  public boolean hasExpiresAt() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+   */
+  @java.lang.Override
+  public com.google.protobuf.Timestamp getExpiresAt() {
+    return expiresAt_ == null ? com.google.protobuf.Timestamp.getDefaultInstance() : expiresAt_;
+  }
+  /**
+   * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+   */
+  private void setExpiresAt(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    expiresAt_ = value;
+    bitField0_ |= 0x00000001;
+  }
+  /**
+   * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeExpiresAt(com.google.protobuf.Timestamp value) {
+    java.util.Objects.requireNonNull(value);
+    if (expiresAt_ != null &&
+        expiresAt_ != com.google.protobuf.Timestamp.getDefaultInstance()) {
+      expiresAt_ =
+        com.google.protobuf.Timestamp.newBuilder(expiresAt_).mergeFrom(value).buildPartial();
+    } else {
+      expiresAt_ = value;
+    }
+    bitField0_ |= 0x00000001;
+  }
+  /**
+   * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+   */
+  private void clearExpiresAt() {
+    expiresAt_ = null;
+    bitField0_ = (bitField0_ & ~0x00000001);
   }
 
   public static dev.ironpark.mako.v2.ClientActionRequest parseFrom(
@@ -600,6 +648,53 @@ public  final class ClientActionRequest extends
       return this;
     }
 
+    /**
+     * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+     */
+    @java.lang.Override
+    public boolean hasExpiresAt() {
+      return instance.hasExpiresAt();
+    }
+    /**
+     * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+     */
+    @java.lang.Override
+    public com.google.protobuf.Timestamp getExpiresAt() {
+      return instance.getExpiresAt();
+    }
+    /**
+     * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+     */
+    public Builder setExpiresAt(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.setExpiresAt(value);
+      return this;
+      }
+    /**
+     * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+     */
+    public Builder setExpiresAt(
+        com.google.protobuf.Timestamp.Builder builderForValue) {
+      copyOnWrite();
+      instance.setExpiresAt(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+     */
+    public Builder mergeExpiresAt(com.google.protobuf.Timestamp value) {
+      copyOnWrite();
+      instance.mergeExpiresAt(value);
+      return this;
+    }
+    /**
+     * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+     */
+    public Builder clearExpiresAt() {  copyOnWrite();
+      instance.clearExpiresAt();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ClientActionRequest)
   }
   @java.lang.Override
@@ -616,14 +711,16 @@ public  final class ClientActionRequest extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "requestId_",
             "clientId_",
             "action_",
             "args_",
+            "expiresAt_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u021a";
+              "\u0000\u0005\u0000\u0001\u0001\u0005\u0005\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u021a\u0005\u1009\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

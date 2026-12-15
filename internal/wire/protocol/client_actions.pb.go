@@ -281,6 +281,7 @@ type ClientActionRequest struct {
 	ClientId      string                 `protobuf:"bytes,2,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
 	Action        string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
 	Args          []string               `protobuf:"bytes,4,rep,name=args,proto3" json:"args,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -339,6 +340,13 @@ func (x *ClientActionRequest) GetAction() string {
 func (x *ClientActionRequest) GetArgs() []string {
 	if x != nil {
 		return x.Args
+	}
+	return nil
+}
+
+func (x *ClientActionRequest) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
 	}
 	return nil
 }
@@ -680,13 +688,15 @@ const file_mako_v2_client_actions_proto_rawDesc = "" +
 	"\x12WatchClientActions\x124\n" +
 	"\x06client\x18\x01 \x01(\v2\x1c.mako.v2.ConnectedClientInfoR\x06client\"N\n" +
 	"\x16ClientActionRegistered\x124\n" +
-	"\x06client\x18\x01 \x01(\v2\x1c.mako.v2.ConnectedClientInfoR\x06client\"}\n" +
+	"\x06client\x18\x01 \x01(\v2\x1c.mako.v2.ConnectedClientInfoR\x06client\"\xb8\x01\n" +
 	"\x13ClientActionRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n" +
 	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12\x16\n" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x12\n" +
-	"\x04args\x18\x04 \x03(\tR\x04args\"\xb1\x01\n" +
+	"\x04args\x18\x04 \x03(\tR\x04args\x129\n" +
+	"\n" +
+	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xb1\x01\n" +
 	"\x11ClientActionReply\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x0e\n" +
@@ -740,14 +750,15 @@ var file_mako_v2_client_actions_proto_depIdxs = []int32{
 	9, // 1: mako.v2.ConnectedClientInfo.focused_at:type_name -> google.protobuf.Timestamp
 	0, // 2: mako.v2.WatchClientActions.client:type_name -> mako.v2.ConnectedClientInfo
 	0, // 3: mako.v2.ClientActionRegistered.client:type_name -> mako.v2.ConnectedClientInfo
-	0, // 4: mako.v2.ClientActionReply.client:type_name -> mako.v2.ConnectedClientInfo
-	0, // 5: mako.v2.ConnectedClients.clients:type_name -> mako.v2.ConnectedClientInfo
-	0, // 6: mako.v2.TriggerClientActionResult.client:type_name -> mako.v2.ConnectedClientInfo
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	9, // 4: mako.v2.ClientActionRequest.expires_at:type_name -> google.protobuf.Timestamp
+	0, // 5: mako.v2.ClientActionReply.client:type_name -> mako.v2.ConnectedClientInfo
+	0, // 6: mako.v2.ConnectedClients.clients:type_name -> mako.v2.ConnectedClientInfo
+	0, // 7: mako.v2.TriggerClientActionResult.client:type_name -> mako.v2.ConnectedClientInfo
+	8, // [8:8] is the sub-list for method output_type
+	8, // [8:8] is the sub-list for method input_type
+	8, // [8:8] is the sub-list for extension type_name
+	8, // [8:8] is the sub-list for extension extendee
+	0, // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_client_actions_proto_init() }

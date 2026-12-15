@@ -443,6 +443,13 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 				Message: "meta prompts require an updated daemon on the target node",
 			}
 		}
+	case *protocol.ListConnectedClients, *protocol.TriggerClientAction:
+		if node.GetRevision() < protocol.RevisionClientActions {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "connected client actions require an updated daemon on the target node",
+			}
+		}
 	}
 	return d.peerStream(ctx, node)
 }

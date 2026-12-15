@@ -356,9 +356,14 @@ func (m *model) editLayoutForKey(key string, fn func(root *layoutNode) int) int 
 	if base == nil {
 		base = newLayout()
 	}
+	prevZoomed := base.Zoomed
 	root := base.clone()
-	focus := fn(root)
+	rawFocus := fn(root)
+	focus := rawFocus
 	root = root.prune()
+	if root == nil {
+		root = newLayout()
+	}
 	var all []string
 	for _, g := range root.groups() {
 		all = append(all, g.Tabs...)
@@ -370,11 +375,33 @@ func (m *model) editLayoutForKey(key string, fn func(root *layoutNode) int) int 
 	if focus == 0 || root.group(focus) == nil {
 		focus = root.groups()[0].ID
 	}
+	if root.Zoomed != 0 {
+		if root.group(root.Zoomed) == nil {
+			root.Zoomed = 0
+		} else if root.Zoomed == prevZoomed && (!samePaneTopology(base, root) || (rawFocus != 0 && focus != root.Zoomed)) {
+			root.Zoomed = 0
+		}
+	}
 	m.ws.layouts[key] = root
 	m.bumpWorkspaceRev()
 	m.workspaceChanged()
 	m.attachVisible()
 	return focus
+}
+
+func (m *model) focusGroupInKey(key string, focusGroup *ggui.StateValue[int], id int) {
+	if focusGroup != nil {
+		focusGroup.Set(id)
+	}
+	if root := m.peekLayoutForKey(key); root != nil && root.Zoomed != 0 && root.Zoomed != id {
+		f := m.editLayoutForKey(key, func(r *layoutNode) int {
+			r.Zoomed = 0
+			return id
+		})
+		if focusGroup != nil {
+			focusGroup.Set(f)
+		}
+	}
 }
 
 // setRatioForKey updates a split divider ratio in key's layout.
@@ -604,14 +631,28 @@ func visibleLayoutNode(root *layoutNode, detached map[paneRef]bool, key string) 
 	if root == nil {
 		return nil
 	}
+	if root.isPaneZoomed(root.Zoomed) && !detached[paneRef{Key: key, GroupID: root.Zoomed}] {
+		for _, l := range root.leaves() {
+			if l.Group != nil && l.Group.ID == root.Zoomed {
+				return l
+			}
+		}
+	}
+	return visibleLayoutSubtree(root, detached, key)
+}
+
+func visibleLayoutSubtree(root *layoutNode, detached map[paneRef]bool, key string) *layoutNode {
+	if root == nil {
+		return nil
+	}
 	if root.Group != nil {
 		if detached[paneRef{Key: key, GroupID: root.Group.ID}] {
 			return nil
 		}
 		return root
 	}
-	first := visibleLayoutNode(root.First, detached, key)
-	second := visibleLayoutNode(root.Second, detached, key)
+	first := visibleLayoutSubtree(root.First, detached, key)
+	second := visibleLayoutSubtree(root.Second, detached, key)
 	switch {
 	case first == nil:
 		return second
@@ -1001,7 +1042,12 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 	}
 	initKey := layoutKey(spaceID, ctx)
 	initFocus := 1
-	if groups := m.peekLayoutForKey(initKey).groups(); len(groups) > 0 {
+	initTree := m.peekLayoutForKey(initKey)
+	if initTree.Zoomed != 0 && initTree.group(initTree.Zoomed) != nil {
+		initFocus = initTree.Zoomed
+	} else if initTree.Focused != 0 && initTree.group(initTree.Focused) != nil {
+		initFocus = initTree.Focused
+	} else if groups := initTree.groups(); len(groups) > 0 {
 		initFocus = groups[0].ID
 	}
 	var initScope scopeKey
@@ -1837,7 +1883,7 @@ func keyedPaneViewIn(m *model, key string, id int, focusGroup *ggui.StateValue[i
 		}}).Expand()),
 	).Stretch(), func() {
 		if focusGroup != nil {
-			focusGroup.Set(id)
+			m.focusGroupInKey(key, focusGroup, id)
 		}
 		if sw != nil {
 			if g := m.peekLayoutForKey(key).group(id); g != nil && g.Active != "" {
@@ -1965,7 +2011,18 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			}),
 		).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 4)
 
-		var endBtn ggui.Widget
+		var zoomBtn, endBtn ggui.Widget
+		if !detached && m.canTogglePaneZoomInKey(key, id) {
+			zoomed := m.isPaneZoomedInKey(key, id)
+			zoomBtn = widget.Box(widget.Column(
+				iconButton(pick(zoomed, "minimize-2", "maximize-2"), pick(zoomed, T("Restore pane"), T("Maximize pane")), func() {
+					f := m.togglePaneZoomInKey(key, id)
+					if focusGroup != nil && f != 0 {
+						focusGroup.Set(f)
+					}
+				}),
+			).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 2, 0, 0)
+		}
 		if detached {
 			endBtn = widget.Box(widget.Column(
 				ui.Tooltip(ui.ButtonWith(widget.Row(
@@ -1988,6 +2045,9 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 		}
 		row := []ggui.Widget{
 			widget.Expanded(tabsAndPlus),
+		}
+		if zoomBtn != nil {
+			row = append(row, zoomBtn)
 		}
 		if endBtn != nil {
 			row = append(row, endBtn)

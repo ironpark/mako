@@ -1943,6 +1943,9 @@ var catalogKo = gguii18n.Catalog{
 		"Return":                           "돌려놓기",
 		"Return to main window":            "메인 창으로 돌려놓기",
 		"Open pane in new window":          "분할 창을 새 창으로 열기",
+		"Maximize pane":                    "분할 창 최대화",
+		"Restore pane":                     "분할 창 원래 크기로",
+		"Toggle pane zoom":                 "분할 창 최대화 전환",
 		"Panes opened in separate windows": "분할 창이 별도 창으로 열려 있습니다",
 		"Pane opened in a separate window": "분할 창이 별도 창으로 열려 있습니다",
 		"Closing a pane window returns it to its original position here.": "분할 창을 닫으면 원래 위치로 돌아옵니다.",
@@ -2974,6 +2977,6 @@ var catalogKo = gguii18n.Catalog{
 		"Share with %s":        "%s에 공유",
 		"%d%% · %s":            "%d%% · %s",
 		"Allow remote control": "원격 제어 허용",
-		"Let CLI commands and agents trigger window actions on this app, such as focusing a session, switching spaces, or zooming a pane.": "CLI 명령과 에이전트가 세션 포커스, 스페이스 전환, 창 확대 등 이 앱의 창 동작을 실행할 수 있게 허용합니다.",
+		"Let CLI commands, agents, and paired mesh peers trigger window actions on this window while enabled, such as focusing a session, switching spaces, or zooming a pane.": "원격 제어가 켜져 있는 동안 CLI 명령, 에이전트, 페어링된 메시 피어가 세션 포커스, 스페이스 전환, 분할 창 확대 등 이 창의 동작을 실행할 수 있게 허용합니다.",
 	},
 }

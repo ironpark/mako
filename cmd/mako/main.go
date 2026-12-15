@@ -285,9 +285,10 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 			nodeRef:    nodeID,
 		}, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
-	if args[0] == "client" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
-		_, err := io.WriteString(os.Stdout, clientCmdUsage)
-		return err
+	if args[0] == "client" {
+		if handled, err := tryClientHelp(args[1:], os.Stdout); handled {
+			return err
+		}
 	}
 	if args[0] == "meta" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
 		_, err := io.WriteString(os.Stdout, metaCmdUsage)

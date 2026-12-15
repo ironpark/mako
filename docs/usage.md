@@ -133,9 +133,10 @@ routed and `node_id` is not already set in the JSON payload.
 ### Connected UI clients and opt-in remote control (`mako client`)
 
 Connected desktop windows register with `makod` while open. Remote UI actions
-are **disabled by default** (`allow_remote_control: false` in `gui.json`) and
-must be turned on per window in **Settings ▸ General ▸ Allow remote control**
-before `makod` will forward any action to that client.
+are **disabled by default** on every new window and must be turned on per window
+in **Settings ▸ General ▸ Allow remote control** before `makod` will forward any
+action to that client (consent is kept in memory per window, never shared across
+windows via `gui.json`).
 
 ```sh
 mako client list                                    # list connected UI clients and remote-control status

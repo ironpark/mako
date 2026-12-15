@@ -25,12 +25,23 @@ const (
 	defaultClientActionTimeout = 10 * time.Second
 )
 
+var (
+	errClientActionsDirectSSH = errors.New("direct SSH hosts do not run a Mako daemon for connected UI clients")
+	errSandboxClientActions   = errors.New("a sandboxed session cannot inspect or control desktop UI clients")
+)
+
+type queuedClientAction struct {
+	ctx      context.Context
+	deadline time.Time
+	req      *protocol.ClientActionRequest
+}
+
 type connectedClient struct {
 	id           string
 	info         *protocol.ConnectedClientInfo
 	connectedSeq uint64
 	focusedSeq   uint64
-	reqCh        chan *protocol.ClientActionRequest
+	reqCh        chan queuedClientAction
 	done         chan struct{}
 	closeOnce    sync.Once
 
@@ -80,7 +91,7 @@ func (r *clientRegistry) register(nodeID string, raw *protocol.ConnectedClientIn
 		info:         info,
 		connectedSeq: seq,
 		focusedSeq:   focusedSeq,
-		reqCh:        make(chan *protocol.ClientActionRequest, 16),
+		reqCh:        make(chan queuedClientAction, 16),
 		done:         make(chan struct{}),
 		pending:      make(map[string]chan *protocol.ClientActionReply),
 	}
@@ -113,6 +124,15 @@ func (r *clientRegistry) update(nodeID string, entry *connectedClient, raw *prot
 	}
 	entry.info = next
 	return proto.CloneOf(next)
+}
+
+func (r *clientRegistry) snapshotOf(entry *connectedClient) *protocol.ConnectedClientInfo {
+	if entry == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return proto.CloneOf(entry.info)
 }
 
 func (r *clientRegistry) unregister(entry *connectedClient) {
@@ -335,8 +355,18 @@ func (d *Daemon) handleWatchClientActions(ctx context.Context, stream *transport
 
 	for {
 		select {
-		case actReq := <-entry.reqCh:
-			if err := stream.Send(protocol.TypeClientActionRequest, env.GetId(), actReq); err != nil {
+		case act := <-entry.reqCh:
+			if (act.ctx != nil && act.ctx.Err() != nil) || (!act.deadline.IsZero() && !time.Now().Before(act.deadline)) {
+				continue
+			}
+			var within time.Duration
+			if !act.deadline.IsZero() {
+				within = time.Until(act.deadline)
+				if within <= 0 {
+					continue
+				}
+			}
+			if err := stream.SendWithin(protocol.TypeClientActionRequest, env.GetId(), within, act.req); err != nil {
 				return err
 			}
 		case <-entry.done:
@@ -349,12 +379,46 @@ func (d *Daemon) handleWatchClientActions(ctx context.Context, stream *transport
 	}
 }
 
+func serveClientActionRPC[Req routed, Reply proto.Message](
+	d *Daemon,
+	ctx context.Context,
+	stream *transport.Stream,
+	env *protocol.Envelope,
+	replyType protocol.Type,
+	work func(context.Context, Req) (Reply, error),
+) error {
+	req, err := protocol.Body[Req](env)
+	if err != nil {
+		return err
+	}
+	if err := d.denyPeerRequest(ctx, req); err != nil {
+		return err
+	}
+	if d.isDirectSSH(req.GetNodeId()) {
+		return errClientActionsDirectSSH
+	}
+	reqCtx, stop := requestContext(ctx, stream, env)
+	defer stop()
+
+	var reply Reply
+	if d.local(req.GetNodeId()) {
+		reply, err = work(reqCtx, req)
+	} else {
+		reply, err = forward[Reply](reqCtx, d, env.Type(), req)
+	}
+	stop()
+	if err != nil {
+		return err
+	}
+	return stream.Send(replyType, env.GetId(), reply)
+}
+
 func (d *Daemon) handleListConnectedClients(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serve(d, ctx, stream, env, protocol.TypeConnectedClients, func(*protocol.ListConnectedClients) (*protocol.ConnectedClients, error) {
+	return serveClientActionRPC(d, ctx, stream, env, protocol.TypeConnectedClients, func(reqCtx context.Context, _ *protocol.ListConnectedClients) (*protocol.ConnectedClients, error) {
 		list := d.clientActions.list()
-		if isFromPeer(ctx) {
+		if isFromPeer(reqCtx) {
 			for i, c := range list {
-				list[i] = d.sanitizeClientInfoForCaller(ctx, c)
+				list[i] = d.sanitizeClientInfoForCaller(reqCtx, c)
 			}
 		}
 		return &protocol.ConnectedClients{Clients: list}, nil
@@ -362,7 +426,7 @@ func (d *Daemon) handleListConnectedClients(ctx context.Context, stream *transpo
 }
 
 func (d *Daemon) handleTriggerClientAction(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serveWithDirectCtx(d, ctx, stream, env, protocol.TypeTriggerClientActionResult, func(reqCtx context.Context, req *protocol.TriggerClientAction) (*protocol.TriggerClientActionResult, error) {
+	return serveClientActionRPC(d, ctx, stream, env, protocol.TypeTriggerClientActionResult, func(reqCtx context.Context, req *protocol.TriggerClientAction) (*protocol.TriggerClientActionResult, error) {
 		res, err := d.triggerClientActionLocal(reqCtx, req)
 		if err != nil {
 			return nil, err
@@ -378,6 +442,15 @@ func (d *Daemon) triggerClientActionLocal(ctx context.Context, req *protocol.Tri
 	canonAction, err := protocol.ValidateClientAction(req.GetAction(), req.GetArgs())
 	if err != nil {
 		return nil, err
+	}
+
+	forwardArgs := slices.Clone(req.GetArgs())
+	if isFromPeer(ctx) && canonAction == protocol.ClientActionFocusSession {
+		resolvedID, err := d.resolvePeerFocusSession(forwardArgs[0])
+		if err != nil {
+			return nil, err
+		}
+		forwardArgs = []string{resolvedID}
 	}
 
 	target, snap, err := d.clientActions.match(req.GetClient())
@@ -422,16 +495,18 @@ func (d *Daemon) triggerClientActionLocal(ctx context.Context, req *protocol.Tri
 
 	waitCtx, cancel := context.WithTimeout(ctx, defaultClientActionTimeout)
 	defer cancel()
+	deadline, _ := waitCtx.Deadline()
 
 	wireReq := &protocol.ClientActionRequest{
 		RequestId: reqID,
 		ClientId:  snap.GetClientId(),
 		Action:    canonAction,
-		Args:      slices.Clone(req.GetArgs()),
+		Args:      forwardArgs,
+		ExpiresAt: timestamppb.New(deadline),
 	}
 
 	select {
-	case target.reqCh <- wireReq:
+	case target.reqCh <- queuedClientAction{ctx: waitCtx, deadline: deadline, req: wireReq}:
 	case <-target.done:
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeNoConnectedClient,
@@ -443,25 +518,28 @@ func (d *Daemon) triggerClientActionLocal(ctx context.Context, req *protocol.Tri
 
 	select {
 	case rep := <-replyCh:
-		var updated *protocol.ConnectedClientInfo
-		if rep.GetClient() != nil {
-			updated = d.clientActions.update(d.config().NodeID, target, rep.GetClient())
-		} else {
-			d.clientActions.mu.Lock()
-			updated = proto.CloneOf(target.info)
-			d.clientActions.mu.Unlock()
-		}
+		// handleWatchClientActions already applied rep.GetClient() once via
+		// d.clientActions.update before signalling replyCh.
+		updated := d.clientActions.snapshotOf(target)
 		if !rep.GetOk() {
+			code := strings.TrimSpace(rep.GetErrorCode())
 			msg := cmp.Or(strings.TrimSpace(rep.GetMessage()), fmt.Sprintf("client refused action %s", canonAction))
-			if code := strings.TrimSpace(rep.GetErrorCode()); code != "" {
+			if isFromPeer(ctx) && canonAction == protocol.ClientActionFocusSession && code == "" {
+				msg = fmt.Sprintf("session %q is not available on client", forwardArgs[0])
+			}
+			if code != "" {
 				return nil, &protocol.CodedError{Code: code, Message: msg}
 			}
 			return nil, errors.New(msg)
 		}
+		msg := rep.GetMessage()
+		if isFromPeer(ctx) && canonAction == protocol.ClientActionFocusSession {
+			msg = fmt.Sprintf("focused session %s", forwardArgs[0])
+		}
 		return &protocol.TriggerClientActionResult{
 			Ok:      true,
 			Action:  canonAction,
-			Message: rep.GetMessage(),
+			Message: msg,
 			Client:  updated,
 		}, nil
 	case <-target.done:
@@ -542,6 +620,9 @@ func summarizeConnectedClient(c *protocol.ConnectedClientInfo) connectedClientSu
 }
 
 func (d *Daemon) resolveMCPTargetNode(sessionID, nodeRef string) (string, error) {
+	if d.sandboxed(sessionID) {
+		return "", errSandboxClientActions
+	}
 	ref := strings.TrimSpace(nodeRef)
 	if ref == "" || d.local(ref) || strings.EqualFold(ref, d.config().Name) {
 		return "", nil

@@ -88,15 +88,65 @@ func toClientJSON(c *protocol.ConnectedClientInfo) clientJSON {
 	}
 }
 
+func hasHelpFlagBeforeDashDash(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "-h" || a == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+// tryClientHelp intercepts `mako client` help requests offline before run()
+// connects to or auto-starts makod.
+func tryClientHelp(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "-h", "--help":
+		_, err := io.WriteString(stdout, clientCmdUsage)
+		return true, err
+	case "help":
+		if len(rest) > 0 {
+			switch rest[0] {
+			case "list", "ls":
+				return true, clientListCmd(context.Background(), nil, "", []string{"--help"}, stdout)
+			case "action", "act":
+				return true, clientActionCmd(context.Background(), nil, "", []string{"--help"}, stdout)
+			}
+		}
+		_, err := io.WriteString(stdout, clientCmdUsage)
+		return true, err
+	case "list", "ls":
+		if hasHelpFlagBeforeDashDash(rest) {
+			return true, clientListCmd(context.Background(), nil, "", []string{"--help"}, stdout)
+		}
+	case "action", "act":
+		if hasHelpFlagBeforeDashDash(rest) {
+			return true, clientActionCmd(context.Background(), nil, "", []string{"--help"}, stdout)
+		}
+	default:
+		if strings.HasPrefix(sub, "-") && hasHelpFlagBeforeDashDash(args) {
+			return true, clientListCmd(context.Background(), nil, "", []string{"--help"}, stdout)
+		}
+	}
+	return false, nil
+}
+
 func clientCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout io.Writer) error {
+	if handled, err := tryClientHelp(args, stdout); handled {
+		return err
+	}
 	if len(args) == 0 {
 		return clientListCmd(ctx, c, nodeID, nil, stdout)
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
-	case "-h", "--help", "help":
-		_, err := io.WriteString(stdout, clientCmdUsage)
-		return err
 	case "list", "ls":
 		return clientListCmd(ctx, c, nodeID, rest, stdout)
 	case "action", "act":
@@ -116,6 +166,9 @@ func clientListCmd(ctx context.Context, c *client.Client, nodeID string, args []
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako client [list] [--json]", fs)
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -183,10 +236,16 @@ func clientActionCmd(ctx context.Context, c *client.Client, nodeID string, args 
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako client action [--client <id|name>] [--json] <action> [args...]", fs)
+		}
 		return err
 	}
 	if len(pos) == 0 {
-		return errors.New("usage: mako client action [--client <id|name>] [--json] <action> [args...]")
+		return &exitCodeError{
+			code: 2,
+			msg:  "usage: mako client action [--client <id|name>] [--json] <action> [args...]",
+		}
 	}
 
 	action, actionArgs := pos[0], pos[1:]

@@ -46,6 +46,7 @@ message ClientActionRequest {
   string client_id = 2;
   string action = 3;
   repeated string args = 4;
+  google.protobuf.Timestamp expires_at = 5;
 }
 
 // ClientActionReply is sent by the registered UI client back over its

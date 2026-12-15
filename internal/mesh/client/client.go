@@ -1040,10 +1040,12 @@ func (c *Client) WatchClientActions(
 		if err != nil {
 			continue
 		}
+		actCtx, actCancel := clientActionContext(streamCtx, env, req)
 		var rep *protocol.ClientActionReply
 		if onAction != nil {
-			rep = onAction(streamCtx, req)
+			rep = onAction(actCtx, req)
 		}
+		actCancel()
 		if rep == nil {
 			rep = &protocol.ClientActionReply{
 				Ok:        false,
@@ -1057,6 +1059,26 @@ func (c *Client) WatchClientActions(
 				return ctx.Err()
 			}
 			return err
+		}
+	}
+}
+
+func clientActionContext(parent context.Context, env *protocol.Envelope, req *protocol.ClientActionRequest) (context.Context, context.CancelFunc) {
+	var stops []context.CancelFunc
+	ctx := parent
+	if within := transport.Within(env); within > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, within)
+		stops = append(stops, cancel)
+	}
+	if exp := protocol.TimeOf(req.GetExpiresAt()); !exp.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, exp)
+		stops = append(stops, cancel)
+	}
+	return ctx, func() {
+		for i := len(stops) - 1; i >= 0; i-- {
+			stops[i]()
 		}
 	}
 }

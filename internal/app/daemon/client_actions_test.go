@@ -12,6 +12,10 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/wire/apicatalog"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -368,4 +372,319 @@ func TestClientActionsBuiltInMCPTools(t *testing.T) {
 	if errors.Is(context.Background().Err(), context.Canceled) {
 		t.Fatal("unreachable")
 	}
+}
+
+func TestAPICatalogLocalOnlyParityWithDaemonDispatch(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	for _, m := range apicatalog.Methods() {
+		wantLocalOnly := !peerAllowedMessageType(m.Type)
+		if m.LocalOnly != wantLocalOnly {
+			t.Errorf("apicatalog method %q LocalOnly = %v, want %v (from !peerAllowedMessageType)", m.Name, m.LocalOnly, wantLocalOnly)
+		}
+	}
+}
+
+func TestClientActionsRejectDirectSSHAndIsolateTunneledSSHSessionsFromPeers(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	d := New(&config.Config{NodeID: "node-local", Name: "local"}, slog.New(slog.DiscardHandler))
+	d.dir = t.TempDir()
+
+	// Seed a direct-SSH host and a tunneled daemon-SSH host with a secret remote session.
+	d.ssh.entries["ssh:directbox"] = &sshEntry{
+		nodeID:     "ssh:directbox",
+		host:       config.SSHHost{ID: "directbox", Mode: config.SSHModeDirect},
+		activeMode: sshremote.FeatureSSHDirect,
+		link:       protocol.LinkUp,
+	}
+	const tunneledSessID = "tunn-9876-secret"
+	const tunneledSessName = "secret-tunnel-work"
+	d.ssh.entries["ssh:tunnelbox"] = &sshEntry{
+		nodeID:     "ssh:tunnelbox",
+		host:       config.SSHHost{ID: "tunnelbox", Mode: config.SSHModeDaemon},
+		activeMode: sshremote.FeatureSSHDaemon,
+		link:       protocol.LinkUp,
+		remoteNode: &protocol.Node{Id: "remote-internal", Revision: protocol.Revision},
+		remoteSessions: []*protocol.SessionInfo{
+			{
+				Id:     tunneledSessID,
+				Name:   tunneledSessName,
+				NodeId: "ssh:tunnelbox",
+				Agent:  "claude",
+				State:  protocol.StateRunning,
+			},
+		},
+	}
+
+	// Also add one peer-visible local session.
+	localSess, err := session.StartHeadless(session.Spec{
+		ID:      "visb-1234-public",
+		NodeID:  "node-local",
+		Agent:   "shell",
+		Project: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	localSess.SetName("public-work")
+	d.sessions.add(localSess)
+	t.Cleanup(d.sessions.closeAll)
+
+	// Register an opted-in local GUI client currently viewing the tunneled-SSH session.
+	uiStream := openTestDaemonStream(t, d, false)
+	_, err = transport.Call[*protocol.ClientActionRegistered](uiStream, protocol.TypeWatchClientActions, &protocol.WatchClientActions{
+		Client: &protocol.ConnectedClientInfo{
+			ClientId:             "gui-local",
+			ClientName:           "mako-gui",
+			Kind:                 protocol.ClientKindDesktop,
+			RemoteControlEnabled: true,
+			ActiveSessionId:      tunneledSessID,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forwarded []*protocol.ClientActionRequest
+	go func() {
+		for {
+			env, rerr := uiStream.Recv()
+			if rerr != nil {
+				return
+			}
+			if env.Type() != protocol.TypeClientActionRequest {
+				continue
+			}
+			req, _ := protocol.Body[*protocol.ClientActionRequest](env)
+			forwarded = append(forwarded, req)
+			_ = uiStream.Send(protocol.TypeClientActionReply, "", &protocol.ClientActionReply{
+				RequestId: req.GetRequestId(),
+				Ok:        true,
+				Message:   "gui raw reply " + strings.Join(req.GetArgs(), ","),
+				Client: &protocol.ConnectedClientInfo{
+					ClientId:             "gui-local",
+					ClientName:           "mako-gui",
+					Kind:                 protocol.ClientKindDesktop,
+					RemoteControlEnabled: true,
+					ActiveSessionId:      tunneledSessID,
+				},
+			})
+		}
+	}()
+
+	// 1. Direct-SSH targets must be rejected on both ListConnectedClients and TriggerClientAction without touching local GUI.
+	localCLI := openTestDaemonStream(t, d, false)
+	if _, err := transport.Call[*protocol.ConnectedClients](localCLI, protocol.TypeListConnectedClients, &protocol.ListConnectedClients{
+		NodeId: "ssh:directbox",
+	}); err == nil || !strings.Contains(err.Error(), "direct SSH") {
+		t.Fatalf("expected direct-SSH ListConnectedClients error, got %v", err)
+	}
+	if _, err := transport.Call[*protocol.TriggerClientActionResult](localCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+		NodeId: "ssh:directbox",
+		Action: protocol.ClientActionZoomPane,
+	}); err == nil || !strings.Contains(err.Error(), "direct SSH") {
+		t.Fatalf("expected direct-SSH TriggerClientAction error, got %v", err)
+	}
+	if len(forwarded) != 0 {
+		t.Fatalf("direct-SSH TriggerClientAction misrouted %d requests to local GUI", len(forwarded))
+	}
+
+	// 2. Mesh peer ListConnectedClients masks tunneled-SSH ActiveSessionId.
+	peerCLI := openTestDaemonStream(t, d, true)
+	peerClients, err := transport.Call[*protocol.ConnectedClients](peerCLI, protocol.TypeListConnectedClients, &protocol.ListConnectedClients{})
+	if err != nil {
+		t.Fatalf("peer ListConnectedClients: %v", err)
+	}
+	if len(peerClients.GetClients()) != 1 || peerClients.GetClients()[0].GetActiveSessionId() != "" {
+		t.Fatalf("peer ListConnectedClients leaked tunneled-SSH session ID: %+v", peerClients.GetClients())
+	}
+
+	// 3. Mesh peer TriggerClientAction(focus_session) cannot target tunneled-SSH session by ID, name, or 4-char prefix.
+	for _, secretQuery := range []string{tunneledSessID, tunneledSessName, "tunn"} {
+		_, err := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+			Action: protocol.ClientActionFocusSession,
+			Args:   []string{secretQuery},
+		})
+		if err == nil {
+			t.Fatalf("peer focus_session(%q) unexpectedly succeeded", secretQuery)
+		}
+		if strings.Contains(err.Error(), tunneledSessID) || strings.Contains(err.Error(), tunneledSessName) {
+			t.Fatalf("peer focus_session(%q) error leaked tunneled-SSH identifier: %v", secretQuery, err)
+		}
+	}
+	if len(forwarded) != 0 {
+		t.Fatalf("tunneled-SSH peer focus_session forwarded %d requests to GUI", len(forwarded))
+	}
+
+	// 4. Mesh peer focus_session on a peer-visible session resolves by name in daemon,
+	// forwards exact canonical ID to GUI, and sanitizes reply Client & Message.
+	peerFocusRes, err := transport.Call[*protocol.TriggerClientActionResult](peerCLI, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+		Action: protocol.ClientActionFocusSession,
+		Args:   []string{"public-work"},
+	})
+	if err != nil {
+		t.Fatalf("peer focus_session(public-work): %v", err)
+	}
+	if len(forwarded) != 1 || len(forwarded[0].GetArgs()) != 1 || forwarded[0].GetArgs()[0] != localSess.ID() {
+		t.Fatalf("expected daemon to forward canonical peer-visible ID %q, got %+v", localSess.ID(), forwarded)
+	}
+	if peerFocusRes.GetMessage() != "focused session "+localSess.ID() {
+		t.Fatalf("unexpected peer focus_session message: %q", peerFocusRes.GetMessage())
+	}
+	if peerFocusRes.GetClient().GetActiveSessionId() != "" {
+		t.Fatalf("peer focus_session reply leaked tunneled-SSH ActiveSessionId: %+v", peerFocusRes.GetClient())
+	}
+}
+
+func TestClientActionsSandboxedAgentMCPBlocked(t *testing.T) {
+	d, parent := projectMCPDaemon(t)
+	// Mark the session sandboxed in sessionStore and verify both list_clients and trigger_client_action refuse it.
+	sandboxSession(d, parent.ID())
+	if peer := d.projectAgents.peer(parent.ID()); peer != nil {
+		d.projectAgents.mu.Lock()
+		peer.execRef = sessionstore.ExecRef{}
+		d.projectAgents.mu.Unlock()
+	}
+	if !d.sandboxed(parent.ID()) {
+		t.Fatal("expected session to be marked sandboxed")
+	}
+
+	mcpClient := projectMCPClient(t, d, parent)
+	for _, tc := range []struct {
+		tool string
+		args any
+	}{
+		{toolListClients, listClientsArgs{}},
+		{toolTriggerClientAction, triggerClientActionArgs{Action: "zoom_pane"}},
+	} {
+		res, err := mcpClient.CallTool(context.Background(), &sdk.CallToolParams{
+			Name:      tc.tool,
+			Arguments: tc.args,
+		})
+		if err == nil && (res == nil || !res.IsError) {
+			t.Fatalf("sandboxed session was allowed to call %s: %+v", tc.tool, res)
+		}
+	}
+}
+
+func TestClientActionsSingleRegistryUpdateAndExpiredQueueDrop(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	d := New(&config.Config{NodeID: "node-local", Name: "local"}, slog.New(slog.DiscardHandler))
+	d.dir = t.TempDir()
+
+	uiStream := openTestDaemonStream(t, d, false)
+	_, err := transport.Call[*protocol.ClientActionRegistered](uiStream, protocol.TypeWatchClientActions, &protocol.WatchClientActions{
+		Client: &protocol.ConnectedClientInfo{
+			ClientId:             "gui-single-upd",
+			ClientName:           "mako-gui",
+			Kind:                 protocol.ClientKindDesktop,
+			RemoteControlEnabled: true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-enqueue an already-expired action directly into entry.reqCh and verify
+	// handleWatchClientActions drops it without writing it to uiStream.
+	entry, _, err := d.clientActions.match("gui-single-upd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredCtx, expiredCancel := context.WithCancel(context.Background())
+	expiredCancel()
+	entry.reqCh <- queuedClientAction{
+		ctx:      expiredCtx,
+		deadline: time.Now().Add(-time.Second),
+		req: &protocol.ClientActionRequest{
+			RequestId: "act-expired",
+			ClientId:  "gui-single-upd",
+			Action:    protocol.ClientActionToggleZoom,
+		},
+	}
+
+	var seenIDs []string
+	go func() {
+		for {
+			env, rerr := uiStream.Recv()
+			if rerr != nil {
+				return
+			}
+			if env.Type() != protocol.TypeClientActionRequest {
+				continue
+			}
+			req, _ := protocol.Body[*protocol.ClientActionRequest](env)
+			seenIDs = append(seenIDs, req.GetRequestId())
+			_ = uiStream.Send(protocol.TypeClientActionReply, "", &protocol.ClientActionReply{
+				RequestId: req.GetRequestId(),
+				Ok:        true,
+				Message:   "ok",
+				Client: &protocol.ConnectedClientInfo{
+					ClientId:             "gui-single-upd",
+					ClientName:           "mako-gui",
+					Kind:                 protocol.ClientKindDesktop,
+					RemoteControlEnabled: true,
+					Focused:              true,
+				},
+			})
+		}
+	}()
+
+	d.clientActions.mu.Lock()
+	seqBefore := d.clientActions.nextSeq
+	d.clientActions.mu.Unlock()
+
+	cli := openTestDaemonStream(t, d, false)
+	res, err := transport.Call[*protocol.TriggerClientActionResult](cli, protocol.TypeTriggerClientAction, &protocol.TriggerClientAction{
+		Client: "gui-single-upd",
+		Action: protocol.ClientActionFocusWindow,
+	})
+	if err != nil || !res.GetOk() {
+		t.Fatalf("TriggerClientAction failed: %+v, err=%v", res, err)
+	}
+
+	d.clientActions.mu.Lock()
+	seqAfter := d.clientActions.nextSeq
+	d.clientActions.mu.Unlock()
+
+	// nextRequestID increments nextSeq by 1 and handleWatchClientActions' single
+	// update increments nextSeq by 1 -> total delta must be 2 (not 3!).
+	if gotDelta := seqAfter - seqBefore; gotDelta != 2 {
+		t.Fatalf("clientActions.nextSeq delta = %d, want 2 (1 request ID + 1 update)", gotDelta)
+	}
+	for _, id := range seenIDs {
+		if id == "act-expired" {
+			t.Fatal("daemon delivered expired queuedClientAction to UI client")
+		}
+	}
+}
+
+func FuzzClientSelectorAndValidateClientAction(f *testing.F) {
+	f.Add("gui-1", "focus-session", "sess-1")
+	f.Add("mako-gui", "zoom_pane", "")
+	f.Add("gui-", "open-settings", "general")
+	f.Add("", "switch-space", "all")
+
+	f.Fuzz(func(t *testing.T, selector, action, arg string) {
+		var args []string
+		if arg != "" {
+			args = []string{arg}
+		}
+		_, _ = protocol.ValidateClientAction(action, args)
+
+		var reg clientRegistry
+		reg.register("node-1", &protocol.ConnectedClientInfo{
+			ClientId:   "gui-alpha111",
+			ClientName: "mako-gui",
+			Kind:       protocol.ClientKindDesktop,
+			Focused:    true,
+		})
+		reg.register("node-1", &protocol.ConnectedClientInfo{
+			ClientId:   "gui-beta2222",
+			ClientName: "secondary",
+			Kind:       protocol.ClientKindDesktop,
+		})
+		_, _, _ = reg.match(selector)
+	})
 }

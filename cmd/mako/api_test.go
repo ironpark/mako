@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -322,5 +323,88 @@ func TestAPICompletions(t *testing.T) {
 	actChoices := complete([]string{"client", "action"}, "zoom")
 	if got := itemValues(actChoices); len(got) != 1 || got[0] != "zoom-pane" {
 		t.Fatalf("client action completion = %v", got)
+	}
+}
+
+func TestAPIAndClientHelpOfflineAndStreamUnaryAndRoutedMinRev(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	noDialOpts := apiCmdOptions{
+		dial: func(context.Context) (*client.Client, error) {
+			t.Fatal("unexpected daemon dial during offline help or upfront flag validation")
+			return nil, os.ErrNotExist
+		},
+	}
+
+	// 1. Every `mako api` help flag/subcommand prints usage to stdout and returns nil offline.
+	for _, helpArgs := range [][]string{
+		{"--help"},
+		{"-h"},
+		{"help"},
+		{"help", "list"},
+		{"help", "describe"},
+		{"help", "call"},
+		{"list", "--help"},
+		{"list", "-h"},
+		{"describe", "--help"},
+		{"describe", "-h"},
+		{"call", "--help"},
+		{"call", "-h"},
+	} {
+		var out, errBuf bytes.Buffer
+		if err := apiCmd(context.Background(), noDialOpts, helpArgs, nil, &out, &errBuf); err != nil {
+			t.Fatalf("apiCmd(%v) returned err=%v (want nil)", helpArgs, err)
+		}
+		if !strings.Contains(out.String(), "Usage:") {
+			t.Fatalf("apiCmd(%v) stdout missing Usage header:\n%s", helpArgs, out.String())
+		}
+	}
+
+	// 2. Every `mako client` help flag/subcommand works offline via tryClientHelp and clientCmd.
+	for _, helpArgs := range [][]string{
+		{"--help"},
+		{"-h"},
+		{"help"},
+		{"help", "list"},
+		{"help", "action"},
+		{"list", "--help"},
+		{"list", "-h"},
+		{"action", "--help"},
+		{"action", "-h"},
+	} {
+		var out bytes.Buffer
+		handled, err := tryClientHelp(helpArgs, &out)
+		if !handled || err != nil {
+			t.Fatalf("tryClientHelp(%v) = (%v, %v), want (true, nil)", helpArgs, handled, err)
+		}
+		if !strings.Contains(out.String(), "Usage:") {
+			t.Fatalf("tryClientHelp(%v) stdout missing Usage header:\n%s", helpArgs, out.String())
+		}
+	}
+
+	// 3. `mako api call --stream` on a unary method fails upfront with exit code 2 without dialing.
+	var out, errBuf bytes.Buffer
+	err := apiCmd(context.Background(), noDialOpts, []string{"call", "--stream", "list_nodes"}, nil, &out, &errBuf)
+	var exitErr *exitCodeError
+	if !errors.As(err, &exitErr) || exitErr.code != 2 || !strings.Contains(exitErr.msg, "--stream") {
+		t.Fatalf("api call --stream list_nodes err = %#v, want exitCodeError(code=2)", err)
+	}
+
+	// 4. `mako api call --node` checks routed_min_revision (get_workspace requires r22 when routed).
+	localNode := &protocol.Node{Id: "node-local", Name: "local", Version: "dev", Revision: protocol.Revision}
+	oldPeer := &protocol.Node{Id: "node-old-peer", Name: "old-peer", Version: "v0.1.0", Revision: protocol.RevisionWorkspaceOf - 1}
+	routedOpts := apiCmdOptions{
+		dial: func(context.Context) (*client.Client, error) {
+			return newMockAPIClient(t, localNode, func(srv *transport.Stream, env *protocol.Envelope) {
+				if env.Type() == protocol.TypeListNodes {
+					_ = srv.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{Nodes: []*protocol.Node{localNode, oldPeer}})
+				}
+			}), nil
+		},
+	}
+	err = apiCmd(context.Background(), routedOpts, []string{"call", "--node", "old-peer", "get_workspace", `{}`}, nil, &out, &errBuf)
+	var revErr *apicatalog.IncompatibleRevisionError
+	if !errors.As(err, &revErr) || !revErr.Routed || revErr.MinRevision != protocol.RevisionWorkspaceOf {
+		t.Fatalf("expected routed IncompatibleRevisionError(min=%d), got %v", protocol.RevisionWorkspaceOf, err)
 	}
 }

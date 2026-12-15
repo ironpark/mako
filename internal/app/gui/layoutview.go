@@ -31,7 +31,6 @@ func layoutView(m *model) ggui.Widget {
 		m.layout.watchRev()
 		key := m.ws.layoutKey
 		vis := visibleLayoutNode(m.layout.tree(), m.layout.DetachedPanes.Get(), key)
-		vis = zoomedLayoutNode(vis, m.layout.ZoomedPanes.Get(), key)
 		if vis == nil {
 			return visibleShape{Key: key, Shape: ""}
 		}
@@ -43,7 +42,6 @@ func layoutView(m *model) ggui.Widget {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
 			vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), s.Key)
-			vis = zoomedLayoutNode(vis, ggui.Peek(m.layout.ZoomedPanes), s.Key)
 			if vis == nil {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
@@ -51,24 +49,6 @@ func layoutView(m *model) ggui.Widget {
 		}),
 		&dragGhostOverlay{m: m},
 	).Expand()
-}
-
-// zoomedLayoutNode collapses vis to its single zoomed pane leaf when zoomed[key]
-// names an existing visible pane in vis, without mutating the underlying layout tree.
-func zoomedLayoutNode(vis *layoutNode, zoomed map[string]int, key string) *layoutNode {
-	if vis == nil {
-		return nil
-	}
-	gid := zoomed[key]
-	if gid <= 0 {
-		return vis
-	}
-	for _, leaf := range vis.leaves() {
-		if leaf.Group != nil && leaf.Group.ID == gid {
-			return &layoutNode{ID: leaf.ID, Group: leaf.Group}
-		}
-	}
-	return vis
 }
 
 // layoutShape writes the tree's splits and panes, without what changes
@@ -467,8 +447,20 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		plus := widget.Box(widget.Column(launchButton(m, nodeID, project, targets, focus, newSession)).Justify(widget.JustifyCenter)).
 			BindHeight(m.tabBarHeightVal()).Pad(0, 4)
 
-		// Beside the tabs: the +, and when the pane has tabs, a pop-out button.
-		var popout ggui.Widget
+		// Beside the tabs: the +, an optional maximize/restore toggle when
+		// multiple panes exist or zoom is active, and when the pane has tabs, a
+		// pop-out button.
+		tree := m.layout.tree()
+		_ = m.layout.DetachedPanes.Get()
+		var zoomBtn, popout ggui.Widget
+		if tree != nil && m.canTogglePaneZoomInKey(m.ws.layoutKey, id) {
+			zoomed := tree.isPaneZoomed(id)
+			zoomBtn = widget.Box(widget.Column(
+				iconButton(pick(zoomed, "minimize-2", "maximize-2"), pick(zoomed, T("Restore pane"), T("Maximize pane")), func() {
+					m.togglePaneZoomInKey(m.ws.layoutKey, id)
+				}),
+			).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 2, 0, 0)
+		}
 		if len(g.Tabs) > 0 {
 			ref := paneRef{Key: m.ws.layoutKey, GroupID: id}
 			popout = widget.Box(widget.Column(
@@ -476,6 +468,9 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 4, 0, 0)
 		}
 		extra := float64(34)
+		if zoomBtn != nil {
+			extra += 30
+		}
 		if popout != nil {
 			extra += 32
 		}
@@ -493,6 +488,9 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		row := []ggui.Widget{
 			widget.Expanded(tabsAndPlus),
 			widget.Responsive(need, widget.Box().Size(0, 0), tabList(m, id, g, sessions, titles, docs, diffs, ptabs)),
+		}
+		if zoomBtn != nil {
+			row = append(row, zoomBtn)
 		}
 		if popout != nil {
 			row = append(row, popout)

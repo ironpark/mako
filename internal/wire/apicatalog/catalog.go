@@ -51,6 +51,10 @@ type Method struct {
 	Mode Mode `json:"mode"`
 	// MinRevision is the minimum makod protocol.Revision supporting this method.
 	MinRevision int64 `json:"min_revision"`
+	// RoutedMinRevision is the minimum makod protocol.Revision required when
+	// routing this method across nodes via node_id / to_node (when higher than
+	// MinRevision, e.g. GetWorkspace.node_id in revision 22).
+	RoutedMinRevision int64 `json:"routed_min_revision,omitempty"`
 	// Category groups related RPC methods (mesh, sessions, files, git, etc.).
 	Category string `json:"category"`
 	// Summary is a concise human-readable description of the method.
@@ -66,14 +70,38 @@ type Method struct {
 	// NoReply reports whether a fire-and-forget frame emits no reply on success.
 	NoReply bool `json:"no_reply,omitempty"`
 
-	reqField   protoreflect.FieldDescriptor
-	respFields []protoreflect.FieldDescriptor
-	streamDone func(proto.Message) bool
+	reqField     protoreflect.FieldDescriptor
+	routingField protoreflect.FieldDescriptor
+	respFields   []protoreflect.FieldDescriptor
+	streamDone   func(proto.Message) bool
 }
 
-// SupportedBy reports whether a connected daemon at revision supports m.
+// SupportedBy reports whether a connected daemon at revision supports m locally.
 func (m *Method) SupportedBy(revision int64) bool {
 	return revision >= m.MinRevision
+}
+
+// RequiredRevision returns the minimum protocol revision required to invoke m
+// locally (routed == false) or routed across nodes via node_id/to_node (routed == true).
+func (m *Method) RequiredRevision(routed bool) int64 {
+	if routed && m.RoutedMinRevision > m.MinRevision {
+		return m.RoutedMinRevision
+	}
+	return m.MinRevision
+}
+
+// SupportedForCall reports whether revision supports m for a local or routed call.
+func (m *Method) SupportedForCall(revision int64, routed bool) bool {
+	return revision >= m.RequiredRevision(routed)
+}
+
+// RoutingTarget returns the trimmed target node identifier carried on req's
+// routing field (to_node or node_id), or "" when m is not routed or unset.
+func (m *Method) RoutingTarget(req proto.Message) string {
+	if m == nil || !m.Routed || m.routingField == nil || req == nil {
+		return ""
+	}
+	return strings.TrimSpace(req.ProtoReflect().Get(m.routingField).String())
 }
 
 // RequestDescriptor returns the protoreflect.MessageDescriptor for m's request.
@@ -97,26 +125,28 @@ func NewRequest(m *Method) proto.Message {
 }
 
 type methodDef struct {
-	req       protocol.Type
-	resps     []protocol.Type
-	mode      Mode
-	minRev    int64
-	category  string
-	summary   string
-	localOnly bool
-	rawStream bool
-	noReply   bool
-	doneFn    func(proto.Message) bool
+	req          protocol.Type
+	resps        []protocol.Type
+	mode         Mode
+	minRev       int64
+	routedMinRev int64
+	category     string
+	summary      string
+	localOnly    bool
+	nonRouted    bool
+	rawStream    bool
+	noReply      bool
+	doneFn       func(proto.Message) bool
 }
 
 var rawDefs = []methodDef{
 	// Mesh & workspace
 	{req: protocol.TypeListNodes, resps: []protocol.Type{protocol.TypeNodes}, mode: ModeUnary, minRev: 1, category: "mesh", summary: "List daemons known to the mesh"},
 	{req: protocol.TypeWatch, resps: []protocol.Type{protocol.TypeChanged}, mode: ModeStream, minRev: 1, category: "mesh", summary: "Stream change notifications for nodes, sessions, workspace, and plugins"},
-	{req: protocol.TypeAccess, resps: []protocol.Type{protocol.TypeAccessInfo}, mode: ModeUnary, minRev: 1, category: "mesh", summary: "Inspect or modify mesh peer access keys, requests, and pairing"},
-	{req: protocol.TypeGetWorkspace, resps: []protocol.Type{protocol.TypeWorkspace}, mode: ModeUnary, minRev: 1, category: "workspace", summary: "Read the synced workspace state (spaces, projects, and layouts)"},
-	{req: protocol.TypeWorkspace, resps: []protocol.Type{protocol.TypeWorkspace}, mode: ModeUnary, minRev: 1, category: "workspace", summary: "Merge and persist a workspace state update"},
-	{req: protocol.TypeLayoutDecision, resps: []protocol.Type{protocol.TypeWorkspace}, mode: ModeUnary, minRev: protocol.RevisionWindowLayouts, category: "workspace", summary: "Approve, deny, or undo a staged window layout change"},
+	{req: protocol.TypeAccess, resps: []protocol.Type{protocol.TypeAccessInfo}, mode: ModeUnary, minRev: 1, category: "mesh", localOnly: true, nonRouted: true, summary: "Inspect or modify mesh peer access keys, requests, and pairing"},
+	{req: protocol.TypeGetWorkspace, resps: []protocol.Type{protocol.TypeWorkspace}, mode: ModeUnary, minRev: 1, routedMinRev: protocol.RevisionWorkspaceOf, category: "workspace", summary: "Read the synced workspace state (spaces, projects, and layouts)"},
+	{req: protocol.TypeWorkspace, resps: []protocol.Type{protocol.TypeWorkspace}, mode: ModeUnary, minRev: 1, routedMinRev: protocol.RevisionPeerWorkspace, category: "workspace", summary: "Merge and persist a workspace state update"},
+	{req: protocol.TypeLayoutDecision, resps: []protocol.Type{protocol.TypeWorkspace}, mode: ModeUnary, minRev: protocol.RevisionWindowLayouts, category: "workspace", localOnly: true, nonRouted: true, summary: "Approve, deny, or undo a staged window layout change"},
 	{req: protocol.TypeSetProjects, resps: []protocol.Type{protocol.TypeProjects}, mode: ModeUnary, minRev: protocol.RevisionProjects, category: "workspace", summary: "Update multi-folder project definitions on a node"},
 	{req: protocol.TypeShutdownDaemon, resps: []protocol.Type{protocol.TypeShutdownDaemonResult}, mode: ModeUnary, minRev: protocol.RevisionSessionCore, category: "daemon", localOnly: true, summary: "Gracefully shut down the local daemon (optionally closing live sessions)"},
 
@@ -250,9 +280,9 @@ var rawDefs = []methodDef{
 	{req: protocol.TypeListPlugins, resps: []protocol.Type{protocol.TypePlugins}, mode: ModeUnary, minRev: protocol.RevisionPlugins, category: "plugins", localOnly: true, summary: "List installed plugins and their runtime status on the local node"},
 	{req: protocol.TypeInspectPlugin, resps: []protocol.Type{protocol.TypePluginInspection}, mode: ModeUnary, minRev: protocol.RevisionPluginInspection, category: "plugins", localOnly: true, summary: "Inspect a plugin's permissions, subscriptions, watchers, jobs, and logs"},
 	{req: protocol.TypePluginAction, resps: []protocol.Type{protocol.TypePluginDone}, mode: ModeUnary, minRev: protocol.RevisionPlugins, category: "plugins", localOnly: true, summary: "Enable, disable, reload, grant permissions, or run a command on a plugin"},
-	{req: protocol.TypeWatchBlock, resps: []protocol.Type{protocol.TypeBlockUpdate}, mode: ModeStream, minRev: protocol.RevisionPlugins, category: "plugins", summary: "Subscribe to live UI tree updates from a plugin or agent block"},
-	{req: protocol.TypeBlockEvent, resps: []protocol.Type{protocol.TypePluginDone}, mode: ModeUnary, minRev: protocol.RevisionPlugins, category: "plugins", summary: "Deliver a UI interaction event (tap, change, submit, drop) to a block"},
-	{req: protocol.TypeListAgentBlocks, resps: []protocol.Type{protocol.TypeAgentBlocks}, mode: ModeUnary, minRev: protocol.RevisionAgentUI, category: "plugins", summary: "List ephemeral UI blocks currently shown by agent sessions"},
+	{req: protocol.TypeWatchBlock, resps: []protocol.Type{protocol.TypeBlockUpdate}, mode: ModeStream, minRev: protocol.RevisionPlugins, routedMinRev: protocol.RevisionPeerBlocks, category: "plugins", summary: "Subscribe to live UI tree updates from a plugin or agent block"},
+	{req: protocol.TypeBlockEvent, resps: []protocol.Type{protocol.TypePluginDone}, mode: ModeUnary, minRev: protocol.RevisionPlugins, routedMinRev: protocol.RevisionPeerBlocks, category: "plugins", summary: "Deliver a UI interaction event (tap, change, submit, drop) to a block"},
+	{req: protocol.TypeListAgentBlocks, resps: []protocol.Type{protocol.TypeAgentBlocks}, mode: ModeUnary, minRev: protocol.RevisionAgentUI, routedMinRev: protocol.RevisionPeerBlocks, category: "plugins", summary: "List ephemeral UI blocks currently shown by agent sessions"},
 	{req: protocol.TypeListPanels, resps: []protocol.Type{protocol.TypePanels}, mode: ModeUnary, minRev: protocol.RevisionPanels, category: "plugins", summary: "List layout blocks and agent UI panels available on a node"},
 	{req: protocol.TypeListRegistries, resps: []protocol.Type{protocol.TypeRegistries}, mode: ModeUnary, minRev: protocol.RevisionPluginStore, category: "plugins", localOnly: true, summary: "List configured plugin store registries"},
 	{req: protocol.TypeRegistryAction, resps: []protocol.Type{protocol.TypeRegistries}, mode: ModeUnary, minRev: protocol.RevisionPluginStore, category: "plugins", localOnly: true, summary: "Add, remove, or refresh a plugin store registry"},
@@ -290,22 +320,32 @@ func init() {
 			panic(fmt.Sprintf("apicatalog: unknown request body field %q", def.req))
 		}
 		reqMD := reqFD.Message()
+		var routingFD protoreflect.FieldDescriptor
+		if !def.nonRouted {
+			routingFD = findRoutingField(reqMD)
+		}
+		routedMinRev := int64(0)
+		if routingFD != nil && def.routedMinRev > def.minRev {
+			routedMinRev = def.routedMinRev
+		}
 		m := &Method{
-			Name:            string(reqFD.Name()),
-			Type:            def.req,
-			MessageName:     string(reqMD.Name()),
-			RequestFullName: string(reqMD.FullName()),
-			RequestTag:      int(reqFD.Number()),
-			Mode:            def.mode,
-			MinRevision:     def.minRev,
-			Category:        def.category,
-			Summary:         def.summary,
-			Routed:          hasRoutingField(reqMD),
-			LocalOnly:       def.localOnly,
-			RawStream:       def.rawStream,
-			NoReply:         def.noReply,
-			reqField:        reqFD,
-			streamDone:      def.doneFn,
+			Name:              string(reqFD.Name()),
+			Type:              def.req,
+			MessageName:       string(reqMD.Name()),
+			RequestFullName:   string(reqMD.FullName()),
+			RequestTag:        int(reqFD.Number()),
+			Mode:              def.mode,
+			MinRevision:       def.minRev,
+			RoutedMinRevision: routedMinRev,
+			Category:          def.category,
+			Summary:           def.summary,
+			Routed:            routingFD != nil,
+			LocalOnly:         def.localOnly,
+			RawStream:         def.rawStream,
+			NoReply:           def.noReply,
+			reqField:          reqFD,
+			routingField:      routingFD,
+			streamDone:        def.doneFn,
 		}
 		for _, rt := range def.resps {
 			rfd, ok := bodyFields[rt]
@@ -333,14 +373,17 @@ func init() {
 	})
 }
 
-func hasRoutingField(md protoreflect.MessageDescriptor) bool {
-	if fd := md.Fields().ByName("node_id"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
-		return true
-	}
+// findRoutingField returns the string field carrying a cross-node routing
+// address on md, preferring to_node over node_id (Workspace carries a legacy
+// tie-breaker node_id alongside its revision-25 routing field to_node).
+func findRoutingField(md protoreflect.MessageDescriptor) protoreflect.FieldDescriptor {
 	if fd := md.Fields().ByName("to_node"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
-		return true
+		return fd
 	}
-	return false
+	if fd := md.Fields().ByName("node_id"); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+		return fd
+	}
+	return nil
 }
 
 func registerLookupKeys(m *Method) {

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -31,6 +30,7 @@ type guiClientActions struct {
 	mu       sync.Mutex
 	latest   *protocol.ConnectedClientInfo
 	notifyCh chan struct{}
+	wakeCh   chan struct{}
 }
 
 func newGUIClientActions(initial *protocol.ConnectedClientInfo) *guiClientActions {
@@ -42,6 +42,7 @@ func newGUIClientActions(initial *protocol.ConnectedClientInfo) *guiClientAction
 		hostname:   host,
 		pid:        int64(os.Getpid()),
 		notifyCh:   make(chan struct{}, 1),
+		wakeCh:     make(chan struct{}, 1),
 	}
 	if initial != nil {
 		cp := proto.CloneOf(initial)
@@ -59,10 +60,18 @@ func newGUIClientActions(initial *protocol.ConnectedClientInfo) *guiClientAction
 
 func newRandomClientID() string {
 	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("gui-%d", os.Getpid())
-	}
+	_, _ = rand.Read(b[:])
 	return "gui-" + hex.EncodeToString(b[:])
+}
+
+func (g *guiClientActions) wake() {
+	if g == nil {
+		return
+	}
+	select {
+	case g.wakeCh <- struct{}{}:
+	default:
+	}
 }
 
 func (g *guiClientActions) setSnapshot(next *protocol.ConnectedClientInfo) {
@@ -112,10 +121,21 @@ func (g *guiClientActions) snapshot() *protocol.ConnectedClientInfo {
 	return proto.CloneOf(g.latest)
 }
 
+func (m *model) isRemoteControlEnabled() bool {
+	return m.remoteControl != nil && ggui.Peek(m.remoteControl)
+}
+
+func (m *model) setRemoteControl(on bool) {
+	if m.remoteControl == nil {
+		return
+	}
+	m.remoteControl.Set(on)
+	m.syncClientActionsState()
+}
+
 // buildClientInfoSnapshot reads UI-goroutine state to produce a ConnectedClientInfo.
 // Must be called on the UI goroutine (or before background workers start).
 func (m *model) buildClientInfoSnapshot() *protocol.ConnectedClientInfo {
-	p := ggui.Peek(m.Prefs)
 	activeTab := m.layout.peekActiveTab()
 	activeSession := ""
 	if isSessionTab(activeTab) {
@@ -128,12 +148,9 @@ func (m *model) buildClientInfoSnapshot() *protocol.ConnectedClientInfo {
 	if sp, ok := set.spaceOf(set.Space); ok {
 		activeSpace = cmp.Or(sp.Name, sp.ID)
 	}
-	focused := !m.chrome.isWindowHidden()
-	if m.window != nil {
-		focused = focused && ggui.Peek(m.window.Focused())
-	}
+	focused := m.window != nil && !m.chrome.isWindowHidden() && ggui.Peek(m.window.Focused())
 	return &protocol.ConnectedClientInfo{
-		RemoteControlEnabled: p.AllowRemoteControl,
+		RemoteControlEnabled: m.isRemoteControlEnabled(),
 		ActiveSpace:          activeSpace,
 		ActiveSessionId:      activeSession,
 		Zoomed:               m.isPaneZoomed(),
@@ -144,96 +161,70 @@ func (m *model) buildClientInfoSnapshot() *protocol.ConnectedClientInfo {
 // syncClientActionsState refreshes the thread-safe client snapshot from current UI signals.
 // Must be called on the UI goroutine.
 func (m *model) syncClientActionsState() {
-	if m == nil || m.clientActions == nil {
+	if m.clientActions == nil {
 		return
 	}
 	m.clientActions.setSnapshot(m.buildClientInfoSnapshot())
 }
 
-// Pane zoom controls (UI goroutine only) -------------------------------------
+// Pane zoom controls layered on layoutNode.Zoomed (UI goroutine only) --------
 
 func (m *model) isPaneZoomed() bool {
-	if m == nil || m.layout == nil || m.layout.ZoomedPanes == nil {
+	if m.layout == nil {
 		return false
 	}
-	key := m.ws.layoutKey
-	gid := ggui.Peek(m.layout.ZoomedPanes)[key]
-	if gid <= 0 {
-		return false
-	}
-	vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), key)
-	if vis == nil {
-		return false
-	}
-	for _, leaf := range vis.leaves() {
-		if leaf.Group != nil && leaf.Group.ID == gid {
-			return true
-		}
-	}
-	return false
+	tree := m.layout.peekTree()
+	return tree != nil && tree.isPaneZoomed(tree.Zoomed) && !m.isPaneDetached(paneRef{Key: m.ws.layoutKey, GroupID: tree.Zoomed})
 }
 
 func (m *model) zoomPane() bool {
-	if m == nil || m.layout == nil || m.layout.ZoomedPanes == nil {
+	if m.layout == nil {
 		return false
 	}
 	key := m.ws.layoutKey
-	vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), key)
-	if vis == nil {
+	tree := m.layout.peekTree()
+	if tree == nil {
 		return false
 	}
-	target := m.layout.peekFocusGroup()
-	found := false
-	for _, leaf := range vis.leaves() {
-		if leaf.Group != nil && leaf.Group.ID == target {
-			found = true
-			break
+	target := 0
+	focusID := m.layout.peekFocusGroup()
+	if tree.group(focusID) != nil && !m.isPaneDetached(paneRef{Key: key, GroupID: focusID}) {
+		target = focusID
+	} else {
+		for _, g := range tree.groups() {
+			if !m.isPaneDetached(paneRef{Key: key, GroupID: g.ID}) {
+				target = g.ID
+				break
+			}
 		}
 	}
-	if !found {
-		leaves := vis.leaves()
-		if len(leaves) == 0 || leaves[0].Group == nil {
-			return false
-		}
-		target = leaves[0].Group.ID
+	if target == 0 {
+		return false
 	}
-	m.layout.ZoomedPanes.Update(func(cur map[string]int) map[string]int {
-		if cur[key] == target {
-			return cur
-		}
-		next := maps.Clone(cur)
-		if next == nil {
-			next = map[string]int{}
-		}
-		next[key] = target
-		return next
+	m.editLayout(func(root *layoutNode) int {
+		root.Zoomed = target
+		return target
 	})
+	m.workspaceChanged()
 	m.syncClientActionsState()
 	return true
 }
 
-func (m *model) unzoomPaneIfNotFocused() {
-	if m == nil || m.layout == nil || m.layout.ZoomedPanes == nil {
-		return
-	}
-	if zoomed := ggui.Peek(m.layout.ZoomedPanes)[m.ws.layoutKey]; zoomed > 0 && zoomed != m.layout.peekFocusGroup() {
-		m.unzoomPane()
-	}
-}
-
 func (m *model) unzoomPane() {
-	if m == nil || m.layout == nil || m.layout.ZoomedPanes == nil {
+	if m.layout == nil {
 		return
 	}
-	key := m.ws.layoutKey
-	m.layout.ZoomedPanes.Update(func(cur map[string]int) map[string]int {
-		if _, ok := cur[key]; !ok {
-			return cur
-		}
-		next := maps.Clone(cur)
-		delete(next, key)
-		return next
+	tree := m.layout.peekTree()
+	if tree == nil || tree.Zoomed == 0 {
+		m.syncClientActionsState()
+		return
+	}
+	focus := m.layout.peekFocusGroup()
+	m.editLayout(func(root *layoutNode) int {
+		root.Zoomed = 0
+		return focus
 	})
+	m.workspaceChanged()
 	m.syncClientActionsState()
 }
 
@@ -248,7 +239,7 @@ func (m *model) toggleZoomPane() bool {
 // Background daemon stream & UI-goroutine action dispatcher ------------------
 
 func (m *model) watchClientActions(ctx context.Context) {
-	if m == nil || m.clientActions == nil {
+	if m.clientActions == nil {
 		return
 	}
 	for ctx.Err() == nil {
@@ -256,6 +247,7 @@ func (m *model) watchClientActions(ctx context.Context) {
 		if m.link.isLinked() {
 			if c, err := m.link.client(ctx); err == nil {
 				wctx, cancel := context.WithCancel(ctx)
+				m.link.endClientActionsWatch.Store(&cancel)
 				updates := make(chan *protocol.ConnectedClientInfo, 4)
 				go func() {
 					defer close(updates)
@@ -275,10 +267,14 @@ func (m *model) watchClientActions(ctx context.Context) {
 				}()
 
 				err = c.WatchClientActions(wctx, m.clientActions.snapshot(), updates, m.dispatchRemoteClientAction)
+				m.link.endClientActionsWatch.Store(nil)
+				rewatched := wctx.Err() != nil && ctx.Err() == nil
 				cancel()
 				switch {
 				case protocol.HasCode(err, protocol.CodeUnsupported):
 					wait = time.Minute
+				case rewatched:
+					wait = 0
 				default:
 					m.link.lost(c, err)
 				}
@@ -286,12 +282,32 @@ func (m *model) watchClientActions(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
+		case <-m.clientActions.wakeCh:
 		case <-time.After(wait):
 		}
 	}
 }
 
+func clientActionExpired(ctx context.Context, req *protocol.ClientActionRequest) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	if exp := protocol.TimeOf(req.GetExpiresAt()); !exp.IsZero() && !time.Now().Before(exp) {
+		return true
+	}
+	return false
+}
+
 func (m *model) dispatchRemoteClientAction(ctx context.Context, req *protocol.ClientActionRequest) *protocol.ClientActionReply {
+	if clientActionExpired(ctx, req) {
+		return &protocol.ClientActionReply{
+			RequestId: req.GetRequestId(),
+			Ok:        false,
+			Message:   "client action expired before execution",
+			Client:    m.clientActions.snapshot(),
+		}
+	}
+
 	type outcome struct {
 		msg  string
 		snap *protocol.ConnectedClientInfo
@@ -299,6 +315,13 @@ func (m *model) dispatchRemoteClientAction(ctx context.Context, req *protocol.Cl
 	}
 	resCh := make(chan outcome, 1)
 	run := func() {
+		if clientActionExpired(ctx, req) {
+			resCh <- outcome{
+				snap: m.clientActions.snapshot(),
+				err:  errors.New("client action expired before UI execution"),
+			}
+			return
+		}
 		msg, err := m.executeClientAction(req.GetAction(), req.GetArgs())
 		m.syncClientActionsState()
 		resCh <- outcome{
@@ -346,7 +369,7 @@ func (m *model) dispatchRemoteClientAction(ctx context.Context, req *protocol.Cl
 
 // executeClientAction runs a validated remote client action on the UI goroutine.
 func (m *model) executeClientAction(action string, args []string) (string, error) {
-	if !ggui.Peek(m.Prefs).AllowRemoteControl {
+	if !m.isRemoteControlEnabled() {
 		return "", &protocol.CodedError{
 			Code:    protocol.CodeRemoteControlDisabled,
 			Message: "remote control is disabled on this client (enable Allow remote control in Settings ▸ General)",

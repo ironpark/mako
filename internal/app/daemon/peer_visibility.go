@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -246,9 +248,15 @@ func (d *Daemon) denyPeerRequest(ctx context.Context, req any) error {
 	return nil
 }
 
+func sessionMatchesActionQuery(id, name, q string) bool {
+	return strings.EqualFold(id, q) ||
+		(name != "" && strings.EqualFold(name, q)) ||
+		(len(q) >= 4 && strings.HasPrefix(strings.ToLower(id), strings.ToLower(q)))
+}
+
 // peerMatchesLocalSSHSession reports whether query (exact ID, case-insensitive
 // session name, or >=4-char ID prefix as matched by focus_session) could target
-// a local direct-SSH session.
+// a local direct-SSH or tunneled SSH-daemon session.
 func (d *Daemon) peerMatchesLocalSSHSession(query string) bool {
 	q := strings.TrimSpace(query)
 	if d == nil || q == "" {
@@ -262,9 +270,7 @@ func (d *Daemon) peerMatchesLocalSSHSession(query string) bool {
 			if !d.isLocalSSHSession(info.GetId()) && !isSSHNodeID(info.GetNodeId()) && info.GetCaps()&protocol.CapDirectSSH == 0 {
 				continue
 			}
-			if strings.EqualFold(info.GetId(), q) ||
-				(info.GetName() != "" && strings.EqualFold(info.GetName(), q)) ||
-				(len(q) >= 4 && strings.HasPrefix(strings.ToLower(info.GetId()), strings.ToLower(q))) {
+			if sessionMatchesActionQuery(info.GetId(), info.GetName(), q) {
 				return true
 			}
 		}
@@ -273,13 +279,73 @@ func (d *Daemon) peerMatchesLocalSSHSession(query string) bool {
 		if !isSSHNodeID(rec.Def.NodeID) && !isSSHNodeID(rec.Def.Request.GetNodeId()) {
 			continue
 		}
-		if strings.EqualFold(rec.ID, q) ||
-			(rec.Meta.Name != "" && strings.EqualFold(rec.Meta.Name, q)) ||
-			(len(q) >= 4 && strings.HasPrefix(strings.ToLower(rec.ID), strings.ToLower(q))) {
+		if sessionMatchesActionQuery(rec.ID, rec.Meta.Name, q) {
 			return true
 		}
 	}
+	if d.ssh != nil {
+		for _, info := range d.ssh.daemonSessions() {
+			if d.peerVisibleClientActiveSession(info.GetId()) {
+				continue
+			}
+			if sessionMatchesActionQuery(info.GetId(), info.GetName(), q) {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+// resolvePeerFocusSession resolves a peer caller's focus_session query strictly
+// against the daemon's peer-visible session set, returning the exact canonical
+// session ID or an error without ever matching or leaking direct-SSH or
+// tunneled-SSH sessions.
+func (d *Daemon) resolvePeerFocusSession(query string) (string, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return "", &protocol.CodedError{
+			Code:    protocol.CodeInvalidClientAction,
+			Message: "focus_session requires a <session-id> argument",
+		}
+	}
+	visible := appendUnlisted(d.listSessionsForCaller(true), d.meshSessions(d.routing()))
+	peerSet := make([]*protocol.SessionInfo, 0, len(visible))
+	for _, info := range visible {
+		if d.peerVisibleSessionInfo(info) {
+			peerSet = append(peerSet, info)
+		}
+	}
+	for _, info := range peerSet {
+		if info.GetId() == q {
+			return info.GetId(), nil
+		}
+	}
+	if d.peerMatchesLocalSSHSession(q) {
+		return "", errPeerSSHHostDenied
+	}
+	var matches []*protocol.SessionInfo
+	for _, info := range peerSet {
+		if strings.EqualFold(info.GetName(), q) && info.GetName() != "" {
+			matches = append(matches, info)
+			continue
+		}
+		if len(q) >= 4 && strings.HasPrefix(strings.ToLower(info.GetId()), strings.ToLower(q)) {
+			matches = append(matches, info)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0].GetId(), nil
+	case 0:
+		return "", fmt.Errorf("unknown session %q", q)
+	default:
+		ids := make([]string, len(matches))
+		for i, s := range matches {
+			ids[i] = s.GetId()
+		}
+		slices.Sort(ids)
+		return "", fmt.Errorf("session %q is ambiguous (%s)", q, strings.Join(ids, ", "))
+	}
 }
 
 // sanitizeClientInfoForCaller strips non-peer-visible ActiveSessionId (such as

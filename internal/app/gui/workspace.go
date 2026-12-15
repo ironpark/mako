@@ -272,13 +272,8 @@ func (m *model) setLayout(root *layoutNode) {
 func (m *model) setLayoutFocus(root *layoutNode, focus int) {
 	root = root.clone()
 	root.removeTabs(func(id string) bool { return !m.bringBack(id) })
-	m.editLayout(func(r *layoutNode) int {
-		*r = *root
-		if focus != 0 && root.group(focus) != nil {
-			return focus
-		}
-		return root.groups()[0].ID
-	})
+	active := m.layout.replaceTree(m.ws.layoutKey, root, focus, m.tabKeys)
+	m.syncScopeToTab(active, false)
 	m.forgetClosedTabs()
 	m.attachVisible()
 }
@@ -813,7 +808,26 @@ func (m *model) showDoc(doc workspaceDoc) {
 			return
 		}
 		root = root.clone()
+		incomingFocus := root.Focused
+		var incomingActive string
+		if incomingFocus != 0 {
+			if g := root.group(incomingFocus); g != nil {
+				incomingActive = g.Active
+			}
+		}
 		focus = preserveActiveTabs(root, shown, prevFocus, m.subagentParentID)
+		if incomingFocus != 0 && root.group(incomingFocus) != nil {
+			prevGroup := shown.group(incomingFocus)
+			if incomingFocus != shown.Focused || (prevGroup != nil && incomingActive != "" && incomingActive != prevGroup.Active) {
+				focus = incomingFocus
+				if incomingActive != "" && slices.Contains(root.group(incomingFocus).Tabs, incomingActive) {
+					root.group(incomingFocus).Active = incomingActive
+				}
+			}
+		}
+		if root.Zoomed != 0 && root.Zoomed != shown.Zoomed && root.group(root.Zoomed) != nil {
+			focus = root.Zoomed
+		}
 		if m.hasOpenTransient(shown) {
 			root = m.restoreTransientTabs(root, shown, prevFocus)
 			if pg := shown.group(prevFocus); pg != nil && m.isOpenTransient(pg.Active) {

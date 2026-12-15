@@ -70,4 +70,15 @@ public interface ClientActionRequestOrBuilder extends
    */
   com.google.protobuf.ByteString
       getArgsBytes(int index);
+
+  /**
+   * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+   * @return Whether the expiresAt field is set.
+   */
+  boolean hasExpiresAt();
+  /**
+   * <code>.google.protobuf.Timestamp expires_at = 5 [json_name = "expiresAt"];</code>
+   * @return The expiresAt.
+   */
+  com.google.protobuf.Timestamp getExpiresAt();
 }
