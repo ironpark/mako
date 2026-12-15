@@ -19,7 +19,7 @@ func setupIsolatedTerminfoCLI(t *testing.T) (home, terminfoDir, sshConfig string
 	t.Helper()
 	base := t.TempDir()
 	home = filepath.Join(base, "home")
-	terminfoDir = filepath.Join(base, "terminfo")
+	terminfoDir = filepath.Join(home, ".terminfo")
 	makoHome := filepath.Join(base, "mako")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatalf("mkdir home: %v", err)
@@ -29,7 +29,7 @@ func setupIsolatedTerminfoCLI(t *testing.T) (home, terminfoDir, sshConfig string
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("TERMINFO", terminfoDir)
+	t.Setenv("TERMINFO", filepath.Join(base, "external-terminfo"))
 	t.Setenv("MAKO_HOME", makoHome)
 	t.Setenv("MAKO_NO_AUTOSTART", "1")
 	return home, terminfoDir, filepath.Join(home, ".ssh", "config")

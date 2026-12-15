@@ -47,12 +47,12 @@ type LocalInstallResult struct {
 }
 
 // ResolveTerminfoDir resolves the target local terminfo directory:
-// explicit override first, then $TERMINFO, falling back to ~/.terminfo.
+// explicit override first, otherwise ~/.terminfo.
+// It intentionally does not default to $TERMINFO because terminal emulators
+// such as Ghostty export $TERMINFO pointing inside a signed app bundle or
+// read-only system package directory.
 func ResolveTerminfoDir(override string) (string, error) {
 	raw := strings.TrimSpace(override)
-	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("TERMINFO"))
-	}
 	if raw != "" {
 		if strings.ContainsRune(raw, 0) || strings.ContainsAny(raw, "\r\n") {
 			return "", errors.New("terminfo directory path contains invalid characters")
@@ -66,7 +66,7 @@ func ResolveTerminfoDir(override string) (string, error) {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
-		return "", errors.New("cannot determine home directory for ~/.terminfo (set --terminfo-dir or TERMINFO)")
+		return "", errors.New("cannot determine home directory for ~/.terminfo (pass --terminfo-dir)")
 	}
 	return filepath.Join(home, ".terminfo"), nil
 }
