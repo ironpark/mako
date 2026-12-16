@@ -70,6 +70,7 @@ type chatState struct {
 	// attached are the files the draft goes with, by their paths on the
 	// session's node, shown over its text and sent after it.
 	attached *ggui.StateValue[[]string]
+	activity *ggui.StateValue[string]          // temporary display level for this conversation
 	tools    *ggui.StateValue[map[string]bool] // open tool rows, by message key
 	// inTerminal opens the session's terminal in place of the composer, to
 	// type into what the agent shows there; nil where Chat has none to open.
@@ -147,6 +148,7 @@ func newChatState() *chatState {
 		older:               ggui.State(chatPages{}).WithEqual(deepEqual),
 		draft:               ggui.State(""),
 		attached:            ggui.State[[]string](nil).WithEqual(slices.Equal[[]string]),
+		activity:            ggui.State(""),
 		tools:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		menu:                newCommandMenu(),
 		modelPicker:         newModelPickerState(),
@@ -566,12 +568,11 @@ func forkTipChip(m *model, id string) ggui.Widget {
 }
 
 func chatTopRightChips(m *model, id string, group int) ggui.Widget {
-	fork := forkTipChip(m, id)
-	view := viewChip(m, id, group)
-	if view == nil {
-		return fork
+	chips := []ggui.Widget{activityMenu(m, m.chatState(id)), forkTipChip(m, id)}
+	if view := viewChip(m, id, group); view != nil {
+		chips = append(chips, view)
 	}
-	return widget.Row(fork, view).Gap(6).Align(widget.AlignCenter)
+	return widget.Row(chips...).Gap(6).Align(widget.AlignCenter)
 }
 
 // The view switch's measures: each side, and the track's margin around
@@ -680,7 +681,9 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	followConversation(m, id, state)
 	scroll := &widget.ScrollController{}
 	offset := ggui.State(0.0)
-	loaded, turns := conversationTurns(state, false)
+	loaded, raw := conversationTurns(state, false)
+	hit := ggui.State(chatMatch{})
+	turns := activityFeed(m, state, ggui.Derived(func(read ggui.Read) []chatTurnItem { return revealToolMatch(read.Get(raw), read.Get(hit)) }))
 	// What stands over the conversation: why it cannot be read, that it is
 	// on its way, or that more of it is further back.
 	head := ggui.Reactive(func() ggui.Widget {
@@ -718,7 +721,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		}
 		return widget.Padding(widget.Column(rows...).Gap(chatGap).Stretch(), 0, 0, chatGap, 0)
 	})
-	find := &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
+	find := &chatFinder{turns: raw, toolHit: hit, scroll: scroll, marks: map[string]rowMark{}}
 	// The conversation starts below the controls floating over the feed's
 	// top. The room is the feed's own, above its head: what scrolls up
 	// passes under the controls, and the scroll, its bar and the rail keep
@@ -1031,6 +1034,8 @@ func chatTurnsWithSegments(messages []*protocol.ChatMessage, agents map[string]*
 // with the sub-agent each started, if any.
 type chatTurnItem struct {
 	Key           string
+	Excerpt       string
+	Activity      string // presentation only, after live and archived turns have been joined
 	Messages      []*protocol.ChatMessage
 	Agents        []*protocol.SubAgent
 	UserTurnIndex int         // 0-based index among user turns in the current segment; -1 for archived/non-user turns
@@ -1076,7 +1081,11 @@ func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatSta
 		}
 		return chatTurn(m, id, info, t.Messages[0], rewind, blocks)
 	}
-	return workLog(m, id, state, t)
+	log := activityLog(m, id, state, t)
+	if t.Excerpt != "" {
+		return widget.Column(widget.Text(t.Excerpt).Size(13).Selectable(), log).Gap(4).Stretch()
+	}
+	return log
 }
 
 // foldHeader is the line a fold opens and closes from: a glyph, a title,

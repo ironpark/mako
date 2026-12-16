@@ -10,6 +10,7 @@ var settingsIndex = []settingsEntry{
 	{Section: "appearance", Heading: "Theme", Title: "Terminal colours", Hint: ""},
 	{Section: "appearance", Heading: "Interface", Title: "UI scale", Hint: ""},
 	{Section: "appearance", Heading: "Interface", Title: "Compact chat", Hint: "Start with a single-line message box and show model controls below it."},
+	{Section: "appearance", Heading: "Interface", Title: "Tool activity", Hint: "Choose how much tool activity appears in chat. Change it temporarily from the chat menu."},
 	{Section: "appearance", Heading: "Interface", Title: "Maximum chat width", Hint: "Limit the width of the conversation and message box in pixels, including side margins."},
 	{Section: "appearance", Heading: "Interface", Title: "Always show scrollbars", Hint: "Keep scrollbars visible after scrolling stops."},
 	{Section: "appearance", Heading: "Interface", Title: "UI font", Hint: "Font family for the interface. System default uses the platform's interface font."},

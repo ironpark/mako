@@ -79,7 +79,7 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 				ui.OverflowTooltip(widget.Text(title).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
 				agentProgress(a),
 			).Gap(2).Stretch()),
-			status,
+			activityMenu(m, sub), status,
 		).Gap(10).Align(widget.AlignCenter)).Pad(8, 12)
 	})
 	head := ggui.Reactive(func() ggui.Widget {
@@ -106,7 +106,7 @@ func agentConversation(m *model, id string, sub *chatState, head ggui.Widget) gg
 	logged := ggui.Distinct(ggui.Map(sub.result, func(v chatResult) []chatTurnItem {
 		return chatTurns(v.Chat.GetMessages(), nil)
 	}), deepEqual)
-	_, feed := chatFeed(m, id, sub, withLive(logged, sub, true), head, nil)
+	_, feed := chatFeed(m, id, sub, activityFeed(m, sub, withLive(logged, sub, true)), head, nil)
 	return feed
 }
 

@@ -91,6 +91,7 @@ type strictGUIPrefs struct {
 	CodeFont                string                      `json:"code_font,omitempty"`
 	ChatMaxWidth            int                         `json:"chat_max_width,omitempty"`
 	CompactChat             bool                        `json:"compact_chat,omitempty"`
+	ToolActivity            string                      `json:"tool_activity,omitempty"`
 	AlwaysShowScrollbars    bool                        `json:"always_show_scrollbars,omitempty"`
 	UsageOverlay            bool                        `json:"usage_overlay"`
 	UsageCorner             string                      `json:"usage_corner"`

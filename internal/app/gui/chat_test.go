@@ -156,6 +156,7 @@ func TestChatToolRowsFold(t *testing.T) {
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
+	signal.Set(state.activity, activityVerbose)
 	state.loading = true
 	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c",
 		Messages: []*protocol.ChatMessage{
@@ -215,6 +216,7 @@ func TestAWorkLogHoldsTheCallsBetweenTwoThingsSaid(t *testing.T) {
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
+	signal.Set(state.activity, activityVerbose)
 	state.loading = true
 	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 1400))
@@ -276,6 +278,7 @@ func TestChatTurnsCoalesceSwarmCoordinationRuns(t *testing.T) {
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "agy", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentWorking}})
 	signal.Set(m.layout.Selected, "s")
 	state := m.chatState("s")
+	signal.Set(state.activity, activityVerbose)
 	state.loading = true
 	signal.Set(state.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(900, 700))

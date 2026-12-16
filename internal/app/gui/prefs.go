@@ -29,6 +29,7 @@ type prefs struct {
 	// the platform's.
 	CodeFont             string `json:"code_font,omitempty"`
 	ChatMaxWidth         int    `json:"chat_max_width,omitempty"`
+	ToolActivity         string `json:"tool_activity,omitempty"`
 	CompactChat          bool   `json:"compact_chat,omitempty"`
 	AlwaysShowScrollbars bool   `json:"always_show_scrollbars,omitempty"`
 	// UsageOverlay shows an agent's token usage over its session, in the
@@ -196,6 +197,7 @@ func defaultPrefs() prefs {
 		Language:        "system",
 		UIScale:         defaultUIScale,
 		ChatMaxWidth:    defaultChatMaxWidth,
+		ToolActivity:    activityBalanced,
 		UsageOverlay:    true,
 		UsageCorner:     "top-right",
 		UsageDisplay:    "used",
@@ -258,6 +260,9 @@ func (p prefs) normalized() prefs {
 		p.UIScale = d.UIScale
 	}
 	p.UIScale = min(max(p.UIScale, minUIScale), maxUIScale)
+	if !slices.Contains(activityLevels, p.ToolActivity) {
+		p.ToolActivity = d.ToolActivity
+	}
 	if p.ChatMaxWidth == 0 {
 		p.ChatMaxWidth = d.ChatMaxWidth
 	}

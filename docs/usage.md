@@ -383,6 +383,16 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   how the reply ended, click it to go there. **Answer the
   agent** also opens it manually; **Back to message** restores the composer
   with your draft intact.
+  Choose **Settings → Appearance → Tool activity** to set the default.
+  **Balanced** groups calls between replies, **Compact** groups consecutive
+  calls of the same kind, and **Verbose** shows the original log. **Quiet**
+  moves activity below each request’s answer. **Ghost** hides routine
+  calls. Questions, approval prompts and errors remain visible.
+  Use the list button above the chat to change the level for that chat
+  or return to the appearance setting. Expand a summary to inspect calls.
+  In the main chat, press ⌘F or Ctrl+F and enter `tool:go test` to search
+  loaded calls and output at any level. Each matching call appears once.
+  Closing search restores the selected view.
   In **Settings → Agents → omp**, set **Protocol** for new sessions.
   **Terminal (PTY)** runs the interactive OMP terminal. **ACP** and
   **OMP native RPC** open in Chat and can show output in Terminal, but do not

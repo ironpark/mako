@@ -3,7 +3,9 @@ package gui
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -14,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // ⌘F (Ctrl+F elsewhere) finds in the session or open file in view: a
@@ -379,8 +382,10 @@ func terminalFinder(conn *termConn) finder {
 // chatMatch is a match in a conversation: the turn it is in, and which
 // of the turn's matches it is, from 0.
 type chatMatch struct {
-	key string
-	n   int
+	run, excerpt string
+	call         int
+	key          string
+	n            int
 }
 
 // chatMatches are the matches of needle in the turns' words, the user's
@@ -408,14 +413,74 @@ func chatMatches(turns []chatTurnItem, needle string) []chatMatch {
 	return out
 }
 
+// Explicit tool: searches yield one stop per call, even for repeated log lines.
+func toolMatches(turns []chatTurnItem, needle string) []chatMatch {
+	if needle == "" {
+		return nil
+	}
+	matcher := gitref.NewFoldMatcher(needle)
+	var hits []chatMatch
+	for _, t := range turns {
+		for i, msg := range t.Messages {
+			if msg.GetRole() != "tool" || msg.GetKind() == protocol.ToolSecret {
+				continue
+			}
+			for _, field := range []string{msg.GetTool(), msg.GetText(), msg.GetDetail(), msg.GetResult()} {
+				lo, hi := matcher.Index(field, 0)
+				if lo < 0 {
+					continue
+				}
+				lo = max(0, lo-72)
+				hi = min(len(field), hi+72)
+				for lo > 0 && !utf8.RuneStart(field[lo]) {
+					lo--
+				}
+				for hi < len(field) && !utf8.RuneStart(field[hi]) {
+					hi++
+				}
+				hits = append(hits, chatMatch{key: "found:" + t.Key, run: t.Key, call: i, excerpt: strings.Clone(field[lo:hi])})
+				break
+			}
+		}
+	}
+	return hits
+}
+
+// Split out just the selected call before applying the visibility preference.
+func revealToolMatch(raw []chatTurnItem, hit chatMatch) []chatTurnItem {
+	if hit.run == "" {
+		return raw
+	}
+	for i, t := range raw {
+		if t.Key != hit.run || hit.call >= len(t.Messages) {
+			continue
+		}
+		out := make([]chatTurnItem, 0, len(raw)+2)
+		out = append(out, raw[:i]...)
+		if hit.call > 0 {
+			out = append(out, activitySlice(t, 0, hit.call))
+		}
+		found := activitySlice(t, hit.call, hit.call+1)
+		found.Key, found.Excerpt = hit.key, hit.excerpt
+		out = append(out, found)
+		if hit.call+1 < len(t.Messages) {
+			out = append(out, activitySlice(t, hit.call+1, len(t.Messages)))
+		}
+		return append(out, raw[i+1:]...)
+	}
+	return raw
+}
+
 // chatFinder finds in a conversation. Only the turns near the window are
 // laid out, so a match is found in the turns' words, its turn scrolled to,
 // and the match then selected in what was painted of it, as the turn
 // comes to be. New words start from the latest match.
 type chatFinder struct {
-	turns  ggui.Readable[[]chatTurnItem]
-	scroll *widget.ScrollController
-	area   *widget.SelectionAreaWidget
+	toolHit *ggui.StateValue[chatMatch]
+	query   string
+	turns   ggui.Readable[[]chatTurnItem]
+	scroll  *widget.ScrollController
+	area    *widget.SelectionAreaWidget
 
 	needle  string
 	matches []chatMatch
@@ -443,12 +508,22 @@ func (c *chatFinder) finder() finder {
 
 func (c *chatFinder) run(needle string, forward bool) findPlace {
 	turns := signal.Peek(c.turns)
-	matches := chatMatches(turns, needle)
+	query := needle
+	var matches []chatMatch
+	if c.toolHit != nil && strings.HasPrefix(query, "tool:") {
+		needle = strings.TrimSpace(strings.TrimPrefix(query, "tool:"))
+		matches = toolMatches(turns, needle)
+	} else {
+		matches = chatMatches(turns, needle)
+	}
+	previous := c.query
+	c.query = query
 	switch {
 	case len(matches) == 0:
-		c.needle, c.matches, c.pending = needle, nil, nil
+		c.end()
+		c.needle, c.matches = needle, nil
 		return findPlace{}
-	case needle != c.needle || len(matches) != len(c.matches):
+	case query != previous || len(matches) != len(c.matches):
 		c.cur = len(matches) - 1
 	case forward:
 		c.cur = (c.cur + 1) % len(matches)
@@ -457,13 +532,21 @@ func (c *chatFinder) run(needle string, forward bool) findPlace {
 	}
 	c.needle, c.matches = needle, matches
 	m := matches[c.cur]
+	if c.toolHit != nil {
+		signal.Set(c.toolHit, m)
+	}
 	c.pending, c.tries = &m, 0
 	c.scroll.JumpToKey(m.key)
 	// Counted from the latest, as the terminal's find counts.
 	return findPlace{At: len(matches) - c.cur, Count: len(matches)}
 }
 
-func (c *chatFinder) end() { c.pending = nil }
+func (c *chatFinder) end() {
+	c.pending = nil
+	if c.toolHit != nil {
+		signal.Set(c.toolHit, chatMatch{})
+	}
+}
 
 // jumpTo takes the feed to the turn key, its top at the top.
 func (c *chatFinder) jumpTo(key string) {

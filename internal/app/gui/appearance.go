@@ -109,6 +109,8 @@ func appearanceSettings(m *model) ggui.Widget {
 					).Gap(8).Align(widget.AlignCenter)),
 				row(T("Compact chat"), T("Start with a single-line message box and show model controls below it."),
 					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CompactChat }), "").Name(T("Compact chat"))),
+				row(T("Tool activity"), T("Choose how much tool activity appears in chat. Change it temporarily from the chat menu."),
+					widget.Box(ui.Select(prefField(m, func(p *prefs) *string { return &p.ToolActivity })).Options(activityLevels).Format(activityLabel).Name(T("Tool activity"))).Width(200)),
 				row(T("Maximum chat width"), T("Limit the width of the conversation and message box in pixels, including side margins."),
 					widget.Row(
 						widget.Box(ui.NumberInput(chatWidth).Range(minChatMaxWidth, maxChatMaxWidth).Step(50).Name(T("Maximum chat width"))).Width(140),

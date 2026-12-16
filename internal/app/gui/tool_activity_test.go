@@ -1,0 +1,164 @@
+package gui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+func TestActivityBoundaries(t *testing.T) {
+	a := &protocol.SubAgent{Running: true}
+	msgs := []*protocol.ChatMessage{
+		{Role: "user", Text: "first"},
+		{Role: "tool", Id: "r", Kind: protocol.ToolRead},
+		{Role: "assistant", Text: "looking"},
+		{Role: "tool", Id: "task", Kind: protocol.ToolTask, Pending: true},
+		{Role: "assistant", Text: "answer"},
+		{Role: "user", Text: "second"},
+		{Role: "tool", Id: "bad", Error: true},
+		{Role: "tool", Id: "ask", Kind: protocol.ToolQuestion},
+		{Role: "tool", Id: "ok"},
+		{Role: "handoff"},
+		{Role: "tool", Id: "new"},
+	}
+	raw := chatTurns(msgs, map[string]*protocol.SubAgent{"task": a})
+	quiet := presentActivity(raw, activityQuiet)
+	if len(quiet) != 10 || quiet[2].Messages[0] != msgs[4] || len(quiet[3].Messages) != 2 || quiet[3].Agents[1] != a || quiet[5].Messages[0] != msgs[6] || quiet[6].Messages[0] != msgs[7] || quiet[8].Messages[0] != msgs[9] {
+		t.Fatalf("quiet misplaced a request or prompt: %+v", quiet)
+	}
+	ghost := presentActivity(raw, activityGhost)
+	if len(ghost) != 7 || ghost[4].Messages[0] != msgs[6] || ghost[5].Messages[0] != msgs[7] || ghost[5].Activity != activityVerbose {
+		t.Fatalf("ghost lost an exception: %+v", ghost)
+	}
+	balanced := presentActivity(raw, activityBalanced)
+	if len(balanced) != 11 || balanced[3].Agents[0] != a || len(raw[6].Messages) != 3 || raw[1].Activity != "" {
+		t.Fatal("projection changed source or merged across prose")
+	}
+}
+
+func TestActivityShellExit(t *testing.T) {
+	for _, cmd := range []string{"rg needle", "grep needle", "rg needle | sort", "! grep needle", "go test ./...", "rg needle; exit 1", "grep needle 2>err"} {
+		msg := &protocol.ChatMessage{Role: "tool", Kind: protocol.ToolShell, Text: `{"command":"` + cmd + `"}`, ExitCode: new(int32(1))}
+		want := cmd != "rg needle" && cmd != "grep needle"
+		if activityWarning(msg) != want {
+			t.Errorf("unexpected warning for %q", cmd)
+		}
+		msg.Result = "permission denied"
+		if !activityWarning(msg) {
+			t.Errorf("lost diagnostic for %q", cmd)
+		}
+	}
+}
+
+func TestActivityFindHiddenCall(t *testing.T) {
+	raw := chatTurns([]*protocol.ChatMessage{{Role: "tool", Id: "1"}, {Role: "tool", Id: "2", Result: "unique_marker"}, {Role: "tool", Id: "3", Kind: protocol.ToolSecret, Text: "unique_marker"}}, nil)
+	hits := toolMatches(raw, "UNIQUE_marker")
+	if len(hits) != 1 {
+		t.Fatalf("matches %v", hits)
+	}
+	shown := presentActivity(revealToolMatch(raw, hits[0]), activityGhost)
+	if len(shown) != 2 || shown[0].Excerpt != "unique_marker" || shown[0].Messages[0].Id != "2" || len(presentActivity(raw, activityGhost)) != 1 {
+		t.Fatal("selected call should be visible only during search")
+	}
+}
+
+func TestActivityChatLevels(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s", Agent: "codex", Project: "/tmp"}})
+	signal.Set(m.layout.Selected, "s")
+	s := m.chatState("s")
+	s.loading = true
+	msgs := []*protocol.ChatMessage{
+		{Role: "tool", Id: "a", Kind: protocol.ToolShell, Tool: "Bash", Text: `{"command":"go test ./private"}`, Detail: "go test ./private"},
+		{Role: "tool", Id: "b", Kind: protocol.ToolShell, Tool: "Bash", Text: `{"command":"git status"}`, Detail: "git status"},
+	}
+	signal.Set(s.result, chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: msgs}})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, ggui.Sz(430, 600))
+	defer p.Close()
+	p.Frame()
+	row, ok := p.Find(Tf("%d tool calls", 2) + "  " + T("Command") + " 2")
+	if !ok || strings.Contains(p.Semantics().String(), "private") {
+		t.Fatalf("expected collapsed summary: %s", p.Semantics().String())
+	}
+	p.Click(row.Center())
+	p.Settle(time.Second)
+	if !strings.Contains(p.Semantics().String(), "private") {
+		t.Fatal("summary did not reveal commands")
+	}
+	signal.Set(s.activity, activityGhost)
+	p.Settle(time.Second)
+	if strings.Contains(p.Semantics().String(), "private") || strings.Contains(p.Semantics().String(), Tf("%d tool calls", 2)) {
+		t.Fatal("ghost kept ordinary calls")
+	}
+	signal.Set(m.overlays.FindText, "tool:private")
+	m.openFind()
+	for range 8 {
+		p.Frame()
+	}
+	if !strings.Contains(p.Semantics().String(), "private") {
+		t.Fatalf("missing search excerpt: %s", p.Semantics().String())
+	}
+	p.Key("escape")
+	p.Settle(time.Second)
+	if strings.Contains(p.Semantics().String(), "private") {
+		t.Fatal("search did not restore Ghost")
+	}
+	signal.Set(s.activity, activityCompact)
+	p.Settle(time.Second)
+	if _, ok := p.Find(T("Command") + " ×2  git"); !ok {
+		t.Fatalf("missing compact header: %s", p.Semantics().String())
+	}
+	signal.Set(s.activity, "")
+	p.Settle(time.Second)
+	if !strings.Contains(p.Semantics().String(), "private") {
+		t.Fatal("lost expanded state")
+	}
+}
+
+func TestActivityMenuOverride(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	s := m.chatState("s")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return activityMenu(m, s) }, ggui.Sz(430, 600))
+	defer p.Close()
+	p.Frame()
+	click := func(name string) {
+		t.Helper()
+		item, ok := p.Find(name)
+		if !ok {
+			t.Fatalf("missing %q in %s", name, p.Semantics().String())
+		}
+		p.Click(item.Center())
+		p.Settle(time.Second)
+	}
+	click(T("Tool activity"))
+	click(activityLabel(activityGhost))
+	if signal.Peek(s.activity) != activityGhost || signal.Peek(m.Prefs).ToolActivity != activityBalanced {
+		t.Fatal("menu must only override this chat")
+	}
+	click(T("Tool activity"))
+	click(T("Use appearance setting"))
+	if signal.Peek(s.activity) != "" {
+		t.Fatal("menu didn't clear override")
+	}
+}
+
+func TestActivityQuietEditCount(t *testing.T) {
+	edits := []*protocol.ChatMessage{
+		{Kind: protocol.ToolEdit, Text: `{"path":"./main.go"}`},
+		{Kind: protocol.ToolWrite, Text: `{"path":"main.go"}`},
+	}
+	if _, detail := activitySummary(edits, activityQuiet); detail != Tf("Files edited ×%d", 1) {
+		t.Fatalf("repeated edit counted twice: %q", detail)
+	}
+	edits[1].Pending = true
+	if _, detail := activitySummary(edits, activityQuiet); detail != T("Edit")+" ×2" {
+		t.Fatalf("unconfirmed edit counted as a file: %q", detail)
+	}
+}

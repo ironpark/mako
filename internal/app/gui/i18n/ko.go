@@ -2774,6 +2774,19 @@ var catalogKo = gguii18n.Catalog{
 		"Limit the width of the conversation and message box in pixels, including side margins.": "좌우 여백을 포함한 대화와 입력창의 최대 너비를 픽셀 단위로 설정합니다.",
 
 		"Compact chat": "컴팩트 채팅",
+
+		"Tool activity": "도구 활동",
+		"Choose how much tool activity appears in chat. Change it temporarily from the chat menu.": "채팅에 표시할 도구 활동의 양을 선택합니다. 채팅 메뉴에서 임시로 변경할 수 있습니다.",
+		"Verbose · individual calls": "상세 · 호출별",
+		"Compact · same tool":        "간결 · 같은 도구별",
+		"Balanced · per step":        "균형 · 단계별",
+		"Quiet · per request":        "조용히 · 요청별",
+		"Ghost · issues only":        "최소 · 문제만",
+		"Use appearance setting":     "화면 설정 따르기",
+		"Files edited ×%d":           "편집 파일 ×%d",
+		"Failed ×%d":                 "실패 ×%d",
+		"Check ×%d":                  "확인 필요 ×%d",
+
 		"Start with a single-line message box and show model controls below it.": "채팅 입력창을 한 줄로 시작하고 모델 설정을 아래에 표시합니다.",
 		"Reply":                  "답장",
 		"Always show scrollbars": "스크롤바 항상 표시",
