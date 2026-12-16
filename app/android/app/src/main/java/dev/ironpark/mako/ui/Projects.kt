@@ -1,5 +1,6 @@
 package dev.ironpark.mako.ui
 
+import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.Folder
 import dev.ironpark.mako.workspace.Look
@@ -149,6 +150,14 @@ internal fun <T> keptOrder(before: List<String>, now: List<T>, id: (T) -> String
     val (known, fresh) = now.partition { id(it) in at }
     return fresh + known.sortedBy { at.getValue(id(it)) }
 }
+
+/**
+ * The computers that cannot be reached among those [project] is on; any
+ * that cannot while the project is not known, as when the sessions it is
+ * found by have not come yet.
+ */
+internal fun projectDown(project: ProjectItem?, nodes: List<Node>): List<Node> =
+    nodes.filter { it.unreachable() && (project == null || it.id in project.nodes) }
 
 /** The project session id is in; null for one in none listed. */
 internal fun List<ProjectItem>.projectOf(id: String): ProjectItem? = firstOrNull { p -> p.sessions.any { it.id == id } }

@@ -66,4 +66,15 @@ class SourceTest {
         // And one that cannot be read and was not shown is passed over.
         assertEquals(ShownWorkspace(named("C"), "c", true), choose(empty, listOf(node("b"), node("c")), mapOf("b" to null, "c" to named("C"))))
     }
+
+    @Test fun aComputerShownStaysShownOutOfReachButNotEdited() {
+        val shown = ShownWorkspace(named("B"), "b", editable = true)
+        // b's link is gone, so it is no longer among the computers: what it last held stays.
+        assertEquals(shown.copy(editable = false), choose(empty, listOf(node("a")), mapOf("a" to empty), shown))
+        assertEquals(shown.copy(editable = false), choose(empty, emptyList(), emptyMap(), shown))
+        // Unless another computer holds one.
+        assertEquals(ShownWorkspace(named("A"), "a", true), choose(empty, listOf(node("a")), mapOf("a" to named("A")), shown))
+        // And once back, it is read and edited again.
+        assertEquals(ShownWorkspace(named("B2"), "b", true), choose(empty, listOf(node("b")), mapOf("b" to named("B2")), shown.copy(editable = false)))
+    }
 }

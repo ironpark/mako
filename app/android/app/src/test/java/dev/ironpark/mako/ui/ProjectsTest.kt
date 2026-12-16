@@ -3,6 +3,7 @@ package dev.ironpark.mako.ui
 import com.google.protobuf.Timestamp
 import dev.ironpark.mako.v2.AgentBlock
 import dev.ironpark.mako.v2.Approval
+import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.WorkspaceState
 import dev.ironpark.mako.workspace.Folder
@@ -11,6 +12,7 @@ import dev.ironpark.mako.workspace.Scope
 import dev.ironpark.mako.workspace.WorkspaceView
 import dev.ironpark.mako.workspace.added
 import dev.ironpark.mako.workspace.folderRoot
+import dev.ironpark.mako.workspace.lookOf
 import dev.ironpark.mako.workspace.project
 import dev.ironpark.mako.workspace.reg
 import dev.ironpark.mako.workspace.space
@@ -225,5 +227,17 @@ class ProjectsTest {
         assertNull(again["s:a"])
         assertEquals("t${LastTabs.LIMIT + 4}", again["p${LastTabs.LIMIT + 4}"])
         assertEquals(LastTabs.LIMIT, stored.lines().size)
+    }
+
+    @Test fun aProjectIsOfflineOnlyForItsOwnComputers() {
+        fun node(id: String, link: String) = Node.newBuilder().setId(id).setName(id).setOs("linux").setLink(link).build()
+        val nodes = listOf(node("a", "up"), node("b", "down"), node("c", "linking"))
+        val onA = ProjectItem("f:/p", "p", lookOf(emptyMap(), "f:/p"), listOf(session("x", node = "a")))
+        // A computer the project is not on is not named for it.
+        assertEquals(emptyList<String>(), projectDown(onA, nodes).map { it.id })
+        val onAB = onA.copy(nodes = listOf("a", "b"))
+        assertEquals(listOf("b"), projectDown(onAB, nodes).map { it.id })
+        // Before the project is known, any that cannot be reached may be why.
+        assertEquals(listOf("b", "c"), projectDown(null, nodes).map { it.id })
     }
 }

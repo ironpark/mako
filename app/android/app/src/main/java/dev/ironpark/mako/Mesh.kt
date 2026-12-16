@@ -187,6 +187,7 @@ class Mesh(
                 _loaded.value = true
             }
             launch { follow() }
+            launch { for (w in workspaceWanted) refreshWorkspace() }
             var resuming = false
             foreground.collectLatest { shown ->
                 if (shown && resuming) Mobile.refreshDiscovery()
@@ -195,7 +196,7 @@ class Mesh(
                     refreshSessions()
                     // A computer whose record says nothing of its workspace,
                     // reached through another or too old, is asked again too.
-                    if (workspaceUnheard()) refreshWorkspace()
+                    if (workspaceUnheard()) askWorkspace()
                     delay(POLL)
                 }
             }
@@ -240,7 +241,7 @@ class Mesh(
                             val workspace = c and WORKSPACE != 0 || computersNow() != workspaceAskedOf
                             if (c and SESSIONS != 0) refreshSessions()
                             if (c and ACCESS != 0) refreshAccess()
-                            if (workspace) refreshWorkspace()
+                            if (workspace) askWorkspace()
                         }
                     }
                     try {
@@ -271,11 +272,15 @@ class Mesh(
         }
     }
 
+    /**
+     * Asks for the nodes, the sessions and the access again, and for the
+     * workspace, which comes on its own ([askWorkspace]).
+     */
     suspend fun refreshAll() {
         refreshNodes()
         refreshSessions()
         refreshAccess()
-        refreshWorkspace()
+        askWorkspace()
     }
 
     suspend fun refreshNodes() {
@@ -315,6 +320,7 @@ class Mesh(
     }
 
     private val closed = ClosedSessions()
+    private val held = HeldSessions()
     private val seenTracker = SeenTracker()
     private val sessionsAsked = java.util.concurrent.atomic.AtomicLong()
     private var sessionsShown = 0L
@@ -323,7 +329,8 @@ class Mesh(
      * Lists the sessions again. Lists asked for at once, by the watch and
      * after a close, can come back in any order; only one asked for after
      * the list shown replaces it, so an older one never brings back what a
-     * newer one left out.
+     * newer one left out. The sessions of a computer that cannot be
+     * reached now stay as it last reported them ([HeldSessions]).
      */
     suspend fun refreshSessions() {
         quietly {
@@ -332,10 +339,11 @@ class Mesh(
             synchronized(closed) {
                 if (asked > sessionsShown) {
                     sessionsShown = asked
-                    _sessions.value = closed.filter(list, System.currentTimeMillis())
+                    val now = System.currentTimeMillis()
+                    _sessions.value = held.merge(closed.filter(list, now), _nodes.value, now)
                 }
             }
-            seenTracker.retain(list)
+            seenTracker.retain(_sessions.value)
             if (_sessions.value.isNotEmpty()) _loaded.value = true
         }
     }
@@ -348,11 +356,23 @@ class Mesh(
     private var workspaceShown = 0L
 
     /**
+     * Asks for the workspace again, asked for on its own: reading it may
+     * wait on a computer whose link has silently died until the request
+     * times out, and the nodes and the sessions must not wait with it.
+     * Asks made while one is under way come together, as one after it.
+     */
+    private val workspaceWanted = Channel<Unit>(Channel.CONFLATED)
+
+    fun askWorkspace() {
+        workspaceWanted.trySend(Unit)
+    }
+
+    /**
      * Asks for the workspace again. As with the sessions, only an answer
      * to a request made after the one shown replaces it, so an edit's
      * answer and a watch's are taken in the order they were asked.
      */
-    suspend fun refreshWorkspace() {
+    private suspend fun refreshWorkspace() {
         quietly {
             workspaceAskedOf = computersNow()
             showWorkspace {
@@ -891,6 +911,7 @@ class Mesh(
     /** Closes s, gone from the list at once and kept gone; back if the close fails. */
     suspend fun closeSession(s: SessionInfo) {
         closed.close(s.id, System.currentTimeMillis())
+        held.forget(s.id)
         synchronized(closed) { _sessions.value = _sessions.value.filterNot { it.id == s.id } }
         try {
             daemon.closeSession(s.nodeId, s.id)

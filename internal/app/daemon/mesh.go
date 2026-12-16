@@ -563,7 +563,11 @@ func (d *Daemon) linkState(node *protocol.Node) {
 	defer d.mu.Unlock()
 	node.Link = protocol.LinkDown
 	if try := d.linking[id]; try != nil {
-		if try.busy {
+		// Only a first try, or one asked for again (fails reset), is the
+		// link being made. A retry after failures leaves it down and
+		// retrying, so a node that is off does not flip between linking
+		// and down with each try, nor take Reconnect away while it waits.
+		if try.busy && try.fails == 0 {
 			node.Link = protocol.LinkLinking
 		}
 		node.LinkError = try.err

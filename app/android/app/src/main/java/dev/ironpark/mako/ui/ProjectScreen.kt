@@ -220,9 +220,11 @@ internal fun ProjectScreen(
     val panels = remember(sources, tabs) { projectPanels(sources, tabs.map { it.id }.toSet()) }
     val act = actor()
     val elsewhere = needYouElsewhere(sessions, project)
-    // No tab to show because the computers they are on cannot be reached, rather than none being there.
-    val offline = tabs.isEmpty() && nodes.any { it.unreachable() } &&
-        (project == null || project.nodes.any { n -> nodes.any { it.id == n && it.unreachable() } })
+    // No tab to show because the computers they are on cannot be reached, rather than none being there:
+    // the project's computers, or any while the project is not known yet. Another computer's link is
+    // not this project's to report.
+    val down = remember(nodes, project) { projectDown(project, nodes) }
+    val offline = tabs.isEmpty() && down.isNotEmpty()
     val noTabs = loaded && tabs.isEmpty() && !offline && project != null
     // A project, or a session a notification named, that is no longer there.
     val gone = loaded && project == null && !offline && sessions.isNotEmpty()
@@ -258,7 +260,6 @@ internal fun ProjectScreen(
                 },
             )
         } else if (offline) {
-            val down = nodes.filter { it.unreachable() }
             Message(
                 stringResource(R.string.unreachable, down.joinToString(", ") { it.name }), stringResource(R.string.offline_body),
                 stringResource(R.string.reconnect), { act { down.forEach { mesh.relink(it.id) } } },

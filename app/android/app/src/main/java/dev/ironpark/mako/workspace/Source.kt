@@ -36,8 +36,10 @@ fun workspaceComputers(nodes: List<Node>): List<Node> =
  * it does once someone made it and a computer let each other in. Else
  * the first of computers, in order, that holds one; fetch reads a
  * computer's, null when it cannot be read. A computer shown before that
- * cannot be read now stays shown, as it was, rather than the list
- * changing its grouping each time a link drops. Several computers
+ * cannot be read now, or is no longer among the computers because it
+ * cannot be reached, stays shown, as it was, rather than the list changing
+ * its grouping each time a link drops; one out of reach takes no edits
+ * until it is back. Several computers
  * normally hold one state, being one person's mesh that shares it; where
  * they differ, the first is shown, and edited, and its edits reach the
  * others as they share it. With none, the workspace is empty, and the
@@ -57,5 +59,6 @@ suspend fun chooseWorkspace(
             return ShownWorkspace(st, c.id, editable = c.revision >= Mesh.REVISION_PEER_WORKSPACE)
         }
     }
-    return ShownWorkspace()
+    val outOfReach = shown.node != null && computers.none { it.id == shown.node }
+    return if (outOfReach) shown.copy(editable = false) else ShownWorkspace()
 }

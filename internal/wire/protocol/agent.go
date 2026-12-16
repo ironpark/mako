@@ -817,8 +817,8 @@ const (
 // How a daemon's IVNP link to a node stands, as Node's link says.
 const (
 	LinkUp      = "up"
-	LinkLinking = "linking" // a try is under way
-	LinkDown    = "down"    // waiting to try again
+	LinkLinking = "linking" // a first try, or one asked for, is under way
+	LinkDown    = "down"    // waiting to try again, or retrying after failures
 )
 
 // Outdated reports whether n's daemon is known to be from an older build

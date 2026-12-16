@@ -1285,3 +1285,108 @@ func TestPeerTableSanitizesHintsAndTakeStateKeepsThem(t *testing.T) {
 		t.Fatalf("state hints = %v", n.GetMultiaddrs())
 	}
 }
+
+// A peer that is off is retried in the background without its link flipping
+// between linking and down with each try: only the first try, and one asked
+// for again, is the link being made.
+func TestBackgroundRetriesStayDown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	d.ctx = ctx
+	h := &p2p.Host{}
+	d.p2p = h
+	d.p2pPtr.Store(h)
+	pid := testPeerID(t, 21)
+	id := pid.String()
+
+	// Each try blocks until the test lets it fail.
+	tries := make(chan chan struct{})
+	d.testHooks = &hostTestHooks{
+		connected: func(string) bool { return false },
+		standings: func() []p2p.Peer { return nil },
+		ensure: func(ctx context.Context, _ string, _ []string) error {
+			release := make(chan struct{})
+			select {
+			case tries <- release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return errors.New("unreachable")
+		},
+	}
+	t.Cleanup(d.stateSenders.closeAndWait)
+	d.onPeer(p2p.Peer{ID: pid, Node: "off", Name: "off", Addr: "192.168.1.9:4243"})
+	node, _ := d.peers.get("off")
+
+	link := func() string {
+		n := proto.CloneOf(node)
+		d.linkState(n)
+		return n.GetLink()
+	}
+	settle := func() {
+		for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+			d.mu.Lock()
+			busy := d.linking[id] != nil && d.linking[id].busy
+			d.mu.Unlock()
+			if !busy {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("try stayed busy")
+			}
+		}
+	}
+	try := func() chan struct{} {
+		select {
+		case release := <-tries:
+			return release
+		case <-time.After(2 * time.Second):
+			t.Fatal("no try made")
+			return nil
+		}
+	}
+
+	d.link(node)
+	release := try()
+	if got := link(); got != protocol.LinkLinking {
+		t.Fatalf("first try: link = %q, want %q", got, protocol.LinkLinking)
+	}
+	close(release)
+	settle()
+	if got := link(); got != protocol.LinkDown {
+		t.Fatalf("after a failure: link = %q, want %q", got, protocol.LinkDown)
+	}
+
+	// Background retries, when due, stay down throughout.
+	for i := range 3 {
+		d.mu.Lock()
+		d.linking[id].next = time.Now().Add(-time.Second) // due
+		d.mu.Unlock()
+		d.relinkPeers(d.relinkDue(time.Now()))
+		release := try()
+		if got := link(); got != protocol.LinkDown {
+			t.Fatalf("retry %d: link = %q, want %q", i+1, got, protocol.LinkDown)
+		}
+		close(release)
+		settle()
+	}
+
+	// Asked to reconnect during a retry: the try after it is the link being made.
+	d.mu.Lock()
+	d.linking[id].next = time.Now().Add(-time.Second) // due
+	d.mu.Unlock()
+	d.relinkPeers(d.relinkDue(time.Now()))
+	release = try()
+	d.relink(id)
+	if got := link(); got != protocol.LinkLinking {
+		t.Fatalf("asked for again: link = %q, want %q", got, protocol.LinkLinking)
+	}
+	close(release)
+	close(try()) // the try relink asked for, made at once
+	settle()
+}
