@@ -465,8 +465,8 @@ func (s *ctrlSession) requestProbe() {
 		dl = time.Unix(0, existing)
 	} else {
 		s.probeDeadlineNano.Store(next.UnixNano())
+		s.probeStartedAt = now
 	}
-	s.probeStartedAt = now
 	if s.conn != nil {
 		_ = s.conn.SetReadDeadline(dl)
 	}

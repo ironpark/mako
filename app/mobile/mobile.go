@@ -407,15 +407,22 @@ func coalesceNetworkChanges(pending []p2p.NetworkChange, next p2p.NetworkChange)
 	}
 	// Topology merges into an existing transition on the exact same scope
 	// (preserving its Kind and OR-ing ResetConnections for that scope only), or
-	// is absorbed by a sole global Down when it adds no new per-scope reset.
+	// is absorbed by a leading global Down when it adds no new per-scope reset.
 	if next.Kind == p2p.NetworkChangeTopology {
 		for i := range pending {
 			if slices.Equal(pending[i].Networks, next.Networks) {
 				pending[i].ResetConnections = pending[i].ResetConnections || next.ResetConnections
+				if i == 0 && pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 && pending[0].ResetConnections {
+					// Upgrading a leading global Down to ResetConnections=true subsumes
+					// any queued scoped Topology transitions on still-down scopes.
+					pending = slices.DeleteFunc(pending, func(item p2p.NetworkChange) bool {
+						return item.Kind == p2p.NetworkChangeTopology && len(item.Networks) > 0
+					})
+				}
 				return pending
 			}
 		}
-		if len(pending) == 1 && pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 &&
+		if len(pending) > 0 && pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 &&
 			(pending[0].ResetConnections || !next.ResetConnections) {
 			return pending
 		}

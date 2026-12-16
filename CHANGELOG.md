@@ -1,0 +1,78 @@
+# Changelog
+
+Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
+
+## [Unreleased]
+
+### Chat
+
+- Choose how much tool activity to show in **Settings → Appearance → Tool activity**. The new default, **Balanced**, groups calls between agent messages. Select **Verbose** to keep the previous detailed log, **Compact** to group consecutive calls of the same kind, **Quiet** to put a summary below each answer, or **Ghost** to hide routine calls. Questions, approvals and errors stay visible.
+- Use the list button above a conversation to override the default for that chat. Expand a summary to inspect individual calls.
+- Search loaded tool calls and their output in the main chat with `⌘F` or `Ctrl+F`. Prefix the query with `tool:`, as in `tool:go test`. Each matching call appears once, even in Ghost. Closing search restores the selected view.
+- Removed redundant tooltips from the model and effort selectors.
+
+### Appearance
+
+- Window and session backgrounds now have independent colour overlays with adjustable strength and eight blend modes. Existing backgrounds keep their original appearance until you enable the overlay.
+
+### Connectivity
+
+- Peer session handoffs and reconnects now keep node standing steady without brief status drops, revalidate links after sleep or wake without tearing down healthy sessions, and avoid resetting overlay connections on secondary interface changes.
+- Multi-path routing prefers IPv4 over virtual interfaces for mDNS and Tailscale discovery, probes local address hints in the background, and automatically upgrades `i2p` fallback links to direct LAN or overlay paths when reachable.
+- Peers configured by hostname and port now resolve the hostname again after a disconnect, so they can reconnect when an address or key changes.
+- SSH reconnects now check for stale control connections and limit how long those checks can block. A temporary loss of contact with the daemon triggers a recheck before sessions are reset.
+- Android refreshes peer discovery when the app returns to the foreground, reconnects overlay links across WAN changes without dropping live LAN sessions, limits background `MulticastLock` holds to active discovery windows, and keeps persistent rotating node logs (`node.log` and `node.prev.log`). Connecting or disconnecting a split-tunnel VPN no longer resets all connections when the default route stays the same.
+- Pairing links created in `relayed_only` mode now omit local addresses.
+
+## [v0.27.1] — 2026-12-16
+
+- Fixed a startup crash in the signed macOS app and restored execution of Wasmtime plugins.
+
+## [v0.27.0] — 2026-12-16
+
+- Added `mako doctor`, redacted diagnostic bundles, crash dumps and `mako config check` to help troubleshoot installations.
+- Added `mako api`, layout controls and streaming events in NDJSON. Remote client actions require explicit opt-in.
+- Added `mako open` with automatic forwarding for localhost URLs, atomic file transfers with `mako cp`, and forwarding for ports, sockets and SSH agents.
+- Added OS service installation, idle-aware shutdown and resource limits for the daemon.
+- Added JavaScript custom actions, cross-device command palette prompts, multi-step shortcuts and modal key bindings.
+- Added ACP presets and session discovery, skill management through `mako skill`, and optional automatic session naming.
+- Fixed theme colors in the desktop chat rail, context ring and status indicators. Android now typesets math in messages.
+
+## [v0.26.1] — 2026-12-14
+
+- Kept LAN sessions connected when the internet connection changed and restored discovery of disconnected Android peers.
+
+## [v0.26.0] — 2026-12-14
+
+- Type `@` in chat to choose project files and folders at the cursor. Selected paths appear as emphasized names and can be deleted in one keystroke.
+- Open chat images in a zoomable viewer. Pinch to zoom on macOS and double-click or double-tap to reset the view.
+- The Files tab shows Git status for files and folders. Issue and pull request descriptions open expanded and display embedded images.
+- Moved message actions below the text on hover and improved spacing in compact chat, narrow windows and the Sonar process table.
+- Fixed a Codex issue where the next message could go unanswered after an interrupt.
+- Added chat search, message actions and zoomable image previews on Android.
+
+## [v0.25.0] — 2026-12-14
+
+- Added typeset TeX math in chat and Markdown pages, and updated Mermaid rendering with diagram controls.
+- Fixed Markdown images in chat when the image lives on the session’s node.
+
+## [v0.24.0] — 2026-12-14
+
+- Added compact chat and adjustable conversation width. Repeated tool calls now share a row, and code highlighting stays stable while replies stream.
+- Saved agent sessions can wake up to receive local or relayed messages.
+
+## [v0.23.0] — 2026-12-14
+
+- Introduced **Sonar** to inspect a session’s processes, identify background commands and stop tasks.
+- Added a session dock with agent status and context usage. Open a spawned agent’s conversation alongside its parent chat.
+- Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
+- Added document previews and session search on Android, and preserved unsynced drafts.
+
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.27.1...HEAD
+[v0.27.1]: https://github.com/ironpark/mako/releases/tag/v0.27.1
+[v0.27.0]: https://github.com/ironpark/mako/releases/tag/v0.27.0
+[v0.26.1]: https://github.com/ironpark/mako/releases/tag/v0.26.1
+[v0.26.0]: https://github.com/ironpark/mako/releases/tag/v0.26.0
+[v0.25.0]: https://github.com/ironpark/mako/releases/tag/v0.25.0
+[v0.24.0]: https://github.com/ironpark/mako/releases/tag/v0.24.0
+[v0.23.0]: https://github.com/ironpark/mako/releases/tag/v0.23.0

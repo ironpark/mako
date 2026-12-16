@@ -560,8 +560,11 @@ func FuzzCoalesceNetworkChanges(f *testing.F) {
 			seenScopes[key] = true
 
 			absorbedByGlobalDown := kind == p2p.NetworkChangeTopology &&
-				len(pending) == 1 && pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 &&
-				(pending[0].ResetConnections || !reset)
+				len(pending) > 0 && pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 &&
+				(pending[0].ResetConnections || !reset) &&
+				!slices.ContainsFunc(pending, func(item p2p.NetworkChange) bool {
+					return slices.Equal(item.Networks, norm)
+				})
 
 			if len(norm) == 0 && (kind == p2p.NetworkChangeUp || kind == p2p.NetworkChangeDown) {
 				anyPendingReset := reset || globalNeedReset
@@ -609,6 +612,9 @@ func FuzzCoalesceNetworkChanges(f *testing.F) {
 			}
 			for s, wantReset := range needReset {
 				if !wantReset {
+					continue
+				}
+				if s != "" && len(pending) > 0 && pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 && pending[0].ResetConnections {
 					continue
 				}
 				if item, ok := inPending[s]; ok {
