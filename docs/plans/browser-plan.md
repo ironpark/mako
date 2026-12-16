@@ -21,7 +21,7 @@ Mako 데스크톱 앱(`mako-gui`)에 각 OS의 기본 WebView(`WKWebView`, `WebV
 | Windows 백엔드 (`ggwd` / `ggui`) | `win32_window_windows.go`가 `_WS_CLIPSIBLINGS \| _WS_CLIPCHILDREN` 스타일로 창 생성. 드래그 초기화 시 `OleInitialize(0)`(STA) 호출. `ggui/internal/platform/win32`에 순수 Go COM 패턴 존재 | 부모 `HWND` 클리핑이 이미 준비됨. WebView2 초기화 전 메인 스레드 STA 보장과 HiDPI 물리 픽셀 변환(`DIP * Scale`)만 맞추면 됨 |
 | Linux 백엔드 (`ggwd v0.8.2`) | `GGWD_PLATFORM=auto`(기본값)는 `WAYLAND_DISPLAY`(또는 `WAYLAND_SOCKET`)가 있으면 `DISPLAY`가 함께 있는 하이브리드 세션(XWayland 포함)에서도 **네이티브 Wayland**를 선택(`waylandDefaultInHybrid = true`, `internal/glfw/platform_linbsd.go`). **X11**은 Wayland가 없는 세션, Wayland 초기화 실패 시 폴백, `GGWD_PLATFORM=x11` 지정 시에만 선택 | X11 단일 가정 불가. 최신 GNOME/KDE 기본 세션 대부분은 `PlatformWayland`로 동작한다. 특히 인프로세스 GTK는 `ggwd` 이벤트 루프·Xlib 스레드·EGL 컨텍스트와 충돌 위험이 크므로 프로세스 격리 또는 오프스크린 전략을 우선 검토해야 함 |
 | `ggui` 프레임·합성 (`v0.30.0`) | `drawWhole` 외에 스크롤 국소 렌더링(`containedDamage`), 애니메이션 부분 렌더링(`drawPartial`), 변경 없음 스킵(`skipFrame`) 동작. 팝업(`PopupWidget`)은 `Canvas.Overlay`로 최상단에 페인트되고, 입력 영역은 `in.regions`(`hitRegion` 슬라이스)에 페인트 순서대로 기록됨 | Mako의 20여 개 모달·팔레트·토스트([view.go](../../internal/app/gui/view.go))와 `PopupWidget`이 모두 GPU 캔버스에 그려짐. `in.regions` 순서와 `focusScope`를 이용하면 **프레임워크가 WebView 가림 여부를 자동 판별**할 수 있음 |
-| Mako 워크스페이스 & 터널 | 탭은 세션 외에 `doc\x00`, `diff\x00`, `ptab\x00` 접두사로 구분. `isOpenTransient`([workspace.go](../../internal/app/gui/workspace.go))가 윈도우 로컬 탭을 CRDT 동기화 대상에서 제외. `openWeb(node, raw)`([tunnel.go](../../internal/app/gui/tunnel.go))가 원격 `localhost` 포트를 로컬 루프백으로 자동 포워딩 | 브라우저 탭(`web\x00`)은 `isOpenTransient`로 분류해 동적 터널 포트·로컬 주소가 다른 기기 CRDT를 오염시키지 않게 하고, `openWeb`과 직결해 원격 개발 서버를 즉시 인앱 프리뷰로 연결 가능 |
+| Mako 워크스페이스 & 터널 | 탭은 세션 외에 `file\x00`(문서), `diff\x00`, `ptab\x00`, `new\x00`(실행 탭) 접두사로 구분. `keptTab`([difftab.go](../../internal/app/gui/difftab.go))이 윈도우 로컬 탭을 CRDT에 쓰는 레이아웃(`workspaceDocNow`)에서 제외하고, `isOpenTransient`([workspace.go](../../internal/app/gui/workspace.go))는 원격 레이아웃을 반영할 때 아직 열려 있는 로컬 탭을 유지(`restoreTransientTabs`). `openWeb(node, raw)`([tunnel.go](../../internal/app/gui/tunnel.go))가 원격 `localhost` 포트를 로컬 루프백으로 자동 포워딩 | 브라우저 탭(`web\x00`)은 `keptTab` / `isOpenTransient`로 분류해 동적 터널 포트·로컬 주소가 다른 기기 CRDT를 오염시키지 않게 하고, `openWeb`과 직결해 원격 개발 서버를 즉시 인앱 프리뷰로 연결 가능 |
 | 아티팩트 계획과의 경계 | [artifacts-plan.md](artifacts-plan.md)에서 일반 개발 서버/파일 미리보기(Browser pane)와 버전 관리되는 Isolated artifact viewer를 구분함 | 본 계획의 WebView 인프라를 공유하되, **일반 브라우저 프로필(영속 세션)**과 **격리 뷰어 프로필(비영속·무권한 샌드박스)**을 컨트롤러 옵션 수준에서 분리 설계함 |
 
 ---
@@ -251,8 +251,11 @@ Linux 패키지(`ggui.toml`의 `recommends_deb` / `recommends_rpm`)에는 `libwe
 - **탭 식별자**: `const webTabPrefix = "web\x00"` (`web\x00<nanoid>`).
 - **상태 구조 (`webTab`)**:
   - `ID`, `OriginNode`(터널 원본 노드 ID, 로컬이면 `""`), `RawURL`(터널 변환 전 원본 URL), `TunnelPort`(원격 포트), `ProjectKey` / `Root`(탭 그룹핑 기준), `Ctrl *ggui.WebViewController`.
-- **CRDT 동기화 제외 (`isOpenTransient`)**:
-  - [workspace.go](../../internal/app/gui/workspace.go)의 `isOpenTransient(id)`에 `isWebTab(id)`를 추가하여 **메시 CRDT(`WorkspaceState.Layouts`)에는 동기화하지 않는다.**
+- **CRDT 동기화 제외 (`keptTab` / `isOpenTransient`)**:
+  - `diff\x00` / `ptab\x00` 탭과 같은 세 지점에 `isWebTab(id)`를 추가하여 **메시 CRDT(`WorkspaceState.Layouts`)에는 동기화하지 않는다.**
+    - [difftab.go](../../internal/app/gui/difftab.go)의 `keptTab(id)`: `workspaceDocNow`가 CRDT에 쓰는 레이아웃에서 제외.
+    - [workspace.go](../../internal/app/gui/workspace.go)의 `isOpenTransient(id)`: 원격 레이아웃 반영 시 열린 탭 유지. 접두사만이 아니라 `m.layout.diffInfo` / `pluginTabInfo`처럼 탭이 아직 열려 있는지 조회한다(예: `m.layout.webTabInfo(id)`).
+    - [difftab.go](../../internal/app/gui/difftab.go)의 `bringBack(id)`: 되돌아온 레이아웃의 탭은 아직 열려 있을 때만 다시 표시.
   - 이유: 브라우저 탭은 노드 종속 루프백 주소(`http://localhost:5173`)나 동적 할당된 로컬 터널 포트를 가리키는 경우가 대부분이어서, 다른 기기/안드로이드로 탭 ID를 그대로 복제하면 깨진 페이지가 열린다.
   - 대신 로컬 창 상태 파일(`$MAKO_HOME/browser-tabs.json`)에 `(SpaceID, Context, OriginNode, RawURL)`을 저장해 같은 기기에서 재시작 시 탭과 필요 터널을 복원한다.
 - **기존 탭 수명주기 연결**:
@@ -312,7 +315,7 @@ Linux 패키지(`ggui.toml`의 `recommends_deb` / `recommends_rpm`)에는 `libwe
    - `purego/objc` 기반 `WKWebView` 생성·배치·리페어런팅·스냅샷·델리게이트·`performKeyEquivalent:`·`setInspectable:` 구현.
    - `ggui` 단독 예제 앱에서 팝오버·모달·창 분리·애니메이션 겹침 검증.
 3. **Phase 3 — Mako 브라우저 탭 · 블록 · 터널 통합 (`mako` 저장소)**
-   - `ggui.toml` ATS 설정 추가, `web\x00` 탭(`isOpenTransient` 포함), `mako.browser` 레이아웃 블록, 네비게이션 바 위젯, `tunnel.go`의 `openWeb`(`loopback-only` 기본값) 연동, 탭 suspend/discard 정책 구현.
+   - `ggui.toml` ATS 설정 추가, `web\x00` 탭(`keptTab` / `isOpenTransient` / `bringBack` 포함), `mako.browser` 레이아웃 블록, 네비게이션 바 위젯, `tunnel.go`의 `openWeb`(`loopback-only` 기본값) 연동, 탭 suspend/discard 정책 구현.
 4. **Phase 4 — Windows `WebView2` 백엔드 (`ggui` 저장소)**
    - 레지스트리 기반 `EmbeddedBrowserWebView.dll` 순수 Go 로더, COM vtable 이벤트 바인딩, `add_AcceleratorKeyPressed`, `CapturePreview`, HiDPI 스케일 전환(모니터 간 드래그 이동 포함) 구현.
 5. **Phase 5 — Linux `mako-webview` Helper (X11) 및 Wayland 폴백 (`ggui` / `mako`)**
