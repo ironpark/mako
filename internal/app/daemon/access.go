@@ -408,14 +408,13 @@ func normalizePairHint(raw string, allowLoopback bool) (string, bool) {
 // upsertPeerSpec updates peers with addr, upgrading any existing entry for the
 // same peer ID or matching raw host:port in place and collapsing legacy
 // [raw, ID@raw] duplicates.
-func upsertPeerSpec(peers []string, addr string) (out []string, changed bool, existed bool) {
+func upsertPeerSpec(peers []string, addr string) (out []string, changed bool) {
 	newID, newHint, hasID := p2p.ParsePeerSpec(addr)
 	out = make([]string, 0, len(peers)+1)
 	keptTarget := false
 	for _, raw := range peers {
 		existing := strings.TrimSpace(raw)
 		if strings.EqualFold(existing, addr) {
-			existed = true
 			if !keptTarget {
 				out = append(out, existing)
 				keptTarget = true
@@ -427,7 +426,6 @@ func upsertPeerSpec(peers []string, addr string) (out []string, changed bool, ex
 		if hasID {
 			if exID, exHint, ok := p2p.ParsePeerSpec(existing); ok {
 				if exID == newID {
-					existed = true
 					if keptTarget {
 						changed = true
 						continue
@@ -442,7 +440,6 @@ func upsertPeerSpec(peers []string, addr string) (out []string, changed bool, ex
 					continue
 				}
 			} else if newHint != "" && !p2p.IsLegacyMultiaddr(existing) && strings.EqualFold(config.WithP2PPort(existing), newHint) {
-				existed = true
 				changed = true
 				if !keptTarget {
 					out = append(out, addr)
@@ -457,7 +454,7 @@ func upsertPeerSpec(peers []string, addr string) (out []string, changed bool, ex
 		out = append(out, addr)
 		changed = true
 	}
-	return out, changed, existed
+	return out, changed
 }
 
 // keepAddr adds addr to the peers config.json has this node always link
@@ -470,7 +467,7 @@ func (d *Daemon) keepAddr(addr string) {
 	}
 	changedOnDisk := false
 	if _, err := config.Edit(config.EditOptions{Fallback: d.config()}, func(doc *config.Document) (config.MergeReport, error) {
-		nextPeers, changed, _ := upsertPeerSpec(doc.Config.Peers, addr)
+		nextPeers, changed := upsertPeerSpec(doc.Config.Peers, addr)
 		if !changed {
 			return config.MergeReport{}, nil
 		}
@@ -485,13 +482,11 @@ func (d *Daemon) keepAddr(addr string) {
 	if !changedOnDisk {
 		return
 	}
-	existed := false
 	d.updateConfig(func(c *config.Config) {
-		updated, _, ex := upsertPeerSpec(c.Peers, addr)
+		updated, _ := upsertPeerSpec(c.Peers, addr)
 		c.Peers = updated
-		existed = ex
 	})
-	if !existed && d.ctx != nil && d.ctx.Err() == nil {
+	if d.ctx != nil && d.ctx.Err() == nil {
 		go d.keepStatic(d.ctx, addr)
 	}
 }

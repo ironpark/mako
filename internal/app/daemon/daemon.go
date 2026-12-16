@@ -242,6 +242,7 @@ type Daemon struct {
 	socketControl     func(network, address string, c syscall.RawConn) error
 	mdnsAdvRefresh    chan struct{}
 	mdnsBrowseRefresh chan struct{}
+	tailscaleRefresh  chan struct{}
 	staticWake        chan struct{} // closed and replaced under mu to wake keepStatic sleepers
 	mobile            bool
 	lanOnly           bool
@@ -294,6 +295,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		statusPoke:        make(chan struct{}, 1),
 		mdnsAdvRefresh:    make(chan struct{}, 1),
 		mdnsBrowseRefresh: make(chan struct{}, 1),
+		tailscaleRefresh:  make(chan struct{}, 1),
 		staticWake:        make(chan struct{}),
 
 		hookBinary: hookProgram,
@@ -371,6 +373,9 @@ func (d *Daemon) selfForCaller(forPeer bool) *protocol.Node {
 		Projects:        d.projects.get(),
 		P2PError:        d.p2pError(),
 	}
+	if forPeer && cfg.P2P.RelayedOnly {
+		node.Addr, node.Multiaddrs = "", nil
+	}
 	if !forPeer {
 		node.AgentSyncConflicts = d.agentSync.conflictsMap()
 	}
@@ -388,6 +393,7 @@ func (d *Daemon) p2pError() string {
 // in: without the agents it can launch, or its workspace's digest.
 func (d *Daemon) publicSelf() *protocol.Node {
 	self := d.selfForCaller(true)
+	self.Addr, self.Multiaddrs = "", nil
 	self.Agents = nil
 	self.Projects = nil
 	self.WorkspaceDigest = nil

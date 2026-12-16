@@ -76,6 +76,7 @@ type sshEntry struct {
 	startingDirect int
 	heads          map[string]cachedSSHHead
 
+	networkCh   chan struct{} // wakes backoff only, never interrupts a live connection
 	reconnectCh chan struct{}
 	cancel      context.CancelFunc
 }
@@ -179,6 +180,7 @@ func (m *sshManager) sync(hosts []config.SSHHost) {
 			controlPath: sshremote.ControlPath(m.runDir, h.ID),
 			tunnelSock:  sshremote.TunnelSocketPath(m.runDir, h.ID),
 			link:        protocol.LinkDown,
+			networkCh:   make(chan struct{}, 1),
 			reconnectCh: make(chan struct{}, 1),
 			cancel:      ecancel,
 		}
@@ -251,6 +253,22 @@ func (m *sshManager) reconnect(ctx context.Context, nodeID string) error {
 	return nil
 }
 
+func (m *sshManager) onNetworkChange() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.entries {
+		e.mu.Lock()
+		if !e.host.Disabled && e.link != protocol.LinkUp {
+			e.fails = 0
+			select {
+			case e.networkCh <- struct{}{}:
+			default:
+			}
+		}
+		e.mu.Unlock()
+	}
+}
+
 // runEntry is the lifecycle loop for one configured SSH host.
 func (m *sshManager) runEntry(ctx context.Context, e *sshEntry) {
 	defer func() {
@@ -275,6 +293,10 @@ func (m *sshManager) runEntry(ctx context.Context, e *sshEntry) {
 			return
 		}
 		e.mu.Lock()
+		select {
+		case <-e.networkCh:
+		default:
+		}
 		e.link = protocol.LinkLinking
 		e.relinkAt = time.Time{}
 		host := e.host.Clone()
@@ -311,6 +333,8 @@ func (m *sshManager) runEntry(ctx context.Context, e *sshEntry) {
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case <-e.networkCh:
+			timer.Stop()
 		case <-e.reconnectCh:
 			timer.Stop()
 		case <-timer.C:
@@ -323,6 +347,9 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 	probe, err := sshremote.Probe(probeCtx, host, ctrl)
 	cancel()
 	if err != nil {
+		if ctx.Err() == nil && !e.hasStartingDirect() && !m.d.hasLiveSessionsOn(e.nodeID) {
+			sshremote.CleanStaleControlMaster(ctx, host, ctrl)
+		}
 		return err
 	}
 
@@ -405,9 +432,9 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 			}
 			return err
 		case <-tick.C:
-			checkCtx, checkCancel := context.WithTimeout(ctx, 15*time.Second)
-			p, err := sshremote.Probe(checkCtx, host, ctrl)
-			checkCancel()
+			p, err := probeDirect(ctx, func(ctx context.Context) (sshremote.ProbeResult, error) {
+				return sshremote.Probe(ctx, host, ctrl)
+			})
 			if err != nil {
 				return err
 			}
@@ -419,6 +446,19 @@ func (m *sshManager) connectOnce(ctx context.Context, e *sshEntry, host config.S
 			e.mu.Unlock()
 		}
 	}
+}
+
+// Give a transient failure one short retry before marking a direct host down.
+func probeDirect(ctx context.Context, probe func(context.Context) (sshremote.ProbeResult, error)) (sshremote.ProbeResult, error) {
+	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	result, err := probe(check)
+	cancel()
+	if err == nil || ctx.Err() != nil {
+		return result, err
+	}
+	retry, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return probe(retry)
 }
 
 // sshDaemonRetryInterval is how often a host in auto mode that fell back to

@@ -30,11 +30,15 @@ func TestPeerReportsGenIncrementsOnChangedPutOnlyAndPrunesExpired(t *testing.T) 
 	rep.at = time.Now().Add(-stateFresh - time.Second)
 	r.from["peer-a"] = rep
 	r.mu.Unlock()
-	sessExp, routeExp := r.pruneExpired()
+	live := func(id string) bool { return id == "peer-a" }
+	if sessions, routes := r.pruneExpired(live); sessions || routes || len(r.fresh(live)) != 1 {
+		t.Fatal("expired live direct report")
+	}
+	sessExp, routeExp := r.pruneExpired(func(string) bool { return false })
 	if !sessExp || !routeExp {
 		t.Fatalf("pruneExpired() = (%v, %v), want (true, true)", sessExp, routeExp)
 	}
-	if sessExp2, routeExp2 := r.pruneExpired(); sessExp2 || routeExp2 {
+	if sessExp2, routeExp2 := r.pruneExpired(func(string) bool { return false }); sessExp2 || routeExp2 {
 		t.Fatalf("second pruneExpired() = (%v, %v), want (false, false)", sessExp2, routeExp2)
 	}
 	r.put("peer-b", nil, map[string]uint32{"node-b": 1})

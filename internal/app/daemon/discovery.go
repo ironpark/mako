@@ -59,6 +59,7 @@ func (d *Daemon) discover(ctx context.Context) {
 	if cfg.Discovery.Tailscale {
 		backends = append(backends, &discovery.Tailscale{
 			Self:          d.peerID(),
+			Refresh:       d.tailscaleRefresh,
 			Linked:        d.p2p.Connected,
 			Hosts:         cfg.Discovery.TailnetHosts,
 			Port:          config.DefaultP2PPort,
@@ -218,7 +219,7 @@ func (d *Daemon) relinkDue(now time.Time) map[string]bool {
 // relinkPeers tries the links to the peers due again, and forgets those
 // no longer listed or linked meanwhile.
 func (d *Daemon) relinkPeers(due map[string]bool) {
-	for _, node := range d.peers.list() {
+	for _, node := range d.peers.dialTargets() {
 		if id := node.GetPeerId(); due[id] {
 			delete(due, id)
 			d.link(node)
@@ -233,30 +234,21 @@ func (d *Daemon) relinkPeers(due map[string]bool) {
 	d.mu.Unlock()
 }
 
-// keepStatic keeps a link to a configured peer: an IVNP .b32.i2p address, or
-// a local host with its port probed until linked. The node's record comes as
-// the two introduce themselves.
+// keepStatic retries only address resolution. Once pinned, the regular
+// link scheduler handles the peer even before its first introduction.
 func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 	if d.p2p == nil || p2p.IsLegacyMultiaddr(addr) {
 		return
 	}
-	var id string // the peer's .b32.i2p ID, once known
-	for {
-		// Sample the wake channel BEFORE linking so a network-change signal
-		// that arrives while linkStatic is failing wakes the next attempt
-		// immediately instead of sleeping for relinkAfter.
+	for failures := 1; ctx.Err() == nil; failures++ {
 		wake := d.staticWakeCh()
-		current := d.currentStaticPeer(addr, id)
-		if id == "" || !d.p2p.Connected(id) {
-			got, err := d.linkStatic(ctx, current)
-			if err != nil && ctx.Err() == nil {
-				d.log.Debug("static peer unreachable", "peer", current, "err", err)
-			}
-			if got != "" {
-				id = got
-			}
+		current := d.currentStaticPeer(addr)
+		_, err := d.linkStatic(ctx, current)
+		if err == nil || ctx.Err() != nil {
+			return
 		}
-		timer := time.NewTimer(relinkAfter)
+		d.log.Debug("static peer unresolved", "peer", current, "err", err)
+		timer := time.NewTimer(relinkWait(failures))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -268,17 +260,10 @@ func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 	}
 }
 
-// currentStaticPeer returns the latest configured spec for a static peer so
-// hint updates recorded by keepAddr take effect without spawning a duplicate
-// keepStatic goroutine.
-func (d *Daemon) currentStaticPeer(initial, knownID string) string {
-	targetID := knownID
-	if targetID == "" {
-		if id, _, ok := p2p.ParsePeerSpec(initial); ok {
-			targetID = id.String()
-		}
-	}
-	if targetID == "" {
+// Pairing can upgrade a configured address while resolution is backing off.
+func (d *Daemon) currentStaticPeer(initial string) string {
+	targetID, _, ok := p2p.ParsePeerSpec(initial)
+	if !ok {
 		normInitial := config.WithP2PPort(strings.TrimSpace(initial))
 		for _, existing := range d.config().Peers {
 			if _, exHint, ok := p2p.ParsePeerSpec(existing); ok && exHint != "" && strings.EqualFold(exHint, normInitial) {
@@ -288,7 +273,7 @@ func (d *Daemon) currentStaticPeer(initial, knownID string) string {
 		return initial
 	}
 	for _, existing := range d.config().Peers {
-		if exID, _, ok := p2p.ParsePeerSpec(existing); ok && exID.String() == targetID {
+		if exID, _, ok := p2p.ParsePeerSpec(existing); ok && exID == targetID {
 			return strings.TrimSpace(existing)
 		}
 	}
@@ -308,7 +293,8 @@ func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
 		if hint != "" {
 			hints = []string{hint}
 		}
-		return id.String(), d.p2p.Ensure(ctx, id.String(), hints)
+		d.link(d.peers.pin(id.String(), hints))
+		return id.String(), nil
 	}
 	cfg := d.config()
 	if cfg.P2P.RelayedOnly {
@@ -324,7 +310,8 @@ func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
 			d.log.Debug("ignored probed static peer RouterInfo", "peer", target, "err", impErr)
 		}
 	}
-	return res.ID.String(), d.p2p.Ensure(ctx, res.ID.String(), addrs)
+	d.link(d.peers.pin(res.ID.String(), addrs))
+	return res.ID.String(), nil
 }
 
 // maintain expires stale peers, keeping those still linked, and links
@@ -341,7 +328,7 @@ func (d *Daemon) maintain(ctx context.Context) {
 		case <-prune.C:
 			if d.p2p != nil {
 				active := make(map[string]bool)
-				for _, p := range d.p2p.Peers() {
+				for _, p := range d.p2p.Standings() {
 					active[p.ID.String()] = true
 				}
 				d.stateSenders.prune(active)
@@ -349,7 +336,7 @@ func (d *Daemon) maintain(ctx context.Context) {
 			if d.peers.prune(peerTTL, func(n *protocol.Node) bool { return d.p2p != nil && d.p2p.Connected(n.GetPeerId()) }) {
 				d.changes.fire(true, false)
 			}
-			for _, node := range d.peers.list() {
+			for _, node := range d.peers.dialTargets() {
 				d.link(node) // a link dropped is made again
 			}
 		case now := <-due.C:

@@ -67,12 +67,12 @@ func (r *peerReports) gen() uint64 {
 
 // pruneExpired removes reports older than stateFresh and reports whether any
 // expired entry carried sessions or hop routes.
-func (r *peerReports) pruneExpired() (sessionsExpired, routesExpired bool) {
+func (r *peerReports) pruneExpired(isLive func(string) bool) (sessionsExpired, routesExpired bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
 	for peer, p := range r.from {
-		if now.Sub(p.at) > stateFresh {
+		if now.Sub(p.at) > stateFresh && !isLive(peer) {
 			if len(p.sessions) > 0 {
 				sessionsExpired = true
 			}
@@ -96,21 +96,30 @@ func (r *peerReports) drop(peer string) bool {
 }
 
 // fresh is what each peer said lately, by its node ID.
-func (r *peerReports) fresh() map[string]peerReport {
+func (r *peerReports) fresh(isLive func(string) bool) map[string]peerReport {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := map[string]peerReport{}
 	for peer, p := range r.from {
-		if time.Since(p.at) <= stateFresh {
+		if time.Since(p.at) <= stateFresh || isLive(peer) {
 			out[peer] = p
 		}
 	}
 	return out
 }
 
-// freshMesh returns fresh peer reports shaped for meshroute computation.
-func (r *peerReports) freshMesh() map[string]meshroute.PeerReport {
-	fresh := r.fresh()
+// A direct report remains current while its sender still lets us in.
+func (d *Daemon) liveReport(nodeID string) bool {
+	node, ok := d.peers.get(nodeID)
+	if !ok {
+		return false
+	}
+	p, ok := d.linkedPeer(node)
+	return ok && p.TrustedBy && p.Node == nodeID
+}
+
+func (d *Daemon) freshMesh() map[string]meshroute.PeerReport {
+	fresh := d.remote.fresh(d.liveReport)
 	out := make(map[string]meshroute.PeerReport, len(fresh))
 	for peer, p := range fresh {
 		out[peer] = meshroute.PeerReport{
@@ -143,14 +152,14 @@ func (d *Daemon) routing() map[string]route {
 	if d.p2p == nil {
 		return out
 	}
-	peers := d.p2p.Peers()
+	peers := d.p2p.Standings()
 	trusted := make([]string, 0, len(peers))
 	for _, p := range peers {
 		if p.TrustedBy && p.Node != "" {
 			trusted = append(trusted, p.Node)
 		}
 	}
-	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.remote.freshMesh()) {
+	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.freshMesh()) {
 		out[id] = route{hops: r.Hops, via: r.Via}
 	}
 	return out
@@ -163,7 +172,7 @@ func (d *Daemon) meshSessions(routes map[string]route) []*protocol.SessionInfo {
 	for id, r := range routes {
 		meshRoutes[id] = meshroute.Route{Hops: r.hops, Via: r.via}
 	}
-	return meshroute.Sessions(meshRoutes, d.remote.freshMesh())
+	return meshroute.Sessions(meshRoutes, d.freshMesh())
 }
 
 type hopsKey struct{}

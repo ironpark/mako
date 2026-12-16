@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"path/filepath"
@@ -177,7 +178,7 @@ func (d *Daemon) NotifyNetworkChange(ctx context.Context, change p2p.NetworkChan
 		}) {
 			d.notifyLANChange()
 		}
-		d.relinkDisconnected()
+		d.onNetworkChange()
 	}
 	return nil
 }
@@ -186,13 +187,24 @@ func (d *Daemon) onNetworkChange() {
 	if d == nil || d.ctx.Err() != nil {
 		return
 	}
+	d.log.Info("network changed", "tailscale", d.config().Discovery.Tailscale)
+	d.refreshTailscale()
+	d.ssh.onNetworkChange()
 	d.relinkDisconnected()
+}
+
+func (d *Daemon) refreshTailscale() {
+	select {
+	case d.tailscaleRefresh <- struct{}{}:
+	default:
+	}
 }
 
 func (d *Daemon) notifyLANChange() {
 	if d == nil || d.ctx.Err() != nil {
 		return
 	}
+	d.refreshTailscale()
 	select {
 	case d.mdnsAdvRefresh <- struct{}{}:
 	default:
@@ -220,7 +232,7 @@ func (d *Daemon) relinkDisconnected() {
 		d.staticWake = make(chan struct{})
 	}
 	d.mu.Unlock()
-	for _, node := range d.peers.list() {
+	for _, node := range d.peers.dialTargets() {
 		d.link(node)
 	}
 }
@@ -261,7 +273,7 @@ func (d *Daemon) linkedPeer(node *protocol.Node) (p2p.Peer, bool) {
 	if d.p2p == nil || node.GetPeerId() == "" {
 		return p2p.Peer{}, false
 	}
-	return d.p2p.Peer(node.GetPeerId())
+	return d.p2p.Standing(node.GetPeerId())
 }
 
 // nodes are this daemon and its peers, each with how this daemon stands
@@ -335,9 +347,8 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 	if p.OS != "" {
 		node.Os, node.Arch = p.OS, p.Arch
 	}
-	if len(node.GetMultiaddrs()) == 0 && p.Addr != "" && p.Addr != p.ID.String() && strings.Contains(p.Addr, ":") {
-		node.Multiaddrs = []string{p.Addr}
-	}
+	node.Multiaddrs = []string{p.Addr}
+	d.log.Info("peer standing", "peer", node.PeerId, "node", p.Node, "trusts", p.Trusts, "trusted_by", p.TrustedBy)
 	d.peers.upsert(node)
 	if p.Trusts {
 		d.access.drop(p.Node)
@@ -409,27 +420,34 @@ func (d *Daemon) link(node *protocol.Node) {
 	go func() {
 		ctx, cancel := context.WithTimeout(d.ctx, linkTimeout)
 		defer cancel()
-		err := h.Ensure(ctx, id, node.GetMultiaddrs())
+		err := h.Ensure(ctx, id, d.peers.dialHints(node))
 		d.mu.Lock()
 		try.busy = false
 		retryNow := false
-		if err == nil {
+		fails := 0
+		if try.relink {
+			try.relink = false
+			try.fails = 0
+			try.next = time.Time{}
+			retryNow = true
+		} else if err == nil {
 			if d.linking[id] == try {
 				delete(d.linking, id)
 			}
-		} else if try.relink {
-			try.relink = false
-			try.fails = 0
-			try.err = err.Error()
-			try.next = time.Time{}
-			retryNow = true
 		} else {
 			try.fails++
 			try.err = err.Error()
 			try.next = time.Now().Add(relinkWait(try.fails))
-			d.log.Debug("IVNP link failed", "node", node.GetName(), "err", err, "fails", try.fails)
+			fails = try.fails
 		}
 		d.mu.Unlock()
+		if fails > 0 {
+			level := slog.LevelDebug
+			if fails == 1 || fails == 3 || fails%10 == 0 {
+				level = slog.LevelWarn
+			}
+			d.log.Log(ctx, level, "IVNP link failed", "peer", id, "node", node.GetName(), "err", err, "fails", fails)
+		}
 		d.changes.fire(true, false)
 		if retryNow {
 			d.link(node)
@@ -440,6 +458,15 @@ func (d *Daemon) link(node *protocol.Node) {
 // onDrop links again at once to a peer whose link dropped, as a laptop
 // waking or a network changing drops them.
 func (d *Daemon) onDrop(id string) {
+	if h := d.p2pPtr.Load(); h != nil && h.Connected(id) {
+		return
+	}
+	d.log.Info("peer disconnected", "peer", id)
+	for _, node := range d.peers.list() {
+		if node.GetPeerId() == id && d.remote.drop(node.GetId()) {
+			d.changes.fire(true, true)
+		}
+	}
 	d.stateSenders.drop(id)
 	if d.ctx.Err() != nil {
 		return
@@ -471,17 +498,21 @@ func (d *Daemon) onEvict(id string) {
 // relink forgets the wait of the link to the peer id and tries it now.
 func (d *Daemon) relink(id string) {
 	d.mu.Lock()
-	if try := d.linking[id]; try != nil && !try.busy {
-		delete(d.linking, id)
+	if try := d.linking[id]; try != nil {
+		if try.busy {
+			try.relink = true
+		} else {
+			delete(d.linking, id)
+		}
 	}
 	d.mu.Unlock()
-	for _, node := range d.peers.list() {
+	d.changes.fire(true, false)
+	for _, node := range d.peers.dialTargets() {
 		if node.GetPeerId() == id {
 			d.link(node)
 			return
 		}
 	}
-	d.changes.fire(true, false)
 }
 
 // linkState sets on node how this daemon's link to it stands.
@@ -559,7 +590,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 			st := d.state()
 			// A route that changed goes on at once, as do the sessions of the
 			// nodes reached, so they travel a chain a hop a tick.
-			expiredSessions, expiredRoutes := d.remote.pruneExpired()
+			expiredSessions, expiredRoutes := d.remote.pruneExpired(d.liveReport)
 			remGen := d.remote.gen()
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
@@ -769,7 +800,7 @@ func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn
 			if item == nil {
 				break
 			}
-			sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			sendCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			sendFn(sendCtx, item.peer, item.data)
 			cancel()
 		}

@@ -175,7 +175,7 @@ func TestDaemonsThatLetEachOtherInShareTheirState(t *testing.T) {
 	defer cancel()
 
 	waitFor(t, "b's session on a", func() bool {
-		_, sent := a.remote.fresh()[b.config().NodeID]
+		_, sent := a.remote.fresh(a.liveReport)[b.config().NodeID]
 		return sent && lists(ctx, c, "on-b")
 	})
 	node := nodeOf(ctx, t, c, b.config().NodeID)
@@ -934,7 +934,7 @@ func TestKeepAddrUpdatesHintAndCurrentStaticPeer(t *testing.T) {
 	updated := peerID + "@192.168.1.42:4243"
 	d.keepAddr(updated)
 
-	if got := d.currentStaticPeer(peerID, ""); got != updated {
+	if got := d.currentStaticPeer(peerID); got != updated {
 		t.Fatalf("currentStaticPeer = %q, want %q", got, updated)
 	}
 	if peers := d.config().Peers; len(peers) != 1 || peers[0] != updated {
@@ -960,7 +960,7 @@ func TestKeepAddrUpdatesHintAndCurrentStaticPeer(t *testing.T) {
 	d2.ctx = t.Context()
 	upgraded := peerID + "@" + rawHost
 	d2.keepAddr(upgraded)
-	if got := d2.currentStaticPeer(rawHost, ""); got != upgraded {
+	if got := d2.currentStaticPeer(rawHost); got != upgraded {
 		t.Fatalf("currentStaticPeer(%q) = %q, want %q", rawHost, got, upgraded)
 	}
 	if peers := d2.config().Peers; len(peers) != 1 || peers[0] != upgraded {

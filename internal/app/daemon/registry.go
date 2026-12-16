@@ -120,12 +120,65 @@ func (r *registry) takeAll() []*session.Session {
 // peerTable tracks daemons discovered on the mesh. It keeps nodes of its own,
 // copying what it is given and what it hands out, so no caller shares one.
 type peerTable struct {
-	mu    sync.RWMutex
-	nodes map[string]*protocol.Node
+	mu     sync.RWMutex
+	nodes  map[string]*protocol.Node
+	pinned map[string]*protocol.Node // configured targets keyed by peer ID, even before introduction
 }
 
 func newPeerTable() *peerTable {
-	return &peerTable{nodes: map[string]*protocol.Node{}}
+	return &peerTable{pinned: map[string]*protocol.Node{}, nodes: map[string]*protocol.Node{}}
+}
+
+// Keep configured endpoints separate from gossip and UI-visible node IDs.
+func (p *peerTable) pin(id string, hints []string) *protocol.Node {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	node := &protocol.Node{PeerId: id, Source: "static", Multiaddrs: slices.Clone(hints)}
+	p.pinned[id] = node
+	return proto.CloneOf(node)
+}
+
+func (p *peerTable) dialTargets() []*protocol.Node {
+	nodes := p.list()
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	seen := make(map[string]bool, len(nodes))
+	for _, node := range nodes {
+		seen[node.GetPeerId()] = true
+	}
+	for id, node := range p.pinned {
+		if !seen[id] {
+			nodes = append(nodes, proto.CloneOf(node))
+		}
+	}
+	return nodes
+}
+
+func (p *peerTable) dialHints(node *protocol.Node) []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	hints := slices.Clone(node.GetMultiaddrs())
+	for _, hint := range p.pinned[node.GetPeerId()].GetMultiaddrs() {
+		if !slices.Contains(hints, hint) {
+			hints = append(hints, hint)
+		}
+	}
+	return hints
+}
+
+func localHints(groups ...[]string) []string {
+	var hints []string
+	for _, group := range groups {
+		for _, raw := range group {
+			if hint, ok := normalizePairHint(raw, false); ok && !slices.Contains(hints, hint) {
+				hints = append(hints, hint)
+				if len(hints) == 4 {
+					return hints
+				}
+			}
+		}
+	}
+	return hints
 }
 
 // upsert records a node this daemon observed directly (discovery, a probe, an
@@ -166,8 +219,13 @@ func (p *peerTable) upsert(node *protocol.Node) bool {
 			node.Addr = prev.GetAddr()
 		}
 	}
+	var old []string
+	if prev.GetPeerId() == node.GetPeerId() {
+		old = prev.GetMultiaddrs()
+	}
+	node.Multiaddrs = localHints(node.Multiaddrs, old)
 	p.nodes[node.GetId()] = node
-	return !existed || prev.GetAddr() != node.GetAddr() || prev.GetName() != node.GetName()
+	return !existed || !slices.Equal(old, node.Multiaddrs) || prev.GetAddr() != node.GetAddr() || prev.GetName() != node.GetName()
 }
 
 // merge folds in a node learned second-hand, from a peer's state. The sender's
@@ -189,6 +247,7 @@ func (p *peerTable) merge(node *protocol.Node) {
 	prev, existed := p.nodes[node.GetId()]
 	if !existed {
 		node.Source = "mesh"
+		node.Multiaddrs = localHints(node.Multiaddrs)
 		p.nodes[node.GetId()] = node
 		return
 	}
@@ -205,7 +264,11 @@ func (p *peerTable) merge(node *protocol.Node) {
 			prev.Projects = node.GetProjects()
 		}
 		if node.GetPeerId() != "" {
-			prev.PeerId, prev.Multiaddrs = node.GetPeerId(), node.GetMultiaddrs()
+			if prev.PeerId != node.PeerId {
+				prev.Multiaddrs = nil
+			}
+			prev.PeerId = node.PeerId
+			prev.Multiaddrs = localHints(prev.Multiaddrs, node.Multiaddrs)
 		}
 	}
 }
@@ -236,7 +299,7 @@ func (p *peerTable) prune(ttl time.Duration, linked func(*protocol.Node) bool) b
 	defer p.mu.Unlock()
 	dropped := false
 	for id, node := range p.nodes {
-		if node.GetSource() != "self" && protocol.TimeOf(node.GetLastSeen()).Before(cutoff) && !linked(node) {
+		if p.pinned[node.GetPeerId()] == nil && node.GetSource() != "self" && protocol.TimeOf(node.GetLastSeen()).Before(cutoff) && !linked(node) {
 			delete(p.nodes, id)
 			dropped = true
 		}
