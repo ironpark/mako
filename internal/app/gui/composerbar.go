@@ -500,11 +500,16 @@ func modelSettingsScopeNote(agentName string) string {
 // modelMenu is the dedicated model chip, which sets the agent's model to one
 // of those it offers.
 func modelMenu(m *model, id, agentName, current, effort string, models []string, catalog []*protocol.AgentModel) ggui.Widget {
+	label := modelChipLabel(current, effort, catalog)
 	if len(models) == 0 {
 		if current == "" {
 			return nil
 		}
-		return ui.Tooltip(modelChipFor(agentName, current, effort, false, catalog), current)
+		chip := modelChipFor(agentName, current, effort, false, catalog)
+		if current != label {
+			return ui.Tooltip(chip, current)
+		}
+		return chip
 	}
 	items := make([]ui.MenuEntry, 0, len(models)+2)
 	for _, to := range models {
@@ -513,12 +518,12 @@ func modelMenu(m *model, id, agentName, current, effort string, models []string,
 		}).Checked(modelMatches(current, to, catalog)))
 	}
 	items = append(items, ui.MenuSeparator(), ui.MenuItem(modelSettingsScopeNote(agentName), nil).Disabled(true))
-	tip := current
-	if tip == "" {
-		tip = T("Model")
-	}
 	menu := ui.MenuWith(modelChipFor(agentName, current, effort, true, catalog), items...).Width(260).Name(T("Model"))
-	return ui.Tooltip(composerMenuTrigger(menu), tip)
+	trigger := composerMenuTrigger(menu)
+	if current != "" && current != label {
+		return ui.Tooltip(trigger, current)
+	}
+	return trigger
 }
 
 // effortChip names the reasoning effort alongside the brain icon, or the
@@ -604,10 +609,6 @@ func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.
 		ui.OverflowTooltip(widget.Text(modelSettingsScopeNote(agentName)).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
 	).Gap(10).Stretch()
 
-	tip := T("Effort")
-	if current != "" {
-		tip = Tf("%s effort", effortLabel(current))
-	}
 	popWidth := float64(min(max(264, len(efforts)*52), 360))
 	pop := ui.PopoverWith(effortChip(current, true), body).
 		Width(popWidth).Pad(12).
@@ -618,7 +619,10 @@ func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.
 			signal.Set(sliderVal, float64(effortIndex(lastCommitted, efforts)))
 		})
 	pop.Trigger().Ghost().Pad(0).Radius(8)
-	return ui.Tooltip(pop, tip)
+	if current != "" {
+		return ui.Tooltip(pop, Tf("%s effort", effortLabel(current)))
+	}
+	return pop
 }
 
 func effortIndex(current string, efforts []string) int {
