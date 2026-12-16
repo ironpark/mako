@@ -301,7 +301,7 @@ func contextChip(usage ggui.Readable[*protocol.Usage]) ggui.Widget {
 			return widget.EmptyBox()
 		}
 		share := float64(u.GetContext()) / float64(u.GetWindow())
-		ring := ui.ProgressRing(ggui.Const(share)).Size(16).Color(shareColor(share, skin.AccentBright)).Track(skin.Surface3)
+		ring := contextRing(share, 16, skin.AccentBright)
 		// The ring alone says how full the context is; its numbers wait
 		// under the pointer.
 		text := Tf("%d%% · %s / %s", u.GetContext()*100/u.GetWindow(), tokens(u.GetContext()), tokens(u.GetWindow()))

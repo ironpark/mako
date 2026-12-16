@@ -209,7 +209,7 @@ func usageCard(m *model, u *protocol.Usage) ggui.Widget {
 	switch {
 	case u.GetContext() > 0 && u.GetWindow() > 0:
 		share := float64(u.GetContext()) / float64(u.GetWindow())
-		ring := ui.ProgressRing(ggui.Const(share)).Size(12).Color(shareColor(share, skin.Fg)).Track(skin.Surface3)
+		ring := contextRing(share, 12, skin.Fg)
 		head = append(head, pair(ring, Tf("%d%%", u.GetContext()*100/u.GetWindow()), share))
 	case u.GetContext() > 0:
 		head = append(head, pair(label(T("Context")), tokens(u.GetContext()), 0))
@@ -242,6 +242,17 @@ func usageCard(m *model, u *protocol.Usage) ggui.Widget {
 			return card(items)
 		})
 	})
+}
+
+// ProgressRing draws both strokes directly, so resolve their colors in
+// the current window's theme each time the ring is laid out.
+func contextRing(share, size float64, base uitheme.Color) ggui.Widget {
+	ring := ui.ProgressRing(ggui.Const(share)).Size(size)
+	fill := shareColor(share, base)
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		ring.Color(fill.Resolve(env)).Track(skin.Surface3.Resolve(env))
+		return ring.Layout(c, env)
+	}, ring.Paint)
 }
 
 // shareColor is the colour for a share spent: c, then amber from 80% on
