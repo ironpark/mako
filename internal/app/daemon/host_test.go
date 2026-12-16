@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/session"
@@ -374,6 +375,50 @@ func TestSessionHostAcrossNodes(t *testing.T) {
 	})
 }
 
+// A front-end on another node is the same front-end however the mesh
+// routes its requests: when its node's direct link to the session's goes
+// and a third passes them on, its actions are still taken, each once.
+func TestSessionHostFollowsAFrontEndsRoute(t *testing.T) {
+	server := meshDaemon(t, "route-server")
+	relay := meshDaemon(t, "route-relay", p2pAddr(server))
+	laptop := meshDaemon(t, "route-laptop", p2pAddr(server), p2pAddr(relay))
+	for _, pair := range [][2]*Daemon{{server, laptop}, {server, relay}, {relay, laptop}} {
+		letIn(t, pair[0], pair[1])
+		letIn(t, pair[1], pair[0])
+	}
+	addSessionOf(t, server, "agent", "claude")
+	node := server.config().NodeID
+	waitFor(t, "the laptop to reach the server directly", func() bool { return laptop.routing()[node] == route{hops: 1} })
+
+	fromLaptop := dialDaemon(t, laptop)
+	draft := func(seq uint64, text string) *protocol.SessionActionResult {
+		return act(t, fromLaptop, &protocol.SessionAction{NodeId: node, SessionId: "agent", ClientId: "android:laptop", ClientSeq: seq,
+			Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: text}}})
+	}
+	first := draft(1, "direct")
+
+	// The server no longer lets the laptop in itself: the relay passes its requests on.
+	if _, err := server.p2p.Keys().Remove(ssh.FingerprintSHA256(laptop.p2p.Key())); err != nil {
+		t.Fatal(err)
+	}
+	server.p2p.Reconsider()
+	waitFor(t, "the laptop to reach the server through the relay", func() bool {
+		return laptop.routing()[node] == route{hops: 2, via: relay.config().NodeID}
+	})
+
+	if res := draft(2, "relayed"); res.GetDuplicate() {
+		t.Fatalf("a new action through the relay was taken as a duplicate: %v", res)
+	}
+	s, _ := server.sessions.get("agent")
+	if got := heldHost(t, server, s).snapshot().GetDraft().GetText(); got != "relayed" {
+		t.Fatalf("draft = %q, want %q", got, "relayed")
+	}
+	// An action retried on the new route is still taken once.
+	if dup := draft(1, "direct"); !dup.GetDuplicate() || dup.GetSeq() != first.GetSeq() {
+		t.Fatalf("retried action = %v, want a duplicate of seq %d", dup, first.GetSeq())
+	}
+}
+
 // A replay leaves out events a later one makes moot, and a front-end the
 // ring left behind is sent the state whole.
 func TestSessionHostReplay(t *testing.T) {
@@ -600,10 +645,10 @@ func TestSessionHostRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := draft("desk", "peer-x", "hijacked"); err == nil {
-		t.Fatal("another peer acted as the desk")
+		t.Fatal("a peer acted as the desk")
 	}
 	if _, _, err := h.subscribe(&protocol.SubscribeSession{ClientId: "desk", ClientName: "spoof"}, "peer-x"); err == nil {
-		t.Fatal("another peer subscribed as the desk")
+		t.Fatal("a peer subscribed as the desk")
 	}
 	if got := h.snapshot().GetDraft().GetText(); got != "mine" {
 		t.Fatalf("draft %q", got)
@@ -761,8 +806,9 @@ func TestSessionHostForgetsFrontEnds(t *testing.T) {
 	}
 }
 
-// A host remembers an observer's origin and actions for as long as it
-// follows, and forgets it hostForget after its last stream ends.
+// A host remembers an observer and its actions for as long as it follows,
+// whichever peer passes its requests on, and forgets it hostForget after
+// its last stream ends.
 func TestSessionHostKnowsAnObserverWhileItFollows(t *testing.T) {
 	d := New(&config.Config{NodeID: "n"}, nil)
 	h := &sessionHost{
@@ -797,14 +843,17 @@ func TestSessionHostKnowsAnObserverWhileItFollows(t *testing.T) {
 	if !kept {
 		t.Fatal("living observer was forgotten")
 	}
-	if _, _, err := h.subscribe(&protocol.SubscribeSession{ClientId: "bridge", Observer: true}, "peer-b"); err == nil {
-		t.Fatal("another peer hijacked a living observer's client_id")
+	// The mesh's route to it changed: the same front-end comes through
+	// another peer, its stream there and its actions still taken once each.
+	sub2, _, err := h.subscribe(&protocol.SubscribeSession{ClientId: "bridge", Observer: true}, "peer-b")
+	if err != nil {
+		t.Fatalf("a front-end through another peer was refused: %v", err)
 	}
 	dup, err := h.act(t.Context(), &protocol.SessionAction{
 		ClientId:  "bridge",
 		ClientSeq: 1,
 		Action:    &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "overwritten"}},
-	}, true, "peer-a")
+	}, true, "peer-b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -815,7 +864,13 @@ func TestSessionHostKnowsAnObserverWhileItFollows(t *testing.T) {
 		t.Fatalf("draft = %q, want %q", got, "from observer")
 	}
 
+	// But a window on this daemon cannot be it.
+	if _, _, err := h.subscribe(&protocol.SubscribeSession{ClientId: "bridge", Observer: true}, ""); err == nil {
+		t.Fatal("a window here took a mesh front-end's client_id")
+	}
+
 	h.unsubscribe(sub)
+	h.unsubscribe(sub2)
 	h.mu.Lock()
 	h.forgetLocked(time.Now().Add(hostForget + time.Minute))
 	_, kept = h.known["bridge"]
@@ -827,7 +882,7 @@ func TestSessionHostKnowsAnObserverWhileItFollows(t *testing.T) {
 		ClientId:  "bridge",
 		ClientSeq: 1,
 		Action:    &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "reclaimed"}},
-	}, true, "peer-b"); err != nil {
+	}, false, ""); err != nil {
 		t.Fatalf("forgotten observer client_id was not free: %v", err)
 	}
 }

@@ -487,13 +487,13 @@ type hostClient struct {
 	approvals int
 }
 
-// hostKnown is what a host knows of a front-end: where its requests come
-// from, which binds its client_id to it, how many active streams it has,
-// when it was last heard of, and the results of its actions, to take each
-// once.
+// hostKnown is what a host knows of a front-end: whether its requests come
+// from this daemon's socket or the mesh, which binds its client_id to it,
+// how many active streams it has, when it was last heard of, and the
+// results of its actions, to take each once.
 type hostKnown struct {
-	origin  string // "" for this daemon's socket, else the peer that passed them on
-	streams int    // active subscriptions, including observers
+	local   bool // its requests come from this daemon's socket, not the mesh
+	streams int  // active subscriptions, including observers
 	last    time.Time
 	results map[uint64]*protocol.SessionActionResult
 	errors  map[uint64]error
@@ -676,19 +676,28 @@ func clientName(name string) string {
 }
 
 // knowLocked is what the host knows of front-end client, whose request
-// came from origin. The first request of a client_id binds it to where it
-// came from, until the host forgets the front-end: one from elsewhere
-// with the same client_id is another's, refused.
+// came from origin: "" for this daemon's socket, else the peer that passed
+// it on. The first request of a client_id binds it to this daemon's socket
+// or to the mesh, until the host forgets the front-end: one from the other
+// with the same client_id is another's, refused, so no peer acts as a
+// window on this machine, nor a window here as a front-end elsewhere.
+//
+// It is not bound to the peer that passed it on. That peer is only the
+// last hop: a front-end on another node reaches this one directly or
+// through a third, as the mesh's routes change while it follows a session,
+// and no hop before the last is known for sure. A front-end that came
+// another way is still the one whose actions the host took once each.
 func (h *sessionHost) knowLocked(client, origin string) (*hostKnown, error) {
+	local := origin == ""
 	k := h.known[client]
 	if k == nil {
 		k = &hostKnown{
-			origin:  origin,
+			local:   local,
 			results: map[uint64]*protocol.SessionActionResult{},
 			errors:  map[uint64]error{},
 		}
 		h.known[client] = k
-	} else if k.origin != origin {
+	} else if k.local != local {
 		return nil, fmt.Errorf("client_id %q is another front-end's", client)
 	}
 	k.last = time.Now()
