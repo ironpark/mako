@@ -1,6 +1,6 @@
 # OS 네이티브 WebView 기반 인앱 브라우저 설계 및 구현 계획
 
-조사 기준일: 2026년 12월 7일 (`mako v0.17.0`, `ggui v0.19.2`, `ggwd v0.2.2`, `ggfx v0.4.1`). 상태: 구현 전 설계안.
+조사 기준일: 2026년 12월 7일. 버전 표기는 2026년 12월 16일 `main` 기준으로 정정 (`mako v0.27.1`, `ggui v0.30.0`, `ggwd v0.8.2`, `ggfx v0.13.0`). 상태: 구현 전 설계안.
 
 Mako 데스크톱 앱(`mako-gui`)에 각 OS의 기본 WebView(`WKWebView`, `WebView2`, `WebKitGTK` / `WPE WebKit`)를 이용한 인앱 브라우저 탭과 레이아웃 블록(`mako.browser`)을 추가한다. 코딩 에이전트가 로컬 또는 원격 노드에서 띄운 개발 서버, 문서, 로컬 HTML 프리뷰를 외부 브라우저로 전환하지 않고 Mako 워크스페이스 안에서 바로 확인·검증하는 것이 1차 목표다.
 
@@ -15,12 +15,12 @@ Mako 데스크톱 앱(`mako-gui`)에 각 OS의 기본 WebView(`WKWebView`, `WebV
 | 계층 / 모듈 | 확인된 현재 구현 | 브라우저 설계에 미치는 영향 |
 | --- | --- | --- |
 | 빌드 제약 (`mako`, `ggui`, `ggwd`) | 전 플랫폼 `CGO_ENABLED=0` 빌드. 네이티브 호출은 `ebitengine/purego`(`objc` 포함)와 `syscall`만 사용 ([DEVELOP.md](../../DEVELOP.md)) | C/C++/ObjC 래퍼 정적 링크(`webview/webview`, `wails` cgo 등) 사용 불가. 모든 OS WebView 바인딩을 `purego` / COM vtable 직접 호출 또는 별도 helper 프로세스로 구성해야 함 |
-| `ggwd/native` (`v0.2.2`) | `CurrentPlatform()`이 `cocoa`, `win32`, `x11`, `wayland`, `browser`, `remote` 구분. `Handle(w)`는 `NSWindow*` / `HWND` / `X11 Window` 반환(Wayland·Remote는 `0`). Wayland 전용 `WaylandDisplay()`, `WaylandSurface(w)`, `ExportWaylandHandle(w)` 제공 | 플랫폼별 백엔드 분기 기반은 이미 완비됨. 단, `PlatformWayland`(순수 Wayland)와 `PlatformRemote`(`ggui dev` 뷰어 등)에서는 `Handle(w) == 0`이므로 별도 경로가 필수 |
+| `ggwd/native` (`v0.8.2`) | `CurrentPlatform()`이 `cocoa`, `win32`, `x11`, `wayland`, `browser`, `remote` 구분. `Handle(w)`는 `NSWindow*` / `HWND` / `X11 Window` 반환(Wayland·Remote는 `0`). Wayland 전용 `WaylandDisplay()`, `WaylandSurface(w)`, `ExportWaylandHandle(w)` 제공 | 플랫폼별 백엔드 분기 기반은 이미 완비됨. 단, `PlatformWayland`(순수 Wayland)와 `PlatformRemote`(`ggui dev` 뷰어 등)에서는 `Handle(w) == 0`이므로 별도 경로가 필수 |
 | 스레드 모델 (`ggwd`) | `RunOnMainThread(f)`가 OS 메인 스레드 실행을 보장하며 macOS에서는 `autoreleasepool`로 감쌈. 멀티스레드 모드에서 프레임 렌더링은 별도 렌더 스레드에서 수행 | 모든 OS WebView 생성·이동·제거·스냅샷 호출은 `ggwd.RunOnMainThread`를 통해 직렬화해야 함 |
 | macOS 백엔드 (`ggwd`) | `cocoa_window_darwin.go`의 `w.platform.view`(`contentView`) 위에 `GGWDAccessibilityView`를 `objc.RegisterClass` + `addSubview:`로 올리는 패턴이 이미 검증됨. `mako`는 `TitlebarHidden: true` 사용 | `WKWebView`를 동일하게 `contentView` 서브뷰로 부착 가능. AppKit 하단 원점(`y = H - rect.Y - rect.H`) 변환과 상단 신호등(Traffic Lights) 영역 비침범 보장 필요 |
 | Windows 백엔드 (`ggwd` / `ggui`) | `win32_window_windows.go`가 `_WS_CLIPSIBLINGS \| _WS_CLIPCHILDREN` 스타일로 창 생성. 드래그 초기화 시 `OleInitialize(0)`(STA) 호출. `ggui/internal/platform/win32`에 순수 Go COM 패턴 존재 | 부모 `HWND` 클리핑이 이미 준비됨. WebView2 초기화 전 메인 스레드 STA 보장과 HiDPI 물리 픽셀 변환(`DIP * Scale`)만 맞추면 됨 |
-| Linux 백엔드 (`ggwd v0.2.2`) | `GGWD_PLATFORM=auto`(기본값)는 `DISPLAY`가 함께 있는 하이브리드 세션(XWayland 포함)에서 **X11**, `DISPLAY`가 없는 순수 Wayland 세션에서 **네이티브 Wayland**를 선택 | X11 단일 가정 불가. 특히 인프로세스 GTK는 `ggwd` 이벤트 루프·Xlib 스레드·EGL 컨텍스트와 충돌 위험이 크므로 프로세스 격리 또는 오프스크린 전략을 우선 검토해야 함 |
-| `ggui` 프레임·합성 (`v0.19.2`) | `drawWhole` 외에 스크롤 국소 렌더링(`containedDamage`), 애니메이션 부분 렌더링(`drawPartial`), 변경 없음 스킵(`skipFrame`) 동작. 팝업(`PopupWidget`)은 `Canvas.Overlay`로 최상단에 페인트되고, 입력 영역은 `in.regions`(`hitRegion` 슬라이스)에 페인트 순서대로 기록됨 | Mako의 20여 개 모달·팔레트·토스트([view.go](../../internal/app/gui/view.go))와 `PopupWidget`이 모두 GPU 캔버스에 그려짐. `in.regions` 순서와 `focusScope`를 이용하면 **프레임워크가 WebView 가림 여부를 자동 판별**할 수 있음 |
+| Linux 백엔드 (`ggwd v0.8.2`) | `GGWD_PLATFORM=auto`(기본값)는 `DISPLAY`가 함께 있는 하이브리드 세션(XWayland 포함)에서 **X11**, `DISPLAY`가 없는 순수 Wayland 세션에서 **네이티브 Wayland**를 선택 | X11 단일 가정 불가. 특히 인프로세스 GTK는 `ggwd` 이벤트 루프·Xlib 스레드·EGL 컨텍스트와 충돌 위험이 크므로 프로세스 격리 또는 오프스크린 전략을 우선 검토해야 함 |
+| `ggui` 프레임·합성 (`v0.30.0`) | `drawWhole` 외에 스크롤 국소 렌더링(`containedDamage`), 애니메이션 부분 렌더링(`drawPartial`), 변경 없음 스킵(`skipFrame`) 동작. 팝업(`PopupWidget`)은 `Canvas.Overlay`로 최상단에 페인트되고, 입력 영역은 `in.regions`(`hitRegion` 슬라이스)에 페인트 순서대로 기록됨 | Mako의 20여 개 모달·팔레트·토스트([view.go](../../internal/app/gui/view.go))와 `PopupWidget`이 모두 GPU 캔버스에 그려짐. `in.regions` 순서와 `focusScope`를 이용하면 **프레임워크가 WebView 가림 여부를 자동 판별**할 수 있음 |
 | Mako 워크스페이스 & 터널 | 탭은 세션 외에 `doc\x00`, `diff\x00`, `ptab\x00` 접두사로 구분. `isOpenTransient`([workspace.go](../../internal/app/gui/workspace.go))가 윈도우 로컬 탭을 CRDT 동기화 대상에서 제외. `openWeb(node, raw)`([tunnel.go](../../internal/app/gui/tunnel.go))가 원격 `localhost` 포트를 로컬 루프백으로 자동 포워딩 | 브라우저 탭(`web\x00`)은 `isOpenTransient`로 분류해 동적 터널 포트·로컬 주소가 다른 기기 CRDT를 오염시키지 않게 하고, `openWeb`과 직결해 원격 개발 서버를 즉시 인앱 프리뷰로 연결 가능 |
 | 아티팩트 계획과의 경계 | [artifacts-plan.md](artifacts-plan.md)에서 일반 개발 서버/파일 미리보기(Browser pane)와 버전 관리되는 Isolated artifact viewer를 구분함 | 본 계획의 WebView 인프라를 공유하되, **일반 브라우저 프로필(영속 세션)**과 **격리 뷰어 프로필(비영속·무권한 샌드박스)**을 컨트롤러 옵션 수준에서 분리 설계함 |
 
