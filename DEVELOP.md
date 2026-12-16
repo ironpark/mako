@@ -45,8 +45,12 @@ The native code mako uses is called through
 [gostty](https://github.com/ironpark/gostty), and wasmtime, through
 [wasmtime-pure-go](https://github.com/ironpark/wasmtime-pure-go), each embed
 their shared library for macOS, Linux and Windows on x86-64 and arm64 and
-unpack it into the user cache on first use; macOS's Dock badge goes through
-the Objective-C runtime.
+unpack it into the user cache on first use. For macOS app bundles, `make app`
+and the release build instead place both libraries in `Contents/Frameworks`
+and sign them with the app. The GUI and daemon load those copies directly
+so the hardened runtime can verify their signatures. Only `mako-gui` and
+`makod` receive the executable memory entitlement for Wasmtime. macOS's
+Dock badge goes through the Objective-C runtime.
 
 | Target | |
 |---|---|

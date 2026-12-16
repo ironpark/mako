@@ -2,6 +2,7 @@ package termview
 
 import (
 	"runtime"
+	"sync"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggwd"
@@ -12,14 +13,15 @@ import (
 // codes -- ggfx's String is the code with the letters' "Key" prefix dropped
 // -- so the table is a translation rather than a list kept in step by hand.
 func terminalKey(k ggui.KeyboardKey) (input.Key, bool) {
-	if int(k) >= 0 && int(k) < len(keyTable) {
-		named := keyTable[k]
+	table := keyTable()
+	if int(k) >= 0 && int(k) < len(table) {
+		named := table[k]
 		return named, named != input.KeyUnidentified
 	}
 	return input.KeyUnidentified, false
 }
 
-var keyTable = func() []input.Key {
+var keyTable = sync.OnceValue(func() []input.Key {
 	table := make([]input.Key, ggwd.KeyMax+1)
 	for k := ggwd.Key(0); k <= ggwd.KeyMax; k++ {
 		name := k.String()
@@ -31,7 +33,7 @@ var keyTable = func() []input.Key {
 		}
 	}
 	return table
-}()
+})
 
 // altMakesText reports whether Option/Alt produces characters, as it does on
 // a Mac keyboard: there an Alt+letter arrives as text and is sent as such.

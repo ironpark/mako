@@ -31,7 +31,7 @@ runs:
       with:
         path: ${{ steps.paths.outputs.modules }}
         prefix: ${{ steps.paths.outputs.prefix }}-modules
-        generation: ${{ hashFiles('go.sum', 'app/mobile/go.sum') }}
+        generation: ${{ hashFiles('go.sum', 'app/mobile/go.sum', 'release/toolchain.env') }}
         writer: ${{ inputs.save == 'true' && inputs.build == 'linux' }}
     - if: inputs.build != ''
       uses: ./.github/actions/go-cache

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/core"
+	"github.com/ironpark/mako/internal/agent/kitty"
 	"github.com/ironpark/mako/internal/app/ahp"
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/sys/crashdump"
@@ -37,6 +38,10 @@ func main() {
 func runMain() int {
 	if daemon.HookMain() {
 		return 0
+	}
+	if err := kitty.LoadError(); err != nil {
+		fmt.Fprintln(os.Stderr, "makod: loading gostty:", err)
+		return 1
 	}
 	var (
 		listen              = flag.String("listen", "", "IVNP listen address, host:port (default from config)")

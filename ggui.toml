@@ -15,12 +15,14 @@ output = "bin"
 [[build.binaries]]
 name = "makod"
 package = "./cmd/makod"
+macos_entitlements = "release/wasmtime.entitlements"
 
 [[build.binaries]]
 name = "mako-core"
 package = "./cmd/mako-core"
 
 [macos]
+entitlements = "release/wasmtime.entitlements"
 category = "public.app-category.developer-tools"
 
 [macos.plist]

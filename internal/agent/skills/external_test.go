@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent/core"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 )
 
 type isolatedExtEnv struct {
@@ -906,8 +907,13 @@ func TestRelativeMakoHomeAndStableCoreLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantStableBin := filepath.Join(absMakoHome, "run", "cores", "bin", core.StableName())
-	wantSock := filepath.Join(absMakoHome, "run", "hooks.sock")
+	// Long temporary paths can put Unix sockets outside MAKO_HOME.
+	runDir, err := makoenv.RunDirPath(absMakoHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStableBin := filepath.Join(runDir, "cores", "bin", core.StableName())
+	wantSock := filepath.Join(runDir, "hooks.sock")
 	text := string(rawSettings)
 	if !strings.Contains(text, wantSock) {
 		t.Fatalf("settings.json did not contain absolute hooks.sock %q:\n%s", wantSock, text)

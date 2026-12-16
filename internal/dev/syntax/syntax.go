@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ironpark/mako/internal/sys/wasmrt"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 )
 
@@ -62,7 +63,7 @@ var engine *wasmtime.Engine
 // runtimeMod is the compiled tree-sitter runtime, with its table grown by
 // tableReserve. It is compiled once, by the first NewRuntime.
 var runtimeMod = sync.OnceValues(func() (*runtimeModuleInfo, error) {
-	if err := wasmtime.LoadError(); err != nil {
+	if err := wasmrt.LoadError(); err != nil {
 		return nil, err
 	}
 	engine = wasmtime.NewEngine()

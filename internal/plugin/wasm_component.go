@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ironpark/mako/internal/sys/wasmrt"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -34,7 +35,7 @@ const wasmEpochTick = 10 * time.Millisecond
 // the epoch periodically; each in-flight call also bumps the epoch immediately
 // when its budget/context cancels.
 var sharedWasmEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
-	if err := wasmtime.LoadError(); err != nil {
+	if err := wasmrt.LoadError(); err != nil {
 		return nil, fmt.Errorf("wasmtime unavailable: %w", err)
 	}
 	cfg := wasmtime.NewConfig()

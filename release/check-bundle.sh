@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks the macOS .app bundle ggui build produced against ggui.toml (or a
 # generated release config): bundle identifier, bundle version, code signature,
-# executable, and native Zig graphics driver library.
+# executable, and native libraries.
 set -eu
 
 out="${1:-bin}"
@@ -24,6 +24,8 @@ section_field() {
 name=$(section_field app name)
 id=$(section_field app id)
 version="${3:-$(section_field app version)}"
+arch=${4:-}
+[ "$arch" != amd64 ] || arch=x86_64
 renderer=$(section_field build renderer)
 app="$out/$name.app"
 plist="$app/Contents/Info.plist"
@@ -53,6 +55,10 @@ makod="$app/Contents/MacOS/makod"
 mako_core="$app/Contents/MacOS/mako-core"
 [ -x "$mako_core" ] || fail "no bundled core executable at $mako_core"
 
+for lib in libgostty_zigo.dylib libwasmtime.dylib; do
+	[ -f "$app/Contents/Frameworks/$lib" ] || fail "missing Contents/Frameworks/$lib"
+done
+
 if [ "$renderer" = "zig" ]; then
 	[ -f "$app/Contents/Frameworks/libggfx_driver.dylib" ] || fail "the bundle has no Contents/Frameworks/libggfx_driver.dylib"
 fi
@@ -60,6 +66,20 @@ fi
 if command -v codesign >/dev/null 2>&1; then
 	codesign --verify --deep --strict "$app" ||
 		fail "codesign --verify --deep --strict failed for $app"
+
+	for binary in "$exe" "$makod" "$mako_core" "$app"/Contents/Frameworks/*.dylib; do
+		if [ -n "$arch" ]; then
+			lipo "$binary" -verify_arch "$arch" || fail "$binary lacks the $arch slice"
+		fi
+		ents=$(codesign -d --entitlements - --xml "$binary" 2>/dev/null) || fail "cannot inspect $binary"
+		case "$binary" in
+		"$exe"|"$makod")
+			printf '%s' "$ents" | tr -d '[:space:]' | grep -Fq '<key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>' ||
+				fail "missing Wasmtime executable memory entitlement on $binary" ;;
+		*)
+			[ -z "$ents" ] || fail "unexpected entitlements on $binary" ;;
+		esac
+	done
 fi
 
 echo "check-bundle: $name $version ($id)"

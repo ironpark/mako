@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/sys/wasmrt"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 )
 
@@ -41,7 +42,7 @@ var engine *wasmtime.Engine
 
 // compiled is RaTeX compiled, which takes a while, once.
 var compiled = sync.OnceValues(func() (*wasmtime.Module, error) {
-	if err := wasmtime.LoadError(); err != nil {
+	if err := wasmrt.LoadError(); err != nil {
 		return nil, err
 	}
 	cfg := wasmtime.NewConfig()

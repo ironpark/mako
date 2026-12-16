@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/sys/wasmrt"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 
 	"github.com/ironpark/mako/internal/dev/zed"
@@ -58,7 +59,7 @@ const (
 // it fails when wasmtime's library cannot be loaded. Epoch interruption
 // and stack bounds are enabled so misbehaving guests can be preempted.
 var sharedEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
-	if err := wasmtime.LoadError(); err != nil {
+	if err := wasmrt.LoadError(); err != nil {
 		return nil, err
 	}
 	cfg := wasmtime.NewConfig()

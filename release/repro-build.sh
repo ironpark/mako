@@ -328,7 +328,7 @@ package)
 
 	run_ggui() {
 		env -i \
-			PATH="$ggui_dir:$gobin_dir:/usr/local/bin:/usr/bin:/bin" \
+			PATH="$ggui_dir:$gobin_dir:/usr/local/bin:/usr/bin:/bin:/usr/sbin" \
 			HOME="$home_dir" \
 			TMPDIR="$tmp_dir" \
 			LC_ALL=C \
@@ -372,8 +372,13 @@ package)
 	macos)
 		(
 			cd "$repo_root"
-			run_ggui build --target macos --dmg --config "$cfg_file" --version "$bver" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
-			"$repo_root/release/check-bundle.sh" "$outdir_abs" "$cfg_file" "$bver"
+			libs=$(mktemp -d)
+			trap 'rm -rf "$libs"' EXIT
+			GOWORK=off GOENV=off GOTOOLCHAIN="$toolchain" GOPROXY="$goproxy" GOSUMDB="$gosumdb" "$go_bin" run -mod=readonly ./release/macos-libs.go "$arch" "$libs"
+			run_ggui build --target macos --tags gostty_noembed,wasmtime_noembed \
+				--dylib "$libs/libgostty_zigo.dylib" --dylib "$libs/libwasmtime.dylib" \
+				--dmg --config "$cfg_file" --version "$bver" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
+			"$repo_root/release/check-bundle.sh" "$outdir_abs" "$cfg_file" "$bver" "$arch"
 		)
 		verify_binary "$outdir_abs/$app_name.app/Contents/MacOS/mako-gui" darwin "$arch"
 		verify_binary "$outdir_abs/$app_name.app/Contents/MacOS/makod" darwin "$arch"

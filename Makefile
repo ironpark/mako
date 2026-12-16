@@ -33,7 +33,10 @@ GGUI ?= go run github.com/ironpark/ggui/cmd/ggui@$(GGUI_CLI_VERSION)
 APP_VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+){0,2}' | head -n 1)
 
 app:
-	$(GGUI) build --target macos $(if $(APP_VERSION),--version "$(APP_VERSION)") --out bin --ldflags "$(LDFLAGS)" ./cmd/mako-gui
+	go run ./release/macos-libs.go "$$(go env GOARCH)" bin/macos-libs
+	$(GGUI) build --target macos --tags gostty_noembed,wasmtime_noembed \
+		--dylib bin/macos-libs/libgostty_zigo.dylib --dylib bin/macos-libs/libwasmtime.dylib \
+		$(if $(APP_VERSION),--version "$(APP_VERSION)") --out bin --ldflags "$(LDFLAGS)" ./cmd/mako-gui
 
 # dev runs the desktop app with the ggui command, rebuilding and restarting
 # it whenever its code changes.

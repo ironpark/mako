@@ -309,6 +309,41 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Verify both disk images after cross-signing on Linux and run the native one.
+  smoke-macos:
+    needs: [prepare, build-macos]
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-macos-*
+          path: dist
+          merge-multiple: true
+      - name: Verify signatures, entitlements and startup
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          APP_NAME: ${{ needs.prepare.outputs.app_name }}
+        run: |
+          version=$(printf '%s' "$VERSION" | grep -oE '^[0-9]+(\.[0-9]+){0,2}')
+          export MAKO_HOME="$RUNNER_TEMP/mako-smoke"
+          for arch in arm64 amd64; do
+            (
+              mount=$(mktemp -d)
+              hdiutil attach -readonly -nobrowse -mountpoint "$mount" "dist/mako-$VERSION-macos-$arch.dmg"
+              trap 'hdiutil detach "$mount"' EXIT
+              ./release/check-bundle.sh "$mount" ggui.toml "$version" "$arch"
+              if [ "$(uname -m)" = "${arch/amd64/x86_64}" ]; then
+                "$mount/$APP_NAME.app/Contents/MacOS/mako-gui" --help
+                "$mount/$APP_NAME.app/Contents/MacOS/makod" --version
+              fi
+            )
+          done
+
   # Builds Windows portable zips and setup installers (amd64 and arm64).
   build-windows:
     needs: prepare
@@ -492,7 +527,7 @@ jobs:
   # requests and workflow_dispatch dry runs. Holds no write permissions and
   # never mints Sigstore/GitHub attestations.
   verify-dry-run:
-    needs: [prepare, test, build-cli, build-macos, build-windows, build-linux, build-android]
+    needs: [prepare, test, build-cli, build-macos, smoke-macos, build-windows, build-linux, build-android]
     if: needs.prepare.outputs.publish_mode == 'dry-run'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -563,7 +598,7 @@ jobs:
   # verifies SLSA v1.0 build provenance via Sigstore, and publishes the GitHub
   # Release atomically. Runs strictly on v* tag pushes.
   publish:
-    needs: [prepare, test, build-cli, build-macos, build-windows, build-linux, build-android]
+    needs: [prepare, test, build-cli, build-macos, smoke-macos, build-windows, build-linux, build-android]
     if: >-
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') &&

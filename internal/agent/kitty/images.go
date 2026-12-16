@@ -28,8 +28,11 @@ import (
 // size, and decoding allocates for it before reading a pixel.
 const largestPNG = 10000 * 10000
 
+// LoadError reports why the terminal library could not be initialized.
+func LoadError() error { return loadErr }
+
 func init() {
-	if gostty.LoadError() != nil {
+	if loadErr != nil {
 		return // every call into gostty panics; the program says why itself
 	}
 	sys.OnPNGDecodeRequest(decodePNG)

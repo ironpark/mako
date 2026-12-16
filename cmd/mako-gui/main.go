@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/mako/internal/agent/kitty"
 	"github.com/ironpark/mako/internal/app/gui"
 	"github.com/ironpark/mako/internal/sys/memlimit"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -26,6 +27,10 @@ func main() {
 	// their hook or MCP server: hand those calls to makod.
 	if helperMain(os.Args[1:]) {
 		return
+	}
+	if err := kitty.LoadError(); err != nil {
+		fmt.Fprintln(os.Stderr, "mako-gui: loading gostty:", err)
+		os.Exit(1)
 	}
 	// Opened from the Finder or a desktop's menu, the app takes the login
 	// shell's PATH so it can locate makod and user tools.
