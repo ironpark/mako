@@ -94,7 +94,7 @@ func TestASoftenedBackdropIsPlacedAsTheImageIs(t *testing.T) {
 	}
 	sharp := func() *widget.AsyncImageWidget { return widget.AsyncImage(path).MaxSize(backdropMaxSize) }
 	for _, b := range []backdrop{{}, {Fit: "contain", Position: "left"}, {Width: 90, Position: "bottom-right"}, {Fit: "repeat", Position: "top-left"}} {
-		want, got := placed(sharp(), b), placed(softImage(path, b.Fit == "repeat"), b)
+		want, got := placed(sharp(), b), placed(backdropTexture(path, true, b.Fit == "repeat", ggui.Const(backdropOverlay{Enabled: true, Mode: "screen", Color: "#aa2266", Strength: 0.5})), b)
 		if got != want {
 			t.Errorf("%+v: softened it is placed at %v, the image at %v", b, got, want)
 		}
@@ -122,5 +122,97 @@ func TestWindowBackdropSurfaceFollowsTheme(t *testing.T) {
 		if got := color.RGBAModel.Convert(p.SurfaceEnv().Background()); got != pal.Surface0 {
 			t.Errorf("%s window background = %v, want %v", pal.Name, got, pal.Surface0)
 		}
+	}
+}
+
+func TestBackdropOverlayBlendsStraightChannels(t *testing.T) {
+	// The same blue tint over an opaque and a half-transparent pixel.
+	for _, tc := range []struct {
+		mode string
+		want color.RGBA
+	}{
+		{"normal", color.RGBA{0, 0, 255, 255}},
+		{"multiply", color.RGBA{0, 0, 32, 255}},
+		{"screen", color.RGBA{128, 64, 255, 255}},
+		{"overlay", color.RGBA{1, 0, 64, 255}},
+		{"soft-light", color.RGBA{64, 16, 88, 255}},
+		{"darken", color.RGBA{0, 0, 32, 255}},
+		{"lighten", color.RGBA{128, 64, 255, 255}},
+		{"difference", color.RGBA{128, 64, 223, 255}},
+	} {
+		px := image.NewRGBA(image.Rect(0, 0, 3, 1))
+		px.SetRGBA(0, 0, color.RGBA{128, 64, 32, 255})
+		px.SetRGBA(1, 0, color.RGBA{64, 32, 16, 128})
+		o := backdropOverlay{Enabled: true, Color: "#0000ff", Mode: tc.mode, Strength: 1}
+		o.apply(px)
+		if got := px.RGBAAt(0, 0); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.mode, got, tc.want)
+		}
+		if got := px.RGBAAt(1, 0); got.A != 128 || got.R > 128 || got.G > 128 || got.B > 128 {
+			t.Errorf("%s invalid premultiplied colour %v", tc.mode, got)
+		}
+		if got := px.RGBAAt(2, 0); got != (color.RGBA{}) {
+			t.Errorf("%s made transparent pixels visible", tc.mode)
+		}
+	}
+}
+
+func TestBackdropOverlayStrength(t *testing.T) {
+	px := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	original := color.RGBA{128, 0, 0, 128}
+	px.SetRGBA(0, 0, original)
+	o := backdropOverlay{Mode: "normal", Color: "#0000ff", Strength: 0.5}
+	o.apply(px)
+	if px.RGBAAt(0, 0) != original {
+		t.Fatal("disabled overlay changed the image")
+	}
+	o.Enabled = true
+	o.apply(px)
+	if got := px.RGBAAt(0, 0); got != (color.RGBA{64, 0, 64, 128}) {
+		t.Fatalf("half strength on translucent red: %v", got)
+	}
+}
+
+func TestBackdropOverlayControls(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	path := filepath.Join(t.TempDir(), "image.png")
+	if err := writeGradient(path, color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}); err != nil {
+		t.Fatal(err)
+	}
+	signal.Update(m.Prefs, func(p prefs) prefs { p.SessionBackdrop.Image = path; return p })
+	p := ggui.ProbeBuilder(func() ggui.Widget { return backdropPlacement(m, sessionBackdrop) }, ggui.Sz(550, 420))
+	defer p.Close()
+	p.Frame()
+	click := func(label string) {
+		t.Helper()
+		n, ok := p.Find(label)
+		if !ok {
+			t.Fatalf("missing %s in %s", label, p.Semantics().String())
+		}
+		p.Click(n.Center())
+		p.Settle(time.Second)
+	}
+	click(T("Colour overlay"))
+	p.Resize(ggui.Sz(390, 580))
+	p.Frame()
+	click(T("Blend mode"))
+	click(T("Multiply"))
+	got := signal.Peek(m.Prefs)
+	if !got.SessionBackdrop.Overlay.Enabled || got.SessionBackdrop.Overlay.Mode != "multiply" || got.WindowBackdrop.Overlay.Enabled {
+		t.Fatalf("wrong overlay %+v", got.SessionBackdrop)
+	}
+	if err := savePrefs(got); err != nil {
+		t.Fatal(err)
+	}
+	if restored := loadPrefs(); restored.SessionBackdrop != got.SessionBackdrop {
+		t.Fatalf("reload got %+v", restored.SessionBackdrop)
+	}
+	click(T("Reset"))
+	want := defaultBackdrop()
+	want.Image = path
+	if b := signal.Peek(m.Prefs).SessionBackdrop; b != want {
+		t.Fatalf("reset got %+v", b)
 	}
 }

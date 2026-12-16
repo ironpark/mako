@@ -24,6 +24,12 @@ var ForwardCompatGUIFields = []string{
 }
 
 type strictGUIBackdrop struct {
+	Overlay struct {
+		Enabled  bool    `json:"enabled"`
+		Color    string  `json:"color"`
+		Strength float64 `json:"strength"`
+		Mode     string  `json:"mode"`
+	} `json:"overlay"`
 	Image    string  `json:"image,omitempty"`
 	Opacity  float64 `json:"opacity"`
 	Fit      string  `json:"fit,omitempty"`

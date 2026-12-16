@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ironpark/ggui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -27,14 +28,15 @@ import (
 // Sizes and margins are in logical pixels; one of Width and Height alone
 // keeps the image's shape.
 type backdrop struct {
-	Image    string  `json:"image,omitempty"`
-	Opacity  float64 `json:"opacity"`
-	Fit      string  `json:"fit,omitempty"`      // one of backdropFits
-	Position string  `json:"position,omitempty"` // one of backdropPositions
-	Width    float64 `json:"width,omitempty"`
-	Height   float64 `json:"height,omitempty"`
-	MarginX  float64 `json:"margin_x,omitempty"`
-	MarginY  float64 `json:"margin_y,omitempty"`
+	Overlay  backdropOverlay `json:"overlay,omitzero"`
+	Image    string          `json:"image,omitempty"`
+	Opacity  float64         `json:"opacity"`
+	Fit      string          `json:"fit,omitempty"`      // one of backdropFits
+	Position string          `json:"position,omitempty"` // one of backdropPositions
+	Width    float64         `json:"width,omitempty"`
+	Height   float64         `json:"height,omitempty"`
+	MarginX  float64         `json:"margin_x,omitempty"`
+	MarginY  float64         `json:"margin_y,omitempty"`
 }
 
 // The ways an image fills its room, and the places it can sit in it, in
@@ -54,6 +56,7 @@ const maxBackdropLength = 4000
 
 // normalized is b with a fit and position it knows, and lengths in bounds.
 func (b backdrop) normalized() backdrop {
+	b.Overlay = b.Overlay.normalized()
 	b.Opacity = min(max(b.Opacity, 0), 1)
 	if !slices.Contains(backdropFits, b.Fit) {
 		b.Fit = "cover"
@@ -77,7 +80,9 @@ const (
 )
 
 // defaultBackdrop is a slot's settings before the user changes them.
-func defaultBackdrop() backdrop { return backdrop{Opacity: defaultBackdropOpacity}.normalized() }
+func defaultBackdrop() backdrop {
+	return backdrop{Opacity: defaultBackdropOpacity, Overlay: backdropOverlay{Strength: 0.4}}.normalized()
+}
 
 func (s backdropSlot) of(p *prefs) *backdrop {
 	if s == sessionBackdrop {
@@ -95,7 +100,7 @@ const backdropMaxSize = 3840
 // workspace's and the sidebar's fills inside child turn clear, so the image
 // shows through them once, however they nest. Without an image child is
 // as it was; it is never rebuilt, so a terminal in it keeps its state.
-// While soft holds the image is the softened copy of it; see softImage.
+// While soft holds the image is the softened copy of it; see soften.
 func backdropped(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Readable[bool]) ggui.Widget {
 	image := ggui.Map(m.Prefs, func(p prefs) string { return slot.of(&p).Image })
 	return surface.Widget(&backdropView{
@@ -124,7 +129,8 @@ func backdropScrim(m *model, slot backdropSlot) ggui.Widget {
 func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readable[bool]) ggui.Widget {
 	placement := ggui.Map(m.Prefs, func(p prefs) backdrop {
 		b := *slot.of(&p)
-		b.Opacity = 0 // the scrim's
+		b.Opacity = 0                 // the scrim's
+		b.Overlay = backdropOverlay{} // the texture's
 		return b
 	})
 	return ggui.Reactive(func() ggui.Widget {
@@ -132,12 +138,8 @@ func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readabl
 		if b.Image == "" {
 			return widget.EmptyBox()
 		}
-		var img *widget.AsyncImageWidget
-		if path := fsutil.ExpandHome(b.Image); signal.Get(soft) {
-			img = softImage(path, b.Fit == "repeat")
-		} else {
-			img = widget.AsyncImage(path).MaxSize(backdropMaxSize)
-		}
+		overlay := ggui.Map(m.Prefs, func(p prefs) backdropOverlay { return slot.of(&p).Overlay })
+		img := backdropTexture(fsutil.ExpandHome(b.Image), signal.Get(soft), b.Fit == "repeat", ggui.Debounced(overlay, 90*time.Millisecond))
 		return surface.Widget(&backdropImage{img: img.Fit(ggui.FitFill), b: b.scaled(scale), scale: scale})
 	})
 }

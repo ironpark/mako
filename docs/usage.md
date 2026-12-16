@@ -440,6 +440,13 @@ and `trigger_client_action` tools, governed by the same opt-in check.
 - **Command palette** (⌘K), **go to file** (⌘P), customizable **key sequences
   and modal key modes** (`ctrl+b>c`, pane-resize modes), and English and Korean
   interfaces with light and dark themes.
+- **Background images.** In **Settings → Appearance → Background**, choose
+  an image for the window or for sessions. Turn on **Overlay**, enter a
+  colour such as `#24324a`, and choose a blend mode. Try **Multiply** to
+  darken a bright picture or **Screen** to brighten a dark one.
+  **Strength** controls the tint. **Opacity** controls how much of the
+  resulting image shows through the theme. **Reset** keeps the image and
+  restores its default settings.
 - **Remote SSH hosts.** Connect to any Linux or macOS server over OpenSSH
   directly from the New Session **Environment** picker (**Add SSH host…**) or
   **Settings ▸ Nodes**. Mako reads your `~/.ssh/config` aliases (including

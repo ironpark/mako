@@ -1,10 +1,8 @@
 package gui
 
 import (
-	"context"
 	"image"
 
-	"github.com/ironpark/ggui/widget"
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -24,23 +22,6 @@ const (
 	softRadius     = 4
 	softTileRadius = 15
 )
-
-// softImage is the softened copy of the image at path: the tile of it, to
-// be repeated, or the whole picture. The cache keys an image by its source
-// alone, so the copies have sources of their own, which no path is.
-func softImage(path string, tile bool) *widget.AsyncImageWidget {
-	src, side := "soft\x00"+path, softSide
-	if tile {
-		src, side = "soft tile\x00"+path, backdropMaxSize
-	}
-	return widget.AsyncImage(src).MaxSize(side).Loader(func(ctx context.Context, _ string) (image.Image, error) {
-		img, err := widget.LoadImage(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		return soften(img, tile), nil
-	})
-}
 
 // soften returns img blurred. A tile is no larger than a background is
 // drawn from and blurred round its edges, so that its copies still meet
