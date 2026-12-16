@@ -21,7 +21,7 @@ Mako 데스크톱 앱(`mako-gui`)에 각 OS의 기본 WebView(`WKWebView`, `WebV
 | Windows 백엔드 (`ggwd` / `ggui`) | `win32_window_windows.go`가 `_WS_CLIPSIBLINGS \| _WS_CLIPCHILDREN` 스타일로 창 생성. 드래그 초기화 시 `OleInitialize(0)`(STA) 호출. `ggui/internal/platform/win32`에 순수 Go COM 패턴 존재 | 부모 `HWND` 클리핑이 이미 준비됨. WebView2 초기화 전 메인 스레드 STA 보장과 HiDPI 물리 픽셀 변환(`DIP * Scale`)만 맞추면 됨 |
 | Linux 백엔드 (`ggwd v0.8.2`) | `GGWD_PLATFORM=auto`(기본값)는 `WAYLAND_DISPLAY`(또는 `WAYLAND_SOCKET`)가 있으면 `DISPLAY`가 함께 있는 하이브리드 세션(XWayland 포함)에서도 **네이티브 Wayland**를 선택(`waylandDefaultInHybrid = true`, `internal/glfw/platform_linbsd.go`). **X11**은 Wayland가 없는 세션, Wayland 초기화 실패 시 폴백, `GGWD_PLATFORM=x11` 지정 시에만 선택 | X11 단일 가정 불가. 최신 GNOME/KDE 기본 세션 대부분은 `PlatformWayland`로 동작한다. 특히 인프로세스 GTK는 `ggwd` 이벤트 루프·Xlib 스레드·EGL 컨텍스트와 충돌 위험이 크므로 프로세스 격리 또는 오프스크린 전략을 우선 검토해야 함 |
 | `ggui` 프레임·합성 (`v0.30.0`) | `drawWhole` 외에 스크롤 국소 렌더링(`containedDamage`), 애니메이션 부분 렌더링(`drawPartial`), 변경 없음 스킵(`skipFrame`) 동작. 팝업(`PopupWidget`)은 `Canvas.Overlay`로 최상단에 페인트되고, 입력 영역은 `in.regions`(`hitRegion` 슬라이스)에 페인트 순서대로 기록됨 | Mako의 20여 개 모달·팔레트·토스트([view.go](../../internal/app/gui/view.go))와 `PopupWidget`이 모두 GPU 캔버스에 그려짐. `in.regions` 순서와 `focusScope`를 이용하면 **프레임워크가 WebView 가림 여부를 자동 판별**할 수 있음 |
-| Mako 워크스페이스 & 터널 | 탭은 세션 외에 `file\x00`(문서), `diff\x00`, `ptab\x00`, `new\x00`(실행 탭) 접두사로 구분. `keptTab`([difftab.go](../../internal/app/gui/difftab.go))이 윈도우 로컬 탭을 CRDT에 쓰는 레이아웃(`workspaceDocNow`)에서 제외하고, `isOpenTransient`([workspace.go](../../internal/app/gui/workspace.go))는 원격 레이아웃을 반영할 때 아직 열려 있는 로컬 탭을 유지(`restoreTransientTabs`). `openWeb(node, raw)`([tunnel.go](../../internal/app/gui/tunnel.go))가 원격 `localhost` 포트를 로컬 루프백으로 자동 포워딩 | 브라우저 탭(`web\x00`)은 `keptTab` / `isOpenTransient`로 분류해 동적 터널 포트·로컬 주소가 다른 기기 CRDT를 오염시키지 않게 하고, `openWeb`과 직결해 원격 개발 서버를 즉시 인앱 프리뷰로 연결 가능 |
+| Mako 워크스페이스 & 터널 | 탭은 세션 외에 `file\x00`(문서), `diff\x00`, `ptab\x00`, `new\x00`(실행 탭) 접두사로 구분. `keptTab`([difftab.go](../../internal/app/gui/difftab.go))이 윈도우 로컬 탭을 CRDT에 쓰는 레이아웃(`workspaceDocNow`)에서 제외하고, `isOpenTransient`([workspace.go](../../internal/app/gui/workspace.go))는 원격 레이아웃을 반영할 때 아직 열려 있는 로컬 탭을 유지(`restoreTransientTabs`). `openWeb(node, raw)`([tunnel.go](../../internal/app/gui/tunnel.go))는 원격 노드의 루프백 URL만 로컬 루프백으로 자동 포워딩하고, 이 기기(`onThisMachine`)의 URL, 비루프백 URL, 전송 불가 노드는 모두 `openExternal`로 OS 브라우저에 넘김 | 브라우저 탭(`web\x00`)은 `keptTab` / `isOpenTransient`로 분류해 동적 터널 포트·로컬 주소가 다른 기기 CRDT를 오염시키지 않게 하고, `openWeb`과 직결해 원격 개발 서버를 즉시 인앱 프리뷰로 연결 가능 |
 | 아티팩트 계획과의 경계 | [artifacts-plan.md](artifacts-plan.md)에서 일반 개발 서버/파일 미리보기(Browser pane)와 버전 관리되는 Isolated artifact viewer를 구분함 | 본 계획의 WebView 인프라를 공유하되, **일반 브라우저 프로필(영속 세션)**과 **격리 뷰어 프로필(비영속·무권한 샌드박스)**을 컨트롤러 옵션 수준에서 분리 설계함 |
 
 ---
@@ -282,8 +282,9 @@ Linux 패키지(`ggui.toml`의 `recommends_deb` / `recommends_rpm`)에는 `libwe
   - 우측 액션: 확대/축소 리셋, DevTools 열기(` F12` / `Cmd+Opt+I`), 외부 기본 브라우저로 열기 버튼
   - 하단 2px 로딩 진행률 바(`Progress()`)
 - **`openWeb(node, raw)` ([tunnel.go](../../internal/app/gui/tunnel.go)) 확장**:
-  - 터미널 링크([termlinks.go](../../internal/app/gui/termlinks.go))나 채팅 마크다운 링크 클릭 시 호출되는 `openWeb`에 환경설정 `OpenLinksIn: "in-app" | "loopback-only" | "external"`을 도입한다.
+  - 터미널 링크([termlinks.go](../../internal/app/gui/termlinks.go))나 채팅·문서 마크다운 링크([mdhost.go](../../internal/app/gui/mdhost.go)) 클릭 시 호출되는 `openWeb`에 환경설정 `OpenLinksIn: "in-app" | "loopback-only" | "external"`을 도입한다.
   - 기본값 추천은 **`"loopback-only"`**: 로컬/원격 세션이 띄운 개발 서버(`localhost`, `127.0.0.1`, `0.0.0.0`, `.localhost`)는 자동으로 터널링 후 Mako 인앱 브라우저 탭으로 열고, 일반 외부 웹 링크(`github.com` 등)는 사용자의 OS 기본 브라우저(기존 로그인 세션·확장 프로그램 보유)로 연다(`Cmd/Alt`+클릭으로 반대 동작 선택 가능).
+  - 현재 `openWeb`은 이 기기의 루프백 URL을 터널 없이 바로 `openExternal`로 넘기므로, 인앱으로 열려면 터널 분기 앞에 로컬 노드용 인앱 분기를 새로 추가해야 한다. 루프백 판별은 기존 `openforward.IsLoopbackHost`(`localhost`, `.localhost`, 루프백·미지정 IP)를 그대로 쓴다.
 
 ### 5.4 데이터 저장소 격리 및 보안 경계 ([artifacts-plan.md](artifacts-plan.md) 정합성)
 
