@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -670,5 +671,103 @@ func TestDaemonLogInitialEmptyAndNonDefaultSocketSkipPost(t *testing.T) {
 				t.Fatalf("initial %s posted %d updates, want 0", tc.name, got)
 			}
 		})
+	}
+}
+
+// A daemon that refuses one probe is probed once more before it is taken for
+// gone: restarting it would unlink every terminal the window holds.
+func TestDaemonConfirmGoneRechecksOnlyARefusal(t *testing.T) {
+	refused := &client.UnreachableError{Err: errors.New("connect: connection refused")}
+	busy := context.DeadlineExceeded
+	for _, tc := range []struct {
+		name      string
+		probes    []error // what each probe in turn answers
+		wantCalls int
+		wantGone  bool
+	}{
+		{name: "reachable", probes: []error{nil}, wantCalls: 1},
+		{name: "busy is not gone", probes: []error{busy}, wantCalls: 1},
+		{name: "one refusal while it restarts", probes: []error{refused, nil}, wantCalls: 2},
+		{name: "refused then busy", probes: []error{refused, busy}, wantCalls: 2},
+		{name: "refused twice", probes: []error{refused, refused}, wantCalls: 2, wantGone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			var gap time.Duration
+			var last time.Time
+			err := confirmDaemonGone(t.Context(), func(context.Context) error {
+				if calls > 0 {
+					gap = time.Since(last)
+				}
+				last = time.Now()
+				calls++
+				return tc.probes[min(calls, len(tc.probes))-1]
+			}, 20*time.Millisecond)
+			if calls != tc.wantCalls {
+				t.Fatalf("probed %d times, want %d", calls, tc.wantCalls)
+			}
+			if gone := client.Unreachable(err); gone != tc.wantGone {
+				t.Fatalf("gone = %v (err %v), want %v", gone, err, tc.wantGone)
+			}
+			if calls > 1 && gap < 20*time.Millisecond {
+				t.Fatalf("rechecked after %v, want the delay first", gap)
+			}
+		})
+	}
+
+	// A caller that gives up does not wait the recheck out.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	calls := 0
+	err := confirmDaemonGone(ctx, func(context.Context) error { calls++; return refused }, time.Hour)
+	if calls != 1 || !client.Unreachable(err) {
+		t.Fatalf("cancelled: probed %d times, err %v", calls, err)
+	}
+}
+
+// A request that fails while the daemon is still there, as when it was
+// refused once during a restart of its listener, is shown: the daemon is not
+// started again and the attached terminals stay.
+func TestRecoverLocalDaemonKeepsAReachableDaemon(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Name = "recheck-host"
+	cfg.P2P.Disabled = true
+	cfg.Discovery = config.Discovery{}
+
+	bg := newTestDaemon()
+	t.Cleanup(bg.stop)
+	var spawns atomic.Int32
+	prev := SetDetachedDaemonSpawner(func(_ context.Context, _ string) error {
+		spawns.Add(1)
+		ready := make(chan string, 1)
+		bg.start(*cfg, func(a string) { ready <- a }, func(error) {})
+		<-ready
+		return nil
+	})
+	t.Cleanup(func() { SetDetachedDaemonSpawner(prev) })
+
+	m := newModel(cfg, "")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	p.Setup(func() {
+		setup(m)
+		m.start(t.Context(), p.Post)
+	})
+	defer p.Close()
+	defer m.shutdown()
+	probeUntil(t, p, "detached daemon link", func() bool {
+		s := signal.Peek(m.settings.DaemonState)
+		return s.Mode == "external" && !s.Starting && signal.Peek(m.sessions.Conn).OK
+	})
+
+	reqErr := &client.UnreachableError{Err: errors.New("connect: connection refused")}
+	var shown atomic.Bool
+	p.Post(func() { m.recoverLocalDaemon(reqErr, func() { shown.Store(true) }) })
+	probeUntil(t, p, "the error shown", shown.Load)
+	if n := spawns.Load(); n != 1 {
+		t.Fatalf("the daemon was spawned %d times, want 1", n)
+	}
+	if s := signal.Peek(m.settings.DaemonState); s.Mode != "external" || s.Starting {
+		t.Fatalf("daemon state = %+v, want the running daemon kept", s)
 	}
 }

@@ -48,12 +48,7 @@ func (m *model) applyDaemonMode() {
 		m.link.setPending()
 		m.settings.setDaemonState(func(s *daemonState) { s.Mode, s.Stopped, s.Err = "", false, "" })
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-			defer cancel()
-			c, err := client.Dial(ctx, addr)
-			if err == nil {
-				_ = c.Close()
-			}
+			err := probeDaemon(context.Background(), addr)
 			m.post(func() {
 				if signal.Peek(m.Prefs).DaemonMode != "auto" {
 					return // the setting moved on while probing
@@ -135,12 +130,9 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 	gen := m.settings.daemonGenNow()
 	post := m.post
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		defer cancel()
-		c, dialErr := client.Dial(ctx, addr)
-		if dialErr == nil {
-			_ = c.Close()
-		}
+		dialErr := confirmDaemonGone(context.Background(), func(ctx context.Context) error {
+			return probeDaemon(ctx, addr)
+		}, daemonRecheckDelay)
 		post(func() {
 			m.settings.endDaemonProbe()
 			if m.settings.daemonGenNow() != gen || signal.Peek(m.Prefs).DaemonMode != "auto" {
@@ -154,6 +146,49 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 			m.startAutoDaemon(addr)
 		})
 	}()
+}
+
+const (
+	// daemonProbeTimeout bounds one health probe of the local daemon. A
+	// daemon busy starting up, or a machine waking from sleep, can take more
+	// than a second to greet; a probe cut short there would be taken for the
+	// daemon's loss.
+	daemonProbeTimeout = 4 * time.Second
+	// daemonRecheckDelay is how long recoverLocalDaemon waits before probing
+	// once more a daemon that refused it.
+	daemonRecheckDelay = 250 * time.Millisecond
+)
+
+// probeDaemon dials the daemon at addr within daemonProbeTimeout and hangs
+// up, returning the dial's error.
+func probeDaemon(ctx context.Context, addr string) error {
+	ctx, cancel := context.WithTimeout(ctx, daemonProbeTimeout)
+	defer cancel()
+	c, err := client.Dial(ctx, addr)
+	if err == nil {
+		_ = c.Close()
+	}
+	return err
+}
+
+// confirmDaemonGone runs probe, and when it finds the daemon unreachable,
+// once more after delay. Restarting the daemon unlinks every terminal and
+// watch the window holds, so a single refused connection, as a daemon
+// re-binding its socket answers with, is not taken for its loss. It returns
+// the last probe's error.
+func confirmDaemonGone(ctx context.Context, probe func(context.Context) error, delay time.Duration) error {
+	err := probe(ctx)
+	if !client.Unreachable(err) {
+		return err
+	}
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+		return err
+	}
+	return probe(ctx)
 }
 
 // canControlExternal reports whether s refers to a local standalone daemon on

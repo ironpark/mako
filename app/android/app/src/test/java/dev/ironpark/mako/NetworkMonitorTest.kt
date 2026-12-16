@@ -159,9 +159,10 @@ class NetworkMonitorTest {
         tracker.onAvailable(TrackedNetwork(id = 1L, transport = NetworkTransport.WIFI, validated = false))
         tracker.finishStartup()
 
-        // Single active network passing captive-portal validation emits WAN up.
+        // Single active network passing captive-portal validation emits WAN up,
+        // keeping the sockets already on it.
         assertEquals(
-            listOf(NetworkChangeDispatch("up", "@wan", true)),
+            listOf(NetworkChangeDispatch("up", "@wan", false)),
             tracker.onCapabilitiesChanged(1L, NetworkTransport.WIFI, validated = true),
         )
 
@@ -370,13 +371,18 @@ class NetworkMonitorTest {
         )
 
         // When the INTERNET callback drops the VPN (for example disabling exit-node
-        // while keeping split-tunnel Tailscale connected), vpnCallback still owns 30L
-        // so dual-NIC socket binding stays deferred until vpnCallback also reports onVpnLost.
-        assertTrue(tracker.onLost(30L).isEmpty())
+        // while keeping split-tunnel Tailscale connected), the default route leaves the
+        // tunnel and connections reset; vpnCallback still owns 30L so dual-NIC socket
+        // binding stays deferred until vpnCallback also reports onVpnLost, which only
+        // refreshes topology.
+        assertEquals(
+            listOf(NetworkChangeDispatch("topology", "", true)),
+            tracker.onLost(30L),
+        )
         assertNull(tracker.selectNetworkForAddress("192.168.1.50:4243"))
         assertNull(tracker.selectNetworkForAddress("203.0.113.10:443"))
         assertEquals(
-            listOf(NetworkChangeDispatch("topology", "", true)),
+            listOf(NetworkChangeDispatch("topology", "", false)),
             tracker.onVpnLost(30L),
         )
         assertEquals(10L, tracker.selectNetworkForAddress("203.0.113.10:443"))
@@ -475,5 +481,146 @@ class NetworkMonitorTest {
             listOf(NetworkChangeDispatch("up", "", true)),
             tracker.onBlockedStatusChanged(11L, blocked = false),
         )
+    }
+
+    /** One transition from a settled starting state, and what it must dispatch. */
+    private class Transition(
+        val name: String,
+        val setup: NetworkTransitionTracker.() -> Unit,
+        val act: NetworkTransitionTracker.() -> List<NetworkChangeDispatch>,
+        val want: List<NetworkChangeDispatch>,
+        val lanAfter: Boolean,
+    )
+
+    @Test fun connectionResetsAreKeptForRouteChangesOnly() {
+        fun wifi(validated: Boolean = true) = TrackedNetwork(1L, NetworkTransport.WIFI, validated = validated)
+        fun cell(validated: Boolean = true) = TrackedNetwork(2L, NetworkTransport.CELLULAR, validated = validated)
+        val wanUp = { reset: Boolean -> listOf(NetworkChangeDispatch("up", "@wan", reset)) }
+        val topology = { reset: Boolean -> listOf(NetworkChangeDispatch("topology", "", reset)) }
+        val cases = listOf(
+            Transition(
+                "the preferred Wi-Fi passing validation keeps its sockets",
+                setup = { onAvailable(wifi(validated = false)) },
+                act = { onCapabilitiesChanged(1L, NetworkTransport.WIFI, validated = true) },
+                want = wanUp(false), lanAfter = true,
+            ),
+            Transition(
+                "the preferred cellular passing validation keeps its sockets",
+                setup = { onAvailable(cell(validated = false)) },
+                act = { onCapabilitiesChanged(2L, NetworkTransport.CELLULAR, validated = true) },
+                want = wanUp(false), lanAfter = false,
+            ),
+            Transition(
+                "validation moving the preference onto Wi-Fi resets",
+                setup = { onAvailable(wifi(validated = false)); onAvailable(cell()) },
+                act = { onCapabilitiesChanged(1L, NetworkTransport.WIFI, validated = true) },
+                want = wanUp(true), lanAfter = true,
+            ),
+            Transition(
+                "validation of a network not preferred is silent",
+                setup = { onAvailable(wifi()); onAvailable(cell(validated = false)) },
+                act = { onCapabilitiesChanged(2L, NetworkTransport.CELLULAR, validated = true) },
+                want = emptyList(), lanAfter = true,
+            ),
+            Transition(
+                "losing validation moves the preference and resets",
+                setup = { onAvailable(wifi()); onAvailable(cell()) },
+                act = { onCapabilitiesChanged(1L, NetworkTransport.WIFI, validated = false) },
+                want = listOf(NetworkChangeDispatch("topology", "@wan", true)), lanAfter = true,
+            ),
+            Transition(
+                "a split-tunnel VPN arriving keeps connections",
+                setup = { onAvailable(wifi()) },
+                act = { onVpnAvailable(30L) },
+                want = topology(false), lanAfter = true,
+            ),
+            Transition(
+                "a split-tunnel VPN leaving keeps connections",
+                setup = { onAvailable(wifi()); onVpnAvailable(30L) },
+                act = { onVpnLost(30L) },
+                want = topology(false), lanAfter = true,
+            ),
+            Transition(
+                "a full-tunnel VPN arriving resets",
+                setup = { onAvailable(wifi()) },
+                act = { onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true) },
+                want = topology(true), lanAfter = true,
+            ),
+            Transition(
+                "a split tunnel gaining an exit node resets",
+                setup = { onAvailable(wifi()); onVpnAvailable(30L) },
+                act = { onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true) },
+                want = topology(true), lanAfter = true,
+            ),
+            Transition(
+                "a full-tunnel VPN leaving resets",
+                setup = { onAvailable(wifi()); onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true) },
+                act = { onLost(30L) },
+                want = topology(true), lanAfter = true,
+            ),
+            Transition(
+                "a full tunnel seen by both callbacks resets once it leaves either way",
+                setup = {
+                    onAvailable(wifi())
+                    onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true)
+                    onVpnAvailable(30L)
+                },
+                act = { onVpnLost(30L) + onLost(30L) },
+                want = topology(true), lanAfter = true,
+            ),
+            Transition(
+                "the preferred Wi-Fi renumbering resets",
+                setup = { onAvailable(wifi()); onLinkPropertiesChanged(1L, "wlan0|4:192.168.1.10/24") },
+                act = { onLinkPropertiesChanged(1L, "wlan0|4:192.168.1.11/24") },
+                want = topology(true), lanAfter = true,
+            ),
+            Transition(
+                "losing Wi-Fi resets and leaves no LAN",
+                setup = { onAvailable(wifi()); onAvailable(cell()) },
+                act = { onLost(1L) },
+                want = listOf(NetworkChangeDispatch("down", "lan", true), NetworkChangeDispatch("topology", "@wan", true)),
+                lanAfter = false,
+            ),
+            Transition(
+                "blocking Wi-Fi resets and leaves no LAN",
+                setup = { onAvailable(wifi()); onAvailable(cell()) },
+                act = { onBlockedStatusChanged(1L, blocked = true) },
+                want = listOf(NetworkChangeDispatch("down", "lan", true), NetworkChangeDispatch("topology", "@wan", true)),
+                lanAfter = false,
+            ),
+            Transition(
+                "Wi-Fi arriving beside cellular resets and brings a LAN",
+                setup = { onAvailable(cell()) },
+                act = { onAvailable(wifi()) },
+                want = listOf(NetworkChangeDispatch("up", "", true)), lanAfter = true,
+            ),
+        )
+        for (c in cases) {
+            val tracker = NetworkTransitionTracker()
+            c.setup(tracker)
+            tracker.finishStartup()
+            assertEquals(c.name, c.want, c.act(tracker))
+            assertEquals("${c.name}: usable LAN", c.lanAfter, tracker.hasUsableLan())
+        }
+    }
+
+    @Test fun usableLanFollowsWifiAndEthernetButNotPlaceholdersOrVpns() {
+        val tracker = NetworkTransitionTracker()
+        assertFalse(tracker.hasUsableLan())
+        // A network whose capabilities are not yet known is not a LAN yet.
+        tracker.onAvailable(TrackedNetwork(1L, NetworkTransport.OTHER, hasCapabilities = false))
+        assertFalse(tracker.hasUsableLan())
+        tracker.onCapabilitiesChanged(1L, NetworkTransport.WIFI, validated = false)
+        assertTrue("an unvalidated Wi-Fi still carries multicast", tracker.hasUsableLan())
+        tracker.onVpnAvailable(30L)
+        assertTrue(tracker.hasUsableLan())
+        tracker.onBlockedStatusChanged(1L, blocked = true)
+        assertFalse(tracker.hasUsableLan())
+        tracker.onBlockedStatusChanged(1L, blocked = false)
+        tracker.onAvailable(TrackedNetwork(2L, NetworkTransport.ETHERNET, validated = true))
+        tracker.onLost(1L)
+        assertTrue(tracker.hasUsableLan())
+        tracker.clear()
+        assertFalse(tracker.hasUsableLan())
     }
 }

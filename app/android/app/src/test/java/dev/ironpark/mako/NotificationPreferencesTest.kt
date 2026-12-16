@@ -4,7 +4,6 @@ import com.google.protobuf.Timestamp
 import dev.ironpark.mako.v2.Approval
 import dev.ironpark.mako.v2.AuthError
 import dev.ironpark.mako.v2.BackgroundTask
-import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
 import org.junit.Assert.*
 import org.junit.Test
@@ -161,15 +160,6 @@ class NotificationPreferencesTest {
         // Retaining an empty session list clears entries.
         tracker.retain(emptyList())
         assertTrue(tracker.tryStart(s(1, 0, started = t2)))
-    }
-
-    @Test fun multicastLockIsOnlyNeededInForegroundOrWithoutTrustedNodes() {
-        val untrusted = Node.newBuilder().setId("n1").setTrustsUs(false).build()
-        val trusted = Node.newBuilder().setId("n2").setTrustsUs(true).build()
-        assertTrue(MeshService.needsMulticastLock(foreground = true, nodes = listOf(trusted)))
-        assertTrue(MeshService.needsMulticastLock(foreground = false, nodes = emptyList()))
-        assertTrue(MeshService.needsMulticastLock(foreground = false, nodes = listOf(untrusted)))
-        assertFalse(MeshService.needsMulticastLock(foreground = false, nodes = listOf(untrusted, trusted)))
     }
 
     @Test fun mergeSeenSessionPreservesEnrichedFieldsAndAdvancesSequenceCounters() {

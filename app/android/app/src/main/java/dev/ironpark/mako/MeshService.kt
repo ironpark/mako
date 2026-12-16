@@ -19,19 +19,25 @@ import dev.ironpark.mako.core.mobile.Mobile
 import dev.ironpark.mako.ui.label
 import dev.ironpark.mako.ui.plans
 import dev.ironpark.mako.ui.wantsSecret
-import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 
 /**
  * MeshService keeps the node running while the app is away, and says when
  * an agent on the mesh waits for an answer, or has finished. It holds the
  * Wi-Fi's multicast open for the node's mDNS, which finds the computers on
- * the network.
+ * the network, as [MulticastPolicy] says.
  */
 class MeshService : Service() {
     private var job: Job? = null
@@ -74,11 +80,10 @@ class MeshService : Service() {
 
     private fun ensureStarted() {
         val app = mako
-        if (networkMonitor == null) {
-            val monitor = AndroidNetworkMonitor(applicationContext, app.scope)
-            networkMonitor = monitor
-            Mobile.setSocketBinder(monitor.socketBinder)
-            monitor.start()
+        val monitor = networkMonitor ?: AndroidNetworkMonitor(applicationContext, app.scope).also {
+            networkMonitor = it
+            Mobile.setSocketBinder(it.socketBinder)
+            it.start()
         }
         app.mesh.start()
         if (job?.isActive != true) {
@@ -88,13 +93,7 @@ class MeshService : Service() {
                         notify(NotificationManagerCompat.from(this@MeshService), ONGOING, ongoing(it))
                     }
                 }
-                launch {
-                    combine(app.foreground, app.mesh.nodes) { fg, nodes ->
-                        needsMulticastLock(fg, nodes)
-                    }.distinctUntilChanged().collect { need ->
-                        updateMulticastLock(need)
-                    }
-                }
+                launch { holdMulticast(app, monitor) }
                 combine(app.mesh.sessions, app.foreground, app.notificationPreferences.options) { sessions, fg, options ->
                     Triple(sessions, fg, options)
                 }.collect { (sessions, fg, options) -> notice(sessions, fg, options) }
@@ -113,6 +112,51 @@ class MeshService : Service() {
                 if (lock.isHeld) lock.release()
             }
         }
+    }
+
+    /**
+     * Holds the multicast lock as [MulticastPolicy] says, until cancelled:
+     * opens a background discovery window on each change that asks for one,
+     * and lets it close after [MulticastPolicy.DISCOVERY_WINDOW_MS].
+     */
+    private suspend fun holdMulticast(app: MakoApp, monitor: AndroidNetworkMonitor) = coroutineScope {
+        val mdns = withContext(Dispatchers.IO) { mdnsEnabled() }
+        val discovering = MutableStateFlow(false)
+        var window: Job? = null
+        launch {
+            var prev: MulticastPolicy.Snapshot? = null
+            combine(monitor.hasUsableLan, app.mesh.nodes, MulticastPolicy::snapshot)
+                .distinctUntilChanged()
+                .collect { next ->
+                    if (MulticastPolicy.opensWindow(prev, next)) {
+                        window?.cancel()
+                        discovering.value = true
+                        window = launch {
+                            delay(MulticastPolicy.DISCOVERY_WINDOW_MS)
+                            discovering.value = false
+                        }
+                    }
+                    prev = next
+                }
+        }
+        try {
+            combine(app.foreground, monitor.hasUsableLan, discovering) { fg, lan, finding ->
+                MulticastPolicy.holds(mdns, lan, fg, finding)
+            }.distinctUntilChanged().collect { updateMulticastLock(it) }
+        } finally {
+            updateMulticastLock(false)
+        }
+    }
+
+    /** Whether the node's saved configuration runs mDNS; Mesh keeps it under files/mako. */
+    private fun mdnsEnabled(): Boolean {
+        val config = File(File(filesDir, "mako"), "config.json")
+        val json = try {
+            config.takeIf { it.isFile }?.readText()
+        } catch (_: IOException) {
+            null
+        }
+        return MulticastPolicy.mdnsEnabled(json)
     }
 
     private fun updateMulticastLock(acquire: Boolean) {
@@ -255,13 +299,6 @@ class MeshService : Service() {
         private const val LINK = "link"
         private const val AGENTS = "agents"
         private const val ACTION_STOP = "dev.ironpark.mako.STOP"
-
-        /**
-         * Holds the Wi-Fi multicast lock only while the app is foregrounded or
-         * no trusted computer is linked yet (still discovering peers via mDNS).
-         */
-        internal fun needsMulticastLock(foreground: Boolean, nodes: List<Node>): Boolean =
-            foreground || nodes.none { it.trustsUs }
 
         /**
          * The decisions an approval's notice offers, as its actions: allow

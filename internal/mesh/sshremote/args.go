@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -375,20 +374,6 @@ func expandLocalHome(p string) string {
 		}
 	}
 	return p
-}
-
-// CloseControlMaster cleanly tears down a multiplexed SSH ControlMaster socket
-// if one exists at controlPath.
-func CloseControlMaster(h config.SSHHost, controlPath string) {
-	if controlPath == "" || runtime.GOOS == "windows" {
-		return
-	}
-	if _, err := os.Stat(controlPath); err != nil {
-		return
-	}
-	args := []string{"-S", controlPathArg(controlPath), "-O", "exit", "--", Target(h)}
-	_ = safeexec.Run(exec.Command(SSHBinary, args...))
-	_ = os.Remove(controlPath)
 }
 
 // CleanSSHError distills verbose OpenSSH stderr into a concise single-line

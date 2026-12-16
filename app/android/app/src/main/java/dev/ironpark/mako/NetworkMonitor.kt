@@ -16,6 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -151,25 +154,36 @@ internal class NetworkTransitionTracker {
         startupSettled = true
     }
 
+    /**
+     * A VPN carrying NET_CAPABILITY_INTERNET (full tunnel, or an exit node)
+     * takes the default route: every connection must move onto it, so its
+     * arrival resets connections even when the split-tunnel callback already
+     * tracks the same network.
+     */
     private fun onInternetVpnAvailable(id: Long): List<NetworkChangeDispatch> {
         tracked.remove(id)
-        val wasTracked = isVpnTracked(id)
-        internetVpns.add(id)
-        if (wasTracked || !startupSettled || tracked.values.none { it.isUsable() }) {
+        val added = internetVpns.add(id)
+        if (!added || !startupSettled || tracked.values.none { it.isUsable() }) {
             return emptyList()
         }
         return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
     }
 
+    /** The default route leaves the tunnel: connections move back off it. */
     private fun onInternetVpnLost(id: Long): List<NetworkChangeDispatch> {
         tracked.remove(id)
         val removed = internetVpns.remove(id)
-        if (!removed || isVpnTracked(id) || !startupSettled || tracked.values.none { it.isUsable() }) {
+        if (!removed || !startupSettled || tracked.values.none { it.isUsable() }) {
             return emptyList()
         }
         return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
     }
 
+    /**
+     * A split-tunnel VPN (such as Tailscale without an exit node) leaves the
+     * default route where it was: connections on the physical networks keep
+     * working, so its arrival only asks for a topology refresh.
+     */
     @Synchronized
     fun onVpnAvailable(id: Long): List<NetworkChangeDispatch> {
         tracked.remove(id)
@@ -178,7 +192,7 @@ internal class NetworkTransitionTracker {
         if (wasTracked || !startupSettled || tracked.values.none { it.isUsable() }) {
             return emptyList()
         }
-        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", false))
     }
 
     @Synchronized
@@ -188,8 +202,12 @@ internal class NetworkTransitionTracker {
         if (!removed || isVpnTracked(id) || !startupSettled || tracked.values.none { it.isUsable() }) {
             return emptyList()
         }
-        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", false))
     }
+
+    /** Whether a usable Wi-Fi or Ethernet network, where mDNS can work, is up. */
+    @Synchronized
+    fun hasUsableLan(): Boolean = hasUsableLanNetwork()
 
     @Synchronized
     fun onAvailable(network: TrackedNetwork): List<NetworkChangeDispatch> {
@@ -244,7 +262,9 @@ internal class NetworkTransitionTracker {
         val nextPreferred = preferredInternetNetwork()?.id
         if (validated && !prev.validated) {
             if (nextPreferred == id) {
-                return listOf(NetworkChangeDispatch(KIND_UP, WAN_NETWORKS, true))
+                // The network already preferred merely passing validation keeps
+                // every socket where it is: only a switch onto it resets them.
+                return listOf(NetworkChangeDispatch(KIND_UP, WAN_NETWORKS, resetConnections = prevPreferred != id))
             }
             if (nextPreferred != prevPreferred) {
                 return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, WAN_NETWORKS, true))
@@ -705,6 +725,20 @@ internal class AndroidNetworkMonitor(
     @Volatile
     private var vpnRegistered = false
 
+    private val _hasUsableLan = MutableStateFlow(false)
+
+    /**
+     * Whether a usable Wi-Fi or Ethernet network is up, where multicast, and so
+     * mDNS discovery, can reach other computers.
+     */
+    val hasUsableLan: StateFlow<Boolean> = _hasUsableLan.asStateFlow()
+
+    /** Hands the tracker's transitions to Go and republishes LAN usability. */
+    private fun dispatch(events: List<NetworkChangeDispatch>) {
+        _hasUsableLan.value = tracker.hasUsableLan()
+        forwarder?.submit(events)
+    }
+
     val socketBinder: SocketBinder = object : SocketBinder {
         override fun bindSocket(fd: Int, network: String?, address: String?) {
             if (!registered) return
@@ -745,25 +779,28 @@ internal class AndroidNetworkMonitor(
                 transport = NetworkTransport.OTHER,
                 hasCapabilities = false,
             )
-            forwarder?.submit(tracker.onAvailable(placeholder))
+            dispatch(tracker.onAvailable(placeholder))
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             if (!registered) return
             val id = network.networkHandle
             val transport = classifyTransport(networkCapabilities)
+            // This callback asks for NET_CAPABILITY_INTERNET: a VPN delivered
+            // here carries the default route, which the tracker handles as a
+            // full tunnel.
             if (transport == NetworkTransport.VPN) {
                 networks.remove(id)
-                forwarder?.submit(tracker.onVpnAvailable(id))
-                return
+            } else {
+                networks[id] = network
             }
-            networks[id] = network
-            val events = tracker.onCapabilitiesChanged(
-                id = id,
-                transport = transport,
-                validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            dispatch(
+                tracker.onCapabilitiesChanged(
+                    id = id,
+                    transport = transport,
+                    validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                )
             )
-            forwarder?.submit(events)
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
@@ -771,28 +808,29 @@ internal class AndroidNetworkMonitor(
             val id = network.networkHandle
             if (!networks.containsKey(id)) return
             val meta = extractLinkMetadata(linkProperties)
-            val events = tracker.onLinkPropertiesChanged(
-                id = id,
-                linkSignature = meta.signature,
-                hasIPv4 = meta.hasIPv4,
-                hasIPv6 = meta.hasIPv6,
-                lanSubnets = meta.lanSubnets,
+            dispatch(
+                tracker.onLinkPropertiesChanged(
+                    id = id,
+                    linkSignature = meta.signature,
+                    hasIPv4 = meta.hasIPv4,
+                    hasIPv6 = meta.hasIPv6,
+                    lanSubnets = meta.lanSubnets,
+                )
             )
-            forwarder?.submit(events)
         }
 
         override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
             if (!registered) return
             val id = network.networkHandle
             if (!networks.containsKey(id)) return
-            forwarder?.submit(tracker.onBlockedStatusChanged(id, blocked))
+            dispatch(tracker.onBlockedStatusChanged(id, blocked))
         }
 
         override fun onLost(network: Network) {
             if (!registered) return
             val id = network.networkHandle
             networks.remove(id)
-            forwarder?.submit(tracker.onLost(id))
+            dispatch(tracker.onLost(id))
         }
     }
 
@@ -803,14 +841,14 @@ internal class AndroidNetworkMonitor(
             if (!registered) return
             val id = network.networkHandle
             networks.remove(id)
-            forwarder?.submit(tracker.onVpnAvailable(id))
+            dispatch(tracker.onVpnAvailable(id))
         }
 
         override fun onLost(network: Network) {
             if (!registered) return
             val id = network.networkHandle
             networks.remove(id)
-            forwarder?.submit(tracker.onVpnLost(id))
+            dispatch(tracker.onVpnLost(id))
         }
     }
 
@@ -819,6 +857,7 @@ internal class AndroidNetworkMonitor(
         val manager = cm ?: return
         networks.clear()
         tracker.clear()
+        _hasUsableLan.value = false
         val fwd = NetworkEventForwarder(scope) { ev ->
             try {
                 Mobile.notifyNetworkChange(ev.kind, ev.networks, ev.resetConnections)
@@ -881,6 +920,7 @@ internal class AndroidNetworkMonitor(
         forwarder = null
         networks.clear()
         tracker.clear()
+        _hasUsableLan.value = false
     }
 
     companion object {
