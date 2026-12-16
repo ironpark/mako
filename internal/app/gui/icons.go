@@ -145,6 +145,7 @@ const (
 	dotWaiting                 // its agent asks the user something
 	dotDone                    // its agent finished a turn the user has not seen
 	dotError                   // its agent hit a provider auth error
+	dotStateCount
 )
 
 // activityDot is a session's status in the sidebar: grey at rest; a soft
@@ -154,6 +155,7 @@ const (
 // turn not yet looked at. With motion reduced it does not breathe.
 type activityDot struct {
 	state   func() dotState
+	colors  [dotStateCount]color.Color
 	reduced bool
 	quiet   bool   // draws nothing at rest, as a tab's does
 	halo    uint64 // the compositor's loop for the breathing halo, once asked
@@ -171,6 +173,11 @@ const (
 
 func (d *activityDot) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	d.reduced = env.ReducedMotion()
+	d.colors[dotRest] = skin.DotExited.Resolve(env)
+	d.colors[dotWorking] = skin.DotRunning.Resolve(env)
+	d.colors[dotWaiting] = skin.DotWaiting.Resolve(env)
+	d.colors[dotDone] = skin.DotDone.Resolve(env)
+	d.colors[dotError] = skin.DotDown.Resolve(env)
 	return c.Constrain(ggui.Sz(dotSize, dotSize))
 }
 
@@ -199,20 +206,14 @@ func (r *roundDot) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 func (d *activityDot) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	center := ggui.Pt(r.Origin.X+r.Size.W/2, r.Origin.Y+r.Size.H/2)
 	st := d.state()
-	var c uitheme.Color
+	c := d.colors[st]
 	switch st {
-	case dotError:
-		c = skin.DotDown
-	case dotWorking:
-		c = skin.DotRunning
-	case dotWaiting:
-		c = skin.DotWaiting
 	case dotDone:
-		dst.FillCircle(center, dotSize/2+1, dotColor(skin.DotDone, 1))
+		dst.FillCircle(center, dotSize/2+1, c)
 		return
-	default:
+	case dotRest:
 		if !d.quiet {
-			dst.FillCircle(center, dotSize/2, dotColor(skin.DotExited, 1))
+			dst.FillCircle(center, dotSize/2, c)
 		}
 		return
 	}
@@ -243,7 +244,7 @@ const haloReach = 3.5
 // draws keeps the GPU's memory for two seconds after, so a dot breathing
 // by frames keeps it for as long as an agent works. It reports false where
 // the compositor cannot take it, and the dot breathes by frames.
-func (d *activityDot) breatheInCompositor(dst *ggui.Canvas, r ggui.Rect, center ggui.Point, c uitheme.Color) bool {
+func (d *activityDot) breatheInCompositor(dst *ggui.Canvas, r ggui.Rect, center ggui.Point, c color.Color) bool {
 	if !dst.SupportsNativeLoop() {
 		return false
 	}
@@ -276,24 +277,7 @@ func (d *activityDot) breatheInCompositor(dst *ggui.Canvas, r ggui.Rect, center 
 	return true
 }
 
-// dotColors are the dots' colors boxed as color.Color, by token and alpha:
-// a dot glows every frame, and a token passed as a color.Color is boxed
-// each time. The alpha is kept to 1/255, all a pixel shows. Dots paint on
-// the UI goroutine.
-var dotColors = map[uitheme.Color]color.Color{}
-
-// dotColor returns c at alpha, boxed once.
-func dotColor(c uitheme.Color, alpha float64) color.Color {
-	if alpha < 1 {
-		c = c.Alpha(math.Round(alpha*255) / 255)
-	}
-	boxed, ok := dotColors[c]
-	if !ok {
-		if len(dotColors) >= 4096 {
-			clear(dotColors)
-		}
-		boxed = c
-		dotColors[c] = boxed
-	}
-	return boxed
+// Quantize the animated opacity to keep the theme's fade cache bounded.
+func dotColor(c color.Color, alpha float64) color.Color {
+	return uitheme.Fade(c, math.Round(alpha*255)/255)
 }

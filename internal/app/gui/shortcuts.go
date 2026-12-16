@@ -2060,6 +2060,8 @@ type shortcutRecorderID string
 type shortcutRecorder struct {
 	ggui.Interactive
 
+	hoverFill, ring color.Color
+
 	m        *model
 	st       *shortcutState
 	spec     shortcutSpec
@@ -2141,13 +2143,15 @@ func (r *shortcutRecorder) toggleRecording() {
 }
 
 func (r *shortcutRecorder) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	r.hoverFill = skin.Surface2.Resolve(env)
+	r.ring = skin.AccentBright.Resolve(env)
 	return r.box.Layout(c, env)
 }
 
 func (r *shortcutRecorder) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	if !r.isRecording() {
 		if r.Hovered {
-			r.box.Fill(skin.Surface2)
+			r.box.Fill(r.hoverFill)
 		} else {
 			r.box.Fill(color.Transparent)
 		}
@@ -2158,7 +2162,7 @@ func (r *shortcutRecorder) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	}
 	dst.Paint(r.box, rect)
 	if r.FocusVisible && !r.isRecording() {
-		r.FocusRing(dst, rect, 6, skin.AccentBright)
+		r.FocusRing(dst, rect, 6, r.ring)
 	}
 }
 

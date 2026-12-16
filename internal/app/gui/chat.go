@@ -526,7 +526,7 @@ func glyphSwitch(mode ggui.Binding[bool], left, right, toRight, toLeft, tip stri
 			// Black on the light thumb in view; the other quiet on the track.
 			var c color.Color = skin.ExtraMuted
 			if signal.Get(mode) == on {
-				c = viewThumbInk()
+				c = thumbInk{}
 			}
 			return icon(glyph).Size(14).Color(c)
 		})
@@ -595,25 +595,20 @@ var viewSideButton = ui.NewVariant("view-switch", func(t *uitheme.Theme) ui.Butt
 	return ui.ButtonStyle{Label: t.Fg}
 })
 
-// viewThumb is the colour of the view switch's thumb, near white in either
-// theme, and viewThumbInk the glyph's on it.
-func viewThumb(env ggui.Env) color.Color {
-	if pal, ok := env.Get(skin.Key); ok && pal.Dark {
-		return pal.Fg
+// Keep the selected side light with a dark glyph in both themes.
+func viewThumbColors(theme uitheme.Theme) (fill, ink color.Color) {
+	if pal, ok := theme.Get(skin.Key); ok && pal.Dark {
+		return pal.Fg, pal.Surface0
 	}
-	return skin.SolidBg
+	return theme.Bg, theme.Fg
 }
-
-func viewThumbInk() color.Color { return thumbInk{} }
 
 type thumbInk struct{}
 
 func (thumbInk) RGBA() (uint32, uint32, uint32, uint32) { return skin.Fg.RGBA() }
 func (thumbInk) Resolve(env ggui.Env) color.Color {
-	if pal, ok := env.Get(skin.Key); ok && pal.Dark {
-		return pal.Surface0
-	}
-	return skin.Fg
+	_, ink := viewThumbColors(uitheme.Of(env))
+	return ink
 }
 
 // viewToggle draws a two-sided switch's track and its thumb, which slides
@@ -631,7 +626,7 @@ var viewThumbSlot = ggui.NewSlot[*ggui.Motion]("view switch thumb")
 func (v *viewToggle) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	theme := uitheme.Of(env)
 	v.track, v.border = theme.Muted, theme.Border
-	v.thumb = ggui.ResolveColor(viewThumb(env), env)
+	v.thumb, _ = viewThumbColors(theme)
 	v.motion = env.Motion(theme.MotionFast)
 	return ggui.MeasureWidget(v.child, c, env)
 }

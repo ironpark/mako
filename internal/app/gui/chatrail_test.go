@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -161,5 +162,24 @@ func TestAMoveAwayFromTheRailPaintsNothing(t *testing.T) {
 	p.Move(ggui.Pt(20, 350))
 	if fr := p.Step(16 * time.Millisecond); fr.Painted == ggui.FrameSkipped {
 		t.Fatal("a move onto the rail painted nothing")
+	}
+}
+
+func TestRailTickThemeColors(t *testing.T) {
+	rail := &turnRail{current: "here"}
+	tick := &railTick{rail: rail, key: "here"}
+	for _, pal := range []skin.Palette{skin.Dark, skin.Light} {
+		rail.env = skin.Theme(pal).Apply(ggui.Env{})
+		rail.current = tick.key
+		if got := tick.ink(1); got != pal.Fg {
+			t.Errorf("%s current tick under pointer = %v, want %v", pal.Name, got, pal.Fg)
+		}
+		rail.current = "elsewhere"
+		if got := tick.ink(1); got != pal.Muted {
+			t.Errorf("%s hovered tick = %v, want %v", pal.Name, got, pal.Muted)
+		}
+		if got := tick.ink(0); got != pal.ExtraMuted {
+			t.Errorf("%s idle tick = %v, want %v", pal.Name, got, pal.ExtraMuted)
+		}
 	}
 }

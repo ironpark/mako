@@ -16,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -409,6 +410,24 @@ func TestDirectSSHSessionStaysInTerminalNotChat(t *testing.T) {
 	}
 	if !m.chatOn("s-daemon-new") {
 		t.Fatal("daemon-tunneled SSH session should allow Chat view")
+	}
+}
+
+func TestViewSwitchSelectedColors(t *testing.T) {
+	toggle := &viewToggle{child: ggui.Empty()}
+	for _, pal := range []skin.Palette{skin.Dark, skin.Light} {
+		env := skin.Theme(pal).Apply(ggui.Env{})
+		toggle.Layout(ggui.Constraints{}, env)
+		fill, ink := pal.Surface0, pal.Fg
+		if pal.Dark {
+			fill, ink = pal.Fg, pal.Surface0
+		}
+		if toggle.thumb != fill {
+			t.Errorf("%s selected background = %v, want %v", pal.Name, toggle.thumb, fill)
+		}
+		if got := ggui.ResolveColor(thumbInk{}, env); got != ink {
+			t.Errorf("%s selected icon = %v, want %v", pal.Name, got, ink)
+		}
 	}
 }
 

@@ -246,9 +246,19 @@ func (t *railTick) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(railWidth, t.rail.gap))
 }
 
+func (t *railTick) ink(near float64) color.Color {
+	switch {
+	case t.key == t.rail.current:
+		return skin.Fg.Resolve(t.rail.env)
+	case near > 0.8:
+		return skin.Muted.Resolve(t.rail.env)
+	default:
+		return skin.ExtraMuted.Resolve(t.rail.env)
+	}
+}
+
 func (t *railTick) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	mid := r.Origin.Y + r.Size.H/2
-	length, ink := float64(railRest), color.Color(skin.ExtraMuted)
 	near := 0.0
 	// Only a pointer within reach of the tick swells it, so only there is
 	// where it is read: a move across the rest of the window leaves the
@@ -261,14 +271,8 @@ func (t *railTick) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			t.rail.hovered, t.rail.hoveredAt = t.index, r
 		}
 	}
-	length += railSwell * near * near
-	switch {
-	case t.key == t.rail.current:
-		ink = skin.Fg
-	case near > 0.8:
-		ink = skin.Muted
-	}
+	length := railRest + railSwell*near*near
 	thick := min(2, max(t.rail.gap-1, 1))
 	x := r.Origin.X + railInset
-	dst.FillRect(ggui.Rct(ggui.Pt(x, mid-thick/2), ggui.Sz(length, thick)), ink)
+	dst.FillRect(ggui.Rct(ggui.Pt(x, mid-thick/2), ggui.Sz(length, thick)), t.ink(near))
 }

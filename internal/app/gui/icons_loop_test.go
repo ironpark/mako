@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
@@ -67,5 +68,18 @@ func TestAWorkingDotBreathesInTheCompositor(t *testing.T) {
 	q.SetFocused(true)
 	if fr := q.Step(0); !fr.Next && fr.Wake.IsZero() {
 		t.Fatal("without a compositor the dot asked for no next frame: it would not breathe")
+	}
+}
+
+func TestActivityDotThemeChange(t *testing.T) {
+	dot := &activityDot{}
+	for _, pal := range []skin.Palette{skin.Light, skin.Dark} {
+		dot.Layout(ggui.Constraints{}, skin.Theme(pal).Apply(ggui.Env{}))
+		if got := dot.colors[dotWorking]; got != pal.DotRunning {
+			t.Errorf("%s working dot = %v, want %v", pal.Name, got, pal.DotRunning)
+		}
+		if got := dot.colors[dotDone]; got != pal.DotDone {
+			t.Errorf("%s finished dot = %v, want %v", pal.Name, got, pal.DotDone)
+		}
 	}
 }
