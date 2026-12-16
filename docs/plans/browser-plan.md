@@ -129,6 +129,7 @@ type WebViewController struct {
    - `clipped != r`이면서 부분 클리핑이 네이티브 뷰로 표현 불가능한 경우(비직사각형/라운딩 마스크 등; 일반 직사각형 스크롤 클리핑은 컨테이너 뷰 클리핑으로 처리 가능)
 3. **`drawPartial` 및 `skipFrame` 처리**:
    - `drawPartial`은 시그널·레이아웃·입력 전달 변화가 없는 순수 타이머/모션 프레임에서만 실행된다(`window_draw.go`). 직전 `drawWhole`에서 기록된 슬롯 목록을 유지하되, 모션에 의해 상위 오버레이(`PopupWidget` 퇴장 애니메이션 등)가 진행 중인 동안에는 `motion`이 살아 있으므로 `occluded` 상태가 안전하게 유지된다.
+   - 스크롤이 담는 프레임(`containedDamage`, `window_draw.go`)도 같은 방식으로 다룬다. 이 경로에서는 스크롤 컨테이너 안의 WebView 위치가 `drawWhole` 없이 바뀌므로, 이 프레임에 다시 기록된 슬롯으로 커밋하고 기록되지 않은 슬롯은 직전 값을 유지한다.
    - 직전 프레임에는 마운트되어 있었으나 이번 `drawWhole`에서 마운트 해제된(탭 전환, 패널 접힘, 설정 페이지 진입) WebView는 즉시 `SetVisible(false)`로 전환한다(인스턴스는 파괴하지 않고 숨김 유지).
 4. **배치 커밋 (`syncNativeViews`)**:
    - 이전 커밋 상태 `(parentWindow, rectPx, clipPx, visible)`와 비교해 **실제 변경이 있는 뷰만 묶어서 단 한 번의 `ggwd.RunOnMainThread`** 호출로 반영한다. 유휴 프레임에서는 메인 스레드 왕복이 0회다.
