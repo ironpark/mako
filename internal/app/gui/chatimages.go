@@ -30,7 +30,7 @@ func imageRefs(text, project string) []string {
 	var out []string
 	for word := range strings.FieldsSeq(text) {
 		bare := strings.Trim(word, "\"'`()[]<>,;")
-		if !isImage(bare) {
+		if !isImage(bare) && !isSVG(bare) {
 			continue
 		}
 		path := bare
@@ -65,14 +65,14 @@ func chatImage(m *model, node, path string, named bool) ggui.Widget {
 		switch {
 		case v.Loading:
 			w = widget.Box(ui.Spinner()).Size(64, 64)
-		case v.Img == nil && named:
+		case !v.Ready() && named:
 			return widget.EmptyBox()
-		case v.Img == nil:
+		case !v.Ready():
 			w = widget.Box(widget.Row(icon("file-image").Size(14).Color(skin.Muted), muted(widget.Text(name).Size(12).NoWrap().Ellipsis())).Gap(6)).Pad(8, 10).MaxWidth(thumbW)
 		default:
 			// Size, not the pixels: an SVG's are drawn at twice it.
 			scale := min(1, thumbW/max(v.Size.W, 1), thumbH/max(v.Size.H, 1))
-			w = widget.Image(v.Img).Alt(name).Size(v.Size.W*scale, v.Size.H*scale)
+			w = mdview.RenderMedia(v, name, v.Size.W*scale, v.Size.H*scale)
 		}
 		thumb := widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), signal.Action(open)).Cursor(ggui.CursorShapePointer)
 		if m == nil || path == "" {
@@ -124,7 +124,7 @@ func attachmentStrip(m *model, id string, state *chatState) ggui.Widget {
 			remove := ui.ButtonWith(icon("x").Size(11).Color(skin.Muted), func(ggui.UI) { m.detachFrom(id, p) }).
 				Ghost().Pad(2).Radius(4).Name(Tf("Remove %s", baseName(p)))
 			var item ggui.Widget
-			if isImage(p) {
+			if isImage(p) || isSVG(p) {
 				item = chatImage(m, node, p, false)
 			} else {
 				item = widget.Box(widget.Row(
@@ -238,11 +238,7 @@ func (c *imageCache) set(key string, img *ggui.StateValue[mdview.Image], v mdvie
 	if !ok || e.weak != weak.Make(img) {
 		return // gone, and read again, while it was read
 	}
-	n := 0
-	if v.Img != nil {
-		b := v.Img.Bounds()
-		n = b.Dx() * b.Dy() * 4
-	}
+	n := v.ByteSize()
 	if e.el != nil {
 		c.bytes += n - e.bytes
 	}
@@ -285,7 +281,7 @@ func shrinkImage(d decodedImage, box ggui.Size) decodedImage {
 			d.Img, d.Shown = small, ggui.Sz(float64(b.Dx()), float64(b.Dy()))
 		}
 	}
-	if d.Drawn != nil {
+	if d.Drawn != nil && d.Drawn.Doc == nil {
 		if small, ok := scaledToFit(d.Drawn.Pixels, box); ok {
 			drawn := *d.Drawn
 			drawn.Pixels = small

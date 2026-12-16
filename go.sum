@@ -87,10 +87,10 @@ github.com/ironpark/fswatch v0.6.0 h1:A9TCz3YF2Rp91IgjvjXC8nYvi7RXFB4BTygh91dvr6
 github.com/ironpark/fswatch v0.6.0/go.mod h1:xaUbmwmmx85Zhoa5Tom+mNLIwXtDo6Hr0ct5fCCgCNU=
 github.com/ironpark/ggfx v0.13.0 h1:9CPNvo8zZCrw6H+8IH+/mxlh9ML9YUUip5OfP73QoEk=
 github.com/ironpark/ggfx v0.13.0/go.mod h1:zagvQSSorff4/616A4SNwr1IDy7RspBhYqWoKFxZg4k=
-github.com/ironpark/ggui v0.30.0 h1:WUUuNgFAj+HWxZtXpDgeppHVr5F/bGjLQc1saTiyIkY=
-github.com/ironpark/ggui v0.30.0/go.mod h1:k24InY6A4tSFcvOIQzjOwcUTysWJo9o7MNS8p2Hfbpw=
-github.com/ironpark/ggwd v0.8.2 h1:lilY7zda4U5LPdO7AOb5mYHs+jctQOVZh19rgBL0hZo=
-github.com/ironpark/ggwd v0.8.2/go.mod h1:y+3OS5ln6BMFGctdCiM41RqW5lF3IhBAc3z2xI1sSm8=
+github.com/ironpark/ggui v0.31.0 h1:OV2bBdO+0pw4VdaM3VD1M/8P1AV3xvqxH6ewCNJl+rs=
+github.com/ironpark/ggui v0.31.0/go.mod h1:6dbvWbNcajNW3wa/vHeRQ+bDpD/nAF817KKLCw01P8w=
+github.com/ironpark/ggwd v0.9.1 h1:oL/7UQgYg2eKGz2YdSuexo5HWd2qTwHjdNFTAtYuthw=
+github.com/ironpark/ggwd v0.9.1/go.mod h1:y+3OS5ln6BMFGctdCiM41RqW5lF3IhBAc3z2xI1sSm8=
 github.com/ironpark/gostty v0.1.0 h1:n+5CqQcCJ/QqWFMADZeNbESvv65C0FVlYkB0wraPbOw=
 github.com/ironpark/gostty v0.1.0/go.mod h1:YqbXLZjWWzx5yGHHff9Cwp1IXHMnTy4Ef2Pu+IO6hpo=
 github.com/ironpark/homun v0.5.0 h1:/dggU6A3j9sVE1OWSgyI9/TswpW5HHD3hWNePdWVKII=
@@ -111,6 +111,8 @@ github.com/kevinburke/ssh_config v1.6.0 h1:J1FBfmuVosPHf5GRdltRLhPJtJpTlMdKTBjRg
 github.com/kevinburke/ssh_config v1.6.0/go.mod h1:q2RIzfka+BXARoNexmF9gkxEX7DmvbW9P4hIVx2Kg4M=
 github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
+github.com/kolesa-team/go-webp/v2 v2.1.0 h1:M71KVXJdXwdqOTKftZCrHaoRkolsmF7a4xiizKSgZVI=
+github.com/kolesa-team/go-webp/v2 v2.1.0/go.mod h1:ic//QYX5sxANN3UNVuAZ/Ki/lws9rExCxpvQxTXBRcA=
 github.com/kr/pretty v0.1.0/go.mod h1:dAy3ld7l9f0ibDNOQOHHMYYIIbhfbHSm3C4ZsoJORNo=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
 github.com/kr/pretty v0.3.1/go.mod h1:hoEshYVHaxMs3cyo3Yncou5ZscifuDolrwPKZanG3xk=

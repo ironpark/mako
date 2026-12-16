@@ -64,3 +64,42 @@ func TestALargeSVGIsDrawnWithinTheBudget(t *testing.T) {
 		t.Errorf("drawn %v for a box of %+v", b, p.Size)
 	}
 }
+
+func TestAnimatedSVGPreservesDocForSMILAndCSS(t *testing.T) {
+	smil := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100">
+		<defs><path id="track" d="M 10 50 L 90 50"/></defs>
+		<circle cx="10" cy="50" r="8" fill="#ff0000">
+			<animate attributeName="r" values="6;12;6" dur="1s" repeatCount="indefinite"/>
+			<animateTransform attributeName="transform" type="rotate" from="0 50 50" to="360 50 50" dur="2s" repeatCount="indefinite"/>
+			<animateMotion dur="2s" repeatCount="indefinite"><mpath href="#track" xlink:href="#track"/></animateMotion>
+		</circle>
+	</svg>`
+	p, ok := Draw([]byte(smil))
+	if !ok {
+		t.Fatal("SMIL SVG failed to draw")
+	}
+	if p.Doc == nil || !p.Doc.Animated() {
+		t.Fatalf("expected live animated svgx.Document for SMIL SVG, got Doc=%v", p.Doc)
+	}
+
+	cssAnim := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60">
+		<style>@keyframes spin { from { opacity: 0.2; } to { opacity: 1; } } rect { animation: spin 1s linear infinite; }</style>
+		<rect x="10" y="10" width="40" height="40" fill="#00aaff"/>
+	</svg>`
+	pCSS, ok := Draw([]byte(cssAnim))
+	if !ok {
+		t.Fatal("CSS animated SVG failed to draw")
+	}
+	if pCSS.Doc == nil || !pCSS.Doc.Animated() {
+		t.Fatalf("expected live animated svgx.Document for CSS @keyframes SVG, got Doc=%v", pCSS.Doc)
+	}
+
+	staticSVG := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#123456"/></svg>`
+	pStatic, ok := Draw([]byte(staticSVG))
+	if !ok {
+		t.Fatal("static SVG failed to draw")
+	}
+	if pStatic.Doc != nil {
+		t.Fatalf("expected nil Doc for static SVG, got %v", pStatic.Doc)
+	}
+}

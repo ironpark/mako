@@ -1,12 +1,16 @@
 package mdview
 
 import (
+	"image"
+	"image/color"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/ironpark/mako/internal/app/gui/imganim"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
@@ -74,7 +78,7 @@ func TestAnImageFitsThePage(t *testing.T) {
 		{ggui.Sz(400, 200), ggui.Sz(100, 0), 800, ggui.Sz(100, 50)},
 		{ggui.Sz(400, 200), ggui.Sz(0, 50), 800, ggui.Sz(100, 50)},
 	} {
-		f := &fitImage{img: img, size: c.size, want: c.want}
+		f := &fitImage{media: Image{Img: img, Size: c.size}, size: c.size, want: c.want}
 		if got := f.Layout(ggui.Loose(ggui.Sz(c.room, 2000)), ggui.Env{}); got != c.got {
 			t.Errorf("%v asked %v in %v: %v, want %v", c.size, c.want, c.room, got, c.got)
 		}
@@ -98,4 +102,54 @@ func TestAnSVGIsDrawn(t *testing.T) {
 	if _, ok := svgdraw.Draw([]byte("not svg")); ok || ImageOf(nil, nil).Img != nil {
 		t.Fatal("drew what is no SVG")
 	}
+}
+
+func TestAnimatedMediaWidgetsAndProbe(t *testing.T) {
+	// 1. Animated SMIL SVG produces live SVG document, not static pixels.
+	animSVG := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><circle cx="20" cy="20" r="10" fill="#f00"><animate attributeName="cx" values="20;60;20" dur="1s" repeatCount="indefinite"/></circle></svg>`
+	pic, ok := svgdraw.Draw([]byte(animSVG))
+	if !ok || pic.Doc == nil {
+		t.Fatalf("expected animated svgx.Document, ok=%v doc=%v", ok, pic.Doc)
+	}
+	sv := ImageOf(nil, &pic)
+	if !sv.Ready() || sv.SVG == nil || sv.Img != nil || sv.Size != ggui.Sz(80, 40) || sv.ByteSize() <= 0 {
+		t.Fatalf("unexpected animated SVG Image: %+v", sv)
+	}
+
+	// 2. Animated raster frames via ImageOfAnim.
+	f0 := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	f1 := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			f0.SetRGBA(x, y, color.RGBA{255, 0, 0, 255})
+			f1.SetRGBA(x, y, color.RGBA{0, 255, 0, 255})
+		}
+	}
+	anim := imganim.NewAnimation([]*image.RGBA{f0, f1}, []time.Duration{50 * time.Millisecond, 50 * time.Millisecond}, 0, image.Pt(32, 32))
+	av := ImageOfAnim(anim)
+	if !av.Ready() || av.Anim != anim || av.Size != ggui.Sz(32, 32) || av.ByteSize() != 16*16*4*2 {
+		t.Fatalf("unexpected animated raster Image: %+v (bytes=%d)", av, av.ByteSize())
+	}
+
+	// 3. Render both via ggui.ProbeBuilder and advance frames without panics.
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return RenderMedia(av, "spin.webp", 32, 32)
+	}, ggui.Sz(200, 120))
+	defer p.Close()
+	p.Frame()
+	if _, ok := p.Semantics().Find(ggui.RoleImage, "spin.webp"); !ok {
+		t.Fatal("animated image missing RoleImage semantics")
+	}
+	p.Advance(60 * time.Millisecond)
+	p.Frame()
+	p.SetReducedMotion(true)
+	p.Frame()
+
+	pSVG := ggui.ProbeBuilder(func() ggui.Widget {
+		return RenderMedia(sv, "anim.svg", 80, 40)
+	}, ggui.Sz(200, 120))
+	defer pSVG.Close()
+	pSVG.Frame()
+	pSVG.Advance(100 * time.Millisecond)
+	pSVG.Frame()
 }

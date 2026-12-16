@@ -413,7 +413,7 @@ func (h pageHost) OpenImage(dest, label string, img mdview.Image) {
 		h.m.showChatImage(h.doc.Node, path, img)
 		return
 	}
-	h.m.showImage(label, img.Img)
+	h.m.showMedia(label, img)
 }
 
 // Image reads local pictures on the owning node. Document tabs keep their

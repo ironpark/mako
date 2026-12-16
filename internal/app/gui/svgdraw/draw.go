@@ -2,13 +2,14 @@ package svgdraw
 
 import (
 	"bytes"
-	"errors"
 	"image"
 	"math"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/svgx"
 	xdraw "golang.org/x/image/draw"
+
+	"github.com/ironpark/mako/internal/app/gui/imganim"
 )
 
 // Scale is how many pixels an SVG is drawn with for each of its own, to
@@ -16,10 +17,12 @@ import (
 const Scale = 2
 
 // Picture is an SVG drawn: its pixels, at Scale; the size of its view
-// box, which they are Scale times of; and its text, to be set over them
-// from the view box's corner, Origin.
+// box, which they are Scale times of; its live svgx.Document when animated
+// without raster embeds; and its text, to be set over them from the view
+// box's corner, Origin.
 type Picture struct {
 	Pixels *image.RGBA
+	Doc    *svgx.Document
 	Size   ggui.Size
 	Labels []Text
 	Origin ggui.Point
@@ -43,14 +46,18 @@ func Draw(data []byte) (pic Picture, ok bool) {
 	if err != nil {
 		return Picture{}, false
 	}
-	px, x, y, w, h, ok := raster(cleaned, func(float64) float64 { return Scale })
+	doc, px, x, y, w, h, ok := raster(cleaned, func(float64) float64 { return Scale })
 	if !ok {
 		return Picture{}, false
 	}
 	for _, e := range embeds {
 		drawEmbed(px, e, x, y)
 	}
-	return Picture{Pixels: px, Size: ggui.Sz(w, h), Labels: labels, Origin: ggui.Pt(x, y)}, true
+	var liveDoc *svgx.Document
+	if doc.Animated() && len(embeds) == 0 {
+		liveDoc = doc
+	}
+	return Picture{Pixels: px, Doc: liveDoc, Size: ggui.Sz(w, h), Labels: labels, Origin: ggui.Pt(x, y)}, true
 }
 
 // raster draws a cleaned SVG from its view box's corner at the scale k
@@ -58,19 +65,19 @@ func Draw(data []byte) (pic Picture, ok bool) {
 // units; false for an SVG that does not parse, or whose box is empty or
 // too large. One that would take more than maxPixels at that scale is
 // drawn at a smaller one, as it is shown at its box's size either way.
-func raster(cleaned []byte, k func(w float64) float64) (px *image.RGBA, x, y, w, h float64, ok bool) {
+func raster(cleaned []byte, k func(w float64) float64) (doc *svgx.Document, px *image.RGBA, x, y, w, h float64, ok bool) {
 	doc, err := svgx.Parse(bytes.NewReader(cleaned))
 	if err != nil {
-		return nil, 0, 0, 0, 0, false
+		return nil, nil, 0, 0, 0, 0, false
 	}
 	vb := doc.ViewBox()
 	x, y, w, h = vb.X, vb.Y, vb.W, vb.H
 	if w <= 0 || h <= 0 || math.IsNaN(w+h) || w*h > 4096*4096 {
-		return nil, 0, 0, 0, 0, false
+		return nil, nil, 0, 0, 0, 0, false
 	}
 	s := k(w)
 	if !(s > 0) || math.IsInf(s, 0) {
-		return nil, 0, 0, 0, 0, false
+		return nil, nil, 0, 0, 0, 0, false
 	}
 	if w*s*h*s > maxPixels {
 		s = math.Sqrt(maxPixels / (w * h))
@@ -79,8 +86,8 @@ func raster(cleaned []byte, k func(w float64) float64) (px *image.RGBA, x, y, w,
 	var m svgx.Matrix
 	m.Translate(-x, -y)
 	m.Scale(s, s)
-	_ = doc.Draw(px, m, &svgx.DrawOptions{Static: true})
-	return px, x, y, w, h, true
+	_ = doc.Draw(px, m, &svgx.DrawOptions{Static: !doc.Animated()})
+	return doc, px, x, y, w, h, true
 }
 
 // drawEmbed draws an image an SVG holds into px, the SVG drawn from its
@@ -94,7 +101,7 @@ func drawEmbed(px *image.RGBA, e svgEmbed, x, y float64) {
 			return
 		}
 		// Drawn at the size it takes on the page, so it is not scaled twice.
-		img, _, _, _, _, ok := raster(cleaned, func(w float64) float64 { return e.w * e.m.scale() * Scale / w })
+		_, img, _, _, _, _, ok := raster(cleaned, func(w float64) float64 { return e.w * e.m.scale() * Scale / w })
 		if !ok {
 			return
 		}
@@ -124,17 +131,8 @@ func drawEmbed(px *image.RGBA, e svgEmbed, x, y float64) {
 // screen's, 128 MB as RGBA.
 const ImagePixels = 1 << 25
 
-// DecodeImage decodes a picture, refusing one whose header says it is
-// larger than max pixels before its pixels are allocated: a PNG of a few
-// KB can say it is 20000 by 20000, and be decoded into 1.6 GB.
+// DecodeImage decodes the first frame of a picture, refusing one whose header
+// says it is larger than max pixels before its pixels are allocated.
 func DecodeImage(data []byte, max int) (image.Image, error) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > max/cfg.Height {
-		return nil, errors.New("image too large")
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	return img, err
+	return imganim.DecodeFirstFrame(data, max)
 }

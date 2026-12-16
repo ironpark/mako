@@ -151,15 +151,31 @@ func Rerank(order []string, ranks map[string]string) map[string]string {
 	return out
 }
 
+// isCanonicalRank reports whether r is a non-empty base-62 rank that does
+// not end in the least digit "0".
+func isCanonicalRank(r string) bool {
+	if r == "" || r[len(r)-1] == digits[0] {
+		return false
+	}
+	for i := range len(r) {
+		c := r[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+			return false
+		}
+	}
+	return true
+}
+
 // risingRanks marks the items of order in a longest run, not necessarily
-// adjacent, whose ranks strictly rise; items without a rank are in none.
+// adjacent, whose canonical ranks strictly rise; items without a canonical
+// rank are in none.
 func risingRanks(order []string, ranks map[string]string) []bool {
 	n := len(order)
 	length, from := make([]int, n), make([]int, n)
 	best := -1
 	for i, id := range order {
 		r := ranks[id]
-		if r == "" {
+		if !isCanonicalRank(r) {
 			continue
 		}
 		length[i], from[i] = 1, -1

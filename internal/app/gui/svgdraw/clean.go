@@ -45,6 +45,8 @@ var svgDrawn = map[string]bool{
 	"ellipse": true, "polyline": true, "polygon": true, "path": true, "desc": true,
 	"defs": true, "style": true, "title": true, "linearGradient": true,
 	"radialGradient": true, "use": true, "clipPath": true, "mask": true, "marker": true,
+	"animate": true, "set": true, "animateTransform": true, "animateMotion": true,
+	"animateColor": true, "mpath": true, "discard": true,
 }
 
 // svgUndrawnAttrs are the attributes of effects ggfx does not apply; the
@@ -241,6 +243,10 @@ func writeSVGStart(out *bytes.Buffer, name string, attrs []xml.Attr, root bool) 
 	if root {
 		out.WriteString(` xmlns="` + svgNamespace + `"`)
 	}
+	var seen map[string]bool
+	if len(attrs) > 1 {
+		seen = make(map[string]bool, len(attrs))
+	}
 	for _, a := range attrs {
 		local := a.Name.Local
 		switch {
@@ -250,6 +256,12 @@ func writeSVGStart(out *bytes.Buffer, name string, attrs []xml.Attr, root bool) 
 			continue
 		case svgUndrawnAttrs[local]:
 			continue
+		}
+		if seen != nil {
+			if seen[local] {
+				continue
+			}
+			seen[local] = true
 		}
 		v := a.Value
 		if local == "style" {

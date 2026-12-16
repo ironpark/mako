@@ -20,8 +20,8 @@ require (
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
 	github.com/ironpark/ggfx v0.13.0
-	github.com/ironpark/ggui v0.30.0
-	github.com/ironpark/ggwd v0.8.2
+	github.com/ironpark/ggui v0.31.0
+	github.com/ironpark/ggwd v0.9.1
 	github.com/ironpark/gostty v0.1.0
 	github.com/ironpark/homun v0.5.0
 	github.com/ironpark/keychain v0.1.1
@@ -30,6 +30,7 @@ require (
 	github.com/ironpark/wasmtime-pure-go v0.51.4
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.20.5
+	github.com/kolesa-team/go-webp/v2 v2.1.0
 	github.com/microsoft/agent-host-protocol/clients/go v1.1.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/sergi/go-diff v1.4.5

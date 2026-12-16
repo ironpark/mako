@@ -14,14 +14,23 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 )
 
 // Keep the thumbnail visible while reading the original from the owning
 // node. A late response belongs only to the dialog that requested it.
 func (m *model) showChatImage(node, path string, thumb mdview.Image) {
-	v := m.showImage(baseName(path), thumb.Img)
+	v := m.showMedia(baseName(path), thumb)
 	v.original = thumb.Size
-	if thumb.Img != nil {
+	switch {
+	case thumb.SVG != nil:
+		return // live vector AST is already resolution-independent
+	case thumb.Anim != nil && len(thumb.Anim.Frames) > 0:
+		b := thumb.Anim.Frames[0].Bounds()
+		if float64(b.Dx()) >= thumb.Size.W && float64(b.Dy()) >= thumb.Size.H {
+			return
+		}
+	case thumb.Img != nil:
 		b := thumb.Img.Bounds()
 		if float64(b.Dx()) >= thumb.Size.W && float64(b.Dy()) >= thumb.Size.H {
 			return
@@ -31,18 +40,38 @@ func (m *model) showChatImage(node, path string, thumb mdview.Image) {
 		if signal.Peek(m.files.Viewer) != v {
 			return
 		}
-		if img := asMDImage(d, err); img.Img != nil {
-			signal.Set(v.image, img.Img)
-		} else if thumb.Img == nil {
+		if full := asMDImage(d, err); full.Ready() {
+			v.setMedia(full)
+		} else if !thumb.Ready() {
 			signal.Set(v.failed, true)
 		}
 	})
 }
 
-func (m *model) showImage(name string, img *ggfx.Image) *imageCanvas {
-	v := &imageCanvas{name: name, image: ggui.State(img), zoom: ggui.State(1.0), failed: ggui.State(false)}
+func (m *model) showMedia(name string, media mdview.Image) *imageCanvas {
+	v := &imageCanvas{
+		name:   name,
+		media:  ggui.State(media),
+		image:  ggui.State(media.Img),
+		zoom:   ggui.State(1.0),
+		failed: ggui.State(false),
+	}
 	signal.Set(m.files.Viewer, v)
 	return v
+}
+
+func (m *model) showImage(name string, img *ggfx.Image) *imageCanvas {
+	var media mdview.Image
+	if img != nil {
+		b := img.Bounds()
+		media = mdview.Image{Img: img, Size: ggui.Sz(float64(b.Dx()), float64(b.Dy()))}
+	}
+	return m.showMedia(name, media)
+}
+
+func (v *imageCanvas) setMedia(media mdview.Image) {
+	signal.Set(v.media, media)
+	signal.Set(v.image, media.Img)
 }
 
 func imageViewer(m *model) ggui.Widget {
@@ -59,12 +88,12 @@ func imageViewer(m *model) ggui.Widget {
 				closeView()
 			}
 		})
-		title := ggui.View(v.image, func(img *ggfx.Image) ggui.Widget {
+		title := ggui.View(v.media, func(media mdview.Image) ggui.Widget {
 			name := widget.Text(v.name).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis()
-			if img == nil {
+			if !media.Ready() {
 				return name
 			}
-			size := v.size(img)
+			size := v.mediaSize(media)
 			return widget.Column(name, muted(widget.Text(fmt.Sprintf("%.0f × %.0f", size.W, size.H)).Size(11).NoWrap().Ellipsis())).Gap(2)
 		})
 		controls := widget.Row(
@@ -75,8 +104,8 @@ func imageViewer(m *model) ggui.Widget {
 			iconButton("maximize-2", T("Reset zoom"), v.reset),
 			iconButton("x", T("Close"), closeView),
 		).Gap(4)
-		body := ggui.View(v.image, func(img *ggfx.Image) ggui.Widget {
-			if img != nil {
+		body := ggui.View(v.media, func(media mdview.Image) ggui.Widget {
+			if media.Ready() {
 				return surface.Widget(v)
 			}
 			return ggui.View(v.failed, func(failed bool) ggui.Widget {
@@ -95,6 +124,7 @@ func imageViewer(m *model) ggui.Widget {
 type imageCanvas struct {
 	ggui.Interactive
 	name          string
+	media         *ggui.StateValue[mdview.Image]
 	image         *ggui.StateValue[*ggfx.Image]
 	failed        *ggui.StateValue[bool]
 	zoom          *ggui.StateValue[float64]
@@ -115,12 +145,12 @@ func (v *imageCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (v *imageCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	v.rect = r
-	img := signal.Peek(v.image)
-	if img == nil {
+	media := signal.Peek(v.media)
+	if !media.Ready() {
 		return
 	}
-	natural := v.size(img)
-	w, h := natural.W, natural.H
+	natural := v.mediaSize(media)
+	w, h := max(natural.W, 1), max(natural.H, 1)
 	fit := min(1, r.Size.W/w, r.Size.H/h)
 	v.fit = ggui.Sz(w*fit, h*fit)
 	z := signal.Peek(v.zoom)
@@ -134,8 +164,20 @@ func (v *imageCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Shortcut(imageZoomReset, v.reset)
 	clip := dst.Clip(r)
 	bounds := ggui.Rct(at, size)
-	clip.Leaf(bounds, ggui.SemanticsNode{Role: ggui.RoleImage, Name: v.name})
-	clip.DrawImage(img, bounds, ggui.ImageOptions{Fit: ggui.FitFill})
+	switch {
+	case media.Anim != nil || media.SVG != nil:
+		w := mdview.RenderMediaKeyed(media, v.name, size.W, size.H, v)
+		ggui.MeasureWidget(w, ggui.Tight(size), v.env)
+		clip.Paint(w, bounds)
+	case media.Img != nil:
+		clip.Leaf(bounds, ggui.SemanticsNode{Role: ggui.RoleImage, Name: v.name})
+		clip.DrawImage(media.Img, bounds, ggui.ImageOptions{Fit: ggui.FitFill})
+		if len(media.Labels) > 0 {
+			labels := &svgdraw.Labels{Texts: media.Labels, Origin: media.Origin, Scale: size.W / w}
+			labels.Layout(ggui.Tight(size), v.env)
+			labels.Paint(clip, bounds)
+		}
+	}
 }
 
 func (v *imageCanvas) clampPan(z float64) {
@@ -221,12 +263,21 @@ func (v *imageCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 	return v.Pointer(ev, nil)
 }
 
-func (v *imageCanvas) size(img *ggfx.Image) ggui.Size {
+func (v *imageCanvas) mediaSize(media mdview.Image) ggui.Size {
 	if v.original.W > 0 && v.original.H > 0 {
 		return v.original
 	}
-	b := img.Bounds()
-	return ggui.Sz(float64(b.Dx()), float64(b.Dy()))
+	if media.Size.W > 0 && media.Size.H > 0 {
+		return media.Size
+	}
+	if media.Anim != nil {
+		return ggui.Sz(float64(media.Anim.Natural.X), float64(media.Anim.Natural.Y))
+	}
+	if media.Img != nil {
+		b := media.Img.Bounds()
+		return ggui.Sz(float64(b.Dx()), float64(b.Dy()))
+	}
+	return ggui.Size{}
 }
 
 var (

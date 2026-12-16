@@ -16,7 +16,7 @@ import (
 	"time"
 
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
-	_ "golang.org/x/image/webp"
+	_ "github.com/kolesa-team/go-webp/v2/webp"
 
 	"github.com/ironpark/mako/internal/wire/ompview"
 )

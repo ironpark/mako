@@ -33,7 +33,7 @@ func diagramCodeVisible(v Image, showCode bool) bool {
 	if v.Loading {
 		return false
 	}
-	return v.Img == nil || showCode
+	return !v.Ready() || showCode
 }
 
 // diagram is a diagram block: img, as the host draws it, or block, its
@@ -58,7 +58,7 @@ func (r *mdRenderer) diagram(index int, img *ggui.StateValue[Image], block func(
 		switch {
 		case v.Loading:
 			return widget.Box(ui.Spinner()).Pad(8)
-		case v.Img == nil:
+		case !v.Ready():
 			if v.Err == "" {
 				return block()
 			}

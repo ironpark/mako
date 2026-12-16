@@ -83,17 +83,22 @@ func isSVG(name string) bool {
 	return strings.EqualFold(path.Ext(name), ".svg")
 }
 
-// asMDImage is an image file as read, for a page: an SVG drawn, anything
-// else decoded as it came.
+// asMDImage is an image file as read, for a page: an SVG drawn, a raster
+// animation, or anything else decoded as it came.
 func asMDImage(d decodedImage, err error) mdview.Image {
 	if err != nil {
-		d.Img = nil // an SVG drawn shows all the same
+		d.Img, d.Anim = nil, nil // an SVG drawn shows all the same
 	}
-	v := mdview.ImageOf(d.Img, d.Drawn)
+	var v mdview.Image
+	if d.Anim != nil {
+		v = mdview.ImageOfAnim(d.Anim)
+	} else {
+		v = mdview.ImageOf(d.Img, d.Drawn)
+	}
 	if d.Shown.W > 0 && v.Img != nil && d.Img != nil {
 		v.Size = d.Shown // shown at the size it was read at
 	}
-	if v.Img == nil && err != nil {
+	if !v.Ready() && err != nil {
 		v.Err = err.Error()
 	}
 	return v
@@ -138,5 +143,5 @@ func readWebImage(url string) (decodedImage, error) {
 	if len(data) > webImageLimit {
 		return decodedImage{}, fmt.Errorf("%s is too large", url)
 	}
-	return decodeImage(data, isSVG(url) || strings.Contains(resp.Header.Get("Content-Type"), "svg"))
+	return decodeImage(data, ggui.Sz(pageImageMax, pageImageMax), isSVG(url) || strings.Contains(resp.Header.Get("Content-Type"), "svg"))
 }

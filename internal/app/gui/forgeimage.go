@@ -29,7 +29,7 @@ func (p forgePage) Image(dest string) *ggui.StateValue[mdview.Image] {
 			data, err := p.fetcher.Get(context.Background(), dest, webImageLimit, 20*time.Second)
 			var d decodedImage
 			if err == nil {
-				d, err = decodeImage(data, isSVG(dest))
+				d, err = decodeImage(data, ggui.Sz(pageImageMax, pageImageMax), isSVG(dest))
 				d = shrinkImage(d, ggui.Sz(pageImageMax, pageImageMax))
 			}
 			p.m.post(func() { done(d, err) })

@@ -20,9 +20,11 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
+	_ "github.com/kolesa-team/go-webp/v2/webp"
 	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/webp"
 
+	"github.com/ironpark/mako/internal/app/gui/imganim"
+	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/svgdraw"
 	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
@@ -73,7 +75,8 @@ type fileItem struct {
 type filePreview struct {
 	fileItem
 	File    *protocol.File
-	Img     *ggfx.Image // an image file, decoded; its bytes are not kept
+	Img     *ggfx.Image        // a static image file, decoded; its bytes are not kept
+	Anim    *imganim.Animation // an animated GIF/WebP file, decoded
 	Err     string
 	Loading bool
 }
@@ -81,10 +84,11 @@ type filePreview struct {
 // same reports whether two previews show the same, telling images apart by
 // identity rather than by their pixels.
 func (p filePreview) same(o filePreview) bool {
-	if p.Img != o.Img {
+	if p.Img != o.Img || p.Anim != o.Anim {
 		return false
 	}
 	p.Img, o.Img = nil, nil
+	p.Anim, o.Anim = nil, nil
 	return deepEqual(p, o)
 }
 
@@ -99,10 +103,11 @@ func isImage(name string) bool {
 }
 
 // decodedImage is an image file as read, and decoded off the window's
-// goroutine: a picture, or an SVG drawn.
+// goroutine: a static picture, a raster animation, or an SVG drawn.
 type decodedImage struct {
 	File  *protocol.File
 	Img   image.Image
+	Anim  *imganim.Animation
 	Drawn *svgdraw.Picture // an SVG's; nil for none, or one that cannot be drawn
 	Shown ggui.Size        // the size Img had as read, when it was shrunk to it
 }
@@ -439,20 +444,21 @@ func fetchImage(m *model, node, path string, box ggui.Size, done func(decodedIma
 		}
 		data := f.GetData()
 		f.Data = nil
-		d, err := decodeImage(data, isSVG(path))
+		d, err := decodeImage(data, box, isSVG(path))
 		d.File = f
 		return shrinkImage(d, box), err
 	}, done)
 }
 
-// decodeImage decodes an image read, or draws it for an SVG; one larger
-// than an image is shown at is refused before its pixels are made.
-func decodeImage(data []byte, svg bool) (decodedImage, error) {
+// decodeImage decodes an image read (including animated GIF/WebP bounded to
+// box when non-empty), or draws it for an SVG; one larger than an image is
+// shown at is refused before its pixels are made.
+func decodeImage(data []byte, box ggui.Size, svg bool) (decodedImage, error) {
 	if svg {
 		return drawnSVG(nil, data), nil
 	}
-	img, err := svgdraw.DecodeImage(data, svgdraw.ImagePixels)
-	return decodedImage{Img: img}, err
+	still, anim, err := imganim.Decode(data, svgdraw.ImagePixels, int(box.W), int(box.H))
+	return decodedImage{Img: still, Anim: anim}, err
 }
 
 // openPreview reads an image into the preview under the tree; any other
@@ -467,6 +473,8 @@ func (m *model) openPreview(it fileItem) {
 		switch {
 		case err != nil:
 			p.Err = err.Error()
+		case d.Anim != nil:
+			p.Anim = d.Anim
 		case d.Img != nil:
 			p.Img = ggfx.NewImageFromImage(d.Img)
 		}
@@ -742,6 +750,8 @@ func previewPane(m *model) ggui.Widget {
 		switch {
 		case p.Loading:
 			info = T("Reading…")
+		case p.Anim != nil:
+			info = fmt.Sprintf("%d × %d · %s", p.Anim.Natural.X, p.Anim.Natural.Y, byteSize(p.File.GetSize()))
 		case p.Img != nil:
 			b := p.Img.Bounds()
 			info = fmt.Sprintf("%d × %d · %s", b.Dx(), b.Dy(), byteSize(p.File.GetSize()))
@@ -749,7 +759,9 @@ func previewPane(m *model) ggui.Widget {
 			info = byteSize(p.File.GetSize())
 		}
 		var enlarge ggui.Widget = widget.EmptyBox()
-		if p.Img != nil {
+		if p.Anim != nil {
+			enlarge = iconButton("maximize-2", T("Enlarge"), func() { m.showMedia(p.Name, mdview.ImageOfAnim(p.Anim)) })
+		} else if p.Img != nil {
 			enlarge = iconButton("maximize-2", T("Enlarge"), func() { m.showImage(p.Name, p.Img) })
 		}
 		return panelHeader(
@@ -773,6 +785,11 @@ func previewPane(m *model) ggui.Widget {
 			return widget.Center(ui.Spinner())
 		case p.Err != "":
 			note = p.Err
+		case p.Anim != nil:
+			img := widget.Pointer(mdview.AnimatedImage(p.Anim).Alt(p.Name).Widget()).OnTap(func(ggui.UI) {
+				m.showMedia(p.Name, mdview.ImageOfAnim(p.Anim))
+			})
+			return widget.Padding(widget.Center(img), 12)
 		case p.Img != nil:
 			// Clicked, it shows as large as the window allows.
 			img := widget.Pointer(widget.Image(p.Img).Alt(p.Name)).OnTap(func(ggui.UI) { m.showImage(p.Name, p.Img) })
