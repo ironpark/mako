@@ -29,14 +29,16 @@ import (
 )
 
 const (
-	stateEvery    = 5 * time.Second
-	stateFresh    = 4 * stateEvery
-	statusSettle  = 100 * time.Millisecond
-	relinkFirst   = 2 * time.Second
-	relinkAfter   = 30 * time.Second
-	linkTimeout   = 15 * time.Second
-	approvalGrace = 15 * time.Second
-	maxHops       = meshroute.MaxHops
+	stateEvery       = 5 * time.Second
+	stateFresh       = 4 * stateEvery
+	stateSendTimeout = 15 * time.Second
+	statusSettle     = 100 * time.Millisecond
+	relinkFirst      = 2 * time.Second
+	relinkAfter      = 30 * time.Second
+	linkTimeout      = 15 * time.Second
+	approvalGrace    = 15 * time.Second
+	maxHops          = meshroute.MaxHops
+	maxNodeHints     = 4
 )
 
 func (d *Daemon) startP2P(ctx context.Context, dir string) error {
@@ -128,9 +130,76 @@ func (d *Daemon) startP2P(ctx context.Context, dir string) error {
 	return nil
 }
 
+type hostTestHooks struct {
+	nonLANNetworks  func() []string
+	notifyNetChange func(context.Context, p2p.NetworkChange) error
+	revalidateLinks func()
+	ensure          func(context.Context, string, []string) error
+	connected       func(string) bool
+	standings       func() []p2p.Peer
+	resolveStatic   func(context.Context, string) (p2p.ProbeResult, []string, error)
+}
+
+func (d *Daemon) hostNonLANNetworks(h *p2p.Host) []string {
+	if d.testHooks != nil && d.testHooks.nonLANNetworks != nil {
+		return d.testHooks.nonLANNetworks()
+	}
+	return h.NonLANNetworkNames()
+}
+
+func (d *Daemon) hostNotifyNetChange(h *p2p.Host, ctx context.Context, change p2p.NetworkChange) error {
+	if d.testHooks != nil && d.testHooks.notifyNetChange != nil {
+		return d.testHooks.notifyNetChange(ctx, change)
+	}
+	return h.NotifyNetworkChange(ctx, change)
+}
+
+func (d *Daemon) hostRevalidateLinks(h *p2p.Host) {
+	if d.testHooks != nil && d.testHooks.revalidateLinks != nil {
+		d.testHooks.revalidateLinks()
+		return
+	}
+	h.RevalidateLinks()
+}
+
+func (d *Daemon) hostEnsure(h *p2p.Host, ctx context.Context, id string, hints []string) error {
+	if d.testHooks != nil && d.testHooks.ensure != nil {
+		return d.testHooks.ensure(ctx, id, hints)
+	}
+	return h.Ensure(ctx, id, hints)
+}
+
+func (d *Daemon) hostConnected(h *p2p.Host, id string) bool {
+	if d.testHooks != nil && d.testHooks.connected != nil {
+		return d.testHooks.connected(id)
+	}
+	return h.Connected(id)
+}
+
+func (d *Daemon) hostStandings(h *p2p.Host) []p2p.Peer {
+	if d.testHooks != nil && d.testHooks.standings != nil {
+		return d.testHooks.standings()
+	}
+	return h.Standings()
+}
+
+func networkChangeKindName(kind p2p.NetworkChangeKind) string {
+	switch kind {
+	case p2p.NetworkChangeTopology:
+		return "topology"
+	case p2p.NetworkChangeDown:
+		return "down"
+	case p2p.NetworkChangeUp:
+		return "up"
+	default:
+		return fmt.Sprintf("unknown(%d)", kind)
+	}
+}
+
 // NotifyNetworkChange forwards an OS-level network transition event to the
-// embedded IVNP host, refreshes mDNS discovery on recovery/topology changes,
-// and resets peer relink backoff so known peers reconnect immediately.
+// embedded IVNP host, refreshes mDNS/Tailscale discovery on recovery/topology
+// changes, and relinks disconnected peers (canceling busy dials only on hard
+// resets).
 func (d *Daemon) NotifyNetworkChange(ctx context.Context, change p2p.NetworkChange) error {
 	if d == nil {
 		return nil
@@ -142,23 +211,38 @@ func (d *Daemon) NotifyNetworkChange(ctx context.Context, change p2p.NetworkChan
 	// Resolve Android's WAN scope here, after debounce, so it includes any
 	// private mesh without treating a LAN-only host as a global reset.
 	if len(change.Networks) == 1 && change.Networks[0] == "@wan" {
-		change.Networks = h.NonLANNetworkNames()
+		change.Networks = d.hostNonLANNetworks(h)
 		if len(change.Networks) == 0 {
 			return nil
 		}
-		return h.NotifyNetworkChange(ctx, change)
 	}
-	err := h.NotifyNetworkChange(ctx, change)
-	if err != nil || (ctx != nil && ctx.Err() != nil) || d.ctx.Err() != nil {
+	err := d.hostNotifyNetChange(h, ctx, change)
+	if err != nil {
+		d.log.Warn("network change failed",
+			"kind", networkChangeKindName(change.Kind),
+			"networks", change.Networks,
+			"reset", change.ResetConnections,
+			"err", err,
+		)
 		return err
+	}
+	d.log.Info("network change applied",
+		"kind", networkChangeKindName(change.Kind),
+		"networks", change.Networks,
+		"reset", change.ResetConnections,
+	)
+	if (ctx != nil && ctx.Err() != nil) || d.ctx.Err() != nil {
+		return nil
 	}
 	if change.Kind == p2p.NetworkChangeUp || change.Kind == p2p.NetworkChangeTopology {
 		if len(change.Networks) == 0 || slices.ContainsFunc(change.Networks, func(s string) bool {
 			return strings.TrimSpace(s) == "lan"
 		}) {
 			d.notifyLANChange()
+		} else {
+			d.wakeTailscale()
 		}
-		d.relinkDisconnected()
+		d.relinkDisconnected(change.ResetConnections)
 	}
 	return nil
 }
@@ -167,7 +251,8 @@ func (d *Daemon) onNetworkChange() {
 	if d == nil || d.ctx.Err() != nil {
 		return
 	}
-	d.relinkDisconnected()
+	d.wakeTailscale()
+	d.relinkDisconnected(false)
 }
 
 func (d *Daemon) notifyLANChange() {
@@ -182,9 +267,20 @@ func (d *Daemon) notifyLANChange() {
 	case d.mdnsBrowseRefresh <- struct{}{}:
 	default:
 	}
+	d.wakeTailscale()
 }
 
-func (d *Daemon) relinkDisconnected() {
+func (d *Daemon) wakeTailscale() {
+	if d == nil || d.ctx.Err() != nil || !d.config().Discovery.Tailscale {
+		return
+	}
+	select {
+	case d.tailscaleRefresh <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) relinkDisconnected(cancelBusy bool) {
 	if d == nil || d.ctx.Err() != nil {
 		return
 	}
@@ -195,7 +291,7 @@ func (d *Daemon) relinkDisconnected() {
 		try.next = time.Time{}
 		if try.busy {
 			try.relink = true
-			if try.cancel != nil {
+			if cancelBusy && try.cancel != nil {
 				cancels = append(cancels, try.cancel)
 			}
 		}
@@ -208,7 +304,7 @@ func (d *Daemon) relinkDisconnected() {
 	for _, cancel := range cancels {
 		cancel()
 	}
-	for _, node := range d.peers.list() {
+	for _, node := range d.linkableNodes() {
 		d.link(node)
 	}
 }
@@ -228,14 +324,14 @@ func (d *Daemon) peerID() string {
 }
 
 func (d *Daemon) multiaddrs() []string {
-	if d.p2p == nil {
+	if d.p2p == nil || d.config().P2P.RelayedOnly {
 		return nil
 	}
 	return d.p2p.Addrs()
 }
 
 func (d *Daemon) addr() string {
-	if d.p2p == nil {
+	if d.p2p == nil || d.config().P2P.RelayedOnly {
 		return ""
 	}
 	return d.p2p.HostPort()
@@ -245,7 +341,7 @@ func (d *Daemon) linkedPeer(node *protocol.Node) (p2p.Peer, bool) {
 	if d.p2p == nil || node.GetPeerId() == "" {
 		return p2p.Peer{}, false
 	}
-	return d.p2p.Peer(node.GetPeerId())
+	return d.p2p.Standing(node.GetPeerId())
 }
 
 func (d *Daemon) nodes() []*protocol.Node {
@@ -282,10 +378,71 @@ func (d *Daemon) notePeer(node *protocol.Node) bool {
 	return moved
 }
 
+// verifiedHintAddr accepts only literal host:port endpoints whose IP is a
+// permitted local LAN/Tailscale IP (rejecting network labels, .b32.i2p IDs,
+// hostnames, port 0, link-local, loopback, and public IPs).
+func verifiedHintAddr(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasSuffix(strings.ToLower(raw), ".b32.i2p") {
+		return "", false
+	}
+	ep, err := netip.ParseAddrPort(raw)
+	if err != nil || ep.Port() == 0 {
+		return "", false
+	}
+	ip := ep.Addr()
+	if ip.Zone() != "" {
+		return "", false
+	}
+	ip = ip.Unmap()
+	if !p2p.IsPermittedLocalIP(ip.AsSlice()) {
+		return "", false
+	}
+	return netip.AddrPortFrom(ip, ep.Port()).String(), true
+}
+
+// refreshNodeHints builds a deduplicated, newest-first list of verified local
+// host:port hints capped at maxNodeHints while stripping invalid entries.
+func refreshNodeHints(existing []string, candidates ...string) []string {
+	out := make([]string, 0, min(len(existing)+len(candidates), maxNodeHints))
+	seen := make(map[string]struct{}, maxNodeHints)
+	add := func(raw string) {
+		if len(out) >= maxNodeHints {
+			return
+		}
+		addr, ok := verifiedHintAddr(raw)
+		if !ok {
+			return
+		}
+		if _, dup := seen[addr]; dup {
+			return
+		}
+		seen[addr] = struct{}{}
+		out = append(out, addr)
+	}
+	for _, raw := range candidates {
+		add(raw)
+	}
+	for _, raw := range existing {
+		add(raw)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func (d *Daemon) onPeer(p p2p.Peer) {
 	if p.Node == "" || p.Node == d.config().NodeID {
 		return
 	}
+	d.log.Info("peer link updated",
+		"node", p.Name,
+		"peer", p.ID.String(),
+		"addr", p.Addr,
+		"trusts", p.Trusts,
+		"trusted_by", p.TrustedBy,
+	)
 	node, ok := d.peers.get(p.Node)
 	if !ok {
 		node = &protocol.Node{Id: p.Node, Source: "mesh"}
@@ -294,9 +451,7 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 	if p.OS != "" {
 		node.Os, node.Arch = p.OS, p.Arch
 	}
-	if len(node.GetMultiaddrs()) == 0 && p.Addr != "" && p.Addr != p.ID.String() && strings.Contains(p.Addr, ":") {
-		node.Multiaddrs = []string{p.Addr}
-	}
+	node.Multiaddrs = refreshNodeHints(node.GetMultiaddrs(), p.Addr)
 	d.peers.upsert(node)
 	if p.Trusts {
 		d.access.drop(p.Node)
@@ -355,7 +510,7 @@ func (d *Daemon) link(node *protocol.Node) {
 	if d.ctx.Err() != nil || h == nil || id == "" {
 		return
 	}
-	if h.Connected(id) {
+	if d.hostConnected(h, id) {
 		d.mu.Lock()
 		if try := d.linking[id]; try != nil && !try.busy {
 			delete(d.linking, id)
@@ -381,7 +536,7 @@ func (d *Daemon) link(node *protocol.Node) {
 	d.mu.Unlock()
 	go func() {
 		defer cancel()
-		err := h.Ensure(ctx, id, node.GetMultiaddrs())
+		err := d.hostEnsure(h, ctx, id, node.GetMultiaddrs())
 		d.mu.Lock()
 		try.busy = false
 		try.cancel = nil
@@ -400,13 +555,21 @@ func (d *Daemon) link(node *protocol.Node) {
 			try.fails++
 			try.err = err.Error()
 			try.next = time.Now().Add(relinkWait(try.fails))
-			d.log.Debug("IVNP link failed", "node", node.GetName(), "err", err, "fails", try.fails)
+			if try.fails == 1 || try.fails == 3 || try.fails == 10 {
+				d.log.Warn("IVNP link failed", "node", node.GetName(), "peer", id, "fails", try.fails, "err", err)
+			} else {
+				d.log.Debug("IVNP link failed", "node", node.GetName(), "peer", id, "fails", try.fails, "err", err)
+			}
 		}
 		d.mu.Unlock()
 		d.changes.fire(true, false)
 		if retryNow {
 			// Discovery may have replaced the address while Ensure was in flight.
-			if latest, ok := d.peers.get(node.GetId()); ok && latest.GetPeerId() == id {
+			if node.GetId() != "" {
+				if latest, ok := d.peers.get(node.GetId()); ok && latest.GetPeerId() == id {
+					node = latest
+				}
+			} else if latest := d.linkableNodeForPeer(id); latest != nil {
 				node = latest
 			}
 			d.link(node)
@@ -415,12 +578,17 @@ func (d *Daemon) link(node *protocol.Node) {
 }
 
 func (d *Daemon) onDrop(id string) {
+	if h := d.p2pPtr.Load(); h != nil && d.hostConnected(h, id) {
+		d.log.Info("peer drop ignored; replacement link active", "peer", id)
+		return
+	}
+	d.log.Info("peer link dropped", "peer", id)
 	d.stateSenders.drop(id)
 	if d.ctx.Err() != nil {
 		return
 	}
 	d.relink(id)
-	d.RefreshDiscovery()
+	d.scheduleDiscoveryRescan()
 }
 
 func (d *Daemon) onEvict(id string) {
@@ -443,13 +611,20 @@ func (d *Daemon) onEvict(id string) {
 
 func (d *Daemon) relink(id string) {
 	d.mu.Lock()
-	if try := d.linking[id]; try != nil && !try.busy {
-		delete(d.linking, id)
+	if try := d.linking[id]; try != nil {
+		try.fails = 0
+		try.next = time.Time{}
+		if try.busy {
+			try.relink = true
+		} else {
+			delete(d.linking, id)
+		}
 	}
 	d.mu.Unlock()
-	for _, node := range d.peers.list() {
+	for _, node := range d.linkableNodes() {
 		if node.GetPeerId() == id {
 			d.link(node)
+			d.changes.fire(true, false)
 			return
 		}
 	}
@@ -508,7 +683,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 	for {
 		if d.p2p != nil || d.changes.watched() {
 			st := d.state()
-			expiredSessions, expiredRoutes := d.remote.pruneExpired()
+			expiredSessions, expiredRoutes := d.remote.pruneExpired(d.liveDirectNodes())
 			remGen := d.remote.gen()
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
@@ -692,7 +867,7 @@ func (s *stateSenders) runWorker(ctx context.Context, w *peerStateWorker, sendFn
 			if item == nil {
 				break
 			}
-			sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			sendCtx, cancel := context.WithTimeout(ctx, stateSendTimeout)
 			sendFn(sendCtx, item.peer, item.data)
 			cancel()
 		}
@@ -792,8 +967,15 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 	}
 	node.Source = "mesh"
 	var digest []byte
+	var prevHints []string
 	if prev, ok := d.peers.get(node.GetId()); ok {
 		digest = prev.GetWorkspaceDigest()
+		prevHints = prev.GetMultiaddrs()
+	}
+	if len(node.GetMultiaddrs()) > 0 {
+		node.Multiaddrs = refreshNodeHints(prevHints, node.GetMultiaddrs()...)
+	} else {
+		node.Multiaddrs = refreshNodeHints(nil, from.Addr)
 	}
 	d.notePeer(node)
 	if from.TrustedBy && len(node.GetWorkspaceDigest()) > 0 && !bytes.Equal(digest, node.GetWorkspaceDigest()) {
@@ -857,11 +1039,14 @@ func (r *peerReports) gen() uint64 {
 	return r.putGen
 }
 
-func (r *peerReports) pruneExpired() (sessionsExpired, routesExpired bool) {
+func (r *peerReports) pruneExpired(live map[string]bool) (sessionsExpired, routesExpired bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
 	for peer, p := range r.from {
+		if live[peer] {
+			continue
+		}
 		if now.Sub(p.at) > stateFresh {
 			if len(p.sessions) > 0 {
 				sessionsExpired = true
@@ -883,12 +1068,12 @@ func (r *peerReports) drop(peer string) bool {
 	return ok
 }
 
-func (r *peerReports) freshMesh() map[string]meshroute.PeerReport {
+func (r *peerReports) freshMesh(live map[string]bool) map[string]meshroute.PeerReport {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make(map[string]meshroute.PeerReport, len(r.from))
 	for peer, p := range r.from {
-		if time.Since(p.at) <= stateFresh {
+		if live[peer] || time.Since(p.at) <= stateFresh {
 			out[peer] = meshroute.PeerReport{
 				Hops:     p.hops,
 				Sessions: p.sessions,
@@ -898,19 +1083,45 @@ func (r *peerReports) freshMesh() map[string]meshroute.PeerReport {
 	return out
 }
 
+func (d *Daemon) liveDirectNodes() map[string]bool {
+	h := d.p2pPtr.Load()
+	if h == nil {
+		h = d.p2p
+	}
+	if h == nil {
+		return nil
+	}
+	var live map[string]bool
+	for _, p := range d.hostStandings(h) {
+		if p.TrustedBy && p.Node != "" {
+			if live == nil {
+				live = make(map[string]bool)
+			}
+			live[p.Node] = true
+		}
+	}
+	return live
+}
+
 func (d *Daemon) routing() map[string]route {
 	out := map[string]route{}
-	if d.p2p == nil {
+	h := d.p2pPtr.Load()
+	if h == nil {
+		h = d.p2p
+	}
+	if h == nil {
 		return out
 	}
-	peers := d.p2p.Peers()
+	peers := d.hostStandings(h)
 	trusted := make([]string, 0, len(peers))
+	live := make(map[string]bool, len(peers))
 	for _, p := range peers {
 		if p.TrustedBy && p.Node != "" {
 			trusted = append(trusted, p.Node)
+			live[p.Node] = true
 		}
 	}
-	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.remote.freshMesh()) {
+	for id, r := range meshroute.Compute(d.config().NodeID, trusted, d.remote.freshMesh(live)) {
 		out[id] = route{hops: r.Hops, via: r.Via}
 	}
 	return out
@@ -921,7 +1132,7 @@ func (d *Daemon) meshSessions(routes map[string]route) []*protocol.SessionInfo {
 	for id, r := range routes {
 		meshRoutes[id] = meshroute.Route{Hops: r.hops, Via: r.via}
 	}
-	return meshroute.Sessions(meshRoutes, d.remote.freshMesh())
+	return meshroute.Sessions(meshRoutes, d.remote.freshMesh(d.liveDirectNodes()))
 }
 
 type peerTable struct {

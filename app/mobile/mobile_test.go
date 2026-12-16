@@ -1,18 +1,22 @@
 package mobile
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/app/mobiled"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -464,5 +468,348 @@ func TestMobileBinaryExcludesDesktopRuntimes(t *testing.T) {
 				t.Errorf("app/mobile transitively imports forbidden desktop runtime %q via %q", bad, dep)
 			}
 		}
+	}
+}
+
+func TestCoalesceNetworkChangesScopeIsolation(t *testing.T) {
+	// Unrelated "lan" reset=true must NOT turn a soft "@wan" event into reset=true.
+	var pending []p2p.NetworkChange
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeDown, Networks: []string{"lan"}, ResetConnections: true})
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeTopology, Networks: []string{"@wan"}, ResetConnections: false})
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeUp, Networks: []string{"@wan"}, ResetConnections: false})
+	if len(pending) != 2 {
+		t.Fatalf("expected 2 scoped entries, got %+v", pending)
+	}
+	if !slices.Equal(pending[0].Networks, []string{"lan"}) || !pending[0].ResetConnections {
+		t.Fatalf("lan entry lost hard reset: %+v", pending[0])
+	}
+	if !slices.Equal(pending[1].Networks, []string{"@wan"}) || pending[1].Kind != p2p.NetworkChangeUp || pending[1].ResetConnections {
+		t.Fatalf("@wan entry spuriously promoted to reset=true or wrong kind: %+v", pending[1])
+	}
+
+	// Required hard reset on the same scope is never lost across Up/Down/Topology.
+	pending = nil
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeUp, Networks: []string{"@wan"}, ResetConnections: true})
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeTopology, Networks: []string{" @wan ", "@wan"}, ResetConnections: false})
+	if len(pending) != 1 || pending[0].Kind != p2p.NetworkChangeUp || !pending[0].ResetConnections {
+		t.Fatalf("same-scope topology lost hard reset or duplicated entry: %+v", pending)
+	}
+
+	// Soft global Down followed by hard scoped LAN Topology does not promote global Down to reset=true.
+	pending = nil
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeDown, ResetConnections: false})
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeTopology, Networks: []string{"lan"}, ResetConnections: true})
+	if len(pending) != 2 || pending[0].ResetConnections || !pending[1].ResetConnections {
+		t.Fatalf("global soft down + scoped hard topology = %+v", pending)
+	}
+
+	// Global hard Down absorbs soft scoped topology without duplicating.
+	pending = nil
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeDown, ResetConnections: true})
+	pending = coalesceNetworkChanges(pending, p2p.NetworkChange{Kind: p2p.NetworkChangeTopology, Networks: []string{"lan"}, ResetConnections: false})
+	if len(pending) != 1 || pending[0].Kind != p2p.NetworkChangeDown || len(pending[0].Networks) != 0 || !pending[0].ResetConnections {
+		t.Fatalf("global hard down + soft scoped topology = %+v", pending)
+	}
+}
+
+func FuzzCoalesceNetworkChanges(f *testing.F) {
+	f.Add([]byte{0x01, 0x05, 0x09, 0x12, 0x20, 0x33})
+	f.Add([]byte{0x11, 0x02, 0x10, 0x04})
+	f.Add([]byte{0x08, 0x11, 0x00, 0x03, 0x19})
+
+	scopes := [][]string{
+		nil,
+		{"lan"},
+		{"@wan"},
+		{"ivnp_net"},
+		{"i2p"},
+		{"lan", "ivnp_net"},
+		{" lan ", "lan"},
+		{"ivnp_net", "lan"},
+	}
+	kinds := []p2p.NetworkChangeKind{
+		p2p.NetworkChangeTopology,
+		p2p.NetworkChangeDown,
+		p2p.NetworkChangeUp,
+	}
+
+	scopeKey := func(nets []string) string {
+		return strings.Join(nets, ",")
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var pending []p2p.NetworkChange
+		seenScopes := make(map[string]bool)
+		// Track which scopes genuinely requested a hard reset since the last
+		// global Up/Down, and whether any global event requested a hard reset.
+		needReset := make(map[string]bool)
+		globalNeedReset := false
+		globalOwnReset := false
+
+		for _, b := range data {
+			kind := kinds[int(b&0x03)%len(kinds)]
+			scope := scopes[int((b>>2)&0x07)%len(scopes)]
+			reset := (b & 0x20) != 0
+			ev := p2p.NetworkChange{
+				Kind:             kind,
+				Networks:         slices.Clone(scope),
+				ResetConnections: reset,
+			}
+			norm := normalizeNetworks(ev.Networks)
+			key := scopeKey(norm)
+			seenScopes[key] = true
+
+			absorbedByGlobalDown := kind == p2p.NetworkChangeTopology &&
+				len(pending) == 1 && pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 &&
+				(pending[0].ResetConnections || !reset)
+
+			if len(norm) == 0 && (kind == p2p.NetworkChangeUp || kind == p2p.NetworkChangeDown) {
+				anyPendingReset := reset || globalNeedReset
+				for _, v := range needReset {
+					if v {
+						anyPendingReset = true
+						break
+					}
+				}
+				globalNeedReset = anyPendingReset
+				globalOwnReset = reset
+				clear(needReset)
+			} else if !absorbedByGlobalDown {
+				if reset {
+					needReset[key] = true
+					if len(norm) == 0 {
+						globalOwnReset = true
+					}
+				}
+			}
+
+			pending = coalesceNetworkChanges(pending, ev)
+
+			// Invariant 1 & 2: unique, canonical scopes and bounded length.
+			inPending := make(map[string]p2p.NetworkChange, len(pending))
+			for _, item := range pending {
+				itemNorm := normalizeNetworks(item.Networks)
+				if !slices.Equal(item.Networks, itemNorm) {
+					t.Fatalf("non-canonical networks in pending: %#v != %#v", item.Networks, itemNorm)
+				}
+				k := scopeKey(item.Networks)
+				if _, dup := inPending[k]; dup {
+					t.Fatalf("duplicate scope %q in pending: %+v", k, pending)
+				}
+				inPending[k] = item
+			}
+			if len(pending) > len(seenScopes) {
+				t.Fatalf("pending grew beyond distinct scopes (%d > %d)", len(pending), len(seenScopes))
+			}
+
+			// Invariant 3: never lose a required hard reset.
+			globalEntry, hasGlobal := inPending[""]
+			if globalNeedReset && (!hasGlobal || !globalEntry.ResetConnections) {
+				t.Fatalf("lost global hard reset: pending=%+v", pending)
+			}
+			for s, wantReset := range needReset {
+				if !wantReset {
+					continue
+				}
+				if item, ok := inPending[s]; ok {
+					if !item.ResetConnections {
+						t.Fatalf("lost hard reset for scope %q: pending=%+v", s, pending)
+					}
+					continue
+				}
+				if hasGlobal && globalEntry.Kind == p2p.NetworkChangeDown && globalEntry.ResetConnections {
+					continue
+				}
+				t.Fatalf("missing scope %q that required hard reset: pending=%+v", s, pending)
+			}
+
+			// Invariant 4: never spuriously promote reset=true across unrelated scopes.
+			for s, item := range inPending {
+				if !item.ResetConnections {
+					continue
+				}
+				if s != "" && !needReset[s] {
+					t.Fatalf("spurious hard reset on scoped %q: pending=%+v", s, pending)
+				}
+				if s == "" && item.Kind == p2p.NetworkChangeTopology && !globalOwnReset && !needReset[""] {
+					t.Fatalf("spurious hard reset on global topology: pending=%+v", pending)
+				}
+			}
+		}
+	})
+}
+
+func TestRotatingLogWriterPersistenceAndRotation(t *testing.T) {
+	if nodeLogMaxBytes != 2<<20 {
+		t.Fatalf("nodeLogMaxBytes = %d, want %d (2 MiB)", nodeLogMaxBytes, 2<<20)
+	}
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, nodeLogFileName)
+	prevPath := filepath.Join(dir, nodePrevLogName)
+
+	// 1. First open creates 0600 file with startup banner.
+	w1, err := openRotatingLogWriter(logPath, prevPath, 256)
+	if err != nil {
+		t.Fatalf("openRotatingLogWriter 1: %v", err)
+	}
+	if _, err := w1.Write([]byte("session-1-entry\n")); err != nil {
+		t.Fatalf("write 1: %v", err)
+	}
+	if err := w1.Close(); err != nil {
+		t.Fatalf("close 1: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(logPath)
+		if err != nil {
+			t.Fatalf("stat node.log: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("node.log perm = %#o, want 0600", perm)
+		}
+	}
+
+	// 2. Second open appends with startup banner (does NOT truncate small log).
+	w2, err := openRotatingLogWriter(logPath, prevPath, 256)
+	if err != nil {
+		t.Fatalf("openRotatingLogWriter 2: %v", err)
+	}
+	if _, err := w2.Write([]byte("session-2-entry\n")); err != nil {
+		t.Fatalf("write 2: %v", err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read node.log after restart: %v", err)
+	}
+	if !bytes.Contains(data, []byte("session-1-entry")) || !bytes.Contains(data, []byte("session-2-entry")) {
+		t.Fatalf("restarted log lost prior session entries:\n%s", data)
+	}
+	if strings.Count(string(data), "=== mako mobile node start ") != 2 {
+		t.Fatalf("expected 2 startup banners, got:\n%s", data)
+	}
+
+	// 3. Long-running writes crossing maxBytes rotate node.log -> node.prev.log.
+	bigLine := []byte(strings.Repeat("x", 180) + "\n")
+	if _, err := w2.Write(bigLine); err != nil {
+		t.Fatalf("write triggering runtime rotation: %v", err)
+	}
+	if err := w2.Close(); err != nil {
+		t.Fatalf("close 2: %v", err)
+	}
+	prevData, err := os.ReadFile(prevPath)
+	if err != nil {
+		t.Fatalf("expected node.prev.log after runtime rotation: %v", err)
+	}
+	if !bytes.Contains(prevData, []byte("session-1-entry")) || !bytes.Contains(prevData, []byte("session-2-entry")) {
+		t.Fatalf("node.prev.log missing rotated entries:\n%s", prevData)
+	}
+	curData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read rotated node.log: %v", err)
+	}
+	if !bytes.Equal(curData, bigLine) {
+		t.Fatalf("rotated node.log = %q, want %q", curData, bigLine)
+	}
+
+	// 4. Startup rotation when existing node.log is already >= maxBytes.
+	if err := os.WriteFile(logPath, bytes.Repeat([]byte("A"), 300), 0o600); err != nil {
+		t.Fatalf("seed oversized node.log: %v", err)
+	}
+	w3, err := openRotatingLogWriter(logPath, prevPath, 256)
+	if err != nil {
+		t.Fatalf("openRotatingLogWriter 3 (startup rotate): %v", err)
+	}
+	// Concurrent writes under -race.
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for range 10 {
+				_, _ = w3.Write([]byte("concurrent-line-0123456789\n"))
+			}
+		}(i)
+	}
+	wg.Wait()
+	if err := w3.Close(); err != nil {
+		t.Fatalf("close 3: %v", err)
+	}
+
+	// 5. Rename failure falls back gracefully to in-place truncation.
+	badDir := t.TempDir()
+	badLog := filepath.Join(badDir, nodeLogFileName)
+	badPrev := filepath.Join(badDir, nodePrevLogName)
+	if err := os.MkdirAll(filepath.Join(badPrev, "keep"), 0o700); err != nil {
+		t.Fatalf("mkdir blocking prevPath: %v", err)
+	}
+	w4, err := openRotatingLogWriter(badLog, badPrev, 100)
+	if err != nil {
+		t.Fatalf("openRotatingLogWriter rename-fallback: %v", err)
+	}
+	if _, err := w4.Write(bytes.Repeat([]byte("z"), 90)); err != nil {
+		t.Fatalf("write after rename failure fallback: %v", err)
+	}
+	if err := w4.Close(); err != nil {
+		t.Fatalf("close 4: %v", err)
+	}
+	afterFallback, err := os.ReadFile(badLog)
+	if err != nil || !bytes.Contains(afterFallback, bytes.Repeat([]byte("z"), 90)) {
+		t.Fatalf("fallback log missing post-rotation write: err=%v len=%d", err, len(afterFallback))
+	}
+}
+
+func TestDefaultDispatchNetworkChangeLogsNonCanceledErrors(t *testing.T) {
+	makoHome := setupMobileTestEnv(t)
+
+	cfg := config.Default()
+	cfg.Name = "dispatch-log-test"
+	cfg.P2P.Listen = "127.0.0.1:0"
+	cfg.Discovery = config.Discovery{}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	d := mobiled.New(cfg, slog.New(slog.DiscardHandler))
+	d.SetLANOnly(true)
+	d.SetMobile(false)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		_ = makoHome
+	})
+	select {
+	case <-d.Ready():
+	case err := <-done:
+		t.Fatalf("mobiled exited early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("mobiled did not become ready")
+	}
+
+	activeMu.Lock()
+	prevActive := active
+	active = &activeNode{daemon: d, ctx: ctx, log: logger}
+	activeMu.Unlock()
+	t.Cleanup(func() {
+		activeMu.Lock()
+		active = prevActive
+		activeMu.Unlock()
+	})
+
+	// Non-canceled error (unknown network change kind) is logged at WARN.
+	defaultDispatchNetworkChange(ctx, time.Second, p2p.NetworkChange{Kind: p2p.NetworkChangeKind(99)})
+	if !strings.Contains(logBuf.String(), "mobile network change dispatch failed") {
+		t.Fatalf("expected WARN log for NotifyNetworkChange error, got %q", logBuf.String())
+	}
+
+	// Valid change (or canceled ctx returning nil/Canceled) does not emit WARN.
+	logBuf.Reset()
+	canceledCtx, cancelNow := context.WithCancel(ctx)
+	cancelNow()
+	defaultDispatchNetworkChange(canceledCtx, time.Second, p2p.NetworkChange{Kind: p2p.NetworkChangeTopology})
+	if logBuf.Len() != 0 {
+		t.Fatalf("expected no WARN log for canceled dispatch, got %q", logBuf.String())
 	}
 }

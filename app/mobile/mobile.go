@@ -40,6 +40,7 @@ type SocketBinder interface {
 type activeNode struct {
 	daemon *mobiled.Daemon
 	ctx    context.Context
+	log    *slog.Logger
 }
 
 var (
@@ -48,7 +49,7 @@ var (
 	stopped chan struct{}
 	socket  string
 	name    string
-	logFile *os.File
+	logFile io.Closer
 
 	activeMu sync.RWMutex
 	active   *activeNode
@@ -175,6 +176,19 @@ func parseNetworkChange(kind, networks string, resetConnections bool) (p2p.Netwo
 	}, nil
 }
 
+func networkChangeKindName(kind p2p.NetworkChangeKind) string {
+	switch kind {
+	case p2p.NetworkChangeTopology:
+		return "topology"
+	case p2p.NetworkChangeDown:
+		return "down"
+	case p2p.NetworkChangeUp:
+		return "up"
+	default:
+		return fmt.Sprintf("unknown(%d)", kind)
+	}
+}
+
 func defaultDispatchNetworkChange(ctx context.Context, timeout time.Duration, change p2p.NetworkChange) {
 	activeMu.RLock()
 	cur := active
@@ -187,7 +201,18 @@ func defaultDispatchNetworkChange(ctx context.Context, timeout time.Duration, ch
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	_ = cur.daemon.NotifyNetworkChange(reqCtx, change)
+	if err := cur.daemon.NotifyNetworkChange(reqCtx, change); err != nil && !errors.Is(err, context.Canceled) {
+		logger := cur.log
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("mobile network change dispatch failed",
+			"kind", networkChangeKindName(change.Kind),
+			"networks", change.Networks,
+			"reset", change.ResetConnections,
+			"err", err,
+		)
+	}
 }
 
 type networkChangeDispatchFn func(ctx context.Context, timeout time.Duration, change p2p.NetworkChange)
@@ -330,39 +355,71 @@ func (c *networkChangeCoalescer) reset() {
 	c.mu.Unlock()
 }
 
-func coalesceNetworkChanges(pending []p2p.NetworkChange, next p2p.NetworkChange) []p2p.NetworkChange {
-	anyReset := next.ResetConnections
-	for _, item := range pending {
-		if item.ResetConnections {
-			anyReset = true
-			break
-		}
+func normalizeNetworks(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
 	}
-	// Global Up or Down supersedes all earlier queued transitions in the same burst.
+	var out []string
+	seen := make(map[string]struct{}, len(raw))
+	for _, s := range raw {
+		name := strings.TrimSpace(s)
+		if name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.Sort(out)
+	return out
+}
+
+func coalesceNetworkChanges(pending []p2p.NetworkChange, next p2p.NetworkChange) []p2p.NetworkChange {
+	next.Networks = normalizeNetworks(next.Networks)
+	// Global Up or Down supersedes all earlier queued transitions in the same burst,
+	// carrying forward any pending hard reset so none is dropped.
 	if len(next.Networks) == 0 && (next.Kind == p2p.NetworkChangeUp || next.Kind == p2p.NetworkChangeDown) {
-		next.ResetConnections = anyReset
+		for _, item := range pending {
+			if item.ResetConnections {
+				next.ResetConnections = true
+				break
+			}
+		}
 		return []p2p.NetworkChange{next}
 	}
-	// Once a global Down is queued in the burst, subsequent Topology events do
-	// not restore connectivity; keep the global Down with merged reset flag.
-	if next.Kind == p2p.NetworkChangeTopology && len(pending) == 1 &&
-		pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 {
-		pending[0].ResetConnections = pending[0].ResetConnections || next.ResetConnections
-		return pending
-	}
-	// Scoped Up/Down symmetrically clears conflicting queued transitions on the
-	// same network set within the same burst.
+	// Scoped Up/Down symmetrically replaces any earlier queued transition on the
+	// exact same network scope, preserving ResetConnections strictly for that scope.
 	if len(next.Networks) > 0 && (next.Kind == p2p.NetworkChangeUp || next.Kind == p2p.NetworkChangeDown) {
-		filtered := pending[:0]
+		filtered := make([]p2p.NetworkChange, 0, len(pending)+1)
 		for _, item := range pending {
-			if slices.Equal(item.Networks, next.Networks) &&
-				(item.Kind == p2p.NetworkChangeUp || item.Kind == p2p.NetworkChangeDown || item.Kind == p2p.NetworkChangeTopology) {
+			if slices.Equal(item.Networks, next.Networks) {
 				next.ResetConnections = next.ResetConnections || item.ResetConnections
 				continue
 			}
 			filtered = append(filtered, item)
 		}
 		return append(filtered, next)
+	}
+	// Topology merges into an existing transition on the exact same scope
+	// (preserving its Kind and OR-ing ResetConnections for that scope only), or
+	// is absorbed by a sole global Down when it adds no new per-scope reset.
+	if next.Kind == p2p.NetworkChangeTopology {
+		for i := range pending {
+			if slices.Equal(pending[i].Networks, next.Networks) {
+				pending[i].ResetConnections = pending[i].ResetConnections || next.ResetConnections
+				return pending
+			}
+		}
+		if len(pending) == 1 && pending[0].Kind == p2p.NetworkChangeDown && len(pending[0].Networks) == 0 &&
+			(pending[0].ResetConnections || !next.ResetConnections) {
+			return pending
+		}
+		return append(pending, next)
 	}
 	for i := range pending {
 		if pending[i].Kind == next.Kind && slices.Equal(pending[i].Networks, next.Networks) {
@@ -413,7 +470,8 @@ func start() error {
 	}
 	netChanges.reset()
 	ctx, cancel := context.WithCancel(context.Background())
-	d := mobiled.New(cfg, slog.New(slog.NewTextHandler(logOut(), nil)))
+	logger := slog.New(slog.NewTextHandler(logOut(), nil))
+	d := mobiled.New(cfg, logger)
 	d.SetMobile(true)
 	d.SetSocketControl(mobileSocketControl)
 	done := make(chan struct{})
@@ -438,7 +496,7 @@ func start() error {
 		return err
 	}
 	activeMu.Lock()
-	active = &activeNode{daemon: d, ctx: ctx}
+	active = &activeNode{daemon: d, ctx: ctx, log: logger}
 	activeMu.Unlock()
 	stop, stopped, socket = cancel, done, d.Socket()
 	return nil
@@ -558,17 +616,120 @@ func changeLive(edit func(*config.Config), apply func(*mobiled.Daemon)) error {
 	return nil
 }
 
-// logOut is where the node logs: node.log beside its configuration, begun
-// again each time it starts, or nowhere; mu is held.
+const (
+	nodeLogMaxBytes int64 = 2 << 20 // 2 MiB
+	nodeLogFileName       = "node.log"
+	nodePrevLogName       = "node.prev.log"
+)
+
+type rotatingLogWriter struct {
+	mu       sync.Mutex
+	path     string
+	prevPath string
+	maxBytes int64
+	file     *os.File
+	size     int64
+}
+
+func openRotatingLogWriter(path, prevPath string, maxBytes int64) (*rotatingLogWriter, error) {
+	if maxBytes <= 0 {
+		maxBytes = nodeLogMaxBytes
+	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if info, err := os.Stat(path); err == nil && info.Size() >= maxBytes {
+		if err := os.Rename(path, prevPath); err != nil {
+			flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+		}
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	var size int64
+	if info, err := f.Stat(); err == nil {
+		size = info.Size()
+	}
+	w := &rotatingLogWriter{
+		path:     path,
+		prevPath: prevPath,
+		maxBytes: maxBytes,
+		file:     f,
+		size:     size,
+	}
+	banner := fmt.Sprintf("=== mako mobile node start %s ===\n", time.Now().UTC().Format(time.RFC3339))
+	if size > 0 {
+		banner = "\n" + banner
+	}
+	_, _ = w.Write([]byte(banner))
+	return w, nil
+}
+
+func (w *rotatingLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file == nil {
+		return 0, os.ErrClosed
+	}
+	if w.maxBytes > 0 && w.size > 0 && w.size+int64(len(p)) > w.maxBytes {
+		w.rotateLocked()
+		if w.file == nil {
+			return 0, os.ErrClosed
+		}
+	}
+	n, err := w.file.Write(p)
+	w.size += int64(n)
+	return n, err
+}
+
+func (w *rotatingLogWriter) rotateLocked() {
+	if w.file != nil {
+		_ = w.file.Close()
+		w.file = nil
+	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if err := os.Rename(w.path, w.prevPath); err != nil {
+		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	f, err := os.OpenFile(w.path, flags, 0o600)
+	if err != nil {
+		w.size = 0
+		return
+	}
+	w.file = f
+	if info, err := f.Stat(); err == nil {
+		w.size = info.Size()
+	} else {
+		w.size = 0
+	}
+}
+
+func (w *rotatingLogWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file == nil {
+		return nil
+	}
+	err := w.file.Close()
+	w.file = nil
+	return err
+}
+
+// logOut opens the persistent rotating node.log beside the node's
+// configuration (appending across restarts and rotating to node.prev.log at
+// 2 MiB), or returns io.Discard on failure; mu is held.
 func logOut() io.Writer {
 	dir, err := config.Dir()
 	if err != nil {
 		return io.Discard
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "node.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	w, err := openRotatingLogWriter(
+		filepath.Join(dir, nodeLogFileName),
+		filepath.Join(dir, nodePrevLogName),
+		nodeLogMaxBytes,
+	)
 	if err != nil {
 		return io.Discard
 	}
-	logFile = f
-	return f
+	logFile = w
+	return w
 }

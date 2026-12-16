@@ -69,17 +69,19 @@ type Daemon struct {
 	mu                sync.Mutex
 	linking           map[string]*linkTry
 	fetching          map[string]bool
-	staticPeers       map[string]context.CancelFunc
+	staticPeers       map[string]*staticSpec
 	staticWG          sync.WaitGroup
 	ctx               context.Context
 	ready             chan struct{}
 	statusPoke        chan struct{}
 	mdnsAdvRefresh    chan struct{}
 	mdnsBrowseRefresh chan struct{}
+	tailscaleRefresh  chan struct{}
 	rescan            chan struct{}
 	staticWake        chan struct{}
 
 	socketControl func(network, address string, c syscall.RawConn) error
+	testHooks     *hostTestHooks
 	mobile        bool
 	lanOnly       bool
 }
@@ -94,12 +96,13 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		log:               log,
 		peers:             newPeerTable(),
 		linking:           map[string]*linkTry{},
-		staticPeers:       map[string]context.CancelFunc{},
+		staticPeers:       map[string]*staticSpec{},
 		ctx:               context.Background(),
 		ready:             make(chan struct{}),
 		statusPoke:        make(chan struct{}, 1),
 		mdnsAdvRefresh:    make(chan struct{}, 1),
 		mdnsBrowseRefresh: make(chan struct{}, 1),
+		tailscaleRefresh:  make(chan struct{}, 1),
 		rescan:            make(chan struct{}, 1),
 		staticWake:        make(chan struct{}),
 		mobile:            true,
@@ -190,6 +193,8 @@ func (d *Daemon) p2pError() string {
 
 func (d *Daemon) publicSelf() *protocol.Node {
 	self := d.Self()
+	self.Addr = ""
+	self.Multiaddrs = nil
 	self.Agents = nil
 	self.Projects = nil
 	self.WorkspaceDigest = nil

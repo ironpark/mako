@@ -60,6 +60,7 @@ func (d *Daemon) discover(ctx context.Context) {
 			Hosts:         cfg.Discovery.TailnetHosts,
 			Port:          config.DefaultP2PPort,
 			Interval:      time.Minute,
+			Refresh:       d.tailscaleRefresh,
 			SocketControl: d.socketControl,
 		})
 	}
@@ -199,7 +200,7 @@ func (d *Daemon) relinkDue(now time.Time) map[string]bool {
 }
 
 func (d *Daemon) relinkPeers(due map[string]bool) {
-	for _, node := range d.peers.list() {
+	for _, node := range d.linkableNodes() {
 		if id := node.GetPeerId(); due[id] {
 			delete(due, id)
 			d.link(node)
@@ -214,6 +215,73 @@ func (d *Daemon) relinkPeers(due map[string]bool) {
 	d.mu.Unlock()
 }
 
+type staticSpec struct {
+	addr   string
+	cancel context.CancelFunc
+	peerID string
+	hints  []string
+}
+
+func (d *Daemon) isStaticPeer(peerID string) bool {
+	if peerID == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, spec := range d.staticPeers {
+		if spec.peerID == peerID {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Daemon) linkableNodes() []*protocol.Node {
+	nodes := d.peers.list()
+	byPeer := make(map[string]*protocol.Node, len(nodes))
+	for _, n := range nodes {
+		if pid := n.GetPeerId(); pid != "" {
+			byPeer[pid] = n
+		}
+	}
+	d.mu.Lock()
+	for _, spec := range d.staticPeers {
+		if spec.peerID == "" {
+			continue
+		}
+		if existing, ok := byPeer[spec.peerID]; ok {
+			for _, h := range spec.hints {
+				if h != "" && !slices.Contains(existing.Multiaddrs, h) {
+					existing.Multiaddrs = append(existing.Multiaddrs, h)
+				}
+			}
+			continue
+		}
+		n := &protocol.Node{
+			Name:       spec.addr,
+			PeerId:     spec.peerID,
+			Source:     "static",
+			Multiaddrs: slices.Clone(spec.hints),
+		}
+		byPeer[spec.peerID] = n
+		nodes = append(nodes, n)
+	}
+	d.mu.Unlock()
+	return nodes
+}
+
+func (d *Daemon) linkableNodeForPeer(peerID string) *protocol.Node {
+	if peerID == "" {
+		return nil
+	}
+	for _, n := range d.linkableNodes() {
+		if n.GetPeerId() == peerID {
+			return n
+		}
+	}
+	return nil
+}
+
 // AddPeer registers a static peer address on the running daemon and begins
 // maintaining its link without restarting the IVNP host or dropping streams.
 func (d *Daemon) AddPeer(addr string) {
@@ -225,7 +293,7 @@ func (d *Daemon) AddPeer(addr string) {
 		updated, _, _ := upsertPeerSpec(c.Peers, addr)
 		c.Peers = updated
 	})
-	d.startStaticPeer(addr)
+	d.syncStaticPeers()
 	d.wakeStatic()
 	d.changes.fire(true, false)
 }
@@ -246,7 +314,7 @@ func (d *Daemon) RemovePeer(addr string) {
 		}
 		c.Peers = filtered
 	})
-	d.stopStaticPeer(addr)
+	d.syncStaticPeers()
 	d.changes.fire(true, false)
 }
 
@@ -276,9 +344,57 @@ func (d *Daemon) wakeStatic() {
 	d.mu.Unlock()
 }
 
+func (d *Daemon) syncStaticPeers() {
+	cfg := d.config()
+	want := make(map[string]struct{}, len(cfg.Peers))
+	for _, raw := range cfg.Peers {
+		addr := strings.TrimSpace(raw)
+		if addr == "" || p2p.IsLegacyMultiaddr(addr) {
+			continue
+		}
+		want[addr] = struct{}{}
+	}
+	var cancels []context.CancelFunc
+	d.mu.Lock()
+	for addr, spec := range d.staticPeers {
+		if _, ok := want[addr]; !ok {
+			if spec.cancel != nil {
+				cancels = append(cancels, spec.cancel)
+			}
+			delete(d.staticPeers, addr)
+		}
+	}
+	d.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for addr := range want {
+		d.startStaticPeer(addr)
+	}
+}
+
 func (d *Daemon) startStaticPeer(addr string) {
 	addr = strings.TrimSpace(addr)
 	if addr == "" || p2p.IsLegacyMultiaddr(addr) || d.p2pPtr.Load() == nil || d.ctx == nil || d.ctx.Err() != nil {
+		return
+	}
+	if id, hint, ok := p2p.ParsePeerSpec(addr); ok {
+		var hints []string
+		if hint != "" {
+			hints = []string{hint}
+		}
+		peerID := id.String()
+		d.mu.Lock()
+		if existing, exists := d.staticPeers[addr]; exists {
+			existing.peerID = peerID
+			existing.hints = hints
+		} else {
+			d.staticPeers[addr] = &staticSpec{addr: addr, peerID: peerID, hints: hints}
+		}
+		d.mu.Unlock()
+		if node := d.linkableNodeForPeer(peerID); node != nil {
+			d.link(node)
+		}
 		return
 	}
 	d.mu.Lock()
@@ -287,38 +403,31 @@ func (d *Daemon) startStaticPeer(addr string) {
 		return
 	}
 	peerCtx, cancel := context.WithCancel(d.ctx)
-	d.staticPeers[addr] = cancel
+	spec := &staticSpec{addr: addr, cancel: cancel}
+	d.staticPeers[addr] = spec
 	d.mu.Unlock()
 	d.staticWG.Go(func() {
 		defer func() {
 			cancel()
 			d.mu.Lock()
-			if cur, ok := d.staticPeers[addr]; ok && cur != nil {
-				delete(d.staticPeers, addr)
+			if cur, ok := d.staticPeers[addr]; ok && cur == spec {
+				cur.cancel = nil
+				if cur.peerID == "" {
+					delete(d.staticPeers, addr)
+				}
 			}
 			d.mu.Unlock()
 		}()
-		d.keepStatic(peerCtx, addr)
+		d.keepStatic(peerCtx, spec)
 	})
-}
-
-func (d *Daemon) stopStaticPeer(addr string) {
-	addr = strings.TrimSpace(addr)
-	d.mu.Lock()
-	cancel := d.staticPeers[addr]
-	delete(d.staticPeers, addr)
-	d.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
 }
 
 func (d *Daemon) stopAllStaticPeers() {
 	d.mu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(d.staticPeers))
-	for addr, cancel := range d.staticPeers {
-		if cancel != nil {
-			cancels = append(cancels, cancel)
+	for addr, spec := range d.staticPeers {
+		if spec != nil && spec.cancel != nil {
+			cancels = append(cancels, spec.cancel)
 		}
 		delete(d.staticPeers, addr)
 	}
@@ -329,54 +438,60 @@ func (d *Daemon) stopAllStaticPeers() {
 	d.staticWG.Wait()
 }
 
-func (d *Daemon) keepStatic(ctx context.Context, addr string) {
-	if d.p2p == nil || p2p.IsLegacyMultiaddr(addr) {
+// keepStatic resolves a bare host:port static peer with exponential backoff
+// (2s..30s) until its PeerID is learned, then hands off ongoing dialing and
+// reconnection to d.link with the static peer pinned against peerTTL pruning.
+func (d *Daemon) keepStatic(ctx context.Context, spec *staticSpec) {
+	h := d.p2pPtr.Load()
+	if h == nil {
+		h = d.p2p
+	}
+	if h == nil || p2p.IsLegacyMultiaddr(spec.addr) {
 		return
 	}
-	var id string
+	fails := 0
 	for {
 		wake := d.staticWakeCh()
-		current := d.currentStaticPeer(addr, id)
-		wokeDuringLink := false
-		if id == "" || !d.p2p.Connected(id) {
-			attemptCtx, attemptCancel := context.WithCancel(ctx)
-			attemptDone := make(chan struct{})
-			go func() {
-				select {
-				case <-wake:
-					attemptCancel()
-				case <-attemptDone:
-				case <-ctx.Done():
-				}
-			}()
-			got, err := d.linkStatic(attemptCtx, current)
-			close(attemptDone)
-			attemptCancel()
-			select {
-			case <-wake:
-				wokeDuringLink = true
-			default:
+		current := d.currentStaticPeer(spec.addr, "")
+		id, hints, err := d.resolveStaticPeer(ctx, h, current)
+		if err == nil && id != "" {
+			d.mu.Lock()
+			if d.staticPeers[spec.addr] == spec {
+				spec.peerID = id
+				spec.hints = hints
+				spec.cancel = nil
 			}
-			if err != nil && ctx.Err() == nil {
-				d.log.Debug("static peer unreachable", "peer", current, "err", err)
+			d.mu.Unlock()
+			if node := d.linkableNodeForPeer(id); node != nil {
+				d.link(node)
 			}
-			if got != "" {
-				id = got
-			}
+			return
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		if wokeDuringLink {
-			continue
+		fails++
+		if err != nil {
+			if fails == 1 || fails == 3 || fails == 10 {
+				d.log.Warn("static peer unreachable", "peer", current, "fails", fails, "err", err)
+			} else {
+				d.log.Debug("static peer unreachable", "peer", current, "fails", fails, "err", err)
+			}
 		}
-		timer := time.NewTimer(relinkAfter)
+		select {
+		case <-wake:
+			fails = 0
+			continue
+		default:
+		}
+		timer := time.NewTimer(relinkWait(fails))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-wake:
 			timer.Stop()
+			fails = 0
 		case <-timer.C:
 		}
 	}
@@ -406,60 +521,105 @@ func (d *Daemon) currentStaticPeer(initial, knownID string) string {
 	return initial
 }
 
-func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
+func (d *Daemon) resolveStaticPeer(ctx context.Context, h *p2p.Host, addr string) (string, []string, error) {
 	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
 	defer cancel()
 	addr = strings.TrimSpace(addr)
 	if addr == "" || p2p.IsLegacyMultiaddr(addr) {
-		return "", nil
+		return "", nil, nil
 	}
 	if id, hint, ok := p2p.ParsePeerSpec(addr); ok {
 		var hints []string
 		if hint != "" {
 			hints = []string{hint}
 		}
-		return id.String(), d.p2p.Ensure(ctx, id.String(), hints)
+		return id.String(), hints, nil
 	}
 	cfg := d.config()
 	if cfg.P2P.RelayedOnly {
-		return "", errors.New("direct host:port peer probing disabled in relayed_only mode")
+		return "", nil, errors.New("direct host:port peer probing disabled in relayed_only mode")
 	}
 	target := config.WithP2PPort(addr)
-	res, addrs, err := p2p.ResolveInfoWithControl(ctx, target, d.socketControl)
+	var (
+		res   p2p.ProbeResult
+		addrs []string
+		err   error
+	)
+	if d.testHooks != nil && d.testHooks.resolveStatic != nil {
+		res, addrs, err = d.testHooks.resolveStatic(ctx, target)
+	} else {
+		res, addrs, err = p2p.ResolveInfoWithControl(ctx, target, d.socketControl)
+	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if len(res.RouterInfo) > 0 && cfg.P2P.LANEnabled() {
-		if impErr := d.p2p.ImportLANRouterInfoFrom(ctx, res.RouterInfo, target, res.RemoteIP); impErr != nil {
+		if impErr := h.ImportLANRouterInfoFrom(ctx, res.RouterInfo, target, res.RemoteIP); impErr != nil {
 			d.log.Debug("ignored probed static peer RouterInfo", "peer", target, "err", impErr)
 		}
 	}
-	return res.ID.String(), d.p2p.Ensure(ctx, res.ID.String(), addrs)
+	return res.ID.String(), addrs, nil
 }
 
-// RefreshDiscovery requests a fresh mDNS browser without resetting any transport.
-func (d *Daemon) RefreshDiscovery() {
+// scheduleDiscoveryRescan queues a coalesced discovery-only rescan (mDNS and
+// Tailscale) without canceling or resetting sibling peer dials.
+func (d *Daemon) scheduleDiscoveryRescan() {
+	if d == nil || d.ctx.Err() != nil {
+		return
+	}
 	select {
 	case d.rescan <- struct{}{}:
 	default:
 	}
 }
 
+// RefreshDiscovery handles foreground resume: it schedules a discovery rescan
+// (mDNS and Tailscale), revalidates active control links so half-open sessions
+// fail fast without disrupting healthy ones, and relinks idle disconnected
+// peers without aborting in-flight dials.
+func (d *Daemon) RefreshDiscovery() {
+	if d == nil || d.ctx.Err() != nil {
+		return
+	}
+	d.log.Info("foreground resume refresh")
+	d.scheduleDiscoveryRescan()
+	if h := d.p2pPtr.Load(); h != nil {
+		d.hostRevalidateLinks(h)
+	}
+	d.relinkDisconnected(false)
+}
+
 // zeroconf caches already delivered instances until a goodbye or resolver
 // restart. A sleeping or renumbered computer may never send a goodbye.
 func (d *Daemon) refreshMissingPeers() {
-	if !d.config().Discovery.MDNS || d.p2p == nil {
+	h := d.p2pPtr.Load()
+	if h == nil {
+		h = d.p2p
+	}
+	if h == nil {
+		return
+	}
+	cfg := d.config()
+	if !cfg.Discovery.MDNS && !cfg.Discovery.Tailscale {
 		return
 	}
 	peers := d.peers.list()
 	if len(peers) > 0 && !slices.ContainsFunc(peers, func(n *protocol.Node) bool {
-		return !d.p2p.Connected(n.GetPeerId())
+		return !d.hostConnected(h, n.GetPeerId())
 	}) {
 		return
 	}
-	select {
-	case d.mdnsBrowseRefresh <- struct{}{}:
-	default:
+	if cfg.Discovery.MDNS {
+		select {
+		case d.mdnsBrowseRefresh <- struct{}{}:
+		default:
+		}
+	}
+	if cfg.Discovery.Tailscale {
+		select {
+		case d.tailscaleRefresh <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -482,15 +642,17 @@ func (d *Daemon) maintain(ctx context.Context) {
 			pending = true
 			if d.p2p != nil {
 				active := make(map[string]bool)
-				for _, p := range d.p2p.Peers() {
+				for _, p := range d.p2p.Standings() {
 					active[p.ID.String()] = true
 				}
 				d.stateSenders.prune(active)
 			}
-			if d.peers.prune(peerTTL, func(n *protocol.Node) bool { return d.p2p != nil && d.p2p.Connected(n.GetPeerId()) }) {
+			if d.peers.prune(peerTTL, func(n *protocol.Node) bool {
+				return (d.p2p != nil && d.p2p.Connected(n.GetPeerId())) || d.isStaticPeer(n.GetPeerId())
+			}) {
 				d.changes.fire(true, false)
 			}
-			for _, node := range d.peers.list() {
+			for _, node := range d.linkableNodes() {
 				d.link(node)
 			}
 		case now := <-due.C:

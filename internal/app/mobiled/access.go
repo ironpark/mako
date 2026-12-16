@@ -440,13 +440,9 @@ func (d *Daemon) keepAddr(addr string) {
 	if !changedOnDisk {
 		return
 	}
-	existed := false
 	d.updateConfig(func(c *config.Config) {
-		updated, _, ex := upsertPeerSpec(c.Peers, addr)
+		updated, _, _ := upsertPeerSpec(c.Peers, addr)
 		c.Peers = updated
-		existed = ex
 	})
-	if !existed {
-		d.startStaticPeer(addr)
-	}
+	d.syncStaticPeers()
 }
