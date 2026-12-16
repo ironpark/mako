@@ -2,6 +2,19 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.28.1] — 2026-12-17
+
+### Android
+
+- Sending from the chat no longer fails with `client_id … is another front-end's` after the route to a computer changes, for example when the phone starts reaching it through another computer. The terminal was not affected.
+- A computer that is offline no longer disrupts the session you are viewing on another one. Sessions of a computer that can't be reached stay listed as it last reported them, and a project's offline screen names only the computers that project is on.
+- Loading the workspace from a computer whose link silently dropped no longer delays session and node updates. The workspace from a computer that goes out of reach stays shown, read-only, instead of regrouping every project.
+
+### Connectivity
+
+- A computer that is retried in the background shows as disconnected and retrying, instead of switching between connecting and disconnected on each attempt. Connecting is shown for the first attempt and when you choose Reconnect.
+- The stale SSH control connection check now verifies that it removes the same socket it inspected.
+
 ## [v0.28.0] — 2026-12-16
 
 ### Chat
