@@ -193,7 +193,11 @@ func (d *Daemon) accessInfo() *protocol.AccessInfo {
 		Requests: d.access.list(),
 	}
 	if token, expires := d.pairing.current(); token != "" {
-		code := p2p.Pairing{ID: d.peerID(), Name: cfg.Name, Token: token, Addrs: d.multiaddrs()}
+		code := p2p.Pairing{ID: d.peerID(), Name: cfg.Name, Token: token}
+		if !cfg.P2P.RelayedOnly {
+			// A relayed-only node never hands out where it listens.
+			code.Addrs = d.multiaddrs()
+		}
 		info.Pairing = &protocol.Pairing{Link: code.Link(), Expires: timestamppb.New(expires)}
 	}
 	for _, keys := range []*p2p.Keys{d.p2p.Keys(), d.p2p.SSHKeys()} {

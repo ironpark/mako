@@ -139,70 +139,83 @@ internal data class NetworkChangeDispatch(
  */
 internal class NetworkTransitionTracker {
     private val tracked = LinkedHashMap<Long, TrackedNetwork>()
+
+    /**
+     * VPNs the INTERNET callback delivered. AOSP gives every VPN
+     * NET_CAPABILITY_INTERNET, split tunnels included, so these only defer
+     * socket binding: they say nothing of where the default route is.
+     */
     private val internetVpns = LinkedHashSet<Long>()
-    private val transportVpns = LinkedHashSet<Long>()
+
+    /**
+     * VPNs the VPN callback tracks, by whether their LinkProperties carry a
+     * default route (0.0.0.0/0 or ::/0); null until their routes are known.
+     */
+    private val vpnDefaultRoutes = LinkedHashMap<Long, Boolean?>()
     private var startupSettled = false
 
     private fun isVpnTracked(id: Long): Boolean =
-        internetVpns.contains(id) || transportVpns.contains(id)
+        internetVpns.contains(id) || vpnDefaultRoutes.containsKey(id)
 
     private fun hasActiveVpn(): Boolean =
-        internetVpns.isNotEmpty() || transportVpns.isNotEmpty()
+        internetVpns.isNotEmpty() || vpnDefaultRoutes.isNotEmpty()
 
     @Synchronized
     fun finishStartup() {
         startupSettled = true
     }
 
-    /**
-     * A VPN carrying NET_CAPABILITY_INTERNET (full tunnel, or an exit node)
-     * takes the default route: every connection must move onto it, so its
-     * arrival resets connections even when the split-tunnel callback already
-     * tracks the same network.
-     */
-    private fun onInternetVpnAvailable(id: Long): List<NetworkChangeDispatch> {
+    /** A VPN the INTERNET callback delivered defers socket binding only. */
+    private fun onInternetVpn(id: Long): List<NetworkChangeDispatch> {
         tracked.remove(id)
-        val added = internetVpns.add(id)
-        if (!added || !startupSettled || tracked.values.none { it.isUsable() }) {
-            return emptyList()
-        }
-        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
-    }
-
-    /** The default route leaves the tunnel: connections move back off it. */
-    private fun onInternetVpnLost(id: Long): List<NetworkChangeDispatch> {
-        tracked.remove(id)
-        val removed = internetVpns.remove(id)
-        if (!removed || !startupSettled || tracked.values.none { it.isUsable() }) {
-            return emptyList()
-        }
-        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", true))
+        internetVpns.add(id)
+        return emptyList()
     }
 
     /**
-     * A split-tunnel VPN (such as Tailscale without an exit node) leaves the
-     * default route where it was: connections on the physical networks keep
-     * working, so its arrival only asks for a topology refresh.
+     * A VPN arrived. Whether it takes the default route is not known until
+     * its LinkProperties come, which Android delivers right after; it is
+     * announced then. Meanwhile socket binding is deferred to it.
      */
     @Synchronized
     fun onVpnAvailable(id: Long): List<NetworkChangeDispatch> {
         tracked.remove(id)
-        val wasTracked = isVpnTracked(id)
-        transportVpns.add(id)
-        if (wasTracked || !startupSettled || tracked.values.none { it.isUsable() }) {
-            return emptyList()
-        }
-        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", false))
+        vpnDefaultRoutes.putIfAbsent(id, null)
+        return emptyList()
     }
 
+    /**
+     * A VPN's routes changed. Only a default route moving onto or off the
+     * tunnel (a full tunnel, or an exit node, coming or going) moves every
+     * connection, and resets them; a split tunnel (such as Tailscale without
+     * an exit node) leaves the physical networks' connections working and
+     * only asks for a topology refresh.
+     */
+    @Synchronized
+    fun onVpnLinkPropertiesChanged(id: Long, hasDefaultRoute: Boolean): List<NetworkChangeDispatch> {
+        tracked.remove(id)
+        val prev = vpnDefaultRoutes[id]
+        vpnDefaultRoutes[id] = hasDefaultRoute
+        if (prev == hasDefaultRoute) {
+            return emptyList()
+        }
+        return vpnChange(resetConnections = prev == true || hasDefaultRoute)
+    }
+
+    /** A VPN left: connections reset only if the default route leaves with it. */
     @Synchronized
     fun onVpnLost(id: Long): List<NetworkChangeDispatch> {
         tracked.remove(id)
-        val removed = transportVpns.remove(id)
-        if (!removed || isVpnTracked(id) || !startupSettled || tracked.values.none { it.isUsable() }) {
+        // A VPN whose routes were never known was never announced.
+        val hadDefaultRoute = vpnDefaultRoutes.remove(id) ?: return emptyList()
+        return vpnChange(resetConnections = hadDefaultRoute)
+    }
+
+    private fun vpnChange(resetConnections: Boolean): List<NetworkChangeDispatch> {
+        if (!startupSettled || tracked.values.none { it.isUsable() }) {
             return emptyList()
         }
-        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", false))
+        return listOf(NetworkChangeDispatch(KIND_TOPOLOGY, "", resetConnections))
     }
 
     /** Whether a usable Wi-Fi or Ethernet network, where mDNS can work, is up. */
@@ -212,7 +225,7 @@ internal class NetworkTransitionTracker {
     @Synchronized
     fun onAvailable(network: TrackedNetwork): List<NetworkChangeDispatch> {
         if (network.transport == NetworkTransport.VPN) {
-            return onInternetVpnAvailable(network.id)
+            return onInternetVpn(network.id)
         }
         if (isVpnTracked(network.id)) {
             return emptyList()
@@ -231,10 +244,10 @@ internal class NetworkTransitionTracker {
         validated: Boolean,
     ): List<NetworkChangeDispatch> {
         if (transport == NetworkTransport.VPN) {
-            return onInternetVpnAvailable(id)
+            return onInternetVpn(id)
         }
         internetVpns.remove(id)
-        if (transportVpns.contains(id)) {
+        if (vpnDefaultRoutes.containsKey(id)) {
             return emptyList()
         }
         val prev = tracked[id]
@@ -377,7 +390,10 @@ internal class NetworkTransitionTracker {
     @Synchronized
     fun onLost(id: Long): List<NetworkChangeDispatch> {
         if (isVpnTracked(id)) {
-            return onInternetVpnLost(id)
+            // The VPN callback alone says when a VPN, and its routes, leave.
+            tracked.remove(id)
+            internetVpns.remove(id)
+            return emptyList()
         }
         val prevPreferred = preferredInternetNetwork()?.id
         val removed = tracked.remove(id) ?: return emptyList()
@@ -474,7 +490,7 @@ internal class NetworkTransitionTracker {
     fun clear() {
         tracked.clear()
         internetVpns.clear()
-        transportVpns.clear()
+        vpnDefaultRoutes.clear()
         startupSettled = false
     }
 
@@ -786,9 +802,9 @@ internal class AndroidNetworkMonitor(
             if (!registered) return
             val id = network.networkHandle
             val transport = classifyTransport(networkCapabilities)
-            // This callback asks for NET_CAPABILITY_INTERNET: a VPN delivered
-            // here carries the default route, which the tracker handles as a
-            // full tunnel.
+            // Every VPN carries NET_CAPABILITY_INTERNET, split tunnels too: a
+            // VPN delivered here only defers socket binding, and vpnCallback
+            // tells full from split tunnels by their default route.
             if (transport == NetworkTransport.VPN) {
                 networks.remove(id)
             } else {
@@ -834,14 +850,23 @@ internal class AndroidNetworkMonitor(
         }
     }
 
-    // Separate lightweight callback for split-tunnel VPNs (such as Tailscale without
-    // an exit node) that may not advertise NET_CAPABILITY_INTERNET.
+    // Tracks every VPN and tells a full tunnel (or an exit node) from a split
+    // tunnel (such as Tailscale without one) by whether its routes include a
+    // default route. NET_CAPABILITY_INTERNET cannot tell them apart: AOSP's
+    // VpnService gives it to every VPN.
     private val vpnCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (!registered) return
             val id = network.networkHandle
             networks.remove(id)
             dispatch(tracker.onVpnAvailable(id))
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            if (!registered) return
+            val id = network.networkHandle
+            networks.remove(id)
+            dispatch(tracker.onVpnLinkPropertiesChanged(id, linkProperties.routes.any { it.isDefaultRoute }))
         }
 
         override fun onLost(network: Network) {

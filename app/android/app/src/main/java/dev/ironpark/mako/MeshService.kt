@@ -24,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -121,27 +120,32 @@ class MeshService : Service() {
      */
     private suspend fun holdMulticast(app: MakoApp, monitor: AndroidNetworkMonitor) = coroutineScope {
         val mdns = withContext(Dispatchers.IO) { mdnsEnabled() }
-        val discovering = MutableStateFlow(false)
+        val discovery = DiscoveryWindow()
         var window: Job? = null
         launch {
             var prev: MulticastPolicy.Snapshot? = null
             combine(monitor.hasUsableLan, app.mesh.nodes, MulticastPolicy::snapshot)
                 .distinctUntilChanged()
                 .collect { next ->
-                    if (MulticastPolicy.opensWindow(prev, next)) {
+                    if (!next.hasUsableLan) {
+                        // No LAN to look on: the window ends with it.
                         window?.cancel()
-                        discovering.value = true
+                        window = null
+                        discovery.close()
+                    } else if (MulticastPolicy.opensWindow(prev, next)) {
+                        window?.cancel()
+                        val gen = discovery.open()
                         window = launch {
                             delay(MulticastPolicy.DISCOVERY_WINDOW_MS)
-                            discovering.value = false
+                            discovery.expire(gen)
                         }
                     }
                     prev = next
                 }
         }
         try {
-            combine(app.foreground, monitor.hasUsableLan, discovering) { fg, lan, finding ->
-                MulticastPolicy.holds(mdns, lan, fg, finding)
+            combine(app.foreground, monitor.hasUsableLan, discovery.generation) { fg, lan, gen ->
+                MulticastPolicy.holds(mdns, lan, fg, discovering = gen != 0L)
             }.distinctUntilChanged().collect { updateMulticastLock(it) }
         } finally {
             updateMulticastLock(false)

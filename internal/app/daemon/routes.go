@@ -40,6 +40,19 @@ type peerReport struct {
 	at       time.Time
 }
 
+// maxLiveReportAge bounds how long a report outlives stateFresh because its
+// sender still stands linked: a sender whose state worker stalls must not
+// keep its sessions and routes forever.
+const maxLiveReportAge = 60 * time.Second
+
+// current reports whether the report is still taken for what its sender
+// says: fresh, or, while its sender still lets this daemon in, not older
+// than maxLiveReportAge.
+func (p peerReport) current(now time.Time, live bool) bool {
+	age := now.Sub(p.at)
+	return age <= stateFresh || (live && age <= maxLiveReportAge)
+}
+
 // put keeps what the peer said, and reports whether its sessions, or how
 // far it reaches each node, changed.
 func (r *peerReports) put(peer string, sessions []*protocol.SessionInfo, hops map[string]uint32) (sessionsChanged, hopsChanged bool) {
@@ -65,14 +78,14 @@ func (r *peerReports) gen() uint64 {
 	return r.putGen
 }
 
-// pruneExpired removes reports older than stateFresh and reports whether any
+// pruneExpired removes reports no longer current and reports whether any
 // expired entry carried sessions or hop routes.
 func (r *peerReports) pruneExpired(isLive func(string) bool) (sessionsExpired, routesExpired bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
 	for peer, p := range r.from {
-		if now.Sub(p.at) > stateFresh && !isLive(peer) {
+		if !p.current(now, isLive(peer)) {
 			if len(p.sessions) > 0 {
 				sessionsExpired = true
 			}
@@ -100,8 +113,9 @@ func (r *peerReports) fresh(isLive func(string) bool) map[string]peerReport {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := map[string]peerReport{}
+	now := time.Now()
 	for peer, p := range r.from {
-		if time.Since(p.at) <= stateFresh || isLive(peer) {
+		if p.current(now, isLive(peer)) {
 			out[peer] = p
 		}
 	}

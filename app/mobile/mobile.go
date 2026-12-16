@@ -622,32 +622,31 @@ const (
 	nodePrevLogName       = "node.prev.log"
 )
 
+// nodeLogReopenEvery is how often a writer whose file could not be reopened
+// after a rotation tries again.
+const nodeLogReopenEvery = 5 * time.Second
+
+// rotatingLogWriter appends to path, moving it to prevPath once it would grow
+// past maxBytes, so the two together hold at most 2*maxBytes.
 type rotatingLogWriter struct {
 	mu       sync.Mutex
 	path     string
 	prevPath string
 	maxBytes int64
-	file     *os.File
+	file     *os.File // nil while a failed reopen waits for retryAt
 	size     int64
+	closed   bool
+	retryAt  time.Time
+	now      func() time.Time // time.Now but in tests
 }
 
 func openRotatingLogWriter(path, prevPath string, maxBytes int64) (*rotatingLogWriter, error) {
 	if maxBytes <= 0 {
 		maxBytes = nodeLogMaxBytes
 	}
-	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
-	if info, err := os.Stat(path); err == nil && info.Size() >= maxBytes {
-		if err := os.Rename(path, prevPath); err != nil {
-			flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
-		}
-	}
-	f, err := os.OpenFile(path, flags, 0o600)
+	f, size, err := openLogFile(path, prevPath, maxBytes, 0, false)
 	if err != nil {
 		return nil, err
-	}
-	var size int64
-	if info, err := f.Stat(); err == nil {
-		size = info.Size()
 	}
 	w := &rotatingLogWriter{
 		path:     path,
@@ -655,6 +654,7 @@ func openRotatingLogWriter(path, prevPath string, maxBytes int64) (*rotatingLogW
 		maxBytes: maxBytes,
 		file:     f,
 		size:     size,
+		now:      time.Now,
 	}
 	banner := fmt.Sprintf("=== mako mobile node start %s ===\n", time.Now().UTC().Format(time.RFC3339))
 	if size > 0 {
@@ -664,48 +664,87 @@ func openRotatingLogWriter(path, prevPath string, maxBytes int64) (*rotatingLogW
 	return w, nil
 }
 
+// openLogFile opens path for appending and returns it with its size, first
+// moving it to prevPath when rotate is set or it holds too much to take need
+// more bytes within maxBytes. A rename that fails truncates path in place
+// instead.
+func openLogFile(path, prevPath string, maxBytes, need int64, rotate bool) (*os.File, int64, error) {
+	if !rotate {
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+			rotate = info.Size() >= maxBytes || info.Size()+need > maxBytes
+		}
+	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if rotate {
+		if err := os.Rename(path, prevPath); err != nil {
+			flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+		}
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
+	if err != nil {
+		return nil, 0, err
+	}
+	var size int64
+	if info, err := f.Stat(); err == nil {
+		size = info.Size()
+	}
+	return f, size, nil
+}
+
+// Write appends p, rotating first if it would not fit. A record longer than
+// maxBytes is cut to its first maxBytes, so no write breaks the budget. While
+// the file cannot be reopened after a rotation, records are dropped and the
+// open is tried again every nodeLogReopenEvery.
 func (w *rotatingLogWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.file == nil {
+	if w.closed {
 		return 0, os.ErrClosed
 	}
-	if w.maxBytes > 0 && w.size > 0 && w.size+int64(len(p)) > w.maxBytes {
-		w.rotateLocked()
-		if w.file == nil {
-			return 0, os.ErrClosed
-		}
+	n := len(p)
+	if int64(len(p)) > w.maxBytes {
+		p = p[:w.maxBytes]
 	}
-	n, err := w.file.Write(p)
-	w.size += int64(n)
-	return n, err
-}
-
-func (w *rotatingLogWriter) rotateLocked() {
-	if w.file != nil {
+	rotate := w.file != nil && w.size > 0 && w.size+int64(len(p)) > w.maxBytes
+	if rotate {
 		_ = w.file.Close()
 		w.file = nil
 	}
-	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
-	if err := os.Rename(w.path, w.prevPath); err != nil {
-		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if w.file == nil {
+		if err := w.reopenLocked(rotate, int64(len(p))); err != nil {
+			return 0, err
+		}
 	}
-	f, err := os.OpenFile(w.path, flags, 0o600)
+	written, err := w.file.Write(p)
+	w.size += int64(written)
 	if err != nil {
-		w.size = 0
-		return
+		return written, err
 	}
-	w.file = f
-	if info, err := f.Stat(); err == nil {
-		w.size = info.Size()
-	} else {
-		w.size = 0
-	}
+	return n, nil
 }
+
+// reopenLocked opens the file again to take need more bytes, rotating it if
+// asked or if it is too full, unless a failed open still waits for retryAt.
+func (w *rotatingLogWriter) reopenLocked(rotate bool, need int64) error {
+	now := w.now()
+	if !rotate && now.Before(w.retryAt) {
+		return errNodeLogUnavailable
+	}
+	f, size, err := openLogFile(w.path, w.prevPath, w.maxBytes, need, rotate)
+	if err != nil {
+		w.retryAt = now.Add(nodeLogReopenEvery)
+		return fmt.Errorf("%w: %w", errNodeLogUnavailable, err)
+	}
+	w.file, w.size, w.retryAt = f, size, time.Time{}
+	return nil
+}
+
+var errNodeLogUnavailable = errors.New("node log unavailable")
 
 func (w *rotatingLogWriter) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.closed = true
 	if w.file == nil {
 		return nil
 	}

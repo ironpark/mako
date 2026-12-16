@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/netip"
@@ -374,6 +375,9 @@ func (d *Daemon) notePeer(node *protocol.Node) bool {
 	if moved {
 		d.changes.fire(true, false)
 	}
+	if stored, ok := d.peers.get(node.GetId()); ok {
+		node = stored // dial the sanitized hints the table keeps
+	}
 	d.link(node)
 	return moved
 }
@@ -451,7 +455,7 @@ func (d *Daemon) onPeer(p p2p.Peer) {
 	if p.OS != "" {
 		node.Os, node.Arch = p.OS, p.Arch
 	}
-	node.Multiaddrs = refreshNodeHints(node.GetMultiaddrs(), p.Addr)
+	node.Multiaddrs = []string{p.Addr}
 	d.peers.upsert(node)
 	if p.Trusts {
 		d.access.drop(p.Node)
@@ -541,6 +545,7 @@ func (d *Daemon) link(node *protocol.Node) {
 		try.busy = false
 		try.cancel = nil
 		retryNow := false
+		fails := 0
 		if err == nil {
 			if d.linking[id] == try {
 				delete(d.linking, id)
@@ -550,26 +555,28 @@ func (d *Daemon) link(node *protocol.Node) {
 			try.fails = 0
 			try.err = err.Error()
 			try.next = time.Time{}
-			retryNow = true
+			// A try retired meanwhile (its peer re-keyed or was removed)
+			// is not made again.
+			retryNow = d.linking[id] == try
 		} else {
 			try.fails++
 			try.err = err.Error()
 			try.next = time.Now().Add(relinkWait(try.fails))
-			if try.fails == 1 || try.fails == 3 || try.fails == 10 {
-				d.log.Warn("IVNP link failed", "node", node.GetName(), "peer", id, "fails", try.fails, "err", err)
-			} else {
-				d.log.Debug("IVNP link failed", "node", node.GetName(), "peer", id, "fails", try.fails, "err", err)
-			}
+			fails = try.fails
 		}
 		d.mu.Unlock()
+		if fails > 0 {
+			level := slog.LevelDebug
+			if fails == 1 || fails == 3 || fails == 10 {
+				level = slog.LevelWarn
+			}
+			d.log.Log(d.ctx, level, "IVNP link failed", "node", node.GetName(), "peer", id, "fails", fails, "err", err)
+		}
 		d.changes.fire(true, false)
 		if retryNow {
-			// Discovery may have replaced the address while Ensure was in flight.
-			if node.GetId() != "" {
-				if latest, ok := d.peers.get(node.GetId()); ok && latest.GetPeerId() == id {
-					node = latest
-				}
-			} else if latest := d.linkableNodeForPeer(id); latest != nil {
+			// Discovery or a static re-resolution may have replaced the
+			// hints while Ensure was in flight.
+			if latest := d.linkableNodeForPeer(id); latest != nil {
 				node = latest
 			}
 			d.link(node)
@@ -577,13 +584,29 @@ func (d *Daemon) link(node *protocol.Node) {
 	}()
 }
 
+// onDrop forgets what a peer whose link dropped said and links again at
+// once. A retired link's drop can arrive after its replacement came up, so
+// the link is checked again right before each piece of the peer's state goes.
 func (d *Daemon) onDrop(id string) {
-	if h := d.p2pPtr.Load(); h != nil && d.hostConnected(h, id) {
+	h := d.p2pPtr.Load()
+	gone := func() bool { return h == nil || !d.hostConnected(h, id) }
+	if !gone() {
 		d.log.Info("peer drop ignored; replacement link active", "peer", id)
 		return
 	}
 	d.log.Info("peer link dropped", "peer", id)
-	d.stateSenders.drop(id)
+	droppedReport := false
+	for _, node := range d.peers.list() {
+		if node.GetPeerId() == id && gone() && d.remote.drop(node.GetId()) {
+			droppedReport = true
+		}
+	}
+	if gone() {
+		d.stateSenders.drop(id)
+	}
+	if droppedReport {
+		d.changes.fire(true, true)
+	}
 	if d.ctx.Err() != nil {
 		return
 	}
@@ -967,15 +990,13 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 	}
 	node.Source = "mesh"
 	var digest []byte
-	var prevHints []string
 	if prev, ok := d.peers.get(node.GetId()); ok {
 		digest = prev.GetWorkspaceDigest()
-		prevHints = prev.GetMultiaddrs()
 	}
-	if len(node.GetMultiaddrs()) > 0 {
-		node.Multiaddrs = refreshNodeHints(prevHints, node.GetMultiaddrs()...)
-	} else {
-		node.Multiaddrs = refreshNodeHints(nil, from.Addr)
+	if len(node.GetMultiaddrs()) == 0 {
+		// A state without addresses says nothing new of where the peer is:
+		// the link it came on is all, and the table keeps what it knew.
+		node.Multiaddrs = []string{from.Addr}
 	}
 	d.notePeer(node)
 	if from.TrustedBy && len(node.GetWorkspaceDigest()) > 0 && !bytes.Equal(digest, node.GetWorkspaceDigest()) {
@@ -990,7 +1011,9 @@ func (d *Daemon) takeState(from p2p.Peer, data []byte) {
 				continue
 			}
 			d.peers.merge(other)
-			d.link(other)
+			if stored, ok := d.peers.get(other.GetId()); ok {
+				d.link(stored) // the sanitized hints the table keeps
+			}
 		}
 		sessionsChanged, routesChanged := d.remote.put(node.GetId(), st.GetSessions(), meshroute.Reach(st.GetPeers(), nodeID))
 		if sessionsChanged || routesChanged {
@@ -1014,6 +1037,19 @@ type peerReport struct {
 	sessions []*protocol.SessionInfo
 	hops     map[string]uint32
 	at       time.Time
+}
+
+// maxLiveReportAge bounds how long a report outlives stateFresh because its
+// sender still stands linked: a sender whose state worker stalls must not
+// keep its sessions and routes forever.
+const maxLiveReportAge = 60 * time.Second
+
+// current reports whether the report is still taken for what its sender
+// says: fresh, or, while its sender still lets this node in, not older than
+// maxLiveReportAge.
+func (p peerReport) current(now time.Time, live bool) bool {
+	age := now.Sub(p.at)
+	return age <= stateFresh || (live && age <= maxLiveReportAge)
 }
 
 func (r *peerReports) put(peer string, sessions []*protocol.SessionInfo, hops map[string]uint32) (sessionsChanged, hopsChanged bool) {
@@ -1044,10 +1080,7 @@ func (r *peerReports) pruneExpired(live map[string]bool) (sessionsExpired, route
 	defer r.mu.Unlock()
 	now := time.Now()
 	for peer, p := range r.from {
-		if live[peer] {
-			continue
-		}
-		if now.Sub(p.at) > stateFresh {
+		if !p.current(now, live[peer]) {
 			if len(p.sessions) > 0 {
 				sessionsExpired = true
 			}
@@ -1072,8 +1105,9 @@ func (r *peerReports) freshMesh(live map[string]bool) map[string]meshroute.PeerR
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make(map[string]meshroute.PeerReport, len(r.from))
+	now := time.Now()
 	for peer, p := range r.from {
-		if live[peer] || time.Since(p.at) <= stateFresh {
+		if p.current(now, live[peer]) {
 			out[peer] = meshroute.PeerReport{
 				Hops:     p.hops,
 				Sessions: p.sessions,
@@ -1144,6 +1178,10 @@ func newPeerTable() *peerTable {
 	return &peerTable{nodes: map[string]*protocol.Node{}}
 }
 
+// upsert records a node this node observed directly (discovery, an inbound
+// link, a peer's own state) and stamps it as seen now. Its hints are folded
+// newest-first into those already known for the same peer ID, keeping only
+// verified local endpoints. It reports whether the node was new or moved.
 func (p *peerTable) upsert(node *protocol.Node) bool {
 	if node.GetId() == "" {
 		return false
@@ -1176,10 +1214,19 @@ func (p *peerTable) upsert(node *protocol.Node) bool {
 			node.Addr = prev.GetAddr()
 		}
 	}
+	// Hints of the peer as it was before it re-keyed lead to someone else.
+	var old []string
+	if prev.GetPeerId() == node.GetPeerId() {
+		old = prev.GetMultiaddrs()
+	}
+	node.Multiaddrs = refreshNodeHints(old, node.GetMultiaddrs()...)
 	p.nodes[node.GetId()] = node
 	return !existed || prev.GetAddr() != node.GetAddr() || prev.GetName() != node.GetName()
 }
 
+// merge folds in a node learned second-hand, from a peer's state, keeping
+// the sender's LastSeen so relayed records cannot outlive peerTTL. Its hints
+// are sanitized like upsert's, and dropped when the peer ID changed.
 func (p *peerTable) merge(node *protocol.Node) {
 	if node.GetId() == "" || node.GetLastSeen() == nil {
 		return
@@ -1193,6 +1240,7 @@ func (p *peerTable) merge(node *protocol.Node) {
 	prev, existed := p.nodes[node.GetId()]
 	if !existed {
 		node.Source = "mesh"
+		node.Multiaddrs = refreshNodeHints(nil, node.GetMultiaddrs()...)
 		p.nodes[node.GetId()] = node
 		return
 	}
@@ -1209,7 +1257,11 @@ func (p *peerTable) merge(node *protocol.Node) {
 			prev.Projects = node.GetProjects()
 		}
 		if node.GetPeerId() != "" {
-			prev.PeerId, prev.Multiaddrs = node.GetPeerId(), node.GetMultiaddrs()
+			if prev.GetPeerId() != node.GetPeerId() {
+				prev.Multiaddrs = nil
+			}
+			prev.PeerId = node.GetPeerId()
+			prev.Multiaddrs = refreshNodeHints(prev.GetMultiaddrs(), node.GetMultiaddrs()...)
 		}
 	}
 }

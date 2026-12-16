@@ -878,7 +878,7 @@ func TestVerifiedPairHint(t *testing.T) {
 	}
 }
 
-func TestLinkStaticRespectsRelayedOnly(t *testing.T) {
+func TestStaticPeerRespectsRelayedOnly(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -904,16 +904,16 @@ func TestLinkStaticRespectsRelayedOnly(t *testing.T) {
 	fakePeer := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p"
 	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancel()
-	_, _ = d.linkStatic(ctx, fakePeer+"@"+ln.Addr().String())
+	d.keepStatic(ctx, fakePeer+"@"+ln.Addr().String())
 	if got := dials.Load(); got != 0 {
-		t.Fatalf("linkStatic dialed pinned hint %d times in relayed_only mode, want 0", got)
+		t.Fatalf("keepStatic dialed pinned hint %d times in relayed_only mode, want 0", got)
 	}
 
-	if _, err := d.linkStatic(ctx, ln.Addr().String()); err == nil {
-		t.Fatal("expected raw host:port linkStatic to fail in relayed_only mode")
+	if _, _, err := d.resolveStatic(ctx, ln.Addr().String()); err == nil {
+		t.Fatal("expected raw host:port resolveStatic to fail in relayed_only mode")
 	}
 	if got := dials.Load(); got != 0 {
-		t.Fatalf("linkStatic dialed raw host:port %d times in relayed_only mode, want 0", got)
+		t.Fatalf("resolveStatic dialed raw host:port %d times in relayed_only mode, want 0", got)
 	}
 }
 

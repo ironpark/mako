@@ -263,10 +263,10 @@ class NetworkMonitorTest {
         assertEquals(5L, tracker.selectNetworkForAddress("203.0.113.10:443"))
         assertEquals(10L, tracker.selectNetworkForAddress("192.168.1.50:4243"))
 
-        // Active VPN (full or split-tunnel) defers all socket binding to Android's VPN policy.
-        assertEquals(
-            listOf(NetworkChangeDispatch("topology", "", true)),
-            tracker.onAvailable(TrackedNetwork(id = 30L, transport = NetworkTransport.VPN, validated = true)),
+        // Active VPN (full or split-tunnel) defers all socket binding to Android's VPN policy,
+        // though the INTERNET callback seeing it does not say where the default route is.
+        assertTrue(
+            tracker.onAvailable(TrackedNetwork(id = 30L, transport = NetworkTransport.VPN, validated = true)).isEmpty(),
         )
         assertNull(tracker.selectNetworkForAddress("192.168.1.50:4243"))
         assertNull(tracker.selectNetworkForAddress("[2001:db8::1]:443"))
@@ -318,12 +318,15 @@ class NetworkMonitorTest {
         tracker.onLinkPropertiesChanged(20L, "rmnet0|4:10.1.2.3/32")
         tracker.finishStartup()
 
-        // Full-tunnel VPN matching both callback and vpnCallback emits topology once.
+        // Full-tunnel VPN matching both callback and vpnCallback emits topology once,
+        // when vpnCallback learns its default route.
+        assertTrue(tracker.onVpnAvailable(30L).isEmpty())
+        assertTrue(tracker.onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true).isEmpty())
         assertEquals(
             listOf(NetworkChangeDispatch("topology", "", true)),
-            tracker.onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true),
+            tracker.onVpnLinkPropertiesChanged(30L, hasDefaultRoute = true),
         )
-        assertTrue(tracker.onVpnAvailable(30L).isEmpty())
+        assertTrue(tracker.onVpnLinkPropertiesChanged(30L, hasDefaultRoute = true).isEmpty())
 
         // While VPN is active, socket binding is completely deferred.
         assertNull(tracker.selectNetworkForAddress("192.168.1.50:4243"))
@@ -370,17 +373,19 @@ class NetworkMonitorTest {
             tracker.onAvailable(wifi),
         )
 
-        // When the INTERNET callback drops the VPN (for example disabling exit-node
-        // while keeping split-tunnel Tailscale connected), the default route leaves the
-        // tunnel and connections reset; vpnCallback still owns 30L so dual-NIC socket
-        // binding stays deferred until vpnCallback also reports onVpnLost, which only
-        // refreshes topology.
+        // Disabling the exit node while keeping split-tunnel Tailscale connected takes
+        // the default route off the tunnel: connections reset, and socket binding stays
+        // deferred to the VPN still up.
         assertEquals(
             listOf(NetworkChangeDispatch("topology", "", true)),
-            tracker.onLost(30L),
+            tracker.onVpnLinkPropertiesChanged(30L, hasDefaultRoute = false),
         )
         assertNull(tracker.selectNetworkForAddress("192.168.1.50:4243"))
         assertNull(tracker.selectNetworkForAddress("203.0.113.10:443"))
+        // The INTERNET callback losing it says nothing: vpnCallback owns its lifecycle.
+        assertTrue(tracker.onLost(30L).isEmpty())
+        assertNull(tracker.selectNetworkForAddress("203.0.113.10:443"))
+        // The split tunnel leaving only refreshes topology.
         assertEquals(
             listOf(NetworkChangeDispatch("topology", "", false)),
             tracker.onVpnLost(30L),
@@ -529,44 +534,52 @@ class NetworkMonitorTest {
                 want = listOf(NetworkChangeDispatch("topology", "@wan", true)), lanAfter = true,
             ),
             Transition(
-                "a split-tunnel VPN arriving keeps connections",
+                "an INTERNET-capable split-tunnel VPN arriving keeps connections",
                 setup = { onAvailable(wifi()) },
-                act = { onVpnAvailable(30L) },
+                act = { splitTunnel(30L) },
                 want = topology(false), lanAfter = true,
             ),
             Transition(
                 "a split-tunnel VPN leaving keeps connections",
-                setup = { onAvailable(wifi()); onVpnAvailable(30L) },
-                act = { onVpnLost(30L) },
+                setup = { onAvailable(wifi()); splitTunnel(30L) },
+                act = { onLost(30L) + onVpnLost(30L) },
                 want = topology(false), lanAfter = true,
             ),
             Transition(
-                "a full-tunnel VPN arriving resets",
+                "a split-tunnel VPN's routes changing without a default route is silent",
+                setup = { onAvailable(wifi()); splitTunnel(30L) },
+                act = { onVpnLinkPropertiesChanged(30L, hasDefaultRoute = false) },
+                want = emptyList(), lanAfter = true,
+            ),
+            Transition(
+                "a full-tunnel exit-node VPN arriving resets",
                 setup = { onAvailable(wifi()) },
-                act = { onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true) },
+                act = { fullTunnel(30L) },
                 want = topology(true), lanAfter = true,
             ),
             Transition(
                 "a split tunnel gaining an exit node resets",
-                setup = { onAvailable(wifi()); onVpnAvailable(30L) },
-                act = { onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true) },
+                setup = { onAvailable(wifi()); splitTunnel(30L) },
+                act = { onVpnLinkPropertiesChanged(30L, hasDefaultRoute = true) },
                 want = topology(true), lanAfter = true,
             ),
             Transition(
-                "a full-tunnel VPN leaving resets",
-                setup = { onAvailable(wifi()); onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true) },
-                act = { onLost(30L) },
+                "a full tunnel losing its exit node resets",
+                setup = { onAvailable(wifi()); fullTunnel(30L) },
+                act = { onVpnLinkPropertiesChanged(30L, hasDefaultRoute = false) },
                 want = topology(true), lanAfter = true,
             ),
             Transition(
                 "a full tunnel seen by both callbacks resets once it leaves either way",
-                setup = {
-                    onAvailable(wifi())
-                    onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true)
-                    onVpnAvailable(30L)
-                },
+                setup = { onAvailable(wifi()); fullTunnel(30L) },
                 act = { onVpnLost(30L) + onLost(30L) },
                 want = topology(true), lanAfter = true,
+            ),
+            Transition(
+                "a VPN whose routes are not yet known is not announced",
+                setup = { onAvailable(wifi()) },
+                act = { onVpnAvailable(30L) + onCapabilitiesChanged(30L, NetworkTransport.VPN, validated = true) + onVpnLost(30L) },
+                want = emptyList(), lanAfter = true,
             ),
             Transition(
                 "the preferred Wi-Fi renumbering resets",
@@ -601,6 +614,35 @@ class NetworkMonitorTest {
             tracker.finishStartup()
             assertEquals(c.name, c.want, c.act(tracker))
             assertEquals("${c.name}: usable LAN", c.lanAfter, tracker.hasUsableLan())
+        }
+    }
+
+    // A VPN as Android reports it: vpnCallback's arrival and routes, and the
+    // INTERNET callback's capabilities, which every VPN carries.
+    private fun NetworkTransitionTracker.vpn(id: Long, hasDefaultRoute: Boolean): List<NetworkChangeDispatch> =
+        onVpnAvailable(id) +
+            onAvailable(TrackedNetwork(id, NetworkTransport.OTHER, hasCapabilities = false)) +
+            onCapabilitiesChanged(id, NetworkTransport.VPN, validated = true) +
+            onVpnLinkPropertiesChanged(id, hasDefaultRoute)
+
+    private fun NetworkTransitionTracker.splitTunnel(id: Long) = vpn(id, hasDefaultRoute = false)
+
+    private fun NetworkTransitionTracker.fullTunnel(id: Long) = vpn(id, hasDefaultRoute = true)
+
+    @Test fun vpnsDeferSocketBindingWhateverTheirRoutes() {
+        for (hasDefaultRoute in listOf(false, true)) {
+            val tracker = NetworkTransitionTracker()
+            tracker.onAvailable(TrackedNetwork(10L, NetworkTransport.WIFI, validated = true))
+            tracker.onLinkPropertiesChanged(10L, "wlan0|4:192.168.1.10/24", lanSubnets = setOf(LanSubnet(byteArrayOf(192.toByte(), 168.toByte(), 1, 0), 24, isV4 = true)))
+            tracker.onAvailable(TrackedNetwork(20L, NetworkTransport.CELLULAR, validated = true))
+            tracker.finishStartup()
+            assertEquals(10L, tracker.selectNetworkForAddress("192.168.1.50:4243"))
+            tracker.vpn(30L, hasDefaultRoute)
+            assertNull("default route $hasDefaultRoute", tracker.selectNetworkForAddress("192.168.1.50:4243"))
+            assertNull("default route $hasDefaultRoute", tracker.selectNetworkForAddress("203.0.113.10:443"))
+            tracker.onLost(30L)
+            tracker.onVpnLost(30L)
+            assertEquals(10L, tracker.selectNetworkForAddress("192.168.1.50:4243"))
         }
     }
 

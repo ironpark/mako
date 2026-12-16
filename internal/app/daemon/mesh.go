@@ -227,13 +227,24 @@ func (d *Daemon) relinkDisconnected() {
 			try.relink = true
 		}
 	}
-	if d.staticWake != nil {
-		close(d.staticWake)
-		d.staticWake = make(chan struct{})
-	}
+	d.wakeStaticLocked()
 	d.mu.Unlock()
 	for _, node := range d.peers.dialTargets() {
 		d.link(node)
+	}
+}
+
+// wakeStatic wakes every keepStatic sleeper to resolve its peer again.
+func (d *Daemon) wakeStatic() {
+	d.mu.Lock()
+	d.wakeStaticLocked()
+	d.mu.Unlock()
+}
+
+func (d *Daemon) wakeStaticLocked() {
+	if d.staticWake != nil {
+		close(d.staticWake)
+		d.staticWake = make(chan struct{})
 	}
 }
 
@@ -425,15 +436,19 @@ func (d *Daemon) link(node *protocol.Node) {
 		try.busy = false
 		retryNow := false
 		fails := 0
-		if try.relink {
+		if err == nil {
+			// A relink asked for meanwhile is moot once linked.
 			try.relink = false
-			try.fails = 0
-			try.next = time.Time{}
-			retryNow = true
-		} else if err == nil {
 			if d.linking[id] == try {
 				delete(d.linking, id)
 			}
+		} else if try.relink {
+			try.relink = false
+			try.fails = 0
+			try.err = err.Error()
+			try.next = time.Time{}
+			// A try retired meanwhile (its peer re-keyed) is not made again.
+			retryNow = d.linking[id] == try
 		} else {
 			try.fails++
 			try.err = err.Error()
@@ -450,24 +465,46 @@ func (d *Daemon) link(node *protocol.Node) {
 		}
 		d.changes.fire(true, false)
 		if retryNow {
+			// Discovery or a static re-resolution may have replaced the
+			// hints while Ensure was in flight.
+			if latest := d.dialTarget(id); latest != nil {
+				node = latest
+			}
 			d.link(node)
 		}
 	}()
 }
 
+// dialTarget is the node, discovered or configured, to link to for the peer
+// id as the table has it now; nil when none is.
+func (d *Daemon) dialTarget(id string) *protocol.Node {
+	for _, node := range d.peers.dialTargets() {
+		if node.GetPeerId() == id {
+			return node
+		}
+	}
+	return nil
+}
+
 // onDrop links again at once to a peer whose link dropped, as a laptop
-// waking or a network changing drops them.
+// waking or a network changing drops them, and forgets what it said. A
+// retired link's drop can arrive after its replacement came up, so the link
+// is checked again right before each piece of the peer's state goes.
 func (d *Daemon) onDrop(id string) {
-	if h := d.p2pPtr.Load(); h != nil && h.Connected(id) {
+	h := d.p2pPtr.Load()
+	gone := func() bool { return h == nil || !h.Connected(id) }
+	if !gone() {
 		return
 	}
 	d.log.Info("peer disconnected", "peer", id)
 	for _, node := range d.peers.list() {
-		if node.GetPeerId() == id && d.remote.drop(node.GetId()) {
+		if node.GetPeerId() == id && gone() && d.remote.drop(node.GetId()) {
 			d.changes.fire(true, true)
 		}
 	}
-	d.stateSenders.drop(id)
+	if gone() {
+		d.stateSenders.drop(id)
+	}
 	if d.ctx.Err() != nil {
 		return
 	}
@@ -507,11 +544,8 @@ func (d *Daemon) relink(id string) {
 	}
 	d.mu.Unlock()
 	d.changes.fire(true, false)
-	for _, node := range d.peers.dialTargets() {
-		if node.GetPeerId() == id {
-			d.link(node)
-			return
-		}
+	if node := d.dialTarget(id); node != nil {
+		d.link(node)
 	}
 }
 

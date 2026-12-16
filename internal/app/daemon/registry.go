@@ -129,10 +129,16 @@ func newPeerTable() *peerTable {
 	return &peerTable{pinned: map[string]*protocol.Node{}, nodes: map[string]*protocol.Node{}}
 }
 
-// Keep configured endpoints separate from gossip and UI-visible node IDs.
-func (p *peerTable) pin(id string, hints []string) *protocol.Node {
+// repin keeps id as a configured link target with hints, in place of prev
+// when a configured host:port now reaches another identity. Configured
+// endpoints stay apart from gossip and UI-visible node IDs. The swap is made
+// under one lock so dialTargets never sees both pins or neither.
+func (p *peerTable) repin(prev, id string, hints []string) *protocol.Node {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if prev != "" && prev != id {
+		delete(p.pinned, prev)
+	}
 	node := &protocol.Node{PeerId: id, Source: "static", Multiaddrs: slices.Clone(hints)}
 	p.pinned[id] = node
 	return proto.CloneOf(node)

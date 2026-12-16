@@ -1,8 +1,12 @@
 package dev.ironpark.mako
 
 import dev.ironpark.mako.v2.Node
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * When MeshService holds the Wi-Fi multicast lock, which mDNS needs to find
@@ -63,5 +67,38 @@ internal object MulticastPolicy {
         } catch (_: JSONException) {
             true
         }
+    }
+}
+
+/**
+ * The background discovery window open, by its generation: 0 while none is.
+ * Each window opened gets a new generation and expires only itself, so a
+ * window running out on another thread as a new one opens never closes the
+ * new one.
+ */
+internal class DiscoveryWindow {
+    private val windowGen = AtomicLong()
+    private val open = MutableStateFlow(0L)
+
+    /** The generation of the window open, 0 for none. */
+    val generation: StateFlow<Long> = open.asStateFlow()
+
+    val isOpen: Boolean get() = open.value != 0L
+
+    /** Opens a new window, superseding any open, and returns its generation. */
+    fun open(): Long {
+        val gen = windowGen.incrementAndGet()
+        open.value = gen
+        return gen
+    }
+
+    /** Closes the window of generation [gen], if it is still the one open. */
+    fun expire(gen: Long) {
+        open.compareAndSet(gen, 0L)
+    }
+
+    /** Closes whatever window is open. */
+    fun close() {
+        open.value = 0L
     }
 }

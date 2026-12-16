@@ -438,9 +438,11 @@ func (d *Daemon) stopAllStaticPeers() {
 	d.staticWG.Wait()
 }
 
-// keepStatic resolves a bare host:port static peer with exponential backoff
-// (2s..30s) until its PeerID is learned, then hands off ongoing dialing and
-// reconnection to d.link with the static peer pinned against peerTTL pruning.
+// keepStatic keeps a bare host:port static peer pinned. A host:port names an
+// endpoint, not an identity: while the peer it reached is not linked, it is
+// resolved again, backing off from relinkFirst to relinkAfter and at once on
+// a wake, so a peer that re-keyed or moved is found again. The pinned peer
+// is linked by d.link and exempt from peerTTL pruning.
 func (d *Daemon) keepStatic(ctx context.Context, spec *staticSpec) {
 	h := d.p2pPtr.Load()
 	if h == nil {
@@ -449,52 +451,96 @@ func (d *Daemon) keepStatic(ctx context.Context, spec *staticSpec) {
 	if h == nil || p2p.IsLegacyMultiaddr(spec.addr) {
 		return
 	}
-	fails := 0
-	for {
+	failures, woke := 0, false
+	for ctx.Err() == nil {
 		wake := d.staticWakeCh()
-		current := d.currentStaticPeer(spec.addr, "")
-		id, hints, err := d.resolveStaticPeer(ctx, h, current)
-		if err == nil && id != "" {
-			d.mu.Lock()
-			if d.staticPeers[spec.addr] == spec {
-				spec.peerID = id
-				spec.hints = hints
-				spec.cancel = nil
-			}
-			d.mu.Unlock()
-			if node := d.linkableNodeForPeer(id); node != nil {
-				d.link(node)
-			}
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		fails++
-		if err != nil {
-			if fails == 1 || fails == 3 || fails == 10 {
-				d.log.Warn("static peer unreachable", "peer", current, "fails", fails, "err", err)
-			} else {
-				d.log.Debug("static peer unreachable", "peer", current, "fails", fails, "err", err)
-			}
-		}
-		select {
-		case <-wake:
-			fails = 0
-			continue
+		pinned := d.staticPeerID(spec)
+		wait := relinkAfter // how often a linked peer is looked at again
+		switch {
+		case pinned != "" && d.hostConnected(h, pinned):
+			failures = 0
+		case pinned != "" && !woke && d.linkBusy(pinned):
+			// The link to what it resolved to is still being made; a wake
+			// resolves it again all the same.
+			wait = relinkWait(failures)
 		default:
+			current := d.currentStaticPeer(spec.addr, "")
+			id, hints, err := d.resolveStaticPeer(ctx, h, current)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				level := slog.LevelDebug
+				if failures == 0 || failures == 2 || failures == 9 {
+					level = slog.LevelWarn
+				}
+				d.log.Log(ctx, level, "static peer unreachable", "peer", current, "fails", failures+1, "err", err)
+			} else if id != "" {
+				d.pinStatic(spec, id, hints)
+			}
+			if _, _, named := p2p.ParsePeerSpec(current); named || (err == nil && id == "") {
+				return // its identity is known: the link scheduler keeps it
+			}
+			failures++
+			wait = relinkWait(failures)
 		}
-		timer := time.NewTimer(relinkWait(fails))
+		woke = false
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-wake:
 			timer.Stop()
-			fails = 0
+			failures, woke = 0, true
 		case <-timer.C:
 		}
 	}
+}
+
+// staticPeerID is the peer ID spec is pinned to, "" before it resolved.
+func (d *Daemon) staticPeerID(spec *staticSpec) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return spec.peerID
+}
+
+// pinStatic pins spec to the peer id at hints, in place of the identity it
+// had when the peer re-keyed, whose link try is given up, and links to it.
+func (d *Daemon) pinStatic(spec *staticSpec, id string, hints []string) {
+	d.mu.Lock()
+	if d.staticPeers[spec.addr] != spec {
+		d.mu.Unlock()
+		return // removed meanwhile
+	}
+	prev := spec.peerID
+	spec.peerID, spec.hints = id, slices.Clone(hints)
+	var cancelPrev context.CancelFunc
+	rekeyed := prev != "" && prev != id
+	if rekeyed {
+		if try := d.linking[prev]; try != nil {
+			cancelPrev = try.cancel
+			delete(d.linking, prev)
+		}
+	}
+	d.mu.Unlock()
+	if cancelPrev != nil {
+		cancelPrev()
+	}
+	if rekeyed {
+		d.log.Info("static peer re-keyed", "peer", spec.addr, "old", prev, "new", id)
+	}
+	if node := d.linkableNodeForPeer(id); node != nil {
+		d.link(node)
+	}
+}
+
+// linkBusy reports whether a try to link to the peer id is under way.
+func (d *Daemon) linkBusy(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	try := d.linking[id]
+	return try != nil && try.busy
 }
 
 func (d *Daemon) currentStaticPeer(initial, knownID string) string {
@@ -573,42 +619,27 @@ func (d *Daemon) scheduleDiscoveryRescan() {
 	}
 }
 
-// RefreshDiscovery handles foreground resume: it schedules a discovery rescan
-// (mDNS and Tailscale), revalidates active control links so half-open sessions
-// fail fast without disrupting healthy ones, and relinks idle disconnected
-// peers without aborting in-flight dials.
+// RefreshDiscovery handles foreground resume: it rescans discovery (mDNS and
+// Tailscale) at once, though every peer known is linked, since peers that
+// came online while the app slept are known to no one yet; revalidates
+// active control links so half-open sessions fail fast without disrupting
+// healthy ones; and relinks idle disconnected peers without aborting
+// in-flight dials.
 func (d *Daemon) RefreshDiscovery() {
 	if d == nil || d.ctx.Err() != nil {
 		return
 	}
 	d.log.Info("foreground resume refresh")
-	d.scheduleDiscoveryRescan()
+	d.rescanDiscovery()
 	if h := d.p2pPtr.Load(); h != nil {
 		d.hostRevalidateLinks(h)
 	}
 	d.relinkDisconnected(false)
 }
 
-// zeroconf caches already delivered instances until a goodbye or resolver
-// restart. A sleeping or renumbered computer may never send a goodbye.
-func (d *Daemon) refreshMissingPeers() {
-	h := d.p2pPtr.Load()
-	if h == nil {
-		h = d.p2p
-	}
-	if h == nil {
-		return
-	}
+// rescanDiscovery asks the enabled discovery backends to browse again.
+func (d *Daemon) rescanDiscovery() {
 	cfg := d.config()
-	if !cfg.Discovery.MDNS && !cfg.Discovery.Tailscale {
-		return
-	}
-	peers := d.peers.list()
-	if len(peers) > 0 && !slices.ContainsFunc(peers, func(n *protocol.Node) bool {
-		return !d.hostConnected(h, n.GetPeerId())
-	}) {
-		return
-	}
 	if cfg.Discovery.MDNS {
 		select {
 		case d.mdnsBrowseRefresh <- struct{}{}:
@@ -621,6 +652,46 @@ func (d *Daemon) refreshMissingPeers() {
 		default:
 		}
 	}
+}
+
+// refreshMissingPeers rescans discovery while some peer this node would
+// link to is not linked. zeroconf caches already delivered instances until
+// a goodbye or resolver restart, and a sleeping or renumbered computer may
+// never send a goodbye.
+func (d *Daemon) refreshMissingPeers() {
+	h := d.p2pPtr.Load()
+	if h == nil {
+		h = d.p2p
+	}
+	if h == nil {
+		return
+	}
+	if cfg := d.config(); !cfg.Discovery.MDNS && !cfg.Discovery.Tailscale {
+		return
+	}
+	if d.peersMissing(h) {
+		d.rescanDiscovery()
+	}
+}
+
+// peersMissing reports whether a peer this node would link to is not linked:
+// a known or static peer unlinked, a static host:port not yet resolved, or
+// no peer known at all.
+func (d *Daemon) peersMissing(h *p2p.Host) bool {
+	nodes := d.linkableNodes()
+	if slices.ContainsFunc(nodes, func(n *protocol.Node) bool {
+		return !d.hostConnected(h, n.GetPeerId())
+	}) {
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, spec := range d.staticPeers {
+		if spec.peerID == "" {
+			return true
+		}
+	}
+	return len(nodes) == 0
 }
 
 func (d *Daemon) maintain(ctx context.Context) {

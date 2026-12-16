@@ -3,7 +3,11 @@ package dev.ironpark.mako
 import dev.ironpark.mako.MulticastPolicy.Snapshot
 import dev.ironpark.mako.v2.Node
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CyclicBarrier
+import kotlin.concurrent.thread
 
 class MulticastPolicyTest {
     @Test fun lockIsHeldOnlyOnAUsableLanWithMdnsAndAReasonToLook() {
@@ -77,6 +81,38 @@ class MulticastPolicyTest {
         )
         for ((json, want) in cases) {
             assertEquals(json.toString(), want, MulticastPolicy.mdnsEnabled(json))
+        }
+    }
+
+    @Test fun aDiscoveryWindowExpiresOnlyItself() {
+        val w = DiscoveryWindow()
+        assertFalse(w.isOpen)
+        val first = w.open()
+        val second = w.open()
+        w.expire(first)
+        assertTrue("an earlier window expiring closed a newer one", w.isOpen)
+        w.expire(second)
+        assertFalse(w.isOpen)
+        val third = w.open()
+        w.close()
+        assertFalse(w.isOpen)
+        w.expire(third)
+        assertFalse(w.isOpen)
+        assertTrue("generations only grow", third > second && second > first)
+    }
+
+    @Test fun aWindowExpiringOnAnotherThreadNeverClosesOneOpenedMeanwhile() {
+        val w = DiscoveryWindow()
+        repeat(2_000) {
+            val old = w.open()
+            val start = CyclicBarrier(2)
+            var opened = 0L
+            val expirer = thread { start.await(); w.expire(old) }
+            val opener = thread { start.await(); opened = w.open() }
+            expirer.join()
+            opener.join()
+            assertTrue("window $opened clobbered by expiring $old", w.isOpen)
+            assertEquals(opened, w.generation.value)
         }
     }
 }

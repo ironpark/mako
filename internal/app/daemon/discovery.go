@@ -234,30 +234,79 @@ func (d *Daemon) relinkPeers(due map[string]bool) {
 	d.mu.Unlock()
 }
 
-// keepStatic retries only address resolution. Once pinned, the regular
-// link scheduler handles the peer even before its first introduction.
+// keepStatic keeps a configured peer pinned as a link target. A peer named
+// by its .b32.i2p ID is pinned once and left to the link scheduler. A bare
+// host:port names an endpoint, not an identity: while the peer it reached
+// is not linked, it is resolved again, backing off from relinkFirst to
+// relinkAfter and at once on a network change, so a peer that re-keyed or
+// moved is found again.
 func (d *Daemon) keepStatic(ctx context.Context, addr string) {
 	if d.p2p == nil || p2p.IsLegacyMultiaddr(addr) {
 		return
 	}
-	for failures := 1; ctx.Err() == nil; failures++ {
+	var pinned string // the peer ID the host:port reached last
+	failures, woke := 0, false
+	for ctx.Err() == nil {
 		wake := d.staticWakeCh()
-		current := d.currentStaticPeer(addr)
-		_, err := d.linkStatic(ctx, current)
-		if err == nil || ctx.Err() != nil {
-			return
+		wait := relinkAfter // how often a linked peer is looked at again
+		switch {
+		case pinned != "" && d.p2p.Connected(pinned):
+			failures = 0
+		case pinned != "" && !woke && d.linkBusy(pinned):
+			// The link to what it resolved to is still being made; a
+			// network change resolves it again all the same.
+			wait = relinkWait(failures)
+		default:
+			current := d.currentStaticPeer(addr)
+			id, hints, err := d.resolveStatic(ctx, current)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				d.log.Debug("static peer unresolved", "peer", current, "err", err)
+			} else if id != "" {
+				d.pinStatic(pinned, id, hints)
+				pinned = id
+			}
+			if _, _, named := p2p.ParsePeerSpec(current); named || (err == nil && id == "") {
+				return // its identity is known: the link scheduler keeps it
+			}
+			failures++
+			wait = relinkWait(failures)
 		}
-		d.log.Debug("static peer unresolved", "peer", current, "err", err)
-		timer := time.NewTimer(relinkWait(failures))
+		woke = false
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-wake:
 			timer.Stop()
+			failures, woke = 0, true
 		case <-timer.C:
 		}
 	}
+}
+
+// pinStatic pins the configured peer id, in place of prev when the peer
+// re-keyed, forgets the link being made to prev, and links to id.
+func (d *Daemon) pinStatic(prev, id string, hints []string) {
+	node := d.peers.repin(prev, id, hints)
+	if prev != "" && prev != id {
+		d.mu.Lock()
+		delete(d.linking, prev)
+		d.mu.Unlock()
+		d.log.Info("static peer re-keyed", "old", prev, "peer", id)
+	}
+	d.link(node)
+}
+
+// linkBusy reports whether a try to link to the peer id is under way.
+func (d *Daemon) linkBusy(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	try := d.linking[id]
+	return try != nil && try.busy
 }
 
 // Pairing can upgrade a configured address while resolution is backing off.
@@ -280,38 +329,43 @@ func (d *Daemon) currentStaticPeer(initial string) string {
 	return initial
 }
 
-// linkStatic links to the configured peer at addr, and returns its .b32.i2p ID.
-func (d *Daemon) linkStatic(ctx context.Context, addr string) (string, error) {
+// resolveStatic is the .b32.i2p ID and dial hints of the configured peer at
+// addr, probing a bare host:port for them; "" for an empty or legacy spec.
+func (d *Daemon) resolveStatic(ctx context.Context, addr string) (string, []string, error) {
 	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
 	defer cancel()
 	addr = strings.TrimSpace(addr)
 	if addr == "" || p2p.IsLegacyMultiaddr(addr) {
-		return "", nil
+		return "", nil, nil
 	}
 	if id, hint, ok := p2p.ParsePeerSpec(addr); ok {
 		var hints []string
 		if hint != "" {
 			hints = []string{hint}
 		}
-		d.link(d.peers.pin(id.String(), hints))
-		return id.String(), nil
+		return id.String(), hints, nil
 	}
 	cfg := d.config()
 	if cfg.P2P.RelayedOnly {
-		return "", errors.New("direct host:port peer probing disabled in relayed_only mode")
+		return "", nil, errors.New("direct host:port peer probing disabled in relayed_only mode")
 	}
 	target := config.WithP2PPort(addr)
-	res, addrs, err := p2p.ResolveInfoWithControl(ctx, target, d.socketControl)
+	resolve := d.resolveStaticInfo
+	if resolve == nil {
+		resolve = func(ctx context.Context, target string) (p2p.ProbeResult, []string, error) {
+			return p2p.ResolveInfoWithControl(ctx, target, d.socketControl)
+		}
+	}
+	res, addrs, err := resolve(ctx, target)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if len(res.RouterInfo) > 0 && cfg.P2P.LANEnabled() {
 		if impErr := d.p2p.ImportLANRouterInfoFrom(ctx, res.RouterInfo, target, res.RemoteIP); impErr != nil {
 			d.log.Debug("ignored probed static peer RouterInfo", "peer", target, "err", impErr)
 		}
 	}
-	d.link(d.peers.pin(res.ID.String(), addrs))
-	return res.ID.String(), nil
+	return res.ID.String(), addrs, nil
 }
 
 // maintain expires stale peers, keeping those still linked, and links

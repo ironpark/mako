@@ -244,6 +244,9 @@ type Daemon struct {
 	mdnsBrowseRefresh chan struct{}
 	tailscaleRefresh  chan struct{}
 	staticWake        chan struct{} // closed and replaced under mu to wake keepStatic sleepers
+	// resolveStaticInfo stands in for p2p.ResolveInfoWithControl in tests;
+	// nil in production.
+	resolveStaticInfo func(ctx context.Context, target string) (p2p.ProbeResult, []string, error)
 	mobile            bool
 	lanOnly           bool
 }

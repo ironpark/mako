@@ -51,6 +51,43 @@ func TestPeerReportsGenIncrementsOnChangedPutOnlyAndPrunesExpired(t *testing.T) 
 	}
 }
 
+func TestPeerReportsLiveExemptionIsBounded(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		live bool
+		want bool
+	}{
+		{"fresh", stateFresh, false, true},
+		{"stale", stateFresh + time.Second, false, false},
+		{"stale but live", stateFresh + time.Second, true, true},
+		{"live at bound", maxLiveReportAge, true, true},
+		{"live past bound", maxLiveReportAge + time.Second, true, false},
+	} {
+		if got := (peerReport{at: now.Add(-tc.age)}).current(now, tc.live); got != tc.want {
+			t.Errorf("%s: current = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// A sender still linked whose state stalled past the bound loses its
+	// sessions and routes all the same.
+	var r peerReports
+	r.put("stalled", []*protocol.SessionInfo{{Id: "s1"}}, map[string]uint32{"behind": 1})
+	r.mu.Lock()
+	rep := r.from["stalled"]
+	rep.at = time.Now().Add(-maxLiveReportAge - time.Second)
+	r.from["stalled"] = rep
+	r.mu.Unlock()
+	live := func(string) bool { return true }
+	if len(r.fresh(live)) != 0 {
+		t.Fatal("stalled live sender's report still taken for current")
+	}
+	if sessions, routes := r.pruneExpired(live); !sessions || !routes {
+		t.Fatalf("pruneExpired() = (%v, %v), want (true, true)", sessions, routes)
+	}
+}
+
 func TestRequestContextPreservesPipelinedByte(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close()

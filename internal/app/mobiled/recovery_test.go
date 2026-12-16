@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base32"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/mesh/p2p"
@@ -329,11 +331,15 @@ func TestOnDropIsolatedFromSiblingDialsAndGuardsReplacement(t *testing.T) {
 		t.Fatal("stateSender worker did not start")
 	}
 
+	d.remote.put("node-a", []*protocol.SessionInfo{{Id: "s-a", NodeId: "node-a"}}, map[string]uint32{"node-behind-a": 1})
 	d.onDrop(idA)
 	select {
 	case <-workerCtxCanceled:
 		t.Fatal("onDrop killed replacement session's stateSender while h.Connected(idA) was true")
 	default:
+	}
+	if _, kept := d.remote.freshMesh(nil)["node-a"]; !kept {
+		t.Fatal("onDrop wiped replacement session's report while h.Connected(idA) was true")
 	}
 	if len(d.rescan) != 0 {
 		t.Fatal("guarded onDrop queued spurious discovery rescan")
@@ -377,6 +383,9 @@ func TestOnDropIsolatedFromSiblingDialsAndGuardsReplacement(t *testing.T) {
 	d.stateSenders.mu.Unlock()
 	if hasWorkerA {
 		t.Fatal("real onDrop did not drop Peer A's stateSender")
+	}
+	if _, kept := d.remote.freshMesh(nil)["node-a"]; kept {
+		t.Fatal("real onDrop kept Peer A's stale report")
 	}
 
 	close(bRelease)
@@ -471,9 +480,13 @@ func TestRefreshDiscoveryForegroundResume(t *testing.T) {
 	}
 	d.mu.Unlock()
 
-	if len(d.rescan) != 1 {
-		t.Fatalf("RefreshDiscovery rescan len = %d, want 1", len(d.rescan))
+	if len(d.mdnsBrowseRefresh) != 0 {
+		t.Fatal("RefreshDiscovery poked disabled mDNS")
 	}
+	if len(d.tailscaleRefresh) != 1 {
+		t.Fatal("RefreshDiscovery did not rescan Tailscale at once")
+	}
+	<-d.tailscaleRefresh
 	d.refreshMissingPeers()
 	if len(d.mdnsBrowseRefresh) != 0 {
 		t.Fatal("refreshMissingPeers poked disabled mDNS")
@@ -562,6 +575,28 @@ func TestPeerReportsLiveStandingExemption(t *testing.T) {
 	}
 	if got := d.meshSessions(d.routing()); len(got) != 0 {
 		t.Fatalf("sessions after standing loss = %+v, want empty", got)
+	}
+
+	// A sender still standing whose state stalled past maxLiveReportAge
+	// loses its sessions and routes all the same.
+	standingsMu.Lock()
+	curStandings = []p2p.Peer{{ID: livePeerID, Node: "node-live", Name: "live", TrustedBy: true}}
+	standingsMu.Unlock()
+	d.remote.mu.Lock()
+	d.remote.from["node-live"] = peerReport{
+		sessions: []*protocol.SessionInfo{{Id: "s-live", NodeId: "node-live"}},
+		hops:     map[string]uint32{"node-behind": 1},
+		at:       time.Now().Add(-maxLiveReportAge - time.Second),
+	}
+	d.remote.mu.Unlock()
+	if got := d.meshSessions(d.routing()); len(got) != 0 {
+		t.Fatalf("stalled live sender's sessions = %+v, want empty", got)
+	}
+	if _, ok := d.routing()["node-behind"]; ok {
+		t.Fatal("stalled live sender's route kept")
+	}
+	if expSess, expRoutes := d.remote.pruneExpired(d.liveDirectNodes()); !expSess || !expRoutes {
+		t.Fatalf("stalled live sender's report not pruned: sessions=%v routes=%v", expSess, expRoutes)
 	}
 }
 
@@ -757,7 +792,7 @@ func TestKeepStaticUnifiesIntoLinkAndPinsAgainstTTL(t *testing.T) {
 		t.Fatal("unpinned removed static peer should be pruned after peerTTL")
 	}
 
-	// Part 2: Bare host:port resolves via keepStatic with backoff, then unifies into d.link and exits.
+	// Part 2: Bare host:port resolves via keepStatic with backoff, then unifies into d.link.
 	d.AddPeer("192.168.1.30:4243")
 	select {
 	case <-resolveFailed:
@@ -776,8 +811,12 @@ func TestKeepStaticUnifiesIntoLinkAndPinsAgainstTTL(t *testing.T) {
 	if !d.isStaticPeer(staticID2.String()) {
 		t.Fatal("resolved bare host:port static peer was not pinned")
 	}
-	// Resolver goroutine should have already exited cleanly after handoff.
+	// The resolver keeps watching the host:port until it is removed.
+	d.RemovePeer("192.168.1.30:4243")
 	d.staticWG.Wait()
+	if d.isStaticPeer(staticID2.String()) {
+		t.Fatal("removed host:port static peer still pinned")
+	}
 }
 
 type recordLogHandler struct {
@@ -914,6 +953,13 @@ func TestRelinkBusyAndMilestoneLogs(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}
+	// The failure is logged outside d.mu, after the try is released.
+	for deadline := time.Now().Add(2 * time.Second); logs.count(slog.LevelWarn, "IVNP link failed")+logs.count(slog.LevelDebug, "IVNP link failed") < 10; {
+		if time.Now().After(deadline) {
+			t.Fatal("link failures not all logged")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	if got := logs.count(slog.LevelWarn, "IVNP link failed"); got != 3 {
 		t.Fatalf("IVNP link failed WARN count over 10 failures = %d, want 3 (1st, 3rd, 10th)", got)
 	}
@@ -934,5 +980,308 @@ func TestRelinkBusyAndMilestoneLogs(t *testing.T) {
 	}
 	if !logs.has(slog.LevelInfo, "network change applied") {
 		t.Fatal("missing INFO log for NotifyNetworkChange")
+	}
+}
+
+// A bare host:port is resolved again while the peer it reached is unlinked,
+// left alone while linked, and its pin follows a re-keyed peer.
+func TestKeepStaticReResolvesHostPortWhileUnlinked(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	d.ctx = ctx
+	h := &p2p.Host{}
+	d.p2p = h
+	d.p2pPtr.Store(h)
+
+	idA, idB := testPeerID(t, 20), testPeerID(t, 21)
+	type answer struct {
+		id  p2p.PeerID
+		err error
+	}
+	var (
+		mu        sync.Mutex
+		current   = answer{id: idA}
+		connected = map[string]bool{}
+		resolved  = make(chan struct{}, 32)
+		ensured   = make(chan string, 32)
+	)
+	d.testHooks = &hostTestHooks{
+		connected: func(id string) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return connected[id]
+		},
+		ensure: func(_ context.Context, id string, _ []string) error {
+			ensured <- id
+			return errors.New("offline")
+		},
+		resolveStatic: func(context.Context, string) (p2p.ProbeResult, []string, error) {
+			mu.Lock()
+			a := current
+			mu.Unlock()
+			resolved <- struct{}{}
+			if a.err != nil {
+				return p2p.ProbeResult{}, nil, a.err
+			}
+			return p2p.ProbeResult{ID: a.id}, []string{"192.168.1.40:4243"}, nil
+		},
+	}
+	set := func(f func()) {
+		mu.Lock()
+		f()
+		mu.Unlock()
+	}
+	awaitResolve := func(what string) {
+		t.Helper()
+		select {
+		case <-resolved:
+		case <-time.After(time.Second):
+			t.Fatal(what)
+		}
+	}
+	awaitEnsure := func(want string) {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case id := <-ensured:
+				if id == want {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("no link to %s", want)
+			}
+		}
+	}
+	drain := func() {
+		for len(resolved) > 0 {
+			<-resolved
+		}
+	}
+
+	d.AddPeer("192.168.1.40:4243")
+	awaitResolve("host:port not resolved")
+	awaitEnsure(idA.String())
+
+	// Linked: a wake leaves the pinned peer alone.
+	set(func() { connected[idA.String()] = true })
+	d.wakeStatic()
+	time.Sleep(100 * time.Millisecond)
+	drain()
+	d.wakeStatic()
+	select {
+	case <-resolved:
+		t.Fatal("linked static peer resolved again")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	// Unlinked after a re-key: a wake resolves it again and the pin moves.
+	set(func() {
+		connected[idA.String()] = false
+		current = answer{id: idB}
+	})
+	d.wakeStatic()
+	awaitResolve("unlinked static peer not resolved again")
+	awaitEnsure(idB.String())
+	if d.isStaticPeer(idA.String()) || !d.isStaticPeer(idB.String()) {
+		t.Fatal("pin did not follow the re-keyed peer")
+	}
+	d.mu.Lock()
+	_, staleTry := d.linking[idA.String()]
+	d.mu.Unlock()
+	if staleTry {
+		t.Fatal("link try to the retired identity kept")
+	}
+
+	// Failing resolutions back off, but each wake resolves again at once.
+	set(func() { current = answer{err: errors.New("unreachable")} })
+	for i := range 3 {
+		drain()
+		d.wakeStatic()
+		awaitResolve(fmt.Sprintf("wake %d did not reset the resolve backoff", i))
+	}
+
+	d.RemovePeer("192.168.1.40:4243")
+	d.staticWG.Wait()
+}
+
+// Foreground resume rescans though every peer known is linked; the periodic
+// refresh rescans only for a peer missing, an unresolved static host:port
+// among them.
+func TestRefreshDiscoveryRescansForegroundAndMissingStatic(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg := config.Default()
+	cfg.Discovery.MDNS = true
+	cfg.Discovery.Tailscale = true
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.ctx = ctx
+	h := &p2p.Host{}
+	d.p2p = h
+	d.p2pPtr.Store(h)
+
+	linked := testPeerID(t, 30).String()
+	static := testPeerID(t, 31).String()
+	var staticUp atomic.Bool
+	d.testHooks = &hostTestHooks{
+		connected: func(id string) bool {
+			return id == linked || (id == static && staticUp.Load())
+		},
+		revalidateLinks: func() {},
+		ensure:          func(context.Context, string, []string) error { return nil },
+	}
+	d.peers.upsert(&protocol.Node{Id: "node-linked", Name: "linked", PeerId: linked})
+	rescanned := func() bool {
+		t.Helper()
+		mdns, ts := len(d.mdnsBrowseRefresh), len(d.tailscaleRefresh)
+		for len(d.mdnsBrowseRefresh) > 0 {
+			<-d.mdnsBrowseRefresh
+		}
+		for len(d.tailscaleRefresh) > 0 {
+			<-d.tailscaleRefresh
+		}
+		if mdns != ts {
+			t.Fatalf("mDNS and Tailscale rescanned unevenly: %d vs %d", mdns, ts)
+		}
+		return mdns == 1
+	}
+
+	for _, tc := range []struct {
+		name   string
+		setup  func()
+		missed bool
+	}{
+		{"all linked", func() {}, false},
+		{"static host:port unresolved", func() {
+			d.mu.Lock()
+			d.staticPeers["192.168.1.50:4243"] = &staticSpec{addr: "192.168.1.50:4243"}
+			d.mu.Unlock()
+		}, true},
+		{"static peer resolved but unlinked", func() {
+			d.mu.Lock()
+			d.staticPeers["192.168.1.50:4243"].peerID = static
+			d.mu.Unlock()
+		}, true},
+		{"static peer linked", func() { staticUp.Store(true) }, false},
+	} {
+		tc.setup()
+		d.refreshMissingPeers()
+		if got := rescanned(); got != tc.missed {
+			t.Fatalf("%s: periodic rescan = %v, want %v", tc.name, got, tc.missed)
+		}
+		d.RefreshDiscovery()
+		if !rescanned() {
+			t.Fatalf("%s: foreground resume did not rescan", tc.name)
+		}
+	}
+}
+
+// A retired link's drop that races its replacement coming up leaves the
+// replacement's report and state worker alone.
+func TestOnDropRechecksLinkBeforeDroppingState(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	d.ctx = ctx
+	h := &p2p.Host{}
+	d.p2p = h
+	d.p2pPtr.Store(h)
+
+	peer := testPeerID(t, 40)
+	id := peer.String()
+	d.peers.upsert(&protocol.Node{Id: "node-r", Name: "r", PeerId: id})
+	var checks atomic.Int32
+	d.testHooks = &hostTestHooks{
+		// Down when onDrop first looks, up again right after.
+		connected: func(string) bool { return checks.Add(1) > 1 },
+		ensure:    func(context.Context, string, []string) error { return nil },
+	}
+	d.remote.put("node-r", []*protocol.SessionInfo{{Id: "s-r", NodeId: "node-r"}}, nil)
+	release := make(chan struct{})
+	started := make(chan struct{})
+	d.stateSenders.enqueue(ctx, p2p.Peer{ID: peer, Trusts: true, TrustedBy: true}, []byte("state"), func(sctx context.Context, _ p2p.Peer, _ []byte) {
+		close(started)
+		select {
+		case <-sctx.Done():
+		case <-release:
+		}
+	})
+	<-started
+
+	d.onDrop(id)
+	if _, kept := d.remote.freshMesh(nil)["node-r"]; !kept {
+		t.Fatal("racing drop wiped the replacement's report")
+	}
+	d.stateSenders.mu.Lock()
+	_, worker := d.stateSenders.workers[id]
+	d.stateSenders.mu.Unlock()
+	if !worker {
+		t.Fatal("racing drop dropped the replacement's state worker")
+	}
+	close(release)
+	d.stateSenders.closeAndWait()
+}
+
+// The peer table keeps only verified local hints, newest first, forgets
+// those of a peer that re-keyed, and a state without addresses keeps the
+// hints already known.
+func TestPeerTableSanitizesHintsAndTakeStateKeepsThem(t *testing.T) {
+	table := newPeerTable()
+	for _, hint := range []string{"10.0.0.1:1", "203.0.113.9:4243", "ivnp_net", "10.0.0.2:2"} {
+		table.upsert(&protocol.Node{Id: "n", PeerId: "p1", Multiaddrs: []string{hint}})
+	}
+	if n, _ := table.get("n"); !slices.Equal(n.GetMultiaddrs(), []string{"10.0.0.2:2", "10.0.0.1:1"}) {
+		t.Fatalf("upsert hints = %v", n.GetMultiaddrs())
+	}
+	table.upsert(&protocol.Node{Id: "n", PeerId: "p2", Multiaddrs: []string{"10.0.0.3:3"}})
+	if n, _ := table.get("n"); !slices.Equal(n.GetMultiaddrs(), []string{"10.0.0.3:3"}) {
+		t.Fatalf("re-keyed upsert kept old hints: %v", n.GetMultiaddrs())
+	}
+
+	seen := timestamppb.New(time.Now())
+	table.merge(&protocol.Node{Id: "m", PeerId: "q1", LastSeen: seen, Multiaddrs: []string{"8.8.8.8:53", "192.168.0.9:4243"}})
+	if n, _ := table.get("m"); !slices.Equal(n.GetMultiaddrs(), []string{"192.168.0.9:4243"}) {
+		t.Fatalf("merged new node hints = %v", n.GetMultiaddrs())
+	}
+	later := timestamppb.New(time.Now().Add(time.Second))
+	table.merge(&protocol.Node{Id: "m", PeerId: "q1", LastSeen: later, Multiaddrs: []string{"192.168.0.10:4243", "lan"}})
+	if n, _ := table.get("m"); !slices.Equal(n.GetMultiaddrs(), []string{"192.168.0.10:4243", "192.168.0.9:4243"}) {
+		t.Fatalf("merged hints = %v", n.GetMultiaddrs())
+	}
+	latest := timestamppb.New(time.Now().Add(2 * time.Second))
+	table.merge(&protocol.Node{Id: "m", PeerId: "q2", LastSeen: latest, Multiaddrs: []string{"192.168.0.11:4243"}})
+	if n, _ := table.get("m"); !slices.Equal(n.GetMultiaddrs(), []string{"192.168.0.11:4243"}) {
+		t.Fatalf("re-keyed merge kept old hints: %v", n.GetMultiaddrs())
+	}
+
+	// takeState: a state without addresses keeps what was known.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg := config.Default()
+	cfg.NodeID = "self"
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.ctx = ctx
+	h := &p2p.Host{}
+	d.p2p = h
+	d.p2pPtr.Store(h)
+	d.testHooks = &hostTestHooks{connected: func(string) bool { return true }}
+	peer := testPeerID(t, 50)
+	d.peers.upsert(&protocol.Node{Id: "desk", PeerId: peer.String(), Multiaddrs: []string{"192.168.1.5:4243", "100.64.0.5:4243"}})
+	state := func(addrs ...string) []byte {
+		data, err := proto.Marshal(&protocol.NodeState{Node: &protocol.Node{Id: "desk", PeerId: peer.String(), Multiaddrs: addrs}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return protocol.Compress(data)
+	}
+	from := p2p.Peer{ID: peer, Node: "desk", Addr: "203.0.113.7:4243"}
+	d.takeState(from, state())
+	if n, _ := d.peers.get("desk"); !slices.Equal(n.GetMultiaddrs(), []string{"192.168.1.5:4243", "100.64.0.5:4243"}) {
+		t.Fatalf("empty state wiped known hints: %v", n.GetMultiaddrs())
+	}
+	d.takeState(from, state("10.1.1.1:4243", "198.51.100.1:4243"))
+	if n, _ := d.peers.get("desk"); !slices.Equal(n.GetMultiaddrs(), []string{"10.1.1.1:4243", "192.168.1.5:4243", "100.64.0.5:4243"}) {
+		t.Fatalf("state hints = %v", n.GetMultiaddrs())
 	}
 }

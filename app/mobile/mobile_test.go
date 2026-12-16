@@ -758,6 +758,85 @@ func TestRotatingLogWriterPersistenceAndRotation(t *testing.T) {
 	}
 }
 
+func TestRotatingLogWriterCapsOversizedWrite(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, nodeLogFileName)
+	prevPath := filepath.Join(dir, nodePrevLogName)
+	w, err := openRotatingLogWriter(logPath, prevPath, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	record := []byte(strings.Repeat("r", 200))
+	if n, err := w.Write(record); err != nil || n != len(record) {
+		t.Fatalf("Write = (%d, %v), want (%d, nil)", n, err, len(record))
+	}
+	for _, path := range []string{logPath, prevPath} {
+		if info, err := os.Stat(path); err == nil && info.Size() > 64 {
+			t.Fatalf("%s holds %d bytes, past the 64-byte budget", filepath.Base(path), info.Size())
+		}
+	}
+	got, err := os.ReadFile(logPath)
+	if err != nil || !bytes.Equal(got, record[:64]) {
+		t.Fatalf("node.log = %q (%v), want the record's first 64 bytes", got, err)
+	}
+}
+
+func TestRotatingLogWriterReopensAfterFailedRotation(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, nodeLogFileName)
+	prevPath := filepath.Join(dir, nodePrevLogName)
+	w, err := openRotatingLogWriter(logPath, prevPath, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	clock := time.Now()
+	w.now = func() time.Time { return clock }
+
+	// Neither moving node.log aside nor opening it again can work: node.log
+	// is a directory and node.prev.log a non-empty one.
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(logPath, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(prevPath, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := []byte(strings.Repeat("l", 90) + "\n")
+	if _, err := w.Write(line); !errors.Is(err, errNodeLogUnavailable) {
+		t.Fatalf("Write during failed rotation = %v, want errNodeLogUnavailable", err)
+	}
+
+	// The way is clear again, but the reopen waits its turn.
+	if err := os.RemoveAll(logPath); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(nodeLogReopenEvery - time.Second)
+	if _, err := w.Write(line); !errors.Is(err, errNodeLogUnavailable) {
+		t.Fatalf("Write before the reopen is due = %v, want errNodeLogUnavailable", err)
+	}
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("node.log reopened before its time: %v", err)
+	}
+	clock = clock.Add(time.Second)
+	if n, err := w.Write(line); err != nil || n != len(line) {
+		t.Fatalf("Write once the reopen is due = (%d, %v)", n, err)
+	}
+	if got, err := os.ReadFile(logPath); err != nil || !bytes.Equal(got, line) {
+		t.Fatalf("node.log after reopen = %q (%v)", got, err)
+	}
+
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(line); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Write after Close = %v, want os.ErrClosed", err)
+	}
+}
+
 func TestDefaultDispatchNetworkChangeLogsNonCanceledErrors(t *testing.T) {
 	makoHome := setupMobileTestEnv(t)
 

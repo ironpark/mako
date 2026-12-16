@@ -5,9 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -25,10 +28,25 @@ func TestPeerAddressPrivacy(t *testing.T) {
 		}
 	}
 	check(d.publicSelf())
+	pairingAddrs := func() []string {
+		t.Helper()
+		d.pairing.renew()
+		code, err := p2p.ParsePairing(d.accessInfo().GetPairing().GetLink())
+		if err != nil {
+			t.Fatalf("ParsePairing: %v", err)
+		}
+		return code.Addrs
+	}
+	if len(pairingAddrs()) == 0 {
+		t.Fatal("pairing link lacks local addresses outside relayed_only mode")
+	}
 	d.updateConfig(func(c *config.Config) { c.P2P.RelayedOnly = true })
 	check(d.selfForCaller(true))
 	if d.Self().GetAddr() == "" {
 		t.Fatal("local address redacted")
+	}
+	if addrs := pairingAddrs(); len(addrs) != 0 {
+		t.Fatalf("pairing link leaked local addresses in relayed_only mode: %v", addrs)
 	}
 }
 
@@ -75,6 +93,116 @@ func TestStaticPeerUsesLinkBackoff(t *testing.T) {
 	d.mu.Unlock()
 	if attempt == nil {
 		t.Fatal("static dial bypassed shared link tracking")
+	}
+}
+
+// A bare host:port names an endpoint, not an identity: the peer behind it
+// is resolved again while unlinked, and a re-key or move replaces its pin.
+func TestStaticHostPortReResolvesOnWake(t *testing.T) {
+	d := meshDaemon(t, "static")
+	idA, err := p2p.ParsePeerID(strings.Repeat("a", 52) + ".b32.i2p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB, err := p2p.ParsePeerID(strings.Repeat("b", 51) + "a.b32.i2p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		id    p2p.PeerID
+		hints []string
+	}
+	var mu sync.Mutex
+	current := answer{idA, []string{"10.0.0.7:4243"}}
+	resolved := make(chan string, 16)
+	d.resolveStaticInfo = func(_ context.Context, target string) (p2p.ProbeResult, []string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		resolved <- target
+		return p2p.ProbeResult{ID: current.id}, slices.Clone(current.hints), nil
+	}
+	answerWith := func(a answer) {
+		mu.Lock()
+		current = a
+		mu.Unlock()
+	}
+	pinned := func() map[string][]string {
+		d.peers.mu.RLock()
+		defer d.peers.mu.RUnlock()
+		out := map[string][]string{}
+		for id, n := range d.peers.pinned {
+			out[id] = slices.Clone(n.GetMultiaddrs())
+		}
+		return out
+	}
+	awaitResolve := func() {
+		t.Helper()
+		select {
+		case target := <-resolved:
+			if target != "10.0.0.7:4243" {
+				t.Fatalf("resolved %q", target)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("static host:port not resolved")
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.keepStatic(ctx, "10.0.0.7:4243")
+	}()
+	awaitResolve()
+	waitFor(t, "pin to first identity", func() bool {
+		p := pinned()
+		return len(p) == 1 && slices.Equal(p[idA.String()], []string{"10.0.0.7:4243"})
+	})
+
+	staleTry := func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		_, ok := d.linking[idA.String()]
+		return ok
+	}
+
+	// The peer re-keyed: a wake resolves it again even while the link to
+	// the old identity is still being tried, and that try, though asked to
+	// retry at once, is not made again.
+	answerWith(answer{idB, []string{"10.0.0.7:4243"}})
+	d.mu.Lock()
+	if try := d.linking[idA.String()]; try != nil {
+		try.relink = true
+	}
+	d.mu.Unlock()
+	d.wakeStatic()
+	awaitResolve()
+	waitFor(t, "re-keyed pin", func() bool {
+		p := pinned()
+		_, old := p[idA.String()]
+		return len(p) == 1 && !old && p[idB.String()] != nil
+	})
+	waitFor(t, "retired link try dropped", func() bool { return !staleTry() })
+	for range 20 {
+		time.Sleep(25 * time.Millisecond)
+		if staleTry() {
+			t.Fatal("retired identity linked again")
+		}
+	}
+
+	// The peer moved: its pin follows the new address.
+	answerWith(answer{idB, []string{"10.0.0.8:4243"}})
+	d.wakeStatic()
+	awaitResolve()
+	waitFor(t, "moved pin", func() bool {
+		return slices.Equal(pinned()[idB.String()], []string{"10.0.0.8:4243"})
+	})
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("keepStatic outlived its context")
 	}
 }
 
