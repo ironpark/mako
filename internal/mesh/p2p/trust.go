@@ -390,6 +390,21 @@ func (t *trust) get(p PeerID) (Peer, bool) {
 	return settled(t.peers[p])
 }
 
+// getForSession is how this host stands with p on sess, returning false if p's
+// current trust state belongs to a different session or has not settled.
+func (t *trust) getForSession(p PeerID, sess *ctrlSession) (Peer, bool) {
+	if sess == nil {
+		return Peer{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st := t.peers[p]
+	if st == nil || st.sess != sess {
+		return Peer{}, false
+	}
+	return settled(st)
+}
+
 // isSettled reports whether sess has completed its initial trust introduction.
 func (t *trust) isSettled(p PeerID, sess *ctrlSession) bool {
 	t.mu.Lock()

@@ -141,3 +141,48 @@ func TestTailscaleRefreshCoalescesAndPreservesExplicitHosts(t *testing.T) {
 		t.Fatal("timed out waiting for Tailscale.Run exit")
 	}
 }
+
+func TestTailnetHostsPrefersCGNATIPv4OverIPv6AndDNSName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell script fixture")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "tailscale")
+	// Include:
+	// - p1: IPv6 listed before Tailscale CGNAT IPv4 + non-CGNAT IPv4 + DNSName -> must pick CGNAT IPv4
+	// - p2: only Tailscale IPv6 + non-CGNAT IPv4 + DNSName -> must pick IPv6
+	// - p3: only DNSName (trailing dot) -> must pick trimmed DNSName
+	// - p4: offline peer -> must be skipped
+	script := "#!/bin/sh\nprintf '%s' '{" +
+		"\"Peer\":{" +
+		"\"p1\":{\"DNSName\":\"both.ts.net.\",\"TailscaleIPs\":[\"192.168.1.5\",\"fd7a:115c:a1e0::1\",\"100.100.1.2\"],\"Online\":true}," +
+		"\"p2\":{\"DNSName\":\"v6only.ts.net.\",\"TailscaleIPs\":[\"10.0.0.5\",\"fd7a:115c:a1e0::2\"],\"Online\":true}," +
+		"\"p3\":{\"DNSName\":\"dnsonly.ts.net.\",\"TailscaleIPs\":[],\"Online\":true}," +
+		"\"p4\":{\"DNSName\":\"offline.ts.net.\",\"TailscaleIPs\":[\"100.64.0.9\"],\"Online\":false}" +
+		"}}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ts := &Tailscale{Binary: bin}
+	hosts, err := ts.tailnetHosts(context.Background())
+	if err != nil {
+		t.Fatalf("tailnetHosts: %v", err)
+	}
+	if len(hosts) != 3 {
+		t.Fatalf("hosts = %v, want 3 online peers", hosts)
+	}
+	got := make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		got[h] = true
+	}
+	for _, want := range []string{"100.100.1.2", "fd7a:115c:a1e0::2", "dnsonly.ts.net"} {
+		if !got[want] {
+			t.Fatalf("hosts = %v, missing %q", hosts, want)
+		}
+	}
+	for _, forbid := range []string{"192.168.1.5", "fd7a:115c:a1e0::1", "both.ts.net", "10.0.0.5", "v6only.ts.net", "100.64.0.9", "offline.ts.net"} {
+		if got[forbid] {
+			t.Fatalf("hosts = %v, unexpectedly included %q", hosts, forbid)
+		}
+	}
+}

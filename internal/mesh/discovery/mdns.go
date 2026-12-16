@@ -3,6 +3,7 @@ package discovery
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -50,13 +51,19 @@ type MDNS struct {
 	SocketControl func(network, address string, c syscall.RawConn) error
 
 	// Unexported test hooks for deterministic browser lifecycle and probe testing.
-	newResolver   func() (mdnsResolver, error)
-	probeFunc     func(ctx context.Context, f Found) Found
-	probeAddrFunc func(ctx context.Context, addr string) (p2p.ProbeResult, error)
-	ipv4HeadStart time.Duration
-	retryMin      time.Duration
-	retryMax      time.Duration
+	listInterfaces func() ([]net.Interface, error)
+	newResolver    func() (mdnsResolver, error)
+	probeFunc      func(ctx context.Context, f Found) Found
+	probeAddrFunc  func(ctx context.Context, addr string) (p2p.ProbeResult, error)
+	ipv4HeadStart  time.Duration
+	retryMin       time.Duration
+	retryMax       time.Duration
 }
+
+// errNoMDNSInterfaces is returned when no eligible non-virtual, non-PtP
+// multicast interfaces are available, refusing to pass nil to zeroconf
+// (which would re-enumerate all virtual/VPN interfaces in zeroconf@v1.0.0).
+var errNoMDNSInterfaces = errors.New("mdns: no eligible multicast interfaces")
 
 // Kind identifies the backend.
 func (m *MDNS) Kind() string { return "mdns" }
@@ -76,12 +83,20 @@ func (m *MDNS) maxRetry() time.Duration {
 	return mdnsRetryMax
 }
 
-func mdnsInterfaces() []net.Interface {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil
+func (m *MDNS) mdnsInterfaces() ([]net.Interface, error) {
+	listFn := m.listInterfaces
+	if listFn == nil {
+		listFn = net.Interfaces
 	}
-	return filterMDNSInterfaces(ifaces)
+	ifaces, err := listFn()
+	if err != nil {
+		return nil, err
+	}
+	filtered := filterMDNSInterfaces(ifaces)
+	if len(filtered) == 0 {
+		return nil, errNoMDNSInterfaces
+	}
+	return filtered, nil
 }
 
 func filterMDNSInterfaces(ifaces []net.Interface) []net.Interface {
@@ -90,13 +105,13 @@ func filterMDNSInterfaces(ifaces []net.Interface) []net.Interface {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagMulticast == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
+		if iface.Flags&net.FlagPointToPoint != 0 {
+			continue
+		}
 		if p2p.IsVirtualInterface(iface.Name) {
 			continue
 		}
 		out = append(out, iface)
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	return out
 }
@@ -105,22 +120,27 @@ func (m *MDNS) openResolver() (mdnsResolver, error) {
 	if m.newResolver != nil {
 		return m.newResolver()
 	}
-	if ifaces := mdnsInterfaces(); len(ifaces) > 0 {
-		return zeroconf.NewResolver(zeroconf.SelectIfaces(ifaces))
+	ifaces, err := m.mdnsInterfaces()
+	if err != nil {
+		return nil, err
 	}
-	return zeroconf.NewResolver(nil)
+	return zeroconf.NewResolver(zeroconf.SelectIfaces(ifaces))
 }
 
 // Advertise publishes the local daemon. The returned shutdown function
 // withdraws the record.
 func (m *MDNS) Advertise() (func(), error) {
+	ifaces, err := m.mdnsInterfaces()
+	if err != nil {
+		return nil, fmt.Errorf("mdns register: %w", err)
+	}
 	txt := []string{
 		"id=" + m.NodeID,
 		"name=" + m.Name,
 		"version=" + m.version(),
 		"peer=" + m.PeerID,
 	}
-	server, err := zeroconf.Register(m.instance(), m.serviceType(), m.domain(), m.Port, txt, mdnsInterfaces())
+	server, err := zeroconf.Register(m.instance(), m.serviceType(), m.domain(), m.Port, txt, ifaces)
 	if err != nil {
 		return nil, fmt.Errorf("mdns register: %w", err)
 	}

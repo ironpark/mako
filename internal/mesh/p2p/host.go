@@ -313,6 +313,7 @@ type Host struct {
 	netPendingSnap        string
 	netRetryCount         int
 	netRetryCallbacksSent bool
+	netRetryChanges       []NetworkChange
 	netWatchStop          func()
 	notifyNetChangeFunc   func(context.Context, NetworkChange) error
 	dialUpgradeFunc       func(context.Context, PeerID, []ivnp.DialLeg, string) (net.Conn, error)
@@ -433,14 +434,17 @@ type ctrlSession struct {
 
 	pingCh            chan struct{}
 	pongCh            chan struct{}
+	readDeadlineMu    sync.Mutex
 	probeDeadlineNano atomic.Int64
+	probeStartedAt    time.Time
+	lastTrafficNano   atomic.Int64
 	handlerSem        chan struct{}
 	stateSem          chan struct{}
 
 	closed    chan struct{}
 	closeOnce sync.Once
-	// superseded is set when the peer announced that a newer control
-	// session replaces this one.
+	// superseded is set when this session is replaced by a newer control
+	// session (either locally via retireSession or announced by the peer).
 	superseded atomic.Bool
 }
 
@@ -449,15 +453,60 @@ func (s *ctrlSession) requestProbe() {
 		return
 	}
 	timeout := min(revalidateProbeTimeout, controlReadDeadline)
-	deadline := time.Now().Add(timeout)
-	s.probeDeadlineNano.Store(deadline.UnixNano())
-	if s.conn != nil {
-		_ = s.conn.SetReadDeadline(deadline)
+	s.readDeadlineMu.Lock()
+	if s.isClosed() {
+		s.readDeadlineMu.Unlock()
+		return
 	}
+	now := time.Now()
+	next := now.Add(timeout)
+	dl := next
+	if existing := s.probeDeadlineNano.Load(); existing > 0 && existing < next.UnixNano() {
+		dl = time.Unix(0, existing)
+	} else {
+		s.probeDeadlineNano.Store(next.UnixNano())
+	}
+	s.probeStartedAt = now
+	if s.conn != nil {
+		_ = s.conn.SetReadDeadline(dl)
+	}
+	s.readDeadlineMu.Unlock()
 	select {
 	case s.pingCh <- struct{}{}:
 	default:
 	}
+}
+
+func (s *ctrlSession) applyReadDeadline() {
+	s.readDeadlineMu.Lock()
+	defer s.readDeadlineMu.Unlock()
+	if s.isClosed() || s.conn == nil {
+		return
+	}
+	dl := time.Now().Add(controlReadDeadline)
+	if pNano := s.probeDeadlineNano.Load(); pNano > 0 {
+		if pd := time.Unix(0, pNano); pd.Before(dl) {
+			dl = pd
+		}
+	}
+	_ = s.conn.SetReadDeadline(dl)
+}
+
+func (s *ctrlSession) noteReadSuccess(readAt time.Time) {
+	s.lastTrafficNano.Store(readAt.UnixNano())
+	s.readDeadlineMu.Lock()
+	if s.probeDeadlineNano.Load() > 0 && !s.probeStartedAt.After(readAt) {
+		s.probeDeadlineNano.Store(0)
+		s.probeStartedAt = time.Time{}
+	}
+	s.readDeadlineMu.Unlock()
+}
+
+func (s *ctrlSession) lastTraffic() time.Time {
+	if n := s.lastTrafficNano.Load(); n > 0 {
+		return time.Unix(0, n)
+	}
+	return s.created
 }
 
 func (s *ctrlSession) nextSeq() uint64 { return s.seq.Add(1) }
@@ -1512,7 +1561,7 @@ func IsVirtualInterface(name string) bool {
 		return true
 	}
 	lower := strings.ToLower(name)
-	for _, prefix := range []string{"utun", "tun", "tap", "wg", "zt"} {
+	for _, prefix := range []string{"utun", "tun", "tap", "wg", "zt", "tailscale"} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
 		}
@@ -1918,209 +1967,203 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}
 	}
 
-	if h.netSnapInit {
-		if !lanChanged && !snapChanged && !egressChanged {
+	pendingKey := snap + "|" + egressSnap + "|" + primary.String() + "|" + ts.String()
+	isRetry := !lanChanged && len(h.netRetryChanges) > 0 && pendingKey == h.netPendingSnap
+
+	if !isRetry {
+		if h.netSnapInit {
+			if !lanChanged && !snapChanged && !egressChanged {
+				h.netRetryCount = 0
+				h.netRetryCallbacksSent = false
+				h.netRetryChanges = nil
+				h.netPendingSnap = ""
+				h.lanRefreshMu.Unlock()
+				return
+			}
+		} else if !lanChanged {
 			h.netRetryCount = 0
 			h.netRetryCallbacksSent = false
+			h.netRetryChanges = nil
 			h.netPendingSnap = ""
 			h.lanRefreshMu.Unlock()
 			return
 		}
-	} else if !lanChanged {
-		h.lanRefreshMu.Unlock()
-		return
-	}
-	// Do not fall through to Topology + mDNS/relink churn on repeated OS path
-	// notifications (for example macOS NWPathMonitor updates) while still offline.
-	if h.netSnapInit && snap == "" && !wentOffline && !lanLost {
-		h.lanRefreshMu.Unlock()
-		return
-	}
-
-	pendingKey := snap + "|" + egressSnap
-	if pendingKey != h.netPendingSnap {
-		h.netPendingSnap = pendingKey
-		h.netRetryCount = 0
-		h.netRetryCallbacksSent = false
+		// Do not fall through to Topology + mDNS/relink churn on repeated OS path
+		// notifications (for example macOS NWPathMonitor updates) while still offline.
+		if h.netSnapInit && snap == "" && !wentOffline && !lanLost {
+			h.lanRefreshMu.Unlock()
+			return
+		}
+		if pendingKey != h.netPendingSnap {
+			h.netPendingSnap = pendingKey
+			h.netRetryCount = 0
+			h.netRetryCallbacksSent = false
+			h.netRetryChanges = nil
+		}
 	}
 
 	updCtx, cancel := context.WithTimeout(h.hostCtx(), 5*time.Second)
 
-	targets := h.topologyTargets(primary, lanChanged, snapChanged || egressChanged)
-	lanUpdateFailed := false
-	if h.lanDynamic && lanChanged {
-		if hasLAN {
-			lanIP, tsIP := primary, ts
-			if !lanIP.IsValid() {
-				lanIP = tsIP
+	var changes []NetworkChange
+	if isRetry {
+		changes = append([]NetworkChange(nil), h.netRetryChanges...)
+	} else {
+		targets := h.topologyTargets(primary, lanChanged, snapChanged || egressChanged)
+		lanUpdateFailed := false
+		if h.lanDynamic && lanChanged {
+			if hasLAN {
+				lanIP, tsIP := primary, ts
+				if !lanIP.IsValid() {
+					lanIP = tsIP
+				}
+				if !tsIP.IsValid() {
+					tsIP = lanIP
+				}
+				// Pass port 0 so IVNP preserves each transport's distinct bound TCP/UDP port.
+				var lanAddrs []ivnp.TransportAddr
+				if listenAddrs, err := router.ListenAddrs(lanNetworkName); err == nil {
+					for _, la := range listenAddrs {
+						switch la.Transport {
+						case ivnp.TransportNTCP2, ivnp.TransportVQUIC:
+							lanAddrs = append(lanAddrs, ivnp.TransportAddr{
+								Transport: la.Transport,
+								Addr:      netip.AddrPortFrom(lanIP, 0),
+							})
+						case ivnp.TransportVTLS, ivnp.TransportSSU2:
+							lanAddrs = append(lanAddrs, ivnp.TransportAddr{
+								Transport: la.Transport,
+								Addr:      netip.AddrPortFrom(tsIP, 0),
+							})
+						}
+					}
+				}
+				if len(lanAddrs) > 0 {
+					if err := router.UpdateAdvertisedAddrs(updCtx, lanNetworkName, lanAddrs); err != nil {
+						h.log.Debug("refresh LAN advertised addresses failed", "err", err)
+						lanUpdateFailed = true
+					} else {
+						// Commit only after UpdateAdvertisedAddrs succeeds so transient
+						// failures are retried on the next watcher or periodic scan.
+						h.lanLastPrimary, h.lanLastTailscale = primary, ts
+					}
+				} else {
+					lanUpdateFailed = true
+				}
+			} else {
+				h.lanLastPrimary, h.lanLastTailscale = primary, ts
 			}
-			if !tsIP.IsValid() {
-				tsIP = lanIP
+		}
+
+		// If periodic LAN address publishing failed without any underlying OS
+		// snapshot transition, keep lanLast* uncommitted for retry on the next tick
+		// without tearing down all active overlay connections every 10 seconds.
+		if lanUpdateFailed && !fromOSWatcher && !snapChanged && !egressChanged && !wentOffline && !recoveredOnline && !lanLost && !lanGained {
+			cancel()
+			h.lanRefreshMu.Unlock()
+			return
+		}
+
+		resetOverlay := wentOffline || recoveredOnline || egressChanged
+		switch {
+		case wentOffline:
+			changes = append(changes, NetworkChange{
+				Kind:             NetworkChangeDown,
+				ResetConnections: true,
+			})
+		case recoveredOnline:
+			changes = append(changes, NetworkChange{
+				Kind:             NetworkChangeUp,
+				ResetConnections: true,
+			})
+			notifyLAN = h.lanEnabled
+			notifyNetwork = true
+		case lanLost:
+			changes = append(changes, NetworkChange{
+				Kind:             NetworkChangeDown,
+				Networks:         []string{lanNetworkName},
+				ResetConnections: true,
+			})
+			if nonLAN := h.NonLANNetworkNames(); len(nonLAN) > 0 && (snapChanged || egressChanged) {
+				changes = append(changes, NetworkChange{
+					Kind:             NetworkChangeTopology,
+					Networks:         nonLAN,
+					ResetConnections: resetOverlay,
+				})
+				notifyNetwork = true
 			}
-			// Pass port 0 so IVNP preserves each transport's distinct bound TCP/UDP port.
-			var lanAddrs []ivnp.TransportAddr
-			if listenAddrs, err := router.ListenAddrs(lanNetworkName); err == nil {
-				for _, la := range listenAddrs {
-					switch la.Transport {
-					case ivnp.TransportNTCP2, ivnp.TransportVQUIC:
-						lanAddrs = append(lanAddrs, ivnp.TransportAddr{
-							Transport: la.Transport,
-							Addr:      netip.AddrPortFrom(lanIP, 0),
+		case lanGained:
+			changes = append(changes, NetworkChange{
+				Kind:             NetworkChangeUp,
+				Networks:         []string{lanNetworkName},
+				ResetConnections: true,
+			})
+			if nonLAN := h.NonLANNetworkNames(); len(nonLAN) > 0 && (snapChanged || egressChanged) {
+				changes = append(changes, NetworkChange{
+					Kind:             NetworkChangeTopology,
+					Networks:         nonLAN,
+					ResetConnections: resetOverlay,
+				})
+			}
+			notifyLAN = true
+			notifyNetwork = true
+		default:
+			if len(targets) > 0 {
+				if resetOverlay {
+					changes = append(changes, NetworkChange{
+						Kind:             NetworkChangeTopology,
+						Networks:         targets,
+						ResetConnections: true,
+					})
+				} else {
+					var nonLAN []string
+					hasLANTarget := false
+					for _, t := range targets {
+						if t == lanNetworkName {
+							hasLANTarget = true
+						} else {
+							nonLAN = append(nonLAN, t)
+						}
+					}
+					if hasLANTarget {
+						changes = append(changes, NetworkChange{
+							Kind:             NetworkChangeTopology,
+							Networks:         []string{lanNetworkName},
+							ResetConnections: true,
 						})
-					case ivnp.TransportVTLS, ivnp.TransportSSU2:
-						lanAddrs = append(lanAddrs, ivnp.TransportAddr{
-							Transport: la.Transport,
-							Addr:      netip.AddrPortFrom(tsIP, 0),
+					}
+					if len(nonLAN) > 0 {
+						changes = append(changes, NetworkChange{
+							Kind:             NetworkChangeTopology,
+							Networks:         nonLAN,
+							ResetConnections: false,
 						})
 					}
 				}
 			}
-			if len(lanAddrs) > 0 {
-				if err := router.UpdateAdvertisedAddrs(updCtx, lanNetworkName, lanAddrs); err != nil {
-					h.log.Debug("refresh LAN advertised addresses failed", "err", err)
-					lanUpdateFailed = true
-				} else {
-					// Commit only after UpdateAdvertisedAddrs succeeds so transient
-					// failures are retried on the next watcher or periodic scan.
-					h.lanLastPrimary, h.lanLastTailscale = primary, ts
-				}
-			} else {
-				lanUpdateFailed = true
-			}
-		} else {
-			h.lanLastPrimary, h.lanLastTailscale = primary, ts
-		}
-	}
-
-	// If periodic LAN address publishing failed without any underlying OS
-	// snapshot transition, keep lanLast* uncommitted for retry on the next tick
-	// without tearing down all active overlay connections every 10 seconds.
-	if lanUpdateFailed && !fromOSWatcher && !snapChanged && !egressChanged && !wentOffline && !recoveredOnline && !lanLost && !lanGained {
-		cancel()
-		h.lanRefreshMu.Unlock()
-		return
-	}
-
-	resetOverlay := wentOffline || recoveredOnline || egressChanged
-	var notifyErr error
-	recordErr := func(err error) {
-		if err != nil {
-			notifyErr = errors.Join(notifyErr, err)
-		}
-	}
-
-	switch {
-	case wentOffline:
-		if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-			Kind:             NetworkChangeDown,
-			ResetConnections: true,
-		}); err != nil {
-			recordErr(err)
-			h.log.Debug("notify network down failed", "err", err)
-		}
-	case recoveredOnline:
-		if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-			Kind:             NetworkChangeUp,
-			ResetConnections: true,
-		}); err != nil {
-			recordErr(err)
-			h.log.Debug("notify network up failed", "err", err)
-		}
-		notifyLAN = h.lanEnabled
-		notifyNetwork = true
-	case lanLost:
-		if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-			Kind:             NetworkChangeDown,
-			Networks:         []string{lanNetworkName},
-			ResetConnections: true,
-		}); err != nil {
-			recordErr(err)
-			h.log.Debug("notify LAN down failed", "err", err)
-		}
-		if nonLAN := h.NonLANNetworkNames(); len(nonLAN) > 0 && (snapChanged || egressChanged) {
-			if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-				Kind:             NetworkChangeTopology,
-				Networks:         nonLAN,
-				ResetConnections: resetOverlay,
-			}); err != nil {
-				recordErr(err)
-				h.log.Debug("notify overlay topology change failed", "err", err)
-			}
+			notifyLAN = lanChanged || ((fromOSWatcher || snapChanged || egressChanged) && h.lanEnabled)
 			notifyNetwork = true
 		}
-	case lanGained:
-		if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-			Kind:             NetworkChangeUp,
-			Networks:         []string{lanNetworkName},
-			ResetConnections: true,
-		}); err != nil {
-			recordErr(err)
-			h.log.Debug("notify LAN up failed", "err", err)
-		}
-		if nonLAN := h.NonLANNetworkNames(); len(nonLAN) > 0 && (snapChanged || egressChanged) {
-			if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-				Kind:             NetworkChangeTopology,
-				Networks:         nonLAN,
-				ResetConnections: resetOverlay,
-			}); err != nil {
-				recordErr(err)
-				h.log.Debug("notify overlay topology change failed", "err", err)
-			}
-		}
-		notifyLAN = true
-		notifyNetwork = true
-	default:
-		if len(targets) > 0 {
-			if resetOverlay {
-				if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-					Kind:             NetworkChangeTopology,
-					Networks:         targets,
-					ResetConnections: true,
-				}); err != nil {
-					recordErr(err)
-					h.log.Debug("notify network change failed", "err", err)
-				}
-			} else {
-				var nonLAN []string
-				hasLANTarget := false
-				for _, t := range targets {
-					if t == lanNetworkName {
-						hasLANTarget = true
-					} else {
-						nonLAN = append(nonLAN, t)
-					}
-				}
-				if hasLANTarget {
-					if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-						Kind:             NetworkChangeTopology,
-						Networks:         []string{lanNetworkName},
-						ResetConnections: true,
-					}); err != nil {
-						recordErr(err)
-						h.log.Debug("notify LAN topology change failed", "err", err)
-					}
-				}
-				if len(nonLAN) > 0 {
-					if err := h.dispatchNetworkChange(updCtx, NetworkChange{
-						Kind:             NetworkChangeTopology,
-						Networks:         nonLAN,
-						ResetConnections: false,
-					}); err != nil {
-						recordErr(err)
-						h.log.Debug("notify overlay topology change failed", "err", err)
-					}
-				}
-			}
-		}
-		notifyLAN = lanChanged || ((fromOSWatcher || snapChanged || egressChanged) && h.lanEnabled)
-		notifyNetwork = true
 	}
 
-	shouldRetry := (fromOSWatcher || h.netSnapInit) &&
-		errors.Is(notifyErr, context.DeadlineExceeded) &&
-		h.netRetryCount < maxNetChangeRetries
+	var retryableFailed []NetworkChange
+	for _, change := range changes {
+		if err := h.dispatchNetworkChange(updCtx, change); err != nil {
+			h.log.Debug("notify network change failed",
+				"kind", networkChangeKindName(change.Kind),
+				"networks", change.Networks,
+				"reset", change.ResetConnections,
+				"err", err,
+			)
+			if errors.Is(err, context.DeadlineExceeded) {
+				retryableFailed = append(retryableFailed, change)
+			}
+		}
+	}
+
+	shouldRetry := len(retryableFailed) > 0 && h.netRetryCount < maxNetChangeRetries
 	if shouldRetry {
 		h.netRetryCount++
+		h.netRetryChanges = retryableFailed
 		if h.netRetryCallbacksSent {
 			notifyLAN = false
 			notifyNetwork = false
@@ -2140,6 +2183,7 @@ func (h *Host) refreshLANAddrs(fromOSWatcher bool) {
 		}
 		h.netRetryCount = 0
 		h.netRetryCallbacksSent = false
+		h.netRetryChanges = nil
 		h.netPendingSnap = ""
 	}
 
@@ -2228,10 +2272,15 @@ func (h *Host) handleClockSkewWake(skew time.Duration) {
 		}
 		h.sessionWG.Add(1)
 		h.ctrlMu.Unlock()
+		now := time.Now()
 		go func() {
 			defer h.sessionWG.Done()
 			for _, s := range sessions {
-				s.close()
+				if now.Sub(s.lastTraffic()) >= controlReadDeadline {
+					s.close()
+				} else {
+					s.requestProbe()
+				}
 			}
 			if h.isClosed() || h.hostCtx().Err() != nil {
 				return
@@ -3067,6 +3116,7 @@ func (h *Host) retireSession(sess *ctrlSession) {
 	if sess == nil {
 		return
 	}
+	sess.superseded.Store(true)
 	timer := time.AfterFunc(retireWriteTimeout, sess.close)
 	defer timer.Stop()
 	sess.writeMu.Lock()
@@ -3097,6 +3147,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 		return nil, err
 	}
 	preAuthorized := h.trust != nil && ((h.trust.keys != nil && h.trust.keys.Has(remoteKey)) || sameKey(remoteKey, h.trust.own))
+	created := time.Now()
 	sess := &ctrlSession{
 		host:          h,
 		remote:        target,
@@ -3104,7 +3155,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 		conn:          conn,
 		outbound:      outbound,
 		preAuthorized: preAuthorized,
-		created:       time.Now(),
+		created:       created,
 		pingCh:        make(chan struct{}, 1),
 		pongCh:        make(chan struct{}, 1),
 		stateNotify:   make(chan struct{}, 1),
@@ -3112,6 +3163,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 		stateSem:      make(chan struct{}, maxStateHandlersPerSession),
 		closed:        make(chan struct{}),
 	}
+	sess.lastTrafficNano.Store(created.UnixNano())
 
 	h.ctrlMu.Lock()
 	if h.ctrlClosed {
@@ -3124,7 +3176,11 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 		return nil, errGone
 	}
 	oldAlive := old != nil && !old.isClosed()
-	var evicted *ctrlSession
+	var (
+		evicted        *ctrlSession
+		evictedInbound map[*Stream]struct{}
+		evictedState   []net.Conn
+	)
 	if !oldAlive && !outbound && !preAuthorized && !h.trust.trusts(target) {
 		unauthCount := 0
 		var oldestUnilateral *ctrlSession
@@ -3155,8 +3211,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 				evict = oldestOneWay
 			}
 			if evict != nil {
-				delete(h.ctrlPeers, evict.remote)
-				evicted = evict
+				evicted, evictedInbound, evictedState = h.detachPeerSessionLocked(evict.remote, evict)
 			} else {
 				h.ctrlMu.Unlock()
 				return nil, errors.New("p2p: too many concurrent unauthenticated control peers")
@@ -3187,6 +3242,7 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 	h.trust.bindSession(target, sess)
 	h.sessionWG.Add(1)
 	if oldAlive {
+		old.superseded.Store(true)
 		h.sessionWG.Add(1)
 	}
 	if !outbound && h.id > target {
@@ -3214,7 +3270,12 @@ func (h *Host) installControlReplacing(target PeerID, conn net.Conn, outbound bo
 	if evicted != nil {
 		h.trust.forgetQuiet(evicted.remote, evicted)
 		evicted.close()
-		h.shutInbound(evicted.remote)
+		for s := range evictedInbound {
+			_ = s.Reset()
+		}
+		for _, c := range evictedState {
+			resetConn(c)
+		}
 	}
 	if cancelDial != nil {
 		cancelDial()
@@ -3318,6 +3379,13 @@ func (h *Host) runI2PUpgrade(sess *ctrlSession, nonI2PLegs []ivnp.DialLeg) {
 
 func (h *Host) runControlSession(sess *ctrlSession) {
 	defer h.sessionWG.Done()
+	if sess.lastTrafficNano.Load() == 0 {
+		t := sess.created
+		if t.IsZero() {
+			t = time.Now()
+		}
+		sess.lastTrafficNano.Store(t.UnixNano())
+	}
 	var handshakeTimedOut atomic.Bool
 	handshakeTimer := time.AfterFunc(trustTimeout, func() {
 		if !h.trust.isSettled(sess.remote, sess) {
@@ -3380,7 +3448,7 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 				if env.seq > lastSeq {
 					lastSeq = env.seq
 				}
-				h.dispatchState(sess.remote, env.data)
+				h.dispatchState(sess, env.data)
 			}
 		}
 	}()
@@ -3453,32 +3521,9 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 		}
 
 		h.ctrlMu.Lock()
-		isCurrent := h.ctrlPeers[sess.remote] == sess
-		var inboundSet map[*Stream]struct{}
-		var stateList []net.Conn
-		if isCurrent {
-			delete(h.ctrlPeers, sess.remote)
-			// Collect active /mako/3 and this session's portState streams before
-			// releasing ctrlMu so a replacement session's newly registered
-			// streams cannot be reset by this exiting session.
-			h.inboundMu.Lock()
-			inboundSet = h.inbound[sess.remote]
-			delete(h.inbound, sess.remote)
-			if set := h.stateConns[sess.remote]; set != nil {
-				for c, entry := range set {
-					if entry.sess == sess {
-						stateList = append(stateList, c)
-						delete(set, c)
-					}
-				}
-				if len(set) == 0 {
-					delete(h.stateConns, sess.remote)
-				}
-			}
-			h.inboundMu.Unlock()
-		}
+		cur, inboundSet, stateList := h.detachPeerSessionLocked(sess.remote, sess)
 		h.ctrlMu.Unlock()
-		if isCurrent {
+		if cur != nil {
 			for s := range inboundSet {
 				_ = s.Reset()
 			}
@@ -3501,19 +3546,13 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 	}
 
 	for {
-		dl := time.Now().Add(controlReadDeadline)
-		if pNano := sess.probeDeadlineNano.Load(); pNano > 0 {
-			if pd := time.Unix(0, pNano); pd.Before(dl) {
-				dl = pd
-			}
-		}
-		_ = sess.conn.SetReadDeadline(dl)
+		sess.applyReadDeadline()
 		kind, payload, err := readFrame(sess.conn)
 		if err != nil {
 			readErr = err
 			return
 		}
-		sess.probeDeadlineNano.Store(0)
+		sess.noteReadSuccess(time.Now())
 		switch kind {
 		case frameTrustIntro:
 			var msg trustIntroMsg
@@ -3536,9 +3575,10 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 				sess.deliverTrustReply(msg.Seq, trustWaitResult{err: errTrustRejected})
 			}
 		case frameAccessReq:
-			// Drop access requests from unsettled sessions immediately so
-			// unauthenticated peers cannot occupy handlers or wait in trust.arrived.
-			if p, ok := h.trust.get(sess.remote); ok {
+			// Drop access requests from unsettled or superseded sessions immediately so
+			// unauthenticated or retiring peers cannot occupy handlers or deliver under
+			// a replacement session's trust state.
+			if p, ok := h.trust.getForSession(sess.remote, sess); ok {
 				var msg accessReqMsg
 				if json.Unmarshal(payload, &msg) == nil {
 					runBounded(func() { h.dispatchAccess(sess, p, msg) })
@@ -3561,14 +3601,17 @@ func (h *Host) runControlSession(sess *ctrlSession) {
 	}
 }
 
-func (h *Host) dispatchState(remote PeerID, data []byte) {
+func (h *Host) dispatchState(sess *ctrlSession, data []byte) {
+	if sess == nil {
+		return
+	}
 	h.handlersMu.RLock()
 	fn := h.stateHandler
 	h.handlersMu.RUnlock()
 	if fn == nil {
 		return
 	}
-	p, ok := h.trust.get(remote)
+	p, ok := h.trust.getForSession(sess.remote, sess)
 	if !ok || !(p.Trusts || p.TrustedBy) {
 		return
 	}
@@ -3599,14 +3642,49 @@ func (h *Host) getControl(p PeerID) *ctrlSession {
 	return sess
 }
 
+// detachPeerSessionLocked removes p's active control session (when it matches
+// sess, or unconditionally when sess == nil) and atomically detaches p's
+// inbound /mako/3 streams and cur-owned portState connections under ctrlMu ->
+// inboundMu so a concurrently installed replacement session's streams are never
+// reset by a retiring caller. Caller must hold h.ctrlMu.
+func (h *Host) detachPeerSessionLocked(p PeerID, sess *ctrlSession) (*ctrlSession, map[*Stream]struct{}, []net.Conn) {
+	cur := h.ctrlPeers[p]
+	if cur == nil || (sess != nil && cur != sess) {
+		return nil, nil, nil
+	}
+	delete(h.ctrlPeers, p)
+	h.inboundMu.Lock()
+	inboundSet := h.inbound[p]
+	delete(h.inbound, p)
+	var stateList []net.Conn
+	if set := h.stateConns[p]; set != nil {
+		for c, entry := range set {
+			if entry.sess == cur {
+				stateList = append(stateList, c)
+				delete(set, c)
+			}
+		}
+		if len(set) == 0 {
+			delete(h.stateConns, p)
+		}
+	}
+	h.inboundMu.Unlock()
+	return cur, inboundSet, stateList
+}
+
 func (h *Host) closePeerSession(p PeerID, sess *ctrlSession) {
 	h.ctrlMu.Lock()
-	cur := h.ctrlPeers[p]
-	match := cur != nil && (sess == nil || cur == sess)
+	cur, inboundSet, stateList := h.detachPeerSessionLocked(p, sess)
 	h.ctrlMu.Unlock()
-	if match {
-		cur.close()
-		h.shutInbound(p)
+	if cur == nil {
+		return
+	}
+	cur.close()
+	for s := range inboundSet {
+		_ = s.Reset()
+	}
+	for _, c := range stateList {
+		resetConn(c)
 	}
 }
 
@@ -3852,7 +3930,7 @@ func (h *Host) handleStateConn(conn net.Conn) {
 		resetAndClose()
 		return
 	}
-	p, ok := h.trust.get(remote)
+	p, ok := h.trust.getForSession(remote, sess)
 	if !ok {
 		arrCtx, arrCancel := context.WithCancel(h.ctx)
 		arrDone := make(chan struct{})
@@ -3863,9 +3941,10 @@ func (h *Host) handleStateConn(conn net.Conn) {
 			case <-arrDone:
 			}
 		}()
-		p, ok = h.trust.arrived(arrCtx, remote)
+		_, _ = h.trust.arrived(arrCtx, remote)
 		close(arrDone)
 		arrCancel()
+		p, ok = h.trust.getForSession(remote, sess)
 	}
 	if ok && !(p.Trusts || p.TrustedBy) {
 		// A mid-session Reconsider() trust grant sends frameTrustFinal on
@@ -3881,7 +3960,7 @@ func (h *Host) handleStateConn(conn net.Conn) {
 			case <-timer.C:
 			}
 			timer.Stop()
-			p, ok = h.trust.get(remote)
+			p, ok = h.trust.getForSession(remote, sess)
 		}
 	}
 	if !ok || !(p.Trusts || p.TrustedBy) || h.getControl(remote) != sess || sess.isClosed() {
@@ -3893,7 +3972,7 @@ func (h *Host) handleStateConn(conn net.Conn) {
 			resetAndClose()
 			return
 		}
-		if cur, ok := h.trust.get(remote); !ok || !cur.Trusts || h.getControl(remote) != sess || sess.isClosed() {
+		if cur, ok := h.trust.getForSession(remote, sess); !ok || !cur.Trusts || h.getControl(remote) != sess || sess.isClosed() {
 			resetAndClose()
 			return
 		}
@@ -3949,7 +4028,7 @@ func (h *Host) handleStateConn(conn net.Conn) {
 		resetAndClose()
 		return
 	}
-	p, ok = h.trust.get(remote)
+	p, ok = h.trust.getForSession(remote, sess)
 	if !ok || !(p.Trusts || p.TrustedBy) {
 		resetAndClose()
 		return

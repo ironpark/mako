@@ -60,17 +60,18 @@ func CloseControlMaster(h config.SSHHost, controlPath string) {
 // its master is confirmed dead, and reports whether it did. It asks the master
 // with a bounded "ssh -O check" first: a healthy master, and every live session
 // multiplexed over it, is left alone. Only when ssh itself answers that the
-// check failed is the master told to exit and the socket unlinked; a check
-// that could not run or was cut short by ctx or the bound proves nothing and
-// cleans nothing.
+// check failed and controlPath still names the exact inode observed before the
+// check is the stale socket unlinked; a check that could not run or was cut
+// short by ctx or the bound proves nothing and cleans nothing.
 func CleanStaleControlMaster(ctx context.Context, host config.SSHHost, controlPath string) bool {
 	if controlPath == "" || runtime.GOOS == "windows" {
 		return false
 	}
-	if _, err := os.Stat(controlPath); err != nil {
+	fiBefore, err := os.Lstat(controlPath)
+	if err != nil {
 		return false
 	}
-	err := controlOp(ctx, host, controlPath, "check")
+	err = controlOp(ctx, host, controlPath, "check")
 	if err == nil || ctx.Err() != nil {
 		return false
 	}
@@ -78,7 +79,9 @@ func CleanStaleControlMaster(ctx context.Context, host config.SSHHost, controlPa
 	if !errors.As(err, &exit) || !exit.Exited() {
 		return false // not run, or killed by the bound: no verdict on the master
 	}
-	_ = controlOp(ctx, host, controlPath, "exit")
-	_ = os.Remove(controlPath)
-	return true
+	fiAfter, err := os.Lstat(controlPath)
+	if err != nil || !os.SameFile(fiBefore, fiAfter) {
+		return false
+	}
+	return os.Remove(controlPath) == nil
 }

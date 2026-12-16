@@ -321,16 +321,17 @@ func validateProbedRouterInfo(raw []byte, probedAddr string, probedIP netip.Addr
 			probedIP = ip.Unmap()
 		}
 	}
-	if probedIP.IsValid() {
-		if !isBasePermittedIP(probedIP, allowLoopback) {
-			return fmt.Errorf("p2p: probed peer address %s rejected by LAN SSRF policy", probedIP)
-		}
+	if !probedIP.IsValid() {
+		return errors.New("p2p: probed peer IP required to validate router info")
 	}
-	probedIsLocal := probedIP.IsValid() && (isRFC1918(probedIP) || isCGNAT(probedIP))
+	if !isBasePermittedIP(probedIP, allowLoopback) {
+		return fmt.Errorf("p2p: probed peer address %s rejected by LAN SSRF policy", probedIP)
+	}
+	probedIsLocal := isRFC1918(probedIP) || isCGNAT(probedIP)
 
 	addrs := ri.Addresses()
 	validAddrCount := 0
-	matchedProbedIP := !probedIP.IsValid()
+	matchedProbedIP := false
 	distinctIPs := make(map[netip.Addr]struct{}, maxProbedRouterInfoIPs)
 	var secondaryIP netip.Addr
 	for {
@@ -376,23 +377,19 @@ func validateProbedRouterInfo(raw []byte, probedAddr string, probedIP netip.Addr
 		if pErr != nil || p < 1 || p > 65535 {
 			return fmt.Errorf("p2p: router info invalid port %q", portStr)
 		}
-		if probedIP.IsValid() {
-			if ip == probedIP {
-				matchedProbedIP = true
-			} else if probedIsLocal && isOppositeLocalRange(probedIP, ip) {
-				// Allow at most one dual-homed partner IP (RFC1918 <-> Tailscale CGNAT IPv4)
-				// so a LAN+Tailscale desktop's signed RouterInfo validates while blocking
-				// arbitrary cross-host internal NetDB poisoning and fd7a:: -> CGNAT relaxation.
-				if !secondaryIP.IsValid() {
-					secondaryIP = ip
-				} else if ip != secondaryIP {
-					return fmt.Errorf("p2p: router info address %s rejected by LAN SSRF policy", ip)
-				}
-			} else {
-				return fmt.Errorf("p2p: router info address %s does not match probed peer %s", ip, probedIP)
+		if ip == probedIP {
+			matchedProbedIP = true
+		} else if probedIsLocal && isOppositeLocalRange(probedIP, ip) {
+			// Allow at most one dual-homed partner IP (RFC1918 <-> Tailscale CGNAT IPv4)
+			// so a LAN+Tailscale desktop's signed RouterInfo validates while blocking
+			// arbitrary cross-host internal NetDB poisoning and fd7a:: -> CGNAT relaxation.
+			if !secondaryIP.IsValid() {
+				secondaryIP = ip
+			} else if ip != secondaryIP {
+				return fmt.Errorf("p2p: router info address %s rejected by LAN SSRF policy", ip)
 			}
-		} else if !ip.IsPrivate() && !isCGNAT(ip) && !ip.IsLoopback() {
-			return fmt.Errorf("p2p: router info address %s rejected by LAN SSRF policy", ip)
+		} else {
+			return fmt.Errorf("p2p: router info address %s does not match probed peer %s", ip, probedIP)
 		}
 		distinctIPs[ip] = struct{}{}
 		if len(distinctIPs) > maxProbedRouterInfoIPs {

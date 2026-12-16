@@ -68,7 +68,7 @@ func TestCleanStaleControlMaster(t *testing.T) {
 	}{
 		{name: "missing socket", noSocket: true, check: "exit 0", wantOps: nil},
 		{name: "healthy master", check: "exit 0", wantOps: []string{"check"}},
-		{name: "dead master", check: "echo 'Control socket connect: Connection refused' >&2; exit 255", wantCleaned: true, wantOps: []string{"check", "exit"}},
+		{name: "dead master", check: "echo 'Control socket connect: Connection refused' >&2; exit 255", wantCleaned: true, wantOps: []string{"check"}},
 		{name: "check cut short by the bound", check: "exec sleep 5", wantOps: []string{"check"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -118,6 +118,31 @@ func TestCleanStaleControlMasterKeepsSocketWhenCallerCancels(t *testing.T) {
 	}
 	if ops := controlOps(t, log); len(ops) > 1 || (len(ops) == 1 && ops[0] != "check") {
 		t.Fatalf("ssh -O commands = %v, want at most a check", ops)
+	}
+}
+
+func TestCleanStaleControlMasterSkipsReplacedSocket(t *testing.T) {
+	ctrl := filepath.Join(t.TempDir(), "c.sock")
+	if err := os.WriteFile(ctrl, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a new live ControlMaster replacing controlPath with a fresh inode
+	// while "ssh -O check" against the old stale socket is running and fails.
+	replaceScript := "rm -f '" + ctrl + "' && printf 'live' > '" + ctrl + "' && exit 255"
+	log := fakeControlSSH(t, replaceScript)
+
+	if CleanStaleControlMaster(t.Context(), config.SSHHost{Host: "example.test", User: "me"}, ctrl) {
+		t.Fatal("CleanStaleControlMaster reported cleaned=true for replaced socket")
+	}
+	if got := controlOps(t, log); strings.Join(got, ",") != "check" {
+		t.Fatalf("ssh -O commands = %v, want [check] (must not send -O exit to replacement master)", got)
+	}
+	body, err := os.ReadFile(ctrl)
+	if err != nil {
+		t.Fatalf("replaced socket was removed: %v", err)
+	}
+	if string(body) != "live" {
+		t.Fatalf("replaced socket content = %q, want %q", string(body), "live")
 	}
 }
 

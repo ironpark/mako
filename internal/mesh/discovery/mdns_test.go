@@ -247,11 +247,13 @@ func TestMDNSInstanceCapsDNSLabelLengthAndPreservesUTF8(t *testing.T) {
 }
 
 func TestMDNSFilterInterfacesAndIPv4HeadStart(t *testing.T) {
-	t.Run("filterMDNSInterfaces_excludes_virtual_and_falls_back_nil", func(t *testing.T) {
+	t.Run("filterMDNSInterfaces_excludes_virtual_ptp_and_refuses_virtual_only", func(t *testing.T) {
 		upMC := net.FlagUp | net.FlagMulticast
 		ifaces := []net.Interface{
 			{Name: "lo0", Flags: upMC | net.FlagLoopback},
 			{Name: "utun3", Flags: upMC},
+			{Name: "tailscale0", Flags: upMC},
+			{Name: "ppp0", Flags: upMC | net.FlagPointToPoint},
 			{Name: "vmenet0", Flags: upMC},
 			{Name: "pktap0", Flags: upMC},
 			{Name: "docker0", Flags: upMC},
@@ -275,19 +277,69 @@ func TestMDNSFilterInterfacesAndIPv4HeadStart(t *testing.T) {
 				t.Errorf("filterMDNSInterfaces missing %q: got %+v", want, got)
 			}
 		}
-		for _, forbid := range []string{"lo0", "utun3", "vmenet0", "pktap0", "docker0", "bridge100", "bridge1", "en1", "en2"} {
+		for _, forbid := range []string{"lo0", "utun3", "tailscale0", "ppp0", "vmenet0", "pktap0", "docker0", "bridge100", "bridge1", "en1", "en2"} {
 			if names[forbid] {
 				t.Errorf("filterMDNSInterfaces unexpectedly included %q", forbid)
 			}
 		}
 
-		// Empty filtered result falls back to nil for zeroconf defaults.
+		// Virtual/PtP-only host must refuse mDNS rather than passing nil to zeroconf.
 		onlyVirtual := []net.Interface{
 			{Name: "utun0", Flags: upMC},
+			{Name: "tailscale0", Flags: upMC},
+			{Name: "ppp0", Flags: upMC | net.FlagPointToPoint},
 			{Name: "vmenet0", Flags: upMC},
 		}
-		if res := filterMDNSInterfaces(onlyVirtual); res != nil {
-			t.Fatalf("filterMDNSInterfaces(onlyVirtual) = %v, want nil", res)
+		if res := filterMDNSInterfaces(onlyVirtual); len(res) != 0 {
+			t.Fatalf("filterMDNSInterfaces(onlyVirtual) = %v, want empty", res)
+		}
+		m := &MDNS{
+			NodeID: "self-node",
+			Name:   "self",
+			Port:   4243,
+			listInterfaces: func() ([]net.Interface, error) {
+				return onlyVirtual, nil
+			},
+		}
+		if _, err := m.openResolver(); !errors.Is(err, errNoMDNSInterfaces) {
+			t.Fatalf("openResolver(virtual-only) err = %v, want errNoMDNSInterfaces", err)
+		}
+		if _, err := m.Advertise(); !errors.Is(err, errNoMDNSInterfaces) {
+			t.Fatalf("Advertise(virtual-only) err = %v, want errNoMDNSInterfaces", err)
+		}
+		if err := m.Run(context.Background(), make(chan Found, 1)); !errors.Is(err, errNoMDNSInterfaces) {
+			t.Fatalf("Run(virtual-only, no refresh) err = %v, want errNoMDNSInterfaces", err)
+		}
+
+		// With Refresh configured, virtual-only host retries on backoff/refresh until cancelled.
+		refresh := make(chan struct{}, 1)
+		var checks atomic.Int32
+		mRetry := &MDNS{
+			NodeID:   "self-node",
+			Refresh:  refresh,
+			retryMin: 10 * time.Millisecond,
+			retryMax: 20 * time.Millisecond,
+			listInterfaces: func() ([]net.Interface, error) {
+				checks.Add(1)
+				return onlyVirtual, nil
+			},
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- mRetry.Run(ctx, make(chan Found, 1))
+		}()
+		deadline := time.Now().Add(time.Second)
+		for checks.Load() < 2 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if checks.Load() < 2 {
+			cancel()
+			t.Fatalf("virtual-only Run with Refresh retried %d times, want >= 2", checks.Load())
+		}
+		cancel()
+		if err := <-errCh; !errors.Is(err, context.Canceled) {
+			t.Fatalf("virtual-only Run exit err = %v, want context.Canceled", err)
 		}
 	})
 

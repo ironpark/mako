@@ -76,6 +76,44 @@ func (t *Tailscale) found(host, id string) {
 // Kind identifies the backend.
 func (t *Tailscale) Kind() string { return "tailscale" }
 
+// drainRefresh consumes all currently buffered signals from ch without
+// blocking, returning whether at least one signal was drained and the
+// remaining channel (nil if ch was closed).
+func drainRefresh(ch <-chan struct{}) (drained bool, next <-chan struct{}) {
+	for ch != nil {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return drained, nil
+			}
+			drained = true
+		default:
+			return drained, ch
+		}
+	}
+	return false, nil
+}
+
+func waitNextScan(ctx context.Context, ticker *time.Ticker, interval time.Duration, refresh *<-chan struct{}) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+			return true
+		case _, ok := <-*refresh:
+			if !ok {
+				*refresh = nil
+				continue
+			}
+			// Drain any additional buffered signals so bursts coalesce.
+			_, *refresh = drainRefresh(*refresh)
+			ticker.Reset(interval)
+			return true
+		}
+	}
+}
+
 // Run scans the tailnet until ctx is done. When Refresh is non-nil, signals
 // trigger an immediate rescan while coalescing bursts that arrive during a scan.
 func (t *Tailscale) Run(ctx context.Context, out chan<- Found) error {
@@ -83,17 +121,8 @@ func (t *Tailscale) Run(ctx context.Context, out chan<- Found) error {
 	if interval <= 0 {
 		interval = 60 * time.Second
 	}
-	refresh := t.Refresh
-	if refresh != nil {
-		// Drain any stale refresh queued before the initial scan begins.
-		select {
-		case _, ok := <-refresh:
-			if !ok {
-				refresh = nil
-			}
-		default:
-		}
-	}
+	// Drain any stale refresh signals queued before the initial scan begins.
+	_, refresh := drainRefresh(t.Refresh)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -109,52 +138,15 @@ func (t *Tailscale) Run(ctx context.Context, out chan<- Found) error {
 		}
 		// Coalesce any refresh signals that arrived while scanning into one
 		// immediate follow-up scan.
-		coalesced := false
-		for refresh != nil {
-			select {
-			case _, ok := <-refresh:
-				if !ok {
-					refresh = nil
-				} else {
-					coalesced = true
-				}
-			default:
-				goto afterDrain
-			}
-		}
-	afterDrain:
+		var coalesced bool
+		coalesced, refresh = drainRefresh(refresh)
 		if coalesced {
 			ticker.Reset(interval)
 			continue
 		}
-		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-ticker.C:
-				goto nextScan
-			case _, ok := <-refresh:
-				if !ok {
-					refresh = nil
-					continue
-				}
-				// Drain any additional buffered signals so bursts coalesce.
-				for refresh != nil {
-					select {
-					case _, ok := <-refresh:
-						if !ok {
-							refresh = nil
-						}
-					default:
-						goto drainedWait
-					}
-				}
-			drainedWait:
-				ticker.Reset(interval)
-				goto nextScan
-			}
+		if !waitNextScan(ctx, ticker, interval, &refresh) {
+			return ctx.Err()
 		}
-	nextScan:
 	}
 }
 

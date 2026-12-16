@@ -149,3 +149,46 @@ func TestCloseWith_AlreadyCanceledRaceAndReset(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamOnCloseReentrantCloseAndHangupNoDeadlock(t *testing.T) {
+	for _, abortive := range []bool{false, true} {
+		rw := &resettableRWC{}
+		s := NewPeerStream(rw)
+		s.PackStream()
+
+		var hookRuns atomic.Int32
+		OnClose(s, func() {
+			hookRuns.Add(1)
+			_ = s.Close()
+			_ = s.Hangup()
+		})
+
+		done := make(chan error, 1)
+		go func() {
+			if abortive {
+				done <- s.Hangup()
+			} else {
+				done <- s.Close()
+			}
+		}()
+
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("abortive=%v: finish returned %v", abortive, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("abortive=%v: re-entrant Close/Hangup inside OnClose deadlocked", abortive)
+		}
+
+		if hookRuns.Load() != 1 {
+			t.Fatalf("abortive=%v: hookRuns = %d, want 1", abortive, hookRuns.Load())
+		}
+		if abortive && (rw.resets.Load() != 1 || rw.closes.Load() != 0) {
+			t.Fatalf("abortive=true: resets=%d closes=%d, want 1, 0", rw.resets.Load(), rw.closes.Load())
+		}
+		if !abortive && (rw.closes.Load() != 1 || rw.resets.Load() != 0) {
+			t.Fatalf("abortive=false: closes=%d resets=%d, want 1, 0", rw.closes.Load(), rw.resets.Load())
+		}
+	}
+}

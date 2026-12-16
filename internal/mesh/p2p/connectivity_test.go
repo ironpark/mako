@@ -6,10 +6,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -702,11 +704,36 @@ func TestClockSkewWakeAndRevalidateLinks(t *testing.T) {
 		return !liveSess.isClosed() && liveSess.probeDeadlineNano.Load() == 0
 	})
 
-	// Long wake skew (>= controlReadDeadline): closes remaining sessions asynchronously
-	// and fires OnLANChange + OnNetworkChange.
+	// 7. Traffic-aware long wake skew (>= controlReadDeadline):
+	//    - A fresh/recently-active session is probed (NOT immediately closed).
+	//    - A stale session (idle >= controlReadDeadline) IS immediately closed.
+	stalePeerID := PeerID("stalepeer.b32.i2p")
+	staleLocal, staleRemote := net.Pipe()
+	defer staleRemote.Close()
+	go func() {
+		for {
+			if _, _, err := readFrame(staleRemote); err != nil {
+				return
+			}
+		}
+	}()
+	staleSess := installFake(stalePeerID, staleLocal)
+	staleSess.lastTrafficNano.Store(time.Now().Add(-(controlReadDeadline + time.Second)).UnixNano())
+
 	h.handleClockSkewWake(controlReadDeadline + time.Second)
-	waitFor(t, "long sleep wake closed live session and fired callbacks", func() bool {
-		return liveSess.isClosed() && lanCB.Load() == 1 && netCB.Load() == 1
+	waitFor(t, "long sleep wake closed stale session and fired callbacks", func() bool {
+		return staleSess.isClosed() && lanCB.Load() == 1 && netCB.Load() == 1
+	})
+	select {
+	case <-gotLivePing:
+	case <-time.After(time.Second):
+		t.Fatal("long sleep wake did not probe fresh live session")
+	}
+	if liveSess.isClosed() {
+		t.Fatal("long sleep wake closed fresh recently-active session instead of probing it")
+	}
+	waitFor(t, "live session cleared probeDeadlineNano after wake probe", func() bool {
+		return !liveSess.isClosed() && liveSess.probeDeadlineNano.Load() == 0
 	})
 }
 
@@ -731,8 +758,8 @@ func TestIsVirtualInterfaceAndPickLANAddrs(t *testing.T) {
 			t.Errorf("isContainerOrVMInterfaceForOS(%q, %q) = %v, want %v", tc.name, tc.goos, got, tc.want)
 		}
 	}
-	if !IsVirtualInterface("utun4") || !IsVirtualInterface("vmenet0") || !IsVirtualInterface("pktap0") {
-		t.Fatal("IsVirtualInterface failed to classify utun/vmenet/pktap as virtual")
+	if !IsVirtualInterface("utun4") || !IsVirtualInterface("vmenet0") || !IsVirtualInterface("pktap0") || !IsVirtualInterface("tailscale0") {
+		t.Fatal("IsVirtualInterface failed to classify utun/vmenet/pktap/tailscale as virtual")
 	}
 	if IsVirtualInterface("en0") || IsVirtualInterface("bridge0") || IsVirtualInterface("br0") {
 		t.Fatal("IsVirtualInterface wrongly classified en0/bridge0/br0 as virtual")
@@ -893,13 +920,24 @@ func TestValidateProbedRouterInfoTightened(t *testing.T) {
 		t.Fatal("9 valid addresses accepted; want cap <= 8")
 	}
 
-	// 7. More than 2 distinct IPs must be REJECTED even when probedIP is unset.
+	// 7. Missing observed/literal probedIP (empty or non-literal hostname) must be REJECTED.
+	riLAN := buildSignedTestRouterInfo(t, []testRouterAddrSpec{
+		{style: "NTCP2", host: "192.168.1.10", port: "4243"},
+	})
+	if err := validateProbedRouterInfo(riLAN, "", netip.Addr{}, false); err == nil {
+		t.Fatal("validateProbedRouterInfo accepted empty probedAddr + empty probedIP")
+	}
+	if err := validateProbedRouterInfo(riLAN, "peer.ts.net:4243", netip.Addr{}, false); err == nil {
+		t.Fatal("validateProbedRouterInfo accepted non-literal hostname with empty probedIP")
+	}
+
+	// 8. More than 2 distinct IPs must be REJECTED even with a valid probedIP.
 	ri3IPs := buildSignedTestRouterInfo(t, []testRouterAddrSpec{
 		{style: "NTCP2", host: "192.168.1.10", port: "4243"},
 		{style: "VTLS", host: "100.64.10.20", port: "4243"},
 		{style: "SSU2", host: "10.0.0.5", port: "4243"},
 	})
-	if err := validateProbedRouterInfo(ri3IPs, "", netip.Addr{}, false); err == nil {
+	if err := validateProbedRouterInfo(ri3IPs, "192.168.1.10:4243", netip.MustParseAddr("192.168.1.10"), false); err == nil {
 		t.Fatal("3 distinct IPs accepted; want <= 2")
 	}
 }
@@ -1222,6 +1260,7 @@ func FuzzControlSessionStateMachine(f *testing.F) {
 		var clockMu sync.Mutex
 		fh := newFakeTrustHost(t, localID)
 		var dropCount atomic.Int32
+		dropCh := make(chan struct{}, 64)
 		keys := NewKeys(t.TempDir())
 		_ = keys.Add(keyA, "a")
 
@@ -1232,13 +1271,18 @@ func FuzzControlSessionStateMachine(f *testing.F) {
 			defer clockMu.Unlock()
 			return now
 		}
-		tr.dropped = func(string) { dropCount.Add(1) }
+		tr.dropped = func(string) {
+			dropCount.Add(1)
+			dropCh <- struct{}{}
+		}
 
 		var (
-			curSess     *ctrlSession
-			curSt       *trustState
-			expectCycle bool // whether current live peer has ever settled OK since last drop
-			cycleDrops  int32
+			curSess          *ctrlSession
+			curSt            *trustState
+			expectCycle      bool // whether current live peer has ever settled OK since last drop
+			expectedDrops    int32
+			hasCarryDeadline bool
+			carryDeadline    time.Time
 		)
 
 		makeSess := func(useKeyB bool) *ctrlSession {
@@ -1262,7 +1306,12 @@ func FuzzControlSessionStateMachine(f *testing.F) {
 		}
 
 		for _, op := range ops {
-			switch op % 10 {
+			tr.mu.Lock()
+			_, wasPresent := tr.peers[remoteID]
+			tr.mu.Unlock()
+
+			opCode := op % 10
+			switch opCode {
 			case 0: // bind new session with keyA
 				curSess = makeSess(false)
 				fh.setControl(remoteID, curSess)
@@ -1317,16 +1366,19 @@ func FuzzControlSessionStateMachine(f *testing.F) {
 				}
 			}
 
-			// Invariant 1: trust.get is strictly fail-closed when st is unsettled (never exposes carry).
+			// Invariant 1: trust.get is strictly fail-closed when st is unsettled (never exposes carry),
+			// and carry.deadline never extends across chained unsettled rebinds.
 			tr.mu.Lock()
 			st := tr.peers[remoteID]
 			unsettled := false
+			var curCarry *carriedStanding
 			if st != nil {
 				select {
 				case <-st.done:
 				default:
 					unsettled = true
 				}
+				curCarry = st.carry
 			}
 			tr.mu.Unlock()
 			if unsettled {
@@ -1334,6 +1386,25 @@ func FuzzControlSessionStateMachine(f *testing.F) {
 					t.Fatal("invariant violated: trust.get returned true while trustState is unsettled")
 				}
 			}
+			if curCarry != nil {
+				if hasCarryDeadline && curCarry.deadline.After(carryDeadline) {
+					t.Fatalf("carry deadline extended: prev=%v new=%v", carryDeadline, curCarry.deadline)
+				}
+				hasCarryDeadline = true
+				carryDeadline = curCarry.deadline
+				clockMu.Lock()
+				expired := !now.Before(curCarry.deadline)
+				clockMu.Unlock()
+				if unsettled && expired {
+					if _, ok := tr.standing(remoteID); ok {
+						t.Fatal("trust.standing returned expired carried standing")
+					}
+				}
+			} else {
+				hasCarryDeadline = false
+				carryDeadline = time.Time{}
+			}
+
 			// Invariant 2: if peer is settled OK, standing must agree with get.
 			if got, ok := tr.get(remoteID); ok {
 				stand, sok := tr.standing(remoteID)
@@ -1341,21 +1412,452 @@ func FuzzControlSessionStateMachine(f *testing.F) {
 					t.Fatalf("standing mismatch with settled get: get=%+v stand=(%+v,%v)", got, stand, sok)
 				}
 			}
-			// Invariant 3: if peer was deleted after forget/settle-err, reset cycle expectation.
-			tr.mu.Lock()
-			_, present := tr.peers[remoteID]
-			tr.mu.Unlock()
-			if !present {
-				// Allow async drop goroutine to run before checking upper bound on drops per cycle.
-				if !expectCycle && dropCount.Load() > cycleDrops {
-					t.Fatalf("OnDrop fired without prior settledOK: drops=%d prev=%d", dropCount.Load(), cycleDrops)
+
+			// Invariant 3: exact once-only OnDrop per settled cycle (except forgetQuiet).
+			present := st != nil
+			if wasPresent && !present {
+				if expectCycle && opCode != 5 {
+					select {
+					case <-dropCh:
+					case <-time.After(time.Second):
+						t.Fatal("expected OnDrop for settled cycle")
+					}
+					expectedDrops++
 				}
-				if expectCycle {
-					// Wait briefly only if drop might be in flight; cycleDrops upper bound is +1 per settled cycle.
-					cycleDrops++
-					expectCycle = false
+				expectCycle = false
+				if got := dropCount.Load(); got != expectedDrops {
+					t.Fatalf("OnDrop count mismatch: got=%d want=%d (op=%d)", got, expectedDrops, opCode)
 				}
 			}
 		}
+
+		runtime.Gosched()
+		if got := dropCount.Load(); got != expectedDrops {
+			t.Fatalf("final OnDrop count = %d, want %d", got, expectedDrops)
+		}
 	})
+}
+
+func TestSessionBoundDispatchStateAndAccessReq(t *testing.T) {
+	h := newHost(t)
+	remoteID := PeerID("sessionboundpeer.b32.i2p")
+	remoteKey := testSSHKey(t)
+
+	stateCh := make(chan Peer, 4)
+	accessCh := make(chan Peer, 4)
+	h.HandleState(func(from Peer, _ []byte) { stateCh <- from })
+	h.HandleAccess(func(from Peer, _, _ string) { accessCh <- from })
+
+	// Install and settle loser session with Trusts=false, TrustedBy=false.
+	loserLocal, loserRemote := net.Pipe()
+	defer loserRemote.Close()
+	loser := &ctrlSession{
+		host:        h,
+		remote:      remoteID,
+		remoteKey:   remoteKey,
+		conn:        loserLocal,
+		created:     time.Now(),
+		pingCh:      make(chan struct{}, 1),
+		pongCh:      make(chan struct{}, 1),
+		stateNotify: make(chan struct{}, 1),
+		handlerSem:  make(chan struct{}, maxControlHandlersPerSession),
+		stateSem:    make(chan struct{}, maxStateHandlersPerSession),
+		closed:      make(chan struct{}),
+	}
+	h.ctrlMu.Lock()
+	h.ctrlPeers[remoteID] = loser
+	stLoser := h.trust.bindSession(remoteID, loser)
+	h.sessionWG.Add(1)
+	h.ctrlMu.Unlock()
+	h.trust.applyExchange(remoteID, loser, stLoser, 0, 1, 0, Peer{
+		ID: remoteID, Node: "loser", Key: remoteKey, Trusts: false, TrustedBy: false,
+	})
+	h.trust.settle(remoteID, loser, stLoser, 0, nil)
+	go h.runControlSession(loser)
+
+	// Replace with winner session settled with Trusts=true, TrustedBy=true while loser is still open!
+	winnerLocal, winnerRemote := net.Pipe()
+	defer winnerRemote.Close()
+	winner := &ctrlSession{
+		host:        h,
+		remote:      remoteID,
+		remoteKey:   remoteKey,
+		conn:        winnerLocal,
+		created:     time.Now(),
+		pingCh:      make(chan struct{}, 1),
+		pongCh:      make(chan struct{}, 1),
+		stateNotify: make(chan struct{}, 1),
+		handlerSem:  make(chan struct{}, maxControlHandlersPerSession),
+		stateSem:    make(chan struct{}, maxStateHandlersPerSession),
+		closed:      make(chan struct{}),
+	}
+	h.ctrlMu.Lock()
+	h.ctrlPeers[remoteID] = winner
+	stWinner := h.trust.bindSession(remoteID, winner)
+	h.sessionWG.Add(1)
+	h.ctrlMu.Unlock()
+	h.trust.applyExchange(remoteID, winner, stWinner, 0, 1, 0, Peer{
+		ID: remoteID, Node: "winner", Key: remoteKey, Trusts: true, TrustedBy: true,
+	})
+	h.trust.settle(remoteID, winner, stWinner, 0, nil)
+	go h.runControlSession(winner)
+
+	// 1. Direct delayed state delivery from loser must be rejected despite winner having Trusts=true.
+	h.dispatchState(loser, []byte("stale-state"))
+	// 2. Delayed frameAccessReq sent over loser's still-open control pipe must be rejected.
+	reqBody, err := json.Marshal(accessReqMsg{Seq: 1, Note: "stale"})
+	if err != nil {
+		t.Fatalf("marshal accessReq: %v", err)
+	}
+	if err := writeFrame(loserRemote, frameAccessReq, reqBody); err != nil {
+		t.Fatalf("write loser frameAccessReq: %v", err)
+	}
+	// Send a follow-up ping on loser and read pong to ensure loser's read loop processed frameAccessReq.
+	if err := writeFrame(loserRemote, framePing, nil); err != nil {
+		t.Fatalf("write loser ping: %v", err)
+	}
+	_ = loserRemote.SetReadDeadline(time.Now().Add(time.Second))
+	kind, _, err := readFrame(loserRemote)
+	if err != nil || kind != framePong {
+		t.Fatalf("loser ping/pong = (kind=%d, err=%v), want framePong", kind, err)
+	}
+
+	select {
+	case p := <-stateCh:
+		t.Fatalf("delayed loser state was delivered under winner peer: %+v", p)
+	case p := <-accessCh:
+		t.Fatalf("delayed loser accessReq was delivered under winner peer: %+v", p)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// 3. Winner's own state and accessReq must succeed normally.
+	h.dispatchState(winner, []byte("winner-state"))
+	select {
+	case p := <-stateCh:
+		if p.Node != "winner" || !p.Trusts {
+			t.Fatalf("winner state peer = %+v, want winner Trusts=true", p)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("winner state was not delivered")
+	}
+
+	if err := writeFrame(winnerRemote, frameAccessReq, reqBody); err != nil {
+		t.Fatalf("write winner frameAccessReq: %v", err)
+	}
+	select {
+	case p := <-accessCh:
+		if p.Node != "winner" {
+			t.Fatalf("winner access peer = %+v, want winner", p)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("winner accessReq was not delivered")
+	}
+
+	loser.close()
+	winner.close()
+}
+
+func TestClosePeerSessionAtomicDetachmentAndRetireSuperseded(t *testing.T) {
+	var logBuf bytes.Buffer
+	var logMu sync.Mutex
+	safeWriter := &syncWriter{mu: &logMu, buf: &logBuf}
+	h, err := New(context.Background(), Config{
+		Dir:     t.TempDir(),
+		Host:    "127.0.0.1",
+		Node:    "detach-node",
+		Name:    "detach-node",
+		LANOnly: true,
+		Log:     slog.New(slog.NewTextHandler(safeWriter, &slog.HandlerOptions{Level: slog.LevelInfo})),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer h.Close()
+
+	remoteID := PeerID("detachpeer.b32.i2p")
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	sess1 := &ctrlSession{host: h, remote: remoteID, conn: c1, closed: make(chan struct{})}
+	w1, w2 := net.Pipe()
+	defer w2.Close()
+	sess2 := &ctrlSession{host: h, remote: remoteID, conn: w1, closed: make(chan struct{})}
+
+	// Register streams owned by sess1 and sess2.
+	inA1, inA2 := net.Pipe()
+	defer inA2.Close()
+	sIn := &Stream{Conn: inA1, remote: remoteID}
+	st1A, st1B := net.Pipe()
+	defer st1B.Close()
+	st2A, st2B := net.Pipe()
+	defer st2B.Close()
+
+	h.ctrlMu.Lock()
+	h.ctrlPeers[remoteID] = sess1
+	h.ctrlMu.Unlock()
+	if !h.registerInbound(remoteID, sIn) || !h.registerStateConn(remoteID, sess1, false, st1A) || !h.registerStateConn(remoteID, sess2, false, st2A) {
+		t.Fatal("failed to register test streams")
+	}
+
+	// closePeerSession(sess1) must remove sess1 from ctrlPeers, close sess1, reset sIn and st1A,
+	// and MUST NOT touch st2A (owned by sess2).
+	h.closePeerSession(remoteID, sess1)
+	if !sess1.isClosed() {
+		t.Fatal("sess1 not closed")
+	}
+	if h.getControl(remoteID) != nil {
+		t.Fatal("ctrlPeers still contains sess1")
+	}
+	if _, err := st1A.Write([]byte("x")); err == nil {
+		t.Fatal("sess1 stateConn was not closed")
+	}
+	// Verify st2A is still registered and open.
+	h.inboundMu.Lock()
+	_, st2StillTracked := h.stateConns[remoteID][st2A]
+	h.inboundMu.Unlock()
+	if !st2StillTracked {
+		t.Fatal("closePeerSession detached sess2's stateConn")
+	}
+	_ = st2A.Close()
+
+	// Verify retireSession marks superseded=true and logs INFO (not WARN) with superseded=true.
+	rLocal, rRemote := net.Pipe()
+	go func() {
+		_, _, _ = readFrame(rRemote)
+		_ = rRemote.Close()
+	}()
+	retiring := &ctrlSession{
+		host:        h,
+		remote:      PeerID("retiredpeer.b32.i2p"),
+		remoteKey:   testSSHKey(t),
+		conn:        rLocal,
+		created:     time.Now(),
+		pingCh:      make(chan struct{}, 1),
+		pongCh:      make(chan struct{}, 1),
+		stateNotify: make(chan struct{}, 1),
+		handlerSem:  make(chan struct{}, maxControlHandlersPerSession),
+		stateSem:    make(chan struct{}, maxStateHandlersPerSession),
+		closed:      make(chan struct{}),
+	}
+	h.sessionWG.Add(2)
+	go h.runControlSession(retiring)
+	go h.retireSession(retiring)
+	waitFor(t, "retiring session closed with superseded=true", func() bool {
+		logMu.Lock()
+		defer logMu.Unlock()
+		return retiring.superseded.Load() && strings.Contains(logBuf.String(), "retiredpeer.b32.i2p") && strings.Contains(logBuf.String(), "superseded=true")
+	})
+	logMu.Lock()
+	logs := logBuf.String()
+	logMu.Unlock()
+	if strings.Contains(logs, "level=WARN") && strings.Contains(logs, "retiredpeer.b32.i2p") {
+		t.Fatalf("retired session logged WARN instead of INFO:\n%s", logs)
+	}
+}
+
+type syncWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+type deadlineRecordingConn struct {
+	net.Conn
+	mu        sync.Mutex
+	deadlines []time.Time
+}
+
+func (d *deadlineRecordingConn) SetReadDeadline(t time.Time) error {
+	d.mu.Lock()
+	d.deadlines = append(d.deadlines, t)
+	d.mu.Unlock()
+	return d.Conn.SetReadDeadline(t)
+}
+
+func TestRequestProbePreservesEarliestDeadlineAndSerializesReadDeadline(t *testing.T) {
+	origProbe := revalidateProbeTimeout
+	origRead := controlReadDeadline
+	revalidateProbeTimeout = 100 * time.Millisecond
+	controlReadDeadline = 30 * time.Second
+	t.Cleanup(func() {
+		revalidateProbeTimeout = origProbe
+		controlReadDeadline = origRead
+	})
+
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+	rec := &deadlineRecordingConn{Conn: c1}
+	sess := &ctrlSession{
+		conn:   rec,
+		pingCh: make(chan struct{}, 1),
+		closed: make(chan struct{}),
+	}
+
+	// First requestProbe sets deadline ~now+100ms.
+	sess.requestProbe()
+	first := sess.probeDeadlineNano.Load()
+	if first == 0 {
+		t.Fatal("first requestProbe did not set probeDeadlineNano")
+	}
+
+	// Repeated requestProbe after 25ms must preserve the earlier deadline (never push forward).
+	time.Sleep(25 * time.Millisecond)
+	sess.requestProbe()
+	second := sess.probeDeadlineNano.Load()
+	if second != first {
+		t.Fatalf("repeated requestProbe pushed deadline forward: first=%d second=%d", first, second)
+	}
+
+	// applyReadDeadline must NOT overwrite the active probe deadline with +30s.
+	sess.applyReadDeadline()
+	rec.mu.Lock()
+	lastDL := rec.deadlines[len(rec.deadlines)-1]
+	rec.mu.Unlock()
+	if lastDL.After(time.Unix(0, first).Add(time.Millisecond)) {
+		t.Fatalf("applyReadDeadline overwrote probe deadline: got %v want <= %v", lastDL, time.Unix(0, first))
+	}
+
+	// A read timestamp BEFORE probeStartedAt must NOT clear the active probe.
+	sess.noteReadSuccess(time.Now().Add(-time.Second))
+	if sess.probeDeadlineNano.Load() != first {
+		t.Fatal("stale read timestamp cleared newer active probe")
+	}
+
+	// A read timestamp AFTER probeStartedAt clears probeDeadlineNano.
+	sess.noteReadSuccess(time.Now())
+	if sess.probeDeadlineNano.Load() != 0 {
+		t.Fatal("post-probe read did not clear probeDeadlineNano")
+	}
+}
+
+func TestRefreshLANAddrsRetainsFailedChangesOnRetryAndClearsOnSupersede(t *testing.T) {
+	origSelect := selectLANAddrsFunc
+	origSnap := networkSnapshotFunc
+	origEgress := defaultRouteEgressFunc
+	t.Cleanup(func() {
+		selectLANAddrsFunc = origSelect
+		networkSnapshotFunc = origSnap
+		defaultRouteEgressFunc = origEgress
+	})
+
+	var (
+		mu        sync.Mutex
+		curLAN    = netip.MustParseAddr("192.168.1.10")
+		curTS     netip.Addr
+		curSnap   = "en0=4:192.168.1.10;egress4=192.168.1.10"
+		curEgress = "egress4=192.168.1.10"
+		events    []NetworkChange
+		failNext  func(NetworkChange) error
+	)
+	selectLANAddrsFunc = func() (netip.Addr, netip.Addr) {
+		mu.Lock()
+		defer mu.Unlock()
+		return curLAN, curTS
+	}
+	networkSnapshotFunc = func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return curSnap
+	}
+	defaultRouteEgressFunc = func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return curEgress
+	}
+
+	h, err := New(context.Background(), Config{
+		Dir:     t.TempDir(),
+		Host:    "127.0.0.1",
+		Node:    "retry-node",
+		Name:    "retry-node",
+		LANOnly: true,
+		Log:     discardLogger(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer h.Close()
+
+	h.lanRefreshMu.Lock()
+	h.networkNames = []string{lanNetworkName, ivnp.NetworkNameIVNP}
+	h.lanDynamic = true
+	h.lanLastPrimary = curLAN
+	h.lanLastTailscale = curTS
+	h.lastNetSnap = curSnap
+	h.lastEgressSnap = curEgress
+	h.netSnapInit = true
+	h.egressSnapInit = true
+	h.notifyNetChangeFunc = func(_ context.Context, change NetworkChange) error {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, change)
+		if failNext != nil {
+			return failNext(change)
+		}
+		return nil
+	}
+	h.lanRefreshMu.Unlock()
+
+	takeEvents := func() []NetworkChange {
+		mu.Lock()
+		defer mu.Unlock()
+		out := append([]NetworkChange(nil), events...)
+		events = nil
+		return out
+	}
+
+	// Trigger lanLost: lanLastPrimary commits to invalid immediately (hasLAN=false),
+	// while LAN Down fails with DeadlineExceeded and overlay Topology succeeds.
+	mu.Lock()
+	curLAN = netip.Addr{}
+	curSnap = "en5=4:198.51.100.2;egress4=192.168.1.10"
+	failNext = func(ch NetworkChange) error {
+		if ch.Kind == NetworkChangeDown {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	mu.Unlock()
+	h.refreshLANAddrs(true)
+	evs := takeEvents()
+	if len(evs) != 2 || evs[0].Kind != NetworkChangeDown || evs[1].Kind != NetworkChangeTopology {
+		t.Fatalf("initial lanLost events = %+v, want [Down(lan), Topology(ivnp_net)]", evs)
+	}
+
+	// Retry 1: even though lanLastPrimary is already committed (invalid), the exact
+	// failed LAN Down event MUST be replayed (and NOT the already-succeeded Topology).
+	mu.Lock()
+	failNext = func(ch NetworkChange) error { return nil }
+	mu.Unlock()
+	h.refreshLANAddrs(false)
+	evs = takeEvents()
+	if len(evs) != 1 || evs[0].Kind != NetworkChangeDown || len(evs[0].Networks) != 1 || evs[0].Networks[0] != lanNetworkName {
+		t.Fatalf("retry 1 replayed = %+v, want exact failed [Down(lan)]", evs)
+	}
+
+	// Superseding transition clears any pending retry slice instead of replaying stale events.
+	mu.Lock()
+	curLAN = netip.MustParseAddr("192.168.1.10")
+	curSnap = "en0=4:192.168.1.10;egress4=192.168.1.10"
+	failNext = func(ch NetworkChange) error { return context.DeadlineExceeded }
+	mu.Unlock()
+	h.refreshLANAddrs(true) // lanGained fails -> queues [Up(lan), Topology(ivnp_net)]
+	_ = takeEvents()
+
+	// Newer OS transition (back to offline) supersedes the queued lanGained retry.
+	mu.Lock()
+	curLAN = netip.Addr{}
+	curSnap = ""
+	failNext = nil
+	mu.Unlock()
+	h.refreshLANAddrs(true)
+	evs = takeEvents()
+	if len(evs) != 1 || evs[0].Kind != NetworkChangeDown || len(evs[0].Networks) != 0 {
+		t.Fatalf("superseding transition events = %+v, want single host-wide Down", evs)
+	}
 }

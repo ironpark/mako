@@ -141,8 +141,10 @@ func (s *Stream) Hangup() error {
 }
 
 func (s *Stream) finish(abortive bool) error {
+	var hooks []func()
 	s.closeOnce.Do(func() {
-		packErr, hooks := s.closeCodecs()
+		var packErr error
+		packErr, hooks = s.closeCodecs()
 		var rwErr error
 		if abortive {
 			if r, ok := s.ReadWriteCloser.(interface{ Reset() error }); ok {
@@ -167,10 +169,10 @@ func (s *Stream) finish(abortive bool) error {
 		default:
 			s.closeErr = errors.Join(rwErr, packErr)
 		}
-		for _, fn := range hooks {
-			fn()
-		}
 	})
+	for _, fn := range hooks {
+		fn()
+	}
 	return s.closeErr
 }
 
