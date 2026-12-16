@@ -3,9 +3,12 @@ package transport
 import (
 	"context"
 	"io"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 type resettableRWC struct {
@@ -79,5 +82,70 @@ func TestStreamPushBackByteAndClosedGuard(t *testing.T) {
 	}
 	if err := s.PushBackByte('z'); err == nil {
 		t.Fatal("expected error on PushBackByte after Close")
+	}
+}
+
+func TestCloseWith_AlreadyCanceledRaceAndReset(t *testing.T) {
+	for range 64 {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		rw := &resettableRWC{}
+		s := NewPeerStream(rw)
+		s.PackStream()
+
+		var (
+			beforeCount atomic.Int32
+			afterCount  atomic.Int32
+			wg          sync.WaitGroup
+		)
+		OnClose(s, func() { beforeCount.Add(1) })
+
+		wg.Add(4)
+		go func() {
+			defer wg.Done()
+			CloseWith(s, ctx)
+		}()
+		go func() {
+			defer wg.Done()
+			OnClose(s, func() { afterCount.Add(1) })
+		}()
+		go func() {
+			defer wg.Done()
+			var buf [8]byte
+			_, _ = s.Read(buf[:])
+			_ = s.SetReadDeadline(time.Now().Add(time.Millisecond))
+		}()
+		go func() {
+			defer wg.Done()
+			_ = s.Send(protocol.TypeOutput, "", &protocol.Output{SessionId: "s", Data: []byte("hi")})
+		}()
+		wg.Wait()
+
+		// Wait briefly for the already-canceled AfterFunc goroutine to finish Hangup.
+		deadline := time.Now().Add(2 * time.Second)
+		for (rw.resets.Load() == 0 || beforeCount.Load() == 0 || afterCount.Load() == 0) && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if rw.resets.Load() != 1 || rw.closes.Load() != 0 {
+			t.Fatalf("after already-canceled CloseWith: resets=%d closes=%d, want 1, 0", rw.resets.Load(), rw.closes.Load())
+		}
+		if beforeCount.Load() != 1 || afterCount.Load() != 1 {
+			t.Fatalf("OnClose counts: before=%d after=%d, want 1, 1", beforeCount.Load(), afterCount.Load())
+		}
+		// Subsequent Close must be a no-op and Send must fail because codecs closed.
+		_ = s.Close()
+		if rw.resets.Load() != 1 || rw.closes.Load() != 0 {
+			t.Fatalf("after subsequent Close: resets=%d closes=%d, want 1, 0", rw.resets.Load(), rw.closes.Load())
+		}
+		if err := s.Send(protocol.TypeOutput, "", &protocol.Output{SessionId: "s", Data: []byte("after")}); err == nil {
+			t.Fatal("expected Send after CloseWith Hangup to fail")
+		}
+		// Registering OnClose on an already-closed stream invokes the hook immediately once.
+		var lateCount atomic.Int32
+		OnClose(s, func() { lateCount.Add(1) })
+		if lateCount.Load() != 1 {
+			t.Fatalf("late OnClose count = %d, want 1", lateCount.Load())
+		}
 	}
 }

@@ -56,10 +56,3 @@ func closeWrite(rw io.ReadWriteCloser) bool {
 	c, ok := rw.(interface{ CloseWrite() error })
 	return ok && c.CloseWrite() == nil
 }
-
-func (c *closing) CloseWrite() error {
-	if w, ok := c.ReadWriteCloser.(interface{ CloseWrite() error }); ok {
-		return w.CloseWrite()
-	}
-	return errors.ErrUnsupported
-}

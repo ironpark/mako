@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/grandcat/zeroconf"
+
+	"github.com/ironpark/mako/internal/mesh/p2p"
 )
 
 func TestMDNSDefaultsAndOverrides(t *testing.T) {
@@ -240,4 +244,105 @@ func TestMDNSInstanceCapsDNSLabelLengthAndPreservesUTF8(t *testing.T) {
 			t.Fatalf("invalid UTF-8 rune at byte %d in %q", i, gotUTF8)
 		}
 	}
+}
+
+func TestMDNSFilterInterfacesAndIPv4HeadStart(t *testing.T) {
+	t.Run("filterMDNSInterfaces_excludes_virtual_and_falls_back_nil", func(t *testing.T) {
+		upMC := net.FlagUp | net.FlagMulticast
+		ifaces := []net.Interface{
+			{Name: "lo0", Flags: upMC | net.FlagLoopback},
+			{Name: "utun3", Flags: upMC},
+			{Name: "vmenet0", Flags: upMC},
+			{Name: "pktap0", Flags: upMC},
+			{Name: "docker0", Flags: upMC},
+			{Name: "bridge100", Flags: upMC},
+			{Name: "en1", Flags: net.FlagUp}, // no multicast
+			{Name: "en2", Flags: net.FlagMulticast},
+			{Name: "en0", Flags: upMC},
+			{Name: "bridge0", Flags: upMC},
+			{Name: "br0", Flags: upMC},
+		}
+		if runtime.GOOS == "darwin" {
+			ifaces = append(ifaces, net.Interface{Name: "bridge1", Flags: upMC})
+		}
+		got := filterMDNSInterfaces(ifaces)
+		names := make(map[string]bool, len(got))
+		for _, iface := range got {
+			names[iface.Name] = true
+		}
+		for _, want := range []string{"en0", "bridge0", "br0"} {
+			if !names[want] {
+				t.Errorf("filterMDNSInterfaces missing %q: got %+v", want, got)
+			}
+		}
+		for _, forbid := range []string{"lo0", "utun3", "vmenet0", "pktap0", "docker0", "bridge100", "bridge1", "en1", "en2"} {
+			if names[forbid] {
+				t.Errorf("filterMDNSInterfaces unexpectedly included %q", forbid)
+			}
+		}
+
+		// Empty filtered result falls back to nil for zeroconf defaults.
+		onlyVirtual := []net.Interface{
+			{Name: "utun0", Flags: upMC},
+			{Name: "vmenet0", Flags: upMC},
+		}
+		if res := filterMDNSInterfaces(onlyVirtual); res != nil {
+			t.Fatalf("filterMDNSInterfaces(onlyVirtual) = %v, want nil", res)
+		}
+	})
+
+	t.Run("enrichWithProbe_prefers_ipv4_over_faster_ipv6", func(t *testing.T) {
+		peerID := p2p.PeerID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p")
+		var v6Probed atomic.Bool
+		m := &MDNS{
+			ipv4HeadStart: 200 * time.Millisecond,
+			probeAddrFunc: func(ctx context.Context, addr string) (p2p.ProbeResult, error) {
+				host, _, _ := net.SplitHostPort(addr)
+				ip := netip.MustParseAddr(host)
+				if ip.Is6() {
+					v6Probed.Store(true)
+					return p2p.ProbeResult{ID: peerID, RouterInfo: []byte("v6"), RemoteIP: ip}, nil
+				}
+				// IPv4 responds after 25ms (slower than instant IPv6, well within head-start).
+				select {
+				case <-time.After(25 * time.Millisecond):
+				case <-ctx.Done():
+					return p2p.ProbeResult{}, ctx.Err()
+				}
+				return p2p.ProbeResult{ID: peerID, RouterInfo: []byte("v4"), RemoteIP: ip}, nil
+			},
+		}
+		got := m.enrichWithProbe(context.Background(), Found{
+			PeerID:     peerID.String(),
+			Multiaddrs: []string{"[fd7a:115c:a1e0::1]:4243", "192.168.1.20:4243"},
+		})
+		if got.Addr != "192.168.1.20:4243" || string(got.RouterInfo) != "v4" {
+			t.Fatalf("enrichWithProbe picked addr=%q ri=%q, want IPv4", got.Addr, string(got.RouterInfo))
+		}
+		if v6Probed.Load() {
+			t.Fatal("IPv6 candidate was probed despite IPv4 succeeding within head-start")
+		}
+	})
+
+	t.Run("enrichWithProbe_falls_back_to_ipv6_when_ipv4_fails", func(t *testing.T) {
+		peerID := p2p.PeerID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b32.i2p")
+		m := &MDNS{
+			ipv4HeadStart: 200 * time.Millisecond,
+			probeAddrFunc: func(ctx context.Context, addr string) (p2p.ProbeResult, error) {
+				host, _, _ := net.SplitHostPort(addr)
+				ip := netip.MustParseAddr(host)
+				if ip.Is4() {
+					return p2p.ProbeResult{}, errors.New("connection refused")
+				}
+				return p2p.ProbeResult{ID: peerID, RouterInfo: []byte("v6"), RemoteIP: ip}, nil
+			},
+		}
+		got := m.enrichWithProbe(context.Background(), Found{
+			PeerID:     peerID.String(),
+			Multiaddrs: []string{"192.168.1.20:4243", "[fd7a:115c:a1e0::1]:4243"},
+		})
+		if got.Addr != "[fd7a:115c:a1e0::1]:4243" || string(got.RouterInfo) != "v6" {
+			t.Fatalf("enrichWithProbe fallback picked addr=%q ri=%q, want IPv6", got.Addr, string(got.RouterInfo))
+		}
+	})
 }

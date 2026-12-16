@@ -26,11 +26,12 @@ type Stream struct {
 	// wmu is held while a frame is packed and written. Close never takes
 	// it: closing the connection is what unblocks a write stuck on it.
 	wmu        sync.Mutex
-	mu         sync.Mutex // guards closed and packer
+	mu         sync.Mutex // guards closed, packer, and onClose
 	closed     bool
 	pack       bool             // frames that compress well go compressed
 	packer     *protocol.Packer // frames go packed as one stream, once asked
-	hailed     atomic.Bool      // a hello was sent whose welcome is not read yet
+	onClose    []func()
+	hailed     atomic.Bool // a hello was sent whose welcome is not read yet
 	closeOnce  sync.Once
 	closeErr   error
 	peekMu     sync.Mutex
@@ -93,7 +94,21 @@ func (s *Stream) PackStream() {
 	}
 }
 
-func (s *Stream) closeCodecs() error {
+func (s *Stream) addOnClose(fn func()) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		fn()
+		return
+	}
+	s.onClose = append(s.onClose, fn)
+	s.mu.Unlock()
+}
+
+func (s *Stream) closeCodecs() (error, []func()) {
 	s.peekMu.Lock()
 	s.peeked = false
 	s.peekClosed = true
@@ -102,45 +117,48 @@ func (s *Stream) closeCodecs() error {
 	s.closed = true
 	p := s.packer
 	s.packer = nil
+	hooks := s.onClose
+	s.onClose = nil
 	s.mu.Unlock()
 	if p != nil {
-		return p.Close()
+		return p.Close(), hooks
 	}
-	return nil
-}
-
-func unwrapRW(rw io.ReadWriteCloser) io.ReadWriteCloser {
-	for {
-		u, ok := rw.(interface{ unwrap() io.ReadWriteCloser })
-		if !ok {
-			return rw
-		}
-		rw = u.unwrap()
-	}
-}
-
-func stopRWWatch(rw io.ReadWriteCloser) {
-	for rw != nil {
-		if w, ok := rw.(interface{ stopWatch() }); ok {
-			w.stopWatch()
-		}
-		u, ok := rw.(interface{ unwrap() io.ReadWriteCloser })
-		if !ok {
-			return
-		}
-		rw = u.unwrap()
-	}
+	return nil, hooks
 }
 
 // Close closes any stream packer, unblocks concurrent readers where CloseRead
-// is supported, and closes the underlying stream. Safe to call repeatedly.
+// is supported, closes the underlying stream, and runs OnClose hooks once.
+// Safe to call repeatedly.
 func (s *Stream) Close() error {
+	return s.finish(false)
+}
+
+// Hangup stops reading the stream as well as writing it, using Reset when
+// supported so a reader blocked on it returns at once, and runs OnClose hooks
+// once. Safe to call repeatedly.
+func (s *Stream) Hangup() error {
+	return s.finish(true)
+}
+
+func (s *Stream) finish(abortive bool) error {
 	s.closeOnce.Do(func() {
-		packErr := s.closeCodecs()
-		if r, ok := unwrapRW(s.ReadWriteCloser).(interface{ CloseRead() error }); ok {
-			_ = r.CloseRead()
+		packErr, hooks := s.closeCodecs()
+		var rwErr error
+		if abortive {
+			if r, ok := s.ReadWriteCloser.(interface{ Reset() error }); ok {
+				rwErr = r.Reset()
+			} else {
+				if cr, ok := s.ReadWriteCloser.(interface{ CloseRead() error }); ok {
+					_ = cr.CloseRead()
+				}
+				rwErr = s.ReadWriteCloser.Close()
+			}
+		} else {
+			if cr, ok := s.ReadWriteCloser.(interface{ CloseRead() error }); ok {
+				_ = cr.CloseRead()
+			}
+			rwErr = s.ReadWriteCloser.Close()
 		}
-		rwErr := s.ReadWriteCloser.Close()
 		switch {
 		case packErr == nil:
 			s.closeErr = rwErr
@@ -149,33 +167,11 @@ func (s *Stream) Close() error {
 		default:
 			s.closeErr = errors.Join(rwErr, packErr)
 		}
+		for _, fn := range hooks {
+			fn()
+		}
 	})
 	return s.closeErr
-}
-
-// Hangup stops reading the stream as well as writing it, so a reader
-// blocked on it returns at once.
-func (s *Stream) Hangup() error {
-	switch rw := unwrapRW(s.ReadWriteCloser).(type) {
-	case interface{ Reset() error }:
-		s.closeOnce.Do(func() {
-			packErr := s.closeCodecs()
-			stopRWWatch(s.ReadWriteCloser)
-			rwErr := rw.Reset()
-			switch {
-			case packErr == nil:
-				s.closeErr = rwErr
-			case rwErr == nil:
-				s.closeErr = packErr
-			default:
-				s.closeErr = errors.Join(rwErr, packErr)
-			}
-		})
-		return s.closeErr
-	case interface{ CloseRead() error }:
-		_ = rw.CloseRead()
-	}
-	return s.Close()
 }
 
 // Send writes one frame: msg as a message of type t.

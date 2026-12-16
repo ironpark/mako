@@ -563,7 +563,9 @@ func TestATrustStateGoesWithItsLink(t *testing.T) {
 		t.Fatal("settle(errGone) without an active control session poisoned tr.peers")
 	}
 
-	// On a live control session, a later introduction clears an earlier failure.
+	// A failed introduction closes the failing control session and drops its
+	// trust state; on the next live control session, a later introduction
+	// succeeds cleanly.
 	c1, c2 := net.Pipe()
 	defer c1.Close()
 	defer c2.Close()
@@ -585,9 +587,24 @@ func TestATrustStateGoesWithItsLink(t *testing.T) {
 	if tr.trusts(p) {
 		t.Fatal("trusted after a failed introduction")
 	}
-	tr.settle(p, live, st, 0, nil)
+	if !live.isClosed() || h.getControl(p) != nil {
+		t.Fatal("failed introduction did not close failing control session")
+	}
+
+	c3, c4 := net.Pipe()
+	defer c3.Close()
+	defer c4.Close()
+	live2 := &ctrlSession{remote: p, conn: c3, closed: make(chan struct{})}
+	h.ctrlMu.Lock()
+	h.ctrlPeers[p] = live2
+	h.ctrlMu.Unlock()
+	st2 := tr.bindSession(p, live2)
+	tr.mu.Lock()
+	st2.peer = Peer{ID: p, Trusts: true}
+	tr.mu.Unlock()
+	tr.settle(p, live2, st2, 0, nil)
 	if !tr.trusts(p) {
-		t.Fatal("a later introduction did not clear the failure")
+		t.Fatal("a later introduction on the next link did not clear the failure")
 	}
 }
 

@@ -5,9 +5,7 @@ package transport
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -113,66 +111,16 @@ func Greet(stream *Stream, hello *protocol.Hello) (*protocol.Node, error) {
 
 // CloseWith hangs s up when ctx is done, if it is still open then.
 func CloseWith(s *Stream, ctx context.Context) {
-	// The hang-up closes the connection as it is now, not s's field, which
-	// is written below while a ctx done already may be closing.
-	rw := s.ReadWriteCloser
 	stop := context.AfterFunc(ctx, func() {
-		stopRWWatch(rw)
-		switch c := unwrapRW(rw).(type) {
-		case interface{ Reset() error }:
-			_ = c.Reset()
-		case interface{ CloseRead() error }:
-			_ = c.CloseRead()
-			_ = rw.Close()
-		default:
-			_ = rw.Close()
-		}
+		_ = s.Hangup()
 	})
-	s.ReadWriteCloser = &closing{rw, stop}
+	s.addOnClose(func() {
+		stop()
+	})
 }
 
-// OnClose runs fn once when s is closed or hung up.
+// OnClose runs fn once when s is closed or hung up (or immediately if s is
+// already closed).
 func OnClose(s *Stream, fn func()) {
-	var once sync.Once
-	s.ReadWriteCloser = &closing{s.ReadWriteCloser, func() bool {
-		ran := false
-		once.Do(func() {
-			ran = true
-			fn()
-		})
-		return ran
-	}}
-}
-
-// closing is a connection that stops watching for its hang-up on Close,
-// keeping its own methods, as Hangup, Splice and SetReadDeadline want them.
-type closing struct {
-	io.ReadWriteCloser
-	stop func() bool
-}
-
-func (c *closing) Close() error {
-	c.stop()
-	return c.ReadWriteCloser.Close()
-}
-
-func (c *closing) unwrap() io.ReadWriteCloser {
-	return c.ReadWriteCloser
-}
-
-func (c *closing) stopWatch() {
-	c.stop()
-}
-func (c *closing) SetWriteDeadline(t time.Time) error {
-	if r, ok := c.ReadWriteCloser.(interface{ SetWriteDeadline(time.Time) error }); ok {
-		return r.SetWriteDeadline(t)
-	}
-	return errors.ErrUnsupported
-}
-
-func (c *closing) SetReadDeadline(t time.Time) error {
-	if r, ok := c.ReadWriteCloser.(interface{ SetReadDeadline(time.Time) error }); ok {
-		return r.SetReadDeadline(t)
-	}
-	return errors.ErrUnsupported
+	s.addOnClose(fn)
 }

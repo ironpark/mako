@@ -106,7 +106,8 @@ type trust struct {
 	owner   ssh.Signer    // the SSH key vouching for this host, nil for none
 	own     ssh.PublicKey // owner's public half
 
-	rejectTrust atomic.Bool // test hook simulating an unresponsive trust handler
+	rejectTrust atomic.Bool      // test hook simulating an unresponsive trust handler
+	clock       func() time.Time // optional test clock; nil uses time.Now
 
 	mu    sync.Mutex
 	gen   uint64 // incremented on every reconsider() so in-flight introductions re-run if keys changed
@@ -118,22 +119,41 @@ type trust struct {
 	evicted func(id string)
 }
 
+// carriedStanding holds the last settled Peer record across a control-session
+// replacement while the replacement session completes its trust introduction.
+// It is exposed only to continuity display accessors (Host.Standing/Standings),
+// never to fail-closed authorization paths.
+type carriedStanding struct {
+	peer        Peer
+	certExpires int64
+	deadline    time.Time
+}
+
 // trustState is where a peer stands over one control session: done is closed
 // once the two have first introduced themselves, err saying whether the last
 // introduction failed. Binding state to sess ensures a superseded control
 // session (e.g., simultaneous dial tie-breaking or peer restart) can never
 // close the winning session or carry stale remoteGen values.
 type trustState struct {
-	sess        *ctrlSession
-	started     bool
-	done        chan struct{}
-	err         error
-	settledOK   bool // true once initial introduction settled with err == nil; preserved across re-intro errors
-	peer        Peer
-	certExpires int64  // Unix seconds when peer's SSH cert expires; 0 if none
-	localGen    uint64 // highest local t.gen applied to peer.Trusts
-	remoteGen   uint64 // highest remote verdict.Gen applied to peer.TrustedBy and peer info
-	introGen    uint64 // highest t.gen for which an introduction has been scheduled
+	sess         *ctrlSession
+	started      bool
+	done         chan struct{}
+	err          error
+	settledOK    bool // true once initial introduction settled with err == nil; preserved across re-intro errors
+	hadSettledOK bool // true when this state replaced a previously settled OK session
+	carry        *carriedStanding
+	peer         Peer
+	certExpires  int64  // Unix seconds when peer's SSH cert expires; 0 if none
+	localGen     uint64 // highest local t.gen applied to peer.Trusts
+	remoteGen    uint64 // highest remote verdict.Gen applied to peer.TrustedBy and peer info
+	introGen     uint64 // highest t.gen for which an introduction has been scheduled
+}
+
+func (t *trust) now() time.Time {
+	if t != nil && t.clock != nil {
+		return t.clock()
+	}
+	return time.Now()
 }
 
 func newTrust(keys, sshKeys *Keys, self intro, owner ssh.Signer, log *slog.Logger) *trust {
@@ -167,19 +187,63 @@ func (t *trust) vouch(id PeerID) (bool, error) {
 	return true, nil
 }
 
-// expirePeerCerts clears expired SSH owner certificates on live peers and
-// reports whether any peer's owner claim expired.
+// expirePeerCerts clears expired SSH owner certificates on live peers (and
+// carried standing entries) and reports whether any peer's owner claim expired.
 func (t *trust) expirePeerCerts(now int64) bool {
+	type carryExpired struct {
+		p         PeerID
+		st        *trustState
+		key       ssh.PublicKey
+		wasTrusts bool
+	}
 	expired := false
+	var carried []carryExpired
 	t.mu.Lock()
-	for _, st := range t.peers {
+	for p, st := range t.peers {
 		if st.certExpires > 0 && now > st.certExpires {
 			st.certExpires = 0
 			st.peer.Owner = nil
 			expired = true
 		}
+		if st.carry != nil && st.carry.certExpires > 0 && now > st.carry.certExpires {
+			st.carry.certExpires = 0
+			st.carry.peer.Owner = nil
+			carried = append(carried, carryExpired{
+				p:         p,
+				st:        st,
+				key:       st.carry.peer.Key,
+				wasTrusts: st.carry.peer.Trusts,
+			})
+			expired = true
+		}
 	}
 	t.mu.Unlock()
+	for _, c := range carried {
+		nowTrusts := t.lets(c.key, nil)
+		var (
+			revoked bool
+			updated Peer
+			changed func(Peer)
+		)
+		t.mu.Lock()
+		if t.peers[c.p] == c.st && c.st.carry != nil {
+			if c.st.carry.peer.Trusts != nowTrusts {
+				c.st.carry.peer.Trusts = nowTrusts
+				updated = c.st.carry.peer
+				changed = t.changed
+			}
+			if c.wasTrusts && !nowTrusts {
+				revoked = true
+			}
+		}
+		t.mu.Unlock()
+		if revoked {
+			t.shutTrusted(c.p)
+			if changed != nil {
+				changed(updated)
+			}
+		}
+	}
 	return expired
 }
 
@@ -188,10 +252,16 @@ func (t *trust) expirePeerCerts(now int64) bool {
 // during simultaneous dial tie-breaking), it is rebound in place with fresh
 // generation counters so waiters on done receive the winning session's result.
 // If p was previously settled (peer reconnect/restart), a fresh state is
-// allocated so the restarted peer's gen=0 verdicts are accepted.
+// allocated so the restarted peer's gen=0 verdicts are accepted, carrying
+// display standing for at most trustTimeout when the remote signing key matches.
 func (t *trust) bindSession(p PeerID, sess *ctrlSession) *trustState {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.now()
+	var (
+		hadSettledOK bool
+		carry        *carriedStanding
+	)
 	if old := t.peers[p]; old != nil {
 		if old.sess == sess {
 			return old
@@ -199,8 +269,25 @@ func (t *trust) bindSession(p PeerID, sess *ctrlSession) *trustState {
 		select {
 		case <-old.done:
 			// Old session had already settled; start fresh for the new session.
+			if old.err == nil && old.settledOK && sess != nil && sameKey(old.peer.Key, sess.remoteKey) {
+				hadSettledOK = true
+				carry = &carriedStanding{
+					peer:        old.peer,
+					certExpires: old.certExpires,
+					deadline:    now.Add(trustTimeout),
+				}
+			} else if old.settledOK || old.hadSettledOK {
+				hadSettledOK = true
+			}
+			old.settledOK = false
+			old.hadSettledOK = false
+			old.carry = nil
 		default:
 			// Unsettled state (e.g. simultaneous dial replacement): rebind in place.
+			preservedCarry := old.carry
+			if preservedCarry != nil && (sess == nil || !sameKey(preservedCarry.peer.Key, sess.remoteKey) || now.After(preservedCarry.deadline)) {
+				preservedCarry = nil
+			}
 			old.sess = sess
 			old.started = false
 			old.err = nil
@@ -209,10 +296,16 @@ func (t *trust) bindSession(p PeerID, sess *ctrlSession) *trustState {
 			old.localGen = 0
 			old.remoteGen = 0
 			old.introGen = 0
+			old.carry = preservedCarry
 			return old
 		}
 	}
-	st := &trustState{done: make(chan struct{}), sess: sess}
+	st := &trustState{
+		done:         make(chan struct{}),
+		sess:         sess,
+		hadSettledOK: hadSettledOK,
+		carry:        carry,
+	}
 	t.peers[p] = st
 	return st
 }
@@ -238,10 +331,12 @@ func (t *trust) forgetWithNotify(p PeerID, sess *ctrlSession, notify bool) {
 		t.mu.Unlock()
 		return
 	}
-	wasSettledOK := false
+	wasSettledOK := st.settledOK || st.hadSettledOK
+	st.settledOK = false
+	st.hadSettledOK = false
+	st.carry = nil
 	select {
 	case <-st.done:
-		wasSettledOK = st.settledOK
 	default:
 		st.err = errGone
 		close(st.done)
@@ -314,6 +409,40 @@ func (t *trust) list() []Peer {
 	var out []Peer
 	for _, st := range t.peers {
 		if p, ok := settled(st); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// standingState returns settled peer standing or unexpired carried standing for
+// continuity display. t.mu is held.
+func standingState(st *trustState, now time.Time) (Peer, bool) {
+	if p, ok := settled(st); ok {
+		return p, true
+	}
+	if st != nil && st.carry != nil && now.Before(st.carry.deadline) {
+		return st.carry.peer, true
+	}
+	return Peer{}, false
+}
+
+// standing returns settled standing for p, or unexpired carried standing while
+// a replacement control session settles.
+func (t *trust) standing(p PeerID) (Peer, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return standingState(t.peers[p], t.now())
+}
+
+// standings returns settled or unexpired carried standing for all linked peers.
+func (t *trust) standings() []Peer {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	var out []Peer
+	for _, st := range t.peers {
+		if p, ok := standingState(st, now); ok {
 			out = append(out, p)
 		}
 	}
@@ -575,7 +704,13 @@ func (t *trust) reconsider() {
 		st   *trustState
 		info Peer
 	}
+	type carryStand struct {
+		p    PeerID
+		st   *trustState
+		info Peer
+	}
 	var all []stand
+	var carried []carryStand
 	t.mu.Lock()
 	t.gen++
 	gen := t.gen
@@ -583,6 +718,8 @@ func (t *trust) reconsider() {
 		if info, ok := settled(st); ok {
 			st.introGen = gen
 			all = append(all, stand{p, st.sess, st, info})
+		} else if st.carry != nil {
+			carried = append(carried, carryStand{p: p, st: st, info: st.carry.peer})
 		}
 	}
 	changed := t.changed
@@ -599,6 +736,28 @@ func (t *trust) reconsider() {
 		}
 		if still && s.sess != nil {
 			go t.introduce(s.p, s.sess, s.st)
+		}
+	}
+	for _, c := range carried {
+		nowTrusts := t.lets(c.info.Key, c.info.Owner)
+		var (
+			flipped bool
+			updated Peer
+		)
+		t.mu.Lock()
+		if t.peers[c.p] == c.st && c.st.carry != nil {
+			if c.st.carry.peer.Trusts != nowTrusts {
+				c.st.carry.peer.Trusts = nowTrusts
+				updated = c.st.carry.peer
+				flipped = true
+			}
+		}
+		t.mu.Unlock()
+		if flipped && !nowTrusts {
+			t.shutTrusted(c.p)
+			if changed != nil {
+				changed(updated)
+			}
 		}
 	}
 }
@@ -725,8 +884,10 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 	}
 
 	st.err = err
+	st.carry = nil
 	if err == nil {
 		st.settledOK = true
+		st.hadSettledOK = false
 	}
 	select {
 	case <-st.done:
@@ -758,7 +919,9 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 					dropped      func(string)
 				)
 				if t.peers[p] == st {
-					wasSettledOK = st.settledOK
+					wasSettledOK = st.settledOK || st.hadSettledOK
+					st.settledOK = false
+					st.hadSettledOK = false
 					dropped = t.dropped
 					delete(t.peers, p)
 				}

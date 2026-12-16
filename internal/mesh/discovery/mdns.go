@@ -49,11 +49,13 @@ type MDNS struct {
 	// SocketControl optionally configures raw TCP sockets opened by mDNS probes.
 	SocketControl func(network, address string, c syscall.RawConn) error
 
-	// Unexported test hooks for deterministic browser lifecycle testing.
-	newResolver func() (mdnsResolver, error)
-	probeFunc   func(ctx context.Context, f Found) Found
-	retryMin    time.Duration
-	retryMax    time.Duration
+	// Unexported test hooks for deterministic browser lifecycle and probe testing.
+	newResolver   func() (mdnsResolver, error)
+	probeFunc     func(ctx context.Context, f Found) Found
+	probeAddrFunc func(ctx context.Context, addr string) (p2p.ProbeResult, error)
+	ipv4HeadStart time.Duration
+	retryMin      time.Duration
+	retryMax      time.Duration
 }
 
 // Kind identifies the backend.
@@ -74,9 +76,37 @@ func (m *MDNS) maxRetry() time.Duration {
 	return mdnsRetryMax
 }
 
+func mdnsInterfaces() []net.Interface {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	return filterMDNSInterfaces(ifaces)
+}
+
+func filterMDNSInterfaces(ifaces []net.Interface) []net.Interface {
+	var out []net.Interface
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagMulticast == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if p2p.IsVirtualInterface(iface.Name) {
+			continue
+		}
+		out = append(out, iface)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func (m *MDNS) openResolver() (mdnsResolver, error) {
 	if m.newResolver != nil {
 		return m.newResolver()
+	}
+	if ifaces := mdnsInterfaces(); len(ifaces) > 0 {
+		return zeroconf.NewResolver(zeroconf.SelectIfaces(ifaces))
 	}
 	return zeroconf.NewResolver(nil)
 }
@@ -90,7 +120,7 @@ func (m *MDNS) Advertise() (func(), error) {
 		"version=" + m.version(),
 		"peer=" + m.PeerID,
 	}
-	server, err := zeroconf.Register(m.instance(), m.serviceType(), m.domain(), m.Port, txt, nil)
+	server, err := zeroconf.Register(m.instance(), m.serviceType(), m.domain(), m.Port, txt, mdnsInterfaces())
 	if err != nil {
 		return nil, fmt.Errorf("mdns register: %w", err)
 	}
@@ -226,6 +256,7 @@ func (m *MDNS) runBrowseOnce(ctx context.Context, out chan<- Found, refresh <-ch
 const (
 	maxMDNSProbeCandidates = 4
 	mdnsTotalProbeBudget   = 4 * time.Second
+	mdnsIPv4HeadStart      = 350 * time.Millisecond
 )
 
 func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
@@ -233,12 +264,9 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 	if len(raw) == 0 && f.Addr != "" {
 		raw = []string{f.Addr}
 	}
-	candidates := make([]string, 0, maxMDNSProbeCandidates)
+	var v4, v6 []string
 	seen := make(map[string]struct{}, maxMDNSProbeCandidates)
 	for _, addr := range raw {
-		if len(candidates) >= maxMDNSProbeCandidates {
-			break
-		}
 		if _, dup := seen[addr]; dup {
 			continue
 		}
@@ -246,13 +274,24 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 		if err != nil {
 			continue
 		}
-		if ip := net.ParseIP(host); ip == nil || !p2p.IsPermittedLocalIP(ip) {
+		ip := net.ParseIP(host)
+		if ip == nil || !p2p.IsPermittedLocalIP(ip) {
 			continue
 		}
 		seen[addr] = struct{}{}
-		candidates = append(candidates, addr)
+		if ip.To4() != nil {
+			v4 = append(v4, addr)
+		} else {
+			v6 = append(v6, addr)
+		}
 	}
-	if len(candidates) == 0 {
+	if len(v4) > maxMDNSProbeCandidates {
+		v4 = v4[:maxMDNSProbeCandidates]
+	}
+	if rem := maxMDNSProbeCandidates - len(v4); len(v6) > rem {
+		v6 = v6[:rem]
+	}
+	if len(v4) == 0 && len(v6) == 0 {
 		return f
 	}
 	budgetCtx, budgetCancel := context.WithTimeout(ctx, mdnsTotalProbeBudget)
@@ -264,47 +303,111 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 	}
 	expectedPeerID := f.PeerID
 	hitCh := make(chan probeHit, 1)
-	var wg sync.WaitGroup
-	for _, addr := range candidates {
-		wg.Add(1)
+	probeOne := func(addr string) {
+		probeCtx, cancel := context.WithTimeout(budgetCtx, mdnsProbeTimeout)
+		defer cancel()
+		var (
+			res p2p.ProbeResult
+			err error
+		)
+		if m.probeAddrFunc != nil {
+			res, err = m.probeAddrFunc(probeCtx, addr)
+		} else {
+			res, err = p2p.ProbeInfoWithControl(probeCtx, addr, m.SocketControl)
+		}
+		if err != nil {
+			return
+		}
+		if expectedPeerID != "" && res.ID.String() != expectedPeerID {
+			return
+		}
+		select {
+		case hitCh <- probeHit{addr: addr, res: res}:
+			budgetCancel()
+		default:
+		}
+	}
+
+	var v4WG sync.WaitGroup
+	for _, addr := range v4 {
+		v4WG.Add(1)
 		go func(addr string) {
-			defer wg.Done()
-			probeCtx, cancel := context.WithTimeout(budgetCtx, mdnsProbeTimeout)
-			res, err := p2p.ProbeInfoWithControl(probeCtx, addr, m.SocketControl)
-			cancel()
-			if err != nil {
-				return
-			}
-			if expectedPeerID != "" && res.ID.String() != expectedPeerID {
-				return
-			}
-			select {
-			case hitCh <- probeHit{addr: addr, res: res}:
-				budgetCancel()
-			default:
-			}
+			defer v4WG.Done()
+			probeOne(addr)
 		}(addr)
 	}
-	done := make(chan struct{})
+	v4Done := make(chan struct{})
 	go func() {
-		wg.Wait()
-		close(done)
+		v4WG.Wait()
+		close(v4Done)
 	}()
-	select {
-	case hit := <-hitCh:
-		<-done
+
+	applyHit := func(hit probeHit) Found {
 		f.PeerID = hit.res.ID.String()
 		f.RouterInfo = hit.res.RouterInfo
 		f.RemoteIP = hit.res.RemoteIP
 		f.Addr = hit.addr
 		return f
-	case <-done:
+	}
+
+	// Give IPv4 candidates a head-start ahead of IPv6 so Tailscale IPv6 does
+	// not race ahead of and shadow IPv4 LAN RouterInfos.
+	if len(v4) > 0 && len(v6) > 0 {
+		headStart := m.ipv4HeadStart
+		if headStart <= 0 {
+			headStart = mdnsIPv4HeadStart
+		}
+		timer := time.NewTimer(headStart)
 		select {
 		case hit := <-hitCh:
-			f.PeerID = hit.res.ID.String()
-			f.RouterInfo = hit.res.RouterInfo
-			f.RemoteIP = hit.res.RemoteIP
-			f.Addr = hit.addr
+			timer.Stop()
+			<-v4Done
+			return applyHit(hit)
+		case <-v4Done:
+			timer.Stop()
+			select {
+			case hit := <-hitCh:
+				return applyHit(hit)
+			default:
+			}
+		case <-budgetCtx.Done():
+			timer.Stop()
+			<-v4Done
+			select {
+			case hit := <-hitCh:
+				return applyHit(hit)
+			default:
+			}
+			return f
+		case <-timer.C:
+		}
+	}
+
+	var v6WG sync.WaitGroup
+	if budgetCtx.Err() == nil {
+		for _, addr := range v6 {
+			v6WG.Add(1)
+			go func(addr string) {
+				defer v6WG.Done()
+				probeOne(addr)
+			}(addr)
+		}
+	}
+	allDone := make(chan struct{})
+	go func() {
+		<-v4Done
+		v6WG.Wait()
+		close(allDone)
+	}()
+
+	select {
+	case hit := <-hitCh:
+		<-allDone
+		return applyHit(hit)
+	case <-allDone:
+		select {
+		case hit := <-hitCh:
+			return applyHit(hit)
 		default:
 		}
 		return f

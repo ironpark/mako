@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,8 +42,13 @@ type Tailscale struct {
 	// Binary is the tailscale CLI to consult; defaults to "tailscale" on
 	// the PATH, else the CLI inside the macOS app.
 	Binary string
+	// Refresh, when non-nil, triggers an immediate coalesced tailnet scan.
+	Refresh <-chan struct{}
 	// SocketControl optionally configures raw TCP sockets opened by tailnet probes.
 	SocketControl func(network, address string, c syscall.RawConn) error
+
+	// Unexported test hook for deterministic scan scheduling tests.
+	scanFunc func(ctx context.Context, out chan<- Found)
 
 	mu    sync.Mutex
 	known map[string]string // host -> the peer ID a probe found there
@@ -69,22 +76,85 @@ func (t *Tailscale) found(host, id string) {
 // Kind identifies the backend.
 func (t *Tailscale) Kind() string { return "tailscale" }
 
-// Run scans the tailnet until ctx is done.
+// Run scans the tailnet until ctx is done. When Refresh is non-nil, signals
+// trigger an immediate rescan while coalescing bursts that arrive during a scan.
 func (t *Tailscale) Run(ctx context.Context, out chan<- Found) error {
 	interval := t.Interval
 	if interval <= 0 {
 		interval = 60 * time.Second
 	}
+	refresh := t.Refresh
+	if refresh != nil {
+		// Drain any stale refresh queued before the initial scan begins.
+		select {
+		case _, ok := <-refresh:
+			if !ok {
+				refresh = nil
+			}
+		default:
+		}
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
+	doScan := t.scan
+	if t.scanFunc != nil {
+		doScan = t.scanFunc
+	}
+
 	for {
-		t.scan(ctx, out)
-		select {
-		case <-ctx.Done():
+		doScan(ctx, out)
+		if ctx.Err() != nil {
 			return ctx.Err()
-		case <-ticker.C:
 		}
+		// Coalesce any refresh signals that arrived while scanning into one
+		// immediate follow-up scan.
+		coalesced := false
+		for refresh != nil {
+			select {
+			case _, ok := <-refresh:
+				if !ok {
+					refresh = nil
+				} else {
+					coalesced = true
+				}
+			default:
+				goto afterDrain
+			}
+		}
+	afterDrain:
+		if coalesced {
+			ticker.Reset(interval)
+			continue
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+				goto nextScan
+			case _, ok := <-refresh:
+				if !ok {
+					refresh = nil
+					continue
+				}
+				// Drain any additional buffered signals so bursts coalesce.
+				for refresh != nil {
+					select {
+					case _, ok := <-refresh:
+						if !ok {
+							refresh = nil
+						}
+					default:
+						goto drainedWait
+					}
+				}
+			drainedWait:
+				ticker.Reset(interval)
+				goto nextScan
+			}
+		}
+	nextScan:
 	}
 }
 
@@ -190,18 +260,41 @@ func (t *Tailscale) tailnetHosts(ctx context.Context) ([]string, error) {
 		if !peer.Online {
 			continue
 		}
-		if host := trimDot(peer.DNSName); host != "" {
-			hosts = append(hosts, host)
-			continue
+		var v4, v6 string
+		for _, raw := range peer.TailscaleIPs {
+			ip, err := netip.ParseAddr(strings.TrimSpace(raw))
+			if err != nil {
+				continue
+			}
+			ip = ip.Unmap()
+			if ip.Is4() && isTailscaleCGNAT(ip) {
+				if v4 == "" {
+					v4 = ip.String()
+				}
+			} else if ip.Is6() && v6 == "" {
+				v6 = ip.String()
+			}
 		}
-		for _, ip := range peer.TailscaleIPs {
-			if ip != "" {
-				hosts = append(hosts, ip)
-				break
+		switch {
+		case v4 != "":
+			hosts = append(hosts, v4)
+		case v6 != "":
+			hosts = append(hosts, v6)
+		default:
+			if host := trimDot(peer.DNSName); host != "" {
+				hosts = append(hosts, host)
 			}
 		}
 	}
 	return hosts, nil
+}
+
+func isTailscaleCGNAT(ip netip.Addr) bool {
+	if !ip.Is4() {
+		return false
+	}
+	b := ip.As4()
+	return b[0] == 100 && b[1]&0xc0 == 64
 }
 
 // macTailscale is the CLI the macOS app carries, which is not on the PATH
