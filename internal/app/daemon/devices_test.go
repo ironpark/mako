@@ -313,7 +313,14 @@ func TestSessionsHoldTheirDevices(t *testing.T) {
 	if err != nil || back.GetState() != protocol.LeaseHeld || !slices.Equal(back.GetSessions(), []string{"s1"}) {
 		t.Fatalf("given back as %v, %v", back, err)
 	}
+	if got, err := adbfake.Request(back.GetAddr(), "host:devices"); err != nil || got != "OKAY000aS1\tdevice\n" {
+		t.Fatalf("device still held by s1: %q, %v", got, err)
+	}
 	a.releaseSession("s1")
+	if conn, err := net.Dial("tcp", back.GetAddr()); err == nil {
+		conn.Close()
+		t.Fatal("device port still accepts connections after the last holder left")
+	}
 	if l, _ := c.Leases(ctx, &protocol.ListLeases{}); len(l.GetLeases()) != 0 {
 		t.Fatalf("still borrowed: %v", l)
 	}

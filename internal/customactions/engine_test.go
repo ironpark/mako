@@ -814,6 +814,11 @@ mako.action("sleep-120", async () => {
 });
 `
 	eng, _, _ := newTestEngine(t, script, time.Second)
+	// Load QuickJS and the script outside the timer budget. Sync leaves
+	// the background watcher off, so only the action's timers can wake it.
+	if err := eng.Sync(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 

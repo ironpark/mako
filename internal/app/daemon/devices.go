@@ -1043,7 +1043,9 @@ func (d *Daemon) keepClaim(ctx context.Context, l *lease, stream *transport.Stre
 // lend takes the connections this node's programs make to a lease's port,
 // and has the device's kind serve each.
 func (d *Daemon) lend(ctx context.Context, l *lease) {
-	stop := context.AfterFunc(ctx, func() { l.ln.Close() })
+	// Returning a lease closes the listener synchronously. Also unblock
+	// Accept if the daemon shuts down with the lease still held.
+	stop := context.AfterFunc(d.ctx, func() { l.ln.Close() })
 	defer stop()
 	for {
 		conn, err := l.ln.Accept()
@@ -1196,6 +1198,7 @@ func (d *Daemon) releaseSession(session string) {
 func (d *Daemon) endIdleLocked(l *lease) *protocol.Lease {
 	if !l.info.GetBorrowed() && len(l.info.GetSessions()) == 0 {
 		delete(d.leases.by, l.info.GetId())
+		l.ln.Close()
 		l.info.State = protocol.LeaseReturned
 		l.cancel()
 		d.log.Info("device returned", "device", l.info.GetDevice().Ref())

@@ -53,7 +53,10 @@ fmt:
 hooks:
 	git config core.hooksPath .githooks
 
+# The CLI has its own module version. Without the project's ggui sources
+# in the module cache, its vet pass guesses which builders return values.
 gui-vet:
+	go mod download github.com/ironpark/ggui
 	$(GGUI) vet --tests ./...
 
 vet: gui-vet
