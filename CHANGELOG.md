@@ -13,7 +13,13 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 
 ### Appearance
 
-- Window and session backgrounds now have independent colour overlays with adjustable strength and eight blend modes. Existing backgrounds keep their original appearance until you enable the overlay.
+- Window and session images can now appear over text and controls. Enable **Overlay** to adjust the image opacity and choose from eight blend modes. Images stay behind the interface by default.
+- Animated SVG (SMIL and CSS `@keyframes`), animated GIF, and animated WebP images now play smoothly in Markdown pages, chat thumbnails and attachments, the Files preview pane, and the zoomable image viewer. Playback pauses automatically when scrolled offscreen or under reduced-motion settings.
+- Upgraded `ggui` to `v0.31.0` and switched WebP decoding to pure-Go `go-webp/v2`.
+
+### Sync
+
+- Fixed fractional rank reordering (`crdt.Rerank`) to ignore non-canonical rank anchors, ensuring strict canonical ordering across workspace sync merges.
 
 ### Connectivity
 

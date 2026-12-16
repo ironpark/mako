@@ -175,8 +175,8 @@ func appearanceSettings(m *model) ggui.Widget {
 		),
 		section(T("Background"),
 			responsiveGrid(1140, 2, settingsColumnGap, sectionGap,
-				card(backdropRows(m, T("Window"), T("Behind the whole window: the sidebar, the workspace and the settings."), windowBackdrop)...),
-				card(backdropRows(m, T("Sessions"), T("Behind each session's terminal and chat, over the window's."), sessionBackdrop)...),
+				card(backdropRows(m, T("Window"), T("Apply an image to the sidebar and workspace. Enable Overlay to draw it over the interface."), windowBackdrop)...),
+				card(backdropRows(m, T("Sessions"), T("Apply an image to each terminal and chat. Enable Overlay to draw it over the text."), sessionBackdrop)...),
 			),
 		),
 		botAvatarSettings(m),
@@ -395,15 +395,6 @@ func backdropPlacement(m *model, slot backdropSlot) ggui.Widget {
 		return widget.Row(append([]ggui.Widget{widget.Box(muted(widget.Text(label).Size(12.5))).Width(52)}, controls...)...).
 			Gap(6).Align(widget.AlignCenter)
 	}
-	percent := func(label, name string, value ggui.Binding[float64], extra ...ggui.Widget) ggui.Widget {
-		parts := []ggui.Widget{
-			widget.Expanded(widget.Box(ui.Slider(value, 0, 1).Step(0.05).Name(name)).MaxWidth(200)),
-			widget.Box(ggui.View(value, func(v float64) ggui.Widget {
-				return muted(widget.Text(Tf("%d%%", int(v*100+0.5))).Size(12.5))
-			})).Width(36),
-		}
-		return line(label, append(parts, extra...)...)
-	}
 	opacity := prefField(m, func(p *prefs) *float64 { return &slot.of(p).Opacity })
 	enabled := prefField(m, func(p *prefs) *bool { return &slot.of(p).Overlay.Enabled })
 	fit := ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &slot.of(p).Fit })).
@@ -426,31 +417,15 @@ func backdropPlacement(m *model, slot backdropSlot) ggui.Widget {
 		line(T("Margins"),
 			length(func(b *backdrop) *float64 { return &b.MarginX }, T("Horizontal"), T("Horizontal margin")),
 			length(func(b *backdrop) *float64 { return &b.MarginY }, T("Vertical"), T("Vertical margin"))),
-		percent(T("Opacity"), T("Image opacity"), opacity, reset),
-		line(T("Overlay"), ui.Switch(enabled, "").Name(T("Colour overlay"))),
+		line(T("Opacity"),
+			widget.Expanded(widget.Box(ui.Slider(opacity, 0, 1).Step(0.05).Name(T("Image opacity"))).MaxWidth(200)),
+			widget.Box(ggui.View(opacity, func(v float64) ggui.Widget {
+				return muted(widget.Text(Tf("%d%%", int(v*100+0.5))).Size(12.5))
+			})).Width(36), reset),
+		line(T("Overlay"), ui.Switch(enabled, "").Name(T("Image overlay"))),
 		ggui.If(enabled, func() ggui.Widget {
 			mode := prefField(m, func(p *prefs) *string { return &slot.of(p).Overlay.Mode })
-			strength := prefField(m, func(p *prefs) *float64 { return &slot.of(p).Overlay.Strength })
-			tint := prefField(m, func(p *prefs) *string { return &slot.of(p).Overlay.Color })
-			// Keep incomplete hex input local until it names a valid colour.
-			draft := ggui.State(signal.Peek(tint))
-			signal.Watch(draft, func(s string) {
-				if c, ok := skin.ParseHex(s); ok {
-					signal.Set(tint, skin.HexString(c))
-				}
-			})
-			swatch := ggui.View(draft, func(s string) ggui.Widget {
-				box := widget.EmptyBox().Size(22, 22).Radius(5).Border(1, skin.Border)
-				if c, ok := skin.ParseHex(s); ok {
-					return box.Fill(c)
-				}
-				return box
-			})
-			return widget.Column(
-				line(T("Colour"), swatch, widget.Box(ui.TextField(draft).Name(T("Overlay colour"))).Width(104)),
-				line(T("Blend"), widget.Box(ui.Select(mode).Options(backdropModes).Format(backdropModeLabel).Name(T("Blend mode"))).Width(152)),
-				percent(T("Strength"), T("Overlay strength"), strength),
-			).Gap(8).Stretch()
+			return line(T("Blend"), widget.Box(ui.Select(mode).Options(backdropModes).Format(backdropModeLabel).Name(T("Blend mode"))).Width(152))
 		}),
 	).Gap(8).Stretch()
 	preview := backdropPreview(m, slot)
@@ -514,7 +489,8 @@ func backdropPreview(m *model, slot backdropSlot) ggui.Widget {
 	scale := backdropPreviewWidth / seen.W
 	height := min(max(seen.H*scale, backdropPreviewMinHeight), backdropPreviewMaxHeight)
 	position := prefField(m, func(p *prefs) *string { return &slot.of(p).Position })
-	view := widget.Stack(widget.EmptyBox().Fill(skin.SolidBg), backdropLayer(m, slot, scale, ggui.Const(false)), backdropScrim(m, slot), positionZones(position))
+	sample := widget.Center(widget.Text("Aa").Size(26).Color(skin.Fg))
+	view := widget.Box(widget.Stack(backdropSurface(m, slot, sample, ggui.Const(false), scale, nil), positionZones(position))).Fill(skin.SolidBg)
 	return widget.Box(view).Size(backdropPreviewWidth, height).Border(1, skin.Border).Radius(6)
 }
 

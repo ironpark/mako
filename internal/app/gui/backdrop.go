@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ironpark/ggui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
@@ -18,9 +17,8 @@ import (
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
-// backdrop is a background image, under the whole window or under each
-// session's terminal and chat. Opacity is how much of it shows through the
-// theme's colour, from 0 to 1.
+// A backdrop places an image behind the UI by default. With Overlay
+// enabled, Opacity controls the image composited over the finished UI.
 //
 // It is placed as a CSS background is: in the room the margins leave, at
 // the size Width and Height fix, or, at 0, the size Fit gives it, at the
@@ -28,7 +26,7 @@ import (
 // Sizes and margins are in logical pixels; one of Width and Height alone
 // keeps the image's shape.
 type backdrop struct {
-	Overlay  backdropOverlay `json:"overlay,omitzero"`
+	Overlay  backdropOverlay `json:"overlay"`
 	Image    string          `json:"image,omitempty"`
 	Opacity  float64         `json:"opacity"`
 	Fit      string          `json:"fit,omitempty"`      // one of backdropFits
@@ -56,7 +54,9 @@ const maxBackdropLength = 4000
 
 // normalized is b with a fit and position it knows, and lengths in bounds.
 func (b backdrop) normalized() backdrop {
-	b.Overlay = b.Overlay.normalized()
+	if !slices.Contains(backdropModes, b.Overlay.Mode) {
+		b.Overlay.Mode = "normal"
+	}
 	b.Opacity = min(max(b.Opacity, 0), 1)
 	if !slices.Contains(backdropFits, b.Fit) {
 		b.Fit = "cover"
@@ -81,7 +81,7 @@ const (
 
 // defaultBackdrop is a slot's settings before the user changes them.
 func defaultBackdrop() backdrop {
-	return backdrop{Opacity: defaultBackdropOpacity, Overlay: backdropOverlay{Strength: 0.4}}.normalized()
+	return backdrop{Opacity: defaultBackdropOpacity}.normalized()
 }
 
 func (s backdropSlot) of(p *prefs) *backdrop {
@@ -95,20 +95,20 @@ func (s backdropSlot) of(p *prefs) *backdrop {
 // more than a large screen's pixels.
 const backdropMaxSize = 3840
 
-// backdropped lays child over the background image slot picks from the
-// settings, under the theme's colour at the image's opacity. The
-// workspace's and the sidebar's fills inside child turn clear, so the image
-// shows through them once, however they nest. Without an image child is
-// as it was; it is never rebuilt, so a terminal in it keeps its state.
-// While soft holds the image is the softened copy of it; see soften.
+// The child stays mounted when the image or its layer changes. Clear
+// its surfaces only when the image is behind it. In front, blend against
+// the same opaque surfaces, controls and text that the user would see.
 func backdropped(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Readable[bool]) ggui.Widget {
-	image := ggui.Map(m.Prefs, func(p prefs) string { return slot.of(&p).Image })
+	return backdropSurface(m, slot, child, soft, 1, m.chrome.backdropSeenPtr(slot))
+}
+
+func backdropSurface(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Readable[bool], scale float64, seen *ggui.Size) ggui.Widget {
 	return surface.Widget(&backdropView{
-		image: image,
-		seen:  m.chrome.backdropSeenPtr(slot),
-		layer: backdropLayer(m, slot, 1, soft),
-		scrim: backdropScrim(m, slot),
-		child: child,
+		settings: ggui.Map(m.Prefs, func(p prefs) backdrop { return *slot.of(&p) }),
+		seen:     seen,
+		layer:    backdropLayer(m, slot, scale, soft),
+		scrim:    backdropScrim(m, slot),
+		child:    child,
 	})
 }
 
@@ -129,8 +129,8 @@ func backdropScrim(m *model, slot backdropSlot) ggui.Widget {
 func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readable[bool]) ggui.Widget {
 	placement := ggui.Map(m.Prefs, func(p prefs) backdrop {
 		b := *slot.of(&p)
-		b.Opacity = 0                 // the scrim's
-		b.Overlay = backdropOverlay{} // the texture's
+		b.Opacity = 0                 // handled at composition time
+		b.Overlay = backdropOverlay{} // composited at paint time
 		return b
 	})
 	return ggui.Reactive(func() ggui.Widget {
@@ -138,35 +138,52 @@ func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readabl
 		if b.Image == "" {
 			return widget.EmptyBox()
 		}
-		overlay := ggui.Map(m.Prefs, func(p prefs) backdropOverlay { return slot.of(&p).Overlay })
-		img := backdropTexture(fsutil.ExpandHome(b.Image), signal.Get(soft), b.Fit == "repeat", ggui.Debounced(overlay, 90*time.Millisecond))
+		path := fsutil.ExpandHome(b.Image)
+		var img *widget.AsyncImageWidget
+		if signal.Get(soft) {
+			img = softImage(path, b.Fit == "repeat")
+		} else {
+			img = widget.AsyncImage(path).MaxSize(backdropMaxSize)
+		}
 		return surface.Widget(&backdropImage{img: img.Fit(ggui.FitFill), b: b.scaled(scale), scale: scale})
 	})
 }
 
 type backdropView struct {
-	image         ggui.Readable[string]
-	seen          *ggui.Size // where the size it was last laid out at is kept, for the preview
-	layer, scrim  ggui.Widget
-	child         ggui.Widget
-	shown         bool
+	settings     ggui.Readable[backdrop]
+	current      backdrop
+	seen         *ggui.Size // where the size it was last laid out at is kept, for the preview
+	layer, scrim ggui.Widget
+	child        ggui.Widget
+
 	from, cleared *uitheme.Theme // the theme last cleared, and what clearing made of it
 }
 
 func (b *backdropView) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	b.shown = signal.Peek(b.image) != ""
-	if !b.shown {
+	b.current = signal.Get(b.settings)
+	if b.current.Image == "" {
 		return ggui.MeasureWidget(b.child, c, env)
 	}
-	size := ggui.MeasureWidget(b.child, c, b.clearSurfaces(env))
-	*b.seen = size
+	if !b.current.Overlay.Enabled {
+		env = b.clearSurfaces(env)
+	}
+	size := ggui.MeasureWidget(b.child, c, env)
+	if b.seen != nil {
+		*b.seen = size
+	}
 	ggui.MeasureWidget(b.layer, ggui.Tight(size), env)
-	ggui.MeasureWidget(b.scrim, ggui.Tight(size), env)
+	if !b.current.Overlay.Enabled {
+		ggui.MeasureWidget(b.scrim, ggui.Tight(size), env)
+	}
 	return size
 }
 
 func (b *backdropView) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if b.shown {
+	if b.current.Image != "" && b.current.Overlay.Enabled {
+		paintImageOverlay(dst, r, b.child, b.layer, b.current.Overlay.Mode, b.current.Opacity)
+		return
+	}
+	if b.current.Image != "" {
 		dst.Paint(b.layer, r)
 		dst.Paint(b.scrim, r)
 	}
