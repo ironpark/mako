@@ -3,15 +3,21 @@ package sshremote
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
 )
+
+// controlPinSeq differentiates concurrent hard-link pins created in the same
+// directory while checking a ControlMaster socket.
+var controlPinSeq atomic.Uint64
 
 // controlOpTimeout bounds every ssh -O control command. A healthy master
 // answers over its local Unix socket at once; the bound only keeps a wedged
@@ -71,6 +77,17 @@ func CleanStaleControlMaster(ctx context.Context, host config.SSHHost, controlPa
 	if err != nil {
 		return false
 	}
+	// Pin the inode via a temporary hard link on the same filesystem so that if
+	// a concurrent ControlMaster unlinks controlPath and binds a replacement
+	// while "ssh -O check" runs, the kernel cannot immediately recycle fiBefore's
+	// inode number for the new socket (common under Linux tmpfs/ext4 LIFO inode
+	// reuse).
+	pinPath := fmt.Sprintf("%s.check.%d.%d", controlPath, os.Getpid(), controlPinSeq.Add(1))
+	if linkErr := os.Link(controlPath, pinPath); linkErr == nil {
+		defer os.Remove(pinPath)
+	} else if os.IsNotExist(linkErr) {
+		return false
+	}
 	err = controlOp(ctx, host, controlPath, "check")
 	if err == nil || ctx.Err() != nil {
 		return false
@@ -80,7 +97,8 @@ func CleanStaleControlMaster(ctx context.Context, host config.SSHHost, controlPa
 		return false // not run, or killed by the bound: no verdict on the master
 	}
 	fiAfter, err := os.Lstat(controlPath)
-	if err != nil || !os.SameFile(fiBefore, fiAfter) {
+	if err != nil || !os.SameFile(fiBefore, fiAfter) ||
+		fiBefore.Mode() != fiAfter.Mode() || fiBefore.Size() != fiAfter.Size() {
 		return false
 	}
 	return os.Remove(controlPath) == nil

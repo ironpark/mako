@@ -108,7 +108,7 @@ func (s *Stream) addOnClose(fn func()) {
 	s.mu.Unlock()
 }
 
-func (s *Stream) closeCodecs() (error, []func()) {
+func (s *Stream) closeCodecs() ([]func(), error) {
 	s.peekMu.Lock()
 	s.peeked = false
 	s.peekClosed = true
@@ -121,9 +121,9 @@ func (s *Stream) closeCodecs() (error, []func()) {
 	s.onClose = nil
 	s.mu.Unlock()
 	if p != nil {
-		return p.Close(), hooks
+		return hooks, p.Close()
 	}
-	return nil, hooks
+	return hooks, nil
 }
 
 // Close closes any stream packer, unblocks concurrent readers where CloseRead
@@ -144,7 +144,7 @@ func (s *Stream) finish(abortive bool) error {
 	var hooks []func()
 	s.closeOnce.Do(func() {
 		var packErr error
-		packErr, hooks = s.closeCodecs()
+		hooks, packErr = s.closeCodecs()
 		var rwErr error
 		if abortive {
 			if r, ok := s.ReadWriteCloser.(interface{ Reset() error }); ok {
