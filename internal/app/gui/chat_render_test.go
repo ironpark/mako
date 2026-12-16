@@ -62,7 +62,8 @@ func TestReadChipBounds(t *testing.T) {
 	path := "/Users/test/" + strings.Repeat("긴경로/project/", 12) + "file.go"
 	msg := &protocol.ChatMessage{Role: "tool", Tool: "Read", Text: `{"path":"` + path + `"}`}
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return readRow(m, "s", workRow{msgs: []*protocol.ChatMessage{msg}, agents: []*protocol.SubAgent{nil}})
+		r := workRow{msgs: []*protocol.ChatMessage{msg}, agents: []*protocol.SubAgent{nil}}
+		return readRow(m, "s", r, workTile(m, "s", r, workTileSize))
 	}, ggui.Sz(320, 180))
 	defer p.Close()
 	p.Frame()

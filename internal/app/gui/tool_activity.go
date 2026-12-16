@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -192,28 +193,41 @@ func activityLog(m *model, id string, s *chatState, t chatTurnItem) ggui.Widget 
 		rows := workRows(t.Messages, t.Agents)
 		views := make([]ggui.Widget, 0, len(rows))
 		for i, row := range rows {
-			views = append(views, activityFold(m, id, s, row, "compact:"+t.Key+":"+strconv.Itoa(i), activityCompact))
+			views = append(views, activityFold(m, id, s, row, "compact:"+t.Key+":"+strconv.Itoa(i), activityCompact, workLinks{before: i > 0, after: i+1 < len(rows)}))
 		}
 		return workColumn(views)
 	case activityBalanced, activityQuiet, activityGhost:
-		return activityFold(m, id, s, workRow{t.Messages, t.Agents}, t.Activity+":"+t.Key, t.Activity)
+		return activityFold(m, id, s, workRow{t.Messages, t.Agents}, t.Activity+":"+t.Key, t.Activity, workLinks{})
 	}
 	return workLog(m, id, s, t)
 }
 
-func activityFold(m *model, id string, s *chatState, r workRow, key, level string) ggui.Widget {
+func activityFold(m *model, id string, s *chatState, r workRow, key, level string, links workLinks) ggui.Widget {
 	open := s.toolOpen(key, false)
 	title, detail := activitySummary(r.msgs, level)
 	label := strings.TrimSpace(title + "  " + detail)
-	head := workHead(open, workTile(m, id, r, workTileSize), title, workMid(detail, skin.Muted), nil, label)
-	return widget.Column(head, reveal(open, func() ggui.Widget {
+	head := ggui.View(open, func(expanded bool) ggui.Widget {
+		header := workHead(open, workTile(m, id, r, workTileSize), title, workMid(detail, skin.Muted), nil, label)
+		return surface.Widget(&workSpine{child: header, before: links.before, after: links.after || expanded})
+	})
+	body := reveal(open, func() ggui.Widget {
 		if msg := r.msgs[0]; len(r.msgs) == 1 && msg.GetKind() == protocol.ToolShell && !msg.GetOutput() {
 			if cmd, cwd, ok := formatShellToolInput(toolArgs(msg)); ok {
-				return shellCard(m, id, msg, cmd, cwd)
+				card := workCard(shellCard(m, id, msg, cmd, cwd))
+				return surface.Widget(&workSpine{child: card, before: true, after: links.after})
 			}
 		}
-		return widget.Padding(workLog(m, id, s, chatTurnItem{Messages: r.msgs, Agents: r.agents}), 0, 0, 4, 16)
-	})).Gap(2).Stretch()
+		if level == activityCompact {
+			return workRowView(m, id, s, r, workLinks{before: true, after: links.after, continuation: true})
+		}
+		rows := workRows(r.msgs, r.agents)
+		views := make([]ggui.Widget, len(rows))
+		for i, row := range rows {
+			views[i] = workRowView(m, id, s, row, workLinks{before: true, after: i+1 < len(rows), continuation: len(rows) == 1})
+		}
+		return workColumn(views)
+	})
+	return widget.Column(head, body).Stretch()
 }
 
 func activitySummary(msgs []*protocol.ChatMessage, level string) (string, string) {

@@ -139,7 +139,7 @@ func workLog(m *model, id string, state *chatState, t chatTurnItem) ggui.Widget 
 	rows := workRows(t.Messages, t.Agents)
 	views := make([]ggui.Widget, len(rows))
 	for i, r := range rows {
-		views[i] = workRowView(m, id, state, r, i > 0, i+1 < len(rows))
+		views[i] = workRowView(m, id, state, r, workLinks{before: i > 0, after: i+1 < len(rows)})
 	}
 	return workColumn(views)
 }
@@ -161,28 +161,65 @@ func tookText(ms int64) string {
 const workTileSize = 26
 const workRowGap = 3
 
+type workLinks struct {
+	before, after bool
+	continuation  bool // the summary above this row already shows its tile
+}
+
 // workRowView is a row of the log, as its calls' sort draws it.
-func workRowView(m *model, id string, state *chatState, r workRow, before, after bool) ggui.Widget {
+func workRowView(m *model, id string, state *chatState, r workRow, links workLinks) ggui.Widget {
 	first := r.msgs[0]
-	var row ggui.Widget
-	switch workMerge(first) {
-	case mergeRead:
-		row = readRow(m, id, r)
-	case mergeEdit:
-		row = editRow(m, id, state, r)
-	case mergeTask:
-		row = subagentRow(m, id, r)
-	case mergeSpawn:
-		row = spawnRow(m, id, r)
-	case mergeSwarm:
-		row = swarmRow(m, id, state, r)
-	default:
-		if len(r.msgs) > 1 {
-			return repeatedCalls(m, id, state, r, before, after)
+	kind := workMerge(first)
+	if len(r.msgs) > 1 && strings.HasPrefix(kind, "tool:") {
+		if !links.continuation {
+			return repeatedCalls(m, id, state, r, links.before, links.after)
 		}
-		row = singleCall(m, id, state, first, workTile(m, id, r, workTileSize)).view()
+		rows := make([]ggui.Widget, len(r.msgs))
+		for i, msg := range r.msgs {
+			rows[i] = callContinuation(m, id, state, msg, i == len(rows)-1, links.after)
+		}
+		return workColumn(rows)
 	}
-	return surface.Widget(&workSpine{child: row, before: before, after: after})
+	var tile ggui.Widget
+	if links.continuation {
+		tile = workMarker(first, true)
+	} else {
+		tile = workTile(m, id, r, workTileSize)
+	}
+	var row ggui.Widget
+	switch kind {
+	case mergeRead:
+		row = readRow(m, id, r, tile)
+	case mergeEdit:
+		row = editRow(m, id, state, r, tile)
+	case mergeTask:
+		row = subagentRow(m, id, r, tile)
+	case mergeSpawn:
+		row = spawnRow(m, id, r, tile)
+	case mergeSwarm:
+		row = swarmRow(m, id, state, r, tile)
+	default:
+		row = singleCall(m, id, state, first, tile).view()
+	}
+	return surface.Widget(&workSpine{child: row, before: links.before, after: links.after})
+}
+
+// A summary already owns the group's tile. Continue on its axis, with
+// only a dot on the last call and independent folds for each result.
+func workMarker(msg *protocol.ChatMessage, last bool) ggui.Widget {
+	if !last {
+		return widget.EmptyBox().Size(workTileSize, workTileSize)
+	}
+	_, hue := workLook(msg)
+	if msg.GetError() {
+		hue = skin.DotDown
+	}
+	return widget.Box(widget.Center(sizedDot(7, hue))).Size(workTileSize, workTileSize)
+}
+
+func callContinuation(m *model, id string, state *chatState, msg *protocol.ChatMessage, last, after bool) ggui.Widget {
+	row := singleCall(m, id, state, msg, workMarker(msg, last))
+	return surface.Widget(&workSpine{child: row.view(), before: true, after: after || !last})
 }
 
 // The group and its individual results fold independently. Keep the group
@@ -214,18 +251,7 @@ func repeatedCalls(m *model, id string, state *chatState, r workRow, before, aft
 		rows := make([]ggui.Widget, len(r.msgs))
 		rows[0] = surface.Widget(&workSpine{child: firstCall.body(), before: true, after: true})
 		for i := 1; i < len(r.msgs); i++ {
-			msg := r.msgs[i]
-			last := i == len(r.msgs)-1
-			marker := widget.EmptyBox().Size(workTileSize, workTileSize)
-			if last {
-				_, hue := workLook(msg)
-				if msg.GetError() {
-					hue = skin.DotDown
-				}
-				marker = widget.Box(widget.Center(sizedDot(7, hue))).Size(workTileSize, workTileSize)
-			}
-			row := singleCall(m, id, state, msg, marker)
-			rows[i] = surface.Widget(&workSpine{child: row.view(), before: true, after: after || !last})
+			rows[i] = callContinuation(m, id, state, r.msgs[i], i == len(r.msgs)-1, after)
 		}
 		return workColumn(rows)
 	})
@@ -373,13 +399,13 @@ func plainRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, 
 
 // swarmRow is a run of an agent's coordination calls: how many of each,
 // and under it a row a call.
-func swarmRow(m *model, id string, state *chatState, r workRow) ggui.Widget {
+func swarmRow(m *model, id string, state *chatState, r workRow, tile ggui.Widget) ggui.Widget {
 	if len(r.msgs) == 1 {
-		return plainRow(m, id, state, r.msgs[0], workTile(m, id, r, workTileSize)).view()
+		return plainRow(m, id, state, r.msgs[0], tile).view()
 	}
 	open := state.toolOpen("run:"+chatMessageKey(r.msgs[0]), slices.ContainsFunc(r.msgs, (*protocol.ChatMessage).GetError))
 	title := Tf("Swarm sync · %d calls", len(r.msgs))
-	head := workHead(open, workTile(m, id, r, workTileSize), title, workMid(swarmSyncSummary(r.msgs), skin.Muted), nil, title)
+	head := workHead(open, tile, title, workMid(swarmSyncSummary(r.msgs), skin.Muted), nil, title)
 	return workFold(open, head, func() ggui.Widget {
 		rows := make([]ggui.Widget, len(r.msgs))
 		for i, msg := range r.msgs {
@@ -399,7 +425,7 @@ func workPath(p string, size float64) *widget.RichTextWidget {
 // readRow is the files a run of reads read, a chip a file with the lines
 // it read; a chip opens what the read gave back, under the row. Images read
 // show as thumbnails under it from the first, and their chips open them.
-func readRow(m *model, id string, r workRow) ggui.Widget {
+func readRow(m *model, id string, r workRow, tile ggui.Widget) ggui.Widget {
 	host := sessionPageHost(m, id, "")
 	info, _ := m.session(id)
 	shown := ggui.State(-1)
@@ -426,7 +452,7 @@ func readRow(m *model, id string, r workRow) ggui.Widget {
 	}
 	name, _ := toolDisplay(r.msgs[0])
 	var head ggui.Widget = widget.Box(widget.Row(
-		workTile(m, id, r, workTileSize),
+		tile,
 		widget.Text(name).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		widget.Expanded(widget.Wrap(chips...).Gap(4).Align(widget.AlignCenter)),
 	).Gap(10).Align(widget.AlignCenter)).Pad(4, 12, 4, 0)
@@ -557,7 +583,7 @@ const editPreview = 12
 
 // editRow is a run of edits: the files changed and by how much, opening to
 // a tab a file with its diff.
-func editRow(m *model, id string, state *chatState, r workRow) ggui.Widget {
+func editRow(m *model, id string, state *chatState, r workRow, tile ggui.Widget) ggui.Widget {
 	files := editFiles(r.msgs)
 	var added, removed int
 	names := make([]string, len(files))
@@ -569,7 +595,7 @@ func editRow(m *model, id string, state *chatState, r workRow) ggui.Widget {
 	failed := slices.ContainsFunc(r.msgs, (*protocol.ChatMessage).GetError)
 	open := state.toolOpen(chatMessageKey(r.msgs[0]), failed)
 	name, _ := toolDisplay(r.msgs[0])
-	head := workHead(open, workTile(m, id, r, workTileSize), name, workMid(strings.Join(names, ", "), skin.Fg),
+	head := workHead(open, tile, name, workMid(strings.Join(names, ", "), skin.Fg),
 		workCounts(added, removed), strings.TrimSpace(name+"  "+strings.Join(names, ", ")))
 	return workFold(open, head, func() ggui.Widget { return editCard(m, id, r, files) }).view()
 }
@@ -891,7 +917,7 @@ func outputTable(tb outTable, lines []string) ggui.Widget {
 
 // subagentRow is a run of calls that started subagents: a chip a subagent,
 // which opens its conversation.
-func subagentRow(m *model, id string, r workRow) ggui.Widget {
+func subagentRow(m *model, id string, r workRow, tile ggui.Widget) ggui.Widget {
 	name, _ := toolDisplay(r.msgs[0])
 	chips := make([]ggui.Widget, len(r.msgs))
 	for i, msg := range r.msgs {
@@ -911,7 +937,7 @@ func subagentRow(m *model, id string, r workRow) ggui.Widget {
 		}
 	}
 	return widget.Box(widget.Row(
-		workTile(m, id, r, workTileSize),
+		tile,
 		widget.Text(name).Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		muted(widget.Text(Tf("%d subagents", len(r.msgs))).Size(12.5).NoWrap()),
 		widget.Expanded(widget.Wrap(chips...).Gap(4).Align(widget.AlignCenter)),
@@ -927,7 +953,7 @@ type spawned struct {
 
 // spawnRow is a run of calls that had mako start agents: a chip an agent,
 // which shows its session.
-func spawnRow(m *model, id string, r workRow) ggui.Widget {
+func spawnRow(m *model, id string, r workRow, tile ggui.Widget) ggui.Widget {
 	chips := make([]ggui.Widget, len(r.msgs))
 	for i, msg := range r.msgs {
 		in := toolArgs(msg)
@@ -952,7 +978,7 @@ func spawnRow(m *model, id string, r workRow) ggui.Widget {
 		}
 	}
 	return widget.Box(widget.Row(
-		workTile(m, id, r, workTileSize),
+		tile,
 		widget.Text("Spawn").Size(13).Weight(ggui.WeightSemibold).NoWrap(),
 		muted(widget.Text(Tf("%d agents through mako", len(r.msgs))).Size(12.5).NoWrap()),
 		widget.Expanded(widget.Wrap(chips...).Gap(4).Align(widget.AlignCenter)),

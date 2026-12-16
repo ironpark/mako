@@ -162,3 +162,54 @@ func TestActivityQuietEditCount(t *testing.T) {
 		t.Fatalf("unconfirmed edit counted as a file: %q", detail)
 	}
 }
+
+func TestActivityCallsContinueOnSummarySpine(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	calls := []*protocol.ChatMessage{
+		{Role: "tool", Id: "a", Tool: "shell", Kind: protocol.ToolShell, Text: `{"command":"git status"}`, Detail: "git status", Result: "STATUS_RESULT"},
+		{Role: "tool", Id: "b", Tool: "shell", Kind: protocol.ToolShell, Text: `{"command":"git diff"}`, Detail: "git diff", Result: "DIFF_RESULT"},
+	}
+	for _, level := range []string{activityCompact, activityBalanced} {
+		t.Run(level, func(t *testing.T) {
+			s := m.chatState(level)
+			turn := presentActivity(chatTurns(calls, nil), level)[0]
+			p := ggui.ProbeBuilder(func() ggui.Widget { return activityLog(m, level, s, turn) }, ggui.Sz(380, 520))
+			defer p.Close()
+			p.Frame()
+			title, detail := activitySummary(calls, level)
+			summary := title + "  " + detail
+			find := func(label string) ggui.Rect {
+				t.Helper()
+				r, ok := p.Find(label)
+				if !ok {
+					t.Fatalf("missing %q in %s", label, p.Semantics().String())
+				}
+				return r.Rect
+			}
+			click := func(label string) {
+				p.Click(find(label).Center())
+				p.Settle(time.Second)
+			}
+			click(summary)
+			head := find(summary)
+			first, second := find("shell  git status"), find("shell  git diff")
+			if first.Origin.X != head.Origin.X || second.Origin.X != head.Origin.X || !(head.Origin.Y < first.Origin.Y && first.Origin.Y < second.Origin.Y) {
+				t.Fatalf("nested calls: %v %v %v", head, first, second)
+			}
+			if _, ok := p.Find(Tf("Collapse %s", "shell · "+Tf("%d tool calls", 2))); ok {
+				t.Fatal("second group toggle under summary")
+			}
+			click("shell  git diff")
+			page := p.Semantics().String()
+			if !strings.Contains(page, "DIFF_RESULT") || strings.Contains(page, "STATUS_RESULT") {
+				t.Fatalf("wrong output expanded: %s", page)
+			}
+			click(summary)
+			if _, ok := p.Find("shell  git diff"); ok {
+				t.Fatal("call remained after summary collapsed")
+			}
+		})
+	}
+}
