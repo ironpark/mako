@@ -1,6 +1,6 @@
 # OS 네이티브 WebView 기반 인앱 브라우저 설계 및 구현 계획
 
-조사 기준일: 2026년 12월 7일 (`mako v0.17.0`, `ggui v0.19.2`, `ggwd v0.2.2`, `ggfx v0.4.1`). 상태: 구현 전 설계안.
+조사 기준일: 2026년 12월 7일. 버전 표기는 2026년 12월 16일 `main` 기준으로 정정 (`mako v0.27.1`, `ggui v0.30.0`, `ggwd v0.8.2`, `ggfx v0.13.0`). 상태: 구현 전 설계안.
 
 Mako 데스크톱 앱(`mako-gui`)에 각 OS의 기본 WebView(`WKWebView`, `WebView2`, `WebKitGTK` / `WPE WebKit`)를 이용한 인앱 브라우저 탭과 레이아웃 블록(`mako.browser`)을 추가한다. 코딩 에이전트가 로컬 또는 원격 노드에서 띄운 개발 서버, 문서, 로컬 HTML 프리뷰를 외부 브라우저로 전환하지 않고 Mako 워크스페이스 안에서 바로 확인·검증하는 것이 1차 목표다.
 
@@ -15,13 +15,13 @@ Mako 데스크톱 앱(`mako-gui`)에 각 OS의 기본 WebView(`WKWebView`, `WebV
 | 계층 / 모듈 | 확인된 현재 구현 | 브라우저 설계에 미치는 영향 |
 | --- | --- | --- |
 | 빌드 제약 (`mako`, `ggui`, `ggwd`) | 전 플랫폼 `CGO_ENABLED=0` 빌드. 네이티브 호출은 `ebitengine/purego`(`objc` 포함)와 `syscall`만 사용 ([DEVELOP.md](../../DEVELOP.md)) | C/C++/ObjC 래퍼 정적 링크(`webview/webview`, `wails` cgo 등) 사용 불가. 모든 OS WebView 바인딩을 `purego` / COM vtable 직접 호출 또는 별도 helper 프로세스로 구성해야 함 |
-| `ggwd/native` (`v0.2.2`) | `CurrentPlatform()`이 `cocoa`, `win32`, `x11`, `wayland`, `browser`, `remote` 구분. `Handle(w)`는 `NSWindow*` / `HWND` / `X11 Window` 반환(Wayland·Remote는 `0`). Wayland 전용 `WaylandDisplay()`, `WaylandSurface(w)`, `ExportWaylandHandle(w)` 제공 | 플랫폼별 백엔드 분기 기반은 이미 완비됨. 단, `PlatformWayland`(순수 Wayland)와 `PlatformRemote`(`ggui dev` 뷰어 등)에서는 `Handle(w) == 0`이므로 별도 경로가 필수 |
+| `ggwd/native` (`v0.8.2`) | `CurrentPlatform()`이 `cocoa`, `win32`, `x11`, `wayland`, `browser`, `remote` 구분. `Handle(w)`는 `NSWindow*` / `HWND` / `X11 Window` 반환(Wayland·Remote는 `0`). Wayland 전용 `WaylandDisplay()`, `WaylandSurface(w)`, `ExportWaylandHandle(w)` 제공 | 플랫폼별 백엔드 분기 기반은 이미 완비됨. 단, `PlatformWayland`(순수 Wayland)와 `PlatformRemote`(`ggui dev` 뷰어 등)에서는 `Handle(w) == 0`이므로 별도 경로가 필수 |
 | 스레드 모델 (`ggwd`) | `RunOnMainThread(f)`가 OS 메인 스레드 실행을 보장하며 macOS에서는 `autoreleasepool`로 감쌈. 멀티스레드 모드에서 프레임 렌더링은 별도 렌더 스레드에서 수행 | 모든 OS WebView 생성·이동·제거·스냅샷 호출은 `ggwd.RunOnMainThread`를 통해 직렬화해야 함 |
-| macOS 백엔드 (`ggwd`) | `cocoa_window_darwin.go`의 `w.platform.view`(`contentView`) 위에 `GGWDAccessibilityView`를 `objc.RegisterClass` + `addSubview:`로 올리는 패턴이 이미 검증됨. `mako`는 `TitlebarHidden: true` 사용 | `WKWebView`를 동일하게 `contentView` 서브뷰로 부착 가능. AppKit 하단 원점(`y = H - rect.Y - rect.H`) 변환과 상단 신호등(Traffic Lights) 영역 비침범 보장 필요 |
+| macOS 백엔드 (`ggwd`) | `native_window_darwin.go`에서 `w.platform.view`(`contentView`) 위에 `GGWDAccessibilityView`를 `objc.RegisterClass` + `addSubview:`로 올리는 패턴이 이미 검증됨. `mako`는 `TitlebarHidden: true` 사용 | `WKWebView`를 동일하게 `contentView` 서브뷰로 부착 가능. AppKit 하단 원점(`y = H - rect.Y - rect.H`) 변환과 상단 신호등(Traffic Lights) 영역 비침범 보장 필요 |
 | Windows 백엔드 (`ggwd` / `ggui`) | `win32_window_windows.go`가 `_WS_CLIPSIBLINGS \| _WS_CLIPCHILDREN` 스타일로 창 생성. 드래그 초기화 시 `OleInitialize(0)`(STA) 호출. `ggui/internal/platform/win32`에 순수 Go COM 패턴 존재 | 부모 `HWND` 클리핑이 이미 준비됨. WebView2 초기화 전 메인 스레드 STA 보장과 HiDPI 물리 픽셀 변환(`DIP * Scale`)만 맞추면 됨 |
-| Linux 백엔드 (`ggwd v0.2.2`) | `GGWD_PLATFORM=auto`(기본값)는 `DISPLAY`가 함께 있는 하이브리드 세션(XWayland 포함)에서 **X11**, `DISPLAY`가 없는 순수 Wayland 세션에서 **네이티브 Wayland**를 선택 | X11 단일 가정 불가. 특히 인프로세스 GTK는 `ggwd` 이벤트 루프·Xlib 스레드·EGL 컨텍스트와 충돌 위험이 크므로 프로세스 격리 또는 오프스크린 전략을 우선 검토해야 함 |
-| `ggui` 프레임·합성 (`v0.19.2`) | `drawWhole` 외에 스크롤 국소 렌더링(`containedDamage`), 애니메이션 부분 렌더링(`drawPartial`), 변경 없음 스킵(`skipFrame`) 동작. 팝업(`PopupWidget`)은 `Canvas.Overlay`로 최상단에 페인트되고, 입력 영역은 `in.regions`(`hitRegion` 슬라이스)에 페인트 순서대로 기록됨 | Mako의 20여 개 모달·팔레트·토스트([view.go](../../internal/app/gui/view.go))와 `PopupWidget`이 모두 GPU 캔버스에 그려짐. `in.regions` 순서와 `focusScope`를 이용하면 **프레임워크가 WebView 가림 여부를 자동 판별**할 수 있음 |
-| Mako 워크스페이스 & 터널 | 탭은 세션 외에 `doc\x00`, `diff\x00`, `ptab\x00` 접두사로 구분. `isOpenTransient`([workspace.go](../../internal/app/gui/workspace.go))가 윈도우 로컬 탭을 CRDT 동기화 대상에서 제외. `openWeb(node, raw)`([tunnel.go](../../internal/app/gui/tunnel.go))가 원격 `localhost` 포트를 로컬 루프백으로 자동 포워딩 | 브라우저 탭(`web\x00`)은 `isOpenTransient`로 분류해 동적 터널 포트·로컬 주소가 다른 기기 CRDT를 오염시키지 않게 하고, `openWeb`과 직결해 원격 개발 서버를 즉시 인앱 프리뷰로 연결 가능 |
+| Linux 백엔드 (`ggwd v0.8.2`) | `GGWD_PLATFORM=auto`(기본값)는 `WAYLAND_DISPLAY`(또는 `WAYLAND_SOCKET`)가 있으면 `DISPLAY`가 함께 있는 하이브리드 세션(XWayland 포함)에서도 **네이티브 Wayland**를 선택(`waylandDefaultInHybrid = true`, `internal/glfw/platform_linbsd.go`). **X11**은 Wayland가 없는 세션, Wayland 초기화 실패 시 폴백, `GGWD_PLATFORM=x11` 지정 시에만 선택 | X11 단일 가정 불가. 최신 GNOME/KDE 기본 세션 대부분은 `PlatformWayland`로 동작한다. 특히 인프로세스 GTK는 `ggwd` 이벤트 루프·Xlib 스레드·EGL 컨텍스트와 충돌 위험이 크므로 프로세스 격리 또는 오프스크린 전략을 우선 검토해야 함 |
+| `ggui` 프레임·합성 (`v0.30.0`) | `drawWhole` 외에 스크롤 국소 렌더링(`containedDamage`), 애니메이션 부분 렌더링(`drawPartial`), 변경 없음 스킵(`skipFrame`) 동작. 팝업(`PopupWidget`)은 `Canvas.Overlay`로 최상단에 페인트되고, 입력 영역은 `in.regions`(`hitRegion` 슬라이스)에 페인트 순서대로 기록됨 | Mako의 20여 개 모달·팔레트·토스트([view.go](../../internal/app/gui/view.go))와 `PopupWidget`이 모두 GPU 캔버스에 그려짐. `in.regions` 순서와 `focusScope`를 이용하면 **프레임워크가 WebView 가림 여부를 자동 판별**할 수 있음 |
+| Mako 워크스페이스 & 터널 | 탭은 세션 외에 `file\x00`(문서), `diff\x00`, `ptab\x00`, `new\x00`(실행 탭) 접두사로 구분. `keptTab`([difftab.go](../../internal/app/gui/difftab.go))이 윈도우 로컬 탭을 CRDT에 쓰는 레이아웃(`workspaceDocNow`)에서 제외하고, `isOpenTransient`([workspace.go](../../internal/app/gui/workspace.go))는 원격 레이아웃을 반영할 때 아직 열려 있는 로컬 탭을 유지(`restoreTransientTabs`). `openWeb(node, raw)`([tunnel.go](../../internal/app/gui/tunnel.go))는 원격 노드의 루프백 URL만 로컬 루프백으로 자동 포워딩하고, 이 기기(`onThisMachine`)의 URL, 비루프백 URL, 전송 불가 노드는 모두 `openExternal`로 OS 브라우저에 넘김 | 브라우저 탭(`web\x00`)은 `keptTab` / `isOpenTransient`로 분류해 동적 터널 포트·로컬 주소가 다른 기기 CRDT를 오염시키지 않게 하고, `openWeb`과 직결해 원격 개발 서버를 즉시 인앱 프리뷰로 연결 가능 |
 | 아티팩트 계획과의 경계 | [artifacts-plan.md](artifacts-plan.md)에서 일반 개발 서버/파일 미리보기(Browser pane)와 버전 관리되는 Isolated artifact viewer를 구분함 | 본 계획의 WebView 인프라를 공유하되, **일반 브라우저 프로필(영속 세션)**과 **격리 뷰어 프로필(비영속·무권한 샌드박스)**을 컨트롤러 옵션 수준에서 분리 설계함 |
 
 ---
@@ -129,6 +129,7 @@ type WebViewController struct {
    - `clipped != r`이면서 부분 클리핑이 네이티브 뷰로 표현 불가능한 경우(비직사각형/라운딩 마스크 등; 일반 직사각형 스크롤 클리핑은 컨테이너 뷰 클리핑으로 처리 가능)
 3. **`drawPartial` 및 `skipFrame` 처리**:
    - `drawPartial`은 시그널·레이아웃·입력 전달 변화가 없는 순수 타이머/모션 프레임에서만 실행된다(`window_draw.go`). 직전 `drawWhole`에서 기록된 슬롯 목록을 유지하되, 모션에 의해 상위 오버레이(`PopupWidget` 퇴장 애니메이션 등)가 진행 중인 동안에는 `motion`이 살아 있으므로 `occluded` 상태가 안전하게 유지된다.
+   - 스크롤이 담는 프레임(`containedDamage`, `window_draw.go`)도 같은 방식으로 다룬다. 이 경로에서는 스크롤 컨테이너 안의 WebView 위치가 `drawWhole` 없이 바뀌므로, 이 프레임에 다시 기록된 슬롯으로 커밋하고 기록되지 않은 슬롯은 직전 값을 유지한다.
    - 직전 프레임에는 마운트되어 있었으나 이번 `drawWhole`에서 마운트 해제된(탭 전환, 패널 접힘, 설정 페이지 진입) WebView는 즉시 `SetVisible(false)`로 전환한다(인스턴스는 파괴하지 않고 숨김 유지).
 4. **배치 커밋 (`syncNativeViews`)**:
    - 이전 커밋 상태 `(parentWindow, rectPx, clipPx, visible)`와 비교해 **실제 변경이 있는 뷰만 묶어서 단 한 번의 `ggwd.RunOnMainThread`** 호출로 반영한다. 유휴 프레임에서는 메인 스레드 왕복이 0회다.
@@ -228,9 +229,11 @@ Linux는 `ggwd v0.2.2`부터 X11과 네이티브 Wayland 두 백엔드가 공존
 
 | 환경 / 단계 | 구현 방식 | 동작 및 트레이드오프 |
 | --- | --- | --- |
-| **1단계: `PlatformX11`** (기본 `GGWD_PLATFORM=auto`의 GNOME/KDE XWayland 하이브리드 세션 포함) | **Out-of-Process Helper (`mako-webview` 모드)** + XEmbed(`GtkPlug` / `XReparentWindow`) | 별도 프로세스에서 GTK3 + `libwebkit2gtk-4.1.so.0` 정식 메인 루프를 구동하고 `native.Handle(nw)` X11 창 아래 자식 XWindow로 임베드. `mako-gui`와 로컬 Unix 파이프(JSON-RPC)로 URL·단축키·스냅샷 통신. **프로세스 크래시·루프 충돌 완전 격리** |
-| **1단계: `PlatformWayland`** (XWayland 없는 순수 Wayland 세션) | **보조 창(`ExportWaylandHandle`) 또는 외부 브라우저 폴백** + 선택적 X11 전환 안내 | 순수 Wayland에서는 인라인 임베드 대신 `native.ExportWaylandHandle`로 부모를 연결한 독립 `mako-webview` 보조 창으로 열거나 XDG Desktop Portal `OpenURI`로 위임 |
+| **1단계: `PlatformX11`** (Wayland가 없는 X11 세션, Wayland 초기화 실패 시 폴백, `GGWD_PLATFORM=x11` 지정 시) | **Out-of-Process Helper (`mako-webview` 모드)** + XEmbed(`GtkPlug` / `XReparentWindow`) | 별도 프로세스에서 GTK3 + `libwebkit2gtk-4.1.so.0` 정식 메인 루프를 구동하고 `native.Handle(nw)` X11 창 아래 자식 XWindow로 임베드. `mako-gui`와 로컬 Unix 파이프(JSON-RPC)로 URL·단축키·스냅샷 통신. **프로세스 크래시·루프 충돌 완전 격리** |
+| **1단계: `PlatformWayland`** (`WAYLAND_DISPLAY`가 있는 세션. 기본 `GGWD_PLATFORM=auto`에서는 XWayland가 함께 있는 GNOME/KDE 하이브리드 세션 포함) | **보조 창(`ExportWaylandHandle`) 또는 외부 브라우저 폴백** + 선택적 X11 전환 안내 | 순수 Wayland에서는 인라인 임베드 대신 `native.ExportWaylandHandle`로 부모를 연결한 독립 `mako-webview` 보조 창으로 열거나 XDG Desktop Portal `OpenURI`로 위임 |
 | **2단계 (장기 통합): X11 & Wayland 공통** | **WPE WebKit (`libwpe-1.0` + `wpebackend-fdo`) 오프스크린 DMA-BUF / EGLImage → `ggfx` 텍스처** | GTK 위젯 계층 없이 웹 프레임을 GPU 텍스처로 직접 가져와 `ggui` 캔버스에 합성. **Airspace 문제 0, X11/Wayland/Remote 완벽 통합**. 단, 배포판별 `wpewebkit` 패키지 보급률과 `ggfx/host` 외부 텍스처 임포트 API 확장이 선행되어야 하므로 2단계 목표로 둠 |
+
+`ggwd`의 `auto` 기본값이 하이브리드 세션에서도 Wayland를 선택하므로(`waylandDefaultInHybrid = true`), 1단계에서 대부분의 Linux 사용자는 인라인 임베드가 아닌 `PlatformWayland` 행의 보조 창 또는 외부 브라우저 경로를 보게 된다. 2단계의 우선순위는 이 점을 고려해 재검토한다.
 
 Linux 패키지(`ggui.toml`의 `recommends_deb` / `recommends_rpm`)에는 `libwebkit2gtk-4.1-0` / `webkit2gtk4.1`을 하드 의존성(`Depends`)이 아닌 권장 의존성(`Recommends`)으로 추가하여, 헤드리스/미설치 환경에서도 `mako-gui` 실행 자체는 절대 실패하지 않도록 한다.
 
@@ -249,8 +252,11 @@ Linux 패키지(`ggui.toml`의 `recommends_deb` / `recommends_rpm`)에는 `libwe
 - **탭 식별자**: `const webTabPrefix = "web\x00"` (`web\x00<nanoid>`).
 - **상태 구조 (`webTab`)**:
   - `ID`, `OriginNode`(터널 원본 노드 ID, 로컬이면 `""`), `RawURL`(터널 변환 전 원본 URL), `TunnelPort`(원격 포트), `ProjectKey` / `Root`(탭 그룹핑 기준), `Ctrl *ggui.WebViewController`.
-- **CRDT 동기화 제외 (`isOpenTransient`)**:
-  - [workspace.go](../../internal/app/gui/workspace.go)의 `isOpenTransient(id)`에 `isWebTab(id)`를 추가하여 **메시 CRDT(`WorkspaceState.Layouts`)에는 동기화하지 않는다.**
+- **CRDT 동기화 제외 (`keptTab` / `isOpenTransient`)**:
+  - `diff\x00` / `ptab\x00` 탭과 같은 세 지점에 `isWebTab(id)`를 추가하여 **메시 CRDT(`WorkspaceState.Layouts`)에는 동기화하지 않는다.**
+    - [difftab.go](../../internal/app/gui/difftab.go)의 `keptTab(id)`: `workspaceDocNow`가 CRDT에 쓰는 레이아웃에서 제외.
+    - [workspace.go](../../internal/app/gui/workspace.go)의 `isOpenTransient(id)`: 원격 레이아웃 반영 시 열린 탭 유지. 접두사만이 아니라 `m.layout.diffInfo` / `pluginTabInfo`처럼 탭이 아직 열려 있는지 조회한다(예: `m.layout.webTabInfo(id)`).
+    - [difftab.go](../../internal/app/gui/difftab.go)의 `bringBack(id)`: 되돌아온 레이아웃의 탭은 아직 열려 있을 때만 다시 표시.
   - 이유: 브라우저 탭은 노드 종속 루프백 주소(`http://localhost:5173`)나 동적 할당된 로컬 터널 포트를 가리키는 경우가 대부분이어서, 다른 기기/안드로이드로 탭 ID를 그대로 복제하면 깨진 페이지가 열린다.
   - 대신 로컬 창 상태 파일(`$MAKO_HOME/browser-tabs.json`)에 `(SpaceID, Context, OriginNode, RawURL)`을 저장해 같은 기기에서 재시작 시 탭과 필요 터널을 복원한다.
 - **기존 탭 수명주기 연결**:
@@ -277,8 +283,9 @@ Linux 패키지(`ggui.toml`의 `recommends_deb` / `recommends_rpm`)에는 `libwe
   - 우측 액션: 확대/축소 리셋, DevTools 열기(` F12` / `Cmd+Opt+I`), 외부 기본 브라우저로 열기 버튼
   - 하단 2px 로딩 진행률 바(`Progress()`)
 - **`openWeb(node, raw)` ([tunnel.go](../../internal/app/gui/tunnel.go)) 확장**:
-  - 터미널 링크([termlinks.go](../../internal/app/gui/termlinks.go))나 채팅 마크다운 링크 클릭 시 호출되는 `openWeb`에 환경설정 `OpenLinksIn: "in-app" | "loopback-only" | "external"`을 도입한다.
+  - 터미널 링크([termlinks.go](../../internal/app/gui/termlinks.go))나 채팅·문서 마크다운 링크([mdhost.go](../../internal/app/gui/mdhost.go)) 클릭 시 호출되는 `openWeb`에 환경설정 `OpenLinksIn: "in-app" | "loopback-only" | "external"`을 도입한다.
   - 기본값 추천은 **`"loopback-only"`**: 로컬/원격 세션이 띄운 개발 서버(`localhost`, `127.0.0.1`, `0.0.0.0`, `.localhost`)는 자동으로 터널링 후 Mako 인앱 브라우저 탭으로 열고, 일반 외부 웹 링크(`github.com` 등)는 사용자의 OS 기본 브라우저(기존 로그인 세션·확장 프로그램 보유)로 연다(`Cmd/Alt`+클릭으로 반대 동작 선택 가능).
+  - 현재 `openWeb`은 이 기기의 루프백 URL을 터널 없이 바로 `openExternal`로 넘기므로, 인앱으로 열려면 터널 분기 앞에 로컬 노드용 인앱 분기를 새로 추가해야 한다. 루프백 판별은 기존 `openforward.IsLoopbackHost`(`localhost`, `.localhost`, 루프백·미지정 IP)를 그대로 쓴다.
 
 ### 5.4 데이터 저장소 격리 및 보안 경계 ([artifacts-plan.md](artifacts-plan.md) 정합성)
 
@@ -310,7 +317,7 @@ Linux 패키지(`ggui.toml`의 `recommends_deb` / `recommends_rpm`)에는 `libwe
    - `purego/objc` 기반 `WKWebView` 생성·배치·리페어런팅·스냅샷·델리게이트·`performKeyEquivalent:`·`setInspectable:` 구현.
    - `ggui` 단독 예제 앱에서 팝오버·모달·창 분리·애니메이션 겹침 검증.
 3. **Phase 3 — Mako 브라우저 탭 · 블록 · 터널 통합 (`mako` 저장소)**
-   - `ggui.toml` ATS 설정 추가, `web\x00` 탭(`isOpenTransient` 포함), `mako.browser` 레이아웃 블록, 네비게이션 바 위젯, `tunnel.go`의 `openWeb`(`loopback-only` 기본값) 연동, 탭 suspend/discard 정책 구현.
+   - `ggui.toml` ATS 설정 추가, `web\x00` 탭(`keptTab` / `isOpenTransient` / `bringBack` 포함), `mako.browser` 레이아웃 블록, 네비게이션 바 위젯, `tunnel.go`의 `openWeb`(`loopback-only` 기본값) 연동, 탭 suspend/discard 정책 구현.
 4. **Phase 4 — Windows `WebView2` 백엔드 (`ggui` 저장소)**
    - 레지스트리 기반 `EmbeddedBrowserWebView.dll` 순수 Go 로더, COM vtable 이벤트 바인딩, `add_AcceleratorKeyPressed`, `CapturePreview`, HiDPI 스케일 전환(모니터 간 드래그 이동 포함) 구현.
 5. **Phase 5 — Linux `mako-webview` Helper (X11) 및 Wayland 폴백 (`ggui` / `mako`)**
@@ -332,4 +339,4 @@ Linux 패키지(`ggui.toml`의 `recommends_deb` / `recommends_rpm`)에는 `libwe
 4. **플랫폼 실기기 스모크 매트릭스**:
    - macOS (Retina + 외장 1x 모니터 간 창 이동, `TitlebarHidden`, HTTP 로컬 서버 ATS 통과 여부)
    - Windows 11 (`125%` / `150%` DPI 배율 모니터 간 이동, WebView2 미설치 가상환경 폴백)
-   - Linux (GNOME/KDE 기본 하이브리드 XWayland 세션 `GGWD_PLATFORM=auto` 및 `GGWD_PLATFORM=wayland` 강제 모드 각각의 폴백 동작)
+   - Linux (GNOME/KDE 기본 하이브리드 세션의 `GGWD_PLATFORM=auto`(Wayland 선택) 및 `GGWD_PLATFORM=x11` 강제 모드 각각의 동작)
