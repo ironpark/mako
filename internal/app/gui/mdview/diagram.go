@@ -38,7 +38,7 @@ func diagramCodeVisible(v Image, showCode bool) bool {
 
 // diagram is a diagram block: img, as the host draws it, or block, its
 // code.
-func (r *mdRenderer) diagram(index int, img *ggui.StateValue[Image], block func() ggui.Widget, src string, selectable bool, lang string) ggui.Widget {
+func (r *mdRenderer) diagram(index int, img *ggui.StateValue[Image], block func(withCopy bool) ggui.Widget, src string, selectable bool, lang string) ggui.Widget {
 	code := r.fold(false)
 	var view *ggui.StateValue[DiagramView]
 	if host, ok := r.host.(diagramViewHost); ok {
@@ -60,10 +60,10 @@ func (r *mdRenderer) diagram(index int, img *ggui.StateValue[Image], block func(
 			return widget.Box(ui.Spinner()).Pad(8)
 		case !v.Ready():
 			if v.Err == "" {
-				return block()
+				return block(true)
 			}
 			why := widget.Text(v.Err).Size(12).Color(skin.DiffRemoved).Selectable()
-			return widget.Column(block(), why).Gap(6).Stretch()
+			return widget.Column(block(true), why).Gap(6).Stretch()
 		}
 		return ggui.View(code, func(showCode bool) ggui.Widget {
 			label := i18n.T("Code")
@@ -76,7 +76,7 @@ func (r *mdRenderer) diagram(index int, img *ggui.StateValue[Image], block func(
 				return widget.Row(append([]ggui.Widget{toggle, widget.Expanded(widget.EmptyBox())}, buttons...)...).Gap(6).Align(widget.AlignCenter)
 			}
 			if showCode {
-				return widget.Column(bar(copyButton), block()).Gap(4).Stretch()
+				return widget.Column(bar(copyButton), block(false)).Gap(4).Stretch()
 			}
 			width := diagramButton("move-horizontal", i18n.T("Fit to width"), func() { signal.Set(view, DiagramView{width: true}) })
 			body := ggui.View(view, func(state DiagramView) ggui.Widget {

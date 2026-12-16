@@ -7,12 +7,14 @@ package mdview
 
 import (
 	"cmp"
+	"context"
 	"html"
 	"image/color"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -714,17 +716,24 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 		closed := fenced != nil && r.fenceClosed(fenced)
 		return r.math(strings.TrimSpace(src), closed, func() ggui.Widget { return r.code(n, "") })
 	}
-	buildBlock := func() (ggui.Widget, bool) {
+	buildBlock := func(withCopy bool) (ggui.Widget, bool) {
 		text := r.host.Code(index, src, lang)
 		_, selectable := text.(*widget.RichTextWidget)
-		w := widget.Box(skin.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Gutter()).
+		padRight := 14.0
+		if withCopy {
+			padRight = 40
+		}
+		var w ggui.Widget = widget.Box(skin.Scroll(widget.Padding(text, 12, padRight, 2, 14)).Horizontal().Gutter()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
+		if withCopy {
+			w = surface.Widget(&codeOverlay{child: w, corner: copyCodeOverlay(trimmed), inset: 6})
+		}
 		return w, selectable
 	}
 	if lang != "" {
 		if img := r.host.Diagram(src, lang); img != nil {
-			block := func() ggui.Widget {
-				w, _ := buildBlock()
+			block := func(withCopy bool) ggui.Widget {
+				w, _ := buildBlock(withCopy)
 				return w
 			}
 			selectable := false
@@ -734,9 +743,68 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 			return r.diagram(index, img, block, trimmed, selectable, lang)
 		}
 	}
-	w, selectable := buildBlock()
+	w, selectable := buildBlock(true)
 	r.noteText(trimmed, selectable)
 	return w
+}
+
+// codeOverlay paints corner over child's top-right inside inset without
+// inflating child's height or intercepting text selection on the code area.
+type codeOverlay struct {
+	child, corner ggui.Widget
+	inset         float64
+	cornerSize    ggui.Size
+}
+
+func (c *codeOverlay) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	size := ggui.MeasureWidget(c.child, cs, env)
+	c.cornerSize = ggui.MeasureWidget(c.corner, ggui.Loose(size), env)
+	return size
+}
+
+func (c *codeOverlay) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(c.child, r)
+	if r.Size.W < c.cornerSize.W+2*c.inset || r.Size.H < c.cornerSize.H {
+		return
+	}
+	top := min(c.inset, (r.Size.H-c.cornerSize.H)/2)
+	at := ggui.Pt(r.Origin.X+r.Size.W-c.cornerSize.W-c.inset, r.Origin.Y+max(0, top))
+	dst.Paint(c.corner, ggui.Rct(at, c.cornerSize))
+}
+
+func copyCodeOverlay(src string) ggui.Widget {
+	copied := ggui.State(0)
+	return ggui.View(copied, func(epoch int) ggui.Widget {
+		done := epoch > 0
+		glyph := "copy"
+		col := color.Color(skin.Muted)
+		tip := i18n.T("Copy code")
+		if done {
+			glyph = "check"
+			col = skin.DiffAdded
+			tip = i18n.T("Copied")
+		}
+		btn := ui.ButtonWith(iconset.Icon(glyph).Size(12.5).Color(col), func(turn ggui.UI) {
+			ggui.CurrentClipboard().Write(src)
+			next := turn.Peek(copied) + 1
+			turn.Set(copied, next)
+			turn.Async(next, func(ctx context.Context, _ int) (struct{}, error) {
+				t := time.NewTimer(1500 * time.Millisecond)
+				defer t.Stop()
+				select {
+				case <-t.C:
+				case <-ctx.Done():
+				}
+				return struct{}{}, nil
+			}, func(u ggui.UI, _ struct{}, _ error) {
+				if u.Peek(copied) == next {
+					u.Set(copied, 0)
+				}
+			})
+		}).Ghost().Pad(4).Radius(5).Name(tip)
+		pill := widget.Box(btn).Fill(skin.Surface2).Border(1, skin.Border).Radius(6)
+		return ui.Tooltip(pill, tip)
+	})
 }
 
 // listMarks are a list's bullets, by how deep it is nested.

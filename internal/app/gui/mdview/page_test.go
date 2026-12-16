@@ -128,3 +128,28 @@ func TestMarkdownLinkClickAndCmdClick(t *testing.T) {
 		t.Fatalf("second plain click: opened=%v external=%v", host.opened, host.external)
 	}
 }
+
+func TestCodeBlockCopyOverlayButton(t *testing.T) {
+	code := "fmt.Println(\"hello\")\nfmt.Println(\"world\")"
+	src := "Before.\n\n```go\n" + code + "\n```\n\nAfter.\n"
+	p := ggui.NewProbe(Page(Base{}, src), ggui.Sz(800, 500))
+	defer p.Close()
+	p.Frame()
+
+	btn, ok := p.Semantics().Find(ggui.RoleButton, "Copy code")
+	if !ok {
+		t.Fatal("missing Copy code overlay button on code block")
+	}
+	if btn.Rect.Size.W <= 0 || btn.Rect.Size.H <= 0 {
+		t.Fatalf("invalid copy button rect: %+v", btn.Rect)
+	}
+	p.Click(btn.Rect.Center())
+	p.Frame()
+
+	if got := p.Clipboard().Read(); got != code {
+		t.Fatalf("clipboard = %q, want %q", got, code)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "Copied"); !ok {
+		t.Fatal("copy overlay button did not transition to Copied state")
+	}
+}

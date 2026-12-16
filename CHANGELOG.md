@@ -2,7 +2,7 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
-## [Unreleased]
+## [v0.28.0] — 2026-12-16
 
 ### Chat
 
@@ -10,10 +10,11 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Use the list button above a conversation to override the default for that chat. Expand a summary to inspect individual calls.
 - Search loaded tool calls and their output in the main chat with `⌘F` or `Ctrl+F`. Prefix the query with `tool:`, as in `tool:go test`. Each matching call appears once, even in Ghost. Closing search restores the selected view.
 - Removed redundant tooltips from the model and effort selectors.
+- Copy any code block in chat or Markdown pages from the button in its top-right corner.
 
 ### Appearance
 
-- Window and session images can now appear over text and controls. Enable **Overlay** to adjust the image opacity and choose from eight blend modes. Images stay behind the interface by default.
+- Window and session backgrounds now support colour overlays as well as image overlays over text and controls, with adjustable opacity and eight blend modes. Images stay behind the interface by default.
 - Animated SVG (SMIL and CSS `@keyframes`), animated GIF, and animated WebP images now play smoothly in Markdown pages, chat thumbnails and attachments, the Files preview pane, and the zoomable image viewer. Playback pauses automatically when scrolled offscreen or under reduced-motion settings.
 - Upgraded `ggui` to `v0.31.0` and switched WebP decoding to pure-Go `go-webp/v2`.
 
