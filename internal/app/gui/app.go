@@ -66,7 +66,7 @@ func Run(cfg *config.Config, addr string) error {
 		TitlebarHidden: titlebarHidden,
 		TrafficLights:  trafficLights(),
 		IdleMotion:     idleMotion,
-	}, func() ggui.Widget { return skin.ScrollControls(build(m)) })
+	}, func() ggui.Widget { return build(m) })
 	app.SetIdleMotion(idleMotion)
 	m.app = app
 	if err := app.SingleInstance(instanceID(addr), func(platform.Launch) {
@@ -456,6 +456,8 @@ type windowAppearance struct {
 	fonts           fontEnvSig
 }
 
+// Keep the theme outside input and scroll handlers. ggui reads the root
+// environment for the window clear color and for overlays.
 func (m *model) themed(child ggui.Widget) ggui.Widget {
 	return ggui.WithEnv(func(env ggui.Env) ggui.Env {
 		a := signal.Get(m.appearance)
@@ -464,5 +466,5 @@ func (m *model) themed(child ggui.Widget) ggui.Widget {
 			With(ggui.TextScaleKey, a.scale).
 			With(fontEnvKey, a.fonts).
 			With(ggui.ReducedMotionKey, a.reduced)
-	}, child)
+	}, skin.ScrollControls(child))
 }

@@ -946,7 +946,7 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 			return ref.Key, ""
 		})
 		signal.OnCleanup(closed)
-		return skin.ScrollControls(detachedPaneRoot(m, ref, func() { w.Close() }))
+		return detachedPaneRoot(m, ref, func() { w.Close() })
 	})
 	if err != nil {
 		closed()
@@ -1299,7 +1299,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			}
 			closed()
 		})
-		return skin.ScrollControls(spaceWindowRoot(m, sw))
+		return spaceWindowRoot(m, sw)
 	})
 	if err != nil {
 		closed()

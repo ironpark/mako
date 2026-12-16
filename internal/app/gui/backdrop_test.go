@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"image"
 	"image/color"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,10 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func TestBackdropPlacesAsACSSBackgroundDoes(t *testing.T) {
@@ -93,6 +97,30 @@ func TestASoftenedBackdropIsPlacedAsTheImageIs(t *testing.T) {
 		want, got := placed(sharp(), b), placed(softImage(path, b.Fit == "repeat"), b)
 		if got != want {
 			t.Errorf("%+v: softened it is placed at %v, the image at %v", b, got, want)
+		}
+	}
+}
+
+// Transparent image pixels and margins expose the window's own clear color.
+func TestWindowBackdropSurfaceFollowsTheme(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	defer m.shutdown()
+	path := filepath.Join(t.TempDir(), "transparent.png")
+	if err := writePNG(path, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	signal.Update(m.Prefs, func(p prefs) prefs {
+		p.WindowBackdrop = backdrop{Image: path, Opacity: 0.55, MarginX: 100}.normalized()
+		return p
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(800, 600))
+	defer p.Close()
+	for _, pal := range []skin.Palette{skin.Dark, skin.Light} {
+		signal.Set(m.appearance, windowAppearance{theme: skin.Theme(pal), scale: 1})
+		p.Frame()
+		if got := color.RGBAModel.Convert(p.SurfaceEnv().Background()); got != pal.Surface0 {
+			t.Errorf("%s window background = %v, want %v", pal.Name, got, pal.Surface0)
 		}
 	}
 }
