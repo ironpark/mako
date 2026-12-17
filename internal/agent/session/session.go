@@ -1141,7 +1141,7 @@ func (s *Session) holdApprovalLocked(a *protocol.Approval, event *LifecycleEvent
 func (s *Session) FinishApproval(seq int64, id string, status protocol.AgentStatus) {
 	s.mu.Lock()
 	defer s.unlockLifecycle(nil)
-	if s.statusSeq == seq && s.approval.GetId() == id {
+	if s.state != protocol.StateExited && s.approval != nil && s.statusSeq == seq && s.approval.GetId() == id {
 		s.clearApprovalLocked()
 		s.status, s.statusAt = status, time.Now()
 		s.recomputeLocked(s.statusAt)

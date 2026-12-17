@@ -1020,12 +1020,11 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 		cur := s.records[id]
 		base := tx.baseRecords[id]
 		if cur != nil {
-			var baseMetaRev, baseCPSeq, baseProvRev, baseRestRev uint64
+			var baseMetaRev, baseProvRev, baseRestRev uint64
+			var baseCP *TurnCheckpoint
 			if base != nil {
 				baseMetaRev = base.Meta.Rev
-				if base.Checkpoint != nil {
-					baseCPSeq = base.Checkpoint.Seq
-				}
+				baseCP = base.Checkpoint
 				baseProvRev = base.Provider.Rev
 				baseRestRev = base.Restore.Rev
 			}
@@ -1033,10 +1032,14 @@ func (s *Store) Commit(fn func(*Tx) error) error {
 			if !tx.metaTouched[id] && cur.Meta.Rev > baseMetaRev {
 				nextRec.Meta = cur.Meta
 			}
-			// Preserve concurrent independent Checkpoint updates.
-			if !tx.checkpointTouched[id] && cur.Checkpoint != nil && cur.Checkpoint.Seq > baseCPSeq {
-				cp := *cur.Checkpoint
-				nextRec.Checkpoint = &cp
+			// Preserve concurrent independent Checkpoint updates (including equal-Seq
+			// replacements and Seq==0 initial checkpoints).
+			if !tx.checkpointTouched[id] && cur.Checkpoint != nil {
+				if baseCP == nil || cur.Checkpoint.Seq > baseCP.Seq ||
+					(cur.Checkpoint.Seq == baseCP.Seq && *cur.Checkpoint != *baseCP) {
+					cp := *cur.Checkpoint
+					nextRec.Checkpoint = &cp
+				}
 			}
 			// Preserve concurrent live Provider updates when Tx did not own Provider.
 			if !tx.providerTouched[id] && cur.Provider.Rev > baseProvRev {

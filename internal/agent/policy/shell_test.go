@@ -54,6 +54,8 @@ func TestShellRulesReadAsBashDoes(t *testing.T) {
 	}
 	for _, line := range []string{
 		"git status # ; rm -rf ~",
+		"git status\n# trailing line comment",
+		"# comment only",
 		"GIT_PAGER='sh -c id' git status",
 		"git status $HOME",
 		"git status ${x}",

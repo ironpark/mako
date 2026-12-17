@@ -208,19 +208,18 @@ func (s *Store) RunBindConversation(r *Run, upd ConversationUpdate) (bool, error
 // the dual-phase Run sink:
 //   - If runs[id] != r: returns false.
 //   - If Phase == PhaseStarting: stages into r.stagedNames.
-//   - If Phase == PhaseLive: updates Record.Meta and flushes via coalesced Update.
+//   - If Phase == PhaseLive: updates Record.Meta via COW Commit (serialized with
+//     SetName, CommitMeta, and SetTitles under commitMu).
 func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 	if r == nil {
 		return false
 	}
-	var flushGen uint64
 	s.mu.Lock()
 	if s.runs[r.sessionID] != r || !execAllowsBootstrapLocked(r) {
 		s.mu.Unlock()
 		return false
 	}
-	switch r.persist.Phase {
-	case PhaseStarting:
+	if r.persist.Phase == PhaseStarting {
 		changed := false
 		if autoTitle != "" && (!r.stagedNames.AutoTitleSet || r.stagedNames.AutoTitle != autoTitle) {
 			r.stagedNames.AutoTitleSet = true
@@ -237,39 +236,56 @@ func (s *Store) RunSetAgentTitle(r *Run, autoTitle, title string) bool {
 		}
 		s.mu.Unlock()
 		return true
-	case PhaseLive:
-		cur, ok := s.records[r.sessionID]
-		if !ok {
-			s.mu.Unlock()
-			return false
-		}
-		next := cur.Clone()
-		changed := false
-		if autoTitle != "" && next.Meta.AutoTitle != autoTitle {
-			next.Meta.AutoTitle = autoTitle
-			changed = true
-		}
-		if title != "" && next.Meta.Title != title {
-			next.Meta.Title = title
-			changed = true
-		}
-		if changed {
-			next.Meta.Rev++
-			s.records[r.sessionID] = next
-			s.journalGen++
-			flushGen = s.journalGen
-		}
-		s.mu.Unlock()
-		if flushGen > 0 {
-			if err := s.flushJournal(flushGen); err != nil {
-				s.logger().Warn("sessions: agent title not saved", "session", r.sessionID, "err", err)
-			}
-		}
-		return true
-	default:
-		s.mu.Unlock()
+	}
+	phase := r.persist.Phase
+	s.mu.Unlock()
+	if phase != PhaseLive {
 		return false
 	}
+
+	accepted := false
+	if err := s.Commit(func(tx *Tx) error {
+		curRun, ok := tx.Run(r.sessionID)
+		if !ok || curRun != r {
+			return nil
+		}
+		s.mu.RLock()
+		allowed := s.runs[r.sessionID] == r && execAllowsBootstrapLocked(r)
+		s.mu.RUnlock()
+		if !allowed {
+			return nil
+		}
+		rp, ok := tx.RunPersist(r.sessionID)
+		if !ok || rp.Phase != PhaseLive {
+			return nil
+		}
+		cur, ok := tx.nextRecords[r.sessionID]
+		if !ok || cur == nil {
+			return nil
+		}
+		accepted = true
+		changed := (autoTitle != "" && cur.Meta.AutoTitle != autoTitle) ||
+			(title != "" && cur.Meta.Title != title)
+		if !changed {
+			return nil
+		}
+		rec := tx.mutRecord(r.sessionID)
+		if autoTitle != "" {
+			rec.Meta.AutoTitle = autoTitle
+		}
+		if title != "" {
+			rec.Meta.Title = title
+		}
+		rec.Meta.Rev++
+		rec.Rev++
+		tx.metaTouched[r.sessionID] = true
+		tx.dirty = true
+		return nil
+	}); err != nil {
+		s.logger().Warn("sessions: agent title not saved", "session", r.sessionID, "err", err)
+		return false
+	}
+	return accepted
 }
 
 // RunSetExec durably updates r's persisted ExecState via COW Commit.
@@ -297,37 +313,45 @@ func (s *Store) RunSetPhaseAndExec(r *Run, phase RunPhase, fn func(*ExecState)) 
 }
 
 // RunAckHandoff clears Record.Outbox.PendingHandoff (if equal to expected) and
-// Outbox.ForceFresh when r is the active PhaseLive Run.
+// Outbox.ForceFresh via COW Commit when r is the active PhaseLive Run.
 func (s *Store) RunAckHandoff(r *Run, expected string) bool {
 	if r == nil {
 		return false
 	}
-	var flushGen uint64
-	s.mu.Lock()
-	if s.runs[r.sessionID] != r || r.persist.Phase != PhaseLive || !execAllowsBootstrapLocked(r) {
-		s.mu.Unlock()
-		return false
-	}
-	cur, ok := s.records[r.sessionID]
-	if !ok {
-		s.mu.Unlock()
-		return false
-	}
-	if cur.Outbox.PendingHandoff == expected {
-		next := cur.Clone()
-		next.Outbox.PendingHandoff = ""
-		next.Outbox.ForceFresh = false
-		s.records[r.sessionID] = next
-		s.journalGen++
-		flushGen = s.journalGen
-	}
-	s.mu.Unlock()
-	if flushGen > 0 {
-		if err := s.flushJournal(flushGen); err != nil {
-			s.logger().Warn("sessions: handoff ack not saved", "session", r.sessionID, "err", err)
+	accepted := false
+	if err := s.Commit(func(tx *Tx) error {
+		curRun, ok := tx.Run(r.sessionID)
+		if !ok || curRun != r {
+			return nil
 		}
+		s.mu.RLock()
+		allowed := s.runs[r.sessionID] == r && execAllowsBootstrapLocked(r)
+		s.mu.RUnlock()
+		if !allowed {
+			return nil
+		}
+		rp, ok := tx.RunPersist(r.sessionID)
+		if !ok || rp.Phase != PhaseLive {
+			return nil
+		}
+		cur, ok := tx.nextRecords[r.sessionID]
+		if !ok || cur == nil {
+			return nil
+		}
+		accepted = true
+		if cur.Outbox.PendingHandoff == expected && (cur.Outbox.PendingHandoff != "" || cur.Outbox.ForceFresh) {
+			rec := tx.mutRecord(r.sessionID)
+			rec.Outbox.PendingHandoff = ""
+			rec.Outbox.ForceFresh = false
+			rec.Rev++
+			tx.dirty = true
+		}
+		return nil
+	}); err != nil {
+		s.logger().Warn("sessions: handoff ack not saved", "session", r.sessionID, "err", err)
+		return false
 	}
-	return true
+	return accepted
 }
 
 // SetName durably updates Record.Meta.Name via COW Commit (independent of Lease).
@@ -355,26 +379,24 @@ func (s *Store) CommitMeta(id string, fn func(*Meta) bool) (*Record, bool, error
 	return out, changed, err
 }
 
-// SetTitles updates Record.Meta via coalesced Update (independent of Lease).
-// fn receives a mutable copy of Meta and returns true if it changed Meta.
+// SetTitles updates Record.Meta via COW Commit (independent of Lease),
+// serializing under commitMu with SetName and CommitMeta so concurrent renames
+// and title updates never lose updates. fn receives a mutable copy of Meta and
+// returns true if it changed Meta.
 func (s *Store) SetTitles(id string, fn func(*Meta) bool) bool {
-	changed := false
-	s.Update(func(records map[string]*Record) bool {
-		cur, ok := records[id]
-		if !ok {
-			return false
+	var changed bool
+	err := s.Commit(func(tx *Tx) error {
+		if _, ok := tx.nextRecords[id]; !ok {
+			return nil
 		}
-		meta := cur.Meta
-		if !fn(&meta) {
-			return false
-		}
-		meta.Rev = cur.Meta.Rev + 1
-		next := cur.Clone()
-		next.Meta = meta
-		records[id] = next
-		changed = true
-		return true
+		var err error
+		_, changed, err = tx.UpdateMeta(id, fn)
+		return err
 	})
+	if err != nil {
+		s.logger().Warn("sessions: titles not saved", "session", id, "err", err)
+		return false
+	}
 	return changed
 }
 

@@ -58,24 +58,40 @@ func (r *shellReader) add(c string) {
 // already, and says whether it is simple, those it runs that way too.
 func (r *shellReader) read(line string, depth int) (simple bool) {
 	simple = true
+	walkStmt := func(st *syntax.Stmt) {
+		if !plainStmt(st) {
+			simple = false
+		}
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if _, ok := n.(*syntax.Comment); ok {
+				simple = false
+			}
+			if call, ok := n.(*syntax.CallExpr); ok && len(call.Args) > 0 && !r.call(line, call, depth) {
+				simple = false
+			}
+			return true
+		})
+	}
 	for _, lang := range shellLangs {
 		p := syntax.NewParser(syntax.Variant(lang), syntax.KeepComments(true))
+		if f, err := p.Parse(strings.NewReader(line), ""); err == nil {
+			if len(f.Last) > 0 {
+				simple = false
+			}
+			for _, st := range f.Stmts {
+				walkStmt(st)
+			}
+			continue
+		}
 		// A shell runs each line it read before one it cannot read, so
 		// the statements read before an error are read as well.
-		for st, err := range p.StmtsSeq(strings.NewReader(line)) {
+		simple = false
+		ep := syntax.NewParser(syntax.Variant(lang), syntax.KeepComments(true))
+		for st, err := range ep.StmtsSeq(strings.NewReader(line)) {
 			if err != nil {
-				simple = false
 				break
 			}
-			if !plainStmt(st) {
-				simple = false
-			}
-			syntax.Walk(st, func(n syntax.Node) bool {
-				if call, ok := n.(*syntax.CallExpr); ok && len(call.Args) > 0 && !r.call(line, call, depth) {
-					simple = false
-				}
-				return true
-			})
+			walkStmt(st)
 		}
 	}
 	return simple
