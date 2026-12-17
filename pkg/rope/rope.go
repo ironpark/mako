@@ -231,17 +231,26 @@ type Point struct {
 }
 
 // OffsetToPoint converts a byte offset to a Point (Row, Col).
+// Out-of-bounds offsets are clamped to [0, Len()].
 func (r *Rope) OffsetToPoint(offset int) Point {
+	offset = min(max(offset, 0), r.Len())
 	row := r.LineOf(offset)
 	start := r.LineStart(row)
-	return Point{Row: row, Col: max(offset-start, 0)}
+	return Point{Row: row, Col: offset - start}
 }
 
 // PointToOffset converts a Point (Row, Col) to a byte offset.
+// Out-of-bounds rows and columns are clamped to the nearest valid offset.
 func (r *Rope) PointToOffset(pt Point) int {
 	start := r.LineStart(pt.Row)
 	end := r.LineEnd(pt.Row)
-	return min(start+max(pt.Col, 0), end)
+	if pt.Col <= 0 {
+		return start
+	}
+	if pt.Col >= end-start {
+		return end
+	}
+	return start + pt.Col
 }
 
 // Line returns the text of row (0-indexed), without trailing newline.

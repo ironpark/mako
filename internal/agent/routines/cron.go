@@ -39,11 +39,17 @@ func ParseSchedule(expr string) (Schedule, error) {
 	lower := strings.ToLower(raw)
 	switch {
 	case lower == "@hourly":
-		return ParseSchedule("0 * * * *")
+		parsed, err := ParseSchedule("0 * * * *")
+		parsed.raw = raw
+		return parsed, err
 	case lower == "@daily" || lower == "@midnight":
-		return ParseSchedule("0 0 * * *")
+		parsed, err := ParseSchedule("0 0 * * *")
+		parsed.raw = raw
+		return parsed, err
 	case lower == "@weekly":
-		return ParseSchedule("0 0 * * 0")
+		parsed, err := ParseSchedule("0 0 * * 0")
+		parsed.raw = raw
+		return parsed, err
 	case strings.HasPrefix(lower, "@every "):
 		durStr := strings.TrimSpace(raw[len("@every "):])
 		d, err := time.ParseDuration(durStr)
@@ -98,7 +104,7 @@ func (s Schedule) Interval() time.Duration { return s.interval }
 // since the Unix epoch.
 func (s Schedule) Matches(t time.Time) bool {
 	if s.interval > 0 {
-		return t.Unix()/60%int64(s.interval/time.Minute) == 0
+		return t.Truncate(time.Minute).Unix()/60%int64(s.interval/time.Minute) == 0
 	}
 	return s.minute[t.Minute()] &&
 		s.hour[t.Hour()] &&
@@ -124,6 +130,9 @@ func (s Schedule) Next(after time.Time) time.Time {
 	if s.interval > 0 {
 		step := s.interval
 		rem := time.Duration(t.Unix()%int64(step/time.Second)) * time.Second
+		if rem < 0 {
+			rem += step
+		}
 		if rem == 0 {
 			return t
 		}
@@ -205,8 +214,11 @@ func parseFieldBounded(expr string, minVal, maxVal, stepMax int, dst []bool) err
 				hi = v
 			}
 		}
-		for v := lo; v <= hi; v += step {
+		for v := lo; ; v += step {
 			dst[v] = true
+			if v > hi-step {
+				break
+			}
 		}
 	}
 	return nil

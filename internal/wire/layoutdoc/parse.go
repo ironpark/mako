@@ -263,6 +263,19 @@ func retireNode(n *Node, present map[string]bool) *Node {
 	if len(n.Children) == 0 {
 		return n
 	}
+	if n.Kind != KindStack {
+		kids := make([]*Node, 0, len(n.Children))
+		for _, c := range n.Children {
+			if r := retireNode(c, present); r != nil {
+				kids = append(kids, r)
+			}
+		}
+		if len(kids) == 0 {
+			return nil
+		}
+		n.Children = kids
+		return n
+	}
 	chosen := n.Active
 	var chosenBlock string
 	if chosen >= 0 && chosen < len(n.Children) {

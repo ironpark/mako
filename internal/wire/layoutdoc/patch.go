@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 )
 
 // A patch is a list of small changes to a document by node ID, applied in
@@ -92,12 +93,12 @@ func (d *Doc) apply(op Op) error {
 		case (op.Size == nil) == (op.Grow == nil):
 			return errors.New("give size or grow, one of them")
 		case op.Size != nil:
-			if *op.Size <= 0 {
+			if math.IsNaN(*op.Size) || math.IsInf(*op.Size, 0) || *op.Size <= 0 {
 				return errors.New("size is not above 0")
 			}
 			n.Size, n.Grow = *op.Size, 0
 		default:
-			if *op.Grow <= 0 {
+			if math.IsNaN(*op.Grow) || math.IsInf(*op.Grow, 0) || *op.Grow <= 0 {
 				return errors.New("grow is not above 0")
 			}
 			n.Size, n.Grow, n.Collapsible = 0, *op.Grow, false
