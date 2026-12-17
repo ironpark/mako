@@ -454,8 +454,8 @@ func (a *fakeACPV2Agent) runPrompt(sid acp2.SessionID, msgID acp2.MessageID, pro
 			State:     optional.Of(acp2.NewStateUpdate(acp2.StateUpdateIdle{Value: acp2.NewIdleStateUpdate(acp2.IdleStateUpdateEndTurn{})})),
 		}))
 		send(acp2.NewSessionUpdate(acp2.SessionUpdateUsageUpdate{
-			Used: 1500,
-			Size: 128000,
+			Used: optional.Of[uint64](1500),
+			Size: optional.Of[uint64](128000),
 			Cost: optional.Of(acp2.Cost{Amount: 0.012, Currency: "USD"}),
 		}))
 		send(acp2.NewSessionUpdate(acp2.SessionUpdatePromptSuggestionsUpdate{

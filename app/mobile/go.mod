@@ -3,7 +3,7 @@ module github.com/ironpark/mako/app/mobile
 go 1.27.4
 
 require (
-	github.com/ironpark/homun v0.5.0
+	github.com/ironpark/homun v0.6.0
 	github.com/ironpark/mako v0.0.0
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca
 )
@@ -16,9 +16,9 @@ require (
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/grandcat/zeroconf v1.0.0 // indirect
 	github.com/ironpark/keychain v0.1.1 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/miekg/dns v1.1.74 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect

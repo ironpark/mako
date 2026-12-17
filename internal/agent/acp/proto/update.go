@@ -532,7 +532,7 @@ func NormalizeV2Update(params *acp2.UpdateSessionNotification) (SessionUpdate, b
 		if cost := u.GetCost(); cost != nil && strings.EqualFold(cost.Currency, "USD") {
 			costUSD = cost.Amount
 		}
-		upd.Body = UsageUpdate{Used: u.Used, Size: u.Size, CostUSD: costUSD}
+		upd.Body = UsageUpdate{Used: u.GetUsed(), Size: u.GetSize(), CostUSD: costUSD}
 	case acp2.SessionUpdateNotice:
 		upd.Body = NoticeUpdate{Title: u.Title, Description: u.GetDescription()}
 	case acp2.SessionUpdateCompactionUpdate:

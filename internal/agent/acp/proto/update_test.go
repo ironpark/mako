@@ -274,8 +274,8 @@ func TestUpdateV1V2Parity(t *testing.T) {
 			v2: &acp2.UpdateSessionNotification{
 				SessionID: "s1",
 				Update: acp2.NewSessionUpdate(acp2.SessionUpdateUsageUpdate{
-					Used: 1200,
-					Size: 8000,
+					Used: optional.Of[uint64](1200),
+					Size: optional.Of[uint64](8000),
 					Cost: optional.Of(acp2.Cost{Amount: 0.42, Currency: "USD"}),
 				}),
 			},
@@ -294,8 +294,8 @@ func TestUpdateV1V2Parity(t *testing.T) {
 			v2: &acp2.UpdateSessionNotification{
 				SessionID: "s1",
 				Update: acp2.NewSessionUpdate(acp2.SessionUpdateUsageUpdate{
-					Used: 10,
-					Size: 100,
+					Used: optional.Of[uint64](10),
+					Size: optional.Of[uint64](100),
 					Cost: optional.Of(acp2.Cost{Amount: 9.9, Currency: "EUR"}),
 				}),
 			},

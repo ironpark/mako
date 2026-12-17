@@ -5,42 +5,42 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261210223134-d57564527312
+	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261217034202-e79d8af59aee
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
 	github.com/go-git/go-billy/v5 v5.9.2
-	github.com/go-git/go-git/v5 v5.19.4
+	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/gosuda/elegant-mermaid v0.0.0-20261205032748-de93064fa5b6
+	github.com/gosuda/elegant-mermaid v0.0.0-20261216075912-6ca123645c6d
 	github.com/gosuda/go-ahp v0.2.0
 	github.com/grandcat/zeroconf v1.0.0
-	github.com/ironpark/acp-go v0.8.0
+	github.com/ironpark/acp-go v0.9.0
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
-	github.com/ironpark/ggfx v0.13.0
-	github.com/ironpark/ggui v0.31.0
-	github.com/ironpark/ggwd v0.9.1
+	github.com/ironpark/ggfx v0.14.0
+	github.com/ironpark/ggui v0.32.0
+	github.com/ironpark/ggwd v0.10.0
 	github.com/ironpark/gostty v0.1.0
-	github.com/ironpark/homun v0.5.0
+	github.com/ironpark/homun v0.6.0
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.14.0
-	github.com/ironpark/svgx v0.2.0
+	github.com/ironpark/svgx v0.2.1
 	github.com/ironpark/wasmtime-pure-go v0.51.4
 	github.com/kevinburke/ssh_config v1.6.0
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/kolesa-team/go-webp/v2 v2.1.0
 	github.com/microsoft/agent-host-protocol/clients/go v1.1.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/sergi/go-diff v1.4.5
-	github.com/yuin/goldmark v1.8.7
+	github.com/yuin/goldmark v1.8.8
 	github.com/yuin/goldmark-emoji v1.0.6
-	github.com/zalando/go-keyring v0.2.8
+	github.com/zalando/go-keyring v0.2.9
 	github.com/zkrebbekx/dot2svg v0.1.1
 	github.com/zkrebbekx/go-mermaid v0.1.6
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
