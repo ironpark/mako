@@ -2,6 +2,20 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.28.2] — 2026-12-17
+
+### Reliability & Security
+
+- Shell policy checks now treat trailing-line and comment-only commands as non-simple so allow rules never auto-approve commented lines.
+- Session approval completion now requires an active approval on a running session, preventing empty-ID completion calls from altering idle or exited session status.
+- Serialized concurrent session title updates and handoff acknowledgements through the store commit path, and preserved concurrent same-sequence and initial checkpoints across disk writes.
+- Hardened cron routine scheduling against large-step integer overflow, preserved shorthand schedule strings (`@hourly`, `@daily`, `@weekly`), and fixed pre-1970 `@every` alignment.
+- Fixed layout document parsing when retiring blocks inside rows or columns, rejected `NaN`/`Inf` resize values in patches, and clamped out-of-bounds rope offsets and columns safely.
+
+### Dependencies
+
+- Upgraded `acp-go` to `v0.9.0` (including ACP v2 optional usage patches), `ggui` to `v0.32.0` (CLI `v0.25.0`), `ggfx` to `v0.14.0`, `ggwd` to `v0.10.0`, `homun` to `v0.6.0`, `svgx` to `v0.2.1`, and other Go dependencies.
+
 ## [v0.28.1] — 2026-12-17
 
 ### Android
@@ -88,7 +102,10 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.27.1...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.28.2...HEAD
+[v0.28.2]: https://github.com/ironpark/mako/releases/tag/v0.28.2
+[v0.28.1]: https://github.com/ironpark/mako/releases/tag/v0.28.1
+[v0.28.0]: https://github.com/ironpark/mako/releases/tag/v0.28.0
 [v0.27.1]: https://github.com/ironpark/mako/releases/tag/v0.27.1
 [v0.27.0]: https://github.com/ironpark/mako/releases/tag/v0.27.0
 [v0.26.1]: https://github.com/ironpark/mako/releases/tag/v0.26.1
