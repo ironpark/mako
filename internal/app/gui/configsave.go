@@ -134,6 +134,11 @@ func canonicalAgentRow(r agentDraft) agentDraft {
 	if !r.IsProfile && r.Sandbox == agentspec.SandboxOff {
 		r.Sandbox = ""
 	}
+	if normMode, err := agentspec.NormalizeMCPMode(r.MCPMode); err == nil {
+		r.MCPMode = normMode
+	} else {
+		r.MCPMode = strings.ToLower(strings.TrimSpace(r.MCPMode))
+	}
 
 	if !r.IsProfile {
 		r.Protocol = strings.ToLower(strings.TrimSpace(r.Protocol))

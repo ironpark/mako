@@ -62,6 +62,8 @@ type agentDraft struct {
 	// Sandbox is the workspace sandbox sessions run in: "" for none (agent)
 	// or the agent's (profile), "workspace", or "off" (profile).
 	Sandbox string
+	// MCPMode overrides the global agent_mcp_mode ("", "tools", "hybrid", "code").
+	MCPMode string
 	// Protocol selects how Mako communicates with the agent: "" (PTY) or "acp".
 	Protocol string
 	// ACPVersion, ACPTransport, ACPEndpoint, ACPAllowFS, ACPAllowTerminal, and
@@ -213,6 +215,7 @@ func draftLaunchSpec(r agentDraft) (agentspec.Agent, error) {
 	a := agentspec.Agent{
 		Command:  command,
 		Sandbox:  sb,
+		MCPMode:  normDraftMCPMode(r.MCPMode),
 		Protocol: protoMode,
 	}
 	var transport string
@@ -311,6 +314,7 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			ClaudeAgentsMDFallback: boolOptionString(a.Claude.AgentsMDFallback),
 			ClaudeAutoMemory:       boolOptionString(a.Claude.AutoMemory),
 			Sandbox:                strings.TrimSpace(a.Sandbox),
+			MCPMode:                normDraftMCPMode(a.MCPMode),
 			Protocol:               strings.ToLower(strings.TrimSpace(a.Protocol)),
 		}
 		if a.ACP != nil {
@@ -354,6 +358,7 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 				ClaudeAgentsMDFallback: boolOptionString(p.Claude.AgentsMDFallback),
 				ClaudeAutoMemory:       boolOptionString(p.Claude.AutoMemory),
 				Sandbox:                strings.TrimSpace(p.Sandbox),
+				MCPMode:                normDraftMCPMode(p.MCPMode),
 			}
 			if p.ContextServers != nil {
 				d.PickServers, d.Servers = true, strings.Join(*p.ContextServers, "\n")
@@ -473,6 +478,7 @@ func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, conf
 			Permission:  perm,
 			Claude:      claudeSettingsFromDraft(r),
 			Sandbox:     strings.TrimSpace(r.Sandbox),
+			MCPMode:     normDraftMCPMode(r.MCPMode),
 		}
 		if !r.AllowAgent {
 			off := false
@@ -1077,17 +1083,81 @@ func agentSyncCard(m *model) ggui.Widget {
 	))
 }
 
+var agentMCPModeOptions = []string{
+	agentspec.MCPModeTools,
+	agentspec.MCPModeHybrid,
+	agentspec.MCPModeCode,
+}
+
+func normDraftMCPMode(raw string) string {
+	if norm, err := agentspec.NormalizeMCPMode(raw); err == nil {
+		return norm
+	}
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+func agentMCPModeLabel(mode string) string {
+	switch mode {
+	case agentspec.MCPModeTools:
+		return T("Tools (default)")
+	case agentspec.MCPModeHybrid:
+		return T("Hybrid (Tools + Code Mode)")
+	case agentspec.MCPModeCode:
+		return T("Code Mode")
+	default:
+		return mode
+	}
+}
+
+func (m *model) setAgentMCPMode(mode string) {
+	norm, err := agentspec.NormalizeMCPMode(mode)
+	if err != nil || norm == "" {
+		norm = agentspec.MCPModeTools
+	}
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.AgentMCPMode = norm
+		doc.MarkSection("agent_mcp_mode")
+		return config.MergeReport{}, nil
+	})
+	if err != nil {
+		if m.toaster != nil {
+			m.toaster.Push(ui.Toast(T("Could not save settings"), fmt.Sprintf("%v", err)).Destructive())
+		}
+		return
+	}
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
+}
+
 func builtinMCPCard(m *model) ggui.Widget {
 	on := ggui.Bind(func(read ggui.Read) bool {
 		return read.Get(m.ext.MCPServers)["mako"].On()
 	}, func(turn ggui.UI, v bool) {
 		m.setMCPServerEnabled("mako", v)
 	})
-	return card(row(
-		T("Built-in Mako MCP"),
-		T("Give supported agents built-in tools to spawn teammates, exchange messages, show UI blocks and propose layouts. Changes apply immediately to running sessions unless a profile overrides MCP servers."),
-		ui.Switch(on, "").Name(T("Built-in Mako MCP")),
-	))
+	modeBind := ggui.Bind(func(read ggui.Read) string {
+		return agentspec.EffectiveMCPMode(read.Get(m.settings.AgentMCPMode), "", "")
+	}, func(_ ggui.UI, v string) {
+		m.setAgentMCPMode(v)
+	})
+	mcpDisabled := ggui.Derived(func(read ggui.Read) bool {
+		return !read.Get(m.ext.MCPServers)["mako"].On()
+	})
+	return card(
+		row(
+			T("Built-in Mako MCP"),
+			T("Give supported agents built-in tools to spawn teammates, exchange messages, show UI blocks and propose layouts. Changes apply immediately to running sessions unless a profile overrides MCP servers."),
+			ui.Switch(on, "").Name(T("Built-in Mako MCP")),
+		),
+		row(
+			T("Built-in Mako MCP mode"),
+			T("Choose whether Mako exposes discrete MCP tools, both discrete tools and QuickJS Code Mode (hybrid), or only Code Mode (search_mako_api + run_mako_script) for lower token overhead and scripted multi-step workflows."),
+			ui.Select(modeBind).Options(agentMCPModeOptions).Format(agentMCPModeLabel).Name(T("Built-in Mako MCP mode")).
+				BindDisabled(mcpDisabled),
+		),
+	)
 }
 
 // agentEntry is an agent's row of the draft and its profiles' after it.
@@ -1334,6 +1404,7 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 		claudeSettingsSection(m, a.ID, a.Agent, a.Agent, false),
 		acpProtocolSection(m, a.ID, a.Agent, mono),
 		sandboxSection(m, a.ID, a.Agent, false),
+		mcpModeSection(m, a.ID, a.Agent, false),
 		executionSwitches(m, a.ID, a.Agent, false),
 		advancedOptionsSection(m, a, a.Agent, mono, false, showCommand, advancedOpen),
 	)
@@ -1495,6 +1566,7 @@ func profileCardWithState(m *model, p agentDraft, mono ggui.TextStyle, advancedO
 		fastModeSection(m, id, p.Agent, target, true),
 		claudeSettingsSection(m, id, p.Agent, target, true),
 		sandboxSection(m, id, target, true),
+		mcpModeSection(m, id, target, true),
 		executionSwitches(m, id, target, true),
 		profileServers(m, id, target),
 		advancedOptionsSection(m, p, target, mono, true, false, advancedOpen),
@@ -2057,6 +2129,35 @@ func sandboxSection(m *model, id int, target string, isProfile bool) ggui.Widget
 		).Gap(10).Align(widget.AlignCenter),
 		warnBanner,
 	).Gap(8).Stretch()).
+		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+}
+
+func mcpModeOptionLabel(mode string, isProfile bool) string {
+	if mode == "" {
+		if isProfile {
+			return T("Inherit from agent")
+		}
+		return T("Inherit from global")
+	}
+	return agentMCPModeLabel(mode)
+}
+
+func mcpModeSection(m *model, id int, target string, isProfile bool) ggui.Widget {
+	options := []string{"", agentspec.MCPModeTools, agentspec.MCPModeHybrid, agentspec.MCPModeCode}
+	bind := m.agentField(id, func(d *agentDraft) *string { return &d.MCPMode })
+	if v := signal.Peek(bind); v != "" && !slices.Contains(options, v) {
+		options = append(options, v)
+	}
+	choose := ui.Select(bind).Options(options).Format(func(s string) string {
+		return mcpModeOptionLabel(s, isProfile)
+	}).Name(Tf("%s MCP mode", target))
+	return widget.Box(widget.Row(
+		widget.Expanded(widget.Column(
+			widget.Text(T("MCP exposure mode")).Size(12.5).Weight(ggui.WeightMedium),
+			muted(widget.Text(T("Override the global Built-in Mako MCP mode for sessions of this agent or profile.")).Size(11.5)),
+		).Gap(2).Stretch()),
+		widget.Box(choose).Width(200),
+	).Gap(10).Align(widget.AlignCenter)).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 

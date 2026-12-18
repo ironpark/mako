@@ -787,6 +787,20 @@ func (d *Daemon) addCodeModeTools(server *sdk.Server, peer *agentPeer) {
 			Self:       self,
 			Host:       host,
 		})
+		if d.log != nil {
+			var errKind string
+			if res.Error != nil {
+				errKind = string(res.Error.Kind)
+			}
+			d.log.Info("agent code mode script finished",
+				"session", peer.id,
+				"ok", res.OK,
+				"duration_ms", res.DurationMs,
+				"host_calls", res.HostCalls,
+				"images", len(res.Images),
+				"error_kind", errKind,
+			)
+		}
 		payload, _ := json.Marshal(res)
 		content := make([]sdk.Content, 0, 1+len(res.Images))
 		content = append(content, &sdk.TextContent{Text: string(payload)})

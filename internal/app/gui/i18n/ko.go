@@ -1778,6 +1778,15 @@ var catalogKo = gguii18n.Catalog{
 		// Built-in Mako MCP
 		"Built-in Mako MCP": "내장 Mako MCP",
 		"Give supported agents built-in tools to spawn teammates, exchange messages, show UI blocks and propose layouts. Changes apply immediately to running sessions unless a profile overrides MCP servers.": "지원되는 에이전트에 팀원 생성, 메시지 교환, UI 블록 표시 및 레이아웃 제안 도구를 제공합니다. 프로필에서 MCP 서버를 별도 지정하지 않는 한 변경 사항은 실행 중인 세션에 즉시 반영됩니다.",
+		"Built-in Mako MCP mode": "내장 Mako MCP 모드",
+		"Choose whether Mako exposes discrete MCP tools, both discrete tools and QuickJS Code Mode (hybrid), or only Code Mode (search_mako_api + run_mako_script) for lower token overhead and scripted multi-step workflows.": "Mako가 개별 MCP 도구만 노출할지, 개별 도구와 QuickJS Code Mode를 함께 노출할지(하이브리드), 또는 토큰 절감과 스크립트 기반 다단계 워크플로를 위해 Code Mode(search_mako_api + run_mako_script)만 노출할지 선택합니다.",
+		"Tools (default)":            "도구 모드 (기본)",
+		"Hybrid (Tools + Code Mode)": "하이브리드 (도구 + 코드 모드)",
+		"Code Mode":                  "코드 모드",
+		"Inherit from global":        "전역 설정 따름",
+		"MCP exposure mode":          "MCP 노출 모드",
+		"Override the global Built-in Mako MCP mode for sessions of this agent or profile.": "이 에이전트 또는 프로필 세션에 적용할 전역 내장 Mako MCP 모드를 재정의합니다.",
+		"%s MCP mode": "%s MCP 모드",
 
 		// Meta Prompts UI, dry-run preview, trust modal, migration, and mako.* completions
 		"Select":               "선택 목록",

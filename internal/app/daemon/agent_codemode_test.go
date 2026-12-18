@@ -11,12 +11,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/qngg/typescript"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codemode"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -418,5 +420,186 @@ func TestAgentCodeModeSecurityMatrix(t *testing.T) {
 	})
 	if err != nil || !secRes.IsError {
 		t.Fatalf("expected secrets.request without window to fail cleanly: err=%v res=%+v", err, secRes)
+	}
+}
+
+func TestAgentCodeModeProfilePrecedence(t *testing.T) {
+	d, parent := projectMCPDaemon(t)
+	ctx := context.Background()
+	dir := parent.Info().GetProject()
+	agentName := parent.Info().GetAgent()
+
+	// Start a session with an explicit profile so we can test profile > agent > global precedence.
+	_, cleanup := d.projectAgents.server(ctx, "", "prof-sess", "")
+	t.Cleanup(cleanup)
+	profSess, err := session.Start(session.Spec{
+		ID:      "prof-sess",
+		NodeID:  d.config().NodeID,
+		Agent:   agentName,
+		Profile: "coder",
+		Project: dir,
+		Command: []string{"sh", "-c", "sleep 30"},
+		Cols:    40,
+		Rows:    6,
+	})
+	if err != nil {
+		t.Fatalf("session.Start: %v", err)
+	}
+	t.Cleanup(func() { profSess.Close() })
+	d.sessions.add(profSess)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "prof-sess",
+		Def: sessionstore.Definition{
+			NodeID:  d.config().NodeID,
+			Agent:   agentName,
+			Profile: "coder",
+		},
+		Place: sessionstore.Place{Project: dir},
+	})
+	peer := d.projectAgents.activate(profSess)
+	if peer == nil {
+		t.Fatal("activate prof-sess returned nil")
+	}
+
+	// Global=tools, Agent=hybrid, Profile=code -> effective must be code.
+	_ = d.updateConfigFile(func(c *config.Config) {
+		c.AgentMCPMode = agentspec.MCPModeTools
+		if c.Agents == nil {
+			c.Agents = map[string]agentspec.Agent{}
+		}
+		a := c.Agents[agentName]
+		a.MCPMode = agentspec.MCPModeHybrid
+		a.Profiles = []agentspec.Profile{{Name: "coder", MCPMode: agentspec.MCPModeCode}}
+		c.Agents[agentName] = a
+	})
+	if got := d.sessionMCPMode(peer); got != agentspec.MCPModeCode {
+		t.Fatalf("profile override = %q, want %q", got, agentspec.MCPModeCode)
+	}
+
+	// Clear profile override -> inherits Agent=hybrid.
+	_ = d.updateConfigFile(func(c *config.Config) {
+		a := c.Agents[agentName]
+		a.Profiles = []agentspec.Profile{{Name: "coder", MCPMode: ""}}
+		c.Agents[agentName] = a
+	})
+	if got := d.sessionMCPMode(peer); got != agentspec.MCPModeHybrid {
+		t.Fatalf("agent fallback = %q, want %q", got, agentspec.MCPModeHybrid)
+	}
+
+	// Clear agent override -> inherits Global=tools.
+	_ = d.updateConfigFile(func(c *config.Config) {
+		a := c.Agents[agentName]
+		a.MCPMode = ""
+		c.Agents[agentName] = a
+	})
+	if got := d.sessionMCPMode(peer); got != agentspec.MCPModeTools {
+		t.Fatalf("global fallback = %q, want %q", got, agentspec.MCPModeTools)
+	}
+}
+
+func TestAgentCodeModePluginBridge(t *testing.T) {
+	d := meshDaemon(t, "a")
+	c := dialDaemon(t, d)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	_ = d.updateConfigFile(func(cfg *config.Config) {
+		cfg.AgentMCPMode = agentspec.MCPModeCode
+	})
+	dir := t.TempDir()
+	writePlugin(t, d, "cmplug", map[string]string{
+		"plugin.toml": `id = "cmplug"
+version = "1.0.0"
+publisher = "test"
+api = 2
+entry = "main.js"
+permissions = []
+
+[[contributes.tool]]
+id = "greet"
+description = "Return a greeting"
+scope = "global"
+[contributes.tool.params]
+who = { type = "string" }
+`,
+		"main.js": `export default {
+  activate(m) {
+    m.tools.register("greet", (args) => ({ greeting: "hello " + (args && args.who ? args.who : "world") }));
+  },
+};`,
+	})
+
+	waitFor(t, "cmplug ready", func() bool {
+		list, err := c.Plugins(ctx)
+		p := findPlugin(list.GetPlugins(), "cmplug")
+		return err == nil && p != nil && p.GetState() == protocol.PluginReady
+	})
+
+	_, cleanup := d.projectAgents.server(ctx, "", "plug-sess", "")
+	t.Cleanup(cleanup)
+	s, err := session.Start(session.Spec{
+		ID: "plug-sess", NodeID: d.config().NodeID, Agent: "claude", Project: dir,
+		Command: []string{"sh", "-c", "sleep 30"}, Cols: 40, Rows: 6,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	d.sessions.add(s)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "plug-sess",
+		Def:   sessionstore.Definition{NodeID: d.config().NodeID, Agent: "claude"},
+		Place: sessionstore.Place{Project: dir},
+	})
+	peer := d.projectAgents.activate(s)
+	if peer == nil {
+		t.Fatal("activate plug-sess returned nil")
+	}
+
+	srv, _ := d.newProjectAgentServer(peer, d.agentMCPSnapshot(), true)
+	ct, st := sdk.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	cli := sdk.NewClient(&sdk.Implementation{Name: "test-agent", Version: "1"}, nil)
+	mcpClient, err := cli.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mcpClient.Close() })
+
+	// Call mako.plugins.list() and mako.plugins.call() in one Code Mode script.
+	rawRes, err := mcpClient.CallTool(ctx, &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{Code: `
+			const listed = await mako.plugins.list({ plugin_id: "cmplug" });
+			const out = await mako.plugins.call({
+				plugin_id: "cmplug",
+				tool_id: "greet",
+				args: { who: "mako" },
+			});
+			return { count: listed.tools.length, out };
+		`},
+	})
+	if err != nil || rawRes.IsError {
+		t.Fatalf("mako.plugins bridge failed: err=%v res=%+v", err, rawRes)
+	}
+	var runOut codemode.RunResult
+	if err := json.Unmarshal([]byte(rawRes.Content[0].(*sdk.TextContent).Text), &runOut); err != nil {
+		t.Fatalf("unmarshal RunResult: %v", err)
+	}
+	var val struct {
+		Count int `json:"count"`
+		Out   struct {
+			Greeting string `json:"greeting"`
+		} `json:"out"`
+	}
+	if err := json.Unmarshal(runOut.Value, &val); err != nil {
+		t.Fatalf("unmarshal value: %v (raw=%s)", err, string(runOut.Value))
+	}
+	if val.Count != 1 || val.Out.Greeting != "hello mako" {
+		t.Fatalf("unexpected plugin bridge result: %+v", val)
 	}
 }

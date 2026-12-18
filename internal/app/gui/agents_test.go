@@ -553,6 +553,54 @@ func TestBuiltinMCPToggleAndProfileServersIncludeMako(t *testing.T) {
 	}
 }
 
+func TestBuiltinMCPModeSettingsAndAgentOverrideRoundTrip(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+
+	// Verify the Built-in Mako MCP mode select renders and persists changes.
+	p := ggui.ProbeBuilder(func() ggui.Widget { return builtinMCPCard(m) }, ggui.Sz(700, 260))
+	defer p.Close()
+	p.Frame()
+	if _, ok := p.Find(T("Built-in Mako MCP mode")); !ok {
+		t.Fatalf("missing Built-in Mako MCP mode select:\n%s", p.Semantics().String())
+	}
+
+	m.setAgentMCPMode(agentspec.MCPModeCode)
+	if got := signal.Peek(m.settings.AgentMCPMode); got != agentspec.MCPModeCode {
+		t.Fatalf("settings.AgentMCPMode = %q, want %q", got, agentspec.MCPModeCode)
+	}
+	if m.cfg.AgentMCPMode != agentspec.MCPModeCode {
+		t.Fatalf("m.cfg.AgentMCPMode = %q, want %q", m.cfg.AgentMCPMode, agentspec.MCPModeCode)
+	}
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if loaded.AgentMCPMode != agentspec.MCPModeCode {
+		t.Fatalf("reloaded AgentMCPMode = %q, want %q", loaded.AgentMCPMode, agentspec.MCPModeCode)
+	}
+
+	// Verify agent/profile MCPMode round-trips through draftAgents -> applyAgents.
+	in := map[string]agentspec.Agent{
+		"claude": {
+			MCPMode: agentspec.MCPModeHybrid,
+			Profiles: []agentspec.Profile{
+				{Name: "fast", MCPMode: agentspec.MCPModeCode},
+			},
+		},
+	}
+	got, err := applyAgents(draftAgents(in))
+	if err != nil {
+		t.Fatalf("applyAgents: %v", err)
+	}
+	if got["claude"].MCPMode != agentspec.MCPModeHybrid {
+		t.Fatalf("claude.MCPMode = %q, want %q", got["claude"].MCPMode, agentspec.MCPModeHybrid)
+	}
+	if got["claude"].Profiles[0].MCPMode != agentspec.MCPModeCode {
+		t.Fatalf("claude:fast.MCPMode = %q, want %q", got["claude"].Profiles[0].MCPMode, agentspec.MCPModeCode)
+	}
+}
+
 func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	off := false
@@ -598,7 +646,7 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 			profile = r
 		}
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, agentRow, []agentDraft{profile})) }, ggui.Sz(700, 1600))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Scroll(agentEditor(m, agentRow, []agentDraft{profile})) }, ggui.Sz(700, 1900))
 	defer p.Close()
 	p.Frame()
 

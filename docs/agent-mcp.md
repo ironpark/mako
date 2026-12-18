@@ -521,3 +521,82 @@ sessions in any of its folders on the node list and message each other.
 says which folder it works in. The desktop gives each node's daemon the
 projects' folders there (`set_projects`); a project may also give an agent
 started in one folder its other folders, through the agent's `--add-dir`.
+
+## Code Mode (`agent_mcp_mode`)
+
+By default, Mako's built-in MCP server exposes each built-in operation as a
+discrete MCP tool (`agent_mcp_mode: "tools"`). For lower tool-schema token
+overhead and multi-step scripted workflows, you can opt in to **QuickJS Code
+Mode** globally (`config.json` or **Settings ▸ Agents ▸ Built-in Mako MCP
+mode**) or override it per agent/profile (`mcp_mode`):
+
+```json
+{
+  "agent_mcp_mode": "code",
+  "agents": {
+    "claude": {
+      "mcp_mode": "hybrid",
+      "profiles": [
+        { "name": "planner", "mcp_mode": "code" }
+      ]
+    }
+  }
+}
+```
+
+Mode precedence is `profile.mcp_mode > agent.mcp_mode > agent_mcp_mode > "tools"`:
+
+- `tools` (default): registers only Mako's discrete MCP tools.
+- `hybrid`: registers both discrete MCP tools and the two Code Mode tools
+  (`search_mako_api`, `run_mako_script`).
+- `code`: registers **only** `search_mako_api` and `run_mako_script`, replacing
+  all discrete tool schemas with on-demand API discovery and compact session
+  instructions.
+
+Mode changes apply live to running sessions via `notifications/tools/list_changed`.
+
+### Code Mode tools
+
+- `search_mako_api({ namespace?, query?, detail? })` (read-only): returns
+  session-scoped TypeScript declarations for the frozen `mako.*` API permitted
+  to the calling session. `detail` defaults to `"overview"` (compact namespace
+  and signature index) and accepts `"full"` for complete TypeScript interfaces
+  and field documentation. Namespaces and methods disallowed for the session
+  (for example `browser`, `clients`, and `plugins` in a sandboxed session, or
+  `agents.rename` when `auto_name_sessions` is off) are omitted automatically.
+- `run_mako_script({ code, timeout_ms? })`: transpiles JavaScript or TypeScript
+  input (`qngg/typescript`) and runs it inside an ephemeral QuickJS-in-Wasm VM
+  with top-level `await`, `Promise.all`, frozen `mako.*` host bindings,
+  `mako.self`, `mako.log` / `console.*`, and `mako.attachImage(handle)`. Use
+  `return` to emit a JSON-serializable result.
+
+### `mako.*` namespaces & multimodal attachments
+
+All built-in MCP tools and enabled plugin tools map onto `mako.*` through a
+single unified daemon registry (`agents.*`, `messages.*`, `layout.*`, `ui.*`,
+`browser.*`, `meta.*`, `clients.*`, `secrets.request`, `plugins.{list,call}`).
+
+`mako.browser.screenshot()` keeps raw PNG bytes on the Go host side (capped at
+4 images / 16 MiB per run) and returns a lightweight handle
+(`{ __mako_image_id, mime_type, bytes, tab_id, url, title, width, height }`) to
+QuickJS. Any handle returned in the script's result (at top level or nested) or
+passed to `mako.attachImage(handle)` is automatically promoted to an
+`ImageContent` block on `run_mako_script`'s MCP result.
+
+### Sandbox & resource budgets
+
+Each script runs in a fresh disposable QuickJS WebAssembly instance with no
+timers (`setTimeout`/`setInterval`), filesystem, network, or subprocess
+globals, and enforces:
+
+- **Code size**: max 64 KiB; **Heap / stack**: 64 MiB / 1 MiB.
+- **Dual execution budget**: 5s JS CPU budget (paused while awaiting Go host
+  calls) + 30s default wall-clock timeout (overridable via `timeout_ms`,
+  clamped to `1000..180000` ms).
+- **Host call caps**: max 64 host calls per script, max 8 concurrent host calls
+  via `Promise.all`, max 2 concurrent scripts per session.
+- **Output caps**: max 100 log lines / 16 KiB, max 128 KiB returned JSON.
+- **Security parity**: every host call goes through the same daemon handlers,
+  sandbox floor propagation (`launchgate`), direct-child stop rules, out-of-band
+  secret handles (raw secret bytes never enter QuickJS), and plugin allowlist /
+  scope checks as discrete MCP tools and agent CLIs.
