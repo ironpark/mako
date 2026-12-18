@@ -290,10 +290,7 @@ func (v *Vault) saveIndexLocked() error {
 
 func (v *Vault) writeFileLocked(values map[string]string) error {
 	if len(values) == 0 {
-		if err := os.Remove(v.file); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
+		return fsutil.Remove(v.file)
 	}
 	b, err := json.Marshal(values)
 	if err != nil {

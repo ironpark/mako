@@ -176,8 +176,10 @@ jobs:
             ./internal/agent/routines/... \
             ./internal/agent/session/... \
             ./internal/app/ahp/... \
+            ./internal/app/daemon/sessionstore/... \
             ./internal/app/mobiled/... \
-            ./internal/dev/gitops/...
+            ./internal/dev/gitops/... \
+            ./internal/plugin/store/...
 
       - name: Test mobile module with race detector
         working-directory: app/mobile

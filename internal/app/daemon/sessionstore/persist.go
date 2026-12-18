@@ -510,13 +510,18 @@ func scrubLegacyV1FilesOnDisk(v1Path string) {
 		}
 	}
 	if data, err := os.ReadFile(bakPath); err == nil {
+		bakBytes := data
 		if scrubbed, changed, serr := scrubLegacyV1RequestEnv(data); serr == nil && changed {
-			if fsutil.Write(bakPath, scrubbed) == nil {
-				if _, statErr := os.Stat(shaPath); statErr == nil {
-					sum := sha256.Sum256(scrubbed)
-					shaHex := hex.EncodeToString(sum[:])
-					_ = fsutil.Write(shaPath, []byte(strings.TrimSpace(shaHex)+"  "+V1Filename+"\n"))
-				}
+			if fsutil.Write(bakPath, scrubbed) != nil {
+				return
+			}
+			bakBytes = scrubbed
+		}
+		if shaRaw, serr := os.ReadFile(shaPath); serr == nil {
+			sum := sha256.Sum256(bakBytes)
+			wantLine := hex.EncodeToString(sum[:]) + "  " + V1Filename + "\n"
+			if strings.TrimSpace(string(shaRaw)) != strings.TrimSpace(wantLine) {
+				_ = fsutil.Write(shaPath, []byte(wantLine))
 			}
 		}
 	}

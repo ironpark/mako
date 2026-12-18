@@ -11,7 +11,7 @@ export CGO_ENABLED
 # EXE is the binaries' suffix: .exe on Windows.
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
-.PHONY: build app dev test mutation-gate fmt vet gui-vet hooks proto ratex i18n-check gui-doctor clean
+.PHONY: build app dev test test-homun-inject mutation-gate fmt vet gui-vet hooks proto ratex i18n-check gui-doctor clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
@@ -46,6 +46,16 @@ dev:
 test:
 	go test ./...
 	go test -count=1 ./internal/sys/makoenv
+
+# test-homun-inject runs homun v0.11.0 overlay-injected crash-consistency DST suites.
+# Override HOMUN_CLI=homun when homun v0.11.0+ is already on PATH.
+HOMUN_CLI ?= go run github.com/ironpark/homun/cmd/homun@v0.11.0
+
+test-homun-inject:
+	$(HOMUN_CLI) test -inject=os -tags=homun_inject -count=1 ./pkg/fsutil
+	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/app/daemon/sessionstore -tags=homun_inject -count=1 ./internal/app/daemon/sessionstore
+	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/sys/providervault -tags=homun_inject -count=1 ./internal/sys/providervault
+	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/plugin/store -tags=homun_inject -count=1 ./internal/plugin/store
 
 mutation-gate:
 	go test -v -count=1 -run '^TestPR173SemanticMutationGate$$' ./internal/app/daemon

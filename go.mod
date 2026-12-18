@@ -23,7 +23,7 @@ require (
 	github.com/ironpark/ggui v0.33.0
 	github.com/ironpark/ggwd v0.10.0
 	github.com/ironpark/gostty v0.1.0
-	github.com/ironpark/homun v0.10.0
+	github.com/ironpark/homun v0.11.0
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.14.0
 	github.com/ironpark/svgx v0.3.0

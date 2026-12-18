@@ -3,10 +3,12 @@
 package fsutil
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 )
 
 // Write replaces the file at path with data, through a file of its own
@@ -23,8 +25,17 @@ func WriteMode(path string, data []byte, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // gone once renamed; left behind on an error
-	defer tmp.Close()
+	tmpName := tmp.Name()
+	renamed := false
+	closed := false
+	defer func() {
+		if !closed {
+			_ = tmp.Close()
+		}
+		if !renamed {
+			_ = os.Remove(tmpName)
+		}
+	}()
 	if _, err := tmp.Write(data); err != nil {
 		return err
 	}
@@ -39,7 +50,12 @@ func WriteMode(path string, data []byte, perm fs.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return ReplaceFile(tmp.Name(), path)
+	closed = true
+	if err := ReplaceFile(tmpName, path); err != nil {
+		return err
+	}
+	renamed = true
+	return syncDirDurable(filepath.Dir(path))
 }
 
 // ReplaceFile renames from over to, clearing a read-only destination attribute
@@ -55,15 +71,38 @@ func ReplaceFile(from, to string) error {
 	return err
 }
 
+// Remove deletes path if it exists and syncs its parent directory so a
+// completed deletion cannot resurrect across a power loss.
+func Remove(path string) error {
+	if err := os.Remove(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return syncDirDurable(filepath.Dir(path))
+}
+
 // SyncDir performs a best-effort fsync on dir where supported by the OS.
 func SyncDir(dir string) {
+	_ = syncDirDurable(dir)
+}
+
+func syncDirDurable(dir string) error {
 	if runtime.GOOS == "windows" || dir == "" {
-		return
+		return nil
 	}
 	f, err := os.Open(dir)
 	if err != nil {
-		return
+		return err
 	}
-	_ = f.Sync()
-	_ = f.Close()
+	serr := f.Sync()
+	cerr := f.Close()
+	if serr != nil {
+		if errors.Is(serr, syscall.EINVAL) || errors.Is(serr, syscall.EBADF) || errors.Is(serr, syscall.ENOSYS) || errors.Is(serr, syscall.ENOTSUP) {
+			return nil
+		}
+		return serr
+	}
+	return cerr
 }

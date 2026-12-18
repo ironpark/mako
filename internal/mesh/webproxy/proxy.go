@@ -84,8 +84,16 @@ type Config struct {
 	// DirectDial dials non-loopback external hosts (optional; defaults to net.Dialer).
 	DirectDial DirectDialer
 
+	// ResolveIP resolves external hostnames before direct egress so DNS rebinding
+	// checks can inspect every address. Defaults to net.DefaultResolver.LookupIPAddr.
+	ResolveIP func(ctx context.Context, host string) ([]net.IP, error)
+
 	// DialTimeout bounds each upstream dial attempt. Defaults to 15s.
 	DialTimeout time.Duration
+
+	// Listener optionally supplies a pre-bound listener (e.g. a virtual test
+	// listener). When nil, New listens on 127.0.0.1:0.
+	Listener net.Listener
 }
 
 // Server is an authenticated in-process HTTP/WebSocket/CONNECT proxy bound to
@@ -95,9 +103,10 @@ type Server struct {
 	user string
 	pass string
 
-	ln     net.Listener
-	httpSv *http.Server
-	tr     *http.Transport
+	ln        net.Listener
+	httpSv    *http.Server
+	tr        *http.Transport
+	serveDone chan struct{}
 
 	disconnected atomic.Bool
 	closed       atomic.Bool
@@ -132,9 +141,12 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("webproxy: generate password: %w", err)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, fmt.Errorf("webproxy: listen: %w", err)
+	ln := cfg.Listener
+	if ln == nil {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, fmt.Errorf("webproxy: listen: %w", err)
+		}
 	}
 
 	s := &Server{
@@ -142,6 +154,7 @@ func New(cfg Config) (*Server, error) {
 		user:        user,
 		pass:        pass,
 		ln:          ln,
+		serveDone:   make(chan struct{}),
 		activeConns: make(map[io.Closer]struct{}),
 	}
 	if len(cfg.AllowedPorts) > 0 {
@@ -167,6 +180,7 @@ func New(cfg Config) (*Server, error) {
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	go func() {
+		defer close(s.serveDone)
 		_ = s.httpSv.Serve(ln)
 	}()
 	return s, nil
@@ -261,24 +275,28 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.CloseActiveTunnels()
+	var err error
 	if s.httpSv != nil {
 		_ = s.httpSv.Close()
 	}
 	if s.ln != nil {
-		return s.ln.Close()
+		err = s.ln.Close()
 	}
-	return nil
+	if s.serveDone != nil {
+		<-s.serveDone
+	}
+	return err
 }
 
-func (s *Server) trackConn(c io.Closer) func() {
+func (s *Server) trackConn(c io.Closer, forNode bool) (func(), bool) {
 	if c == nil {
-		return func() {}
+		return func() {}, true
 	}
 	s.mu.Lock()
-	if s.closed.Load() {
+	if s.closed.Load() || (forNode && s.disconnected.Load()) {
 		s.mu.Unlock()
 		_ = c.Close()
-		return func() {}
+		return func() {}, false
 	}
 	s.activeConns[c] = struct{}{}
 	s.mu.Unlock()
@@ -287,7 +305,7 @@ func (s *Server) trackConn(c io.Closer) func() {
 		delete(s.activeConns, c)
 		s.mu.Unlock()
 		_ = c.Close()
-	}
+	}, true
 }
 
 // authenticate validates Proxy-Authorization: Basic <base64(user:pass)>.
@@ -432,19 +450,32 @@ func (s *Server) dialDirectSafe(ctx context.Context, host string, port int) (net
 		}
 		return s.cfg.DirectDial(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
 	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
+	var resolved []net.IP
+	if s.cfg.ResolveIP != nil {
+		var err error
+		resolved, err = s.cfg.ResolveIP(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		resolved = make([]net.IP, 0, len(ips))
+		for _, ipa := range ips {
+			resolved = append(resolved, ipa.IP)
+		}
 	}
-	if len(ips) == 0 {
+	if len(resolved) == 0 {
 		return nil, fmt.Errorf("no addresses for %s", host)
 	}
 	var allowed []net.IP
-	for _, ipa := range ips {
-		if isDisallowedExternalIP(ipa.IP) {
-			return nil, fmt.Errorf("host %s resolved to disallowed loopback IP %s", host, ipa.IP)
+	for _, ip := range resolved {
+		if isDisallowedExternalIP(ip) {
+			return nil, fmt.Errorf("host %s resolved to disallowed loopback IP %s", host, ip)
 		}
-		allowed = append(allowed, ipa.IP)
+		allowed = append(allowed, ip)
 	}
 	var lastErr error
 	for _, ip := range allowed {
@@ -501,7 +532,11 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upstream unavailable: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	cleanupUp := s.trackConn(upstream)
+	cleanupUp, ok := s.trackConn(upstream, route.kind == routeNodeTunnel)
+	if !ok {
+		http.Error(w, "upstream unavailable: bound node disconnected", http.StatusBadGateway)
+		return
+	}
 	defer cleanupUp()
 
 	hj, ok := w.(http.Hijacker)
@@ -513,7 +548,10 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	cleanupClient := s.trackConn(clientConn)
+	cleanupClient, ok := s.trackConn(clientConn, route.kind == routeNodeTunnel)
+	if !ok {
+		return
+	}
 	defer cleanupClient()
 
 	if _, err := io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
@@ -589,7 +627,11 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request, route res
 		http.Error(w, "upstream unavailable: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	cleanupUp := s.trackConn(upstream)
+	cleanupUp, ok := s.trackConn(upstream, route.kind == routeNodeTunnel)
+	if !ok {
+		http.Error(w, "upstream unavailable: bound node disconnected", http.StatusBadGateway)
+		return
+	}
 	defer cleanupUp()
 
 	hj, ok := w.(http.Hijacker)
@@ -601,7 +643,10 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request, route res
 	if err != nil {
 		return
 	}
-	cleanupClient := s.trackConn(clientConn)
+	cleanupClient, ok := s.trackConn(clientConn, route.kind == routeNodeTunnel)
+	if !ok {
+		return
+	}
 	defer cleanupClient()
 
 	outReq := r.Clone(r.Context())

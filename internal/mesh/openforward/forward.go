@@ -255,14 +255,16 @@ type Options struct {
 	IdleTimeout       time.Duration // <= 0 disables automatic idle closing; 0 defaults to DefaultIdleTimeout unless DisableIdle is true
 	DisableIdle       bool
 	DialTimeout       time.Duration
-	CheckPeriod       time.Duration // optional override for tests
-	MaxTunnels        int           // 0 defaults to DefaultMaxTunnels
-	MaxConnsPerTunnel int           // 0 defaults to DefaultMaxConnsPerTunnel
+	CheckPeriod       time.Duration                                    // optional override for tests
+	MaxTunnels        int                                              // 0 defaults to DefaultMaxTunnels
+	MaxConnsPerTunnel int                                              // 0 defaults to DefaultMaxConnsPerTunnel
+	Listen            func(network, addr string) (net.Listener, error) // optional listener factory; defaults to net.Listen
 }
 
 // Forwarder manages local loopback TCP forwarders for remote localhost URLs.
 type Forwarder struct {
 	dial              TunnelDialer
+	listen            func(network, addr string) (net.Listener, error)
 	idleTimeout       time.Duration
 	dialTimeout       time.Duration
 	checkPeriod       time.Duration
@@ -300,8 +302,13 @@ func New(opts Options) *Forwarder {
 	}
 	empty := make(chan struct{})
 	close(empty)
+	listenFn := opts.Listen
+	if listenFn == nil {
+		listenFn = net.Listen
+	}
 	return &Forwarder{
 		dial:              opts.Dial,
+		listen:            listenFn,
 		idleTimeout:       idle,
 		dialTimeout:       dialTimeout,
 		checkPeriod:       checkPeriod,
@@ -467,7 +474,7 @@ func (f *Forwarder) EnsureTunnel(ctx context.Context, nodeID string, remotePort 
 		return 0, false, fmt.Errorf("openforward: maximum active forwarded ports (%d) reached", f.maxTunnels)
 	}
 
-	listeners, localPort, hasIPv6, err := listenLoopbackPreferPort(remotePort)
+	listeners, localPort, hasIPv6, err := listenLoopbackPreferPort(f.listen, remotePort)
 	if err != nil {
 		if len(f.tunnels) == 0 {
 			f.signalAllEmptyLocked()
@@ -518,11 +525,26 @@ func isAddrInUse(err error) bool {
 	return strings.Contains(msg, "address already in use")
 }
 
-func listenLoopbackPreferPort(wantPort int) (listeners []net.Listener, localPort int, hasIPv6 bool, err error) {
-	ln4, err4 := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(wantPort)))
+func listenerPort(ln net.Listener) (int, error) {
+	if ta, ok := ln.Addr().(*net.TCPAddr); ok {
+		return ta.Port, nil
+	}
+	_, portStr, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(portStr)
+}
+
+func listenLoopbackPreferPort(listenFn func(network, addr string) (net.Listener, error), wantPort int) (listeners []net.Listener, localPort int, hasIPv6 bool, err error) {
+	ln4, err4 := listenFn("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(wantPort)))
 	if err4 == nil {
-		port := ln4.Addr().(*net.TCPAddr).Port
-		ln6, err6 := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
+		port, perr := listenerPort(ln4)
+		if perr != nil {
+			_ = ln4.Close()
+			return nil, 0, false, perr
+		}
+		ln6, err6 := listenFn("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
 		if err6 == nil {
 			return []net.Listener{ln4, ln6}, port, true, nil
 		}
@@ -535,12 +557,16 @@ func listenLoopbackPreferPort(wantPort int) (listeners []net.Listener, localPort
 		_ = ln4.Close()
 	}
 
-	ln4, err = net.Listen("tcp4", "127.0.0.1:0")
+	ln4, err = listenFn("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, 0, false, err
 	}
-	port := ln4.Addr().(*net.TCPAddr).Port
-	if ln6, err6 := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port))); err6 == nil {
+	port, perr := listenerPort(ln4)
+	if perr != nil {
+		_ = ln4.Close()
+		return nil, 0, false, perr
+	}
+	if ln6, err6 := listenFn("tcp6", net.JoinHostPort("::1", strconv.Itoa(port))); err6 == nil {
 		return []net.Listener{ln4, ln6}, port, true, nil
 	}
 	return []net.Listener{ln4}, port, false, nil
