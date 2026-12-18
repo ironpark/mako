@@ -556,6 +556,239 @@ func TestRenderAPIParsesAsTypeScriptAndFilters(t *testing.T) {
 	}
 }
 
+func TestRunnerSleepAndWaitForPipeline(t *testing.T) {
+	r := newTestRunner(t, Config{
+		CPUBudget:          500 * time.Millisecond,
+		DefaultWallTimeout: 5 * time.Second,
+	})
+	var calls atomic.Int32
+	host := HostFunc(func(ctx context.Context, op string, raw json.RawMessage) (CallResult, error) {
+		n := calls.Add(1)
+		return CallResult{JSON: map[string]any{
+			"attempt": n,
+			"ready":   n >= 3,
+		}}, nil
+	})
+	res := r.Run(context.Background(), RunRequest{
+		Code: `
+			await mako.sleep(20);
+			const ready = await mako.waitFor(async () => {
+				const st = await mako.util.echo({ text: "poll" });
+				return st.ready ? st : null;
+			}, { timeoutMs: 2000, intervalMs: 50 });
+			return { ready, hasSetTimeout: typeof setTimeout !== "undefined" };
+		`,
+		Specs: sampleSpecs(),
+		Self:  testSelf(),
+		Host:  host,
+	})
+	if !res.OK {
+		t.Fatalf("expected waitFor pipeline to succeed, got err=%+v", res.Error)
+	}
+	var out struct {
+		Ready struct {
+			Attempt int  `json:"attempt"`
+			Ready   bool `json:"ready"`
+		} `json:"ready"`
+		HasSetTimeout bool `json:"hasSetTimeout"`
+	}
+	if err := json.Unmarshal(res.Value, &out); err != nil {
+		t.Fatalf("unmarshal result: %v (%s)", err, string(res.Value))
+	}
+	if !out.Ready.Ready || out.Ready.Attempt != 3 {
+		t.Fatalf("unexpected waitFor output: %+v", out)
+	}
+	if out.HasSetTimeout {
+		t.Fatal("globalThis.setTimeout must remain stripped")
+	}
+
+	// Verify waitFor times out cleanly when predicate never becomes truthy.
+	timeoutRes := r.Run(context.Background(), RunRequest{
+		Code: `
+			return await mako.waitFor(() => false, { timeoutMs: 120, intervalMs: 50 });
+		`,
+		Specs: sampleSpecs(),
+		Self:  testSelf(),
+	})
+	if timeoutRes.OK || timeoutRes.Error == nil || !strings.Contains(timeoutRes.Error.Message, "timed out") {
+		t.Fatalf("expected waitFor timeout error, got ok=%v err=%+v", timeoutRes.OK, timeoutRes.Error)
+	}
+
+	// Verify sleep obeys script wall-clock timeout and cancellation cleanly.
+	cancelCtx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	sleepCancel := r.Run(cancelCtx, RunRequest{
+		Code:  `await mako.sleep(5000); return "never";`,
+		Specs: sampleSpecs(),
+		Self:  testSelf(),
+	})
+	if sleepCancel.OK || sleepCancel.Error == nil {
+		t.Fatalf("expected canceled sleep to fail, got ok=%v err=%+v", sleepCancel.OK, sleepCancel.Error)
+	}
+
+	// Verify RenderAPI surfaces sleep, waitFor, retry, map, and args in both overview and full DTS.
+	for _, detail := range []string{"overview", "full"} {
+		api := RenderAPI(sampleSpecs(), testSelf(), SearchOptions{Detail: detail})
+		for _, want := range []string{"const args:", "function sleep(", "function waitFor<T>(", "function retry<T>(", "function map<T, R>("} {
+			if !strings.Contains(api.Declarations, want) {
+				t.Fatalf("detail=%s missing %q in declarations:\n%s", detail, want, api.Declarations)
+			}
+		}
+	}
+
+	// Multi-namespace comma-separated filter returns exact union of requested namespaces.
+	multi := RenderAPI(sampleSpecs(), testSelf(), SearchOptions{Namespace: "browser, agents", Detail: "full"})
+	if multi.MethodCount != 2 {
+		t.Fatalf("multi-namespace MethodCount = %d, want 2", multi.MethodCount)
+	}
+	if !strings.Contains(multi.Declarations, "namespace browser") || !strings.Contains(multi.Declarations, "namespace agents") {
+		t.Fatalf("multi-namespace missing expected namespaces:\n%s", multi.Declarations)
+	}
+	if strings.Contains(multi.Declarations, "namespace util") {
+		t.Fatalf("multi-namespace leaked unrequested util namespace:\n%s", multi.Declarations)
+	}
+}
+
+func TestRunnerRetryMapArgsComplexScriptAndSafeSerialization(t *testing.T) {
+	r := newTestRunner(t, Config{
+		CPUBudget:          500 * time.Millisecond,
+		DefaultWallTimeout: 5 * time.Second,
+	})
+	var (
+		flakyCalls atomic.Int32
+		inFlight   atomic.Int32
+		maxConc    atomic.Int32
+	)
+	host := HostFunc(func(ctx context.Context, op string, raw json.RawMessage) (CallResult, error) {
+		var args testEchoArgs
+		_ = json.Unmarshal(raw, &args)
+		if args.Text == "flaky" {
+			n := flakyCalls.Add(1)
+			if n < 3 {
+				return CallResult{}, fmt.Errorf("transient failure %d", n)
+			}
+			return CallResult{JSON: testEchoResult{Echo: "recovered"}}, nil
+		}
+		cur := inFlight.Add(1)
+		for {
+			prev := maxConc.Load()
+			if cur <= prev || maxConc.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight.Add(-1)
+		time.Sleep(15 * time.Millisecond)
+		return CallResult{JSON: testEchoResult{Echo: strings.ToUpper(args.Text)}}, nil
+	})
+
+	code := `
+		class Pipeline {
+			private prefix: string;
+			constructor(prefix: string) { this.prefix = prefix; }
+			async run(items: string[]): Promise<string[]> {
+				return await mako.map(items, async (item, i) => {
+					const r = await mako.util.echo({ text: this.prefix + ":" + item + ":" + i });
+					return r.echo;
+				}, { concurrency: 2 });
+			}
+		}
+		async function withRetry(): Promise<string> {
+			const res = await mako.retry(async () => {
+				return await mako.util.echo({ text: "flaky" });
+			}, { attempts: 3, delayMs: 10, backoff: 1 });
+			return res.echo;
+		}
+		const pipe = new Pipeline(String(mako.args.prefix));
+		const mapped = await pipe.run(["a", "b", "c", "d", "e"]);
+		const retried = await withRetry();
+		const shared = { tag: "ok" };
+		const cyc: Record<string, unknown> = { name: "root" };
+		cyc.self = cyc;
+		return {
+			mapped,
+			retried,
+			setVal: new Set(["x", "y"]),
+			mapVal: new Map([["k1", 1], ["k2", 2]]),
+			errVal: new Error("soft"),
+			bigVal: 9007199254740993n,
+			diamond: [shared, shared],
+			cyc,
+		};
+	`
+	res := r.Run(context.Background(), RunRequest{
+		Code:     code,
+		Filename: "pipeline.ts",
+		Args:     map[string]any{"prefix": "p"},
+		Specs:    sampleSpecs(),
+		Self:     testSelf(),
+		Host:     host,
+	})
+	if !res.OK {
+		t.Fatalf("complex pipeline failed: %+v", res.Error)
+	}
+	if got := maxConc.Load(); got > 2 {
+		t.Fatalf("mako.map concurrency exceeded limit 2: max=%d", got)
+	}
+	var out struct {
+		Mapped  []string               `json:"mapped"`
+		Retried string                 `json:"retried"`
+		SetVal  []string               `json:"setVal"`
+		MapVal  map[string]int         `json:"mapVal"`
+		ErrVal  map[string]string      `json:"errVal"`
+		BigVal  string                 `json:"bigVal"`
+		Diamond []map[string]string    `json:"diamond"`
+		Cyc     map[string]interface{} `json:"cyc"`
+	}
+	if err := json.Unmarshal(res.Value, &out); err != nil {
+		t.Fatalf("unmarshal safe serialized value: %v (%s)", err, string(res.Value))
+	}
+	if len(out.Mapped) != 5 || out.Mapped[0] != "P:A:0" || out.Mapped[4] != "P:E:4" {
+		t.Fatalf("unexpected mapped order/values: %v", out.Mapped)
+	}
+	if out.Retried != "recovered" {
+		t.Fatalf("retried = %q, want recovered", out.Retried)
+	}
+	if len(out.SetVal) != 2 || out.SetVal[0] != "x" || out.MapVal["k2"] != 2 {
+		t.Fatalf("Set/Map serialization mismatch: set=%v map=%v", out.SetVal, out.MapVal)
+	}
+	if out.ErrVal["name"] != "Error" || out.ErrVal["message"] != "soft" {
+		t.Fatalf("Error serialization mismatch: %v", out.ErrVal)
+	}
+	if out.BigVal != "9007199254740993" {
+		t.Fatalf("BigInt serialization mismatch: %q", out.BigVal)
+	}
+	if len(out.Diamond) != 2 || out.Diamond[0]["tag"] != "ok" || out.Diamond[1]["tag"] != "ok" {
+		t.Fatalf("diamond shared ref must not be marked circular: %v", out.Diamond)
+	}
+	if out.Cyc["self"] != "[Circular]" {
+		t.Fatalf("circular ref = %v, want [Circular]", out.Cyc["self"])
+	}
+
+	// Verify 1:1 line number preservation on syntax errors and custom filename in runtime stack traces.
+	synRes := r.Run(context.Background(), RunRequest{
+		Code:     "const a = 1;\nconst b = 2;\nconst c = (;",
+		Filename: "custom/check.ts",
+		Specs:    sampleSpecs(),
+		Self:     testSelf(),
+	})
+	if synRes.OK || synRes.Error == nil || synRes.Error.Kind != ErrSyntax {
+		t.Fatalf("expected syntax error, got %+v", synRes)
+	}
+	if !strings.Contains(synRes.Error.Message, "custom/check.ts:3:") {
+		t.Fatalf("expected syntax error to cite custom/check.ts:3:, got:\n%s", synRes.Error.Message)
+	}
+
+	errRes := r.Run(context.Background(), RunRequest{
+		Code:     "const a = 1;\nconst b = 2;\nthrow new Error(\"line3\");",
+		Filename: "custom/check.ts",
+		Specs:    sampleSpecs(),
+		Self:     testSelf(),
+	})
+	if errRes.OK || errRes.Error == nil || !strings.Contains(errRes.Error.Stack, "custom/check.ts:") {
+		t.Fatalf("expected runtime stack trace to cite custom/check.ts, got %+v", errRes)
+	}
+}
+
 func TestRunnerPermissionDeniedFromHost(t *testing.T) {
 	r := newTestRunner(t, Config{})
 	host := HostFunc(func(ctx context.Context, op string, raw json.RawMessage) (CallResult, error) {

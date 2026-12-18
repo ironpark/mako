@@ -32,7 +32,7 @@ func RenderAPI(specs []MethodSpec, self SelfInfo, opts SearchOptions) SearchResu
 	if detail != "full" && detail != "overview" {
 		detail = "overview"
 	}
-	nsFilter := strings.ToLower(strings.TrimSpace(opts.Namespace))
+	nsFilters := parseNamespaceFilters(opts.Namespace)
 	query := strings.ToLower(strings.TrimSpace(opts.Query))
 
 	sorted := slices.Clone(specs)
@@ -50,8 +50,10 @@ func RenderAPI(specs []MethodSpec, self SelfInfo, opts SearchOptions) SearchResu
 			continue
 		}
 		allNSMap[s.Namespace] = struct{}{}
-		if nsFilter != "" && strings.ToLower(s.Namespace) != nsFilter {
-			continue
+		if len(nsFilters) > 0 {
+			if _, ok := nsFilters[strings.ToLower(s.Namespace)]; !ok {
+				continue
+			}
 		}
 		if query != "" && !matchesQuery(s, query) {
 			continue
@@ -78,6 +80,25 @@ func RenderAPI(specs []MethodSpec, self SelfInfo, opts SearchOptions) SearchResu
 		TotalMethods: len(sorted),
 		Declarations: dts,
 	}
+}
+
+func parseNamespaceFilters(raw string) map[string]struct{} {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var out map[string]struct{}
+	for _, part := range strings.Split(raw, ",") {
+		p := strings.ToLower(strings.TrimSpace(part))
+		if p == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]struct{})
+		}
+		out[p] = struct{}{}
+	}
+	return out
 }
 
 func matchesQuery(s MethodSpec, query string) bool {
@@ -137,7 +158,17 @@ func renderOverviewDTS(specs []MethodSpec, self SelfInfo) string {
 	fmt.Fprintf(&b, "// Session: id=%s project=%s sandboxed=%t\n\n", self.SessionID, self.ProjectID, self.Sandboxed)
 	b.WriteString("declare namespace mako {\n")
 	b.WriteString("  const self: Readonly<MakoSelf>;\n")
+	b.WriteString("  /** Arguments passed via run_mako_script({ args }) (defaults to {}). */\n")
+	b.WriteString("  const args: Readonly<Record<string, unknown>>;\n")
 	b.WriteString("  function log(...args: unknown[]): void;\n")
+	b.WriteString("  /** Pause for ms (0..30000) between pipeline steps without consuming JS CPU time. */\n")
+	b.WriteString("  function sleep(ms: number): Promise<void>;\n")
+	b.WriteString("  /** Poll fn() until it returns a truthy value (for browser/UI readiness; never use to poll messages.read). */\n")
+	b.WriteString("  function waitFor<T>(fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, opts?: { timeoutMs?: number; intervalMs?: number }): Promise<T>;\n")
+	b.WriteString("  /** Retry fn(attempt) on transient errors with exponential backoff (attempts 1..10, default 3). */\n")
+	b.WriteString("  function retry<T>(fn: (attempt: number) => Promise<T> | T, opts?: { attempts?: number; delayMs?: number; backoff?: number }): Promise<T>;\n")
+	b.WriteString("  /** Run fn(item, index) across items with bounded concurrency (1..8, default 4), preserving order. */\n")
+	b.WriteString("  function map<T, R>(items: readonly T[], fn: (item: T, index: number) => Promise<R> | R, opts?: { concurrency?: number }): Promise<R[]>;\n")
 	b.WriteString("  function attachImage(handle: MakoImageHandle): void;\n")
 
 	byNS := groupByNamespace(specs)
@@ -218,7 +249,17 @@ func renderFullDTS(specs []MethodSpec, self SelfInfo) string {
 
 	b.WriteString("declare namespace mako {\n")
 	b.WriteString("  const self: Readonly<MakoSelf>;\n")
+	b.WriteString("  /** Arguments passed via run_mako_script({ args }) (defaults to {}). */\n")
+	b.WriteString("  const args: Readonly<Record<string, unknown>>;\n")
 	b.WriteString("  function log(...args: unknown[]): void;\n")
+	b.WriteString("  /** Pause for ms (0..30000) between pipeline steps without consuming JS CPU time. */\n")
+	b.WriteString("  function sleep(ms: number): Promise<void>;\n")
+	b.WriteString("  /** Poll fn() until it returns a truthy value (for browser/UI readiness; never use to poll messages.read). */\n")
+	b.WriteString("  function waitFor<T>(fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, opts?: { timeoutMs?: number; intervalMs?: number }): Promise<T>;\n")
+	b.WriteString("  /** Retry fn(attempt) on transient errors with exponential backoff (attempts 1..10, default 3). */\n")
+	b.WriteString("  function retry<T>(fn: (attempt: number) => Promise<T> | T, opts?: { attempts?: number; delayMs?: number; backoff?: number }): Promise<T>;\n")
+	b.WriteString("  /** Run fn(item, index) across items with bounded concurrency (1..8, default 4), preserving order. */\n")
+	b.WriteString("  function map<T, R>(items: readonly T[], fn: (item: T, index: number) => Promise<R> | R, opts?: { concurrency?: number }): Promise<R[]>;\n")
 	b.WriteString("  function attachImage(handle: MakoImageHandle): void;\n")
 	for _, g := range groups {
 		b.WriteString("\n  namespace " + g.namespace + " {\n")

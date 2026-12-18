@@ -558,17 +558,28 @@ Mode changes apply live to running sessions via `notifications/tools/list_change
 ### Code Mode tools
 
 - `search_mako_api({ namespace?, query?, detail? })` (read-only): returns
-  session-scoped TypeScript declarations for the frozen `mako.*` API permitted
-  to the calling session. `detail` defaults to `"overview"` (compact namespace
-  and signature index) and accepts `"full"` for complete TypeScript interfaces
-  and field documentation. Namespaces and methods disallowed for the session
-  (for example `browser`, `clients`, and `plugins` in a sandboxed session, or
-  `agents.rename` when `auto_name_sessions` is off) are omitted automatically.
-- `run_mako_script({ code, timeout_ms? })`: transpiles JavaScript or TypeScript
-  input (`qngg/typescript`) and runs it inside an ephemeral QuickJS-in-Wasm VM
-  with top-level `await`, `Promise.all`, frozen `mako.*` host bindings,
-  `mako.self`, `mako.log` / `console.*`, and `mako.attachImage(handle)`. Use
-  `return` to emit a JSON-serializable result.
+  session-scoped TypeScript declarations for the `mako.*` API permitted to the
+  calling session. `namespace` accepts a single namespace or a comma-separated
+  list (for example `"browser,ui"`). `detail` defaults to `"overview"` (compact
+  namespace and signature index) and accepts `"full"` for complete TypeScript
+  interfaces and field documentation. Namespaces and methods disallowed for the
+  session (for example `browser`, `clients`, and `plugins` in a sandboxed
+  session, or `agents.rename` when `auto_name_sessions` is off) are omitted
+  automatically.
+- `run_mako_script({ code?, file?, args?, timeout_ms? })`: executes either
+  inline `code` or a `.js`/`.mjs`/`.ts`/`.mts` `file` located strictly inside
+  the session's project directory (with symlink escape checks and size caps),
+  exposing optional `args` as `mako.args`. Full JS/TS syntax is supported
+  (helper `function`/`async function`, `class`, TypeScript types, `try/catch`,
+  top-level `await`, `Promise.all`) along with `mako.self`, `mako.log` /
+  `console.*`, `mako.sleep(ms)`, `mako.waitFor(fn, opts)`, `mako.retry(fn, opts)`,
+  `mako.map(items, fn, opts)`, and `mako.attachImage(handle)`. Use `return` to
+  emit a JSON-serializable result (`Set`, `Map`, `Error`, `BigInt`, and circular
+  references are serialized safely). Multi-step pipelines (such as navigating a
+  browser tab, waiting for readiness with `mako.waitFor`, typing/clicking with
+  `mako.retry`, and capturing a screenshot—or fanning out `mako.agents.*` /
+  `mako.plugins.*` calls with `mako.map` and filtering in JS) run in a single
+  turn.
 
 ### `mako.*` namespaces & multimodal attachments
 
@@ -586,8 +597,10 @@ passed to `mako.attachImage(handle)` is automatically promoted to an
 ### Sandbox & resource budgets
 
 Each script runs in a fresh disposable QuickJS WebAssembly instance with no
-timers (`setTimeout`/`setInterval`), filesystem, network, or subprocess
-globals, and enforces:
+raw timers (`setTimeout`/`setInterval`), filesystem, network, or subprocess
+globals (bounded async pacing is exposed via `mako.sleep(ms)` and
+`mako.waitFor(fn, opts)`, both paused from JS CPU accounting and bound to the
+wall-clock timeout), and enforces:
 
 - **Code size**: max 64 KiB; **Heap / stack**: 64 MiB / 1 MiB.
 - **Dual execution budget**: 5s JS CPU budget (paused while awaiting Go host

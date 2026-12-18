@@ -114,6 +114,11 @@ type RunRequest struct {
 	SessionKey string
 	// Code is the JavaScript or TypeScript body to execute inside an async function.
 	Code string
+	// Filename is the virtual or source filename reported in syntax errors and stack traces.
+	// Defaults to "script.ts".
+	Filename string
+	// Args is an optional JSON-serializable object exposed to scripts as the frozen mako.args object.
+	Args map[string]any
 	// TimeoutMs optionally overrides the wall-clock timeout in milliseconds,
 	// clamped to [1000, MaxWallTimeout].
 	TimeoutMs int

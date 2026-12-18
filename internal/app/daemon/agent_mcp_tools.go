@@ -281,36 +281,48 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	if peer.parent != "" {
 		mode = "subagent"
 	}
+	mcpMode := d.sessionMCPMode(peer)
+	isCodeOnly := mcpMode == agentspec.MCPModeCode
+	watchTool := "watch_agent"
+	readMsgTool := "read_messages"
+	readMsgHist := "read_messages(include_history=true)"
+	renameTool := "rename_session"
+	if isCodeOnly {
+		watchTool = "`mako.agents.watch`"
+		readMsgTool = "`mako.messages.read`"
+		readMsgHist = "`mako.messages.read({ include_history: true })`"
+		renameTool = "`mako.agents.rename`"
+	}
 	var waitGuidance string
 	switch info.GetAgent() {
 	case "agy":
-		waitGuidance = "Incoming Mako messages, child status notes, and watch_agent notifications are delivered into your Antigravity session automatically once your turn ends (via verified native push when available, otherwise typed into your prompt). NEVER poll read_messages in a loop: after spawning or messaging a teammate, continue other work or end your turn and you will be woken up when replies arrive. Use watch_agent (non-blocking) for a notification when an agent's turn ends or prints specific terminal text, or read_messages(include_history=true) to inspect your own delivered/uncertain message history read-only."
+		waitGuidance = fmt.Sprintf("Incoming Mako messages, child status notes, and %s notifications are delivered into your Antigravity session automatically once your turn ends (via verified native push when available, otherwise typed into your prompt). NEVER poll %s in a loop: after spawning or messaging a teammate, continue other work or end your turn and you will be woken up when replies arrive. Use %s (non-blocking) for a notification when an agent's turn ends or prints specific terminal text, or %s to inspect your own delivered/uncertain message history read-only.", watchTool, readMsgTool, watchTool, readMsgHist)
 	case "claude":
-		waitGuidance = "Incoming Mako messages, child status notes, and watch_agent notifications are pushed natively into your Claude Code session by the Mako mod as soon as your turn is idle (no PTY typing or polling needed). NEVER poll read_messages in a loop: once you have delegated work, simply report what you spawned and END YOUR TURN—Mako will automatically start a new turn with the child's reply or notification. Use watch_agent (non-blocking) to register a push notification for a turn ending or terminal output matching text, or `mako-msg wait --all-children` via Bash(run_in_background=true) if you must wait while staying in-turn."
+		waitGuidance = fmt.Sprintf("Incoming Mako messages, child status notes, and %s notifications are pushed natively into your Claude Code session by the Mako mod as soon as your turn is idle (no PTY typing or polling needed). NEVER poll %s in a loop: once you have delegated work, simply report what you spawned and END YOUR TURN—Mako will automatically start a new turn with the child's reply or notification. Use %s (non-blocking) to register a push notification for a turn ending or terminal output matching text, or `mako-msg wait --all-children` via Bash(run_in_background=true) if you must wait while staying in-turn.", watchTool, readMsgTool, watchTool)
 	default:
-		waitGuidance = "NEVER poll read_messages in a loop. Incoming messages, child status notes, and watch_agent notifications are delivered automatically once your turn ends. Use watch_agent (non-blocking) to register a one-shot push notification when another agent finishes a turn or prints specific terminal text, or run `mako-msg wait --all-children` as a background shell command for event-driven waiting."
+		waitGuidance = fmt.Sprintf("NEVER poll %s in a loop. Incoming messages, child status notes, and %s notifications are delivered automatically once your turn ends. Use %s (non-blocking) to register a one-shot push notification when another agent finishes a turn or prints specific terminal text, or run `mako-msg wait --all-children` as a background shell command for event-driven waiting.", readMsgTool, watchTool, watchTool)
 	}
 	pluginHint := ""
 	if ids := d.usablePluginIDs(peer); len(ids) > 0 {
 		pluginHint = fmt.Sprintf(" Available plugins via CLI (`mako-plugin list`, `mako-plugin help <plugin> [tool]`, `mako-plugin call <plugin> <tool> [--param val | --json ...]`): %s.", strings.Join(ids, ", "))
 	}
-	projectHint := " Manage Mako workspace projects from the shell with `mako-project list`, `mako-project dirs`, and `mako-project add <path-or-git-url> [--dir <base-dir>] [--name <name>] [--space <space>]`. When a command needs a password, token or other secret, never ask the user for it in chat: call request_secret, then run the command with `mako-secret exec --stdin <id> -- <command>` (see its other modes in the tool's description)."
+	projectShellHint := " Manage Mako workspace projects from the shell with `mako-project list`, `mako-project dirs`, and `mako-project add <path-or-git-url> [--dir <base-dir>] [--name <name>] [--space <space>]`."
+	projectHint := projectShellHint + " When a command needs a password, token or other secret, never ask the user for it in chat: call request_secret, then run the command with `mako-secret exec --stdin <id> -- <command>` (see its other modes in the tool's description)."
 	autoNameHint := ""
 	if d.sessionAutoNameEnabled(peer.id) && !d.sessionHasCustomUserName(peer.id) {
-		autoNameHint = " Automatic session naming is enabled for this session: once your task is clear, you can call rename_session with a concise task title (3-6 words) to name or refine your session title (user-assigned names are preserved automatically)."
+		autoNameHint = fmt.Sprintf(" Automatic session naming is enabled for this session: once your task is clear, you can call %s with a concise task title (3-6 words) to name or refine your session title (user-assigned names are preserved automatically).", renameTool)
 	}
 	parentLabel := peer.parent
 	if parentLabel != "" && peer.parentNode != "" {
 		parentLabel = fmt.Sprintf("%s (on %s)", peer.parent, d.nodeName(peer.parentNode))
 	}
-	mcpMode := d.sessionMCPMode(peer)
-	if mcpMode == agentspec.MCPModeCode {
-		return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Mako is running in Code Mode: use `search_mako_api` to discover available `mako.*` namespaces (agents, messages, layout, ui, browser, meta, clients, secrets, plugins) and `run_mako_script` to execute async JavaScript/TypeScript scripts calling `mako.*` (use top-level `await`, `Promise.all`, and `return`). %s Report results to your parent with `mako.messages.send`. Never ask the user for secrets in chat: call `mako.secrets.request` and run commands via `mako-secret exec --stdin <id> -- <command>`.%s%s",
-			peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, pluginHint, autoNameHint)
+	if isCodeOnly {
+		return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Mako is running in Code Mode: use `search_mako_api` (supports comma-separated namespaces like `browser,ui`) to inspect `mako.*` and `run_mako_script` to run inline JS/TS or project `.js`/`.ts` files (with optional `args` exposed as `mako.args`). Structure multi-step pipelines in one script using helper functions, top-level `await`, `Promise.all`/`mako.map`, `mako.retry`, `mako.sleep`/`mako.waitFor`, in-script filtering, and `return` rather than making one-call turns. %s Report results to your parent with `mako.messages.send`. Never ask the user for secrets in chat: call `mako.secrets.request` and run commands via `mako-secret exec --stdin <id> -- <command>`.%s%s%s",
+			peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectShellHint, pluginHint, autoNameHint)
 	}
 	codeModeHint := ""
 	if mcpMode == agentspec.MCPModeHybrid {
-		codeModeHint = " For multi-step or batched Mako operations, you can also call `search_mako_api` and `run_mako_script` to run async JS/TS scripts against `mako.*` in a single turn."
+		codeModeHint = " For multi-step or batched Mako pipelines, prefer `search_mako_api` + `run_mako_script` (inline `code` or a project `.js`/`.ts` `file`) to chain `mako.*` calls with helper functions, `Promise.all`/`mako.map`, `mako.retry`, `mako.sleep`/`mako.waitFor`, and in-script filtering in a single turn."
 	}
 	return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Before delegating, use list_agent_profiles to inspect spawnable agent configurations and profile presets (on this node and other nodes of this project, with descriptions, models, efforts and YOLO settings), or list_agents to inspect active project sessions and project nodes. Choose a spawnable preset whose specialties match the task, then pass its agent and profile names to spawn_agent (omit profile for an agent default; pass node and optionally folder to spawn on another node of this project). Use send_message to communicate, with agents of this project on other nodes too, which list_agents lists with their node. %s Report results to the parent with send_message. Of an agent you spawned that waits on the user, or exits without reporting, you hear in a Mako note. stop_agent only stops agents you spawned (locally or on other nodes). The mako window's layout is a document you read with get_layout and list_blocks; set_layout, patch_layout and undo_layout change it once the user allows, and only what the user keeps stays. show_ui shows a block of UI of yours in the window (including embedded live browser views via {kind:\"browser\", url:\"http://localhost:3000\", height:480} or {kind:\"browser\", tabId:\"...\"}); the user's taps on it come back to you as messages from the window; update_ui and close_ui change and close it. Use browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_evaluate, browser_screenshot, browser_console_messages, and browser_tabs to open and control isolated in-app browser tabs (use refs from browser_snapshot to click/type). A UI to keep is a plugin: list_blocks names the folder to write one into.%s%s%s%s",
 		peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectHint, pluginHint, autoNameHint, codeModeHint)

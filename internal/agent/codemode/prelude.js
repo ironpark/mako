@@ -1,6 +1,8 @@
-const __makoFinish = (() => {
+const { finish: __makoFinish, stringify: __makoStringify } = (() => {
   const __call = globalThis.__makoCall;
   delete globalThis.__makoCall;
+  const __sleepRaw = globalThis.__makoSleep;
+  delete globalThis.__makoSleep;
   const __logRaw = globalThis.__makoLog;
   delete globalThis.__makoLog;
   const __attachImageRaw = globalThis.__makoAttachImage;
@@ -168,10 +170,188 @@ const __makoFinish = (() => {
     return obj;
   }
 
+  async function __sleep(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n < 0) {
+      throw new RangeError("mako.sleep expects a non-negative finite duration in milliseconds");
+    }
+    const clamped = Math.min(Math.trunc(n), 30000);
+    const p = __sleepRaw(clamped);
+    __scheduleIdle();
+    const raw = await p;
+    __active();
+    if (typeof raw === "string" && raw.length > 0 && raw[0] === "1") {
+      throw new Error(raw.slice(1));
+    }
+  }
+
+  async function __waitFor(fn, opts) {
+    if (typeof fn !== "function") {
+      throw new TypeError("mako.waitFor expects a predicate function");
+    }
+    const o = (opts && typeof opts === "object") ? opts : {};
+    let timeoutMs = o.timeoutMs === undefined ? 10000 : Number(o.timeoutMs);
+    let intervalMs = o.intervalMs === undefined ? 250 : Number(o.intervalMs);
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+      throw new RangeError("mako.waitFor timeoutMs must be a non-negative finite number");
+    }
+    if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+      throw new RangeError("mako.waitFor intervalMs must be a positive finite number");
+    }
+    timeoutMs = Math.min(Math.max(Math.trunc(timeoutMs), 50), 60000);
+    intervalMs = Math.min(Math.max(Math.trunc(intervalMs), 50), 5000);
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      const value = await fn();
+      if (value) {
+        return value;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error("mako.waitFor timed out after " + timeoutMs + "ms");
+      }
+      await __sleep(Math.min(intervalMs, remaining));
+    }
+  }
+
+  async function __retry(fn, opts) {
+    if (typeof fn !== "function") {
+      throw new TypeError("mako.retry expects an async function");
+    }
+    const o = (opts && typeof opts === "object") ? opts : {};
+    let attempts = o.attempts === undefined ? 3 : Number(o.attempts);
+    let delayMs = o.delayMs === undefined ? 250 : Number(o.delayMs);
+    let backoff = o.backoff === undefined ? 2 : Number(o.backoff);
+    if (!Number.isFinite(attempts) || attempts < 1) {
+      throw new RangeError("mako.retry attempts must be >= 1");
+    }
+    if (!Number.isFinite(delayMs) || delayMs < 0) {
+      throw new RangeError("mako.retry delayMs must be >= 0");
+    }
+    if (!Number.isFinite(backoff) || backoff < 1) {
+      throw new RangeError("mako.retry backoff must be >= 1");
+    }
+    attempts = Math.min(Math.trunc(attempts), 10);
+    delayMs = Math.min(Math.trunc(delayMs), 10000);
+    backoff = Math.min(backoff, 4);
+    let lastErr;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        return await fn(attempt);
+      } catch (err) {
+        lastErr = err;
+        if (attempt >= attempts) {
+          throw err;
+        }
+        const wait = Math.min(Math.round(delayMs * Math.pow(backoff, attempt - 1)), 15000);
+        if (wait > 0) {
+          await __sleep(wait);
+        }
+      }
+    }
+    throw lastErr;
+  }
+
+  async function __map(items, fn, opts) {
+    if (!Array.isArray(items)) {
+      throw new TypeError("mako.map expects an array as its first argument");
+    }
+    if (typeof fn !== "function") {
+      throw new TypeError("mako.map expects a mapper function");
+    }
+    if (items.length === 0) {
+      return [];
+    }
+    const o = (opts && typeof opts === "object") ? opts : {};
+    let concurrency = o.concurrency === undefined ? 4 : Number(o.concurrency);
+    if (!Number.isFinite(concurrency) || concurrency < 1) {
+      throw new RangeError("mako.map concurrency must be >= 1");
+    }
+    concurrency = Math.min(Math.trunc(concurrency), 8, items.length);
+    const results = new Array(items.length);
+    let nextIndex = 0;
+    async function worker() {
+      while (true) {
+        const idx = nextIndex++;
+        if (idx >= items.length) {
+          return;
+        }
+        results[idx] = await fn(items[idx], idx);
+      }
+    }
+    const workers = new Array(concurrency);
+    for (let i = 0; i < concurrency; i++) {
+      workers[i] = worker();
+    }
+    await Promise.all(workers);
+    return results;
+  }
+
+  function __safeNormalize(value, stack) {
+    if (typeof value === "bigint") return value.toString();
+    if (value === null || typeof value !== "object") return value;
+    if (value instanceof Date) return value.toISOString();
+    if (value instanceof RegExp) return value.toString();
+    if (value instanceof Error) return { name: value.name, message: value.message };
+    if (stack.has(value)) return "[Circular]";
+    stack.add(value);
+    try {
+      if (value instanceof Set) {
+        const arr = [];
+        for (const item of value) {
+          arr.push(__safeNormalize(item, stack));
+        }
+        return arr;
+      }
+      if (value instanceof Map) {
+        const obj = Object.create(null);
+        for (const [k, v] of value.entries()) {
+          obj[String(k)] = __safeNormalize(v, stack);
+        }
+        return obj;
+      }
+      if (Array.isArray(value)) {
+        return value.map((item) => __safeNormalize(item, stack));
+      }
+      if (typeof value.toJSON === "function") {
+        return __safeNormalize(value.toJSON(), stack);
+      }
+      const out = Object.create(null);
+      for (const k of Object.keys(value)) {
+        const v = value[k];
+        if (v !== undefined && typeof v !== "function" && typeof v !== "symbol") {
+          out[k] = __safeNormalize(v, stack);
+        }
+      }
+      return out;
+    } finally {
+      stack.delete(value);
+    }
+  }
+
+  function __stringify(value) {
+    if (value === undefined) return "";
+    const json = JSON.stringify(__safeNormalize(value, new WeakSet()));
+    return json === undefined ? "null" : json;
+  }
+
   const makoObj = {
     self: __deepFreeze(cfg.self || {}),
+    args: __deepFreeze(cfg.args || {}),
     log(...args) {
       __emitLog("log", args);
+    },
+    sleep(ms) {
+      return __sleep(ms);
+    },
+    waitFor(fn, opts) {
+      return __waitFor(fn, opts);
+    },
+    retry(fn, opts) {
+      return __retry(fn, opts);
+    },
+    map(items, fn, opts) {
+      return __map(items, fn, opts);
     },
     attachImage(handle) {
       let id = "";
@@ -201,5 +381,5 @@ const __makoFinish = (() => {
     configurable: false,
   });
 
-  return __finish;
+  return { finish: __finish, stringify: __stringify };
 })();

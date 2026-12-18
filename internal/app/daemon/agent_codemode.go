@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -26,14 +28,16 @@ var agentCodeModeToolNames = []string{
 }
 
 type searchMakoAPIArgs struct {
-	Namespace string `json:"namespace,omitempty" jsonschema:"Optional namespace filter (e.g. agents, messages, layout, ui, browser, meta, clients, secrets, plugins)."`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Optional namespace filter, single or comma-separated (e.g. 'browser' or 'browser,ui')."`
 	Query     string `json:"query,omitempty" jsonschema:"Optional substring filter matching operation names, descriptions, or field names."`
 	Detail    string `json:"detail,omitempty" jsonschema:"Response detail level: 'overview' (default, compact namespace + method index) or 'full' (complete TypeScript interfaces and JSDoc)."`
 }
 
 type runMakoScriptArgs struct {
-	Code      string `json:"code" jsonschema:"JavaScript or TypeScript body executed inside an async function with top-level await and frozen global mako.*. Use return to emit a JSON-serializable result."`
-	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"Optional wall-clock timeout in milliseconds (default 30000, clamped to 1000..180000). JS CPU time is separately bounded to 5000ms."`
+	Code      string         `json:"code,omitempty" jsonschema:"Inline JavaScript/TypeScript body executed inside an async function with top-level await and global mako.*. Supports helper functions, classes, TS types, loops, try/catch, Promise.all, mako.sleep/waitFor/retry/map, and return. Mutually exclusive with file."`
+	File      string         `json:"file,omitempty" jsonschema:"Path to a .js, .mjs, .ts, or .mts script file inside the session's project directory (relative to project_dir or absolute within it). Executed with the same async mako.* environment. Mutually exclusive with code."`
+	Args      map[string]any `json:"args,omitempty" jsonschema:"Optional JSON object exposed to the script as mako.args (useful when running a script file with parameters)."`
+	TimeoutMs int            `json:"timeout_ms,omitempty" jsonschema:"Optional wall-clock timeout in milliseconds (default 30000, range 1000..180000)."`
 }
 
 type listPluginsArgs struct {
@@ -735,7 +739,7 @@ func (d *Daemon) codeModeSelfInfo(peer *agentPeer) codemode.SelfInfo {
 func (d *Daemon) addCodeModeTools(server *sdk.Server, peer *agentPeer) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        toolSearchMakoAPI,
-		Description: "Discover the Mako Code Mode JavaScript/TypeScript API (global `mako.*`) permitted for this session. Returns concise TypeScript declarations filtered by optional namespace, query, and detail ('overview' default, or 'full' for complete argument/result interfaces). Call this before writing a script with run_mako_script.",
+		Description: "Inspect the Mako JavaScript/TypeScript API (`mako.*`) available to this session. Returns concise TypeScript declarations filtered by optional namespace (single or comma-separated, e.g. 'browser,ui'), query, and detail ('overview' default, or 'full' for complete parameter and return types). Call this before writing a script with run_mako_script.",
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
 	}, func(_ context.Context, _ *sdk.CallToolRequest, in searchMakoAPIArgs) (*sdk.CallToolResult, codemode.SearchResult, error) {
 		if _, err := d.projectCaller(peer); err != nil {
@@ -755,13 +759,33 @@ func (d *Daemon) addCodeModeTools(server *sdk.Server, peer *agentPeer) {
 
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        toolRunMakoScript,
-		Description: "Execute a short-lived JavaScript or TypeScript script inside a sandboxed QuickJS WebAssembly VM with frozen `mako.*` host bindings to compose multiple Mako operations (agents, messages, layout, ui, browser, meta prompts, clients, secrets, plugins) in a single turn. Use top-level `await`, `Promise.all`, and `return` to emit a JSON-serializable result. Screenshots from `mako.browser.screenshot()` return lightweight handles that are automatically attached as images when returned or passed to `mako.attachImage(handle)`. Discover available methods with `search_mako_api`.",
+		Description: "Run an async JavaScript/TypeScript script (inline `code` or a `.js`/`.ts` `file` in the project directory, with optional `args` exposed as `mako.args`) against `mako.*` (agents, messages, layout, ui, browser, meta, clients, secrets, plugins). Full JS/TS syntax is supported—helper `function`/`async function` declarations, `class`, TS types, `try/catch`, loops, `Map`/`Set`, and `return`. Prefer composing multi-step pipelines in one script instead of one-call turns: chain steps with top-level `await`, fan out with `Promise.all` or `mako.map()`, retry transient steps with `mako.retry()`, wait for page/UI state with `mako.sleep()` or `mako.waitFor()`, filter/summarize large outputs in JS, and `return` compact JSON. `console.log()` / `mako.log()` lines are returned even on error. Screenshots from `mako.browser.screenshot()` attach as images automatically when returned or passed to `mako.attachImage(handle)`. Use `search_mako_api` to inspect available methods.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in runMakoScriptArgs) (*sdk.CallToolResult, any, error) {
 		if _, err := d.projectCaller(peer); err != nil {
 			return nil, nil, err
 		}
 		specs := d.codeModeSpecsForPeer(peer)
 		self := d.codeModeSelfInfo(peer)
+
+		code := in.Code
+		filename := "script.ts"
+		hasCode := strings.TrimSpace(in.Code) != ""
+		hasFile := strings.TrimSpace(in.File) != ""
+		if hasCode && hasFile {
+			return nil, nil, errors.New("specify either code or file, not both")
+		}
+		if !hasCode && !hasFile {
+			return nil, nil, errors.New("either code or file is required")
+		}
+		if hasFile {
+			resolvedCode, resolvedName, err := resolveCodeModeScriptFile(self.ProjectDir, in.File, codemode.DefaultMaxCodeBytes)
+			if err != nil {
+				return nil, nil, err
+			}
+			code = resolvedCode
+			filename = resolvedName
+		}
+
 		host := codemode.HostFunc(func(callCtx context.Context, op string, raw json.RawMessage) (codemode.CallResult, error) {
 			spec, ok := agentToolByOp[op]
 			if !ok {
@@ -781,7 +805,9 @@ func (d *Daemon) addCodeModeTools(server *sdk.Server, peer *agentPeer) {
 		})
 		res := d.codemodeRunner().Run(ctx, codemode.RunRequest{
 			SessionKey: peer.id,
-			Code:       in.Code,
+			Code:       code,
+			Filename:   filename,
+			Args:       in.Args,
 			TimeoutMs:  in.TimeoutMs,
 			Specs:      specs,
 			Self:       self,
@@ -794,6 +820,7 @@ func (d *Daemon) addCodeModeTools(server *sdk.Server, peer *agentPeer) {
 			}
 			d.log.Info("agent code mode script finished",
 				"session", peer.id,
+				"file", in.File,
 				"ok", res.OK,
 				"duration_ms", res.DurationMs,
 				"host_calls", res.HostCalls,
@@ -815,6 +842,71 @@ func (d *Daemon) addCodeModeTools(server *sdk.Server, peer *agentPeer) {
 			IsError: !res.OK,
 		}, nil, nil
 	})
+}
+
+func resolveCodeModeScriptFile(projectDir, rawPath string, maxBytes int) (code, relName string, err error) {
+	projectDir = strings.TrimSpace(projectDir)
+	if projectDir == "" {
+		return "", "", errors.New("session has no project directory")
+	}
+	rawPath = strings.TrimSpace(rawPath)
+	if rawPath == "" || strings.ContainsRune(rawPath, 0) {
+		return "", "", errors.New("invalid script file path")
+	}
+	realRoot, err := filepath.EvalSymlinks(projectDir)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve project directory: %w", err)
+	}
+	realRoot = filepath.Clean(realRoot)
+
+	candidate := rawPath
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(realRoot, candidate)
+	}
+	realTarget, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", "", fmt.Errorf("open script file %q: %w", rawPath, err)
+	}
+	realTarget = filepath.Clean(realTarget)
+
+	rel, err := filepath.Rel(realRoot, realTarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", "", fmt.Errorf("%w: script file %q must stay inside project directory", codemode.ErrPermissionDenied, rawPath)
+	}
+
+	switch strings.ToLower(filepath.Ext(realTarget)) {
+	case ".js", ".mjs", ".ts", ".mts":
+	default:
+		return "", "", fmt.Errorf("script file %q must have a .js, .mjs, .ts, or .mts extension", rawPath)
+	}
+
+	f, err := os.Open(realTarget)
+	if err != nil {
+		return "", "", fmt.Errorf("open script file %q: %w", rawPath, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return "", "", fmt.Errorf("stat script file %q: %w", rawPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", fmt.Errorf("script file %q must be a regular file", rawPath)
+	}
+	if maxBytes <= 0 {
+		maxBytes = codemode.DefaultMaxCodeBytes
+	}
+	if info.Size() > int64(maxBytes) {
+		return "", "", fmt.Errorf("script file %q exceeds maximum size (%d bytes > %d bytes)", rawPath, info.Size(), maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+	if err != nil {
+		return "", "", fmt.Errorf("read script file %q: %w", rawPath, err)
+	}
+	if len(data) > maxBytes {
+		return "", "", fmt.Errorf("script file %q exceeds maximum size (%d bytes > %d bytes)", rawPath, len(data), maxBytes)
+	}
+	return string(data), filepath.ToSlash(rel), nil
 }
 
 func isDaemonPermissionError(err error) bool {

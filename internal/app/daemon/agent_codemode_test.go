@@ -8,6 +8,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -136,13 +138,39 @@ func TestAgentCodeModeLiveSwitchingAndPrecedence(t *testing.T) {
 		t.Fatalf("code mode tools = %v, want %v", got, wantCode)
 	}
 
-	// Verify Code Mode instructions are compact and reference Code Mode tools.
+	// Verify Code Mode instructions are compact, reference Code Mode methods
+	// (never leaking discrete tool names), and include mako-project CLI guidance.
 	d.projectAgents.mu.Lock()
 	peer := d.projectAgents.peers[parent.ID()]
 	d.projectAgents.mu.Unlock()
 	codeInstr := d.agentInstructions(peer)
-	if !strings.Contains(codeInstr, "search_mako_api") || !strings.Contains(codeInstr, "run_mako_script") {
-		t.Fatalf("code mode instructions missing Code Mode guidance: %q", codeInstr)
+	for _, want := range []string{"search_mako_api", "run_mako_script", "mako.agents.watch", "mako.messages.read", "mako-project", "mako.sleep", "mako.waitFor"} {
+		if !strings.Contains(codeInstr, want) {
+			t.Fatalf("code mode instructions missing %q: %q", want, codeInstr)
+		}
+	}
+	for _, forbid := range []string{"rename_session", "watch_agent", "read_messages"} {
+		if strings.Contains(codeInstr, forbid) {
+			t.Fatalf("code mode instructions leaked discrete tool name %q: %q", forbid, codeInstr)
+		}
+	}
+
+	// Verify Code Mode tool descriptions omit VM implementation jargon and guide multi-step pipelines.
+	listed, err := mcpClient.ListTools(context.Background(), &sdk.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tl := range listed.Tools {
+		for _, jargon := range []string{"QuickJS", "WebAssembly", "short-lived"} {
+			if strings.Contains(tl.Description, jargon) {
+				t.Fatalf("tool %s description contains unnecessary VM jargon %q: %q", tl.Name, jargon, tl.Description)
+			}
+		}
+		if tl.Name == toolRunMakoScript {
+			if !strings.Contains(tl.Description, "mako.waitFor()") || !strings.Contains(tl.Description, "multi-step") {
+				t.Fatalf("run_mako_script description should guide multi-step pipelines: %q", tl.Description)
+			}
+		}
 	}
 
 	// 4. Per-agent override takes precedence over global config.
@@ -602,4 +630,133 @@ who = { type = "string" }
 	if val.Count != 1 || val.Out.Greeting != "hello mako" {
 		t.Fatalf("unexpected plugin bridge result: %+v", val)
 	}
+}
+
+func TestAgentCodeModeRunScriptFileAndSecurity(t *testing.T) {
+	d, parent := projectMCPDaemon(t)
+	_ = d.updateConfigFile(func(c *config.Config) { c.AgentMCPMode = agentspec.MCPModeCode })
+	d.syncProjectAgents()
+	mcpClient := projectMCPClient(t, d, parent)
+	ctx := context.Background()
+
+	projectDir := parent.Info().GetProject()
+	scriptsDir := filepath.Join(projectDir, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Valid TypeScript file executed by relative path with mako.args.
+	tsPath := filepath.Join(scriptsDir, "workflow.ts")
+	tsBody := `
+		async function countAgents(label: string) {
+			const res = await mako.agents.list();
+			return { label, count: res.agents.length, self: mako.self.session_id };
+		}
+		return await countAgents(String(mako.args.label));
+	`
+	if err := os.WriteFile(tsPath, []byte(tsBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rawRes, err := mcpClient.CallTool(ctx, &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{
+			File: "scripts/workflow.ts",
+			Args: map[string]any{"label": "from-file"},
+		},
+	})
+	if err != nil || rawRes.IsError {
+		t.Fatalf("run_mako_script(file) failed: err=%v res=%+v", err, rawRes)
+	}
+	var runOut codemode.RunResult
+	if err := json.Unmarshal([]byte(rawRes.Content[0].(*sdk.TextContent).Text), &runOut); err != nil {
+		t.Fatalf("unmarshal RunResult: %v", err)
+	}
+	var out struct {
+		Label string `json:"label"`
+		Count int    `json:"count"`
+		Self  string `json:"self"`
+	}
+	if err := json.Unmarshal(runOut.Value, &out); err != nil {
+		t.Fatalf("unmarshal file output: %v (%s)", err, string(runOut.Value))
+	}
+	if out.Label != "from-file" || out.Count < 1 || out.Self != parent.ID() {
+		t.Fatalf("unexpected script file output: %+v", out)
+	}
+
+	// 2. Valid .js file executed by absolute path inside projectDir.
+	jsPath := filepath.Join(scriptsDir, "abs.js")
+	if err := os.WriteFile(jsPath, []byte(`return { ok: true, n: mako.args.n };`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	absRes, err := mcpClient.CallTool(ctx, &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{
+			File: jsPath,
+			Args: map[string]any{"n": 7},
+		},
+	})
+	if err != nil || absRes.IsError {
+		t.Fatalf("absolute project script failed: err=%v res=%+v", err, absRes)
+	}
+
+	// 3. Multi-namespace search_mako_api ("agents,messages").
+	searchRes, err := mcpClient.CallTool(ctx, &sdk.CallToolParams{
+		Name: toolSearchMakoAPI,
+		Arguments: searchMakoAPIArgs{
+			Namespace: "agents,messages",
+			Detail:    "overview",
+		},
+	})
+	if err != nil || searchRes.IsError {
+		t.Fatalf("multi-namespace search_mako_api failed: err=%v res=%+v", err, searchRes)
+	}
+	var apiOut codemode.SearchResult
+	if err := json.Unmarshal([]byte(searchRes.Content[0].(*sdk.TextContent).Text), &apiOut); err != nil {
+		t.Fatalf("unmarshal SearchResult: %v", err)
+	}
+	if !strings.Contains(apiOut.Declarations, "namespace agents") || !strings.Contains(apiOut.Declarations, "namespace messages") || strings.Contains(apiOut.Declarations, "namespace browser") {
+		t.Fatalf("unexpected multi-namespace declarations:\n%s", apiOut.Declarations)
+	}
+
+	// 4. Security & validation negative cases.
+	outsideDir := t.TempDir()
+	outsideScript := filepath.Join(outsideDir, "escape.ts")
+	if err := os.WriteFile(outsideScript, []byte(`return "escaped";`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOutside := filepath.Join(scriptsDir, "link_outside.ts")
+	if err := os.Symlink(outsideScript, symlinkOutside); err != nil {
+		t.Fatal(err)
+	}
+	envFile := filepath.Join(projectDir, ".env")
+	if err := os.WriteFile(envFile, []byte("SECRET=topsecret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkEnv := filepath.Join(scriptsDir, "sneaky.ts")
+	if err := os.Symlink(envFile, symlinkEnv); err != nil {
+		t.Fatal(err)
+	}
+	oversized := filepath.Join(scriptsDir, "huge.ts")
+	if err := os.WriteFile(oversized, bytes.Repeat([]byte("a"), codemode.DefaultMaxCodeBytes+16), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	expectRejected := func(name string, args runMakoScriptArgs) {
+		t.Helper()
+		res, callErr := mcpClient.CallTool(ctx, &sdk.CallToolParams{
+			Name:      toolRunMakoScript,
+			Arguments: args,
+		})
+		if callErr == nil && (res == nil || !res.IsError) {
+			t.Fatalf("%s: expected rejection, got ok res=%+v", name, res)
+		}
+	}
+	expectRejected("both code and file", runMakoScriptArgs{Code: "return 1;", File: "scripts/workflow.ts"})
+	expectRejected("neither code nor file", runMakoScriptArgs{})
+	expectRejected("parent traversal", runMakoScriptArgs{File: "../escape.ts"})
+	expectRejected("absolute outside project", runMakoScriptArgs{File: outsideScript})
+	expectRejected("symlink outside project", runMakoScriptArgs{File: "scripts/link_outside.ts"})
+	expectRejected("non-script extension .env", runMakoScriptArgs{File: ".env"})
+	expectRejected("symlink to .env", runMakoScriptArgs{File: "scripts/sneaky.ts"})
+	expectRejected("oversized script", runMakoScriptArgs{File: "scripts/huge.ts"})
 }

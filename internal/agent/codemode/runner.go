@@ -161,7 +161,11 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) RunResult {
 	}
 	defer r.limiter.release(req.SessionKey)
 
-	jsBody, err := transpileUserCode(req.Code)
+	filename := strings.TrimSpace(req.Filename)
+	if filename == "" {
+		filename = "script.ts"
+	}
+	jsBody, err := transpileUserCode(filename, req.Code)
 	if err != nil {
 		return finish(RunResult{
 			Error: &ScriptError{
@@ -318,6 +322,60 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) RunResult {
 		})
 	}
 
+	if err := rt.SetFunc("__makoSleep", func(call *qngg.FunctionCall) (*qngg.Value, error) {
+		args := call.Args()
+		var ms int64
+		if len(args) > 0 {
+			ms = args[0].Int64()
+		}
+		if ms < 0 {
+			ms = 0
+		}
+		if ms > 30_000 {
+			ms = 30_000
+		}
+		promise, res := rt.NewPromise()
+		if evalFinishing.Load() {
+			res.Resolve("0")
+			return promise, nil
+		}
+		if ms == 0 {
+			res.Resolve("0")
+			return promise, nil
+		}
+		budget.beginHostCall()
+		hostWG.Go(func() {
+			var sleepErr error
+			defer func() {
+				budget.endHostCall()
+				if evalDone.Load() {
+					return
+				}
+				if evalFinishing.Load() {
+					res.Resolve("0")
+					return
+				}
+				if sleepErr != nil {
+					res.Resolve("1" + sleepErr.Error())
+				} else {
+					res.Resolve("0")
+				}
+			}()
+			timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-hostCtx.Done():
+				sleepErr = hostCtx.Err()
+			}
+		})
+		return promise, nil
+	}); err != nil {
+		return finish(RunResult{
+			Error: &ScriptError{Kind: ErrHostError, Message: err.Error()},
+		})
+	}
+
 	if err := rt.Set("__makoLog", func(level, msg string) {
 		logs.append(level, msg)
 	}); err != nil {
@@ -350,12 +408,18 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) RunResult {
 		return finish(RunResult{Error: &ScriptError{Kind: ErrHostError, Message: err.Error()}})
 	}
 
+	argsMap := req.Args
+	if argsMap == nil {
+		argsMap = map[string]any{}
+	}
 	cfgBytes, err := json.Marshal(struct {
-		Ops  []string `json:"ops"`
-		Self SelfInfo `json:"self"`
+		Ops  []string       `json:"ops"`
+		Self SelfInfo       `json:"self"`
+		Args map[string]any `json:"args"`
 	}{
 		Ops:  opList,
 		Self: req.Self,
+		Args: argsMap,
 	})
 	if err != nil {
 		return finish(RunResult{Error: &ScriptError{Kind: ErrHostError, Message: err.Error()}})
@@ -381,10 +445,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) RunResult {
 await (async () => {
   try {
     const __res = await __mako_user__();
-    if (__res === undefined) return "";
-    const __json = JSON.stringify(__res);
-    if (__json === undefined) return "null";
-    return __json;
+    return __makoStringify(__res);
   } finally {
     __makoFinish();
   }
@@ -392,7 +453,7 @@ await (async () => {
 `
 
 	resume()
-	val, evalErr := rt.Eval(budget, driver, qngg.WithFilename("script.ts"), qngg.WithTopLevelAwait())
+	val, evalErr := rt.Eval(budget, driver, qngg.WithFilename(filename), qngg.WithTopLevelAwait())
 	stopHostCalls()
 
 	logLines, logsTrunc := logs.snapshot()
@@ -497,12 +558,12 @@ func (r *Runner) resolveWallTimeout(timeoutMs int) time.Duration {
 	return d
 }
 
-// transpileUserCode wraps the script body in an async function and strips any
-// TypeScript annotations via qngg/typescript so top-level return, await, and TS
-// types all work out of the box.
-func transpileUserCode(code string) (string, error) {
-	wrapped := "async function __mako_user__() {\n" + code + "\n}\n"
-	out, err := typescript.Transpile("script.ts", wrapped)
+// transpileUserCode wraps the script body in an async function without adding a
+// leading newline so syntax errors and stack traces preserve 1:1 line numbers,
+// then strips any TypeScript annotations via qngg/typescript.
+func transpileUserCode(filename, code string) (string, error) {
+	wrapped := "async function __mako_user__() {" + code + "\n}\n"
+	out, err := typescript.Transpile(filename, wrapped)
 	if err != nil {
 		return "", fmt.Errorf("TypeScript/JavaScript syntax error: %w", err)
 	}
