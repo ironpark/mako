@@ -2,6 +2,27 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.29.0] — 2026-12-19
+
+### Android
+
+- Open active sessions directly from Home, search sessions, and choose a folder on the target computer when starting a session.
+- Preview a running service in the in-app browser, edit files, inspect Git history and branches, and manage worktrees and routines.
+- Resume or hand off sessions, message other agents, inspect running processes, and choose how much tool activity appears in chat.
+- See which computer relays a session. A failed direct connection no longer marks a session offline while another route is available.
+
+### Desktop and agents
+
+- Open links in the built-in browser or your external browser. Agents can use browser tools and embed a browser in a chat block.
+- Choose the model, reasoning effort, permission mode, session name and worktree base when starting a session.
+- Use [Code Mode](docs/agent-mcp.md#code-mode-agent_mcp_mode) to script agent operations with JavaScript. Configure it globally or for an agent or profile.
+
+### Connectivity and reliability
+
+- Local peers can use verified LAN addresses. An authenticated incoming connection now completes a pending connection attempt to the same peer.
+- Chat requests and session updates try the active LAN route first. If a new stream stalls, the client tries other available routes before sending the request.
+- Switching agents now checks the target's sandbox restrictions before carrying over SSH access from the previous session.
+
 ## [v0.28.2] — 2026-12-17
 
 ### Reliability & Security
@@ -102,7 +123,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.28.2...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.29.0...HEAD
+[v0.29.0]: https://github.com/ironpark/mako/releases/tag/v0.29.0
 [v0.28.2]: https://github.com/ironpark/mako/releases/tag/v0.28.2
 [v0.28.1]: https://github.com/ironpark/mako/releases/tag/v0.28.1
 [v0.28.0]: https://github.com/ironpark/mako/releases/tag/v0.28.0
