@@ -1,11 +1,19 @@
 package dev.ironpark.mako.net
 
+import com.google.protobuf.ByteString
+import com.google.protobuf.Timestamp
 import dev.ironpark.mako.v2.Dir
 import dev.ironpark.mako.v2.Diff
 import dev.ironpark.mako.v2.File
 import dev.ironpark.mako.v2.FileOp
 import dev.ironpark.mako.v2.GitChanges
+import dev.ironpark.mako.v2.GitCommitInfo
 import dev.ironpark.mako.v2.GitDiff
+import dev.ironpark.mako.v2.GitHistory
+import dev.ironpark.mako.v2.GitLog
+import dev.ironpark.mako.v2.GitResult
+import dev.ironpark.mako.v2.GitRun
+import dev.ironpark.mako.v2.GitShow
 import dev.ironpark.mako.v2.GitStatus
 import dev.ironpark.mako.v2.ListDir
 import dev.ironpark.mako.v2.ReadFile
@@ -26,6 +34,11 @@ internal interface ProjectFiles {
     suspend fun search(root: String, query: String, names: Boolean): SearchResult
     suspend fun changes(root: String): GitChanges
     suspend fun diff(root: String, path: String, from: String): Diff
+    suspend fun diffCommit(root: String, path: String, from: String = "", commit: String = ""): Diff = diff(root, path, from)
+    suspend fun gitLog(root: String, max: Long = 40L): GitHistory = throw UnsupportedOperationException()
+    suspend fun gitShow(root: String, hash: String): GitCommitInfo = throw UnsupportedOperationException()
+    suspend fun gitRun(req: GitRun): GitResult = throw UnsupportedOperationException()
+    suspend fun writeText(path: String, text: String, modTime: Timestamp? = null): File = throw UnsupportedOperationException()
 
     /** The file's size and when it last changed, its contents left out but a byte. */
     suspend fun stat(path: String): File = read(path)
@@ -108,6 +121,40 @@ internal class NodeProjectFiles(
     override suspend fun diff(root: String, path: String, from: String): Diff = daemon.call(envelope {
         gitDiff = GitDiff.newBuilder().setNodeId(node).setRoot(root).setPath(path).setFrom(from).build()
     }).diff
+
+    override suspend fun diffCommit(root: String, path: String, from: String, commit: String): Diff = daemon.call(envelope {
+        gitDiff = GitDiff.newBuilder().setNodeId(node).setRoot(root).setPath(path).setFrom(from).setCommit(commit).build()
+    }).diff
+
+    override suspend fun gitLog(root: String, max: Long): GitHistory = daemon.call(envelope {
+        gitLog = GitLog.newBuilder().setNodeId(node).setRoot(root).setMax(max).build()
+    }).gitHistory
+
+    override suspend fun gitShow(root: String, hash: String): GitCommitInfo = daemon.call(envelope {
+        gitShow = GitShow.newBuilder().setNodeId(node).setRoot(root).setHash(hash).build()
+    }).gitCommitInfo
+
+    override suspend fun gitRun(req: GitRun): GitResult = daemon.call(envelope {
+        gitRun = if (req.nodeId.isEmpty()) req.toBuilder().setNodeId(node).build() else req
+    }, withinMs = 60_000).gitResult
+
+    override suspend fun writeText(path: String, text: String, modTime: Timestamp?): File {
+        val raw = text.toByteArray(Charsets.UTF_8)
+        var offset = 0
+        var last: File = File.getDefaultInstance()
+        do {
+            val end = minOf(offset + Daemon.STAGE_CHUNK, raw.size)
+            val b = WriteFile.newBuilder()
+                .setNodeId(node)
+                .setPath(path)
+                .setData(ByteString.copyFrom(raw, offset, end - offset))
+                .setOffset(offset.toLong())
+            if (offset == 0 && modTime != null) b.setModTime(modTime)
+            last = daemon.call(envelope { writeFile = b.build() }).file
+            offset = end
+        } while (offset < raw.size)
+        return last
+    }
 
     override suspend fun op(op: String, path: String, to: String): File = op(node, op, path, to)
 

@@ -67,6 +67,11 @@ internal fun ProjectFileScreen(
     val canPreview = webMime != null || markdownFile(path)
     var preview by rememberSaveable(path, line) { mutableStateOf(canPreview && line == 0L) }
     var refresh by remember { mutableIntStateOf(0) }
+    var editing by rememberSaveable(path) { mutableStateOf(false) }
+    var editText by rememberSaveable(path) { mutableStateOf("") }
+    var editModTime by remember(path) { mutableStateOf<com.google.protobuf.Timestamp?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var editableFile by remember(path) { mutableStateOf<FilePreview?>(null) }
     val context = LocalContext.current
     // While it shows, a change on disk, by an agent or an editor, is read
     // again in place.
@@ -101,9 +106,40 @@ internal fun ProjectFileScreen(
                     Icon(if (diff) Icons.Outlined.Description else Icons.Outlined.Difference,
                         stringResource(if (diff) R.string.view_file else R.string.view_diff))
                 }
-                if (!diff && canPreview) IconButton(onClick = { preview = !preview }) {
+                if (!diff && canPreview && !editing) IconButton(onClick = { preview = !preview }) {
                     Icon(if (preview) Icons.Outlined.Code else Icons.AutoMirrored.Outlined.Article,
                         stringResource(if (preview) R.string.view_source else if (webMime != null) R.string.preview_document else R.string.preview_markdown))
+                }
+                if (!diff && !deleted && !imageFile(path) && !path.endsWith(".pdf", ignoreCase = true) && !editing) {
+                    IconButton(enabled = editableFile != null, onClick = {
+                        val cur = editableFile ?: return@IconButton
+                        editText = cur.text
+                        editModTime = if (cur.file.hasModTime()) cur.file.modTime else null
+                        editing = true
+                    }) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit_file)) }
+                }
+                if (editing) {
+                    IconButton(enabled = !saving, onClick = { editing = false }) {
+                        Icon(Icons.Outlined.Close, stringResource(R.string.cancel))
+                    }
+                    IconButton(enabled = !saving, onClick = {
+                        saving = true
+                        scope.launch {
+                            try {
+                                files.writeText(path, editText, editModTime)
+                                editing = false
+                                refresh++
+                                Toast.makeText(context, R.string.file_saved, Toast.LENGTH_SHORT).show()
+                            } catch (e: Throwable) {
+                                Toast.makeText(context, e.message.orEmpty().ifBlank { e.javaClass.simpleName }, Toast.LENGTH_LONG).show()
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    }) {
+                        if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Outlined.Check, stringResource(R.string.save))
+                    }
                 }
                 IconButton(onClick = { scope.launch {
                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("mako", path)))
@@ -140,7 +176,18 @@ internal fun ProjectFileScreen(
                     }
                 }
                 RemoteContent(result, retry = { refresh++ }) { opened ->
-                    Column(Modifier.fillMaxSize()) {
+                    SideEffect {
+                        editableFile = if (!image && !opened.file.binary && !opened.file.truncated) opened else null
+                    }
+                    if (editing) {
+                        OutlinedTextField(
+                            value = editText,
+                            onValueChange = { editText = it },
+                            enabled = !saving,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.fillMaxSize().padding(12.dp).imePadding(),
+                        )
+                    } else Column(Modifier.fillMaxSize()) {
                         Text(dotted(Formatter.formatShortFileSize(context, opened.file.size), if (opened.file.hasModTime()) ago(opened.file.modTime.millis()) else ""),
                             Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)

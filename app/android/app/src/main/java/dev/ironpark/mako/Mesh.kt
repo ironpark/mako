@@ -27,6 +27,8 @@ import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.QuestionAnswer
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.OMPAction
+import dev.ironpark.mako.v2.PromoteToWorktree
+import dev.ironpark.mako.v2.PromoteToWorktreeResult
 import dev.ironpark.mako.v2.RepoTrust
 import dev.ironpark.mako.v2.RepoTrustInfo
 import dev.ironpark.mako.v2.RewindSession
@@ -722,6 +724,26 @@ class Mesh(
         return resumed
     }
 
+    /** Moves an existing main-checkout session into a new git worktree in place (revision 64). */
+    suspend fun promoteToWorktree(
+        s: SessionInfo,
+        branch: String = "",
+        base: String = "",
+        keepMainChanges: Boolean = false,
+    ): PromoteToWorktreeResult {
+        val req = PromoteToWorktree.newBuilder()
+            .setNodeId(s.nodeId)
+            .setSessionId(s.id)
+            .setBranch(branch.trim())
+            .setBase(base.trim())
+            .setKeepMainChanges(keepMainChanges)
+            .build()
+        val result = daemon.promoteToWorktree(req)
+        if (result.hasSession() && result.session.id.isNotEmpty()) replaceSession(result.session)
+        refreshSessions()
+        return result
+    }
+
     /** Sends a user message into a session's agent inbox (revision 83). */
     suspend fun sendAgentMessage(node: String, sessionId: String, text: String): AgentMessage =
         daemon.sendAgentMessage(node, sessionId, text)
@@ -810,6 +832,9 @@ class Mesh(
 
     /** Whether [node] supports restarting exited/sleeping sessions via ResumeSession (revision 61). */
     fun supportsResumeSession(node: String): Boolean = revision(node) >= REVISION_RESUME_SESSION
+
+    /** Whether [node] supports promoting a main-checkout session into a git worktree (revision 64). */
+    fun supportsPromoteWorktree(node: String): Boolean = revision(node) >= REVISION_WORKTREE_LIFECYCLE
 
     /** Whether [node] supports Meta Prompts v2 (revision 79). */
     fun supportsMetaPrompts(node: String): Boolean = revision(node) >= REVISION_META_PROMPTS
@@ -1121,6 +1146,9 @@ class Mesh(
 
         /** Secrets an agent asks for, typed into a card and sealed to its daemon (protocol.RevisionSecretPrompt). */
         const val REVISION_SECRET_PROMPT = 62L
+
+        /** Worktree promotion and lifecycle hooks (protocol.RevisionWorktreeLifecycle). */
+        const val REVISION_WORKTREE_LIFECYCLE = 64L
 
         /** Native OMP RPC session actions (protocol.RevisionOMPRPCControls). */
         const val REVISION_OMP_RPC_CONTROLS = 75L

@@ -229,7 +229,21 @@ internal fun rememberLinkOpener(mesh: Mesh, session: SessionInfo, onFile: (ChatL
     val current by rememberUpdatedState(session)
     val file by rememberUpdatedState(onFile)
     var preview by remember { mutableStateOf<String?>(null) }
+    var browserTarget by remember { mutableStateOf<BrowserSessionTarget?>(null) }
     preview?.let { url -> ImageUrlDialog(url, onBrowser = { preview = null; uri.openUri(url) }, onDismiss = { preview = null }) }
+    browserTarget?.let { target ->
+        InAppBrowserDialog(
+            target = target,
+            onOpenExternal = {
+                val url = target.loadUrl
+                browserTarget = null
+                runCatching { uri.openUri(url) }.onFailure {
+                    Toast.makeText(context, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { browserTarget = null },
+        )
+    }
     return remember(context, resources, uri) {
         { dest ->
             val s = current
@@ -254,9 +268,7 @@ internal fun rememberLinkOpener(mesh: Mesh, session: SessionInfo, onFile: (ChatL
                     if (local != link.port) Toast.makeText(context, resources.getString(R.string.tunnel_other_port, link.port, local), Toast.LENGTH_SHORT).show()
                     val url = link.at(local)
                     if (link.image) preview = url
-                    else runCatching { uri.openUri(url) }.onFailure {
-                        Toast.makeText(context, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
-                    }
+                    else browserTarget = BrowserSessionTarget(loadUrl = url, displayUrl = link.url, tunneled = true)
                 }
             }
         }

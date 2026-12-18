@@ -987,9 +987,10 @@ private fun RowScope.RowChild(c: UiNode, form: BlockForm, events: BlockEvents) {
 @Composable
 private fun UiBrowser(n: UiNode, modifier: Modifier) {
     val uri = LocalUriHandler.current
+    val openInApp = LocalBlockBrowserOpener.current
     val url = n.value.trim()
     val tabId = n.placeholder.trim()
-    val canOpen = url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+    val canOpen = isAllowedBrowserUrl(url)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
@@ -1017,7 +1018,10 @@ private fun UiBrowser(n: UiNode, modifier: Modifier) {
                 )
             }
             if (canOpen) {
-                OutlinedButton(onClick = { runCatching { uri.openUri(url) } }) {
+                OutlinedButton(onClick = {
+                    if (openInApp != null) openInApp(url)
+                    else runCatching { uri.openUri(url) }
+                }) {
                     Text(stringResource(R.string.block_browser_open))
                 }
             }

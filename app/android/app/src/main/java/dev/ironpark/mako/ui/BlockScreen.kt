@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -270,14 +271,17 @@ internal fun BlockScreen(
                 onSelectScope = { userScope = it },
             )
             HorizontalDivider()
-            Box(Modifier.fillMaxSize()) {
-                BlockBody(
-                    state = state,
-                    computer = mesh.nodeName(node),
-                    form = form,
-                    events = events,
-                    missingScopeKind = if (needsScopeTarget) effectiveScopeKind else "",
-                )
+            val openBlockBrowser = rememberNodeBrowserOpener(mesh, node)
+            CompositionLocalProvider(LocalBlockBrowserOpener provides openBlockBrowser) {
+                Box(Modifier.fillMaxSize()) {
+                    BlockBody(
+                        state = state,
+                        computer = mesh.nodeName(node),
+                        form = form,
+                        events = events,
+                        missingScopeKind = if (needsScopeTarget) effectiveScopeKind else "",
+                    )
+                }
             }
         }
     }

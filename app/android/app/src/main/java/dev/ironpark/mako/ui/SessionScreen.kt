@@ -57,6 +57,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Edit
@@ -226,6 +227,9 @@ internal fun SessionScreen(
     val canProcesses = remember(nodes, node) { mesh.supportsSessionProcesses(node) }
     val canMetaPrompts = remember(nodes, node) { mesh.supportsMetaPrompts(node) }
     val canSteer = remember(nodes, node) { mesh.supportsQueueSteer(node) }
+    val canPromoteWorktree = remember(nodes, node, session?.repo, session?.hasWorktree(), session?.worktree?.path) {
+        canPromoteSessionToWorktree(session, mesh.supportsPromoteWorktree(node))
+    }
 
     // Mark session attention as seen across the mesh while this screen is visible.
     LaunchedEffect(lifecycle, session?.id, session?.attentionSeq, session?.seenSeq, canSee) {
@@ -471,6 +475,7 @@ internal fun SessionScreen(
     var stopping by remember { mutableStateOf(false) }
     var switchingAgent by remember { mutableStateOf(false) }
     var inspectingProcesses by remember { mutableStateOf(false) }
+    var promotingWorktree by remember { mutableStateOf(false) }
     var metaPromptRunning by remember(node, id) { mutableStateOf<String?>(null) }
     var metaPromptJob by remember(node, id) { mutableStateOf<Job?>(null) }
     var fits by remember { mutableIntStateOf(0) } // asked to fit the session to the pane, so many times
@@ -572,6 +577,16 @@ internal fun SessionScreen(
                 close()
                 renaming = true
             })
+        if (canPromoteWorktree && session != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.promote_worktree_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.AccountTree, null) },
+                onClick = {
+                    close()
+                    promotingWorktree = true
+                },
+            )
+        }
         DropdownMenuItem(text = { Text(stringResource(R.string.fit_screen)) },
             leadingIcon = { Icon(Icons.Outlined.FitScreen, null) }, onClick = {
                 close()
@@ -1230,6 +1245,23 @@ internal fun SessionScreen(
             mesh = mesh,
             session = session,
             onDismiss = { inspectingProcesses = false },
+        )
+    }
+    if (promotingWorktree && session != null) {
+        PromoteWorktreeDialog(
+            mesh = mesh,
+            session = session,
+            onDismiss = { promotingWorktree = false },
+            onPromoted = { res ->
+                promotingWorktree = false
+                val targetBranch = res.session.branch.ifEmpty { res.session.worktree.branch }
+                val message = if (res.movedFiles > 0) {
+                    resources.getString(R.string.promote_worktree_done_moved, targetBranch, res.movedFiles)
+                } else {
+                    resources.getString(R.string.promote_worktree_done, targetBranch)
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            },
         )
     }
     if (goalEditorOpen && session != null && (session.canEditGoal(canGoal) || session.canSetGoal(canGoal, supportsBranch))) {

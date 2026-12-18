@@ -171,4 +171,69 @@
     <string name="block_browser_title">Browser preview</string>
     <string name="block_browser_empty">No URL specified</string>
     <string name="block_browser_open">Open</string>
+
+    <!-- In-app WebView browser -->
+    <string name="browser_back">Back</string>
+    <string name="browser_forward">Forward</string>
+    <string name="browser_reload">Reload</string>
+
+    <!-- In-app File Editor -->
+    <string name="edit_file">Edit file</string>
+    <string name="save">Save</string>
+    <string name="file_saved">File saved</string>
+
+    <!-- Git History & Actions -->
+    <string name="git_history">History</string>
+    <string name="git_history_empty">No commits found</string>
+    <string name="git_commit_title">Commit changes</string>
+    <string name="git_commit_summary">%1$d changed file(s) will be committed.</string>
+    <string name="git_commit_message">Commit message</string>
+    <string name="git_commit_message_hint">Describe your changes…</string>
+    <string name="git_push_after_commit">Push after committing</string>
+    <string name="git_commit_action">Commit</string>
+    <string name="git_committed">Changes committed</string>
+    <string name="git_committed_and_pushed">Committed and pushed</string>
+    <string name="git_pull">Pull</string>
+    <string name="git_pulled">Pulled latest changes</string>
+    <string name="git_push">Push</string>
+    <string name="git_pushed">Pushed to remote</string>
+    <string name="git_stash">Stash</string>
+    <string name="git_stashed">Changes stashed</string>
+    <string name="git_discard_file">Discard changes</string>
+    <string name="git_discard_file_body">Discard uncommitted changes in %1$s? This cannot be undone.</string>
+    <string name="git_discard_confirm">Discard</string>
+    <string name="git_discarded">Changes discarded</string>
+    <string name="git_changed_files">Changed files (%1$d)</string>
+
+    <!-- Promote to Worktree (rev 64) -->
+    <string name="promote_worktree_menu">Move to worktree…</string>
+    <string name="promote_worktree_title">Move to git worktree</string>
+    <string name="promote_worktree_body">Create an isolated git worktree for this session so it can edit code without affecting the main checkout.</string>
+    <string name="promote_worktree_branch">Branch name (optional)</string>
+    <string name="promote_worktree_branch_hint">Leave blank to auto-generate</string>
+    <string name="promote_worktree_base">Base branch (optional)</string>
+    <string name="promote_worktree_base_hint">Default HEAD branch</string>
+    <string name="promote_worktree_keep_main">Keep uncommitted changes on main</string>
+    <string name="promote_worktree_keep_main_hint">When off, dirty files are moved into the new worktree.</string>
+    <string name="promote_worktree_confirm">Move to worktree</string>
+    <string name="promote_worktree_done">Moved to worktree %1$s</string>
+    <string name="promote_worktree_done_moved">Moved to worktree %1$s (%2$d file(s) moved)</string>
+
+    <!-- Routines Create & Delete -->
+    <string name="routine_create">New routine</string>
+    <string name="routine_name_label">Name</string>
+    <string name="routine_name_hint">Nightly triage</string>
+    <string name="routine_trigger_label">Trigger</string>
+    <string name="routine_schedule_label">Schedule</string>
+    <string name="routine_project_label">Project folder</string>
+    <string name="routine_agent_label">Agent</string>
+    <string name="routine_prompt_label">Prompt</string>
+    <string name="routine_prompt_hint">Instructions given to the agent when this routine runs…</string>
+    <string name="routine_worktree_label">Run each execution in a new worktree</string>
+    <string name="routine_create_confirm">Create</string>
+    <string name="routine_created">Created routine %1$s</string>
+    <string name="routine_delete_title">Delete routine</string>
+    <string name="routine_delete_body">Delete routine %1$s? Scheduled runs will stop.</string>
+    <string name="routine_delete_confirm">Delete</string>
+    <string name="routine_deleted">Deleted routine %1$s</string>
 </resources>

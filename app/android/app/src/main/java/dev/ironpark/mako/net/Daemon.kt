@@ -43,6 +43,8 @@ import dev.ironpark.mako.v2.OpenSession
 import dev.ironpark.mako.v2.PluginAction
 import dev.ironpark.mako.v2.PluginDone
 import dev.ironpark.mako.v2.ProjectAgents
+import dev.ironpark.mako.v2.PromoteToWorktree
+import dev.ironpark.mako.v2.PromoteToWorktreeResult
 import dev.ironpark.mako.v2.ReadAccountUsage
 import dev.ironpark.mako.v2.ReadProjectAgents
 import dev.ironpark.mako.v2.ReadChat
@@ -241,6 +243,10 @@ class Daemon(private val socket: () -> String?) {
         call(envelope {
             resumeSession = ResumeSession.newBuilder().setNodeId(node).setSessionId(id).build()
         }).sessionInfo
+
+    /** Moves an existing main-checkout session into a freshly created git worktree in place (revision 64). */
+    suspend fun promoteToWorktree(req: PromoteToWorktree): PromoteToWorktreeResult =
+        call(envelope { promoteToWorktree = req }, withinMs = 60_000).promoteToWorktreeResult
 
     /** Sends an agent inbox message to a session (revision 83). */
     suspend fun sendAgentMessage(node: String, sessionId: String, text: String): AgentMessage =

@@ -42,6 +42,7 @@ import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import dev.ironpark.mako.v2.GitFile
+import dev.ironpark.mako.v2.GitRun
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -70,6 +71,10 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
     val scope = rememberCoroutineScope()
     val clip by FileOps.clip.collectAsState()
     var ask by remember { mutableStateOf<FileAsk?>(null) }
+    var committingRoot by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var inspectCommit by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var discardTarget by remember { mutableStateOf<Pair<String, GitFile>?>(null) }
+    var gitBusy by remember { mutableStateOf(false) }
     // A file operation goes off the screen's thread; the folder is read
     // again after it, and a failure says why.
     fun run(work: suspend () -> Unit) {
@@ -213,6 +218,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                 Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(section == 0, onClick = { section = 0 }, label = { Text(stringResource(R.string.files)) })
                     FilterChip(section == 1, onClick = { section = 1 }, label = { Text(stringResource(R.string.git_changes)) })
+                    FilterChip(section == 2, onClick = { section = 2 }, label = { Text(stringResource(R.string.git_history)) })
                 }
                 if (section == 0) {
                     Breadcrumbs(resolvedRoot, currentPath, onOpen = { path = it })
@@ -245,22 +251,93 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                     }
                 } else if (resolvedRoot.isEmpty()) {
                     RemoteContent(directory, retry = { refresh++ }) { }
-                } else {
+                } else if (section == 1) {
                     val changes = remoteLoad(files, resolvedRoot, refresh) { files.changes(resolvedRoot) }
                     RemoteContent(changes, retry = { refresh++ }) { git ->
+                        fun runGitOp(op: String, successRes: Int, paths: List<String> = emptyList()) {
+                            if (gitBusy) return
+                            gitBusy = true
+                            scope.launch {
+                                try {
+                                    val b = GitRun.newBuilder().setRoot(git.root.ifBlank { resolvedRoot }).setOp(op)
+                                    if (paths.isNotEmpty()) b.addAllPaths(paths)
+                                    files.gitRun(b.build())
+                                    Toast.makeText(context, successRes, Toast.LENGTH_SHORT).show()
+                                    refresh++
+                                } catch (e: Throwable) {
+                                    Toast.makeText(context, e.message.orEmpty().ifBlank { e.javaClass.simpleName }, Toast.LENGTH_LONG).show()
+                                } finally {
+                                    gitBusy = false
+                                }
+                            }
+                        }
                         when {
                             git.notRepo -> Message(stringResource(R.string.not_git_repo), resolvedRoot)
-                            git.filesCount == 0 -> Message(stringResource(R.string.no_git_changes), git.branch)
                             else -> Column {
                                 Text(dotted(git.branch, git.upstream, if (git.ahead > 0 || git.behind > 0) "↑${git.ahead} ↓${git.behind}" else ""),
-                                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium)
-                                scrolls.SaveableStateProvider("changes") {
-                                    LazyColumn {
-                                        items(git.filesList, key = { it.path }) { file ->
-                                            FileRow(file.path, dotted(gitStatusText(file.status), file.from), Icons.Outlined.Difference,
-                                                trailing = "+${file.added} −${file.removed}",
-                                                onClick = { open(remoteJoin(git.root, file.path), change = file, repoRoot = git.root) })
+                                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (git.filesCount > 0) {
+                                        FilledTonalButton(
+                                            enabled = !gitBusy,
+                                            onClick = { committingRoot = git.root.ifBlank { resolvedRoot } to git.filesCount },
+                                        ) { Text(stringResource(R.string.git_commit_action)) }
+                                    }
+                                    OutlinedButton(enabled = !gitBusy, onClick = { runGitOp("pull", R.string.git_pulled) }) {
+                                        Text(stringResource(R.string.git_pull))
+                                    }
+                                    OutlinedButton(enabled = !gitBusy, onClick = { runGitOp("push", R.string.git_pushed) }) {
+                                        Text(stringResource(R.string.git_push))
+                                    }
+                                    if (git.filesCount > 0) {
+                                        OutlinedButton(enabled = !gitBusy, onClick = { runGitOp("stash", R.string.git_stashed) }) {
+                                            Text(stringResource(R.string.git_stash))
                                         }
+                                    }
+                                }
+                                if (git.filesCount == 0) {
+                                    Message(stringResource(R.string.no_git_changes), git.branch)
+                                } else {
+                                    scrolls.SaveableStateProvider("changes") {
+                                        LazyColumn {
+                                            items(git.filesList, key = { it.path }) { file ->
+                                                var rowMenu by remember { mutableStateOf(false) }
+                                                Box {
+                                                    FileRow(file.path, dotted(gitStatusText(file.status), file.from), Icons.Outlined.Difference,
+                                                        trailing = "+${file.added} −${file.removed}",
+                                                        onLongClick = { rowMenu = true },
+                                                        onClick = { open(remoteJoin(git.root, file.path), change = file, repoRoot = git.root) })
+                                                    DropdownMenu(rowMenu, onDismissRequest = { rowMenu = false }) {
+                                                        DropdownMenuItem(
+                                                            text = { Text(stringResource(R.string.git_discard_file), color = MaterialTheme.colorScheme.error) },
+                                                            onClick = {
+                                                                rowMenu = false
+                                                                discardTarget = git.root.ifBlank { resolvedRoot } to file
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val history = remoteLoad(files, resolvedRoot, refresh) { files.gitLog(resolvedRoot, max = 50L) }
+                    RemoteContent(history, retry = { refresh++ }) { hist ->
+                        if (hist.commitsCount == 0) {
+                            Message(stringResource(R.string.git_history_empty), resolvedRoot)
+                        } else {
+                            scrolls.SaveableStateProvider("history") {
+                                LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+                                    items(hist.commitsList, key = { it.hash }) { commit ->
+                                        GitCommitRow(commit) { inspectCommit = resolvedRoot to commit.hash }
+                                        HorizontalDivider(color = MakoColors.subtleDivider)
                                     }
                                 }
                             }
@@ -269,6 +346,54 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                 }
             }
         }
+    }
+    committingRoot?.let { (repoRoot, count) ->
+        GitCommitDialog(
+            files = files,
+            repoRoot = repoRoot,
+            changedCount = count,
+            onDismiss = { committingRoot = null },
+            onCommitted = {
+                committingRoot = null
+                refresh++
+            },
+        )
+    }
+    inspectCommit?.let { (repoRoot, hash) ->
+        CommitDetailDialog(
+            files = files,
+            repoRoot = repoRoot,
+            hash = hash,
+            onDismiss = { inspectCommit = null },
+        )
+    }
+    discardTarget?.let { (repoRoot, file) ->
+        AlertDialog(
+            onDismissRequest = { discardTarget = null },
+            title = { Text(stringResource(R.string.git_discard_file)) },
+            text = { Text(stringResource(R.string.git_discard_file_body, file.path)) },
+            dismissButton = { TextButton(onClick = { discardTarget = null }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    discardTarget = null
+                    scope.launch {
+                        try {
+                            files.gitRun(
+                                GitRun.newBuilder()
+                                    .setRoot(repoRoot)
+                                    .setOp("discard_files")
+                                    .addPaths(file.path)
+                                    .build(),
+                            )
+                            Toast.makeText(context, R.string.git_discarded, Toast.LENGTH_SHORT).show()
+                            refresh++
+                        } catch (e: Throwable) {
+                            Toast.makeText(context, e.message.orEmpty().ifBlank { e.javaClass.simpleName }, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text(stringResource(R.string.git_discard_confirm), color = MaterialTheme.colorScheme.error) }
+            },
+        )
     }
 }
 
