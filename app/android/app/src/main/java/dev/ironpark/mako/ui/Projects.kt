@@ -1,5 +1,6 @@
 package dev.ironpark.mako.ui
 
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.Routine
 import dev.ironpark.mako.v2.SessionInfo
@@ -120,22 +121,17 @@ internal fun ProjectItem.summary(): ProjectSummary {
 internal fun SessionInfo.waitingSince(): Long =
     if (hasApproval() && approval.hasSince()) approval.since.millis() else maxOf(statusAt.millis(), lastActive())
 
-/**
- * The projects home shows: those of space (an index of the view's, 0 for
- * every one's), as filter has it, the pinned first in the order they were
- * pinned, then the rest as they come.
- */
-internal fun homeProjects(items: List<ProjectItem>, space: Int, filter: Filter, pinOrder: List<Scope> = emptyList()): List<ProjectItem> {
-    val inSpace = items.filter { it.inSpace(space) }
-    val shown = when (filter) {
-        Filter.All -> inSpace
-        Filter.NeedsYou -> inSpace.filter { p -> p.sessions.any { it.needsYou() } }
-        Filter.Working -> inSpace.filter { p -> p.sessions.any { it.working() } }
-    }
+/** Projects in this space, with the pinned ones first in pin order. */
+internal fun homeProjects(items: List<ProjectItem>, space: Int, pinOrder: List<Scope> = emptyList()): List<ProjectItem> {
+    val shown = items.filter { it.inSpace(space) }
     val rank = pinOrder.map { it.section }.distinct().withIndex().associate { (i, k) -> "s:$k" to i }
     val (pinned, rest) = shown.partition { it.pinned }
     return pinned.sortedBy { rank[it.key] ?: Int.MAX_VALUE } + rest
 }
+
+/** The count and the rows in Working must describe the same sessions. */
+internal fun workingSessions(projects: List<ProjectItem>): List<SessionInfo> =
+    projects.flatMap { project -> project.sessions.filter { it.working() } }
 
 /** The sessions waiting for you, the one waiting longest last: the tray lists what came in latest first. */
 internal fun needingYou(sessions: List<SessionInfo>): List<SessionInfo> =
@@ -158,7 +154,7 @@ internal fun <T> keptOrder(before: List<String>, now: List<T>, id: (T) -> String
  * found by have not come yet.
  */
 internal fun projectDown(project: ProjectItem?, nodes: List<Node>): List<Node> =
-    nodes.filter { it.unreachable() && (project == null || it.id in project.nodes) }
+    nodes.filter { it.os != "android" && it.linkDown() && !it.hasSessionRoute() && (project == null || it.id in project.nodes) }
 
 /** The project session id is in; null for one in none listed. */
 internal fun List<ProjectItem>.projectOf(id: String): ProjectItem? = firstOrNull { p -> p.sessions.any { it.id == id } }

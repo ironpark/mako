@@ -105,7 +105,7 @@ fun MeshScreen(mesh: Mesh, onBack: () -> Unit, onScan: () -> Unit) {
         },
     ) { pad ->
         // Those that let this device in, or did and cannot be reached; and those found that have yet to.
-        val (mine, found) = nodes.partition { it.trustsUs || it.linkDown() }
+        val (mine, found) = nodes.partition { it.trustsUs || (it.linkDown() && it.hops == 0) }
         var advanced by rememberSaveable { mutableStateOf(false) }
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             if (mine.isNotEmpty()) Section(stringResource(R.string.my_computers)) {
@@ -149,7 +149,7 @@ fun MeshScreen(mesh: Mesh, onBack: () -> Unit, onScan: () -> Unit) {
                     }
                     found.forEachIndexed { i, n ->
                         if (i > 0) HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
-                        NodeItem(n, asked = n.id in asked, onAsk = {
+                        NodeItem(n, asked = n.id in asked, via = n.via.takeIf { it.isNotEmpty() }?.let(mesh::nodeName), onAsk = {
                             act {
                                 mesh.askToJoin(n.id, resources.getString(R.string.ask_note, Mesh.deviceName()))
                                 asked = asked + n.id
@@ -293,7 +293,7 @@ private fun linkText(n: Node): String {
  * this device stands with it: let in, to be linked again, asked, or to ask.
  */
 @Composable
-private fun NodeItem(n: Node, asked: Boolean, onAsk: () -> Unit, onRelink: () -> Unit) {
+private fun NodeItem(n: Node, asked: Boolean, via: String? = null, onAsk: () -> Unit, onRelink: () -> Unit) {
     val linked = n.trustsUs && !n.linkDown()
     Row(
         Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
@@ -318,11 +318,15 @@ private fun NodeItem(n: Node, asked: Boolean, onAsk: () -> Unit, onRelink: () ->
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
             )
-            if (n.linkDown()) Text(
+            if (via != null) Text(
+                stringResource(R.string.sessions_via, via), style = MaterialTheme.typography.bodySmall,
+                color = MakoColors.statusInk(StatusColors.Done), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            else if (n.linkDown()) Text(
                 linkText(n), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = MakoColors.statusInk(if (n.link == Mesh.LINK_LINKING) StatusColors.Waiting else StatusColors.Approval),
             )
-            else if (asked) Text(
+            if (asked) Text(
                 stringResource(R.string.asked, n.name), style = MaterialTheme.typography.bodySmall,
                 color = MakoColors.statusInk(StatusColors.Waiting), maxLines = 2, overflow = TextOverflow.Ellipsis,
             )

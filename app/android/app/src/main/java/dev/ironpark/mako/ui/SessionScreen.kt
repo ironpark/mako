@@ -736,7 +736,7 @@ internal fun SessionScreen(
                 val showProgramStatus = session != null &&
                     session.state == "running" &&
                     session.hasProgramStatus() &&
-                    session.programStatus.isVisibleProgramStatus()
+                    session.programStatus.isVisibleProgramStatus(session.agent)
                 AnimatedVisibility(
                     visible = showProgramStatus,
                     enter = MakoMotion.cardEnter,

@@ -309,10 +309,7 @@ class Mesh(
             _self.value = me
             _nodes.value = others
             for (n in others) {
-                val nowUp = n.link != LINK_DOWN && n.link != LINK_LINKING && (n.trustsUs || n.hops > 0)
-                val prev = prevById[n.id]
-                val wasUp = prev != null && prev.link != LINK_DOWN && prev.link != LINK_LINKING && (prev.trustsUs || prev.hops > 0)
-                if (nowUp && !wasUp) {
+                if (n.hasSessionRoute() && prevById[n.id]?.hasSessionRoute() != true) {
                     _nodeRecovered.tryEmit(n.id)
                 }
             }

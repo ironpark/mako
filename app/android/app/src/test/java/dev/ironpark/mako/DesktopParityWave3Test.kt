@@ -61,6 +61,10 @@ class DesktopParityWave3Test {
 
     @Test
     fun programStatusAndWorktreeSetupVisibility() {
+        val running = ProgramStatus.newBuilder().setState("working").setApp("codex").setProgress(-1).build()
+        assertFalse(running.isVisibleProgramStatus("codex"))
+        assertTrue(running.toBuilder().setMessage("Building").build().isVisibleProgramStatus("codex"))
+        assertTrue(running.toBuilder().setState("blocked").build().isVisibleProgramStatus("codex"))
         assertFalse((null as ProgramStatus?).isVisibleProgramStatus())
         assertFalse(ProgramStatus.newBuilder().setState("idle").setTitle("Resting").build().isVisibleProgramStatus())
         assertTrue(ProgramStatus.newBuilder().setState("working").setApp("cargo").setProgress(45).build().isVisibleProgramStatus())

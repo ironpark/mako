@@ -7,12 +7,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -97,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.envelope
+import dev.ironpark.mako.workspace.view
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.AgentModel
 import dev.ironpark.mako.v2.ListAgentModels
@@ -167,7 +166,7 @@ internal fun NewSessionScreen(
     var prompt by rememberSaveable { mutableStateOf(initialPrompt) }
     var optionsExpanded by rememberSaveable { mutableStateOf(initialWorktree || initialBranch.isNotEmpty()) }
     var settingsExpanded by rememberSaveable { mutableStateOf(false) }
-    var folderTyping by rememberSaveable { mutableStateOf(false) }
+    var pickingFolder by rememberSaveable(node?.id) { mutableStateOf(false) }
     var sessionName by rememberSaveable { mutableStateOf("") }
     var yolo by rememberSaveable(node?.id, agent, profile) { mutableStateOf(defaultYolo) }
     var useWorktree by rememberSaveable { mutableStateOf(initialWorktree) }
@@ -356,12 +355,18 @@ internal fun NewSessionScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // What to start on leads: the first prompt, and the folder it is given in.
-            val recent = if (own.isNotEmpty()) own else (
-                sessions.filter { it.nodeId == node.id && it.project.isNotEmpty() }
-                    .sortedByDescending { it.startedAt.seconds }
-                    .map { it.worktree.repo.ifEmpty { it.project } }
-                ).distinct().take(8)
-            val typed = folderTyping || recent.isEmpty() || (folder.isNotBlank() && folder !in recent)
+            val workspace by mesh.workspace.collectAsState()
+            val view = remember(workspace.state) { workspace.state.view() }
+            val paths = remember(node.id, own, sessions, view.projects) {
+                launchFolders(node.id, sessions, view, own)
+            }
+            if (pickingFolder) LaunchFolderSheet(
+                nodeName = node.name,
+                paths = paths,
+                selected = folder,
+                onDismiss = { pickingFolder = false },
+                onSelect = { folder = it; pickingFolder = false },
+            )
             Surface(
                 shape = MakoShapes.Hero,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -389,43 +394,36 @@ internal fun NewSessionScreen(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp, end = 6.dp, bottom = 10.dp),
                         ) { field ->
                             Box {
-                                if (prompt.isEmpty()) Text(stringResource(R.string.launch_prompt_hint), style = promptStyle, color = MaterialTheme.colorScheme.outline)
+                                if (prompt.isEmpty()) Text(stringResource(R.string.launch_prompt_hint), style = promptStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 field()
                             }
                         }
                         HorizontalDivider(Modifier.padding(end = 6.dp), color = MakoColors.subtleDivider)
                     }
-                    val folderLabel = stringResource(R.string.folder)
-                    FlowRow(
-                        Modifier.padding(top = 4.dp).semantics { contentDescription = folderLabel },
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    Row(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button) { pickingFolder = true }
+                            .heightIn(min = 56.dp).padding(top = 10.dp, bottom = 6.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        for (p in recent) {
+                        Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(dotted(stringResource(R.string.folder), node.name), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(folder.ifBlank { stringResource(R.string.folder_hint) }, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.folder_other), Modifier.size(20.dp))
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (path in paths.take(3)) {
+                            val name = baseName(path)
+                            if (name.isEmpty() || paths.count { baseName(it) == name } > 1) continue
                             LaunchChip(
-                                selected = folder == p,
-                                onClick = { folder = p; folderTyping = false },
-                                label = { Text(baseName(p)) },
-                                leadingIcon = { Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp)) },
+                                selected = folder == path,
+                                onClick = { folder = path },
+                                label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             )
                         }
-                        if (recent.isNotEmpty()) LaunchChip(
-                            selected = typed && folder !in recent,
-                            onClick = { folderTyping = !typed },
-                            label = { Text(stringResource(R.string.folder_other)) },
-                            leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp)) },
-                        )
-                    }
-                    AnimatedVisibility(visible = typed) {
-                        OutlinedTextField(
-                            value = folder,
-                            onValueChange = { folder = it },
-                            placeholder = { Text(stringResource(R.string.folder_hint)) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 6.dp, bottom = 8.dp),
-                        )
                     }
                 }
             }

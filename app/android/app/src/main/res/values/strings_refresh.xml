@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="sessions_via">Sessions available via %1$s</string>
     <!-- Home. -->
     <string name="tools">Tools</string>
     <string name="tools_of">%1$s\'s tools</string>
@@ -70,6 +71,10 @@
 
     <!-- A new session. -->
     <string name="optional">optional</string>
+    <string name="chat_loading_from">Loading chat from %1$s…</string>
+    <string name="chat_retry_body">Check the connection to %1$s and try again.</string>
+    <string name="launch_folder_search">Search folders or enter a path</string>
+    <string name="launch_folder_use">Use this path</string>
     <string name="folder_other">Another folder</string>
     <string name="launch_profile_named">%1$s profile</string>
     <string name="launch_model_named">model %1$s</string>

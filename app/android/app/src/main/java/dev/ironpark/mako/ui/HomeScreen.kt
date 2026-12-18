@@ -138,6 +138,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.sessionOffline
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
@@ -214,6 +215,8 @@ internal fun HomeScreen(
     val workspace by mesh.workspace.collectAsState()
     val peers by mesh.peers.collectAsState()
     val linked = nodes.filter { it.trustsUs }
+    val computers = remember(nodes, sessions, peers) { homeComputers(nodes, sessions, peers) }
+    val down = computers.filter { it.sessionOffline() }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val bar = TopAppBarDefaults.enterAlwaysScrollBehavior(state.bar)
@@ -335,7 +338,7 @@ internal fun HomeScreen(
             // With nothing listed, the empty list's own button starts one.
             if (linked.isNotEmpty() && (sessions.isNotEmpty() || view.projects.isNotEmpty())) {
                 // Out at the top of the list, an icon alone once it scrolls.
-                val hasHeader = sessions.isNotEmpty() || nodes.any { it.unreachable() }
+                val hasHeader = sessions.isNotEmpty() || down.isNotEmpty()
                 val firstContentIndex = if (hasHeader) 0 else 2
                 val top by remember(firstContentIndex) {
                     derivedStateOf { state.list.firstVisibleItemIndex <= firstContentIndex }
@@ -361,8 +364,9 @@ internal fun HomeScreen(
                 Mesh.State.Running -> when {
                     !loaded && sessions.isEmpty() -> PlaceholderRows(5, stringResource(R.string.reaching_computers))
                     // Computers known but not reached now: say so, not that there are none.
-                    linked.isEmpty() && sessions.isEmpty() && (nodes.any { it.unreachable() } || peers.isNotEmpty()) -> {
-                        val down = nodes.filter { it.unreachable() }
+                    linked.isEmpty() && sessions.isEmpty() && down.isEmpty() && computers.any { it.link == Mesh.LINK_LINKING } ->
+                        PlaceholderRows(5, stringResource(R.string.reaching_computers))
+                    linked.isEmpty() && sessions.isEmpty() && (down.isNotEmpty() || peers.isNotEmpty()) -> {
                         if (down.isEmpty()) Message(
                             stringResource(R.string.unreachable_any), stringResource(R.string.offline_body),
                             stringResource(R.string.computers), onMesh, icon = Icons.Outlined.CloudOff,
@@ -389,7 +393,7 @@ internal fun HomeScreen(
                         },
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        ProjectList(mesh, nodes, sessions, view, spaceAt, state, onProject, onNew.takeIf { linked.isNotEmpty() },
+                        ProjectList(mesh, nodes, down, sessions, view, spaceAt, state, onProject, onNew.takeIf { linked.isNotEmpty() },
                             last = last, onLast = onLast, askNotifications = askNotifications && linked.isNotEmpty(),
                             workspaceEditable = workspace.editable)
                     }
@@ -571,6 +575,7 @@ private fun ConnectionStep(number: Int, title: Int, detail: Int) {
 private fun ProjectList(
     mesh: Mesh,
     nodes: List<Node>,
+    down: List<Node>,
     sessions: List<SessionInfo>,
     view: WorkspaceView,
     spaceAt: Int,
@@ -592,19 +597,18 @@ private fun ProjectList(
     }
     var filter by state.filter
     val items = remember(view, sessions, nodes) { projectIndex(view, sessions, mesh::nodeName) }
-    val inSpace = remember(items, spaceAt) { items.filter { it.inSpace(spaceAt) } }
+    val inSpace = remember(items, spaceAt, view.pinnedProjects) { homeProjects(items, spaceAt, view.pinnedProjects) }
     // The tray keeps its order while it shows, so a row does not move under a finger: what comes in
     // goes on top, what is answered leaves; it sorts afresh when home is opened again.
     var trayOrder by remember { mutableStateOf(emptyList<String>()) }
     val tray = remember(sessions, trayOrder) { keptOrder(trayOrder, needingYou(sessions)) { it.id } }
     LaunchedEffect(tray.map { it.id }) { trayOrder = tray.map { it.id } }
-    val working = inSpace.sumOf { p -> p.sessions.count { it.working() } }
-    val shown = remember(items, spaceAt, filter, view) { homeProjects(items, spaceAt, filter, view.pinnedProjects) }
+    val working = remember(inSpace) { workingSessions(inSpace) }
+    val shown = if (filter == Filter.All) inSpace else emptyList()
     val pinnedSessions = remember(view, sessions) {
         view.pinnedSessions.mapNotNull { id -> sessions.firstOrNull { it.id == id } }
     }
     val manyNodes = nodes.count { it.trustsUs } > 1 || sessions.map { it.nodeId }.distinct().size > 1
-    val down = nodes.filter { it.unreachable() }
     val prefs = LocalContext.current.getSharedPreferences("home", android.content.Context.MODE_PRIVATE)
     var trayOpen by remember { mutableStateOf(!prefs.getBoolean("trayFolded", false)) }
     var trayAll by rememberSaveable { mutableStateOf(false) }
@@ -638,7 +642,7 @@ private fun ProjectList(
                     }
                 }
                 if (sessions.isNotEmpty()) FilterTabs(
-                    filter, needs = tray.size, working = working, onPick = { filter = it },
+                    filter, needs = tray.size, working = working.size, onPick = { filter = it },
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
                 )
                 AnimatedVisibility(visible = wantsNotify, enter = MakoMotion.cardEnter, exit = MakoMotion.cardExit) {
@@ -667,7 +671,9 @@ private fun ProjectList(
                 val visibleTray = if (tray.isNotEmpty()) tray else lastTray
                 if (visibleTray.isNotEmpty()) {
                     Column(Modifier.fillMaxWidth()) {
-                        FoldHeading(
+                        if (filter == Filter.NeedsYou) {
+                            Label(stringResource(R.string.needs_you), count = visibleTray.size.toString())
+                        } else FoldHeading(
                             stringResource(R.string.needs_you),
                             visibleTray.size,
                             trayOpen,
@@ -678,7 +684,7 @@ private fun ProjectList(
                             prefs.edit { putBoolean("trayFolded", !trayOpen) }
                         }
                         AnimatedVisibility(
-                            visible = trayOpen,
+                            visible = trayOpen || filter == Filter.NeedsYou,
                             enter = MakoMotion.cardEnter,
                             exit = MakoMotion.cardExit,
                         ) {
@@ -719,10 +725,16 @@ private fun ProjectList(
                 }
             }
         }
-        if (filter == Filter.All && pinnedSessions.isNotEmpty()) {
-            item(key = "pinned-sessions") {
+        val sessionRows = when (filter) {
+            Filter.All -> pinnedSessions
+            Filter.Working -> working
+            Filter.NeedsYou -> emptyList()
+        }
+        if (sessionRows.isNotEmpty()) {
+            item(key = "sessions:$filter") {
                 Label(
-                    stringResource(R.string.pinned_sessions),
+                    if (filter == Filter.Working) pluralStringResource(R.plurals.n_sessions_working, working.size, working.size)
+                    else stringResource(R.string.pinned_sessions),
                     Modifier.animateItem(
                         fadeInSpec = MakoMotion.standardTween(),
                         placementSpec = MakoMotion.SnappyIntOffsetSpring,
@@ -730,9 +742,9 @@ private fun ProjectList(
                     ),
                 )
             }
-            itemsIndexed(pinnedSessions, key = { _, s -> "ps:" + s.id }) { i, s ->
+            itemsIndexed(sessionRows, key = { _, s -> "session:$filter:${s.id}" }) { i, s ->
                 val p = items.projectOf(s.id)
-                val shape = groupShape(i, pinnedSessions.size)
+                val shape = groupShape(i, sessionRows.size)
                 Column(
                     Modifier
                         .animateItem(
@@ -743,34 +755,28 @@ private fun ProjectList(
                         .padding(horizontal = 16.dp)
                         .clip(shape)
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .groupedCardBorder(i, pinnedSessions.size, cardBorder),
+                        .groupedCardBorder(i, sessionRows.size, cardBorder),
                 ) {
                     if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp), color = subtleDivider)
                     HomeSessionRow(mesh, nodes, s, p, now,
                         onClick = { if (p != null) onProject(p, s.id) },
-                        onUnpin = { act { mesh.pinSession(s, false) } }.takeIf { workspaceEditable })
+                        onUnpin = { act { mesh.pinSession(s, false) } }.takeIf { filter == Filter.All && workspaceEditable })
                 }
             }
         }
-        // Filtered, the projects are one list under what the filter counts; else the pinned lead.
-        val (pinned, rest) = if (filter == Filter.All) shown.partition { it.pinned } else emptyList<ProjectItem>() to shown
-        val pinnedLabel = if (filter == Filter.All && pinnedSessions.isNotEmpty()) R.string.pinned_projects else R.string.pinned
+        val (pinned, rest) = shown.partition { it.pinned }
+        val pinnedLabel = if (pinnedSessions.isNotEmpty()) R.string.pinned_projects else R.string.pinned
         for ((label, list) in listOf(pinnedLabel to pinned, R.string.projects to rest)) {
             if (list.isEmpty()) continue
             item(key = "h:$label") {
-                val atWork = filter == Filter.Working && label == R.string.projects
                 Label(
-                    if (atWork) pluralStringResource(R.plurals.n_sessions_working, working, working) else stringResource(label),
+                    stringResource(label),
                     Modifier.animateItem(
                         fadeInSpec = MakoMotion.standardTween(),
                         placementSpec = MakoMotion.SnappyIntOffsetSpring,
                         fadeOutSpec = MakoMotion.fastTween(),
                     ),
-                    count = when {
-                        atWork -> pluralStringResource(R.plurals.projects_count, list.size, list.size)
-                        list.size > 1 -> "${list.size}"
-                        else -> null
-                    },
+                    count = list.size.takeIf { it > 1 }?.toString(),
                 )
             }
             itemsIndexed(list, key = { _, p -> "p:" + p.key }) { i, p ->
@@ -802,7 +808,7 @@ private fun ProjectList(
             }
         }
         // Under the filter for what waits for you, the tray is the list: empty only when it is.
-        if (shown.isEmpty() && !(filter == Filter.NeedsYou && tray.isNotEmpty())) item(key = "empty") {
+        if (shown.isEmpty() && sessionRows.isEmpty() && (filter == Filter.Working || tray.isEmpty())) item(key = "empty") {
             val all = filter == Filter.All
             EmptyState(
                 stringResource(
@@ -991,11 +997,15 @@ private fun NotifyCard(onDone: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Whether n is a computer this device cannot reach now: one that could run
- * sessions, not another phone the computers know, whose link is down.
- */
-internal fun Node.unreachable(): Boolean = linkDown() && os != "android"
+// A failed dial to a computer merely discovered on the network belongs on
+// the Computers screen. Home reports saved peers and hosts of held sessions.
+internal fun homeComputers(nodes: List<Node>, sessions: List<SessionInfo>, peers: List<String>): List<Node> {
+    val saved = peers.mapTo(hashSetOf()) { it.substringBefore('@') }
+    val hosts = sessions.mapTo(hashSetOf()) { it.nodeId }
+    return nodes.filter {
+        it.os != "android" && (it.trustsUs || it.peerId in saved || it.id in hosts)
+    }
+}
 
 /** How often home asks the computer for its panels' titles: they change seldom, and home is on screen long. */
 private const val HOME_PANELS_POLL = 20_000L
@@ -1191,8 +1201,8 @@ internal fun StatusLine(
                 if (needs != null) withStyle(SpanStyle(color = needsInk, fontWeight = FontWeight.SemiBold)) { append(needs) }
                 if (working != null) { sep(); withStyle(SpanStyle(color = workingInk, fontWeight = FontWeight.SemiBold)) { append(working) } }
                 sep(); append(total)
-                if (nodes.isNotEmpty()) { sep(); append(nodes.joinToString(", ")) }
                 if (!headline.isNullOrEmpty() && sum.total > 0) { sep(); append(headline) }
+                if (nodes.isNotEmpty()) { sep(); append(nodes.joinToString(", ")) }
             },
             style = MaterialTheme.typography.bodySmall.tabular(),
             color = muted,
@@ -1202,7 +1212,7 @@ internal fun StatusLine(
     }
 }
 
-/** HomeSessionRow is a session pinned to the top of home, opening its project at it. */
+/** Pinned and working rows open the exact session, independent of the project’s default tab. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeSessionRow(
@@ -1255,14 +1265,14 @@ private fun HomeSessionRow(
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
-                        dotted(p?.label, s.agent.takeUnless { s.label().equals(it, true) }),
+                        dotted(p?.label, p?.tags?.get(s.id), s.agent.takeUnless { s.label().equals(it, true) }, mesh.nodeName(s.nodeId)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (s.state == "running" && s.hasProgramStatus() && s.programStatus.isVisibleProgramStatus()) {
+                if (s.state == "running" && s.hasProgramStatus() && s.programStatus.isVisibleProgramStatus(s.agent)) {
                     val ps = s.programStatus
                     val psColor = when (ps.state) {
                         "error" -> MaterialTheme.colorScheme.error
@@ -1278,7 +1288,7 @@ private fun HomeSessionRow(
                         Dot(psColor, size = 6.dp)
                         Text(
                             dotted(
-                                ps.title.ifBlank { ps.app.ifBlank { ps.state } },
+                                ps.title.ifBlank { ps.message.ifBlank { ps.app.ifBlank { ps.state } } },
                                 ps.progress.takeIf { it in 0..100 }?.let { "$it%" },
                             ),
                             style = MaterialTheme.typography.labelSmall,
@@ -1458,7 +1468,7 @@ private fun LinkBanner(down: List<Node>, modifier: Modifier = Modifier, onRetry:
                 Text(stringResource(R.string.unreachable_body), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = { down.forEach { onRetry(it.id) } }, enabled = down.any { it.link != Mesh.LINK_LINKING }) {
+            TextButton(onClick = { down.forEach { onRetry(it.id) } }) {
                 Text(stringResource(R.string.reconnect))
             }
         }

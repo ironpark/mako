@@ -223,11 +223,12 @@ internal fun ProjectScreen(
     // No tab to show because the computers they are on cannot be reached, rather than none being there:
     // the project's computers, or any while the project is not known yet. Another computer's link is
     // not this project's to report.
-    val down = remember(nodes, project) { projectDown(project, nodes) }
+    val unavailable = remember(nodes, project) { projectDown(project, nodes) }
+    val down = unavailable.filter { it.link == Mesh.LINK_DOWN }
     val offline = tabs.isEmpty() && down.isNotEmpty()
-    val noTabs = loaded && tabs.isEmpty() && !offline && project != null
+    val noTabs = loaded && tabs.isEmpty() && unavailable.isEmpty() && project != null
     // A project, or a session a notification named, that is no longer there.
-    val gone = loaded && project == null && !offline && sessions.isNotEmpty()
+    val gone = loaded && project == null && unavailable.isEmpty() && sessions.isNotEmpty()
 
     BackHandler(overview && shown != null) { overview = false }
     Box(Modifier.fillMaxSize()) {

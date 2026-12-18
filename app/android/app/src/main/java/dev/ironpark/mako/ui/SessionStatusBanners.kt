@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -30,10 +31,13 @@ import kotlinx.coroutines.CancellationException
  * Reports whether an OSC 7501 [ProgramStatus] should be displayed as an active
  * banner inside a session header.
  */
-internal fun ProgramStatus?.isVisibleProgramStatus(): Boolean {
+internal fun ProgramStatus?.isVisibleProgramStatus(agent: String = ""): Boolean {
     if (this == null) return false
     if (state.isEmpty() || state == "idle") return false
-    return title.isNotBlank() || message.isNotBlank() || app.isNotBlank() || progress in 0..100
+    if (message.isNotBlank() || progress in 0..100) return true
+    // Agent CLIs often report only their own name during normal work.
+    val label = title.ifBlank { app }
+    return label.isNotBlank() && (state != "working" || !label.equals(agent, ignoreCase = true))
 }
 
 /**
@@ -212,6 +216,7 @@ internal fun WorktreeLeftoversDialog(
     onDismiss: () -> Unit,
 ) {
     val act = actor()
+    val resources = LocalResources.current
     val context = LocalContext.current
     var items by remember(node, repo, sessionId) { mutableStateOf<List<WorktreeLeftover>>(emptyList()) }
     var loading by remember(node, repo, sessionId) { mutableStateOf(true) }
@@ -245,7 +250,7 @@ internal fun WorktreeLeftoversDialog(
                     allowModified = action == "retire" && leftover.modifiedFilesCount > 0,
                     allowUntracked = action == "retire" && leftover.untrackedFilesCount > 0,
                 )
-                val msg = res.message.ifBlank { context.getString(R.string.worktree_leftover_resolved) }
+                val msg = res.message.ifBlank { resources.getString(R.string.worktree_leftover_resolved) }
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 refreshNonce++
             } finally {

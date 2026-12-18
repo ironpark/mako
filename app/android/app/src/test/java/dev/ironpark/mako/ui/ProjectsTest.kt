@@ -1,6 +1,8 @@
 package dev.ironpark.mako.ui
 
 import com.google.protobuf.Timestamp
+import dev.ironpark.mako.hasSessionRoute
+import dev.ironpark.mako.sessionOffline
 import dev.ironpark.mako.v2.AgentBlock
 import dev.ironpark.mako.v2.Approval
 import dev.ironpark.mako.v2.Node
@@ -114,19 +116,34 @@ class ProjectsTest {
         assertNull(index().single { it.label == "recipes" }.summary().headline)
     }
 
-    @Test fun homeShowsASpaceAndAFilterWithPinsFirst() {
+    @Test fun homeShowsASpaceWithPinsFirst() {
         val items = index()
         val view = workspace.view()
-        assertEquals(listOf("My blog", "notes", "recipes", "Shop"), homeProjects(items, 0, Filter.All, view.pinnedProjects).map { it.label })
+        assertEquals(listOf("My blog", "notes", "recipes", "Shop"), homeProjects(items, 0, view.pinnedProjects).map { it.label })
         // Work holds its owner's project; Home, the default, the rest.
-        assertEquals(listOf("Shop"), homeProjects(items, 1, Filter.All).map { it.label })
-        assertEquals(listOf("My blog", "notes", "recipes"), homeProjects(items, 2, Filter.All).map { it.label })
-        assertEquals(listOf("My blog", "Shop"), homeProjects(items, 0, Filter.NeedsYou).map { it.label })
-        assertEquals(listOf("Shop"), homeProjects(items, 0, Filter.Working).map { it.label })
+        assertEquals(listOf("Shop"), homeProjects(items, 1).map { it.label })
+        assertEquals(listOf("My blog", "notes", "recipes"), homeProjects(items, 2).map { it.label })
         // Pinned in the order pinned.
         val two = items.map { if (it.label == "Shop") it.copy(pins = listOf(Scope("pShop"))) else it }
         val order = listOf(Scope("pShop"), Scope("repo:github.com/me/blog"))
-        assertEquals(listOf("Shop", "My blog", "notes", "recipes"), homeProjects(two, 0, Filter.All, order).map { it.label })
+        assertEquals(listOf("Shop", "My blog", "notes", "recipes"), homeProjects(two, 0, order).map { it.label })
+    }
+
+    @Test fun launchChoicesAreLocalToTheComputerAndKeepDistinctPathsAndUnusedRoots() {
+        val recent = listOf(
+            session("old", project = "/a/api", started = 1),
+            session("new", project = "/b/api", started = 3),
+            session("repeat", project = "/a/api", started = 2),
+        )
+        assertEquals(listOf("/w/web", "/b/api", "/a/api", "/w/api"),
+            launchFolders("n1", recent, workspace.view(), listOf("/w/web")))
+        assertEquals(listOf("/r"), launchFolders("n2", recent, workspace.view(), emptyList()))
+    }
+
+    @Test fun workingShowsOnlyLiveSessionsInTheChosenSpaceEvenWhenAnotherTabNeedsAttention() {
+        val items = index(list = sessions + session("a2", project = "/w/api", status = "working", started = 50))
+        assertEquals(setOf("a1", "a2"), workingSessions(homeProjects(items, 1)).map { it.id }.toSet())
+        assertEquals(emptyList<SessionInfo>(), workingSessions(homeProjects(items, 2)))
     }
 
     @Test fun theTrayListsWhatWaitsLatestFirst() {
@@ -227,6 +244,27 @@ class ProjectsTest {
         assertNull(again["s:a"])
         assertEquals("t${LastTabs.LIMIT + 4}", again["p${LastTabs.LIMIT + 4}"])
         assertEquals(LastTabs.LIMIT, stored.lines().size)
+    }
+
+    @Test fun aRelayKeepsSessionsAvailableWhileTheDirectLinkRetries() {
+        val direct = Node.newBuilder().setId("work").setPeerId("work.b32.i2p").setLink("down").build()
+        val linking = direct.toBuilder().setLink("linking").build()
+        assertTrue(direct.sessionOffline())
+        assertFalse(linking.sessionOffline())
+        for (node in listOf(direct, linking)) {
+            assertFalse(node.hasSessionRoute())
+            val routed = node.toBuilder().setHops(2).setVia("desktop").build()
+            assertTrue(routed.hasSessionRoute())
+            assertFalse(routed.sessionOffline())
+            assertTrue(projectDown(null, listOf(routed)).isEmpty())
+        }
+    }
+
+    @Test fun homeWarnsForSavedComputersAndHeldSessionsButNotDiscovery() {
+        fun node(id: String) = Node.newBuilder().setId(id).setPeerId("$id.b32.i2p").setLink("down").build()
+        val nodes = listOf(node("desktop"), node("work"), node("neighbor"))
+        val computers = homeComputers(nodes, listOf(session("x", node = "work")), listOf("desktop.b32.i2p@192.168.1.2:4243"))
+        assertEquals(listOf("desktop", "work"), computers.filter { it.sessionOffline() }.map { it.id })
     }
 
     @Test fun aProjectIsOfflineOnlyForItsOwnComputers() {

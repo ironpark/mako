@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +55,7 @@ internal fun SessionProcessesDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
     val context = LocalContext.current
     var processes by remember { mutableStateOf<List<SessionProcess>>(emptyList()) }
     var supported by remember { mutableStateOf(true) }
@@ -215,7 +217,7 @@ internal fun SessionProcessesDialog(
                                                         mesh.killSessionProcess(session, proc.pid)
                                                         Toast.makeText(
                                                             context,
-                                                            context.getString(R.string.process_stopped, proc.pid),
+                                                            resources.getString(R.string.process_stopped, proc.pid),
                                                             Toast.LENGTH_SHORT,
                                                         ).show()
                                                         refresh()

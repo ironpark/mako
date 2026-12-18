@@ -15,7 +15,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -128,9 +135,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.ToolActivityLevel
+import dev.ironpark.mako.hasSessionRoute
 import dev.ironpark.mako.mako
 import dev.ironpark.mako.net.NodeProjectFiles
 import dev.ironpark.mako.net.envelope
+import dev.ironpark.mako.sessionOffline
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.AgentModel
 import dev.ironpark.mako.v2.BackgroundTask
@@ -153,6 +162,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.IdentityHashMap
+
+// A fling past the last control must not turn the session pager to Terminal or Home.
+private object ControlsScrollBoundary : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        Offset(available.x, 0f)
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
+        Velocity(available.x, 0f)
+}
+
+@Composable
+private fun ChatUnavailable(name: String, offline: Boolean, failure: String?, retry: () -> Unit) {
+    var details by remember { mutableStateOf(false) }
+    Message(
+        title = if (offline) stringResource(R.string.unreachable, name) else stringResource(R.string.chat_failed),
+        body = when {
+            details && failure != null -> failure
+            offline -> stringResource(R.string.offline_body)
+            else -> stringResource(R.string.chat_retry_body, name)
+        },
+        action = stringResource(if (offline) R.string.reconnect else R.string.retry),
+        onAction = retry,
+        icon = Icons.Outlined.CloudOff,
+        secondary = if (failure != null) stringResource(if (details) R.string.less else R.string.details) else null,
+        onSecondary = { details = !details },
+    )
+}
 
 /**
  * ChatView is a session's conversation, as its agent's log has it: streamed
@@ -232,7 +268,7 @@ fun ChatView(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        error = e.message
+        error = e.message ?: e.javaClass.simpleName
         null
     }
 
@@ -257,7 +293,9 @@ fun ChatView(
     }
 
     // Read immediately on lifecycle resume and state/status/approval changes.
-    LaunchedEffect(lifecycle, session.id, agent, session.state, session.status, session.approval.id) {
+    val computer = nodes.firstOrNull { it.id == session.nodeId }
+    val offline = computer?.sessionOffline() == true
+    LaunchedEffect(lifecycle, session.id, agent, session.state, session.status, session.approval.id, computer?.hasSessionRoute()) {
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             read()
         }
@@ -478,8 +516,27 @@ fun ChatView(
         if (session.hasControls() || usage != null || turns.isNotEmpty()) Row(
             Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         ) {
+            val controlsScroll = rememberScrollState()
+            val background = MaterialTheme.colorScheme.surface
             Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.weight(1f)
+                    .drawWithContent {
+                        drawContent()
+                        val rtl = layoutDirection == LayoutDirection.Rtl
+                        val left = if (rtl) controlsScroll.canScrollForward else controlsScroll.canScrollBackward
+                        val right = if (rtl) controlsScroll.canScrollBackward else controlsScroll.canScrollForward
+                        val edge = 18.dp.toPx()
+                        val clear = background.copy(alpha = 0f)
+                        if (left) {
+                            drawRect(Brush.horizontalGradient(listOf(background, clear), endX = edge))
+                        }
+                        if (right) {
+                            drawRect(Brush.horizontalGradient(listOf(clear, background), startX = size.width - edge))
+                        }
+                    }
+                    .nestedScroll(ControlsScrollBoundary)
+                    .horizontalScroll(controlsScroll)
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (session.hasControls()) {
@@ -510,15 +567,27 @@ fun ChatView(
             }
         }
         AnimatedVisibility(
-            visible = error != null,
+            visible = error != null && hasFeedContent,
             enter = MakoMotion.cardEnter,
             exit = MakoMotion.cardExit,
         ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(error.orEmpty(), Modifier.weight(1f), color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                IconButton(onClick = { scope.launch { read() } }) {
-                    Icon(Icons.Outlined.Refresh, stringResource(R.string.retry))
+            var details by remember(error) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (offline) stringResource(R.string.unreachable, mesh.nodeName(session.nodeId))
+                        else stringResource(R.string.chat_failed),
+                        Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                    )
+                    TextButton(onClick = { details = !details }) {
+                        Text(stringResource(if (details) R.string.less else R.string.details))
+                    }
+                    IconButton(onClick = { scope.launch { read() } }) {
+                        Icon(Icons.Outlined.Refresh, stringResource(R.string.retry))
+                    }
+                }
+                if (details) {
+                    Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -535,11 +604,19 @@ fun ChatView(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val c = chat
             when {
-                c == null && error == null && !hasFeedContent -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                !hasFeedContent && (error != null || (offline && c == null)) -> {
+                    val act = actor()
+                    ChatUnavailable(mesh.nodeName(session.nodeId), offline, error) {
+                        if (offline) act { mesh.relink(session.nodeId) }
+                        else {
+                            error = null
+                            scope.launch { read() }
+                        }
+                    }
+                }
+                c == null && !hasFeedContent -> Loading(stringResource(R.string.chat_loading_from, mesh.nodeName(session.nodeId)))
                 c != null && !c.supported -> Message(stringResource(R.string.chat_unsupported), stringResource(R.string.chat_unsupported_body),
                     icon = Icons.Outlined.Terminal)
-                error != null && !hasFeedContent -> Message(stringResource(R.string.chat_failed), error.orEmpty(),
-                    stringResource(R.string.retry), { scope.launch { read() } }, icon = Icons.Outlined.CloudOff)
                 !hasFeedContent -> Message(stringResource(R.string.chat_empty), stringResource(R.string.chat_empty_body),
                     icon = Icons.AutoMirrored.Outlined.Chat)
                 else -> SelectionContainer {

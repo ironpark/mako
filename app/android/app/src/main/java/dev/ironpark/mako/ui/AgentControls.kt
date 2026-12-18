@@ -292,124 +292,121 @@ internal fun AgentControlsRow(
     val hasFastMode = c.fastMode && onSetFastMode != null
     if (!hasModeMenu && !hasModelOrEffortMenu && !hasFastMode) return
 
-    run {
-        run {
-            if (hasModeMenu) {
-                Box {
-                    var open by remember { mutableStateOf(false) }
-                    val activeMode = mode.ifEmpty { "default" }
-                    ControlPill(
-                        label = modeName(mode),
-                        icon = Icons.Outlined.Shield,
-                        expanded = open,
-                        contentDescription = stringResource(R.string.controls_permission_mode),
-                        onClick = { open = true },
-                    )
-                    DropdownMenu(open, onDismissRequest = { open = false }) {
-                        c.modesList.forEach { m ->
-                            val selected = m == activeMode
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        modeName(m),
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                },
-                                trailingIcon = if (selected) {
-                                    { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
-                                } else null,
-                                onClick = { open = false; onSet(m, "", "") },
-                            )
-                        }
-                    }
-                }
-            }
-            if (hasFastMode) {
-                FastModePill(
-                    enabled = fastMode,
-                    onClick = { onSetFastMode(!fastMode) },
-                )
-            }
-        }
-
-        if (hasModelOrEffortMenu) {
-            Box {
-                var open by remember { mutableStateOf(false) }
-                val activeModelLabel = remember(model, catalog) {
-                    if (model.isEmpty()) null
-                    else findCatalogModel(catalog, model)?.let(::modelDisplayName) ?: shortModel(model)
-                }
-                val shownEffort = effort.takeIf { it.isNotEmpty() && (efforts.isNotEmpty() || catalog.isEmpty()) }
-                val label = listOfNotNull(
-                    activeModelLabel ?: stringResource(R.string.model),
-                    shownEffort,
-                ).joinToString(" · ")
-                ControlPill(
-                    label = label,
-                    icon = Icons.Outlined.AutoAwesome,
-                    expanded = open,
-                    contentDescription = stringResource(R.string.controls_model_effort),
-                    onClick = { open = true },
-                )
-                DropdownMenu(open, onDismissRequest = { open = false }) {
-                    if (c.modelsCount > 0) {
-                        MenuSectionHeader(stringResource(R.string.controls_models_header))
-                        c.modelsList.forEach { m ->
-                            val selected = matchesModel(model, m)
-                            val itemLabel = findCatalogModel(catalog, m)?.let(::modelDisplayName) ?: shortModel(m)
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        itemLabel,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                },
-                                trailingIcon = if (selected) {
-                                    { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
-                                } else null,
-                                onClick = { open = false; onSet("", m, "") },
-                            )
-                        }
-                    }
-                    if (c.modelsCount > 0 && efforts.isNotEmpty()) {
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                    if (efforts.isNotEmpty()) {
-                        MenuSectionHeader(stringResource(R.string.controls_efforts_header))
-                        efforts.forEach { e ->
-                            val selected = e.equals(effort, ignoreCase = true)
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(R.string.effort_level, effortDisplayName(e)),
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                },
-                                trailingIcon = if (selected) {
-                                    { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
-                                } else null,
-                                onClick = { open = false; onSet("", "", e) },
-                            )
-                        }
-                    }
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    // Keep permissions and the model together on narrow displays.
+    if (hasModeMenu) {
+        Box {
+            var open by remember { mutableStateOf(false) }
+            val activeMode = mode.ifEmpty { "default" }
+            ControlPill(
+                label = modeName(mode),
+                icon = Icons.Outlined.Shield,
+                expanded = open,
+                contentDescription = stringResource(R.string.controls_permission_mode),
+                onClick = { open = true },
+            )
+            DropdownMenu(open, onDismissRequest = { open = false }) {
+                c.modesList.forEach { m ->
+                    val selected = m == activeMode
                     DropdownMenuItem(
                         text = {
                             Text(
-                                stringResource(R.string.kept_as_default),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modeName(m),
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
                         },
-                        onClick = {},
-                        enabled = false,
+                        trailingIcon = if (selected) {
+                            { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                        } else null,
+                        onClick = { open = false; onSet(m, "", "") },
                     )
                 }
             }
         }
+    }
+
+    if (hasModelOrEffortMenu) {
+        Box {
+            var open by remember { mutableStateOf(false) }
+            val activeModelLabel = remember(model, catalog) {
+                if (model.isEmpty()) null
+                else findCatalogModel(catalog, model)?.let(::modelDisplayName) ?: shortModel(model)
+            }
+            val shownEffort = effort.takeIf { it.isNotEmpty() && (efforts.isNotEmpty() || catalog.isEmpty()) }
+            val label = listOfNotNull(
+                activeModelLabel ?: stringResource(R.string.model),
+                shownEffort,
+            ).joinToString(" · ")
+            ControlPill(
+                label = label,
+                icon = Icons.Outlined.AutoAwesome,
+                expanded = open,
+                contentDescription = stringResource(R.string.controls_model_effort),
+                onClick = { open = true },
+            )
+            DropdownMenu(open, onDismissRequest = { open = false }) {
+                if (c.modelsCount > 0) {
+                    MenuSectionHeader(stringResource(R.string.controls_models_header))
+                    c.modelsList.forEach { m ->
+                        val selected = matchesModel(model, m)
+                        val itemLabel = findCatalogModel(catalog, m)?.let(::modelDisplayName) ?: shortModel(m)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    itemLabel,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            },
+                            trailingIcon = if (selected) {
+                                { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                            } else null,
+                            onClick = { open = false; onSet("", m, "") },
+                        )
+                    }
+                }
+                if (c.modelsCount > 0 && efforts.isNotEmpty()) {
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                if (efforts.isNotEmpty()) {
+                    MenuSectionHeader(stringResource(R.string.controls_efforts_header))
+                    efforts.forEach { e ->
+                        val selected = e.equals(effort, ignoreCase = true)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(R.string.effort_level, effortDisplayName(e)),
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            },
+                            trailingIcon = if (selected) {
+                                { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                            } else null,
+                            onClick = { open = false; onSet("", "", e) },
+                        )
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            stringResource(R.string.kept_as_default),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = {},
+                    enabled = false,
+                )
+            }
+        }
+    }
+    if (hasFastMode) {
+        FastModePill(
+            enabled = fastMode,
+            onClick = { onSetFastMode(!fastMode) },
+        )
     }
 }
 
