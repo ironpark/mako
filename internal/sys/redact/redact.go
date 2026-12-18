@@ -609,7 +609,7 @@ var (
 	// URL userinfo credentials: scheme://user:pass@host
 	reURLUserInfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@"'` + "`" + `\\]+:[^/\s@"'` + "`" + `\\]+)@`)
 	// URL query parameters: ?api_key=SECRET&token=SECRET
-	reURLQueryParam = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]+)=([^&#\s"'` + "`" + `<>\)\]]*)`)
+	reURLQueryParam = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]+)=(\[REDACTED\]|[^&#\s"'` + "`" + `<>\)\]]*)`)
 
 	// Go http.Header / map formatted bracketed headers: Authorization:[Bearer SECRET], X-Api-Key:[SECRET]
 	reBracketedHeader = regexp.MustCompile(`(?i)\b([A-Za-z0-9_-]+)(\s*:\s*\[)([^\]]*)(\])`)
@@ -669,7 +669,7 @@ var (
 
 	// Inline slog key=val and spaced key = val pairs.
 	reInlineSlogKV   = regexp.MustCompile(`\b([A-Za-z0-9_.-]+)=("[^"\\]*(?:\\.[^"\\]*)*"|'(?:''|\\'|[^'])*'|[^\s&]+)`)
-	reInlineSpacedKV = regexp.MustCompile(`\b([A-Za-z0-9_.-]+)(\s*[=:]\s*)("[^"\\]*(?:\\.[^"\\]*)*"|'(?:''|\\'|[^'])*'|[^\s,;}\]\?&]+)`)
+	reInlineSpacedKV = regexp.MustCompile(`\b([A-Za-z0-9_.-]+)(\s*[=:]\s*)(\[REDACTED\]|"[^"\\]*(?:\\.[^"\\]*)*"|'(?:''|\\'|[^'])*'|[^\s,;}\]\?&]+)`)
 
 	// Strict TOML table header: [env], [agents.claude.env], [[profiles.env]], [agents."my-agent".env]
 	// Never matches bracketed log lines such as `[password=x]` or `[2026-12-15 token=y]`.

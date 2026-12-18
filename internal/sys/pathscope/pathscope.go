@@ -21,6 +21,9 @@ func Within(dir, root string) bool {
 	if trimmed == "" {
 		return strings.HasPrefix(dir, sep)
 	}
+	if dir == trimmed && trimmed[len(trimmed)-1] != ':' {
+		return true
+	}
 	return len(dir) > len(trimmed) && dir[len(trimmed)] == sep[0] && strings.HasPrefix(dir, trimmed)
 }
 
@@ -34,5 +37,8 @@ func Covers(loc, dir, repo string) bool {
 	if repo == "" {
 		return Within(dir, loc)
 	}
-	return repo == loc || Within(dir, loc) && Within(loc, repo)
+	if repo == loc || (Within(repo, loc) && Within(loc, repo)) {
+		return true
+	}
+	return Within(dir, loc) && Within(loc, repo)
 }

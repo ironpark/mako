@@ -139,18 +139,25 @@ func Merge(a, b SandboxOrigin) SandboxOrigin {
 	out.ParentFloor = JoinFloors(out.ParentFloor, b.ParentFloor)
 	out.FolderTaint = JoinFloors(out.FolderTaint, b.FolderTaint)
 	out.PluginFloor = JoinFloors(out.PluginFloor, b.PluginFloor)
-	if b.Prior != "" {
-		if out.Prior == "" {
-			out.Prior = b.Prior
-		} else {
-			out.Prior = JoinFloors(out.Prior, b.Prior)
-		}
-	}
-	if b.PriorPreserved {
-		out.PriorPreserved = true
-	}
-	if b.PriorSwitch {
-		out.PriorSwitch = true
+	switch {
+	case a.Prior != "" && b.Prior != "":
+		out.Prior = JoinFloors(a.Prior, b.Prior)
+		out.PriorPreserved = a.PriorPreserved && b.PriorPreserved
+		out.PriorSwitch = a.PriorSwitch && b.PriorSwitch
+	case b.Prior != "":
+		out.Prior = b.Prior
+		out.PriorPreserved = b.PriorPreserved
+		out.PriorSwitch = b.PriorSwitch
+	case a.Prior != "":
+		// Keep a's Prior and its mode flags; do not let an empty-Prior side's
+		// relaxation flags weaken a's Prior.
+		out.Prior = a.Prior
+		out.PriorPreserved = a.PriorPreserved
+		out.PriorSwitch = a.PriorSwitch
+	default:
+		out.Prior = ""
+		out.PriorPreserved = a.PriorPreserved || b.PriorPreserved
+		out.PriorSwitch = false
 	}
 	if b.NoTools {
 		out.NoTools = true

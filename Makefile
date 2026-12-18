@@ -11,7 +11,7 @@ export CGO_ENABLED
 # EXE is the binaries' suffix: .exe on Windows.
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
-.PHONY: build app dev test test-homun-inject mutation-gate fmt vet gui-vet hooks proto ratex i18n-check gui-doctor clean
+.PHONY: build app dev test test-homun-inject homun-gen-check mutation-gate fmt vet gui-vet hooks proto ratex i18n-check gui-doctor clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
@@ -51,7 +51,10 @@ test:
 # Override HOMUN_CLI=homun when homun v0.11.0+ is already on PATH.
 HOMUN_CLI ?= go run github.com/ironpark/homun/cmd/homun@v0.11.0
 
-test-homun-inject:
+homun-gen-check:
+	$(HOMUN_CLI) gen -check -dir=./internal/wire/uiblock
+
+test-homun-inject: homun-gen-check
 	$(HOMUN_CLI) test -inject=os -tags=homun_inject -count=1 -run '^TestWriteModeCrashConsistencyHomun$$' ./pkg/fsutil
 	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/app/daemon/sessionstore -tags=homun_inject -count=1 -run '^TestSessionStore(V1Migration|Commit)CrashConsistencyHomun$$' ./internal/app/daemon/sessionstore
 	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/sys/providervault -tags=homun_inject -count=1 -run '^TestVaultCrashConsistencyHomun$$' ./internal/sys/providervault
