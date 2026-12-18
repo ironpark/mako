@@ -363,8 +363,13 @@ type rate struct {
 func newRate(n int, window time.Duration) *rate { return &rate{n: n, window: window} }
 
 func (r *rate) take(now time.Time) bool {
-	for len(r.times) > 0 && now.Sub(r.times[0]) > r.window {
-		r.times = r.times[1:]
+	for len(r.times) > 0 {
+		d := now.Sub(r.times[0])
+		if d > r.window || d < 0 {
+			r.times = r.times[1:]
+			continue
+		}
+		break
 	}
 	if len(r.times) >= r.n {
 		return false

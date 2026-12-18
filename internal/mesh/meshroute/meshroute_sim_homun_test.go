@@ -745,8 +745,6 @@ func TestMeshRouteDeterministicSimHomun(t *testing.T) {
 	faultCfg.CrashNodeWeight = 2
 	faultCfg.RestartNodeWeight = 2
 
-	var curCluster *meshSimCluster
-
 	customActions := []stateful.ActionSpec[*meshSimCluster, struct{}]{
 		stateful.StaticRule("mesh:TriggerGossip", 4, nodeGen,
 			func(c *meshSimCluster, id sim.NodeID) string {
@@ -805,7 +803,7 @@ func TestMeshRouteDeterministicSimHomun(t *testing.T) {
 			},
 			func(_ *struct{}, _ sim.NodeID, _ string) error { return nil },
 		),
-		stateful.StaticRule("mesh:SpoofSessionReport", 3, spoofGen,
+		stateful.StaticRule("mesh:SpoofSessionReport", 5, spoofGen,
 			func(c *meshSimCluster, a spoofArg) string {
 				return c.injectSpoofReport(a.Sender, a.Receiver, a.Target)
 			},
@@ -832,125 +830,120 @@ func TestMeshRouteDeterministicSimHomun(t *testing.T) {
 		customActions...,
 	)
 
-	cfg := stateful.Config[*meshSimCluster, struct{}]{
-		MaxSteps: 45,
-		NewSUT: func() *meshSimCluster {
-			c := newMeshSimCluster()
-			curCluster = c
-			return c
-		},
-		CloseSUT: func(c *meshSimCluster) {
-			c.close()
-		},
-		NewModel: func() struct{} { return struct{}{} },
-		CheckInvariant: func(c *meshSimCluster, _ struct{}) error {
-			return c.checkStepInvariants()
-		},
-		Actions: actions,
-	}
-
-	prop := stateful.Property(cfg)
-
 	homun.Check(t, func(t *homun.T) {
 		isolateTarget := t.Draw("isolate_check_node", nodeGen)
 		doIsolatePhase := t.Draw("do_isolate_phase", gen.Bool())
 
-		homun.SyncTest(t, func(t *homun.T) {
-			prop(t)
-			c := curCluster
+		cfg := stateful.Config[*meshSimCluster, struct{}]{
+			MaxSteps: 45,
+			NewSUT:   newMeshSimCluster,
+			CloseSUT: func(c *meshSimCluster) {
+				c.close()
+			},
+			NewModel: func() struct{} { return struct{}{} },
+			CheckInvariant: func(c *meshSimCluster, _ struct{}) error {
+				return c.checkStepInvariants()
+			},
+			AfterStep: func(t *homun.T, c *meshSimCluster, _ struct{}) {
+				c.net.AttachTrace(t, "MeshRoute DST")
+			},
+			Final: func(t *homun.T, c *meshSimCluster, _ struct{}) {
+				// Phase 1: Heal all link cuts/delays while keeping any currently crashed nodes crashed.
+				// Verify healthy nodes converge to the exact BFS oracle over the healthy subgraph
+				// (crashed nodes never corrupt routes among healthy peers).
+				c.net.HealAll()
+				c.net.ClearDelays()
+				c.stabilize()
 
-			// Phase 1: Heal all link cuts/delays while keeping any currently crashed nodes crashed.
-			// Verify healthy nodes converge to the exact BFS oracle over the healthy subgraph
-			// (crashed nodes never corrupt routes among healthy peers).
-			c.net.HealAll()
-			c.net.ClearDelays()
-			c.stabilize()
-
-			healthy := make(map[sim.NodeID]bool, len(c.nodeIDs))
-			crashedCount := 0
-			for _, id := range c.nodeIDs {
-				if c.net.IsCrashed(id) {
-					crashedCount++
-				} else {
-					healthy[id] = true
-				}
-			}
-			if err := c.checkStepInvariants(); err != nil {
-				t.Fatalf("post-heal step invariant violation: %v", err)
-			}
-			if err := c.checkConvergence(healthy); err != nil {
-				t.Fatalf("healthy-subgraph convergence failed (crashed=%d): %v", crashedCount, err)
-			}
-			if crashedCount > 0 {
-				c.obsMu.Lock()
-				c.sawCrashedConvergence = true
-				c.obsMu.Unlock()
-			}
-
-			// Phase 2: Restart any crashed nodes, stabilize, and verify full 4-node convergence.
-			if crashedCount > 0 {
+				healthy := make(map[sim.NodeID]bool, len(c.nodeIDs))
+				crashedCount := 0
 				for _, id := range c.nodeIDs {
 					if c.net.IsCrashed(id) {
-						c.net.Restart(id)
+						crashedCount++
+					} else {
+						healthy[id] = true
 					}
 				}
-				c.stabilize()
-				allHealthy := make(map[sim.NodeID]bool, len(c.nodeIDs))
-				for _, id := range c.nodeIDs {
-					allHealthy[id] = true
-				}
 				if err := c.checkStepInvariants(); err != nil {
-					t.Fatalf("post-restart step invariant violation: %v", err)
+					t.Fatalf("post-heal step invariant violation: %v", err)
 				}
-				if err := c.checkConvergence(allHealthy); err != nil {
-					t.Fatalf("full 4-node convergence failed after restart: %v", err)
+				if err := c.checkConvergence(healthy); err != nil {
+					t.Fatalf("healthy-subgraph convergence failed (crashed=%d): %v", crashedCount, err)
 				}
-			}
+				if crashedCount > 0 {
+					c.obsMu.Lock()
+					c.sawCrashedConvergence = true
+					c.obsMu.Unlock()
+				}
 
-			// Phase 3 (sampled): Isolate one live node while keeping it running and verify
-			// the remaining 3 healthy nodes converge to the 3-node BFS oracle without corruption.
-			if doIsolatePhase {
-				c.net.Isolate(isolateTarget)
-				c.stabilize()
-				withoutIsolated := make(map[sim.NodeID]bool, len(c.nodeIDs)-1)
-				for _, id := range c.nodeIDs {
-					if id != isolateTarget {
-						withoutIsolated[id] = true
+				// Phase 2: Restart any crashed nodes, stabilize, and verify full 4-node convergence.
+				if crashedCount > 0 {
+					for _, id := range c.nodeIDs {
+						if c.net.IsCrashed(id) {
+							c.net.Restart(id)
+						}
+					}
+					c.stabilize()
+					allHealthy := make(map[sim.NodeID]bool, len(c.nodeIDs))
+					for _, id := range c.nodeIDs {
+						allHealthy[id] = true
+					}
+					if err := c.checkStepInvariants(); err != nil {
+						t.Fatalf("post-restart step invariant violation: %v", err)
+					}
+					if err := c.checkConvergence(allHealthy); err != nil {
+						t.Fatalf("full 4-node convergence failed after restart: %v", err)
 					}
 				}
-				if err := c.checkStepInvariants(); err != nil {
-					t.Fatalf("post-isolate step invariant violation: %v", err)
+
+				// Phase 3 (sampled): Isolate one live node while keeping it running and verify
+				// the remaining 3 healthy nodes converge to the 3-node BFS oracle without corruption.
+				if doIsolatePhase {
+					c.net.Isolate(isolateTarget)
+					c.stabilize()
+					withoutIsolated := make(map[sim.NodeID]bool, len(c.nodeIDs)-1)
+					for _, id := range c.nodeIDs {
+						if id != isolateTarget {
+							withoutIsolated[id] = true
+						}
+					}
+					if err := c.checkStepInvariants(); err != nil {
+						t.Fatalf("post-isolate step invariant violation: %v", err)
+					}
+					if err := c.checkConvergence(withoutIsolated); err != nil {
+						t.Fatalf("isolated-node non-interference failed (isolated=%s): %v", isolateTarget, err)
+					}
+					c.obsMu.Lock()
+					c.sawIsolatedConvergence = true
+					c.obsMu.Unlock()
 				}
-				if err := c.checkConvergence(withoutIsolated); err != nil {
-					t.Fatalf("isolated-node non-interference failed (isolated=%s): %v", isolateTarget, err)
-				}
+
+				st := c.net.Stats()
 				c.obsMu.Lock()
-				c.sawIsolatedConvergence = true
+				sawMultiHop := c.sawMultiHop
+				sawThreeHopOrTie := c.sawThreeHopOrTie
+				sawSpoof := c.sawSpoofOrMisrouted
+				sawExplicitSpoof := c.sawExplicitSpoof
+				sawTrust := c.sawTrustChange
+				sawPart := c.sawPartition
+				sawCrashConv := c.sawCrashedConvergence
+				sawIsoConv := c.sawIsolatedConvergence
 				c.obsMu.Unlock()
-			}
 
-			st := c.net.Stats()
-			c.obsMu.Lock()
-			sawMultiHop := c.sawMultiHop
-			sawThreeHopOrTie := c.sawThreeHopOrTie
-			sawSpoof := c.sawSpoofOrMisrouted
-			sawExplicitSpoof := c.sawExplicitSpoof
-			sawTrust := c.sawTrustChange
-			sawPart := c.sawPartition
-			sawCrashConv := c.sawCrashedConvergence
-			sawIsoConv := c.sawIsolatedConvergence
-			c.obsMu.Unlock()
+				t.Cover("mesh:multihop_route", 50.0, sawMultiHop)
+				t.Cover("mesh:three_hop_or_tie", 20.0, sawThreeHopOrTie)
+				t.Cover("mesh:spoof_or_misrouted_rejected", 25.0, sawSpoof)
+				t.Cover("mesh:explicit_spoof_rejected", 10.0, sawExplicitSpoof)
+				t.Cover("mesh:trust_changed", 30.0, sawTrust)
+				t.Cover("mesh:network_fault", 50.0, st.Cuts > 0 || st.Dropped > 0 || st.Duplicated > 0 || st.Crashes > 0 || sawPart)
+				t.Cover("mesh:crashed_node_isolation", 15.0, sawCrashConv)
+				t.Cover("mesh:isolated_node_non_interference", 25.0, sawIsoConv)
+			},
+			Actions: actions,
+		}
 
-			t.Cover("mesh:multihop_route", 50.0, sawMultiHop)
-			t.Cover("mesh:three_hop_or_tie", 20.0, sawThreeHopOrTie)
-			t.Cover("mesh:spoof_or_misrouted_rejected", 25.0, sawSpoof)
-			t.Cover("mesh:explicit_spoof_rejected", 10.0, sawExplicitSpoof)
-			t.Cover("mesh:trust_changed", 30.0, sawTrust)
-			t.Cover("mesh:network_fault", 50.0, st.Cuts > 0 || st.Dropped > 0 || st.Duplicated > 0 || st.Crashes > 0 || sawPart)
-			t.Cover("mesh:crashed_node_isolation", 15.0, sawCrashConv)
-			t.Cover("mesh:isolated_node_non_interference", 25.0, sawIsoConv)
-		})
-	}, homun.WithChecks(60), homun.WithPropID("meshroute_sim_dst"))
+		homun.SyncTest(t, stateful.Property(cfg))
+	}, homun.WithChecks(60), homun.WithSwarm(), homun.WithPropID("meshroute_sim_dst"))
 }
 
 func joinNodeIDs(ids []sim.NodeID) string {

@@ -52,10 +52,16 @@ test:
 HOMUN_CLI ?= go run github.com/ironpark/homun/cmd/homun@v0.11.0
 
 test-homun-inject:
-	$(HOMUN_CLI) test -inject=os -tags=homun_inject -count=1 ./pkg/fsutil
-	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/app/daemon/sessionstore -tags=homun_inject -count=1 ./internal/app/daemon/sessionstore
-	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/sys/providervault -tags=homun_inject -count=1 ./internal/sys/providervault
-	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/plugin/store -tags=homun_inject -count=1 ./internal/plugin/store
+	$(HOMUN_CLI) test -inject=os -tags=homun_inject -count=1 -run '^TestWriteModeCrashConsistencyHomun$$' ./pkg/fsutil
+	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/app/daemon/sessionstore -tags=homun_inject -count=1 -run '^TestSessionStore(V1Migration|Commit)CrashConsistencyHomun$$' ./internal/app/daemon/sessionstore
+	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/sys/providervault -tags=homun_inject -count=1 -run '^TestVaultCrashConsistencyHomun$$' ./internal/sys/providervault
+	$(HOMUN_CLI) test -inject=os -inject-pkg=./pkg/fsutil,./internal/plugin/store -tags=homun_inject -count=1 -run '^TestStoreCrashConsistencyAndPinningHomun$$' ./internal/plugin/store
+	$(HOMUN_CLI) test -inject=os,time -inject-pkg=./pkg/fsutil,./internal/agent/routines -tags=homun_inject -count=1 -run '^TestRoutinesClockAndStateCrashConsistencyHomun$$' ./internal/agent/routines
+	$(HOMUN_CLI) test -inject=time -tags=homun_inject -count=1 -run '^TestAgentStoreClockJumpHomun$$' ./internal/wire/uiblock/agentstore
+	$(HOMUN_CLI) test -inject=sched -tags=homun_inject -count=1 -run '^TestSessionStoreLeaseHomeGateShutdownSchedHomun$$' ./internal/app/daemon/sessionstore
+	$(HOMUN_CLI) test -inject=sched -tags=homun_inject -count=1 -run '^TestOpenForwardLifecycleSchedHomun$$' ./internal/mesh/openforward
+	$(HOMUN_CLI) test -inject=sched -tags=homun_inject -count=1 -run '^TestWebProxyDisconnectAndCloseRaceSchedHomun$$' ./internal/mesh/webproxy
+	$(HOMUN_CLI) test -inject=sched -tags=homun_inject -count=1 -run '^TestAgentStoreConcurrentSchedHomun$$' ./internal/wire/uiblock/agentstore
 
 mutation-gate:
 	go test -v -count=1 -run '^TestPR173SemanticMutationGate$$' ./internal/app/daemon

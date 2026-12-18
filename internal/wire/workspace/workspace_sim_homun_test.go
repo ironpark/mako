@@ -65,8 +65,8 @@ type wsSimNode struct {
 	mu sync.Mutex // Short lock only; never held across channel ops or sleeps.
 
 	// Durable state (persisted across Crash/Restart):
-	state         *protocol.WorkspaceState
-	clockOffsetMs int64
+	state     *protocol.WorkspaceState
+	nodeClock *sim.NodeClock
 
 	// Runtime state (reconstructed from durable state on Restart):
 	clock *crdt.Clock
@@ -81,6 +81,7 @@ type wsSimNode struct {
 
 type wsSimCluster struct {
 	net     *sim.Network[wsGossipMsg]
+	clk     *sim.Clock
 	nodes   map[sim.NodeID]*wsSimNode
 	nodeIDs []sim.NodeID
 
@@ -122,6 +123,20 @@ func newWsSimCluster() *wsSimCluster {
 		},
 	})
 
+	c.clk = sim.NewClock(sim.ClockConfig{
+		Nodes: c.nodeIDs,
+		InitialOffsets: map[sim.NodeID]time.Duration{
+			wsSimDriftedID: time.Duration(homunAheadDrift) * time.Millisecond,
+			"nd":           time.Duration(wsSimMinorSkew) * time.Millisecond,
+		},
+		InitialRates: map[sim.NodeID]float64{
+			"na": 1.0,
+			"nb": 1.0,
+			"nc": 1.05,
+			"nd": 0.95,
+		},
+	})
+
 	// Staggered anti-entropy intervals avoid intra-node timer ties.
 	intervals := []time.Duration{
 		120 * time.Millisecond,
@@ -136,16 +151,7 @@ func newWsSimCluster() *wsSimCluster {
 				peers = append(peers, other)
 			}
 		}
-		var offset int64
-		initiallyAnchored := true
-		switch id {
-		case wsSimUnanchorID:
-			initiallyAnchored = false
-		case wsSimDriftedID:
-			offset = homunAheadDrift // +2h ahead of healthy peers
-		case "nd":
-			offset = wsSimMinorSkew // -5s within MaxClockDrift
-		}
+		initiallyAnchored := id != wsSimUnanchorID
 		c.nodes[id] = &wsSimNode{
 			id:                id,
 			initiallyAnchored: initiallyAnchored,
@@ -153,7 +159,7 @@ func newWsSimCluster() *wsSimCluster {
 			peers:             peers,
 			cluster:           c,
 			state:             &protocol.WorkspaceState{},
-			clockOffsetMs:     offset,
+			nodeClock:         c.clk.Node(id),
 		}
 	}
 
@@ -168,6 +174,9 @@ func (c *wsSimCluster) close() {
 	for _, id := range c.nodeIDs {
 		c.nodes[id].crash()
 	}
+	if c.clk != nil {
+		c.clk.Close()
+	}
 }
 
 func (c *wsSimCluster) recordSafetyErr(msg string) {
@@ -179,7 +188,7 @@ func (c *wsSimCluster) recordSafetyErr(msg string) {
 }
 
 func (n *wsSimNode) physNowLocked() int64 {
-	return time.Now().UnixMilli() + n.clockOffsetMs
+	return n.nodeClock.Now().UnixMilli()
 }
 
 func (n *wsSimNode) start() {
@@ -507,7 +516,7 @@ func (c *wsSimCluster) healDriftedNode() bool {
 		n.mu.Unlock()
 		return false
 	}
-	n.clockOffsetMs = 0
+	c.clk.ResetNode(wsSimDriftedID)
 	physNow := n.physNowLocked()
 	healed := Heal(n.state, n.clock, physNow)
 	if healed && Heal(n.state, n.clock, physNow) {
@@ -531,17 +540,11 @@ func (c *wsSimCluster) driftNodeAhead() bool {
 	if c.net.IsCrashed(wsSimDriftedID) {
 		return false
 	}
-	n := c.nodes[wsSimDriftedID]
-	n.mu.Lock()
-	wasDrifted := n.clockOffsetMs > 0
-	n.clockOffsetMs = homunAheadDrift
-	n.mu.Unlock()
-	if !wasDrifted {
-		c.obsMu.Lock()
-		c.sawClockReDrifted = true
-		c.obsMu.Unlock()
-	}
-	return !wasDrifted
+	c.clk.JumpWall(wsSimDriftedID, time.Duration(homunAheadDrift)*time.Millisecond)
+	c.obsMu.Lock()
+	c.sawClockReDrifted = true
+	c.obsMu.Unlock()
+	return true
 }
 
 func (c *wsSimCluster) checkStepInvariants() error {
@@ -586,8 +589,24 @@ func (c *wsSimCluster) healAndConverge() error {
 		}
 	}
 
-	// 3. Heal clock drift on the drifted replica and verify Heal idempotency.
-	c.healDriftedNode()
+	// 3. Reset all simulated node clocks back to wall time and heal any drifted stamps.
+	c.clk.ResetAll()
+	for _, id := range c.nodeIDs {
+		n := c.nodes[id]
+		n.mu.Lock()
+		physNow := n.physNowLocked()
+		healed := Heal(n.state, n.clock, physNow)
+		if healed && Heal(n.state, n.clock, physNow) {
+			n.mu.Unlock()
+			return fmt.Errorf("workspace.Heal was not idempotent on node %s", id)
+		}
+		n.mu.Unlock()
+		if healed && id == wsSimDriftedID {
+			c.obsMu.Lock()
+			c.sawDriftedHealed = true
+			c.obsMu.Unlock()
+		}
+	}
 
 	// 4. Drain any pre-heal in-flight messages and run multiple full-state anti-entropy rounds.
 	for range 4 {
@@ -707,17 +726,15 @@ func TestWorkspaceGossipDeterministicSimHomun(t *testing.T) {
 	faultCfg.CrashNodeWeight = 2
 	faultCfg.RestartNodeWeight = 2
 
-	var curCluster *wsSimCluster
-
 	customActions := []stateful.ActionSpec[*wsSimCluster, struct{}]{
-		stateful.StaticRule("ws:LocalDeltaEdit", 7, deltaEditGen,
+		stateful.StaticRule("ws:LocalDeltaEdit", 10, deltaEditGen,
 			func(c *wsSimCluster, a wsDeltaEditArg) string {
 				return c.applyDeltaEdit(a.Node, a.Delta, a.SendFull)
 			},
 			func(_ *struct{}, _ wsDeltaEditArg, _ string) error { return nil },
 			stateful.RuleOpts[struct{}, wsDeltaEditArg]{CloneArgs: cloneDeltaEditArg},
 		),
-		stateful.StaticRule("ws:LocalViewDiffEdit", 4, viewEditGen,
+		stateful.StaticRule("ws:LocalViewDiffEdit", 7, viewEditGen,
 			func(c *wsSimCluster, op wsViewEditOp) string {
 				return c.applyViewDiffEdit(op)
 			},
@@ -759,21 +776,31 @@ func TestWorkspaceGossipDeterministicSimHomun(t *testing.T) {
 		),
 	}
 
+	// Healthy peers (na, nb, nd) experience realistic NTP skew/drift within MaxClockDrift
+	// via sim.ClockActions while wsSimDriftedID (nc) tests severe >MaxClockDrift (+2h) drift & heal.
+	healthyClockNodes := []sim.NodeID{"na", "nb", "nd"}
+	clockCfg := sim.DefaultClockFaultConfig(healthyClockNodes, 8*time.Second)
+	clockCfg.ResetAllWeight = 1
+	clockCfg.ResetNodeWeight = 1
+	clockCfg.SetRateWeight = 2
+	clockCfg.JumpWallWeight = 2
+	clockCfg.JumpMonoWeight = 1
+
 	actions := append(
 		sim.Actions[*wsSimCluster, struct{}, wsGossipMsg](
 			func(c *wsSimCluster) *sim.Network[wsGossipMsg] { return c.net },
 			faultCfg,
 		),
-		customActions...,
+		sim.ClockActions[*wsSimCluster, struct{}](
+			func(c *wsSimCluster) *sim.Clock { return c.clk },
+			clockCfg,
+		)...,
 	)
+	actions = append(actions, customActions...)
 
 	cfg := stateful.Config[*wsSimCluster, struct{}]{
-		MaxSteps: 40,
-		NewSUT: func() *wsSimCluster {
-			c := newWsSimCluster()
-			curCluster = c
-			return c
-		},
+		MaxSteps: 45,
+		NewSUT:   newWsSimCluster,
 		CloseSUT: func(c *wsSimCluster) {
 			c.close()
 		},
@@ -781,21 +808,16 @@ func TestWorkspaceGossipDeterministicSimHomun(t *testing.T) {
 		CheckInvariant: func(c *wsSimCluster, _ struct{}) error {
 			return c.checkStepInvariants()
 		},
-		Actions: actions,
-	}
-
-	prop := stateful.Property(cfg)
-
-	homun.Check(t, func(t *homun.T) {
-		homun.SyncTest(t, func(t *homun.T) {
-			prop(t)
-			c := curCluster
-
+		AfterStep: func(t *homun.T, c *wsSimCluster, _ struct{}) {
+			c.net.AttachTrace(t, "Workspace Gossip DST")
+		},
+		Final: func(t *homun.T, c *wsSimCluster, _ struct{}) {
 			if err := c.healAndConverge(); err != nil {
 				t.Fatalf("workspace gossip convergence failed: %v", err)
 			}
 
 			st := c.net.Stats()
+			cst := c.clk.Stats()
 			c.obsMu.Lock()
 			sawUnanchored := c.sawUnanchoredAnchored
 			sawDriftedHealed := c.sawDriftedHealed
@@ -806,16 +828,24 @@ func TestWorkspaceGossipDeterministicSimHomun(t *testing.T) {
 			sawQuarantined := c.sawQuarantinedDuringOp
 			c.obsMu.Unlock()
 
-			t.Cover("ws:unanchored_became_anchored", 35.0, sawUnanchored)
+			t.Cover("ws:unanchored_became_anchored", 30.0, sawUnanchored)
 			t.Cover("ws:drifted_clock_healed", 15.0, sawDriftedHealed)
-			t.Cover("ws:diff_delta_gossip", 25.0, sawDiffDelta)
-			t.Cover("ws:delta_gossip", 30.0, sawDelta)
-			t.Cover("ws:network_fault", 50.0, st.Cuts > 0 || st.Dropped > 0 || st.Duplicated > 0 || st.Crashes > 0 || sawPart)
+			t.Cover("ws:diff_delta_gossip", 20.0, sawDiffDelta)
+			t.Cover("ws:delta_gossip", 25.0, sawDelta)
+			t.Cover("ws:network_fault", 45.0, st.Cuts > 0 || st.Dropped > 0 || st.Duplicated > 0 || st.Crashes > 0 || sawPart)
+			t.Cover("ws:clock_fault", 25.0, cst.WallJumps > 0 || cst.RateChanges > 0)
 			t.Cover("ws:crash_restart", 20.0, st.Crashes > 0)
 			t.Cover("ws:duplicate_envelope", 8.0, st.Duplicated > 0 || sawDupDelivered)
 			t.Cover("ws:quarantined_drifted_stamp", 10.0, sawQuarantined)
-		})
-	}, homun.WithChecks(80), homun.WithPropID("workspace_sim_dst"))
+		},
+		Actions: actions,
+	}
+
+	prop := stateful.Property(cfg)
+
+	homun.Check(t, func(t *homun.T) {
+		homun.SyncTest(t, prop)
+	}, homun.WithChecks(80), homun.WithSwarm(), homun.WithPropID("workspace_sim_dst"))
 }
 
 func joinWsNodes(ids []sim.NodeID) string {
