@@ -31,6 +31,11 @@ type Pi struct{ *Agent }
 // OMP is oh-my-pi, which has a YOLO approval mode flag.
 type OMP struct{ *Agent }
 
+// EffortArgs starts pi, omo, or omp with its thinking level overridden to effort.
+func (*Agent) EffortArgs(effort string) []string {
+	return []string{"--thinking", effort}
+}
+
 // WithYolo adds --yolo for oh-my-pi.
 func (*OMP) WithYolo(l *agent.Launch) {
 	l.Command = agent.AppendFlagOnce(l.Command, "--yolo")

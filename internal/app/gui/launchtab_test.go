@@ -1,14 +1,20 @@
 package gui
 
 import (
+	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // Each New session opens a tab of its own, with what it picks of its own,
@@ -202,5 +208,309 @@ func TestNewSessionExcludesShellOption(t *testing.T) {
 	}
 	if _, hasCodex := p.Semantics().Find(ggui.RoleOption, "codex"); !hasCodex {
 		t.Fatalf("new-session Agent selector missing codex:\n%s", p.Semantics().String())
+	}
+}
+
+func TestLaunchCapsAndEffortFiltering(t *testing.T) {
+	self := &protocol.Node{
+		Id:       "studio",
+		Name:     "MacStudio",
+		Source:   "self",
+		Revision: protocol.Revision,
+		Agents: []*protocol.AgentInfo{
+			{Name: "shell"},
+			{
+				Name:     "claude",
+				Profiles: []string{"fast"},
+				ProfileDetails: []*protocol.AgentProfileInfo{
+					{Name: "fast", Model: "claude-sonnet-4-6", Effort: "low", Yolo: true},
+				},
+			},
+			{Name: "codex"},
+			{Name: "opencode"},
+			{Name: "omp", Caps: protocol.CapOMPRPC},
+			{Name: "customacp", Caps: protocol.CapACP},
+		},
+	}
+	conn := connState{OK: true, Self: self}
+	nodes := []*protocol.Node{self}
+	cfg := config.Default()
+
+	if c := launchCapsFor(conn, nodes, cfg, "studio", "shell"); c.modelMode != "" || c.supportsEffort || c.supportsYolo {
+		t.Fatalf("shell caps = %+v, want none", c)
+	}
+	if c := launchCapsFor(conn, nodes, cfg, "studio", "claude"); c.modelMode != launchModeNative || !c.supportsEffort || !c.supportsYolo {
+		t.Fatalf("claude caps = %+v", c)
+	}
+	if c := launchCapsFor(conn, nodes, cfg, "studio", "claude:fast"); c.defaultModel != "claude-sonnet-4-6" || c.defaultEffort != "low" || !c.defaultYolo {
+		t.Fatalf("claude:fast defaults = %+v", c)
+	}
+	if c := launchCapsFor(conn, nodes, cfg, "studio", "opencode"); c.modelMode != launchModeNative || c.supportsEffort || !c.supportsYolo {
+		t.Fatalf("opencode caps = %+v", c)
+	}
+	if c := launchCapsFor(conn, nodes, cfg, "studio", "omp"); c.modelMode != agentspec.ProtocolOMPRPC || !c.supportsEffort || !c.supportsYolo {
+		t.Fatalf("omp rpc caps = %+v", c)
+	}
+	if c := launchCapsFor(conn, nodes, cfg, "studio", "customacp"); c.modelMode != agentspec.ProtocolACP || c.supportsEffort || !c.supportsYolo {
+		t.Fatalf("customacp caps = %+v", c)
+	}
+
+	// Older daemon (< RevisionTemplatesAndDecisions) does not advertise overrides.
+	old := &protocol.Node{Id: "old", Source: "self", Revision: protocol.RevisionTemplatesAndDecisions - 1, Agents: self.Agents}
+	if c := launchCapsFor(connState{OK: true, Self: old}, []*protocol.Node{old}, cfg, "old", "claude"); c.modelMode != "" || c.supportsEffort || c.supportsYolo {
+		t.Fatalf("old daemon claude caps = %+v, want none", c)
+	}
+
+	catalog := []*protocol.AgentModel{
+		{Id: "claude-opus-4-6", Name: "Opus 4.6", Efforts: []string{"low", "medium", "high", "max"}},
+		{Id: "claude-haiku-4-5", Name: "Haiku 4.5"}, // fixed effort
+	}
+	if got := launchEffortChoices(catalog, "claude-opus-4-6", "claude", launchModeNative); !slices.Equal(got, []string{"low", "medium", "high", "max"}) {
+		t.Fatalf("opus efforts = %v", got)
+	}
+	if got := launchEffortChoices(catalog, "claude-haiku-4-5", "claude", launchModeNative); len(got) != 0 {
+		t.Fatalf("fixed-effort model efforts = %v, want empty", got)
+	}
+	if got := launchEffortChoices(catalog, "", "claude", launchModeNative); !slices.Equal(got, []string{"low", "medium", "high", "max"}) {
+		t.Fatalf("unset model efforts = %v", got)
+	}
+}
+
+func TestNewSessionControlsModelEffortYoloNameAndWorktreeBase(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	m := newModel(config.Default(), "")
+	self := &protocol.Node{
+		Id:       "studio",
+		Name:     "MacStudio",
+		Source:   "self",
+		Revision: protocol.Revision,
+		Agents: []*protocol.AgentInfo{
+			{
+				Name:     "claude",
+				Profiles: []string{"yolo"},
+				ProfileDetails: []*protocol.AgentProfileInfo{
+					{Name: "yolo", Yolo: true},
+				},
+			},
+			{Name: "codex"},
+		},
+	}
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
+	signal.Set(m.sessions.Agents, []string{"claude", "claude:yolo", "codex"})
+	signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
+		"claude": {
+			{Id: "claude-opus-4-6", Name: "Opus 4.6", Efforts: []string{"low", "medium", "high", "max"}},
+			{Id: "claude-haiku-4-5", Name: "Haiku 4.5"},
+		},
+	})
+
+	l := m.openNew("studio", "/work/app")
+	signal.Update(l.Form, func(f newSession) newSession { f.Agent = "claude"; return f })
+	tabID := m.layout.peekActiveTab()
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return launchBox(m, tabID, l) }, ggui.Sz(840, 480))
+	defer p.Close()
+	p.Frame()
+
+	clickNode := func(role ggui.Role, name string) {
+		t.Helper()
+		node, ok := p.Semantics().Find(role, name)
+		if !ok {
+			t.Fatalf("missing %v %q:\n%s", role, name, p.Semantics().String())
+		}
+		p.Click(node.Rect.Origin.Add(ggui.Pt(node.Rect.Size.W/2, node.Rect.Size.H/2)))
+		p.Frame()
+		p.Frame()
+	}
+
+	// 1. Model picker is shown for Claude (not only OMP) and selects a model.
+	clickNode(ggui.RoleButton, T("Model"))
+	clickNode(ggui.RoleMenuItem, "Opus 4.6")
+	if got := signal.Peek(l.Form).Model; got != "claude-opus-4-6" {
+		t.Fatalf("selected model = %q, want claude-opus-4-6", got)
+	}
+
+	// 2. Effort picker opens and selects "high".
+	clickNode(ggui.RoleButton, T("Effort"))
+	clickNode(ggui.RoleButton, "High")
+	if got := signal.Peek(l.Form).Effort; got != "high" {
+		t.Fatalf("selected effort = %q, want high", got)
+	}
+
+	// 3. Picking a fixed-effort model clears the stale effort override.
+	clickNode(ggui.RoleButton, T("Model"))
+	clickNode(ggui.RoleMenuItem, "Haiku 4.5")
+	if f := signal.Peek(l.Form); f.Model != "claude-haiku-4-5" || f.Effort != "" {
+		t.Fatalf("after fixed-effort model: model=%q effort=%q, want haiku + empty effort", f.Model, f.Effort)
+	}
+
+	// 4. Selecting Default resets the model override back to empty.
+	clickNode(ggui.RoleButton, T("Model"))
+	clickNode(ggui.RoleMenuItem, T("Default"))
+	if got := signal.Peek(l.Form).Model; got != "" {
+		t.Fatalf("after Default: model = %q, want empty", got)
+	}
+
+	// 5. /model slash command opens the model picker for non-OMP agents too.
+	signal.Update(l.Form, func(f newSession) newSession { f.Prompt = "/model"; return f })
+	p.Frame()
+	clickNode(ggui.RoleButton, T("Start session"))
+	if !signal.Peek(l.Models.picker.open) {
+		t.Fatalf("/model did not open model picker for claude")
+	}
+	signal.Set(l.Models.picker.open, false)
+	p.Frame()
+
+	// 6. YOLO toggle overrides default false -> *true and toggles back to nil.
+	clickNode(ggui.RoleButton, T("Skip permissions (YOLO)"))
+	if y := signal.Peek(l.Form).Yolo; y == nil || !*y {
+		t.Fatalf("yolo after first click = %v, want *true", y)
+	}
+	clickNode(ggui.RoleButton, T("Skip permissions (YOLO)"))
+	if y := signal.Peek(l.Form).Yolo; y != nil {
+		t.Fatalf("yolo after second click = %v, want nil (default)", *y)
+	}
+
+	// 5. Session name toggle reveals the Session name field.
+	clickNode(ggui.RoleButton, T("Session name"))
+	if _, ok := p.Semantics().Find(ggui.RoleTextField, T("Session name")); !ok {
+		t.Fatalf("missing Session name text field after toggle:\n%s", p.Semantics().String())
+	}
+
+	// 6. Worktree toggle reveals both Branch and Base branch fields.
+	clickNode(ggui.RoleButton, T("Work in a new worktree"))
+	if _, ok := p.Semantics().Find(ggui.RoleTextField, T("Branch")); !ok {
+		t.Fatalf("missing Branch text field:\n%s", p.Semantics().String())
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleTextField, T("Base branch")); !ok {
+		t.Fatalf("missing Base branch text field:\n%s", p.Semantics().String())
+	}
+
+	// 7. Switching to a YOLO-default profile resets overrides, and toggling YOLO overrides it to *false.
+	l.setAgent("claude:yolo")
+	p.Frame()
+	if f := signal.Peek(l.Form); f.Model != "" || f.Effort != "" || f.Yolo != nil {
+		t.Fatalf("setAgent did not reset overrides: %+v", f)
+	}
+	clickNode(ggui.RoleButton, T("Skip permissions (YOLO)"))
+	if y := signal.Peek(l.Form).Yolo; y == nil || *y {
+		t.Fatalf("yolo override on yolo-default profile = %v, want *false", y)
+	}
+}
+
+func TestNewSessionStartSendsOverrides(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	sockDir, err := os.MkdirTemp("", "mk*")
+	if err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	openCh := make(chan *protocol.OpenSession, 2)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				s := transport.NewStream(conn)
+				defer s.Close()
+				for {
+					env, err := s.Recv()
+					if err != nil {
+						return
+					}
+					switch env.Type() {
+					case protocol.TypeHello:
+						_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+							Node: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision},
+						})
+					case protocol.TypeListAgentModels:
+						_ = s.Send(protocol.TypeAgentModels, env.GetId(), &protocol.AgentModels{
+							Models: []*protocol.AgentModel{
+								{Id: "claude-opus-4-6", Name: "Opus 4.6", Efforts: []string{"low", "medium", "high", "max"}},
+							},
+						})
+					case protocol.TypeOpenSession:
+						req, _ := protocol.Body[*protocol.OpenSession](env)
+						openCh <- req
+						_ = s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
+							Id: "s-launch-1", NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(), Name: req.GetName(),
+						})
+					}
+				}
+			}()
+		}
+	}()
+
+	cfg := config.Default()
+	cfg.NodeID = "local"
+	m := newModel(cfg, sock)
+	m.link.setEmbedded(sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+	self := &protocol.Node{
+		Id:       "local",
+		Name:     "local",
+		Source:   "self",
+		Revision: protocol.Revision,
+		Agents:   []*protocol.AgentInfo{{Name: "claude"}},
+	}
+	signal.Set(m.sessions.Conn, connState{OK: true, Self: self})
+	signal.Set(m.sessions.Nodes, []*protocol.Node{self})
+	signal.Set(m.sessions.Agents, []string{"claude"})
+
+	yoloOn := true
+	l := m.openNew("local", "/work/repo")
+	tabID := m.layout.peekActiveTab()
+	signal.Set(l.Form, newSession{
+		Agent:    "claude",
+		Model:    "claude-opus-4-6",
+		Effort:   "high",
+		Yolo:     &yoloOn,
+		Name:     "Fix login",
+		NodeID:   "local",
+		Project:  "/work/repo",
+		Worktree: true,
+		Branch:   "feat/login",
+		Base:     "develop",
+		Prompt:   "Fix the login flow",
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return launchBox(m, tabID, l) }, ggui.Sz(840, 480))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+	startBtn, ok := p.Semantics().Find(ggui.RoleButton, T("Start session"))
+	if !ok {
+		t.Fatalf("missing Start session button:\n%s", p.Semantics().String())
+	}
+	p.Click(startBtn.Rect.Origin.Add(ggui.Pt(startBtn.Rect.Size.W/2, startBtn.Rect.Size.H/2)))
+	p.Frame()
+
+	select {
+	case req := <-openCh:
+		if req.GetAgent() != "claude" || req.GetModel() != "claude-opus-4-6" || req.GetEffort() != "high" {
+			t.Fatalf("model/effort = (%q, %q, %q)", req.GetAgent(), req.GetModel(), req.GetEffort())
+		}
+		if req.Yolo == nil || !*req.Yolo {
+			t.Fatalf("yolo = %v, want *true", req.Yolo)
+		}
+		if req.GetName() != "Fix login" {
+			t.Fatalf("name = %q, want Fix login", req.GetName())
+		}
+		if wt := req.GetWorktree(); wt == nil || wt.GetBranch() != "feat/login" || wt.GetBase() != "develop" {
+			t.Fatalf("worktree = %+v, want branch=feat/login base=develop", wt)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for OpenSession RPC")
 	}
 }

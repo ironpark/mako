@@ -90,7 +90,7 @@ func launchTabFace(m *model, id string, selected, focused bool) ggui.Widget {
 func (l *launchState) setAgent(target string) {
 	f := signal.Peek(l.Form)
 	if f.Agent != target {
-		f.Agent, f.RaceTargets, f.Model = target, nil, ""
+		f.Agent, f.RaceTargets, f.Model, f.Effort, f.Yolo = target, nil, "", "", nil
 		l.Models.reset()
 		signal.Set(l.Form, f)
 	}
@@ -130,15 +130,22 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	agent := signal.Bind(signal.Getter(l.Form.Field(func(f *newSession) *string { return &f.Agent })), l.setAgent)
 	worktree := l.Form.Field(func(f *newSession) *bool { return &f.Worktree })
 	branch := l.Form.Field(func(f *newSession) *string { return &f.Branch })
+	base := l.Form.Field(func(f *newSession) *string { return &f.Base })
+	sessionName := l.Form.Field(func(f *newSession) *string { return &f.Name })
 	where := ggui.Derived(func(read ggui.Read) launchWhere {
 		f := read.Get(l.Form)
 		return launchWhere{f.NodeID, f.Project, f.Agent, f.Team}
 	}).WithEqual(func(a, b launchWhere) bool { return a == b })
 	shell := ggui.Map(where, func(w launchWhere) bool { return w.Agent == "shell" })
-	modelTarget := ggui.Derived(func(read ggui.Read) launchModelTarget {
-		w, conn := read.Get(where), m.sessions.conn()
+	agentCaps := ggui.Derived(func(read ggui.Read) launchAgentCaps {
+		w := read.Get(where)
+		return launchCapsFor(read.Get(m.sessions.Conn), read.Get(m.sessions.Nodes), m.cfg, w.NodeID, w.Agent)
+	}).WithEqual(func(a, b launchAgentCaps) bool { return a == b })
+	ompTarget := ggui.Derived(func(read ggui.Read) launchModelTarget {
+		w := read.Get(where)
+		conn, nodes := read.Get(m.sessions.Conn), read.Get(m.sessions.Nodes)
 		nodeID := cmp.Or(w.NodeID, conn.Self.GetId())
-		mode := ompTargetProtocol(conn, m.sessions.nodes(), nodeID, w.Agent)
+		mode := ompTargetProtocol(conn, nodes, nodeID, w.Agent)
 		if mode == "" {
 			return launchModelTarget{}
 		}
@@ -148,8 +155,19 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		}
 		return target
 	}).WithEqual(func(a, b launchModelTarget) bool { return a == b })
+	modelTarget := ggui.Derived(func(read ggui.Read) launchModelTarget {
+		w, c := read.Get(where), read.Get(agentCaps)
+		if c.modelMode == "" {
+			return launchModelTarget{}
+		}
+		target := launchModelTarget{nodeID: c.nodeID, agent: w.Agent, mode: c.modelMode}
+		if c.modelMode == agentspec.ProtocolOMPRPC {
+			target.project = w.Project
+		}
+		return target
+	}).WithEqual(func(a, b launchModelTarget) bool { return a == b })
 	targets := ggui.Derived(func(read ggui.Read) []string {
-		return sessionAgentTargets(nodeTargets(m.sessions.nodes(), read.Get(where).NodeID, m.sessions.agents()))
+		return sessionAgentTargets(nodeTargets(read.Get(m.sessions.Nodes), read.Get(where).NodeID, read.Get(m.sessions.Agents)))
 	}).WithEqual(slices.Equal)
 	// The agents picked to compare with, followed apart from the prompt.
 	picked := ggui.Derived(func(read ggui.Read) []string { return read.Get(l.Form).RaceTargets }).WithEqual(slices.Equal)
@@ -164,8 +182,11 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return read.Get(pickerTarget) != (launchModelTarget{}) && !read.Get(l.Starting)
 	}).WithEqual(func(a, b bool) bool { return a == b })
 	skillTarget := ggui.Derived(func(read ggui.Read) launchSkillTarget {
-		target := read.Get(pickerTarget)
-		if target.nodeID == "" || !nodeSupportsRevision(m.sessions.conn(), m.sessions.nodes(), target.nodeID, protocol.RevisionOMPPrelaunchSkills) {
+		if read.Get(comparing) {
+			return launchSkillTarget{}
+		}
+		target := read.Get(ompTarget)
+		if target.nodeID == "" || !nodeSupportsRevision(read.Get(m.sessions.Conn), read.Get(m.sessions.Nodes), target.nodeID, protocol.RevisionOMPPrelaunchSkills) {
 			return launchSkillTarget{}
 		}
 		return launchSkillTarget{launchModelTarget: target, project: read.Get(where).Project}
@@ -189,7 +210,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 			return
 		}
 		draft := signal.Peek(prompt)
-		structuredOMP := signal.Peek(modelTarget) != (launchModelTarget{})
+		structuredOMP := signal.Peek(ompTarget) != (launchModelTarget{})
 		if structuredOMP {
 			if _, side := parseSideQuestionCommand(draft); side {
 				signal.Set(l.Err, T("Start an OMP session before asking a side question."))
@@ -207,7 +228,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 				return
 			}
 		}
-		if isModelCommand(draft) && structuredOMP {
+		if isModelCommand(draft) && signal.Peek(modelTarget) != (launchModelTarget{}) {
 			if signal.Peek(comparing) {
 				signal.Set(l.Err, T("Clear the comparison to choose a model"))
 			} else {
@@ -215,9 +236,20 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 			}
 			return
 		}
-		if f := signal.Peek(l.Form); f.Model != "" && signal.Peek(pickerTarget) == (launchModelTarget{}) {
-			signal.Set(l.Err, T("The selected node no longer supports the OMP model picker."))
-			return
+		if !signal.Peek(comparing) {
+			f := signal.Peek(l.Form)
+			if f.Model != "" && signal.Peek(pickerTarget) == (launchModelTarget{}) {
+				signal.Set(l.Err, T("The selected node no longer supports model overrides."))
+				return
+			}
+			if f.Effort != "" && !signal.Peek(agentCaps).supportsEffort {
+				signal.Set(l.Err, T("The selected node no longer supports effort overrides."))
+				return
+			}
+			if f.Yolo != nil && !signal.Peek(agentCaps).supportsYolo {
+				signal.Set(l.Err, T("The selected node no longer supports YOLO overrides."))
+				return
+			}
 		}
 		m.submitLaunch(id)
 	}
@@ -243,10 +275,31 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return nil
 	})
 	agents := borderless(ui.Select(agent).BindOptions(targets).Format(targetLabel).Name(T("Agent")))
-	models := launchModelPicker(m, id, l, pickerTarget, modelAvailable)
+	models := launchModelPicker(m, id, l, pickerTarget, agentCaps, modelAvailable)
+	efforts := launchEffortPicker(m, l, pickerTarget, agentCaps, comparing)
+	yolo := launchYoloToggle(l, agentCaps, comparing)
 	skills := launchSkillPicker(m, id, l, skillTarget, skillAvailable, func(name string) {
 		prefillSkillDraft(promptInput, prompt, name)
 		signal.Set(l.Err, "")
+	})
+	nameOpen := ggui.State(strings.TrimSpace(signal.Peek(sessionName)) != "")
+	showName := ggui.Derived(func(read ggui.Read) bool {
+		return !read.Get(comparing) && read.Get(nameOpen)
+	}).WithEqual(func(a, b bool) bool { return a == b })
+	nameToggle := ggui.If(ggui.Map(comparing, func(c bool) bool { return !c }), func() ggui.Widget {
+		return ui.Tooltip(ui.ButtonWith(ggui.Reactive(func() ggui.Widget {
+			cur := strings.TrimSpace(signal.Get(sessionName))
+			on := signal.Get(nameOpen) || cur != ""
+			label := T("Name")
+			if cur != "" {
+				label = cur
+			}
+			return widget.Row(icon("tag").Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
+				widget.Text(label).Size(12.5).Color(pick(on, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Gap(5).Align(widget.AlignCenter)
+		}), func(turn ggui.UI) {
+			turn.Set(nameOpen, !turn.Peek(nameOpen))
+		}).Ghost().Pad(4, 8).Radius(8).Name(T("Session name")),
+			T("Give this session a custom name before starting it."))
 	})
 	gitToggle := ui.Tooltip(ui.ButtonWith(ggui.View(worktree, func(on bool) ggui.Widget {
 		return widget.Row(icon("git-branch").Size(14).Color(pick(on, skin.AccentBright, skin.Muted)),
@@ -254,16 +307,32 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	}), func(turn ggui.UI) { turn.Set(worktree, !turn.Peek(worktree)) }).Ghost().Pad(4, 8).Radius(8).Name(T("Work in a new worktree")),
 		T("A worktree of the folder's repository, beside it, on a new branch: agents in one repository then keep out of each other's files."))
 	location := widget.Wrap(folderMenu(m, l, where), nodeMenu(m, l, where)).Gap(4).RunGap(4).Align(widget.AlignCenter)
-	top := widget.Row(widget.Expanded(location), gitToggle).Gap(4).Align(widget.AlignCenter)
+	top := widget.Row(widget.Expanded(location), nameToggle, gitToggle).Gap(4).Align(widget.AlignCenter)
+	nameRow := ggui.If(showName, func() ggui.Widget {
+		return widget.Box(m.bindKeymapTextField(
+			ui.TextField(sessionName).Placeholder(T("Session name (optional)")).Name(T("Session name")).
+				OnSubmit(func(string) { start() }),
+			nil, nil,
+		)).Pad(0, 4)
+	})
 	// A race names each agent's branch itself, so it asks for none.
 	branchRow := ggui.If(comparing, func() ggui.Widget {
 		return widget.Box(muted(widget.Text(T("Each compared agent works in a new worktree, on a branch of its own named after it.")).Size(12))).Pad(0, 6)
 	}).ElseIf(worktree, func() ggui.Widget {
-		return widget.Box(m.bindKeymapTextField(
+		branchField := m.bindKeymapTextField(
 			ui.TextField(branch).Placeholder(T("Branch, such as agent/fix-login. Empty names one after the repository")).Name(T("Branch")).
 				OnSubmit(func(string) { start() }),
 			nil, nil,
-		)).Pad(0, 4)
+		)
+		baseField := m.bindKeymapTextField(
+			ui.TextField(base).Placeholder(T("Base branch (HEAD)")).Name(T("Base branch")).
+				OnSubmit(func(string) { start() }),
+			nil, nil,
+		)
+		return widget.Box(widget.Row(
+			widget.Expanded(branchField),
+			widget.Box(baseField).Width(170),
+		).Gap(6).Align(widget.AlignCenter)).Pad(0, 4)
 	})
 	hasErr := ggui.Map(l.Err, func(s string) bool { return s != "" })
 	errLine := reveal(hasErr, func() ggui.Widget {
@@ -288,13 +357,14 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		}
 		return widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).Pad(2, 6)
 	})
-	options := widget.Wrap(agents, models, skills,
+	options := widget.Wrap(agents, models, efforts, skills, yolo,
 		launchCompareMenu(m, l, where, targets, picked),
 		launchTeamMenu(m, l, where, comparing),
 	).Gap(6).RunGap(4).Align(widget.AlignCenter)
 	content := widget.Column(
 		top,
 		field,
+		nameRow,
 		branchRow,
 		quotaWarn,
 		widget.Row(widget.Expanded(options),
@@ -338,7 +408,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 		selectNode := func(id string) {
 			f := signal.Peek(l.Form)
 			if f.NodeID != id {
-				f.NodeID, f.Project, f.RaceTargets, f.Model = id, m.launchProject(id), nil, ""
+				f.NodeID, f.Project, f.RaceTargets, f.Model, f.Effort, f.Yolo = id, m.launchProject(id), nil, "", "", nil
 				if isShellTarget(f.Agent) {
 					f.Agent = m.defaultSessionAgent(id)
 				}

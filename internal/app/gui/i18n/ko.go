@@ -3140,5 +3140,21 @@ var catalogKo = gguii18n.Catalog{
 		"Open in tab":       "새 탭으로 열기",
 		"Dock to chat":      "채팅으로 도킹",
 		"Close browser tab": "브라우저 탭 닫기",
+
+		// New session launch controls.
+		"Default (%s)":            "기본값 (%s)",
+		"Default model: %s":       "기본 모델: %s",
+		"Default effort: %s":      "기본 추론 강도: %s",
+		"Model ID":                "모델 ID",
+		"Skip permissions (YOLO)": "권한 확인 건너뛰기 (YOLO)",
+		"Skip permission prompts for this session (YOLO).":                           "이 세션에서 권한 확인을 건너뜁니다 (YOLO).",
+		"Skip permission prompts is enabled (YOLO). Click to require confirmations.": "권한 확인 건너뛰기(YOLO)가 켜져 있습니다. 클릭하면 확인을 요청합니다.",
+		"Session name (optional)":                                                    "세션 이름 (선택)",
+		"Give this session a custom name before starting it.":                        "세션을 시작하기 전에 이름을 지정합니다.",
+		"Base branch":        "기준 브랜치",
+		"Base branch (HEAD)": "기준 브랜치 (HEAD)",
+		"The selected node no longer supports model overrides.":  "선택한 노드는 더 이상 모델 지정을 지원하지 않습니다.",
+		"The selected node no longer supports effort overrides.": "선택한 노드는 더 이상 추론 강도 지정을 지원하지 않습니다.",
+		"The selected node no longer supports YOLO overrides.":   "선택한 노드는 더 이상 YOLO 설정 변경을 지원하지 않습니다.",
 	},
 }

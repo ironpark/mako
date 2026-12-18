@@ -13,6 +13,23 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+func TestEffortArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		drv  agent.EffortFlag
+	}{
+		{"pi", New()},
+		{"omo", NewOMO()},
+		{"omp", NewOMP()},
+	} {
+		got := tc.drv.EffortArgs("high")
+		want := []string{"--thinking", "high"}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s EffortArgs(\"high\") = %q, want %q", tc.name, got, want)
+		}
+	}
+}
+
 func TestOMPPrepareSideQuestionKeepsOnlySafeInferenceFlags(t *testing.T) {
 	l := agent.Launch{Command: []string{
 		"omp", "acp", "--profile", "work", "--api-key=test-key", "--service-tier", "priority",

@@ -17,6 +17,20 @@ import (
 )
 
 func (d *Daemon) handleListAgentModels(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	req, err := protocol.Body[*protocol.ListAgentModels](env)
+	if err != nil {
+		return err
+	}
+	if !d.local(req.GetNodeId()) && d.isDirectSSH(req.GetNodeId()) {
+		if err := d.denyPeerRequest(ctx, req); err != nil {
+			return err
+		}
+		reply, err := d.nativeDriverModels(ctx, req.GetAgent(), agent.CatalogModeOf(req.GetRefresh()))
+		if err != nil {
+			return err
+		}
+		return stream.Send(protocol.TypeAgentModels, env.GetId(), reply)
+	}
 	return serve(d, ctx, stream, env, protocol.TypeAgentModels, func(r *protocol.ListAgentModels) (*protocol.AgentModels, error) {
 		return d.listAgentModels(ctx, r)
 	})
@@ -53,6 +67,17 @@ func (d *Daemon) agentModels(ctx context.Context, r *protocol.ListAgentModels, m
 			return nil, fmt.Errorf("%w: agent %q", errACPCatalogProfile, agentspec.Target(name, profile))
 		}
 		return d.listACPModelsLocal(ctx, name, configured, mode == agent.CatalogRefresh)
+	}
+	return d.nativeDriverModelsWith(ctx, name, configured, mode)
+}
+
+func (d *Daemon) nativeDriverModels(ctx context.Context, name string, mode agent.CatalogMode) (*protocol.AgentModels, error) {
+	return d.nativeDriverModelsWith(ctx, name, d.agents(), mode)
+}
+
+func (d *Daemon) nativeDriverModelsWith(ctx context.Context, name string, configured map[string]agentspec.Agent, mode agent.CatalogMode) (*protocol.AgentModels, error) {
+	if name == "" {
+		return &protocol.AgentModels{}, nil
 	}
 	entry, driverOK := agentreg.Lookup(name)
 	if !driverOK {

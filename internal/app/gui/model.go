@@ -28,6 +28,9 @@ import (
 type newSession struct {
 	Agent           string // a target: agent, or agent:profile
 	Model           string
+	Effort          string
+	Yolo            *bool // nil inherits agent/profile default
+	Name            string
 	NodeID          string
 	Project         string
 	ParentSessionID string
@@ -647,16 +650,36 @@ func (m *model) startSession(tab string, f newSession) {
 	nodeID := m.remoteID(f.NodeID)
 	agent, profile := agentspec.SplitTarget(f.Agent)
 	prompt := strings.TrimSpace(f.Prompt)
-	req := &protocol.OpenSession{NodeId: nodeID, Agent: agent, Profile: profile, Project: f.Project, ParentSessionId: f.ParentSessionID, Prompt: prompt, Model: f.Model, Cols: 120, Rows: 36}
+	req := &protocol.OpenSession{
+		NodeId:          nodeID,
+		Agent:           agent,
+		Profile:         profile,
+		Project:         f.Project,
+		ParentSessionId: f.ParentSessionID,
+		Name:            strings.TrimSpace(f.Name),
+		Prompt:          prompt,
+		Cols:            120,
+		Rows:            36,
+	}
 	var team agentTeam // the one the agent leads
 	if agent != "shell" {
+		req.Model = strings.TrimSpace(f.Model)
+		req.Effort = strings.TrimSpace(f.Effort)
+		if f.Yolo != nil {
+			v := *f.Yolo
+			req.Yolo = &v
+		}
 		if t, ok := m.teamNamed(f.Team); ok && len(t.Members) > 0 {
 			team, req.Prompt = t, strings.TrimSpace(teamBrief(t)+"\n"+prompt)
 		}
 	}
 	if f.Worktree {
 		// Without a branch the node names one after the repository.
-		req.Worktree = &protocol.Worktree{Branch: strings.TrimSpace(f.Branch), Base: f.Base, Start: f.Start}
+		req.Worktree = &protocol.Worktree{
+			Branch: strings.TrimSpace(f.Branch),
+			Base:   strings.TrimSpace(f.Base),
+			Start:  strings.TrimSpace(f.Start),
+		}
 	}
 	wait := openTimeout(req, 10*time.Second)
 	signal.Async(func() (*protocol.SessionInfo, error) {
