@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/workspace"
@@ -78,104 +76,100 @@ type changeLayoutResult struct {
 	Revision string `json:"revision"`
 }
 
-// addListBlocksTool registers (or refreshes) list_blocks with its current description.
-func (d *Daemon) addListBlocksTool(server *sdk.Server, peer *agentPeer, desc string) {
-	sdk.AddTool(server, &sdk.Tool{Name: toolListBlocks, Description: desc, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, listBlocksResult, error) {
-		if _, err := d.projectCaller(peer); err != nil {
-			return nil, listBlocksResult{}, err
-		}
-		return nil, listBlocksResult{Blocks: d.blocks(), PluginDir: d.pluginDir()}, nil
-	})
+func (d *Daemon) mcpListBlocks(peer *agentPeer) (listBlocksResult, error) {
+	if _, err := d.projectCaller(peer); err != nil {
+		return listBlocksResult{}, err
+	}
+	return listBlocksResult{Blocks: d.blocks(), PluginDir: d.pluginDir()}, nil
 }
 
-// addStaticLayoutTools gives the agent's server the window layout mutation/read tools.
-func (d *Daemon) addStaticLayoutTools(server *sdk.Server, peer *agentPeer) {
-	sdk.AddTool(server, &sdk.Tool{Name: toolGetLayout, Description: "Read a window layout document of the mako window, shared by the user's nodes, with its revision, and which document each space uses. The document is a tree of row, column and stack nodes whose leaves are blocks (list_blocks) and the panes; every node has an id.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in layoutArgs) (*sdk.CallToolResult, getLayoutResult, error) {
-		if _, err := d.projectCaller(peer); err != nil {
-			return nil, getLayoutResult{}, err
-		}
-		out, err := d.getLayout(in.Document)
-		return nil, out, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: toolSetLayout, Description: "Replace a window layout document whole. The user is asked to allow it unless they allowed such changes before, sees it applied, and keeps it or has it reverted; without an answer it reverts after 10 seconds. Only a kept document reaches the user's other nodes. Refused when if_rev is not the revision the document has."}, func(ctx context.Context, _ *sdk.CallToolRequest, in setLayoutArgs) (*sdk.CallToolResult, changeLayoutResult, error) {
-		s, err := d.projectCaller(peer)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		name, err := layoutName(in.Document)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		body, err := json.Marshal(in.Doc)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		_, parsed, err := layoutdoc.Canonical(body, d.blockCatalog())
-		if err != nil {
-			return nil, changeLayoutResult{}, fmt.Errorf("the document cannot be drawn: %w", err)
-		}
-		if layoutDocHasAgentBlock(parsed) {
-			return nil, changeLayoutResult{}, errAgentBlockInWindowLayout
-		}
-		if parsed.Version > layoutdoc.Version {
-			return nil, changeLayoutResult{}, fmt.Errorf("this node writes documents of version %d at most", layoutdoc.Version)
-		}
-		cur, rev, _, err := d.layoutNow(name)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		if in.IfRev != rev {
-			return nil, changeLayoutResult{}, fmt.Errorf("the document's revision is %q, not %q: read it again with get_layout", rev, in.IfRev)
-		}
-		doc, err := keepVariants(parsed, cur, d.blockCatalog())
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		rev, err = d.changeLayout(ctx, s, layoutChange{tool: toolSetLayout, name: name, doc: doc, base: rev, summary: "replace the whole document"})
-		return nil, changeLayoutResult{Document: name, Revision: rev}, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: toolPatchLayout, Description: "Change a window layout document by node id: insert a node into a row, column or stack; remove, move, or resize one (size in px, or grow); or select the block a stack shows. The document after must be one the window can draw, or nothing changes. The user is asked to allow it unless they allowed such changes before; only then does it reach the user's other nodes."}, func(ctx context.Context, _ *sdk.CallToolRequest, in patchLayoutArgs) (*sdk.CallToolResult, changeLayoutResult, error) {
-		s, err := d.projectCaller(peer)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		name, err := layoutName(in.Document)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		cur, rev, _, err := d.layoutNow(name)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		if in.IfRev != nil && *in.IfRev != rev {
-			return nil, changeLayoutResult{}, fmt.Errorf("the document's revision is %q, not %q: read it again with get_layout", rev, *in.IfRev)
-		}
-		next, err := layoutdoc.Apply(cur, in.Ops, d.blockCatalog())
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		if layoutDocHasAgentBlock(next) {
-			return nil, changeLayoutResult{}, errAgentBlockInWindowLayout
-		}
-		doc, err := json.Marshal(next)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		rev, err = d.changeLayout(ctx, s, layoutChange{tool: toolPatchLayout, name: name, doc: doc, base: rev, summary: opsSummary(in.Ops)})
-		return nil, changeLayoutResult{Document: name, Revision: rev}, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: toolUndoLayout, Description: "Go back to the version of a window layout document before the last change made on this node, as a new change, which the user is asked to allow unless they allowed such changes before. The versions are this node's alone."}, func(ctx context.Context, _ *sdk.CallToolRequest, in layoutArgs) (*sdk.CallToolResult, changeLayoutResult, error) {
-		s, err := d.projectCaller(peer)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		name, err := layoutName(in.Document)
-		if err != nil {
-			return nil, changeLayoutResult{}, err
-		}
-		rev, err := d.undoLayout(ctx, s, name)
-		return nil, changeLayoutResult{Document: name, Revision: rev}, err
-	})
+func (d *Daemon) mcpGetLayout(peer *agentPeer, in layoutArgs) (getLayoutResult, error) {
+	if _, err := d.projectCaller(peer); err != nil {
+		return getLayoutResult{}, err
+	}
+	return d.getLayout(in.Document)
+}
+
+func (d *Daemon) mcpSetLayout(ctx context.Context, peer *agentPeer, in setLayoutArgs) (changeLayoutResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	name, err := layoutName(in.Document)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	body, err := json.Marshal(in.Doc)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	_, parsed, err := layoutdoc.Canonical(body, d.blockCatalog())
+	if err != nil {
+		return changeLayoutResult{}, fmt.Errorf("the document cannot be drawn: %w", err)
+	}
+	if layoutDocHasAgentBlock(parsed) {
+		return changeLayoutResult{}, errAgentBlockInWindowLayout
+	}
+	if parsed.Version > layoutdoc.Version {
+		return changeLayoutResult{}, fmt.Errorf("this node writes documents of version %d at most", layoutdoc.Version)
+	}
+	cur, rev, _, err := d.layoutNow(name)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	if in.IfRev != rev {
+		return changeLayoutResult{}, fmt.Errorf("the document's revision is %q, not %q: read it again with get_layout", rev, in.IfRev)
+	}
+	doc, err := keepVariants(parsed, cur, d.blockCatalog())
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	rev, err = d.changeLayout(ctx, s, layoutChange{tool: toolSetLayout, name: name, doc: doc, base: rev, summary: "replace the whole document"})
+	return changeLayoutResult{Document: name, Revision: rev}, err
+}
+
+func (d *Daemon) mcpPatchLayout(ctx context.Context, peer *agentPeer, in patchLayoutArgs) (changeLayoutResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	name, err := layoutName(in.Document)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	cur, rev, _, err := d.layoutNow(name)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	if in.IfRev != nil && *in.IfRev != rev {
+		return changeLayoutResult{}, fmt.Errorf("the document's revision is %q, not %q: read it again with get_layout", rev, *in.IfRev)
+	}
+	next, err := layoutdoc.Apply(cur, in.Ops, d.blockCatalog())
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	if layoutDocHasAgentBlock(next) {
+		return changeLayoutResult{}, errAgentBlockInWindowLayout
+	}
+	doc, err := json.Marshal(next)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	rev, err = d.changeLayout(ctx, s, layoutChange{tool: toolPatchLayout, name: name, doc: doc, base: rev, summary: opsSummary(in.Ops)})
+	return changeLayoutResult{Document: name, Revision: rev}, err
+}
+
+func (d *Daemon) mcpUndoLayout(ctx context.Context, peer *agentPeer, in layoutArgs) (changeLayoutResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	name, err := layoutName(in.Document)
+	if err != nil {
+		return changeLayoutResult{}, err
+	}
+	rev, err := d.undoLayout(ctx, s, name)
+	return changeLayoutResult{Document: name, Revision: rev}, err
 }
 
 // An agent does not write a document's variants. The window that asks

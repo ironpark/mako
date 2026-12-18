@@ -789,3 +789,45 @@ func TestAutoNameSessionsDocumentAndMerge(t *testing.T) {
 		t.Fatalf("converged false should keep false without conflict: got=%v rep=%+v", got, rep)
 	}
 }
+
+func TestAgentMCPModeDocumentAndMerge(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+
+	res, err := Edit(EditOptions{}, func(doc *Document) (MergeReport, error) {
+		var rep MergeReport
+		doc.Config.AgentMCPMode = MergeAgentMCPMode("", "code", "", &rep)
+		doc.MarkSection("agent_mcp_mode")
+		return rep, nil
+	})
+	if err != nil {
+		t.Fatalf("Edit agent_mcp_mode: %v", err)
+	}
+	if !res.Changed || res.Saved.AgentMCPMode != "code" {
+		t.Fatalf("expected AgentMCPMode=code, got changed=%v saved=%q", res.Changed, res.Saved.AgentMCPMode)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.AgentMCPMode != "code" {
+		t.Fatalf("reloaded AgentMCPMode = %q, want code", loaded.AgentMCPMode)
+	}
+
+	// Verify 3-way merge behavior and normalization.
+	var rep MergeReport
+	if got := MergeAgentMCPMode("tools", "tools", "HYBRID", &rep); got != "hybrid" || !rep.Empty() {
+		t.Fatalf("unchanged ours should accept theirs=hybrid cleanly: got=%q rep=%+v", got, rep)
+	}
+	if got := MergeAgentMCPMode("hybrid", "code", "code", &rep); got != "code" || !rep.Empty() {
+		t.Fatalf("converged code should not conflict: got=%q rep=%+v", got, rep)
+	}
+	// Verify invalid agent_mcp_mode is rejected during Document decode.
+	doc, err := ParseDocument([]byte(`{"agent_mcp_mode":"bogus"}`))
+	if err != nil {
+		t.Fatalf("ParseDocument: %v", err)
+	}
+	if err := doc.SectionError("agent_mcp_mode"); err == nil {
+		t.Fatal("expected invalid agent_mcp_mode to record section error")
+	}
+}

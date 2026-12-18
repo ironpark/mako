@@ -1,0 +1,813 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"strings"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ironpark/mako/internal/agent/codemode"
+	"github.com/ironpark/mako/internal/plugin"
+)
+
+const (
+	toolSearchMakoAPI = "search_mako_api"
+	toolRunMakoScript = "run_mako_script"
+)
+
+var agentCodeModeToolNames = []string{
+	toolSearchMakoAPI,
+	toolRunMakoScript,
+}
+
+type searchMakoAPIArgs struct {
+	Namespace string `json:"namespace,omitempty" jsonschema:"Optional namespace filter (e.g. agents, messages, layout, ui, browser, meta, clients, secrets, plugins)."`
+	Query     string `json:"query,omitempty" jsonschema:"Optional substring filter matching operation names, descriptions, or field names."`
+	Detail    string `json:"detail,omitempty" jsonschema:"Response detail level: 'overview' (default, compact namespace + method index) or 'full' (complete TypeScript interfaces and JSDoc)."`
+}
+
+type runMakoScriptArgs struct {
+	Code      string `json:"code" jsonschema:"JavaScript or TypeScript body executed inside an async function with top-level await and frozen global mako.*. Use return to emit a JSON-serializable result."`
+	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"Optional wall-clock timeout in milliseconds (default 30000, clamped to 1000..180000). JS CPU time is separately bounded to 5000ms."`
+}
+
+type listPluginsArgs struct {
+	PluginID string `json:"plugin_id,omitempty" jsonschema:"Optional plugin ID filter."`
+}
+
+type listPluginsResult struct {
+	Tools []plugin.ContributedTool `json:"tools"`
+}
+
+type callPluginArgs struct {
+	PluginID string         `json:"plugin_id" jsonschema:"Target plugin ID from mako.plugins.list()."`
+	ToolID   string         `json:"tool_id" jsonschema:"Target tool ID from mako.plugins.list()."`
+	Args     map[string]any `json:"args,omitempty" jsonschema:"Optional JSON object passed to the plugin tool."`
+}
+
+type browserScreenshotCodeResult struct {
+	browserScreenshotMeta
+	codemode.ImageHandle
+}
+
+// agentToolSpec is the single source of truth for every Mako built-in agent
+// operation across discrete MCP tools, QuickJS Code Mode dispatch, and
+// session-scoped TypeScript declarations (search_mako_api).
+type agentToolSpec struct {
+	Namespace         string
+	Method            string
+	ToolName          string // empty for Code Mode-only operations (e.g. plugins.*)
+	Summary           string
+	Notes             string
+	ReadOnly          bool
+	Approval          string
+	DynamicDesc       bool
+	Description       func(snap agentMCPSnapshot) string
+	PermittedMCP      func(d *Daemon, peer *agentPeer) bool
+	PermittedCodeMode func(d *Daemon, peer *agentPeer) bool
+	ArgsType          reflect.Type
+	ResultType        reflect.Type
+	RegisterMCP       func(d *Daemon, srv *sdk.Server, peer *agentPeer, snap agentMCPSnapshot)
+	Invoke            func(ctx context.Context, d *Daemon, peer *agentPeer, raw json.RawMessage) (codemode.CallResult, error)
+}
+
+func (s agentToolSpec) op() string {
+	return s.Namespace + "." + s.Method
+}
+
+func (s agentToolSpec) allowedInMCP(d *Daemon, peer *agentPeer) bool {
+	if s.ToolName == "" || s.RegisterMCP == nil {
+		return false
+	}
+	if s.PermittedMCP == nil {
+		return true
+	}
+	return s.PermittedMCP(d, peer)
+}
+
+func (s agentToolSpec) allowedInCodeMode(d *Daemon, peer *agentPeer) bool {
+	if s.PermittedCodeMode == nil {
+		return true
+	}
+	return s.PermittedCodeMode(d, peer)
+}
+
+func (s agentToolSpec) methodSpec() codemode.MethodSpec {
+	return codemode.MethodSpec{
+		Namespace:  s.Namespace,
+		Method:     s.Method,
+		ToolName:   s.ToolName,
+		Summary:    s.Summary,
+		Notes:      s.Notes,
+		ReadOnly:   s.ReadOnly,
+		Approval:   s.Approval,
+		ArgsType:   s.ArgsType,
+		ResultType: s.ResultType,
+	}
+}
+
+type toolSpecOpts struct {
+	notes             string
+	readOnly          bool
+	approval          string
+	dynamicDesc       bool
+	desc              string
+	descFn            func(snap agentMCPSnapshot) string
+	permittedMCP      func(d *Daemon, peer *agentPeer) bool
+	permittedCodeMode func(d *Daemon, peer *agentPeer) bool
+}
+
+var emptyStructType = reflect.TypeOf(struct{}{})
+
+func makeAgentTool[In any, Out any](
+	ns, method, toolName, summary string,
+	opts toolSpecOpts,
+	fn func(ctx context.Context, d *Daemon, peer *agentPeer, in In) (Out, error),
+) agentToolSpec {
+	inType := reflect.TypeOf((*In)(nil)).Elem()
+	var argsType reflect.Type
+	if inType != emptyStructType {
+		argsType = inType
+	}
+	outType := reflect.TypeOf((*Out)(nil)).Elem()
+
+	descFn := opts.descFn
+	if descFn == nil {
+		staticDesc := opts.desc
+		if staticDesc == "" {
+			staticDesc = summary
+		}
+		descFn = func(agentMCPSnapshot) string { return staticDesc }
+	}
+
+	var registerMCP func(d *Daemon, srv *sdk.Server, peer *agentPeer, snap agentMCPSnapshot)
+	if toolName != "" {
+		registerMCP = func(d *Daemon, srv *sdk.Server, peer *agentPeer, snap agentMCPSnapshot) {
+			tool := &sdk.Tool{
+				Name:        toolName,
+				Description: descFn(snap),
+			}
+			if opts.readOnly {
+				tool.Annotations = &sdk.ToolAnnotations{ReadOnlyHint: true}
+			}
+			sdk.AddTool(srv, tool, func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+				out, err := fn(ctx, d, peer, in)
+				return nil, out, err
+			})
+		}
+	}
+
+	return agentToolSpec{
+		Namespace:         ns,
+		Method:            method,
+		ToolName:          toolName,
+		Summary:           summary,
+		Notes:             opts.notes,
+		ReadOnly:          opts.readOnly,
+		Approval:          opts.approval,
+		DynamicDesc:       opts.dynamicDesc,
+		Description:       descFn,
+		PermittedMCP:      opts.permittedMCP,
+		PermittedCodeMode: opts.permittedCodeMode,
+		ArgsType:          argsType,
+		ResultType:        outType,
+		RegisterMCP:       registerMCP,
+		Invoke: func(ctx context.Context, d *Daemon, peer *agentPeer, raw json.RawMessage) (codemode.CallResult, error) {
+			var in In
+			trimmed := strings.TrimSpace(string(raw))
+			if trimmed != "" && trimmed != "null" && trimmed != "{}" {
+				if err := json.Unmarshal(raw, &in); err != nil {
+					return codemode.CallResult{}, fmt.Errorf("mako.%s.%s invalid arguments: %w", ns, method, err)
+				}
+			}
+			out, err := fn(ctx, d, peer, in)
+			if err != nil {
+				return codemode.CallResult{}, err
+			}
+			return codemode.CallResult{JSON: out}, nil
+		},
+	}
+}
+
+func allowUnsandboxed(d *Daemon, peer *agentPeer) bool {
+	return peer != nil && !d.sandboxed(peer.id)
+}
+
+func allowPlugins(d *Daemon, peer *agentPeer) bool {
+	return peer != nil && d.plugins != nil && !d.sandboxed(peer.id)
+}
+
+func allowAutoName(d *Daemon, peer *agentPeer) bool {
+	return peer != nil && d.sessionAutoNameEnabled(peer.id)
+}
+
+// agentToolRegistry defines all built-in Mako MCP tools and Code Mode host ops.
+// Populated in init to avoid a package-level var initialization cycle through
+// Daemon.syncPeerServerLocked.
+var (
+	agentToolRegistry []agentToolSpec
+	agentToolByOp     map[string]agentToolSpec
+)
+
+func init() {
+	agentToolRegistry = buildAgentToolRegistry()
+	agentToolByOp = make(map[string]agentToolSpec, len(agentToolRegistry))
+	for _, spec := range agentToolRegistry {
+		agentToolByOp[spec.op()] = spec
+	}
+}
+
+func buildAgentToolRegistry() []agentToolSpec {
+	return []agentToolSpec{
+		// --- agents ---
+		makeAgentTool("agents", "list", "list_agents",
+			"List active and saved agent sessions in this project across nodes, plus project nodes and local agent profiles.",
+			toolSpecOpts{
+				readOnly:    true,
+				dynamicDesc: true,
+				descFn:      func(snap agentMCPSnapshot) string { return snap.listAgentsDesc },
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, _ struct{}) (listAgentsResult, error) {
+				return d.listProjectAgents(peer)
+			},
+		),
+		makeAgentTool("agents", "profiles", "list_agent_profiles",
+			"List spawnable agent configurations and profile presets on this node or another project node.",
+			toolSpecOpts{
+				readOnly:    true,
+				dynamicDesc: true,
+				descFn:      func(snap agentMCPSnapshot) string { return snap.listAgentProfilesDesc },
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in listAgentProfilesArgs) (listAgentProfilesResult, error) {
+				return d.listAgentProfiles(peer, in)
+			},
+		),
+		makeAgentTool("agents", "spawn", "spawn_agent",
+			"Start a new Mako agent session in this project with a task, optionally in an isolated git worktree or on another project node.",
+			toolSpecOpts{
+				dynamicDesc: true,
+				descFn:      func(snap agentMCPSnapshot) string { return snap.spawnAgentDesc },
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in spawnAgentArgs) (agentSummary, error) {
+				return d.spawnProjectAgent(ctx, peer, in)
+			},
+		),
+		makeAgentTool("agents", "read", "read_agent",
+			"Read an agent session's status, handoff history, and conversation turns read-only.",
+			toolSpecOpts{
+				readOnly: true,
+				desc:     "Read an agent session of this project (including your own session ID after a mid-session agent handoff), on this node or another: its session state (status, what it waits on, branch, background tasks, subagents, context usage), handoff history, and conversation turns (latest N turns by default, or an explicit 1-based range via from_turn/to_turn to fetch older turns on demand across prior handoff segments). Instant and read-only: the agent is not disturbed. To learn when another agent's turn ends, use watch_agent instead of reading it repeatedly.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in readAgentArgs) (readAgentResult, error) {
+				return d.readProjectAgent(ctx, peer, in)
+			},
+		),
+		makeAgentTool("agents", "watch", "watch_agent",
+			"Register a non-blocking one-shot notification when another agent's turn ends or terminal prints matching text.",
+			toolSpecOpts{
+				desc: "Register a non-blocking one-shot notification for another agent in this project: Mako pushes a note into your session when its current turn ends (until=turn, default) or when its terminal prints matching text (until=output, this node only), or early if it waits on the user or exits. Returns immediately—continue other work or end your turn to receive the notification.",
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in watchAgentArgs) (watchAgentResult, error) {
+				return d.watchProjectAgent(peer, in)
+			},
+		),
+		makeAgentTool("agents", "stop", "stop_agent",
+			"Terminate and remove an agent session spawned directly by you.",
+			toolSpecOpts{
+				desc: "Terminate and remove an agent session spawned directly by you, on this node or another node of this project. Other project sessions cannot be stopped with this tool.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in stopAgentArgs) (stopAgentResult, error) {
+				return d.stopProjectAgent(ctx, peer, in.SessionID)
+			},
+		),
+		makeAgentTool("agents", "rename", toolRenameSession,
+			"Name your own Mako session with a concise single-line task title when no custom user name is set.",
+			toolSpecOpts{
+				dynamicDesc:       true,
+				desc:              "Name your own Mako session with a concise single-line task title (for example, 'Fix OAuth token refresh race') when the session has no custom user-assigned name. Never overwrites a name chosen explicitly by the user.",
+				permittedMCP:      allowAutoName,
+				permittedCodeMode: allowAutoName,
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in renameSessionArgs) (renameSessionResult, error) {
+				return d.renameOwnSessionFromAgent(peer, in.Name)
+			},
+		),
+
+		// --- messages ---
+		makeAgentTool("messages", "send", "send_message",
+			"Send a message to another agent session in this project (local or remote node).",
+			toolSpecOpts{
+				desc: "Send a message to another agent in this project, on this node or another. A saved session with messaging enabled resumes automatically if stopped or exited. Mako delivers it automatically to the recipient (via native push on Claude Code/Antigravity or as a prompt when idle). Replies are pushed back to you automatically once your turn ends—do not poll afterwards.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in sendMessageArgs) (agentMessage, error) {
+				return d.mcpSendMessage(ctx, peer, in)
+			},
+		),
+		makeAgentTool("messages", "read", "read_messages",
+			"Read pending inbox messages or delivered/uncertain message history read-only.",
+			toolSpecOpts{
+				readOnly: true,
+				desc:     "Read pending messages currently in your inbox (instant, non-blocking snapshot), or inspect your own session-scoped message history with include_history=true / state=... (e.g. state='delivered,uncertain') to recover already-delivered or uncertain messages read-only. Incoming messages and watch_agent notifications are delivered into your session automatically once your turn ends; do not poll read_messages in a loop. Use after_id for pagination and ack_through (pending inbox only) to acknowledge processed messages.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in readMessagesArgs) (readMessagesResult, error) {
+				return d.readAgentMessages(ctx, peer, in)
+			},
+		),
+
+		// --- layout ---
+		makeAgentTool("layout", "blocks", toolListBlocks,
+			"List available window layout blocks with their JSON Schemas and the local plugin development folder.",
+			toolSpecOpts{
+				readOnly:    true,
+				dynamicDesc: true,
+				descFn:      func(snap agentMCPSnapshot) string { return snap.listBlocksDesc },
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, _ struct{}) (listBlocksResult, error) {
+				return d.mcpListBlocks(peer)
+			},
+		),
+		makeAgentTool("layout", "get", toolGetLayout,
+			"Read a window layout document, its revision, all document names, and space assignments.",
+			toolSpecOpts{
+				readOnly: true,
+				desc:     "Read a window layout document of the mako window, shared by the user's nodes, with its revision, and which document each space uses. The document is a tree of row, column and stack nodes whose leaves are blocks (list_blocks) and the panes; every node has an id.",
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in layoutArgs) (getLayoutResult, error) {
+				return d.mcpGetLayout(peer, in)
+			},
+		),
+		makeAgentTool("layout", "set", toolSetLayout,
+			"Replace a window layout document whole (requires user approval and matching if_rev).",
+			toolSpecOpts{
+				approval: "user_layout",
+				desc:     "Replace a window layout document whole. The user is asked to allow it unless they allowed such changes before, sees it applied, and keeps it or has it reverted; without an answer it reverts after 10 seconds. Only a kept document reaches the user's other nodes. Refused when if_rev is not the revision the document has.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in setLayoutArgs) (changeLayoutResult, error) {
+				return d.mcpSetLayout(ctx, peer, in)
+			},
+		),
+		makeAgentTool("layout", "patch", toolPatchLayout,
+			"Apply structural operations to a window layout document by node ID (requires user approval).",
+			toolSpecOpts{
+				approval: "user_layout",
+				desc:     "Change a window layout document by node id: insert a node into a row, column or stack; remove, move, or resize one (size in px, or grow); or select the block a stack shows. The document after must be one the window can draw, or nothing changes. The user is asked to allow it unless they allowed such changes before; only then does it reach the user's other nodes.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in patchLayoutArgs) (changeLayoutResult, error) {
+				return d.mcpPatchLayout(ctx, peer, in)
+			},
+		),
+		makeAgentTool("layout", "undo", toolUndoLayout,
+			"Revert a window layout document to the version before the last change on this node.",
+			toolSpecOpts{
+				approval: "user_layout",
+				desc:     "Go back to the version of a window layout document before the last change made on this node, as a new change, which the user is asked to allow unless they allowed such changes before. The versions are this node's alone.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in layoutArgs) (changeLayoutResult, error) {
+				return d.mcpUndoLayout(ctx, peer, in)
+			},
+		),
+
+		// --- ui ---
+		makeAgentTool("ui", "show", toolShowUI,
+			"Show an interactive UI block (including embedded browser views) in the Mako window.",
+			toolSpecOpts{
+				desc: "Show a block of UI in the mako window, framed with your session's name: a tree of the vocabulary a plugin's render uses (docs/plugins.md: column, row, list, text, pill, button, input, toggle, select, markdown, browser, ...; tones, never colours). Use {kind: \"browser\", url: \"http://localhost:3000\", height: 480} (or {kind: \"browser\", tabId: \"...\", variant: \"minimal\"}) to embed a live browser inside your UI block. It goes in the window's right panel, shown; place puts it elsewhere once the user allows. When the user taps a node with onTap, or changes one with onChange or onSubmit, you get a message from the window, one line of JSON: the block, the node, the message you attached to it, the value, and the values of the block's inputs, toggles and selects, so a form's submit button carries every field. The block closes when your session ends.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in showUIArgs) (showUIResult, error) {
+				return d.mcpShowUI(ctx, peer, in)
+			},
+		),
+		makeAgentTool("ui", "update", toolUpdateUI,
+			"Replace the tree (and optionally title) of an existing UI block shown via ui.show.",
+			toolSpecOpts{
+				desc: "Replace the tree of a block you show with show_ui, and its title if given: the window gets the changes. At most 10 times a second.",
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in updateUIArgs) (uiResult, error) {
+				return d.mcpUpdateUI(peer, in)
+			},
+		),
+		makeAgentTool("ui", "close", toolCloseUI,
+			"Close a UI block previously shown via ui.show.",
+			toolSpecOpts{
+				desc: "Close a block you show with show_ui; the window lays itself out as before it.",
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in closeUIArgs) (uiResult, error) {
+				return d.mcpCloseUI(peer, in)
+			},
+		),
+
+		// --- meta ---
+		makeAgentTool("meta", "list", toolListMetaPrompts,
+			"List resolved Mako Meta Prompts (v2) across project, user, and builtin scopes.",
+			toolSpecOpts{
+				readOnly: true,
+				desc:     "List resolved Meta Prompts (v2) available in this session across project, user, and builtin scopes. Set include_migration=true to also inspect legacy v1 templates and api=1 plugins that require agent-assisted migration, including their original source and validation diagnostics.",
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in listMetaPromptsArgs) (listMetaPromptsResult, error) {
+				return d.mcpListMetaPrompts(peer, in)
+			},
+		),
+		makeAgentTool("meta", "save", toolSaveMetaPrompt,
+			"Validate and save a Mako Meta Prompt (v2) after user approval.",
+			toolSpecOpts{
+				approval: "user_approval",
+				desc:     "Validate and save a Mako Meta Prompt (v2), called in Chat as //name. Content is checked with full front matter, static, and QuickJS syntax validation first; on error, fix the reported issue and call again. The user is shown an approval card in Mako; once approved, the daemon atomically writes the file to user scope (~/.mako/meta-prompts/<name>.md, default) or project scope (<repo>/.mako/meta-prompts/<name>.md, auto-trusted on approval). Existing names or built-ins require replace=true.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in saveMetaPromptArgs) (saveMetaPromptResult, error) {
+				return d.mcpSaveMetaPrompt(ctx, peer, in)
+			},
+		),
+
+		// --- secrets ---
+		makeAgentTool("secrets", "request", toolRequestSecret,
+			"Ask the user out-of-band for a secret via a masked card; returns only a handle ID for mako-secret exec.",
+			toolSpecOpts{
+				approval: "secret_prompt",
+				desc:     "Ask the user for a secret (a password, API token, pairing code, sudo password) in the mako window, out of band: the user types it into a masked card, and it never enters this conversation, your arguments or this result. Returns only an ID; run the command that needs it with `mako-secret exec --stdin <id> -- <command>` (preferred: the command reads it on stdin), `--askpass <id>` (sudo -A, git, ssh; add `--askpass-user <name>` for git's user name, which is never answered with the secret), `--file NAME=<id>` (NAME holds the path of a file with it while the command runs) or `--env NAME=<id>` (least safe). The command's output has the secret masked. Never print, echo, store or transform the secret. Refused when no window that takes secrets is open; an error says why, as when the user declines.",
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in requestSecretArgs) (requestSecretResult, error) {
+				return d.mcpRequestSecret(ctx, peer, in)
+			},
+		),
+
+		// --- clients ---
+		makeAgentTool("clients", "list", toolListClients,
+			"List connected Mako UI desktop clients and their remote-control and focus status.",
+			toolSpecOpts{
+				readOnly:          true,
+				desc:              "List connected Mako UI clients (such as mako-gui desktop windows) registered with this node's daemon (or another node via node), including each client's client_id, client_name, active_space, active_session_id, zoomed state, and whether opt-in remote control (remote_control_enabled) is turned on.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in listClientsArgs) (listClientsResult, error) {
+				return d.mcpListClients(ctx, peer, in)
+			},
+		),
+		makeAgentTool("clients", "trigger", toolTriggerClientAction,
+			"Trigger an app-level UI action on a connected Mako desktop client (requires remote control enabled).",
+			toolSpecOpts{
+				approval:          "remote_control",
+				desc:              "Trigger an app-level UI action (focus_session, zoom_pane, unzoom_pane, toggle_zoom, switch_space, open_settings, open_palette, or focus_window) on a connected Mako desktop client. Requires the user to have enabled 'Allow remote control' in Settings ▸ General on that client (remote_control_enabled=true in list_clients); otherwise refused with remote_control_disabled.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in triggerClientActionArgs) (triggerClientActionMCPResult, error) {
+				return d.mcpTriggerClientAction(ctx, peer, in)
+			},
+		),
+
+		// --- browser ---
+		makeAgentTool("browser", "tabs", toolBrowserTabs,
+			"List, open, select, or close isolated in-app browser tabs owned by your session.",
+			toolSpecOpts{
+				desc:              "List, open, select, or close isolated in-app browser tabs owned by your session. Returned tab_id values can be passed to other browser_* tools or embedded directly inside show_ui via {kind: \"browser\", tabId: \"...\"}.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in browserTabsArgs) (browserTabResult, error) {
+				return d.mcpBrowserTabs(ctx, peer, in)
+			},
+		),
+		makeAgentTool("browser", "navigate", toolBrowserNavigate,
+			"Open or navigate an isolated in-app browser tab to an http(s) URL, or go back/forward/reload.",
+			toolSpecOpts{
+				desc:              "Open or navigate an isolated in-app browser tab to an http(s) URL (or go back, forward, or reload). Creates a new tab automatically if you do not have one open. Loopback URLs such as http://localhost:3000 automatically tunnel to servers running on your node. Follow up with browser_snapshot or browser_screenshot to inspect the page.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in browserNavigateArgs) (browserTabResult, error) {
+				return d.mcpBrowserNavigate(ctx, peer, in)
+			},
+		),
+		makeAgentTool("browser", "snapshot", toolBrowserSnapshot,
+			"Capture a structured accessibility and interactive DOM tree with [ref=eN] element handles.",
+			toolSpecOpts{
+				readOnly:          true,
+				desc:              "Capture a structured accessibility and interactive DOM tree of the current browser page, annotating interactive controls with [ref=e1], [ref=e2], etc. Use those ref values with browser_click, browser_type, and browser_press_key.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in browserSnapshotArgs) (browserSnapshotResult, error) {
+				return d.mcpBrowserSnapshot(ctx, peer, in)
+			},
+		),
+		makeAgentTool("browser", "click", toolBrowserClick,
+			"Click an interactive element in the browser tab using its snapshot ref or CSS selector.",
+			toolSpecOpts{
+				desc:              "Click an interactive element in the browser tab using its ref from browser_snapshot (preferred) or a CSS selector.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in browserClickArgs) (browserEvalResult, error) {
+				return d.mcpBrowserClick(ctx, peer, in)
+			},
+		),
+		makeAgentTool("browser", "type", toolBrowserType,
+			"Type or fill text into an input or textarea element by ref or CSS selector.",
+			toolSpecOpts{
+				desc:              "Type or fill text into an input, textarea, or contenteditable element identified by its ref from browser_snapshot (preferred) or a CSS selector. Supports clear=true to replace existing text and submit=true to submit the form.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in browserTypeArgs) (browserEvalResult, error) {
+				return d.mcpBrowserType(ctx, peer, in)
+			},
+		),
+		makeAgentTool("browser", "pressKey", toolBrowserPressKey,
+			"Send a keyboard key event (Enter, Escape, Tab, etc.) to the browser tab.",
+			toolSpecOpts{
+				desc:              "Send a keyboard key event (such as Enter, Escape, Tab, ArrowDown) to the focused element or a specified ref in the browser tab.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in browserPressKeyArgs) (browserEvalResult, error) {
+				return d.mcpBrowserPressKey(ctx, peer, in)
+			},
+		),
+		makeAgentTool("browser", "evaluate", toolBrowserEvaluate,
+			"Evaluate a JavaScript expression or IIFE in the browser tab's main frame.",
+			toolSpecOpts{
+				desc:              "Evaluate a JavaScript expression or IIFE in the browser tab's main frame and return its JSON-encoded completion value.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in browserEvaluateArgs) (browserEvalResult, error) {
+				return d.mcpBrowserEvaluate(ctx, peer, in)
+			},
+		),
+		{
+			Namespace:         "browser",
+			Method:            "screenshot",
+			ToolName:          toolBrowserScreenshot,
+			Summary:           "Capture a visual PNG screenshot of the browser tab viewport; returns an image handle automatically promoted to an image attachment when returned or passed to mako.attachImage().",
+			ReadOnly:          true,
+			PermittedCodeMode: allowUnsandboxed,
+			ArgsType:          reflect.TypeOf(browserScreenshotArgs{}),
+			ResultType:        reflect.TypeOf(browserScreenshotCodeResult{}),
+			Description: func(agentMCPSnapshot) string {
+				return "Capture a visual PNG screenshot of the browser tab viewport for layout and visual inspection."
+			},
+			RegisterMCP: func(d *Daemon, srv *sdk.Server, peer *agentPeer, _ agentMCPSnapshot) {
+				sdk.AddTool(srv, &sdk.Tool{
+					Name:        toolBrowserScreenshot,
+					Description: "Capture a visual PNG screenshot of the browser tab viewport for layout and visual inspection.",
+					Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
+				}, func(ctx context.Context, _ *sdk.CallToolRequest, in browserScreenshotArgs) (*sdk.CallToolResult, any, error) {
+					meta, pngBytes, err := d.mcpBrowserScreenshot(ctx, peer, in)
+					if err != nil {
+						return nil, nil, err
+					}
+					metaJSON, _ := json.Marshal(meta)
+					return &sdk.CallToolResult{
+						Content: []sdk.Content{
+							&sdk.TextContent{Text: string(metaJSON)},
+							&sdk.ImageContent{Data: pngBytes, MIMEType: "image/png"},
+						},
+					}, nil, nil
+				})
+			},
+			Invoke: func(ctx context.Context, d *Daemon, peer *agentPeer, raw json.RawMessage) (codemode.CallResult, error) {
+				var in browserScreenshotArgs
+				trimmed := strings.TrimSpace(string(raw))
+				if trimmed != "" && trimmed != "null" && trimmed != "{}" {
+					if err := json.Unmarshal(raw, &in); err != nil {
+						return codemode.CallResult{}, fmt.Errorf("mako.browser.screenshot invalid arguments: %w", err)
+					}
+				}
+				meta, pngBytes, err := d.mcpBrowserScreenshot(ctx, peer, in)
+				if err != nil {
+					return codemode.CallResult{}, err
+				}
+				return codemode.CallResult{
+					JSON: meta,
+					Images: []codemode.ImageAttachment{{
+						MIMEType: "image/png",
+						Data:     pngBytes,
+					}},
+				}, nil
+			},
+		},
+		makeAgentTool("browser", "console", toolBrowserConsoleMessages,
+			"Read captured console.log/info/warn/error messages and uncaught page errors from the browser tab.",
+			toolSpecOpts{
+				readOnly:          true,
+				desc:              "Read console.log/info/warn/error messages and uncaught page errors captured in the browser tab.",
+				permittedCodeMode: allowUnsandboxed,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in browserConsoleArgs) (browserConsoleResult, error) {
+				return d.mcpBrowserConsoleMessages(ctx, peer, in)
+			},
+		),
+
+		// --- plugins (Code Mode bridge) ---
+		makeAgentTool("plugins", "list", "",
+			"List plugin tools enabled and usable in this session's scope.",
+			toolSpecOpts{
+				readOnly:          true,
+				permittedCodeMode: allowPlugins,
+			},
+			func(_ context.Context, d *Daemon, peer *agentPeer, in listPluginsArgs) (listPluginsResult, error) {
+				return d.mcpListPlugins(peer, in)
+			},
+		),
+		makeAgentTool("plugins", "call", "",
+			"Invoke a plugin tool enabled for this session by plugin_id and tool_id.",
+			toolSpecOpts{
+				permittedCodeMode: allowPlugins,
+			},
+			func(ctx context.Context, d *Daemon, peer *agentPeer, in callPluginArgs) (json.RawMessage, error) {
+				return d.mcpCallPlugin(ctx, peer, in)
+			},
+		),
+	}
+}
+
+func (d *Daemon) mcpSendMessage(ctx context.Context, peer *agentPeer, in sendMessageArgs) (agentMessage, error) {
+	if _, err := d.projectCaller(peer); err != nil {
+		return agentMessage{}, err
+	}
+	if err := checkAgentText(in.Text); err != nil {
+		return agentMessage{}, err
+	}
+	return d.sendAgentMessage(ctx, peer, in.To, in.Text)
+}
+
+func (d *Daemon) mcpListPlugins(peer *agentPeer, in listPluginsArgs) (listPluginsResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return listPluginsResult{}, err
+	}
+	if d.sandboxed(peer.id) {
+		return listPluginsResult{}, fmt.Errorf("%w: %v", codemode.ErrPermissionDenied, errSandboxPlugins)
+	}
+	tools := []plugin.ContributedTool{}
+	if d.plugins != nil {
+		allow := d.sessionPluginAllow(peer)
+		scopeCtx := d.sessionScopeContext(s.ID(), s.Info())
+		for _, tl := range d.plugins.Tools() {
+			if in.PluginID != "" && tl.PluginID != in.PluginID {
+				continue
+			}
+			if !allow(tl.PluginID, tl.ID) || !toolUsableInScope(tl.Scope, scopeCtx) {
+				continue
+			}
+			tools = append(tools, tl)
+		}
+	}
+	return listPluginsResult{Tools: tools}, nil
+}
+
+func (d *Daemon) mcpCallPlugin(ctx context.Context, peer *agentPeer, in callPluginArgs) (json.RawMessage, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return nil, err
+	}
+	if d.plugins == nil {
+		return nil, errors.New("plugins are not enabled on this node")
+	}
+	if strings.TrimSpace(in.PluginID) == "" || strings.TrimSpace(in.ToolID) == "" {
+		return nil, errors.New("plugin_id and tool_id are required")
+	}
+	if d.sandboxed(peer.id) {
+		return nil, fmt.Errorf("%w: %v", codemode.ErrPermissionDenied, errSandboxPlugins)
+	}
+	if !d.sessionPluginAllow(peer)(in.PluginID, in.ToolID) {
+		return nil, fmt.Errorf("%w: plugin tool %s %s is not enabled for this session", codemode.ErrPermissionDenied, in.PluginID, in.ToolID)
+	}
+	scopeCtx := d.sessionScopeContext(s.ID(), s.Info())
+	args := in.Args
+	if args == nil {
+		args = map[string]any{}
+	}
+	argBytes, err := json.Marshal(args)
+	if err != nil {
+		return nil, fmt.Errorf("marshal plugin args: %w", err)
+	}
+	out, err := d.plugins.CallToolScoped(ctx, in.PluginID, in.ToolID, argBytes, scopeCtx)
+	if err != nil {
+		return nil, err
+	}
+	rawOut := json.RawMessage(out)
+	if !json.Valid(rawOut) {
+		rawOut, _ = json.Marshal(out)
+	}
+	return rawOut, nil
+}
+
+func (d *Daemon) codemodeRunner() *codemode.Runner {
+	d.projectAgents.codemodeMu.Lock()
+	defer d.projectAgents.codemodeMu.Unlock()
+	if d.projectAgents.codemode != nil {
+		return d.projectAgents.codemode
+	}
+	var cacheDir string
+	if dir := d.customActionsDir(); dir != "" {
+		cacheDir = filepath.Join(dir, "plugin-data", ".compiled", "_qngg")
+	}
+	d.projectAgents.codemode = codemode.NewRunner(codemode.Config{
+		CacheDir: cacheDir,
+	})
+	return d.projectAgents.codemode
+}
+
+func (d *Daemon) codeModeSpecsForPeer(peer *agentPeer) []codemode.MethodSpec {
+	out := make([]codemode.MethodSpec, 0, len(agentToolRegistry))
+	for _, spec := range agentToolRegistry {
+		if !spec.allowedInCodeMode(d, peer) {
+			continue
+		}
+		out = append(out, spec.methodSpec())
+	}
+	return out
+}
+
+func (d *Daemon) codeModeSelfInfo(peer *agentPeer) codemode.SelfInfo {
+	if peer == nil || peer.session == nil {
+		return codemode.SelfInfo{}
+	}
+	info := peer.session.Info()
+	return codemode.SelfInfo{
+		SessionID:  peer.id,
+		ProjectID:  info.GetProject(),
+		ProjectDir: info.GetProject(),
+		AgentID:    info.GetAgent(),
+		Profile:    info.GetProfile(),
+		Sandboxed:  d.sandboxed(peer.id),
+	}
+}
+
+func (d *Daemon) addCodeModeTools(server *sdk.Server, peer *agentPeer) {
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        toolSearchMakoAPI,
+		Description: "Discover the Mako Code Mode JavaScript/TypeScript API (global `mako.*`) permitted for this session. Returns concise TypeScript declarations filtered by optional namespace, query, and detail ('overview' default, or 'full' for complete argument/result interfaces). Call this before writing a script with run_mako_script.",
+		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
+	}, func(_ context.Context, _ *sdk.CallToolRequest, in searchMakoAPIArgs) (*sdk.CallToolResult, codemode.SearchResult, error) {
+		if _, err := d.projectCaller(peer); err != nil {
+			return nil, codemode.SearchResult{}, err
+		}
+		res := codemode.RenderAPI(
+			d.codeModeSpecsForPeer(peer),
+			d.codeModeSelfInfo(peer),
+			codemode.SearchOptions{
+				Namespace: in.Namespace,
+				Query:     in.Query,
+				Detail:    in.Detail,
+			},
+		)
+		return nil, res, nil
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        toolRunMakoScript,
+		Description: "Execute a short-lived JavaScript or TypeScript script inside a sandboxed QuickJS WebAssembly VM with frozen `mako.*` host bindings to compose multiple Mako operations (agents, messages, layout, ui, browser, meta prompts, clients, secrets, plugins) in a single turn. Use top-level `await`, `Promise.all`, and `return` to emit a JSON-serializable result. Screenshots from `mako.browser.screenshot()` return lightweight handles that are automatically attached as images when returned or passed to `mako.attachImage(handle)`. Discover available methods with `search_mako_api`.",
+	}, func(ctx context.Context, _ *sdk.CallToolRequest, in runMakoScriptArgs) (*sdk.CallToolResult, any, error) {
+		if _, err := d.projectCaller(peer); err != nil {
+			return nil, nil, err
+		}
+		specs := d.codeModeSpecsForPeer(peer)
+		self := d.codeModeSelfInfo(peer)
+		host := codemode.HostFunc(func(callCtx context.Context, op string, raw json.RawMessage) (codemode.CallResult, error) {
+			spec, ok := agentToolByOp[op]
+			if !ok {
+				return codemode.CallResult{}, fmt.Errorf("%w: mako.%s", codemode.ErrUnknownOp, op)
+			}
+			if !spec.allowedInCodeMode(d, peer) {
+				return codemode.CallResult{}, fmt.Errorf("%w: mako.%s is not permitted in this session", codemode.ErrPermissionDenied, op)
+			}
+			res, err := spec.Invoke(callCtx, d, peer, raw)
+			if err != nil {
+				if isDaemonPermissionError(err) {
+					return codemode.CallResult{}, fmt.Errorf("%w: %v", codemode.ErrPermissionDenied, err)
+				}
+				return codemode.CallResult{}, err
+			}
+			return res, nil
+		})
+		res := d.codemodeRunner().Run(ctx, codemode.RunRequest{
+			SessionKey: peer.id,
+			Code:       in.Code,
+			TimeoutMs:  in.TimeoutMs,
+			Specs:      specs,
+			Self:       self,
+			Host:       host,
+		})
+		payload, _ := json.Marshal(res)
+		content := make([]sdk.Content, 0, 1+len(res.Images))
+		content = append(content, &sdk.TextContent{Text: string(payload)})
+		for _, img := range res.Images {
+			content = append(content, &sdk.ImageContent{
+				MIMEType: img.MIMEType,
+				Data:     img.Data,
+			})
+		}
+		return &sdk.CallToolResult{
+			Content: content,
+			IsError: !res.OK,
+		}, nil, nil
+	})
+}
+
+func isDaemonPermissionError(err error) bool {
+	return errors.Is(err, errSandboxClientActions) ||
+		errors.Is(err, errSandboxPlugins) ||
+		errors.Is(err, errSandboxWorktree) ||
+		errors.Is(err, errSandboxEndpoint) ||
+		errors.Is(err, errSandboxRemote) ||
+		errors.Is(err, errSandboxReach)
+}

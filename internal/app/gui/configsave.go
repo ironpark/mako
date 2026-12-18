@@ -561,6 +561,9 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 	if ok("auto_name_sessions") {
 		dst.AutoNameSessions = cp.AutoNameSessions
 	}
+	if ok("agent_mcp_mode") {
+		dst.AgentMCPMode = cp.AgentMCPMode
+	}
 	if ok("pprof_addr") {
 		dst.PprofAddr = cp.PprofAddr
 	}

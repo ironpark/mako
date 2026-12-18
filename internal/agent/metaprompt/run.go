@@ -2,11 +2,8 @@ package metaprompt
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +13,7 @@ import (
 	"github.com/ironpark/qngg/typescript"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/sys/qnggcache"
 )
 
 // scriptTimeout bounds how long a meta prompt's JavaScript CPU execution runs.
@@ -31,7 +29,6 @@ const maxConcurrentHostCalls = 16
 var (
 	cacheDirMu sync.RWMutex
 	jsCacheDir string
-	jsCache    qngg.Cache
 
 	// Test hooks for QuickJS value leak checks and on-disk cache verification.
 	jsLeakCheck         bool
@@ -43,10 +40,7 @@ var (
 // QuickJS WebAssembly module used by meta prompt runtimes.
 func SetCacheDir(dir string) {
 	cacheDirMu.Lock()
-	if jsCacheDir != dir {
-		jsCacheDir = dir
-		jsCache = nil
-	}
+	jsCacheDir = dir
 	cacheDirMu.Unlock()
 }
 
@@ -57,53 +51,8 @@ func getCacheDir() string {
 	return dir
 }
 
-func loadOrCreateCacheHMACKey(dir string) []byte {
-	const keyLen = 32
-	keyPath := filepath.Join(dir, ".hmac-key")
-	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
-		return b
-	}
-	key := make([]byte, keyLen)
-	_, _ = rand.Read(key)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return key
-	}
-	f, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err == nil {
-		_, werr := f.Write(key)
-		cerr := f.Close()
-		if werr == nil && cerr == nil {
-			return key
-		}
-		_ = os.Remove(keyPath)
-	}
-	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
-		return b
-	}
-	return key
-}
-
 func getJSCache() (qngg.Cache, error) {
-	cacheDirMu.RLock()
-	dir, c := jsCacheDir, jsCache
-	cacheDirMu.RUnlock()
-	if dir == "" || c != nil {
-		return c, nil
-	}
-	cacheDirMu.Lock()
-	defer cacheDirMu.Unlock()
-	if jsCacheDir == "" {
-		return nil, nil
-	}
-	if jsCache != nil {
-		return jsCache, nil
-	}
-	dc, err := qngg.NewDirCache(jsCacheDir, qngg.WithHMACKey(loadOrCreateCacheHMACKey(jsCacheDir)))
-	if err != nil {
-		return nil, err
-	}
-	jsCache = dc
-	return dc, nil
+	return qnggcache.Get(getCacheDir())
 }
 
 func newJSRuntime(withAOT bool) (*qngg.Runtime, error) {

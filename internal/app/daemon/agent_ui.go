@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -83,60 +81,56 @@ type uiResult struct {
 // placedRight is where a block goes by default.
 const placedRight = "right panel"
 
-// addUITools gives the agent's server the UI tools.
-func (d *Daemon) addUITools(server *sdk.Server, peer *agentPeer) {
-	sdk.AddTool(server, &sdk.Tool{Name: toolShowUI, Description: "Show a block of UI in the mako window, framed with your session's name: a tree of the vocabulary a plugin's render uses (docs/plugins.md: column, row, list, text, pill, button, input, toggle, select, markdown, browser, ...; tones, never colours). Use {kind: \"browser\", url: \"http://localhost:3000\", height: 480} (or {kind: \"browser\", tabId: \"...\", variant: \"minimal\"}) to embed a live browser inside your UI block. It goes in the window's right panel, shown; place puts it elsewhere once the user allows. When the user taps a node with onTap, or changes one with onChange or onSubmit, you get a message from the window, one line of JSON: the block, the node, the message you attached to it, the value, and the values of the block's inputs, toggles and selects, so a form's submit button carries every field. The block closes when your session ends."},
-		func(ctx context.Context, _ *sdk.CallToolRequest, in showUIArgs) (*sdk.CallToolResult, showUIResult, error) {
-			s, err := d.projectCaller(peer)
-			if err != nil {
-				return nil, showUIResult{}, err
-			}
-			tree, err := treeArg(in.Tree)
-			if err != nil {
-				return nil, showUIResult{}, err
-			}
-			info := s.Info()
-			id, err := d.agentUI.Show(s.ID(), cmpOr(info.GetName(), info.GetAgent()), in.ID, in.Title, tree)
-			if err != nil {
-				return nil, showUIResult{}, err
-			}
-			d.closeUIWith(s)
-			out := showUIResult{Block: agentstore.Name(s.ID(), id), ID: id, Placed: placedRight}
-			if in.Place != nil && in.Place.Parent != "" {
-				if err := d.placeAgentBlock(ctx, s, id, in.Place.place()); err != nil {
-					out.Note = fmt.Sprintf("It stays in the right panel: %v", err)
-				} else {
-					out.Placed = in.Place.Parent
-				}
-			}
-			return nil, out, nil
-		})
-	sdk.AddTool(server, &sdk.Tool{Name: toolUpdateUI, Description: "Replace the tree of a block you show with show_ui, and its title if given: the window gets the changes. At most 10 times a second."},
-		func(ctx context.Context, _ *sdk.CallToolRequest, in updateUIArgs) (*sdk.CallToolResult, uiResult, error) {
-			s, err := d.projectCaller(peer)
-			if err != nil {
-				return nil, uiResult{}, err
-			}
-			tree, err := treeArg(in.Tree)
-			if err != nil {
-				return nil, uiResult{}, err
-			}
-			if err := d.agentUI.Update(s.ID(), in.ID, in.Title, tree); err != nil {
-				return nil, uiResult{}, err
-			}
-			return nil, uiResult{Block: agentstore.Name(s.ID(), in.ID)}, nil
-		})
-	sdk.AddTool(server, &sdk.Tool{Name: toolCloseUI, Description: "Close a block you show with show_ui; the window lays itself out as before it."},
-		func(ctx context.Context, _ *sdk.CallToolRequest, in closeUIArgs) (*sdk.CallToolResult, uiResult, error) {
-			s, err := d.projectCaller(peer)
-			if err != nil {
-				return nil, uiResult{}, err
-			}
-			if err := d.agentUI.Close(s.ID(), in.ID); err != nil {
-				return nil, uiResult{}, err
-			}
-			return nil, uiResult{Block: agentstore.Name(s.ID(), in.ID)}, nil
-		})
+func (d *Daemon) mcpShowUI(ctx context.Context, peer *agentPeer, in showUIArgs) (showUIResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return showUIResult{}, err
+	}
+	tree, err := treeArg(in.Tree)
+	if err != nil {
+		return showUIResult{}, err
+	}
+	info := s.Info()
+	id, err := d.agentUI.Show(s.ID(), cmpOr(info.GetName(), info.GetAgent()), in.ID, in.Title, tree)
+	if err != nil {
+		return showUIResult{}, err
+	}
+	d.closeUIWith(s)
+	out := showUIResult{Block: agentstore.Name(s.ID(), id), ID: id, Placed: placedRight}
+	if in.Place != nil && in.Place.Parent != "" {
+		if err := d.placeAgentBlock(ctx, s, id, in.Place.place()); err != nil {
+			out.Note = fmt.Sprintf("It stays in the right panel: %v", err)
+		} else {
+			out.Placed = in.Place.Parent
+		}
+	}
+	return out, nil
+}
+
+func (d *Daemon) mcpUpdateUI(peer *agentPeer, in updateUIArgs) (uiResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return uiResult{}, err
+	}
+	tree, err := treeArg(in.Tree)
+	if err != nil {
+		return uiResult{}, err
+	}
+	if err := d.agentUI.Update(s.ID(), in.ID, in.Title, tree); err != nil {
+		return uiResult{}, err
+	}
+	return uiResult{Block: agentstore.Name(s.ID(), in.ID)}, nil
+}
+
+func (d *Daemon) mcpCloseUI(peer *agentPeer, in closeUIArgs) (uiResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return uiResult{}, err
+	}
+	if err := d.agentUI.Close(s.ID(), in.ID); err != nil {
+		return uiResult{}, err
+	}
+	return uiResult{Block: agentstore.Name(s.ID(), in.ID)}, nil
 }
 
 // treeArg is a tool's tree as the JSON a plugin's render gives.

@@ -448,6 +448,9 @@ func SameAgentOwnFields(name string, a, b agentspec.Agent) bool {
 	if normAgentSandbox(a.Sandbox) != normAgentSandbox(b.Sandbox) {
 		return false
 	}
+	if normMCPMode(a.MCPMode) != normMCPMode(b.MCPMode) {
+		return false
+	}
 	if normAgentProtocol(a.Protocol) != normAgentProtocol(b.Protocol) {
 		return false
 	}
@@ -501,6 +504,9 @@ func SameProfile(agentName string, a, b agentspec.Profile) bool {
 	}
 	// On Profile, "" (inherit from agent) and "off" (explicitly disable) differ!
 	if strings.TrimSpace(a.Sandbox) != strings.TrimSpace(b.Sandbox) {
+		return false
+	}
+	if normMCPMode(a.MCPMode) != normMCPMode(b.MCPMode) {
 		return false
 	}
 	return sameProfileContextServers(a.ContextServers, b.ContextServers)
@@ -680,6 +686,21 @@ func MergeDiscovery(base, ours, theirs Discovery, rep *MergeReport) Discovery {
 // MergeAutoNameSessions merges AutoNameSessions three ways.
 func MergeAutoNameSessions(base, ours, theirs bool, rep *MergeReport) bool {
 	return MergeScalar("auto_name_sessions", base, ours, theirs, eqBool, rep)
+}
+
+func normMCPMode(raw string) string {
+	norm, err := agentspec.NormalizeMCPMode(raw)
+	if err != nil {
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+	return norm
+}
+
+func eqMCPMode(a, b string) bool { return normMCPMode(a) == normMCPMode(b) }
+
+// MergeAgentMCPMode merges AgentMCPMode three ways.
+func MergeAgentMCPMode(base, ours, theirs string, rep *MergeReport) string {
+	return normMCPMode(MergeScalar("agent_mcp_mode", base, ours, theirs, eqMCPMode, rep))
 }
 
 // MergeShell merges Shell command, flags, and environment variables.
@@ -1130,12 +1151,14 @@ func mergeSingleAgent(
 		out.Claude.AgentsMDFallback = cloneBoolPtr(theirs.Claude.AgentsMDFallback)
 	}
 	autoMem := MergeScalar(prefix+".claude.auto_memory", base.Claude.AutoMemoryEnabled(), ours.Claude.AutoMemoryEnabled(), theirs.Claude.AutoMemoryEnabled(), eqBool, rep)
+	out.Claude.AutoMemory = nil
 	if !autoMem {
 		off := false
 		out.Claude.AutoMemory = &off
 	} else if ours.Claude.AutoMemoryEnabled() == base.Claude.AutoMemoryEnabled() {
 		out.Claude.AutoMemory = cloneBoolPtr(theirs.Claude.AutoMemory)
 	}
+	out.MCPMode = normMCPMode(MergeScalar(prefix+".mcp_mode", base.MCPMode, ours.MCPMode, theirs.MCPMode, eqMCPMode, rep))
 
 	// Atomic Launch Mode 3-way merge: Protocol + ACP.* + Command (+ clearing base
 	// & profile Sandboxes whenever the merged agent is endpoint-only ACP).
@@ -1502,6 +1525,7 @@ func mergeSingleProfile(
 	default:
 		out.Sandbox = strings.TrimSpace(MergeScalar(prefix+".sandbox", base.Sandbox, ours.Sandbox, theirs.Sandbox, eqTrim, rep))
 	}
+	out.MCPMode = normMCPMode(MergeScalar(prefix+".mcp_mode", base.MCPMode, ours.MCPMode, theirs.MCPMode, eqMCPMode, rep))
 	out.ContextServers = mergeProfileContextServers(prefix+".context_servers", base.ContextServers, ours.ContextServers, theirs.ContextServers, rep)
 	return out
 }

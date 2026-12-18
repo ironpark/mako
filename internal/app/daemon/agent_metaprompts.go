@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt"
@@ -143,33 +142,20 @@ func (a *metaPromptAsks) answer(id string, ans metaPromptAnswer) error {
 	return nil
 }
 
-// addMetaPromptTools registers save_meta_prompt and list_meta_prompts on the
-// agent's built-in MCP server.
-func (d *Daemon) addMetaPromptTools(server *sdk.Server, peer *agentPeer) {
-	sdk.AddTool(server, &sdk.Tool{
-		Name:        toolSaveMetaPrompt,
-		Description: "Validate and save a Mako Meta Prompt (v2), called in Chat as //name. Content is checked with full front matter, static, and QuickJS syntax validation first; on error, fix the reported issue and call again. The user is shown an approval card in Mako; once approved, the daemon atomically writes the file to user scope (~/.mako/meta-prompts/<name>.md, default) or project scope (<repo>/.mako/meta-prompts/<name>.md, auto-trusted on approval). Existing names or built-ins require replace=true.",
-	}, func(ctx context.Context, _ *sdk.CallToolRequest, in saveMetaPromptArgs) (*sdk.CallToolResult, saveMetaPromptResult, error) {
-		s, err := d.projectCaller(peer)
-		if err != nil {
-			return nil, saveMetaPromptResult{}, err
-		}
-		out, err := d.saveMetaPromptMCP(ctx, s, in)
-		return nil, out, err
-	})
+func (d *Daemon) mcpSaveMetaPrompt(ctx context.Context, peer *agentPeer, in saveMetaPromptArgs) (saveMetaPromptResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return saveMetaPromptResult{}, err
+	}
+	return d.saveMetaPromptMCP(ctx, s, in)
+}
 
-	sdk.AddTool(server, &sdk.Tool{
-		Name:        toolListMetaPrompts,
-		Description: "List resolved Meta Prompts (v2) available in this session across project, user, and builtin scopes. Set include_migration=true to also inspect legacy v1 templates and api=1 plugins that require agent-assisted migration, including their original source and validation diagnostics.",
-		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *sdk.CallToolRequest, in listMetaPromptsArgs) (*sdk.CallToolResult, listMetaPromptsResult, error) {
-		s, err := d.projectCaller(peer)
-		if err != nil {
-			return nil, listMetaPromptsResult{}, err
-		}
-		out, err := d.listMetaPromptsMCP(s, in)
-		return nil, out, err
-	})
+func (d *Daemon) mcpListMetaPrompts(peer *agentPeer, in listMetaPromptsArgs) (listMetaPromptsResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return listMetaPromptsResult{}, err
+	}
+	return d.listMetaPromptsMCP(s, in)
 }
 
 func (d *Daemon) checkMetaPromptForMCP(s *session.Session, in saveMetaPromptArgs) (*metaprompt.MetaPrompt, string, error) {

@@ -2,17 +2,14 @@ package plugin
 
 import (
 	"context"
-	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/ironpark/qngg"
 	"github.com/ironpark/qngg/aot"
@@ -20,6 +17,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	"github.com/ironpark/mako/internal/sys/qnggcache"
 )
 
 // A plugin runs in a QuickJS runtime of its own (qngg, in its own
@@ -86,13 +84,6 @@ func startPluginRuntime(ctx context.Context, v *version, lim Limits, cacheDir st
 	return startJSRuntime(ctx, v, lim, cacheDir, bundled, h.bridge)
 }
 
-// sharedJSCaches caches qngg.NewDirCache handles per on-disk directory so all
-// JS plugin runtimes share one qngg.Cache instance.
-var (
-	sharedJSCachesMu sync.Mutex
-	sharedJSCaches   = map[string]qngg.Cache{}
-)
-
 // jsCacheDir returns the shared on-disk cache directory for QuickJS's compiled
 // WebAssembly binary, derived from a plugin's per-ID cacheDir.
 func jsCacheDir(cacheDir string) string {
@@ -102,47 +93,8 @@ func jsCacheDir(cacheDir string) string {
 	return filepath.Join(filepath.Dir(cacheDir), "_qngg")
 }
 
-func loadOrCreateCacheHMACKey(dir string) []byte {
-	const keyLen = 32
-	keyPath := filepath.Join(dir, ".hmac-key")
-	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
-		return b
-	}
-	key := make([]byte, keyLen)
-	_, _ = rand.Read(key)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return key
-	}
-	f, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err == nil {
-		_, werr := f.Write(key)
-		cerr := f.Close()
-		if werr == nil && cerr == nil {
-			return key
-		}
-		_ = os.Remove(keyPath)
-	}
-	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
-		return b
-	}
-	return key
-}
-
 func sharedJSCache(dir string) (qngg.Cache, error) {
-	if dir == "" {
-		return nil, nil
-	}
-	sharedJSCachesMu.Lock()
-	defer sharedJSCachesMu.Unlock()
-	if c, ok := sharedJSCaches[dir]; ok {
-		return c, nil
-	}
-	c, err := qngg.NewDirCache(dir, qngg.WithHMACKey(loadOrCreateCacheHMACKey(dir)))
-	if err != nil {
-		return nil, err
-	}
-	sharedJSCaches[dir] = c
-	return c, nil
+	return qnggcache.Get(dir)
 }
 
 // jsRuntime is a plugin's runtime: one version of its code, started. It

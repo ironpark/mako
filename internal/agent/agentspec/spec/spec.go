@@ -193,6 +193,47 @@ const (
 	SandboxWorkspaceSSH = "workspace-ssh"
 )
 
+// MCPMode values control how Mako exposes its built-in agent MCP tools.
+const (
+	// MCPModeTools exposes Mako's discrete MCP tools (default).
+	MCPModeTools = "tools"
+	// MCPModeHybrid exposes both discrete MCP tools and Code Mode tools
+	// (search_mako_api, run_mako_script).
+	MCPModeHybrid = "hybrid"
+	// MCPModeCode exposes only the two Code Mode tools (search_mako_api,
+	// run_mako_script) backed by the QuickJS mako.* host API.
+	MCPModeCode = "code"
+)
+
+// NormalizeMCPMode normalizes a raw MCP mode string. Empty string returns ""
+// (inherit from parent / default). Valid non-empty values return "tools",
+// "hybrid", or "code".
+func NormalizeMCPMode(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", nil
+	case MCPModeTools:
+		return MCPModeTools, nil
+	case MCPModeHybrid:
+		return MCPModeHybrid, nil
+	case MCPModeCode:
+		return MCPModeCode, nil
+	default:
+		return "", fmt.Errorf("unknown mcp_mode %q (want %q, %q, or %q)", raw, MCPModeTools, MCPModeHybrid, MCPModeCode)
+	}
+}
+
+// EffectiveMCPMode resolves the active MCP exposure mode across profile ->
+// agent -> global config, falling back to MCPModeTools ("tools").
+func EffectiveMCPMode(globalMode, agentMode, profileMode string) string {
+	for _, raw := range []string{profileMode, agentMode, globalMode} {
+		if norm, err := NormalizeMCPMode(raw); err == nil && norm != "" {
+			return norm
+		}
+	}
+	return MCPModeTools
+}
+
 // InheritedSandbox is the sandbox a session runs in that a session in the
 // sandbox parent starts, or that is the rewind of one, when its own agent
 // would run it in own: always a sandbox, and the SSH agent only when both
@@ -285,6 +326,9 @@ type Agent struct {
 	// Sandbox runs its sessions in an OS sandbox: "workspace", or
 	// "workspace-ssh" with the user's SSH agent, or "" or "off" for none.
 	Sandbox string `json:"sandbox,omitempty"`
+	// MCPMode overrides the global agent_mcp_mode ("tools", "hybrid", or "code")
+	// for sessions of this agent. Empty inherits from global config.
+	MCPMode string `json:"mcp_mode,omitempty"`
 	// Enabled offers the agent to start sessions with, or not; unset, it
 	// is offered while its program is installed.
 	Enabled *bool `json:"enabled,omitempty"`
@@ -439,6 +483,9 @@ type Profile struct {
 	// Sandbox overrides the agent's sandbox when set: "workspace",
 	// "workspace-ssh", or "off" for none; "" takes the agent's.
 	Sandbox string `json:"sandbox,omitempty"`
+	// MCPMode overrides the agent/global agent_mcp_mode ("tools", "hybrid", or
+	// "code") for sessions of this profile. Empty inherits from the agent/global.
+	MCPMode string `json:"mcp_mode,omitempty"`
 	// ContextServers picks the MCP servers its sessions get, by ID, an
 	// empty list none; unset, they get every server enabled. A server
 	// picked here is given even when turned off for the node.

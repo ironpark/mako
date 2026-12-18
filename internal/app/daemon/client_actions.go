@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -648,74 +647,65 @@ func (d *Daemon) resolveMCPTargetNode(sessionID, nodeRef string) (string, error)
 	return "", fmt.Errorf("unknown node %q", ref)
 }
 
-func (d *Daemon) addClientActionTools(server *sdk.Server, peer *agentPeer) {
-	sdk.AddTool(server, &sdk.Tool{
-		Name:        toolListClients,
-		Description: "List connected Mako UI clients (such as mako-gui desktop windows) registered with this node's daemon (or another node via node), including each client's client_id, client_name, active_space, active_session_id, zoomed state, and whether opt-in remote control (remote_control_enabled) is turned on.",
-		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *sdk.CallToolRequest, in listClientsArgs) (*sdk.CallToolResult, listClientsResult, error) {
-		s, err := d.projectCaller(peer)
-		if err != nil {
-			return nil, listClientsResult{}, err
+func (d *Daemon) mcpListClients(ctx context.Context, peer *agentPeer, in listClientsArgs) (listClientsResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return listClientsResult{}, err
+	}
+	targetNode, err := d.resolveMCPTargetNode(s.ID(), in.Node)
+	if err != nil {
+		return listClientsResult{}, err
+	}
+	var list []*protocol.ConnectedClientInfo
+	if targetNode == "" {
+		list = d.clientActions.list()
+	} else {
+		res, ferr := forward[*protocol.ConnectedClients](ctx, d, protocol.TypeListConnectedClients, &protocol.ListConnectedClients{NodeId: targetNode})
+		if ferr != nil {
+			return listClientsResult{}, ferr
 		}
-		targetNode, err := d.resolveMCPTargetNode(s.ID(), in.Node)
-		if err != nil {
-			return nil, listClientsResult{}, err
-		}
-		var list []*protocol.ConnectedClientInfo
-		if targetNode == "" {
-			list = d.clientActions.list()
-		} else {
-			res, ferr := forward[*protocol.ConnectedClients](ctx, d, protocol.TypeListConnectedClients, &protocol.ListConnectedClients{NodeId: targetNode})
-			if ferr != nil {
-				return nil, listClientsResult{}, ferr
-			}
-			list = res.GetClients()
-		}
-		out := make([]connectedClientSummary, len(list))
-		for i, c := range list {
-			out[i] = summarizeConnectedClient(c)
-		}
-		return nil, listClientsResult{Clients: out}, nil
-	})
+		list = res.GetClients()
+	}
+	out := make([]connectedClientSummary, len(list))
+	for i, c := range list {
+		out[i] = summarizeConnectedClient(c)
+	}
+	return listClientsResult{Clients: out}, nil
+}
 
-	sdk.AddTool(server, &sdk.Tool{
-		Name:        toolTriggerClientAction,
-		Description: "Trigger an app-level UI action (focus_session, zoom_pane, unzoom_pane, toggle_zoom, switch_space, open_settings, open_palette, or focus_window) on a connected Mako desktop client. Requires the user to have enabled 'Allow remote control' in Settings ▸ General on that client (remote_control_enabled=true in list_clients); otherwise refused with remote_control_disabled.",
-	}, func(ctx context.Context, _ *sdk.CallToolRequest, in triggerClientActionArgs) (*sdk.CallToolResult, triggerClientActionMCPResult, error) {
-		s, err := d.projectCaller(peer)
-		if err != nil {
-			return nil, triggerClientActionMCPResult{}, err
-		}
-		targetNode, err := d.resolveMCPTargetNode(s.ID(), in.Node)
-		if err != nil {
-			return nil, triggerClientActionMCPResult{}, err
-		}
-		req := &protocol.TriggerClientAction{
-			NodeId: targetNode,
-			Client: in.Client,
-			Action: in.Action,
-			Args:   slices.Clone(in.Args),
-		}
-		var res *protocol.TriggerClientActionResult
-		if targetNode == "" {
-			res, err = d.triggerClientActionLocal(ctx, req)
-		} else {
-			res, err = forward[*protocol.TriggerClientActionResult](ctx, d, protocol.TypeTriggerClientAction, req)
-		}
-		if err != nil {
-			return nil, triggerClientActionMCPResult{}, err
-		}
-		var summary *connectedClientSummary
-		if res.GetClient() != nil {
-			cs := summarizeConnectedClient(res.GetClient())
-			summary = &cs
-		}
-		return nil, triggerClientActionMCPResult{
-			OK:      res.GetOk(),
-			Action:  res.GetAction(),
-			Message: res.GetMessage(),
-			Client:  summary,
-		}, nil
-	})
+func (d *Daemon) mcpTriggerClientAction(ctx context.Context, peer *agentPeer, in triggerClientActionArgs) (triggerClientActionMCPResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return triggerClientActionMCPResult{}, err
+	}
+	targetNode, err := d.resolveMCPTargetNode(s.ID(), in.Node)
+	if err != nil {
+		return triggerClientActionMCPResult{}, err
+	}
+	req := &protocol.TriggerClientAction{
+		NodeId: targetNode,
+		Client: in.Client,
+		Action: in.Action,
+		Args:   slices.Clone(in.Args),
+	}
+	var res *protocol.TriggerClientActionResult
+	if targetNode == "" {
+		res, err = d.triggerClientActionLocal(ctx, req)
+	} else {
+		res, err = forward[*protocol.TriggerClientActionResult](ctx, d, protocol.TypeTriggerClientAction, req)
+	}
+	if err != nil {
+		return triggerClientActionMCPResult{}, err
+	}
+	var summary *connectedClientSummary
+	if res.GetClient() != nil {
+		cs := summarizeConnectedClient(res.GetClient())
+		summary = &cs
+	}
+	return triggerClientActionMCPResult{
+		OK:      res.GetOk(),
+		Action:  res.GetAction(),
+		Message: res.GetMessage(),
+		Client:  summary,
+	}, nil
 }

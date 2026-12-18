@@ -51,6 +51,21 @@ const (
 	SandboxWorkspaceSSH = spec.SandboxWorkspaceSSH
 )
 
+// MCPMode values control how Mako exposes its built-in agent MCP tools.
+const (
+	MCPModeTools  = spec.MCPModeTools
+	MCPModeHybrid = spec.MCPModeHybrid
+	MCPModeCode   = spec.MCPModeCode
+)
+
+// NormalizeMCPMode normalizes a raw MCP mode string.
+func NormalizeMCPMode(raw string) (string, error) { return spec.NormalizeMCPMode(raw) }
+
+// EffectiveMCPMode resolves the active MCP exposure mode across profile -> agent -> global.
+func EffectiveMCPMode(globalMode, agentMode, profileMode string) string {
+	return spec.EffectiveMCPMode(globalMode, agentMode, profileMode)
+}
+
 // ShellName is what a session of the shell is started by: not an agent,
 // but configured apart, as Shell, and launched as one.
 const ShellName = spec.ShellName

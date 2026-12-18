@@ -14,6 +14,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
@@ -152,6 +153,8 @@ var agentMCPToolNames = append([]string{
 }, agentBrowserMCPToolNames...)
 
 var agentMCPAllToolNames = append(slices.Clone(agentMCPToolNames), toolRenameSession)
+
+var agentMCPAllRemovableToolNames = append(slices.Clone(agentMCPAllToolNames), agentCodeModeToolNames...)
 
 type agentMCPSnapshot struct {
 	available             []availableAgent
@@ -300,8 +303,37 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	if parentLabel != "" && peer.parentNode != "" {
 		parentLabel = fmt.Sprintf("%s (on %s)", peer.parent, d.nodeName(peer.parentNode))
 	}
-	return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Before delegating, use list_agent_profiles to inspect spawnable agent configurations and profile presets (on this node and other nodes of this project, with descriptions, models, efforts and YOLO settings), or list_agents to inspect active project sessions and project nodes. Choose a spawnable preset whose specialties match the task, then pass its agent and profile names to spawn_agent (omit profile for an agent default; pass node and optionally folder to spawn on another node of this project). Use send_message to communicate, with agents of this project on other nodes too, which list_agents lists with their node. %s Report results to the parent with send_message. Of an agent you spawned that waits on the user, or exits without reporting, you hear in a Mako note. stop_agent only stops agents you spawned (locally or on other nodes). The mako window's layout is a document you read with get_layout and list_blocks; set_layout, patch_layout and undo_layout change it once the user allows, and only what the user keeps stays. show_ui shows a block of UI of yours in the window (including embedded live browser views via {kind:\"browser\", url:\"http://localhost:3000\", height:480} or {kind:\"browser\", tabId:\"...\"}); the user's taps on it come back to you as messages from the window; update_ui and close_ui change and close it. Use browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_evaluate, browser_screenshot, browser_console_messages, and browser_tabs to open and control isolated in-app browser tabs (use refs from browser_snapshot to click/type). A UI to keep is a plugin: list_blocks names the folder to write one into.%s%s%s",
-		peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectHint, pluginHint, autoNameHint)
+	mcpMode := d.sessionMCPMode(peer)
+	if mcpMode == agentspec.MCPModeCode {
+		return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Mako is running in Code Mode: use `search_mako_api` to discover available `mako.*` namespaces (agents, messages, layout, ui, browser, meta, clients, secrets, plugins) and `run_mako_script` to execute async JavaScript/TypeScript scripts calling `mako.*` (use top-level `await`, `Promise.all`, and `return`). %s Report results to your parent with `mako.messages.send`. Never ask the user for secrets in chat: call `mako.secrets.request` and run commands via `mako-secret exec --stdin <id> -- <command>`.%s%s",
+			peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, pluginHint, autoNameHint)
+	}
+	codeModeHint := ""
+	if mcpMode == agentspec.MCPModeHybrid {
+		codeModeHint = " For multi-step or batched Mako operations, you can also call `search_mako_api` and `run_mako_script` to run async JS/TS scripts against `mako.*` in a single turn."
+	}
+	return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Before delegating, use list_agent_profiles to inspect spawnable agent configurations and profile presets (on this node and other nodes of this project, with descriptions, models, efforts and YOLO settings), or list_agents to inspect active project sessions and project nodes. Choose a spawnable preset whose specialties match the task, then pass its agent and profile names to spawn_agent (omit profile for an agent default; pass node and optionally folder to spawn on another node of this project). Use send_message to communicate, with agents of this project on other nodes too, which list_agents lists with their node. %s Report results to the parent with send_message. Of an agent you spawned that waits on the user, or exits without reporting, you hear in a Mako note. stop_agent only stops agents you spawned (locally or on other nodes). The mako window's layout is a document you read with get_layout and list_blocks; set_layout, patch_layout and undo_layout change it once the user allows, and only what the user keeps stays. show_ui shows a block of UI of yours in the window (including embedded live browser views via {kind:\"browser\", url:\"http://localhost:3000\", height:480} or {kind:\"browser\", tabId:\"...\"}); the user's taps on it come back to you as messages from the window; update_ui and close_ui change and close it. Use browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_evaluate, browser_screenshot, browser_console_messages, and browser_tabs to open and control isolated in-app browser tabs (use refs from browser_snapshot to click/type). A UI to keep is a plugin: list_blocks names the folder to write one into.%s%s%s%s",
+		peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectHint, pluginHint, autoNameHint, codeModeHint)
+}
+
+func (d *Daemon) sessionMCPMode(peer *agentPeer) string {
+	f := d.followed()
+	var agentMode, profileMode string
+	if peer != nil && peer.session != nil {
+		info := peer.session.Info()
+		if a, ok := f.agents[info.GetAgent()]; ok {
+			agentMode = a.MCPMode
+			if prof := strings.TrimSpace(info.GetProfile()); prof != "" {
+				for _, p := range a.Profiles {
+					if p.Name == prof {
+						profileMode = p.MCPMode
+						break
+					}
+				}
+			}
+		}
+	}
+	return agentspec.EffectiveMCPMode(f.agentMCPMode, agentMode, profileMode)
 }
 
 func (d *Daemon) usablePluginIDs(peer *agentPeer) []string {
@@ -324,21 +356,21 @@ func (d *Daemon) usablePluginIDs(peer *agentPeer) []string {
 }
 
 func (d *Daemon) peerMCPSignature(peer *agentPeer, snap agentMCPSnapshot) string {
+	mode := d.sessionMCPMode(peer)
+	autoName := "0"
 	if peer != nil && d.sessionAutoNameEnabled(peer.id) {
-		return snap.signature + ":autoname=1"
+		autoName = "1"
 	}
-	return snap.signature + ":autoname=0"
+	return "mode=" + mode + ":" + snap.signature + ":autoname=" + autoName
 }
 
-func (d *Daemon) syncRenameSessionTool(server *sdk.Server, peer *agentPeer) {
-	if peer != nil && d.sessionAutoNameEnabled(peer.id) {
-		sdk.AddTool(server, &sdk.Tool{Name: toolRenameSession, Description: "Name your own Mako session with a concise single-line task title (for example, 'Fix OAuth token refresh race') when the session has no custom user-assigned name. Never overwrites a name chosen explicitly by the user."}, func(_ context.Context, _ *sdk.CallToolRequest, in renameSessionArgs) (*sdk.CallToolResult, renameSessionResult, error) {
-			out, err := d.renameOwnSessionFromAgent(peer, in.Name)
-			return nil, out, err
-		})
-		return
+func peerMCPSigMode(sig string) string {
+	if !strings.HasPrefix(sig, "mode=") {
+		return ""
 	}
-	server.RemoveTools(toolRenameSession)
+	rest := strings.TrimPrefix(sig, "mode=")
+	mode, _, _ := strings.Cut(rest, ":")
+	return mode
 }
 
 func (d *Daemon) newProjectAgentServer(peer *agentPeer, snap agentMCPSnapshot, enabled bool) (*sdk.Server, string) {
@@ -358,56 +390,43 @@ func (d *Daemon) newProjectAgentServer(peer *agentPeer, snap agentMCPSnapshot, e
 }
 
 func (d *Daemon) addDynamicAgentTools(server *sdk.Server, peer *agentPeer, snap agentMCPSnapshot) {
-	sdk.AddTool(server, &sdk.Tool{Name: "list_agents", Description: snap.listAgentsDesc, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, listAgentsResult, error) {
-		out, err := d.listProjectAgents(peer)
-		return nil, out, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: "list_agent_profiles", Description: snap.listAgentProfilesDesc, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in listAgentProfilesArgs) (*sdk.CallToolResult, listAgentProfilesResult, error) {
-		out, err := d.listAgentProfiles(peer, in)
-		return nil, out, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: "spawn_agent", Description: snap.spawnAgentDesc}, func(ctx context.Context, _ *sdk.CallToolRequest, in spawnAgentArgs) (*sdk.CallToolResult, agentSummary, error) {
-		out, err := d.spawnProjectAgent(ctx, peer, in)
-		return nil, out, err
-	})
-	d.addListBlocksTool(server, peer, snap.listBlocksDesc)
-	d.syncRenameSessionTool(server, peer)
+	if d.sessionMCPMode(peer) == agentspec.MCPModeCode {
+		return
+	}
+	for _, spec := range agentToolRegistry {
+		if !spec.DynamicDesc || spec.ToolName == "" {
+			continue
+		}
+		if spec.allowedInMCP(d, peer) {
+			spec.RegisterMCP(d, server, peer, snap)
+		} else {
+			server.RemoveTools(spec.ToolName)
+		}
+	}
 }
 
 func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, snap agentMCPSnapshot) {
-	d.addDynamicAgentTools(server, peer, snap)
-	sdk.AddTool(server, &sdk.Tool{Name: "send_message", Description: "Send a message to another agent in this project, on this node or another. A saved session with messaging enabled resumes automatically if stopped or exited. Mako delivers it automatically to the recipient (via native push on Claude Code/Antigravity or as a prompt when idle). Replies are pushed back to you automatically once your turn ends—do not poll afterwards."}, func(ctx context.Context, _ *sdk.CallToolRequest, in sendMessageArgs) (*sdk.CallToolResult, agentMessage, error) {
-		if _, err := d.projectCaller(peer); err != nil {
-			return nil, agentMessage{}, err
+	mode := d.sessionMCPMode(peer)
+	if mode == agentspec.MCPModeCode {
+		server.RemoveTools(agentMCPAllToolNames...)
+		d.addCodeModeTools(server, peer)
+		return
+	}
+	for _, spec := range agentToolRegistry {
+		if spec.ToolName == "" {
+			continue
 		}
-		if err := checkAgentText(in.Text); err != nil {
-			return nil, agentMessage{}, err
+		if spec.allowedInMCP(d, peer) {
+			spec.RegisterMCP(d, server, peer, snap)
+		} else {
+			server.RemoveTools(spec.ToolName)
 		}
-		msg, err := d.sendAgentMessage(ctx, peer, in.To, in.Text)
-		return nil, msg, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: "read_messages", Description: "Read pending messages currently in your inbox (instant, non-blocking snapshot), or inspect your own session-scoped message history with include_history=true / state=... (e.g. state='delivered,uncertain') to recover already-delivered or uncertain messages read-only. Incoming messages and watch_agent notifications are delivered into your session automatically once your turn ends; do not poll read_messages in a loop. Use after_id for pagination and ack_through (pending inbox only) to acknowledge processed messages.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in readMessagesArgs) (*sdk.CallToolResult, readMessagesResult, error) {
-		out, err := d.readAgentMessages(ctx, peer, in)
-		return nil, out, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: "watch_agent", Description: "Register a non-blocking one-shot notification for another agent in this project: Mako pushes a note into your session when its current turn ends (until=turn, default) or when its terminal prints matching text (until=output, this node only), or early if it waits on the user or exits. Returns immediately—continue other work or end your turn to receive the notification."}, func(ctx context.Context, _ *sdk.CallToolRequest, in watchAgentArgs) (*sdk.CallToolResult, watchAgentResult, error) {
-		out, err := d.watchProjectAgent(peer, in)
-		return nil, out, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: "read_agent", Description: "Read an agent session of this project (including your own session ID after a mid-session agent handoff), on this node or another: its session state (status, what it waits on, branch, background tasks, subagents, context usage), handoff history, and conversation turns (latest N turns by default, or an explicit 1-based range via from_turn/to_turn to fetch older turns on demand across prior handoff segments). Instant and read-only: the agent is not disturbed. To learn when another agent's turn ends, use watch_agent instead of reading it repeatedly.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *sdk.CallToolRequest, in readAgentArgs) (*sdk.CallToolResult, readAgentResult, error) {
-		out, err := d.readProjectAgent(ctx, peer, in)
-		return nil, out, err
-	})
-	sdk.AddTool(server, &sdk.Tool{Name: "stop_agent", Description: "Terminate and remove an agent session spawned directly by you, on this node or another node of this project. Other project sessions cannot be stopped with this tool."}, func(ctx context.Context, _ *sdk.CallToolRequest, in stopAgentArgs) (*sdk.CallToolResult, stopAgentResult, error) {
-		out, err := d.stopProjectAgent(ctx, peer, in.SessionID)
-		return nil, out, err
-	})
-	d.addStaticLayoutTools(server, peer)
-	d.addUITools(server, peer)
-	d.addMetaPromptTools(server, peer)
-	d.addSecretTools(server, peer)
-	d.addClientActionTools(server, peer)
-	d.addBrowserTools(server, peer)
+	}
+	if mode == agentspec.MCPModeHybrid {
+		d.addCodeModeTools(server, peer)
+	} else {
+		server.RemoveTools(agentCodeModeToolNames...)
+	}
 }
 
 func (d *Daemon) syncPeerServerLocked(peer *agentPeer, srv *sdk.Server, snap agentMCPSnapshot, enabled bool) {
@@ -423,9 +442,9 @@ func (d *Daemon) syncPeerServerLocked(peer *agentPeer, srv *sdk.Server, snap age
 	case !enabled && prev == agentMCPSigDisabled:
 		return
 	case !enabled:
-		srv.RemoveTools(agentMCPAllToolNames...)
+		srv.RemoveTools(agentMCPAllRemovableToolNames...)
 		nextSig = agentMCPSigDisabled
-	case prev == agentMCPSigDisabled:
+	case prev == agentMCPSigDisabled || peerMCPSigMode(prev) != peerMCPSigMode(wantSig):
 		d.registerProjectAgentTools(srv, peer, snap)
 		nextSig = wantSig
 	case prev != wantSig:

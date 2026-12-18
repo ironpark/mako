@@ -1,0 +1,422 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ironpark/qngg/typescript"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/codemode"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+)
+
+func TestAgentToolSpecParity(t *testing.T) {
+	seenOps := make(map[string]bool, len(agentToolRegistry))
+	seenTools := make(map[string]bool, len(agentToolRegistry))
+	var registryTools []string
+
+	for _, spec := range agentToolRegistry {
+		op := spec.op()
+		if spec.Namespace == "" || spec.Method == "" {
+			t.Fatalf("invalid empty namespace/method in spec: %+v", spec)
+		}
+		if seenOps[op] {
+			t.Fatalf("duplicate Code Mode op %q in agentToolRegistry", op)
+		}
+		seenOps[op] = true
+		if spec.Invoke == nil {
+			t.Fatalf("spec %q missing Invoke handler", op)
+		}
+		if spec.ToolName != "" {
+			if seenTools[spec.ToolName] {
+				t.Fatalf("duplicate discrete MCP tool name %q", spec.ToolName)
+			}
+			seenTools[spec.ToolName] = true
+			if spec.RegisterMCP == nil {
+				t.Fatalf("spec %q has ToolName %q but nil RegisterMCP", op, spec.ToolName)
+			}
+			registryTools = append(registryTools, spec.ToolName)
+		}
+	}
+
+	wantTools := slices.Clone(agentMCPAllToolNames)
+	slices.Sort(wantTools)
+	slices.Sort(registryTools)
+	if !slices.Equal(registryTools, wantTools) {
+		t.Fatalf("agentToolRegistry discrete tools mismatch:\ngot:  %v\nwant: %v", registryTools, wantTools)
+	}
+
+	// Verify generated TypeScript declarations for the complete registry parse
+	// cleanly with qngg/typescript in both overview and full detail modes.
+	allMethods := make([]codemode.MethodSpec, 0, len(agentToolRegistry))
+	for _, spec := range agentToolRegistry {
+		allMethods = append(allMethods, spec.methodSpec())
+	}
+	self := codemode.SelfInfo{
+		SessionID:  "s-parity",
+		ProjectID:  "/tmp/proj",
+		ProjectDir: "/tmp/proj",
+		AgentID:    "claude",
+	}
+	overview := codemode.RenderAPI(allMethods, self, codemode.SearchOptions{Detail: "overview"})
+	full := codemode.RenderAPI(allMethods, self, codemode.SearchOptions{Detail: "full"})
+	if overview.MethodCount != len(allMethods) || full.MethodCount != len(allMethods) {
+		t.Fatalf("unexpected method counts: overview=%d full=%d want=%d", overview.MethodCount, full.MethodCount, len(allMethods))
+	}
+	if len(overview.Declarations) >= len(full.Declarations) {
+		t.Fatalf("expected overview (%d bytes) to be smaller than full (%d bytes)", len(overview.Declarations), len(full.Declarations))
+	}
+	for name, dts := range map[string]string{"overview": overview.Declarations, "full": full.Declarations} {
+		if _, err := typescript.Transpile("mako.ts", dts); err != nil {
+			t.Fatalf("%s .d.ts failed TypeScript transpile: %v\n%s", name, err, dts)
+		}
+	}
+}
+
+func TestAgentCodeModeLiveSwitchingAndPrecedence(t *testing.T) {
+	d, parent := projectMCPDaemon(t)
+	mcpClient := projectMCPClient(t, d, parent)
+
+	listNames := func() []string {
+		t.Helper()
+		res, err := mcpClient.ListTools(context.Background(), &sdk.ListToolsParams{})
+		if err != nil {
+			t.Fatalf("ListTools: %v", err)
+		}
+		names := make([]string, len(res.Tools))
+		for i, tl := range res.Tools {
+			names[i] = tl.Name
+		}
+		slices.Sort(names)
+		return names
+	}
+
+	// 1. Default mode ("tools"): exact discrete tools, no Code Mode tools.
+	got := listNames()
+	if len(got) != len(agentMCPToolNames) {
+		t.Fatalf("default mode tools = %d, want %d (%v)", len(got), len(agentMCPToolNames), got)
+	}
+	if slices.Contains(got, toolSearchMakoAPI) || slices.Contains(got, toolRunMakoScript) {
+		t.Fatalf("default tools mode should not expose Code Mode tools: %v", got)
+	}
+
+	// 2. Switch live to "hybrid": discrete + Code Mode tools.
+	_ = d.updateConfigFile(func(c *config.Config) { c.AgentMCPMode = agentspec.MCPModeHybrid })
+	d.syncProjectAgents()
+	got = listNames()
+	if len(got) != len(agentMCPToolNames)+len(agentCodeModeToolNames) {
+		t.Fatalf("hybrid mode tools = %d, want %d", len(got), len(agentMCPToolNames)+len(agentCodeModeToolNames))
+	}
+	if !slices.Contains(got, toolSearchMakoAPI) || !slices.Contains(got, toolRunMakoScript) {
+		t.Fatalf("hybrid mode missing Code Mode tools: %v", got)
+	}
+
+	// 3. Switch live to "code": ONLY search_mako_api + run_mako_script.
+	_ = d.updateConfigFile(func(c *config.Config) { c.AgentMCPMode = agentspec.MCPModeCode })
+	d.syncProjectAgents()
+	got = listNames()
+	wantCode := slices.Clone(agentCodeModeToolNames)
+	slices.Sort(wantCode)
+	if !slices.Equal(got, wantCode) {
+		t.Fatalf("code mode tools = %v, want %v", got, wantCode)
+	}
+
+	// Verify Code Mode instructions are compact and reference Code Mode tools.
+	d.projectAgents.mu.Lock()
+	peer := d.projectAgents.peers[parent.ID()]
+	d.projectAgents.mu.Unlock()
+	codeInstr := d.agentInstructions(peer)
+	if !strings.Contains(codeInstr, "search_mako_api") || !strings.Contains(codeInstr, "run_mako_script") {
+		t.Fatalf("code mode instructions missing Code Mode guidance: %q", codeInstr)
+	}
+
+	// 4. Per-agent override takes precedence over global config.
+	agentName := parent.Info().GetAgent()
+	_ = d.updateConfigFile(func(c *config.Config) {
+		if c.Agents == nil {
+			c.Agents = map[string]agentspec.Agent{}
+		}
+		a := c.Agents[agentName]
+		a.MCPMode = agentspec.MCPModeTools
+		c.Agents[agentName] = a
+	})
+	d.syncProjectAgents()
+	got = listNames()
+	if len(got) != len(agentMCPToolNames) {
+		t.Fatalf("per-agent tools override = %d tools, want %d", len(got), len(agentMCPToolNames))
+	}
+
+	// 5. Switch back to global code mode by clearing per-agent override, then verify
+	// disabling MCP removes Code Mode tools as well.
+	_ = d.updateConfigFile(func(c *config.Config) {
+		a := c.Agents[agentName]
+		a.MCPMode = ""
+		c.Agents[agentName] = a
+	})
+	d.syncProjectAgents()
+	if got := listNames(); !slices.Equal(got, wantCode) {
+		t.Fatalf("restored code mode tools = %v, want %v", got, wantCode)
+	}
+}
+
+func TestAgentCodeModeEndToEndAndMultimodalScreenshot(t *testing.T) {
+	d, parent := projectMCPDaemon(t)
+	_ = d.updateConfigFile(func(c *config.Config) { c.AgentMCPMode = agentspec.MCPModeCode })
+	d.syncProjectAgents()
+	mcpClient := projectMCPClient(t, d, parent)
+
+	// 1. Discover API via search_mako_api.
+	searchRes := callProjectTool[codemode.SearchResult](t, mcpClient, toolSearchMakoAPI, searchMakoAPIArgs{
+		Namespace: "agents",
+		Detail:    "full",
+	})
+	if searchRes.MethodCount < 6 || !strings.Contains(searchRes.Declarations, "function list(") {
+		t.Fatalf("unexpected search_mako_api result: %+v", searchRes)
+	}
+
+	// 2. Register mock desktop GUI client to answer browser.screenshot with a valid PNG.
+	uiStream := openTestDaemonStream(t, d, false)
+	_, err := transport.Call[*protocol.ClientActionRegistered](uiStream, protocol.TypeWatchClientActions, &protocol.WatchClientActions{
+		Client: &protocol.ConnectedClientInfo{
+			ClientId:        "codemode-gui",
+			ClientName:      "mako-gui",
+			Kind:            protocol.ClientKindDesktop,
+			ActiveSessionId: parent.ID(),
+		},
+	})
+	if err != nil {
+		t.Fatalf("WatchClientActions: %v", err)
+	}
+
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 42, G: 84, B: 126, A: 255})
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := pngBuf.Bytes()
+	pngB64 := base64.StdEncoding.EncodeToString(pngBytes)
+
+	go func() {
+		for {
+			env, err := uiStream.Recv()
+			if err != nil {
+				return
+			}
+			if env.Type() != protocol.TypeClientActionRequest {
+				continue
+			}
+			req, _ := protocol.Body[*protocol.ClientActionRequest](env)
+			var br protocol.BrowserActionRequest
+			if len(req.GetArgs()) > 0 {
+				_ = json.Unmarshal([]byte(req.GetArgs()[0]), &br)
+			}
+			var rep protocol.BrowserActionResponse
+			if br.Op == "screenshot" {
+				rep = protocol.BrowserActionResponse{
+					TabID:       "web\x00cm1",
+					URL:         "http://localhost:3000/dashboard",
+					Title:       "Dashboard",
+					ImageBase64: pngB64,
+					Width:       2,
+					Height:      2,
+				}
+			}
+			payload, _ := json.Marshal(rep)
+			_ = uiStream.Send(protocol.TypeClientActionReply, "", &protocol.ClientActionReply{
+				RequestId: req.GetRequestId(),
+				Ok:        true,
+				Message:   string(payload),
+			})
+		}
+	}()
+
+	// 3. Execute a multi-step TypeScript script combining agents.list, layout.blocks,
+	// ui.show/close, and browser.screenshot in ONE MCP tool turn.
+	script := `
+		const [agents, blocks] = await Promise.all([
+			mako.agents.list(),
+			mako.layout.blocks(),
+		]);
+		const shown = await mako.ui.show({
+			title: "Code Mode Test",
+			tree: { kind: "text", text: "hello" },
+		});
+		await mako.ui.close({ id: shown.id });
+		const shot = await mako.browser.screenshot({});
+		console.log("captured", shot.__mako_image_id, shot.bytes);
+		return {
+			self: mako.self.session_id,
+			agentCount: agents.agents.length,
+			blockCount: blocks.blocks.length,
+			uiBlock: shown.block,
+			screenshot: shot,
+		};
+	`
+	rawRes, err := mcpClient.CallTool(context.Background(), &sdk.CallToolParams{
+		Name:      toolRunMakoScript,
+		Arguments: runMakoScriptArgs{Code: script},
+	})
+	if err != nil {
+		t.Fatalf("CallTool(run_mako_script): %v", err)
+	}
+	if rawRes.IsError {
+		t.Fatalf("run_mako_script failed: %+v", rawRes.Content)
+	}
+	if len(rawRes.Content) != 2 {
+		t.Fatalf("expected 2 content blocks (text JSON + promoted PNG image), got %d", len(rawRes.Content))
+	}
+	tc, ok := rawRes.Content[0].(*sdk.TextContent)
+	if !ok {
+		t.Fatalf("content[0] is %T, want *sdk.TextContent", rawRes.Content[0])
+	}
+	var runOut codemode.RunResult
+	if err := json.Unmarshal([]byte(tc.Text), &runOut); err != nil {
+		t.Fatalf("unmarshal RunResult: %v (raw=%s)", err, tc.Text)
+	}
+	if !runOut.OK || runOut.HostCalls != 5 {
+		t.Fatalf("unexpected RunResult: ok=%v hostCalls=%d err=%+v", runOut.OK, runOut.HostCalls, runOut.Error)
+	}
+	if len(runOut.Logs) != 1 || !strings.Contains(runOut.Logs[0], "img_1") {
+		t.Fatalf("unexpected script logs: %#v", runOut.Logs)
+	}
+	var val struct {
+		Self       string `json:"self"`
+		AgentCount int    `json:"agentCount"`
+		UIBlock    string `json:"uiBlock"`
+		Screenshot struct {
+			ID    string `json:"__mako_image_id"`
+			Bytes int    `json:"bytes"`
+			Title string `json:"title"`
+		} `json:"screenshot"`
+	}
+	if err := json.Unmarshal(runOut.Value, &val); err != nil {
+		t.Fatalf("unmarshal value: %v", err)
+	}
+	if val.Self != parent.ID() || val.AgentCount < 1 || val.UIBlock == "" {
+		t.Fatalf("unexpected script value: %+v", val)
+	}
+	if val.Screenshot.ID != "img_1" || val.Screenshot.Bytes != len(pngBytes) || val.Screenshot.Title != "Dashboard" {
+		t.Fatalf("unexpected screenshot handle in JS: %+v", val.Screenshot)
+	}
+
+	ic, ok := rawRes.Content[1].(*sdk.ImageContent)
+	if !ok {
+		t.Fatalf("content[1] is %T, want *sdk.ImageContent", rawRes.Content[1])
+	}
+	if ic.MIMEType != "image/png" || !bytes.Equal(ic.Data, pngBytes) {
+		t.Fatalf("promoted image mismatch: mime=%q len=%d want=%d", ic.MIMEType, len(ic.Data), len(pngBytes))
+	}
+}
+
+func TestAgentCodeModeSecurityMatrix(t *testing.T) {
+	d, parent := projectMCPDaemon(t)
+	_ = d.updateConfigFile(func(c *config.Config) {
+		c.AgentMCPMode = agentspec.MCPModeCode
+		c.AutoNameSessions = false
+	})
+	// Mark parent session as sandboxed.
+	sandboxSession(d, parent.ID())
+	if peer := d.projectAgents.peer(parent.ID()); peer != nil {
+		d.projectAgents.mu.Lock()
+		peer.execRef = sessionstore.ExecRef{}
+		d.projectAgents.mu.Unlock()
+	}
+	d.syncProjectAgents()
+	mcpClient := projectMCPClient(t, d, parent)
+
+	// 1. search_mako_api MUST omit browser, clients, plugins, and agents.rename for sandboxed session.
+	apiRes := callProjectTool[codemode.SearchResult](t, mcpClient, toolSearchMakoAPI, searchMakoAPIArgs{Detail: "full"})
+	for _, forbidden := range []string{"namespace browser", "namespace clients", "namespace plugins", "function rename("} {
+		if strings.Contains(apiRes.Declarations, forbidden) {
+			t.Fatalf("sandboxed search_mako_api leaked %q:\n%s", forbidden, apiRes.Declarations)
+		}
+	}
+
+	// 2. Inside JS, mako.self.sandboxed is true, and forbidden namespaces are absent.
+	res, err := mcpClient.CallTool(context.Background(), &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{Code: `
+			return {
+				sandboxed: mako.self.sandboxed,
+				hasBrowser: typeof (mako as any).browser !== "undefined",
+				hasClients: typeof (mako as any).clients !== "undefined",
+				hasPlugins: typeof (mako as any).plugins !== "undefined",
+				hasRename: typeof (mako.agents as any).rename !== "undefined",
+			};
+		`},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("sandbox probe script failed: err=%v res=%+v", err, res)
+	}
+	var runOut codemode.RunResult
+	_ = json.Unmarshal([]byte(res.Content[0].(*sdk.TextContent).Text), &runOut)
+	var flags map[string]bool
+	_ = json.Unmarshal(runOut.Value, &flags)
+	if !flags["sandboxed"] || flags["hasBrowser"] || flags["hasClients"] || flags["hasPlugins"] || flags["hasRename"] {
+		t.Fatalf("unexpected sandboxed namespace flags: %+v", flags)
+	}
+
+	// 3. Sandboxed spawn with worktree=true must fail with permission_denied (errSandboxWorktree).
+	wtRes, err := mcpClient.CallTool(context.Background(), &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{Code: `
+			await mako.agents.spawn({ prompt: "escape", worktree: true });
+		`},
+	})
+	if err != nil {
+		t.Fatalf("CallTool worktree: %v", err)
+	}
+	if !wtRes.IsError {
+		t.Fatalf("expected sandboxed worktree spawn to fail: %+v", wtRes.Content)
+	}
+	var wtOut codemode.RunResult
+	_ = json.Unmarshal([]byte(wtRes.Content[0].(*sdk.TextContent).Text), &wtOut)
+	if wtOut.Error == nil || wtOut.Error.Kind != codemode.ErrPermissionDeniedKind {
+		t.Fatalf("expected permission_denied for sandboxed worktree spawn, got: %+v", wtOut.Error)
+	}
+
+	// 4. Enabling auto_name_sessions dynamically exposes mako.agents.rename!
+	_ = d.updateConfigFile(func(c *config.Config) { c.AutoNameSessions = true })
+	d.syncProjectAgents()
+	apiRes2 := callProjectTool[codemode.SearchResult](t, mcpClient, toolSearchMakoAPI, searchMakoAPIArgs{
+		Namespace: "agents",
+		Detail:    "overview",
+	})
+	if !strings.Contains(apiRes2.Declarations, "function rename(") {
+		t.Fatalf("expected agents.rename exposed after enabling auto_name_sessions:\n%s", apiRes2.Declarations)
+	}
+	renRes, err := mcpClient.CallTool(context.Background(), &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{Code: `
+			return await mako.agents.rename({ name: "Code Mode Security Check" });
+		`},
+	})
+	if err != nil || renRes.IsError {
+		t.Fatalf("expected mako.agents.rename to succeed: err=%v res=%+v", err, renRes)
+	}
+
+	// 5. secrets.request without an open secret-capable window refuses cleanly without leaking anything.
+	secRes, err := mcpClient.CallTool(context.Background(), &sdk.CallToolParams{
+		Name: toolRunMakoScript,
+		Arguments: runMakoScriptArgs{Code: `
+			return await mako.secrets.request({ name: "API key" });
+		`},
+	})
+	if err != nil || !secRes.IsError {
+		t.Fatalf("expected secrets.request without window to fail cleanly: err=%v res=%+v", err, secRes)
+	}
+}

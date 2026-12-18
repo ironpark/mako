@@ -20,6 +20,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/codemode"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/makoenv"
@@ -62,6 +63,8 @@ type projectAgents struct {
 	agySidecar     *agySidecarClient
 	remoteChildren map[string]*remoteChild // recently spawned remote children before peer NodeState catches up
 	stoppedRemote  map[string]time.Time    // remote children explicitly stopped by their parent
+	codemodeMu     sync.Mutex
+	codemode       *codemode.Runner
 }
 
 type remoteChild struct {

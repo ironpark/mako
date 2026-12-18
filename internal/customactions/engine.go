@@ -7,14 +7,12 @@ package customactions
 
 import (
 	"context"
-	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +25,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/customactions/spec"
+	"github.com/ironpark/mako/internal/sys/qnggcache"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -45,52 +44,8 @@ const (
 	maxCallerRunIDLen              = 128
 )
 
-var (
-	sharedCachesMu sync.Mutex
-	sharedCaches   = map[string]qngg.Cache{}
-)
-
-func loadOrCreateCacheHMACKey(dir string) []byte {
-	const keyLen = 32
-	keyPath := filepath.Join(dir, ".hmac-key")
-	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
-		return b
-	}
-	key := make([]byte, keyLen)
-	_, _ = rand.Read(key)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return key
-	}
-	f, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err == nil {
-		_, werr := f.Write(key)
-		cerr := f.Close()
-		if werr == nil && cerr == nil {
-			return key
-		}
-		_ = os.Remove(keyPath)
-	}
-	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
-		return b
-	}
-	return key
-}
-
 func getSharedJSCache(dir string) (qngg.Cache, error) {
-	if dir == "" {
-		return nil, nil
-	}
-	sharedCachesMu.Lock()
-	defer sharedCachesMu.Unlock()
-	if c, ok := sharedCaches[dir]; ok {
-		return c, nil
-	}
-	c, err := qngg.NewDirCache(dir, qngg.WithHMACKey(loadOrCreateCacheHMACKey(dir)))
-	if err != nil {
-		return nil, err
-	}
-	sharedCaches[dir] = c
-	return c, nil
+	return qnggcache.Get(dir)
 }
 
 // Config configures an Engine instance.

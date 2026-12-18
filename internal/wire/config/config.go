@@ -103,6 +103,10 @@ type Config struct {
 	// AutoNameSessions enables opt-in automatic session naming for unnamed
 	// agent sessions from their initial task prompt or rename_session tool.
 	AutoNameSessions bool `json:"auto_name_sessions,omitempty"`
+	// AgentMCPMode controls how Mako's built-in agent MCP server exposes tools:
+	// "tools" (default, discrete MCP tools), "hybrid" (discrete + Code Mode),
+	// or "code" (only search_mako_api and run_mako_script).
+	AgentMCPMode string `json:"agent_mcp_mode,omitempty"`
 	// PprofAddr serves makod's Go net/http/pprof endpoints on a loopback
 	// host:port (for example "127.0.0.1:6061"). Node-local; never synced over P2P.
 	PprofAddr string `json:"pprof_addr,omitempty"`

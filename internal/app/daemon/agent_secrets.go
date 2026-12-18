@@ -15,7 +15,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -98,16 +97,12 @@ type secretInput struct {
 	SingleUse   bool   `json:"single_use"`
 }
 
-// addSecretTools gives the agent's server request_secret.
-func (d *Daemon) addSecretTools(server *sdk.Server, peer *agentPeer) {
-	sdk.AddTool(server, &sdk.Tool{Name: toolRequestSecret, Description: "Ask the user for a secret (a password, API token, pairing code, sudo password) in the mako window, out of band: the user types it into a masked card, and it never enters this conversation, your arguments or this result. Returns only an ID; run the command that needs it with `mako-secret exec --stdin <id> -- <command>` (preferred: the command reads it on stdin), `--askpass <id>` (sudo -A, git, ssh; add `--askpass-user <name>` for git's user name, which is never answered with the secret), `--file NAME=<id>` (NAME holds the path of a file with it while the command runs) or `--env NAME=<id>` (least safe). The command's output has the secret masked. Never print, echo, store or transform the secret. Refused when no window that takes secrets is open; an error says why, as when the user declines."}, func(ctx context.Context, _ *sdk.CallToolRequest, in requestSecretArgs) (*sdk.CallToolResult, requestSecretResult, error) {
-		s, err := d.projectCaller(peer)
-		if err != nil {
-			return nil, requestSecretResult{}, err
-		}
-		out, err := d.requestSecret(ctx, s, in)
-		return nil, out, err
-	})
+func (d *Daemon) mcpRequestSecret(ctx context.Context, peer *agentPeer, in requestSecretArgs) (requestSecretResult, error) {
+	s, err := d.projectCaller(peer)
+	if err != nil {
+		return requestSecretResult{}, err
+	}
+	return d.requestSecret(ctx, s, in)
 }
 
 // checkedSecretRequest is a request as checked: its name and prompt
