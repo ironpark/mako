@@ -24,6 +24,11 @@ const (
 	streamHungUpAbortive
 )
 
+type streamCloseHook struct {
+	runs atomic.Int32
+	done chan struct{}
+}
+
 type streamSUT struct {
 	rw       *resettableRWC
 	s        *Stream
@@ -32,7 +37,7 @@ type streamSUT struct {
 	closedCh chan struct{}
 
 	mu         sync.Mutex
-	hooks      []*atomic.Int32
+	hooks      []*streamCloseHook
 	attachedCW bool
 }
 
@@ -185,12 +190,14 @@ func TestStreamLifecycleHomunParallel(t *testing.T) {
 	// hookKind: 0 = plain counter, 1 = re-entrant Close(), 2 = re-entrant Hangup().
 	registerOnCloseRule := stateful.StaticRule("RegisterOnClose", 4, gen.IntRange(0, 2),
 		func(sut *streamSUT, kind int) struct{} {
-			c := new(atomic.Int32)
+			hook := &streamCloseHook{done: make(chan struct{})}
 			sut.mu.Lock()
-			sut.hooks = append(sut.hooks, c)
+			sut.hooks = append(sut.hooks, hook)
 			sut.mu.Unlock()
 			OnClose(sut.s, func() {
-				c.Add(1)
+				if hook.runs.Add(1) == 1 {
+					defer close(hook.done)
+				}
 				switch kind {
 				case 1:
 					_ = sut.s.Close()
@@ -209,14 +216,15 @@ func TestStreamLifecycleHomunParallel(t *testing.T) {
 	attachCloseWithRule := stateful.StaticRule("AttachCloseWith", 3, gen.Const(struct{}{}),
 		func(sut *streamSUT, _ struct{}) struct{} {
 			sut.mu.Lock()
-			already := sut.attachedCW
-			sut.attachedCW = true
-			sut.mu.Unlock()
-			if !already {
+			if !sut.attachedCW {
 				CloseWith(sut.s, sut.ctx)
-				if sut.ctx.Err() != nil {
-					<-sut.closedCh
-				}
+				sut.attachedCW = true
+			}
+			sut.mu.Unlock()
+			// Even a repeated attach models a closed stream on return
+			// when the context has already been canceled.
+			if sut.ctx.Err() != nil {
+				<-sut.closedCh
 			}
 			return struct{}{}
 		},
@@ -316,21 +324,32 @@ func TestStreamLifecycleHomunParallel(t *testing.T) {
 		EqualModel:       equalStreamModel,
 		HashModel:        hashStreamModel,
 		FinalSnapshot: func(sut *streamSUT) func(streamModel) error {
-			// Ensure any async CloseWith AfterFunc triggered before quiescence has settled.
+			// CloseWith can still be running after the workers join. closedCh
+			// signals the first hook, before the registered hooks have run.
 			sut.mu.Lock()
 			waitForClose := sut.attachedCW && sut.ctx.Err() != nil
+			hooks := sut.hooks
 			sut.mu.Unlock()
 			if waitForClose {
 				<-sut.closedCh
+				timer := time.NewTimer(2 * time.Second)
+				defer timer.Stop()
+				for i, hook := range hooks {
+					select {
+					case <-hook.done:
+					case <-timer.C:
+						return func(streamModel) error {
+							return fmt.Errorf("timed out waiting for stream hook[%d] to finish", i)
+						}
+					}
+				}
 			}
 			closes := sut.rw.closes.Load()
 			resets := sut.rw.resets.Load()
-			sut.mu.Lock()
-			hookRuns := make([]int32, len(sut.hooks))
-			for i, c := range sut.hooks {
-				hookRuns[i] = c.Load()
+			hookRuns := make([]int32, len(hooks))
+			for i, hook := range hooks {
+				hookRuns[i] = hook.runs.Load()
 			}
-			sut.mu.Unlock()
 
 			// Also verify post-close guards if already closed.
 			var postPushErr, postSendErr error
