@@ -10,6 +10,7 @@ import dev.ironpark.mako.v2.AskSideQuestion
 import dev.ironpark.mako.v2.ConfigureAgent
 import dev.ironpark.mako.v2.AnswerQuestion
 import dev.ironpark.mako.v2.AgentBlock
+import dev.ironpark.mako.v2.AgentMessage
 import dev.ironpark.mako.v2.BlockEvent
 import dev.ironpark.mako.v2.BlockUpdate
 import dev.ironpark.mako.v2.Changed
@@ -25,10 +26,16 @@ import dev.ironpark.mako.v2.BranchSessionResult
 import dev.ironpark.mako.v2.GoalAction
 import dev.ironpark.mako.v2.HostEvent
 import dev.ironpark.mako.v2.HostSubscribed
+import dev.ironpark.mako.v2.KillSessionProcess
+import dev.ironpark.mako.v2.KillSessionProcessResult
 import dev.ironpark.mako.v2.ListAgentBlocks
+import dev.ironpark.mako.v2.ListMetaPrompts
 import dev.ironpark.mako.v2.ListNodes
 import dev.ironpark.mako.v2.ListRoutines
+import dev.ironpark.mako.v2.ListSessionProcesses
 import dev.ironpark.mako.v2.ListSessions
+import dev.ironpark.mako.v2.MetaPromptEvent
+import dev.ironpark.mako.v2.MetaPrompts
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.OMPAction
 import dev.ironpark.mako.v2.OMPActionResult
@@ -42,21 +49,29 @@ import dev.ironpark.mako.v2.ReadChat
 import dev.ironpark.mako.v2.RenameSession
 import dev.ironpark.mako.v2.RepoTrust
 import dev.ironpark.mako.v2.RepoTrustInfo
+import dev.ironpark.mako.v2.ResumeSession
 import dev.ironpark.mako.v2.RewindSession
 import dev.ironpark.mako.v2.RoutineAction
 import dev.ironpark.mako.v2.Routines
+import dev.ironpark.mako.v2.RunMetaPrompt
 import dev.ironpark.mako.v2.SeeSession
 import dev.ironpark.mako.v2.Send
+import dev.ironpark.mako.v2.SendAgentMessage
 import dev.ironpark.mako.v2.SessionAction
 import dev.ironpark.mako.v2.SessionActionResult
+import dev.ironpark.mako.v2.SessionMessages
+import dev.ironpark.mako.v2.SessionProcesses
 import dev.ironpark.mako.v2.SideQuestionAnswer
 import dev.ironpark.mako.v2.SleepSession
 import dev.ironpark.mako.v2.StageFile
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.SubscribeSession
+import dev.ironpark.mako.v2.SwitchSessionAgent
+import dev.ironpark.mako.v2.SwitchSessionAgentResult
 import dev.ironpark.mako.v2.Watch
 import dev.ironpark.mako.v2.WatchBlock
 import dev.ironpark.mako.v2.WatchChat
+import dev.ironpark.mako.v2.WatchMessages
 import dev.ironpark.mako.v2.Workspace
 import dev.ironpark.mako.v2.WorkspaceState
 import kotlinx.coroutines.CancellationException
@@ -216,6 +231,82 @@ class Daemon(private val socket: () -> String?) {
     /** Non-destructively branches a new session from strictly before a verified user turn (revision 78). */
     suspend fun branchSessionFromTurn(req: BranchSessionFromTurn): BranchSessionResult =
         call(envelope { branchSessionFromTurn = req }).branchSessionResult
+
+    /** Hands off a running session's conversation to another agent/profile/model (revision 60). */
+    suspend fun switchSessionAgent(req: SwitchSessionAgent): SwitchSessionAgentResult =
+        call(envelope { switchSessionAgent = req }, withinMs = 60_000).switchSessionAgentResult
+
+    /** Restarts an exited or sleeping session in place (revision 61). */
+    suspend fun resumeSession(node: String, id: String): SessionInfo =
+        call(envelope {
+            resumeSession = ResumeSession.newBuilder().setNodeId(node).setSessionId(id).build()
+        }).sessionInfo
+
+    /** Sends an agent inbox message to a session (revision 83). */
+    suspend fun sendAgentMessage(node: String, sessionId: String, text: String): AgentMessage =
+        call(envelope {
+            sendAgentMessage = SendAgentMessage.newBuilder()
+                .setNodeId(node)
+                .setSessionId(sessionId)
+                .setText(text)
+                .build()
+        }).agentMessage
+
+    /** Streams inter-agent messages for a session (revision 83). */
+    fun watchMessages(node: String, sessionId: String, afterId: Long = 0L): Flow<SessionMessages> = readFlow(
+        open = {
+            open().also {
+                it.send(envelope {
+                    watchMessages = WatchMessages.newBuilder()
+                        .setNodeId(node)
+                        .setSessionId(sessionId)
+                        .setAfterId(afterId)
+                        .build()
+                })
+            }
+        },
+        read = { it.recv().sessionMessages },
+    )
+
+    /** Lists live OS processes spawned by one or more sessions on [node] (revision 84). */
+    suspend fun listSessionProcesses(node: String, sessionIds: List<String>): SessionProcesses =
+        call(envelope {
+            listSessionProcesses = ListSessionProcesses.newBuilder()
+                .setNodeId(node)
+                .addAllSessionIds(sessionIds)
+                .build()
+        }).sessionProcesses
+
+    /** Terminates a child process running under [sessionId] (revision 84). */
+    suspend fun killSessionProcess(node: String, sessionId: String, pid: Int): KillSessionProcessResult =
+        call(envelope {
+            killSessionProcess = KillSessionProcess.newBuilder()
+                .setNodeId(node)
+                .setSessionId(sessionId)
+                .setPid(pid)
+                .build()
+        }).killSessionProcessResult
+
+    /** Lists resolved Meta Prompts v2 for a project/session on [node] (revision 79). */
+    suspend fun listMetaPrompts(node: String, sessionId: String = "", projectDir: String = ""): MetaPrompts =
+        call(envelope {
+            listMetaPrompts = ListMetaPrompts.newBuilder()
+                .setNodeId(node)
+                .setSessionId(sessionId)
+                .setProjectDir(projectDir)
+                .build()
+        }).metaPrompts
+
+    /** Executes a Meta Prompt v2 on [req.nodeId], streaming progress until `done` (revision 79). */
+    fun runMetaPrompt(req: RunMetaPrompt): Flow<MetaPromptEvent> = readFlow(
+        open = {
+            open().also {
+                it.send(envelope { runMetaPrompt = req })
+            }
+        },
+        read = { it.recv().metaPromptEvent },
+        last = { it.done },
+    )
 
     /** Asks a quick side question (/btw) without interrupting an active turn (revision 59). */
     suspend fun askSideQuestion(node: String, sessionId: String, question: String): SideQuestionAnswer =

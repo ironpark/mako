@@ -393,6 +393,16 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		}
 		return d.relayToPeer(ctx, env.Type(), req, stream)
 
+	case protocol.TypeRunMetaPrompt:
+		req, err := protocol.Body[*protocol.RunMetaPrompt](env)
+		if err != nil {
+			return err
+		}
+		if d.local(req.GetNodeId()) {
+			return d.unsupportedLocal(env.Type())
+		}
+		return d.forwardRunMetaPrompt(ctx, stream, env, req)
+
 	default:
 		req, err := protocol.Body[routed](env)
 		if err != nil {
@@ -542,6 +552,68 @@ func (d *Daemon) forwardUnary(ctx context.Context, stream *transport.Stream, env
 	}
 	replyEnv.Id = env.GetId()
 	return protocol.WriteFrame(stream, replyEnv, stream.Packs())
+}
+
+// forwardRunMetaPrompt streams MetaPromptEvent frames from the target peer back
+// to the local mobile client until the terminal Done event (or error/hangup).
+func (d *Daemon) forwardRunMetaPrompt(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, req *protocol.RunMetaPrompt) error {
+	if within := transport.Within(env); within > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, within)
+		defer cancel()
+	}
+	node, err := d.node(req.GetNodeId())
+	if err != nil {
+		return err
+	}
+	openCtx, openCancel := context.WithTimeout(ctx, relayOpenWithin)
+	peer, err := d.peerStream(openCtx, node)
+	openCancel()
+	if err != nil {
+		return err
+	}
+	defer peer.Close()
+
+	// Watch for client hangup so cancelling a running meta prompt on Android
+	// immediately cancels execution on the desktop daemon.
+	reqCtx, cancelReq := context.WithCancel(ctx)
+	defer cancelReq()
+	go func() {
+		_, _ = stream.Recv()
+		cancelReq()
+	}()
+	stopPeer := context.AfterFunc(reqCtx, func() { _ = peer.Hangup() })
+	defer stopPeer()
+
+	outEnv, err := protocol.Encode(protocol.TypeRunMetaPrompt, "", req)
+	if err != nil {
+		return err
+	}
+	if deadline, ok := reqCtx.Deadline(); ok {
+		outEnv.WithinMs = uint32(min(max(time.Until(deadline).Milliseconds(), 1), math.MaxUint32))
+	}
+	if err := protocol.WriteFrame(peer, outEnv, peer.Packs()); err != nil {
+		return err
+	}
+	for {
+		peerEnv, err := peer.Recv()
+		if err != nil {
+			if reqCtx.Err() != nil {
+				return reqCtx.Err()
+			}
+			return err
+		}
+		peerEnv.Id = env.GetId()
+		if err := protocol.WriteFrame(stream, peerEnv, stream.Packs()); err != nil {
+			return err
+		}
+		if peerEnv.Type() == protocol.TypeError {
+			return nil
+		}
+		if ev, perr := protocol.Body[*protocol.MetaPromptEvent](peerEnv); perr == nil && ev.GetDone() {
+			return nil
+		}
+	}
 }
 
 // relayToPeer splices a streaming request between the local front-end and the

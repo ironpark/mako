@@ -1,11 +1,16 @@
 package dev.ironpark.mako.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,25 +30,46 @@ import dev.ironpark.mako.v2.ProjectAgents
 import dev.ironpark.mako.v2.SessionInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** How often the project's agents are read again while the screen shows. */
 private const val AGENTS_POLL = 2_000L
+
+/** Merges streamed messages into a snapshot list, preserving ascending ID order without duplicates. */
+internal fun mergeAgentMessages(base: List<AgentMessage>, streamed: List<AgentMessage>): List<AgentMessage> {
+    if (streamed.isEmpty()) return base
+    if (base.isEmpty()) return streamed.sortedBy { it.id }
+    val byId = LinkedHashMap<Long, AgentMessage>(base.size + streamed.size)
+    for (m in base) byId[m.id] = m
+    for (m in streamed) byId[m.id] = m
+    return byId.values.sortedBy { it.id }
+}
 
 /**
  * ProjectAgentsScreen is the agents of the project the session self works
  * in, on node: each under the agent that spawned it, with what it is
  * doing, and the messages they sent each other, the latest first, Mako's
  * notes of an agent stuck or gone among them. An agent opens its session.
+ * On nodes supporting revision 83+, live messages stream via WatchMessages
+ * and users can message any project agent directly via SendAgentMessage.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProjectAgentsScreen(mesh: Mesh, node: String, path: String, self: String, onBack: () -> Unit, onOpen: (SessionInfo) -> Unit) {
-    val shown by LocalContext.current.mako.foreground.collectAsState()
+    val context = LocalContext.current
+    val shown by context.mako.foreground.collectAsState()
     val nodes by mesh.nodes.collectAsState()
     val sessions by mesh.sessions.collectAsState()
+    val scope = rememberCoroutineScope()
     val supported = mesh.readsProjectAgents(node)
+    val canMessage = remember(nodes, node) { mesh.supportsSessionMessages(node) }
     var data by remember(node, path) { mutableStateOf<ProjectAgents?>(null) }
+    var streamed by remember(node, path, self) { mutableStateOf<List<AgentMessage>>(emptyList()) }
     var error by remember(node, path) { mutableStateOf("") }
+    var targetId by remember(node, path) { mutableStateOf("") }
+    var draft by remember(node, path) { mutableStateOf("") }
+    var sending by remember(node, path) { mutableStateOf(false) }
+
     LaunchedEffect(node, path, shown, supported) {
         while (shown && supported) {
             try {
@@ -54,24 +80,137 @@ internal fun ProjectAgentsScreen(mesh: Mesh, node: String, path: String, self: S
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
             }
-            delay(AGENTS_POLL)
+            delay(if (canMessage) 5_000L else AGENTS_POLL)
         }
     }
-    var expanded by remember { mutableLongStateOf(0L) }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(stringResource(R.string.project_agents), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(dotted(mesh.nodeName(node), baseName(path)), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    LaunchedEffect(node, self, shown, canMessage) {
+        if (!shown || !canMessage || self.isEmpty()) return@LaunchedEffect
+        while (shown) {
+            try {
+                val afterId = streamed.maxOfOrNull { it.id } ?: 0L
+                mesh.watchMessages(node, self, afterId).collect { batch ->
+                    if (batch.messagesList.isNotEmpty()) {
+                        streamed = mergeAgentMessages(streamed, batch.messagesList)
+                    }
                 }
-            },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
-        )
-    }) { padding ->
-        val snapshot = data
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                delay(2_000L)
+            }
+        }
+    }
+
+    var expanded by remember { mutableLongStateOf(0L) }
+    val snapshot = data
+    val agentsList = snapshot?.agentsList.orEmpty()
+    val resolvedTarget = remember(agentsList, targetId, self) {
+        agentsList.firstOrNull { it.session.id == targetId }
+            ?: agentsList.firstOrNull { it.session.id != self && it.session.state == "running" }
+            ?: agentsList.firstOrNull { it.session.id != self }
+            ?: agentsList.firstOrNull()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(stringResource(R.string.project_agents), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(dotted(mesh.nodeName(node), baseName(path)), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+            )
+        },
+        bottomBar = {
+            if (canMessage && resolvedTarget != null) {
+                var pickerOpen by remember { mutableStateOf(false) }
+                Surface(
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding(),
+                ) {
+                    Column {
+                        HorizontalDivider(color = MakoColors.subtleDivider)
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box {
+                                Surface(
+                                    onClick = { pickerOpen = true },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Row(
+                                        Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            resolvedTarget.session.label(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 110.dp),
+                                        )
+                                        Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(16.dp))
+                                    }
+                                }
+                                DropdownMenu(expanded = pickerOpen, onDismissRequest = { pickerOpen = false }) {
+                                    for (ag in agentsList) {
+                                        DropdownMenuItem(
+                                            text = { Text(ag.session.label(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            onClick = {
+                                                targetId = ag.session.id
+                                                pickerOpen = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                placeholder = { Text(stringResource(R.string.agent_message_placeholder), maxLines = 1) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                enabled = draft.isNotBlank() && !sending,
+                                onClick = {
+                                    val text = draft.trim()
+                                    val dest = resolvedTarget.session
+                                    sending = true
+                                    scope.launch {
+                                        try {
+                                            val sent = mesh.sendAgentMessage(dest.nodeId.ifBlank { node }, dest.id, text)
+                                            streamed = mergeAgentMessages(streamed, listOf(sent))
+                                            draft = ""
+                                        } catch (e: Throwable) {
+                                            Toast.makeText(
+                                                context,
+                                                e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        } finally {
+                                            sending = false
+                                        }
+                                    }
+                                },
+                            ) {
+                                if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 !supported -> Message(stringResource(R.string.project_agents), stringResource(R.string.project_agents_unsupported))
@@ -81,6 +220,9 @@ internal fun ProjectAgentsScreen(mesh: Mesh, node: String, path: String, self: S
                     val byID = snapshot.agentsList.associateBy { it.session.id }
                     val label = { id: String -> byID[id]?.session?.label() ?: id }
                     val counts = projectAgentCounts(snapshot)
+                    val mergedMessages = remember(snapshot.messagesList, streamed) {
+                        mergeAgentMessages(snapshot.messagesList, streamed).asReversed()
+                    }
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                         if (error.isNotEmpty()) item {
                             Text(error, Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -94,9 +236,8 @@ internal fun ProjectAgentsScreen(mesh: Mesh, node: String, path: String, self: S
                             AgentRow(mesh, row, live ?: row.agent.session, nodes, self, onOpen = live?.let { { onOpen(it) } })
                         }
                         item { SectionHead(stringResource(R.string.recent_messages), "") }
-                        val messages = snapshot.messagesList.asReversed()
-                        if (messages.isEmpty()) item { Hint(stringResource(R.string.no_messages)) }
-                        items(messages, key = { "message:" + it.id }) { m ->
+                        if (mergedMessages.isEmpty()) item { Hint(stringResource(R.string.no_messages)) }
+                        items(mergedMessages, key = { "message:" + it.id }) { m ->
                             MessageRow(m, label, self, open = expanded == m.id, onToggle = { expanded = if (expanded == m.id) 0L else m.id })
                         }
                     }

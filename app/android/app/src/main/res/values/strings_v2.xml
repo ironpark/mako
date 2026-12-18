@@ -110,4 +110,65 @@
     <string name="branch_target_agent">Target agent</string>
     <string name="branch_action">Branch session</string>
     <string name="branch_created">Branched into new session</string>
+
+    <!-- Appearance & 5-level Tool Activity -->
+    <string name="settings_appearance_chat">Appearance &amp; chat</string>
+    <string name="settings_theme">Theme</string>
+    <string name="theme_system">System default</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="settings_tool_activity">Tool activity</string>
+    <string name="tool_activity_verbose">Verbose</string>
+    <string name="tool_activity_verbose_body">Show every tool call expanded individually</string>
+    <string name="tool_activity_compact">Compact</string>
+    <string name="tool_activity_compact_body">Group consecutive calls to the same tool</string>
+    <string name="tool_activity_balanced">Balanced</string>
+    <string name="tool_activity_balanced_body">Fold multi-step tool runs into a summary card</string>
+    <string name="tool_activity_quiet">Quiet</string>
+    <string name="tool_activity_quiet_body">Show one compact footer chip per completed run</string>
+    <string name="tool_activity_ghost">Ghost</string>
+    <string name="tool_activity_ghost_body">Hide completed tool calls unless there is an issue</string>
+    <string name="tool_activity_reset_default">Use default setting</string>
+    <string name="chat_thought_process">Thought process</string>
+
+    <!-- Switch Agent Handoff & Resume Session (rev 60-61) -->
+    <string name="switch_agent_menu">Switch agent…</string>
+    <string name="switch_agent_title">Switch agent (Handoff)</string>
+    <string name="switch_agent_body">Hand off this session’s conversation context to another agent or profile on this computer.</string>
+    <string name="switch_agent_target">Target agent</string>
+    <string name="switch_agent_current">Current</string>
+    <string name="switch_agent_none">No other agents available on this computer.</string>
+    <string name="switch_agent_budget">Handoff context budget</string>
+    <string name="switch_agent_note">Handoff note (optional)</string>
+    <string name="switch_agent_note_hint">Focus or next step for the new agent…</string>
+    <string name="switch_agent_confirm">Switch agent</string>
+    <string name="switch_agent_done">Switched to %1$s</string>
+    <string name="resume_session_menu">Resume session</string>
+    <string name="session_ended_banner">Session ended</string>
+    <string name="session_ended_resume_hint">Resume this session in place to continue the conversation.</string>
+
+    <!-- Session Process Inspector (rev 84) -->
+    <string name="processes_menu">Processes</string>
+    <string name="processes_title">Session processes</string>
+    <string name="processes_load_failed">Could not load processes</string>
+    <string name="processes_unsupported">Process listing unavailable</string>
+    <string name="processes_unsupported_body">This computer does not report child processes for sessions.</string>
+    <string name="processes_empty">No processes running</string>
+    <string name="processes_empty_body">Active commands and child processes spawned by this session appear here.</string>
+    <string name="process_leader">Agent</string>
+    <string name="process_stop">Stop process</string>
+    <string name="process_stopped">Stopped process %1$d</string>
+
+    <!-- Project Agent Messaging (rev 83) -->
+    <string name="agent_message_placeholder">Message agent…</string>
+
+    <!-- Meta Prompts v2, @mentions, Queue Steer, and Browser UI block -->
+    <string name="meta_prompts_empty">No matching meta prompts</string>
+    <string name="meta_prompt_running">Running //%1$s…</string>
+    <string name="meta_prompt_done">Finished //%1$s</string>
+    <string name="mentions_empty">No matching files</string>
+    <string name="steer_prompt">Steer active turn</string>
+    <string name="block_browser_title">Browser preview</string>
+    <string name="block_browser_empty">No URL specified</string>
+    <string name="block_browser_open">Open</string>
 </resources>

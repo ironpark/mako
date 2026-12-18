@@ -40,19 +40,30 @@ private fun compactPreview(text: String): String =
 
 // Keep the turn key, not a list position that changes when older pages arrive.
 // A blank query is the prompt index, with the final reply before the next prompt.
+// Prefixing with "tool:" restricts matches to tool calls (excluding secrets),
+// matching desktop Mako's chat find syntax.
 internal fun chatHits(turns: List<ChatTurn>, query: String): List<ChatHit> = buildList {
-    val needle = query.trim()
+    val raw = query.trim()
+    val toolsOnly = raw.startsWith("tool:", ignoreCase = true)
+    val needle = if (toolsOnly) raw.substring(5).trim() else raw
     var reply = ""
     for (turn in turns.asReversed()) {
         for (i in turn.messages.indices.reversed()) {
             val m = turn.messages[i]
-            if (needle.isEmpty()) {
+            if (!toolsOnly && needle.isEmpty()) {
                 if (m.role == "user") {
                     if (m.text.isNotBlank()) add(ChatHit(turn.key, i, compactPreview(m.text.trim().take(180)), reply = reply))
                     reply = ""
                 } else if (!turn.tools && m.role != "handoff" && reply.isEmpty()) {
                     reply = compactPreview(m.text.trim().take(140))
                 }
+                continue
+            }
+            if (toolsOnly && !turn.tools) continue
+            if (turn.tools && m.kind.equals("secret", ignoreCase = true)) continue
+            if (toolsOnly && needle.isEmpty()) {
+                val label = toolLabel(m.detail, m.text).ifEmpty { m.tool.ifEmpty { m.kind } }
+                add(ChatHit(turn.key, i, label.replace('\n', ' ').replace('\r', ' ')))
                 continue
             }
             val fields = if (turn.tools) listOf(m.tool, m.kind, m.detail, m.text, m.result) else listOf(m.text)

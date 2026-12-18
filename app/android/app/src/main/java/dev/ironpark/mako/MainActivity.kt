@@ -7,6 +7,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import dev.ironpark.mako.ui.MakoNav
 import dev.ironpark.mako.ui.MakoTheme
 import dev.ironpark.mako.v2.SessionInfo
@@ -26,7 +29,13 @@ class MainActivity : ComponentActivity() {
         MeshService.start(this)
         take(intent)
         setContent {
-            MakoTheme { MakoNav(mako.mesh, target, pairing) }
+            val uiOptions by mako.uiPreferences.options.collectAsState()
+            val dark = when (uiOptions.theme) {
+                ThemeMode.System -> isSystemInDarkTheme()
+                ThemeMode.Light -> false
+                ThemeMode.Dark -> true
+            }
+            MakoTheme(dark = dark) { MakoNav(mako.mesh, target, pairing) }
         }
     }
 

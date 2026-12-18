@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Queue
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -53,9 +55,11 @@ import dev.ironpark.mako.R
 import dev.ironpark.mako.util.baseName
 import dev.ironpark.mako.v2.Command
 import dev.ironpark.mako.v2.HostQueued
+import dev.ironpark.mako.v2.MetaPromptInfo
 import dev.ironpark.mako.v2.SessionInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** A file on its way to the session's node, and how much of it has gone. */
@@ -67,6 +71,56 @@ private data class Upload(val id: Long, val name: String, val size: Long, val se
  * then go into the draft by the paths its node keeps them at, as files
  * dropped on the desktop's composer do; images among them show over it.
  */
+private val metaPromptNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+/** Parses a `//name [args...]` Meta Prompt v2 invocation, returning `(name, args)` or null. */
+internal fun parseMetaPromptInvocation(raw: String): Pair<String, String>? {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("//") || trimmed.length < 3) return null
+    val body = trimmed.substring(2)
+    val spaceIdx = body.indexOfFirst { it.isWhitespace() }
+    val name = if (spaceIdx < 0) body else body.substring(0, spaceIdx)
+    if (!metaPromptNameRegex.matches(name)) return null
+    val args = if (spaceIdx < 0) "" else body.substring(spaceIdx + 1).trim()
+    return name to args
+}
+
+/** Filters resolved meta prompts for an in-progress `//query` draft. */
+internal fun matchingMetaPrompts(text: String, prompts: List<MetaPromptInfo>): List<MetaPromptInfo> {
+    if (!text.startsWith("//") || text.any { it.isWhitespace() }) return emptyList()
+    val needle = text.substring(2).trim()
+    val usable = prompts.filter { it.name.isNotBlank() && it.parseError.isBlank() }
+    if (needle.isEmpty()) return usable
+    val prefix = usable.filter { it.name.startsWith(needle, ignoreCase = true) }
+    val rest = usable.filter {
+        !it.name.startsWith(needle, ignoreCase = true) &&
+            (it.name.contains(needle, ignoreCase = true) || it.description.contains(needle, ignoreCase = true))
+    }
+    return prefix + rest
+}
+
+internal data class AtMentionQuery(val start: Int, val end: Int, val query: String)
+
+/** Detects an active `@query` file mention token ending at [cursor]. */
+internal fun activeAtMention(text: String, cursor: Int): AtMentionQuery? {
+    val pos = cursor.coerceIn(0, text.length)
+    var i = pos - 1
+    while (i >= 0 && !text[i].isWhitespace()) i--
+    val tokenStart = i + 1
+    if (tokenStart >= pos || text[tokenStart] != '@') return null
+    val query = text.substring(tokenStart + 1, pos)
+    // Ignore email-like tokens or double-@
+    if (query.startsWith('@')) return null
+    return AtMentionQuery(start = tokenStart, end = pos, query = query)
+}
+
+/** Replaces an active `@query` token with `@<path> ` (quoting paths with spaces). */
+internal fun applyAtMention(text: String, mention: AtMentionQuery, path: String): Pair<String, Int> {
+    val formatted = if (path.any { it.isWhitespace() }) "@\"$path\" " else "@$path "
+    val updated = text.substring(0, mention.start) + formatted + text.substring(mention.end)
+    return updated to (mention.start + formatted.length)
+}
+
 @Composable
 internal fun Composer(
     mesh: Mesh, session: SessionInfo, text: String, onText: (String) -> Unit,
@@ -78,10 +132,14 @@ internal fun Composer(
     onCancelQueued: ((String) -> Unit)? = null,
     canQueue: Boolean = false,
     onQueue: (suspend (String) -> Unit)? = null,
+    canSteer: Boolean = false,
+    onSteer: (suspend (String) -> Unit)? = null,
+    canMetaPrompts: Boolean = false,
     canSideQuestion: Boolean = false,
     onSideQuestion: ((String) -> Unit)? = null,
 ) {
     var commands by remember(session.nodeId, session.id) { mutableStateOf<List<Command>>(emptyList()) }
+    var metaPrompts by remember(session.nodeId, session.id, session.project) { mutableStateOf<List<MetaPromptInfo>>(emptyList()) }
     var failed by remember(session.nodeId, session.id) { mutableStateOf(false) }
     var loading by remember(session.nodeId, session.id) { mutableStateOf(false) }
     var attempt by remember(session.nodeId, session.id) { mutableIntStateOf(0) }
@@ -121,7 +179,46 @@ internal fun Composer(
         catch (_: Exception) { failed = true }
         finally { loading = false }
     }
+    LaunchedEffect(session.nodeId, session.id, session.project, canMetaPrompts) {
+        if (!canMetaPrompts) {
+            metaPrompts = emptyList()
+            return@LaunchedEffect
+        }
+        try {
+            metaPrompts = mesh.listMetaPrompts(session.nodeId, session.id, session.project).itemsList
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            metaPrompts = emptyList()
+        }
+    }
     val matches = remember(text, commands) { matchingCommands(text, commands) }
+    val metaMatches = remember(text, metaPrompts) { matchingMetaPrompts(text, metaPrompts) }
+    val atMention = remember(editing.text, editing.selection) {
+        if (editing.selection.collapsed) activeAtMention(editing.text, editing.selection.end) else null
+    }
+    var mentionFiles by remember(session.nodeId, session.project) { mutableStateOf<List<String>>(emptyList()) }
+    var mentionLoading by remember(session.nodeId, session.project) { mutableStateOf(false) }
+    LaunchedEffect(atMention?.query, session.nodeId, session.project) {
+        val m = atMention
+        if (m == null || session.project.isBlank()) {
+            mentionFiles = emptyList()
+            mentionLoading = false
+            return@LaunchedEffect
+        }
+        delay(180L)
+        mentionLoading = true
+        try {
+            val files = NodeProjectFiles(mesh.daemon, session.nodeId)
+            mentionFiles = files.search(session.project, m.query, names = true).filesList.take(12)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            mentionFiles = emptyList()
+        } finally {
+            mentionLoading = false
+        }
+    }
     val context = LocalContext.current
     val resources = LocalResources.current
     var uploads by remember(session.nodeId, session.id) { mutableStateOf<List<Upload>>(emptyList()) }
@@ -158,13 +255,16 @@ internal fun Composer(
         }
     }
     val showAttachments = attached.isNotEmpty() || uploads.isNotEmpty()
-    val showCommands = text.startsWith('/') && !text.any { it.isWhitespace() }
+    val showMetaPrompts = canMetaPrompts && text.startsWith("//") && !text.any { it.isWhitespace() }
+    val showCommands = text.startsWith('/') && !text.startsWith("//") && !text.any { it.isWhitespace() }
+    val showMentions = atMention != null && session.project.isNotBlank() && !showCommands && !showMetaPrompts
     val showInterrupt = session.working() && text.isBlank() && uploads.isEmpty()
-    val ghost = remember(text, suggestion, showCommands, session.state, session.status, session.approval.id, session.dialog.id, session.authError.kind) {
-        if (showCommands || suggestion.isEmpty() || !restsAtPrompt(session)) ""
+    val ghost = remember(text, suggestion, showCommands, showMetaPrompts, showMentions, session.state, session.status, session.approval.id, session.dialog.id, session.authError.kind) {
+        if (showCommands || showMetaPrompts || showMentions || suggestion.isEmpty() || !restsAtPrompt(session)) ""
         else ghostSuffix(text, suggestion)
     }
     val showQueueAction = canQueue && onQueue != null && session.working() && text.isNotBlank() && !sending && uploads.isEmpty()
+    val showSteerAction = canSteer && onSteer != null && session.working() && text.isNotBlank() && !sending && uploads.isEmpty()
     // Asking beside the work: what is sent then goes as a side question, not into the conversation.
     var side by remember(session.nodeId, session.id) { mutableStateOf(false) }
     val sideOn = side && canSideQuestion && onSideQuestion != null
@@ -272,6 +372,77 @@ internal fun Composer(
                 }
             }
             AnimatedVisibility(
+                visible = showMetaPrompts,
+                enter = MakoMotion.cardEnter,
+                exit = MakoMotion.cardExit,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = MakoColors.subtleDivider)
+                    if (metaMatches.isEmpty()) Text(
+                        stringResource(R.string.meta_prompts_empty),
+                        Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 200.dp)) {
+                        items(metaMatches, key = { "${it.scope}:${it.name}" }) { mp ->
+                            val usage = mp.argsList.joinToString(" ") { arg ->
+                                if (arg.required) "<${arg.name}>" else "[${arg.name}]"
+                            }
+                            ListItem(
+                                modifier = Modifier.clickable {
+                                    set(if (usage.isNotEmpty()) "//${mp.name} " else "//${mp.name}")
+                                },
+                                headlineContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("//${mp.name}" + if (usage.isNotEmpty()) " $usage" else "", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        if (mp.scope.isNotBlank()) {
+                                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                                Text(mp.scope, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                            }
+                                        }
+                                    }
+                                },
+                                supportingContent = if (mp.description.isNotBlank()) ({
+                                    Text(mp.description, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }) else null,
+                            )
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = showMentions,
+                enter = MakoMotion.cardEnter,
+                exit = MakoMotion.cardExit,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = MakoColors.subtleDivider)
+                    if (mentionLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (!mentionLoading && mentionFiles.isEmpty()) Text(
+                        stringResource(R.string.mentions_empty),
+                        Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
+                        items(mentionFiles, key = { it }) { relPath ->
+                            ListItem(
+                                modifier = Modifier.clickable {
+                                    val m = atMention ?: return@clickable
+                                    val (nextText, nextCursor) = applyAtMention(editing.text, m, relPath)
+                                    editing = TextFieldValue(nextText, TextRange(nextCursor))
+                                    onText(nextText)
+                                },
+                                leadingContent = { Icon(Icons.Outlined.Description, null, Modifier.size(18.dp)) },
+                                headlineContent = { Text(baseName(relPath), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text(relPath, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(
                 visible = showCommands,
                 enter = MakoMotion.cardEnter,
                 exit = MakoMotion.cardExit,
@@ -374,6 +545,18 @@ internal fun Composer(
                                 contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 16.dp),
                                 container = {},
                             )
+                        }
+                        if (showSteerAction && !sideOn) {
+                            IconButton(
+                                onClick = { submit(editing.text, onSteer!!) },
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Bolt,
+                                    stringResource(R.string.steer_prompt),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                         if (showQueueAction && !sideOn) {
                             IconButton(

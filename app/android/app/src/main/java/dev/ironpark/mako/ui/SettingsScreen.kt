@@ -16,9 +16,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,13 +37,19 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ironpark.mako.BuildConfig
 import dev.ironpark.mako.NotificationPreferences
 import dev.ironpark.mako.R
+import dev.ironpark.mako.ThemeMode
+import dev.ironpark.mako.ToolActivityLevel
 import dev.ironpark.mako.mako
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsScreen(onBack: () -> Unit, onComputers: () -> Unit, onNotifications: () -> Unit, onUpdates: () -> Unit) {
-    val options by LocalContext.current.mako.notificationPreferences.options.collectAsState()
+    val app = LocalContext.current.mako
+    val options by app.notificationPreferences.options.collectAsState()
+    val uiOptions by app.uiPreferences.options.collectAsState()
     val allowed by rememberNotificationAccess()
+    var pickTheme by remember { mutableStateOf(false) }
+    var pickActivity by remember { mutableStateOf(false) }
     val summary = when {
         !options.enabled || !(options.approvals || options.waiting || options.done) -> R.string.notifications_off
         !allowed -> R.string.notifications_blocked
@@ -65,8 +73,86 @@ internal fun SettingsScreen(onBack: () -> Unit, onComputers: () -> Unit, onNotif
                         Icons.Outlined.SystemUpdate, onClick = onUpdates)
                 }
             }
+            Section(stringResource(R.string.settings_appearance_chat)) {
+                Column {
+                    SettingRow(
+                        stringResource(R.string.settings_theme),
+                        stringResource(themeLabelRes(uiOptions.theme)),
+                        Icons.Outlined.DarkMode,
+                        onClick = { pickTheme = true },
+                    )
+                    HorizontalDivider(Modifier.padding(start = 72.dp), color = MakoColors.subtleDivider)
+                    SettingRow(
+                        stringResource(R.string.settings_tool_activity),
+                        stringResource(toolActivityLabelRes(uiOptions.toolActivity)),
+                        Icons.Outlined.Tune,
+                        onClick = { pickActivity = true },
+                    )
+                }
+            }
         }
     }
+    if (pickTheme) {
+        AlertDialog(
+            onDismissRequest = { pickTheme = false },
+            title = { Text(stringResource(R.string.settings_theme)) },
+            text = {
+                Column {
+                    for (mode in ThemeMode.entries) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                app.uiPreferences.update(uiOptions.copy(theme = mode))
+                                pickTheme = false
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            RadioButton(selected = uiOptions.theme == mode, onClick = null)
+                            Text(stringResource(themeLabelRes(mode)), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickTheme = false }) { Text(stringResource(R.string.close)) } },
+        )
+    }
+    if (pickActivity) {
+        AlertDialog(
+            onDismissRequest = { pickActivity = false },
+            title = { Text(stringResource(R.string.settings_tool_activity)) },
+            text = {
+                Column {
+                    for (level in ToolActivityLevel.entries) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                app.uiPreferences.update(uiOptions.copy(toolActivity = level))
+                                pickActivity = false
+                            }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            RadioButton(selected = uiOptions.toolActivity == level, onClick = null)
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(toolActivityLabelRes(level)), style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    stringResource(toolActivityDescriptionRes(level)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickActivity = false }) { Text(stringResource(R.string.close)) } },
+        )
+    }
+}
+
+private fun themeLabelRes(mode: ThemeMode): Int = when (mode) {
+    ThemeMode.System -> R.string.theme_system
+    ThemeMode.Light -> R.string.theme_light
+    ThemeMode.Dark -> R.string.theme_dark
 }
 
 /** SettingRow is a setting that opens a page of its own, its icon in a tonal circle. */

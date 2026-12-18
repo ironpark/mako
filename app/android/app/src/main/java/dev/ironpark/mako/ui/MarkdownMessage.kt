@@ -84,7 +84,8 @@ internal fun MarkdownMessage(
     text: String, modifier: Modifier = Modifier, onLink: ((String) -> Unit)? = null, onAnchor: () -> Unit = {},
     images: ImageTransformer = remember { NoOpImageTransformerImpl() },
 ) {
-    val math = remember(text) { readMath(text) }
+    val sanitized = remember(text) { escapeSingleTildes(text) }
+    val math = remember(sanitized) { readMath(sanitized) }
     val state = rememberMarkdownState(math.text, retainState = true)
     val type = MaterialTheme.typography
     // What a formula's TeX gives no colour is in the text's.

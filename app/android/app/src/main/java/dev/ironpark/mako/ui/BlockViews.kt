@@ -372,6 +372,7 @@ private fun UiNodeView(n: UiNode, form: BlockForm, events: BlockEvents, inLine: 
         "kbd" -> UiKbd(n, modifier)
         "skeleton" -> UiSkeleton(n, modifier)
         "spacer" -> UiSpacer(n, modifier)
+        "browser" -> UiBrowser(n, modifier)
         "text" -> {
             val baseStyle = when (n.variant) {
                 "caption" -> MaterialTheme.typography.labelSmall
@@ -981,6 +982,47 @@ private fun UiTreeItem(n: UiNode, form: BlockForm, events: BlockEvents, depth: I
 private fun RowScope.RowChild(c: UiNode, form: BlockForm, events: BlockEvents) {
     val m = if (c.grow > 0) Modifier.weight(c.grow.toFloat()) else Modifier
     UiNodeView(c, form, events, inLine = true, modifier = m)
+}
+
+@Composable
+private fun UiBrowser(n: UiNode, modifier: Modifier) {
+    val uri = LocalUriHandler.current
+    val url = n.value.trim()
+    val tabId = n.placeholder.trim()
+    val canOpen = url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(12.dp),
+        border = MakoColors.cardBorderStroke,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.block_browser_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    url.ifEmpty { tabId.ifEmpty { stringResource(R.string.block_browser_empty) } },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (canOpen) {
+                OutlinedButton(onClick = { runCatching { uri.openUri(url) } }) {
+                    Text(stringResource(R.string.block_browser_open))
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -127,6 +127,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
+import dev.ironpark.mako.ToolActivityLevel
+import dev.ironpark.mako.mako
 import dev.ironpark.mako.net.NodeProjectFiles
 import dev.ironpark.mako.net.envelope
 import dev.ironpark.mako.util.baseName
@@ -452,6 +454,10 @@ fun ChatView(
     var lastTasks by remember(session.id, agent) { mutableStateOf<List<BackgroundTask>>(emptyList()) }
     if (sortedTasks.isNotEmpty()) lastTasks = sortedTasks
 
+    val uiOptions by LocalContext.current.mako.uiPreferences.options.collectAsState()
+    var activityOverrideKey by rememberSaveable(session.id, agent) { mutableStateOf<String?>(null) }
+    val effectiveActivity = activityOverrideKey?.let { ToolActivityLevel.fromKey(it) } ?: uiOptions.toolActivity
+
     if (navigating) ChatNavigator(
         turns, start > 0, paging, ::loadOlder,
         onJump = { hit ->
@@ -467,15 +473,9 @@ fun ChatView(
         error = error,
     )
     Column(modifier) {
-        // One row over the conversation: what the agent may do, its model, and how full its context is.
+        // One row over the conversation: what the agent may do, its model, tool verbosity, and how full its context is.
         val usage = chat?.takeIf { it.hasUsage() }?.usage
-        if (!session.hasControls() && usage == null && turns.isNotEmpty()) {
-            TextButton(onClick = { navigating = true }, modifier = Modifier.padding(start = 6.dp)) {
-                Icon(Icons.Outlined.Search, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.search_chat))
-            }
-        } else if (session.hasControls() || usage != null) Row(
+        if (session.hasControls() || usage != null || turns.isNotEmpty()) Row(
             Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -497,6 +497,13 @@ fun ChatView(
                     }
                 }
                 if (usage != null) UsageChip(usage)
+                if (turns.any { it.tools } || activityOverrideKey != null) {
+                    ToolActivityChip(
+                        effective = effectiveActivity,
+                        overridden = activityOverrideKey != null,
+                        onSelect = { next -> activityOverrideKey = next?.key },
+                    )
+                }
             }
             if (turns.isNotEmpty()) IconButton(onClick = { navigating = true }) {
                 Icon(Icons.Outlined.Search, stringResource(R.string.search_chat))
@@ -555,7 +562,7 @@ fun ChatView(
                                 fadeInSpec = MakoMotion.fastTween(),
                                 placementSpec = MakoMotion.SnappyIntOffsetSpring,
                             )
-                            if (t.tools) ToolRun(t, itemMod, hit?.index, pictures)
+                            if (t.tools) ToolRun(t, itemMod, hit?.index, pictures, effectiveActivity)
                             else {
                                 val msg = t.messages.first()
                                 val uIdx = userTurnIndices[msg] ?: -1
@@ -1225,11 +1232,13 @@ internal fun MessageItem(
             }
             if (m.text.isNotBlank()) ChatMessageActions(m.text, true, onInsert, onRewind)
         }
+        m.role == "handoff" -> HandoffDivider(m.text, modifier)
+        m.role == "thinking" -> if (m.text.isNotBlank()) ThinkingCard(m.text, modifier)
         else -> Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (m.text.isNotBlank()) MarkdownMessage(m.text, onLink = onLink, onAnchor = onAnchor, images = pictures)
             MessagePictures(m, pictures)
             Documents()
-            if (m.text.isNotBlank() && m.role != "handoff") ChatMessageActions(m.text, false, onInsert, null)
+            if (m.text.isNotBlank()) ChatMessageActions(m.text, false, onInsert, null)
         }
     }
 }
@@ -1241,11 +1250,28 @@ internal fun MessageItem(
  * run starts open, as the agent's work in hand.
  */
 @Composable
-internal fun ToolRun(t: ChatTurn, modifier: Modifier = Modifier, target: Int? = null, pictures: ChatPictures? = null) {
-    // Unless it is turned by hand, a run's fold follows whether it is the last.
+internal fun ToolRun(
+    t: ChatTurn,
+    modifier: Modifier = Modifier,
+    target: Int? = null,
+    pictures: ChatPictures? = null,
+    activityLevel: ToolActivityLevel = ToolActivityLevel.Balanced,
+) {
+    // Unless it is turned by hand, a run's fold follows the active ToolActivityLevel.
     var turned by rememberSaveable(t.key) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(target) { if (target != null) turned = true }
-    val folds = t.messages.size >= FOLD_RUN
+    val presentation = toolRunPresentation(t, activityLevel, hasFocusedTarget = target != null)
+    if (presentation == ToolRunPresentation.Hidden && turned != true) return
+    if (presentation == ToolRunPresentation.Footer && turned != true) {
+        QuietToolFooter(t, onExpand = { turned = true }, modifier = modifier)
+        return
+    }
+    if (presentation == ToolRunPresentation.Grouped && turned != true) {
+        val groups = remember(t.messages) { groupCompactTools(t.messages) }
+        CompactToolSummaryRow(groups, onToggleExpand = { turned = true }, modifier = modifier)
+        return
+    }
+    val folds = presentation != ToolRunPresentation.Expanded && (t.messages.size >= FOLD_RUN || turned != null)
     val open = !folds || (turned ?: !t.folded)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,

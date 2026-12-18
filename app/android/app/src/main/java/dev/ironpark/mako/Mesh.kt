@@ -10,6 +10,7 @@ import dev.ironpark.mako.net.SecretSeal
 import dev.ironpark.mako.v2.Access
 import dev.ironpark.mako.v2.AccessInfo
 import dev.ironpark.mako.v2.AccountUsage
+import dev.ironpark.mako.v2.AgentMessage
 import dev.ironpark.mako.v2.AnswerApproval
 import dev.ironpark.mako.v2.AnswerDialog
 import dev.ironpark.mako.v2.ConfigureAgent
@@ -19,6 +20,9 @@ import dev.ironpark.mako.v2.GitRun
 import dev.ironpark.mako.v2.BranchSessionFromTurn
 import dev.ironpark.mako.v2.BranchSessionResult
 import dev.ironpark.mako.v2.GoalAction
+import dev.ironpark.mako.v2.KillSessionProcessResult
+import dev.ironpark.mako.v2.MetaPromptEvent
+import dev.ironpark.mako.v2.MetaPrompts
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.QuestionAnswer
 import dev.ironpark.mako.v2.Node
@@ -28,8 +32,13 @@ import dev.ironpark.mako.v2.RepoTrustInfo
 import dev.ironpark.mako.v2.RewindSession
 import dev.ironpark.mako.v2.RoutineAction
 import dev.ironpark.mako.v2.Routines
+import dev.ironpark.mako.v2.RunMetaPrompt
 import dev.ironpark.mako.v2.SessionInfo
+import dev.ironpark.mako.v2.SessionMessages
+import dev.ironpark.mako.v2.SessionProcesses
 import dev.ironpark.mako.v2.SideQuestionAnswer
+import dev.ironpark.mako.v2.SwitchSessionAgent
+import dev.ironpark.mako.v2.SwitchSessionAgentResult
 import dev.ironpark.mako.v2.WorkspaceState
 import dev.ironpark.mako.workspace.Scope
 import dev.ironpark.mako.workspace.ShownWorkspace
@@ -44,6 +53,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -680,6 +690,61 @@ class Mesh(
     suspend fun askSideQuestion(s: SessionInfo, question: String): SideQuestionAnswer =
         daemon.askSideQuestion(s.nodeId, s.id, question)
 
+    /** Hands off a session mid-flight to another agent/profile/model (revision 60). */
+    suspend fun switchSessionAgent(
+        s: SessionInfo,
+        agent: String,
+        profile: String = "",
+        model: String = "",
+        effort: String = "",
+        budgetTokens: Int = 0,
+        note: String = "",
+    ): SwitchSessionAgentResult {
+        val req = SwitchSessionAgent.newBuilder()
+            .setNodeId(s.nodeId)
+            .setSessionId(s.id)
+            .setAgent(agent)
+            .setProfile(profile)
+            .setModel(model)
+            .setEffort(effort)
+            .setBudgetTokens(budgetTokens)
+            .setNote(note)
+            .build()
+        val result = daemon.switchSessionAgent(req)
+        refreshSessions()
+        return result
+    }
+
+    /** Restarts an exited or sleeping session in place (revision 61). */
+    suspend fun resumeSession(s: SessionInfo): SessionInfo {
+        val resumed = daemon.resumeSession(s.nodeId, s.id)
+        refreshSessions()
+        return resumed
+    }
+
+    /** Sends a user message into a session's agent inbox (revision 83). */
+    suspend fun sendAgentMessage(node: String, sessionId: String, text: String): AgentMessage =
+        daemon.sendAgentMessage(node, sessionId, text)
+
+    /** Streams inter-agent messages for a session (revision 83). */
+    fun watchMessages(node: String, sessionId: String, afterId: Long = 0L): Flow<SessionMessages> =
+        daemon.watchMessages(node, sessionId, afterId)
+
+    /** Lists live OS processes spawned by a session (revision 84). */
+    suspend fun listSessionProcesses(s: SessionInfo): SessionProcesses =
+        daemon.listSessionProcesses(s.nodeId, listOf(s.id))
+
+    /** Stops a child process running under a session (revision 84). */
+    suspend fun killSessionProcess(s: SessionInfo, pid: Int): KillSessionProcessResult =
+        daemon.killSessionProcess(s.nodeId, s.id, pid)
+
+    /** Lists resolved Meta Prompts v2 for a project/session (revision 79). */
+    suspend fun listMetaPrompts(node: String, sessionId: String = "", projectDir: String = ""): MetaPrompts =
+        daemon.listMetaPrompts(node, sessionId, projectDir)
+
+    /** Executes a Meta Prompt v2 on its node, streaming progress events (revision 79). */
+    fun runMetaPrompt(req: RunMetaPrompt): Flow<MetaPromptEvent> = daemon.runMetaPrompt(req)
+
     /** Lists routines and recent runs on [node] (revision 53). */
     suspend fun listRoutines(node: String, runs: Int = 20): Routines =
         daemon.listRoutines(node, runs)
@@ -739,6 +804,24 @@ class Mesh(
     /** Whether both this device's connected daemon and [node] support verified-anchor BranchSessionFromTurn (revision 78). */
     fun supportsBranchSession(node: String): Boolean =
         nodeSupportsRevision(_self.value, _nodes.value, node, REVISION_BRANCH_SESSION)
+
+    /** Whether [node] supports mid-session agent handoff via SwitchSessionAgent (revision 60). */
+    fun supportsSwitchAgent(node: String): Boolean = revision(node) >= REVISION_AGENT_HANDOFF
+
+    /** Whether [node] supports restarting exited/sleeping sessions via ResumeSession (revision 61). */
+    fun supportsResumeSession(node: String): Boolean = revision(node) >= REVISION_RESUME_SESSION
+
+    /** Whether [node] supports Meta Prompts v2 (revision 79). */
+    fun supportsMetaPrompts(node: String): Boolean = revision(node) >= REVISION_META_PROMPTS
+
+    /** Whether [node] supports WatchMessages & SendAgentMessage (revision 83). */
+    fun supportsSessionMessages(node: String): Boolean = revision(node) >= REVISION_SESSION_MESSAGES
+
+    /** Whether [node] supports ListSessionProcesses & KillSessionProcess (revision 84). */
+    fun supportsSessionProcesses(node: String): Boolean = revision(node) >= REVISION_SESSION_PROCESSES
+
+    /** Whether [node] supports Queue vs Steer mid-turn submission (revision 88). */
+    fun supportsQueueSteer(node: String): Boolean = revision(node) >= REVISION_QUEUE_STEER
 
     /** Whether both this device's connected daemon and [node] support legacy OMP RPC actions (revision 75). */
     fun supportsOmpRpcControls(node: String): Boolean =
@@ -1030,6 +1113,12 @@ class Mesh(
         /** Side questions (/btw) without interrupting turns (protocol.RevisionSideQuestion). */
         const val REVISION_SIDE_QUESTION = 59L
 
+        /** Mid-session agent handoff via SwitchSessionAgent (protocol.RevisionAgentHandoff). */
+        const val REVISION_AGENT_HANDOFF = 60L
+
+        /** In-place restart of exited/sleeping sessions via ResumeSession (protocol.RevisionResumeSession). */
+        const val REVISION_RESUME_SESSION = 61L
+
         /** Secrets an agent asks for, typed into a card and sealed to its daemon (protocol.RevisionSecretPrompt). */
         const val REVISION_SECRET_PROMPT = 62L
 
@@ -1041,6 +1130,18 @@ class Mesh(
 
         /** Verified-anchor non-destructive session branching from any prior user turn (protocol.RevisionBranchSession). */
         const val REVISION_BRANCH_SESSION = 78L
+
+        /** Meta Prompts v2 listing and streaming execution (protocol.RevisionMetaPrompts). */
+        const val REVISION_META_PROMPTS = 79L
+
+        /** Streaming session messages & SendAgentMessage (protocol.RevisionSessionMessages). */
+        const val REVISION_SESSION_MESSAGES = 83L
+
+        /** Session process inspection & kill (protocol.RevisionSessionProcesses). */
+        const val REVISION_SESSION_PROCESSES = 84L
+
+        /** Mid-turn Queue vs Steer submission (protocol.RevisionQueueSteer). */
+        const val REVISION_QUEUE_STEER = 88L
 
         /** How a node's link stands, as Node.link says (protocol.Link*). */
         const val LINK_LINKING = "linking"

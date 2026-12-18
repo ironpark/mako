@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -62,11 +63,15 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -124,9 +129,11 @@ import dev.ironpark.mako.v2.HostSendPrompt
 import dev.ironpark.mako.v2.HostSetDraft
 import dev.ironpark.mako.v2.HostState
 import dev.ironpark.mako.v2.Question
+import dev.ironpark.mako.v2.RunMetaPrompt
 import dev.ironpark.mako.v2.ScreenDialog
 import dev.ironpark.mako.v2.SessionAction
 import dev.ironpark.mako.v2.SessionInfo
+import dev.ironpark.mako.v2.SubmitMode
 import dev.ironpark.mako.v2.SubscribeSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -212,6 +219,13 @@ internal fun SessionScreen(
     }
     val canSessionHost = remember(nodes, node) { mesh.supportsSessionHost(node) }
     val canRepoTrust = remember(nodes, node) { mesh.supportsRepoTrust(node) }
+    val canSwitchAgent = remember(nodes, node, session?.agent) {
+        session != null && session.agent != "shell" && mesh.supportsSwitchAgent(node)
+    }
+    val canResume = remember(nodes, node) { mesh.supportsResumeSession(node) }
+    val canProcesses = remember(nodes, node) { mesh.supportsSessionProcesses(node) }
+    val canMetaPrompts = remember(nodes, node) { mesh.supportsMetaPrompts(node) }
+    val canSteer = remember(nodes, node) { mesh.supportsQueueSteer(node) }
 
     // Mark session attention as seen across the mesh while this screen is visible.
     LaunchedEffect(lifecycle, session?.id, session?.attentionSeq, session?.seenSeq, canSee) {
@@ -455,6 +469,10 @@ internal fun SessionScreen(
     }
     var renaming by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
+    var switchingAgent by remember { mutableStateOf(false) }
+    var inspectingProcesses by remember { mutableStateOf(false) }
+    var metaPromptRunning by remember(node, id) { mutableStateOf<String?>(null) }
+    var metaPromptJob by remember(node, id) { mutableStateOf<Job?>(null) }
     var fits by remember { mutableIntStateOf(0) } // asked to fit the session to the pane, so many times
     val approvalId = session?.approval?.id.orEmpty()
     var approvalExpanded by remember(approvalId) { mutableStateOf(false) }
@@ -493,6 +511,14 @@ internal fun SessionScreen(
                 onClick = { close(); openSideQuestion() },
             )
         }
+        if (canSwitchAgent && session != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.switch_agent_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null) },
+                enabled = session.state == "running",
+                onClick = { close(); switchingAgent = true },
+            )
+        }
         if (canForkTip && session != null) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.fork_conversation)) },
@@ -529,6 +555,14 @@ internal fun SessionScreen(
             leadingIcon = { Icon(Icons.Outlined.Groups, null) },
             enabled = session != null && session.project.isNotEmpty() && mesh.readsProjectAgents(node),
             onClick = { close(); onAgents(session?.project.orEmpty()) })
+        if (canProcesses && session != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.processes_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.Memory, null) },
+                enabled = session.state == "running",
+                onClick = { close(); inspectingProcesses = true },
+            )
+        }
         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.subtleDivider)
         MenuSectionHeader(stringResource(R.string.menu_session))
         if (onPin != null) DropdownMenuItem(text = { Text(stringResource(if (pinned) R.string.unpin else R.string.pin_to_top)) },
@@ -544,6 +578,16 @@ internal fun SessionScreen(
                 scope.launch { pager.animateScrollToPage(terminalPage) }
                 fits++
             })
+        if (canResume && session != null && session.ended()) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.resume_session_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
+                onClick = {
+                    close()
+                    act { mesh.resumeSession(session) }
+                },
+            )
+        }
         DropdownMenuItem(
             text = { Text(stringResource(R.string.sleep_session_menu)) },
             leadingIcon = { Icon(Icons.Outlined.Bedtime, null) },
@@ -563,7 +607,7 @@ internal fun SessionScreen(
     }
     // Over its terminal the session's header and bar are dark with it, and the system's bars read light.
     val terminalText = rememberTerminalText()
-    val systemDark = isSystemInDarkTheme()
+    val systemDark = LocalMakoDark.current
     val darkChrome = onTerminalPage
     val chrome by animateColorAsState(if (darkChrome) TerminalGround else MaterialTheme.colorScheme.surface, tween(180), label = "chrome")
     val hostView = LocalView.current
@@ -852,49 +896,179 @@ internal fun SessionScreen(
                             )
                         }
                     }
+                    AnimatedVisibility(
+                        visible = metaPromptRunning != null,
+                        enter = MakoMotion.cardEnter,
+                        exit = MakoMotion.cardExit,
+                    ) {
+                        val status = metaPromptRunning.orEmpty()
+                        if (status.isNotEmpty()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        status,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = {
+                                        metaPromptJob?.cancel()
+                                        metaPromptJob = null
+                                        metaPromptRunning = null
+                                    }) {
+                                        Text(stringResource(R.string.cancel))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = canResume && session.ended(),
+                        enter = MakoMotion.cardEnter,
+                        exit = MakoMotion.cardExit,
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(14.dp),
+                            border = MakoColors.cardBorderStroke,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.session_ended_banner),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                    Text(
+                                        stringResource(R.string.session_ended_resume_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Button(onClick = { act { mesh.resumeSession(session) } }) {
+                                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.resume_session_menu))
+                                }
+                            }
+                        }
+                    }
                     val activeSuggestion = if (promptSuggestion.isNotEmpty() && promptSuggestion != dismissedSuggestion) promptSuggestion else ""
                     val queued = hostState?.queue?.itemsList.orEmpty()
+                    suspend fun submitPrompt(text: String, submitMode: SubmitMode = SubmitMode.SUBMIT_MODE_UNSPECIFIED) {
+                        val now = System.currentTimeMillis()
+                        val msgId = ++pendingSeq
+                        pendingMessages = notePending(pendingMessages, latestMessages, text, nowMs = now, id = msgId)
+                        sendingPrompt = true
+                        try {
+                            if (canSessionHost) {
+                                val seq = sendAttempt.seqFor(text)
+                                mesh.daemon.sessionAction(
+                                    SessionAction.newBuilder()
+                                        .setNodeId(node)
+                                        .setSessionId(id)
+                                        .setClientId(clientId)
+                                        .setClientSeq(seq)
+                                        .setSendPrompt(
+                                            HostSendPrompt.newBuilder()
+                                                .setText(text)
+                                                .setQueue(false)
+                                                .setClearDraft(true)
+                                                .setKeys(ByteString.copyFromUtf8("\r"))
+                                                .setSubmitMode(submitMode)
+                                                .build(),
+                                        )
+                                        .build(),
+                                )
+                                sendAttempt.onSuccess()
+                            } else if (canSend) {
+                                mesh.send(session, text, keys = "\r")
+                            } else {
+                                term.submit(text)
+                            }
+                            submitted(text)
+                        } catch (e: Throwable) {
+                            if (canSessionHost) sendAttempt.onError(e)
+                            if (e is MakoException && e.code == MakoException.DELIVERY_UNCERTAIN) submitted(text)
+                            pendingMessages = pendingMessages.filterNot { it.id == msgId }
+                            throw e
+                        } finally {
+                            sendingPrompt = false
+                        }
+                    }
                     Composer(
                         mesh = mesh, session = session, text = draft, onText = ::editDraft,
                         onSend = { text ->
-                            val now = System.currentTimeMillis()
-                            val msgId = ++pendingSeq
-                            pendingMessages = notePending(pendingMessages, latestMessages, text, nowMs = now, id = msgId)
-                            sendingPrompt = true
-                            try {
-                                if (canSessionHost) {
-                                    val seq = sendAttempt.seqFor(text)
-                                    mesh.daemon.sessionAction(
-                                        SessionAction.newBuilder()
-                                            .setNodeId(node)
-                                            .setSessionId(id)
-                                            .setClientId(clientId)
-                                            .setClientSeq(seq)
-                                            .setSendPrompt(
-                                                HostSendPrompt.newBuilder()
-                                                    .setText(text)
-                                                    .setQueue(false)
-                                                    .setClearDraft(true)
-                                                    .setKeys(ByteString.copyFromUtf8("\r"))
-                                                    .build(),
-                                            )
-                                            .build(),
-                                    )
-                                    sendAttempt.onSuccess()
-                                } else if (canSend) {
-                                    mesh.send(session, text, keys = "\r")
-                                } else {
-                                    term.submit(text)
-                                }
+                            val trimmed = text.trim()
+                            if (canSwitchAgent && (trimmed == "/switch" || trimmed.startsWith("/switch "))) {
                                 submitted(text)
-                            } catch (e: Throwable) {
-                                if (canSessionHost) sendAttempt.onError(e)
-                                if (e is MakoException && e.code == MakoException.DELIVERY_UNCERTAIN) submitted(text)
-                                pendingMessages = pendingMessages.filterNot { it.id == msgId }
-                                throw e
-                            } finally {
-                                sendingPrompt = false
+                                switchingAgent = true
+                                return@Composer
                             }
+                            val metaCall = if (canMetaPrompts) parseMetaPromptInvocation(trimmed) else null
+                            if (metaCall != null) {
+                                submitted(text)
+                                metaPromptJob?.cancel()
+                                metaPromptRunning = resources.getString(R.string.meta_prompt_running, metaCall.first)
+                                metaPromptJob = scope.launch {
+                                    try {
+                                        var finalOutput = ""
+                                        var finalMode = "prompt"
+                                        mesh.runMetaPrompt(
+                                            RunMetaPrompt.newBuilder()
+                                                .setNodeId(node)
+                                                .setSessionId(id)
+                                                .setProjectDir(session.project)
+                                                .setName(metaCall.first)
+                                                .setArgs(metaCall.second)
+                                                .build(),
+                                        ).collect { ev ->
+                                            if (ev.message.isNotBlank()) metaPromptRunning = ev.message
+                                            if (ev.done) {
+                                                finalOutput = ev.output
+                                                finalMode = ev.mode.ifBlank { "prompt" }
+                                            }
+                                        }
+                                        metaPromptRunning = null
+                                        if (finalMode == "prompt" && finalOutput.isNotBlank()) {
+                                            submitPrompt(finalOutput)
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                resources.getString(R.string.meta_prompt_done, metaCall.first),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    } catch (e: CancellationException) {
+                                        metaPromptRunning = null
+                                        throw e
+                                    } catch (e: Throwable) {
+                                        metaPromptRunning = null
+                                        Toast.makeText(
+                                            context,
+                                            e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
+                                return@Composer
+                            }
+                            submitPrompt(text)
                         },
                         onInterrupt = { if (canSend) act { mesh.send(session, keys = "\u001b") } else term.send("\u001b") },
                         onOpen = { path -> onFile(ChatLink.File(path)) },
@@ -932,6 +1106,7 @@ internal fun SessionScreen(
                                                 .setQueue(true)
                                                 .setClearDraft(true)
                                                 .setKeys(ByteString.copyFromUtf8("\r"))
+                                                .setSubmitMode(if (canSteer) SubmitMode.SUBMIT_MODE_QUEUE else SubmitMode.SUBMIT_MODE_UNSPECIFIED)
                                                 .build(),
                                         )
                                         .build(),
@@ -945,6 +1120,11 @@ internal fun SessionScreen(
                                 sendingPrompt = false
                             }
                         }) else null,
+                        canSteer = canSessionHost && canSteer,
+                        onSteer = if (canSessionHost && canSteer) ({ text ->
+                            submitPrompt(text, SubmitMode.SUBMIT_MODE_STEER)
+                        }) else null,
+                        canMetaPrompts = canMetaPrompts,
                         canSideQuestion = canSideQuestion,
                         onSideQuestion = if (canSideQuestion) ({ q -> openSideQuestion(q) }) else null,
                     )
@@ -1028,6 +1208,30 @@ internal fun SessionScreen(
 
     if (renaming && session != null) RenameDialog(mesh, session, onDismiss = { renaming = false })
     if (stopping && session != null) StopDialog(session, onDismiss = { stopping = false }) { act { mesh.closeSession(session) } }
+    if (switchingAgent && session != null) {
+        val currentNode = nodes.firstOrNull { it.id == node } ?: selfNode?.takeIf { it.id == node }
+        SwitchAgentDialog(
+            mesh = mesh,
+            session = session,
+            node = currentNode,
+            onDismiss = { switchingAgent = false },
+            onSwitched = { res ->
+                switchingAgent = false
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.switch_agent_done, res.session.agent.ifBlank { session.agent }),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
+    }
+    if (inspectingProcesses && session != null) {
+        SessionProcessesDialog(
+            mesh = mesh,
+            session = session,
+            onDismiss = { inspectingProcesses = false },
+        )
+    }
     if (goalEditorOpen && session != null && (session.canEditGoal(canGoal) || session.canSetGoal(canGoal, supportsBranch))) {
         val active = session.goal.isActiveGoal()
         GoalEditorDialog(
