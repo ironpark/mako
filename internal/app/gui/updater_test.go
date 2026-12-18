@@ -198,23 +198,42 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 		t.Fatalf("release = %+v, want 0.19.0", rel)
 	}
 
-	// 2. Download and verify Ed25519 signature.
-	ctrl.Download()
-	probeUntil(t, p, "update downloaded and verified", func() bool {
-		return signal.Peek(ctrl.Phase) == updater.PhaseReadyToInstall
+	// 2. Switching UpdateChannel to beta switches the live controller in place and discovers 0.20.0-beta.1.
+	signal.Update(m.Prefs, func(pr prefs) prefs {
+		pr.UpdateChannel = updateChannelBeta
+		return pr
 	})
-	upd := signal.Peek(ctrl.Downloaded)
+	p.Frame()
+	betaCtrl := m.updaterController()
+	if betaCtrl != ctrl {
+		t.Fatal("switching update channel recreated updater controller instead of using live SetChannel")
+	}
+	if got := betaCtrl.Channel(); got != updateChannelBeta {
+		t.Fatalf("updater channel = %q, want %q", got, updateChannelBeta)
+	}
+	betaCtrl.CheckNow()
+	probeUntil(t, p, "beta update available", func() bool {
+		rel := signal.Peek(betaCtrl.Release)
+		return signal.Peek(betaCtrl.Phase) == updater.PhaseAvailable && rel != nil && rel.DisplayVersion() == "0.20.0-beta.1"
+	})
+
+	// 3. Download and verify Ed25519 signature.
+	betaCtrl.Download()
+	probeUntil(t, p, "update downloaded and verified", func() bool {
+		return signal.Peek(betaCtrl.Phase) == updater.PhaseReadyToInstall
+	})
+	upd := signal.Peek(betaCtrl.Downloaded)
 	if upd == nil || !upd.Verified {
 		t.Fatalf("downloaded update = %+v, want Verified=true", upd)
 	}
 
-	// 3. Install stops the local daemon (keeping sessions) BEFORE applying the update,
+	// 4. Install stops the local daemon (keeping sessions) BEFORE applying the update,
 	// and calls quitForUpdate so shutdown does not double-stop or kill sessions.
 	signal.Update(m.Prefs, func(pr prefs) prefs {
 		pr.DaemonOnQuit = daemonOnQuitStopAll
 		return pr
 	})
-	ctrl.Install()
+	betaCtrl.Install()
 	probeUntil(t, p, "update applied and quitForUpdate called", func() bool {
 		return applyCompleted.Load() && m.chrome.quitting
 	})
@@ -233,27 +252,6 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 	}
 	if gotStops[0].KillSessions {
 		t.Fatal("BeforeInstall stopped daemon with KillSessions=true, want false so sessions survive upgrade")
-	}
-
-	// 4. Switching UpdateChannel to beta switches the live controller in place and discovers 0.20.0-beta.1.
-	signal.Update(m.Prefs, func(pr prefs) prefs {
-		pr.UpdateChannel = updateChannelBeta
-		return pr
-	})
-	p.Frame()
-	betaCtrl := m.updaterController()
-	if betaCtrl != ctrl {
-		t.Fatal("switching update channel recreated updater controller instead of using live SetChannel")
-	}
-	if got := betaCtrl.Channel(); got != updateChannelBeta {
-		t.Fatalf("updater channel = %q, want %q", got, updateChannelBeta)
-	}
-	betaCtrl.CheckNow()
-	probeUntil(t, p, "beta update available", func() bool {
-		return signal.Peek(betaCtrl.Phase) == updater.PhaseAvailable
-	})
-	if rel := signal.Peek(betaCtrl.Release); rel == nil || rel.DisplayVersion() != "0.20.0-beta.1" {
-		t.Fatalf("beta release = %+v, want 0.20.0-beta.1", rel)
 	}
 }
 
