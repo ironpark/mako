@@ -84,22 +84,15 @@ func latticeJoin(a, b string) string {
 //     SSH agent access is granted only when both inherited floor and target allow it.
 //   - When o.NoTools is true, workspace-ssh is tightened to workspace.
 func For(o SandboxOrigin, configured string) string {
-	configured = NormalizeFloor(configured)
-
-	// 1. Base mode from Prior vs configured.
-	var base string
+	base := NormalizeFloor(configured)
 	switch {
 	case o.PriorPreserved:
 		base = NormalizeFloor(o.Prior)
-	case o.PriorSwitch:
-		base = latticeJoin(o.Prior, configured)
-	case o.Prior != "":
-		base = agentspec.InheritedSandbox(NormalizeFloor(o.Prior), configured)
-	default:
-		base = configured
+	case !o.PriorSwitch && o.Prior != "":
+		base = agentspec.InheritedSandbox(NormalizeFloor(o.Prior), base)
 	}
 
-	// 2. Fold all non-empty external floors monotonically using InheritedSandbox.
+	// Fold all non-empty external floors monotonically using InheritedSandbox.
 	floor := ""
 	foldFloor := func(m string) {
 		m = NormalizeFloor(m)
@@ -119,8 +112,12 @@ func For(o SandboxOrigin, configured string) string {
 	foldFloor(o.FolderTaint)
 	foldFloor(o.PluginFloor)
 
-	// 3. Apply combined floor against base via agentspec.InheritedSandbox.
+	// Evaluate the target against external floors before ratcheting a switch.
+	// Prior SSH access cannot supply a missing opt-in from the new target.
 	mode := agentspec.InheritedSandbox(floor, base)
+	if o.PriorSwitch && !o.PriorPreserved {
+		mode = latticeJoin(o.Prior, mode)
+	}
 	if o.NoTools && mode == agentspec.SandboxWorkspaceSSH {
 		mode = agentspec.SandboxWorkspace
 	}

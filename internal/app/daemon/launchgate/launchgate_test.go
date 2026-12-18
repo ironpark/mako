@@ -7,6 +7,23 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 )
 
+func TestSwitchCannotGrantSSHThroughAnExternalFloor(t *testing.T) {
+	const ssh = agentspec.SandboxWorkspaceSSH
+	switching := SandboxOrigin{Prior: ssh, PriorSwitch: true}
+	if got := For(switching, ""); got != ssh {
+		t.Fatalf("switch without external floors = %q, want prior %q", got, ssh)
+	}
+	plugin := SandboxOrigin{PluginFloor: ssh}
+	for _, origin := range []SandboxOrigin{Merge(plugin, switching), Merge(switching, plugin)} {
+		if got := For(origin, ""); got != agentspec.SandboxWorkspace {
+			t.Fatalf("target without SSH opt-in = %q, want workspace", got)
+		}
+		if got := For(origin, ssh); got != ssh {
+			t.Fatalf("target with SSH opt-in = %q, want %q", got, ssh)
+		}
+	}
+}
+
 func strictness(m string) int {
 	switch NormalizeFloor(m) {
 	case "":
