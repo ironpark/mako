@@ -18,6 +18,12 @@ func TestPaletteOpensExtensions(t *testing.T) {
 	if _, ok := p.Find(label); !ok {
 		t.Fatal("the palette lists no Extensions")
 	}
+	// The unfiltered palette can list Extensions below the visible rows.
+	signal.Set(m.pickers.PaletteQuery, T("Extensions…"))
+	p.Frame()
+	if row, ok := p.Find(label); !ok || row.Rect.Empty() {
+		t.Fatal("Extensions is not visible after filtering")
+	}
 	p.Tap(label)
 	p.Frame()
 	if signal.Peek(m.pickers.PaletteOpen) || !signal.Peek(m.ext.Open) {

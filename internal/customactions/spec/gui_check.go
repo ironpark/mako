@@ -121,6 +121,7 @@ type strictGUIPrefs struct {
 	Notify                  bool                        `json:"notify"`
 	SleepIdle               bool                        `json:"sleep_idle"`
 	OpenView                string                      `json:"open_view"`
+	OpenLinksIn             string                      `json:"open_links_in,omitempty"`
 	SleepAfter              int                         `json:"sleep_after"`
 	Tray                    bool                        `json:"tray"`
 	HideDock                bool                        `json:"hide_dock"`
@@ -209,6 +210,16 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 			Field:   "daemon_on_quit",
 			Line:    findKeyLine(data, "daemon_on_quit"),
 			Message: fmt.Sprintf("invalid daemon_on_quit %q (want keep, ask, stop, or stop_all)", gp.DaemonOnQuit),
+		})
+	}
+
+	switch gp.OpenLinksIn {
+	case "", "loopback-only", "in-app", "external":
+	default:
+		diags = append(diags, Diagnostic{
+			Field:   "open_links_in",
+			Line:    findKeyLine(data, "open_links_in"),
+			Message: fmt.Sprintf("invalid open_links_in %q (want loopback-only, in-app, or external)", gp.OpenLinksIn),
 		})
 	}
 

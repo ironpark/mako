@@ -325,6 +325,7 @@ func TestOpenWebPolicyAndFailClosedRemoteLoopback(t *testing.T) {
 
 func TestWebTabChromeAndCertPromptInProbe(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
 	m := newModel(config.Default(), "")
 	m.post = func(fn func()) { fn() }
 

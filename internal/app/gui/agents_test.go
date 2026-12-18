@@ -143,6 +143,17 @@ func TestTheAgentsListUnfoldsOneAgent(t *testing.T) {
 		if !ok {
 			t.Fatalf("no line for %s:\n%s", name, p.Semantics().String())
 		}
+		// Expanding an editor can push the next agent below the viewport.
+		for i := 0; i < 10 && b.Rect.Empty(); i++ {
+			p.Scroll(ggui.Pt(380, 1200), ggui.Pt(0, -120))
+			b, ok = p.Semantics().Find(ggui.RoleButton, Tf("%s settings", name))
+			if !ok {
+				t.Fatalf("lost %s while scrolling", name)
+			}
+		}
+		if b.Rect.Empty() {
+			t.Fatalf("%s settings stayed outside the viewport", name)
+		}
 		p.Click(b.Rect.Origin.Add(ggui.Pt(20, b.Rect.Size.H/2)))
 		p.Frame()
 	}

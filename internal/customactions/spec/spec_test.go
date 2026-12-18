@@ -94,6 +94,7 @@ mako.every("5m", () => {});
 	goodGUI := []byte(`{
   "theme": "dark",
   "daemon_mode": "embedded",
+  "open_links_in": "in-app",
   "shortcuts": {
     "command_palette": "cmd+k",
     "action:deploy": "cmd+shift+y"
@@ -108,6 +109,10 @@ mako.every("5m", () => {});
 }`)
 	if diags := spec.CheckGUIJSON(goodGUI); len(diags) != 0 {
 		t.Fatalf("expected valid gui.json, got %v", diags)
+	}
+
+	if diags := spec.CheckGUIJSON([]byte(`{"open_links_in":"bogus"}`)); len(diags) != 1 || diags[0].Field != "open_links_in" {
+		t.Fatalf("expected open_links_in error, got %v", diags)
 	}
 
 	badDaemonMode := []byte(`{"daemon_mode": "bogus"}`)
