@@ -275,10 +275,6 @@ func (d *Daemon) autoNameSessions() bool {
 	return d.followed().autoNameSessions
 }
 
-func (d *Daemon) agentMCPMode() string {
-	return d.followed().agentMCPMode
-}
-
 // contextServers are the MCP servers configured now.
 func (d *Daemon) contextServers() map[string]mcp.Server {
 	return d.followed().servers

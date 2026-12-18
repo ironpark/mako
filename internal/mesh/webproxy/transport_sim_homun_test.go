@@ -59,16 +59,15 @@ type webProxyDSTHarness struct {
 	inFlight          []chan webProxyDSTResult
 	nextReqOrd        int
 
-	okTarget3000   int
-	okTarget4000   int
-	okExternal     int
-	okConnect      int
-	got407         int
-	got403         int
-	got502OrErr    int
-	sawDisconnect  bool
-	sawAllowPort   bool
-	sawNetworkDrop bool
+	okTarget3000  int
+	okTarget4000  int
+	okExternal    int
+	okConnect     int
+	got407        int
+	got403        int
+	got502OrErr   int
+	sawDisconnect bool
+	sawAllowPort  bool
 
 	target3000Hits atomic.Int64
 	target4000Hits atomic.Int64
