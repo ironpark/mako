@@ -93,6 +93,7 @@ type trustHost interface {
 	hostCtx() context.Context
 	isClosed() bool
 	getControl(p PeerID) *ctrlSession
+	inboundReady(sess *ctrlSession)
 	closePeerSession(p PeerID, sess *ctrlSession)
 	shutInbound(p PeerID)
 	shutTrusted(p PeerID)
@@ -947,6 +948,9 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 			}
 		}
 		return
+	}
+	if t.host != nil && activeSess != nil && !activeSess.outbound {
+		t.host.inboundReady(activeSess)
 	}
 	if !info.Trusts {
 		if !info.TrustedBy {

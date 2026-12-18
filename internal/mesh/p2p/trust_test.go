@@ -67,6 +67,7 @@ func (f *fakeTrustHost) setControl(p PeerID, sess *ctrlSession) {
 		f.ctrls[p] = sess
 	}
 }
+func (f *fakeTrustHost) inboundReady(*ctrlSession) {}
 func (f *fakeTrustHost) closePeerSession(p PeerID, sess *ctrlSession) {
 	f.mu.Lock()
 	if f.ctrls[p] == sess {

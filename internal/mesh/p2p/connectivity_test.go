@@ -1030,12 +1030,12 @@ func TestSingleflightHintProbePeerAddrAndI2PUpgrade(t *testing.T) {
 	letIn(t, upPeer, upHost)
 
 	// Simulate an outbound session currently on i2p by calling runI2PUpgrade with a real
-	// LAN upgrade dial via dialUpgradeFunc.
+	// LAN upgrade dial via dialLegsFunc.
 	var upgradeAttempts atomic.Int32
 	var gotLegs []ivnp.DialLeg
 	var legsMu sync.Mutex
 	upHost.networkNames = []string{lanNetworkName, ivnp.NetworkNameIVNP, ivnp.NetworkNamePublicI2P}
-	upHost.dialUpgradeFunc = func(dctx context.Context, target PeerID, legs []ivnp.DialLeg, addr string) (net.Conn, error) {
+	upHost.dialLegsFunc = func(dctx context.Context, target PeerID, legs []ivnp.DialLeg, addr string) (net.Conn, error) {
 		legsMu.Lock()
 		gotLegs = append([]ivnp.DialLeg(nil), legs...)
 		legsMu.Unlock()

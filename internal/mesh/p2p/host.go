@@ -52,6 +52,10 @@ const (
 	lanNetworkName = "lan"
 	lanNetworkID   = 109
 
+	// Bound a fresh LAN stream handshake even if the control stream is
+	// healthy. Leave the rest of the caller's deadline for normal routing.
+	lanStreamTimeout = time.Second
+
 	// migrationDomainName identifies the trust-boundary-safe roaming domain
 	// joining lan, the dedicated mesh and ivnp_net, whichever are on.
 	migrationDomainName = "device-mesh"
@@ -316,7 +320,7 @@ type Host struct {
 	netRetryChanges       []NetworkChange
 	netWatchStop          func()
 	notifyNetChangeFunc   func(context.Context, NetworkChange) error
-	dialUpgradeFunc       func(context.Context, PeerID, []ivnp.DialLeg, string) (net.Conn, error)
+	dialLegsFunc          func(context.Context, PeerID, []ivnp.DialLeg, string) (net.Conn, error)
 
 	admittedLANMu  sync.RWMutex
 	admittedLANIPs map[netip.Addr]struct{}
@@ -1713,11 +1717,20 @@ func (h *Host) isAdmittedLANIP(ip netip.Addr) bool {
 	return ok
 }
 
-func (h *Host) lanPeerAdmission(_ context.Context, peer ivnp.PeerAdmission) error {
+// IVNP invokes admission both for sockets and synchronously during RouterInfo
+// import. Only the latter has no socket address. Bind that approval to the exact
+// signed record validated against the probe, never to the peer in general.
+type lanImportKey struct{}
+
+func (h *Host) lanPeerAdmission(ctx context.Context, peer ivnp.PeerAdmission) error {
 	if h.allowLoopback {
 		return nil
 	}
 	if peer.RemoteAddr == nil {
+		raw, _ := ctx.Value(lanImportKey{}).([]byte)
+		if !peer.Inbound && len(raw) > 0 && bytes.Equal(raw, peer.RouterInfo.Bytes()) {
+			return nil
+		}
 		return fmt.Errorf("%w: invalid LAN peer address", ivnp.ErrPeerDenied)
 	}
 	var ip netip.Addr
@@ -1775,6 +1788,7 @@ func (h *Host) ImportLANRouterInfoFrom(ctx context.Context, raw []byte, probedAd
 	if err := validateProbedRouterInfo(raw, probedAddr, probedIP, h.allowLoopback); err != nil {
 		return err
 	}
+	ctx = context.WithValue(ctx, lanImportKey{}, raw)
 	if _, err := router.ImportRouterInfo(ctx, lanNetworkName, raw); err != nil {
 		return err
 	}
@@ -2606,11 +2620,30 @@ func (h *Host) Open(ctx context.Context, id string, addrs []string) (*Stream, er
 	if !p.TrustedBy {
 		return nil, ErrNotTrusted
 	}
-	conn, err := h.dest.DialStream(ctx, net.JoinHostPort(p.ID.String(), strconv.Itoa(portMako)))
+	conn, err := h.dialPeerStream(ctx, p.ID, portMako)
 	if err != nil {
 		return nil, err
 	}
 	return &Stream{Conn: conn, remote: p.ID}, nil
+}
+
+// Follow a working LAN control path before racing all networks for every
+// request. A one-leg schedule still allows the stream to migrate later.
+// Only stream establishment may be repeated, never an RPC or its payload.
+func (h *Host) dialPeerStream(ctx context.Context, id PeerID, port int) (net.Conn, error) {
+	addr := net.JoinHostPort(id.String(), strconv.Itoa(port))
+	if sess := h.getControl(id); sess != nil {
+		if info, ok := ivnp.ConnInfo(sess.conn); ok && info.Network == lanNetworkName {
+			local, cancel := context.WithTimeout(ctx, lanStreamTimeout)
+			conn, err := h.dialLegs(local, id, []ivnp.DialLeg{{Network: lanNetworkName}}, addr)
+			cancel()
+			if err == nil || ctx.Err() != nil {
+				return conn, err
+			}
+			h.logger().Debug("LAN stream dial failed, trying all networks", "peer", id, "port", port, "err", err)
+		}
+	}
+	return h.dest.DialStream(ctx, addr)
 }
 
 // Ensure links to peer id (importing local host:port hints in addrs when
@@ -2688,7 +2721,7 @@ func (h *Host) SendStateFor(ctx context.Context, id PeerID, requireTrust bool, d
 			case <-dialDone:
 			}
 		}()
-		conn, err := h.dest.DialStream(dialCtx, net.JoinHostPort(id.String(), strconv.Itoa(portState)))
+		conn, err := h.dialPeerStream(dialCtx, id, portState)
 		close(dialDone)
 		stopHost()
 		dialCancel()
@@ -3081,12 +3114,33 @@ func (h *Host) runControlDial(dialCtx context.Context, target PeerID, attempt *c
 			sess, err = existing, nil
 		}
 	}
-	attempt.sess, attempt.err = sess, err
-	if h.ctrlDialing[target] == attempt {
-		delete(h.ctrlDialing, target)
-	}
-	close(attempt.done)
+	h.finishControlDialLocked(target, attempt, sess, err)
 	h.ctrlMu.Unlock()
+}
+
+// An inbound handshake can finish while the preferred outbound stream is
+// still dialing. Release all callers once the inbound session is usable,
+// without waiting for the transport to acknowledge cancellation.
+func (h *Host) inboundReady(sess *ctrlSession) {
+	h.ctrlMu.Lock()
+	target := sess.remote
+	attempt := h.ctrlDialing[target]
+	if attempt == nil || h.ctrlPeers[target] != sess || sess.isClosed() {
+		h.ctrlMu.Unlock()
+		return
+	}
+	h.finishControlDialLocked(target, attempt, sess, nil)
+	h.ctrlMu.Unlock()
+	attempt.cancel()
+}
+
+func (h *Host) finishControlDialLocked(target PeerID, attempt *ctrlDialAttempt, sess *ctrlSession, err error) {
+	if h.ctrlDialing[target] != attempt {
+		return // already satisfied by an inbound session, or all callers left
+	}
+	delete(h.ctrlDialing, target)
+	attempt.sess, attempt.err = sess, err
+	close(attempt.done)
 }
 
 func isRetryableNetDBLookupErr(err error) bool {
@@ -3297,9 +3351,9 @@ func (h *Host) nonI2PDialLegs() []ivnp.DialLeg {
 	return legs
 }
 
-func (h *Host) dialNonI2P(ctx context.Context, target PeerID, legs []ivnp.DialLeg, addr string) (net.Conn, error) {
-	if h.dialUpgradeFunc != nil {
-		return h.dialUpgradeFunc(ctx, target, legs, addr)
+func (h *Host) dialLegs(ctx context.Context, target PeerID, legs []ivnp.DialLeg, addr string) (net.Conn, error) {
+	if h.dialLegsFunc != nil {
+		return h.dialLegsFunc(ctx, target, legs, addr)
 	}
 	if h.dest == nil {
 		return nil, errors.New("p2p: destination unavailable")
@@ -3359,7 +3413,7 @@ func (h *Host) runI2PUpgrade(sess *ctrlSession, nonI2PLegs []ivnp.DialLeg) {
 			h.importPeerHints(upgradeCtx, sess.remote, nil)
 		}
 		addr := net.JoinHostPort(sess.remote.String(), strconv.Itoa(portControl))
-		conn, err := h.dialNonI2P(upgradeCtx, sess.remote, nonI2PLegs, addr)
+		conn, err := h.dialLegs(upgradeCtx, sess.remote, nonI2PLegs, addr)
 		close(stopWatch)
 		upgradeCancel()
 		if err != nil {

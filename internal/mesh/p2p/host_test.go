@@ -844,6 +844,76 @@ func TestControlCloseCutsActiveInboundStreams(t *testing.T) {
 	}
 }
 
+func TestStalledLANStreamFallsBackBeforeRequestDeadline(t *testing.T) {
+	a, b := newHost(t), newHost(t)
+	letIn(t, b, a)
+	echo(b)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := a.Ensure(ctx, b.id.String(), b.Addrs()); err != nil {
+		t.Fatal(err)
+	}
+	// Only the fresh request stream stalls. The existing LAN control
+	// session remains healthy and the regular dial should still work.
+	stalled := false
+	a.dialLegsFunc = func(local context.Context, target PeerID, legs []ivnp.DialLeg, addr string) (net.Conn, error) {
+		if target != b.id || len(legs) != 1 || legs[0].Network != lanNetworkName {
+			t.Fatalf("unexpected preferred route to %s: %+v", target, legs)
+		}
+		stalled = true
+		<-local.Done()
+		return nil, local.Err()
+	}
+	if err := roundTrip(ctx, a, b, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !stalled {
+		t.Fatal("did not try the live control path")
+	}
+}
+
+func TestInboundHandshakeCompletesPendingDial(t *testing.T) {
+	a, b := newHost(t), newHost(t)
+	if a.id > b.id {
+		a, b = b, a
+	}
+	letIn(t, b, a)
+	echo(b)
+
+	// The smaller ID normally keeps dialing to break a simultaneous tie.
+	// Simulate a stuck transport while a real LAN connection arrives from b.
+	dialCtx, cancelDial := context.WithCancel(t.Context())
+	defer cancelDial()
+	attempt := &ctrlDialAttempt{done: make(chan struct{}), cancel: cancelDial}
+	a.ctrlMu.Lock()
+	a.ctrlDialing[b.id] = attempt
+	a.ctrlMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- a.Ensure(ctx, b.id.String(), nil) }()
+	waitFor(t, "outbound waiter", func() bool {
+		a.ctrlMu.Lock()
+		defer a.ctrlMu.Unlock()
+		return attempt.waiters == 1
+	})
+	if err := b.Ensure(ctx, a.id.String(), a.Addrs()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatalf("Ensure after inbound handshake: %v", err)
+	}
+	select {
+	case <-dialCtx.Done():
+	case <-ctx.Done():
+		t.Fatal("outbound dial still running")
+	}
+	if err := roundTrip(ctx, a, b, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Simultaneous outbound dials between two mutually trusted peers resolve
 // cleanly onto a single winning control session and serve request streams.
 func TestSimultaneousDialTieBreaking(t *testing.T) {
@@ -1164,6 +1234,48 @@ func TestRevokeDuringInFlightInboundHandshakeBlocks4243(t *testing.T) {
 		if _, err := makoConn.Read(buf); !errors.Is(err, ErrReset) {
 			t.Fatalf("revoked peer portMako read = %v, want ErrReset", err)
 		}
+	}
+}
+
+// LANOnly test hosts allow loopback and omit the production admission hook.
+// Exercise IVNP's actual import callback on an outbound-only client instead.
+func TestLANProbeAdmission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	addr := netip.MustParseAddrPort("192.168.1.10:4243")
+	server, err := ivnp.NewRouter(ctx, ivnp.NewRouterConfig(ivnp.NewDirectNetwork(
+		lanNetworkName, lanNetworkID, ivnp.WithDisableReseed(),
+		ivnp.WithListen(netip.MustParseAddrPort("127.0.0.1:0")),
+		ivnp.WithAdvertise(addr), ivnp.WithSharedPort(),
+	)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	raw, err := server.ExportLocalRouterInfo(lanNetworkName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := &Host{lanEnabled: true}
+	client, err := ivnp.NewRouter(ctx, ivnp.NewRouterConfig(ivnp.NewDirectNetwork(
+		lanNetworkName, lanNetworkID, ivnp.WithDisableReseed(), ivnp.WithOutboundOnly(),
+		ivnp.WithParticipation(ivnp.ParticipationClient), ivnp.WithPeerAdmission(h.lanPeerAdmission),
+	)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	h.routerPtr.Store(client)
+	if err := h.ImportLANRouterInfoFrom(ctx, raw, addr.String(), netip.MustParseAddr("192.168.1.11")); err == nil {
+		t.Fatal("accepted an address different from the probe socket")
+	}
+	if err := h.ImportLANRouterInfoFrom(ctx, raw, addr.String(), addr.Addr()); err != nil {
+		t.Fatalf("valid signed LAN probe rejected during IVNP import: %v", err)
+	}
+	// The successful probe grants no standing exemption to addressless imports.
+	if _, err := client.ImportRouterInfo(ctx, lanNetworkName, raw); !errors.Is(err, ivnp.ErrPeerDenied) {
+		t.Fatalf("unscoped import: got %v, want ErrPeerDenied", err)
 	}
 }
 
