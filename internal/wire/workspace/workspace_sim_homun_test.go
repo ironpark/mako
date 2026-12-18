@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ironpark/homun"
@@ -591,6 +592,7 @@ func (c *wsSimCluster) healAndConverge() error {
 
 	// 3. Reset all simulated node clocks back to wall time and heal any drifted stamps.
 	c.clk.ResetAll()
+	var catchUp time.Duration
 	for _, id := range c.nodeIDs {
 		n := c.nodes[id]
 		n.mu.Lock()
@@ -599,6 +601,20 @@ func (c *wsSimCluster) healAndConverge() error {
 		if healed && Heal(n.state, n.clock, physNow) {
 			n.mu.Unlock()
 			return fmt.Errorf("workspace.Heal was not idempotent on node %s", id)
+		}
+		// A fast peer may already hold a future stamp from another node.
+		// Heal only rewrites the author's copy. Other replicas can accept
+		// the retained copy once it enters the normal clock-drift window.
+		for stamp := range stamps(n.state) {
+			h := hlc(stamp)
+			if !crdt.Quarantined(h, physNow) {
+				continue
+			}
+			if h.NodeID == string(id) {
+				n.mu.Unlock()
+				return fmt.Errorf("node %s kept its own quarantined stamp after Heal", id)
+			}
+			catchUp = max(catchUp, time.Duration(h.WallTime-physNow)*time.Millisecond-crdt.MaxClockDrift)
 		}
 		n.mu.Unlock()
 		if healed && id == wsSimDriftedID {
@@ -609,6 +625,10 @@ func (c *wsSimCluster) healAndConverge() error {
 	}
 
 	// 4. Drain any pre-heal in-flight messages and run multiple full-state anti-entropy rounds.
+	if catchUp > 0 {
+		c.net.Advance(catchUp)
+		c.deliverAllDue()
+	}
 	for range 4 {
 		for _, id := range c.nodeIDs {
 			c.nodes[id].enqueueSend(wsSimSendReq{kind: wsGossipFull})
@@ -671,6 +691,22 @@ func (c *wsSimCluster) healAndConverge() error {
 	}
 
 	return nil
+}
+
+func TestWorkspaceGossipAfterTwoFastClocksReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newWsSimCluster()
+		defer c.close()
+		// Only nc, which is already ahead, can accept na's original write.
+		c.clk.JumpWall("na", crdt.MaxClockDrift+4*time.Second)
+		if got := c.applyViewDiffEdit(wsViewEditOp{Node: "na", SpaceID: "sp1", SpaceName: "Work"}); got != "diff-sent" {
+			t.Fatal(got)
+		}
+		c.deliverAllDue()
+		if err := c.healAndConverge(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestWorkspaceGossipDeterministicSimHomun(t *testing.T) {
