@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -124,6 +125,57 @@ private fun rememberThumbnail(files: ProjectFiles, path: String): Thumb {
     return thumb
 }
 
+@Composable
+private fun rememberWebThumbnail(url: String): Pair<Thumb, Boolean> {
+    val density = LocalDensity.current.density
+    val staticBadge = remember(url) { parseShieldsBadgeUrl(url) }
+    val key = "web\u0000$url"
+    var result by remember(key) {
+        val cached = thumbnails.get(key)
+        val isBadge = staticBadge != null || url.contains("shields.io", ignoreCase = true) || url.endsWith(".svg", ignoreCase = true)
+        mutableStateOf(
+            when {
+                cached != null -> Thumb.Ready(cached) to isBadge
+                staticBadge != null -> {
+                    val bmp = renderBadgeBitmap(staticBadge, density).asImageBitmap()
+                    thumbnails.put(key, bmp)
+                    Thumb.Ready(bmp) to true
+                }
+                else -> Thumb.Loading to isBadge
+            },
+        )
+    }
+    LaunchedEffect(key) {
+        if (result.first !is Thumb.Loading) return@LaunchedEffect
+        result = try {
+            thumbnailLoads[key.hashCode().mod(thumbnailLoads.size)].withLock {
+                thumbnails.get(key)?.let { return@withLock Thumb.Ready(it) to result.second }
+                val bytes = withContext(Dispatchers.IO) { fetchBounded(url, 4 shl 20) }
+                val asText = bytes.take(64 * 1024).toByteArray().toString(Charsets.UTF_8)
+                val badge = parseSvgBadge(asText)
+                if (badge != null) {
+                    val img = withContext(Dispatchers.Default) { renderBadgeBitmap(badge, density).asImageBitmap() }
+                    thumbnails.put(key, img)
+                    Thumb.Ready(img) to true
+                } else {
+                    val img = withContext(Dispatchers.Default) { decodeSampled(bytes, THUMB_PIXELS)?.asImageBitmap() }
+                    if (img != null) {
+                        thumbnails.put(key, img)
+                        Thumb.Ready(img) to false
+                    } else {
+                        Thumb.Missing to result.second
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Thumb.Missing to result.second
+        }
+    }
+    return result
+}
+
 /** Resolve pictures relative to the session, never the phone's filesystem. */
 internal class ChatPictures(
     val files: ProjectFiles, val project: String, val open: (String) -> Unit,
@@ -133,21 +185,35 @@ internal class ChatPictures(
         val dest = remember(link, project) { chatLink(link, project) } ?: return null
         val uri = LocalUriHandler.current
         val path = (dest as? ChatLink.File)?.path
-        val thumb = if (path != null && imageFile(path)) rememberThumbnail(files, path) else null
+        val webUrl = (dest as? ChatLink.Web)?.url?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        val (thumb, isBadge) = when {
+            path != null && imageFile(path) -> rememberThumbnail(files, path) to false
+            webUrl != null -> rememberWebThumbnail(webUrl)
+            else -> null to false
+        }
         val name = baseName(path ?: link)
         val tap = Modifier.clickable { if (path != null) open(path) else uri.openUri(link) }
         return if (thumb is Thumb.Ready) {
-            val shape = RoundedCornerShape(10.dp)
-            ImageData(
-                painter = BitmapPainter(thumb.image), contentDescription = name,
-                modifier = tap.widthIn(max = 320.dp).heightIn(max = 320.dp)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).clip(shape)
-                    .aspectRatio(thumb.image.width.toFloat() / thumb.image.height),
-                contentScale = ContentScale.Fit,
-            )
+            val ratio = (thumb.image.width.toFloat() / thumb.image.height.coerceAtLeast(1)).coerceIn(0.2f, 20f)
+            if (isBadge) {
+                ImageData(
+                    painter = BitmapPainter(thumb.image), contentDescription = name,
+                    modifier = tap.heightIn(max = 22.dp).widthIn(max = 240.dp).aspectRatio(ratio),
+                    contentScale = ContentScale.Fit,
+                )
+            } else {
+                val shape = RoundedCornerShape(10.dp)
+                ImageData(
+                    painter = BitmapPainter(thumb.image), contentDescription = name,
+                    modifier = tap.widthIn(max = 320.dp).heightIn(max = 320.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).clip(shape)
+                        .aspectRatio(ratio),
+                    contentScale = ContentScale.Fit,
+                )
+            }
         } else {
             ImageData(painter = rememberVectorPainter(Icons.Outlined.Image), contentDescription = name,
-                modifier = tap.size(40.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.primary))
+                modifier = tap.size(if (isBadge) 22.dp else 40.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.primary))
         }
     }
 }
@@ -334,10 +400,13 @@ internal fun ZoomableImage(image: ImageBitmap, name: String) {
 }
 
 /** The body of an explicitly opened image URL, at most 32 MB. */
-private fun fetch(url: String): ByteArray {
+private fun fetch(url: String): ByteArray = fetchBounded(url, 32 shl 20)
+
+private fun fetchBounded(url: String, maxBytes: Int): ByteArray {
     val conn = URI(url).toURL().openConnection() as HttpURLConnection
     conn.connectTimeout = 10_000
     conn.readTimeout = 20_000
+    conn.instanceFollowRedirects = true
     try {
         if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
         return conn.inputStream.use { input ->
@@ -347,7 +416,7 @@ private fun fetch(url: String): ByteArray {
                 val n = input.read(buf)
                 if (n < 0) break
                 out.write(buf, 0, n)
-                if (out.size() > 32 shl 20) error("too large")
+                if (out.size() > maxBytes) error("too large")
             }
             out.toByteArray()
         }

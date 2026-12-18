@@ -236,4 +236,54 @@
     <string name="routine_delete_body">루틴 %1$s을(를) 삭제할까요? 예약 실행이 중단됩니다.</string>
     <string name="routine_delete_confirm">삭제</string>
     <string name="routine_deleted">루틴 %1$s 삭제됨</string>
+
+    <!-- Session Ports Detection (rev 89) -->
+    <string name="session_ports_menu">열린 포트</string>
+    <string name="session_ports_title">세션 포트</string>
+    <string name="session_ports_empty">감지된 포트 없음</string>
+    <string name="session_ports_empty_body">이 세션에서 실행 중인 로컬 개발 서버나 TCP 포트가 감지되면 여기에서 바로 미리볼 수 있습니다.</string>
+    <string name="session_port_server">로컬 서버</string>
+
+    <!-- Worktree Setup & Leftovers (rev 64, 80) -->
+    <string name="worktree_setup_queued">워크트리 설정 대기 중…</string>
+    <string name="worktree_setup_running">워크트리 설정 실행 중…</string>
+    <string name="worktree_setup_failed">워크트리 설정 실패</string>
+    <string name="worktree_setup_interrupted">워크트리 설정 중단됨</string>
+    <string name="worktree_leftovers_menu">잔여 워크트리</string>
+    <string name="worktree_leftovers_title">잔여 워크트리</string>
+    <string name="worktree_leftovers_empty">잔여 워크트리 없음</string>
+    <string name="worktree_leftovers_empty_body">중단되거나 남은 워크트리 이동 항목이 안전하게 보관되며 여기에서 복구하거나 정리할 수 있습니다.</string>
+    <string name="worktree_leftover_dirty">변경 %1$d개</string>
+    <string name="worktree_leftover_resume">이동 재개</string>
+    <string name="worktree_leftover_keep">보관</string>
+    <string name="worktree_leftover_retire">정리</string>
+    <string name="worktree_leftover_resolved">잔여 워크트리를 처리했습니다</string>
+
+    <!-- Git Branches & Worktrees (rev 82) -->
+    <string name="git_branches_action">브랜치</string>
+    <string name="git_branches_title">Git 브랜치</string>
+    <string name="git_branch_new">새 브랜치</string>
+    <string name="git_branch_new_hint">feat/my-change</string>
+    <string name="git_branch_create">생성</string>
+    <string name="git_branches_local">로컬 브랜치</string>
+    <string name="git_branches_remote">원격 브랜치</string>
+    <string name="git_branch_switched">%1$s(으)로 전환했습니다</string>
+    <string name="git_worktrees_action">워크트리 (%1$d)</string>
+    <string name="git_worktrees_title">Git 워크트리</string>
+    <string name="git_worktrees_empty">등록된 워크트리가 없습니다</string>
+    <string name="git_worktree_main">메인</string>
+    <string name="git_worktree_dirty">변경됨</string>
+    <string name="git_worktree_locked">잠김</string>
+    <string name="git_worktree_prunable">정리 가능</string>
+    <string name="git_worktree_remove">워크트리 삭제</string>
+    <string name="git_worktree_remove_body">워크트리 %1$s을(를) 삭제할까요?</string>
+    <string name="git_worktree_remove_dirty_body">워크트리 %1$s에 커밋되지 않은 변경사항이 있습니다. 강제로 삭제할까요?</string>
+    <string name="git_worktree_removed">워크트리를 삭제했습니다</string>
+
+    <!-- Quick Search -->
+    <string name="devices">기기</string>
+    <string name="search_scope_all">전체</string>
+    <string name="search_scope_sessions">세션</string>
+    <string name="search_scope_projects">프로젝트</string>
+    <string name="search_scope_actions">빠른 작업</string>
 </resources>

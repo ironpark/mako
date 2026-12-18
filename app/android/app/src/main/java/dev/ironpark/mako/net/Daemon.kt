@@ -17,6 +17,8 @@ import dev.ironpark.mako.v2.Changed
 import dev.ironpark.mako.v2.Chat
 import dev.ironpark.mako.v2.ChatLive
 import dev.ironpark.mako.v2.CloseSession
+import dev.ironpark.mako.v2.DetectSessionPorts
+import dev.ironpark.mako.v2.DetectedSessionPorts
 import dev.ironpark.mako.v2.Envelope
 import dev.ironpark.mako.v2.GetWorkspace
 import dev.ironpark.mako.v2.GitResult
@@ -34,6 +36,7 @@ import dev.ironpark.mako.v2.ListNodes
 import dev.ironpark.mako.v2.ListRoutines
 import dev.ironpark.mako.v2.ListSessionProcesses
 import dev.ironpark.mako.v2.ListSessions
+import dev.ironpark.mako.v2.ListWorktreeLeftovers
 import dev.ironpark.mako.v2.MetaPromptEvent
 import dev.ironpark.mako.v2.MetaPrompts
 import dev.ironpark.mako.v2.Node
@@ -45,6 +48,9 @@ import dev.ironpark.mako.v2.PluginDone
 import dev.ironpark.mako.v2.ProjectAgents
 import dev.ironpark.mako.v2.PromoteToWorktree
 import dev.ironpark.mako.v2.PromoteToWorktreeResult
+import dev.ironpark.mako.v2.ResolveWorktreeLeftover
+import dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult
+import dev.ironpark.mako.v2.WorktreeLeftovers
 import dev.ironpark.mako.v2.ReadAccountUsage
 import dev.ironpark.mako.v2.ReadProjectAgents
 import dev.ironpark.mako.v2.ReadChat
@@ -247,6 +253,23 @@ class Daemon(private val socket: () -> String?) {
     /** Moves an existing main-checkout session into a freshly created git worktree in place (revision 64). */
     suspend fun promoteToWorktree(req: PromoteToWorktree): PromoteToWorktreeResult =
         call(envelope { promoteToWorktree = req }, withinMs = 60_000).promoteToWorktreeResult
+
+    /** Lists non-destructively retained worktree promotion leftovers on a node (revision 80). */
+    suspend fun listWorktreeLeftovers(req: ListWorktreeLeftovers): WorktreeLeftovers =
+        call(envelope { listWorktreeLeftovers = req }).worktreeLeftovers
+
+    /** Resolves an orphaned or interrupted worktree leftover entry by token (revision 80). */
+    suspend fun resolveWorktreeLeftover(req: ResolveWorktreeLeftover): ResolveWorktreeLeftoverResult =
+        call(envelope { resolveWorktreeLeftover = req }, withinMs = 60_000).resolveWorktreeLeftoverResult
+
+    /** Detects listening TCP ports from a session's process tree and terminal screen (revision 89). */
+    suspend fun detectSessionPorts(node: String, sessionId: String): DetectedSessionPorts =
+        call(envelope {
+            detectSessionPorts = DetectSessionPorts.newBuilder()
+                .setNodeId(node)
+                .setSessionId(sessionId)
+                .build()
+        }).detectedSessionPorts
 
     /** Sends an agent inbox message to a session (revision 83). */
     suspend fun sendAgentMessage(node: String, sessionId: String, text: String): AgentMessage =

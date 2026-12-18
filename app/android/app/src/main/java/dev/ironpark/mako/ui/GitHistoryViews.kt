@@ -1,6 +1,7 @@
 package dev.ironpark.mako.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,9 +10,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Commit
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Difference
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,9 +31,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.ProjectFiles
+import dev.ironpark.mako.util.baseName
+import dev.ironpark.mako.v2.GitChanges
 import dev.ironpark.mako.v2.GitCommit
 import dev.ironpark.mako.v2.GitFile
 import dev.ironpark.mako.v2.GitRun
+import dev.ironpark.mako.v2.GitWorktreeListEntry
+import dev.ironpark.mako.v2.Worktree
 import kotlinx.coroutines.launch
 
 /** Formats a git commit hash cleanly for UI chips. */
@@ -301,5 +310,373 @@ internal fun CommitDetailDialog(
                 }
             }
         }
+    }
+}
+
+/** Validates a user-entered git branch name against common invalid patterns. */
+internal fun isValidGitBranchName(name: String): Boolean {
+    val s = name.trim()
+    if (s.isEmpty() || s.startsWith("-") || s.startsWith("/") || s.endsWith("/") || s.endsWith(".")) return false
+    if (".." in s || "//" in s || "@{" in s || s.endsWith(".lock")) return false
+    return s.none { it.isWhitespace() || it in "~^:?*[\\]" || it.code < 0x20 }
+}
+
+/** Orders registered git worktrees with the main worktree first, then by branch/path. */
+internal fun sortGitWorktrees(worktrees: List<GitWorktreeListEntry>): List<GitWorktreeListEntry> =
+    worktrees.sortedWith(
+        compareByDescending<GitWorktreeListEntry> { it.main }
+            .thenBy { it.branch.ifBlank { it.path }.lowercase() },
+    )
+
+/**
+ * Dialog for switching local/remote branches or creating a new branch on a repo.
+ */
+@Composable
+internal fun GitBranchesDialog(
+    files: ProjectFiles,
+    git: GitChanges,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repoRoot = git.root
+    var newBranch by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    val localBranches = remember(git.branchesList, git.branch) {
+        git.branchesList.distinct().sortedWith(compareByDescending<String> { it == git.branch }.thenBy { it.lowercase() })
+    }
+    val remoteBranches = remember(git.remoteBranchesList, localBranches) {
+        val localSet = localBranches.toSet()
+        git.remoteBranchesList.distinct().filter { rb ->
+            rb.substringAfter('/', rb) !in localSet
+        }.sorted()
+    }
+
+    fun runBranchOp(op: String, branchName: String, toastRes: Int) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            try {
+                files.gitRun(
+                    GitRun.newBuilder()
+                        .setRoot(repoRoot)
+                        .setOp(op)
+                        .setBranch(branchName)
+                        .build(),
+                )
+                Toast.makeText(context, context.getString(toastRes, branchName), Toast.LENGTH_SHORT).show()
+                onChanged()
+            } catch (e: Throwable) {
+                error = e.message.orEmpty().ifBlank { e.javaClass.simpleName }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        icon = { Icon(Icons.Outlined.AccountTree, null) },
+        title = { Text(stringResource(R.string.git_branches_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = newBranch,
+                        onValueChange = { newBranch = it; error = "" },
+                        label = { Text(stringResource(R.string.git_branch_new)) },
+                        placeholder = { Text(stringResource(R.string.git_branch_new_hint)) },
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        enabled = !busy && isValidGitBranchName(newBranch),
+                        onClick = { runBranchOp("branch", newBranch.trim(), R.string.git_branch_switched) },
+                    ) { Text(stringResource(R.string.git_branch_create)) }
+                }
+                if (error.isNotEmpty()) {
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (localBranches.isNotEmpty()) {
+                        item(key = "local-h") {
+                            Text(
+                                stringResource(R.string.git_branches_local),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        items(localBranches, key = { "l:$it" }) { b ->
+                            val current = b == git.branch
+                            Surface(
+                                color = if (current) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    MakoColors.hairlineWidth,
+                                    if (current) MaterialTheme.colorScheme.primary else MakoColors.cardBorder,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !busy && !current) {
+                                        runBranchOp("checkout", b, R.string.git_branch_switched)
+                                    },
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        b,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (current) {
+                                        Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (remoteBranches.isNotEmpty()) {
+                        item(key = "remote-h") {
+                            Text(
+                                stringResource(R.string.git_branches_remote),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                        items(remoteBranches, key = { "r:$it" }) { rb ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(MakoColors.hairlineWidth, MakoColors.cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !busy) {
+                                        runBranchOp("track", rb, R.string.git_branch_switched)
+                                    },
+                            ) {
+                                Text(
+                                    rb,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.close)) }
+        },
+    )
+}
+
+/**
+ * Dialog listing registered git worktrees for the current repository (`GitStatus.worktrees=true`,
+ * rev 82) with one-tap navigation into a worktree folder and safe worktree removal.
+ */
+@Composable
+internal fun GitWorktreesDialog(
+    files: ProjectFiles,
+    repoRoot: String,
+    worktrees: List<GitWorktreeListEntry>,
+    onOpenPath: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sorted = remember(worktrees) { sortGitWorktrees(worktrees) }
+    var busyPath by remember { mutableStateOf<String?>(null) }
+    var confirmRemove by remember { mutableStateOf<GitWorktreeListEntry?>(null) }
+    var error by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (busyPath == null) onDismiss() },
+        icon = { Icon(Icons.Outlined.AccountTree, null) },
+        title = { Text(stringResource(R.string.git_worktrees_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (error.isNotEmpty()) {
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (sorted.isEmpty()) {
+                    Text(
+                        stringResource(R.string.git_worktrees_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(sorted, key = { it.path }) { wt ->
+                            val isCurrent = wt.path == repoRoot
+                            Surface(
+                                color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    MakoColors.hairlineWidth,
+                                    if (isCurrent) MaterialTheme.colorScheme.primary else MakoColors.cardBorder,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = busyPath == null && wt.path.isNotBlank()) {
+                                        onDismiss()
+                                        onOpenPath(wt.path)
+                                    },
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.FolderOpen,
+                                        null,
+                                        Modifier.size(18.dp),
+                                        tint = if (isCurrent) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            wt.branch.ifBlank { baseName(wt.path) },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            dotted(
+                                                shortCommitHash(wt.head).takeIf { it.isNotEmpty() },
+                                                if (wt.main) stringResource(R.string.git_worktree_main) else null,
+                                                if (wt.dirty) stringResource(R.string.git_worktree_dirty) else null,
+                                                if (wt.locked) stringResource(R.string.git_worktree_locked) else null,
+                                                if (wt.prunable) stringResource(R.string.git_worktree_prunable) else null,
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (wt.dirty) StatusColors.Approval else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            wt.path,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (!wt.main && !wt.bare) {
+                                        IconButton(
+                                            enabled = busyPath == null,
+                                            onClick = { confirmRemove = wt },
+                                        ) {
+                                            if (busyPath == wt.path) {
+                                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Icon(
+                                                    Icons.Outlined.Delete,
+                                                    stringResource(R.string.git_worktree_remove),
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = busyPath == null, onClick = onDismiss) { Text(stringResource(R.string.close)) }
+        },
+    )
+
+    val pending = confirmRemove
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { if (busyPath == null) confirmRemove = null },
+            title = { Text(stringResource(R.string.git_worktree_remove)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (pending.dirty) R.string.git_worktree_remove_dirty_body else R.string.git_worktree_remove_body,
+                        pending.branch.ifBlank { baseName(pending.path) },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = busyPath == null,
+                    onClick = {
+                        val target = pending
+                        confirmRemove = null
+                        busyPath = target.path
+                        error = ""
+                        scope.launch {
+                            try {
+                                files.gitRun(
+                                    GitRun.newBuilder()
+                                        .setRoot(repoRoot)
+                                        .setOp("remove_worktree")
+                                        .setWorktree(
+                                            Worktree.newBuilder()
+                                                .setRepo(repoRoot)
+                                                .setPath(target.path)
+                                                .setBranch(target.branch)
+                                                .build(),
+                                        )
+                                        .setForce(target.dirty)
+                                        .build(),
+                                )
+                                Toast.makeText(context, R.string.git_worktree_removed, Toast.LENGTH_SHORT).show()
+                                onChanged()
+                            } catch (e: Throwable) {
+                                error = e.message.orEmpty().ifBlank { e.javaClass.simpleName }
+                            } finally {
+                                busyPath = null
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemove = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }

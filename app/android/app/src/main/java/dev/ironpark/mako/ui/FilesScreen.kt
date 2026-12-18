@@ -41,6 +41,7 @@ import dev.ironpark.mako.util.remoteParent
 import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import dev.ironpark.mako.v2.GitChanges
 import dev.ironpark.mako.v2.GitFile
 import dev.ironpark.mako.v2.GitRun
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,8 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
     var committingRoot by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var inspectCommit by remember { mutableStateOf<Pair<String, String>?>(null) }
     var discardTarget by remember { mutableStateOf<Pair<String, GitFile>?>(null) }
+    var branchesTarget by remember { mutableStateOf<GitChanges?>(null) }
+    var worktreesTarget by remember { mutableStateOf<GitChanges?>(null) }
     var gitBusy by remember { mutableStateOf(false) }
     // A file operation goes off the screen's thread; the folder is read
     // again after it, and a failure says why.
@@ -252,7 +255,7 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                 } else if (resolvedRoot.isEmpty()) {
                     RemoteContent(directory, retry = { refresh++ }) { }
                 } else if (section == 1) {
-                    val changes = remoteLoad(files, resolvedRoot, refresh) { files.changes(resolvedRoot) }
+                    val changes = remoteLoad(files, resolvedRoot, refresh) { files.changes(resolvedRoot, worktrees = true) }
                     RemoteContent(changes, retry = { refresh++ }) { git ->
                         fun runGitOp(op: String, successRes: Int, paths: List<String> = emptyList()) {
                             if (gitBusy) return
@@ -295,6 +298,16 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
                                     if (git.filesCount > 0) {
                                         OutlinedButton(enabled = !gitBusy, onClick = { runGitOp("stash", R.string.git_stashed) }) {
                                             Text(stringResource(R.string.git_stash))
+                                        }
+                                    }
+                                    if (git.branchesCount > 0 || git.branch.isNotEmpty()) {
+                                        OutlinedButton(enabled = !gitBusy, onClick = { branchesTarget = git }) {
+                                            Text(stringResource(R.string.git_branches_action))
+                                        }
+                                    }
+                                    if (git.worktreesCount > 0) {
+                                        OutlinedButton(enabled = !gitBusy, onClick = { worktreesTarget = git }) {
+                                            Text(stringResource(R.string.git_worktrees_action, git.worktreesCount))
                                         }
                                     }
                                 }
@@ -355,6 +368,36 @@ internal fun FilesScreen(files: ProjectFiles, root: String, nodeName: String, on
             onDismiss = { committingRoot = null },
             onCommitted = {
                 committingRoot = null
+                refresh++
+            },
+        )
+    }
+    branchesTarget?.let { git ->
+        GitBranchesDialog(
+            files = files,
+            git = git,
+            onDismiss = { branchesTarget = null },
+            onChanged = {
+                branchesTarget = null
+                refresh++
+            },
+        )
+    }
+    worktreesTarget?.let { git ->
+        GitWorktreesDialog(
+            files = files,
+            repoRoot = git.root.ifBlank { resolvedRoot },
+            worktrees = git.worktreesList,
+            onOpenPath = { wtPath ->
+                worktreesTarget = null
+                resolvedRoot = wtPath
+                path = wtPath
+                section = 0
+                refresh++
+            },
+            onDismiss = { worktreesTarget = null },
+            onChanged = {
+                worktreesTarget = null
                 refresh++
             },
         )

@@ -59,6 +59,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
@@ -230,6 +231,9 @@ internal fun SessionScreen(
     val canPromoteWorktree = remember(nodes, node, session?.repo, session?.hasWorktree(), session?.worktree?.path) {
         canPromoteSessionToWorktree(session, mesh.supportsPromoteWorktree(node))
     }
+    val canSessionPorts = remember(nodes, node) { mesh.supportsSessionPorts(node) }
+    val canWorktreeLeftovers = remember(nodes, node) { mesh.supportsWorktreeLeftovers(node) }
+    val openInNodeBrowser = rememberNodeBrowserOpener(mesh, node)
 
     // Mark session attention as seen across the mesh while this screen is visible.
     LaunchedEffect(lifecycle, session?.id, session?.attentionSeq, session?.seenSeq, canSee) {
@@ -475,6 +479,9 @@ internal fun SessionScreen(
     var stopping by remember { mutableStateOf(false) }
     var switchingAgent by remember { mutableStateOf(false) }
     var inspectingProcesses by remember { mutableStateOf(false) }
+    var inspectingPorts by remember { mutableStateOf(false) }
+    var inspectingLeftovers by remember { mutableStateOf(false) }
+    var worktreeSetupDismissed by remember(node, id) { mutableStateOf(false) }
     var promotingWorktree by remember { mutableStateOf(false) }
     var metaPromptRunning by remember(node, id) { mutableStateOf<String?>(null) }
     var metaPromptJob by remember(node, id) { mutableStateOf<Job?>(null) }
@@ -566,6 +573,21 @@ internal fun SessionScreen(
                 leadingIcon = { Icon(Icons.Outlined.Memory, null) },
                 enabled = session.state == "running",
                 onClick = { close(); inspectingProcesses = true },
+            )
+        }
+        if (canSessionPorts && session != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.session_ports_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.Language, null) },
+                enabled = session.state == "running",
+                onClick = { close(); inspectingPorts = true },
+            )
+        }
+        if (canWorktreeLeftovers && session != null && session.repo.isNotEmpty()) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.worktree_leftovers_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.AccountTree, null) },
+                onClick = { close(); inspectingLeftovers = true },
             )
         }
         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MakoColors.subtleDivider)
@@ -693,6 +715,35 @@ internal fun SessionScreen(
                             onReview = { repoTrustPath = skippedPath },
                             onDismiss = { skippedHooksDismissed = true },
                         )
+                    }
+                }
+                val showWorktreeSetup = !worktreeSetupDismissed &&
+                    session != null &&
+                    session.hasWorktreeSetup() &&
+                    session.worktreeSetup.isVisibleWorktreeSetup()
+                AnimatedVisibility(
+                    visible = showWorktreeSetup,
+                    enter = MakoMotion.cardEnter,
+                    exit = MakoMotion.cardExit,
+                ) {
+                    if (showWorktreeSetup) {
+                        WorktreeSetupBanner(
+                            status = session.worktreeSetup,
+                            onDismiss = { worktreeSetupDismissed = true },
+                        )
+                    }
+                }
+                val showProgramStatus = session != null &&
+                    session.state == "running" &&
+                    session.hasProgramStatus() &&
+                    session.programStatus.isVisibleProgramStatus()
+                AnimatedVisibility(
+                    visible = showProgramStatus,
+                    enter = MakoMotion.cardEnter,
+                    exit = MakoMotion.cardExit,
+                ) {
+                    if (showProgramStatus) {
+                        ProgramStatusBanner(status = session.programStatus)
                     }
                 }
                 val showGoal = session != null && session.state == "running" && session.goal.isActiveGoal()
@@ -1245,6 +1296,22 @@ internal fun SessionScreen(
             mesh = mesh,
             session = session,
             onDismiss = { inspectingProcesses = false },
+        )
+    }
+    if (inspectingPorts && session != null) {
+        SessionPortsDialog(
+            mesh = mesh,
+            session = session,
+            onOpenUrl = { url, _ -> openInNodeBrowser(url) },
+            onDismiss = { inspectingPorts = false },
+        )
+    }
+    if (inspectingLeftovers && session != null) {
+        WorktreeLeftoversDialog(
+            mesh = mesh,
+            node = node,
+            repo = session.repo,
+            onDismiss = { inspectingLeftovers = false },
         )
     }
     if (promotingWorktree && session != null) {

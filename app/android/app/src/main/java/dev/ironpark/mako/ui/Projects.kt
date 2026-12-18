@@ -1,6 +1,7 @@
 package dev.ironpark.mako.ui
 
 import dev.ironpark.mako.v2.Node
+import dev.ironpark.mako.v2.Routine
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.Folder
 import dev.ironpark.mako.workspace.Look
@@ -262,10 +263,19 @@ internal fun ProjectItem.inSpace(index: Int) = index == 0 || space == 0 || space
 
 internal data class HomeHit(val project: ProjectItem, val session: SessionInfo? = null)
 
+internal enum class QuickSearchScope { All, Sessions, Projects, Routines, Actions }
+
+internal data class QuickRoutineHit(val nodeId: String, val nodeName: String, val routine: Routine)
+
+internal data class QuickActionItem(val id: String, val keywords: String)
+
 private val whitespace = Regex("\\s+")
 
+private fun queryTerms(query: String): List<String> =
+    query.trim().split(whitespace).filter { it.isNotEmpty() }
+
 internal fun searchHome(projects: List<ProjectItem>, query: String): List<HomeHit> {
-    val terms = query.trim().split(whitespace)
+    val terms = queryTerms(query)
     fun matches(text: String) = terms.all { text.contains(it, ignoreCase = true) }
     return buildList {
         for (project in projects) {
@@ -273,10 +283,26 @@ internal fun searchHome(projects: List<ProjectItem>, query: String): List<HomeHi
                 add(HomeHit(project))
             }
             for (session in project.sessions) {
-                if (matches("${project.label} ${session.label()} ${session.agent} ${session.project}")) {
+                val psTitle = if (session.hasProgramStatus()) "${session.programStatus.app} ${session.programStatus.title}" else ""
+                if (matches("${project.label} ${session.label()} ${session.agent} ${session.profile} ${session.branch} ${session.project} $psTitle")) {
                     add(HomeHit(project, session))
                 }
             }
         }
     }
+}
+
+internal fun searchRoutines(routines: List<QuickRoutineHit>, query: String): List<QuickRoutineHit> {
+    val terms = queryTerms(query)
+    if (terms.isEmpty()) return routines
+    return routines.filter { hit ->
+        val haystack = "${hit.routine.name} ${hit.routine.trigger} ${hit.routine.schedule} ${hit.routine.agent} ${hit.routine.project} ${hit.routine.prompt} ${hit.nodeName}"
+        terms.all { haystack.contains(it, ignoreCase = true) }
+    }
+}
+
+internal fun filterQuickActions(actions: List<QuickActionItem>, query: String): List<QuickActionItem> {
+    val terms = queryTerms(query)
+    if (terms.isEmpty()) return actions
+    return actions.filter { a -> terms.all { a.keywords.contains(it, ignoreCase = true) } }
 }

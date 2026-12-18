@@ -129,7 +129,10 @@ internal fun MarkdownMessage(
                 text = type.bodyMedium, paragraph = type.bodyMedium,
                 ordered = type.bodyMedium, bullet = type.bodyMedium, list = type.bodyMedium,
                 code = type.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                inlineCode = type.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                inlineCode = type.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    background = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ),
                 table = type.bodySmall,
                 textLink = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)),
             ),
@@ -165,17 +168,28 @@ internal fun MarkdownMessage(
                     })
                 },
                 codeBlock = { MarkdownCodeBlock(it.content, it.node, it.typography.code, block = { code, language, style -> CodeBlock(code, language, style) }) },
-                checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) }, table = { model ->
-                MarkdownTable(
-                    model.content, model.node, model.typography.table,
-                    headerBlock = { content, node, width, style ->
-                        MarkdownTableHeader(content, node, width, style, maxLines = Int.MAX_VALUE)
-                    },
-                    rowBlock = { content, node, width, style ->
-                        MarkdownTableRow(content, node, width, style, maxLines = Int.MAX_VALUE)
-                    },
-                )
-            }),
+                checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
+                table = { model ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(10.dp),
+                        border = MakoColors.cardBorderStroke,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    ) {
+                        Box(Modifier.horizontalScroll(rememberScrollState())) {
+                            MarkdownTable(
+                                model.content, model.node, model.typography.table,
+                                headerBlock = { content, node, width, style ->
+                                    MarkdownTableHeader(content, node, width, style, maxLines = Int.MAX_VALUE)
+                                },
+                                rowBlock = { content, node, width, style ->
+                                    MarkdownTableRow(content, node, width, style, maxLines = Int.MAX_VALUE)
+                                },
+                            )
+                        }
+                    }
+                },
+            ),
             loading = { Box(it.heightIn(min = 24.dp)) },
             error = { Text(text, modifier = it, style = type.bodyMedium) },
         )
@@ -243,8 +257,13 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     ) {
         Column {
+            val langLabel = when (language?.trim()?.lowercase()) {
+                "mermaid" -> "Mermaid"
+                null, "" -> ""
+                else -> language.trim()
+            }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(language.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text(langLabel, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 IconButton(onClick = {
                     scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("code", code))) }
                     Toast.makeText(context, R.string.code_copied, Toast.LENGTH_SHORT).show()

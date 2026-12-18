@@ -199,9 +199,14 @@ internal fun ProjectFileScreen(
                             opened.text.isEmpty() -> Message(stringResource(R.string.file_empty), baseName(path))
                             preview && webMime != null && !opened.file.truncated -> WebDocument(opened.text, webMime, path, onFile)
                             preview && webMime == null -> SelectionContainer {
+                                val pictures = remember(files, path) {
+                                    ChatPictures(files, remoteParent(path)) { imgPath ->
+                                        onFile(ChatLink.File(imgPath))
+                                    }
+                                }
                                 LazyColumn(contentPadding = PaddingValues(12.dp)) {
                                     // A link elsewhere in the project is a path from this file's folder.
-                                    item { MarkdownMessage(opened.text, onLink = { dest ->
+                                    item { MarkdownMessage(opened.text, images = pictures, onLink = { dest ->
                                         when (val link = chatLink(dest, remoteParent(path))) {
                                             null -> {}
                                             is ChatLink.File -> onFile(link)

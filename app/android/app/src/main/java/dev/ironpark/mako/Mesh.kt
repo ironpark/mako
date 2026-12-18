@@ -15,12 +15,14 @@ import dev.ironpark.mako.v2.AnswerApproval
 import dev.ironpark.mako.v2.AnswerDialog
 import dev.ironpark.mako.v2.ConfigureAgent
 import dev.ironpark.mako.v2.AnswerQuestion
+import dev.ironpark.mako.v2.DetectedSessionPorts
 import dev.ironpark.mako.v2.GitResult
 import dev.ironpark.mako.v2.GitRun
 import dev.ironpark.mako.v2.BranchSessionFromTurn
 import dev.ironpark.mako.v2.BranchSessionResult
 import dev.ironpark.mako.v2.GoalAction
 import dev.ironpark.mako.v2.KillSessionProcessResult
+import dev.ironpark.mako.v2.ListWorktreeLeftovers
 import dev.ironpark.mako.v2.MetaPromptEvent
 import dev.ironpark.mako.v2.MetaPrompts
 import dev.ironpark.mako.v2.Question
@@ -31,6 +33,8 @@ import dev.ironpark.mako.v2.PromoteToWorktree
 import dev.ironpark.mako.v2.PromoteToWorktreeResult
 import dev.ironpark.mako.v2.RepoTrust
 import dev.ironpark.mako.v2.RepoTrustInfo
+import dev.ironpark.mako.v2.ResolveWorktreeLeftover
+import dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult
 import dev.ironpark.mako.v2.RewindSession
 import dev.ironpark.mako.v2.RoutineAction
 import dev.ironpark.mako.v2.Routines
@@ -41,6 +45,7 @@ import dev.ironpark.mako.v2.SessionProcesses
 import dev.ironpark.mako.v2.SideQuestionAnswer
 import dev.ironpark.mako.v2.SwitchSessionAgent
 import dev.ironpark.mako.v2.SwitchSessionAgentResult
+import dev.ironpark.mako.v2.WorktreeLeftovers
 import dev.ironpark.mako.v2.WorkspaceState
 import dev.ironpark.mako.workspace.Scope
 import dev.ironpark.mako.workspace.ShownWorkspace
@@ -744,6 +749,47 @@ class Mesh(
         return result
     }
 
+    /** Lists orphaned or interrupted worktree promotion entries on [node] (revision 80). */
+    suspend fun listWorktreeLeftovers(
+        node: String,
+        repo: String = "",
+        sessionId: String = "",
+    ): WorktreeLeftovers = daemon.listWorktreeLeftovers(
+        ListWorktreeLeftovers.newBuilder()
+            .setNodeId(node)
+            .setRepo(repo)
+            .setSessionId(sessionId)
+            .build(),
+    )
+
+    /** Resolves a leftover worktree promotion entry by token ("resume_move", "keep", or "retire") (revision 80). */
+    suspend fun resolveWorktreeLeftover(
+        node: String,
+        token: String,
+        action: String,
+        allowModified: Boolean = false,
+        allowUntracked: Boolean = false,
+        deleteBranch: Boolean = false,
+    ): ResolveWorktreeLeftoverResult {
+        val result = daemon.resolveWorktreeLeftover(
+            ResolveWorktreeLeftover.newBuilder()
+                .setNodeId(node)
+                .setToken(token)
+                .setAction(action)
+                .setAllowModified(allowModified)
+                .setAllowUntracked(allowUntracked)
+                .setDeleteBranch(deleteBranch)
+                .build(),
+        )
+        if (result.hasSession() && result.session.id.isNotEmpty()) replaceSession(result.session)
+        refreshSessions()
+        return result
+    }
+
+    /** Detects listening TCP ports from a session's process tree and terminal screen (revision 89). */
+    suspend fun detectSessionPorts(s: SessionInfo): DetectedSessionPorts =
+        daemon.detectSessionPorts(s.nodeId, s.id)
+
     /** Sends a user message into a session's agent inbox (revision 83). */
     suspend fun sendAgentMessage(node: String, sessionId: String, text: String): AgentMessage =
         daemon.sendAgentMessage(node, sessionId, text)
@@ -847,6 +893,15 @@ class Mesh(
 
     /** Whether [node] supports Queue vs Steer mid-turn submission (revision 88). */
     fun supportsQueueSteer(node: String): Boolean = revision(node) >= REVISION_QUEUE_STEER
+
+    /** Whether [node] supports worktree leftover inspection and recovery (revision 80). */
+    fun supportsWorktreeLeftovers(node: String): Boolean = revision(node) >= REVISION_WORKTREE_LEFTOVERS
+
+    /** Whether [node] supports GitStatus registered worktree listing (revision 82). */
+    fun supportsGitWorktrees(node: String): Boolean = revision(node) >= REVISION_GIT_WORKTREES
+
+    /** Whether [node] supports DetectSessionPorts (revision 89). */
+    fun supportsSessionPorts(node: String): Boolean = revision(node) >= REVISION_FORWARD
 
     /** Whether both this device's connected daemon and [node] support legacy OMP RPC actions (revision 75). */
     fun supportsOmpRpcControls(node: String): Boolean =
@@ -1162,6 +1217,12 @@ class Mesh(
         /** Meta Prompts v2 listing and streaming execution (protocol.RevisionMetaPrompts). */
         const val REVISION_META_PROMPTS = 79L
 
+        /** Worktree promotion leftover ledger listing & recovery (protocol.RevisionWorktreeLeftovers). */
+        const val REVISION_WORKTREE_LEFTOVERS = 80L
+
+        /** GitStatus worktree listing & host git/forge operations (protocol.RevisionGitForgeHostOps). */
+        const val REVISION_GIT_WORKTREES = 82L
+
         /** Streaming session messages & SendAgentMessage (protocol.RevisionSessionMessages). */
         const val REVISION_SESSION_MESSAGES = 83L
 
@@ -1170,6 +1231,9 @@ class Mesh(
 
         /** Mid-turn Queue vs Steer submission (protocol.RevisionQueueSteer). */
         const val REVISION_QUEUE_STEER = 88L
+
+        /** Session port detection & TCP/Unix forwarding (protocol.RevisionForward). */
+        const val REVISION_FORWARD = 89L
 
         /** How a node's link stands, as Node.link says (protocol.Link*). */
         const val LINK_LINKING = "linking"

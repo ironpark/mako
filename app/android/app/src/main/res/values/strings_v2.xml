@@ -236,4 +236,54 @@
     <string name="routine_delete_body">Delete routine %1$s? Scheduled runs will stop.</string>
     <string name="routine_delete_confirm">Delete</string>
     <string name="routine_deleted">Deleted routine %1$s</string>
+
+    <!-- Session Ports Detection (rev 89) -->
+    <string name="session_ports_menu">Listening ports</string>
+    <string name="session_ports_title">Session ports</string>
+    <string name="session_ports_empty">No listening ports detected</string>
+    <string name="session_ports_empty_body">Local dev servers or TCP listeners started by this session will appear here for one-tap preview.</string>
+    <string name="session_port_server">Local server</string>
+
+    <!-- Worktree Setup & Leftovers (rev 64, 80) -->
+    <string name="worktree_setup_queued">Worktree setup queued…</string>
+    <string name="worktree_setup_running">Running worktree setup…</string>
+    <string name="worktree_setup_failed">Worktree setup failed</string>
+    <string name="worktree_setup_interrupted">Worktree setup interrupted</string>
+    <string name="worktree_leftovers_menu">Worktree leftovers</string>
+    <string name="worktree_leftovers_title">Worktree leftovers</string>
+    <string name="worktree_leftovers_empty">No leftover worktrees</string>
+    <string name="worktree_leftovers_empty_body">Interrupted or orphaned worktree promotions are kept safely here for recovery.</string>
+    <string name="worktree_leftover_dirty">%1$d modified</string>
+    <string name="worktree_leftover_resume">Resume move</string>
+    <string name="worktree_leftover_keep">Keep</string>
+    <string name="worktree_leftover_retire">Retire</string>
+    <string name="worktree_leftover_resolved">Worktree leftover resolved</string>
+
+    <!-- Git Branches & Worktrees (rev 82) -->
+    <string name="git_branches_action">Branches</string>
+    <string name="git_branches_title">Git branches</string>
+    <string name="git_branch_new">New branch</string>
+    <string name="git_branch_new_hint">feat/my-change</string>
+    <string name="git_branch_create">Create</string>
+    <string name="git_branches_local">Local branches</string>
+    <string name="git_branches_remote">Remote branches</string>
+    <string name="git_branch_switched">Switched to %1$s</string>
+    <string name="git_worktrees_action">Worktrees (%1$d)</string>
+    <string name="git_worktrees_title">Git worktrees</string>
+    <string name="git_worktrees_empty">No worktrees registered</string>
+    <string name="git_worktree_main">main</string>
+    <string name="git_worktree_dirty">dirty</string>
+    <string name="git_worktree_locked">locked</string>
+    <string name="git_worktree_prunable">prunable</string>
+    <string name="git_worktree_remove">Remove worktree</string>
+    <string name="git_worktree_remove_body">Remove worktree %1$s?</string>
+    <string name="git_worktree_remove_dirty_body">Worktree %1$s has uncommitted changes. Force remove it?</string>
+    <string name="git_worktree_removed">Worktree removed</string>
+
+    <!-- Quick Search -->
+    <string name="devices">Devices</string>
+    <string name="search_scope_all">All</string>
+    <string name="search_scope_sessions">Sessions</string>
+    <string name="search_scope_projects">Projects</string>
+    <string name="search_scope_actions">Actions</string>
 </resources>

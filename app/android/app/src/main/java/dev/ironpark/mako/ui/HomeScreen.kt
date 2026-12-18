@@ -17,6 +17,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,6 +75,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -228,10 +230,47 @@ internal fun HomeScreen(
         val projects = remember(view, sessions, nodes, spaceAt) {
             projectIndex(view, sessions, mesh::nodeName).filter { it.inSpace(spaceAt) }
         }
-        HomeSearch(mesh, nodes, projects, onClose = { searching = false }) { project, tab ->
-            searching = false
-            onProject(project, tab)
-        }
+        HomeSearch(
+            mesh = mesh,
+            nodes = nodes,
+            projects = projects,
+            panelsNode = panelsNode,
+            onClose = { searching = false },
+            onProject = { project, tab ->
+                searching = false
+                onProject(project, tab)
+            },
+            onNew = {
+                searching = false
+                onNew(null)
+            },
+            onMesh = {
+                searching = false
+                onMesh()
+            },
+            onSettings = {
+                searching = false
+                onSettings()
+            },
+            onPanels = onPanels?.let { cb ->
+                { nodeId ->
+                    searching = false
+                    cb(nodeId)
+                }
+            },
+            onUsage = onUsage?.let { cb ->
+                { nodeId ->
+                    searching = false
+                    cb(nodeId)
+                }
+            },
+            onRoutines = onRoutines?.let { cb ->
+                { nodeId ->
+                    searching = false
+                    cb(nodeId)
+                }
+            },
+        )
         return
     }
 
@@ -1223,6 +1262,32 @@ private fun HomeSessionRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (s.state == "running" && s.hasProgramStatus() && s.programStatus.isVisibleProgramStatus()) {
+                    val ps = s.programStatus
+                    val psColor = when (ps.state) {
+                        "error" -> MaterialTheme.colorScheme.error
+                        "blocked" -> StatusColors.Approval
+                        "done" -> StatusColors.Done
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
+                        Dot(psColor, size = 6.dp)
+                        Text(
+                            dotted(
+                                ps.title.ifBlank { ps.app.ifBlank { ps.state } },
+                                ps.progress.takeIf { it in 0..100 }?.let { "$it%" },
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = psColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             Spacer(Modifier.width(8.dp))
             now
@@ -1457,19 +1522,89 @@ private fun SpaceSwitcher(view: WorkspaceView, current: Int, onChoose: (Int) -> 
 
 @Composable
 internal fun HomeSearch(
-    mesh: Mesh, nodes: List<Node>, projects: List<ProjectItem>,
-    onClose: () -> Unit, onProject: (ProjectItem, String?) -> Unit,
+    mesh: Mesh,
+    nodes: List<Node>,
+    projects: List<ProjectItem>,
+    panelsNode: String? = null,
+    onClose: () -> Unit,
+    onProject: (ProjectItem, String?) -> Unit,
+    onNew: (() -> Unit)? = null,
+    onMesh: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
+    onPanels: ((String) -> Unit)? = null,
+    onUsage: ((String) -> Unit)? = null,
+    onRoutines: ((String) -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var scope by rememberSaveable { mutableStateOf(QuickSearchScope.All) }
     val focus = remember { FocusRequester() }
-    val results = remember(projects, query) { searchHome(projects, query) }
+    var allRoutines by remember(nodes) { mutableStateOf<List<QuickRoutineHit>>(emptyList()) }
+
+    val routineNodes = remember(nodes) {
+        nodes.filter { it.trustsUs && it.revision >= Mesh.REVISION_ROUTINES }
+    }
+    LaunchedEffect(routineNodes) {
+        val loaded = mutableListOf<QuickRoutineHit>()
+        for (n in routineNodes) {
+            runCatching { mesh.listRoutines(n.id, runs = 0) }.getOrNull()?.routinesList?.forEach { r ->
+                loaded += QuickRoutineHit(n.id, n.name, r)
+            }
+        }
+        allRoutines = loaded
+    }
+
+    val homeHits = remember(projects, query) { searchHome(projects, query) }
+    val sessionHits = remember(homeHits) { homeHits.filter { it.session != null } }
+    val projectHits = remember(homeHits) { homeHits.filter { it.session == null } }
+    val routineHits = remember(allRoutines, query) { searchRoutines(allRoutines, query) }
+
+    val usageNode = remember(nodes) {
+        nodes.firstOrNull { it.trustsUs && it.revision >= Mesh.REVISION_ACCOUNT_USAGE_REWIND }?.id
+    }
+    val defaultRoutineNode = routineNodes.firstOrNull()?.id
+
+    val newLabel = stringResource(R.string.new_session)
+    val routinesLabel = stringResource(R.string.routines)
+    val usageLabel = stringResource(R.string.account_usage)
+    val panelsLabel = stringResource(R.string.panels)
+    val devicesLabel = stringResource(R.string.devices)
+    val settingsLabel = stringResource(R.string.settings)
+
+    val allActions = remember(
+        newLabel, routinesLabel, usageLabel, panelsLabel, devicesLabel, settingsLabel,
+        onNew, onRoutines, onUsage, onPanels, onMesh, onSettings,
+        defaultRoutineNode, usageNode, panelsNode,
+    ) {
+        buildList {
+            if (onNew != null) add(QuickActionItem("new", "$newLabel new session start agent 새 세션 시작"))
+            if (onRoutines != null && defaultRoutineNode != null) add(QuickActionItem("routines", "$routinesLabel routines cron schedule automation 루틴 스케줄"))
+            if (onUsage != null && usageNode != null) add(QuickActionItem("usage", "$usageLabel usage quota tokens limits 사용량 쿼터"))
+            if (onPanels != null && panelsNode != null) add(QuickActionItem("panels", "$panelsLabel panels blocks plugins 패널 블록"))
+            if (onMesh != null) add(QuickActionItem("mesh", "$devicesLabel devices computers mesh nodes pair 기기 컴퓨터"))
+            if (onSettings != null) add(QuickActionItem("settings", "$settingsLabel settings theme preferences notifications 설정 테마 알림"))
+        }
+    }
+    val actionHits = remember(allActions, query) { filterQuickActions(allActions, query) }
+
+    val showSessions = scope == QuickSearchScope.All || scope == QuickSearchScope.Sessions
+    val showProjects = scope == QuickSearchScope.All || scope == QuickSearchScope.Projects
+    val showRoutines = (scope == QuickSearchScope.All || scope == QuickSearchScope.Routines) && onRoutines != null
+    val showActions = scope == QuickSearchScope.All || scope == QuickSearchScope.Actions
+
+    val shownSessions = if (showSessions) sessionHits else emptyList()
+    val shownProjects = if (showProjects) projectHits else emptyList()
+    val shownRoutines = if (showRoutines) routineHits else emptyList()
+    val shownActions = if (showActions && (scope == QuickSearchScope.Actions || query.isNotBlank())) actionHits else emptyList()
+
+    val hasResults = shownSessions.isNotEmpty() || shownProjects.isNotEmpty() || shownRoutines.isNotEmpty() || shownActions.isNotEmpty()
     val now = remember { System.currentTimeMillis() }
+
     BackHandler(onBack = onClose)
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(12.dp).focusRequester(focus),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).focusRequester(focus),
                 shape = CircleShape,
                 placeholder = { Text(stringResource(R.string.search_home), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = {
@@ -1479,18 +1614,100 @@ internal fun HomeSearch(
                     if (query.isNotEmpty()) CircleIconButton(Icons.Filled.Close, stringResource(R.string.clear_search), { query = "" })
                 },
             )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(scope == QuickSearchScope.All, onClick = { scope = QuickSearchScope.All }, label = { Text(stringResource(R.string.search_scope_all)) })
+                FilterChip(scope == QuickSearchScope.Sessions, onClick = { scope = QuickSearchScope.Sessions }, label = { Text(stringResource(R.string.search_scope_sessions)) })
+                FilterChip(scope == QuickSearchScope.Projects, onClick = { scope = QuickSearchScope.Projects }, label = { Text(stringResource(R.string.search_scope_projects)) })
+                if (onRoutines != null && routineNodes.isNotEmpty()) {
+                    FilterChip(scope == QuickSearchScope.Routines, onClick = { scope = QuickSearchScope.Routines }, label = { Text(stringResource(R.string.routines)) })
+                }
+                FilterChip(scope == QuickSearchScope.Actions, onClick = { scope = QuickSearchScope.Actions }, label = { Text(stringResource(R.string.search_scope_actions)) })
+            }
             LaunchedEffect(Unit) { focus.requestFocus() }
-            if (results.isEmpty()) {
+            if (!hasResults) {
                 Text(stringResource(R.string.search_home_empty), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            key(query) {
-                LazyColumn {
-                    itemsIndexed(results, key = { _, hit -> hit.session?.let { "s:${it.nodeId}/${it.id}" } ?: "p:${hit.project.key}" }) { _, hit ->
-                        val open = { onProject(hit.project, hit.session?.id) }
-                        if (hit.session == null) {
-                            ProjectRow(mesh, hit.project, now, nodes.size > 1, open, null, null)
-                        } else {
-                            HomeSessionRow(mesh, nodes, hit.session, hit.project, now, open, null)
+            key(query, scope) {
+                LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                    if (shownActions.isNotEmpty()) {
+                        item(key = "hdr-actions") {
+                            SectionLabel(stringResource(R.string.search_scope_actions), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                        }
+                        itemsIndexed(shownActions, key = { _, a -> "act:${a.id}" }) { _, action ->
+                            val (label, icon, click) = when (action.id) {
+                                "new" -> Triple(newLabel, Icons.Filled.Add) { onNew?.invoke() ?: Unit }
+                                "routines" -> Triple(routinesLabel, Icons.Outlined.Schedule) { defaultRoutineNode?.let { onRoutines?.invoke(it) }; Unit }
+                                "usage" -> Triple(usageLabel, Icons.Outlined.Analytics) { usageNode?.let { onUsage?.invoke(it) }; Unit }
+                                "panels" -> Triple(panelsLabel, Icons.Outlined.Dashboard) { panelsNode?.let { onPanels?.invoke(it) }; Unit }
+                                "mesh" -> Triple(devicesLabel, Icons.Outlined.Devices) { onMesh?.invoke() ?: Unit }
+                                else -> Triple(settingsLabel, Icons.Outlined.Settings) { onSettings?.invoke() ?: Unit }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().clickable { click() }.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    if (shownRoutines.isNotEmpty()) {
+                        item(key = "hdr-routines") {
+                            SectionLabel(stringResource(R.string.routines), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                        }
+                        itemsIndexed(shownRoutines, key = { _, hit -> "rt:${hit.nodeId}/${hit.routine.id}" }) { _, hit ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onRoutines?.invoke(hit.nodeId) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Dot(if (hit.routine.enabled) StatusColors.Done else StatusColors.Idle, size = 8.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        hit.routine.name.ifEmpty { hit.routine.id },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        dotted(
+                                            hit.routine.schedule.ifBlank { hit.routine.trigger },
+                                            hit.routine.agent,
+                                            baseName(hit.routine.project),
+                                            hit.nodeName.takeIf { routineNodes.size > 1 },
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (shownProjects.isNotEmpty()) {
+                        if (scope == QuickSearchScope.All) {
+                            item(key = "hdr-projects") {
+                                SectionLabel(stringResource(R.string.search_scope_projects), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                            }
+                        }
+                        itemsIndexed(shownProjects, key = { _, hit -> "p:${hit.project.key}" }) { _, hit ->
+                            ProjectRow(mesh, hit.project, now, nodes.size > 1, { onProject(hit.project, null) }, null, null)
+                        }
+                    }
+                    if (shownSessions.isNotEmpty()) {
+                        if (scope == QuickSearchScope.All) {
+                            item(key = "hdr-sessions") {
+                                SectionLabel(stringResource(R.string.search_scope_sessions), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                            }
+                        }
+                        itemsIndexed(shownSessions, key = { _, hit -> "s:${hit.session!!.nodeId}/${hit.session.id}" }) { _, hit ->
+                            HomeSessionRow(mesh, nodes, hit.session!!, hit.project, now, { onProject(hit.project, hit.session.id) }, null)
                         }
                     }
                 }

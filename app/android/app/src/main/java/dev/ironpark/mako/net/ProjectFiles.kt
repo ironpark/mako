@@ -32,7 +32,7 @@ internal interface ProjectFiles {
     suspend fun read(path: String, image: Boolean = false, maxBytes: Long = 256 * 1024L): File
     suspend fun readPiece(path: String, offset: Long): File
     suspend fun search(root: String, query: String, names: Boolean): SearchResult
-    suspend fun changes(root: String): GitChanges
+    suspend fun changes(root: String, worktrees: Boolean = false): GitChanges
     suspend fun diff(root: String, path: String, from: String): Diff
     suspend fun diffCommit(root: String, path: String, from: String = "", commit: String = ""): Diff = diff(root, path, from)
     suspend fun gitLog(root: String, max: Long = 40L): GitHistory = throw UnsupportedOperationException()
@@ -114,8 +114,8 @@ internal class NodeProjectFiles(
         search = Search.newBuilder().setNodeId(node).setRoot(root).setQuery(query).setFiles(names).build()
     }).searchResult
 
-    override suspend fun changes(root: String): GitChanges = daemon.call(envelope {
-        gitStatus = GitStatus.newBuilder().setNodeId(node).setPath(root).build()
+    override suspend fun changes(root: String, worktrees: Boolean): GitChanges = daemon.call(envelope {
+        gitStatus = GitStatus.newBuilder().setNodeId(node).setPath(root).setWorktrees(worktrees).build()
     }).gitChanges
 
     override suspend fun diff(root: String, path: String, from: String): Diff = daemon.call(envelope {
