@@ -144,12 +144,12 @@ type stopAgentResult struct {
 
 const agentMCPSigDisabled = "disabled"
 
-var agentMCPToolNames = []string{
+var agentMCPToolNames = append([]string{
 	"list_agents", "list_agent_profiles", "spawn_agent", "send_message", "read_messages", "watch_agent", "read_agent", "stop_agent",
 	toolListBlocks, toolGetLayout, toolSetLayout, toolPatchLayout, toolUndoLayout,
 	toolShowUI, toolUpdateUI, toolCloseUI, toolSaveMetaPrompt, toolListMetaPrompts, toolRequestSecret,
 	toolListClients, toolTriggerClientAction,
-}
+}, agentBrowserMCPToolNames...)
 
 var agentMCPAllToolNames = append(slices.Clone(agentMCPToolNames), toolRenameSession)
 
@@ -300,7 +300,7 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 	if parentLabel != "" && peer.parentNode != "" {
 		parentLabel = fmt.Sprintf("%s (on %s)", peer.parent, d.nodeName(peer.parentNode))
 	}
-	return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Before delegating, use list_agent_profiles to inspect spawnable agent configurations and profile presets (on this node and other nodes of this project, with descriptions, models, efforts and YOLO settings), or list_agents to inspect active project sessions and project nodes. Choose a spawnable preset whose specialties match the task, then pass its agent and profile names to spawn_agent (omit profile for an agent default; pass node and optionally folder to spawn on another node of this project). Use send_message to communicate, with agents of this project on other nodes too, which list_agents lists with their node. %s Report results to the parent with send_message. Of an agent you spawned that waits on the user, or exits without reporting, you hear in a Mako note. stop_agent only stops agents you spawned (locally or on other nodes). The mako window's layout is a document you read with get_layout and list_blocks; set_layout, patch_layout and undo_layout change it once the user allows, and only what the user keeps stays. show_ui shows a block of UI of yours in the window, a form say, and the user's taps on it come back to you as messages from the window; update_ui and close_ui change and close it. A UI to keep is a plugin: list_blocks names the folder to write one into.%s%s%s",
+	return fmt.Sprintf("You are Mako session %s (mode=%s, AGENT_MAKO_SESSION=%s, AGENT_MAKO_MODE=%s) on node %s in project %s. Parent session: %s. Before delegating, use list_agent_profiles to inspect spawnable agent configurations and profile presets (on this node and other nodes of this project, with descriptions, models, efforts and YOLO settings), or list_agents to inspect active project sessions and project nodes. Choose a spawnable preset whose specialties match the task, then pass its agent and profile names to spawn_agent (omit profile for an agent default; pass node and optionally folder to spawn on another node of this project). Use send_message to communicate, with agents of this project on other nodes too, which list_agents lists with their node. %s Report results to the parent with send_message. Of an agent you spawned that waits on the user, or exits without reporting, you hear in a Mako note. stop_agent only stops agents you spawned (locally or on other nodes). The mako window's layout is a document you read with get_layout and list_blocks; set_layout, patch_layout and undo_layout change it once the user allows, and only what the user keeps stays. show_ui shows a block of UI of yours in the window (including embedded live browser views via {kind:\"browser\", url:\"http://localhost:3000\", height:480} or {kind:\"browser\", tabId:\"...\"}); the user's taps on it come back to you as messages from the window; update_ui and close_ui change and close it. Use browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_evaluate, browser_screenshot, browser_console_messages, and browser_tabs to open and control isolated in-app browser tabs (use refs from browser_snapshot to click/type). A UI to keep is a plugin: list_blocks names the folder to write one into.%s%s%s",
 		peer.id, mode, peer.id, mode, d.nodeName(d.config().NodeID), info.GetProject(), parentLabel, waitGuidance, projectHint, pluginHint, autoNameHint)
 }
 
@@ -407,6 +407,7 @@ func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, 
 	d.addMetaPromptTools(server, peer)
 	d.addSecretTools(server, peer)
 	d.addClientActionTools(server, peer)
+	d.addBrowserTools(server, peer)
 }
 
 func (d *Daemon) syncPeerServerLocked(peer *agentPeer, srv *sdk.Server, snap agentMCPSnapshot, enabled bool) {

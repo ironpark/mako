@@ -131,6 +131,8 @@ type chatState struct {
 	// thread is the thread of an agent the session spawned, shown at the
 	// chat's side in place of its side chat.
 	thread peerThread
+	// browser is the live in-chat browser panel docked inside this agent's UI.
+	browser *sessionBrowserState
 	// afterRead runs once a read lands that went out after it was asked
 	// for; reread asks for one more read, the one out having gone first.
 	afterRead []func()
@@ -166,6 +168,7 @@ func newChatState() *chatState {
 		ghostCaret:          ggui.State(true),
 		side:                newSideQuestionState(),
 		thread:              newPeerThread(),
+		browser:             newSessionBrowserState(),
 		host:                hostShare{others: ggui.State[[]*protocol.HostClient](nil).WithEqual(deepEqual), note: ggui.State("")},
 		pending: ggui.State[[]pendingMessage](nil).WithEqual(func(a, b []pendingMessage) bool {
 			return slices.Equal(a, b)
@@ -568,7 +571,8 @@ func forkTipChip(m *model, id string) ggui.Widget {
 }
 
 func chatTopRightChips(m *model, id string, group int) ggui.Widget {
-	chips := []ggui.Widget{activityMenu(m, m.chatState(id)), forkTipChip(m, id)}
+	state := m.chatState(id)
+	chips := []ggui.Widget{browserChip(m, id, state), activityMenu(m, state), forkTipChip(m, id)}
 	if view := viewChip(m, id, group); view != nil {
 		chips = append(chips, view)
 	}
@@ -747,6 +751,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	).Stretch()
 	withSide := widget.Row(
 		widget.Expanded(session),
+		sessionBrowserPanel(m, id, state),
 		peerThreadPanel(m, id, state),
 		sideChatPanel(m, id, state),
 	).Stretch()

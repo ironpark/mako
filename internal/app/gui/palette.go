@@ -190,6 +190,9 @@ func (m *model) commands() []command {
 	d, onDoc := docs[selected]
 	cmds := []command{
 		{ID: "New session…", Category: "Session", Keys: []string{"terminal", "agent"}, Shortcut: m.shortcutChord("new_session"), Run: func() { m.openNew("", "") }},
+		{ID: "New browser tab", Category: "View", Keys: []string{"browser", "web", "url", "preview", "localhost"}, Run: func() {
+			m.openWebTab(webTabOptions{Kind: webTabNormal})
+		}},
 		{ID: "Resume session", Category: "Session", Keys: []string{"restart", "recover", "exited"}, Disabled: !m.canResume(selected) || m.sessions.peekResuming(selected), Run: func() { m.resumeSession(selected) }},
 		{ID: "Rename session…", Category: "Session", Keys: []string{"name", "title"}, Disabled: !isSessionTab(selected), Run: func() { m.askRename(selected) }},
 		{ID: "Fork conversation", Category: "Session", Keys: []string{"clone", "branch", "tip", "duplicate"}, Disabled: !m.canForkConversationTip(selected), Run: func() { m.forkConversationTip(selected) }},
@@ -278,6 +281,7 @@ func (m *model) commands() []command {
 func (m *model) tabRows() []pickRow {
 	titles := m.sessions.peekTitles()
 	docs := signal.Peek(m.layout.Docs)
+	wtabs := signal.Peek(m.layout.WebTabs)
 	nodes := m.sessions.peekNodes()
 	open := map[string]bool{}
 	var rows []pickRow
@@ -286,6 +290,8 @@ func (m *model) tabRows() []pickRow {
 		var r pickRow
 		if d, ok := docs[id]; ok {
 			r = pickRow{Label: d.Name(), Detail: d.Path, Icon: icon(fileIconName(d.Name())).Size(15).Color(skin.Muted)}
+		} else if wt, ok := wtabs[id]; ok {
+			r = pickRow{Label: wt.Name(), Detail: wt.RawURL, Icon: icon("globe").Size(15).Color(skin.Muted)}
 		} else if s, ok := m.session(id); ok {
 			r = sessionPick(s, titles[id], nodes, skin.Muted)
 		} else {

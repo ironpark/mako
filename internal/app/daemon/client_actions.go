@@ -427,7 +427,15 @@ func (d *Daemon) handleListConnectedClients(ctx context.Context, stream *transpo
 
 func (d *Daemon) handleTriggerClientAction(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveClientActionRPC(d, ctx, stream, env, protocol.TypeTriggerClientActionResult, func(reqCtx context.Context, req *protocol.TriggerClientAction) (*protocol.TriggerClientActionResult, error) {
-		res, err := d.triggerClientActionLocal(reqCtx, req)
+		var (
+			res *protocol.TriggerClientActionResult
+			err error
+		)
+		if req.GetAction() == protocol.ClientActionBrowser && isFromPeer(reqCtx) && len(req.GetArgs()) == 1 {
+			res, err = d.sendBrowserActionLocal(reqCtx, req.GetClient(), req.GetArgs()[0])
+		} else {
+			res, err = d.triggerClientActionLocal(reqCtx, req)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -238,7 +238,8 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		sessions := m.sessions.list()
 		titles := m.sessions.titles()
 		focused := m.layout.isGroupFocused(id)
-		docs, diffs, ptabs := signal.Get(m.layout.Docs), signal.Get(m.layout.Diffs), signal.Get(m.layout.PluginTabs)
+		meta := m.layout.tabMeta()
+		docs, diffs, ptabs, wtabs := meta.Docs, meta.Diffs, meta.Plugins, meta.Web
 		// The launchers start in the project of the tab shown, or without
 		// one (or when scoped to a sub-project whose tab is not shown), in
 		// the sidebar's selected scope, else the default place on this node.
@@ -272,6 +273,12 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			nodeID, project = localLocationOf(self, pt.Root.Node, pt.Root.Path, "", "", spaces.Projects, sessions, kept)
 			tabLocated = true
 			if scopedHere && !scope.scopeKey.holds(rootScope(spaces.Projects, pt.Root)) {
+				tabLocated = false
+			}
+		} else if wt, ok := wtabs[g.Active]; ok && wt.Root.Path != "" {
+			nodeID, project = localLocationOf(self, wt.Root.Node, wt.Root.Path, "", "", spaces.Projects, sessions, kept)
+			tabLocated = true
+			if scopedHere && !scope.scopeKey.holds(rootScope(spaces.Projects, wt.Root)) {
 				tabLocated = false
 			}
 		}
@@ -425,15 +432,18 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 				continue
 			}
 			var face ggui.Widget
-			if isLaunchTab(tabID) {
+			switch tabKindOf(tabID) {
+			case tabKindLaunch:
 				face = launchTabFace(m, tabID, tabID == active, focused)
-			} else if d, ok := docs[tabID]; ok {
-				face = docTab(m, tabID, d, tabID == g.Active, focused)
-			} else if d, ok := diffs[tabID]; ok {
-				face = diffTabFace(m, tabID, d, tabID == g.Active, focused)
-			} else if pt, ok := ptabs[tabID]; ok {
-				face = pluginTabFace(m, tabID, pt, tabID == g.Active, focused)
-			} else {
+			case tabKindDoc:
+				face = docTab(m, tabID, docs[tabID], tabID == g.Active, focused)
+			case tabKindDiff:
+				face = diffTabFace(m, tabID, diffs[tabID], tabID == g.Active, focused)
+			case tabKindPlugin:
+				face = pluginTabFace(m, tabID, ptabs[tabID], tabID == g.Active, focused)
+			case tabKindWeb:
+				face = webTabFace(m, tabID, wtabs[tabID], tabID == g.Active, focused)
+			default:
 				s, ok := sessionIn(sessions, tabID)
 				if !ok {
 					s = &protocol.SessionInfo{Id: tabID, Agent: "shell"}
@@ -534,7 +544,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		// The + follows the last tab, as far as the bar's end, where it
 		// stays in sight as the tabs scroll; and when they do, a menu
 		// lists them all, and how many are out of sight.
-		need := tabsWidth(shown, sessions, titles, docs, diffs, ptabs) + chips + extra + 16
+		need := tabsWidth(shown, sessions, titles, meta) + chips + extra + 16
 		for _, k := range kids {
 			need += familyMarksWidth(len(k))
 		}
@@ -544,7 +554,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			OnHover(func(bool) { m.leaveHint(id) })
 		row := []ggui.Widget{
 			widget.Expanded(tabsAndPlus),
-			widget.Responsive(need, widget.EmptyBox().Size(0, 0), tabList(m, id, g, sessions, titles, docs, diffs, ptabs)),
+			widget.Responsive(need, widget.EmptyBox().Size(0, 0), tabList(m, id, g, sessions, titles, meta)),
 		}
 		if zoomBtn != nil {
 			row = append(row, zoomBtn)
@@ -568,29 +578,36 @@ func tabWidth(label string) float64 {
 }
 
 // tabsWidth estimates a pane's tabs' width together.
-func tabsWidth(tabs []string, sessions []*protocol.SessionInfo, titles map[string]string, docs map[string]docInfo, diffs map[string]diffTab, ptabs ...map[string]pluginTab) float64 {
+func tabsWidth(tabs []string, sessions []*protocol.SessionInfo, titles map[string]string, meta tabMeta) float64 {
 	w := 0.0
 	for _, id := range tabs {
-		w += tabWidth(tabLabel(id, sessions, titles, docs, diffs, ptabs...))
+		w += tabWidth(tabLabel(id, sessions, titles, meta))
 	}
 	return w
 }
 
 // tabLabel is what a tab is called.
-func tabLabel(id string, sessions []*protocol.SessionInfo, titles map[string]string, docs map[string]docInfo, diffs map[string]diffTab, ptabs ...map[string]pluginTab) string {
-	if isLaunchTab(id) {
+func tabLabel(id string, sessions []*protocol.SessionInfo, titles map[string]string, meta tabMeta) string {
+	switch tabKindOf(id) {
+	case tabKindLaunch:
 		return T("New session")
-	}
-	if d, ok := docs[id]; ok {
-		return d.Name()
-	}
-	if d, ok := diffs[id]; ok {
-		return d.Name()
-	}
-	if len(ptabs) > 0 && ptabs[0] != nil {
-		if pt, ok := ptabs[0][id]; ok {
+	case tabKindDoc:
+		if d, ok := meta.Docs[id]; ok {
+			return d.Name()
+		}
+	case tabKindDiff:
+		if d, ok := meta.Diffs[id]; ok {
+			return d.Name()
+		}
+	case tabKindPlugin:
+		if pt, ok := meta.Plugins[id]; ok {
 			return pt.Name()
 		}
+	case tabKindWeb:
+		if wt, ok := meta.Web[id]; ok {
+			return wt.Name()
+		}
+		return T("Browser")
 	}
 	s, _ := sessionIn(sessions, id)
 	return sessionTitle(s, titles[id])
@@ -598,10 +615,10 @@ func tabLabel(id string, sessions []*protocol.SessionInfo, titles map[string]str
 
 // tabList is a menu of a pane's tabs, for when they do not all fit, with
 // how many are out of sight on it.
-func tabList(m *model, pane int, g tabGroup, sessions []*protocol.SessionInfo, titles map[string]string, docs map[string]docInfo, diffs map[string]diffTab, ptabs ...map[string]pluginTab) ggui.Widget {
+func tabList(m *model, pane int, g tabGroup, sessions []*protocol.SessionInfo, titles map[string]string, meta tabMeta) ggui.Widget {
 	items := make([]ui.MenuEntry, 0, len(g.Tabs))
 	for _, id := range g.Tabs {
-		label := tabLabel(id, sessions, titles, docs, diffs, ptabs...)
+		label := tabLabel(id, sessions, titles, meta)
 		if id == g.Active {
 			label = "✓ " + label
 		}
@@ -682,21 +699,24 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(m.sessions.attached(), tab)}
 	})
 	content := ggui.Remount(current, func(_ ggui.Build, p pane) ggui.Widget {
-		switch {
-		case p.ID == "":
+		switch tabKindOf(p.ID) {
+		case tabKindNone:
 			return emptyState(m)
-		case isDocTab(p.ID):
+		case tabKindDoc:
 			if m.layout.docModel(p.ID) == nil {
 				return widget.EmptyBox()
 			}
 			return docView(m, p.ID, m.layout.peekGroupFocused(id))
-		case isDiffTab(p.ID):
+		case tabKindDiff:
 			return diffTabView(m, p.ID)
-		case isPluginTab(p.ID):
+		case tabKindPlugin:
 			return pluginTabView(m, p.ID)
-		case isLaunchTab(p.ID):
+		case tabKindLaunch:
 			return launchView(m, p.ID)
-		case !p.Ready:
+		case tabKindWeb:
+			return webTabView(m, p.ID)
+		}
+		if !p.Ready {
 			// Without a daemon there is nothing to attach to; say why.
 			return ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
 				if !c.OK && c.Err != "" && !signal.Peek(m.settings.DaemonState).Starting {
@@ -708,9 +728,8 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 				}
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))
 			})
-		default:
-			return sessionView(m, p.ID, id)
 		}
+		return sessionView(m, p.ID, id)
 	})
 	provided := ggui.Provide(paneRefKey, paneRef{Key: m.ws.layoutKey, GroupID: id}, ggui.View(current, func(p pane) ggui.Widget {
 		if !p.Ready {

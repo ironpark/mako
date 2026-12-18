@@ -555,6 +555,14 @@ func itoa(n int) string {
 func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 	sq := state.side
 	m.watchOMPBTW(id, state)
+	// Keep drag anchor outside Reactive so resizing panelWidth never resets it.
+	var dragFrom, dragStart float64
+	edge := widget.Pointer(widget.Box(vline()).Width(panelEdgeWidth)).
+		Cursor(ggui.CursorShapeEWResize).
+		OnDown(func(ev ggui.PointerEvent) { dragFrom, dragStart = ev.Pos.X, signal.Peek(sq.panelWidth) }).
+		OnDrag(func(ev ggui.PointerEvent) {
+			signal.Set(sq.panelWidth, min(max(dragStart-(ev.Pos.X-dragFrom), minSidePanelWidth), maxSidePanelWidth))
+		})
 	return ggui.Reactive(func() ggui.Widget {
 		if !signal.Get(sq.open) {
 			return widget.EmptyBox()
@@ -726,13 +734,6 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 			footer,
 		).Stretch()).Fill(skin.Surface0)
 
-		var from, start float64
-		edge := widget.Pointer(widget.Box(vline()).Width(panelEdgeWidth)).
-			Cursor(ggui.CursorShapeEWResize).
-			OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.X, signal.Peek(sq.panelWidth) }).
-			OnDrag(func(ev ggui.PointerEvent) {
-				signal.Set(sq.panelWidth, min(max(start-(ev.Pos.X-from), minSidePanelWidth), maxSidePanelWidth))
-			})
 		return surface.Widget(&sidePanelFrame{
 			desired: w,
 			child:   widget.Row(edge, widget.Expanded(panelBody)).Stretch(),

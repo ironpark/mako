@@ -314,6 +314,35 @@ func (m *model) dispatchRemoteClientAction(ctx context.Context, req *protocol.Cl
 		}
 	}
 
+	// Internal agent browser MCP operations run off the UI goroutine so
+	// EvalJS and Snapshot never deadlock ggui's frame loop.
+	if req.GetAction() == protocol.ClientActionBrowser {
+		payload := ""
+		if args := req.GetArgs(); len(args) > 0 {
+			payload = args[0]
+		}
+		msg, err := m.handleBrowserAction(ctx, payload)
+		if err != nil {
+			code := ""
+			if ce, ok := errors.AsType[*protocol.CodedError](err); ok {
+				code = ce.Code
+			}
+			return &protocol.ClientActionReply{
+				RequestId: req.GetRequestId(),
+				Ok:        false,
+				ErrorCode: code,
+				Message:   err.Error(),
+				Client:    m.clientActions.snapshot(),
+			}
+		}
+		return &protocol.ClientActionReply{
+			RequestId: req.GetRequestId(),
+			Ok:        true,
+			Message:   msg,
+			Client:    m.clientActions.snapshot(),
+		}
+	}
+
 	type outcome struct {
 		msg  string
 		snap *protocol.ConnectedClientInfo

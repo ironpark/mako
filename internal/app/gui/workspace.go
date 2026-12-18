@@ -948,20 +948,22 @@ func preserveActiveTabs(dst, prev *layoutNode, prevFocus int, parentOf func(stri
 }
 
 // isOpenTransient reports whether id is an open window-local tab (a new
-// session's launch tab or an open diff tab) not written down with the
-// workspace.
+// session's launch tab, an open diff/plugin/browser tab, or a direct-SSH tab)
+// not written down with the workspace.
 func (m *model) isOpenTransient(id string) bool {
-	switch {
-	case isLaunchTab(id):
+	switch tabKindOf(id) {
+	case tabKindLaunch:
 		return m.sessions.peekLaunch(id) != nil
-	case isDiffTab(id):
+	case tabKindDiff:
 		_, open := m.layout.diffInfo(id)
 		return open
-	case isPluginTab(id):
+	case tabKindPlugin:
 		_, open := m.layout.pluginTabInfo(id)
 		return open
-	case m.isSSHTab(id):
-		return true
+	case tabKindWeb:
+		return m.layout.webTab(id) != nil
+	case tabKindSession:
+		return m.isSSHTab(id)
 	}
 	return false
 }

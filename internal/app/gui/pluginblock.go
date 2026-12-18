@@ -489,16 +489,16 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 	case protocol.ScopeFolder:
 		if sw != nil {
 			tabID := m.spaceWindowActiveTab(sw)
-			switch {
-			case isDocTab(tabID):
+			switch tabKindOf(tabID) {
+			case tabKindDoc:
 				if r := signal.Get(m.layout.Docs)[tabID].Root; r.Path != "" {
 					return protocol.FolderScope(m.remoteID(r.Node), r.Path)
 				}
-			case isDiffTab(tabID):
+			case tabKindDiff:
 				if r := signal.Get(m.layout.Diffs)[tabID].Root; r.Path != "" {
 					return protocol.FolderScope(m.remoteID(r.Node), r.Path)
 				}
-			case isPluginTab(tabID):
+			case tabKindPlugin:
 				if pt, ok := signal.Get(m.layout.PluginTabs)[tabID]; ok {
 					if pt.Root.Path != "" {
 						return protocol.FolderScope(m.remoteID(pt.Root.Node), pt.Root.Path)
@@ -506,6 +506,10 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 					if strings.HasPrefix(pt.Scope, protocol.ScopeFolder+":") {
 						return pt.Scope
 					}
+				}
+			case tabKindWeb:
+				if wt, ok := signal.Get(m.layout.WebTabs)[tabID]; ok && wt.Root.Path != "" {
+					return protocol.FolderScope(m.remoteID(wt.Root.Node), wt.Root.Path)
 				}
 			}
 			if cur, ok := sessionIn(m.sessions.list(), tabID); ok {
@@ -1563,6 +1567,13 @@ func (h guiBlockHost) MarkdownHost(block string, onLink func(dest string)) mdvie
 		return forgePage{pluginPage: page, fetcher: forgeImages}
 	}
 	return page
+}
+
+func (h guiBlockHost) BrowserWidget(block, nodeID, rawURL, tabID, variant string, height float64) ggui.Widget {
+	if h.m == nil {
+		return h.Base.BrowserWidget(block, nodeID, rawURL, tabID, variant, height)
+	}
+	return h.m.renderBlockBrowser(block, nodeID, rawURL, tabID, variant, height)
 }
 
 func (h guiBlockHost) CodeWidget(src, lang string) ggui.Widget {

@@ -138,7 +138,8 @@ var windowShortcuts = [...]string{
 // the session running: a plugin tab through the window that shows it, and
 // any other out of that layout alone.
 func (m *model) closeTabOfWindow(sw *spaceWindowState, key, id string) {
-	if isPluginTab(id) {
+	switch tabKindOf(id) {
+	case tabKindPlugin:
 		if sw != nil && sw.peekLayoutKey() == key {
 			m.closePluginTabIn(sw, id)
 			return
@@ -147,6 +148,9 @@ func (m *model) closeTabOfWindow(sw *spaceWindowState, key, id string) {
 			m.closePluginTab(id)
 			return
 		}
+	case tabKindWeb:
+		m.closeWebTabIn(sw, key, id)
+		return
 	}
 	m.closeTabInKey(key, id)
 }
@@ -1022,7 +1026,7 @@ func (m *model) dockOwnedPanes(sw *spaceWindowState) {
 func (m *model) paneWindowTitle(ref paneRef) string {
 	g := m.peekLayoutForKey(ref.Key).group(ref.GroupID)
 	if g != nil && g.Active != "" {
-		label := tabLabel(g.Active, m.sessions.peekList(), m.sessions.peekTitles(), signal.Peek(m.layout.Docs), signal.Peek(m.layout.Diffs), signal.Peek(m.layout.PluginTabs))
+		label := tabLabel(g.Active, m.sessions.peekList(), m.sessions.peekTitles(), m.layout.peekTabMeta())
 		if label != "" {
 			return label + " — mako"
 		}
@@ -1033,7 +1037,7 @@ func (m *model) paneWindowTitle(ref paneRef) string {
 func (m *model) paneWindowTitleReactive(ref paneRef) string {
 	g := m.layoutForKey(ref.Key).group(ref.GroupID)
 	if g != nil && g.Active != "" {
-		label := tabLabel(g.Active, m.sessions.list(), m.sessions.titles(), signal.Get(m.layout.Docs), signal.Get(m.layout.Diffs), signal.Get(m.layout.PluginTabs))
+		label := tabLabel(g.Active, m.sessions.list(), m.sessions.titles(), m.layout.tabMeta())
 		if label != "" {
 			return label + " — mako"
 		}
@@ -1093,7 +1097,7 @@ func detachedPanesPlaceholder(m *model, key string) ggui.Widget {
 		detached := signal.Get(m.layout.DetachedPanes)
 		refs := detachedRefsInLayout(root, detached, key)
 		sessions, titles := m.sessions.list(), m.sessions.titles()
-		docs, diffs, ptabs := signal.Get(m.layout.Docs), signal.Get(m.layout.Diffs), signal.Get(m.layout.PluginTabs)
+		meta := m.layout.tabMeta()
 
 		rows := []ggui.Widget{
 			icon("external-link").Size(32).Color(skin.ExtraMuted),
@@ -1108,7 +1112,7 @@ func detachedPanesPlaceholder(m *model, key string) ggui.Widget {
 				g := root.group(r.GroupID)
 				name := Tf("Pane %d", r.GroupID)
 				if g != nil && g.Active != "" {
-					name = tabLabel(g.Active, sessions, titles, docs, diffs, ptabs)
+					name = tabLabel(g.Active, sessions, titles, meta)
 				}
 				tabCount := 0
 				if g != nil {
@@ -1925,19 +1929,22 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 			})
 		}
 		id := m.spaceWindowActiveTab(sw)
-		if isDocTab(id) {
+		switch tabKindOf(id) {
+		case tabKindDoc:
 			if d, ok := signal.Get(m.layout.Docs)[id]; ok {
 				return ui.OverflowTooltip(widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
-		}
-		if isDiffTab(id) {
+		case tabKindDiff:
 			if d, ok := signal.Get(m.layout.Diffs)[id]; ok {
 				return ui.OverflowTooltip(widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
-		}
-		if isPluginTab(id) {
+		case tabKindPlugin:
 			if pt, ok := signal.Get(m.layout.PluginTabs)[id]; ok {
 				return ui.OverflowTooltip(widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
+			}
+		case tabKindWeb:
+			if wt, ok := signal.Get(m.layout.WebTabs)[id]; ok {
+				return ui.OverflowTooltip(widget.Text(wt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
 		}
 		if s, ok := sessionIn(m.sessions.list(), id); ok {
@@ -2060,7 +2067,8 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 		g := signal.Get(group)
 		sessions := m.sessions.list()
 		titles := m.sessions.titles()
-		docs, diffs, ptabs := signal.Get(m.layout.Docs), signal.Get(m.layout.Diffs), signal.Get(m.layout.PluginTabs)
+		meta := m.layout.tabMeta()
+		docs, diffs, ptabs, wtabs := meta.Docs, meta.Diffs, meta.Plugins, meta.Web
 		focused := detached || focusGroup == nil || signal.Get(focusGroup) == id
 		index := indexSessions(sessions)
 		hosts := m.sessions.tabHosts(index, g.Tabs)
@@ -2079,6 +2087,8 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			nodeID, project = localLocationOf(self, d.Root.Node, d.Root.Path, "", "", defs, sessions, kept)
 		} else if pt, ok := ptabs[g.Active]; ok && pt.Root.Path != "" {
 			nodeID, project = localLocationOf(self, pt.Root.Node, pt.Root.Path, "", "", defs, sessions, kept)
+		} else if wt, ok := wtabs[g.Active]; ok && wt.Root.Path != "" {
+			nodeID, project = localLocationOf(self, wt.Root.Node, wt.Root.Path, "", "", defs, sessions, kept)
 		}
 
 		owner := ""
@@ -2095,19 +2105,21 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			}
 			tid := tabID
 			tabIdx := idx
-			label := tabLabel(tid, sessions, titles, docs, diffs, ptabs)
+			label := tabLabel(tid, sessions, titles, meta)
 			selected := tid == active
 			fg := pick[color.Color](selected, skin.Fg, skin.Muted)
 			var glyph ggui.Widget
-			switch {
-			case isLaunchTab(tid):
+			switch tabKindOf(tid) {
+			case tabKindLaunch:
 				glyph = icon("plus").Size(14).Color(fg)
-			case docs[tid].Path != "":
+			case tabKindDoc:
 				glyph = icon(fileIconName(docs[tid].Name())).Size(14).Color(fg)
-			case diffs[tid].File != nil:
+			case tabKindDiff:
 				glyph = statusIcon(diffs[tid].File.GetStatus())
-			case ptabs[tid].Block != "":
+			case tabKindPlugin:
 				glyph = pluginIcon(cmp.Or(ptabs[tid].Icon, "package")).Size(14).Color(fg)
+			case tabKindWeb:
+				glyph = icon("globe").Size(14).Color(fg)
 			default:
 				s, _ := sessionIn(sessions, tid)
 				glyph = agentGlyph(s.GetAgent(), fg).Size(14)
@@ -2226,8 +2238,8 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(attached, tab)}
 	})
 	content := ggui.Remount(current, func(_ ggui.Build, p pane) ggui.Widget {
-		switch {
-		case p.ID == "":
+		switch tabKindOf(p.ID) {
+		case tabKindNone:
 			return widget.Center(widget.Column(
 				icon("square-terminal").Size(36).Color(skin.ExtraMuted),
 				widget.Text(T("No session open")).Size(16).Weight(ggui.WeightMedium),
@@ -2235,7 +2247,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 				widget.EmptyBox().Height(4),
 				ui.Button(T("New session"), func(ggui.UI) { m.openNewInKey(key, id, "", "") }),
 			).Gap(10).Align(widget.AlignCenter))
-		case isDocTab(p.ID):
+		case tabKindDoc:
 			if m.layout.docModel(p.ID) == nil {
 				return widget.EmptyBox()
 			}
@@ -2246,13 +2258,16 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 				owner = sw.spaceID
 			}
 			return docViewIn(m, owner, p.ID, focusGroup == nil || signal.Peek(focusGroup) == id)
-		case isDiffTab(p.ID):
+		case tabKindDiff:
 			return diffTabView(m, p.ID)
-		case isPluginTab(p.ID):
+		case tabKindPlugin:
 			return pluginTabViewIn(m, p.ID, sw)
-		case isLaunchTab(p.ID):
+		case tabKindLaunch:
 			return launchView(m, p.ID)
-		case !p.Ready:
+		case tabKindWeb:
+			return webTabView(m, p.ID)
+		}
+		if !p.Ready {
 			return ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
 				if !c.OK && c.Err != "" && !signal.Peek(m.settings.DaemonState).Starting {
 					return widget.Center(widget.Column(
@@ -2263,9 +2278,8 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 				}
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))
 			})
-		default:
-			return sessionView(m, p.ID, id)
 		}
+		return sessionView(m, p.ID, id)
 	})
 	provided := ggui.Provide(paneRefKey, paneRef{Key: key, GroupID: id}, ggui.View(current, func(p pane) ggui.Widget {
 		if !p.Ready {

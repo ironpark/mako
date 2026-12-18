@@ -52,6 +52,11 @@ type Host interface {
 	// InterceptKey offers a key press inside a block text input to the hosting
 	// window's keymap ahead of the input's own editing chords.
 	InterceptKey(ev ggui.KeyEvent) bool
+	// BrowserWidget renders an embedded browser node inside a plugin or agent
+	// UI block. rawURL is an optional http(s) URL, tabID is an optional
+	// session-owned browser tab ID, variant is "" or "minimal", and height is
+	// the requested viewport height in logical pixels.
+	BrowserWidget(block, nodeID, rawURL, tabID, variant string, height float64) ggui.Widget
 }
 
 // Base is a standalone Host with safe no-op and plain-widget defaults,
@@ -109,6 +114,23 @@ func (Base) RunSubagent(string)              {}
 func (Base) KillSession(string)              {}
 func (Base) YieldKey(ggui.KeyEvent) bool     { return false }
 func (Base) InterceptKey(ggui.KeyEvent) bool { return false }
+
+func (Base) BrowserWidget(_, _, rawURL, tabID, _ string, height float64) ggui.Widget {
+	label := rawURL
+	if label == "" {
+		label = tabID
+	}
+	if label == "" {
+		label = "Browser"
+	}
+	if height <= 0 {
+		height = 360
+	}
+	return widget.Box(widget.Center(widget.Column(
+		pluginIcon("globe").Size(24).Color(skin.ExtraMuted),
+		widget.Text(label).Size(12.5).Color(skin.Muted),
+	).Gap(6).Align(widget.AlignCenter))).Height(height).Radius(8).Fill(skin.Surface1).Border(1, skin.Border)
+}
 
 type plainMarkdownHost struct {
 	mdview.Base

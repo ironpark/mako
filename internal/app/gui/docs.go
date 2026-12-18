@@ -29,13 +29,8 @@ import (
 // A file tab's ID is docPrefix, the node and the path; anything else in
 // m.Tabs is a session.
 
-const docPrefix = "file\x00"
-
 // docTabID is the tab of a file on a node.
 func docTabID(node, path string) string { return docPrefix + dirKey(node, path) }
-
-// isDocTab reports whether a tab shows a file rather than a session.
-func isDocTab(id string) bool { return strings.HasPrefix(id, docPrefix) }
 
 // docEditMax is the largest file opened for editing; a larger one shows
 // its start, read-only.

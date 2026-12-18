@@ -28,6 +28,9 @@ category = "public.app-category.developer-tools"
 [macos.plist]
 CFBundleLocalizations = ["en", "ko"]
 
+[macos.plist.NSAppTransportSecurity]
+NSAllowsArbitraryLoadsInWebContent = true
+
 [windows]
 description = "Run coding agents on multiple computers and manage them from one window"
 

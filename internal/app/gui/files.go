@@ -221,13 +221,17 @@ func sessionProjectRootFor(s *protocol.SessionInfo, local bool) string {
 // project/sub-project.
 func (m *model) filesRoot() fileRoot {
 	sel := m.layout.activeTab()
-	switch {
-	case isDocTab(sel):
+	switch tabKindOf(sel) {
+	case tabKindDoc:
 		return signal.Get(m.layout.Docs)[sel].Root
-	case isDiffTab(sel):
+	case tabKindDiff:
 		return signal.Get(m.layout.Diffs)[sel].Root
-	case isPluginTab(sel):
+	case tabKindPlugin:
 		if r := signal.Get(m.layout.PluginTabs)[sel].Root; r.Path != "" {
+			return r
+		}
+	case tabKindWeb:
+		if r := signal.Get(m.layout.WebTabs)[sel].Root; r.Path != "" {
 			return r
 		}
 	}

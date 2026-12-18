@@ -36,13 +36,22 @@ type tabProject struct {
 	Root bool // a folder of a project of several, marked # as the sidebar marks it
 }
 
+// tabMeta bundles open non-session tab metadata maps passed to tab grouping
+// and labeling helpers.
+type tabMeta struct {
+	Docs    map[string]docInfo
+	Diffs   map[string]diffTab
+	Plugins map[string]pluginTab
+	Web     map[string]webTabInfo
+}
+
 // tabProjects are the projects of tabs, by tab, among groups, named as the
 // sidebar names them: a folder of a project of several by its own name.
-func tabProjects(tabs []string, groups []sessionGroup, nodes []*protocol.Node, looks map[string]projectLook, docs map[string]docInfo, diffs map[string]diffTab, ptabs ...map[string]pluginTab) map[string]tabProject {
+func tabProjects(tabs []string, groups []sessionGroup, nodes []*protocol.Node, looks map[string]projectLook, meta tabMeta) map[string]tabProject {
 	labels := projectLabels(groups, nodes)
 	out := make(map[string]tabProject, len(tabs))
 	for _, id := range tabs {
-		i, root := tabPlace(id, groups, docs, diffs, ptabs...)
+		i, root := tabPlace(id, groups, meta)
 		if i < 0 {
 			continue
 		}
@@ -89,23 +98,20 @@ func tabProjectKey(g sessionGroup, root int) string {
 // among the project's roots, else -1. A session is where the sidebar lists
 // it; a file in the deepest folder holding it, and a diff in the one
 // holding its repository, else the folder it was opened from.
-func tabPlace(id string, groups []sessionGroup, docs map[string]docInfo, diffs map[string]diffTab, ptabs ...map[string]pluginTab) (section, root int) {
+func tabPlace(id string, groups []sessionGroup, meta tabMeta) (section, root int) {
 	var from fileRoot
-	switch {
-	case isDocTab(id):
-		d := docs[id]
+	switch tabKindOf(id) {
+	case tabKindDoc:
+		d := meta.Docs[id]
 		from = fileRoot{Node: d.Node, Path: d.Path}
-	case isDiffTab(id):
-		d := diffs[id]
+	case tabKindDiff:
+		d := meta.Diffs[id]
 		from = d.Root
 		if d.Repo != "" {
 			from.Path = d.Repo
 		}
-	case isPluginTab(id):
-		var pt pluginTab
-		if len(ptabs) > 0 && ptabs[0] != nil {
-			pt = ptabs[0][id]
-		}
+	case tabKindPlugin:
+		pt := meta.Plugins[id]
 		if pt.Root.Path != "" {
 			from = pt.Root
 		} else if projID, ok := strings.CutPrefix(pt.Scope, protocol.ScopeProject+":"); ok && projID != "" {
@@ -116,7 +122,19 @@ func tabPlace(id string, groups []sessionGroup, docs map[string]docInfo, diffs m
 			}
 			return -1, -1
 		}
-	default:
+	case tabKindWeb:
+		wt := meta.Web[id]
+		if wt.Root.Path != "" {
+			from = wt.Root
+		} else if wt.ProjectKey != "" {
+			for i, g := range groups {
+				if g.Key == wt.ProjectKey {
+					return i, -1
+				}
+			}
+			return -1, -1
+		}
+	case tabKindSession:
 		for i, g := range groups {
 			if !slices.ContainsFunc(g.Sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == id }) {
 				continue
@@ -126,6 +144,8 @@ func tabPlace(id string, groups []sessionGroup, docs map[string]docInfo, diffs m
 			}
 			return i, -1
 		}
+		return -1, -1
+	default:
 		return -1, -1
 	}
 	if from.Path == "" {
@@ -183,7 +203,7 @@ func tabsByProject(tabs []string, key func(string) string) []string {
 func (m *model) tabKeys(tabs []string) func(string) string {
 	l := signal.Peek(m.Spaces)
 	groups := groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), signal.Peek(m.Prefs).Projects, l.Projects, l.Names)
-	docs, diffs, ptabs := signal.Peek(m.layout.Docs), signal.Peek(m.layout.Diffs), signal.Peek(m.layout.PluginTabs)
+	meta := m.layout.peekTabMeta()
 	keys := make(map[string]string, len(tabs))
 	for idx, id := range tabs {
 		if idx > 0 && isLaunchTab(id) {
@@ -192,7 +212,7 @@ func (m *model) tabKeys(tabs []string) func(string) string {
 				continue
 			}
 		}
-		if i, root := tabPlace(id, groups, docs, diffs, ptabs); i >= 0 {
+		if i, root := tabPlace(id, groups, meta); i >= 0 {
 			keys[id] = tabProjectKey(groups[i], root)
 		}
 	}
@@ -206,7 +226,13 @@ func paneProjects(m *model, group ggui.Readable[tabGroup]) ggui.Readable[map[str
 		l := read.Get(m.Spaces)
 		nodes := m.sessions.nodes()
 		groups := groupProjects(m.sessions.list(), nodes, read.Get(kept), l.Projects, l.Names)
-		return tabProjects(read.Get(group).Tabs, groups, nodes, l.Looks, read.Get(m.layout.Docs), read.Get(m.layout.Diffs), read.Get(m.layout.PluginTabs))
+		meta := tabMeta{
+			Docs:    read.Get(m.layout.Docs),
+			Diffs:   read.Get(m.layout.Diffs),
+			Plugins: read.Get(m.layout.PluginTabs),
+			Web:     read.Get(m.layout.WebTabs),
+		}
+		return tabProjects(read.Get(group).Tabs, groups, nodes, l.Looks, meta)
 	}), maps.Equal)
 }
 

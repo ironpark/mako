@@ -160,6 +160,7 @@ type model struct {
 
 	Forge   forgeState   // the GitHub tab, and the watch on the branch
 	Tunnels *tunnelState // ports of other nodes forwarded here
+	web     *webManager  // in-app browser proxies, panel views, and local persistence
 	Pick    *folderPick  // the New session dialog's folder picker
 	Proj    *projectAsk  // the project dialogs; see projectmenu.go
 	Shell   *shellView   // a background command shown in full; see tasks.go
@@ -231,6 +232,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		diffSearch:    newDiffSearchState(),
 		Forge:         newForgeState(),
 		Tunnels:       newTunnelState(),
+		web:           newWebManager(),
 		Shell:         newShellView(),
 		updater:       newUpdaterState(),
 		remoteControl: ggui.State(false),
@@ -889,6 +891,7 @@ func (m *model) shutdown() {
 	m.titleCache.flush(time.Now())
 	m.titleCache.writer.wait()
 	m.hl.close()
+	m.closeAllWebTabs()
 	m.closeTunnels()
 	m.closeOpenTargets()
 	m.dropConns()

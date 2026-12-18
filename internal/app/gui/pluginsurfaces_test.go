@@ -270,14 +270,14 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		{Key: "proj-a", Roots: []fileRoot{{Path: "/repo/app"}}},
 		{Key: "proj-b", Roots: []fileRoot{{Path: "/repo/other"}}},
 	}
-	if sec, _ := tabPlace(id1, groups, nil, nil, ptabs); sec != 0 {
+	if sec, _ := tabPlace(id1, groups, tabMeta{Plugins: ptabs}); sec != 0 {
 		t.Fatalf("tabPlace(folder-scoped) = %d, want 0", sec)
 	}
 	projTab := pluginTabID("plugin:acme-tools/inspector", "proj-b-item")
 	ptabsWithProj := map[string]pluginTab{
 		projTab: {Block: "plugin:acme-tools/inspector", Key: "proj-b-item", Scope: protocol.ScopeProject + ":proj-b"},
 	}
-	if sec, _ := tabPlace(projTab, groups, nil, nil, ptabsWithProj); sec != 1 {
+	if sec, _ := tabPlace(projTab, groups, tabMeta{Plugins: ptabsWithProj}); sec != 1 {
 		t.Fatalf("tabPlace(project-scoped) = %d, want 1", sec)
 	}
 

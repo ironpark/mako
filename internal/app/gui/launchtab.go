@@ -45,12 +45,6 @@ func sessionAgentTargets(targets []string) []string {
 // another such tab, with what it picks of its own; none is written down
 // with the workspace.
 
-// launchPrefix begins a new session's tab's ID, a number after it.
-const launchPrefix = "new\x00"
-
-// isLaunchTab reports whether a tab is a new session's.
-func isLaunchTab(id string) bool { return strings.HasPrefix(id, launchPrefix) }
-
 // launchState is what a new session's tab picks, and why the session it
 // started did not start. UI goroutine.
 type launchState struct {

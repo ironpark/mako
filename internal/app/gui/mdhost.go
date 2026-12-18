@@ -295,7 +295,7 @@ func (h pageHost) OpenExternal(dest string) {
 	}
 	if hasOtherScheme(dest) {
 		if isHTTPURL(dest) || isMailtoURL(dest) {
-			h.m.openWeb(h.doc.Node, dest)
+			h.m.openWebExternal(h.doc.Node, dest)
 		}
 		return
 	}

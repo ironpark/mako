@@ -77,8 +77,11 @@ type prefs struct {
 	SleepIdle bool `json:"sleep_idle"`
 	// OpenView is how a session's tab opens until it is switched: its
 	// terminal, or its chat for an agent whose conversation mako reads.
-	OpenView   string `json:"open_view"`
-	SleepAfter int    `json:"sleep_after"`
+	OpenView string `json:"open_view"`
+	// OpenLinksIn controls whether clicked http(s) links open in Mako's in-app
+	// browser ("in-app", "loopback-only", or "external"); default "loopback-only".
+	OpenLinksIn string `json:"open_links_in,omitempty"`
+	SleepAfter  int    `json:"sleep_after"`
 	// Tray keeps the app in the menu bar when its window is closed, and
 	// HideDock takes it out of the Dock meanwhile; see tray.go.
 	Tray         bool   `json:"tray"`
@@ -218,6 +221,7 @@ func defaultPrefs() prefs {
 		Notify:          true,
 		SleepAfter:      5,
 		OpenView:        openTerminal,
+		OpenLinksIn:     openLinksLoopbackOnly,
 		DaemonMode:      "auto",
 		DaemonOnQuit:    daemonOnQuitKeep,
 		UpdateChannel:   updateChannelStable,
@@ -234,6 +238,10 @@ const (
 
 	updateChannelStable = "stable"
 	updateChannelBeta   = "beta"
+
+	openLinksInApp        = "in-app"
+	openLinksLoopbackOnly = "loopback-only"
+	openLinksExternal     = "external"
 )
 
 // Bounds the settings page offers, also applied to a hand-edited file.
@@ -323,6 +331,11 @@ func (p prefs) normalized() prefs {
 	p.Scrollback = min(max(p.Scrollback, minScrollback), maxScrollback)
 	if p.OpenView != openChat {
 		p.OpenView = openTerminal
+	}
+	switch p.OpenLinksIn {
+	case openLinksInApp, openLinksLoopbackOnly, openLinksExternal:
+	default:
+		p.OpenLinksIn = d.OpenLinksIn
 	}
 	if p.SleepAfter == 0 {
 		p.SleepAfter = d.SleepAfter

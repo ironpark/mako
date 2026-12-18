@@ -30,38 +30,22 @@ import (
 // tab rather than opening another, until the tab is kept, with a double
 // click on it or its menu, or the diff is worked on.
 
-const diffPrefix = "diff\x00"
-
-// isDiffTab reports whether a tab shows a diff.
-func isDiffTab(id string) bool { return strings.HasPrefix(id, diffPrefix) }
-
-// isSessionTab reports whether a tab shows a session, rather than a file,
-// a diff, a launcher, or a custom plugin tab.
-func isSessionTab(id string) bool {
-	return id != "" && !isDocTab(id) && !isDiffTab(id) && !isLaunchTab(id) && !isPluginTab(id)
-}
-
-// How each kind of tab goes with the workspace (workspace.go): whether it
-// is written down, and how it comes back.
-
-// keptTab reports whether a tab is written down with the workspace: a
-// session's and a file's are; a diff's, launcher's, or plugin tab's is not.
-func keptTab(id string) bool { return !isDiffTab(id) && !isLaunchTab(id) && !isPluginTab(id) }
-
 // bringBack makes ready what a tab of a layout brought back shows, and
 // reports whether it can show it: a file is read again, unless it is open
-// already; a diff or plugin tab comes back only while it is still open.
+// already; a diff, plugin, launch, or web tab comes back only while it is still open.
 func (m *model) bringBack(id string) bool {
-	switch {
-	case isDiffTab(id):
+	switch tabKindOf(id) {
+	case tabKindDiff:
 		_, open := m.layout.diffInfo(id)
 		return open
-	case isPluginTab(id):
+	case tabKindPlugin:
 		_, open := m.layout.pluginTabInfo(id)
 		return open
-	case isLaunchTab(id):
+	case tabKindLaunch:
 		return m.sessions.peekLaunch(id) != nil
-	case isDocTab(id):
+	case tabKindWeb:
+		return m.layout.webTab(id) != nil
+	case tabKindDoc:
 		node, path := splitKey(strings.TrimPrefix(id, docPrefix))
 		m.ensureDoc(fileItem{Node: node, Path: path, Name: baseName(path)}, fileRoot{Node: node, Path: parentDir(path)})
 	}

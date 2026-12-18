@@ -240,17 +240,17 @@ func (m *model) tabScopeInGroups(id string, defs []project, groups []sessionGrou
 	if id == "" || len(groups) == 0 {
 		return scopeKey{}, false
 	}
-	switch {
-	case isLaunchTab(id):
+	switch tabKindOf(id) {
+	case tabKindLaunch:
 		l := m.sessions.peekLaunch(id)
 		if l == nil {
 			return scopeKey{}, false
 		}
 		f := signal.Peek(l.Form)
 		return locationScope(fileRoot{Node: f.NodeID, Path: f.Project}, groups)
-	case isDocTab(id), isDiffTab(id), isPluginTab(id):
-		docs, diffs, ptabs := signal.Peek(m.layout.Docs), signal.Peek(m.layout.Diffs), signal.Peek(m.layout.PluginTabs)
-		if sec, root := tabPlace(id, groups, docs, diffs, ptabs); sec >= 0 {
+	case tabKindDoc, tabKindDiff, tabKindPlugin, tabKindWeb:
+		meta := m.layout.peekTabMeta()
+		if sec, root := tabPlace(id, groups, meta); sec >= 0 {
 			g := groups[sec]
 			k := scopeKey{Section: g.Key}
 			if root >= 0 && g.Def != nil && root < len(g.Def.Roots) {
@@ -259,7 +259,7 @@ func (m *model) tabScopeInGroups(id string, defs []project, groups []sessionGrou
 			return k, true
 		}
 		if isDocTab(id) {
-			if d, ok := docs[id]; ok {
+			if d, ok := meta.Docs[id]; ok {
 				return locationScope(d.Root, groups)
 			}
 		}

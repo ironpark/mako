@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -77,6 +78,7 @@ const (
 	KindLog         = "log"
 	KindKV          = "kv"
 	KindCombobox    = "combobox"
+	KindBrowser     = "browser"
 )
 
 // Kinds are the vocabulary, in the order docs/plugins.md lists it.
@@ -84,7 +86,7 @@ var Kinds = []string{KindColumn, KindRow, KindStack, KindCard, KindScroll, KindW
 	KindCollapsible, KindBreadcrumb, KindTree, KindTreeItem, KindText, KindIcon, KindPill, KindChip, KindButton,
 	KindList, KindInput, KindTextarea, KindToggle, KindSelect, KindCombobox, KindTabs, KindTable, KindMarkdown, KindCode,
 	KindProgress, KindDivider, KindChart, KindGraph, KindCanvas, KindTimeline, KindMenu, KindMenuItem, KindCheckbox, KindDialog, KindDag,
-	KindDiff, KindAlert, KindEmpty, KindStat, KindRadio, KindSlider, KindKbd, KindSkeleton, KindSpacer, KindLog, KindKV}
+	KindDiff, KindAlert, KindEmpty, KindStat, KindRadio, KindSlider, KindKbd, KindSkeleton, KindSpacer, KindLog, KindKV, KindBrowser}
 
 // Charts are the kinds of chart a chart node draws.
 var Charts = []string{"line", "bar", "sparkline", "donut", "pie", "area", "stacked-bar", "heatmap"}
@@ -136,12 +138,13 @@ var variantsOf = map[string][]string{
 	KindSkeleton: {"text", "rect", "circle"},
 	KindLog:      {"follow"},
 	KindKV:       {"compact", "striped"},
+	KindBrowser:  {"minimal"},
 }
 
 // Variants are every style variant token, for docs; VariantsOf says which a kind takes.
 var Variants = []string{"", "primary", "secondary", "outline", "ghost", "danger", "soft", "solid", "spinner", "ring",
 	"follow", "badge", "cards", "toolbar", "segmented", "section", "dashed", "context", "mono", "caption", "heading", "search", "password", "pills", "underline",
-	"compact", "striped", "unified", "split", "text", "rect", "circle"}
+	"compact", "striped", "unified", "split", "text", "rect", "circle", "minimal"}
 
 // VariantsOf returns the non-empty variant tokens accepted by kind.
 func VariantsOf(kind string) []string {
@@ -228,23 +231,29 @@ const (
 	maxTimelineKind     = 32
 	maxTimelineMs       = 1e15
 	// Revision 70 bounds: tooltip, description, shortcut, debounce, dragFile, log, kv, combobox, data table.
-	maxTooltip        = 256
-	maxDescription    = 512
-	maxShortcut       = 32
-	maxDebounceMs     = 5000
-	maxDragFile       = 1024
-	maxComboboxOpts   = 500
-	maxLogLines       = 4000
-	maxLogID          = 64
-	maxLogLineText    = 4096
-	maxLogPrefix      = 48
-	maxKVItems        = 64
-	maxKVKey          = 128
-	maxKVValue        = 1024
-	maxTableRows      = 2000
-	maxTableRowID     = 128
-	maxTableCell      = 512
-	maxTableRowBadges = 6
+	maxTooltip      = 256
+	maxDescription  = 512
+	maxShortcut     = 32
+	maxDebounceMs   = 5000
+	maxDragFile     = 1024
+	maxComboboxOpts = 500
+	maxLogLines     = 4000
+	maxLogID        = 64
+	maxLogLineText  = 4096
+	maxLogPrefix    = 48
+	// Embedded browser node bounds.
+	minBrowserHeight     = 160
+	maxBrowserHeight     = 1200
+	defaultBrowserHeight = 420
+	maxBrowserURL        = 4096
+	maxBrowserTabID      = 128
+	maxKVItems           = 64
+	maxKVKey             = 128
+	maxKVValue           = 1024
+	maxTableRows         = 2000
+	maxTableRowID        = 128
+	maxTableCell         = 512
+	maxTableRowBadges    = 6
 )
 
 var (
@@ -254,6 +263,7 @@ var (
 	dragGroupName     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	graphEdgeKindName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
 	shortcutSpec      = regexp.MustCompile(`^(?:(?:mod|ctrl|cmd|alt|shift)\+)*(?:[a-z0-9]|enter|escape|tab|space|backspace|delete|up|down|left|right|f(?:[1-9]|1[0-2]))$`)
+	browserTabIDPat   = regexp.MustCompile(`^(?:web\x00)?[A-Za-z0-9_-]{1,64}$`)
 )
 
 // jsNode is a node as the prelude writes it.
@@ -324,6 +334,8 @@ type jsNode struct {
 	LogLines       []*jsLogLine       `json:"logLines"`
 	KVItems        []*jsKVItem        `json:"kvItems"`
 	TableRows      []*jsTableRow      `json:"tableRows"`
+	URL            string             `json:"url"`
+	TabID          string             `json:"tabId"`
 }
 
 type jsLogLine struct {
@@ -789,8 +801,12 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 			if !finite(j.MaxHeight, minGraphHeight, maxGraphHeight) {
 				return nil, fmt.Errorf("%s: graph maxHeight is from %d to %d", where(id), minGraphHeight, maxGraphHeight)
 			}
+		case KindBrowser:
+			if !finite(j.MaxHeight, minBrowserHeight, maxBrowserHeight) {
+				return nil, fmt.Errorf("%s: browser maxHeight is from %d to %d", where(id), minBrowserHeight, maxBrowserHeight)
+			}
 		default:
-			return nil, fmt.Errorf("%s: only a scroll, graph, dag, code, diff, skeleton, chart, canvas, timeline, log or table node takes maxHeight", where(id))
+			return nil, fmt.Errorf("%s: only a scroll, graph, dag, code, diff, skeleton, chart, canvas, timeline, log, table or browser node takes maxHeight", where(id))
 		}
 	}
 	if j.Layout != "" && j.Kind != KindGraph {
@@ -908,6 +924,9 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 	if err := r.tableRows(j, n, id); err != nil {
 		return nil, err
 	}
+	if err := r.browser(j, n, id); err != nil {
+		return nil, err
+	}
 	if j.ContextMenu != "" {
 		args := r.t.contextArgs[j.ContextMenu]
 		if args == nil {
@@ -989,6 +1008,13 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 		}
 		if j.Drag != "" || a.drop != nil {
 			return nil, fmt.Errorf("%s: a %s does not take drag or onDrop", where(id), j.Kind)
+		}
+	case KindBrowser:
+		if a.tap != nil || a.change != nil || a.submit != nil {
+			return nil, fmt.Errorf("%s: a browser node takes no onTap, onChange, or onSubmit", where(id))
+		}
+		if j.Drag != "" || a.drop != nil {
+			return nil, fmt.Errorf("%s: a browser node does not take drag or onDrop", where(id))
 		}
 	case KindGraph:
 		if a.tap != nil {
@@ -1577,7 +1603,7 @@ func (r *treeReader) diff(j *jsNode, n *protocol.UiNode, id string) error {
 // canvas validates a sandboxed 2D vector canvas node and its drawing commands.
 func (r *treeReader) canvas(j *jsNode, n *protocol.UiNode, id string) error {
 	if j.Kind != KindCanvas {
-		if j.Width != nil || j.Height != nil || j.Pan != nil || j.Zoom != nil || j.CanvasCommands != nil {
+		if j.Width != nil || (j.Height != nil && j.Kind != KindBrowser) || j.Pan != nil || j.Zoom != nil || j.CanvasCommands != nil {
 			return fmt.Errorf("%s: only a canvas has width, height, pan, zoom or canvasCommands", where(id))
 		}
 		return nil
@@ -2006,6 +2032,52 @@ func spoofingInline(r rune) bool { return r != '\n' && r != '\t' && Spoofing(r) 
 // reorder or hide text, which could make a title or a label read as
 // something else (protocol.Spoofing).
 func Spoofing(r rune) bool { return protocol.Spoofing(r) }
+
+// browser validates an embedded browser node for agent/plugin UI trees.
+// Only http(s) URLs and validated tab IDs are permitted; file://, javascript:,
+// and other schemes are refused.
+func (r *treeReader) browser(j *jsNode, n *protocol.UiNode, id string) error {
+	if j.Kind != KindBrowser {
+		if j.URL != "" || j.TabID != "" {
+			return fmt.Errorf("%s: only a browser node takes url or tabId", where(id))
+		}
+		return nil
+	}
+	rawURL := strings.TrimSpace(cmp.Or(j.URL, j.Value))
+	if rawURL != "" {
+		if len(rawURL) > maxBrowserURL || strings.ContainsFunc(rawURL, Spoofing) {
+			return fmt.Errorf("%s: browser url is over %d bytes or holds control characters", where(id), maxBrowserURL)
+		}
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return fmt.Errorf("%s: invalid browser url %q: %w", where(id), rawURL, err)
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if (scheme != "http" && scheme != "https") || u.Hostname() == "" {
+			return fmt.Errorf("%s: browser url %q must be an http or https URL with a host", where(id), rawURL)
+		}
+		n.Value = u.String()
+		r.text += len(n.Value)
+	}
+	tabID := strings.TrimSpace(j.TabID)
+	if tabID != "" {
+		if len(tabID) > maxBrowserTabID || !browserTabIDPat.MatchString(tabID) {
+			return fmt.Errorf("%s: invalid browser tabId %q", where(id), tabID)
+		}
+		n.Placeholder = tabID
+		r.text += len(tabID)
+	}
+	if j.Height != nil {
+		if !finite(*j.Height, minBrowserHeight, maxBrowserHeight) {
+			return fmt.Errorf("%s: browser height must be from %d to %d", where(id), minBrowserHeight, maxBrowserHeight)
+		}
+		n.MaxHeight = *j.Height
+	}
+	if n.MaxHeight == 0 {
+		n.MaxHeight = defaultBrowserHeight
+	}
+	return nil
+}
 
 func where(id string) string {
 	if id == "" {

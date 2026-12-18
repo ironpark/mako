@@ -491,6 +491,12 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 		out = v.logNode(n)
 	case "kv":
 		out = v.kvNode(n)
+	case "browser":
+		h := n.GetMaxHeight()
+		if h <= 0 {
+			h = 420
+		}
+		out = hostOrBase(v.host).BrowserWidget(v.block, n.GetId(), n.GetValue(), n.GetPlaceholder(), n.GetVariant(), h)
 	case "toggle":
 		id := n.GetId()
 		field := v.form.field(id, strconv.FormatBool(n.GetChecked()))

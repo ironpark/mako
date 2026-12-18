@@ -135,7 +135,14 @@ func setup(m *model) {
 	followWindowFocus(m)
 	followUpdater(m)
 	setupWorkspace(m)
+	m.restoreBrowserTabs()
 	m.syncClientActionsState()
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		read.Get(m.sessions.Nodes)
+		read.Get(m.sessions.Conn)
+		signal.UntrackDo(func() { m.syncWebProxies() })
+		return nil
+	})
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		m.sessions.list()
 		read.Get(m.Spaces)
@@ -199,7 +206,12 @@ func setup(m *model) {
 		m.syncClientActionsState()
 	})
 	signal.Watch(m.remoteControl, func(bool) { m.syncClientActionsState() })
-	signal.Watch(m.layout.Selected, func(string) { m.syncClientActionsState() })
+	signal.Watch(m.layout.Selected, func(id string) {
+		m.syncClientActionsState()
+		if isWebTab(id) {
+			m.touchWebTab(id)
+		}
+	})
 	signal.Watch(m.layout.Layout, func(*layoutNode) { m.syncClientActionsState() })
 	signal.Watch(m.spaceSet, func(spaceSet) { m.syncClientActionsState() })
 	signal.Watch(m.settings.Page, func(page string) {

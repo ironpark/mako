@@ -46,7 +46,7 @@ func TestTabPlaceFollowsTheTabsProject(t *testing.T) {
 	}
 	type place struct{ section, root int }
 	for id, want := range map[string]place{"s1": {1, -1}, doc: {0, -1}, deep: {2, -1}, other: {-1, -1}, "gone": {-1, -1}, "s2": {3, 1}, inA: {3, 0}} {
-		if s, r := tabPlace(id, groups, docs, nil); s != want.section || r != want.root {
+		if s, r := tabPlace(id, groups, tabMeta{Docs: docs}); s != want.section || r != want.root {
 			t.Errorf("tabPlace(%q) = %d, %d, want %d, %d", id, s, r, want.section, want.root)
 		}
 	}

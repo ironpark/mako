@@ -27,6 +27,7 @@ func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
 		return
 	}
 	signal.Set(m.layout.AgentBlocks, list)
+	m.cleanupClosedAgentBlockBrowsers(list)
 	defs := make([]blockDef, 0, len(list))
 	for _, b := range list {
 		name, origin, title := b.GetName(), blockOrigin{session: b.GetSessionId(), agent: b.GetAgent()}, b.GetTitle()

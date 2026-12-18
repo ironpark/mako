@@ -25,6 +25,7 @@ const (
 	BlockGit     = "mako.git"
 	BlockAgents  = "mako.agents"
 	BlockAvatar  = "mako.avatar"
+	BlockBrowser = "mako.browser"
 
 	// BlockForge was the forge's tab, its pull requests, issues and runs,
 	// which the source control tab, BlockGit, shows now.
@@ -53,6 +54,7 @@ func Builtin() []Block {
 		{Name: BlockGit, Title: "Source Control", Props: NoProps()},
 		{Name: BlockAgents, Title: "Agents", Props: NoProps()},
 		{Name: BlockAvatar, Title: "Bot avatar", Props: NoProps()},
+		{Name: BlockBrowser, Title: "Browser", Props: NoProps()},
 	}
 }
 

@@ -80,11 +80,13 @@ type layoutState struct {
 	AgentBlocks *ggui.StateValue[[]*protocol.AgentBlock]
 	winBase     *layoutdoc.Doc
 
-	// Non-session tabs open in panes: files, diffs, and plugin tabs.
+	// Non-session tabs open in panes: files, diffs, plugin tabs, and browser tabs.
 	Docs       *ggui.StateValue[map[string]docInfo]
 	Diffs      *ggui.StateValue[map[string]diffTab]
 	PluginTabs *ggui.StateValue[map[string]pluginTab]
+	WebTabs    *ggui.StateValue[map[string]webTabInfo]
 	docs       map[string]*document
+	webTabs    map[string]*webTab
 
 	// Session tab membership, leftover pruning, and external adoption tracking
 	// (see leftover.go, external_tabs.go).
@@ -144,7 +146,9 @@ func newLayoutState(doc *layoutdoc.Doc, blocks *blockRegistry, prefsSig *ggui.St
 		Docs:          ggui.State(map[string]docInfo{}).WithEqual(maps.Equal),
 		Diffs:         ggui.State(map[string]diffTab{}).WithEqual(deepEqual),
 		PluginTabs:    ggui.State(map[string]pluginTab{}).WithEqual(deepEqual),
+		WebTabs:       ggui.State(map[string]webTabInfo{}).WithEqual(maps.Equal),
 		docs:          map[string]*document{},
+		webTabs:       map[string]*webTab{},
 		tabNodes:      map[string]string{},
 		missing:       map[string]time.Time{},
 		seenSessions:  map[string]bool{},
@@ -686,6 +690,40 @@ func (l *layoutState) diffInfo(id string) (diffTab, bool) {
 func (l *layoutState) pluginTabInfo(id string) (pluginTab, bool) {
 	pt, ok := signal.Peek(l.PluginTabs)[id]
 	return pt, ok
+}
+
+// webTabInfo returns the open browser tab metadata for id without subscribing.
+func (l *layoutState) webTabInfo(id string) (webTabInfo, bool) {
+	wt, ok := signal.Peek(l.WebTabs)[id]
+	return wt, ok
+}
+
+// webTab returns the live logical browser tab state for id, or nil.
+func (l *layoutState) webTab(id string) *webTab {
+	if l == nil {
+		return nil
+	}
+	return l.webTabs[id]
+}
+
+// tabMeta returns a reactive snapshot of all non-session tab metadata maps.
+func (l *layoutState) tabMeta() tabMeta {
+	return tabMeta{
+		Docs:    signal.Get(l.Docs),
+		Diffs:   signal.Get(l.Diffs),
+		Plugins: signal.Get(l.PluginTabs),
+		Web:     signal.Get(l.WebTabs),
+	}
+}
+
+// peekTabMeta returns a non-reactive snapshot of all non-session tab metadata maps.
+func (l *layoutState) peekTabMeta() tabMeta {
+	return tabMeta{
+		Docs:    signal.Peek(l.Docs),
+		Diffs:   signal.Peek(l.Diffs),
+		Plugins: signal.Peek(l.PluginTabs),
+		Web:     signal.Peek(l.WebTabs),
+	}
 }
 
 // Session tab membership, leftover & external adoption tracking --------------

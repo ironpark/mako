@@ -25,11 +25,6 @@ import (
 // multiple independent instances (by key + params), preview/keep double-click,
 // split panes, drag-and-drop, project grouping, and detached/space windows.
 
-const pluginTabPrefix = "ptab\x00"
-
-// isPluginTab reports whether a workspace tab renders a plugin block.
-func isPluginTab(id string) bool { return strings.HasPrefix(id, pluginTabPrefix) }
-
 // pluginTabID builds the canonical tab ID for (block, key).
 func pluginTabID(block, key string) string {
 	if key == "" {

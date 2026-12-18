@@ -432,13 +432,15 @@ func workspaceHeader(m *model) ggui.Widget {
 			return pluginMainPageHeaderBar(m, pg, m.clearSidebarPage)
 		}
 		sel := m.layout.activeTab()
-		switch {
-		case isDocTab(sel):
+		switch tabKindOf(sel) {
+		case tabKindDoc:
 			return docHeader(m, sel, signal.Get(m.layout.Docs)[sel])
-		case isDiffTab(sel):
+		case tabKindDiff:
 			return diffHeaderBar(m, sel, signal.Get(m.layout.Diffs)[sel])
-		case isPluginTab(sel):
+		case tabKindPlugin:
 			return pluginTabHeaderBar(m, sel, signal.Get(m.layout.PluginTabs)[sel])
+		case tabKindWeb:
+			return webTabHeaderBar(m, sel, signal.Get(m.layout.WebTabs)[sel])
 		}
 		s, ok := sessionIn(m.sessions.list(), sel)
 		if !ok {

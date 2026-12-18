@@ -100,7 +100,12 @@ var (
 		updateChannelStable: "Stable",
 		updateChannelBeta:   "Beta",
 	}
-	openViewLabels = map[string]string{openTerminal: "Terminal", openChat: "Chat"}
+	openViewLabels  = map[string]string{openTerminal: "Terminal", openChat: "Chat"}
+	openLinksLabels = map[string]string{
+		openLinksLoopbackOnly: "Dev servers",
+		openLinksInApp:        "In-app",
+		openLinksExternal:     "External",
+	}
 )
 
 // The settings dialog's size, short of a window smaller than it.
@@ -461,6 +466,9 @@ func generalSettings(m *model) ggui.Widget {
 		row(T("Open agents in"), T("What a session's tab shows until you switch it. Chat is for agents whose conversation mako reads; the others open in their terminals."),
 			ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenView })).Options([]string{openTerminal, openChat}).
 				Format(func(s string) string { return T(openViewLabels[s]) }).Name(T("Open agents in"))),
+		row(T("Open links in"), T("Where http(s) links clicked in terminals and Markdown open: in Mako's browser for local/node dev servers, for all links, or always in your external browser."),
+			ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenLinksIn })).Options([]string{openLinksLoopbackOnly, openLinksInApp, openLinksExternal}).
+				Format(func(s string) string { return T(openLinksLabels[s]) }).Name(T("Open links in"))),
 		stackedRow(T("Default working directory"), T("Where a new session starts unless you pick another."),
 			widget.Row(widget.Expanded(ui.TextField(project).Name(T("Default working directory"))), browse).Gap(8)),
 		row(T("Follow other nodes"), T("Share the spaces, projects, pins, tabs and panes with the nodes this one trusts both ways. Off, this node keeps its own."),

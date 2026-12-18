@@ -96,17 +96,104 @@ func (m *model) openExternal(raw string) {
 	openURLAsync(raw)
 }
 
-// openWeb opens a web address a session on node printed: through a tunnel
-// when it is on that node's loopback and the node is another, else as it
-// is.
+// openWeb opens a web address a session or file on node printed, honoring the
+// OpenLinksIn preference ("loopback-only", "in-app", or "external") and
+// enforcing fail-closed behavior for remote loopback addresses (never falling
+// back to opening a remote node's localhost URL in the local external browser).
 func (m *model) openWeb(node, raw string) {
-	u, err := url.Parse(raw)
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		if scheme == "mailto" && openforward.IsSafeRemoteURL(trimmed) {
+			m.openSafeExternal(trimmed)
+			return
+		}
+		if isAllowedExternalSchemeURL(trimmed) {
+			m.confirmExternalScheme(trimmed)
+		}
+		return
+	}
+
+	isLoopback := loopbackHost(u.Hostname())
 	port := 0
-	if err == nil && loopbackHost(u.Hostname()) {
+	if isLoopback {
 		port = webPort(u)
 	}
-	if port == 0 || m.onThisMachine(node) || m.canTransfer(node) != nil {
-		m.openExternal(raw)
+	remote := !m.onThisMachine(node)
+
+	// Fail closed: if a remote node's loopback address is unreachable, report
+	// the error and NEVER fall back to opening it locally in an external browser.
+	if isLoopback && remote {
+		if err := m.canReachRemoteNode(node); err != nil {
+			where := nodeName(m.sessions.peekNodes(), node)
+			if m.toaster != nil {
+				m.toaster.Push(ui.Toast(Tf("Could not reach port %d on %s", port, cmp.Or(where, node)), nodeErr(err)).Destructive())
+			}
+			return
+		}
+	}
+
+	mode := signal.Peek(m.Prefs).OpenLinksIn
+	if mode == "" {
+		mode = openLinksLoopbackOnly
+	}
+	if mode == openLinksInApp || (mode == openLinksLoopbackOnly && isLoopback) {
+		m.openWebTab(webTabOptions{
+			URL:        trimmed,
+			Kind:       webTabNormal,
+			OriginNode: node,
+		})
+		return
+	}
+
+	m.openWebExternal(node, trimmed)
+}
+
+// openWebExternal opens a web address in the OS external browser, forwarding
+// remote loopback ports through a daemon tunnel and failing closed when the
+// remote node is unreachable.
+func (m *model) openWebExternal(node, raw string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		if scheme == "mailto" && openforward.IsSafeRemoteURL(trimmed) {
+			m.openSafeExternal(trimmed)
+			return
+		}
+		if isAllowedExternalSchemeURL(trimmed) {
+			m.confirmExternalScheme(trimmed)
+		}
+		return
+	}
+
+	isLoopback := loopbackHost(u.Hostname())
+	port := 0
+	if isLoopback {
+		port = webPort(u)
+	}
+	if port == 0 || m.onThisMachine(node) {
+		m.openSafeExternal(trimmed)
+		return
+	}
+	if err := m.canReachRemoteNode(node); err != nil {
+		where := nodeName(m.sessions.peekNodes(), node)
+		if m.toaster != nil {
+			m.toaster.Push(ui.Toast(Tf("Could not reach port %d on %s", port, cmp.Or(where, node)), nodeErr(err)).Destructive())
+		}
 		return
 	}
 	m.forward(node, port, func(t tunnelInfo) {
@@ -114,8 +201,9 @@ func (m *model) openWeb(node, raw string) {
 		if host != "localhost" && host != "127.0.0.1" {
 			host = "localhost" // the tunnel listens on IPv4's loopback, which this reaches
 		}
-		u.Host = net.JoinHostPort(host, strconv.Itoa(t.Local))
-		m.openExternal(u.String())
+		ext := *u
+		ext.Host = net.JoinHostPort(host, strconv.Itoa(t.Local))
+		m.openSafeExternal(ext.String())
 	})
 }
 
@@ -185,11 +273,32 @@ func (m *model) listen(node string, port int) (tunnelInfo, error) {
 func (m *model) dialTunnel(node string, port int) (io.ReadWriteCloser, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), tunnelTimeout)
 	defer cancel()
+	return m.dialTunnelContext(ctx, node, port)
+}
+
+// dialTunnelContext connects to port on node through the daemon using ctx.
+func (m *model) dialTunnelContext(ctx context.Context, node string, port int) (io.ReadWriteCloser, error) {
 	c, err := m.link.client(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return c.Tunnel(ctx, &protocol.Tunnel{NodeId: node, Port: int32(port)})
+}
+
+// dialLocalLoopback connects directly to a TCP port on this machine's loopback.
+func (m *model) dialLocalLoopback(ctx context.Context, port int) (io.ReadWriteCloser, error) {
+	d := net.Dialer{Timeout: tunnelTimeout}
+	var first error
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		if err == nil {
+			return conn, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return nil, fmt.Errorf("nothing answers on port %d: %w", port, first)
 }
 
 // serveTunnel carries each connection made to ln to port of node, until

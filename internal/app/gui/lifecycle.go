@@ -24,16 +24,18 @@ func (m *model) closeTabButton(id string) {
 
 // forceCloseTab closes tab id immediately without asking for confirmation.
 func (m *model) forceCloseTab(id string) {
-	switch {
-	case isDocTab(id):
+	switch tabKindOf(id) {
+	case tabKindDoc:
 		m.closeDoc(id)
-	case isDiffTab(id):
+	case tabKindDiff:
 		m.closeDiff(id)
-	case isPluginTab(id):
+	case tabKindPlugin:
 		m.closePluginTab(id)
-	case isLaunchTab(id):
+	case tabKindLaunch:
 		m.closeLaunch(id)
-	default:
+	case tabKindWeb:
+		m.closeWebTab(id)
+	case tabKindSession:
 		m.kill(id)
 	}
 }
@@ -51,18 +53,23 @@ func (m *model) askKill(id string) { m.askKillIn(m.focusedWindow(), id) }
 // from: a shell is asked of its node first, and the window in focus by
 // then may be another.
 func (m *model) askKillIn(owner, id string) {
-	switch {
-	case isDocTab(id):
+	switch tabKindOf(id) {
+	case tabKindNone:
+		return
+	case tabKindDoc:
 		m.askCloseDoc(id)
 		return
-	case isDiffTab(id):
+	case tabKindDiff:
 		m.closeDiff(id)
 		return
-	case isPluginTab(id):
+	case tabKindPlugin:
 		m.closePluginTab(id)
 		return
-	case isLaunchTab(id):
+	case tabKindLaunch:
 		m.closeLaunch(id)
+		return
+	case tabKindWeb:
+		m.closeWebTab(id)
 		return
 	}
 	s, ok := m.session(id)
@@ -203,16 +210,18 @@ func (m *model) dropKilled(sessions []*protocol.SessionInfo, now time.Time) []*p
 
 // tidyable tells whether closing a tab loses nothing, as the sessions'
 // last poll has it: a file without unsaved changes, a diff, or a shell at
-// its prompt or exited. Agents' tabs are never tidied away.
+// its prompt or exited. Agents' and browser tabs are never tidied away.
 func tidyable(id string, sessions []*protocol.SessionInfo, docs map[string]docInfo) bool {
-	switch {
-	case isDocTab(id):
-		return !docs[id].Dirty
-	case isDiffTab(id), isLaunchTab(id), isPluginTab(id):
-		return true
+	spec := tabSpecOf(id)
+	switch tabKindOf(id) {
+	case tabKindDoc:
+		return spec.tidyable && !docs[id].Dirty
+	case tabKindSession:
+		s, ok := sessionIn(sessions, id)
+		return ok && s.GetAgent() == "shell" && (s.GetIdle() || s.GetState() == protocol.StateExited || s.GetState() == protocol.StateStopped)
+	default:
+		return spec.tidyable
 	}
-	s, ok := sessionIn(sessions, id)
-	return ok && s.GetAgent() == "shell" && (s.GetIdle() || s.GetState() == protocol.StateExited || s.GetState() == protocol.StateStopped)
 }
 
 // anyTidyable tells whether any open tab is tidyable.
@@ -228,18 +237,18 @@ func (m *model) tidyTabs(ids []string) {
 	docs := signal.Peek(m.layout.Docs)
 	var shells []string
 	for _, id := range ids {
-		switch {
-		case isDocTab(id):
+		switch tabKindOf(id) {
+		case tabKindDoc:
 			if tidyable(id, nil, docs) {
 				m.closeDoc(id)
 			}
-		case isDiffTab(id):
+		case tabKindDiff:
 			m.closeDiff(id)
-		case isPluginTab(id):
+		case tabKindPlugin:
 			m.closePluginTab(id)
-		case isLaunchTab(id):
+		case tabKindLaunch:
 			m.closeLaunch(id)
-		default:
+		case tabKindSession:
 			if s, ok := m.session(id); ok && s.GetAgent() == "shell" {
 				shells = append(shells, id)
 			}
