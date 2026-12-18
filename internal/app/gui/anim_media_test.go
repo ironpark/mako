@@ -251,6 +251,17 @@ func TestAnimatedFilesPreviewAndMarkdown(t *testing.T) {
 	p.Advance(70 * time.Millisecond)
 	p.Frame()
 
+	// 1b. Files preview pane also loads animated SVG and renders live SVG media.
+	m.openPreview(fileItem{Key: dirKey("", svgPath), Node: "", Path: svgPath, Name: "pulse.svg"})
+	p.Frame()
+	runPosted(t, posted)
+	p.Frame()
+	if spv := signal.Peek(m.files.Preview); spv.Media.SVG == nil || !spv.Media.Ready() {
+		t.Fatalf("preview did not load animated svg: %+v", spv)
+	}
+	p.Advance(70 * time.Millisecond)
+	p.Frame()
+
 	// 2. Markdown inline rendering of animated WebP + animated SMIL SVG.
 	host := pageHost{m: m, doc: docInfo{Path: filepath.Join(dir, "README.md")}}
 	wState := host.Image("loop.webp")

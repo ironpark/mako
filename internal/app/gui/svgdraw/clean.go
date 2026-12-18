@@ -44,7 +44,8 @@ var svgDrawn = map[string]bool{
 	"svg": true, "g": true, "line": true, "stop": true, "rect": true, "circle": true,
 	"ellipse": true, "polyline": true, "polygon": true, "path": true, "desc": true,
 	"defs": true, "style": true, "title": true, "linearGradient": true,
-	"radialGradient": true, "use": true, "clipPath": true, "mask": true, "marker": true,
+	"radialGradient": true, "pattern": true, "use": true, "clipPath": true,
+	"mask": true, "marker": true,
 	"animate": true, "set": true, "animateTransform": true, "animateMotion": true,
 	"animateColor": true, "mpath": true, "discard": true,
 }
@@ -55,14 +56,15 @@ var svgUndrawnAttrs = map[string]bool{"filter": true}
 
 // svgStyle is what an element's text inherits.
 type svgStyle struct {
-	m         svgMatrix
-	fill      color.Color
-	opacity   float64 // fill-opacity times opacity
-	size      float64
-	anchor    string
-	bold      bool
-	monospace bool
-	hidden    bool
+	m          svgMatrix
+	fill       color.Color
+	opacity    float64 // fill-opacity times opacity
+	size       float64
+	anchor     string
+	bold       bool
+	monospace  bool
+	hidden     bool
+	ariaHidden bool
 }
 
 // svgEmbed is an image an SVG holds in a data: address, as a badge holds
@@ -84,10 +86,23 @@ func newDecoder(data []byte) *xml.Decoder {
 	return dec
 }
 
-// clean is data with only what ggfx draws, and the text and the images
-// it holds taken out of it.
+// hasSVGAnimation reports whether data contains SMIL animation elements or
+// CSS animation / @keyframes rules, in which case <text>/<tspan> elements stay
+// in the cleaned SVG so svgx animates them natively with their parent groups.
+func hasSVGAnimation(data []byte) bool {
+	return bytes.Contains(data, []byte("@keyframes")) ||
+		bytes.Contains(data, []byte("animation")) ||
+		bytes.Contains(data, []byte("<animate")) ||
+		bytes.Contains(data, []byte("<set ")) ||
+		bytes.Contains(data, []byte("<set\t")) ||
+		bytes.Contains(data, []byte("<set\n"))
+}
+
+// clean is data with only what svgx draws, and the static text and embedded
+// images taken out of it.
 func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
 	dec := newDecoder(data)
+	keepText := hasSVGAnimation(data)
 	var out bytes.Buffer
 	var texts []Text
 	var embeds []svgEmbed
@@ -97,7 +112,7 @@ func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
 	textDepth := 0   // depth inside it
 	rooted := false
 	var paths map[string]string // the paths text follows, by id
-	if bytes.Contains(data, []byte("textPath")) {
+	if !keepText && bytes.Contains(data, []byte("textPath")) {
 		paths = pathsByID(data)
 	}
 	var open []string // the names written of the elements not yet ended
@@ -136,12 +151,18 @@ func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
 				continue
 			}
 			st := styles[len(styles)-1].with(t.Attr)
-			if name == "clipPath" || name == "mask" || name == "marker" {
-				// Drawn where they are named, by ggfx, not here: their text
+			if name == "clipPath" || name == "mask" || name == "marker" || name == "pattern" {
+				// Drawn where they are named, by svgx, not here: their text
 				// and images are none of the picture's.
 				st.hidden = true
 			}
-			if name == "text" {
+			if name == "text" && !keepText {
+				// Shields.io emits an aria-hidden blurred halo text with filter="url(#blur)";
+				// since blur filters are not applied, drawing it sharp smudges the badge text.
+				if st.ariaHidden && attr(t.Attr, "filter") != "" {
+					skip = 1
+					continue
+				}
 				styles = append(styles, st)
 				text, textDepth = &svgRun{}, 1
 				text.move(t.Attr)
@@ -155,7 +176,7 @@ func clean(data []byte) ([]byte, []Text, []svgEmbed, error) {
 			if name == "a" || name == "switch" {
 				name = "g"
 			}
-			if !svgDrawn[name] {
+			if !svgDrawn[name] && !(keepText && (name == "text" || name == "tspan")) {
 				skip = 1
 				continue
 			}
@@ -404,6 +425,9 @@ func (st svgStyle) with(attrs []xml.Attr) svgStyle {
 	}
 	if props["display"] == "none" || props["visibility"] == "hidden" {
 		st.hidden = true
+	}
+	if strings.EqualFold(props["aria-hidden"], "true") {
+		st.ariaHidden = true
 	}
 	return st
 }

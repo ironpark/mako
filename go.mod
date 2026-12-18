@@ -5,8 +5,8 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261217034202-e79d8af59aee
-	github.com/coder/websocket v1.8.16
+	github.com/can1357/oh-my-pi/sdk/go/omp-rpc v0.0.0-20261218063251-e3b95344b3f2
+	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
 	github.com/go-git/go-billy/v5 v5.9.2
@@ -19,14 +19,14 @@ require (
 	github.com/ironpark/acp-go v0.9.0
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
-	github.com/ironpark/ggfx v0.14.0
-	github.com/ironpark/ggui v0.32.0
+	github.com/ironpark/ggfx v0.15.1
+	github.com/ironpark/ggui v0.33.0
 	github.com/ironpark/ggwd v0.10.0
 	github.com/ironpark/gostty v0.1.0
-	github.com/ironpark/homun v0.6.0
+	github.com/ironpark/homun v0.10.0
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.14.0
-	github.com/ironpark/svgx v0.2.1
+	github.com/ironpark/svgx v0.3.0
 	github.com/ironpark/wasmtime-pure-go v0.51.4
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.21.0
@@ -47,7 +47,7 @@ require (
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 	google.golang.org/protobuf v1.36.12
-	gosuda.org/ivnp v0.15.0
+	gosuda.org/ivnp v0.16.2
 	modernc.org/sqlite v1.64.0
 	mvdan.cc/sh/v3 v3.15.0
 	rsc.io/qr v0.2.0

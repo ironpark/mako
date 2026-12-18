@@ -3,6 +3,7 @@ package mdview
 import (
 	"cmp"
 	"image"
+	"math"
 	"path"
 
 	"github.com/ironpark/ggfx"
@@ -137,10 +138,7 @@ func RenderMediaKeyed(v Image, alt string, w, h float64, key any) ggui.Widget {
 		}
 		base = aw.Widget()
 	case v.SVG != nil:
-		sw := widget.SVG(v.SVG).Alt(alt).Size(w, h)
-		if key != nil {
-			sw = sw.Key(key)
-		}
+		sw := widget.SVG(v.SVG).Alt(alt).Size(w, h).Key(cmp.Or[any](key, v.SVG))
 		base = sw
 	case v.Img != nil:
 		base = widget.Image(v.Img).Alt(alt).Size(w, h)
@@ -156,6 +154,12 @@ func RenderMediaKeyed(v Image, alt string, w, h float64, key any) ggui.Widget {
 		return widget.Stack(base).Over(surface.Widget(labels))
 	}
 	return base
+}
+
+// FitMedia renders v at its natural size, scaling down proportionally to fit
+// the available layout constraints while preserving aspect ratio.
+func FitMedia(v Image, alt string) ggui.Widget {
+	return surface.Widget(&fitImage{media: v, size: v.Size, alt: alt})
 }
 
 // fitImage draws an image at its own size, or the one asked for, the
@@ -177,8 +181,11 @@ func (f *fitImage) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	case f.want.H > 0:
 		w, h = w*f.want.H/max(h, 1), f.want.H
 	}
-	if c.MaxW > 0 && w > c.MaxW {
+	if c.MaxW > 0 && !math.IsInf(c.MaxW, 1) && w > c.MaxW {
 		w, h = c.MaxW, h*c.MaxW/w
+	}
+	if c.MaxH > 0 && !math.IsInf(c.MaxH, 1) && h > c.MaxH {
+		w, h = w*c.MaxH/h, c.MaxH
 	}
 	f.child = RenderMedia(f.media, f.alt, w, h)
 	return ggui.MeasureWidget(f.child, ggui.Loose(ggui.Sz(w, h)), env)

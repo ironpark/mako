@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/yuin/goldmark/ast"
+	east "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 func TestHTMLAttributes(t *testing.T) {
@@ -151,5 +154,39 @@ func TestCodeBlockCopyOverlayButton(t *testing.T) {
 	}
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Copied"); !ok {
 		t.Fatal("copy overlay button did not transition to Copied state")
+	}
+}
+
+func TestStrikethroughRequiresDoubleTildes(t *testing.T) {
+	countStrike := func(src string) (count int, texts []string) {
+		b := []byte(src)
+		doc := markdown.Parser().Parse(text.NewReader(b))
+		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if entering {
+				if _, ok := n.(*east.Strikethrough); ok {
+					count++
+					var s string
+					for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+						if tn, ok := c.(*ast.Text); ok {
+							s += string(tn.Segment.Value(b))
+						}
+					}
+					texts = append(texts, s)
+				}
+			}
+			return ast.WalkContinue, nil
+		})
+		return count, texts
+	}
+
+	if n, _ := countStrike("Two-stage (~90–109 evals) vs Bitstream (~4,340–4,529 evals)"); n != 0 {
+		t.Fatalf("single tildes produced %d strikethrough nodes, want 0", n)
+	}
+	if n, _ := countStrike("~TEXT~ and ~~~THREE~~~"); n != 0 {
+		t.Fatalf("single or triple tildes produced %d strikethrough nodes, want 0", n)
+	}
+	n, got := countStrike("keep ~one~ and ~~TEXT~~ and ~~inner ~tilde~ ok~~")
+	if n != 2 || len(got) != 2 || got[0] != "TEXT" || got[1] != "inner ~tilde~ ok" {
+		t.Fatalf("double tilde strikethrough = (%d, %q), want (2, [\"TEXT\" \"inner ~tilde~ ok\"])", n, got)
 	}
 }

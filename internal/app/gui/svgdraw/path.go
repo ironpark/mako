@@ -4,7 +4,6 @@ import (
 	"encoding/xml"
 	"math"
 	"strconv"
-	"strings"
 )
 
 // Text set on a path (textPath) starts where the path does, turned as it
@@ -84,38 +83,24 @@ func pathVertices(d string) []vertex {
 		vs = append(vs, vertex{tx, ty, out})
 		lastOut = out
 	}
-	toks := pathTokens(d)
-	prev := byte(0)
-	for i := 0; i < len(toks); {
-		cmd := prev
-		if t := toks[i]; len(t) == 1 && strings.ContainsAny(t, "MmLlHhVvCcSsQqTtAaZz") {
-			cmd = t[0]
-			i++
-		}
-		op := cmd | 0x20 // lower case
-		argc, known := pathArgs[op]
-		if !known || i+argc > len(toks) {
-			return vs
-		}
+	walkPath(d, func(cmd byte, args []string) bool {
+		op := cmd | 0x20
 		var n [7]float64
-		for k := range argc {
-			v, err := strconv.ParseFloat(toks[i+k], 64)
+		for k, s := range args {
+			v, err := strconv.ParseFloat(s, 64)
 			if err != nil {
-				return vs
+				return false
 			}
 			n[k] = v
 		}
-		i += argc
 		ox, oy := 0.0, 0.0 // where its numbers count from: the origin, or the current point
 		if cmd == op {
 			ox, oy = cx, cy
 		}
-		prev = cmd
 		switch op {
 		case 'm':
 			cx, cy = ox+n[0], oy+n[1]
 			sx, sy = cx, cy
-			prev = 'L' | cmd&0x20 // more pairs are lines
 		case 'l', 't':
 			add(cx, cy, ox+n[0], oy+n[1], ox+n[0], oy+n[1], cx, cy)
 			cx, cy = ox+n[0], oy+n[1]
@@ -145,47 +130,155 @@ func pathVertices(d string) []vertex {
 				add(cx, cy, sx, sy, sx, sy, cx, cy)
 			}
 			cx, cy = sx, sy
-			prev = 0
 		}
-	}
+		return true
+	})
 	return vs
 }
 
-// pathTokens splits path data into its commands and numbers.
-func pathTokens(d string) []string {
-	var toks []string
-	var b strings.Builder
-	flush := func() {
-		if b.Len() > 0 {
-			toks = append(toks, b.String())
-			b.Reset()
+// walkPath parses SVG path data d according to the SVG 2 path data grammar
+// (including single-character arc flags and implicit repeated commands) and
+// calls fn once per command tuple. Returning false from fn stops scanning.
+func walkPath(d string, fn func(cmd byte, args []string) bool) {
+	i, n := 0, len(d)
+	skipWSP := func() {
+		for i < n && (d[i] == ' ' || d[i] == '\t' || d[i] == '\n' || d[i] == '\r' || d[i] == '\f') {
+			i++
 		}
 	}
-	for i := 0; i < len(d); i++ {
-		c := d[i]
-		switch {
-		case strings.IndexByte("MmLlHhVvCcSsQqTtAaZz", c) >= 0:
-			flush()
-			toks = append(toks, string(c))
-		case c == ',' || c == ' ' || c == '\t' || c == '\n' || c == '\r':
-			flush()
-		case c == '-' || c == '+':
-			// A sign starts a number, but for an exponent's.
-			if b.Len() > 0 {
-				if last := b.String()[b.Len()-1]; last != 'e' && last != 'E' {
-					flush()
-				}
-			}
-			b.WriteByte(c)
-		case c == '.':
-			if strings.Contains(b.String(), ".") && !strings.ContainsAny(b.String(), "eE") {
-				flush() // .5.5 is two numbers
-			}
-			b.WriteByte(c)
-		default:
-			b.WriteByte(c)
+	skipCommaWSP := func() {
+		skipWSP()
+		if i < n && d[i] == ',' {
+			i++
+			skipWSP()
 		}
 	}
-	flush()
-	return toks
+	readFlag := func() (string, bool) {
+		if i < n && (d[i] == '0' || d[i] == '1') {
+			s := d[i : i+1]
+			i++
+			return s, true
+		}
+		return "", false
+	}
+	readNumber := func() (string, bool) {
+		start := i
+		if i < n && (d[i] == '+' || d[i] == '-') {
+			i++
+		}
+		digits := 0
+		for i < n && d[i] >= '0' && d[i] <= '9' {
+			i++
+			digits++
+		}
+		if i < n && d[i] == '.' {
+			i++
+			for i < n && d[i] >= '0' && d[i] <= '9' {
+				i++
+				digits++
+			}
+		}
+		if digits == 0 {
+			i = start
+			return "", false
+		}
+		if i < n && (d[i] == 'e' || d[i] == 'E') {
+			expPos := i
+			i++
+			if i < n && (d[i] == '+' || d[i] == '-') {
+				i++
+			}
+			expDigits := 0
+			for i < n && d[i] >= '0' && d[i] <= '9' {
+				i++
+				expDigits++
+			}
+			if expDigits == 0 {
+				i = expPos
+			}
+		}
+		return d[start:i], true
+	}
+
+	var argsBuf [7]string
+	var prev byte
+	for {
+		skipWSP()
+		if i >= n {
+			return
+		}
+		cmd := byte(0)
+		if isPathCommand(d[i]) {
+			cmd = d[i]
+			i++
+		} else if prev != 0 {
+			// Implicit repeat: after M/m, subsequent pairs are L/l.
+			switch prev {
+			case 'M':
+				cmd = 'L'
+			case 'm':
+				cmd = 'l'
+			case 'Z', 'z':
+				return
+			default:
+				cmd = prev
+			}
+			// Optional comma before repeated argument group.
+			if d[i] == ',' {
+				i++
+				skipWSP()
+			}
+		} else {
+			return
+		}
+
+		op := cmd | 0x20
+		argc, known := pathArgs[op]
+		if !known {
+			return
+		}
+		if argc == 0 {
+			if !fn(cmd, nil) {
+				return
+			}
+			prev = cmd
+			continue
+		}
+
+		for k := range argc {
+			if k == 0 {
+				skipWSP()
+			} else {
+				skipCommaWSP()
+			}
+			var tok string
+			var ok bool
+			if op == 'a' && (k == 3 || k == 4) {
+				tok, ok = readFlag()
+			} else {
+				tok, ok = readNumber()
+			}
+			if !ok {
+				return
+			}
+			argsBuf[k] = tok
+		}
+		if !fn(cmd, argsBuf[:argc]) {
+			return
+		}
+		prev = cmd
+		// Allow an optional comma after a tuple before an implicit repeat.
+		skipWSP()
+		if i < n && d[i] == ',' {
+			i++
+		}
+	}
+}
+
+func isPathCommand(c byte) bool {
+	switch c {
+	case 'M', 'm', 'L', 'l', 'H', 'h', 'V', 'v', 'C', 'c', 'S', 's', 'Q', 'q', 'T', 't', 'A', 'a', 'Z', 'z':
+		return true
+	}
+	return false
 }

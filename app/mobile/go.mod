@@ -3,7 +3,7 @@ module github.com/ironpark/mako/app/mobile
 go 1.27.4
 
 require (
-	github.com/ironpark/homun v0.6.0
+	github.com/ironpark/homun v0.10.0
 	github.com/ironpark/mako v0.0.0
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca
 )
@@ -25,7 +25,7 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/tools v0.54.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	gosuda.org/ivnp v0.15.0 // indirect
+	gosuda.org/ivnp v0.16.2 // indirect
 )
 
 replace github.com/ironpark/mako => ../..

@@ -25,6 +25,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 
@@ -34,7 +35,57 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/surface"
 )
 
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote, emoji.Emoji, mathSyntax{}))
+// markdown uses GFM features with double-tilde-only strikethrough ("~~text~~")
+// so single tildes in technical prose (e.g. "~90 evals ... ~4,340 evals") are
+// not misparsed as strikethrough.
+var markdown = goldmark.New(goldmark.WithExtensions(
+	extension.Linkify,
+	extension.Table,
+	doubleTildeStrikethrough{},
+	extension.TaskList,
+	extension.Footnote,
+	emoji.Emoji,
+	mathSyntax{},
+))
+
+type doubleTildeStrikethrough struct{}
+
+type doubleTildeDelimiterProcessor struct{}
+
+func (doubleTildeDelimiterProcessor) IsDelimiter(b byte) bool { return b == '~' }
+
+func (doubleTildeDelimiterProcessor) CanOpenCloser(opener, closer *parser.Delimiter) bool {
+	return opener.Char == closer.Char && opener.OriginalLength == 2 && closer.OriginalLength == 2
+}
+
+func (doubleTildeDelimiterProcessor) OnMatch(consumes int) ast.Node {
+	return east.NewStrikethrough()
+}
+
+type doubleTildeParser struct{}
+
+func (doubleTildeParser) Trigger() []byte { return []byte{'~'} }
+
+func (doubleTildeParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	before := block.PrecendingCharacter()
+	line, segment := block.PeekLine()
+	node := parser.ScanDelimiter(line, before, 2, doubleTildeDelimiterProcessor{})
+	if node == nil || node.OriginalLength != 2 || before == '~' {
+		return nil
+	}
+	node.Segment = segment.WithStop(segment.Start + node.OriginalLength)
+	block.Advance(node.OriginalLength)
+	pc.PushDelimiter(node)
+	return node
+}
+
+func (doubleTildeParser) CloseBlock(parent ast.Node, pc parser.Context) {}
+
+func (doubleTildeStrikethrough) Extend(m goldmark.Markdown) {
+	m.Parser().AddOptions(parser.WithInlineParsers(
+		util.Prioritized(doubleTildeParser{}, 500),
+	))
+}
 
 // mdBodySize is the page's text size; headings scale from it.
 const mdBodySize = 14

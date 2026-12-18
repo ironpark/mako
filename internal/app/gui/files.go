@@ -77,6 +77,7 @@ type filePreview struct {
 	File    *protocol.File
 	Img     *ggfx.Image        // a static image file, decoded; its bytes are not kept
 	Anim    *imganim.Animation // an animated GIF/WebP file, decoded
+	Media   mdview.Image       // a decoded SVG file (static or animated)
 	Err     string
 	Loading bool
 }
@@ -84,11 +85,14 @@ type filePreview struct {
 // same reports whether two previews show the same, telling images apart by
 // identity rather than by their pixels.
 func (p filePreview) same(o filePreview) bool {
-	if p.Img != o.Img || p.Anim != o.Anim {
+	if p.Img != o.Img || p.Anim != o.Anim ||
+		p.Media.Img != o.Media.Img || p.Media.SVG != o.Media.SVG || p.Media.Anim != o.Media.Anim ||
+		p.Media.Size != o.Media.Size || len(p.Media.Labels) != len(o.Media.Labels) {
 		return false
 	}
 	p.Img, o.Img = nil, nil
 	p.Anim, o.Anim = nil, nil
+	p.Media, o.Media = mdview.Image{}, mdview.Image{}
 	return deepEqual(p, o)
 }
 
@@ -475,6 +479,8 @@ func (m *model) openPreview(it fileItem) {
 			p.Err = err.Error()
 		case d.Anim != nil:
 			p.Anim = d.Anim
+		case d.Drawn != nil:
+			p.Media = mdview.ImageOf(nil, d.Drawn)
 		case d.Img != nil:
 			p.Img = ggfx.NewImageFromImage(d.Img)
 		}
@@ -752,6 +758,8 @@ func previewPane(m *model) ggui.Widget {
 			info = T("Reading…")
 		case p.Anim != nil:
 			info = fmt.Sprintf("%d × %d · %s", p.Anim.Natural.X, p.Anim.Natural.Y, byteSize(p.File.GetSize()))
+		case p.Media.Ready():
+			info = fmt.Sprintf("%.0f × %.0f · %s", p.Media.Size.W, p.Media.Size.H, byteSize(p.File.GetSize()))
 		case p.Img != nil:
 			b := p.Img.Bounds()
 			info = fmt.Sprintf("%d × %d · %s", b.Dx(), b.Dy(), byteSize(p.File.GetSize()))
@@ -761,6 +769,8 @@ func previewPane(m *model) ggui.Widget {
 		var enlarge ggui.Widget = widget.EmptyBox()
 		if p.Anim != nil {
 			enlarge = iconButton("maximize-2", T("Enlarge"), func() { m.showMedia(p.Name, mdview.ImageOfAnim(p.Anim)) })
+		} else if p.Media.Ready() {
+			enlarge = iconButton("maximize-2", T("Enlarge"), func() { m.showMedia(p.Name, p.Media) })
 		} else if p.Img != nil {
 			enlarge = iconButton("maximize-2", T("Enlarge"), func() { m.showImage(p.Name, p.Img) })
 		}
@@ -788,6 +798,11 @@ func previewPane(m *model) ggui.Widget {
 		case p.Anim != nil:
 			img := widget.Pointer(mdview.AnimatedImage(p.Anim).Alt(p.Name).Widget()).OnTap(func(ggui.UI) {
 				m.showMedia(p.Name, mdview.ImageOfAnim(p.Anim))
+			})
+			return widget.Padding(widget.Center(img), 12)
+		case p.Media.Ready():
+			img := widget.Pointer(mdview.FitMedia(p.Media, p.Name)).OnTap(func(ggui.UI) {
+				m.showMedia(p.Name, p.Media)
 			})
 			return widget.Padding(widget.Center(img), 12)
 		case p.Img != nil:
