@@ -85,7 +85,14 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 		t.Fatalf("missing /side button in composer bar:\n%s", p.Semantics().String())
 	}
 	p.Click(btn.Rect.Center())
-	p.Frame()
+	partlyOpen := false
+	for range 6 {
+		p.Advance(drawerDuration / 4)
+		partlyOpen = partlyOpen || (state.side.lastShownW > 0 && state.side.lastShownW < defaultSidePanelWidth)
+	}
+	if !partlyOpen || state.side.lastShownW < minSidePanelWidth {
+		t.Fatalf("side chat panel did not slide smoothly open: partly=%v width=%v", partlyOpen, state.side.lastShownW)
+	}
 
 	if !signal.Peek(state.side.open) {
 		t.Fatal("expected side chat panel to be open")
@@ -148,7 +155,14 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 		t.Fatalf("Close side chat button missing:\n%s", p.Semantics().String())
 	}
 	p.Click(closeBtn.Rect.Center())
-	p.Frame()
+	partlyClosed := false
+	for range 6 {
+		p.Advance(drawerDuration / 4)
+		partlyClosed = partlyClosed || (state.side.lastShownW > 0 && state.side.lastShownW < defaultSidePanelWidth)
+	}
+	if !partlyClosed || state.side.lastShownW != 0 {
+		t.Fatalf("side chat panel did not slide smoothly closed: partly=%v width=%v", partlyClosed, state.side.lastShownW)
+	}
 	if signal.Peek(state.side.open) {
 		t.Fatal("side chat panel stayed open after close")
 	}

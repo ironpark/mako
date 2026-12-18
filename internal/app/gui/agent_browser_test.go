@@ -290,3 +290,64 @@ func TestSessionInlineBrowserPanelInAgentChatUI(t *testing.T) {
 			nav.TabID, signal.Peek(state.browser.open), signal.Peek(state.browser.activeTab))
 	}
 }
+
+func TestSessionBrowserPanelSlidesOnHideAndShow(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.post = func(fn func()) { fn() }
+
+	const sessID = "sess-browser-slide"
+	state := m.chatState(sessID)
+
+	if _, err := callAgentBrowserJSON(t, m, protocol.BrowserActionRequest{
+		Op:        "navigate",
+		SessionID: sessID,
+		URL:       "https://example.com",
+	}); err != nil {
+		t.Fatalf("navigate: %v", err)
+	}
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Row(widget.Expanded(widget.EmptyBox()), sessionBrowserPanel(m, sessID, state)).Stretch()
+	}, ggui.Sz(1200, 520))
+	t.Cleanup(func() {
+		p.Close()
+		m.shutdown()
+	})
+	p.Frame()
+
+	fullW := state.browser.lastWidth
+	if fullW < minBrowserPanelWidth || state.browser.lastShownW != fullW {
+		t.Fatalf("expected initially open browser panel at full width %v, got shown=%v", fullW, state.browser.lastShownW)
+	}
+
+	// Click "Hide browser" -> panel smoothly slides closed across intermediate frames to 0.
+	hideBtn, ok := p.Find("Hide browser")
+	if !ok {
+		t.Fatalf("Hide browser button missing:\n%s", p.Semantics().String())
+	}
+	p.Click(hideBtn.Center())
+	partlyClosing := false
+	for range 8 {
+		p.Advance(drawerDuration / 4)
+		w := state.browser.lastShownW
+		partlyClosing = partlyClosing || (w > 0 && w < fullW)
+	}
+	if !partlyClosing || state.browser.lastShownW != 0 {
+		t.Fatalf("Hide browser did not slide smoothly to 0: partly=%v final=%v (full=%v)",
+			partlyClosing, state.browser.lastShownW, fullW)
+	}
+
+	// Show browser again -> panel smoothly slides back open to fullW.
+	signal.Set(state.browser.open, true)
+	partlyOpening := false
+	for range 8 {
+		p.Advance(drawerDuration / 4)
+		w := state.browser.lastShownW
+		partlyOpening = partlyOpening || (w > 0 && w < fullW)
+	}
+	if !partlyOpening || state.browser.lastShownW != fullW {
+		t.Fatalf("Show browser did not slide smoothly to %v: partly=%v final=%v",
+			fullW, partlyOpening, state.browser.lastShownW)
+	}
+}

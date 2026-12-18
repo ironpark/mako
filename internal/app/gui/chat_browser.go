@@ -46,29 +46,51 @@ func clampBrowserPanelWidth(desired, parentMaxW float64) float64 {
 	return min(w, capW)
 }
 
-// browserPanelFrame reads width reactively during Layout so dragging the
-// resize handle never rebuilds the browser widget tree or drops pointer capture.
+// browserPanelFrame reads width and animated open progress reactively during
+// Layout so dragging the resize handle or sliding open/closed never rebuilds
+// the browser widget tree, drops pointer capture, or reflows the WebView.
 type browserPanelFrame struct {
 	sb    *sessionBrowserState
+	open  ggui.Readable[bool]
+	shown *ggui.TweenValue[float64]
 	child ggui.Widget
 }
 
 func (f *browserPanelFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w := clampBrowserPanelWidth(signal.Get(f.sb.panelWidth), c.MaxW)
-	f.sb.lastWidth = w
+	share := signal.Get(f.shown)
+	if env.ReducedMotion() {
+		share = 0
+		if signal.Get(f.open) {
+			share = 1
+		}
+	}
+	full := clampBrowserPanelWidth(signal.Get(f.sb.panelWidth), c.MaxW)
+	shownW := full * share
+	f.sb.lastWidth = full
+	f.sb.lastShownW = shownW
 	if !math.IsInf(c.MaxW, 1) && c.MaxW > 0 {
 		f.sb.lastParentW = c.MaxW
 	}
-	return ggui.MeasureWidget(f.child, ggui.Constraints{
-		MinW: w,
-		MaxW: w,
+	if shownW < 0.5 {
+		return c.Constrain(ggui.Sz(0, c.MaxH))
+	}
+	ggui.MeasureWidget(f.child, ggui.Constraints{
+		MinW: full,
+		MaxW: full,
 		MinH: c.MinH,
 		MaxH: c.MaxH,
 	}, env)
+	return c.Constrain(ggui.Sz(shownW, c.MaxH))
 }
 
 func (f *browserPanelFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(f.child, r)
+	if f.sb.lastShownW < 0.5 {
+		return
+	}
+	// Right-edge drawer: keep child at full width and clip its visible leading
+	// slice so both chrome and WKWebView slide smoothly without reflowing.
+	dst.Clip(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(f.sb.lastShownW, r.Size.H)}).
+		Paint(f.child, ggui.Rect{Origin: r.Origin, Size: ggui.Sz(f.sb.lastWidth, r.Size.H)})
 }
 
 // sessionBrowserState holds the inline browser drawer state inside a single
@@ -78,6 +100,7 @@ type sessionBrowserState struct {
 	activeTab   *ggui.StateValue[string]
 	panelWidth  *ggui.StateValue[float64]
 	lastWidth   float64
+	lastShownW  float64
 	lastParentW float64
 	dragFromX   float64
 	dragStartW  float64
@@ -272,99 +295,113 @@ func sessionBrowserPanel(m *model, id string, state *chatState) ggui.Widget {
 			signal.Set(sb.panelWidth, next)
 		})
 
-	return ggui.Reactive(func() ggui.Widget {
-		if !signal.Get(sb.open) {
-			return widget.EmptyBox()
-		}
-		tabs := m.sessionInlineWebTabs(id, signal.Get(m.layout.WebTabs), signal.Get(m.layout.Tabs))
-		if len(tabs) == 0 {
-			return widget.EmptyBox()
-		}
-		activeID := signal.Get(sb.activeTab)
-		var activeInfo webTabInfo
-		found := false
-		for _, t := range tabs {
-			if t.ID == activeID {
-				activeInfo = t
-				found = true
-				break
+	return ggui.Component(func(ggui.Build) ggui.Widget {
+		// Keep open/close tween in the component's reactive owner so Show/Hide
+		// browser smoothly slides the right-edge drawer over drawerDuration
+		// (220ms EaseOut) without rebuilding or reflowing the WebView.
+		openShare := ggui.Map(sb.open, func(o bool) float64 {
+			if o {
+				return 1
 			}
-		}
-		if !found {
-			activeInfo = tabs[0]
-			activeID = activeInfo.ID
-		}
-		wt := m.layout.webTab(activeID)
-		if wt == nil || wt.Ctrl == nil || wt.Ctrl.Closed() {
-			return widget.EmptyBox()
-		}
+			return 0
+		})
+		shown := ggui.TweenOf(openShare, drawerDuration).Easing(ggui.EaseOut)
 
-		var headerRow []ggui.Widget
-		headerRow = append(headerRow,
-			icon("globe").Size(14).Color(skin.AccentBright),
-			widget.Shrinkable(ui.OverflowTooltip(widget.Text(cmp.Or(activeInfo.Name(), T("Browser"))).Size(13).Weight(ggui.WeightSemibold).Color(skin.Fg).NoWrap().Ellipsis())),
-			webOriginPill(T("Agent verify"), skin.HueYellow),
-			widget.Spacer(),
-			ui.Tooltip(
-				ui.ButtonWith(icon("external-link").Size(13).Color(skin.Muted), func(ggui.UI) {
-					m.popoutSessionBrowserTab(id, activeID)
-				}).Ghost().Pad(4).Radius(6).Name(T("Open in tab")),
-				T("Open in tab"),
-			),
-			ui.Tooltip(
-				ui.ButtonWith(icon("trash-2").Size(13).Color(skin.Muted), func(ggui.UI) {
-					m.closeWebTab(activeID)
-				}).Ghost().Pad(4).Radius(6).Name(T("Close browser tab")),
-				T("Close browser tab"),
-			),
-			ui.Tooltip(
-				ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(turn ggui.UI) {
-					turn.Set(sb.open, false)
-				}).Ghost().Pad(4).Radius(6).Name(T("Hide browser")),
-				T("Hide browser"),
-			),
-		)
-		header := widget.Box(widget.Row(headerRow...).Gap(6).Align(widget.AlignCenter)).Pad(8, 10).Fill(skin.Surface1)
-
-		var rows []ggui.Widget
-		rows = append(rows, header, hline())
-
-		// Compact tab switcher strip when the agent has multiple tabs open.
-		if len(tabs) > 1 {
-			var strip []ggui.Widget
+		return ggui.Reactive(func() ggui.Widget {
+			tabs := m.sessionInlineWebTabs(id, signal.Get(m.layout.WebTabs), signal.Get(m.layout.Tabs))
+			if len(tabs) == 0 {
+				sb.lastShownW = 0
+				return widget.EmptyBox()
+			}
+			activeID := signal.Get(sb.activeTab)
+			var activeInfo webTabInfo
+			found := false
 			for _, t := range tabs {
-				tid := t.ID
-				sel := tid == activeID
-				lbl := cmp.Or(t.Name(), T("Browser"))
-				pill := ui.ButtonWith(
-					widget.Row(
-						widget.Text(lbl).Size(11.5).Color(pick[color.Color](sel, skin.Fg, skin.Muted)).NoWrap(),
-					).Align(widget.AlignCenter),
-					func(turn ggui.UI) {
-						m.touchWebTab(tid)
-						turn.Set(sb.activeTab, tid)
-					},
-				).Pad(3, 8).Radius(6).Name(lbl)
-				if sel {
-					pill = pill.Outline()
-				} else {
-					pill = pill.Ghost()
+				if t.ID == activeID {
+					activeInfo = t
+					found = true
+					break
 				}
-				strip = append(strip, pill)
 			}
-			rows = append(rows,
-				widget.Box(widget.Scroll(widget.Row(strip...).Gap(4).Align(widget.AlignCenter)).Horizontal().Bar(color.Transparent)).
-					Pad(4, 8).Fill(skin.Surface0),
-				hline(),
+			if !found {
+				activeInfo = tabs[0]
+				activeID = activeInfo.ID
+			}
+			wt := m.layout.webTab(activeID)
+			if wt == nil || wt.Ctrl == nil || wt.Ctrl.Closed() {
+				sb.lastShownW = 0
+				return widget.EmptyBox()
+			}
+
+			var headerRow []ggui.Widget
+			headerRow = append(headerRow,
+				icon("globe").Size(14).Color(skin.AccentBright),
+				widget.Shrinkable(ui.OverflowTooltip(widget.Text(cmp.Or(activeInfo.Name(), T("Browser"))).Size(13).Weight(ggui.WeightSemibold).Color(skin.Fg).NoWrap().Ellipsis())),
+				webOriginPill(T("Agent verify"), skin.HueYellow),
+				widget.Spacer(),
+				ui.Tooltip(
+					ui.ButtonWith(icon("external-link").Size(13).Color(skin.Muted), func(ggui.UI) {
+						m.popoutSessionBrowserTab(id, activeID)
+					}).Ghost().Pad(4).Radius(6).Name(T("Open in tab")),
+					T("Open in tab"),
+				),
+				ui.Tooltip(
+					ui.ButtonWith(icon("trash-2").Size(13).Color(skin.Muted), func(ggui.UI) {
+						m.closeWebTab(activeID)
+					}).Ghost().Pad(4).Radius(6).Name(T("Close browser tab")),
+					T("Close browser tab"),
+				),
+				ui.Tooltip(
+					ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(turn ggui.UI) {
+						turn.Set(sb.open, false)
+					}).Ghost().Pad(4).Radius(6).Name(T("Hide browser")),
+					T("Hide browser"),
+				),
 			)
-		}
+			header := widget.Box(widget.Row(headerRow...).Gap(6).Align(widget.AlignCenter)).Pad(8, 10).Fill(skin.Surface1)
 
-		rows = append(rows, widget.Expanded(browserSurfaceView(m, wt, true)))
-		panelBody := widget.Box(widget.Column(rows...).Stretch()).Fill(skin.Surface0)
+			var rows []ggui.Widget
+			rows = append(rows, header, hline())
 
-		return surface.Widget(&browserPanelFrame{
-			sb:    sb,
-			child: widget.Row(edge, widget.Expanded(panelBody)).Stretch(),
+			// Compact tab switcher strip when the agent has multiple tabs open.
+			if len(tabs) > 1 {
+				var strip []ggui.Widget
+				for _, t := range tabs {
+					tid := t.ID
+					sel := tid == activeID
+					lbl := cmp.Or(t.Name(), T("Browser"))
+					pill := ui.ButtonWith(
+						widget.Row(
+							widget.Text(lbl).Size(11.5).Color(pick[color.Color](sel, skin.Fg, skin.Muted)).NoWrap(),
+						).Align(widget.AlignCenter),
+						func(turn ggui.UI) {
+							m.touchWebTab(tid)
+							turn.Set(sb.activeTab, tid)
+						},
+					).Pad(3, 8).Radius(6).Name(lbl)
+					if sel {
+						pill = pill.Outline()
+					} else {
+						pill = pill.Ghost()
+					}
+					strip = append(strip, pill)
+				}
+				rows = append(rows,
+					widget.Box(widget.Scroll(widget.Row(strip...).Gap(4).Align(widget.AlignCenter)).Horizontal().Bar(color.Transparent)).
+						Pad(4, 8).Fill(skin.Surface0),
+					hline(),
+				)
+			}
+
+			rows = append(rows, widget.Expanded(browserSurfaceView(m, wt, true)))
+			panelBody := widget.Box(widget.Column(rows...).Stretch()).Fill(skin.Surface0)
+
+			return surface.Widget(&browserPanelFrame{
+				sb:    sb,
+				open:  sb.open,
+				shown: shown,
+				child: widget.Row(edge, widget.Expanded(panelBody)).Stretch(),
+			})
 		})
 	})
 }

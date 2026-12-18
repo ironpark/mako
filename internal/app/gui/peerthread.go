@@ -181,11 +181,32 @@ func (m *model) leaveMessage(to, text string, done func(error)) {
 // peerThreadPanel is the thread session id's chat shows at its side;
 // nothing while none does.
 func peerThreadPanel(m *model, id string, state *chatState) ggui.Widget {
-	return ggui.View(state.thread.peer, func(peer string) ggui.Widget {
-		if peer == "" {
-			return widget.EmptyBox()
-		}
-		return threadOf(m, id, state, peer)
+	sq := state.side
+	return ggui.Component(func(ggui.Build) ggui.Widget {
+		open := ggui.Map(state.thread.peer, func(p string) bool { return p != "" })
+		shown := ggui.TweenOf(ggui.Map(open, func(o bool) float64 {
+			if o {
+				return 1
+			}
+			return 0
+		}), drawerDuration).Easing(ggui.EaseOut)
+		var lastPeer string
+		body := ggui.View(state.thread.peer, func(peer string) ggui.Widget {
+			if peer != "" {
+				lastPeer = peer
+			}
+			if lastPeer == "" {
+				return widget.EmptyBox()
+			}
+			return threadOf(m, id, state, lastPeer)
+		})
+		return surface.Widget(&sidePanelFrame{
+			width: sq.panelWidth,
+			minW:  threadPanelWidth,
+			open:  open,
+			shown: shown,
+			child: body,
+		})
 	})
 }
 
@@ -194,7 +215,12 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 	sq := state.side
 	peerState := m.chatState(peer)
 	followConversation(m, peer, peerState)
-	signal.Effect(func(read ggui.Read) ggui.Cleanup { return m.followMessages(peer, t.messages) })
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if read.Get(t.peer) != peer {
+			return nil
+		}
+		return m.followMessages(peer, t.messages)
+	})
 	_, turns := conversationTurns(peerState, false)
 	_, feed := chatFeed(m, peer, peerState, activityFeed(m, peerState, turns), widget.EmptyBox(), nil)
 
@@ -314,12 +340,7 @@ func threadOf(m *model, id string, state *chatState, peer string) ggui.Widget {
 		OnDrag(func(ev ggui.PointerEvent) {
 			signal.Set(sq.panelWidth, min(max(start-(ev.Pos.X-from), minSidePanelWidth), maxSidePanelWidth))
 		})
-	return ggui.View(sq.panelWidth, func(w float64) ggui.Widget {
-		if w < minSidePanelWidth {
-			w = defaultSidePanelWidth
-		}
-		return surface.Widget(&sidePanelFrame{desired: max(w, threadPanelWidth), child: widget.Row(edge, widget.Expanded(body)).Stretch()})
-	})
+	return widget.Row(edge, widget.Expanded(body)).Stretch()
 }
 
 // threadPanelWidth is the narrowest a thread shows at: a conversation's

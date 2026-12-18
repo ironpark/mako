@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/mesh/openforward"
 	"github.com/ironpark/mako/internal/mesh/webproxy"
 )
@@ -126,23 +128,17 @@ func browserSurfaceViewWithMode(m *model, wt *webTab, compact, minimal bool) ggu
 		} else {
 			toolbar = widget.EmptyBox().Height(0)
 		}
-		progressBar := ggui.Reactive(func() ggui.Widget {
-			if !signal.Get(ctrl.Loading()) {
-				return widget.EmptyBox().Height(0)
+		smoothProgress := ggui.TweenOf(ctrl.Progress(), 140*time.Millisecond).Easing(ggui.EaseOut)
+		loadingVis := ggui.TweenOf(ggui.Map(ctrl.Loading(), func(l bool) float64 {
+			if l {
+				return 1
 			}
-			p := signal.Get(ctrl.Progress())
-			if p < 0.05 {
-				p = 0.05
-			}
-			if p > 1 {
-				p = 1
-			}
-			return widget.Box(
-				widget.Row(
-					widget.Flex(widget.Box(widget.EmptyBox()).Fill(skin.AccentBright), p),
-					widget.Flex(widget.EmptyBox(), max(1-p, 0.01)),
-				).Stretch(),
-			).Height(2).Fill(skin.Surface2)
+			return 0
+		}), 180*time.Millisecond).Easing(ggui.EaseOut)
+		progressBar := surface.Widget(&webProgressBar{
+			loading:  ctrl.Loading(),
+			vis:      loadingVis,
+			progress: smoothProgress,
 		})
 
 		certBanner := ggui.View(wt.CertPrompt, func(ch *certChallenge) ggui.Widget {
@@ -378,4 +374,41 @@ func (m *model) ensurePanelBrowserTab(scopeKey string, root fileRoot) *webTab {
 	wt.Ctrl = ggui.NewWebViewController(m.makeWebViewConfig(wt, webTabNormal, nodeID, srv))
 	m.web.panelTabs[scopeKey] = wt
 	return wt
+}
+
+// webProgressBar draws a 2px loading bar beneath the browser toolbar whose
+// progress glides smoothly and collapses/fades out cleanly once loading ends.
+type webProgressBar struct {
+	loading  ggui.Readable[bool]
+	vis      *ggui.TweenValue[float64]
+	progress *ggui.TweenValue[float64]
+	alpha    float64
+	frac     float64
+}
+
+func (b *webProgressBar) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	v := signal.Get(b.vis)
+	p := signal.Get(b.progress)
+	if env.ReducedMotion() {
+		v = 0
+		if signal.Get(b.loading) {
+			v = 1
+		}
+	}
+	b.alpha = min(max(v, 0), 1)
+	b.frac = min(max(p, 0.05), 1)
+	h := 2.0 * b.alpha
+	if h < 0.25 {
+		h = 0
+	}
+	return c.Constrain(ggui.Sz(c.MaxW, h))
+}
+
+func (b *webProgressBar) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if b.alpha < 0.05 || r.Size.H < 0.25 || r.Size.W <= 0 {
+		return
+	}
+	dst.FillRect(r, ggui.LerpColor(color.Transparent, skin.Surface2, b.alpha))
+	bar := ggui.Rect{Origin: r.Origin, Size: ggui.Sz(r.Size.W*b.frac, r.Size.H)}
+	dst.FillRect(bar, ggui.LerpColor(color.Transparent, skin.AccentBright, b.alpha))
 }

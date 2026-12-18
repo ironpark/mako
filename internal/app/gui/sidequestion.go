@@ -55,25 +55,61 @@ func clampSidePanelWidth(desired, parentMaxW float64) float64 {
 	return min(w, capW)
 }
 
-// sidePanelFrame clamps sideChatPanel's laid-out width to the available parent
-// width on every layout pass.
+// sidePanelFrame clamps a chat side panel's width to the available parent width
+// and optionally slides it open/closed from the right edge using a 0..1 tween
+// without rebuilding or reflowing the inner widget tree.
 type sidePanelFrame struct {
-	desired float64
-	child   ggui.Widget
+	desired    float64
+	width      ggui.Readable[float64]
+	minW       float64
+	open       ggui.Readable[bool]
+	shown      *ggui.TweenValue[float64]
+	lastShownW *float64
+	full, w    float64
+	child      ggui.Widget
 }
 
 func (f *sidePanelFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w := clampSidePanelWidth(f.desired, c.MaxW)
-	return ggui.MeasureWidget(f.child, ggui.Constraints{
-		MinW: w,
-		MaxW: w,
+	desired := f.desired
+	if f.width != nil {
+		desired = signal.Get(f.width)
+	}
+	if f.minW > 0 {
+		desired = max(desired, f.minW)
+	}
+	f.full = clampSidePanelWidth(desired, c.MaxW)
+	share := 1.0
+	if f.shown != nil {
+		share = signal.Get(f.shown)
+		if env.ReducedMotion() && f.open != nil {
+			share = 0
+			if signal.Get(f.open) {
+				share = 1
+			}
+		}
+	}
+	f.w = f.full * share
+	if f.lastShownW != nil {
+		*f.lastShownW = f.w
+	}
+	if f.w < 0.5 {
+		return c.Constrain(ggui.Sz(0, c.MaxH))
+	}
+	ggui.MeasureWidget(f.child, ggui.Constraints{
+		MinW: f.full,
+		MaxW: f.full,
 		MinH: c.MinH,
 		MaxH: c.MaxH,
 	}, env)
+	return c.Constrain(ggui.Sz(f.w, c.MaxH))
 }
 
 func (f *sidePanelFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(f.child, r)
+	if f.w < 0.5 {
+		return
+	}
+	dst.Clip(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(f.w, r.Size.H)}).
+		Paint(f.child, ggui.Rect{Origin: r.Origin, Size: ggui.Sz(f.full, r.Size.H)})
 }
 
 type sideChatEntry struct {
@@ -98,6 +134,8 @@ type sideQuestionState struct {
 	err        *ggui.StateValue[string] // latest error
 	entries    *ggui.StateValue[[]sideChatEntry]
 	panelWidth *ggui.StateValue[float64]
+
+	lastShownW float64
 
 	focus   ggui.FocusRef
 	cancel  context.CancelFunc
@@ -563,180 +601,187 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		OnDrag(func(ev ggui.PointerEvent) {
 			signal.Set(sq.panelWidth, min(max(dragStart-(ev.Pos.X-dragFrom), minSidePanelWidth), maxSidePanelWidth))
 		})
-	return ggui.Reactive(func() ggui.Widget {
-		if !signal.Get(sq.open) {
-			return widget.EmptyBox()
-		}
-		info, _ := sessionIn(m.sessions.list(), id)
-		var p *ompBTWPanelState
-		var activeQuestion ompview.BTWCancel
-		var entries []sideChatEntry
-		active := false
-		unavailable := false
-		loading := signal.Get(sq.loading)
-		if isOMPRPCSession(info) {
-			p = sq.nativeBTW(info.GetConversationId())
-			topics := signal.Get(p.topics)
-			activeQuestion, active = activeBTWTurn(topics)
-			entries = btwTopicEntries(topics, signal.Get(p.selected))
-			loading = active || signal.Get(p.requesting)
-			unavailable = !m.ompRPCControls(id)
-		} else {
-			entries = signal.Get(sq.entries)
-		}
-		// Compatibility bridge: if tests or callers populate sq.question/sq.answer
-		// directly without going through askSideQuestion, synthesize an entry.
-		if p == nil && len(entries) == 0 {
-			q := strings.TrimSpace(signal.Get(sq.question))
-			a := strings.TrimSpace(signal.Get(sq.answer))
-			e := strings.TrimSpace(signal.Get(sq.err))
-			loading := signal.Get(sq.loading)
-			if q != "" || a != "" || e != "" || loading {
-				entries = []sideChatEntry{{
-					ID:       1,
-					Question: q,
-					Answer:   a,
-					Mode:     signal.Get(sq.mode),
-					Err:      e,
-					Loading:  loading,
-				}}
+	return ggui.Component(func(ggui.Build) ggui.Widget {
+		// Keep open/close tween in the component's reactive owner so opening/closing
+		// side chat slides smoothly from the right edge without rebuilding or reflowing.
+		openShare := ggui.Map(sq.open, func(o bool) float64 {
+			if o {
+				return 1
 			}
-		}
-		w := signal.Get(sq.panelWidth)
-		if w < minSidePanelWidth {
-			w = defaultSidePanelWidth
-		}
-
-		headerItems := []ggui.Widget{
-			icon("sparkles").Size(14).Color(skin.AccentBright),
-			widget.Text(T("Side chat")).Size(13).Weight(ggui.WeightSemibold).Color(skin.Fg).NoWrap(),
-			widget.Box(widget.Text(sideChatCommand(info)).Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap()).
-				Fill(skin.Surface2).Radius(4).Pad(1, 5),
-			widget.Spacer(),
-		}
-		if p != nil {
-			headerItems = append(headerItems, ui.Tooltip(
-				ui.ButtonWith(icon("plus").Size(13).Color(skin.Muted), func(ggui.UI) { m.clearSideChat(id) }).
-					Ghost().Pad(4).Radius(6).Name(T("New topic")),
-				T("New topic"),
-			))
-		} else if len(entries) > 0 {
-			headerItems = append(headerItems, ui.Tooltip(
-				ui.ButtonWith(icon("trash-2").Size(13).Color(skin.Muted), func(ggui.UI) { m.clearSideChat(id) }).
-					Ghost().Pad(4).Radius(6).Name(T("Clear side chat")),
-				T("Clear side chat"),
-			))
-		}
-		headerItems = append(headerItems, ui.Tooltip(
-			ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(ggui.UI) { m.dismissSideQuestion(id) }).
-				Ghost().Pad(4).Radius(6).Name(T("Close side chat")),
-			T("Close"),
-		))
-		headerRows := []ggui.Widget{
-			widget.Row(headerItems...).Gap(6).Align(widget.AlignCenter),
-			widget.Text(T("Off-topic · not added to main history")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
-		}
-		if p != nil {
-			headerRows = append(headerRows, btwTopicPicker(sq, p, signal.Get(p.topics)), btwPanelMessages(p))
-		}
-		header := widget.Box(widget.Column(headerRows...).Gap(4).Stretch()).Pad(10, 12)
-
-		host := sessionPageHost(m, id, "side-chat.md")
-
-		var feed ggui.Widget
-		if len(entries) == 0 {
-			feed = widget.Center(widget.Box(widget.Column(
-				icon("sparkles").Size(22).Color(skin.ExtraMuted),
-				widget.Text(T("Quick off-topic questions")).Size(13.5).Weight(ggui.WeightMedium).Color(skin.Fg),
-				widget.Text(T("Ask about files, symbols, or ideas without interrupting or polluting the main session. Bring any useful answer into the main composer with one click.")).Size(12).Color(skin.Muted),
-			).Gap(6).Align(widget.AlignCenter)).Pad(20).MaxWidth(280))
-		} else {
-			rows := make([]ggui.Widget, 0, len(entries))
-			for _, entry := range entries {
-				rows = append(rows, sideChatEntryView(m, id, host, entry))
-			}
-			feed = widget.SelectionArea(
-				skin.Scroll(widget.Box(widget.Column(rows...).Gap(12).Stretch()).Pad(10, 12)).FollowEnd(),
-			)
-		}
-
-		field := m.bindKeymapTextField(
-			ui.TextField(sq.draft).Lines(2).
-				Placeholder(T("Ask a side question…")).
-				Name(T("Side chat input")),
-			nil,
-			func(ev ggui.KeyEvent) bool {
-				if ev.Kind != ggui.KeyPress {
-					return false
-				}
-				switch {
-				case ev.Key == ggui.KeyEscape:
-					return m.handleSideQuestionEscape(id)
-				case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
-					m.submitSideQuestion(id)
-					return true
-				}
-				return false
-			},
-		)
-		sendDisabled := ggui.Derived(func(read ggui.Read) bool {
-			return loading || unavailable || strings.TrimSpace(read.Get(sq.draft)) == ""
+			return 0
 		})
-		sendBtn := roundButton("arrow-up", T("Ask"), func() { m.submitSideQuestion(id) }, sendDisabled)
-		switch {
-		case p != nil && active:
-			sendBtn = ui.Tooltip(
-				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func(ggui.UI) {
-					m.cancelOMPBTW(id, sq, p, activeQuestion)
-				}).Ghost().Pad(6).Radius(8).Name(T("Cancel")).Disabled(unavailable || signal.Get(p.requesting)),
-				T("Cancel"),
-			)
-		case p != nil && loading:
-			sendBtn = ui.Spinner().Size(16)
-		case loading:
-			sendBtn = ui.Tooltip(
-				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func(turn ggui.UI) {
-					sq.close()
-					turn.Set(sq.loading, false)
-					turn.Update(sq.entries, func(prev []sideChatEntry) []sideChatEntry {
-						next := slices.Clone(prev)
-						for i, n := range slices.Backward(next) {
-							if n.Loading {
-								next = slices.Delete(next, i, i+1)
-							}
-						}
-						return next
-					})
-				}).Ghost().Pad(6).Radius(8).Name(T("Cancel")),
-				T("Cancel"),
-			)
-		}
-		composerBox := widget.Box(
-			widget.Row(
-				widget.Expanded(sq.focus.Attach(composerField(field))),
-				sendBtn,
-			).Gap(8).Align(widget.AlignEnd),
-		).Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(8, 10)
-		footerRows := []ggui.Widget{composerBox}
-		if p != nil {
-			footerRows = append(footerRows, ui.Checkbox(p.suggest, T("Suggest a steering prompt")))
-			if active && activeQuestion.TopicID != signal.Get(p.selected) {
-				footerRows = append(footerRows, muted(widget.Text(T("A side question is running in another topic.")).Size(11.5)))
+		shown := ggui.TweenOf(openShare, drawerDuration).Easing(ggui.EaseOut)
+
+		return ggui.Reactive(func() ggui.Widget {
+			info, _ := sessionIn(m.sessions.list(), id)
+			var p *ompBTWPanelState
+			var activeQuestion ompview.BTWCancel
+			var entries []sideChatEntry
+			active := false
+			unavailable := false
+			loading := signal.Get(sq.loading)
+			if isOMPRPCSession(info) {
+				p = sq.nativeBTW(info.GetConversationId())
+				topics := signal.Get(p.topics)
+				activeQuestion, active = activeBTWTurn(topics)
+				entries = btwTopicEntries(topics, signal.Get(p.selected))
+				loading = active || signal.Get(p.requesting)
+				unavailable = !m.ompRPCControls(id)
+			} else {
+				entries = signal.Get(sq.entries)
 			}
-		}
-		footer := widget.Box(widget.Column(footerRows...).Gap(6).Stretch()).Pad(8, 10, 10, 10)
+			// Compatibility bridge: if tests or callers populate sq.question/sq.answer
+			// directly without going through askSideQuestion, synthesize an entry.
+			if p == nil && len(entries) == 0 {
+				q := strings.TrimSpace(signal.Get(sq.question))
+				a := strings.TrimSpace(signal.Get(sq.answer))
+				e := strings.TrimSpace(signal.Get(sq.err))
+				loading := signal.Get(sq.loading)
+				if q != "" || a != "" || e != "" || loading {
+					entries = []sideChatEntry{{
+						ID:       1,
+						Question: q,
+						Answer:   a,
+						Mode:     signal.Get(sq.mode),
+						Err:      e,
+						Loading:  loading,
+					}}
+				}
+			}
+			headerItems := []ggui.Widget{
+				icon("sparkles").Size(14).Color(skin.AccentBright),
+				widget.Text(T("Side chat")).Size(13).Weight(ggui.WeightSemibold).Color(skin.Fg).NoWrap(),
+				widget.Box(widget.Text(sideChatCommand(info)).Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap()).
+					Fill(skin.Surface2).Radius(4).Pad(1, 5),
+				widget.Spacer(),
+			}
+			if p != nil {
+				headerItems = append(headerItems, ui.Tooltip(
+					ui.ButtonWith(icon("plus").Size(13).Color(skin.Muted), func(ggui.UI) { m.clearSideChat(id) }).
+						Ghost().Pad(4).Radius(6).Name(T("New topic")),
+					T("New topic"),
+				))
+			} else if len(entries) > 0 {
+				headerItems = append(headerItems, ui.Tooltip(
+					ui.ButtonWith(icon("trash-2").Size(13).Color(skin.Muted), func(ggui.UI) { m.clearSideChat(id) }).
+						Ghost().Pad(4).Radius(6).Name(T("Clear side chat")),
+					T("Clear side chat"),
+				))
+			}
+			headerItems = append(headerItems, ui.Tooltip(
+				ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func(ggui.UI) { m.dismissSideQuestion(id) }).
+					Ghost().Pad(4).Radius(6).Name(T("Close side chat")),
+				T("Close"),
+			))
+			headerRows := []ggui.Widget{
+				widget.Row(headerItems...).Gap(6).Align(widget.AlignCenter),
+				widget.Text(T("Off-topic · not added to main history")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
+			}
+			if p != nil {
+				headerRows = append(headerRows, btwTopicPicker(sq, p, signal.Get(p.topics)), btwPanelMessages(p))
+			}
+			header := widget.Box(widget.Column(headerRows...).Gap(4).Stretch()).Pad(10, 12)
 
-		panelBody := widget.Box(widget.Column(
-			header,
-			hline(),
-			widget.Expanded(feed),
-			hline(),
-			footer,
-		).Stretch()).Fill(skin.Surface0)
+			host := sessionPageHost(m, id, "side-chat.md")
 
-		return surface.Widget(&sidePanelFrame{
-			desired: w,
-			child:   widget.Row(edge, widget.Expanded(panelBody)).Stretch(),
+			var feed ggui.Widget
+			if len(entries) == 0 {
+				feed = widget.Center(widget.Box(widget.Column(
+					icon("sparkles").Size(22).Color(skin.ExtraMuted),
+					widget.Text(T("Quick off-topic questions")).Size(13.5).Weight(ggui.WeightMedium).Color(skin.Fg),
+					widget.Text(T("Ask about files, symbols, or ideas without interrupting or polluting the main session. Bring any useful answer into the main composer with one click.")).Size(12).Color(skin.Muted),
+				).Gap(6).Align(widget.AlignCenter)).Pad(20).MaxWidth(280))
+			} else {
+				rows := make([]ggui.Widget, 0, len(entries))
+				for _, entry := range entries {
+					rows = append(rows, sideChatEntryView(m, id, host, entry))
+				}
+				feed = widget.SelectionArea(
+					skin.Scroll(widget.Box(widget.Column(rows...).Gap(12).Stretch()).Pad(10, 12)).FollowEnd(),
+				)
+			}
+
+			field := m.bindKeymapTextField(
+				ui.TextField(sq.draft).Lines(2).
+					Placeholder(T("Ask a side question…")).
+					Name(T("Side chat input")),
+				nil,
+				func(ev ggui.KeyEvent) bool {
+					if ev.Kind != ggui.KeyPress {
+						return false
+					}
+					switch {
+					case ev.Key == ggui.KeyEscape:
+						return m.handleSideQuestionEscape(id)
+					case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
+						m.submitSideQuestion(id)
+						return true
+					}
+					return false
+				},
+			)
+			sendDisabled := ggui.Derived(func(read ggui.Read) bool {
+				return loading || unavailable || strings.TrimSpace(read.Get(sq.draft)) == ""
+			})
+			sendBtn := roundButton("arrow-up", T("Ask"), func() { m.submitSideQuestion(id) }, sendDisabled)
+			switch {
+			case p != nil && active:
+				sendBtn = ui.Tooltip(
+					ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func(ggui.UI) {
+						m.cancelOMPBTW(id, sq, p, activeQuestion)
+					}).Ghost().Pad(6).Radius(8).Name(T("Cancel")).Disabled(unavailable || signal.Get(p.requesting)),
+					T("Cancel"),
+				)
+			case p != nil && loading:
+				sendBtn = ui.Spinner().Size(16)
+			case loading:
+				sendBtn = ui.Tooltip(
+					ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func(turn ggui.UI) {
+						sq.close()
+						turn.Set(sq.loading, false)
+						turn.Update(sq.entries, func(prev []sideChatEntry) []sideChatEntry {
+							next := slices.Clone(prev)
+							for i, n := range slices.Backward(next) {
+								if n.Loading {
+									next = slices.Delete(next, i, i+1)
+								}
+							}
+							return next
+						})
+					}).Ghost().Pad(6).Radius(8).Name(T("Cancel")),
+					T("Cancel"),
+				)
+			}
+			composerBox := widget.Box(
+				widget.Row(
+					widget.Expanded(sq.focus.Attach(composerField(field))),
+					sendBtn,
+				).Gap(8).Align(widget.AlignEnd),
+			).Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(8, 10)
+			footerRows := []ggui.Widget{composerBox}
+			if p != nil {
+				footerRows = append(footerRows, ui.Checkbox(p.suggest, T("Suggest a steering prompt")))
+				if active && activeQuestion.TopicID != signal.Get(p.selected) {
+					footerRows = append(footerRows, muted(widget.Text(T("A side question is running in another topic.")).Size(11.5)))
+				}
+			}
+			footer := widget.Box(widget.Column(footerRows...).Gap(6).Stretch()).Pad(8, 10, 10, 10)
+
+			panelBody := widget.Box(widget.Column(
+				header,
+				hline(),
+				widget.Expanded(feed),
+				hline(),
+				footer,
+			).Stretch()).Fill(skin.Surface0)
+
+			return surface.Widget(&sidePanelFrame{
+				width:      sq.panelWidth,
+				open:       sq.open,
+				shown:      shown,
+				lastShownW: &sq.lastShownW,
+				child:      widget.Row(edge, widget.Expanded(panelBody)).Stretch(),
+			})
 		})
 	})
 }
