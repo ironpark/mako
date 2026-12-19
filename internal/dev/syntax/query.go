@@ -6,9 +6,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // Query is a compiled tree-sitter query, such as a highlights.scm.

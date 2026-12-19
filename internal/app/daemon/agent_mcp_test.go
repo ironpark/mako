@@ -11,12 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ironpark/ggrep/regexp"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"

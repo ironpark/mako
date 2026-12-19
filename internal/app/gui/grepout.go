@@ -1,9 +1,10 @@
 package gui
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // A search's output is ripgrep's, as the agents run it: "path:line:text"

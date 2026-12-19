@@ -7,8 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // Clip returns s trimmed and truncated to at most n runes with an ellipsis.

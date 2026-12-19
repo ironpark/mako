@@ -2,8 +2,9 @@ package gui
 
 import (
 	"bytes"
-	"regexp"
 	"strings"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // Keep elegant-mermaid's text contrast, status colors and data series.

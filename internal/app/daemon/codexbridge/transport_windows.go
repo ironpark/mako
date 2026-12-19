@@ -13,11 +13,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/procscope"

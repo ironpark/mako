@@ -10,10 +10,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/ironpark/ggrep/regexp"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 )
 

@@ -49,6 +49,15 @@ runs:
         VERSION: ${{ inputs.version }}
       shell: bash
       run: make -C app core VERSION="$VERSION"
+    - name: Verify Go experiments in both Android libraries
+      shell: bash
+      run: |
+        dir=$(mktemp -d)
+        trap 'rm -rf "$dir"' EXIT
+        unzip -q app/android/app/libs/makocore.aar 'jni/*/libgojni.so' -d "$dir"
+        for abi in arm64-v8a x86_64; do
+          go version -m "$dir/jni/$abi/libgojni.so" | grep -F "GOEXPERIMENT=$GOEXPERIMENT"
+        done
     - name: Test and lint Android
       working-directory: app/android
       shell: bash

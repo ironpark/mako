@@ -5,11 +5,11 @@ import (
 	"image/color"
 	"log"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/syntax"

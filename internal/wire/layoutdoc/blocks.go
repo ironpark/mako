@@ -2,9 +2,10 @@ package layoutdoc
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // A block is a piece of the window a document places by name. The window's

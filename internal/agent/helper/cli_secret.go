@@ -18,7 +18,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -26,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/secretseal"

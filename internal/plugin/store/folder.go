@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/plugin/pack"
 )
 

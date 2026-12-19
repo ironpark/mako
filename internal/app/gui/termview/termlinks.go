@@ -2,12 +2,12 @@ package termview
 
 import (
 	"net/url"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/gostty"
 )

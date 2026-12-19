@@ -1,11 +1,12 @@
 package routines
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // The routine's prompt comes first; the event's facts after it, fenced,

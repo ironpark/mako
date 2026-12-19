@@ -8,11 +8,11 @@ import (
 	"bytes"
 	"fmt"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 
 	"github.com/ironpark/mako/internal/wire/protocol"

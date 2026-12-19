@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
+	"github.com/ironpark/ggrep/regexp"
 	"golang.org/x/net/html"
 
 	"github.com/ironpark/mako/internal/wire/ompview"

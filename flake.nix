@@ -67,7 +67,7 @@
             ];
           };
 
-          vendorHash = "sha256-qKaM0IgxvNwe+3mqrPor56i6LSdTL+uBPXDhVbPRnJo=";
+          vendorHash = "sha256-qQq1DP/6JGfhHIATtJGi8OKziRIt4Pzqj08O4fj9HpA=";
 
           subPackages = [
             "cmd/mako"
@@ -77,6 +77,7 @@
           ];
 
           env.CGO_ENABLED = 0;
+          env.GOEXPERIMENT = "simd";
 
           # As `make build` stamps it, with the flake's revision standing in
           # for `git describe`.
@@ -139,6 +140,7 @@
           ];
 
           env.CGO_ENABLED = 0;
+          env.GOEXPERIMENT = "simd";
 
           # `make build` and `make dev` leave binaries without the package's
           # rpath, so the shell lends them the libraries instead.

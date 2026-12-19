@@ -2,10 +2,10 @@ package claude
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

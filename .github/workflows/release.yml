@@ -666,6 +666,7 @@ jobs:
           commit=$COMMIT_SHA
           source_date_epoch=$SOURCE_DATE_EPOCH
           go_version=$GO_VERSION
+          goexperiment=$(sed -n 's/^GOEXPERIMENT=//p' release/toolchain.env)
           ggui_cli_version=$GGUI_CLI_VERSION
           goproxy=$GOPROXY
           gosumdb=$GOSUMDB

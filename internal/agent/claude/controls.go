@@ -1,10 +1,10 @@
 package claude
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )

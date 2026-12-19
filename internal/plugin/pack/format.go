@@ -32,10 +32,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // The bounds of a package.

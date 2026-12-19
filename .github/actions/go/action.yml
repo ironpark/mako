@@ -23,6 +23,7 @@ runs:
     - id: paths
       shell: bash
       run: |
+        grep '^GOEXPERIMENT=' release/toolchain.env >> "$GITHUB_ENV"
         echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
         echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
         echo "prefix=go-v1-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)" >> "$GITHUB_OUTPUT"

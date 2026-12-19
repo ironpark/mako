@@ -4,7 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // Language is a language an installed extension gives.

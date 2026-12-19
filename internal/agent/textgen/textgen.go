@@ -13,13 +13,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/wire/config"
 )

@@ -11,13 +11,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 

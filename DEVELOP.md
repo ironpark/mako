@@ -26,6 +26,10 @@ for every platform from any other. You need:
 - [buf](https://buf.build) and `protoc-gen-go`, only to change the protocol's
   schema
 
+The Makefiles, CI and release builds use `GOEXPERIMENT=simd` for desktop,
+CLI and Android binaries. For direct Go commands outside the Nix shell,
+use `GOEXPERIMENT=simd go build ./cmd/...` to match these builds.
+
 With [Nix](https://nixos.org), `nix develop` gives a shell with all of these
 (including `ggui`), and `nix build` the four binaries in `result/bin`.
 

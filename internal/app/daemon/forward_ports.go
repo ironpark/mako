@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/hex"
 	"net"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/agent/procscope"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/sys/procstat"

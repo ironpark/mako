@@ -3,9 +3,9 @@ package appserver
 import (
 	"bytes"
 	"encoding/json"
-	"regexp"
 	"strings"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

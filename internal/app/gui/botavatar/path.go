@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // Geometry constants matching open-bot-avatar's contract v1.

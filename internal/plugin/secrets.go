@@ -9,13 +9,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/sys/keychain"
 	"github.com/ironpark/mako/pkg/fsutil"
 )

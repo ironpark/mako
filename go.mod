@@ -20,6 +20,7 @@ require (
 	github.com/ironpark/exits v0.3.0
 	github.com/ironpark/fswatch v0.6.0
 	github.com/ironpark/ggfx v0.15.1
+	github.com/ironpark/ggrep v0.2.0
 	github.com/ironpark/ggui v0.33.1
 	github.com/ironpark/ggwd v0.10.0
 	github.com/ironpark/gostty v0.1.0

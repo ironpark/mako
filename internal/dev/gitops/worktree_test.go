@@ -4,11 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

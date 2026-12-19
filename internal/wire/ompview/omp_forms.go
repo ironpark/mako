@@ -8,13 +8,13 @@ import (
 	"io"
 	"math"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 

@@ -3,8 +3,9 @@ package agent
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // ValidID matches a conversation ID mako takes from a log, a hook or a

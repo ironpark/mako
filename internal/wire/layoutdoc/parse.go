@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // A document of this version is read strictly: a field or kind of node it

@@ -3,12 +3,13 @@ package gui
 import (
 	"encoding/json"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // What a command prints is read first from the command: the agents run a

@@ -1,10 +1,10 @@
 package gui
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"

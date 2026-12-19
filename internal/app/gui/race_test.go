@@ -1,11 +1,11 @@
 package gui
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"

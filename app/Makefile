@@ -1,6 +1,8 @@
 # The Android app: the node in Go, bound with gomobile into an AAR, and the
 # app around it in Kotlin. See README.md.
 
+export GOEXPERIMENT := $(shell sed -n 's/^GOEXPERIMENT=//p' ../release/toolchain.env)
+
 VERSION ?= $(shell git -C .. describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/ironpark/mako/internal/wire/config.Version=$(VERSION)
 

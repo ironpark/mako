@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/ironpark/ggrep/regexp"
 	"github.com/ironpark/mako/internal/plugin/apigen"
 )
 

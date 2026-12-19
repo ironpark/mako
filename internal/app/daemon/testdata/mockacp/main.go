@@ -9,11 +9,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
 	acp "github.com/ironpark/acp-go"
+	"github.com/ironpark/ggrep/regexp"
 )
 
 type object = map[string]any

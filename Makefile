@@ -1,3 +1,5 @@
+export GOEXPERIMENT := $(shell sed -n 's/^GOEXPERIMENT=//p' release/toolchain.env)
+
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/ironpark/mako/internal/wire/config.Version=$(VERSION)
 

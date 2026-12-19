@@ -15,10 +15,11 @@ package main
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // commit is one parsed commit.

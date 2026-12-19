@@ -3,10 +3,11 @@ package policy
 import (
 	"os"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // The lines the review found past the rules: a $'...' that hides a second

@@ -5,8 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // RewindThreadOptions configures a non-destructive Codex conversation fork

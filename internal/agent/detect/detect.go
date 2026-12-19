@@ -11,9 +11,10 @@ package detect
 import (
 	"cmp"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // State is what a screen shows an agent doing.

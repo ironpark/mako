@@ -12,13 +12,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/ironpark/ggrep/regexp"
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 )
 

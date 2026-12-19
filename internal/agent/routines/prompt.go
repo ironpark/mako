@@ -3,9 +3,10 @@ package routines
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // EventField is one fact of the Forge event that started a run, as the

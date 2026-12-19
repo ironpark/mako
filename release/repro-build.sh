@@ -130,6 +130,7 @@ verify_binary() {
 	printf '%s\n' "$meta" | grep -Fq "CGO_ENABLED=0" || fail "expected CGO_ENABLED=0"
 	printf '%s\n' "$meta" | grep -Fq "GOOS=$want_os" || fail "expected GOOS=$want_os"
 	printf '%s\n' "$meta" | grep -Fq "GOARCH=$want_arch" || fail "expected GOARCH=$want_arch"
+	printf '%s\n' "$meta" | grep -Fq "GOEXPERIMENT=$GOEXPERIMENT" || fail "expected GOEXPERIMENT=$GOEXPERIMENT"
 	if [ "$want_arch" = amd64 ]; then
 		want_level="GOAMD64=$(arch_goamd64 "$want_os")"
 		printf '%s\n' "$meta" | grep -Fq "$want_level" || fail "expected $want_level"
@@ -226,7 +227,7 @@ cli)
 			GOTOOLCHAIN="$toolchain" \
 			GOTELEMETRY=off \
 			GOFIPS140=off \
-			GOEXPERIMENT= \
+			GOEXPERIMENT="$GOEXPERIMENT" \
 			GODEBUG= \
 			GOFLAGS= \
 			CGO_ENABLED=0 \
@@ -344,7 +345,7 @@ package)
 			GOTOOLCHAIN="$toolchain" \
 			GOTELEMETRY=off \
 			GOFIPS140=off \
-			GOEXPERIMENT= \
+			GOEXPERIMENT="$GOEXPERIMENT" \
 			GODEBUG= \
 			GOFLAGS="-mod=readonly -pgo=off -buildvcs=false" \
 			CGO_ENABLED=0 \

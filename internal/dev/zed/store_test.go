@@ -9,9 +9,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/ggrep/regexp"
 )
 
 // archive is a gzipped tar of files, by path.

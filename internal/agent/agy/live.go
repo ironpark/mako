@@ -1,7 +1,6 @@
 package agy
 
 import (
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -9,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ironpark/ggrep/regexp"
 	"golang.org/x/text/width"
 
 	"github.com/ironpark/mako/internal/agent"

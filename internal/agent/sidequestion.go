@@ -1,13 +1,13 @@
 package agent
 
 import (
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ironpark/ggrep/regexp"
 	"golang.org/x/text/width"
 )
 
