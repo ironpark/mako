@@ -15,7 +15,7 @@ require (
 	github.com/cenkalti/backoff v2.2.1+incompatible // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/grandcat/zeroconf v1.0.0 // indirect
-	github.com/ironpark/ggrep v0.2.0 // indirect
+	github.com/ironpark/ggrep v0.3.0 // indirect
 	github.com/ironpark/keychain v0.1.1 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/miekg/dns v1.1.74 // indirect
