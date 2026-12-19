@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/ironpark/mako/internal/agent"
 )
 
 func TestExtractLiveExistingFixtures(t *testing.T) {
@@ -1149,7 +1147,7 @@ func TestExtractAgainstTheLoggedPromptKeepsItsParagraphs(t *testing.T) {
 			if got := view.ExtractLive(screen, ""); got != "READY" {
 				t.Errorf("ExtractLive() = %q, want only the reply", got)
 			}
-			turns, last := view.(agent.ScreenLiveTurn).ExtractTurn(screen)
+			turns, last := view.ExtractTurn(screen)
 			if turns != 1 || last != header+" "+body {
 				t.Errorf("ExtractTurn() = (%d, %q), want the whole prompt", turns, last)
 			}

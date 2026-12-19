@@ -293,7 +293,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	var agentsMDDriver agent.AgentsMDFallbackFlag
 	var autoMemoryDriver agent.AutoMemoryFlag
 	var fastDriver agent.FastFlag
-	var orchDriver agent.OrchestratorFlag
+	var orchDriver agent.Orchestrator
 	var settingsExtractor agent.SettingsArgsExtractor
 	if !isACP {
 		if e, ok := registry.Native(name, path); ok {
@@ -318,7 +318,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 			if ff, ok := e.Driver.(agent.FastFlag); ok {
 				fastDriver = ff
 			}
-			if of, ok := e.Driver.(agent.OrchestratorFlag); ok {
+			if of, ok := e.Driver.(agent.Orchestrator); ok {
 				orchDriver = of
 			}
 			if se, ok := e.Driver.(agent.SettingsArgsExtractor); ok {

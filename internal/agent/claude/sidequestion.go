@@ -277,7 +277,11 @@ func (a *Agent) SideQuestionDismissStepsFor(screen string, kc agent.KeymapContex
 	return nil
 }
 
-var _ agent.SideQuestionComposer = (*Agent)(nil)
+// SideQuestionExpand reports nil: Claude Code's `/btw` overlay scrolls via
+// SideQuestionMore rather than an inline expand key.
+func (*Agent) SideQuestionExpand(string) []byte { return nil }
+
+var _ agent.SideQuestion = (*Agent)(nil)
 
 // InspectComposer structurally identifies Claude Code's single active bottom
 // prompt box (bounded by horizontal rules and containing cursorY), verifies no

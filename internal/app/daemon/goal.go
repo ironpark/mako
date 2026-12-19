@@ -194,20 +194,19 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 		cmd      string
 		wantText string
 	)
+	gc, hasGoal := drv.(agent.GoalCommands)
 	switch action {
 	case protocol.GoalActionSet:
-		gs, ok := drv.(agent.GoalSetter)
-		if !ok {
+		if !hasGoal {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
 				Message: fmt.Sprintf("agent %q does not support goal actions", info.GetAgent()),
 			}
 		}
-		cmd = gs.GoalSetCommand(objective)
-		wantText = strings.TrimSpace(strings.TrimPrefix(cmd, "/"+gs.GoalCommandName()))
+		cmd = gc.GoalSetCommand(objective)
+		wantText = strings.TrimSpace(strings.TrimPrefix(cmd, "/"+gc.GoalCommandName()))
 	case protocol.GoalActionEdit:
-		ge, ok := drv.(agent.GoalEditor)
-		if !ok {
+		if !hasGoal || gc.GoalEditCommand("x") == "" {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
 				Message: "editing the goal is not supported on this session",
@@ -222,15 +221,10 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 				Message: "editing the goal is not supported on this session",
 			}
 		}
-		cmd = ge.GoalEditCommand(objective)
-		if gs, ok := drv.(agent.GoalSetter); ok {
-			wantText = strings.TrimSpace(strings.TrimPrefix(cmd, "/"+gs.GoalCommandName()))
-		} else {
-			wantText = strings.TrimSpace(objective)
-		}
+		cmd = gc.GoalEditCommand(objective)
+		wantText = strings.TrimSpace(strings.TrimPrefix(cmd, "/"+gc.GoalCommandName()))
 	case protocol.GoalActionClear:
-		gc, ok := drv.(agent.GoalClearer)
-		if !ok {
+		if !hasGoal || gc.GoalClearCommand() == "" {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
 				Message: "clearing the goal is not supported on this session",

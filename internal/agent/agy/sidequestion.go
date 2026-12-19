@@ -271,7 +271,11 @@ func (a *Agent) SideQuestionDismissStepsFor(screen string, kc agent.KeymapContex
 	return nil
 }
 
-var _ agent.SideQuestionComposer = (*Agent)(nil)
+// SideQuestionMore reports nil: agy's `/btw` overlay unfolds via
+// SideQuestionExpand rather than paging.
+func (*Agent) SideQuestionMore(string) []byte { return nil }
+
+var _ agent.SideQuestion = (*Agent)(nil)
 
 // InspectComposer structurally identifies agy's single active bottom composer
 // box (lowest horizontal-rule-bounded box holding `>`, excluding any below-box

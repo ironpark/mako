@@ -756,6 +756,13 @@ func (*Agent) Status(input []byte) *protocol.Usage {
 	return u
 }
 
+// StatusHookEvent reports no lifecycle hook events from Claude's status line.
+func (*Agent) StatusHookEvent([]byte) (agent.Event, bool) { return agent.Event{}, false }
+
+// IsSubAgentStatus reports false: Claude's status line does not carry
+// subagent discriminator metadata.
+func (*Agent) IsSubAgentStatus([]byte) bool { return false }
+
 // UserStatusLine is the status line command Claude's own settings name,
 // "" for none: the project's local settings, then its shared ones, then
 // the user's, as Claude ranks them.

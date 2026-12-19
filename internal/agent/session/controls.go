@@ -380,7 +380,7 @@ func (s *Session) ConfigureFastMode(enabled bool) error {
 // models (e.g. agy's settings.json) and records them on the session's live
 // reported usage.
 func (s *Session) ConfigureOrchestrator(planner, executor string) error {
-	setter, ok := registry.As[agent.OrchestratorSetter](s.spec.Agent)
+	setter, ok := registry.As[agent.Orchestrator](s.spec.Agent)
 	if !ok {
 		return errors.New("the agent does not support orchestrator roles")
 	}

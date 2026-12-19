@@ -1086,7 +1086,7 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 			initUsage.Model = strings.TrimSpace(req.GetModel())
 			initUsage.Effort = strings.TrimSpace(req.GetEffort())
 		}
-		if osr, ok := agentreg.As[agent.OrchestratorSettingsReader](req.GetAgent()); ok {
+		if osr, ok := agentreg.As[agent.Orchestrator](req.GetAgent()); ok {
 			p, e := osr.DefaultOrchestrator(st.checked.Launch().Launch)
 			initUsage.OrchestratorPlanner = cmp.Or(p, strings.TrimSpace(req.GetOrchestratorPlanner()))
 			initUsage.OrchestratorExecutor = cmp.Or(e, strings.TrimSpace(req.GetOrchestratorExecutor()))
@@ -1094,7 +1094,7 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 			initUsage.OrchestratorPlanner = strings.TrimSpace(req.GetOrchestratorPlanner())
 			initUsage.OrchestratorExecutor = strings.TrimSpace(req.GetOrchestratorExecutor())
 		}
-		if fmr, ok := agentreg.As[agent.FastModeReader](req.GetAgent()); ok {
+		if fmr, ok := agentreg.As[agent.FastMode](req.GetAgent()); ok {
 			if fast, ok := fmr.InitialFastMode(st.checked.Launch().Launch); ok {
 				s.ReportFastMode(fast)
 				initUsage.FastMode = new(fast)

@@ -517,8 +517,10 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 				saved, _ := d.savedRecord(s.ID())
 				if d.acpBridge(s.ID()) == nil {
 					if drv, ok := d.nativeSessionDriver(info, saved, d.agents()); ok {
-						_, goal.CanEdit = drv.(agent.GoalEditor)
-						_, goal.CanClear = drv.(agent.GoalClearer)
+						if gc, ok := drv.(agent.GoalCommands); ok {
+							goal.CanEdit = gc.GoalEditCommand("x") != ""
+							goal.CanClear = gc.GoalClearCommand() != ""
+						}
 					}
 				}
 			}

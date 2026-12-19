@@ -577,17 +577,15 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 	name := s.Agent()
 	if msg.Kind == statusArg {
-		if filter, ok := agentreg.As[agent.StatusLineSubAgentFilter](name); ok && filter.IsSubAgentStatus(msg.Input) {
-			return
-		}
 		var statusEv agent.Event
 		var hasStatusEv bool
-		if events, ok := agentreg.As[agent.StatusLineEvents](name); ok {
-			statusEv, hasStatusEv = events.StatusHookEvent(msg.Input)
-		}
 		var u *protocol.Usage
 		var hasUsage bool
 		if line, ok := agentreg.As[agent.StatusLine](name); ok {
+			if line.IsSubAgentStatus(msg.Input) {
+				return
+			}
+			statusEv, hasStatusEv = line.StatusHookEvent(msg.Input)
 			u = line.Status(msg.Input)
 			hasUsage = true
 			// Some agents' statusLine reports cycle_mode ("auto", "accept-edits", "plan")
@@ -1150,16 +1148,14 @@ func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession 
 		})
 		return
 	}
-	if validator, ok := agentreg.As[agent.PreToolValidator](name); ok {
-		if invalidReason := strings.TrimSpace(validator.ValidatePreTool(ev.Tool, ev.Input)); invalidReason != "" {
-			reason := "Blocked by Mako fail-closed policy: " + invalidReason
-			writeReply(hookReply{
-				Decision: protocol.DecisionDeny,
-				Message:  reason,
-				Output:   preTool.PreToolFallbackReply(reason),
-			})
-			return
-		}
+	if invalidReason := strings.TrimSpace(preTool.ValidatePreTool(ev.Tool, ev.Input)); invalidReason != "" {
+		reason := "Blocked by Mako fail-closed policy: " + invalidReason
+		writeReply(hookReply{
+			Decision: protocol.DecisionDeny,
+			Message:  reason,
+			Output:   preTool.PreToolFallbackReply(reason),
+		})
+		return
 	}
 
 	kind, canon := "", agent.Fields(ev.Input)

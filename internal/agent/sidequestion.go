@@ -172,22 +172,6 @@ type ComposerState struct {
 	CursorAtEnd bool
 }
 
-// SideQuestionComposer is implemented by native PTY SideQuestion drivers that
-// can structurally identify their active composer box, verify exact composer
-// contents and cursor position, and emit safe clear-input keys for an aborted
-// side-question paste.
-type SideQuestionComposer interface {
-	// InspectComposer inspects an active terminal viewport (never scrollback)
-	// with 0-based cursor coordinates (cursorX, cursorY) and terminal
-	// dimensions (cols, rows). cursorX may equal cols when the cursor is in
-	// pending-wrap state at the end of a full-width row.
-	InspectComposer(screen, title string, cursorX, cursorY, cols, rows int) ComposerState
-	// ClearComposerKeys returns encoded key bytes to clear pastedCmd when
-	// InspectComposer reports Active && CursorAtEnd && Text == pastedCmd.
-	// Implementations MUST NEVER return Esc, Ctrl+C, Ctrl+E, or Ctrl+Z.
-	ClearComposerKeys(pastedCmd string, encode func(names []string) []byte) []byte
-}
-
 // ClearSingleLineComposerKeys returns the lock-free encoded Ctrl+U sequence to
 // clear a single-line pasted command when CursorAtEnd is verified. It abstains
 // on empty or multiline input and never emits Esc, Ctrl+C, Ctrl+E, or Ctrl+Z.

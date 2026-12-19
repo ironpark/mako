@@ -12,7 +12,7 @@ import (
 )
 
 func orchestrates(name, model string) bool {
-	driver, ok := registry.As[agent.OrchestratorFlag](name)
+	driver, ok := registry.As[agent.Orchestrator](name)
 	return ok && driver.IsOrchestratorModel(model)
 }
 

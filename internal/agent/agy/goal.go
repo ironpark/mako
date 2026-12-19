@@ -36,7 +36,7 @@ func (*Agent) GoalCommandName() string { return "goal" }
 // GoalSetCommand builds the single-line `/goal <objective>` command for agy,
 // returning "" when objective has no non-whitespace content. agy supports
 // starting a goal via `/goal`, but does not support in-place edit or clear
-// commands (so Agent implements agent.GoalSetter only).
+// commands (so GoalEditCommand and GoalClearCommand return "").
 func (*Agent) GoalSetCommand(objective string) string {
 	clean := sanitizeGoalObjective(objective)
 	if clean == "" {
@@ -44,6 +44,12 @@ func (*Agent) GoalSetCommand(objective string) string {
 	}
 	return "/goal " + clean
 }
+
+// GoalEditCommand returns "" because agy does not support editing active goals.
+func (*Agent) GoalEditCommand(string) string { return "" }
+
+// GoalClearCommand returns "" because agy does not support clearing active goals.
+func (*Agent) GoalClearCommand() string { return "" }
 
 // sanitizeGoalObjective folds line breaks and strips terminal control
 // characters (including bracketed-paste end markers) so typing `/goal ...`

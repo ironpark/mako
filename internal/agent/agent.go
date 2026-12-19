@@ -181,13 +181,10 @@ type PreToolHooks interface {
 	// PreToolFallbackReply returns the fail-closed stdout bytes when policy
 	// evaluation cannot safely complete (unreadable rules or malformed payload).
 	PreToolFallbackReply(reason string) []byte
-}
-
-// PreToolValidator is an optional capability for PreToolHooks drivers to
-// validate tool arguments before policy evaluation (e.g. rejecting malformed
-// file:// URIs or missing required path/command subjects). Returning a
-// non-empty reason causes servePreToolHook to fail closed with VerdictFallback.
-type PreToolValidator interface {
+	// ValidatePreTool validates tool arguments before policy evaluation (e.g.
+	// rejecting malformed file:// URIs or missing required path/command
+	// subjects). Returning a non-empty reason causes servePreToolHook to fail
+	// closed with VerdictFallback; return "" when valid or unused.
 	ValidatePreTool(name string, args json.RawMessage) string
 }
 
@@ -199,21 +196,13 @@ type StatusLine interface {
 	// UserStatusLine is the status line command the user's own settings
 	// name, given the status line's input; "" for none.
 	UserStatusLine(input []byte) string
-}
-
-// StatusLineEvents is an optional interface for StatusLine drivers whose
-// status line payload also reports live agent state (such as tool confirmation
-// pending, working/idle state, or conversation/transcript IDs) that lifecycle
-// hooks may not emit.
-type StatusLineEvents interface {
+	// StatusHookEvent extracts live agent state (such as tool confirmation
+	// pending, working/idle state, or conversation/transcript IDs) reported in
+	// a status line payload; returns (Event{}, false) when unsupported.
 	StatusHookEvent(input []byte) (Event, bool)
-}
-
-// StatusLineSubAgentFilter is an optional interface for StatusLine drivers
-// whose statusLine payloads can explicitly identify subagent/worker sessions so
-// the daemon discards the entire payload (including usage metrics) before
-// applying it to the parent session.
-type StatusLineSubAgentFilter interface {
+	// IsSubAgentStatus reports whether the status line payload explicitly
+	// belongs to a subagent/worker session and should be discarded before
+	// applying metrics to the parent session.
 	IsSubAgentStatus(input []byte) bool
 }
 
@@ -267,57 +256,33 @@ type LogAuthErrors interface {
 // at once a turn ended unreported.
 type Screen interface{ ScreenRules() *detect.Rules }
 
-// ScreenLive is an agent whose in-flight assistant reply can be extracted
-// from its terminal screen while it works, before its transcript log writes
-// the completed step.
+// ScreenLive is an agent whose in-flight assistant reply, idle baseline, turn
+// count, and live spinner/activity labels can be extracted from its terminal
+// screen while it works, before its transcript log writes the completed step.
 type ScreenLive interface {
 	// ExtractLive returns the currently streaming assistant text from screen,
 	// excluding chrome, tool boxes, and text already recorded as lastLogged.
 	// It returns "" when no new assistant text is streaming.
 	ExtractLive(screen, lastLogged string) string
-}
-
-// ScreenLiveBaseline is optionally implemented alongside ScreenLive to extract
-// the last completed assistant text visible on an idle screen, so the poller
-// can suppress stale pre-turn screen contents during the brief window after a
-// new message is submitted before the TUI redraws the new turn.
-type ScreenLiveBaseline interface {
+	// ExtractBaseline extracts the last completed assistant text visible on an
+	// idle screen so the poller can suppress stale pre-turn screen contents
+	// during the brief window before the TUI redraws a new turn.
 	ExtractBaseline(screen string) string
-}
-
-// ScreenLivePrompt is optionally implemented alongside ScreenLive by an agent
-// whose screen cannot always tell the echo of a user prompt from the reply
-// below it by layout alone. ForPrompt returns the extractors (ScreenLive,
-// and ScreenLiveBaseline and ScreenLiveTurn where the agent has them) to use
-// while prompt, as the transcript logged it, is the user's latest: they take
-// an echo of exactly that prompt as the user's, whatever it holds, and read
-// nothing below an echo they cannot tell the end of. answered says the
-// prompt was answered before the turn on screen began, so that turn's own
-// prompt, if it has one, is not logged yet.
-type ScreenLivePrompt interface {
-	ForPrompt(prompt string, answered bool) ScreenLive
-}
-
-// ScreenLiveTurn is optionally implemented alongside ScreenLive to report the
-// count of rendered user prompt turns and the latest prompt's text on screen,
-// so the poller can reliably detect when a newly submitted user turn has not
-// yet been painted into the conversation scrollback.
-type ScreenLiveTurn interface {
+	// ExtractTurn reports the count of rendered user prompt turns and the
+	// latest prompt's text on screen, or (-1, "") when turn counting is
+	// unsupported.
 	ExtractTurn(screen string) (turns int, prompt string)
-}
-
-// ScreenLiveStatus is optionally implemented alongside ScreenLive to extract
-// the agent's current live activity label (e.g. "Reading file…",
-// "Running command…", "Thinking…") shown next to its working spinner.
-type ScreenLiveStatus interface {
+	// ExtractStatus extracts the agent's current live activity label (e.g.
+	// "Reading file…", "Thinking…") shown next to its working spinner.
 	ExtractStatus(screen string) string
-}
-
-// ScreenLiveActivity is optionally implemented alongside ScreenLive to extract
-// active background Swarm/Agent status rows shown in the agent's terminal
-// chrome even while the main prompt is idle (excluding foreground spinners).
-type ScreenLiveActivity interface {
+	// ExtractActivity extracts active background Swarm/Agent status rows shown
+	// in the agent's terminal chrome even while the main prompt is idle.
 	ExtractActivity(screen string) string
+	// ForPrompt returns a prompt-anchored ScreenLive extractor while prompt (as
+	// logged in the transcript) is the user's latest, or nil when prompt
+	// anchoring is not used by this driver. answered says the prompt was
+	// answered before the turn on screen began.
+	ForPrompt(prompt string, answered bool) ScreenLive
 }
 
 // ScreenGhost is optionally implemented by agents that render dimmed inline
@@ -420,23 +385,12 @@ type DefaultSettingsReader interface {
 	DefaultModelEffort(l Launch) (model, effort string)
 }
 
-// OrchestratorFlag is an optional capability for agents whose Orchestrator
-// mode pairs a configurable Planner model with an Executor model (e.g. agy).
-type OrchestratorFlag interface {
+// Orchestrator is an optional capability for agents whose Orchestrator mode
+// pairs a configurable Planner model with an Executor model (e.g. agy).
+type Orchestrator interface {
 	IsOrchestratorModel(model string) bool
 	WithOrchestrator(l *Launch, planner, executor string)
-}
-
-// OrchestratorSettingsReader is an optional capability for agents whose
-// default Orchestrator planner and executor models can be read from launch
-// flags or native configuration files.
-type OrchestratorSettingsReader interface {
 	DefaultOrchestrator(l Launch) (planner, executor string)
-}
-
-// OrchestratorSetter is an optional capability for agents whose Orchestrator
-// planner/executor pair can be updated for live sessions.
-type OrchestratorSetter interface {
 	SetOrchestrator(env map[string]string, planner, executor string) error
 }
 
@@ -543,14 +497,10 @@ type FastFlag interface {
 }
 
 // FastMode is an agent whose fast mode can be toggled in a running session
-// via a slash command submitted at its prompt (such as Claude Code's /fast).
+// via a slash command submitted at its prompt (such as Claude Code's /fast)
+// and whose initial fast mode state can be read from a resolved launch.
 type FastMode interface {
 	FastModeCommand(enabled bool) string
-}
-
-// FastModeReader is an optional interface for agents whose initial fast mode
-// state can be read from a resolved launch (e.g. --settings or user settings).
-type FastModeReader interface {
 	InitialFastMode(l Launch) (enabled, ok bool)
 }
 
@@ -708,35 +658,23 @@ type GoalEvent struct {
 	Tokens     int64
 }
 
-// GoalSetter is an agent whose long-running goal can be started through a
-// slash command submitted at its prompt (such as Claude Code's or agy's
-// `/goal <objective>`). GoalCommandName returns the bare command name without
-// a leading `/` (e.g. "goal"), while GoalSetCommand returns the full slash
-// command line (e.g. "/goal <objective>").
-type GoalSetter interface {
-	GoalCommandName() string
-	GoalSetCommand(objective string) string
-}
-
-// GoalEditor is an agent whose active long-running goal can be edited in place
-// through a slash command submitted at its prompt.
-type GoalEditor interface {
-	GoalEditCommand(objective string) string
-}
-
-// GoalClearer is an agent whose active long-running goal can be cleared
-// through a slash command submitted at its prompt (such as Claude Code's
-// `/goal clear`).
-type GoalClearer interface {
-	GoalClearCommand() string
-}
-
-// GoalCommands composes GoalSetter, GoalEditor, and GoalClearer for agents
-// that support full slash-command goal lifecycle management.
+// GoalCommands is an agent whose long-running goal can be managed through
+// slash commands submitted at its prompt (such as Claude Code's or agy's
+// `/goal <objective>`). GoalEditCommand and GoalClearCommand return "" when
+// the agent does not support in-place editing or clearing.
 type GoalCommands interface {
-	GoalSetter
-	GoalEditor
-	GoalClearer
+	// GoalCommandName returns the bare command name without a leading `/`
+	// (e.g. "goal").
+	GoalCommandName() string
+	// GoalSetCommand returns the full slash command line to start a goal
+	// (e.g. "/goal <objective>").
+	GoalSetCommand(objective string) string
+	// GoalEditCommand returns the slash command to edit an active goal, or ""
+	// when in-place editing is unsupported.
+	GoalEditCommand(objective string) string
+	// GoalClearCommand returns the slash command to clear an active goal, or
+	// "" when clearing is unsupported.
+	GoalClearCommand() string
 }
 
 // SideQuestionState describes the state of a native side-question overlay
@@ -775,24 +713,21 @@ type SideQuestion interface {
 	// side-question overlay when it is visible on screen, or nil when no
 	// overlay is shown (so a stray Escape never interrupts an active turn).
 	SideQuestionDismiss(screen string) []byte
-}
-
-// SideQuestionExpander is a SideQuestion whose overlay cuts a long answer
-// short until a key unfolds it.
-type SideQuestionExpander interface {
-	// SideQuestionExpand returns the keys that unfold the answer the overlay
-	// on screen has cut short, or nil when it shows no such overlay.
+	// SideQuestionExpand returns the keys that unfold a cut-short overlay
+	// answer on screen, or nil when not applicable or unsupported.
 	SideQuestionExpand(screen string) []byte
-}
-
-// SideQuestionPager is a SideQuestion whose overlay can hold more of a done
-// answer than it shows, and scrolls it.
-type SideQuestionPager interface {
-	// SideQuestionMore returns the keys that show more of the done answer
-	// on screen, or nil when the overlay shows all of it. The caller joins
-	// the answers it reads with MergeSideAnswer, and stops pressing the keys
-	// once the answer no longer changes.
+	// SideQuestionMore returns the keys that scroll/page a done overlay answer
+	// on screen, or nil when the overlay shows all of it or paging is
+	// unsupported.
 	SideQuestionMore(screen string) []byte
+	// InspectComposer inspects an active terminal viewport (never scrollback)
+	// with 0-based cursor coordinates (cursorX, cursorY) and terminal
+	// dimensions (cols, rows).
+	InspectComposer(screen, title string, cursorX, cursorY, cols, rows int) ComposerState
+	// ClearComposerKeys returns encoded key bytes to clear pastedCmd when
+	// InspectComposer reports Active && CursorAtEnd && Text == pastedCmd.
+	// Implementations MUST NEVER return Esc, Ctrl+C, Ctrl+E, or Ctrl+Z.
+	ClearComposerKeys(pastedCmd string, encode func(names []string) []byte) []byte
 }
 
 // TaskEvent is what one line of a log says of a background task.

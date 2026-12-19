@@ -487,7 +487,7 @@ func (d *Daemon) computeSessionGoalCap(
 		return protocol.CapGoal
 	}
 	if drv, ok := d.nativeSessionDriver(info, saved, configured); ok {
-		if _, canSet := drv.(agent.GoalSetter); canSet {
+		if _, canSet := drv.(agent.GoalCommands); canSet {
 			return protocol.CapGoal
 		}
 	}

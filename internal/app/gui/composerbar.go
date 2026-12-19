@@ -70,7 +70,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		orchPlanner := u.GetOrchestratorPlanner()
 		orchExecutor := u.GetOrchestratorExecutor()
-		if _, ok := registry.As[agent.OrchestratorSettingsReader](agentName); ok && (orchPlanner == "" || orchExecutor == "") {
+		if _, ok := registry.As[agent.Orchestrator](agentName); ok && (orchPlanner == "" || orchExecutor == "") {
 			caps := launchCapsFor(conn, m.sessions.peekNodes(), m.cfg, s.GetNodeId(), agentspec.Target(agentName, s.GetProfile()))
 			if orchPlanner == "" {
 				orchPlanner = caps.defaultOrchPlanner
@@ -121,7 +121,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 				}
 			}
 		}
-		_, canSetOrchestrator := registry.As[agent.OrchestratorSetter](r.agent)
+		_, canSetOrchestrator := registry.As[agent.Orchestrator](r.agent)
 		isOrchestrator := canSetOrchestrator && orchestrates(r.agent, r.model)
 		efforts := r.controls.GetEfforts()
 		if isOrchestrator {

@@ -525,7 +525,7 @@ func (d *Daemon) agentInfoForCaller(forPeer bool) []*protocol.AgentInfo {
 			if dsr, ok := agentreg.As[agent.DefaultSettingsReader](name); ok {
 				nativeModel, nativeEffort = dsr.DefaultModelEffort(l)
 			}
-			if osr, ok := agentreg.As[agent.OrchestratorSettingsReader](name); ok {
+			if osr, ok := agentreg.As[agent.Orchestrator](name); ok {
 				nativePlanner, nativeExecutor = osr.DefaultOrchestrator(l)
 			}
 		}

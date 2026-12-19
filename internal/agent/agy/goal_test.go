@@ -13,26 +13,23 @@ import (
 
 func TestAgyGoalInterfacesSetterOnly(t *testing.T) {
 	var drv agent.Driver = New()
-	gs, ok := drv.(agent.GoalSetter)
+	gc, ok := drv.(agent.GoalCommands)
 	if !ok {
-		t.Fatal("agy must implement agent.GoalSetter")
+		t.Fatal("agy must implement agent.GoalCommands")
 	}
-	if _, ok := drv.(agent.GoalEditor); ok {
-		t.Fatal("agy must NOT implement agent.GoalEditor")
+	if got := gc.GoalEditCommand("update"); got != "" {
+		t.Fatalf("agy GoalEditCommand() = %q, want empty (unsupported)", got)
 	}
-	if _, ok := drv.(agent.GoalClearer); ok {
-		t.Fatal("agy must NOT implement agent.GoalClearer")
+	if got := gc.GoalClearCommand(); got != "" {
+		t.Fatalf("agy GoalClearCommand() = %q, want empty (unsupported)", got)
 	}
-	if _, ok := drv.(agent.GoalCommands); ok {
-		t.Fatal("agy must NOT implement agent.GoalCommands")
-	}
-	if got := gs.GoalCommandName(); got != "goal" {
+	if got := gc.GoalCommandName(); got != "goal" {
 		t.Fatalf("GoalCommandName() = %q, want %q", got, "goal")
 	}
-	if got := gs.GoalSetCommand("  migrate\nauth\ttokens\x1b[201~ "); got != "/goal migrate auth tokens" {
+	if got := gc.GoalSetCommand("  migrate\nauth\ttokens\x1b[201~ "); got != "/goal migrate auth tokens" {
 		t.Fatalf("GoalSetCommand() = %q, want %q", got, "/goal migrate auth tokens")
 	}
-	if got := gs.GoalSetCommand("  \n\t "); got != "" {
+	if got := gc.GoalSetCommand("  \n\t "); got != "" {
 		t.Fatalf("GoalSetCommand(blank) = %q, want empty", got)
 	}
 }

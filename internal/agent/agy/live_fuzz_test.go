@@ -98,7 +98,7 @@ func FuzzExtractLivePromptEchoAndReply(f *testing.F) {
 				t.Fatalf("%s: live text holds the prompts' text:\n%q\nscreen:\n%s", how, got, screen)
 			}
 		}
-		check := func(how string, live agent.ScreenLive, turn agent.ScreenLiveTurn) {
+		check := func(how string, live agent.ScreenLive) {
 			t.Helper()
 			got := live.ExtractLive(screen, "")
 			noPrompt(how, got)
@@ -113,7 +113,7 @@ func FuzzExtractLivePromptEchoAndReply(f *testing.F) {
 			if strings.Join(gotWords, " ") != strings.Join(words, " ") {
 				t.Fatalf("%s: live text lost or changed the reply:\ngot  %q\nwant %q\nscreen:\n%s", how, gotWords, words, screen)
 			}
-			if turns, last := turn.ExtractTurn(screen); turns != wantTurns || last != wantPrompt {
+			if turns, last := live.ExtractTurn(screen); turns != wantTurns || last != wantPrompt {
 				t.Fatalf("%s: ExtractTurn() = (%d, %q), want (%d, %q)\nscreen:\n%s", how, turns, last, wantTurns, wantPrompt, screen)
 			}
 		}
@@ -127,7 +127,7 @@ func FuzzExtractLivePromptEchoAndReply(f *testing.F) {
 		switch anchor := layout >> 3 & 3; {
 		case anchor == 0:
 			view := a.ForPrompt(strings.Join(echo, "\n"), false)
-			check("against the logged prompt", view, view.(agent.ScreenLiveTurn))
+			check("against the logged prompt", view)
 		case anchor == 1:
 			nothing("against the logged prompt, answered", a.ForPrompt(strings.Join(echo, "\n"), true))
 		case anchor == 2 && len(echo) > 1:
@@ -149,7 +149,7 @@ func FuzzExtractLivePromptEchoAndReply(f *testing.F) {
 			// prompt is taken for the reply's: what the anchor is for.
 			return
 		}
-		check("by layout", a, a)
+		check("by layout", a)
 	})
 }
 

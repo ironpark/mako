@@ -264,9 +264,8 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 	tick := time.NewTicker(t.Poll)
 	defer tick.Stop()
 
-	// A pager's overlay can hold more of a done answer than it shows: each
-	// read is joined to the answer so far, until a key shows nothing new.
-	pager, _ := sq.(agent.SideQuestionPager)
+	// An overlay can hold more of a done answer than it shows: each read is
+	// joined to the answer so far, until SideQuestionMore returns nil.
 	var (
 		lastDoneAnswer string
 		doneSince      time.Time
@@ -300,8 +299,8 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 		}
 
 		// An answer the overlay cut short is unfolded, and read once it is.
-		if exp, ok := sq.(agent.SideQuestionExpander); ok && state != agent.SideQuestionNone && time.Since(lastExpand) >= t.ExpandGap {
-			if keys := exp.SideQuestionExpand(curScreen); len(keys) > 0 {
+		if state != agent.SideQuestionNone && time.Since(lastExpand) >= t.ExpandGap {
+			if keys := sq.SideQuestionExpand(curScreen); len(keys) > 0 {
 				_, _ = s.Write(keys)
 				lastExpand = time.Now()
 				continue
@@ -317,8 +316,8 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 			}
 			if t.Settle <= 0 || now.Sub(doneSince) >= t.Settle {
 				merged = agent.MergeSideAnswer(merged, trimmed)
-				if pager != nil && pages < t.MaxPages && (pages == 0 || trimmed != pagedFrom) {
-					if keys := pager.SideQuestionMore(curScreen); len(keys) > 0 {
+				if pages < t.MaxPages && (pages == 0 || trimmed != pagedFrom) {
+					if keys := sq.SideQuestionMore(curScreen); len(keys) > 0 {
 						if _, err := s.Write(keys); err != nil {
 							return "", err
 						}
@@ -355,8 +354,7 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 // aborted paste only when the driver proves exact, unambiguous composer
 // ownership and userGen is unchanged.
 func (r *Runner) handoffAbortedCleanup(baseCtx context.Context, s *session.Session, sq agent.SideQuestion, cmd string, pasteUserGen uint64, t Timings) {
-	composer, ok := sq.(agent.SideQuestionComposer)
-	if !ok || cmd == "" || s.UserGen() != pasteUserGen {
+	if sq == nil || cmd == "" || s.UserGen() != pasteUserGen {
 		return
 	}
 	if baseCtx == nil {
@@ -376,11 +374,11 @@ func (r *Runner) handoffAbortedCleanup(baseCtx context.Context, s *session.Sessi
 	}
 	go func() {
 		defer releaseCleanup()
-		r.runAbortedCleanup(baseCtx, s, composer, cmd, pasteUserGen, t)
+		r.runAbortedCleanup(baseCtx, s, sq, cmd, pasteUserGen, t)
 	}()
 }
 
-func (r *Runner) runAbortedCleanup(baseCtx context.Context, s *session.Session, composer agent.SideQuestionComposer, cmd string, pasteUserGen uint64, t Timings) {
+func (r *Runner) runAbortedCleanup(baseCtx context.Context, s *session.Session, composer agent.SideQuestion, cmd string, pasteUserGen uint64, t Timings) {
 	ctx, cancel := context.WithTimeout(baseCtx, t.CleanupTimeout)
 	defer cancel()
 

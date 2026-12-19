@@ -78,10 +78,15 @@ type promptView struct {
 }
 
 var (
-	_ agent.ScreenLivePrompt   = (*Agent)(nil)
-	_ agent.ScreenLiveBaseline = promptView{}
-	_ agent.ScreenLiveTurn     = promptView{}
+	_ agent.ScreenLive = (*Agent)(nil)
+	_ agent.ScreenLive = promptView{}
 )
+
+func (promptView) ExtractStatus(screen string) string   { return (*Agent)(nil).ExtractStatus(screen) }
+func (promptView) ExtractActivity(screen string) string { return (*Agent)(nil).ExtractActivity(screen) }
+func (promptView) ForPrompt(prompt string, answered bool) agent.ScreenLive {
+	return promptView{anchor: promptAnchor(prompt), answered: answered}
+}
 
 // promptAnchor is prompt's lines as agy echoes them, its edges' blank
 // lines dropped, nil for no prompt.

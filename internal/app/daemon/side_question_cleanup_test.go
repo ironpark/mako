@@ -894,11 +894,11 @@ func TestSideQuestionCleanupScenario8NonPTYUnblockedDuringCleanup(t *testing.T) 
 	}
 }
 
-func mustSideQuestionComposer(t *testing.T, agentName string) agent.SideQuestionComposer {
+func mustSideQuestionComposer(t *testing.T, agentName string) agent.SideQuestion {
 	t.Helper()
-	c, ok := agentreg.As[agent.SideQuestionComposer](agentName)
+	c, ok := agentreg.As[agent.SideQuestion](agentName)
 	if !ok {
-		t.Fatalf("%s does not implement agent.SideQuestionComposer", agentName)
+		t.Fatalf("%s does not implement agent.SideQuestion", agentName)
 	}
 	return c
 }

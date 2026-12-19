@@ -28,10 +28,6 @@ type screenLivePoller struct {
 	hub       *liveHub
 	s         *session.Session
 	driver    agent.ScreenLive
-	baseline  agent.ScreenLiveBaseline
-	turn      agent.ScreenLiveTurn
-	status    agent.ScreenLiveStatus
-	activity  agent.ScreenLiveActivity
 	ghost     agent.ScreenGhost
 	logs      agent.Logs
 	turnState agent.TurnStateDecoder
@@ -87,16 +83,6 @@ func screenPollerFactory(hub *liveHub, s *session.Session) (func(gen uint64) fun
 	if !hasLive && !hasGhost {
 		return nil, false
 	}
-	var baseline agent.ScreenLiveBaseline
-	var turn agent.ScreenLiveTurn
-	var status agent.ScreenLiveStatus
-	var activity agent.ScreenLiveActivity
-	if hasLive {
-		baseline, _ = driver.(agent.ScreenLiveBaseline)
-		turn, _ = driver.(agent.ScreenLiveTurn)
-		status, _ = driver.(agent.ScreenLiveStatus)
-		activity, _ = driver.(agent.ScreenLiveActivity)
-	}
 	logs, _ := agentreg.As[agent.Logs](s.Agent())
 	turnState, _ := logs.(agent.TurnStateDecoder)
 	var rules *detect.Rules
@@ -108,10 +94,6 @@ func screenPollerFactory(hub *liveHub, s *session.Session) (func(gen uint64) fun
 			hub:       hub,
 			s:         s,
 			driver:    driver,
-			baseline:  baseline,
-			turn:      turn,
-			status:    status,
-			activity:  activity,
 			ghost:     ghost,
 			logs:      logs,
 			turnState: turnState,
@@ -192,21 +174,16 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 		// once the next has begun, as the log or the screen tells before
 		// the status does.
 		if !p.turnBegun && !p.screenAtWork(screen) {
-			_, baseline, turn := p.extractors()
-			if baseline != nil {
-				p.idleText = baseline.ExtractBaseline(screen)
-			}
-			if turn != nil {
-				p.idleTurns, p.idlePrompt = turn.ExtractTurn(screen)
+			ext, _ := p.extractor()
+			p.idleText = ext.ExtractBaseline(screen)
+			if turns, prompt := ext.ExtractTurn(screen); turns >= 0 {
+				p.idleTurns, p.idlePrompt = turns, prompt
 			}
 		}
 		p.idleOutputs = outputs
 		p.hasIdleBaseline = true
 
-		var activity string
-		if p.activity != nil {
-			activity = p.activity.ExtractActivity(screen)
-		}
+		activity := p.driver.ExtractActivity(screen)
 		switch {
 		case activity == "":
 			if p.lastEmitted != "" || p.lastStatus != "" {
@@ -264,26 +241,20 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 	}
 	p.lastOutputs = outputs
 
-	driver, _, turn := p.extractors()
-	var curTurns int
-	var curPrompt string
-	hasTurn := turn != nil
-	if hasTurn {
-		curTurns, curPrompt = turn.ExtractTurn(screen)
-	}
+	ext, promptAnchored := p.extractor()
+	curTurns, curPrompt := ext.ExtractTurn(screen)
+	hasTurn := curTurns >= 0
 
-	extracted := driver.ExtractLive(screen, p.lastLogged)
-
-	_, promptAnchored := p.driver.(agent.ScreenLivePrompt)
+	extracted := ext.ExtractLive(screen, p.lastLogged)
 
 	// Gate A: When a new user prompt has already been logged in the transcript
 	// (awaitingReply == true) but the TUI has not yet painted that new prompt
 	// into the conversation body, everything currently visible above the
 	// composer still belongs to the previous turn and must be suppressed.
-	// Drivers implementing agent.ScreenLivePrompt already anchor the latest
-	// echo against p.lastUser (including collapsed paste placeholders) and fail
-	// closed on mismatch, so the heuristic screenPromptMatches fallback applies
-	// only to non-anchored drivers.
+	// Drivers whose ForPrompt anchors the latest echo against p.lastUser
+	// (including collapsed paste placeholders) already fail closed on mismatch,
+	// so the heuristic screenPromptMatches fallback applies only to non-anchored
+	// drivers.
 	if extracted != "" && hasTurn && p.awaitingReply && p.lastUser != "" {
 		if p.hasIdleBaseline {
 			if curTurns <= p.idleTurns {
@@ -308,7 +279,7 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 				p.idleText = ""
 			}
 		case extracted == p.idleText ||
-			driver.ExtractLive(screen, p.idleText) == "" ||
+			ext.ExtractLive(screen, p.idleText) == "" ||
 			isStaleOverlap(extracted, p.idleText, samePromptTurn):
 			extracted = ""
 		default:
@@ -316,10 +287,7 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 			p.idleText = ""
 		}
 	}
-	var status string
-	if p.status != nil {
-		status = p.status.ExtractStatus(screen)
-	}
+	status := p.driver.ExtractStatus(screen)
 
 	switch {
 	case extracted == "" && status == "":
@@ -448,19 +416,12 @@ func (p *screenLivePoller) screenAtWork(screen string) bool {
 	return p.rules != nil && p.rules.Detect(detect.Input{Screen: screen}).State == detect.Working
 }
 
-// extractors are the poller's reply, baseline and turn extractors for the
-// user's latest logged prompt: anchored to it when the agent can be
-// (agent.ScreenLivePrompt), its plain ones otherwise or with none logged.
-// answered is enabled only on working ticks (p.wasWorking == true) so idle
-// ExtractBaseline capture and Gate B remain intact. For drivers that implement
-// agent.TurnStateDecoder, answered reflects raw-record turn completion
-// (keeping reactive wakeup turns open); otherwise it falls back to the prompt
-// last seen answered while idle.
-func (p *screenLivePoller) extractors() (agent.ScreenLive, agent.ScreenLiveBaseline, agent.ScreenLiveTurn) {
-	driver, baseline, turn := p.driver, p.baseline, p.turn
-	pp, ok := driver.(agent.ScreenLivePrompt)
-	if !ok || p.lastUser == "" {
-		return driver, baseline, turn
+// extractor returns the poller's ScreenLive extractor for the user's latest
+// logged prompt (prompt-anchored via ForPrompt when supported, otherwise the
+// base driver) and reports whether prompt anchoring is active.
+func (p *screenLivePoller) extractor() (agent.ScreenLive, bool) {
+	if p.driver == nil || p.lastUser == "" {
+		return p.driver, false
 	}
 	var answered bool
 	if p.wasWorking {
@@ -470,14 +431,10 @@ func (p *screenLivePoller) extractors() (agent.ScreenLive, agent.ScreenLiveBasel
 			answered = p.answeredAt >= 0 && p.lastUserAt == p.answeredAt && p.lastLogPath == p.answeredPath
 		}
 	}
-	driver = pp.ForPrompt(p.lastUser, answered)
-	if b, ok := driver.(agent.ScreenLiveBaseline); ok && baseline != nil {
-		baseline = b
+	if anchored := p.driver.ForPrompt(p.lastUser, answered); anchored != nil {
+		return anchored, true
 	}
-	if t, ok := driver.(agent.ScreenLiveTurn); ok && turn != nil {
-		turn = t
-	}
-	return driver, baseline, turn
+	return p.driver, false
 }
 
 // lastLoggedTurn reads the tail of path and returns the latest logged turn
