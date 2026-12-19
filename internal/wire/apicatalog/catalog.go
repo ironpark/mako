@@ -230,6 +230,7 @@ var rawDefs = []methodDef{
 
 	// Git & Forge
 	{req: protocol.TypeGitStatus, resps: []protocol.Type{protocol.TypeGitChanges}, mode: ModeUnary, minRev: 1, category: "git", summary: "Inspect git working tree status, branches, stashes, and worktrees"},
+	{req: protocol.TypeGitSnapshot, resps: []protocol.Type{protocol.TypeGitSnapshotResult}, mode: ModeUnary, minRev: protocol.RevisionGitSnapshot, category: "git", summary: "Fetch git status, optional history, and optional scoped changes or branch commits in a single snapshot"},
 	{req: protocol.TypeGitDiff, resps: []protocol.Type{protocol.TypeDiff}, mode: ModeUnary, minRev: 1, category: "git", summary: "Read a unified git diff for a path, commit, or turn checkpoint"},
 	{req: protocol.TypeGitLog, resps: []protocol.Type{protocol.TypeGitHistory}, mode: ModeUnary, minRev: 1, category: "git", summary: "List git commit history for a repository"},
 	{req: protocol.TypeGitShow, resps: []protocol.Type{protocol.TypeGitCommitInfo}, mode: ModeUnary, minRev: 1, category: "git", summary: "Inspect a single git commit or stash entry"},
@@ -238,6 +239,7 @@ var rawDefs = []methodDef{
 	{req: protocol.TypeGitDiffSearch, resps: []protocol.Type{protocol.TypeGitDiffSearchResult}, mode: ModeUnary, minRev: protocol.RevisionDiffScopes, category: "git", summary: "Search across changed diff hunks in a repository scope"},
 	{req: protocol.TypeRepoTrust, resps: []protocol.Type{protocol.TypeRepoTrustInfo}, mode: ModeUnary, minRev: protocol.RevisionRepoTrust, category: "git", summary: "Inspect, trust, list, or revoke trusted repository command files"},
 	{req: protocol.TypeForgeList, resps: []protocol.Type{protocol.TypeForgeItems}, mode: ModeUnary, minRev: 1, category: "forge", summary: "List pull requests, issues, workflow runs, or releases from a forge"},
+	{req: protocol.TypeForgeBranchStatus, resps: []protocol.Type{protocol.TypeForgeBranchStatusResult}, mode: ModeUnary, minRev: protocol.RevisionGitSnapshot, category: "forge", summary: "Fetch branch pull requests, latest CI runs, and repository URL in a single forge RPC"},
 	{req: protocol.TypeForgeView, resps: []protocol.Type{protocol.TypeForgeDetail}, mode: ModeUnary, minRev: 1, category: "forge", summary: "Read full details of a pull request, issue, or workflow run"},
 	{req: protocol.TypeForgeRun, resps: []protocol.Type{protocol.TypeGitResult}, mode: ModeUnary, minRev: 1, category: "forge", summary: "Execute a forge action (create/merge PR, comment, review, rerun CI, etc.)"},
 
