@@ -27,6 +27,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeReadProjectAgents, TypeProjectAgents, TypeSetProjects, TypeProjects, TypeRelayAgentMessage, TypeAgentMessage, TypeWatchChat, TypeChatLive,
 		TypeForgeList, TypeForgeItems, TypeForgeView, TypeForgeDetail, TypeForgeRun,
 		TypeListDevices, TypeDevices, TypeBorrow, TypeLease, TypeGiveBack, TypeListLeases, TypeLeases, TypeClaim, TypeClaimed, TypeDeviceConn, TypeDeviceListen, TypeDeviceAccept,
+		TypeJSCacheRequest, TypeJSCacheResult,
 		TypeListPlugins, TypePlugins, TypeInspectPlugin, TypePluginInspection, TypePluginAction, TypePluginDone, TypeWatchBlock, TypeBlockUpdate, TypeBlockEvent, TypeListAgentBlocks, TypeAgentBlocks,
 		TypeListRegistries, TypeRegistries, TypeRegistryAction, TypeSearchPlugins, TypePluginListings, TypeInstallPlugin, TypePluginInstalled,
 		TypeListPanels, TypePanels,

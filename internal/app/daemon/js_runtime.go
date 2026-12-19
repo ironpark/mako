@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"path/filepath"
 	"sync"
 	"time"
@@ -9,6 +10,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/sys/qnggcache"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 type jsRuntimeState struct {
@@ -23,7 +26,7 @@ func (d *Daemon) jsCacheDir() string {
 	if dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "plugin-data", ".compiled", "_qngg")
+	return qnggcache.Dir(filepath.Join(dir, "plugin-data", ".compiled"))
 }
 
 func (d *Daemon) codeModeRunnerConfig() codemode.Config {
@@ -91,4 +94,27 @@ func (d *Daemon) syncJSRuntime() {
 		d.projectAgents.codemode = nil
 		d.projectAgents.codemodeMu.Unlock()
 	}
+}
+
+func (d *Daemon) handleJSCache(stream *transport.Stream, env *protocol.Envelope) error {
+	req, err := protocol.Body[*protocol.JSCacheRequest](env)
+	if err != nil {
+		return err
+	}
+	dir := d.jsCacheDir()
+	if dir == "" {
+		return errors.New("JS cache directory unavailable")
+	}
+	result := &protocol.JSCacheResult{}
+	if req.GetClear() {
+		result.FreedBytes, err = qnggcache.Clear(dir)
+		if err != nil {
+			return err
+		}
+	}
+	result.SizeBytes, err = qnggcache.Size(dir)
+	if err != nil {
+		return err
+	}
+	return stream.Send(protocol.TypeJSCacheResult, env.GetId(), result)
 }

@@ -260,6 +260,8 @@ public  final class Envelope extends
     TRIGGER_CLIENT_ACTION(297),
     TRIGGER_CLIENT_ACTION_RESULT(298),
     CLIENT_ACTION_REGISTERED(299),
+    JS_CACHE_REQUEST(300),
+    JS_CACHE_RESULT(301),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -509,6 +511,8 @@ public  final class Envelope extends
         case 297: return TRIGGER_CLIENT_ACTION;
         case 298: return TRIGGER_CLIENT_ACTION_RESULT;
         case 299: return CLIENT_ACTION_REGISTERED;
+        case 300: return JS_CACHE_REQUEST;
+        case 301: return JS_CACHE_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -13322,6 +13326,106 @@ public  final class Envelope extends
     }
   }
 
+  public static final int JS_CACHE_REQUEST_FIELD_NUMBER = 300;
+  /**
+   * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+   */
+  @java.lang.Override
+  public boolean hasJsCacheRequest() {
+    return bodyCase_ == 300;
+  }
+  /**
+   * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.JSCacheRequest getJsCacheRequest() {
+    if (bodyCase_ == 300) {
+       return (dev.ironpark.mako.v2.JSCacheRequest) body_;
+    }
+    return dev.ironpark.mako.v2.JSCacheRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+   */
+  private void setJsCacheRequest(dev.ironpark.mako.v2.JSCacheRequest value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 300;
+  }
+  /**
+   * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+   */
+  private void mergeJsCacheRequest(dev.ironpark.mako.v2.JSCacheRequest value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 300 &&
+        body_ != dev.ironpark.mako.v2.JSCacheRequest.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.JSCacheRequest.newBuilder((dev.ironpark.mako.v2.JSCacheRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 300;
+  }
+  /**
+   * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+   */
+  private void clearJsCacheRequest() {
+    if (bodyCase_ == 300) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int JS_CACHE_RESULT_FIELD_NUMBER = 301;
+  /**
+   * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasJsCacheResult() {
+    return bodyCase_ == 301;
+  }
+  /**
+   * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.JSCacheResult getJsCacheResult() {
+    if (bodyCase_ == 301) {
+       return (dev.ironpark.mako.v2.JSCacheResult) body_;
+    }
+    return dev.ironpark.mako.v2.JSCacheResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+   */
+  private void setJsCacheResult(dev.ironpark.mako.v2.JSCacheResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 301;
+  }
+  /**
+   * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+   */
+  private void mergeJsCacheResult(dev.ironpark.mako.v2.JSCacheResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 301 &&
+        body_ != dev.ironpark.mako.v2.JSCacheResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.JSCacheResult.newBuilder((dev.ironpark.mako.v2.JSCacheResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 301;
+  }
+  /**
+   * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+   */
+  private void clearJsCacheResult() {
+    if (bodyCase_ == 301) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -25959,6 +26063,102 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+     */
+    @java.lang.Override
+    public boolean hasJsCacheRequest() {
+      return instance.hasJsCacheRequest();
+    }
+    /**
+     * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.JSCacheRequest getJsCacheRequest() {
+      return instance.getJsCacheRequest();
+    }
+    /**
+     * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+     */
+    public Builder setJsCacheRequest(dev.ironpark.mako.v2.JSCacheRequest value) {
+      copyOnWrite();
+      instance.setJsCacheRequest(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+     */
+    public Builder setJsCacheRequest(
+        dev.ironpark.mako.v2.JSCacheRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setJsCacheRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+     */
+    public Builder mergeJsCacheRequest(dev.ironpark.mako.v2.JSCacheRequest value) {
+      copyOnWrite();
+      instance.mergeJsCacheRequest(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+     */
+    public Builder clearJsCacheRequest() {
+      copyOnWrite();
+      instance.clearJsCacheRequest();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasJsCacheResult() {
+      return instance.hasJsCacheResult();
+    }
+    /**
+     * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.JSCacheResult getJsCacheResult() {
+      return instance.getJsCacheResult();
+    }
+    /**
+     * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+     */
+    public Builder setJsCacheResult(dev.ironpark.mako.v2.JSCacheResult value) {
+      copyOnWrite();
+      instance.setJsCacheResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+     */
+    public Builder setJsCacheResult(
+        dev.ironpark.mako.v2.JSCacheResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setJsCacheResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+     */
+    public Builder mergeJsCacheResult(dev.ironpark.mako.v2.JSCacheResult value) {
+      copyOnWrite();
+      instance.mergeJsCacheResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+     */
+    public Builder clearJsCacheResult() {
+      copyOnWrite();
+      instance.clearJsCacheResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -26213,9 +26413,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.TriggerClientAction.class,
             dev.ironpark.mako.v2.TriggerClientActionResult.class,
             dev.ironpark.mako.v2.ClientActionRegistered.class,
+            dev.ironpark.mako.v2.JSCacheRequest.class,
+            dev.ironpark.mako.v2.JSCacheResult.class,
           };
           java.lang.String info =
-              "\u0000\u00ec\u0001\u0000\u0001\u012b\u00ec\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00ee\u0001\u0000\u0001\u012d\u00ee\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -26247,7 +26449,8 @@ public  final class Envelope extends
               "<\u0000\u010d<\u0000\u0114<\u0000\u0115<\u0000\u0116<\u0000\u0117<\u0000\u0118<\u0000" +
               "\u0119<\u0000\u011a<\u0000\u011b<\u0000\u011c<\u0000\u011d<\u0000\u011e<\u0000\u011f" +
               "<\u0000\u0120<\u0000\u0121<\u0000\u0122<\u0000\u0123<\u0000\u0124<\u0000\u0125<\u0000" +
-              "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000";
+              "\u0126<\u0000\u0127<\u0000\u0128<\u0000\u0129<\u0000\u012a<\u0000\u012b<\u0000\u012c" +
+              "<\u0000\u012d<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

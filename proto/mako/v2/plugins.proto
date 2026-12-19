@@ -814,3 +814,14 @@ message PluginSyncBundle {
 message SyncPluginDB {
   PluginSyncBundle bundle = 1;
 }
+
+// JSCacheRequest queries the local daemon's compiled JS cache. Clearing
+// invalidates the shared runtime handle before returning the remaining size.
+message JSCacheRequest {
+  bool clear = 1;
+}
+
+message JSCacheResult {
+  int64 size_bytes = 1;
+  int64 freed_bytes = 2;
+}

@@ -1183,6 +1183,11 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 	case protocol.TypeSearch:
 		return d.handleSearch(ctx, stream, env)
 
+	case protocol.TypeJSCacheRequest:
+		if fromPeer {
+			return peerRejectedError(protocol.TypeJSCacheRequest)
+		}
+		return d.handleJSCache(stream, env)
 	case protocol.TypeListPlugins:
 		return d.handleListPlugins(ctx, stream, env, fromPeer)
 	case protocol.TypeInspectPlugin:

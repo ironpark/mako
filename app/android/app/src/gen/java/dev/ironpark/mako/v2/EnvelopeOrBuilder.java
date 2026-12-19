@@ -3008,5 +3008,27 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.ClientActionRegistered getClientActionRegistered();
 
+  /**
+   * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+   * @return Whether the jsCacheRequest field is set.
+   */
+  boolean hasJsCacheRequest();
+  /**
+   * <code>.mako.v2.JSCacheRequest js_cache_request = 300 [json_name = "jsCacheRequest"];</code>
+   * @return The jsCacheRequest.
+   */
+  dev.ironpark.mako.v2.JSCacheRequest getJsCacheRequest();
+
+  /**
+   * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+   * @return Whether the jsCacheResult field is set.
+   */
+  boolean hasJsCacheResult();
+  /**
+   * <code>.mako.v2.JSCacheResult js_cache_result = 301 [json_name = "jsCacheResult"];</code>
+   * @return The jsCacheResult.
+   */
+  dev.ironpark.mako.v2.JSCacheResult getJsCacheResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

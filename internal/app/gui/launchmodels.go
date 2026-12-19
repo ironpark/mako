@@ -15,7 +15,6 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -116,9 +115,12 @@ func launchAgentInfo(node *protocol.Node, agentName, profile string) (*protocol.
 	return nil, nil
 }
 
+// OMP supports both ACP and its own RPC protocol, including in an unsaved draft.
+func supportsOMPProtocol(name string) bool { return name == "omp" }
+
 func ompTargetProtocol(conn connState, nodes []*protocol.Node, nodeID, target string) string {
 	agentName, profile := agentspec.SplitTarget(target)
-	if agentName != "omp" {
+	if !supportsOMPProtocol(agentName) {
 		return ""
 	}
 	resolvedID, node, ok := launchNodeFor(conn, nodes, nodeID)
@@ -136,28 +138,6 @@ func ompTargetProtocol(conn connState, nodes []*protocol.Node, nodeID, target st
 		return agentspec.ProtocolACP
 	}
 	return ""
-}
-
-func nativeDriverCaps(agentName string) (hasModel, hasEffort, hasYolo, hasCatalog bool) {
-	entry, ok := registry.Lookup(agentName)
-	if !ok || entry.Driver == nil {
-		return false, false, false, false
-	}
-	if mf, ok := entry.Driver.(agent.ModelFlag); ok && mf.ModelArgs("x") != nil {
-		hasModel = true
-	}
-	if ef, ok := entry.Driver.(agent.EffortFlag); ok && ef.EffortArgs("high") != nil {
-		hasEffort = true
-	}
-	if _, ok := entry.Driver.(agent.YoloFlag); ok {
-		hasYolo = true
-	}
-	if _, ok := entry.Driver.(agent.ModelCatalog); ok {
-		hasCatalog = true
-	} else if _, ok := entry.Driver.(agent.Models); ok {
-		hasCatalog = true
-	}
-	return hasModel, hasEffort, hasYolo, hasCatalog
 }
 
 func launchCapsFor(conn connState, nodes []*protocol.Node, cfg *config.Config, nodeID, target string) launchAgentCaps {
@@ -180,39 +160,40 @@ func launchCapsFor(conn connState, nodes []*protocol.Node, cfg *config.Config, n
 		profile:           profile,
 		supportsOverrides: supportsOverrides,
 	}
+	// A remote node owns its defaults. Only supplement missing local values
+	// from this window's config, then apply the selected profile.
+	caps.defaultModel = info.GetModel()
+	caps.defaultEffort = info.GetEffort()
+	caps.defaultOrchPlanner = info.GetOrchestratorPlanner()
+	caps.defaultOrchExecutor = info.GetOrchestratorExecutor()
+	caps.defaultYolo = info.GetYolo()
+	if resolvedID == conn.Self.GetId() && cfg != nil {
+		a := cfg.Agents[agentName]
+		caps.defaultModel = cmp.Or(caps.defaultModel, a.Model)
+		caps.defaultEffort = cmp.Or(caps.defaultEffort, a.Effort)
+		caps.defaultOrchPlanner = cmp.Or(caps.defaultOrchPlanner, a.Agy.OrchestratorPlanner)
+		caps.defaultOrchExecutor = cmp.Or(caps.defaultOrchExecutor, a.Agy.OrchestratorExecutor)
+	}
 	if profInfo != nil {
-		caps.defaultModel = cmp.Or(profInfo.GetModel(), info.GetModel())
-		caps.defaultEffort = cmp.Or(profInfo.GetEffort(), info.GetEffort())
-		caps.defaultOrchPlanner = cmp.Or(profInfo.GetOrchestratorPlanner(), info.GetOrchestratorPlanner())
-		caps.defaultOrchExecutor = cmp.Or(profInfo.GetOrchestratorExecutor(), info.GetOrchestratorExecutor())
+		caps.defaultModel = cmp.Or(profInfo.GetModel(), caps.defaultModel)
+		caps.defaultEffort = cmp.Or(profInfo.GetEffort(), caps.defaultEffort)
+		caps.defaultOrchPlanner = cmp.Or(profInfo.GetOrchestratorPlanner(), caps.defaultOrchPlanner)
+		caps.defaultOrchExecutor = cmp.Or(profInfo.GetOrchestratorExecutor(), caps.defaultOrchExecutor)
 		caps.defaultYolo = profInfo.GetYolo()
-	} else {
-		caps.defaultYolo = info.GetYolo()
-		caps.defaultModel = info.GetModel()
-		caps.defaultEffort = info.GetEffort()
-		caps.defaultOrchPlanner = info.GetOrchestratorPlanner()
-		caps.defaultOrchExecutor = info.GetOrchestratorExecutor()
-		if resolvedID == conn.Self.GetId() && cfg != nil {
-			if a, ok := cfg.Agents[agentName]; ok {
-				caps.defaultModel = cmp.Or(caps.defaultModel, a.Model)
-				caps.defaultEffort = cmp.Or(caps.defaultEffort, a.Effort)
-				caps.defaultOrchPlanner = cmp.Or(caps.defaultOrchPlanner, a.Agy.OrchestratorPlanner)
-				caps.defaultOrchExecutor = cmp.Or(caps.defaultOrchExecutor, a.Agy.OrchestratorExecutor)
-			}
-		}
 	}
 
 	isACP := info.GetCaps()&protocol.CapACP != 0
-	isOMPRPC := agentName == "omp" && info.GetCaps()&protocol.CapOMPRPC != 0 &&
+	isOMPRPC := supportsOMPProtocol(agentName) && info.GetCaps()&protocol.CapOMPRPC != 0 &&
 		nodeSupportsRevision(conn, nodes, resolvedID, protocol.RevisionOMPRPC)
-	driverModel, driverEffort, driverYolo, driverCatalog := nativeDriverCaps(agentName)
+	entry, _ := registry.Lookup(agentName)
+	driver := nativeDriverCaps(entry.Driver)
 
 	switch {
 	case isOMPRPC:
 		caps.modelMode = agentspec.ProtocolOMPRPC
 	case isACP:
 		caps.modelMode = agentspec.ProtocolACP
-	case supportsOverrides && (driverModel || driverCatalog):
+	case supportsOverrides && (driver.model || driver.hasCatalog()):
 		caps.modelMode = launchModeNative
 	}
 
@@ -223,50 +204,11 @@ func launchCapsFor(conn connState, nodes []*protocol.Node, cfg *config.Config, n
 		case isACP:
 			caps.supportsEffort = false
 		default:
-			caps.supportsEffort = driverEffort
+			caps.supportsEffort = driver.effort
 		}
-		caps.supportsYolo = driverYolo || isACP || caps.defaultYolo
+		caps.supportsYolo = driver.yolo || isACP || caps.defaultYolo
 	}
 	return caps
-}
-
-func launchEffortChoices(models []*protocol.AgentModel, effectiveModel, agentName, mode string) []string {
-	if agentName == "agy" && agy.IsOrchestratorModel(effectiveModel) {
-		return nil
-	}
-	if effectiveModel != "" && len(models) > 0 {
-		if cm := matchCatalogModel(effectiveModel, models); cm != nil {
-			return slices.Clone(cm.GetEfforts())
-		}
-	}
-	if mode == agentspec.ProtocolACP {
-		return nil
-	}
-	var out []string
-	for _, pass := range []bool{false, true} {
-		for _, am := range models {
-			if am.GetOverflow() != pass {
-				continue
-			}
-			for _, e := range am.GetEfforts() {
-				if e != "" && !slices.Contains(out, e) {
-					out = append(out, e)
-				}
-			}
-		}
-	}
-	if len(out) > 0 {
-		return out
-	}
-	if mode == agentspec.ProtocolOMPRPC {
-		return nil
-	}
-	if entry, ok := registry.Lookup(agentName); ok && entry.Driver != nil {
-		if known, ok := entry.Driver.(agent.Models); ok {
-			return slices.Clone(known.Efforts())
-		}
-	}
-	return nil
 }
 
 func launchCatalogModelsFor(selfID string, catalogs map[string][]*protocol.AgentModel, target launchModelTarget, catalog *launchModelCatalog) []*protocol.AgentModel {
@@ -359,7 +301,8 @@ func launchModelPicker(m *model, id string, l *launchState, target ggui.Readable
 			if read.Get(state.picker.open) {
 				load(false)
 			} else if key.mode == launchModeNative && m.post != nil && m.link != nil {
-				_, _, _, hasCatalog := nativeDriverCaps(agentName)
+				entry, _ := registry.Lookup(agentName)
+				hasCatalog := nativeDriverCaps(entry.Driver).hasCatalog()
 				if hasCatalog {
 					load(false)
 				}
@@ -405,12 +348,13 @@ func launchModelPicker(m *model, id string, l *launchState, target ggui.Readable
 				}
 				f := signal.Peek(l.Form)
 				f.NodeID, f.Model = catalog.target.nodeID, modelID
-				if effModel := cmp.Or(modelID, signal.Peek(caps).defaultModel); !agy.IsOrchestratorModel(effModel) {
+				current := signal.Peek(caps)
+				effModel := cmp.Or(modelID, current.defaultModel)
+				if !current.orchestrates(effModel) {
 					f.OrchestratorPlanner, f.OrchestratorExecutor = "", ""
 				}
 				if f.Effort != "" {
-					effModel := cmp.Or(modelID, signal.Peek(caps).defaultModel)
-					allowed := launchEffortChoices(catalog.models, effModel, signal.Peek(caps).agent, catalog.target.mode)
+					allowed := launchEffortChoices(catalog.models, effModel, current.agent, catalog.target.mode)
 					if len(allowed) == 0 || !containsFold(allowed, f.Effort) {
 						f.Effort = ""
 					}
@@ -719,12 +663,12 @@ func launchOrchestratorPicker(m *model, l *launchState, target ggui.Readable[lau
 			return orchView{}
 		}
 		c := read.Get(caps)
-		if !c.supportsOverrides || c.agent != "agy" || c.modelMode != launchModeNative {
+		if !c.supportsOverrides {
 			return orchView{}
 		}
 		f := read.Get(l.Form)
 		effectiveModel := cmp.Or(f.Model, c.defaultModel)
-		if !agy.IsOrchestratorModel(effectiveModel) {
+		if !c.orchestrates(effectiveModel) {
 			return orchView{}
 		}
 		t := read.Get(target)

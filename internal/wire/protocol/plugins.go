@@ -2,6 +2,8 @@ package protocol
 
 // The messages of plugins, a node's own (plugins.proto).
 const (
+	TypeJSCacheRequest   Type = "js_cache_request"
+	TypeJSCacheResult    Type = "js_cache_result"
 	TypeListPlugins      Type = "list_plugins"
 	TypePlugins          Type = "plugins"
 	TypeInspectPlugin    Type = "inspect_plugin"

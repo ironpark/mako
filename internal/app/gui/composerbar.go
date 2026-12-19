@@ -18,7 +18,6 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -123,13 +122,14 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			}
 		}
 		_, canSetOrchestrator := registry.As[agent.OrchestratorSetter](r.agent)
-		isOrchestrator := canSetOrchestrator && agy.IsOrchestratorModel(r.model)
+		isOrchestrator := canSetOrchestrator && orchestrates(r.agent, r.model)
 		efforts := r.controls.GetEfforts()
 		if isOrchestrator {
 			efforts = nil
 		} else if len(efforts) > 0 && r.model != "" && len(r.catalog) > 0 {
-			if cm := matchCatalogModel(r.model, r.catalog); cm != nil {
-				efforts = intersectEfforts(cm.GetEfforts(), efforts)
+			entry, _ := registry.Lookup(r.agent)
+			if tiers, ok := matchedEfforts(r.catalog, r.model, entry.Driver); ok {
+				efforts = intersectEfforts(tiers, efforts)
 			}
 		}
 		var items []ggui.Widget
@@ -800,134 +800,6 @@ func modelOptionLabel(id string, catalog []*protocol.AgentModel) string {
 		return id
 	}
 	return capitalized(id)
-}
-
-func intersectEfforts(catalogEfforts, allowed []string) []string {
-	if len(catalogEfforts) == 0 || len(allowed) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(catalogEfforts))
-	for _, e := range catalogEfforts {
-		for _, a := range allowed {
-			if strings.EqualFold(e, a) {
-				if !slices.Contains(out, a) {
-					out = append(out, a)
-				}
-				break
-			}
-		}
-	}
-	return out
-}
-
-func catalogModelByID(catalog []*protocol.AgentModel, id string) *protocol.AgentModel {
-	if id == "" {
-		return nil
-	}
-	for _, cm := range catalog {
-		if strings.EqualFold(cm.GetId(), id) {
-			return cm
-		}
-	}
-	return nil
-}
-
-func isKnownEffortTier(s string) bool {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
-		return true
-	}
-	return false
-}
-
-func stripEffortParen(s string) (base, tier string, ok bool) {
-	trimmed := strings.TrimSpace(s)
-	if !strings.HasSuffix(trimmed, ")") {
-		return "", "", false
-	}
-	open := strings.LastIndexByte(trimmed, '(')
-	if open <= 0 {
-		return "", "", false
-	}
-	inside := strings.TrimSpace(trimmed[open+1 : len(trimmed)-1])
-	if !isKnownEffortTier(inside) {
-		return "", "", false
-	}
-	return strings.TrimSpace(trimmed[:open]), strings.ToLower(inside), true
-}
-
-func stripEffortDash(s string) (base, tier string, ok bool) {
-	trimmed := strings.TrimSpace(s)
-	i := strings.LastIndexByte(trimmed, '-')
-	if i <= 0 || i+1 >= len(trimmed) {
-		return "", "", false
-	}
-	inside := strings.ToLower(strings.TrimSpace(trimmed[i+1:]))
-	if !isKnownEffortTier(inside) {
-		return "", "", false
-	}
-	return trimmed[:i], inside, true
-}
-
-func containsFold(list []string, target string) bool {
-	for _, item := range list {
-		if strings.EqualFold(item, target) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchCatalogModel(current string, catalog []*protocol.AgentModel) *protocol.AgentModel {
-	cur := strings.TrimSpace(current)
-	if cur == "" || len(catalog) == 0 {
-		return nil
-	}
-	// Pass 1: exact ID or exact display name match (preserves single-tier models
-	// like "GPT-OSS 120B (Medium)" and distinct presets when both are present).
-	for _, cm := range catalog {
-		if strings.EqualFold(cm.GetId(), cur) || (cm.GetName() != "" && strings.EqualFold(cm.GetName(), cur)) {
-			return cm
-		}
-	}
-	// Pass 1b: agy's unified Orchestrator entry matches any Orchestrator display
-	// name or ID ("Orchestrator (Neon)", "Orchestrator (Gemini Carbon)", etc.)
-	// when the catalog holds a single unified Orchestrator entry.
-	if agy.IsOrchestratorModel(cur) {
-		var orch *protocol.AgentModel
-		orchCount := 0
-		for _, cm := range catalog {
-			if agy.IsOrchestratorModel(cm.GetId()) || strings.EqualFold(cm.GetName(), "Orchestrator") {
-				orch = cm
-				orchCount++
-			}
-		}
-		if orchCount == 1 {
-			return orch
-		}
-	}
-	// Pass 2: multi-tier variant ID ("gemini-4-neon-high") or display name with
-	// trailing effort suffix ("Gemini 4 Neon (High)").
-	if base, tier, ok := stripEffortDash(cur); ok {
-		for _, cm := range catalog {
-			if len(cm.GetEfforts()) > 0 && strings.EqualFold(cm.GetId(), base) && containsFold(cm.GetEfforts(), tier) {
-				return cm
-			}
-		}
-	}
-	if base, tier, ok := stripEffortParen(cur); ok {
-		for _, cm := range catalog {
-			if len(cm.GetEfforts()) > 0 && cm.GetName() != "" && strings.EqualFold(cm.GetName(), base) && containsFold(cm.GetEfforts(), tier) {
-				return cm
-			}
-		}
-		for _, cm := range catalog {
-			if len(cm.GetEfforts()) > 0 && cm.GetName() != "" && strings.EqualFold(cm.GetName(), base) {
-				return cm
-			}
-		}
-	}
-	return nil
 }
 
 // modelChipLabel formats the active model for the composer chip, stripping

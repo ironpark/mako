@@ -1,8 +1,8 @@
 package gui
 
 import (
+	"context"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -13,17 +13,9 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	cachedisk "github.com/ironpark/mako/internal/sys/qnggcache/disk"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
-
-func jsCompiledCacheDir() string {
-	dir, err := config.Dir()
-	if err != nil || dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, "plugin-data", ".compiled", "_qngg")
-}
 
 func intOrEmpty(v int) string {
 	if v <= 0 {
@@ -190,51 +182,55 @@ func jsRuntimeSettingsCard(m *model) ggui.Widget {
 		saveBudgets(config.JSRuntimeConfig{}, T("Reset to built-in defaults."))
 	}).Outline()
 
-	cacheDir := jsCompiledCacheDir()
-	cacheSize := ggui.State(int64(0))
+	cacheSize := ggui.State("—")
 	cacheBusy := ggui.State(false)
-	measureCache := func() {
-		signal.Async(func() (int64, error) {
-			return cachedisk.Size(cacheDir), nil
-		}, func(n int64, _ error) {
-			signal.Set(cacheSize, n)
-		})
-	}
-	signal.Effect(func(read ggui.Read) ggui.Cleanup {
-		measureCache()
-		return m.every(5*time.Second, measureCache)
-	})
-
-	clearCacheBtn := ui.Button(T("Clear cache"), func(ggui.UI) {
+	refreshCache := func(clear bool) {
 		if signal.Peek(cacheBusy) {
 			return
 		}
+		if m.sessions.peekConn().Self.GetRevision() < protocol.RevisionJSCache {
+			signal.Set(cacheSize, "—")
+			if clear {
+				signal.Set(errMsg, T("Compiled JS cache unavailable."))
+				signal.Set(infoMsg, "")
+			}
+			return
+		}
 		signal.Set(cacheBusy, true)
-		signal.Set(errMsg, "")
-		signal.Set(infoMsg, "")
-		signal.Async(func() (int64, error) {
-			return cachedisk.Clear(cacheDir)
-		}, func(freed int64, err error) {
-			signal.Set(cacheBusy, false)
-			measureCache()
+		if clear {
+			clearStatus()
+		}
+		signal.Async(func() (*protocol.JSCacheResult, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			c, err := m.link.client(ctx)
 			if err != nil {
-				signal.Set(errMsg, err.Error())
+				return nil, err
+			}
+			return c.JSCache(ctx, clear)
+		}, func(result *protocol.JSCacheResult, err error) {
+			signal.Set(cacheBusy, false)
+			if err != nil {
+				signal.Set(cacheSize, "—")
+				if clear {
+					signal.Set(errMsg, err.Error())
+				}
 				return
 			}
-			res, saveErr := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
-				doc.Config.JSRuntime.CacheEpoch = max(doc.Config.JSRuntime.CacheEpoch+1, time.Now().UnixNano())
-				doc.MarkSection("js_runtime")
-				return config.MergeReport{}, nil
-			})
-			if saveErr == nil {
-				m.applyImmediateSave(res)
+			signal.Set(cacheSize, byteSize(result.GetSizeBytes()))
+			if clear {
+				signal.Set(infoMsg, Tf("Cleared compiled JS cache (%s).", byteSize(result.GetFreedBytes())))
 			}
-			signal.Set(infoMsg, Tf("Cleared compiled JS cache (%s).", byteSize(freed)))
 		})
-	}).Outline()
-
-	cacheSizeLabel := ggui.View(cacheSize, func(n int64) ggui.Widget {
-		return muted(widget.Text(byteSize(n)).Size(12.5).NoWrap())
+	}
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		measure := func() { refreshCache(false) }
+		measure()
+		return m.every(5*time.Second, measure)
+	})
+	clearCacheBtn := ui.Button(T("Clear cache"), func(ggui.UI) { refreshCache(true) }).Outline().BindDisabled(cacheBusy)
+	cacheSizeLabel := ggui.View(cacheSize, func(size string) ggui.Widget {
+		return muted(widget.Text(size).Size(12.5).NoWrap())
 	})
 
 	type statusState struct {

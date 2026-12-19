@@ -57,7 +57,7 @@ func collectStructJSONTags(t reflect.Type) map[string]reflect.Type {
 	return out
 }
 
-func assertReflectedJSONSchemaParity(t *testing.T, path string, liveType, specType reflect.Type, allowExtraOnSpec map[string]bool) {
+func assertReflectedJSONSchemaParity(t *testing.T, path string, liveType, specType reflect.Type) {
 	t.Helper()
 	for liveType.Kind() == reflect.Pointer {
 		liveType = liveType.Elem()
@@ -82,18 +82,18 @@ func assertReflectedJSONSchemaParity(t *testing.T, path string, liveType, specTy
 			if path != "" {
 				subPath = path + "." + k
 			}
-			assertReflectedJSONSchemaParity(t, subPath, lft, sft, nil)
+			assertReflectedJSONSchemaParity(t, subPath, lft, sft)
 		}
 		for k := range specFields {
-			if _, ok := liveFields[k]; !ok && !allowExtraOnSpec[k] {
+			if _, ok := liveFields[k]; !ok {
 				t.Errorf("%s: spec.CheckGUIJSON schema has unexpected key %q absent from gui.prefs", path, k)
 			}
 		}
 	case reflect.Slice:
-		assertReflectedJSONSchemaParity(t, path+"[]", liveType.Elem(), specType.Elem(), nil)
+		assertReflectedJSONSchemaParity(t, path+"[]", liveType.Elem(), specType.Elem())
 	case reflect.Map:
-		assertReflectedJSONSchemaParity(t, path+"[key]", liveType.Key(), specType.Key(), nil)
-		assertReflectedJSONSchemaParity(t, path+"[val]", liveType.Elem(), specType.Elem(), nil)
+		assertReflectedJSONSchemaParity(t, path+"[key]", liveType.Key(), specType.Key())
+		assertReflectedJSONSchemaParity(t, path+"[val]", liveType.Elem(), specType.Elem())
 	}
 }
 
@@ -101,11 +101,7 @@ func TestGUIPrefsAndShortcutsSpecParity(t *testing.T) {
 	t.Parallel()
 
 	// 1. 100% reflection parity between gui.prefs (and all nested structs) and spec.GUIPrefsSchemaType().
-	allowExtra := map[string]bool{}
-	for _, k := range actionspec.ForwardCompatGUIFields {
-		allowExtra[k] = true
-	}
-	assertReflectedJSONSchemaParity(t, "gui.json", reflect.TypeFor[prefs](), actionspec.GUIPrefsSchemaType(), allowExtra)
+	assertReflectedJSONSchemaParity(t, "gui.json", reflect.TypeFor[prefs](), actionspec.GUIPrefsSchemaType())
 
 	// 2. Marshaled defaultPrefs() passes spec.CheckGUIJSON with zero diagnostics.
 	_, body, err := prefsFile(defaultPrefs())

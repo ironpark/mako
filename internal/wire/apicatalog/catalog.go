@@ -295,6 +295,7 @@ var rawDefs = []methodDef{
 	},
 
 	// Plugins, blocks, panels, CRDT sync
+	{req: protocol.TypeJSCacheRequest, resps: []protocol.Type{protocol.TypeJSCacheResult}, mode: ModeUnary, minRev: protocol.RevisionJSCache, category: "plugins", localOnly: true, summary: "Inspect or clear the local compiled JS cache"},
 	{req: protocol.TypeListPlugins, resps: []protocol.Type{protocol.TypePlugins}, mode: ModeUnary, minRev: protocol.RevisionPlugins, category: "plugins", localOnly: true, summary: "List installed plugins and their runtime status on the local node"},
 	{req: protocol.TypeInspectPlugin, resps: []protocol.Type{protocol.TypePluginInspection}, mode: ModeUnary, minRev: protocol.RevisionPluginInspection, category: "plugins", localOnly: true, summary: "Inspect a plugin's permissions, subscriptions, watchers, jobs, and logs"},
 	{req: protocol.TypePluginAction, resps: []protocol.Type{protocol.TypePluginDone}, mode: ModeUnary, minRev: protocol.RevisionPlugins, category: "plugins", localOnly: true, summary: "Enable, disable, reload, grant permissions, or run a command on a plugin"},

@@ -11,17 +11,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ironpark/mako/internal/wire/guiprefs"
 	"github.com/ironpark/mako/internal/wire/keymap"
 )
-
-// ForwardCompatGUIFields lists forward-compatible gui.json fields (such as
-// multi-key sequences and modal keymaps from PR #225) accepted by CheckGUIJSON
-// before or alongside their presence on gui.prefs.
-var ForwardCompatGUIFields = []string{
-	"key_sequences",
-	"key_modes",
-	"sequence_timeout_ms",
-}
 
 type strictGUIBackdrop struct {
 	Overlay struct {
@@ -80,84 +72,7 @@ type strictGUITeam struct {
 	Members          []strictGUITeamMember `json:"members,omitempty"`
 }
 
-type strictGUIKeyMode struct {
-	Description string            `json:"description,omitempty"`
-	Exclusive   bool              `json:"exclusive,omitempty"`
-	OneShot     bool              `json:"one_shot,omitempty"`
-	Bindings    map[string]string `json:"bindings,omitempty"`
-}
-
-type strictGUIPrefs struct {
-	Theme                   string                      `json:"theme"`
-	Language                string                      `json:"language"`
-	UIScale                 int                         `json:"ui_scale,omitempty"`
-	UIFont                  string                      `json:"ui_font,omitempty"`
-	CodeFont                string                      `json:"code_font,omitempty"`
-	ChatFontSize            float64                     `json:"chat_font_size,omitempty"`
-	ChatMaxWidth            int                         `json:"chat_max_width,omitempty"`
-	CompactChat             bool                        `json:"compact_chat,omitempty"`
-	ToolActivity            string                      `json:"tool_activity,omitempty"`
-	AlwaysShowScrollbars    bool                        `json:"always_show_scrollbars,omitempty"`
-	UsageOverlay            bool                        `json:"usage_overlay"`
-	UsageCorner             string                      `json:"usage_corner"`
-	UsageDisplay            string                      `json:"usage_display,omitempty"`
-	AccountUsageAutoRefresh bool                        `json:"account_usage_auto_refresh,omitempty"`
-	PaneGlow                bool                        `json:"pane_glow"`
-	SwapSidebars            bool                        `json:"swap_sidebars,omitempty"`
-	WindowBackdrop          strictGUIBackdrop           `json:"window_backdrop"`
-	SessionBackdrop         strictGUIBackdrop           `json:"session_backdrop"`
-	BotAvatar               strictGUIBotAvatar          `json:"bot_avatar"`
-	TerminalFont            string                      `json:"terminal_font,omitempty"`
-	FontSize                float64                     `json:"font_size"`
-	LineHeight              float64                     `json:"line_height"`
-	CursorStyle             string                      `json:"cursor_style"`
-	CursorBlink             bool                        `json:"cursor_blink"`
-	Scrollback              int                         `json:"scrollback"`
-	CopyOnSelect            bool                        `json:"copy_on_select"`
-	TerminalBackgroundBlur  bool                        `json:"terminal_background_blur"`
-	DefaultAgent            string                      `json:"default_agent"`
-	DefaultProject          string                      `json:"default_project"`
-	ConfirmKill             bool                        `json:"confirm_kill"`
-	ApproveInApp            bool                        `json:"approve_in_app"`
-	Notify                  bool                        `json:"notify"`
-	SleepIdle               bool                        `json:"sleep_idle"`
-	OpenView                string                      `json:"open_view"`
-	OpenLinksIn             string                      `json:"open_links_in,omitempty"`
-	SleepAfter              int                         `json:"sleep_after"`
-	Tray                    bool                        `json:"tray"`
-	HideDock                bool                        `json:"hide_dock"`
-	Daemon                  string                      `json:"daemon"`
-	DaemonMode              string                      `json:"daemon_mode"`
-	DaemonOnQuit            string                      `json:"daemon_on_quit,omitempty"`
-	UpdateChannel           string                      `json:"update_channel,omitempty"`
-	ShowHidden              bool                        `json:"show_hidden"`
-	RecordStreams           bool                        `json:"record_streams,omitempty"`
-	SidebarWidth            float64                     `json:"sidebar_width,omitempty"`
-	DetailsWidth            float64                     `json:"details_width,omitempty"`
-	LayoutSizes             map[string]float64          `json:"layout_sizes,omitempty"`
-	SidebarSplit            float64                     `json:"sidebar_split,omitempty"`
-	AgentGroup              string                      `json:"agent_group"`
-	AgentSort               string                      `json:"agent_sort"`
-	AgentCompact            bool                        `json:"agent_compact,omitempty"`
-	AgentFilter             string                      `json:"agent_filter,omitempty"`
-	ProjectMachine          string                      `json:"project_machine,omitempty"`
-	OldPinnedProjects       []strictGUIScopeKey         `json:"pinned_projects,omitempty"`
-	DiffSplit               bool                        `json:"diff_split,omitempty"`
-	DiffWrap                bool                        `json:"diff_wrap,omitempty"`
-	OldPinned               []string                    `json:"pinned,omitempty"`
-	RecentCommands          []string                    `json:"recent_commands,omitempty"`
-	Projects                []strictGUIKeptProject      `json:"projects,omitempty"`
-	ShownSpace              string                      `json:"shown_space,omitempty"`
-	OldSpaces               []strictGUISpace            `json:"spaces,omitempty"`
-	OldSpace                int                         `json:"space,omitempty"`
-	SyncWorkspace           bool                        `json:"sync_workspace"`
-	Teams                   []strictGUITeam             `json:"teams,omitempty"`
-	Shortcuts               map[string]string           `json:"shortcuts,omitempty"`
-	DismissedCrashAt        int64                       `json:"dismissed_crash_at,omitempty"`
-	KeySequences            map[string]string           `json:"key_sequences,omitempty"`
-	KeyModes                map[string]strictGUIKeyMode `json:"key_modes,omitempty"`
-	SequenceTimeoutMS       int                         `json:"sequence_timeout_ms,omitempty"`
-}
+type strictGUIPrefs = guiprefs.Settings[strictGUIBackdrop, strictGUIBotAvatar, strictGUIScopeKey, strictGUIKeptProject, strictGUISpace, strictGUITeam]
 
 // GUIPrefsSchemaType exposes the reflected schema struct used by CheckGUIJSON
 // so internal/app/gui tests can enforce 100% field and tag parity with gui.prefs
@@ -168,7 +83,7 @@ func GUIPrefsSchemaType() reflect.Type {
 
 // CheckGUIJSON strictly validates a gui.json byte payload without mutating
 // anything on disk, catching unknown keys, invalid shortcut action IDs or
-// chords, invalid daemon modes, and negative numeric settings.
+// chords, invalid daemon modes, and out-of-range numeric settings.
 func CheckGUIJSON(data []byte) []Diagnostic {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
@@ -254,60 +169,14 @@ func CheckGUIJSON(data []byte) []Diagnostic {
 		})
 	}
 
-	if gp.UIScale < 0 || (gp.UIScale != 0 && (gp.UIScale < 50 || gp.UIScale > 200)) {
-		diags = append(diags, Diagnostic{
-			Field:   "ui_scale",
-			Line:    findKeyLine(data, "ui_scale"),
-			Message: fmt.Sprintf("ui_scale (%d) must be between 50 and 200", gp.UIScale),
-		})
-	}
-	if gp.ChatMaxWidth < 0 {
-		diags = append(diags, Diagnostic{
-			Field:   "chat_max_width",
-			Line:    findKeyLine(data, "chat_max_width"),
-			Message: fmt.Sprintf("chat_max_width (%d) cannot be negative", gp.ChatMaxWidth),
-		})
-	}
-	if gp.Scrollback < 0 {
-		diags = append(diags, Diagnostic{
-			Field:   "scrollback",
-			Line:    findKeyLine(data, "scrollback"),
-			Message: fmt.Sprintf("scrollback (%d) cannot be negative", gp.Scrollback),
-		})
-	}
-	if gp.SleepAfter < 0 {
-		diags = append(diags, Diagnostic{
-			Field:   "sleep_after",
-			Line:    findKeyLine(data, "sleep_after"),
-			Message: fmt.Sprintf("sleep_after (%d) cannot be negative", gp.SleepAfter),
-		})
-	}
-	if gp.ChatFontSize < 0 {
-		diags = append(diags, Diagnostic{
-			Field:   "chat_font_size",
-			Line:    findKeyLine(data, "chat_font_size"),
-			Message: fmt.Sprintf("chat_font_size (%v) cannot be negative", gp.ChatFontSize),
-		})
-	}
-	if gp.FontSize < 0 {
-		diags = append(diags, Diagnostic{
-			Field:   "font_size",
-			Line:    findKeyLine(data, "font_size"),
-			Message: fmt.Sprintf("font_size (%v) cannot be negative", gp.FontSize),
-		})
-	}
-	if gp.LineHeight < 0 {
-		diags = append(diags, Diagnostic{
-			Field:   "line_height",
-			Line:    findKeyLine(data, "line_height"),
-			Message: fmt.Sprintf("line_height (%v) cannot be negative", gp.LineHeight),
-		})
-	}
-	if gp.SequenceTimeoutMS < 0 {
+	gp.NormalizeBounds(func(field, message string) {
+		diags = append(diags, Diagnostic{Field: field, Line: findKeyLine(data, field), Message: message})
+	})
+	if gp.SequenceTimeoutMs < 0 {
 		diags = append(diags, Diagnostic{
 			Field:   "sequence_timeout_ms",
 			Line:    findKeyLine(data, "sequence_timeout_ms"),
-			Message: fmt.Sprintf("sequence_timeout_ms (%d) cannot be negative", gp.SequenceTimeoutMS),
+			Message: fmt.Sprintf("sequence_timeout_ms (%d) cannot be negative", gp.SequenceTimeoutMs),
 		})
 	}
 

@@ -65,3 +65,8 @@ func (c *Client) WatchBlockRequest(ctx context.Context, req *protocol.WatchBlock
 func (c *Client) AgentBlocks(ctx context.Context) (*protocol.AgentBlocks, error) {
 	return request[*protocol.AgentBlocks](ctx, c, protocol.TypeListAgentBlocks, &protocol.ListAgentBlocks{})
 }
+
+// JSCache reports the daemon's compiled JS cache size after optionally clearing it.
+func (c *Client) JSCache(ctx context.Context, clear bool) (*protocol.JSCacheResult, error) {
+	return request[*protocol.JSCacheResult](ctx, c, protocol.TypeJSCacheRequest, &protocol.JSCacheRequest{Clear: clear})
+}

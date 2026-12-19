@@ -154,8 +154,8 @@ type JSRuntimeConfig struct {
 	Plugin     JSRuntimeBudget `json:"plugin,omitzero"`
 	CodeMode   JSRuntimeBudget `json:"code_mode,omitzero"`
 	MetaPrompt JSRuntimeBudget `json:"meta_prompt,omitzero"`
-	// CacheEpoch is bumped when the user clears the compiled QuickJS cache so
-	// running makod instances evict any in-memory cache handles live.
+	// CacheEpoch lets older clients request eviction after clearing the cache.
+	// Current clients use the local JSCacheRequest RPC.
 	CacheEpoch int64 `json:"cache_epoch,omitempty"`
 }
 

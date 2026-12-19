@@ -88,7 +88,7 @@ func (d *Daemon) blockSource(name string) (blockSource, error) {
 func (d *Daemon) configurePlugins(dir string) {
 	d.pluginsDir = filepath.Join(dir, "plugins")
 	pluginDataDir := filepath.Join(dir, "plugin-data")
-	metaprompt.SetCacheDir(filepath.Join(pluginDataDir, ".compiled", "_qngg"))
+	metaprompt.SetCacheDir(d.jsCacheDir())
 	d.store = newPluginStore(pluginDataDir, d.log)
 	// Plugins' secrets go in the system's keychain; a node without one
 	// keeps them in a file of each plugin's, and says so.

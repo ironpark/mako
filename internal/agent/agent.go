@@ -427,6 +427,7 @@ type DefaultSettingsReader interface {
 // OrchestratorFlag is an optional capability for agents whose Orchestrator
 // mode pairs a configurable Planner model with an Executor model (e.g. agy).
 type OrchestratorFlag interface {
+	IsOrchestratorModel(model string) bool
 	WithOrchestrator(l *Launch, planner, executor string)
 }
 

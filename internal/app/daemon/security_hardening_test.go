@@ -1115,6 +1115,7 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 		{protocol.TypeListMCPExtensionConfigs, &protocol.ListMCPExtensionConfigs{}},
 		{protocol.TypeTestSSHHost, &protocol.TestSSHHost{}},
 		{protocol.TypeInstallSSHHost, &protocol.InstallSSHHost{}},
+		{protocol.TypeJSCacheRequest, &protocol.JSCacheRequest{Clear: true}},
 		{protocol.TypeListPlugins, &protocol.ListPlugins{}},
 		{protocol.TypeInspectPlugin, &protocol.InspectPluginRequest{}},
 		{protocol.TypePluginAction, &protocol.PluginAction{}},

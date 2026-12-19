@@ -1,0 +1,492 @@
+package p2p
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	"gosuda.org/ivnp"
+)
+
+// detachPeerSessionLocked removes p's active control session (when it matches
+// sess, or unconditionally when sess == nil) and atomically detaches p's
+// inbound /mako/3 streams and cur-owned portState connections under ctrlMu ->
+// inboundMu so a concurrently installed replacement session's streams are never
+// reset by a retiring caller. Caller must hold h.ctrlMu.
+func (h *Host) detachPeerSessionLocked(p PeerID, sess *ctrlSession) (*ctrlSession, map[*Stream]struct{}, []net.Conn) {
+	cur := h.ctrlPeers[p]
+	if cur == nil || (sess != nil && cur != sess) {
+		return nil, nil, nil
+	}
+	delete(h.ctrlPeers, p)
+	h.inboundMu.Lock()
+	inboundSet := h.inbound[p]
+	delete(h.inbound, p)
+	var stateList []net.Conn
+	if set := h.stateConns[p]; set != nil {
+		for c, entry := range set {
+			if entry.sess == cur {
+				stateList = append(stateList, c)
+				delete(set, c)
+			}
+		}
+		if len(set) == 0 {
+			delete(h.stateConns, p)
+		}
+	}
+	h.inboundMu.Unlock()
+	return cur, inboundSet, stateList
+}
+
+func (h *Host) closePeerSession(p PeerID, sess *ctrlSession) {
+	h.ctrlMu.Lock()
+	cur, inboundSet, stateList := h.detachPeerSessionLocked(p, sess)
+	h.ctrlMu.Unlock()
+	if cur == nil {
+		return
+	}
+	cur.close()
+	for s := range inboundSet {
+		_ = s.Reset()
+	}
+	for _, c := range stateList {
+		resetConn(c)
+	}
+}
+
+func (h *Host) registerInbound(p PeerID, s *Stream) bool {
+	h.inboundMu.Lock()
+	if h.inboundClosed {
+		h.inboundMu.Unlock()
+		return false
+	}
+	set := h.inbound[p]
+	if set == nil {
+		set = map[*Stream]struct{}{}
+		h.inbound[p] = set
+	}
+	set[s] = struct{}{}
+	h.inboundMu.Unlock()
+	return true
+}
+
+func (h *Host) unregisterInbound(p PeerID, s *Stream) {
+	h.inboundMu.Lock()
+	if set := h.inbound[p]; set != nil {
+		delete(set, s)
+		if len(set) == 0 {
+			delete(h.inbound, p)
+		}
+	}
+	h.inboundMu.Unlock()
+}
+
+func resetConn(c net.Conn) {
+	if c == nil {
+		return
+	}
+	if r, ok := c.(interface{ Reset() error }); ok {
+		_ = r.Reset()
+	} else {
+		_ = c.Close()
+	}
+}
+
+func (h *Host) registerStateConn(p PeerID, sess *ctrlSession, requireTrust bool, c net.Conn) bool {
+	if sess == nil || sess.isClosed() {
+		return false
+	}
+	h.inboundMu.Lock()
+	if h.inboundClosed || sess.isClosed() {
+		h.inboundMu.Unlock()
+		return false
+	}
+	if h.stateConns == nil {
+		h.stateConns = map[PeerID]map[net.Conn]stateConnEntry{}
+	}
+	set := h.stateConns[p]
+	if set == nil {
+		set = map[net.Conn]stateConnEntry{}
+		h.stateConns[p] = set
+	}
+	set[c] = stateConnEntry{sess: sess, requireTrust: requireTrust}
+	h.inboundMu.Unlock()
+	return true
+}
+
+func (h *Host) unregisterStateConn(p PeerID, c net.Conn) {
+	h.inboundMu.Lock()
+	if set := h.stateConns[p]; set != nil {
+		delete(set, c)
+		if len(set) == 0 {
+			delete(h.stateConns, p)
+		}
+	}
+	h.inboundMu.Unlock()
+}
+
+func (h *Host) shutSessionStateConns(p PeerID, sess *ctrlSession) {
+	h.inboundMu.Lock()
+	var conns []net.Conn
+	if set := h.stateConns[p]; set != nil {
+		for c, entry := range set {
+			if sess == nil || entry.sess == sess {
+				conns = append(conns, c)
+				delete(set, c)
+			}
+		}
+		if len(set) == 0 {
+			delete(h.stateConns, p)
+		}
+	}
+	h.inboundMu.Unlock()
+	for _, c := range conns {
+		resetConn(c)
+	}
+}
+
+func (h *Host) markStateConnTrusted(p PeerID, sess *ctrlSession, c net.Conn) bool {
+	if sess == nil || sess.isClosed() {
+		return false
+	}
+	h.inboundMu.Lock()
+	if h.inboundClosed || sess.isClosed() {
+		h.inboundMu.Unlock()
+		return false
+	}
+	set := h.stateConns[p]
+	entry, ok := set[c]
+	if !ok || entry.sess != sess {
+		h.inboundMu.Unlock()
+		return false
+	}
+	entry.requireTrust = true
+	set[c] = entry
+	h.inboundMu.Unlock()
+	return true
+}
+
+func (h *Host) shutTrusted(p PeerID) {
+	h.inboundMu.Lock()
+	set := h.inbound[p]
+	delete(h.inbound, p)
+	var conns []net.Conn
+	if stateSet := h.stateConns[p]; stateSet != nil {
+		for c, entry := range stateSet {
+			if entry.requireTrust {
+				conns = append(conns, c)
+				delete(stateSet, c)
+			}
+		}
+		if len(stateSet) == 0 {
+			delete(h.stateConns, p)
+		}
+	}
+	h.inboundMu.Unlock()
+	for s := range set {
+		_ = s.Reset()
+	}
+	for _, c := range conns {
+		resetConn(c)
+	}
+}
+
+func (h *Host) shutInbound(p PeerID) {
+	h.inboundMu.Lock()
+	set := h.inbound[p]
+	delete(h.inbound, p)
+	stateSet := h.stateConns[p]
+	delete(h.stateConns, p)
+	h.inboundMu.Unlock()
+	for s := range set {
+		_ = s.Reset()
+	}
+	for c := range stateSet {
+		resetConn(c)
+	}
+}
+
+func (h *Host) acceptControlLoop() {
+	defer h.acceptWG.Done()
+	for {
+		conn, err := h.ctrlLn.Accept()
+		if err != nil {
+			return
+		}
+		h.sessionWG.Add(1)
+		go func(c net.Conn) {
+			defer h.sessionWG.Done()
+			info, ok := ivnp.ConnInfo(c)
+			if !ok {
+				_ = c.Close()
+				return
+			}
+			host, _, err := net.SplitHostPort(info.RemoteAddr.String())
+			if err != nil {
+				_ = c.Close()
+				return
+			}
+			remote, err := ParsePeerID(host)
+			if err != nil {
+				_ = c.Close()
+				return
+			}
+			if _, err := h.installControl(remote, c, false); err != nil {
+				_ = c.Close()
+			}
+		}(conn)
+	}
+}
+
+func (h *Host) acceptStateLoop() {
+	defer h.acceptWG.Done()
+	for {
+		conn, err := h.stateLn.Accept()
+		if err != nil {
+			return
+		}
+		h.sessionWG.Add(1)
+		go func(c net.Conn) {
+			defer h.sessionWG.Done()
+			h.handleStateConn(c)
+		}(conn)
+	}
+}
+
+func (h *Host) handleStateConn(conn net.Conn) {
+	resetAndClose := func() { resetConn(conn) }
+	info, ok := ivnp.ConnInfo(conn)
+	if !ok {
+		resetAndClose()
+		return
+	}
+	host, _, err := net.SplitHostPort(info.RemoteAddr.String())
+	if err != nil {
+		resetAndClose()
+		return
+	}
+	remote, err := ParsePeerID(host)
+	if err != nil {
+		resetAndClose()
+		return
+	}
+	sess := h.getControl(remote)
+	if sess == nil || sess.isClosed() {
+		resetAndClose()
+		return
+	}
+	// Bound concurrent inbound state streams per peer session separately from
+	// handlerSem so portState traffic cannot starve frameAccessReq.
+	select {
+	case sess.stateSem <- struct{}{}:
+		defer func() { <-sess.stateSem }()
+	default:
+		resetAndClose()
+		return
+	}
+	if !h.registerStateConn(remote, sess, false, conn) {
+		resetAndClose()
+		return
+	}
+	defer func() {
+		h.unregisterStateConn(remote, conn)
+		_ = conn.Close()
+	}()
+	if h.getControl(remote) != sess || sess.isClosed() {
+		resetAndClose()
+		return
+	}
+	p, ok := h.trust.getForSession(remote, sess)
+	if !ok {
+		arrCtx, arrCancel := context.WithCancel(h.ctx)
+		arrDone := make(chan struct{})
+		go func() {
+			select {
+			case <-sess.closed:
+				arrCancel()
+			case <-arrDone:
+			}
+		}()
+		_, _ = h.trust.arrived(arrCtx, remote)
+		close(arrDone)
+		arrCancel()
+		p, ok = h.trust.getForSession(remote, sess)
+	}
+	if ok && !(p.Trusts || p.TrustedBy) {
+		// A mid-session Reconsider() trust grant sends frameTrustFinal on
+		// portControl right before dialing portState. If an inbound trust
+		// re-introduction is already awaiting its frameTrustFinal on this
+		// control session, wait briefly for it to apply before rejecting.
+		if waitCh := sess.pendingTrustDone(); waitCh != nil {
+			timer := time.NewTimer(500 * time.Millisecond)
+			select {
+			case <-waitCh:
+			case <-sess.closed:
+			case <-h.ctx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
+			p, ok = h.trust.getForSession(remote, sess)
+		}
+	}
+	if !ok || !(p.Trusts || p.TrustedBy) || h.getControl(remote) != sess || sess.isClosed() {
+		resetAndClose()
+		return
+	}
+	if p.Trusts {
+		if !h.markStateConnTrusted(remote, sess, conn) {
+			resetAndClose()
+			return
+		}
+		if cur, ok := h.trust.getForSession(remote, sess); !ok || !cur.Trusts || h.getControl(remote) != sess || sess.isClosed() {
+			resetAndClose()
+			return
+		}
+	}
+	// Acquire the global state stream semaphore AFTER trust settles, isolating
+	// locally trusted peers from untrusted (!Trusts && TrustedBy) peers so
+	// unsettled or self-declared Sybils cannot exhaust trusted state delivery.
+	globalSem := h.stateSem
+	if !p.Trusts {
+		globalSem = h.untrustedStateSem
+	}
+	if globalSem != nil {
+		select {
+		case globalSem <- struct{}{}:
+			defer func() { <-globalSem }()
+		default:
+			resetAndClose()
+			return
+		}
+	}
+	limit := uint32(maxStateBytes)
+	if !p.Trusts {
+		limit = maxUntrustedStateBytes
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(trustTimeout))
+	var hdr [12]byte
+	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
+		return
+	}
+	seq := binary.BigEndian.Uint64(hdr[0:8])
+	size := binary.BigEndian.Uint32(hdr[8:12])
+	if size > limit {
+		resetAndClose()
+		return
+	}
+	var payload []byte
+	if size > 0 {
+		if p.Trusts {
+			_ = conn.SetReadDeadline(time.Now().Add(trustedStateReadTimeout))
+		}
+		// Read progressively without eager make([]byte, size) so a 12-byte
+		// header cannot trigger an 8 MiB pre-allocation DoS.
+		var buf bytes.Buffer
+		if _, err := io.Copy(&buf, io.LimitReader(conn, int64(size))); err != nil {
+			return
+		}
+		if uint64(buf.Len()) != uint64(size) {
+			return
+		}
+		payload = buf.Bytes()
+	}
+	if h.getControl(remote) != sess || sess.isClosed() {
+		resetAndClose()
+		return
+	}
+	p, ok = h.trust.getForSession(remote, sess)
+	if !ok || !(p.Trusts || p.TrustedBy) {
+		resetAndClose()
+		return
+	}
+	if !p.Trusts && uint64(len(payload)) > maxUntrustedStateBytes {
+		resetAndClose()
+		return
+	}
+	sess.enqueueState(stateEnvelope{seq: seq, data: payload})
+}
+
+func (h *Host) acceptMakoLoop() {
+	defer h.acceptWG.Done()
+	for {
+		conn, err := h.makoLn.Accept()
+		if err != nil {
+			return
+		}
+		h.sessionWG.Add(1)
+		go func(c net.Conn) {
+			defer h.sessionWG.Done()
+			h.handleMakoConn(c)
+		}(conn)
+	}
+}
+
+func (h *Host) handleMakoConn(conn net.Conn) {
+	info, ok := ivnp.ConnInfo(conn)
+	if !ok {
+		_ = conn.Close()
+		return
+	}
+	host, _, err := net.SplitHostPort(info.RemoteAddr.String())
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	remote, err := ParsePeerID(host)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	s := &Stream{Conn: conn, remote: remote}
+	s.onClose = func() { h.unregisterInbound(remote, s) }
+	if h.getControl(remote) == nil {
+		_ = s.Reset()
+		return
+	}
+	if p, ok := h.trust.arrived(h.ctx, remote); !ok || !p.Trusts {
+		_ = s.Reset()
+		return
+	}
+	h.handlersMu.RLock()
+	fn := h.streamHandler
+	h.handlersMu.RUnlock()
+	if fn == nil {
+		_ = s.Reset()
+		return
+	}
+	if !h.registerInbound(remote, s) {
+		_ = s.Reset()
+		return
+	}
+	// Re-check trust and control session after registration so a concurrent
+	// revoke or control drop cannot race past shutInbound.
+	if h.getControl(remote) == nil || !h.trust.trusts(remote) {
+		_ = s.Reset()
+		return
+	}
+	fn(s)
+}
+
+// AddrsAt returns the host:port address for ip and port.
+func AddrsAt(ip string, port int) []string {
+	return []string{net.JoinHostPort(ip, strconv.Itoa(port))}
+}
+
+// AddrsOf validates addr (host:port) and returns its normalized host:port slice.
+func AddrsOf(addr string) ([]string, error) {
+	host, p, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.Atoi(p)
+	if err != nil || port < 0 || port > 65535 {
+		return nil, fmt.Errorf("p2p: invalid port in %q", addr)
+	}
+	return []string{net.JoinHostPort(host, strconv.Itoa(port))}, nil
+}

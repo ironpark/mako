@@ -4952,6 +4952,104 @@ func (x *SyncPluginDB) GetBundle() *PluginSyncBundle {
 	return nil
 }
 
+// JSCacheRequest queries the local daemon's compiled JS cache. Clearing
+// invalidates the shared runtime handle before returning the remaining size.
+type JSCacheRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Clear         bool                   `protobuf:"varint,1,opt,name=clear,proto3" json:"clear,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JSCacheRequest) Reset() {
+	*x = JSCacheRequest{}
+	mi := &file_mako_v2_plugins_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JSCacheRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JSCacheRequest) ProtoMessage() {}
+
+func (x *JSCacheRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_plugins_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JSCacheRequest.ProtoReflect.Descriptor instead.
+func (*JSCacheRequest) Descriptor() ([]byte, []int) {
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *JSCacheRequest) GetClear() bool {
+	if x != nil {
+		return x.Clear
+	}
+	return false
+}
+
+type JSCacheResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SizeBytes     int64                  `protobuf:"varint,1,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	FreedBytes    int64                  `protobuf:"varint,2,opt,name=freed_bytes,json=freedBytes,proto3" json:"freed_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JSCacheResult) Reset() {
+	*x = JSCacheResult{}
+	mi := &file_mako_v2_plugins_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JSCacheResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JSCacheResult) ProtoMessage() {}
+
+func (x *JSCacheResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_plugins_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JSCacheResult.ProtoReflect.Descriptor instead.
+func (*JSCacheResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *JSCacheResult) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *JSCacheResult) GetFreedBytes() int64 {
+	if x != nil {
+		return x.FreedBytes
+	}
+	return 0
+}
+
 var File_mako_v2_plugins_proto protoreflect.FileDescriptor
 
 const file_mako_v2_plugins_proto_rawDesc = "" +
@@ -5427,7 +5525,14 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\x06digest\x18\x01 \x01(\fR\x06digest\x123\n" +
 	"\abuckets\x18\x02 \x03(\v2\x19.mako.v2.PluginSyncBucketR\abuckets\"A\n" +
 	"\fSyncPluginDB\x121\n" +
-	"\x06bundle\x18\x01 \x01(\v2\x19.mako.v2.PluginSyncBundleR\x06bundleB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x06bundle\x18\x01 \x01(\v2\x19.mako.v2.PluginSyncBundleR\x06bundle\"&\n" +
+	"\x0eJSCacheRequest\x12\x14\n" +
+	"\x05clear\x18\x01 \x01(\bR\x05clear\"O\n" +
+	"\rJSCacheResult\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x01 \x01(\x03R\tsizeBytes\x12\x1f\n" +
+	"\vfreed_bytes\x18\x02 \x01(\x03R\n" +
+	"freedBytesB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_plugins_proto_rawDescOnce sync.Once
@@ -5441,7 +5546,7 @@ func file_mako_v2_plugins_proto_rawDescGZIP() []byte {
 	return file_mako_v2_plugins_proto_rawDescData
 }
 
-var file_mako_v2_plugins_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
+var file_mako_v2_plugins_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_mako_v2_plugins_proto_goTypes = []any{
 	(*ListPlugins)(nil),                  // 0: mako.v2.ListPlugins
 	(*Plugins)(nil),                      // 1: mako.v2.Plugins
@@ -5490,9 +5595,11 @@ var file_mako_v2_plugins_proto_goTypes = []any{
 	(*PluginSyncBucket)(nil),             // 44: mako.v2.PluginSyncBucket
 	(*PluginSyncBundle)(nil),             // 45: mako.v2.PluginSyncBundle
 	(*SyncPluginDB)(nil),                 // 46: mako.v2.SyncPluginDB
-	nil,                                  // 47: mako.v2.PluginSetting.ScopedValuesEntry
-	nil,                                  // 48: mako.v2.BlockEvent.ValuesEntry
-	(*HLC)(nil),                          // 49: mako.v2.HLC
+	(*JSCacheRequest)(nil),               // 47: mako.v2.JSCacheRequest
+	(*JSCacheResult)(nil),                // 48: mako.v2.JSCacheResult
+	nil,                                  // 49: mako.v2.PluginSetting.ScopedValuesEntry
+	nil,                                  // 50: mako.v2.BlockEvent.ValuesEntry
+	(*HLC)(nil),                          // 51: mako.v2.HLC
 }
 var file_mako_v2_plugins_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.Plugins.plugins:type_name -> mako.v2.PluginInfo
@@ -5509,11 +5616,11 @@ var file_mako_v2_plugins_proto_depIdxs = []int32{
 	9,  // 11: mako.v2.PluginInspection.watchers:type_name -> mako.v2.PluginWatcherInspection
 	10, // 12: mako.v2.PluginInspection.jobs:type_name -> mako.v2.PluginJobInspection
 	7,  // 13: mako.v2.PluginSubscriptionInspection.filter:type_name -> mako.v2.PluginSubscriptionFilter
-	47, // 14: mako.v2.PluginSetting.scoped_values:type_name -> mako.v2.PluginSetting.ScopedValuesEntry
+	49, // 14: mako.v2.PluginSetting.scoped_values:type_name -> mako.v2.PluginSetting.ScopedValuesEntry
 	19, // 15: mako.v2.PluginDone.open:type_name -> mako.v2.PluginOpen
 	23, // 16: mako.v2.BlockUpdate.tree:type_name -> mako.v2.UiNode
 	36, // 17: mako.v2.BlockUpdate.ops:type_name -> mako.v2.UiOp
-	48, // 18: mako.v2.BlockEvent.values:type_name -> mako.v2.BlockEvent.ValuesEntry
+	50, // 18: mako.v2.BlockEvent.values:type_name -> mako.v2.BlockEvent.ValuesEntry
 	23, // 19: mako.v2.UiNode.children:type_name -> mako.v2.UiNode
 	28, // 20: mako.v2.UiNode.series:type_name -> mako.v2.UiSeries
 	29, // 21: mako.v2.UiNode.graph_nodes:type_name -> mako.v2.UiGraphNode
@@ -5534,7 +5641,7 @@ var file_mako_v2_plugins_proto_depIdxs = []int32{
 	23, // 36: mako.v2.UiOp.node:type_name -> mako.v2.UiNode
 	39, // 37: mako.v2.AgentBlocks.blocks:type_name -> mako.v2.AgentBlock
 	42, // 38: mako.v2.Panels.panels:type_name -> mako.v2.Panel
-	49, // 39: mako.v2.PluginSyncRow.clock:type_name -> mako.v2.HLC
+	51, // 39: mako.v2.PluginSyncRow.clock:type_name -> mako.v2.HLC
 	43, // 40: mako.v2.PluginSyncBucket.rows:type_name -> mako.v2.PluginSyncRow
 	44, // 41: mako.v2.PluginSyncBundle.buckets:type_name -> mako.v2.PluginSyncBucket
 	45, // 42: mako.v2.SyncPluginDB.bundle:type_name -> mako.v2.PluginSyncBundle
@@ -5558,7 +5665,7 @@ func file_mako_v2_plugins_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_plugins_proto_rawDesc), len(file_mako_v2_plugins_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   49,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -276,6 +276,8 @@ type Envelope struct {
 	//	*Envelope_TriggerClientAction
 	//	*Envelope_TriggerClientActionResult
 	//	*Envelope_ClientActionRegistered
+	//	*Envelope_JsCacheRequest
+	//	*Envelope_JsCacheResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2438,6 +2440,24 @@ func (x *Envelope) GetClientActionRegistered() *ClientActionRegistered {
 	return nil
 }
 
+func (x *Envelope) GetJsCacheRequest() *JSCacheRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_JsCacheRequest); ok {
+			return x.JsCacheRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetJsCacheResult() *JSCacheResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_JsCacheResult); ok {
+			return x.JsCacheResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -3429,6 +3449,14 @@ type Envelope_ClientActionRegistered struct {
 	ClientActionRegistered *ClientActionRegistered `protobuf:"bytes,299,opt,name=client_action_registered,json=clientActionRegistered,proto3,oneof"`
 }
 
+type Envelope_JsCacheRequest struct {
+	JsCacheRequest *JSCacheRequest `protobuf:"bytes,300,opt,name=js_cache_request,json=jsCacheRequest,proto3,oneof"`
+}
+
+type Envelope_JsCacheResult struct {
+	JsCacheResult *JSCacheResult `protobuf:"bytes,301,opt,name=js_cache_result,json=jsCacheResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -3897,6 +3925,10 @@ func (*Envelope_TriggerClientActionResult) isEnvelope_Body() {}
 
 func (*Envelope_ClientActionRegistered) isEnvelope_Body() {}
 
+func (*Envelope_JsCacheRequest) isEnvelope_Body() {}
+
+func (*Envelope_JsCacheResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3966,7 +3998,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xd1z\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x1amako/v2/acp_discover.proto\x1a\x15mako/v2/actions.proto\x1a\x12mako/v2/chat.proto\x1a\x1cmako/v2/client_actions.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x14mako/v2/doctor.proto\x1a\x13mako/v2/files.proto\x1a\x15mako/v2/forward.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x12mako/v2/open.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xda{\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -4232,7 +4264,9 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x11connected_clients\x18\xa8\x02 \x01(\v2\x19.mako.v2.ConnectedClientsH\x00R\x10connectedClients\x12S\n" +
 	"\x15trigger_client_action\x18\xa9\x02 \x01(\v2\x1c.mako.v2.TriggerClientActionH\x00R\x13triggerClientAction\x12f\n" +
 	"\x1ctrigger_client_action_result\x18\xaa\x02 \x01(\v2\".mako.v2.TriggerClientActionResultH\x00R\x19triggerClientActionResult\x12\\\n" +
-	"\x18client_action_registered\x18\xab\x02 \x01(\v2\x1f.mako.v2.ClientActionRegisteredH\x00R\x16clientActionRegisteredB\x06\n" +
+	"\x18client_action_registered\x18\xab\x02 \x01(\v2\x1f.mako.v2.ClientActionRegisteredH\x00R\x16clientActionRegistered\x12D\n" +
+	"\x10js_cache_request\x18\xac\x02 \x01(\v2\x17.mako.v2.JSCacheRequestH\x00R\x0ejsCacheRequest\x12A\n" +
+	"\x0fjs_cache_result\x18\xad\x02 \x01(\v2\x16.mako.v2.JSCacheResultH\x00R\rjsCacheResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01J\x06\b\xe3\x01\x10\xe4\x01J\x06\b\xe4\x01\x10\xe5\x01R\x06gossipR\frun_templateR\x0ftemplate_resultR\x14migrate_meta_promptsR\x1cmeta_prompt_migration_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -4488,6 +4522,8 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*TriggerClientAction)(nil),           // 232: mako.v2.TriggerClientAction
 	(*TriggerClientActionResult)(nil),     // 233: mako.v2.TriggerClientActionResult
 	(*ClientActionRegistered)(nil),        // 234: mako.v2.ClientActionRegistered
+	(*JSCacheRequest)(nil),                // 235: mako.v2.JSCacheRequest
+	(*JSCacheResult)(nil),                 // 236: mako.v2.JSCacheResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -4724,11 +4760,13 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	232, // 231: mako.v2.Envelope.trigger_client_action:type_name -> mako.v2.TriggerClientAction
 	233, // 232: mako.v2.Envelope.trigger_client_action_result:type_name -> mako.v2.TriggerClientActionResult
 	234, // 233: mako.v2.Envelope.client_action_registered:type_name -> mako.v2.ClientActionRegistered
-	234, // [234:234] is the sub-list for method output_type
-	234, // [234:234] is the sub-list for method input_type
-	234, // [234:234] is the sub-list for extension type_name
-	234, // [234:234] is the sub-list for extension extendee
-	0,   // [0:234] is the sub-list for field type_name
+	235, // 234: mako.v2.Envelope.js_cache_request:type_name -> mako.v2.JSCacheRequest
+	236, // 235: mako.v2.Envelope.js_cache_result:type_name -> mako.v2.JSCacheResult
+	236, // [236:236] is the sub-list for method output_type
+	236, // [236:236] is the sub-list for method input_type
+	236, // [236:236] is the sub-list for extension type_name
+	236, // [236:236] is the sub-list for extension extendee
+	0,   // [0:236] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -4996,6 +5034,8 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_TriggerClientAction)(nil),
 		(*Envelope_TriggerClientActionResult)(nil),
 		(*Envelope_ClientActionRegistered)(nil),
+		(*Envelope_JsCacheRequest)(nil),
+		(*Envelope_JsCacheResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

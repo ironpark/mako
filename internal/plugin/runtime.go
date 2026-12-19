@@ -90,7 +90,7 @@ func jsCacheDir(cacheDir string) string {
 	if cacheDir == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(cacheDir), "_qngg")
+	return qnggcache.Dir(filepath.Dir(cacheDir))
 }
 
 func sharedJSCache(dir string) (qngg.Cache, error) {

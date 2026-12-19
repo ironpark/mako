@@ -383,3 +383,24 @@ func FuzzExtractLivePastePlaceholder(f *testing.F) {
 		}
 	})
 }
+
+func FuzzLiveScreenLineEndings(f *testing.F) {
+	f.Add("> prompt\n\nanswer\n⠋ Thinking…\n")
+	f.Add("\n \n")
+	f.Fuzz(func(t *testing.T, screen string) {
+		if len(screen) > 4096 || strings.ContainsRune(screen, '\r') {
+			t.Skip()
+		}
+		a := new(Agent)
+		snapshot := func(s string) []string {
+			count, prompt := a.ExtractTurn(s)
+			return []string{fmt.Sprint(count), prompt, a.ExtractLive(s, ""), a.ExtractBaseline(s), a.ExtractStatus(s), a.ExtractActivity(s)}
+		}
+		want := snapshot(screen)
+		for _, sep := range []string{"\r\n", "\r"} {
+			if got := snapshot(strings.ReplaceAll(screen, "\n", sep)); !slices.Equal(got, want) {
+				t.Fatalf("line ending %q: %q vs %q", sep, got, want)
+			}
+		}
+	})
+}

@@ -4,14 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/ironpark/mako/internal/sys/qnggcache/disk"
 )
 
 func TestGetSizeEvictAndClear(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "_qngg")
 
-	if got := disk.Size(dir); got != 0 {
+	if got, err := Size(dir); err != nil || got != 0 {
 		t.Fatalf("Size(missing) = %d, want 0", got)
 	}
 	c1, err := Get(dir)
@@ -23,7 +21,7 @@ func TestGetSizeEvictAndClear(t *testing.T) {
 	if err := os.WriteFile(art, make([]byte, 4096), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if sz := disk.Size(dir); sz < 4096 {
+	if sz, err := Size(dir); err != nil || sz < 4096 {
 		t.Fatalf("Size = %d, want >= 4096", sz)
 	}
 
@@ -39,21 +37,25 @@ func TestGetSizeEvictAndClear(t *testing.T) {
 		t.Fatalf("Evict removed disk artifact: %v", err)
 	}
 
+	before, err := Get(dir)
+	if err != nil || before == c1 {
+		t.Fatal("expected a new handle after eviction")
+	}
 	// Clear deletes disk artifacts and reports freed bytes.
-	freed, err := disk.Clear(dir)
+	freed, err := Clear(dir)
 	if err != nil {
 		t.Fatalf("Clear: %v", err)
 	}
 	if freed < 4096 {
 		t.Fatalf("freed = %d, want >= 4096", freed)
 	}
-	if sz := disk.Size(dir); sz != 0 {
+	if sz, err := Size(dir); err != nil || sz != 0 {
 		t.Fatalf("Size after Clear = %d, want 0", sz)
 	}
 
 	// Subsequent Get recreates a working cache with a fresh HMAC key.
 	c3, err := Get(dir)
-	if err != nil || c3 == nil {
+	if err != nil || c3 == nil || c3 == before {
 		t.Fatalf("Get after Clear: %v", err)
 	}
 }

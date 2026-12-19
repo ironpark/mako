@@ -1223,3 +1223,31 @@ func TestResolvePluginScopeFolder(t *testing.T) {
 		t.Fatalf("invalid folder scope = %+v, want global fallback", bad)
 	}
 }
+
+func TestJSCacheOverTheSocket(t *testing.T) {
+	d := meshDaemon(t, "a")
+	c := dialDaemon(t, d)
+	dir := d.jsCacheDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(dir, "test.aot")
+	if err := os.WriteFile(artifact, make([]byte, 4096), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	before, err := c.JSCache(ctx, false)
+	if err != nil || before.GetSizeBytes() < 4096 || before.GetFreedBytes() != 0 {
+		t.Fatalf("query = %v, %v", before, err)
+	}
+	// Bundled plugins can populate their cache between the two requests.
+	// The test artifact must be counted and deleted even when that happens.
+	after, err := c.JSCache(ctx, true)
+	if err != nil || after.GetFreedBytes() < 4096 {
+		t.Fatalf("clear = %v, %v", after, err)
+	}
+	if _, err := os.Stat(artifact); !os.IsNotExist(err) {
+		t.Fatalf("artifact after clear: %v", err)
+	}
+}

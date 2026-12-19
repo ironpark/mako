@@ -26,6 +26,8 @@ func IsOrchestratorModel(model string) bool {
 		strings.HasPrefix(m, "gemini-pro-orchestrator")
 }
 
+func (*Agent) IsOrchestratorModel(model string) bool { return IsOrchestratorModel(model) }
+
 // IsEligibleOrchestratorPlanner reports whether a catalog base model ID is
 // eligible for agy's Orchestrator Planner role (Gemini Neon, Gemini Carbon,
 // Claude Opus).

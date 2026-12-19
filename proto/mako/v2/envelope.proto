@@ -387,6 +387,8 @@ message Envelope {
     TriggerClientAction trigger_client_action = 297;
     TriggerClientActionResult trigger_client_action_result = 298;
     ClientActionRegistered client_action_registered = 299;
+    JSCacheRequest js_cache_request = 300;
+    JSCacheResult js_cache_result = 301;
   }
 }
 

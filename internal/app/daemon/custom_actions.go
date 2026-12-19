@@ -54,14 +54,13 @@ func (d *Daemon) actionsEngine() *customactions.Engine {
 		return d.customActions
 	}
 	dir := d.customActionsDir()
-	var scriptPath, cacheDir string
+	var scriptPath string
 	if dir != "" {
 		scriptPath = filepath.Join(dir, "actions.js")
-		cacheDir = filepath.Join(dir, "plugin-data", ".compiled", "_qngg")
 	}
 	d.customActions = customactions.New(customactions.Config{
 		ScriptPath: scriptPath,
-		CacheDir:   cacheDir,
+		CacheDir:   d.jsCacheDir(),
 		Host:       daemonCustomActionsHost{d: d},
 		Logger:     d.log,
 		OnChange: func() {
