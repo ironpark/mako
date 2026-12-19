@@ -40,12 +40,6 @@ func (*Agent) ModeStepsFor(kc agent.KeymapContext) [][]byte {
 	return steps
 }
 
-// ModeKeyFor resolves Codex TUI's mode-cycling shortcut from user and project
-// config.toml, returning nil when explicitly unbound.
-func (a *Agent) ModeKeyFor(kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.ModeStepsFor(kc))
-}
-
 // ModeFallbackCommand falls back to Codex TUI's /plan slash command when
 // Shift+Tab is unbound and the requested target mode is "plan".
 func (*Agent) ModeFallbackCommand(targetMode string, _ agent.KeymapContext) string {

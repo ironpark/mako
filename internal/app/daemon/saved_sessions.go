@@ -991,9 +991,7 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 	}
 	env := transcript.Env(os.Environ(), launch.Env)
 	if isSwitching(ctx) {
-		if fl, hasFresh := driver.(agent.FreshLauncher); hasFresh {
-			launch.Command = fl.Fresh(launch.Command)
-		}
+		launch.Command = native.Fresh(launch.Command)
 		conversationID, transcriptPath = "", ""
 	}
 	if conversationID == "" {

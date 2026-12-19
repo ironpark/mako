@@ -248,7 +248,7 @@ func cleanSwitchArgs(agentName string, args []string) []string {
 	if len(args) == 0 {
 		return nil
 	}
-	if fl, ok := agentreg.As[agent.FreshLauncher](agentName); ok {
+	if fl, ok := agentreg.As[agent.Launcher](agentName); ok {
 		cleaned := fl.Fresh(append([]string{agentName}, args...))
 		if len(cleaned) <= 1 {
 			return nil

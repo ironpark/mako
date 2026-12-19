@@ -37,7 +37,6 @@ func (s *Session) recall() {
 		return
 	}
 	kr, hasKeymap := r.(agent.KeymapRecaller)
-	ksr, hasStepKeymap := r.(agent.KeymapStepRecaller)
 	kc := s.KeymapContext()
 	for range recallSteps {
 		screen, seen, ok := s.recallScreen()
@@ -45,17 +44,10 @@ func (s *Session) recall() {
 			return
 		}
 		var steps [][]byte
-		switch {
-		case hasStepKeymap:
-			steps = ksr.RecallStepsFor(screen, kc)
-		case hasKeymap:
-			if keys := kr.RecallFor(screen, kc); len(keys) > 0 {
-				steps = [][]byte{keys}
-			}
-		default:
-			if keys := r.Recall(screen); len(keys) > 0 {
-				steps = [][]byte{keys}
-			}
+		if hasKeymap {
+			steps = kr.RecallStepsFor(screen, kc)
+		} else if keys := r.Recall(screen); len(keys) > 0 {
+			steps = [][]byte{keys}
 		}
 		if len(steps) == 0 {
 			return

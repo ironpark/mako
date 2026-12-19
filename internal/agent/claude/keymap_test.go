@@ -35,15 +35,15 @@ func TestClaudeKeymapDefaultsAndTerminalModeFallback(t *testing.T) {
 	a := New()
 	legacyKC := agent.KeymapContext{Env: env}
 
-	if got := a.ModeKeyFor(legacyKC); string(got) != "\x1b[Z" {
+	if got := agent.ModeKeyFor(a, legacyKC); string(got) != "\x1b[Z" {
 		t.Fatalf("default ModeKeyFor = %q, want \\x1b[Z", got)
 	}
-	if got := a.InterruptFor(legacyKC); string(got) != "\x1b" {
+	if got := agent.InterruptFor(a, legacyKC); string(got) != "\x1b" {
 		t.Fatalf("default InterruptFor = %q, want \\x1b", got)
 	}
 
 	// Queue defaults to multi-chord Ctrl+X Enter (\x18\r).
-	queueBytes, err := a.SubmitKeys(agent.SubmitQueue, legacyKC)
+	queueBytes, err := agent.SubmitKeys(a, agent.SubmitQueue, legacyKC)
 	if err != nil || string(queueBytes) != "\x18\r" {
 		t.Fatalf("default SubmitQueue = (%q, %v), want \\x18\\r", queueBytes, err)
 	}
@@ -59,7 +59,7 @@ func TestClaudeKeymapDefaultsAndTerminalModeFallback(t *testing.T) {
 			return agent.LegacyEncodeTokens(names)
 		},
 	}
-	steerLegacy, err := a.SubmitKeys(agent.SubmitSteer, collapsedLegacyKC)
+	steerLegacy, err := agent.SubmitKeys(a, agent.SubmitSteer, collapsedLegacyKC)
 	if err != nil || string(steerLegacy) != "\x18\x13" {
 		t.Fatalf("legacy SubmitSteer = (%q, %v), want \\x18\\x13", steerLegacy, err)
 	}
@@ -74,7 +74,7 @@ func TestClaudeKeymapDefaultsAndTerminalModeFallback(t *testing.T) {
 			return agent.LegacyEncodeTokens(names)
 		},
 	}
-	steerKitty, err := a.SubmitKeys(agent.SubmitSteer, kittyKC)
+	steerKitty, err := agent.SubmitKeys(a, agent.SubmitSteer, kittyKC)
 	if err != nil || string(steerKitty) != "\x1b[13;5u" {
 		t.Fatalf("kitty SubmitSteer = (%q, %v), want \\x1b[13;5u", steerKitty, err)
 	}
@@ -129,7 +129,7 @@ func TestClaudeKeymapOverridesNullUnbindsAndTUIActions(t *testing.T) {
 	kc := agent.KeymapContext{Env: env}
 
 	// Unbound shift+tab returns nil and exposes /plan fallback command.
-	if got := a.ModeKeyFor(kc); got != nil {
+	if got := agent.ModeKeyFor(a, kc); got != nil {
 		t.Fatalf("unbound ModeKeyFor = %q, want nil", got)
 	}
 	if cmd := a.ModeFallbackCommand("plan", kc); cmd != "/plan" {
@@ -149,30 +149,30 @@ func TestClaudeKeymapOverridesNullUnbindsAndTUIActions(t *testing.T) {
 	}
 
 	// Unbound chat:cancel (escape) falls back to customized app:interrupt (ctrl+b = 0x02).
-	if got := a.InterruptFor(kc); !bytes.Equal(got, []byte{0x02}) {
+	if got := agent.InterruptFor(a, kc); !bytes.Equal(got, []byte{0x02}) {
 		t.Fatalf("InterruptFor fallback = %q, want \\x02 (Ctrl+B)", got)
 	}
 
 	// Custom multi-chord queue (Ctrl+K q) and steer (Ctrl+K s).
-	qBytes, err := a.SubmitKeys(agent.SubmitQueue, kc)
+	qBytes, err := agent.SubmitKeys(a, agent.SubmitQueue, kc)
 	if err != nil || string(qBytes) != "\x0bq" {
 		t.Fatalf("custom SubmitQueue = (%q, %v), want \\x0bq", qBytes, err)
 	}
-	sBytes, err := a.SubmitKeys(agent.SubmitSteer, kc)
+	sBytes, err := agent.SubmitKeys(a, agent.SubmitSteer, kc)
 	if err != nil || string(sBytes) != "\x0bs" {
 		t.Fatalf("custom SubmitSteer = (%q, %v), want \\x0bs", sBytes, err)
 	}
 
 	// RecallFor and SideQuestionDismissFor honor custom transcript and confirmation bindings.
 	transcriptScreen := "✻ Crunched for 36s · done 9:39 PM\n\n" + ruleLine + "\n  Showing detailed transcript · ctrl+o to toggle"
-	if got := a.RecallFor(transcriptScreen, kc); string(got) != "\x14" {
+	if got := agent.RecallFor(a, transcriptScreen, kc); string(got) != "\x14" {
 		t.Fatalf("RecallFor(transcript) = %q, want \\x14 (Ctrl+T)", got)
 	}
 	btwScreen := "  /btw quick check\n  All good.\n  c to copy · Esc to close"
-	if got := a.RecallFor(btwScreen, kc); string(got) != "\x07" {
+	if got := agent.RecallFor(a, btwScreen, kc); string(got) != "\x07" {
 		t.Fatalf("RecallFor(btw) = %q, want \\x07 (Ctrl+G)", got)
 	}
-	if got := a.SideQuestionDismissFor(btwScreen, kc); string(got) != "\x07" {
+	if got := agent.SideQuestionDismissFor(a, btwScreen, kc); string(got) != "\x07" {
 		t.Fatalf("SideQuestionDismissFor(btw) = %q, want \\x07 (Ctrl+G)", got)
 	}
 
@@ -194,7 +194,7 @@ func TestClaudeKeymapOverridesNullUnbindsAndTUIActions(t *testing.T) {
 
 	// Direct-SSH Remote=true and Env=nil must ignore user keybindings and return defaults.
 	remoteKC := agent.KeymapContext{Env: env, Remote: true}
-	if got := a.InterruptFor(remoteKC); string(got) != "\x1b" {
+	if got := agent.InterruptFor(a, remoteKC); string(got) != "\x1b" {
 		t.Fatalf("Remote InterruptFor = %q, want default \\x1b", got)
 	}
 	if got := a.Recall(btwScreen); string(got) != "\x1b" {
@@ -211,16 +211,16 @@ func TestClaudeKeymapOverridesNullUnbindsAndTUIActions(t *testing.T) {
   ]
 }`)
 	kcUnbound := agent.KeymapContext{Env: envAllUnbound}
-	if got := a.InterruptFor(kcUnbound); got != nil {
+	if got := agent.InterruptFor(a, kcUnbound); got != nil {
 		t.Fatalf("InterruptFor when both unbound = %q, want nil", got)
 	}
 	if !a.HasOverlayView(btwScreen) {
 		t.Fatal("HasOverlayView(btwScreen) = false when overlay keys unbound, want true")
 	}
-	if _, err := a.SubmitKeys(agent.SubmitQueue, kcUnbound); err == nil {
+	if _, err := agent.SubmitKeys(a, agent.SubmitQueue, kcUnbound); err == nil {
 		t.Fatal("expected error when chat:queueSubmit is unbound")
 	}
-	if _, err := a.SubmitKeys(agent.SubmitSteer, kcUnbound); err == nil {
+	if _, err := agent.SubmitKeys(a, agent.SubmitSteer, kcUnbound); err == nil {
 		t.Fatal("expected error when chat:sendNow is unbound")
 	}
 }
@@ -253,7 +253,7 @@ func TestClaudeKeymapContextPrecedenceAndCollapsedEnterGuard(t *testing.T) {
 	}
 
 	btwScreen := "  /btw quick check\n  All good.\n  c to copy · Esc to close"
-	if got := a.RecallFor(btwScreen, collapsedKC); string(got) != "\x1b" {
+	if got := agent.RecallFor(a, btwScreen, collapsedKC); string(got) != "\x1b" {
 		t.Fatalf("RecallFor(btw) with custom Chat chat:cancel = %q, want Confirmation default \\x1b", got)
 	}
 
@@ -266,7 +266,7 @@ func TestClaudeKeymapContextPrecedenceAndCollapsedEnterGuard(t *testing.T) {
 
 	// Collapsed Ctrl+Enter (\r) on chat:cycleMode must be skipped instead of returning \r,
 	// falling back to default Shift+Tab (\x1b[Z).
-	if got := a.ModeKeyFor(collapsedKC); string(got) != "\x1b[Z" {
+	if got := agent.ModeKeyFor(a, collapsedKC); string(got) != "\x1b[Z" {
 		t.Fatalf("ModeKeyFor with collapsed Ctrl+Enter = %q, want fallback \\x1b[Z", got)
 	}
 }

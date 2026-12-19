@@ -236,14 +236,8 @@ func (r *Runner) AskWithTimings(ctx, cleanupCtx context.Context, s *session.Sess
 
 	var seenOverlay bool
 	dismissSteps := func(scr string) [][]byte {
-		if kssq, ok := sq.(agent.KeymapStepSideQuestion); ok {
-			return kssq.SideQuestionDismissStepsFor(scr, s.KeymapContext())
-		}
 		if ksq, ok := sq.(agent.KeymapSideQuestion); ok {
-			if keys := ksq.SideQuestionDismissFor(scr, s.KeymapContext()); len(keys) > 0 {
-				return [][]byte{keys}
-			}
-			return nil
+			return ksq.SideQuestionDismissStepsFor(scr, s.KeymapContext())
 		}
 		if keys := sq.SideQuestionDismiss(scr); len(keys) > 0 {
 			return [][]byte{keys}

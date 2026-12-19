@@ -16,18 +16,13 @@ import (
 )
 
 var (
-	_ agent.KeymapModes            = (*Agent)(nil)
-	_ agent.KeymapStepModes        = (*Agent)(nil)
-	_ agent.KeymapRecaller         = (*Agent)(nil)
-	_ agent.KeymapStepRecaller     = (*Agent)(nil)
-	_ agent.OverlayDetector        = (*Agent)(nil)
-	_ agent.KeymapInterrupter      = (*Agent)(nil)
-	_ agent.KeymapStepInterrupter  = (*Agent)(nil)
-	_ agent.KeymapSideQuestion     = (*Agent)(nil)
-	_ agent.KeymapStepSideQuestion = (*Agent)(nil)
-	_ agent.QueueSteer             = (*Agent)(nil)
-	_ agent.QueueSteerSteps        = (*Agent)(nil)
-	_ agent.TUIActions             = (*Agent)(nil)
+	_ agent.KeymapModes        = (*Agent)(nil)
+	_ agent.KeymapRecaller     = (*Agent)(nil)
+	_ agent.OverlayDetector    = (*Agent)(nil)
+	_ agent.KeymapInterrupter  = (*Agent)(nil)
+	_ agent.KeymapSideQuestion = (*Agent)(nil)
+	_ agent.QueueSteer         = (*Agent)(nil)
+	_ agent.TUIActions         = (*Agent)(nil)
 )
 
 const (
@@ -608,11 +603,6 @@ func (*Agent) InterruptStepsFor(kc agent.KeymapContext) [][]byte {
 	return nil
 }
 
-// InterruptFor resolves Codex TUI's active turn interrupt shortcut (default Escape).
-func (a *Agent) InterruptFor(kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.InterruptStepsFor(kc))
-}
-
 // SubmitSteps resolves Codex TUI's mid-turn Queue (composer.queue, default Tab)
 // and Steer (composer.submit, default Enter) per-step key sequences.
 func (*Agent) SubmitSteps(mode agent.SubmitMode, kc agent.KeymapContext) ([][]byte, error) {
@@ -636,16 +626,6 @@ func (*Agent) SubmitSteps(mode agent.SubmitMode, kc agent.KeymapContext) ([][]by
 	default:
 		return nil, fmt.Errorf("unsupported submit mode %d", mode)
 	}
-}
-
-// SubmitKeys resolves Codex TUI's mid-turn Queue and Steer key sequences,
-// honoring user and project .codex/config.toml overrides.
-func (a *Agent) SubmitKeys(mode agent.SubmitMode, kc agent.KeymapContext) ([]byte, error) {
-	steps, err := a.SubmitSteps(mode, kc)
-	if err != nil {
-		return nil, err
-	}
-	return agent.JoinChordSteps(steps), nil
 }
 
 // TUIActions returns Codex TUI's resolved actions for the active session

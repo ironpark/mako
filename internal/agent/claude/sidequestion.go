@@ -258,13 +258,7 @@ func findClaudeBtwOverlay(screen string) (claudeBtwOverlay, bool) {
 // SideQuestionDismiss returns Escape only while Claude Code's `/btw` overlay
 // is currently visible on screen.
 func (a *Agent) SideQuestionDismiss(screen string) []byte {
-	return a.SideQuestionDismissFor(screen, agent.KeymapContext{})
-}
-
-// SideQuestionDismissFor resolves Claude Code's overlay dismiss shortcut
-// against kc's user keybindings and live terminal keyboard mode.
-func (a *Agent) SideQuestionDismissFor(screen string, kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.SideQuestionDismissStepsFor(screen, kc))
+	return agent.SideQuestionDismissFor(a, screen, agent.KeymapContext{})
 }
 
 // SideQuestionDismissStepsFor resolves Claude Code's overlay dismiss shortcut

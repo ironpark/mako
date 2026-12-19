@@ -35,13 +35,7 @@ var recallRules = detect.MustCompile([]detect.Rule{transcriptViewer, btwOverlay,
 // screen shown: out of its transcript, /btw overlay, or model picker, or toward
 // main in the agents' list, which is under the prompt box's lower rule.
 func (a *Agent) Recall(screen string) []byte {
-	return a.RecallFor(screen, agent.KeymapContext{})
-}
-
-// RecallFor resolves the key sequence that steps Claude Code back toward its
-// main prompt using kc's user keybindings and live terminal keyboard mode.
-func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.RecallStepsFor(screen, kc))
+	return agent.RecallFor(a, screen, agent.KeymapContext{})
 }
 
 // RecallStepsFor resolves per-step encoded chord slices that step Claude Code

@@ -15,7 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
-var _ agent.SidecarDeliverer = (*Agent)(nil)
+var _ agent.MessageDeliverer = (*Agent)(nil)
 
 var sidecarMu sync.Mutex
 

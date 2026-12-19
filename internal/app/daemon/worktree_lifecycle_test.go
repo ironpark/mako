@@ -1390,9 +1390,9 @@ session_close_cmd = "printf '%s\n' \"$MAKO_SESSION_ID\" >> '` + marker + `'"
 // fail preflight before stopping.
 func TestPromotionNormalizesResolvedFlagsAndForceFresh(t *testing.T) {
 	t.Run("flags_fresh_strips_resume_and_prompt", func(t *testing.T) {
-		fl, ok := agentreg.As[agent.FreshLauncher]("claude")
+		fl, ok := agentreg.As[agent.Launcher]("claude")
 		if !ok {
-			t.Fatal("claude driver does not implement FreshLauncher")
+			t.Fatal("claude driver does not implement Launcher")
 		}
 		got := fl.Fresh([]string{"claude", "--model", "opus", "--resume", "old-id", "--continue", "old prompt"})
 		want := []string{"claude", "--model", "opus"}
@@ -1400,9 +1400,9 @@ func TestPromotionNormalizesResolvedFlagsAndForceFresh(t *testing.T) {
 			t.Fatalf("claude Fresh = %v, want %v", got, want)
 		}
 
-		cfl, ok := agentreg.As[agent.FreshLauncher]("codex")
+		cfl, ok := agentreg.As[agent.Launcher]("codex")
 		if !ok {
-			t.Fatal("codex driver does not implement FreshLauncher")
+			t.Fatal("codex driver does not implement Launcher")
 		}
 		gotCx := cfl.Fresh([]string{"codex", "--model", "o3", "resume", "thread-9", "initial task"})
 		wantCx := []string{"codex", "--model", "o3"}

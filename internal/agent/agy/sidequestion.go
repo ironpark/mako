@@ -256,13 +256,7 @@ func (*Agent) SideQuestionExpand(screen string) []byte {
 
 // SideQuestionDismiss returns Escape only while agy's `/btw` overlay is visible.
 func (a *Agent) SideQuestionDismiss(screen string) []byte {
-	return a.SideQuestionDismissFor(screen, agent.KeymapContext{})
-}
-
-// SideQuestionDismissFor resolves agy's overlay dismiss shortcut against kc's
-// user keybindings and live terminal keyboard mode.
-func (a *Agent) SideQuestionDismissFor(screen string, kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.SideQuestionDismissStepsFor(screen, kc))
+	return agent.SideQuestionDismissFor(a, screen, agent.KeymapContext{})
 }
 
 // SideQuestionDismissStepsFor resolves agy's overlay dismiss shortcut as

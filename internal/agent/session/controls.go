@@ -465,12 +465,8 @@ func (s *Session) setMode(mode string) error {
 	km, hasKeymap := m.(agent.KeymapModes)
 	kc := s.KeymapContext()
 	var modeSteps [][]byte
-	if ksm, ok := m.(agent.KeymapStepModes); ok {
-		modeSteps = ksm.ModeStepsFor(kc)
-	} else if hasKeymap {
-		if b := km.ModeKeyFor(kc); len(b) > 0 {
-			modeSteps = [][]byte{b}
-		}
+	if hasKeymap {
+		modeSteps = km.ModeStepsFor(kc)
 	} else if b := m.ModeKey(); len(b) > 0 {
 		modeSteps = [][]byte{b}
 	}

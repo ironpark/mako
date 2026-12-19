@@ -54,17 +54,13 @@ type Launcher interface {
 	// Resume is command continuing conversation id: its settings kept, its
 	// prompt and the options that picked another conversation dropped.
 	Resume(command []string, id string) []string
+	// Fresh strips old conversation pickers and initial prompts while keeping
+	// runtime settings for a fresh handoff launch.
+	Fresh(command []string) []string
 	// Isolate is a flag that keeps the log's writer in the session's process
 	// tree, so a session binds without guessing; "" for none. Not every
 	// version of an agent need have it.
 	Isolate() string
-}
-
-// FreshLauncher is implemented by launchers that can strip old conversation
-// pickers and initial prompts while keeping runtime settings for a fresh
-// handoff launch.
-type FreshLauncher interface {
-	Fresh(command []string) []string
 }
 
 // Prompter gives a newly launched interactive agent its initial task.
@@ -892,12 +888,6 @@ type Tools interface {
 // varies with environment (e.g., SSH token file vs local OS keyring).
 type SignInDiagnoser interface {
 	SignInDiagnostic(env map[string]string) string
-}
-
-// SidecarDeliverer is an optional capability for drivers that receive Mako
-// messages pushed through a sidecar bridge (such as agy-sidecar).
-type SidecarDeliverer interface {
-	DeliverMessage(ctx context.Context, conversationID, title, text string, env map[string]string) error
 }
 
 // OneShotErrorClassifier is an optional capability for drivers that classify

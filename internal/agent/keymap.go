@@ -112,34 +112,30 @@ func (km KeymapContext) EncodeChord(chord string) ([]byte, error) {
 // keybinding can be customized or unbound in user config files.
 type KeymapModes interface {
 	Modes
-	// ModeKeyFor returns the encoded key sequence that cycles modes in km, or
-	// nil when mode cycling is unbound in the user's keymap.
-	ModeKeyFor(km KeymapContext) []byte
+	// ModeStepsFor returns the per-step encoded chord slices that cycle modes
+	// in km, or nil when mode cycling is unbound in the user's keymap.
+	ModeStepsFor(km KeymapContext) [][]byte
 	// ModeFallbackCommand returns a slash command that enters targetMode when
-	// ModeKeyFor is unbound (for example, "/plan" for "plan"), or "" if none.
+	// ModeStepsFor is unbound (for example, "/plan" for "plan"), or "" if none.
 	ModeFallbackCommand(targetMode string, km KeymapContext) string
 }
 
-// KeymapStepModes is an optional extension of KeymapModes that returns
-// per-step encoded chord slices so multi-step Escape-prefixed bindings honor
-// inter-step timing gaps.
-type KeymapStepModes interface {
-	KeymapModes
-	ModeStepsFor(km KeymapContext) [][]byte
+// ModeKeyFor returns the flattened key sequence that cycles modes on km.
+func ModeKeyFor(km KeymapModes, kc KeymapContext) []byte {
+	return JoinChordSteps(km.ModeStepsFor(kc))
 }
 
 // KeymapRecaller is an optional extension of Recaller that resolves overlay and
 // subagent navigation keys against the user's keymap and terminal keyboard mode.
 type KeymapRecaller interface {
 	Recaller
-	RecallFor(screen string, km KeymapContext) []byte
+	RecallStepsFor(screen string, km KeymapContext) [][]byte
 }
 
-// KeymapStepRecaller is an optional extension of KeymapRecaller that returns
-// per-step encoded chord slices.
-type KeymapStepRecaller interface {
-	KeymapRecaller
-	RecallStepsFor(screen string, km KeymapContext) [][]byte
+// RecallFor returns the flattened key sequence that steps back toward the main
+// prompt on kr.
+func RecallFor(kr KeymapRecaller, screen string, kc KeymapContext) []byte {
+	return JoinChordSteps(kr.RecallStepsFor(screen, kc))
 }
 
 // OverlayDetector is implemented by PTY drivers that can detect whether an
@@ -152,27 +148,14 @@ type OverlayDetector interface {
 // KeymapInterrupter is an optional capability for drivers whose interrupt /
 // cancel shortcut can be customized in user keybinding files.
 type KeymapInterrupter interface {
-	InterruptFor(km KeymapContext) []byte
-}
-
-// KeymapStepInterrupter is an optional extension of KeymapInterrupter that
-// returns per-step encoded chord slices.
-type KeymapStepInterrupter interface {
-	KeymapInterrupter
 	InterruptStepsFor(km KeymapContext) [][]byte
 }
 
 // InterruptStepsFor resolves the per-step terminal key sequence that interrupts
 // an active turn on driver d using km's environment and terminal keyboard mode.
 func InterruptStepsFor(d Driver, km KeymapContext) [][]byte {
-	if ksi, ok := d.(KeymapStepInterrupter); ok {
-		return ksi.InterruptStepsFor(km)
-	}
 	if ki, ok := d.(KeymapInterrupter); ok {
-		if b := ki.InterruptFor(km); len(b) > 0 {
-			return [][]byte{b}
-		}
-		return nil
+		return ki.InterruptStepsFor(km)
 	}
 	if i, ok := d.(Interrupter); ok {
 		if b := i.Interrupt(); len(b) > 0 {
@@ -196,14 +179,13 @@ func InterruptFor(d Driver, km KeymapContext) []byte {
 // overlay-dismiss shortcut against the user's keymap and terminal keyboard mode.
 type KeymapSideQuestion interface {
 	SideQuestion
-	SideQuestionDismissFor(screen string, km KeymapContext) []byte
+	SideQuestionDismissStepsFor(screen string, km KeymapContext) [][]byte
 }
 
-// KeymapStepSideQuestion is an optional extension of KeymapSideQuestion that
-// returns per-step encoded chord slices for overlay dismissal.
-type KeymapStepSideQuestion interface {
-	KeymapSideQuestion
-	SideQuestionDismissStepsFor(screen string, km KeymapContext) [][]byte
+// SideQuestionDismissFor returns the flattened key sequence that dismisses a
+// side-question overlay on ksq.
+func SideQuestionDismissFor(ksq KeymapSideQuestion, screen string, kc KeymapContext) []byte {
+	return JoinChordSteps(ksq.SideQuestionDismissStepsFor(screen, kc))
 }
 
 // SubmitMode selects how a prompt is submitted to an agent while a turn is active.
@@ -221,14 +203,16 @@ const (
 // QueueSteer is implemented by PTY agents that support distinct Queue vs. Steer
 // submission bindings while a turn is working.
 type QueueSteer interface {
-	SubmitKeys(mode SubmitMode, km KeymapContext) ([]byte, error)
+	SubmitSteps(mode SubmitMode, km KeymapContext) ([][]byte, error)
 }
 
-// QueueSteerSteps is an optional extension of QueueSteer that returns per-step
-// encoded chord slices for multi-chord mid-turn submission bindings.
-type QueueSteerSteps interface {
-	QueueSteer
-	SubmitSteps(mode SubmitMode, km KeymapContext) ([][]byte, error)
+// SubmitKeys resolves the flattened mid-turn Queue or Steer key sequence on qs.
+func SubmitKeys(qs QueueSteer, mode SubmitMode, kc KeymapContext) ([]byte, error) {
+	steps, err := qs.SubmitSteps(mode, kc)
+	if err != nil {
+		return nil, err
+	}
+	return JoinChordSteps(steps), nil
 }
 
 // Canonical agent-agnostic TUI action identifiers exposed on AgentControls.TuiActions

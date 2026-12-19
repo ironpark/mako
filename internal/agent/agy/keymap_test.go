@@ -30,10 +30,10 @@ func TestAgyKeymapOverridesEmptyArrayUnbindsAndTUIActions(t *testing.T) {
 	env0 := writeAgyKeybindings(t, "")
 	kc0 := agent.KeymapContext{Env: env0}
 
-	if got := a.ModeKeyFor(kc0); string(got) != "\x1b[Z" {
+	if got := agent.ModeKeyFor(a, kc0); string(got) != "\x1b[Z" {
 		t.Fatalf("default ModeKeyFor = %q, want \\x1b[Z", got)
 	}
-	if got := a.InterruptFor(kc0); string(got) != "\x1b" {
+	if got := agent.InterruptFor(a, kc0); string(got) != "\x1b" {
 		t.Fatalf("default InterruptFor = %q, want \\x1b", got)
 	}
 
@@ -49,21 +49,21 @@ func TestAgyKeymapOverridesEmptyArrayUnbindsAndTUIActions(t *testing.T) {
 }`)
 	kc := agent.KeymapContext{Env: env}
 
-	if got := a.ModeKeyFor(kc); got != nil {
+	if got := agent.ModeKeyFor(a, kc); got != nil {
 		t.Fatalf("[]-unbound ModeKeyFor = %q, want nil", got)
 	}
 	if cmd := a.ModeFallbackCommand("plan", kc); cmd != "/plan" {
 		t.Fatalf("ModeFallbackCommand(plan) = %q, want /plan", cmd)
 	}
-	if got := a.InterruptFor(kc); string(got) != "\x07" {
+	if got := agent.InterruptFor(a, kc); string(got) != "\x07" {
 		t.Fatalf("remapped InterruptFor = %q, want \\x07 (Ctrl+G)", got)
 	}
 
 	btwScreen := "╭────────────────────╮\n│ /btw quick check   │\n│ Done.              │\n│ Esc to dismiss     │\n╰────────────────────╯\n────────────────────\n> \n────────────────────\n? for shortcuts   Gemini 4 Neon · high"
-	if got := a.SideQuestionDismissFor(btwScreen, kc); string(got) != "\x07" {
+	if got := agent.SideQuestionDismissFor(a, btwScreen, kc); string(got) != "\x07" {
 		t.Fatalf("SideQuestionDismissFor = %q, want \\x07 (Ctrl+G)", got)
 	}
-	if got := a.RecallFor(btwScreen, kc); string(got) != "\x07" {
+	if got := agent.RecallFor(a, btwScreen, kc); string(got) != "\x07" {
 		t.Fatalf("RecallFor = %q, want \\x07 (Ctrl+G)", got)
 	}
 
@@ -80,7 +80,7 @@ func TestAgyKeymapOverridesEmptyArrayUnbindsAndTUIActions(t *testing.T) {
 
 	// Direct-SSH Remote=true and Env=nil return built-in defaults.
 	remoteKC := agent.KeymapContext{Env: env, Remote: true}
-	if got := a.InterruptFor(remoteKC); string(got) != "\x1b" {
+	if got := agent.InterruptFor(a, remoteKC); string(got) != "\x1b" {
 		t.Fatalf("Remote InterruptFor = %q, want default \\x1b", got)
 	}
 	if got := a.Recall(btwScreen); string(got) != "\x1b" {
@@ -94,10 +94,10 @@ func TestAgyKeymapOverridesEmptyArrayUnbindsAndTUIActions(t *testing.T) {
   "confirm.no": ["Escape"]
 }`)
 	kcInvalid := agent.KeymapContext{Env: envInvalid}
-	if got := a.ModeKeyFor(kcInvalid); string(got) != "\x1b[Z" {
+	if got := agent.ModeKeyFor(a, kcInvalid); string(got) != "\x1b[Z" {
 		t.Fatalf("ModeKeyFor after invalid array = %q, want preserved \\x1b[Z", got)
 	}
-	if got := a.InterruptFor(kcInvalid); string(got) != "\x1b" {
+	if got := agent.InterruptFor(a, kcInvalid); string(got) != "\x1b" {
 		t.Fatalf("InterruptFor after confirm.no=[Escape] = %q, want untouched \\x1b", got)
 	}
 }

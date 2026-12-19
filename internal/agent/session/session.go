@@ -1618,21 +1618,9 @@ func (s *Session) SubmitWithMode(text string, mode agent.SubmitMode) error {
 		return s.send(text, s.EncodeEnter())
 	}
 	kc := s.KeymapContext()
-	var steps [][]byte
-	if qss, hasSteps := qs.(agent.QueueSteerSteps); hasSteps {
-		var err error
-		steps, err = qss.SubmitSteps(mode, kc)
-		if err != nil {
-			return err
-		}
-	} else {
-		keys, err := qs.SubmitKeys(mode, kc)
-		if err != nil {
-			return err
-		}
-		if len(keys) > 0 {
-			steps = [][]byte{keys}
-		}
+	steps, err := qs.SubmitSteps(mode, kc)
+	if err != nil {
+		return err
 	}
 	if text != "" {
 		if _, _, err := s.paste(text, true); err != nil {

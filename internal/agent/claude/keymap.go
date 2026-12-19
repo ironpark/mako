@@ -14,18 +14,13 @@ import (
 )
 
 var (
-	_ agent.KeymapModes            = (*Agent)(nil)
-	_ agent.KeymapStepModes        = (*Agent)(nil)
-	_ agent.KeymapRecaller         = (*Agent)(nil)
-	_ agent.KeymapStepRecaller     = (*Agent)(nil)
-	_ agent.OverlayDetector        = (*Agent)(nil)
-	_ agent.KeymapInterrupter      = (*Agent)(nil)
-	_ agent.KeymapStepInterrupter  = (*Agent)(nil)
-	_ agent.KeymapSideQuestion     = (*Agent)(nil)
-	_ agent.KeymapStepSideQuestion = (*Agent)(nil)
-	_ agent.QueueSteer             = (*Agent)(nil)
-	_ agent.QueueSteerSteps        = (*Agent)(nil)
-	_ agent.TUIActions             = (*Agent)(nil)
+	_ agent.KeymapModes        = (*Agent)(nil)
+	_ agent.KeymapRecaller     = (*Agent)(nil)
+	_ agent.OverlayDetector    = (*Agent)(nil)
+	_ agent.KeymapInterrupter  = (*Agent)(nil)
+	_ agent.KeymapSideQuestion = (*Agent)(nil)
+	_ agent.QueueSteer         = (*Agent)(nil)
+	_ agent.TUIActions         = (*Agent)(nil)
 )
 
 type claudeBindingEntry struct {
@@ -337,13 +332,6 @@ func (*Agent) ModeStepsFor(kc agent.KeymapContext) [][]byte {
 	return steps
 }
 
-// ModeKeyFor resolves Claude Code's chat:cycleMode shortcut (default Shift+Tab),
-// returning nil when explicitly unbound to null so Mako never sends unwanted
-// raw \x1b[Z bytes.
-func (a *Agent) ModeKeyFor(kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.ModeStepsFor(kc))
-}
-
 // ModeFallbackCommand falls back to Claude Code's /plan slash command when
 // chat:cycleMode is unbound and the requested target mode is "plan".
 func (*Agent) ModeFallbackCommand(targetMode string, _ agent.KeymapContext) string {
@@ -365,11 +353,6 @@ func (*Agent) InterruptStepsFor(kc agent.KeymapContext) [][]byte {
 		}
 	}
 	return nil
-}
-
-// InterruptFor resolves Claude Code's active turn interrupt key bytes.
-func (a *Agent) InterruptFor(kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.InterruptStepsFor(kc))
 }
 
 // SubmitSteps resolves Claude Code's mid-turn Queue (chat:queueSubmit, default
@@ -398,15 +381,6 @@ func (*Agent) SubmitSteps(mode agent.SubmitMode, kc agent.KeymapContext) ([][]by
 	default:
 		return nil, fmt.Errorf("unsupported submit mode %d", mode)
 	}
-}
-
-// SubmitKeys resolves Claude Code's mid-turn Queue and Steer key sequences.
-func (a *Agent) SubmitKeys(mode agent.SubmitMode, kc agent.KeymapContext) ([]byte, error) {
-	steps, err := a.SubmitSteps(mode, kc)
-	if err != nil {
-		return nil, err
-	}
-	return agent.JoinChordSteps(steps), nil
 }
 
 // TUIActions returns Claude Code's resolved TUI actions for the active session

@@ -48,13 +48,7 @@ var askingRules = detect.MustCompile([]detect.Rule{{ID: "asking", Region: detect
 // Recall is what takes Codex a step back to its own prompt from the
 // screen shown.
 func (a *Agent) Recall(screen string) []byte {
-	return a.RecallFor(screen, agent.KeymapContext{})
-}
-
-// RecallFor resolves the key sequence that steps Codex back toward its main
-// prompt using kc's user/project keybindings and live terminal keyboard mode.
-func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.RecallStepsFor(screen, kc))
+	return agent.RecallFor(a, screen, agent.KeymapContext{})
 }
 
 // RecallStepsFor resolves per-step encoded chord slices that step Codex back

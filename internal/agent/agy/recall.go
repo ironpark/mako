@@ -17,13 +17,7 @@ var recallRules = detect.MustCompile([]detect.Rule{overlayView, btwOverlay})
 // to its prompt, or nil when already at the prompt or in a dialog awaiting
 // a user decision.
 func (a *Agent) Recall(screen string) []byte {
-	return a.RecallFor(screen, agent.KeymapContext{})
-}
-
-// RecallFor resolves the key sequence that dismisses an agy overlay view using
-// kc's user keybindings and live terminal keyboard mode.
-func (a *Agent) RecallFor(screen string, kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.RecallStepsFor(screen, kc))
+	return agent.RecallFor(a, screen, agent.KeymapContext{})
 }
 
 // RecallStepsFor resolves per-step encoded chord slices that dismiss an agy

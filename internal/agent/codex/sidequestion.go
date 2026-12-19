@@ -209,13 +209,7 @@ func (*Agent) SideQuestionParse(screen string) (string, agent.SideQuestionState)
 
 // SideQuestionDismiss returns Escape only while Codex's side overlay is visible.
 func (a *Agent) SideQuestionDismiss(screen string) []byte {
-	return a.SideQuestionDismissFor(screen, agent.KeymapContext{})
-}
-
-// SideQuestionDismissFor resolves Codex's overlay dismiss shortcut against
-// kc's user/project keybindings and live terminal keyboard mode.
-func (a *Agent) SideQuestionDismissFor(screen string, kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.SideQuestionDismissStepsFor(screen, kc))
+	return agent.SideQuestionDismissFor(a, screen, agent.KeymapContext{})
 }
 
 // SideQuestionDismissStepsFor resolves Codex's overlay dismiss shortcut as

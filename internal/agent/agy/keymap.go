@@ -15,16 +15,12 @@ import (
 )
 
 var (
-	_ agent.KeymapModes            = (*Agent)(nil)
-	_ agent.KeymapStepModes        = (*Agent)(nil)
-	_ agent.KeymapRecaller         = (*Agent)(nil)
-	_ agent.KeymapStepRecaller     = (*Agent)(nil)
-	_ agent.OverlayDetector        = (*Agent)(nil)
-	_ agent.KeymapInterrupter      = (*Agent)(nil)
-	_ agent.KeymapStepInterrupter  = (*Agent)(nil)
-	_ agent.KeymapSideQuestion     = (*Agent)(nil)
-	_ agent.KeymapStepSideQuestion = (*Agent)(nil)
-	_ agent.TUIActions             = (*Agent)(nil)
+	_ agent.KeymapModes        = (*Agent)(nil)
+	_ agent.KeymapRecaller     = (*Agent)(nil)
+	_ agent.OverlayDetector    = (*Agent)(nil)
+	_ agent.KeymapInterrupter  = (*Agent)(nil)
+	_ agent.KeymapSideQuestion = (*Agent)(nil)
+	_ agent.TUIActions         = (*Agent)(nil)
 )
 
 const (
@@ -348,12 +344,6 @@ func (*Agent) ModeStepsFor(kc agent.KeymapContext) [][]byte {
 	return steps
 }
 
-// ModeKeyFor resolves agy's mode-cycling shortcut (default Shift+Tab), returning
-// nil when explicitly unbound to [] in ~/.gemini/antigravity-cli/keybindings.json.
-func (a *Agent) ModeKeyFor(kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.ModeStepsFor(kc))
-}
-
 // ModeFallbackCommand falls back to agy's /plan slash command when mode cycling
 // is unbound and the requested target mode is "plan".
 func (*Agent) ModeFallbackCommand(targetMode string, _ agent.KeymapContext) string {
@@ -371,11 +361,6 @@ func (*Agent) InterruptStepsFor(kc agent.KeymapContext) [][]byte {
 		return steps
 	}
 	return nil
-}
-
-// InterruptFor resolves agy's active turn cancel/interrupt key (default Escape).
-func (a *Agent) InterruptFor(kc agent.KeymapContext) []byte {
-	return agent.JoinChordSteps(a.InterruptStepsFor(kc))
 }
 
 // TUIActions returns agy's resolved TUI actions for the active session

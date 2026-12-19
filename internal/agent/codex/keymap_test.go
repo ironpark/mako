@@ -45,16 +45,16 @@ func TestCodexKeymapDefaultsUserAndProjectOverrides(t *testing.T) {
 	env0, proj0 := setupCodexKeymapEnv(t, "", "")
 	kc0 := agent.KeymapContext{Env: env0, Project: proj0}
 
-	if got := a.ModeKeyFor(kc0); string(got) != "\x1b[Z" {
+	if got := agent.ModeKeyFor(a, kc0); string(got) != "\x1b[Z" {
 		t.Fatalf("default ModeKeyFor = %q, want \\x1b[Z", got)
 	}
-	if q, err := a.SubmitKeys(agent.SubmitQueue, kc0); err != nil || string(q) != "\t" {
+	if q, err := agent.SubmitKeys(a, agent.SubmitQueue, kc0); err != nil || string(q) != "\t" {
 		t.Fatalf("default SubmitQueue = (%q, %v), want \\t", q, err)
 	}
-	if s, err := a.SubmitKeys(agent.SubmitSteer, kc0); err != nil || string(s) != "\r" {
+	if s, err := agent.SubmitKeys(a, agent.SubmitSteer, kc0); err != nil || string(s) != "\r" {
 		t.Fatalf("default SubmitSteer = (%q, %v), want \\r", s, err)
 	}
-	if got := a.InterruptFor(kc0); string(got) != "\x1b" {
+	if got := agent.InterruptFor(a, kc0); string(got) != "\x1b" {
 		t.Fatalf("default InterruptFor = %q, want \\x1b", got)
 	}
 
@@ -89,33 +89,33 @@ submit = ["Ctrl+S"]
 	env, proj := setupCodexKeymapEnv(t, userTOML, projectTOML)
 	kc := agent.KeymapContext{Env: env, Project: proj}
 
-	if got := a.ModeKeyFor(kc); got != nil {
+	if got := agent.ModeKeyFor(a, kc); got != nil {
 		t.Fatalf("project-unbound ModeKeyFor = %q, want nil", got)
 	}
 	if cmd := a.ModeFallbackCommand("plan", kc); cmd != "/plan" {
 		t.Fatalf("ModeFallbackCommand(plan) = %q, want /plan", cmd)
 	}
-	if q, err := a.SubmitKeys(agent.SubmitQueue, kc); err != nil || string(q) != "\x18\r" {
+	if q, err := agent.SubmitKeys(a, agent.SubmitQueue, kc); err != nil || string(q) != "\x18\r" {
 		t.Fatalf("project-overridden SubmitQueue = (%q, %v), want \\x18\\r", q, err)
 	}
-	if s, err := a.SubmitKeys(agent.SubmitSteer, kc); err != nil || string(s) != "\x13" {
+	if s, err := agent.SubmitKeys(a, agent.SubmitSteer, kc); err != nil || string(s) != "\x13" {
 		t.Fatalf("project-overridden SubmitSteer = (%q, %v), want \\x13", s, err)
 	}
-	if got := a.InterruptFor(kc); string(got) != "\x07" {
+	if got := agent.InterruptFor(a, kc); string(got) != "\x07" {
 		t.Fatalf("user-overridden InterruptFor = %q, want \\x07 (Ctrl+G)", got)
 	}
 
 	// RecallFor uses remapped focus_pane_left (Ctrl+H = 0x08), pager.close_transcript ("x"), and chat.interrupt_turn (Ctrl+G).
 	subScreen := "  >_ OpenAI Codex\n\n› Viewing sub-agent — direct input is disabled\n\n  ← for agents"
-	if got := a.RecallFor(subScreen, kc); string(got) != "\x08" {
+	if got := agent.RecallFor(a, subScreen, kc); string(got) != "\x08" {
 		t.Fatalf("RecallFor(sub_agent) = %q, want \\x08 (Ctrl+H)", got)
 	}
 	trScreen := "  ↑/↓ to scroll   pgup/pgdn to page   home/end to jump\n  q to quit   esc to edit prev"
-	if got := a.RecallFor(trScreen, kc); string(got) != "x" {
+	if got := agent.RecallFor(a, trScreen, kc); string(got) != "x" {
 		t.Fatalf("RecallFor(transcript) = %q, want 'x'", got)
 	}
 	sideScreen := "╭─────────────────────╮\n│ Side conversation   │\n│ Answer here         │\n│ Esc to close        │\n╰─────────────────────╯"
-	if got := a.SideQuestionDismissFor(sideScreen, kc); string(got) != "\x07" {
+	if got := agent.SideQuestionDismissFor(a, sideScreen, kc); string(got) != "\x07" {
 		t.Fatalf("SideQuestionDismissFor = %q, want \\x07 (Ctrl+G)", got)
 	}
 
@@ -136,10 +136,10 @@ submit = ["Ctrl+S"]
 
 	// Direct-SSH Remote=true and ambient-isolated Recall() ignore local TOML files.
 	remoteKC := agent.KeymapContext{Env: env, Project: proj, Remote: true}
-	if got := a.InterruptFor(remoteKC); string(got) != "\x1b" {
+	if got := agent.InterruptFor(a, remoteKC); string(got) != "\x1b" {
 		t.Fatalf("Remote InterruptFor = %q, want default \\x1b", got)
 	}
-	if got := a.ModeKeyFor(remoteKC); string(got) != "\x1b[Z" {
+	if got := agent.ModeKeyFor(a, remoteKC); string(got) != "\x1b[Z" {
 		t.Fatalf("Remote ModeKeyFor = %q, want default \\x1b[Z", got)
 	}
 	if got := a.Recall(sideScreen); string(got) != "\x1b" {
@@ -175,17 +175,17 @@ queue = ["bogus_chord"]
 	env, proj := setupCodexKeymapEnv(t, userTOML, "")
 	kc := agent.KeymapContext{Env: env, Project: proj}
 
-	if got := a.InterruptFor(kc); string(got) != "\x1b" {
+	if got := agent.InterruptFor(a, kc); string(got) != "\x1b" {
 		t.Fatalf("InterruptFor after pager/approval Escape bindings = %q, want untouched \\x1b", got)
 	}
-	if got := a.ModeKeyFor(kc); string(got) != "\x1b[Z" {
+	if got := agent.ModeKeyFor(a, kc); string(got) != "\x1b[Z" {
 		t.Fatalf("ModeKeyFor after invalid array and bool true = %q, want preserved \\x1b[Z", got)
 	}
-	if q, err := a.SubmitKeys(agent.SubmitQueue, kc); err != nil || string(q) != "\t" {
+	if q, err := agent.SubmitKeys(a, agent.SubmitQueue, kc); err != nil || string(q) != "\t" {
 		t.Fatalf("SubmitQueue after invalid array = (%q, %v), want preserved \\t", q, err)
 	}
 	trScreen := "  ↑/↓ to scroll   pgup/pgdn to page   home/end to jump\n  q to quit   esc to edit prev"
-	if got := a.RecallFor(trScreen, kc); string(got) != "\x1b" {
+	if got := agent.RecallFor(a, trScreen, kc); string(got) != "\x1b" {
 		t.Fatalf("RecallFor(transcript) with pager.close_transcript=Escape = %q, want \\x1b", got)
 	}
 }
