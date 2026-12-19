@@ -6,6 +6,100 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+// Hooks has the agent run mako's hook on the events mako follows it by.
+type Hooks interface {
+	// WithHooks has l run the shell command hook on the agent's events,
+	// alongside the user's own hooks, and status as its status line unless
+	// status is "" or the agent has none. false when l brings settings of
+	// its own that mako's would replace. Any file it writes goes in dir.
+	WithHooks(l *Launch, hook, status, dir string) bool
+	// Event reads what the agent hands the hook. false for input it cannot
+	// read, an event mako does not follow, or a subagent's.
+	Event(input []byte) (Event, bool)
+	// Reply is what the hook answers an approval with: decision is
+	// protocol's allow or deny, and message why it denies.
+	Reply(decision, message string) []byte
+}
+
+// PreToolHooks is an optional capability for Hooks drivers that gate tool
+// executions synchronously via a pre-tool hook (such as agy's PreToolUse).
+type PreToolHooks interface {
+	// PreToolReply formats a PreTool policy verdict as hook stdout bytes.
+	PreToolReply(decision, reason string) []byte
+	// PreToolPassReply returns the non-interfering pass-through stdout bytes
+	// when no policy rule matched or the tool is interactive.
+	PreToolPassReply() []byte
+	// PreToolFallbackReply returns the fail-closed stdout bytes when policy
+	// evaluation cannot safely complete (unreadable rules or malformed payload).
+	PreToolFallbackReply(reason string) []byte
+	// ValidatePreTool validates tool arguments before policy evaluation (e.g.
+	// rejecting malformed file:// URIs or missing required path/command
+	// subjects). Returning a non-empty reason causes servePreToolHook to fail
+	// closed with VerdictFallback; return "" when valid or unused.
+	ValidatePreTool(name string, args json.RawMessage) string
+}
+
+// StatusLine is an agent that runs mako as its status line, which tells
+// what its own logs do not.
+type StatusLine interface {
+	// Status is what the status line's input says of the session's tokens.
+	Status(input []byte) *protocol.Usage
+	// UserStatusLine is the status line command the user's own settings
+	// name, given the status line's input; "" for none.
+	UserStatusLine(input []byte) string
+	// StatusHookEvent extracts live agent state (such as tool confirmation
+	// pending, working/idle state, or conversation/transcript IDs) reported in
+	// a status line payload; returns (Event{}, false) when unsupported.
+	StatusHookEvent(input []byte) (Event, bool)
+	// IsSubAgentStatus reports whether the status line payload explicitly
+	// belongs to a subagent/worker session and should be discarded before
+	// applying metrics to the parent session.
+	IsSubAgentStatus(input []byte) bool
+}
+
+// ConversationRole classifies whether a conversation reported by a hook or
+// statusLine belongs to the foreground interactive session, a background
+// subagent/worker, or cannot be determined yet (e.g. transcript missing,
+// empty, or partially written).
+type ConversationRole int
+
+const (
+	ConversationUnknown ConversationRole = iota
+	ConversationForeground
+	ConversationSubAgent
+)
+
+// SubAgentHooks is optionally implemented by Hooks drivers whose subagents
+// fire lifecycle hooks under their own conversation ID rather than an explicit
+// agent_id field. IsSubAgent reports whether childID belongs to a subagent of
+// parentID, and ClassifyConversation distinguishes confirmed foreground
+// conversations from confirmed subagents and unclassified/unwritten candidates.
+type SubAgentHooks interface {
+	IsSubAgent(parentID, parentLog, childID, childLog string) bool
+	ClassifyConversation(parentID, parentLog, convID, convLog string) ConversationRole
+}
+
+// HookAnswers is an agent whose question tool its PermissionRequest hook
+// answers: AnswerReply is what the hook prints to answer the call of
+// input with answers, one for each of its questions.
+type HookAnswers interface {
+	AnswerReply(input json.RawMessage, questions []*protocol.Question, answers []*protocol.QuestionAnswer) []byte
+}
+
+// ApprovalOptions is an agent that offers, with an approval, ways to allow
+// the call besides once, which change what it may do from then on: Options
+// are those the approval ev, of a call of kind, offers, and AllowReply is
+// what its PermissionRequest hook prints to allow the call with the option
+// of that id, or once for "". A plan the agent puts to the user, of kind
+// protocol.ToolExitPlan, is allowed by one of them. DenyMessage is what a
+// denial with no word of the user's tells the agent, "" for what any
+// denial does.
+type ApprovalOptions interface {
+	Options(kind string, ev Event) []*protocol.ApprovalOption
+	AllowReply(kind string, ev Event, option string) []byte
+	DenyMessage(kind string) string
+}
+
 // EventKind is what a hook's event says the agent is doing, whatever the
 // agent calls the event.
 type EventKind int

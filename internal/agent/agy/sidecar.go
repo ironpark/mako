@@ -15,8 +15,6 @@ import (
 	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
-var _ agent.MessageDeliverer = (*Agent)(nil)
-
 var sidecarMu sync.Mutex
 
 // DeliverMessage pushes a message natively into an active agy conversation via

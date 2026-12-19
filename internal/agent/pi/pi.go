@@ -36,7 +36,22 @@ func (*Agent) EffortArgs(effort string) []string {
 	return []string{"--thinking", effort}
 }
 
-var _ agent.LaunchConfigurer = (*OMP)(nil)
+var (
+	_ agent.Driver              = (*Pi)(nil)
+	_ agent.Launcher            = (*Pi)(nil)
+	_ agent.Prompter            = (*Pi)(nil)
+	_ agent.ModelFlag           = (*Pi)(nil)
+	_ agent.EffortFlag          = (*Pi)(nil)
+	_ agent.Servers             = (*Pi)(nil)
+	_ agent.Hooks               = (*Pi)(nil)
+	_ agent.Logs                = (*Pi)(nil)
+	_ agent.Tools               = (*Pi)(nil)
+	_ agent.OneShot             = (*Pi)(nil)
+	_ agent.Driver              = (*OMP)(nil)
+	_ agent.LaunchConfigurer    = (*OMP)(nil)
+	_ agent.SideQuestionOneShot = (*OMP)(nil)
+	_ agent.DriverProber        = (*OMP)(nil)
+)
 
 // LaunchCapabilities declares oh-my-pi's structured startup options.
 func (*OMP) LaunchCapabilities() agent.LaunchCapabilities {

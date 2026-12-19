@@ -160,8 +160,6 @@ func ReduceGoalEvents(events []agent.GoalEvent, currentSessionID string, canEdit
 	return latest
 }
 
-var _ agent.GoalCommands = (*Agent)(nil)
-
 // GoalCommandName returns Claude Code's goal slash command name.
 func (*Agent) GoalCommandName() string { return "goal" }
 

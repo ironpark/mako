@@ -275,8 +275,6 @@ func (a *Agent) SideQuestionDismissStepsFor(screen string, kc agent.KeymapContex
 // SideQuestionExpand rather than paging.
 func (*Agent) SideQuestionMore(string) []byte { return nil }
 
-var _ agent.SideQuestion = (*Agent)(nil)
-
 // InspectComposer structurally identifies agy's single active bottom composer
 // box (lowest horizontal-rule-bounded box holding `>`, excluding any below-box
 // swarm status band, and containing cursorY), verifies no dialog, overlay,

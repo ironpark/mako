@@ -11,6 +11,59 @@ import (
 	"golang.org/x/text/width"
 )
 
+// SideQuestionState describes the state of a native side-question overlay
+// read from an agent's terminal screen.
+type SideQuestionState int
+
+const (
+	// SideQuestionNone means no side-question overlay is currently visible.
+	SideQuestionNone SideQuestionState = iota
+	// SideQuestionPending means the overlay is open and waiting for or
+	// streaming its answer.
+	SideQuestionPending
+	// SideQuestionDone means the overlay shows a completed answer ready to
+	// read and dismiss.
+	SideQuestionDone
+)
+
+// SideQuestion is an agent that can answer a quick side question (/btw or
+// /side) without interrupting an active turn or adding the exchange to its
+// conversation history.
+type SideQuestion interface {
+	// SideQuestionCanAsk reports whether the agent's current terminal screen
+	// can safely accept a side-question command right now. It returns false
+	// with a human-readable reason when an approval, permission dialog,
+	// question prompt, form, picker, modal overlay, compaction, or an
+	// already-open side-question overlay is on screen, or when the prompt
+	// box is unavailable.
+	SideQuestionCanAsk(screen, title string) (ok bool, reason string)
+	// SideQuestionCommand formats question as the native slash command to
+	// submit at the agent's prompt (e.g. "/btw ..." or "/side ...").
+	SideQuestionCommand(question string) string
+	// SideQuestionParse inspects screen for the native side-question overlay,
+	// returning the extracted answer text (if any) and the overlay's state.
+	SideQuestionParse(screen string) (answer string, state SideQuestionState)
+	// SideQuestionDismiss returns the key sequence that closes the native
+	// side-question overlay when it is visible on screen, or nil when no
+	// overlay is shown (so a stray Escape never interrupts an active turn).
+	SideQuestionDismiss(screen string) []byte
+	// SideQuestionExpand returns the keys that unfold a cut-short overlay
+	// answer on screen, or nil when not applicable or unsupported.
+	SideQuestionExpand(screen string) []byte
+	// SideQuestionMore returns the keys that scroll/page a done overlay answer
+	// on screen, or nil when the overlay shows all of it or paging is
+	// unsupported.
+	SideQuestionMore(screen string) []byte
+	// InspectComposer inspects an active terminal viewport (never scrollback)
+	// with 0-based cursor coordinates (cursorX, cursorY) and terminal
+	// dimensions (cols, rows).
+	InspectComposer(screen, title string, cursorX, cursorY, cols, rows int) ComposerState
+	// ClearComposerKeys returns encoded key bytes to clear pastedCmd when
+	// InspectComposer reports Active && CursorAtEnd && Text == pastedCmd.
+	// Implementations MUST NEVER return Esc, Ctrl+C, Ctrl+E, or Ctrl+Z.
+	ClearComposerKeys(pastedCmd string, encode func(names []string) []byte) []byte
+}
+
 var sideControlSeq = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_][^\x1b]*\x1b\\`)
 
 // NormalizeSideQuestion sanitizes and collapses a side question into a single

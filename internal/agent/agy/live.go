@@ -77,10 +77,7 @@ type promptView struct {
 	answered bool
 }
 
-var (
-	_ agent.ScreenLive = (*Agent)(nil)
-	_ agent.ScreenLive = promptView{}
-)
+var _ agent.ScreenLive = promptView{}
 
 func (promptView) ExtractStatus(screen string) string   { return (*Agent)(nil).ExtractStatus(screen) }
 func (promptView) ExtractActivity(screen string) string { return (*Agent)(nil).ExtractActivity(screen) }

@@ -9,8 +9,6 @@ import (
 
 const ompProbeTimeout = 3 * time.Second
 
-var _ agent.DriverProber = (*OMP)(nil)
-
 // ProbeSpecs declares Oh-My-Pi (`omp`) runtime CLI capability probes.
 func (*OMP) ProbeSpecs() []agent.ProbeSpec {
 	return []agent.ProbeSpec{

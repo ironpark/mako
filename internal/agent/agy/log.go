@@ -135,8 +135,6 @@ type step struct {
 
 func (a *Agent) NewDecoder() agent.Decoder { return &decoder{tools: a} }
 
-var _ agent.TurnStateDecoder = (*Agent)(nil)
-
 // NewTurnStateScanner tracks the latest user turn and raw-record completion
 // state from agy transcript lines. Complete is true only when the latest
 // meaningful record after the latest USER_INPUT is a tool-less PLANNER_RESPONSE

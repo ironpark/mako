@@ -41,7 +41,18 @@ func (*Agent) Info() agent.Info {
 	}
 }
 
-var _ agent.LaunchConfigurer = (*Agent)(nil)
+var (
+	_ agent.Driver           = (*Agent)(nil)
+	_ agent.Launcher         = (*Agent)(nil)
+	_ agent.Prompter         = (*Agent)(nil)
+	_ agent.ModelFlag        = (*Agent)(nil)
+	_ agent.LaunchConfigurer = (*Agent)(nil)
+	_ agent.Servers          = (*Agent)(nil)
+	_ agent.Hooks            = (*Agent)(nil)
+	_ agent.Logs             = (*Agent)(nil)
+	_ agent.Tools            = (*Agent)(nil)
+	_ agent.OneShot          = (*Agent)(nil)
+)
 
 // LaunchCapabilities declares OpenCode's structured startup options.
 func (*Agent) LaunchCapabilities() agent.LaunchCapabilities {

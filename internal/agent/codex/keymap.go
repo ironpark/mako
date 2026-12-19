@@ -15,16 +15,6 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 )
 
-var (
-	_ agent.KeymapModes        = (*Agent)(nil)
-	_ agent.KeymapRecaller     = (*Agent)(nil)
-	_ agent.OverlayDetector    = (*Agent)(nil)
-	_ agent.KeymapInterrupter  = (*Agent)(nil)
-	_ agent.KeymapSideQuestion = (*Agent)(nil)
-	_ agent.QueueSteer         = (*Agent)(nil)
-	_ agent.TUIActions         = (*Agent)(nil)
-)
-
 const (
 	codexActCycleMode        = "cycle_mode"
 	codexActQueue            = "queue"

@@ -230,8 +230,6 @@ func (*Agent) SideQuestionExpand(string) []byte { return nil }
 // SideQuestionMore reports nil: Codex's side overlay does not page answers.
 func (*Agent) SideQuestionMore(string) []byte { return nil }
 
-var _ agent.SideQuestion = (*Agent)(nil)
-
 var codexSlashPopupRow = regexp.MustCompile(`^\s*(?:›[\s\x{00a0}]+)?/[a-zA-Z][a-zA-Z0-9_-]*(?:\s{2,}\S|\s*$)`)
 
 // InspectComposer structurally identifies Codex's single active bottom composer

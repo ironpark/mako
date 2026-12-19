@@ -281,8 +281,6 @@ func (a *Agent) SideQuestionDismissStepsFor(screen string, kc agent.KeymapContex
 // SideQuestionMore rather than an inline expand key.
 func (*Agent) SideQuestionExpand(string) []byte { return nil }
 
-var _ agent.SideQuestion = (*Agent)(nil)
-
 // InspectComposer structurally identifies Claude Code's single active bottom
 // prompt box (bounded by horizontal rules and containing cursorY), verifies no
 // dialog, overlay, slash menu, compaction, or Vim non-insert mode is active,
