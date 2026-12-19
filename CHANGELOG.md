@@ -2,6 +2,19 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.31.1] — 2026-12-20
+
+### Reliability and UI
+
+- Updated `ggui` to v0.33.2 with extensive concurrency, focus, drag/scroll, overlay and webview fixes, and updated chat/diff find jump tracking to rely on `ScrollController.JumpToKey` convergence without cancelling deferred offset updates mid-paint.
+- Fenced evicted and cleared QuickJS compiled cache handles (`qnggcache`) against late background AOT RegExp JIT writes during plugin shutdown and cache clearing.
+- Unified plugin and built-in GUI workspace context, block chrome hooks, sidebar page registry and Space-window `file`/`diff` open intents so Space windows open plugin files and diffs locally in the active window.
+
+### Code search and architecture
+
+- Updated `ggrep` to v0.5.0 (AVX-512 byte-search kernels, batched `RefreshStrict` and zero-copy Windows mmap index generations) and included `.idx.head` files in `codesearch.Pool.ClearCache`.
+- Streamlined internal `agent`, `metaprompt`, `plugin` and `blockview` interfaces and consolidated E2E suites under `e2e/core` and `e2e/gui`.
+
 ## [v0.31.0] — 2026-12-19
 
 ### Git and reliability
@@ -159,7 +172,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.31.1...HEAD
+[v0.31.1]: https://github.com/ironpark/mako/releases/tag/v0.31.1
 [v0.31.0]: https://github.com/ironpark/mako/releases/tag/v0.31.0
 [v0.30.0]: https://github.com/ironpark/mako/releases/tag/v0.30.0
 [v0.29.0]: https://github.com/ironpark/mako/releases/tag/v0.29.0
