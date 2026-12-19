@@ -213,9 +213,13 @@ type OpenSession struct {
 	OmpAcp bool `protobuf:"varint,17,opt,name=omp_acp,json=ompAcp,proto3" json:"omp_acp,omitempty"`
 	// auto_name enables opt-in automatic session naming for this session when it
 	// starts without an explicit user-assigned name.
-	AutoName      bool `protobuf:"varint,18,opt,name=auto_name,json=autoName,proto3" json:"auto_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AutoName bool `protobuf:"varint,18,opt,name=auto_name,json=autoName,proto3" json:"auto_name,omitempty"`
+	// orchestrator_planner and orchestrator_executor override an agent's
+	// Orchestrator planner/executor models and efforts for this session (e.g. agy).
+	OrchestratorPlanner  string `protobuf:"bytes,19,opt,name=orchestrator_planner,json=orchestratorPlanner,proto3" json:"orchestrator_planner,omitempty"`
+	OrchestratorExecutor string `protobuf:"bytes,20,opt,name=orchestrator_executor,json=orchestratorExecutor,proto3" json:"orchestrator_executor,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *OpenSession) Reset() {
@@ -372,6 +376,20 @@ func (x *OpenSession) GetAutoName() bool {
 		return x.AutoName
 	}
 	return false
+}
+
+func (x *OpenSession) GetOrchestratorPlanner() string {
+	if x != nil {
+		return x.OrchestratorPlanner
+	}
+	return ""
+}
+
+func (x *OpenSession) GetOrchestratorExecutor() string {
+	if x != nil {
+		return x.OrchestratorExecutor
+	}
+	return ""
 }
 
 // Worktree is a git worktree made for one session.
@@ -1619,9 +1637,13 @@ type ConfigureAgent struct {
 	FastMode *bool `protobuf:"varint,6,opt,name=fast_mode,json=fastMode,proto3,oneof" json:"fast_mode,omitempty"`
 	// model_role identifies an OMP quick role to select with model (revision 74).
 	// It does not edit the user's role assignments.
-	ModelRole     string `protobuf:"bytes,7,opt,name=model_role,json=modelRole,proto3" json:"model_role,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ModelRole string `protobuf:"bytes,7,opt,name=model_role,json=modelRole,proto3" json:"model_role,omitempty"`
+	// orchestrator_planner and orchestrator_executor update an agent's
+	// Orchestrator planner/executor models and efforts (e.g. agy).
+	OrchestratorPlanner  string `protobuf:"bytes,8,opt,name=orchestrator_planner,json=orchestratorPlanner,proto3" json:"orchestrator_planner,omitempty"`
+	OrchestratorExecutor string `protobuf:"bytes,9,opt,name=orchestrator_executor,json=orchestratorExecutor,proto3" json:"orchestrator_executor,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ConfigureAgent) Reset() {
@@ -1699,6 +1721,20 @@ func (x *ConfigureAgent) GetFastMode() bool {
 func (x *ConfigureAgent) GetModelRole() string {
 	if x != nil {
 		return x.ModelRole
+	}
+	return ""
+}
+
+func (x *ConfigureAgent) GetOrchestratorPlanner() string {
+	if x != nil {
+		return x.OrchestratorPlanner
+	}
+	return ""
+}
+
+func (x *ConfigureAgent) GetOrchestratorExecutor() string {
+	if x != nil {
+		return x.OrchestratorExecutor
 	}
 	return ""
 }
@@ -5985,7 +6021,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\tapprovals\x18\x01 \x01(\bR\tapprovals\x12\x18\n" +
 	"\asecrets\x18\x02 \x01(\bR\asecrets\"<\n" +
 	"\bSessions\x120\n" +
-	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\xbc\x04\n" +
+	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\xa4\x05\n" +
 	"\vOpenSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x18\n" +
@@ -6005,7 +6041,9 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x06effort\x18\x0f \x01(\tR\x06effort\x12\x17\n" +
 	"\x04yolo\x18\x10 \x01(\bH\x00R\x04yolo\x88\x01\x01\x12\x17\n" +
 	"\aomp_acp\x18\x11 \x01(\bR\x06ompAcp\x12\x1b\n" +
-	"\tauto_name\x18\x12 \x01(\bR\bautoName\x1a6\n" +
+	"\tauto_name\x18\x12 \x01(\bR\bautoName\x121\n" +
+	"\x14orchestrator_planner\x18\x13 \x01(\tR\x13orchestratorPlanner\x123\n" +
+	"\x15orchestrator_executor\x18\x14 \x01(\tR\x14orchestratorExecutor\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\a\n" +
@@ -6134,7 +6172,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\tfast_mode\x18\x04 \x01(\bR\bfastMode\x128\n" +
 	"\rmodel_catalog\x18\x05 \x03(\v2\x13.mako.v2.AgentModelR\fmodelCatalog\x12\x1f\n" +
 	"\vtui_actions\x18\x06 \x03(\tR\n" +
-	"tuiActions\"\xd9\x01\n" +
+	"tuiActions\"\xc1\x02\n" +
 	"\x0eConfigureAgent\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -6144,7 +6182,9 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x06effort\x18\x05 \x01(\tR\x06effort\x12 \n" +
 	"\tfast_mode\x18\x06 \x01(\bH\x00R\bfastMode\x88\x01\x01\x12\x1d\n" +
 	"\n" +
-	"model_role\x18\a \x01(\tR\tmodelRoleB\f\n" +
+	"model_role\x18\a \x01(\tR\tmodelRole\x121\n" +
+	"\x14orchestrator_planner\x18\b \x01(\tR\x13orchestratorPlanner\x123\n" +
+	"\x15orchestrator_executor\x18\t \x01(\tR\x14orchestratorExecutorB\f\n" +
 	"\n" +
 	"_fast_mode\"h\n" +
 	"\fScreenDialog\x12\x0e\n" +

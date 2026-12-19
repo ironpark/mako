@@ -184,6 +184,12 @@ func (d *Daemon) startOMPRPCSession(ctx context.Context, spec session.Spec, targ
 	if spec.MaxDetachedLogBytes <= 0 {
 		spec.MaxDetachedLogBytes = d.maxDetachedLogBytes()
 	}
+	if spec.OnReportedChanged == nil && spec.ID != "" {
+		id := spec.ID
+		spec.OnReportedChanged = func(controlsChanged bool) {
+			d.onSessionReportedChanged(id, controlsChanged)
+		}
+	}
 	var bridgeRef atomic.Pointer[ompRPCBridge]
 	spec.OnClose = func() error {
 		if b := bridgeRef.Load(); b != nil {

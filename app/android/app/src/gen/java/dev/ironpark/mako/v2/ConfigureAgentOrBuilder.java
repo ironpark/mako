@@ -112,4 +112,38 @@ public interface ConfigureAgentOrBuilder extends
    */
   com.google.protobuf.ByteString
       getModelRoleBytes();
+
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor update an agent's
+   * Orchestrator planner/executor models and efforts (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  java.lang.String getOrchestratorPlanner();
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor update an agent's
+   * Orchestrator planner/executor models and efforts (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes();
+
+  /**
+   * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  java.lang.String getOrchestratorExecutor();
+  /**
+   * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes();
 }

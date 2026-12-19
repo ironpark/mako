@@ -23,8 +23,7 @@ import (
 // from its log, cut to what an agent's context takes. The view is shaped
 // as the Agent Host Protocol's session and chat state are, a turn being
 // the user's message and the parts of the reply to it, so that it moves to
-// that protocol's channels without a change of meaning (see
-// docs/plans/agent-host-protocol-plan.md).
+// that protocol's channels without a change of meaning (see docs/ahp.md).
 
 // The bounds of what read_agent returns. The text of a turn's parts, in
 // all, stays under readAgentBudget: older turns go first, then a turn's
@@ -255,6 +254,7 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 				return nil, err
 			}
 			reply := shallow(chat)
+			s.SyncTranscriptUsage(chat.GetUsage())
 			reply.Usage = withReported(chat.GetUsage(), s.Reported())
 			return reply, nil
 		}

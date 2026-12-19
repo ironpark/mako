@@ -28,6 +28,10 @@ public  final class AgentInfo extends
     profileDetails_ = emptyProtobufList();
     signInNote_ = "";
     syncConflict_ = "";
+    model_ = "";
+    effort_ = "";
+    orchestratorPlanner_ = "";
+    orchestratorExecutor_ = "";
   }
   private int bitField0_;
   public static final int NAME_FIELD_NUMBER = 1;
@@ -773,6 +777,224 @@ public  final class AgentInfo extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     syncConflict_ = value.toStringUtf8();
+
+  }
+
+  public static final int MODEL_FIELD_NUMBER = 13;
+  private java.lang.String model_;
+  /**
+   * <pre>
+   * Effective default model and reasoning effort for the default (no-profile)
+   * agent on this node, resolving Mako config overrides before the agent's
+   * native settings file.
+   * </pre>
+   *
+   * <code>string model = 13 [json_name = "model"];</code>
+   * @return The model.
+   */
+  @java.lang.Override
+  public java.lang.String getModel() {
+    return model_;
+  }
+  /**
+   * <pre>
+   * Effective default model and reasoning effort for the default (no-profile)
+   * agent on this node, resolving Mako config overrides before the agent's
+   * native settings file.
+   * </pre>
+   *
+   * <code>string model = 13 [json_name = "model"];</code>
+   * @return The bytes for model.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getModelBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(model_);
+  }
+  /**
+   * <pre>
+   * Effective default model and reasoning effort for the default (no-profile)
+   * agent on this node, resolving Mako config overrides before the agent's
+   * native settings file.
+   * </pre>
+   *
+   * <code>string model = 13 [json_name = "model"];</code>
+   * @param value The model to set.
+   */
+  private void setModel(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    model_ = value;
+  }
+  /**
+   * <pre>
+   * Effective default model and reasoning effort for the default (no-profile)
+   * agent on this node, resolving Mako config overrides before the agent's
+   * native settings file.
+   * </pre>
+   *
+   * <code>string model = 13 [json_name = "model"];</code>
+   */
+  private void clearModel() {
+
+    model_ = getDefaultInstance().getModel();
+  }
+  /**
+   * <pre>
+   * Effective default model and reasoning effort for the default (no-profile)
+   * agent on this node, resolving Mako config overrides before the agent's
+   * native settings file.
+   * </pre>
+   *
+   * <code>string model = 13 [json_name = "model"];</code>
+   * @param value The bytes for model to set.
+   */
+  private void setModelBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    model_ = value.toStringUtf8();
+
+  }
+
+  public static final int EFFORT_FIELD_NUMBER = 14;
+  private java.lang.String effort_;
+  /**
+   * <code>string effort = 14 [json_name = "effort"];</code>
+   * @return The effort.
+   */
+  @java.lang.Override
+  public java.lang.String getEffort() {
+    return effort_;
+  }
+  /**
+   * <code>string effort = 14 [json_name = "effort"];</code>
+   * @return The bytes for effort.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getEffortBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(effort_);
+  }
+  /**
+   * <code>string effort = 14 [json_name = "effort"];</code>
+   * @param value The effort to set.
+   */
+  private void setEffort(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    effort_ = value;
+  }
+  /**
+   * <code>string effort = 14 [json_name = "effort"];</code>
+   */
+  private void clearEffort() {
+
+    effort_ = getDefaultInstance().getEffort();
+  }
+  /**
+   * <code>string effort = 14 [json_name = "effort"];</code>
+   * @param value The bytes for effort to set.
+   */
+  private void setEffortBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    effort_ = value.toStringUtf8();
+
+  }
+
+  public static final int ORCHESTRATOR_PLANNER_FIELD_NUMBER = 15;
+  private java.lang.String orchestratorPlanner_;
+  /**
+   * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  @java.lang.Override
+  public java.lang.String getOrchestratorPlanner() {
+    return orchestratorPlanner_;
+  }
+  /**
+   * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(orchestratorPlanner_);
+  }
+  /**
+   * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+   * @param value The orchestratorPlanner to set.
+   */
+  private void setOrchestratorPlanner(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    orchestratorPlanner_ = value;
+  }
+  /**
+   * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+   */
+  private void clearOrchestratorPlanner() {
+
+    orchestratorPlanner_ = getDefaultInstance().getOrchestratorPlanner();
+  }
+  /**
+   * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+   * @param value The bytes for orchestratorPlanner to set.
+   */
+  private void setOrchestratorPlannerBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    orchestratorPlanner_ = value.toStringUtf8();
+
+  }
+
+  public static final int ORCHESTRATOR_EXECUTOR_FIELD_NUMBER = 16;
+  private java.lang.String orchestratorExecutor_;
+  /**
+   * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  @java.lang.Override
+  public java.lang.String getOrchestratorExecutor() {
+    return orchestratorExecutor_;
+  }
+  /**
+   * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(orchestratorExecutor_);
+  }
+  /**
+   * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+   * @param value The orchestratorExecutor to set.
+   */
+  private void setOrchestratorExecutor(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    orchestratorExecutor_ = value;
+  }
+  /**
+   * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+   */
+  private void clearOrchestratorExecutor() {
+
+    orchestratorExecutor_ = getDefaultInstance().getOrchestratorExecutor();
+  }
+  /**
+   * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+   * @param value The bytes for orchestratorExecutor to set.
+   */
+  private void setOrchestratorExecutorBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    orchestratorExecutor_ = value.toStringUtf8();
 
   }
 
@@ -1657,6 +1879,232 @@ public  final class AgentInfo extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Effective default model and reasoning effort for the default (no-profile)
+     * agent on this node, resolving Mako config overrides before the agent's
+     * native settings file.
+     * </pre>
+     *
+     * <code>string model = 13 [json_name = "model"];</code>
+     * @return The model.
+     */
+    @java.lang.Override
+    public java.lang.String getModel() {
+      return instance.getModel();
+    }
+    /**
+     * <pre>
+     * Effective default model and reasoning effort for the default (no-profile)
+     * agent on this node, resolving Mako config overrides before the agent's
+     * native settings file.
+     * </pre>
+     *
+     * <code>string model = 13 [json_name = "model"];</code>
+     * @return The bytes for model.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getModelBytes() {
+      return instance.getModelBytes();
+    }
+    /**
+     * <pre>
+     * Effective default model and reasoning effort for the default (no-profile)
+     * agent on this node, resolving Mako config overrides before the agent's
+     * native settings file.
+     * </pre>
+     *
+     * <code>string model = 13 [json_name = "model"];</code>
+     * @param value The model to set.
+     * @return This builder for chaining.
+     */
+    public Builder setModel(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setModel(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Effective default model and reasoning effort for the default (no-profile)
+     * agent on this node, resolving Mako config overrides before the agent's
+     * native settings file.
+     * </pre>
+     *
+     * <code>string model = 13 [json_name = "model"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearModel() {
+      copyOnWrite();
+      instance.clearModel();
+      return this;
+    }
+    /**
+     * <pre>
+     * Effective default model and reasoning effort for the default (no-profile)
+     * agent on this node, resolving Mako config overrides before the agent's
+     * native settings file.
+     * </pre>
+     *
+     * <code>string model = 13 [json_name = "model"];</code>
+     * @param value The bytes for model to set.
+     * @return This builder for chaining.
+     */
+    public Builder setModelBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setModelBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string effort = 14 [json_name = "effort"];</code>
+     * @return The effort.
+     */
+    @java.lang.Override
+    public java.lang.String getEffort() {
+      return instance.getEffort();
+    }
+    /**
+     * <code>string effort = 14 [json_name = "effort"];</code>
+     * @return The bytes for effort.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getEffortBytes() {
+      return instance.getEffortBytes();
+    }
+    /**
+     * <code>string effort = 14 [json_name = "effort"];</code>
+     * @param value The effort to set.
+     * @return This builder for chaining.
+     */
+    public Builder setEffort(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setEffort(value);
+      return this;
+    }
+    /**
+     * <code>string effort = 14 [json_name = "effort"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearEffort() {
+      copyOnWrite();
+      instance.clearEffort();
+      return this;
+    }
+    /**
+     * <code>string effort = 14 [json_name = "effort"];</code>
+     * @param value The bytes for effort to set.
+     * @return This builder for chaining.
+     */
+    public Builder setEffortBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setEffortBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+     * @return The orchestratorPlanner.
+     */
+    @java.lang.Override
+    public java.lang.String getOrchestratorPlanner() {
+      return instance.getOrchestratorPlanner();
+    }
+    /**
+     * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+     * @return The bytes for orchestratorPlanner.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getOrchestratorPlannerBytes() {
+      return instance.getOrchestratorPlannerBytes();
+    }
+    /**
+     * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+     * @param value The orchestratorPlanner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorPlanner(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setOrchestratorPlanner(value);
+      return this;
+    }
+    /**
+     * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOrchestratorPlanner() {
+      copyOnWrite();
+      instance.clearOrchestratorPlanner();
+      return this;
+    }
+    /**
+     * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+     * @param value The bytes for orchestratorPlanner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorPlannerBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOrchestratorPlannerBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+     * @return The orchestratorExecutor.
+     */
+    @java.lang.Override
+    public java.lang.String getOrchestratorExecutor() {
+      return instance.getOrchestratorExecutor();
+    }
+    /**
+     * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+     * @return The bytes for orchestratorExecutor.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getOrchestratorExecutorBytes() {
+      return instance.getOrchestratorExecutorBytes();
+    }
+    /**
+     * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+     * @param value The orchestratorExecutor to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorExecutor(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setOrchestratorExecutor(value);
+      return this;
+    }
+    /**
+     * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOrchestratorExecutor() {
+      copyOnWrite();
+      instance.clearOrchestratorExecutor();
+      return this;
+    }
+    /**
+     * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+     * @param value The bytes for orchestratorExecutor to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorExecutorBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOrchestratorExecutorBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AgentInfo)
   }
   @java.lang.Override
@@ -1687,11 +2135,15 @@ public  final class AgentInfo extends
             "spawnable_",
             "signInNote_",
             "syncConflict_",
+            "model_",
+            "effort_",
+            "orchestratorPlanner_",
+            "orchestratorExecutor_",
           };
           java.lang.String info =
-              "\u0000\f\u0000\u0001\u0001\f\f\u0000\u0002\u0000\u0001\u0208\u0002\u021a\u0003\u0208" +
-              "\u0004\u000b\u0005\u000b\u0006\u001b\u0007\u0007\b\u1007\u0000\t\u1007\u0001\n\u0007" +
-              "\u000b\u0208\f\u0208";
+              "\u0000\u0010\u0000\u0001\u0001\u0010\u0010\u0000\u0002\u0000\u0001\u0208\u0002\u021a" +
+              "\u0003\u0208\u0004\u000b\u0005\u000b\u0006\u001b\u0007\u0007\b\u1007\u0000\t\u1007" +
+              "\u0001\n\u0007\u000b\u0208\f\u0208\r\u0208\u000e\u0208\u000f\u0208\u0010\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -376,9 +376,30 @@ func (s *Session) ConfigureFastMode(enabled bool) error {
 	return nil
 }
 
+// ConfigureOrchestrator updates an agent's Orchestrator planner/executor
+// models (e.g. agy's settings.json) and records them on the session's live
+// reported usage.
+func (s *Session) ConfigureOrchestrator(planner, executor string) error {
+	setter, ok := registry.As[agent.OrchestratorSetter](s.spec.Agent)
+	if !ok {
+		return errors.New("the agent does not support orchestrator roles")
+	}
+	planner = strings.TrimSpace(planner)
+	executor = strings.TrimSpace(executor)
+	if err := setter.SetOrchestrator(s.spec.Env, planner, executor); err != nil {
+		return err
+	}
+	s.Report(&protocol.Usage{
+		OrchestratorPlanner:  planner,
+		OrchestratorExecutor: executor,
+	})
+	return nil
+}
+
 // Configure sets what of mode, model and effort is given.
 func (s *Session) Configure(mode, model, effort string) error {
 	c := s.controls()
+	var reported protocol.Usage
 	if mode != "" {
 		if !slices.Contains(c.GetModes(), mode) {
 			return fmt.Errorf("the agent takes no mode %q", mode)
@@ -386,6 +407,7 @@ func (s *Session) Configure(mode, model, effort string) error {
 		if err := s.setMode(mode); err != nil {
 			return err
 		}
+		reported.PermissionMode = mode
 	}
 	m, _ := registry.As[agent.Models](s.spec.Agent)
 	set := func(value string, allowed func(string) bool, command func(agent.Models, string) string) error {
@@ -405,14 +427,27 @@ func (s *Session) Configure(mode, model, effort string) error {
 		if err := set(model, func(v string) bool {
 			return slices.Contains(offered, v) || s.hasDynamicModelVariant(v)
 		}, agent.Models.ModelCommand); err != nil {
+			if !reported.IsZero() {
+				s.Report(&reported)
+			}
 			return err
 		}
+		reported.Model = model
 	}
 	if effort != "" {
 		offered := c.GetEfforts()
-		return set(effort, func(v string) bool {
+		if err := set(effort, func(v string) bool {
 			return slices.Contains(offered, v)
-		}, agent.Models.EffortCommand)
+		}, agent.Models.EffortCommand); err != nil {
+			if !reported.IsZero() {
+				s.Report(&reported)
+			}
+			return err
+		}
+		reported.Effort = effort
+	}
+	if !reported.IsZero() {
+		s.Report(&reported)
 	}
 	return nil
 }

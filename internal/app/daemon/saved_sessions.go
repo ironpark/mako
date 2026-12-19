@@ -717,11 +717,13 @@ func (d *Daemon) attachScopedSession(ctx context.Context, targetNodeID, id strin
 
 func resolveOpenLaunch(req *protocol.OpenSession, env map[string]string, configured map[string]agentspec.Agent) (agentspec.Launch, error) {
 	return agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), env, agentspec.ResolveOptions{
-		Model:   req.GetModel(),
-		Effort:  req.GetEffort(),
-		Yolo:    req.Yolo,
-		WorkDir: req.GetProject(),
-		OmpAcp:  req.GetOmpAcp(),
+		Model:                req.GetModel(),
+		Effort:               req.GetEffort(),
+		OrchestratorPlanner:  req.GetOrchestratorPlanner(),
+		OrchestratorExecutor: req.GetOrchestratorExecutor(),
+		Yolo:                 req.Yolo,
+		WorkDir:              req.GetProject(),
+		OmpAcp:               req.GetOmpAcp(),
 	}, configured)
 }
 
@@ -1507,9 +1509,22 @@ func (d *Daemon) execOriginForRun(run *sessionstore.Run) sessionstore.ExecOrigin
 // bindProcessHooks wires pure stdlib OnProcessDown / OnProcessUp callbacks on
 // spec so *Exec generations track the exact OS process lifetime across start,
 // in-place Session.Restart (D1), and exit (D3).
+func (d *Daemon) onSessionReportedChanged(sessionID string, controlsChanged bool) {
+	d.live.notifyChanged(sessionID)
+	if controlsChanged {
+		d.pokeStatus()
+	}
+}
+
 func (d *Daemon) bindProcessHooks(spec *session.Spec, run *sessionstore.Run) {
 	if spec == nil {
 		return
+	}
+	if spec.OnReportedChanged == nil && spec.ID != "" {
+		id := spec.ID
+		spec.OnReportedChanged = func(controlsChanged bool) {
+			d.onSessionReportedChanged(id, controlsChanged)
+		}
 	}
 	if spec.MaxDetachedLogBytes <= 0 {
 		spec.MaxDetachedLogBytes = d.maxDetachedLogBytes()

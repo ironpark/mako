@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"slices"
@@ -22,9 +24,11 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/sys/secretref"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -68,12 +72,14 @@ type agentDraft struct {
 	Protocol string
 	// ACPVersion, ACPTransport, ACPEndpoint, ACPAllowFS, ACPAllowTerminal, and
 	// ACPAuthMethod configure ACP agents when Protocol is "acp".
-	ACPVersion       string
-	ACPTransport     string
-	ACPEndpoint      string
-	ACPAllowFS       bool
-	ACPAllowTerminal bool
-	ACPAuthMethod    string
+	ACPVersion              string
+	ACPTransport            string
+	ACPEndpoint             string
+	ACPAllowFS              bool
+	ACPAllowTerminal        bool
+	ACPAuthMethod           string
+	AgyOrchestratorPlanner  string
+	AgyOrchestratorExecutor string
 }
 
 func normDraftACPTransport(raw string) string {
@@ -276,6 +282,10 @@ func draftToAgentSpec(r agentDraft) (agentspec.Agent, error) {
 	a.Permission = perm
 	a.Yolo = perm == agentspec.PermissionYOLO
 	a.Claude = claudeSettingsFromDraft(r)
+	a.Agy = agentspec.AgySettings{
+		OrchestratorPlanner:  strings.TrimSpace(r.AgyOrchestratorPlanner),
+		OrchestratorExecutor: strings.TrimSpace(r.AgyOrchestratorExecutor),
+	}
 	if r.Enabled != "" {
 		on := r.Enabled == "on"
 		a.Enabled = &on
@@ -310,12 +320,14 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			Command: agentspec.JoinArgs(a.Command), Args: agentspec.JoinArgs(agentArgs), Env: agentspec.FormatEnv(a.Env),
 			Model: a.Model, Effort: a.Effort, Fast: boolOptionString(a.Fast), Permission: agentPerm,
 			AllowAgent: a.AgentAllowed(), AllowMetaPrompt: a.MetaPromptAllowed(),
-			ClaudeCommitSignature:  a.Claude.CommitSignature,
-			ClaudeAgentsMDFallback: boolOptionString(a.Claude.AgentsMDFallback),
-			ClaudeAutoMemory:       boolOptionString(a.Claude.AutoMemory),
-			Sandbox:                strings.TrimSpace(a.Sandbox),
-			MCPMode:                normDraftMCPMode(a.MCPMode),
-			Protocol:               strings.ToLower(strings.TrimSpace(a.Protocol)),
+			ClaudeCommitSignature:   a.Claude.CommitSignature,
+			ClaudeAgentsMDFallback:  boolOptionString(a.Claude.AgentsMDFallback),
+			ClaudeAutoMemory:        boolOptionString(a.Claude.AutoMemory),
+			AgyOrchestratorPlanner:  strings.TrimSpace(a.Agy.OrchestratorPlanner),
+			AgyOrchestratorExecutor: strings.TrimSpace(a.Agy.OrchestratorExecutor),
+			Sandbox:                 strings.TrimSpace(a.Sandbox),
+			MCPMode:                 normDraftMCPMode(a.MCPMode),
+			Protocol:                strings.ToLower(strings.TrimSpace(a.Protocol)),
 		}
 		if a.ACP != nil {
 			d.ACPVersion = normDraftACPVersion(a.ACP.Version)
@@ -354,11 +366,13 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 				Description: p.Description, Args: agentspec.JoinArgs(pArgs), ReplaceArgs: p.ReplaceArgs, Env: agentspec.FormatEnv(p.Env),
 				Model: p.Model, Effort: p.Effort, Fast: boolOptionString(p.Fast), Permission: profPerm,
 				AllowAgent: p.AgentAllowed(), AllowMetaPrompt: p.MetaPromptAllowed(),
-				ClaudeCommitSignature:  p.Claude.CommitSignature,
-				ClaudeAgentsMDFallback: boolOptionString(p.Claude.AgentsMDFallback),
-				ClaudeAutoMemory:       boolOptionString(p.Claude.AutoMemory),
-				Sandbox:                strings.TrimSpace(p.Sandbox),
-				MCPMode:                normDraftMCPMode(p.MCPMode),
+				ClaudeCommitSignature:   p.Claude.CommitSignature,
+				ClaudeAgentsMDFallback:  boolOptionString(p.Claude.AgentsMDFallback),
+				ClaudeAutoMemory:        boolOptionString(p.Claude.AutoMemory),
+				AgyOrchestratorPlanner:  strings.TrimSpace(p.Agy.OrchestratorPlanner),
+				AgyOrchestratorExecutor: strings.TrimSpace(p.Agy.OrchestratorExecutor),
+				Sandbox:                 strings.TrimSpace(p.Sandbox),
+				MCPMode:                 normDraftMCPMode(p.MCPMode),
 			}
 			if p.ContextServers != nil {
 				d.PickServers, d.Servers = true, strings.Join(*p.ContextServers, "\n")
@@ -477,8 +491,12 @@ func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, conf
 			Fast:        parseBoolOption(r.Fast),
 			Permission:  perm,
 			Claude:      claudeSettingsFromDraft(r),
-			Sandbox:     strings.TrimSpace(r.Sandbox),
-			MCPMode:     normDraftMCPMode(r.MCPMode),
+			Agy: agentspec.AgySettings{
+				OrchestratorPlanner:  strings.TrimSpace(r.AgyOrchestratorPlanner),
+				OrchestratorExecutor: strings.TrimSpace(r.AgyOrchestratorExecutor),
+			},
+			Sandbox: strings.TrimSpace(r.Sandbox),
+			MCPMode: normDraftMCPMode(r.MCPMode),
 		}
 		if !r.AllowAgent {
 			off := false
@@ -1888,10 +1906,8 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 				}
 			}).Name(Tf("%s protocol", target))
 		head = widget.Row(
-			widget.Expanded(widget.Column(
-				widget.Text(label).Size(12.5).Weight(ggui.WeightMedium),
-				muted(widget.Text(T("Applies to new OMP sessions. Existing sessions keep their protocol.")).Size(11.5)),
-			).Gap(2).Stretch()),
+			widget.Shrinkable(hintedLabel(label, T("Applies to new OMP sessions. Existing sessions keep their protocol."))),
+			widget.Spacer(),
 			widget.Box(protoSelect).Width(200),
 		).Gap(10).Align(widget.AlignCenter)
 	} else {
@@ -1921,10 +1937,8 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 		}).Name(Tf("%s protocol", target))
 
 		head = widget.Row(
-			widget.Expanded(widget.Column(
-				widget.Text(T("Protocol")).Size(12.5).Weight(ggui.WeightMedium),
-				muted(widget.Text(T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio or an HTTP, WebSocket, or Unix endpoint.")).Size(11.5)),
-			).Gap(2).Stretch()),
+			widget.Shrinkable(hintedLabel(T("Protocol"), T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio or an HTTP, WebSocket, or Unix endpoint."))),
+			widget.Spacer(),
 			widget.Box(protoSelect).Width(200),
 		).Gap(10).Align(widget.AlignCenter)
 	}
@@ -2121,10 +2135,8 @@ func sandboxSection(m *model, id int, target string, isProfile bool) ggui.Widget
 	})
 	return widget.Box(widget.Column(
 		widget.Row(
-			widget.Expanded(widget.Column(
-				widget.Text(T("Workspace sandbox")).Size(12.5).Weight(ggui.WeightMedium),
-				muted(widget.Text(T("Run sessions in an OS sandbox that lets them write to their project but not to Mako's settings, git hooks, or agent settings, which would run code outside it. The agent keeps its own settings and sign-in for sandboxed sessions. With the SSH agent, sessions can also sign in to SSH hosts and push to git remotes over SSH, where what they run is outside the sandbox. A session keeps the sandbox it started in. macOS only: elsewhere, sandboxed sessions do not start.")).Size(11.5)),
-			).Gap(2).Stretch()),
+			widget.Shrinkable(hintedLabel(T("Workspace sandbox"), T("Run sessions in an OS sandbox that lets them write to their project but not to Mako's settings, git hooks, or agent settings, which would run code outside it. The agent keeps its own settings and sign-in for sandboxed sessions. With the SSH agent, sessions can also sign in to SSH hosts and push to git remotes over SSH, where what they run is outside the sandbox. A session keeps the sandbox it started in. macOS only: elsewhere, sandboxed sessions do not start."))),
+			widget.Spacer(),
 			widget.Box(choose).Width(156),
 		).Gap(10).Align(widget.AlignCenter),
 		warnBanner,
@@ -2132,14 +2144,75 @@ func sandboxSection(m *model, id int, target string, isProfile bool) ggui.Widget
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 
-func mcpModeOptionLabel(mode string, isProfile bool) string {
-	if mode == "" {
-		if isProfile {
-			return T("Inherit from agent")
-		}
-		return T("Inherit from global")
+// dashedUnderlined paints a subtle dashed rule beneath its child, signaling
+// that hovering the label reveals a tooltip explanation.
+type dashedUnderlined struct {
+	child    ggui.Widget
+	color    color.Color
+	resolved color.Color
+	childSz  ggui.Size
+}
+
+func (d *dashedUnderlined) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	d.resolved = ggui.ResolveColor(d.color, env)
+	const underPad = 2.0
+	inner := c
+	if inner.MaxH < math.Inf(1) {
+		inner.MaxH = max(inner.MaxH-underPad, 0)
 	}
-	return agentMCPModeLabel(mode)
+	inner.MinH = max(inner.MinH-underPad, 0)
+	d.childSz = ggui.MeasureWidget(d.child, inner, env)
+	return c.Constrain(ggui.Sz(d.childSz.W, d.childSz.H+underPad))
+}
+
+func (d *dashedUnderlined) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(d.child, ggui.Rct(r.Origin, d.childSz))
+	const (
+		dash = 3.0
+		gap  = 2.0
+	)
+	y := r.Origin.Y + r.Size.H - 1
+	endX := r.Origin.X + min(d.childSz.W, r.Size.W)
+	for x := r.Origin.X; x < endX; x += dash + gap {
+		w := min(dash, endX-x)
+		dst.FillRect(ggui.Rct(ggui.Pt(x, y), ggui.Sz(w, 1)), d.resolved)
+	}
+}
+
+// hintedLabel renders a compact setting title with a subtle dashed underline
+// whose full explanation appears on hover.
+func hintedLabel(label, hint string) ggui.Widget {
+	text := widget.Text(label).Size(12.5).Weight(ggui.WeightMedium).NoWrap()
+	if hint == "" {
+		return text
+	}
+	return ui.Tooltip(surface.Widget(&dashedUnderlined{child: text, color: skin.ExtraMuted}), hint)
+}
+
+func hintedLabelMuted(label, hint string) ggui.Widget {
+	text := widget.Text(label).Size(12).Color(skin.Muted).NoWrap()
+	if hint == "" {
+		return text
+	}
+	return ui.Tooltip(surface.Widget(&dashedUnderlined{child: text, color: skin.ExtraMuted}), hint)
+}
+
+func mcpModeOptionLabel(mode string, isProfile bool) string {
+	switch mode {
+	case "":
+		if isProfile {
+			return T("Inherit")
+		}
+		return T("Global")
+	case agentspec.MCPModeTools:
+		return T("Tools")
+	case agentspec.MCPModeHybrid:
+		return T("Hybrid")
+	case agentspec.MCPModeCode:
+		return T("Code")
+	default:
+		return mode
+	}
 }
 
 func mcpModeSection(m *model, id int, target string, isProfile bool) ggui.Widget {
@@ -2148,15 +2221,17 @@ func mcpModeSection(m *model, id int, target string, isProfile bool) ggui.Widget
 	if v := signal.Peek(bind); v != "" && !slices.Contains(options, v) {
 		options = append(options, v)
 	}
-	choose := ui.Select(bind).Options(options).Format(func(s string) string {
+	choose := ui.ToggleGroup(bind).Options(options).Format(func(s string) string {
 		return mcpModeOptionLabel(s, isProfile)
 	}).Name(Tf("%s MCP mode", target))
+	hint := T("Choose how Mako provides its built-in MCP tools to this agent's sessions. Global follows the global setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).")
+	if isProfile {
+		hint = T("Choose how Mako provides its built-in MCP tools to this profile's sessions. Inherit follows the agent setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).")
+	}
 	return widget.Box(widget.Row(
-		widget.Expanded(widget.Column(
-			widget.Text(T("MCP exposure mode")).Size(12.5).Weight(ggui.WeightMedium),
-			muted(widget.Text(T("Override the global Built-in Mako MCP mode for sessions of this agent or profile.")).Size(11.5)),
-		).Gap(2).Stretch()),
-		widget.Box(choose).Width(200),
+		widget.Shrinkable(hintedLabel(T("Mako tools"), hint)),
+		widget.Spacer(),
+		choose,
 	).Gap(10).Align(widget.AlignCenter)).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
@@ -2168,23 +2243,23 @@ func executionSwitches(m *model, id int, target string, isProfile bool) ggui.Wid
 		agentDesc = T("Let AI models discover and spawn this profile via MCP.")
 		metaDesc = T("Let meta prompts execute this profile via mako.ask or mako.spawn.")
 	}
-	agentSwitch := widget.Row(
-		widget.Expanded(widget.Column(
-			widget.Text(T("Allow agent spawning")).Size(12.5).Weight(ggui.WeightMedium),
-			muted(widget.Text(agentDesc).Size(11.5)),
-		).Gap(2).Stretch()),
+	agentItem := widget.Row(
+		hintedLabelMuted(T("Agents / Models"), agentDesc),
 		ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.AllowAgent }), "").
 			Name(Tf("%s allow agent spawning", target)),
-	).Gap(10).Align(widget.AlignCenter)
-	metaPromptSwitch := widget.Row(
-		widget.Expanded(widget.Column(
-			widget.Text(T("Allow Meta Prompts")).Size(12.5).Weight(ggui.WeightMedium),
-			muted(widget.Text(metaDesc).Size(11.5)),
-		).Gap(2).Stretch()),
+	).Gap(8).Align(widget.AlignCenter)
+	metaItem := widget.Row(
+		hintedLabelMuted(T("Meta Prompts"), metaDesc),
 		ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.AllowMetaPrompt }), "").
 			Name(Tf("%s allow meta prompts", target)),
-	).Gap(10).Align(widget.AlignCenter)
-	return widget.Box(widget.Column(agentSwitch, hline(), metaPromptSwitch).Gap(8).Stretch()).
+	).Gap(8).Align(widget.AlignCenter)
+	return widget.Box(widget.Row(
+		widget.Text(T("Allow execution")).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
+		widget.Spacer(),
+		agentItem,
+		widget.Box(vline()).Height(16),
+		metaItem,
+	).Gap(12).Align(widget.AlignCenter)).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 
@@ -2761,18 +2836,20 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 			}
 		}
 
-		if hasEffort {
-			effortHint := T("The reasoning effort its sessions start with, over the agent's default.")
-			effortLabel := widget.Row(ui.Tooltip(widget.Text(T("Effort")).Size(12).Color(skin.Muted), effortHint)).Align(widget.AlignCenter)
-			effortModel := row.Model
-			if isProfile && effortModel == "" {
-				for _, r := range signal.Get(m.settings.AgentDraft) {
-					if !r.IsProfile && r.Agent == rowDraft.Agent {
-						effortModel = r.Model
-						break
-					}
+		effortModel := row.Model
+		if isProfile && effortModel == "" {
+			for _, r := range signal.Get(m.settings.AgentDraft) {
+				if !r.IsProfile && r.Agent == rowDraft.Agent {
+					effortModel = r.Model
+					break
 				}
 			}
+		}
+		isAgyOrchestrator := !isACP && rowDraft.Agent == "agy" && agy.IsOrchestratorModel(effortModel)
+
+		if hasEffort && !isAgyOrchestrator {
+			effortHint := T("The reasoning effort its sessions start with, over the agent's default.")
+			effortLabel := widget.Row(ui.Tooltip(widget.Text(T("Effort")).Size(12).Color(skin.Muted), effortHint)).Align(widget.AlignCenter)
 			var effortDriver agent.Driver
 			if !isACP {
 				effortDriver = entry.Driver
@@ -2826,7 +2903,14 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		if len(cols) == 0 {
 			return widget.EmptyBox()
 		}
-		return widget.Row(cols...).Gap(10).Align(widget.AlignStart)
+		topRow := widget.Row(cols...).Gap(10).Align(widget.AlignStart)
+		if isAgyOrchestrator {
+			return widget.Column(
+				topRow,
+				agyOrchestratorSettingsSection(m, rowDraft, target, models, isProfile),
+			).Gap(10).Stretch()
+		}
+		return topRow
 	})
 }
 

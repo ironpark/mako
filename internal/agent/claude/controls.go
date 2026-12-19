@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent/detect"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // Claude Code shows its permission mode under its prompt box, and moves on
@@ -33,6 +34,10 @@ func (*Agent) Modes() []string { return []string{"default", "acceptEdits", "plan
 
 func (*Agent) ModeKey() []byte { return []byte(shiftTab) }
 
+// screenEffortRe matches an explicit reasoning effort indicator drawn under
+// Claude Code's prompt box (e.g. "◐ medium · /effort", "high effort", "effort: max").
+var screenEffortRe = regexp.MustCompile(`(?i)(?:[○◐◑●⯁◆]\s*(low|medium|high|xhigh|max)\b|\b(low|medium|high|xhigh|max)\s*(?:effort\b|·\s*/effort\b)|\beffort\s*:\s*(low|medium|high|xhigh|max)\b)`)
+
 // ScreenMode is the mode named under the prompt box; with none named, as
 // versions that name only the others draw it, the default.
 func (*Agent) ScreenMode(screen string) string {
@@ -47,6 +52,36 @@ func (*Agent) ScreenMode(screen string) string {
 		}
 	}
 	return "default"
+}
+
+// ScreenUsage reads live permission mode and reasoning effort shown below
+// Claude Code's prompt box when idle at its prompt.
+func (*Agent) ScreenUsage(screen string) *protocol.Usage {
+	in := detect.Input{Screen: strings.TrimRight(screen, " \t\r\n")}
+	if promptRules.Detect(in).ID == "" {
+		return nil
+	}
+	below := detect.AfterRule(in)
+	mode := "default"
+	for _, m := range screenModes {
+		if m.line.MatchString(below) {
+			mode = m.mode
+			break
+		}
+	}
+	effort := ""
+	if m := screenEffortRe.FindStringSubmatch(below); len(m) > 1 {
+		for _, g := range m[1:] {
+			if g != "" {
+				effort = strings.ToLower(g)
+				break
+			}
+		}
+	}
+	return &protocol.Usage{
+		PermissionMode: mode,
+		Effort:         effort,
+	}
 }
 
 // promptRules find the prompt box, under which the mode is named.

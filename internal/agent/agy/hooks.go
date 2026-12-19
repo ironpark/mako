@@ -86,6 +86,16 @@ func (*Agent) WithHooks(l *agent.Launch, hook, status, _ string) bool {
 }
 
 func attachSettingsStatusLine(command []string, statusCfg map[string]any, env map[string]string) []string {
+	return mergeSettingsFlag(command, env, func(doc map[string]any) bool {
+		if _, has := doc["statusLine"]; has {
+			return false // respect explicit user statusLine in --settings
+		}
+		doc["statusLine"] = statusCfg
+		return true
+	})
+}
+
+func mergeSettingsFlag(command []string, env map[string]string, update func(doc map[string]any) bool) []string {
 	if len(command) == 0 {
 		return command
 	}
@@ -106,10 +116,9 @@ func attachSettingsStatusLine(command []string, statusCfg map[string]any, env ma
 		if !ok {
 			return command // leave unrecognized/unreadable --settings untouched
 		}
-		if _, has := doc["statusLine"]; has {
-			return command // respect explicit user statusLine in --settings
+		if !update(doc) {
+			return command
 		}
-		doc["statusLine"] = statusCfg
 		merged, err := json.Marshal(doc)
 		if err != nil {
 			return command
@@ -122,7 +131,10 @@ func attachSettingsStatusLine(command []string, statusCfg map[string]any, env ma
 		}
 		return out
 	}
-	doc := map[string]any{"statusLine": statusCfg}
+	doc := map[string]any{}
+	if !update(doc) {
+		return command
+	}
 	b, err := json.Marshal(doc)
 	if err != nil {
 		return command

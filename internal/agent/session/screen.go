@@ -3,7 +3,9 @@ package session
 import (
 	"time"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/detect"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -52,7 +54,8 @@ type screenWatch struct {
 	pendingAt time.Time // when a turn's end began to be confirmed
 	confirms  int
 
-	dialog *protocol.ScreenDialog // the dialog of options it waits on, if any
+	dialog          *protocol.ScreenDialog // the dialog of options it waits on, if any
+	lastScreenUsage *protocol.Usage        // last observed ScreenUsage snapshot, for diffing
 }
 
 // watchScreen reads the screen as it changes until the agent exits.
@@ -74,30 +77,92 @@ func (s *Session) watchScreen() {
 // scanScreen reads the screen, if it changed or a turn's end is being
 // confirmed, and ends a turn it shows over; it is how long until the next.
 func (s *Session) scanScreen(now time.Time) time.Duration {
-	s.mu.Lock()
-	defer s.unlockLifecycle(nil)
-	w := s.screen
-	if s.state != protocol.StateRunning || now.Sub(s.started) < screenGrace {
-		return screenTick
-	}
-	pending := !w.pendingAt.IsZero()
-	if n := s.outputs.Load(); pending || !w.scanned || n != w.seen || s.title != w.title {
-		text, err := s.plainTextLocked()
-		if err != nil {
+	var screenReport *protocol.Usage
+	next := func() time.Duration {
+		s.mu.Lock()
+		defer s.unlockLifecycle(nil)
+		w := s.screen
+		if s.state != protocol.StateRunning || now.Sub(s.started) < screenGrace {
 			return screenTick
 		}
-		w.scanned, w.seen, w.title = true, n, s.title
-		w.observe(w.rules.Detect(detect.Input{Screen: text, Title: s.title}), now)
-		if s.readDialogLocked() {
-			s.changedLocked()
+		pending := !w.pendingAt.IsZero()
+		if n := s.outputs.Load(); pending || !w.scanned || n != w.seen || s.title != w.title {
+			text, err := s.plainTextLocked()
+			if err != nil {
+				return screenTick
+			}
+			w.scanned, w.seen, w.title = true, n, s.title
+			w.observe(w.rules.Detect(detect.Input{Screen: text, Title: s.title}), now)
+			if s.readDialogLocked() {
+				s.changedLocked()
+			}
+			screenReport = s.observeScreenUsageLocked(text)
+		}
+		// What the screen showed changes the status there, announced.
+		s.recomputeLocked(now)
+		if !w.pendingAt.IsZero() {
+			return screenRecheck
+		}
+		return screenTick
+	}()
+	if screenReport != nil && !screenReport.IsZero() {
+		s.Report(screenReport)
+	}
+	return next
+}
+
+// observeScreenUsageLocked parses live model/effort/mode from the agent's
+// prompt screen and returns a Usage diff to Report outside s.mu whenever the
+// screen reveals a new change (or fills an unreported field on first scan).
+func (s *Session) observeScreenUsageLocked(text string) *protocol.Usage {
+	su, ok := registry.As[agent.ScreenUsage](s.spec.Agent)
+	if !ok {
+		return nil
+	}
+	got := su.ScreenUsage(text)
+	if got == nil || got.IsZero() {
+		return nil
+	}
+	if mode := got.GetPermissionMode(); mode != "" && mode != "plan" {
+		if det, hasYolo := registry.As[agent.YoloArgsDetector](s.spec.Agent); hasYolo && det.HasYoloFlag(s.spec.Command) {
+			got.PermissionMode = "bypassPermissions"
 		}
 	}
-	// What the screen showed changes the status there, announced.
-	s.recomputeLocked(now)
-	if !w.pendingAt.IsZero() {
-		return screenRecheck
+	w := s.screen
+	prev := w.lastScreenUsage
+	diff := &protocol.Usage{}
+	if prev == nil {
+		// First screen observation: record baseline and only fill fields not
+		// yet reported by launch/statusLine/ConfigureAgent.
+		w.lastScreenUsage = &protocol.Usage{
+			Model:          got.GetModel(),
+			Effort:         got.GetEffort(),
+			PermissionMode: got.GetPermissionMode(),
+		}
+		if got.GetModel() != "" && s.reported.GetModel() == "" {
+			diff.Model = got.GetModel()
+		}
+		if got.GetEffort() != "" && s.reported.GetEffort() == "" {
+			diff.Effort = got.GetEffort()
+		}
+		if got.GetPermissionMode() != "" && s.reported.GetPermissionMode() == "" {
+			diff.PermissionMode = got.GetPermissionMode()
+		}
+		return diff
 	}
-	return screenTick
+	if m := got.GetModel(); m != "" && m != prev.GetModel() {
+		prev.Model = m
+		diff.Model = m
+	}
+	if e := got.GetEffort(); e != "" && e != prev.GetEffort() {
+		prev.Effort = e
+		diff.Effort = e
+	}
+	if pm := got.GetPermissionMode(); pm != "" && pm != prev.GetPermissionMode() {
+		prev.PermissionMode = pm
+		diff.PermissionMode = pm
+	}
+	return diff
 }
 
 // observe takes what the screen shows: at once when it shows it outright

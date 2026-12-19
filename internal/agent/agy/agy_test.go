@@ -509,6 +509,41 @@ func TestScreenModeAndControls(t *testing.T) {
 	if a.ModelCommand("gemini-4-neon-high") != "/model gemini-4-neon-high" || a.EffortCommand("high") != "/effort high" {
 		t.Errorf("unexpected control commands")
 	}
+
+	// ScreenUsage extracts mode, model, and effort from prompt footer.
+	idleScreen, err := os.ReadFile(filepath.Join("testdata", "screen_idle.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	su := a.ScreenUsage(string(idleScreen))
+	if su == nil || su.GetPermissionMode() != "auto" || su.GetModel() != "Gemini 4 Hydrogen" || su.GetEffort() != "medium" {
+		t.Fatalf("ScreenUsage(screen_idle) = %+v", su)
+	}
+	suDefault := a.ScreenUsage("? for shortcuts                         Gemini 4 Neon · high\n")
+	if suDefault == nil || suDefault.GetPermissionMode() != "default" || suDefault.GetModel() != "Gemini 4 Neon" || suDefault.GetEffort() != "high" {
+		t.Fatalf("ScreenUsage(default mode) = %+v", suDefault)
+	}
+	if got := a.ScreenUsage(overlay); got != nil {
+		t.Fatalf("ScreenUsage(overlay) = %+v, want nil", got)
+	}
+
+	// DefaultModelEffort reads agy's settings.json (including parenthesized effort) and CLI flags.
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"model":"Gemini Neon (High)"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, e := a.DefaultModelEffort(agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}})
+	if m != "Gemini Neon (High)" || e != "high" {
+		t.Fatalf("DefaultModelEffort(settings) = (%q, %q), want (Gemini Neon (High), high)", m, e)
+	}
+	m, e = a.DefaultModelEffort(agent.Launch{Command: []string{"agy", "--model", "gemini-4-hydrogen-xhigh"}, Env: map[string]string{"HOME": home}})
+	if m != "gemini-4-hydrogen" || e != "xhigh" {
+		t.Fatalf("DefaultModelEffort(cli variant) = (%q, %q), want (gemini-4-hydrogen, xhigh)", m, e)
+	}
 }
 
 func TestUpdateStepsAndMultiSelectQuestionTools(t *testing.T) {

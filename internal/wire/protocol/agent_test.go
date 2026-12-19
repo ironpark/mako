@@ -98,3 +98,35 @@ func TestUsageFastModeMergeAndApply(t *testing.T) {
 		t.Fatalf("Apply with nil FastMode clobbered existing true: %+v", u)
 	}
 }
+
+func TestUsageOverlayLiveOverridesControlsAndKeepsTranscriptTokens(t *testing.T) {
+	transcript := &Usage{
+		Input:          1200,
+		Output:         400,
+		Context:        1000,
+		Model:          "claude-sonnet-4-6",
+		Effort:         "medium",
+		PermissionMode: "default",
+		FastMode:       new(false),
+	}
+	live := &Usage{
+		Input:          99,
+		Output:         11,
+		Context:        50,
+		Window:         1000000,
+		Model:          "claude-opus-4-6",
+		Effort:         "high",
+		PermissionMode: "plan",
+		FastMode:       new(true),
+		CostUsd:        0.25,
+	}
+	transcript.OverlayLive(live)
+	if transcript.GetInput() != 1200 || transcript.GetOutput() != 400 || transcript.GetContext() != 1000 {
+		t.Fatalf("OverlayLive clobbered transcript token counts: %+v", transcript)
+	}
+	if transcript.GetModel() != "claude-opus-4-6" || transcript.GetEffort() != "high" ||
+		transcript.GetPermissionMode() != "plan" || transcript.FastMode == nil || !transcript.GetFastMode() ||
+		transcript.GetWindow() != 1000000 || transcript.GetCostUsd() != 0.25 {
+		t.Fatalf("OverlayLive did not override live control fields: %+v", transcript)
+	}
+}

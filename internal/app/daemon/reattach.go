@@ -1066,6 +1066,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		Project: info.GetProject(), Worktree: info.GetWorktree(), Caps: acp.Caps,
 		MaxDetachedLogBytes:  d.maxDetachedLogBytes(),
 		OnChange:             d.pokeStatus,
+		OnReportedChanged:    func(controlsChanged bool) { d.onSessionReportedChanged(id, controlsChanged) },
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach,
 		OnProcessDown: func() { d.storeSessions().EndRunExec(activeRun, sessionstore.ErrExecEnded) },

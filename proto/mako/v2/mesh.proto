@@ -114,6 +114,13 @@ message AgentInfo {
   // definition conflicted with this node's local configuration. Only populated
   // for local front-ends; never sent to peers or plugins.
   string sync_conflict = 12;
+  // Effective default model and reasoning effort for the default (no-profile)
+  // agent on this node, resolving Mako config overrides before the agent's
+  // native settings file.
+  string model = 13;
+  string effort = 14;
+  string orchestrator_planner = 15;
+  string orchestrator_executor = 16;
 }
 
 // AgentProfileInfo describes a configured agent profile for callers choosing
@@ -127,6 +134,8 @@ message AgentProfileInfo {
   bool spawnable = 6;
   optional bool allow_agent = 7;
   optional bool allow_meta_prompt = 8;
+  string orchestrator_planner = 9;
+  string orchestrator_executor = 10;
 }
 
 // ListNodes asks for the daemon and its peers.

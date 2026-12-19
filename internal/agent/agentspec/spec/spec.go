@@ -302,6 +302,29 @@ func (c ClaudeSettings) Clone() ClaudeSettings {
 	return c
 }
 
+// AgySettings holds Antigravity CLI (agy)-specific settings for an agent or profile.
+type AgySettings struct {
+	// OrchestratorPlanner overrides agy's Orchestrator planner model and effort
+	// (e.g. "gemini-4-carbon-medium") via `--settings {"orchestrator":{"planner":...}}`.
+	OrchestratorPlanner string `json:"orchestrator_planner,omitempty"`
+	// OrchestratorExecutor overrides agy's Orchestrator executor model and effort
+	// (e.g. "gemini-4-neon-high") via `--settings {"orchestrator":{"executor":...}}`.
+	OrchestratorExecutor string `json:"orchestrator_executor,omitempty"`
+}
+
+// IsZero reports whether a has no explicit agy overrides set.
+func (a AgySettings) IsZero() bool {
+	return strings.TrimSpace(a.OrchestratorPlanner) == "" && strings.TrimSpace(a.OrchestratorExecutor) == ""
+}
+
+// Clone returns a copy of a with trimmed values.
+func (a AgySettings) Clone() AgySettings {
+	return AgySettings{
+		OrchestratorPlanner:  strings.TrimSpace(a.OrchestratorPlanner),
+		OrchestratorExecutor: strings.TrimSpace(a.OrchestratorExecutor),
+	}
+}
+
 // Agent is how a node launches one agent: its command, the flags and
 // environment every session of it gets, and named profiles that add their
 // own on top.
@@ -340,6 +363,8 @@ type Agent struct {
 	AllowMetaPrompt *bool `json:"allow_meta_prompt,omitempty"`
 	// Claude holds Claude Code-specific settings.
 	Claude ClaudeSettings `json:"claude,omitzero"`
+	// Agy holds Antigravity CLI (agy)-specific settings.
+	Agy AgySettings `json:"agy,omitzero"`
 	// Protocol selects PTY (default), "acp", or OMP's native "omp-rpc".
 	Protocol string `json:"protocol,omitempty"`
 	// ACP holds Agent Client Protocol settings when Protocol is "acp".
@@ -498,6 +523,8 @@ type Profile struct {
 	AllowMetaPrompt *bool `json:"allow_meta_prompt,omitempty"`
 	// Claude holds Claude Code-specific settings for this profile.
 	Claude ClaudeSettings `json:"claude,omitzero"`
+	// Agy holds Antigravity CLI (agy)-specific settings for this profile.
+	Agy AgySettings `json:"agy,omitzero"`
 }
 
 // AgentAllowed reports whether models/agents may spawn this profile via MCP.

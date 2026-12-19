@@ -157,6 +157,10 @@ message Usage {
   // fast_mode reports whether the latest reply/turn ran in fast mode, when
   // known (revision 52).
   optional bool fast_mode = 11;
+  // orchestrator_planner and orchestrator_executor report the active
+  // Orchestrator planner/executor models when Orchestrator mode is used.
+  string orchestrator_planner = 12;
+  string orchestrator_executor = 13;
 }
 
 // RateLimit is how much of one of an account's limits is spent.

@@ -91,6 +91,8 @@ type chatState struct {
 	menu *commandMenu
 
 	modelPicker *modelPickerState
+	effortOpen  *ggui.StateValue[bool]
+	orchOpen    *ggui.StateValue[bool]
 	skillPicker *modelPickerState
 	ompPanel    *ggui.StateValue[string]
 	// sonarOpen shows the session's Sonar; sonarCount is how many
@@ -154,6 +156,8 @@ func newChatState() *chatState {
 		tools:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		menu:                newCommandMenu(),
 		modelPicker:         newModelPickerState(),
+		effortOpen:          ggui.State(false),
+		orchOpen:            ggui.State(false),
 		skillPicker:         newModelPickerState(),
 		ompPanel:            ggui.State(""),
 		sonarOpen:           ggui.State(false),

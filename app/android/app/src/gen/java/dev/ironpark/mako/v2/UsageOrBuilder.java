@@ -154,4 +154,38 @@ public interface UsageOrBuilder extends
    * @return The fastMode.
    */
   boolean getFastMode();
+
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor report the active
+   * Orchestrator planner/executor models when Orchestrator mode is used.
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  java.lang.String getOrchestratorPlanner();
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor report the active
+   * Orchestrator planner/executor models when Orchestrator mode is used.
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes();
+
+  /**
+   * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  java.lang.String getOrchestratorExecutor();
+  /**
+   * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes();
 }

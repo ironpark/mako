@@ -61,6 +61,10 @@ message OpenSession {
   // auto_name enables opt-in automatic session naming for this session when it
   // starts without an explicit user-assigned name.
   bool auto_name = 18;
+  // orchestrator_planner and orchestrator_executor override an agent's
+  // Orchestrator planner/executor models and efforts for this session (e.g. agy).
+  string orchestrator_planner = 19;
+  string orchestrator_executor = 20;
 }
 
 // Worktree is a git worktree made for one session.
@@ -351,6 +355,10 @@ message ConfigureAgent {
   // model_role identifies an OMP quick role to select with model (revision 74).
   // It does not edit the user's role assignments.
   string model_role = 7;
+  // orchestrator_planner and orchestrator_executor update an agent's
+  // Orchestrator planner/executor models and efforts (e.g. agy).
+  string orchestrator_planner = 8;
+  string orchestrator_executor = 9;
 }
 
 // ScreenDialog is a dialog in an agent's terminal that asks the user to

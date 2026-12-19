@@ -742,10 +742,61 @@ func (u *Usage) Merge(r *Usage) {
 	if u.Effort == "" && r.GetEffort() != "" {
 		u.Effort = r.GetEffort()
 	}
+	if u.OrchestratorPlanner == "" && r.GetOrchestratorPlanner() != "" {
+		u.OrchestratorPlanner = r.GetOrchestratorPlanner()
+	}
+	if u.OrchestratorExecutor == "" && r.GetOrchestratorExecutor() != "" {
+		u.OrchestratorExecutor = r.GetOrchestratorExecutor()
+	}
 	if u.PermissionMode == "" && r.GetPermissionMode() != "" {
 		u.PermissionMode = r.GetPermissionMode()
 	}
 	if u.FastMode == nil && r != nil && r.FastMode != nil {
+		u.FastMode = new(*r.FastMode)
+	}
+	if r.GetCostUsd() > 0 {
+		u.CostUsd = r.GetCostUsd()
+	}
+	for _, l := range r.GetLimits() {
+		u.SetLimit(l)
+	}
+}
+
+// OverlayLive overlays a running session's live reported state r onto
+// transcript usage u. Live control fields (model, effort, permission_mode,
+// fast_mode), window, cost, and rate limits take precedence over the
+// historical transcript values, while token counts from r only fill in when
+// the transcript reported none.
+func (u *Usage) OverlayLive(r *Usage) {
+	if r == nil {
+		return
+	}
+	if r.GetWindow() != 0 {
+		u.Window = r.GetWindow()
+	}
+	if u.Input == 0 && u.Output == 0 && (r.GetInput() != 0 || r.GetOutput() != 0) {
+		u.Input = r.GetInput()
+		u.Output = r.GetOutput()
+	}
+	if u.Context == 0 && r.GetContext() != 0 {
+		u.Context = r.GetContext()
+	}
+	if r.GetModel() != "" {
+		u.Model = r.GetModel()
+	}
+	if r.GetEffort() != "" {
+		u.Effort = r.GetEffort()
+	}
+	if r.GetOrchestratorPlanner() != "" {
+		u.OrchestratorPlanner = r.GetOrchestratorPlanner()
+	}
+	if r.GetOrchestratorExecutor() != "" {
+		u.OrchestratorExecutor = r.GetOrchestratorExecutor()
+	}
+	if r.GetPermissionMode() != "" {
+		u.PermissionMode = r.GetPermissionMode()
+	}
+	if r.FastMode != nil {
 		u.FastMode = new(*r.FastMode)
 	}
 	if r.GetCostUsd() > 0 {
@@ -780,6 +831,12 @@ func (u *Usage) Apply(r *Usage) {
 	}
 	if r.GetEffort() != "" {
 		u.Effort = r.GetEffort()
+	}
+	if r.GetOrchestratorPlanner() != "" {
+		u.OrchestratorPlanner = r.GetOrchestratorPlanner()
+	}
+	if r.GetOrchestratorExecutor() != "" {
+		u.OrchestratorExecutor = r.GetOrchestratorExecutor()
 	}
 	if r.GetPermissionMode() != "" {
 		u.PermissionMode = r.GetPermissionMode()

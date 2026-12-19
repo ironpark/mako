@@ -432,9 +432,16 @@ type AgentInfo struct {
 	// Revision 81: sanitized local-only conflict summary when a peer's synced
 	// definition conflicted with this node's local configuration. Only populated
 	// for local front-ends; never sent to peers or plugins.
-	SyncConflict  string `protobuf:"bytes,12,opt,name=sync_conflict,json=syncConflict,proto3" json:"sync_conflict,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SyncConflict string `protobuf:"bytes,12,opt,name=sync_conflict,json=syncConflict,proto3" json:"sync_conflict,omitempty"`
+	// Effective default model and reasoning effort for the default (no-profile)
+	// agent on this node, resolving Mako config overrides before the agent's
+	// native settings file.
+	Model                string `protobuf:"bytes,13,opt,name=model,proto3" json:"model,omitempty"`
+	Effort               string `protobuf:"bytes,14,opt,name=effort,proto3" json:"effort,omitempty"`
+	OrchestratorPlanner  string `protobuf:"bytes,15,opt,name=orchestrator_planner,json=orchestratorPlanner,proto3" json:"orchestrator_planner,omitempty"`
+	OrchestratorExecutor string `protobuf:"bytes,16,opt,name=orchestrator_executor,json=orchestratorExecutor,proto3" json:"orchestrator_executor,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *AgentInfo) Reset() {
@@ -551,20 +558,50 @@ func (x *AgentInfo) GetSyncConflict() string {
 	return ""
 }
 
+func (x *AgentInfo) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *AgentInfo) GetEffort() string {
+	if x != nil {
+		return x.Effort
+	}
+	return ""
+}
+
+func (x *AgentInfo) GetOrchestratorPlanner() string {
+	if x != nil {
+		return x.OrchestratorPlanner
+	}
+	return ""
+}
+
+func (x *AgentInfo) GetOrchestratorExecutor() string {
+	if x != nil {
+		return x.OrchestratorExecutor
+	}
+	return ""
+}
+
 // AgentProfileInfo describes a configured agent profile for callers choosing
 // profiles programmatically (such as prompt templates). Revision 39.
 type AgentProfileInfo struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Name            string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description     string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	Model           string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
-	Effort          string                 `protobuf:"bytes,4,opt,name=effort,proto3" json:"effort,omitempty"`
-	Yolo            bool                   `protobuf:"varint,5,opt,name=yolo,proto3" json:"yolo,omitempty"`
-	Spawnable       bool                   `protobuf:"varint,6,opt,name=spawnable,proto3" json:"spawnable,omitempty"`
-	AllowAgent      *bool                  `protobuf:"varint,7,opt,name=allow_agent,json=allowAgent,proto3,oneof" json:"allow_agent,omitempty"`
-	AllowMetaPrompt *bool                  `protobuf:"varint,8,opt,name=allow_meta_prompt,json=allowMetaPrompt,proto3,oneof" json:"allow_meta_prompt,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Name                 string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description          string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Model                string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
+	Effort               string                 `protobuf:"bytes,4,opt,name=effort,proto3" json:"effort,omitempty"`
+	Yolo                 bool                   `protobuf:"varint,5,opt,name=yolo,proto3" json:"yolo,omitempty"`
+	Spawnable            bool                   `protobuf:"varint,6,opt,name=spawnable,proto3" json:"spawnable,omitempty"`
+	AllowAgent           *bool                  `protobuf:"varint,7,opt,name=allow_agent,json=allowAgent,proto3,oneof" json:"allow_agent,omitempty"`
+	AllowMetaPrompt      *bool                  `protobuf:"varint,8,opt,name=allow_meta_prompt,json=allowMetaPrompt,proto3,oneof" json:"allow_meta_prompt,omitempty"`
+	OrchestratorPlanner  string                 `protobuf:"bytes,9,opt,name=orchestrator_planner,json=orchestratorPlanner,proto3" json:"orchestrator_planner,omitempty"`
+	OrchestratorExecutor string                 `protobuf:"bytes,10,opt,name=orchestrator_executor,json=orchestratorExecutor,proto3" json:"orchestrator_executor,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *AgentProfileInfo) Reset() {
@@ -651,6 +688,20 @@ func (x *AgentProfileInfo) GetAllowMetaPrompt() bool {
 		return *x.AllowMetaPrompt
 	}
 	return false
+}
+
+func (x *AgentProfileInfo) GetOrchestratorPlanner() string {
+	if x != nil {
+		return x.OrchestratorPlanner
+	}
+	return ""
+}
+
+func (x *AgentProfileInfo) GetOrchestratorExecutor() string {
+	if x != nil {
+		return x.OrchestratorExecutor
+	}
+	return ""
 }
 
 // ListNodes asks for the daemon and its peers.
@@ -3065,7 +3116,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x14agent_sync_conflicts\x18\x1a \x03(\v2%.mako.v2.Node.AgentSyncConflictsEntryR\x12agentSyncConflicts\x1aE\n" +
 	"\x17AgentSyncConflictsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb3\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc9\x04\n" +
 	"\tAgentInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprofiles\x18\x02 \x03(\tR\bprofiles\x12\x12\n" +
@@ -3081,9 +3132,13 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	" \x01(\bR\tspawnable\x12 \n" +
 	"\fsign_in_note\x18\v \x01(\tR\n" +
 	"signInNote\x12#\n" +
-	"\rsync_conflict\x18\f \x01(\tR\fsyncConflictB\x0e\n" +
+	"\rsync_conflict\x18\f \x01(\tR\fsyncConflict\x12\x14\n" +
+	"\x05model\x18\r \x01(\tR\x05model\x12\x16\n" +
+	"\x06effort\x18\x0e \x01(\tR\x06effort\x121\n" +
+	"\x14orchestrator_planner\x18\x0f \x01(\tR\x13orchestratorPlanner\x123\n" +
+	"\x15orchestrator_executor\x18\x10 \x01(\tR\x14orchestratorExecutorB\x0e\n" +
 	"\f_allow_agentB\x14\n" +
-	"\x12_allow_meta_prompt\"\xa5\x02\n" +
+	"\x12_allow_meta_prompt\"\x8d\x03\n" +
 	"\x10AgentProfileInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x14\n" +
@@ -3093,7 +3148,10 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\tspawnable\x18\x06 \x01(\bR\tspawnable\x12$\n" +
 	"\vallow_agent\x18\a \x01(\bH\x00R\n" +
 	"allowAgent\x88\x01\x01\x12/\n" +
-	"\x11allow_meta_prompt\x18\b \x01(\bH\x01R\x0fallowMetaPrompt\x88\x01\x01B\x0e\n" +
+	"\x11allow_meta_prompt\x18\b \x01(\bH\x01R\x0fallowMetaPrompt\x88\x01\x01\x121\n" +
+	"\x14orchestrator_planner\x18\t \x01(\tR\x13orchestratorPlanner\x123\n" +
+	"\x15orchestrator_executor\x18\n" +
+	" \x01(\tR\x14orchestratorExecutorB\x0e\n" +
 	"\f_allow_agentB\x14\n" +
 	"\x12_allow_meta_prompt\"\v\n" +
 	"\tListNodes\",\n" +

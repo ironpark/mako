@@ -201,6 +201,113 @@ func (a *Agent) InitialFastMode(l agent.Launch) (bool, bool) {
 	return false, false
 }
 
+// DefaultModelEffort resolves Claude Code's effective default model and
+// reasoning effort from launch flags (--model, --effort, --settings), env
+// (CLAUDE_CODE_EFFORT_LEVEL), project .claude/settings*.json, and user
+// settings.json.
+func (a *Agent) DefaultModelEffort(l agent.Launch) (model, effort string) {
+	// 1. CLI flags (--model, --effort).
+	if len(l.Command) > 1 {
+		args := l.Command[1:]
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "--" {
+				break
+			}
+			switch {
+			case arg == "--model" && i+1 < len(args):
+				i++
+				if v := strings.TrimSpace(args[i]); v != "" {
+					model = v
+				}
+			case strings.HasPrefix(arg, "--model="):
+				if v := strings.TrimSpace(strings.TrimPrefix(arg, "--model=")); v != "" {
+					model = v
+				}
+			case arg == "--effort" && i+1 < len(args):
+				i++
+				if v := strings.TrimSpace(args[i]); v != "" {
+					effort = v
+				}
+			case strings.HasPrefix(arg, "--effort="):
+				if v := strings.TrimSpace(strings.TrimPrefix(arg, "--effort=")); v != "" {
+					effort = v
+				}
+			}
+		}
+		// 2. CLI --settings operands (last wins).
+		if model == "" || effort == "" {
+			spans := a.scanSettingsSpans(args)
+			for _, span := range slices.Backward(spans) {
+				doc, ok := loadSettingsJSON(span.raw, l.Env, l.Dir)
+				if !ok {
+					continue
+				}
+				if model == "" {
+					if v, ok := doc["model"].(string); ok {
+						model = strings.TrimSpace(v)
+					}
+				}
+				if effort == "" {
+					if v, ok := doc["effortLevel"].(string); ok {
+						effort = strings.TrimSpace(v)
+					}
+				}
+				if model != "" && effort != "" {
+					return model, effort
+				}
+			}
+		}
+	}
+	// 3. Environment variable for effort.
+	if effort == "" {
+		if v := strings.TrimSpace(l.Env["CLAUDE_CODE_EFFORT_LEVEL"]); v != "" {
+			effort = v
+		}
+	}
+	// 4. Project and user settings.json in Claude's precedence order.
+	var files []string
+	if l.Dir != "" {
+		files = append(files,
+			filepath.Join(l.Dir, ".claude", "settings.local.json"),
+			filepath.Join(l.Dir, ".claude", "settings.json"),
+		)
+	}
+	configDir := strings.TrimSpace(l.Env["CLAUDE_CONFIG_DIR"])
+	if configDir == "" {
+		home := l.Env["HOME"]
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		if home != "" {
+			configDir = filepath.Join(home, ".claude")
+		}
+	}
+	if configDir != "" {
+		files = append(files, filepath.Join(configDir, "settings.json"))
+	}
+	for _, f := range files {
+		doc, ok := loadSettingsJSON(f, l.Env, l.Dir)
+		if !ok {
+			continue
+		}
+		if model == "" {
+			if v, ok := doc["model"].(string); ok {
+				model = strings.TrimSpace(v)
+			}
+		}
+		if effort == "" {
+			if v, ok := doc["effortLevel"].(string); ok {
+				effort = strings.TrimSpace(v)
+			}
+		}
+		if model != "" && effort != "" {
+			break
+		}
+	}
+	return model, effort
+}
+
 // WithHooks gives the hooks, and the status line, as a --settings document.
 // If the command already passes --settings pointing to readable JSON or an
 // inline JSON object, mako merges its hooks (preserving existing matchers) and
@@ -565,18 +672,26 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 	return in.Base()
 }
 
-// Status reads what the status line's input says of the session's tokens:
-// the model's context window, and the account's limits.
+// Status reads what the status line's input says of the session's active
+// model, effort, permission mode, fast mode, context window, cost, and limits.
 func (*Agent) Status(input []byte) *protocol.Usage {
 	type limit struct {
 		Used   float64 `json:"used_percentage"`
 		Resets int64   `json:"resets_at"`
 	}
 	var state struct {
-		FastMode *bool `json:"fast_mode"`
-		Context  struct {
+		Model          json.RawMessage `json:"model"`
+		Effort         json.RawMessage `json:"effort"`
+		EffortLevel    string          `json:"effort_level"`
+		EffortCamel    string          `json:"effortLevel"`
+		PermissionMode string          `json:"permission_mode"`
+		FastMode       *bool           `json:"fast_mode"`
+		Context        struct {
 			Size int64 `json:"context_window_size"`
 		} `json:"context_window"`
+		Cost *struct {
+			TotalUSD float64 `json:"total_cost_usd"`
+		} `json:"cost"`
 		Limits struct {
 			FiveHour *limit `json:"five_hour"`
 			SevenDay *limit `json:"seven_day"`
@@ -585,7 +700,51 @@ func (*Agent) Status(input []byte) *protocol.Usage {
 	if json.Unmarshal(input, &state) != nil {
 		return &protocol.Usage{}
 	}
-	u := &protocol.Usage{Window: state.Context.Size}
+	u := &protocol.Usage{
+		Window:         state.Context.Size,
+		PermissionMode: strings.TrimSpace(state.PermissionMode),
+	}
+	if len(state.Model) > 0 {
+		var modelStr string
+		if json.Unmarshal(state.Model, &modelStr) == nil {
+			u.Model = strings.TrimSpace(modelStr)
+		} else {
+			var modelObj struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name"`
+				Effort      string `json:"effort"`
+			}
+			if json.Unmarshal(state.Model, &modelObj) == nil {
+				u.Model = strings.TrimSpace(modelObj.ID)
+				if u.Model == "" {
+					u.Model = strings.TrimSpace(modelObj.DisplayName)
+				}
+				if e := strings.TrimSpace(modelObj.Effort); e != "" {
+					u.Effort = e
+				}
+			}
+		}
+	}
+	if effort := strings.TrimSpace(state.EffortLevel); effort != "" {
+		u.Effort = effort
+	} else if effort := strings.TrimSpace(state.EffortCamel); effort != "" {
+		u.Effort = effort
+	} else if len(state.Effort) > 0 {
+		var effStr string
+		if json.Unmarshal(state.Effort, &effStr) == nil && strings.TrimSpace(effStr) != "" {
+			u.Effort = strings.TrimSpace(effStr)
+		} else {
+			var effObj struct {
+				Level string `json:"level"`
+			}
+			if json.Unmarshal(state.Effort, &effObj) == nil && strings.TrimSpace(effObj.Level) != "" {
+				u.Effort = strings.TrimSpace(effObj.Level)
+			}
+		}
+	}
+	if state.Cost != nil && state.Cost.TotalUSD > 0 {
+		u.CostUsd = state.Cost.TotalUSD
+	}
 	if state.FastMode != nil {
 		u.FastMode = new(*state.FastMode)
 	}

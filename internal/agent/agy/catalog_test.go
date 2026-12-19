@@ -47,6 +47,7 @@ func TestParseModelsOutput(t *testing.T) {
 		"gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n" +
 		"gemini-4-carbon-high\tGemini 4 Carbon (High)\n" +
 		"gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n" +
+		"gemini-pro-orchestrator\tOrchestrator (Carbon)\n" +
 		"gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n" +
 		"blank-name\t\n" +
 		"ignored line without tab\n"
@@ -61,8 +62,8 @@ func TestParseModelsOutput(t *testing.T) {
 	if got[1].ID != "gemini-4-carbon" || got[1].Name != "Gemini 4 Carbon" || !slices.Equal(got[1].Efforts, []string{"medium", "high"}) {
 		t.Fatalf("carbon = %+v", got[1])
 	}
-	// Non-effort variant stays standalone with no effort selector.
-	if got[2].ID != "gemini-pro-orchestrator-neon" || got[2].Name != "Orchestrator (Neon)" || len(got[2].Efforts) != 0 {
+	// Orchestrator variants collapse into one unified "Orchestrator" entry with no standalone effort selector.
+	if got[2].ID != "gemini-pro-orchestrator-neon" || got[2].Name != "Orchestrator" || len(got[2].Efforts) != 0 {
 		t.Fatalf("orchestrator = %+v", got[2])
 	}
 	// Single-variant model with effort suffix stays exact variant ID with no effort selector.
@@ -85,7 +86,8 @@ func TestNormalizeModelEffort(t *testing.T) {
 		{"gemini-4-neon-high", "low", "gemini-4-neon", "low"},
 		{"gemini-4-neon-high", "high", "gemini-4-neon-high", ""},
 		{"gpt-oss-120b-medium", "medium", "gpt-oss-120b-medium", ""},
-		{"gemini-pro-orchestrator-neon", "high", "gemini-pro-orchestrator-neon", "high"},
+		{"gemini-pro-orchestrator-neon", "high", "gemini-pro-orchestrator-neon", ""},
+		{"gemini-pro-orchestrator", "medium", "gemini-pro-orchestrator", ""},
 	} {
 		gm, ge := a.NormalizeModelEffort(tc.model, tc.effort)
 		if gm != tc.wantModel || ge != tc.wantEffort {

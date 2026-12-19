@@ -408,6 +408,41 @@ type Modes interface {
 	ScreenMode(screen string) string
 }
 
+// ScreenUsage is an optional capability for agents whose prompt screen shows
+// live permission mode, model, or reasoning effort (such as agy's footer or
+// Claude Code's prompt box), so changes made directly in the terminal reflect
+// in Mako's chat UI immediately.
+type ScreenUsage interface {
+	ScreenUsage(screen string) *protocol.Usage
+}
+
+// DefaultSettingsReader is an optional capability for agents whose effective
+// default model and reasoning effort can be read from the launch command/env
+// or from the agent's native configuration file (e.g. Claude's settings.json,
+// Codex's config.toml, agy's settings.json) without launching a subprocess.
+type DefaultSettingsReader interface {
+	DefaultModelEffort(l Launch) (model, effort string)
+}
+
+// OrchestratorFlag is an optional capability for agents whose Orchestrator
+// mode pairs a configurable Planner model with an Executor model (e.g. agy).
+type OrchestratorFlag interface {
+	WithOrchestrator(l *Launch, planner, executor string)
+}
+
+// OrchestratorSettingsReader is an optional capability for agents whose
+// default Orchestrator planner and executor models can be read from launch
+// flags or native configuration files.
+type OrchestratorSettingsReader interface {
+	DefaultOrchestrator(l Launch) (planner, executor string)
+}
+
+// OrchestratorSetter is an optional capability for agents whose Orchestrator
+// planner/executor pair can be updated for live sessions.
+type OrchestratorSetter interface {
+	SetOrchestrator(env map[string]string, planner, executor string) error
+}
+
 // Models is an agent whose model and effort commands typed at its prompt
 // set: Models and Efforts are those offered, by the names the commands
 // take, which ModelCommand and EffortCommand are. An agent may ask before

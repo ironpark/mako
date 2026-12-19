@@ -1915,3 +1915,144 @@ func TestAddACPPresetsInSettings(t *testing.T) {
 		t.Fatalf("copilot sandbox = %q, want %q", ag.Sandbox, wantSandbox)
 	}
 }
+
+func TestAgentProfileCompactSettingsLayoutAndTooltips(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+
+	m := newModel(&config.Config{Agents: map[string]agentspec.Agent{
+		"claude": {Profiles: []agentspec.Profile{{Name: "reviewer"}}},
+	}}, "")
+	var agentRow, profileRow agentDraft
+	for _, r := range signal.Peek(m.settings.AgentDraft) {
+		if r.Agent == "claude" && !r.IsProfile {
+			agentRow = r
+		}
+		if r.Agent == "claude" && r.IsProfile {
+			profileRow = r
+		}
+	}
+
+	t.Run("protocol and sandbox show descriptions only on hover", func(t *testing.T) {
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return widget.Column(
+				acpProtocolSection(m, agentRow.ID, agentRow.Agent, ggui.TextStyle{}),
+				sandboxSection(m, agentRow.ID, agentRow.Agent, false),
+			).Gap(10).Stretch()
+		}, ggui.Sz(680, 260))
+		defer p.Close()
+		p.Frame()
+
+		protoDesc := T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio or an HTTP, WebSocket, or Unix endpoint.")
+		sandboxDesc := T("Run sessions in an OS sandbox that lets them write to their project but not to Mako's settings, git hooks, or agent settings, which would run code outside it. The agent keeps its own settings and sign-in for sandboxed sessions. With the SSH agent, sessions can also sign in to SSH hosts and push to git remotes over SSH, where what they run is outside the sandbox. A session keeps the sandbox it started in. macOS only: elsewhere, sandboxed sessions do not start.")
+		if _, shown := p.Semantics().Find(ggui.RoleText, protoDesc); shown {
+			t.Fatal("protocol description should be hidden until hover")
+		}
+		if _, shown := p.Semantics().Find(ggui.RoleText, sandboxDesc); shown {
+			t.Fatal("sandbox description should be hidden until hover")
+		}
+
+		protoLbl, ok := p.Semantics().Find(ggui.RoleText, T("Protocol"))
+		if !ok {
+			t.Fatalf("missing Protocol label:\n%s", p.Semantics().String())
+		}
+		p.Move(protoLbl.Rect.Center())
+		p.Frame()
+		p.Advance(time.Second)
+		p.Frame()
+		if _, shown := p.Semantics().Find(ggui.RoleText, protoDesc); !shown {
+			t.Fatalf("hovering Protocol label did not show tooltip:\n%s", p.Semantics().String())
+		}
+
+		sandboxLbl, ok := p.Semantics().Find(ggui.RoleText, T("Workspace sandbox"))
+		if !ok {
+			t.Fatalf("missing Workspace sandbox label:\n%s", p.Semantics().String())
+		}
+		p.Move(sandboxLbl.Rect.Center())
+		p.Frame()
+		p.Advance(time.Second)
+		p.Frame()
+		if _, shown := p.Semantics().Find(ggui.RoleText, sandboxDesc); !shown {
+			t.Fatalf("hovering Workspace sandbox label did not show tooltip:\n%s", p.Semantics().String())
+		}
+	})
+
+	t.Run("mako tools uses toggle group with hover tooltip", func(t *testing.T) {
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return widget.Column(
+				mcpModeSection(m, agentRow.ID, agentRow.Agent, false),
+				mcpModeSection(m, profileRow.ID, "claude:reviewer", true),
+			).Gap(10).Stretch()
+		}, ggui.Sz(680, 220))
+		defer p.Close()
+		p.Frame()
+
+		if _, isSelect := p.Semantics().Find(ggui.RoleSelect, Tf("%s MCP mode", "claude")); isSelect {
+			t.Fatal("Mako tools must use ToggleGroup, not Select")
+		}
+		makoLbl, ok := p.Semantics().Find(ggui.RoleText, T("Mako tools"))
+		if !ok {
+			t.Fatalf("missing Mako tools label:\n%s", p.Semantics().String())
+		}
+		makoHint := T("Choose how Mako provides its built-in MCP tools to this agent's sessions. Global follows the global setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).")
+		if _, shown := p.Semantics().Find(ggui.RoleText, makoHint); shown {
+			t.Fatal("Mako tools description should be hidden until hover")
+		}
+		p.Move(makoLbl.Rect.Center())
+		p.Frame()
+		p.Advance(time.Second)
+		p.Frame()
+		if _, shown := p.Semantics().Find(ggui.RoleText, makoHint); !shown {
+			t.Fatalf("hovering Mako tools label did not show tooltip:\n%s", p.Semantics().String())
+		}
+
+		codeBtn, ok := p.Semantics().Find(ggui.RoleRadio, T("Code"))
+		if !ok {
+			t.Fatalf("missing Code radio toggle:\n%s", p.Semantics().String())
+		}
+		p.Click(codeBtn.Rect.Center())
+		p.Frame()
+		if got := m.agentRow(agentRow.ID).MCPMode; got != agentspec.MCPModeCode {
+			t.Fatalf("agent MCPMode after clicking Code = %q, want %q", got, agentspec.MCPModeCode)
+		}
+
+		if _, ok := p.Semantics().Find(ggui.RoleRadio, T("Inherit")); !ok {
+			t.Fatalf("profile Mako tools missing Inherit radio toggle:\n%s", p.Semantics().String())
+		}
+	})
+
+	t.Run("execution switches share a single horizontal row", func(t *testing.T) {
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return executionSwitches(m, agentRow.ID, agentRow.Agent, false)
+		}, ggui.Sz(680, 120))
+		defer p.Close()
+		p.Frame()
+
+		agentSw, ok := p.Find(Tf("%s allow agent spawning", "claude"))
+		if !ok {
+			t.Fatalf("missing agent execution switch:\n%s", p.Semantics().String())
+		}
+		metaSw, ok := p.Find(Tf("%s allow meta prompts", "claude"))
+		if !ok {
+			t.Fatalf("missing meta prompt execution switch:\n%s", p.Semantics().String())
+		}
+		if dy := agentSw.Center().Y - metaSw.Center().Y; dy < -2 || dy > 2 {
+			t.Fatalf("execution switches are not on one row: agentY=%.1f metaY=%.1f", agentSw.Center().Y, metaSw.Center().Y)
+		}
+		if agentSw.Center().X >= metaSw.Center().X {
+			t.Fatalf("expected agent switch left of meta switch: agentX=%.1f metaX=%.1f", agentSw.Center().X, metaSw.Center().X)
+		}
+		agentDesc := T("Let AI models discover and spawn this agent's default configuration via MCP.")
+		agentLbl, ok := p.Semantics().Find(ggui.RoleText, T("Agents / Models"))
+		if !ok {
+			t.Fatalf("missing Agents / Models label:\n%s", p.Semantics().String())
+		}
+		p.Move(agentLbl.Rect.Center())
+		p.Frame()
+		p.Advance(time.Second)
+		p.Frame()
+		if _, shown := p.Semantics().Find(ggui.RoleText, agentDesc); !shown {
+			t.Fatalf("hovering Agents / Models label did not show tooltip:\n%s", p.Semantics().String())
+		}
+	})
+}

@@ -222,6 +222,7 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 // The usage card over a live terminal, which holds the keyboard, opens its
 // detail on hover alone, wherever the layout puts the card.
 func TestUsageDetailOverTheTerminalOpensOnHoverAlone(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	m, p := launcherApp(t, prefs{DefaultProject: t.TempDir(), UsageOverlay: true})
 	m.launch("claude", "", "")
 	probeUntil(t, p, "the session", func() bool {

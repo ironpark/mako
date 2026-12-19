@@ -23,6 +23,8 @@ public  final class Usage extends
     model_ = "";
     effort_ = "";
     permissionMode_ = "";
+    orchestratorPlanner_ = "";
+    orchestratorExecutor_ = "";
   }
   private int bitField0_;
   public static final int INPUT_FIELD_NUMBER = 1;
@@ -579,6 +581,125 @@ public  final class Usage extends
   private void clearFastMode() {
     bitField0_ = (bitField0_ & ~0x00000001);
     fastMode_ = false;
+  }
+
+  public static final int ORCHESTRATOR_PLANNER_FIELD_NUMBER = 12;
+  private java.lang.String orchestratorPlanner_;
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor report the active
+   * Orchestrator planner/executor models when Orchestrator mode is used.
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  @java.lang.Override
+  public java.lang.String getOrchestratorPlanner() {
+    return orchestratorPlanner_;
+  }
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor report the active
+   * Orchestrator planner/executor models when Orchestrator mode is used.
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(orchestratorPlanner_);
+  }
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor report the active
+   * Orchestrator planner/executor models when Orchestrator mode is used.
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+   * @param value The orchestratorPlanner to set.
+   */
+  private void setOrchestratorPlanner(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    orchestratorPlanner_ = value;
+  }
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor report the active
+   * Orchestrator planner/executor models when Orchestrator mode is used.
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+   */
+  private void clearOrchestratorPlanner() {
+
+    orchestratorPlanner_ = getDefaultInstance().getOrchestratorPlanner();
+  }
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor report the active
+   * Orchestrator planner/executor models when Orchestrator mode is used.
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+   * @param value The bytes for orchestratorPlanner to set.
+   */
+  private void setOrchestratorPlannerBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    orchestratorPlanner_ = value.toStringUtf8();
+
+  }
+
+  public static final int ORCHESTRATOR_EXECUTOR_FIELD_NUMBER = 13;
+  private java.lang.String orchestratorExecutor_;
+  /**
+   * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  @java.lang.Override
+  public java.lang.String getOrchestratorExecutor() {
+    return orchestratorExecutor_;
+  }
+  /**
+   * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(orchestratorExecutor_);
+  }
+  /**
+   * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+   * @param value The orchestratorExecutor to set.
+   */
+  private void setOrchestratorExecutor(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    orchestratorExecutor_ = value;
+  }
+  /**
+   * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+   */
+  private void clearOrchestratorExecutor() {
+
+    orchestratorExecutor_ = getDefaultInstance().getOrchestratorExecutor();
+  }
+  /**
+   * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+   * @param value The bytes for orchestratorExecutor to set.
+   */
+  private void setOrchestratorExecutorBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    orchestratorExecutor_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.Usage parseFrom(
@@ -1270,6 +1391,129 @@ public  final class Usage extends
       return this;
     }
 
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor report the active
+     * Orchestrator planner/executor models when Orchestrator mode is used.
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+     * @return The orchestratorPlanner.
+     */
+    @java.lang.Override
+    public java.lang.String getOrchestratorPlanner() {
+      return instance.getOrchestratorPlanner();
+    }
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor report the active
+     * Orchestrator planner/executor models when Orchestrator mode is used.
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+     * @return The bytes for orchestratorPlanner.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getOrchestratorPlannerBytes() {
+      return instance.getOrchestratorPlannerBytes();
+    }
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor report the active
+     * Orchestrator planner/executor models when Orchestrator mode is used.
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+     * @param value The orchestratorPlanner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorPlanner(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setOrchestratorPlanner(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor report the active
+     * Orchestrator planner/executor models when Orchestrator mode is used.
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOrchestratorPlanner() {
+      copyOnWrite();
+      instance.clearOrchestratorPlanner();
+      return this;
+    }
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor report the active
+     * Orchestrator planner/executor models when Orchestrator mode is used.
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 12 [json_name = "orchestratorPlanner"];</code>
+     * @param value The bytes for orchestratorPlanner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorPlannerBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOrchestratorPlannerBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+     * @return The orchestratorExecutor.
+     */
+    @java.lang.Override
+    public java.lang.String getOrchestratorExecutor() {
+      return instance.getOrchestratorExecutor();
+    }
+    /**
+     * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+     * @return The bytes for orchestratorExecutor.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getOrchestratorExecutorBytes() {
+      return instance.getOrchestratorExecutorBytes();
+    }
+    /**
+     * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+     * @param value The orchestratorExecutor to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorExecutor(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setOrchestratorExecutor(value);
+      return this;
+    }
+    /**
+     * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOrchestratorExecutor() {
+      copyOnWrite();
+      instance.clearOrchestratorExecutor();
+      return this;
+    }
+    /**
+     * <code>string orchestrator_executor = 13 [json_name = "orchestratorExecutor"];</code>
+     * @param value The bytes for orchestratorExecutor to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorExecutorBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOrchestratorExecutorBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Usage)
   }
   @java.lang.Override
@@ -1299,11 +1543,13 @@ public  final class Usage extends
             "permissionMode_",
             "costUsd_",
             "fastMode_",
+            "orchestratorPlanner_",
+            "orchestratorExecutor_",
           };
           java.lang.String info =
-              "\u0000\u000b\u0000\u0001\u0001\u000b\u000b\u0000\u0001\u0000\u0001\u0002\u0002\u0002" +
-              "\u0003\u0002\u0004\u0002\u0005\u0002\u0006\u001b\u0007\u0208\b\u0208\t\u0208\n\u0000" +
-              "\u000b\u1007\u0000";
+              "\u0000\r\u0000\u0001\u0001\r\r\u0000\u0001\u0000\u0001\u0002\u0002\u0002\u0003\u0002" +
+              "\u0004\u0002\u0005\u0002\u0006\u001b\u0007\u0208\b\u0208\t\u0208\n\u0000\u000b\u1007" +
+              "\u0000\f\u0208\r\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

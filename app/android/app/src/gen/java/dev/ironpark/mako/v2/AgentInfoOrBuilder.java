@@ -216,4 +216,64 @@ public interface AgentInfoOrBuilder extends
    */
   com.google.protobuf.ByteString
       getSyncConflictBytes();
+
+  /**
+   * <pre>
+   * Effective default model and reasoning effort for the default (no-profile)
+   * agent on this node, resolving Mako config overrides before the agent's
+   * native settings file.
+   * </pre>
+   *
+   * <code>string model = 13 [json_name = "model"];</code>
+   * @return The model.
+   */
+  java.lang.String getModel();
+  /**
+   * <pre>
+   * Effective default model and reasoning effort for the default (no-profile)
+   * agent on this node, resolving Mako config overrides before the agent's
+   * native settings file.
+   * </pre>
+   *
+   * <code>string model = 13 [json_name = "model"];</code>
+   * @return The bytes for model.
+   */
+  com.google.protobuf.ByteString
+      getModelBytes();
+
+  /**
+   * <code>string effort = 14 [json_name = "effort"];</code>
+   * @return The effort.
+   */
+  java.lang.String getEffort();
+  /**
+   * <code>string effort = 14 [json_name = "effort"];</code>
+   * @return The bytes for effort.
+   */
+  com.google.protobuf.ByteString
+      getEffortBytes();
+
+  /**
+   * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  java.lang.String getOrchestratorPlanner();
+  /**
+   * <code>string orchestrator_planner = 15 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes();
+
+  /**
+   * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  java.lang.String getOrchestratorExecutor();
+  /**
+   * <code>string orchestrator_executor = 16 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes();
 }

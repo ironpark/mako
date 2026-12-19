@@ -329,3 +329,32 @@ func TestOneShotReadsNoLinkOutOfItsFolder(t *testing.T) {
 		t.Fatalf("Parse = %q, %v; want the run's own output, not the linked file", got, err)
 	}
 }
+
+func TestCodexDefaultModelEffort(t *testing.T) {
+	codexHome := t.TempDir()
+	tomlBody := `
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
+
+[profiles.fast]
+model = "gpt-5.4-mini"
+model_reasoning_effort = "low"
+`
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(tomlBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := New()
+	env := map[string]string{"CODEX_HOME": codexHome}
+	m, e := a.DefaultModelEffort(agent.Launch{Command: []string{"codex"}, Env: env})
+	if m != "gpt-6.3-astra" || e != "high" {
+		t.Fatalf("DefaultModelEffort(config.toml) = (%q, %q), want (gpt-6.3-astra, high)", m, e)
+	}
+	m, e = a.DefaultModelEffort(agent.Launch{Command: []string{"codex", "-p", "fast"}, Env: env})
+	if m != "gpt-5.4-mini" || e != "low" {
+		t.Fatalf("DefaultModelEffort(profile) = (%q, %q), want (gpt-5.4-mini, low)", m, e)
+	}
+	m, e = a.DefaultModelEffort(agent.Launch{Command: []string{"codex", "--model", "gpt-6.5", "-c", `model_reasoning_effort="xhigh"`}, Env: env})
+	if m != "gpt-6.5" || e != "xhigh" {
+		t.Fatalf("DefaultModelEffort(cli override) = (%q, %q), want (gpt-6.5, xhigh)", m, e)
+	}
+}

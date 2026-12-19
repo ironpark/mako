@@ -24,6 +24,8 @@ public  final class AgentProfileInfo extends
     description_ = "";
     model_ = "";
     effort_ = "";
+    orchestratorPlanner_ = "";
+    orchestratorExecutor_ = "";
   }
   private int bitField0_;
   public static final int NAME_FIELD_NUMBER = 1;
@@ -332,6 +334,100 @@ public  final class AgentProfileInfo extends
   private void clearAllowMetaPrompt() {
     bitField0_ = (bitField0_ & ~0x00000002);
     allowMetaPrompt_ = false;
+  }
+
+  public static final int ORCHESTRATOR_PLANNER_FIELD_NUMBER = 9;
+  private java.lang.String orchestratorPlanner_;
+  /**
+   * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  @java.lang.Override
+  public java.lang.String getOrchestratorPlanner() {
+    return orchestratorPlanner_;
+  }
+  /**
+   * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(orchestratorPlanner_);
+  }
+  /**
+   * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+   * @param value The orchestratorPlanner to set.
+   */
+  private void setOrchestratorPlanner(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    orchestratorPlanner_ = value;
+  }
+  /**
+   * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+   */
+  private void clearOrchestratorPlanner() {
+
+    orchestratorPlanner_ = getDefaultInstance().getOrchestratorPlanner();
+  }
+  /**
+   * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+   * @param value The bytes for orchestratorPlanner to set.
+   */
+  private void setOrchestratorPlannerBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    orchestratorPlanner_ = value.toStringUtf8();
+
+  }
+
+  public static final int ORCHESTRATOR_EXECUTOR_FIELD_NUMBER = 10;
+  private java.lang.String orchestratorExecutor_;
+  /**
+   * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  @java.lang.Override
+  public java.lang.String getOrchestratorExecutor() {
+    return orchestratorExecutor_;
+  }
+  /**
+   * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(orchestratorExecutor_);
+  }
+  /**
+   * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+   * @param value The orchestratorExecutor to set.
+   */
+  private void setOrchestratorExecutor(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    orchestratorExecutor_ = value;
+  }
+  /**
+   * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+   */
+  private void clearOrchestratorExecutor() {
+
+    orchestratorExecutor_ = getDefaultInstance().getOrchestratorExecutor();
+  }
+  /**
+   * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+   * @param value The bytes for orchestratorExecutor to set.
+   */
+  private void setOrchestratorExecutorBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    orchestratorExecutor_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.AgentProfileInfo parseFrom(
@@ -760,6 +856,104 @@ public  final class AgentProfileInfo extends
       return this;
     }
 
+    /**
+     * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+     * @return The orchestratorPlanner.
+     */
+    @java.lang.Override
+    public java.lang.String getOrchestratorPlanner() {
+      return instance.getOrchestratorPlanner();
+    }
+    /**
+     * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+     * @return The bytes for orchestratorPlanner.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getOrchestratorPlannerBytes() {
+      return instance.getOrchestratorPlannerBytes();
+    }
+    /**
+     * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+     * @param value The orchestratorPlanner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorPlanner(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setOrchestratorPlanner(value);
+      return this;
+    }
+    /**
+     * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOrchestratorPlanner() {
+      copyOnWrite();
+      instance.clearOrchestratorPlanner();
+      return this;
+    }
+    /**
+     * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+     * @param value The bytes for orchestratorPlanner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorPlannerBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOrchestratorPlannerBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+     * @return The orchestratorExecutor.
+     */
+    @java.lang.Override
+    public java.lang.String getOrchestratorExecutor() {
+      return instance.getOrchestratorExecutor();
+    }
+    /**
+     * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+     * @return The bytes for orchestratorExecutor.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getOrchestratorExecutorBytes() {
+      return instance.getOrchestratorExecutorBytes();
+    }
+    /**
+     * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+     * @param value The orchestratorExecutor to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorExecutor(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setOrchestratorExecutor(value);
+      return this;
+    }
+    /**
+     * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOrchestratorExecutor() {
+      copyOnWrite();
+      instance.clearOrchestratorExecutor();
+      return this;
+    }
+    /**
+     * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+     * @param value The bytes for orchestratorExecutor to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorExecutorBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOrchestratorExecutorBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AgentProfileInfo)
   }
   @java.lang.Override
@@ -785,10 +979,13 @@ public  final class AgentProfileInfo extends
             "spawnable_",
             "allowAgent_",
             "allowMetaPrompt_",
+            "orchestratorPlanner_",
+            "orchestratorExecutor_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0007\u0006\u0007\u0007\u1007\u0000\b\u1007\u0001";
+              "\u0000\n\u0000\u0001\u0001\n\n\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0007\u0006\u0007\u0007\u1007\u0000\b\u1007\u0001\t\u0208\n\u0208" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

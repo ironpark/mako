@@ -25,6 +25,8 @@ var (
 	_ agent.TranscriptForker       = (*Agent)(nil)
 	_ agent.SettingsArgsExtractor  = (*Agent)(nil)
 	_ agent.DriverProber           = (*Agent)(nil)
+	_ agent.ScreenUsage            = (*Agent)(nil)
+	_ agent.DefaultSettingsReader  = (*Agent)(nil)
 )
 
 var claudeValueFlags = strings.Fields("--model --effort --settings --setting-sources --system-prompt --system-prompt-file --append-system-prompt --append-system-prompt-file --permission-mode --permission-prompts --permission-prompt-tool --plugin-dir --plugin-url --agent --agents --name -n --debug-file --input-format --output-format --json-schema --max-budget-usd --max-turns --fallback-model --system-prompt-snapshot --remote-control-session-name-prefix")

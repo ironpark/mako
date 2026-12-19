@@ -119,10 +119,14 @@ func SplitModelEffort(id string) (base, effort string, ok bool) {
 
 // NormalizeModelEffort prevents agy CLI conflicts when a legacy profile or
 // caller passes both a variant model ID (e.g. "gemini-4-neon-high") and an
-// --effort flag.
+// --effort flag, or passes standalone --effort with Orchestrator (where
+// planner/executor efforts live under --settings orchestrator instead).
 func (*Agent) NormalizeModelEffort(model, effort string) (string, string) {
 	if model == "" || effort == "" {
 		return model, effort
+	}
+	if IsOrchestratorModel(model) {
+		return model, ""
 	}
 	if base, tier, ok := SplitModelEffort(model); ok {
 		if strings.EqualFold(tier, effort) {
@@ -168,10 +172,13 @@ func parseModelsOutput(out string) []agent.ModelInfo {
 	// Preserve exact output order across both grouped base models and standalone models.
 	type slot struct {
 		isGroup bool
+		isOrch  bool
 		key     string
 		entry   rawEntry
 	}
 	var slots []slot
+	orchSlotIdx := -1
+	orchID := ""
 
 	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\r\n")
@@ -185,6 +192,19 @@ func parseModelsOutput(out string) []agent.ModelInfo {
 		}
 		if name == "" {
 			name = id
+		}
+		// Collapse all Orchestrator variants (e.g. gemini-pro-orchestrator-neon,
+		// gemini-pro-orchestrator) into one unified "Orchestrator" entry, matching
+		// agy's own /model UI where Planner and Executor are configured separately.
+		if IsOrchestratorModel(id) {
+			if orchSlotIdx < 0 {
+				orchSlotIdx = len(slots)
+				orchID = id
+				slots = append(slots, slot{isOrch: true})
+			} else if strings.EqualFold(id, "gemini-pro-orchestrator-neon") {
+				orchID = id
+			}
+			continue
 		}
 		baseID, tier, hasTier := SplitModelEffort(id)
 		if !hasTier {
@@ -206,6 +226,13 @@ func parseModelsOutput(out string) []agent.ModelInfo {
 
 	var models []agent.ModelInfo
 	for _, s := range slots {
+		if s.isOrch {
+			models = append(models, agent.ModelInfo{
+				ID:   orchID,
+				Name: "Orchestrator",
+			})
+			continue
+		}
 		if !s.isGroup {
 			models = append(models, agent.ModelInfo{
 				ID:   s.entry.id,

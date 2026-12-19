@@ -345,3 +345,51 @@ func TestClaudeWithFastInitialFastModeAndStatus(t *testing.T) {
 		t.Fatalf("FastModeCommand(false) = %q", got)
 	}
 }
+
+func TestClaudeStatusModelEffortAndDefaultModelEffort(t *testing.T) {
+	c := New()
+	u := c.Status([]byte(`{
+		"model":{"id":"claude-opus-4-6","display_name":"Opus 4.6"},
+		"effort_level":"high",
+		"permission_mode":"plan",
+		"cost":{"total_cost_usd":0.42},
+		"context_window":{"context_window_size":200000}
+	}`))
+	if u.GetModel() != "claude-opus-4-6" || u.GetEffort() != "high" || u.GetPermissionMode() != "plan" || u.GetCostUsd() != 0.42 || u.GetWindow() != 200000 {
+		t.Fatalf("Status(object model) = %+v", u)
+	}
+	uStr := c.Status([]byte(`{"model":"claude-sonnet-4-6","effort":{"level":"xhigh"}}`))
+	if uStr.GetModel() != "claude-sonnet-4-6" || uStr.GetEffort() != "xhigh" {
+		t.Fatalf("Status(string model + effort obj) = %+v", uStr)
+	}
+
+	cfgDir := t.TempDir()
+	projDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"), []byte(`{"model":"opus","effortLevel":"medium"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, e := c.DefaultModelEffort(agent.Launch{Command: []string{"claude"}, Env: map[string]string{"CLAUDE_CONFIG_DIR": cfgDir}, Dir: projDir})
+	if m != "opus" || e != "medium" {
+		t.Fatalf("DefaultModelEffort(user settings) = (%q, %q), want (opus, medium)", m, e)
+	}
+	// Project local settings override user settings.
+	if err := os.MkdirAll(filepath.Join(projDir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, ".claude", "settings.local.json"), []byte(`{"model":"sonnet"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, e = c.DefaultModelEffort(agent.Launch{Command: []string{"claude"}, Env: map[string]string{"CLAUDE_CONFIG_DIR": cfgDir}, Dir: projDir})
+	if m != "sonnet" || e != "medium" {
+		t.Fatalf("DefaultModelEffort(project override) = (%q, %q), want (sonnet, medium)", m, e)
+	}
+	// CLI flags override everything.
+	m, e = c.DefaultModelEffort(agent.Launch{
+		Command: []string{"claude", "--model", "haiku", "--effort=max"},
+		Env:     map[string]string{"CLAUDE_CONFIG_DIR": cfgDir},
+		Dir:     projDir,
+	})
+	if m != "haiku" || e != "max" {
+		t.Fatalf("DefaultModelEffort(cli flags) = (%q, %q), want (haiku, max)", m, e)
+	}
+}

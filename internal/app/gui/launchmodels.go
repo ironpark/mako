@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -42,16 +43,18 @@ type launchModelCatalog struct {
 // launchAgentCaps captures the pre-launch override capabilities and configured
 // defaults of a target agent on a node.
 type launchAgentCaps struct {
-	nodeID            string
-	agent             string
-	profile           string
-	modelMode         string // ProtocolOMPRPC, ProtocolACP, launchModeNative, or ""
-	supportsOverrides bool
-	supportsEffort    bool
-	supportsYolo      bool
-	defaultModel      string
-	defaultEffort     string
-	defaultYolo       bool
+	nodeID              string
+	agent               string
+	profile             string
+	modelMode           string // ProtocolOMPRPC, ProtocolACP, launchModeNative, or ""
+	supportsOverrides   bool
+	supportsEffort      bool
+	supportsYolo        bool
+	defaultModel        string
+	defaultEffort       string
+	defaultOrchPlanner  string
+	defaultOrchExecutor string
+	defaultYolo         bool
 }
 
 func newLaunchModelState() launchModelState {
@@ -178,15 +181,23 @@ func launchCapsFor(conn connState, nodes []*protocol.Node, cfg *config.Config, n
 		supportsOverrides: supportsOverrides,
 	}
 	if profInfo != nil {
-		caps.defaultModel = profInfo.GetModel()
-		caps.defaultEffort = profInfo.GetEffort()
+		caps.defaultModel = cmp.Or(profInfo.GetModel(), info.GetModel())
+		caps.defaultEffort = cmp.Or(profInfo.GetEffort(), info.GetEffort())
+		caps.defaultOrchPlanner = cmp.Or(profInfo.GetOrchestratorPlanner(), info.GetOrchestratorPlanner())
+		caps.defaultOrchExecutor = cmp.Or(profInfo.GetOrchestratorExecutor(), info.GetOrchestratorExecutor())
 		caps.defaultYolo = profInfo.GetYolo()
 	} else {
 		caps.defaultYolo = info.GetYolo()
+		caps.defaultModel = info.GetModel()
+		caps.defaultEffort = info.GetEffort()
+		caps.defaultOrchPlanner = info.GetOrchestratorPlanner()
+		caps.defaultOrchExecutor = info.GetOrchestratorExecutor()
 		if resolvedID == conn.Self.GetId() && cfg != nil {
 			if a, ok := cfg.Agents[agentName]; ok {
-				caps.defaultModel = a.Model
-				caps.defaultEffort = a.Effort
+				caps.defaultModel = cmp.Or(caps.defaultModel, a.Model)
+				caps.defaultEffort = cmp.Or(caps.defaultEffort, a.Effort)
+				caps.defaultOrchPlanner = cmp.Or(caps.defaultOrchPlanner, a.Agy.OrchestratorPlanner)
+				caps.defaultOrchExecutor = cmp.Or(caps.defaultOrchExecutor, a.Agy.OrchestratorExecutor)
 			}
 		}
 	}
@@ -220,6 +231,9 @@ func launchCapsFor(conn connState, nodes []*protocol.Node, cfg *config.Config, n
 }
 
 func launchEffortChoices(models []*protocol.AgentModel, effectiveModel, agentName, mode string) []string {
+	if agentName == "agy" && agy.IsOrchestratorModel(effectiveModel) {
+		return nil
+	}
 	if effectiveModel != "" && len(models) > 0 {
 		if cm := matchCatalogModel(effectiveModel, models); cm != nil {
 			return slices.Clone(cm.GetEfforts())
@@ -391,6 +405,9 @@ func launchModelPicker(m *model, id string, l *launchState, target ggui.Readable
 				}
 				f := signal.Peek(l.Form)
 				f.NodeID, f.Model = catalog.target.nodeID, modelID
+				if effModel := cmp.Or(modelID, signal.Peek(caps).defaultModel); !agy.IsOrchestratorModel(effModel) {
+					f.OrchestratorPlanner, f.OrchestratorExecutor = "", ""
+				}
 				if f.Effort != "" {
 					effModel := cmp.Or(modelID, signal.Peek(caps).defaultModel)
 					allowed := launchEffortChoices(catalog.models, effModel, signal.Peek(caps).agent, catalog.target.mode)
@@ -682,6 +699,93 @@ func launchEffortPicker(m *model, l *launchState, target ggui.Readable[launchMod
 			BindOpen(signal.Bind(signal.Getter(open), signal.Setter(open)))
 		pop.Trigger().Ghost().Pad(0).Radius(8)
 		return pop
+	})
+}
+
+// launchOrchestratorPicker appears in the New Session launch bar in place of
+// the standalone Effort chip whenever agy's active or default model is
+// Orchestrator, allowing per-session Planner and Executor model+effort picks.
+func launchOrchestratorPicker(m *model, l *launchState, target ggui.Readable[launchModelTarget], caps ggui.Readable[launchAgentCaps], comparing ggui.Readable[bool]) ggui.Widget {
+	type orchView struct {
+		visible        bool
+		curPlanner     string
+		curExecutor    string
+		defaultPlanner string
+		defaultExec    string
+		models         []*protocol.AgentModel
+	}
+	view := ggui.Derived(func(read ggui.Read) orchView {
+		if read.Get(comparing) || read.Get(l.Starting) {
+			return orchView{}
+		}
+		c := read.Get(caps)
+		if !c.supportsOverrides || c.agent != "agy" || c.modelMode != launchModeNative {
+			return orchView{}
+		}
+		f := read.Get(l.Form)
+		effectiveModel := cmp.Or(f.Model, c.defaultModel)
+		if !agy.IsOrchestratorModel(effectiveModel) {
+			return orchView{}
+		}
+		t := read.Get(target)
+		selfID := read.Get(m.sessions.Conn).Self.GetId()
+		models := launchCatalogModelsFor(selfID, read.Get(m.settings.AgentCatalogs), t, read.Get(l.Models.catalog))
+		return orchView{
+			visible:        true,
+			curPlanner:     f.OrchestratorPlanner,
+			curExecutor:    f.OrchestratorExecutor,
+			defaultPlanner: c.defaultOrchPlanner,
+			defaultExec:    c.defaultOrchExecutor,
+			models:         models,
+		}
+	}).WithEqual(func(a, b orchView) bool {
+		return a.visible == b.visible &&
+			a.curPlanner == b.curPlanner && a.curExecutor == b.curExecutor &&
+			a.defaultPlanner == b.defaultPlanner && a.defaultExec == b.defaultExec &&
+			slices.EqualFunc(a.models, b.models, func(x, y *protocol.AgentModel) bool {
+				return x.GetId() == y.GetId() && x.GetName() == y.GetName() && slices.Equal(x.GetEfforts(), y.GetEfforts())
+			})
+	})
+	open := ggui.State(false)
+	available := ggui.Map(view, func(v orchView) bool { return v.visible })
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		if !read.Get(available) {
+			signal.Set(open, false)
+		}
+		return nil
+	})
+	return ggui.If(available, func() ggui.Widget {
+		return ggui.View(view, func(v orchView) ggui.Widget {
+			if !v.visible {
+				return widget.EmptyBox()
+			}
+			effPlanner := cmp.Or(v.curPlanner, v.defaultPlanner)
+			effExecutor := cmp.Or(v.curExecutor, v.defaultExec)
+			active := v.curPlanner != "" || v.curExecutor != ""
+			chip := launchOverrideChip("git-fork", orchestratorChipSummary(effPlanner, effExecutor, v.models), active)
+			trigger := ui.Tooltip(chip, orchestratorRoleTooltip(effPlanner, effExecutor, v.models))
+			return orchestratorRolesPopover(
+				trigger,
+				open,
+				v.models,
+				v.curPlanner, v.curExecutor, v.defaultPlanner, v.defaultExec,
+				true,
+				func(planner, executor string) {
+					signal.Update(l.Form, func(f newSession) newSession {
+						f.OrchestratorPlanner = planner
+						f.OrchestratorExecutor = executor
+						return f
+					})
+				},
+				func() {
+					signal.Update(l.Form, func(f newSession) newSession {
+						f.OrchestratorPlanner = ""
+						f.OrchestratorExecutor = ""
+						return f
+					})
+				},
+			)
+		})
 	})
 }
 

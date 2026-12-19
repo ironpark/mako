@@ -26,14 +26,16 @@ import (
 
 // newSession is the new-session dialog's form.
 type newSession struct {
-	Agent           string // a target: agent, or agent:profile
-	Model           string
-	Effort          string
-	Yolo            *bool // nil inherits agent/profile default
-	Name            string
-	NodeID          string
-	Project         string
-	ParentSessionID string
+	Agent                string // a target: agent, or agent:profile
+	Model                string
+	Effort               string
+	OrchestratorPlanner  string
+	OrchestratorExecutor string
+	Yolo                 *bool // nil inherits agent/profile default
+	Name                 string
+	NodeID               string
+	Project              string
+	ParentSessionID      string
 	// Worktree starts the session in a new git worktree, on Branch, or
 	// without one on a branch the node names after the repository.
 	Worktree bool
@@ -665,6 +667,8 @@ func (m *model) startSession(tab string, f newSession) {
 	if agent != "shell" {
 		req.Model = strings.TrimSpace(f.Model)
 		req.Effort = strings.TrimSpace(f.Effort)
+		req.OrchestratorPlanner = strings.TrimSpace(f.OrchestratorPlanner)
+		req.OrchestratorExecutor = strings.TrimSpace(f.OrchestratorExecutor)
 		if f.Yolo != nil {
 			v := *f.Yolo
 			req.Yolo = &v

@@ -91,4 +91,28 @@ public interface AgentProfileInfoOrBuilder extends
    * @return The allowMetaPrompt.
    */
   boolean getAllowMetaPrompt();
+
+  /**
+   * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  java.lang.String getOrchestratorPlanner();
+  /**
+   * <code>string orchestrator_planner = 9 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes();
+
+  /**
+   * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  java.lang.String getOrchestratorExecutor();
+  /**
+   * <code>string orchestrator_executor = 10 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes();
 }

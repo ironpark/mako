@@ -1077,11 +1077,31 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	s.SetConversation(conversationID, transcriptPath)
 
 	if codexBridge == nil {
+		var initUsage protocol.Usage
+		if dsr, ok := agentreg.As[agent.DefaultSettingsReader](req.GetAgent()); ok {
+			m, e := dsr.DefaultModelEffort(st.checked.Launch().Launch)
+			initUsage.Model = cmp.Or(m, strings.TrimSpace(req.GetModel()))
+			initUsage.Effort = cmp.Or(e, strings.TrimSpace(req.GetEffort()))
+		} else {
+			initUsage.Model = strings.TrimSpace(req.GetModel())
+			initUsage.Effort = strings.TrimSpace(req.GetEffort())
+		}
+		if osr, ok := agentreg.As[agent.OrchestratorSettingsReader](req.GetAgent()); ok {
+			p, e := osr.DefaultOrchestrator(st.checked.Launch().Launch)
+			initUsage.OrchestratorPlanner = cmp.Or(p, strings.TrimSpace(req.GetOrchestratorPlanner()))
+			initUsage.OrchestratorExecutor = cmp.Or(e, strings.TrimSpace(req.GetOrchestratorExecutor()))
+		} else {
+			initUsage.OrchestratorPlanner = strings.TrimSpace(req.GetOrchestratorPlanner())
+			initUsage.OrchestratorExecutor = strings.TrimSpace(req.GetOrchestratorExecutor())
+		}
 		if fmr, ok := agentreg.As[agent.FastModeReader](req.GetAgent()); ok {
 			if fast, ok := fmr.InitialFastMode(st.checked.Launch().Launch); ok {
 				s.ReportFastMode(fast)
-				s.Report(&protocol.Usage{FastMode: new(fast)})
+				initUsage.FastMode = new(fast)
 			}
+		}
+		if !initUsage.IsZero() {
+			s.Report(&initUsage)
 		}
 	}
 
@@ -1278,6 +1298,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		Worktree:             req.GetWorktree(),
 		MaxDetachedLogBytes:  d.maxDetachedLogBytes(),
 		OnChange:             d.pokeStatus,
+		OnReportedChanged:    func(controlsChanged bool) { d.onSessionReportedChanged(id, controlsChanged) },
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
 		Caps:                 acp.Caps,

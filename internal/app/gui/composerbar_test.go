@@ -15,7 +15,6 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/signal"
@@ -871,6 +870,19 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 		}
 		cp.Close()
 
+		// Per-model efforts: Neon has 4 tiers [0..3] before switching.
+		effortBtn, ok := p.Semantics().Find(ggui.RoleButton, "Effort")
+		if !ok {
+			t.Fatalf("expected Effort button for Gemini 4 Neon")
+		}
+		p.Click(effortBtn.Rect.Center())
+		p.Frame()
+		if sl, ok := p.Semantics().Find(ggui.RoleSlider, "Reasoning effort"); !ok || sl.Max != 3 {
+			t.Fatalf("expected 4-tier slider (Max=3) for Neon, got ok=%v sl=%+v", ok, sl)
+		}
+		p.Type(ggui.Mods{}, ggui.KeyEscape)
+		p.Frame()
+
 		p.Click(modelBtn.Rect.Center())
 		p.Frame()
 		sem := p.Semantics()
@@ -889,28 +901,31 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 			t.Fatalf("expected Gemini 4 Carbon in agy model menu:\n%s", sem.String())
 		}
 		p.Click(carbonItem.Rect.Center())
-		if !p.WaitFor(func() bool { return len(gotReqs()) >= 1 }, 3*time.Second) {
-			t.Fatal("timed out waiting for ConfigureAgent RPC")
+		if !p.WaitFor(func() bool {
+			return len(gotReqs()) >= 1 && signal.Get(state.result).Chat.GetUsage().GetModel() == "gemini-4-carbon"
+		}, 3*time.Second) {
+			t.Fatal("timed out waiting for ConfigureAgent RPC and immediate chat usage update")
 		}
 		reqs := gotReqs()
 		if len(reqs) != 1 || reqs[0].GetModel() != "gemini-4-carbon" || reqs[0].GetSessionId() != "s" {
 			t.Fatalf("ConfigureAgent reqs = %v, want Model=gemini-4-carbon", reqs)
 		}
 
-		// Per-model efforts: Neon has 4 tiers [0..3].
-		effortBtn, ok := p.Semantics().Find(ggui.RoleButton, "Effort")
+		// Carbon has 3 tiers [0..2] immediately reflected without manual signal injection.
+		p.Frame()
+		effortBtn, ok = p.Semantics().Find(ggui.RoleButton, "Effort")
 		if !ok {
-			t.Fatalf("expected Effort button for Gemini 4 Neon")
+			t.Fatalf("expected Effort button for Gemini 4 Carbon")
 		}
 		p.Click(effortBtn.Rect.Center())
 		p.Frame()
-		if sl, ok := p.Semantics().Find(ggui.RoleSlider, "Reasoning effort"); !ok || sl.Max != 3 {
-			t.Fatalf("expected 4-tier slider (Max=3) for Neon, got ok=%v sl=%+v", ok, sl)
+		if sl, ok := p.Semantics().Find(ggui.RoleSlider, "Reasoning effort"); !ok || sl.Max != 2 {
+			t.Fatalf("expected 3-tier slider (Max=2) for Carbon, got ok=%v sl=%+v", ok, sl)
 		}
 		p.Type(ggui.Mods{}, ggui.KeyEscape)
 		p.Frame()
 
-		// Carbon has 3 tiers [0..2].
+		// Carbon display name with effort paren also maps to 3 tiers.
 		signal.Set(state.result, chatResult{
 			Loaded: true,
 			Chat: &protocol.Chat{
@@ -1138,10 +1153,12 @@ func TestComposerBarEffortSliderPopover(t *testing.T) {
 			t.Fatalf("drag preview should not send ConfigureAgent before commit, got %v", gotReqs())
 		}
 
-		// Releasing commits once with Effort="xhigh".
+		// Releasing commits once with Effort="xhigh" and refreshes chat usage.
 		p.Release(ggui.Pt(endX, midY))
-		if !p.WaitFor(func() bool { return len(gotReqs()) >= 1 }, 3*time.Second) {
-			t.Fatal("timed out waiting for drag-commit ConfigureAgent RPC")
+		if !p.WaitFor(func() bool {
+			return len(gotReqs()) >= 1 && signal.Peek(state.result).Chat.GetUsage().GetEffort() == "xhigh"
+		}, 3*time.Second) {
+			t.Fatal("timed out waiting for drag-commit ConfigureAgent RPC and UI sync")
 		}
 		reqs := gotReqs()
 		if len(reqs) != 1 || reqs[0].GetEffort() != "xhigh" {
@@ -1154,13 +1171,16 @@ func TestComposerBarEffortSliderPopover(t *testing.T) {
 			t.Fatalf("missing Low tick button:\n%s", p.Semantics().String())
 		}
 		p.Click(lowTick.Rect.Center())
-		if !p.WaitFor(func() bool { return len(gotReqs()) >= 2 }, 3*time.Second) {
-			t.Fatal("timed out waiting for tick-click ConfigureAgent RPC")
+		if !p.WaitFor(func() bool {
+			return len(gotReqs()) >= 2 && signal.Peek(state.result).Chat.GetUsage().GetEffort() == "low"
+		}, 3*time.Second) {
+			t.Fatal("timed out waiting for tick-click ConfigureAgent RPC and UI sync")
 		}
 		reqs = gotReqs()
 		if len(reqs) != 2 || reqs[1].GetEffort() != "low" {
 			t.Fatalf("after Low tick click, ConfigureAgent reqs = %v, want Effort=low", reqs)
 		}
+		p.Frame()
 		sliderNow, _ = p.Semantics().Find(ggui.RoleSlider, "Reasoning effort")
 		if sliderNow.Now != 0 {
 			t.Fatalf("slider Now after Low tick click = %v, want 0", sliderNow.Now)
@@ -1447,22 +1467,57 @@ func TestComposerBarCodexControls(t *testing.T) {
 	}
 }
 
-func TestSessionScopedControlsRereadsOnlySessionAppliedChanges(t *testing.T) {
-	catalog := &protocol.AgentControls{ModelCatalog: []*protocol.AgentModel{{Id: "gpt-5"}}}
-	for _, tc := range []struct {
-		name string
-		s    *protocol.SessionInfo
-		want bool
-	}{
-		{"codex app-server reports its catalog", &protocol.SessionInfo{Agent: "codex", Controls: catalog}, true},
-		{"codex without a session catalog", &protocol.SessionInfo{Agent: "codex"}, false},
-		{"acp", &protocol.SessionInfo{Agent: "my-acp", Caps: protocol.CapACP}, true},
-		{"omp rpc", &protocol.SessionInfo{Agent: "omp", AgentProtocol: agentspec.ProtocolOMPRPC}, true},
-		{"claude terminal", &protocol.SessionInfo{Agent: "claude", Controls: &protocol.AgentControls{Models: []string{"opus"}}}, false},
-	} {
-		if got := sessionScopedControls(tc.s); got != tc.want {
-			t.Errorf("%s: sessionScopedControls = %v, want %v", tc.name, got, tc.want)
-		}
+func TestConfigureAgentRereadsChatForPTYAgents(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	base := &protocol.SessionInfo{
+		Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp", State: protocol.StateRunning,
+		Controls: &protocol.AgentControls{
+			Models:  []string{"opus", "sonnet", "haiku"},
+			Efforts: []string{"low", "medium", "high", "max"},
+		},
+	}
+	sock, gotReqs := startFakeConfigureDaemon(t, base)
+	m := newModel(config.Default(), sock)
+	m.link.setEmbedded(sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{base})
+	state := m.chatState("s")
+	signal.Set(state.result, chatResult{
+		Loaded: true,
+		Chat: &protocol.Chat{
+			Supported: true, Conversation: "c1", Digest: 99,
+			Usage: &protocol.Usage{Model: "claude-sonnet-4-6", Effort: "medium", PermissionMode: "default"},
+		},
+	})
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		input := widget.TextInput(ggui.State(""))
+		return composerBar(m, "s", state, input, ggui.State(false), false).controls
+	}, ggui.Sz(800, 120))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	m.configureAgent("s", &protocol.ConfigureAgent{Model: "opus", Effort: "high"})
+	probeUntil(t, p, "claude composer reflects updated model and effort", func() bool {
+		u := signal.Get(state.result).Chat.GetUsage()
+		return len(gotReqs()) >= 1 && u.GetModel() == "opus" && u.GetEffort() == "high"
+	})
+	p.Frame()
+	if got := modelChipLabel(signal.Peek(state.result).Chat.GetUsage().GetModel(), "high", nil); got != "Opus" {
+		t.Fatalf("modelChipLabel(opus) = %q, want Opus", got)
+	}
+	modelBtn, ok := p.Semantics().Find(ggui.RoleMenu, "Model")
+	if !ok {
+		t.Fatalf("missing Model menu:\n%s", p.Semantics().String())
+	}
+	p.Click(modelBtn.Rect.Center())
+	p.Frame()
+	if opusItem, ok := p.Semantics().Find(ggui.RoleMenuItem, "Opus"); !ok || opusItem.Checked != ggui.Tri(true) {
+		t.Fatalf("expected Opus checked in Model menu, ok=%v checked=%v:\n%s", ok, opusItem.Checked, p.Semantics().String())
 	}
 }
 

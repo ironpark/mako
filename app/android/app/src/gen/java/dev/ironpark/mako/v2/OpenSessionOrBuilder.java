@@ -355,4 +355,38 @@ java.lang.String defaultValue);
    * @return The autoName.
    */
   boolean getAutoName();
+
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor override an agent's
+   * Orchestrator planner/executor models and efforts for this session (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 19 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  java.lang.String getOrchestratorPlanner();
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor override an agent's
+   * Orchestrator planner/executor models and efforts for this session (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 19 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes();
+
+  /**
+   * <code>string orchestrator_executor = 20 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  java.lang.String getOrchestratorExecutor();
+  /**
+   * <code>string orchestrator_executor = 20 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes();
 }

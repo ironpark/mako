@@ -64,6 +64,9 @@ func (m *model) launchOf(id string) *launchState { return m.sessions.launchOf(id
 func (m *model) newLaunch(f newSession) (string, *launchState) {
 	id, l := m.sessions.nextLaunch(f)
 	m.showTab(id)
+	if m.link != nil {
+		m.link.pollNow()
+	}
 	return id, l
 }
 
@@ -90,7 +93,7 @@ func launchTabFace(m *model, id string, selected, focused bool) ggui.Widget {
 func (l *launchState) setAgent(target string) {
 	f := signal.Peek(l.Form)
 	if f.Agent != target {
-		f.Agent, f.RaceTargets, f.Model, f.Effort, f.Yolo = target, nil, "", "", nil
+		f.Agent, f.RaceTargets, f.Model, f.Effort, f.OrchestratorPlanner, f.OrchestratorExecutor, f.Yolo = target, nil, "", "", "", "", nil
 		l.Models.reset()
 		signal.Set(l.Form, f)
 	}
@@ -277,6 +280,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	agents := borderless(ui.Select(agent).BindOptions(targets).Format(targetLabel).Name(T("Agent")))
 	models := launchModelPicker(m, id, l, pickerTarget, agentCaps, modelAvailable)
 	efforts := launchEffortPicker(m, l, pickerTarget, agentCaps, comparing)
+	orchRoles := launchOrchestratorPicker(m, l, pickerTarget, agentCaps, comparing)
 	yolo := launchYoloToggle(l, agentCaps, comparing)
 	skills := launchSkillPicker(m, id, l, skillTarget, skillAvailable, func(name string) {
 		prefillSkillDraft(promptInput, prompt, name)
@@ -357,7 +361,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		}
 		return widget.Box(widget.Row(items...).Gap(6).Align(widget.AlignCenter)).Pad(2, 6)
 	})
-	options := widget.Wrap(agents, models, efforts, skills, yolo,
+	options := widget.Wrap(agents, models, efforts, orchRoles, skills, yolo,
 		launchCompareMenu(m, l, where, targets, picked),
 		launchTeamMenu(m, l, where, comparing),
 	).Gap(6).RunGap(4).Align(widget.AlignCenter)

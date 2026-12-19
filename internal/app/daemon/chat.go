@@ -129,6 +129,7 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 		if err != nil {
 			return nil, err
 		}
+		s.SyncTranscriptUsage(u)
 		return &protocol.Chat{Usage: withReported(u, s.Reported())}, nil
 	}
 	span := transcript.Span{After: max(r.GetAfter(), 0), Before: max(r.GetBefore(), 0)}
@@ -149,6 +150,7 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 	}
 	reply := shallow(chat)
 	if r.GetAgent() == "" {
+		s.SyncTranscriptUsage(chat.GetUsage())
 		reply.Usage = withReported(chat.GetUsage(), s.Reported())
 	}
 	// The usage alone is digested anew: the conversation, shared and
@@ -343,8 +345,8 @@ func shallow[M proto.Message](m M) M {
 	return out.Interface().(M)
 }
 
-// withReported is a conversation's usage with what its status line said
-// over it. It copies, since u may be a cached read's.
+// withReported overlays a running session's live reported state onto
+// historical transcript usage. It copies, since u may be a cached read's.
 func withReported(u *protocol.Usage, r *protocol.Usage) *protocol.Usage {
 	if r.IsZero() {
 		return u
@@ -353,6 +355,6 @@ func withReported(u *protocol.Usage, r *protocol.Usage) *protocol.Usage {
 	if u != nil {
 		out = proto.CloneOf(u)
 	}
-	out.Merge(r)
+	out.OverlayLive(r)
 	return out
 }

@@ -242,6 +242,15 @@ func TestLaunchCapsAndEffortFiltering(t *testing.T) {
 	if c := launchCapsFor(conn, nodes, cfg, "studio", "claude"); c.modelMode != launchModeNative || !c.supportsEffort || !c.supportsYolo {
 		t.Fatalf("claude caps = %+v", c)
 	}
+	// AgentInfo.Model / Effort advertised by the daemon surface as defaults even
+	// when local cfg has none (e.g. native settings.json or remote node).
+	remote := &protocol.Node{
+		Id: "gpu", Revision: protocol.Revision, Trusted: true, TrustsUs: true,
+		Agents: []*protocol.AgentInfo{{Name: "claude", Model: "opus", Effort: "high", Yolo: true}},
+	}
+	if c := launchCapsFor(conn, []*protocol.Node{self, remote}, cfg, "gpu", "claude"); c.defaultModel != "opus" || c.defaultEffort != "high" {
+		t.Fatalf("remote claude defaults from AgentInfo = %+v, want opus/high", c)
+	}
 	if c := launchCapsFor(conn, nodes, cfg, "studio", "claude:fast"); c.defaultModel != "claude-sonnet-4-6" || c.defaultEffort != "low" || !c.defaultYolo {
 		t.Fatalf("claude:fast defaults = %+v", c)
 	}

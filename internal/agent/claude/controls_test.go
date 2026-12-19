@@ -40,3 +40,25 @@ func TestConfirmKeys(t *testing.T) {
 		t.Errorf("another dialog: %q", got)
 	}
 }
+
+func TestScreenUsage(t *testing.T) {
+	box := "⏺ Done.\n────────────────\n❯ \n────────────────\n"
+	u := (&Agent{}).ScreenUsage(box + "  ⏵⏵ auto mode on (shift+tab to cycle)                    ◐ medium · /effort")
+	if u == nil || u.GetPermissionMode() != "auto" || u.GetEffort() != "medium" {
+		t.Fatalf("ScreenUsage(auto + medium) = %+v", u)
+	}
+	u2 := (&Agent{}).ScreenUsage(box + "  ⏸ plan mode on (shift+tab to cycle) · high effort")
+	if u2 == nil || u2.GetPermissionMode() != "plan" || u2.GetEffort() != "high" {
+		t.Fatalf("ScreenUsage(plan + high) = %+v", u2)
+	}
+	// Prose above the prompt box must never trigger false effort detection.
+	prose := "⏺ I used max effort on this task.\n────────────────\n❯ \n────────────────\n  ? for shortcuts"
+	u3 := (&Agent{}).ScreenUsage(prose)
+	if u3 == nil || u3.GetPermissionMode() != "default" || u3.GetEffort() != "" {
+		t.Fatalf("ScreenUsage(prose above box) = %+v", u3)
+	}
+	dialog := " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel"
+	if got := (&Agent{}).ScreenUsage(dialog); got != nil {
+		t.Fatalf("ScreenUsage(dialog) = %+v, want nil", got)
+	}
+}

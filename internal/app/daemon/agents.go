@@ -517,12 +517,28 @@ func (d *Daemon) agentInfoForCaller(forPeer bool) []*protocol.AgentInfo {
 		a, _ := agentspec.Lookup(name, configured)
 		allowAgent := a.AgentAllowed()
 		allowMetaPrompt := a.MetaPromptAllowed()
+		var nativeModel, nativeEffort, nativePlanner, nativeExecutor string
+		if !a.IsACP() {
+			cmd := append(slices.Clone(a.Command), a.Args...)
+			env := agentspec.IsolatedHomeEnvForAgent(name, d.isolateHome(), configured)
+			l := agent.Launch{Command: cmd, Env: env}
+			if dsr, ok := agentreg.As[agent.DefaultSettingsReader](name); ok {
+				nativeModel, nativeEffort = dsr.DefaultModelEffort(l)
+			}
+			if osr, ok := agentreg.As[agent.OrchestratorSettingsReader](name); ok {
+				nativePlanner, nativeExecutor = osr.DefaultOrchestrator(l)
+			}
+		}
 		info := &protocol.AgentInfo{
-			Name:            name,
-			Profiles:        a.ProfileNames(),
-			Yolo:            a.EffectiveYolo(name),
-			AllowAgent:      &allowAgent,
-			AllowMetaPrompt: &allowMetaPrompt,
+			Name:                 name,
+			Profiles:             a.ProfileNames(),
+			Yolo:                 a.EffectiveYolo(name),
+			Model:                cmp.Or(a.Model, nativeModel),
+			Effort:               cmp.Or(a.Effort, nativeEffort),
+			OrchestratorPlanner:  cmp.Or(a.Agy.OrchestratorPlanner, nativePlanner),
+			OrchestratorExecutor: cmp.Or(a.Agy.OrchestratorExecutor, nativeExecutor),
+			AllowAgent:           &allowAgent,
+			AllowMetaPrompt:      &allowMetaPrompt,
 		}
 		if !forPeer {
 			if c, ok := d.agentSync.conflictFor(name); ok {
@@ -574,14 +590,16 @@ func (d *Daemon) agentInfoForCaller(forPeer bool) []*protocol.AgentInfo {
 				allowAgent := p.AgentAllowed()
 				allowMetaPrompt := p.MetaPromptAllowed()
 				details[j] = &protocol.AgentProfileInfo{
-					Name:            p.Name,
-					Description:     p.Description,
-					Model:           cmp.Or(p.Model, a.Model),
-					Effort:          cmp.Or(p.Effort, a.Effort),
-					Yolo:            yolo,
-					Spawnable:       canSpawn && d.sessionlessReason(a, p.Name) == "" && d.agentMCPEnabled(p.ContextServers) && allowAgent,
-					AllowAgent:      &allowAgent,
-					AllowMetaPrompt: &allowMetaPrompt,
+					Name:                 p.Name,
+					Description:          p.Description,
+					Model:                cmp.Or(p.Model, a.Model, nativeModel),
+					Effort:               cmp.Or(p.Effort, a.Effort, nativeEffort),
+					OrchestratorPlanner:  cmp.Or(p.Agy.OrchestratorPlanner, a.Agy.OrchestratorPlanner, nativePlanner),
+					OrchestratorExecutor: cmp.Or(p.Agy.OrchestratorExecutor, a.Agy.OrchestratorExecutor, nativeExecutor),
+					Yolo:                 yolo,
+					Spawnable:            canSpawn && d.sessionlessReason(a, p.Name) == "" && d.agentMCPEnabled(p.ContextServers) && allowAgent,
+					AllowAgent:           &allowAgent,
+					AllowMetaPrompt:      &allowMetaPrompt,
 				}
 			}
 			info.ProfileDetails = details

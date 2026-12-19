@@ -445,6 +445,10 @@ func SameAgentOwnFields(name string, a, b agentspec.Agent) bool {
 		a.Claude.AutoMemoryEnabled() != b.Claude.AutoMemoryEnabled() {
 		return false
 	}
+	if !eqTrim(a.Agy.OrchestratorPlanner, b.Agy.OrchestratorPlanner) ||
+		!eqTrim(a.Agy.OrchestratorExecutor, b.Agy.OrchestratorExecutor) {
+		return false
+	}
 	if normAgentSandbox(a.Sandbox) != normAgentSandbox(b.Sandbox) {
 		return false
 	}
@@ -500,6 +504,10 @@ func SameProfile(agentName string, a, b agentspec.Profile) bool {
 	if a.Claude.CommitSignature != b.Claude.CommitSignature ||
 		!sameBoolPtr3(a.Claude.AgentsMDFallback, b.Claude.AgentsMDFallback) ||
 		!sameBoolPtr3(a.Claude.AutoMemory, b.Claude.AutoMemory) {
+		return false
+	}
+	if !eqTrim(a.Agy.OrchestratorPlanner, b.Agy.OrchestratorPlanner) ||
+		!eqTrim(a.Agy.OrchestratorExecutor, b.Agy.OrchestratorExecutor) {
 		return false
 	}
 	// On Profile, "" (inherit from agent) and "off" (explicitly disable) differ!
@@ -1158,6 +1166,8 @@ func mergeSingleAgent(
 	} else if ours.Claude.AutoMemoryEnabled() == base.Claude.AutoMemoryEnabled() {
 		out.Claude.AutoMemory = cloneBoolPtr(theirs.Claude.AutoMemory)
 	}
+	out.Agy.OrchestratorPlanner = strings.TrimSpace(MergeScalar(prefix+".agy.orchestrator_planner", base.Agy.OrchestratorPlanner, ours.Agy.OrchestratorPlanner, theirs.Agy.OrchestratorPlanner, eqTrim, rep))
+	out.Agy.OrchestratorExecutor = strings.TrimSpace(MergeScalar(prefix+".agy.orchestrator_executor", base.Agy.OrchestratorExecutor, ours.Agy.OrchestratorExecutor, theirs.Agy.OrchestratorExecutor, eqTrim, rep))
 	out.MCPMode = normMCPMode(MergeScalar(prefix+".mcp_mode", base.MCPMode, ours.MCPMode, theirs.MCPMode, eqMCPMode, rep))
 
 	// Atomic Launch Mode 3-way merge: Protocol + ACP.* + Command (+ clearing base
@@ -1497,6 +1507,8 @@ func mergeSingleProfile(
 	out.Claude.CommitSignature = MergeScalar(prefix+".claude.commit_signature", base.Claude.CommitSignature, ours.Claude.CommitSignature, theirs.Claude.CommitSignature, eqBool, rep)
 	out.Claude.AgentsMDFallback = cloneBoolPtr(MergeScalar(prefix+".claude.agents_md_fallback", base.Claude.AgentsMDFallback, ours.Claude.AgentsMDFallback, theirs.Claude.AgentsMDFallback, sameBoolPtr3, rep))
 	out.Claude.AutoMemory = cloneBoolPtr(MergeScalar(prefix+".claude.auto_memory", base.Claude.AutoMemory, ours.Claude.AutoMemory, theirs.Claude.AutoMemory, sameBoolPtr3, rep))
+	out.Agy.OrchestratorPlanner = strings.TrimSpace(MergeScalar(prefix+".agy.orchestrator_planner", base.Agy.OrchestratorPlanner, ours.Agy.OrchestratorPlanner, theirs.Agy.OrchestratorPlanner, eqTrim, rep))
+	out.Agy.OrchestratorExecutor = strings.TrimSpace(MergeScalar(prefix+".agy.orchestrator_executor", base.Agy.OrchestratorExecutor, ours.Agy.OrchestratorExecutor, theirs.Agy.OrchestratorExecutor, eqTrim, rep))
 	switch sbPolicy {
 	case profileSandboxClearKeepOurs:
 		if normAgentSandbox(ours.Sandbox) != "" && strings.TrimSpace(ours.Sandbox) != strings.TrimSpace(base.Sandbox) && rep != nil {
@@ -1525,6 +1537,8 @@ func mergeSingleProfile(
 	default:
 		out.Sandbox = strings.TrimSpace(MergeScalar(prefix+".sandbox", base.Sandbox, ours.Sandbox, theirs.Sandbox, eqTrim, rep))
 	}
+	out.Agy.OrchestratorPlanner = strings.TrimSpace(MergeScalar(prefix+".agy.orchestrator_planner", base.Agy.OrchestratorPlanner, ours.Agy.OrchestratorPlanner, theirs.Agy.OrchestratorPlanner, eqTrim, rep))
+	out.Agy.OrchestratorExecutor = strings.TrimSpace(MergeScalar(prefix+".agy.orchestrator_executor", base.Agy.OrchestratorExecutor, ours.Agy.OrchestratorExecutor, theirs.Agy.OrchestratorExecutor, eqTrim, rep))
 	out.MCPMode = normMCPMode(MergeScalar(prefix+".mcp_mode", base.MCPMode, ours.MCPMode, theirs.MCPMode, eqMCPMode, rep))
 	out.ContextServers = mergeProfileContextServers(prefix+".context_servers", base.ContextServers, ours.ContextServers, theirs.ContextServers, rep)
 	return out

@@ -112,6 +112,11 @@ type Spec struct {
 	// OnUsageReport, if set, is invoked outside s.mu whenever Report records
 	// one or more account rate-limit windows for this session.
 	OnUsageReport func(*protocol.Usage)
+	// OnReportedChanged, if set, is invoked outside s.mu whenever Report
+	// changes an observable usage/control field (model, effort, permission
+	// mode, fast mode, window, cost, or limits). controlsChanged is true when
+	// model or effort changed.
+	OnReportedChanged func(controlsChanged bool)
 	// UsageAccount is the account OnUsageReport reports to, in a form that
 	// holds no secret (usage.Account.Encode). It is kept with the session's
 	// core, so a daemon that reattaches the session after a restart reports
@@ -271,9 +276,15 @@ type Session struct {
 	// the session's readers see; guarded by mu.
 	pub              published
 	pendingLifecycle []LifecycleEvent // captured under mu, dispatched by unlockLifecycle
-	// reported is what the agent's status line last said of its tokens:
-	// the context window and the account's limits; guarded by mu.
-	reported *protocol.Usage
+	// reported is what the agent's status line, bridge, screen, or Configure
+	// last said of its live state (model, effort, permission mode, fast mode,
+	// window, cost, limits); guarded by mu.
+	reported             *protocol.Usage
+	transcriptUsageInit  bool
+	lastTranscriptModel  string
+	lastTranscriptEffort string
+	lastTranscriptMode   string
+	lastTranscriptFast   *bool
 	// authError is the active provider authentication failure on this
 	// session's host, ordered by authErrorSeq so stale hooks or log scans
 	// cannot resurrect a cleared failure; guarded by mu.
@@ -1049,23 +1060,103 @@ func (s *Session) ReportLogAuthError(id string, err *protocol.AuthError, errAt, 
 	}
 }
 
-// Report records what the agent's status line says of its tokens. What a
-// report leaves out, such as limits before the first reply, stays as the
-// last one said; fields the newer report names replace the previous values.
+// Report records live usage and control state reported by the agent's status
+// line, native bridge, screen watcher, or ConfigureAgent. Fields the newer
+// report leaves out stay as previously reported; fields it names replace prior
+// values.
 func (s *Session) Report(u *protocol.Usage) {
 	s.mu.Lock()
 	if s.reported == nil {
 		s.reported = &protocol.Usage{}
 	}
+	prevModel := s.reported.GetModel()
+	prevEffort := s.reported.GetEffort()
+	prevOrchPlanner := s.reported.GetOrchestratorPlanner()
+	prevOrchExecutor := s.reported.GetOrchestratorExecutor()
+	prevMode := s.reported.GetPermissionMode()
+	prevHasFast := s.reported.FastMode != nil
+	prevFast := s.reported.GetFastMode()
+	prevWindow := s.reported.GetWindow()
+	prevCost := s.reported.GetCostUsd()
+	prevLimits := slices.Clone(s.reported.GetLimits())
+
 	s.reported.Apply(u)
 	if u != nil && u.FastMode != nil && s.state != protocol.StateExited && s.fastMode != *u.FastMode {
 		s.fastMode = *u.FastMode
 		s.changedLocked()
 	}
+
+	modelOrEffortChanged := s.reported.GetModel() != prevModel ||
+		s.reported.GetEffort() != prevEffort ||
+		s.reported.GetOrchestratorPlanner() != prevOrchPlanner ||
+		s.reported.GetOrchestratorExecutor() != prevOrchExecutor
+	changed := modelOrEffortChanged ||
+		s.reported.GetPermissionMode() != prevMode ||
+		(s.reported.FastMode != nil) != prevHasFast ||
+		s.reported.GetFastMode() != prevFast ||
+		s.reported.GetWindow() != prevWindow ||
+		s.reported.GetCostUsd() != prevCost ||
+		!slices.EqualFunc(s.reported.GetLimits(), prevLimits, func(a, b *protocol.RateLimit) bool { return proto.Equal(a, b) })
+
 	onUsage := s.spec.OnUsageReport
+	onReported := s.spec.OnReportedChanged
 	s.mu.Unlock()
 	if onUsage != nil && u != nil && len(u.GetLimits()) > 0 {
 		onUsage(proto.CloneOf(u))
+	}
+	if changed && onReported != nil {
+		onReported(modelOrEffortChanged)
+	}
+}
+
+// SyncTranscriptUsage reconciles live reported control fields with a freshly
+// read transcript usage snapshot. On the first observation it only records a
+// baseline (never clobbering launch or ConfigureAgent state); on later reads,
+// if a control field actually changed in the transcript (a genuinely new turn
+// written with a different model/effort/mode/fast_mode), it advances s.reported
+// so terminal changes without a live status hook still take effect.
+func (s *Session) SyncTranscriptUsage(u *protocol.Usage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.transcriptUsageInit {
+		s.transcriptUsageInit = true
+		if u != nil {
+			s.lastTranscriptModel = u.GetModel()
+			s.lastTranscriptEffort = u.GetEffort()
+			s.lastTranscriptMode = u.GetPermissionMode()
+			if u.FastMode != nil {
+				s.lastTranscriptFast = new(*u.FastMode)
+			}
+		}
+		return
+	}
+	if u == nil {
+		return
+	}
+	ensureReported := func() {
+		if s.reported == nil {
+			s.reported = &protocol.Usage{}
+		}
+	}
+	if m := u.GetModel(); m != "" && m != s.lastTranscriptModel {
+		s.lastTranscriptModel = m
+		ensureReported()
+		s.reported.Model = m
+	}
+	if e := u.GetEffort(); e != "" && e != s.lastTranscriptEffort {
+		s.lastTranscriptEffort = e
+		ensureReported()
+		s.reported.Effort = e
+	}
+	if pm := u.GetPermissionMode(); pm != "" && pm != s.lastTranscriptMode {
+		s.lastTranscriptMode = pm
+		ensureReported()
+		s.reported.PermissionMode = pm
+	}
+	if u.FastMode != nil && (s.lastTranscriptFast == nil || *s.lastTranscriptFast != *u.FastMode) {
+		s.lastTranscriptFast = new(*u.FastMode)
+		ensureReported()
+		s.reported.FastMode = new(*u.FastMode)
 	}
 }
 

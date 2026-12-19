@@ -1047,6 +1047,7 @@ func (h *sessionHost) refreshChat(ctx context.Context, s *session.Session) {
 	// The conversation is the cache's, shared: a shallow copy carries the
 	// usage reported over the session's own.
 	reply := shallow(chat)
+	s.SyncTranscriptUsage(chat.GetUsage())
 	reply.Usage = withReported(chat.GetUsage(), s.Reported())
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -17,6 +17,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -48,6 +50,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	// every reply.
 	type running struct {
 		agent, profile, mode, model, effort                 string
+		orchPlanner, orchExecutor                           string
 		fastMode, linked, ompStructured, ompRunning, ompRPC bool
 		controls                                            *protocol.AgentControls
 		catalog                                             []*protocol.AgentModel
@@ -66,6 +69,17 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		} else if !ompStructured && agentName != "" {
 			catalog = catalogs[agentName]
 		}
+		orchPlanner := u.GetOrchestratorPlanner()
+		orchExecutor := u.GetOrchestratorExecutor()
+		if agentName == "agy" && (orchPlanner == "" || orchExecutor == "") {
+			caps := launchCapsFor(conn, m.sessions.peekNodes(), m.cfg, s.GetNodeId(), agentspec.Target(agentName, s.GetProfile()))
+			if orchPlanner == "" {
+				orchPlanner = caps.defaultOrchPlanner
+			}
+			if orchExecutor == "" {
+				orchExecutor = caps.defaultOrchExecutor
+			}
+		}
 		linked := conn.OK || (m.link != nil && m.link.isLinked())
 		return running{
 			agent:         agentName,
@@ -73,6 +87,8 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			mode:          u.GetPermissionMode(),
 			model:         u.GetModel(),
 			effort:        u.GetEffort(),
+			orchPlanner:   orchPlanner,
+			orchExecutor:  orchExecutor,
 			fastMode:      fastMode,
 			linked:        linked,
 			ompStructured: ompStructured,
@@ -83,7 +99,8 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 	}), func(a, b running) bool {
 		return a.agent == b.agent && a.profile == b.profile && a.mode == b.mode && a.model == b.model &&
-			a.effort == b.effort && a.fastMode == b.fastMode && a.linked == b.linked && a.ompStructured == b.ompStructured &&
+			a.effort == b.effort && a.orchPlanner == b.orchPlanner && a.orchExecutor == b.orchExecutor &&
+			a.fastMode == b.fastMode && a.linked == b.linked && a.ompStructured == b.ompStructured &&
 			a.ompRunning == b.ompRunning && a.ompRPC == b.ompRPC &&
 			proto.Equal(a.controls, b.controls) &&
 			slices.EqualFunc(a.catalog, b.catalog, func(x, y *protocol.AgentModel) bool { return proto.Equal(x, y) })
@@ -105,8 +122,11 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 				}
 			}
 		}
+		isAgyOrch := r.agent == "agy" && agy.IsOrchestratorModel(r.model)
 		efforts := r.controls.GetEfforts()
-		if len(efforts) > 0 && r.model != "" && len(r.catalog) > 0 {
+		if isAgyOrch {
+			efforts = nil
+		} else if len(efforts) > 0 && r.model != "" && len(r.catalog) > 0 {
 			if cm := matchCatalogModel(r.model, r.catalog); cm != nil {
 				efforts = intersectEfforts(cm.GetEfforts(), efforts)
 			}
@@ -133,7 +153,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 				list := ggui.If(picker.open, func() ggui.Widget {
 					if !m.ompRPCControls(id) {
 						models := ompRPCModelPickerList(picker, choices, r.model, true, choose)
-						if effort := effortMenu(m, id, r.agent, r.effort, efforts); effort != nil {
+						if effort := effortMenu(m, id, r.agent, r.effort, efforts, state.effortOpen); effort != nil {
 							return widget.Column(effort, models).Stretch()
 						}
 						return models
@@ -156,8 +176,27 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			items = append(items, w)
 		}
 		items = append(items, skills)
-		if !r.ompRPC {
-			if w := effortMenu(m, id, r.agent, r.effort, efforts); w != nil {
+		if isAgyOrch {
+			orchChip := composerChip("git-fork", orchestratorChipSummary(r.orchPlanner, r.orchExecutor, r.catalog), true)
+			orchTrigger := ui.Tooltip(orchChip, orchestratorRoleTooltip(r.orchPlanner, r.orchExecutor, r.catalog))
+			orchPop := orchestratorRolesPopover(
+				orchTrigger,
+				state.orchOpen,
+				r.catalog,
+				r.orchPlanner, r.orchExecutor, "", "",
+				false,
+				func(planner, executor string) {
+					m.configureAgent(id, &protocol.ConfigureAgent{
+						Model:                orchestratorCatalogID(r.catalog),
+						OrchestratorPlanner:  planner,
+						OrchestratorExecutor: executor,
+					})
+				},
+				nil,
+			)
+			items = append(items, orchPop)
+		} else if !r.ompRPC {
+			if w := effortMenu(m, id, r.agent, r.effort, efforts, state.effortOpen); w != nil {
 				items = append(items, w)
 			}
 		}
@@ -541,7 +580,7 @@ func effortChip(effort string, selectable bool) ggui.Widget {
 
 // effortMenu is the dedicated reasoning effort chip, opening a stepped slider
 // popover over the offered effort tiers.
-func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.Widget {
+func effortMenu(m *model, id, agentName, current string, efforts []string, open *ggui.StateValue[bool]) ggui.Widget {
 	if len(efforts) == 0 {
 		if current == "" {
 			return nil
@@ -618,6 +657,9 @@ func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.
 		OnClose(func() {
 			signal.Set(sliderVal, float64(effortIndex(lastCommitted, efforts)))
 		})
+	if open != nil {
+		pop = pop.Key(open).BindOpen(signal.Bind(signal.Getter(open), signal.Setter(open)))
+	}
 	pop.Trigger().Ghost().Pad(0).Radius(8)
 	if current != "" {
 		return ui.Tooltip(pop, Tf("%s effort", effortLabel(current)))
@@ -699,8 +741,7 @@ func (m *model) configureAgent(id string, req *protocol.ConfigureAgent) {
 				cur.FastMode = updated.GetFastMode()
 				cur.Controls = proto.CloneOf(updated.GetControls())
 			})
-			if sessionScopedControls(updated) &&
-				(req.GetModel() != "" || req.GetEffort() != "" || req.GetMode() != "") {
+			if req.GetModel() != "" || req.GetEffort() != "" || req.GetMode() != "" || req.GetOrchestratorPlanner() != "" || req.GetOrchestratorExecutor() != "" {
 				if state := m.sessions.chatOf(id); state != nil {
 					state.reread = state.loading
 					m.loadChat(id, state)
@@ -709,15 +750,6 @@ func (m *model) configureAgent(id string, req *protocol.ConfigureAgent) {
 		}
 		m.link.pollNow()
 	})
-}
-
-// sessionScopedControls reports whether s applies model, effort and mode
-// changes inside its own session (OMP structured, ACP, or a backend that
-// reports its own model catalog, such as Codex app-server), whose chat then
-// shows the change and must be reread.
-func sessionScopedControls(s *protocol.SessionInfo) bool {
-	return isOMPStructuredSession(s) || s.GetCaps()&protocol.CapACP != 0 ||
-		len(s.GetControls().GetModelCatalog()) > 0
 }
 
 // modeLabel names a permission mode.
@@ -851,10 +883,26 @@ func matchCatalogModel(current string, catalog []*protocol.AgentModel) *protocol
 		return nil
 	}
 	// Pass 1: exact ID or exact display name match (preserves single-tier models
-	// like "GPT-OSS 120B (Medium)" and non-effort variants like "Orchestrator (Neon)").
+	// like "GPT-OSS 120B (Medium)" and distinct presets when both are present).
 	for _, cm := range catalog {
 		if strings.EqualFold(cm.GetId(), cur) || (cm.GetName() != "" && strings.EqualFold(cm.GetName(), cur)) {
 			return cm
+		}
+	}
+	// Pass 1b: agy's unified Orchestrator entry matches any Orchestrator display
+	// name or ID ("Orchestrator (Neon)", "Orchestrator (Gemini Carbon)", etc.)
+	// when the catalog holds a single unified Orchestrator entry.
+	if agy.IsOrchestratorModel(cur) {
+		var orch *protocol.AgentModel
+		orchCount := 0
+		for _, cm := range catalog {
+			if agy.IsOrchestratorModel(cm.GetId()) || strings.EqualFold(cm.GetName(), "Orchestrator") {
+				orch = cm
+				orchCount++
+			}
+		}
+		if orchCount == 1 {
+			return orch
 		}
 	}
 	// Pass 2: multi-tier variant ID ("gemini-4-neon-high") or display name with
@@ -902,6 +950,9 @@ func modelChipLabel(current, effort string, catalog []*protocol.AgentModel) stri
 		if base, tier, ok := stripEffortParen(cur); ok && strings.EqualFold(tier, effort) {
 			return base
 		}
+	}
+	if !strings.ContainsAny(cur, "-._/ ") {
+		return capitalized(cur)
 	}
 	return modelName(cur)
 }

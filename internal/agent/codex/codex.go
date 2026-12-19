@@ -25,6 +25,7 @@ var (
 	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 	_ agent.ThreadRewinder         = (*Agent)(nil)
 	_ agent.DriverProber           = (*Agent)(nil)
+	_ agent.DefaultSettingsReader  = (*Agent)(nil)
 )
 
 // New is the Codex driver.
@@ -49,6 +50,12 @@ func (*Agent) Info() agent.Info {
 // EffortArgs starts Codex with model_reasoning_effort overridden to effort.
 func (*Agent) EffortArgs(effort string) []string {
 	return []string{"-c", "model_reasoning_effort=" + jsonString(effort)}
+}
+
+// DefaultModelEffort resolves Codex's effective default model and reasoning
+// effort from launch flags and `<CODEX_HOME>/config.toml`.
+func (*Agent) DefaultModelEffort(l agent.Launch) (model, effort string) {
+	return appserver.ReadConfigModelEffort(l.Command, l.Env)
 }
 
 // WithFast starts Codex with service_tier overridden to "fast" or "default".

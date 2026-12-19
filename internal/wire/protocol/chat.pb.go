@@ -795,9 +795,13 @@ type Usage struct {
 	CostUsd float64 `protobuf:"fixed64,10,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	// fast_mode reports whether the latest reply/turn ran in fast mode, when
 	// known (revision 52).
-	FastMode      *bool `protobuf:"varint,11,opt,name=fast_mode,json=fastMode,proto3,oneof" json:"fast_mode,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FastMode *bool `protobuf:"varint,11,opt,name=fast_mode,json=fastMode,proto3,oneof" json:"fast_mode,omitempty"`
+	// orchestrator_planner and orchestrator_executor report the active
+	// Orchestrator planner/executor models when Orchestrator mode is used.
+	OrchestratorPlanner  string `protobuf:"bytes,12,opt,name=orchestrator_planner,json=orchestratorPlanner,proto3" json:"orchestrator_planner,omitempty"`
+	OrchestratorExecutor string `protobuf:"bytes,13,opt,name=orchestrator_executor,json=orchestratorExecutor,proto3" json:"orchestrator_executor,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Usage) Reset() {
@@ -905,6 +909,20 @@ func (x *Usage) GetFastMode() bool {
 		return *x.FastMode
 	}
 	return false
+}
+
+func (x *Usage) GetOrchestratorPlanner() string {
+	if x != nil {
+		return x.OrchestratorPlanner
+	}
+	return ""
+}
+
+func (x *Usage) GetOrchestratorExecutor() string {
+	if x != nil {
+		return x.OrchestratorExecutor
+	}
+	return ""
 }
 
 // RateLimit is how much of one of an account's limits is spent.
@@ -2025,7 +2043,7 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\aupdated\x18\n" +
 	" \x01(\x03R\aupdated\x12\x1b\n" +
 	"\ttool_kind\x18\v \x01(\tR\btoolKind\x12\x10\n" +
-	"\x03log\x18\f \x01(\tR\x03log\"\xd8\x02\n" +
+	"\x03log\x18\f \x01(\tR\x03log\"\xc0\x03\n" +
 	"\x05Usage\x12\x14\n" +
 	"\x05input\x18\x01 \x01(\x03R\x05input\x12!\n" +
 	"\fcached_input\x18\x02 \x01(\x03R\vcachedInput\x12\x16\n" +
@@ -2038,7 +2056,9 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\x0fpermission_mode\x18\t \x01(\tR\x0epermissionMode\x12\x19\n" +
 	"\bcost_usd\x18\n" +
 	" \x01(\x01R\acostUsd\x12 \n" +
-	"\tfast_mode\x18\v \x01(\bH\x00R\bfastMode\x88\x01\x01B\f\n" +
+	"\tfast_mode\x18\v \x01(\bH\x00R\bfastMode\x88\x01\x01\x121\n" +
+	"\x14orchestrator_planner\x18\f \x01(\tR\x13orchestratorPlanner\x123\n" +
+	"\x15orchestrator_executor\x18\r \x01(\tR\x14orchestratorExecutorB\f\n" +
 	"\n" +
 	"_fast_mode\"Q\n" +
 	"\tRateLimit\x12\x18\n" +

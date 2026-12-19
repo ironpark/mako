@@ -29,6 +29,8 @@ public  final class ConfigureAgent extends
     model_ = "";
     effort_ = "";
     modelRole_ = "";
+    orchestratorPlanner_ = "";
+    orchestratorExecutor_ = "";
   }
   private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
@@ -389,6 +391,125 @@ public  final class ConfigureAgent extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     modelRole_ = value.toStringUtf8();
+
+  }
+
+  public static final int ORCHESTRATOR_PLANNER_FIELD_NUMBER = 8;
+  private java.lang.String orchestratorPlanner_;
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor update an agent's
+   * Orchestrator planner/executor models and efforts (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+   * @return The orchestratorPlanner.
+   */
+  @java.lang.Override
+  public java.lang.String getOrchestratorPlanner() {
+    return orchestratorPlanner_;
+  }
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor update an agent's
+   * Orchestrator planner/executor models and efforts (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+   * @return The bytes for orchestratorPlanner.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOrchestratorPlannerBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(orchestratorPlanner_);
+  }
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor update an agent's
+   * Orchestrator planner/executor models and efforts (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+   * @param value The orchestratorPlanner to set.
+   */
+  private void setOrchestratorPlanner(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    orchestratorPlanner_ = value;
+  }
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor update an agent's
+   * Orchestrator planner/executor models and efforts (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+   */
+  private void clearOrchestratorPlanner() {
+
+    orchestratorPlanner_ = getDefaultInstance().getOrchestratorPlanner();
+  }
+  /**
+   * <pre>
+   * orchestrator_planner and orchestrator_executor update an agent's
+   * Orchestrator planner/executor models and efforts (e.g. agy).
+   * </pre>
+   *
+   * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+   * @param value The bytes for orchestratorPlanner to set.
+   */
+  private void setOrchestratorPlannerBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    orchestratorPlanner_ = value.toStringUtf8();
+
+  }
+
+  public static final int ORCHESTRATOR_EXECUTOR_FIELD_NUMBER = 9;
+  private java.lang.String orchestratorExecutor_;
+  /**
+   * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+   * @return The orchestratorExecutor.
+   */
+  @java.lang.Override
+  public java.lang.String getOrchestratorExecutor() {
+    return orchestratorExecutor_;
+  }
+  /**
+   * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+   * @return The bytes for orchestratorExecutor.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOrchestratorExecutorBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(orchestratorExecutor_);
+  }
+  /**
+   * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+   * @param value The orchestratorExecutor to set.
+   */
+  private void setOrchestratorExecutor(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    orchestratorExecutor_ = value;
+  }
+  /**
+   * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+   */
+  private void clearOrchestratorExecutor() {
+
+    orchestratorExecutor_ = getDefaultInstance().getOrchestratorExecutor();
+  }
+  /**
+   * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+   * @param value The bytes for orchestratorExecutor to set.
+   */
+  private void setOrchestratorExecutorBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    orchestratorExecutor_ = value.toStringUtf8();
 
   }
 
@@ -872,6 +993,129 @@ public  final class ConfigureAgent extends
       return this;
     }
 
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor update an agent's
+     * Orchestrator planner/executor models and efforts (e.g. agy).
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+     * @return The orchestratorPlanner.
+     */
+    @java.lang.Override
+    public java.lang.String getOrchestratorPlanner() {
+      return instance.getOrchestratorPlanner();
+    }
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor update an agent's
+     * Orchestrator planner/executor models and efforts (e.g. agy).
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+     * @return The bytes for orchestratorPlanner.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getOrchestratorPlannerBytes() {
+      return instance.getOrchestratorPlannerBytes();
+    }
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor update an agent's
+     * Orchestrator planner/executor models and efforts (e.g. agy).
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+     * @param value The orchestratorPlanner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorPlanner(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setOrchestratorPlanner(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor update an agent's
+     * Orchestrator planner/executor models and efforts (e.g. agy).
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOrchestratorPlanner() {
+      copyOnWrite();
+      instance.clearOrchestratorPlanner();
+      return this;
+    }
+    /**
+     * <pre>
+     * orchestrator_planner and orchestrator_executor update an agent's
+     * Orchestrator planner/executor models and efforts (e.g. agy).
+     * </pre>
+     *
+     * <code>string orchestrator_planner = 8 [json_name = "orchestratorPlanner"];</code>
+     * @param value The bytes for orchestratorPlanner to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorPlannerBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOrchestratorPlannerBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+     * @return The orchestratorExecutor.
+     */
+    @java.lang.Override
+    public java.lang.String getOrchestratorExecutor() {
+      return instance.getOrchestratorExecutor();
+    }
+    /**
+     * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+     * @return The bytes for orchestratorExecutor.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getOrchestratorExecutorBytes() {
+      return instance.getOrchestratorExecutorBytes();
+    }
+    /**
+     * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+     * @param value The orchestratorExecutor to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorExecutor(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setOrchestratorExecutor(value);
+      return this;
+    }
+    /**
+     * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOrchestratorExecutor() {
+      copyOnWrite();
+      instance.clearOrchestratorExecutor();
+      return this;
+    }
+    /**
+     * <code>string orchestrator_executor = 9 [json_name = "orchestratorExecutor"];</code>
+     * @param value The bytes for orchestratorExecutor to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOrchestratorExecutorBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOrchestratorExecutorBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ConfigureAgent)
   }
   @java.lang.Override
@@ -896,10 +1140,12 @@ public  final class ConfigureAgent extends
             "effort_",
             "fastMode_",
             "modelRole_",
+            "orchestratorPlanner_",
+            "orchestratorExecutor_",
           };
           java.lang.String info =
-              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u1007\u0000\u0007\u0208";
+              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u1007\u0000\u0007\u0208\b\u0208\t\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

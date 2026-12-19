@@ -811,6 +811,12 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 				return nil, err
 			}
 		}
+		if r.GetOrchestratorPlanner() != "" || r.GetOrchestratorExecutor() != "" {
+			if err := s.ConfigureOrchestrator(r.GetOrchestratorPlanner(), r.GetOrchestratorExecutor()); err != nil {
+				return nil, err
+			}
+			d.live.notifyChanged(s.ID())
+		}
 		if r.GetModel() != "" {
 			if err := d.ensureDynamicModelsForConfigure(ctx, s, r.GetModel()); err != nil {
 				return nil, err
@@ -820,6 +826,7 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 			if err := s.Configure(r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
 				return nil, err
 			}
+			d.live.notifyChanged(s.ID())
 		}
 		return s.Info(), nil
 	})

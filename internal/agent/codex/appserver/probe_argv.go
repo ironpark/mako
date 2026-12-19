@@ -564,6 +564,79 @@ func ReadHomeConfigAuth(env map[string]string) (modelProvider, credStore string,
 	return modelProvider, credStore, true
 }
 
+// ReadConfigModelEffort resolves Codex's effective default model and reasoning
+// effort from CLI launch flags (--model/-m, -c model=..., -c model_reasoning_effort=...,
+// -p/--profile) and `<CODEX_HOME>/config.toml` (bounded to maxProfileConfigBytes).
+func ReadConfigModelEffort(command []string, env map[string]string) (model, effort string) {
+	var cliProfile string
+	if len(command) > 1 {
+		split := SplitRemoteLaunch(command)
+		model = strings.TrimSpace(split.Model)
+		effort = strings.TrimSpace(split.Effort)
+		if !split.ProfileInvalid {
+			cliProfile = strings.TrimSpace(split.Profile)
+		}
+		if model != "" && effort != "" {
+			return model, effort
+		}
+	}
+	homeDir := codexHomeFromEnv(env)
+	if homeDir == "" {
+		return model, effort
+	}
+	readTOML := func(path string) map[string]any {
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() || info.Size() > maxProfileConfigBytes {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		var doc map[string]any
+		if _, err := toml.Decode(string(raw), &doc); err != nil {
+			return nil
+		}
+		return doc
+	}
+	applyTable := func(tbl map[string]any) {
+		if tbl == nil {
+			return
+		}
+		if model == "" {
+			if s, ok := tbl["model"].(string); ok {
+				model = strings.TrimSpace(s)
+			}
+		}
+		if effort == "" {
+			if s, ok := tbl["model_reasoning_effort"].(string); ok {
+				effort = strings.TrimSpace(s)
+			}
+		}
+	}
+	doc := readTOML(filepath.Join(homeDir, "config.toml"))
+	profName := cliProfile
+	if profName == "" && doc != nil {
+		if s, ok := doc["profile"].(string); ok {
+			profName = strings.TrimSpace(s)
+		}
+	}
+	if profName != "" && !strings.ContainsAny(profName, `/\`) && profName != "." && profName != ".." {
+		if doc != nil {
+			if profiles, ok := doc["profiles"].(map[string]any); ok {
+				if sub, ok := profiles[profName].(map[string]any); ok {
+					applyTable(sub)
+				}
+			}
+		}
+		if model == "" || effort == "" {
+			applyTable(readTOML(filepath.Join(homeDir, profName+".config.toml")))
+		}
+	}
+	applyTable(doc)
+	return model, effort
+}
+
 // EffectiveCredentialsStore resolves the effective `cli_auth_credentials_store`
 // setting from CLI `-c` flags (highest precedence), `-p`/`--profile` config,
 // and `<CODEX_HOME>/config.toml` (lowest precedence).

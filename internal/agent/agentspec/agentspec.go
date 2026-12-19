@@ -75,6 +75,7 @@ type (
 	ACPSettings    = spec.ACPSettings
 	ACPPreset      = spec.ACPPreset
 	ClaudeSettings = spec.ClaudeSettings
+	AgySettings    = spec.AgySettings
 	Agent          = spec.Agent
 	Profile        = spec.Profile
 	Shell          = spec.Shell
@@ -206,12 +207,14 @@ func (l Launch) Launchable() bool { return l.agent().Launchable() }
 // ResolveOptions supplies per-launch overrides and the working directory for
 // drivers that need to resolve project-relative settings.
 type ResolveOptions struct {
-	Model   string
-	Effort  string
-	Fast    *bool
-	Yolo    *bool
-	WorkDir string
-	OmpAcp  bool
+	Model                string
+	Effort               string
+	OrchestratorPlanner  string
+	OrchestratorExecutor string
+	Fast                 *bool
+	Yolo                 *bool
+	WorkDir              string
+	OmpAcp               bool
 }
 
 // Resolve turns an agent name, a profile of it ("" for none) and extra
@@ -281,6 +284,8 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 
 	effectiveModel := cmp.Or(opts.Model, p.Model, a.Model)
 	effectiveEffort := cmp.Or(opts.Effort, p.Effort, a.Effort)
+	effectiveOrchPlanner := cmp.Or(strings.TrimSpace(opts.OrchestratorPlanner), strings.TrimSpace(p.Agy.OrchestratorPlanner), strings.TrimSpace(a.Agy.OrchestratorPlanner))
+	effectiveOrchExecutor := cmp.Or(strings.TrimSpace(opts.OrchestratorExecutor), strings.TrimSpace(p.Agy.OrchestratorExecutor), strings.TrimSpace(a.Agy.OrchestratorExecutor))
 	isACP := a.IsACP()
 	var yoloDriver agent.YoloFlag
 	var permDriver agent.PermissionFlag
@@ -288,6 +293,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	var agentsMDDriver agent.AgentsMDFallbackFlag
 	var autoMemoryDriver agent.AutoMemoryFlag
 	var fastDriver agent.FastFlag
+	var orchDriver agent.OrchestratorFlag
 	var settingsExtractor agent.SettingsArgsExtractor
 	if !isACP {
 		if e, ok := registry.Native(name, path); ok {
@@ -311,6 +317,9 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 			}
 			if ff, ok := e.Driver.(agent.FastFlag); ok {
 				fastDriver = ff
+			}
+			if of, ok := e.Driver.(agent.OrchestratorFlag); ok {
+				orchDriver = of
 			}
 			if se, ok := e.Driver.(agent.SettingsArgsExtractor); ok {
 				settingsExtractor = se
@@ -423,6 +432,9 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 		if effectiveFast != nil {
 			fastDriver.WithFast(&launch.Launch, *effectiveFast)
 		}
+	}
+	if orchDriver != nil && (effectiveOrchPlanner != "" || effectiveOrchExecutor != "") {
+		orchDriver.WithOrchestrator(&launch.Launch, effectiveOrchPlanner, effectiveOrchExecutor)
 	}
 	if !remoteACP {
 		launch.Command = append(launch.Command, reqArgs...)
