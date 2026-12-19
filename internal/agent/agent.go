@@ -389,7 +389,6 @@ type DefaultSettingsReader interface {
 // pairs a configurable Planner model with an Executor model (e.g. agy).
 type Orchestrator interface {
 	IsOrchestratorModel(model string) bool
-	WithOrchestrator(l *Launch, planner, executor string)
 	DefaultOrchestrator(l Launch) (planner, executor string)
 	SetOrchestrator(env map[string]string, planner, executor string) error
 }
@@ -422,20 +421,45 @@ type EffortFlag interface {
 	EffortArgs(effort string) []string
 }
 
-// ModelEffortNormalizer is an optional interface for agents where a model ID
-// may already encode a reasoning effort suffix (such as agy's variant IDs) so
-// passing both --model and --effort would conflict unless normalized first.
-type ModelEffortNormalizer interface {
-	NormalizeModelEffort(model, effort string) (string, string)
+// LaunchCapabilities declares which structured startup options a driver
+// supports. Used by LaunchCaps, agentspec, and GUI settings without per-flag
+// interface assertions.
+type LaunchCapabilities struct {
+	Yolo             bool     // supports YOLO startup mode (LaunchOptions.Yolo)
+	YoloFlags        []string // standalone legacy CLI flags that enable YOLO mode
+	PermissionModes  []string // canonical non-YOLO startup modes (e.g. "manual", "acceptEdits", "plan")
+	Fast             bool     // supports Fast startup tier (LaunchOptions.Fast)
+	CommitSignature  bool     // supports CommitSignature toggle
+	AgentsMDFallback bool     // supports AgentsMDFallback toggle
+	AutoMemory       bool     // supports AutoMemory toggle
 }
 
-// YoloFlag is an agent that can start with permission and sandbox checks
-// bypassed ("YOLO" mode). WithYolo adds the flags or environment variables
-// that enable it on l, and YoloFlags lists standalone CLI flags that turn
-// it on so legacy flag configurations can be lifted into the YOLO switch.
-type YoloFlag interface {
-	WithYolo(l *Launch)
-	YoloFlags() []string
+// LaunchOptions carries resolved per-launch startup preferences into
+// LaunchConfigurer.ConfigureLaunch.
+type LaunchOptions struct {
+	Yolo                 bool
+	Permission           string // non-YOLO canonical mode (empty when Yolo is true or default)
+	Fast                 *bool
+	CommitSignature      bool
+	AgentsMDFallback     bool
+	AutoMemory           bool
+	OrchestratorPlanner  string
+	OrchestratorExecutor string
+	// RequestArgs are per-launch trailing arguments supplied by the caller.
+	// Drivers that merge structured settings flags (such as Claude Code's
+	// --settings) may extract them before managed settings and return the
+	// remaining trailing arguments.
+	RequestArgs []string
+}
+
+// LaunchConfigurer is implemented by drivers that declare and apply structured
+// startup preferences (YOLO, permission modes, fast tier, attribution/memory
+// settings, orchestrator pairs) onto a resolved Launch and normalize
+// model/effort selections.
+type LaunchConfigurer interface {
+	LaunchCapabilities() LaunchCapabilities
+	NormalizeModelEffort(model, effort string) (string, string)
+	ConfigureLaunch(l *Launch, opts LaunchOptions) (remainingArgs []string)
 }
 
 // YoloArgsDetector is an optional capability for StatusLine drivers whose
@@ -451,49 +475,6 @@ type YoloArgsDetector interface {
 // while preserving approval flags.
 type SandboxArgCleaner interface {
 	WithoutOwnSandboxTopLevel(args []string) []string
-}
-
-// PermissionFlag is an agent whose startup permission mode can be selected
-// without enabling YOLO. PermissionModes lists the canonical non-YOLO modes
-// supported at startup (e.g. "manual", "acceptEdits", "auto", "plan",
-// "dontAsk", "readOnly"), and WithPermission applies mode to l.
-type PermissionFlag interface {
-	PermissionModes() []string
-	WithPermission(l *Launch, mode string)
-}
-
-// CommitSignatureFlag is an agent whose git commit and pull request attribution
-// signatures (such as Claude Code's Co-Authored-By trailer and PR footer) can
-// be toggled at launch.
-type CommitSignatureFlag interface {
-	WithCommitSignature(l *Launch, enabled bool)
-}
-
-// AgentsMDFallbackFlag is an agent whose AGENTS.md project-instruction fallback
-// (when no CLAUDE.md is present) can be toggled at launch.
-type AgentsMDFallbackFlag interface {
-	WithAgentsMDFallback(l *Launch, enabled bool)
-}
-
-// AutoMemoryFlag is an agent whose automatic memory feature (such as Claude
-// Code's autoMemoryEnabled setting) can be toggled at launch.
-type AutoMemoryFlag interface {
-	WithAutoMemory(l *Launch, enabled bool)
-}
-
-// SettingsArgsExtractor is an optional capability for drivers that merge
-// structured launch settings flags (such as Claude Code's --settings) so
-// per-launch request args can be composed in precedence order before applying
-// managed settings while preserving remaining request args at the end.
-type SettingsArgsExtractor interface {
-	ExtractSettingsArgs(args []string) (settingsArgs, rest []string)
-}
-
-// FastFlag is an agent whose fast mode (higher-speed inference tier) can be
-// configured at launch. WithFast enables fast mode when enabled is true, or
-// explicitly disables it when false.
-type FastFlag interface {
-	WithFast(l *Launch, enabled bool)
 }
 
 // FastMode is an agent whose fast mode can be toggled in a running session
@@ -876,17 +857,20 @@ func LaunchCaps(d Driver) uint32 {
 		return 0
 	}
 	var caps uint32
-	if _, ok := d.(FastFlag); ok {
-		caps |= protocol.CapLaunchFastFlag
-	}
-	if _, ok := d.(CommitSignatureFlag); ok {
-		caps |= protocol.CapCommitSignature
-	}
-	if _, ok := d.(AgentsMDFallbackFlag); ok {
-		caps |= protocol.CapAgentsMDFallback
-	}
-	if _, ok := d.(AutoMemoryFlag); ok {
-		caps |= protocol.CapAutoMemory
+	if lc, ok := d.(LaunchConfigurer); ok {
+		c := lc.LaunchCapabilities()
+		if c.Fast {
+			caps |= protocol.CapLaunchFastFlag
+		}
+		if c.CommitSignature {
+			caps |= protocol.CapCommitSignature
+		}
+		if c.AgentsMDFallback {
+			caps |= protocol.CapAgentsMDFallback
+		}
+		if c.AutoMemory {
+			caps |= protocol.CapAutoMemory
+		}
 	}
 	if nt, ok := d.(NoToolsOneShot); ok && nt.SupportsNoToolsOneShot() {
 		caps |= protocol.CapNoToolsOneShot

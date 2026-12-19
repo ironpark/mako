@@ -36,14 +36,32 @@ func (*Agent) EffortArgs(effort string) []string {
 	return []string{"--thinking", effort}
 }
 
+var _ agent.LaunchConfigurer = (*OMP)(nil)
+
+// LaunchCapabilities declares oh-my-pi's structured startup options.
+func (*OMP) LaunchCapabilities() agent.LaunchCapabilities {
+	return agent.LaunchCapabilities{
+		Yolo:      true,
+		YoloFlags: []string{"--yolo", "--auto-approve"},
+	}
+}
+
+// NormalizeModelEffort leaves oh-my-pi model and effort selections as-is.
+func (*OMP) NormalizeModelEffort(model, effort string) (string, string) {
+	return model, effort
+}
+
+// ConfigureLaunch applies oh-my-pi's YOLO flag when requested.
+func (o *OMP) ConfigureLaunch(l *agent.Launch, opts agent.LaunchOptions) []string {
+	if opts.Yolo {
+		o.WithYolo(l)
+	}
+	return opts.RequestArgs
+}
+
 // WithYolo adds --yolo for oh-my-pi.
 func (*OMP) WithYolo(l *agent.Launch) {
 	l.Command = agent.AppendFlagOnce(l.Command, "--yolo")
-}
-
-// YoloFlags lists the CLI flags that enable YOLO mode on omp.
-func (*OMP) YoloFlags() []string {
-	return []string{"--yolo", "--auto-approve"}
 }
 
 // PrepareOneShot runs pi, omo, or omp non-interactively with -p and --no-session.

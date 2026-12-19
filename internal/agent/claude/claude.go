@@ -21,9 +21,9 @@ type Agent struct {
 }
 
 var (
+	_ agent.LaunchConfigurer       = (*Agent)(nil)
 	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 	_ agent.TranscriptForker       = (*Agent)(nil)
-	_ agent.SettingsArgsExtractor  = (*Agent)(nil)
 	_ agent.DriverProber           = (*Agent)(nil)
 	_ agent.ScreenUsage            = (*Agent)(nil)
 	_ agent.DefaultSettingsReader  = (*Agent)(nil)

@@ -21,6 +21,7 @@ type Agent struct {
 }
 
 var (
+	_ agent.LaunchConfigurer       = (*Agent)(nil)
 	_ agent.SandboxArgCleaner      = (*Agent)(nil)
 	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 	_ agent.ThreadRewinder         = (*Agent)(nil)

@@ -128,13 +128,14 @@ func TestBuiltinSpecMatchesDrivers(t *testing.T) {
 		if !slices.Equal(got, info.Command) {
 			t.Errorf("spec.Builtin[%q] = %q, want %q", info.Name, got, info.Command)
 		}
-		if yf, ok := d.(agent.YoloFlag); ok {
+		if lc, ok := d.(agent.LaunchConfigurer); ok && lc.LaunchCapabilities().Yolo {
 			yoloCount++
-			if !slices.Equal(spec.BuiltinYoloFlags[info.Name], yf.YoloFlags()) {
-				t.Errorf("spec.BuiltinYoloFlags[%q] = %q, want %q", info.Name, spec.BuiltinYoloFlags[info.Name], yf.YoloFlags())
+			want := lc.LaunchCapabilities().YoloFlags
+			if !slices.Equal(spec.BuiltinYoloFlags[info.Name], want) {
+				t.Errorf("spec.BuiltinYoloFlags[%q] = %q, want %q", info.Name, spec.BuiltinYoloFlags[info.Name], want)
 			}
 		} else if flags := spec.BuiltinYoloFlags[info.Name]; len(flags) > 0 {
-			t.Errorf("spec.BuiltinYoloFlags[%q] = %q, but driver does not implement agent.YoloFlag", info.Name, flags)
+			t.Errorf("spec.BuiltinYoloFlags[%q] = %q, but driver does not support YOLO in LaunchCapabilities", info.Name, flags)
 		}
 	}
 	if len(spec.BuiltinYoloFlags) != yoloCount {

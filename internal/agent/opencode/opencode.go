@@ -41,14 +41,32 @@ func (*Agent) Info() agent.Info {
 	}
 }
 
+var _ agent.LaunchConfigurer = (*Agent)(nil)
+
+// LaunchCapabilities declares OpenCode's structured startup options.
+func (*Agent) LaunchCapabilities() agent.LaunchCapabilities {
+	return agent.LaunchCapabilities{
+		Yolo:      true,
+		YoloFlags: []string{"--yolo", "--dangerously-skip-permissions"},
+	}
+}
+
+// NormalizeModelEffort leaves OpenCode model and effort selections as-is.
+func (*Agent) NormalizeModelEffort(model, effort string) (string, string) {
+	return model, effort
+}
+
+// ConfigureLaunch applies OpenCode's YOLO permission config when requested.
+func (a *Agent) ConfigureLaunch(l *agent.Launch, opts agent.LaunchOptions) []string {
+	if opts.Yolo {
+		a.WithYolo(l)
+	}
+	return opts.RequestArgs
+}
+
 // WithYolo allows all tool permissions in OpenCode's config environment.
 func (*Agent) WithYolo(l *agent.Launch) {
 	_ = withConfig(l, "permission", map[string]any{"*": "allow"})
-}
-
-// YoloFlags lists standalone flags that legacy configs may have used.
-func (*Agent) YoloFlags() []string {
-	return []string{"--yolo", "--dangerously-skip-permissions"}
 }
 
 // PrepareOneShot runs opencode non-interactively via the `run` subcommand.

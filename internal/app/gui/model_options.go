@@ -50,7 +50,9 @@ func nativeDriverCaps(driver agent.Driver) driverCapabilities {
 	if ef, ok := driver.(agent.EffortFlag); ok {
 		caps.effort = ef.EffortArgs("high") != nil
 	}
-	_, caps.yolo = driver.(agent.YoloFlag)
+	if lc, ok := driver.(agent.LaunchConfigurer); ok {
+		caps.yolo = lc.LaunchCapabilities().Yolo
+	}
 	_, caps.dynamicCatalog = driver.(agent.ModelCatalog)
 	_, caps.staticCatalog = driver.(agent.Models)
 	return caps
@@ -63,9 +65,9 @@ func matchedEfforts(models []*protocol.AgentModel, selectedModel string, driver 
 		if found := matchCatalogModel(selectedModel, models); found != nil {
 			return found.GetEfforts(), true
 		}
-		if norm, ok := driver.(agent.ModelEffortNormalizer); ok {
+		if lc, ok := driver.(agent.LaunchConfigurer); ok {
 			for _, probe := range []string{"low", "high"} {
-				if base, _ := norm.NormalizeModelEffort(selectedModel, probe); base != "" && base != selectedModel {
+				if base, _ := lc.NormalizeModelEffort(selectedModel, probe); base != "" && base != selectedModel {
 					if found := catalogModelByID(models, base); found != nil {
 						return found.GetEfforts(), true
 					}

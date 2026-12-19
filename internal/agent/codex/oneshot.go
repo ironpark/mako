@@ -10,22 +10,40 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 )
 
+// LaunchCapabilities declares Codex's structured startup options.
+func (*Agent) LaunchCapabilities() agent.LaunchCapabilities {
+	return agent.LaunchCapabilities{
+		Yolo:            true,
+		YoloFlags:       []string{"--dangerously-bypass-approvals-and-sandbox", "--yolo"},
+		PermissionModes: []string{"readOnly", "acceptEdits", "auto"},
+		Fast:            true,
+	}
+}
+
+// NormalizeModelEffort leaves Codex model and effort selections as-is.
+func (*Agent) NormalizeModelEffort(model, effort string) (string, string) {
+	return model, effort
+}
+
+// ConfigureLaunch applies Codex's startup permission, YOLO, and fast-tier flags.
+func (a *Agent) ConfigureLaunch(l *agent.Launch, opts agent.LaunchOptions) []string {
+	if opts.Yolo {
+		a.WithYolo(l)
+	} else if opts.Permission != "" {
+		a.WithPermission(l, opts.Permission)
+	}
+	if opts.Fast != nil {
+		a.WithFast(l, *opts.Fast)
+	}
+	return opts.RequestArgs
+}
+
 // WithYolo adds the CLI flag that bypasses approvals and sandboxing.
 func (*Agent) WithYolo(l *agent.Launch) {
 	if slices.Contains(l.Command, "--dangerously-bypass-approvals-and-sandbox") || slices.Contains(l.Command, "--yolo") {
 		return
 	}
 	l.Command = append(l.Command, "--dangerously-bypass-approvals-and-sandbox")
-}
-
-// YoloFlags lists the CLI flags that enable YOLO mode.
-func (*Agent) YoloFlags() []string {
-	return []string{"--dangerously-bypass-approvals-and-sandbox", "--yolo"}
-}
-
-// PermissionModes lists Codex's startup permission modes (excluding YOLO).
-func (*Agent) PermissionModes() []string {
-	return []string{"readOnly", "acceptEdits", "auto"}
 }
 
 // WithPermission applies Codex's startup approval and sandbox flags for mode.

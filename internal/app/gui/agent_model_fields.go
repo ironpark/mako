@@ -20,10 +20,9 @@ import (
 func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono ggui.TextStyle, isProfile bool) ggui.Widget {
 	entry, _ := registry.Lookup(rowDraft.Agent)
 	driver := nativeDriverCaps(entry.Driver)
-	permFlag, okPerm := entry.Driver.(agent.PermissionFlag)
 	var permModes []string
-	if okPerm {
-		permModes = permFlag.PermissionModes()
+	if lc, ok := entry.Driver.(agent.LaunchConfigurer); ok {
+		permModes = lc.LaunchCapabilities().PermissionModes
 	}
 	hasCatalog := driver.dynamicCatalog
 

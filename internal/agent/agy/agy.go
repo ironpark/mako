@@ -16,6 +16,7 @@ type Agent struct {
 }
 
 var (
+	_ agent.LaunchConfigurer       = (*Agent)(nil)
 	_ agent.SignInDiagnoser        = (*Agent)(nil)
 	_ agent.SharedMCPConfig        = (*Agent)(nil)
 	_ agent.LeasedMCPConfig        = (*Agent)(nil)

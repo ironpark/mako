@@ -10,19 +10,31 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 )
 
+// LaunchCapabilities declares agy's structured startup options.
+func (*Agent) LaunchCapabilities() agent.LaunchCapabilities {
+	return agent.LaunchCapabilities{
+		Yolo:            true,
+		YoloFlags:       []string{"--dangerously-skip-permissions"},
+		PermissionModes: []string{"auto", "acceptEdits", "plan"},
+	}
+}
+
+// ConfigureLaunch applies agy's startup permission, YOLO, and orchestrator flags.
+func (a *Agent) ConfigureLaunch(l *agent.Launch, opts agent.LaunchOptions) []string {
+	if opts.Yolo {
+		a.WithYolo(l)
+	} else if opts.Permission != "" {
+		a.WithPermission(l, opts.Permission)
+	}
+	if opts.OrchestratorPlanner != "" || opts.OrchestratorExecutor != "" {
+		a.WithOrchestrator(l, opts.OrchestratorPlanner, opts.OrchestratorExecutor)
+	}
+	return opts.RequestArgs
+}
+
 // WithYolo adds the CLI flag that auto-approves tool permission requests.
 func (*Agent) WithYolo(l *agent.Launch) {
 	l.Command = agent.AppendFlagOnce(l.Command, "--dangerously-skip-permissions")
-}
-
-// YoloFlags lists the CLI flags that enable YOLO mode.
-func (*Agent) YoloFlags() []string {
-	return []string{"--dangerously-skip-permissions"}
-}
-
-// PermissionModes lists agy's startup execution modes (excluding YOLO).
-func (*Agent) PermissionModes() []string {
-	return []string{"auto", "acceptEdits", "plan"}
 }
 
 // WithPermission adds --mode for supported agy startup modes.

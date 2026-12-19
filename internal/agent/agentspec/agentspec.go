@@ -287,47 +287,19 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	effectiveOrchPlanner := cmp.Or(strings.TrimSpace(opts.OrchestratorPlanner), strings.TrimSpace(p.Agy.OrchestratorPlanner), strings.TrimSpace(a.Agy.OrchestratorPlanner))
 	effectiveOrchExecutor := cmp.Or(strings.TrimSpace(opts.OrchestratorExecutor), strings.TrimSpace(p.Agy.OrchestratorExecutor), strings.TrimSpace(a.Agy.OrchestratorExecutor))
 	isACP := a.IsACP()
-	var yoloDriver agent.YoloFlag
-	var permDriver agent.PermissionFlag
-	var commitSigDriver agent.CommitSignatureFlag
-	var agentsMDDriver agent.AgentsMDFallbackFlag
-	var autoMemoryDriver agent.AutoMemoryFlag
-	var fastDriver agent.FastFlag
-	var orchDriver agent.Orchestrator
-	var settingsExtractor agent.SettingsArgsExtractor
+	var launchCfg agent.LaunchConfigurer
+	var launchCaps agent.LaunchCapabilities
 	if !isACP {
 		if e, ok := registry.Native(name, path); ok {
-			if norm, ok := e.Driver.(agent.ModelEffortNormalizer); ok {
-				effectiveModel, effectiveEffort = norm.NormalizeModelEffort(effectiveModel, effectiveEffort)
-			}
-			if yf, ok := e.Driver.(agent.YoloFlag); ok {
-				yoloDriver = yf
-			}
-			if pf, ok := e.Driver.(agent.PermissionFlag); ok {
-				permDriver = pf
-			}
-			if csf, ok := e.Driver.(agent.CommitSignatureFlag); ok {
-				commitSigDriver = csf
-			}
-			if amf, ok := e.Driver.(agent.AgentsMDFallbackFlag); ok {
-				agentsMDDriver = amf
-			}
-			if amem, ok := e.Driver.(agent.AutoMemoryFlag); ok {
-				autoMemoryDriver = amem
-			}
-			if ff, ok := e.Driver.(agent.FastFlag); ok {
-				fastDriver = ff
-			}
-			if of, ok := e.Driver.(agent.Orchestrator); ok {
-				orchDriver = of
-			}
-			if se, ok := e.Driver.(agent.SettingsArgsExtractor); ok {
-				settingsExtractor = se
+			if lc, ok := e.Driver.(agent.LaunchConfigurer); ok {
+				launchCfg = lc
+				launchCaps = lc.LaunchCapabilities()
+				effectiveModel, effectiveEffort = lc.NormalizeModelEffort(effectiveModel, effectiveEffort)
 			}
 		}
 	}
 	agentArgs, profileArgs := a.Args, p.Args
-	if yoloDriver != nil {
+	if launchCaps.Yolo {
 		agentArgs, _ = LiftYoloArgs(name, agentArgs)
 		profileArgs, _ = LiftYoloArgs(name, profileArgs)
 	}
@@ -387,41 +359,16 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 		Effort:     effectiveEffort,
 		Permission: effectivePerm,
 	}
-	if effectivePerm == PermissionYOLO {
-		if yoloDriver != nil {
-			yoloDriver.WithYolo(&launch.Launch)
-		}
-	} else if effectivePerm != "" && permDriver != nil {
-		permDriver.WithPermission(&launch.Launch, effectivePerm)
-	}
 	reqArgs := args
-	if settingsExtractor != nil && len(args) > 0 {
-		var reqSettings []string
-		reqSettings, reqArgs = settingsExtractor.ExtractSettingsArgs(args)
-		launch.Command = append(launch.Command, reqSettings...)
-	}
-	if commitSigDriver != nil {
+	if launchCfg != nil {
 		commitSig := a.Claude.CommitSignature
-		if profile != "" {
-			commitSig = p.Claude.CommitSignature
-		}
-		commitSigDriver.WithCommitSignature(&launch.Launch, commitSig)
-	}
-	if agentsMDDriver != nil {
 		agentsMD := a.Claude.AgentsMDFallbackEnabled()
-		if profile != "" {
-			agentsMD = p.EffectiveAgentsMDFallback(a)
-		}
-		agentsMDDriver.WithAgentsMDFallback(&launch.Launch, agentsMD)
-	}
-	if autoMemoryDriver != nil {
 		autoMemory := a.Claude.AutoMemoryEnabled()
 		if profile != "" {
+			commitSig = p.Claude.CommitSignature
+			agentsMD = p.EffectiveAgentsMDFallback(a)
 			autoMemory = p.EffectiveAutoMemory(a)
 		}
-		autoMemoryDriver.WithAutoMemory(&launch.Launch, autoMemory)
-	}
-	if fastDriver != nil {
 		effectiveFast := a.Fast
 		if profile != "" && p.Fast != nil {
 			effectiveFast = p.Fast
@@ -429,12 +376,21 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 		if opts.Fast != nil {
 			effectiveFast = opts.Fast
 		}
-		if effectiveFast != nil {
-			fastDriver.WithFast(&launch.Launch, *effectiveFast)
+		perm := ""
+		if effectivePerm != PermissionYOLO {
+			perm = effectivePerm
 		}
-	}
-	if orchDriver != nil && (effectiveOrchPlanner != "" || effectiveOrchExecutor != "") {
-		orchDriver.WithOrchestrator(&launch.Launch, effectiveOrchPlanner, effectiveOrchExecutor)
+		reqArgs = launchCfg.ConfigureLaunch(&launch.Launch, agent.LaunchOptions{
+			Yolo:                 effectivePerm == PermissionYOLO,
+			Permission:           perm,
+			Fast:                 effectiveFast,
+			CommitSignature:      commitSig,
+			AgentsMDFallback:     agentsMD,
+			AutoMemory:           autoMemory,
+			OrchestratorPlanner:  effectiveOrchPlanner,
+			OrchestratorExecutor: effectiveOrchExecutor,
+			RequestArgs:          args,
+		})
 	}
 	if !remoteACP {
 		launch.Command = append(launch.Command, reqArgs...)

@@ -12,19 +12,50 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+// LaunchCapabilities declares Claude Code's structured startup options.
+func (*Agent) LaunchCapabilities() agent.LaunchCapabilities {
+	return agent.LaunchCapabilities{
+		Yolo:             true,
+		YoloFlags:        []string{"--dangerously-skip-permissions"},
+		PermissionModes:  []string{"manual", "acceptEdits", "auto", "plan", "dontAsk"},
+		Fast:             true,
+		CommitSignature:  true,
+		AgentsMDFallback: true,
+		AutoMemory:       true,
+	}
+}
+
+// NormalizeModelEffort leaves Claude Code model and effort selections as-is.
+func (*Agent) NormalizeModelEffort(model, effort string) (string, string) {
+	return model, effort
+}
+
+// ConfigureLaunch applies Claude Code's startup options in precedence order,
+// hoisting any caller --settings operands before Mako's managed settings.
+func (a *Agent) ConfigureLaunch(l *agent.Launch, opts agent.LaunchOptions) []string {
+	if opts.Yolo {
+		a.WithYolo(l)
+	} else if opts.Permission != "" {
+		a.WithPermission(l, opts.Permission)
+	}
+	rest := opts.RequestArgs
+	if len(opts.RequestArgs) > 0 {
+		var reqSettings []string
+		reqSettings, rest = a.ExtractSettingsArgs(opts.RequestArgs)
+		l.Command = append(l.Command, reqSettings...)
+	}
+	a.WithCommitSignature(l, opts.CommitSignature)
+	a.WithAgentsMDFallback(l, opts.AgentsMDFallback)
+	a.WithAutoMemory(l, opts.AutoMemory)
+	if opts.Fast != nil {
+		a.WithFast(l, *opts.Fast)
+	}
+	return rest
+}
+
 // WithYolo adds the CLI flag that bypasses all permission checks.
 func (*Agent) WithYolo(l *agent.Launch) {
 	l.Command = agent.AppendFlagOnce(l.Command, "--dangerously-skip-permissions")
-}
-
-// YoloFlags lists the CLI flags that enable YOLO mode.
-func (*Agent) YoloFlags() []string {
-	return []string{"--dangerously-skip-permissions"}
-}
-
-// PermissionModes lists Claude Code's startup permission modes (excluding YOLO).
-func (*Agent) PermissionModes() []string {
-	return []string{"manual", "acceptEdits", "auto", "plan", "dontAsk"}
 }
 
 // WithPermission adds --permission-mode for supported Claude Code startup modes.

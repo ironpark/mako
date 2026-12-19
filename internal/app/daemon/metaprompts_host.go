@@ -290,7 +290,7 @@ func (h *daemonMetaPromptHost) Agents(ctx context.Context, agentName string, ref
 				}
 			}
 		}
-		if _, ok := agentreg.As[agent.YoloFlag](name); ok {
+		if lc, ok := agentreg.As[agent.LaunchConfigurer](name); ok && lc.LaunchCapabilities().Yolo {
 			ae.SupportsYolo = true
 		}
 		if mf, ok := agentreg.As[agent.ModelFlag](name); ok && mf.ModelArgs("x") != nil {
