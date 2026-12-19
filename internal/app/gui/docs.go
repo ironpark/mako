@@ -143,12 +143,38 @@ func (m *model) updateDoc(id string, fn func(*docInfo)) {
 	m.layout.updateDocInfo(id, fn)
 }
 
+func (m *model) showTabIn(sw *spaceWindowState, id string) {
+	if sw == nil {
+		m.showTab(id)
+		return
+	}
+	if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
+		signal.Set(sw.sidebarPage, "")
+	}
+	signal.Set(sw.focusGroup, m.activateTabInKey(sw.peekLayoutKey(), signal.Peek(sw.focusGroup), id))
+}
+
 // openFile shows a file in a tab of its own, reading it the first time,
 // and keeps the tab if it was a preview.
 func (m *model) openFile(it fileItem) {
-	id := m.ensureDoc(it, signal.Untrack(m.filesRoot))
+	m.openFileIn(nil, it)
+}
+
+// openFileIn opens a file tab in sw (or the main window when sw == nil).
+func (m *model) openFileIn(sw *spaceWindowState, it fileItem) {
+	id := m.ensureDoc(it, signal.Untrack(func() fileRoot { return m.filesRootIn(sw) }))
 	m.keepDoc(id)
-	m.showTab(id)
+	m.showTabIn(sw, id)
+}
+
+// previewFileIn opens or previews a file tab in sw (or the main window when sw == nil).
+func (m *model) previewFileIn(sw *spaceWindowState, it fileItem) {
+	if sw == nil {
+		m.previewFile(it)
+		return
+	}
+	id := m.ensureDoc(it, signal.Untrack(func() fileRoot { return m.filesRootIn(sw) }))
+	m.showTabIn(sw, id)
 }
 
 // previewFile shows a file chosen in the Files tab, as editors do: in the
@@ -215,7 +241,12 @@ func (m *model) ensureDoc(it fileItem, root fileRoot) string {
 // specific line in a Markdown file currently in Preview mode, it switches back
 // to source/edit mode so the line jump is immediately visible.
 func (m *model) openFileAt(it fileItem, line int) {
-	m.openFile(it)
+	m.openFileAtIn(nil, it, line)
+}
+
+// openFileAtIn opens a file at a 1-based line in sw (or the main window when sw == nil).
+func (m *model) openFileAtIn(sw *spaceWindowState, it fileItem, line int) {
+	m.openFileIn(sw, it)
 	id := docTabID(it.Node, it.Path)
 	if doc := m.layout.docModel(id); doc != nil {
 		if line > 0 && doc.preview != nil && signal.Peek(doc.preview) {

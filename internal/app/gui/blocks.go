@@ -49,6 +49,12 @@ type blockDef struct {
 	Props  map[string]any
 	Chrome blockChrome
 	Icon   string // dock header / tab glyph; "" none
+	// Dynamic is true for runtime-registered plugin/agent blocks whose
+	// availability changes across blockRegistry.rev updates.
+	Dynamic bool
+	// OnClose overrides closeBlockAction when non-nil; nil defaults to
+	// m.closeLayoutBlock(child.ID).
+	OnClose func(m *model, child *layoutdoc.Node)
 	// Label, when set, is the block's name on a stack's tab, read as it
 	// changes; otherwise the tab reads T(Title).
 	Label func(m *model) string
@@ -104,6 +110,10 @@ func (r *blockRegistry) replaceOf(prefix string, defs []blockDef) bool {
 	for _, d := range defs {
 		if strings.HasPrefix(d.Name, prefix) && layoutdoc.CheckBlockName(d.Name) == nil {
 			d.Chrome = chromePanel
+			d.Dynamic = true
+			if d.OnClose == nil {
+				d.OnClose = func(m *model, child *layoutdoc.Node) { m.removePluginBlock(child.Block) }
+			}
 			want[d.Name] = d
 		}
 	}

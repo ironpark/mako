@@ -1602,14 +1602,11 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 		if blockName == "" {
 			return keyedLayoutViewIn(m, sw.layoutKey, sw.focusGroup, sw)
 		}
-		if blockName == sidebarPageInbox {
-			return inboxView(m, sw)
-		}
-		pg, ok := findSidebarPage(sidebarPluginBlocks(signal.Peek(m.plugins.List)), blockName)
+		pg, ok := findSidebarPage(allSidebarPages(signal.Peek(m.plugins.List)), blockName)
 		if !ok {
 			return keyedLayoutViewIn(m, sw.layoutKey, sw.focusGroup, sw)
 		}
-		return mainPluginPageViewIn(m, pg, sw)
+		return renderSidebarPageView(m, pg, sw)
 	})
 	right := widget.Column(
 		spaceWindowHeader(m, sw),

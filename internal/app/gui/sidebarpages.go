@@ -33,6 +33,39 @@ type sidebarPageDef struct {
 	// Aside is the block the window shows beside the page while it is
 	// open, "" for none: see asideOf.
 	Aside string
+	// Builtin marks a native Mako sidebar page (e.g. Needs You inbox) hosted
+	// in the same registry as plugin sidebar pages.
+	Builtin bool
+	// RenderView and RenderHeader, when set, render a built-in sidebar page's
+	// body and header; nil uses the default plugin page view/header.
+	RenderView   func(m *model, sw *spaceWindowState) ggui.Widget
+	RenderHeader func(m *model, onClose func()) ggui.Widget
+}
+
+// builtinSidebarPages returns the native built-in sidebar pages registered
+// alongside plugin-contributed sidebar pages.
+func builtinSidebarPages() []sidebarPageDef {
+	return []sidebarPageDef{
+		{
+			Block:        sidebarPageInbox,
+			Title:        T("Needs you"),
+			Icon:         "shield-alert",
+			Builtin:      true,
+			RenderView:   func(m *model, sw *spaceWindowState) ggui.Widget { return inboxView(m, sw) },
+			RenderHeader: func(m *model, onClose func()) ggui.Widget { return inboxHeaderBar(m, onClose) },
+		},
+	}
+}
+
+// allSidebarPages returns built-in sidebar pages followed by all active
+// plugin-contributed sidebar pages.
+func allSidebarPages(list []*protocol.PluginInfo) []sidebarPageDef {
+	builtins := builtinSidebarPages()
+	plugins := sidebarPluginBlocks(list)
+	out := make([]sidebarPageDef, 0, len(builtins)+len(plugins))
+	out = append(out, builtins...)
+	out = append(out, plugins...)
+	return out
 }
 
 // sidebarPluginBlocks returns all active plugin blocks that declare the
@@ -84,10 +117,7 @@ func activeSidebarPageDef(m *model, active *ggui.StateValue[string]) (sidebarPag
 	if cur == "" {
 		return sidebarPageDef{}, false
 	}
-	if cur == sidebarPageInbox {
-		return sidebarPageDef{Block: sidebarPageInbox, Title: T("Needs you"), Icon: "shield-alert"}, true
-	}
-	return findSidebarPage(sidebarPluginBlocks(signal.Get(m.plugins.List)), cur)
+	return findSidebarPage(allSidebarPages(signal.Get(m.plugins.List)), cur)
 }
 
 // A sidebar page's aside (revision 71) is a second block of its plugin that
@@ -215,13 +245,15 @@ func sidebarPluginMenu(m *model, active *ggui.StateValue[string]) ggui.Widget {
 
 func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWindowState) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		pages := sidebarPluginBlocks(signal.Get(m.plugins.List))
+		plugins := signal.Get(m.plugins.List)
+		all := allSidebarPages(plugins)
+		pages := sidebarPluginBlocks(plugins)
 		cur := ""
 		if active != nil {
 			cur = signal.Get(active)
 		}
-		if cur != "" && cur != sidebarPageInbox {
-			if _, ok := findSidebarPage(pages, cur); !ok {
+		if cur != "" {
+			if _, ok := findSidebarPage(all, cur); !ok {
 				cur = ""
 			}
 		}
@@ -266,7 +298,17 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 	})
 }
 
-// workspaceCenterView renders either the active sidebar plugin page filling
+// renderSidebarPageView renders pg into the central workspace area for sw (or
+// the main window when sw == nil), dispatching uniformly for both built-in
+// pages and plugin-contributed sidebar pages.
+func renderSidebarPageView(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
+	if pg.RenderView != nil {
+		return pg.RenderView(m, sw)
+	}
+	return mainPluginPageViewIn(m, pg, sw)
+}
+
+// workspaceCenterView renders either the active sidebar page filling
 // the central workspace area or the normal workspace panes when none is active.
 func workspaceCenterView(m *model) ggui.Widget {
 	active := activeSidebarPageDerived(m, m.chrome.SidebarPage)
@@ -274,22 +316,19 @@ func workspaceCenterView(m *model) ggui.Widget {
 		if blockName == "" {
 			return layoutView(m)
 		}
-		if blockName == sidebarPageInbox {
-			return inboxView(m, nil)
-		}
-		pg, ok := findSidebarPage(sidebarPluginBlocks(signal.Peek(m.plugins.List)), blockName)
+		pg, ok := findSidebarPage(allSidebarPages(signal.Peek(m.plugins.List)), blockName)
 		if !ok {
 			return layoutView(m)
 		}
-		return mainPluginPageView(m, pg)
+		return renderSidebarPageView(m, pg, nil)
 	})
 }
 
 // pluginMainPageHeaderBar renders the central workspace header bar when a
-// sidebar plugin view or built-in Needs You inbox is active.
+// sidebar plugin view or built-in sidebar page is active.
 func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.Widget {
-	if pg.Block == sidebarPageInbox {
-		return inboxHeaderBar(m, onClose)
+	if pg.RenderHeader != nil {
+		return pg.RenderHeader(m, onClose)
 	}
 	var items []ui.MenuEntry
 	if pg.PluginID != "" {

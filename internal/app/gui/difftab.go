@@ -164,14 +164,19 @@ func (m *model) openDiffFrom(from diffTab, f *protocol.GitFile, preview bool) {
 // the diff's tab then opens in, as no preview, leaving the main window as
 // it is; or the main window for nil.
 func (m *model) openDiffIn(sw *spaceWindowState, from diffTab, f *protocol.GitFile) {
+	m.openDiffFromIn(sw, from, f, false)
+}
+
+// openDiffFromIn is openDiffFrom routed to sw (or the main window when sw == nil).
+func (m *model) openDiffFromIn(sw *spaceWindowState, from diffTab, f *protocol.GitFile, preview bool) {
 	if sw == nil {
-		m.openDiffFrom(from, f, false)
+		m.openDiffFrom(from, f, preview)
 		return
 	}
 	if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
 		signal.Set(sw.sidebarPage, "")
 	}
-	id := m.putDiff(from, f, false)
+	id := m.putDiff(from, f, preview)
 	signal.Set(sw.focusGroup, m.activateTabInKey(sw.peekLayoutKey(), signal.Peek(sw.focusGroup), id))
 	m.readDiffFrom(id, from)
 }

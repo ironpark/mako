@@ -150,7 +150,7 @@ func (v *layoutDraw) renderBlockNode(stackNode, child *layoutdoc.Node, at blockP
 		}
 		return bv.Body
 	}
-	if isDynamicBlock(child.Block) {
+	if def, ok := v.m.layout.blocks.lookup(child.Block); (ok && def.Dynamic) || (!ok && isDynamicBlock(child.Block)) {
 		return ggui.View(v.m.layout.blocks.rev, func(int) ggui.Widget { return build() })
 	}
 	return build()

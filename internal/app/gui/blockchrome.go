@@ -107,13 +107,18 @@ func stackMenuLabel(m *model, st *layoutdoc.Node) string {
 	return strings.Join(names, ", ")
 }
 
-// closeBlockAction closes child from the layout document: removePluginBlock
-// for plugin/agent blocks, closeLayoutBlock for built-in blocks.
+// closeBlockAction closes child from the layout document using its registered
+// OnClose hook (e.g. removePluginBlock for dynamic plugin/agent blocks), or
+// closeLayoutBlock for built-in blocks.
 func closeBlockAction(m *model, child *layoutdoc.Node) {
 	if child == nil {
 		return
 	}
-	if strings.HasPrefix(child.Block, "plugin:") || strings.HasPrefix(child.Block, "agent:") {
+	if def, ok := m.layout.blocks.lookup(child.Block); ok && def.OnClose != nil {
+		def.OnClose(m, child)
+		return
+	}
+	if isDynamicBlock(child.Block) {
 		m.removePluginBlock(child.Block)
 		return
 	}

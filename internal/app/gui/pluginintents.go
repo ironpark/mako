@@ -77,10 +77,10 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 		}
 		if o.GetNumber() > 0 && o.GetCommit() != "" {
 			// A pull request's change, at its head.
-			m.openDiffFrom(diffTab{Root: fileRoot{Node: node, Path: folder}, Repo: repo, Commit: o.GetCommit(), Pull: o.GetNumber()}, f, o.GetPreview())
+			m.openDiffFromIn(sw, diffTab{Root: fileRoot{Node: node, Path: folder}, Repo: repo, Commit: o.GetCommit(), Pull: o.GetNumber()}, f, o.GetPreview())
 			return
 		}
-		m.openDiffFrom(diffTab{
+		m.openDiffFromIn(sw, diffTab{
 			Root:       fileRoot{Node: node, Path: folder},
 			Repo:       repo,
 			Scope:      o.GetDiffScope(),
@@ -130,11 +130,11 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 		}
 		switch {
 		case o.GetLine() > 0:
-			m.openFileAt(it, int(o.GetLine()))
+			m.openFileAtIn(sw, it, int(o.GetLine()))
 		case o.GetPreview():
-			m.previewFile(it)
+			m.previewFileIn(sw, it)
 		default:
-			m.openFile(it)
+			m.openFileIn(sw, it)
 		}
 
 	case "pr", "runs", "run", "create_pr":
