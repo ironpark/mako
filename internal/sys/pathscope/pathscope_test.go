@@ -46,3 +46,27 @@ func TestWithinZeroAlloc(t *testing.T) {
 		t.Fatalf("Within allocated %.1f times/call, want 0", allocs)
 	}
 }
+
+func TestRemoteHelpers(t *testing.T) {
+	if !HasDotDot("/a/../b") || !HasDotDot(`C:\a\..\b`) || HasDotDot("/a/..b/c") {
+		t.Fatal("HasDotDot mismatch")
+	}
+	if got := CleanRemote(`/a//b/./`); got != "/a/b" {
+		t.Fatalf("CleanRemote = %q, want /a/b", got)
+	}
+	if got := CleanRemote("/"); got != "/" {
+		t.Fatalf("CleanRemote(/) = %q, want /", got)
+	}
+	if !SameRemote("/a/b/", `/a\b`) || SameRemote("/a/../b", "/b") {
+		t.Fatal("SameRemote mismatch")
+	}
+	if !WithinRemote("/a/b/c", "/a/b/") || WithinRemote("/a/../b", "/a") || WithinRemote("/a/bc", "/a/b") {
+		t.Fatal("WithinRemote mismatch")
+	}
+	if got := JoinRemote("/a/b/", "c.go"); got != "/a/b/c.go" {
+		t.Fatalf("JoinRemote posix = %q", got)
+	}
+	if got := JoinRemote(`C:\a\b\`, "c.go"); got != `C:\a\b\c.go` {
+		t.Fatalf("JoinRemote windows = %q", got)
+	}
+}

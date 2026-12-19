@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -175,40 +174,13 @@ func realPath(p string) string {
 	}
 }
 
-func cleanRemotePath(p string) string {
-	if p == "" {
-		return ""
-	}
-	s := strings.ReplaceAll(p, `\`, "/")
-	s = path.Clean(s)
-	if len(s) > 1 {
-		s = strings.TrimRight(s, "/")
-	}
-	return s
-}
+func cleanRemotePath(p string) string { return pathscope.CleanRemote(p) }
 
-func hasDotDotPath(p string) bool {
-	for seg := range strings.SplitSeq(strings.ReplaceAll(p, `\`, "/"), "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
-}
+func hasDotDotPath(p string) bool { return pathscope.HasDotDot(p) }
 
-func sameRemotePath(a, b string) bool {
-	if a == "" || b == "" || hasDotDotPath(a) || hasDotDotPath(b) {
-		return false
-	}
-	return cleanRemotePath(a) == cleanRemotePath(b)
-}
+func sameRemotePath(a, b string) bool { return pathscope.SameRemote(a, b) }
 
-func remotePathWithin(target, base string) bool {
-	if target == "" || base == "" || hasDotDotPath(target) || hasDotDotPath(base) {
-		return false
-	}
-	return pathscope.Within(cleanRemotePath(target), cleanRemotePath(base))
-}
+func remotePathWithin(target, base string) bool { return pathscope.WithinRemote(target, base) }
 
 // Allowed reports whether t lies within a registered project location on t.Node
 // or a live/saved/peer-reported session folder or worktree on t.Node.

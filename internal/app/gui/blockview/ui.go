@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/app/gui/uikit"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -673,7 +674,7 @@ func (v *treeView) pillNode(n *protocol.UiNode) ggui.Widget {
 	case "outline":
 		return widget.Box(content(c)).Pad(2, 8).Radius(999).Border(1, c).Clip().MaxWidth(200)
 	default: // "" or "soft"
-		return widget.Box(surface.Widget(&washed{child: widget.Box(content(c)).Pad(2, 8).Clip(), color: c})).MaxWidth(200)
+		return widget.Box(uikit.Washed(widget.Box(content(c)).Pad(2, 8).Clip(), c, 0)).MaxWidth(200)
 	}
 }
 
@@ -698,7 +699,7 @@ func (v *treeView) chipNode(n *protocol.UiNode) ggui.Widget {
 	case "soft":
 		c := toneColor(cmpTone(n.GetTone(), "muted"))
 		lbl := wrapLabel(widget.Text(n.GetText()).Size(11.5).Color(c).NoWrap().Ellipsis())
-		return widget.Box(surface.Widget(&washed{child: widget.Box(withIcon(c, lbl)).Pad(2, 8).Clip(), color: c})).MaxWidth(200)
+		return widget.Box(uikit.Washed(widget.Box(withIcon(c, lbl)).Pad(2, 8).Clip(), c, 0)).MaxWidth(200)
 	case "solid":
 		fill, fg := solidToneColors(n.GetTone())
 		lbl := wrapLabel(widget.Text(n.GetText()).Size(11.5).Weight(ggui.WeightMedium).Color(fg).NoWrap().Ellipsis())
@@ -783,7 +784,7 @@ func renderBadgeIn(b *protocol.UiBadge, mono bool) ggui.Widget {
 		fg := toneColor(cmpTone(b.GetTone(), "muted"))
 		if _, ok := coloredTone(b.GetTone()); ok {
 			// A colour's badge washes in it, as a pill does.
-			return surface.Widget(&washed{child: widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Clip(), color: fg, radius: 5})
+			return uikit.Washed(widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Clip(), fg, 5)
 		}
 		return widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Radius(5).Fill(skin.Surface2).Clip()
 	}
@@ -1906,13 +1907,13 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		case "danger":
 			out = widget.Box(inner).Fill(skin.DiffRemovedBg).Border(1, skin.DiffRemoved).Radius(8).Pad(8, 10)
 		case "warning":
-			out = surface.Widget(&washed{child: widget.Box(inner).Border(1, skin.DotWaiting).Radius(8).Pad(8, 10), color: skin.DotWaiting, radius: 8})
+			out = uikit.Washed(widget.Box(inner).Border(1, skin.DotWaiting).Radius(8).Pad(8, 10), skin.DotWaiting, 8)
 		case "primary":
 			out = widget.Box(inner).Fill(skin.Surface2).Border(1, skin.AccentBright).Radius(8).Pad(8, 10)
 		case "soft":
 			switch {
 			case n.GetTone() != "":
-				out = surface.Widget(&washed{child: widget.Box(inner).Pad(8, 10), color: toneColor(n.GetTone()), radius: 10})
+				out = uikit.Washed(widget.Box(inner).Pad(8, 10), toneColor(n.GetTone()), 10)
 			case n.GetSize() == "small":
 				// A quiet strip: a line of a panel set apart, no more.
 				out = widget.Box(inner).Fill(skin.Surface1).Radius(8).Pad(2, 4, 2, 10)
@@ -2222,7 +2223,7 @@ func tapRow(n *protocol.UiNode, w ggui.Widget, name string, tap func()) ggui.Wid
 		// A row of a close-set list, as a list of files is.
 		return widget.Box(ui.ButtonWith(w, signal.Action(tap)).Ghost().Pad(3, 8).Radius(6).Name(name)).Pad(1, 6)
 	}
-	return listRow(w, name, tap)
+	return uikit.ListRow(w, name, tap)
 }
 
 // texts are a node's text, and its children's, for a row's name.

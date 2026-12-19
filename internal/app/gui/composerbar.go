@@ -21,7 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/app/gui/uikit"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -720,7 +720,7 @@ func fastModeButton(m *model, id string, enabled, selectable bool, disabled ggui
 		m.configureAgent(id, &protocol.ConfigureAgent{FastMode: new(!enabled)})
 	}).Ghost().Pad(5).Radius(8).Name(T("Fast mode")).BindDisabled(disabled)
 	if enabled {
-		btn = surface.Widget(&washed{child: btn, color: skin.AccentBright, radius: 8})
+		btn = uikit.Washed(btn, skin.AccentBright, 8)
 	}
 	return ui.Tooltip(btn, tip)
 }

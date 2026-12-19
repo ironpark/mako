@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/app/gui/uikit"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -475,7 +476,7 @@ func (v *treeView) alertNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	case "outline":
 		return widget.Box(inner).Pad(10, 12).Radius(8).Border(1, accent)
 	default: // "" or "soft"
-		return surface.Widget(&washed{child: widget.Box(inner).Pad(10, 12).Border(1, uitheme.Fade(accent, float64(0x55)/255)).Radius(8), color: accent, radius: 8})
+		return uikit.Washed(widget.Box(inner).Pad(10, 12).Border(1, uitheme.Fade(accent, float64(0x55)/255)).Radius(8), accent, 8)
 	}
 }
 

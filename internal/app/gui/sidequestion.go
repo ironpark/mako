@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/app/gui/uikit"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -563,7 +564,7 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 			m.openSideQuestion(id)
 		}).Ghost().Pad(4, 6).Radius(8).Name(T("Open side chat")).BindDisabled(disabled)
 		if open {
-			btn = surface.Widget(&washed{child: btn, color: skin.AccentBright, radius: 8})
+			btn = uikit.Washed(btn, skin.AccentBright, 8)
 		}
 		tip := T("Open side chat panel (/side or /btw) without interrupting the turn")
 		if chord := m.shortcutChord("side_question"); chord != "" {

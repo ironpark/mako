@@ -365,8 +365,7 @@ func (m *model) children(it fileItem) []fileItem {
 // joinPath joins a name onto a directory of the node it is on, which may
 // not share this machine's separator.
 func joinPath(dir, name string) string {
-	sep := pathSep(dir)
-	return strings.TrimSuffix(dir, sep) + sep + name
+	return pathscope.JoinRemote(dir, name)
 }
 
 // resolvePath is rel from dir on a node, cleaned, or rel itself when it is

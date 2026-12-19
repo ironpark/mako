@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/uikit"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -750,9 +751,9 @@ func TestComposerBarVisualRendering(t *testing.T) {
 	// Verify active Fast Mode pill wash resolves a visible non-transparent tint in both Dark and Light palettes.
 	for _, pal := range []skin.Palette{skin.Dark, skin.Light} {
 		env := skin.Theme(pal).Apply(ggui.Env{})
-		w := &washed{child: widget.EmptyBox().Width(26).Height(26), color: skin.AccentBright, radius: 8}
+		w := &uikit.WashedSurface{Child: widget.EmptyBox().Width(26).Height(26), Color: skin.AccentBright, Radius: 8}
 		_ = w.Layout(ggui.Loose(ggui.Sz(100, 100)), env)
-		_, _, _, a := w.tint.RGBA()
+		_, _, _, a := w.Tint().RGBA()
 		if a == 0 {
 			t.Fatalf("palette %s: washed active pill tint resolved transparent", pal.Name)
 		}
