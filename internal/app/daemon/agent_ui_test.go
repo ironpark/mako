@@ -127,22 +127,22 @@ func TestUIToolsRefuse(t *testing.T) {
 	}
 }
 
-// A block placed elsewhere waits for the user as a layout change does;
-// once allowed, it is placed there, and the document is not changed.
+// A block placed elsewhere returns immediately with pending_approval while
+// keeping the approval dialog up; once allowed, it moves there without writing
+// the layout document.
 func TestPlacingABlockElsewhereIsAllowedFirst(t *testing.T) {
 	l := newLayoutDaemon(t)
-	done := l.callLater(t, toolShowUI, map[string]any{"id": "board", "tree": orderForm(),
+	out, why := l.call(t, toolShowUI, map[string]any{"id": "board", "tree": orderForm(),
 		"place": map[string]any{"parent": "workspace", "size": 200}})
+	if why != "" || out["status"] != "pending_approval" || out["placed"] != placedRight || out["approval_id"] == "" {
+		t.Fatalf("pending show_ui placement: %v %s", out, why)
+	}
 	st := l.waitStage(t, protocol.LayoutApprove)
 	if st.GetTool() != toolShowUI || !strings.Contains(string(st.GetDoc()), "agent:") {
 		t.Fatalf("%v", st)
 	}
 	if err := l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionAllow}); err != nil {
 		t.Fatal(err)
-	}
-	out, why := result(t, done)
-	if why != "" || out["placed"] != "workspace" {
-		t.Fatalf("%v %s", out, why)
 	}
 	b := l.d.agentUI.List()[0]
 	if b.GetParent() != "workspace" || b.GetDocument() != "default" || b.GetIndex() != -1 || b.GetSize() != 200 {
@@ -152,13 +152,19 @@ func TestPlacingABlockElsewhereIsAllowedFirst(t *testing.T) {
 	if state != nil || shared != nil {
 		t.Fatalf("the document was written: %s", state)
 	}
-	// Denied, the block stays in the right panel, and says why.
-	done = l.callLater(t, toolShowUI, map[string]any{"id": "two", "tree": orderForm(), "place": map[string]any{"parent": "workspace"}})
+	// Denied, the block stays in the right panel and approval clears.
+	out, why = l.call(t, toolShowUI, map[string]any{"id": "two", "tree": orderForm(), "place": map[string]any{"parent": "workspace"}})
+	if why != "" || out["status"] != "pending_approval" || out["placed"] != placedRight {
+		t.Fatalf("pending denied show_ui: %v %s", out, why)
+	}
 	st = l.waitStage(t, protocol.LayoutApprove)
-	_ = l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionDeny})
-	out, why = result(t, done)
-	if why != "" || out["placed"] != placedRight || !strings.Contains(out["note"].(string), "declined") {
-		t.Fatalf("%v %s", out, why)
+	if err := l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionDeny}); err != nil {
+		t.Fatal(err)
+	}
+	for _, blk := range l.d.agentUI.List() {
+		if strings.HasSuffix(blk.GetName(), "/two") && blk.GetParent() != "" {
+			t.Fatalf("denied block moved out of right panel: %v", blk)
+		}
 	}
 	// A place that is no node of the document is refused at once.
 	out, _ = l.call(t, toolShowUI, map[string]any{"id": "three", "tree": orderForm(), "place": map[string]any{"parent": "nowhere"}})

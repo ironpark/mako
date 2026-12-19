@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -58,10 +60,12 @@ func (p placeArg) place() agentstore.Place {
 }
 
 type showUIResult struct {
-	Block  string `json:"block"`
-	ID     string `json:"id"`
-	Placed string `json:"placed"`
-	Note   string `json:"note,omitempty"`
+	Block      string `json:"block"`
+	ID         string `json:"id"`
+	Placed     string `json:"placed"`
+	Status     string `json:"status,omitempty"`
+	ApprovalID string `json:"approval_id,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 
 type updateUIArgs struct {
@@ -98,9 +102,15 @@ func (d *Daemon) mcpShowUI(ctx context.Context, peer *agentPeer, in showUIArgs) 
 	d.closeUIWith(s)
 	out := showUIResult{Block: agentstore.Name(s.ID(), id), ID: id, Placed: placedRight}
 	if in.Place != nil && in.Place.Parent != "" {
-		if err := d.placeAgentBlock(ctx, s, id, in.Place.place()); err != nil {
+		pendingID, err := d.placeAgentBlock(ctx, s, id, in.Place.place())
+		switch {
+		case err != nil:
 			out.Note = fmt.Sprintf("It stays in the right panel: %v", err)
-		} else {
+		case pendingID != "":
+			out.Status = "pending_approval"
+			out.ApprovalID = pendingID
+			out.Note = fmt.Sprintf("Waiting for user approval to move into %s; shown in the right panel meanwhile.", in.Place.Parent)
+		default:
 			out.Placed = in.Place.Parent
 		}
 	}
@@ -154,19 +164,17 @@ func (d *Daemon) closeUIWith(s *session.Session) {
 	})
 }
 
-// placeAgentBlock moves a block to p, once the user allows, as a change
-// of the layout document: the change staged shows the block there
-// meanwhile, and the allowance is a layout change's, this time, for the
-// document, or always. The document itself is never changed: the place
-// is the block's, in the overlay.
-func (d *Daemon) placeAgentBlock(ctx context.Context, s *session.Session, id string, p agentstore.Place) error {
+// placeAgentBlock moves a block to p, immediately when pre-allowed, or stages
+// a detached approval dialog and returns its approval ID immediately without
+// blocking the agent. When the user approves, the daemon places the block into p.
+func (d *Daemon) placeAgentBlock(_ context.Context, s *session.Session, id string, p agentstore.Place) (string, error) {
 	name, err := layoutName(p.Document)
 	if err != nil {
-		return err
+		return "", err
 	}
 	cur, _, _, err := d.layoutNow(name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	block := agentstore.Name(s.ID(), id)
 	node := map[string]any{"id": block, "block": block}
@@ -179,43 +187,91 @@ func (d *Daemon) placeAgentBlock(ctx context.Context, s *session.Session, id str
 	}
 	next, err := layoutdoc.Apply(cur, []layoutdoc.Op{op}, d.blockCatalog())
 	if err != nil {
-		return err
-	}
-	if !d.layouts.allows(name) {
-		if !d.layouts.watched() {
-			return errLayoutNoWindow
-		}
-		doc, err := json.Marshal(next)
-		if err != nil {
-			return err
-		}
-		info := s.Info()
-		summary := fmt.Sprintf("place its block %s in %s", id, p.Parent)
-		staged, err := d.layouts.begin(&protocol.LayoutStage{
-			Id: approvalID(), Document: name, Doc: doc, SessionId: s.ID(),
-			Agent: cmpOr(info.GetName(), info.GetAgent()), Tool: toolShowUI, Summary: summary,
-		})
-		if err != nil {
-			return err
-		}
-		defer func() {
-			d.layouts.end(staged)
-			d.changes.fireWorkspace()
-		}()
-		d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
-		d.changes.fireWorkspace()
-		_, after := d.layouts.clock()
-		option, err := d.askLayout(ctx, layoutOrigin{session: s}, staged, layoutChange{tool: toolShowUI, name: name, doc: doc, summary: summary}, after)
-		if err != nil {
-			return err
-		}
-		d.layouts.allow(option, name)
+		return "", err
 	}
 	if p.Index < 0 {
 		p.Index = -1
 	}
 	p.Document = name
-	return d.agentUI.Place(s.ID(), id, p)
+	if d.layouts.allows(name) {
+		return "", d.agentUI.Place(s.ID(), id, p)
+	}
+	if !d.layouts.watched() {
+		return "", errLayoutNoWindow
+	}
+	doc, err := json.Marshal(next)
+	if err != nil {
+		return "", err
+	}
+	info := s.Info()
+	stageID := approvalID()
+	summary := fmt.Sprintf("place its block %s in %s", id, p.Parent)
+	staged, err := d.layouts.beginAsync(&protocol.LayoutStage{
+		Id: stageID, Document: name, Doc: doc, SessionId: s.ID(),
+		Agent: cmpOr(info.GetName(), info.GetAgent()), Tool: toolShowUI, Summary: summary,
+	})
+	if err != nil {
+		return "", err
+	}
+	d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
+	replaced, ok := s.HoldDetachedApproval(&protocol.Approval{
+		Id:      stageID,
+		Tool:    toolShowUI,
+		Detail:  summary,
+		Input:   indentInput(doc),
+		Since:   timestamppb.Now(),
+		Kind:    protocol.ToolLayout,
+		Options: []*protocol.ApprovalOption{{Id: protocol.LayoutAllowSpace}, {Id: protocol.LayoutAllowAlways}},
+	})
+	if !ok {
+		d.layouts.end(staged)
+		return "", fmt.Errorf("the session cannot ask the user now")
+	}
+	d.changes.fireWorkspace()
+
+	_, after := d.layouts.clock()
+	daemonDone := d.daemonDone()
+	go func() {
+		defer close(staged.finished)
+		defer func() {
+			s.ClearDetachedApproval(stageID)
+			d.layouts.end(staged)
+			d.changes.fireWorkspace()
+		}()
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		give := after(layoutAskFor)
+		for {
+			select {
+			case a := <-staged.answers:
+				var placeErr error
+				if a.decision == protocol.DecisionAllow {
+					d.layouts.allow(a.option, name)
+					placeErr = d.agentUI.Place(s.ID(), id, p)
+				}
+				s.ClearDetachedApproval(stageID)
+				d.layouts.end(staged)
+				d.changes.fireWorkspace()
+				if a.reply != nil {
+					a.reply <- placeErr
+				}
+				return
+			case <-tick.C:
+				if !d.layouts.watched() {
+					return
+				}
+			case <-give:
+				return
+			case <-replaced:
+				return
+			case <-s.Done():
+				return
+			case <-daemonDone:
+				return
+			}
+		}
+	}()
+	return stageID, nil
 }
 
 // agentUIEvent gives an agent the user's action on its block, as a

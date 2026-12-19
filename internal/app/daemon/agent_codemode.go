@@ -346,30 +346,30 @@ func buildAgentToolRegistry() []agentToolSpec {
 			},
 		),
 		makeAgentTool("layout", "set", toolSetLayout,
-			"Replace a window layout document whole (requires user approval and matching if_rev).",
+			"Replace a window layout document whole (non-blocking: returns pending_approval while keeping the approval/keep bar open).",
 			toolSpecOpts{
 				approval: "user_layout",
-				desc:     "Replace a window layout document whole. The user is asked to allow it unless they allowed such changes before, sees it applied, and keeps it or has it reverted; without an answer it reverts after 10 seconds. Only a kept document reaches the user's other nodes. Refused when if_rev is not the revision the document has.",
+				desc:     "Replace a window layout document whole. Returns immediately with status='pending_approval' while keeping the approval dialog and keep/revert bar open in Mako (without blocking your turn); without an answer the preview reverts after 10 seconds. Only a kept document reaches the user's other nodes. Refused when if_rev is not the revision the document has.",
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in setLayoutArgs) (changeLayoutResult, error) {
 				return d.mcpSetLayout(ctx, peer, in)
 			},
 		),
 		makeAgentTool("layout", "patch", toolPatchLayout,
-			"Apply structural operations to a window layout document by node ID (requires user approval).",
+			"Apply structural operations to a window layout document by node ID (non-blocking when user approval is required).",
 			toolSpecOpts{
 				approval: "user_layout",
-				desc:     "Change a window layout document by node id: insert a node into a row, column or stack; remove, move, or resize one (size in px, or grow); or select the block a stack shows. The document after must be one the window can draw, or nothing changes. The user is asked to allow it unless they allowed such changes before; only then does it reach the user's other nodes.",
+				desc:     "Change a window layout document by node id: insert a node into a row, column or stack; remove, move, or resize one (size in px, or grow); or select the block a stack shows. The document after must be one the window can draw, or nothing changes. Applies immediately (status='applied') if pre-allowed; otherwise opens the approval dialog in Mako and returns immediately with status='pending_approval' without blocking your turn.",
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in patchLayoutArgs) (changeLayoutResult, error) {
 				return d.mcpPatchLayout(ctx, peer, in)
 			},
 		),
 		makeAgentTool("layout", "undo", toolUndoLayout,
-			"Revert a window layout document to the version before the last change on this node.",
+			"Revert a window layout document to the version before the last change on this node (non-blocking when approval is required).",
 			toolSpecOpts{
 				approval: "user_layout",
-				desc:     "Go back to the version of a window layout document before the last change made on this node, as a new change, which the user is asked to allow unless they allowed such changes before. The versions are this node's alone.",
+				desc:     "Go back to the version of a window layout document before the last change made on this node, as a new change. Applies immediately (status='applied') if pre-allowed; otherwise opens the approval dialog in Mako and returns immediately with status='pending_approval' without blocking your turn. The versions are this node's alone.",
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in layoutArgs) (changeLayoutResult, error) {
 				return d.mcpUndoLayout(ctx, peer, in)
@@ -380,7 +380,7 @@ func buildAgentToolRegistry() []agentToolSpec {
 		makeAgentTool("ui", "show", toolShowUI,
 			"Show an interactive UI block (including embedded browser views) in the Mako window.",
 			toolSpecOpts{
-				desc: "Show a block of UI in the mako window, framed with your session's name: a tree of the vocabulary a plugin's render uses (docs/plugins.md: column, row, list, text, pill, button, input, toggle, select, markdown, browser, ...; tones, never colours). Use {kind: \"browser\", url: \"http://localhost:3000\", height: 480} (or {kind: \"browser\", tabId: \"...\", variant: \"minimal\"}) to embed a live browser inside your UI block. It goes in the window's right panel, shown; place puts it elsewhere once the user allows. When the user taps a node with onTap, or changes one with onChange or onSubmit, you get a message from the window, one line of JSON: the block, the node, the message you attached to it, the value, and the values of the block's inputs, toggles and selects, so a form's submit button carries every field. The block closes when your session ends.",
+				desc: "Show a block of UI in the mako window, framed with your session's name: a tree of the vocabulary a plugin's render uses (docs/plugins.md: column, row, list, text, pill, button, input, toggle, select, markdown, browser, ...; tones, never colours). Use {kind: \"browser\", url: \"http://localhost:3000\", height: 480} (or {kind: \"browser\", tabId: \"...\", variant: \"minimal\"}) to embed a live browser inside your UI block. It goes in the window's right panel immediately; when place is set and not yet pre-allowed, an approval dialog stays open in Mako and show_ui returns immediately with status='pending_approval' (moving the block once approved). When the user taps a node with onTap, or changes one with onChange or onSubmit, you get a message from the window, one line of JSON. The block closes when your session ends.",
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in showUIArgs) (showUIResult, error) {
 				return d.mcpShowUI(ctx, peer, in)
@@ -417,10 +417,10 @@ func buildAgentToolRegistry() []agentToolSpec {
 			},
 		),
 		makeAgentTool("meta", "save", toolSaveMetaPrompt,
-			"Validate and save a Mako Meta Prompt (v2) after user approval.",
+			"Validate and queue a Mako Meta Prompt (v2) for user approval (non-blocking: returns pending_approval while keeping the approval card open).",
 			toolSpecOpts{
 				approval: "user_approval",
-				desc:     "Validate and save a Mako Meta Prompt (v2), called in Chat as //name. Content is checked with full front matter, static, and QuickJS syntax validation first; on error, fix the reported issue and call again. The user is shown an approval card in Mako; once approved, the daemon atomically writes the file to user scope (~/.mako/meta-prompts/<name>.md, default) or project scope (<repo>/.mako/meta-prompts/<name>.md, auto-trusted on approval). Existing names or built-ins require replace=true.",
+				desc:     "Validate and propose saving a Mako Meta Prompt (v2), called in Chat as //name. Content is checked synchronously with full front matter, static, and JS syntax validation first; on error, fix the reported issue and call again. When valid, an approval card opens in Mako and this tool returns immediately with status='pending_approval' without blocking your turn; once the user clicks Allow, the daemon atomically writes the file to user scope (~/.mako/meta-prompts/<name>.md, default) or project scope (<repo>/.mako/meta-prompts/<name>.md, auto-trusted on approval). Existing names or built-ins require replace=true.",
 			},
 			func(ctx context.Context, d *Daemon, peer *agentPeer, in saveMetaPromptArgs) (saveMetaPromptResult, error) {
 				return d.mcpSaveMetaPrompt(ctx, peer, in)

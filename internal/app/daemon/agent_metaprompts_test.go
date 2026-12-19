@@ -85,21 +85,29 @@ func TestSaveMetaPromptDaemonWritesAtomicallyOnAllow(t *testing.T) {
 		}
 	}
 
-	// 1. User scope: plain DecisionAllow (NO option required) writes file atomically on daemon!
-	done := l.callLater(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "review", Content: goodMetaPrompt})
+	// 1. User scope: save_meta_prompt returns immediately with pending_approval while keeping
+	// the approval card up, even across turn completion, and writes atomically once allowed!
+	out, why := l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "review", Content: goodMetaPrompt})
+	if why != "" || out["status"] != "pending_approval" || out["approval_id"] == "" || out["name"] != "review" || out["scope"] != "user" || out["call"] != "//review <file:string> [tone:kind|blunt=kind]" {
+		t.Fatalf("queued user scope: %v %s", out, why)
+	}
 	a := waitMetaPromptApproval(t, l)
 	var in metaPromptInput
 	if err := json.Unmarshal([]byte(a.GetInput()), &in); err != nil || in.Name != "review" || in.Content != goodMetaPrompt || in.Scope != "user" || in.Replace {
 		t.Fatalf("approval input = %q: %v", a.GetInput(), err)
 	}
-	if a.GetTool() != toolSaveMetaPrompt || a.GetDetail() != "//review <file:string> [tone:kind|blunt=kind]" || l.s.Info().GetStatus() != protocol.AgentWaiting {
-		t.Fatalf("approval %v, status %s", a, l.s.Info().GetStatus())
+	if a.GetTool() != toolSaveMetaPrompt || a.GetDetail() != "//review <file:string> [tone:kind|blunt=kind]" || a.GetId() != out["approval_id"] {
+		t.Fatalf("approval %v", a)
+	}
+	// Agent finishing its turn must NOT dismiss the detached approval dialog.
+	seq := time.Now().UnixNano()
+	l.s.ReportStatus(protocol.AgentWorking, seq)
+	l.s.ReportTurnEnd(seq + 1)
+	l.s.ReportStatus(protocol.AgentIdle, seq+2)
+	if cur := l.s.Info().GetApproval(); cur == nil || cur.GetId() != a.GetId() {
+		t.Fatalf("detached approval was cleared by turn boundary: %v", cur)
 	}
 	answer(a, protocol.DecisionAllow, "")
-	out, why := result(t, done)
-	if why != "" || out["name"] != "review" || out["scope"] != "user" || out["call"] != "//review <file:string> [tone:kind|blunt=kind]" {
-		t.Fatalf("saved user scope: %v %s", out, why)
-	}
 	diskPath := filepath.Join(l.d.metaPromptsDir(), "review.md")
 	data, err := os.ReadFile(diskPath)
 	if err != nil || string(data) != goodMetaPrompt {
@@ -129,31 +137,30 @@ func TestSaveMetaPromptDaemonWritesAtomicallyOnAllow(t *testing.T) {
 	if l.s.Info().GetApproval() != nil {
 		t.Fatal("user was asked despite builtin project conflict without replace")
 	}
-	// Saving a builtin name in project scope with replace=true succeeds on approval.
-	done = l.callLater(t, toolSaveMetaPrompt, saveMetaPromptArgs{
+	// Saving a builtin name in project scope with replace=true queues approval and writes on Allow.
+	out, why = l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{
 		Name:    metaprompt.MetaName,
 		Content: "Custom project meta\n",
 		Scope:   "project",
 		Replace: true,
 	})
+	if why != "" || out["status"] != "pending_approval" || out["name"] != metaprompt.MetaName || out["scope"] != "project" {
+		t.Fatalf("queued builtin override in project scope: %v %s", out, why)
+	}
 	a = waitMetaPromptApproval(t, l)
 	answer(a, protocol.DecisionAllow, "")
-	if out, why := result(t, done); why != "" || out["name"] != metaprompt.MetaName || out["scope"] != "project" {
-		t.Fatalf("saved builtin override in project scope: %v %s", out, why)
-	}
 
 	projDyn := "```js\nreturn 'trusted-on-save';\n```\n"
-	done = l.callLater(t, toolSaveMetaPrompt, saveMetaPromptArgs{
+	out, why = l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{
 		Name:    "proj-script",
 		Content: projDyn,
 		Scope:   "project",
 	})
+	if why != "" || out["status"] != "pending_approval" || out["name"] != "proj-script" || out["scope"] != "project" {
+		t.Fatalf("queued project scope: %v %s", out, why)
+	}
 	a = waitMetaPromptApproval(t, l)
 	answer(a, protocol.DecisionAllow, "")
-	out, why = result(t, done)
-	if why != "" || out["name"] != "proj-script" || out["scope"] != "project" {
-		t.Fatalf("saved project scope: %v %s", out, why)
-	}
 	projFile := filepath.Join(l.s.Info().GetProject(), ".mako", "meta-prompts", "proj-script.md")
 	data, err = os.ReadFile(projFile)
 	if err != nil || string(data) != projDyn {
@@ -164,19 +171,22 @@ func TestSaveMetaPromptDaemonWritesAtomicallyOnAllow(t *testing.T) {
 		t.Fatal("expected saved project meta prompt to be automatically trusted in repotrust")
 	}
 
-	// 3. Declined decisions return error and do not overwrite.
+	// 3. Declined decisions clear the approval card without overwriting the file.
 	for _, c := range []struct {
-		decision, message, want string
+		decision, message string
 	}{
-		{protocol.DecisionDeny, "call it lint", "the user declined to save the meta prompt: call it lint"},
-		{protocol.DecisionDeny, "", "the user declined to save the meta prompt"},
-		{protocol.DecisionTerminal, "", "the user declined to save the meta prompt"},
+		{protocol.DecisionDeny, "call it lint"},
+		{protocol.DecisionDeny, ""},
+		{protocol.DecisionTerminal, ""},
 	} {
-		done := l.callLater(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "review", Content: "New body", Replace: true})
+		out, why := l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "review", Content: "New body", Replace: true})
+		if why != "" || out["status"] != "pending_approval" {
+			t.Fatalf("queued %s: %v %s", c.decision, out, why)
+		}
 		a := waitMetaPromptApproval(t, l)
 		answer(a, c.decision, c.message)
-		if _, why := result(t, done); why != c.want {
-			t.Errorf("%s %q: %q, want %q", c.decision, c.message, why, c.want)
+		if l.s.Info().GetApproval() != nil || l.d.metaPromptAsks.owns(a.GetId()) {
+			t.Fatalf("%s %q: approval stayed after answer", c.decision, c.message)
 		}
 	}
 	// Confirm original file was not overwritten by declined attempts.
@@ -199,15 +209,18 @@ func TestSaveMetaPromptWithNoWindow(t *testing.T) {
 	}
 
 	window = l.d.approvals.hold()
-	done := l.callLater(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "review", Content: goodMetaPrompt})
-	waitMetaPromptApproval(t, l)
+	out, why := l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{Name: "review", Content: goodMetaPrompt})
+	if why != "" || out["status"] != "pending_approval" {
+		t.Fatalf("queued with window: %v %s", out, why)
+	}
+	a := waitMetaPromptApproval(t, l)
 	window()
 	l.d.approvals.mu.Lock()
 	l.d.approvals.watched, l.d.approvals.here = time.Time{}, time.Time{}
 	l.d.approvals.mu.Unlock()
-	if _, why := result(t, done); why != errMetaPromptNoWindow.Error() {
-		t.Fatalf("the window gone: %q", why)
-	}
+	waitFor(t, "approval withdrawn after window closes", func() bool {
+		return l.s.Info().GetApproval() == nil && !l.d.metaPromptAsks.owns(a.GetId())
+	})
 }
 
 func TestSaveMetaPromptWorksWithLayoutWatchOnly(t *testing.T) {

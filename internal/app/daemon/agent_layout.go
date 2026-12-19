@@ -72,8 +72,10 @@ type patchLayoutArgs struct {
 }
 
 type changeLayoutResult struct {
-	Document string `json:"document"`
-	Revision string `json:"revision"`
+	Document   string `json:"document"`
+	Revision   string `json:"revision"`
+	Status     string `json:"status,omitempty"`
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 
 func (d *Daemon) mcpListBlocks(peer *agentPeer) (listBlocksResult, error) {
@@ -124,8 +126,8 @@ func (d *Daemon) mcpSetLayout(ctx context.Context, peer *agentPeer, in setLayout
 	if err != nil {
 		return changeLayoutResult{}, err
 	}
-	rev, err = d.changeLayout(ctx, s, layoutChange{tool: toolSetLayout, name: name, doc: doc, base: rev, summary: "replace the whole document"})
-	return changeLayoutResult{Document: name, Revision: rev}, err
+	out, err := d.changeLayout(ctx, s, layoutChange{tool: toolSetLayout, name: name, doc: doc, base: rev, summary: "replace the whole document"})
+	return changeLayoutResult{Document: name, Revision: out.Revision, Status: out.Status, ApprovalID: out.ApprovalID}, err
 }
 
 func (d *Daemon) mcpPatchLayout(ctx context.Context, peer *agentPeer, in patchLayoutArgs) (changeLayoutResult, error) {
@@ -155,8 +157,8 @@ func (d *Daemon) mcpPatchLayout(ctx context.Context, peer *agentPeer, in patchLa
 	if err != nil {
 		return changeLayoutResult{}, err
 	}
-	rev, err = d.changeLayout(ctx, s, layoutChange{tool: toolPatchLayout, name: name, doc: doc, base: rev, summary: opsSummary(in.Ops)})
-	return changeLayoutResult{Document: name, Revision: rev}, err
+	out, err := d.changeLayout(ctx, s, layoutChange{tool: toolPatchLayout, name: name, doc: doc, base: rev, summary: opsSummary(in.Ops)})
+	return changeLayoutResult{Document: name, Revision: out.Revision, Status: out.Status, ApprovalID: out.ApprovalID}, err
 }
 
 func (d *Daemon) mcpUndoLayout(ctx context.Context, peer *agentPeer, in layoutArgs) (changeLayoutResult, error) {
@@ -168,8 +170,8 @@ func (d *Daemon) mcpUndoLayout(ctx context.Context, peer *agentPeer, in layoutAr
 	if err != nil {
 		return changeLayoutResult{}, err
 	}
-	rev, err := d.undoLayout(ctx, s, name)
-	return changeLayoutResult{Document: name, Revision: rev}, err
+	out, err := d.undoLayout(ctx, s, name)
+	return changeLayoutResult{Document: name, Revision: out.Revision, Status: out.Status, ApprovalID: out.ApprovalID}, err
 }
 
 // An agent does not write a document's variants. The window that asks
@@ -257,10 +259,10 @@ func (d *Daemon) getLayout(name string) (getLayoutResult, error) {
 
 // undoLayout asks to go back to the document's version before this node's
 // last change of it, none when there was none.
-func (d *Daemon) undoLayout(ctx context.Context, s *session.Session, name string) (string, error) {
+func (d *Daemon) undoLayout(ctx context.Context, s *session.Session, name string) (layoutChangeOutcome, error) {
 	v, ok := d.layouts.last(name)
 	if !ok {
-		return "", errLayoutNoUndo
+		return layoutChangeOutcome{}, errLayoutNoUndo
 	}
 	_, rev := d.windowLayout(name)
 	return d.changeLayout(ctx, s, layoutChange{tool: toolUndoLayout, name: name, doc: v.doc, base: rev, undo: true, summary: "go back to the version before the last change"})

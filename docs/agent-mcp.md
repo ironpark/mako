@@ -200,17 +200,22 @@ validates front matter, static AST rules (argument types, exhaustive `{#match}`,
 shared `js run` scope rules), and QuickJS JavaScript syntax first, returning
 any exact error so you can fix it and retry.
 
-Once valid, the daemon holds an approval (`kind: "meta_prompt"`) on your
-session for any watching front-end to review: Chat displays the name, target
-scope, replace flag, and content/diff. When the user approves, **the daemon
-itself atomically writes the file** (so desktop, mobile, and remote sessions
-behave identically) and automatically records repository trust (`repotrust`)
-for approved project-scoped writes. Declined, the tool returns an error with
-any message the user entered. An existing name in the target scope or a
-built-in name (`//meta`, `//migrate`, `//plugin`) is refused unless
-`replace: true`. With no approval watcher connected, the tool is refused at
-once, and it times out after 10 minutes without an answer. Nothing is written
-without user approval.
+Once valid, the daemon opens a detached approval card (`kind: "meta_prompt"`)
+on your session for any watching front-end to review and **returns immediately
+with `status: "pending_approval"`** (and `approval_id`) without blocking your
+turn. The approval card stays open in Chat even after your turn finishes,
+showing the name, target scope, replace flag, and content/diff. When the user
+approves, **the daemon itself atomically writes the file** (so desktop, mobile,
+and remote sessions behave identically) and automatically records repository
+trust (`repotrust`) for approved project-scoped writes. An existing name in the
+target scope or a built-in name (`//meta`, `//migrate`, `//plugin`) is refused
+synchronously unless `replace: true`. With no approval watcher connected, the
+tool is refused at once. Nothing is written without user approval.
+
+Layout changes (`set_layout`, `patch_layout`, `undo_layout`) and `show_ui`
+placement requests follow the same non-blocking model when user approval or
+keep confirmation is required: the approval dialog / preview bar stays open in
+Mako while the tool returns immediately with `status: "pending_approval"`.
 
 ## Secrets
 

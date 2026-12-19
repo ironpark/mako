@@ -38,9 +38,11 @@ type saveMetaPromptArgs struct {
 }
 
 type saveMetaPromptResult struct {
-	Name  string `json:"name"`
-	Scope string `json:"scope"`
-	Path  string `json:"path,omitempty"`
+	Name       string `json:"name"`
+	Scope      string `json:"scope"`
+	Path       string `json:"path,omitempty"`
+	Status     string `json:"status,omitempty"`
+	ApprovalID string `json:"approval_id,omitempty"`
 	// Call is how the user calls it: //name and its arguments.
 	Call string `json:"call"`
 }
@@ -93,21 +95,39 @@ type metaPromptAsks struct {
 }
 
 type metaPromptWait struct {
-	answers chan metaPromptAnswer
-	session string
+	answers   chan metaPromptAnswer
+	finished  chan struct{}
+	syncReply bool
+	session   string
 }
 
-type metaPromptAnswer struct{ decision, option, message string }
+type metaPromptAnswer struct {
+	decision, option, message string
+	reply                     chan error
+}
 
 func (a *metaPromptAsks) open(id, session string) <-chan metaPromptAnswer {
+	return a.openWait(id, session, false).answers
+}
+
+func (a *metaPromptAsks) openAsync(id, session string) metaPromptWait {
+	return a.openWait(id, session, true)
+}
+
+func (a *metaPromptAsks) openWait(id, session string, syncReply bool) metaPromptWait {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.waiting == nil {
 		a.waiting = map[string]metaPromptWait{}
 	}
-	ch := make(chan metaPromptAnswer, 1)
-	a.waiting[id] = metaPromptWait{answers: ch, session: session}
-	return ch
+	w := metaPromptWait{
+		answers:   make(chan metaPromptAnswer, 1),
+		finished:  make(chan struct{}),
+		syncReply: syncReply,
+		session:   session,
+	}
+	a.waiting[id] = w
+	return w
 }
 
 func (a *metaPromptAsks) close(id string) {
@@ -130,14 +150,28 @@ func (a *metaPromptAsks) sessionOf(id string) (string, bool) {
 
 func (a *metaPromptAsks) answer(id string, ans metaPromptAnswer) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	w, ok := a.waiting[id]
+	a.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("no meta prompt waits as %q", id)
+	}
+	var reply chan error
+	if w.syncReply {
+		reply = make(chan error, 1)
+		ans.reply = reply
 	}
 	select {
 	case w.answers <- ans:
 	default:
+		return fmt.Errorf("meta prompt %q was already answered", id)
+	}
+	if reply != nil {
+		select {
+		case err := <-reply:
+			return err
+		case <-w.finished:
+			return nil
+		}
 	}
 	return nil
 }
@@ -172,7 +206,14 @@ func (d *Daemon) metaPromptWindowOpen() bool {
 	return d.approvals.watching() || d.layouts.watched()
 }
 
-func (d *Daemon) saveMetaPromptMCP(ctx context.Context, s *session.Session, in saveMetaPromptArgs) (saveMetaPromptResult, error) {
+func (d *Daemon) daemonDone() <-chan struct{} {
+	if d.ctx != nil {
+		return d.ctx.Done()
+	}
+	return nil
+}
+
+func (d *Daemon) saveMetaPromptMCP(_ context.Context, s *session.Session, in saveMetaPromptArgs) (saveMetaPromptResult, error) {
 	mp, scope, err := d.checkMetaPromptForMCP(s, in)
 	if err != nil {
 		return saveMetaPromptResult{}, err
@@ -181,8 +222,7 @@ func (d *Daemon) saveMetaPromptMCP(ctx context.Context, s *session.Session, in s
 		return saveMetaPromptResult{}, errMetaPromptNoWindow
 	}
 	id := approvalID()
-	answers := d.metaPromptAsks.open(id, s.ID())
-	defer d.metaPromptAsks.close(id)
+	w := d.metaPromptAsks.openAsync(id, s.ID())
 
 	input, _ := json.Marshal(metaPromptInput{
 		Name:    mp.Name,
@@ -194,7 +234,7 @@ func (d *Daemon) saveMetaPromptMCP(ctx context.Context, s *session.Session, in s
 	if u := mp.Usage(); u != "" {
 		call += " " + u
 	}
-	seq, _, ok := s.HoldApproval(&protocol.Approval{
+	replaced, ok := s.HoldDetachedApproval(&protocol.Approval{
 		Id:     id,
 		Tool:   toolSaveMetaPrompt,
 		Detail: call,
@@ -203,45 +243,60 @@ func (d *Daemon) saveMetaPromptMCP(ctx context.Context, s *session.Session, in s
 		Kind:   protocol.ToolMetaPrompt,
 	})
 	if !ok {
+		d.metaPromptAsks.close(id)
 		return saveMetaPromptResult{}, errors.New("the session cannot ask the user now")
 	}
-	defer s.FinishApproval(seq, id, protocol.AgentWorking)
 
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	give := time.After(metaPromptAskFor)
-	for {
-		select {
-		case a := <-answers:
-			switch {
-			case a.decision == protocol.DecisionAllow:
-				info, err := d.writeMetaPromptFile(scope, s.Info().GetProject(), mp.Name, []byte(in.Content), in.Replace, false)
-				if err != nil {
-					return saveMetaPromptResult{}, err
+	project := s.Info().GetProject()
+	contentBytes := []byte(in.Content)
+	replace := in.Replace
+	name := mp.Name
+	daemonDone := d.daemonDone()
+
+	go func() {
+		defer close(w.finished)
+		defer d.metaPromptAsks.close(id)
+		defer s.ClearDetachedApproval(id)
+
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		give := time.After(metaPromptAskFor)
+		for {
+			select {
+			case a := <-w.answers:
+				var writeErr error
+				if a.decision == protocol.DecisionAllow {
+					_, writeErr = d.writeMetaPromptFile(scope, project, name, contentBytes, replace, false)
 				}
-				return saveMetaPromptResult{
-					Name:  mp.Name,
-					Scope: scope,
-					Path:  info.GetPath(),
-					Call:  call,
-				}, nil
-			case a.message != "":
-				return saveMetaPromptResult{}, fmt.Errorf("%w: %s", errMetaPromptDeclined, a.message)
-			default:
-				return saveMetaPromptResult{}, errMetaPromptDeclined
+				d.metaPromptAsks.close(id)
+				s.ClearDetachedApproval(id)
+				if a.reply != nil {
+					a.reply <- writeErr
+				}
+				return
+			case <-tick.C:
+				if !d.metaPromptWindowOpen() {
+					return
+				}
+			case <-give:
+				return
+			case <-replaced:
+				return
+			case <-s.Done():
+				return
+			case <-daemonDone:
+				return
 			}
-		case <-tick.C:
-			if !d.metaPromptWindowOpen() {
-				return saveMetaPromptResult{}, errMetaPromptNoWindow
-			}
-		case <-give:
-			return saveMetaPromptResult{}, fmt.Errorf("the user did not answer within %v; nothing was saved", metaPromptAskFor)
-		case <-s.Done():
-			return saveMetaPromptResult{}, errors.New("the session ended")
-		case <-ctx.Done():
-			return saveMetaPromptResult{}, ctx.Err()
 		}
-	}
+	}()
+
+	return saveMetaPromptResult{
+		Name:       name,
+		Scope:      scope,
+		Status:     "pending_approval",
+		ApprovalID: id,
+		Call:       call,
+	}, nil
 }
 
 func (d *Daemon) listMetaPromptsMCP(s *session.Session, in listMetaPromptsArgs) (listMetaPromptsResult, error) {

@@ -57,10 +57,160 @@ func (d *Daemon) layoutAllowed(o layoutOrigin, name string) bool {
 	return d.layouts.allows(name)
 }
 
-// changeLayout makes the change the agent of session s asks for, as the
-// user has it; see changeLayoutFor.
-func (d *Daemon) changeLayout(ctx context.Context, s *session.Session, c layoutChange) (string, error) {
-	return d.changeLayoutFor(ctx, layoutOrigin{session: s}, c)
+// layoutChangeOutcome reports whether a layout change was applied immediately
+// or staged for non-blocking user approval.
+type layoutChangeOutcome struct {
+	Revision   string
+	Status     string // "applied" or "pending_approval"
+	ApprovalID string
+}
+
+// changeLayout makes the change the agent of session s asks for: immediately
+// when pre-allowed and no keep bar is needed; otherwise it stages the change
+// and holds a detached approval dialog on s, returning immediately while a
+// daemon-owned goroutine commits or reverts when the user answers.
+func (d *Daemon) changeLayout(_ context.Context, s *session.Session, c layoutChange) (layoutChangeOutcome, error) {
+	allowed := d.layouts.allows(c.name)
+	keep := c.tool == toolSetLayout
+	if allowed && !keep {
+		rev, err := d.commitLayout(c)
+		if err != nil {
+			return layoutChangeOutcome{}, err
+		}
+		return layoutChangeOutcome{Revision: rev, Status: "applied"}, nil
+	}
+	if !d.layouts.watched() {
+		return layoutChangeOutcome{}, errLayoutNoWindow
+	}
+	id := approvalID()
+	info := s.Info()
+	pb := &protocol.LayoutStage{
+		Id:        id,
+		Document:  c.name,
+		Doc:       c.doc,
+		Tool:      c.tool,
+		Summary:   c.summary,
+		SessionId: s.ID(),
+		Agent:     cmpOr(info.GetName(), info.GetAgent()),
+	}
+	staged, err := d.layouts.beginAsync(pb)
+	if err != nil {
+		return layoutChangeOutcome{}, err
+	}
+
+	now, after := d.layouts.clock()
+	var replaced <-chan struct{}
+	if !allowed {
+		d.layouts.setPhase(staged, protocol.LayoutApprove, time.Time{})
+		input := ""
+		if c.doc != nil {
+			input = indentInput(c.doc)
+		}
+		var ok bool
+		replaced, ok = s.HoldDetachedApproval(&protocol.Approval{
+			Id:      id,
+			Tool:    c.tool,
+			Detail:  c.summary,
+			Input:   input,
+			Since:   timestamppb.Now(),
+			Kind:    protocol.ToolLayout,
+			Options: []*protocol.ApprovalOption{{Id: protocol.LayoutAllowSpace}, {Id: protocol.LayoutAllowAlways}},
+		})
+		if !ok {
+			d.layouts.end(staged)
+			return layoutChangeOutcome{}, fmt.Errorf("the session cannot ask the user now")
+		}
+	} else {
+		d.layouts.setPhase(staged, protocol.LayoutKeep, now().Add(layoutKeepFor))
+	}
+	d.changes.fireWorkspace()
+
+	daemonDone := d.daemonDone()
+	go func() {
+		defer close(staged.finished)
+		defer func() {
+			s.ClearDetachedApproval(id)
+			d.layouts.end(staged)
+			d.changes.fireWorkspace()
+		}()
+
+		if !allowed {
+			tick := time.NewTicker(time.Second)
+			give := after(layoutAskFor)
+			approved := false
+			for !approved {
+				select {
+				case a := <-staged.answers:
+					tick.Stop()
+					s.ClearDetachedApproval(id)
+					if a.decision != protocol.DecisionAllow {
+						d.layouts.end(staged)
+						d.changes.fireWorkspace()
+						if a.reply != nil {
+							a.reply <- nil
+						}
+						return
+					}
+					d.layouts.allow(a.option, c.name)
+					if !keep {
+						_, commitErr := d.commitLayout(c)
+						d.layouts.end(staged)
+						d.changes.fireWorkspace()
+						if a.reply != nil {
+							a.reply <- commitErr
+						}
+						return
+					}
+					d.layouts.setPhase(staged, protocol.LayoutKeep, now().Add(layoutKeepFor))
+					d.changes.fireWorkspace()
+					if a.reply != nil {
+						a.reply <- nil
+					}
+					approved = true
+				case <-tick.C:
+					if !d.layouts.watched() {
+						tick.Stop()
+						return
+					}
+				case <-give:
+					tick.Stop()
+					return
+				case <-replaced:
+					tick.Stop()
+					return
+				case <-s.Done():
+					tick.Stop()
+					return
+				case <-daemonDone:
+					tick.Stop()
+					return
+				}
+			}
+		}
+
+		// Phase LayoutKeep: wait for the user to keep or revert the previewed layout.
+		select {
+		case a := <-staged.answers:
+			var commitErr error
+			if a.decision == protocol.LayoutKeep {
+				_, commitErr = d.commitLayout(c)
+			}
+			d.layouts.end(staged)
+			d.changes.fireWorkspace()
+			if a.reply != nil {
+				a.reply <- commitErr
+			}
+		case <-after(layoutKeepFor):
+		case <-s.Done():
+		case <-daemonDone:
+		}
+	}()
+
+	return layoutChangeOutcome{
+		Revision:   c.base,
+		Status:     "pending_approval",
+		ApprovalID: id,
+	}, nil
 }
 
 // changeLayoutFor makes the change the origin asks for, as the user has

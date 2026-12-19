@@ -137,7 +137,8 @@ func (s *Session) updatePublishedLocked(now time.Time) {
 	authAttention := authErr != nil && !authErrorEqual(authErr, prevAuthErr)
 	progAttention := !s.progSuppressAttention && !s.hasAgentDriverLocked() && s.isProgramAttentionChangeLocked(progStatus, prevProg, now)
 	if !s.progSuppressAttention {
-		if asks := status == protocol.AgentWaiting && (prev != protocol.AgentWaiting || approval != prevApproval && approval != ""); asks ||
+		approvalAttention := approval != "" && approval != prevApproval
+		if asks := approvalAttention || (status == protocol.AgentWaiting && prev != protocol.AgentWaiting); asks ||
 			status == protocol.AgentDone && prev != protocol.AgentDone ||
 			status == protocol.AgentError && prev != protocol.AgentError ||
 			authAttention || progAttention {
@@ -249,7 +250,7 @@ func (s *Session) deriveLocked(now time.Time, subagents bool) (protocol.AgentSta
 	switch {
 	case s.state == protocol.StateExited:
 		return "", s.statusAt
-	case s.approval != nil:
+	case s.approval != nil && !s.approvalDetached:
 		return protocol.AgentWaiting, s.statusAt
 	}
 	if status, at, ok := s.screenStatusLocked(now); ok {

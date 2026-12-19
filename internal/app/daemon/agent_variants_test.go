@@ -69,23 +69,30 @@ func TestAnAgentDoesNotWriteVariants(t *testing.T) {
 	doc = got["doc"].(map[string]any)
 	moved := movedDetailsDoc(t)
 	doc["root"] = moved["root"]
-	done := l.callLater(t, toolSetLayout, setLayoutArgs{Doc: doc, IfRev: rev})
+	out, why := l.call(t, toolSetLayout, setLayoutArgs{Doc: doc, IfRev: rev})
+	if why != "" || out["status"] != "pending_approval" {
+		t.Fatalf("set_layout pending: %v %s", out, why)
+	}
 	st := l.waitStage(t, protocol.LayoutKeep)
-	_ = l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.LayoutKeep})
-	out, why := result(t, done)
-	if why != "" {
-		t.Fatal(why)
+	if err := l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.LayoutKeep}); err != nil {
+		t.Fatal(err)
 	}
 	if c := compactOf(t, l); c != want {
 		t.Fatalf("the compact root after a set repeating it: %s; want %s", c, want)
 	}
 
-	// Left out, the user's compact root stays too.
-	done = l.callLater(t, toolSetLayout, setLayoutArgs{Doc: map[string]any{"version": 1, "root": user.Root}, IfRev: out["revision"].(string)})
-	st = l.waitStage(t, protocol.LayoutKeep)
-	_ = l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.LayoutKeep})
-	if _, why := result(t, done); why != "" {
+	got2, why := l.call(t, toolGetLayout, struct{}{})
+	if why != "" {
 		t.Fatal(why)
+	}
+	// Left out, the user's compact root stays too.
+	out, why = l.call(t, toolSetLayout, setLayoutArgs{Doc: map[string]any{"version": 1, "root": user.Root}, IfRev: got2["revision"].(string)})
+	if why != "" || out["status"] != "pending_approval" {
+		t.Fatalf("second set_layout pending: %v %s", out, why)
+	}
+	st = l.waitStage(t, protocol.LayoutKeep)
+	if err := l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.LayoutKeep}); err != nil {
+		t.Fatal(err)
 	}
 	if c := compactOf(t, l); c != want {
 		t.Fatalf("the compact root after a set leaving it out: %s; want %s", c, want)

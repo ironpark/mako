@@ -79,13 +79,18 @@ type layoutAllowances struct {
 // stagedLayout is a change waiting for the user: what the windows are
 // told, and the answers to it.
 type stagedLayout struct {
-	pb      *protocol.LayoutStage // guarded by windowLayouts.mu
-	answers chan layoutAnswer
+	pb        *protocol.LayoutStage // guarded by windowLayouts.mu
+	answers   chan layoutAnswer
+	finished  chan struct{}
+	syncReply bool
 }
 
 // layoutAnswer is the user's: allow (with an option) or deny in phase
 // approve, keep or revert in phase keep.
-type layoutAnswer struct{ decision, option, message string }
+type layoutAnswer struct {
+	decision, option, message string
+	reply                     chan error
+}
 
 // load reads what the user allowed, kept in dir.
 func (w *windowLayouts) load(dir string) {
@@ -253,12 +258,27 @@ func (w *windowLayouts) drop(name string) {
 
 // begin stages a change, one at a time.
 func (w *windowLayouts) begin(pb *protocol.LayoutStage) (*stagedLayout, error) {
+	return w.beginMode(pb, false)
+}
+
+// beginAsync stages a non-blocking agent change whose answer calls wait for the
+// resulting phase transition or commit to finish before returning to the UI.
+func (w *windowLayouts) beginAsync(pb *protocol.LayoutStage) (*stagedLayout, error) {
+	return w.beginMode(pb, true)
+}
+
+func (w *windowLayouts) beginMode(pb *protocol.LayoutStage, syncReply bool) (*stagedLayout, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stage != nil {
 		return nil, errLayoutBusy
 	}
-	w.stage = &stagedLayout{pb: pb, answers: make(chan layoutAnswer, 1)}
+	w.stage = &stagedLayout{
+		pb:        pb,
+		answers:   make(chan layoutAnswer, 1),
+		finished:  make(chan struct{}),
+		syncReply: syncReply,
+	}
 	return w.stage, nil
 }
 
@@ -330,9 +350,23 @@ func (w *windowLayouts) answer(id string, a layoutAnswer) error {
 	default:
 		return errors.New("the layout change is not waiting for that answer")
 	}
+	var reply chan error
+	if s.syncReply {
+		reply = make(chan error, 1)
+		a.reply = reply
+	}
 	select {
 	case s.answers <- a:
 	default: // answered twice at once; the first stands
+		return nil
+	}
+	if reply != nil {
+		select {
+		case err := <-reply:
+			return err
+		case <-s.finished:
+			return nil
+		}
 	}
 	return nil
 }

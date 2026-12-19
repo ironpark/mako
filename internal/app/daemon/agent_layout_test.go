@@ -47,19 +47,25 @@ func TestTheLayoutToolsRead(t *testing.T) {
 	}
 }
 
-// A document set waits for the user to allow it, then, shown, to keep it;
-// all the while it is on this node alone, in what its windows are told and
-// in neither the workspace nor what the peers are sent. Kept, it is in
-// both, with a revision.
+// A document set returns immediately with pending_approval while keeping the
+// approval dialog and keep bar up for the user; all the while it is on this
+// node alone until kept, when it is committed to the workspace and peers.
 func TestASetLayoutIsAllowedThenKept(t *testing.T) {
 	l := newLayoutDaemon(t)
-	done := l.callLater(t, toolSetLayout, setLayoutArgs{Doc: movedDetailsDoc(t), IfRev: ""})
+	out, why := l.call(t, toolSetLayout, setLayoutArgs{Doc: movedDetailsDoc(t), IfRev: ""})
+	if why != "" || out["status"] != "pending_approval" || out["approval_id"] == "" {
+		t.Fatalf("set_layout pending: %v %s", out, why)
+	}
 	st := l.waitStage(t, protocol.LayoutApprove)
-	// The stage is told the windows a moment before the session holds its
-	// approval.
-	waitFor(t, "the session's approval", func() bool { return l.s.Info().GetApproval() != nil })
-	if a := l.s.Info().GetApproval(); a.GetId() != st.GetId() || a.GetKind() != protocol.ToolLayout || len(a.GetOptions()) != 2 {
+	if a := l.s.Info().GetApproval(); a == nil || a.GetId() != st.GetId() || a.GetKind() != protocol.ToolLayout || len(a.GetOptions()) != 2 {
 		t.Fatalf("the session's approval: %v", a)
+	}
+	// Agent finishing its turn must keep the approval dialog up.
+	seq := time.Now().UnixNano()
+	l.s.ReportStatus(protocol.AgentWorking, seq)
+	l.s.ReportTurnEnd(seq + 1)
+	if a := l.s.Info().GetApproval(); a == nil || a.GetId() != st.GetId() {
+		t.Fatalf("detached layout approval cleared on turn end: %v", a)
 	}
 	if front := l.d.frontWorkspace(); !proto.Equal(front.GetStage(), st) {
 		t.Fatal("the windows are not told of the change")
@@ -83,15 +89,14 @@ func TestASetLayoutIsAllowedThenKept(t *testing.T) {
 	if err := l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.LayoutKeep}); err != nil {
 		t.Fatal(err)
 	}
-	out, why := result(t, done)
 	state, shared := l.committed("default")
-	if why != "" || out["revision"] == "" || state == nil || string(state) != string(shared) {
-		t.Fatalf("kept: %v %s; state %s", out, why, state)
+	if state == nil || string(state) != string(shared) {
+		t.Fatalf("kept: state %s shared %s", state, shared)
 	}
 	if l.d.layouts.current() != nil {
 		t.Fatal("the change is still staged")
 	}
-	if got, _ := l.call(t, toolGetLayout, struct{}{}); got["revision"] != out["revision"] || got["builtin"] == true {
+	if got, _ := l.call(t, toolGetLayout, struct{}{}); got["revision"] == "" || got["builtin"] == true {
 		t.Fatalf("get_layout after: %v", got)
 	}
 }
@@ -103,32 +108,34 @@ func TestALayoutNotKeptLeavesNoTrace(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		end  func(st *protocol.LayoutStage)
-		why  error
 	}{
-		{"timed out", func(*protocol.LayoutStage) { l.keep <- time.Now() }, errLayoutReverted},
+		{"timed out", func(*protocol.LayoutStage) { l.keep <- time.Now() }},
 		{"reverted", func(st *protocol.LayoutStage) {
 			_ = l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.LayoutRevert})
-		}, errLayoutReverted},
+		}},
 	} {
-		done := l.callLater(t, toolSetLayout, setLayoutArgs{Doc: movedDetailsDoc(t), IfRev: ""})
+		out, why := l.call(t, toolSetLayout, setLayoutArgs{Doc: movedDetailsDoc(t), IfRev: ""})
+		if why != "" || out["status"] != "pending_approval" {
+			t.Fatalf("%s: %v %s", c.name, out, why)
+		}
 		st := l.waitStage(t, protocol.LayoutApprove)
 		_ = l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionAllow})
 		c.end(l.waitStage(t, protocol.LayoutKeep))
-		if _, why := result(t, done); !strings.Contains(why, c.why.Error()) {
-			t.Fatalf("%s: %s", c.name, why)
-		}
-		if state, shared := l.committed("default"); state != nil || shared != nil || l.d.layouts.current() != nil {
+		waitFor(t, c.name+" stage cleared", func() bool { return l.d.layouts.current() == nil })
+		if state, shared := l.committed("default"); state != nil || shared != nil {
 			t.Fatalf("%s: a change not kept left %s", c.name, state)
 		}
 	}
-	done := l.callLater(t, toolSetLayout, setLayoutArgs{Doc: movedDetailsDoc(t), IfRev: ""})
-	st := l.waitStage(t, protocol.LayoutApprove)
-	_ = l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionDeny, message: "not now"})
-	if _, why := result(t, done); !strings.Contains(why, "declined") || !strings.Contains(why, "not now") {
-		t.Fatalf("denied: %s", why)
+	out, why := l.call(t, toolSetLayout, setLayoutArgs{Doc: movedDetailsDoc(t), IfRev: ""})
+	if why != "" || out["status"] != "pending_approval" {
+		t.Fatalf("denied call: %v %s", out, why)
 	}
-	if state, _ := l.committed("default"); state != nil {
-		t.Fatal("a change denied is in the workspace")
+	st := l.waitStage(t, protocol.LayoutApprove)
+	if err := l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionDeny, message: "not now"}); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := l.committed("default"); state != nil || l.d.layouts.current() != nil || l.s.Info().GetApproval() != nil {
+		t.Fatal("a change denied left state or approval behind")
 	}
 }
 
@@ -231,18 +238,21 @@ func TestUndoGoesBackThroughThisNodesVersions(t *testing.T) {
 }
 
 // A change made of a revision another edit replaced meanwhile is refused
-// when it would be written.
+// when it would be written on approval.
 func TestALayoutChangedMeanwhileIsRefused(t *testing.T) {
 	l := newLayoutDaemon(t)
-	done := l.callLater(t, toolPatchLayout, patchLayoutArgs{Ops: []layoutdoc.Op{{Op: "resize", ID: "sidebar", Size: new(300.0)}}})
+	out, why := l.call(t, toolPatchLayout, patchLayoutArgs{Ops: []layoutdoc.Op{{Op: "resize", ID: "sidebar", Size: new(300.0)}}})
+	if why != "" || out["status"] != "pending_approval" {
+		t.Fatalf("patch pending: %v %s", out, why)
+	}
 	st := l.waitStage(t, protocol.LayoutApprove)
 	other, _ := json.Marshal(layoutdoc.Default())
 	if _, err := l.d.editWorkspace(&protocol.WorkspaceState{WindowLayouts: map[string]*protocol.LayoutEntry{"default": {Doc: other}}}, nil, true); err != nil {
 		t.Fatal(err)
 	}
-	_ = l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionAllow})
-	if _, why := result(t, done); !strings.Contains(why, "changed since") {
-		t.Fatalf("a stale change: %s", why)
+	err := l.d.layouts.answer(st.GetId(), layoutAnswer{decision: protocol.DecisionAllow})
+	if err == nil || !strings.Contains(err.Error(), "changed since") {
+		t.Fatalf("a stale change: %v", err)
 	}
 }
 

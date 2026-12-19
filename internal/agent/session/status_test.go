@@ -266,6 +266,51 @@ func TestAttentionIsNumberedAndSeen(t *testing.T) {
 	}
 }
 
+func TestHoldDetachedApprovalSurvivesTurnBoundaries(t *testing.T) {
+	s := &Session{state: protocol.StateRunning}
+	s.ReportStatus(protocol.AgentWorking, 10)
+	beforeAttn := pubOf(s).attention
+
+	done, ok := s.HoldDetachedApproval(&protocol.Approval{Id: "mp-1", Kind: protocol.ToolMetaPrompt})
+	if !ok || done == nil {
+		t.Fatal("HoldDetachedApproval failed")
+	}
+	if statusOf(s) != protocol.AgentWorking {
+		t.Fatalf("status = %s, want working (detached approval must not force AgentWaiting)", statusOf(s))
+	}
+	if pubOf(s).attention <= beforeAttn {
+		t.Fatal("HoldDetachedApproval did not bump attentionSeq")
+	}
+
+	// Tool status updates, turn end, and idle transitions must NOT clear detached approval.
+	s.ReportToolStatus(protocol.AgentCompacting, 20)
+	s.ReportToolDone(30)
+	s.ReportTurnEnd(40)
+	s.ReportStatus(protocol.AgentIdle, 50)
+	if s.Info().GetApproval().GetId() != "mp-1" {
+		t.Fatalf("detached approval was cleared across turn boundaries: %v", s.Info().GetApproval())
+	}
+	select {
+	case <-done:
+		t.Fatal("done channel closed prematurely")
+	default:
+	}
+
+	// Explicit ClearDetachedApproval clears only the card without overwriting AgentIdle.
+	s.ClearDetachedApproval("mp-1")
+	if s.Info().GetApproval() != nil {
+		t.Fatalf("expected approval cleared, got %v", s.Info().GetApproval())
+	}
+	if statusOf(s) != protocol.AgentIdle {
+		t.Fatalf("status after ClearDetachedApproval = %s, want idle", statusOf(s))
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("done channel was not closed by ClearDetachedApproval")
+	}
+}
+
 // A turn ends once its subagents have: a parent done while one still
 // works has not ended its turn.
 func TestATurnEndsWithItsLastChild(t *testing.T) {
