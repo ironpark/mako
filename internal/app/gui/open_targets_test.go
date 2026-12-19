@@ -24,7 +24,6 @@ import (
 
 func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T) {
 	m, p := daemonApp(t)
-	m.openTempDir = t.TempDir()
 
 	var (
 		mu       sync.Mutex
@@ -95,34 +94,38 @@ func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T
 	opened = nil
 	mu.Unlock()
 
-	// Configure Conn.Self to a distinct local GUI node ID while keeping the
-	// embedded daemon's own NodeID in m.sessions.Nodes as a trusted remote node.
-	conn := signal.Peek(m.sessions.Conn)
-	remoteNodeID := conn.Self.GetId()
-	conn.Self = &protocol.Node{Id: "local-gui-window", Name: "Laptop"}
-	signal.Set(m.sessions.Conn, conn)
-	signal.Set(m.sessions.Nodes, []*protocol.Node{
-		conn.Self,
-		{
-			Id:       remoteNodeID,
-			Name:     "RemoteServer",
-			Revision: protocol.Revision,
-			TrustsUs: true,
-		},
+	// The live daemon poll refreshes the local identity and node list. Give the
+	// receiving window its own node state so the daemon stays remote for
+	// every file and OAuth event while sharing the real client connection.
+	remoteNodeID := m.sessions.selfID()
+	receiver := &model{
+		sessions:        newSessionViewState(m.cfg),
+		Tunnels:         newTunnelState(),
+		link:            m.link,
+		post:            m.post,
+		openExternalURL: m.openExternalURL,
+		openTempDir:     t.TempDir(),
+	}
+	t.Cleanup(receiver.closeOpenTargets)
+	local := &protocol.Node{Id: "local-gui-window", Name: "Laptop"}
+	receiver.sessions.setConnected(local)
+	signal.Set(receiver.sessions.Nodes, []*protocol.Node{
+		local,
+		{Id: remoteNodeID, Name: "RemoteServer", Revision: protocol.Revision, TrustsUs: true},
 	})
-	if m.onThisMachine(remoteNodeID) {
+	if receiver.onThisMachine(remoteNodeID) {
 		t.Fatal("expected remoteNodeID to be treated as remote")
 	}
 
 	// 1. Passive remote file (.pdf) with non-empty remote OriginNodeId is staged
-	// into a 0700 subdirectory of m.openTempDir at mode 0600 and opened.
+	// into a 0700 subdirectory of receiver.openTempDir at mode 0600 and opened.
 	srcDir := t.TempDir()
 	srcPDF := filepath.Join(srcDir, "diagram.pdf")
 	wantPDF := []byte("%PDF-1.7-remote-artifact")
 	if err := os.WriteFile(srcPDF, wantPDF, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.handleOpenTargetEvent(ctx, c, &protocol.OpenTargetEvent{
+	receiver.handleOpenTargetEvent(ctx, c, &protocol.OpenTargetEvent{
 		OriginNodeId:   remoteNodeID,
 		OriginNodeName: "RemoteServer",
 		Kind:           protocol.OpenKindFile,
@@ -141,8 +144,8 @@ func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T
 		}
 		return false
 	})
-	if !pathscope.Within(stagedPDF, m.openTempDir) {
-		t.Fatalf("staged PDF %q is not inside m.openTempDir %q", stagedPDF, m.openTempDir)
+	if !pathscope.Within(stagedPDF, receiver.openTempDir) {
+		t.Fatalf("staged PDF %q is not inside receiver.openTempDir %q", stagedPDF, receiver.openTempDir)
 	}
 	gotPDF, err := os.ReadFile(stagedPDF)
 	if err != nil || !bytes.Equal(gotPDF, wantPDF) {
@@ -176,7 +179,7 @@ func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T
 	if err := os.WriteFile(srcUnsafe, []byte("<plist>cmd</plist>"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m.handleOpenTargetEvent(ctx, c, &protocol.OpenTargetEvent{
+	receiver.handleOpenTargetEvent(ctx, c, &protocol.OpenTargetEvent{
 		OriginNodeId:   remoteNodeID,
 		OriginNodeName: "RemoteServer",
 		Kind:           protocol.OpenKindFile,
@@ -198,7 +201,7 @@ func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T
 	if openedCount != 0 {
 		t.Fatalf("unsafe .terminal file must never invoke openExternalURL, got opened=%v", opened)
 	}
-	if !pathscope.Within(revealedPath, m.openTempDir) || filepath.Base(revealedPath) != "autorun.terminal" {
+	if !pathscope.Within(revealedPath, receiver.openTempDir) || filepath.Base(revealedPath) != "autorun.terminal" {
 		t.Fatalf("unexpected revealedPath %q", revealedPath)
 	}
 
@@ -219,7 +222,7 @@ func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T
 
 	authURL := "https://accounts.google.com/o/oauth2/v2/auth?client_id=cli&redirect_uri=" +
 		url.QueryEscape(fmt.Sprintf("http://127.0.0.1:%d/cb", remotePort))
-	m.handleOpenTargetEvent(ctx, c, &protocol.OpenTargetEvent{
+	receiver.handleOpenTargetEvent(ctx, c, &protocol.OpenTargetEvent{
 		OriginNodeId:   remoteNodeID,
 		OriginNodeName: "RemoteServer",
 		Kind:           protocol.OpenKindURL,
@@ -238,8 +241,8 @@ func TestGUIOpenTargetWatchHandlesURLsOAuthAndSafeRemoteFileStaging(t *testing.T
 		}
 		return false
 	})
-	if len(signal.Peek(m.Tunnels.List)) != 0 {
-		t.Fatalf("expected auto-forwarded OpenTarget OAuth tunnel not to create permanent sidebar tunnel, got %+v", signal.Peek(m.Tunnels.List))
+	if len(signal.Peek(receiver.Tunnels.List)) != 0 {
+		t.Fatalf("expected auto-forwarded OpenTarget OAuth tunnel not to create permanent sidebar tunnel, got %+v", signal.Peek(receiver.Tunnels.List))
 	}
 	parsedOAuth, err := url.Parse(openedOAuth)
 	if err != nil {
