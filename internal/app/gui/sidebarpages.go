@@ -357,13 +357,9 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 	return widget.Row(row...).Gap(8).Align(widget.AlignCenter)
 }
 
-// mainPluginPageView renders one sidebar-activated plugin block filling the
+// mainPluginPageViewIn renders one sidebar-activated plugin block filling the
 // full central workspace area, lifting any leading toolbar row into a sleek
 // top action strip over the full-size body.
-func mainPluginPageView(m *model, pg sidebarPageDef) ggui.Widget {
-	return mainPluginPageViewIn(m, pg, nil)
-}
-
 func mainPluginPageViewIn(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
 	page := pluginPageBody(m, pg, sw)
 	aside, ok := asideOf(signal.Peek(m.plugins.List), pg)

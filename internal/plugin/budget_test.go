@@ -92,7 +92,8 @@ func TestBudgetDeadlineAndClampCallTimeout(t *testing.T) {
 	}
 
 	// budgetOf locates *budget even through derived contexts.
-	wrapped := context.WithValue(b, struct{}{}, "x")
+	type testCtxKey struct{}
+	wrapped := context.WithValue(b, testCtxKey{}, "x")
 	if got := budgetOf(wrapped); got != b {
 		t.Fatalf("budgetOf(wrapped) = %v, want %v", got, b)
 	}
