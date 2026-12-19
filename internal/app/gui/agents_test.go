@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -209,6 +210,56 @@ func TestProfileEffortRoundTrip(t *testing.T) {
 	}
 	if xp := got["codex"].Profiles[0]; xp.Model != "gpt-6.2-sol" || xp.Effort != "ultra" {
 		t.Fatalf("codex profile = %+v", xp)
+	}
+}
+
+func TestProfileCardLayoutWithoutCatalog(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(&config.Config{Agents: map[string]agentspec.Agent{
+		"agy": {Profiles: []agentspec.Profile{{Name: "implementer", Model: "gemini-4-neon", Effort: "high"}}},
+	}}, "")
+	defer m.shutdown()
+	var profile agentDraft
+	for _, row := range signal.Peek(m.settings.AgentDraft) {
+		if row.Agent == "agy" && row.IsProfile {
+			profile = row
+		}
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return profileCard(m, profile, ggui.TextStyle{})
+	}, ggui.Sz(662, 700))
+	defer p.Close()
+	p.Frame()
+	rect := func(format string) ggui.Rect {
+		t.Helper()
+		name := Tf(format, "agy:implementer")
+		n, ok := p.Find(name)
+		if !ok {
+			t.Fatalf("missing %q", name)
+		}
+		return n.Rect
+	}
+	// Without a catalog the model is a text field next to two selects.
+	model := rect("%s model")
+	for _, field := range []string{"%s effort", "%s permission"} {
+		if r := rect(field); r.Origin.Y != model.Origin.Y || r.Size.H != model.Size.H {
+			t.Errorf("%s misaligned: %+v vs model %+v", field, r, model)
+		}
+	}
+	sandbox := rect("%s sandbox")
+	meta := rect("%s allow meta prompts")
+	servers := rect("%s chooses its MCP servers")
+	advanced := rect("%s advanced options")
+	if meta.Origin.X+meta.Size.W != servers.Origin.X+servers.Size.W {
+		t.Errorf("switches misaligned: %+v vs %+v", meta, servers)
+	}
+	step := servers.Center().Y - meta.Center().Y
+	// The tools row sits between sandbox and execution. Hidden optional
+	// sections should not reserve extra gaps before the sandbox.
+	if math.Abs(meta.Center().Y-sandbox.Center().Y-2*step) > 0.5 ||
+		math.Abs(advanced.Center().Y-servers.Center().Y-step) > 0.5 ||
+		sandbox.Center().Y-model.Center().Y > step {
+		t.Errorf("uneven row spacing: model=%v sandbox=%v execution=%v servers=%v advanced=%v", model, sandbox, meta, servers, advanced)
 	}
 }
 

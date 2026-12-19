@@ -1358,7 +1358,7 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 	})
 	children = append(children, ggui.View(signInNote, func(note string) ggui.Widget {
 		if note == "" {
-			return widget.EmptyBox()
+			return nil
 		}
 		return widget.Box(widget.Row(
 			icon("info").Size(14).Color(skin.Muted),
@@ -1372,7 +1372,7 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 		d := m.agentRow(a.ID)
 		spec, err := draftLaunchSpec(d)
 		if err != nil || !spec.IsRemoteACP() || spec.ACP == nil {
-			return widget.EmptyBox()
+			return nil
 		}
 		tBadge := acpTransportBadge(spec.ACP.Transport)
 		ep := redactEndpointForDisplay(spec.ACP.Endpoint)
@@ -1406,7 +1406,7 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 	})
 	children = append(children, ggui.View(syncConflict, func(msg string) ggui.Widget {
 		if msg == "" {
-			return widget.EmptyBox()
+			return nil
 		}
 		return widget.Box(widget.Row(
 			icon("shield-alert").Size(14).Color(skin.DotWaiting),
@@ -1567,7 +1567,7 @@ func profileCardWithState(m *model, p agentDraft, mono ggui.TextStyle, advancedO
 	head := widget.Row(
 		icon("layers").Size(14).Color(skin.Muted),
 		muted(widget.Text(p.Agent+":").Size(13).Style(mono)),
-		widget.Box(nameField).Width(180),
+		widget.Box(nameField).Size(180, agentControlHeight),
 		widget.Spacer(),
 		ui.ButtonWith(icon("trash-2").Size(14), func(ggui.UI) { m.removeAgentRow(id) }).Ghost().Pad(6).Radius(6).
 			Name(Tf("Remove %s", target)),
@@ -1737,29 +1737,42 @@ func advancedOptionsSection(m *model, rowDraft agentDraft, target string, mono g
 		).Stretch()
 	})
 
-	return widget.Box(widget.Column(head, body).Stretch()).
+	return widget.Box(widget.Column(widget.Box(head).Height(agentControlHeight+2*agentSettingPad), body).Stretch()).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8)
+}
+
+const (
+	agentControlHeight = 40
+	agentSettingPad    = 6
+	agentOptionWidth   = 180
+)
+
+func agentSettingRow(items ...ggui.Widget) ggui.Widget {
+	return widget.Box(widget.Row(items...).Gap(10).Align(widget.AlignCenter)).Height(agentControlHeight)
+}
+
+func agentSettingCard(rows ...ggui.Widget) ggui.Widget {
+	return widget.Box(widget.Column(rows...).Gap(8).Stretch()).
+		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(agentSettingPad, 12)
 }
 
 func fastModeSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		caps := draftAgentLaunchCaps(m.sessions.conn(), m.sessions.nodes(), signal.Get(m.settings.AgentDraft), agentName)
 		if caps&protocol.CapLaunchFastFlag == 0 {
-			return widget.EmptyBox()
+			return nil
 		}
 		fastBind := m.agentField(id, func(d *agentDraft) *string { return &d.Fast })
 		fastCtrl := ui.Select(fastBind).Options([]string{"", "on", "off"}).Format(func(s string) string {
 			return fastOptionLabel(s, isProfile)
 		}).Name(Tf("%s fast mode", target))
-		row := widget.Row(
+		return agentSettingCard(widget.Row(
 			widget.Expanded(widget.Column(
 				widget.Text(T("Fast mode")).Size(12.5).Weight(ggui.WeightMedium),
 				muted(widget.Text(T("Start sessions with fast mode enabled or disabled, over the agent's default.")).Size(11.5)),
 			).Gap(2).Stretch()),
-			widget.Box(fastCtrl).Width(164),
-		).Gap(10).Align(widget.AlignCenter)
-		return widget.Box(row).
-			Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+			widget.Box(fastCtrl).Size(200, agentControlHeight),
+		).Gap(10).Align(widget.AlignCenter))
 	})
 }
 
@@ -1789,7 +1802,7 @@ func claudeSettingsSection(m *model, id int, agentName, target string, isProfile
 		hasAgentsMD := caps&protocol.CapAgentsMDFallback != 0
 		hasAutoMemory := caps&protocol.CapAutoMemory != 0
 		if !hasCommitSig && !hasAgentsMD && !hasAutoMemory {
-			return widget.EmptyBox()
+			return nil
 		}
 		items := []ggui.Widget{
 			widget.Text(T("Claude settings")).Size(12).Weight(ggui.WeightSemibold).Color(skin.Muted),
@@ -1812,7 +1825,7 @@ func claudeSettingsSection(m *model, id int, agentName, target string, isProfile
 				desc = T("Read AGENTS.md as project instructions when no CLAUDE.md is present. Inherits from the agent by default.")
 				ctrl = widget.Box(ui.Select(m.agentField(id, func(d *agentDraft) *string { return &d.ClaudeAgentsMDFallback })).
 					Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
-					Name(Tf("%s AGENTS.md fallback", target))).Width(164)
+					Name(Tf("%s AGENTS.md fallback", target))).Width(200)
 			} else {
 				bind := ggui.Bind(func(read ggui.Read) bool {
 					return m.agentRow(id).ClaudeAgentsMDFallback != "off"
@@ -1842,7 +1855,7 @@ func claudeSettingsSection(m *model, id int, agentName, target string, isProfile
 				desc = T("Allow Claude to automatically save project memories across sessions. Inherits from the agent by default.")
 				ctrl = widget.Box(ui.Select(m.agentField(id, func(d *agentDraft) *string { return &d.ClaudeAutoMemory })).
 					Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
-					Name(Tf("%s auto memory", target))).Width(164)
+					Name(Tf("%s auto memory", target))).Width(200)
 			} else {
 				bind := ggui.Bind(func(read ggui.Read) bool {
 					return m.agentRow(id).ClaudeAutoMemory != "off"
@@ -1908,7 +1921,7 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 		head = widget.Row(
 			widget.Shrinkable(hintedLabel(label, T("Applies to new OMP sessions. Existing sessions keep their protocol."))),
 			widget.Spacer(),
-			widget.Box(protoSelect).Width(200),
+			widget.Box(protoSelect).Size(200, agentControlHeight),
 		).Gap(10).Align(widget.AlignCenter)
 	} else {
 		protoBind := ggui.Bind(func(read ggui.Read) string {
@@ -1939,7 +1952,7 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 		head = widget.Row(
 			widget.Shrinkable(hintedLabel(T("Protocol"), T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio or an HTTP, WebSocket, or Unix endpoint."))),
 			widget.Spacer(),
-			widget.Box(protoSelect).Width(200),
+			widget.Box(protoSelect).Size(200, agentControlHeight),
 		).Gap(10).Align(widget.AlignCenter)
 	}
 
@@ -1948,7 +1961,7 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 	})
 	acpDetails := ggui.View(isACP, func(show bool) ggui.Widget {
 		if !show {
-			return widget.EmptyBox()
+			return nil
 		}
 
 		transportBind := ggui.Bind(func(read ggui.Read) string {
@@ -1995,7 +2008,7 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 		})
 		endpointSection := ggui.View(transportState, func(t string) ggui.Widget {
 			if t == "" {
-				return widget.EmptyBox()
+				return nil
 			}
 			endpointField := compactField(
 				T("ACP endpoint"),
@@ -2085,8 +2098,7 @@ func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) gg
 		).Gap(8).Stretch()
 	})
 
-	return widget.Box(widget.Column(head, acpDetails).Gap(8).Stretch()).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	return agentSettingCard(head, acpDetails)
 }
 
 // sandboxOptionLabel names a Sandbox choice.
@@ -2126,22 +2138,21 @@ func sandboxSection(m *model, id int, target string, isProfile bool) ggui.Widget
 	})
 	warnBanner := ggui.View(unconfinable, func(show bool) ggui.Widget {
 		if !show {
-			return widget.EmptyBox()
+			return nil
 		}
 		return widget.Box(widget.Row(
 			icon("shield-alert").Size(14).Color(skin.DotWaiting),
 			widget.Expanded(widget.Text(T("A sandbox cannot confine an endpoint-only ACP agent because Mako does not start a local process for it. Choose Off or add a local command.")).Size(11.5).Color(skin.DotWaiting)),
 		).Gap(8).Align(widget.AlignStart)).Fill(skin.Surface1).Border(1, skin.DotWaiting).Radius(6).Pad(8, 10)
 	})
-	return widget.Box(widget.Column(
-		widget.Row(
+	return agentSettingCard(
+		agentSettingRow(
 			widget.Shrinkable(hintedLabel(T("Workspace sandbox"), T("Run sessions in an OS sandbox that lets them write to their project but not to Mako's settings, git hooks, or agent settings, which would run code outside it. The agent keeps its own settings and sign-in for sandboxed sessions. With the SSH agent, sessions can also sign in to SSH hosts and push to git remotes over SSH, where what they run is outside the sandbox. A session keeps the sandbox it started in. macOS only: elsewhere, sandboxed sessions do not start."))),
 			widget.Spacer(),
-			widget.Box(choose).Width(156),
-		).Gap(10).Align(widget.AlignCenter),
+			widget.Box(choose).Size(240, agentControlHeight),
+		),
 		warnBanner,
-	).Gap(8).Stretch()).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	)
 }
 
 // dashedUnderlined paints a subtle dashed rule beneath its child, signaling
@@ -2228,12 +2239,11 @@ func mcpModeSection(m *model, id int, target string, isProfile bool) ggui.Widget
 	if isProfile {
 		hint = T("Choose how Mako provides its built-in MCP tools to this profile's sessions. Inherit follows the agent setting; Tools exposes discrete MCP tools; Hybrid exposes both tools and Code Mode; Code exposes only Code Mode (search_mako_api + run_mako_script).")
 	}
-	return widget.Box(widget.Row(
+	return agentSettingCard(agentSettingRow(
 		widget.Shrinkable(hintedLabel(T("Mako tools"), hint)),
 		widget.Spacer(),
 		choose,
-	).Gap(10).Align(widget.AlignCenter)).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	))
 }
 
 func executionSwitches(m *model, id int, target string, isProfile bool) ggui.Widget {
@@ -2253,14 +2263,13 @@ func executionSwitches(m *model, id int, target string, isProfile bool) ggui.Wid
 		ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.AllowMetaPrompt }), "").
 			Name(Tf("%s allow meta prompts", target)),
 	).Gap(8).Align(widget.AlignCenter)
-	return widget.Box(widget.Row(
+	return agentSettingCard(agentSettingRow(
 		widget.Text(T("Allow execution")).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
 		widget.Spacer(),
 		agentItem,
 		widget.Box(vline()).Height(16),
 		metaItem,
-	).Gap(12).Align(widget.AlignCenter)).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	))
 }
 
 // mcpServerIDs are the MCP servers this node has: the built-in mako server,
@@ -2310,7 +2319,7 @@ func profileServers(m *model, id int, name string) ggui.Widget {
 			}
 		}
 		if len(ids) == 0 {
-			return widget.EmptyBox()
+			return nil
 		}
 		pick := ggui.Bind(func(read ggui.Read) bool { return draft().PickServers }, func(turn ggui.UI, v bool) {
 			update(func(d *agentDraft) {
@@ -2331,10 +2340,10 @@ func profileServers(m *model, id int, name string) ggui.Widget {
 		if d.PickServers {
 			hint = T("Only the servers ticked, even one turned off for the node.")
 		}
-		rows := []ggui.Widget{widget.Row(
-			widget.Expanded(ui.Tooltip(widget.Text(T("Choose its MCP servers")).Size(12).Color(skin.Muted), hint)),
+		rows := []ggui.Widget{agentSettingRow(
+			widget.Expanded(hintedLabel(T("Choose its MCP servers"), hint)),
 			ui.Switch(pick, "").Name(Tf("%s chooses its MCP servers", name)),
-		).Gap(8).Align(widget.AlignCenter)}
+		)}
 		if d.PickServers {
 			boxes := make([]ggui.Widget, 0, len(ids))
 			for _, s := range ids {
@@ -2352,7 +2361,7 @@ func profileServers(m *model, id int, name string) ggui.Widget {
 			}
 			rows = append(rows, widget.Column(boxes...).Gap(8).Stretch())
 		}
-		return widget.Column(rows...).Gap(8).Stretch()
+		return agentSettingCard(rows...)
 	})
 }
 
@@ -2709,7 +2718,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 	fieldCol := func(labelWidget, ctrl ggui.Widget) ggui.Widget {
 		return widget.Column(
 			widget.Box(labelWidget).Height(20),
-			ctrl,
+			widget.Box(ctrl).Height(agentControlHeight),
 		).Gap(4).Stretch()
 	}
 
@@ -2720,14 +2729,14 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 		hasYolo := driverYolo || isACP
 		hasPerm := len(permModes) > 0 || hasYolo
 		if !hasModel && !hasEffort && !hasPerm {
-			return widget.EmptyBox()
+			return nil
 		}
 		catalog := signal.Get(m.settings.AgentCatalogs)[rowDraft.Agent]
 		loading := signal.Get(m.settings.AgentCatalogLoading)[rowDraft.Agent]
 		draftRows := signal.Get(m.settings.AgentDraft)
 		row := m.agentRow(rowDraft.ID)
 		if row.ID == 0 {
-			return widget.EmptyBox()
+			return nil
 		}
 		var savedAgents map[string]agentspec.Agent
 		if m.cfg != nil {
@@ -2858,7 +2867,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 			if isACP && len(efforts) == 0 {
 				effortBind := m.agentField(rowDraft.ID, func(d *agentDraft) *string { return &d.Effort })
 				effortCtrl := ui.TextField(effortBind).Style(mono).Placeholder(defaultLabel).Name(Tf("%s effort", target))
-				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(132))
+				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(agentOptionWidth))
 			} else if len(efforts) > 0 || row.Effort != "" {
 				options := append([]string{""}, efforts...)
 				if row.Effort != "" && !slices.Contains(options, row.Effort) {
@@ -2871,7 +2880,7 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 					}
 					return capitalized(s)
 				}).Name(Tf("%s effort", target))
-				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(132))
+				cols = append(cols, widget.Box(fieldCol(effortLabel, effortCtrl)).Width(agentOptionWidth))
 			}
 		}
 
@@ -2897,11 +2906,11 @@ func modelEffortPermissionRow(m *model, rowDraft agentDraft, target string, mono
 				return permissionOptionLabel(s, isProfile)
 			}).Name(Tf("%s permission", target))
 			permLabel := widget.Row(ui.Tooltip(widget.Text(T("Permission")).Size(12).Color(skin.Muted), permHint)).Align(widget.AlignCenter)
-			cols = append(cols, widget.Box(fieldCol(permLabel, permCtrl)).Width(156))
+			cols = append(cols, widget.Box(fieldCol(permLabel, permCtrl)).Width(agentOptionWidth))
 		}
 
 		if len(cols) == 0 {
-			return widget.EmptyBox()
+			return nil
 		}
 		topRow := widget.Row(cols...).Gap(10).Align(widget.AlignStart)
 		if isAgyOrchestrator {
