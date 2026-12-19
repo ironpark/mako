@@ -2,6 +2,24 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.30.0] — 2026-12-19
+
+### Before upgrading
+
+- If you still use v1 prompt templates or plugins, run `mako meta migrate` or `mako plugins migrate` with v0.29.0 before upgrading. This release removes both commands and the built-in `migrate` meta prompt.
+
+### Chat and agents
+
+- Adjust the font size of conversations and the message box under Appearance → Interface. The setting leaves terminal text and the rest of the interface unchanged.
+- See the active model and reasoning effort in chat, and choose planner and executor models for agy Orchestrator.
+- Agent and profile settings now align fields and switches and collapse unused space when options are hidden.
+- Review requests to save meta prompts or change the layout in approval cards while the session continues.
+
+### Code Mode and JavaScript
+
+- Run Code Mode scripts from files, chain operations with pipeline helpers and search multiple API namespaces together.
+- Adjust JavaScript runtime limits and clear the compiled script cache in Developer settings.
+
 ## [v0.29.0] — 2026-12-19
 
 ### Android
@@ -123,7 +141,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.30.0...HEAD
+[v0.30.0]: https://github.com/ironpark/mako/releases/tag/v0.30.0
 [v0.29.0]: https://github.com/ironpark/mako/releases/tag/v0.29.0
 [v0.28.2]: https://github.com/ironpark/mako/releases/tag/v0.28.2
 [v0.28.1]: https://github.com/ironpark/mako/releases/tag/v0.28.1
