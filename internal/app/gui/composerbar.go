@@ -71,7 +71,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		orchPlanner := u.GetOrchestratorPlanner()
 		orchExecutor := u.GetOrchestratorExecutor()
-		if agentName == "agy" && (orchPlanner == "" || orchExecutor == "") {
+		if _, ok := registry.As[agent.OrchestratorSettingsReader](agentName); ok && (orchPlanner == "" || orchExecutor == "") {
 			caps := launchCapsFor(conn, m.sessions.peekNodes(), m.cfg, s.GetNodeId(), agentspec.Target(agentName, s.GetProfile()))
 			if orchPlanner == "" {
 				orchPlanner = caps.defaultOrchPlanner
@@ -122,9 +122,10 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 				}
 			}
 		}
-		isAgyOrch := r.agent == "agy" && agy.IsOrchestratorModel(r.model)
+		_, canSetOrchestrator := registry.As[agent.OrchestratorSetter](r.agent)
+		isOrchestrator := canSetOrchestrator && agy.IsOrchestratorModel(r.model)
 		efforts := r.controls.GetEfforts()
-		if isAgyOrch {
+		if isOrchestrator {
 			efforts = nil
 		} else if len(efforts) > 0 && r.model != "" && len(r.catalog) > 0 {
 			if cm := matchCatalogModel(r.model, r.catalog); cm != nil {
@@ -176,7 +177,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			items = append(items, w)
 		}
 		items = append(items, skills)
-		if isAgyOrch {
+		if isOrchestrator {
 			orchChip := composerChip("git-fork", orchestratorChipSummary(r.orchPlanner, r.orchExecutor, r.catalog), true)
 			orchTrigger := ui.Tooltip(orchChip, orchestratorRoleTooltip(r.orchPlanner, r.orchExecutor, r.catalog))
 			orchPop := orchestratorRolesPopover(

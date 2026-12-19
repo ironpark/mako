@@ -13,7 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/sys/qnggcache"
+	cachedisk "github.com/ironpark/mako/internal/sys/qnggcache/disk"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
@@ -195,7 +195,7 @@ func jsRuntimeSettingsCard(m *model) ggui.Widget {
 	cacheBusy := ggui.State(false)
 	measureCache := func() {
 		signal.Async(func() (int64, error) {
-			return qnggcache.Size(cacheDir), nil
+			return cachedisk.Size(cacheDir), nil
 		}, func(n int64, _ error) {
 			signal.Set(cacheSize, n)
 		})
@@ -213,7 +213,7 @@ func jsRuntimeSettingsCard(m *model) ggui.Widget {
 		signal.Set(errMsg, "")
 		signal.Set(infoMsg, "")
 		signal.Async(func() (int64, error) {
-			return qnggcache.Clear(cacheDir)
+			return cachedisk.Clear(cacheDir)
 		}, func(freed int64, err error) {
 			signal.Set(cacheBusy, false)
 			measureCache()

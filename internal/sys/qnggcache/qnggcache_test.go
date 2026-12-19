@@ -4,12 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ironpark/mako/internal/sys/qnggcache/disk"
 )
 
 func TestGetSizeEvictAndClear(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "_qngg")
 
-	if got := Size(dir); got != 0 {
+	if got := disk.Size(dir); got != 0 {
 		t.Fatalf("Size(missing) = %d, want 0", got)
 	}
 	c1, err := Get(dir)
@@ -21,7 +23,7 @@ func TestGetSizeEvictAndClear(t *testing.T) {
 	if err := os.WriteFile(art, make([]byte, 4096), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if sz := Size(dir); sz < 4096 {
+	if sz := disk.Size(dir); sz < 4096 {
 		t.Fatalf("Size = %d, want >= 4096", sz)
 	}
 
@@ -38,14 +40,14 @@ func TestGetSizeEvictAndClear(t *testing.T) {
 	}
 
 	// Clear deletes disk artifacts and reports freed bytes.
-	freed, err := Clear(dir)
+	freed, err := disk.Clear(dir)
 	if err != nil {
 		t.Fatalf("Clear: %v", err)
 	}
 	if freed < 4096 {
 		t.Fatalf("freed = %d, want >= 4096", freed)
 	}
-	if sz := Size(dir); sz != 0 {
+	if sz := disk.Size(dir); sz != 0 {
 		t.Fatalf("Size after Clear = %d, want 0", sz)
 	}
 

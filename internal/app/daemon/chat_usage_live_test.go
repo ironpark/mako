@@ -146,9 +146,9 @@ func TestAgentInfoReflectsNativeDefaultModelChanges(t *testing.T) {
 	cfg := config.Default()
 	cfg.IsolateHome = false
 	cfg.Agents = map[string]agentspec.Agent{
-		"claude": {Command: []string{"claude"}},
-		"codex":  {Command: []string{"codex"}},
-		"agy":    {Command: []string{"agy"}},
+		"claude": {Enabled: new(true), Command: []string{"claude"}},
+		"codex":  {Enabled: new(true), Command: []string{"codex"}},
+		"agy":    {Enabled: new(true), Command: []string{"agy"}},
 	}
 	d := New(cfg, slog.New(slog.DiscardHandler))
 

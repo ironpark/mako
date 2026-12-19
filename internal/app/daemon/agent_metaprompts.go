@@ -24,10 +24,7 @@ const (
 	metaPromptAskFor = 10 * time.Minute
 )
 
-var (
-	errMetaPromptNoWindow = errors.New("no Mako window is open to approve saving the meta prompt; nothing was saved")
-	errMetaPromptDeclined = errors.New("the user declined to save the meta prompt")
-)
+var errMetaPromptNoWindow = errors.New("no Mako window is open to approve saving the meta prompt; nothing was saved")
 
 type saveMetaPromptArgs struct {
 	Name    string `json:"name" jsonschema:"The meta prompt's name, called as //name: ASCII letters, digits, . _ and -, beginning with a letter or digit, at most 64 characters."`

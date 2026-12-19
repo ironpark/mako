@@ -17,8 +17,6 @@ import (
 )
 
 const (
-	hostWallTimeout = 5 * time.Minute
-
 	// MaxUseDepth bounds nested {@use} / mako.use meta prompt calls.
 	MaxUseDepth = 4
 

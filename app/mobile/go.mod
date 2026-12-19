@@ -3,7 +3,7 @@ module github.com/ironpark/mako/app/mobile
 go 1.27.4
 
 require (
-	github.com/ironpark/homun v0.11.0
+	github.com/ironpark/homun v0.11.1
 	github.com/ironpark/mako v0.0.0
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca
 )

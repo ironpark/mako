@@ -86,7 +86,7 @@ args:
 			t.Fatalf("unexpected saved item: %+v", saved.GetItem())
 		}
 
-		// Verify ListMetaPrompts includes user item and builtins (meta, migrate, plugin).
+		// Verify ListMetaPrompts includes user item and builtins (meta, plugin).
 		list, err := c.ListMetaPrompts(ctx, &protocol.ListMetaPrompts{
 			ProjectDir:     repoDir,
 			IncludeContent: true,
@@ -98,7 +98,7 @@ args:
 		for _, it := range list.GetItems() {
 			found[it.GetName()] = it.GetScope()
 		}
-		if found["shared-scope"] != "user" || found["meta"] != "builtin" || found["migrate"] != "builtin" || found["plugin"] != "builtin" {
+		if found["shared-scope"] != "user" || found["meta"] != "builtin" || found["plugin"] != "builtin" {
 			t.Fatalf("unexpected resolved scopes: %+v", found)
 		}
 
@@ -141,7 +141,7 @@ args:
 			t.Fatalf("SaveMetaPrompt(user helper-item): %v", err)
 		}
 
-		parentSrc := "---\ndescription: Parent composer\nargs:\n  - name: subject\n    type: string\n    required: true\n---\nTOP: {@use helper-item item=subject} | BUILTIN: {@use migrate kind=\"meta-prompt\" target=subject}"
+		parentSrc := "---\ndescription: Parent composer\nargs:\n  - name: subject\n    type: string\n    required: true\n---\nTOP: {@use helper-item item=subject} | BUILTIN: {@use meta text=subject}"
 		if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
 			Name:    "compose-parent",
 			Scope:   "user",
@@ -163,8 +163,8 @@ args:
 		if !strings.Contains(ev1.GetOutput(), "TOP: USER-HELPER(alpha)") {
 			t.Fatalf("expected user helper output, got:\n%s", ev1.GetOutput())
 		}
-		if !strings.Contains(ev1.GetOutput(), "Focus specifically on target: `alpha`.") {
-			t.Fatalf("expected builtin migrate output via {@use}, got:\n%s", ev1.GetOutput())
+		if !strings.Contains(ev1.GetOutput(), "The description:\n\nalpha") {
+			t.Fatalf("expected builtin meta output via {@use}, got:\n%s", ev1.GetOutput())
 		}
 
 		// Add a static project-scoped override for helper-item (project > user).

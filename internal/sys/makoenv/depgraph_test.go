@@ -142,13 +142,6 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
-			target: "github.com/ironpark/mako/internal/agent/metaprompt/migrate",
-			forbidden: []string{
-				"github.com/ironpark/qngg",
-				"github.com/ironpark/wasmtime-pure-go",
-			},
-		},
-		{
 			target: "github.com/ironpark/mako/internal/app/mobiled",
 			forbidden: []string{
 				"modernc.org/sqlite",
