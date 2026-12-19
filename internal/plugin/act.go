@@ -150,7 +150,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 		if d == nil {
 			return nil, fmt.Errorf("the plugin declares no setting %q", a.GetKey())
 		}
-		if err := p.settings.setScoped(*d, scopeKey, a.GetValue()); err != nil {
+		if err := p.stores.settings.setScoped(*d, scopeKey, a.GetValue()); err != nil {
 			return nil, err
 		}
 		if d.Type != SettingSecret && m.cfg.ConfigSyncChanged != nil {

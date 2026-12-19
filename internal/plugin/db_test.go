@@ -210,16 +210,16 @@ export default {
 	if !ok {
 		t.Fatal("notes plugin missing on node B")
 	}
-	if err := pa.db.syncEnable(context.Background(), scope, "items"); err != nil {
+	if err := pa.stores.db.syncEnable(context.Background(), scope, "items"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pa.db.syncPut(context.Background(), scope, "items", "shared", `{"title":"Hello from A"}`); err != nil {
+	if _, err := pa.stores.db.syncPut(context.Background(), scope, "items", "shared", `{"title":"Hello from A"}`); err != nil {
 		t.Fatal(err)
 	}
-	if err := pb.db.syncEnable(context.Background(), scope, "items"); err != nil {
+	if err := pb.stores.db.syncEnable(context.Background(), scope, "items"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pb.db.syncPut(context.Background(), scope, "items", "b-only", `{"title":"Hello from B"}`); err != nil {
+	if _, err := pb.stores.db.syncPut(context.Background(), scope, "items", "b-only", `{"title":"Hello from B"}`); err != nil {
 		t.Fatal(err)
 	}
 

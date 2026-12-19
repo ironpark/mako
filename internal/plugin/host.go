@@ -25,7 +25,7 @@ var _ hostapi.Handler = (*host)(nil)
 const maxLogLine = 4 << 10
 
 func (h *host) LogWrite(_ context.Context, req *hostapi.WriteRequest) (*hostapi.WriteResponse, error) {
-	if !h.p.logRate.take() {
+	if !h.p.rates.log.take() {
 		return &hostapi.WriteResponse{}, nil // the rest of the minute's lines are dropped
 	}
 	level := map[string]slog.Level{"debug": slog.LevelDebug, "": slog.LevelInfo, "info": slog.LevelInfo,
@@ -61,7 +61,7 @@ func (h *host) SettingsGetSetting(_ context.Context, req *hostapi.GetSettingRequ
 	if err != nil {
 		return nil, err
 	}
-	set, err := h.p.settings.forHostScoped(d, req.GetScope())
+	set, err := h.p.stores.settings.forHostScoped(d, req.GetScope())
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func (h *host) SettingsListSettings(_ context.Context, req *hostapi.ListSettings
 	out := &hostapi.ListSettingsResponse{}
 	if v := h.p.current(); v != nil {
 		for _, s := range v.man.Settings {
-			set, err := h.p.settings.forHostScoped(s, scopeKey)
+			set, err := h.p.stores.settings.forHostScoped(s, scopeKey)
 			if err != nil {
 				return nil, err
 			}
@@ -87,7 +87,7 @@ func (h *host) SettingsListSettings(_ context.Context, req *hostapi.ListSettings
 }
 
 func (h *host) StorageGetItem(_ context.Context, req *hostapi.GetItemRequest) (*hostapi.GetItemResponse, error) {
-	v, ok, err := h.p.store.getScoped(req.GetScope(), req.GetKey())
+	v, ok, err := h.p.stores.kv.getScoped(req.GetScope(), req.GetKey())
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (h *host) StorageGetItem(_ context.Context, req *hostapi.GetItemRequest) (*
 }
 
 func (h *host) StorageSetItem(_ context.Context, req *hostapi.SetItemRequest) (*hostapi.SetItemResponse, error) {
-	used, err := h.p.store.setScoped(req.GetScope(), req.GetKey(), req.GetValue())
+	used, err := h.p.stores.kv.setScoped(req.GetScope(), req.GetKey(), req.GetValue())
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (h *host) StorageSetItem(_ context.Context, req *hostapi.SetItemRequest) (*
 }
 
 func (h *host) StorageDeleteItem(_ context.Context, req *hostapi.DeleteItemRequest) (*hostapi.DeleteItemResponse, error) {
-	found, err := h.p.store.delScoped(req.GetScope(), req.GetKey())
+	found, err := h.p.stores.kv.delScoped(req.GetScope(), req.GetKey())
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (h *host) StorageDeleteItem(_ context.Context, req *hostapi.DeleteItemReque
 }
 
 func (h *host) StorageListKeys(_ context.Context, req *hostapi.ListKeysRequest) (*hostapi.ListKeysResponse, error) {
-	keys, err := h.p.store.keysScoped(req.GetScope(), req.GetPrefix())
+	keys, err := h.p.stores.kv.keysScoped(req.GetScope(), req.GetPrefix())
 	if err != nil {
 		return nil, err
 	}
@@ -222,12 +222,12 @@ func (h *host) MeshListSessions(context.Context, *hostapi.MeshServiceListSession
 }
 
 func (h *host) HttpFetch(ctx context.Context, req *hostapi.FetchRequest) (*hostapi.FetchResponse, error) {
-	return h.p.m.net.fetch(ctx, h.p.id, pluginGrants{p: h.p}, h.p.netRate, req)
+	return h.p.m.net.fetch(ctx, h.p.id, pluginGrants{p: h.p}, h.p.rates.net, req)
 }
 
 // secretKey is the vault's name of a secret the plugin names, checked.
 func (h *host) secretKey(name string) (string, error) {
-	if ok, retry := h.p.secRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.secrets.takeWithRetry(); !ok {
 		return "", rateLimited(retry, fmt.Sprintf("the plugin called secrets more than %d times a minute", secretsPerMinute))
 	}
 	if !secretName.MatchString(name) {
@@ -241,7 +241,7 @@ func (h *host) SecretsGetSecret(_ context.Context, req *hostapi.GetSecretRequest
 	if err != nil {
 		return nil, err
 	}
-	v, ok, err := h.p.vault.get(key)
+	v, ok, err := h.p.stores.vault.get(key)
 	if err != nil {
 		return nil, err
 	}
@@ -256,10 +256,10 @@ func (h *host) SecretsSetSecret(_ context.Context, req *hostapi.SetSecretRequest
 	if err := checkSecret("a secret", req.GetValue()); err != nil {
 		return nil, err
 	}
-	if !h.p.vault.has(key) && len(h.p.vault.list(vaultSecret)) >= maxSecrets {
+	if !h.p.stores.vault.has(key) && len(h.p.stores.vault.list(vaultSecret)) >= maxSecrets {
 		return nil, fmt.Errorf("the plugin keeps %d secrets, its most", maxSecrets)
 	}
-	if err := h.p.vault.set(key, req.GetValue()); err != nil {
+	if err := h.p.stores.vault.set(key, req.GetValue()); err != nil {
 		return nil, err
 	}
 	return &hostapi.SetSecretResponse{}, nil
@@ -270,7 +270,7 @@ func (h *host) SecretsDeleteSecret(_ context.Context, req *hostapi.DeleteSecretR
 	if err != nil {
 		return nil, err
 	}
-	found, err := h.p.vault.del(key)
+	found, err := h.p.stores.vault.del(key)
 	if err != nil {
 		return nil, err
 	}
@@ -278,14 +278,14 @@ func (h *host) SecretsDeleteSecret(_ context.Context, req *hostapi.DeleteSecretR
 }
 
 func (h *host) SecretsListSecrets(context.Context, *hostapi.ListSecretsRequest) (*hostapi.ListSecretsResponse, error) {
-	if ok, retry := h.p.secRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.secrets.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called secrets more than %d times a minute", secretsPerMinute))
 	}
-	return &hostapi.ListSecretsResponse{Names: h.p.vault.list(vaultSecret)}, nil
+	return &hostapi.ListSecretsResponse{Names: h.p.stores.vault.list(vaultSecret)}, nil
 }
 
 func (h *host) checkDBRate() error {
-	if ok, retry := h.p.dbRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.db.takeWithRetry(); !ok {
 		return rateLimited(retry, fmt.Sprintf("the plugin called db more than %d times a minute", dbOpsPerMinute))
 	}
 	return nil
@@ -295,35 +295,35 @@ func (h *host) DbQuery(ctx context.Context, req *hostapi.QueryRequest) (*hostapi
 	if err := h.checkDBRate(); err != nil {
 		return nil, err
 	}
-	return h.p.db.query(ctx, req.GetScope(), req.GetSql(), req.GetParamsJson())
+	return h.p.stores.db.query(ctx, req.GetScope(), req.GetSql(), req.GetParamsJson())
 }
 
 func (h *host) DbExec(ctx context.Context, req *hostapi.ExecRequest) (*hostapi.ExecResponse, error) {
 	if err := h.checkDBRate(); err != nil {
 		return nil, err
 	}
-	return h.p.db.exec(ctx, req.GetScope(), req.GetSql(), req.GetParamsJson())
+	return h.p.stores.db.exec(ctx, req.GetScope(), req.GetSql(), req.GetParamsJson())
 }
 
 func (h *host) DbBatch(ctx context.Context, req *hostapi.BatchRequest) (*hostapi.BatchResponse, error) {
 	if err := h.checkDBRate(); err != nil {
 		return nil, err
 	}
-	return h.p.db.batch(ctx, req.GetScope(), req.GetStatements())
+	return h.p.stores.db.batch(ctx, req.GetScope(), req.GetStatements())
 }
 
 func (h *host) DbStats(ctx context.Context, req *hostapi.StatsRequest) (*hostapi.StatsResponse, error) {
 	if err := h.checkDBRate(); err != nil {
 		return nil, err
 	}
-	return h.p.db.stats(ctx, req.GetScope())
+	return h.p.stores.db.stats(ctx, req.GetScope())
 }
 
 func (h *host) DbSyncEnable(ctx context.Context, req *hostapi.SyncEnableRequest) (*hostapi.SyncEnableResponse, error) {
 	if err := h.checkDBRate(); err != nil {
 		return nil, err
 	}
-	if err := h.p.db.syncEnable(ctx, req.GetScope(), req.GetTable()); err != nil {
+	if err := h.p.stores.db.syncEnable(ctx, req.GetScope(), req.GetTable()); err != nil {
 		return nil, err
 	}
 	return &hostapi.SyncEnableResponse{Table: req.GetTable()}, nil
@@ -333,7 +333,7 @@ func (h *host) DbSyncPut(ctx context.Context, req *hostapi.SyncPutRequest) (*hos
 	if err := h.checkDBRate(); err != nil {
 		return nil, err
 	}
-	ts, err := h.p.db.syncPut(ctx, req.GetScope(), req.GetTable(), req.GetId(), req.GetDocJson())
+	ts, err := h.p.stores.db.syncPut(ctx, req.GetScope(), req.GetTable(), req.GetId(), req.GetDocJson())
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +344,7 @@ func (h *host) DbSyncDelete(ctx context.Context, req *hostapi.SyncDeleteRequest)
 	if err := h.checkDBRate(); err != nil {
 		return nil, err
 	}
-	del, err := h.p.db.syncDelete(ctx, req.GetScope(), req.GetTable(), req.GetId())
+	del, err := h.p.stores.db.syncDelete(ctx, req.GetScope(), req.GetTable(), req.GetId())
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +352,7 @@ func (h *host) DbSyncDelete(ctx context.Context, req *hostapi.SyncDeleteRequest)
 }
 
 func (h *host) checkDatafsRate() error {
-	if ok, retry := h.p.datafsRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.datafs.takeWithRetry(); !ok {
 		return rateLimited(retry, fmt.Sprintf("the plugin called datafs more than %d times a minute", datafsOpsPerMinute))
 	}
 	return nil
@@ -362,35 +362,35 @@ func (h *host) DatafsReadData(_ context.Context, req *hostapi.ReadDataRequest) (
 	if err := h.checkDatafsRate(); err != nil {
 		return nil, err
 	}
-	return h.p.datafs.read(req.GetScope(), req.GetPath(), req.GetOffset(), req.GetLength())
+	return h.p.stores.datafs.read(req.GetScope(), req.GetPath(), req.GetOffset(), req.GetLength())
 }
 
 func (h *host) DatafsWriteData(_ context.Context, req *hostapi.WriteDataRequest) (*hostapi.WriteDataResponse, error) {
 	if err := h.checkDatafsRate(); err != nil {
 		return nil, err
 	}
-	return h.p.datafs.write(req.GetScope(), req.GetPath(), req.GetText(), req.GetData(), req.GetMakeDirs())
+	return h.p.stores.datafs.write(req.GetScope(), req.GetPath(), req.GetText(), req.GetData(), req.GetMakeDirs())
 }
 
 func (h *host) DatafsListData(_ context.Context, req *hostapi.ListDataRequest) (*hostapi.ListDataResponse, error) {
 	if err := h.checkDatafsRate(); err != nil {
 		return nil, err
 	}
-	return h.p.datafs.list(req.GetScope(), req.GetPath(), req.GetRecursive())
+	return h.p.stores.datafs.list(req.GetScope(), req.GetPath(), req.GetRecursive())
 }
 
 func (h *host) DatafsStatData(_ context.Context, req *hostapi.StatDataRequest) (*hostapi.StatDataResponse, error) {
 	if err := h.checkDatafsRate(); err != nil {
 		return nil, err
 	}
-	return h.p.datafs.stat(req.GetScope(), req.GetPath())
+	return h.p.stores.datafs.stat(req.GetScope(), req.GetPath())
 }
 
 func (h *host) DatafsMkdirData(_ context.Context, req *hostapi.MkdirDataRequest) (*hostapi.MkdirDataResponse, error) {
 	if err := h.checkDatafsRate(); err != nil {
 		return nil, err
 	}
-	if err := h.p.datafs.mkdir(req.GetScope(), req.GetPath()); err != nil {
+	if err := h.p.stores.datafs.mkdir(req.GetScope(), req.GetPath()); err != nil {
 		return nil, err
 	}
 	return &hostapi.MkdirDataResponse{}, nil
@@ -400,7 +400,7 @@ func (h *host) DatafsDeleteData(_ context.Context, req *hostapi.DeleteDataReques
 	if err := h.checkDatafsRate(); err != nil {
 		return nil, err
 	}
-	del, err := h.p.datafs.remove(req.GetScope(), req.GetPath(), req.GetRecursive())
+	del, err := h.p.stores.datafs.remove(req.GetScope(), req.GetPath(), req.GetRecursive())
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func (h *host) DatafsMoveData(_ context.Context, req *hostapi.MoveDataRequest) (
 	if err := h.checkDatafsRate(); err != nil {
 		return nil, err
 	}
-	if err := h.p.datafs.move(req.GetScope(), req.GetFromPath(), req.GetToPath(), req.GetMakeDirs()); err != nil {
+	if err := h.p.stores.datafs.move(req.GetScope(), req.GetFromPath(), req.GetToPath(), req.GetMakeDirs()); err != nil {
 		return nil, err
 	}
 	return &hostapi.MoveDataResponse{}, nil
@@ -421,7 +421,7 @@ func (h *host) DatafsDataStats(_ context.Context, req *hostapi.DataStatsRequest)
 	if err := h.checkDatafsRate(); err != nil {
 		return nil, err
 	}
-	return h.p.datafs.stats(req.GetScope())
+	return h.p.stores.datafs.stats(req.GetScope())
 }
 
 func enumText(e fmt.Stringer, prefix string) string {

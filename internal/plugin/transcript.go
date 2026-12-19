@@ -72,7 +72,7 @@ func cut(s string, n int) (string, bool) {
 }
 
 func (h *host) SessionsReadTranscript(ctx context.Context, req *hostapi.ReadTranscriptRequest) (*hostapi.ReadTranscriptResponse, error) {
-	if !h.p.trRate.take() {
+	if !h.p.rates.transcript.take() {
 		return nil, fmt.Errorf("the plugin read transcripts more than %d times a minute", transcriptsPerMin)
 	}
 	read := h.p.m.cfg.Transcript

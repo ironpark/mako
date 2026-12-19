@@ -614,12 +614,12 @@ export default {
 	p, _ := r.m.plugin("meta-watcher")
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		v, _, _ := p.store.getScoped("", "seen")
+		v, _, _ := p.stores.kv.getScoped("", "seen")
 		if v == want {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	v, _, _ := p.store.getScoped("", "seen")
+	v, _, _ := p.stores.kv.getScoped("", "seen")
 	t.Fatalf("seen = %q, want %q", v, want)
 }

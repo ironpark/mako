@@ -57,7 +57,7 @@ export default {
 		t.Fatal(err)
 	}
 	pNil, _ := rNil.m.plugin("dec-nil")
-	raw, ok, _ := pNil.store.getScoped("", "out")
+	raw, ok, _ := pNil.stores.kv.getScoped("", "out")
 	if !ok {
 		t.Fatal("missing stored output")
 	}
@@ -129,7 +129,7 @@ export default {
 		t.Fatal(err)
 	}
 	p, _ := r.m.plugin("dec-ok")
-	raw, ok, _ = p.store.getScoped("", "out")
+	raw, ok, _ = p.stores.kv.getScoped("", "out")
 	if !ok {
 		t.Fatal("missing stored output")
 	}
@@ -234,13 +234,13 @@ export default {
 	p, _ := r.m.plugin("dec-sub")
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		v, _, _ := p.store.getScoped("", "seen")
+		v, _, _ := p.stores.kv.getScoped("", "seen")
 		if strings.Contains(v, "ans:t1:a") && strings.Contains(v, "fail:t2:unavailable") && strings.Contains(v, "at most 2") {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	v, _, _ := p.store.getScoped("", "seen")
+	v, _, _ := p.stores.kv.getScoped("", "seen")
 	t.Fatalf("unexpected seen log: %q", v)
 }
 
@@ -326,7 +326,7 @@ export default {
 		t.Fatal(err)
 	}
 	p, _ := r.m.plugin("ask-p")
-	listJSON, _, _ := p.store.getScoped("", "list")
+	listJSON, _, _ := p.stores.kv.getScoped("", "list")
 	if !strings.Contains(listJSON, `"label":"claude · explorer"`) || !strings.Contains(listJSON, `"askable":false`) || !strings.Contains(listJSON, `allow_meta_prompt is off`) {
 		t.Fatalf("list output = %s", listJSON)
 	}
@@ -377,7 +377,7 @@ export default {
 	if _, err := r.act(&protocol.PluginAction{PluginId: "ask-p", Op: protocol.PluginRun, Command: "list"}); err != nil {
 		t.Fatal(err)
 	}
-	listJSON, _, _ = p.store.getScoped("", "list")
+	listJSON, _, _ = p.stores.kv.getScoped("", "list")
 	var listed []struct {
 		Profile       string `json:"profile"`
 		AlwaysAllowed bool   `json:"alwaysAllowed"`
@@ -545,7 +545,7 @@ export default {
 	}
 	r.waitSeenEnd("ask-b", "fail:r1:canceled")
 	p, _ := r.m.plugin("ask-b")
-	seen, _, _ := p.store.getScoped("", "seen")
+	seen, _, _ := p.stores.kv.getScoped("", "seen")
 	if !strings.Contains(seen, "at most 2") {
 		t.Fatalf("expected concurrency error in %q", seen)
 	}
@@ -590,7 +590,7 @@ export default {
 	if _, err := r.act(&protocol.PluginAction{PluginId: "ask-b", Op: protocol.PluginRun, Command: "bounds"}); err != nil {
 		t.Fatal(err)
 	}
-	raw, _, _ := p.store.getScoped("", "bounds")
+	raw, _, _ := p.stores.kv.getScoped("", "bounds")
 	var errs struct {
 		Unask string `json:"unask"`
 		Root  string `json:"root"`
@@ -677,7 +677,7 @@ export default {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			if raw, ok, _ := p.store.getScoped("", "events"); ok {
+			if raw, ok, _ := p.stores.kv.getScoped("", "events"); ok {
 				var arr []evRec
 				if json.Unmarshal([]byte(raw), &arr) == nil && len(arr) >= wantLen {
 					return arr
@@ -685,7 +685,7 @@ export default {
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		raw, _, _ := p.store.getScoped("", "events")
+		raw, _, _ := p.stores.kv.getScoped("", "events")
 		t.Fatalf("timed out waiting for %d events; got %s", wantLen, raw)
 		return nil
 	}

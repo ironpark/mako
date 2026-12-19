@@ -268,10 +268,10 @@ func TestFloodingIsRefused(t *testing.T) {
 	// The events' clock stops, so that however slowly the machine takes
 	// them, they come within the second the limit counts.
 	p, _ := r.m.plugin("flood")
-	p.evRate.mu.Lock()
+	p.rates.events.mu.Lock()
 	at := time.Now()
-	p.evRate.now = func() time.Time { return at }
-	p.evRate.mu.Unlock()
+	p.rates.events.now = func() time.Time { return at }
+	p.rates.events.mu.Unlock()
 	var refused, taken atomic.Int32
 	var wg sync.WaitGroup
 	for range 300 {

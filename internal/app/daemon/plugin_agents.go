@@ -28,6 +28,8 @@ import (
 // can be, so that a plugin stops only what it started.
 type pluginAgents struct{ d *Daemon }
 
+var _ plugin.FullAgentHost = pluginAgents{}
+
 func (a pluginAgents) Send(id, sessionID, text string) (uint64, error) {
 	d := a.d
 	if !d.peerVisibleLocalSession(sessionID) {

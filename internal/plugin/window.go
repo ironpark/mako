@@ -408,7 +408,7 @@ func (h *host) WindowNewSession(ctx context.Context, a *hostapi.NewSessionReques
 		if !(pluginGrants{p: h.p}).Has(hostapi.PermForgeRead) {
 			return nil, hostErrorf(ErrPermissionDenied, "%s: pull requires %s permission", cmdNewSession, hostapi.PermForgeRead)
 		}
-		if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
+		if ok, retry := h.p.rates.forgeList.takeWithRetry(); !ok {
 			return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
 		}
 	}

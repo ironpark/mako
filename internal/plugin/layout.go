@@ -57,7 +57,7 @@ func (h *host) LayoutPatchLayout(ctx context.Context, req *hostapi.PatchLayoutRe
 	if err := validateJobTag(tag); err != nil {
 		return nil, err
 	}
-	if ok, retry := p.layoutRate.takeWithRetry(); !ok {
+	if ok, retry := p.rates.layout.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin changed the layout more than %d times a minute", layoutPatchesPerMin))
 	}
 	if len(req.GetOps()) > 64<<10 {

@@ -96,6 +96,15 @@ type SandboxInspector interface {
 	FolderSandbox(root string) string
 }
 
+// FullAgentHost is the complete daemon-side sessions:write contract combining
+// AgentHost with all optional session notification and security extensions.
+type FullAgentHost interface {
+	AgentHost
+	SessionNotifier
+	SessionInspector
+	SandboxInspector
+}
+
 // ParentOf is the parent a session a plugin started is saved with: no
 // session's ID, so that no agent passes for it, nor it for an agent.
 func ParentOf(plugin string) string { return "plugin:" + plugin }
@@ -177,7 +186,7 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 		return nil, errGone
 	default:
 	}
-	if ok, retry := h.p.msgRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.messages.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin sent more than %d messages a minute", messagesPerMin))
 	}
 	text := req.GetText()
@@ -279,7 +288,7 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	if p.asks.get() != nil {
 		return nil, hostErrorf(ErrQuotaExceeded, "another agent the plugin asked to start waits for the user")
 	}
-	if ok, retry := p.startRate.takeWithRetry(); !ok {
+	if ok, retry := p.rates.start.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin started %d agents in the last hour, its most", agentStartsPerHr))
 	}
 	parentID := strings.TrimSpace(req.GetParentSessionId())

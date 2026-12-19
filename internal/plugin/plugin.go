@@ -45,61 +45,118 @@ func IsPeerOrigin(ctx context.Context) bool {
 
 var errGone = errors.New("the plugin was removed")
 
-type plugin struct {
-	m             *Manager
-	id            string
-	bundled       bool
-	bundledFS     fs.FS
-	devDir        string
-	jobs          chan func()
-	recheck       chan struct{} // how the plugin stands as installed may have changed
-	denyClose     atomic.Bool   // PluginDeny requested immediate runtime teardown
-	enableReset   atomic.Bool   // PluginEnable requested clearing failErr on fallback
-	installID     atomic.Uint64 // owner generation, advanced on disown
-	permSeq       atomic.Uint64 // authority generation, advanced on grant, deny, or manifest revocation
-	mailbox       *pluginMailbox
-	jobRegOnce    sync.Once
-	jobReg        atomic.Pointer[jobRegistry]
-	done          chan struct{}
-	exited        chan struct{} // closed once the actor has stopped
-	quitOnce      sync.Once
-	settings      *settingsStore
-	vault         *vault
-	store         *kvStore
-	db            *dbStore
-	datafs        *datafsStore
-	logRate       *rateLimit
-	netRate       *rateLimit
-	evRate        *rateLimit
-	secRate       *rateLimit
-	dbRate        *rateLimit
-	datafsRate    *rateLimit
-	trRate        *rateLimit
-	fsRate        *rateLimit
-	fsWriteRate   *rateLimit
-	gitReadRate   *rateLimit
-	gitRunRate    *rateLimit
-	forgeReadRate *rateLimit
-	forgeListRate *rateLimit
-	forgeRunRate  *rateLimit
-	forgeSem      chan struct{}
-	gitSem        chan struct{}
+// pluginStores groups a plugin's persistent per-plugin storage backends so
+// initialization, close, and disown reset stay in one place.
+type pluginStores struct {
+	settings *settingsStore
+	vault    *vault
+	kv       *kvStore
+	db       *dbStore
+	datafs   *datafsStore
+}
 
-	subs         *subscriptions
-	bg           *backgroundSchedule
-	asks         asks
-	msgRate      *rateLimit
-	startRate    *rateLimit
-	layoutRate   *rateLimit
-	layoutBusy   atomic.Bool // a change of the layout of the plugin's is under way
-	decisionRate *rateLimit
-	askRate      *rateLimit
-	pendingMu    sync.Mutex
-	decJobs      map[string]context.CancelFunc
-	askJobs      map[string]context.CancelFunc
-	gitWatchMu   sync.Mutex
-	gitWatches   map[gitWatchKey]*watcherSubscription
-	gitCache     gitCache // what was read of repositories, while unchanged
+func newPluginStores(m *Manager, id, dataDir string) pluginStores {
+	v := newVault(m, id)
+	return pluginStores{
+		settings: newSettingsStore(filepath.Join(dataDir, "settings.json"), v),
+		vault:    v,
+		kv:       newKVStore(filepath.Join(dataDir, "storage.json"), m.lim.Storage),
+		db:       newDBStore(id, filepath.Join(dataDir, "db"), m.lim.DBQuota, m.syncClock, func() { m.invalidateSyncDigest(true) }),
+		datafs:   newDatafsStore(filepath.Join(dataDir, "files"), m.lim.DataFSQuota),
+	}
+}
+
+func (s *pluginStores) closeDB() {
+	s.db.closeAll()
+}
+
+func (s *pluginStores) reset() {
+	s.kv.reset()
+	s.settings.reset()
+	s.vault.reset()
+	s.datafs.reset()
+}
+
+// pluginRates groups a plugin's per-API rate limiters.
+type pluginRates struct {
+	log        *rateLimit
+	net        *rateLimit
+	events     *rateLimit
+	secrets    *rateLimit
+	db         *rateLimit
+	datafs     *rateLimit
+	transcript *rateLimit
+	fsRead     *rateLimit
+	fsWrite    *rateLimit
+	gitRead    *rateLimit
+	gitRun     *rateLimit
+	forgeRead  *rateLimit
+	forgeList  *rateLimit
+	forgeRun   *rateLimit
+	messages   *rateLimit
+	start      *rateLimit
+	layout     *rateLimit
+	decision   *rateLimit
+	ask        *rateLimit
+}
+
+func newPluginRates(lim Limits) pluginRates {
+	return pluginRates{
+		log:        newRateLimit(lim.Logs, time.Minute),
+		net:        newRateLimit(lim.HTTPPerMinute, time.Minute),
+		events:     newRateLimit(lim.Events, time.Second),
+		secrets:    newRateLimit(secretsPerMinute, time.Minute),
+		db:         newRateLimit(dbOpsPerMinute, time.Minute),
+		datafs:     newRateLimit(datafsOpsPerMinute, time.Minute),
+		transcript: newRateLimit(transcriptsPerMin, time.Minute),
+		fsRead:     newRateLimit(fsReadsPerMin, time.Minute),
+		fsWrite:    newRateLimit(fsWritesPerMin, time.Minute),
+		gitRead:    newRateLimit(gitReadsPerMin, time.Minute),
+		gitRun:     newRateLimit(gitRunsPerMin, time.Minute),
+		forgeRead:  newRateLimit(forgeReadsPerMin, time.Minute),
+		forgeList:  newRateLimit(forgeListsPerMin, time.Minute),
+		forgeRun:   newRateLimit(forgeRunsPerMin, time.Minute),
+		messages:   newRateLimit(messagesPerMin, time.Minute),
+		start:      newRateLimit(agentStartsPerHr, time.Hour),
+		layout:     newRateLimit(layoutPatchesPerMin, time.Minute),
+		decision:   newRateLimit(decisionsPerMin, time.Minute),
+		ask:        newRateLimit(asksPerHour, time.Hour),
+	}
+}
+
+type plugin struct {
+	m           *Manager
+	id          string
+	bundled     bool
+	bundledFS   fs.FS
+	devDir      string
+	jobs        chan func()
+	recheck     chan struct{} // how the plugin stands as installed may have changed
+	denyClose   atomic.Bool   // PluginDeny requested immediate runtime teardown
+	enableReset atomic.Bool   // PluginEnable requested clearing failErr on fallback
+	installID   atomic.Uint64 // owner generation, advanced on disown
+	permSeq     atomic.Uint64 // authority generation, advanced on grant, deny, or manifest revocation
+	mailbox     *pluginMailbox
+	jobRegOnce  sync.Once
+	jobReg      atomic.Pointer[jobRegistry]
+	done        chan struct{}
+	exited      chan struct{} // closed once the actor has stopped
+	quitOnce    sync.Once
+	stores      pluginStores
+	rates       pluginRates
+	forgeSem    chan struct{}
+	gitSem      chan struct{}
+
+	subs       *subscriptions
+	bg         *backgroundSchedule
+	asks       asks
+	layoutBusy atomic.Bool // a change of the layout of the plugin's is under way
+	pendingMu  sync.Mutex
+	decJobs    map[string]context.CancelFunc
+	askJobs    map[string]context.CancelFunc
+	gitWatchMu sync.Mutex
+	gitWatches map[gitWatchKey]*watcherSubscription
+	gitCache   gitCache // what was read of repositories, while unchanged
 
 	mu           sync.Mutex
 	folder       string // the folder's fingerprint last seen
@@ -252,49 +309,25 @@ func (p *plugin) trimBlockInstancesLocked(blockID, keepKey string) []string {
 
 func newPlugin(m *Manager, id string) *plugin {
 	data := filepath.Join(m.cfg.DataDir, id)
-	v := newVault(m, id)
 	p := &plugin{
 		m: m, id: id,
-		jobs:          make(chan func(), 32),
-		recheck:       make(chan struct{}, 1),
-		mailbox:       newPluginMailbox(),
-		done:          make(chan struct{}),
-		exited:        make(chan struct{}),
-		settings:      newSettingsStore(filepath.Join(data, "settings.json"), v),
-		vault:         v,
-		store:         newKVStore(filepath.Join(data, "storage.json"), m.lim.Storage),
-		db:            newDBStore(id, filepath.Join(data, "db"), m.lim.DBQuota, m.syncClock, func() { m.invalidateSyncDigest(true) }),
-		datafs:        newDatafsStore(filepath.Join(data, "files"), m.lim.DataFSQuota),
-		logRate:       newRateLimit(m.lim.Logs, time.Minute),
-		netRate:       newRateLimit(m.lim.HTTPPerMinute, time.Minute),
-		evRate:        newRateLimit(m.lim.Events, time.Second),
-		secRate:       newRateLimit(secretsPerMinute, time.Minute),
-		dbRate:        newRateLimit(dbOpsPerMinute, time.Minute),
-		datafsRate:    newRateLimit(datafsOpsPerMinute, time.Minute),
-		trRate:        newRateLimit(transcriptsPerMin, time.Minute),
-		fsRate:        newRateLimit(fsReadsPerMin, time.Minute),
-		fsWriteRate:   newRateLimit(fsWritesPerMin, time.Minute),
-		gitReadRate:   newRateLimit(gitReadsPerMin, time.Minute),
-		gitRunRate:    newRateLimit(gitRunsPerMin, time.Minute),
-		forgeReadRate: newRateLimit(forgeReadsPerMin, time.Minute),
-		forgeListRate: newRateLimit(forgeListsPerMin, time.Minute),
-		forgeRunRate:  newRateLimit(forgeRunsPerMin, time.Minute),
-		forgeSem:      make(chan struct{}, maxConcurrentForgeCalls),
-		gitSem:        make(chan struct{}, maxConcurrentGitReadCalls),
-
-		msgRate:      newRateLimit(messagesPerMin, time.Minute),
-		startRate:    newRateLimit(agentStartsPerHr, time.Hour),
-		layoutRate:   newRateLimit(layoutPatchesPerMin, time.Minute),
-		decisionRate: newRateLimit(decisionsPerMin, time.Minute),
-		askRate:      newRateLimit(asksPerHour, time.Hour),
-		decJobs:      map[string]context.CancelFunc{},
-		askJobs:      map[string]context.CancelFunc{},
-		gitWatches:   map[gitWatchKey]*watcherSubscription{},
-		subs:         &subscriptions{path: filepath.Join(data, "event-subscriptions.json")},
-		bg:           &backgroundSchedule{path: filepath.Join(data, "background.json")},
-		inst:         map[string]*instance{},
-		changed:      make(chan struct{}),
-		saved:        map[string]string{},
+		jobs:       make(chan func(), 32),
+		recheck:    make(chan struct{}, 1),
+		mailbox:    newPluginMailbox(),
+		done:       make(chan struct{}),
+		exited:     make(chan struct{}),
+		stores:     newPluginStores(m, id, data),
+		rates:      newPluginRates(m.lim),
+		forgeSem:   make(chan struct{}, maxConcurrentForgeCalls),
+		gitSem:     make(chan struct{}, maxConcurrentGitReadCalls),
+		decJobs:    map[string]context.CancelFunc{},
+		askJobs:    map[string]context.CancelFunc{},
+		gitWatches: map[gitWatchKey]*watcherSubscription{},
+		subs:       &subscriptions{path: filepath.Join(data, "event-subscriptions.json")},
+		bg:         &backgroundSchedule{path: filepath.Join(data, "background.json")},
+		inst:       map[string]*instance{},
+		changed:    make(chan struct{}),
+		saved:      map[string]string{},
 	}
 	m.installMu.Lock()
 	p.installID.Store(loadInstallID(m.cfg.DataDir, id))
@@ -311,7 +344,7 @@ func (p *plugin) run(ctx context.Context) {
 		p.closeRuntime()
 		p.dataMu.Lock()
 		p.dataClosed = true
-		p.db.closeAll()
+		p.stores.closeDB()
 		p.dataMu.Unlock()
 		tick.Stop()
 		p.mailbox.mu.Lock()
@@ -625,14 +658,14 @@ func (p *plugin) info() *protocol.PluginInfo {
 		out.Tools = append(out.Tools, &protocol.PluginTool{Id: tl.ID, Description: tl.Description, Scope: tl.Scope})
 	}
 	for _, s := range man.Settings {
-		out.Settings = append(out.Settings, p.settings.forFront(s))
+		out.Settings = append(out.Settings, p.stores.settings.forFront(s))
 	}
 	if len(p.logs) > 0 {
 		out.Logs = append([]*protocol.PluginLog(nil), p.logs...)
 	}
-	out.StorageUsed = int64(p.store.used())
+	out.StorageUsed = int64(p.stores.kv.used())
 	out.StorageQuota = int64(p.m.lim.Storage)
-	out.DbUsed = p.db.used()
+	out.DbUsed = p.stores.db.used()
 	out.DbQuota = int64(p.m.lim.DBQuota)
 	return out
 }

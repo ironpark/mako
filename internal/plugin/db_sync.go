@@ -529,7 +529,7 @@ func (m *Manager) SyncSummary() *protocol.PluginSyncBundle {
 	var buckets []*protocol.PluginSyncBucket
 	var expires int64
 	for _, p := range m.syncPlugins() {
-		for _, st := range p.db.syncBuckets(now) {
+		for _, st := range p.stores.db.syncBuckets(now) {
 			buckets = append(buckets, &protocol.PluginSyncBucket{PluginId: p.id, Scope: st.scope, Digest: st.digest})
 			if e := st.expiry(); e != 0 && (expires == 0 || e < expires) {
 				expires = e
@@ -574,14 +574,14 @@ func (m *Manager) SyncPages(remote *protocol.PluginSyncBundle) iter.Seq2[*protoc
 			return yield(out, nil)
 		}
 		for _, p := range m.syncPlugins() {
-			for _, st := range p.db.syncBuckets(time.Now()) {
+			for _, st := range p.stores.db.syncBuckets(time.Now()) {
 				if d, ok := theirs[bucketID{p.id, st.scope}]; ok && bytes.Equal(d, st.digest) {
 					continue
 				}
 				overhead := len(p.id) + len(st.scope) + len(st.digest) + 16
 				var after syncKey
 				for {
-					rows, size, next, done, err := p.db.exportChunk(st.scope, after, maxDBSyncRowsPerBucket, maxSyncPageBytes-pageBytes-overhead)
+					rows, size, next, done, err := p.stores.db.exportChunk(st.scope, after, maxDBSyncRowsPerBucket, maxSyncPageBytes-pageBytes-overhead)
 					if err != nil {
 						yield(nil, fmt.Errorf("export %s %q: %w", p.id, st.scope, err))
 						return
@@ -641,7 +641,7 @@ func (m *Manager) MergeSyncBundle(bundle *protocol.PluginSyncBundle) bool {
 			continue
 		}
 		ev := p.dbSyncEnvelope(scope)
-		tables, count, err := p.db.mergeBucket(bucket)
+		tables, count, err := p.stores.db.mergeBucket(bucket)
 		if err != nil {
 			m.cfg.Log.Warn("plugin db sync merge failed", "plugin", pid, "scope", scope, "err", err)
 			continue

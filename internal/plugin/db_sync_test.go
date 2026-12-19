@@ -140,11 +140,11 @@ func fullExportDigest(t *testing.T, m *Manager) []byte {
 	t.Helper()
 	var buckets []*protocol.PluginSyncBucket
 	for _, p := range m.syncPlugins() {
-		for _, st := range p.db.syncBuckets(time.Now()) {
+		for _, st := range p.stores.db.syncBuckets(time.Now()) {
 			b := &protocol.PluginSyncBucket{PluginId: p.id, Scope: st.scope}
 			var after syncKey
 			for {
-				rows, _, next, done, err := p.db.exportChunk(st.scope, after, 1<<30, 1<<30)
+				rows, _, next, done, err := p.stores.db.exportChunk(st.scope, after, 1<<30, 1<<30)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -300,17 +300,17 @@ func TestDBSyncConvergesPastBucketRowLimit(t *testing.T) {
 		prefix string
 		dels   int
 	}{{pa, "a", 300}, {pb, "b", 200}} {
-		if err := n.p.db.syncEnable(ctx, testSyncScope, "items"); err != nil {
+		if err := n.p.stores.db.syncEnable(ctx, testSyncScope, "items"); err != nil {
 			t.Fatal(err)
 		}
 		for i := range 1500 {
-			if _, err := n.p.db.syncPut(ctx, testSyncScope, "items", fmt.Sprintf("%s-%04d", n.prefix, i), doc); err != nil {
+			if _, err := n.p.stores.db.syncPut(ctx, testSyncScope, "items", fmt.Sprintf("%s-%04d", n.prefix, i), doc); err != nil {
 				t.Fatal(err)
 			}
 			ops++
 		}
 		for i := range n.dels {
-			if _, err := n.p.db.syncDelete(ctx, testSyncScope, "items", fmt.Sprintf("%s-%04d", n.prefix, i)); err != nil {
+			if _, err := n.p.stores.db.syncDelete(ctx, testSyncScope, "items", fmt.Sprintf("%s-%04d", n.prefix, i)); err != nil {
 				t.Fatal(err)
 			}
 			ops++
@@ -332,10 +332,10 @@ func TestDBSyncConvergesPastBucketRowLimit(t *testing.T) {
 		t.Fatal("digests differ after one exchange")
 	}
 	for _, p := range []*plugin{pa, pb} {
-		if live := countRows(t, p.db, testSyncScope, "SELECT COUNT(*) FROM items WHERE deleted = 0"); live != 2500 {
+		if live := countRows(t, p.stores.db, testSyncScope, "SELECT COUNT(*) FROM items WHERE deleted = 0"); live != 2500 {
 			t.Fatalf("live rows = %d, want 2500", live)
 		}
-		if all := countRows(t, p.db, testSyncScope, "SELECT COUNT(*) FROM _mako_sync"); all != 3000 {
+		if all := countRows(t, p.stores.db, testSyncScope, "SELECT COUNT(*) FROM _mako_sync"); all != 3000 {
 			t.Fatalf("crdt rows = %d, want 3000", all)
 		}
 	}
@@ -344,7 +344,7 @@ func TestDBSyncConvergesPastBucketRowLimit(t *testing.T) {
 	}
 
 	// Edits after convergence still flow both ways.
-	if _, err := pa.db.syncDelete(ctx, testSyncScope, "items", "b-1000"); err != nil {
+	if _, err := pa.stores.db.syncDelete(ctx, testSyncScope, "items", "b-1000"); err != nil {
 		t.Fatal(err)
 	}
 	if !rb.m.SyncWanted("a", ra.m.SyncDigest()) {
@@ -354,7 +354,7 @@ func TestDBSyncConvergesPastBucketRowLimit(t *testing.T) {
 	if !bytes.Equal(ra.m.SyncDigest(), rb.m.SyncDigest()) {
 		t.Fatal("digests differ after a pull")
 	}
-	if live := countRows(t, pb.db, testSyncScope, "SELECT COUNT(*) FROM items WHERE deleted = 0"); live != 2499 {
+	if live := countRows(t, pb.stores.db, testSyncScope, "SELECT COUNT(*) FROM items WHERE deleted = 0"); live != 2499 {
 		t.Fatalf("b live rows = %d, want 2499", live)
 	}
 }
@@ -365,10 +365,10 @@ func TestDBSyncNonConvergentPeersStopChasing(t *testing.T) {
 	ctx := context.Background()
 	ra, pa := syncNode(t, "node-a")
 	rb := newRig(t, testLimits, nil)
-	if err := pa.db.syncEnable(ctx, testSyncScope, "items"); err != nil {
+	if err := pa.stores.db.syncEnable(ctx, testSyncScope, "items"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pa.db.syncPut(ctx, testSyncScope, "items", "x", `{}`); err != nil {
+	if _, err := pa.stores.db.syncPut(ctx, testSyncScope, "items", "x", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	if !ra.m.SyncWanted("b", rb.m.SyncDigest()) {
@@ -400,7 +400,7 @@ func TestDBSyncNonConvergentPeersStopChasing(t *testing.T) {
 		t.Fatal("a fruitless exchange held off the next one past its TTL")
 	}
 	exchange(t, ra.m, rb.m, "a", "b")
-	if _, err := pa.db.syncPut(ctx, testSyncScope, "items", "y", `{}`); err != nil {
+	if _, err := pa.stores.db.syncPut(ctx, testSyncScope, "items", "y", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	if !ra.m.SyncWanted("b", rb.m.SyncDigest()) {
@@ -469,7 +469,7 @@ func TestDBSyncMergeCapsTablesScopesAndChunks(t *testing.T) {
 	if !p.m.MergeSyncBundle(bundle) {
 		t.Fatal("bundle merged nothing")
 	}
-	if n := len(p.db.syncBuckets(time.Now())); n != maxDBSyncScopes {
+	if n := len(p.stores.db.syncBuckets(time.Now())); n != maxDBSyncScopes {
 		t.Fatalf("synced scopes after bundle = %d, want %d", n, maxDBSyncScopes)
 	}
 }
@@ -492,22 +492,22 @@ func TestDBSyncDigestIsIncrementalAndMatchesFullExport(t *testing.T) {
 		t.Fatal("digest without synced rows is not nil")
 	}
 	for i, scope := range []string{testSyncScope, "session:s1", ""} {
-		if err := pa.db.syncEnable(ctx, scope, "items"); err != nil {
+		if err := pa.stores.db.syncEnable(ctx, scope, "items"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pa.db.syncPut(ctx, scope, "items", fmt.Sprintf("a%d", i), `{"n":1}`); err != nil {
+		if _, err := pa.stores.db.syncPut(ctx, scope, "items", fmt.Sprintf("a%d", i), `{"n":1}`); err != nil {
 			t.Fatal(err)
 		}
 		check(ra.m)
 	}
-	if err := pb.db.syncEnable(ctx, testSyncScope, "notes"); err != nil {
+	if err := pb.stores.db.syncEnable(ctx, testSyncScope, "notes"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pb.db.syncPut(ctx, testSyncScope, "notes", "b", `{"n":2}`); err != nil {
+	if _, err := pb.stores.db.syncPut(ctx, testSyncScope, "notes", "b", `{"n":2}`); err != nil {
 		t.Fatal(err)
 	}
 	before := ra.m.SyncDigest()
-	if _, err := pa.db.syncDelete(ctx, testSyncScope, "items", "a0"); err != nil {
+	if _, err := pa.stores.db.syncDelete(ctx, testSyncScope, "items", "a0"); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Equal(before, ra.m.SyncDigest()) {
@@ -523,9 +523,9 @@ func TestDBSyncDigestIsIncrementalAndMatchesFullExport(t *testing.T) {
 
 	// Recomputing from scratch gives the cached digest.
 	cached := ra.m.SyncDigest()
-	pa.db.mu.Lock()
-	clear(pa.db.buckets)
-	pa.db.mu.Unlock()
+	pa.stores.db.mu.Lock()
+	clear(pa.stores.db.buckets)
+	pa.stores.db.mu.Unlock()
 	ra.m.invalidateSyncDigest(false)
 	if !bytes.Equal(cached, ra.m.SyncDigest()) {
 		t.Fatal("recomputed digest differs from the cached one")

@@ -288,7 +288,7 @@ func TestComponentImportAdmission(t *testing.T) {
 	}
 	args := []wt.ComponentVal{req}
 	// Stop a real import inside storage. Teardown must wait until the handler returns.
-	p.store.mu.Lock()
+	p.stores.kv.mu.Lock()
 	done := make(chan error, 1)
 	go func() {
 		vals, err := w.hostImport("storage.getItem", args)
@@ -301,12 +301,12 @@ func TestComponentImportAdmission(t *testing.T) {
 	for p.dataMu.TryLock() {
 		p.dataMu.Unlock()
 		if time.Now().After(deadline) {
-			p.store.mu.Unlock()
+			p.stores.kv.mu.Unlock()
 			t.Fatal("component did not hold the data fence during storage dispatch")
 		}
 		runtime.Gosched()
 	}
-	p.store.mu.Unlock()
+	p.stores.kv.mu.Unlock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

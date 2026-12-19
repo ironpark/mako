@@ -360,27 +360,54 @@ type FSGrepMatch = codesearch.Match
 // FSGrepResult is the structured result returned by mako.fs.grep.
 type FSGrepResult = codesearch.Result
 
-// Host connects meta prompt JavaScript (`mako.*`) to a live Mako node.
-type Host interface {
+// ErrUnsupported is returned by UnimplementedHost and by Services when a
+// domain capability is not configured.
+var ErrUnsupported = errors.New("metaprompt host operation not supported")
+
+// AgentHost backs mako.agents, mako.spawn, mako.ask, and mako.decide.
+type AgentHost interface {
 	Agents(ctx context.Context, agentName string, refresh bool) (AgentCatalog, error)
 	Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error)
 	Ask(ctx context.Context, req AskRequest) (AskResult, error)
 	Decide(ctx context.Context, rawJSON []byte) ([]byte, error)
+}
 
+// GitHost backs mako.git.status, mako.git.diff, and mako.git.log.
+type GitHost interface {
 	GitStatus(ctx context.Context) (GitStatus, error)
 	GitDiff(ctx context.Context, req GitDiffRequest) (string, error)
 	GitLog(ctx context.Context, req GitLogRequest) ([]GitCommit, error)
+}
 
+// FSHost backs mako.fs.read, mako.fs.glob, and mako.fs.grep.
+type FSHost interface {
 	FSRead(ctx context.Context, path string, maxBytes int) (string, error)
 	FSGlob(ctx context.Context, pattern string) ([]string, error)
 	FSGrep(ctx context.Context, req FSGrepRequest) (FSGrepResult, error)
+}
 
+// SessionHost backs mako.session.info and mako.session.recent.
+type SessionHost interface {
 	SessionInfo(ctx context.Context) (SessionContext, error)
 	SessionRecent(ctx context.Context, limit int) ([]SessionTurn, error)
+}
 
+// RuntimeHost backs mako.use, mako.status, and mako.tool.
+type RuntimeHost interface {
 	Use(ctx context.Context, name string, args map[string]any) (string, error)
 	Status(ctx context.Context, message string)
 	Tool(ctx context.Context, name string, args map[string]any) (any, error)
+}
+
+// Host connects meta prompt JavaScript (`mako.*`) to a live Mako node.
+// Implementations that only serve a subset of domains can compose them via
+// Services or embed UnimplementedHost.
+type Host interface {
+	AgentHost
+	GitHost
+	FSHost
+	SessionHost
+	RuntimeHost
 }
 
 // SplitTarget resolves "agent:profile" shorthand across target, agentName, and profile.

@@ -41,15 +41,11 @@ func (d *Daemon) pluginForgeHost() plugin.ForgeHost { return daemonForgeHost{d} 
 
 type daemonGitHost struct{ d *Daemon }
 
-var (
-	_ plugin.GitHost         = daemonGitHost{}
-	_ plugin.GitScopedHost   = daemonGitHost{}
-	_ plugin.GitSnapshotHost = daemonGitHost{}
-)
+var _ plugin.FullGitHost = daemonGitHost{}
 
 type daemonForgeHost struct{ d *Daemon }
 
-var _ plugin.ForgeHost = daemonForgeHost{}
+var _ plugin.FullForgeHost = daemonForgeHost{}
 
 func (d *Daemon) isLocalGitNode(node string) bool {
 	return node == "" || node == protocol.LocalScopeNode || d.local(node)
@@ -1788,8 +1784,6 @@ func (f daemonForgeHost) FailedLogs(ctx context.Context, t plugin.GitTarget, run
 	return out, nil
 }
 
-var _ plugin.ForgeActions = daemonForgeHost{}
-
 // List lists the pull requests, issues or runs of the forge of the work
 // tree at t, locally or forwarded to its node.
 func (f daemonForgeHost) List(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeList) (*protocol.ForgeItems, error) {
@@ -1823,8 +1817,6 @@ func (f daemonForgeHost) View(ctx context.Context, t plugin.GitTarget, req *prot
 	r.NodeId = t.Node
 	return forward[*protocol.ForgeDetail](ctx, d, protocol.TypeForgeView, r)
 }
-
-var _ plugin.ForgeDiffer = daemonForgeHost{}
 
 // Diff reads pull request number's diff, cut at most bytes where it is
 // served, locally or on the work tree's node.

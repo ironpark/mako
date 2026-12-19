@@ -66,7 +66,7 @@ func (h *host) DecisionEvaluate(ctx context.Context, req *hostapi.EvaluateReques
 	if dec == nil {
 		return nil, hostErrorf(ErrUnavailable, "%w: this node has no decision model for plugins", ErrDecisionUnavailable)
 	}
-	if ok, retry := p.decisionRate.takeWithRetry(); !ok {
+	if ok, retry := p.rates.decision.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called decision more than %d times a minute", decisionsPerMin))
 	}
 	clean, err := sanitizeDecisionRequest(req.GetRequestJson())
@@ -106,7 +106,7 @@ func (h *host) DecisionSubmit(ctx context.Context, req *hostapi.SubmitRequest) (
 	if err := validateJobTag(tag); err != nil {
 		return nil, err
 	}
-	if ok, retry := p.decisionRate.takeWithRetry(); !ok {
+	if ok, retry := p.rates.decision.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called decision more than %d times a minute", decisionsPerMin))
 	}
 	clean, err := sanitizeDecisionRequest(req.GetRequestJson())

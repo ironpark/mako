@@ -140,7 +140,7 @@ func (r *watcherRegistry) watchGit(ctx context.Context, sub *watcherSubscription
 	if len(p.gitWatches) >= maxGitWatches {
 		return nil, hostErrorf(ErrQuotaExceeded, "the plugin watches %d repositories, its most", maxGitWatches)
 	}
-	if ok, retry := p.gitReadRate.takeWithRetry(); !ok {
+	if ok, retry := p.rates.gitRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	w := r.watch[key]

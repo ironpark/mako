@@ -125,9 +125,9 @@ func TestAPluginsFirstAgentIsTheUsersToAllow(t *testing.T) {
 		t.Fatalf("a second ask: %v", err)
 	}
 	p, _ := r.m.plugin("ci")
-	p.startRate.mu.Lock()
-	count := len(p.startRate.times)
-	p.startRate.mu.Unlock()
+	p.rates.start.mu.Lock()
+	count := len(p.rates.start.times)
+	p.rates.start.mu.Unlock()
 	if count != 1 {
 		t.Fatalf("pending ask consumed quota: counted %d starts, want 1", count)
 	}

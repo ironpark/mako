@@ -234,7 +234,7 @@ func (m *Manager) Event(ctx context.Context, ev *protocol.BlockEvent) (*protocol
 	if !ok {
 		return nil, noPlugin(id)
 	}
-	if !p.evRate.take() {
+	if !p.rates.events.take() {
 		return nil, errors.New("events come faster than the plugin takes them; this one was dropped")
 	}
 	key := instanceKeyOf(block, scopeKey, instID)

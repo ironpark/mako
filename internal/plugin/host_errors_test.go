@@ -67,18 +67,18 @@ func TestHostRateLimitsReportRetry(t *testing.T) {
 		method, request string
 		limit           *rateLimit
 	}{
-		{"git.status", "{}", p.gitReadRate},
-		{"git.run", `{"op":"GIT_OPERATION_FETCH"}`, p.gitRunRate},
-		{"git.authenticate", "{}", p.gitRunRate},
-		{"forge.branchStatus", "{}", p.forgeReadRate},
-		{"forge.list", `{"kind":"FORGE_ITEM_KIND_PR"}`, p.forgeListRate},
-		{"forge.run", `{"runRerun":{"runId":"12"}}`, p.forgeRunRate},
-		{"messages.sendMessage", "{}", p.msgRate},
-		{"messages.startAgent", `{"project":"p","root":"/repo","prompt":"test","agent":"a"}`, p.startRate},
-		{"agents.askAgent", `{"project":"p","agent":"a","prompt":"test"}`, p.askRate},
-		{"decision.evaluate", "{}", p.decisionRate},
-		{"decision.submit", "{}", p.decisionRate},
-		{"layout.patchLayout", "{}", p.layoutRate},
+		{"git.status", "{}", p.rates.gitRead},
+		{"git.run", `{"op":"GIT_OPERATION_FETCH"}`, p.rates.gitRun},
+		{"git.authenticate", "{}", p.rates.gitRun},
+		{"forge.branchStatus", "{}", p.rates.forgeRead},
+		{"forge.list", `{"kind":"FORGE_ITEM_KIND_PR"}`, p.rates.forgeList},
+		{"forge.run", `{"runRerun":{"runId":"12"}}`, p.rates.forgeRun},
+		{"messages.sendMessage", "{}", p.rates.messages},
+		{"messages.startAgent", `{"project":"p","root":"/repo","prompt":"test","agent":"a"}`, p.rates.start},
+		{"agents.askAgent", `{"project":"p","agent":"a","prompt":"test"}`, p.rates.ask},
+		{"decision.evaluate", "{}", p.rates.decision},
+		{"decision.submit", "{}", p.rates.decision},
+		{"layout.patchLayout", "{}", p.rates.layout},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			for tc.limit.take() {

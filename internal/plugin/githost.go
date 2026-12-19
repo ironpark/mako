@@ -216,6 +216,13 @@ type GitScopedHost interface {
 	LogWithBase(ctx context.Context, t GitTarget, max int, known, base string) (*protocol.GitHistory, error)
 }
 
+// GitFolderChecker is an optional GitHost extension that verifies an
+// authorized target still names an existing directory before running git
+// operations.
+type GitFolderChecker interface {
+	CheckFolder(t GitTarget) error
+}
+
 // GitSnapshotHost is an optional capability on GitHost that bundles status,
 // commit history, and optional scoped changes or branch commits in a single
 // host/peer/SSH round-trip with independent partial errors per section.
@@ -223,13 +230,33 @@ type GitSnapshotHost interface {
 	Snapshot(ctx context.Context, t GitTarget, req *protocol.GitSnapshot) (*protocol.GitSnapshotResult, error)
 }
 
+// FullGitHost is the complete daemon-side git contract combining GitHost with
+// all optional git host extensions.
+type FullGitHost interface {
+	GitHost
+	GitFolderChecker
+	GitScopedHost
+	GitSnapshotHost
+	GitDrafter
+	WorkTreeWatcher
+}
+
+// FullForgeHost is the complete daemon-side forge contract combining ForgeHost
+// with ForgeActions and ForgeDiffer.
+type FullForgeHost interface {
+	ForgeHost
+	ForgeActions
+	ForgeDiffer
+}
+
 // LocalGit implements GitHost directly via gitops on this machine, polling
 // gitops.Stamp every second for Watch. Intended for tests and single-node use.
 type LocalGit struct{}
 
 var (
-	_ GitHost       = LocalGit{}
-	_ GitScopedHost = LocalGit{}
+	_ GitHost          = LocalGit{}
+	_ GitFolderChecker = LocalGit{}
+	_ GitScopedHost    = LocalGit{}
 )
 
 func localGitTarget(t GitTarget) (string, error) {

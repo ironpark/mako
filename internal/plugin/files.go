@@ -85,7 +85,7 @@ func (h *host) FilesListProjects(context.Context, *hostapi.ListProjectsRequest) 
 }
 
 func (h *host) FilesReadFile(_ context.Context, req *hostapi.ReadFileRequest) (*hostapi.ReadFileResponse, error) {
-	if !h.p.fsRate.take() {
+	if !h.p.rates.fsRead.take() {
 		return nil, fmt.Errorf("the plugin read files more than %d times a minute", fsReadsPerMin)
 	}
 	rel, err := relPath(req.GetPath(), false)
@@ -133,7 +133,7 @@ func (h *host) FilesReadFile(_ context.Context, req *hostapi.ReadFileRequest) (*
 }
 
 func (h *host) FilesListDir(_ context.Context, req *hostapi.ListDirRequest) (*hostapi.ListDirResponse, error) {
-	if !h.p.fsRate.take() {
+	if !h.p.rates.fsRead.take() {
 		return nil, fmt.Errorf("the plugin read files more than %d times a minute", fsReadsPerMin)
 	}
 	rel, err := relPath(req.GetPath(), true)
@@ -173,7 +173,7 @@ func (h *host) FilesListDir(_ context.Context, req *hostapi.ListDirRequest) (*ho
 }
 
 func (h *host) FilesWriteFile(_ context.Context, req *hostapi.WriteFileRequest) (*hostapi.WriteFileResponse, error) {
-	if !h.p.fsWriteRate.take() {
+	if !h.p.rates.fsWrite.take() {
 		return nil, fmt.Errorf("the plugin wrote files more than %d times a minute", fsWritesPerMin)
 	}
 	if _, err := relPath(req.GetPath(), false); err != nil {

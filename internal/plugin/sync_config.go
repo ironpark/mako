@@ -72,9 +72,9 @@ func (m *Manager) NonSecretSettingsSnapshot() map[string][]byte {
 		if len(decls) == 0 {
 			continue
 		}
-		p.settings.mu.Lock()
-		p.settings.loadLocked()
-		for k, val := range p.settings.values {
+		p.stores.settings.mu.Lock()
+		p.stores.settings.loadLocked()
+		for k, val := range p.stores.settings.values {
 			d, ok := decls[k]
 			if !ok || !fits(d, val) {
 				continue
@@ -83,7 +83,7 @@ func (m *Manager) NonSecretSettingsSnapshot() map[string][]byte {
 				out[p.id+"\x00\x00"+k] = b
 			}
 		}
-		for scopeKey, entries := range p.settings.scoped {
+		for scopeKey, entries := range p.stores.settings.scoped {
 			for k, val := range entries {
 				d, ok := decls[k]
 				if !ok || !fits(d, val) {
@@ -94,7 +94,7 @@ func (m *Manager) NonSecretSettingsSnapshot() map[string][]byte {
 				}
 			}
 		}
-		p.settings.mu.Unlock()
+		p.stores.settings.mu.Unlock()
 	}
 	return out
 }
@@ -135,8 +135,8 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 	changed := false
 	var changes []SyncedSettingUpdate
 
-	p.settings.mu.Lock()
-	p.settings.loadLocked()
+	p.stores.settings.mu.Lock()
+	p.stores.settings.loadLocked()
 	for _, u := range updates {
 		d, ok := decls[u.Key]
 		if !ok {
@@ -147,16 +147,16 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 		}
 		if u.Deleted {
 			if u.ScopeKey == "" {
-				if _, had := p.settings.values[u.Key]; had {
-					delete(p.settings.values, u.Key)
+				if _, had := p.stores.settings.values[u.Key]; had {
+					delete(p.stores.settings.values, u.Key)
 					changed = true
 					changes = append(changes, u)
 				}
-			} else if sc := p.settings.scoped[u.ScopeKey]; sc != nil {
+			} else if sc := p.stores.settings.scoped[u.ScopeKey]; sc != nil {
 				if _, had := sc[u.Key]; had {
 					delete(sc, u.Key)
 					if len(sc) == 0 {
-						delete(p.settings.scoped, u.ScopeKey)
+						delete(p.stores.settings.scoped, u.ScopeKey)
 					}
 					changed = true
 					changes = append(changes, u)
@@ -179,16 +179,16 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 			}
 		}
 		if u.ScopeKey == "" {
-			if prev, had := p.settings.values[u.Key]; !had || !reflect.DeepEqual(prev, val) {
-				p.settings.values[u.Key] = val
+			if prev, had := p.stores.settings.values[u.Key]; !had || !reflect.DeepEqual(prev, val) {
+				p.stores.settings.values[u.Key] = val
 				changed = true
 				changes = append(changes, u)
 			}
 		} else {
-			sc := p.settings.scoped[u.ScopeKey]
+			sc := p.stores.settings.scoped[u.ScopeKey]
 			if sc == nil {
 				sc = map[string]any{}
-				p.settings.scoped[u.ScopeKey] = sc
+				p.stores.settings.scoped[u.ScopeKey] = sc
 			}
 			if prev, had := sc[u.Key]; !had || !reflect.DeepEqual(prev, val) {
 				sc[u.Key] = val
@@ -198,13 +198,13 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 		}
 	}
 	if changed {
-		if err := p.settings.saveLocked(); err != nil {
+		if err := p.stores.settings.saveLocked(); err != nil {
 			m.cfg.Log.Warn("synced plugin settings not saved", "plugin", pluginID, "err", err)
-			p.settings.mu.Unlock()
+			p.stores.settings.mu.Unlock()
 			return false
 		}
 	}
-	p.settings.mu.Unlock()
+	p.stores.settings.mu.Unlock()
 
 	if !changed {
 		return false

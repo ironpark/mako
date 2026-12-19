@@ -321,7 +321,7 @@ func (h *host) resolveGitTarget(target *hostapi.GitTarget, gh GitHost) (GitTarge
 // A backend may serve virtual or remote paths. Only their owner can check
 // existence, and only after the caller has authority over the target.
 func checkedGitFolder(gh GitHost, t GitTarget, scope string) (GitTarget, string, error) {
-	if checker, ok := gh.(interface{ CheckFolder(GitTarget) error }); ok {
+	if checker, ok := gh.(GitFolderChecker); ok {
 		if err := checker.CheckFolder(t); err != nil {
 			return GitTarget{}, "", err
 		}
@@ -483,7 +483,7 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.gitRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
@@ -517,7 +517,7 @@ func (h *host) GitSnapshot(ctx context.Context, req *hostapi.GitServiceSnapshotR
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.gitRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
@@ -760,7 +760,7 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.gitRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
@@ -826,7 +826,7 @@ func (h *host) GitHistory(ctx context.Context, req *hostapi.GitServiceHistoryReq
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.gitRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
@@ -871,7 +871,7 @@ func (h *host) GitShowCommit(ctx context.Context, req *hostapi.GitServiceShowCom
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.gitRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
@@ -910,7 +910,7 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 	if err := checkGesture(ctx, GestureLocal); err != nil {
 		return nil, fmt.Errorf("git.draftText %w", err)
 	}
-	if ok, retry := h.p.gitReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.gitRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called git reads more than %d times a minute", gitReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
@@ -979,7 +979,7 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 	if err := validateJobTag(tag); err != nil {
 		return nil, err
 	}
-	if ok, retry := h.p.gitRunRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.gitRun.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin ran git operations more than %d times a minute", gitRunsPerMin))
 	}
 	op := enumText(req.GetOp(), "GIT_OPERATION_")
@@ -1071,7 +1071,7 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 	if fh == nil {
 		return nil, ErrForgeUnavailable
 	}
-	if ok, retry := h.p.forgeReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.forgeRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called forge more than %d times a minute", forgeReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
@@ -1139,7 +1139,7 @@ func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeSer
 	if fh == nil {
 		return nil, ErrForgeUnavailable
 	}
-	if ok, retry := h.p.forgeReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.forgeRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called forge more than %d times a minute", forgeReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
@@ -1214,7 +1214,7 @@ func (h *host) ForgeFailedLogs(ctx context.Context, req *hostapi.ForgeServiceFai
 	if fh == nil {
 		return nil, ErrForgeUnavailable
 	}
-	if ok, retry := h.p.forgeReadRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.forgeRead.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called forge more than %d times a minute", forgeReadsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
@@ -1316,7 +1316,7 @@ func (h *host) GitAuthenticate(ctx context.Context, q *hostapi.AuthenticateReque
 	if err := checkGesture(ctx, GestureLocal); err != nil {
 		return nil, err
 	}
-	if ok, retry := h.p.gitRunRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.gitRun.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, "git operation rate exceeded")
 	}
 	t, _, err := h.resolveGitTarget(q.Target, gh)

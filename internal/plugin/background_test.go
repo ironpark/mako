@@ -249,7 +249,7 @@ title = "Probe"
 	if !ok {
 		t.Fatal("sneaky plugin missing")
 	}
-	val, found, err := p.store.getScoped("", "hasBg")
+	val, found, err := p.stores.kv.getScoped("", "hasBg")
 	if err != nil || !found || val != "undefined" {
 		t.Fatalf("third-party plugin saw typeof mako.background = %q (found=%v err=%v), want undefined", val, found, err)
 	}
@@ -597,13 +597,13 @@ export default {
 	if p.rt == nil {
 		t.Fatal("runtime slept before Limits.Idle elapsed")
 	}
-	ticksVal, _, _ := p.store.getScoped("", "ticks")
+	ticksVal, _, _ := p.stores.kv.getScoped("", "ticks")
 	if ticksVal != "2" {
 		t.Fatalf("expected second background tick to run: ticks=%q, want 2", ticksVal)
 	}
 
 	// Verify unwatched panel render was NOT called during background ticks.
-	rendersVal, _, _ := p.store.getScoped("", "renders")
+	rendersVal, _, _ := p.stores.kv.getScoped("", "renders")
 	if rendersVal != "0" {
 		t.Fatalf("unwatched cached instance was rendered during background tick: renders=%q, want 0", rendersVal)
 	}
@@ -918,8 +918,8 @@ export default {
 	p.runBackgroundTick(time.Second)
 
 	// Watched Repo A should have been reloaded and rendered; closed Repo B must NOT be loaded or rendered!
-	loadsA, _, _ := p.store.getScoped("", "loads:"+scopeA)
-	loadsB, _, _ := p.store.getScoped("", "loads:"+scopeB)
+	loadsA, _, _ := p.stores.kv.getScoped("", "loads:"+scopeA)
+	loadsB, _, _ := p.stores.kv.getScoped("", "loads:"+scopeB)
 	if loadsA != "1" {
 		t.Fatalf("watched Repo A load count = %q, want 1", loadsA)
 	}

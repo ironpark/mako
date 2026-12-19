@@ -227,13 +227,13 @@ func TestTier5UIWorkbenchCorruptStorageResilient(t *testing.T) {
 	if !ok {
 		t.Fatal("missing ui-workbench plugin")
 	}
-	if err := os.MkdirAll(filepath.Dir(p.store.path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p.stores.kv.path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.store.path, []byte("{corrupt json!"), 0o600); err != nil {
+	if err := os.WriteFile(p.stores.kv.path, []byte("{corrupt json!"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p.store.reset()
+	p.stores.kv.reset()
 
 	tabW := watchViewForTest(t, t.Context(), r.m, "plugin:ui-workbench/viewer", "", "en", View{
 		Instance: "diff-auth",

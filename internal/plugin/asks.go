@@ -183,7 +183,7 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 	}
 
 	// Every attempt counts toward the hourly limit, including ones waiting or refused.
-	if ok, retry := p.askRate.takeWithRetry(); !ok {
+	if ok, retry := p.rates.ask.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin asked agents %d times in the last hour, its most", asksPerHour))
 	}
 

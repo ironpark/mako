@@ -422,8 +422,8 @@ func TestWindowRateLimitResponse(t *testing.T) {
 	p := newPlugin(m, "demo")
 	p.bundled = true
 	p.v = &version{man: &Manifest{Permissions: []string{hostapi.PermForgeRead}}}
-	p.forgeListRate = newRateLimit(1, time.Minute)
-	p.forgeListRate.now = func() time.Time { return time.Unix(100, 0) }
+	p.rates.forgeList = newRateLimit(1, time.Minute)
+	p.rates.forgeList.now = func() time.Time { return time.Unix(100, 0) }
 	c, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true, MountKey: instanceKey("ui", protocol.FolderScope("", "/repo"))})
 	defer revoke()
 	h := &host{p: p}

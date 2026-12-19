@@ -296,14 +296,33 @@ func (d *DryRunHost) SessionRecent(ctx context.Context, limit int) ([]SessionTur
 	return res, err
 }
 
+func resolveUseHostAware(h Host) (UseHostAware, bool) {
+	if h == nil {
+		return nil, false
+	}
+	switch s := h.(type) {
+	case Services:
+		aware, ok := s.Runtime.(UseHostAware)
+		return aware, ok
+	case *Services:
+		if s == nil {
+			return nil, false
+		}
+		aware, ok := s.Runtime.(UseHostAware)
+		return aware, ok
+	default:
+		aware, ok := h.(UseHostAware)
+		return aware, ok
+	}
+}
+
 func (d *DryRunHost) Use(ctx context.Context, name string, args map[string]any) (string, error) {
 	start := time.Now()
 	useCtx, err := ensurePendingUseFrame(ctx, name)
 	if err != nil {
 		return "", err
 	}
-	aware, ok := d.base.(UseHostAware)
-	delegated := ok && d.base != nil
+	aware, delegated := resolveUseHostAware(d.base)
 	idx := d.reserve("mako.use", name, !delegated)
 	if delegated {
 		res, err := aware.UseWithHost(useCtx, name, args, d)

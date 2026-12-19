@@ -213,7 +213,7 @@ func (h *host) ForgeList(ctx context.Context, req *hostapi.ForgeServiceListReque
 	if len(req.GetBranch()) > maxForgeBranch || strings.ContainsRune(req.GetBranch(), 0) {
 		return nil, hostErrorf(ErrInvalidArgument, "branch is not a branch name")
 	}
-	if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.forgeList.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
@@ -290,7 +290,7 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 			return nil, hostErrorf(ErrInvalidArgument, "invalid forge item selector")
 		}
 	}
-	if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.forgeList.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
@@ -349,7 +349,7 @@ func (h *host) ForgeDiff(ctx context.Context, req *hostapi.ForgeServiceDiffReque
 		most = forgeDiffDefault
 	}
 	most = min(most, forgeDiffMost)
-	if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.forgeList.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
@@ -402,7 +402,7 @@ func (h *host) ForgeRun(ctx context.Context, req *hostapi.ForgeServiceRunRequest
 	if run.Op == protocol.ForgeOpMergeStack {
 		timeout = stackRunTimeout
 	}
-	if ok, retry := h.p.forgeRunRate.takeWithRetry(); !ok {
+	if ok, retry := h.p.rates.forgeRun.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin ran forge operations more than %d times a minute", forgeRunsPerMin))
 	}
 	t, _, err := h.resolveGitTarget(req.GetTarget(), h.p.m.cfg.Git)
