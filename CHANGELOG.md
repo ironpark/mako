@@ -2,6 +2,24 @@
 
 Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mako/releases) for downloads, full release notes and versions before v0.23.0.
 
+## [v0.31.0] — 2026-12-19
+
+### Git and reliability
+
+- Git status, history and scoped changes now load together in a single bundled snapshot (`GitSnapshot`), and remote Forge branch status fetches pull requests and CI runs in a single peer RPC (`ForgeBranchStatus`).
+- The Git panel now renders local Git state immediately while loading Forge status, commit details and Auto-fix asynchronously in a separate pass, preventing slow or stalled Forge/Git backends from tripping the plugin wall-time limit and restarting `mako-git`.
+- All plugin host Git, Forge, HTTP and decision I/O is now strictly bounded inside each call's wall-time budget.
+
+### Code exploration and performance
+
+- Added `mako.fs.grep` to both Code Mode (`run_mako_script` / `search_mako_api`) and Meta Prompts (`//name`), backed by `github.com/ironpark/ggrep` v0.3.0 with a persistent mmap trigram index cache and project-root sandboxing.
+- Switched internal regular expression matching to `ggrep` and enabled Go SIMD builds (`GOEXPERIMENT=simd`) across desktop and Android targets.
+
+### Settings and UI
+
+- Unified agent and GUI settings handling and moved JavaScript compiled script cache management to the daemon.
+- Fixed SVG text labels so they scale only with image zoom rather than double-scaling with UI zoom.
+
 ## [v0.30.0] — 2026-12-19
 
 ### Before upgrading
@@ -141,7 +159,8 @@ Highlights for mako users. See [GitHub Releases](https://github.com/ironpark/mak
 - Grouped tool calls into a work log with call durations, structured command output and previews of images read by the agent.
 - Added document previews and session search on Android, and preserved unsynced drafts.
 
-[Unreleased]: https://github.com/ironpark/mako/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/ironpark/mako/compare/v0.31.0...HEAD
+[v0.31.0]: https://github.com/ironpark/mako/releases/tag/v0.31.0
 [v0.30.0]: https://github.com/ironpark/mako/releases/tag/v0.30.0
 [v0.29.0]: https://github.com/ironpark/mako/releases/tag/v0.29.0
 [v0.28.2]: https://github.com/ironpark/mako/releases/tag/v0.28.2
