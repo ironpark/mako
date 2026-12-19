@@ -666,7 +666,7 @@ func TestTreeBlockViewPreservesFeedAndDraftAcrossSoloTabbedTransition(t *testing
 	if cached == nil || cached.form == nil {
 		t.Fatalf("expected cached block state for (%q, %q)", gitPluginBlock, scopeKey)
 	}
-	signal.Set(cached.form.field("/commit-msg", ""), "feat: keep my draft")
+	signal.Set(cached.form.Field("/commit-msg", ""), "feat: keep my draft")
 	p.Frame()
 	if !strings.Contains(p.Semantics().String(), "feat: keep my draft") {
 		t.Fatalf("typed draft not visible before transition:\n%s", p.Semantics().String())

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
@@ -71,7 +72,7 @@ func TestAgentBlockFrame(t *testing.T) {
 	}}
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return blockFrame(m, "agent:1a2b3c4d5e6f/order", blockOrigin{session: "1a2b3c4d5e6f", agent: "claude"}, "Order", blockScopeState{},
-			&protocol.BlockUpdate{SessionId: "1a2b3c4d5e6f", Agent: "claude", State: protocol.PluginRunning, Tree: tree}, newBlockForm())
+			&protocol.BlockUpdate{SessionId: "1a2b3c4d5e6f", Agent: "claude", State: protocol.PluginRunning, Tree: tree}, blockview.NewForm())
 	}, ggui.Sz(400, 300))
 	defer p.Close()
 	if !p.Settle(time.Second) {
@@ -91,24 +92,24 @@ func TestAgentBlockFrame(t *testing.T) {
 // A block's fields keep what the user set across updates, give way to a
 // value the tree gives anew, and are what an event carries.
 func TestBlockFormKeepsFields(t *testing.T) {
-	f := newBlockForm()
-	f.redraw()
-	name := f.field("/name", "")
+	f := blockview.NewForm()
+	f.Redraw()
+	name := f.Field("/name", "")
 	signal.Set(name, "Ada")
-	signal.Set(f.field("/gift", "false"), "true")
-	f.redraw()
-	if signal.Get(f.field("/name", "")) != "Ada" {
+	signal.Set(f.Field("/gift", "false"), "true")
+	f.Redraw()
+	if signal.Get(f.Field("/name", "")) != "Ada" {
 		t.Fatal("an update lost what was typed")
 	}
-	f.field("/gift", "false")
-	if v := f.values(); v["/name"] != "Ada" || v["/gift"] != "true" || len(v) != 2 {
+	f.Field("/gift", "false")
+	if v := f.Values(); v["/name"] != "Ada" || v["/gift"] != "true" || len(v) != 2 {
 		t.Fatalf("%v", v)
 	}
-	f.redraw()
-	if signal.Get(f.field("/name", "Grace")) != "Grace" {
+	f.Redraw()
+	if signal.Get(f.Field("/name", "Grace")) != "Grace" {
 		t.Fatal("a value the tree gave anew did not replace the field")
 	}
-	if v := f.values(); len(v) != 1 {
+	if v := f.Values(); len(v) != 1 {
 		t.Fatalf("a field no longer drawn is sent: %v", v)
 	}
 }

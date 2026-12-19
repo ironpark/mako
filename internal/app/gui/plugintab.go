@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -292,18 +293,18 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 		if initTab.Block != "" {
 			initEntry = m.cachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key)
 			if initEntry == nil || initEntry.form == nil {
-				m.saveCachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key, blockFeed{Scope: initTab.Scope}, newBlockForm())
+				m.saveCachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key, blockFeed{Scope: initTab.Scope}, blockview.NewForm())
 				initEntry = m.cachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key)
 			}
 		} else {
-			initEntry = &cachedBlockState{form: newBlockForm()}
+			initEntry = &cachedBlockState{form: blockview.NewForm()}
 		}
 		initFeed := initEntry.feed
 		if initFeed.Scope != initTab.Scope {
 			initFeed = blockFeed{Scope: initTab.Scope}
 		}
 		entry := ggui.State(initEntry)
-		formOf := func() *blockForm { return signal.Get(entry).form }
+		formOf := func() *blockview.Form { return signal.Get(entry).form }
 		feed := ggui.State(initFeed)
 
 		build.Effect(func(read ggui.Read) ggui.Cleanup {

@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -22,7 +23,7 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	signal.Set(m.chrome.SidebarPage, "plugin:agent-map/map")
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{{Id: "s1", NodeId: "n1", Agent: "claude", State: protocol.StateRunning}})
 
-	form := newBlockForm()
+	form := blockview.NewForm()
 	ver := ggui.State(0)
 	trees := []*protocol.UiNode{
 		{
@@ -46,18 +47,18 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			idx := signal.Get(ver)
-			form.redraw()
-			v := newTreeView(m, "plugin:agent-map/map", "", form, trees[idx])
-			return v.node(trees[idx], false)
+			form.Redraw()
+			v := blockview.NewTreeView(guiBlockHost{m: m}, "plugin:agent-map/map", "", form, trees[idx])
+			return v.Node(trees[idx], false)
 		})
 	}, ggui.Sz(600, 400))
 	defer pr.Close()
 	img := ggfx.NewImage(600, 400)
 	pr.Draw(img)
 
-	st := form.graphs["/g"]
-	c := &pluginGraphCanvas{m: m, state: st, nodes: trees[0].GraphNodes}
-	if !c.openNodeContextMenu(trees[0].GraphNodes[0], ggui.Pt(100, 100)) {
+	st := form.GraphState("/g")
+	host := guiBlockHost{m: m}
+	if !blockview.OpenGraphNodeContextMenu(host, st, trees[0].GraphNodes, trees[0].GraphNodes[0], ggui.Pt(100, 100)) {
 		t.Fatal("openNodeContextMenu failed")
 	}
 	pr.Draw(img)
@@ -72,7 +73,7 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	if signal.Peek(m.chrome.SidebarPage) != "plugin:agent-map/map" {
 		t.Fatalf("handleEscape cleared SidebarPage=%q while ctxPopup was open", signal.Peek(m.chrome.SidebarPage))
 	}
-	if cs := st.peekCtxState(nil); cs != nil && cs.popup != nil && cs.popup.IsOpen() {
+	if cs := st.PeekCtxState(nil); cs != nil && cs.Popup() != nil && cs.Popup().IsOpen() {
 		t.Fatal("handleEscape did not close open ctxPopup")
 	}
 
@@ -83,18 +84,18 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	}
 
 	// Mid-drag protection across "" -> "force" + HasPos true->false + Value="b" focusNode.
-	st.draggingID = "sess:s1"
-	st.pinnedPos["sess:s1"] = ggui.Pt(180, 220)
-	origPanX, origPanY, origZoom := st.panX, st.panY, st.zoom
+	st.SetDraggingID("sess:s1")
+	st.PinnedPos()["sess:s1"] = ggui.Pt(180, 220)
+	origPanX, origPanY, origZoom := st.PanX(), st.PanY(), st.Zoom()
 	signal.Set(ver, 1)
 	pr.Frame()
 	pr.Draw(img)
 
-	if _, ok := st.pinnedPos["sess:s1"]; !ok {
+	if _, ok := st.PinnedPos()["sess:s1"]; !ok {
 		t.Fatal("pinnedPos deleted for actively dragged node when HasPos cleared")
 	}
-	if st.panX != origPanX || st.panY != origPanY || st.zoom != origZoom {
-		t.Fatalf("camera snapped mid-drag from (%.1f,%.1f,z=%.2f) to (%.1f,%.1f,z=%.2f)", origPanX, origPanY, origZoom, st.panX, st.panY, st.zoom)
+	if st.PanX() != origPanX || st.PanY() != origPanY || st.Zoom() != origZoom {
+		t.Fatalf("camera snapped mid-drag from (%.1f,%.1f,z=%.2f) to (%.1f,%.1f,z=%.2f)", origPanX, origPanY, origZoom, st.PanX(), st.PanY(), st.Zoom())
 	}
 }
 
@@ -116,30 +117,25 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	}
 	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
 
-	form := newBlockForm()
+	form := blockview.NewForm()
 	tree := &protocol.UiNode{
 		Id: "/g", Kind: "graph",
 		GraphNodes: []*protocol.UiGraphNode{
 			{Id: "sess:s-oss", Label: "OSS", X: 100, Y: 100, HasPos: true},
 		},
 	}
-	v := newTreeView(m, "plugin:agent-map/map", "", form, tree)
-	v.spaceWindow = sw
+	host := guiBlockHost{m: m, sw: sw}
+	v := blockview.NewTreeView(host, "plugin:agent-map/map", "", form, tree)
 
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
-		return v.node(tree, false)
+		return v.Node(tree, false)
 	}, ggui.Sz(600, 400))
 	defer pr.Close()
 	img := ggfx.NewImage(600, 400)
 	pr.Draw(img)
 
-	c := &pluginGraphCanvas{
-		m:           m,
-		spaceWindow: sw,
-		state:       form.graphs["/g"],
-		nodes:       tree.GraphNodes,
-	}
-	c.triggerDoubleTap("sess:s-oss")
+	st := form.GraphState("/g")
+	blockview.TriggerGraphDoubleTap(host, st, tree.GraphNodes, "sess:s-oss")
 
 	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("main window Selected mutated to %q, want s-work", got)
@@ -154,7 +150,7 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	// Also verify openNodeContextMenu "Open session" routes to Space window, not main window.
 	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
 	m.selectSession("s-work")
-	if !c.openNodeContextMenu(tree.GraphNodes[0], ggui.Pt(120, 120)) {
+	if !blockview.OpenGraphNodeContextMenu(host, st, tree.GraphNodes, tree.GraphNodes[0], ggui.Pt(120, 120)) {
 		t.Fatal("openNodeContextMenu returned false")
 	}
 	pr.Draw(img)
@@ -199,19 +195,19 @@ func TestTier5CanvasCJKHitboxMidPanAdoptAndMultiCanvasShortcutIsolation(t *testi
 			{Op: "text", X: 20, Y: 40, Text: "가나다라마바사아자차", Size: 20, HitId: "kr-label", Alpha: proto.Float64(1)},
 		},
 	}
-	form := newBlockForm()
+	form := blockview.NewForm()
 	ver := ggui.State(0)
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			_ = signal.Get(ver)
-			form.redraw()
-			v := newTreeView(nil, "e2e:probe", "", form, cvNode)
-			v.onEvent = func(_, _, kind, val string, _ map[string]string) {
+			form.Redraw()
+			v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", form, cvNode)
+			v.SetOnEvent(func(_, _, kind, val string, _ map[string]string) {
 				if kind == protocol.UiChange {
 					picked = val
 				}
-			}
-			return v.node(cvNode, false)
+			})
+			return v.Node(cvNode, false)
 		})
 	}, ggui.Sz(500, 240))
 	defer pr.Close()
@@ -233,7 +229,7 @@ func TestTier5CanvasCJKHitboxMidPanAdoptAndMultiCanvasShortcutIsolation(t *testi
 	}
 
 	// Mid-pan live tree rebuild must preserve drag state via Adopt.
-	st := form.canvases["/cv"]
+	st := form.CanvasState("/cv")
 	pr.Press(ggui.Pt(200, 120))
 	pr.Frame()
 	signal.Set(ver, 1)
@@ -242,12 +238,12 @@ func TestTier5CanvasCJKHitboxMidPanAdoptAndMultiCanvasShortcutIsolation(t *testi
 	pr.Move(ggui.Pt(280, 120))
 	pr.Release(ggui.Pt(280, 120))
 	pr.Frame()
-	if st.panX == 0 {
+	if st.PanX() == 0 {
 		t.Fatal("canvas pan state lost across live rebuild")
 	}
 
 	// Multi-canvas shortcut isolation: hovering/focusing cv1 must NOT zoom cv2 on cmd+=.
-	twoForm := newBlockForm()
+	twoForm := blockview.NewForm()
 	twoTree := &protocol.UiNode{
 		Kind: "row",
 		Children: []*protocol.UiNode{
@@ -256,42 +252,42 @@ func TestTier5CanvasCJKHitboxMidPanAdoptAndMultiCanvasShortcutIsolation(t *testi
 		},
 	}
 	pr2 := ggui.ProbeBuilder(func() ggui.Widget {
-		twoForm.redraw()
-		v := newTreeView(nil, "e2e:probe", "", twoForm, twoTree)
-		return v.node(twoTree, false)
+		twoForm.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", twoForm, twoTree)
+		return v.Node(twoTree, false)
 	}, ggui.Sz(520, 200))
 	defer pr2.Close()
 	img2 := ggfx.NewImage(520, 200)
 	pr2.Draw(img2)
 
-	cv1 := twoForm.canvases["/cv1"]
-	cv2 := twoForm.canvases["/cv2"]
+	cv1 := twoForm.CanvasState("/cv1")
+	cv2 := twoForm.CanvasState("/cv2")
 	pr2.Click(ggui.Pt(80, 80))
 	pr2.Frame()
 	pr2.Key("cmd+=")
 	pr2.Frame()
 	pr2.Draw(img2)
-	if cv1.zoom <= 1.0 {
-		t.Fatalf("expected hovered/focused cv1 to zoom in, got zoom=%.2f", cv1.zoom)
+	if cv1.Zoom() <= 1.0 {
+		t.Fatalf("expected hovered/focused cv1 to zoom in, got zoom=%.2f", cv1.Zoom())
 	}
-	if cv2.zoom != 1.0 {
-		t.Fatalf("unfocused cv2 unexpectedly zoomed to %.2f on single cmd+=", cv2.zoom)
+	if cv2.Zoom() != 1.0 {
+		t.Fatalf("unfocused cv2 unexpectedly zoomed to %.2f on single cmd+=", cv2.Zoom())
 	}
 	pr2.Key("cmd+-")
 	pr2.Frame()
 	pr2.Draw(img2)
-	if cv2.zoom != 1.0 {
-		t.Fatalf("unfocused cv2 unexpectedly zoomed to %.2f on cmd+-", cv2.zoom)
+	if cv2.Zoom() != 1.0 {
+		t.Fatalf("unfocused cv2 unexpectedly zoomed to %.2f on cmd+-", cv2.Zoom())
 	}
-	cv2.zoom = 2.0
+	cv2.SetZoom(2.0)
 	pr2.Key("cmd+0")
 	pr2.Frame()
 	pr2.Draw(img2)
-	if cv1.zoom != 1.0 {
-		t.Fatalf("expected focused cv1 to reset to 1.0 on cmd+0, got %.2f", cv1.zoom)
+	if cv1.Zoom() != 1.0 {
+		t.Fatalf("expected focused cv1 to reset to 1.0 on cmd+0, got %.2f", cv1.Zoom())
 	}
-	if cv2.zoom != 2.0 {
-		t.Fatalf("unfocused cv2 unexpectedly reset from 2.0 to %.2f on cmd+0", cv2.zoom)
+	if cv2.Zoom() != 2.0 {
+		t.Fatalf("unfocused cv2 unexpectedly reset from 2.0 to %.2f on cmd+0", cv2.Zoom())
 	}
 }
 
@@ -310,19 +306,19 @@ func TestTier5TimelineEndMarkerClickableAndMidPanAdopt(t *testing.T) {
 			},
 		}},
 	}
-	form := newBlockForm()
+	form := blockview.NewForm()
 	ver := ggui.State(0)
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			_ = signal.Get(ver)
-			form.redraw()
-			v := newTreeView(nil, "e2e:probe", "", form, tlNode)
-			v.onEvent = func(_, _, kind, val string, _ map[string]string) {
+			form.Redraw()
+			v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", form, tlNode)
+			v.SetOnEvent(func(_, _, kind, val string, _ map[string]string) {
 				if kind == protocol.UiChange {
 					picked = val
 				}
-			}
-			return v.node(tlNode, false)
+			})
+			return v.Node(tlNode, false)
 		})
 	}, ggui.Sz(600, 200))
 	defer pr.Close()
@@ -340,11 +336,11 @@ func TestTier5TimelineEndMarkerClickableAndMidPanAdopt(t *testing.T) {
 	}
 
 	// Zoom in so maxScrollX > 0, pan mid-rebuild, and verify scrollX changes.
-	st := form.timelines["/tl"]
-	st.zoom = 3.0
+	st := form.TimelineState("/tl")
+	st.SetZoom(3.0)
 	pr.Frame()
 	pr.Draw(img)
-	st.scrollX = 80
+	st.SetScrollX(80)
 	pr.Press(ggui.Pt(300, 70))
 	pr.Frame()
 	signal.Set(ver, 1)
@@ -353,8 +349,8 @@ func TestTier5TimelineEndMarkerClickableAndMidPanAdopt(t *testing.T) {
 	pr.Move(ggui.Pt(240, 70))
 	pr.Release(ggui.Pt(240, 70))
 	pr.Frame()
-	if st.scrollX == 80 {
-		t.Fatalf("timeline pan state lost across live rebuild (scrollX stayed %.1f)", st.scrollX)
+	if st.ScrollX() == 80 {
+		t.Fatalf("timeline pan state lost across live rebuild (scrollX stayed %.1f)", st.ScrollX())
 	}
 }
 
@@ -370,20 +366,20 @@ func TestTier5HeatmapDenseClipBoundsAndSelectionPersist(t *testing.T) {
 		Id: "/hm", Kind: "chart", Chart: "heatmap", Change: true,
 		Series: []*protocol.UiSeries{{Name: "S", Values: vals}},
 	}
-	form := newBlockForm()
+	form := blockview.NewForm()
 	ver := ggui.State(0)
 	var events []string
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
 			_ = signal.Get(ver)
-			form.redraw()
-			v := newTreeView(nil, "e2e:probe", "", form, denseNode)
-			v.onEvent = func(_, _, kind, val string, _ map[string]string) {
+			form.Redraw()
+			v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", form, denseNode)
+			v.SetOnEvent(func(_, _, kind, val string, _ map[string]string) {
 				if kind == protocol.UiChange {
 					events = append(events, val)
 				}
-			}
-			return v.node(denseNode, false)
+			})
+			return v.Node(denseNode, false)
 		})
 	}, ggui.Sz(260, 160))
 	defer pr.Close()
@@ -487,7 +483,7 @@ func TestTier5PluginTabInSpaceWindowRoutesSessionToSpaceWindow(t *testing.T) {
 		Update: &protocol.BlockUpdate{
 			Block: "plugin:demo/graph", Plugin: "demo", State: protocol.PluginReady, Tree: tree, Instance: "default",
 		},
-	}, newBlockForm())
+	}, blockview.NewForm())
 
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
 		return keyedLayoutViewIn(m, sw.layoutKey, sw.focusGroup, sw)
@@ -521,7 +517,7 @@ func TestTier5MultiCanvasHoverOverridesOtherFocusedCanvasShortcut(t *testing.T) 
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")
 
-	twoForm := newBlockForm()
+	twoForm := blockview.NewForm()
 	twoTree := &protocol.UiNode{
 		Kind: "row",
 		Children: []*protocol.UiNode{
@@ -530,16 +526,16 @@ func TestTier5MultiCanvasHoverOverridesOtherFocusedCanvasShortcut(t *testing.T) 
 		},
 	}
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
-		twoForm.redraw()
-		v := newTreeView(nil, "e2e:probe", "", twoForm, twoTree)
-		return v.node(twoTree, false)
+		twoForm.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", twoForm, twoTree)
+		return v.Node(twoTree, false)
 	}, ggui.Sz(520, 200))
 	defer pr.Close()
 	img := ggfx.NewImage(520, 200)
 	pr.Draw(img)
 
-	cv1 := twoForm.canvases["/cv1"]
-	cv2 := twoForm.canvases["/cv2"]
+	cv1 := twoForm.CanvasState("/cv1")
+	cv2 := twoForm.CanvasState("/cv2")
 
 	pr.Click(ggui.Pt(80, 80)) // cv1 Focused
 	pr.Frame()
@@ -550,26 +546,26 @@ func TestTier5MultiCanvasHoverOverridesOtherFocusedCanvasShortcut(t *testing.T) 
 	pr.Key("cmd+=")
 	pr.Frame()
 	pr.Draw(img)
-	if cv1.zoom != 1.0 {
-		t.Fatalf("focused-only cv1 zoomed to %.2f while pointer hovered cv2", cv1.zoom)
+	if cv1.Zoom() != 1.0 {
+		t.Fatalf("focused-only cv1 zoomed to %.2f while pointer hovered cv2", cv1.Zoom())
 	}
-	if cv2.zoom <= 1.0 {
-		t.Fatalf("hovered cv2 failed to zoom on cmd+= (zoom=%.2f)", cv2.zoom)
+	if cv2.Zoom() <= 1.0 {
+		t.Fatalf("hovered cv2 failed to zoom on cmd+= (zoom=%.2f)", cv2.Zoom())
 	}
 
 	// Moving pointer off both canvases lets focused cv1 zoom via HandleKey/applyZoomChord.
-	z2 := cv2.zoom
+	z2 := cv2.Zoom()
 	pr.Move(ggui.Pt(510, 10))
 	pr.Frame()
 	pr.Draw(img)
 	pr.Key("cmd+=")
 	pr.Frame()
 	pr.Draw(img)
-	if cv1.zoom <= 1.0 {
-		t.Fatalf("focused cv1 failed to zoom via HandleKey when unhovered (zoom=%.2f)", cv1.zoom)
+	if cv1.Zoom() <= 1.0 {
+		t.Fatalf("focused cv1 failed to zoom via HandleKey when unhovered (zoom=%.2f)", cv1.Zoom())
 	}
-	if cv2.zoom != z2 {
-		t.Fatalf("unhovered/unfocused cv2 zoomed from %.2f to %.2f", z2, cv2.zoom)
+	if cv2.Zoom() != z2 {
+		t.Fatalf("unhovered/unfocused cv2 zoomed from %.2f to %.2f", z2, cv2.Zoom())
 	}
 }
 
@@ -599,23 +595,23 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	}
 	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
 
-	form := newBlockForm()
+	form := blockview.NewForm()
 	tree := &protocol.UiNode{
 		Id: "/g", Kind: "graph",
 		GraphNodes: []*protocol.UiGraphNode{{Id: "sess:s-oss", Label: "OSS", X: 100, Y: 100, HasPos: true}},
 	}
-	v := newTreeView(m, "plugin:agent-map/map", "", form, tree)
-	v.spaceWindow = sw
+	host := guiBlockHost{m: m, sw: sw}
+	v := blockview.NewTreeView(host, "plugin:agent-map/map", "", form, tree)
 
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
-		return v.node(tree, false)
+		return v.Node(tree, false)
 	}, ggui.Sz(600, 400))
 	defer pr.Close()
 	img := ggfx.NewImage(600, 400)
 	pr.Draw(img)
 
-	c := &pluginGraphCanvas{m: m, spaceWindow: sw, state: form.graphs["/g"], nodes: tree.GraphNodes}
-	if !c.openNodeContextMenu(tree.GraphNodes[0], ggui.Pt(120, 120)) {
+	st := form.GraphState("/g")
+	if !blockview.OpenGraphNodeContextMenu(host, st, tree.GraphNodes, tree.GraphNodes[0], ggui.Pt(120, 120)) {
 		t.Fatal("openNodeContextMenu failed")
 	}
 	pr.Draw(img)
@@ -633,7 +629,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	}
 
 	signal.Set(sw.sidebarPage, "plugin:agent-map/map")
-	if !c.openNodeContextMenu(tree.GraphNodes[0], ggui.Pt(120, 120)) {
+	if !blockview.OpenGraphNodeContextMenu(host, st, tree.GraphNodes, tree.GraphNodes[0], ggui.Pt(120, 120)) {
 		t.Fatal("openNodeContextMenu 2 failed")
 	}
 	pr.Draw(img)
@@ -730,7 +726,7 @@ func TestTier5MultiCanvasPressedPlusHoverIsolationAndDisabledControls(t *testing
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")
 
-	twoForm := newBlockForm()
+	twoForm := blockview.NewForm()
 	twoTree := &protocol.UiNode{
 		Kind: "row",
 		Children: []*protocol.UiNode{
@@ -739,16 +735,16 @@ func TestTier5MultiCanvasPressedPlusHoverIsolationAndDisabledControls(t *testing
 		},
 	}
 	pr := ggui.ProbeBuilder(func() ggui.Widget {
-		twoForm.redraw()
-		v := newTreeView(nil, "e2e:probe", "", twoForm, twoTree)
-		return v.node(twoTree, false)
+		twoForm.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", twoForm, twoTree)
+		return v.Node(twoTree, false)
 	}, ggui.Sz(520, 200))
 	defer pr.Close()
 	img := ggfx.NewImage(520, 200)
 	pr.Draw(img)
 
-	cv1 := twoForm.canvases["/cv1"]
-	cv2 := twoForm.canvases["/cv2"]
+	cv1 := twoForm.CanvasState("/cv1")
+	cv2 := twoForm.CanvasState("/cv2")
 
 	pr.Press(ggui.Pt(80, 80)) // cv1 Pressed
 	pr.Frame()
@@ -759,21 +755,21 @@ func TestTier5MultiCanvasPressedPlusHoverIsolationAndDisabledControls(t *testing
 	pr.Frame()
 	pr.Draw(img)
 	pr.Release(ggui.Pt(360, 80))
-	if cv1.zoom != 1.0 {
-		t.Fatalf("pressed cv1 zoomed to %.2f while pointer hovered cv2", cv1.zoom)
+	if cv1.Zoom() != 1.0 {
+		t.Fatalf("pressed cv1 zoomed to %.2f while pointer hovered cv2", cv1.Zoom())
 	}
-	if cv2.zoom <= 1.0 {
-		t.Fatalf("hovered cv2 did not zoom on cmd+= (zoom=%.2f)", cv2.zoom)
+	if cv2.Zoom() <= 1.0 {
+		t.Fatalf("hovered cv2 did not zoom on cmd+= (zoom=%.2f)", cv2.Zoom())
 	}
 
-	disForm := newBlockForm()
+	disForm := blockview.NewForm()
 	disTree := &protocol.UiNode{
 		Id: "/dis", Kind: "canvas", Disabled: true, CanvasWidth: 260, CanvasHeight: 160, CanvasPan: true, CanvasZoom: true,
 	}
 	prDis := ggui.ProbeBuilder(func() ggui.Widget {
-		disForm.redraw()
-		v := newTreeView(nil, "e2e:probe", "", disForm, disTree)
-		return v.node(disTree, false)
+		disForm.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", disForm, disTree)
+		return v.Node(disTree, false)
 	}, ggui.Sz(300, 200))
 	defer prDis.Close()
 	imgDis := ggfx.NewImage(300, 200)
@@ -791,8 +787,8 @@ func TestTier5MultiCanvasPressedPlusHoverIsolationAndDisabledControls(t *testing
 	zin, _ := prDis.Semantics().Find(ggui.RoleButton, T("Zoom in"))
 	prDis.Click(ggui.Pt(zin.Rect.Origin.X+zin.Rect.Size.W/2, zin.Rect.Origin.Y+zin.Rect.Size.H/2))
 	prDis.Frame()
-	if disForm.canvases["/dis"].zoom != 1.0 {
-		t.Fatalf("disabled canvas zoomed to %.2f via overlay button", disForm.canvases["/dis"].zoom)
+	if disForm.CanvasState("/dis").Zoom() != 1.0 {
+		t.Fatalf("disabled canvas zoomed to %.2f via overlay button", disForm.CanvasState("/dis").Zoom())
 	}
 }
 
@@ -850,7 +846,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 		Update: &protocol.BlockUpdate{
 			Block: "plugin:demo/graph", Plugin: "demo", State: protocol.PluginReady, Tree: tree, Instance: "default",
 		},
-	}, newBlockForm())
+	}, blockview.NewForm())
 
 	ref := paneRef{Key: sw.peekLayoutKey(), GroupID: signal.Peek(sw.focusGroup)}
 	m.popoutPane(ref)
@@ -944,7 +940,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	ptID := pluginTabID("plugin:ui-workbench/viewer", "diff-auth")
 	m.saveCachedBlockInstance("plugin:ui-workbench/viewer", "", "diff-auth", blockFeed{
 		Update: &protocol.BlockUpdate{Block: "plugin:ui-workbench/viewer", Plugin: "ui-workbench", State: protocol.PluginReady, Instance: "diff-auth"},
-	}, newBlockForm())
+	}, blockview.NewForm())
 
 	prSW := ggui.ProbeBuilder(func() ggui.Widget {
 		return keyedLayoutViewIn(m, sw.layoutKey, sw.focusGroup, sw)
@@ -976,16 +972,16 @@ func TestTier5DisabledGraphTimelineOverlayButtonsAndCanvasDeepMatrix(t *testing.
 	t.Setenv("MAKO_HOME", t.TempDir())
 	i18n.Set("en")
 
-	gForm := newBlockForm()
+	gForm := blockview.NewForm()
 	gTree := &protocol.UiNode{
 		Id: "/g", Kind: "graph", Disabled: true, Minimap: true, GraphLayout: "force",
 		GraphNodes: []*protocol.UiGraphNode{{Id: "a", Label: "A", X: 50, Y: 50, HasPos: true}, {Id: "b", Label: "B", X: 200, Y: 50, HasPos: true}},
 		GraphEdges: []*protocol.UiGraphEdge{{From: "a", To: "b"}},
 	}
 	prG := ggui.ProbeBuilder(func() ggui.Widget {
-		gForm.redraw()
-		v := newTreeView(nil, "e2e:probe", "", gForm, gTree)
-		return v.node(gTree, false)
+		gForm.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", gForm, gTree)
+		return v.Node(gTree, false)
 	}, ggui.Sz(640, 360))
 	defer prG.Close()
 	prG.Draw(ggfx.NewImage(640, 360))
@@ -1000,20 +996,20 @@ func TestTier5DisabledGraphTimelineOverlayButtonsAndCanvasDeepMatrix(t *testing.
 		prG.Click(ggui.Pt(btn.Rect.Origin.X+btn.Rect.Size.W/2, btn.Rect.Origin.Y+btn.Rect.Size.H/2))
 		prG.Frame()
 	}
-	gst := gForm.graphs["/g"]
-	if gst.layoutMode != "force" || gst.zoom != 1.0 || !gst.minimapOpen {
-		t.Fatalf("disabled graph overlay buttons mutated state: layout=%q zoom=%.2f minimap=%v", gst.layoutMode, gst.zoom, gst.minimapOpen)
+	gst := gForm.GraphState("/g")
+	if gst.LayoutMode() != "force" || gst.Zoom() != 1.0 || !gst.MinimapOpen() {
+		t.Fatalf("disabled graph overlay buttons mutated state: layout=%q zoom=%.2f minimap=%v", gst.LayoutMode(), gst.Zoom(), gst.MinimapOpen())
 	}
 
-	tlForm := newBlockForm()
+	tlForm := blockview.NewForm()
 	tlTree := &protocol.UiNode{
 		Id: "/tl", Kind: "timeline", Disabled: true,
 		TimelineLanes: []*protocol.UiTimelineLane{{Id: "l1", Label: "L1", Spans: []*protocol.UiTimelineSpan{{Id: "s1", StartMs: 0, EndMs: 1000, Label: "S1"}}}},
 	}
 	prT := ggui.ProbeBuilder(func() ggui.Widget {
-		tlForm.redraw()
-		v := newTreeView(nil, "e2e:probe", "", tlForm, tlTree)
-		return v.node(tlTree, false)
+		tlForm.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", tlForm, tlTree)
+		return v.Node(tlTree, false)
 	}, ggui.Sz(600, 220))
 	defer prT.Close()
 	prT.Draw(ggfx.NewImage(600, 220))
@@ -1028,8 +1024,8 @@ func TestTier5DisabledGraphTimelineOverlayButtonsAndCanvasDeepMatrix(t *testing.
 		prT.Click(ggui.Pt(btn.Rect.Origin.X+btn.Rect.Size.W/2, btn.Rect.Origin.Y+btn.Rect.Size.H/2))
 		prT.Frame()
 	}
-	if tlForm.timelines["/tl"].zoom != 1.0 {
-		t.Fatalf("disabled timeline zoomed to %.2f via overlay button", tlForm.timelines["/tl"].zoom)
+	if tlForm.TimelineState("/tl").Zoom() != 1.0 {
+		t.Fatalf("disabled timeline zoomed to %.2f via overlay button", tlForm.TimelineState("/tl").Zoom())
 	}
 }
 
@@ -1076,12 +1072,12 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 		Update: &protocol.BlockUpdate{
 			Block: "plugin:demo/graph", Plugin: "demo", State: protocol.PluginReady, Tree: tree, Instance: "default",
 		},
-	}, newBlockForm())
+	}, blockview.NewForm())
 	m.saveCachedBlockInstance("plugin:demo/graph", "", "sw-graph", blockFeed{
 		Update: &protocol.BlockUpdate{
 			Block: "plugin:demo/graph", Plugin: "demo", State: protocol.PluginReady, Tree: tree, Instance: "sw-graph",
 		},
-	}, newBlockForm())
+	}, blockview.NewForm())
 
 	// 1. Pop out pane from main window (refMain.Key == m.ws.layoutKey != cand.peekLayoutKey()).
 	// detachedPaneWindow must resolve sw = nil (main window) and NOT hijack cand.
@@ -1186,7 +1182,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	}
 	m.saveCachedBlockInstance("plugin:demo/graph", "", "main-det", blockFeed{
 		Update: &protocol.BlockUpdate{Block: "plugin:demo/graph", Plugin: "demo", State: protocol.PluginReady, Tree: tree, Instance: "main-det"},
-	}, newBlockForm())
+	}, blockview.NewForm())
 
 	// Open Space window on same space "sp-work", project "p-b".
 	m.ws.contexts["sp-work"] = projectContext("p-b")
@@ -1292,7 +1288,7 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 	}
 	m.saveCachedBlock("plugin:demo/topo", "", blockFeed{
 		Update: &protocol.BlockUpdate{Block: "plugin:demo/topo", Plugin: "demo", State: protocol.PluginReady, Tree: topoTree},
-	}, newBlockForm())
+	}, blockview.NewForm())
 
 	m.ws.contexts["sp-work"] = projectContext("p-b")
 	sw1 := m.openSpaceWindow("sp-work")
@@ -1365,7 +1361,7 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 	}
 	m.saveCachedBlockInstance("plugin:demo/graph", "", "sw-det", blockFeed{
 		Update: &protocol.BlockUpdate{Block: "plugin:demo/graph", Plugin: "demo", State: protocol.PluginReady, Tree: detTree, Instance: "sw-det"},
-	}, newBlockForm())
+	}, blockview.NewForm())
 
 	refSw := paneRef{Key: sw1.peekLayoutKey(), GroupID: signal.Peek(sw1.focusGroup)}
 	m.popoutPaneIn(sw1, refSw)

@@ -13,11 +13,9 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// Host is what a plugin or agent UI block needs of the window around it:
-// event dispatch, syntax-highlighted code, diff rendering, Markdown hosting,
-// keyboard-navigable dialogs, plugin provenance, and session graph actions.
-// Embed Base to take its standalone defaults.
-type Host interface {
+// WindowHost provides window identity, plugin provenance, and event dispatch
+// for a rendered UI block.
+type WindowHost interface {
 	// WindowKey identifies the window hosting this block: nil for the main
 	// window, or an opaque comparable key for a detached Space window.
 	WindowKey() any
@@ -25,6 +23,11 @@ type Host interface {
 	IsBundledPlugin(pluginID string) bool
 	// BlockEvent dispatches a user action on nodeID back to the block source.
 	BlockEvent(block, scope, instance, nodeID, kind, value string, values map[string]string)
+}
+
+// WidgetHost builds rich native widgets (Markdown, syntax-highlighted code,
+// diffs, modal dialogs, embedded browsers) embedded inside a UI block tree.
+type WidgetHost interface {
 	// MarkdownHost returns the mdview.Host used to render a markdown UiNode.
 	// When onLink is non-nil, non-HTTP(S) links are forwarded to it.
 	MarkdownHost(block string, onLink func(dest string)) mdview.Host
@@ -36,6 +39,16 @@ type Host interface {
 	// Dialog constructs a modal dialog widget (wrapping keyboard navigation
 	// when provided by the host).
 	Dialog(title string, content ggui.Widget) ui.DialogOverlay
+	// BrowserWidget renders an embedded browser node inside a plugin or agent
+	// UI block. rawURL is an optional http(s) URL, tabID is an optional
+	// session-owned browser tab ID, variant is "" or "minimal", and height is
+	// the requested viewport height in logical pixels.
+	BrowserWidget(block, nodeID, rawURL, tabID, variant string, height float64) ggui.Widget
+}
+
+// SessionHost exposes live session navigation and management actions triggered
+// by session graph nodes inside a UI block.
+type SessionHost interface {
 	// HasSession reports whether sessionID is a known live session.
 	HasSession(sessionID string) bool
 	// OpenSession switches focus to sessionID.
@@ -46,18 +59,30 @@ type Host interface {
 	RunSubagent(sessionID string)
 	// KillSession opens the kill confirmation for sessionID.
 	KillSession(sessionID string)
+}
+
+// KeyHost mediates keyboard shortcuts between text inputs inside a UI block
+// and the hosting window's keymap.
+type KeyHost interface {
 	// YieldKey reports whether a block text input should yield ev (such as a
 	// bound Tab chord) to the hosting window's keymap.
 	YieldKey(ev ggui.KeyEvent) bool
 	// InterceptKey offers a key press inside a block text input to the hosting
 	// window's keymap ahead of the input's own editing chords.
 	InterceptKey(ev ggui.KeyEvent) bool
-	// BrowserWidget renders an embedded browser node inside a plugin or agent
-	// UI block. rawURL is an optional http(s) URL, tabID is an optional
-	// session-owned browser tab ID, variant is "" or "minimal", and height is
-	// the requested viewport height in logical pixels.
-	BrowserWidget(block, nodeID, rawURL, tabID, variant string, height float64) ggui.Widget
 }
+
+// Host is what a plugin or agent UI block needs of the window around it,
+// composed from WindowHost, WidgetHost, SessionHost, and KeyHost.
+// Embed Base to take its standalone defaults.
+type Host interface {
+	WindowHost
+	WidgetHost
+	SessionHost
+	KeyHost
+}
+
+var _ Host = Base{}
 
 // Base is a standalone Host with safe no-op and plain-widget defaults,
 // suitable for isolated unit tests and headless rendering.

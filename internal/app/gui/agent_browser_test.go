@@ -141,9 +141,9 @@ func TestAgentUIEmbeddedBrowserNodeInProbeAndCleanup(t *testing.T) {
 		t.Fatalf("uiblock.Read: %v", err)
 	}
 
-	form := newBlockForm()
-	tv := newTreeView(m, blockName, "", form, tree.Root)
-	p := ggui.NewProbe(tv.node(tree.Root, false), ggui.Sz(700, 560))
+	form := blockview.NewForm()
+	tv := blockview.NewTreeView(guiBlockHost{m: m}, blockName, "", form, tree.Root)
+	p := ggui.NewProbe(tv.Node(tree.Root, false), ggui.Sz(700, 560))
 	t.Cleanup(func() {
 		p.Close()
 		m.shutdown()

@@ -1328,23 +1328,14 @@ func (m *model) closeOpenGraphCtxPopupIn(sw *spaceWindowState) bool {
 	if m.plugins == nil {
 		return false
 	}
+	var windowKey any
+	if sw != nil {
+		windowKey = sw
+	}
 	closed := false
 	for _, cached := range m.plugins.blockCache {
-		if cached == nil || cached.form == nil {
-			continue
-		}
-		for _, st := range cached.form.graphs {
-			cs := st.peekCtxState(sw)
-			if cs == nil {
-				continue
-			}
-			if cs.popup != nil && cs.popup.IsOpen() {
-				cs.popup.Hide()
-				closed = true
-			} else if cs.open != nil && signal.Peek(cs.open) {
-				signal.Set(cs.open, false)
-				closed = true
-			}
+		if cached != nil && cached.form.CloseGraphCtxPopups(windowKey) {
+			closed = true
 		}
 	}
 	return closed

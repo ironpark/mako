@@ -38,22 +38,6 @@ type canvasViewState struct {
 	selectedHitID string
 	hoveredHitID  string
 	lastRect      ggui.Rect
-
-	// Optional sync callbacks used by host adapters to mirror state.
-	BeforeAccess func()
-	AfterMutate  func()
-}
-
-func (s *canvasViewState) syncIn() {
-	if s != nil && s.BeforeAccess != nil {
-		s.BeforeAccess()
-	}
-}
-
-func (s *canvasViewState) syncOut() {
-	if s != nil && s.AfterMutate != nil {
-		s.AfterMutate()
-	}
 }
 
 func (s *canvasViewState) PanX() float64     { return s.panX }
@@ -105,8 +89,6 @@ func canvasCmdAlpha(cmd *protocol.UiCanvasCommand) float64 {
 func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 	id := n.GetId()
 	st := v.form.canvasState(id)
-	st.syncIn()
-	defer st.syncOut()
 	if st.zoom <= 0 {
 		st.zoom = 1.0
 	}
@@ -154,18 +136,14 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 			btns = append(btns,
 				ui.Tooltip(
 					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
-						st.syncIn()
 						st.zoom = clampFloat(st.zoom*1.25, canvasMinZoom, canvasMaxZoom)
-						st.syncOut()
 						bump()
 					}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom in")),
 					T("Zoom in"),
 				),
 				ui.Tooltip(
 					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
-						st.syncIn()
 						st.zoom = clampFloat(st.zoom/1.25, canvasMinZoom, canvasMaxZoom)
-						st.syncOut()
 						bump()
 					}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom out")),
 					T("Zoom out"),
@@ -175,11 +153,9 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 		btns = append(btns,
 			ui.Tooltip(
 				ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func(ggui.UI) {
-					st.syncIn()
 					st.panX = 0
 					st.panY = 0
 					st.zoom = 1.0
-					st.syncOut()
 					bump()
 				}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Reset")),
 				T("Reset"),
@@ -241,8 +217,6 @@ type pluginCanvasWidget struct {
 }
 
 func (p *pluginCanvasWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	p.state.syncIn()
-	defer p.state.syncOut()
 	p.Sync()
 	if p.tick != nil {
 		_ = signal.Get(p.tick)
@@ -295,9 +269,7 @@ func (p *pluginCanvasWidget) CaptureDrag() bool      { return !p.IsInert() && p.
 func (p *pluginCanvasWidget) CaptureTouchDrag() bool { return !p.IsInert() && p.panEnabled }
 
 func (p *pluginCanvasWidget) zoomIn() {
-	p.state.syncIn()
 	p.state.zoom = clampFloat(p.state.zoom*1.25, canvasMinZoom, canvasMaxZoom)
-	p.state.syncOut()
 	if p.bump != nil {
 		p.bump()
 	}
@@ -305,9 +277,7 @@ func (p *pluginCanvasWidget) zoomIn() {
 }
 
 func (p *pluginCanvasWidget) zoomOut() {
-	p.state.syncIn()
 	p.state.zoom = clampFloat(p.state.zoom/1.25, canvasMinZoom, canvasMaxZoom)
-	p.state.syncOut()
 	if p.bump != nil {
 		p.bump()
 	}
@@ -315,11 +285,9 @@ func (p *pluginCanvasWidget) zoomOut() {
 }
 
 func (p *pluginCanvasWidget) zoomReset() {
-	p.state.syncIn()
 	p.state.panX = 0
 	p.state.panY = 0
 	p.state.zoom = 1.0
-	p.state.syncOut()
 	if p.bump != nil {
 		p.bump()
 	}
@@ -419,8 +387,6 @@ func (p *pluginCanvasWidget) cmdScreenBoundsAt(dst *ggui.Canvas, idx int, cmd *p
 }
 
 func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	p.state.syncIn()
-	defer p.state.syncOut()
 	p.rect = r
 	p.state.lastRect = r
 
@@ -639,8 +605,6 @@ func (p *pluginCanvasWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if p.IsInert() {
 		return false
 	}
-	p.state.syncIn()
-	defer p.state.syncOut()
 	switch ev.Kind {
 	case ggui.PointerMove:
 		hit := p.hitTest(ev.Pos)

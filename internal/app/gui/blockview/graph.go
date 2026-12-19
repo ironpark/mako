@@ -117,10 +117,6 @@ type graphViewState struct {
 	givenMinimap bool
 	minimapOpen  bool
 	ctxStates    map[any]*graphCtxState
-
-	// Optional sync callbacks used by host adapters to mirror state.
-	BeforeAccess func()
-	AfterMutate  func()
 }
 
 // GraphState holds persistent layout, camera, selection, and popup state for a graph node.
@@ -138,18 +134,6 @@ type graphCtxState struct {
 
 func (c *graphCtxState) Open() *ggui.StateValue[bool] { return c.open }
 func (c *graphCtxState) Popup() *widget.PopupWidget   { return c.popup }
-
-func (s *graphViewState) syncIn() {
-	if s != nil && s.BeforeAccess != nil {
-		s.BeforeAccess()
-	}
-}
-
-func (s *graphViewState) syncOut() {
-	if s != nil && s.AfterMutate != nil {
-		s.AfterMutate()
-	}
-}
 
 func (s *graphViewState) DraggingID() string                        { return s.draggingID }
 func (s *graphViewState) SetDraggingID(id string)                   { s.draggingID = id }
@@ -976,8 +960,6 @@ func hashString64(s string) uint64 {
 func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 	id := n.GetId()
 	st := v.form.graphState(id)
-	st.syncIn()
-	defer st.syncOut()
 	st.mount()
 	nodes := n.GetGraphNodes()
 	edges := n.GetGraphEdges()
@@ -1175,14 +1157,12 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		return menu
 	})
 	recomputeLayout := func(mode string) {
-		st.syncIn()
 		st.layoutMode = mode
 		st.sig = graphSignatureWithMode(nodes, edges, mode, isCards)
 		st.structSig = graphStructSignatureWithMode(nodes, edges, mode, isCards)
 		// Tween the camera bounds with the node positions so nodes that are
 		// still travelling from the old layout stay on screen.
 		st.requestLayout(nodes, edges, mode, isCards, false, true)
-		st.syncOut()
 		bump()
 	}
 
@@ -1218,47 +1198,37 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 					layoutBtn("radar", T("Radial layout"), graphLayoutRadial),
 					ui.Tooltip(
 						ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
-							st.syncIn()
 							_, _, curZoom := st.renderedCamera()
 							st.setCamera(st.panX, st.panY, max(st.zoom, curZoom)*1.25, true)
-							st.syncOut()
 							bump()
 						}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom in")),
 						T("Zoom in"),
 					),
 					ui.Tooltip(
 						ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
-							st.syncIn()
 							_, _, curZoom := st.renderedCamera()
 							st.setCamera(st.panX, st.panY, min(st.zoom, curZoom)/1.25, true)
-							st.syncOut()
 							bump()
 						}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom out")),
 						T("Zoom out"),
 					),
 					ui.Tooltip(
 						ui.ButtonWith(icon("maximize-2").Size(12).Color(skin.Muted), func(ggui.UI) {
-							st.syncIn()
 							st.fitView(st.lastRect)
-							st.syncOut()
 							bump()
 						}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Fit view")),
 						T("Fit view"),
 					),
 					ui.Tooltip(
 						ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func(ggui.UI) {
-							st.syncIn()
 							st.reset()
-							st.syncOut()
 							bump()
 						}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Reset")),
 						T("Reset"),
 					),
 					ui.Tooltip(
 						ui.ButtonWith(icon("layout-grid").Size(12).Color(minimapColor), func(ggui.UI) {
-							st.syncIn()
 							st.minimapOpen = !st.minimapOpen
-							st.syncOut()
 							bump()
 						}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Toggle minimap")),
 						T("Toggle minimap"),
@@ -1347,8 +1317,6 @@ type pluginGraphCanvas struct {
 }
 
 func (g *pluginGraphCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	g.state.syncIn()
-	defer g.state.syncOut()
 	g.Sync()
 	if g.tick != nil {
 		_ = signal.Get(g.tick)
@@ -1662,8 +1630,6 @@ func (g *pluginGraphCanvas) hopNeighbors(focusID string) map[string]bool {
 }
 
 func (g *pluginGraphCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	g.state.syncIn()
-	defer g.state.syncOut()
 	g.rect = r
 	g.state.lastRect = r
 	if g.wantFocus {
@@ -2574,8 +2540,6 @@ func (g *pluginGraphCanvas) openNodeContextMenu(nd *protocol.UiGraphNode, at ggu
 }
 
 func (g *pluginGraphCanvas) HandleKey(ev ggui.KeyEvent) {
-	g.state.syncIn()
-	defer g.state.syncOut()
 	g.Keyboard(ev, nil)
 	if g.IsInert() || ev.Kind != ggui.KeyPress || len(g.nodes) == 0 {
 		return
@@ -2667,8 +2631,6 @@ func (g *pluginGraphCanvas) HandlePointer(ev ggui.PointerEvent) bool {
 	if g.IsInert() {
 		return false
 	}
-	g.state.syncIn()
-	defer g.state.syncOut()
 	switch ev.Kind {
 	case ggui.PointerMove:
 		hit := g.hitTestNode(g.rect, ev.Pos)

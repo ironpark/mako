@@ -136,7 +136,7 @@ const blockCacheCap = 64
 // reference, so no two scopes ever share fields, locals or widget state.
 type cachedBlockState struct {
 	feed blockFeed
-	form *blockForm
+	form *blockview.Form
 	key  blockCacheKey
 	// pins counts the live views drawing this entry's form. A pinned entry
 	// is never evicted; dropping it forgets its feed at once and removes it
@@ -168,13 +168,13 @@ func (m *model) cachedBlockInstance(name, scope, instance string) *cachedBlockSt
 	return c
 }
 
-func (m *model) saveCachedBlock(name, scope string, feed blockFeed, form *blockForm) {
+func (m *model) saveCachedBlock(name, scope string, feed blockFeed, form *blockview.Form) {
 	m.saveCachedBlockInstance(name, scope, "", feed, form)
 }
 
 // saveCachedBlockInstance records feed and form for (name, scope, instance),
 // evicting the least recently used idle entries beyond blockCacheCap.
-func (m *model) saveCachedBlockInstance(name, scope, instance string, feed blockFeed, form *blockForm) {
+func (m *model) saveCachedBlockInstance(name, scope, instance string, feed blockFeed, form *blockview.Form) {
 	if m == nil || m.plugins == nil || name == "" {
 		return
 	}
@@ -206,10 +206,10 @@ func (m *model) acquireCachedBlockInstance(name, scope, instance string) *cached
 	k := blockCacheKey{block: name, scope: scope, instance: instance}
 	c := m.plugins.blockCache[k]
 	if c == nil {
-		c = &cachedBlockState{feed: blockFeed{Scope: scope}, form: newBlockForm()}
+		c = &cachedBlockState{feed: blockFeed{Scope: scope}, form: blockview.NewForm()}
 		m.insertCachedBlock(k, c)
 	} else if c.form == nil {
-		c.form = newBlockForm()
+		c.form = blockview.NewForm()
 	}
 	c.pins++
 	c.touch()
@@ -289,7 +289,7 @@ func (m *model) dropCachedBlock(k blockCacheKey) {
 }
 
 // closeUnownedBlockForm closes f unless another cache entry still owns it.
-func (m *model) closeUnownedBlockForm(f *blockForm) {
+func (m *model) closeUnownedBlockForm(f *blockview.Form) {
 	if f == nil {
 		return
 	}
@@ -298,7 +298,7 @@ func (m *model) closeUnownedBlockForm(f *blockForm) {
 			return
 		}
 	}
-	f.close()
+	f.Close()
 }
 
 func (m *model) deleteCachedBlock(name, scope string) {
@@ -742,7 +742,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 	initScope := signal.Peek(resolved)
 	initEntry := m.cachedBlock(name, initScope)
 	if initEntry == nil || initEntry.form == nil {
-		m.saveCachedBlock(name, initScope, blockFeed{Scope: initScope}, newBlockForm())
+		m.saveCachedBlock(name, initScope, blockFeed{Scope: initScope}, blockview.NewForm())
 		initEntry = m.cachedBlock(name, initScope)
 	}
 	initFeed := initEntry.feed
@@ -750,7 +750,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		initFeed = blockFeed{Scope: initScope}
 	}
 	entry := ggui.State(initEntry)
-	formOf := func() *blockForm { return signal.Get(entry).form }
+	formOf := func() *blockview.Form { return signal.Get(entry).form }
 	feed := ggui.State(initFeed)
 	solo := ggui.State(at.Solo)
 
@@ -944,16 +944,16 @@ func treeBlock(m *model, name string, origin blockOrigin, title, blockScope stri
 		})
 		feed := ggui.State(blockFeed{})
 		// A scope switch starts a fresh form; the old one is closed.
-		form := ggui.State(newBlockForm())
-		build.OnCleanup(func() { signal.Peek(form).close() })
+		form := ggui.State(blockview.NewForm())
+		build.OnCleanup(func() { signal.Peek(form).Close() })
 		build.Effect(func(read ggui.Read) ggui.Cleanup {
 			scopeKey := read.Get(resolved)
 			locale := m.activeLocale()
 			if signal.Peek(feed).Scope != scopeKey {
 				signal.Set(feed, blockFeed{Scope: scopeKey})
 				old := signal.Peek(form)
-				signal.Set(form, newBlockForm())
-				old.close()
+				signal.Set(form, blockview.NewForm())
+				old.Close()
 			}
 			if isScoped(blockScope) && scopeKey == "" {
 				return nil // empty-scope: do not open a stream
@@ -1161,12 +1161,12 @@ func followStream(ctx context.Context, watch func(context.Context, func(*protoco
 
 // pluginFrame is a plugin's block's frame, for a tree drawn once.
 func pluginFrame(m *model, name, id, title string, u *protocol.BlockUpdate) ggui.Widget {
-	return blockFrame(m, name, blockOrigin{plugin: id}, title, blockScopeState{}, u, newBlockForm())
+	return blockFrame(m, name, blockOrigin{plugin: id}, title, blockScopeState{}, u, blockview.NewForm())
 }
 
 // blockFrame is a block's frame: a strip naming it and where it comes
 // from over what it draws, or how its plugin stands.
-func blockFrame(m *model, name string, origin blockOrigin, title string, st blockScopeState, u *protocol.BlockUpdate, form *blockForm) ggui.Widget {
+func blockFrame(m *model, name string, origin blockOrigin, title string, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form) ggui.Widget {
 	if title == "" {
 		title = name
 	}
@@ -1377,21 +1377,21 @@ func emptyScopeCard(m *model, name string, st blockScopeState) ggui.Widget {
 }
 
 // blockBody is what goes in the frame (without lifting a leading toolbar).
-func blockBody(m *model, name string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockForm) ggui.Widget {
+func blockBody(m *model, name string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form) ggui.Widget {
 	return blockBodyContent(m, name, origin, st, u, form, false)
 }
 
 // blockBodyContent renders the block's inner body; when liftTB is true, a
 // leading toolbar row is stripped because the layout chrome draws it in Tools.
-func blockBodyContent(m *model, name string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockForm, liftTB bool) ggui.Widget {
+func blockBodyContent(m *model, name string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool) ggui.Widget {
 	return blockBodyContentInstance(m, name, "", origin, st, u, form, liftTB)
 }
 
-func blockBodyContentInstance(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockForm, liftTB bool) ggui.Widget {
+func blockBodyContentInstance(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool) ggui.Widget {
 	return blockBodyContentIn(m, name, instance, origin, st, u, form, liftTB, nil)
 }
 
-func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockForm, liftTB bool, sw *spaceWindowState) ggui.Widget {
+func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st blockScopeState, u *protocol.BlockUpdate, form *blockview.Form, liftTB bool, sw *spaceWindowState) ggui.Widget {
 	if origin.plugin != "" && isScoped(st.BlockScope) && st.Key == "" {
 		return emptyScopeCard(m, name, st)
 	}
@@ -1420,8 +1420,11 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 		rows = append(rows, pluginError(m, id, u))
 	}
 	if tree := u.GetTree(); tree != nil {
-		form.redraw()
-		form.turn()
+		if form == nil {
+			form = blockview.NewForm()
+		}
+		form.Redraw()
+		form.Turn()
 		renderRoot := tree
 		lifted := false
 		if liftTB {
@@ -1430,19 +1433,18 @@ func blockBodyContentIn(m *model, name, instance string, origin blockOrigin, st 
 				lifted = true
 			}
 		}
-		v := newTreeView(m, name, st.Key, form, tree)
-		v.plugin = origin.plugin
-		v.instance = instance
-		v.spaceWindow = sw
-		v.animate = true
+		v := blockview.NewTreeView(guiBlockHost{m: m, sw: sw}, name, st.Key, form, tree)
+		v.SetPlugin(origin.plugin)
+		v.SetInstance(instance)
+		v.SetAnimate(true)
 		if tree.GetFill() {
-			content := v.node(renderRoot, false)
+			content := v.Node(renderRoot, false)
 			if !(lifted && u.GetChrome() == "toolbar") {
 				content = widget.Padding(content, 10, 12)
 			}
 			rows = append(rows, widget.Expanded(content))
 		} else {
-			rows = append(rows, widget.Expanded(skin.Scroll(widget.Padding(v.node(renderRoot, false), 10, 2, 10, 12)).Gutter()))
+			rows = append(rows, widget.Expanded(skin.Scroll(widget.Padding(v.Node(renderRoot, false), 10, 2, 10, 12)).Gutter()))
 		}
 	} else if u.GetError() == "" {
 		rows = append(rows, widget.Expanded(emptyNote("loader-circle", T("Starting…"))))
@@ -1516,6 +1518,8 @@ type guiBlockHost struct {
 	m  *model
 	sw *spaceWindowState
 }
+
+var _ blockview.Host = guiBlockHost{}
 
 func (h guiBlockHost) WindowKey() any {
 	if h.sw == nil {
@@ -1767,308 +1771,6 @@ func liftToolbar(t *protocol.UiNode) (toolbar, rest *protocol.UiNode) {
 	return blockview.LiftToolbar(t)
 }
 
-type graphCtxState struct {
-	open  *ggui.StateValue[bool]
-	popup *widget.PopupWidget
-}
-
-type graphViewState struct {
-	inner       *blockview.GraphState
-	draggingID  string
-	pinnedPos   map[string]ggui.Point
-	panX, panY  float64
-	zoom        float64
-	layoutMode  string
-	minimapOpen bool
-
-	lastDraggingID  string
-	lastPanX        float64
-	lastPanY        float64
-	lastZoom        float64
-	lastLayoutMode  string
-	lastMinimapOpen bool
-}
-
-func wrapGraphState(inner *blockview.GraphState) *graphViewState {
-	w := &graphViewState{inner: inner}
-	w.syncFromInner()
-	inner.BeforeAccess = w.syncToInner
-	inner.AfterMutate = w.syncFromInner
-	return w
-}
-
-func (w *graphViewState) syncFromInner() {
-	if w == nil || w.inner == nil {
-		return
-	}
-	w.draggingID = w.inner.DraggingID()
-	w.pinnedPos = w.inner.PinnedPos()
-	w.panX = w.inner.PanX()
-	w.panY = w.inner.PanY()
-	w.zoom = w.inner.Zoom()
-	w.layoutMode = w.inner.LayoutMode()
-	w.minimapOpen = w.inner.MinimapOpen()
-	w.lastDraggingID = w.draggingID
-	w.lastPanX = w.panX
-	w.lastPanY = w.panY
-	w.lastZoom = w.zoom
-	w.lastLayoutMode = w.layoutMode
-	w.lastMinimapOpen = w.minimapOpen
-}
-
-func (w *graphViewState) syncToInner() {
-	if w == nil || w.inner == nil {
-		return
-	}
-	if w.draggingID != w.lastDraggingID {
-		w.inner.SetDraggingID(w.draggingID)
-		w.lastDraggingID = w.draggingID
-	}
-	if w.panX != w.lastPanX {
-		w.inner.SetPanX(w.panX)
-		w.lastPanX = w.panX
-	}
-	if w.panY != w.lastPanY {
-		w.inner.SetPanY(w.panY)
-		w.lastPanY = w.panY
-	}
-	if w.zoom != w.lastZoom {
-		w.inner.SetZoom(w.zoom)
-		w.lastZoom = w.zoom
-	}
-	if w.layoutMode != w.lastLayoutMode {
-		w.inner.SetLayoutMode(w.layoutMode)
-		w.lastLayoutMode = w.layoutMode
-	}
-	if w.minimapOpen != w.lastMinimapOpen {
-		w.inner.SetMinimapOpen(w.minimapOpen)
-		w.lastMinimapOpen = w.minimapOpen
-	}
-}
-
-func (w *graphViewState) peekCtxState(sw *spaceWindowState) *graphCtxState {
-	if w == nil || w.inner == nil {
-		return nil
-	}
-	var key any
-	if sw != nil {
-		key = sw
-	}
-	cs := w.inner.PeekCtxState(key)
-	if cs == nil {
-		return nil
-	}
-	return &graphCtxState{open: cs.Open(), popup: cs.Popup()}
-}
-
-type canvasViewState struct {
-	inner    *blockview.CanvasState
-	panX     float64
-	zoom     float64
-	lastPanX float64
-	lastZoom float64
-}
-
-func wrapCanvasState(inner *blockview.CanvasState) *canvasViewState {
-	w := &canvasViewState{inner: inner}
-	w.syncFromInner()
-	inner.BeforeAccess = w.syncToInner
-	inner.AfterMutate = w.syncFromInner
-	return w
-}
-
-func (w *canvasViewState) syncFromInner() {
-	if w == nil || w.inner == nil {
-		return
-	}
-	w.panX = w.inner.PanX()
-	w.zoom = w.inner.Zoom()
-	w.lastPanX = w.panX
-	w.lastZoom = w.zoom
-}
-
-func (w *canvasViewState) syncToInner() {
-	if w == nil || w.inner == nil {
-		return
-	}
-	if w.panX != w.lastPanX {
-		w.inner.SetPanX(w.panX)
-		w.lastPanX = w.panX
-	}
-	if w.zoom != w.lastZoom {
-		w.inner.SetZoom(w.zoom)
-		w.lastZoom = w.zoom
-	}
-}
-
-type timelineViewState struct {
-	inner       *blockview.TimelineState
-	zoom        float64
-	scrollX     float64
-	lastZoom    float64
-	lastScrollX float64
-}
-
-func wrapTimelineState(inner *blockview.TimelineState) *timelineViewState {
-	w := &timelineViewState{inner: inner}
-	w.syncFromInner()
-	inner.BeforeAccess = w.syncToInner
-	inner.AfterMutate = w.syncFromInner
-	return w
-}
-
-func (w *timelineViewState) syncFromInner() {
-	if w == nil || w.inner == nil {
-		return
-	}
-	w.zoom = w.inner.Zoom()
-	w.scrollX = w.inner.ScrollX()
-	w.lastZoom = w.zoom
-	w.lastScrollX = w.scrollX
-}
-
-func (w *timelineViewState) syncToInner() {
-	if w == nil || w.inner == nil {
-		return
-	}
-	if w.zoom != w.lastZoom {
-		w.inner.SetZoom(w.zoom)
-		w.lastZoom = w.zoom
-	}
-	if w.scrollX != w.lastScrollX {
-		w.inner.SetScrollX(w.scrollX)
-		w.lastScrollX = w.scrollX
-	}
-}
-
-type blockForm struct {
-	inner     *blockview.Form
-	graphs    map[string]*graphViewState
-	canvases  map[string]*canvasViewState
-	timelines map[string]*timelineViewState
-}
-
-func newBlockForm() *blockForm {
-	f := &blockForm{
-		inner:     blockview.NewForm(),
-		graphs:    map[string]*graphViewState{},
-		canvases:  map[string]*canvasViewState{},
-		timelines: map[string]*timelineViewState{},
-	}
-	f.inner.OnGraphState = func(id string, st *blockview.GraphState) {
-		f.graphs[id] = wrapGraphState(st)
-	}
-	f.inner.OnCanvasState = func(id string, st *blockview.CanvasState) {
-		f.canvases[id] = wrapCanvasState(st)
-	}
-	f.inner.OnTimelineState = func(id string, st *blockview.TimelineState) {
-		f.timelines[id] = wrapTimelineState(st)
-	}
-	return f
-}
-
-func (f *blockForm) ensureInner() *blockview.Form {
-	if f == nil {
-		return nil
-	}
-	if f.inner == nil {
-		*f = *newBlockForm()
-	}
-	return f.inner
-}
-
-func (f *blockForm) redraw() { f.ensureInner().Redraw() }
-func (f *blockForm) turn()   { f.ensureInner().Turn() }
-
-// close stops what the form runs in the background; see blockview.Form.Close.
-func (f *blockForm) close() {
-	if f != nil && f.inner != nil {
-		f.inner.Close()
-	}
-}
-func (f *blockForm) field(id, given string) *ggui.StateValue[string] {
-	return f.ensureInner().Field(id, given)
-}
-func (f *blockForm) values() map[string]string { return f.ensureInner().Values() }
-
-type treeView struct {
-	m           *model
-	block       string
-	scope       string
-	instance    string
-	plugin      string
-	spaceWindow *spaceWindowState
-	openSession func(string)
-	form        *blockForm
-	animate     bool
-	onEvent     func(block, node, kind, value string, values map[string]string)
-
-	inner *blockview.TreeView
-	root  *protocol.UiNode
-}
-
-func newTreeView(m *model, block, scope string, form *blockForm, root *protocol.UiNode) *treeView {
-	v := &treeView{
-		m:     m,
-		block: block,
-		scope: scope,
-		form:  form,
-		root:  root,
-	}
-	v.inner = blockview.NewTreeView(guiBlockHost{m: m}, block, scope, form.ensureInner(), root)
-	return v
-}
-
-func (v *treeView) ensureInner(n *protocol.UiNode) *blockview.TreeView {
-	host := guiBlockHost{m: v.m, sw: v.spaceWindow}
-	if v.inner == nil {
-		root := v.root
-		if root == nil {
-			root = n
-		}
-		v.inner = blockview.NewTreeView(host, v.block, v.scope, v.form.ensureInner(), root)
-	} else {
-		v.inner.SetHost(host)
-	}
-	v.inner.SetInstance(v.instance)
-	v.inner.SetPlugin(v.plugin)
-	v.inner.SetAnimate(v.animate)
-	v.inner.SetOnEvent(v.onEvent)
-	v.inner.SetOpenSession(v.openSession)
-	return v.inner
-}
-
-func (v *treeView) node(n *protocol.UiNode, inLine bool) ggui.Widget {
-	return v.ensureInner(n).Node(n, inLine)
-}
-
-func (v *treeView) nodeWith(n *protocol.UiNode, inLine, bare bool) ggui.Widget {
-	return v.ensureInner(n).NodeWith(n, inLine, bare)
-}
-
-func renderTreeNodeInstanceIn(m *model, block, scope, instance, pluginID string, form *blockForm, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
-	return blockview.RenderTreeNode(guiBlockHost{m: m, sw: sw}, block, scope, instance, pluginID, form.ensureInner(), root, node)
-}
-
-type pluginGraphCanvas struct {
-	m           *model
-	spaceWindow *spaceWindowState
-	state       *graphViewState
-	nodes       []*protocol.UiGraphNode
-}
-
-func (c *pluginGraphCanvas) openNodeContextMenu(nd *protocol.UiGraphNode, at ggui.Point) bool {
-	var st *blockview.GraphState
-	if c.state != nil {
-		st = c.state.inner
-	}
-	return blockview.OpenGraphNodeContextMenu(guiBlockHost{m: c.m, sw: c.spaceWindow}, st, c.nodes, nd, at)
-}
-
-func (c *pluginGraphCanvas) triggerDoubleTap(nodeID string) {
-	var st *blockview.GraphState
-	if c.state != nil {
-		st = c.state.inner
-	}
-	blockview.TriggerGraphDoubleTap(guiBlockHost{m: c.m, sw: c.spaceWindow}, st, c.nodes, nodeID)
+func renderTreeNodeInstanceIn(m *model, block, scope, instance, pluginID string, form *blockview.Form, root, node *protocol.UiNode, sw *spaceWindowState) ggui.Widget {
+	return blockview.RenderTreeNode(guiBlockHost{m: m, sw: sw}, block, scope, instance, pluginID, form, root, node)
 }

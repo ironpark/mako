@@ -66,8 +66,6 @@ func (s *graphViewState) requestLayout(nodes []*protocol.UiGraphNode, edges []*p
 			}
 			cancel()
 			s.layoutCancel = nil
-			s.syncIn()
-			defer s.syncOut()
 			// Place against the pins as they are now, so a node dragged
 			// while the layout ran stays where it was dropped, and keep the
 			// camera still under a drag in progress.

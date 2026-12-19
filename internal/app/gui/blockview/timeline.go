@@ -33,22 +33,6 @@ type timelineViewState struct {
 	scrollY        float64
 	selectedSpanID string
 	hoveredSpanID  string
-
-	// Optional sync callbacks used by host adapters to mirror state.
-	BeforeAccess func()
-	AfterMutate  func()
-}
-
-func (s *timelineViewState) syncIn() {
-	if s != nil && s.BeforeAccess != nil {
-		s.BeforeAccess()
-	}
-}
-
-func (s *timelineViewState) syncOut() {
-	if s != nil && s.AfterMutate != nil {
-		s.AfterMutate()
-	}
 }
 
 func (s *timelineViewState) Zoom() float64        { return s.zoom }
@@ -120,8 +104,6 @@ func timelineBounds(lanes []*protocol.UiTimelineLane) (minMs, maxMs, totalMs flo
 func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 	id := n.GetId()
 	st := v.form.timelineState(id)
-	st.syncIn()
-	defer st.syncOut()
 	if st.zoom < timelineMinZoom {
 		st.zoom = timelineMinZoom
 	}
@@ -159,29 +141,23 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 			widget.Box(widget.Row(
 				ui.Tooltip(
 					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
-						st.syncIn()
 						st.zoom = clampFloat(st.zoom*1.5, timelineMinZoom, timelineMaxZoom)
-						st.syncOut()
 						bump()
 					}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom in")),
 					T("Zoom in"),
 				),
 				ui.Tooltip(
 					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func(ggui.UI) {
-						st.syncIn()
 						st.zoom = clampFloat(st.zoom/1.5, timelineMinZoom, timelineMaxZoom)
-						st.syncOut()
 						bump()
 					}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom out")),
 					T("Zoom out"),
 				),
 				ui.Tooltip(
 					ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func(ggui.UI) {
-						st.syncIn()
 						st.zoom = timelineMinZoom
 						st.scrollX = 0
 						st.scrollY = 0
-						st.syncOut()
 						bump()
 					}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Reset")),
 					T("Reset"),
@@ -241,8 +217,6 @@ type pluginTimelineWidget struct {
 }
 
 func (t *pluginTimelineWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t.state.syncIn()
-	defer t.state.syncOut()
 	t.Sync()
 	if t.tick != nil {
 		_ = signal.Get(t.tick)
@@ -317,8 +291,6 @@ func (t *pluginTimelineWidget) trackMetrics(r ggui.Rect) (gutterW, trackX, track
 }
 
 func (t *pluginTimelineWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t.state.syncIn()
-	defer t.state.syncOut()
 	t.rect = r
 	t.hits = t.hits[:0]
 
@@ -518,8 +490,6 @@ func (t *pluginTimelineWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if t.IsInert() {
 		return false
 	}
-	t.state.syncIn()
-	defer t.state.syncOut()
 	_, _, _, _, maxScrollX, maxScrollY := t.trackMetrics(t.rect)
 	switch ev.Kind {
 	case ggui.PointerMove:

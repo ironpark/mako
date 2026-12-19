@@ -14,6 +14,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -280,17 +281,14 @@ func TestPluginBlockDragAndDrop(t *testing.T) {
 	}}
 	type ev struct{ block, node, kind, value string }
 	var got []ev
-	form := newBlockForm()
+	form := blockview.NewForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		form.redraw()
-		v := &treeView{
-			block: "plugin:kanban/board",
-			form:  form,
-			onEvent: func(block, node, kind, value string, _ map[string]string) {
-				got = append(got, ev{block, node, kind, value})
-			},
-		}
-		return v.node(tree, false)
+		form.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "plugin:kanban/board", "", form, tree)
+		v.SetOnEvent(func(block, node, kind, value string, _ map[string]string) {
+			got = append(got, ev{block, node, kind, value})
+		})
+		return v.Node(tree, false)
 	}, ggui.Sz(600, 300))
 	defer p.Close()
 	p.Frame()
@@ -348,17 +346,14 @@ func TestPluginBlockDragGroupFiltering(t *testing.T) {
 	}}
 	type ev struct{ node, kind, value string }
 	var got []ev
-	form := newBlockForm()
+	form := blockview.NewForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		form.redraw()
-		v := &treeView{
-			block: "plugin:kanban/board",
-			form:  form,
-			onEvent: func(_, node, kind, value string, _ map[string]string) {
-				got = append(got, ev{node, kind, value})
-			},
-		}
-		return v.node(tree, false)
+		form.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "plugin:kanban/board", "", form, tree)
+		v.SetOnEvent(func(_, node, kind, value string, _ map[string]string) {
+			got = append(got, ev{node, kind, value})
+		})
+		return v.Node(tree, false)
 	}, ggui.Sz(600, 260))
 	defer p.Close()
 	p.Frame()
@@ -835,11 +830,11 @@ func TestPluginTableColumnAlignment(t *testing.T) {
 	}
 
 	for _, width := range []float64{420, 720} {
-		form := newBlockForm()
+		form := blockview.NewForm()
 		p := ggui.ProbeBuilder(func() ggui.Widget {
-			form.redraw()
-			v := &treeView{block: "plugin:okf/vault", form: form}
-			return v.node(tree, false)
+			form.Redraw()
+			v := blockview.NewTreeView(guiBlockHost{}, "plugin:okf/vault", "", form, tree)
+			return v.Node(tree, false)
 		}, ggui.Sz(width, 300))
 		for range 3 {
 			p.Frame()
@@ -904,11 +899,11 @@ func TestPluginLongPillChipInRowKeepsTrailingButtonVisible(t *testing.T) {
 					{Id: "/r/btn", Kind: "button", Text: "Open", Size: "small", Tap: true},
 				},
 			}
-			form := newBlockForm()
+			form := blockview.NewForm()
 			p := ggui.ProbeBuilder(func() ggui.Widget {
-				form.redraw()
-				v := &treeView{block: "plugin:test/ui", form: form}
-				return v.node(tree, false)
+				form.Redraw()
+				v := blockview.NewTreeView(guiBlockHost{}, "plugin:test/ui", "", form, tree)
+				return v.Node(tree, false)
 			}, ggui.Sz(300, 120))
 			defer p.Close()
 			for range 3 {
@@ -1012,17 +1007,14 @@ func TestListTappableRowAvoidsCloningAndKeepsChildInteractive(t *testing.T) {
 
 	type ev struct{ node, kind string }
 	var events []ev
-	form := newBlockForm()
+	form := blockview.NewForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		form.redraw()
-		v := &treeView{
-			block: "plugin:test/ui",
-			form:  form,
-			onEvent: func(_ string, node, kind, _ string, _ map[string]string) {
-				events = append(events, ev{node, kind})
-			},
-		}
-		return v.node(tree, false)
+		form.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "plugin:test/ui", "", form, tree)
+		v.SetOnEvent(func(_ string, node, kind, _ string, _ map[string]string) {
+			events = append(events, ev{node, kind})
+		})
+		return v.Node(tree, false)
 	}, ggui.Sz(420, 160))
 	defer p.Close()
 	p.Frame()
@@ -1053,9 +1045,9 @@ func TestListTappableRowAvoidsCloningAndKeepsChildInteractive(t *testing.T) {
 	}
 
 	// Verify bare rendering emits zero duplicate inner tap buttons on the row itself.
-	bareForm := newBlockForm()
-	v := &treeView{block: "plugin:test/ui", form: bareForm}
-	_ = v.nodeWith(rowChild, false, true)
+	bareForm := blockview.NewForm()
+	v := blockview.NewTreeView(guiBlockHost{}, "plugin:test/ui", "", bareForm, rowChild)
+	_ = v.NodeWith(rowChild, false, true)
 	if !rowChild.Tap || rowChild.Drag != "drag-row1" || !rowChild.Drop {
 		t.Fatal("nodeWith(..., bare=true) mutated input node")
 	}
@@ -1206,12 +1198,12 @@ func TestGitPluginLayoutAlignment(t *testing.T) {
 	}
 
 	for _, width := range []float64{340, 560} {
-		form := newBlockForm()
+		form := blockview.NewForm()
 		var inspected []inspect.Node
 		p := ggui.ProbeBuilder(func() ggui.Widget {
-			form.redraw()
-			v := &treeView{block: gitPluginBlock, form: form}
-			return uitheme.ProvideStatic(skin.Theme(skin.Dark), widget.Box(v.node(tree, false)).Fill(skin.Surface0))
+			form.Redraw()
+			v := blockview.NewTreeView(guiBlockHost{}, gitPluginBlock, "", form, tree)
+			return uitheme.ProvideStatic(skin.Theme(skin.Dark), widget.Box(v.Node(tree, false)).Fill(skin.Surface0))
 		}, ggui.Sz(width, 500))
 		p.OnInspect(func(f *inspect.Frame) {
 			f.DescribeAll()

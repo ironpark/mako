@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
@@ -88,25 +89,25 @@ func (a *AppProbe) Close() {
 }
 
 // NewUiTreeProbe renders an arbitrary protocol.UiNode tree headlessly with theme
-// tokens, persistent blockForm state, and an event callback for E2E verification.
+// tokens, persistent blockview.Form state, and an event callback for E2E verification.
 func NewUiTreeProbe(tree *protocol.UiNode, onEvent func(id, kind, value string), size ggui.Size) *ggui.Probe {
 	if size.W <= 0 || size.H <= 0 {
 		size = ggui.Sz(800, 600)
 	}
-	form := newBlockForm()
+	form := blockview.NewForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		form.redraw()
-		v := newTreeView(nil, "e2e:probe", "", form, tree)
-		v.onEvent = func(_, id, kind, value string, _ map[string]string) {
+		form.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{}, "e2e:probe", "", form, tree)
+		v.SetOnEvent(func(_, id, kind, value string, _ map[string]string) {
 			if onEvent != nil {
 				onEvent(id, kind, value)
 			}
-		}
+		})
 		if tree == nil {
-			return ggui.Widget(v.node(&protocol.UiNode{Kind: "column"}, false))
+			return ggui.Widget(v.Node(&protocol.UiNode{Kind: "column"}, false))
 		}
 		return surface.Widget(probeTreeRoot{
-			child: v.node(tree, false),
+			child: v.Node(tree, false),
 			fill:  tree.GetFill(),
 		})
 	}, size)

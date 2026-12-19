@@ -2266,12 +2266,6 @@ type blockForm struct {
 	seen       map[string]bool
 	seenBefore map[string]bool
 	appearing  map[string]*ggui.Motion
-
-	// Optional creation hooks invoked when persistent per-node view states
-	// are allocated, used by thin host adapters.
-	OnGraphState    func(id string, st *GraphState)
-	OnCanvasState   func(id string, st *CanvasState)
-	OnTimelineState func(id string, st *TimelineState)
 }
 
 // NewForm creates a fresh block Form.
@@ -2351,6 +2345,29 @@ func (f *blockForm) local(id, given string) *ggui.StateValue[string] {
 // GraphState returns persistent view and layout state for graph node id.
 func (f *blockForm) GraphState(id string) *GraphState { return f.graphState(id) }
 
+// CloseGraphCtxPopups hides any open fallback context-menu popups belonging to
+// windowKey across all graphs owned by f, reporting whether any popup closed.
+func (f *blockForm) CloseGraphCtxPopups(windowKey any) bool {
+	if f == nil {
+		return false
+	}
+	closed := false
+	for _, st := range f.graphs {
+		cs := st.PeekCtxState(windowKey)
+		if cs == nil {
+			continue
+		}
+		if cs.popup != nil && cs.popup.IsOpen() {
+			cs.popup.Hide()
+			closed = true
+		} else if cs.open != nil && signal.Peek(cs.open) {
+			signal.Set(cs.open, false)
+			closed = true
+		}
+	}
+	return closed
+}
+
 // graphState returns persistent view and layout state for graph node id.
 func (f *blockForm) graphState(id string) *graphViewState {
 	if f.graphs == nil {
@@ -2360,9 +2377,6 @@ func (f *blockForm) graphState(id string) *graphViewState {
 	if !ok {
 		st = newGraphViewState()
 		f.graphs[id] = st
-		if f.OnGraphState != nil {
-			f.OnGraphState(id, st)
-		}
 	}
 	return st
 }
@@ -2379,9 +2393,6 @@ func (f *blockForm) canvasState(id string) *canvasViewState {
 	if !ok {
 		st = &canvasViewState{zoom: 1}
 		f.canvases[id] = st
-		if f.OnCanvasState != nil {
-			f.OnCanvasState(id, st)
-		}
 	}
 	return st
 }
@@ -2398,9 +2409,6 @@ func (f *blockForm) timelineState(id string) *timelineViewState {
 	if !ok {
 		st = &timelineViewState{zoom: 1}
 		f.timelines[id] = st
-		if f.OnTimelineState != nil {
-			f.OnTimelineState(id, st)
-		}
 	}
 	return st
 }

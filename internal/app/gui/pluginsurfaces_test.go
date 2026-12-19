@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 
+	"github.com/ironpark/mako/internal/app/gui/blockview"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -384,18 +385,14 @@ func TestPluginTreeDrawsRev49Components(t *testing.T) {
 	m := newModel(config.Default(), "")
 	type ev struct{ node, kind, value string }
 	var events []ev
-	form := newBlockForm()
+	form := blockview.NewForm()
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		form.redraw()
-		v := &treeView{
-			m:     m,
-			block: "plugin:acme-tools/inspector",
-			form:  form,
-			onEvent: func(_, node, kind, value string, _ map[string]string) {
-				events = append(events, ev{node, kind, value})
-			},
-		}
-		return v.node(tree, false)
+		form.Redraw()
+		v := blockview.NewTreeView(guiBlockHost{m: m}, "plugin:acme-tools/inspector", "", form, tree)
+		v.SetOnEvent(func(_, node, kind, value string, _ map[string]string) {
+			events = append(events, ev{node, kind, value})
+		})
+		return v.Node(tree, false)
 	}, ggui.Sz(560, 1800))
 	defer p.Close()
 	for range 3 {
